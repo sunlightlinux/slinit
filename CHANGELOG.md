@@ -24,6 +24,26 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+### Added
+
+- **`slinit-logind` no longer needs the elogind package beside it.**
+  Three things it relied on came from that package: the bus policy that
+  lets it own `org.freedesktop.login1` and lets a desktop session call
+  it, the polkit action it asks about, and the udev rules that tag
+  devices for the active user and hand a hotplugged device to them.
+  slinit now ships its own: `org.freedesktop.login1.slinit-logind.conf`
+  (root owns the name; everyone may call what systemd-logind's policy
+  opens, and the daemon decides each call, as it has since 3.15.0),
+  `org.freedesktop.login1.slinit-logind.policy` (`chvt`, systemd's
+  defaults), and `70-slinit-uaccess`, `71-slinit-seat` and
+  `73-slinit-seat-late.rules` with a new helper,
+  `slinit-logind uaccess-device NODE [SEAT]`, in place of
+  `elogind-uaccess-command`. The names differ from elogind's so both
+  packages install together during a migration, and so dracut does not
+  pull the helper into the initramfs. Multi-seat by hardware
+  (`ID_AUTOSEAT`) is not tagged, since only `seat0` is managed. Tests
+  keep the policy's method list in step with what the daemon serves.
+
 ## [4.2.0] — 2026-11-28
 
 **A service run as a user now gets that user's environment.** A service

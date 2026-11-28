@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"golang.org/x/sys/unix"
@@ -162,5 +163,86 @@ func TestApplySeatAccess(t *testing.T) {
 	applySeatAccess("seat0", 1002, true)
 	if len(calls) != 0 {
 		t.Errorf("disabled (user instance, tests) still wrote %v", calls)
+	}
+}
+
+// The udev hotplug helper grants the seat's ACTIVE_UID, takes every entry
+// away when the seat has no active (non-root) user, does nothing while no
+// logind has written seat records, and refuses names that are not a seat
+// or a device node.
+func TestUaccessDevice(t *testing.T) {
+	dir := t.TempDir()
+	oldDir, oldSet := uaccessSeatsDir, setDeviceUserFunc
+	t.Cleanup(func() { uaccessSeatsDir, setDeviceUserFunc = oldDir, oldSet })
+	type call struct {
+		path string
+		uid  int64
+	}
+	var calls []call
+	setDeviceUserFunc = func(p string, uid int64) error {
+		calls = append(calls, call{p, uid})
+		return nil
+	}
+
+	uaccessSeatsDir = filepath.Join(dir, "missing")
+	if err := uaccessDevice("/dev/snd/pcmC0D0p", ""); err != nil || len(calls) != 0 {
+		t.Fatalf("no seat records: err %v, calls %v", err, calls)
+	}
+
+	uaccessSeatsDir = dir
+	write := func(seat, body string) {
+		if err := os.WriteFile(filepath.Join(dir, seat), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("seat0", "IS_SEAT0=1\nACTIVE=c2\nACTIVE_UID=1000\n")
+	write("seat-usb", "ACTIVE_UID=0\n")
+	for _, c := range []struct {
+		node, seat string
+		want       int64
+	}{
+		{"/dev/dri/card0", "", 1000},
+		{"/dev/dri/card0", "seat0", 1000},
+		{"/dev/video0", "seat-usb", -1},    // root at the seat: no entry
+		{"/dev/video0", "seat_nofile", -1}, // no record: flush
+	} {
+		calls = nil
+		if err := uaccessDevice(c.node, c.seat); err != nil {
+			t.Errorf("%s %s: %v", c.node, c.seat, err)
+			continue
+		}
+		if want := []call{{c.node, c.want}}; !reflect.DeepEqual(calls, want) {
+			t.Errorf("%s %s: calls %v, want %v", c.node, c.seat, calls, want)
+		}
+	}
+
+	calls = nil
+	for _, bad := range [][2]string{
+		{"/dev/../etc/shadow", ""},
+		{"dev/null", ""},
+		{"/etc/shadow", ""},
+		{"/dev/null", "../../etc"},
+		{"/dev/null", "seat0/../x"},
+		{"/dev/null", "notaseat"},
+	} {
+		if err := uaccessDevice(bad[0], bad[1]); err == nil {
+			t.Errorf("uaccessDevice(%q, %q) accepted", bad[0], bad[1])
+		}
+	}
+	if len(calls) != 0 {
+		t.Errorf("a refused call touched a node: %v", calls)
+	}
+}
+
+// The shipped late rule must run this binary's helper, by the path the
+// package installs it at and with the arguments main() expects.
+func TestSeatLateRuleRunsHelper(t *testing.T) {
+	b, err := os.ReadFile("../../data/udev/rules.d/73-slinit-seat-late.rules")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = `RUN{program}+="/usr/bin/slinit-logind uaccess-device %N $env{ID_SEAT}"`
+	if !strings.Contains(string(b), want) {
+		t.Errorf("73-slinit-seat-late.rules does not contain %s", want)
 	}
 }

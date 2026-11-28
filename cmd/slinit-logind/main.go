@@ -889,6 +889,19 @@ func main() {
 		fmt.Printf("slinit-logind version %s\n", version)
 		return
 	}
+	// uaccess-device NODE [SEAT]: the udev hotplug helper, run from
+	// 73-slinit-seat-late.rules. It does its one job and exits; no bus.
+	if len(os.Args) >= 3 && len(os.Args) <= 4 && os.Args[1] == "uaccess-device" {
+		seat := ""
+		if len(os.Args) == 4 {
+			seat = os.Args[3]
+		}
+		if err := uaccessDevice(os.Args[2], seat); err != nil {
+			fmt.Fprintf(os.Stderr, "slinit-logind uaccess-device: %v\n", err)
+			os.Exit(1)
+		}
+		return
+	}
 	debug := flag.Bool("debug", false, "log D-Bus method dispatch to stderr")
 	userMode := flag.Bool("user", false, "session-bus mode: only host org.freedesktop.systemd1 stub for per-user auto-activation (skips login1 + /run/systemd tree)")
 	flag.Parse()

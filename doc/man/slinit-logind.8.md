@@ -12,6 +12,8 @@ slinit-logind - login, seat and session manager for slinit
 
 **slinit-logind** **--user** [**--debug**]
 
+**slinit-logind** **uaccess-device** *node* [*seat*]
+
 # DESCRIPTION
 
 **slinit-logind** implements *org.freedesktop.login1* on the system
@@ -38,10 +40,12 @@ create */run/systemd/system*, the beacon **sd_booted**(3) looks for, so
 component itself rather than waiting for a manager that would never
 arrive.
 
-It also does not replace **pam_elogind.so**, which is what actually
-calls *CreateSession* at login. That module ships with elogind, so the
-elogind *package* is still required even though its daemon is not —
-until a native PAM module exists.
+It does not create sessions on its own either: a PAM module calls
+*CreateSession* at login. On Sunlight that is **pam_slinit.so**, from
+slpam; elogind's **pam_elogind.so** works too. slinit ships what else
+the elogind package used to provide for it — the bus policy, the polkit
+action and the udev rules under **FILES** — so that package is not
+needed (since 4.3.0).
 
 # OPTIONS
 
@@ -58,6 +62,13 @@ until a native PAM module exists.
 
 **\--version** (since 3.7.0)
 :   Print the version and exit. Recognised only as the sole argument.
+
+**uaccess-device** *node* [*seat*] (since 4.3.0)
+:   Give the active user of *seat* (default *seat0*) read and write on
+    the device *node*, and take it from anyone else, then exit. It is
+    the udev hotplug helper, run from *73-slinit-seat-late.rules*; see
+    **DEVICE ACCESS**. Exits 1 on a name that is not a seat or not
+    under */dev*.
 
 # SESSION ACTIVITY
 
@@ -82,9 +93,18 @@ loses it when another session becomes active, as with systemd-logind
 and elogind (since 4.0.1). The devices are the nodes listed under
 */run/udev/tags/uaccess* whose *ID_SEAT* is the seat (*seat0* when
 unset). Root needs no entry and gets none; with nobody at the seat the
-nodes are back to their mode bits. A device plugged in later is left to
-udev's own **uaccess** rule, such as elogind's, which reads the active
-user from */run/systemd/seats*.
+nodes are back to their mode bits.
+
+A device plugged in later is handled by udev (since 4.3.0): slinit's
+*73-slinit-seat-late.rules* runs **slinit-logind uaccess-device** for
+it, which reads the seat's *ACTIVE_UID* from */run/systemd/seats* and
+sets the one node's ACL the same way, as systemd's **uaccess** builtin
+and elogind's helper do. Until the daemon has written that directory
+the helper changes nothing. The tagging rules are slinit's own copies of
+the device set systemd and elogind tag; multi-seat by hardware
+(*ID_AUTOSEAT*) is left out, since only *seat0* is managed. Before
+4.3.0 this was left to elogind's rules, so it needed the elogind
+package.
 
 Before, nothing granted this. Under X11 it does not show, since the X
 server runs as root, but a Wayland compositor opens the card node
@@ -176,6 +196,23 @@ which nothing watched.
 :   Immutable placeholders for services that request *PrivateDevices*
     or *InaccessibleDirectories*, so a unit migrated from systemd does
     not fail on its bind-mount step.
+
+*/usr/share/dbus-1/system.d/org.freedesktop.login1.slinit-logind.conf*
+:   The bus policy (since 4.3.0): root may own the name, and everyone may
+    call the methods systemd-logind's policy opens to everyone; the
+    daemon then decides each call (**Who may call what**). Named after
+    the daemon so it installs beside elogind's own file.
+
+*/usr/share/polkit-1/actions/org.freedesktop.login1.slinit-logind.policy*
+:   Declares *org.freedesktop.login1.chvt*, the one action the daemon
+    asks polkit about, with systemd's defaults (since 4.3.0).
+
+*/usr/lib/udev/rules.d/70-slinit-uaccess.rules*, *71-slinit-seat.rules*,
+*73-slinit-seat-late.rules*
+:   Tag the devices for **DEVICE ACCESS** and run the hotplug helper
+    (since 4.3.0). Their names differ from elogind's so both packages
+    install together, and so dracut does not copy them into the
+    initramfs, where nothing needs them.
 
 Note the absence of */run/systemd/system* — see **What it is not**
 above.

@@ -1,0 +1,64 @@
+# slinit-logind: devices the user at the seat may use.
+#
+# A device tagged "uaccess" here gets a POSIX ACL entry for the user of
+# its seat's active session: slinit-logind rewrites the entries when the
+# active session changes, and 73-slinit-seat-late.rules runs its helper
+# for a device that appears later. The set of devices is the one
+# systemd-logind and elogind tag (their 70-uaccess.rules), so a desktop
+# behaves the same on either. Rules from other packages (game
+# controllers, security keys, ...) add the tag themselves and must sort
+# before 73-.
+#
+# The name is not 70-uaccess.rules on purpose: that one belongs to the
+# elogind package, and dracut copies it into the initramfs by name,
+# together with the helper it runs. Nothing in an initramfs needs this.
+
+ACTION=="remove", GOTO="slinit_uaccess_end"
+ENV{MAJOR}=="", GOTO="slinit_uaccess_end"
+
+# Display, sound, video capture, TV and media controllers.
+SUBSYSTEM=="drm", KERNEL=="card*", TAG+="uaccess"
+SUBSYSTEM=="sound", TAG+="uaccess", \
+  OPTIONS+="static_node=snd/timer", OPTIONS+="static_node=snd/seq"
+SUBSYSTEM=="video4linux", TAG+="uaccess"
+SUBSYSTEM=="dvb", TAG+="uaccess"
+SUBSYSTEM=="media", TAG+="uaccess"
+SUBSYSTEM=="firewire", TEST=="units", ENV{IEEE1394_UNIT_FUNCTION_MIDI}=="1", TAG+="uaccess"
+SUBSYSTEM=="firewire", TEST=="units", ENV{IEEE1394_UNIT_FUNCTION_AUDIO}=="1", TAG+="uaccess"
+SUBSYSTEM=="firewire", TEST=="units", ENV{IEEE1394_UNIT_FUNCTION_VIDEO}=="1", TAG+="uaccess"
+
+# Optical drives and their SCSI generic nodes (CD/DVD burning).
+SUBSYSTEM=="block", ENV{ID_CDROM}=="1", TAG+="uaccess"
+SUBSYSTEM=="scsi_generic", SUBSYSTEMS=="scsi", ATTRS{type}=="4|5", TAG+="uaccess"
+
+# Cameras (PTP/gphoto2), scanners (SANE), HP printers/scanners (HPLIP).
+SUBSYSTEM=="usb", ENV{ID_USB_INTERFACES}=="*:060101:*", TAG+="uaccess"
+ENV{ID_GPHOTO2}=="?*", TAG+="uaccess"
+ENV{libsane_matched}=="yes", TAG+="uaccess"
+ENV{ID_HPLIP}=="1", TAG+="uaccess"
+
+# Input that is not keyboard or mouse: joysticks, remote controls.
+SUBSYSTEM=="input", ENV{ID_INPUT_JOYSTICK}=="?*", TAG+="uaccess"
+ENV{ID_REMOTE_CONTROL}=="1", TAG+="uaccess"
+
+# Smart cards and security tokens, PDAs, media players.
+ENV{ID_SMARTCARD_READER}=="?*", TAG+="uaccess"
+ENV{ID_SECURITY_TOKEN}=="?*", TAG+="uaccess"
+ENV{ID_PDA}=="?*", TAG+="uaccess"
+SUBSYSTEM=="usb", ENV{ID_MEDIA_PLAYER}=="?*", TAG+="uaccess"
+
+# Colour calibration, DDC monitor control, software radios, 3D printers
+# and other maker tools, signal analysers, AV production controllers.
+ENV{COLOR_MEASUREMENT_DEVICE}=="?*", TAG+="uaccess"
+ENV{DDC_DEVICE}=="?*", TAG+="uaccess"
+ENV{ID_SOFTWARE_RADIO}=="?*", TAG+="uaccess"
+ENV{ID_MAKER_TOOL}=="?*", TAG+="uaccess"
+ENV{ID_SIGNAL_ANALYZER}=="?*", ENV{DEVTYPE}=="usb_device", TAG+="uaccess"
+ENV{ID_SIGNAL_ANALYZER}=="?*", KERNEL=="ttyACM[0-9]*", TAG+="uaccess"
+SUBSYSTEM=="hidraw", ENV{ID_AV_PRODUCTION_CONTROLLER}=="1", TAG+="uaccess"
+SUBSYSTEM=="usb", ENV{ID_AV_PRODUCTION_CONTROLLER}=="1", TAG+="uaccess"
+
+# rfkill, so the desktop can switch radios on and off.
+KERNEL=="rfkill", SUBSYSTEM=="misc", TAG+="uaccess"
+
+LABEL="slinit_uaccess_end"

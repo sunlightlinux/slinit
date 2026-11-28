@@ -1,0 +1,37 @@
+# slinit-logind: which devices belong to a seat.
+#
+# The "seat" tag marks a device as part of a seat, and "master-of-seat"
+# marks the one a seat cannot exist without (its display). Compositors
+# list the GPUs and input devices of their seat by these tags, as they
+# do under systemd-logind and elogind (their 71-seat.rules).
+#
+# What is left out, deliberately: multi-seat by hardware (ID_AUTOSEAT,
+# ID_FOR_SEAT and the per-vendor docking-station rules). slinit-logind
+# manages seat0 alone, so a device moved to another seat would be no
+# one's. Every device here stays on seat0 unless a rule sets ID_SEAT.
+#
+# Not named 71-seat.rules, for the reasons given in
+# 70-slinit-uaccess.rules.
+
+ACTION=="remove", GOTO="slinit_seat_end"
+
+TAG=="uaccess", SUBSYSTEM!="sound", TAG+="seat"
+SUBSYSTEM=="sound", KERNEL=="card*", TAG+="seat"
+SUBSYSTEM=="input", KERNEL=="input*", TAG+="seat"
+SUBSYSTEM=="hidraw", KERNEL=="hidraw*", TAG+="seat"
+SUBSYSTEM=="graphics", KERNEL=="fb[0-9]*", TAG+="seat"
+SUBSYSTEM=="leds", TAG+="seat"
+SUBSYSTEM=="backlight", TAG+="seat"
+SUBSYSTEM=="drm", KERNEL=="card[0-9]*", TAG+="seat", TAG+="master-of-seat"
+
+# With nomodeset there is no DRM card; the framebuffer, or a display
+# controller with no driver bound, is then what a seat is built around.
+SUBSYSTEM=="graphics", KERNEL=="fb[0-9]", IMPORT{cmdline}="nomodeset", TAG+="master-of-seat"
+SUBSYSTEM=="pci", ENV{ID_PCI_CLASS_FROM_DATABASE}=="Display controller", \
+  ENV{DRIVER}=="", IMPORT{cmdline}="nomodeset", TAG+="seat", TAG+="master-of-seat"
+
+# USB hubs and composite devices, so their children can inherit ID_SEAT.
+SUBSYSTEM=="usb", ATTR{bDeviceClass}=="00", TAG+="seat"
+SUBSYSTEM=="usb", ATTR{bDeviceClass}=="09", TAG+="seat"
+
+LABEL="slinit_seat_end"
