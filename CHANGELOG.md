@@ -24,6 +24,15 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+## [4.3.0] — 2026-11-28
+
+**`slinit-logind` no longer needs the elogind package installed beside
+it.** slinit now ships the login1 bus policy, the polkit action and the
+udev rules for device access that used to come from that package, with
+a new `slinit-logind uaccess-device` helper for hotplugged devices. A
+minor release, not a patch: it adds a command and installs new files.
+The control protocol stays at version 7.
+
 ### Added
 
 - **`slinit-logind` no longer needs the elogind package beside it.**

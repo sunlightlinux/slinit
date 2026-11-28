@@ -27,7 +27,7 @@ surface as the first long-term-support line, under the rules in
 ## 3.0, and what has happened since
 
 3.0 shipped, and its line closed at v3.22.1; the current release is
-v4.2.0, and the long-term-support line is at v4.0.6. The 3.0 list was six
+v4.3.0, and the long-term-support line is at v4.0.6. The 3.0 list was six
 items; five closed before the cut:
 
 1. **A skipped functional case reported PASS** — and in fact the harness
@@ -67,9 +67,12 @@ module is a shared object dlopened into `login`, `sshd`, `gdm` and `su`,
 and a Go one would put the Go runtime inside every one of them. It
 registers sessions with `slinit-logind` since slpam 1.10.0 (2026-11-13),
 and Sunlight's `pam-base` puts it on the login path in place of
-`pam_elogind`, so no elogind code runs at login. The elogind *package*
-stays installed for now: gnome-shell and xfce4 depend on it, and twelve
-packages link `libelogind`; rebuilding those is distribution work.
+`pam_elogind`, so no elogind code runs at login. Since 4.3.0 slinit
+also ships what else `slinit-logind` took from the elogind *package*:
+the login1 bus policy, the polkit action and the udev rules for device
+access. What keeps that package installed is now distribution work: the
+desktop meta-packages depend on it, and twelve packages link
+`libelogind`, a separate package.
 
 ## Open now
 
