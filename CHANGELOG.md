@@ -24,6 +24,13 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+## [4.1.1] — 2026-11-28
+
+**A fix release on the 4.1 line.** `slinit-logind` no longer leaves an
+empty cgroup behind at every logout: the fix 4.0.6 brought to the
+long-term-support line, which 4.1.0, cut earlier the same day, did not
+have. Nothing else changes. The control protocol stays at version 7.
+
 ### Fixed
 
 - **`slinit-logind` left an empty cgroup behind at every logout**:
