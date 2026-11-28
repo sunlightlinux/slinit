@@ -3,8 +3,11 @@ package main
 import (
 	"encoding/xml"
 	"os"
+	"path/filepath"
 	"reflect"
+	"regexp"
 	"sort"
+	"strings"
 	"testing"
 )
 
@@ -159,5 +162,62 @@ func TestPolkitPolicy(t *testing.T) {
 	}
 	if want := []string{chvtAction}; !reflect.DeepEqual(got, want) {
 		t.Errorf("policy declares %v, daemon asks %v", got, want)
+	}
+}
+
+// systemdLogin1Errors are the error names systemd-logind 262 sends,
+// taken from its binaries. Clients match on them, so slinit-logind sends
+// the same name wherever systemd has one.
+var systemdLogin1Errors = map[string]bool{
+	"BlockedByInhibitorLock": true, "DesignatedMaintenanceTimeNotScheduled": true,
+	"DeviceIsTaken": true, "DeviceNotTaken": true, "NoSessionForPID": true,
+	"NoSuchSeat": true, "NoSuchSession": true, "NoSuchUser": true,
+	"NotInControl": true, "NotYourDevice": true, "NoUserForPID": true,
+	"OperationInProgress": true, "SessionBusy": true, "SessionNotOnSeat": true,
+	"SleepVerbNotSupported": true,
+}
+
+// slinitLogin1Errors have no systemd counterpart (systemd answers those
+// cases with an errno); they live under .Error. so they read as ours.
+var slinitLogin1Errors = map[string]bool{
+	"CgroupSetupFailed": true, "DeviceOpenFailed": true, "NoSuchDevice": true,
+	"SessionAllocFailed": true, "SessionPersistFailed": true,
+}
+
+// TestErrorNames: every org.freedesktop.login1 error the daemon sends is
+// systemd's name, or one of slinit's own under .Error. Until 4.4.0 they
+// were all .Error.NoSuchSession and the like, which no client written
+// against systemd matches.
+func TestErrorNames(t *testing.T) {
+	files, _ := filepath.Glob("*.go")
+	re := regexp.MustCompile(`NewError\(\s*"org\.freedesktop\.login1\.([A-Za-z.]+)"`)
+	seen := 0
+	for _, f := range files {
+		if strings.HasSuffix(f, "_test.go") {
+			continue
+		}
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range re.FindAllStringSubmatch(string(b), -1) {
+			seen++
+			name := m[1]
+			if own, ok := strings.CutPrefix(name, "Error."); ok {
+				if !slinitLogin1Errors[own] {
+					t.Errorf("%s: org.freedesktop.login1.%s: use systemd's name, or list it in slinitLogin1Errors", f, name)
+				}
+				if systemdLogin1Errors[own] {
+					t.Errorf("%s: org.freedesktop.login1.%s has a systemd name without .Error.", f, name)
+				}
+				continue
+			}
+			if !systemdLogin1Errors[name] {
+				t.Errorf("%s: org.freedesktop.login1.%s is not a systemd-logind error name", f, name)
+			}
+		}
+	}
+	if seen < 20 {
+		t.Fatalf("found only %d error names; the pattern no longer matches the code", seen)
 	}
 }

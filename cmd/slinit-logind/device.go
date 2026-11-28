@@ -77,7 +77,7 @@ func takeControl(id, controller string, force bool) *dbus.Error {
 	defer devicesMu.Unlock()
 
 	if sd := devices[id]; sd != nil && sd.controlled && !force {
-		return dbus.NewError("org.freedesktop.login1.Error.DeviceIsTaken",
+		return dbus.NewError("org.freedesktop.login1.DeviceIsTaken",
 			[]any{"session " + id + " already has a controller"})
 	}
 	if sd := devices[id]; sd != nil {
@@ -98,7 +98,7 @@ func isController(id, sender string) bool {
 }
 
 func errNotController() *dbus.Error {
-	return dbus.NewError("org.freedesktop.login1.Error.NotInControl",
+	return dbus.NewError("org.freedesktop.login1.NotInControl",
 		[]any{"You are not in control of this session"})
 }
 

@@ -44,7 +44,7 @@ func TestControlFreedWhenControllerLeavesTheBus(t *testing.T) {
 	if err := takeControl("c13", ":1.77", false); err != nil {
 		t.Fatal(err)
 	}
-	if err := takeControl("c13", ":1.78", false); err == nil || err.Name != "org.freedesktop.login1.Error.DeviceIsTaken" {
+	if err := takeControl("c13", ":1.78", false); err == nil || err.Name != "org.freedesktop.login1.DeviceIsTaken" {
 		t.Fatalf("second compositor while the first lives: %v, want DeviceIsTaken", err)
 	}
 	if err := takeControl("c20", ":1.90", false); err != nil {

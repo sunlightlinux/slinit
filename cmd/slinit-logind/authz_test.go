@@ -164,7 +164,7 @@ func TestDeviceCallsAreTheControllers(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, other := range []dbus.Sender{bob, root, ":1.alice-other-process"} {
-		if _, _, err := so.TakeDevice(other, 1, 3); err == nil || err.Name != "org.freedesktop.login1.Error.NotInControl" {
+		if _, _, err := so.TakeDevice(other, 1, 3); err == nil || err.Name != "org.freedesktop.login1.NotInControl" {
 			t.Errorf("TakeDevice from %s: %v, want NotInControl", other, err)
 		}
 		if err := so.ReleaseControl(other); err == nil {

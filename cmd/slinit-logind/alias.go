@@ -101,7 +101,7 @@ type sessionAlias struct {
 func (a *sessionAlias) resolve(sender dbus.Sender) (*sessionObject, *dbus.Error) {
 	rec, ok := a.m.resolveAlias(sender, a.name)
 	if !ok {
-		return nil, dbus.NewError("org.freedesktop.login1.Error.NoSessionForPID",
+		return nil, dbus.NewError("org.freedesktop.login1.NoSessionForPID",
 			[]any{"caller is not part of any session"})
 	}
 	return &sessionObject{m: a.m, id: rec.ID}, nil
@@ -211,7 +211,7 @@ type aliasProps struct{ a *sessionAlias }
 func (p *aliasProps) values(sender dbus.Sender) (map[string]dbus.Variant, *dbus.Error) {
 	rec, ok := p.a.m.resolveAlias(sender, p.a.name)
 	if !ok {
-		return nil, dbus.NewError("org.freedesktop.login1.Error.NoSessionForPID",
+		return nil, dbus.NewError("org.freedesktop.login1.NoSessionForPID",
 			[]any{"caller is not part of any session"})
 	}
 	out := map[string]dbus.Variant{}

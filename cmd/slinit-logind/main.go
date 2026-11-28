@@ -310,20 +310,20 @@ func (m *manager) GetSession(sender dbus.Sender, id string) (dbus.ObjectPath, *d
 	if id == "self" || id == "auto" {
 		rec, ok := m.resolveAlias(sender, id)
 		if !ok {
-			return "/", dbus.NewError("org.freedesktop.login1.Error.NoSessionForPID",
+			return "/", dbus.NewError("org.freedesktop.login1.NoSessionForPID",
 				[]interface{}{"caller is not part of any session"})
 		}
 		return sessionPath(rec.ID), nil
 	}
 	if !sessionExistsLocked(id) {
-		return "/", dbus.NewError("org.freedesktop.login1.Error.NoSuchSession",
+		return "/", dbus.NewError("org.freedesktop.login1.NoSuchSession",
 			[]interface{}{id})
 	}
 	return sessionPath(id), nil
 }
 func (m *manager) GetUser(uid uint32) (dbus.ObjectPath, *dbus.Error) {
 	if _, err := os.Stat(userFile(uid)); err != nil {
-		return "/", dbus.NewError("org.freedesktop.login1.Error.NoSuchUser",
+		return "/", dbus.NewError("org.freedesktop.login1.NoSuchUser",
 			[]interface{}{uid})
 	}
 	return userPath(uid), nil
@@ -346,7 +346,7 @@ func (m *manager) GetSessionByPID(sender dbus.Sender, pid uint32) (dbus.ObjectPa
 	if pid == 0 {
 		callerPID, err := m.callerPID(string(sender))
 		if err != nil {
-			return "/", dbus.NewError("org.freedesktop.login1.Error.NoSessionForPID",
+			return "/", dbus.NewError("org.freedesktop.login1.NoSessionForPID",
 				[]interface{}{"cannot resolve caller pid: " + err.Error()})
 		}
 		pid = callerPID
@@ -360,7 +360,7 @@ func (m *manager) GetSessionByPID(sender dbus.Sender, pid uint32) (dbus.ObjectPa
 	if id := findSessionByCgroup(pid); id != "" {
 		return sessionPath(id), nil
 	}
-	return "/", dbus.NewError("org.freedesktop.login1.Error.NoSessionForPID",
+	return "/", dbus.NewError("org.freedesktop.login1.NoSessionForPID",
 		[]interface{}{pid})
 }
 
@@ -370,7 +370,7 @@ func (m *manager) GetUserByPID(sender dbus.Sender, pid uint32) (dbus.ObjectPath,
 	if pid == 0 {
 		callerPID, err := m.callerPID(string(sender))
 		if err != nil {
-			return "/", dbus.NewError("org.freedesktop.login1.Error.NoUserForPID",
+			return "/", dbus.NewError("org.freedesktop.login1.NoUserForPID",
 				[]interface{}{"cannot resolve caller pid: " + err.Error()})
 		}
 		pid = callerPID
@@ -390,7 +390,7 @@ func (m *manager) GetUserByPID(sender dbus.Sender, pid uint32) (dbus.ObjectPath,
 			return userPath(uid), nil
 		}
 	}
-	return "/", dbus.NewError("org.freedesktop.login1.Error.NoSessionForPID",
+	return "/", dbus.NewError("org.freedesktop.login1.NoSessionForPID",
 		[]interface{}{pid})
 }
 
@@ -704,7 +704,7 @@ func (m *manager) Inhibit(sender dbus.Sender, what, who, why, mode string) (dbus
 			[]interface{}{err.Error()})
 	}
 	if err != nil {
-		return 0, dbus.NewError("org.freedesktop.login1.Error.InvalidArguments",
+		return 0, dbus.NewError("org.freedesktop.DBus.Error.InvalidArgs",
 			[]interface{}{err.Error()})
 	}
 	// Our end goes now; the reply's copy, after the reply is out. Should
@@ -804,7 +804,7 @@ func runShutdown(verb string) *dbus.Error {
 	if bin == "" {
 		p, err := exec.LookPath("slinit-shutdown")
 		if err != nil {
-			return dbus.NewError("org.freedesktop.login1.Error.OperationInProgress",
+			return dbus.NewError("org.freedesktop.login1.OperationInProgress",
 				[]interface{}{"slinit-shutdown not found: " + err.Error()})
 		}
 		bin = p
@@ -818,12 +818,12 @@ func runShutdown(verb string) *dbus.Error {
 	case "poweroff":
 		flag = "-p"
 	default:
-		return dbus.NewError("org.freedesktop.login1.Error.OperationInProgress",
+		return dbus.NewError("org.freedesktop.login1.OperationInProgress",
 			[]interface{}{"unknown shutdown verb: " + verb})
 	}
 	cmd := exec.Command(bin, flag)
 	if err := cmd.Start(); err != nil {
-		return dbus.NewError("org.freedesktop.login1.Error.OperationInProgress",
+		return dbus.NewError("org.freedesktop.login1.OperationInProgress",
 			[]interface{}{err.Error()})
 	}
 	// Reap it: a request that does not take the machine down would

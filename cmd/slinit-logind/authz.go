@@ -272,7 +272,7 @@ func (m *manager) authorizeSessionOwner(sender dbus.Sender, id, what string) *db
 	}
 	var rec SessionRecord
 	if !readJSON(sessionFile(id), &rec) {
-		return dbus.NewError("org.freedesktop.login1.Error.NoSuchSession", []any{id})
+		return dbus.NewError("org.freedesktop.login1.NoSuchSession", []any{id})
 	}
 	return m.authorize(sender, int64(rec.UserID), what)
 }

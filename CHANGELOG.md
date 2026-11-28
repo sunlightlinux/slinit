@@ -41,6 +41,23 @@ verified with `git tag -v`.
 
 ### Fixed
 
+- **`slinit-logind`'s D-Bus errors carry systemd-logind's names.** They
+  were `org.freedesktop.login1.Error.NoSuchSession` and the like, a
+  namespace systemd does not use, so a client written against systemd
+  that matched `org.freedesktop.login1.NoSuchSession` never saw a match.
+  Every error with a systemd counterpart now has systemd 262's name:
+  `NoSuchSession`, `NoSuchUser`, `NoSessionForPID`, `NoUserForPID`,
+  `NotInControl`, `DeviceIsTaken` and `OperationInProgress` lose the
+  `.Error.`; a sleep that cannot be done is `SleepVerbNotSupported`
+  (was `.Error.SleepNotSupported`), one blocked by an inhibitor
+  `BlockedByInhibitorLock` (was `.Error.OperationInhibited`), and an
+  `Inhibit` call with an invalid lock `org.freedesktop.DBus.Error.InvalidArgs`. The five with no
+  systemd counterpart (`CgroupSetupFailed`, `DeviceOpenFailed`,
+  `NoSuchDevice`, `SessionAllocFailed`, `SessionPersistFailed`) keep
+  their `.Error.` names. A test now checks every name the daemon sends.
+  *Compat:* a client that matched the old names must match systemd's;
+  nothing in Sunlight did (slpam matches `SessionBusy`, unchanged).
+
 - **`slinit-logind` reported every session's and user's `Timestamp` as
   0**, so `loginctl session-status` had no "Since" line and clients
   could not tell when a session began. It is now the time the session or

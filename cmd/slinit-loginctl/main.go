@@ -517,7 +517,7 @@ func resolveSeat(b login1, name string) (dbus.ObjectPath, string, error) {
 // slinit-logind and a sentence elsewhere, so the message is rebuilt from
 // the error name: org.freedesktop.login1.NoSuchSession as systemd names
 // it, or org.freedesktop.login1.Error.NoSuchSession as slinit-logind
-// does. Anything else keeps the daemon's text.
+// did before 4.4.0. Anything else keeps the daemon's text.
 func lookupError(kind, name string, err error) error {
 	var e dbus.Error
 	if errors.As(err, &e) && strings.HasPrefix(e.Name, "org.freedesktop.login1.") && strings.Contains(e.Name, ".NoSuch") {

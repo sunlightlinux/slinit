@@ -48,7 +48,7 @@ type sleepVerb struct {
 // under way.
 func (m *manager) sleep(v sleepVerb) *dbus.Error {
 	if in := m.inhibitors.blockedBy("sleep"); in != nil {
-		return dbus.NewError("org.freedesktop.login1.Error.OperationInhibited",
+		return dbus.NewError("org.freedesktop.login1.BlockedByInhibitorLock",
 			[]interface{}{fmt.Sprintf(
 				"%s is inhibited by %q (pid %d, uid %d): %s",
 				v.method, in.Who, in.PID, in.UID, in.Why)})
@@ -134,7 +134,7 @@ func suspendViaInit(state string) *dbus.Error {
 	if bin == "" {
 		p, err := exec.LookPath("slinitctl")
 		if err != nil {
-			return dbus.NewError("org.freedesktop.login1.Error.SleepNotSupported",
+			return dbus.NewError("org.freedesktop.login1.SleepVerbNotSupported",
 				[]interface{}{"slinitctl not found, cannot reach PID 1: " + err.Error()})
 		}
 		bin = p
@@ -148,7 +148,7 @@ func suspendViaInit(state string) *dbus.Error {
 	// release (2.5.1) this call was written for the older direct default.
 	out, err := exec.Command(bin, "--system", "suspend", "--no-coordination", state).CombinedOutput()
 	if err != nil {
-		return dbus.NewError("org.freedesktop.login1.Error.SleepNotSupported",
+		return dbus.NewError("org.freedesktop.login1.SleepVerbNotSupported",
 			[]interface{}{fmt.Sprintf("slinitctl suspend %s: %v: %s",
 				state, err, trimOutput(out))})
 	}

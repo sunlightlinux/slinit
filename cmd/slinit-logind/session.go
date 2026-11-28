@@ -592,7 +592,7 @@ func (m *manager) releaseSession(id string) *dbus.Error {
 
 	var rec SessionRecord
 	if !readJSON(sessionFile(id), &rec) {
-		return dbus.NewError("org.freedesktop.login1.Error.NoSuchSession",
+		return dbus.NewError("org.freedesktop.login1.NoSuchSession",
 			[]interface{}{id})
 	}
 	_ = os.Remove(sessionFile(id))
@@ -1063,7 +1063,7 @@ func (m *manager) ActivateSession(sender dbus.Sender, id string) *dbus.Error {
 	}
 	var rec SessionRecord
 	if !readJSON(sessionFile(id), &rec) {
-		return dbus.NewError("org.freedesktop.login1.Error.NoSuchSession",
+		return dbus.NewError("org.freedesktop.login1.NoSuchSession",
 			[]interface{}{id})
 	}
 	if err := m.mayChvt(sender, rec.SeatID, "ActivateSession"); err != nil {
@@ -1080,7 +1080,7 @@ func (m *manager) ActivateSessionOnSeat(sender dbus.Sender, id, seat string) *db
 	}
 	var rec SessionRecord
 	if !readJSON(sessionFile(id), &rec) {
-		return dbus.NewError("org.freedesktop.login1.Error.NoSuchSession",
+		return dbus.NewError("org.freedesktop.login1.NoSuchSession",
 			[]interface{}{id})
 	}
 	if seat != "" && rec.SeatID != seat {
@@ -1191,7 +1191,7 @@ func (m *manager) terminateSession(id string) *dbus.Error {
 	}
 	var rec SessionRecord
 	if !readJSON(sessionFile(id), &rec) {
-		return dbus.NewError("org.freedesktop.login1.Error.NoSuchSession",
+		return dbus.NewError("org.freedesktop.login1.NoSuchSession",
 			[]interface{}{id})
 	}
 	if scopeUnderCgroupFS(rec.Scope) {
@@ -1308,7 +1308,7 @@ func (m *manager) killSession(id, who string, sig int32) *dbus.Error {
 	}
 	var rec SessionRecord
 	if !readJSON(sessionFile(id), &rec) {
-		return dbus.NewError("org.freedesktop.login1.Error.NoSuchSession",
+		return dbus.NewError("org.freedesktop.login1.NoSuchSession",
 			[]interface{}{id})
 	}
 	// As systemd: "leader" signals the leader alone, with the signal
@@ -1514,7 +1514,7 @@ func validSessionID(id string) bool {
 // caller probing for traversal learns nothing it could not learn by
 // asking for a session that does not exist.
 func errBadSessionID(id string) *dbus.Error {
-	return dbus.NewError("org.freedesktop.login1.Error.NoSuchSession",
+	return dbus.NewError("org.freedesktop.login1.NoSuchSession",
 		[]interface{}{id})
 }
 
