@@ -24,6 +24,15 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+## [4.2.0] — 2026-11-28
+
+**A service run as a user now gets that user's environment.** A service
+with `run-as` gets `HOME`, `USER`, `LOGNAME` and `SHELL` from the user's
+passwd entry, and a service with no `PATH` gets systemd's default, as
+systemd does for `User=`. A minor release, not a patch: it changes what
+a service's process sees, which a setup could rely on. The control
+protocol stays at version 7.
+
 ### Changed
 
 - **A service with `run-as` gets the user's `HOME`, `USER`, `LOGNAME`
