@@ -1,0 +1,527 @@
+// slinit-loginctl — systemd loginctl(1) for slinit-logind.
+//
+// Unlike slinit-hostnamectl and slinit-timedatectl, which read their
+// files directly, this one is a D-Bus client: sessions, users and seats
+// exist only in slinit-logind, so every command asks it over
+// org.freedesktop.login1, as systemd's loginctl asks systemd-logind.
+// The same commands work against elogind or systemd-logind.
+//
+// Commands:
+//
+//	list-sessions | list-users | list-seats
+//	session-status [ID...] | show-session [ID...]
+//	activate [ID] | lock-session [ID...] | unlock-session [ID...]
+//	lock-sessions | unlock-sessions
+//	terminate-session ID... | kill-session ID...
+//	user-status [USER...] | show-user [USER...]
+//	enable-linger [USER...] | disable-linger [USER...]
+//	terminate-user USER... | kill-user USER...
+//	seat-status [NAME...] | show-seat [NAME...] | terminate-seat NAME...
+//
+// With no ID a session command acts on the caller's own session (the
+// "auto" session of login1), a user command on the caller's user and a
+// seat command on the seat of the caller's session.
+package main
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/user"
+	"strconv"
+	"strings"
+
+	"github.com/godbus/dbus/v5"
+	"golang.org/x/sys/unix"
+)
+
+// version stamped at build time via ldflags -X main.version=vX.Y.Z.
+var version = "dev"
+
+type options struct {
+	cmd  string
+	args []string
+
+	noLegend bool
+	all      bool
+	value    bool
+	property []string
+	signal   unix.Signal
+	killWhom string
+
+	help        bool
+	showVersion bool
+}
+
+func main() {
+	opts, err := parseArgs(os.Args[1:])
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "loginctl: %v\n", err)
+		os.Exit(2)
+	}
+	if opts.help {
+		printHelp(os.Stdout)
+		return
+	}
+	if opts.showVersion {
+		fmt.Println(version)
+		return
+	}
+	bus, err := connect()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "loginctl: cannot connect to the system bus: %v\n", err)
+		os.Exit(1)
+	}
+	if err := dispatch(os.Stdout, bus, opts); err != nil {
+		fmt.Fprintf(os.Stderr, "loginctl: %v\n", err)
+		os.Exit(1)
+	}
+}
+
+// flagValue matches a flag that takes a value, as --long=V, --long V,
+// -s V or -sV, and returns the value.
+func flagValue(argv []string, i *int, a, long, short string) (string, bool, error) {
+	if v, ok := strings.CutPrefix(a, long+"="); ok {
+		return v, true, nil
+	}
+	if a == long || (short != "" && a == short) {
+		if *i+1 >= len(argv) {
+			return "", true, fmt.Errorf("%s requires an argument", a)
+		}
+		*i++
+		return argv[*i], true, nil
+	}
+	if short != "" && strings.HasPrefix(a, short) && len(a) > len(short) && !strings.HasPrefix(a, "--") {
+		return a[len(short):], true, nil
+	}
+	return "", false, nil
+}
+
+func parseArgs(argv []string) (options, error) {
+	opts := options{signal: unix.SIGTERM, killWhom: "all"}
+	var pos []string
+	for i := 0; i < len(argv); i++ {
+		a := argv[i]
+		if v, ok, err := flagValue(argv, &i, a, "--property", "-p"); ok {
+			if err != nil {
+				return opts, err
+			}
+			for _, p := range strings.Split(v, ",") {
+				if p != "" {
+					opts.property = append(opts.property, p)
+				}
+			}
+			continue
+		}
+		if v, ok, err := flagValue(argv, &i, a, "--signal", "-s"); ok {
+			if err != nil {
+				return opts, err
+			}
+			sig, err := parseSignal(v)
+			if err != nil {
+				return opts, err
+			}
+			opts.signal = sig
+			continue
+		}
+		if v, ok, err := flagValue(argv, &i, a, "--kill-whom", ""); ok {
+			if err != nil {
+				return opts, err
+			}
+			if v != "all" && v != "leader" {
+				return opts, fmt.Errorf("--kill-whom must be leader or all, not %q", v)
+			}
+			opts.killWhom = v
+			continue
+		}
+		if _, ok, err := flagValue(argv, &i, a, "--host", "-H"); ok {
+			if err != nil {
+				return opts, err
+			}
+			return opts, errors.New("--host is not supported by slinit-loginctl")
+		}
+		if _, ok, err := flagValue(argv, &i, a, "--machine", "-M"); ok {
+			if err != nil {
+				return opts, err
+			}
+			return opts, errors.New("--machine is not supported by slinit-loginctl")
+		}
+		switch {
+		case a == "-h" || a == "--help":
+			opts.help = true
+			return opts, nil
+		case a == "--version":
+			opts.showVersion = true
+			return opts, nil
+		case a == "--no-legend":
+			opts.noLegend = true
+		case a == "-a" || a == "--all":
+			opts.all = true
+		case a == "--value":
+			opts.value = true
+		case a == "--no-pager", a == "--no-ask-password", a == "-l", a == "--full":
+			// Accepted for compatibility: there is no pager, no agent,
+			// and nothing is ellipsized.
+		case a == "--":
+			pos = append(pos, argv[i+1:]...)
+			i = len(argv)
+		case strings.HasPrefix(a, "-") && a != "-":
+			return opts, fmt.Errorf("unknown option %s", a)
+		default:
+			pos = append(pos, a)
+		}
+	}
+	if len(pos) == 0 {
+		opts.cmd = "list-sessions"
+	} else {
+		opts.cmd, opts.args = pos[0], pos[1:]
+	}
+	return opts, nil
+}
+
+// parseSignal accepts a number, SIGTERM or TERM.
+func parseSignal(s string) (unix.Signal, error) {
+	if n, err := strconv.Atoi(s); err == nil && n > 0 && n < 65 {
+		return unix.Signal(n), nil
+	}
+	name := strings.ToUpper(s)
+	if !strings.HasPrefix(name, "SIG") {
+		name = "SIG" + name
+	}
+	if sig := unix.SignalNum(name); sig != 0 {
+		return sig, nil
+	}
+	return 0, fmt.Errorf("unknown signal %q", s)
+}
+
+func printHelp(w io.Writer) {
+	fmt.Fprint(w, `slinit-loginctl [OPTIONS...] COMMAND ...
+
+Send control commands to or query the login manager (slinit-logind).
+
+Session commands:
+  list-sessions            List sessions
+  session-status [ID...]   Show session status
+  show-session [ID...]     Show properties of sessions or the manager
+  activate [ID]            Activate a session
+  lock-session [ID...]     Screen lock one or more sessions
+  unlock-session [ID...]   Screen unlock one or more sessions
+  lock-sessions            Screen lock all current sessions
+  unlock-sessions          Screen unlock all current sessions
+  terminate-session ID...  Terminate one or more sessions
+  kill-session ID...       Send signal to processes of a session
+
+User commands:
+  list-users               List users
+  user-status [USER...]    Show user status
+  show-user [USER...]      Show properties of users or the manager
+  enable-linger [USER...]  Enable linger state of one or more users
+  disable-linger [USER...] Disable linger state of one or more users
+  terminate-user USER...   Terminate all sessions of one or more users
+  kill-user USER...        Send signal to processes of a user
+
+Seat commands:
+  list-seats               List seats
+  seat-status [NAME...]    Show seat status
+  show-seat [NAME...]      Show properties of seats or the manager
+  terminate-seat NAME...   Terminate all sessions on one or more seats
+
+Options:
+  -h --help                Show this help
+     --version             Show package version
+     --no-legend           Do not show the headers and footers
+  -p --property=NAME       Show only properties by this name
+     --value               When showing properties, only print the value
+  -a --all                 Show all properties, including empty ones
+     --kill-whom=WHOM      Whom to send signal to (leader or all)
+  -s --signal=SIGNAL       Which signal to send
+`)
+}
+
+func dispatch(w io.Writer, b login1, o options) error {
+	need := func(n int) error {
+		if len(o.args) < n {
+			return fmt.Errorf("%s needs at least %d argument(s)", o.cmd, n)
+		}
+		return nil
+	}
+	none := func() error {
+		if len(o.args) > 0 {
+			return fmt.Errorf("%s takes no arguments", o.cmd)
+		}
+		return nil
+	}
+	orSelf := func() []string {
+		if len(o.args) == 0 {
+			return []string{""}
+		}
+		return o.args
+	}
+	switch o.cmd {
+	case "list-sessions":
+		if err := none(); err != nil {
+			return err
+		}
+		return listSessions(w, b, o)
+	case "list-users":
+		if err := none(); err != nil {
+			return err
+		}
+		return listUsers(w, b, o)
+	case "list-seats":
+		if err := none(); err != nil {
+			return err
+		}
+		return listSeats(w, b, o)
+
+	case "session-status":
+		return eachOf(w, orSelf(), func(id string) error { return sessionStatus(w, b, id) })
+	case "show-session":
+		if len(o.args) == 0 {
+			return showObject(w, b, login1Path, managerIface, o)
+		}
+		return eachOf(w, o.args, func(id string) error {
+			p, _, err := resolveSession(b, id)
+			if err != nil {
+				return err
+			}
+			return showObject(w, b, p, sessionIface, o)
+		})
+	case "activate":
+		if len(o.args) > 1 {
+			return errors.New("activate takes at most one session")
+		}
+		return sessionCall(b, orSelf(), "ActivateSession")
+	case "lock-session":
+		return sessionCall(b, orSelf(), "LockSession")
+	case "unlock-session":
+		return sessionCall(b, orSelf(), "UnlockSession")
+	case "lock-sessions", "unlock-sessions":
+		if err := none(); err != nil {
+			return err
+		}
+		method := "LockSessions"
+		if o.cmd == "unlock-sessions" {
+			method = "UnlockSessions"
+		}
+		_, err := b.Call(login1Path, managerIface, method)
+		return err
+	case "terminate-session":
+		if err := need(1); err != nil {
+			return err
+		}
+		return sessionCall(b, o.args, "TerminateSession")
+	case "kill-session":
+		if err := need(1); err != nil {
+			return err
+		}
+		for _, a := range o.args {
+			_, id, err := resolveSession(b, a)
+			if err != nil {
+				return err
+			}
+			if _, err := b.Call(login1Path, managerIface, "KillSession", id, o.killWhom, int32(o.signal)); err != nil {
+				return err
+			}
+		}
+		return nil
+
+	case "user-status":
+		return eachOf(w, orSelf(), func(u string) error { return userStatus(w, b, u) })
+	case "show-user":
+		if len(o.args) == 0 {
+			return showObject(w, b, login1Path, managerIface, o)
+		}
+		return eachOf(w, o.args, func(u string) error {
+			uid, err := resolveUID(u)
+			if err != nil {
+				return err
+			}
+			p, err := userPath(b, uid)
+			if err != nil {
+				return err
+			}
+			return showObject(w, b, p, userIface, o)
+		})
+	case "enable-linger", "disable-linger":
+		for _, u := range orSelf() {
+			uid, err := resolveUID(u)
+			if err != nil {
+				return err
+			}
+			if _, err := b.Call(login1Path, managerIface, "SetUserLinger", uid, o.cmd == "enable-linger", false); err != nil {
+				return err
+			}
+		}
+		return nil
+	case "terminate-user", "kill-user":
+		if err := need(1); err != nil {
+			return err
+		}
+		for _, u := range o.args {
+			uid, err := resolveUID(u)
+			if err != nil {
+				return err
+			}
+			var cerr error
+			if o.cmd == "terminate-user" {
+				_, cerr = b.Call(login1Path, managerIface, "TerminateUser", uid)
+			} else {
+				_, cerr = b.Call(login1Path, managerIface, "KillUser", uid, int32(o.signal))
+			}
+			if cerr != nil {
+				return cerr
+			}
+		}
+		return nil
+
+	case "seat-status":
+		return eachOf(w, orSelf(), func(s string) error { return seatStatus(w, b, s) })
+	case "show-seat":
+		if len(o.args) == 0 {
+			return showObject(w, b, login1Path, managerIface, o)
+		}
+		return eachOf(w, o.args, func(s string) error {
+			p, _, err := resolveSeat(b, s)
+			if err != nil {
+				return err
+			}
+			return showObject(w, b, p, seatIface, o)
+		})
+	case "terminate-seat":
+		if err := need(1); err != nil {
+			return err
+		}
+		for _, s := range o.args {
+			if _, err := b.Call(login1Path, managerIface, "TerminateSeat", s); err != nil {
+				return err
+			}
+		}
+		return nil
+
+	case "attach", "flush-devices":
+		return fmt.Errorf("%s is not supported: slinit-logind manages seat0 only", o.cmd)
+	}
+	return fmt.Errorf("unknown command %q", o.cmd)
+}
+
+// eachOf runs fn for every item, a blank line between the outputs, as
+// loginctl separates several status blocks.
+func eachOf(w io.Writer, items []string, fn func(string) error) error {
+	for i, it := range items {
+		if i > 0 {
+			fmt.Fprintln(w)
+		}
+		if err := fn(it); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// sessionCall resolves each session (the caller's for "") and calls a
+// Manager method taking its id.
+func sessionCall(b login1, ids []string, method string) error {
+	for _, a := range ids {
+		_, id, err := resolveSession(b, a)
+		if err != nil {
+			return err
+		}
+		if _, err := b.Call(login1Path, managerIface, method, id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// resolveSession returns the object path and real id of a session; ""
+// means the caller's own ("auto", which login1 answers for the calling
+// process).
+func resolveSession(b login1, id string) (dbus.ObjectPath, string, error) {
+	if id == "" {
+		id = "auto"
+	}
+	body, err := b.Call(login1Path, managerIface, "GetSession", id)
+	if err != nil {
+		if id == "auto" {
+			return "", "", fmt.Errorf("no session given and the caller is not in one: %w", err)
+		}
+		return "", "", lookupError("session", id, err)
+	}
+	var p dbus.ObjectPath
+	if err := dbus.Store(body, &p); err != nil {
+		return "", "", err
+	}
+	props, err := b.GetAll(p, sessionIface)
+	if err != nil {
+		return "", "", err
+	}
+	real, _ := props["Id"].Value().(string)
+	if real == "" {
+		real = id
+	}
+	return p, real, nil
+}
+
+// resolveUID takes a uid, a user name, or "" for the caller.
+func resolveUID(s string) (uint32, error) {
+	if s == "" {
+		return uint32(os.Getuid()), nil
+	}
+	if n, err := strconv.ParseUint(s, 10, 32); err == nil {
+		return uint32(n), nil
+	}
+	u, err := user.Lookup(s)
+	if err != nil {
+		return 0, fmt.Errorf("unknown user %q", s)
+	}
+	n, err := strconv.ParseUint(u.Uid, 10, 32)
+	return uint32(n), err
+}
+
+func userPath(b login1, uid uint32) (dbus.ObjectPath, error) {
+	body, err := b.Call(login1Path, managerIface, "GetUser", uid)
+	if err != nil {
+		return "", lookupError("user", strconv.FormatUint(uint64(uid), 10), err)
+	}
+	var p dbus.ObjectPath
+	err = dbus.Store(body, &p)
+	return p, err
+}
+
+// resolveSeat returns a seat's path and name; "" is the seat of the
+// caller's session, or seat0 when that has none.
+func resolveSeat(b login1, name string) (dbus.ObjectPath, string, error) {
+	if name == "" {
+		name = "seat0"
+		if p, _, err := resolveSession(b, ""); err == nil {
+			if props, err := b.GetAll(p, sessionIface); err == nil {
+				if s := firstField(props["Seat"].Value()); s != "" {
+					name = s
+				}
+			}
+		}
+	}
+	body, err := b.Call(login1Path, managerIface, "GetSeat", name)
+	if err != nil {
+		return "", "", lookupError("seat", name, err)
+	}
+	var p dbus.ObjectPath
+	err = dbus.Store(body, &p)
+	return p, name, err
+}
+
+// lookupError words a failed GetSession/GetUser/GetSeat as loginctl
+// does. A NoSuch* error's text is only the name asked for on
+// slinit-logind and a sentence elsewhere, so the message is rebuilt from
+// the error name: org.freedesktop.login1.NoSuchSession as systemd names
+// it, or org.freedesktop.login1.Error.NoSuchSession as slinit-logind
+// does. Anything else keeps the daemon's text.
+func lookupError(kind, name string, err error) error {
+	var e dbus.Error
+	if errors.As(err, &e) && strings.HasPrefix(e.Name, "org.freedesktop.login1.") && strings.Contains(e.Name, ".NoSuch") {
+		return fmt.Errorf("no %s '%s' known", kind, name)
+	}
+	return fmt.Errorf("failed to get %s '%s': %w", kind, name, err)
+}

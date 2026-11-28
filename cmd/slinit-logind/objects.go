@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"time"
 
 	"github.com/godbus/dbus/v5"
 	"github.com/godbus/dbus/v5/introspect"
@@ -171,7 +172,7 @@ func sessionPropValues(rec SessionRecord) map[string]any {
 		"Id":                     rec.ID,
 		"User":                   userTuple(rec.UserID),
 		"Name":                   rec.UserName,
-		"Timestamp":              uint64(0),
+		"Timestamp":              createdAtUS(rec.CreatedAt),
 		"VTNr":                   rec.VTNr,
 		"Seat":                   seatTuple(rec.SeatID),
 		"TTY":                    rec.TTY,
@@ -193,6 +194,17 @@ func sessionPropValues(rec SessionRecord) map[string]any {
 		"Scope":                  rec.Scope,
 		"Desktop":                rec.Desktop,
 	}
+}
+
+// createdAtUS turns a record's created_at into login1's Timestamp:
+// microseconds since the epoch, 0 when unknown. It was 0 always, so
+// loginctl showed no "Since" line for any session or user.
+func createdAtUS(s string) uint64 {
+	t, err := time.Parse(time.RFC3339, s)
+	if err != nil || t.Unix() <= 0 {
+		return 0
+	}
+	return uint64(t.UnixMicro())
 }
 
 // sessionWritableProps are the ones a client may Set.
@@ -291,7 +303,7 @@ func (m *manager) registerUserObject(rec UserRecord) {
 			"UID":         {Value: rec.UID, Emit: prop.EmitConst},
 			"GID":         {Value: lookupGID(rec.UID), Emit: prop.EmitConst},
 			"Name":        {Value: rec.Name, Emit: prop.EmitConst},
-			"Timestamp":   {Value: uint64(0), Emit: prop.EmitConst},
+			"Timestamp":   {Value: createdAtUS(rec.CreatedAt), Emit: prop.EmitConst},
 			"RuntimePath": {Value: rec.RuntimePath, Emit: prop.EmitConst},
 			"Service":     {Value: "", Emit: prop.EmitConst},
 			"Slice":       {Value: rec.Slice, Emit: prop.EmitConst},

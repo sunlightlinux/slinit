@@ -1160,7 +1160,7 @@ System setup:
 **slinit-init-maker**(8), **slinit-seedrng**(8),
 **slinit-binfmt**(8), **slinit-sysctl**(8), **slinit-inetd**(8),
 **slinit-hostnamectl**(1), **slinit-timedatectl**(1),
-**slinit-localectl**(1), **slinit-hostnamed**(8),
+**slinit-localectl**(1), **slinit-loginctl**(1), **slinit-hostnamed**(8),
 **slinit-timedated**(8), **slinit-localed**(8).
 
 Compatibility with other init systems:

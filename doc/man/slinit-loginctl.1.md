@@ -1,0 +1,156 @@
+% SLINIT-LOGINCTL(1) slinit | Sunlight Linux
+% Ionut Nechita
+% 2026-11-28
+
+# NAME
+
+slinit-loginctl - query or control the login manager
+
+# SYNOPSIS
+
+**slinit-loginctl** [*OPTIONS*...] [*COMMAND*] [*ARG*...]
+
+# DESCRIPTION
+
+**slinit-loginctl** is systemd's **loginctl**(1) for slinit (since
+4.4.0). It is usually installed as **loginctl** too.
+
+Unlike **slinit-hostnamectl**(1) and **slinit-timedatectl**(1), which
+read their files directly, it is a client of *org.freedesktop.login1* on
+the system bus: sessions, users and seats exist only in the login
+manager, so every command asks **slinit-logind**(8). The same commands
+work against systemd-logind and elogind. Before it, a Sunlight system
+had **loginctl** only from the elogind package.
+
+What a command may change is decided by the login manager, not here: on
+**slinit-logind** a user may lock, activate or terminate their own
+sessions, and root anyone's (see **Who may call what** in
+**slinit-logind**(8)).
+
+With no *ID*, a session command acts on the caller's own session (the
+*auto* session of login1: the caller's, or failing that their user's
+graphical session), a user command on the caller's user, and a seat
+command on the seat of the caller's session, or *seat0*.
+
+# COMMANDS
+
+## Sessions
+
+**list-sessions**
+:   One line per session: id, uid, user, seat, leader process, class,
+    terminal, and whether it is idle. The default command.
+
+**session-status** [*ID*...]
+:   A readable summary of each session, followed by the processes in
+    its cgroup.
+
+**show-session** [*ID*...]
+:   The session's properties as *NAME=value*, or with no *ID* the login
+    manager's own.
+
+**activate** [*ID*]
+:   Bring the session to the foreground of its seat, switching VT.
+
+**lock-session** [*ID*...], **unlock-session** [*ID*...]
+:   Ask the session to lock or unlock its screen.
+
+**lock-sessions**, **unlock-sessions**
+:   The same for every session.
+
+**terminate-session** *ID*...
+:   End the session, killing its processes.
+
+**kill-session** *ID*...
+:   Send a signal (**--signal**, default *SIGTERM*) to the session's
+    processes, or only its leader with **--kill-whom=leader**.
+
+## Users
+
+**list-users**
+:   One line per logged-in user: uid, name, linger, state.
+
+**user-status** [*USER*...]
+:   A readable summary of each user, their sessions starred where one is
+    the user's graphical session.
+
+**show-user** [*USER*...]
+:   The user's properties, or with no *USER* the login manager's.
+
+**enable-linger** [*USER*...], **disable-linger** [*USER*...]
+:   Ask the login manager to keep the user's services after their last
+    logout. **slinit-logind** accepts the call from root and stores
+    nothing yet.
+
+**terminate-user** *USER*..., **kill-user** *USER*...
+:   End every session of the user, or signal all their processes.
+
+A *USER* is a name or a uid.
+
+## Seats
+
+**list-seats**
+:   The seats; on **slinit-logind** that is *seat0*.
+
+**seat-status** [*NAME*...]
+:   The seat's sessions, the active one starred.
+
+**show-seat** [*NAME*...]
+:   The seat's properties, or with no *NAME* the login manager's.
+
+**terminate-seat** *NAME*...
+:   End every session on the seat.
+
+**attach** and **flush-devices** are refused: **slinit-logind** manages
+*seat0* only.
+
+# OPTIONS
+
+**-p**, **--property**=*NAME*
+:   With a **show-** command, print only these properties. May be given
+    more than once, or as a comma-separated list.
+
+**--value**
+:   With a **show-** command, print the values without the names.
+
+**-a**, **--all**
+:   With a **show-** command, also print empty properties and those with
+    no text form.
+
+**-s**, **--signal**=*SIGNAL*
+:   The signal **kill-session** and **kill-user** send: a name, with or
+    without *SIG*, or a number.
+
+**--kill-whom**=**leader**|**all**
+:   Whom **kill-session** signals. Default *all*.
+
+**--no-legend**
+:   Leave out the header and the count from the lists.
+
+**--no-pager**, **--no-ask-password**, **-l**, **--full**
+:   Accepted and ignored: there is no pager, no password agent, and
+    nothing is shortened.
+
+**-H**, **--host**, **-M**, **--machine**
+:   Refused: only the local login manager is reachable.
+
+**-h**, **--help**; **--version**
+
+# OUTPUT
+
+The lists, **show-** output and the status headers are written as
+systemd 262's **loginctl** writes them, so scripts that parse one parse
+the other. Two differences: **show-** sorts the properties by name, and
+**-p** *A*,*B* prints both, which systemd 262 documents but does not do.
+
+# EXIT STATUS
+
+0 on success, 1 when the login manager refuses or fails a call or cannot
+be reached, or a command is given the wrong arguments, 2 when the
+options cannot be parsed.
+
+# SEE ALSO
+
+**slinit-logind**(8), **slinit-hostnamectl**(1),
+**slinit-timedatectl**(1), **slinit-localectl**(1)
+
+*loginctl*(1) from systemd is the reference.

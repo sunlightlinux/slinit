@@ -65,6 +65,7 @@ is for, followed by the invocations most worth knowing.
 | `slinit-hostnamed` | *org.freedesktop.hostname1* on the system bus, for GNOME's About panel, NetworkManager and bluetoothd; polkit-authorized | [slinit-hostnamed(8)](man/slinit-hostnamed.8.md) |
 | `slinit-localed` | *org.freedesktop.locale1* on the system bus, for GNOME's Region panel and the login screen's keyboard; polkit-authorized | [slinit-localed(8)](man/slinit-localed.8.md) |
 | `slinit-localectl` | Query and set the system locale and keyboard, without D-Bus | [slinit-localectl(1)](man/slinit-localectl.1.md) |
+| `slinit-loginctl` | systemd's `loginctl`: list and control sessions, users and seats through *org.freedesktop.login1* (`slinit-logind`) | [slinit-loginctl(1)](man/slinit-loginctl.1.md) |
 | [`slinit-cgtop`](#slinit-cgtop) | `top`-like viewer for the cgroup v2 tree | [slinit-cgtop(8)](man/slinit-cgtop.8.md) |
 
 ### OpenRC-compatible utilities

@@ -89,7 +89,8 @@ go test ./...
   `slinit-init-maker`, `slinit-resource`), and the D-Bus settings
   daemons with their CLIs (`slinit-timedated` / `slinit-timedatectl`,
   `slinit-hostnamed` / `slinit-hostnamectl`, `slinit-localed` /
-  `slinit-localectl`).
+  `slinit-localectl`), and `slinit-logind` with its client
+  `slinit-loginctl`.
 - `pkg/` - Core packages: `autofs`, `bootmode`, `catalog`, `checkpath`,
   `config`, `control`, `dbusservice`, `dinitwire`, `dissect`, `einfo`,
   `eventloop`, `features`, `fstab`, `hooks`, `hostname`, `journal`,

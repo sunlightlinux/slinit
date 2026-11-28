@@ -463,7 +463,8 @@ still running and holding *org.freedesktop.login1* with
 
 # SEE ALSO
 
-**slinit**(8), **slinitctl**(8), **slinit-service**(5)
+**slinit**(8), **slinitctl**(8), **slinit-service**(5),
+**slinit-loginctl**(1)
 
 *org.freedesktop.login1* is defined by systemd; **logind**(8) and
 **org.freedesktop.login1**(5) from that project are the reference.

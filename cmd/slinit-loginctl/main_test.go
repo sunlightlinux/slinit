@@ -1,0 +1,285 @@
+package main
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/godbus/dbus/v5"
+	"golang.org/x/sys/unix"
+)
+
+// fakeBus answers as slinit-logind would for two sessions: c2 (sluser on
+// seat0, the caller's) and c10 (root over ssh).
+type fakeBus struct {
+	calls []string
+	props map[dbus.ObjectPath]map[string]dbus.Variant
+}
+
+func newFakeBus() *fakeBus {
+	v := dbus.MakeVariant
+	return &fakeBus{props: map[dbus.ObjectPath]map[string]dbus.Variant{
+		"/org/freedesktop/login1/session/c2": {
+			"Id": v("c2"), "Name": v("sluser"), "User": v([]any{uint32(1000), dbus.ObjectPath("/org/freedesktop/login1/user/_1000")}),
+			"Seat": v([]any{"seat0", dbus.ObjectPath("/org/freedesktop/login1/seat/seat0")}), "VTNr": v(uint32(3)),
+			"TTY": v("tty3"), "Display": v(""), "Remote": v(false), "RemoteHost": v(""), "RemoteUser": v(""),
+			"Service": v("sddm"), "Type": v("wayland"), "Class": v("user"), "Desktop": v("KDE"),
+			"Leader": v(uint32(4242)), "State": v("active"), "Active": v(true), "IdleHint": v(false),
+			"IdleSinceHint": v(uint64(0)), "Timestamp": v(uint64(1795899165000000)), "Scope": v("/sys/fs/cgroup/c2"),
+		},
+		"/org/freedesktop/login1/session/c10": {
+			"Id": v("c10"), "Name": v("root"), "User": v([]any{uint32(0), dbus.ObjectPath("/org/freedesktop/login1/user/_0")}),
+			"Seat": v([]any{"", dbus.ObjectPath("/")}), "VTNr": v(uint32(0)), "TTY": v(""), "Remote": v(true),
+			"RemoteHost": v("192.168.0.1"), "RemoteUser": v(""), "Service": v("sshd"), "Type": v("tty"),
+			"Class": v("user"), "Leader": v(uint32(77)), "State": v("online"), "IdleHint": v(false),
+			"Timestamp": v(uint64(0)),
+		},
+		"/org/freedesktop/login1/user/_1000": {
+			"UID": v(uint32(1000)), "Name": v("sluser"), "State": v("active"), "Linger": v(false),
+			"Display":   v([]any{"c2", dbus.ObjectPath("/org/freedesktop/login1/session/c2")}),
+			"Sessions":  v([][]any{{"c7", dbus.ObjectPath("/x")}, {"c2", dbus.ObjectPath("/y")}}),
+			"Timestamp": v(uint64(0)), "RuntimePath": v("/run/user/1000"),
+		},
+		"/org/freedesktop/login1/seat/seat0": {
+			"Id":            v("seat0"),
+			"ActiveSession": v([]any{"c2", dbus.ObjectPath("/org/freedesktop/login1/session/c2")}),
+			"Sessions":      v([][]any{{"c2", dbus.ObjectPath("/y")}, {"c5", dbus.ObjectPath("/z")}}),
+			"CanTTY":        v(true),
+		},
+		"/org/freedesktop/login1": {
+			"HoldoffTimeoutUSec": v(uint64(30000000)), "IdleActionUSec": v(uint64(1800000000)),
+			"InhibitDelayMaxUSec": v(uint64(5000000)), "KillUserProcesses": v(false),
+			"PreparingForShutdownWithMetadata": v(map[string]dbus.Variant{"preparing": v(false)}),
+		},
+	}}
+}
+
+func (f *fakeBus) Call(p dbus.ObjectPath, iface, method string, args ...any) ([]any, error) {
+	f.calls = append(f.calls, strings.TrimSpace(fmt.Sprintln(append([]any{method}, args...)...)))
+	switch method {
+	case "ListSessions":
+		return []any{[]sessionRow{
+			{"c2", 1000, "sluser", "seat0", "/org/freedesktop/login1/session/c2"},
+			{"c10", 0, "root", "", "/org/freedesktop/login1/session/c10"},
+		}}, nil
+	case "ListUsers":
+		return []any{[]userRow{{1000, "sluser", "/org/freedesktop/login1/user/_1000"}}}, nil
+	case "ListSeats":
+		return []any{[]seatRow{{"seat0", "/org/freedesktop/login1/seat/seat0"}}}, nil
+	case "GetSession":
+		id := args[0].(string)
+		if id == "auto" || id == "self" {
+			id = "c2"
+		}
+		p := dbus.ObjectPath("/org/freedesktop/login1/session/" + id)
+		if _, ok := f.props[p]; !ok {
+			return nil, dbus.Error{Name: "org.freedesktop.login1.NoSuchSession", Body: []any{"No session '" + id + "' known"}}
+		}
+		return []any{p}, nil
+	case "GetUser":
+		return []any{dbus.ObjectPath(fmt.Sprintf("/org/freedesktop/login1/user/_%d", args[0].(uint32)))}, nil
+	case "GetSeat":
+		return []any{dbus.ObjectPath("/org/freedesktop/login1/seat/" + args[0].(string))}, nil
+	}
+	return nil, nil
+}
+
+func (f *fakeBus) GetAll(p dbus.ObjectPath, iface string) (map[string]dbus.Variant, error) {
+	if m, ok := f.props[p]; ok {
+		return m, nil
+	}
+	return nil, errors.New("no object " + string(p))
+}
+
+func run(t *testing.T, b *fakeBus, args ...string) string {
+	t.Helper()
+	o, err := parseArgs(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := dispatch(&out, b, o); err != nil {
+		t.Fatalf("%v: %v", args, err)
+	}
+	return out.String()
+}
+
+func TestParseArgs(t *testing.T) {
+	o, err := parseArgs(nil)
+	if err != nil || o.cmd != "list-sessions" || o.signal != unix.SIGTERM || o.killWhom != "all" {
+		t.Fatalf("defaults: %+v %v", o, err)
+	}
+	o, err = parseArgs([]string{"show-session", "c2", "-p", "Id,Name", "--property=Seat", "-pTTY", "--value", "-s", "kill", "--kill-whom=leader", "--no-pager"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o.cmd != "show-session" || !reflect.DeepEqual(o.args, []string{"c2"}) ||
+		!reflect.DeepEqual(o.property, []string{"Id", "Name", "Seat", "TTY"}) || !o.value ||
+		o.signal != unix.SIGKILL || o.killWhom != "leader" {
+		t.Errorf("parsed %+v", o)
+	}
+	for _, s := range []string{"9", "SIGKILL", "KILL", "kill"} {
+		if sig, err := parseSignal(s); err != nil || sig != unix.SIGKILL {
+			t.Errorf("parseSignal(%q) = %v, %v", s, sig, err)
+		}
+	}
+	for _, bad := range [][]string{{"-s", "NOPE"}, {"--kill-whom", "some"}, {"-H", "host"}, {"--machine=x"}, {"--bogus"}, {"-p"}} {
+		if _, err := parseArgs(bad); err == nil {
+			t.Errorf("parseArgs(%v) accepted", bad)
+		}
+	}
+}
+
+// The tables match systemd 262's loginctl byte for byte: numbers right-
+// aligned, ids sorted as strings, and the footer always plural.
+func TestListOutput(t *testing.T) {
+	b := newFakeBus()
+	want := `SESSION  UID USER   SEAT  LEADER CLASS TTY  IDLE SINCE
+    c10    0 root   -     77     user  -    no   -
+     c2 1000 sluser seat0 4242   user  tty3 no   -
+
+2 sessions listed.
+`
+	if got := run(t, b, "list-sessions"); got != want {
+		t.Errorf("list-sessions:\n%s\nwant:\n%s", got, want)
+	}
+	if got := run(t, b, "list-users"); got != " UID USER   LINGER STATE\n1000 sluser no     active\n\n1 users listed.\n" {
+		t.Errorf("list-users:\n%q", got)
+	}
+	if got := run(t, b, "list-seats", "--no-legend"); got != "seat0\n" {
+		t.Errorf("list-seats --no-legend: %q", got)
+	}
+}
+
+func TestShow(t *testing.T) {
+	b := newFakeBus()
+	got := run(t, b, "show-session", "c2")
+	for _, line := range []string{"Id=c2", "Seat=seat0", "User=1000", "Remote=no", "Active=yes", "VTNr=3",
+		"Timestamp=" + time.UnixMicro(1795899165000000).Format("Mon 2006-01-02 15:04:05 MST")} {
+		if !strings.Contains(got, line+"\n") {
+			t.Errorf("show-session lacks %q:\n%s", line, got)
+		}
+	}
+	if strings.Contains(got, "Display=") {
+		t.Errorf("an empty value was shown without --all:\n%s", got)
+	}
+	if !strings.Contains(run(t, b, "show-session", "c2", "-a"), "Display=\n") {
+		t.Error("--all did not show the empty Display")
+	}
+	if got := run(t, b, "show-session", "c2", "-p", "Name", "--value"); got != "sluser\n" {
+		t.Errorf("--value: %q", got)
+	}
+	if got := run(t, b, "show-user", "1000", "-p", "Sessions", "-p", "Display"); got != "Display=c2\nSessions=c7 c2\n" {
+		t.Errorf("show-user: %q", got)
+	}
+	mgr := run(t, b, "show-session")
+	for _, line := range []string{"HoldoffTimeoutUSec=30s", "IdleActionUSec=30min", "InhibitDelayMaxUSec=5s", "KillUserProcesses=no"} {
+		if !strings.Contains(mgr, line+"\n") {
+			t.Errorf("manager show lacks %q:\n%s", line, mgr)
+		}
+	}
+	if strings.Contains(mgr, "PreparingForShutdownWithMetadata") {
+		t.Error("an unprintable value was shown without --all")
+	}
+}
+
+func TestStatus(t *testing.T) {
+	b := newFakeBus()
+	dir := t.TempDir()
+	oldNow, oldProc, oldCg := now, procRoot, cgroupRoot
+	t.Cleanup(func() { now, procRoot, cgroupRoot = oldNow, oldProc, oldCg })
+	now = func() time.Time { return time.UnixMicro(1795899165000000).Add(37*time.Hour + 5*time.Minute) }
+	procRoot = filepath.Join(dir, "proc")
+	cgroupRoot = filepath.Join(dir, "cg")
+	for pid, cmd := range map[string]string{"4242": "sddm-helper", "4300": "kwin_wayland"} {
+		os.MkdirAll(filepath.Join(procRoot, pid), 0o755)
+		os.WriteFile(filepath.Join(procRoot, pid, "comm"), []byte(cmd+"\n"), 0o644)
+		os.WriteFile(filepath.Join(procRoot, pid, "cmdline"), []byte("/usr/bin/"+cmd+"\x00--x\x00"), 0o644)
+	}
+	os.MkdirAll(filepath.Join(cgroupRoot, "c2"), 0o755)
+	os.WriteFile(filepath.Join(cgroupRoot, "c2", "cgroup.procs"), []byte("4300\n4242\n"), 0o644)
+	b.props["/org/freedesktop/login1/session/c2"]["Scope"] = dbus.MakeVariant(filepath.Join(cgroupRoot, "c2"))
+
+	since := time.UnixMicro(1795899165000000).Format("Mon 2006-01-02 15:04:05 MST")
+	want := "c2 - sluser (1000)\n" +
+		"  Since: " + since + "; 1 day 13h ago\n" +
+		"  State: active\n" +
+		" Leader: 4242 (sddm-helper)\n" +
+		"   Seat: seat0; vc3\n" +
+		"    TTY: tty3\n" +
+		" Remote: no\n" +
+		"Service: sddm\n" +
+		"   Type: wayland\n" +
+		"  Class: user\n" +
+		"Desktop: KDE\n" +
+		"   Idle: no\n" +
+		"   Unit: " + filepath.Join(cgroupRoot, "c2") + "\n" +
+		"         ├─4242 /usr/bin/sddm-helper --x\n" +
+		"         └─4300 /usr/bin/kwin_wayland --x\n"
+	if got := run(t, b, "session-status"); got != want {
+		t.Errorf("session-status:\n%s\nwant:\n%s", got, want)
+	}
+	if got := run(t, b, "session-status", "c10"); !strings.Contains(got, " Remote: 192.168.0.1\n") || strings.Contains(got, "Since") {
+		t.Errorf("remote session:\n%s", got)
+	}
+	if got := run(t, b, "user-status", "1000"); got != "sluser (1000)\n   State: active\nSessions: c7 *c2\n  Linger: no\n" {
+		t.Errorf("user-status:\n%q", got)
+	}
+	if got := run(t, b, "seat-status"); got != "seat0\nSessions: *c2 c5\n" {
+		t.Errorf("seat-status:\n%q", got)
+	}
+	// A scope outside the cgroup tree lists no processes, even where a
+	// cgroup.procs file exists.
+	outside := filepath.Join(dir, "outside")
+	os.MkdirAll(outside, 0o755)
+	os.WriteFile(filepath.Join(outside, "cgroup.procs"), []byte("4242\n"), 0o644)
+	b.props["/org/freedesktop/login1/session/c2"]["Scope"] = dbus.MakeVariant(outside)
+	if got := run(t, b, "session-status", "c2"); strings.Contains(got, "├─") || strings.Contains(got, "└─") {
+		t.Errorf("listed processes outside the cgroup tree:\n%s", got)
+	}
+}
+
+// Session commands act on the session's real id (auto resolved first),
+// and the signal and whom reach KillSession.
+func TestActions(t *testing.T) {
+	b := newFakeBus()
+	run(t, b, "lock-session")
+	run(t, b, "kill-session", "c10", "-s", "HUP", "--kill-whom", "leader")
+	run(t, b, "terminate-user", "1000")
+	run(t, b, "kill-user", "0", "--signal=9")
+	run(t, b, "enable-linger", "1000")
+	var acts []string
+	for _, c := range b.calls {
+		if !strings.HasPrefix(c, "GetSession") {
+			acts = append(acts, c)
+		}
+	}
+	want := []string{"LockSession c2", "KillSession c10 leader 1", "TerminateUser 1000", "KillUser 0 9", "SetUserLinger 1000 true false"}
+	if !reflect.DeepEqual(acts, want) {
+		t.Errorf("calls %q, want %q", acts, want)
+	}
+	for _, bad := range [][]string{{"terminate-session"}, {"kill-user"}, {"list-sessions", "x"}, {"attach", "seat1", "/dev/x"}, {"frobnicate"}} {
+		o, _ := parseArgs(bad)
+		if err := dispatch(&bytes.Buffer{}, newFakeBus(), o); err == nil {
+			t.Errorf("%v accepted", bad)
+		}
+	}
+	o, _ := parseArgs([]string{"session-status", "c99"})
+	if err := dispatch(&bytes.Buffer{}, newFakeBus(), o); err == nil || err.Error() != "no session 'c99' known" {
+		t.Errorf("unknown session: %v", err)
+	}
+}
+
+func TestFormatTimespan(t *testing.T) {
+	for us, want := range map[uint64]string{0: "0", 30000000: "30s", 1800000000: "30min", 5400000000: "1h 30min", 1500: "1ms 500us", ^uint64(0): "infinity"} {
+		if got := formatTimespan(us); got != want {
+			t.Errorf("formatTimespan(%d) = %q, want %q", us, got, want)
+		}
+	}
+}

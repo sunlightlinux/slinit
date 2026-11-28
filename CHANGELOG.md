@@ -24,6 +24,28 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+### Added
+
+- **`slinit-loginctl`, systemd's `loginctl` for slinit-logind.** Until
+  now `loginctl` came only from the elogind package, which Sunlight is
+  dropping. It is a client of `org.freedesktop.login1`: `list-sessions`,
+  `list-users`, `list-seats`, `session-status`, `user-status`,
+  `seat-status`, `show-session`/`show-user`/`show-seat` (`-p`, `--value`,
+  `--all`), `activate`, `lock-session(s)`, `unlock-session(s)`,
+  `terminate-session`/`-user`/`-seat`, `kill-session`/`-user`
+  (`--signal`, `--kill-whom`) and `enable-`/`disable-linger`. With no
+  argument a session command acts on the caller's own session. The lists,
+  `show-` output and status headers were compared against systemd 262's
+  `loginctl` on a systemd-logind host and match it, except that `show-`
+  sorts the properties by name. Installed as `loginctl` by the package.
+
+### Fixed
+
+- **`slinit-logind` reported every session's and user's `Timestamp` as
+  0**, so `loginctl session-status` had no "Since" line and clients
+  could not tell when a session began. It is now the time the session or
+  user record was created, in microseconds, as login1 defines it.
+
 ## [4.3.0] — 2026-11-28
 
 **`slinit-logind` no longer needs the elogind package installed beside

@@ -81,3 +81,19 @@ func TestSessionIDSkipsLiveSessions(t *testing.T) {
 		t.Errorf("allocated %s, which a live session holds", id)
 	}
 }
+
+// A session's and user's Timestamp is when it was created, in µs, not 0.
+func TestCreatedAtTimestamp(t *testing.T) {
+	if got := createdAtUS("2026-11-28T20:52:45Z"); got != 1795899165000000 {
+		t.Errorf("createdAtUS = %d", got)
+	}
+	for _, bad := range []string{"", "yesterday", "1970-01-01T00:00:00Z"} {
+		if got := createdAtUS(bad); got != 0 {
+			t.Errorf("createdAtUS(%q) = %d, want 0", bad, got)
+		}
+	}
+	v := sessionPropValues(SessionRecord{ID: "c1", CreatedAt: "2026-11-28T20:52:45Z"})
+	if v["Timestamp"] != uint64(1795899165000000) {
+		t.Errorf("session Timestamp = %v", v["Timestamp"])
+	}
+}
