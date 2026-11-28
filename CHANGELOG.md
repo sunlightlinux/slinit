@@ -24,6 +24,16 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+## [4.4.0] — 2026-11-28
+
+**`loginctl` without elogind.** `slinit-loginctl` is systemd's
+`loginctl` for `slinit-logind`, and the package installs it as
+`loginctl`; it was the last tool Sunlight took from the elogind
+package. `slinit-logind` now sends systemd-logind's D-Bus error names
+and reports when each session and user began. A minor release, not a
+patch: it adds a command, and clients matching the old error names must
+match systemd's. The control protocol stays at version 7.
+
 ### Added
 
 - **`slinit-loginctl`, systemd's `loginctl` for slinit-logind.** Until
