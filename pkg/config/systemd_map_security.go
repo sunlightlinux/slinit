@@ -783,9 +783,10 @@ func secKeyringMode(cfg *SystemdConfig, key, val string) []SystemdWarning {
 
 // secLoginEnvironment maps SetLoginEnvironment=. yes sets $HOME,
 // $LOGNAME and $SHELL even for root, which slinit's export-passwd-vars
-// does from run-as (or slinit's own user). no matches slinit's default.
-// Empty is systemd's "auto" (set them when User= is given), which
-// slinit does not do; the User= mapping is where that belongs.
+// does from run-as (or slinit's own user). Empty is systemd's "auto"
+// (set them when User= is given), which slinit does by default for a
+// non-root run-as since 4.2.0. no is taken as auto: slinit has no way
+// to leave them out for a run-as user.
 func secLoginEnvironment(cfg *SystemdConfig, key, val string) []SystemdWarning {
 	v := secValue(val)
 	on, err := secBool(v)

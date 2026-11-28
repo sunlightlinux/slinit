@@ -475,6 +475,7 @@ green shards. Run it yourself after touching anything in `lib/`.
 | 343 | ip-filter | `ip-address-deny = any` + `ip-address-allow = 127.0.0.1`: 127.0.0.1 answers ping, 127.0.0.2 (the loopback too) does not, netlink still works; `ip-address-deny = 127.0.0.2` alone blocks only it; no filter reaches both; a reload removing the filter + restart on a kept cgroup lifts it (fails with the filter not attached, and with the old one not detached) |
 | 344 | mounts-for | /etc/fstab names /mnt/t344 (noauto): a service with `assert-mounts-for = /mnt/t344/data` fails to start until it is mounted, then starts; one asserting a path with no fstab mount point on the way starts (fails with the check always holding) |
 | 345 | keyring-mode | a service with `keyring-mode = private`, run after one without it, sees a `_ses` keyring in /proc/keys the first did not: a session keyring of its own (fails with the keyring not joined) |
+| 346 | run-as-login-env | a service with `run-as = daemon` sees HOME, USER, LOGNAME and SHELL from daemon's passwd entry, in its main command and its stop-command; `environment = HOME=/srv/own` wins over the default; a root service keeps PID 1's HOME (fails before 4.2.0: `HOME=/`) |
 
 ## How It Works
 

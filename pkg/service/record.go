@@ -2973,6 +2973,7 @@ func (sr *ServiceRecord) ApplyProcessAttrs(params *process.ExecParams) {
 	}
 
 	params.InheritEnv = sr.inheritedEnvFilter()
+	params.Env = sr.withDefaultEnv(params.Env, params.RunAsUID, params.InheritEnv)
 
 	// Inject dinit-compatible query env vars
 	params.Env = append(params.Env, "SLINIT_SERVICENAME="+sr.serviceName)

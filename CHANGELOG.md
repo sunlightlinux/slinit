@@ -24,6 +24,29 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+### Changed
+
+- **A service with `run-as` gets the user's `HOME`, `USER`, `LOGNAME`
+  and `SHELL`**, from its `/etc/passwd` entry, as systemd sets them for
+  `User=`. A service's environment was slinit's own, and PID 1's holds
+  `HOME=/`, so a daemon that keeps its files under `$HOME` (znc,
+  upmpdcli) looked in `/` instead of the user's home; under runit, whose
+  `runsvdir` starts with an empty environment, it had found its home
+  through `getpwuid`. A service with no `PATH` at all, with or without
+  `run-as`, now gets systemd's default
+  `/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`. These rank below
+  every variable slinit sets (the global environment, `environment`,
+  `env-file`, `env-dir`, `env-generator`, `export-passwd-vars`,
+  `slinitctl setenv`) and above only what the process inherits from
+  slinit; `unset-environment` removes them. The main command and every
+  command run for the service with its credentials (pre-start, stop,
+  finish, ready-check, the other hooks and checks, the env-generator)
+  get them. A root service, and a UID with no `/etc/passwd` entry, are
+  otherwise unchanged. *Compat:* a `run-as` service that relied on
+  `HOME=/`, or a service that relied on having no `PATH`, now sees the
+  user's home or the default `PATH`; `environment = HOME=/` or
+  `unset-environment = PATH` brings the old value back.
+
 ## [4.1.1] — 2026-11-28
 
 **A fix release on the 4.1 line.** `slinit-logind` no longer leaves an

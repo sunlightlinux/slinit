@@ -1,0 +1,119 @@
+package service
+
+import (
+	"bufio"
+	"fmt"
+	"os"
+	"strconv"
+	"strings"
+)
+
+// defaultServicePath is the PATH a service gets when neither slinit's
+// own environment nor the service's has one: systemd's default for a
+// system whose /bin and /sbin are not links into /usr (Alpine), and the
+// one slinit-nspawn and the D-Bus activator already use. Without /bin
+// and /sbin a service on such a system could not find sh or mount.
+const defaultServicePath = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+
+// passwdEntry is what the environment defaults take from a user's
+// passwd entry.
+type passwdEntry struct {
+	name, home, shell string
+}
+
+// lookupPasswd finds uid's passwd entry. A variable so tests do not
+// depend on the host's /etc/passwd.
+var lookupPasswd = func(uid uint32) (passwdEntry, error) {
+	f, err := os.Open("/etc/passwd")
+	if err != nil {
+		return passwdEntry{}, err
+	}
+	defer f.Close()
+	return findPasswdEntry(bufio.NewScanner(f), uid)
+}
+
+// findPasswdEntry scans passwd(5) lines for uid.
+func findPasswdEntry(sc *bufio.Scanner, uid uint32) (passwdEntry, error) {
+	want := strconv.FormatUint(uint64(uid), 10)
+	for sc.Scan() {
+		fields := strings.Split(sc.Text(), ":")
+		if len(fields) < 7 || fields[2] != want {
+			continue
+		}
+		return passwdEntry{name: fields[0], home: fields[5], shell: fields[6]}, nil
+	}
+	if err := sc.Err(); err != nil {
+		return passwdEntry{}, err
+	}
+	return passwdEntry{}, fmt.Errorf("uid %d not in /etc/passwd", uid)
+}
+
+// withDefaultEnv adds to env, the service's own variables, the defaults
+// systemd gives a unit (systemd.exec(5)): for a non-root run-as user,
+// HOME, USER, LOGNAME and SHELL from its passwd entry, and PATH when
+// the process would have none. They rank below every variable slinit
+// sets for the service (global env, environment, env-file, env-dir,
+// env-generator, setenv, export-passwd-vars) and above only what the
+// process inherits from slinit, which held HOME=/ for every service.
+// keep is the filter on that inheritance (nil keeps everything);
+// unset-environment removes a default as it does any variable.
+//
+// env is never modified in place: it may be a start's cached slice.
+func (sr *ServiceRecord) withDefaultEnv(env []string, uid uint32, keep func(string) bool) []string {
+	_, inherited := os.LookupEnv("PATH")
+	inheritedPath := inherited && (keep == nil || keep("PATH"))
+	return defaultEnv(env, uid, inheritedPath, sr.UnsetEnvironment(), lookupPasswd)
+}
+
+// defaultEnv is withDefaultEnv with its impure inputs passed in.
+func defaultEnv(env []string, uid uint32, inheritedPath bool, unset []string,
+	lookup func(uint32) (passwdEntry, error)) []string {
+	has := func(name string) bool {
+		for _, n := range unset {
+			if n == name {
+				return true // unset-environment: leave it out
+			}
+		}
+		prefix := name + "="
+		for _, kv := range env {
+			if strings.HasPrefix(kv, prefix) {
+				return true
+			}
+		}
+		return false
+	}
+	var add []string
+	if uid != 0 {
+		// No entry (a dynamic-user UID, a user only NSS knows): the
+		// environment stays as it was; the start goes ahead.
+		if pw, err := lookup(uid); err == nil {
+			for _, kv := range [...][2]string{
+				{"HOME", pw.home}, {"USER", pw.name}, {"LOGNAME", pw.name}, {"SHELL", pw.shell},
+			} {
+				if kv[1] != "" && !has(kv[0]) {
+					add = append(add, kv[0]+"="+kv[1])
+				}
+			}
+		}
+	}
+	if !inheritedPath && !has("PATH") {
+		add = append(add, "PATH="+defaultServicePath)
+	}
+	if len(add) == 0 {
+		return env
+	}
+	// Defaults first: os/exec keeps the last of a name, and nothing in
+	// env shares one with them anyway.
+	out := make([]string, 0, len(add)+len(env))
+	out = append(out, add...)
+	return append(out, env...)
+}
+
+// envRunAsUID is the UID the service's commands run as, 0 for slinit's
+// own (root under PID 1).
+func (sr *ServiceRecord) envRunAsUID() uint32 {
+	if r, ok := sr.self.(interface{ effectiveRunAsUID() uint32 }); ok {
+		return r.effectiveRunAsUID()
+	}
+	return 0
+}

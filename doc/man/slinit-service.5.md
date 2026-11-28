@@ -340,6 +340,11 @@ what tells you the oldest slinit your configuration will run on. See
     still does not resolve then, the start fails; the service never
     falls back to slinit's own credentials (root, under PID 1).
 
+    With a non-root *user*, the service's environment gets *HOME*,
+    *USER*, *LOGNAME* and *SHELL* from that user's `/etc/passwd` entry
+    (since 4.2.0), as systemd sets them for *User=*; see "Default
+    variables" under ENVIRONMENT.
+
 **supplementary-groups**=*grp1* [*grp2*...]
 :   Space-separated list of group names (or numeric GIDs) installed
     as the child's supplementary group set before the **run-as** drop.
@@ -596,6 +601,35 @@ service's **run-as** user.
 :   Same as **standard-input-text** but the payload is base64-
     encoded so arbitrary bytes (including NULs) can be embedded.
     *+=* concatenates decoded bytes.
+
+**Default variables** (since 4.2.0)
+:   A service's process inherits slinit's own environment, which for
+    PID 1 is what the kernel and the initramfs left: *HOME=/*, perhaps a
+    *PATH*. On top of it slinit sets, as systemd does (systemd.exec(5),
+    "Environment variables in spawned processes"):
+
+    * *HOME*, *USER*, *LOGNAME* and *SHELL* from the `/etc/passwd`
+      entry of the **run-as** user, when there is one and it is not
+      root. Before 4.2.0 such a service saw slinit's *HOME=/*, so a
+      daemon that keeps its files under *$HOME* looked in `/`. A UID
+      with no `/etc/passwd` entry (a **dynamic-user** one, a user only
+      NSS knows) gets none of them, and the start goes ahead.
+    * *PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin* when the
+      process would otherwise have no *PATH* at all, with or without
+      **run-as**. A *PATH* from anywhere, slinit's own included, is left
+      as it is.
+
+    These defaults rank lowest among the variables slinit sets: slinit's
+    global environment (**\--env-file**, **slinitctl setenv-global**),
+    **environment**, **env-file**, **env-dir**, **env-generator**,
+    **load-options** = *export-passwd-vars* and **slinitctl setenv** all
+    win over them; they win only over what is inherited from slinit.
+    **pass-environment** does not filter them; **unset-environment**
+    removes them like any other variable. They reach every command run
+    for the service with its credentials: the main command,
+    **pre-start-command**, **stop-command**, **finish-command**,
+    **ready-check-command**, the other hooks and checks, and the
+    **env-generator** itself.
 
 **setenv** is also exposed at runtime via **slinitctl**(8).
 

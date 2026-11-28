@@ -2883,6 +2883,9 @@ func (s *ProcessService) runEnvGenerator(parent context.Context) (map[string]str
 	defer cancel()
 	cmd := newHookCmd(ctx, []string{s.envGenerator})
 	s.applyRunAs(cmd)
+	// slinit's whole environment, as before, plus the run-as user's
+	// HOME and the rest (withDefaultEnv): the generator runs as that user.
+	cmd.Env = process.InheritedEnv(s.Record().withDefaultEnv(nil, s.effectiveRunAsUID(), nil), nil)
 	out := &cappedBuffer{max: envGeneratorMaxOutput}
 	cmd.Stdout = out
 	if err := annotateHookTimeout(process.RunAdhoc(cmd), ctx, timeout); err != nil {

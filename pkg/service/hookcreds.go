@@ -88,9 +88,11 @@ func (s *BGProcessService) prepareHookCmdLocked(cmd *exec.Cmd) {
 // for the service: slinit's own variables, filtered by pass-environment
 // and unset-environment, then env. It is how process.StartProcess builds
 // the environment of the service's process; a hook given env alone lost
-// PATH, HOME and everything else slinit has.
+// PATH, HOME and everything else slinit has. The defaults
+// (withDefaultEnv) go between the two, as for the service's process.
 func (sr *ServiceRecord) withInheritedEnv(env []string) []string {
-	return process.InheritedEnv(env, sr.inheritedEnvFilter())
+	keep := sr.inheritedEnvFilter()
+	return process.InheritedEnv(sr.withDefaultEnv(env, sr.envRunAsUID(), keep), keep)
 }
 
 // setRunAsCredential is ProcessService.applyRunAs for the types that
