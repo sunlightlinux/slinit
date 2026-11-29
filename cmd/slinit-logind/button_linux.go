@@ -90,6 +90,8 @@ type buttonWatcher struct {
 	pressed map[uint16]*time.Timer
 
 	stop chan struct{}
+	// done is closed when run returns; nil when it never started.
+	done chan struct{}
 }
 
 func newButtonWatcher(m *manager, cfg buttonConfig) *buttonWatcher {
@@ -120,11 +122,21 @@ func (w *buttonWatcher) Start() {
 		return
 	}
 	w.armHoldoff()
-	go w.run()
+	w.done = make(chan struct{})
+	go func() {
+		defer close(w.done)
+		w.run()
+	}()
 }
 
+// Stop ends the watcher and waits for its loop to return (at most one
+// poll interval), so a watcher started after it — a reload — never
+// handles the same key press as this one.
 func (w *buttonWatcher) Stop() {
 	close(w.stop)
+	if w.done != nil {
+		<-w.done
+	}
 	w.forgetPresses()
 }
 

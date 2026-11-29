@@ -422,9 +422,9 @@ HandlePowerKey=poweroff
 HoldoffTimeoutSec=30
 ```
 
-Then restart the daemon: `slinitctl restart logind` (the service is
-named `logind` in slinit-services; the binary is `slinit-logind`). It reads the
-file once at start-up. If a value does not parse it says so on stderr and
+Then tell the daemon: `slinitctl signal HUP logind` re-reads it (the
+service is named `logind` in slinit-services; the binary is
+`slinit-logind`), as does `slinitctl restart logind`. If a value does not parse it says so on stderr and
 keeps the default, so check the log rather than assuming it took.
 
 `slinit-loginctl show-session` with no session id (installed as

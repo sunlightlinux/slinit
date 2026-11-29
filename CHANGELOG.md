@@ -257,6 +257,10 @@ verified with `git tag -v`.
 - **`slinit-loginctl --json=pretty|short`** for `list-sessions`,
   `list-users` and `list-seats`, as `loginctl --json` prints them, so a
   script or an agent does not have to parse a table.
+- **`slinit-logind` re-reads its configuration** on `SIGHUP` and on the
+  manager's `Reload` (root only), which answered success and re-read
+  nothing: an edited `logind.conf` or `sleep.conf` needed a restart. The
+  key watcher and the idle loop restart with the new settings.
 - **`ListSessionsEx`**, systemd 256's `ListSessions` with each session's
   leader, class, TTY and idleness, which newer `loginctl` asks first.
 - **`Seat.SwitchToNext` and `SwitchToPrevious` switch.** They answered

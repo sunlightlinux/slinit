@@ -225,6 +225,8 @@ func (m *manager) suspendThenHibernate(state string, delay time.Duration) *dbus.
 
 // sleepConf is sleep.conf as read, or the defaults.
 func (m *manager) sleepConf() sleepConfig {
+	m.cfgMu.RLock()
+	defer m.cfgMu.RUnlock()
 	if m.sleepCfg == nil {
 		return defaultSleepConfig()
 	}

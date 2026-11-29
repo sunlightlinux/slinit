@@ -181,7 +181,18 @@ type manager struct {
 	// for meanwhile is refused (sleep.go). Guarded by mu.
 	sleeping bool
 
-	// buttons is the lid/power-key configuration, read once at start.
+	// cfgMu guards buttons and sleepCfg, which Reload and SIGHUP
+	// replace while the watchers and handlers read them.
+	cfgMu sync.RWMutex
+
+	// watchMu guards the running button watcher and idle loop, which a
+	// reload stops and starts again with the new configuration.
+	watchMu  sync.Mutex
+	watcher  *buttonWatcher
+	idleStop chan struct{}
+
+	// buttons is the lid/power-key configuration, read at start and on
+	// a reload.
 	// The Handle* properties report it, so it has to be reachable from
 	// the property getters as well as the watcher.
 	buttons buttonConfig
@@ -625,11 +636,16 @@ func (m *manager) CanSleep(sender dbus.Sender) (string, *dbus.Error) {
 	return m.canAnswer(sender, m.sleepCapability("Sleep"), "Sleep"), nil
 }
 
-// Reload is called by `loginctl reload` (used e.g. by
-// /etc/gdm/custom.conf edits when the operator drops in new drop-ins).
-// We have no persistent config to re-read yet, so this is a no-op
-// success — clients that call it expect ACK, not implementation.
-func (m *manager) Reload() *dbus.Error { return nil }
+// Reload re-reads logind.conf and sleep.conf (reload.go). It answered
+// success and re-read nothing, so an edited logind.conf took a daemon
+// restart. Root's, as is every other configuration change.
+func (m *manager) Reload(sender dbus.Sender) *dbus.Error {
+	if err := m.authorize(sender, noGoodUser, "Reload"); err != nil {
+		return err
+	}
+	m.reloadConfig()
+	return nil
+}
 
 // Can<Op> methods answer whether the corresponding action would work for
 // the caller asking: "yes", "no", "challenge" (an agent would ask for a
@@ -749,6 +765,8 @@ func (m *manager) Inhibit(sender dbus.Sender, what, who, why, mode string) (dbus
 // care — reports the all-"ignore" defaults rather than a zero value
 // whose empty strings would fail the signature check.
 func (m *manager) buttonCfg() buttonConfig {
+	m.cfgMu.RLock()
+	defer m.cfgMu.RUnlock()
 	if m.buttons.PowerKey == "" {
 		return defaultButtonConfig()
 	}
@@ -1006,18 +1024,11 @@ func main() {
 	}
 	m.rehydrateObjects()
 
-	// Lid and power-key watcher. A no-op unless something is configured,
-	// so a machine with no logind.conf holds no input descriptors.
-	buttons := newButtonWatcher(m, m.buttons)
-	buttons.Start()
-	defer buttons.Stop()
-	// IdleAction and StopIdleSessionSec=, when configured; nothing
-	// polls otherwise.
-	if m.buttons.IdleAction != actionIgnore || m.buttons.StopIdleSession > 0 {
-		stopIdle := make(chan struct{})
-		defer close(stopIdle)
-		go m.runIdleAction(stopIdle)
-	}
+	// The lid/power-key watcher and the idle loop (reload.go): each a
+	// no-op unless configured, so a machine with no logind.conf holds no
+	// input descriptors and polls nothing.
+	m.startWatchers()
+	defer m.stopWatchers()
 	// Session state lives in /run, so it outlives us. Drop whatever
 	// belongs to a leader that is already gone, and watch the leaders
 	// that are still alive.
@@ -1066,11 +1077,19 @@ func main() {
 	// error, so the supervisor starts us again: staying up without it
 	// left the machine with no login1 until a reboot.
 	sig := make(chan os.Signal, 1)
-	signal.Notify(sig, syscall.SIGTERM, syscall.SIGINT)
-	select {
-	case <-sig:
-	case <-conn.Context().Done():
-		fmt.Fprintln(os.Stderr, "slinit-logind: lost the system bus connection")
-		os.Exit(1)
+	signal.Notify(sig, syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP)
+	for {
+		select {
+		case s := <-sig:
+			if s == syscall.SIGHUP {
+				// systemd-logind re-reads its configuration on SIGHUP.
+				m.reloadConfig()
+				continue
+			}
+		case <-conn.Context().Done():
+			fmt.Fprintln(os.Stderr, "slinit-logind: lost the system bus connection")
+			os.Exit(1)
+		}
+		break
 	}
 }

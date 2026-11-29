@@ -438,7 +438,8 @@ list-inhibitors** shows every lock.
 
 # CONFIGURATION
 
-Read at start-up from the first file that exists:
+Read at start-up, and again on *SIGHUP* or the manager's *Reload*
+method (since 4.6.0; root only), from the first file that exists:
 
 */etc/slinit/logind.conf*
 :   slinit's own.
