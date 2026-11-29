@@ -1593,7 +1593,10 @@ see **slinit**(8) `\--catch-all-log` and `--no-catch-all`.
       (since 4.6.0) pushes a running **start-timeout** or
       **stop-timeout** back so it fires no sooner than *N* microseconds
       from now, as in systemd: a daemon doing a long migration keeps
-      asking, and is failed only once it stops. The socket lives under
+      asking, and is failed only once it stops. With a
+      **watchdog-timeout**, `WATCHDOG=trigger` acts as if the watchdog had
+      expired (the service found itself broken), and `WATCHDOG_USEC=`*N*
+      sets the timeout for the rest of the run (both since 4.6.0). The socket lives under
       */run/slinit/notify*, or *$XDG_RUNTIME_DIR/slinit/notify* for a
       user instance. A systemd unit with **Type=notify** or
       **Type=notify-reload** gets this form. A shell script sends the

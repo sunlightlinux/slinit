@@ -229,8 +229,8 @@ func (s *FDStore) Close() {
 // ParseNotifyMessage decodes one sd_notify packet body. systemd's
 // wire format is one VAR=VAL per line; we extract the subset slinit
 // understands (READY, STATUS, FDSTORE, FDSTOREREMOVE, FDSTOREWIPE,
-// FDNAME, WATCHDOG, STOPPING, EXTEND_TIMEOUT_USEC). Unknown keys are
-// ignored.
+// FDNAME, WATCHDOG (=1 and =trigger), WATCHDOG_USEC, STOPPING,
+// EXTEND_TIMEOUT_USEC). Unknown keys are ignored.
 type NotifyMessage struct {
 	Ready         bool
 	Stopping      bool
@@ -246,6 +246,11 @@ type NotifyMessage struct {
 	// ExtendTimeout is EXTEND_TIMEOUT_USEC=: the time from now the
 	// service asks to be given before its start or stop timeout; 0 none.
 	ExtendTimeout time.Duration
+	// WatchdogTrigger is WATCHDOG=trigger: act as if the watchdog had
+	// expired. WatchdogUSec is WATCHDOG_USEC=: the watchdog timeout from
+	// now on; 0 none.
+	WatchdogTrigger bool
+	WatchdogUSec    time.Duration
 	// SenderPID is the sending process, from the SCM_CREDENTIALS the
 	// kernel attaches (SO_PASSCRED); 0 when the message carried none.
 	SenderPID int
@@ -280,6 +285,11 @@ func ParseNotifyMessage(body []byte) NotifyMessage {
 			m.FDName = string(val)
 		case "WATCHDOG":
 			m.Watchdog = string(val) == "1"
+			m.WatchdogTrigger = string(val) == "trigger"
+		case "WATCHDOG_USEC":
+			if us, err := strconv.ParseUint(string(val), 10, 63); err == nil && us > 0 && us <= uint64(math.MaxInt64/int64(time.Microsecond)) {
+				m.WatchdogUSec = time.Duration(us) * time.Microsecond
+			}
 		case "STATUS":
 			m.Status = string(val)
 		case "EXTEND_TIMEOUT_USEC":

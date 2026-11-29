@@ -53,3 +53,24 @@ func TestParseExtendTimeout(t *testing.T) {
 		t.Errorf("a negative extension parsed as %v", m.ExtendTimeout)
 	}
 }
+
+func TestParseWatchdogNotify(t *testing.T) {
+	m := process.ParseNotifyMessage([]byte("WATCHDOG=trigger\nWATCHDOG_USEC=5000000"))
+	if !m.WatchdogTrigger || m.Watchdog || m.WatchdogUSec != 5*time.Second {
+		t.Errorf("parsed trigger=%v keepalive=%v usec=%v", m.WatchdogTrigger, m.Watchdog, m.WatchdogUSec)
+	}
+	if m := process.ParseNotifyMessage([]byte("WATCHDOG_USEC=0")); m.WatchdogUSec != 0 {
+		t.Errorf("WATCHDOG_USEC=0 parsed as %v", m.WatchdogUSec)
+	}
+}
+
+// With no watchdog running, WATCHDOG=trigger and WATCHDOG_USEC= do
+// nothing (as in systemd) and do not panic.
+func TestWatchdogNotifyWithoutWatchdog(t *testing.T) {
+	set := NewServiceSet(&testLogger{})
+	s := NewProcessService(set, "nowd")
+	s.watchdogNotify(true, time.Second)
+	if s.watchdogUSec.Load() != 0 {
+		t.Error("WATCHDOG_USEC= stored with no watchdog running")
+	}
+}

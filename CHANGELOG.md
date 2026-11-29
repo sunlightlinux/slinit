@@ -48,6 +48,10 @@ verified with `git tag -v`.
   ignored it, killing it at `start-timeout`. A running start or stop
   timeout is now pushed back to no sooner than the requested time from
   now, as systemd does; functional case 348 covers it.
+- **`WATCHDOG=trigger` and `WATCHDOG_USEC=` from sd_notify.** A service
+  that finds itself wedged can ask for the watchdog action at once, and
+  one can change its watchdog timeout at runtime, as under systemd; both
+  were ignored. Functional case 349.
 - **`socket-protocol = mptcp|mptcp-auto`**, systemd's `SocketProtocol=`
   for the tcp listeners: Multipath TCP, refused where the kernel has none
   (`mptcp`) or falling back to TCP (`mptcp-auto`, systemd 263). The
