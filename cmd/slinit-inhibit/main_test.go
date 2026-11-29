@@ -207,3 +207,13 @@ func TestSignalParsing(t *testing.T) {
 		}
 	}
 }
+
+// A PrepareFor* signal counts only from logind's connection.
+func TestFromLogind(t *testing.T) {
+	if !fromLogind(":1.5", ":1.5") || !fromLogind("org.freedesktop.login1", ":1.5") {
+		t.Error("logind's own signal refused")
+	}
+	if fromLogind(":1.99", ":1.5") || fromLogind("", ":1.5") || fromLogind("", "") {
+		t.Error("a signal from another client accepted")
+	}
+}

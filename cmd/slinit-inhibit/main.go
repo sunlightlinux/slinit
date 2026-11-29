@@ -85,8 +85,18 @@ func (b systemBus) WatchPrepare(what string) (<-chan string, error) {
 			signals["PrepareForShutdown"] = "go down"
 		}
 	}
+	// Only logind's announcements count. Any client may broadcast a
+	// signal on the system bus, so without the sender match any local
+	// user could emit PrepareForShutdown(true) and have every
+	// slinit-inhibit --signal send its signal; systemd-inhibit matches on
+	// org.freedesktop.login1 too. The bus resolves the well-known name to
+	// its owner for the match; the owner is checked again below.
+	owner := ""
+	if err := b.conn.BusObject().Call("org.freedesktop.DBus.GetNameOwner", 0, login1Dest).Store(&owner); err != nil {
+		return nil, fmt.Errorf("logind is not on the bus: %w", err)
+	}
 	for member := range signals {
-		if err := b.conn.AddMatchSignal(dbus.WithMatchObjectPath(login1Path),
+		if err := b.conn.AddMatchSignal(dbus.WithMatchSender(login1Dest), dbus.WithMatchObjectPath(login1Path),
 			dbus.WithMatchInterface(managerIface), dbus.WithMatchMember(member)); err != nil {
 			return nil, err
 		}
@@ -97,7 +107,7 @@ func (b systemBus) WatchPrepare(what string) (<-chan string, error) {
 	go func() {
 		for sig := range in {
 			op, ok := signals[strings.TrimPrefix(sig.Name, managerIface+".")]
-			if !ok || sig.Path != login1Path || len(sig.Body) == 0 {
+			if !ok || sig.Path != login1Path || len(sig.Body) == 0 || !fromLogind(sig.Sender, owner) {
 				continue
 			}
 			if start, _ := sig.Body[0].(bool); start {
@@ -109,6 +119,13 @@ func (b systemBus) WatchPrepare(what string) (<-chan string, error) {
 		}
 	}()
 	return out, nil
+}
+
+// fromLogind: a signal's sender is logind, by its unique name (what the
+// bus puts in the header) or, from a test or a peer-to-peer bus, the
+// well-known one.
+func fromLogind(sender, owner string) bool {
+	return sender != "" && (sender == owner || sender == login1Dest)
 }
 
 func (b systemBus) ListInhibitors() ([]inhibitor, error) {
@@ -320,7 +337,7 @@ func runCommand(argv []string, stderr io.Writer, prepare <-chan string, sig sysc
 			case op := <-prepare:
 				fmt.Fprintf(stderr, "slinit-inhibit: sending %s to '%s', because the system is about to %s.\n",
 					unix.SignalName(sig), argv[0], op)
-				if err := cmd.Process.Signal(sig); err != nil {
+				if err := cmd.Process.Signal(sig); err != nil && !errors.Is(err, os.ErrProcessDone) {
 					fmt.Fprintf(stderr, "slinit-inhibit: cannot send %s to '%s': %s\n", unix.SignalName(sig), argv[0], oneLine(err))
 				}
 			case <-done:
