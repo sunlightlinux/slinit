@@ -13,8 +13,8 @@ and what behaves differently on purpose. The reference is
 |---|---|---|
 | `/etc/elogind/logind.conf` | read as is | `/etc/slinit/logind.conf`, when present, is read instead |
 | `/etc/elogind/sleep.conf` | read as is | `/etc/slinit/sleep.conf` wins when present |
-| `/etc/elogind/system-sleep/*`, `/usr/lib/elogind/system-sleep/*` | run by PID 1 around every sleep | `script pre\|post suspend\|hibernate\|hybrid-sleep`; also systemd's directories, and slinit's own `/etc/slinit/sleep-hook` |
-| `/etc/elogind/system-shutdown/*`, `/usr/lib/elogind/system-shutdown/*` | run by PID 1 right before the reboot syscall | `script halt\|poweroff\|reboot\|kexec` |
+| `/etc/elogind/system-sleep/*`, `/usr/libexec/elogind/system-sleep/*` (Void), `/usr/lib/elogind/system-sleep/*` | run by PID 1 around every sleep | `script pre\|post suspend\|hibernate\|hybrid-sleep`; also systemd's directories, and slinit's own `/etc/slinit/sleep-hook` |
+| `/etc/elogind/system-shutdown/*`, `/usr/libexec/elogind/system-shutdown/*` (Void), `/usr/lib/elogind/system-shutdown/*` | run by PID 1 right before the reboot syscall | `script halt\|poweroff\|reboot\|kexec` |
 | `/var/lib/elogind/linger/USER` | still honoured | new lingering goes to `/var/lib/systemd/linger`; `disable-linger` clears both |
 | `pam_elogind.so` | works | `pam_slinit.so` from slpam is the native module |
 | `libelogind.so` (`sd_login_*`) | works against the same `/run/systemd/{sessions,users,seats}` records | slpam's `libslinit-login` replaces it |

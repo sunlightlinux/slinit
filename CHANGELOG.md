@@ -221,9 +221,10 @@ verified with `git tag -v`.
   session paths, which gnome-settings-daemon calls it on, carry it, and a
   test now keeps those paths answering every session method.
 - **Packages' system-sleep and system-shutdown scripts run again.**
-  Scripts installed in `/usr/lib/elogind/system-sleep/` or
-  `/usr/lib/systemd/system-sleep/` (power management, driver
-  workarounds) stopped running on suspend when elogind was removed:
+  Scripts installed in elogind's or systemd's `system-sleep/` directory
+  (on Void `/usr/libexec/elogind/system-sleep/`, where tlp and the
+  NVIDIA driver put theirs) stopped running on suspend when elogind was
+  removed:
   slinit ran only its own sleep hook. PID 1 now runs them as systemd
   does, `script pre|post OPERATION` in name order around the kernel
   write, and the `system-shutdown/` ones (`script halt|poweroff|reboot|

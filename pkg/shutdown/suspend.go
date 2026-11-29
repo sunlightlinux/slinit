@@ -225,8 +225,9 @@ func runSleepHook(phase, state string, logger *logging.Logger) {
 }
 
 // sleepHookDirs are systemd's and elogind's system-sleep directories.
-// Packages drop scripts there (tlp, hdparm and friends ship one for
-// elogind on Void), and with elogind gone nothing ran them: a laptop
+// Packages drop scripts there (tlp and nvidia ship one for elogind on
+// Void, in /usr/libexec/elogind/system-sleep), and with elogind gone
+// nothing ran them: a laptop
 // suspended without its power-management script being told. Each is run
 // as systemd runs it — `script pre|post OPERATION` — after the slinit
 // hook on the way down and before it on the way up. A name in /etc
@@ -235,6 +236,7 @@ func runSleepHook(phase, state string, logger *logging.Logger) {
 var sleepHookDirs = []string{
 	"/etc/elogind/system-sleep",
 	"/etc/systemd/system-sleep",
+	"/usr/libexec/elogind/system-sleep", // Void's elogind: rootlibexecdir
 	"/usr/lib/elogind/system-sleep",
 	"/usr/lib/systemd/system-sleep",
 }

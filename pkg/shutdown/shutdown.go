@@ -160,6 +160,7 @@ var sleepFunc = time.Sleep
 var shutdownHookDirs = []string{
 	"/etc/elogind/system-shutdown",
 	"/etc/systemd/system-shutdown",
+	"/usr/libexec/elogind/system-shutdown", // Void's elogind: rootlibexecdir
 	"/usr/lib/elogind/system-shutdown",
 	"/usr/lib/systemd/system-shutdown",
 }

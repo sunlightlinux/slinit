@@ -397,7 +397,8 @@ format (since 4.6.0):
 
 elogind's **HandleNvidiaSleep**= is not read: the NVIDIA driver's own
 sleep script, which Void's package installs in elogind's
-*system-sleep* directory, is run from there (see **slinit**(8)).
+*system-sleep* directory (*/usr/libexec/elogind/system-sleep*), is run
+from there (see **slinit**(8)).
 
 ## Shutdown
 

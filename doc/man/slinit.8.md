@@ -997,7 +997,7 @@ on the console:
     service action that caused the reboot set one. The file is removed
     once read, so it applies to one reboot.
 
-*/etc/elogind/system-sleep/*, */etc/systemd/system-sleep/*, */usr/lib/elogind/system-sleep/*, */usr/lib/systemd/system-sleep/*
+*/etc/elogind/system-sleep/*, */etc/systemd/system-sleep/*, */usr/libexec/elogind/system-sleep/*, */usr/lib/elogind/system-sleep/*, */usr/lib/systemd/system-sleep/*
 :   Scripts packages install for systemd's and elogind's sleep (since
     4.6.0): each executable is run as `script pre|post OPERATION`, after
     the sleep hook below on the way down and before it on the way up, in
@@ -1010,7 +1010,7 @@ on the console:
     (power management, a driver workaround) stopped running when elogind
     was removed.
 
-*/etc/elogind/system-shutdown/*, */etc/systemd/system-shutdown/*, */usr/lib/elogind/system-shutdown/*, */usr/lib/systemd/system-shutdown/*
+*/etc/elogind/system-shutdown/*, */etc/systemd/system-shutdown/*, */usr/libexec/elogind/system-shutdown/*, */usr/lib/elogind/system-shutdown/*, */usr/lib/systemd/system-shutdown/*
 :   Scripts run as `script halt|poweroff|reboot|kexec` at the point
     systemd-shutdown runs them (since 4.6.0): the filesystems unmounted
     or read-only and synced, right before the reboot syscall. Not for a
