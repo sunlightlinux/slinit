@@ -27,10 +27,6 @@ var notYetImplemented = map[string]bool{
 	"Manager.SetRebootParameter":         true,
 	"Manager.SetRebootToBootLoaderEntry": true,
 	"Manager.SetRebootToBootLoaderMenu":  true,
-	"Session.SetClass":                   true,
-	"Session.SetDisplay":                 true,
-	"Session.SetTTY":                     true,
-	"Session.SetType":                    true,
 }
 
 type busRule struct {

@@ -1,0 +1,146 @@
+package main
+
+import (
+	"fmt"
+	"os"
+	"strings"
+
+	"github.com/godbus/dbus/v5"
+	"golang.org/x/sys/unix"
+)
+
+// Session.SetType, SetClass, SetDisplay and SetTTY: a session changing
+// what it is after it was opened.
+//
+// The common case is a login on a text console that then starts a
+// Wayland compositor: the session was opened as "tty", and the
+// compositor, having taken control, calls SetType("wayland") so that it
+// counts as graphical — for idle tracking, for the user's Display, for
+// whatever a desktop component asks of it. A greeter-less display
+// manager opens a "user-incomplete" session and upgrades it with
+// SetClass("user") once the user is known. All four answered
+// UnknownMethod.
+//
+// The rules are systemd's (logind-session-dbus.c): Type, Display and TTY
+// are the session controller's to set, the one that called TakeControl;
+// Class is the owner's, and only from user-incomplete to user.
+
+// isControllerFn is isController, a variable for the tests.
+var isControllerFn = isController
+
+// sessionTypes are systemd's session types.
+var sessionTypes = map[string]bool{
+	"unspecified": true, "tty": true, "x11": true, "wayland": true, "mir": true, "web": true,
+}
+
+// updateSession applies edit to the session's record, persists it with
+// the compat file, and refreshes everything derived from it. edit
+// returning an error leaves the record as it was.
+func (m *manager) updateSession(id string, edit func(*SessionRecord) *dbus.Error) *dbus.Error {
+	if !validSessionID(id) {
+		return errBadSessionID(id)
+	}
+	sessionMu.Lock()
+	defer sessionMu.Unlock()
+	var rec SessionRecord
+	if !readJSON(sessionFile(id), &rec) {
+		return dbus.NewError("org.freedesktop.login1.NoSuchSession", []any{id})
+	}
+	if err := edit(&rec); err != nil {
+		return err
+	}
+	if err := writeJSONAtomic(sessionFile(id), rec); err != nil {
+		return dbus.NewError("org.freedesktop.login1.Error.SessionPersistFailed", []any{err.Error()})
+	}
+	for name, v := range map[string]any{
+		"Type": rec.Type, "Class": rec.Class, "Display": rec.Display, "TTY": rec.TTY,
+	} {
+		m.setSessionPropIfChanged(id, name, v)
+	}
+	m.refreshActiveLocked() // compat files, the user's Display, idleness
+	return nil
+}
+
+func errNotControllerTo(what string) *dbus.Error {
+	return errAccessDenied("You must be in control of this session to set %s", what)
+}
+
+func (s *sessionObject) SetType(sender dbus.Sender, typ string) *dbus.Error {
+	if !sessionTypes[typ] {
+		return dbus.NewError("org.freedesktop.DBus.Error.InvalidArgs",
+			[]any{fmt.Sprintf("Invalid session type '%s'", typ)})
+	}
+	if !isControllerFn(s.id, string(sender)) {
+		return errNotControllerTo("type")
+	}
+	return s.m.updateSession(s.id, func(r *SessionRecord) *dbus.Error {
+		r.Type = typ
+		return nil
+	})
+}
+
+// SetClass upgrades a user-incomplete session to user, the one change
+// systemd allows, and only to the session's owner: root may not either,
+// in systemd, since the point is the user having completed the login.
+func (s *sessionObject) SetClass(sender dbus.Sender, class string) *dbus.Error {
+	if class != "user" {
+		return dbus.NewError("org.freedesktop.DBus.Error.NotSupported",
+			[]any{fmt.Sprintf("Class may only be set to 'user', not '%s'", class)})
+	}
+	uid, err := senderUID(s.m, sender)
+	if err != nil {
+		return errAccessDenied("SetClass: cannot identify the caller")
+	}
+	return s.m.updateSession(s.id, func(r *SessionRecord) *dbus.Error {
+		if uid != r.UserID {
+			return errAccessDenied("Only owner of session may change its class")
+		}
+		if r.Class != "user-incomplete" {
+			return dbus.NewError("org.freedesktop.DBus.Error.NotSupported",
+				[]any{fmt.Sprintf("Only sessions of class 'user-incomplete' may change class, this one is '%s'", r.Class)})
+		}
+		r.Class = class
+		return nil
+	})
+}
+
+func (s *sessionObject) SetDisplay(sender dbus.Sender, display string) *dbus.Error {
+	if !isControllerFn(s.id, string(sender)) {
+		return errNotControllerTo("display")
+	}
+	if len(display) > 255 || strings.ContainsAny(display, "\n\x00") {
+		return dbus.NewError("org.freedesktop.DBus.Error.InvalidArgs",
+			[]any{"Invalid display name"})
+	}
+	return s.m.updateSession(s.id, func(r *SessionRecord) *dbus.Error {
+		if !graphicalSession(*r) {
+			return dbus.NewError("org.freedesktop.DBus.Error.NotSupported",
+				[]any{"Setting display is only supported for graphical sessions"})
+		}
+		r.Display = display
+		return nil
+	})
+}
+
+// SetTTY takes a descriptor of the terminal rather than its name, as in
+// systemd, so the caller has to hold the terminal it names. The
+// descriptor belongs to the call (dbusservice closes it with the reply).
+func (s *sessionObject) SetTTY(sender dbus.Sender, fd dbus.UnixFD) *dbus.Error {
+	if !isControllerFn(s.id, string(sender)) {
+		return errNotControllerTo("TTY")
+	}
+	if _, err := unix.IoctlGetTermios(int(fd), unix.TCGETS); err != nil {
+		return dbus.NewError("org.freedesktop.DBus.Error.InvalidArgs",
+			[]any{"File descriptor is not a TTY"})
+	}
+	target, err := os.Readlink(fmt.Sprintf("/proc/self/fd/%d", fd))
+	if err != nil || !strings.HasPrefix(target, "/dev/") {
+		return dbus.NewError("org.freedesktop.DBus.Error.InvalidArgs",
+			[]any{"Cannot name the TTY"})
+	}
+	name := strings.TrimPrefix(target, "/dev/")
+	return s.m.updateSession(s.id, func(r *SessionRecord) *dbus.Error {
+		r.TTY = name
+		return nil
+	})
+}

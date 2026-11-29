@@ -224,6 +224,7 @@ var sessionWritableProps = map[string]bool{
 // sessionMutableProps change over a session's life, so they emit
 // PropertiesChanged; everything else is fixed at creation.
 var sessionMutableProps = map[string]bool{
+	"Type": true, "Class": true, "Display": true, "TTY": true, // sessionsetters.go
 	"Active": true, "State": true, "IdleHint": true,
 	"IdleSinceHint": true, "IdleSinceHintMonotonic": true, "LockedHint": true,
 }

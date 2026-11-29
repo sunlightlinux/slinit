@@ -97,12 +97,21 @@ verified with `git tag -v`.
   `org.freedesktop.login1.set-reboot-to-firmware-setup` (systemd's
   defaults; applied built in without polkitd). `RebootToFirmwareSetup`
   reports the bit.
+- **`Session.SetType`, `SetClass`, `SetDisplay` and `SetTTY`.** A login on
+  a text console that starts a Wayland compositor could not tell login1
+  the session had become graphical, and a `user-incomplete` session could
+  not be completed; all four answered `UnknownMethod`. They follow
+  systemd's rules (type, display and TTY are the controller's; class only
+  goes from `user-incomplete` to `user`, by the owner), and the record,
+  compat file and properties follow them.
 - **`Session.SetBrightness`.** The call GNOME's settings-daemon sets the
   panel backlight through was missing, so a GNOME session's brightness
   keys and slider did nothing without a setuid helper. The owner of a
   local seat's foreground session (or root) may now set a `backlight` or
   `leds` device, capped at its `max_brightness`. Stricter than systemd,
-  which lets a seatless (ssh) session do it too.
+  which lets a seatless (ssh) session do it too. The `self` and `auto`
+  session paths, which gnome-settings-daemon calls it on, carry it, and a
+  test now keeps those paths answering every session method.
 - **`Seat.SwitchToNext` and `SwitchToPrevious` switch.** They answered
   success and did nothing; they now bring the seat's next or previous
   session by VT number to the front, wrapping round, as systemd's do, and

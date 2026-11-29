@@ -109,6 +109,20 @@ not move it. The session, user and seat properties emit
 date by the **IdleAction** loop, so without one they are read on demand
 only from the manager.
 
+## Changing a session after it opened
+
+Since 4.6.0 a session can change what it is, by systemd's rules:
+*SetType* (one of *unspecified*, *tty*, *x11*, *wayland*, *mir*, *web*),
+*SetDisplay* (graphical sessions only) and *SetTTY* (which takes a
+descriptor of the terminal, not its name) are the session controller's —
+the bus name that called *TakeControl* — and *SetClass* only upgrades a
+*user-incomplete* session to *user*, and only for the session's owner.
+The usual case is a login on a text console that starts a Wayland
+compositor: the compositor takes control and calls *SetType("wayland")*,
+and from then on the session counts as graphical, for idleness among
+other things. The record, the compat file under */run/systemd/sessions*
+and the properties all follow.
+
 ## Brightness
 
 *Session.SetBrightness(subsystem, name, brightness)* lets the user in

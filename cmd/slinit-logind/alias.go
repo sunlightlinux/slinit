@@ -319,3 +319,45 @@ func (m *manager) registerSessionAliases() {
 			"org.freedesktop.DBus.Introspectable")
 	}
 }
+
+// SetBrightness on .../session/auto is how gnome-settings-daemon's
+// backlight code reaches it, so the alias has to carry it.
+func (a *sessionAlias) SetBrightness(sender dbus.Sender, subsystem, name string, brightness uint32) *dbus.Error {
+	so, err := a.resolve(sender)
+	if err != nil {
+		return err
+	}
+	return so.SetBrightness(sender, subsystem, name, brightness)
+}
+
+func (a *sessionAlias) SetType(sender dbus.Sender, typ string) *dbus.Error {
+	so, err := a.resolve(sender)
+	if err != nil {
+		return err
+	}
+	return so.SetType(sender, typ)
+}
+
+func (a *sessionAlias) SetClass(sender dbus.Sender, class string) *dbus.Error {
+	so, err := a.resolve(sender)
+	if err != nil {
+		return err
+	}
+	return so.SetClass(sender, class)
+}
+
+func (a *sessionAlias) SetDisplay(sender dbus.Sender, display string) *dbus.Error {
+	so, err := a.resolve(sender)
+	if err != nil {
+		return err
+	}
+	return so.SetDisplay(sender, display)
+}
+
+func (a *sessionAlias) SetTTY(sender dbus.Sender, fd dbus.UnixFD) *dbus.Error {
+	so, err := a.resolve(sender)
+	if err != nil {
+		return err
+	}
+	return so.SetTTY(sender, fd)
+}
