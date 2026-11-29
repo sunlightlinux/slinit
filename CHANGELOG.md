@@ -24,6 +24,13 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+## [4.5.1] — 2026-11-29
+
+**polkitd reaches the systemd1 stub.** A new bus policy lets polkitd ask
+`slinit-logind`'s systemd1 stub the unit lookup it makes on every
+authorization check, which the bus refused until now. A patch release:
+one fix, nothing added, the control protocol stays at version 7.
+
 ### Fixed
 
 - **polkitd was refused at every authorization check.** polkitd 127 asks
