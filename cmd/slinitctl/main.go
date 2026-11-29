@@ -194,7 +194,9 @@ doneFlags:
 		cmdArgs, q, nb = stripScriptFlags(cmdArgs)
 		quietMode = quietMode || q
 		noWait = noWait || nb
-		quiet = quietMode || noWait
+		// --no-block is systemctl's "do not wait", which silences
+		// nothing there; only --quiet does.
+		quiet = quietMode
 	}
 
 	// Commands that don't need a daemon connection
@@ -279,8 +281,9 @@ doneFlags:
 		fatal("%v", err)
 	}
 
-	// Set package-level quiet flag
-	quiet = quietMode || noWait
+	// Set package-level quiet flag. For the systemctl-compatible
+	// script verbs --no-block (noWait) silences nothing, as there.
+	quiet = quietMode || noWait && !scriptVerbs[command]
 	waitTimeout = time.Duration(waitSecs) * time.Second
 
 	switch command {
@@ -1287,6 +1290,13 @@ func cmdIsEnabled(dirs []string, from, name string) int {
 	for _, d := range dirs {
 		if _, _, err := offlineDesc(d, name); err != nil {
 			lastErr = err
+			// A file that is there but does not parse is still the
+			// service the daemon would pick: report it, do not fall
+			// through to a copy further down the list.
+			if _, serr := os.Stat(filepath.Join(d, stripServiceArg(name))); serr == nil {
+				fmt.Fprintf(os.Stderr, "slinitctl: is-enabled %s: %v\n", name, err)
+				return 4
+			}
 			continue
 		}
 		link, _, err := offlineLinkPathIn(dirs, d, from, name)

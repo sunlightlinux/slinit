@@ -80,9 +80,9 @@ func setLinger(name string, on bool) error {
 // without polkit has it (no good user).
 func (m *manager) SetUserLinger(sender dbus.Sender, uid uint32, b bool, interactive bool) *dbus.Error {
 	name := lookupUsername(uid)
-	if strings.HasPrefix(name, "uid=") || !validUserName(name) {
-		return dbus.NewError("org.freedesktop.login1.NoSuchUser",
-			[]any{fmt.Sprintf("No user with uid %d", uid)})
+	known := !strings.HasPrefix(name, "uid=") && validUserName(name)
+	if !known {
+		name = ""
 	}
 	action := setUserLingerAction
 	if caller, err := senderUID(m, sender); err == nil && caller == uid {
@@ -96,6 +96,11 @@ func (m *manager) SetUserLinger(sender dbus.Sender, uid uint32, b bool, interact
 		"uid": strconv.FormatUint(uint64(uid), 10), "username": name, "verb": verb,
 	}, "SetUserLinger", interactive); err != nil {
 		return err
+	}
+	// Only now: answering NoSuchUser first told anyone which uids exist.
+	if !known {
+		return dbus.NewError("org.freedesktop.login1.NoSuchUser",
+			[]any{fmt.Sprintf("No user with uid %d", uid)})
 	}
 	if err := setLinger(name, b); err != nil {
 		return dbus.NewError("org.freedesktop.DBus.Error.Failed",

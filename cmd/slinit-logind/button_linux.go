@@ -166,7 +166,9 @@ func (w *buttonWatcher) run() {
 		}
 
 		if time.Since(lastScan) >= rescanEvery {
-			w.forgetPresses()
+			// The routine rescan reopens the same devices, and a key held
+			// across it is released on the new descriptor: its press is
+			// kept. Only a device that went away (below) forgets them.
 			for _, f := range files {
 				_ = f.Close()
 			}
@@ -209,7 +211,9 @@ func (w *buttonWatcher) run() {
 				w.drain(files[i])
 			}
 			if pfd.Revents&(unix.POLLHUP|unix.POLLERR|unix.POLLNVAL) != 0 {
-				// Device went away; force a rescan.
+				// Device went away, and a key held on it will never be
+				// released: forget the presses and rescan.
+				w.forgetPresses()
 				lastScan = time.Time{}
 			}
 		}

@@ -99,11 +99,35 @@ func externalKeyboard() bool {
 			continue
 		}
 		switch readAttr(filepath.Join(dir, "id", "bustype")) {
-		case "0003", "0005": // BUS_USB, BUS_BLUETOOTH
+		case "0005": // BUS_BLUETOOTH
 			return true
+		case "0003": // BUS_USB, unless the port says it is built in
+			if usbRemovable(dir) != "fixed" {
+				return true
+			}
 		}
 	}
 	return false
+}
+
+// usbRemovable is the "removable" attribute of the USB device an input
+// device hangs off — "fixed" for a laptop's own keyboard on an internal
+// hub, which systemd's integration rules call internal — or "" when
+// there is none.
+func usbRemovable(inputDir string) string {
+	p, err := filepath.EvalSymlinks(filepath.Join(inputDir, "device"))
+	if err != nil {
+		return ""
+	}
+	// Up the device path to the nearest USB device: a few levels, never
+	// past the root.
+	for i := 0; i < 8 && p != "/" && p != "."; i++ {
+		if v := readAttr(filepath.Join(p, "removable")); v != "" {
+			return v
+		}
+		p = filepath.Dir(p)
+	}
+	return ""
 }
 
 // hasKeyboardKeys reads a capabilities/key bitmap — hex words, the

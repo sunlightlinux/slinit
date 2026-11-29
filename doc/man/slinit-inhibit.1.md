@@ -63,8 +63,13 @@ argument and every one after it are *COMMAND*.
 **--no-legend**
 :   Leave out the header and the count of **--list**.
 
-**--no-pager**, **--no-ask-password**
-:   Accepted for compatibility; nothing is paged and nothing asks.
+**--no-ask-password**
+:   Do not let polkit's agent ask for a password where taking the lock
+    needs one; the call is refused instead. By default it may ask, as
+    systemd-inhibit lets it.
+
+**--no-pager**
+:   Accepted for compatibility; nothing is paged.
 
 **-h**, **--help**, **--version**
 

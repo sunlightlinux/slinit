@@ -27,6 +27,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 
 	"golang.org/x/sys/unix"
@@ -78,12 +79,13 @@ func run(argv []string, stdin io.Reader, stderr io.Writer) int {
 			o.ident = filepath.Base(argv[0])
 		}
 	}
-	conn, err := net.Dial("unixgram", syslogSocket)
+	c, err := net.Dial("unixgram", syslogSocket)
 	if err != nil {
 		fmt.Fprintf(stderr, "slinit-cat: cannot reach the log: %v\n", err)
 		return 1
 	}
-	defer conn.Close()
+	conn := &logConn{c: c}
+	defer conn.close(stderr)
 
 	out := &lineWriter{conn: conn, ident: o.ident, prio: o.prio, levelPrefix: o.levelPrefix}
 	if len(o.command) == 0 {
@@ -201,8 +203,44 @@ func parseBool(s string) (bool, error) {
 // lineWriter sends each line written to it as one syslog datagram.
 // exec.Cmd gives each writer its own copying goroutine, and a single one
 // when stdout and stderr share it, so it needs no lock.
+// logConn is the /dev/log socket shared by the stdout and stderr
+// writers. A send that fails is retried once on a fresh socket — PID 1
+// or a syslog daemon may have rebound /dev/log — and then dropped and
+// counted: returning the error would make os/exec close the command's
+// pipe, and the backup being logged would die of SIGPIPE.
+type logConn struct {
+	mu      sync.Mutex
+	c       net.Conn
+	dropped int
+}
+
+func (l *logConn) send(msg []byte) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if _, err := l.c.Write(msg); err == nil {
+		return
+	}
+	if c, err := net.Dial("unixgram", syslogSocket); err == nil {
+		l.c.Close()
+		l.c = c
+		if _, err := l.c.Write(msg); err == nil {
+			return
+		}
+	}
+	l.dropped++
+}
+
+func (l *logConn) close(stderr io.Writer) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.dropped > 0 {
+		fmt.Fprintf(stderr, "slinit-cat: %d line(s) could not be logged\n", l.dropped)
+	}
+	l.c.Close()
+}
+
 type lineWriter struct {
-	conn        net.Conn
+	conn        *logConn
 	ident       string
 	prio        int
 	levelPrefix bool
@@ -225,9 +263,7 @@ func (w *lineWriter) Write(p []byte) (int, error) {
 		if i < len(w.buf) && w.buf[i] == '\n' {
 			i++
 		}
-		if err := w.send(line); err != nil {
-			return len(p), err
-		}
+		w.send(line)
 		w.buf = w.buf[i:]
 	}
 }
@@ -237,12 +273,12 @@ func (w *lineWriter) flush() error {
 	if len(w.buf) == 0 {
 		return nil
 	}
-	err := w.send(w.buf)
+	w.send(w.buf)
 	w.buf = nil
-	return err
+	return nil
 }
 
-func (w *lineWriter) send(line []byte) error {
+func (w *lineWriter) send(line []byte) {
 	prio := w.prio
 	if w.levelPrefix {
 		// "<N>" at the start of a line sets that line's level, as
@@ -252,9 +288,7 @@ func (w *lineWriter) send(line []byte) error {
 			line = line[3:]
 		}
 	}
-	msg := fmt.Sprintf("<%d>%s: %s", logUser|prio, w.ident, line)
-	_, err := w.conn.Write([]byte(msg))
-	return err
+	w.conn.send([]byte(fmt.Sprintf("<%d>%s: %s", logUser|prio, w.ident, line)))
 }
 
 // runCommand runs cmd and returns its exit status, 128+N when signal N

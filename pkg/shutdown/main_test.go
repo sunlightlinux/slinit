@@ -12,5 +12,7 @@ import (
 func TestMain(m *testing.M) {
 	sleepHookDirs = nil
 	shutdownHookDirs = nil
+	// The tests' hook files are the test user's, not root's.
+	hookFileTrusted = func(string, os.FileInfo) bool { return true }
 	os.Exit(m.Run())
 }

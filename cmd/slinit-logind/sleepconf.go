@@ -155,15 +155,15 @@ var armWakeAlarm = func(d time.Duration) (fired func() bool, release func(), err
 	return fired, func() { unix.Close(fd) }, nil
 }
 
-// wakeAlarmSupported probes for CLOCK_BOOTTIME_ALARM timers, which need
-// an RTC that can wake the machine (and CAP_WAKE_ALARM).
+// wakeAlarmSupported probes for an RTC that can wake the machine, as
+// systemd's clock_supported(CLOCK_BOOTTIME_ALARM) does: clock_gettime on
+// the clock fails with EINVAL where the kernel has no alarm-capable RTC,
+// while creating a timer on it would succeed (it needs only
+// CAP_WAKE_ALARM) and then wake nothing — a suspend-then-hibernate that
+// suspends for good.
 var wakeAlarmSupported = func() bool {
-	fd, err := unix.TimerfdCreate(unix.CLOCK_BOOTTIME_ALARM, unix.TFD_CLOEXEC)
-	if err != nil {
-		return false
-	}
-	unix.Close(fd)
-	return true
+	var ts unix.Timespec
+	return unix.ClockGettime(unix.CLOCK_BOOTTIME_ALARM, &ts) == nil
 }
 
 // canHybrid: hibernation, and a "suspend" hibernation mode to use.

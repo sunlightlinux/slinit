@@ -382,12 +382,13 @@ func TestSourceLimiter(t *testing.T) {
 
 // TestEndToEndChildHasNoListenEnv: the per-connection child gets a
 // connected socket on stdio, not slinit's listeners, so LISTEN_FDS,
-// LISTEN_PID and LISTEN_FDNAMES must not reach it.
+// LISTEN_PID, LISTEN_PIDFDID and LISTEN_FDNAMES must not reach it.
 func TestEndToEndChildHasNoListenEnv(t *testing.T) {
 	bin := buildHelper(t)
 	t.Setenv("LISTEN_FDNAMES", "web")
+	t.Setenv("LISTEN_PIDFDID", "12345")
 	addr, _ := startHelper(t, bin, "--quiet", "--", "/bin/sh", "-c",
-		`echo "${LISTEN_FDS-unset} ${LISTEN_PID-unset} ${LISTEN_FDNAMES-unset}"`)
+		`echo "${LISTEN_FDS-unset} ${LISTEN_PID-unset} ${LISTEN_FDNAMES-unset} ${LISTEN_PIDFDID-unset}"`)
 
 	var conn net.Conn
 	var err error
@@ -408,8 +409,8 @@ func TestEndToEndChildHasNoListenEnv(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read: %v", err)
 	}
-	if got := strings.TrimSpace(string(buf[:n])); got != "unset unset unset" {
-		t.Errorf("child saw LISTEN_FDS LISTEN_PID LISTEN_FDNAMES = %q, want all unset", got)
+	if got := strings.TrimSpace(string(buf[:n])); got != "unset unset unset unset" {
+		t.Errorf("child saw LISTEN_FDS LISTEN_PID LISTEN_FDNAMES LISTEN_PIDFDID = %q, want all unset", got)
 	}
 }
 

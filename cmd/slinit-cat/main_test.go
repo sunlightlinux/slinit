@@ -132,3 +132,23 @@ func TestParseArgs(t *testing.T) {
 		}
 	}
 }
+
+// A log that went away does not stop the command: the line is retried
+// on a fresh socket, then dropped and counted, never returned as an
+// error that would close the command's pipe.
+func TestLogGoneDropsLines(t *testing.T) {
+	dir := t.TempDir()
+	prev := syslogSocket
+	syslogSocket = dir + "/absent"
+	t.Cleanup(func() { syslogSocket = prev })
+	a, b := net.Pipe()
+	b.Close()
+	l := &logConn{c: a}
+	w := &lineWriter{conn: l, ident: "t", prio: 6}
+	if n, err := w.Write([]byte("one\ntwo\n")); err != nil || n != 8 {
+		t.Fatalf("Write = %d, %v; want 8, nil", n, err)
+	}
+	if l.dropped != 2 {
+		t.Errorf("dropped %d, want 2", l.dropped)
+	}
+}

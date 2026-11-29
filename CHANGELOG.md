@@ -175,8 +175,9 @@ verified with `git tag -v`.
   the lid with a monitor attached suspended the machine under its user.
   Docked is now systemd 263's: a dock switch, an external display being
   driven, or one plugged in but asleep together with an external (USB or
-  Bluetooth) keyboard, so a monitor blanking on an idle timer does not
-  undock the machine; `HandleLidSwitchDocked=` applies to it. *Compat:* only where `HandleLidSwitch=` is configured
+  Bluetooth) keyboard — not one on a USB port marked fixed, a laptop's
+  own — so a monitor blanking on an idle timer does not undock the
+  machine; `HandleLidSwitchDocked=` applies to it. *Compat:* only where `HandleLidSwitch=` is configured
   (the default is `ignore`): a lid closed with a monitor attached now
   takes the docked action.
 - **Reboot into the boot loader's menu or one of its entries.** The four
@@ -227,7 +228,12 @@ verified with `git tag -v`.
   does, `script pre|post OPERATION` in name order around the kernel
   write, and the `system-shutdown/` ones (`script halt|poweroff|reboot|
   kexec`) right before the reboot syscall; `/etc/{elogind,systemd}/`
-  overrides by name, and an empty file or `/dev/null` link masks.
+  overrides by name, and an empty file or `/dev/null` link masks. Each
+  directory pass shares one time limit, backup and editor leftovers
+  (`~`, `.rpmsave`, `.dpkg-old`, ...) are skipped as systemd skips them,
+  and — stricter than systemd — a script not owned by root, or writable
+  by group or others (or in such a directory), is refused and logged,
+  since PID 1 runs it as root.
 - **Real hybrid sleep and suspend-then-hibernate, and `sleep.conf`.**
   `HybridSleep` and `SuspendThenHibernate` were honest aliases for
   hibernate and suspend. Hybrid sleep now asks PID 1 for a new `hybrid`

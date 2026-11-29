@@ -52,11 +52,21 @@ type login1 interface {
 	ListInhibitors() ([]inhibitor, error)
 }
 
-type systemBus struct{ obj dbus.BusObject }
+type systemBus struct {
+	obj         dbus.BusObject
+	interactive bool
+}
 
+// Inhibit lets polkit's agent ask for a password, as systemd-inhibit
+// does unless --no-ask-password: the block locks on shutdown and sleep
+// need an administrator's consent outside a local session.
 func (b systemBus) Inhibit(what, who, why, mode string) (int, error) {
+	var flags dbus.Flags
+	if b.interactive {
+		flags = dbus.FlagAllowInteractiveAuthorization
+	}
 	var fd dbus.UnixFD
-	err := b.obj.Call(managerIface+".Inhibit", 0, what, who, why, mode).Store(&fd)
+	err := b.obj.Call(managerIface+".Inhibit", flags, what, who, why, mode).Store(&fd)
 	return int(fd), err
 }
 
@@ -69,6 +79,7 @@ func (b systemBus) ListInhibitors() ([]inhibitor, error) {
 type options struct {
 	what, who, why, mode string
 	list, noLegend       bool
+	noAskPassword        bool
 	command              []string
 }
 
@@ -78,7 +89,7 @@ func main() {
 		if err != nil {
 			return nil, err
 		}
-		return systemBus{conn.Object(login1Dest, login1Path)}, nil
+		return systemBus{obj: conn.Object(login1Dest, login1Path), interactive: true}, nil
 	}))
 }
 
@@ -100,6 +111,10 @@ func run(args []string, stdout, stderr io.Writer, connect func() (login1, error)
 	if err != nil {
 		fmt.Fprintf(stderr, "slinit-inhibit: cannot connect to the system bus: %s\n", oneLine(err))
 		return 1
+	}
+	if sb, ok := bus.(systemBus); ok && o.noAskPassword {
+		sb.interactive = false
+		bus = sb
 	}
 	if o.list {
 		ins, err := bus.ListInhibitors()
@@ -147,8 +162,11 @@ func parseArgs(argv []string) (o options, help bool, err error) {
 		case "--no-legend":
 			o.noLegend = true
 			continue
-		case "--no-pager", "--no-ask-password":
-			// Nothing is paged and nothing asks.
+		case "--no-pager":
+			// Nothing is paged.
+			continue
+		case "--no-ask-password":
+			o.noAskPassword = true
 			continue
 		case "--what", "--who", "--why", "--mode":
 		default:

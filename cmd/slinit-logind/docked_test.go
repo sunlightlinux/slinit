@@ -83,3 +83,40 @@ func TestDockedSleepingDisplayNeedsKeyboard(t *testing.T) {
 		t.Error("a sleeping display and a Bluetooth keyboard: not docked")
 	}
 }
+
+// A USB keyboard on a port marked fixed (a laptop's own) is internal.
+func TestUSBFixedKeyboardIsInternal(t *testing.T) {
+	input, udev := t.TempDir(), t.TempDir()
+	for v, p := range map[*string]string{&inputClassDir: input, &udevDataDir: udev} {
+		prev := *v
+		*v = p
+		t.Cleanup(func() { *v = prev })
+	}
+	usb := filepath.Join(t.TempDir(), "usb1", "1-1")
+	iface := filepath.Join(usb, "1-1:1.0", "0003:1234:5678.0001")
+	if err := os.MkdirAll(iface, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(usb, "removable"), []byte("fixed\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dev := filepath.Join(input, "input7")
+	if err := os.MkdirAll(filepath.Join(dev, "capabilities"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dev, "id"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(dev, "capabilities", "key"), []byte("402000007 ff803078f800d001 feffffdfffcfffff fffffffffffffffe\n"), 0o644)
+	os.WriteFile(filepath.Join(dev, "id", "bustype"), []byte("0003\n"), 0o644)
+	if err := os.Symlink(iface, filepath.Join(dev, "device")); err != nil {
+		t.Fatal(err)
+	}
+	if externalKeyboard() {
+		t.Error("a keyboard on a fixed USB port counted as external")
+	}
+	os.WriteFile(filepath.Join(usb, "removable"), []byte("removable\n"), 0o644)
+	if !externalKeyboard() {
+		t.Error("a keyboard on a removable USB port did not count")
+	}
+}

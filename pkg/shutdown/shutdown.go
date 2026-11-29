@@ -170,9 +170,7 @@ func runShutdownHookDirs(st service.ShutdownType, logger *logging.Logger) {
 	if _, kernel := KernelShutdownCmd(st); !kernel {
 		return
 	}
-	for _, path := range hookDirScripts(shutdownHookDirs) {
-		runHookScript(path, []string{shutdownTypeArg(st)}, EmergencyShutdownTimeout, logger)
-	}
+	runHookDir(hookDirScripts(shutdownHookDirs), []string{shutdownTypeArg(st)}, EmergencyShutdownTimeout, logger)
 }
 
 // shutdownHookPaths is the list of paths to search for a shutdown hook script.

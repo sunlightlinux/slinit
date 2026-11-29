@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/sunlightlinux/slinit/pkg/logging"
@@ -238,10 +239,34 @@ var sleepHookDirs = []string{
 	"/usr/lib/systemd/system-sleep",
 }
 
+// backupSuffixes are the leftovers systemd's hidden_or_backup_file skips:
+// an editor's or a package manager's copy is not a script to run.
+var backupSuffixes = []string{
+	"~", ".rpmnew", ".rpmsave", ".rpmorig", ".dpkg-old", ".dpkg-new",
+	".dpkg-tmp", ".dpkg-dist", ".dpkg-bak", ".dpkg-backup", ".dpkg-remove",
+	".ucf-new", ".ucf-old", ".ucf-dist", ".swp", ".bak", ".old", ".new",
+}
+
+// hookFileTrusted reports whether PID 1 may run a hook it found: owned
+// by root and writable by no one else, as is the directory it is in.
+// They run as root, so one a user could edit is that user running code
+// as root. systemd does not check this; a hook refused here is logged.
+var hookFileTrusted = trustedHook
+
+func trustedHook(dir string, info os.FileInfo) bool {
+	trusted := func(fi os.FileInfo) bool {
+		st, ok := fi.Sys().(*syscall.Stat_t)
+		return ok && st.Uid == 0 && fi.Mode().Perm()&0o022 == 0
+	}
+	di, err := os.Stat(dir)
+	return err == nil && trusted(di) && trusted(info)
+}
+
 // hookDirScripts lists the executables in dirs by name, the first
 // directory holding a name winning, sorted by name. A file that is
 // empty, a link to /dev/null, or not an executable regular file masks
-// the name without running.
+// the name without running; hidden and backup files are not scripts;
+// one not owned by root, or writable by others, is refused.
 func hookDirScripts(dirs []string) []string {
 	seen := map[string]bool{}
 	var names []string
@@ -253,7 +278,7 @@ func hookDirScripts(dirs []string) []string {
 		}
 		for _, e := range ents {
 			name := e.Name()
-			if seen[name] || strings.HasPrefix(name, ".") {
+			if seen[name] || strings.HasPrefix(name, ".") || isBackupName(name) {
 				continue
 			}
 			seen[name] = true
@@ -263,6 +288,10 @@ func hookDirScripts(dirs []string) []string {
 			}
 			info, err := os.Stat(path)
 			if err != nil || !info.Mode().IsRegular() || info.Size() == 0 || info.Mode().Perm()&0o111 == 0 {
+				continue
+			}
+			if !hookFileTrusted(d, info) {
+				fmt.Fprintf(os.Stderr, "slinit: refusing hook %s: not owned by root, or writable by others\n", path)
 				continue
 			}
 			names = append(names, name)
@@ -309,11 +338,37 @@ func runHookScript(path string, args []string, timeout time.Duration, logger *lo
 	}
 }
 
+func isBackupName(name string) bool {
+	for _, suf := range backupSuffixes {
+		if strings.HasSuffix(name, suf) {
+			return true
+		}
+	}
+	return false
+}
+
+// runHookDir runs scripts with args under one budget for the whole
+// directory pass, as systemd gives its directories one timeout: three
+// hung scripts must not hold a lid-shut laptop awake, or a reboot, for
+// three times the limit. A script left without time is skipped, and
+// says so.
+func runHookDir(scripts, args []string, budget time.Duration, logger *logging.Logger) {
+	deadline := time.Now().Add(budget)
+	for _, path := range scripts {
+		left := time.Until(deadline)
+		if left <= 0 {
+			if logger != nil {
+				logger.Error("%s skipped: the hooks before it used up %s", path, budget)
+			}
+			continue
+		}
+		runHookScript(path, args, left, logger)
+	}
+}
+
 // runSleepHookDirs runs the system-sleep scripts for one phase.
 func runSleepHookDirs(phase, state string, logger *logging.Logger) {
-	for _, path := range hookDirScripts(sleepHookDirs) {
-		runHookScript(path, []string{phase, sleepOperationArg(state)}, sleepHookTimeout, logger)
-	}
+	runHookDir(hookDirScripts(sleepHookDirs), []string{phase, sleepOperationArg(state)}, sleepHookTimeout, logger)
 }
 
 // stateIsSupported checks whether the requested state appears in the

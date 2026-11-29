@@ -317,7 +317,7 @@ func childEnv(env []string) []string {
 	out := make([]string, 0, len(env))
 	for _, kv := range env {
 		if strings.HasPrefix(kv, "LISTEN_FDS=") || strings.HasPrefix(kv, "LISTEN_PID=") ||
-			strings.HasPrefix(kv, "LISTEN_FDNAMES=") {
+			strings.HasPrefix(kv, "LISTEN_PIDFDID=") || strings.HasPrefix(kv, "LISTEN_FDNAMES=") {
 			continue
 		}
 		out = append(out, kv)

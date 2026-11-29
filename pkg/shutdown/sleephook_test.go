@@ -263,3 +263,50 @@ func TestShutdownHookDirs(t *testing.T) {
 		t.Errorf("ran with %q, want only poweroff", b)
 	}
 }
+
+// Backup and editor leftovers are not run, and the pass shares one time
+// budget: a script left without time is skipped.
+func TestHookDirBackupsAndBudget(t *testing.T) {
+	dir := t.TempDir()
+	log := filepath.Join(t.TempDir(), "log")
+	for _, n := range []string{"10-run", "20-run~", "30-run.rpmsave", "40-run.dpkg-old"} {
+		if err := os.WriteFile(filepath.Join(dir, n), []byte("#!/bin/sh\necho "+n+" >> "+log+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := hookDirScripts([]string{dir})
+	if len(got) != 1 || filepath.Base(got[0]) != "10-run" {
+		t.Errorf("scripts %v, want only 10-run", got)
+	}
+
+	slow := filepath.Join(dir, "05-slow")
+	if err := os.WriteFile(slow, []byte("#!/bin/sh\nsleep 5\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	runHookDir([]string{slow, filepath.Join(dir, "10-run")}, nil, 300*time.Millisecond, nil)
+	if took := time.Since(start); took > 3*time.Second {
+		t.Errorf("the pass took %s past its 300ms budget", took)
+	}
+	if b, _ := os.ReadFile(log); len(b) != 0 {
+		t.Errorf("a script ran after the budget was used up: %q", b)
+	}
+}
+
+// PID 1 refuses a hook a user could edit.
+func TestHookFileTrusted(t *testing.T) {
+	prev := hookFileTrusted
+	t.Cleanup(func() { hookFileTrusted = prev })
+	hookFileTrusted = trustedHook // the real check, not TestMain's stand-in
+	dir := t.TempDir()
+	p := filepath.Join(dir, "hook")
+	if err := os.WriteFile(p, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if os.Getuid() == 0 {
+		t.Skip("as root the test files are root's")
+	}
+	if got := hookDirScripts([]string{dir}); len(got) != 0 {
+		t.Errorf("a hook owned by uid %d was accepted: %v", os.Getuid(), got)
+	}
+}
