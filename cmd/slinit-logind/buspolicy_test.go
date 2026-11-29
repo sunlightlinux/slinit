@@ -22,13 +22,11 @@ var notYetImplemented = map[string]bool{
 	"Manager.CanRebootParameter":         true,
 	"Manager.CanRebootToBootLoaderEntry": true,
 	"Manager.CanRebootToBootLoaderMenu":  true,
-	"Manager.CanRebootToFirmwareSetup":   true,
 	"Manager.FlushDevices":               true,
 	"Manager.ListSessionsEx":             true,
 	"Manager.SetRebootParameter":         true,
 	"Manager.SetRebootToBootLoaderEntry": true,
 	"Manager.SetRebootToBootLoaderMenu":  true,
-	"Manager.SetRebootToFirmwareSetup":   true,
 	"Session.SetClass":                   true,
 	"Session.SetDisplay":                 true,
 	"Session.SetTTY":                     true,
@@ -253,7 +251,7 @@ func TestPolkitPolicy(t *testing.T) {
 	for _, a := range cfg.Actions {
 		got = append(got, a.ID)
 	}
-	want := append([]string{chvtAction}, powerActions()...)
+	want := append([]string{chvtAction, firmwareSetupAction}, powerActions()...)
 	sort.Strings(got)
 	sort.Strings(want)
 	if !reflect.DeepEqual(got, want) {

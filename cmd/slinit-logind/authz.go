@@ -168,7 +168,8 @@ var powerRules = map[string]powerRule{
 
 // powerActions lists every polkit action the power and sleep calls may
 // ask about: each one's plain, -multiple-sessions and -ignore-inhibit
-// forms. The policy file declares exactly these and chvt.
+// forms. The policy file declares exactly these, chvt and
+// set-reboot-to-firmware-setup.
 func powerActions() []string {
 	seen := map[string]bool{}
 	var out []string

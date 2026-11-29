@@ -491,6 +491,18 @@ Power and sleep
     *...WithFlags* variant, and the matching *Can...* queries that
     desktops use to decide whether to grey out a menu entry.
 
+Reboot into firmware setup (since 4.6.0)
+:   *CanRebootToFirmwareSetup*, *SetRebootToFirmwareSetup*, and the
+    *RebootToFirmwareSetup* property: the
+    *EFI_OS_INDICATIONS_BOOT_TO_FW_UI* bit of the *OsIndications* EFI
+    variable, which the firmware reads and clears on the next boot. The
+    query answers *na* where *OsIndicationsSupported* lacks the bit or
+    the machine did not boot through EFI. Setting it is polkit's
+    *org.freedesktop.login1.set-reboot-to-firmware-setup* (default: the
+    user of the active local session, or an administrator), and without
+    polkitd that default applied here. Only that bit is changed, and
+    nothing is written when it is already as asked.
+
 Scheduled shutdown (since 4.6.0)
 :   *ScheduleShutdown*, *CancelScheduledShutdown*, *SetWallMessage*, and
     the *ScheduledShutdown* property. See **SCHEDULED SHUTDOWN**.

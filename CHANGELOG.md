@@ -66,6 +66,15 @@ verified with `git tag -v`.
   the `self`/`auto` session paths report the live hints instead of
   "not idle, not locked". `logind.conf` timeouts also accept systemd's
   time spans (`30min`).
+- **Reboot into the firmware setup.** `CanRebootToFirmwareSetup` and
+  `SetRebootToFirmwareSetup` were missing, so Plasma's and GNOME's
+  "Restart to UEFI setup" was never offered. They now set the
+  `EFI_OS_INDICATIONS_BOOT_TO_FW_UI` bit of `OsIndications` as
+  systemd-logind does, answer `na` where the firmware does not support it,
+  and are authorized by the new polkit action
+  `org.freedesktop.login1.set-reboot-to-firmware-setup` (systemd's
+  defaults; applied built in without polkitd). `RebootToFirmwareSetup`
+  reports the bit.
 - **`Session.SetBrightness`.** The call GNOME's settings-daemon sets the
   panel backlight through was missing, so a GNOME session's brightness
   keys and slider did nothing without a setuid helper. The owner of a

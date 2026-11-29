@@ -124,14 +124,14 @@ var managerPropSpec = []managerProp{
 	{Name: "KillUserProcesses", Sig: "b", Emit: "const",
 		Get: func(m *manager) any { return false }},
 
-	// Reboot-target plumbing (firmware setup, boot loader menu/entry).
-	// The matching Set*/Can* methods don't exist yet, so these report
-	// the "nothing requested" values systemd uses: false, UINT64_MAX,
+	// Reboot-target plumbing. Firmware setup is an EFI variable
+	// (firmware.go); the rest have no Set*/Can* methods yet, so they
+	// report the "nothing requested" values systemd uses: UINT64_MAX,
 	// empty string, empty list.
 	{Name: "RebootParameter", Sig: "s", Emit: "false",
 		Get: func(m *manager) any { return "" }},
 	{Name: "RebootToFirmwareSetup", Sig: "b", Emit: "false",
-		Get: func(m *manager) any { return false }},
+		Get: func(m *manager) any { return rebootToFirmwareSetup() }},
 	{Name: "RebootToBootLoaderMenu", Sig: "t", Emit: "false",
 		Get: func(m *manager) any { return infinity }},
 	{Name: "RebootToBootLoaderEntry", Sig: "s", Emit: "false",
