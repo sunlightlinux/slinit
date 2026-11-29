@@ -43,6 +43,14 @@ verified with `git tag -v`.
 
 ### Fixed
 
+- **slinit-sysusers did not create `u!` users.** `u!` declares a system
+  user with a locked account, and 15 of the 22 users in an openSUSE
+  /usr/lib/sysusers.d use it (bin, daemon, polkitd, ...); it was an
+  unknown type, so the line failed — and a user that also had an `m`
+  line was created unlocked as an implicit member instead. It is now a
+  `u` line whose account also expires at once, as systemd-sysusers locks
+  it. An ID that is a path takes that file's owner, as sysusers.d(5) has
+  it; it was passed to useradd as a UID.
 - **slinit-tmpfiles failed every line with a type modifier.** `L+`,
   `z-`, `r!`, `d$`, `f+!` are common in distributions' tmpfiles.d, and the
   modifiers were stripped from the left of the type, where they never are,

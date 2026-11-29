@@ -57,10 +57,20 @@ Directives:
     a group named *name* — existing or declared by a **g** line —
     becomes the primary group, as with **systemd-sysusers**;
     otherwise **useradd** creates it. Without *home* no home directory is
-    created; without *shell* the shell is */sbin/nologin*.
+    created; without *shell* the shell is */sbin/nologin*. A *uid* that
+    is a path takes the UID of that file (and, without *gid*, nothing
+    else), or is allocated when the file is missing (since 4.6.0).
+
+**u!** *name* ... (since 4.6.0)
+:   As **u**, for a fully locked account: the account also expires at
+    once (**useradd --expiredate 1970-01-02**, as **systemd-sysusers**
+    sets day 1), so logins without a password, by SSH key for one, are
+    refused too. Before 4.6.0 the line was an unknown type and the user
+    was not created as declared.
 
 **g** *name* *gid*
-:   Create a system group. *gid* may be a specific number or **-**.
+:   Create a system group. *gid* may be a specific number, **-**, or a
+    path whose GID is taken (since 4.6.0).
 
 **m** *user* *group*
 :   Add *user* to supplementary group *group* (**gpasswd -a**).
