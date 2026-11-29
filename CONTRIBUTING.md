@@ -70,7 +70,7 @@ go test ./...
 
 ### Project Structure
 
-- `cmd/` - Entry points (51 directories: 50 Go binaries plus the
+- `cmd/` - Entry points (55 directories: 54 Go binaries plus the
   `slinit-resource` shell agent; run `ls cmd/` for the live
   list). Highlights: `slinit` (PID 1), `slinitctl` (control CLI),
   `slinit-runner` (post-fork hardening wrapper), `slinit-check` (config
@@ -89,16 +89,17 @@ go test ./...
   `slinit-init-maker`, `slinit-resource`), and the D-Bus settings
   daemons with their CLIs (`slinit-timedated` / `slinit-timedatectl`,
   `slinit-hostnamed` / `slinit-hostnamectl`, `slinit-localed` /
-  `slinit-localectl`), and `slinit-logind` with its client
-  `slinit-loginctl`.
+  `slinit-localectl`), `slinit-logind` with its client
+  `slinit-loginctl`, and the core dump helper `slinit-coredump` with
+  `slinit-coredumpctl`.
 - `pkg/` - Core packages: `autofs`, `bootmode`, `catalog`, `checkpath`,
-  `config`, `control`, `dbusservice`, `dinitwire`, `dissect`, `einfo`,
+  `config`, `control`, `coredump`, `dbusservice`, `dinitwire`, `dissect`, `einfo`,
   `eventloop`, `features`, `fstab`, `hooks`, `hostname`, `journal`,
   `journalbin`, `journald`, `locale`, `logging`, `machine`, `metrics`,
   `mounts`, `mountwatch`, `network`, `pathwatch`, `persist`,
   `platform`, `polkit`, `process`, `recovery`, `rng`, `rusage`,
   `seccomp`, `service`, `shutdown`, `snapshot`, `svcdirwatch`,
-  `switchroot`, `timedate`, `utmp`, `watchdog` (42 total; run
+  `switchroot`, `timedate`, `utmp`, `watchdog` (46 total; run
   `ls pkg/` for the live list).
 - `internal/` - `util` (path and parsing utilities), and test helpers:
   `dbustest` (a private dbus-daemon), `iouringtest`

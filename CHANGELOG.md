@@ -216,6 +216,32 @@ verified with `git tag -v`.
   are authorized as the other VT switches are. The manual page listed the
   VT switches as open to anyone, which has not been true since 4.0.3; it
   now says what is checked.
+- **`slinit-coredump` and `slinit-coredumpctl`: crashes are recorded and
+  their cores kept.** With no core dump helper, a crash on a slinit
+  system left at most a `core` file in whatever directory the process
+  happened to be in, and usually nothing. `slinit-coredump` is the
+  kernel's `core_pattern` helper, after `systemd-coredump`
+  (`kernel.core_pattern=|/usr/bin/slinit-coredump %P %u %g %s %t %c %h`
+  in a `sysctl.d` file): it reads the process's name, executable,
+  command line and cgroup from `/proc` before the core, stores the core
+  gzip-compressed in `/var/lib/systemd/coredump` under systemd's file
+  name, writes a JSON record of the crash beside it with the journal's
+  `COREDUMP_*` field names (also when no core is kept, as with
+  `RLIMIT_CORE=0` or `Storage=none`), logs one line to `/dev/log`, and
+  removes old cores to stay within `MaxUse=` and `KeepFree=`.
+  `coredump.conf` (`/etc/slinit/`, else `/etc/systemd/`) is read for
+  `Storage=`, `ProcessSizeMax=`, `ExternalSizeMax=`, `MaxUse=` and
+  `KeepFree=`, with systemd's defaults. It writes only into a root-owned
+  directory, never through a link, bounds every read, and escapes the
+  process name before it reaches a file name; a core is readable by
+  root, and through an ACL by its user unless the process changed
+  credentials (setuid, setgid, file capabilities), the rule systemd
+  adopted for CVE-2022-4415. `slinit-coredumpctl` reads the records:
+  `list`, `info`, `dump` and `debug` (gdb) with a PID, command name or
+  executable as the match, `-1`, `--since`, `--reverse` and
+  `--no-legend`. Where it differs from systemd's (gzip rather than
+  zstd, records rather than the journal, no stack trace, no environment
+  recorded) is listed in the manual pages.
 
 ## [4.5.1] — 2026-11-29
 

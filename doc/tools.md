@@ -66,6 +66,8 @@ is for, followed by the invocations most worth knowing.
 | `slinit-localed` | *org.freedesktop.locale1* on the system bus, for GNOME's Region panel and the login screen's keyboard; polkit-authorized | [slinit-localed(8)](man/slinit-localed.8.md) |
 | `slinit-localectl` | Query and set the system locale and keyboard, without D-Bus | [slinit-localectl(1)](man/slinit-localectl.1.md) |
 | `slinit-loginctl` | systemd's `loginctl`: list and control sessions, users and seats through *org.freedesktop.login1* (`slinit-logind`) | [slinit-loginctl(1)](man/slinit-loginctl.1.md) |
+| `slinit-coredump` | Kernel `core_pattern` helper: records each crash and stores its core under `/var/lib/systemd/coredump`, as `systemd-coredump` | [slinit-coredump(8)](man/slinit-coredump.8.md) |
+| `slinit-coredumpctl` | List crashes and dump or debug their cores, as `coredumpctl` | [slinit-coredumpctl(1)](man/slinit-coredumpctl.1.md) |
 | [`slinit-cgtop`](#slinit-cgtop) | `top`-like viewer for the cgroup v2 tree | [slinit-cgtop(8)](man/slinit-cgtop.8.md) |
 
 ### OpenRC-compatible utilities

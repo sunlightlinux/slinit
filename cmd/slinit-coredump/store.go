@@ -1,0 +1,344 @@
+package main
+
+import (
+	"bufio"
+	"compress/gzip"
+	"crypto/rand"
+	"encoding/binary"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"golang.org/x/sys/unix"
+
+	"github.com/sunlightlinux/slinit/pkg/coredump"
+)
+
+// storageDir is where cores and records go; a variable for tests.
+var storageDir = coredump.DefaultDir
+
+// fsStat reports the size and the free space of the file system holding
+// fd; a variable so vacuum tests can fix them.
+var fsStat = func(fd int) (size, free uint64, err error) {
+	var st unix.Statfs_t
+	if err := unix.Fstatfs(fd, &st); err != nil {
+		return 0, 0, err
+	}
+	return st.Blocks * uint64(st.Bsize), st.Bavail * uint64(st.Bsize), nil
+}
+
+// escapeComm makes a process name safe for a file name and a log line,
+// as systemd's xescape(comm, "./ ") does: '.', '/', ' ', '\', control
+// characters and bytes outside ASCII become \xNN. No '/' and no '.'
+// survive, so the name cannot leave the directory, cannot be hidden and
+// cannot shift the dot-separated fields of the file name. The input is
+// first cut to the kernel's 15-byte comm.
+func escapeComm(comm string) string {
+	if len(comm) > 15 {
+		comm = comm[:15]
+	}
+	if comm == "" {
+		return "unknown"
+	}
+	var b strings.Builder
+	for i := 0; i < len(comm); i++ {
+		c := comm[i]
+		if c <= ' ' || c >= 0x7f || c == '.' || c == '/' || c == '\\' {
+			fmt.Fprintf(&b, "\\x%02x", c)
+			continue
+		}
+		b.WriteByte(c)
+	}
+	return b.String()
+}
+
+// coreName is systemd's scheme, core.COMM.UID.BOOTID.PID.USEC, without
+// the compression suffix (the record adds RecordSuffix to the same stem).
+func coreName(comm string, uid uint32, bootID string, pid int, usec uint64) string {
+	return fmt.Sprintf("core.%s.%d.%s.%d.%d", escapeComm(comm), uid, bootID, pid, usec)
+}
+
+// openStorage creates the directory if missing and opens it without
+// following a symlink. It must belong to us (root) and be writable by
+// nobody else: every later write is relative to this descriptor, so a
+// directory someone else controls would let them plant a link in it.
+func openStorage(dir string) (int, error) {
+	if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
+		return -1, err
+	}
+	if err := unix.Mkdir(dir, 0o755); err != nil && !errors.Is(err, unix.EEXIST) {
+		return -1, fmt.Errorf("mkdir %s: %w", dir, err)
+	}
+	fd, err := unix.Open(dir, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return -1, fmt.Errorf("open %s: %w", dir, err)
+	}
+	var st unix.Stat_t
+	if err := unix.Fstat(fd, &st); err != nil {
+		unix.Close(fd)
+		return -1, err
+	}
+	if int(st.Uid) != os.Geteuid() || st.Mode&0o022 != 0 {
+		unix.Close(fd)
+		return -1, fmt.Errorf("%s is owned by uid %d with mode %04o; refusing to write into it",
+			dir, st.Uid, st.Mode&0o7777)
+	}
+	return fd, nil
+}
+
+// tempPrefix starts the name of a file being written. vacuum removes
+// leftovers, from a helper that was killed, once they are old.
+const tempPrefix = ".#core."
+
+// createTemp makes a new file in the directory: O_EXCL and O_NOFOLLOW,
+// so nothing already there, link or not, is ever opened.
+func createTemp(dirfd int) (*os.File, string, error) {
+	var rnd [8]byte
+	if _, err := rand.Read(rnd[:]); err != nil {
+		return nil, "", err
+	}
+	name := tempPrefix + hex.EncodeToString(rnd[:])
+	fd, err := unix.Openat(dirfd, name,
+		unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o600)
+	if err != nil {
+		return nil, "", fmt.Errorf("create %s: %w", name, err)
+	}
+	return os.NewFile(uintptr(fd), name), name, nil
+}
+
+// publish gives a written temp file its final mode and owner, grants the
+// crashing user read access if allowed, and renames it into place
+// without replacing anything.
+func publish(dirfd int, f *os.File, tmp, final string, grantUID uint32, grant bool) error {
+	fd := int(f.Fd())
+	if os.Geteuid() == 0 {
+		if err := unix.Fchown(fd, 0, 0); err != nil {
+			return fmt.Errorf("chown: %w", err)
+		}
+	}
+	if err := unix.Fchmod(fd, 0o640); err != nil {
+		return fmt.Errorf("chmod: %w", err)
+	}
+	var aclErr error
+	if grant {
+		aclErr = unix.Fsetxattr(fd, "system.posix_acl_access", userReadACL(grantUID), 0)
+	}
+	if err := f.Sync(); err != nil {
+		return fmt.Errorf("fsync: %w", err)
+	}
+	err := unix.Renameat2(dirfd, tmp, dirfd, final, unix.RENAME_NOREPLACE)
+	if errors.Is(err, unix.EINVAL) || errors.Is(err, unix.ENOSYS) {
+		// A file system without RENAME_NOREPLACE: link fails on an
+		// existing name just the same.
+		if err = unix.Linkat(dirfd, tmp, dirfd, final, 0); err == nil {
+			_ = unix.Unlinkat(dirfd, tmp, 0)
+		}
+	}
+	if err != nil {
+		return fmt.Errorf("rename to %s: %w", final, err)
+	}
+	if aclErr != nil {
+		return fmt.Errorf("%w: %s stored, but uid %d cannot read it: %v", errACL, final, grantUID, aclErr)
+	}
+	return nil
+}
+
+// errACL marks a file that was stored but whose ACL could not be set.
+var errACL = errors.New("acl")
+
+// userReadACL is the system.posix_acl_access value for owner rw, the
+// named user r, group r and others nothing: mode 0640 plus read for one
+// user, which is what systemd sets on a core. The kernel's xattr format
+// is a version word and then entries sorted by tag.
+func userReadACL(uid uint32) []byte {
+	const undefinedID = math.MaxUint32
+	entries := []struct {
+		tag, perm uint16
+		id        uint32
+	}{
+		{0x01, 6, undefinedID}, // ACL_USER_OBJ
+		{0x02, 4, uid},         // ACL_USER
+		{0x04, 4, undefinedID}, // ACL_GROUP_OBJ
+		{0x10, 4, undefinedID}, // ACL_MASK
+		{0x20, 0, undefinedID}, // ACL_OTHER
+	}
+	b := binary.LittleEndian.AppendUint32(nil, 2) // POSIX_ACL_XATTR_VERSION
+	for _, e := range entries {
+		b = binary.LittleEndian.AppendUint16(b, e.tag)
+		b = binary.LittleEndian.AppendUint16(b, e.perm)
+		b = binary.LittleEndian.AppendUint32(b, e.id)
+	}
+	return b
+}
+
+// coreResult is what writeCore did.
+type coreResult struct {
+	Size      uint64 // uncompressed bytes read
+	Truncated bool
+	TooLarge  bool // over ExternalSizeMax: read, then discarded
+}
+
+// writeCore streams the core from in into w, gzip-compressed, reading at
+// most limit bytes. A core cut at the limit is kept, marked truncated, as
+// systemd keeps it. A core larger than externalMax is not kept, and
+// reading stops as soon as that is known.
+func writeCore(w io.Writer, in io.Reader, limit, externalMax uint64) (coreResult, error) {
+	var res coreResult
+	limit = min(limit, math.MaxInt64-1)
+	externalMax = min(externalMax, math.MaxInt64-1)
+	bw := bufio.NewWriterSize(w, 1<<20)
+	gz, err := gzip.NewWriterLevel(bw, gzip.BestSpeed)
+	if err != nil {
+		return res, err
+	}
+	n, err := io.Copy(gz, io.LimitReader(in, int64(min(limit, externalMax+1))))
+	res.Size = uint64(n)
+	if err != nil {
+		return res, fmt.Errorf("reading core: %w", err)
+	}
+	if res.Size > externalMax {
+		res.TooLarge = true
+		return res, nil
+	}
+	if res.Size == limit {
+		var probe [1]byte
+		if m, _ := io.ReadFull(in, probe[:]); m == 1 {
+			res.Truncated = true
+		}
+	}
+	if err := gz.Close(); err != nil {
+		return res, err
+	}
+	return res, bw.Flush()
+}
+
+// vacuum keeps the directory within MaxUse= and KeepFree=, as
+// systemd-coredump-vacuum does: while the cores use more than MaxUse or
+// the file system has less than KeepFree free, delete the oldest core of
+// the user whose cores take the most space, so one user's crash loop
+// cannot evict everyone else's cores. exclude, the core just written, is
+// never deleted. Records are kept when their core goes (coredumpctl then
+// shows it "missing", as with systemd's journal entry), but only the
+// newest maxRecords of them. Leftover temporary files older than an hour
+// are removed.
+func vacuum(dirfd int, exclude string, cfg coreConfig) error {
+	type entry struct {
+		name  string
+		uid   string
+		size  uint64
+		mtime int64
+	}
+	// A fresh open of the directory, not a dup: a dup shares the read
+	// offset, and a second listing through it would see nothing.
+	lfd, err := unix.Openat(dirfd, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return err
+	}
+	f := os.NewFile(uintptr(lfd), storageDir)
+	names, err := f.Readdirnames(-1)
+	f.Close()
+	if err != nil {
+		return err
+	}
+	var cores, records []entry
+	for _, name := range names {
+		var st unix.Stat_t
+		if unix.Fstatat(dirfd, name, &st, unix.AT_SYMLINK_NOFOLLOW) != nil ||
+			st.Mode&unix.S_IFMT != unix.S_IFREG {
+			continue
+		}
+		e := entry{name: name, size: uint64(st.Blocks) * 512, mtime: st.Mtim.Nano()}
+		switch {
+		case strings.HasPrefix(name, tempPrefix):
+			if now().Sub(time.Unix(0, e.mtime)) > time.Hour {
+				_ = unix.Unlinkat(dirfd, name, 0)
+			}
+		case !strings.HasPrefix(name, "core."):
+		case strings.HasSuffix(name, coredump.RecordSuffix):
+			if name != exclude+coredump.RecordSuffix {
+				records = append(records, e)
+			}
+		case name != exclude:
+			if parts := strings.Split(name, "."); len(parts) >= 6 {
+				e.uid = parts[2]
+			}
+			cores = append(cores, e)
+		}
+	}
+	oldestFirst := func(s []entry) {
+		sort.Slice(s, func(i, j int) bool {
+			if s[i].mtime != s[j].mtime {
+				return s[i].mtime < s[j].mtime
+			}
+			return s[i].name < s[j].name
+		})
+	}
+	oldestFirst(records)
+	for len(records) > maxRecords-1 {
+		_ = unix.Unlinkat(dirfd, records[0].name, 0)
+		records = records[1:]
+	}
+
+	fsSize, free, err := fsStat(dirfd)
+	if err != nil {
+		return err
+	}
+	maxUse, keepFree := cfg.MaxUse, cfg.KeepFree
+	if maxUse == autoSize {
+		maxUse = min(max(pageAlign(fsSize/10), 1<<20), 4<<30)
+	}
+	if keepFree == autoSize {
+		keepFree = min(pageAlign(fsSize*15/100), 4<<30)
+	}
+	var sum uint64
+	if exclude != "" {
+		var st unix.Stat_t
+		if unix.Fstatat(dirfd, exclude, &st, unix.AT_SYMLINK_NOFOLLOW) == nil {
+			sum += uint64(st.Blocks) * 512
+		}
+	}
+	for _, c := range cores {
+		sum += c.size
+	}
+	oldestFirst(cores)
+	for len(cores) > 0 && ((maxUse > 0 && sum > maxUse) || (keepFree > 0 && free < keepFree)) {
+		perUID := map[string]uint64{}
+		for _, c := range cores {
+			perUID[c.uid] += c.size
+		}
+		// cores is oldest first, so the first core of the heaviest
+		// user is its oldest; on a tie the user with the older core
+		// loses it.
+		i := 0
+		for j, c := range cores {
+			if perUID[c.uid] > perUID[cores[i].uid] {
+				i = j
+			}
+		}
+		if err := unix.Unlinkat(dirfd, cores[i].name, 0); err != nil && !errors.Is(err, unix.ENOENT) {
+			return fmt.Errorf("vacuum %s: %w", cores[i].name, err)
+		}
+		sum -= cores[i].size
+		free += cores[i].size
+		cores = append(cores[:i], cores[i+1:]...)
+	}
+	return nil
+}
+
+// maxRecords bounds the records kept. A record is a few KiB; without a
+// bound, a user crashing a process in a loop with Storage=none or
+// RLIMIT_CORE=0 would fill the disk with them, since MaxUse= counts
+// cores only, as systemd's does.
+const maxRecords = 1000
+
+func pageAlign(n uint64) uint64 {
+	const page = 4096
+	return (n + page - 1) &^ (page - 1)
+}

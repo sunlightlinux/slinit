@@ -51,7 +51,7 @@ jobs:
       # One command failing to build should not hide the other 40.
       fail-fast: false
       matrix:
-        # 46 entries, not the 47 directories under cmd/: slinit-resource
+        # 54 entries, not the 55 directories under cmd/: slinit-resource
         # is the OCF resource agent, POSIX shell rather than Go, and the
         # xbps template leaves it out of go_package for the same reason.
         # `go build ./cmd/slinit-resource` fails with "no non-test Go
@@ -71,6 +71,8 @@ jobs:
           - slinit-cgtop
           - slinit-check
           - slinit-checkpath
+          - slinit-coredump
+          - slinit-coredumpctl
           - slinit-fstab-decode
           - slinit-immortal-convert
           - slinit-killall5

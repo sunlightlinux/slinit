@@ -1,0 +1,58 @@
+package coredump
+
+import (
+	"bytes"
+	"compress/gzip"
+	"encoding/json"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestRecordRoundTrip(t *testing.T) {
+	in := Record{MessageID: MessageID, PID: 7, UID: 1000, Signal: 11, Timestamp: 1, Comm: "x",
+		Filename: "/c.gz", Truncated: true}
+	b, _ := json.Marshal(in)
+	// The keys are systemd's journal field names.
+	for _, k := range []string{`"COREDUMP_PID":7`, `"COREDUMP_FILENAME":"/c.gz"`, `"MESSAGE_ID":"` + MessageID} {
+		if !bytes.Contains(b, []byte(k)) {
+			t.Errorf("%s lacks %s", b, k)
+		}
+	}
+	p := filepath.Join(t.TempDir(), "r.json")
+	os.WriteFile(p, b, 0o600)
+	out, err := ReadRecord(p)
+	if err != nil || *out != in {
+		t.Fatalf("got %+v, %v", out, err)
+	}
+
+	os.WriteFile(p, bytes.Repeat([]byte(" "), maxRecordSize+1), 0o600)
+	if _, err := ReadRecord(p); err == nil || !strings.Contains(err.Error(), "larger") {
+		t.Fatalf("oversized record: %v", err)
+	}
+}
+
+func TestDecompress(t *testing.T) {
+	var gz bytes.Buffer
+	zw := gzip.NewWriter(&gz)
+	zw.Write([]byte("core"))
+	zw.Close()
+	r, err := Decompress("core.x.gz", &gz)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := io.ReadAll(r); string(b) != "core" {
+		t.Fatalf("got %q", b)
+	}
+	r, err = Decompress("core.x", strings.NewReader("raw"))
+	if b, _ := io.ReadAll(r); err != nil || string(b) != "raw" {
+		t.Fatalf("uncompressed: %q %v", b, err)
+	}
+	for _, n := range []string{"core.x.zst", "core.x.xz", "core.x.lz4"} {
+		if _, err := Decompress(n, strings.NewReader("")); err == nil {
+			t.Errorf("%s accepted", n)
+		}
+	}
+}

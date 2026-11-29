@@ -1,0 +1,287 @@
+package main
+
+import (
+	"bytes"
+	"compress/gzip"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/sunlightlinux/slinit/pkg/coredump"
+)
+
+// base is a fixed crash time; records are base + n minutes.
+var base = time.Date(2026, 11, 29, 10, 0, 0, 0, time.Local)
+
+type fixture struct {
+	dir string
+}
+
+func newFixture(t *testing.T) *fixture {
+	t.Helper()
+	f := &fixture{dir: t.TempDir()}
+	oldDir, oldNow, oldTTY := storageDir, now, stdoutTTY
+	storageDir = f.dir
+	now = func() time.Time { return base.Add(time.Hour) }
+	stdoutTTY = func() bool { return false }
+	t.Cleanup(func() { storageDir, now, stdoutTTY = oldDir, oldNow, oldTTY })
+	return f
+}
+
+// add writes a record, and a gzip core holding core unless core is nil.
+func (f *fixture) add(t *testing.T, minute, pid int, comm, exe string, core []byte) *coredump.Record {
+	t.Helper()
+	ts := uint64(base.Add(time.Duration(minute) * time.Minute).UnixMicro())
+	stem := fmt.Sprintf("core.%s.1000.b.%d.%d", comm, pid, ts)
+	r := &coredump.Record{MessageID: coredump.MessageID, PID: pid, UID: 1000, GID: 100, Signal: 11,
+		SignalName: "SIGSEGV", Timestamp: ts, Comm: comm, Exe: exe, RLimit: 1<<64 - 1,
+		Message: "Process dumped core."}
+	if core != nil {
+		var buf bytes.Buffer
+		zw := gzip.NewWriter(&buf)
+		zw.Write(core)
+		zw.Close()
+		r.Filename = "/var/lib/systemd/coredump/" + stem + ".gz"
+		if err := os.WriteFile(filepath.Join(f.dir, stem+".gz"), buf.Bytes(), 0o640); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		r.NotStored = "RLIMIT_CORE is 0"
+	}
+	b, _ := json.Marshal(r)
+	if err := os.WriteFile(filepath.Join(f.dir, stem+".json"), b, 0o640); err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func runCtl(args ...string) (int, string, string) {
+	var out, errb bytes.Buffer
+	code := run(args, &out, &errb)
+	return code, out.String(), errb.String()
+}
+
+func TestParseArgsInterspersed(t *testing.T) {
+	newFixture(t)
+	o, pos, err := parseArgs([]string{"dump", "firefox", "-o", "core.out", "-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint(pos) != "[dump firefox]" || o.output != "core.out" || !o.one {
+		t.Fatalf("got %+v %q", o, pos)
+	}
+	o, pos, err = parseArgs([]string{"--reverse", "--no-legend", "--since", "-1h", "list"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !o.reverse || !o.noLegend || !o.since.Equal(base) || fmt.Sprint(pos) != "[list]" {
+		t.Fatalf("got %+v %q", o, pos)
+	}
+	if _, _, err := parseArgs([]string{"--bogus"}); err == nil {
+		t.Fatal("unknown option accepted")
+	}
+}
+
+func TestParseSince(t *testing.T) {
+	n := base.Add(90 * time.Minute)
+	for in, want := range map[string]time.Time{
+		"now":                 n,
+		"today":               time.Date(2026, 11, 29, 0, 0, 0, 0, time.Local),
+		"yesterday":           time.Date(2026, 11, 28, 0, 0, 0, 0, time.Local),
+		"-30min":              base.Add(time.Hour),
+		"2026-11-29 10:15":    base.Add(15 * time.Minute),
+		"2026-11-29 10:15:30": base.Add(15*time.Minute + 30*time.Second),
+		"2026-11-01":          time.Date(2026, 11, 1, 0, 0, 0, 0, time.Local),
+	} {
+		got, err := parseSince(in, n)
+		if err != nil || !got.Equal(want) {
+			t.Errorf("parseSince(%q) = %v, %v; want %v", in, got, err, want)
+		}
+	}
+	if _, err := parseSince("last tuesday", n); err == nil {
+		t.Error("garbage accepted")
+	}
+}
+
+func TestFilterAndMatch(t *testing.T) {
+	recs := []*coredump.Record{
+		{PID: 10, Comm: "cat", Exe: "/usr/bin/cat", Timestamp: uint64(base.UnixMicro())},
+		{PID: 20, Comm: "vim", Exe: "/usr/bin/vim", Timestamp: uint64(base.Add(time.Minute).UnixMicro())},
+		{PID: 30, Comm: "cat", Exe: "/opt/cat", Timestamp: uint64(base.Add(2 * time.Minute).UnixMicro())},
+	}
+	pids := func(rs []*coredump.Record) string {
+		var s []string
+		for _, r := range rs {
+			s = append(s, fmt.Sprint(r.PID))
+		}
+		return strings.Join(s, ",")
+	}
+	for _, c := range []struct {
+		matches []string
+		since   time.Time
+		want    string
+	}{
+		{nil, time.Time{}, "10,20,30"},
+		{[]string{"cat"}, time.Time{}, "10,30"},
+		{[]string{"/usr/bin/cat"}, time.Time{}, "10"},
+		{[]string{"20"}, time.Time{}, "20"},
+		{[]string{"20", "/opt/cat"}, time.Time{}, "20,30"},
+		{[]string{"usr/bin/cat"}, time.Time{}, ""}, // a path matches whole
+		{[]string{"cat"}, base.Add(time.Minute), "30"},
+		{nil, base.Add(time.Minute), "20,30"},
+	} {
+		if got := pids(filter(recs, c.matches, c.since)); got != c.want {
+			t.Errorf("filter(%q, %v) = %s, want %s", c.matches, c.since, got, c.want)
+		}
+	}
+}
+
+func TestListStatesAndOrder(t *testing.T) {
+	f := newFixture(t)
+	f.add(t, 2, 300, "vim", "/usr/bin/vim", []byte("core"))
+	f.add(t, 0, 100, "cat", "/usr/bin/cat", nil)
+	gone := f.add(t, 1, 200, "sed", "/usr/bin/sed", []byte("core"))
+	os.Remove(filepath.Join(f.dir, filepath.Base(gone.Filename)))
+
+	code, out, _ := runCtl()
+	if code != 0 {
+		t.Fatalf("exit %d", code)
+	}
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	if len(lines) != 4 || !strings.HasPrefix(lines[0], "TIME") {
+		t.Fatalf("output:\n%s", out)
+	}
+	// TIME is four fields (day, date, time, zone), then PID UID GID SIG
+	// COREFILE EXE.
+	for i, want := range []string{"100 1000 100 SEGV none /usr/bin/cat",
+		"200 1000 100 SEGV missing /usr/bin/sed", "300 1000 100 SEGV present /usr/bin/vim"} {
+		if got := strings.Join(strings.Fields(lines[i+1])[4:], " "); got != want {
+			t.Errorf("line %d: %q, want %q", i+1, got, want)
+		}
+	}
+
+	_, out, _ = runCtl("list", "-r", "--no-legend")
+	lines = strings.Split(strings.TrimSpace(out), "\n")
+	if len(lines) != 3 || !strings.Contains(lines[0], "/usr/bin/vim") || !strings.Contains(lines[2], "/usr/bin/cat") {
+		t.Fatalf("reversed, no legend:\n%s", out)
+	}
+
+	_, out, _ = runCtl("-1", "--no-legend")
+	if strings.Count(out, "\n") != 1 || !strings.Contains(out, "/usr/bin/vim") {
+		t.Fatalf("-1:\n%s", out)
+	}
+
+	_, out, _ = runCtl("list", "cat", "sed", "--no-legend")
+	if strings.Count(out, "\n") != 2 || strings.Contains(out, "vim") {
+		t.Fatalf("match:\n%s", out)
+	}
+
+	code, _, errs := runCtl("list", "nosuch")
+	if code != 1 || !strings.Contains(errs, "No match found.") {
+		t.Fatalf("no match: %d %q", code, errs)
+	}
+}
+
+func TestEmptyStore(t *testing.T) {
+	f := newFixture(t)
+	storageDir = filepath.Join(f.dir, "absent")
+	code, _, errs := runCtl()
+	if code != 1 || !strings.Contains(errs, "No coredumps found.") {
+		t.Fatalf("%d %q", code, errs)
+	}
+}
+
+func TestInfo(t *testing.T) {
+	f := newFixture(t)
+	f.add(t, 0, 100, "cat", "/usr/bin/cat", nil)
+	_, out, _ := runCtl("info", "100")
+	for _, want := range []string{"PID: 100 (cat)", "Signal: 11 (SEGV)", "Executable: /usr/bin/cat",
+		"Storage: none (RLIMIT_CORE is 0)", "RLIMIT_CORE: infinity", "(1h0m0s ago)"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("info lacks %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestDump(t *testing.T) {
+	f := newFixture(t)
+	f.add(t, 0, 100, "cat", "/usr/bin/cat", []byte("old core"))
+	f.add(t, 1, 101, "cat", "/usr/bin/cat", []byte("new core"))
+	f.add(t, 2, 102, "vim", "/usr/bin/vim", nil)
+
+	// The most recent match, to stdout.
+	code, out, errs := runCtl("dump", "cat")
+	if code != 0 || out != "new core" {
+		t.Fatalf("dump: %d %q %q", code, out, errs)
+	}
+	// To a file, the option after the match.
+	dst := filepath.Join(t.TempDir(), "core")
+	if code, _, errs := runCtl("dump", "100", "-o", dst); code != 0 {
+		t.Fatalf("dump -o: %d %q", code, errs)
+	}
+	if b, _ := os.ReadFile(dst); string(b) != "old core" {
+		t.Fatalf("file holds %q", b)
+	}
+	// No stored core.
+	if code, _, errs := runCtl("dump", "vim"); code != 1 || !strings.Contains(errs, "no stored core") {
+		t.Fatalf("no core: %d %q", code, errs)
+	}
+	// Never to a terminal.
+	stdoutTTY = func() bool { return true }
+	if code, out, errs := runCtl("dump", "cat"); code != 1 || out != "" || !strings.Contains(errs, "terminal") {
+		t.Fatalf("tty: %d %q %q", code, out, errs)
+	}
+}
+
+func TestPermissionDenied(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads everything")
+	}
+	f := newFixture(t)
+	r := f.add(t, 0, 100, "cat", "/usr/bin/cat", []byte("core"))
+	other := f.add(t, 1, 200, "su", "/usr/bin/su", []byte("core"))
+	os.Chmod(filepath.Join(f.dir, filepath.Base(r.Filename)), 0)
+	os.Chmod(filepath.Join(f.dir, strings.TrimSuffix(filepath.Base(other.Filename), ".gz")+".json"), 0)
+
+	code, out, errs := runCtl("--no-legend")
+	if code != 0 || !strings.Contains(out, "inaccessible") || strings.Contains(out, "/usr/bin/su") {
+		t.Fatalf("list: %d %q", code, out)
+	}
+	if !strings.Contains(errs, "1 crash record(s)") || !strings.Contains(errs, "permission denied") {
+		t.Fatalf("no note about the unreadable record: %q", errs)
+	}
+	code, _, errs = runCtl("dump", "cat")
+	if code != 1 || !strings.Contains(errs, "permission denied") {
+		t.Fatalf("dump: %d %q", code, errs)
+	}
+}
+
+func TestDebugRunsDebuggerOnDecompressedCore(t *testing.T) {
+	f := newFixture(t)
+	f.add(t, 0, 100, "cat", "/usr/bin/cat (deleted)", []byte("the core"))
+	dir := t.TempDir()
+	log := filepath.Join(dir, "args")
+	script := filepath.Join(dir, "fakegdb")
+	os.WriteFile(script, []byte("#!/bin/sh\necho \"$1\" > "+log+"\ncat \"$2\" >> "+log+"\nexit 3\n"), 0o755)
+	old := debugger
+	debugger = script
+	t.Cleanup(func() { debugger = old })
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+
+	code, _, errs := runCtl("debug", "cat")
+	if code != 3 {
+		t.Fatalf("exit %d, want the debugger's 3 (%q)", code, errs)
+	}
+	b, _ := os.ReadFile(log)
+	if string(b) != "/usr/bin/cat\nthe core" {
+		t.Fatalf("debugger saw %q", b)
+	}
+	if left, _ := os.ReadDir(tmp); len(left) != 0 {
+		t.Fatalf("decompressed core left behind: %v", left)
+	}
+}

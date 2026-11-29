@@ -1,0 +1,121 @@
+% SLINIT-COREDUMPCTL(1) slinit | Sunlight Linux
+% Ionut Nechita
+% 2026-11-29
+
+# NAME
+
+slinit-coredumpctl - list and retrieve recorded crashes
+
+# SYNOPSIS
+
+**slinit-coredumpctl** [*OPTIONS*...] [*COMMAND*] [*MATCH*...]
+
+# DESCRIPTION
+
+**slinit-coredumpctl** is systemd's **coredumpctl**(1) for the crashes
+**slinit-coredump**(8) records (since 4.6.0). It reads the per-crash
+records slinit-coredump keeps beside the cores in
+*/var/lib/systemd/coredump*, not the journal.
+
+A *MATCH* is a PID (all digits), an executable path (contains **/**,
+compared whole), or a command name. With several, a crash matching any
+of them is shown. Crashes are listed oldest first.
+
+A user sees the crashes of their own processes, unless the process
+changed credentials (setuid, setgid, file capabilities), and root sees
+all; that is decided by the files' modes and ACLs (see **Who may read a
+core** in **slinit-coredump**(8)). When records exist that the caller may
+not read, a note on standard error says how many.
+
+# COMMANDS
+
+**list** [*MATCH*...]
+:   One line per crash: *TIME*, *PID*, *UID*, *GID*, *SIG*, *COREFILE*
+    and *EXE*. The default command. *COREFILE* is *present*,
+    *truncated* (stored, but cut at the size limit), *missing* (stored,
+    then removed), *inaccessible* (stored, but not readable by the
+    caller), *none* (never stored) or *error*.
+
+**info** [*MATCH*...]
+:   A readable summary of each crash: process, user, group, signal,
+    time, command line, executable, control group, working directory,
+    boot ID, host name, *RLIMIT_CORE*, where the core is or why there is
+    none, and the logged message.
+
+**dump** [*MATCH*...]
+:   Write the most recent matching core, decompressed, to the file given
+    with **--output** (created mode 0600), or to standard output. It
+    refuses to write to a terminal.
+
+**debug** [*MATCH*...], **gdb** [*MATCH*...]
+:   Decompress the most recent matching core to a private temporary
+    file and run **gdb** *EXECUTABLE* *CORE* on it. The temporary file
+    is removed when **gdb** exits, and its exit status is returned.
+    Ctrl-C goes to **gdb**.
+
+# OPTIONS
+
+Options may come before or after the command and the matches.
+
+**-1**
+:   Show only the most recent crash.
+
+**-S**, **--since** *TIME*
+:   Only crashes at or after *TIME*: *now*, *today*, *yesterday*, a
+    systemd time span after a minus (*-1h*, *-2d 3h*), *YYYY-MM-DD*
+    with an optional *HH:MM* or *HH:MM:SS*, or RFC 3339.
+
+**-r**, **--reverse**
+:   Newest first.
+
+**--no-legend**
+:   Do not print the column headers.
+
+**-o**, **--output** *FILE*
+:   Where **dump** writes the core.
+
+**--version**
+:   Print the version.
+
+**-h**, **--help**
+:   Print a summary of the commands and options.
+
+# EXIT STATUS
+
+**0** on success; **1** when nothing matches ("No match found." or "No
+coredumps found."), on a bad option, or when a core cannot be read; for
+**debug**, the debugger's exit status.
+
+# DIFFERENCES FROM COREDUMPCTL
+
+* Crashes come from slinit-coredump's records, not the journal, so
+  journal field matches (*FIELD=VALUE*), **--file**, **--directory**,
+  **--until**, **--json** and the *SIZE* column are not supported.
+* **--debugger**, **-A**/**--debugger-arguments** and
+  *$SYSTEMD_DEBUGGER* are not supported; **debug** always runs **gdb**.
+* Cores compressed with zstd, xz or lz4 by a systemd machine are not
+  decompressed; the error names the tool that does.
+
+# EXAMPLES
+
+List today's crashes of **firefox**:
+
+    slinit-coredumpctl --since today list firefox
+
+Save the last core of PID 4242:
+
+    slinit-coredumpctl dump 4242 -o core.4242
+
+Debug the most recent crash:
+
+    slinit-coredumpctl debug
+
+# FILES
+
+*/var/lib/systemd/coredump/*
+:   The cores (*core.COMM.UID.BOOTID.PID.USEC.gz*) and their records
+    (*.json*).
+
+# SEE ALSO
+
+**slinit-coredump**(8), **gdb**(1), **coredumpctl**(1), **core**(5)
