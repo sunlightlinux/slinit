@@ -535,6 +535,15 @@ func run() error {
 		if err := os.Setenv("LISTEN_PID", strconv.Itoa(os.Getpid())); err != nil {
 			return fmt.Errorf("LISTEN_PID: %w", err)
 		}
+		// systemd 258's LISTEN_PIDFDID names the process beyond a pid,
+		// which a pid namespace or a reuse can repeat; sd_listen_fds
+		// checks it when set. Only where the kernel has pidfs, as
+		// systemd sets it only there.
+		if id, ok := selfPidfdID(); ok {
+			if err := os.Setenv("LISTEN_PIDFDID", strconv.FormatUint(id, 10)); err != nil {
+				return fmt.Errorf("LISTEN_PIDFDID: %w", err)
+			}
+		}
 	}
 
 	execArgv := args

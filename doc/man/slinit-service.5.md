@@ -2548,8 +2548,11 @@ mlockall       = current+future
 :   Listen on *path* (Unix socket) or, with a *tcp:* / *udp:* prefix, on
     a host and port — e.g. *tcp:0.0.0.0:8080*, *udp6:[::1]:9000*. The
     listening fd is passed to the service via the **LISTEN_FDS** /
-    **LISTEN_PID** convention. Use `+=` for multiple sockets, which
-    yields *LISTEN_FDS=N* in declaration order.
+    **LISTEN_PID** convention, and on a kernel with pidfs
+    **LISTEN_PIDFDID** too (since 4.6.0, as systemd 258 sets it: the
+    service's pidfd inode id, which a pid namespace or a reused pid cannot
+    repeat; **sd_listen_fds**(3) checks it when set). Use `+=` for
+    multiple sockets, which yields *LISTEN_FDS=N* in declaration order.
 
 **socket-accept**=*yes*|*no* (since 3.1.6)
 :   Run one instance of the service's command per accepted connection,

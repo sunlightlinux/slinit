@@ -41,6 +41,11 @@ verified with `git tag -v`.
 
 ### Added
 
+- **`LISTEN_PIDFDID` for socket-activated services**, as systemd 258
+  sets it next to `LISTEN_PID`: the service's pidfd inode id, set by
+  `slinit-runner` where the kernel has pidfs. `sd_listen_fds` checks it
+  when present, and unlike a pid it cannot be repeated by a pid
+  namespace or a reuse.
 - **`slinitctl try-restart`, `is-enabled` and `is-active`.** systemctl's
   verbs that package hooks and scripts use: `try-restart` (also
   `condrestart`) restarts a service only if it is started, so an upgrade
