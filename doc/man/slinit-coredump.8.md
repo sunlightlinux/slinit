@@ -8,7 +8,7 @@ slinit-coredump - record crashes and store their core dumps
 
 # SYNOPSIS
 
-**slinit-coredump** *PID* *UID* *GID* *SIGNAL* *TIMESTAMP* *RLIMIT* *HOSTNAME* [*DUMPABLE*]
+**slinit-coredump** *PID* *UID* *GID* *SIGNAL* *TIMESTAMP* *RLIMIT* *HOSTNAME* [*DUMPABLE* [*PIDFD*]]
 
 # DESCRIPTION
 
@@ -37,18 +37,41 @@ For every crash it
 Point the kernel at the helper with a **sysctl.d**(5) file, for example
 */usr/lib/sysctl.d/50-coredump.conf*:
 
-    kernel.core_pattern=|/usr/bin/slinit-coredump %P %u %g %s %t %c %h
+    kernel.core_pattern=|/usr/bin/slinit-coredump %P %u %g %s %t %c %h %d %F
     kernel.core_pipe_limit=16
+    fs.suid_dumpable=2
 
-The arguments must come in that order. A ninth specifier is ignored, so
-a pattern that adds **%d** and **%F**, as systemd's does, also works;
-**%d** is used, **%F** is not.
+The arguments must come in that order; these are systemd's own three
+settings (its pattern adds **%I**, which is ignored here, as is anything
+after **%F**).
+
+**%d** is the kernel's dumpable mode of the process, and the crashing
+user is given read access to the core only when it is 1. Without it a
+process that began as root and dropped to the user entirely would look
+like any other of theirs, though its memory can hold root's secrets
+(CVE-2022-4415). A pattern without **%d**, or a kernel that does not
+expand it, still records and stores every crash, readable by root only.
+
+*fs.suid_dumpable=2* ("suidsafe" in **core**(5)) makes the kernel dump
+processes that ran a setuid or setgid program, or one with file
+capabilities, which with the default of 0 it does not dump at all.
+systemd ships the same value. Their cores arrive with **%d** 2 and are
+stored readable by root only.
 
 *kernel.core_pipe_limit* matters: only when it is not 0 does the kernel
-wait for the helper before it releases the crashing process, so without
-it */proc/PID* may be gone, or belong to another process, by the time
-the helper reads it. It also caps how many helpers run at once. 16 is
-systemd's value.
+wait for the helper before it reaps the crashing process, so without it
+*/proc/PID* may be gone, or belong to another process, by the time the
+helper reads it. **%F** (a pidfd of the process, on kernels that have
+it) lets the helper check that: */proc/PID* is opened once, and the
+pidfd must still name that PID afterwards, or the metadata is dropped.
+With neither a working **%F** nor a non-zero *core_pipe_limit*, the user
+gets no read access, since the metadata it rests on cannot be trusted.
+The limit also caps how many helpers run at once; 16 is systemd's value.
+The flip side, shared with systemd: each crash holds a slot, and the
+dying process with it, until its helper exits, so a user who crashes
+processes that feed the helper slowly can keep all 16 slots busy for up
+to the helper's timeout, and the kernel skips the cores of other crashes
+meanwhile.
 
 The helper is installed in */usr/bin*, beside the other slinit helpers
 the system runs by path (**slinit-logind**(8) from udev, the D-Bus
@@ -80,7 +103,14 @@ and logged, and no core is stored. A service can raise it with
 :   **%h**: the host name.
 
 *DUMPABLE*
-:   **%d**, optional: the process's dumpable mode (Linux 5.6 or later).
+:   **%d**, optional: the process's dumpable mode. Required for the
+    crashing user to get read access.
+
+*PIDFD*
+:   **%F**, optional: a pidfd of the process, used to check that
+    */proc/PID* was the crashing process's.
+
+A *DUMPABLE* or *PIDFD* that is not a number counts as absent.
 
 **--version** and **--help** are accepted alone.
 
@@ -110,11 +140,14 @@ value that cannot be parsed is logged and ignored.
     32G (1G on a 32-bit system).
 
 **MaxUse=**
-:   The most the stored cores may take. Default 10% of the file system,
+:   The most the stored cores may take; a single core larger than this
+    is not stored. Default 10% of the file system,
     at least 1M and at most 4G. 0 turns the limit off.
 
 **KeepFree=**
-:   The free space to leave on the file system. Default 15% of the file
+:   The free space to leave on the file system. The core is written only
+    while that much stays free, checked again every 8M of compressed
+    output; one that does not fit is discarded and the record says why. Default 15% of the file
     system, at most 4G. 0 turns the limit off.
 
 Other keys (*Compress=*, *JournalSizeMax=*, *EnterNamespace=*) are
@@ -122,14 +155,21 @@ ignored. Cores are always compressed.
 
 ## Removing old cores
 
-After each crash, while the cores take more than *MaxUse=* or the file
-system has less than *KeepFree=* free, the oldest core of the user whose
-cores take the most space is removed, as systemd does, so one user's
-crash loop does not push everyone else's cores out. The core just
-written is never removed. Records stay when their core goes, and
-**slinit-coredumpctl** then shows the core as *missing*; only the newest
-1000 records are kept. Temporary files older than an hour, left by a
-helper that was killed, are removed too.
+After each crash, while the cores (and the temporary files of helpers
+still writing) take more than *MaxUse=*, or the file system has less
+than *KeepFree=* free, the oldest core of the user whose cores take the
+most space is removed, as systemd does, so one user's crash loop does
+not push everyone else's cores out. The core just written counts for its
+user like any other: it is removed when it is all the heaviest user has
+left, and at once, before anyone else's, when it alone is larger than
+*MaxUse=* or more than removing every other core would free.
+
+Records stay when their core goes, and **slinit-coredumpctl** then shows
+the core as *missing*. At most 1000 are kept; beyond that the oldest
+record of the user with the most records goes first, so a crash loop
+with *RLIMIT_CORE=0* cannot erase the records of other users' crashes.
+Temporary files older than an hour, left by a helper that was killed,
+are removed.
 
 # SECURITY
 
@@ -144,8 +184,14 @@ The helper runs as root on input the crashing process controls, so:
 * the command name is cut to 15 bytes and escaped before it is used in
   a file name or a log line: **.**, **/**, space, backslash, control
   characters and non-ASCII bytes become *\\xNN*, as systemd's do;
+* */proc/PID* is opened once and every file is read relative to that
+  descriptor, so all of the metadata comes from one process;
 * every read is bounded: each */proc* file, the configuration file, and
-  the core (by the limits above);
+  the core (by the limits above, and by the free space);
+* strings from the process (command name, paths, command line, host
+  name) are stored losslessly escaped: a backslash as *\\\\* and a byte
+  that is not UTF-8 as *\\xNN*, so a path survives the JSON record
+  unchanged;
 * nothing from the crashing process is executed, and its environment is
   not read;
 * the core read stops after ten minutes, and the helper exits shortly
@@ -157,12 +203,14 @@ Cores and records belong to root, mode 0640. When the process plainly
 ran as its user, that user is also given read access with a POSIX ACL
 entry, as systemd does; on a file system without ACLs only root can
 read it. No access is given, as in systemd since CVE-2022-4415, when the
-process gained privileges at exec (setuid, setgid or file capabilities:
-*AT_SECURE* in its auxiliary vector), when any of its real, effective,
-saved or filesystem user or group IDs differ from the reported ones,
-when the kernel passed a *DUMPABLE* other than 1, or when any of that
-cannot be read. The core of such a process can hold another user's
-secrets.
+kernel's *DUMPABLE* is missing or not 1, when the process gained
+privileges at exec (setuid, setgid or file capabilities: *AT_SECURE* in
+its auxiliary vector), when any of its real, effective, saved or
+filesystem user or group IDs differ from the reported ones, when the
+metadata cannot be tied to the crashing process (no working **%F** and
+*kernel.core_pipe_limit* 0), or when any of that cannot be read. The
+core of such a process can hold another user's secrets, and so can its
+record, which gets the same access.
 
 # DIFFERENCES FROM SYSTEMD-COREDUMP
 
@@ -172,7 +220,9 @@ secrets.
   journal's field names (*COREDUMP_PID*, *COREDUMP_EXE*, ...,
   *MESSAGE_ID=fc2e22bc6ee647b6b90729ab34a250b1*), not in the journal:
   slinit's journal takes outside messages only on */dev/log*, which
-  carries no structured fields. The log line is plain syslog; with no
+  carries no structured fields. *COREDUMP_SIZE* (the uncompressed size)
+  and *COREDUMP_NOT_STORED* (why no core was kept) are slinit's own
+  fields. The log line is plain syslog; with no
   */dev/log* it goes to */dev/kmsg*.
 * No stack trace is produced, and *Storage=none* does not read the core
   at all.
@@ -184,8 +234,16 @@ secrets.
   to the container's own helper.
 * *Storage=journal*, *Compress=*, *JournalSizeMax=*, *EnterNamespace=*
   and drop-in directories are not supported.
-* Without a pidfd (**%F**), the process is identified by PID alone; set
-  *kernel.core_pipe_limit*.
+* The pidfd (**%F**) only verifies the PID; systemd also uses it to
+  reach the process. **%I** is ignored.
+* *MaxUse=* counts the core just written (systemd leaves it out of the
+  sum), and a new core is removed rather than other users' cores when it
+  alone breaks a limit; systemd can remove every other core for it.
+* Free space is checked while writing on every file system, keeping
+  *KeepFree=*; systemd caps the core at the free space up front, and
+  only on tmpfs.
+* Records, which systemd keeps in the journal, are capped at 1000, the
+  heaviest user's first.
 
 # FILES
 

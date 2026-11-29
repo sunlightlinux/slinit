@@ -266,7 +266,7 @@ func TestDebugRunsDebuggerOnDecompressedCore(t *testing.T) {
 	dir := t.TempDir()
 	log := filepath.Join(dir, "args")
 	script := filepath.Join(dir, "fakegdb")
-	os.WriteFile(script, []byte("#!/bin/sh\necho \"$1\" > "+log+"\ncat \"$2\" >> "+log+"\nexit 3\n"), 0o755)
+	os.WriteFile(script, []byte("#!/bin/sh\nprintf '%s|' \"$1\" \"$2\" \"$3\" > "+log+"\ncat \"$4\" >> "+log+"\nexit 3\n"), 0o755)
 	old := debugger
 	debugger = script
 	t.Cleanup(func() { debugger = old })
@@ -278,10 +278,51 @@ func TestDebugRunsDebuggerOnDecompressedCore(t *testing.T) {
 		t.Fatalf("exit %d, want the debugger's 3 (%q)", code, errs)
 	}
 	b, _ := os.ReadFile(log)
-	if string(b) != "/usr/bin/cat\nthe core" {
+	if string(b) != "-iex|set auto-load off|/usr/bin/cat|the core" {
 		t.Fatalf("debugger saw %q", b)
 	}
 	if left, _ := os.ReadDir(tmp); len(left) != 0 {
 		t.Fatalf("decompressed core left behind: %v", left)
+	}
+}
+
+// A record's strings come from the crashing process: printed raw they
+// could drive root's terminal or forge list rows.
+func TestOutputEscapesControlCharacters(t *testing.T) {
+	f := newFixture(t)
+	f.add(t, 0, 100, "cat", "/tmp/x\x1b]0;pwned\x07\n"+strings.Repeat(" ", 3)+"Sun 2026 1 0 0 SEGV present /bin/ok\xc2\x9b", nil)
+	_, out, _ := runCtl("--no-legend")
+	if strings.ContainsAny(out, "\x1b\x07") || strings.Contains(out, "\xc2\x9b") || strings.Count(out, "\n") != 1 {
+		t.Fatalf("raw control characters in list output: %q", out)
+	}
+	if !strings.Contains(out, `/tmp/x\x1b]0;pwned\x07\x0a`) {
+		t.Fatalf("escape form missing: %q", out)
+	}
+	_, out, _ = runCtl("info")
+	if strings.ContainsAny(out, "\x1b\x07") {
+		t.Fatalf("raw control characters in info output: %q", out)
+	}
+}
+
+// A path that is not UTF-8 is stored escaped and matched unescaped.
+func TestMatchEscapedExe(t *testing.T) {
+	f := newFixture(t)
+	f.add(t, 0, 100, "cat", coredump.Escape("/opt/\xff/cat"), nil)
+	if code, out, errs := runCtl("--no-legend", "list", "/opt/\xff/cat"); code != 0 || !strings.Contains(out, `/opt/\xff/cat`) {
+		t.Fatalf("%d %q %q", code, out, errs)
+	}
+}
+
+// The decompressed core may not outgrow the recorded size: a small gzip
+// stream can expand without bound.
+func TestDumpCapsDecompression(t *testing.T) {
+	f := newFixture(t)
+	r := f.add(t, 0, 100, "cat", "/usr/bin/cat", bytes.Repeat([]byte("z"), 1<<20))
+	r.Size = 1000
+	b, _ := json.Marshal(r)
+	os.WriteFile(filepath.Join(f.dir, strings.TrimSuffix(filepath.Base(r.Filename), ".gz")+".json"), b, 0o640)
+	code, out, errs := runCtl("dump", "cat")
+	if code != 1 || !strings.Contains(errs, "more than 1000 bytes") || len(out) > 1001 {
+		t.Fatalf("%d, %d bytes out, %q", code, len(out), errs)
 	}
 }

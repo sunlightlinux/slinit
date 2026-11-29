@@ -16,7 +16,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 // DefaultDir is systemd's storage directory, kept so tooling and
@@ -39,6 +41,11 @@ const CompressSuffix = ".gz"
 const maxRecordSize = 64 << 10
 
 // Record is one crash.
+//
+// The strings that come from the crashing process (Comm, Exe, Cmdline,
+// Cgroup, Cwd, Root, Hostname) are stored through Escape, so a path
+// that is not valid UTF-8 survives JSON unchanged; Unescape gives the
+// bytes back.
 type Record struct {
 	MessageID string `json:"MESSAGE_ID"`
 	Message   string `json:"MESSAGE"`
@@ -62,9 +69,62 @@ type Record struct {
 	// Filename is the stored core's path; empty when none was kept.
 	Filename  string `json:"COREDUMP_FILENAME,omitempty"`
 	Truncated bool   `json:"COREDUMP_TRUNCATED,omitempty"`
+	// Size is the stored core's uncompressed size, slinit's own field:
+	// coredumpctl decompresses no more than this.
+	Size uint64 `json:"COREDUMP_SIZE,omitempty"`
 	// NotStored says why no core was kept. slinit's own field: the
 	// journal carries the same thing only in MESSAGE.
 	NotStored string `json:"COREDUMP_NOT_STORED,omitempty"`
+}
+
+// Escape makes s valid UTF-8 without losing a byte: a backslash becomes
+// \\ and each byte that is not part of valid UTF-8 becomes \xNN.
+// Valid text without a backslash is unchanged.
+func Escape(s string) string {
+	if utf8.ValidString(s) && !strings.Contains(s, `\`) {
+		return s
+	}
+	var b strings.Builder
+	for i := 0; i < len(s); {
+		r, n := utf8.DecodeRuneInString(s[i:])
+		switch {
+		case r == utf8.RuneError && n <= 1:
+			fmt.Fprintf(&b, `\x%02x`, s[i])
+		case r == '\\':
+			b.WriteString(`\\`)
+		default:
+			b.WriteString(s[i : i+n])
+		}
+		i += max(n, 1)
+	}
+	return b.String()
+}
+
+// Unescape reverses Escape. A sequence Escape does not produce is kept
+// as it is.
+func Unescape(s string) string {
+	if !strings.Contains(s, `\`) {
+		return s
+	}
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\\' && i+1 < len(s) {
+			if s[i+1] == '\\' {
+				b.WriteByte('\\')
+				i++
+				continue
+			}
+			if s[i+1] == 'x' && i+3 < len(s) {
+				if v, err := strconv.ParseUint(s[i+2:i+4], 16, 8); err == nil {
+					b.WriteByte(byte(v))
+					i += 3
+					continue
+				}
+			}
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
 }
 
 // ReadRecord reads and decodes one record file.

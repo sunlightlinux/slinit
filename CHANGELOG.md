@@ -264,25 +264,34 @@ verified with `git tag -v`.
   system left at most a `core` file in whatever directory the process
   happened to be in, and usually nothing. `slinit-coredump` is the
   kernel's `core_pattern` helper, after `systemd-coredump`
-  (`kernel.core_pattern=|/usr/bin/slinit-coredump %P %u %g %s %t %c %h`
-  in a `sysctl.d` file): it reads the process's name, executable,
+  (`kernel.core_pattern=|/usr/bin/slinit-coredump %P %u %g %s %t %c %h %d %F`
+  in a `sysctl.d` file, with `kernel.core_pipe_limit=16` and
+  `fs.suid_dumpable=2`, systemd's values): it reads the process's name, executable,
   command line and cgroup from `/proc` before the core, stores the core
   gzip-compressed in `/var/lib/systemd/coredump` under systemd's file
   name, writes a JSON record of the crash beside it with the journal's
   `COREDUMP_*` field names (also when no core is kept, as with
   `RLIMIT_CORE=0` or `Storage=none`), logs one line to `/dev/log`, and
-  removes old cores to stay within `MaxUse=` and `KeepFree=`.
+  removes old cores to stay within `MaxUse=` and `KeepFree=`, the
+  heaviest user's first, never another user's to make room for a core
+  that alone breaks a limit; a core is written only while `KeepFree=`
+  stays free.
   `coredump.conf` (`/etc/slinit/`, else `/etc/systemd/`) is read for
   `Storage=`, `ProcessSizeMax=`, `ExternalSizeMax=`, `MaxUse=` and
   `KeepFree=`, with systemd's defaults. It writes only into a root-owned
   directory, never through a link, bounds every read, and escapes the
   process name before it reaches a file name; a core is readable by
-  root, and through an ACL by its user unless the process changed
-  credentials (setuid, setgid, file capabilities), the rule systemd
-  adopted for CVE-2022-4415. `slinit-coredumpctl` reads the records:
+  root, and through an ACL by its user only when the kernel's `%d` says
+  the process never changed credentials and nothing else (setuid,
+  setgid, file capabilities, differing ids) contradicts it, the rule
+  systemd adopted for CVE-2022-4415; `/proc/PID` is read through one
+  descriptor, checked against the `%F` pidfd, and without that or
+  `kernel.core_pipe_limit` there is no grant. `slinit-coredumpctl` reads the records:
   `list`, `info`, `dump` and `debug` (gdb) with a PID, command name or
   executable as the match, `-1`, `--since`, `--reverse` and
-  `--no-legend`. Where it differs from systemd's (gzip rather than
+  `--no-legend`; it escapes control characters in everything it prints,
+  caps decompression at the recorded size, and runs gdb with auto-load
+  off. Where it differs from systemd's (gzip rather than
   zstd, records rather than the journal, no stack trace, no environment
   recorded) is listed in the manual pages.
 

@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -26,6 +27,7 @@ import (
 	"syscall"
 	"text/tabwriter"
 	"time"
+	"unicode/utf8"
 
 	"golang.org/x/sys/unix"
 
@@ -142,7 +144,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
-	entries, denied, err := load()
+	entries, denied, err := load(stderr)
 	if err != nil {
 		fmt.Fprintf(stderr, "slinit-coredumpctl: %v\n", err)
 		return 1
@@ -185,7 +187,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 			return 1
 		}
 	default:
-		code, err := debug(entries[0])
+		code, err := debug(entries[0], stderr)
 		if err != nil {
 			fmt.Fprintf(stderr, "slinit-coredumpctl: %v\n", err)
 		}
@@ -196,7 +198,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 
 // load reads every record, oldest first. denied counts those this user
 // may not read: a crash of another user, or one of a setuid process.
-func load() ([]*coredump.Record, int, error) {
+func load(stderr io.Writer) ([]*coredump.Record, int, error) {
 	ents, err := os.ReadDir(storageDir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, 0, nil
@@ -216,7 +218,7 @@ func load() ([]*coredump.Record, int, error) {
 		case errors.Is(err, fs.ErrPermission):
 			denied++
 		case err != nil:
-			fmt.Fprintf(os.Stderr, "slinit-coredumpctl: skipping %v\n", err)
+			fmt.Fprintf(stderr, "slinit-coredumpctl: skipping %s\n", clean(err.Error()))
 		default:
 			out = append(out, r)
 		}
@@ -259,9 +261,30 @@ func matchOne(r *coredump.Record, m string) bool {
 		return r.PID == pid
 	}
 	if strings.Contains(m, "/") {
-		return r.Exe == m
+		return coredump.Unescape(r.Exe) == m
 	}
-	return r.Comm == m
+	return coredump.Unescape(r.Comm) == m
+}
+
+// clean makes a string from a record safe to print: control characters
+// (C0, DEL, C1) and bytes that are not UTF-8 become \xNN. The record's
+// strings come from the crashing process, and printed raw they could
+// move root's cursor, rewrite its terminal, or forge rows in the list.
+func clean(s string) string {
+	var b strings.Builder
+	for i := 0; i < len(s); {
+		r, n := utf8.DecodeRuneInString(s[i:])
+		switch {
+		case r == utf8.RuneError && n <= 1:
+			fmt.Fprintf(&b, `\x%02x`, s[i])
+		case r < 0x20 || r == 0x7f || (r >= 0x80 && r < 0xa0):
+			fmt.Fprintf(&b, `\x%02x`, r)
+		default:
+			b.WriteString(s[i : i+n])
+		}
+		i += max(n, 1)
+	}
+	return b.String()
 }
 
 // corePath is where the record's core is, inside the storage directory
@@ -304,12 +327,12 @@ func list(w io.Writer, rs []*coredump.Record, noLegend bool) {
 		fmt.Fprintln(tw, "TIME\tPID\tUID\tGID\tSIG\tCOREFILE\tEXE")
 	}
 	for _, r := range rs {
-		exe := r.Exe
+		exe := clean(r.Exe)
 		if exe == "" {
 			exe = "n/a"
 		}
 		fmt.Fprintf(tw, "%s\t%d\t%d\t%d\t%s\t%s\t%s\n", when(r).Format("Mon 2006-01-02 15:04:05 MST"),
-			r.PID, r.UID, r.GID, strings.TrimPrefix(r.SignalName, "SIG"), coreState(r), exe)
+			r.PID, r.UID, r.GID, clean(strings.TrimPrefix(r.SignalName, "SIG")), coreState(r), exe)
 	}
 	tw.Flush()
 }
@@ -317,7 +340,7 @@ func list(w io.Writer, rs []*coredump.Record, noLegend bool) {
 func info(w io.Writer, r *coredump.Record) {
 	field := func(k, v string) {
 		if v != "" {
-			fmt.Fprintf(w, "%14s: %s\n", k, v)
+			fmt.Fprintf(w, "%14s: %s\n", k, clean(v))
 		}
 	}
 	field("PID", fmt.Sprintf("%d (%s)", r.PID, r.Comm))
@@ -357,11 +380,49 @@ func info(w io.Writer, r *coredump.Record) {
 	field("Message", r.Message)
 }
 
+// fallbackMax caps the decompression of a record that predates
+// COREDUMP_SIZE: systemd's default ExternalSizeMax=.
+const fallbackMax = 32 << 30
+
+// coreSize is the most a core of r may decompress to.
+func coreSize(r *coredump.Record) uint64 {
+	if r.Size > 0 {
+		return r.Size
+	}
+	return fallbackMax
+}
+
+// checkSpace refuses to decompress onto a file system without room.
+func checkSpace(dir string, need uint64) error {
+	var st unix.Statfs_t
+	if err := unix.Statfs(dir, &st); err != nil {
+		return nil // unknown: the write will fail on its own if it must
+	}
+	if free := st.Bavail * uint64(st.Bsize); free < need {
+		return fmt.Errorf("%s has %d bytes free, the core needs %d", dir, free, need)
+	}
+	return nil
+}
+
+// copyCore decompresses into w, refusing more than the recorded size:
+// a gzip stream can expand far beyond what was stored.
+func copyCore(w io.Writer, zr io.Reader, r *coredump.Record) error {
+	max := coreSize(r)
+	n, err := io.Copy(w, io.LimitReader(zr, int64(min(max, math.MaxInt64-1))+1))
+	if err != nil {
+		return fmt.Errorf("writing core: %w", err)
+	}
+	if uint64(n) > max {
+		return fmt.Errorf("core decompresses to more than %d bytes; refusing", max)
+	}
+	return nil
+}
+
 // openCore opens the decompressed core of r.
 func openCore(r *coredump.Record) (io.Reader, io.Closer, error) {
 	p := corePath(r)
 	if p == "" {
-		return nil, nil, fmt.Errorf("crash of PID %d has no stored core: %s", r.PID, r.NotStored)
+		return nil, nil, fmt.Errorf("crash of PID %d has no stored core: %s", r.PID, clean(r.NotStored))
 	}
 	f, err := os.Open(p)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -392,6 +453,9 @@ func dump(r *coredump.Record, output string, stdout io.Writer) error {
 	defer c.Close()
 	w := stdout
 	if output != "" {
+		if err := checkSpace(filepath.Dir(output), r.Size); err != nil {
+			return err
+		}
 		f, err := os.OpenFile(output, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
 		if err != nil {
 			return err
@@ -399,33 +463,47 @@ func dump(r *coredump.Record, output string, stdout io.Writer) error {
 		defer f.Close()
 		w = f
 	}
-	if _, err := io.Copy(w, zr); err != nil {
-		return fmt.Errorf("writing core: %w", err)
-	}
-	return nil
+	return copyCore(w, zr, r)
 }
 
 // debug runs the debugger on the executable and the decompressed core,
 // kept in a private temporary file for the session.
-func debug(r *coredump.Record) (int, error) {
+func debug(r *coredump.Record, stderr io.Writer) (int, error) {
 	if r.Exe == "" {
 		return 1, fmt.Errorf("crash of PID %d has no executable path recorded", r.PID)
 	}
-	exe := strings.TrimSuffix(r.Exe, " (deleted)")
-	if exe != r.Exe {
-		fmt.Fprintf(os.Stderr, "slinit-coredumpctl: warning: %s was deleted or replaced since the crash\n", exe)
+	raw := coredump.Unescape(r.Exe)
+	exe := strings.TrimSuffix(raw, " (deleted)")
+	if exe != raw {
+		fmt.Fprintf(stderr, "slinit-coredumpctl: warning: %s was deleted or replaced since the crash\n", clean(exe))
+	}
+	// gdb runs the executable's and the core's auto-load scripts and
+	// reads files the crashing user may control; as root that is their
+	// code in root's session. Auto-load is off below; the rest is a
+	// warning, since debugging users' crashes is root's job.
+	if os.Geteuid() == 0 {
+		if r.UID != 0 {
+			fmt.Fprintf(stderr, "slinit-coredumpctl: warning: debugging, as root, a crash of uid %d; the core and the files gdb reads are that user's\n", r.UID)
+		}
+		var st unix.Stat_t
+		if unix.Stat(exe, &st) == nil && st.Uid != 0 && st.Uid != r.UID {
+			fmt.Fprintf(stderr, "slinit-coredumpctl: warning: %s is now owned by uid %d, neither root nor the crashing user\n", clean(exe), st.Uid)
+		}
 	}
 	zr, c, err := openCore(r)
 	if err != nil {
 		return 1, err
 	}
 	defer c.Close()
+	if err := checkSpace(os.TempDir(), r.Size); err != nil {
+		return 1, err
+	}
 	tmp, err := os.CreateTemp("", "slinit-coredump-")
 	if err != nil {
 		return 1, err
 	}
 	defer os.Remove(tmp.Name())
-	_, err = io.Copy(tmp, zr)
+	err = copyCore(tmp, zr, r)
 	if cerr := tmp.Close(); err == nil {
 		err = cerr
 	}
@@ -433,7 +511,7 @@ func debug(r *coredump.Record) (int, error) {
 		return 1, fmt.Errorf("decompressing core: %w", err)
 	}
 
-	cmd := exec.Command(debugger, exe, tmp.Name())
+	cmd := exec.Command(debugger, "-iex", "set auto-load off", exe, tmp.Name())
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	// Ctrl-C belongs to the debugger, which uses it to interrupt.
 	signal.Ignore(syscall.SIGINT)

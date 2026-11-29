@@ -128,7 +128,7 @@ func publish(dirfd int, f *os.File, tmp, final string, grantUID uint32, grant bo
 	}
 	var aclErr error
 	if grant {
-		aclErr = unix.Fsetxattr(fd, "system.posix_acl_access", userReadACL(grantUID), 0)
+		aclErr = setACL(fd, grantUID)
 	}
 	if err := f.Sync(); err != nil {
 		return fmt.Errorf("fsync: %w", err)
@@ -148,6 +148,12 @@ func publish(dirfd int, f *os.File, tmp, final string, grantUID uint32, grant bo
 		return fmt.Errorf("%w: %s stored, but uid %d cannot read it: %v", errACL, final, grantUID, aclErr)
 	}
 	return nil
+}
+
+// setACL grants uid read access to the open file; a variable so tests
+// see every grant, also on a file system without ACLs.
+var setACL = func(fd int, uid uint32) error {
+	return unix.Fsetxattr(fd, "system.posix_acl_access", userReadACL(uid), 0)
 }
 
 // errACL marks a file that was stored but whose ACL could not be set.
@@ -201,7 +207,7 @@ func writeCore(w io.Writer, in io.Reader, limit, externalMax uint64) (coreResult
 	n, err := io.Copy(gz, io.LimitReader(in, int64(min(limit, externalMax+1))))
 	res.Size = uint64(n)
 	if err != nil {
-		return res, fmt.Errorf("reading core: %w", err)
+		return res, fmt.Errorf("copying core: %w", err)
 	}
 	if res.Size > externalMax {
 		res.TooLarge = true
@@ -219,16 +225,87 @@ func writeCore(w io.Writer, in io.Reader, limit, externalMax uint64) (coreResult
 	return res, bw.Flush()
 }
 
-// vacuum keeps the directory within MaxUse= and KeepFree=, as
-// systemd-coredump-vacuum does: while the cores use more than MaxUse or
-// the file system has less than KeepFree free, delete the oldest core of
-// the user whose cores take the most space, so one user's crash loop
-// cannot evict everyone else's cores. exclude, the core just written, is
-// never deleted. Records are kept when their core goes (coredumpctl then
-// shows it "missing", as with systemd's journal entry), but only the
-// newest maxRecords of them. Leftover temporary files older than an hour
-// are removed.
-func vacuum(dirfd int, exclude string, cfg coreConfig) error {
+// errNoSpace stops a core that would break MaxUse= or KeepFree=.
+var errNoSpace = errors.New("not enough space: the core would exceed MaxUse= or leave less than KeepFree= free")
+
+// spaceRecheck is how many compressed bytes are written between two
+// looks at the file system's free space.
+const spaceRecheck = 8 << 20
+
+// spaceWriter refuses to write past a budget it re-reads every
+// spaceRecheck bytes, and past maxTotal bytes in all (0: no cap).
+// systemd caps the core at the free space once, before copying; this
+// also keeps KeepFree= free and follows other writers on the disk.
+type spaceWriter struct {
+	w        io.Writer
+	budget   func() (uint64, error)
+	maxTotal uint64
+	left     uint64
+	since    uint64
+	total    uint64
+}
+
+func newSpaceWriter(w io.Writer, budget func() (uint64, error), maxTotal uint64) (*spaceWriter, error) {
+	left, err := budget()
+	if err != nil {
+		return nil, err
+	}
+	return &spaceWriter{w: w, budget: budget, maxTotal: maxTotal, left: left}, nil
+}
+
+func (s *spaceWriter) Write(p []byte) (int, error) {
+	if s.since >= spaceRecheck {
+		left, err := s.budget()
+		if err != nil {
+			return 0, err
+		}
+		s.left, s.since = left, 0
+	}
+	n := uint64(len(p))
+	if n > s.left || (s.maxTotal > 0 && s.total+n > s.maxTotal) {
+		return 0, errNoSpace
+	}
+	s.left -= n
+	s.since += n
+	s.total += n
+	return s.w.Write(p)
+}
+
+// limits resolves MaxUse= and KeepFree= for a file system of fsSize
+// bytes, with systemd's defaults when unset: 10% of it within [1M, 4G],
+// and 15% of it at most 4G.
+func limits(cfg coreConfig, fsSize uint64) (maxUse, keepFree uint64) {
+	maxUse, keepFree = cfg.MaxUse, cfg.KeepFree
+	if maxUse == autoSize {
+		maxUse = min(max(pageAlign(fsSize/10), 1<<20), 4<<30)
+	}
+	if keepFree == autoSize {
+		keepFree = min(pageAlign(fsSize*15/100), 4<<30)
+	}
+	return maxUse, keepFree
+}
+
+// vacuum keeps the directory within MaxUse= and KeepFree=, after
+// systemd-coredump-vacuum: while the cores use more than MaxUse or the
+// file system has less than KeepFree free, delete the oldest core of the
+// user whose cores take the most space, so one user's crash loop cannot
+// evict everyone else's cores.
+//
+// newCore, the core just written, counts under its own user like any
+// other, so a user whose cores already take the most space loses their
+// own older ones first, and the new core itself when it is all they
+// have left. A new core that alone breaks a limit — larger than MaxUse,
+// or more than removing every other core would free — is removed at
+// once instead of anyone else's. systemd leaves the new core out of the
+// sum, and can delete every other core to make room for it.
+// removedNew reports that it went.
+//
+// Temporary files of helpers still writing count toward MaxUse but are
+// not removed until they are an hour old. Records are kept when their
+// core goes (coredumpctl then shows it "missing", as with systemd's
+// journal entry); beyond maxRecords-1, room for the one about to be
+// written, the oldest record of the user with the most is removed.
+func vacuum(dirfd int, newCore string, cfg coreConfig) (removedNew bool, err error) {
 	type entry struct {
 		name  string
 		uid   string
@@ -239,35 +316,42 @@ func vacuum(dirfd int, exclude string, cfg coreConfig) error {
 	// offset, and a second listing through it would see nothing.
 	lfd, err := unix.Openat(dirfd, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 	if err != nil {
-		return err
+		return false, err
 	}
 	f := os.NewFile(uintptr(lfd), storageDir)
 	names, err := f.Readdirnames(-1)
 	f.Close()
 	if err != nil {
-		return err
+		return false, err
+	}
+	uidOf := func(name string) string {
+		if parts := strings.Split(name, "."); len(parts) >= 6 {
+			return parts[2]
+		}
+		return ""
 	}
 	var cores, records []entry
+	var pending, newSize uint64
 	for _, name := range names {
 		var st unix.Stat_t
 		if unix.Fstatat(dirfd, name, &st, unix.AT_SYMLINK_NOFOLLOW) != nil ||
 			st.Mode&unix.S_IFMT != unix.S_IFREG {
 			continue
 		}
-		e := entry{name: name, size: uint64(st.Blocks) * 512, mtime: st.Mtim.Nano()}
+		e := entry{name: name, uid: uidOf(name), size: uint64(st.Blocks) * 512, mtime: st.Mtim.Nano()}
 		switch {
 		case strings.HasPrefix(name, tempPrefix):
 			if now().Sub(time.Unix(0, e.mtime)) > time.Hour {
 				_ = unix.Unlinkat(dirfd, name, 0)
+			} else {
+				pending += e.size
 			}
 		case !strings.HasPrefix(name, "core."):
 		case strings.HasSuffix(name, coredump.RecordSuffix):
-			if name != exclude+coredump.RecordSuffix {
-				records = append(records, e)
-			}
-		case name != exclude:
-			if parts := strings.Split(name, "."); len(parts) >= 6 {
-				e.uid = parts[2]
+			records = append(records, e)
+		default:
+			if name == newCore {
+				newSize = e.size
 			}
 			cores = append(cores, e)
 		}
@@ -280,62 +364,81 @@ func vacuum(dirfd int, exclude string, cfg coreConfig) error {
 			return s[i].name < s[j].name
 		})
 	}
+	// heaviest picks, in s (oldest first), the oldest entry of the user
+	// with the largest weight; on a tie, the user with the older entry.
+	heaviest := func(s []entry, weight func(entry) uint64) int {
+		per := map[string]uint64{}
+		for _, e := range s {
+			per[e.uid] += weight(e)
+		}
+		i := 0
+		for j, e := range s {
+			if per[e.uid] > per[s[i].uid] {
+				i = j
+			}
+		}
+		return i
+	}
+	remove := func(s []entry, i int) ([]entry, error) {
+		if err := unix.Unlinkat(dirfd, s[i].name, 0); err != nil && !errors.Is(err, unix.ENOENT) {
+			return s, fmt.Errorf("vacuum %s: %w", s[i].name, err)
+		}
+		return append(s[:i], s[i+1:]...), nil
+	}
+
 	oldestFirst(records)
 	for len(records) > maxRecords-1 {
-		_ = unix.Unlinkat(dirfd, records[0].name, 0)
-		records = records[1:]
+		i := heaviest(records, func(entry) uint64 { return 1 })
+		if records, err = remove(records, i); err != nil {
+			return false, err
+		}
 	}
 
 	fsSize, free, err := fsStat(dirfd)
 	if err != nil {
-		return err
+		return false, err
 	}
-	maxUse, keepFree := cfg.MaxUse, cfg.KeepFree
-	if maxUse == autoSize {
-		maxUse = min(max(pageAlign(fsSize/10), 1<<20), 4<<30)
-	}
-	if keepFree == autoSize {
-		keepFree = min(pageAlign(fsSize*15/100), 4<<30)
-	}
-	var sum uint64
-	if exclude != "" {
-		var st unix.Stat_t
-		if unix.Fstatat(dirfd, exclude, &st, unix.AT_SYMLINK_NOFOLLOW) == nil {
-			sum += uint64(st.Blocks) * 512
-		}
-	}
+	maxUse, keepFree := limits(cfg, fsSize)
+	sum := pending
 	for _, c := range cores {
 		sum += c.size
 	}
 	oldestFirst(cores)
-	for len(cores) > 0 && ((maxUse > 0 && sum > maxUse) || (keepFree > 0 && free < keepFree)) {
-		perUID := map[string]uint64{}
-		for _, c := range cores {
-			perUID[c.uid] += c.size
-		}
-		// cores is oldest first, so the first core of the heaviest
-		// user is its oldest; on a tie the user with the older core
-		// loses it.
-		i := 0
-		for j, c := range cores {
-			if perUID[c.uid] > perUID[cores[i].uid] {
-				i = j
+	over := func() bool {
+		return (maxUse > 0 && sum > maxUse) || (keepFree > 0 && free < keepFree)
+	}
+	if newCore != "" && over() &&
+		((maxUse > 0 && newSize+pending > maxUse) || (keepFree > 0 && free+sum-pending-newSize < keepFree)) {
+		for i := range cores {
+			if cores[i].name == newCore {
+				if cores, err = remove(cores, i); err != nil {
+					return false, err
+				}
+				sum -= newSize
+				free += newSize
+				removedNew = true
+				break
 			}
 		}
-		if err := unix.Unlinkat(dirfd, cores[i].name, 0); err != nil && !errors.Is(err, unix.ENOENT) {
-			return fmt.Errorf("vacuum %s: %w", cores[i].name, err)
-		}
-		sum -= cores[i].size
-		free += cores[i].size
-		cores = append(cores[:i], cores[i+1:]...)
 	}
-	return nil
+	for len(cores) > 0 && over() {
+		i := heaviest(cores, func(e entry) uint64 { return e.size })
+		c := cores[i]
+		if cores, err = remove(cores, i); err != nil {
+			return removedNew, err
+		}
+		removedNew = removedNew || c.name == newCore
+		sum -= c.size
+		free += c.size
+	}
+	return removedNew, nil
 }
 
 // maxRecords bounds the records kept. A record is a few KiB; without a
 // bound, a user crashing a process in a loop with Storage=none or
 // RLIMIT_CORE=0 would fill the disk with them, since MaxUse= counts
-// cores only, as systemd's does.
+// cores only, as systemd's does. The heaviest user loses records first,
+// so that loop cannot erase the record of a daemon's crash.
 const maxRecords = 1000
 
 func pageAlign(n uint64) uint64 {

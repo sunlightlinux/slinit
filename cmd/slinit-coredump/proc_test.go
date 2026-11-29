@@ -25,7 +25,7 @@ func auxv32(pairs ...uint32) []byte {
 const plainStatus = "Name:\tcat\nUid:\t1000\t1000\t1000\t1000\nGid:\t100\t100\t100\t100\n"
 
 func TestUserMayRead(t *testing.T) {
-	user := crashArgs{UID: 1000, GID: 100, Dumpable: -1}
+	user := crashArgs{UID: 1000, GID: 100, Dumpable: 1}
 	clean := procInfo{Status: []byte(plainStatus), Auxv: auxv64(6, 4096, 23, 0, 0, 0), ELFClass: 2}
 	if !userMayRead(user, clean) {
 		t.Fatal("an ordinary process should be readable by its user")
@@ -39,7 +39,8 @@ func TestUserMayRead(t *testing.T) {
 		a crashArgs
 		p procInfo
 	}{
-		"root":            {crashArgs{Dumpable: -1}, clean},
+		"root":            {crashArgs{Dumpable: 1}, clean},
+		"no %d":           {crashArgs{UID: 1000, GID: 100, Dumpable: -1}, clean},
 		"suidsafe":        {crashArgs{UID: 1000, GID: 100, Dumpable: 2}, clean},
 		"not dumpable":    {crashArgs{UID: 1000, GID: 100, Dumpable: 0}, clean},
 		"AT_SECURE":       {user, procInfo{Status: clean.Status, Auxv: auxv64(23, 1, 0, 0), ELFClass: 2}},
@@ -53,7 +54,7 @@ func TestUserMayRead(t *testing.T) {
 			Auxv: clean.Auxv, ELFClass: 2}},
 		"fsgid differs": {user, procInfo{Status: []byte("Uid:\t1000\t1000\t1000\t1000\nGid:\t100\t100\t100\t0\n"),
 			Auxv: clean.Auxv, ELFClass: 2}},
-		"other user": {crashArgs{UID: 1001, GID: 100, Dumpable: -1}, clean},
+		"other user": {crashArgs{UID: 1001, GID: 100, Dumpable: 1}, clean},
 		"no status":  {user, procInfo{Auxv: clean.Auxv, ELFClass: 2}},
 	}
 	for name, c := range deny {

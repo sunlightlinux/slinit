@@ -11,7 +11,7 @@ func TestParseArgs(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := crashArgs{PID: 4242, UID: 1000, GID: 100, Signal: 11, Timestamp: 1700000000,
-		RLimit: math.MaxUint64, Hostname: "box", Dumpable: -1}
+		RLimit: math.MaxUint64, Hostname: "box", Dumpable: -1, PidFD: -1}
 	if a != want {
 		t.Fatalf("got %+v, want %+v", a, want)
 	}
@@ -21,8 +21,17 @@ func TestParseArgs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if a.Dumpable != 2 || a.RLimit != math.MaxUint64 {
+	if a.Dumpable != 2 || a.PidFD != 7 || a.RLimit != math.MaxUint64 {
 		t.Fatalf("got %+v", a)
+	}
+
+	// A %d or %F the kernel left unexpanded, or nonsense, is absent: it
+	// costs the user's read grant, never the record.
+	for _, extra := range [][]string{{"%d", "%F"}, {"3", "1"}, {"-1", "x"}} {
+		a, err = parseArgs(append([]string{"1", "0", "0", "6", "0", "0", "h"}, extra...))
+		if err != nil || a.Dumpable != -1 || a.PidFD != -1 {
+			t.Errorf("extra %q: %+v, %v", extra, a, err)
+		}
 	}
 
 	for _, bad := range [][]string{
@@ -35,7 +44,6 @@ func TestParseArgs(t *testing.T) {
 		{"1", "0", "0", "65", "0", "0", "h"},                // signal
 		{"1", "0", "0", "6", "99999999999999999", "0", "h"}, // usec overflow
 		{"1", "0", "0", "6", "0", "lots", "h"},              // rlimit
-		{"1", "0", "0", "6", "0", "0", "h", "3"},            // dumpable
 	} {
 		if a, err := parseArgs(bad); err == nil {
 			t.Errorf("parseArgs(%q) = %+v, want error", bad, a)

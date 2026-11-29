@@ -9,13 +9,15 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"golang.org/x/sys/unix"
 )
 
 // procRoot is /proc; a variable so tests can point it at a fake tree.
 var procRoot = "/proc"
 
 // crashArgs are the core_pattern specifiers, in the order the documented
-// pattern passes them: %P %u %g %s %t %c %h, then optionally %d.
+// pattern passes them: %P %u %g %s %t %c %h %d %F, the last two optional.
 type crashArgs struct {
 	PID       int    // %P, in the initial PID namespace
 	UID       uint32 // %u, real UID
@@ -24,13 +26,18 @@ type crashArgs struct {
 	Timestamp uint64 // %t, seconds since the epoch
 	RLimit    uint64 // %c, RLIMIT_CORE soft limit in bytes
 	Hostname  string // %h
-	// Dumpable is %d (Linux 5.6+), -1 when the pattern does not pass it.
+	// Dumpable is %d, the process's dumpable mode; -1 when the pattern
+	// does not pass it or the kernel did not expand it.
 	Dumpable int
+	// PidFD is %F, a pidfd of the process the kernel installed in this
+	// helper; -1 when absent.
+	PidFD int
 }
 
-// parseArgs reads the specifiers. Arguments after the eighth are
-// ignored, so a pattern copied from systemd with %F on the end still
-// works; the pidfd it names is not used.
+// parseArgs reads the specifiers. A %d or %F that is not a number (a
+// kernel that does not know the specifier) is treated as absent, which
+// costs the crashing user read access, not the record. Arguments after
+// the ninth are ignored.
 func parseArgs(args []string) (crashArgs, error) {
 	var a crashArgs
 	if len(args) < 7 {
@@ -69,13 +76,16 @@ func parseArgs(args []string) (crashArgs, error) {
 		return a, fmt.Errorf("RLIMIT_CORE %q: %w", args[5], err)
 	}
 	a.Hostname = args[6]
-	a.Dumpable = -1
+	a.Dumpable, a.PidFD = -1, -1
 	if len(args) > 7 {
-		d, err := strconv.Atoi(args[7])
-		if err != nil || d < 0 || d > 2 {
-			return a, fmt.Errorf("dumpable %q is not 0, 1 or 2", args[7])
+		if d, err := strconv.Atoi(args[7]); err == nil && d >= 0 && d <= 2 {
+			a.Dumpable = d
 		}
-		a.Dumpable = d
+	}
+	if len(args) > 8 {
+		if fd, err := strconv.Atoi(args[8]); err == nil && fd > 2 {
+			a.PidFD = fd
+		}
 	}
 	return a, nil
 }
@@ -101,31 +111,97 @@ const (
 	maxLink    = 4 << 10
 )
 
-// readProc gathers the metadata. It runs before the core is read: the
-// kernel keeps /proc/PID only while it waits on this helper, which it
-// does only with kernel.core_pipe_limit set.
-func readProc(pid int) procInfo {
-	dir := filepath.Join(procRoot, strconv.Itoa(pid))
-	var p procInfo
-	if b, err := readBounded(filepath.Join(dir, "comm"), maxComm); err == nil {
+// readProc gathers the metadata. It runs before the core is read.
+//
+// /proc/PID is opened once and everything is read relative to that
+// descriptor, which stays bound to the process it was opened for. What
+// remains is whether that was the crashing process: the PID could have
+// been reused before the open if the kernel stopped waiting. trusted
+// says it was not: either the pidfd the kernel passed (%F) still names
+// this PID once the directory is open, or kernel.core_pipe_limit is set,
+// so the kernel holds the process until this helper exits. A pidfd that
+// no longer names the PID means the metadata may be another process's,
+// and it is dropped.
+func readProc(a crashArgs) (p procInfo, trusted bool, err error) {
+	dirfd, err := unix.Open(filepath.Join(procRoot, strconv.Itoa(a.PID)),
+		unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return p, false, nil // gone: the record has what the kernel said
+	}
+	defer unix.Close(dirfd)
+	if b, err := readAt(dirfd, "comm", maxComm, true); err == nil {
 		p.Comm = strings.TrimSuffix(string(b), "\n")
 	}
-	if b, err := readBounded(filepath.Join(dir, "cmdline"), maxCmdline); err == nil {
+	if b, err := readAt(dirfd, "cmdline", maxCmdline, true); err == nil {
 		p.Cmdline = strings.TrimRight(strings.ReplaceAll(string(b), "\x00", " "), " ")
 	}
-	if b, err := readBounded(filepath.Join(dir, "cgroup"), maxCgroup); err == nil {
+	if b, err := readAt(dirfd, "cgroup", maxCgroup, true); err == nil {
 		p.Cgroup = cgroupPath(string(b))
 	}
-	p.Exe = readLink(filepath.Join(dir, "exe"))
-	p.Cwd = readLink(filepath.Join(dir, "cwd"))
-	p.Root = readLink(filepath.Join(dir, "root"))
-	p.Status, _ = readBounded(filepath.Join(dir, "status"), maxStatus)
-	p.Auxv, _ = readBounded(filepath.Join(dir, "auxv"), maxAuxv)
-	if b, err := readBounded(filepath.Join(dir, "exe"), 5); err == nil && len(b) == 5 &&
+	p.Exe = readLinkAt(dirfd, "exe")
+	p.Cwd = readLinkAt(dirfd, "cwd")
+	p.Root = readLinkAt(dirfd, "root")
+	p.Status, _ = readAt(dirfd, "status", maxStatus, true)
+	p.Auxv, _ = readAt(dirfd, "auxv", maxAuxv, true)
+	// exe is a magic link to the executable; following it is the point.
+	if b, err := readAt(dirfd, "exe", 5, false); err == nil && len(b) == 5 &&
 		bytes.Equal(b[:4], []byte("\x7fELF")) {
 		p.ELFClass = b[4]
 	}
-	return p
+
+	if a.PidFD >= 0 {
+		if pid := pidfdPid(a.PidFD); pid != a.PID {
+			return procInfo{}, false, fmt.Errorf("pidfd %d names PID %d, not %d; /proc metadata dropped",
+				a.PidFD, pid, a.PID)
+		}
+		return p, true, nil
+	}
+	b, _ := readBounded(filepath.Join(procRoot, "sys/kernel/core_pipe_limit"), 32)
+	limit, _ := strconv.Atoi(strings.TrimSpace(string(b)))
+	return p, limit > 0, nil
+}
+
+// pidfdPid is the PID a pidfd of ours refers to, from its fdinfo; -1
+// for a process already reaped, 0 when it cannot be read.
+func pidfdPid(fd int) int {
+	b, err := readBounded(filepath.Join(procRoot, "self/fdinfo", strconv.Itoa(fd)), 4096)
+	if err != nil {
+		return 0
+	}
+	for _, line := range strings.Split(string(b), "\n") {
+		if v, ok := strings.CutPrefix(line, "Pid:"); ok {
+			n, err := strconv.Atoi(strings.TrimSpace(v))
+			if err != nil {
+				return 0
+			}
+			return n
+		}
+	}
+	return 0
+}
+
+// readAt reads at most max bytes of a file in the /proc/PID directory.
+func readAt(dirfd int, name string, max int64, nofollow bool) ([]byte, error) {
+	flags := unix.O_RDONLY | unix.O_CLOEXEC
+	if nofollow {
+		flags |= unix.O_NOFOLLOW
+	}
+	fd, err := unix.Openat(dirfd, name, flags, 0)
+	if err != nil {
+		return nil, err
+	}
+	f := os.NewFile(uintptr(fd), name)
+	defer f.Close()
+	return io.ReadAll(io.LimitReader(f, max))
+}
+
+func readLinkAt(dirfd int, name string) string {
+	buf := make([]byte, maxLink+1)
+	n, err := unix.Readlinkat(dirfd, name, buf)
+	if err != nil || n > maxLink {
+		return ""
+	}
+	return string(buf[:n])
 }
 
 // cgroupPath picks the unified hierarchy's path ("0::/path") out of
@@ -138,14 +214,6 @@ func cgroupPath(s string) string {
 		}
 	}
 	return lines[0]
-}
-
-func readLink(path string) string {
-	s, err := os.Readlink(path)
-	if err != nil || len(s) > maxLink {
-		return ""
-	}
-	return s
 }
 
 // readBounded reads at most max bytes of a file.
@@ -165,13 +233,18 @@ func readBounded(path string, max int64) ([]byte, error) {
 // any of its real, effective, saved or filesystem IDs differ from the
 // ones the kernel reported, or when the kernel says it was not plainly
 // dumpable. A core of such a process can hold secrets its user must not
-// see. Anything that cannot be read or parsed denies access: the cost of
-// a wrong "no" is that root has to hand the core over.
+// see. A missing %d, or anything that cannot be read or parsed, denies
+// access: the cost of a wrong "no" is that root has to hand the core
+// over.
 func userMayRead(a crashArgs, p procInfo) bool {
 	if a.UID == 0 {
 		return false // root reads it anyway; there is nobody to grant
 	}
-	if a.Dumpable >= 0 && a.Dumpable != 1 {
+	// The kernel's own verdict: 1 is a process that never changed
+	// credentials (or chose to be dumpable again). A process that began
+	// as root and dropped to the user entirely passes every check below,
+	// so without %d there is no grant.
+	if a.Dumpable != 1 {
 		return false
 	}
 	if !idsAll(p.Status, "Uid:", a.UID) || !idsAll(p.Status, "Gid:", a.GID) {

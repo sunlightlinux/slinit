@@ -56,3 +56,27 @@ func TestDecompress(t *testing.T) {
 		}
 	}
 }
+
+func TestEscapeRoundTrip(t *testing.T) {
+	for in, want := range map[string]string{
+		"/usr/bin/cat":   "/usr/bin/cat",
+		"/opt/\xff/x":    `/opt/\xff/x`,
+		`C:\dir`:         `C:\\dir`,
+		`\x41`:           `\\x41`,
+		"ünïcode":        "ünïcode",
+		"\xc3":           `\xc3`,
+		"end\\":          `end\\`,
+		"ctl\x1b[0m\x00": "ctl\x1b[0m\x00",
+	} {
+		got := Escape(in)
+		if got != want {
+			t.Errorf("Escape(%q) = %q, want %q", in, got, want)
+		}
+		if back := Unescape(got); back != in {
+			t.Errorf("Unescape(Escape(%q)) = %q", in, back)
+		}
+		if b, _ := json.Marshal(got); func() string { var s string; json.Unmarshal(b, &s); return s }() != got {
+			t.Errorf("%q does not survive JSON", got)
+		}
+	}
+}

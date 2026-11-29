@@ -4,7 +4,7 @@
 // The kernel runs it as root for every process that dumps core, with the
 // core on standard input and the crash described by the arguments:
 //
-//	kernel.core_pattern=|/usr/bin/slinit-coredump %P %u %g %s %t %c %h
+//	kernel.core_pattern=|/usr/bin/slinit-coredump %P %u %g %s %t %c %h %d %F
 //
 // It records the crash (a JSON record and one syslog line), stores the
 // core gzip-compressed under /var/lib/systemd/coredump as
@@ -48,7 +48,7 @@ func main() {
 		return
 	}
 	if len(os.Args) == 2 && (os.Args[1] == "--help" || os.Args[1] == "-h") {
-		fmt.Println("Usage: slinit-coredump PID UID GID SIGNAL TIMESTAMP RLIMIT HOSTNAME [DUMPABLE]")
+		fmt.Println("Usage: slinit-coredump PID UID GID SIGNAL TIMESTAMP RLIMIT HOSTNAME [DUMPABLE [PIDFD]]")
 		fmt.Println("Run by the kernel through kernel.core_pattern; see slinit-coredump(8).")
 		return
 	}
@@ -88,8 +88,11 @@ func run(args []string, stdin *os.File) error {
 	}
 	// Metadata first: /proc/PID describes the process only until the
 	// kernel is done with it.
-	p := readProc(a.PID)
-	grant := userMayRead(a, p)
+	p, trusted, err := readProc(a)
+	if err != nil {
+		logLine(prioWarning, err.Error())
+	}
+	grant := trusted && userMayRead(a, p)
 
 	rec := coredump.Record{
 		MessageID:  coredump.MessageID,
@@ -100,13 +103,13 @@ func run(args []string, stdin *os.File) error {
 		SignalName: unix.SignalName(unix.Signal(a.Signal)),
 		Timestamp:  a.Timestamp * 1000000,
 		RLimit:     a.RLimit,
-		Hostname:   bound(a.Hostname, 256),
-		Comm:       p.Comm,
-		Exe:        p.Exe,
-		Cmdline:    p.Cmdline,
-		Cgroup:     p.Cgroup,
-		Cwd:        p.Cwd,
-		Root:       p.Root,
+		Hostname:   coredump.Escape(bound(a.Hostname, 256)),
+		Comm:       coredump.Escape(p.Comm),
+		Exe:        coredump.Escape(p.Exe),
+		Cmdline:    coredump.Escape(p.Cmdline),
+		Cgroup:     coredump.Escape(p.Cgroup),
+		Cwd:        coredump.Escape(p.Cwd),
+		Root:       coredump.Escape(p.Root),
 		BootID:     bootID(),
 	}
 	stem := coreName(p.Comm, a.UID, rec.BootID, a.PID, rec.Timestamp)
@@ -135,11 +138,16 @@ func run(args []string, stdin *os.File) error {
 			rec.NotStored = err.Error()
 		}
 	}
-	if stored != "" {
-		rec.Filename = storageDir + "/" + stored
-	}
-	if err := vacuum(dirfd, stored, cfg); err != nil {
+	removed, err := vacuum(dirfd, stored, cfg)
+	if err != nil {
 		logLine(prioWarning, "vacuum: "+err.Error())
+	}
+	switch {
+	case removed:
+		rec.Truncated, rec.Size = false, 0
+		rec.NotStored = "removed to stay within MaxUse= and KeepFree=: its user's cores take the most space"
+	case stored != "":
+		rec.Filename = storageDir + "/" + stored
 	}
 	rec.Message = message(&rec)
 	if err := writeRecord(dirfd, stem+coredump.RecordSuffix, &rec, a.UID, grant); err != nil {
@@ -158,7 +166,24 @@ func storeCore(dirfd int, in *os.File, stem string, a crashArgs, cfg coreConfig,
 	}
 	defer f.Close()
 	limit := min(a.RLimit, max(cfg.ProcessSizeMax, cfg.ExternalSizeMax))
-	res, err := writeCore(f, in, limit, cfg.ExternalSizeMax)
+	fsSize, _, err := fsStat(dirfd)
+	if err != nil {
+		_ = unix.Unlinkat(dirfd, tmp, 0)
+		return "", err
+	}
+	maxUse, keepFree := limits(cfg, fsSize)
+	w, err := newSpaceWriter(f, func() (uint64, error) {
+		_, free, err := fsStat(dirfd)
+		if err != nil || free < keepFree {
+			return 0, err
+		}
+		return free - keepFree, nil
+	}, maxUse)
+	if err != nil {
+		_ = unix.Unlinkat(dirfd, tmp, 0)
+		return "", err
+	}
+	res, err := writeCore(w, in, limit, cfg.ExternalSizeMax)
 	if err == nil && res.TooLarge {
 		err = fmt.Errorf("core is larger than ExternalSizeMax=%d", cfg.ExternalSizeMax)
 	}
@@ -166,7 +191,7 @@ func storeCore(dirfd int, in *os.File, stem string, a crashArgs, cfg coreConfig,
 		_ = unix.Unlinkat(dirfd, tmp, 0)
 		return "", err
 	}
-	rec.Truncated = res.Truncated
+	rec.Truncated, rec.Size = res.Truncated, res.Size
 	final := stem + coredump.CompressSuffix
 	if err := publish(dirfd, f, tmp, final, a.UID, grant); err != nil {
 		if errors.Is(err, errACL) {

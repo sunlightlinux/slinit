@@ -27,6 +27,13 @@ all; that is decided by the files' modes and ACLs (see **Who may read a
 core** in **slinit-coredump**(8)). When records exist that the caller may
 not read, a note on standard error says how many.
 
+Everything a record says about the process comes from the process, so
+it is printed with control characters and bytes that are not UTF-8
+shown as *\\xNN*: a crafted executable name cannot drive the terminal or
+forge a row. Paths are stored escaped by **slinit-coredump** (a
+backslash as *\\\\*, a byte that is not UTF-8 as *\\xNN*) and are shown
+that way; a *MATCH* is compared with the unescaped path.
+
 # COMMANDS
 
 **list** [*MATCH*...]
@@ -45,13 +52,21 @@ not read, a note on standard error says how many.
 **dump** [*MATCH*...]
 :   Write the most recent matching core, decompressed, to the file given
     with **--output** (created mode 0600), or to standard output. It
-    refuses to write to a terminal.
+    refuses to write to a terminal, refuses an output file system with
+    less free space than the core needs, and stops with an error if the
+    core decompresses to more than the size **slinit-coredump** recorded
+    (32G for a record without one).
 
 **debug** [*MATCH*...], **gdb** [*MATCH*...]
 :   Decompress the most recent matching core to a private temporary
-    file and run **gdb** *EXECUTABLE* *CORE* on it. The temporary file
-    is removed when **gdb** exits, and its exit status is returned.
-    Ctrl-C goes to **gdb**.
+    file and run **gdb -iex "set auto-load off"** *EXECUTABLE* *CORE* on
+    it, after the same size and free-space checks as **dump** (on the
+    temporary directory, *$TMPDIR* or */tmp*). The temporary file is
+    removed when **gdb** exits, and its exit status is returned. Ctrl-C
+    goes to **gdb**. Auto-loading is off because the files **gdb** would
+    load scripts from can belong to the crashing user. Run as root, it
+    warns when the crash is another user's, and when the executable is
+    now owned by neither root nor the crashing user.
 
 # OPTIONS
 

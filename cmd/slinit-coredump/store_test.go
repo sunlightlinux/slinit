@@ -165,7 +165,7 @@ func TestVacuumHeaviestUserOldestFirst(t *testing.T) {
 
 	cfg := defaultConfig()
 	cfg.MaxUse, cfg.KeepFree = 3*kb, 0
-	if err := vacuum(fd, "core.a.1000.b.5.5.gz", cfg); err != nil {
+	if _, err := vacuum(fd, "core.a.1000.b.5.5.gz", cfg); err != nil {
 		t.Fatal(err)
 	}
 	// Five cores, room for three: uid 1000's two oldest go, uid 2000's
@@ -186,7 +186,7 @@ func TestVacuumKeepFree(t *testing.T) {
 	put(t, dir, "core.a.3.b.3.3.gz", kb, time.Hour)
 	cfg := defaultConfig()
 	cfg.MaxUse, cfg.KeepFree = 0, 3*kb
-	if err := vacuum(fd, "", cfg); err != nil {
+	if _, err := vacuum(fd, "", cfg); err != nil {
 		t.Fatal(err)
 	}
 	// Free goes 8K -> 16K -> 24K, which is KeepFree: the two oldest go.
@@ -203,7 +203,7 @@ func TestVacuumDefaultsAndLimitsOff(t *testing.T) {
 	for i := 0; i < 3; i++ {
 		put(t, dir, fmt.Sprintf("core.a.1.b.%d.%d.gz", i, i), kb, time.Duration(3-i)*time.Hour)
 	}
-	if err := vacuum(fd, "", defaultConfig()); err != nil {
+	if _, err := vacuum(fd, "", defaultConfig()); err != nil {
 		t.Fatal(err)
 	}
 	if n := len(listDir(t, dir)); n != 3 {
@@ -211,7 +211,7 @@ func TestVacuumDefaultsAndLimitsOff(t *testing.T) {
 	}
 	// Free space below the default KeepFree: everything goes.
 	fixedFS(t, 100<<20, 1<<20)
-	if err := vacuum(fd, "", defaultConfig()); err != nil {
+	if _, err := vacuum(fd, "", defaultConfig()); err != nil {
 		t.Fatal(err)
 	}
 	if n := len(listDir(t, dir)); n != 0 {
@@ -221,7 +221,7 @@ func TestVacuumDefaultsAndLimitsOff(t *testing.T) {
 	put(t, dir, "core.a.1.b.9.9.gz", kb, 0)
 	cfg := defaultConfig()
 	cfg.MaxUse, cfg.KeepFree = 0, 0
-	if err := vacuum(fd, "", cfg); err != nil {
+	if _, err := vacuum(fd, "", cfg); err != nil {
 		t.Fatal(err)
 	}
 	if n := len(listDir(t, dir)); n != 1 {
@@ -240,7 +240,7 @@ func TestVacuumTempsAndRecordCap(t *testing.T) {
 	if err := os.Symlink("/etc/shadow", filepath.Join(dir, "core.a.1.b.x.x.gz")); err != nil {
 		t.Fatal(err)
 	}
-	if err := vacuum(fd, "", defaultConfig()); err != nil {
+	if _, err := vacuum(fd, "", defaultConfig()); err != nil {
 		t.Fatal(err)
 	}
 	got := listDir(t, dir)
@@ -288,5 +288,131 @@ func TestOpenStorageRefusesUnsafe(t *testing.T) {
 	unix.Close(fd)
 	if st, _ := os.Stat(made); st.Mode().Perm() != 0o755 {
 		t.Errorf("created with mode %v", st.Mode().Perm())
+	}
+}
+
+// A new core larger than the rest of the budget used to make vacuum
+// delete every other user's cores, root's included: it counted toward
+// the sum but could not itself be removed.
+func TestVacuumNewCoreDoesNotEvictOthers(t *testing.T) {
+	dir, fd := fakeStorage(t)
+	fixedFS(t, 1<<40, 1<<40)
+	const kb = 8192
+	put(t, dir, "core.sshd.0.b.1.1.gz", kb, 3*time.Hour)
+	put(t, dir, "core.cron.0.b.2.2.gz", kb, 2*time.Hour)
+	put(t, dir, "core.big.1000.b.3.3.gz", 4*kb, 0)
+	cfg := defaultConfig()
+	cfg.MaxUse, cfg.KeepFree = 5*kb, 0
+	removed, err := vacuum(fd, "core.big.1000.b.3.3.gz", cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// uid 1000's 32K is the heaviest, and the new core is all it has.
+	if !removed {
+		t.Error("the new core should have gone")
+	}
+	if got := listDir(t, dir); fmt.Sprint(got) != "[core.cron.0.b.2.2.gz core.sshd.0.b.1.1.gz]" {
+		t.Fatalf("left %q", got)
+	}
+}
+
+func TestVacuumNewCoreAloneOverBudget(t *testing.T) {
+	dir, fd := fakeStorage(t)
+	const kb = 8192
+	put(t, dir, "core.a.0.b.1.1.gz", 4*kb, time.Hour) // root is the heaviest
+	put(t, dir, "core.b.1000.b.2.2.gz", 2*kb, 0)
+	cfg := defaultConfig()
+
+	// Larger than MaxUse by itself.
+	fixedFS(t, 1<<40, 1<<40)
+	cfg.MaxUse, cfg.KeepFree = kb, 0
+	removed, err := vacuum(fd, "core.b.1000.b.2.2.gz", cfg)
+	if err != nil || !removed {
+		t.Fatalf("removed %v, %v", removed, err)
+	}
+	// MaxUse still exceeded by root's own core: that is root's to lose.
+	if n := listDir(t, dir); len(n) != 0 {
+		t.Fatalf("left %q", n)
+	}
+
+	// More than removing everything else would free for KeepFree.
+	put(t, dir, "core.a.0.b.1.1.gz", kb, time.Hour)
+	put(t, dir, "core.b.1000.b.2.2.gz", 2*kb, 0)
+	fixedFS(t, 1<<40, kb)
+	cfg.MaxUse, cfg.KeepFree = 0, 3*kb
+	removed, err = vacuum(fd, "core.b.1000.b.2.2.gz", cfg)
+	if err != nil || !removed {
+		t.Fatalf("removed %v, %v", removed, err)
+	}
+	if got := listDir(t, dir); fmt.Sprint(got) != "[core.a.0.b.1.1.gz]" {
+		t.Fatalf("left %q", got)
+	}
+}
+
+func TestVacuumCountsInflightTemps(t *testing.T) {
+	dir, fd := fakeStorage(t)
+	fixedFS(t, 1<<40, 1<<40)
+	const kb = 8192
+	put(t, dir, tempPrefix+"other", 2*kb, time.Minute)
+	put(t, dir, "core.a.1.b.1.1.gz", kb, time.Hour)
+	cfg := defaultConfig()
+	cfg.MaxUse, cfg.KeepFree = 2*kb, 0
+	if _, err := vacuum(fd, "", cfg); err != nil {
+		t.Fatal(err)
+	}
+	if got := listDir(t, dir); fmt.Sprint(got) != "["+tempPrefix+"other]" {
+		t.Fatalf("left %q", got)
+	}
+}
+
+// A crash loop of one user used to push everyone's records out, oldest
+// first.
+func TestVacuumRecordsHeaviestUserFirst(t *testing.T) {
+	dir, fd := fakeStorage(t)
+	fixedFS(t, 1<<40, 1<<40)
+	put(t, dir, "core.sshd.0.b.1.1.json", 10, 48*time.Hour)
+	for i := 0; i < maxRecords+5; i++ {
+		put(t, dir, fmt.Sprintf("core.loop.1000.b.%d.%d.json", i+10, i+10), 10, time.Duration(maxRecords+10-i)*time.Minute)
+	}
+	if _, err := vacuum(fd, "", defaultConfig()); err != nil {
+		t.Fatal(err)
+	}
+	got := listDir(t, dir)
+	if len(got) != maxRecords-1 {
+		t.Fatalf("%d records left", len(got))
+	}
+	i := sort.SearchStrings(got, "core.sshd.0.b.1.1.json")
+	if i >= len(got) || got[i] != "core.sshd.0.b.1.1.json" {
+		t.Fatal("root's record was removed for another user's crash loop")
+	}
+}
+
+func TestSpaceWriter(t *testing.T) {
+	var buf bytes.Buffer
+	budgets := []uint64{100, 5}
+	calls := 0
+	w, err := newSpaceWriter(&buf, func() (uint64, error) {
+		b := budgets[min(calls, len(budgets)-1)]
+		calls++
+		return b, nil
+	}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Write(make([]byte, 90)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Write(make([]byte, 11)); err != errNoSpace {
+		t.Fatalf("past the budget: %v", err)
+	}
+	// After spaceRecheck bytes the budget is read again.
+	w, _ = newSpaceWriter(io.Discard, func() (uint64, error) { calls++; return spaceRecheck * 4, nil }, spaceRecheck+10)
+	calls = 0
+	w.Write(make([]byte, spaceRecheck))
+	if _, err := w.Write(make([]byte, 5)); err != nil || calls != 1 {
+		t.Fatalf("recheck: %v, %d calls", err, calls)
+	}
+	if _, err := w.Write(make([]byte, 6)); err != errNoSpace {
+		t.Fatalf("past maxTotal: %v", err)
 	}
 }

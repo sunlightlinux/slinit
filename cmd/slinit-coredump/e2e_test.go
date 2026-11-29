@@ -2,15 +2,14 @@ package main
 
 import (
 	"bytes"
-	"errors"
+	"crypto/rand"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
-
-	"golang.org/x/sys/unix"
 
 	"github.com/sunlightlinux/slinit/pkg/coredump"
 )
@@ -23,6 +22,7 @@ type harness struct {
 	proc, storage, conf string
 	log                 *net.UnixConn
 	exe                 string
+	grants              []uint32 // uids given read access, one per file
 }
 
 func newHarness(t *testing.T) *harness {
@@ -37,6 +37,7 @@ func newHarness(t *testing.T) *harness {
 	os.MkdirAll(filepath.Join(h.proc, "sys", "kernel", "random"), 0o755)
 	os.WriteFile(filepath.Join(h.proc, "sys", "kernel", "random", "boot_id"),
 		[]byte("01234567-89ab-cdef-0123-456789abcdef\n"), 0o444)
+	h.pipeLimit(t, "16")
 	os.MkdirAll(filepath.Dir(h.exe), 0o755)
 	os.WriteFile(h.exe, []byte("\x7fELF\x02\x01\x01rest-of-binary"), 0o755)
 
@@ -48,6 +49,12 @@ func newHarness(t *testing.T) *harness {
 	h.log = l
 	t.Cleanup(func() { l.Close() })
 
+	oldACL := setACL
+	setACL = func(fd int, uid uint32) error {
+		h.grants = append(h.grants, uid)
+		return nil
+	}
+	t.Cleanup(func() { setACL = oldACL })
 	saved := []any{procRoot, storageDir, configPaths, logSocket, kmsgPath}
 	procRoot, storageDir, configPaths = h.proc, h.storage, []string{h.conf}
 	logSocket, kmsgPath = sock, filepath.Join(base, "kmsg")
@@ -58,6 +65,23 @@ func newHarness(t *testing.T) *harness {
 		logSocket, kmsgPath = saved[3].(string), saved[4].(string)
 	})
 	return h
+}
+
+func (h *harness) pipeLimit(t *testing.T, v string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(h.proc, "sys", "kernel", "core_pipe_limit"), []byte(v+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// pidfd makes /proc/self/fdinfo/FD say the pidfd names pid.
+func (h *harness) pidfd(t *testing.T, fd, pid string) {
+	t.Helper()
+	d := filepath.Join(h.proc, "self", "fdinfo")
+	os.MkdirAll(d, 0o755)
+	if err := os.WriteFile(filepath.Join(d, fd), []byte("pos:\t0\nflags:\t02000002\nPid:\t"+pid+"\nNSpid:\t"+pid+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // process creates /proc/PID for a crashing process of the given ids;
@@ -126,7 +150,7 @@ func TestEndToEndStoresCore(t *testing.T) {
 	h.process(t, "4242", "crash.er/x", false)
 	core := bytes.Repeat([]byte("\x7fELF core "), 5000)
 
-	line := h.crash(t, core, "4242", "1000", "100", "11", "1700000000", "18446744073709551615", "box")
+	line := h.crash(t, core, "4242", "1000", "100", "11", "1700000000", "18446744073709551615", "box", "1")
 	if !strings.HasPrefix(line, "<26>slinit-coredump[") ||
 		!strings.Contains(line, `Process 4242 (crash\x2eer\x2fx) of user 1000 dumped core.`) {
 		t.Fatalf("log line %q", line)
@@ -159,7 +183,7 @@ func TestEndToEndStoresCore(t *testing.T) {
 		PID: 4242, UID: 1000, GID: 100, Signal: 11, SignalName: "SIGSEGV",
 		Timestamp: 1700000000000000, RLimit: 1<<64 - 1, Hostname: "box",
 		Comm: "crash.er/x", Exe: h.exe, Cmdline: "crasher --flag", Cgroup: "/system/crasher",
-		Cwd: "/home/user", Root: "/", BootID: testBoot, Filename: corePath,
+		Cwd: "/home/user", Root: "/", BootID: testBoot, Filename: corePath, Size: uint64(len(core)),
 	}
 	if *rec != want {
 		t.Fatalf("record\n got %+v\nwant %+v", *rec, want)
@@ -171,34 +195,89 @@ func TestEndToEndStoresCore(t *testing.T) {
 		t.Errorf("storage holds %v; a temp file was left behind?", n)
 	}
 
-	// The user was granted read access through an ACL, where the file
-	// system has them.
-	switch _, err := unix.Getxattr(corePath, "system.posix_acl_access", make([]byte, 64)); {
-	case err == nil, errors.Is(err, unix.EOPNOTSUPP):
-	case errors.Is(err, unix.ENODATA):
-		t.Error("the file system supports ACLs but none was set for the crashing user")
-	default:
-		t.Errorf("getxattr: %v", err)
+	// The user was granted read access to the core and the record.
+	if fmt.Sprint(h.grants) != "[1000 1000]" {
+		t.Errorf("grants %v, want the core and the record for uid 1000", h.grants)
+	}
+	if rec.Size != uint64(len(core)) {
+		t.Errorf("size %d, want %d", rec.Size, len(core))
 	}
 }
 
 func TestEndToEndSetuidGetsNoACL(t *testing.T) {
 	h := newHarness(t)
 	h.process(t, "77", "passwd", true)
-	h.crash(t, []byte("core"), "77", "1000", "100", "6", "1700000001", "-1", "box")
+	h.crash(t, []byte("core"), "77", "1000", "100", "6", "1700000001", "-1", "box", "2")
 	stem := "core.passwd.1000." + testBoot + ".77.1700000001000000"
 	for _, name := range []string{stem + ".gz", stem + ".json"} {
-		p := filepath.Join(h.storage, name)
-		st, err := os.Stat(p)
+		st, err := os.Stat(filepath.Join(h.storage, name))
 		if err != nil {
 			t.Fatal(err)
 		}
 		if st.Mode() != 0o640 {
 			t.Errorf("%s mode %v", name, st.Mode())
 		}
-		if _, err := unix.Getxattr(p, "system.posix_acl_access", make([]byte, 64)); err == nil {
-			t.Errorf("%s of a setuid process carries an ACL", name)
-		}
+	}
+	if len(h.grants) != 0 {
+		t.Errorf("a setuid process's core was granted to %v", h.grants)
+	}
+}
+
+// Who gets a grant depends on the kernel's %d and on whether /proc was
+// provably the crashing process's.
+func TestEndToEndGrantNeeds(t *testing.T) {
+	cases := []struct {
+		name      string
+		dumpable  []string // %d and %F as passed
+		pipeLimit string
+		fdinfoPid string // "" for no fdinfo
+		grant     bool
+		exe       bool // /proc metadata kept
+	}{
+		{"plain", []string{"1"}, "16", "", true, true},
+		{"root dropped to the user: %d 2", []string{"2"}, "16", "", false, true},
+		{"no %d", nil, "16", "", false, true},
+		{"core_pipe_limit 0, no pidfd", []string{"1"}, "0", "", false, true},
+		{"pidfd names the pid", []string{"1", "9"}, "0", "40", true, true},
+		{"pidfd names another pid", []string{"1", "9"}, "16", "41", false, false},
+		{"pidfd of a reaped process", []string{"1", "9"}, "16", "-1", false, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			h := newHarness(t)
+			h.process(t, "40", "cat", false)
+			h.pipeLimit(t, c.pipeLimit)
+			if c.fdinfoPid != "" {
+				h.pidfd(t, "9", c.fdinfoPid)
+			}
+			h.crash(t, []byte("core"), append([]string{"40", "1000", "100", "11", "1700000010", "-1", "box"}, c.dumpable...)...)
+			if got := len(h.grants) > 0; got != c.grant {
+				t.Errorf("granted %v, want %v", h.grants, c.grant)
+			}
+			stem := "core.cat.1000." + testBoot + ".40.1700000010000000"
+			if !c.exe {
+				stem = "core.unknown.1000." + testBoot + ".40.1700000010000000"
+			}
+			if rec := h.record(t, stem); (rec.Exe != "") != c.exe {
+				t.Errorf("exe %q, want kept=%v", rec.Exe, c.exe)
+			}
+		})
+	}
+}
+
+// Paths are stored losslessly: JSON would turn a byte that is not
+// UTF-8 into U+FFFD, naming another file.
+func TestEndToEndPathsLossless(t *testing.T) {
+	h := newHarness(t)
+	h.process(t, "8", "cat", false)
+	odd := "/home/u\xff\\x41"
+	cwd := filepath.Join(h.proc, "8", "cwd")
+	os.Remove(cwd)
+	os.Symlink(odd, cwd)
+	h.crash(t, []byte("core"), "8", "1000", "100", "11", "1700000011", "-1", "box", "1")
+	rec := h.record(t, "core.cat.1000."+testBoot+".8.1700000011000000")
+	if rec.Cwd != `/home/u\xff\\x41` || coredump.Unescape(rec.Cwd) != odd {
+		t.Fatalf("cwd stored as %q", rec.Cwd)
 	}
 }
 
@@ -279,4 +358,23 @@ func dirNames(dir string) []string {
 		out = append(out, e.Name())
 	}
 	return out
+}
+
+// A core that would leave less than KeepFree= free is not written, and
+// nobody's cores are removed for it.
+func TestEndToEndNoSpace(t *testing.T) {
+	h := newHarness(t)
+	h.process(t, "6", "cat", false)
+	os.WriteFile(h.conf, []byte("[Coredump]\nKeepFree=1M\nMaxUse=0\n"), 0o644)
+	fixedFS(t, 1<<40, 1<<20+1000)
+	core := make([]byte, 64<<10)
+	rand.Read(core) // incompressible
+	h.crash(t, core, "6", "1000", "100", "11", "1700000012", "-1", "box", "1")
+	rec := h.record(t, "core.cat.1000."+testBoot+".6.1700000012000000")
+	if rec.Filename != "" || !strings.Contains(rec.NotStored, "not enough space") {
+		t.Fatalf("record %+v", rec)
+	}
+	if n := dirNames(h.storage); len(n) != 1 {
+		t.Fatalf("storage holds %v", n)
+	}
 }
