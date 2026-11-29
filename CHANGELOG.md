@@ -43,6 +43,10 @@ verified with `git tag -v`.
 
 ### Added
 
+- **`RESTART_RESET=1` from sd_notify** starts a service's restart backoff
+  (`restart-steps`, `restart-delay-step`) over, as systemd's resets its
+  restart counter: a daemon that recovered need not wait out the grown
+  delay at its next failure. Functional case 350.
 - **A daemon's `STATUS=` is shown**: `slinitctl status` prints it as
   `Status: "..."` for a running service and `slinitctl show` as
   `StatusText=`, as systemctl does; it was only logged. Cleared when a

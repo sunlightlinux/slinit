@@ -479,6 +479,7 @@ green shards. Run it yourself after touching anything in `lib/`.
 | 347 | systemctl-script-verbs | `try-restart` leaves a stopped service stopped and restarts a started one (new pid); `is-active --quiet` after the verb prints nothing and answers by exit status; `is-enabled` reads the `waits-for.d` link (exit 0/1, 4 for no such service); `is-system-running` says running or degraded once booted, `--wait` is bounded by `-w`, and a failed service makes it degraded with the word alone on stdout; `list --failed` names only the failed (fails before 4.6.0: the verbs did not exist) |
 | 348 | extend-timeout | a service with `start-timeout = 2` that asks for more time with `EXTEND_TIMEOUT_USEC=` every second reaches STARTED after 5 s; one that does not ask times out; the same request holds off a 2 s watchdog (fails before 4.6.0: the request was ignored) |
 | 349 | watchdog-notify | `WATCHDOG=trigger` restarts a service with or without `watchdog-timeout`; `WATCHDOG_USEC=2000000` shortens a 60 s watchdog (also sent with READY=1 in one datagram) and arms one where none was set; `WATCHDOG_USEC=0` turns a 3 s watchdog off; a control service is not restarted (fails before 4.6.0) |
+| 350 | restart-reset | a failing service with `restart-delay-step = 2` waits 0.5, 2.5 s between restarts; after it sends `RESTART_RESET=1` the next wait is 0.5 s again, not 4.5 (fails before 4.6.0) |
 
 ## How It Works
 

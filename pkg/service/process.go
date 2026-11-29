@@ -1435,6 +1435,26 @@ func (s *ProcessService) SetReadyNotificationSD(on bool) { s.readySD = on }
 // WATCHDOG=1 is a keepalive only once the service is ready, since a line
 // before it would read as readiness. The write is bounded: a pipe the
 // watchdog does not drain must not hold up the listener.
+// resetRestartBackoff is RESTART_RESET=1: a service that knows it has
+// recovered (it served for a while, or reconnected) asks for its next
+// restart to wait restart-delay again, not the grown restart-steps or
+// restart-delay-step delay, as systemd resets n_restarts. Taken while it
+// runs or stops, as there.
+func (s *ProcessService) resetRestartBackoff() {
+	s.services.queueMu.Lock()
+	defer s.services.queueMu.Unlock()
+	if st := s.state.Load(); st != StateStarted && st != StateStopping {
+		return
+	}
+	if s.backoffRestarts == 0 && (s.currentRestartDelay == 0 || s.currentRestartDelay == s.restartDelay) {
+		return
+	}
+	s.services.logger.Info("Service '%s': got RESTART_RESET=1, resetting the restart backoff from %d restart(s)",
+		s.serviceName, s.backoffRestarts)
+	s.backoffRestarts = 0
+	s.currentRestartDelay = s.restartDelay
+}
+
 // overrideWatchdog is WATCHDOG_USEC=: the watchdog timeout for the
 // rest of this run, counted from now; 0 turns the watchdog off. As in
 // systemd it is kept however early it comes — with READY=1 in one

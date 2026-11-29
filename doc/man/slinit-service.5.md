@@ -1602,7 +1602,10 @@ see **slinit**(8) `\--catch-all-log` and `--no-catch-all`.
       `WATCHDOG_USEC=`*N* sets the watchdog timeout for the rest of the
       run, counted from now — arming one where none was configured, and
       `WATCHDOG_USEC=0` turning it off; it counts however early it comes,
-      with `READY=1` in one message included (both since 4.6.0). The socket lives under
+      with `READY=1` in one message included (both since 4.6.0).
+      `RESTART_RESET=1` (since 4.6.0), sent while the service runs or
+      stops, starts its **restart-steps** or **restart-delay-step**
+      backoff over, so the next restart waits **restart-delay** again. The socket lives under
       */run/slinit/notify*, or *$XDG_RUNTIME_DIR/slinit/notify* for a
       user instance. A systemd unit with **Type=notify** or
       **Type=notify-reload** gets this form. A shell script sends the

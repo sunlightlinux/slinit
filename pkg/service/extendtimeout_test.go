@@ -138,3 +138,26 @@ func TestNotifyStatusShown(t *testing.T) {
 		t.Error("show has no StatusText line")
 	}
 }
+
+// RESTART_RESET=1 brings the backoff back to restart-delay while the
+// service runs, and is ignored while it is stopped.
+func TestRestartReset(t *testing.T) {
+	set := NewServiceSet(&testLogger{})
+	s := NewProcessService(set, "flappy")
+	s.restartDelay = time.Second
+	s.backoffRestarts = 4
+	s.currentRestartDelay = 8 * time.Second
+
+	s.resetRestartBackoff() // stopped: ignored, as systemd
+	if s.backoffRestarts != 4 {
+		t.Fatal("reset while stopped")
+	}
+	s.state.Store(StateStarted)
+	if m := process.ParseNotifyMessage([]byte("RESTART_RESET=1")); !m.RestartReset {
+		t.Fatal("RESTART_RESET=1 not parsed")
+	}
+	s.resetRestartBackoff()
+	if s.backoffRestarts != 0 || s.currentRestartDelay != time.Second {
+		t.Errorf("after reset: restarts=%d delay=%v", s.backoffRestarts, s.currentRestartDelay)
+	}
+}

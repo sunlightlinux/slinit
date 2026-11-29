@@ -972,6 +972,11 @@ func (sr *ServiceRecord) OnNotify(msg process.NotifyMessage, fds []*os.File) {
 
 // handleNotify acts on a notify message from an allowed sender.
 func (sr *ServiceRecord) handleNotify(msg process.NotifyMessage, fds []*os.File) {
+	if msg.RestartReset {
+		if r, ok := sr.self.(interface{ resetRestartBackoff() }); ok {
+			r.resetRestartBackoff()
+		}
+	}
 	if msg.HasWatchdogUSec {
 		if w, ok := sr.self.(interface{ overrideWatchdog(time.Duration) }); ok {
 			w.overrideWatchdog(msg.WatchdogUSec)
