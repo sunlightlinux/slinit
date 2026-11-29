@@ -55,6 +55,6 @@ func FuzzTmpfilesParseLine(f *testing.F) {
 		_ = e.uid
 		_ = e.gid
 		_ = e.arg
-		_ = e.force
+		_ = e.boot
 	})
 }

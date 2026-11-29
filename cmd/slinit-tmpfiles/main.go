@@ -15,15 +15,20 @@
 //	R  remove a directory tree if it exists
 //	z  chown/chmod existing path (non-recursive)
 //	Z  chown/chmod existing tree (recursive)
+//	e  chown/chmod an existing directory
+//	v/q/Q  create a directory (no subvolumes)
+//	C  copy a file or tree (from /usr/share/factory by default)
+//	x/X  accepted; there is no cleanup to exclude from
 //
-// Not implemented: age-based cleanup (--clean pass), path specifiers
-// (%h, %m, %U, ...), glob patterns, xattrs, ACLs, subvolumes, and the
-// C/p/x/e/t types. These are the tail of systemd-tmpfiles usage and
-// are additive when a real use case shows up.
+// with the type modifiers (- + ~ ! = $; ^ skips), the ~ and : column
+// prefixes, and the specifiers (extra.go). Not implemented: age-based
+// cleanup (--clean pass), glob patterns, xattrs, ACLs, file attributes,
+// subvolumes, and the p/c/b/a/h/t/k types.
 package main
 
 import (
 	"bufio"
+	"encoding/base64"
 	"errors"
 	"flag"
 	"fmt"
@@ -47,17 +52,66 @@ var defaultDirs = []string{
 }
 
 type entry struct {
-	kind  string // one-char type
-	path  string
-	mode  uint32
-	uid   int
-	gid   int
-	arg   string
-	force bool // '!' modifier (only-at-boot); we treat as always-apply
-	// keepMode: z/Z with no Mode — leave the mode as it is. uid and gid
+	kind string // one-char type
+	path string
+	mode uint32
+	uid  int
+	gid  int
+	arg  string
+	// Type modifiers (tmpfiles.d(5)). boot is '!', applied always, as
+	// this tool runs at boot. allowFail is '-': a failure is reported but
+	// not counted. plus is '+' (f+ truncates, w+ appends, L+ replaces).
+	// cred is '^': the argument names a credential, which slinit-tmpfiles
+	// cannot read, so the line is skipped.
+	boot, allowFail, plus, cred bool
+	// keepMode: z/Z/e with no Mode — leave the mode as it is. uid and gid
 	// say the same with -1.
 	keepMode bool
+	modeSet  bool // a Mode was given (C applies it after copying)
+	// Column prefixes: a Mode of ~MODE is masked by the existing inode's
+	// bits (maskMode); :MODE, :USER and :GROUP apply only to an inode
+	// this run creates.
+	maskMode, modeOnCreate, uidOnCreate, gidOnCreate bool
 }
+
+// forExisting is e as it applies to an inode that was already there: the
+// :-prefixed columns drop out and a ~MODE is masked by the old mode.
+func (e entry) forExisting(old uint32) entry {
+	if e.modeOnCreate {
+		e.keepMode = true
+	}
+	if e.uidOnCreate {
+		e.uid = -1
+	}
+	if e.gidOnCreate {
+		e.gid = -1
+	}
+	if e.maskMode && !e.keepMode {
+		e.mode = maskedMode(e.mode, old)
+	}
+	return e
+}
+
+// maskedMode is tmpfiles.d(5)'s ~MODE: a class of bits (read, write,
+// execute) the old mode has nowhere is removed from the new one, and the
+// sticky, setuid and setgid bits are kept only on a directory.
+func maskedMode(m, old uint32) uint32 {
+	for _, class := range []uint32{0o444, 0o222, 0o111} {
+		if old&class == 0 {
+			m &^= class
+		}
+	}
+	if old&unix.S_IFMT != unix.S_IFDIR {
+		m &^= 0o7000
+	}
+	return m
+}
+
+// errSkipped is a line this tool does not act on, reported as skipped
+// rather than as a failure.
+type errSkipped struct{ why string }
+
+func (e errSkipped) Error() string { return e.why }
 
 // version is set at build time with -ldflags "-X main.version=vX.Y.Z".
 var version = "dev"
@@ -105,8 +159,17 @@ func main() {
 				continue
 			}
 			if err := apply(e); err != nil {
-				fmt.Fprintf(os.Stderr, "slinit-tmpfiles: %s %s: %v\n", e.kind, e.path, err)
-				failed++
+				var skip errSkipped
+				switch {
+				case errors.As(err, &skip):
+					fmt.Fprintf(os.Stderr, "slinit-tmpfiles: %s %s: skipped: %v\n", e.kind, e.path, err)
+				case e.allowFail:
+					// '-': reported, not counted, as systemd-tmpfiles.
+					fmt.Fprintf(os.Stderr, "slinit-tmpfiles: %s %s: %v (ignored: '-')\n", e.kind, e.path, err)
+				default:
+					fmt.Fprintf(os.Stderr, "slinit-tmpfiles: %s %s: %v\n", e.kind, e.path, err)
+					failed++
+				}
 				continue
 			}
 			applied++
@@ -176,29 +239,67 @@ func parseLine(line string) (entry, error) {
 		uid:  0,
 		gid:  0,
 	}
-	e.kind = fields[0]
-	// '!' or '+' modifiers on the kind — we ignore semantics (treat
-	// as always-apply) but strip so the switch below matches.
-	e.kind = strings.TrimLeft(e.kind, "!+=-")
-	if e.kind == "" {
-		return entry{}, fmt.Errorf("empty type after modifier trim")
+	// The type is one letter and its modifiers after it ("L+", "r!",
+	// "z-", "f+!"). They used to be stripped from the left, so every line
+	// with one failed as an unsupported type.
+	typ := fields[0]
+	e.kind = typ[:1]
+	b64 := false
+	for _, m := range typ[1:] {
+		switch m {
+		case '!':
+			e.boot = true
+		case '-':
+			e.allowFail = true
+		case '+':
+			e.plus = true
+		case '~':
+			b64 = true
+		case '^':
+			e.cred = true
+		case '=', '$':
+			// '=' replaces a mismatching path type and '$' marks a line
+			// for --purge; neither is implemented, the line is applied.
+		default:
+			return entry{}, fmt.Errorf("unknown type modifier %q in %q", m, typ)
+		}
 	}
-	e.path = fields[1]
+	path, err := expandSpecifiers(fields[1])
+	if err != nil {
+		return entry{}, fmt.Errorf("path %q: %w", fields[1], err)
+	}
+	e.path = path
 	// tmpfiles.d(5): a missing or "-" Mode is 0755 for a directory, and
-	// for z/Z a missing or "-" Mode, User or Group leaves that alone.
+	// for z/Z/e a missing or "-" Mode, User or Group leaves that alone.
 	switch e.kind {
-	case "d", "D":
+	case "d", "D", "v", "q", "Q":
 		e.mode = 0755
-	case "z", "Z":
+	case "z", "Z", "e", "C":
 		e.keepMode, e.uid, e.gid = true, -1, -1
 	}
 	if len(fields) > 2 && fields[2] != "-" {
-		m, err := strconv.ParseUint(fields[2], 8, 32)
+		ms := fields[2]
+		for len(ms) > 0 && (ms[0] == '~' || ms[0] == ':') {
+			if ms[0] == '~' {
+				e.maskMode = true
+			} else {
+				e.modeOnCreate = true
+			}
+			ms = ms[1:]
+		}
+		m, err := strconv.ParseUint(ms, 8, 32)
 		if err != nil {
 			return entry{}, fmt.Errorf("mode %q: %w", fields[2], err)
 		}
 		e.mode = uint32(m)
 		e.keepMode = false
+		e.modeSet = true
+	}
+	if len(fields) > 3 && strings.HasPrefix(fields[3], ":") {
+		e.uidOnCreate, fields[3] = true, fields[3][1:]
+	}
+	if len(fields) > 4 && strings.HasPrefix(fields[4], ":") {
+		e.gidOnCreate, fields[4] = true, fields[4][1:]
 	}
 	if len(fields) > 3 && fields[3] != "-" {
 		u, err := lookupUID(fields[3])
@@ -218,11 +319,32 @@ func parseLine(line string) (entry, error) {
 	if len(fields) > 6 {
 		e.arg = strings.Join(fields[6:], " ")
 	}
-	if e.kind == "f" || e.kind == "F" || e.kind == "w" {
+	writes := e.kind == "f" || e.kind == "F" || e.kind == "w"
+	if (b64 || e.cred) && !writes {
+		return entry{}, fmt.Errorf("modifiers ~ and ^ only apply to f, F and w, not %q", typ)
+	}
+	if writes {
 		if e.arg == "-" { // "-" means no argument, as in every column
 			e.arg = ""
 		}
-		arg, err := cunescape(e.arg)
+		var arg string
+		var err error
+		if b64 {
+			var b []byte
+			b, err = base64.StdEncoding.DecodeString(strings.Join(strings.Fields(e.arg), ""))
+			arg = string(b)
+		} else if !e.cred {
+			arg, err = cunescape(e.arg)
+		}
+		if err != nil {
+			return entry{}, fmt.Errorf("argument %q: %w", e.arg, err)
+		}
+		e.arg = arg
+	} else if e.kind == "L" || e.kind == "C" {
+		if e.arg == "-" {
+			e.arg = ""
+		}
+		arg, err := expandSpecifiers(e.arg)
 		if err != nil {
 			return entry{}, fmt.Errorf("argument %q: %w", e.arg, err)
 		}
@@ -356,15 +478,28 @@ func lookupPasswdField(file, name string, idx int) (int, error) {
 }
 
 func apply(e entry) error {
+	if e.cred {
+		return errSkipped{"credentials (^) are not available to slinit-tmpfiles"}
+	}
 	switch e.kind {
 	case "f":
-		return applyFile(e, false)
+		return applyFile(e, e.plus)
 	case "F":
 		return applyFile(e, true)
-	case "d":
+	case "d", "v", "q", "Q":
+		// v, q and Q make a btrfs subvolume where they can, and a plain
+		// directory otherwise, as systemd-tmpfiles falls back to.
 		return applyDir(e, false)
 	case "D":
 		return applyDir(e, true)
+	case "e":
+		return applyAdjust(e)
+	case "x", "X":
+		// Exclusions from the age-based cleanup, which this tool does
+		// not run: nothing to do.
+		return nil
+	case "C":
+		return applyCopy(e)
 	case "L":
 		return applyLink(e)
 	case "w":
@@ -495,8 +630,12 @@ func applyDir(e entry, wipe bool) error {
 			afterWipeHook()
 		}
 	}
-	if err := unix.Mkdirat(pfd, name, e.mode&0o777); err != nil && err != unix.EEXIST {
-		return &os.PathError{Op: "mkdir", Path: e.path, Err: err}
+	created := true
+	if err := unix.Mkdirat(pfd, name, e.mode&0o777); err != nil {
+		if err != unix.EEXIST {
+			return &os.PathError{Op: "mkdir", Path: e.path, Err: err}
+		}
+		created = false
 	}
 	// An existing entry satisfies the mkdir, and a chmod or chown by
 	// path follows a symlink: a link planted at a d path in /tmp (or
@@ -513,11 +652,23 @@ func applyDir(e entry, wipe bool) error {
 		return &os.PathError{Op: "open", Path: e.path, Err: err}
 	}
 	defer syscall.Close(fd)
+	if !created {
+		var st unix.Stat_t
+		if err := unix.Fstat(fd, &st); err != nil {
+			return err
+		}
+		e = e.forExisting(st.Mode)
+	}
 	// The mode goes in raw: os.FileMode(e.mode) dropped 07000, which Go
 	// keeps as os.ModeSticky and friends, so a 1777 directory lost its
 	// sticky bit.
-	if err := syscall.Fchown(fd, e.uid, e.gid); err != nil {
-		return err
+	if e.uid >= 0 || e.gid >= 0 {
+		if err := syscall.Fchown(fd, e.uid, e.gid); err != nil {
+			return err
+		}
+	}
+	if e.keepMode {
+		return nil
 	}
 	return syscall.Fchmod(fd, e.mode)
 }
@@ -535,10 +686,40 @@ func applyLink(e entry) error {
 		return err
 	}
 	defer unix.Close(pfd)
-	if err := unix.Symlinkat(e.arg, pfd, name); err != nil && err != unix.EEXIST {
+	err = unix.Symlinkat(e.arg, pfd, name)
+	if err == unix.EEXIST && e.plus {
+		// L+: replace what is there. A file or symlink only; systemd
+		// would remove a whole directory tree, which at boot, as root,
+		// is a step this tool does not take on a typo.
+		var st unix.Stat_t
+		if serr := unix.Fstatat(pfd, name, &st, unix.AT_SYMLINK_NOFOLLOW); serr == nil {
+			if st.Mode&unix.S_IFMT == unix.S_IFLNK {
+				if cur, _ := readlinkAt(pfd, name); cur == e.arg {
+					return nil
+				}
+			}
+			if st.Mode&unix.S_IFMT == unix.S_IFDIR {
+				return fmt.Errorf("L+: %s is a directory; not removing it", e.path)
+			}
+		}
+		if uerr := unix.Unlinkat(pfd, name, 0); uerr != nil {
+			return &os.PathError{Op: "unlink", Path: e.path, Err: uerr}
+		}
+		err = unix.Symlinkat(e.arg, pfd, name)
+	}
+	if err != nil && err != unix.EEXIST {
 		return &os.PathError{Op: "symlink", Path: e.path, Err: err}
 	}
-	return nil // an existing entry is left alone, not clobbered
+	return nil // without +, an existing entry is left alone, not clobbered
+}
+
+func readlinkAt(dirfd int, name string) (string, error) {
+	buf := make([]byte, unix.PathMax)
+	n, err := unix.Readlinkat(dirfd, name, buf)
+	if err != nil {
+		return "", err
+	}
+	return string(buf[:n]), nil
 }
 
 func applyWrite(e entry) error {
@@ -558,7 +739,12 @@ func applyWrite(e entry) error {
 	// keeps a FIFO from blocking the open forever; anything but a
 	// regular file is then refused (sysfs and procfs knobs are regular
 	// files). O_TRUNC does nothing to a FIFO or device.
-	fd, err := unix.Openat(pfd, name, unix.O_WRONLY|unix.O_TRUNC|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_NOCTTY|unix.O_CLOEXEC, 0)
+	// w+ appends instead of replacing.
+	mode := unix.O_TRUNC
+	if e.plus {
+		mode = unix.O_APPEND
+	}
+	fd, err := unix.Openat(pfd, name, unix.O_WRONLY|mode|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_NOCTTY|unix.O_CLOEXEC, 0)
 	if err == unix.ENOENT {
 		return nil
 	}
@@ -681,6 +867,7 @@ func chownChmod(fd int, st *unix.Stat_t, path string, e entry) error {
 	if err := checkHardlink(st, path); err != nil {
 		return err
 	}
+	e = e.forExisting(st.Mode) // only ever applied to what is there
 	inode := "/proc/self/fd/" + strconv.Itoa(fd)
 	if e.uid >= 0 || e.gid >= 0 {
 		if err := os.Chown(inode, e.uid, e.gid); err != nil {

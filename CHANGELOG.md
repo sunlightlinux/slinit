@@ -41,6 +41,18 @@ verified with `git tag -v`.
   `slinit-check` warns about a `pid-file` under `/run` that neither
   covers, the usual case of a forking daemon.
 
+### Fixed
+
+- **slinit-tmpfiles failed every line with a type modifier.** `L+`,
+  `z-`, `r!`, `d$`, `f+!` are common in distributions' tmpfiles.d, and the
+  modifiers were stripped from the left of the type, where they never are,
+  so the line failed as an unsupported type (the manual said they were
+  accepted). They are now parsed after the letter and carry their meaning
+  (`-` tolerates a failure, `+` truncates/appends/replaces, `~` Base64);
+  the `~MODE` and `:MODE`/`:USER` column prefixes, the `e`, `v`, `q`, `Q`,
+  `C`, `x` and `X` types and the %-specifiers are new. Every snippet in an
+  openSUSE /usr/lib/tmpfiles.d now parses.
+
 ### Added
 
 - **`RESTART_RESET=1` from sd_notify** starts a service's restart backoff

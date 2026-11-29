@@ -36,7 +36,7 @@ func TestRecursiveRemoveDoesNotEscapeViaGlob_systemd5644(t *testing.T) {
 	}
 
 	// The exact shape from the upstream bug.
-	err := apply(entry{kind: "R", path: filepath.Join(victim, ".*"), force: true})
+	err := apply(entry{kind: "R", path: filepath.Join(victim, ".*"), boot: true})
 	if err != nil && !os.IsNotExist(err) {
 		t.Logf("apply returned %v (acceptable — the literal path does not exist)", err)
 	}

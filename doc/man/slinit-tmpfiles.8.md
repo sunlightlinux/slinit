@@ -40,8 +40,31 @@ and **Z**, where a missing or **-** mode, owner or group is left as it
 is. *UID* and *GID* may be numbers or
 names; names are looked up in */etc/passwd* and */etc/group* directly,
 and an unknown name makes the whole file fail to parse. *AGE* is
-accepted and ignored — no age-based cleanup is performed. Type
-modifiers (**!**, **+**, **=**, **-**) are accepted and ignored.
+accepted and ignored — no age-based cleanup is performed.
+
+A *MODE* of **~***MODE* is masked by the existing inode's bits (a class
+of read, write or execute bits it has nowhere is dropped, and the
+setuid, setgid and sticky bits are kept only on a directory);
+**:***MODE*, **:***USER* and **:***GROUP* apply only to an inode this run
+creates (since 4.6.0).
+
+The type letter may be followed by modifiers (since 4.6.0; before, a
+line carrying one failed as an unsupported type): **-** reports a
+failure of the line without making the exit status 1; **+** makes **f**
+truncate (as **F**), **w** append, and **L** replace an existing file or
+symlink (never a directory); **~** Base64-decodes the argument of **f**,
+**F** and **w**; **!** (boot only) is applied, as this tool runs at boot;
+**=** and **$** are accepted and have no effect; **^** (a credential) is
+not available, and the line is skipped with a message.
+
+*PATH* and the argument of **L** and **C** may carry systemd's
+specifiers (since 4.6.0): **%a** (architecture), **%b** (boot ID),
+**%m** (machine ID), **%H**, **%l** (host name, short), **%v** (kernel
+release), **%o**, **%w**, **%W**, **%B**, **%M**, **%A** (os-release
+fields), **%t** (*/run*), **%S** (*/var/lib*), **%C** (*/var/cache*),
+**%L** (*/var/log*), **%T** (*/tmp*), **%V** (*/var/tmp*), **%h**
+(*/root*), **%u**, **%g** (*root*), **%U**, **%G** (*0*) and **%%**. An
+unknown specifier makes the file fail to parse.
 
 For **f**, **F** and **w**, *ARG* may contain C-style escapes: **\\a**,
 **\\b**, **\\f**, **\\n**, **\\r**, **\\t**, **\\v**, **\\\\**,
@@ -86,7 +109,30 @@ Supported types:
 :   Set the mode and owner of an existing path; **Z** applies them
     recursively to everything below a directory.
 
-Any other type is an error for that line.
+**e** *path* *mode* *uid* *gid* (since 4.6.0)
+:   Set the mode and owner of an existing directory, as **z**; a missing
+    one is not an error. (The age-based cleanup **e** also asks for is
+    not performed.)
+
+**v**, **q**, **Q** *path* *mode* *uid* *gid* (since 4.6.0)
+:   Create a directory, as **d**: systemd makes a btrfs subvolume where
+    it can and falls back to a directory, and this tool always does.
+
+**C** *path* *mode* *uid* *gid* — *source* (since 4.6.0)
+:   Copy *source*, by default */usr/share/factory/*path*, to *path* when
+    *path* does not exist or is an empty directory (**C+** merges into
+    one with content): a file, or a tree with its files, directories and
+    symlinks (devices, FIFOs and sockets are left out), symlinks
+    recreated and never followed. Ownership is the source's unless the
+    line names one; a given *mode* is set on *path* afterwards. A missing
+    source skips the line.
+
+**x**, **X** *path* (since 4.6.0)
+:   Exclusions from the age-based cleanup, which is not performed:
+    accepted, nothing done.
+
+Any other type (**p**, **c**, **b**, **a**, **A**, **h**, **H**, **t**,
+**T**, **k**, **K**) is an error for that line.
 
 # OPTIONS
 
