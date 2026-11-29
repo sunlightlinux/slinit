@@ -127,20 +127,18 @@ var managerPropSpec = []managerProp{
 	{Name: "KillUserProcesses", Sig: "b", Emit: "const",
 		Get: func(m *manager) any { return m.buttonCfg().KillUserProcesses }},
 
-	// Reboot-target plumbing. Firmware setup is an EFI variable
-	// (firmware.go); the rest have no Set*/Can* methods yet, so they
-	// report the "nothing requested" values systemd uses: UINT64_MAX,
-	// empty string, empty list.
+	// Reboot-target plumbing: EFI variables (firmware.go, and
+	// bootloader.go for systemd-boot's one-shot menu and entry).
 	{Name: "RebootParameter", Sig: "s", Emit: "false",
 		Get: func(m *manager) any { return rebootParameter() }},
 	{Name: "RebootToFirmwareSetup", Sig: "b", Emit: "false",
 		Get: func(m *manager) any { return rebootToFirmwareSetup() }},
 	{Name: "RebootToBootLoaderMenu", Sig: "t", Emit: "false",
-		Get: func(m *manager) any { return infinity }},
+		Get: func(m *manager) any { return rebootToBootLoaderMenu() }},
 	{Name: "RebootToBootLoaderEntry", Sig: "s", Emit: "false",
-		Get: func(m *manager) any { return "" }},
+		Get: func(m *manager) any { return rebootToBootLoaderEntry() }},
 	{Name: "BootLoaderEntries", Sig: "as", Emit: "const",
-		Get: func(m *manager) any { return []string{} }},
+		Get: func(m *manager) any { return bootLoaderEntries() }},
 
 	// Idle tracking (idle.go), computed on read. "false": a text
 	// session going idle moves them with nothing to signal it.

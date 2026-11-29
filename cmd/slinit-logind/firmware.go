@@ -137,6 +137,8 @@ func liftImmutable(path string) func() {
 var actionActiveMay = map[string]bool{
 	firmwareSetupAction:   true,
 	rebootParameterAction: false,
+	bootLoaderMenuAction:  true,
+	bootLoaderEntryAction: true,
 }
 
 // authorizeAction decides a call guarded by one polkit action: root

@@ -18,12 +18,8 @@ import (
 // them anyway (see the comment in the file); implementing one means
 // removing it here.
 var notYetImplemented = map[string]bool{
-	"Manager.AttachDevice":               true,
-	"Manager.CanRebootToBootLoaderEntry": true,
-	"Manager.CanRebootToBootLoaderMenu":  true,
-	"Manager.FlushDevices":               true,
-	"Manager.SetRebootToBootLoaderEntry": true,
-	"Manager.SetRebootToBootLoaderMenu":  true,
+	"Manager.AttachDevice": true,
+	"Manager.FlushDevices": true,
 }
 
 type busRule struct {
@@ -245,7 +241,8 @@ func TestPolkitPolicy(t *testing.T) {
 		got = append(got, a.ID)
 	}
 	want := append([]string{chvtAction, firmwareSetupAction, rebootParameterAction,
-		manageAction, lockSessionsAction, setSelfLingerAction, setUserLingerAction}, powerActions()...)
+		manageAction, lockSessionsAction, setSelfLingerAction, setUserLingerAction,
+		bootLoaderMenuAction, bootLoaderEntryAction}, powerActions()...)
 	sort.Strings(got)
 	sort.Strings(want)
 	if !reflect.DeepEqual(got, want) {

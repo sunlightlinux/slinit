@@ -622,6 +622,19 @@ Reboot into firmware setup (since 4.6.0)
     polkitd that default applied here. Only that bit is changed, and
     nothing is written when it is already as asked.
 
+Reboot into the boot loader's menu or an entry (since 4.6.0)
+:   *CanRebootToBootLoaderMenu*, *SetRebootToBootLoaderMenu*,
+    *CanRebootToBootLoaderEntry*, *SetRebootToBootLoaderEntry*, and the
+    *RebootToBootLoaderMenu*, *RebootToBootLoaderEntry* and
+    *BootLoaderEntries* properties: systemd-boot's one-shot EFI variables
+    *LoaderConfigTimeoutOneShot* and *LoaderEntryOneShot*, and the
+    entries it published in *LoaderEntries*. The queries answer *na*
+    unless the boot loader announced support in *LoaderFeatures*, which
+    GRUB does not. An entry must be one the boot loader listed. polkit's
+    *set-reboot-to-boot-loader-menu* and *-entry* (default: the user of
+    the active local session, or an administrator), applied built in
+    without polkitd.
+
 Reboot parameter (since 4.6.0)
 :   *CanRebootParameter*, *SetRebootParameter* and the *RebootParameter*
     property: an argument for the next reboot, handed to the kernel with

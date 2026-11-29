@@ -174,6 +174,14 @@ verified with `git tag -v`.
   undock the machine; `HandleLidSwitchDocked=` applies to it. *Compat:* only where `HandleLidSwitch=` is configured
   (the default is `ignore`): a lid closed with a monitor attached now
   takes the docked action.
+- **Reboot into the boot loader's menu or one of its entries.** The four
+  `*RebootToBootLoaderMenu`/`*RebootToBootLoaderEntry` methods were
+  missing and `BootLoaderEntries` was empty, so Plasma's "Restart →
+  entry" list never showed. They drive systemd-boot's one-shot EFI
+  variables as systemd-logind does, answer `na` unless the boot loader
+  announced support (GRUB does not), accept only an entry the loader
+  listed, and are authorized by the new polkit actions
+  `set-reboot-to-boot-loader-menu` and `-entry`.
 - **Reboot parameter.** `CanRebootParameter` and `SetRebootParameter` were
   missing. The parameter is kept in `/run/systemd/reboot-param`, as
   systemd keeps it, and PID 1 now reads that file as a reboot starts and
