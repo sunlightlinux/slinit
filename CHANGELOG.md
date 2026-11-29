@@ -121,9 +121,10 @@ verified with `git tag -v`.
   was always false, and the lid consulted only the dock switch, which no
   USB-C or HDMI monitor reports, so with `HandleLidSwitch=suspend` closing
   the lid with a monitor attached suspended the machine under its user.
-  Docked is now systemd's: a dock switch, or at least one enabled external
-  DRM connector not reported disconnected, and `HandleLidSwitchDocked=`
-  applies to it. *Compat:* only where `HandleLidSwitch=` is configured
+  Docked is now systemd 263's: a dock switch, an external display being
+  driven, or one plugged in but asleep together with an external (USB or
+  Bluetooth) keyboard, so a monitor blanking on an idle timer does not
+  undock the machine; `HandleLidSwitchDocked=` applies to it. *Compat:* only where `HandleLidSwitch=` is configured
   (the default is `ignore`): a lid closed with a monitor attached now
   takes the docked action.
 - **Reboot parameter.** `CanRebootParameter` and `SetRebootParameter` were

@@ -457,11 +457,15 @@ with it.
 **HandleLidSwitch**=, **HandleLidSwitchExternalPower**=,
 **HandleLidSwitchDocked**=
 :   What to do when the lid shuts. Docked wins over external power: a
-    docked laptop with the lid shut is a desktop. "Docked" is systemd's:
-    a dock switch says so, or at least one external display (HDMI,
-    DisplayPort, DVI, VGA, ...) is enabled and not reported disconnected
-    (since 4.6.0; only the dock switch counted before, which no USB-C or
-    HDMI monitor reports). The *Docked* property reports the same. An unset
+    docked laptop with the lid shut is a desktop. "Docked" is systemd
+    263's: a dock switch says so, or at least one external display (HDMI,
+    DisplayPort, DVI, VGA, ...) is being driven, or one is plugged in but
+    asleep and an external keyboard (USB or Bluetooth, or what udev marks
+    *ID_INTEGRATION=external*) is attached too — a cable alone is too weak
+    a sign, and without the keyboard a laptop on a desk would suspend the
+    moment its monitor blanked (since 4.6.0; only the dock switch counted
+    before, which no USB-C or HDMI monitor reports). The *Docked*
+    property reports the same. An unset
     **HandleLidSwitchExternalPower** follows **HandleLidSwitch**, as in
     systemd, so one key covers a machine that behaves the same on
     battery and mains — but an explicit *ignore* there is a decision and

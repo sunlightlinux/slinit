@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 )
 
@@ -27,15 +28,16 @@ var externalConnectors = []string{
 	"Component-", "DIN-", "DP-", "HDMI-A-", "HDMI-B-", "TV-",
 }
 
-// externalDisplays counts the enabled external connectors not reported
-// "disconnected", as manager_count_external_displays does: a connector
-// whose status reads anything else, "unknown" included, counts.
-func externalDisplays() int {
+// externalDisplays counts the external connectors as systemd's
+// count_external_displays does: active is a display being driven (enabled
+// and not reported "disconnected", "unknown" counting), attached one whose
+// hotplug status reads "connected" — the one signal that survives the
+// display being put to sleep.
+func externalDisplays() (active, attached int) {
 	ents, err := os.ReadDir(drmClassDir)
 	if err != nil {
-		return 0
+		return 0, 0
 	}
-	n := 0
 	for _, e := range ents {
 		// cardN-TYPE-M: a connector. cardN alone is the device.
 		card, conn, ok := strings.Cut(e.Name(), "-")
@@ -53,14 +55,81 @@ func externalDisplays() int {
 			continue
 		}
 		dir := filepath.Join(drmClassDir, e.Name())
-		if readAttr(filepath.Join(dir, "enabled")) != "enabled" {
-			continue
+		status := readAttr(filepath.Join(dir, "status"))
+		if readAttr(filepath.Join(dir, "enabled")) == "enabled" && status != "" && status != "disconnected" {
+			active++
 		}
-		if readAttr(filepath.Join(dir, "status")) != "disconnected" {
-			n++
+		if status == "connected" {
+			attached++
 		}
 	}
-	return n
+	return active, attached
+}
+
+// inputClassDir and udevDataDir are where keyboards are found. Variables
+// for the tests.
+var (
+	inputClassDir = "/sys/class/input"
+	udevDataDir   = "/run/udev/data"
+)
+
+// externalKeyboard reports a keyboard that is not part of the chassis,
+// which systemd asks of udev (ID_INPUT_KEYBOARD=1, ID_INTEGRATION=
+// external). udev's ID_INTEGRATION is read where it was set; eudev sets
+// none, so otherwise a keyboard on USB or Bluetooth counts as external —
+// what systemd's 65-integration.rules decides for those buses. A
+// keyboard is input_id's: every key from KEY_ESC to KEY_S.
+func externalKeyboard() bool {
+	ents, err := os.ReadDir(inputClassDir)
+	if err != nil {
+		return false
+	}
+	for _, e := range ents {
+		if !strings.HasPrefix(e.Name(), "input") {
+			continue
+		}
+		dir := filepath.Join(inputClassDir, e.Name())
+		if !hasKeyboardKeys(readAttr(filepath.Join(dir, "capabilities", "key"))) {
+			continue
+		}
+		switch udevProperty(e.Name(), "ID_INTEGRATION") {
+		case "external":
+			return true
+		case "internal":
+			continue
+		}
+		switch readAttr(filepath.Join(dir, "id", "bustype")) {
+		case "0003", "0005": // BUS_USB, BUS_BLUETOOTH
+			return true
+		}
+	}
+	return false
+}
+
+// hasKeyboardKeys reads a capabilities/key bitmap — hex words, the
+// lowest last — for keys 1 to 31, input_id's test for a keyboard.
+func hasKeyboardKeys(caps string) bool {
+	f := strings.Fields(caps)
+	if len(f) == 0 {
+		return false
+	}
+	low, err := strconv.ParseUint(f[len(f)-1], 16, 64)
+	return err == nil && low&0xfffffffe == 0xfffffffe
+}
+
+// udevProperty reads one property of an input device from udev's
+// database, "" when udev recorded none.
+func udevProperty(sysname, key string) string {
+	b, err := os.ReadFile(filepath.Join(udevDataDir, "+input:"+sysname))
+	if err != nil {
+		return ""
+	}
+	for _, line := range strings.Split(string(b), "\n") {
+		if v, ok := strings.CutPrefix(line, "E:"+key+"="); ok {
+			return v
+		}
+	}
+	return ""
 }
 
 func readAttr(path string) string {
@@ -72,7 +141,15 @@ func readAttr(path string) string {
 }
 
 // dockedOrExternalDisplays is the Docked property and the lid's notion
-// of docked.
+// of docked: systemd's manager_is_docked. A display being driven is
+// enough; one plugged in but asleep (DPMS) counts only alongside an
+// external keyboard, since a cable dangling from a laptop is too weak a
+// sign — without the second signal a laptop on a desk suspended the
+// moment its monitor blanked on an idle timer.
 func dockedOrExternalDisplays() bool {
-	return externalDisplays() > 0 || switchDocked()
+	if switchDocked() {
+		return true
+	}
+	active, attached := externalDisplays()
+	return active > 0 || attached > 0 && externalKeyboard()
 }

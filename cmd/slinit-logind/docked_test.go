@@ -25,15 +25,61 @@ func TestExternalDisplays(t *testing.T) {
 	conn("card0-eDP-1", "enabled", "connected") // the panel: internal
 	conn("card0-HDMI-A-1", "disabled", "connected")
 	conn("card0-DP-2", "enabled", "disconnected")
-	if n := externalDisplays(); n != 0 {
-		t.Fatalf("laptop panel only: %d external displays", n)
+	if a, _ := externalDisplays(); a != 0 {
+		t.Fatalf("laptop panel only: %d external displays", a)
 	}
 	conn("card0-DP-1", "enabled", "connected")
 	conn("card1-HDMI-A-2", "enabled", "unknown") // not "disconnected": counts
-	if n := externalDisplays(); n != 2 {
-		t.Errorf("%d external displays, want 2", n)
+	if a, att := externalDisplays(); a != 2 || att != 2 {
+		t.Errorf("%d active, %d attached; want 2 and 2 (HDMI-A-1 disabled but connected)", a, att)
 	}
 	if !dockedOrExternalDisplays() {
 		t.Error("an external display connected, but not docked")
+	}
+}
+
+// A display asleep (connected, not enabled) counts as docked only with
+// an external keyboard, as systemd 263 decides.
+func TestDockedSleepingDisplayNeedsKeyboard(t *testing.T) {
+	drm, input, udev := t.TempDir(), t.TempDir(), t.TempDir()
+	for v, p := range map[*string]string{&drmClassDir: drm, &inputClassDir: input, &udevDataDir: udev} {
+		prev := *v
+		*v = p
+		t.Cleanup(func() { *v = prev })
+	}
+	put := func(path, v string) {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(v+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put(filepath.Join(drm, "card0-DP-1", "enabled"), "disabled")
+	put(filepath.Join(drm, "card0-DP-1", "status"), "connected")
+	const kbd = "402000007 ff803078f800d001 feffffdfffcfffff fffffffffffffffe"
+	// The built-in keyboard (i8042): not external.
+	put(filepath.Join(input, "input0", "capabilities", "key"), kbd)
+	put(filepath.Join(input, "input0", "id", "bustype"), "0011")
+	if dockedOrExternalDisplays() {
+		t.Error("a sleeping display alone counted as docked")
+	}
+	// A USB mouse: not a keyboard.
+	put(filepath.Join(input, "input1", "capabilities", "key"), "1f0000 0 0 0 0")
+	put(filepath.Join(input, "input1", "id", "bustype"), "0003")
+	if dockedOrExternalDisplays() {
+		t.Error("a USB mouse corroborated a sleeping display")
+	}
+	// A USB keyboard that udev says is built in: not external either.
+	put(filepath.Join(input, "input2", "capabilities", "key"), kbd)
+	put(filepath.Join(input, "input2", "id", "bustype"), "0003")
+	put(filepath.Join(udev, "+input:input2"), "E:ID_INTEGRATION=internal")
+	if dockedOrExternalDisplays() {
+		t.Error("udev's ID_INTEGRATION=internal was ignored")
+	}
+	put(filepath.Join(input, "input3", "capabilities", "key"), kbd)
+	put(filepath.Join(input, "input3", "id", "bustype"), "0005")
+	if !dockedOrExternalDisplays() {
+		t.Error("a sleeping display and a Bluetooth keyboard: not docked")
 	}
 }
