@@ -1591,8 +1591,10 @@ see **slinit**(8) `\--catch-all-log` and `--no-catch-all`.
       for **watchdog-timeout**, and `STATUS=` is logged; a `WATCHDOG=1`
       before `READY=1` does not count as ready. `EXTEND_TIMEOUT_USEC=`*N*
       (since 4.6.0) pushes a running **start-timeout** or
-      **stop-timeout** back so it fires no sooner than *N* microseconds
-      from now, as in systemd: a daemon doing a long migration keeps
+      **stop-timeout**, and while the service runs its **runtime-max-sec**
+      and watchdog, back so they fire no sooner than *N* microseconds
+      from now, as in systemd (a keepalive re-arms the watchdog from
+      that moment, as there): a daemon doing a long migration keeps
       asking, and is failed only once it stops. `WATCHDOG=trigger` acts
       as if the watchdog had expired (the service found itself broken),
       with or without a **watchdog-timeout**, as in systemd.

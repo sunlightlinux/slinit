@@ -627,6 +627,7 @@ type ServiceRecord struct {
 	// stop-timeout / SIGKILL escalation.
 	runtimeMax      time.Duration
 	runtimeMaxTimer *time.Timer
+	runtimeMaxUntil time.Time // when runtimeMaxTimer fires
 	// runtimeMaxExtra: RuntimeRandomizedExtraSec sibling. Jitter added
 	// to runtimeMax on each armRuntimeMaxTimer call so a fleet of
 	// identical services doesn't all hit the ceiling simultaneously.
@@ -1186,6 +1187,23 @@ func (sr *ServiceRecord) armRuntimeMaxTimer() {
 		set.processQueuesLocked()
 	})
 	sr.runtimeMaxTimer = t
+	sr.runtimeMaxUntil = time.Now().Add(d)
+}
+
+// extendRuntimeMaxLocked pushes a running runtime-max timer back so it
+// fires no sooner than until (EXTEND_TIMEOUT_USEC=, which systemd applies
+// to RuntimeMaxSec= while the service runs). Caller holds queueMu.
+func (sr *ServiceRecord) extendRuntimeMaxLocked(until time.Time) {
+	t := sr.runtimeMaxTimer
+	if t == nil || !until.After(sr.runtimeMaxUntil) {
+		return
+	}
+	// Stop fails once the callback is under way; it then finds the run
+	// over, or acts as it would have.
+	if t.Stop() {
+		t.Reset(time.Until(until))
+		sr.runtimeMaxUntil = until
+	}
 }
 
 // cancelRuntimeMaxTimer disarms the runtime cap timer if armed. Safe to

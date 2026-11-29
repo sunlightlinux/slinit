@@ -47,7 +47,8 @@ verified with `git tag -v`.
   (a database migrating its files) asks for more time this way, and slinit
   ignored it, killing it at `start-timeout`. A running start or stop
   timeout is now pushed back to no sooner than the requested time from
-  now, as systemd does; functional case 348 covers it.
+  now, as are runtime-max and the watchdog while the service runs, as
+  systemd does; functional case 348 covers it.
 - **logind.conf `WallMessages=`** sets `EnableWallMessages`, defaulting to
   yes as in systemd; it was the last logind.conf key with an effect that
   slinit-logind did not read.

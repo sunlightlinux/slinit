@@ -1471,24 +1471,31 @@ func (s *ProcessService) forceWatchdog() {
 	s.watchdogActLocked()
 }
 
-// extendTimeout is sd_notify's EXTEND_TIMEOUT_USEC=: a service starting
-// or stopping asks for d more from now, and the start or stop timeout
-// running is pushed back so it fires no sooner than that — never
-// earlier than it would have. As in systemd, a daemon doing a long
+// extendTimeout is sd_notify's EXTEND_TIMEOUT_USEC=: the service asks
+// for d more from now, and every timeout running against it — the start,
+// stop or abort timeout, runtime-max while it runs, and the watchdog —
+// is pushed back so it fires no sooner than that, never earlier than it
+// would have, as systemd's service_extend_timeout. A daemon doing a long
 // migration keeps asking, and is killed only once it stops asking.
 func (s *ProcessService) extendTimeout(d time.Duration) {
 	s.services.queueMu.Lock()
 	defer s.services.queueMu.Unlock()
+	until := time.Now().Add(d)
 	switch s.timerPurpose {
 	case timerStartTimeout, timerStopTimeout, timerAbortTimeout:
-	default:
-		return // no timeout running: nothing to extend
+		if until.After(s.timerDeadline) {
+			s.armTimer(time.Until(until), s.timerPurpose)
+		}
 	}
-	until := time.Now().Add(d)
-	if !until.After(s.timerDeadline) {
-		return
+	s.extendRuntimeMaxLocked(until)
+	if s.watchdogStop != nil && s.readyPipeRead != nil {
+		eff := effectiveWatchdog(s.watchdogTimeout, s.watchdogUSec.Load())
+		if eff > 0 && until.After(time.Unix(0, s.watchdogKick.Load()).Add(eff)) {
+			// The watcher's deadline is kick + timeout: move the kick.
+			s.watchdogKick.Store(until.Add(-eff).UnixNano())
+			_ = s.readyPipeRead.SetReadDeadline(time.Unix(1, 0)) // re-arm
+		}
 	}
-	s.armTimer(time.Until(until), s.timerPurpose)
 }
 
 func (s *ProcessService) sdNotify(ready, watchdog bool) {

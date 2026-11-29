@@ -96,3 +96,27 @@ func TestForceWatchdogWithoutProcess(t *testing.T) {
 		t.Error("acted on a service with no process")
 	}
 }
+
+// EXTEND_TIMEOUT_USEC= also pushes back runtime-max while the service
+// runs, as systemd's service_extend_timeout does.
+func TestExtendTimeoutRuntimeMax(t *testing.T) {
+	set := NewServiceSet(&testLogger{})
+	s := NewProcessService(set, "capped")
+	set.queueMu.Lock()
+	fired := make(chan struct{}, 1)
+	s.runtimeMaxTimer = time.AfterFunc(200*time.Millisecond, func() { fired <- struct{}{} })
+	s.runtimeMaxUntil = time.Now().Add(200 * time.Millisecond)
+	set.queueMu.Unlock()
+
+	s.extendTimeout(time.Second)
+	select {
+	case <-fired:
+		t.Fatal("runtime-max fired at its old time")
+	case <-time.After(500 * time.Millisecond):
+	}
+	select {
+	case <-fired:
+	case <-time.After(2 * time.Second):
+		t.Fatal("runtime-max never fired after the extension")
+	}
+}
