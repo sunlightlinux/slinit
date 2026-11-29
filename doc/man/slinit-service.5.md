@@ -1599,7 +1599,9 @@ see **slinit**(8) `\--catch-all-log` and `--no-catch-all`.
       that moment, as there): a daemon doing a long migration keeps
       asking, and is failed only once it stops. `WATCHDOG=trigger` acts
       as if the watchdog had expired (the service found itself broken),
-      with or without a **watchdog-timeout**, as in systemd.
+      with or without a **watchdog-timeout**, as in systemd, once the
+      service is started (before `READY=1` it is ignored; start-timeout
+      bounds a start that hangs).
       `WATCHDOG_USEC=`*N* sets the watchdog timeout for the rest of the
       run, counted from now — arming one where none was configured, and
       `WATCHDOG_USEC=0` turning it off; it counts however early it comes,

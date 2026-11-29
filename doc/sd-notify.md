@@ -25,7 +25,7 @@ attached included. `notify-access = none` turns notification off.
 | `STATUS=…` | logged when it changes; `slinitctl status` shows it as *Status:*, `show` as `StatusText=` | 4.6.0 (shown) |
 | `ERRNO=…`, `BUSERROR=…` | shown as *Error:* and `StatusErrno=` / `StatusBusError=`; `ERRNO=0` clears | 4.6.0 |
 | `WATCHDOG=1` | keepalive for `watchdog-timeout` | 4.1.0 |
-| `WATCHDOG=trigger` | the watchdog action now (watchdog signal, then the restart policy), with or without `watchdog-timeout` | 4.6.0 |
+| `WATCHDOG=trigger` | the watchdog action now (watchdog signal, then the restart policy), with or without `watchdog-timeout`; once started (systemd also acts during the start) | 4.6.0 |
 | `WATCHDOG_USEC=…` | the watchdog timeout for the rest of the run, from now; arms one where none was configured; `0` turns it off; kept however early it comes | 4.6.0 |
 | `EXTEND_TIMEOUT_USEC=…` | the start, stop or abort timeout, `runtime-max-sec` and the watchdog fire no sooner than this from now | 4.6.0 |
 | `RESTART_RESET=1` | the `restart-steps` / `restart-delay-step` backoff starts over | 4.6.0 |

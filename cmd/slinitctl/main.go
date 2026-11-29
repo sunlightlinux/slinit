@@ -2161,9 +2161,13 @@ func cmdStatus(conn net.Conn, name string, long bool) error {
 	fmt.Printf("  Type:    %s\n", status.SvcType)
 	if status.Flags&control.StatusFlagHasPID != 0 {
 		fmt.Printf("  PID:     %d\n", status.PID)
-		// What the daemon says of itself (sd_notify STATUS=), as
-		// systemctl status prints it. Only a running process can have
-		// said anything, so a stopped service costs no round-trip.
+	}
+	// What the daemon said of itself with sd_notify (STATUS=, ERRNO=), as
+	// systemctl status prints it: while it runs, and after it failed,
+	// when the error is the point (it is kept until the next start). A
+	// service stopped normally costs no round-trip.
+	if status.Flags&control.StatusFlagHasPID != 0 ||
+		(status.State == service.StateStopped && (status.Flags&control.StatusFlagStartFailed != 0 || status.ExitStatus != 0)) {
 		keys := fetchShowKeys(conn, handle, "StatusText", "StatusErrno", "StatusBusError")
 		if st := keys["StatusText"]; st != "" {
 			fmt.Printf("  Status:  %q\n", st)

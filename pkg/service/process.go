@@ -288,7 +288,7 @@ type ProcessService struct {
 	// timeout for the rest of this run, stored as nanoseconds + 1 so the
 	// zero value means none came (the configured timeout) and 1 means
 	// WATCHDOG_USEC=0 (off). watchdogKick is when the watchdog
-	// was last fed or overridden (UnixNano). Both are shared by the
+	// was last fed or overridden (monoNow). Both are shared by the
 	// notify listener and the watcher goroutine.
 	watchdogUSec atomic.Int64
 	watchdogKick atomic.Int64
@@ -1051,7 +1051,7 @@ func (s *ProcessService) startWatchdogWatcher() {
 	timeout := s.watchdogTimeout
 	s.watchdogStop = stop
 	s.watchdogDone = done
-	s.watchdogKick.Store(time.Now().UnixNano())
+	s.watchdogKick.Store(monoNow())
 
 	if d := effectiveWatchdog(timeout, s.watchdogUSec.Load()); d > 0 {
 		s.services.logger.Info("Service '%s': watchdog armed (timeout=%v)",
@@ -1059,6 +1059,17 @@ func (s *ProcessService) startWatchdogWatcher() {
 	}
 	go s.watchdogLoop(pipe, timeout, stop, done)
 }
+
+// monoBase anchors watchdogKick to the monotonic clock: a kick is
+// stored as the time since monoBase and rebuilt from it, so a
+// wall-clock step (NTP, date -s, an RTC set to local time) neither
+// postpones a real watchdog miss nor fakes one. time.Unix values carry
+// no monotonic reading, and the deadlines followed the wall clock.
+var monoBase = time.Now()
+
+func monoNow() int64 { return int64(time.Since(monoBase)) }
+
+func monoTime(v int64) time.Time { return monoBase.Add(time.Duration(v)) }
 
 // effectiveWatchdog is the watchdog timeout in force: the service's
 // WATCHDOG_USEC= when it sent one (0 = off), else the configured one.
@@ -1101,7 +1112,7 @@ func (s *ProcessService) watchdogLoop(pipe *os.File, timeout time.Duration,
 		d := effectiveWatchdog(timeout, override)
 		deadline := time.Time{} // off: block until fed, woken or stopped
 		if d > 0 {
-			deadline = time.Unix(0, kick).Add(d)
+			deadline = monoTime(kick).Add(d)
 		}
 		if err := pipe.SetReadDeadline(deadline); err != nil {
 			// Non-pollable fd. Without deadlines we cannot enforce the
@@ -1125,13 +1136,13 @@ func (s *ProcessService) watchdogLoop(pipe *os.File, timeout time.Duration,
 		switch {
 		case err == nil && n > 0:
 			// Keepalive received; loop resets the deadline.
-			s.watchdogKick.Store(time.Now().UnixNano())
+			s.watchdogKick.Store(monoNow())
 			continue
 		case isDeadlineExceeded(err):
 			// Woken by an override, or a deadline that has moved since:
 			// only a deadline still past is a miss.
 			d := effectiveWatchdog(timeout, s.watchdogUSec.Load())
-			if d <= 0 || time.Now().Before(time.Unix(0, s.watchdogKick.Load()).Add(d)) {
+			if d <= 0 || time.Now().Before(monoTime(s.watchdogKick.Load()).Add(d)) {
 				continue
 			}
 			s.services.logger.Error("Service '%s': watchdog timeout (%v) — restarting",
@@ -1462,7 +1473,7 @@ func (s *ProcessService) resetRestartBackoff() {
 // without a configured watchdog gets one this way.
 func (s *ProcessService) overrideWatchdog(d time.Duration) {
 	s.watchdogUSec.Store(int64(d) + 1)
-	s.watchdogKick.Store(time.Now().UnixNano())
+	s.watchdogKick.Store(monoNow())
 	s.services.queueMu.RLock()
 	defer s.services.queueMu.RUnlock()
 	if s.watchdogStop != nil && s.readyPipeRead != nil {
@@ -1482,7 +1493,11 @@ func (s *ProcessService) forceWatchdog() {
 	if s.pid <= 0 {
 		return
 	}
-	if st := s.state.Load(); st != StateStarting && st != StateStarted {
+	// STARTED only. systemd acts in any state, but slinit's stop of a
+	// STARTING service interrupts the start with SIGINT and would leave
+	// the watchdog signal pending for a later stop; a start that hangs
+	// before READY=1 is still ended by start-timeout.
+	if s.state.Load() != StateStarted {
 		return
 	}
 	s.services.logger.Error("Service '%s': the service reported a watchdog failure (WATCHDOG=trigger)", s.serviceName)
@@ -1510,9 +1525,9 @@ func (s *ProcessService) extendTimeout(d time.Duration) {
 	s.extendRuntimeMaxLocked(until)
 	if s.watchdogStop != nil && s.readyPipeRead != nil {
 		eff := effectiveWatchdog(s.watchdogTimeout, s.watchdogUSec.Load())
-		if eff > 0 && until.After(time.Unix(0, s.watchdogKick.Load()).Add(eff)) {
+		if eff > 0 && until.After(monoTime(s.watchdogKick.Load()).Add(eff)) {
 			// The watcher's deadline is kick + timeout: move the kick.
-			s.watchdogKick.Store(until.Add(-eff).UnixNano())
+			s.watchdogKick.Store(int64(until.Add(-eff).Sub(monoBase)))
 			_ = s.readyPipeRead.SetReadDeadline(time.Unix(1, 0)) // re-arm
 		}
 	}
@@ -3116,6 +3131,14 @@ func (s *ProcessService) startProcess() error {
 	s.exitStatus = ExitStatus{}
 	// An exit parked for a stop hook belongs to the run before this one.
 	s.pendingExit = nil
+	// So do a stop signal a watchdog action set but no stop consumed (a
+	// start-pinned service), a WATCHDOG_USEC= override, and what the
+	// last process said with sd_notify, which systemd clears on start.
+	s.pendingStopSignal = 0
+	s.watchdogUSec.Store(0)
+	s.notifyStatus.Store("")
+	s.notifyErrno.Store(0)
+	s.notifyBusError.Store("")
 
 	// Set up output pipe based on log type
 	var outputPipe *os.File
@@ -3367,10 +3390,6 @@ func (s *ProcessService) startProcess() error {
 			return err
 		}
 		s.readyPipeRead = pr
-		s.watchdogUSec.Store(0)  // a new process starts from the configured timeout
-		s.notifyStatus.Store("") // and has said nothing yet, as systemd clears StatusText
-		s.notifyErrno.Store(0)
-		s.notifyBusError.Store("")
 		if s.readySD {
 			// The service gets $NOTIFY_SOCKET, not the pipe; slinit writes
 			// to it on READY=1 (sdNotify).

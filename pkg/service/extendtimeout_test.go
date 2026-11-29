@@ -181,3 +181,16 @@ func TestNotifyErrorShown(t *testing.T) {
 		t.Error("ERRNO=-1 accepted")
 	}
 }
+
+// WATCHDOG=trigger during STARTING does nothing: the stop of a starting
+// service would send SIGINT and leave the watchdog signal pending.
+func TestForceWatchdogWhileStarting(t *testing.T) {
+	set := NewServiceSet(&testLogger{})
+	s := NewProcessService(set, "booting")
+	s.pid = 999999
+	s.state.Store(StateStarting)
+	s.forceWatchdog()
+	if s.pendingStopSignal != 0 || s.stopReason == ReasonTerminated {
+		t.Errorf("acted while STARTING: pending=%v reason=%v", s.pendingStopSignal, s.stopReason)
+	}
+}
