@@ -2161,6 +2161,12 @@ func cmdStatus(conn net.Conn, name string, long bool) error {
 	fmt.Printf("  Type:    %s\n", status.SvcType)
 	if status.Flags&control.StatusFlagHasPID != 0 {
 		fmt.Printf("  PID:     %d\n", status.PID)
+		// What the daemon says of itself (sd_notify STATUS=), as
+		// systemctl status prints it. Only a running process can have
+		// said anything, so a stopped service costs no round-trip.
+		if st := fetchShowKey(conn, handle, "StatusText"); st != "" {
+			fmt.Printf("  Status:  %q\n", st)
+		}
 	}
 	if status.ExitStatus != 0 {
 		fmt.Printf("  Exit:    %d\n", status.ExitStatus)
@@ -2394,6 +2400,25 @@ func canBeSkipped(t service.ServiceType) bool {
 // fetchSkipped asks `show` whether this service's last start was
 // skipped by a predicate, and why. Best-effort: a failure here means no
 // line, never a failed status.
+// fetchShowKey is one key of the service's `show` dump, "" when it is
+// absent or the daemon cannot answer.
+func fetchShowKey(conn net.Conn, handle uint32, key string) string {
+	if err := control.WritePacket(conn, control.CmdServiceShow,
+		control.EncodeHandle(handle)); err != nil {
+		return ""
+	}
+	rply, payload, err := readReply(conn)
+	if err != nil || rply != control.RplyServiceShow {
+		return ""
+	}
+	for _, line := range strings.Split(string(payload), "\n") {
+		if v, ok := strings.CutPrefix(line, key+"="); ok {
+			return v
+		}
+	}
+	return ""
+}
+
 func fetchSkipped(conn net.Conn, handle uint32) (bool, string) {
 	if err := control.WritePacket(conn, control.CmdServiceShow,
 		control.EncodeHandle(handle)); err != nil {

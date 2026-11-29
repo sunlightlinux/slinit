@@ -688,8 +688,10 @@ type ServiceRecord struct {
 	fdStore         *process.FDStore
 	fdStorePreserve string // "" | "no" | "yes" | "on-success" (systemd v261)
 	notifySock      *process.NotifySocketListener
-	// lastNotifyStatus is the last STATUS= logged (OnNotify).
-	lastNotifyStatus string
+	// notifyStatus is the last STATUS= the service sent (OnNotify), a
+	// string; shown as StatusText, and read without queueMu, as the
+	// notify listener writes it without.
+	notifyStatus atomic.Value
 }
 
 // NewServiceRecord creates a new ServiceRecord with default values.
@@ -1050,10 +1052,17 @@ func (sr *ServiceRecord) handleNotify(msg process.NotifyMessage, fds []*os.File)
 
 	// Logged when it changes: a daemon may resend the same STATUS= every
 	// few seconds (php-fpm does), and each would be a line in PID 1's log.
-	if msg.Status != "" && msg.Status != sr.lastNotifyStatus {
-		sr.lastNotifyStatus = msg.Status
+	if msg.Status != "" && msg.Status != sr.NotifyStatus() {
+		sr.notifyStatus.Store(msg.Status)
 		sr.services.logger.Info("Service '%s': status %q", sr.serviceName, msg.Status)
 	}
+}
+
+// NotifyStatus is the last STATUS= the service sent with sd_notify, ""
+// for none since its process started.
+func (sr *ServiceRecord) NotifyStatus() string {
+	v, _ := sr.notifyStatus.Load().(string)
+	return v
 }
 
 // notifySenderAllowed reports whether a notify message from pid counts:

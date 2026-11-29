@@ -20,6 +20,15 @@ sleep 3
 assert_service_state test-333-sd "STARTING" "sd-notify: STARTING before READY=1, also after an early WATCHDOG=1"
 wait_for_service test-333-sd "STARTED" 10
 assert_service_state test-333-sd "STARTED" "sd-notify: STARTED once READY=1 came"
+# STATUS= is shown, as systemctl status/show show it (since 4.6.0).
+_TESTS_RUN=$((_TESTS_RUN + 1))
+if slinitctl --system show test-333-sd 2>/dev/null | grep -cx 'StatusText=up' > /dev/null &&
+   slinitctl --system status test-333-sd 2>/dev/null | grep -c 'Status:  "up"' > /dev/null; then
+    echo "OK: STATUS=up shown by show (StatusText) and status"
+else
+    echo "FAIL: STATUS=up not shown"; slinitctl --system status test-333-sd 2>&1 | head -12
+    _TESTS_FAILED=$((_TESTS_FAILED + 1))
+fi
 slinitctl --system stop test-333-sd >/dev/null 2>&1
 
 # test-333-unit.service comes from 333-sd-notify-readiness.d/systemd: the

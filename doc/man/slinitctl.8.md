@@ -297,7 +297,10 @@ service name or rejected.
 :   Print a multi-line status block for *service*. Human-oriented: the
     wording, colours and alignment are free to change between releases.
     Use **show** for anything a script reads. **-l** appends a
-    *Details:* block with the service's full configuration.
+    *Details:* block with the service's full configuration. A running
+    service that reported a status line with sd_notify's `STATUS=` has
+    it printed as *Status:* (since 4.6.0; **show** has it as
+    *StatusText=*).
 
 **show** [**-l**] *service*
 :   Dump the service's full configuration and live state as

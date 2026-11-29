@@ -43,6 +43,10 @@ verified with `git tag -v`.
 
 ### Added
 
+- **A daemon's `STATUS=` is shown**: `slinitctl status` prints it as
+  `Status: "..."` for a running service and `slinitctl show` as
+  `StatusText=`, as systemctl does; it was only logged. Cleared when a
+  new process starts.
 - **`EXTEND_TIMEOUT_USEC=` from sd_notify.** A daemon with a long start
   (a database migrating its files) asks for more time this way, and slinit
   ignored it, killing it at `start-timeout`. A running start or stop

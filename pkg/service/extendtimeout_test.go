@@ -1,6 +1,7 @@
 package service
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -118,5 +119,22 @@ func TestExtendTimeoutRuntimeMax(t *testing.T) {
 	case <-fired:
 	case <-time.After(2 * time.Second):
 		t.Fatal("runtime-max never fired after the extension")
+	}
+}
+
+// STATUS= is kept and shown as StatusText, as systemctl show has it.
+func TestNotifyStatusShown(t *testing.T) {
+	set := NewServiceSet(&testLogger{})
+	svc := NewProcessService(set, "talker")
+	set.AddService(svc)
+	if strings.Contains(RenderShow(svc), "StatusText=") {
+		t.Error("StatusText before any STATUS=")
+	}
+	svc.Record().handleNotify(process.NotifyMessage{Status: "Processing 3 requests"}, nil)
+	if got := svc.Record().NotifyStatus(); got != "Processing 3 requests" {
+		t.Errorf("NotifyStatus = %q", got)
+	}
+	if !strings.Contains(RenderShow(svc), "\nStatusText=Processing 3 requests\n") {
+		t.Error("show has no StatusText line")
 	}
 }
