@@ -213,7 +213,7 @@ func TestSleepHookDirs(t *testing.T) {
 	etc, lib := t.TempDir(), t.TempDir()
 	log := filepath.Join(t.TempDir(), "log")
 	script := func(dir, name, tag string) {
-		body := "#!/bin/sh\necho " + tag + " \"$@\" >> " + log + "\n"
+		body := "#!/bin/sh\necho " + tag + " \"$@\" $SYSTEMD_SLEEP_ACTION >> " + log + "\n"
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -238,7 +238,7 @@ func TestSleepHookDirs(t *testing.T) {
 
 	runSleepHookDirs("pre", "hybrid", nil)
 	b, _ := os.ReadFile(log)
-	if got, want := string(b), "lib-a pre hybrid-sleep\netc-b pre hybrid-sleep\n"; got != want {
+	if got, want := string(b), "lib-a pre hybrid-sleep hybrid-sleep\netc-b pre hybrid-sleep hybrid-sleep\n"; got != want {
 		t.Errorf("ran:\n%s\nwant:\n%s", got, want)
 	}
 }

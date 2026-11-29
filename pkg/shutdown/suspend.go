@@ -199,6 +199,7 @@ func runSleepHook(phase, state string, logger *logging.Logger) {
 	ctx, cancel := context.WithTimeout(context.Background(), sleepHookTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, hookPath, phase, op, state)
+	cmd.Env = append(os.Environ(), "SYSTEMD_SLEEP_ACTION="+op)
 	cmd.WaitDelay = 2 * time.Second
 	var output bytes.Buffer
 	cmd.Stdout = &output
@@ -310,13 +311,16 @@ func hookDirScripts(dirs []string) []string {
 
 // runHookScript runs one hook with args, bounded by timeout, logging its
 // output and any failure; a failure is never fatal to what it hooks.
-func runHookScript(path string, args []string, timeout time.Duration, logger *logging.Logger) {
+func runHookScript(path string, args []string, timeout time.Duration, logger *logging.Logger, env ...string) {
 	if logger != nil {
 		logger.Notice("Running %s %s", path, strings.Join(args, " "))
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, path, args...)
+	if len(env) > 0 {
+		cmd.Env = append(os.Environ(), env...)
+	}
 	cmd.WaitDelay = 2 * time.Second
 	var output bytes.Buffer
 	cmd.Stdout = &output
@@ -354,7 +358,7 @@ func isBackupName(name string) bool {
 // hung scripts must not hold a lid-shut laptop awake, or a reboot, for
 // three times the limit. A script left without time is skipped, and
 // says so.
-func runHookDir(scripts, args []string, budget time.Duration, logger *logging.Logger) {
+func runHookDir(scripts, args []string, budget time.Duration, logger *logging.Logger, env ...string) {
 	deadline := time.Now().Add(budget)
 	for _, path := range scripts {
 		left := time.Until(deadline)
@@ -364,13 +368,17 @@ func runHookDir(scripts, args []string, budget time.Duration, logger *logging.Lo
 			}
 			continue
 		}
-		runHookScript(path, args, left, logger)
+		runHookScript(path, args, left, logger, env...)
 	}
 }
 
 // runSleepHookDirs runs the system-sleep scripts for one phase.
 func runSleepHookDirs(phase, state string, logger *logging.Logger) {
-	runHookDir(hookDirScripts(sleepHookDirs), []string{phase, sleepOperationArg(state)}, sleepHookTimeout, logger)
+	// systemd sets SYSTEMD_SLEEP_ACTION for its sleep scripts, and they
+	// read it (Void's nvidia one logs it).
+	op := sleepOperationArg(state)
+	runHookDir(hookDirScripts(sleepHookDirs), []string{phase, op}, sleepHookTimeout, logger,
+		"SYSTEMD_SLEEP_ACTION="+op)
 }
 
 // stateIsSupported checks whether the requested state appears in the

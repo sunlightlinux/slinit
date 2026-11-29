@@ -1008,7 +1008,8 @@ on the console:
     by root or writable by group or others, or in such a directory, is
     refused and logged. Without this a package's suspend script
     (power management, a driver workaround) stopped running when elogind
-    was removed.
+    was removed. Like the sleep hook below, they get
+    *SYSTEMD_SLEEP_ACTION* set to the operation, as systemd sets it.
 
 */etc/elogind/system-shutdown/*, */etc/systemd/system-shutdown/*, */usr/libexec/elogind/system-shutdown/*, */usr/lib/elogind/system-shutdown/*, */usr/lib/systemd/system-shutdown/*
 :   Scripts run as `script halt|poweroff|reboot|kexec` at the point
