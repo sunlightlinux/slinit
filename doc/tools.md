@@ -1,8 +1,8 @@
 # slinit companion tools
 
 Besides the daemon (`slinit`) and its control CLI (`slinitctl`), slinit
-ships 49 tools: 48 Go binaries and `slinit-resource`, a shell OCF
-resource agent. `go build ./...` builds the 48 Go ones.
+ships 54 tools: 53 Go binaries and `slinit-resource`, a shell OCF
+resource agent. `go build ./...` builds the 53 Go ones.
 
 Each tool has a man page under [doc/man](man), which is the
 authoritative reference. This document is an overview: what each tool
@@ -68,6 +68,9 @@ is for, followed by the invocations most worth knowing.
 | `slinit-loginctl` | systemd's `loginctl`: list and control sessions, users and seats through *org.freedesktop.login1* (`slinit-logind`) | [slinit-loginctl(1)](man/slinit-loginctl.1.md) |
 | `slinit-coredump` | Kernel `core_pattern` helper: records each crash and stores its core under `/var/lib/systemd/coredump`, as `systemd-coredump` | [slinit-coredump(8)](man/slinit-coredump.8.md) |
 | `slinit-coredumpctl` | List crashes and dump or debug their cores, as `coredumpctl` | [slinit-coredumpctl(1)](man/slinit-coredumpctl.1.md) |
+| `slinit-inhibit` | systemd's `systemd-inhibit`: run a command holding a shutdown, sleep or idle lock from *org.freedesktop.login1*, or `--list` the locks held | [slinit-inhibit(1)](man/slinit-inhibit.1.md) |
+| `slinit-detect-virt` | systemd's `systemd-detect-virt`: print the VM or container the system runs in, by systemd's ids, from the probes behind `condition-virtualization` | [slinit-detect-virt(1)](man/slinit-detect-virt.1.md) |
+| `slinit-cat` | systemd's `systemd-cat`: log a command's output, or standard input, one message per line through `/dev/log` | [slinit-cat(1)](man/slinit-cat.1.md) |
 | [`slinit-cgtop`](#slinit-cgtop) | `top`-like viewer for the cgroup v2 tree | [slinit-cgtop(8)](man/slinit-cgtop.8.md) |
 
 ### OpenRC-compatible utilities

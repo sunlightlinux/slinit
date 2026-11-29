@@ -41,6 +41,28 @@ verified with `git tag -v`.
 
 ### Added
 
+- **`slinit-inhibit`, systemd's `systemd-inhibit`.** Runs a command
+  while holding an inhibitor lock from `org.freedesktop.login1`
+  (`--what=`, `--who=`, `--why=`, `--mode=block|delay`), so a backup or
+  a burn is not cut short by a suspend, and `--list` (`--no-legend`)
+  prints the locks held in systemd-inhibit's table. The lock's
+  descriptor is close-on-exec, so a daemon the command leaves behind
+  does not keep it; the exit status is the command's. `--mode` takes the
+  two modes `slinit-logind` accepts, not systemd's `block-weak`. Works
+  against elogind and systemd-logind too.
+- **`slinit-detect-virt`, systemd's `systemd-detect-virt`.** Prints the
+  VM or container by systemd's ids, or `none` with exit status 1, with
+  `-c`, `-v`, `-q`, `-r`/`--chroot`, `--private-users` and `--list`. It
+  asks the probes `condition-virtualization` uses, now exported from
+  `pkg/service`, so a script and a service condition cannot disagree.
+- **`slinit-cat`, systemd's `systemd-cat`.** Logs a command's output, or
+  its standard input, one message per line, with `-t`, `-p`,
+  `--stderr-priority` and `--level-prefix` (`<N>` prefixes, on by
+  default). The lines go through `/dev/log`, which slinit serves into
+  the journal; there is no native journal socket, so the journal records
+  `slinit-cat` as the sender and the identifier names the command, and
+  `/dev/log`'s per-user rate limit applies.
+
 - **`LISTEN_PIDFDID` for socket-activated services**, as systemd 258
   sets it next to `LISTEN_PID`: the service's pidfd inode id, set by
   `slinit-runner` where the kernel has pidfs. `sd_listen_fds` checks it

@@ -70,7 +70,7 @@ go test ./...
 
 ### Project Structure
 
-- `cmd/` - Entry points (55 directories: 54 Go binaries plus the
+- `cmd/` - Entry points (58 directories: 57 Go binaries plus the
   `slinit-resource` shell agent; run `ls cmd/` for the live
   list). Highlights: `slinit` (PID 1), `slinitctl` (control CLI),
   `slinit-runner` (post-fork hardening wrapper), `slinit-check` (config
@@ -90,8 +90,9 @@ go test ./...
   daemons with their CLIs (`slinit-timedated` / `slinit-timedatectl`,
   `slinit-hostnamed` / `slinit-hostnamectl`, `slinit-localed` /
   `slinit-localectl`), `slinit-logind` with its client
-  `slinit-loginctl`, and the core dump helper `slinit-coredump` with
-  `slinit-coredumpctl`.
+  `slinit-loginctl`, the core dump helper `slinit-coredump` with
+  `slinit-coredumpctl`, and the systemd look-alikes `slinit-inhibit`,
+  `slinit-detect-virt` and `slinit-cat`.
 - `pkg/` - Core packages: `autofs`, `bootmode`, `catalog`, `checkpath`,
   `config`, `control`, `coredump`, `dbusservice`, `dinitwire`, `dissect`, `einfo`,
   `eventloop`, `features`, `fstab`, `hooks`, `hostname`, `journal`,

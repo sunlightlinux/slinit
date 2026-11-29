@@ -144,7 +144,7 @@ the provenance has been traced, which is about half of them so far.
 | **launchd** | `start-on-mount` (watches `/proc/self/mountinfo`, since inotify cannot see a mount), `socket-accept` (one instance per connection via `slinit-inetd`), `socket-multicast-group`, `standard-input-file`, `slinitctl rusage` |
 | **immortal** | a supervised `output-logger` (slinit holds the pipe, so a dying logger cannot SIGPIPE its service), `logfile` and `output-logger` together, `stderr-logfile`, `hook-timeout`, `start-delay`, `follow-pid`, `slinit-immortal-convert` |
 | **sysvinit** | `SIGPWR` power events, `slinit-killall5`, `slinit-fstab-decode`, `/etc/inittab` conversion |
-| **systemd** | The service-manager subset — start predicates, managed service directories, the sandbox/seccomp/protect clusters, credentials, timers, `journalctl` parity, `logind`, the `timedate1`/`hostname1`/`locale1` daemons and their `*ctl` tools, `slinit-coredump` / `slinit-coredumpctl` |
+| **systemd** | The service-manager subset — start predicates, managed service directories, the sandbox/seccomp/protect clusters, credentials, timers, `journalctl` parity, `logind`, the `timedate1`/`hostname1`/`locale1` daemons and their `*ctl` tools, `slinit-coredump` / `slinit-coredumpctl`, `slinit-inhibit`, `slinit-detect-virt`, `slinit-cat` |
 
 Two things are deferred by design rather than missing: finit's
 `org.finit` D-Bus control API (slinit stays Unix-socket-first) and a
@@ -278,7 +278,7 @@ slinit keeps dinit's service-management design and expresses it in Go:
   connection, with push notifications for state and environment changes
 
 ```
-cmd/              55 directories: 54 Go binaries + a shell resource agent
+cmd/              58 directories: 57 Go binaries + a shell resource agent
 pkg/service/      state machine, service types, the dependency graph
 pkg/config/       dinit-compatible parser and the service loader
 pkg/control/      the binary protocol, server and connections
@@ -286,7 +286,7 @@ pkg/process/      fork/exec, child monitoring, fd handling
 pkg/seccomp/      cBPF compiler, syscall groups, the restrict-* cluster
 pkg/journal/      journal readers, writers and the binary format
 pkg/shutdown/     shutdown sequences, power events, soft-reboot
-doc/man/          56 man pages — the reference for every binary
+doc/man/          59 man pages — the reference for every binary
 tests/            unit, functional (QEMU), acceptance and container suites
 ```
 

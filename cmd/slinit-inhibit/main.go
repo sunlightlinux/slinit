@@ -1,0 +1,316 @@
+// slinit-inhibit — systemd-inhibit(1) for slinit-logind.
+//
+// Runs a command while holding an inhibitor lock, so the machine does
+// not shut down, sleep or go idle under it:
+//
+//	slinit-inhibit --what=sleep --why="backup" rsync -a /home /mnt/backup
+//	slinit-inhibit --list
+//
+// The lock is the descriptor org.freedesktop.login1.Manager.Inhibit
+// returns: it lasts while the descriptor is open, and this process holds
+// it until the command exits. The command does not inherit it (it is
+// close-on-exec), so a daemon the command leaves behind does not keep
+// the machine awake. The same works against elogind or systemd-logind.
+package main
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"os/signal"
+	"os/user"
+	"strconv"
+	"strings"
+	"syscall"
+	"text/tabwriter"
+
+	"github.com/godbus/dbus/v5"
+	"golang.org/x/sys/unix"
+)
+
+var version = "dev"
+
+const (
+	login1Dest   = "org.freedesktop.login1"
+	login1Path   = dbus.ObjectPath("/org/freedesktop/login1")
+	managerIface = "org.freedesktop.login1.Manager"
+)
+
+// inhibitor is the a(ssssuu) ListInhibitors returns.
+type inhibitor struct {
+	What, Who, Why, Mode string
+	UID, PID             uint32
+}
+
+// login1 is what slinit-inhibit asks of org.freedesktop.login1; the
+// tests stand in for the bus with it.
+type login1 interface {
+	// Inhibit returns the lock's descriptor, which the caller owns.
+	Inhibit(what, who, why, mode string) (int, error)
+	ListInhibitors() ([]inhibitor, error)
+}
+
+type systemBus struct{ obj dbus.BusObject }
+
+func (b systemBus) Inhibit(what, who, why, mode string) (int, error) {
+	var fd dbus.UnixFD
+	err := b.obj.Call(managerIface+".Inhibit", 0, what, who, why, mode).Store(&fd)
+	return int(fd), err
+}
+
+func (b systemBus) ListInhibitors() ([]inhibitor, error) {
+	var out []inhibitor
+	err := b.obj.Call(managerIface+".ListInhibitors", 0).Store(&out)
+	return out, err
+}
+
+type options struct {
+	what, who, why, mode string
+	list, noLegend       bool
+	command              []string
+}
+
+func main() {
+	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr, func() (login1, error) {
+		conn, err := dbus.ConnectSystemBus()
+		if err != nil {
+			return nil, err
+		}
+		return systemBus{conn.Object(login1Dest, login1Path)}, nil
+	}))
+}
+
+func run(args []string, stdout, stderr io.Writer, connect func() (login1, error)) int {
+	if len(args) == 1 && args[0] == "--version" {
+		fmt.Fprintf(stdout, "slinit-inhibit %s\n", version)
+		return 0
+	}
+	o, help, err := parseArgs(args)
+	if err != nil {
+		fmt.Fprintf(stderr, "slinit-inhibit: %v\n", err)
+		return 1
+	}
+	if help {
+		usage(stdout)
+		return 0
+	}
+	bus, err := connect()
+	if err != nil {
+		fmt.Fprintf(stderr, "slinit-inhibit: cannot connect to the system bus: %s\n", oneLine(err))
+		return 1
+	}
+	if o.list {
+		ins, err := bus.ListInhibitors()
+		if err != nil {
+			fmt.Fprintf(stderr, "slinit-inhibit: cannot list inhibitors: %s\n", oneLine(err))
+			return 1
+		}
+		printList(stdout, ins, !o.noLegend)
+		return 0
+	}
+	fd, err := bus.Inhibit(o.what, o.who, o.why, o.mode)
+	if err != nil {
+		fmt.Fprintf(stderr, "slinit-inhibit: cannot take the inhibitor lock: %s\n", oneLine(err))
+		return 1
+	}
+	// godbus receives descriptors without MSG_CMSG_CLOEXEC, and os/exec
+	// leaves to the child every descriptor not marked close-on-exec.
+	unix.CloseOnExec(fd)
+	lock := os.NewFile(uintptr(fd), "inhibitor")
+	defer lock.Close()
+	return runCommand(o.command, stderr)
+}
+
+// parseArgs takes options up to the first non-option, which starts the
+// command, as systemd-inhibit's getopt does.
+func parseArgs(argv []string) (o options, help bool, err error) {
+	o = options{what: "idle:sleep:shutdown", why: "Unknown reason", mode: "block"}
+	i := 0
+	for ; i < len(argv); i++ {
+		a := argv[i]
+		if a == "--" {
+			i++
+			break
+		}
+		if !strings.HasPrefix(a, "-") || a == "-" {
+			break
+		}
+		name, val, hasVal := strings.Cut(a, "=")
+		switch name {
+		case "-h", "--help":
+			return o, true, nil
+		case "--list":
+			o.list = true
+			continue
+		case "--no-legend":
+			o.noLegend = true
+			continue
+		case "--no-pager", "--no-ask-password":
+			// Nothing is paged and nothing asks.
+			continue
+		case "--what", "--who", "--why", "--mode":
+		default:
+			return o, false, fmt.Errorf("unknown option %q", a)
+		}
+		if !hasVal {
+			if i+1 >= len(argv) {
+				return o, false, fmt.Errorf("%s requires an argument", name)
+			}
+			i++
+			val = argv[i]
+		}
+		switch name {
+		case "--what":
+			o.what = val
+		case "--who":
+			o.who = val
+		case "--why":
+			o.why = val
+		case "--mode":
+			// slinit-logind takes these two; systemd's block-weak
+			// would be refused by it.
+			if val != "block" && val != "delay" {
+				return o, false, fmt.Errorf("--mode must be block or delay, got %q", val)
+			}
+			o.mode = val
+		}
+	}
+	o.command = argv[i:]
+	if o.list {
+		if len(o.command) > 0 {
+			return o, false, errors.New("--list takes no command")
+		}
+		return o, false, nil
+	}
+	if len(o.command) == 0 {
+		return o, false, errors.New("missing command line")
+	}
+	if o.who == "" {
+		o.who = strings.Join(o.command, " ")
+	}
+	return o, false, nil
+}
+
+// runCommand runs argv with this process's stdio and returns its exit
+// status, 128+N when signal N killed it. SIGTERM and SIGHUP are passed
+// on, and SIGINT unless it came from the terminal, which sent it to the
+// command too.
+func runCommand(argv []string, stderr io.Writer) int {
+	cmd := exec.Command(argv[0], argv[1:]...)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	sigs := make(chan os.Signal, 4)
+	signal.Notify(sigs, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+	defer signal.Stop(sigs)
+	if err := cmd.Start(); err != nil {
+		fmt.Fprintf(stderr, "slinit-inhibit: cannot run %s: %s\n", argv[0], oneLine(err))
+		return 1
+	}
+	done := make(chan struct{})
+	go func() {
+		for {
+			select {
+			case s := <-sigs:
+				if s == syscall.SIGINT && terminalSentIt() {
+					continue
+				}
+				_ = cmd.Process.Signal(s)
+			case <-done:
+				return
+			}
+		}
+	}()
+	err := cmd.Wait()
+	close(done)
+	return exitStatus(cmd, err, stderr)
+}
+
+func exitStatus(cmd *exec.Cmd, err error, stderr io.Writer) int {
+	var ee *exec.ExitError
+	if err != nil && !errors.As(err, &ee) {
+		fmt.Fprintf(stderr, "slinit-inhibit: %s\n", oneLine(err))
+		return 1
+	}
+	ws := cmd.ProcessState.Sys().(syscall.WaitStatus)
+	if ws.Signaled() {
+		return 128 + int(ws.Signal())
+	}
+	return ws.ExitStatus()
+}
+
+// terminalSentIt: this process is in the foreground of its controlling
+// terminal, so a SIGINT is most likely the terminal's ^C, which reached
+// the command in the same process group already.
+func terminalSentIt() bool {
+	tty, err := os.Open("/dev/tty")
+	if err != nil {
+		return false
+	}
+	defer tty.Close()
+	pgrp, err := unix.IoctlGetInt(int(tty.Fd()), unix.TIOCGPGRP)
+	return err == nil && pgrp == unix.Getpgrp()
+}
+
+// printList is systemd-inhibit --list's table.
+func printList(w io.Writer, ins []inhibitor, legend bool) {
+	if len(ins) == 0 {
+		if legend {
+			fmt.Fprintln(w, "No inhibitors.")
+		}
+		return
+	}
+	tw := tabwriter.NewWriter(w, 0, 0, 1, ' ', 0)
+	if legend {
+		fmt.Fprintln(tw, "WHO\tUID\tUSER\tPID\tCOMM\tWHAT\tWHY\tMODE")
+	}
+	for _, in := range ins {
+		fmt.Fprintf(tw, "%s\t%d\t%s\t%d\t%s\t%s\t%s\t%s\n",
+			in.Who, in.UID, userName(in.UID), in.PID, comm(in.PID), in.What, in.Why, in.Mode)
+	}
+	tw.Flush()
+	if legend {
+		fmt.Fprintf(w, "\n%d inhibitors listed.\n", len(ins))
+	}
+}
+
+func userName(uid uint32) string {
+	if u, err := user.LookupId(strconv.FormatUint(uint64(uid), 10)); err == nil {
+		return u.Username
+	}
+	return "n/a"
+}
+
+func comm(pid uint32) string {
+	b, err := os.ReadFile("/proc/" + strconv.FormatUint(uint64(pid), 10) + "/comm")
+	if err != nil {
+		return "n/a"
+	}
+	return strings.TrimSpace(string(b))
+}
+
+// oneLine keeps an error, which may carry a bus message with newlines,
+// on the one line it is printed on.
+func oneLine(err error) string {
+	return strings.Join(strings.Fields(err.Error()), " ")
+}
+
+func usage(w io.Writer) {
+	fmt.Fprint(w, `Usage: slinit-inhibit [OPTIONS] COMMAND [ARGS...]
+       slinit-inhibit [OPTIONS] --list
+
+Run COMMAND while holding an inhibitor lock, as systemd-inhibit.
+
+     --what=WHAT      Colon-separated list of what to inhibit: shutdown,
+                      sleep, idle, handle-power-key, handle-suspend-key,
+                      handle-hibernate-key, handle-lid-switch,
+                      handle-reboot-key (default idle:sleep:shutdown)
+     --who=STRING     Who is taking the lock (default: the command line)
+     --why=STRING     Why the lock is taken (default "Unknown reason")
+     --mode=MODE      block or delay (default block)
+     --list           List the active inhibitor locks
+     --no-legend      Do not print the header and footer of --list
+  -h --help           Show this help
+     --version        Show the version
+`)
+}

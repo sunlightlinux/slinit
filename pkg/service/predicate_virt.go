@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"fmt"
 	"os"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -109,6 +110,41 @@ func detectVirtualization() string {
 		return v
 	}
 	return detectVM()
+}
+
+// DetectVirtualization, DetectContainer, DetectVM and RunningInUserns
+// are the detection behind condition-virtualization, for
+// slinit-detect-virt: the same answer the condition sees, from one copy
+// of the probes.
+func DetectVirtualization() string { return detectVirtualization() }
+
+// DetectContainer is the container half of DetectVirtualization.
+func DetectContainer() string { return detectContainer() }
+
+// DetectVM is the VM half of DetectVirtualization. Inside a container
+// it still names the hypervisor below, as systemd-detect-virt --vm does.
+func DetectVM() string { return detectVM() }
+
+// RunningInUserns reports a user namespace other than the initial one
+// (condition-virtualization = private-users).
+func RunningInUserns() bool { return runningInUserns() }
+
+// VirtualizationIDs lists, sorted, the VM ids and the container ids
+// detection can return: systemd's, plus "openvz" and "container-other"
+// (which detectContainer names itself) and "kubernetes", slinit's own
+// from /proc/1/cgroup. A $container value nobody knows is reported
+// verbatim and so is in neither list.
+func VirtualizationIDs() (vms, containers []string) {
+	for id := range virtVMIDs {
+		vms = append(vms, id)
+	}
+	for id := range virtContainerIDs {
+		containers = append(containers, id)
+	}
+	containers = append(containers, "openvz", "container-other", "kubernetes")
+	sort.Strings(vms)
+	sort.Strings(containers)
+	return vms, containers
 }
 
 func hostExists(p string) bool {

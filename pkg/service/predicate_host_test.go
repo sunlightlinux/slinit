@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"syscall"
@@ -1184,4 +1185,31 @@ func TestPathIsMountPointSpelling(t *testing.T) {
 	// it, where a device comparison could not.
 	cases = append(cases, predCase{"/proc/sys/kernel/..", false, mp["/proc/sys"]})
 	runPred(t, PredPathIsMountPoint, cases)
+}
+
+// VirtualizationIDs backs slinit-detect-virt --list: sorted, VM and
+// container ids apart, and holding the ids detectContainer names itself
+// rather than taking from $container.
+func TestVirtualizationIDs(t *testing.T) {
+	vms, containers := VirtualizationIDs()
+	if !sort.StringsAreSorted(vms) || !sort.StringsAreSorted(containers) {
+		t.Fatalf("not sorted: %v %v", vms, containers)
+	}
+	seen := map[string]bool{}
+	for _, id := range append(append([]string{}, vms...), containers...) {
+		if seen[id] {
+			t.Errorf("%q listed twice", id)
+		}
+		seen[id] = true
+	}
+	for _, id := range []string{"kvm", "qemu", "vm-other", "docker", "openvz", "container-other", "kubernetes", "wsl", "proot"} {
+		if !seen[id] {
+			t.Errorf("%q missing", id)
+		}
+	}
+	for _, id := range containers {
+		if virtVMIDs[id] {
+			t.Errorf("VM id %q in the container list", id)
+		}
+	}
 }

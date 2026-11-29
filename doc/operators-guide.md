@@ -501,7 +501,7 @@ it. None means the suspend went around it.
 ```sh
 loginctl list-inhibitors
 # without loginctl:
-dbus-send --system --print-reply --dest=org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager.ListInhibitors
+slinit-inhibit --list
 ```
 
 A `block` lock on `sleep` refuses a suspend outright, and the error names

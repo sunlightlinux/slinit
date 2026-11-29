@@ -51,7 +51,7 @@ jobs:
       # One command failing to build should not hide the other 40.
       fail-fast: false
       matrix:
-        # 54 entries, not the 55 directories under cmd/: slinit-resource
+        # 57 entries, not the 58 directories under cmd/: slinit-resource
         # is the OCF resource agent, POSIX shell rather than Go, and the
         # xbps template leaves it out of go_package for the same reason.
         # `go build ./cmd/slinit-resource` fails with "no non-test Go
@@ -115,6 +115,9 @@ jobs:
           - slinit-localed
           - slinit-localectl
           - slinit-loginctl
+          - slinit-inhibit
+          - slinit-detect-virt
+          - slinit-cat
           - slinit-tmpfiles
           - slinit-watchdogd
     uses: slsa-framework/slsa-github-generator/.github/workflows/builder_go_slsa3.yml@v2.1.0

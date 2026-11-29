@@ -1,0 +1,91 @@
+% SLINIT-INHIBIT(1) slinit | Sunlight Linux
+% Ionut Nechita
+% 2026-11-29
+
+# NAME
+
+slinit-inhibit - run a command while holding an inhibitor lock
+(systemd-inhibit compatible)
+
+# SYNOPSIS
+
+**slinit-inhibit** [*OPTIONS*] *COMMAND* [*ARG*...]
+
+**slinit-inhibit** [*OPTIONS*] **--list**
+
+# DESCRIPTION
+
+**slinit-inhibit** takes an inhibitor lock from the login manager,
+runs *COMMAND* and releases the lock when it exits, so the machine does
+not shut down, sleep or go idle under it (since 4.6.0). It is the
+counterpart of **systemd-inhibit**(1) on a system without systemd.
+
+```
+slinit-inhibit --what=sleep --why="nightly backup" rsync -a /home /mnt/backup
+```
+
+The lock is the file descriptor that
+*org.freedesktop.login1.Manager.Inhibit* returns over the system bus:
+it lasts while the descriptor is open. **slinit-inhibit** holds it and
+*COMMAND* does not inherit it, so a daemon *COMMAND* leaves running
+does not keep the lock. The login manager is **slinit-logind**(8);
+elogind and systemd-logind answer the same calls.
+
+Options are read up to the first argument that is not one; that
+argument and every one after it are *COMMAND*.
+
+# OPTIONS
+
+**--what=***WHAT*
+:   A colon-separated list of what to inhibit: **shutdown**, **sleep**,
+    **idle**, **handle-power-key**, **handle-suspend-key**,
+    **handle-hibernate-key**, **handle-lid-switch**,
+    **handle-reboot-key**. The default is **idle:sleep:shutdown**. The
+    login manager refuses a name it does not know.
+
+**--who=***STRING*
+:   Who takes the lock, as **--list** shows it. The default is the
+    command line.
+
+**--why=***STRING*
+:   Why the lock is taken. The default is "Unknown reason".
+
+**--mode=block**|**delay**
+:   **block** (the default) refuses the operation while the lock is
+    held. **delay** postpones it until the lock is released, for at most
+    *InhibitDelayMaxSec* (see **slinit-logind**(8)). systemd's
+    **block-weak** is not accepted: **slinit-logind** does not have it.
+
+**--list**
+:   List the locks held, with who holds them, as a table: *WHO*,
+    *UID*, *USER*, *PID*, *COMM*, *WHAT*, *WHY*, *MODE*.
+
+**--no-legend**
+:   Leave out the header and the count of **--list**.
+
+**--no-pager**, **--no-ask-password**
+:   Accepted for compatibility; nothing is paged and nothing asks.
+
+**-h**, **--help**, **--version**
+
+A user other than root needs a local session to take a **block** lock
+on **shutdown** or **sleep**, or any **handle-*** lock; a **delay** lock
+on **shutdown** or **sleep** and a **block** on **idle** anyone may
+take.
+
+# SIGNALS
+
+**SIGTERM** and **SIGHUP** are passed on to *COMMAND*, and **SIGINT**
+too unless **slinit-inhibit** runs in the foreground of a terminal, whose
+Ctrl+C reaches *COMMAND* directly.
+
+# EXIT STATUS
+
+The exit status of *COMMAND*, or 128 plus the signal number when a
+signal killed it. 1 when the bus cannot be reached, the lock is refused
+(the reason is printed on one line), *COMMAND* cannot be run, or an
+argument is invalid. With **--list**, 0 unless the bus call fails.
+
+# SEE ALSO
+
+**slinit-logind**(8), **slinit-loginctl**(1), **systemd-inhibit**(1)
