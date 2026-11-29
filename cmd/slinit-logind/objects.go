@@ -190,6 +190,7 @@ func sessionPropValues(rec SessionRecord) map[string]any {
 		"Remote":                 rec.Remote,
 		"RemoteHost":             rec.RemoteHost,
 		"RemoteUser":             rec.RemoteUser,
+		"ExtraDeviceAccess":      []string{}, // systemd 258: no extra devices are granted here
 		"Service":                rec.Service,
 		"Leader":                 rec.LeaderPID,
 		"Audit":                  uint32(0),
@@ -464,6 +465,7 @@ func (m *manager) ensureSeat(id string) {
 			"Id":                     {Value: id, Emit: prop.EmitConst},
 			"ActiveSession":          {Value: active, Emit: prop.EmitTrue},
 			"CanTTY":                 {Value: true, Emit: prop.EmitConst},
+			"CanMultiSession":        {Value: true, Emit: prop.EmitConst}, // hidden in systemd, constant true
 			"CanGraphical":           {Value: true, Emit: prop.EmitConst},
 			"Sessions":               {Value: m.seatSessions(id), Emit: prop.EmitTrue},
 			"IdleHint":               {Value: false, Emit: prop.EmitTrue},
