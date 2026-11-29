@@ -1583,7 +1583,7 @@ func cmdList(conn net.Conn) error {
 		indicator := formatIndicator(entry)
 		suffix := formatSuffix(entry)
 
-		fmt.Printf("[%s] %s%s\n", indicator, entry.Name, suffix)
+		fmt.Printf("[%s] %s%s\n", paint(stateColor(entry.State), indicator), entry.Name, suffix)
 	}
 	return nil
 }
@@ -2145,7 +2145,7 @@ func cmdStatus(conn net.Conn, name string, long bool) error {
 			fmt.Printf("  Usage:   %s\n", usage)
 		}
 	}
-	fmt.Printf("  State:   %s\n", formatState(status.State))
+	fmt.Printf("  State:   %s\n", paint(stateColor(status.State), formatState(status.State)))
 	fmt.Printf("  Target:  %s\n", formatTarget(status.TargetState))
 	fmt.Printf("  Type:    %s\n", status.SvcType)
 	if status.Flags&control.StatusFlagHasPID != 0 {

@@ -68,6 +68,10 @@ verified with `git tag -v`.
   `slinit-runner` where the kernel has pidfs. `sd_listen_fds` checks it
   when present, and unlike a pid it cannot be repeated by a pid
   namespace or a reuse.
+- **`slinitctl` colours the state on a terminal**: green started, yellow
+  starting or stopping, red failed, in `list`, `status` and
+  `list --failed`. Never in a pipe or a file, nor with `NO_COLOR` set or
+  `TERM=dumb`, so scripts read the same bytes as before.
 - **`slinitctl reboot --firmware-setup`, `--boot-loader-menu=`,
   `--boot-loader-entry=` and `--reboot-argument=`**, as `systemctl reboot`
   has them: each is asked of login1 before the reboot, which keeps it and

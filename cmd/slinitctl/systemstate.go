@@ -153,7 +153,7 @@ func cmdListFailed(conn net.Conn) error {
 	}
 	for _, s := range svcs {
 		if control.StatusShowsFailure(s.Status) {
-			fmt.Printf("%s (%s)\n", s.Name, stopReasonStr(s.Status.StopReason))
+			fmt.Printf("%s (%s)\n", paint(colorRed, s.Name), stopReasonStr(s.Status.StopReason))
 		}
 	}
 	return nil
