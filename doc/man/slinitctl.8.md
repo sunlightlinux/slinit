@@ -386,9 +386,11 @@ service name or rejected.
     **\--from** — that is, if the link **enable** makes is in that
     service's *waits-for.d*; print *disabled* and exit 1 otherwise, and
     exit 4 when there is no such service, as **systemctl is-enabled**
-    does (since 4.6.0). It reads the service directory (**-d**, else the
-    system's or the user's) and never contacts the daemon, so it works
-    before slinit runs, in a chroot or an image build.
+    does (since 4.6.0). It reads the service directories (**-d**, else
+    the ones the system daemon loads, */etc/slinit.d*, */run/slinit.d*,
+    */usr/local/lib/slinit.d*, */lib/slinit.d*, in that order, or the
+    user's) and never contacts the daemon, so it works before slinit
+    runs, in a chroot or an image build.
 
 **is-system-running** [**\--wait**]
 :   Print the system's state in one word, as **systemctl
@@ -396,9 +398,18 @@ service name or rejected.
     service has not reached **STARTED**, *running* once it has and no
     service shows a failure, *degraded* when one does (the failed
     services are named on stderr unless **\--quiet**), *stopping* during
-    a shutdown. Exit 0 for *running* only. **\--wait** waits while the
+    a shutdown. Exit 0 for *running* only. A boot service that failed to
+    start is *degraded*, not *starting*. **\--wait** waits while the
     answer is *starting*, which is how a script or a CI job waits for the
-    boot to finish.
+    boot to finish, for at most **-w** *SECS* when given. Only the word
+    goes to stdout.
+
+    These systemctl-compatible verbs (**is-active**, **is-started**,
+    **is-failed**, **is-enabled**, **try-restart**,
+    **is-system-running**) also take **-q**/**\--quiet** and
+    **\--no-block** after the verb, where systemctl users put them; with
+    **\--quiet**, **is-active**, **is-enabled** and
+    **is-system-running** print nothing and answer by exit status alone.
 
 **is-failed** *service*
 :   Exit 0 iff *service* failed: its last start failed, or it is

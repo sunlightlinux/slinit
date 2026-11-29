@@ -19,7 +19,8 @@ import (
 //	stopping  the boot service is on its way down: a shutdown
 //
 // Exit status 0 for running only, as systemd. --wait blocks while the
-// answer is "starting", which is how a script waits for the boot.
+// answer is "starting", which is how a script waits for the boot; a boot
+// service that stopped without starting is "degraded", not "starting".
 
 // listServices5 reads every loaded service's v5 status.
 func listServices5(conn net.Conn) ([]control.SvcInfoEntry5, error) {
@@ -81,14 +82,22 @@ func classifySystem(boot control.BootTimeInfo, svcs []control.SvcInfoEntry5) (st
 			return "stopping", nil, nil
 		}
 	}
-	if boot.BootReadyNs == 0 {
-		return "starting", nil, nil
-	}
 	var failed []string
+	bootFailed := false
 	for _, s := range svcs {
 		if control.StatusShowsFailure(s.Status) {
 			failed = append(failed, s.Name)
+			bootFailed = bootFailed || s.Name == boot.BootSvcName
 		}
+	}
+	if boot.BootReadyNs == 0 {
+		// A boot service that failed to start is not "starting", which
+		// --wait would wait on for ever, but the boot gone wrong it is
+		// asked to report.
+		if bootFailed {
+			return "degraded", failed, nil
+		}
+		return "starting", nil, nil
 	}
 	if len(failed) > 0 {
 		return "degraded", failed, nil
@@ -106,18 +115,27 @@ func cmdIsSystemRunning(conn net.Conn, args []string) error {
 			return usagef("is-system-running: unknown argument %q (expected --wait)", a)
 		}
 	}
+	// -w SECS bounds the wait, as it bounds every other reply.
+	var deadline time.Time
+	if waitTimeout > 0 {
+		deadline = time.Now().Add(waitTimeout)
+	}
 	for {
 		state, failed, err := systemState(conn)
 		if err != nil {
 			return err
 		}
-		if wait && state == "starting" {
+		if wait && state == "starting" && (deadline.IsZero() || time.Now().Before(deadline)) {
 			time.Sleep(250 * time.Millisecond)
 			continue
 		}
-		fmt.Println(state)
-		for _, n := range failed {
-			info("  failed: %s\n", n)
+		// Only the word on stdout, as systemctl prints it, so
+		// `[ "$(slinitctl is-system-running)" = degraded ]` works.
+		if !quiet {
+			fmt.Println(state)
+			for _, n := range failed {
+				fmt.Fprintf(os.Stderr, "failed: %s\n", n)
+			}
 		}
 		if state != "running" {
 			os.Exit(1)

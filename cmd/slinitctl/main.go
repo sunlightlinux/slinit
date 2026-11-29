@@ -186,6 +186,16 @@ doneFlags:
 	if msg := arityError(command, cmdArgs); msg != "" {
 		usageFatal("%s", msg)
 	}
+	// systemctl's query verbs are mostly spelled with their flags after
+	// the verb: `is-active --quiet sshd`. Taken as the service name, the
+	// flag made the script conclude sshd was down.
+	if scriptVerbs[command] {
+		var q, nb bool
+		cmdArgs, q, nb = stripScriptFlags(cmdArgs)
+		quietMode = quietMode || q
+		noWait = noWait || nb
+		quiet = quietMode || noWait
+	}
 
 	// Commands that don't need a daemon connection
 	if command == "platform" {
@@ -211,8 +221,12 @@ doneFlags:
 	// is-enabled reads the waits-for.d link on disk, which is what
 	// "enabled" means; it needs no daemon, so it never contacts one.
 	if command == "is-enabled" {
-		svcDir := offlineServicesDir(servicesDir, systemMode || (!userMode && os.Getuid() == 0))
-		os.Exit(cmdIsEnabled(svcDir, fromSvc, cmdArgs[0]))
+		dirs := []string{offlineServicesDir(servicesDir, systemMode || (!userMode && os.Getuid() == 0))}
+		if servicesDir == "" && (systemMode || (!userMode && os.Getuid() == 0)) {
+			// The directories the system daemon loads from, in its order.
+			dirs = []string{"/etc/slinit.d", "/run/slinit.d", "/usr/local/lib/slinit.d", "/lib/slinit.d"}
+		}
+		os.Exit(cmdIsEnabled(dirs, fromSvc, cmdArgs[0]))
 	}
 
 	// Offline mode: enable/disable without connecting to daemon
@@ -331,8 +345,11 @@ doneFlags:
 		// the two names.
 		err = cmdRusage(conn, cmdArgs[0])
 	case "is-started", "is-active":
+		// is-started prints the state even under --quiet, as it always
+		// has; is-active is systemctl's, whose --quiet prints nothing.
+		silent := command == "is-active" && quiet
 		err = requireServiceArg(cmdArgs, func(name string) error {
-			return cmdIsStarted(conn, name)
+			return cmdIsStarted(conn, name, silent)
 		})
 	case "try-restart", "condrestart":
 		err = requireServiceArg(cmdArgs, func(name string) error {
@@ -703,7 +720,35 @@ var (
 	longArg = cmdArity{min: 1, max: -1, usage: "Service name required",
 		flags: []string{"-l", "--long", "--full"}}
 	shutdownArgs = cmdArity{max: -1} // kind, time and wall message are all optional
+
+	// The systemctl-compatible verbs take -q/--quiet and --no-block after
+	// the verb as well (stripScriptFlags).
+	scriptFlags  = []string{"-q", "--quiet", "--no-block"}
+	scriptSvcArg = cmdArity{min: 1, max: -1, usage: "Service name required", flags: scriptFlags}
+	scriptNoArgs = cmdArity{max: -1, flags: scriptFlags}
 )
+
+// scriptVerbs are the commands stripScriptFlags applies to.
+var scriptVerbs = map[string]bool{
+	"is-started": true, "is-active": true, "is-failed": true, "is-enabled": true,
+	"try-restart": true, "condrestart": true, "is-system-running": true,
+}
+
+// stripScriptFlags takes -q/--quiet and --no-block out of a script verb's
+// arguments.
+func stripScriptFlags(args []string) (rest []string, quietFlag, noBlock bool) {
+	for _, a := range args {
+		switch a {
+		case "-q", "--quiet":
+			quietFlag = true
+		case "--no-block":
+			noBlock = true
+		default:
+			rest = append(rest, a)
+		}
+	}
+	return rest, quietFlag, noBlock
+}
 
 // commands lists every command with its arity, so an unknown command or
 // a missing argument is a usage error even when no daemon is running —
@@ -718,15 +763,15 @@ var commands = map[string]cmdArity{
 	"clean":         {min: 1, max: -1, usage: "Usage: slinitctl clean [--what=KIND[,KIND...]] <service>..."},
 	"is-older-than": {min: 2, max: 2, usage: "Usage: slinitctl is-older-than <file-a> <file-b>"},
 
-	"list": noArgs, "ls": noArgs, "is-system-running": noArgs,
+	"list": noArgs, "ls": noArgs, "is-system-running": scriptNoArgs,
 	"reload-all": noArgs, "start-all": noArgs,
 	"active-profile": noArgs, "list-profiles": noArgs, "getallenv-global": noArgs,
 	"service-dirs": noArgs, "query-load-mech": noArgs, "load-mech": noArgs,
 	"list5": noArgs, "list-timers": noArgs, "graph": noArgs, "analyze": noArgs, "boot-time": noArgs,
 
 	"start": svcArg, "wake": svcArg, "stop": svcArg, "release": svcArg,
-	"restart": svcArg, "is-started": svcArg, "is-failed": svcArg,
-	"try-restart": svcArg, "condrestart": svcArg, "is-active": svcArg, "is-enabled": svcArg,
+	"restart": svcArg, "is-started": scriptSvcArg, "is-failed": scriptSvcArg,
+	"try-restart": scriptSvcArg, "condrestart": scriptSvcArg, "is-active": scriptSvcArg, "is-enabled": scriptSvcArg,
 	"trigger": svcArg, "untrigger": svcArg, "pause": svcArg,
 	"continue": svcArg, "cont": svcArg, "freeze": svcArg, "thaw": svcArg,
 	"once": svcArg, "reload": svcArg, "reload-signal": svcArg,
@@ -1168,7 +1213,19 @@ func offlineLinkPath(svcDir, from, to string, needTarget bool) (string, string, 
 	if from == "" {
 		from = "boot"
 	}
-	fromDesc, fromPath, err := offlineDesc(svcDir, from)
+	return offlineLinkPathFrom(svcDir, from, to)
+}
+
+// offlineLinkPathFrom is the link enabling to from from, whose
+// description is in fromDir.
+func offlineLinkPathFrom(fromDir, from, to string) (string, string, error) {
+	if err := validateEnableName(to); err != nil {
+		return "", "", err
+	}
+	if err := validateEnableName(from); err != nil {
+		return "", "", err
+	}
+	fromDesc, fromPath, err := offlineDesc(fromDir, from)
 	if err != nil {
 		return "", "", err
 	}
@@ -1214,18 +1271,56 @@ func offlineServicesDir(flagDir string, system bool) string {
 // to start with the service it is enabled from (boot, or its
 // enable-via), 1 when it is not. 4 is systemd's "no such unit", for a
 // name with no service file.
-func cmdIsEnabled(svcDir, from, name string) int {
-	link, _, err := offlineLinkPath(svcDir, from, name, true)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "slinitctl: is-enabled %s: %v\n", name, err)
-		return 4
+//
+// dirs are searched in the daemon's order: the service is the first
+// file found, and the service it is enabled from likewise.
+func cmdIsEnabled(dirs []string, from, name string) int {
+	say := func(s string) {
+		if !quiet {
+			fmt.Println(s)
+		}
 	}
-	if _, err := os.Lstat(link); err == nil {
-		fmt.Println("enabled")
-		return 0
+	var lastErr error
+	for _, d := range dirs {
+		if _, _, err := offlineDesc(d, name); err != nil {
+			lastErr = err
+			continue
+		}
+		link, _, err := offlineLinkPathIn(dirs, d, from, name)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "slinitctl: is-enabled %s: %v\n", name, err)
+			return 4
+		}
+		if _, err := os.Lstat(link); err == nil {
+			say("enabled")
+			return 0
+		}
+		say("disabled")
+		return 1
 	}
-	fmt.Println("disabled")
-	return 1
+	fmt.Fprintf(os.Stderr, "slinitctl: is-enabled %s: %v\n", name, lastErr)
+	return 4
+}
+
+// offlineLinkPathIn is offlineLinkPath for a service found in svcDir
+// whose enabling service may be in any of dirs.
+func offlineLinkPathIn(dirs []string, svcDir, from, to string) (string, string, error) {
+	if from == "" {
+		if d, _, err := offlineDesc(svcDir, to); err == nil && d.EnableVia != "" {
+			from = d.EnableVia
+		} else {
+			from = "boot"
+		}
+	}
+	var lastErr error
+	for _, d := range dirs {
+		if _, _, err := offlineDesc(d, from); err != nil {
+			lastErr = err
+			continue
+		}
+		return offlineLinkPathFrom(d, from, to)
+	}
+	return "", "", lastErr
 }
 
 // cmdTryRestart restarts a service only if it is started, as systemctl
@@ -2581,13 +2676,15 @@ func getServiceStatus(conn net.Conn, name string) (control.ServiceStatusInfo, er
 	return control.DecodeServiceStatus(payload)
 }
 
-func cmdIsStarted(conn net.Conn, name string) error {
+func cmdIsStarted(conn net.Conn, name string, silent bool) error {
 	status, err := getServiceStatus(conn, name)
 	if err != nil {
 		return err
 	}
 
-	fmt.Println(formatState(status.State))
+	if !silent {
+		fmt.Println(formatState(status.State))
+	}
 
 	if status.State != service.StateStarted {
 		os.Exit(1)

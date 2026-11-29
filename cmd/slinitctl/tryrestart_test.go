@@ -26,11 +26,18 @@ func TestTryRestart(t *testing.T) {
 	for set.FindService("web", false).State() != service.StateStarted && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
 	}
+	before := set.FindService("web", false).Record().StartedTime()
+	time.Sleep(5 * time.Millisecond)
 	if err := cmdTryRestart(conn, "web", false, false, false); err != nil {
 		t.Fatal(err)
 	}
-	if st := set.FindService("web", false).State(); st != service.StateStarted {
+	svc := set.FindService("web", false)
+	if st := svc.State(); st != service.StateStarted {
 		t.Errorf("try-restart of a started service left it %v", st)
+	}
+	// Started again, not merely still started.
+	if after := svc.Record().StartedTime(); !after.After(before) {
+		t.Errorf("not restarted: started at %v before, %v after", before, after)
 	}
 }
 
@@ -43,16 +50,49 @@ func TestIsEnabled(t *testing.T) {
 	}
 	write("boot", "type = internal\nwaits-for.d = boot.d\n")
 	write("foo", "type = internal\n")
-	if got := cmdIsEnabled(dir, "", "foo"); got != 1 {
+	if got := cmdIsEnabled([]string{dir}, "", "foo"); got != 1 {
 		t.Errorf("before enable: %d, want 1", got)
 	}
 	if err := offlineEnable(dir, "", "foo"); err != nil {
 		t.Fatal(err)
 	}
-	if got := cmdIsEnabled(dir, "", "foo"); got != 0 {
+	if got := cmdIsEnabled([]string{dir}, "", "foo"); got != 0 {
 		t.Errorf("after enable: %d, want 0", got)
 	}
-	if got := cmdIsEnabled(dir, "", "absent"); got != 4 {
+	if got := cmdIsEnabled([]string{dir}, "", "absent"); got != 4 {
 		t.Errorf("no such service: %d, want 4", got)
+	}
+}
+
+// The service and the one it is enabled from are looked for in every
+// directory the daemon loads, in its order: a packaged service in
+// /lib/slinit.d enabled from /etc/slinit.d's boot is enabled.
+func TestIsEnabledAcrossDirs(t *testing.T) {
+	etc, lib := t.TempDir(), t.TempDir()
+	if err := os.WriteFile(filepath.Join(etc, "boot"), []byte("type = internal\nwaits-for.d = boot.d\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(lib, "chronyd"), []byte("type = internal\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dirs := []string{etc, lib}
+	if got := cmdIsEnabled(dirs, "", "chronyd"); got != 1 {
+		t.Errorf("before: %d, want 1 (disabled, not no-such-service)", got)
+	}
+	if err := os.MkdirAll(filepath.Join(etc, "boot.d"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../chronyd", filepath.Join(etc, "boot.d", "chronyd")); err != nil {
+		t.Fatal(err)
+	}
+	if got := cmdIsEnabled(dirs, "", "chronyd"); got != 0 {
+		t.Errorf("after: %d, want 0", got)
+	}
+}
+
+func TestStripScriptFlags(t *testing.T) {
+	rest, q, nb := stripScriptFlags([]string{"--quiet", "sshd", "--no-block"})
+	if len(rest) != 1 || rest[0] != "sshd" || !q || !nb {
+		t.Errorf("got %v %v %v", rest, q, nb)
 	}
 }
