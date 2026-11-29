@@ -821,6 +821,16 @@ service name or rejected.
     from other init systems without having to type the *kind*
     argument.
 
+**reboot** [**\--firmware-setup**] [**\--boot-loader-menu=**_SEC_] [**\--boot-loader-entry=**_NAME_|**help**] [**\--reboot-argument=**_ARG_]
+:   Say where the next boot goes, as **systemctl reboot** does (since
+    4.6.0): into the firmware's setup screen, into the boot loader's menu
+    for *SEC* seconds (or a Go duration), into one boot loader entry
+    (**help** lists them), or with *ARG* handed to the kernel for the boot
+    loader. Each is asked of **slinit-logind**(8) before the reboot, which
+    keeps it (EFI variables, */run/systemd/reboot-param*) and decides who
+    may; the reboot does not happen if one is refused. The menu and entry
+    need systemd-boot. Also accepted by **shutdown reboot**, with a time.
+
 **suspend** [**\--no-coordination**] [*STATE*]
 :   Put the system to sleep. Default *STATE* is **mem**
     (suspend-to-RAM, ACPI S3). Other kernel values: **freeze**

@@ -68,6 +68,11 @@ verified with `git tag -v`.
   `slinit-runner` where the kernel has pidfs. `sd_listen_fds` checks it
   when present, and unlike a pid it cannot be repeated by a pid
   namespace or a reuse.
+- **`slinitctl reboot --firmware-setup`, `--boot-loader-menu=`,
+  `--boot-loader-entry=` and `--reboot-argument=`**, as `systemctl reboot`
+  has them: each is asked of login1 before the reboot, which keeps it and
+  decides who may, and a refusal stops the reboot.
+  `--boot-loader-entry=help` lists the entries.
 - **`slinitctl try-restart`, `is-enabled` and `is-active`.** systemctl's
   verbs that package hooks and scripts use: `try-restart` (also
   `condrestart`) restarts a service only if it is started, so an upgrade

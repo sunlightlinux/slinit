@@ -631,6 +631,9 @@ Commands:
   halt | poweroff | reboot | kexec | softreboot
                            Shortcut for "shutdown <that kind>", taking
                            the same time argument and flags
+  reboot --firmware-setup | --boot-loader-menu=SEC | --boot-loader-entry=NAME|help
+         | --reboot-argument=ARG
+                           Where the next boot goes, asked of login1 first
   shutdown -c              Cancel scheduled shutdown
   shutdown --status        Show pending shutdown info
   trigger <service>        Trigger a triggered service
@@ -3245,8 +3248,15 @@ func cmdShutdownDispatch(conn net.Conn, args []string) error {
 	// second pass (positional type/time/message parsing) stays simple
 	// and can keep rejecting unknown tokens as typos.
 	rest := args[:0]
+	var targets rebootTargets
 	for i := 0; i < len(args); i++ {
 		a := args[i]
+		if ok, err := targets.parse(a); ok {
+			if err != nil {
+				return usagef("%v", err)
+			}
+			continue
+		}
 		switch {
 		case a == "-i" || a == "--interactive":
 			interactive = true
@@ -3334,6 +3344,21 @@ func cmdShutdownDispatch(conn net.Conn, args []string) error {
 	st, err := parseShutdownType(shutType)
 	if err != nil {
 		return err
+	}
+
+	// --firmware-setup, --boot-loader-menu=, --boot-loader-entry= and
+	// --reboot-argument= say where the next boot goes: a reboot's, so
+	// asked of login1 before it, and refused for anything else.
+	if targets.listEntry {
+		return applyRebootTargets(targets)
+	}
+	if targets.any() {
+		if st != service.ShutdownReboot {
+			return usagef("--firmware-setup, --boot-loader-menu, --boot-loader-entry and --reboot-argument are for a reboot")
+		}
+		if err := applyRebootTargets(targets); err != nil {
+			return err
+		}
 	}
 
 	// Kexec preflight: warn early if no kernel is loaded so the
