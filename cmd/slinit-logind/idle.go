@@ -125,7 +125,17 @@ func (m *manager) sessionIdle(rec SessionRecord, now time.Time) (bool, time.Time
 // cron job's session is open.
 func classCanIdle(class string) bool {
 	switch class {
-	case "", "user", "user-early", "user-incomplete", "greeter", "lock-screen":
+	case "", "user", "user-early", "user-light", "user-early-light", "greeter":
+		return true
+	}
+	return false
+}
+
+// classCanLock is SESSION_CLASS_CAN_LOCK: the sessions with a lock
+// screen of their own.
+func classCanLock(class string) bool {
+	switch class {
+	case "", "user", "user-early", "user-light", "user-early-light":
 		return true
 	}
 	return false
@@ -311,8 +321,8 @@ func (m *manager) runIdleAction(stop <-chan struct{}) {
 func (m *manager) idleSessionsToStop(recs []SessionRecord, now time.Time, after time.Duration) []string {
 	var out []string
 	for _, r := range recs {
-		switch r.Class {
-		case "", "user", "user-early":
+		switch r.Class { // SESSION_CLASS_CAN_STOP_ON_IDLE
+		case "", "user", "user-early", "user-light", "user-early-light":
 		default:
 			continue
 		}

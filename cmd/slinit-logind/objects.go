@@ -22,6 +22,7 @@ import (
 	"github.com/godbus/dbus/v5"
 	"github.com/godbus/dbus/v5/introspect"
 	"github.com/godbus/dbus/v5/prop"
+	"golang.org/x/sys/unix"
 )
 
 const (
@@ -200,6 +201,10 @@ func sessionPropValues(rec SessionRecord) map[string]any {
 		"IdleSinceHint":          uint64(0),
 		"IdleSinceHintMonotonic": uint64(0),
 		"LockedHint":             false,
+		"CanIdle":                classCanIdle(rec.Class),
+		"CanLock":                classCanLock(rec.Class),
+		"TimestampMonotonic":     createdAtMonotonic(rec.CreatedAt),
+		"LeaderPIDFDId":          pidfdID(rec.LeaderPID),
 		"Scope":                  rec.Scope,
 		"Desktop":                rec.Desktop,
 	}
@@ -216,6 +221,47 @@ func createdAtUS(s string) uint64 {
 	return uint64(t.UnixMicro())
 }
 
+// createdAtMonotonic is Timestamp on CLOCK_MONOTONIC, as systemd's
+// TimestampMonotonic: the session's age taken from now. 0 when unknown.
+func createdAtMonotonic(s string) uint64 {
+	t, err := time.Parse(time.RFC3339, s)
+	if err != nil || t.Unix() <= 0 {
+		return 0
+	}
+	var ts unix.Timespec
+	if unix.ClockGettime(unix.CLOCK_MONOTONIC, &ts) != nil {
+		return 0
+	}
+	mono := ts.Nano()/1000 - time.Since(t).Microseconds()
+	if mono <= 0 {
+		return 0
+	}
+	return uint64(mono)
+}
+
+// pidfdID is a process's pidfd inode id on pidfs (systemd's
+// LeaderPIDFDId), which unlike a pid names it for the life of the
+// system; 0 where there is no pidfs or the process is gone.
+func pidfdID(pid uint32) uint64 {
+	if pid == 0 {
+		return 0
+	}
+	fd, err := unix.PidfdOpen(int(pid), 0)
+	if err != nil {
+		return 0
+	}
+	defer unix.Close(fd)
+	var sfs unix.Statfs_t
+	if unix.Fstatfs(fd, &sfs) != nil || int64(sfs.Type) != 0x50494446 { // PID_FS_MAGIC
+		return 0
+	}
+	var st unix.Stat_t
+	if unix.Fstat(fd, &st) != nil {
+		return 0
+	}
+	return st.Ino
+}
+
 // sessionWritableProps are the ones a client may Set.
 var sessionWritableProps = map[string]bool{
 	"IdleHint": true, "LockedHint": true,
@@ -225,6 +271,7 @@ var sessionWritableProps = map[string]bool{
 // PropertiesChanged; everything else is fixed at creation.
 var sessionMutableProps = map[string]bool{
 	"Type": true, "Class": true, "Display": true, "TTY": true, // sessionsetters.go
+	"CanIdle": true, "CanLock": true, // follow Class
 	"Active": true, "State": true, "IdleHint": true,
 	"IdleSinceHint": true, "IdleSinceHintMonotonic": true, "LockedHint": true,
 }

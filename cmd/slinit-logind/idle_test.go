@@ -268,3 +268,26 @@ func TestStopIdleSession(t *testing.T) {
 		t.Errorf("infinity: %v %v", c.StopIdleSession, c.Warnings)
 	}
 }
+
+// CanIdle and CanLock follow systemd's session classes, and the session
+// object reports them with TimestampMonotonic and LeaderPIDFDId.
+func TestSessionCapabilityProps(t *testing.T) {
+	v := sessionPropValues(SessionRecord{ID: "c1", Class: "greeter", LeaderPID: uint32(os.Getpid()),
+		CreatedAt: time.Now().Add(-time.Minute).Format(time.RFC3339)})
+	if v["CanIdle"] != true || v["CanLock"] != false {
+		t.Errorf("greeter: CanIdle=%v CanLock=%v, want true false", v["CanIdle"], v["CanLock"])
+	}
+	if mono, _ := v["TimestampMonotonic"].(uint64); mono == 0 {
+		t.Error("TimestampMonotonic is 0 for a session a minute old")
+	}
+	if _, ok := v["LeaderPIDFDId"].(uint64); !ok {
+		t.Error("LeaderPIDFDId missing or not a uint64")
+	}
+	b := sessionPropValues(SessionRecord{ID: "c2", Class: "background"})
+	if b["CanIdle"] != false || b["CanLock"] != false {
+		t.Errorf("background: %v %v", b["CanIdle"], b["CanLock"])
+	}
+	if u := sessionPropValues(SessionRecord{ID: "c3"}); u["CanLock"] != true {
+		t.Error("a user session cannot lock")
+	}
+}

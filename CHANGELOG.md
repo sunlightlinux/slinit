@@ -272,6 +272,12 @@ verified with `git tag -v`.
   manager's `Reload` (root only), which answered success and re-read
   nothing: an edited `logind.conf` or `sleep.conf` needed a restart. The
   key watcher and the idle loop restart with the new settings.
+- **Session `CanIdle`, `CanLock`, `TimestampMonotonic` and
+  `LeaderPIDFDId`**, systemd 256's session properties, from the session
+  class as systemd decides them. The idle, stop-on-idle and type-change
+  rules now use systemd's exact class lists (the light classes count, a
+  lock screen and an incomplete session do not decide idleness, and a
+  background session cannot change its type).
 - **`ListSessionsEx`**, systemd 256's `ListSessions` with each session's
   leader, class, TTY and idleness, which newer `loginctl` asks first.
 - **`Seat.SwitchToNext` and `SwitchToPrevious` switch.** They answered

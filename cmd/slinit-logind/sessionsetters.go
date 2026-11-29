@@ -54,6 +54,7 @@ func (m *manager) updateSession(id string, edit func(*SessionRecord) *dbus.Error
 	}
 	for name, v := range map[string]any{
 		"Type": rec.Type, "Class": rec.Class, "Display": rec.Display, "TTY": rec.TTY,
+		"CanIdle": classCanIdle(rec.Class), "CanLock": classCanLock(rec.Class),
 	} {
 		m.setSessionPropIfChanged(id, name, v)
 	}
@@ -74,6 +75,14 @@ func (s *sessionObject) SetType(sender dbus.Sender, typ string) *dbus.Error {
 		return errNotControllerTo("type")
 	}
 	return s.m.updateSession(s.id, func(r *SessionRecord) *dbus.Error {
+		// SESSION_CLASS_CAN_CHANGE_TYPE: not a background or manager
+		// session, which nobody sits in front of.
+		switch r.Class {
+		case "", "user", "user-early", "user-light", "user-early-light", "greeter", "lock-screen":
+		default:
+			return dbus.NewError("org.freedesktop.DBus.Error.NotSupported",
+				[]any{fmt.Sprintf("Session class '%s' does not support changing type", r.Class)})
+		}
 		r.Type = typ
 		return nil
 	})
