@@ -42,8 +42,11 @@ func iocR(typ, nr, size uintptr) uintptr {
 
 // evdev event types and codes, from linux/input-event-codes.h.
 const (
+	evSyn = 0x00
 	evKey = 0x01
 	evSW  = 0x05
+
+	synDropped = 0x03
 
 	swLID  = 0x00
 	swDOCK = 0x05
@@ -120,7 +123,10 @@ func (w *buttonWatcher) Start() {
 	go w.run()
 }
 
-func (w *buttonWatcher) Stop() { close(w.stop) }
+func (w *buttonWatcher) Stop() {
+	close(w.stop)
+	w.forgetPresses()
+}
 
 // armHoldoff starts the holdoff window.
 func (w *buttonWatcher) armHoldoff() {
@@ -160,6 +166,7 @@ func (w *buttonWatcher) run() {
 		}
 
 		if time.Since(lastScan) >= rescanEvery {
+			w.forgetPresses()
 			for _, f := range files {
 				_ = f.Close()
 			}
@@ -230,6 +237,11 @@ func (w *buttonWatcher) drain(f *os.File) {
 // handle applies one event.
 func (w *buttonWatcher) handle(typ, code uint16, value int32) {
 	switch typ {
+	case evSyn:
+		// The kernel dropped events: key-ups among them, possibly.
+		if code == synDropped {
+			w.forgetPresses()
+		}
 	case evSW:
 		if code != swLID {
 			return
@@ -288,7 +300,9 @@ var longPressDuration = 5 * time.Second
 // long action instead — systemd's order, so a five-second hold of the
 // power key does not first suspend the machine it then powers off.
 func (w *buttonWatcher) keyDown(code uint16, k keyBinding) {
-	if k.long == actionIgnore {
+	// No long action, or the same one as the short (systemd skips the
+	// timer then too): act now.
+	if k.long == actionIgnore || k.long == k.short {
 		w.act(k.short, k.inhibitClass, k.name)
 		return
 	}
@@ -317,18 +331,38 @@ func (w *buttonWatcher) keyDown(code uint16, k keyBinding) {
 
 // keyUp runs the short action of a key with a long-press action, when
 // the hold was short.
+//
+// A release racing the timer at the five-second mark goes to the timer:
+// once it has fired, the entry is left for its callback, which runs the
+// long action. Deleting it here made neither action run.
 func (w *buttonWatcher) keyUp(code uint16, k keyBinding) {
-	if k.long == actionIgnore {
+	if k.long == actionIgnore || k.long == k.short {
 		return
 	}
 	w.mu.Lock()
 	t := w.pressed[code]
+	if t == nil || !t.Stop() {
+		w.mu.Unlock()
+		return // no press seen, or the long action has it
+	}
 	delete(w.pressed, code)
 	w.mu.Unlock()
-	if t == nil || !t.Stop() {
-		return // no press seen, or the long action already ran
-	}
 	w.act(k.short, k.inhibitClass, k.name)
+}
+
+// forgetPresses drops every key held down without acting on it: the
+// key-ups may never come (the devices are being reopened, one went away,
+// or the kernel dropped events), and a press left pending would turn the
+// next short press into the long action.
+func (w *buttonWatcher) forgetPresses() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for code, t := range w.pressed {
+		if t != nil {
+			t.Stop()
+		}
+		delete(w.pressed, code)
+	}
 }
 
 // lidClosed resolves which lid setting applies and acts on it.

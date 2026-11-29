@@ -992,9 +992,10 @@ on the console:
 */run/systemd/reboot-param*
 :   An argument for the next reboot (since 4.6.0), as systemd keeps it:
     **slinit-logind**(8)'s *SetRebootParameter* writes it, and PID 1
-    reads it as a shutdown starts and passes it to the kernel with
+    reads it as a reboot starts and passes it to the kernel with
     *LINUX_REBOOT_CMD_RESTART2*, unless the **reboot-argument** of the
-    service action that caused the reboot set one.
+    service action that caused the reboot set one. The file is removed
+    once read, so it applies to one reboot.
 
 */etc/elogind/system-sleep/*, */etc/systemd/system-sleep/*, */usr/lib/elogind/system-sleep/*, */usr/lib/systemd/system-sleep/*
 :   Scripts packages install for systemd's and elogind's sleep (since

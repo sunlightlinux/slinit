@@ -274,7 +274,7 @@ func pendingWritebackKB() (uint64, bool) {
 // This function should only be called when running as PID 1.
 // It does not return under normal circumstances.
 func Execute(shutdownType service.ShutdownType, logger *logging.Logger) {
-	loadRebootParam()
+	loadRebootParam(shutdownType)
 	// KillAllProcesses below will kill(-1, SIGKILL) every non-init process,
 	// including any shell that fork/exec'd us. When the session leader dies
 	// the kernel delivers SIGHUP to the rest of the session — us included.
@@ -445,7 +445,7 @@ func Execute(shutdownType service.ShutdownType, logger *logging.Logger) {
 // flow uses Execute instead, which stops services and unmounts before
 // the reboot syscall.
 func ExecuteForce(shutdownType service.ShutdownType, logger *logging.Logger) {
-	loadRebootParam()
+	loadRebootParam(shutdownType)
 	// Insurance against a session-leader SIGHUP if the caller ever ends
 	// up in a killed pgroup — cheap, harmless on PID 1.
 	signal.Ignore(syscall.SIGHUP, syscall.SIGTERM, syscall.SIGINT, syscall.SIGPIPE)
@@ -520,7 +520,7 @@ func ExecuteForce(shutdownType service.ShutdownType, logger *logging.Logger) {
 //
 // Caller: `slinitctl shutdown <type> --superfast`.
 func ExecuteImmediate(shutdownType service.ShutdownType, logger *logging.Logger) {
-	loadRebootParam()
+	loadRebootParam(shutdownType)
 	signal.Ignore(syscall.SIGHUP, syscall.SIGTERM, syscall.SIGINT, syscall.SIGPIPE)
 
 	// One line, because an operator reading the console afterwards
@@ -709,15 +709,22 @@ func SetRebootArgument(arg string) { rebootArgument.Store(&arg) }
 // ARG` write it, systemd-shutdown reads it. A var for the tests.
 var rebootParamPath = "/run/systemd/reboot-param"
 
-// loadRebootParam takes the argument from rebootParamPath when no
-// service action set one, which wins as the more specific request. Read
-// at the start of a shutdown, before /run is unmounted.
-func loadRebootParam() {
-	if rebootArg() != "" {
+// loadRebootParam takes the argument from rebootParamPath for a reboot
+// when no service action set one, which wins as the more specific
+// request. Read at the start of the shutdown, before /run is unmounted,
+// and consumed: the file is removed, so a parameter asked for once does
+// not ride along with every later reboot — /run survives a soft-reboot,
+// and a plain `reboot` days later must not boot into "recovery".
+func loadRebootParam(st service.ShutdownType) {
+	if st != service.ShutdownReboot {
 		return
 	}
 	b, err := os.ReadFile(rebootParamPath)
 	if err != nil {
+		return
+	}
+	_ = os.Remove(rebootParamPath)
+	if rebootArg() != "" {
 		return
 	}
 	if arg := strings.TrimSpace(string(b)); arg != "" {

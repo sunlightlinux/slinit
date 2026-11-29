@@ -351,13 +351,13 @@ whether anything else happened. There is one now.
 sleep asks PID 1 for its *hybrid* state: the image is written, then the
 machine suspends to RAM instead of powering off, and wakes from RAM, or
 from the image if power was lost. Suspend-then-hibernate suspends with
-the RTC alarm (*/sys/class/rtc/rtc0/wakealarm*) set to
-**HibernateDelaySec**; if the alarm is what woke the machine, judged on
-the time suspended by *CLOCK_BOOTTIME*, it hibernates, and a user who
+a wake alarm (a *CLOCK_BOOTTIME_ALARM* timer, as systemd's, which
+leaves any other RTC alarm alone) set to **HibernateDelaySec**; if the
+alarm is what woke the machine, it hibernates, and a user who
 wakes it first just has it back. *PrepareForSleep* brackets the whole
 operation once. *CanHybridSleep* needs hibernation and a *suspend* mode
 in */sys/power/disk*; *CanSuspendThenHibernate* a suspend state,
-hibernation and an RTC.
+hibernation and a wake alarm.
 
 ## sleep.conf
 
@@ -369,8 +369,8 @@ format (since 4.6.0):
 **AllowSuspendThenHibernate**=
 :   Whether each sleep is offered. A disallowed one answers *na* to its
     *Can...* query and *org.freedesktop.login1.SleepVerbNotSupported* to
-    the call, before anything is announced. The last two default to
-    whether both suspend and hibernation are allowed, as in systemd.
+    the call, before anything is announced. The last two also need both
+    suspend and hibernation allowed, as in systemd.
 
 **SuspendState**=
 :   The kernel states a suspend may use, in order of preference; the

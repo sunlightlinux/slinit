@@ -3,7 +3,6 @@ package main
 import (
 	"fmt"
 	"os"
-	"strconv"
 	"strings"
 	"time"
 
@@ -22,7 +21,7 @@ import (
 //
 //   - hybrid sleep asks PID 1 for its "hybrid" state, which writes the
 //     image and then suspends to RAM (pkg/shutdown);
-//   - suspend-then-hibernate suspends with the RTC alarm set to
+//   - suspend-then-hibernate suspends with a wake alarm at
 //     HibernateDelaySec, and if it is the alarm that woke the machine,
 //     hibernates. A user who wakes it first just has it back.
 
@@ -104,18 +103,15 @@ func (c *sleepConfig) parse(text, path string) {
 	c.Warnings = append(c.Warnings, bc.Warnings...)
 }
 
+// allowHybrid and allowSTH: the key when set, else yes — and in either
+// case only with both suspend and hibernation allowed, as systemd's
+// sleep_supported checks the operations they are made of.
 func (c sleepConfig) allowHybrid() bool {
-	if c.AllowHybridSleep != nil {
-		return *c.AllowHybridSleep
-	}
-	return c.AllowSuspend && c.AllowHibernation
+	return (c.AllowHybridSleep == nil || *c.AllowHybridSleep) && c.AllowSuspend && c.AllowHibernation
 }
 
 func (c sleepConfig) allowSTH() bool {
-	if c.AllowSuspendThenHibernate != nil {
-		return *c.AllowSuspendThenHibernate
-	}
-	return c.AllowSuspend && c.AllowHibernation
+	return (c.AllowSuspendThenHibernate == nil || *c.AllowSuspendThenHibernate) && c.AllowSuspend && c.AllowHibernation
 }
 
 // suspendState is the first SuspendState= the kernel offers, as in
@@ -129,18 +125,46 @@ func (c sleepConfig) suspendState() string {
 	return "mem"
 }
 
-// rtcWakeAlarmPath and powerDiskPath are sysfs; bootNow is the clock
-// that keeps counting through a suspend. Variables for the tests.
+// powerDiskPath and powerStatePath are sysfs. Variables for the tests.
 var (
-	rtcWakeAlarmPath = "/sys/class/rtc/rtc0/wakealarm"
-	powerDiskPath    = "/sys/power/disk"
-	powerStatePath   = "/sys/power/state"
-	bootNow          = func() time.Duration {
-		var ts unix.Timespec
-		_ = unix.ClockGettime(unix.CLOCK_BOOTTIME, &ts)
-		return time.Duration(ts.Nano())
-	}
+	powerDiskPath  = "/sys/power/disk"
+	powerStatePath = "/sys/power/state"
 )
+
+// armWakeAlarm arms a CLOCK_BOOTTIME_ALARM timer for d, as systemd's
+// suspend-then-hibernate does: the kernel programs the RTC to wake the
+// machine when it expires, alongside any other wake alarm rather than
+// over it (writing rtc0/wakealarm would cancel an rtcwake someone set),
+// and drops it if this daemon dies. fired reports whether it expired;
+// release closes it. A variable for the tests.
+var armWakeAlarm = func(d time.Duration) (fired func() bool, release func(), err error) {
+	fd, err := unix.TimerfdCreate(unix.CLOCK_BOOTTIME_ALARM, unix.TFD_NONBLOCK|unix.TFD_CLOEXEC)
+	if err != nil {
+		return nil, nil, err
+	}
+	its := unix.ItimerSpec{Value: unix.NsecToTimespec(d.Nanoseconds())}
+	if err := unix.TimerfdSettime(fd, 0, &its, nil); err != nil {
+		unix.Close(fd)
+		return nil, nil, err
+	}
+	fired = func() bool {
+		var buf [8]byte
+		n, err := unix.Read(fd, buf[:])
+		return err == nil && n == 8
+	}
+	return fired, func() { unix.Close(fd) }, nil
+}
+
+// wakeAlarmSupported probes for CLOCK_BOOTTIME_ALARM timers, which need
+// an RTC that can wake the machine (and CAP_WAKE_ALARM).
+var wakeAlarmSupported = func() bool {
+	fd, err := unix.TimerfdCreate(unix.CLOCK_BOOTTIME_ALARM, unix.TFD_CLOEXEC)
+	if err != nil {
+		return false
+	}
+	unix.Close(fd)
+	return true
+}
 
 // canHybrid: hibernation, and a "suspend" hibernation mode to use.
 func canHybrid() string {
@@ -172,38 +196,30 @@ func canSuspendThenHibernate() string {
 	if canSleep("mem") != "yes" && canSleep("freeze") != "yes" && canSleep("standby") != "yes" {
 		return "na"
 	}
-	if _, err := os.Stat(rtcWakeAlarmPath); err != nil {
+	if !wakeAlarmSupported() {
 		return "na"
 	}
 	return "yes"
 }
 
-// suspendThenHibernate is the sleep itself, run inside the handshake.
-// The alarm is cleared first (one already armed makes the write fail
-// with EBUSY) and after; whether the alarm is what woke the machine is
-// read off CLOCK_BOOTTIME, which counts the time suspended.
+// suspendThenHibernate is the sleep itself, run inside the handshake:
+// suspend with a wake alarm at delay, and hibernate if the alarm is what
+// ended the suspend. A user who woke the machine first just has it back.
 func (m *manager) suspendThenHibernate(state string, delay time.Duration) *dbus.Error {
-	secs := int64(delay / time.Second)
-	if secs < 1 {
-		secs = 1
-	}
-	_ = os.WriteFile(rtcWakeAlarmPath, []byte("0"), 0)
-	if err := os.WriteFile(rtcWakeAlarmPath, []byte("+"+strconv.FormatInt(secs, 10)), 0); err != nil {
-		return dbus.NewError("org.freedesktop.login1.SleepVerbNotSupported",
-			[]any{fmt.Sprintf("Cannot set the RTC alarm to come back and hibernate: %v", err)})
-	}
-	start := bootNow()
-	err := suspendViaInit(state)
-	_ = os.WriteFile(rtcWakeAlarmPath, []byte("0"), 0)
+	delay = max(delay, time.Second)
+	fired, release, err := armWakeAlarm(delay)
 	if err != nil {
+		return dbus.NewError("org.freedesktop.login1.SleepVerbNotSupported",
+			[]any{fmt.Sprintf("Cannot set a wake alarm to come back and hibernate: %v", err)})
+	}
+	defer release()
+	if err := suspendViaInit(state); err != nil {
 		return err
 	}
-	// A little slack: the alarm can fire a moment early by the kernel's
-	// clock, and nobody wakes a laptop by hand in the last few seconds.
-	if bootNow()-start < time.Duration(secs)*time.Second-5*time.Second {
-		return nil // woken by the user before the delay: stay up
+	if !fired() {
+		return nil // woken before the delay: stay up
 	}
-	fmt.Fprintf(os.Stderr, "slinit-logind: suspended for %s, hibernating\n", time.Duration(secs)*time.Second)
+	fmt.Fprintf(os.Stderr, "slinit-logind: suspended for %s, hibernating\n", delay)
 	return suspendViaInit("disk")
 }
 

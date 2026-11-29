@@ -329,3 +329,31 @@ func TestLongPress(t *testing.T) {
 		t.Errorf("long press: %q, want the hibernate alone", got)
 	}
 }
+
+// A press whose release never comes (events dropped, device reopened)
+// must not leave a pending long press for the next short one, and a key
+// whose long action is its short one acts at once.
+func TestLongPressForgotten(t *testing.T) {
+	prev := longPressDuration
+	longPressDuration = 100 * time.Millisecond
+	t.Cleanup(func() { longPressDuration = prev })
+	cfg := defaultButtonConfig()
+	cfg.SuspendKey = actionSuspend
+	cfg.SuspendKeyLongPress = actionHibernate
+	w, log := watcherWithStub(t, cfg)
+
+	w.handle(evKey, keySleep, 1)
+	w.handle(evSyn, synDropped, 0) // the key-up was among the dropped
+	time.Sleep(250 * time.Millisecond)
+	if got := calls(t, log); got != "" {
+		t.Errorf("a forgotten press acted: %q", got)
+	}
+
+	cfg.PowerKey = actionSuspend
+	cfg.PowerKeyLongPress = actionSuspend
+	w2, log2 := watcherWithStub(t, cfg)
+	w2.handle(evKey, keyPower, 1)
+	if got := calls(t, log2); !strings.Contains(got, " mem") {
+		t.Errorf("long == short did not act on key-down: %q", got)
+	}
+}

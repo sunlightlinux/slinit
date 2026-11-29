@@ -54,27 +54,38 @@ func TestRebootArgumentGoesToTheKernel(t *testing.T) {
 }
 
 // /run/systemd/reboot-param, which login1's SetRebootParameter writes,
-// supplies the argument when no service action set one; a service's
-// own argument wins.
+// supplies a reboot's argument when no service action set one, and is
+// consumed; a service's own argument wins; a poweroff leaves it alone.
 func TestRebootParamFile(t *testing.T) {
 	prev := rebootParamPath
 	rebootParamPath = filepath.Join(t.TempDir(), "reboot-param")
 	t.Cleanup(func() { rebootParamPath = prev; SetRebootArgument("") })
+	write := func() {
+		if err := os.WriteFile(rebootParamPath, []byte("bootloader\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	SetRebootArgument("")
-	loadRebootParam()
+	loadRebootParam(service.ShutdownReboot)
 	if rebootArg() != "" {
 		t.Fatal("no file, yet an argument")
 	}
-	if err := os.WriteFile(rebootParamPath, []byte("bootloader\n"), 0o644); err != nil {
-		t.Fatal(err)
+	write()
+	loadRebootParam(service.ShutdownPoweroff)
+	if rebootArg() != "" {
+		t.Error("a poweroff took the reboot parameter")
 	}
-	loadRebootParam()
+	loadRebootParam(service.ShutdownReboot)
 	if got := rebootArg(); got != "bootloader" {
 		t.Errorf("argument %q, want bootloader", got)
 	}
+	if _, err := os.Stat(rebootParamPath); !os.IsNotExist(err) {
+		t.Error("the parameter was not consumed: every later reboot would use it")
+	}
 	SetRebootArgument("recovery")
-	loadRebootParam()
+	write()
+	loadRebootParam(service.ShutdownReboot)
 	if got := rebootArg(); got != "recovery" {
 		t.Errorf("the service's argument was replaced by the file's: %q", got)
 	}

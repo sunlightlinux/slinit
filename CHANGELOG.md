@@ -114,7 +114,9 @@ verified with `git tag -v`.
   and the four `Handle*KeyLongPress=` were reported as `ignore` and not
   read. They now act: a key with a long-press action runs its short
   action on release, and its long action instead when held five seconds,
-  as systemd does. Like every handler they default to `ignore` here.
+  as systemd does. A press whose release is lost (events dropped, the
+  device reopened) is forgotten rather than left to turn the next short
+  press into the long action. Like every handler they default to `ignore` here.
 - **A laptop driving an external display counts as docked.** `Docked`
   was always false, and the lid consulted only the dock switch, which no
   USB-C or HDMI monitor reports, so with `HandleLidSwitch=suspend` closing
@@ -126,9 +128,11 @@ verified with `git tag -v`.
   takes the docked action.
 - **Reboot parameter.** `CanRebootParameter` and `SetRebootParameter` were
   missing. The parameter is kept in `/run/systemd/reboot-param`, as
-  systemd keeps it, and PID 1 now reads that file as a shutdown starts and
+  systemd keeps it, and PID 1 now reads that file as a reboot starts and
   passes the argument to the kernel with `LINUX_REBOOT_CMD_RESTART2`,
-  unless a service's `reboot-argument` set one. polkit's
+  unless a service's `reboot-argument` set one. The file is consumed, so
+  a parameter asked for once does not come back with every later reboot
+  (`/run` survives a soft-reboot). polkit's
   `set-reboot-parameter`, an administrator's by default.
 - **Reboot into the firmware setup.** `CanRebootToFirmwareSetup` and
   `SetRebootToFirmwareSetup` were missing, so Plasma's and GNOME's
@@ -176,7 +180,13 @@ verified with `git tag -v`.
   `AllowHybridSleep=`, `AllowSuspendThenHibernate=` take a sleep off the
   menu (`na`, and refused), `SuspendState=` picks the suspend state
   (default `mem standby freeze`, the first the kernel offers, where it
-  was always `mem`), `HibernateDelaySec=` defaults to 2 hours.
+  was always `mem`), `HibernateDelaySec=` defaults to 2 hours. The wake
+  alarm is a `CLOCK_BOOTTIME_ALARM` timer, as systemd's, so it does not
+  overwrite an `rtcwake` alarm and goes away if the daemon does.
+  `AllowHybridSleep=yes` and `AllowSuspendThenHibernate=yes` still need
+  both suspend and hibernation allowed. *Compat:* the `hybrid` state is
+  new in PID 1, and PID 1 is not restarted by an upgrade: until the
+  reboot, `HybridSleep` fails where it used to hibernate.
 - **`ListSessionsEx`**, systemd 256's `ListSessions` with each session's
   leader, class, TTY and idleness, which newer `loginctl` asks first.
 - **`Seat.SwitchToNext` and `SwitchToPrevious` switch.** They answered

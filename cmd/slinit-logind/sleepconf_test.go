@@ -1,8 +1,6 @@
 package main
 
 import (
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -24,9 +22,16 @@ func TestSleepConfigParse(t *testing.T) {
 	if c.HibernateDelay != 45*time.Minute || len(c.SuspendState) != 1 || c.SuspendState[0] != "freeze" {
 		t.Errorf("parsed %+v", c)
 	}
+	// An explicit yes does not override hibernation being off: the
+	// operation is made of a hibernation.
 	c.parse("[Sleep]\nAllowSuspendThenHibernate=yes\n", "t")
-	if !c.allowSTH() {
-		t.Error("an explicit AllowSuspendThenHibernate=yes was not honoured")
+	if c.allowSTH() {
+		t.Error("AllowSuspendThenHibernate=yes with AllowHibernation=no allowed it")
+	}
+	c = defaultSleepConfig()
+	c.parse("[Sleep]\nAllowHybridSleep=no\n", "t")
+	if c.allowHybrid() || !c.allowSTH() {
+		t.Error("AllowHybridSleep=no not honoured, or leaked into suspend-then-hibernate")
 	}
 }
 
@@ -66,36 +71,26 @@ func TestHybridSleepAsksForHybrid(t *testing.T) {
 	}
 }
 
-// fakeRTC gives the test a wakealarm file and a boot clock that jumps by
-// slept across the suspend.
-func fakeRTC(t *testing.T, slept time.Duration) string {
+// fakeAlarm stands in for the wake alarm: firing says whether it expired.
+func fakeAlarm(t *testing.T, firing bool) *bool {
 	t.Helper()
-	p := filepath.Join(t.TempDir(), "wakealarm")
-	if err := os.WriteFile(p, nil, 0o644); err != nil {
-		t.Fatal(err)
+	released := new(bool)
+	prev := armWakeAlarm
+	armWakeAlarm = func(d time.Duration) (func() bool, func(), error) {
+		return func() bool { return firing }, func() { *released = true }, nil
 	}
-	prevP, prevC := rtcWakeAlarmPath, bootNow
-	rtcWakeAlarmPath = p
-	calls := 0
-	bootNow = func() time.Duration {
-		calls++
-		if calls == 1 {
-			return time.Hour
-		}
-		return time.Hour + slept
-	}
-	t.Cleanup(func() { rtcWakeAlarmPath, bootNow = prevP, prevC })
-	return p
+	t.Cleanup(func() { armWakeAlarm = prev })
+	return released
 }
 
 // Woken by the alarm: hibernate. Woken by the user before it: stay up.
 func TestSuspendThenHibernate(t *testing.T) {
 	for _, c := range []struct {
-		slept     time.Duration
+		fired     bool
 		hibernate bool
-	}{{30 * time.Minute, true}, {3 * time.Minute, false}} {
+	}{{true, true}, {false, false}} {
 		log := stubSlinitctl(t, 0)
-		alarm := fakeRTC(t, c.slept)
+		released := fakeAlarm(t, c.fired)
 		cfg := defaultSleepConfig()
 		cfg.HibernateDelay = 30 * time.Minute
 		cfg.SuspendState = []string{"nosuchstate"} // falls back to mem
@@ -110,10 +105,10 @@ func TestSuspendThenHibernate(t *testing.T) {
 		}
 		hibernated := len(lines) == 2 && strings.HasSuffix(lines[1], " disk")
 		if hibernated != c.hibernate {
-			t.Errorf("slept %s: PID 1 asked %q, hibernate want %v", c.slept, lines, c.hibernate)
+			t.Errorf("alarm fired %v: PID 1 asked %q, hibernate want %v", c.fired, lines, c.hibernate)
 		}
-		if b, _ := os.ReadFile(alarm); string(b) != "0" {
-			t.Errorf("RTC alarm left as %q, want cleared", b)
+		if !*released {
+			t.Error("the wake alarm was not released")
 		}
 		if m.preparingForSleepNow() {
 			t.Error("still announced as preparing after the sleep")

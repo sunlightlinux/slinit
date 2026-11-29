@@ -94,7 +94,13 @@ func Suspend(state string, logger *logging.Logger) error {
 		if err != nil {
 			return fmt.Errorf("suspend: hybrid sleep: %w", err)
 		}
-		defer restore()
+		defer func() {
+			// Left at "suspend", every later plain hibernate would be a
+			// hybrid sleep and drain the battery: say so loudly.
+			if err := restore(); err != nil && logger != nil {
+				logger.Error("hybrid sleep: cannot restore the hibernation mode: %v", err)
+			}
+		}()
 	}
 	runSleepHook("pre", state, logger)
 	runSleepHookDirs("pre", state, logger)
@@ -128,7 +134,7 @@ func sleepOperationArg(state string) string {
 // offers with the current one in brackets, "[platform] shutdown reboot
 // suspend"; a mode it does not list is refused here rather than by an
 // EINVAL from the write.
-func setDiskMode(mode string) (func(), error) {
+func setDiskMode(mode string) (func() error, error) {
 	b, err := os.ReadFile(powerDiskPath)
 	if err != nil {
 		return nil, err
@@ -149,10 +155,11 @@ func setDiskMode(mode string) (func(), error) {
 	if err := os.WriteFile(powerDiskPath, []byte(mode), 0); err != nil {
 		return nil, err
 	}
-	return func() {
+	return func() error {
 		if prev != "" && prev != mode {
-			_ = os.WriteFile(powerDiskPath, []byte(prev), 0)
+			return os.WriteFile(powerDiskPath, []byte(prev), 0)
 		}
+		return nil
 	}, nil
 }
 
