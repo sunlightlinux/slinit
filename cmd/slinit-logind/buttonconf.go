@@ -134,9 +134,9 @@ func defaultButtonConfig() buttonConfig {
 		LidSwitchExternalPower: actionIgnore, LidSwitchDocked: actionIgnore,
 		LidSwitchIgnoreInhibited: true,
 		HoldoffTimeout:           30 * time.Second,
-		InhibitDelayMax: inhibitDelayMax,
-		IdleAction:      actionIgnore,
-		IdleActionSec:   30 * time.Minute,
+		InhibitDelayMax:          inhibitDelayMax,
+		IdleAction:               actionIgnore,
+		IdleActionSec:            30 * time.Minute,
 	}
 }
 
