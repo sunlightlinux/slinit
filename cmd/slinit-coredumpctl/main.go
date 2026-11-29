@@ -10,6 +10,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -62,18 +63,31 @@ A MATCH is a PID, a command name or an executable path.
 
 Options:
   -1                 show only the most recent crash
+  -n N               show at most the N most recent crashes
   -S, --since TIME   only crashes at or after TIME
+  -U, --until TIME   only crashes at or before TIME
   -r, --reverse      newest first
+  -F, --field FIELD  list the values FIELD (e.g. COREDUMP_EXE) takes
       --no-legend    do not print the column headers
+      --json=MODE    list as JSON: pretty, short or off
+  -q, --quiet        no informational messages or permission warning
   -o, --output FILE  write the core to FILE
+      --debugger DBG the debugger for debug (default $SYSTEMD_DEBUGGER, gdb)
+  -A, --debugger-arguments ARGS
+                     arguments to put before the executable
       --version      print the version
   -h, --help         show this help
 `
 
 type options struct {
-	one, reverse, noLegend bool
-	since                  time.Time
-	output                 string
+	one, reverse, noLegend, quiet bool
+	since, until                  time.Time
+	output                        string
+	limit                         int // -n; 0 for all
+	field                         string
+	json                          string // "", "short" or "pretty"
+	debugger                      string
+	debuggerArgs                  []string
 }
 
 func main() {
@@ -85,7 +99,7 @@ func main() {
 // does not.
 func parseArgs(args []string) (options, []string, error) {
 	var o options
-	var since string
+	var since, until, jsonMode, dbgArgs string
 	fs := flag.NewFlagSet("slinit-coredumpctl", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	fs.BoolVar(&o.one, "1", false, "")
@@ -96,6 +110,17 @@ func parseArgs(args []string) (options, []string, error) {
 	fs.StringVar(&since, "since", "", "")
 	fs.StringVar(&o.output, "o", "", "")
 	fs.StringVar(&o.output, "output", "", "")
+	fs.StringVar(&until, "U", "", "")
+	fs.StringVar(&until, "until", "", "")
+	fs.IntVar(&o.limit, "n", 0, "")
+	fs.BoolVar(&o.quiet, "q", false, "")
+	fs.BoolVar(&o.quiet, "quiet", false, "")
+	fs.StringVar(&o.field, "F", "", "")
+	fs.StringVar(&o.field, "field", "", "")
+	fs.StringVar(&jsonMode, "json", "off", "")
+	fs.StringVar(&o.debugger, "debugger", "", "")
+	fs.StringVar(&dbgArgs, "A", "", "")
+	fs.StringVar(&dbgArgs, "debugger-arguments", "", "")
 	var pos []string
 	for {
 		if err := fs.Parse(args); err != nil {
@@ -114,6 +139,24 @@ func parseArgs(args []string) (options, []string, error) {
 		}
 		o.since = t
 	}
+	if until != "" {
+		t, err := parseSince(until, now())
+		if err != nil {
+			return o, nil, fmt.Errorf("--until: %w", err)
+		}
+		o.until = t
+	}
+	if o.limit < 0 {
+		return o, nil, errors.New("-n must not be negative")
+	}
+	switch jsonMode {
+	case "off":
+	case "short", "pretty":
+		o.json = jsonMode
+	default:
+		return o, nil, fmt.Errorf("--json must be pretty, short or off, not %q", jsonMode)
+	}
+	o.debuggerArgs = strings.Fields(dbgArgs)
 	return o, pos, nil
 }
 
@@ -149,13 +192,20 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "slinit-coredumpctl: %v\n", err)
 		return 1
 	}
-	if denied > 0 {
+	if denied > 0 && !o.quiet {
 		fmt.Fprintf(stderr, "slinit-coredumpctl: %d crash record(s) in %s could not be read: permission denied; run as root to see every crash\n",
 			denied, storageDir)
 	}
-	entries = filter(entries, pos, o.since)
+	entries = filter(entries, pos, o.since, o.until)
+	if o.field != "" && verb != "list" {
+		fmt.Fprintln(stderr, "slinit-coredumpctl: --field only makes sense with list")
+		return 1
+	}
 	if len(entries) == 0 {
-		if len(pos) > 0 || !o.since.IsZero() {
+		if o.quiet {
+			return 1
+		}
+		if len(pos) > 0 || !o.since.IsZero() || !o.until.IsZero() {
 			fmt.Fprintln(stderr, "No match found.")
 		} else {
 			fmt.Fprintln(stderr, "No coredumps found.")
@@ -165,6 +215,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if o.one || verb == "dump" || verb == "debug" || verb == "gdb" {
 		entries = entries[len(entries)-1:]
 	}
+	if o.limit > 0 && len(entries) > o.limit {
+		entries = entries[len(entries)-o.limit:]
+	}
 	if o.reverse {
 		for i, j := 0, len(entries)-1; i < j; i, j = i+1, j-1 {
 			entries[i], entries[j] = entries[j], entries[i]
@@ -173,7 +226,17 @@ func run(args []string, stdout, stderr io.Writer) int {
 
 	switch verb {
 	case "list":
-		list(stdout, entries, o.noLegend)
+		switch {
+		case o.field != "":
+			if err := listField(stdout, entries, o.field); err != nil {
+				fmt.Fprintf(stderr, "slinit-coredumpctl: %v\n", err)
+				return 1
+			}
+		case o.json != "":
+			listJSON(stdout, entries, o.json == "pretty")
+		default:
+			list(stdout, entries, o.noLegend)
+		}
 	case "info":
 		for i, r := range entries {
 			if i > 0 {
@@ -187,7 +250,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 			return 1
 		}
 	default:
-		code, err := debug(entries[0], stderr)
+		code, err := debug(entries[0], o, stderr)
 		if err != nil {
 			fmt.Fprintf(stderr, "slinit-coredumpctl: %v\n", err)
 		}
@@ -232,12 +295,16 @@ func load(stderr io.Writer) ([]*coredump.Record, int, error) {
 	return out, denied, nil
 }
 
-// filter keeps the records at or after since that match any of matches
+// filter keeps the records between since and until (either zero for
+// unbounded) that match any of matches
 // (all of them when there are none).
-func filter(in []*coredump.Record, matches []string, since time.Time) []*coredump.Record {
+func filter(in []*coredump.Record, matches []string, since, until time.Time) []*coredump.Record {
 	var out []*coredump.Record
 	for _, r := range in {
 		if !since.IsZero() && r.Timestamp < uint64(since.UnixMicro()) {
+			continue
+		}
+		if !until.IsZero() && r.Timestamp > uint64(until.UnixMicro()) {
 			continue
 		}
 		ok := len(matches) == 0
@@ -335,6 +402,57 @@ func list(w io.Writer, rs []*coredump.Record, noLegend bool) {
 			r.PID, r.UID, r.GID, clean(strings.TrimPrefix(r.SignalName, "SIG")), coreState(r), exe)
 	}
 	tw.Flush()
+}
+
+// listField prints each distinct value field takes, in order of first
+// appearance, as coredumpctl -F does. Fields are the record's journal
+// names (COREDUMP_EXE, COREDUMP_UID, ...).
+func listField(w io.Writer, rs []*coredump.Record, field string) error {
+	seen := map[string]bool{}
+	known := false
+	for _, r := range rs {
+		b, _ := json.Marshal(r)
+		var m map[string]any
+		_ = json.Unmarshal(b, &m)
+		v, ok := m[field]
+		if !ok {
+			continue
+		}
+		known = true
+		s := clean(fmt.Sprint(v))
+		if !seen[s] {
+			seen[s] = true
+			fmt.Fprintln(w, s)
+		}
+	}
+	if !known {
+		return fmt.Errorf("no crash has a field %q", field)
+	}
+	return nil
+}
+
+// listJSON is list's table as JSON, with coredumpctl's keys (the column
+// names) and its time in microseconds since the epoch.
+func listJSON(w io.Writer, rs []*coredump.Record, pretty bool) {
+	type row struct {
+		Time     uint64 `json:"time"`
+		PID      int    `json:"pid"`
+		UID      uint32 `json:"uid"`
+		GID      uint32 `json:"gid"`
+		Sig      int    `json:"sig"`
+		Corefile string `json:"corefile"`
+		Exe      string `json:"exe"`
+		Size     uint64 `json:"size"`
+	}
+	rows := []row{}
+	for _, r := range rs {
+		rows = append(rows, row{r.Timestamp, r.PID, r.UID, r.GID, r.Signal, coreState(r), r.Exe, coreSize(r)})
+	}
+	enc := json.NewEncoder(w)
+	if pretty {
+		enc.SetIndent("", "\t")
+	}
+	_ = enc.Encode(rows)
 }
 
 func info(w io.Writer, r *coredump.Record) {
@@ -468,7 +586,14 @@ func dump(r *coredump.Record, output string, stdout io.Writer) error {
 
 // debug runs the debugger on the executable and the decompressed core,
 // kept in a private temporary file for the session.
-func debug(r *coredump.Record, stderr io.Writer) (int, error) {
+func debug(r *coredump.Record, o options, stderr io.Writer) (int, error) {
+	dbg := o.debugger
+	if dbg == "" {
+		dbg = os.Getenv("SYSTEMD_DEBUGGER")
+	}
+	if dbg == "" {
+		dbg = debugger
+	}
 	if r.Exe == "" {
 		return 1, fmt.Errorf("crash of PID %d has no executable path recorded", r.PID)
 	}
@@ -511,7 +636,14 @@ func debug(r *coredump.Record, stderr io.Writer) (int, error) {
 		return 1, fmt.Errorf("decompressing core: %w", err)
 	}
 
-	cmd := exec.Command(debugger, "-iex", "set auto-load off", exe, tmp.Name())
+	// coredumpctl's call, DEBUGGER [ARGS] EXE -c CORE, which gdb and lldb
+	// both take; gdb also gets auto-load turned off (see above).
+	argv := append([]string{}, o.debuggerArgs...)
+	if filepath.Base(dbg) == "gdb" {
+		argv = append(argv, "-iex", "set auto-load off")
+	}
+	argv = append(argv, exe, "-c", tmp.Name())
+	cmd := exec.Command(dbg, argv...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	// Ctrl-C belongs to the debugger, which uses it to interrupt.
 	signal.Ignore(syscall.SIGINT)
@@ -522,7 +654,7 @@ func debug(r *coredump.Record, stderr io.Writer) (int, error) {
 		return ee.ExitCode(), nil
 	}
 	if err != nil {
-		return 1, fmt.Errorf("running %s: %w", debugger, err)
+		return 1, fmt.Errorf("running %s: %w", dbg, err)
 	}
 	return 0, nil
 }

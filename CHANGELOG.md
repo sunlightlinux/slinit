@@ -58,6 +58,10 @@ verified with `git tag -v`.
   timeout is now pushed back to no sooner than the requested time from
   now, as are runtime-max and the watchdog while the service runs, as
   systemd does; functional case 348 covers it.
+- **`slinit-coredumpctl`: `--debugger`/`$SYSTEMD_DEBUGGER`, `-A`, `-U`/`--until`,
+  `-n`, `-F`/`--field`, `--json` and `-q`**, the coredumpctl options it
+  lacked. The debugger is now called as coredumpctl calls it, `EXE -c
+  CORE`, so lldb works too; gdb still gets `set auto-load off`.
 - **logind.conf `WallMessages=`** sets `EnableWallMessages`, defaulting to
   yes as in systemd; it was the last logind.conf key with an effect that
   slinit-logind did not read.

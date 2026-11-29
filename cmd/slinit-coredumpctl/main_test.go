@@ -134,7 +134,7 @@ func TestFilterAndMatch(t *testing.T) {
 		{[]string{"cat"}, base.Add(time.Minute), "30"},
 		{nil, base.Add(time.Minute), "20,30"},
 	} {
-		if got := pids(filter(recs, c.matches, c.since)); got != c.want {
+		if got := pids(filter(recs, c.matches, c.since, time.Time{})); got != c.want {
 			t.Errorf("filter(%q, %v) = %s, want %s", c.matches, c.since, got, c.want)
 		}
 	}
@@ -265,8 +265,8 @@ func TestDebugRunsDebuggerOnDecompressedCore(t *testing.T) {
 	f.add(t, 0, 100, "cat", "/usr/bin/cat (deleted)", []byte("the core"))
 	dir := t.TempDir()
 	log := filepath.Join(dir, "args")
-	script := filepath.Join(dir, "fakegdb")
-	os.WriteFile(script, []byte("#!/bin/sh\nprintf '%s|' \"$1\" \"$2\" \"$3\" > "+log+"\ncat \"$4\" >> "+log+"\nexit 3\n"), 0o755)
+	script := filepath.Join(dir, "gdb") // named gdb: it gets auto-load turned off
+	os.WriteFile(script, []byte("#!/bin/sh\nprintf '%s|' \"$1\" \"$2\" \"$3\" \"$4\" > "+log+"\ncat \"$5\" >> "+log+"\nexit 3\n"), 0o755)
 	old := debugger
 	debugger = script
 	t.Cleanup(func() { debugger = old })
@@ -278,7 +278,7 @@ func TestDebugRunsDebuggerOnDecompressedCore(t *testing.T) {
 		t.Fatalf("exit %d, want the debugger's 3 (%q)", code, errs)
 	}
 	b, _ := os.ReadFile(log)
-	if string(b) != "-iex|set auto-load off|/usr/bin/cat|the core" {
+	if string(b) != "-iex|set auto-load off|/usr/bin/cat|-c|the core" {
 		t.Fatalf("debugger saw %q", b)
 	}
 	if left, _ := os.ReadDir(tmp); len(left) != 0 {
@@ -324,5 +324,66 @@ func TestDumpCapsDecompression(t *testing.T) {
 	code, out, errs := runCtl("dump", "cat")
 	if code != 1 || !strings.Contains(errs, "more than 1000 bytes") || len(out) > 1001 {
 		t.Fatalf("%d, %d bytes out, %q", code, len(out), errs)
+	}
+}
+
+// --debugger picks another debugger, which gets coredumpctl's call
+// (ARGS EXE -c CORE) without gdb's auto-load option; -A puts arguments
+// first; $SYSTEMD_DEBUGGER is the default.
+func TestDebuggerOption(t *testing.T) {
+	f := newFixture(t)
+	f.add(t, 0, 100, "cat", "/usr/bin/cat", []byte("core"))
+	dir := t.TempDir()
+	log := filepath.Join(dir, "args")
+	script := filepath.Join(dir, "lldb")
+	os.WriteFile(script, []byte("#!/bin/sh\necho \"$@\" > "+log+"\n"), 0o755)
+	t.Setenv("TMPDIR", t.TempDir())
+
+	if code, _, errs := runCtl("--debugger", script, "-A", "-b -x", "debug", "cat"); code != 0 {
+		t.Fatalf("exit %d (%q)", code, errs)
+	}
+	b, _ := os.ReadFile(log)
+	if got := strings.TrimSpace(string(b)); !strings.HasPrefix(got, "-b -x /usr/bin/cat -c ") {
+		t.Errorf("debugger saw %q", got)
+	}
+	os.Remove(log)
+	t.Setenv("SYSTEMD_DEBUGGER", script)
+	if code, _, errs := runCtl("debug"); code != 0 {
+		t.Fatalf("SYSTEMD_DEBUGGER: exit %d (%q)", code, errs)
+	}
+	if _, err := os.Stat(log); err != nil {
+		t.Error("$SYSTEMD_DEBUGGER was not used")
+	}
+}
+
+// -U, -n, -F, --json and -q.
+func TestListOptions(t *testing.T) {
+	f := newFixture(t)
+	f.add(t, 0, 100, "cat", "/usr/bin/cat", []byte("a"))
+	f.add(t, 0, 200, "dog", "/usr/bin/dog", []byte("b"))
+	f.add(t, 5, 300, "cat", "/usr/bin/cat", []byte("c"))
+
+	_, out, _ := runCtl("-F", "COREDUMP_EXE")
+	if out != "/usr/bin/cat\n/usr/bin/dog\n" {
+		t.Errorf("-F COREDUMP_EXE: %q", out)
+	}
+	if code, _, _ := runCtl("info", "-F", "COREDUMP_EXE"); code == 0 {
+		t.Error("-F accepted with info")
+	}
+	_, out, _ = runCtl("-n", "1", "--json=short")
+	var rows []map[string]any
+	if err := json.Unmarshal([]byte(out), &rows); err != nil || len(rows) != 1 || rows[0]["pid"] != float64(300) {
+		t.Errorf("-n 1 --json=short: %q (%v)", out, err)
+	}
+	if code, _, errs := runCtl("-q", "list", "nomatch"); code != 1 || errs != "" {
+		t.Errorf("-q with no match: %d %q", code, errs)
+	}
+	// -U: two records are at base, the third five minutes later.
+	_, out, _ = runCtl("--no-legend", "-U", base.Format("2006-01-02 15:04:05"))
+	if n := strings.Count(out, "\n"); n != 2 {
+		t.Errorf("-U base: %d rows, want the 2 at base", n)
+	}
+	if code, _, _ := runCtl("--json=yaml"); code == 0 {
+		t.Error("--json=yaml accepted")
 	}
 }

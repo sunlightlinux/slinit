@@ -59,8 +59,10 @@ that way; a *MATCH* is compared with the unescaped path.
 
 **debug** [*MATCH*...], **gdb** [*MATCH*...]
 :   Decompress the most recent matching core to a private temporary
-    file and run **gdb -iex "set auto-load off"** *EXECUTABLE* *CORE* on
-    it, after the same size and free-space checks as **dump** (on the
+    file and run the debugger on it — **gdb -iex "set auto-load off"**
+    *EXECUTABLE* **-c** *CORE* by default; another debugger (**--debugger**,
+    or *$SYSTEMD_DEBUGGER*) gets *EXECUTABLE* **-c** *CORE*, as
+    coredumpctl calls it — after the same size and free-space checks as **dump** (on the
     temporary directory, *$TMPDIR* or */tmp*). The temporary file is
     removed when **gdb** exits, and its exit status is returned. Ctrl-C
     goes to **gdb**. Auto-loading is off because the files **gdb** would
@@ -80,8 +82,38 @@ Options may come before or after the command and the matches.
     systemd time span after a minus (*-1h*, *-2d 3h*), *YYYY-MM-DD*
     with an optional *HH:MM* or *HH:MM:SS*, or RFC 3339.
 
+**-U**, **--until** *TIME*
+:   Only crashes at or before *TIME*, in the forms **--since** takes
+    (since 4.6.0).
+
+**-n** *N*
+:   At most the *N* most recent crashes (since 4.6.0).
+
 **-r**, **--reverse**
 :   Newest first.
+
+**-F**, **--field** *FIELD*
+:   With **list**, print each distinct value *FIELD* takes instead of
+    the table, one per line: *COREDUMP_EXE*, *COREDUMP_COMM*,
+    *COREDUMP_UID*, *COREDUMP_SIGNAL_NAME* and the other journal names
+    of a record (since 4.6.0).
+
+**--json**=*pretty*|*short*|*off*
+:   With **list**, print the table as a JSON array, with coredumpctl's
+    keys: *time* (microseconds since the epoch), *pid*, *uid*, *gid*,
+    *sig*, *corefile*, *exe*, *size* (since 4.6.0).
+
+**-q**, **--quiet**
+:   No "No coredumps found." and no note about records the caller may
+    not read; the exit status still tells (since 4.6.0).
+
+**--debugger** *DEBUGGER*
+:   The debugger **debug** runs; the default is *$SYSTEMD_DEBUGGER*, or
+    **gdb** (since 4.6.0).
+
+**-A**, **--debugger-arguments** *ARGS*
+:   Arguments, split at blanks, put before the executable on the
+    debugger's command line (since 4.6.0).
 
 **--no-legend**
 :   Do not print the column headers.
