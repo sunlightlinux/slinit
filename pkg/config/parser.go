@@ -640,7 +640,8 @@ type ServiceDescription struct {
 	// PrivateTmp: replace /tmp and /var/tmp with per-service tmpfs.
 	// ProtectSystem: "" (off), "yes" (ro /usr,/boot,/efi),
 	//   "full" (yes + /etc), "strict" (whole / ro except
-	//   ReadWritePaths and /dev,/proc,/sys,/tmp,/var/tmp,/run).
+	//   ReadWritePaths, the service's own directories, and
+	//   /dev,/proc,/sys,/tmp,/var/tmp; /run is ro since 4.6.0).
 	// ReadOnlyPaths/ReadWritePaths: explicit per-path overrides applied
 	//   after ProtectSystem. Order matters: ReadWritePaths override
 	//   ProtectSystem ro; ReadOnlyPaths add further ro on top.

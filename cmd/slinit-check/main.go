@@ -275,6 +275,8 @@ func main() {
 		errors += e
 		warnings += w
 
+		warnings += checkStrictRun(desc, name)
+
 		// Check chroot path
 		if desc.Chroot != "" {
 			if info, err := os.Stat(desc.Chroot); err != nil {
@@ -826,6 +828,39 @@ func checkRunAs(desc *config.ServiceDescription, name string) (int, int) {
 		return 0, 1
 	}
 	return 0, 0
+}
+
+// checkStrictRun warns about a pid-file the daemon cannot write: under
+// protect-system=strict /run is read-only (since 4.6.0, as in systemd
+// 263) except for the service's runtime-directory and its
+// read-write-paths, and a forking daemon writing its pid file elsewhere
+// in /run fails to start. Returns the number of warnings.
+func checkStrictRun(desc *config.ServiceDescription, name string) int {
+	if desc.ProtectSystem != "strict" || desc.PIDFile == "" {
+		return 0
+	}
+	pid := filepath.Clean(desc.PIDFile)
+	if !strings.HasPrefix(pid, "/run/") && !strings.HasPrefix(pid, "/var/run/") {
+		return 0
+	}
+	pid = strings.Replace(pid, "/var/run/", "/run/", 1)
+	under := func(dir string) bool {
+		dir = filepath.Clean(dir)
+		return pid == dir || strings.HasPrefix(pid, dir+"/")
+	}
+	for _, d := range desc.RuntimeDirs {
+		if under(filepath.Join("/run", d)) {
+			return 0
+		}
+	}
+	for _, d := range desc.ReadWritePaths {
+		if under(strings.Replace(filepath.Clean(d), "/var/run", "/run", 1)) {
+			return 0
+		}
+	}
+	fmt.Fprintf(os.Stderr, "  WARNING [%s]: pid-file %s is under /run, which protect-system = strict "+
+		"makes read-only: add a runtime-directory for it, or a read-write-paths entry\n", name, desc.PIDFile)
+	return 1
 }
 
 // checkNamespaceConfig validates namespace-related settings for consistency.

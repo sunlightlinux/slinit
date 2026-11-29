@@ -37,7 +37,9 @@ verified with `git tag -v`.
   systemd makes them; a `state-directory` under strict used to be
   read-only, and a `runtime-directory` worked only because all of `/run`
   was. *Compat:* a strict service that writes elsewhere under `/run`
-  needs a `runtime-directory` or a `read-write-paths` entry.
+  needs a `runtime-directory` or a `read-write-paths` entry;
+  `slinit-check` warns about a `pid-file` under `/run` that neither
+  covers, the usual case of a forking daemon.
 
 ### Added
 
