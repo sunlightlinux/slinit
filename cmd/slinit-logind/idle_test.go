@@ -240,3 +240,31 @@ func TestBackgroundSessionDoesNotBlockIdle(t *testing.T) {
 		t.Error("a busy user session did not keep it awake")
 	}
 }
+
+func TestStopIdleSession(t *testing.T) {
+	now := idleWorld(t)
+	m := &manager{inhibitors: newInhibitRegistry()}
+	putSession(t, SessionRecord{ID: "c1", UserID: 1000, Type: "wayland"})
+	putSession(t, SessionRecord{ID: "c2", UserID: 1001, Type: "wayland"})
+	putSession(t, SessionRecord{ID: "c3", UserID: 102, Type: "wayland", Class: "greeter"})
+	m.setIdleHint("c1", true)
+	m.setIdleHint("c3", true)
+	recs := loadSessionRecords()
+	if got := m.idleSessionsToStop(recs, now.Add(10*time.Minute), time.Hour); len(got) != 0 {
+		t.Errorf("stopped before the hour: %v", got)
+	}
+	got := m.idleSessionsToStop(recs, now.Add(2*time.Hour), time.Hour)
+	if len(got) != 1 || got[0] != "c1" {
+		t.Errorf("stopped %v, want only the idle user session c1 (c2 busy, c3 a greeter)", got)
+	}
+
+	c := defaultButtonConfig()
+	c.parse("[Login]\nStopIdleSessionSec=1h\n", "t")
+	if c.StopIdleSession != time.Hour {
+		t.Errorf("parsed %v", c.StopIdleSession)
+	}
+	c.parse("[Login]\nStopIdleSessionSec=infinity\n", "t")
+	if c.StopIdleSession != 0 || len(c.Warnings) != 0 {
+		t.Errorf("infinity: %v %v", c.StopIdleSession, c.Warnings)
+	}
+}

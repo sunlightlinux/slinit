@@ -505,6 +505,11 @@ with it.
     what the action would do (*sleep*, or *shutdown*) skips it, and a
     *block* lock on *idle* keeps the machine from counting as idle at all.
 
+**StopIdleSessionSec**=
+:   End a user session (not a greeter or lock screen) once it has been
+    idle (see **Idleness**) that long, as *TerminateSession* would
+    (since 4.6.0). Default *infinity*, never.
+
 The timeouts take systemd's time spans (*30min*, *1h 30s*), a bare
 number of seconds, or a Go duration such as *1500ms*.
 

@@ -286,7 +286,12 @@ var managerPropSpec = []managerProp{
 	{Name: "UserTasksMax", Sig: "t", Emit: "const",
 		Get: func(m *manager) any { return infinity }},
 	{Name: "StopIdleSessionUSec", Sig: "t", Emit: "const",
-		Get: func(m *manager) any { return infinity }},
+		Get: func(m *manager) any {
+			if d := m.buttonCfg().StopIdleSession; d > 0 {
+				return uint64(d / time.Microsecond)
+			}
+			return infinity
+		}},
 }
 
 // managerPropByName indexes the spec for Get/Set lookups.

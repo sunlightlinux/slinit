@@ -1011,8 +1011,9 @@ func main() {
 	buttons := newButtonWatcher(m, m.buttons)
 	buttons.Start()
 	defer buttons.Stop()
-	// IdleAction, when one is configured; nothing polls otherwise.
-	if m.buttons.IdleAction != actionIgnore {
+	// IdleAction and StopIdleSessionSec=, when configured; nothing
+	// polls otherwise.
+	if m.buttons.IdleAction != actionIgnore || m.buttons.StopIdleSession > 0 {
 		stopIdle := make(chan struct{})
 		defer close(stopIdle)
 		go m.runIdleAction(stopIdle)

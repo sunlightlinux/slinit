@@ -69,7 +69,8 @@ verified with `git tag -v`.
   the `self`/`auto` session paths report the live hints instead of
   "not idle, not locked" (and store a `LockedHint` written there, which
   they used to drop). Background sessions do not count, as in systemd. `logind.conf` timeouts also accept systemd's
-  time spans (`30min`).
+  time spans (`30min`). `StopIdleSessionSec=` ends a user session idle
+  that long, as `TerminateSession` would; default `infinity`.
 - **`enable-linger` is kept, and logind.conf's logout clean-up is read.**
   `SetUserLinger` answered success and stored nothing; linger is now an
   empty file per user under `/var/lib/systemd/linger`, as systemd keeps

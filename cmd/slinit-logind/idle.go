@@ -262,8 +262,8 @@ func (m *manager) publishIdle(recs []SessionRecord) {
 // also bounds how stale a text session's IdleHint property gets.
 var idleActionPoll = 30 * time.Second
 
-// runIdleAction is the IdleAction loop, started only when an action is
-// configured: with none, nothing polls.
+// runIdleAction is the IdleAction and StopIdleSessionSec= loop, started
+// only when one of them is configured: with neither, nothing polls.
 //
 // The timing is systemd's (manager_dispatch_idle_action): the action runs
 // once the machine has been idle for IdleActionSec, counted from the
@@ -273,7 +273,13 @@ var idleActionPoll = 30 * time.Second
 // "idle since" means for a machine with no session at all.
 func (m *manager) runIdleAction(stop <-chan struct{}) {
 	cfg := m.buttonCfg()
-	poll := min(idleActionPoll, max(cfg.IdleActionSec/2, time.Second))
+	poll := idleActionPoll
+	if cfg.IdleAction != actionIgnore {
+		poll = min(poll, max(cfg.IdleActionSec/2, time.Second))
+	}
+	if cfg.StopIdleSession > 0 {
+		poll = min(poll, max(cfg.StopIdleSession/2, time.Second))
+	}
 	notBefore := idleNow()
 	t := time.NewTicker(poll)
 	defer t.Stop()
@@ -283,12 +289,38 @@ func (m *manager) runIdleAction(stop <-chan struct{}) {
 			return
 		case <-t.C:
 		}
-		m.publishIdle(loadSessionRecords())
-		if m.idleActionDue(idleNow(), notBefore, cfg.IdleActionSec) {
+		recs := loadSessionRecords()
+		m.publishIdle(recs)
+		if cfg.StopIdleSession > 0 {
+			for _, id := range m.idleSessionsToStop(recs, idleNow(), cfg.StopIdleSession) {
+				fmt.Fprintf(os.Stderr, "slinit-logind: session %s idle for %s, stopping it (StopIdleSessionSec)\n",
+					id, cfg.StopIdleSession)
+				_ = m.terminateSession(id)
+			}
+		}
+		if cfg.IdleAction != actionIgnore && m.idleActionDue(idleNow(), notBefore, cfg.IdleActionSec) {
 			m.performIdleAction(cfg.IdleAction)
 			notBefore = idleNow()
 		}
 	}
+}
+
+// idleSessionsToStop picks the sessions StopIdleSessionSec= ends: user
+// sessions (systemd's SESSION_CLASS_CAN_STOP_ON_IDLE — not a greeter or
+// a lock screen, which are idle by nature) idle for at least after.
+func (m *manager) idleSessionsToStop(recs []SessionRecord, now time.Time, after time.Duration) []string {
+	var out []string
+	for _, r := range recs {
+		switch r.Class {
+		case "", "user", "user-early":
+		default:
+			continue
+		}
+		if idle, since := m.sessionIdle(r, now); idle && !since.IsZero() && now.Sub(since) >= after {
+			out = append(out, r.ID)
+		}
+	}
+	return out
 }
 
 // idleActionDue is the decision runIdleAction makes on each tick.

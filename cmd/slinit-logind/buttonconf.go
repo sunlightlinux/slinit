@@ -78,6 +78,10 @@ type buttonConfig struct {
 	IdleAction    buttonAction
 	IdleActionSec time.Duration
 
+	// StopIdleSession ends a user session idle that long; 0 is
+	// systemd's "infinity", never.
+	StopIdleSession time.Duration
+
 	// What a logout cleans up (cleanup.go). KillExcludeUsers nil means
 	// unset, which systemd reads as "root".
 	KillUserProcesses bool
@@ -184,6 +188,12 @@ func (c *buttonConfig) parse(text, path string) {
 			c.IdleAction = c.action(value, key, where)
 		case "IdleActionSec":
 			c.IdleActionSec = c.seconds(value, key, where, c.IdleActionSec)
+		case "StopIdleSessionSec":
+			if strings.EqualFold(value, "infinity") {
+				c.StopIdleSession = 0
+			} else {
+				c.StopIdleSession = c.seconds(value, key, where, c.StopIdleSession)
+			}
 		case "KillUserProcesses":
 			c.KillUserProcesses = c.boolean(value, key, where, c.KillUserProcesses)
 		case "RemoveIPC":
