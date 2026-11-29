@@ -121,7 +121,7 @@ func defaultButtonConfig() buttonConfig {
 		HibernateKey: actionIgnore, RebootKey: actionIgnore,
 		PowerKeyLongPress: actionIgnore, SuspendKeyLongPress: actionIgnore,
 		HibernateKeyLongPress: actionIgnore, RebootKeyLongPress: actionIgnore,
-		LidSwitch: actionIgnore,
+		LidSwitch:              actionIgnore,
 		LidSwitchExternalPower: actionIgnore, LidSwitchDocked: actionIgnore,
 		HoldoffTimeout:  30 * time.Second,
 		InhibitDelayMax: inhibitDelayMax,
