@@ -717,8 +717,7 @@ var commands = map[string]cmdArity{
 
 	"start": svcArg, "wake": svcArg, "stop": svcArg, "release": svcArg,
 	"restart": svcArg, "is-started": svcArg, "is-failed": svcArg,
-	"try-restart": svcArg, "condrestart": svcArg, "is-active": svcArg,
-	"is-enabled": svcArg,
+	"try-restart": svcArg, "condrestart": svcArg, "is-active": svcArg, "is-enabled": svcArg,
 	"trigger": svcArg, "untrigger": svcArg, "pause": svcArg,
 	"continue": svcArg, "cont": svcArg, "freeze": svcArg, "thaw": svcArg,
 	"once": svcArg, "reload": svcArg, "reload-signal": svcArg,
