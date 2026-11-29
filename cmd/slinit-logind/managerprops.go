@@ -218,12 +218,12 @@ var managerPropSpec = []managerProp{
 		Get: func(m *manager) any { return infinity }},
 
 	// Shutdown/sleep progress. These flip while the daemon coordinates
-	// the transition; we perform no coordination (no PrepareForSleep /
-	// PrepareForShutdown signal yet), so they're constantly false.
-	{Name: "PreparingForShutdown", Sig: "b", Emit: "false",
-		Get: func(m *manager) any { return false }},
-	{Name: "PreparingForShutdownWithMetadata", Sig: "a{sv}", Emit: "false",
-		Get: func(m *manager) any { return map[string]dbus.Variant{} }},
+	// the transition (shutdown.go, sleep.go), and announceShutdown /
+	// announceSleep emit PropertiesChanged for them by hand.
+	{Name: "PreparingForShutdown", Sig: "b", Emit: "true",
+		Get: func(m *manager) any { p, _ := m.preparingForShutdownNow(); return p }},
+	{Name: "PreparingForShutdownWithMetadata", Sig: "a{sv}", Emit: "true",
+		Get: func(m *manager) any { return preparingMetadata(m.preparingForShutdownNow()) }},
 	{Name: "PreparingForSleep", Sig: "b", Emit: "false",
 		Get: func(m *manager) any { return m.preparingForSleepNow() }},
 

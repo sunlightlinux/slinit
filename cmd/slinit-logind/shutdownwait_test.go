@@ -52,7 +52,7 @@ func countPidfds(t *testing.T) int {
 	return n
 }
 
-// runShutdown started slinit-shutdown and never waited for it. When the
+// runShutdown (now execShutdown) started slinit-shutdown and never waited for it. When the
 // request does not take the machine down (slinit-shutdown refused, or
 // failed), each power-key press or PowerOff/Reboot call left a zombie
 // child of logind for good, and a pidfd that only a garbage collection
@@ -66,8 +66,9 @@ func TestRunShutdownReapsItsChild(t *testing.T) {
 	zombies, pidfds := zombieChildren(t), countPidfds(t)
 	const rounds = 50
 	for i := 0; i < rounds; i++ {
-		if err := runShutdown("reboot"); err != nil {
-			t.Fatal(err)
+		// /bin/false refuses: the error is the point of waiting.
+		if err := execShutdown(slinitctlPath, "reboot"); err == nil {
+			t.Fatal("execShutdown: a refused shutdown reported success")
 		}
 	}
 	var z, p int

@@ -305,11 +305,11 @@ func (w *buttonWatcher) act(action buttonAction, inhibitClass, what string) {
 	case actionLock:
 		err = w.m.lockAllSessions(true)
 	case actionPoweroff:
-		err = runShutdown("poweroff")
+		err = w.m.shutdown("poweroff")
 	case actionReboot:
-		err = runShutdown("reboot")
+		err = w.m.shutdown("reboot")
 	case actionHalt:
-		err = runShutdown("halt")
+		err = w.m.shutdown("halt")
 	case actionSuspend:
 		err = w.m.sleep(sleepVerb{"Suspend", "mem"})
 	case actionHibernate:

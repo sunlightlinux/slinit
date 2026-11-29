@@ -24,6 +24,23 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+### Added
+
+- **`slinit-logind` announces a shutdown before it happens.** `PowerOff`,
+  `Reboot` and `Halt`, and a power key bound to one of them, now emit
+  `PrepareForShutdown(true)` and `PrepareForShutdownWithMetadata` (with the
+  kind under `"type"`), wait for `delay` inhibitors on `shutdown` up to
+  `InhibitDelayMaxSec`, and only then hand the request to PID 1. This is
+  the warning session managers save their state on; until now nothing was
+  announced, a `delay` lock on `shutdown` guarded nothing, and
+  `PreparingForShutdown` was always false. The method replies once the
+  warning is out, as systemd-logind's does. If PID 1 refuses the request
+  the warning is withdrawn with `PrepareForShutdown(false)`; that refusal
+  used to be lost, since `slinit-shutdown` was started and never waited
+  for. A second request while one is under way is refused with
+  `OperationInProgress`. The three signals are now listed in the
+  manager's introspection data, with `SeatRemoved`.
+
 ## [4.5.1] — 2026-11-29
 
 **polkitd reaches the systemd1 stub.** A new bus policy lets polkitd ask

@@ -266,6 +266,36 @@ suspend-then-hibernate needs an RTC alarm to come back and finish; doing
 something else under those names is how a laptop loses work, so they are
 honest aliases rather than emulations.
 
+## Shutdown
+
+*PowerOff*, *Reboot* and *Halt*, and the power key bound to one of
+them, take the shutdown half of the same sequence (since 4.6.0):
+
+1. a *block* inhibitor on *shutdown* refuses the call, unless the caller
+   may override it (see **Who may call what**);
+2. *PrepareForShutdown(true)* and *PrepareForShutdownWithMetadata(true,
+   {"type": KIND})* are emitted, KIND being *poweroff*, *reboot* or
+   *halt*, and the *PreparingForShutdown* and
+   *PreparingForShutdownWithMetadata* properties change with them;
+3. the method replies, as systemd-logind's does, and in the background
+   *delay* inhibitors on *shutdown* are waited out, capped by
+   **InhibitDelayMaxSec**;
+4. **slinit-shutdown** hands the request to PID 1.
+
+This is the one warning a desktop gets: session managers save their
+state on it, and a client that needs the time holds a *delay* lock on
+*shutdown* until it is done. Before 4.6.0 nothing was announced and such
+a lock guarded nothing.
+
+If PID 1 refuses the request, *PrepareForShutdown(false)* withdraws the
+warning, so no client stays in "about to go down" mode on a machine that
+is staying up. One shutdown runs at a time: a second request while one
+is under way is refused with *org.freedesktop.login1.OperationInProgress*.
+
+A shutdown asked of PID 1 directly — **slinitctl reboot**,
+**slinit-shutdown**, a scheduled shutdown firing — does not pass through
+this daemon and is not announced.
+
 ## Inhibitors
 
 *Inhibit(what, who, why, mode)* returns a descriptor. The lock lasts
@@ -284,11 +314,11 @@ sees *PrepareForSleep(true)*, then closes the descriptor to say it is
 done — which is why closure is detected per sleep rather than per
 session.
 
-Enforcement covers sleep and the key handlers below, and a *block* lock
-on *shutdown* refuses a power-off or reboot asked for by a user other
-than root (see **Who may call what**). Otherwise *shutdown* and *idle*
-locks are recorded and reported but not enforced; **loginctl
-list-inhibitors** shows them.
+Enforcement covers sleep, shutdown and the key handlers below: a *delay*
+lock on *shutdown* holds back a power-off, reboot or halt asked of this
+daemon, and a *block* lock refuses one asked for by a user other than
+root (see **Who may call what**). *idle* locks are recorded and reported;
+**loginctl list-inhibitors** shows them.
 
 # CONFIGURATION
 
@@ -334,7 +364,7 @@ with it.
     Opening the lid clears the window early.
 
 **InhibitDelayMaxSec**=
-:   How long a sleep waits for *delay* inhibitors to clear. Default 5,
+:   How long a sleep or a shutdown waits for *delay* inhibitors to clear. Default 5,
     matching systemd, because lockers are written against that number.
     Timing out proceeds with the sleep: a locker that crashed holding a
     lock must not keep a lid-shut laptop awake. Until 4.0.3 the value was

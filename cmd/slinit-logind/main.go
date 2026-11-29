@@ -25,8 +25,11 @@
 // Hibernate, HybridSleep, SuspendThenHibernate and Sleep all take that
 // path; none of them writes /sys/power/state here any more.
 //
-// Not yet: PrepareForShutdown (the shutdown half of the same
-// handshake), and the CreateSession / ReleaseSession / ActivateSession
+// PowerOff, Reboot and Halt take the shutdown half of the same
+// handshake (shutdown.go): PrepareForShutdown, then delay locks on
+// "shutdown", then PID 1.
+//
+// Not yet: the CreateSession / ReleaseSession / ActivateSession
 // methods PAM invokes, which land alongside the pam_slinit.so module.
 package main
 
@@ -159,6 +162,12 @@ type manager struct {
 	// preparingForSleep backs the PreparingForSleep property while a
 	// sleep handshake is in flight. Guarded by mu.
 	preparingForSleep bool
+
+	// preparingForShutdown backs PreparingForShutdown from the moment
+	// PrepareForShutdown(true) goes out (shutdown.go); shutdownType is
+	// the kind of shutdown it announced. Guarded by mu.
+	preparingForShutdown bool
+	shutdownType         string
 
 	// sleeping is set while a sleep handshake runs, so another one asked
 	// for meanwhile is refused (sleep.go). Guarded by mu.
@@ -525,13 +534,13 @@ func hasPrefix(s, prefix string) bool {
 // caller; interactive lets polkit's agent prompt. Errors are surfaced as
 // org.freedesktop.login1.Error.OperationInProgress so clients get a
 // standard failure code. The power and lid keys reach the same actions
-// through runShutdown and m.sleep directly, so they are not affected.
+// through m.shutdown and m.sleep directly, so they are not affected.
 func (m *manager) shutdownAs(sender dbus.Sender, verb string, interactive bool) *dbus.Error {
 	if err := m.authorizePower(sender, verb, interactive); err != nil {
 		return err
 	}
 	m.noteUserPower(sender, verb)
-	return runShutdown(verb)
+	return m.shutdown(verb)
 }
 
 func (m *manager) sleepAs(sender dbus.Sender, v sleepVerb, interactive bool) *dbus.Error {
@@ -792,53 +801,6 @@ func readJSON(path string, out interface{}) bool {
 		return false
 	}
 	return json.Unmarshal(b, out) == nil
-}
-
-// runShutdown execs slinit-shutdown for the given action. Errors are
-// mapped to a systemd-compatible D-Bus error name.
-//
-// The verb-to-flag mapping matters: slinit-shutdown parses its argv
-// as short/long flags (`-r`, `--reboot`, `-p`, ...), NOT as
-// systemctl-style verbs (`slinit-shutdown reboot` prints
-// "Unrecognized option: reboot" and exits non-zero). An earlier
-// revision passed verbs; slinit-shutdown ran, failed the parse, and
-// exited fast — but exec.Command.Start() only reports fork/exec
-// errors, not the child's exit status, so the D-Bus call still
-// returned success. XFCE's Restart button would then trigger
-// `xfce4-session` to close (thinking the reboot was in flight) but
-// the machine stayed up, so the user got a silent logout instead of
-// a reboot. Map verbs to the actual flags to fix that.
-func runShutdown(verb string) *dbus.Error {
-	bin := slinitctlPath
-	if bin == "" {
-		p, err := exec.LookPath("slinit-shutdown")
-		if err != nil {
-			return dbus.NewError("org.freedesktop.login1.OperationInProgress",
-				[]interface{}{"slinit-shutdown not found: " + err.Error()})
-		}
-		bin = p
-	}
-	var flag string
-	switch verb {
-	case "reboot":
-		flag = "-r"
-	case "halt":
-		flag = "-h"
-	case "poweroff":
-		flag = "-p"
-	default:
-		return dbus.NewError("org.freedesktop.login1.OperationInProgress",
-			[]interface{}{"unknown shutdown verb: " + verb})
-	}
-	cmd := exec.Command(bin, flag)
-	if err := cmd.Start(); err != nil {
-		return dbus.NewError("org.freedesktop.login1.OperationInProgress",
-			[]interface{}{err.Error()})
-	}
-	// Reap it: a request that does not take the machine down would
-	// otherwise leave a zombie, and a pidfd until a garbage collection.
-	go func() { _ = cmd.Wait() }()
-	return nil
 }
 
 func canShutdown() string {

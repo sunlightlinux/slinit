@@ -490,6 +490,20 @@ func (m *manager) registerManagerIntrospection() {
 						{Name: "seat_id", Type: "s", Direction: "out"},
 						{Name: "object_path", Type: "o", Direction: "out"},
 					}},
+					{Name: "SeatRemoved", Args: []introspect.Arg{
+						{Name: "seat_id", Type: "s", Direction: "out"},
+						{Name: "object_path", Type: "o", Direction: "out"},
+					}},
+					{Name: "PrepareForShutdown", Args: []introspect.Arg{
+						{Name: "start", Type: "b", Direction: "out"},
+					}},
+					{Name: "PrepareForShutdownWithMetadata", Args: []introspect.Arg{
+						{Name: "start", Type: "b", Direction: "out"},
+						{Name: "metadata", Type: "a{sv}", Direction: "out"},
+					}},
+					{Name: "PrepareForSleep", Args: []introspect.Arg{
+						{Name: "start", Type: "b", Direction: "out"},
+					}},
 				},
 			},
 		},
