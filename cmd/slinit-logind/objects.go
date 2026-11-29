@@ -736,7 +736,7 @@ func (s *sessionObject) PauseDeviceComplete(sender dbus.Sender, major, minor uin
 // --- per-User methods ---
 
 func (u *userObject) Terminate(sender dbus.Sender) *dbus.Error {
-	if err := u.m.authorize(sender, int64(u.uid), "Terminate"); err != nil {
+	if err := u.m.authorizeUserVerb(sender, u.uid, "terminate", "Terminate"); err != nil {
 		return err
 	}
 	// Terminate every session owned by this UID. Iterate over a
@@ -747,7 +747,7 @@ func (u *userObject) Terminate(sender dbus.Sender) *dbus.Error {
 	return nil
 }
 func (u *userObject) Kill(sender dbus.Sender, sig int32) *dbus.Error {
-	if err := u.m.authorize(sender, int64(u.uid), "Kill"); err != nil {
+	if err := u.m.authorizeUserVerb(sender, u.uid, "kill", "Kill"); err != nil {
 		return err
 	}
 	for _, ref := range u.m.userSessions(u.uid) {
@@ -762,7 +762,7 @@ func (s *seatObject) ActivateSession(sender dbus.Sender, sessionID string) *dbus
 	return s.m.ActivateSession(sender, sessionID)
 }
 func (s *seatObject) Terminate(sender dbus.Sender) *dbus.Error {
-	if err := s.m.authorize(sender, noGoodUser, "Terminate"); err != nil {
+	if err := s.m.authorizeManage(sender, noGoodUser, manageAction, map[string]string{"seat": s.id, "verb": "terminate"}, "Terminate", false); err != nil {
 		return err
 	}
 	for _, ref := range s.m.seatSessions(s.id) {

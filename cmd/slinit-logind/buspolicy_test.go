@@ -244,7 +244,8 @@ func TestPolkitPolicy(t *testing.T) {
 	for _, a := range cfg.Actions {
 		got = append(got, a.ID)
 	}
-	want := append([]string{chvtAction, firmwareSetupAction, rebootParameterAction}, powerActions()...)
+	want := append([]string{chvtAction, firmwareSetupAction, rebootParameterAction,
+		manageAction, lockSessionsAction, setSelfLingerAction, setUserLingerAction}, powerActions()...)
 	sort.Strings(got)
 	sort.Strings(want)
 	if !reflect.DeepEqual(got, want) {

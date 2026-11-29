@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/godbus/dbus/v5"
@@ -53,6 +54,70 @@ func (m *manager) authorize(sender dbus.Sender, goodUser int64, what string) *db
 	}
 	m.dbgf("%s: refused uid %d (%s)", what, uid, sender)
 	return errAccessDenied("%s: access denied", what)
+}
+
+// The polkit actions systemd-logind asks about for managing sessions,
+// users and seats, and for linger. Their defaults are auth_admin_keep
+// (set-self-linger: yes), so without a rule of the site's they allow no
+// one root and the owner did not already have.
+const (
+	manageAction        = "org.freedesktop.login1.manage"
+	lockSessionsAction  = "org.freedesktop.login1.lock-sessions"
+	setSelfLingerAction = "org.freedesktop.login1.set-self-linger"
+	setUserLingerAction = "org.freedesktop.login1.set-user-linger"
+)
+
+// authorizeManage is authorize, then polkit: root and goodUser pass as
+// they always have; anyone else is asked of polkitd about action, with
+// systemd's details (session, uid, username, seat, verb) so that a site
+// rule can tell the calls apart — let a helpdesk group terminate
+// sessions, say, or no one unlock another's. Without polkitd it is
+// authorize's answer.
+func (m *manager) authorizeManage(sender dbus.Sender, goodUser int64, action string, details map[string]string, what string, interactive bool) *dbus.Error {
+	uid, err := senderUID(m, sender)
+	if err != nil {
+		m.dbgf("%s: refused %s, uid unknown: %v", what, sender, err)
+		return errAccessDenied("%s: cannot identify the caller", what)
+	}
+	if uid == 0 || (goodUser >= 0 && int64(uid) == goodUser) {
+		return nil
+	}
+	if m.polkit != nil {
+		ok, challenge, perr := m.polkit.Check(sender, action, details, interactive)
+		switch {
+		case perr != nil:
+			m.dbgf("%s: polkitd not asked (%v)", what, perr)
+		case ok:
+			return nil
+		case challenge && !interactive:
+			return polkit.ErrInteractiveAuthRequired(action)
+		}
+	}
+	m.dbgf("%s: refused uid %d (%s)", what, uid, sender)
+	return errAccessDenied("%s: access denied", what)
+}
+
+// authorizeSessionVerb decides a call on session id by its owner, root,
+// or polkit's action with the session's details.
+func (m *manager) authorizeSessionVerb(sender dbus.Sender, id, action, verb, what string) *dbus.Error {
+	if !validSessionID(id) {
+		return errBadSessionID(id)
+	}
+	var rec SessionRecord
+	if !readJSON(sessionFile(id), &rec) {
+		return dbus.NewError("org.freedesktop.login1.NoSuchSession", []any{id})
+	}
+	return m.authorizeManage(sender, int64(rec.UserID), action, map[string]string{
+		"session": id, "uid": strconv.FormatUint(uint64(rec.UserID), 10),
+		"username": rec.UserName, "verb": verb,
+	}, what, false)
+}
+
+// authorizeUserVerb is the same for a user.
+func (m *manager) authorizeUserVerb(sender dbus.Sender, uid uint32, verb, what string) *dbus.Error {
+	return m.authorizeManage(sender, int64(uid), manageAction, map[string]string{
+		"uid": strconv.FormatUint(uint64(uid), 10), "username": lookupUsername(uid), "verb": verb,
+	}, what, false)
 }
 
 // mayPower is the one rule for the power and sleep calls, used both by
@@ -137,7 +202,7 @@ func (m *manager) mayChvt(sender dbus.Sender, seat, what string) *dbus.Error {
 		m.dbgf("%s: refused uid %d: %s", what, uid, why)
 		return errAccessDenied("%s: access denied", what)
 	}
-	if err := m.polkit.Authorize(sender, chvtAction, nil, false); err != nil {
+	if err := m.polkit.Authorize(sender, chvtAction, map[string]string{"seat": seat}, false); err != nil {
 		m.dbgf("%s: refused uid %d: %s, and polkit: %s", what, uid, why, err.Name)
 		return err
 	}

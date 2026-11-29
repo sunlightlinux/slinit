@@ -9,6 +9,8 @@ import (
 
 	"github.com/godbus/dbus/v5"
 	"github.com/godbus/dbus/v5/introspect"
+
+	"github.com/sunlightlinux/slinit/pkg/polkit"
 )
 
 // fakeBus stands in for the bus daemon's GetConnectionUnixUser: each bus
@@ -284,5 +286,87 @@ func TestReleaseSessionChecksTheUser(t *testing.T) {
 	}
 	if fileExists(sessionFile("c1")) {
 		t.Error("c1 still there after alice released it")
+	}
+}
+
+// Managing someone else's session, user or seat, and lingering, are
+// polkit's to widen, asked with systemd's details: root and the owner
+// may as before, anyone else only when polkitd says so.
+func TestManageAsksPolkitWithDetails(t *testing.T) {
+	w := newPowerWorld(t, 2)
+	w.session(SessionRecord{ID: "c2", UserID: 1000, UserName: "alice", SeatID: "seat0", VTNr: 2})
+	help := w.caller(":1.help", 1005, 50, "")
+	alice := w.caller(":1.alice", 1000, 51, "c2")
+
+	// No polkitd: the helpdesk user may not terminate alice's session.
+	if err := w.m.TerminateSession(help, "c2"); !denied(err) {
+		t.Fatalf("without polkitd: %v, want AccessDenied", err)
+	}
+
+	var gotAction string
+	var gotDetails map[string]string
+	w.m.polkit = &polkit.Checker{
+		UID: func(s dbus.Sender) (uint32, error) { return w.uid[s], nil },
+		Check: func(_ dbus.Sender, action string, details map[string]string, _ bool) (bool, bool, error) {
+			gotAction, gotDetails = action, details
+			return action == manageAction && details["verb"] == "terminate", false, nil
+		},
+	}
+	if err := w.m.KillSession(help, "c2", "all", 15); !denied(err) || gotDetails["verb"] != "kill" {
+		t.Errorf("polkit refuses kill: %v (asked %v)", err, gotDetails)
+	}
+	if err := w.m.UnlockSession(help, "c2"); !denied(err) {
+		t.Errorf("polkit refuses unlock: %v", err)
+	}
+	if gotAction != lockSessionsAction || gotDetails["verb"] != "unlock" {
+		t.Errorf("unlock asked %s %v", gotAction, gotDetails)
+	}
+	// The owner is not asked at all.
+	gotAction = ""
+	if err := w.m.LockSession(alice, "c2"); err != nil || gotAction != "" {
+		t.Errorf("owner's lock: %v, polkit asked %q", err, gotAction)
+	}
+	if err := w.m.TerminateSession(help, "c2"); err != nil {
+		t.Errorf("polkit allows terminate: %v", err)
+	}
+	if gotAction != manageAction || gotDetails["session"] != "c2" || gotDetails["uid"] != "1000" ||
+		gotDetails["username"] != "alice" || gotDetails["verb"] != "terminate" {
+		t.Errorf("asked %s %v", gotAction, gotDetails)
+	}
+}
+
+// A user may linger themselves where polkitd allows set-self-linger (its
+// default); without polkitd linger stays root's.
+func TestSelfLingerViaPolkit(t *testing.T) {
+	w := newPowerWorld(t, 2)
+	dirs := []string{t.TempDir()}
+	prev := lingerDirs
+	lingerDirs = dirs
+	t.Cleanup(func() { lingerDirs = prev })
+	passwd := t.TempDir() + "/passwd"
+	if err := os.WriteFile(passwd, []byte("alice:x:1000:1000::/home/alice:/bin/sh\nbob:x:1001:1001::/home/bob:/bin/sh\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	prevPW := passwdPath
+	passwdPath = passwd
+	t.Cleanup(func() { passwdPath = prevPW })
+	alice := w.caller(":1.alice", 1000, 51, "")
+
+	if err := w.m.SetUserLinger(alice, 1000, true, false); !denied(err) {
+		t.Fatalf("without polkitd: %v, want AccessDenied", err)
+	}
+	asked := ""
+	w.m.polkit = &polkit.Checker{
+		UID: func(s dbus.Sender) (uint32, error) { return w.uid[s], nil },
+		Check: func(_ dbus.Sender, action string, _ map[string]string, _ bool) (bool, bool, error) {
+			asked = action
+			return action == setSelfLingerAction, false, nil
+		},
+	}
+	if err := w.m.SetUserLinger(alice, 1000, true, false); err != nil || asked != setSelfLingerAction {
+		t.Errorf("self linger: %v (asked %s)", err, asked)
+	}
+	if err := w.m.SetUserLinger(alice, 1001, true, false); !denied(err) || asked != setUserLingerAction {
+		t.Errorf("bob's linger by alice: %v (asked %s)", err, asked)
 	}
 }

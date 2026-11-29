@@ -655,11 +655,15 @@ checked, and the D-Bus policy was the only barrier. The VT switches, and
 since 4.5.0 the power and sleep calls, ask polkitd as well.
 
 Root only
-:   *CreateSession* and
-    *CreateSessionWithPIDFD*, *LockSessions*,
-    *UnlockSessions*, *TerminateSeat*, *SetUserLinger* (even for the
-    caller's own uid), *SetWallMessage*, and writing the manager's
-    properties.
+:   *CreateSession* and *CreateSessionWithPIDFD*, *SetWallMessage*, and
+    writing the manager's properties.
+
+Root, or whom polkit allows (since 4.6.0)
+:   *LockSessions* and *UnlockSessions* (polkit's
+    *org.freedesktop.login1.lock-sessions*), *TerminateSeat* and the
+    seat's *Terminate* (*manage*), and *SetUserLinger*: *set-self-linger*
+    for the caller's own uid, which polkit's default allows, and
+    *set-user-linger* for another's. Without polkitd, root only.
 
 *Inhibit*, by the lock asked for (since 3.21.2; root only before)
 :   These are polkit's defaults for *org.freedesktop.login1.inhibit-\**.
@@ -707,13 +711,22 @@ Root, or whom polkit allows (since 4.5.0)
 
 The session's owner, or root
 :   *LockSession*, *UnlockSession*, *KillSession*, *TerminateSession* and
-    their session-object forms, *SetIdleHint*, *SetLockedHint*,
+    their session-object forms — and since 4.6.0 whom polkit allows, on
+    *lock-sessions* for the first two and *manage* for the others —,
+    *SetIdleHint*, *SetLockedHint*,
     *SetBrightness* (on the seat's foreground session only), and
     *TakeControl* (only root may force it).
 
 The user's own uid, or root
 :   *KillUser*, *TerminateUser*, and the user object's *Kill* and
-    *Terminate*.
+    *Terminate*; since 4.6.0 also whom polkit allows on *manage*.
+
+polkit is asked these with systemd's details — *session*, *uid*,
+*username*, *seat* and *verb* (*lock*, *unlock*, *terminate*, *kill*,
+*enable*, *disable*) — and *seat* for *chvt*, so a site rule can tell the
+calls apart: let a helpdesk group terminate sessions but not unlock them,
+for example. The defaults (*auth_admin_keep*) allow no one root and the
+owner could not already.
 
 The session's controller only
 :   *TakeDevice*, *ReleaseDevice*, *PauseDeviceComplete*, *ReleaseControl*:

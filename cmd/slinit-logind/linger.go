@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/godbus/dbus/v5"
@@ -73,16 +74,28 @@ func setLinger(name string, on bool) error {
 
 // SetUserLinger enables or disables linger for uid.
 //
-// Root's alone, even for the caller's own uid: systemd without polkit asks
-// for set-self-linger with no good user.
+// Root's, or polkit's: set-self-linger for the caller's own uid (allowed
+// by default, as in systemd), set-user-linger for anyone else's
+// (administrators). Without polkitd it stays root's alone, as systemd
+// without polkit has it (no good user).
 func (m *manager) SetUserLinger(sender dbus.Sender, uid uint32, b bool, interactive bool) *dbus.Error {
-	if err := m.authorize(sender, noGoodUser, "SetUserLinger"); err != nil {
-		return err
-	}
 	name := lookupUsername(uid)
 	if strings.HasPrefix(name, "uid=") || !validUserName(name) {
 		return dbus.NewError("org.freedesktop.login1.NoSuchUser",
 			[]any{fmt.Sprintf("No user with uid %d", uid)})
+	}
+	action := setUserLingerAction
+	if caller, err := senderUID(m, sender); err == nil && caller == uid {
+		action = setSelfLingerAction
+	}
+	verb := "disable"
+	if b {
+		verb = "enable"
+	}
+	if err := m.authorizeManage(sender, noGoodUser, action, map[string]string{
+		"uid": strconv.FormatUint(uint64(uid), 10), "username": name, "verb": verb,
+	}, "SetUserLinger", interactive); err != nil {
+		return err
 	}
 	if err := setLinger(name, b); err != nil {
 		return dbus.NewError("org.freedesktop.DBus.Error.Failed",

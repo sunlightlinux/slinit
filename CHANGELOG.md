@@ -117,6 +117,18 @@ verified with `git tag -v`.
   as systemd does. A press whose release is lost (events dropped, the
   device reopened) is forgotten rather than left to turn the next short
   press into the long action. Like every handler they default to `ignore` here.
+- **polkit decides who else may manage sessions, users and seats, and
+  linger.** `TerminateSession`, `KillSession`, `LockSession`,
+  `UnlockSession`, `TerminateUser`, `KillUser`, `TerminateSeat`,
+  `LockSessions`, `UnlockSessions` and `SetUserLinger` allowed only root
+  and the owner, so a site could not, say, let a helpdesk group end
+  sessions. Beyond those, polkitd is now asked on systemd's actions
+  (`manage`, `lock-sessions`, `set-self-linger`, `set-user-linger`,
+  declared in the policy file with systemd's defaults) with systemd's
+  details (`session`, `uid`, `username`, `seat`, `verb`); `chvt` gets
+  `seat`. The defaults widen nothing except `set-self-linger`, which lets
+  a user enable linger for themselves as under systemd; without polkitd
+  nothing changes.
 - **`*IgnoreInhibited=` for the keys and the lid.** `PowerKeyIgnoreInhibited=`,
   `SuspendKeyIgnoreInhibited=`, `HibernateKeyIgnoreInhibited=`,
   `RebootKeyIgnoreInhibited=` and `LidSwitchIgnoreInhibited=` are read,
