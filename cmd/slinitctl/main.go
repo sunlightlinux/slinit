@@ -208,31 +208,16 @@ doneFlags:
 		return
 	}
 
+	// is-enabled reads the waits-for.d link on disk, which is what
+	// "enabled" means; it needs no daemon, so it never contacts one.
+	if command == "is-enabled" {
+		svcDir := offlineServicesDir(servicesDir, systemMode || (!userMode && os.Getuid() == 0))
+		os.Exit(cmdIsEnabled(svcDir, fromSvc, cmdArgs[0]))
+	}
+
 	// Offline mode: enable/disable without connecting to daemon
 	if offlineMode {
-		svcDir := servicesDir
-		if svcDir == "" {
-			if systemMode {
-				svcDir = "/etc/slinit.d"
-			} else {
-				if xdg := os.Getenv("XDG_CONFIG_HOME"); xdg != "" {
-					svcDir = xdg + "/slinit.d"
-				} else {
-					home, err := os.UserHomeDir()
-					if err != nil {
-						fatal("Cannot determine home directory: %v", err)
-					}
-					svcDir = home + "/.config/slinit.d"
-				}
-			}
-		}
-		// Dinit-parity (upstream 044b950): in offline mode --services-dir
-		// is consumed locally (waits-for.d symlink writes), so a relative
-		// path must be resolved against THIS process's cwd before we hand
-		// it to offlineEnable / offlineDisable.
-		if abs, err := filepath.Abs(svcDir); err == nil {
-			svcDir = abs
-		}
+		svcDir := offlineServicesDir(servicesDir, systemMode)
 		switch command {
 		case "enable":
 			if len(cmdArgs) < 1 {
@@ -339,9 +324,13 @@ doneFlags:
 		// never took a name, and the two keywords are worth more than
 		// the two names.
 		err = cmdRusage(conn, cmdArgs[0])
-	case "is-started":
+	case "is-started", "is-active":
 		err = requireServiceArg(cmdArgs, func(name string) error {
 			return cmdIsStarted(conn, name)
+		})
+	case "try-restart", "condrestart":
+		err = requireServiceArg(cmdArgs, func(name string) error {
+			return cmdTryRestart(conn, name, pinFlag, forceFlag, noWait)
 		})
 	case "is-failed":
 		err = requireServiceArg(cmdArgs, func(name string) error {
@@ -603,8 +592,10 @@ Commands:
   rusage self|children|<service>
                            Resource usage: slinit's own, all reaped children,
                            or one running service's main process
-  is-started <service>     Exit 0 if started, 1 otherwise
+  is-started <service>     Exit 0 if started, 1 otherwise (alias: is-active)
   is-failed <service>      Exit 0 if failed, 1 otherwise
+  is-enabled <service>     Exit 0 if enabled to start at boot, 1 otherwise
+  try-restart <service>    Restart only if started (alias: condrestart)
   shutdown [type] [time]   Shutdown: type=halt|poweroff|reboot|kexec|softreboot
                            time=+N (min)|HH:MM, or 'now' to kill services
                            instead of waiting out their stop-timeouts
@@ -726,6 +717,8 @@ var commands = map[string]cmdArity{
 
 	"start": svcArg, "wake": svcArg, "stop": svcArg, "release": svcArg,
 	"restart": svcArg, "is-started": svcArg, "is-failed": svcArg,
+	"try-restart": svcArg, "condrestart": svcArg, "is-active": svcArg,
+	"is-enabled": svcArg,
 	"trigger": svcArg, "untrigger": svcArg, "pause": svcArg,
 	"continue": svcArg, "cont": svcArg, "freeze": svcArg, "thaw": svcArg,
 	"once": svcArg, "reload": svcArg, "reload-signal": svcArg,
@@ -1179,6 +1172,68 @@ func offlineLinkPath(svcDir, from, to string, needTarget bool) (string, string, 
 		waitsDir = filepath.Join(filepath.Dir(fromPath), waitsDir)
 	}
 	return filepath.Join(waitsDir, to), from, nil
+}
+
+// offlineServicesDir is the service directory the offline commands work
+// in: --services-dir when given, else the system's or the user's.
+//
+// Dinit-parity (upstream 044b950): in offline mode --services-dir is
+// consumed locally (waits-for.d symlink writes), so a relative path must
+// be resolved against THIS process's cwd before it is used.
+func offlineServicesDir(flagDir string, system bool) string {
+	svcDir := flagDir
+	if svcDir == "" {
+		if system {
+			svcDir = "/etc/slinit.d"
+		} else if xdg := os.Getenv("XDG_CONFIG_HOME"); xdg != "" {
+			svcDir = xdg + "/slinit.d"
+		} else {
+			home, err := os.UserHomeDir()
+			if err != nil {
+				fatal("Cannot determine home directory: %v", err)
+			}
+			svcDir = home + "/.config/slinit.d"
+		}
+	}
+	if abs, err := filepath.Abs(svcDir); err == nil {
+		svcDir = abs
+	}
+	return svcDir
+}
+
+// cmdIsEnabled prints "enabled" or "disabled" and returns the exit
+// status, as systemctl is-enabled does: 0 when the service is enabled
+// to start with the service it is enabled from (boot, or its
+// enable-via), 1 when it is not. 4 is systemd's "no such unit", for a
+// name with no service file.
+func cmdIsEnabled(svcDir, from, name string) int {
+	link, _, err := offlineLinkPath(svcDir, from, name, true)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "slinitctl: is-enabled %s: %v\n", name, err)
+		return 4
+	}
+	if _, err := os.Lstat(link); err == nil {
+		fmt.Println("enabled")
+		return 0
+	}
+	fmt.Println("disabled")
+	return 1
+}
+
+// cmdTryRestart restarts a service only if it is started, as systemctl
+// try-restart does: a package upgrade's hook restarts what was running
+// and leaves alone what the administrator had stopped. `restart` starts
+// a stopped service, which is right for a person and wrong for a hook.
+func cmdTryRestart(conn net.Conn, name string, pin, force, noWait bool) error {
+	status, err := getServiceStatus(conn, name)
+	if err != nil {
+		return err
+	}
+	if status.State != service.StateStarted {
+		info("Service '%s' is not started (%s); not restarting.\n", name, formatState(status.State))
+		return nil
+	}
+	return cmdRestart(conn, name, pin, force, false, noWait)
 }
 
 // offlineEnable creates a waits-for.d symlink (offline mode).
@@ -6341,7 +6396,7 @@ const bashCompletion = `# Bash completion for slinitctl
 # Usage: eval "$(slinitctl completion bash)"
 
 _slinitctl_commands() {
-    echo "list ls start wake stop release restart status is-started is-failed is-newer-than is-older-than shutdown trigger untrigger signal pause continue cont once reload reload-all start-all reload-signal unload boot-time analyze catlog cat clean setenv unsetenv getallenv reset-env setenv-global unsetenv-global getallenv-global add-dep rm-dep unpin enable disable graph dependents query-name service-dirs load-mech list5 status5 attach platform completion"
+    echo "list ls start wake stop release restart status is-started is-active is-enabled try-restart condrestart is-failed is-newer-than is-older-than shutdown trigger untrigger signal pause continue cont once reload reload-all start-all reload-signal unload boot-time analyze catlog cat clean setenv unsetenv getallenv reset-env setenv-global unsetenv-global getallenv-global add-dep rm-dep unpin enable disable graph dependents query-name service-dirs load-mech list5 status5 attach platform completion"
 }
 
 _slinitctl_services() {
@@ -6380,7 +6435,7 @@ _slinitctl() {
     fi
 
     case "$cmd" in
-        start|stop|wake|release|restart|status|is-started|is-failed|trigger|untrigger|pause|continue|cont|once|reload|reload-signal|unload|unpin|enable|disable|query-name|getallenv|catlog|cat|clean|dependents|setenv|unsetenv|status5|attach)
+        start|stop|wake|release|restart|status|is-started|is-active|is-enabled|try-restart|condrestart|is-failed|trigger|untrigger|pause|continue|cont|once|reload|reload-signal|unload|unpin|enable|disable|query-name|getallenv|catlog|cat|clean|dependents|setenv|unsetenv|status5|attach)
             COMPREPLY=( $(compgen -W "$(_slinitctl_services)" -- "$cur") ) ;;
         shutdown)
             COMPREPLY=( $(compgen -W "halt poweroff reboot kexec softreboot" -- "$cur") ) ;;
@@ -6439,6 +6494,9 @@ _slinitctl() {
         'restart:Restart a service'
         'status:Show service status'
         'is-started:Check if started'
+        'is-active:Check if service is started (alias of is-started)'
+        'is-enabled:Check if service is enabled at boot'
+        'try-restart:Restart service only if started'
         'is-failed:Check if failed'
         'is-newer-than:Check if file A is newer than file B'
         'is-older-than:Check if file A is older than file B'
@@ -6502,7 +6560,7 @@ _slinitctl() {
         command) _describe 'command' commands ;;
         args)
             case ${words[1]} in
-                start|stop|wake|release|restart|status|is-started|is-failed|trigger|untrigger|pause|continue|cont|once|reload|reload-signal|unload|unpin|enable|disable|query-name|getallenv|catlog|cat|clean|dependents|setenv|unsetenv|status5|attach)
+                start|stop|wake|release|restart|status|is-started|is-active|is-enabled|try-restart|condrestart|is-failed|trigger|untrigger|pause|continue|cont|once|reload|reload-signal|unload|unpin|enable|disable|query-name|getallenv|catlog|cat|clean|dependents|setenv|unsetenv|status5|attach)
                     _slinitctl_services ;;
                 shutdown) _describe 'type' '(halt poweroff reboot kexec softreboot)' ;;
                 signal) case $CURRENT in 2) _describe 'signal' '(SIGHUP SIGINT SIGQUIT SIGKILL SIGUSR1 SIGUSR2 SIGTERM)' ;; 3) _slinitctl_services ;; esac ;;
@@ -6523,7 +6581,7 @@ function __slinitctl_services
     slinitctl --system list 2>/dev/null | string replace -r '^\[.*\] ' '' | string replace -r ' \(.*' ''
 end
 
-set -l cmds list ls start wake stop release restart status is-started is-failed is-newer-than is-older-than shutdown trigger untrigger signal pause continue cont once reload reload-all start-all reload-signal unload boot-time analyze catlog cat clean setenv unsetenv getallenv reset-env setenv-global unsetenv-global getallenv-global add-dep rm-dep unpin enable disable graph dependents query-name service-dirs load-mech list5 status5 attach completion
+set -l cmds list ls start wake stop release restart status is-started is-active is-enabled try-restart condrestart is-failed is-newer-than is-older-than shutdown trigger untrigger signal pause continue cont once reload reload-all start-all reload-signal unload boot-time analyze catlog cat clean setenv unsetenv getallenv reset-env setenv-global unsetenv-global getallenv-global add-dep rm-dep unpin enable disable graph dependents query-name service-dirs load-mech list5 status5 attach completion
 
 complete -c slinitctl -f
 complete -c slinitctl -n "not __fish_seen_subcommand_from $cmds" -s p -l socket-path -rF -d 'Socket path'
@@ -6536,11 +6594,11 @@ complete -c slinitctl -n "not __fish_seen_subcommand_from $cmds" -s q -l quiet -
 complete -c slinitctl -n "not __fish_seen_subcommand_from $cmds" -s h -l help -d 'Help'
 complete -c slinitctl -n "not __fish_seen_subcommand_from $cmds" -l version -d 'Version'
 
-for cmd in list ls start wake stop release restart status is-started is-failed is-newer-than is-older-than shutdown trigger untrigger signal pause continue cont once reload reload-all start-all reload-signal unload boot-time analyze catlog cat clean setenv unsetenv getallenv reset-env setenv-global unsetenv-global getallenv-global add-dep rm-dep unpin enable disable graph dependents query-name service-dirs load-mech list5 status5 attach completion
+for cmd in list ls start wake stop release restart status is-started is-active is-enabled try-restart condrestart is-failed is-newer-than is-older-than shutdown trigger untrigger signal pause continue cont once reload reload-all start-all reload-signal unload boot-time analyze catlog cat clean setenv unsetenv getallenv reset-env setenv-global unsetenv-global getallenv-global add-dep rm-dep unpin enable disable graph dependents query-name service-dirs load-mech list5 status5 attach completion
     complete -c slinitctl -n "not __fish_seen_subcommand_from $cmds" -a $cmd
 end
 
-for cmd in start stop wake release restart status is-started is-failed trigger untrigger pause continue cont once reload reload-signal unload unpin enable disable query-name getallenv reset-env catlog cat clean dependents setenv unsetenv status5 attach
+for cmd in start stop wake release restart status is-started is-active is-enabled try-restart condrestart is-failed trigger untrigger pause continue cont once reload reload-signal unload unpin enable disable query-name getallenv reset-env catlog cat clean dependents setenv unsetenv status5 attach
     complete -c slinitctl -n "__fish_seen_subcommand_from $cmd" -a '(__slinitctl_services)'
 end
 

@@ -3,7 +3,7 @@
 # Or source this file directly: source completions/slinitctl.bash
 
 _slinitctl_commands() {
-    echo "list ls start wake stop release restart status is-started is-failed is-newer-than is-older-than shutdown trigger untrigger signal pause continue cont once reload unload boot-time analyze catlog attach setenv unsetenv getallenv setenv-global unsetenv-global getallenv-global add-dep rm-dep unpin enable disable graph query-name service-dirs load-mech dependents list5 list-timers status5 platform completion"
+    echo "list ls start wake stop release restart status is-started is-active is-enabled try-restart condrestart is-failed is-newer-than is-older-than shutdown trigger untrigger signal pause continue cont once reload unload boot-time analyze catlog attach setenv unsetenv getallenv setenv-global unsetenv-global getallenv-global add-dep rm-dep unpin enable disable graph query-name service-dirs load-mech dependents list5 list-timers status5 platform completion"
 }
 
 _slinitctl_global_flags() {
@@ -93,7 +93,7 @@ _slinitctl() {
 
     # Subcommand-specific completions
     case "$cmd" in
-        start|stop|wake|release|restart|status|is-started|is-failed|\
+        start|stop|wake|release|restart|status|is-started|is-active|is-enabled|try-restart|condrestart|is-failed|\
         trigger|untrigger|reload|unload|unpin|enable|disable|\
         query-name|getallenv|catlog|attach|pause|continue|once|dependents)
             COMPREPLY=( $(compgen -W "$(_slinitctl_services)" -- "$cur") )

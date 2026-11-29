@@ -7,7 +7,7 @@ function __slinitctl_services
 end
 
 # Subcommands
-set -l commands list ls start wake stop release restart status is-started is-failed is-newer-than is-older-than shutdown trigger untrigger signal pause continue cont once reload unload boot-time analyze catlog attach setenv unsetenv getallenv setenv-global unsetenv-global getallenv-global add-dep rm-dep unpin enable disable graph query-name service-dirs load-mech dependents list5 list-timers status5 platform completion
+set -l commands list ls start wake stop release restart status is-started is-active is-enabled try-restart condrestart is-failed is-newer-than is-older-than shutdown trigger untrigger signal pause continue cont once reload unload boot-time analyze catlog attach setenv unsetenv getallenv setenv-global unsetenv-global getallenv-global add-dep rm-dep unpin enable disable graph query-name service-dirs load-mech dependents list5 list-timers status5 platform completion
 
 # Disable file completions by default
 complete -c slinitctl -f
@@ -38,6 +38,8 @@ complete -c slinitctl -n "not __fish_seen_subcommand_from $commands" -a release 
 complete -c slinitctl -n "not __fish_seen_subcommand_from $commands" -a restart -d 'Restart a service'
 complete -c slinitctl -n "not __fish_seen_subcommand_from $commands" -a status -d 'Show service status'
 complete -c slinitctl -n "not __fish_seen_subcommand_from $commands" -a is-started -d 'Check if started'
+complete -c slinitctl -n "not __fish_seen_subcommand_from $commands" -a is-enabled -d 'Check if enabled at boot'
+complete -c slinitctl -n "not __fish_seen_subcommand_from $commands" -a try-restart -d 'Restart only if started'
 complete -c slinitctl -n "not __fish_seen_subcommand_from $commands" -a is-failed -d 'Check if failed'
 complete -c slinitctl -n "not __fish_seen_subcommand_from $commands" -a shutdown -d 'Initiate shutdown'
 complete -c slinitctl -n "not __fish_seen_subcommand_from $commands" -a trigger -d 'Trigger a service'
@@ -70,7 +72,7 @@ complete -c slinitctl -n "not __fish_seen_subcommand_from $commands" -a dependen
 complete -c slinitctl -n "not __fish_seen_subcommand_from $commands" -a platform -d 'Detect platform'
 
 # Service name completions for commands that take a service argument
-for cmd in start wake stop release restart status is-started is-failed trigger untrigger reload unload unpin enable disable query-name getallenv catlog attach pause continue once dependents
+for cmd in start wake stop release restart status is-started is-active is-enabled try-restart condrestart is-failed trigger untrigger reload unload unpin enable disable query-name getallenv catlog attach pause continue once dependents
     complete -c slinitctl -n "__fish_seen_subcommand_from $cmd" -a '(__slinitctl_services)' -d 'Service'
 end
 

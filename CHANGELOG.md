@@ -26,6 +26,13 @@ verified with `git tag -v`.
 
 ### Added
 
+- **`slinitctl try-restart`, `is-enabled` and `is-active`.** systemctl's
+  verbs that package hooks and scripts use: `try-restart` (also
+  `condrestart`) restarts a service only if it is started, so an upgrade
+  hook no longer starts what the administrator stopped; `is-enabled`
+  prints `enabled` or `disabled` (exit 0, 1, or 4 for no such service)
+  from the `waits-for.d` link on disk, without contacting the daemon, so
+  it works in a chroot or image build; `is-active` is `is-started`.
 - **`slinit-logind` announces a shutdown before it happens.** `PowerOff`,
   `Reboot` and `Halt`, and a power key bound to one of them, now emit
   `PrepareForShutdown(true)` and `PrepareForShutdownWithMetadata` (with the

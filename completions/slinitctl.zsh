@@ -34,6 +34,9 @@ _slinitctl() {
         'restart:Restart a service'
         'status:Show service status'
         'is-started:Check if service is started'
+        'is-active:Check if service is started (alias of is-started)'
+        'is-enabled:Check if service is enabled at boot'
+        'try-restart:Restart service only if started'
         'is-failed:Check if service has failed'
         'is-newer-than:Compare service start times (exit 0 if A started after B)'
         'is-older-than:Compare service start times (exit 0 if A started before B)'
@@ -125,7 +128,7 @@ _slinitctl() {
             ;;
         args)
             case ${words[1]} in
-                start|stop|wake|release|restart|status|is-started|is-failed|\
+                start|stop|wake|release|restart|status|is-started|is-active|is-enabled|try-restart|condrestart|is-failed|\
                 trigger|untrigger|reload|unload|unpin|enable|disable|\
                 query-name|getallenv|catlog|attach|pause|continue|once|dependents)
                     _slinitctl_services

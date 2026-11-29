@@ -177,6 +177,13 @@ service name or rejected.
     **\--no-wait** sends the two requests back to back without waiting
     for either, as restart always did before.
 
+**try-restart** *service*, **condrestart** *service*
+:   Restart *service* if it is started, and do nothing (exit 0) if it is
+    not, as **systemctl try-restart** does (since 4.6.0). A package
+    upgrade's hook wants this: it restarts what was running and leaves
+    stopped what the administrator stopped, where **restart** would start
+    it.
+
 **signal** [**-l** | **\--list**] *signal* *service*
 :   Send *signal* to the service's main process. *signal* may be a
     name (`HUP`, `TERM`, `USR1`, …) or a number. **-l** lists the
@@ -366,10 +373,20 @@ service name or rejected.
     **children** cannot be reached through this verb — the keywords
     win.
 
-**is-started** *service*
+**is-started** *service*, **is-active** *service*
 :   Print the service's state and exit 0 iff it is **STARTED**, 1
-    otherwise. The state is printed even with **\--quiet**; redirect
+    otherwise. **is-active** is the systemd spelling (since 4.6.0). The state is printed even with **\--quiet**; redirect
     stdout when only the exit status matters.
+
+**is-enabled** *service*
+:   Print *enabled* and exit 0 if *service* is enabled to start with
+    the service it is enabled from — **boot**, its **enable-via**, or
+    **\--from** — that is, if the link **enable** makes is in that
+    service's *waits-for.d*; print *disabled* and exit 1 otherwise, and
+    exit 4 when there is no such service, as **systemctl is-enabled**
+    does (since 4.6.0). It reads the service directory (**-d**, else the
+    system's or the user's) and never contacts the daemon, so it works
+    before slinit runs, in a chroot or an image build.
 
 **is-failed** *service*
 :   Exit 0 iff *service* failed: its last start failed, or it is
