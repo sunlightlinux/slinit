@@ -1,6 +1,8 @@
 package shutdown
 
 import (
+	"os"
+	"path/filepath"
 	"syscall"
 	"testing"
 
@@ -48,5 +50,32 @@ func TestRebootArgumentGoesToTheKernel(t *testing.T) {
 	_ = rebootSystem(service.ShutdownReboot)
 	if len(with) != 0 || len(plain) != 1 {
 		t.Fatalf("no argument: RESTART2 %q, plain %v; want a plain reboot", with, plain)
+	}
+}
+
+// /run/systemd/reboot-param, which login1's SetRebootParameter writes,
+// supplies the argument when no service action set one; a service's
+// own argument wins.
+func TestRebootParamFile(t *testing.T) {
+	prev := rebootParamPath
+	rebootParamPath = filepath.Join(t.TempDir(), "reboot-param")
+	t.Cleanup(func() { rebootParamPath = prev; SetRebootArgument("") })
+
+	SetRebootArgument("")
+	loadRebootParam()
+	if rebootArg() != "" {
+		t.Fatal("no file, yet an argument")
+	}
+	if err := os.WriteFile(rebootParamPath, []byte("bootloader\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	loadRebootParam()
+	if got := rebootArg(); got != "bootloader" {
+		t.Errorf("argument %q, want bootloader", got)
+	}
+	SetRebootArgument("recovery")
+	loadRebootParam()
+	if got := rebootArg(); got != "recovery" {
+		t.Errorf("the service's argument was replaced by the file's: %q", got)
 	}
 }

@@ -592,6 +592,16 @@ Reboot into firmware setup (since 4.6.0)
     polkitd that default applied here. Only that bit is changed, and
     nothing is written when it is already as asked.
 
+Reboot parameter (since 4.6.0)
+:   *CanRebootParameter*, *SetRebootParameter* and the *RebootParameter*
+    property: an argument for the next reboot, handed to the kernel with
+    *LINUX_REBOOT_CMD_RESTART2* for a boot loader or firmware that reads
+    one. It is kept where systemd keeps it, */run/systemd/reboot-param*,
+    which PID 1 reads at the start of a reboot; a service's
+    **reboot-argument** wins over it. "" clears it. polkit's
+    *org.freedesktop.login1.set-reboot-parameter*, an administrator's by
+    default, so root's without polkitd.
+
 Scheduled shutdown (since 4.6.0)
 :   *ScheduleShutdown*, *CancelScheduledShutdown*, *SetWallMessage*, and
     the *ScheduledShutdown* property. See **SCHEDULED SHUTDOWN**.

@@ -132,7 +132,7 @@ var managerPropSpec = []managerProp{
 	// report the "nothing requested" values systemd uses: UINT64_MAX,
 	// empty string, empty list.
 	{Name: "RebootParameter", Sig: "s", Emit: "false",
-		Get: func(m *manager) any { return "" }},
+		Get: func(m *manager) any { return rebootParameter() }},
 	{Name: "RebootToFirmwareSetup", Sig: "b", Emit: "false",
 		Get: func(m *manager) any { return rebootToFirmwareSetup() }},
 	{Name: "RebootToBootLoaderMenu", Sig: "t", Emit: "false",

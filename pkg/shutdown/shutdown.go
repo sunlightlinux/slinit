@@ -251,6 +251,7 @@ func pendingWritebackKB() (uint64, bool) {
 // This function should only be called when running as PID 1.
 // It does not return under normal circumstances.
 func Execute(shutdownType service.ShutdownType, logger *logging.Logger) {
+	loadRebootParam()
 	// KillAllProcesses below will kill(-1, SIGKILL) every non-init process,
 	// including any shell that fork/exec'd us. When the session leader dies
 	// the kernel delivers SIGHUP to the rest of the session — us included.
@@ -416,6 +417,7 @@ func Execute(shutdownType service.ShutdownType, logger *logging.Logger) {
 // flow uses Execute instead, which stops services and unmounts before
 // the reboot syscall.
 func ExecuteForce(shutdownType service.ShutdownType, logger *logging.Logger) {
+	loadRebootParam()
 	// Insurance against a session-leader SIGHUP if the caller ever ends
 	// up in a killed pgroup — cheap, harmless on PID 1.
 	signal.Ignore(syscall.SIGHUP, syscall.SIGTERM, syscall.SIGINT, syscall.SIGPIPE)
@@ -490,6 +492,7 @@ func ExecuteForce(shutdownType service.ShutdownType, logger *logging.Logger) {
 //
 // Caller: `slinitctl shutdown <type> --superfast`.
 func ExecuteImmediate(shutdownType service.ShutdownType, logger *logging.Logger) {
+	loadRebootParam()
 	signal.Ignore(syscall.SIGHUP, syscall.SIGTERM, syscall.SIGINT, syscall.SIGPIPE)
 
 	// One line, because an operator reading the console afterwards
@@ -672,6 +675,27 @@ var rebootArgument atomic.Pointer[string]
 // It comes from the failure-action or success-action of a service with
 // reboot-argument set; "" clears it.
 func SetRebootArgument(arg string) { rebootArgument.Store(&arg) }
+
+// rebootParamPath is where systemd keeps a reboot argument asked for
+// from outside PID 1: login1's SetRebootParameter and `systemctl reboot
+// ARG` write it, systemd-shutdown reads it. A var for the tests.
+var rebootParamPath = "/run/systemd/reboot-param"
+
+// loadRebootParam takes the argument from rebootParamPath when no
+// service action set one, which wins as the more specific request. Read
+// at the start of a shutdown, before /run is unmounted.
+func loadRebootParam() {
+	if rebootArg() != "" {
+		return
+	}
+	b, err := os.ReadFile(rebootParamPath)
+	if err != nil {
+		return
+	}
+	if arg := strings.TrimSpace(string(b)); arg != "" {
+		SetRebootArgument(arg)
+	}
+}
 
 func rebootArg() string {
 	if p := rebootArgument.Load(); p != nil {

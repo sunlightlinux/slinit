@@ -92,6 +92,12 @@ verified with `git tag -v`.
   applies to it. *Compat:* only where `HandleLidSwitch=` is configured
   (the default is `ignore`): a lid closed with a monitor attached now
   takes the docked action.
+- **Reboot parameter.** `CanRebootParameter` and `SetRebootParameter` were
+  missing. The parameter is kept in `/run/systemd/reboot-param`, as
+  systemd keeps it, and PID 1 now reads that file as a shutdown starts and
+  passes the argument to the kernel with `LINUX_REBOOT_CMD_RESTART2`,
+  unless a service's `reboot-argument` set one. polkit's
+  `set-reboot-parameter`, an administrator's by default.
 - **Reboot into the firmware setup.** `CanRebootToFirmwareSetup` and
   `SetRebootToFirmwareSetup` were missing, so Plasma's and GNOME's
   "Restart to UEFI setup" was never offered. They now set the

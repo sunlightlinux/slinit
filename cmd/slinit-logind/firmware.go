@@ -1,11 +1,13 @@
 package main
 
 import (
+	"bytes"
 	"encoding/binary"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/godbus/dbus/v5"
 	"golang.org/x/sys/unix"
@@ -129,10 +131,17 @@ func liftImmutable(path string) func() {
 	}
 }
 
-// authorizeAction decides a call guarded by one polkit action whose
-// default is systemd's "auth_admin_keep, auth_admin_keep, yes": root
-// always; anyone else as polkitd says; and without polkitd, the user of
-// the active local session, as authorizePower falls back to mayPower.
+// actionActiveMay lists the actions whose polkit default lets the user of
+// the active local session (allow_active=yes); the others are
+// auth_admin_keep throughout, which without polkitd means root.
+var actionActiveMay = map[string]bool{
+	firmwareSetupAction:   true,
+	rebootParameterAction: false,
+}
+
+// authorizeAction decides a call guarded by one polkit action: root
+// always; anyone else as polkitd says; and without polkitd, the action's
+// default applied here, as authorizePower falls back to mayPower.
 func (m *manager) authorizeAction(sender dbus.Sender, action, what string) *dbus.Error {
 	uid, err := senderUID(m, sender)
 	if err != nil {
@@ -153,6 +162,9 @@ func (m *manager) authorizeAction(sender dbus.Sender, action, what string) *dbus
 			return errAccessDenied("%s: access denied", what)
 		}
 		m.dbgf("%s: polkitd not asked (%v), built-in rule decides", what, err)
+	}
+	if !actionActiveMay[action] {
+		return errAccessDenied("%s: access denied", what)
 	}
 	if id, why := m.callerActiveLocalSession(sender, uid); id == "" {
 		m.dbgf("%s: refused uid %d: %s", what, uid, why)
@@ -181,8 +193,10 @@ func (m *manager) canAction(sender dbus.Sender, action string) string {
 			return "no"
 		}
 	}
-	if id, _ := m.callerActiveLocalSession(sender, uid); id != "" {
-		return "yes"
+	if actionActiveMay[action] {
+		if id, _ := m.callerActiveLocalSession(sender, uid); id != "" {
+			return "yes"
+		}
 	}
 	return "no"
 }
@@ -208,6 +222,57 @@ func (m *manager) SetRebootToFirmwareSetup(sender dbus.Sender, enable bool) *dbu
 	if err := setRebootToFirmwareSetup(enable); err != nil {
 		return dbus.NewError("org.freedesktop.DBus.Error.Failed",
 			[]any{fmt.Sprintf("Cannot set boot into firmware: %v", err)})
+	}
+	return nil
+}
+
+// The reboot parameter: an argument handed to the kernel with the next
+// reboot (LINUX_REBOOT_CMD_RESTART2), which some boot loaders and
+// firmwares read — "recovery", "bootloader", a slot to boot. systemd
+// keeps it in /run/systemd/reboot-param, where PID 1 reads it at the
+// start of a reboot (pkg/shutdown), so `systemctl reboot ARG` habits and
+// tools writing that file keep working.
+
+const rebootParameterAction = "org.freedesktop.login1.set-reboot-parameter"
+
+// rebootParamPath is the file. A variable for the tests.
+var rebootParamPath = "/run/systemd/reboot-param"
+
+func rebootParameter() string {
+	b, err := os.ReadFile(rebootParamPath)
+	if err != nil {
+		return ""
+	}
+	return string(bytes.TrimSpace(b))
+}
+
+// CanRebootParameter: the kernel takes one on every architecture slinit
+// runs on, so the answer is the caller's right to set it.
+func (m *manager) CanRebootParameter(sender dbus.Sender) (string, *dbus.Error) {
+	return m.canAction(sender, rebootParameterAction), nil
+}
+
+// SetRebootParameter sets the parameter, or clears it with "". systemd's
+// rule for the value: printable, at most a page.
+func (m *manager) SetRebootParameter(sender dbus.Sender, value string) *dbus.Error {
+	if len(value) > 4095 || strings.IndexFunc(value, func(r rune) bool { return r < 0x20 || r == 0x7f }) >= 0 {
+		return dbus.NewError("org.freedesktop.DBus.Error.InvalidArgs", []any{"Invalid reboot parameter"})
+	}
+	if err := m.authorizeAction(sender, rebootParameterAction, "SetRebootParameter"); err != nil {
+		return err
+	}
+	var err error
+	if value == "" {
+		err = os.Remove(rebootParamPath)
+		if errors.Is(err, os.ErrNotExist) {
+			err = nil
+		}
+	} else if err = os.MkdirAll(filepath.Dir(rebootParamPath), 0o755); err == nil {
+		err = writeFileAtomic(rebootParamPath, []byte(value+"\n"), 0o644)
+	}
+	if err != nil {
+		return dbus.NewError("org.freedesktop.DBus.Error.Failed",
+			[]any{fmt.Sprintf("Cannot set the reboot parameter: %v", err)})
 	}
 	return nil
 }

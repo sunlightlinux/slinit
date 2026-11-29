@@ -19,11 +19,9 @@ import (
 // removing it here.
 var notYetImplemented = map[string]bool{
 	"Manager.AttachDevice":               true,
-	"Manager.CanRebootParameter":         true,
 	"Manager.CanRebootToBootLoaderEntry": true,
 	"Manager.CanRebootToBootLoaderMenu":  true,
 	"Manager.FlushDevices":               true,
-	"Manager.SetRebootParameter":         true,
 	"Manager.SetRebootToBootLoaderEntry": true,
 	"Manager.SetRebootToBootLoaderMenu":  true,
 }
@@ -246,7 +244,7 @@ func TestPolkitPolicy(t *testing.T) {
 	for _, a := range cfg.Actions {
 		got = append(got, a.ID)
 	}
-	want := append([]string{chvtAction, firmwareSetupAction}, powerActions()...)
+	want := append([]string{chvtAction, firmwareSetupAction, rebootParameterAction}, powerActions()...)
 	sort.Strings(got)
 	sort.Strings(want)
 	if !reflect.DeepEqual(got, want) {
@@ -308,5 +306,38 @@ func TestErrorNames(t *testing.T) {
 	}
 	if seen < 20 {
 		t.Fatalf("found only %d error names; the pattern no longer matches the code", seen)
+	}
+}
+
+// The built-in fallback for the single-action calls must be what the
+// shipped policy declares, or a machine without polkitd allows what one
+// with it would refuse.
+func TestActionDefaultsMatchPolicy(t *testing.T) {
+	b, err := os.ReadFile("../../data/polkit-1/actions/org.freedesktop.login1.slinit-logind.policy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg struct {
+		Actions []struct {
+			ID     string `xml:"id,attr"`
+			Active string `xml:"defaults>allow_active"`
+		} `xml:"action"`
+	}
+	if err := xml.Unmarshal(b, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	seen := 0
+	for _, a := range cfg.Actions {
+		may, ok := actionActiveMay[a.ID]
+		if !ok {
+			continue
+		}
+		seen++
+		if may != (a.Active == "yes") {
+			t.Errorf("%s: policy allow_active=%s, built-in fallback allows the active user: %v", a.ID, a.Active, may)
+		}
+	}
+	if seen != len(actionActiveMay) {
+		t.Errorf("policy declares %d of the %d single-action calls", seen, len(actionActiveMay))
 	}
 }

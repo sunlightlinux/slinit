@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/godbus/dbus/v5"
@@ -150,5 +151,46 @@ func TestRebootToFirmwareSetupCalls(t *testing.T) {
 	}
 	if len(f.asked) == 0 || f.asked[0] != firmwareSetupAction {
 		t.Errorf("asked %v, want %s", f.asked, firmwareSetupAction)
+	}
+}
+
+func TestRebootParameter(t *testing.T) {
+	w := newPowerWorld(t, 2)
+	w.session(SessionRecord{ID: "c2", UserID: 1000, SeatID: "seat0", VTNr: 2})
+	desk := w.caller(":1.desk", 1000, 10, "c2")
+	root := w.caller(":1.root", 0, 1, "")
+	prev := rebootParamPath
+	rebootParamPath = filepath.Join(t.TempDir(), "systemd", "reboot-param")
+	t.Cleanup(func() { rebootParamPath = prev })
+
+	if err := w.m.SetRebootParameter(root, "bad\nvalue"); err == nil {
+		t.Error("a control character was accepted")
+	}
+	if err := w.m.SetRebootParameter(root, "recovery"); err != nil {
+		t.Fatal(err)
+	}
+	if got := rebootParameter(); got != "recovery" {
+		t.Errorf("RebootParameter = %q", got)
+	}
+	// Without polkitd its default applies: auth_admin_keep, so root only.
+	if got, _ := w.m.CanRebootParameter(desk); got != "no" {
+		t.Errorf("Can for the desktop user without polkitd: %q, want no", got)
+	}
+	if err := w.m.SetRebootParameter(desk, "x"); !denied(err) {
+		t.Errorf("desktop user without polkitd: %v, want AccessDenied", err)
+	}
+	// polkitd's default is auth_admin_keep even for the active user.
+	w.polkitd(func(string) (bool, bool, error) { return false, true, nil })
+	if got, _ := w.m.CanRebootParameter(desk); got != "challenge" {
+		t.Errorf("Can for the desktop user: %q, want challenge", got)
+	}
+	if err := w.m.SetRebootParameter(desk, "x"); err == nil {
+		t.Error("the desktop user set it while polkit asked for a password")
+	}
+	if err := w.m.SetRebootParameter(root, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(rebootParamPath); !errors.Is(err, os.ErrNotExist) {
+		t.Error("an empty parameter did not clear the file")
 	}
 }

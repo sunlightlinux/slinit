@@ -989,6 +989,13 @@ on the console:
 :   Where a UPS daemon leaves the reason for *SIGPWR*, read in that
     order and **removed** once read. One byte: **F**, **O** or **L**.
 
+*/run/systemd/reboot-param*
+:   An argument for the next reboot (since 4.6.0), as systemd keeps it:
+    **slinit-logind**(8)'s *SetRebootParameter* writes it, and PID 1
+    reads it as a shutdown starts and passes it to the kernel with
+    *LINUX_REBOOT_CMD_RESTART2*, unless the **reboot-argument** of the
+    service action that caused the reboot set one.
+
 */etc/slinit/sleep-hook*, */lib/slinit/sleep-hook*
 :   Run either side of a suspend or hibernate (since 2.5.1), first
     executable path wins. Invoked as
