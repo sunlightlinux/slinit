@@ -372,3 +372,27 @@ func TestSystemdTimerZero(t *testing.T) {
 		t.Errorf("boot %v", desc.StartOnBootSec)
 	}
 }
+
+// SocketProtocol=mptcp and mptcp-auto carry over; sctp has no slinit
+// equivalent and says so.
+func TestSystemdSocketProtocol(t *testing.T) {
+	dir := t.TempDir()
+	writeUnit(t, dir, "foo.socket", "[Socket]\nListenStream=8080\nSocketProtocol=mptcp-auto\n")
+	desc, _ := sockConvert(t, dir, sockSvc)
+	if desc.SocketProtocol != "mptcp-auto" {
+		t.Errorf("socket-protocol %q, want mptcp-auto", desc.SocketProtocol)
+	}
+	dir2 := t.TempDir()
+	writeUnit(t, dir2, "foo.socket", "[Socket]\nListenStream=8080\nSocketProtocol=sctp\n")
+	desc2, warns := sockConvert(t, dir2, sockSvc)
+	if desc2.SocketProtocol != "" || !sockWarned(warns, "SocketProtocol=sctp has no slinit equivalent") {
+		t.Errorf("sctp: %q, notes %v", desc2.SocketProtocol, warns)
+	}
+	if _, err := Parse(strings.NewReader("type = process\ncommand = /bin/true\nsocket-protocol = udplite\n"), "x", "x"); err == nil {
+		t.Error("socket-protocol = udplite accepted")
+	}
+	d, err := Parse(strings.NewReader("type = process\ncommand = /bin/true\nsocket-protocol = mptcp\n"), "x", "x")
+	if err != nil || d.SocketProtocol != "mptcp" {
+		t.Errorf("socket-protocol = mptcp: %v %q", err, d.SocketProtocol)
+	}
+}

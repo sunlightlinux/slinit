@@ -2624,6 +2624,7 @@ func applyToService(svc service.Service, desc *ServiceDescription) {
 	rec.SetImportCredentials(desc.ImportCredentials)
 	rec.SetNotifyAccess(desc.NotifyAccess, desc.NotifyAccessSet)
 	rec.SetSocketReusePort(desc.SocketReusePort)
+	rec.SetSocketProtocol(desc.SocketProtocol)
 	rec.SetSocketMulticastGroup(desc.SocketMulticastGroup)
 	rec.SetSocketAccept(desc.SocketAccept)
 	rec.SetStartOnMount(desc.StartOnMount)

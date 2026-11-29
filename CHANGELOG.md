@@ -43,6 +43,16 @@ verified with `git tag -v`.
 
 ### Added
 
+- **`socket-protocol = mptcp|mptcp-auto`**, systemd's `SocketProtocol=`
+  for the tcp listeners: Multipath TCP, refused where the kernel has none
+  (`mptcp`) or falling back to TCP (`mptcp-auto`, systemd 263). The
+  `.socket` loader carries `SocketProtocol=mptcp` and `mptcp-auto`.
+  *Changed:* a listener without it is plain TCP again. Go 1.24 made MPTCP
+  the default for every listener, so since slinit was built with it, a
+  socket-activated service on a kernel with MPTCP was handed an
+  `IPPROTO_MPTCP` socket it never asked for, where systemd hands TCP and
+  where a TCP socket option MPTCP lacks fails.
+
 - **`slinit-inhibit`, systemd's `systemd-inhibit`.** Runs a command
   while holding an inhibitor lock from `org.freedesktop.login1`
   (`--what=`, `--who=`, `--why=`, `--mode=block|delay`), so a backup or

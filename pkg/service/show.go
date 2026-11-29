@@ -522,6 +522,9 @@ func RenderShow(s Service) string {
 	if len(sr.socketPaths) > 0 {
 		p("SocketPaths", strings.Join(sr.socketPaths, " "))
 	}
+	if sr.socketProtocol != "" {
+		p("SocketProtocol", sr.socketProtocol)
+	}
 	if sr.socketReusePort {
 		p("SocketReusePort", "yes")
 	}

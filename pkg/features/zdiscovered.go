@@ -344,6 +344,7 @@ var BuiltinDirectives = []string{
 	"socket-listen",
 	"socket-multicast-group",
 	"socket-permissions",
+	"socket-protocol",
 	"socket-reuseport",
 	"socket-uid",
 	"standard-input-data",

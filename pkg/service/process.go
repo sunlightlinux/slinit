@@ -1470,6 +1470,20 @@ func (s *ProcessService) openSocket() error {
 // by the same effective UID. slinit opens all of them itself, so that
 // holds regardless of each service's run-as.
 func (s *ProcessService) listenConfig() *net.ListenConfig {
+	lc := s.reusePortConfig()
+	// MPTCP only when socket-protocol asks for it. Go 1.24 made it the
+	// default for every listener, so without saying no here a service
+	// was handed an IPPROTO_MPTCP socket it never asked for — where
+	// systemd hands plain TCP, and where a TCP socket option the kernel
+	// does not support on MPTCP fails. With it, Go opens IPPROTO_MPTCP
+	// and falls back to TCP where the kernel refuses; "mptcp" checks
+	// afterwards that the fallback did not happen (openOneSocket).
+	p := s.SocketProtocol()
+	lc.SetMultipathTCP(p == "mptcp" || p == "mptcp-auto")
+	return lc
+}
+
+func (s *ProcessService) reusePortConfig() *net.ListenConfig {
 	if !s.SocketReusePort() {
 		return &net.ListenConfig{}
 	}
@@ -1514,6 +1528,16 @@ func (s *ProcessService) openOneSocket(path string) (*os.File, error) {
 			return nil, fmt.Errorf("tcp fd: %w", err)
 		}
 		ln.Close()
+		if s.SocketProtocol() == "mptcp" {
+			// systemd's SocketProtocol=mptcp does not fall back: a
+			// service that asked for multipath must not run single-path
+			// without being told.
+			proto, perr := unix.GetsockoptInt(int(fd.Fd()), unix.SOL_SOCKET, unix.SO_PROTOCOL)
+			if perr != nil || proto != unix.IPPROTO_MPTCP {
+				fd.Close()
+				return nil, fmt.Errorf("tcp listen %s: the kernel has no MPTCP (socket-protocol = mptcp-auto falls back to TCP)", addr)
+			}
+		}
 		return fd, nil
 	}
 

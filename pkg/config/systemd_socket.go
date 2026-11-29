@@ -103,6 +103,9 @@ func applySystemdSockets(cfg *SystemdConfig, unitDirs []string) []SystemdWarning
 	if opts.reusePort {
 		cfg.setMapped("socket-reuseport", "yes")
 	}
+	if opts.protocol != "" {
+		cfg.setMapped("socket-protocol", opts.protocol)
+	}
 	if opts.accept {
 		cfg.setMapped("socket-accept", "yes")
 	}
@@ -161,6 +164,7 @@ type sdSocketOpts struct {
 	mode, uid, gid string
 	reusePort      bool
 	accept         bool
+	protocol       string
 }
 
 // merge folds the settings of another socket unit of the same service
@@ -179,6 +183,7 @@ func (o *sdSocketOpts) merge(n sdSocketOpts, unit string, warns *[]SystemdWarnin
 	pick("SocketMode", &o.mode, n.mode)
 	pick("SocketUser", &o.uid, n.uid)
 	pick("SocketGroup", &o.gid, n.gid)
+	pick("SocketProtocol", &o.protocol, n.protocol)
 	o.reusePort = o.reusePort || n.reusePort
 	o.accept = o.accept || n.accept
 }
@@ -277,6 +282,13 @@ func readSystemdSocket(cfg *SystemdConfig, path, name string, unitDirs []string)
 				}
 			case "ReusePort":
 				s.opts.reusePort = truthy(val)
+			case "SocketProtocol":
+				switch val {
+				case "mptcp", "mptcp-auto":
+					s.opts.protocol = val
+				default:
+					warns = append(warns, SystemdWarning{"NOTE", fmt.Sprintf("%s: SocketProtocol=%s has no slinit equivalent (mptcp and mptcp-auto do)", name, val)})
+				}
 			case "FileDescriptorName":
 				warns = append(warns, SystemdWarning{"NOTE", fmt.Sprintf("%s: FileDescriptorName=%s not carried: slinit passes socket-listen descriptors without names (LISTEN_FDNAMES)", name, val)})
 			case "Symlinks", "PassCredentials", "PassSecurity", "PassPacketInfo", "PassFileDescriptorsToExec",

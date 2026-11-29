@@ -2612,6 +2612,16 @@ mlockall       = current+future
     routing table. Joining on one specific interface would need a second
     directive and has no caller yet.
 
+**socket-protocol**=*mptcp*|*mptcp-auto* (since 4.6.0)
+:   Open the *tcp* listeners with Multipath TCP, systemd's
+    **SocketProtocol**=. *mptcp* refuses to start the service where the
+    kernel has no MPTCP (or has it disabled), as systemd does; *mptcp-auto*
+    falls back to plain TCP there, as systemd 263's value of that name
+    does. A multipath client can then use several paths (Wi-Fi and LTE,
+    two uplinks) for one connection; a plain TCP client still connects.
+    Applies to *tcp*, *tcp4* and *tcp6* listeners only. systemd's *sctp*
+    and *udplite* values are not supported.
+
 **socket-reuseport**=*yes*|*no* (since 2.4.8)
 :   Set **SO_REUSEPORT** on the inet listeners of this service, before
     bind. Several services may then hold the same *host*:*port*, and the

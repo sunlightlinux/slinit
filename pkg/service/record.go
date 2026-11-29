@@ -253,6 +253,7 @@ type ServiceRecord struct {
 	socketPath      string         // primary socket path (for backwards compat)
 	socketPaths     []string       // all socket-listen paths (for multiple sockets)
 	socketReusePort bool           // SO_REUSEPORT on inet listeners (see SetSocketReusePort)
+	socketProtocol  string         // "", "mptcp" or "mptcp-auto" (see SetSocketProtocol)
 	socketMcastGrp  string         // multicast group a datagram listener joins after bind
 	socketAccept    bool           // inetd nowait: one instance per accepted connection
 	startOnMount    string         // mount point whose appearance starts this service ("*" = any)
@@ -2580,6 +2581,13 @@ func (sr *ServiceRecord) SetSocketReusePort(b bool) { sr.socketReusePort = b }
 
 // SocketReusePort reports whether SO_REUSEPORT is requested.
 func (sr *ServiceRecord) SocketReusePort() bool { return sr.socketReusePort }
+
+// SetSocketProtocol selects MPTCP for the tcp listeners: "mptcp" fails
+// the socket where the kernel has none, "mptcp-auto" falls back to TCP.
+func (sr *ServiceRecord) SetSocketProtocol(p string) { sr.socketProtocol = p }
+
+// SocketProtocol is the protocol set by SetSocketProtocol.
+func (sr *ServiceRecord) SocketProtocol() string { return sr.socketProtocol }
 
 // SetSocketMulticastGroup sets the multicast group that datagram listeners
 // join after bind. Empty = no membership.

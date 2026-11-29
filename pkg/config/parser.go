@@ -392,6 +392,10 @@ type ServiceDescription struct {
 	// several services (typically instances of one template) can hold the
 	// same host:port and have the kernel spread connections between them.
 	SocketReusePort bool
+	// SocketProtocol selects MPTCP for the tcp listeners: "mptcp"
+	// (refuse to start where the kernel has none) or "mptcp-auto" (TCP
+	// there), systemd's SocketProtocol= values; "" is plain TCP.
+	SocketProtocol string
 	// SocketAccept turns on inetd `nowait` semantics: slinit accepts
 	// each connection and runs one instance of the command per
 	// connection with the connected socket on stdio, instead of handing
@@ -3293,6 +3297,15 @@ func applySetting(desc *ServiceDescription, setting, value string, op OperatorTy
 		}
 		desc.NotifyAccess = n
 		desc.NotifyAccessSet = true
+	case "socket-protocol":
+		switch v := strings.TrimSpace(value); v {
+		case "", "tcp":
+			desc.SocketProtocol = ""
+		case "mptcp", "mptcp-auto":
+			desc.SocketProtocol = v
+		default:
+			return fmt.Errorf("socket-protocol: want mptcp or mptcp-auto, not %q (sctp and udplite are not supported)", v)
+		}
 	case "socket-reuseport":
 		b, err := parseBool(value)
 		if err != nil {
