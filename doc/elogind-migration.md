@@ -1,0 +1,85 @@
+# Moving from elogind to slinit-logind
+
+`slinit-logind` answers `org.freedesktop.login1`, the D-Bus interface
+desktops, display managers, polkit and `loginctl` talk to, as elogind and
+systemd-logind do. This page is for an administrator replacing elogind on
+a running system: what carries over untouched, what has a slinit name,
+and what behaves differently on purpose. The reference is
+[slinit-logind(8)](man/slinit-logind.8.md).
+
+## What carries over without editing
+
+| elogind | slinit | Notes |
+|---|---|---|
+| `/etc/elogind/logind.conf` | read as is | `/etc/slinit/logind.conf`, when present, is read instead |
+| `/etc/elogind/sleep.conf` | read as is | `/etc/slinit/sleep.conf` wins when present |
+| `/etc/elogind/system-sleep/*`, `/usr/lib/elogind/system-sleep/*` | run by PID 1 around every sleep | `script pre\|post suspend\|hibernate\|hybrid-sleep`; also systemd's directories, and slinit's own `/etc/slinit/sleep-hook` |
+| `/etc/elogind/system-shutdown/*`, `/usr/lib/elogind/system-shutdown/*` | run by PID 1 right before the reboot syscall | `script halt\|poweroff\|reboot\|kexec` |
+| `/var/lib/elogind/linger/USER` | still honoured | new lingering goes to `/var/lib/systemd/linger`; `disable-linger` clears both |
+| `pam_elogind.so` | works | `pam_slinit.so` from slpam is the native module |
+| `libelogind.so` (`sd_login_*`) | works against the same `/run/systemd/{sessions,users,seats}` records | slpam's `libslinit-login` replaces it |
+| polkit rules for `org.freedesktop.login1.*` | apply | the policy file declares systemd's action ids and defaults |
+
+Both daemons own the same bus name, so stop elogind before starting
+`slinit-logind` (`slinitctl start logind` with slinit-services), and keep
+elogind's D-Bus activation file out of the way, or the bus may start it
+again on the first call.
+
+## Tools with a slinit name
+
+| elogind / systemd | slinit |
+|---|---|
+| `loginctl` | `slinit-loginctl` (usually installed as `loginctl`) |
+| `elogind-inhibit` / `systemd-inhibit` | `slinit-inhibit` |
+| `systemd-detect-virt` | `slinit-detect-virt` |
+| `systemd-cat` | `slinit-cat` |
+| `coredumpctl` | `slinit-coredumpctl` (with `slinit-coredump` as `kernel.core_pattern`) |
+| `systemctl suspend` / `hibernate` / `hybrid-sleep` | `slinitctl suspend [mem\|disk\|hybrid]`, which goes through login1 |
+| `shutdown +10` | the same; the schedule lives in PID 1 and `loginctl`/desktops see it as `ScheduledShutdown` |
+
+## Differences on purpose
+
+These are choices, each explained where the setting is documented.
+
+- **Every key, lid and idle handler defaults to `ignore`.** systemd and
+  elogind power off on the power key and suspend on lid close out of the
+  box. Turning that on would change what the hardware does on upgrade;
+  GNOME and KDE handle the keys themselves when logind says `ignore`. Set
+  `HandlePowerKey=`, `HandleLidSwitch=`, `IdleAction=` to opt in.
+- **`RemoveIPC=` defaults to `no`.** On slinit a user's instance can
+  outlive the session without lingering; removing its shared memory at
+  logout would break it. `KillUserProcesses=` defaults to `no` as well.
+- **`Session.SetBrightness` needs a local seat.** systemd lets a session
+  without a seat (an ssh login) dim the console; slinit does not.
+- **Scheduled shutdowns are PID 1's.** `ScheduleShutdown` hands the
+  schedule to slinit's own scheduler, so `slinitctl shutdown --status`,
+  the wall messages and `/run/nologin` are one mechanism. The `dry-*`
+  types are refused; `slinitctl shutdown -k` only warns.
+- **No user service manager.** `slinit-logind` answers the
+  `org.freedesktop.systemd1` calls desktops make at session start, but
+  starts no units; lingering only exempts a user from `RemoveIPC`.
+
+## Not supported
+
+| Setting or call | Why |
+|---|---|
+| `SuspendByUsing=`, `HibernateByUsing=` (elogind) | the kernel write happens in PID 1, bracketed by the hooks; a hook can run anything first |
+| `AllowSuspendInterrupts=`, `AllowPowerOffInterrupts=` and the `Broadcast*` keys (elogind) | a hook cannot cancel a sleep or a shutdown: an inhibitor lock is the interface for that |
+| `AttachDevice`, `FlushDevices` | multi-seat assignment is not implemented; every device belongs to `seat0` |
+| `SetRebootToBootLoaderMenu`, `SetRebootToBootLoaderEntry` | they drive systemd-boot's EFI variables; the reboot parameter and firmware setup are supported |
+| `block-weak` inhibitors | not implemented; `block` and `delay` are |
+| `UserStopDelaySec=` | there is no per-user manager to stop |
+
+## Checking the switch worked
+
+```sh
+slinitctl status logind                       # the daemon, and its last log lines
+loginctl list-sessions                        # IDLE and SINCE are live
+loginctl show-session -p Type -p Active -p IdleHint $XDG_SESSION_ID
+slinit-inhibit --list
+loginctl show-session | grep -E 'Handle|IdleAction|Docked'   # no id: the manager, what logind.conf set
+```
+
+`slinit-logind --debug` logs every D-Bus call it serves to
+`/var/log/slinit-logind.log`, which is the quickest way to see what a
+desktop asks of it.

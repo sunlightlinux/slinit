@@ -427,8 +427,8 @@ named `logind` in slinit-services; the binary is `slinit-logind`). It reads the
 file once at start-up. If a value does not parse it says so on stderr and
 keeps the default, so check the log rather than assuming it took.
 
-`slinit-loginctl show-manager` (installed as `loginctl`) reports what it
-actually believes, which is the quickest way to tell a config that was
+`slinit-loginctl show-session` with no session id (installed as
+`loginctl`) reports the manager's properties, what it actually believes, which is the quickest way to tell a config that was
 read from one that was not. Without it, ask the bus directly:
 `dbus-send --system --print-reply --dest=org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.DBus.Properties.GetAll string:org.freedesktop.login1.Manager`. An
 existing `/etc/elogind/logind.conf` is used when slinit's own file is
@@ -606,6 +606,8 @@ services it was waiting for there.
   foreign service formats.
 - [slinit-systemd-convert(8)](man/slinit-systemd-convert.8.md) — the
   unit converter.
+- [Moving from elogind](elogind-migration.md) — replacing elogind with
+  slinit-logind on a running system.
 - [configuration.md](configuration.md) and [tools.md](tools.md) —
   worked examples and the companion-tool index.
 - [`demo/`](../demo/README.md) — a QEMU VM with more than 50 services covering most
