@@ -361,6 +361,7 @@ func (m *manager) registerUserObject(rec UserRecord) {
 			"GID":                    {Value: lookupGID(rec.UID), Emit: prop.EmitConst},
 			"Name":                   {Value: rec.Name, Emit: prop.EmitConst},
 			"Timestamp":              {Value: createdAtUS(rec.CreatedAt), Emit: prop.EmitConst},
+			"TimestampMonotonic":     {Value: createdAtMonotonic(rec.CreatedAt), Emit: prop.EmitConst},
 			"RuntimePath":            {Value: rec.RuntimePath, Emit: prop.EmitConst},
 			"Service":                {Value: "", Emit: prop.EmitConst},
 			"Slice":                  {Value: rec.Slice, Emit: prop.EmitConst},
