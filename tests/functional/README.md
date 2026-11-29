@@ -477,6 +477,7 @@ green shards. Run it yourself after touching anything in `lib/`.
 | 345 | keyring-mode | a service with `keyring-mode = private`, run after one without it, sees a `_ses` keyring in /proc/keys the first did not: a session keyring of its own (fails with the keyring not joined) |
 | 346 | run-as-login-env | a service with `run-as = daemon` sees HOME, USER, LOGNAME and SHELL from daemon's passwd entry, in its main command and its stop-command; `environment = HOME=/srv/own` wins over the default; a root service keeps PID 1's HOME (fails before 4.2.0: `HOME=/`) |
 | 347 | systemctl-script-verbs | `try-restart` leaves a stopped service stopped and restarts a started one (new pid); `is-active --quiet` after the verb prints nothing and answers by exit status; `is-enabled` reads the `waits-for.d` link (exit 0/1, 4 for no such service); `is-system-running` says running or degraded once booted, `--wait` is bounded by `-w`, and a failed service makes it degraded with the word alone on stdout; `list --failed` names only the failed (fails before 4.6.0: the verbs did not exist) |
+| 348 | extend-timeout | a service with `start-timeout = 2` that asks for more time with `EXTEND_TIMEOUT_USEC=` every second reaches STARTED after 5 s; one that does not ask times out (fails before 4.6.0: the request was ignored) |
 
 ## How It Works
 

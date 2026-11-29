@@ -1589,7 +1589,11 @@ see **slinit**(8) `\--catch-all-log` and `--no-catch-all`.
       started when it sends `READY=1` (**sd_notify**(3), as a
       **Type=notify** unit does). `WATCHDOG=1` after it is a keepalive
       for **watchdog-timeout**, and `STATUS=` is logged; a `WATCHDOG=1`
-      before `READY=1` does not count as ready. The socket lives under
+      before `READY=1` does not count as ready. `EXTEND_TIMEOUT_USEC=`*N*
+      (since 4.6.0) pushes a running **start-timeout** or
+      **stop-timeout** back so it fires no sooner than *N* microseconds
+      from now, as in systemd: a daemon doing a long migration keeps
+      asking, and is failed only once it stops. The socket lives under
       */run/slinit/notify*, or *$XDG_RUNTIME_DIR/slinit/notify* for a
       user instance. A systemd unit with **Type=notify** or
       **Type=notify-reload** gets this form. A shell script sends the

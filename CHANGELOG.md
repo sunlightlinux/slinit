@@ -43,6 +43,11 @@ verified with `git tag -v`.
 
 ### Added
 
+- **`EXTEND_TIMEOUT_USEC=` from sd_notify.** A daemon with a long start
+  (a database migrating its files) asks for more time this way, and slinit
+  ignored it, killing it at `start-timeout`. A running start or stop
+  timeout is now pushed back to no sooner than the requested time from
+  now, as systemd does; functional case 348 covers it.
 - **`socket-protocol = mptcp|mptcp-auto`**, systemd's `SocketProtocol=`
   for the tcp listeners: Multipath TCP, refused where the kernel has none
   (`mptcp`) or falling back to TCP (`mptcp-auto`, systemd 263). The

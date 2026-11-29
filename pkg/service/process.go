@@ -174,8 +174,9 @@ type ProcessService struct {
 	idleT         *time.Timer // the wait in progress, nil otherwise
 
 	// Timer for start/stop/restart timeouts
-	processTimer *time.Timer
-	timerPurpose timerPurpose
+	processTimer  *time.Timer
+	timerPurpose  timerPurpose
+	timerDeadline time.Time // when processTimer fires (extendTimeout)
 
 	// pendingStopSignal is a per-invocation override consumed by
 	// pickStopSignal. Set by fireWatchdogStop to route the watchdog
@@ -1379,6 +1380,26 @@ func (s *ProcessService) SetReadyNotificationSD(on bool) { s.readySD = on }
 // WATCHDOG=1 is a keepalive only once the service is ready, since a line
 // before it would read as readiness. The write is bounded: a pipe the
 // watchdog does not drain must not hold up the listener.
+// extendTimeout is sd_notify's EXTEND_TIMEOUT_USEC=: a service starting
+// or stopping asks for d more from now, and the start or stop timeout
+// running is pushed back so it fires no sooner than that — never
+// earlier than it would have. As in systemd, a daemon doing a long
+// migration keeps asking, and is killed only once it stops asking.
+func (s *ProcessService) extendTimeout(d time.Duration) {
+	s.services.queueMu.Lock()
+	defer s.services.queueMu.Unlock()
+	switch s.timerPurpose {
+	case timerStartTimeout, timerStopTimeout, timerAbortTimeout:
+	default:
+		return // no timeout running: nothing to extend
+	}
+	until := time.Now().Add(d)
+	if !until.After(s.timerDeadline) {
+		return
+	}
+	s.armTimer(time.Until(until), s.timerPurpose)
+}
+
 func (s *ProcessService) sdNotify(ready, watchdog bool) {
 	s.sdMu.Lock()
 	defer s.sdMu.Unlock()
@@ -4265,6 +4286,7 @@ func (s *ProcessService) armTimer(d time.Duration, purpose timerPurpose) {
 	s.cancelTimer()
 	s.processTimer = time.NewTimer(d)
 	s.timerPurpose = purpose
+	s.timerDeadline = time.Now().Add(d)
 
 	// Notify monitoring goroutine that a new timer is armed
 	if s.timerUpdateCh != nil {

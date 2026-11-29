@@ -3,9 +3,12 @@ package process
 import (
 	"bytes"
 	"fmt"
+	"math"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
+	"time"
 )
 
 // FDStoreEntry is one file descriptor preserved across a service
@@ -226,7 +229,8 @@ func (s *FDStore) Close() {
 // ParseNotifyMessage decodes one sd_notify packet body. systemd's
 // wire format is one VAR=VAL per line; we extract the subset slinit
 // understands (READY, STATUS, FDSTORE, FDSTOREREMOVE, FDSTOREWIPE,
-// FDNAME, WATCHDOG, STOPPING). Unknown keys are ignored.
+// FDNAME, WATCHDOG, STOPPING, EXTEND_TIMEOUT_USEC). Unknown keys are
+// ignored.
 type NotifyMessage struct {
 	Ready         bool
 	Stopping      bool
@@ -239,6 +243,9 @@ type NotifyMessage struct {
 	FDName         string
 	Watchdog       bool
 	Status         string
+	// ExtendTimeout is EXTEND_TIMEOUT_USEC=: the time from now the
+	// service asks to be given before its start or stop timeout; 0 none.
+	ExtendTimeout time.Duration
 	// SenderPID is the sending process, from the SCM_CREDENTIALS the
 	// kernel attaches (SO_PASSCRED); 0 when the message carried none.
 	SenderPID int
@@ -275,6 +282,10 @@ func ParseNotifyMessage(body []byte) NotifyMessage {
 			m.Watchdog = string(val) == "1"
 		case "STATUS":
 			m.Status = string(val)
+		case "EXTEND_TIMEOUT_USEC":
+			if us, err := strconv.ParseUint(string(val), 10, 63); err == nil && us <= uint64(math.MaxInt64/int64(time.Microsecond)) {
+				m.ExtendTimeout = time.Duration(us) * time.Microsecond
+			}
 		}
 	}
 	return m
