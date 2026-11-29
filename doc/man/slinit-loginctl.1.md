@@ -112,6 +112,13 @@ A *USER* is a name or a uid.
 **--value**
 :   With a **show-** command, print the values without the names.
 
+**-P** *NAME*
+:   The same as **--value --property**=*NAME* (since 4.6.0).
+
+**-n**, **--lines**=*N*
+:   Accepted for loginctl's sake (since 4.6.0): the status commands show
+    no journal excerpt, so there is nothing to limit.
+
 **-a**, **--all**
 :   With a **show-** command, also print empty properties and those with
     no text form.

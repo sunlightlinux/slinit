@@ -83,10 +83,10 @@ func main() {
 // flagValue matches a flag that takes a value, as --long=V, --long V,
 // -s V or -sV, and returns the value.
 func flagValue(argv []string, i *int, a, long, short string) (string, bool, error) {
-	if v, ok := strings.CutPrefix(a, long+"="); ok {
+	if v, ok := strings.CutPrefix(a, long+"="); long != "" && ok {
 		return v, true, nil
 	}
-	if a == long || (short != "" && a == short) {
+	if (long != "" && a == long) || (short != "" && a == short) {
 		if *i+1 >= len(argv) {
 			return "", true, fmt.Errorf("%s requires an argument", a)
 		}
@@ -112,6 +112,28 @@ func parseArgs(argv []string) (options, error) {
 				if p != "" {
 					opts.property = append(opts.property, p)
 				}
+			}
+			continue
+		}
+		if v, ok, err := flagValue(argv, &i, a, "", "-P"); ok {
+			// loginctl's -P NAME: --value --property=NAME.
+			if err != nil {
+				return opts, err
+			}
+			if v != "" {
+				opts.property = append(opts.property, v)
+			}
+			opts.value = true
+			continue
+		}
+		if v, ok, err := flagValue(argv, &i, a, "--lines", "-n"); ok {
+			// The status verbs show no journal excerpt here, so the count
+			// is checked and has nothing to limit.
+			if err != nil {
+				return opts, err
+			}
+			if n, err := strconv.Atoi(v); err != nil || n < 0 {
+				return opts, fmt.Errorf("--lines must be a non-negative integer, not %q", v)
 			}
 			continue
 		}
@@ -249,6 +271,7 @@ Options:
      --json=MODE           List as JSON: pretty, short or off
   -p --property=NAME       Show only properties by this name
      --value               When showing properties, only print the value
+  -P NAME                  Equivalent to --value --property=NAME
   -a --all                 Show all properties, including empty ones
      --kill-whom=WHOM      Whom to send signal to (leader or all)
   -s --signal=SIGNAL       Which signal to send

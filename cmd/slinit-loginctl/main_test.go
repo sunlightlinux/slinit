@@ -314,3 +314,25 @@ func TestListJSON(t *testing.T) {
 		t.Error("--json=yaml accepted")
 	}
 }
+
+// -P NAME is --value --property=NAME, joined or apart; -n takes a count.
+func TestParseArgsCapitalP(t *testing.T) {
+	for _, argv := range [][]string{{"show-session", "-P", "Type"}, {"show-session", "-PType"}} {
+		o, err := parseArgs(argv)
+		if err != nil {
+			t.Fatalf("%v: %v", argv, err)
+		}
+		if !o.value || len(o.property) != 1 || o.property[0] != "Type" {
+			t.Errorf("%v: value=%v property=%v", argv, o.value, o.property)
+		}
+	}
+	if _, err := parseArgs([]string{"user-status", "-n", "20"}); err != nil {
+		t.Errorf("-n 20: %v", err)
+	}
+	if _, err := parseArgs([]string{"user-status", "--lines=x"}); err == nil {
+		t.Error("--lines=x accepted")
+	}
+	if _, err := parseArgs([]string{"-P"}); err == nil {
+		t.Error("-P without a name accepted")
+	}
+}

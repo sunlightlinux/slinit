@@ -48,6 +48,9 @@ verified with `git tag -v`.
   ignored it, killing it at `start-timeout`. A running start or stop
   timeout is now pushed back to no sooner than the requested time from
   now, as systemd does; functional case 348 covers it.
+- **`slinit-loginctl -P NAME`** (`--value --property=NAME`) and
+  `-n`/`--lines`, the two loginctl options it lacked; scripts written
+  for `loginctl show-session -P Type` failed on the unknown flag.
 - **`WATCHDOG=trigger` and `WATCHDOG_USEC=` from sd_notify.** A service
   that finds itself wedged can ask for the watchdog action at once, and
   one can change its watchdog timeout at runtime, as under systemd; both
