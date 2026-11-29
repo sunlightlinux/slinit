@@ -3369,6 +3369,8 @@ func (s *ProcessService) startProcess() error {
 		s.readyPipeRead = pr
 		s.watchdogUSec.Store(0)  // a new process starts from the configured timeout
 		s.notifyStatus.Store("") // and has said nothing yet, as systemd clears StatusText
+		s.notifyErrno.Store(0)
+		s.notifyBusError.Store("")
 		if s.readySD {
 			// The service gets $NOTIFY_SOCKET, not the pipe; slinit writes
 			// to it on READY=1 (sdNotify).

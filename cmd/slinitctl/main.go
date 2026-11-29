@@ -2164,8 +2164,15 @@ func cmdStatus(conn net.Conn, name string, long bool) error {
 		// What the daemon says of itself (sd_notify STATUS=), as
 		// systemctl status prints it. Only a running process can have
 		// said anything, so a stopped service costs no round-trip.
-		if st := fetchShowKey(conn, handle, "StatusText"); st != "" {
+		keys := fetchShowKeys(conn, handle, "StatusText", "StatusErrno", "StatusBusError")
+		if st := keys["StatusText"]; st != "" {
 			fmt.Printf("  Status:  %q\n", st)
+		}
+		if e, err := strconv.Atoi(keys["StatusErrno"]); err == nil && e > 0 {
+			fmt.Printf("  Error:   %d (%s)\n", e, syscall.Errno(e).Error())
+		}
+		if b := keys["StatusBusError"]; b != "" {
+			fmt.Printf("  Error:   %s\n", b)
 		}
 	}
 	if status.ExitStatus != 0 {
@@ -2400,23 +2407,25 @@ func canBeSkipped(t service.ServiceType) bool {
 // fetchSkipped asks `show` whether this service's last start was
 // skipped by a predicate, and why. Best-effort: a failure here means no
 // line, never a failed status.
-// fetchShowKey is one key of the service's `show` dump, "" when it is
-// absent or the daemon cannot answer.
-func fetchShowKey(conn net.Conn, handle uint32, key string) string {
+// fetchShowKeys is some keys of the service's `show` dump, in one
+// round-trip; a key absent, or a daemon that cannot answer, gives "".
+func fetchShowKeys(conn net.Conn, handle uint32, keys ...string) map[string]string {
+	out := map[string]string{}
 	if err := control.WritePacket(conn, control.CmdServiceShow,
 		control.EncodeHandle(handle)); err != nil {
-		return ""
+		return out
 	}
 	rply, payload, err := readReply(conn)
 	if err != nil || rply != control.RplyServiceShow {
-		return ""
+		return out
 	}
 	for _, line := range strings.Split(string(payload), "\n") {
-		if v, ok := strings.CutPrefix(line, key+"="); ok {
-			return v
+		k, v, ok := strings.Cut(line, "=")
+		if ok && slices.Contains(keys, k) {
+			out[k] = v
 		}
 	}
-	return ""
+	return out
 }
 
 func fetchSkipped(conn net.Conn, handle uint32) (bool, string) {

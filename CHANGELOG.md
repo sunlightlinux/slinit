@@ -49,8 +49,9 @@ verified with `git tag -v`.
   delay at its next failure. Functional case 350.
 - **A daemon's `STATUS=` is shown**: `slinitctl status` prints it as
   `Status: "..."` for a running service and `slinitctl show` as
-  `StatusText=`, as systemctl does; it was only logged. Cleared when a
-  new process starts.
+  `StatusText=`, as systemctl does; it was only logged. `ERRNO=` and
+  `BUSERROR=` likewise, as `Error:` and `StatusErrno=`/`StatusBusError=`.
+  Cleared when a new process starts.
 - **`EXTEND_TIMEOUT_USEC=` from sd_notify.** A daemon with a long start
   (a database migrating its files) asks for more time this way, and slinit
   ignored it, killing it at `start-timeout`. A running start or stop

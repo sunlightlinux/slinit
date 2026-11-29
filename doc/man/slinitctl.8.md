@@ -299,8 +299,9 @@ service name or rejected.
     Use **show** for anything a script reads. **-l** appends a
     *Details:* block with the service's full configuration. A running
     service that reported a status line with sd_notify's `STATUS=` has
-    it printed as *Status:* (since 4.6.0; **show** has it as
-    *StatusText=*).
+    it printed as *Status:*, and an `ERRNO=` or `BUSERROR=` as *Error:*
+    (since 4.6.0; **show** has them as *StatusText=*, *StatusErrno=* and
+    *StatusBusError=*).
 
 **show** [**-l**] *service*
 :   Dump the service's full configuration and live state as

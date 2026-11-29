@@ -692,6 +692,10 @@ type ServiceRecord struct {
 	// string; shown as StatusText, and read without queueMu, as the
 	// notify listener writes it without.
 	notifyStatus atomic.Value
+	// notifyErrno and notifyBusError are the last ERRNO= and BUSERROR=
+	// (StatusErrno, StatusBusError), kept like notifyStatus.
+	notifyErrno    atomic.Int32
+	notifyBusError atomic.Value
 }
 
 // NewServiceRecord creates a new ServiceRecord with default values.
@@ -1055,6 +1059,13 @@ func (sr *ServiceRecord) handleNotify(msg process.NotifyMessage, fds []*os.File)
 		_ = f.Close()
 	}
 
+	if msg.HasErrno {
+		sr.notifyErrno.Store(int32(msg.Errno))
+	}
+	if msg.BusError != "" {
+		sr.notifyBusError.Store(msg.BusError)
+	}
+
 	// Logged when it changes: a daemon may resend the same STATUS= every
 	// few seconds (php-fpm does), and each would be a line in PID 1's log.
 	if msg.Status != "" && msg.Status != sr.NotifyStatus() {
@@ -1068,6 +1079,13 @@ func (sr *ServiceRecord) handleNotify(msg process.NotifyMessage, fds []*os.File)
 func (sr *ServiceRecord) NotifyStatus() string {
 	v, _ := sr.notifyStatus.Load().(string)
 	return v
+}
+
+// NotifyError is the last ERRNO= (0 for none) and BUSERROR= the service
+// sent with sd_notify since its process started.
+func (sr *ServiceRecord) NotifyError() (errno int, busError string) {
+	b, _ := sr.notifyBusError.Load().(string)
+	return int(sr.notifyErrno.Load()), b
 }
 
 // notifySenderAllowed reports whether a notify message from pid counts:

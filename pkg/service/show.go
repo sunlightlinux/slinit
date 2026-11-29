@@ -70,6 +70,14 @@ func RenderShow(s Service) string {
 	if st := sr.NotifyStatus(); st != "" {
 		p("StatusText", st) // sd_notify STATUS=, systemd's name for it
 	}
+	if errno, busErr := sr.NotifyError(); errno != 0 || busErr != "" {
+		if errno != 0 {
+			p("StatusErrno", strconv.Itoa(errno))
+		}
+		if busErr != "" {
+			p("StatusBusError", busErr)
+		}
+	}
 
 	// --- Timestamps ---
 	if !sr.startRequestTime.IsZero() {

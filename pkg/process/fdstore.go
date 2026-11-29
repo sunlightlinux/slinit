@@ -230,7 +230,8 @@ func (s *FDStore) Close() {
 // wire format is one VAR=VAL per line; we extract the subset slinit
 // understands (READY, STATUS, FDSTORE, FDSTOREREMOVE, FDSTOREWIPE,
 // FDNAME, WATCHDOG (=1 and =trigger), WATCHDOG_USEC, STOPPING,
-// EXTEND_TIMEOUT_USEC, RESTART_RESET). Unknown keys are ignored.
+// EXTEND_TIMEOUT_USEC, RESTART_RESET, ERRNO, BUSERROR). Unknown keys
+// are ignored.
 type NotifyMessage struct {
 	Ready         bool
 	Stopping      bool
@@ -254,6 +255,11 @@ type NotifyMessage struct {
 	HasWatchdogUSec bool
 	// RestartReset is RESTART_RESET=1: start the restart backoff over.
 	RestartReset bool
+	// Errno is ERRNO= (HasErrno: it came; 0 clears), BusError
+	// BUSERROR=: the error the service reports it failed with.
+	Errno    int
+	HasErrno bool
+	BusError string
 	// SenderPID is the sending process, from the SCM_CREDENTIALS the
 	// kernel attaches (SO_PASSCRED); 0 when the message carried none.
 	SenderPID int
@@ -276,6 +282,12 @@ func ParseNotifyMessage(body []byte) NotifyMessage {
 		switch strings.ToUpper(string(key)) {
 		case "READY":
 			m.Ready = string(val) == "1"
+		case "ERRNO":
+			if n, err := strconv.Atoi(string(val)); err == nil && n >= 0 && n < 4096 {
+				m.Errno, m.HasErrno = n, true
+			}
+		case "BUSERROR":
+			m.BusError = string(val)
 		case "RESTART_RESET":
 			m.RestartReset = string(val) == "1"
 		case "STOPPING":

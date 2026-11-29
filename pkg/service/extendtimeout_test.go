@@ -161,3 +161,23 @@ func TestRestartReset(t *testing.T) {
 		t.Errorf("after reset: restarts=%d delay=%v", s.backoffRestarts, s.currentRestartDelay)
 	}
 }
+
+// ERRNO= and BUSERROR= are kept and shown as StatusErrno and
+// StatusBusError; ERRNO=0 clears the errno.
+func TestNotifyErrorShown(t *testing.T) {
+	set := NewServiceSet(&testLogger{})
+	svc := NewProcessService(set, "failing")
+	set.AddService(svc)
+	svc.Record().handleNotify(process.ParseNotifyMessage([]byte("ERRNO=2\nBUSERROR=org.freedesktop.DBus.Error.TimedOut")), nil)
+	show := RenderShow(svc)
+	if !strings.Contains(show, "\nStatusErrno=2\n") || !strings.Contains(show, "\nStatusBusError=org.freedesktop.DBus.Error.TimedOut\n") {
+		t.Errorf("show lacks the error lines:\n%s", show)
+	}
+	svc.Record().handleNotify(process.ParseNotifyMessage([]byte("ERRNO=0")), nil)
+	if e, _ := svc.Record().NotifyError(); e != 0 {
+		t.Errorf("ERRNO=0 left errno %d", e)
+	}
+	if m := process.ParseNotifyMessage([]byte("ERRNO=-1")); m.HasErrno {
+		t.Error("ERRNO=-1 accepted")
+	}
+}

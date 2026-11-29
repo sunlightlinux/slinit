@@ -1589,7 +1589,8 @@ see **slinit**(8) `\--catch-all-log` and `--no-catch-all`.
       started when it sends `READY=1` (**sd_notify**(3), as a
       **Type=notify** unit does). `WATCHDOG=1` after it is a keepalive
       for **watchdog-timeout**, and `STATUS=` is logged and shown by
-      **slinitctl status** and **show** (*StatusText*, since 4.6.0); a `WATCHDOG=1`
+      **slinitctl status** and **show** (*StatusText*, since 4.6.0), as
+      are `ERRNO=` and `BUSERROR=` (*StatusErrno*, *StatusBusError*); a `WATCHDOG=1`
       before `READY=1` does not count as ready. `EXTEND_TIMEOUT_USEC=`*N*
       (since 4.6.0) pushes a running **start-timeout** or
       **stop-timeout**, and while the service runs its **runtime-max-sec**
