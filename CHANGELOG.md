@@ -24,6 +24,15 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+## [4.4.1] — 2026-11-29
+
+**Login monitors hear of new sessions.** `slinit-logind` now writes the
+records under `/run/systemd` by rename, so the programs that watch them
+through `sd_login_monitor` (polkit, accountsservice, mutter, pulseaudio)
+are told when a session begins or becomes active, not only when it
+ends. A patch release: one fix, nothing added, the control protocol
+stays at version 7.
+
 ### Fixed
 
 - **Programs watching for logins were not told when a session began.**
