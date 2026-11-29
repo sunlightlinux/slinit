@@ -66,8 +66,12 @@ column](#reading-the-state-column).
 | `systemctl show X` | `slinitctl show X` | dumps effective config as `Key=Value` |
 | `systemctl clean X` | `slinitctl clean X` | `--what=` as systemd's; the service must be stopped |
 | `systemctl list-units` | `slinitctl list` (`ls`) | |
-| `systemctl is-active X` | `slinitctl is-started X` | prints the state; exit 0 only when started |
+| `systemctl --failed` | `slinitctl list --failed` | each with its stop reason |
+| `systemctl is-active X` | `slinitctl is-active X` (`is-started`) | prints the state; exit 0 only when started |
 | `systemctl is-failed X` | `slinitctl is-failed X` | |
+| `systemctl is-enabled X` | `slinitctl is-enabled X` | reads the disk, needs no daemon; exit 0/1, 4 for no such service |
+| `systemctl is-system-running [--wait]` | `slinitctl is-system-running [--wait]` | starting / running / degraded / stopping |
+| `systemctl try-restart X` | `slinitctl try-restart X` (`condrestart`) | restarts only if started — what a package hook wants |
 | `systemctl enable X` | `slinitctl enable X` | **also starts it** — see difference 3 |
 | `systemctl disable X` | `slinitctl disable X` | removes the boot edge; stops it only if nothing else holds it up |
 | `systemctl daemon-reload` | `slinitctl reload-all` | |
@@ -423,13 +427,52 @@ named `logind` in slinit-services; the binary is `slinit-logind`). It reads the
 file once at start-up. If a value does not parse it says so on stderr and
 keeps the default, so check the log rather than assuming it took.
 
-`loginctl show-manager` reports what it actually believes, which is the
-quickest way to tell a config that was read from one that was not.
-`loginctl` comes with elogind or systemd; on a system with neither, ask
-the bus directly:
+`slinit-loginctl show-manager` (installed as `loginctl`) reports what it
+actually believes, which is the quickest way to tell a config that was
+read from one that was not. Without it, ask the bus directly:
 `dbus-send --system --print-reply --dest=org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.DBus.Properties.GetAll string:org.freedesktop.login1.Manager`. An
 existing `/etc/elogind/logind.conf` is used when slinit's own file is
 absent, so a machine migrating off elogind needs no copying.
+
+A laptop driving an external monitor counts as docked, as under systemd,
+so with the file above closing its lid does nothing:
+`HandleLidSwitchDocked=` (default `ignore`) applies instead.
+
+### The machine should suspend (or lock) when nobody uses it
+
+That is `IdleAction=` in the same file:
+
+```ini
+[Login]
+IdleAction=suspend
+IdleActionSec=20min
+```
+
+"Nobody uses it" means every session that someone sits in front of is
+idle: a desktop says so itself (GNOME, KDE and `xss-lock` report idleness
+to logind), and a text console is idle five minutes after its last
+keystroke. A machine with nobody logged in counts as idle too. A video
+player or a presentation tool holding a `block` lock on `idle` keeps it
+from counting at all, and the action runs once per idle period, so a
+laptop that wakes up still idle gets another full `IdleActionSec` first.
+`loginctl list-sessions` shows each session's IDLE column.
+`StopIdleSessionSec=` logs out a session idle that long instead.
+
+### Hibernate is offered but does not work here
+
+Take it off the menu in `/etc/slinit/sleep.conf` (elogind's
+`/etc/elogind/sleep.conf` is read when it is absent):
+
+```ini
+[Sleep]
+AllowHibernation=no
+```
+
+`CanHibernate`, `CanHybridSleep` and `CanSuspendThenHibernate` then say
+`na`, which is what desktops hide the button on, and the calls are
+refused. `HibernateDelaySec=` sets how long suspend-then-hibernate stays
+suspended before the RTC alarm wakes the machine to hibernate (two
+hours by default).
 
 ### The screen does not lock when the machine suspends
 
