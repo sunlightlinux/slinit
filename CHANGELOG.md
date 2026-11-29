@@ -139,6 +139,15 @@ verified with `git tag -v`.
   which lets a seatless (ssh) session do it too. The `self` and `auto`
   session paths, which gnome-settings-daemon calls it on, carry it, and a
   test now keeps those paths answering every session method.
+- **Packages' system-sleep and system-shutdown scripts run again.**
+  Scripts installed in `/usr/lib/elogind/system-sleep/` or
+  `/usr/lib/systemd/system-sleep/` (power management, driver
+  workarounds) stopped running on suspend when elogind was removed:
+  slinit ran only its own sleep hook. PID 1 now runs them as systemd
+  does, `script pre|post OPERATION` in name order around the kernel
+  write, and the `system-shutdown/` ones (`script halt|poweroff|reboot|
+  kexec`) right before the reboot syscall; `/etc/{elogind,systemd}/`
+  overrides by name, and an empty file or `/dev/null` link masks.
 - **Real hybrid sleep and suspend-then-hibernate, and `sleep.conf`.**
   `HybridSleep` and `SuspendThenHibernate` were honest aliases for
   hibernate and suspend. Hybrid sleep now asks PID 1 for a new `hybrid`

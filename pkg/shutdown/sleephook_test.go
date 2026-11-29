@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/sunlightlinux/slinit/pkg/logging"
+	"github.com/sunlightlinux/slinit/pkg/service"
 )
 
 // withSleepHook installs an executable hook and points the lookup at it,
@@ -202,5 +203,63 @@ func TestRunSleepHookIsBounded(t *testing.T) {
 	case <-done:
 	case <-time.After(5 * time.Second):
 		t.Fatal("runSleepHook did not bound a hook that never exits")
+	}
+}
+
+// The system-sleep directories: scripts run in name order with systemd's
+// arguments, /etc overriding /usr/lib by name, an empty file or a
+// /dev/null link masking, and only executables running.
+func TestSleepHookDirs(t *testing.T) {
+	etc, lib := t.TempDir(), t.TempDir()
+	log := filepath.Join(t.TempDir(), "log")
+	script := func(dir, name, tag string) {
+		body := "#!/bin/sh\necho " + tag + " \"$@\" >> " + log + "\n"
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	script(lib, "20-b", "lib-b")
+	script(lib, "10-a", "lib-a")
+	script(etc, "20-b", "etc-b") // overrides lib's 20-b
+	script(lib, "30-masked", "masked")
+	if err := os.WriteFile(filepath.Join(etc, "30-masked"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	script(lib, "40-nulled", "nulled")
+	if err := os.Symlink("/dev/null", filepath.Join(etc, "40-nulled")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(lib, "50-noexec"), []byte("#!/bin/sh\necho noexec >> "+log+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	prev := sleepHookDirs
+	sleepHookDirs = []string{etc, lib}
+	t.Cleanup(func() { sleepHookDirs = prev })
+
+	runSleepHookDirs("pre", "hybrid", nil)
+	b, _ := os.ReadFile(log)
+	if got, want := string(b), "lib-a pre hybrid-sleep\netc-b pre hybrid-sleep\n"; got != want {
+		t.Errorf("ran:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+// system-shutdown scripts get the kind as $1, and a soft-reboot, which
+// is not the machine going down, runs none.
+func TestShutdownHookDirs(t *testing.T) {
+	dir := t.TempDir()
+	log := filepath.Join(t.TempDir(), "log")
+	if err := os.WriteFile(filepath.Join(dir, "led"), []byte("#!/bin/sh\necho \"$@\" >> "+log+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	prev := shutdownHookDirs
+	shutdownHookDirs = []string{dir}
+	t.Cleanup(func() { shutdownHookDirs = prev })
+	l := logging.New(logging.LevelError)
+
+	runShutdownHookDirs(service.ShutdownSoftReboot, l)
+	runShutdownHookDirs(service.ShutdownPoweroff, l)
+	b, _ := os.ReadFile(log)
+	if string(b) != "poweroff\n" {
+		t.Errorf("ran with %q, want only poweroff", b)
 	}
 }

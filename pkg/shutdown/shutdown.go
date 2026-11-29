@@ -152,6 +152,29 @@ func SetRebootDelay(d time.Duration) {
 // Overridable for tests so unit tests don't have to sleep.
 var sleepFunc = time.Sleep
 
+// shutdownHookDirs are systemd's and elogind's system-shutdown
+// directories: scripts packages install to run as the very last thing
+// before the machine goes down (a firmware flag, an LED, a disk spun
+// down), called `script halt|poweroff|reboot|kexec`. Precedence and
+// masking as for sleepHookDirs.
+var shutdownHookDirs = []string{
+	"/etc/elogind/system-shutdown",
+	"/etc/systemd/system-shutdown",
+	"/usr/lib/elogind/system-shutdown",
+	"/usr/lib/systemd/system-shutdown",
+}
+
+// runShutdownHookDirs runs the system-shutdown scripts; a soft-reboot
+// and a container stop are not the machine going down, and run none.
+func runShutdownHookDirs(st service.ShutdownType, logger *logging.Logger) {
+	if _, kernel := KernelShutdownCmd(st); !kernel {
+		return
+	}
+	for _, path := range hookDirScripts(shutdownHookDirs) {
+		runHookScript(path, []string{shutdownTypeArg(st)}, EmergencyShutdownTimeout, logger)
+	}
+}
+
 // shutdownHookPaths is the list of paths to search for a shutdown hook script.
 // The first executable hook found is used; the rest are ignored. dinit-compat
 // paths trail slinit's own so a slinit-native install always wins, but a
@@ -345,6 +368,11 @@ func Execute(shutdownType service.ShutdownType, logger *logging.Logger) {
 	} else {
 		logger.Info("Skipping filesystem sync (--no-sync)")
 	}
+
+	// systemd's and elogind's system-shutdown scripts, at the point
+	// systemd-shutdown runs them: everything unmounted or read-only,
+	// right before the syscall.
+	runShutdownHookDirs(shutdownType, logger)
 
 	// Issue the appropriate reboot command. Kexec has a well-known
 	// gotcha: LINUX_REBOOT_CMD_KEXEC returns EINVAL when no kernel

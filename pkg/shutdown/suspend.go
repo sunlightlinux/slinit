@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -39,11 +41,9 @@ var suspendAllowedStates = map[string]struct{}{
 var powerDiskPath = "/sys/power/disk"
 
 // sleepHookPaths is where a pre/post sleep hook is looked for, first
-// match wins. Same shape as shutdownHookPaths and deliberately a single
-// file rather than systemd's directory of scripts: slinit's house
-// convention is one hook, and a hook that needs to fan out to several
-// scripts can source a directory itself — which is what sunlight-os
-// already does for its shutdown hook.
+// match wins. Same shape as shutdownHookPaths: slinit's own hook is one
+// file. The directories systemd and elogind run, which packages install
+// into, are run as well (sleepHookDirs).
 // sleepHookTimeout bounds one run of the sleep hook. The value is the
 // shutdown hook's; a var for tests.
 var sleepHookTimeout = EmergencyShutdownTimeout
@@ -97,10 +97,12 @@ func Suspend(state string, logger *logging.Logger) error {
 		defer restore()
 	}
 	runSleepHook("pre", state, logger)
+	runSleepHookDirs("pre", state, logger)
 	err := os.WriteFile(powerStatePath, []byte(kernelState), 0)
-	// The post hook runs even when the write failed, so a pre hook that
+	// The post hooks run even when the write failed, so a pre hook that
 	// stopped something always gets its counterpart. Scripts tell the
 	// two apart by $1.
+	runSleepHookDirs("post", state, logger)
 	runSleepHook("post", state, logger)
 	if err != nil {
 		return fmt.Errorf("suspend: write %s: %w", powerStatePath, err)
@@ -211,6 +213,99 @@ func runSleepHook(phase, state string, logger *logging.Logger) {
 			logger.Error("Sleep hook %s failed: %v (continuing — a stuck "+
 				"suspend is worse than a failed script)", phase, err)
 		}
+	}
+}
+
+// sleepHookDirs are systemd's and elogind's system-sleep directories.
+// Packages drop scripts there (tlp, hdparm and friends ship one for
+// elogind on Void), and with elogind gone nothing ran them: a laptop
+// suspended without its power-management script being told. Each is run
+// as systemd runs it — `script pre|post OPERATION` — after the slinit
+// hook on the way down and before it on the way up. A name in /etc
+// overrides the same name in /usr/lib, as in systemd, and an empty or
+// /dev/null-linked file there masks it.
+var sleepHookDirs = []string{
+	"/etc/elogind/system-sleep",
+	"/etc/systemd/system-sleep",
+	"/usr/lib/elogind/system-sleep",
+	"/usr/lib/systemd/system-sleep",
+}
+
+// hookDirScripts lists the executables in dirs by name, the first
+// directory holding a name winning, sorted by name. A file that is
+// empty, a link to /dev/null, or not an executable regular file masks
+// the name without running.
+func hookDirScripts(dirs []string) []string {
+	seen := map[string]bool{}
+	var names []string
+	byName := map[string]string{}
+	for _, d := range dirs {
+		ents, err := os.ReadDir(d)
+		if err != nil {
+			continue
+		}
+		for _, e := range ents {
+			name := e.Name()
+			if seen[name] || strings.HasPrefix(name, ".") {
+				continue
+			}
+			seen[name] = true
+			path := filepath.Join(d, name)
+			if t, err := os.Readlink(path); err == nil && t == "/dev/null" {
+				continue
+			}
+			info, err := os.Stat(path)
+			if err != nil || !info.Mode().IsRegular() || info.Size() == 0 || info.Mode().Perm()&0o111 == 0 {
+				continue
+			}
+			names = append(names, name)
+			byName[name] = path
+		}
+	}
+	sort.Strings(names)
+	out := make([]string, len(names))
+	for i, n := range names {
+		out[i] = byName[n]
+	}
+	return out
+}
+
+// runHookScript runs one hook with args, bounded by timeout, logging its
+// output and any failure; a failure is never fatal to what it hooks.
+func runHookScript(path string, args []string, timeout time.Duration, logger *logging.Logger) {
+	if logger != nil {
+		logger.Notice("Running %s %s", path, strings.Join(args, " "))
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, path, args...)
+	cmd.WaitDelay = 2 * time.Second
+	var output bytes.Buffer
+	cmd.Stdout = &output
+	cmd.Stderr = &output
+	err := process.RunAdhoc(cmd)
+	if errors.Is(err, exec.ErrWaitDelay) {
+		err = nil
+	} else if ctx.Err() != nil {
+		err = fmt.Errorf("killed after %s: %w", timeout, err)
+	}
+	if logger == nil {
+		return
+	}
+	for _, line := range bytes.Split(bytes.TrimSpace(output.Bytes()), []byte("\n")) {
+		if len(line) > 0 {
+			logger.Info("%s: %s", filepath.Base(path), string(line))
+		}
+	}
+	if err != nil {
+		logger.Error("%s failed: %v (continuing)", path, err)
+	}
+}
+
+// runSleepHookDirs runs the system-sleep scripts for one phase.
+func runSleepHookDirs(phase, state string, logger *logging.Logger) {
+	for _, path := range hookDirScripts(sleepHookDirs) {
+		runHookScript(path, []string{phase, sleepOperationArg(state)}, sleepHookTimeout, logger)
 	}
 }
 

@@ -996,6 +996,22 @@ on the console:
     *LINUX_REBOOT_CMD_RESTART2*, unless the **reboot-argument** of the
     service action that caused the reboot set one.
 
+*/etc/elogind/system-sleep/*, */etc/systemd/system-sleep/*, */usr/lib/elogind/system-sleep/*, */usr/lib/systemd/system-sleep/*
+:   Scripts packages install for systemd's and elogind's sleep (since
+    4.6.0): each executable is run as `script pre|post OPERATION`, after
+    the sleep hook below on the way down and before it on the way up, in
+    name order, each bounded like the hook. A name in */etc* overrides
+    the same name under */usr/lib*; an empty file or a link to
+    */dev/null* there masks it. Without this a package's suspend script
+    (power management, a driver workaround) stopped running when elogind
+    was removed.
+
+*/etc/elogind/system-shutdown/*, */etc/systemd/system-shutdown/*, */usr/lib/elogind/system-shutdown/*, */usr/lib/systemd/system-shutdown/*
+:   Scripts run as `script halt|poweroff|reboot|kexec` at the point
+    systemd-shutdown runs them (since 4.6.0): the filesystems unmounted
+    or read-only and synced, right before the reboot syscall. Not for a
+    soft-reboot. Same precedence and masking as system-sleep.
+
 */etc/slinit/sleep-hook*, */lib/slinit/sleep-hook*
 :   Run either side of a suspend or hibernate (since 2.5.1), first
     executable path wins. Invoked as
