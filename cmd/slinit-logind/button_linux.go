@@ -51,6 +51,7 @@ const (
 	keyPower   = 116
 	keySleep   = 142
 	keySuspend = 205
+	keyRestart = 0x198 // KEY_RESTART: the reboot key
 
 	// Enough bits for every code in either type we query.
 	evBitmapBytes = 96
@@ -81,6 +82,10 @@ type buttonWatcher struct {
 	// operator experiences as a laptop that will not wake up.
 	holdoffUntil time.Time
 
+	// pressed holds the long-press timer of each key held down that has
+	// a long-press action; nil once that action has run. Guarded by mu.
+	pressed map[uint16]*time.Timer
+
 	stop chan struct{}
 }
 
@@ -93,7 +98,9 @@ func newButtonWatcher(m *manager, cfg buttonConfig) *buttonWatcher {
 // descriptors on every input node to then discard what they say.
 func (w *buttonWatcher) enabled() bool {
 	for _, a := range []buttonAction{
-		w.cfg.PowerKey, w.cfg.SuspendKey, w.cfg.HibernateKey,
+		w.cfg.PowerKey, w.cfg.SuspendKey, w.cfg.HibernateKey, w.cfg.RebootKey,
+		w.cfg.PowerKeyLongPress, w.cfg.SuspendKeyLongPress,
+		w.cfg.HibernateKeyLongPress, w.cfg.RebootKeyLongPress,
 		w.cfg.LidSwitch, w.cfg.LidSwitchExternalPower, w.cfg.LidSwitchDocked,
 	} {
 		if a != actionIgnore {
@@ -237,20 +244,91 @@ func (w *buttonWatcher) handle(typ, code uint16, value int32) {
 		}
 		w.lidClosed()
 	case evKey:
-		// Key down only. Acting on the release as well would run the
-		// action twice.
-		if value != 1 {
+		k, ok := w.keyFor(code)
+		if !ok {
 			return
 		}
-		switch code {
-		case keyPower:
-			w.act(w.cfg.PowerKey, "handle-power-key", "power key")
-		case keySleep:
-			w.act(w.cfg.SuspendKey, "handle-suspend-key", "sleep key")
-		case keySuspend:
-			w.act(w.cfg.HibernateKey, "handle-hibernate-key", "suspend key")
+		switch value {
+		case 1:
+			w.keyDown(code, k)
+		case 0:
+			w.keyUp(code, k)
 		}
+		// 2 is auto-repeat: never an action.
 	}
+}
+
+// keyBinding is what one key does, pressed and held.
+type keyBinding struct {
+	short, long  buttonAction
+	inhibitClass string
+	name         string
+}
+
+func (w *buttonWatcher) keyFor(code uint16) (keyBinding, bool) {
+	switch code {
+	case keyPower:
+		return keyBinding{w.cfg.PowerKey, w.cfg.PowerKeyLongPress, "handle-power-key", "power key"}, true
+	case keySleep:
+		return keyBinding{w.cfg.SuspendKey, w.cfg.SuspendKeyLongPress, "handle-suspend-key", "sleep key"}, true
+	case keySuspend:
+		return keyBinding{w.cfg.HibernateKey, w.cfg.HibernateKeyLongPress, "handle-hibernate-key", "suspend key"}, true
+	case keyRestart:
+		return keyBinding{w.cfg.RebootKey, w.cfg.RebootKeyLongPress, "handle-reboot-key", "reboot key"}, true
+	}
+	return keyBinding{}, false
+}
+
+// longPressDuration is systemd's LONG_PRESS_DURATION. A var for tests.
+var longPressDuration = 5 * time.Second
+
+// keyDown acts at once, as before, when the key has no long-press
+// action: there is nothing to wait for. With one, the short action waits
+// for the release, and holding the key for longPressDuration runs the
+// long action instead — systemd's order, so a five-second hold of the
+// power key does not first suspend the machine it then powers off.
+func (w *buttonWatcher) keyDown(code uint16, k keyBinding) {
+	if k.long == actionIgnore {
+		w.act(k.short, k.inhibitClass, k.name)
+		return
+	}
+	w.mu.Lock()
+	if w.pressed == nil {
+		w.pressed = map[uint16]*time.Timer{}
+	}
+	if t := w.pressed[code]; t != nil {
+		t.Stop()
+	}
+	var t *time.Timer
+	t = time.AfterFunc(longPressDuration, func() {
+		w.mu.Lock()
+		held := w.pressed[code] == t
+		if held {
+			w.pressed[code] = nil // consumed: the release does nothing
+		}
+		w.mu.Unlock()
+		if held {
+			w.act(k.long, k.inhibitClass, k.name+" (long press)")
+		}
+	})
+	w.pressed[code] = t
+	w.mu.Unlock()
+}
+
+// keyUp runs the short action of a key with a long-press action, when
+// the hold was short.
+func (w *buttonWatcher) keyUp(code uint16, k keyBinding) {
+	if k.long == actionIgnore {
+		return
+	}
+	w.mu.Lock()
+	t := w.pressed[code]
+	delete(w.pressed, code)
+	w.mu.Unlock()
+	if t == nil || !t.Stop() {
+		return // no press seen, or the long action already ran
+	}
+	w.act(k.short, k.inhibitClass, k.name)
 }
 
 // lidClosed resolves which lid setting applies and acts on it.
@@ -342,13 +420,16 @@ func (w *buttonWatcher) interesting(f *os.File) bool {
 	if w.lidConfigured() && hasEventCode(f, evSW, swLID) {
 		return true
 	}
-	if w.cfg.PowerKey != actionIgnore && hasEventCode(f, evKey, keyPower) {
+	if (w.cfg.PowerKey != actionIgnore || w.cfg.PowerKeyLongPress != actionIgnore) && hasEventCode(f, evKey, keyPower) {
 		return true
 	}
-	if w.cfg.SuspendKey != actionIgnore && hasEventCode(f, evKey, keySleep) {
+	if (w.cfg.SuspendKey != actionIgnore || w.cfg.SuspendKeyLongPress != actionIgnore) && hasEventCode(f, evKey, keySleep) {
 		return true
 	}
-	if w.cfg.HibernateKey != actionIgnore && hasEventCode(f, evKey, keySuspend) {
+	if (w.cfg.HibernateKey != actionIgnore || w.cfg.HibernateKeyLongPress != actionIgnore) && hasEventCode(f, evKey, keySuspend) {
+		return true
+	}
+	if (w.cfg.RebootKey != actionIgnore || w.cfg.RebootKeyLongPress != actionIgnore) && hasEventCode(f, evKey, keyRestart) {
 		return true
 	}
 	return false

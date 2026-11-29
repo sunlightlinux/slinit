@@ -287,3 +287,45 @@ func TestBitSet(t *testing.T) {
 		t.Error("a bit past the bitmap must read as unset, not panic")
 	}
 }
+
+// The reboot key (KEY_RESTART) is routed like the others.
+func TestRebootKeyRoutes(t *testing.T) {
+	cfg := defaultButtonConfig()
+	cfg.RebootKey = actionSuspend // the stub records sleeps, not reboots
+	w, log := watcherWithStub(t, cfg)
+	w.handle(evKey, keyRestart, 1)
+	if got := calls(t, log); !strings.Contains(got, "suspend --no-coordination") {
+		t.Errorf("reboot key did not act: %q", got)
+	}
+}
+
+// With a long-press action, a short press runs the short action on
+// release, and a hold runs the long one alone — not the short one first.
+func TestLongPress(t *testing.T) {
+	prev := longPressDuration
+	longPressDuration = 80 * time.Millisecond
+	t.Cleanup(func() { longPressDuration = prev })
+	cfg := defaultButtonConfig()
+	cfg.SuspendKey = actionSuspend
+	cfg.SuspendKeyLongPress = actionHibernate
+	w, log := watcherWithStub(t, cfg)
+
+	w.handle(evKey, keySleep, 1)
+	if calls(t, log) != "" {
+		t.Fatal("the short action ran on key-down with a long-press action configured")
+	}
+	w.handle(evKey, keySleep, 2) // auto-repeat: nothing
+	w.handle(evKey, keySleep, 0)
+	if got := calls(t, log); !strings.Contains(got, " mem") || strings.Contains(got, "disk") {
+		t.Fatalf("short press: %q, want the suspend only", got)
+	}
+
+	before := calls(t, log)
+	w.handle(evKey, keySleep, 1)
+	time.Sleep(300 * time.Millisecond)
+	w.handle(evKey, keySleep, 0)
+	got := strings.TrimPrefix(calls(t, log), before)
+	if !strings.Contains(got, "disk") || strings.Contains(got, " mem") {
+		t.Errorf("long press: %q, want the hibernate alone", got)
+	}
+}

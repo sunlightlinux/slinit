@@ -195,23 +195,20 @@ var managerPropSpec = []managerProp{
 	// nothing having asked for it.
 	{Name: "HandlePowerKey", Sig: "s", Emit: "const",
 		Get: func(m *manager) any { return string(m.buttonCfg().PowerKey) }},
-	// LongPress and the reboot/secure-attention keys have no watcher
-	// path: no device reports them as distinct codes here, so claiming
-	// an action would promise something nothing delivers.
 	{Name: "HandlePowerKeyLongPress", Sig: "s", Emit: "const",
-		Get: func(m *manager) any { return "ignore" }},
+		Get: func(m *manager) any { return string(m.buttonCfg().PowerKeyLongPress) }},
 	{Name: "HandleRebootKey", Sig: "s", Emit: "const",
-		Get: func(m *manager) any { return "ignore" }},
+		Get: func(m *manager) any { return string(m.buttonCfg().RebootKey) }},
 	{Name: "HandleRebootKeyLongPress", Sig: "s", Emit: "const",
-		Get: func(m *manager) any { return "ignore" }},
+		Get: func(m *manager) any { return string(m.buttonCfg().RebootKeyLongPress) }},
 	{Name: "HandleSuspendKey", Sig: "s", Emit: "const",
 		Get: func(m *manager) any { return string(m.buttonCfg().SuspendKey) }},
 	{Name: "HandleSuspendKeyLongPress", Sig: "s", Emit: "const",
-		Get: func(m *manager) any { return "ignore" }},
+		Get: func(m *manager) any { return string(m.buttonCfg().SuspendKeyLongPress) }},
 	{Name: "HandleHibernateKey", Sig: "s", Emit: "const",
 		Get: func(m *manager) any { return string(m.buttonCfg().HibernateKey) }},
 	{Name: "HandleHibernateKeyLongPress", Sig: "s", Emit: "const",
-		Get: func(m *manager) any { return "ignore" }},
+		Get: func(m *manager) any { return string(m.buttonCfg().HibernateKeyLongPress) }},
 	{Name: "HandleLidSwitch", Sig: "s", Emit: "const",
 		Get: func(m *manager) any { return string(m.buttonCfg().LidSwitch) }},
 	{Name: "HandleLidSwitchExternalPower", Sig: "s", Emit: "const",

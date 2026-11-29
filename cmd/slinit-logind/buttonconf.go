@@ -58,6 +58,13 @@ type buttonConfig struct {
 	PowerKey     buttonAction
 	SuspendKey   buttonAction
 	HibernateKey buttonAction
+	RebootKey    buttonAction
+
+	// The long-press actions: holding the key 5 s runs these instead.
+	PowerKeyLongPress     buttonAction
+	SuspendKeyLongPress   buttonAction
+	HibernateKeyLongPress buttonAction
+	RebootKeyLongPress    buttonAction
 
 	LidSwitch              buttonAction
 	LidSwitchExternalPower buttonAction
@@ -111,7 +118,10 @@ type buttonConfig struct {
 func defaultButtonConfig() buttonConfig {
 	return buttonConfig{
 		PowerKey: actionIgnore, SuspendKey: actionIgnore,
-		HibernateKey: actionIgnore, LidSwitch: actionIgnore,
+		HibernateKey: actionIgnore, RebootKey: actionIgnore,
+		PowerKeyLongPress: actionIgnore, SuspendKeyLongPress: actionIgnore,
+		HibernateKeyLongPress: actionIgnore, RebootKeyLongPress: actionIgnore,
+		LidSwitch: actionIgnore,
 		LidSwitchExternalPower: actionIgnore, LidSwitchDocked: actionIgnore,
 		HoldoffTimeout:  30 * time.Second,
 		InhibitDelayMax: inhibitDelayMax,
@@ -174,6 +184,16 @@ func (c *buttonConfig) parse(text, path string) {
 			c.SuspendKey = c.action(value, key, where)
 		case "HandleHibernateKey":
 			c.HibernateKey = c.action(value, key, where)
+		case "HandleRebootKey":
+			c.RebootKey = c.action(value, key, where)
+		case "HandlePowerKeyLongPress":
+			c.PowerKeyLongPress = c.action(value, key, where)
+		case "HandleSuspendKeyLongPress":
+			c.SuspendKeyLongPress = c.action(value, key, where)
+		case "HandleHibernateKeyLongPress":
+			c.HibernateKeyLongPress = c.action(value, key, where)
+		case "HandleRebootKeyLongPress":
+			c.RebootKeyLongPress = c.action(value, key, where)
 		case "HandleLidSwitch":
 			c.LidSwitch = c.action(value, key, where)
 		case "HandleLidSwitchExternalPower":

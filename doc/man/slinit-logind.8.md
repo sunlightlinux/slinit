@@ -467,9 +467,18 @@ with it.
     battery and mains — but an explicit *ignore* there is a decision and
     is honoured.
 
-**HandlePowerKey**=, **HandleSuspendKey**=, **HandleHibernateKey**=
-:   What to do when the corresponding key is pressed. The action runs on
-    key-down only.
+**HandlePowerKey**=, **HandleSuspendKey**=, **HandleHibernateKey**=,
+**HandleRebootKey**=
+:   What to do when the corresponding key is pressed (the reboot key,
+    *KEY_RESTART*, since 4.6.0). The action runs on key-down, or on
+    release when the key has a long-press action.
+
+**HandlePowerKeyLongPress**=, **HandleSuspendKeyLongPress**=,
+**HandleHibernateKeyLongPress**=, **HandleRebootKeyLongPress**=
+:   What to do when the key is held for five seconds, instead of its
+    short action, as in systemd (since 4.6.0). A key with one waits for
+    the release before running its short action, so a hold that powers
+    off does not first suspend.
 
     Accepted actions: *ignore*, *poweroff*, *reboot*, *halt*, *suspend*,
     *hibernate*, *hybrid-sleep*, *suspend-then-hibernate*, *lock*. An

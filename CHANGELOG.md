@@ -84,6 +84,11 @@ verified with `git tag -v`.
   their last logout, except for system and lingering users, through a
   descriptor-based walk that never follows a planted symlink. Both stay
   off by default, unlike systemd's `RemoveIPC`.
+- **The reboot key and long presses.** `HandleRebootKey=` (`KEY_RESTART`)
+  and the four `Handle*KeyLongPress=` were reported as `ignore` and not
+  read. They now act: a key with a long-press action runs its short
+  action on release, and its long action instead when held five seconds,
+  as systemd does. Like every handler they default to `ignore` here.
 - **A laptop driving an external display counts as docked.** `Docked`
   was always false, and the lid consulted only the dock switch, which no
   USB-C or HDMI monitor reports, so with `HandleLidSwitch=suspend` closing
