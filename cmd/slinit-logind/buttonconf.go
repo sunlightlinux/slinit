@@ -78,6 +78,13 @@ type buttonConfig struct {
 	IdleAction    buttonAction
 	IdleActionSec time.Duration
 
+	// What a logout cleans up (cleanup.go). KillExcludeUsers nil means
+	// unset, which systemd reads as "root".
+	KillUserProcesses bool
+	KillOnlyUsers     []string
+	KillExcludeUsers  []string
+	RemoveIPC         bool
+
 	// explicitExternalPower records whether the file set
 	// HandleLidSwitchExternalPower, so an operator who wrote "ignore"
 	// there on purpose is not overridden by the rule that otherwise
@@ -177,6 +184,14 @@ func (c *buttonConfig) parse(text, path string) {
 			c.IdleAction = c.action(value, key, where)
 		case "IdleActionSec":
 			c.IdleActionSec = c.seconds(value, key, where, c.IdleActionSec)
+		case "KillUserProcesses":
+			c.KillUserProcesses = c.boolean(value, key, where, c.KillUserProcesses)
+		case "RemoveIPC":
+			c.RemoveIPC = c.boolean(value, key, where, c.RemoveIPC)
+		case "KillOnlyUsers":
+			c.KillOnlyUsers = strings.Fields(value)
+		case "KillExcludeUsers":
+			c.KillExcludeUsers = append([]string{}, strings.Fields(value)...)
 		}
 	}
 
@@ -206,6 +221,19 @@ func (c *buttonConfig) action(value, key, where string) buttonAction {
 // seconds accepts a bare number of seconds, systemd's shorthand for this
 // family of keys, and also a Go duration so "500ms" is not a parse
 // error for someone who tries it.
+// boolean reads systemd's booleans; anything else keeps the fallback.
+func (c *buttonConfig) boolean(value, key, where string, fallback bool) bool {
+	switch strings.ToLower(value) {
+	case "1", "yes", "y", "true", "t", "on":
+		return true
+	case "0", "no", "n", "false", "f", "off":
+		return false
+	}
+	c.Warnings = append(c.Warnings, fmt.Sprintf(
+		"%s: %s=%q is not a boolean; keeping %v", where, key, value, fallback))
+	return fallback
+}
+
 func (c *buttonConfig) seconds(value, key, where string, fallback time.Duration) time.Duration {
 	if n, err := strconv.Atoi(value); err == nil {
 		if n < 0 {

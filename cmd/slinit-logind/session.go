@@ -583,6 +583,12 @@ var callerOwnSession = func(m *manager, sender dbus.Sender) (SessionRecord, bool
 // own paths: a leader exiting, records left from before a restart, and the
 // Terminate calls once they have been authorized.
 func (m *manager) releaseSession(id string) *dbus.Error {
+	return m.endSession(id, false)
+}
+
+// endSession is releaseSession; stopped says the scope has already been
+// stopped (TerminateSession), so KillUserProcesses= has nothing to add.
+func (m *manager) endSession(id string, stopped bool) *dbus.Error {
 	if !validSessionID(id) {
 		return errBadSessionID(id)
 	}
@@ -594,6 +600,14 @@ func (m *manager) releaseSession(id string) *dbus.Error {
 	if !readJSON(sessionFile(id), &rec) {
 		return dbus.NewError("org.freedesktop.login1.NoSuchSession",
 			[]interface{}{id})
+	}
+	// KillUserProcesses=: what is still in the scope goes with the
+	// session, as on TerminateSession (cleanup.go).
+	cfg := m.buttonCfg()
+	if !stopped && cfg.shallKill(rec.UserName) && len(scopeProcs(rec.Scope)) > 0 {
+		fmt.Fprintf(os.Stderr, "slinit-logind: session %s of %s ended, stopping what is left in it (KillUserProcesses)\n",
+			rec.ID, rec.UserName)
+		m.stopScope(rec)
 	}
 	_ = os.Remove(sessionFile(id))
 	_ = os.Remove(fifoPath(id)) // left by a slinit-logind before 3.16
@@ -614,6 +628,11 @@ func (m *manager) releaseSession(id string) *dbus.Error {
 		_ = os.Remove(userSlice)
 		if m.conn != nil {
 			m.unregisterUserObject(rec.UserID)
+		}
+		// The user's last session: their IPC goes too, if asked, unless
+		// they linger or are a system user (systemd's user_finalize).
+		if cfg.RemoveIPC && rec.UserID > systemUIDMax && !userLingers(rec.UserName) {
+			go removeIPC(rec.UserID)
 		}
 	}
 	// Devices the session's compositor was handed: close our copies so
@@ -1231,16 +1250,24 @@ func (m *manager) terminateSession(id string) *dbus.Error {
 		return dbus.NewError("org.freedesktop.login1.NoSuchSession",
 			[]interface{}{id})
 	}
-	if scopeUnderCgroupFS(rec.Scope) {
-		for _, pid := range scopeProcs(rec.Scope) {
-			_ = killPID(pid, int32(unix.SIGTERM))
-			_ = killPID(pid, int32(unix.SIGCONT))
-			_ = killPID(pid, int32(unix.SIGHUP))
-		}
-		scope, procs := rec.Scope, scopeProcs
-		time.AfterFunc(terminateGrace, func() { killScope(scope, procs, m.removeScope) })
+	m.stopScope(rec)
+	return m.endSession(id, true)
+}
+
+// stopScope ends the processes in a session's scope, as systemd-logind
+// stops the scope unit: SIGTERM, SIGCONT and SIGHUP now, and after
+// terminateGrace whatever is left is killed and the scope removed.
+func (m *manager) stopScope(rec SessionRecord) {
+	if !scopeUnderCgroupFS(rec.Scope) {
+		return
 	}
-	return m.releaseSession(id)
+	for _, pid := range scopeProcs(rec.Scope) {
+		_ = killPID(pid, int32(unix.SIGTERM))
+		_ = killPID(pid, int32(unix.SIGCONT))
+		_ = killPID(pid, int32(unix.SIGHUP))
+	}
+	scope, procs := rec.Scope, scopeProcs
+	time.AfterFunc(terminateGrace, func() { killScope(scope, procs, m.removeScope) })
 }
 
 // killScope SIGKILLs what is left in a terminated session's scope and
@@ -1316,18 +1343,6 @@ func (m *manager) KillUser(sender dbus.Sender, uid uint32, sig int32) *dbus.Erro
 		}
 	}
 	return nil
-}
-
-// SetUserLinger persists a "keep the user manager running across
-// logout" flag. loginctl enable-linger / disable-linger. We track it
-// in the user JSON record so the property surface can report it.
-//
-// Root's alone, even for the caller's own uid: systemd without polkit asks
-// for set-self-linger with no good user.
-func (m *manager) SetUserLinger(sender dbus.Sender, uid uint32, b bool, interactive bool) *dbus.Error {
-	// Phase C+ persistence — for now accept the call so `loginctl
-	// enable-linger sunlight` doesn't error.
-	return m.authorize(sender, noGoodUser, "SetUserLinger")
 }
 
 // KillSession sends the given signal to every process in the session

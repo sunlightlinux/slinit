@@ -66,6 +66,19 @@ verified with `git tag -v`.
   the `self`/`auto` session paths report the live hints instead of
   "not idle, not locked". `logind.conf` timeouts also accept systemd's
   time spans (`30min`).
+- **`enable-linger` is kept, and logind.conf's logout clean-up is read.**
+  `SetUserLinger` answered success and stored nothing; linger is now an
+  empty file per user under `/var/lib/systemd/linger`, as systemd keeps
+  it (elogind's directory is read too, and `disable-linger` clears both),
+  and `User.Linger` reports it. `KillUserProcesses=`, `KillOnlyUsers=`,
+  `KillExcludeUsers=` and `RemoveIPC=` were reported as fixed values and
+  never read. With `KillUserProcesses=yes` the processes left in a
+  session's scope are stopped when it ends, as `TerminateSession` stops
+  them, decided as systemd's `manager_shall_kill`; with `RemoveIPC=yes` a
+  user's SysV IPC objects and `/dev/shm` and `/dev/mqueue` entries go at
+  their last logout, except for system and lingering users, through a
+  descriptor-based walk that never follows a planted symlink. Both stay
+  off by default, unlike systemd's `RemoveIPC`.
 - **Reboot into the firmware setup.** `CanRebootToFirmwareSetup` and
   `SetRebootToFirmwareSetup` were missing, so Plasma's and GNOME's
   "Restart to UEFI setup" was never offered. They now set the

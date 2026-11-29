@@ -114,15 +114,18 @@ var managerPropSpec = []managerProp{
 	{Name: "NAutoVTs", Sig: "u", Emit: "const",
 		Get: func(m *manager) any { return uint32(0) }},
 
+	// What a logout cleans up, as logind.conf set it (cleanup.go).
 	{Name: "KillOnlyUsers", Sig: "as", Emit: "const",
-		Get: func(m *manager) any { return []string{} }},
+		Get: func(m *manager) any { return append([]string{}, m.buttonCfg().KillOnlyUsers...) }},
 	{Name: "KillExcludeUsers", Sig: "as", Emit: "const",
-		Get: func(m *manager) any { return []string{"root"} }},
-	// KillUserProcesses: TerminateUser walks the session cgroups, but
-	// we don't reap leftover processes on plain logout the way
-	// elogind's KillUserProcesses=yes does.
+		Get: func(m *manager) any {
+			if ex := m.buttonCfg().KillExcludeUsers; ex != nil {
+				return append([]string{}, ex...)
+			}
+			return []string{"root"}
+		}},
 	{Name: "KillUserProcesses", Sig: "b", Emit: "const",
-		Get: func(m *manager) any { return false }},
+		Get: func(m *manager) any { return m.buttonCfg().KillUserProcesses }},
 
 	// Reboot-target plumbing. Firmware setup is an EFI variable
 	// (firmware.go); the rest have no Set*/Can* methods yet, so they
@@ -256,10 +259,10 @@ var managerPropSpec = []managerProp{
 	{Name: "OnExternalPower", Sig: "b", Emit: "false",
 		Get: func(m *manager) any { return onExternalPower() }},
 
-	// RemoveIPC: elogind defaults to yes and clears SysV IPC + POSIX
-	// queues on last logout. We don't, so we say so.
+	// RemoveIPC: off unless logind.conf asks (cleanup.go explains why
+	// the default differs from systemd's).
 	{Name: "RemoveIPC", Sig: "b", Emit: "const",
-		Get: func(m *manager) any { return false }},
+		Get: func(m *manager) any { return m.buttonCfg().RemoveIPC }},
 
 	// XDG_RUNTIME_DIR sizing: what systemd uses (10% of RAM, one inode
 	// per 4 KiB), and what makeRuntimeDir mounts the tmpfs with.

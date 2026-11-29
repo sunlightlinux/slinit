@@ -1,0 +1,98 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/godbus/dbus/v5"
+)
+
+// Linger: "keep this user's things running when they log out".
+//
+// `loginctl enable-linger` reached SetUserLinger, which answered success
+// and stored nothing, so the user's Linger property stayed "no" and the
+// setting was gone the moment the call returned. It is now kept where
+// systemd keeps it, one empty file per user under /var/lib/systemd/linger,
+// and elogind's directory is read as well, so a machine migrating off
+// elogind keeps what was enabled there.
+//
+// slinit-logind runs no per-user service manager, so lingering does not
+// start anything at boot. What it changes here is what happens at the
+// user's last logout: as in systemd, a lingering user's IPC objects are
+// not removed by RemoveIPC= (cleanup.go), which is the point of
+// lingering for a user whose daemons outlive their sessions.
+// KillUserProcesses= acts on the session's scope and ignores linger, as
+// systemd's does.
+
+// lingerDirs are where linger is recorded: the first is written, all are
+// read. Variables for the tests.
+var lingerDirs = []string{"/var/lib/systemd/linger", "/var/lib/elogind/linger"}
+
+// validUserName reports whether name can be a file name in lingerDirs.
+func validUserName(name string) bool {
+	return name != "" && name != "." && name != ".." && !strings.ContainsAny(name, "/\x00")
+}
+
+// userLingers reports whether the user has linger enabled.
+func userLingers(name string) bool {
+	if !validUserName(name) {
+		return false
+	}
+	for _, d := range lingerDirs {
+		if _, err := os.Stat(filepath.Join(d, name)); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
+// setLinger records or removes the user's linger file. Disabling removes
+// it from every directory read, or an elogind-era file would keep the
+// user lingering after `disable-linger`.
+func setLinger(name string, on bool) error {
+	if on {
+		if err := os.MkdirAll(lingerDirs[0], 0o755); err != nil {
+			return err
+		}
+		f, err := os.OpenFile(filepath.Join(lingerDirs[0], name), os.O_WRONLY|os.O_CREATE, 0o644)
+		if err != nil {
+			return err
+		}
+		return f.Close()
+	}
+	for _, d := range lingerDirs {
+		if err := os.Remove(filepath.Join(d, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	return nil
+}
+
+// SetUserLinger enables or disables linger for uid.
+//
+// Root's alone, even for the caller's own uid: systemd without polkit asks
+// for set-self-linger with no good user.
+func (m *manager) SetUserLinger(sender dbus.Sender, uid uint32, b bool, interactive bool) *dbus.Error {
+	if err := m.authorize(sender, noGoodUser, "SetUserLinger"); err != nil {
+		return err
+	}
+	name := lookupUsername(uid)
+	if strings.HasPrefix(name, "uid=") || !validUserName(name) {
+		return dbus.NewError("org.freedesktop.login1.NoSuchUser",
+			[]any{fmt.Sprintf("No user with uid %d", uid)})
+	}
+	if err := setLinger(name, b); err != nil {
+		return dbus.NewError("org.freedesktop.DBus.Error.Failed",
+			[]any{fmt.Sprintf("Cannot change linger of %s: %v", name, err)})
+	}
+	m.mu.RLock()
+	props := m.userProps[uid]
+	m.mu.RUnlock()
+	if props != nil {
+		setPropIfChanged(props, userIface, "Linger", b)
+	}
+	return nil
+}

@@ -322,7 +322,7 @@ func (m *manager) registerUserObject(rec UserRecord) {
 			"IdleHint":               {Value: false, Emit: prop.EmitTrue},
 			"IdleSinceHint":          {Value: uint64(0), Emit: prop.EmitTrue},
 			"IdleSinceHintMonotonic": {Value: uint64(0), Emit: prop.EmitTrue},
-			"Linger":                 {Value: false, Emit: prop.EmitConst},
+			"Linger":                 {Value: userLingers(rec.Name), Emit: prop.EmitTrue},
 		},
 	}
 	props, err := prop.Export(m.conn, path, propsSpec)
@@ -779,6 +779,7 @@ func (s *seatObject) SwitchTo(sender dbus.Sender, vtnr uint32) *dbus.Error {
 	}
 	return nil
 }
+
 // SwitchToNext and SwitchToPrevious bring the seat's next or previous
 // session, by VT number, to the front, wrapping round, as systemd's
 // seat_switch_to_next does. They answered success and did nothing, so a

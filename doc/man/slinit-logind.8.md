@@ -205,6 +205,41 @@ foreground VT, so either would let a second session count as active and
 local on somebody else's console. A greeter may share a VT either way
 round, which is how a display manager hands its VT to the user session.
 
+## What a logout cleans up
+
+Since 4.6.0 the daemon reads the clean-up keys of *logind.conf* (see
+**CONFIGURATION**); before, the Manager reported them as fixed values and
+nothing read them.
+
+**KillUserProcesses**=, **KillOnlyUsers**=, **KillExcludeUsers**=
+:   Whether what is still in a session's scope when the session ends —
+    the tmux, the nohup'd job — is stopped as *TerminateSession* stops it.
+    The decision is systemd's: a user in **KillExcludeUsers** (root, when
+    the key is unset) never; otherwise, with **KillOnlyUsers** set, only
+    the users it lists; otherwise as **KillUserProcesses** says. Default
+    *no*. Linger does not change it, as in systemd.
+
+**RemoveIPC**=
+:   Whether the SysV shared memory, semaphores and message queues a user
+    owns or created, and their files under */dev/shm* and */dev/mqueue*,
+    are removed when their last session ends. Never for a system user (uid
+    999 and below) or a lingering one. Default *no*, unlike systemd: there
+    a user's long-lived processes run under their own user manager and
+    lingering keeps them, while on slinit a user instance outliving its
+    session would lose its shared memory with no file edited to ask for
+    that. The walk of */dev/shm* is by descriptor and never follows a
+    symlink, since the user being cleaned up chose every name in it.
+
+## Linger
+
+*SetUserLinger*, which **loginctl enable-linger** calls, is kept where
+systemd keeps it, an empty file per user under
+*/var/lib/systemd/linger*; elogind's */var/lib/elogind/linger* is read
+too, and disabling removes the user from both (since 4.6.0; before, the
+call answered success and kept nothing). The user's *Linger* property
+reports it. No per-user service manager is started for a lingering user;
+lingering exempts the user from **RemoveIPC**.
+
 The file descriptor *CreateSession* returns is a placeholder, as it is in
 systemd since v258: a session no longer ends when it is closed. Before
 3.16 it was the read end of a FIFO under */run/slinit-logind/sessions*,
@@ -406,6 +441,11 @@ with it.
     Timing out proceeds with the sleep: a locker that crashed holding a
     lock must not keep a lid-shut laptop awake. Until 4.0.3 the value was
     reported as *InhibitDelayMaxUSec* but a sleep always waited 5.
+
+**KillUserProcesses**=, **KillOnlyUsers**=, **KillExcludeUsers**=, **RemoveIPC**=
+:   What a logout cleans up; see **What a logout cleans up**. Booleans
+    take systemd's spellings (*yes*, *no*, *true*, *off*, ...); the user
+    lists are space-separated.
 
 **IdleAction**=, **IdleActionSec**=
 :   What to do once the machine has been idle (see **Idleness**) for

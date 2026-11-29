@@ -135,3 +135,35 @@ func TestTerminateSessionKillsSurvivors(t *testing.T) {
 		t.Errorf("survivor ended with %v, want SIGKILL", cmd.ProcessState)
 	}
 }
+
+// KillUserProcesses=yes: what is left in a session's scope when it ends
+// on its own (ReleaseSession, the leader exiting) is stopped as
+// TerminateSession stops it. Without it, the process outlives the
+// session, as before.
+func TestReleaseSessionKillUserProcesses(t *testing.T) {
+	for _, kill := range []bool{false, true} {
+		m := usersBus(t)
+		m.buttons = defaultButtonConfig()
+		m.buttons.KillUserProcesses = kill
+		cmd := exec.Command("sleep", "30")
+		done := startInSession(t, cmd)
+		inScope(t, cmd.Process.Pid)
+		if err := writeJSONAtomic(sessionFile("c1"), SessionRecord{ID: "c1", UserID: 1000, UserName: "alice",
+			SeatID: "seat0", Scope: testScope}); err != nil {
+			t.Fatal(err)
+		}
+		if err := m.releaseSession("c1"); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-done:
+			if !kill {
+				t.Error("KillUserProcesses=no, but the process died with the session")
+			}
+		case <-time.After(time.Second):
+			if kill {
+				t.Error("KillUserProcesses=yes, but the process outlived the session")
+			}
+		}
+	}
+}
