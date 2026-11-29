@@ -566,10 +566,17 @@ The session's controller only
     the bus name that called *TakeControl*, not root nor the owner's other
     processes.
 
+Root, the user of the seat's active local session, or whom polkit allows (since 4.0.3)
+:   The VT switches: *ActivateSession*, *ActivateSessionOnSeat*, the
+    session's *Activate*, and the seat's *ActivateSession*, *SwitchTo*,
+    *SwitchToNext* and *SwitchToPrevious*. Anyone else is asked of
+    polkitd as *org.freedesktop.login1.chvt*; without an answer the
+    switch is refused. *SwitchToNext* and *SwitchToPrevious* step to the
+    seat's next or previous session by VT number, wrapping round (since
+    4.6.0; they did nothing before).
+
 Anyone
-:   *ActivateSession*, *ActivateSessionOnSeat* and the seat's *SwitchTo*
-    (systemd without polkit allows a VT switch so a graphical session can
-    start without root), and every query.
+:   Every query.
 
 *ReleaseSession* is allowed from inside the session it names, or from root.
 The power and lid keys are not calls and are not affected.

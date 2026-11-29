@@ -66,6 +66,12 @@ verified with `git tag -v`.
   the `self`/`auto` session paths report the live hints instead of
   "not idle, not locked". `logind.conf` timeouts also accept systemd's
   time spans (`30min`).
+- **`Seat.SwitchToNext` and `SwitchToPrevious` switch.** They answered
+  success and did nothing; they now bring the seat's next or previous
+  session by VT number to the front, wrapping round, as systemd's do, and
+  are authorized as the other VT switches are. The manual page listed the
+  VT switches as open to anyone, which has not been true since 4.0.3; it
+  now says what is checked.
 
 ## [4.5.1] — 2026-11-29
 

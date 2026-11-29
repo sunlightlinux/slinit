@@ -779,8 +779,58 @@ func (s *seatObject) SwitchTo(sender dbus.Sender, vtnr uint32) *dbus.Error {
 	}
 	return nil
 }
-func (s *seatObject) SwitchToNext() *dbus.Error     { return nil }
-func (s *seatObject) SwitchToPrevious() *dbus.Error { return nil }
+// SwitchToNext and SwitchToPrevious bring the seat's next or previous
+// session, by VT number, to the front, wrapping round, as systemd's
+// seat_switch_to_next does. They answered success and did nothing, so a
+// desktop's "switch user" cycling sat still.
+func (s *seatObject) SwitchToNext(sender dbus.Sender) *dbus.Error {
+	return s.switchStep(sender, true, "SwitchToNext")
+}
+func (s *seatObject) SwitchToPrevious(sender dbus.Sender) *dbus.Error {
+	return s.switchStep(sender, false, "SwitchToPrevious")
+}
+
+func (s *seatObject) switchStep(sender dbus.Sender, forward bool, what string) *dbus.Error {
+	if err := s.m.mayChvt(sender, s.id, what); err != nil {
+		return err
+	}
+	rec, ok := stepSession(loadSessionRecords(), s.id, currentVT.Load(), forward)
+	if !ok {
+		return dbus.NewError("org.freedesktop.DBus.Error.InvalidArgs",
+			[]any{"No other session on seat " + s.id + " to switch to"})
+	}
+	return activateSession(rec)
+}
+
+// stepSession picks the session on seat whose VT follows (or precedes)
+// the current one, wrapping round. With the current VT unknown or not a
+// session's, counting starts from VT 1, as in systemd. ok is false when
+// no other session has a VT to go to.
+func stepSession(recs []SessionRecord, seat string, current uint32, forward bool) (SessionRecord, bool) {
+	var best, wrap SessionRecord
+	var haveBest, haveWrap bool
+	for _, r := range recs {
+		if r.SeatID != seat || r.VTNr == 0 || r.VTNr == current {
+			continue
+		}
+		after := r.VTNr > current
+		if !forward {
+			after = r.VTNr < current
+		}
+		closer := func(a, b uint32) bool { return (a < b) == forward }
+		if after {
+			if !haveBest || closer(r.VTNr, best.VTNr) {
+				best, haveBest = r, true
+			}
+		} else if !haveWrap || closer(r.VTNr, wrap.VTNr) {
+			wrap, haveWrap = r, true
+		}
+	}
+	if haveBest {
+		return best, true
+	}
+	return wrap, haveWrap
+}
 
 // _ pins the fmt+strconv imports needed by other files in the package
 // (helpers reach them transitively); explicit to keep this file

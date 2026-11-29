@@ -98,3 +98,44 @@ func TestVTSwitchAsksPolkit(t *testing.T) {
 		t.Errorf("no polkitd: %v, want AccessDenied", err)
 	}
 }
+
+func TestStepSession(t *testing.T) {
+	recs := []SessionRecord{
+		{ID: "c2", SeatID: "seat0", VTNr: 2},
+		{ID: "c5", SeatID: "seat0", VTNr: 5},
+		{ID: "c7", SeatID: "seat0", VTNr: 7},
+		{ID: "c9", SeatID: "seat1", VTNr: 9},
+		{ID: "c0", SeatID: "seat0"}, // no VT: never a target
+	}
+	for _, c := range []struct {
+		current uint32
+		forward bool
+		want    string
+	}{
+		{2, true, "c5"}, {5, true, "c7"}, {7, true, "c2"}, // wraps
+		{7, false, "c5"}, {5, false, "c2"}, {2, false, "c7"}, // wraps back
+		{0, true, "c2"}, {3, true, "c5"}, {3, false, "c2"},
+	} {
+		got, ok := stepSession(recs, "seat0", c.current, c.forward)
+		if !ok || got.ID != c.want {
+			t.Errorf("from VT %d forward=%v: %q, %v; want %s", c.current, c.forward, got.ID, ok, c.want)
+		}
+	}
+	if _, ok := stepSession(recs[:1], "seat0", 2, true); ok {
+		t.Error("a seat with only the current session switched somewhere")
+	}
+}
+
+// The cycling switches are VT switches, refused to whom SwitchTo refuses.
+func TestSwitchStepNeedsChvt(t *testing.T) {
+	w := newPowerWorld(t, 2)
+	w.session(SessionRecord{ID: "c7", UserID: 1001, Remote: true})
+	ssh := w.caller(":1.ssh", 1001, 777, "c7")
+	seat := &seatObject{m: w.m, id: "seat0"}
+	if err := seat.SwitchToNext(ssh); !denied(err) {
+		t.Errorf("SwitchToNext from ssh: %v", err)
+	}
+	if err := seat.SwitchToPrevious(ssh); !denied(err) {
+		t.Errorf("SwitchToPrevious from ssh: %v", err)
+	}
+}
