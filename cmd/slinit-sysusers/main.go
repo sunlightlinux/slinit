@@ -30,7 +30,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
+	"syscall"
 )
 
 // defaultDirs is in ascending precedence: for the same file name a
@@ -51,6 +53,9 @@ type entry struct {
 	shell   string
 	arg     string // for m: group name; for r: range
 	src     string // file:line it came from, for messages
+	// locked is u!: the account is locked as well as passwordless, so
+	// SSH keys and other non-password logins are refused too.
+	locked bool
 }
 
 // version is set at build time with -ldflags "-X main.version=vX.Y.Z".
@@ -279,6 +284,12 @@ func parseLine(line string) (entry, error) {
 		return entry{}, fmt.Errorf("need at least Type and Name, got %q", line)
 	}
 	e := entry{kind: fields[0], name: fields[1]}
+	// "u!" is a u line for a fully locked account. It used to be an
+	// unknown type, so those users (bin, daemon, polkitd, ... on a
+	// typical system) were never created as declared.
+	if e.kind == "u!" {
+		e.kind, e.locked = "u", true
+	}
 	if len(fields) > 2 && fields[2] != "-" {
 		e.idOrGid = fields[2]
 	}
@@ -291,6 +302,12 @@ func parseLine(line string) (entry, error) {
 				e.idOrGid = ""
 			}
 		}
+	}
+	// An ID that is a path takes the owner of that file (u: its UID and,
+	// unless one is given, its GID; g: its GID); a missing file leaves the
+	// ID to be allocated, as sysusers.d(5) has it.
+	if strings.HasPrefix(e.idOrGid, "/") && (e.kind == "u" || e.kind == "g") {
+		e.idOrGid = idFromPath(e)
 	}
 	if len(fields) > 3 && fields[3] != "-" {
 		e.gecos = fields[3]
@@ -333,6 +350,17 @@ func splitFields(line string) []string {
 		out = append(out, buf.String())
 	}
 	return out
+}
+
+func idFromPath(e entry) string {
+	var st syscall.Stat_t
+	if err := syscall.Stat(e.idOrGid, &st); err != nil {
+		return ""
+	}
+	if e.kind == "g" {
+		return strconv.FormatUint(uint64(st.Gid), 10)
+	}
+	return strconv.FormatUint(uint64(st.Uid), 10)
 }
 
 func apply(e entry) error {
@@ -391,6 +419,11 @@ func userAddArgs(e entry, groupExists func(string) bool) []string {
 		args = append(args, "--shell", e.shell)
 	} else {
 		args = append(args, "--shell", "/sbin/nologin")
+	}
+	if e.locked {
+		// systemd-sysusers locks a u! account with an expiry date of day
+		// 1, which ends logins by any means, not only by password.
+		args = append(args, "--expiredate", "1970-01-02")
 	}
 	args = append(args, e.name)
 	return args

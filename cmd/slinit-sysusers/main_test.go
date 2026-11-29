@@ -3,8 +3,10 @@ package main
 import (
 	"bytes"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -384,5 +386,48 @@ func TestMemberOfNSSOnlyUser(t *testing.T) {
 	})
 	if want := "gpasswd -a alice ldapgrp"; strings.Join(cmds, "\n") != want {
 		t.Errorf("commands:\n got %q\nwant %q", cmds, []string{want})
+	}
+}
+
+// u! is a u line for a locked account; it used to be an unknown type.
+func TestLockedUser(t *testing.T) {
+	e, err := parseLine(`u! pcscd - "PC/SC Smart Card Daemon"`)
+	if err != nil || e.kind != "u" || !e.locked {
+		t.Fatalf("parsed %+v, %v", e, err)
+	}
+	args := strings.Join(userAddArgs(e, func(string) bool { return false }), " ")
+	if !strings.Contains(args, "--expiredate 1970-01-02") {
+		t.Errorf("useradd args %q lack the lock", args)
+	}
+	plain, _ := parseLine(`u pcscd -`)
+	if strings.Contains(strings.Join(userAddArgs(plain, func(string) bool { return false }), " "), "expiredate") {
+		t.Error("a plain u line was locked")
+	}
+	// A u! line and an m line for the same user plan one user.
+	p := newPlan()
+	p.add(e, io.Discard)
+	m, _ := parseLine("m pcscd scard")
+	p.add(m, io.Discard)
+	p.addImplicit()
+	if len(p.users) != 1 || !p.users[0].locked {
+		t.Errorf("users planned: %+v", p.users)
+	}
+}
+
+// An ID that is a path takes the file's owner; a missing file leaves the
+// ID to be allocated.
+func TestIDFromPath(t *testing.T) {
+	f := filepath.Join(t.TempDir(), "authd")
+	os.WriteFile(f, nil, 0o755)
+	e, err := parseLine("u! _authd " + f + ` "Authorization user"`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := strconv.Itoa(os.Getuid()); e.idOrGid != want {
+		t.Errorf("uid %q, want the file's %s", e.idOrGid, want)
+	}
+	e, _ = parseLine("u x /nonexistent/file")
+	if e.idOrGid != "" {
+		t.Errorf("missing file gave id %q", e.idOrGid)
 	}
 }
