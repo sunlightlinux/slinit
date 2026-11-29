@@ -261,14 +261,14 @@ func (w *buttonWatcher) lidClosed() {
 		}
 		return
 	}
-	action := w.cfg.lidAction(w.docked(), onExternalPower())
+	action := w.cfg.lidAction(dockedOrExternalDisplays(), onExternalPower())
 	w.act(action, "handle-lid-switch", "lid close")
 }
 
-// docked reports whether any input device says the machine is docked.
-// Checked live rather than cached: docking is exactly the thing that
-// changes between one lid close and the next.
-func (w *buttonWatcher) docked() bool {
+// switchDocked reports whether any input device says the machine is
+// docked. Checked live rather than cached: docking is exactly the thing
+// that changes between one lid close and the next.
+func switchDocked() bool {
 	paths, _ := filepath.Glob("/dev/input/event*")
 	for _, p := range paths {
 		f, err := os.OpenFile(p, os.O_RDONLY|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)

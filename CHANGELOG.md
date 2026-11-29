@@ -79,6 +79,15 @@ verified with `git tag -v`.
   their last logout, except for system and lingering users, through a
   descriptor-based walk that never follows a planted symlink. Both stay
   off by default, unlike systemd's `RemoveIPC`.
+- **A laptop driving an external display counts as docked.** `Docked`
+  was always false, and the lid consulted only the dock switch, which no
+  USB-C or HDMI monitor reports, so with `HandleLidSwitch=suspend` closing
+  the lid with a monitor attached suspended the machine under its user.
+  Docked is now systemd's: a dock switch, or at least one enabled external
+  DRM connector not reported disconnected, and `HandleLidSwitchDocked=`
+  applies to it. *Compat:* only where `HandleLidSwitch=` is configured
+  (the default is `ignore`): a lid closed with a monitor attached now
+  takes the docked action.
 - **Reboot into the firmware setup.** `CanRebootToFirmwareSetup` and
   `SetRebootToFirmwareSetup` were missing, so Plasma's and GNOME's
   "Restart to UEFI setup" was never offered. They now set the

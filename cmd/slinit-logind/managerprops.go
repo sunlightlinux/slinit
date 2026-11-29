@@ -250,10 +250,9 @@ var managerPropSpec = []managerProp{
 	{Name: "DesignatedMaintenanceTime", Sig: "s", Emit: "const",
 		Get: func(m *manager) any { return "" }},
 
-	// Chassis state. Docked needs an evdev SW_DOCK watcher we don't
-	// have; lid + AC are readable straight out of sysfs/procfs.
+	// Chassis state, read live: docked (docked.go), lid, AC.
 	{Name: "Docked", Sig: "b", Emit: "false",
-		Get: func(m *manager) any { return false }},
+		Get: func(m *manager) any { return dockedOrExternalDisplays() }},
 	{Name: "LidClosed", Sig: "b", Emit: "false",
 		Get: func(m *manager) any { return lidClosed() }},
 	{Name: "OnExternalPower", Sig: "b", Emit: "false",
