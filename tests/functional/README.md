@@ -478,7 +478,7 @@ green shards. Run it yourself after touching anything in `lib/`.
 | 346 | run-as-login-env | a service with `run-as = daemon` sees HOME, USER, LOGNAME and SHELL from daemon's passwd entry, in its main command and its stop-command; `environment = HOME=/srv/own` wins over the default; a root service keeps PID 1's HOME (fails before 4.2.0: `HOME=/`) |
 | 347 | systemctl-script-verbs | `try-restart` leaves a stopped service stopped and restarts a started one (new pid); `is-active --quiet` after the verb prints nothing and answers by exit status; `is-enabled` reads the `waits-for.d` link (exit 0/1, 4 for no such service); `is-system-running` says running or degraded once booted, `--wait` is bounded by `-w`, and a failed service makes it degraded with the word alone on stdout; `list --failed` names only the failed (fails before 4.6.0: the verbs did not exist) |
 | 348 | extend-timeout | a service with `start-timeout = 2` that asks for more time with `EXTEND_TIMEOUT_USEC=` every second reaches STARTED after 5 s; one that does not ask times out (fails before 4.6.0: the request was ignored) |
-| 349 | watchdog-notify | `WATCHDOG=trigger` restarts a watched service at once, `WATCHDOG_USEC=2000000` shortens a 60 s watchdog to 2 s, and a control service is not restarted (fails before 4.6.0: both were ignored) |
+| 349 | watchdog-notify | `WATCHDOG=trigger` restarts a service with or without `watchdog-timeout`; `WATCHDOG_USEC=2000000` shortens a 60 s watchdog (also sent with READY=1 in one datagram) and arms one where none was set; `WATCHDOG_USEC=0` turns a 3 s watchdog off; a control service is not restarted (fails before 4.6.0) |
 
 ## How It Works
 

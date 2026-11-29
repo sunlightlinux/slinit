@@ -969,11 +969,9 @@ func (sr *ServiceRecord) OnNotify(msg process.NotifyMessage, fds []*os.File) {
 
 // handleNotify acts on a notify message from an allowed sender.
 func (sr *ServiceRecord) handleNotify(msg process.NotifyMessage, fds []*os.File) {
-	if msg.WatchdogTrigger || msg.WatchdogUSec > 0 {
-		if w, ok := sr.self.(interface {
-			watchdogNotify(trigger bool, timeout time.Duration)
-		}); ok {
-			w.watchdogNotify(msg.WatchdogTrigger, msg.WatchdogUSec)
+	if msg.HasWatchdogUSec {
+		if w, ok := sr.self.(interface{ overrideWatchdog(time.Duration) }); ok {
+			w.overrideWatchdog(msg.WatchdogUSec)
 		}
 	}
 	if msg.ExtendTimeout > 0 {
@@ -984,6 +982,11 @@ func (sr *ServiceRecord) handleNotify(msg process.NotifyMessage, fds []*os.File)
 	if msg.Ready || msg.Watchdog {
 		if n, ok := sr.self.(interface{ sdNotify(ready, watchdog bool) }); ok {
 			n.sdNotify(msg.Ready, msg.Watchdog)
+		}
+	}
+	if msg.WatchdogTrigger {
+		if w, ok := sr.self.(interface{ forceWatchdog() }); ok {
+			w.forceWatchdog()
 		}
 	}
 	switch {

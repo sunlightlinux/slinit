@@ -59,9 +59,10 @@ verified with `git tag -v`.
   `-n`/`--lines`, the two loginctl options it lacked; scripts written
   for `loginctl show-session -P Type` failed on the unknown flag.
 - **`WATCHDOG=trigger` and `WATCHDOG_USEC=` from sd_notify.** A service
-  that finds itself wedged can ask for the watchdog action at once, and
-  one can change its watchdog timeout at runtime, as under systemd; both
-  were ignored. Functional case 349.
+  that finds itself wedged can ask for the watchdog action at once (with
+  or without `watchdog-timeout`), and one can set, arm or turn off its
+  watchdog at run time, as under systemd; both were ignored. Functional
+  case 349.
 - **`socket-protocol = mptcp|mptcp-auto`**, systemd's `SocketProtocol=`
   for the tcp listeners: Multipath TCP, refused where the kernel has none
   (`mptcp`) or falling back to TCP (`mptcp-auto`, systemd 263). The

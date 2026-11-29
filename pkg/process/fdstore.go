@@ -247,10 +247,11 @@ type NotifyMessage struct {
 	// service asks to be given before its start or stop timeout; 0 none.
 	ExtendTimeout time.Duration
 	// WatchdogTrigger is WATCHDOG=trigger: act as if the watchdog had
-	// expired. WatchdogUSec is WATCHDOG_USEC=: the watchdog timeout from
-	// now on; 0 none.
+	// expired. WatchdogUSec is WATCHDOG_USEC=, the watchdog timeout from
+	// now on (0 turns the watchdog off); HasWatchdogUSec says it came.
 	WatchdogTrigger bool
 	WatchdogUSec    time.Duration
+	HasWatchdogUSec bool
 	// SenderPID is the sending process, from the SCM_CREDENTIALS the
 	// kernel attaches (SO_PASSCRED); 0 when the message carried none.
 	SenderPID int
@@ -287,8 +288,8 @@ func ParseNotifyMessage(body []byte) NotifyMessage {
 			m.Watchdog = string(val) == "1"
 			m.WatchdogTrigger = string(val) == "trigger"
 		case "WATCHDOG_USEC":
-			if us, err := strconv.ParseUint(string(val), 10, 63); err == nil && us > 0 && us <= uint64(math.MaxInt64/int64(time.Microsecond)) {
-				m.WatchdogUSec = time.Duration(us) * time.Microsecond
+			if us, err := strconv.ParseUint(string(val), 10, 63); err == nil && us <= uint64(math.MaxInt64/int64(time.Microsecond)) {
+				m.WatchdogUSec, m.HasWatchdogUSec = time.Duration(us)*time.Microsecond, true
 			}
 		case "STATUS":
 			m.Status = string(val)

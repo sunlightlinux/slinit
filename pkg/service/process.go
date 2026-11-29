@@ -284,9 +284,14 @@ type ProcessService struct {
 	// restart-on-failure path takes it from there.
 	watchdogTimeout time.Duration
 	watchdogStop    chan struct{} // closed to terminate the watcher goroutine
-	// watchdogUSec is a WATCHDOG_USEC= the service sent: the watchdog
-	// timeout for the rest of this run, 0 for the configured one.
+	// watchdogUSec is a WATCHDOG_USEC= the service sent, the watchdog
+	// timeout for the rest of this run, stored as nanoseconds + 1 so the
+	// zero value means none came (the configured timeout) and 1 means
+	// WATCHDOG_USEC=0 (off). watchdogKick is when the watchdog
+	// was last fed or overridden (UnixNano). Both are shared by the
+	// notify listener and the watcher goroutine.
 	watchdogUSec atomic.Int64
+	watchdogKick atomic.Int64
 	watchdogDone chan struct{} // closed when the watcher goroutine returns
 
 	// Log output
@@ -1028,7 +1033,11 @@ func (s *ProcessService) stopHealthChecker() {
 //
 // Caller must hold queueMu.
 func (s *ProcessService) startWatchdogWatcher() {
-	if s.watchdogTimeout <= 0 || s.readyPipeRead == nil {
+	// An sd-notify service always gets the watcher, which with no timeout
+	// only drains the pipe: WATCHDOG_USEC= can arm a watchdog at run time
+	// (and turn it off), as in systemd, and two readers of one pipe would
+	// split the keepalives between them.
+	if s.readyPipeRead == nil || (s.watchdogTimeout <= 0 && !s.readySD) {
 		return
 	}
 	if s.watchdogStop != nil {
@@ -1042,11 +1051,23 @@ func (s *ProcessService) startWatchdogWatcher() {
 	timeout := s.watchdogTimeout
 	s.watchdogStop = stop
 	s.watchdogDone = done
-	s.watchdogUSec.Store(0) // a new run starts from the configured timeout
+	s.watchdogKick.Store(time.Now().UnixNano())
 
-	s.services.logger.Info("Service '%s': watchdog armed (timeout=%v)",
-		s.serviceName, timeout)
+	if d := effectiveWatchdog(timeout, s.watchdogUSec.Load()); d > 0 {
+		s.services.logger.Info("Service '%s': watchdog armed (timeout=%v)",
+			s.serviceName, d)
+	}
 	go s.watchdogLoop(pipe, timeout, stop, done)
+}
+
+// effectiveWatchdog is the watchdog timeout in force: the service's
+// WATCHDOG_USEC= when it sent one (0 = off), else the configured one.
+// override is watchdogUSec's encoding.
+func effectiveWatchdog(configured time.Duration, override int64) time.Duration {
+	if override > 0 {
+		return time.Duration(override - 1)
+	}
+	return configured
 }
 
 // watchdogLoop blocks on pipe reads with a deadline equal to the
@@ -1071,15 +1092,26 @@ func (s *ProcessService) watchdogLoop(pipe *os.File, timeout time.Duration,
 		default:
 		}
 
-		if d := time.Duration(s.watchdogUSec.Load()); d > 0 {
-			timeout = d // WATCHDOG_USEC= from the service
+		// The deadline is the last kick plus the timeout in force. Both
+		// can change under us (overrideWatchdog); it stores them before
+		// it wakes the read, so a change seen after setting the deadline
+		// means go round again, and one made after this check wakes the
+		// read below.
+		override, kick := s.watchdogUSec.Load(), s.watchdogKick.Load()
+		d := effectiveWatchdog(timeout, override)
+		deadline := time.Time{} // off: block until fed, woken or stopped
+		if d > 0 {
+			deadline = time.Unix(0, kick).Add(d)
 		}
-		if err := pipe.SetReadDeadline(time.Now().Add(timeout)); err != nil {
+		if err := pipe.SetReadDeadline(deadline); err != nil {
 			// Non-pollable fd. Without deadlines we cannot enforce the
 			// watchdog; bail loudly so the operator notices.
 			s.services.logger.Error("Service '%s': watchdog disabled: %v",
 				s.serviceName, err)
 			return
+		}
+		if s.watchdogUSec.Load() != override || s.watchdogKick.Load() != kick {
+			continue
 		}
 
 		n, err := pipe.Read(buf)
@@ -1093,10 +1125,17 @@ func (s *ProcessService) watchdogLoop(pipe *os.File, timeout time.Duration,
 		switch {
 		case err == nil && n > 0:
 			// Keepalive received; loop resets the deadline.
+			s.watchdogKick.Store(time.Now().UnixNano())
 			continue
 		case isDeadlineExceeded(err):
+			// Woken by an override, or a deadline that has moved since:
+			// only a deadline still past is a miss.
+			d := effectiveWatchdog(timeout, s.watchdogUSec.Load())
+			if d <= 0 || time.Now().Before(time.Unix(0, s.watchdogKick.Load()).Add(d)) {
+				continue
+			}
 			s.services.logger.Error("Service '%s': watchdog timeout (%v) — restarting",
-				s.serviceName, timeout)
+				s.serviceName, d)
 			s.services.NoteWatchdogMiss()
 			s.fireWatchdogStop(stop)
 			return
@@ -1105,7 +1144,11 @@ func (s *ProcessService) watchdogLoop(pipe *os.File, timeout time.Duration,
 			// which case handleChildExit will close stop shortly and
 			// our select above already covered that) or closed its
 			// end of the watchdog pipe while still running. Either
-			// way, the watchdog cannot continue — escalate to Stop.
+			// way, the watchdog cannot continue — escalate to Stop,
+			// if a watchdog is in force at all.
+			if effectiveWatchdog(timeout, s.watchdogUSec.Load()) <= 0 {
+				return
+			}
 			s.services.logger.Error("Service '%s': watchdog pipe lost (%v) — restarting",
 				s.serviceName, err)
 			s.services.NoteWatchdogMiss()
@@ -1178,7 +1221,12 @@ func (s *ProcessService) fireWatchdogStop(stop chan struct{}) {
 	if s.watchdogStop != stop {
 		return
 	}
+	s.watchdogActLocked()
+}
 
+// watchdogActLocked is the watchdog action: the watchdog signal, then
+// the restart policy. Caller holds queueMu.
+func (s *ProcessService) watchdogActLocked() {
 	sig := s.Record().WatchdogSignal()
 	if sig == 0 {
 		sig = syscall.SIGABRT
@@ -1387,31 +1435,40 @@ func (s *ProcessService) SetReadyNotificationSD(on bool) { s.readySD = on }
 // WATCHDOG=1 is a keepalive only once the service is ready, since a line
 // before it would read as readiness. The write is bounded: a pipe the
 // watchdog does not drain must not hold up the listener.
-// watchdogNotify handles WATCHDOG=trigger, which acts as if the
-// watchdog had expired (the service found itself broken), and
-// WATCHDOG_USEC=, which changes the timeout for the rest of this run;
-// the new timeout takes effect from the next keepalive, or at once by
-// waking the watcher. Both need a watchdog running, as in systemd.
-func (s *ProcessService) watchdogNotify(trigger bool, timeout time.Duration) {
+// overrideWatchdog is WATCHDOG_USEC=: the watchdog timeout for the
+// rest of this run, counted from now; 0 turns the watchdog off. As in
+// systemd it is kept however early it comes — with READY=1 in one
+// datagram, or before it — and used once the watchdog arms; a service
+// without a configured watchdog gets one this way.
+func (s *ProcessService) overrideWatchdog(d time.Duration) {
+	s.watchdogUSec.Store(int64(d) + 1)
+	s.watchdogKick.Store(time.Now().UnixNano())
 	s.services.queueMu.RLock()
-	stop, pipe := s.watchdogStop, s.readyPipeRead
-	s.services.queueMu.RUnlock()
-	if stop == nil {
+	defer s.services.queueMu.RUnlock()
+	if s.watchdogStop != nil && s.readyPipeRead != nil {
+		// Wake the watcher's read; it re-reads both values and re-arms.
+		// Under the lock, so it cannot land after stopWatchdogWatcherLocked
+		// and undo its own wake-up.
+		_ = s.readyPipeRead.SetReadDeadline(time.Unix(1, 0))
+	}
+}
+
+// forceWatchdog is WATCHDOG=trigger: the service found itself broken
+// and asks for the watchdog action now. As in systemd it needs no
+// watchdog-timeout, only a running service.
+func (s *ProcessService) forceWatchdog() {
+	s.services.queueMu.Lock()
+	defer s.services.queueMu.Unlock()
+	if s.pid <= 0 {
 		return
 	}
-	if timeout > 0 {
-		s.watchdogUSec.Store(int64(timeout))
-		if pipe != nil {
-			// Wake the watcher's read so it re-arms with the new value;
-			// the deadline error is read as a miss only if it is past.
-			_ = pipe.SetReadDeadline(time.Now().Add(timeout))
-		}
+	if st := s.state.Load(); st != StateStarting && st != StateStarted {
+		return
 	}
-	if trigger {
-		s.services.logger.Error("Service '%s': the service reported a watchdog failure (WATCHDOG=trigger)", s.serviceName)
-		s.services.NoteWatchdogMiss()
-		s.fireWatchdogStop(stop)
-	}
+	s.services.logger.Error("Service '%s': the service reported a watchdog failure (WATCHDOG=trigger)", s.serviceName)
+	s.services.NoteWatchdogMiss()
+	s.stopWatchdogWatcherLocked()
+	s.watchdogActLocked()
 }
 
 // extendTimeout is sd_notify's EXTEND_TIMEOUT_USEC=: a service starting
@@ -3283,6 +3340,7 @@ func (s *ProcessService) startProcess() error {
 			return err
 		}
 		s.readyPipeRead = pr
+		s.watchdogUSec.Store(0) // a new process starts from the configured timeout
 		if s.readySD {
 			// The service gets $NOTIFY_SOCKET, not the pipe; slinit writes
 			// to it on READY=1 (sdNotify).
@@ -3752,7 +3810,7 @@ func (s *ProcessService) keepReadingReadyPipe() {
 	if s.readyPipeRead == nil {
 		return // ready-check-command: there is no pipe
 	}
-	if s.HasWatchdog() {
+	if s.HasWatchdog() || s.readySD {
 		s.startWatchdogWatcher()
 		return
 	}

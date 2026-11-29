@@ -56,21 +56,43 @@ func TestParseExtendTimeout(t *testing.T) {
 
 func TestParseWatchdogNotify(t *testing.T) {
 	m := process.ParseNotifyMessage([]byte("WATCHDOG=trigger\nWATCHDOG_USEC=5000000"))
-	if !m.WatchdogTrigger || m.Watchdog || m.WatchdogUSec != 5*time.Second {
+	if !m.WatchdogTrigger || m.Watchdog || m.WatchdogUSec != 5*time.Second || !m.HasWatchdogUSec {
 		t.Errorf("parsed trigger=%v keepalive=%v usec=%v", m.WatchdogTrigger, m.Watchdog, m.WatchdogUSec)
 	}
-	if m := process.ParseNotifyMessage([]byte("WATCHDOG_USEC=0")); m.WatchdogUSec != 0 {
-		t.Errorf("WATCHDOG_USEC=0 parsed as %v", m.WatchdogUSec)
+	if m := process.ParseNotifyMessage([]byte("WATCHDOG_USEC=0")); !m.HasWatchdogUSec || m.WatchdogUSec != 0 {
+		t.Errorf("WATCHDOG_USEC=0 (off) parsed as %v/%v", m.WatchdogUSec, m.HasWatchdogUSec)
+	}
+	if m := process.ParseNotifyMessage([]byte("WATCHDOG_USEC=x")); m.HasWatchdogUSec {
+		t.Error("WATCHDOG_USEC=x accepted")
 	}
 }
 
-// With no watchdog running, WATCHDOG=trigger and WATCHDOG_USEC= do
-// nothing (as in systemd) and do not panic.
-func TestWatchdogNotifyWithoutWatchdog(t *testing.T) {
+// WATCHDOG_USEC= is kept however early it comes (before the watcher
+// exists, as with READY=1 in the same datagram) and survives until the
+// next process; WATCHDOG_USEC=0 means off, not "the configured one".
+func TestWatchdogOverrideKeptEarly(t *testing.T) {
+	set := NewServiceSet(&testLogger{})
+	s := NewProcessService(set, "wd")
+	s.SetWatchdogTimeout(time.Minute)
+	if d := effectiveWatchdog(time.Minute, s.watchdogUSec.Load()); d != time.Minute {
+		t.Fatalf("no override: %v", d)
+	}
+	s.overrideWatchdog(2 * time.Second)
+	if d := effectiveWatchdog(time.Minute, s.watchdogUSec.Load()); d != 2*time.Second {
+		t.Errorf("override before the watcher: %v", d)
+	}
+	s.overrideWatchdog(0)
+	if d := effectiveWatchdog(time.Minute, s.watchdogUSec.Load()); d != 0 {
+		t.Errorf("WATCHDOG_USEC=0: %v, want off", d)
+	}
+}
+
+// WATCHDOG=trigger with no process does nothing and does not panic.
+func TestForceWatchdogWithoutProcess(t *testing.T) {
 	set := NewServiceSet(&testLogger{})
 	s := NewProcessService(set, "nowd")
-	s.watchdogNotify(true, time.Second)
-	if s.watchdogUSec.Load() != 0 {
-		t.Error("WATCHDOG_USEC= stored with no watchdog running")
+	s.forceWatchdog()
+	if s.stopReason == ReasonTerminated {
+		t.Error("acted on a service with no process")
 	}
 }
