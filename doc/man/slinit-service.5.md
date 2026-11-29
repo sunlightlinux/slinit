@@ -1751,10 +1751,15 @@ before exec'ing the service. The host filesystem is untouched.
 :   *yes* read-only remounts */usr*, */boot* and */efi*. *full* adds
     */etc*. *strict* remounts the whole root */* read-only; only the
     paths listed in **read-write-paths**, plus whichever of */dev*,
-    */proc*, */sys*, */run*, */tmp* and */var/tmp* are separate
-    mount points (with the mounts below them), stay writable (use
-    **private-tmp** to guarantee a writable */tmp*), and so do the
-    **temporary-filesystem** mounts. Every
+    */proc*, */sys*, */tmp* and */var/tmp* are separate mount points
+    (with the mounts below them), stay writable (use **private-tmp** to
+    guarantee a writable */tmp*), and so do the **temporary-filesystem**
+    mounts. */run* is read-only too (since 4.6.0, as in systemd 263;
+    before, it was excepted, and a strict service could write the host's
+    */run*). Under any level the service's own **runtime-directory**,
+    **state-directory**, **cache-directory** and **logs-directory** stay
+    writable, as systemd keeps them; **configuration-directory** does
+    not. Every
     mount below a read-only path is remounted read-only too (until
     4.0.3, only the mount at the path was, so separate filesystems below
     it stayed writable). *no* (default) disables the remount.

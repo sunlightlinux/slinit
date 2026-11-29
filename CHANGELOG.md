@@ -24,6 +24,21 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+### Security
+
+- **`protect-system = strict` makes `/run` read-only, and keeps the
+  service's own directories writable.** `/run` was always excepted from
+  the read-only remount, so a strict service could write the host's
+  `/run` — plant sockets, pid files or credentials other services trust.
+  systemd 263 closed the same hole (6fb25f93b6); strict now excepts only
+  `/dev`, `/proc` and `/sys` (and `/tmp`, `/var/tmp` where they are
+  separate mounts). The service's `runtime-`, `state-`, `cache-` and
+  `logs-directory` are made writable under any `protect-system`, as
+  systemd makes them; a `state-directory` under strict used to be
+  read-only, and a `runtime-directory` worked only because all of `/run`
+  was. *Compat:* a strict service that writes elsewhere under `/run`
+  needs a `runtime-directory` or a `read-write-paths` entry.
+
 ### Added
 
 - **`slinitctl try-restart`, `is-enabled` and `is-active`.** systemctl's

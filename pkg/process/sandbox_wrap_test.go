@@ -227,3 +227,33 @@ func TestWrapWithRunnerSandboxExpansion(t *testing.T) {
 		t.Errorf("argv mismatch:\n got %v\nwant %v", got, want)
 	}
 }
+
+// Under protect-system the service's runtime, state, cache and logs
+// directories are punched writable; its configuration directory is not,
+// and without protect-system nothing is added.
+func TestServiceDirsWritableUnderProtectSystem(t *testing.T) {
+	dirs := []ServiceDir{
+		{Path: "/run/svc", Kind: "runtime"}, {Path: "/var/lib/svc", Kind: "state"},
+		{Path: "/var/log/svc", Kind: "logs"}, {Path: "/etc/svc", Kind: "configuration"},
+	}
+	has := func(args []string, want string) bool {
+		for _, a := range args {
+			if a == want {
+				return true
+			}
+		}
+		return false
+	}
+	args := wrapWithRunner(ExecParams{Command: []string{"/x"}, RunnerPath: "/r", ProtectSystem: "strict", ServiceDirs: dirs})
+	for _, d := range dirs[:3] {
+		if !has(args, "--read-write-path="+d.Path) {
+			t.Errorf("%s not writable: %v", d.Path, args)
+		}
+	}
+	if has(args, "--read-write-path=/etc/svc") {
+		t.Error("the configuration directory was made writable")
+	}
+	if has(wrapWithRunner(ExecParams{Command: []string{"/x"}, RunnerPath: "/r", ServiceDirs: dirs}), "--read-write-path=/var/lib/svc") {
+		t.Error("a read-write path was added without protect-system")
+	}
+}

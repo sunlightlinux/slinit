@@ -355,15 +355,21 @@ func applyProtectSystem(level string, keep []string) error {
 	case "full":
 		return remountROAll([]string{"/usr", "/boot", "/efi", "/etc"}, keep)
 	case "strict":
-		// "strict" means ro everywhere except the carve-outs systemd
-		// keeps writable by default (devices, kernel interfaces,
-		// volatile state) plus any caller-supplied read-write-paths.
-		// The simplest correct implementation is: remount / ro, then
-		// the rwPaths loop in applySandbox punches writable holes
-		// back through. /dev, /proc, /sys and /run stay writable, being
-		// separate mounts. /tmp and /var/tmp do only where they are too: on
-		// a system without a tmpfs there they go read-only with /.
-		keep = append([]string{"/dev", "/proc", "/sys", "/run", "/tmp", "/var/tmp"}, keep...)
+		// "strict" means ro everywhere except the API filesystems
+		// systemd excepts (/dev, /proc, /sys) plus any caller-supplied
+		// read-write-paths and the service's own directories. The
+		// simplest correct implementation is: remount / ro, then the
+		// rwPaths loop in applySandbox punches writable holes back
+		// through. /tmp and /var/tmp stay writable only where they are
+		// separate mounts: on a system without a tmpfs there they go
+		// read-only with /.
+		//
+		// /run is not excepted, as systemd 263 no longer excepts it
+		// (6fb25f93b6): it is the host's, and a service left free to
+		// write it could plant sockets, pid files and credentials other
+		// services trust. A runtime-directory gets its writable hole;
+		// anything else under /run is a read-write-paths entry.
+		keep = append([]string{"/dev", "/proc", "/sys", "/tmp", "/var/tmp"}, keep...)
 		return remountROExcept("/", keep)
 	default:
 		return fmt.Errorf("unknown protect-system level %q", level)

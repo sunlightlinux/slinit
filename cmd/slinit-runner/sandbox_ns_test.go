@@ -137,8 +137,9 @@ mkdir /run/user`, false) {
 }
 
 // protect-system=strict made / read-only and nothing mounted below it;
-// the documented exceptions (/dev, /proc, /sys, /run, /tmp, /var/tmp)
-// must stay writable, and so must a read-write-path's submounts.
+// the documented exceptions (/dev, /proc, /sys, /tmp, /var/tmp) must
+// stay writable, and so must a read-write-path's submounts; /run must
+// not.
 func TestProtectSystemStrictCoversSubmounts(t *testing.T) {
 	if _, err := os.Stat("/mnt"); err != nil {
 		t.Skip("no /mnt to mount a fixture on")
@@ -165,12 +166,14 @@ mount -t tmpfs tmpfs "$BASE"`, false) {
 	wantRO(t, "/mnt/rw", false)
 	wantRO(t, "/mnt/rw/data", false)
 	wantRO(t, base, false)
-	for _, p := range []string{"/dev", "/proc", "/sys", "/run"} {
+	for _, p := range []string{"/dev", "/proc", "/sys"} {
 		if mountFlags(t, p)&unix.ST_RDONLY != 0 {
 			continue // read-only on the host already
 		}
 		wantRO(t, p, false)
 	}
+	// /run is the host's: read-only, as systemd 263 has it.
+	wantRO(t, "/run", true)
 }
 
 // A read-write-path below a read-only-path is a hole in it, as in

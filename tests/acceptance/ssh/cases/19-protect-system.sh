@@ -4,11 +4,15 @@
 # service attempt to create a file under /usr and report the exit code.
 
 SVC="acceptance-test-protect-system"
-MARK="/run/acceptance-test-protect-system.result"
+# /run is read-only under strict too (since 4.6.0), so the marker lives
+# in a directory handed to the service as a read-write path.
+MARKDIR="/run/acceptance-test-protect-system"
+MARK="$MARKDIR/result"
 
-trap 'svc_remove "$SVC"; rm -f "$MARK"' EXIT INT TERM
+trap 'svc_remove "$SVC"; rm -rf "$MARKDIR"' EXIT INT TERM
 
-rm -f "$MARK"
+rm -rf "$MARKDIR"
+mkdir -p "$MARKDIR"
 
 # scripted service: try to write, capture exit, exit cleanly so the service
 # reaches STARTED rather than FAILED (we want to assert from the side-channel
@@ -16,6 +20,7 @@ rm -f "$MARK"
 svc_deploy "$SVC" <<EOF
 type = scripted
 protect-system = strict
+read-write-paths = $MARKDIR
 command = /bin/sh -c 'if touch /usr/.acceptance-probe 2>/dev/null; then echo writable > $MARK; rm -f /usr/.acceptance-probe; else echo readonly > $MARK; fi; exit 0'
 restart = false
 EOF

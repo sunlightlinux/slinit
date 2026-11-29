@@ -1270,6 +1270,18 @@ func wrapWithRunner(p ExecParams) []string {
 	for _, rw := range p.ReadWritePaths {
 		args = append(args, "--read-write-path="+rw)
 	}
+	// The service's own directories stay writable under protect-system,
+	// as systemd keeps them: runtime, state, cache and logs, not
+	// configuration. Without this a state-directory under
+	// protect-system=strict was read-only, and a runtime-directory
+	// worked only because all of /run was left writable.
+	if p.ProtectSystem != "" {
+		for _, d := range p.ServiceDirs {
+			if d.Kind != "configuration" {
+				args = append(args, "--read-write-path="+d.Path)
+			}
+		}
+	}
 	if p.ProtectHome != "" {
 		args = append(args, "--protect-home="+p.ProtectHome)
 	}
