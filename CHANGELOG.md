@@ -66,6 +66,12 @@ verified with `git tag -v`.
   the `self`/`auto` session paths report the live hints instead of
   "not idle, not locked". `logind.conf` timeouts also accept systemd's
   time spans (`30min`).
+- **`Session.SetBrightness`.** The call GNOME's settings-daemon sets the
+  panel backlight through was missing, so a GNOME session's brightness
+  keys and slider did nothing without a setuid helper. The owner of a
+  local seat's foreground session (or root) may now set a `backlight` or
+  `leds` device, capped at its `max_brightness`. Stricter than systemd,
+  which lets a seatless (ssh) session do it too.
 - **`Seat.SwitchToNext` and `SwitchToPrevious` switch.** They answered
   success and did nothing; they now bring the seat's next or previous
   session by VT number to the front, wrapping round, as systemd's do, and

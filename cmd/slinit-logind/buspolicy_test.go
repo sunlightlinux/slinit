@@ -29,7 +29,6 @@ var notYetImplemented = map[string]bool{
 	"Manager.SetRebootToBootLoaderEntry": true,
 	"Manager.SetRebootToBootLoaderMenu":  true,
 	"Manager.SetRebootToFirmwareSetup":   true,
-	"Session.SetBrightness":              true,
 	"Session.SetClass":                   true,
 	"Session.SetDisplay":                 true,
 	"Session.SetTTY":                     true,

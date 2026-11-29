@@ -109,6 +109,18 @@ not move it. The session, user and seat properties emit
 date by the **IdleAction** loop, so without one they are read on demand
 only from the manager.
 
+## Brightness
+
+*Session.SetBrightness(subsystem, name, brightness)* lets the user in
+front of the screen set a backlight or LED without root (since 4.6.0);
+GNOME's settings-daemon drives its brightness keys and slider through it.
+*subsystem* is *backlight* or *leds*, *name* a device under
+*/sys/class/SUBSYSTEM/*, and the value is capped at the device's
+*max_brightness*. The caller must own the session, or be root, and the
+session must be the foreground session of a local seat. That last part is
+stricter than systemd, which counts a session without a seat as active
+and so lets an ssh login dim the console.
+
 # DEVICE ACCESS
 
 The user of a seat's active session gets read and write on that seat's
@@ -554,7 +566,8 @@ Root, or whom polkit allows (since 4.5.0)
 
 The session's owner, or root
 :   *LockSession*, *UnlockSession*, *KillSession*, *TerminateSession* and
-    their session-object forms, *SetIdleHint*, *SetLockedHint*, and
+    their session-object forms, *SetIdleHint*, *SetLockedHint*,
+    *SetBrightness* (on the seat's foreground session only), and
     *TakeControl* (only root may force it).
 
 The user's own uid, or root
