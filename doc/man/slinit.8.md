@@ -1002,7 +1002,7 @@ on the console:
     4.6.0): each executable is run as `script pre|post OPERATION`, after
     the sleep hook below on the way down and before it on the way up, in
     name order, the whole pass bounded like the hook. A name in */etc*
-    overrides the same name under */usr/lib*; an empty file or a link to
+    overrides the same name under */usr/libexec* or */usr/lib*; an empty file or a link to
     */dev/null* there masks it. Hidden files and backup leftovers
     (*~*, *.rpmsave*, *.dpkg-old*, ...) are skipped, and a script not owned
     by root or writable by group or others, or in such a directory, is
