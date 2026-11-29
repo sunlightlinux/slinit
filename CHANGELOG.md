@@ -24,6 +24,18 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Programs watching for logins were not told when a session began.**
+  `slinit-logind` wrote `/run/systemd/sessions/`, `users/` and `seats/`
+  in place, and `sd_login_monitor` (libelogind's, libslinit-login's,
+  systemd's) wakes only when a record is renamed into place or removed.
+  polkit, accountsservice, mutter and pulseaudio watch these, so they
+  learned of a session when it ended but not when it started or became
+  the active one. Each record is now written beside the old one and
+  renamed over it, as systemd-logind and elogind do; a reader also never
+  sees half a record.
+
 ## [4.4.0] — 2026-11-28
 
 **`loginctl` without elogind.** `slinit-loginctl` is systemd's

@@ -816,11 +816,47 @@ func (m *manager) callerPID(sender string) (uint32, error) {
 // clients (polkitd, sd_pid_get_session, etc.) read session state via
 // sd-login. Kept mirror-parallel to sessionFile so cleanup on
 // ReleaseSession stays symmetric.
-func compatSessionFile(id string) string { return "/run/systemd/sessions/" + id }
+func compatSessionFile(id string) string { return filepath.Join(compatRoot, "sessions", id) }
 func compatUserFile(uid uint32) string {
-	return "/run/systemd/users/" + strconv.FormatUint(uint64(uid), 10)
+	return filepath.Join(compatRoot, "users", strconv.FormatUint(uint64(uid), 10))
 }
-func compatSeatFile(id string) string { return "/run/systemd/seats/" + id }
+func compatSeatFile(id string) string { return filepath.Join(compatRoot, "seats", id) }
+
+// writeFileAtomic puts data at path the way a logind must for its
+// readers: written beside it under a hidden name, then renamed over it.
+//
+// sd_login_monitor (libelogind's, libslinit-login's, systemd's) wakes
+// only on IN_MOVED_TO and IN_DELETE in these directories, so a record
+// written in place was never announced: polkit, accountsservice, mutter
+// and pulseaudio learned of a session when it ended, not when it began
+// or became active. A reader also never sees half a record. The ".#"
+// prefix keeps the temporary file out of sd_get_sessions() and the
+// other listings, which skip hidden names; the name is unique, so two
+// writers of one record do not share a temporary file.
+func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
+	dir, base := filepath.Split(path)
+	f, err := os.CreateTemp(dir, ".#"+base+".")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	_, err = f.Write(data)
+	if err == nil {
+		// CreateTemp makes the file 0600; the readers include the
+		// session's own unprivileged processes.
+		err = f.Chmod(perm)
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(tmp, path)
+	}
+	if err != nil {
+		_ = os.Remove(tmp)
+	}
+	return err
+}
 
 // writeCompatSession writes /run/systemd/sessions/<id> in the
 // shell-variable format libelogind (and any consumer of libsystemd's
@@ -842,9 +878,9 @@ func writeCompatSession(rec SessionRecord) error {
 // a VT switch can rewrite ACTIVE/STATE for every session and then build
 // the aggregates once.
 func writeCompatSessionFile(rec SessionRecord) error {
-	_ = os.MkdirAll("/run/systemd/sessions", 0755)
-	_ = os.MkdirAll("/run/systemd/users", 0755)
-	_ = os.MkdirAll("/run/systemd/seats", 0755)
+	for _, d := range []string{"sessions", "users", "seats"} {
+		_ = os.MkdirAll(filepath.Join(compatRoot, d), 0755)
+	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "# This is private data. Do not parse.\n")
 	fmt.Fprintf(&b, "UID=%d\n", rec.UserID)
@@ -880,7 +916,7 @@ func writeCompatSessionFile(rec SessionRecord) error {
 	fmt.Fprintf(&b, "REALTIME=%d\n", created.Unix())
 	fmt.Fprintf(&b, "MONOTONIC=%d\n", 0)
 
-	return os.WriteFile(compatSessionFile(rec.ID), []byte(b.String()), 0644)
+	return writeFileAtomic(compatSessionFile(rec.ID), []byte(b.String()), 0644)
 }
 
 // loadSessionRecords reads every live session record off disk. The
@@ -922,8 +958,8 @@ func loadSessionRecords() []SessionRecord {
 // seat's ACTIVE= list only the session on it, while SESSIONS and
 // ONLINE_SESSIONS keep listing everything.
 func rewriteCompatAggregates() {
-	_ = os.MkdirAll("/run/systemd/users", 0755)
-	_ = os.MkdirAll("/run/systemd/seats", 0755)
+	_ = os.MkdirAll(filepath.Join(compatRoot, "users"), 0755)
+	_ = os.MkdirAll(filepath.Join(compatRoot, "seats"), 0755)
 
 	sessions := loadSessionRecords()
 
@@ -974,7 +1010,7 @@ func rewriteCompatAggregates() {
 		fmt.Fprintf(&u, "SEATS=%s\n", strings.Join(seats, " "))
 		fmt.Fprintf(&u, "ACTIVE_SEATS=%s\n", strings.Join(seats, " "))
 		fmt.Fprintf(&u, "ONLINE_SEATS=%s\n", strings.Join(seats, " "))
-		_ = os.WriteFile(compatUserFile(uid), []byte(u.String()), 0644)
+		_ = writeFileAtomic(compatUserFile(uid), []byte(u.String()), 0644)
 	}
 
 	// Every registered seat, not just the ones with sessions — a seat
@@ -1019,7 +1055,7 @@ func writeCompatSeat(id string, sessions []SessionRecord) {
 		fmt.Fprintf(&s, "SESSIONS=%s\n", strings.Join(ids, " "))
 		fmt.Fprintf(&s, "UIDS=%s\n", strings.Join(uids, " "))
 	}
-	_ = os.WriteFile(compatSeatFile(id), []byte(s.String()), 0644)
+	_ = writeFileAtomic(compatSeatFile(id), []byte(s.String()), 0644)
 }
 
 func uniqueStrings(in []string) []string {

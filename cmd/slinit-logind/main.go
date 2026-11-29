@@ -61,6 +61,11 @@ var (
 	// can keep them in a temporary directory.
 	stateRoot = "/run/slinit-logind"
 
+	// compatRoot holds the records libelogind and libslinit-login read
+	// (sessions/, users/, seats/, machines/). A variable for the same
+	// reason as stateRoot.
+	compatRoot = "/run/systemd"
+
 	// slinitctlPath is where power methods look for the shutdown CLI.
 	// Overridable so a nested test build can point at a hermetic
 	// binary; unset in production for exec.LookPath discovery.
@@ -962,18 +967,18 @@ func main() {
 	// spawns each RequiredComponent as a direct child process, which
 	// is what actually works on Sunlight.
 	for _, d := range []string{"sessions", "users", "seats", "machines", "inaccessible"} {
-		_ = os.MkdirAll(filepath.Join("/run/systemd", d), 0755)
+		_ = os.MkdirAll(filepath.Join(compatRoot, d), 0755)
 	}
 	// Inaccessible files bind-mounted by services that request
 	// PrivateDevices / InaccessibleDirectories. Elogind creates these
 	// as immutable placeholders — we do the same so a systemd unit
 	// migrated to slinit doesn't fail on the bind-mount step.
-	_ = os.WriteFile("/run/systemd/inaccessible/reg",
+	_ = os.WriteFile(filepath.Join(compatRoot, "inaccessible", "reg"),
 		[]byte{}, 0000)
 	for _, kind := range []string{"blk", "chr", "sock", "fifo"} {
-		_ = os.Remove("/run/systemd/inaccessible/" + kind)
+		_ = os.Remove(filepath.Join(compatRoot, "inaccessible", kind))
 	}
-	_ = os.Mkdir("/run/systemd/inaccessible/dir", 0000)
+	_ = os.Mkdir(filepath.Join(compatRoot, "inaccessible", "dir"), 0000)
 
 	conn, err := dbus.ConnectSystemBus(dbusservice.CloseReceivedFDs()...)
 	if err != nil {

@@ -389,7 +389,7 @@ func (m *manager) ensureSeat(id string) {
 	// rewritten after a session change carry the same field set; an
 	// earlier split between the two dropped the CAN_* flags as soon as
 	// the first session appeared.
-	_ = os.MkdirAll("/run/systemd/seats", 0755)
+	_ = os.MkdirAll(filepath.Join(compatRoot, "seats"), 0755)
 	rewriteCompatAggregates()
 
 	so := &seatObject{m: m, id: id}
