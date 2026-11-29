@@ -282,6 +282,11 @@ verified with `git tag -v`.
   manager's `Reload` (root only), which answered success and re-read
   nothing: an edited `logind.conf` or `sleep.conf` needed a restart. The
   key watcher and the idle loop restart with the new settings.
+- **The systemd1 stub's `GetUnitByPIDFD` declares systemd's reply**,
+  `(o, s, ay)`; it declared a lone object path. It still answers
+  `NoSuchUnit`, but a client that checks the introspected signature now
+  sees systemd's. Found by a new test holding every method the stub
+  serves to systemd's signatures.
 - **hostname1 `FileSystemID`**, systemd 263's: the UUID of the file
   system backing `/var` (`FS_IOC_GETFSUUID`), which identifies the
   installation; empty in a container or where the file system reports

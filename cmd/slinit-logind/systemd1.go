@@ -303,9 +303,13 @@ func (s *systemd1Manager) GetUnitByPID(pid uint32) (dbus.ObjectPath, *dbus.Error
 // The pidfd is closed by the connection once the reply is sent
 // (dbusservice.CloseReceivedFDs); it used to be closed by nothing, so
 // every polkit check leaked a descriptor.
-func (s *systemd1Manager) GetUnitByPIDFD(pidfd dbus.UnixFD) (dbus.ObjectPath, *dbus.Error) {
+//
+// systemd's reply is (o unit, s unit_id, ay invocation_id); the stub
+// never sends one, but declares the same shape, so a client that checks
+// the introspected signature before calling sees systemd's.
+func (s *systemd1Manager) GetUnitByPIDFD(pidfd dbus.UnixFD) (dbus.ObjectPath, string, []byte, *dbus.Error) {
 	s.dbg("GetUnitByPIDFD(fd=%d) -> NoSuchUnit", int(pidfd))
-	return "", dbus.NewError(
+	return "", "", nil, dbus.NewError(
 		"org.freedesktop.systemd1.NoSuchUnit",
 		[]any{"No unit for PID."})
 }

@@ -98,3 +98,48 @@ func TestLogin1Signatures(t *testing.T) {
 		}
 	}
 }
+
+// The systemd1 stub serves a handful of the Manager's methods; each must
+// have systemd's signature (testdata from tools/login1sigs -service
+// systemd1). The others are absent on purpose.
+func TestSystemd1StubSignatures(t *testing.T) {
+	b, err := os.ReadFile("testdata/systemd1-signatures.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{}
+	for _, l := range strings.Split(string(b), "\n") {
+		fs := strings.Fields(l)
+		if len(fs) == 5 && fs[0] == "Manager" && fs[1] == "method" {
+			want[fs[2]] = fs[3] + " " + fs[4]
+		}
+	}
+	n := 0
+	for _, m := range introspect.Methods(&systemd1Manager{}) {
+		w, ok := want[m.Name]
+		if !ok {
+			continue // a stub-only helper or a method systemd dropped
+		}
+		n++
+		var in, out string
+		for _, a := range m.Args {
+			if a.Direction == "in" {
+				in += a.Type
+			} else {
+				out += a.Type
+			}
+		}
+		if in == "" {
+			in = "-"
+		}
+		if out == "" {
+			out = "-"
+		}
+		if got := in + " " + out; got != w {
+			t.Errorf("systemd1 Manager %s: stub %q, systemd %q", m.Name, got, w)
+		}
+	}
+	if n < 20 {
+		t.Errorf("only %d stub methods matched systemd's list; the test lost its subject", n)
+	}
+}
