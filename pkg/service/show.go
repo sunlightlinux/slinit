@@ -67,6 +67,12 @@ func RenderShow(s Service) string {
 	pb("MarkedActive", sr.startExplicit)
 	pb("WaitingForDeps", sr.waitingForDeps)
 	pb("HaveConsole", sr.haveConsole)
+	if sr.reloadNotify {
+		p("ReloadNotify", "yes")
+		if rs := sr.ReloadState(); rs != "" {
+			p("ReloadState", rs)
+		}
+	}
 	if st := sr.NotifyStatus(); st != "" {
 		p("StatusText", st) // sd_notify STATUS=, systemd's name for it
 	}

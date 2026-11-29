@@ -458,7 +458,7 @@ doneFlags:
 		err = cmdListProfiles(conn)
 	case "reload-signal":
 		err = requireServiceArg(cmdArgs, func(name string) error {
-			return cmdReloadSignal(conn, name)
+			return cmdReloadSignal(conn, name, noWait)
 		})
 	case "unload":
 		err = requireServiceArg(cmdArgs, func(name string) error {
@@ -4766,7 +4766,7 @@ func cmdReload(conn net.Conn, name string) error {
 // its main process. Distinct from cmdReload (which re-reads the
 // service description); this is the nginx-reload / SIGHUP-style
 // "tell the running process to re-read its own config" operation.
-func cmdReloadSignal(conn net.Conn, name string) error {
+func cmdReloadSignal(conn net.Conn, name string, noWait bool) error {
 	handle, err := loadServiceHandle(conn, name)
 	if err != nil {
 		return err
@@ -4781,7 +4781,10 @@ func cmdReloadSignal(conn net.Conn, name string) error {
 	switch rply {
 	case control.RplyACK:
 		info("Reload sent to '%s'.\n", name)
-		return nil
+		if noWait {
+			return nil
+		}
+		return waitReloadNotify(conn, handle, name)
 	case control.RplyNAK:
 		return fmt.Errorf("service '%s' has no reload-signal or reload-command configured", name)
 	case control.RplySignalNoPID:
@@ -4791,6 +4794,39 @@ func cmdReloadSignal(conn net.Conn, name string) error {
 	default:
 		return fmt.Errorf("unexpected reply: %d", rply)
 	}
+}
+
+// reloadNotifyTimeout bounds the wait for a reload-notify service that
+// never reports its reload done; -w sets another.
+const reloadNotifyTimeout = 90 * time.Second
+
+// waitReloadNotify waits, for a reload-notify service (Type=notify-reload),
+// until it reports the reload done — RELOADING=1, then READY=1 — as
+// systemctl reload waits. Any other service returns at once. --no-wait
+// skips the wait.
+func waitReloadNotify(conn net.Conn, handle uint32, name string) error {
+	keys := fetchShowKeys(conn, handle, "ReloadNotify", "ReloadState")
+	if keys["ReloadNotify"] != "yes" {
+		return nil
+	}
+	limit := reloadNotifyTimeout
+	if waitTimeout > 0 {
+		limit = waitTimeout
+	}
+	deadline := time.Now().Add(limit)
+	for keys["ReloadState"] != "done" {
+		if time.Now().After(deadline) {
+			return fmt.Errorf("'%s' did not report its reload finished (RELOADING=1, then READY=1) within %v; it is %s",
+				name, limit, keys["ReloadState"])
+		}
+		time.Sleep(50 * time.Millisecond)
+		keys = fetchShowKeys(conn, handle, "ReloadState")
+		if len(keys) == 0 {
+			return fmt.Errorf("lost track of the reload of '%s'", name)
+		}
+	}
+	info("Reload of '%s' finished.\n", name)
+	return nil
 }
 
 // cmdReloadAll asks the daemon to rescan every loaded service description

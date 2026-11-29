@@ -480,6 +480,7 @@ green shards. Run it yourself after touching anything in `lib/`.
 | 348 | extend-timeout | a service with `start-timeout = 2` that asks for more time with `EXTEND_TIMEOUT_USEC=` every second reaches STARTED after 5 s; one that does not ask times out; the same request holds off a 2 s watchdog (fails before 4.6.0: the request was ignored) |
 | 349 | watchdog-notify | `WATCHDOG=trigger` restarts a service with or without `watchdog-timeout`; `WATCHDOG_USEC=2000000` shortens a 60 s watchdog (also sent with READY=1 in one datagram) and arms one where none was set; `WATCHDOG_USEC=0` turns a 3 s watchdog off; a control service is not restarted (fails before 4.6.0) |
 | 350 | restart-reset | a failing service with `restart-delay-step = 2` waits 0.5, 2.5 s between restarts; after it sends `RESTART_RESET=1` the next wait is 0.5 s again, not 4.5 (fails before 4.6.0) |
+| 351 | reload-notify | `slinitctl reload-signal` waits for a `reload-notify` service to send RELOADING=1 then READY=1 (>= 2.5 s), fails after `-w 2` for one that never does, and returns at once with `--no-wait` (fails before 4.6.0) |
 
 ## How It Works
 

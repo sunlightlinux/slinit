@@ -194,3 +194,45 @@ func TestForceWatchdogWhileStarting(t *testing.T) {
 		t.Errorf("acted while STARTING: pending=%v reason=%v", s.pendingStopSignal, s.stopReason)
 	}
 }
+
+// reload-notify follows systemd's Type=notify-reload: RELOADING=1 with a
+// MONOTONIC_USEC= no older than the signal, then READY=1; a RELOADING=1
+// without the timestamp, or from before the signal, does not count.
+func TestReloadNotifyCycle(t *testing.T) {
+	set := NewServiceSet(&testLogger{})
+	svc := NewProcessService(set, "reloader")
+	rec := svc.Record()
+	rec.SetReloadNotify(true)
+	rec.NoteReloadSignalled()
+	begin := uint64(rec.reloadBegin.Load())
+
+	rec.handleNotify(process.ParseNotifyMessage([]byte("RELOADING=1")), nil)
+	if rec.ReloadState() != "signalled" {
+		t.Fatalf("RELOADING=1 without MONOTONIC_USEC counted: %s", rec.ReloadState())
+	}
+	rec.handleNotify(process.NotifyMessage{Reloading: true, MonotonicUSec: begin - 1}, nil)
+	if rec.ReloadState() != "signalled" {
+		t.Fatalf("a RELOADING=1 from before the signal counted: %s", rec.ReloadState())
+	}
+	rec.handleNotify(process.NotifyMessage{Reloading: true, MonotonicUSec: begin + 5}, nil)
+	if rec.ReloadState() != "reloading" {
+		t.Fatalf("after RELOADING=1: %s", rec.ReloadState())
+	}
+	rec.handleNotify(process.NotifyMessage{Ready: true}, nil)
+	if rec.ReloadState() != "done" {
+		t.Fatalf("after READY=1: %s", rec.ReloadState())
+	}
+	if !strings.Contains(RenderShow(svc), "\nReloadState=done\n") {
+		t.Error("show lacks ReloadState=done")
+	}
+
+	// Both in one message: started and finished.
+	rec.NoteReloadSignalled()
+	rec.handleNotify(process.NotifyMessage{Reloading: true, Ready: true, MonotonicUSec: uint64(rec.reloadBegin.Load())}, nil)
+	if rec.ReloadState() != "done" {
+		t.Errorf("RELOADING=1 and READY=1 together: %s", rec.ReloadState())
+	}
+	if m := process.ParseNotifyMessage([]byte("RELOADING=1\nMONOTONIC_USEC=123")); !m.Reloading || m.MonotonicUSec != 123 {
+		t.Errorf("parsed %+v", m)
+	}
+}

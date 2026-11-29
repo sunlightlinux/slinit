@@ -479,6 +479,18 @@ what tells you the oldest slinit your configuration will run on. See
 
     Inspired by upstart's **reload signal** stanza.
 
+**reload-notify**=*yes*|*no*
+:   The service reports its reload done, as systemd's
+    **Type=notify-reload** does (since 4.6.0), and a *Type=notify-reload*
+    unit maps onto it: after **reload-signal** it sends `RELOADING=1`
+    with `MONOTONIC_USEC=` (no older than the signal; **slinit-notify
+    --reloading** adds it), then `READY=1`, and **slinitctl
+    reload-signal** waits for that, for at most 90 seconds or what
+    **-w** says, failing if it does not come. **--no-wait** does not
+    wait. **slinitctl show** reports where the last reload is as
+    *ReloadState=* (*signalled*, *reloading*, *done*). Requires
+    *ready-notification = sd-notify*. Default *no*.
+
 ### The + prefix (privileged commands)
 
 The command settings that stand for a systemd *Exec\*=* line take

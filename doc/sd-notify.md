@@ -33,7 +33,7 @@ attached included. `notify-access = none` turns notification off.
 | `FDSTOREREMOVE=1`, `FDSTOREWIPE=…` | remove stored descriptors by name or by glob | 3.6.0 |
 | `BARRIER=1` | works: slinit closes every descriptor it does not store, which is what `sd_notify_barrier()` waits for | — |
 | `STOPPING=1` | parsed, no effect: the exit that follows is judged as any exit is | — |
-| `RELOADING=1`, `MONOTONIC_USEC=…` | ignored: `slinitctl reload` sends `reload-signal` and returns, it does not wait for the reload to finish | — |
+| `RELOADING=1`, `MONOTONIC_USEC=…` | with `reload-notify` (`Type=notify-reload`): `RELOADING=1` with a timestamp no older than the reload-signal, then `READY=1`, ends the reload `slinitctl reload-signal` waits for; `slinit-notify --reloading` adds the timestamp | 4.6.0 |
 | `READY=0` | ignored | — |
 | `MAINPID=…`, `MAINPIDFD=1`, `MAINPIDFDID=…` | ignored: slinit follows the process it started | — |
 | `NOTIFYACCESS=…` | ignored: `notify-access` is set in the service file | — |

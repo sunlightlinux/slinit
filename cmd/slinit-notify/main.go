@@ -28,6 +28,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 var version = "dev"
@@ -55,7 +57,12 @@ func run(args []string, socket string, stdout, stderr io.Writer) int {
 		case a == "--ready":
 			lines = append(lines, "READY=1")
 		case a == "--reloading":
-			lines = append(lines, "RELOADING=1")
+			// With the CLOCK_MONOTONIC time, as systemd-notify sends it:
+			// a reload-notify (Type=notify-reload) manager counts a
+			// RELOADING=1 only with a timestamp no older than its signal.
+			var ts unix.Timespec
+			_ = unix.ClockGettime(unix.CLOCK_MONOTONIC, &ts)
+			lines = append(lines, "RELOADING=1", "MONOTONIC_USEC="+strconv.FormatInt(ts.Nano()/1000, 10))
 		case a == "--stopping":
 			lines = append(lines, "STOPPING=1")
 		case a == "--no-block":

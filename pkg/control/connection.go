@@ -1401,7 +1401,11 @@ func (c *Connection) handleReloadSignal(payload []byte) error {
 	} else if sig == 0 {
 		return c.writePacket(RplyNAK, nil)
 	}
-
+	// reload-notify: the reload is over when the service says so;
+	// slinitctl follows it in show's ReloadState.
+	if svc.Record().ReloadNotify() {
+		svc.Record().NoteReloadSignalled()
+	}
 	return c.replySignal(svc, sig)
 }
 

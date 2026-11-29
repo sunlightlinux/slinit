@@ -623,7 +623,11 @@ service name or rejected.
     for nginx, sshd, syslog and similar services. With a
     **reload-command** (since 4.1.0) that command runs first, and this
     waits for it and fails if it does; the signal, if one is set too,
-    follows. Rejects the request when *service* has neither configured
+    follows. For a service with **reload-notify** (since 4.6.0) it then
+    waits until the service reports the reload done (`RELOADING=1`, then
+    `READY=1`), as **systemctl reload** waits for a *Type=notify-reload*
+    unit: at most 90 seconds, or **-w** seconds, and **--no-wait** skips
+    it. Rejects the request when *service* has neither configured
     (with an explicit error rather than silently no-op'ing) or when
     the service has no running process. Different from **reload**
     above, which re-reads the slinit-side service description and

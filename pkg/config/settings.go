@@ -104,6 +104,7 @@ var KnownSettings = map[string]OperatorType{
 	"termsignal":                 OpEquals, // deprecated alias (dinit compat)
 	"stopsig":                    OpEquals, // OpenRC alias
 	"reload-signal":              OpEquals, // upstart-inspired: signal sent by `slinitctl reload-signal`
+	"reload-notify":              OpEquals, // Type=notify-reload: the reload is over at READY=1
 	"follow-pid":                 OpEquals,
 	"pid-file":                   OpEquals,
 	"ready-notification":         OpEquals,

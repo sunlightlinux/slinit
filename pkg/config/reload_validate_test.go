@@ -246,3 +246,21 @@ func TestReloadFailedConsumerOfLeavesDeps(t *testing.T) {
 		t.Errorf("other has %d dependents after a failed reload", len(o.Record().Dependents()))
 	}
 }
+
+// reload-notify needs sd-notify readiness: the reload is reported on
+// $NOTIFY_SOCKET. With it, the record carries the setting.
+func TestReloadNotifyNeedsSDNotify(t *testing.T) {
+	dir, _, loader := newReloadTestLoader(t)
+	writeServiceFile(t, dir, "rn", "type = process\ncommand = /bin/true\nreload-signal = HUP\nreload-notify = yes\n")
+	if _, err := loader.LoadService("rn"); err == nil || !strings.Contains(err.Error(), "reload-notify requires ready-notification = sd-notify") {
+		t.Fatalf("load without sd-notify: %v", err)
+	}
+	writeServiceFile(t, dir, "rn2", "type = process\ncommand = /bin/true\nreload-signal = HUP\nready-notification = sd-notify\nreload-notify = yes\n")
+	svc, err := loader.LoadService("rn2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !svc.Record().ReloadNotify() {
+		t.Error("reload-notify not set on the record")
+	}
+}

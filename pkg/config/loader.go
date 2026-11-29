@@ -1396,6 +1396,13 @@ func (dl *DirLoader) validateDesc(name string, desc *ServiceDescription) error {
 				"(the service uses the same pipe to send keepalives)",
 		}
 	}
+	if desc.ReloadNotify && !desc.ReadyNotifySD {
+		return &ServiceLoadError{
+			ServiceName: name,
+			Message: "reload-notify requires ready-notification = sd-notify " +
+				"(the reload is reported with RELOADING=1 and READY=1 on $NOTIFY_SOCKET)",
+		}
+	}
 	if desc.WatchdogTimeout > 0 && desc.Type != service.TypeProcess {
 		return &ServiceLoadError{
 			ServiceName: name,
@@ -2624,6 +2631,7 @@ func applyToService(svc service.Service, desc *ServiceDescription) {
 	rec.SetImportCredentials(desc.ImportCredentials)
 	rec.SetNotifyAccess(desc.NotifyAccess, desc.NotifyAccessSet)
 	rec.SetSocketReusePort(desc.SocketReusePort)
+	rec.SetReloadNotify(desc.ReloadNotify)
 	rec.SetSocketProtocol(desc.SocketProtocol)
 	rec.SetSocketMulticastGroup(desc.SocketMulticastGroup)
 	rec.SetSocketAccept(desc.SocketAccept)

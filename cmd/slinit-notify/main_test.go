@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -73,7 +74,7 @@ func TestNotifyMessages(t *testing.T) {
 		{[]string{"--ready"}, "READY=1"},
 		{[]string{"--ready", "--status=up and running"}, "READY=1\nSTATUS=up and running"},
 		{[]string{"WATCHDOG=1"}, "WATCHDOG=1"},
-		{[]string{"--stopping", "--reloading"}, "STOPPING=1\nRELOADING=1"},
+		{[]string{"--stopping"}, "STOPPING=1"},
 		{[]string{"--pid=1234"}, "MAINPID=1234"},
 		{[]string{"--pid=self"}, "MAINPID=" + strconv.Itoa(os.Getpid())},
 	} {
@@ -162,5 +163,21 @@ func TestNotifyBarrier(t *testing.T) {
 	errb.Reset()
 	if rc := run([]string{"--ready"}, mute, &out, &errb); rc == 0 {
 		t.Error("an unanswered barrier exited 0")
+	}
+}
+
+// --reloading carries the CLOCK_MONOTONIC time, as systemd-notify's does.
+func TestReloadingHasMonotonic(t *testing.T) {
+	sock := filepath.Join(t.TempDir(), "n.sock")
+	c := listen(t, sock)
+	var out, errb bytes.Buffer
+	if rc := run([]string{"--reloading"}, sock, &out, &errb); rc != 0 {
+		t.Fatalf("exit %d: %s", rc, errb.String())
+	}
+	got := recv(t, c)
+	us, ok := strings.CutPrefix(got, "RELOADING=1\nMONOTONIC_USEC=")
+	n, err := strconv.ParseInt(us, 10, 64)
+	if !ok || err != nil || n <= 0 {
+		t.Errorf("sent %q", got)
 	}
 }

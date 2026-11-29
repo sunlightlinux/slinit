@@ -230,8 +230,8 @@ func (s *FDStore) Close() {
 // wire format is one VAR=VAL per line; we extract the subset slinit
 // understands (READY, STATUS, FDSTORE, FDSTOREREMOVE, FDSTOREWIPE,
 // FDNAME, WATCHDOG (=1 and =trigger), WATCHDOG_USEC, STOPPING,
-// EXTEND_TIMEOUT_USEC, RESTART_RESET, ERRNO, BUSERROR). Unknown keys
-// are ignored.
+// EXTEND_TIMEOUT_USEC, RESTART_RESET, ERRNO, BUSERROR, RELOADING,
+// MONOTONIC_USEC). Unknown keys are ignored.
 type NotifyMessage struct {
 	Ready         bool
 	Stopping      bool
@@ -255,6 +255,10 @@ type NotifyMessage struct {
 	HasWatchdogUSec bool
 	// RestartReset is RESTART_RESET=1: start the restart backoff over.
 	RestartReset bool
+	// Reloading is RELOADING=1; MonotonicUSec is MONOTONIC_USEC=, the
+	// CLOCK_MONOTONIC time it was sent at (0 when absent).
+	Reloading     bool
+	MonotonicUSec uint64
 	// Errno is ERRNO= (HasErrno: it came; 0 clears), BusError
 	// BUSERROR=: the error the service reports it failed with.
 	Errno    int
@@ -288,6 +292,12 @@ func ParseNotifyMessage(body []byte) NotifyMessage {
 			}
 		case "BUSERROR":
 			m.BusError = string(val)
+		case "RELOADING":
+			m.Reloading = string(val) == "1"
+		case "MONOTONIC_USEC":
+			if us, err := strconv.ParseUint(string(val), 10, 64); err == nil {
+				m.MonotonicUSec = us
+			}
 		case "RESTART_RESET":
 			m.RestartReset = string(val) == "1"
 		case "STOPPING":

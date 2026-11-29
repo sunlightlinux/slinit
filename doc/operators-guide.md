@@ -75,7 +75,7 @@ column](#reading-the-state-column).
 | `systemctl enable X` | `slinitctl enable X` | **also starts it** — see difference 3 |
 | `systemctl disable X` | `slinitctl disable X` | removes the boot edge; stops it only if nothing else holds it up |
 | `systemctl daemon-reload` | `slinitctl reload-all` | |
-| `systemctl reload X` | `slinitctl reload-signal X` | needs `reload-signal =` on the service |
+| `systemctl reload X` | `slinitctl reload-signal X` | needs `reload-signal =` on the service; with `reload-notify = yes` (Type=notify-reload) it waits for the reload to finish |
 | — | `slinitctl reload X` | re-read *this* service's description from disk |
 | `systemctl kill -s SIG X` | `slinitctl signal SIG X` | |
 | `systemctl list-dependencies X` | `slinitctl dependents X` | the other direction; `slinitctl graph` for DOT output |

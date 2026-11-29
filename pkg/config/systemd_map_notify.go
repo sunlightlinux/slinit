@@ -60,6 +60,9 @@ func sdNotifyFinish(cfg *SystemdConfig) []SystemdWarning {
 			notify = false
 		} else {
 			cfg.setMapped("ready-notification", "sd-notify")
+			if cfg.unitType == "notify-reload" {
+				cfg.setMapped("reload-notify", "yes")
+			}
 		}
 	}
 	if st.watchdog == "" {

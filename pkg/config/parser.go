@@ -334,6 +334,9 @@ type ServiceDescription struct {
 	ReadyNotifyFD        int           // parsed from pipefd:N (-1 if unset)
 	ReadyNotifyVar       string        // parsed from pipevar:VARNAME
 	ReadyNotifySD        bool          // sd-notify: READY=1 on $NOTIFY_SOCKET (Type=notify)
+	// ReloadNotify is reload-notify (Type=notify-reload): a reload-signal
+	// is answered with RELOADING=1, then READY=1, and slinitctl waits.
+	ReloadNotify    bool
 	WatchdogTimeout      time.Duration // 0 = disabled; piggybacks on ready-notification pipe
 
 	// Credentials
@@ -3306,6 +3309,12 @@ func applySetting(desc *ServiceDescription, setting, value string, op OperatorTy
 		default:
 			return fmt.Errorf("socket-protocol: want mptcp or mptcp-auto, not %q (sctp and udplite are not supported)", v)
 		}
+	case "reload-notify":
+		b, err := parseBool(value)
+		if err != nil {
+			return fmt.Errorf("reload-notify: %w", err)
+		}
+		desc.ReloadNotify = b
 	case "socket-reuseport":
 		b, err := parseBool(value)
 		if err != nil {

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/sunlightlinux/slinit/pkg/process"
+	"golang.org/x/sys/unix"
 )
 
 // atomicServiceState is a race-free wrapper around ServiceState. State fields
@@ -696,6 +697,14 @@ type ServiceRecord struct {
 	// (StatusErrno, StatusBusError), kept like notifyStatus.
 	notifyErrno    atomic.Int32
 	notifyBusError atomic.Value
+
+	// reloadNotify is reload-notify (Type=notify-reload). reloadBegin is
+	// the CLOCK_MONOTONIC time (µs) the last reload-signal went out, and
+	// reloadState where that reload is (reload* constants); both are
+	// shared with the notify listener.
+	reloadNotify bool
+	reloadBegin  atomic.Int64
+	reloadState  atomic.Int32
 }
 
 // NewServiceRecord creates a new ServiceRecord with default values.
@@ -976,6 +985,9 @@ func (sr *ServiceRecord) OnNotify(msg process.NotifyMessage, fds []*os.File) {
 
 // handleNotify acts on a notify message from an allowed sender.
 func (sr *ServiceRecord) handleNotify(msg process.NotifyMessage, fds []*os.File) {
+	if sr.reloadNotify && (msg.Reloading || msg.Ready) {
+		sr.noteReloadNotify(msg)
+	}
 	if msg.RestartReset {
 		if r, ok := sr.self.(interface{ resetRestartBackoff() }); ok {
 			r.resetRestartBackoff()
@@ -2635,6 +2647,61 @@ func (sr *ServiceRecord) SetImportCredentials(pats []string)  { sr.importCredent
 func (sr *ServiceRecord) SetNotifyAccess(n NotifyAccess, set bool) {
 	sr.notifyAccess = n
 	sr.notifyAccessSet = set
+}
+
+// The states of a reload-notify reload (ReloadState).
+const (
+	reloadNone      int32 = iota
+	reloadSignalled       // the signal went out, RELOADING=1 not seen yet
+	reloadReloading       // RELOADING=1 seen, READY=1 not yet
+	reloadDone            // READY=1 after RELOADING=1
+)
+
+// SetReloadNotify sets reload-notify.
+func (sr *ServiceRecord) SetReloadNotify(b bool) { sr.reloadNotify = b }
+
+// ReloadNotify reports reload-notify.
+func (sr *ServiceRecord) ReloadNotify() bool { return sr.reloadNotify }
+
+// NoteReloadSignalled starts a reload-notify reload: called just before
+// the reload-signal is sent, so a RELOADING=1 the service sends at once
+// is not taken for one from before.
+func (sr *ServiceRecord) NoteReloadSignalled() {
+	var ts unix.Timespec
+	_ = unix.ClockGettime(unix.CLOCK_MONOTONIC, &ts)
+	sr.reloadBegin.Store(ts.Nano() / 1000)
+	sr.reloadState.Store(reloadSignalled)
+}
+
+// ReloadState is where the last reload-notify reload is: "", "signalled",
+// "reloading" or "done".
+func (sr *ServiceRecord) ReloadState() string {
+	switch sr.reloadState.Load() {
+	case reloadSignalled:
+		return "signalled"
+	case reloadReloading:
+		return "reloading"
+	case reloadDone:
+		return "done"
+	}
+	return ""
+}
+
+// noteReloadNotify follows systemd's Type=notify-reload protocol: a
+// RELOADING=1 whose MONOTONIC_USEC= is no older than the signal starts
+// the reload (without the timestamp it may be from before the signal,
+// and does not count, as there), and a READY=1 after it, or in the same
+// message, ends it.
+func (sr *ServiceRecord) noteReloadNotify(msg process.NotifyMessage) {
+	if msg.Reloading && msg.MonotonicUSec != 0 &&
+		int64(msg.MonotonicUSec) >= sr.reloadBegin.Load() &&
+		sr.reloadState.CompareAndSwap(reloadSignalled, reloadReloading) && msg.Ready {
+		sr.reloadState.CompareAndSwap(reloadReloading, reloadDone)
+		return
+	}
+	if msg.Ready && !msg.Reloading {
+		sr.reloadState.CompareAndSwap(reloadReloading, reloadDone)
+	}
 }
 
 // SetSocketReusePort enables SO_REUSEPORT on this service's inet

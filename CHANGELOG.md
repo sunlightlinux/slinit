@@ -63,6 +63,13 @@ verified with `git tag -v`.
 
 ### Added
 
+- **`reload-notify` (systemd's `Type=notify-reload`).** A service that
+  reports its reload with `RELOADING=1` and `READY=1` is followed: PID 1
+  tracks the cycle (shown as `ReloadState=`), and `slinitctl
+  reload-signal` waits for it as `systemctl reload` does, bounded by 90 s
+  or `-w`; `--no-wait` returns at once. Type=notify-reload units map onto
+  it, and `slinit-notify --reloading` now sends `MONOTONIC_USEC=` as
+  systemd-notify does. Functional case 351.
 - **`RESTART_RESET=1` from sd_notify** starts a service's restart backoff
   (`restart-steps`, `restart-delay-step`) over, as systemd's resets its
   restart counter: a daemon that recovered need not wait out the grown
