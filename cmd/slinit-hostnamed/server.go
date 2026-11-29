@@ -74,6 +74,7 @@ var properties = []dbusservice.Property{
 	{Name: "FirmwareDate", Sig: "t"},
 	{Name: "MachineID", Sig: "ay"},
 	{Name: "BootID", Sig: "ay"},
+	{Name: "FileSystemID", Sig: "ay"},
 	{Name: "VSockCID", Sig: "u"},
 	{Name: "ChassisAssetTag", Sig: "s"},
 }
@@ -219,6 +220,8 @@ func (s *server) property(name string) (dbus.Variant, bool) {
 		return dbus.MakeVariant(hostname.IDBytes(hostname.MachineIDPath)), true
 	case "BootID":
 		return dbus.MakeVariant(hostname.IDBytes(hostname.BootIDPath)), true
+	case "FileSystemID":
+		return dbus.MakeVariant(hostname.FileSystemUUID()), true
 	case "VSockCID":
 		return dbus.MakeVariant(hostname.VSockCID()), true
 	case "ChassisAssetTag":
@@ -492,7 +495,7 @@ func (s *server) Describe(sender dbus.Sender) (string, *dbus.Error) {
 		v, _ := s.property(p.Name)
 		d[p.Name] = v.Value()
 	}
-	for _, k := range []string{"MachineID", "BootID"} {
+	for _, k := range []string{"MachineID", "BootID", "FileSystemID"} {
 		if b, ok := d[k].([]byte); ok && len(b) == 16 {
 			d[k] = hex.EncodeToString(b)
 		} else {

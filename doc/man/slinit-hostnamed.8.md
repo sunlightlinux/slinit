@@ -129,6 +129,8 @@ Properties, all read-only: **Hostname**, **StaticHostname**,
 **OperatingSystemImageVersion**, **HardwareVendor**, **HardwareModel**,
 **HardwareSKU**, **HardwareVersion**, **FirmwareVersion**,
 **FirmwareVendor**, **FirmwareDate**, **MachineID**, **BootID**,
+**FileSystemID** (since 4.6.0: the UUID of the file system backing */var*,
+empty in a container or where the file system reports none),
 **VSockCID**, **ChassisAssetTag**. The names, the icon, the chassis, the
 deployment, the location and the tags are announced with
 *PropertiesChanged*. **IconName** falls back to *computer-CHASSIS* and

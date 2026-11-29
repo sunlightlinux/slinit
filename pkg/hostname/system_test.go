@@ -192,3 +192,24 @@ func TestReadStaticNormalises(t *testing.T) {
 		}
 	}
 }
+
+func TestFSUUIDFrom(t *testing.T) {
+	var b [17]byte
+	b[0] = 16
+	for i := 1; i <= 16; i++ {
+		b[i] = byte(i)
+	}
+	if got := fsUUIDFrom(b); len(got) != 16 || got[0] != 1 {
+		t.Errorf("a 16-byte UUID: %x", got)
+	}
+	short := b
+	short[0] = 8
+	if got := fsUUIDFrom(short); len(got) != 0 {
+		t.Errorf("an 8-byte identifier is not a UUID: %x", got)
+	}
+	var zero [17]byte
+	zero[0] = 16
+	if got := fsUUIDFrom(zero); len(got) != 0 {
+		t.Errorf("all zeroes: %x", got)
+	}
+}

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+	"unsafe"
 
 	"golang.org/x/sys/unix"
 )
@@ -360,4 +361,51 @@ func RemoveTags(tags, patterns []string) []string {
 		}
 	}
 	return out
+}
+
+// VarPath is the directory whose file system identifies the
+// installation (FileSystemUUID). A variable for the tests.
+var VarPath = "/var"
+
+// fsIocGetFSUUID is FS_IOC_GETFSUUID, _IOR(0x15, 0, struct fsuuid2):
+// a length byte and up to 16 bytes of UUID (Linux 6.5).
+const fsIocGetFSUUID = 0x80111500
+
+// FileSystemUUID is the UUID of the file system backing /var, which
+// carries the installation's persistent state and so identifies it —
+// systemd 263's id128_get_var_fs_uuid. Empty in a container, where the
+// file system is the host's and may be shared, and where the file system
+// or kernel reports none, or a shorter identifier, or all zeroes or ones.
+func FileSystemUUID() []byte {
+	if detectContainer() != "" {
+		return []byte{}
+	}
+	f, err := os.Open(VarPath)
+	if err != nil {
+		return []byte{}
+	}
+	defer f.Close()
+	var buf [17]byte // struct fsuuid2 { __u8 len; __u8 uuid[16]; }
+	if _, _, errno := unix.Syscall(unix.SYS_IOCTL, f.Fd(), fsIocGetFSUUID, uintptr(unsafe.Pointer(&buf[0]))); errno != 0 {
+		return []byte{}
+	}
+	return fsUUIDFrom(buf)
+}
+
+// fsUUIDFrom checks a struct fsuuid2 as systemd's id128_get_fs_uuid_fd
+// does.
+func fsUUIDFrom(buf [17]byte) []byte {
+	if buf[0] != 16 {
+		return []byte{}
+	}
+	u := buf[1:17]
+	zero, ones := true, true
+	for _, c := range u {
+		zero = zero && c == 0
+		ones = ones && c == 0xff
+	}
+	if zero || ones {
+		return []byte{}
+	}
+	return append([]byte{}, u...)
 }

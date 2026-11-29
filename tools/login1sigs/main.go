@@ -1,11 +1,14 @@
-// tools/login1sigs — regenerates the login1 interface signatures
-// slinit-logind is checked against, from a systemd checkout:
+// tools/login1sigs — regenerates the D-Bus interface signatures the
+// systemd-compatible daemons are checked against, from a systemd checkout:
 //
-//	go run ./tools/login1sigs -systemd ../systemd
+//	go run ./tools/login1sigs -systemd ../systemd                 # login1
+//	go run ./tools/login1sigs -systemd ../systemd -service hostname1
 //
-// It reads man/org.freedesktop.login1.xml, whose programlisting is
-// systemd's description of the four interfaces (Manager, Session, User,
-// Seat), and writes cmd/slinit-logind/testdata/login1-signatures.txt:
+// It reads man/org.freedesktop.SERVICE.xml, whose programlisting is
+// systemd's description of the interfaces (for login1: Manager, Session,
+// User, Seat; for hostname1, timedate1 and locale1 the one interface,
+// labelled by the service name), and writes the daemon's
+// testdata/SERVICE-signatures.txt:
 // one "Iface method Name IN OUT" line per method (signatures
 // concatenated, "-" for none) and one "Iface property Name TYPE" line
 // per property. TestLogin1Signatures compares what slinit-logind serves
@@ -27,7 +30,7 @@ import (
 )
 
 var (
-	ifaceRe  = regexp.MustCompile(`^\s*interface org\.freedesktop\.login1\.(\w+) \{`)
+	ifaceRe  *regexp.Regexp
 	methodRe = regexp.MustCompile(`^\s*(\w+)\((.*)$`)
 	argRe    = regexp.MustCompile(`(in|out)\s+(\S+)\s+\w+`)
 	propRe   = regexp.MustCompile(`^\s*(?:readonly|readwrite)\s+(\S+)\s+(\w+)\s*=`)
@@ -35,9 +38,20 @@ var (
 
 func main() {
 	src := flag.String("systemd", "../systemd", "path to a systemd checkout")
-	out := flag.String("o", "cmd/slinit-logind/testdata/login1-signatures.txt", "output file")
+	service := flag.String("service", "login1", "login1, hostname1, timedate1 or locale1")
+	out := flag.String("o", "", "output file (default: the daemon's testdata)")
 	flag.Parse()
-	b, err := os.ReadFile(filepath.Join(*src, "man/org.freedesktop.login1.xml"))
+	daemons := map[string]string{"login1": "slinit-logind", "hostname1": "slinit-hostnamed",
+		"timedate1": "slinit-timedated", "locale1": "slinit-localed"}
+	if daemons[*service] == "" {
+		fmt.Fprintf(os.Stderr, "unknown service %q\n", *service)
+		os.Exit(2)
+	}
+	if *out == "" {
+		*out = filepath.Join("cmd", daemons[*service], "testdata", *service+"-signatures.txt")
+	}
+	ifaceRe = regexp.MustCompile(`^\s*interface org\.freedesktop\.(` + regexp.QuoteMeta(*service) + `)(?:\.(\w+))? \{`)
+	b, err := os.ReadFile(filepath.Join(*src, "man/org.freedesktop."+*service+".xml"))
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
@@ -49,7 +63,10 @@ func main() {
 	for sc.Scan() {
 		l := sc.Text()
 		if m := ifaceRe.FindStringSubmatch(l); m != nil {
-			iface, section = m[1], ""
+			iface, section = m[2], ""
+			if iface == "" {
+				iface = m[1]
+			}
 			continue
 		}
 		if iface == "" {

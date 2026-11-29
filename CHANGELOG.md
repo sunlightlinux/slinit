@@ -282,6 +282,13 @@ verified with `git tag -v`.
   manager's `Reload` (root only), which answered success and re-read
   nothing: an edited `logind.conf` or `sleep.conf` needed a restart. The
   key watcher and the idle loop restart with the new settings.
+- **hostname1 `FileSystemID`**, systemd 263's: the UUID of the file
+  system backing `/var` (`FS_IOC_GETFSUUID`), which identifies the
+  installation; empty in a container or where the file system reports
+  none. Found by the new signature tests: `slinit-hostnamed`,
+  `slinit-timedated` and `slinit-localed` are now checked, method by
+  method and property by property, against systemd's description of
+  their interfaces, as `slinit-logind` is.
 - **Session `CanIdle`, `CanLock`, `TimestampMonotonic` and
   `LeaderPIDFDId`**, systemd 256's session properties, from the session
   class as systemd decides them. The idle, stop-on-idle and type-change
