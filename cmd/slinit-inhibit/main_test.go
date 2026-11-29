@@ -17,6 +17,8 @@ type fakeBus struct {
 	err      error
 	got      []string // what, who, why, mode of the last Inhibit
 	inhibits []inhibitor
+	prepare  chan string // WatchPrepare's announcements
+	watched  string
 }
 
 func (f *fakeBus) Inhibit(what, who, why, mode string) (int, error) {
@@ -25,6 +27,14 @@ func (f *fakeBus) Inhibit(what, who, why, mode string) (int, error) {
 }
 
 func (f *fakeBus) ListInhibitors() ([]inhibitor, error) { return f.inhibits, f.err }
+
+func (f *fakeBus) WatchPrepare(what string) (<-chan string, error) {
+	f.watched = what
+	if f.prepare == nil {
+		f.prepare = make(chan string, 1)
+	}
+	return f.prepare, nil
+}
 
 func connectTo(b login1) func() (login1, error) {
 	return func() (login1, error) { return b, nil }
@@ -150,5 +160,50 @@ func TestList(t *testing.T) {
 	run([]string{"--list"}, &out, io.Discard, connectTo(&fakeBus{}))
 	if out.String() != "No inhibitors.\n" {
 		t.Fatalf("empty list printed %q", out.String())
+	}
+}
+
+// --signal: the command gets the signal when logind announces the
+// operation, and its exit ends the run (releasing the delay lock).
+func TestSignalOnPrepare(t *testing.T) {
+	var p [2]int
+	if err := syscall.Pipe(p[:]); err != nil {
+		t.Fatal(err)
+	}
+	ours := os.NewFile(uintptr(p[0]), "ours")
+	defer ours.Close()
+	bus := &fakeBus{fd: p[1], prepare: make(chan string, 1)}
+	go func() {
+		time.Sleep(300 * time.Millisecond)
+		bus.prepare <- "sleep"
+	}()
+	var errb bytes.Buffer
+	start := time.Now()
+	code := run([]string{"--what=sleep", "--mode=delay", "--signal=USR1", "sh", "-c",
+		"trap 'kill $!; exit 7' USR1; sleep 10 & wait $!"}, io.Discard, &errb, connectTo(bus))
+	if code != 7 || time.Since(start) > 5*time.Second {
+		t.Fatalf("exit %d after %v (stderr %q), want 7 from the USR1 trap", code, time.Since(start), errb.String())
+	}
+	if bus.watched != "sleep" || !strings.Contains(errb.String(), "SIGUSR1") {
+		t.Errorf("watched %q, stderr %q", bus.watched, errb.String())
+	}
+}
+
+func TestSignalParsing(t *testing.T) {
+	for in, want := range map[string]syscall.Signal{"TERM": syscall.SIGTERM, "SIGusr1": syscall.SIGUSR1, "9": syscall.SIGKILL} {
+		o, _, err := parseArgs([]string{"--mode=delay", "--signal", in, "sh"})
+		if err != nil || o.signal != want {
+			t.Errorf("--signal %s: %v %v", in, o.signal, err)
+		}
+	}
+	for _, bad := range [][]string{
+		{"--signal=TERM", "sh"},                  // needs --mode=delay
+		{"--mode=delay", "--signal=BOGUS", "sh"}, // unknown
+		{"--mode=delay", "--signal=0", "sh"},
+		{"--list", "--signal=TERM"},
+	} {
+		if _, _, err := parseArgs(bad); err == nil {
+			t.Errorf("parseArgs(%q) accepted", bad)
+		}
 	}
 }

@@ -11,7 +11,18 @@ slinit-inhibit - run a command while holding an inhibitor lock
 
 **slinit-inhibit** [*OPTIONS*] *COMMAND* [*ARG*...]
 
-**slinit-inhibit** [*OPTIONS*] **--list**
+**slinit-inhibit** [*OPTIONS*] **--signal=***SIGNAL*
+:   With **--mode=delay** (since 4.6.0): when **slinit-logind** announces
+    one of the inhibited operations (*PrepareForSleep* or
+    *PrepareForShutdown*), send *SIGNAL* to the command — a name, with or
+    without *SIG*, or a number. The command's exit releases the lock and
+    the operation goes ahead; it should finish within
+    *InhibitDelayMaxSec*. An operation that comes again (a suspend, later
+    a shutdown) sends the signal again while the command runs. Example:
+    `slinit-inhibit --what=sleep --mode=delay --signal=TERM backup.sh`
+    stops a backup cleanly before the machine sleeps.
+
+**--list**
 
 # DESCRIPTION
 

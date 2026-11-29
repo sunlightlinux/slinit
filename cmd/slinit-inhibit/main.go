@@ -50,9 +50,14 @@ type login1 interface {
 	// Inhibit returns the lock's descriptor, which the caller owns.
 	Inhibit(what, who, why, mode string) (int, error)
 	ListInhibitors() ([]inhibitor, error)
+	// WatchPrepare delivers "sleep" or "go down" each time logind
+	// announces PrepareForSleep(true) or PrepareForShutdown(true) for
+	// one of what's operations (--signal).
+	WatchPrepare(what string) (<-chan string, error)
 }
 
 type systemBus struct {
+	conn        *dbus.Conn
 	obj         dbus.BusObject
 	interactive bool
 }
@@ -70,6 +75,42 @@ func (b systemBus) Inhibit(what, who, why, mode string) (int, error) {
 	return int(fd), err
 }
 
+func (b systemBus) WatchPrepare(what string) (<-chan string, error) {
+	signals := map[string]string{}
+	for _, w := range strings.Split(what, ":") {
+		switch w {
+		case "sleep":
+			signals["PrepareForSleep"] = "sleep"
+		case "shutdown":
+			signals["PrepareForShutdown"] = "go down"
+		}
+	}
+	for member := range signals {
+		if err := b.conn.AddMatchSignal(dbus.WithMatchObjectPath(login1Path),
+			dbus.WithMatchInterface(managerIface), dbus.WithMatchMember(member)); err != nil {
+			return nil, err
+		}
+	}
+	in := make(chan *dbus.Signal, 8)
+	b.conn.Signal(in)
+	out := make(chan string, 8)
+	go func() {
+		for sig := range in {
+			op, ok := signals[strings.TrimPrefix(sig.Name, managerIface+".")]
+			if !ok || sig.Path != login1Path || len(sig.Body) == 0 {
+				continue
+			}
+			if start, _ := sig.Body[0].(bool); start {
+				select {
+				case out <- op:
+				default:
+				}
+			}
+		}
+	}()
+	return out, nil
+}
+
 func (b systemBus) ListInhibitors() ([]inhibitor, error) {
 	var out []inhibitor
 	err := b.obj.Call(managerIface+".ListInhibitors", 0).Store(&out)
@@ -80,6 +121,7 @@ type options struct {
 	what, who, why, mode string
 	list, noLegend       bool
 	noAskPassword        bool
+	signal               syscall.Signal // --signal; 0 for none
 	command              []string
 }
 
@@ -89,7 +131,7 @@ func main() {
 		if err != nil {
 			return nil, err
 		}
-		return systemBus{obj: conn.Object(login1Dest, login1Path), interactive: true}, nil
+		return systemBus{conn: conn, obj: conn.Object(login1Dest, login1Path), interactive: true}, nil
 	}))
 }
 
@@ -125,6 +167,15 @@ func run(args []string, stdout, stderr io.Writer, connect func() (login1, error)
 		printList(stdout, ins, !o.noLegend)
 		return 0
 	}
+	var prepare <-chan string
+	if o.signal != 0 {
+		// Before the lock, as systemd-inhibit: an announcement between
+		// the two must not be missed.
+		if prepare, err = bus.WatchPrepare(o.what); err != nil {
+			fmt.Fprintf(stderr, "slinit-inhibit: cannot watch for logind's announcements: %s\n", oneLine(err))
+			return 1
+		}
+	}
 	fd, err := bus.Inhibit(o.what, o.who, o.why, o.mode)
 	if err != nil {
 		fmt.Fprintf(stderr, "slinit-inhibit: cannot take the inhibitor lock: %s\n", oneLine(err))
@@ -135,7 +186,7 @@ func run(args []string, stdout, stderr io.Writer, connect func() (login1, error)
 	unix.CloseOnExec(fd)
 	lock := os.NewFile(uintptr(fd), "inhibitor")
 	defer lock.Close()
-	return runCommand(o.command, stderr)
+	return runCommand(o.command, stderr, prepare, o.signal)
 }
 
 // parseArgs takes options up to the first non-option, which starts the
@@ -168,7 +219,7 @@ func parseArgs(argv []string) (o options, help bool, err error) {
 		case "--no-ask-password":
 			o.noAskPassword = true
 			continue
-		case "--what", "--who", "--why", "--mode":
+		case "--what", "--who", "--why", "--mode", "--signal":
 		default:
 			return o, false, fmt.Errorf("unknown option %q", a)
 		}
@@ -193,6 +244,12 @@ func parseArgs(argv []string) (o options, help bool, err error) {
 				return o, false, fmt.Errorf("--mode must be block or delay, got %q", val)
 			}
 			o.mode = val
+		case "--signal":
+			sig, err := parseSignal(val)
+			if err != nil {
+				return o, false, err
+			}
+			o.signal = sig
 		}
 	}
 	o.command = argv[i:]
@@ -200,10 +257,16 @@ func parseArgs(argv []string) (o options, help bool, err error) {
 		if len(o.command) > 0 {
 			return o, false, errors.New("--list takes no command")
 		}
+		if o.signal != 0 {
+			return o, false, errors.New("--signal requires a command to execute")
+		}
 		return o, false, nil
 	}
 	if len(o.command) == 0 {
 		return o, false, errors.New("missing command line")
+	}
+	if o.signal != 0 && o.mode != "delay" {
+		return o, false, errors.New("--signal is only supported with --mode=delay")
 	}
 	if o.who == "" {
 		o.who = strings.Join(o.command, " ")
@@ -211,11 +274,31 @@ func parseArgs(argv []string) (o options, help bool, err error) {
 	return o, false, nil
 }
 
+// parseSignal takes a signal name, with or without SIG, or a number.
+func parseSignal(s string) (syscall.Signal, error) {
+	if n, err := strconv.Atoi(s); err == nil {
+		if n <= 0 || n > 64 {
+			return 0, fmt.Errorf("invalid signal %q", s)
+		}
+		return syscall.Signal(n), nil
+	}
+	name := strings.ToUpper(s)
+	if !strings.HasPrefix(name, "SIG") {
+		name = "SIG" + name
+	}
+	if n := unix.SignalNum(name); n != 0 {
+		return n, nil
+	}
+	return 0, fmt.Errorf("unknown signal %q", s)
+}
+
 // runCommand runs argv with this process's stdio and returns its exit
 // status, 128+N when signal N killed it. SIGTERM and SIGHUP are passed
 // on, and SIGINT unless it came from the terminal, which sent it to the
-// command too.
-func runCommand(argv []string, stderr io.Writer) int {
+// command too. Each operation announced on prepare sends the command
+// sig (--signal): its exit releases the delay lock, and the operation
+// goes ahead.
+func runCommand(argv []string, stderr io.Writer, prepare <-chan string, sig syscall.Signal) int {
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	sigs := make(chan os.Signal, 4)
@@ -234,6 +317,12 @@ func runCommand(argv []string, stderr io.Writer) int {
 					continue
 				}
 				_ = cmd.Process.Signal(s)
+			case op := <-prepare:
+				fmt.Fprintf(stderr, "slinit-inhibit: sending %s to '%s', because the system is about to %s.\n",
+					unix.SignalName(sig), argv[0], op)
+				if err := cmd.Process.Signal(sig); err != nil {
+					fmt.Fprintf(stderr, "slinit-inhibit: cannot send %s to '%s': %s\n", unix.SignalName(sig), argv[0], oneLine(err))
+				}
 			case <-done:
 				return
 			}
@@ -326,6 +415,8 @@ Run COMMAND while holding an inhibitor lock, as systemd-inhibit.
      --who=STRING     Who is taking the lock (default: the command line)
      --why=STRING     Why the lock is taken (default "Unknown reason")
      --mode=MODE      block or delay (default block)
+     --signal=SIGNAL  With --mode=delay, send SIGNAL to COMMAND when the
+                      delayed operation is about to happen
      --list           List the active inhibitor locks
      --no-legend      Do not print the header and footer of --list
   -h --help           Show this help

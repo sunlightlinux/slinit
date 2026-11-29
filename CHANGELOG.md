@@ -48,6 +48,10 @@ verified with `git tag -v`.
   ignored it, killing it at `start-timeout`. A running start or stop
   timeout is now pushed back to no sooner than the requested time from
   now, as systemd does; functional case 348 covers it.
+- **`slinit-inhibit --signal=SIGNAL`**, systemd-inhibit's: with
+  `--mode=delay`, the command is sent the signal when logind announces
+  the sleep or shutdown it delays, so a backup can wind down and let the
+  operation go ahead instead of holding it to `InhibitDelayMaxSec`.
 - **`slinit-loginctl -P NAME`** (`--value --property=NAME`) and
   `-n`/`--lines`, the two loginctl options it lacked; scripts written
   for `loginctl show-session -P Type` failed on the unknown flag.
