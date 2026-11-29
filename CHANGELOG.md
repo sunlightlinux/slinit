@@ -24,6 +24,16 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+## [4.5.0] — 2026-11-29
+
+**polkit rules apply to the power menu.** `slinit-logind` now asks
+polkitd who may power off, reboot, halt and sleep, on the actions
+systemd-logind asks about, so an administrator's rule for them takes
+effect; without polkitd the built-in default rule decides as before. A
+minor release, not a patch: callers outside the active local session can
+now be answered `challenge`, and the policy file declares fifteen new
+actions. The control protocol stays at version 7.
+
 ### Changed
 
 - **polkit decides who may power off, reboot, halt and sleep.**
