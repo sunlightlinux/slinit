@@ -115,6 +115,9 @@ func (m *manager) refreshActiveLocked() {
 	rewriteCompatAggregates()
 	m.refreshSeatProps(recs)
 	m.refreshUserProps(recs)
+	// A session that came or went can change whether its user, its
+	// seat and the machine are idle.
+	m.publishIdle(recs)
 }
 
 func (m *manager) setSessionPropIfChanged(id, name string, value any) {

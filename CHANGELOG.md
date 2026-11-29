@@ -51,6 +51,21 @@ verified with `git tag -v`.
   `reboot`, `halt`, `kexec`, `soft-reboot`); the `dry-*` ones are refused,
   PID 1 having no warn-only schedule (`slinitctl shutdown -k` is that).
   Scheduling and cancelling are authorized as the shutdown itself is.
+- **Idle tracking and `IdleAction=` in `slinit-logind`.** `SetIdleHint`
+  was accepted and dropped, so every `IdleHint` read false. A graphical
+  session's hint is now stored, a text session is idle after five minutes
+  without a keystroke (its terminal's access time, as systemd reads it),
+  and users, seats and the manager aggregate them as systemd does: idle
+  when every session is, the manager also with none, never under a block
+  lock on `idle`. `IdleSinceHint` and `IdleSinceHintMonotonic` say since
+  when. `IdleAction=` and `IdleActionSec=` in `logind.conf` act on it,
+  once per idle period, through the same announced paths as the keys and
+  skipped under a block lock on what they would do; the default stays
+  `ignore`. `SetIdleHint` on a text session is refused with `NotSupported`,
+  as in systemd. A property write of `IdleHint` takes the same path, and
+  the `self`/`auto` session paths report the live hints instead of
+  "not idle, not locked". `logind.conf` timeouts also accept systemd's
+  time spans (`30min`).
 
 ## [4.5.1] — 2026-11-29
 

@@ -84,6 +84,31 @@ session, and brings it back only when it observes its own session's
 permanently active never produces that transition, and the greeter
 comes back as a blank screen after logout.
 
+## Idleness
+
+Since 4.6.0 each session reports whether its user is idle, in the
+*IdleHint*, *IdleSinceHint* and *IdleSinceHintMonotonic* properties, and
+so do users, seats and the manager. Before, *SetIdleHint* was accepted
+and dropped and every one of them read false.
+
+- A graphical session (*x11*, *wayland*, *mir*) reports its own
+  idleness: the desktop calls *SetIdleHint* when the user stops and
+  starts touching the machine. It is not idle until it first says so.
+  The call is refused with *org.freedesktop.DBus.Error.NotSupported* on
+  any other session, as in systemd.
+- A text session is idle once its terminal has gone five minutes
+  without a keystroke, read from the terminal's access time, as
+  systemd-logind reads it.
+- A user or a seat is idle when all of its sessions are, since the
+  latest of them went idle. The manager is too, and also with no
+  session at all — but never while a *block* lock on *idle* is held.
+
+*IdleSinceHint* is when the state last changed, so repeating a hint does
+not move it. The session, user and seat properties emit
+*PropertiesChanged* when they move; a text session's are brought up to
+date by the **IdleAction** loop, so without one they are read on demand
+only from the manager.
+
 # DEVICE ACCESS
 
 The user of a seat's active session gets read and write on that seat's
@@ -370,8 +395,18 @@ with it.
     lock must not keep a lid-shut laptop awake. Until 4.0.3 the value was
     reported as *InhibitDelayMaxUSec* but a sleep always waited 5.
 
-Both timeouts also accept a Go duration, so *1500ms* is not a parse
-error.
+**IdleAction**=, **IdleActionSec**=
+:   What to do once the machine has been idle (see **Idleness**) for
+    **IdleActionSec**, default 30 minutes (since 4.6.0). The actions are
+    those of the keys above; the default is *ignore*, as in systemd, and
+    with *ignore* nothing polls. The action runs once per idle period and
+    again only after another full **IdleActionSec**, so a laptop that wakes
+    still idle is not put straight back to sleep. A *block* inhibitor on
+    what the action would do (*sleep*, or *shutdown*) skips it, and a
+    *block* lock on *idle* keeps the machine from counting as idle at all.
+
+The timeouts take systemd's time spans (*30min*, *1h 30s*), a bare
+number of seconds, or a Go duration such as *1500ms*.
 
 ## Every handler defaults to off
 

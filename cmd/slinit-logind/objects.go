@@ -90,6 +90,15 @@ func (p *propsWrapper) Set(sender dbus.Sender, iface, property string, newVal db
 		if err := p.m.authorizeSessionOwner(sender, p.session, "Set "+property); err != nil {
 			return err
 		}
+		// IdleHint has rules and aggregates of its own (idle.go); a
+		// property write is the method by another name.
+		if property == "IdleHint" {
+			b, ok := newVal.Value().(bool)
+			if !ok {
+				return prop.ErrInvalidArg
+			}
+			return (&sessionObject{m: p.m, id: p.session}).SetIdleHint(sender, b)
+		}
 	} else if err := p.m.authorize(sender, noGoodUser, "Set "+property); err != nil {
 		return err
 	}
@@ -300,18 +309,20 @@ func (m *manager) registerUserObject(rec UserRecord) {
 
 	propsSpec := map[string]map[string]*prop.Prop{
 		userIface: {
-			"UID":         {Value: rec.UID, Emit: prop.EmitConst},
-			"GID":         {Value: lookupGID(rec.UID), Emit: prop.EmitConst},
-			"Name":        {Value: rec.Name, Emit: prop.EmitConst},
-			"Timestamp":   {Value: createdAtUS(rec.CreatedAt), Emit: prop.EmitConst},
-			"RuntimePath": {Value: rec.RuntimePath, Emit: prop.EmitConst},
-			"Service":     {Value: "", Emit: prop.EmitConst},
-			"Slice":       {Value: rec.Slice, Emit: prop.EmitConst},
-			"Display":     {Value: userTupleSession(rec.UID), Emit: prop.EmitTrue},
-			"State":       {Value: userState(loadSessionRecords(), rec.UID), Emit: prop.EmitTrue},
-			"Sessions":    {Value: m.userSessions(rec.UID), Emit: prop.EmitTrue},
-			"IdleHint":    {Value: false, Emit: prop.EmitTrue},
-			"Linger":      {Value: false, Emit: prop.EmitConst},
+			"UID":                    {Value: rec.UID, Emit: prop.EmitConst},
+			"GID":                    {Value: lookupGID(rec.UID), Emit: prop.EmitConst},
+			"Name":                   {Value: rec.Name, Emit: prop.EmitConst},
+			"Timestamp":              {Value: createdAtUS(rec.CreatedAt), Emit: prop.EmitConst},
+			"RuntimePath":            {Value: rec.RuntimePath, Emit: prop.EmitConst},
+			"Service":                {Value: "", Emit: prop.EmitConst},
+			"Slice":                  {Value: rec.Slice, Emit: prop.EmitConst},
+			"Display":                {Value: userTupleSession(rec.UID), Emit: prop.EmitTrue},
+			"State":                  {Value: userState(loadSessionRecords(), rec.UID), Emit: prop.EmitTrue},
+			"Sessions":               {Value: m.userSessions(rec.UID), Emit: prop.EmitTrue},
+			"IdleHint":               {Value: false, Emit: prop.EmitTrue},
+			"IdleSinceHint":          {Value: uint64(0), Emit: prop.EmitTrue},
+			"IdleSinceHintMonotonic": {Value: uint64(0), Emit: prop.EmitTrue},
+			"Linger":                 {Value: false, Emit: prop.EmitConst},
 		},
 	}
 	props, err := prop.Export(m.conn, path, propsSpec)
@@ -401,12 +412,14 @@ func (m *manager) ensureSeat(id string) {
 	}
 	propsSpec := map[string]map[string]*prop.Prop{
 		seatIface: {
-			"Id":            {Value: id, Emit: prop.EmitConst},
-			"ActiveSession": {Value: active, Emit: prop.EmitTrue},
-			"CanTTY":        {Value: true, Emit: prop.EmitConst},
-			"CanGraphical":  {Value: true, Emit: prop.EmitConst},
-			"Sessions":      {Value: m.seatSessions(id), Emit: prop.EmitTrue},
-			"IdleHint":      {Value: false, Emit: prop.EmitTrue},
+			"Id":                     {Value: id, Emit: prop.EmitConst},
+			"ActiveSession":          {Value: active, Emit: prop.EmitTrue},
+			"CanTTY":                 {Value: true, Emit: prop.EmitConst},
+			"CanGraphical":           {Value: true, Emit: prop.EmitConst},
+			"Sessions":               {Value: m.seatSessions(id), Emit: prop.EmitTrue},
+			"IdleHint":               {Value: false, Emit: prop.EmitTrue},
+			"IdleSinceHint":          {Value: uint64(0), Emit: prop.EmitTrue},
+			"IdleSinceHintMonotonic": {Value: uint64(0), Emit: prop.EmitTrue},
 		},
 	}
 	props, err := prop.Export(m.conn, path, propsSpec)
@@ -623,14 +636,6 @@ func (s *sessionObject) Unlock(sender dbus.Sender) *dbus.Error {
 }
 func (s *sessionObject) Kill(sender dbus.Sender, who string, sig int32) *dbus.Error {
 	return s.m.KillSession(sender, s.id, who, sig)
-}
-func (s *sessionObject) SetIdleHint(sender dbus.Sender, idle bool) *dbus.Error {
-	if err := s.m.authorizeSessionOwner(sender, s.id, "SetIdleHint"); err != nil {
-		return err
-	}
-	// Storage hook lives in Phase C+; the property is Writable so
-	// prop.Set landed already handles the change signal.
-	return nil
 }
 
 // SetLockedHint records that the session's own screen lock is engaged.

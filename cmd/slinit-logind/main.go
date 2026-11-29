@@ -168,6 +168,11 @@ type manager struct {
 	preparingForShutdown bool
 	shutdownType         string
 
+	// idle holds the graphical sessions' SetIdleHint values, and
+	// lastIdle what the Manager last announced (idle.go). Guarded by mu.
+	idle     map[string]idleState
+	lastIdle idleProps
+
 	// sleeping is set while a sleep handshake runs, so another one asked
 	// for meanwhile is refused (sleep.go). Guarded by mu.
 	sleeping bool
@@ -995,6 +1000,12 @@ func main() {
 	buttons := newButtonWatcher(m, m.buttons)
 	buttons.Start()
 	defer buttons.Stop()
+	// IdleAction, when one is configured; nothing polls otherwise.
+	if m.buttons.IdleAction != actionIgnore {
+		stopIdle := make(chan struct{})
+		defer close(stopIdle)
+		go m.runIdleAction(stopIdle)
+	}
 	// Session state lives in /run, so it outlives us. Drop whatever
 	// belongs to a leader that is already gone, and watch the leaders
 	// that are still alive.

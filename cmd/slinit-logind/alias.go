@@ -218,6 +218,19 @@ func (p *aliasProps) values(sender dbus.Sender) (map[string]dbus.Variant, *dbus.
 	for name, val := range sessionPropValues(rec) {
 		out[name] = dbus.MakeVariant(val)
 	}
+	// The hints live in the real object's table, not in the record;
+	// read them there, or the alias says "not idle, not locked" whatever
+	// the session reported.
+	p.a.m.mu.RLock()
+	props := p.a.m.sessionProps[rec.ID]
+	p.a.m.mu.RUnlock()
+	if props != nil {
+		for name := range sessionMutableProps {
+			if v, err := props.Get(sessionIface, name); err == nil {
+				out[name] = v
+			}
+		}
+	}
 	return out, nil
 }
 
@@ -254,13 +267,14 @@ func (p *aliasProps) Set(sender dbus.Sender, ifaceName, name string, v dbus.Vari
 	if err != nil {
 		return err
 	}
-	if err := p.a.m.authorizeSessionOwner(sender, so.id, "Set "+name); err != nil {
-		return err
+	b, ok := v.Value().(bool)
+	if !ok {
+		return prop.ErrInvalidArg
 	}
-	// IdleHint / LockedHint aren't stored yet (see the Session object's
-	// setters), so accept and drop rather than fail a caller that is
-	// just announcing its state.
-	return nil
+	if name == "IdleHint" {
+		return so.SetIdleHint(sender, b)
+	}
+	return so.SetLockedHint(sender, b)
 }
 
 // registerSessionAliases exports the self and auto paths. Called once

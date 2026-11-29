@@ -603,6 +603,7 @@ func (m *manager) releaseSession(id string) *dbus.Error {
 	if m.conn != nil {
 		m.unregisterSessionObject(id)
 	}
+	m.forgetIdle(id)
 	// If no more sessions for the user, drop the user record + try
 	// to remove the user slice (again EBUSY tolerated) + unregister
 	// the per-User D-Bus object.

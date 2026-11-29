@@ -8,7 +8,6 @@ import (
 	"time"
 	"unsafe"
 
-	"github.com/godbus/dbus/v5"
 	"golang.org/x/sys/unix"
 )
 
@@ -300,25 +299,7 @@ func (w *buttonWatcher) act(action buttonAction, inhibitClass, what string) {
 
 	fmt.Fprintf(os.Stderr, "slinit-logind: %s → %s\n", what, action)
 
-	var err *dbus.Error
-	switch action {
-	case actionLock:
-		err = w.m.lockAllSessions(true)
-	case actionPoweroff:
-		err = w.m.shutdown("poweroff")
-	case actionReboot:
-		err = w.m.shutdown("reboot")
-	case actionHalt:
-		err = w.m.shutdown("halt")
-	case actionSuspend:
-		err = w.m.sleep(sleepVerb{"Suspend", "mem"})
-	case actionHibernate:
-		err = w.m.sleep(sleepVerb{"Hibernate", "disk"})
-	case actionHybridSleep:
-		err = w.m.sleep(sleepVerb{"HybridSleep", "disk"})
-	case actionSuspendThenHibernate:
-		err = w.m.sleep(sleepVerb{"SuspendThenHibernate", "mem"})
-	}
+	err := w.m.doAction(action)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "slinit-logind: %s action %s failed: %v\n", what, action, err)
 	}

@@ -6,6 +6,10 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/godbus/dbus/v5"
+
+	"github.com/sunlightlinux/slinit/pkg/config"
 )
 
 // Configuration for the button and lid handlers.
@@ -69,6 +73,11 @@ type buttonConfig struct {
 	// or lengthen the 5s default.
 	InhibitDelayMax time.Duration
 
+	// IdleAction runs once the machine has been idle for IdleActionSec
+	// (idle.go). Off by default, as in systemd.
+	IdleAction    buttonAction
+	IdleActionSec time.Duration
+
 	// explicitExternalPower records whether the file set
 	// HandleLidSwitchExternalPower, so an operator who wrote "ignore"
 	// there on purpose is not overridden by the rule that otherwise
@@ -95,6 +104,8 @@ func defaultButtonConfig() buttonConfig {
 		LidSwitchExternalPower: actionIgnore, LidSwitchDocked: actionIgnore,
 		HoldoffTimeout:  30 * time.Second,
 		InhibitDelayMax: inhibitDelayMax,
+		IdleAction:      actionIgnore,
+		IdleActionSec:   30 * time.Minute,
 	}
 }
 
@@ -162,6 +173,10 @@ func (c *buttonConfig) parse(text, path string) {
 			c.HoldoffTimeout = c.seconds(value, key, where, c.HoldoffTimeout)
 		case "InhibitDelayMaxSec":
 			c.InhibitDelayMax = c.seconds(value, key, where, c.InhibitDelayMax)
+		case "IdleAction":
+			c.IdleAction = c.action(value, key, where)
+		case "IdleActionSec":
+			c.IdleActionSec = c.seconds(value, key, where, c.IdleActionSec)
 		}
 	}
 
@@ -200,6 +215,11 @@ func (c *buttonConfig) seconds(value, key, where string, fallback time.Duration)
 		}
 		return time.Duration(n) * time.Second
 	}
+	// systemd's own time spans, which is what logind.conf files hold:
+	// "30min", "1h 30min", "5s".
+	if d, ok := config.SystemdTimespan(value); ok {
+		return d
+	}
 	if d, err := time.ParseDuration(value); err == nil && d >= 0 {
 		return d
 	}
@@ -220,4 +240,29 @@ func (c *buttonConfig) lidAction(docked, externalPower bool) buttonAction {
 	default:
 		return c.LidSwitch
 	}
+}
+
+// doAction performs one action: the keys, the lid and IdleAction all go
+// through here, so each lands on the announced shutdown path and the
+// sleep handshake rather than on a door of its own.
+func (m *manager) doAction(action buttonAction) *dbus.Error {
+	switch action {
+	case actionLock:
+		return m.lockAllSessions(true)
+	case actionPoweroff:
+		return m.shutdown("poweroff")
+	case actionReboot:
+		return m.shutdown("reboot")
+	case actionHalt:
+		return m.shutdown("halt")
+	case actionSuspend:
+		return m.sleep(sleepVerb{"Suspend", "mem"})
+	case actionHibernate:
+		return m.sleep(sleepVerb{"Hibernate", "disk"})
+	case actionHybridSleep:
+		return m.sleep(sleepVerb{"HybridSleep", "disk"})
+	case actionSuspendThenHibernate:
+		return m.sleep(sleepVerb{"SuspendThenHibernate", "mem"})
+	}
+	return nil
 }

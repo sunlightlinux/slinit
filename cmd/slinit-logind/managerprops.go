@@ -139,14 +139,24 @@ var managerPropSpec = []managerProp{
 	{Name: "BootLoaderEntries", Sig: "as", Emit: "const",
 		Get: func(m *manager) any { return []string{} }},
 
-	// Idle tracking. Session.SetIdleHint is accepted but not stored,
-	// so the aggregate is always "not idle".
+	// Idle tracking (idle.go), computed on read. "false": a text
+	// session going idle moves them with nothing to signal it.
 	{Name: "IdleHint", Sig: "b", Emit: "false",
-		Get: func(m *manager) any { return false }},
+		Get: func(m *manager) any { idle, _ := m.managerIdle(idleNow()); return idle }},
 	{Name: "IdleSinceHint", Sig: "t", Emit: "false",
-		Get: func(m *manager) any { return uint64(0) }},
+		Get: func(m *manager) any {
+			now := idleNow()
+			_, since := m.managerIdle(now)
+			real, _ := idleUSec(since, now)
+			return real
+		}},
 	{Name: "IdleSinceHintMonotonic", Sig: "t", Emit: "false",
-		Get: func(m *manager) any { return uint64(0) }},
+		Get: func(m *manager) any {
+			now := idleNow()
+			_, since := m.managerIdle(now)
+			_, mono := idleUSec(since, now)
+			return mono
+		}},
 
 	// Inhibitor aggregation, computed from the live registry. Clients
 	// parse these as colon-separated "what" lists, and an empty string
@@ -213,9 +223,11 @@ var managerPropSpec = []managerProp{
 		}},
 
 	{Name: "IdleAction", Sig: "s", Emit: "const",
-		Get: func(m *manager) any { return "ignore" }},
+		Get: func(m *manager) any { return string(m.buttonCfg().IdleAction) }},
 	{Name: "IdleActionUSec", Sig: "t", Emit: "const",
-		Get: func(m *manager) any { return infinity }},
+		Get: func(m *manager) any {
+			return uint64(m.buttonCfg().IdleActionSec / time.Microsecond)
+		}},
 
 	// Shutdown/sleep progress. These flip while the daemon coordinates
 	// the transition (shutdown.go, sleep.go), and announceShutdown /
