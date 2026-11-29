@@ -248,6 +248,9 @@ verified with `git tag -v`.
   both suspend and hibernation allowed. *Compat:* the `hybrid` state is
   new in PID 1, and PID 1 is not restarted by an upgrade: until the
   reboot, `HybridSleep` fails where it used to hibernate.
+- **`slinit-loginctl --json=pretty|short`** for `list-sessions`,
+  `list-users` and `list-seats`, as `loginctl --json` prints them, so a
+  script or an agent does not have to parse a table.
 - **`ListSessionsEx`**, systemd 256's `ListSessions` with each session's
   leader, class, TTY and idleness, which newer `loginctl` asks first.
 - **`Seat.SwitchToNext` and `SwitchToPrevious` switch.** They answered

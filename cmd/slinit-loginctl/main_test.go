@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -281,5 +282,35 @@ func TestFormatTimespan(t *testing.T) {
 		if got := formatTimespan(us); got != want {
 			t.Errorf("formatTimespan(%d) = %q, want %q", us, got, want)
 		}
+	}
+}
+
+// --json lists what the table shows, typed, as loginctl --json: numbers
+// as numbers, a missing value as null.
+func TestListJSON(t *testing.T) {
+	out := run(t, newFakeBus(), "list-sessions", "--json=short")
+	var rows []map[string]any
+	if err := json.Unmarshal([]byte(out), &rows); err != nil {
+		t.Fatalf("%v: %q", err, out)
+	}
+	if len(rows) != 2 {
+		t.Fatalf("rows %v", rows)
+	}
+	byID := map[string]map[string]any{}
+	for _, r := range rows {
+		byID[r["session"].(string)] = r
+	}
+	c2, c10 := byID["c2"], byID["c10"]
+	if c2["uid"] != float64(1000) || c2["seat"] != "seat0" || c2["leader"] != float64(4242) || c2["tty"] != "tty3" || c2["idle"] != false {
+		t.Errorf("c2: %v", c2)
+	}
+	if c10["seat"] != nil || c10["tty"] != nil || c10["since"] != nil {
+		t.Errorf("c10 missing values should be null: %v", c10)
+	}
+	if out := run(t, newFakeBus(), "list-seats", "--json=pretty"); !strings.Contains(out, "\"seat\": \"seat0\"") {
+		t.Errorf("seats: %q", out)
+	}
+	if _, err := parseArgs([]string{"--json=yaml"}); err == nil {
+		t.Error("--json=yaml accepted")
 	}
 }

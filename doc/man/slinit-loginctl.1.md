@@ -126,6 +126,14 @@ A *USER* is a name or a uid.
 **--no-legend**
 :   Leave out the header and the count from the lists.
 
+**--json=**_pretty_|_short_|_off_ (since 4.6.0)
+:   Print **list-sessions**, **list-users** and **list-seats** as a JSON
+    array instead of a table, as **loginctl --json** does: one object per
+    row, keyed by the lower-cased column names (*session*, *uid*, *user*,
+    *seat*, *leader*, *class*, *tty*, *idle*, *since*; *uid*, *user*,
+    *linger*, *state*; *seat*), numbers as numbers and a missing value as
+    *null*. For scripts and agents that should not parse a table.
+
 **--no-pager**, **--no-ask-password**, **-l**, **--full**
 :   Accepted and ignored: there is no pager, no password agent, and
     nothing is shortened.

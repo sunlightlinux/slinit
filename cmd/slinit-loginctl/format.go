@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -105,21 +106,33 @@ func listSessions(w io.Writer, b login1, o options) error {
 	if !o.noLegend {
 		t.add("SESSION", "UID", "USER", "SEAT", "LEADER", "CLASS", "TTY", "IDLE", "SINCE")
 	}
+	var js []map[string]any
 	for _, r := range rows {
 		props, _ := b.GetAll(r.Path, sessionIface)
+		leaderPID, _ := props["Leader"].Value().(uint32)
 		leader := "-"
-		if v, ok := props["Leader"].Value().(uint32); ok && v != 0 {
-			leader = strconv.FormatUint(uint64(v), 10)
+		if leaderPID != 0 {
+			leader = strconv.FormatUint(uint64(leaderPID), 10)
 		}
+		idleHint, _ := props["IdleHint"].Value().(bool)
+		sinceUS, _ := props["IdleSinceHint"].Value().(uint64)
 		idle, since := "no", "-"
-		if v, _ := props["IdleHint"].Value().(bool); v {
+		if idleHint {
 			idle = "yes"
-			if t, _ := props["IdleSinceHint"].Value().(uint64); t != 0 {
-				since = formatTimestamp(t)
+			if sinceUS != 0 {
+				since = formatTimestamp(sinceUS)
 			}
 		}
 		t.add(r.ID, strconv.FormatUint(uint64(r.UID), 10), r.User,
 			dash(r.Seat), leader, dash(str(props, "Class")), dash(str(props, "TTY")), idle, since)
+		js = append(js, map[string]any{
+			"session": r.ID, "uid": r.UID, "user": r.User, "seat": orNull(r.Seat),
+			"leader": numOrNull(leaderPID), "class": orNull(str(props, "Class")),
+			"tty": orNull(str(props, "TTY")), "idle": idleHint, "since": sinceOrNull(idleHint, sinceUS),
+		})
+	}
+	if o.json != "" {
+		return writeJSON(w, o.json, js)
 	}
 	t.print(w)
 	legend(w, o, len(rows), "session")
@@ -140,10 +153,15 @@ func listUsers(w io.Writer, b login1, o options) error {
 	if !o.noLegend {
 		t.add("UID", "USER", "LINGER", "STATE")
 	}
+	var js []map[string]any
 	for _, r := range rows {
 		props, _ := b.GetAll(r.Path, userIface)
 		linger, _ := props["Linger"].Value().(bool)
 		t.add(strconv.FormatUint(uint64(r.UID), 10), r.Name, yesNo(linger), dash(str(props, "State")))
+		js = append(js, map[string]any{"uid": r.UID, "user": r.Name, "linger": linger, "state": orNull(str(props, "State"))})
+	}
+	if o.json != "" {
+		return writeJSON(w, o.json, js)
 	}
 	t.print(w)
 	legend(w, o, len(rows), "user")
@@ -160,6 +178,13 @@ func listSeats(w io.Writer, b login1, o options) error {
 		return err
 	}
 	sort.Slice(rows, func(i, j int) bool { return rows[i].ID < rows[j].ID })
+	if o.json != "" {
+		var js []map[string]any
+		for _, r := range rows {
+			js = append(js, map[string]any{"seat": r.ID})
+		}
+		return writeJSON(w, o.json, js)
+	}
 	if !o.noLegend {
 		fmt.Fprintln(w, "SEAT")
 	}
@@ -569,4 +594,45 @@ func dash(s string) string {
 		return "-"
 	}
 	return s
+}
+
+// writeJSON prints a list as loginctl --json does: an array of objects
+// keyed by the lower-cased column names, a missing value as null.
+func writeJSON(w io.Writer, mode string, rows []map[string]any) error {
+	if rows == nil {
+		rows = []map[string]any{}
+	}
+	var b []byte
+	var err error
+	if mode == "pretty" {
+		b, err = json.MarshalIndent(rows, "", "  ")
+	} else {
+		b, err = json.Marshal(rows)
+	}
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(w, "%s\n", b)
+	return err
+}
+
+func orNull(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
+}
+
+func numOrNull(n uint32) any {
+	if n == 0 {
+		return nil
+	}
+	return n
+}
+
+func sinceOrNull(idle bool, us uint64) any {
+	if !idle || us == 0 {
+		return nil
+	}
+	return us
 }
