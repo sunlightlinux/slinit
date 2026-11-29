@@ -24,6 +24,28 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+### Changed
+
+- **polkit decides who may power off, reboot, halt and sleep.**
+  `slinit-logind` asked polkitd only about VT switches and applied
+  polkit's default rule for the power and sleep calls itself, so a rule
+  an administrator wrote (no reboot for these users, suspend without
+  asking, halt with a password) had no effect. These calls now ask
+  polkitd about the actions systemd-logind asks about:
+  `org.freedesktop.login1.power-off`, `reboot`, `halt`, `suspend` and
+  `hibernate`, their `-multiple-sessions` form when another user is
+  logged in, and their `-ignore-inhibit` form under a block lock. The
+  `interactive` argument and `SD_LOGIND_INTERACTIVE` let an agent prompt,
+  and `CanPowerOff` and the rest answer `challenge`, `inhibited`,
+  `inhibitor-blocked` and `challenge-inhibitor-blocked` as systemd 262
+  does. The policy file declares the fifteen actions with systemd's
+  defaults. Root is never asked about. With those defaults the user of
+  the active local session is answered as before; where the built-in rule
+  said no but an administrator's password would do (`Halt`, an inactive
+  session, overriding a block lock), polkitd now says `challenge`, and an
+  agent may ask for it. Without polkitd the built-in rule decides as
+  before.
+
 ## [4.4.1] — 2026-11-29
 
 **Login monitors hear of new sessions.** `slinit-logind` now writes the

@@ -521,24 +521,21 @@ func hasPrefix(s, prefix string) bool {
 	return len(s) >= len(prefix) && s[:len(prefix)] == prefix
 }
 
-// Power methods proxy to slinit-shutdown. Interactive is systemd's
-// "ask polkit" flag; we ignore it for now (the D-Bus policy file
-// gates who can call these). Errors are surfaced as
+// Power methods proxy to slinit-shutdown, once authorizePower allows the
+// caller; interactive lets polkit's agent prompt. Errors are surfaced as
 // org.freedesktop.login1.Error.OperationInProgress so clients get a
-// standard failure code.
-// The power and sleep calls are root's alone, as in systemd-logind without
-// polkit. The power and lid keys reach the same actions through
-// runShutdown and m.sleep directly, so they are not affected.
-func (m *manager) shutdownAs(sender dbus.Sender, verb string) *dbus.Error {
-	if err := m.mayPower(sender, verb); err != nil {
+// standard failure code. The power and lid keys reach the same actions
+// through runShutdown and m.sleep directly, so they are not affected.
+func (m *manager) shutdownAs(sender dbus.Sender, verb string, interactive bool) *dbus.Error {
+	if err := m.authorizePower(sender, verb, interactive); err != nil {
 		return err
 	}
 	m.noteUserPower(sender, verb)
 	return runShutdown(verb)
 }
 
-func (m *manager) sleepAs(sender dbus.Sender, v sleepVerb) *dbus.Error {
-	if err := m.mayPower(sender, v.method); err != nil {
+func (m *manager) sleepAs(sender dbus.Sender, v sleepVerb, interactive bool) *dbus.Error {
+	if err := m.authorizePower(sender, v.method, interactive); err != nil {
 		return err
 	}
 	m.noteUserPower(sender, v.method)
@@ -546,19 +543,19 @@ func (m *manager) sleepAs(sender dbus.Sender, v sleepVerb) *dbus.Error {
 }
 
 func (m *manager) PowerOff(sender dbus.Sender, interactive bool) *dbus.Error {
-	return m.shutdownAs(sender, "poweroff")
+	return m.shutdownAs(sender, "poweroff", interactive)
 }
 func (m *manager) Reboot(sender dbus.Sender, interactive bool) *dbus.Error {
-	return m.shutdownAs(sender, "reboot")
+	return m.shutdownAs(sender, "reboot", interactive)
 }
 func (m *manager) Halt(sender dbus.Sender, interactive bool) *dbus.Error {
-	return m.shutdownAs(sender, "halt")
+	return m.shutdownAs(sender, "halt", interactive)
 }
 func (m *manager) Suspend(sender dbus.Sender, interactive bool) *dbus.Error {
-	return m.sleepAs(sender, sleepVerb{"Suspend", "mem"})
+	return m.sleepAs(sender, sleepVerb{"Suspend", "mem"}, interactive)
 }
 func (m *manager) Hibernate(sender dbus.Sender, interactive bool) *dbus.Error {
-	return m.sleepAs(sender, sleepVerb{"Hibernate", "disk"})
+	return m.sleepAs(sender, sleepVerb{"Hibernate", "disk"}, interactive)
 }
 
 // HybridSleep and SuspendThenHibernate are each reported as their
@@ -569,38 +566,38 @@ func (m *manager) Hibernate(sender dbus.Sender, interactive bool) *dbus.Error {
 // something else is how a laptop loses work. Honest aliases until the
 // two-stage machinery exists.
 func (m *manager) HybridSleep(sender dbus.Sender, interactive bool) *dbus.Error {
-	return m.sleepAs(sender, sleepVerb{"HybridSleep", "disk"})
+	return m.sleepAs(sender, sleepVerb{"HybridSleep", "disk"}, interactive)
 }
 func (m *manager) SuspendThenHibernate(sender dbus.Sender, interactive bool) *dbus.Error {
-	return m.sleepAs(sender, sleepVerb{"SuspendThenHibernate", "mem"})
+	return m.sleepAs(sender, sleepVerb{"SuspendThenHibernate", "mem"}, interactive)
 }
 
 // *WithFlags variants — systemd 246+ / elogind 246+ shape. GDM and
 // modern lightdm both call the WithFlags forms exclusively; without
 // them the reboot/shutdown buttons in the greeter fail silently with
 // UnknownMethod and the operator has to drop to a TTY. flags is a
-// bitfield (SD_LOGIND_ROOT_CHECK_INHIBITORS etc.) — we don't consult
-// inhibitors yet, so the flag argument is accepted and ignored.
+// bitfield (SD_LOGIND_ROOT_CHECK_INHIBITORS etc.); of it only
+// SD_LOGIND_INTERACTIVE is read, and passed to polkit.
 func (m *manager) PowerOffWithFlags(sender dbus.Sender, flags uint64) *dbus.Error {
-	return m.shutdownAs(sender, "poweroff")
+	return m.shutdownAs(sender, "poweroff", flags&sdLogindInteractive != 0)
 }
 func (m *manager) RebootWithFlags(sender dbus.Sender, flags uint64) *dbus.Error {
-	return m.shutdownAs(sender, "reboot")
+	return m.shutdownAs(sender, "reboot", flags&sdLogindInteractive != 0)
 }
 func (m *manager) HaltWithFlags(sender dbus.Sender, flags uint64) *dbus.Error {
-	return m.shutdownAs(sender, "halt")
+	return m.shutdownAs(sender, "halt", flags&sdLogindInteractive != 0)
 }
 func (m *manager) SuspendWithFlags(sender dbus.Sender, flags uint64) *dbus.Error {
-	return m.sleepAs(sender, sleepVerb{"Suspend", "mem"})
+	return m.sleepAs(sender, sleepVerb{"Suspend", "mem"}, flags&sdLogindInteractive != 0)
 }
 func (m *manager) HibernateWithFlags(sender dbus.Sender, flags uint64) *dbus.Error {
-	return m.sleepAs(sender, sleepVerb{"Hibernate", "disk"})
+	return m.sleepAs(sender, sleepVerb{"Hibernate", "disk"}, flags&sdLogindInteractive != 0)
 }
 func (m *manager) HybridSleepWithFlags(sender dbus.Sender, flags uint64) *dbus.Error {
-	return m.sleepAs(sender, sleepVerb{"HybridSleep", "disk"})
+	return m.sleepAs(sender, sleepVerb{"HybridSleep", "disk"}, flags&sdLogindInteractive != 0)
 }
 func (m *manager) SuspendThenHibernateWithFlags(sender dbus.Sender, flags uint64) *dbus.Error {
-	return m.sleepAs(sender, sleepVerb{"SuspendThenHibernate", "mem"})
+	return m.sleepAs(sender, sleepVerb{"SuspendThenHibernate", "mem"}, flags&sdLogindInteractive != 0)
 }
 
 // Sleep is the systemd 253+ dispatcher — the client asks the daemon
@@ -609,7 +606,7 @@ func (m *manager) SuspendThenHibernateWithFlags(sender dbus.Sender, flags uint64
 // writing sysfs directly, which made it a third door past the
 // inhibitors and the PrepareForSleep announcement.
 func (m *manager) Sleep(sender dbus.Sender, flags uint64) *dbus.Error {
-	return m.sleepAs(sender, sleepVerb{"Sleep", "mem"})
+	return m.sleepAs(sender, sleepVerb{"Sleep", "mem"}, flags&sdLogindInteractive != 0)
 }
 func (m *manager) CanSleep(sender dbus.Sender) (string, *dbus.Error) {
 	return m.canAnswer(sender, probeSleep("mem"), "Sleep"), nil
@@ -622,8 +619,10 @@ func (m *manager) CanSleep(sender dbus.Sender) (string, *dbus.Error) {
 func (m *manager) Reload() *dbus.Error { return nil }
 
 // Can<Op> methods answer whether the corresponding action would work for
-// the caller asking. systemd returns "yes"/"no"/"challenge"/"na"; there is
-// no authorization agent here, so "challenge" never arises.
+// the caller asking: "yes", "no", "challenge" (an agent would ask for a
+// password), "na", and with a block lock held "inhibited",
+// "inhibitor-blocked" or "challenge-inhibitor-blocked", as systemd 262
+// answers. Without polkitd the built-in rule answers yes or no.
 //
 // They used to say "yes" to anyone whenever the capability existed, while
 // the action itself refused everyone but root: a desktop showed a user a
@@ -643,6 +642,11 @@ var (
 func (m *manager) canAnswer(sender dbus.Sender, capability, what string) string {
 	if capability != "yes" {
 		return capability
+	}
+	if uid, err := senderUID(m, sender); err == nil && uid != 0 && m.polkit != nil {
+		if answer, ok := m.powerAnswer(sender, uid, what); ok {
+			return answer
+		}
 	}
 	if m.mayPower(sender, what) != nil {
 		return "no"

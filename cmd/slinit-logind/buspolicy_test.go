@@ -160,7 +160,10 @@ func TestPolkitPolicy(t *testing.T) {
 	for _, a := range cfg.Actions {
 		got = append(got, a.ID)
 	}
-	if want := []string{chvtAction}; !reflect.DeepEqual(got, want) {
+	want := append([]string{chvtAction}, powerActions()...)
+	sort.Strings(got)
+	sort.Strings(want)
+	if !reflect.DeepEqual(got, want) {
 		t.Errorf("policy declares %v, daemon asks %v", got, want)
 	}
 }

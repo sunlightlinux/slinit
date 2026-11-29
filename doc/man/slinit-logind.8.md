@@ -204,8 +204,10 @@ which nothing watched.
     the daemon so it installs beside elogind's own file.
 
 */usr/share/polkit-1/actions/org.freedesktop.login1.slinit-logind.policy*
-:   Declares *org.freedesktop.login1.chvt*, the one action the daemon
-    asks polkit about, with systemd's defaults (since 4.3.0).
+:   Declares the actions the daemon asks polkit about, with systemd's ids
+    and defaults: *org.freedesktop.login1.chvt* (since 4.3.0), and since
+    4.5.0 *power-off*, *reboot*, *halt*, *suspend* and *hibernate*, each
+    with its *-multiple-sessions* and *-ignore-inhibit* form.
 
 */usr/lib/udev/rules.d/70-slinit-uaccess.rules*, *71-slinit-seat.rules*,
 *73-slinit-seat-late.rules*
@@ -382,14 +384,15 @@ and no power controls.
 
 ## Who may call what
 
-There is no polkit. Since 3.15.0 each call is checked against the caller's
-uid, with the rules systemd-logind applies when built without polkit: a
-call is allowed from root, or from the user it is about, and refused with
+Since 3.15.0 each call is checked against the caller's uid, with the
+rules systemd-logind applies when built without polkit: a call is allowed
+from root, or from the user it is about, and refused with
 *org.freedesktop.DBus.Error.AccessDenied* otherwise. Until then nothing was
-checked, and the D-Bus policy was the only barrier.
+checked, and the D-Bus policy was the only barrier. The VT switches, and
+since 4.5.0 the power and sleep calls, ask polkitd as well.
 
 Root only
-:   *Halt* and *HaltWithFlags*, *CreateSession* and
+:   *CreateSession* and
     *CreateSessionWithPIDFD*, *LockSessions*,
     *UnlockSessions*, *TerminateSeat*, *SetUserLinger* (even for the
     caller's own uid), and writing the manager's properties.
@@ -407,22 +410,34 @@ Root only
     *org.freedesktop.DBus.Error.LimitsExceeded*. A user's block lock
     refuses other users' power calls, never root's.
 
-Root, or the user of the active local session
-:   *PowerOff*, *Reboot*, *Suspend*, *Hibernate*, *HybridSleep*,
+Root, or whom polkit allows (since 4.5.0)
+:   *PowerOff*, *Reboot*, *Halt*, *Suspend*, *Hibernate*, *HybridSleep*,
     *SuspendThenHibernate* and *Sleep*, with their *...WithFlags*
-    variants. This is polkit's default for these actions (*allow_active*),
-    which is what a desktop's power menu and a login screen's power button
-    rely on. *Halt* is excluded because polkit's default asks for an
-    administrator even then, and there is no agent here to ask.
+    variants. Root may always. For anyone else polkitd decides, on the
+    actions systemd-logind asks about: *org.freedesktop.login1.power-off*,
+    *reboot*, *halt*, *suspend* or *hibernate* (which hybrid sleep and
+    suspend-then-hibernate use too), its *-multiple-sessions* form when
+    another user has a session (a greeter or a lock screen does not
+    count), and its *-ignore-inhibit* form when a *block* inhibitor
+    covers the call. A rule an administrator writes for these actions
+    therefore applies here as under systemd-logind. The *interactive*
+    argument, or *SD_LOGIND_INTERACTIVE* (bit 63) in the flags, lets an
+    authentication agent ask for a password; without it, a refusal an
+    agent could have turned round answers
+    *org.freedesktop.DBus.Error.InteractiveAuthorizationRequired*, and a
+    refused override of a block lock
+    *org.freedesktop.login1.BlockedByInhibitorLock*.
 
-    "Active local session" is judged on the session of the calling
-    process. That session must belong to the caller's uid, must have a
-    seat, must not be remote, and must be the foreground session of its
-    seat, which needs the foreground VT to be known. Anything that cannot
-    be established is a refusal. A *block* inhibitor covering the action
-    also refuses a user, since overriding one is polkit's
-    *...-ignore-inhibit*, which is an administrator's. When a user is
-    allowed, a line naming the uid is written to standard error.
+    When polkitd cannot be asked (not installed, not running, or without
+    the policy file above), the daemon applies polkit's defaults itself,
+    as it did before 4.5.0: the user of the active local session may make
+    every call but *Halt*, whoever else is logged in, unless a *block*
+    inhibitor covers it. "Active local session" is judged on the session
+    of the calling process: it must belong to the caller's uid, have a
+    seat, not be remote, and be the foreground session of its seat, which
+    needs the foreground VT to be known. Anything that cannot be
+    established is a refusal. When a user is allowed, a line naming the
+    uid is written to standard error.
 
 The session's owner, or root
 :   *LockSession*, *UnlockSession*, *KillSession*, *TerminateSession* and
@@ -451,7 +466,10 @@ as systemd-logind's do: *yes* only where the matching call would be
 allowed, *no* where it would be refused, and *na* where the machine cannot
 do it at all, whoever asks. A desktop therefore hides or greys out Power
 Off for a user it would refuse, instead of offering a button that answers
-*AccessDenied*.
+*AccessDenied*. When polkitd answers (since 4.5.0) they also say
+*challenge* where an agent would ask for a password, and with a *block*
+inhibitor held *inhibited*, *inhibitor-blocked* or
+*challenge-inhibitor-blocked*, computed as systemd 262 does.
 
 # EXIT STATUS
 

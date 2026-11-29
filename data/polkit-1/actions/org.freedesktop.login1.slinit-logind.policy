@@ -1,13 +1,16 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
  "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
-<!-- The actions slinit-logind asks polkit about. The ids and defaults are
-     systemd-logind's, so rules written for one apply to the other.
+<!-- The actions slinit-logind asks polkit about. The ids, defaults and
+     texts are systemd-logind's (src/login/org.freedesktop.login1.policy),
+     so rules written for one apply to the other.
 
-     It is one action. The power, sleep and session calls are decided
-     inside slinit-logind by polkit's default rule for them
-     (cmd/slinit-logind/authz.go), without asking polkitd, so declaring
-     those actions here would suggest a rule could change them; it cannot.
+     chvt for the VT switches; for each power and sleep call, its plain
+     action, the -multiple-sessions form asked when other users are logged
+     in, and the -ignore-inhibit form asked when a block lock is held
+     (cmd/slinit-logind/authz.go). Hybrid sleep and suspend-then-hibernate
+     are "hibernate" here, as in systemd. Without polkitd, or without
+     this file, slinit-logind applies these defaults itself.
 
      The file is named after the daemon so it can be installed beside
      elogind's org.freedesktop.login1.policy while a system still carries
@@ -24,5 +27,165 @@
       <allow_inactive>yes</allow_inactive>
       <allow_active>yes</allow_active>
     </defaults>
+  </action>
+
+  <action id="org.freedesktop.login1.power-off">
+    <description>Power off the system</description>
+    <message>Authentication is required to power off the system.</message>
+    <defaults>
+      <allow_any>auth_admin_keep</allow_any>
+      <allow_inactive>auth_admin_keep</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+  </action>
+
+  <action id="org.freedesktop.login1.power-off-multiple-sessions">
+    <description>Power off the system while other users are logged in</description>
+    <message>Authentication is required to power off the system while other users are logged in.</message>
+    <defaults>
+      <allow_any>auth_admin_keep</allow_any>
+      <allow_inactive>auth_admin_keep</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.imply">org.freedesktop.login1.power-off</annotate>
+  </action>
+
+  <action id="org.freedesktop.login1.power-off-ignore-inhibit">
+    <description>Power off the system while an application is inhibiting this</description>
+    <message>Authentication is required to power off the system while an application is inhibiting this.</message>
+    <defaults>
+      <allow_any>auth_admin_keep</allow_any>
+      <allow_inactive>auth_admin_keep</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.imply">org.freedesktop.login1.power-off</annotate>
+  </action>
+
+  <action id="org.freedesktop.login1.reboot">
+    <description>Reboot the system</description>
+    <message>Authentication is required to reboot the system.</message>
+    <defaults>
+      <allow_any>auth_admin_keep</allow_any>
+      <allow_inactive>auth_admin_keep</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+  </action>
+
+  <action id="org.freedesktop.login1.reboot-multiple-sessions">
+    <description>Reboot the system while other users are logged in</description>
+    <message>Authentication is required to reboot the system while other users are logged in.</message>
+    <defaults>
+      <allow_any>auth_admin_keep</allow_any>
+      <allow_inactive>auth_admin_keep</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.imply">org.freedesktop.login1.reboot</annotate>
+  </action>
+
+  <action id="org.freedesktop.login1.reboot-ignore-inhibit">
+    <description>Reboot the system while an application is inhibiting this</description>
+    <message>Authentication is required to reboot the system while an application is inhibiting this.</message>
+    <defaults>
+      <allow_any>auth_admin_keep</allow_any>
+      <allow_inactive>auth_admin_keep</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.imply">org.freedesktop.login1.reboot</annotate>
+  </action>
+
+  <action id="org.freedesktop.login1.halt">
+    <description>Halt the system</description>
+    <message>Authentication is required to halt the system.</message>
+    <defaults>
+      <allow_any>auth_admin_keep</allow_any>
+      <allow_inactive>auth_admin_keep</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+  </action>
+
+  <action id="org.freedesktop.login1.halt-multiple-sessions">
+    <description>Halt the system while other users are logged in</description>
+    <message>Authentication is required to halt the system while other users are logged in.</message>
+    <defaults>
+      <allow_any>auth_admin_keep</allow_any>
+      <allow_inactive>auth_admin_keep</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.imply">org.freedesktop.login1.halt</annotate>
+  </action>
+
+  <action id="org.freedesktop.login1.halt-ignore-inhibit">
+    <description>Halt the system while an application is inhibiting this</description>
+    <message>Authentication is required to halt the system while an application is inhibiting this.</message>
+    <defaults>
+      <allow_any>auth_admin_keep</allow_any>
+      <allow_inactive>auth_admin_keep</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.imply">org.freedesktop.login1.halt</annotate>
+  </action>
+
+  <action id="org.freedesktop.login1.suspend">
+    <description>Suspend the system</description>
+    <message>Authentication is required to suspend the system.</message>
+    <defaults>
+      <allow_any>auth_admin_keep</allow_any>
+      <allow_inactive>auth_admin_keep</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+  </action>
+
+  <action id="org.freedesktop.login1.suspend-multiple-sessions">
+    <description>Suspend the system while other users are logged in</description>
+    <message>Authentication is required to suspend the system while other users are logged in.</message>
+    <defaults>
+      <allow_any>auth_admin_keep</allow_any>
+      <allow_inactive>auth_admin_keep</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.imply">org.freedesktop.login1.suspend</annotate>
+  </action>
+
+  <action id="org.freedesktop.login1.suspend-ignore-inhibit">
+    <description>Suspend the system while an application is inhibiting this</description>
+    <message>Authentication is required to suspend the system while an application is inhibiting this.</message>
+    <defaults>
+      <allow_any>auth_admin_keep</allow_any>
+      <allow_inactive>auth_admin_keep</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.imply">org.freedesktop.login1.suspend</annotate>
+  </action>
+
+  <action id="org.freedesktop.login1.hibernate">
+    <description>Hibernate the system</description>
+    <message>Authentication is required to hibernate the system.</message>
+    <defaults>
+      <allow_any>auth_admin_keep</allow_any>
+      <allow_inactive>auth_admin_keep</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+  </action>
+
+  <action id="org.freedesktop.login1.hibernate-multiple-sessions">
+    <description>Hibernate the system while other users are logged in</description>
+    <message>Authentication is required to hibernate the system while other users are logged in.</message>
+    <defaults>
+      <allow_any>auth_admin_keep</allow_any>
+      <allow_inactive>auth_admin_keep</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.imply">org.freedesktop.login1.hibernate</annotate>
+  </action>
+
+  <action id="org.freedesktop.login1.hibernate-ignore-inhibit">
+    <description>Hibernate the system while an application is inhibiting this</description>
+    <message>Authentication is required to hibernate the system while an application is inhibiting this.</message>
+    <defaults>
+      <allow_any>auth_admin_keep</allow_any>
+      <allow_inactive>auth_admin_keep</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.imply">org.freedesktop.login1.hibernate</annotate>
   </action>
 </policyconfig>

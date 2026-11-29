@@ -6,6 +6,8 @@ import (
 	"strings"
 
 	"github.com/godbus/dbus/v5"
+
+	"github.com/sunlightlinux/slinit/pkg/polkit"
 )
 
 // Caller authorization.
@@ -15,13 +17,13 @@ import (
 // barrier, and a policy wide enough for a desktop session would have let any
 // local user power the machine off or kill another user's processes.
 //
-// There is no polkit here, so the rules are the ones systemd-logind applies
-// when built without it (src/shared/bus-polkit.c, src/login/logind-*-dbus.c
-// at 87da7901bb): a call is allowed from root, or from its "good user" — the
+// Most calls follow the rules systemd-logind applies when built without
+// polkit (src/shared/bus-polkit.c, src/login/logind-*-dbus.c at
+// 87da7901bb): a call is allowed from root, or from its "good user" — the
 // owner of the session or the user it acts on — and denied otherwise. A few
 // calls carry their own rule (TakeControl, the device calls, ReleaseSession,
-// the VT switches); they say so where they are. The VT switches alone ask
-// polkit as well (mayChvt).
+// the VT switches); they say so where they are. The VT switches and the
+// power and sleep calls ask polkitd (mayChvt, authorizePower).
 
 // noGoodUser marks a call only root may make.
 const noGoodUser int64 = -1
@@ -143,19 +145,188 @@ func (m *manager) mayChvt(sender dbus.Sender, seat, what string) *dbus.Error {
 }
 
 // powerRules maps each power and sleep call to the inhibitor class that
-// can block it and to polkit's allow_active for it.
-var powerRules = map[string]struct {
+// can block it, to polkit's allow_active for it, and to the polkit action
+// systemd-logind asks about (logind-action.c): hybrid sleep and
+// suspend-then-hibernate are "hibernate" there too, and Sleep, which picks
+// suspend here, is "suspend".
+type powerRule struct {
 	class     string
 	activeMay bool
-}{
-	"poweroff":             {"shutdown", true},
-	"reboot":               {"shutdown", true},
-	"halt":                 {"shutdown", false},
-	"Suspend":              {"sleep", true},
-	"Hibernate":            {"sleep", true},
-	"HybridSleep":          {"sleep", true},
-	"SuspendThenHibernate": {"sleep", true},
-	"Sleep":                {"sleep", true},
+	action    string
+}
+
+var powerRules = map[string]powerRule{
+	"poweroff":             {"shutdown", true, "org.freedesktop.login1.power-off"},
+	"reboot":               {"shutdown", true, "org.freedesktop.login1.reboot"},
+	"halt":                 {"shutdown", false, "org.freedesktop.login1.halt"},
+	"Suspend":              {"sleep", true, "org.freedesktop.login1.suspend"},
+	"Hibernate":            {"sleep", true, "org.freedesktop.login1.hibernate"},
+	"HybridSleep":          {"sleep", true, "org.freedesktop.login1.hibernate"},
+	"SuspendThenHibernate": {"sleep", true, "org.freedesktop.login1.hibernate"},
+	"Sleep":                {"sleep", true, "org.freedesktop.login1.suspend"},
+}
+
+// powerActions lists every polkit action the power and sleep calls may
+// ask about: each one's plain, -multiple-sessions and -ignore-inhibit
+// forms. The policy file declares exactly these and chvt.
+func powerActions() []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, r := range powerRules {
+		for _, a := range []string{r.action, r.action + "-multiple-sessions", r.action + "-ignore-inhibit"} {
+			if !seen[a] {
+				seen[a] = true
+				out = append(out, a)
+			}
+		}
+	}
+	return out
+}
+
+// sdLogindInteractive is systemd's flag for "an agent may prompt" in the
+// flags of the *WithFlags calls (login-util.h); the older calls pass it
+// as their boolean.
+const sdLogindInteractive uint64 = 1 << 63
+
+// inhibitorLikeClasses are the session classes systemd counts when it asks
+// whether other users are logged in (SESSION_CLASS_IS_INHIBITOR_LIKE): a
+// greeter, a lock screen or a background session is not someone to warn.
+var inhibitorLikeClasses = map[string]bool{
+	"user": true, "user-early": true, "user-light": true, "user-early-light": true,
+}
+
+// otherUsersLoggedIn says whether someone other than uid has a session
+// that counts, which makes a power call the -multiple-sessions action.
+func otherUsersLoggedIn(uid uint32) bool {
+	for _, rec := range loadSessionRecords() {
+		class := rec.Class
+		if class == "" {
+			class = "user"
+		}
+		if inhibitorLikeClasses[class] && rec.UserID != uid {
+			return true
+		}
+	}
+	return false
+}
+
+// powerQuestions are the polkit actions a power call is decided by, as
+// systemd-logind asks them (manager_verify_shutdown_creds): the
+// -multiple-sessions form when other users are logged in, the
+// -ignore-inhibit form when a block lock covers the call, and the plain
+// action when neither.
+func (m *manager) powerQuestions(uid uint32, rule powerRule) (multiple, blocked bool) {
+	multiple = otherUsersLoggedIn(uid)
+	blocked = m.inhibitors != nil && m.inhibitors.blockedBy(rule.class) != nil
+	return multiple, blocked
+}
+
+// authorizePower decides a power or sleep call. Root may make every one,
+// as before. Anyone else is polkitd's to decide, on the actions systemd
+// asks about, so that a rule an administrator writes (no reboot for these
+// users, or suspend without asking) applies here as it does under
+// systemd-logind. When polkitd cannot be asked — not installed, not
+// running, or without these actions — the decision is mayPower's, which
+// is polkit's default rule built in, so a machine without polkit keeps
+// its power menu.
+func (m *manager) authorizePower(sender dbus.Sender, what string, interactive bool) *dbus.Error {
+	uid, err := senderUID(m, sender)
+	if err != nil || uid == 0 || m.polkit == nil {
+		return m.mayPower(sender, what)
+	}
+	rule, ok := powerRules[what]
+	if !ok {
+		return m.mayPower(sender, what)
+	}
+	multiple, blocked := m.powerQuestions(uid, rule)
+	var asks []string
+	if multiple {
+		asks = append(asks, rule.action+"-multiple-sessions")
+	}
+	if blocked {
+		asks = append(asks, rule.action+"-ignore-inhibit")
+	}
+	if len(asks) == 0 {
+		asks = append(asks, rule.action)
+	}
+	for _, action := range asks {
+		ok, challenge, err := m.polkit.Check(sender, action, nil, interactive)
+		if err != nil {
+			m.dbgf("%s: polkitd not asked (%v), built-in rule decides", what, err)
+			return m.mayPower(sender, what)
+		}
+		if ok {
+			continue
+		}
+		m.dbgf("%s: refused uid %d by polkit on %s", what, uid, action)
+		if challenge && !interactive {
+			return polkit.ErrInteractiveAuthRequired(action)
+		}
+		if blocked && action == rule.action+"-ignore-inhibit" {
+			return dbus.NewError("org.freedesktop.login1.BlockedByInhibitorLock",
+				[]any{"Operation denied due to active block inhibitor"})
+		}
+		return errAccessDenied("%s: access denied", what)
+	}
+	return nil
+}
+
+// powerAnswer is what CanPowerOff and the rest say for a caller polkitd
+// decides, computed as systemd-logind's method_can_shutdown_or_sleep
+// does: "yes", "no" or "challenge" from the plain action, lowered by the
+// -multiple-sessions action when others are logged in, and turned into
+// "inhibited", "inhibitor-blocked" or "challenge-inhibitor-blocked" by the
+// -ignore-inhibit action when a block lock is held. ok is false when
+// polkitd could not be asked, and the built-in rule answers instead.
+func (m *manager) powerAnswer(sender dbus.Sender, uid uint32, what string) (string, bool) {
+	rule, found := powerRules[what]
+	if !found {
+		return "", false
+	}
+	test := func(action string) (bool, bool, error) {
+		return m.polkit.Check(sender, action, nil, false)
+	}
+	multiple, blocked := m.powerQuestions(uid, rule)
+	ok, challenge, err := test(rule.action)
+	if err != nil {
+		return "", false
+	}
+	result := "no"
+	if ok {
+		result = "yes"
+	} else if challenge {
+		result = "challenge"
+	}
+	if multiple {
+		ok, challenge, err = test(rule.action + "-multiple-sessions")
+		if err != nil {
+			return "", false
+		}
+		if !ok {
+			if !challenge {
+				result = "no"
+			} else if result == "yes" {
+				result = "challenge"
+			}
+		}
+	}
+	if blocked {
+		ok, challenge, err = test(rule.action + "-ignore-inhibit")
+		if err != nil {
+			return "", false
+		}
+		if !ok {
+			switch {
+			case challenge && result == "yes":
+				result = "inhibited"
+			case !challenge && result == "yes":
+				result = "inhibitor-blocked"
+			case !challenge && result == "challenge":
+				result = "challenge-inhibitor-blocked"
+			}
+		}
+	}
+	return result, true
 }
 
 // senderPID and sessionOfPID are variables so tests can stand in for the
