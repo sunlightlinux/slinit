@@ -540,7 +540,8 @@ Sessions, users and seats
     *LockSessions*, *UnlockSessions*, *KillSession*, *KillUser*,
     *TerminateSession*, *TerminateUser*, *TerminateSeat*,
     *SetUserLinger*, *GetSession*, *GetSessionByPID*, *GetUser*,
-    *GetUserByPID*, *GetSeat*, *ListSessions*, *ListUsers*,
+    *GetUserByPID*, *GetSeat*, *ListSessions*, *ListSessionsEx* (since
+    4.6.0, with each session's class, TTY and idleness), *ListUsers*,
     *ListSeats*.
 
 Power and sleep

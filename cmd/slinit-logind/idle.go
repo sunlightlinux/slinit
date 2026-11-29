@@ -311,3 +311,39 @@ func (m *manager) performIdleAction(action buttonAction) {
 		fmt.Fprintf(os.Stderr, "slinit-logind: idle action %s failed: %v\n", action, err)
 	}
 }
+
+// SessionEx is one entry of ListSessionsEx, systemd 256's richer
+// ListSessions: (sussussbto).
+type SessionEx struct {
+	ID        string
+	UID       uint32
+	UserName  string
+	SeatID    string
+	LeaderPID uint32
+	Class     string
+	TTY       string
+	Idle      bool
+	IdleSince uint64 // CLOCK_MONOTONIC microseconds, as systemd sends it
+	Path      dbus.ObjectPath
+}
+
+// ListSessionsEx is what systemd 256's loginctl asks first, falling back
+// to ListSessions; it carries the idleness tracked here.
+func (m *manager) ListSessionsEx() ([]SessionEx, *dbus.Error) {
+	now := idleNow()
+	out := []SessionEx{}
+	for _, r := range loadSessionRecords() {
+		idle, since := m.sessionIdle(r, now)
+		_, mono := idleUSec(since, now)
+		class := r.Class
+		if class == "" {
+			class = "user"
+		}
+		out = append(out, SessionEx{
+			ID: r.ID, UID: r.UserID, UserName: r.UserName, SeatID: r.SeatID,
+			LeaderPID: r.LeaderPID, Class: class, TTY: r.TTY,
+			Idle: idle, IdleSince: mono, Path: sessionPath(r.ID),
+		})
+	}
+	return out, nil
+}

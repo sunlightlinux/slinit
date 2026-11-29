@@ -205,3 +205,23 @@ func TestIdleActionConfig(t *testing.T) {
 		t.Errorf("warnings: %v", c.Warnings)
 	}
 }
+
+func TestListSessionsEx(t *testing.T) {
+	idleWorld(t)
+	putSession(t, SessionRecord{ID: "c1", UserID: 1000, UserName: "alice", SeatID: "seat0",
+		LeaderPID: 42, Type: "wayland", TTY: "tty2"})
+	m := &manager{inhibitors: newInhibitRegistry()}
+	m.setIdleHint("c1", true)
+	got, err := m.ListSessionsEx()
+	if err != nil || len(got) != 1 {
+		t.Fatalf("%v, %v", got, err)
+	}
+	s := got[0]
+	if s.ID != "c1" || s.UID != 1000 || s.UserName != "alice" || s.SeatID != "seat0" ||
+		s.LeaderPID != 42 || s.Class != "user" || s.TTY != "tty2" || !s.Idle || s.Path != sessionPath("c1") {
+		t.Errorf("entry %+v", s)
+	}
+	if sig := dbus.SignatureOf(got).String(); sig != "a(sussussbto)" {
+		t.Errorf("signature %s, want systemd's a(sussussbto)", sig)
+	}
+}

@@ -23,7 +23,6 @@ var notYetImplemented = map[string]bool{
 	"Manager.CanRebootToBootLoaderEntry": true,
 	"Manager.CanRebootToBootLoaderMenu":  true,
 	"Manager.FlushDevices":               true,
-	"Manager.ListSessionsEx":             true,
 	"Manager.SetRebootParameter":         true,
 	"Manager.SetRebootToBootLoaderEntry": true,
 	"Manager.SetRebootToBootLoaderMenu":  true,

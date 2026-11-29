@@ -112,6 +112,8 @@ verified with `git tag -v`.
   which lets a seatless (ssh) session do it too. The `self` and `auto`
   session paths, which gnome-settings-daemon calls it on, carry it, and a
   test now keeps those paths answering every session method.
+- **`ListSessionsEx`**, systemd 256's `ListSessions` with each session's
+  leader, class, TTY and idleness, which newer `loginctl` asks first.
 - **`Seat.SwitchToNext` and `SwitchToPrevious` switch.** They answered
   success and did nothing; they now bring the seat's next or previous
   session by VT number to the front, wrapping round, as systemd's do, and
