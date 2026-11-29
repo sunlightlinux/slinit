@@ -250,7 +250,7 @@ func TestCanReportsUnsupportedToEveryone(t *testing.T) {
 // arguments. A desktop calling CanPowerOff() with none must still match.
 func TestCanSignatureUnchanged(t *testing.T) {
 	for _, meth := range introspect.Methods(&manager{}) {
-		if !strings.HasPrefix(meth.Name, "Can") {
+		if !strings.HasPrefix(meth.Name, "Can") || meth.Name == "CancelScheduledShutdown" {
 			continue
 		}
 		if len(meth.Args) != 1 || meth.Args[0].Direction != "out" || meth.Args[0].Type != "s" {

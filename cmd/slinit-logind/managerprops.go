@@ -227,10 +227,11 @@ var managerPropSpec = []managerProp{
 	{Name: "PreparingForSleep", Sig: "b", Emit: "false",
 		Get: func(m *manager) any { return m.preparingForSleepNow() }},
 
-	// ScheduleShutdown / CancelScheduledShutdown aren't implemented,
-	// so nothing is ever scheduled.
+	// Whatever PID 1 has scheduled, whoever scheduled it (schedule.go).
+	// "false": a shutdown scheduled with slinitctl changes it with no
+	// signal from here.
 	{Name: "ScheduledShutdown", Sig: "(st)", Emit: "false",
-		Get: func(m *manager) any { return ScheduledShutdown{} }},
+		Get: func(m *manager) any { s, _ := queryScheduled(); return s }},
 	{Name: "DesignatedMaintenanceTime", Sig: "s", Emit: "const",
 		Get: func(m *manager) any { return "" }},
 

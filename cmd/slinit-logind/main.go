@@ -141,8 +141,7 @@ type manager struct {
 	// Manager.WallMessage / EnableWallMessages are writable properties
 	// (see managerprops.go). We store what a client sets so the value
 	// round-trips through `loginctl` the way it does under elogind;
-	// nothing consumes it until ScheduleShutdown lands and has a wall
-	// to broadcast.
+	// ScheduleShutdown hands the message to PID 1 for its walls.
 	enableWallMessages bool
 	wallMessage        string
 

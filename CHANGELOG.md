@@ -40,6 +40,17 @@ verified with `git tag -v`.
   for. A second request while one is under way is refused with
   `OperationInProgress`. The three signals are now listed in the
   manager's introspection data, with `SeatRemoved`.
+- **`ScheduleShutdown`, `CancelScheduledShutdown` and `SetWallMessage` on
+  login1, served by PID 1's scheduler.** `slinit-logind` answered all
+  three with `UnknownMethod`, and `ScheduledShutdown` was always empty.
+  Rather than keep a second timer as systemd-logind does, the calls are a
+  client of the scheduler PID 1 already has: a shutdown scheduled on the
+  bus is walled, refuses logins five minutes ahead and shows in
+  `slinitctl shutdown --status`, and `ScheduledShutdown` reports a reboot
+  scheduled with `slinitctl` too. The types are systemd's (`poweroff`,
+  `reboot`, `halt`, `kexec`, `soft-reboot`); the `dry-*` ones are refused,
+  PID 1 having no warn-only schedule (`slinitctl shutdown -k` is that).
+  Scheduling and cancelling are authorized as the shutdown itself is.
 
 ## [4.5.1] — 2026-11-29
 

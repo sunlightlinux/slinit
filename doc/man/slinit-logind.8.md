@@ -390,6 +390,40 @@ handle it themselves — which they do, with a UI and a user setting.
 Configure these for a bare window manager, or when you want the policy to
 hold with no session running.
 
+# SCHEDULED SHUTDOWN
+
+systemd-logind keeps the timer of a scheduled shutdown itself. slinit
+already has one, in PID 1, which **slinitctl shutdown reboot +10** and
+the **shutdown**(8) shim use: it walls the countdown to every terminal,
+writes */run/nologin* five minutes ahead and answers **slinitctl shutdown
+--status**. A second timer here would be a second truth, so
+*ScheduleShutdown*, *CancelScheduledShutdown* and the *ScheduledShutdown*
+property are a client of PID 1's (since 4.6.0):
+
+- *ScheduleShutdown(type, usec)* takes systemd's types *poweroff*,
+  *reboot*, *halt*, *kexec* and *soft-reboot*, and a time in microseconds
+  since the epoch. It replaces whatever was scheduled, as in systemd. A
+  time already past is a shutdown now, which for *poweroff*, *reboot* and
+  *halt* is announced as *PowerOff* announces it (see **Shutdown**). The
+  *dry-\** types, which wall a countdown and then do nothing, are refused
+  with *org.freedesktop.DBus.Error.NotSupported*: PID 1 has no such mode;
+  **slinitctl shutdown -k** is the warning-only command.
+- *ScheduledShutdown* reports what PID 1 has scheduled, whoever scheduled
+  it, as *(type, usec)*, or *("", 0)*. A desktop therefore sees a reboot
+  scheduled from a terminal.
+- *CancelScheduledShutdown* cancels it and returns whether there was
+  anything to cancel.
+- *SetWallMessage(message, enable)* sets the *WallMessage* and
+  *EnableWallMessages* properties. While enabled, the message is handed
+  to PID 1 with the schedule and appended to its broadcasts; PID 1 walls
+  its own countdown either way.
+
+Scheduling and cancelling are decided as the shutdown itself is (see
+**Who may call what**): being allowed to cancel a reboot is being allowed
+to decide whether the machine reboots. *kexec* and *soft-reboot* are
+root's. A scheduled shutdown that fires does so in PID 1 and is not
+announced with *PrepareForShutdown*.
+
 # D-BUS INTERFACE
 
 Bus name *org.freedesktop.login1*, object */org/freedesktop/login1*,
@@ -409,6 +443,10 @@ Power and sleep
     *HybridSleep*, *SuspendThenHibernate*, each with a
     *...WithFlags* variant, and the matching *Can...* queries that
     desktops use to decide whether to grey out a menu entry.
+
+Scheduled shutdown (since 4.6.0)
+:   *ScheduleShutdown*, *CancelScheduledShutdown*, *SetWallMessage*, and
+    the *ScheduledShutdown* property. See **SCHEDULED SHUTDOWN**.
 
 Inhibitors
 :   *Inhibit*, *ListInhibitors*.
@@ -432,7 +470,8 @@ Root only
 :   *CreateSession* and
     *CreateSessionWithPIDFD*, *LockSessions*,
     *UnlockSessions*, *TerminateSeat*, *SetUserLinger* (even for the
-    caller's own uid), and writing the manager's properties.
+    caller's own uid), *SetWallMessage*, and writing the manager's
+    properties.
 
 *Inhibit*, by the lock asked for (since 3.21.2; root only before)
 :   These are polkit's defaults for *org.freedesktop.login1.inhibit-\**.
@@ -450,7 +489,9 @@ Root only
 Root, or whom polkit allows (since 4.5.0)
 :   *PowerOff*, *Reboot*, *Halt*, *Suspend*, *Hibernate*, *HybridSleep*,
     *SuspendThenHibernate* and *Sleep*, with their *...WithFlags*
-    variants. Root may always. For anyone else polkitd decides, on the
+    variants, and *ScheduleShutdown* and *CancelScheduledShutdown* for
+    the shutdown they schedule or cancel. Root may always. For anyone
+    else polkitd decides, on the
     actions systemd-logind asks about: *org.freedesktop.login1.power-off*,
     *reboot*, *halt*, *suspend* or *hibernate* (which hybrid sleep and
     suspend-then-hibernate use too), its *-multiple-sessions* form when

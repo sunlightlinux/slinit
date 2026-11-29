@@ -1,0 +1,211 @@
+package main
+
+import (
+	"encoding/binary"
+	"fmt"
+	"net"
+	"time"
+
+	"github.com/godbus/dbus/v5"
+
+	"github.com/sunlightlinux/slinit/pkg/control"
+	"github.com/sunlightlinux/slinit/pkg/service"
+)
+
+// ScheduleShutdown, CancelScheduledShutdown and the ScheduledShutdown
+// property, served by PID 1's scheduler.
+//
+// systemd-logind keeps the timer for a scheduled shutdown itself. slinit
+// already has one, in PID 1: `slinitctl shutdown reboot +10` and the
+// shutdown(8) shim schedule there, and PID 1 walls the countdown, writes
+// /run/nologin five minutes ahead and answers `slinitctl shutdown
+// --status`. A second timer here would be a second truth — a shutdown
+// scheduled from the terminal invisible to the desktop, one cancelled on
+// the bus still firing. So these calls are a client of PID 1's: the
+// property reports whatever is scheduled, whoever scheduled it, and a
+// cancel cancels it.
+
+// controlSocketPath is PID 1's control socket. A variable for the tests.
+var controlSocketPath = "/run/slinit.socket"
+
+// pid1Timeout bounds a whole exchange with PID 1. A property read waits
+// on it, and a desktop reads properties synchronously; a PID 1 too busy
+// to answer within it is reported as nothing scheduled rather than
+// freezing the caller.
+const pid1Timeout = 2 * time.Second
+
+// scheduleKinds maps ScheduleShutdown's type argument to PID 1's types.
+// The names are systemd's (handle_action_to_string), and so are the ones
+// ScheduledShutdown reports back.
+var scheduleKinds = map[string]service.ShutdownType{
+	"poweroff":    service.ShutdownPoweroff,
+	"reboot":      service.ShutdownReboot,
+	"halt":        service.ShutdownHalt,
+	"kexec":       service.ShutdownKexec,
+	"soft-reboot": service.ShutdownSoftReboot,
+}
+
+func scheduleKindName(st service.ShutdownType) string {
+	for name, t := range scheduleKinds {
+		if t == st {
+			return name
+		}
+	}
+	return ""
+}
+
+// pid1Request sends one command to PID 1 and returns its reply,
+// skipping any information packet sent ahead of it.
+func pid1Request(cmd uint8, payload []byte) (uint8, []byte, error) {
+	conn, err := net.DialTimeout("unix", controlSocketPath, pid1Timeout)
+	if err != nil {
+		return 0, nil, fmt.Errorf("cannot reach PID 1: %w", err)
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(pid1Timeout))
+
+	if err := control.WritePacket(conn, control.CmdQueryVersion, nil); err != nil {
+		return 0, nil, err
+	}
+	rply, vp, err := control.ReadPacket(conn)
+	if err != nil {
+		return 0, nil, err
+	}
+	if rply != control.RplyCPVersion || len(vp) < 2 {
+		return 0, nil, fmt.Errorf("PID 1 answered the version query with %d", rply)
+	}
+	if err := control.WritePacket(conn, cmd, payload); err != nil {
+		return 0, nil, err
+	}
+	for {
+		rply, p, err := control.ReadPacket(conn)
+		if err != nil {
+			return 0, nil, err
+		}
+		if rply < control.InfoServiceEvent {
+			return rply, p, nil
+		}
+	}
+}
+
+// ScheduleShutdown asks PID 1 to shut down at usec, microseconds since
+// the epoch (CLOCK_REALTIME, as systemd takes it). A time already past
+// is a shutdown now, and for poweroff, reboot and halt takes the
+// announced path PowerOff and the rest take. Scheduling replaces what was
+// scheduled before, in PID 1 as in systemd.
+//
+// The dry-* types — systemd's `shutdown -k`, which walls the countdown
+// and then does nothing — are refused: PID 1's scheduler has no such
+// mode, and pretending would mean either shutting down or not walling.
+// `slinitctl shutdown -k` is the warning-only command here.
+func (m *manager) ScheduleShutdown(sender dbus.Sender, kind string, usec uint64) *dbus.Error {
+	st, ok := scheduleKinds[kind]
+	if !ok {
+		if len(kind) > 4 && kind[:4] == "dry-" {
+			return dbus.NewError("org.freedesktop.DBus.Error.NotSupported",
+				[]any{"Dry-run shutdowns are not supported; use slinitctl shutdown -k to only warn"})
+		}
+		return dbus.NewError("org.freedesktop.DBus.Error.InvalidArgs",
+			[]any{fmt.Sprintf("Unsupported shutdown type %q", kind)})
+	}
+	// The type is the verb authorizePower decides by. kexec and
+	// soft-reboot have no polkit action of their own here, so they fall
+	// to mayPower's "root only".
+	verb := kind
+	if err := m.authorizePower(sender, verb, false); err != nil {
+		return err
+	}
+
+	delay := time.Until(time.UnixMicro(int64(min(usec, uint64(1<<62)))))
+	if delay < time.Second {
+		if _, announced := shutdownKind[verb]; announced {
+			m.noteUserPower(sender, verb)
+			return m.shutdown(verb)
+		}
+		delay = time.Second
+	}
+	if delay > control.MaxShutdownDelay {
+		return dbus.NewError("org.freedesktop.DBus.Error.InvalidArgs",
+			[]any{fmt.Sprintf("Shutdown time is too far in the future (at most %v)", control.MaxShutdownDelay)})
+	}
+
+	// PID 1 walls its own countdown whatever is set here; the message
+	// is what it appends, when wall messages are enabled.
+	m.mu.RLock()
+	message := ""
+	if m.enableWallMessages {
+		message = m.wallMessage
+	}
+	m.mu.RUnlock()
+	payload, err := control.EncodeScheduleShutdown(st, delay, message)
+	if err != nil {
+		return dbus.NewError("org.freedesktop.DBus.Error.InvalidArgs", []any{err.Error()})
+	}
+	rply, _, err := pid1Request(control.CmdScheduleShutdown, payload)
+	if err != nil {
+		return dbus.NewError("org.freedesktop.DBus.Error.Failed", []any{err.Error()})
+	}
+	if rply != control.RplyACK {
+		return dbus.NewError("org.freedesktop.DBus.Error.Failed",
+			[]any{fmt.Sprintf("PID 1 refused to schedule the %s (reply %d)", kind, rply)})
+	}
+	m.noteUserPower(sender, "scheduled "+verb)
+	return nil
+}
+
+// CancelScheduledShutdown cancels whatever PID 1 has scheduled and says
+// whether there was anything. The caller needs the right to make that
+// shutdown, as in systemd: being allowed to cancel a reboot is being
+// allowed to decide whether the machine reboots.
+func (m *manager) CancelScheduledShutdown(sender dbus.Sender) (bool, *dbus.Error) {
+	sched, ok := queryScheduled()
+	if !ok {
+		return false, nil
+	}
+	if err := m.authorizePower(sender, sched.Type, false); err != nil {
+		return false, err
+	}
+	rply, _, err := pid1Request(control.CmdCancelShutdown, nil)
+	if err != nil {
+		return false, dbus.NewError("org.freedesktop.DBus.Error.Failed", []any{err.Error()})
+	}
+	return rply == control.RplyACK, nil
+}
+
+// queryScheduled asks PID 1 what is scheduled. ok is false when nothing
+// is, and also when PID 1 cannot be asked or names a type this daemon
+// has no name for.
+func queryScheduled() (ScheduledShutdown, bool) {
+	rply, p, err := pid1Request(control.CmdQueryShutdown, nil)
+	if err != nil || rply != control.RplyShutdownStatus || len(p) < 5 {
+		return ScheduledShutdown{}, false
+	}
+	name := scheduleKindName(service.ShutdownType(p[0]))
+	if name == "" {
+		return ScheduledShutdown{}, false
+	}
+	remaining := time.Duration(binary.BigEndian.Uint32(p[1:5])) * time.Second
+	return ScheduledShutdown{
+		Type: name,
+		USec: uint64(time.Now().Add(remaining).UnixMicro()),
+	}, true
+}
+
+// SetWallMessage sets WallMessage and EnableWallMessages in one call, as
+// systemd's does, with the rule for writing the manager's properties:
+// root only. The message is what a ScheduleShutdown made here hands PID
+// 1 to append to its broadcasts.
+func (m *manager) SetWallMessage(sender dbus.Sender, message string, enable bool) *dbus.Error {
+	if err := m.authorize(sender, noGoodUser, "SetWallMessage"); err != nil {
+		return err
+	}
+	if len(message) > 4096 {
+		return dbus.NewError("org.freedesktop.DBus.Error.InvalidArgs",
+			[]any{"Wall message too long, maximum permitted length is 4096 characters"})
+	}
+	m.mu.Lock()
+	m.wallMessage = message
+	m.enableWallMessages = enable
+	m.mu.Unlock()
+	return nil
+}
