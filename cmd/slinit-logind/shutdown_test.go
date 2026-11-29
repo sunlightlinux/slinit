@@ -172,3 +172,33 @@ func TestShutdownMetadataShape(t *testing.T) {
 		t.Error("the signal's dict must not repeat preparing")
 	}
 }
+
+// Shutdown and sleep are one queue, as systemd's single delayed action:
+// a lid closed while a shutdown waits on delay locks does not suspend
+// the machine halfway down, nor a power key shut it down mid-sleep.
+func TestShutdownAndSleepExcludeEachOther(t *testing.T) {
+	log := stubShutdown(t, 0)
+	sleepLog := stubSlinitctl(t, 0)
+	m := &manager{inhibitors: newInhibitRegistry()}
+	client := addDirect(t, m.inhibitors, "shutdown", "delay")
+	if err := m.shutdown("poweroff"); err != nil {
+		t.Fatal(err)
+	}
+	err := m.sleep(sleepVerb{"Suspend", "mem"})
+	if err == nil || err.Name != "org.freedesktop.login1.OperationInProgress" {
+		t.Errorf("sleep during a shutdown: %v, want OperationInProgress", err)
+	}
+	if readArgs(sleepLog) != "" {
+		t.Error("the sleep reached PID 1")
+	}
+	client.Close()
+	waitUntil(t, 5*time.Second, "the shutdown", func() bool { return readArgs(log) != "" })
+
+	m2 := &manager{inhibitors: newInhibitRegistry()}
+	m2.mu.Lock()
+	m2.sleeping = true
+	m2.mu.Unlock()
+	if err := m2.shutdown("reboot"); err == nil || err.Name != "org.freedesktop.login1.OperationInProgress" {
+		t.Errorf("shutdown during a sleep: %v, want OperationInProgress", err)
+	}
+}

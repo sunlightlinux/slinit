@@ -150,6 +150,7 @@ func (m *manager) ScheduleShutdown(sender dbus.Sender, kind string, usec uint64)
 			[]any{fmt.Sprintf("PID 1 refused to schedule the %s (reply %d)", kind, rply)})
 	}
 	m.noteUserPower(sender, "scheduled "+verb)
+	m.scheduledShutdownChanged()
 	return nil
 }
 
@@ -169,7 +170,11 @@ func (m *manager) CancelScheduledShutdown(sender dbus.Sender) (bool, *dbus.Error
 	if err != nil {
 		return false, dbus.NewError("org.freedesktop.DBus.Error.Failed", []any{err.Error()})
 	}
-	return rply == control.RplyACK, nil
+	if rply != control.RplyACK {
+		return false, nil
+	}
+	m.scheduledShutdownChanged()
+	return true, nil
 }
 
 // queryScheduled asks PID 1 what is scheduled. ok is false when nothing
@@ -189,6 +194,20 @@ func queryScheduled() (ScheduledShutdown, bool) {
 		Type: name,
 		USec: uint64(time.Now().Add(remaining).UnixMicro()),
 	}, true
+}
+
+// scheduledShutdownChanged emits PropertiesChanged for ScheduledShutdown
+// after a change made through this daemon, so a client caching the
+// property (GDBusProxy) sees it. One made with slinitctl is not
+// signalled.
+func (m *manager) scheduledShutdownChanged() {
+	if m.conn == nil {
+		return
+	}
+	sched, _ := queryScheduled()
+	_ = m.conn.Emit(dbus.ObjectPath(objPath),
+		"org.freedesktop.DBus.Properties.PropertiesChanged",
+		iface, map[string]dbus.Variant{"ScheduledShutdown": dbus.MakeVariant(sched)}, []string{})
 }
 
 // SetWallMessage sets WallMessage and EnableWallMessages in one call, as

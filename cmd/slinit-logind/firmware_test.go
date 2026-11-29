@@ -68,9 +68,15 @@ func TestSetRebootToFirmwareSetupKeepsOtherBits(t *testing.T) {
 	}
 }
 
-// No OsIndications yet: it is created.
+// No OsIndications yet: setting creates it; clearing writes nothing.
 func TestSetRebootToFirmwareSetupCreates(t *testing.T) {
 	fakeEFI(t, 0x1, nil)
+	if err := setRebootToFirmwareSetup(false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(efiVarPath("OsIndications")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("clearing an absent request created the variable")
+	}
 	if err := setRebootToFirmwareSetup(true); err != nil {
 		t.Fatal(err)
 	}

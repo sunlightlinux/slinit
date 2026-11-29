@@ -18,7 +18,6 @@ func TestShallKill(t *testing.T) {
 		{"default", buttonConfig{}, "alice", false},
 		{"KillUserProcesses", buttonConfig{KillUserProcesses: true}, "alice", true},
 		{"root excluded by default", buttonConfig{KillUserProcesses: true}, "root", false},
-		{"explicit empty exclude kills root", buttonConfig{KillUserProcesses: true, KillExcludeUsers: []string{}}, "root", true},
 		{"excluded", buttonConfig{KillUserProcesses: true, KillExcludeUsers: []string{"alice"}}, "alice", false},
 		{"only-users wins over the flag", buttonConfig{KillOnlyUsers: []string{"bob"}}, "bob", true},
 		{"not in only-users", buttonConfig{KillUserProcesses: true, KillOnlyUsers: []string{"bob"}}, "alice", false},
@@ -32,12 +31,18 @@ func TestShallKill(t *testing.T) {
 
 func TestCleanupConfig(t *testing.T) {
 	c := defaultButtonConfig()
-	c.parse("[Login]\nKillUserProcesses=yes\nRemoveIPC=on\nKillOnlyUsers=a b\nKillExcludeUsers=\n", "t")
-	if !c.KillUserProcesses || !c.RemoveIPC || len(c.KillOnlyUsers) != 2 {
+	c.parse("[Login]\nKillUserProcesses=yes\nRemoveIPC=on\nKillOnlyUsers=a b\nKillOnlyUsers=c\n"+
+		"KillExcludeUsers=bob\nKillExcludeUsers=\n", "t")
+	if !c.KillUserProcesses || !c.RemoveIPC {
 		t.Errorf("parsed %+v", c)
 	}
-	if c.KillExcludeUsers == nil || len(c.KillExcludeUsers) != 0 {
-		t.Errorf("an empty KillExcludeUsers= must read as set and empty, got %#v", c.KillExcludeUsers)
+	// Repeats append, as systemd's string lists do.
+	if len(c.KillOnlyUsers) != 3 {
+		t.Errorf("KillOnlyUsers = %v, want a b c", c.KillOnlyUsers)
+	}
+	// An empty assignment resets the list, and unset still spares root.
+	if c.KillExcludeUsers != nil || c.shallKill("root") {
+		t.Errorf("KillExcludeUsers= then %#v; root killed: %v", c.KillExcludeUsers, c.shallKill("root"))
 	}
 	c = defaultButtonConfig()
 	c.parse("[Login]\nRemoveIPC=perhaps\n", "t")

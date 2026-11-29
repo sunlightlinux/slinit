@@ -54,13 +54,15 @@ func (m *manager) sleep(v sleepVerb) *dbus.Error {
 				v.method, in.Who, in.PID, in.UID, in.Why)})
 	}
 	m.mu.Lock()
-	busy := m.sleeping
-	m.sleeping = true
+	busy := m.sleeping || m.preparingForShutdown
+	if !busy {
+		m.sleeping = true
+	}
 	m.mu.Unlock()
 	if busy {
 		return dbus.NewError("org.freedesktop.login1.OperationInProgress",
 			[]interface{}{fmt.Sprintf(
-				"A sleep operation is already in progress, refusing requested %s operation.",
+				"A shutdown or sleep operation is already in progress, refusing requested %s operation.",
 				v.method)})
 	}
 	defer func() {

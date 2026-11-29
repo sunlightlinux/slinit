@@ -100,8 +100,9 @@ and dropped and every one of them read false.
   without a keystroke, read from the terminal's access time, as
   systemd-logind reads it.
 - A user or a seat is idle when all of its sessions are, since the
-  latest of them went idle. The manager is too, and also with no
-  session at all — but never while a *block* lock on *idle* is held.
+  latest of them went idle; background and manager sessions, which
+  nobody sits in front of, are left out, as in systemd. The manager is
+  too, and also with no session at all — but never while a *block* lock on *idle* is held.
 
 *IdleSinceHint* is when the state last changed, so repeating a hint does
 not move it. The session, user and seat properties emit
@@ -403,8 +404,9 @@ session.
 Enforcement covers sleep, shutdown and the key handlers below: a *delay*
 lock on *shutdown* holds back a power-off, reboot or halt asked of this
 daemon, and a *block* lock refuses one asked for by a user other than
-root (see **Who may call what**). *idle* locks are recorded and reported;
-**loginctl list-inhibitors** shows them.
+root (see **Who may call what**). A *block* lock on *idle* keeps the
+machine from counting as idle (see **Idleness**). **loginctl
+list-inhibitors** shows every lock.
 
 # CONFIGURATION
 

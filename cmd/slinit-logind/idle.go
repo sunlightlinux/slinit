@@ -22,7 +22,7 @@ import (
 //
 // The aggregates are systemd's (manager_get_idle_hint and friends): a
 // user, a seat or the whole machine is idle when every one of its
-// sessions is, and has been since the latest of them went idle. The
+// sessions that can be idle is (background sessions are left out), and has been since the latest of them went idle. The
 // machine is also idle with no session at all — which is what lets a
 // headless box suspend — and never while a block lock on "idle" is held.
 
@@ -119,6 +119,18 @@ func (m *manager) sessionIdle(rec SessionRecord, now time.Time) (bool, time.Time
 	return ttyIdle(rec.TTY, now)
 }
 
+// classCanIdle is systemd's SESSION_CLASS_CAN_IDLE: a session someone
+// sits in front of. A background or manager session has nobody to be
+// idle, and counting it would keep the machine from ever idling while a
+// cron job's session is open.
+func classCanIdle(class string) bool {
+	switch class {
+	case "", "user", "user-early", "user-incomplete", "greeter", "lock-screen":
+		return true
+	}
+	return false
+}
+
 // ttyIdle reads a terminal's idleness from its atime, which the kernel
 // moves on every read, i.e. every keystroke. The "since" of an idle
 // terminal is when the threshold passed, as in systemd.
@@ -146,6 +158,9 @@ func ttyIdle(tty string, now time.Time) (bool, time.Time) {
 func (m *manager) aggregateIdle(recs []SessionRecord, now time.Time) (bool, time.Time) {
 	idle, since := true, time.Time{}
 	for _, r := range recs {
+		if !classCanIdle(r.Class) {
+			continue
+		}
 		ih, ts := m.sessionIdle(r, now)
 		if !ih {
 			return false, ts

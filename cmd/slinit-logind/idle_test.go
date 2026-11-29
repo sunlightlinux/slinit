@@ -225,3 +225,18 @@ func TestListSessionsEx(t *testing.T) {
 		t.Errorf("signature %s, want systemd's a(sussussbto)", sig)
 	}
 }
+
+// A background session (a cron job's, say) has nobody to be idle and
+// does not hold the machine awake.
+func TestBackgroundSessionDoesNotBlockIdle(t *testing.T) {
+	now := idleWorld(t)
+	m := &manager{inhibitors: newInhibitRegistry()}
+	putSession(t, SessionRecord{ID: "c1", UserID: 0, Class: "background"})
+	if idle, _ := m.managerIdle(*now); !idle {
+		t.Error("a background session kept the machine from idling")
+	}
+	putSession(t, SessionRecord{ID: "c2", UserID: 1000, Type: "wayland"})
+	if idle, _ := m.managerIdle(*now); idle {
+		t.Error("a busy user session did not keep it awake")
+	}
+}

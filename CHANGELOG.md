@@ -38,7 +38,10 @@ verified with `git tag -v`.
   the warning is withdrawn with `PrepareForShutdown(false)`; that refusal
   used to be lost, since `slinit-shutdown` was started and never waited
   for. A second request while one is under way is refused with
-  `OperationInProgress`. The three signals are now listed in the
+  `OperationInProgress`, and so is a sleep during a shutdown or a
+  shutdown during a sleep, as systemd's single delayed action refuses
+  them (a lid closed while a shutdown waited on delay locks used to
+  suspend the machine halfway down). The three signals are now listed in the
   manager's introspection data, with `SeatRemoved`.
 - **`ScheduleShutdown`, `CancelScheduledShutdown` and `SetWallMessage` on
   login1, served by PID 1's scheduler.** `slinit-logind` answered all
@@ -64,7 +67,8 @@ verified with `git tag -v`.
   `ignore`. `SetIdleHint` on a text session is refused with `NotSupported`,
   as in systemd. A property write of `IdleHint` takes the same path, and
   the `self`/`auto` session paths report the live hints instead of
-  "not idle, not locked". `logind.conf` timeouts also accept systemd's
+  "not idle, not locked" (and store a `LockedHint` written there, which
+  they used to drop). Background sessions do not count, as in systemd. `logind.conf` timeouts also accept systemd's
   time spans (`30min`).
 - **`enable-linger` is kept, and logind.conf's logout clean-up is read.**
   `SetUserLinger` answered success and stored nothing; linger is now an

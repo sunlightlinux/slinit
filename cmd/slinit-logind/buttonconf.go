@@ -189,9 +189,9 @@ func (c *buttonConfig) parse(text, path string) {
 		case "RemoveIPC":
 			c.RemoveIPC = c.boolean(value, key, where, c.RemoveIPC)
 		case "KillOnlyUsers":
-			c.KillOnlyUsers = strings.Fields(value)
+			c.KillOnlyUsers = strvAssign(c.KillOnlyUsers, value)
 		case "KillExcludeUsers":
-			c.KillExcludeUsers = append([]string{}, strings.Fields(value)...)
+			c.KillExcludeUsers = strvAssign(c.KillExcludeUsers, value)
 		}
 	}
 
@@ -221,6 +221,17 @@ func (c *buttonConfig) action(value, key, where string) buttonAction {
 // seconds accepts a bare number of seconds, systemd's shorthand for this
 // family of keys, and also a Go duration so "500ms" is not a parse
 // error for someone who tries it.
+// strvAssign is systemd's config_parse_strv: an empty assignment resets
+// the list (to unset, so KillExcludeUsers= falls back to "root"), and a
+// repeated key appends.
+func strvAssign(cur []string, value string) []string {
+	f := strings.Fields(value)
+	if len(f) == 0 {
+		return nil
+	}
+	return append(cur, f...)
+}
+
 // boolean reads systemd's booleans; anything else keeps the fallback.
 func (c *buttonConfig) boolean(value, key, where string, fallback bool) bool {
 	switch strings.ToLower(value) {

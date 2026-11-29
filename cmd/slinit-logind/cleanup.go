@@ -54,6 +54,21 @@ func (c *buttonConfig) shallKill(user string) bool {
 	return c.KillUserProcesses
 }
 
+// removeIPCAfterLogout runs removeIPC for a user whose last session has
+// just ended, off the caller's path but under sessionMu, and only if the
+// user has still no session: a quick re-login between the logout and
+// this goroutine would otherwise lose the segments its new session's
+// compositor or sound server has just made. Holding sessionMu keeps a
+// new session from opening while the removal runs.
+func (m *manager) removeIPCAfterLogout(uid uint32) {
+	sessionMu.Lock()
+	defer sessionMu.Unlock()
+	if userHasOtherSessionsLocked(uid, "") {
+		return
+	}
+	removeIPC(uid)
+}
+
 // removeIPC removes what uid owns of SysV IPC, POSIX shared memory and
 // POSIX message queues, as systemd's clean_ipc_by_uid. Failures are
 // reported and skipped: a segment that will not go is no reason to

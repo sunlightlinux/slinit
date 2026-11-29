@@ -79,7 +79,9 @@ func setRebootToFirmwareSetup(on bool) error {
 	if on {
 		want |= osIndicationsFWUI
 	}
-	if want == cur && err == nil {
+	if want == cur {
+		// Already as asked, or nothing to clear in a variable that does
+		// not exist: no write.
 		return nil
 	}
 

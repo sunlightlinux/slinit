@@ -632,7 +632,7 @@ func (m *manager) endSession(id string, stopped bool) *dbus.Error {
 		// The user's last session: their IPC goes too, if asked, unless
 		// they linger or are a system user (systemd's user_finalize).
 		if cfg.RemoveIPC && rec.UserID > systemUIDMax && !userLingers(rec.UserName) {
-			go removeIPC(rec.UserID)
+			go m.removeIPCAfterLogout(rec.UserID)
 		}
 	}
 	// Devices the session's compositor was handed: close our copies so

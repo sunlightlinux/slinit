@@ -44,10 +44,12 @@ var shutdownKind = map[string]string{
 
 // shutdown runs the handshake for one shutdown verb.
 //
-// One at a time: a second request while one is preparing is refused
-// with OperationInProgress, as systemd-logind refuses it ("There's
-// already a shutdown or sleep operation in progress"). The first one
-// has already warned everybody and is on its way.
+// One at a time, shutdown and sleep together, as systemd-logind keeps a
+// single delayed action for both: a request while a shutdown is
+// preparing or a sleep is under way is refused with OperationInProgress.
+// Otherwise a lid closed during the shutdown's delay wait would suspend
+// the machine halfway down, and a power key pressed during a sleep's
+// would shut it down under the suspend.
 func (m *manager) shutdown(verb string) *dbus.Error {
 	kind, ok := shutdownKind[verb]
 	if !ok {
@@ -63,7 +65,7 @@ func (m *manager) shutdown(verb string) *dbus.Error {
 	}
 
 	m.mu.Lock()
-	busy := m.preparingForShutdown
+	busy := m.preparingForShutdown || m.sleeping
 	if !busy {
 		m.preparingForShutdown = true
 		m.shutdownType = kind
@@ -71,7 +73,7 @@ func (m *manager) shutdown(verb string) *dbus.Error {
 	m.mu.Unlock()
 	if busy {
 		return dbus.NewError("org.freedesktop.login1.OperationInProgress",
-			[]any{"There's already a shutdown operation in progress, refusing requested " + verb + " operation."})
+			[]any{"There's already a shutdown or sleep operation in progress, refusing requested " + verb + " operation."})
 	}
 
 	m.announceShutdown(true, kind)
