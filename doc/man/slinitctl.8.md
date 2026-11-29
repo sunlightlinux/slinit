@@ -785,8 +785,11 @@ service name or rejected.
 :   Put the system to sleep. Default *STATE* is **mem**
     (suspend-to-RAM, ACPI S3). Other kernel values: **freeze**
     (suspend-to-idle, s2idle), **standby** (power-on suspend, S1),
-    **disk** (hibernate, S4 — successful hibernate does not return).
-    The state is validated against the kernel-advertised list in
+    **disk** (hibernate, S4 — successful hibernate does not return),
+    and **hybrid** (since 4.6.0: hibernate with */sys/power/disk* set to
+    *suspend* for the duration, so the image is written and the machine
+    then suspends to RAM; it wakes from RAM, or from the image if power
+    was lost). The state is validated against the kernel-advertised list in
     */sys/power/state* so an unsupported target produces a clear
     error rather than an opaque EINVAL. Blocks until wake
     (freeze/standby/mem). finit-parity (`initctl suspend`).

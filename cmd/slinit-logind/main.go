@@ -173,6 +173,10 @@ type manager struct {
 	idle     map[string]idleState
 	lastIdle idleProps
 
+	// sleepCfg is sleep.conf, read once at start (sleepconf.go); nil
+	// is the defaults, so a manager built in a test sleeps as before.
+	sleepCfg *sleepConfig
+
 	// sleeping is set while a sleep handshake runs, so another one asked
 	// for meanwhile is refused (sleep.go). Guarded by mu.
 	sleeping bool
@@ -565,24 +569,20 @@ func (m *manager) Halt(sender dbus.Sender, interactive bool) *dbus.Error {
 	return m.shutdownAs(sender, "halt", interactive)
 }
 func (m *manager) Suspend(sender dbus.Sender, interactive bool) *dbus.Error {
-	return m.sleepAs(sender, sleepVerb{"Suspend", "mem"}, interactive)
+	return m.sleepAs(sender, m.suspendVerb("Suspend"), interactive)
 }
 func (m *manager) Hibernate(sender dbus.Sender, interactive bool) *dbus.Error {
 	return m.sleepAs(sender, sleepVerb{"Hibernate", "disk"}, interactive)
 }
 
-// HybridSleep and SuspendThenHibernate are each reported as their
-// nearest single kernel state rather than emulated. A real hybrid sleep
-// writes the image and then suspends to RAM, and
-// suspend-then-hibernate needs an RTC alarm to come back and finish the
-// job — neither is a single write, and claiming them while doing
-// something else is how a laptop loses work. Honest aliases until the
-// two-stage machinery exists.
+// HybridSleep and SuspendThenHibernate do what their names say
+// (sleepconf.go): PID 1's "hybrid" state, and a suspend that hibernates
+// when the RTC alarm wakes it.
 func (m *manager) HybridSleep(sender dbus.Sender, interactive bool) *dbus.Error {
-	return m.sleepAs(sender, sleepVerb{"HybridSleep", "disk"}, interactive)
+	return m.sleepAs(sender, sleepVerb{"HybridSleep", "hybrid"}, interactive)
 }
 func (m *manager) SuspendThenHibernate(sender dbus.Sender, interactive bool) *dbus.Error {
-	return m.sleepAs(sender, sleepVerb{"SuspendThenHibernate", "mem"}, interactive)
+	return m.sleepAs(sender, sleepVerb{"SuspendThenHibernate", sthState}, interactive)
 }
 
 // *WithFlags variants — systemd 246+ / elogind 246+ shape. GDM and
@@ -601,16 +601,16 @@ func (m *manager) HaltWithFlags(sender dbus.Sender, flags uint64) *dbus.Error {
 	return m.shutdownAs(sender, "halt", flags&sdLogindInteractive != 0)
 }
 func (m *manager) SuspendWithFlags(sender dbus.Sender, flags uint64) *dbus.Error {
-	return m.sleepAs(sender, sleepVerb{"Suspend", "mem"}, flags&sdLogindInteractive != 0)
+	return m.sleepAs(sender, m.suspendVerb("Suspend"), flags&sdLogindInteractive != 0)
 }
 func (m *manager) HibernateWithFlags(sender dbus.Sender, flags uint64) *dbus.Error {
 	return m.sleepAs(sender, sleepVerb{"Hibernate", "disk"}, flags&sdLogindInteractive != 0)
 }
 func (m *manager) HybridSleepWithFlags(sender dbus.Sender, flags uint64) *dbus.Error {
-	return m.sleepAs(sender, sleepVerb{"HybridSleep", "disk"}, flags&sdLogindInteractive != 0)
+	return m.sleepAs(sender, sleepVerb{"HybridSleep", "hybrid"}, flags&sdLogindInteractive != 0)
 }
 func (m *manager) SuspendThenHibernateWithFlags(sender dbus.Sender, flags uint64) *dbus.Error {
-	return m.sleepAs(sender, sleepVerb{"SuspendThenHibernate", "mem"}, flags&sdLogindInteractive != 0)
+	return m.sleepAs(sender, sleepVerb{"SuspendThenHibernate", sthState}, flags&sdLogindInteractive != 0)
 }
 
 // Sleep is the systemd 253+ dispatcher — the client asks the daemon
@@ -619,10 +619,10 @@ func (m *manager) SuspendThenHibernateWithFlags(sender dbus.Sender, flags uint64
 // writing sysfs directly, which made it a third door past the
 // inhibitors and the PrepareForSleep announcement.
 func (m *manager) Sleep(sender dbus.Sender, flags uint64) *dbus.Error {
-	return m.sleepAs(sender, sleepVerb{"Sleep", "mem"}, flags&sdLogindInteractive != 0)
+	return m.sleepAs(sender, m.suspendVerb("Sleep"), flags&sdLogindInteractive != 0)
 }
 func (m *manager) CanSleep(sender dbus.Sender) (string, *dbus.Error) {
-	return m.canAnswer(sender, probeSleep("mem"), "Sleep"), nil
+	return m.canAnswer(sender, m.sleepCapability("Sleep"), "Sleep"), nil
 }
 
 // Reload is called by `loginctl reload` (used e.g. by
@@ -677,16 +677,16 @@ func (m *manager) CanHalt(sender dbus.Sender) (string, *dbus.Error) {
 	return m.canAnswer(sender, probeShutdown(), "halt"), nil
 }
 func (m *manager) CanSuspend(sender dbus.Sender) (string, *dbus.Error) {
-	return m.canAnswer(sender, probeSleep("mem"), "Suspend"), nil
+	return m.canAnswer(sender, m.sleepCapability("Suspend"), "Suspend"), nil
 }
 func (m *manager) CanHibernate(sender dbus.Sender) (string, *dbus.Error) {
-	return m.canAnswer(sender, probeSleep("disk"), "Hibernate"), nil
+	return m.canAnswer(sender, m.sleepCapability("Hibernate"), "Hibernate"), nil
 }
 func (m *manager) CanHybridSleep(sender dbus.Sender) (string, *dbus.Error) {
-	return m.canAnswer(sender, probeSleep("disk"), "HybridSleep"), nil
+	return m.canAnswer(sender, m.sleepCapability("HybridSleep"), "HybridSleep"), nil
 }
 func (m *manager) CanSuspendThenHibernate(sender dbus.Sender) (string, *dbus.Error) {
-	return m.canAnswer(sender, probeSleep("mem"), "SuspendThenHibernate"), nil
+	return m.canAnswer(sender, m.sleepCapability("SuspendThenHibernate"), "SuspendThenHibernate"), nil
 }
 
 // Inhibit takes (what, who, why, mode) and returns a descriptor the
@@ -822,7 +822,13 @@ func canShutdown() string {
 // we advertise "na" instead of lying about a state the kernel
 // refuses to enter.
 func canSleep(state string) string {
-	b, err := os.ReadFile("/sys/power/state")
+	switch state {
+	case "hybrid":
+		return canHybrid()
+	case sthState:
+		return canSuspendThenHibernate()
+	}
+	b, err := os.ReadFile(powerStatePath)
 	if err != nil {
 		return "na"
 	}
@@ -966,6 +972,11 @@ func main() {
 	// to decide whether logind already owns the keys.
 	m.buttons = loadButtonConfig()
 	for _, warn := range m.buttons.Warnings {
+		fmt.Fprintf(os.Stderr, "slinit-logind: %s\n", warn)
+	}
+	sc := loadSleepConfig()
+	m.sleepCfg = &sc
+	for _, warn := range sc.Warnings {
 		fmt.Fprintf(os.Stderr, "slinit-logind: %s\n", warn)
 	}
 

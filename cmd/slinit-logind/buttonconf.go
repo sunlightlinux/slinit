@@ -295,13 +295,13 @@ func (m *manager) doAction(action buttonAction) *dbus.Error {
 	case actionHalt:
 		return m.shutdown("halt")
 	case actionSuspend:
-		return m.sleep(sleepVerb{"Suspend", "mem"})
+		return m.sleep(m.suspendVerb("Suspend"))
 	case actionHibernate:
 		return m.sleep(sleepVerb{"Hibernate", "disk"})
 	case actionHybridSleep:
-		return m.sleep(sleepVerb{"HybridSleep", "disk"})
+		return m.sleep(sleepVerb{"HybridSleep", "hybrid"})
 	case actionSuspendThenHibernate:
-		return m.sleep(sleepVerb{"SuspendThenHibernate", "mem"})
+		return m.sleep(sleepVerb{"SuspendThenHibernate", sthState})
 	}
 	return nil
 }

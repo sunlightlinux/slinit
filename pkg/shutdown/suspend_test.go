@@ -104,3 +104,53 @@ func TestSetRebootDelay(t *testing.T) {
 		t.Errorf("SetRebootDelay(3s) = %v, want 3s", rebootDelay)
 	}
 }
+
+// Hybrid sleep is hibernation with /sys/power/disk set to "suspend" for
+// the duration: the kernel is asked for "disk", the mode is "suspend"
+// while the hook and the write run, and the previous mode comes back.
+func TestSuspend_Hybrid(t *testing.T) {
+	dir := t.TempDir()
+	state := filepath.Join(dir, "state")
+	disk := filepath.Join(dir, "disk")
+	seen := filepath.Join(dir, "seen")
+	hook := filepath.Join(dir, "hook")
+	for p, v := range map[string]string{
+		state: "freeze mem disk\n",
+		disk:  "[platform] shutdown reboot suspend\n",
+		hook:  "#!/bin/sh\n[ \"$1\" = pre ] && { echo \"$2\"; cat " + disk + "; } > " + seen + "\nexit 0\n",
+	} {
+		if err := os.WriteFile(p, []byte(v), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	origS, origD, origH := powerStatePath, powerDiskPath, sleepHookPaths
+	powerStatePath, powerDiskPath, sleepHookPaths = state, disk, []string{hook}
+	t.Cleanup(func() { powerStatePath, powerDiskPath, sleepHookPaths = origS, origD, origH })
+
+	if err := Suspend("hybrid", nil); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(state); string(b) != "disk" {
+		t.Errorf("kernel asked for %q, want disk", b)
+	}
+	if b, _ := os.ReadFile(seen); string(b) != "hybrid-sleep\nsuspend" {
+		t.Errorf("during the sleep the hook saw %q, want operation hybrid-sleep and mode suspend", b)
+	}
+	if b, _ := os.ReadFile(disk); string(b) != "platform" {
+		t.Errorf("mode after = %q, want platform restored", b)
+	}
+
+	// A kernel without the suspend mode refuses hybrid up front.
+	if err := os.WriteFile(disk, []byte("[platform] shutdown\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(state, []byte("freeze mem disk\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := Suspend("hybrid", nil); err == nil {
+		t.Error("hybrid sleep without a suspend mode was attempted")
+	}
+	if b, _ := os.ReadFile(state); string(b) != "freeze mem disk\n" {
+		t.Errorf("the refused request wrote %q", b)
+	}
+}

@@ -116,6 +116,20 @@ verified with `git tag -v`.
   which lets a seatless (ssh) session do it too. The `self` and `auto`
   session paths, which gnome-settings-daemon calls it on, carry it, and a
   test now keeps those paths answering every session method.
+- **Real hybrid sleep and suspend-then-hibernate, and `sleep.conf`.**
+  `HybridSleep` and `SuspendThenHibernate` were honest aliases for
+  hibernate and suspend. Hybrid sleep now asks PID 1 for a new `hybrid`
+  state (also `slinitctl suspend hybrid`): hibernation with
+  `/sys/power/disk` set to `suspend` for the duration, so the image is
+  written and the machine suspends to RAM, the sleep hook running around
+  it with operation `hybrid-sleep`. Suspend-then-hibernate suspends with
+  the RTC alarm set to `HibernateDelaySec=` and hibernates if the alarm
+  woke the machine. `sleep.conf` (`/etc/slinit/sleep.conf`, else
+  elogind's) is read: `AllowSuspend=`, `AllowHibernation=`,
+  `AllowHybridSleep=`, `AllowSuspendThenHibernate=` take a sleep off the
+  menu (`na`, and refused), `SuspendState=` picks the suspend state
+  (default `mem standby freeze`, the first the kernel offers, where it
+  was always `mem`), `HibernateDelaySec=` defaults to 2 hours.
 - **`ListSessionsEx`**, systemd 256's `ListSessions` with each session's
   leader, class, TTY and idleness, which newer `loginctl` asks first.
 - **`Seat.SwitchToNext` and `SwitchToPrevious` switch.** They answered

@@ -47,6 +47,10 @@ type sleepVerb struct {
 // one's PrepareForSleep(false) was announced while the second was still
 // under way.
 func (m *manager) sleep(v sleepVerb) *dbus.Error {
+	if !m.sleepConf().sleepAllowed(v.method) {
+		return dbus.NewError("org.freedesktop.login1.SleepVerbNotSupported",
+			[]any{fmt.Sprintf("Sleep verb %q is disabled by configuration", v.method)})
+	}
 	if in := m.inhibitors.blockedBy("sleep"); in != nil {
 		return dbus.NewError("org.freedesktop.login1.BlockedByInhibitorLock",
 			[]interface{}{fmt.Sprintf(
@@ -81,7 +85,12 @@ func (m *manager) sleep(v sleepVerb) *dbus.Error {
 			"proceeding with %s\n", delayMax, v.method)
 	}
 
-	err := suspendViaInit(v.state)
+	var err *dbus.Error
+	if v.state == sthState {
+		err = m.suspendThenHibernate(m.sleepConf().suspendState(), m.sleepConf().HibernateDelay)
+	} else {
+		err = suspendViaInit(v.state)
+	}
 
 	// Always announced, even when the request failed, so a locker that
 	// locked on the way in is not left believing a sleep is still

@@ -74,6 +74,8 @@ func logindSleepMethod(state string) (string, bool) {
 		return "Suspend", true
 	case "disk":
 		return "Hibernate", true
+	case "hybrid":
+		return "HybridSleep", true
 	default:
 		return "", false
 	}

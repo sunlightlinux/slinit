@@ -28,7 +28,15 @@ var suspendAllowedStates = map[string]struct{}{
 	"standby": {}, // power-on suspend
 	"mem":     {}, // suspend-to-RAM (s3)
 	"disk":    {}, // hibernate (s4). Does not return on success.
+	// hybrid is not a kernel token: it is hibernation with
+	// /sys/power/disk set to "suspend", so the kernel writes the image
+	// and then suspends to RAM instead of powering off. The machine
+	// wakes from RAM if the battery lasts, from the image if not.
+	"hybrid": {},
 }
+
+// powerDiskPath is the hibernation mode selector. A var for tests.
+var powerDiskPath = "/sys/power/disk"
 
 // sleepHookPaths is where a pre/post sleep hook is looked for, first
 // match wins. Same shape as shutdownHookPaths and deliberately a single
@@ -65,20 +73,31 @@ func Suspend(state string, logger *logging.Logger) error {
 		state = "mem"
 	}
 	if _, ok := suspendAllowedStates[state]; !ok {
-		return fmt.Errorf("suspend: unknown state %q (want freeze|standby|mem|disk)", state)
+		return fmt.Errorf("suspend: unknown state %q (want freeze|standby|mem|disk|hybrid)", state)
+	}
+	kernelState := state
+	if state == "hybrid" {
+		kernelState = "disk"
 	}
 	// Read supported states to give a specific error when the
 	// kernel isn't configured for the requested mode (e.g. mem on
 	// a board without S3 support). Best-effort: if the read fails,
 	// fall through to the write and let the kernel produce EINVAL.
 	if data, err := os.ReadFile(powerStatePath); err == nil {
-		if !stateIsSupported(state, string(data)) {
+		if !stateIsSupported(kernelState, string(data)) {
 			return fmt.Errorf("suspend: kernel does not support %q (supported: %q)",
 				state, strings.TrimSpace(string(data)))
 		}
 	}
+	if state == "hybrid" {
+		restore, err := setDiskMode("suspend")
+		if err != nil {
+			return fmt.Errorf("suspend: hybrid sleep: %w", err)
+		}
+		defer restore()
+	}
 	runSleepHook("pre", state, logger)
-	err := os.WriteFile(powerStatePath, []byte(state), 0)
+	err := os.WriteFile(powerStatePath, []byte(kernelState), 0)
 	// The post hook runs even when the write failed, so a pre hook that
 	// stopped something always gets its counterpart. Scripts tell the
 	// two apart by $1.
@@ -93,10 +112,46 @@ func Suspend(state string, logger *logging.Logger) error {
 // systemd passes its system-sleep scripts, so a script copied from
 // /usr/lib/systemd/system-sleep/ reads the argument it expects.
 func sleepOperationArg(state string) string {
-	if state == "disk" {
+	switch state {
+	case "disk":
 		return "hibernate"
+	case "hybrid":
+		return "hybrid-sleep"
 	}
 	return "suspend"
+}
+
+// setDiskMode selects a hibernation mode in /sys/power/disk and returns
+// what puts the previous one back. The file lists the modes the kernel
+// offers with the current one in brackets, "[platform] shutdown reboot
+// suspend"; a mode it does not list is refused here rather than by an
+// EINVAL from the write.
+func setDiskMode(mode string) (func(), error) {
+	b, err := os.ReadFile(powerDiskPath)
+	if err != nil {
+		return nil, err
+	}
+	prev, offered := "", false
+	for _, tok := range strings.Fields(string(b)) {
+		name := strings.Trim(tok, "[]")
+		if name == mode {
+			offered = true
+		}
+		if strings.HasPrefix(tok, "[") {
+			prev = name
+		}
+	}
+	if !offered {
+		return nil, fmt.Errorf("kernel offers no %q hibernation mode (%s)", mode, strings.TrimSpace(string(b)))
+	}
+	if err := os.WriteFile(powerDiskPath, []byte(mode), 0); err != nil {
+		return nil, err
+	}
+	return func() {
+		if prev != "" && prev != mode {
+			_ = os.WriteFile(powerDiskPath, []byte(prev), 0)
+		}
+	}, nil
 }
 
 // runSleepHook invokes the sleep hook as `hook <phase> <operation>

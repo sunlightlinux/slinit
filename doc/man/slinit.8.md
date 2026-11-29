@@ -993,12 +993,16 @@ on the console:
 :   Run either side of a suspend or hibernate (since 2.5.1), first
     executable path wins. Invoked as
 
-        sleep-hook pre|post suspend|hibernate freeze|standby|mem|disk
+        sleep-hook pre|post suspend|hibernate|hybrid-sleep freeze|standby|mem|disk|hybrid
 
     The first two arguments are systemd's vocabulary, so a script
     copied from */usr/lib/systemd/system-sleep/* reads what it
     expects; the third is the raw kernel state for anything that
-    needs to tell suspend-to-idle from S3.
+    needs to tell suspend-to-idle from S3, or *hybrid* for a hybrid
+    sleep (since 4.6.0: hibernation with */sys/power/disk* set to
+    *suspend*, which the hook runs inside of). A suspend-then-hibernate
+    is a suspend and, if the RTC alarm ends it, a hibernate, each with
+    its own pair of calls.
 
     The *post* call is the first thing to run after the machine
     wakes, and runs even when the kernel write failed, so a *pre*

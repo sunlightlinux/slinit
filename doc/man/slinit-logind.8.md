@@ -346,12 +346,40 @@ writers of */sys/power/state* — this daemon, its *Sleep* dispatcher, and
 **slinitctl suspend** — so which door a request came through decided
 whether anything else happened. There is one now.
 
-*HybridSleep* and *SuspendThenHibernate* are accepted and performed as
-their nearest single kernel state, hibernate and suspend respectively.
-A real hybrid sleep writes an image and then suspends to RAM, and
-suspend-then-hibernate needs an RTC alarm to come back and finish; doing
-something else under those names is how a laptop loses work, so they are
-honest aliases rather than emulations.
+*HybridSleep* and *SuspendThenHibernate* do what their names say (since
+4.6.0; before, they were performed as hibernate and suspend). Hybrid
+sleep asks PID 1 for its *hybrid* state: the image is written, then the
+machine suspends to RAM instead of powering off, and wakes from RAM, or
+from the image if power was lost. Suspend-then-hibernate suspends with
+the RTC alarm (*/sys/class/rtc/rtc0/wakealarm*) set to
+**HibernateDelaySec**; if the alarm is what woke the machine, judged on
+the time suspended by *CLOCK_BOOTTIME*, it hibernates, and a user who
+wakes it first just has it back. *PrepareForSleep* brackets the whole
+operation once. *CanHybridSleep* needs hibernation and a *suspend* mode
+in */sys/power/disk*; *CanSuspendThenHibernate* a suspend state,
+hibernation and an RTC.
+
+## sleep.conf
+
+Read at start-up from the first of */etc/slinit/sleep.conf* and
+*/etc/elogind/sleep.conf* that exists, **[Sleep]** section, in systemd's
+format (since 4.6.0):
+
+**AllowSuspend**=, **AllowHibernation**=, **AllowHybridSleep**=,
+**AllowSuspendThenHibernate**=
+:   Whether each sleep is offered. A disallowed one answers *na* to its
+    *Can...* query and *org.freedesktop.login1.SleepVerbNotSupported* to
+    the call, before anything is announced. The last two default to
+    whether both suspend and hibernation are allowed, as in systemd.
+
+**SuspendState**=
+:   The kernel states a suspend may use, in order of preference; the
+    first one */sys/power/state* lists is used. Default *mem standby
+    freeze*.
+
+**HibernateDelaySec**=
+:   How long suspend-then-hibernate stays suspended. Default 2 hours,
+    systemd's when it cannot estimate the battery.
 
 ## Shutdown
 
