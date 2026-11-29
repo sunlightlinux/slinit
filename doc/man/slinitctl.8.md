@@ -277,9 +277,11 @@ service name or rejected.
 
 ### Status & queries
 
-**list** (alias **ls**)
+**list** (alias **ls**) [**\--failed**]
 :   List all loaded services and their state (started / stopped /
-    starting / stopping / failed).
+    starting / stopping / failed). **\--failed** lists only the services
+    that show a failure, each with its stop reason (since 4.6.0), as
+    **systemctl \--failed** does.
 
 **list-timers** (since 4.1.0)
 :   The loaded services with **start-on-calendar**, by the time each
@@ -387,6 +389,16 @@ service name or rejected.
     does (since 4.6.0). It reads the service directory (**-d**, else the
     system's or the user's) and never contacts the daemon, so it works
     before slinit runs, in a chroot or an image build.
+
+**is-system-running** [**\--wait**]
+:   Print the system's state in one word, as **systemctl
+    is-system-running** does (since 4.6.0): *starting* while the boot
+    service has not reached **STARTED**, *running* once it has and no
+    service shows a failure, *degraded* when one does (the failed
+    services are named on stderr unless **\--quiet**), *stopping* during
+    a shutdown. Exit 0 for *running* only. **\--wait** waits while the
+    answer is *starting*, which is how a script or a CI job waits for the
+    boot to finish.
 
 **is-failed** *service*
 :   Exit 0 iff *service* failed: its last start failed, or it is

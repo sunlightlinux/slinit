@@ -36,6 +36,7 @@ _slinitctl() {
         'is-started:Check if service is started'
         'is-active:Check if service is started (alias of is-started)'
         'is-enabled:Check if service is enabled at boot'
+        'is-system-running:Report starting, running, degraded or stopping'
         'try-restart:Restart service only if started'
         'is-failed:Check if service has failed'
         'is-newer-than:Compare service start times (exit 0 if A started after B)'

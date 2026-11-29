@@ -271,7 +271,13 @@ doneFlags:
 
 	switch command {
 	case "list", "ls":
-		err = cmdList(conn)
+		if slices.Contains(cmdArgs, "--failed") {
+			err = cmdListFailed(conn)
+		} else {
+			err = cmdList(conn)
+		}
+	case "is-system-running":
+		err = cmdIsSystemRunning(conn, cmdArgs)
 	case "list-timers":
 		err = cmdListTimers(conn, time.Now(), userMode || (!systemMode && os.Getuid() != 0))
 	case "run":
@@ -576,7 +582,7 @@ Options:
   --version                Show version
 
 Commands:
-  list                     List all loaded services
+  list [--failed]          List all loaded services, or only the failed ones
   list-timers              Loaded services started on a calendar, by next run
   start <service>          Start a service (marks active)
   wake <service>           Start without marking active
@@ -595,6 +601,8 @@ Commands:
   is-started <service>     Exit 0 if started, 1 otherwise (alias: is-active)
   is-failed <service>      Exit 0 if failed, 1 otherwise
   is-enabled <service>     Exit 0 if enabled to start at boot, 1 otherwise
+  is-system-running [--wait]
+                           starting|running|degraded|stopping; exit 0 if running
   try-restart <service>    Restart only if started (alias: condrestart)
   shutdown [type] [time]   Shutdown: type=halt|poweroff|reboot|kexec|softreboot
                            time=+N (min)|HH:MM, or 'now' to kill services
@@ -710,7 +718,8 @@ var commands = map[string]cmdArity{
 	"clean":         {min: 1, max: -1, usage: "Usage: slinitctl clean [--what=KIND[,KIND...]] <service>..."},
 	"is-older-than": {min: 2, max: 2, usage: "Usage: slinitctl is-older-than <file-a> <file-b>"},
 
-	"list": noArgs, "ls": noArgs, "reload-all": noArgs, "start-all": noArgs,
+	"list": noArgs, "ls": noArgs, "is-system-running": noArgs,
+	"reload-all": noArgs, "start-all": noArgs,
 	"active-profile": noArgs, "list-profiles": noArgs, "getallenv-global": noArgs,
 	"service-dirs": noArgs, "query-load-mech": noArgs, "load-mech": noArgs,
 	"list5": noArgs, "list-timers": noArgs, "graph": noArgs, "analyze": noArgs, "boot-time": noArgs,
@@ -6395,7 +6404,7 @@ const bashCompletion = `# Bash completion for slinitctl
 # Usage: eval "$(slinitctl completion bash)"
 
 _slinitctl_commands() {
-    echo "list ls start wake stop release restart status is-started is-active is-enabled try-restart condrestart is-failed is-newer-than is-older-than shutdown trigger untrigger signal pause continue cont once reload reload-all start-all reload-signal unload boot-time analyze catlog cat clean setenv unsetenv getallenv reset-env setenv-global unsetenv-global getallenv-global add-dep rm-dep unpin enable disable graph dependents query-name service-dirs load-mech list5 status5 attach platform completion"
+    echo "list ls start wake stop release restart status is-started is-active is-enabled is-system-running try-restart condrestart is-failed is-newer-than is-older-than shutdown trigger untrigger signal pause continue cont once reload reload-all start-all reload-signal unload boot-time analyze catlog cat clean setenv unsetenv getallenv reset-env setenv-global unsetenv-global getallenv-global add-dep rm-dep unpin enable disable graph dependents query-name service-dirs load-mech list5 status5 attach platform completion"
 }
 
 _slinitctl_services() {
@@ -6495,6 +6504,7 @@ _slinitctl() {
         'is-started:Check if started'
         'is-active:Check if service is started (alias of is-started)'
         'is-enabled:Check if service is enabled at boot'
+        'is-system-running:Report starting, running, degraded or stopping'
         'try-restart:Restart service only if started'
         'is-failed:Check if failed'
         'is-newer-than:Check if file A is newer than file B'
@@ -6580,7 +6590,7 @@ function __slinitctl_services
     slinitctl --system list 2>/dev/null | string replace -r '^\[.*\] ' '' | string replace -r ' \(.*' ''
 end
 
-set -l cmds list ls start wake stop release restart status is-started is-active is-enabled try-restart condrestart is-failed is-newer-than is-older-than shutdown trigger untrigger signal pause continue cont once reload reload-all start-all reload-signal unload boot-time analyze catlog cat clean setenv unsetenv getallenv reset-env setenv-global unsetenv-global getallenv-global add-dep rm-dep unpin enable disable graph dependents query-name service-dirs load-mech list5 status5 attach completion
+set -l cmds list ls start wake stop release restart status is-started is-active is-enabled is-system-running try-restart condrestart is-failed is-newer-than is-older-than shutdown trigger untrigger signal pause continue cont once reload reload-all start-all reload-signal unload boot-time analyze catlog cat clean setenv unsetenv getallenv reset-env setenv-global unsetenv-global getallenv-global add-dep rm-dep unpin enable disable graph dependents query-name service-dirs load-mech list5 status5 attach completion
 
 complete -c slinitctl -f
 complete -c slinitctl -n "not __fish_seen_subcommand_from $cmds" -s p -l socket-path -rF -d 'Socket path'
@@ -6593,11 +6603,11 @@ complete -c slinitctl -n "not __fish_seen_subcommand_from $cmds" -s q -l quiet -
 complete -c slinitctl -n "not __fish_seen_subcommand_from $cmds" -s h -l help -d 'Help'
 complete -c slinitctl -n "not __fish_seen_subcommand_from $cmds" -l version -d 'Version'
 
-for cmd in list ls start wake stop release restart status is-started is-active is-enabled try-restart condrestart is-failed is-newer-than is-older-than shutdown trigger untrigger signal pause continue cont once reload reload-all start-all reload-signal unload boot-time analyze catlog cat clean setenv unsetenv getallenv reset-env setenv-global unsetenv-global getallenv-global add-dep rm-dep unpin enable disable graph dependents query-name service-dirs load-mech list5 status5 attach completion
+for cmd in list ls start wake stop release restart status is-started is-active is-enabled is-system-running try-restart condrestart is-failed is-newer-than is-older-than shutdown trigger untrigger signal pause continue cont once reload reload-all start-all reload-signal unload boot-time analyze catlog cat clean setenv unsetenv getallenv reset-env setenv-global unsetenv-global getallenv-global add-dep rm-dep unpin enable disable graph dependents query-name service-dirs load-mech list5 status5 attach completion
     complete -c slinitctl -n "not __fish_seen_subcommand_from $cmds" -a $cmd
 end
 
-for cmd in start stop wake release restart status is-started is-active is-enabled try-restart condrestart is-failed trigger untrigger pause continue cont once reload reload-signal unload unpin enable disable query-name getallenv reset-env catlog cat clean dependents setenv unsetenv status5 attach
+for cmd in start stop wake release restart status is-started is-active is-enabled is-system-running try-restart condrestart is-failed trigger untrigger pause continue cont once reload reload-signal unload unpin enable disable query-name getallenv reset-env catlog cat clean dependents setenv unsetenv status5 attach
     complete -c slinitctl -n "__fish_seen_subcommand_from $cmd" -a '(__slinitctl_services)'
 end
 

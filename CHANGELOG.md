@@ -33,6 +33,10 @@ verified with `git tag -v`.
   prints `enabled` or `disabled` (exit 0, 1, or 4 for no such service)
   from the `waits-for.d` link on disk, without contacting the daemon, so
   it works in a chroot or image build; `is-active` is `is-started`.
+  `is-system-running` prints `starting`, `running`, `degraded` (naming
+  the failed services) or `stopping`, exit 0 for `running`, and
+  `--wait` waits out `starting`, so a script or CI job can wait for the
+  boot; `list --failed` lists only the failed services.
 - **`slinit-logind` announces a shutdown before it happens.** `PowerOff`,
   `Reboot` and `Halt`, and a power key bound to one of them, now emit
   `PrepareForShutdown(true)` and `PrepareForShutdownWithMetadata` (with the
