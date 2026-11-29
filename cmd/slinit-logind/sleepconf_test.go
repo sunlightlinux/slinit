@@ -51,7 +51,7 @@ func TestSleepDisallowedByConfig(t *testing.T) {
 	if got := m.sleepCapability("Suspend"); got != "yes" {
 		t.Errorf("Suspend capability %q", got)
 	}
-	err := m.sleep(sleepVerb{"Hibernate", "disk"})
+	err := m.sleep(sleepVerb{method: "Hibernate", state: "disk"})
 	if err == nil || err.Name != "org.freedesktop.login1.SleepVerbNotSupported" {
 		t.Errorf("Hibernate: %v", err)
 	}
@@ -63,7 +63,7 @@ func TestSleepDisallowedByConfig(t *testing.T) {
 func TestHybridSleepAsksForHybrid(t *testing.T) {
 	log := stubSlinitctl(t, 0)
 	m := &manager{inhibitors: newInhibitRegistry()}
-	if err := m.sleep(sleepVerb{"HybridSleep", "hybrid"}); err != nil {
+	if err := m.sleep(sleepVerb{method: "HybridSleep", state: "hybrid"}); err != nil {
 		t.Fatal(err)
 	}
 	if got := strings.TrimSpace(readArgs(log)); !strings.HasSuffix(got, "suspend --no-coordination hybrid") {
@@ -96,7 +96,7 @@ func TestSuspendThenHibernate(t *testing.T) {
 		cfg.SuspendState = []string{"nosuchstate"} // falls back to mem
 		m := &manager{inhibitors: newInhibitRegistry(), sleepCfg: &cfg}
 
-		if err := m.sleep(sleepVerb{"SuspendThenHibernate", sthState}); err != nil {
+		if err := m.sleep(sleepVerb{method: "SuspendThenHibernate", state: sthState}); err != nil {
 			t.Fatal(err)
 		}
 		lines := strings.Split(strings.TrimSpace(readArgs(log)), "\n")

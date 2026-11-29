@@ -117,6 +117,14 @@ verified with `git tag -v`.
   as systemd does. A press whose release is lost (events dropped, the
   device reopened) is forgotten rather than left to turn the next short
   press into the long action. Like every handler they default to `ignore` here.
+- **`*IgnoreInhibited=` for the keys and the lid.** `PowerKeyIgnoreInhibited=`,
+  `SuspendKeyIgnoreInhibited=`, `HibernateKeyIgnoreInhibited=`,
+  `RebootKeyIgnoreInhibited=` and `LidSwitchIgnoreInhibited=` are read,
+  with systemd's defaults: a key's action is held back by a block lock on
+  what it does (`shutdown`, `sleep`), the lid's is not. *Compat:* only
+  where a handler is configured — the power key used to power off through
+  a `shutdown` block lock, and the lid used to stay awake for a `sleep`
+  one; both now behave as under systemd.
 - **A laptop driving an external display counts as docked.** `Docked`
   was always false, and the lid consulted only the dock switch, which no
   USB-C or HDMI monitor reports, so with `HandleLidSwitch=suspend` closing

@@ -477,6 +477,18 @@ with it.
     *KEY_RESTART*, since 4.6.0). The action runs on key-down, or on
     release when the key has a long-press action.
 
+**PowerKeyIgnoreInhibited**=, **SuspendKeyIgnoreInhibited**=,
+**HibernateKeyIgnoreInhibited**=, **RebootKeyIgnoreInhibited**=,
+**LidSwitchIgnoreInhibited**=
+:   Whether the key's or the lid's action goes through a *block* lock on
+    what it does (*shutdown* for power-off, reboot and halt, *sleep* for
+    the sleeps), as in systemd (since 4.6.0). Defaults: *no* for the keys,
+    *yes* for the lid — closing it is the user asking for sleep over
+    whatever a video player asked for. The key's own lock
+    (*handle-power-key*, *handle-lid-switch*, ...) always counts. Before
+    4.6.0 the keys ignored *shutdown* and *sleep* block locks, and the lid
+    honoured *sleep* ones.
+
 **HandlePowerKeyLongPress**=, **HandleSuspendKeyLongPress**=,
 **HandleHibernateKeyLongPress**=, **HandleRebootKeyLongPress**=
 :   What to do when the key is held for five seconds, instead of its

@@ -233,7 +233,7 @@ func (m *manager) sleepConf() sleepConfig {
 
 // suspendVerb is the verb for a plain suspend: SuspendState='s pick.
 func (m *manager) suspendVerb(method string) sleepVerb {
-	return sleepVerb{method, m.sleepConf().suspendState()}
+	return sleepVerb{method: method, state: m.sleepConf().suspendState()}
 }
 
 // sleepAllowed is sleep.conf's say over each method.

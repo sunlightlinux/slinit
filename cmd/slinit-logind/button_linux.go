@@ -272,21 +272,22 @@ func (w *buttonWatcher) handle(typ, code uint16, value int32) {
 
 // keyBinding is what one key does, pressed and held.
 type keyBinding struct {
-	short, long  buttonAction
-	inhibitClass string
-	name         string
+	short, long     buttonAction
+	inhibitClass    string
+	name            string
+	ignoreInhibited bool
 }
 
 func (w *buttonWatcher) keyFor(code uint16) (keyBinding, bool) {
 	switch code {
 	case keyPower:
-		return keyBinding{w.cfg.PowerKey, w.cfg.PowerKeyLongPress, "handle-power-key", "power key"}, true
+		return keyBinding{w.cfg.PowerKey, w.cfg.PowerKeyLongPress, "handle-power-key", "power key", w.cfg.PowerKeyIgnoreInhibited}, true
 	case keySleep:
-		return keyBinding{w.cfg.SuspendKey, w.cfg.SuspendKeyLongPress, "handle-suspend-key", "sleep key"}, true
+		return keyBinding{w.cfg.SuspendKey, w.cfg.SuspendKeyLongPress, "handle-suspend-key", "sleep key", w.cfg.SuspendKeyIgnoreInhibited}, true
 	case keySuspend:
-		return keyBinding{w.cfg.HibernateKey, w.cfg.HibernateKeyLongPress, "handle-hibernate-key", "suspend key"}, true
+		return keyBinding{w.cfg.HibernateKey, w.cfg.HibernateKeyLongPress, "handle-hibernate-key", "suspend key", w.cfg.HibernateKeyIgnoreInhibited}, true
 	case keyRestart:
-		return keyBinding{w.cfg.RebootKey, w.cfg.RebootKeyLongPress, "handle-reboot-key", "reboot key"}, true
+		return keyBinding{w.cfg.RebootKey, w.cfg.RebootKeyLongPress, "handle-reboot-key", "reboot key", w.cfg.RebootKeyIgnoreInhibited}, true
 	}
 	return keyBinding{}, false
 }
@@ -303,7 +304,7 @@ func (w *buttonWatcher) keyDown(code uint16, k keyBinding) {
 	// No long action, or the same one as the short (systemd skips the
 	// timer then too): act now.
 	if k.long == actionIgnore || k.long == k.short {
-		w.act(k.short, k.inhibitClass, k.name)
+		w.act(k.short, k.inhibitClass, k.name, k.ignoreInhibited)
 		return
 	}
 	w.mu.Lock()
@@ -322,7 +323,7 @@ func (w *buttonWatcher) keyDown(code uint16, k keyBinding) {
 		}
 		w.mu.Unlock()
 		if held {
-			w.act(k.long, k.inhibitClass, k.name+" (long press)")
+			w.act(k.long, k.inhibitClass, k.name+" (long press)", k.ignoreInhibited)
 		}
 	})
 	w.pressed[code] = t
@@ -347,7 +348,7 @@ func (w *buttonWatcher) keyUp(code uint16, k keyBinding) {
 	}
 	delete(w.pressed, code)
 	w.mu.Unlock()
-	w.act(k.short, k.inhibitClass, k.name)
+	w.act(k.short, k.inhibitClass, k.name, k.ignoreInhibited)
 }
 
 // forgetPresses drops every key held down without acting on it: the
@@ -374,7 +375,7 @@ func (w *buttonWatcher) lidClosed() {
 		return
 	}
 	action := w.cfg.lidAction(dockedOrExternalDisplays(), onExternalPower())
-	w.act(action, "handle-lid-switch", "lid close")
+	w.act(action, "handle-lid-switch", "lid close", w.cfg.LidSwitchIgnoreInhibited)
 }
 
 // switchDocked reports whether any input device says the machine is
@@ -397,7 +398,14 @@ func switchDocked() bool {
 }
 
 // act runs one action, after checking nothing has inhibited it.
-func (w *buttonWatcher) act(action buttonAction, inhibitClass, what string) {
+//
+// Two kinds of lock count, as in systemd. The key's own (handle-power-key,
+// handle-lid-switch, ...) always does: whoever holds it handles the key
+// themselves. A block lock on what the action does (shutdown, sleep)
+// counts unless the key's *IgnoreInhibited= says otherwise — by default
+// it does for the keys and not for the lid, since closing the lid is the
+// user saying "sleep now" over whatever a video player asked for.
+func (w *buttonWatcher) act(action buttonAction, inhibitClass, what string, ignoreInhibited bool) {
 	if action == actionIgnore {
 		return
 	}
@@ -407,11 +415,18 @@ func (w *buttonWatcher) act(action buttonAction, inhibitClass, what string) {
 				what, inhibitClass, in.Who, in.Why)
 			return
 		}
+		if high := actionInhibitClass(action); high != "" && !ignoreInhibited {
+			if in := w.m.inhibitors.blockedBy(high); in != nil {
+				fmt.Fprintf(os.Stderr, "slinit-logind: %s ignored — %s inhibited by %q: %s\n",
+					what, high, in.Who, in.Why)
+				return
+			}
+		}
 	}
 
 	fmt.Fprintf(os.Stderr, "slinit-logind: %s → %s\n", what, action)
 
-	err := w.m.doAction(action)
+	err := w.m.doActionOpts(action, ignoreInhibited)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "slinit-logind: %s action %s failed: %v\n", what, action, err)
 	}

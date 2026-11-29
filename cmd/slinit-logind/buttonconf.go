@@ -60,6 +60,15 @@ type buttonConfig struct {
 	HibernateKey buttonAction
 	RebootKey    buttonAction
 
+	// Whether the key's or lid's action ignores block locks on what it
+	// does (shutdown, sleep); its own handle-* lock always counts.
+	// systemd's defaults: no for the keys, yes for the lid.
+	PowerKeyIgnoreInhibited     bool
+	SuspendKeyIgnoreInhibited   bool
+	HibernateKeyIgnoreInhibited bool
+	RebootKeyIgnoreInhibited    bool
+	LidSwitchIgnoreInhibited    bool
+
 	// The long-press actions: holding the key 5 s runs these instead.
 	PowerKeyLongPress     buttonAction
 	SuspendKeyLongPress   buttonAction
@@ -123,7 +132,8 @@ func defaultButtonConfig() buttonConfig {
 		HibernateKeyLongPress: actionIgnore, RebootKeyLongPress: actionIgnore,
 		LidSwitch:              actionIgnore,
 		LidSwitchExternalPower: actionIgnore, LidSwitchDocked: actionIgnore,
-		HoldoffTimeout:  30 * time.Second,
+		LidSwitchIgnoreInhibited: true,
+		HoldoffTimeout:           30 * time.Second,
 		InhibitDelayMax: inhibitDelayMax,
 		IdleAction:      actionIgnore,
 		IdleActionSec:   30 * time.Minute,
@@ -184,6 +194,16 @@ func (c *buttonConfig) parse(text, path string) {
 			c.SuspendKey = c.action(value, key, where)
 		case "HandleHibernateKey":
 			c.HibernateKey = c.action(value, key, where)
+		case "PowerKeyIgnoreInhibited":
+			c.PowerKeyIgnoreInhibited = c.boolean(value, key, where, c.PowerKeyIgnoreInhibited)
+		case "SuspendKeyIgnoreInhibited":
+			c.SuspendKeyIgnoreInhibited = c.boolean(value, key, where, c.SuspendKeyIgnoreInhibited)
+		case "HibernateKeyIgnoreInhibited":
+			c.HibernateKeyIgnoreInhibited = c.boolean(value, key, where, c.HibernateKeyIgnoreInhibited)
+		case "RebootKeyIgnoreInhibited":
+			c.RebootKeyIgnoreInhibited = c.boolean(value, key, where, c.RebootKeyIgnoreInhibited)
+		case "LidSwitchIgnoreInhibited":
+			c.LidSwitchIgnoreInhibited = c.boolean(value, key, where, c.LidSwitchIgnoreInhibited)
 		case "HandleRebootKey":
 			c.RebootKey = c.action(value, key, where)
 		case "HandlePowerKeyLongPress":
@@ -315,6 +335,17 @@ func (c *buttonConfig) lidAction(docked, externalPower bool) buttonAction {
 // through here, so each lands on the announced shutdown path and the
 // sleep handshake rather than on a door of its own.
 func (m *manager) doAction(action buttonAction) *dbus.Error {
+	return m.doActionOpts(action, false)
+}
+
+// doActionOpts is doAction; ignoreBlock lets a sleep through a block lock
+// on sleep (a key or lid set to *IgnoreInhibited=yes). Delay locks are
+// waited out either way.
+func (m *manager) doActionOpts(action buttonAction, ignoreBlock bool) *dbus.Error {
+	sleep := func(v sleepVerb) *dbus.Error {
+		v.ignoreBlock = ignoreBlock
+		return m.sleep(v)
+	}
 	switch action {
 	case actionLock:
 		return m.lockAllSessions(true)
@@ -325,13 +356,24 @@ func (m *manager) doAction(action buttonAction) *dbus.Error {
 	case actionHalt:
 		return m.shutdown("halt")
 	case actionSuspend:
-		return m.sleep(m.suspendVerb("Suspend"))
+		return sleep(m.suspendVerb("Suspend"))
 	case actionHibernate:
-		return m.sleep(sleepVerb{"Hibernate", "disk"})
+		return sleep(sleepVerb{method: "Hibernate", state: "disk"})
 	case actionHybridSleep:
-		return m.sleep(sleepVerb{"HybridSleep", "hybrid"})
+		return sleep(sleepVerb{method: "HybridSleep", state: "hybrid"})
 	case actionSuspendThenHibernate:
-		return m.sleep(sleepVerb{"SuspendThenHibernate", sthState})
+		return sleep(sleepVerb{method: "SuspendThenHibernate", state: sthState})
 	}
 	return nil
+}
+
+// actionInhibitClass is the block-lock class an action is held back by.
+func actionInhibitClass(a buttonAction) string {
+	switch a {
+	case actionPoweroff, actionReboot, actionHalt:
+		return "shutdown"
+	case actionSuspend, actionHibernate, actionHybridSleep, actionSuspendThenHibernate:
+		return "sleep"
+	}
+	return ""
 }

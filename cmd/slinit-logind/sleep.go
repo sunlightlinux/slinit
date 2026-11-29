@@ -37,6 +37,10 @@ import (
 type sleepVerb struct {
 	method string // the D-Bus method name, for error text
 	state  string // the kernel token passed to slinitctl suspend
+
+	// ignoreBlock: a key or the lid set to *IgnoreInhibited=yes goes
+	// through a block lock on sleep.
+	ignoreBlock bool
 }
 
 // sleep runs the handshake for one sleep operation.
@@ -51,7 +55,7 @@ func (m *manager) sleep(v sleepVerb) *dbus.Error {
 		return dbus.NewError("org.freedesktop.login1.SleepVerbNotSupported",
 			[]any{fmt.Sprintf("Sleep verb %q is disabled by configuration", v.method)})
 	}
-	if in := m.inhibitors.blockedBy("sleep"); in != nil {
+	if in := m.inhibitors.blockedBy("sleep"); in != nil && !v.ignoreBlock {
 		return dbus.NewError("org.freedesktop.login1.BlockedByInhibitorLock",
 			[]interface{}{fmt.Sprintf(
 				"%s is inhibited by %q (pid %d, uid %d): %s",

@@ -357,3 +357,40 @@ func TestLongPressForgotten(t *testing.T) {
 		t.Errorf("long == short did not act on key-down: %q", got)
 	}
 }
+
+// A block lock on what the action does holds a key back by default, and
+// not the lid (systemd's *IgnoreInhibited= defaults); the settings turn
+// each round.
+func TestIgnoreInhibited(t *testing.T) {
+	cfg := defaultButtonConfig()
+	cfg.SuspendKey = actionSuspend
+	// Every lid setting, so the host's power and dock state do not matter.
+	cfg.LidSwitch, cfg.LidSwitchExternalPower, cfg.LidSwitchDocked = actionSuspend, actionSuspend, actionSuspend
+	cfg.HoldoffTimeout = 0
+
+	w, log := watcherWithStub(t, cfg)
+	lock := addDirect(t, w.m.inhibitors, "sleep", "block")
+	w.handle(evKey, keySleep, 1)
+	if got := calls(t, log); got != "" {
+		t.Errorf("the sleep key went through a sleep block lock: %q", got)
+	}
+	w.handle(evSW, swLID, 1)
+	if got := calls(t, log); !strings.Contains(got, " mem") {
+		t.Errorf("the lid did not suspend through a sleep block lock (LidSwitchIgnoreInhibited=yes): %q", got)
+	}
+	lock.Close()
+
+	cfg.SuspendKeyIgnoreInhibited = true
+	cfg.LidSwitchIgnoreInhibited = false
+	w2, log2 := watcherWithStub(t, cfg)
+	lock2 := addDirect(t, w2.m.inhibitors, "sleep", "block")
+	defer lock2.Close()
+	w2.handle(evSW, swLID, 1)
+	if got := calls(t, log2); got != "" {
+		t.Errorf("LidSwitchIgnoreInhibited=no, yet the lid suspended: %q", got)
+	}
+	w2.handle(evKey, keySleep, 1)
+	if got := calls(t, log2); !strings.Contains(got, " mem") {
+		t.Errorf("SuspendKeyIgnoreInhibited=yes, yet the key was held back: %q", got)
+	}
+}

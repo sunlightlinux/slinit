@@ -36,7 +36,7 @@ func TestSleepRefusedByBlockInhibitor(t *testing.T) {
 	client := addDirect(t, m.inhibitors, "sleep", "block")
 	defer client.Close()
 
-	err := m.sleep(sleepVerb{"Suspend", "mem"})
+	err := m.sleep(sleepVerb{method: "Suspend", state: "mem"})
 	if err == nil {
 		t.Fatal("expected a block lock to refuse the suspend")
 	}
@@ -63,7 +63,7 @@ func TestSleepRoutesThroughInit(t *testing.T) {
 		{"Suspend", "mem"},
 		{"Hibernate", "disk"},
 	} {
-		if err := m.sleep(sleepVerb{tc.verb, tc.state}); err != nil {
+		if err := m.sleep(sleepVerb{method: tc.verb, state: tc.state}); err != nil {
 			t.Fatalf("%s: %v", tc.verb, err)
 		}
 	}
@@ -90,7 +90,7 @@ func TestSleepReportsInitFailure(t *testing.T) {
 	stubSlinitctl(t, 3)
 	m := &manager{inhibitors: newInhibitRegistry()}
 
-	err := m.sleep(sleepVerb{"Suspend", "mem"})
+	err := m.sleep(sleepVerb{method: "Suspend", state: "mem"})
 	if err == nil {
 		t.Fatal("a failing control CLI must produce an error")
 	}
@@ -120,7 +120,7 @@ func TestPreparingForSleepTracksTheHandshake(t *testing.T) {
 
 	done := make(chan struct{})
 	go func() {
-		_ = m.sleep(sleepVerb{"Suspend", "mem"})
+		_ = m.sleep(sleepVerb{method: "Suspend", state: "mem"})
 		close(done)
 	}()
 
@@ -142,7 +142,7 @@ func TestPreparingForSleepClearsOnFailure(t *testing.T) {
 	stubSlinitctl(t, 1)
 	m := &manager{inhibitors: newInhibitRegistry()}
 
-	if err := m.sleep(sleepVerb{"Suspend", "mem"}); err == nil {
+	if err := m.sleep(sleepVerb{method: "Suspend", state: "mem"}); err == nil {
 		t.Fatal("expected failure from the stub")
 	}
 	if m.preparingForSleepNow() {
@@ -169,14 +169,14 @@ func TestOverlappingSleepRefused(t *testing.T) {
 
 	m := &manager{inhibitors: newInhibitRegistry()}
 	first := make(chan *dbus.Error, 1)
-	go func() { first <- m.sleep(sleepVerb{"Suspend", "mem"}) }()
+	go func() { first <- m.sleep(sleepVerb{method: "Suspend", state: "mem"}) }()
 	waitUntil(t, 5*time.Second, "the first suspend to reach PID 1", func() bool {
 		b, _ := os.ReadFile(log)
 		return len(b) > 0
 	})
 
 	second := make(chan *dbus.Error, 1)
-	go func() { second <- m.sleep(sleepVerb{"Hibernate", "disk"}) }()
+	go func() { second <- m.sleep(sleepVerb{method: "Hibernate", state: "disk"}) }()
 	// Refused at once; a second sleep that runs blocks in the stub, so
 	// give it a moment to get there before sampling.
 	time.Sleep(200 * time.Millisecond)
@@ -214,7 +214,7 @@ func TestSleepHonoursInhibitDelayMaxSec(t *testing.T) {
 	client := addDirect(t, m.inhibitors, "sleep", "delay")
 	defer client.Close()
 	start := time.Now()
-	if err := m.sleep(sleepVerb{"Suspend", "mem"}); err != nil {
+	if err := m.sleep(sleepVerb{method: "Suspend", state: "mem"}); err != nil {
 		t.Fatal(err)
 	}
 	if took := time.Since(start); took > time.Second {

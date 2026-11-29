@@ -572,17 +572,17 @@ func (m *manager) Suspend(sender dbus.Sender, interactive bool) *dbus.Error {
 	return m.sleepAs(sender, m.suspendVerb("Suspend"), interactive)
 }
 func (m *manager) Hibernate(sender dbus.Sender, interactive bool) *dbus.Error {
-	return m.sleepAs(sender, sleepVerb{"Hibernate", "disk"}, interactive)
+	return m.sleepAs(sender, sleepVerb{method: "Hibernate", state: "disk"}, interactive)
 }
 
 // HybridSleep and SuspendThenHibernate do what their names say
 // (sleepconf.go): PID 1's "hybrid" state, and a suspend that hibernates
 // when the RTC alarm wakes it.
 func (m *manager) HybridSleep(sender dbus.Sender, interactive bool) *dbus.Error {
-	return m.sleepAs(sender, sleepVerb{"HybridSleep", "hybrid"}, interactive)
+	return m.sleepAs(sender, sleepVerb{method: "HybridSleep", state: "hybrid"}, interactive)
 }
 func (m *manager) SuspendThenHibernate(sender dbus.Sender, interactive bool) *dbus.Error {
-	return m.sleepAs(sender, sleepVerb{"SuspendThenHibernate", sthState}, interactive)
+	return m.sleepAs(sender, sleepVerb{method: "SuspendThenHibernate", state: sthState}, interactive)
 }
 
 // *WithFlags variants — systemd 246+ / elogind 246+ shape. GDM and
@@ -604,13 +604,13 @@ func (m *manager) SuspendWithFlags(sender dbus.Sender, flags uint64) *dbus.Error
 	return m.sleepAs(sender, m.suspendVerb("Suspend"), flags&sdLogindInteractive != 0)
 }
 func (m *manager) HibernateWithFlags(sender dbus.Sender, flags uint64) *dbus.Error {
-	return m.sleepAs(sender, sleepVerb{"Hibernate", "disk"}, flags&sdLogindInteractive != 0)
+	return m.sleepAs(sender, sleepVerb{method: "Hibernate", state: "disk"}, flags&sdLogindInteractive != 0)
 }
 func (m *manager) HybridSleepWithFlags(sender dbus.Sender, flags uint64) *dbus.Error {
-	return m.sleepAs(sender, sleepVerb{"HybridSleep", "hybrid"}, flags&sdLogindInteractive != 0)
+	return m.sleepAs(sender, sleepVerb{method: "HybridSleep", state: "hybrid"}, flags&sdLogindInteractive != 0)
 }
 func (m *manager) SuspendThenHibernateWithFlags(sender dbus.Sender, flags uint64) *dbus.Error {
-	return m.sleepAs(sender, sleepVerb{"SuspendThenHibernate", sthState}, flags&sdLogindInteractive != 0)
+	return m.sleepAs(sender, sleepVerb{method: "SuspendThenHibernate", state: sthState}, flags&sdLogindInteractive != 0)
 }
 
 // Sleep is the systemd 253+ dispatcher — the client asks the daemon

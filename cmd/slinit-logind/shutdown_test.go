@@ -184,7 +184,7 @@ func TestShutdownAndSleepExcludeEachOther(t *testing.T) {
 	if err := m.shutdown("poweroff"); err != nil {
 		t.Fatal(err)
 	}
-	err := m.sleep(sleepVerb{"Suspend", "mem"})
+	err := m.sleep(sleepVerb{method: "Suspend", state: "mem"})
 	if err == nil || err.Name != "org.freedesktop.login1.OperationInProgress" {
 		t.Errorf("sleep during a shutdown: %v, want OperationInProgress", err)
 	}
