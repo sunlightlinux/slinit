@@ -381,6 +381,24 @@ format (since 4.6.0):
 :   How long suspend-then-hibernate stays suspended. Default 2 hours,
     systemd's when it cannot estimate the battery.
 
+**MemorySleepMode**=, **HibernateMode**=
+:   Written to */sys/power/mem_sleep* before a suspend (or a hybrid
+    sleep) and to */sys/power/disk* before a hibernation: the first of
+    the listed modes the kernel takes (*s2idle*, *shallow*, *deep*;
+    *platform*, *shutdown*, *reboot*, ...). None taken refuses the sleep
+    before it starts. Unset (the default) leaves the kernel's choice
+    alone; systemd's own default for **HibernateMode** is *platform
+    shutdown*, which is what the kernel picks anyway.
+
+**HibernateOnACPower**=
+:   With *no*, suspend-then-hibernate only hibernates on battery: an alarm
+    that finds the machine on AC puts it back to sleep for another
+    **HibernateDelaySec**. Default *yes*.
+
+elogind's **HandleNvidiaSleep**= is not read: the NVIDIA driver's own
+sleep script, which Void's package installs in elogind's
+*system-sleep* directory, is run from there (see **slinit**(8)).
+
 ## Shutdown
 
 *PowerOff*, *Reboot* and *Halt*, and the power key bound to one of

@@ -1,6 +1,8 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -113,5 +115,70 @@ func TestSuspendThenHibernate(t *testing.T) {
 		if m.preparingForSleepNow() {
 			t.Error("still announced as preparing after the sleep")
 		}
+	}
+}
+
+// MemorySleepMode= and HibernateMode= are written before the sleep that
+// uses them, the first the kernel takes; none taken fails the sleep
+// before it reaches PID 1.
+func TestSleepModes(t *testing.T) {
+	log := stubSlinitctl(t, 0)
+	dir := t.TempDir()
+	mem, disk := filepath.Join(dir, "mem_sleep"), filepath.Join(dir, "disk")
+	pm, pd := memSleepPath, powerDiskPath
+	memSleepPath, powerDiskPath = mem, disk
+	t.Cleanup(func() { memSleepPath, powerDiskPath = pm, pd })
+	os.WriteFile(mem, nil, 0o644)
+	os.WriteFile(disk, nil, 0o644)
+
+	cfg := defaultSleepConfig()
+	cfg.MemorySleepMode = []string{"deep"}
+	cfg.HibernateMode = []string{"shutdown"}
+	m := &manager{inhibitors: newInhibitRegistry(), sleepCfg: &cfg}
+	if err := m.sleep(sleepVerb{method: "Suspend", state: "mem"}); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(mem); string(b) != "deep" {
+		t.Errorf("mem_sleep = %q, want deep", b)
+	}
+	if err := m.sleep(sleepVerb{method: "Hibernate", state: "disk"}); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(disk); string(b) != "shutdown" {
+		t.Errorf("disk = %q, want shutdown", b)
+	}
+
+	before := readArgs(log)
+	memSleepPath = filepath.Join(dir, "absent", "mem_sleep")
+	if err := m.sleep(sleepVerb{method: "Suspend", state: "mem"}); err == nil {
+		t.Error("a mode the kernel did not take still suspended")
+	}
+	if readArgs(log) != before {
+		t.Error("the failed sleep reached PID 1")
+	}
+}
+
+// HibernateOnACPower=no: an alarm on AC suspends again instead of
+// hibernating; on battery it hibernates.
+func TestHibernateOnACPower(t *testing.T) {
+	log := stubSlinitctl(t, 0)
+	prevAlarm, prevAC := armWakeAlarm, acPower
+	t.Cleanup(func() { armWakeAlarm, acPower = prevAlarm, prevAC })
+	armWakeAlarm = func(time.Duration) (func() bool, func(), error) {
+		return func() bool { return true }, func() {}, nil
+	}
+	onAC := 2 // two alarms on AC, then the cable is pulled
+	acPower = func() bool { onAC--; return onAC >= 0 }
+
+	cfg := defaultSleepConfig()
+	cfg.HibernateOnACPower = false
+	cfg.SuspendState = []string{"nosuch"}
+	m := &manager{inhibitors: newInhibitRegistry(), sleepCfg: &cfg}
+	if err := m.sleep(sleepVerb{method: "SuspendThenHibernate", state: sthState}); err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(readArgs(log)), "\n")
+	if len(lines) != 4 || !strings.HasSuffix(lines[3], " disk") || strings.HasSuffix(lines[2], " disk") {
+		t.Errorf("PID 1 asked %q, want three suspends then a hibernate", lines)
 	}
 }

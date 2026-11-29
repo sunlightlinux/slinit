@@ -89,10 +89,12 @@ func (m *manager) sleep(v sleepVerb) *dbus.Error {
 			"proceeding with %s\n", delayMax, v.method)
 	}
 
-	var err *dbus.Error
-	if v.state == sthState {
+	err := m.prepareSleepModes(v.state)
+	switch {
+	case err != nil:
+	case v.state == sthState:
 		err = m.suspendThenHibernate(m.sleepConf().suspendState(), m.sleepConf().HibernateDelay)
-	} else {
+	default:
 		err = suspendViaInit(v.state)
 	}
 

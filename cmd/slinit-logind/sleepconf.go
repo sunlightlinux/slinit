@@ -32,7 +32,15 @@ type sleepConfig struct {
 	AllowSuspendThenHibernate *bool
 	SuspendState              []string
 	HibernateDelay            time.Duration
-	Warnings                  []string
+	// MemorySleepMode and HibernateMode are written to
+	// /sys/power/mem_sleep and /sys/power/disk before the sleep that
+	// uses them, the first the kernel takes; empty leaves the kernel's
+	// choice alone. HibernateOnACPower=no keeps suspend-then-hibernate
+	// suspended while on AC.
+	MemorySleepMode    []string
+	HibernateMode      []string
+	HibernateOnACPower bool
+	Warnings           []string
 }
 
 // defaultHibernateDelay is systemd's for a machine whose battery it
@@ -42,8 +50,9 @@ const defaultHibernateDelay = 2 * time.Hour
 func defaultSleepConfig() sleepConfig {
 	return sleepConfig{
 		AllowSuspend: true, AllowHibernation: true,
-		SuspendState:   []string{"mem", "standby", "freeze"},
-		HibernateDelay: defaultHibernateDelay,
+		SuspendState:       []string{"mem", "standby", "freeze"},
+		HibernateDelay:     defaultHibernateDelay,
+		HibernateOnACPower: true,
 	}
 }
 
@@ -98,6 +107,12 @@ func (c *sleepConfig) parse(text, path string) {
 			}
 		case "HibernateDelaySec":
 			c.HibernateDelay = bc.seconds(value, key, where, c.HibernateDelay)
+		case "MemorySleepMode":
+			c.MemorySleepMode = strings.Fields(value)
+		case "HibernateMode":
+			c.HibernateMode = strings.Fields(value)
+		case "HibernateOnACPower":
+			c.HibernateOnACPower = bc.boolean(value, key, where, c.HibernateOnACPower)
 		}
 	}
 	c.Warnings = append(c.Warnings, bc.Warnings...)
@@ -205,22 +220,81 @@ func canSuspendThenHibernate() string {
 // suspendThenHibernate is the sleep itself, run inside the handshake:
 // suspend with a wake alarm at delay, and hibernate if the alarm is what
 // ended the suspend. A user who woke the machine first just has it back.
+//
+// With HibernateOnACPower=no, an alarm that finds the machine on AC puts
+// it back to sleep for another delay instead of hibernating, so the
+// countdown only ends on battery, as systemd's does.
 func (m *manager) suspendThenHibernate(state string, delay time.Duration) *dbus.Error {
 	delay = max(delay, time.Second)
-	fired, release, err := armWakeAlarm(delay)
-	if err != nil {
-		return dbus.NewError("org.freedesktop.login1.SleepVerbNotSupported",
-			[]any{fmt.Sprintf("Cannot set a wake alarm to come back and hibernate: %v", err)})
-	}
-	defer release()
-	if err := suspendViaInit(state); err != nil {
-		return err
-	}
-	if !fired() {
-		return nil // woken before the delay: stay up
+	cfg := m.sleepConf()
+	for {
+		fired, release, err := armWakeAlarm(delay)
+		if err != nil {
+			return dbus.NewError("org.freedesktop.login1.SleepVerbNotSupported",
+				[]any{fmt.Sprintf("Cannot set a wake alarm to come back and hibernate: %v", err)})
+		}
+		serr := suspendViaInit(state)
+		woke := fired()
+		release()
+		if serr != nil {
+			return serr
+		}
+		if !woke {
+			return nil // woken before the delay: stay up
+		}
+		if !cfg.HibernateOnACPower && acPower() {
+			fmt.Fprintf(os.Stderr, "slinit-logind: on AC power, staying suspended (HibernateOnACPower=no)\n")
+			if err := writeSleepMode(memSleepPath, cfg.MemorySleepMode); err != nil {
+				return err
+			}
+			continue
+		}
+		break
 	}
 	fmt.Fprintf(os.Stderr, "slinit-logind: suspended for %s, hibernating\n", delay)
+	if err := writeSleepMode(powerDiskPath, cfg.HibernateMode); err != nil {
+		return err
+	}
 	return suspendViaInit("disk")
+}
+
+// acPower is onExternalPower, a variable for the tests.
+var acPower = onExternalPower
+
+// memSleepPath picks the suspend variant (s2idle, shallow, deep). A
+// variable for the tests.
+var memSleepPath = "/sys/power/mem_sleep"
+
+// writeSleepMode writes the first of modes the kernel takes to path, as
+// systemd's write_mode does: none taken fails the sleep rather than
+// sleeping in a mode nobody asked for. No modes leaves it alone.
+func writeSleepMode(path string, modes []string) *dbus.Error {
+	if len(modes) == 0 {
+		return nil
+	}
+	var last error
+	for _, mode := range modes {
+		if last = os.WriteFile(path, []byte(mode), 0); last == nil {
+			return nil
+		}
+	}
+	return dbus.NewError("org.freedesktop.login1.SleepVerbNotSupported",
+		[]any{fmt.Sprintf("Cannot write %s to %s: %v", strings.Join(modes, " or "), path, last)})
+}
+
+// prepareSleepModes writes the modes the sleep about to run uses: the
+// memory sleep mode for a suspend (and a hybrid sleep, which ends in
+// one), the hibernation mode for a hibernation. A hybrid sleep's disk
+// mode is PID 1's to set.
+func (m *manager) prepareSleepModes(state string) *dbus.Error {
+	cfg := m.sleepConf()
+	switch state {
+	case "mem", "hybrid", sthState:
+		return writeSleepMode(memSleepPath, cfg.MemorySleepMode)
+	case "disk":
+		return writeSleepMode(powerDiskPath, cfg.HibernateMode)
+	}
+	return nil
 }
 
 // sleepConf is sleep.conf as read, or the defaults.

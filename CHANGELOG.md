@@ -251,7 +251,11 @@ verified with `git tag -v`.
   alarm is a `CLOCK_BOOTTIME_ALARM` timer, as systemd's, so it does not
   overwrite an `rtcwake` alarm and goes away if the daemon does.
   `AllowHybridSleep=yes` and `AllowSuspendThenHibernate=yes` still need
-  both suspend and hibernation allowed. *Compat:* the `hybrid` state is
+  both suspend and hibernation allowed. `MemorySleepMode=` and
+  `HibernateMode=` are written to `/sys/power/mem_sleep` and
+  `/sys/power/disk` before the sleep that uses them (unset leaves the
+  kernel's choice), and `HibernateOnACPower=no` keeps a
+  suspend-then-hibernate suspended while on AC. *Compat:* the `hybrid` state is
   new in PID 1, and PID 1 is not restarted by an upgrade: until the
   reboot, `HybridSleep` fails where it used to hibernate.
 - **`slinit-loginctl --json=pretty|short`** for `list-sessions`,
