@@ -40,7 +40,7 @@ session and seat management, and the `timedate1`, `hostname1` and
 ## Install
 
 ```bash
-go build ./...          # the daemon, slinitctl and 48 companion tools
+go build ./...          # the daemon, slinitctl and 55 companion tools
 make -C lib/slinit-mlock install   # libslinit-mlock.so, needed for `mlockall =`
 ```
 
@@ -317,7 +317,7 @@ it escalates the shutdown instead.
 | [doc/operators-guide.md](doc/operators-guide.md) | Start here if you run systems: systemd mappings, first service, troubleshooting |
 | [doc/elogind-migration.md](doc/elogind-migration.md) | Replacing elogind with slinit-logind: what carries over, what differs, what is not supported |
 | [doc/configuration.md](doc/configuration.md) | Service examples by shape, directive tables by topic, daemon flags |
-| [doc/tools.md](doc/tools.md) | Index of the 49 companion tools, with usage examples |
+| [doc/tools.md](doc/tools.md) | Index of the 56 companion tools, with usage examples |
 | [doc/features.md](doc/features.md) | Generated list of every accepted directive and opcode, by upstream |
 | [doc/roadmap.md](doc/roadmap.md) | Development history and what is planned |
 | [doc/man/](doc/man) | 54 man pages — one per binary, plus slinit-service(5) |
