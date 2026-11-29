@@ -160,3 +160,15 @@ func TestSetUserLinger(t *testing.T) {
 		t.Error("a name with a path lingers")
 	}
 }
+
+// WallMessages= defaults to yes, as systemd, and sets EnableWallMessages.
+func TestWallMessagesKey(t *testing.T) {
+	c := defaultButtonConfig()
+	if !c.WallMessages {
+		t.Error("WallMessages defaults to no")
+	}
+	c.parse("[Login]\nWallMessages=no\n", "t")
+	if c.WallMessages {
+		t.Error("WallMessages=no not applied")
+	}
+}

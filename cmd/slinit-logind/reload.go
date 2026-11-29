@@ -32,6 +32,9 @@ func (m *manager) reloadConfig() {
 	m.buttons = buttons
 	m.sleepCfg = &sleep
 	m.cfgMu.Unlock()
+	m.mu.Lock()
+	m.enableWallMessages = buttons.WallMessages // as systemd: a reload resets it
+	m.mu.Unlock()
 	m.stopWatchers()
 	m.startWatchers()
 	fmt.Fprintln(os.Stderr, "slinit-logind: configuration reloaded")

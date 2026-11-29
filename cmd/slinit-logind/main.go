@@ -990,6 +990,7 @@ func main() {
 	// settings-daemon and XFCE's power manager read them once at start
 	// to decide whether logind already owns the keys.
 	m.buttons = loadButtonConfig()
+	m.enableWallMessages = m.buttons.WallMessages
 	for _, warn := range m.buttons.Warnings {
 		fmt.Fprintf(os.Stderr, "slinit-logind: %s\n", warn)
 	}

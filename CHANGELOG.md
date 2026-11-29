@@ -48,6 +48,9 @@ verified with `git tag -v`.
   ignored it, killing it at `start-timeout`. A running start or stop
   timeout is now pushed back to no sooner than the requested time from
   now, as systemd does; functional case 348 covers it.
+- **logind.conf `WallMessages=`** sets `EnableWallMessages`, defaulting to
+  yes as in systemd; it was the last logind.conf key with an effect that
+  slinit-logind did not read.
 - **`slinit-inhibit --signal=SIGNAL`**, systemd-inhibit's: with
   `--mode=delay`, the command is sent the signal when logind announces
   the sleep or shutdown it delays, so a backup can wind down and let the

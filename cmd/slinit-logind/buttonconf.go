@@ -104,6 +104,9 @@ type buttonConfig struct {
 	KillOnlyUsers     []string
 	KillExcludeUsers  []string
 	RemoveIPC         bool
+	// WallMessages is logind.conf's WallMessages= (default yes): the
+	// initial EnableWallMessages.
+	WallMessages bool
 
 	// explicitExternalPower records whether the file set
 	// HandleLidSwitchExternalPower, so an operator who wrote "ignore"
@@ -126,7 +129,8 @@ type buttonConfig struct {
 // ask for it. An operator opts in.
 func defaultButtonConfig() buttonConfig {
 	return buttonConfig{
-		PowerKey: actionIgnore, SuspendKey: actionIgnore,
+		WallMessages: true,
+		PowerKey:     actionIgnore, SuspendKey: actionIgnore,
 		HibernateKey: actionIgnore, RebootKey: actionIgnore,
 		PowerKeyLongPress: actionIgnore, SuspendKeyLongPress: actionIgnore,
 		HibernateKeyLongPress: actionIgnore, RebootKeyLongPress: actionIgnore,
@@ -238,6 +242,8 @@ func (c *buttonConfig) parse(text, path string) {
 			c.KillUserProcesses = c.boolean(value, key, where, c.KillUserProcesses)
 		case "RemoveIPC":
 			c.RemoveIPC = c.boolean(value, key, where, c.RemoveIPC)
+		case "WallMessages":
+			c.WallMessages = c.boolean(value, key, where, c.WallMessages)
 		case "KillOnlyUsers":
 			c.KillOnlyUsers = strvAssign(c.KillOnlyUsers, value)
 		case "KillExcludeUsers":

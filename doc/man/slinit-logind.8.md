@@ -245,6 +245,16 @@ nothing read them.
     that. The walk of */dev/shm* is by descriptor and never follows a
     symlink, since the user being cleaned up chose every name in it.
 
+**WallMessages**=
+:   The starting value of the *EnableWallMessages* property (since 4.6.0;
+    default *yes*, as systemd), set again on every reload. When off, the
+    *WallMessage* text is not handed to PID 1 with a scheduled shutdown;
+    PID 1's own countdown broadcast is sent either way.
+
+**ReserveVT**=, **UserStopDelaySec**=
+:   Not used: slinit has no autovt service to reserve a terminal for, and
+    no per-user manager to stop.
+
 ## Linger
 
 *SetUserLinger*, which **loginctl enable-linger** calls, is kept where
