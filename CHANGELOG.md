@@ -24,6 +24,21 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+### Fixed
+
+- **polkitd was refused at every authorization check.** polkitd 127 asks
+  `org.freedesktop.systemd1.Manager.GetUnitByPIDFD` on each check, which
+  `slinit-logind`'s systemd1 stub answers, but no bus policy let anyone
+  but root reach the stub, and the login1 policy's blanket deny covered
+  it too: `slinit-logind` owns both names on one connection, and a
+  `send_destination` rule matches every name a connection owns. polkit
+  carried on without the answer and the journal filled with "Rejected
+  send message". `org.freedesktop.systemd1.slinit-logind.conf` now lets
+  everyone call the two unit lookups by process, `GetUnitByPID` and
+  `GetUnitByPIDFD` (both answer `NoSuchUnit`), and keeps every other
+  stub method root's. It holds no deny, which would refuse login1 calls
+  for the same reason.
+
 ## [4.5.0] — 2026-11-29
 
 **polkit rules apply to the power menu.** `slinit-logind` now asks

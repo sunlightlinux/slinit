@@ -9,6 +9,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/godbus/dbus/v5"
 )
 
 // notYetImplemented are the methods systemd-logind's bus policy opens to
@@ -138,6 +140,101 @@ func TestBusPolicy(t *testing.T) {
 	sort.Strings(stale)
 	for _, k := range stale {
 		t.Errorf("notYetImplemented names %s, which the policy does not list", k)
+	}
+}
+
+// TestSystemd1BusPolicy checks the bus policy for the systemd1 stub:
+// only root owns the name or reaches it in full, and the Manager methods
+// it opens to everyone are exactly the stub's methods that take no
+// sender, the ones that cannot tell callers apart and so answer everyone
+// alike. A new method that checks its caller stays root's; one that
+// cannot must be opened here or given a sender.
+//
+// It must hold no deny: slinit-logind owns login1 and systemd1 on one
+// connection, a send_destination rule matches every name that connection
+// owns, and a deny here once refused every login1 call on sl-demo1. Its
+// allows work only because the bus reads the login1 file, with its
+// blanket deny, first; the names must keep sorting that way.
+func TestSystemd1BusPolicy(t *testing.T) {
+	const dest = "org.freedesktop.systemd1"
+	const file = "org.freedesktop.systemd1.slinit-logind.conf"
+	if login1 := "org.freedesktop.login1.slinit-logind.conf"; !(login1 < file) {
+		t.Errorf("%s must sort after %s, whose deny its allows override", file, login1)
+	}
+	b, err := os.ReadFile("../../data/dbus-1/system.d/" + file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg struct {
+		Policies []busPolicy `xml:"policy"`
+	}
+	if err := xml.Unmarshal(b, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	var opened []string
+	var rootOwns, sawDefault bool
+	for _, p := range cfg.Policies {
+		if len(p.Deny) > 0 {
+			t.Errorf("policy %+v holds a deny, which would also refuse login1 calls", p)
+		}
+		for _, r := range p.Allow {
+			if r.Own != "" {
+				if p.User != "root" {
+					t.Errorf("policy %+v lets a non-root owner take %s", p, r.Own)
+				}
+				rootOwns = rootOwns || r.Own == dest
+			}
+		}
+		if p.Context != "default" {
+			continue
+		}
+		sawDefault = true
+		for _, r := range p.Allow {
+			if r.Receive != "" {
+				continue
+			}
+			if r.Destination != dest {
+				t.Errorf("rule for another destination: %+v", r)
+				continue
+			}
+			switch r.Interface {
+			case "org.freedesktop.DBus.Introspectable", "org.freedesktop.DBus.Peer":
+				continue
+			case systemd1Iface:
+				if r.Member == "" {
+					t.Errorf("rule opens the whole Manager interface: %+v", r)
+					continue
+				}
+				opened = append(opened, r.Member)
+			default:
+				t.Errorf("default context opens %+v", r)
+			}
+		}
+	}
+	if !rootOwns {
+		t.Error("root may not own org.freedesktop.systemd1")
+	}
+	if !sawDefault {
+		t.Fatal("no default-context policy")
+	}
+
+	sender := reflect.TypeOf(dbus.Sender(""))
+	var blind []string
+	typ := reflect.TypeOf(&systemd1Manager{})
+	for i := 0; i < typ.NumMethod(); i++ {
+		m := typ.Method(i)
+		takesSender := false
+		for j := 1; j < m.Type.NumIn(); j++ {
+			takesSender = takesSender || m.Type.In(j) == sender
+		}
+		if !takesSender {
+			blind = append(blind, m.Name)
+		}
+	}
+	sort.Strings(opened)
+	sort.Strings(blind)
+	if !reflect.DeepEqual(opened, blind) {
+		t.Errorf("default context opens %v; the stub's methods without a sender are %v", opened, blind)
 	}
 }
 

@@ -203,6 +203,13 @@ which nothing watched.
     daemon then decides each call (**Who may call what**). Named after
     the daemon so it installs beside elogind's own file.
 
+*/usr/share/dbus-1/system.d/org.freedesktop.systemd1.slinit-logind.conf*
+:   The bus policy for the systemd1 stub: root may own the name and call
+    everything; everyone may call *GetUnitByPID* and *GetUnitByPIDFD*,
+    which polkitd asks on every check (since 4.5.1). It holds no deny:
+    the daemon owns both names on one connection, where a deny for one
+    would refuse the other.
+
 */usr/share/polkit-1/actions/org.freedesktop.login1.slinit-logind.policy*
 :   Declares the actions the daemon asks polkit about, with systemd's ids
     and defaults: *org.freedesktop.login1.chvt* (since 4.3.0), and since
