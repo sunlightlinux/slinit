@@ -222,6 +222,17 @@ doneFlags:
 
 	// is-enabled reads the waits-for.d link on disk, which is what
 	// "enabled" means; it needs no daemon, so it never contacts one.
+	// reboot --boot-loader-entry=help lists entries from login1 alone.
+	switch command {
+	case "reboot", "shutdown":
+		if done, err := listBootLoaderEntriesIfAsked(cmdArgs); done {
+			if err != nil {
+				fatal("Error: %v", err)
+			}
+			return
+		}
+	}
+
 	if command == "is-enabled" {
 		dirs := []string{offlineServicesDir(servicesDir, systemMode || (!userMode && os.Getuid() == 0))}
 		if servicesDir == "" && (systemMode || (!userMode && os.Getuid() == 0)) {
@@ -3230,6 +3241,9 @@ func cmdResetFailedDispatch(conn net.Conn, args []string) error {
 // Type: halt, poweroff (default), reboot, kexec, softreboot
 // Time: now (default), +N (minutes), HH:MM (absolute time)
 func cmdShutdownDispatch(conn net.Conn, args []string) error {
+	// shutdownAccepted: PID 1 acknowledged the request, so the next-boot
+	// targets stay (see below).
+	shutdownAccepted := false
 	// Check for -c / --cancel
 	for _, a := range args {
 		if a == "-c" || a == "--cancel" {
@@ -3343,6 +3357,9 @@ func cmdShutdownDispatch(conn net.Conn, args []string) error {
 	// schedule anything, doesn't require a valid shutdown type. If no
 	// message was provided the daemon still walls a default warning
 	// so operators aren't stuck constructing wall text every time.
+	if warnOnly && targets.any() {
+		return usagef("-k only warns; it takes no --firmware-setup, --boot-loader-* or --reboot-argument")
+	}
 	if warnOnly {
 		wallMsg := message
 		if wallMsg == "" {
@@ -3356,19 +3373,11 @@ func cmdShutdownDispatch(conn net.Conn, args []string) error {
 		return err
 	}
 
-	// --firmware-setup, --boot-loader-menu=, --boot-loader-entry= and
-	// --reboot-argument= say where the next boot goes: a reboot's, so
-	// asked of login1 before it, and refused for anything else.
-	if targets.listEntry {
+	if targets.listEntry { // main lists before connecting; kept for safety
 		return applyRebootTargets(targets)
 	}
-	if targets.any() {
-		if st != service.ShutdownReboot {
-			return usagef("--firmware-setup, --boot-loader-menu, --boot-loader-entry and --reboot-argument are for a reboot")
-		}
-		if err := applyRebootTargets(targets); err != nil {
-			return err
-		}
+	if targets.any() && st != service.ShutdownReboot {
+		return usagef("--firmware-setup, --boot-loader-menu, --boot-loader-entry and --reboot-argument are for a reboot")
 	}
 
 	// Kexec preflight: warn early if no kernel is loaded so the
@@ -3399,6 +3408,23 @@ func cmdShutdownDispatch(conn net.Conn, args []string) error {
 			flag = "--superfast"
 		}
 		return fmt.Errorf("%s cannot be scheduled: it skips the teardown, so it only makes sense right now", flag)
+	}
+
+	// --firmware-setup, --boot-loader-menu=, --boot-loader-entry= and
+	// --reboot-argument= say where the next boot goes, so they are asked
+	// of login1 once everything else about the command checked out, right
+	// before the request — and withdrawn if PID 1 does not take it, or
+	// they would ride along with the next, unrelated reboot.
+	if targets.any() {
+		if err := applyRebootTargets(targets); err != nil {
+			withdrawRebootTargets(targets)
+			return err
+		}
+		defer func() {
+			if !shutdownAccepted {
+				withdrawRebootTargets(targets)
+			}
+		}()
 	}
 
 	if delay <= 0 {
@@ -3433,6 +3459,7 @@ func cmdShutdownDispatch(conn net.Conn, args []string) error {
 			return err
 		}
 		if rply == control.RplyACK {
+			shutdownAccepted = true
 			switch flags {
 			case control.ShutdownFlagSuper:
 				info("Shutdown (%s) initiated — syscall only, no sync: unwritten data is lost.\n", shutType)
@@ -3467,6 +3494,7 @@ func cmdShutdownDispatch(conn net.Conn, args []string) error {
 		return err
 	}
 	if rply == control.RplyACK {
+		shutdownAccepted = true
 		info("Shutdown (%s) scheduled in %v.\n", shutType, delay)
 	} else {
 		return fmt.Errorf("schedule shutdown failed: reply %d", rply)

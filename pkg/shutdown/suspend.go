@@ -293,7 +293,17 @@ func hookDirScripts(dirs []string) []string {
 			if err != nil || !info.Mode().IsRegular() || info.Size() == 0 || info.Mode().Perm()&0o111 == 0 {
 				continue
 			}
-			if !hookFileTrusted(d, info) {
+			// A link is judged by where it leads: the file it names and
+			// the directory that file is in must be root's too.
+			trustDir := d
+			if real, err := filepath.EvalSymlinks(path); err == nil && real != path {
+				trustDir = filepath.Dir(real)
+				if !hookFileTrusted(d, info) {
+					fmt.Fprintf(os.Stderr, "slinit: refusing hook %s: not owned by root, or writable by others\n", path)
+					continue
+				}
+			}
+			if !hookFileTrusted(trustDir, info) {
 				fmt.Fprintf(os.Stderr, "slinit: refusing hook %s: not owned by root, or writable by others\n", path)
 				continue
 			}

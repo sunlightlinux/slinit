@@ -229,6 +229,13 @@ func (m *manager) CanRebootToBootLoaderEntry(sender dbus.Sender) (string, *dbus.
 // SetRebootToBootLoaderEntry asks for one entry at the next boot, an
 // entry the boot loader listed, or with "" withdraws the request.
 func (m *manager) SetRebootToBootLoaderEntry(sender dbus.Sender, entry string) *dbus.Error {
+	if loaderFeatures()&loaderFeatureEntryOnce == 0 {
+		return dbus.NewError("org.freedesktop.DBus.Error.NotSupported",
+			[]any{"Loader does not support boot into boot loader entry."})
+	}
+	if err := m.authorizeAction(sender, bootLoaderEntryAction, "SetRebootToBootLoaderEntry"); err != nil {
+		return err
+	}
 	if entry != "" {
 		if !validBootLoaderEntryName(entry) {
 			return dbus.NewError("org.freedesktop.DBus.Error.InvalidArgs",
@@ -245,13 +252,6 @@ func (m *manager) SetRebootToBootLoaderEntry(sender dbus.Sender, entry string) *
 			return dbus.NewError("org.freedesktop.DBus.Error.NotSupported",
 				[]any{fmt.Sprintf("Boot loader entry '%s' is not known.", entry)})
 		}
-	}
-	if loaderFeatures()&loaderFeatureEntryOnce == 0 {
-		return dbus.NewError("org.freedesktop.DBus.Error.NotSupported",
-			[]any{"Loader does not support boot into boot loader entry."})
-	}
-	if err := m.authorizeAction(sender, bootLoaderEntryAction, "SetRebootToBootLoaderEntry"); err != nil {
-		return err
 	}
 	var data []byte
 	if entry != "" {

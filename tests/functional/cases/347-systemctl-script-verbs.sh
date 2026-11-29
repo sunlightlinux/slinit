@@ -63,14 +63,16 @@ case "$rc:$out" in
     *) _TESTS_RUN=$((_TESTS_RUN + 1)); _TESTS_FAILED=$((_TESTS_FAILED + 1)); echo "FAIL: is-system-running: $rc:$out" ;;
 esac
 start=$(date +%s)
-slinitctl --system -w 1 is-system-running --wait > /dev/null 2>&1
+slinitctl --system -w 1 is-system-running --wait > /dev/null 2>&1; rc=$?
 took=$(( $(date +%s) - start ))
 _TESTS_RUN=$((_TESTS_RUN + 1))
-if [ "$took" -le 4 ]; then
+# Exit 0 (running) or 1 (degraded) — 2 would be a usage error, which
+# also returns at once and must not pass for a bounded wait.
+if [ "$took" -le 4 ] && { [ "$rc" = 0 ] || [ "$rc" = 1 ]; }; then
     echo "OK: --wait returns once booted, bounded by -w ($took s)"
 else
     _TESTS_FAILED=$((_TESTS_FAILED + 1))
-    echo "FAIL: --wait with -w 1 took $took s"
+    echo "FAIL: --wait with -w 1 took $took s, exit $rc"
 fi
 
 slinitctl --system start zz347fail > /dev/null 2>&1

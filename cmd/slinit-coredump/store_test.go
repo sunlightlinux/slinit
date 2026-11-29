@@ -416,3 +416,27 @@ func TestSpaceWriter(t *testing.T) {
 		t.Fatalf("past maxTotal: %v", err)
 	}
 }
+
+// Other helpers' unfinished files alone over MaxUse: deleting stored
+// cores cannot fix it, so none is deleted; and a small new core is not
+// blamed for a large one being written beside it.
+func TestVacuumPendingAloneOverBudget(t *testing.T) {
+	dir, fd := fakeStorage(t)
+	fixedFS(t, 1<<40, 1<<40)
+	const kb = 8192
+	put(t, dir, tempPrefix+"big", 4*kb, time.Minute)
+	put(t, dir, "core.a.0.b.1.1.gz", kb, time.Hour)
+	put(t, dir, "core.b.1000.b.2.2.gz", kb, time.Second)
+	cfg := defaultConfig()
+	cfg.MaxUse, cfg.KeepFree = 2*kb, 0
+	removed, err := vacuum(fd, "core.b.1000.b.2.2.gz", cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if removed {
+		t.Error("the small new core was removed for another helper's large one")
+	}
+	if got := listDir(t, dir); len(got) != 3 {
+		t.Errorf("left %q, want everything kept", got)
+	}
+}

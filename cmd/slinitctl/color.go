@@ -9,8 +9,8 @@ import (
 )
 
 // Colour in the state column of list and status, as systemctl colours
-// its output: green for started, yellow while starting or stopping, red
-// for a failure. Only on a terminal, and never when NO_COLOR is set
+// its output: green for started, yellow while starting or stopping; the
+// names list --failed prints are red. Only on a terminal, and never when NO_COLOR is set
 // (https://no-color.org) or TERM is dumb: a script reading the output,
 // or a pipe into grep, sees exactly the bytes it always has.
 

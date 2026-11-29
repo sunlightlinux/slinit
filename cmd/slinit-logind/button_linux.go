@@ -129,15 +129,30 @@ func (w *buttonWatcher) Start() {
 	}()
 }
 
-// Stop ends the watcher and waits for its loop to return (at most one
-// poll interval), so a watcher started after it — a reload — never
-// handles the same key press as this one.
+// Stop ends the watcher and waits for its loop to return, so a watcher
+// started after it — a reload — does not handle the same key press. The
+// wait is bounded: the loop runs an action itself, and a suspend holds
+// it for as long as the machine sleeps; waiting that out would hold a
+// reload, and the SIGTERM behind it, for as long. A loop that comes back
+// later sees the stop at its next turn.
 func (w *buttonWatcher) Stop() {
 	close(w.stop)
 	if w.done != nil {
-		<-w.done
+		select {
+		case <-w.done:
+		case <-time.After(2 * time.Second):
+		}
 	}
 	w.forgetPresses()
+}
+
+func (w *buttonWatcher) stopped() bool {
+	select {
+	case <-w.stop:
+		return true
+	default:
+		return false
+	}
 }
 
 // armHoldoff starts the holdoff window.
@@ -241,6 +256,9 @@ func (w *buttonWatcher) drain(f *os.File) {
 			return
 		}
 		for off := 0; off+evdevEventSize <= n; off += evdevEventSize {
+			if w.stopped() {
+				return // a reload's watcher has these devices now
+			}
 			ev := (*evdevEvent)(unsafe.Pointer(&buf[off]))
 			w.handle(ev.Type, ev.Code, ev.Value)
 		}
@@ -338,7 +356,7 @@ func (w *buttonWatcher) keyDown(code uint16, k keyBinding) {
 			w.pressed[code] = nil // consumed: the release does nothing
 		}
 		w.mu.Unlock()
-		if held {
+		if held && !w.stopped() {
 			w.act(k.long, k.inhibitClass, k.name+" (long press)", k.ignoreInhibited)
 		}
 	})

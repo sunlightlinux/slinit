@@ -926,7 +926,7 @@ service name or rejected.
 **NO_COLOR**, **TERM**
 :   On a terminal, **list**, **status** and **list \--failed** colour the
     state (since 4.6.0): green for started, yellow while starting or
-    stopping, red for a failure. With **NO_COLOR** set to anything, or
+    stopping, and the names **list \--failed** prints red. With **NO_COLOR** set to anything, or
     **TERM**=*dumb*, or when standard output is not a terminal (a pipe, a
     file, a script's command substitution), nothing is coloured and the
     output is byte for byte what it was.

@@ -18,6 +18,11 @@ import (
 // reloadConfig reads both files and swaps them in. A value that does
 // not parse keeps its default, as at start, and says so.
 func (m *manager) reloadConfig() {
+	// One reload at a time: a D-Bus Reload runs in its own goroutine and
+	// can meet a SIGHUP, and two interleaved stop/start pairs left a
+	// watcher nobody stopped — every key press then acted twice.
+	m.reloadMu.Lock()
+	defer m.reloadMu.Unlock()
 	buttons := loadButtonConfig()
 	sleep := loadSleepConfig()
 	for _, w := range append(append([]string{}, buttons.Warnings...), sleep.Warnings...) {
@@ -35,9 +40,9 @@ func (m *manager) reloadConfig() {
 // startWatchers starts the button watcher and, when IdleAction= or
 // StopIdleSessionSec= asks for it, the idle loop.
 func (m *manager) startWatchers() {
-	cfg := m.buttonCfg()
 	m.watchMu.Lock()
 	defer m.watchMu.Unlock()
+	cfg := m.buttonCfg()
 	m.watcher = newButtonWatcher(m, cfg)
 	m.watcher.Start()
 	if cfg.IdleAction != actionIgnore || cfg.StopIdleSession > 0 {

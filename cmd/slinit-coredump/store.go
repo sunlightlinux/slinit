@@ -407,8 +407,19 @@ func vacuum(dirfd int, newCore string, cfg coreConfig) (removedNew bool, err err
 	over := func() bool {
 		return (maxUse > 0 && sum > maxUse) || (keepFree > 0 && free < keepFree)
 	}
+	// overStored is over() that deleting stored cores can still fix:
+	// when other helpers' unfinished files alone exceed MaxUse and free
+	// space is fine, deleting every core would not get under it, and
+	// nothing is deleted.
+	overStored := func() bool {
+		hopeless := maxUse > 0 && pending > maxUse && !(keepFree > 0 && free < keepFree)
+		return over() && !hopeless
+	}
+	// The new core alone breaks a limit — not together with what other
+	// helpers are still writing, or a small core would pay for a large
+	// one being written beside it.
 	if newCore != "" && over() &&
-		((maxUse > 0 && newSize+pending > maxUse) || (keepFree > 0 && free+sum-pending-newSize < keepFree)) {
+		((maxUse > 0 && newSize > maxUse) || (keepFree > 0 && free+sum-pending-newSize < keepFree)) {
 		for i := range cores {
 			if cores[i].name == newCore {
 				if cores, err = remove(cores, i); err != nil {
@@ -421,7 +432,7 @@ func vacuum(dirfd int, newCore string, cfg coreConfig) (removedNew bool, err err
 			}
 		}
 	}
-	for len(cores) > 0 && over() {
+	for len(cores) > 0 && overStored() {
 		i := heaviest(cores, func(e entry) uint64 { return e.size })
 		c := cores[i]
 		if cores, err = remove(cores, i); err != nil {

@@ -1030,7 +1030,8 @@ on the console:
     sleep (since 4.6.0: hibernation with */sys/power/disk* set to
     *suspend*, which the hook runs inside of). A suspend-then-hibernate
     is a suspend and, if the RTC alarm ends it, a hibernate, each with
-    its own pair of calls.
+    its own pair of calls, so a script never sees *suspend-then-hibernate*
+    as its operation, as it would under systemd.
 
     The *post* call is the first thing to run after the machine
     wakes, and runs even when the kernel write failed, so a *pre*

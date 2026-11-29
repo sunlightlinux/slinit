@@ -190,6 +190,7 @@ type manager struct {
 	watchMu  sync.Mutex
 	watcher  *buttonWatcher
 	idleStop chan struct{}
+	reloadMu sync.Mutex // one reloadConfig at a time
 
 	// buttons is the lid/power-key configuration, read at start and on
 	// a reload.

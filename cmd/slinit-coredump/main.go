@@ -145,7 +145,7 @@ func run(args []string, stdin *os.File) error {
 	switch {
 	case removed:
 		rec.Truncated, rec.Size = false, 0
-		rec.NotStored = "removed to stay within MaxUse= and KeepFree=: its user's cores take the most space"
+		rec.NotStored = "removed to stay within MaxUse= and KeepFree=: it alone exceeded them, or its user's cores take the most space"
 	case stored != "":
 		rec.Filename = storageDir + "/" + stored
 	}
