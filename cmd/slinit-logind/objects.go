@@ -351,12 +351,9 @@ func (m *manager) unregisterSessionObject(id string) {
 		iface+".SessionRemoved", id, path)
 }
 
-// registerUserObject exports the per-user D-Bus object.
-func (m *manager) registerUserObject(rec UserRecord) {
-	uo := &userObject{m: m, uid: rec.UID}
-	path := userPath(rec.UID)
-
-	propsSpec := map[string]map[string]*prop.Prop{
+// userPropsSpec is a user object's property table.
+func (m *manager) userPropsSpec(rec UserRecord) map[string]map[string]*prop.Prop {
+	return map[string]map[string]*prop.Prop{
 		userIface: {
 			"UID":                    {Value: rec.UID, Emit: prop.EmitConst},
 			"GID":                    {Value: lookupGID(rec.UID), Emit: prop.EmitConst},
@@ -375,6 +372,14 @@ func (m *manager) registerUserObject(rec UserRecord) {
 			"Linger":                 {Value: userLingers(rec.Name), Emit: prop.EmitTrue},
 		},
 	}
+}
+
+// registerUserObject exports the per-user D-Bus object.
+func (m *manager) registerUserObject(rec UserRecord) {
+	uo := &userObject{m: m, uid: rec.UID}
+	path := userPath(rec.UID)
+
+	propsSpec := m.userPropsSpec(rec)
 	props, err := prop.Export(m.conn, path, propsSpec)
 	if err != nil {
 		return
@@ -421,6 +426,27 @@ func (m *manager) unregisterUserObject(uid uint32) {
 		iface+".UserRemoved", uid, path)
 }
 
+// seatPropsSpec is a seat object's property table.
+func (m *manager) seatPropsSpec(id string) map[string]map[string]*prop.Prop {
+	active := seatActiveTuple("")
+	if rec, ok := activeSessionOnSeat(loadSessionRecords(), id); ok {
+		active = seatActiveTuple(rec.ID)
+	}
+	return map[string]map[string]*prop.Prop{
+		seatIface: {
+			"Id":                     {Value: id, Emit: prop.EmitConst},
+			"ActiveSession":          {Value: active, Emit: prop.EmitTrue},
+			"CanTTY":                 {Value: true, Emit: prop.EmitConst},
+			"CanMultiSession":        {Value: true, Emit: prop.EmitConst}, // hidden in systemd, constant true
+			"CanGraphical":           {Value: true, Emit: prop.EmitConst},
+			"Sessions":               {Value: m.seatSessions(id), Emit: prop.EmitTrue},
+			"IdleHint":               {Value: false, Emit: prop.EmitTrue},
+			"IdleSinceHint":          {Value: uint64(0), Emit: prop.EmitTrue},
+			"IdleSinceHintMonotonic": {Value: uint64(0), Emit: prop.EmitTrue},
+		},
+	}
+}
+
 // ensureSeat idempotently exports a seat object. seat0 is registered
 // at daemon startup regardless of udev because loginctl expects it
 // to always be present (dinit's convention, systemd's too). Also
@@ -456,23 +482,7 @@ func (m *manager) ensureSeat(id string) {
 	so := &seatObject{m: m, id: id}
 	path := seatPath(id)
 
-	active := seatActiveTuple("")
-	if rec, ok := activeSessionOnSeat(loadSessionRecords(), id); ok {
-		active = seatActiveTuple(rec.ID)
-	}
-	propsSpec := map[string]map[string]*prop.Prop{
-		seatIface: {
-			"Id":                     {Value: id, Emit: prop.EmitConst},
-			"ActiveSession":          {Value: active, Emit: prop.EmitTrue},
-			"CanTTY":                 {Value: true, Emit: prop.EmitConst},
-			"CanMultiSession":        {Value: true, Emit: prop.EmitConst}, // hidden in systemd, constant true
-			"CanGraphical":           {Value: true, Emit: prop.EmitConst},
-			"Sessions":               {Value: m.seatSessions(id), Emit: prop.EmitTrue},
-			"IdleHint":               {Value: false, Emit: prop.EmitTrue},
-			"IdleSinceHint":          {Value: uint64(0), Emit: prop.EmitTrue},
-			"IdleSinceHintMonotonic": {Value: uint64(0), Emit: prop.EmitTrue},
-		},
-	}
+	propsSpec := m.seatPropsSpec(id)
 	props, err := prop.Export(m.conn, path, propsSpec)
 	if err != nil {
 		return
