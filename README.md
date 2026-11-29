@@ -315,6 +315,7 @@ it escalates the shutdown instead.
 | Document | Contents |
 |---|---|
 | [doc/operators-guide.md](doc/operators-guide.md) | Start here if you run systems: systemd mappings, first service, troubleshooting |
+| [doc/sd-notify.md](doc/sd-notify.md) | The sd_notify protocol: every key systemd documents and what slinit does with it |
 | [doc/elogind-migration.md](doc/elogind-migration.md) | Replacing elogind with slinit-logind: what carries over, what differs, what is not supported |
 | [doc/configuration.md](doc/configuration.md) | Service examples by shape, directive tables by topic, daemon flags |
 | [doc/tools.md](doc/tools.md) | Index of the 56 companion tools, with usage examples |

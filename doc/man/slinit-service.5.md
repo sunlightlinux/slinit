@@ -3670,13 +3670,17 @@ mounted at `/run/credentials/<name>/`).
     default.
 
 **notify-access**=*main*|*all*|*exec*|*none*
-:   Restricts who can post to the readiness pipe. slinit's pipe-
-    based notification (vs systemd's socket + SO_PEERCRED) makes
-    *main/exec/all* intrinsically equivalent — only the child
-    that inherited the write-end fd can post. *none* disables
-    the pipe entirely so a config that carries
-    **ready-notification** = ... but wants to opt out doesn't
-    have to remove the other directive.
+:   Who may send sd_notify messages (*ready-notification = sd-notify*).
+    *main*: the main process only. *exec* and *all*: the main process
+    and its descendants (a script's **slinit-notify**, a worker); slinit
+    cannot tell the processes of other exec lines from them, so the two
+    are the same here. The sender is read from the kernel's credentials
+    on each message; one from anyone else is dropped. *none* turns
+    notification off, so a config that carries **ready-notification**
+    but wants to opt out need not remove it. With a pipe
+    (*pipefd:*, *pipevar:*) only a process holding the write end can
+    write, whatever this says. See *doc/sd-notify.md* for every message
+    and what slinit does with it.
 
 **open-file**=*PATH*[:*FDNAME*[:*OPTIONS*]]
 :   Pre-open a file at *PATH*, pass its fd to the child via the
