@@ -358,19 +358,21 @@ doneFlags:
 		// never took a name, and the two keywords are worth more than
 		// the two names.
 		err = cmdRusage(conn, cmdArgs[0])
-	case "is-started", "is-active":
-		// is-started prints the state even under --quiet, as it always
-		// has; is-active is systemctl's, whose --quiet prints nothing.
-		silent := command == "is-active" && quiet
+	case "is-started":
 		err = requireServiceArg(cmdArgs, func(name string) error {
-			return cmdIsStarted(conn, name, silent)
+			return cmdIsStarted(conn, name, false)
 		})
+	case "is-active":
+		if len(cmdArgs) < 1 {
+			usageFatal("Service name required")
+		}
+		os.Exit(cmdIsActive(conn, cmdArgs, quiet))
 	case "try-restart", "condrestart":
-		err = requireServiceArg(cmdArgs, func(name string) error {
+		err = eachServiceArg(cmdArgs, func(name string) error {
 			return cmdTryRestart(conn, name, pinFlag, forceFlag, noWait)
 		})
 	case "reload-or-restart", "try-reload-or-restart":
-		err = requireServiceArg(cmdArgs, func(name string) error {
+		err = eachServiceArg(cmdArgs, func(name string) error {
 			return cmdReloadOrRestart(conn, name, command == "try-reload-or-restart", pinFlag, forceFlag, noWait)
 		})
 	case "set-environment":
@@ -386,9 +388,20 @@ doneFlags:
 			}
 		}
 	case "is-failed":
-		err = requireServiceArg(cmdArgs, func(name string) error {
-			return cmdIsFailed(conn, name)
-		})
+		if len(cmdArgs) < 1 {
+			usageFatal("Service name required")
+		}
+		any := false
+		for _, name := range cmdArgs {
+			failed, ferr := cmdIsFailedOne(conn, name)
+			if ferr != nil && err == nil {
+				err = ferr
+			}
+			any = any || failed
+		}
+		if err == nil && !any {
+			os.Exit(1)
+		}
 	case "reset-failed":
 		err = cmdResetFailedDispatch(conn, cmdArgs)
 	case "shutdown":
@@ -933,6 +946,21 @@ func requireServiceArg(args []string, fn func(string) error) error {
 		usageFatal("Service name required")
 	}
 	return fn(args[0])
+}
+
+// eachServiceArg runs fn for every name, as systemctl's verbs act on all
+// the units they are given; the first error is returned once all ran.
+func eachServiceArg(args []string, fn func(string) error) error {
+	if len(args) < 1 {
+		usageFatal("Service name required")
+	}
+	var first error
+	for _, name := range args {
+		if err := fn(name); err != nil && first == nil {
+			first = err
+		}
+	}
+	return first
 }
 
 func resolveSocketPath(flagValue string, systemMode, userMode bool) string {
@@ -2924,43 +2952,73 @@ func cmdIsStarted(conn net.Conn, name string, silent bool) error {
 	return nil
 }
 
-func cmdIsFailed(conn net.Conn, name string) error {
+// cmdIsActive is systemctl's is-active: for each service its word —
+// active, activating, deactivating, failed or inactive (also for a
+// service that cannot be found) — and exit 0 when at least one is
+// active, 3 otherwise, as systemctl; --quiet prints nothing at all.
+func cmdIsActive(conn net.Conn, names []string, quiet bool) int {
+	rc := 3
+	for _, name := range names {
+		word := "inactive"
+		if status, err := getServiceStatus(conn, name); err == nil {
+			switch status.State {
+			case service.StateStarted:
+				word, rc = "active", 0
+			case service.StateStarting:
+				word = "activating"
+			case service.StateStopping:
+				word = "deactivating"
+			default:
+				if failed, ferr := cmdIsFailedQuiet(conn, name); ferr == nil && failed {
+					word = "failed"
+				}
+			}
+		}
+		if !quiet {
+			fmt.Println(word)
+		}
+	}
+	return rc
+}
+
+// cmdIsFailedQuiet is is-failed's verdict without printing.
+func cmdIsFailedQuiet(conn net.Conn, name string) (bool, error) {
+	return isFailedVerdict(conn, name, false)
+}
+
+// cmdIsFailedOne prints is-failed's word for one service and reports it.
+func cmdIsFailedOne(conn net.Conn, name string) (bool, error) {
+	return isFailedVerdict(conn, name, true)
+}
+
+func isFailedVerdict(conn net.Conn, name string, print bool) (bool, error) {
 	handle, err := loadServiceHandle(conn, name)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if err := control.WritePacket(conn, control.CmdServiceStatus5, control.EncodeHandle(handle)); err != nil {
-		return err
+		return false, err
 	}
 	rply, payload, err := readReply(conn)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if rply != control.RplyServiceStatus {
-		return fmt.Errorf("unexpected reply: %d", rply)
+		return false, fmt.Errorf("unexpected reply: %d", rply)
 	}
 	status, err := control.DecodeServiceStatus5(payload)
 	if err != nil {
-		return err
+		return false, err
 	}
-
-	// The verdict used to be "start failed, or stopped with an exit
-	// status other than 0" from the v1 status, whose exit field is -1
-	// for any process that did not exit by itself — so every service
-	// stopped on request read as FAILED. The v5 status carries the stop
-	// reason, which is what says whether a stop was a failure.
 	failed := control.StatusShowsFailure(status)
-
-	if failed {
-		fmt.Println("FAILED")
-	} else {
-		fmt.Println(formatState(status.State))
+	if print {
+		if failed {
+			fmt.Println("FAILED")
+		} else {
+			fmt.Println(formatState(status.State))
+		}
 	}
-
-	if !failed {
-		os.Exit(1)
-	}
-	return nil
+	return failed, nil
 }
 
 // parseOnActive validates the --on-active duration value. Accepts

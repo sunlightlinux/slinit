@@ -177,7 +177,7 @@ service name or rejected.
     **\--no-wait** sends the two requests back to back without waiting
     for either, as restart always did before.
 
-**try-restart** *service*, **condrestart** *service*
+**try-restart** *service*..., **condrestart** *service*...
 :   Restart *service* if it is started, and do nothing (exit 0) if it is
     not, as **systemctl try-restart** does (since 4.6.0). A package
     upgrade's hook wants this: it restarts what was running and leaves
@@ -402,10 +402,16 @@ the service's process group, systemctl's *\--kill-whom=all*;
     **children** cannot be reached through this verb — the keywords
     win.
 
-**is-started** *service*, **is-active** *service*
+**is-started** *service*
 :   Print the service's state and exit 0 iff it is **STARTED**, 1
-    otherwise. **is-active** is the systemd spelling (since 4.6.0). The state is printed even with **\--quiet**; redirect
+    otherwise. The state is printed even with **\--quiet**; redirect
     stdout when only the exit status matters.
+
+**is-active** *service*... (since 4.6.0)
+:   **systemctl is-active**: for each service print *active*,
+    *activating*, *deactivating*, *failed* or *inactive* (also for a
+    service that does not exist), and exit 0 when at least one is active,
+    3 otherwise. **\--quiet** prints nothing.
 
 **is-enabled** *service*
 :   Print *enabled* and exit 0 if *service* is enabled to start with

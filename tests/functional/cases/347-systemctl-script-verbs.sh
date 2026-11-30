@@ -2,7 +2,8 @@
 # 347-systemctl-script-verbs: the systemctl verbs scripts and package hooks
 # use (since 4.6.0), against slinit as PID 1.
 #   try-restart   restarts a started service, leaves a stopped one stopped
-#   is-active     is-started's name, silent under --quiet (also after the verb)
+#   is-active     systemctl's: active/inactive/failed..., exit 0 if any is active,
+#                 3 otherwise, silent under --quiet (also after the verb)
 #   is-enabled    reads the waits-for.d link, no daemon needed
 #   is-system-running  running once booted, degraded after a failure
 #   list --failed only the failed services
@@ -48,7 +49,8 @@ assert_eq "$(slinitctl --system show -p State --value zz347 2>&1)" "STARTED" "sh
 assert_eq "$(slinitctl --system kill -s CONT zz347 >/dev/null 2>&1; echo rc=$?)" "rc=0" "kill -s CONT is taken as signal (4.6.0)"
 slinitctl --system stop zz347 > /dev/null 2>&1
 slinitctl --system is-active --quiet zz347 > /dev/null 2>&1
-assert_eq "$?" "1" "is-active of a stopped service exits 1"
+assert_eq "$?" "3" "is-active of a stopped service exits 3, as systemctl"
+assert_eq "$(slinitctl --system is-active zz347 nosuchsvc 2>&1)" "$(printf 'inactive\ninactive')" "is-active prints systemctl's word for each service"
 
 out=$(slinitctl --system --from zz347from is-enabled zz347); rc=$?
 assert_eq "$rc:$out" "1:disabled" "is-enabled before enabling"
