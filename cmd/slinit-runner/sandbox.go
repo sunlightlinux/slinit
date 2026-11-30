@@ -110,9 +110,22 @@ func applySandbox(s sandboxSpec) error {
 		return err
 	}
 
+	// A read-only tmpfs is mounted writable and made read-only after
+	// the binds, which may need to create their targets in it (systemd's
+	// own TemporaryFileSystem=/var:ro + BindReadOnlyPaths=/var/lib/x).
+	type roTmpfs struct {
+		path  string
+		flags uintptr
+	}
+	var roLater []roTmpfs
 	for _, entry := range s.temporaryFilesystem {
-		if err := mountTmpfsEntry(entry); err != nil {
+		flags, err := mountTmpfsEntry(entry)
+		if err != nil {
 			return err
+		}
+		if flags&unix.MS_RDONLY != 0 {
+			path, _, _ := strings.Cut(entry, ":")
+			roLater = append(roLater, roTmpfs{path, flags})
 		}
 	}
 
@@ -142,6 +155,11 @@ func applySandbox(s sandboxSpec) error {
 	for _, entry := range s.bindROPaths {
 		if err := bindPathEntry(entry, true); err != nil {
 			return err
+		}
+	}
+	for _, t := range roLater {
+		if err := unix.Mount("", t.path, "", unix.MS_REMOUNT|unix.MS_BIND|t.flags, ""); err != nil {
+			return fmt.Errorf("tmpfs %s read-only: %w", t.path, err)
 		}
 	}
 
@@ -184,8 +202,14 @@ func applySandbox(s sandboxSpec) error {
 	// noexec after read-only, as systemd flips it in a later round
 	// (namespace.c's apply_mounts), and before the inaccessible mounts.
 	// The sandbox's own noexec mounts stay noexec under an exec path
-	// above them, as systemd's deny list keeps them (namespace.c).
+	// above them, as systemd's deny list keeps every mount it made
+	// (namespace.c): a temporary-filesystem asked noexec among them.
 	var ownNoexec []string
+	for _, entry := range s.temporaryFilesystem {
+		if path, opts, _ := strings.Cut(entry, ":"); strings.Contains(","+opts+",", ",noexec,") {
+			ownNoexec = append(ownNoexec, path)
+		}
+	}
 	if s.privateDevices {
 		ownNoexec = append(ownNoexec, "/dev")
 	}
@@ -287,19 +311,20 @@ func applyProtectProc(hidepid, subset string) error {
 // have the form "path" or "path:options" where options is forwarded
 // verbatim to mount(2) (e.g. "size=64m,mode=0700"). Missing target dirs
 // are created so the operator does not have to script that on top.
-func mountTmpfsEntry(entry string) error {
+func mountTmpfsEntry(entry string) (uintptr, error) {
 	path, opts, _ := strings.Cut(entry, ":")
 	if path == "" {
-		return fmt.Errorf("tmpfs entry has no path: %q", entry)
+		return 0, fmt.Errorf("tmpfs entry has no path: %q", entry)
 	}
 	if err := os.MkdirAll(path, 0o755); err != nil && !os.IsExist(err) {
-		return fmt.Errorf("tmpfs mkdir %s: %w", path, err)
+		return 0, fmt.Errorf("tmpfs mkdir %s: %w", path, err)
 	}
 	flags, data := tmpfsOptions(opts)
-	if err := unix.Mount("tmpfs", path, "tmpfs", flags, data); err != nil {
-		return fmt.Errorf("tmpfs mount %s: %w", path, err)
+	// Read-only comes later (applySandbox), after the binds into it.
+	if err := unix.Mount("tmpfs", path, "tmpfs", flags&^unix.MS_RDONLY, data); err != nil {
+		return 0, fmt.Errorf("tmpfs mount %s: %w", path, err)
 	}
-	return nil
+	return flags, nil
 }
 
 // tmpfsMountFlags are the options that are mount flags, not tmpfs data;

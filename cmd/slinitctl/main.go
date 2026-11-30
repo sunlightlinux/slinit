@@ -1952,6 +1952,9 @@ func cmdStart(conn net.Conn, name string, pin bool, noWait bool) error {
 		return fmt.Errorf("service '%s' refuses manual start (refuse-manual-start = yes)", name)
 	case control.RplyShuttingDown:
 		return fmt.Errorf("system is shutting down")
+	case control.RplyNoService:
+		// A loaded service masked since (the daemon reads the mask).
+		return fmt.Errorf("service '%s' is masked (%s links to /dev/null; slinitctl unmask %s)", name, maskedIn(name), name)
 	default:
 		return fmt.Errorf("unexpected reply: %d", rply)
 	}

@@ -3339,6 +3339,9 @@ func IsMaskFile(path string) bool {
 	return err == nil && os.SameFile(fi, null)
 }
 
+// MaskedOnDisk is maskedOnDisk, for the control server's start check.
+func (dl *DirLoader) MaskedOnDisk(name string) bool { return dl.maskedOnDisk(name) }
+
 // maskedOnDisk reports name masked in the search path: a mask found
 // before any real description of the name or of its template.
 func (dl *DirLoader) maskedOnDisk(name string) bool {

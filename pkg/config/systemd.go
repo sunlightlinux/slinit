@@ -1934,9 +1934,9 @@ var tmpfsMountFlags = map[string]bool{
 }
 
 // systemdTmpfs maps TemporaryFileSystem= entries, "path[:options]". The
-// mount flags are left out (with a warning for noexec and nosymfollow,
-// which slinit cannot apply), and systemd's default mode=0755 is made
-// explicit: a tmpfs's own default is 1777.
+// mount flags pass through (slinit-runner applies them as flags; suid and
+// dev are dropped, the tmpfs being nosuid,nodev), and systemd's default
+// mode=0755 is made explicit: a tmpfs's own default is 1777.
 func systemdTmpfs(key, val string) ([]string, []SystemdWarning) {
 	var out []string
 	var warns []SystemdWarning

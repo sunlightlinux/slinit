@@ -77,6 +77,28 @@ else
     _TESTS_FAILED=$((_TESTS_FAILED + 1))
 fi
 
+# Named by a loaded service (the edge keeps it loaded): an explicit start
+# is refused all the same, read from the disk, with no reload.
+slinitctl --system unmask zz358 > /dev/null 2>&1
+cat > /etc/slinit.d/zz358d <<'SVC'
+type = internal
+waits-for = zz358
+SVC
+slinitctl --system start zz358d > /dev/null 2>&1
 slinitctl --system stop zz358 > /dev/null 2>&1
-rm -f /lib/slinit.d/zz358 /etc/slinit.d/zz358 /etc/slinit.d/zz358w /run/358-ran
+rm -f /run/358-ran
+slinitctl --system mask zz358 > /dev/null 2>&1
+out=$(slinitctl --system start zz358 2>&1); rc=$?
+sleep 1
+_TESTS_RUN=$((_TESTS_RUN + 1))
+if [ $rc -ne 0 ] && [ ! -e /run/358-ran ]; then
+    echo "OK: a masked service another one names is refused too ($out)"
+else
+    echo "FAIL: masked zz358 named by zz358d started: rc=$rc out=$out"
+    _TESTS_FAILED=$((_TESTS_FAILED + 1))
+fi
+slinitctl --system stop zz358d > /dev/null 2>&1
+
+slinitctl --system stop zz358 > /dev/null 2>&1
+rm -f /lib/slinit.d/zz358 /etc/slinit.d/zz358 /etc/slinit.d/zz358w /etc/slinit.d/zz358d /run/358-ran
 test_summary

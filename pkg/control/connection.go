@@ -885,6 +885,16 @@ func (c *Connection) handleStartService(payload []byte) error {
 
 	started := svc.State() == service.StateStarted
 
+	// Masked since it was loaded (slinitctl mask): an explicit start is
+	// refused, as systemd refuses one after the mask, though the
+	// service stays loaded while others name it. Read from disk, so no
+	// reload is needed; a running service is left alone.
+	if svc.State() == service.StateStopped {
+		if m, ok := c.server.services.GetLoader().(interface{ MaskedOnDisk(string) bool }); ok && m.MaskedOnDisk(svc.Name()) {
+			return c.writePacket(RplyNoService, nil)
+		}
+	}
+
 	if svc.Record().IsStopPinned() && !started {
 		return c.writePacket(RplyPinnedStopped, nil)
 	}
