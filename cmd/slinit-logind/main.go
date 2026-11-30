@@ -1259,4 +1259,10 @@ func main() {
 		}
 		break
 	}
+	// Write what is still queued, a Lock or a PrepareForShutdown among
+	// it, before the connection closes; a bus that is not reading does
+	// not hold the exit up for long.
+	if !m.signals().closeWithin(2 * time.Second) {
+		fmt.Fprintln(os.Stderr, "slinit-logind: exiting with D-Bus signals not yet written")
+	}
 }

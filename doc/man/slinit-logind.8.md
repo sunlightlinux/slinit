@@ -925,6 +925,36 @@ reads again. A client that missed signals sees the current state with
 longer fit in the socket held every session operation until the bus
 daemon read again, the Varlink ones included.
 
+A bus daemon stops reading a sender for more than being stopped: one
+client that subscribes to every signal (a match any connection may add)
+and never reads makes dbus-daemon keep a copy of each for it, charged to
+the sender, and once the sender's *max_incoming_bytes* is used up it reads
+from it no more, so signals are dropped for every client. Some may not
+be: *Lock* and *Unlock* of a session, *PrepareForSleep*, and
+*PrepareForShutdown* with *PrepareForShutdownWithMetadata*, together with
+the *PropertiesChanged* for *PreparingForSleep* and *PreparingForShutdown*
+that mirror them, are never dropped. They wait on a lane of their own and
+are written before the ordinary queue, so they may arrive ahead of
+signals sent before them. The lane keeps, for each session's lock state
+and for sleep and shutdown, the last two changes not yet written, and a
+repeat of the latest state replaces it: a locker that missed a whole
+sleep still sees its *PrepareForSleep(true)* and *(false)*, and of a
+*Lock* followed by an *Unlock* it sees both. A session's pending *Lock*
+or *Unlock* is forgotten when the session ends. *SessionRemoved* and
+*UserRemoved* stay in the ordinary queue: losing one leaves a client's
+list stale, as losing *SessionNew* does, until it lists again, and they
+come at the rate sessions end, which the lane's per-state bound could not
+hold.
+
+A suspend, hibernate or shutdown waits for *PrepareForSleep(true)* or
+*PrepareForShutdown(true)* to be written to the bus socket before it
+proceeds, at most *InhibitDelayMaxSec*; the wait counts against that
+delay together with the delay inhibitors'. When the bus has not read it by
+then, the daemon logs "PrepareForSleep was not written to the bus within
+...; proceeding" and goes on, as a delay lock held too long does not hold
+the machine up either. On *SIGTERM* the daemon writes what is still
+queued, for at most two seconds, before it closes its connection.
+
 ## Who may call what
 
 Since 3.15.0 each call is checked against the caller's uid, with the

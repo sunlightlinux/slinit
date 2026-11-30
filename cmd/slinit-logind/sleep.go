@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"time"
 
 	"github.com/godbus/dbus/v5"
 )
@@ -99,10 +100,11 @@ func (m *manager) sleep(v sleepVerb) *dbus.Error {
 		m.mu.Unlock()
 	}()
 
-	m.announceSleep(true)
 	// InhibitDelayMaxSec, or inhibitDelayMax when logind.conf has none.
 	delayMax := m.buttonCfg().InhibitDelayMax
-	if m.inhibitors.waitForDelays("sleep", delayMax) && m.debug {
+	deadline := time.Now().Add(delayMax)
+	m.awaitAnnounced(m.announceSleep(true), "PrepareForSleep", v.method, delayMax)
+	if m.inhibitors.waitForDelays("sleep", time.Until(deadline)) && m.debug {
 		// Proceeding anyway is the right call: a locker that crashed
 		// holding a delay lock must not keep a lid-shut laptop awake.
 		fmt.Fprintf(os.Stderr, "slinit-logind: delay inhibitors still held after %s; "+
@@ -132,7 +134,10 @@ func (m *manager) sleep(v sleepVerb) *dbus.Error {
 // PropertiesChanged is emitted by hand: the Manager's properties are
 // served by managerProperties reading live getters, not by a
 // prop.Properties table, so nothing emits the change for us.
-func (m *manager) announceSleep(preparing bool) {
+//
+// Both go on the lane that is never dropped (emitCritical), the property
+// right after the signal. The ticket says when they were written.
+func (m *manager) announceSleep(preparing bool) *sentTicket {
 	m.mu.Lock()
 	m.preparingForSleep = preparing
 	m.mu.Unlock()
@@ -141,14 +146,32 @@ func (m *manager) announceSleep(preparing bool) {
 	// still sees the property — so a daemon with no bus yet simply
 	// announces nothing rather than failing the sleep.
 	if m.conn == nil {
+		return nil
+	}
+	return m.emitCritical("sleep", preparing,
+		busSignal{dbus.ObjectPath(objPath), iface + ".PrepareForSleep", []any{preparing}},
+		busSignal{dbus.ObjectPath(objPath),
+			"org.freedesktop.DBus.Properties.PropertiesChanged",
+			[]any{iface,
+				map[string]dbus.Variant{"PreparingForSleep": dbus.MakeVariant(preparing)},
+				[]string{}}})
+}
+
+// awaitAnnounced waits, at most d, for a PrepareForSleep(true) or
+// PrepareForShutdown(true) to be written to the bus: a locker that holds
+// no delay lock would otherwise be told after the suspend, when the bus
+// is slow. A bus that takes longer does not hold the machine up, as a
+// delay lock held longer does not; it is logged. The wait counts against
+// InhibitDelayMaxSec, as the delay locks' does: the two together last no
+// longer than it.
+func (m *manager) awaitAnnounced(t *sentTicket, signal, verb string, d time.Duration) {
+	if m.conn == nil {
 		return
 	}
-	_ = m.emit(dbus.ObjectPath(objPath), iface+".PrepareForSleep", preparing)
-	_ = m.emit(dbus.ObjectPath(objPath),
-		"org.freedesktop.DBus.Properties.PropertiesChanged",
-		iface,
-		map[string]dbus.Variant{"PreparingForSleep": dbus.MakeVariant(preparing)},
-		[]string{})
+	if !t.wait(d) {
+		fmt.Fprintf(os.Stderr, "slinit-logind: %s was not written to the bus within %s; proceeding with %s\n",
+			signal, d, verb)
+	}
 }
 
 // preparingForSleepNow reports the flag for the property getter.

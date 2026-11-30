@@ -335,6 +335,8 @@ func (m *manager) registerSessionObject(rec SessionRecord) {
 // SessionRemoved. Called from ReleaseSession.
 func (m *manager) unregisterSessionObject(id string) {
 	m.forgetSessionProps(id)
+	// A Lock still waiting for the bus has no one left to lock.
+	m.signals().forget(lockKey(id))
 	path := sessionPath(id)
 	_ = m.conn.Export(nil, path, sessionIface)
 	_ = m.conn.Export(nil, path, "org.freedesktop.DBus.Properties")

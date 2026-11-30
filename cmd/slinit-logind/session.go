@@ -1337,8 +1337,13 @@ func (m *manager) sendSessionLock(id string, lock bool) {
 		name = "Lock"
 	}
 	m.dbgf("session %s: emitting %s", id, name)
-	_ = m.emit(sessionPath(id), sessionIface+"."+name)
+	// Never dropped: a locker that misses Lock leaves the screen open.
+	m.emitCritical(lockKey(id), lock, busSignal{sessionPath(id), sessionIface + "." + name, nil})
 }
+
+// lockKey is a session's key in the critical lane: only its latest
+// Lock or Unlock matters.
+func lockKey(id string) string { return "lock:" + id }
 
 // TerminateSession is Manager.TerminateSession: the session's processes
 // are killed and its records torn down (terminateSession). GDM's greeter

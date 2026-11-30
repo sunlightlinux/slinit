@@ -95,7 +95,20 @@ verified with `git tag -v`.
   With dbus-daemon stopped, 2000 Varlink logins and logouts in a row all
   complete, and signals flow again once it reads. The bus daemon's
   `GetConnectionUnixProcessID`, asked for a D-Bus `CreateSession` with
-  PID 0, is no longer asked under the lock either. slinit-logind(8),
+  PID 0, is no longer asked under the lock either. `Lock`, `Unlock`,
+  `PrepareForSleep` and `PrepareForShutdown(WithMetadata)` are never
+  dropped: one client that matches every signal and never reads makes
+  dbus-daemon stop reading slinit-logind (its `max_incoming_bytes` held
+  by the copies queued for that client), and with them in the ordinary
+  queue a screen locker could miss the `Lock` or `PrepareForSleep(true)`
+  meant to lock it before a suspend. They go out on a lane of their own,
+  ahead of the queue, keeping each session's and each operation's last
+  two changes; in a review's harness (1500 Varlink logins with eight such
+  clients, `max_incoming_bytes` 64 KiB) 7130 ordinary signals were
+  dropped and all 1500 `Lock`s arrived. A suspend or shutdown waits for
+  its `PrepareFor...(true)` to be written, within `InhibitDelayMaxSec`,
+  and logs when it goes on without; the queue is written out, for at
+  most two seconds, when the daemon exits. slinit-logind(8),
   "A bus daemon that stops reading".
 - **slinit-logind wrote a session's start in seconds where sd-login
   reads microseconds**, so `sd_session_get_start_time()` answered a date

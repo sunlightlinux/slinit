@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"time"
 
 	"github.com/godbus/dbus/v5"
 )
@@ -72,9 +73,9 @@ func (m *manager) shutdown(verb string) *dbus.Error {
 			[]any{"There's already a shutdown or sleep operation in progress, refusing requested " + verb + " operation."})
 	}
 
-	m.announceShutdown(true, kind)
+	announced := m.announceShutdown(true, kind)
 	go func() {
-		if !m.finishShutdown(bin, verb) {
+		if !m.finishShutdown(bin, verb, announced) {
 			// A schedule PID 1 still has gets its warning (back): this
 			// one took it, or its time came while this one was busy and
 			// the handshake found the daemon occupied.
@@ -86,9 +87,11 @@ func (m *manager) shutdown(verb string) *dbus.Error {
 
 // finishShutdown is steps 3 and 4: the wait and the hand-over. It
 // reports whether PID 1 took the shutdown.
-func (m *manager) finishShutdown(bin, verb string) bool {
+func (m *manager) finishShutdown(bin, verb string, announced *sentTicket) bool {
 	delayMax := m.buttonCfg().InhibitDelayMax
-	if m.inhibitors != nil && m.inhibitors.waitForDelays("shutdown", delayMax) {
+	deadline := time.Now().Add(delayMax)
+	m.awaitAnnounced(announced, "PrepareForShutdown", verb, delayMax)
+	if m.inhibitors != nil && m.inhibitors.waitForDelays("shutdown", time.Until(deadline)) {
 		// As for sleep: a client that died holding a delay lock must
 		// not keep the machine up.
 		fmt.Fprintf(os.Stderr, "slinit-logind: delay inhibitors on shutdown still held after %s; proceeding with %s\n",
@@ -110,21 +113,24 @@ func (m *manager) finishShutdown(bin, verb string) bool {
 // and PropertiesChanged for the two properties that mirror them.
 // Best-effort, like announceSleep: a client that misses the signal can
 // still read the property.
-func (m *manager) announceShutdown(preparing bool, kind string) {
+//
+// The three go on the lane that is never dropped, together; the ticket
+// says when they were written.
+func (m *manager) announceShutdown(preparing bool, kind string) *sentTicket {
 	if m.conn == nil {
-		return
+		return nil
 	}
-	_ = m.emit(dbus.ObjectPath(objPath), iface+".PrepareForShutdownWithMetadata",
-		preparing, shutdownMetadata(kind))
-	_ = m.emit(dbus.ObjectPath(objPath), iface+".PrepareForShutdown", preparing)
-	_ = m.emit(dbus.ObjectPath(objPath),
-		"org.freedesktop.DBus.Properties.PropertiesChanged",
-		iface,
-		map[string]dbus.Variant{
-			"PreparingForShutdown":             dbus.MakeVariant(preparing),
-			"PreparingForShutdownWithMetadata": dbus.MakeVariant(preparingMetadata(preparing, kind)),
-		},
-		[]string{})
+	obj := dbus.ObjectPath(objPath)
+	return m.emitCritical("shutdown", preparing,
+		busSignal{obj, iface + ".PrepareForShutdownWithMetadata", []any{preparing, shutdownMetadata(kind)}},
+		busSignal{obj, iface + ".PrepareForShutdown", []any{preparing}},
+		busSignal{obj, "org.freedesktop.DBus.Properties.PropertiesChanged",
+			[]any{iface,
+				map[string]dbus.Variant{
+					"PreparingForShutdown":             dbus.MakeVariant(preparing),
+					"PreparingForShutdownWithMetadata": dbus.MakeVariant(preparingMetadata(preparing, kind)),
+				},
+				[]string{}}})
 }
 
 // shutdownMetadata is the a{sv} the PrepareForShutdownWithMetadata
