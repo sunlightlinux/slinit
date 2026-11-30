@@ -34,6 +34,7 @@ again on the first call.
 | `systemd-detect-virt` | `slinit-detect-virt` |
 | `systemd-cat` | `slinit-cat` |
 | `coredumpctl` | `slinit-coredumpctl` (with `slinit-coredump` as `kernel.core_pattern`) |
+| `loginctl suspend` / `poweroff` / `reboot` ... (elogind) | the same verbs in `slinit-loginctl` (since 4.6.0), with `-i`, `--when`, `--firmware-setup` |
 | `systemctl suspend` / `hibernate` / `hybrid-sleep` | `slinitctl suspend [mem\|disk\|hybrid]`, which goes through login1 |
 | `shutdown +10` | the same; the schedule lives in PID 1 and `loginctl`/desktops see it as `ScheduledShutdown` |
 

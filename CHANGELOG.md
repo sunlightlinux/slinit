@@ -109,6 +109,15 @@ verified with `git tag -v`.
   `--mode=delay`, the command is sent the signal when logind announces
   the sleep or shutdown it delays, so a backup can wind down and let the
   operation go ahead instead of holding it to `InhibitDelayMaxSec`.
+- **`slinit-loginctl` power verbs, as elogind's loginctl**: `poweroff`,
+  `reboot [ARG]`, `halt`, `kexec`, `suspend`, `hibernate`, `hybrid-sleep`,
+  `suspend-then-hibernate`, `sleep`, with `-i`, `--when=TIME|cancel|show`,
+  `--no-wall`, `--firmware-setup`, `--boot-loader-menu`,
+  `--boot-loader-entry`, `--reboot-argument` and `--dry-run`. On an
+  elogind system desktop configurations and scripts call `loginctl
+  suspend`; with slinit-loginctl installed as loginctl they failed as an
+  unknown command. Calls now let polkit ask for a password unless
+  `--no-ask-password`.
 - **`slinit-loginctl -P NAME`** (`--value --property=NAME`) and
   `-n`/`--lines`, the two loginctl options it lacked; scripts written
   for `loginctl show-session -P Type` failed on the unknown flag.

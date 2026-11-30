@@ -103,6 +103,26 @@ A *USER* is a name or a uid.
 **attach** and **flush-devices** are refused: **slinit-logind** manages
 *seat0* only.
 
+## System (since 4.6.0)
+
+As elogind's **loginctl** has them — an elogind system has no
+**systemctl**, so desktop configurations and scripts call these:
+
+**poweroff** [*WALL*...], **halt** [*WALL*...], **kexec** [*WALL*...]
+:   Shut the machine down through the login manager (*PowerOffWithFlags*,
+    *HaltWithFlags*, *RebootWithFlags* with *REBOOT_VIA_KEXEC*), so polkit
+    and the inhibitor locks have their say. *WALL* is the wall message.
+
+**reboot** [*ARG*] [*WALL*...]
+:   Reboot; *ARG* becomes the reboot parameter, as **--reboot-argument**.
+
+**suspend**, **hibernate**, **hybrid-sleep**, **suspend-then-hibernate**, **sleep**
+:   Put the machine to sleep that way; **sleep** lets the login manager
+    pick.
+
+A *block* inhibitor lock refuses all of these unless **-i** is given (and
+polkit, for a user, allows overriding it).
+
 # OPTIONS
 
 **-p**, **--property**=*NAME*
@@ -141,9 +161,35 @@ A *USER* is a name or a uid.
     *linger*, *state*; *seat*), numbers as numbers and a missing value as
     *null*. For scripts and agents that should not parse a table.
 
-**--no-pager**, **--no-ask-password**, **-l**, **--full**
-:   Accepted and ignored: there is no pager, no password agent, and
-    nothing is shortened.
+**-i**, **--ignore-inhibitors**
+:   With a system command, override block inhibitor locks
+    (*SD_LOGIND_SKIP_INHIBITORS*), polkit permitting (since 4.6.0).
+
+**--when**=*TIME*|*cancel*|*show*
+:   Schedule **poweroff**, **reboot**, **halt** or **kexec** instead of
+    doing it now (*ScheduleShutdown*): *+SPAN* (a systemd time span from
+    now), *HH:MM*[*:SS*] (today, or tomorrow if past), a date with a
+    time, *@SECONDS*, or *now*; *cancel* cancels what is scheduled and
+    *show* prints it (since 4.6.0).
+
+**--no-wall**
+:   Send no wall message for a shutdown (since 4.6.0).
+
+**--firmware-setup**, **--boot-loader-menu**=*TIMEOUT*, **--boot-loader-entry**=*NAME*, **--reboot-argument**=*ARG*
+:   With **reboot**: into the firmware setup, the boot loader menu, a boot
+    loader entry (*help* lists them), or with a reboot parameter
+    (since 4.6.0).
+
+**--dry-run**
+:   Print the calls a system command would make, and make none (since
+    4.6.0).
+
+**--no-ask-password**
+:   Do not let polkit ask for a password through an agent; without it a
+    call may (since 4.6.0; it was ignored before).
+
+**--no-pager**, **-l**, **--full**
+:   Accepted and ignored: there is no pager, and nothing is shortened.
 
 **-H**, **--host**, **-M**, **--machine**
 :   Refused: only the local login manager is reachable.

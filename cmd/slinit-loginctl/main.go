@@ -51,8 +51,11 @@ type options struct {
 	signal   unix.Signal
 	killWhom string
 
-	help        bool
-	showVersion bool
+	help          bool
+	showVersion   bool
+	noAskPassword bool
+
+	power powerOptions
 }
 
 func main() {
@@ -74,6 +77,9 @@ func main() {
 		fmt.Fprintf(os.Stderr, "loginctl: cannot connect to the system bus: %v\n", err)
 		os.Exit(1)
 	}
+	// polkit may ask for a password through an agent, as loginctl lets
+	// it unless --no-ask-password.
+	bus.interactive = !opts.noAskPassword
 	if err := dispatch(os.Stdout, bus, opts); err != nil {
 		fmt.Fprintf(os.Stderr, "loginctl: %v\n", err)
 		os.Exit(1)
@@ -137,6 +143,29 @@ func parseArgs(argv []string) (options, error) {
 			}
 			continue
 		}
+		matched := false
+		for _, f := range []struct {
+			long string
+			dst  *string
+		}{
+			{"--when", &opts.power.when},
+			{"--boot-loader-menu", &opts.power.bootLoaderMenu},
+			{"--boot-loader-entry", &opts.power.bootLoaderEntry},
+			{"--reboot-argument", &opts.power.rebootArgument},
+		} {
+			v, ok, err := flagValue(argv, &i, a, f.long, "")
+			if !ok {
+				continue
+			}
+			if err != nil {
+				return opts, err
+			}
+			*f.dst, matched = v, true
+			break
+		}
+		if matched {
+			continue
+		}
 		if v, ok, err := flagValue(argv, &i, a, "--signal", "-s"); ok {
 			if err != nil {
 				return opts, err
@@ -197,7 +226,17 @@ func parseArgs(argv []string) (options, error) {
 			opts.all = true
 		case a == "--value":
 			opts.value = true
-		case a == "--no-pager", a == "--no-ask-password", a == "-l", a == "--full":
+		case a == "-i" || a == "--ignore-inhibitors":
+			opts.power.ignoreInhibitors = true
+		case a == "--dry-run":
+			opts.power.dryRun = true
+		case a == "--no-wall":
+			opts.power.noWall = true
+		case a == "--firmware-setup":
+			opts.power.firmwareSetup = true
+		case a == "--no-ask-password":
+			opts.noAskPassword = true
+		case a == "--no-pager", a == "-l", a == "--full":
 			// Accepted for compatibility: there is no pager, no agent,
 			// and nothing is ellipsized.
 		case a == "--":
@@ -264,6 +303,17 @@ Seat commands:
   show-seat [NAME...]      Show properties of seats or the manager
   terminate-seat NAME...   Terminate all sessions on one or more seats
 
+System commands (as elogind's loginctl):
+  poweroff [WALL...]       Turn off the machine
+  reboot [ARG] [WALL...]   Reboot the machine, ARG as the reboot parameter
+  halt [WALL...]           Halt the machine
+  kexec [WALL...]          Reboot into the kexec-loaded kernel
+  suspend                  Suspend the machine to memory
+  hibernate                Hibernate the machine to disk
+  hybrid-sleep             Hibernate and suspend the machine
+  suspend-then-hibernate   Suspend, then hibernate after a while
+  sleep                    Put the machine to sleep the best way it can
+
 Options:
   -h --help                Show this help
      --version             Show package version
@@ -275,6 +325,16 @@ Options:
   -a --all                 Show all properties, including empty ones
      --kill-whom=WHOM      Whom to send signal to (leader or all)
   -s --signal=SIGNAL       Which signal to send
+  -i --ignore-inhibitors   Override block inhibitor locks (polkit permitting)
+     --when=TIME           Schedule the shutdown: +SPAN, HH:MM, a date,
+                           "cancel" or "show"
+     --no-wall             Do not send a wall message
+     --dry-run             Only say what would be done
+     --firmware-setup      Reboot into the firmware setup
+     --boot-loader-menu=TIMEOUT  Reboot into the boot loader menu
+     --boot-loader-entry=NAME    Reboot into this entry ("help" lists them)
+     --reboot-argument=ARG       The reboot parameter
+     --no-ask-password     Do not let polkit ask for a password
 `)
 }
 
@@ -296,6 +356,9 @@ func dispatch(w io.Writer, b login1, o options) error {
 			return []string{""}
 		}
 		return o.args
+	}
+	if isPowerVerb(o.cmd) {
+		return power(w, b, o)
 	}
 	switch o.cmd {
 	case "list-sessions":

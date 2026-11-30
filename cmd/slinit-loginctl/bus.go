@@ -21,7 +21,10 @@ type login1 interface {
 	GetAll(path dbus.ObjectPath, iface string) (map[string]dbus.Variant, error)
 }
 
-type systemBus struct{ conn *dbus.Conn }
+type systemBus struct {
+	conn        *dbus.Conn
+	interactive bool // let polkit ask for a password (not --no-ask-password)
+}
 
 func connect() (*systemBus, error) {
 	conn, err := dbus.ConnectSystemBus()
@@ -32,7 +35,11 @@ func connect() (*systemBus, error) {
 }
 
 func (b *systemBus) Call(path dbus.ObjectPath, iface, method string, args ...any) ([]any, error) {
-	call := b.conn.Object(login1Dest, path).Call(iface+"."+method, 0, args...)
+	var flags dbus.Flags
+	if b.interactive {
+		flags = dbus.FlagAllowInteractiveAuthorization
+	}
+	call := b.conn.Object(login1Dest, path).Call(iface+"."+method, flags, args...)
 	return call.Body, call.Err
 }
 

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -334,5 +335,70 @@ func TestParseArgsCapitalP(t *testing.T) {
 	}
 	if _, err := parseArgs([]string{"-P"}); err == nil {
 		t.Error("-P without a name accepted")
+	}
+}
+
+// The power verbs elogind's loginctl has go through the *WithFlags calls;
+// -i is SD_LOGIND_SKIP_INHIBITORS, kexec is a reboot with
+// REBOOT_VIA_KEXEC, and reboot's argument is the reboot parameter.
+func TestPowerVerbs(t *testing.T) {
+	run := func(argv ...string) ([]string, error) {
+		o, err := parseArgs(argv)
+		if err != nil {
+			return nil, err
+		}
+		b := newFakeBus()
+		err = dispatch(io.Discard, b, o)
+		return b.calls, err
+	}
+	for argv, want := range map[string]string{
+		"suspend":                 "SuspendWithFlags 0",
+		"-i poweroff":             "PowerOffWithFlags 16",
+		"kexec":                   "RebootWithFlags 2",
+		"suspend-then-hibernate":  "SuspendThenHibernateWithFlags 0",
+		"hybrid-sleep":            "HybridSleepWithFlags 0",
+		"sleep":                   "SleepWithFlags 0",
+		"--no-wall halt":          "SetWallMessage  false|HaltWithFlags 0",
+		"reboot quiet":            "SetRebootParameter quiet|RebootWithFlags 0",
+		"--firmware-setup reboot": "SetRebootToFirmwareSetup true|RebootWithFlags 0",
+		"--when=cancel poweroff":  "CancelScheduledShutdown",
+		"poweroff going down now": "SetWallMessage going down now true|PowerOffWithFlags 0",
+	} {
+		calls, err := run(strings.Fields(argv)...)
+		if err != nil {
+			t.Errorf("%s: %v", argv, err)
+			continue
+		}
+		if got := strings.Join(calls, "|"); got != want {
+			t.Errorf("%s: calls %q, want %q", argv, got, want)
+		}
+	}
+	calls, err := run("--when=+10min", "reboot")
+	if err != nil || len(calls) != 1 || !strings.HasPrefix(calls[0], "ScheduleShutdown reboot ") {
+		t.Errorf("--when=+10min reboot: %v %v", calls, err)
+	}
+	for _, bad := range [][]string{{"--firmware-setup", "poweroff"}, {"--when=+1h", "suspend"}, {"suspend", "now"}, {"--when=bogus", "poweroff"}} {
+		if _, err := run(bad...); err == nil {
+			t.Errorf("%v accepted", bad)
+		}
+	}
+	if calls, _ := run("--dry-run", "poweroff"); len(calls) != 0 {
+		t.Errorf("--dry-run called %v", calls)
+	}
+}
+
+func TestParseWhen(t *testing.T) {
+	now := time.Date(2026, 11, 30, 10, 0, 0, 0, time.Local)
+	for in, want := range map[string]time.Time{
+		"+5min":            now.Add(5 * time.Minute),
+		"11:30":            time.Date(2026, 11, 30, 11, 30, 0, 0, time.Local),
+		"09:00":            time.Date(2026, 12, 1, 9, 0, 0, 0, time.Local),
+		"2026-12-24 18:00": time.Date(2026, 12, 24, 18, 0, 0, 0, time.Local),
+		"now":              now,
+	} {
+		got, err := parseWhen(in, now)
+		if err != nil || !got.Equal(want) {
+			t.Errorf("parseWhen(%q) = %v, %v; want %v", in, got, err, want)
+		}
 	}
 }
