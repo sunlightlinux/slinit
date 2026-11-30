@@ -22,6 +22,21 @@ func checkNoExec(desc *config.ServiceDescription, name string) int {
 	if len(desc.NoExecPaths) == 0 || len(desc.Command) == 0 || !filepath.IsAbs(desc.Command[0]) {
 		return 0
 	}
+	// The kernel judges the mount the file resolves to, and the runner
+	// resolves the listed paths, so both sides compare resolved.
+	resolve := func(p string) string {
+		if r, err := filepath.EvalSymlinks(p); err == nil {
+			return r
+		}
+		return filepath.Clean(p)
+	}
+	var noexec, exec []string
+	for _, p := range desc.NoExecPaths {
+		noexec = append(noexec, resolve(p))
+	}
+	for _, p := range desc.ExecPaths {
+		exec = append(exec, resolve(p))
+	}
 	warnings := 0
 	seen := map[string]bool{}
 	var check func(path, what string, depth int)
@@ -30,14 +45,11 @@ func checkNoExec(desc *config.ServiceDescription, name string) int {
 			return
 		}
 		seen[path] = true
-		if blockedByNoExec(path, desc.NoExecPaths, desc.ExecPaths) {
+		if blockedByNoExec(resolve(path), noexec, exec) {
 			fmt.Fprintf(os.Stderr, "  WARNING [%s]: %s %s is under no-exec-paths with no exec-paths entry "+
 				"for it: the service cannot start (add its directory to exec-paths)\n", name, what, path)
 			warnings++
 			return
-		}
-		if real, err := filepath.EvalSymlinks(path); err == nil && real != path {
-			check(real, what+" (as its symlink resolves)", depth+1)
 		}
 		if interp := interpreterOf(path); interp != "" {
 			check(interp, "the interpreter of "+path+",", depth+1)

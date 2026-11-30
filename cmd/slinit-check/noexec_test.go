@@ -70,3 +70,21 @@ func TestCheckNoExecSocketInNetns(t *testing.T) {
 		t.Errorf("socket-listen with a netns path: %d warnings, want 1", got)
 	}
 }
+
+// A symlinked loader path (/lib64 -> usr/lib on a merged /usr) is
+// judged where it resolves, as the kernel judges it.
+func TestCheckNoExecResolvesSymlinks(t *testing.T) {
+	dir := t.TempDir()
+	lib := filepath.Join(dir, "usr", "lib")
+	os.MkdirAll(lib, 0o755)
+	os.WriteFile(filepath.Join(lib, "ld.so"), []byte("x"), 0o755)
+	os.Symlink("usr/lib", filepath.Join(dir, "lib64"))
+	bin := filepath.Join(dir, "bin")
+	os.MkdirAll(bin, 0o755)
+	script := filepath.Join(bin, "svc")
+	os.WriteFile(script, []byte("#!"+filepath.Join(dir, "lib64", "ld.so")+"\n"), 0o755)
+	d := &config.ServiceDescription{Command: []string{script}, NoExecPaths: []string{dir}, ExecPaths: []string{bin, lib}}
+	if got := checkNoExec(d, "t"); got != 0 {
+		t.Errorf("a loader reached through a symlink into an exec path: %d warnings, want 0", got)
+	}
+}

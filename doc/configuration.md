@@ -425,7 +425,8 @@ installed for any service that uses these directives.
 | `network-namespace-path` | path | Join an existing network namespace (`/run/netns/NAME`, `/proc/PID/ns/net`), with a matching `/sys` |
 | `ipc-namespace-path` | path | Join an existing IPC namespace |
 
-A service that may run only the system's programs, kept to a VPN's
+A service that may run only programs under `/usr` (nothing it could
+write to — `/var`, `/tmp`, `/home` — is executable), kept to a VPN's
 network namespace (`ip netns add vpn`), with its writes confined:
 
 ```ini
@@ -437,12 +438,13 @@ protect-system = strict
 state-directory = fetcher
 private-tmp = yes
 no-exec-paths = /
-exec-paths = /usr/bin /usr/lib /usr/lib64 /lib /lib64
+exec-paths = /usr
 network-namespace-path = /run/netns/vpn
 ```
 
 `slinit-check fetcher` says so if the command or its loader is left
-under `no-exec-paths`.
+under `no-exec-paths` — narrower lists such as `/usr/bin /usr/lib` miss
+the loader where `/lib64` points to `/usr/lib64`.
 
 ### System-call filtering and kernel protection
 

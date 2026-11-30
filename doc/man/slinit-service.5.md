@@ -1836,8 +1836,9 @@ before exec'ing the service. The host filesystem is untouched.
 :   Each path stays executable below a **no-exec-paths** one — the
     deeper path wins — and one on a mount the host made *noexec* becomes
     executable for this service (since 4.6.0). Equivalent to systemd's
-    **ExecPaths=**: `no-exec-paths = /` with `exec-paths = /usr/bin
-    /usr/lib` lets the service run only the system's programs.
+    **ExecPaths=**: `no-exec-paths = /` with `exec-paths = /usr` lets the
+    service run only programs under */usr* (a narrower list must keep
+    the dynamic loader, which **slinit-check** verifies).
     Repeatable with `+=`.
 
 **network-namespace-path**=*path*
