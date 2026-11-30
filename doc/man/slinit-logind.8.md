@@ -510,6 +510,16 @@ with it.
     battery and mains — but an explicit *ignore* there is a decision and
     is honoured.
 
+**HandleSecureAttentionKey**=
+:   What Ctrl+Alt+Shift+Esc does, the Secure Attention Key (since 4.6.0,
+    as systemd 257). *secure-attention-key* emits the manager's
+    *SecureAttentionKey(seat, seat_path)* signal, which a display manager
+    answers with its login screen; any other action does that action. No
+    block lock holds it back. Default *ignore*, as every key here: with
+    it set the watcher also reads the keyboards that have an Esc key,
+    which slinit does not do unasked (systemd's default is
+    *secure-attention-key*). The four keys must be held on one keyboard.
+
 **HandlePowerKey**=, **HandleSuspendKey**=, **HandleHibernateKey**=,
 **HandleRebootKey**=
 :   What to do when the corresponding key is pressed (the reboot key,

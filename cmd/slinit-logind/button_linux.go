@@ -56,6 +56,15 @@ const (
 	keySuspend = 205
 	keyRestart = 0x198 // KEY_RESTART: the reboot key
 
+	// The Secure Attention Key is Ctrl+Alt+Shift+Esc.
+	keyEsc        = 1
+	keyLeftCtrl   = 29
+	keyLeftShift  = 42
+	keyRightShift = 54
+	keyLeftAlt    = 56
+	keyRightCtrl  = 97
+	keyRightAlt   = 100
+
 	// Enough bits for every code in either type we query.
 	evBitmapBytes = 96
 )
@@ -88,6 +97,10 @@ type buttonWatcher struct {
 	// pressed holds the long-press timer of each key held down that has
 	// a long-press action; nil once that action has run. Guarded by mu.
 	pressed map[uint16]*time.Timer
+
+	// mods holds each device's modifier keys held down (modShift, ...),
+	// for the Secure Attention Key; touched only by the watcher's loop.
+	mods map[int]uint8
 
 	stop chan struct{}
 	// done is closed when run returns; nil when it never started.
@@ -260,6 +273,9 @@ func (w *buttonWatcher) drain(f *os.File) {
 				return // a reload's watcher has these devices now
 			}
 			ev := (*evdevEvent)(unsafe.Pointer(&buf[off]))
+			if ev.Type == evKey && w.secureAttentionKey(int(f.Fd()), ev.Code, ev.Value) {
+				continue
+			}
 			w.handle(ev.Type, ev.Code, ev.Value)
 		}
 		if n < len(buf) {
@@ -302,6 +318,52 @@ func (w *buttonWatcher) handle(typ, code uint16, value int32) {
 		}
 		// 2 is auto-repeat: never an action.
 	}
+}
+
+// Modifier bits for the Secure Attention Key.
+const (
+	modShift uint8 = 1 << iota
+	modCtrl
+	modAlt
+)
+
+func modifierOf(code uint16) uint8 {
+	switch code {
+	case keyLeftShift, keyRightShift:
+		return modShift
+	case keyLeftCtrl, keyRightCtrl:
+		return modCtrl
+	case keyLeftAlt, keyRightAlt:
+		return modAlt
+	}
+	return 0
+}
+
+// secureAttentionKey follows the modifiers held on device dev and acts
+// on Esc pressed with Ctrl, Alt and Shift, as systemd 257's logind does
+// (HandleSecureAttentionKey=, which no block lock holds back). It reports
+// whether it took the event.
+func (w *buttonWatcher) secureAttentionKey(dev int, code uint16, value int32) bool {
+	if w.cfg.SecureAttentionKey == actionIgnore {
+		return false
+	}
+	if w.mods == nil {
+		w.mods = map[int]uint8{}
+	}
+	if bit := modifierOf(code); bit != 0 {
+		switch value {
+		case 1:
+			w.mods[dev] |= bit
+		case 0:
+			w.mods[dev] &^= bit
+		}
+		return true
+	}
+	if code == keyEsc && value == 1 && w.mods[dev] == modShift|modCtrl|modAlt {
+		w.act(w.cfg.SecureAttentionKey, "", "secure attention key", true)
+		return true
+	}
+	return code == keyEsc
 }
 
 // keyBinding is what one key does, pressed and held.
@@ -513,6 +575,9 @@ func (w *buttonWatcher) interesting(f *os.File) bool {
 		return true
 	}
 	if (w.cfg.RebootKey != actionIgnore || w.cfg.RebootKeyLongPress != actionIgnore) && hasEventCode(f, evKey, keyRestart) {
+		return true
+	}
+	if w.cfg.SecureAttentionKey != actionIgnore && hasEventCode(f, evKey, keyEsc) {
 		return true
 	}
 	return false

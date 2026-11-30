@@ -214,7 +214,7 @@ var managerPropSpec = []managerProp{
 	{Name: "HandleLidSwitchDocked", Sig: "s", Emit: "const",
 		Get: func(m *manager) any { return string(m.buttonCfg().LidSwitchDocked) }},
 	{Name: "HandleSecureAttentionKey", Sig: "s", Emit: "const",
-		Get: func(m *manager) any { return "ignore" }},
+		Get: func(m *manager) any { return string(m.buttonCfg().SecureAttentionKey) }},
 	{Name: "HoldoffTimeoutUSec", Sig: "t", Emit: "const",
 		Get: func(m *manager) any {
 			return uint64(m.buttonCfg().HoldoffTimeout / time.Microsecond)

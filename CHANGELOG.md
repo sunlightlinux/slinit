@@ -107,6 +107,11 @@ verified with `git tag -v`.
   `-n`, `-F`/`--field`, `--json` and `-q`**, the coredumpctl options it
   lacked. The debugger is now called as coredumpctl calls it, `EXE -c
   CORE`, so lldb works too; gdb still gets `set auto-load off`.
+- **Secure Attention Key (`HandleSecureAttentionKey=`)**, systemd 257's:
+  Ctrl+Alt+Shift+Esc emits `SecureAttentionKey` for the display manager,
+  or runs the configured action; `HandleSecureAttentionKey` reports the
+  setting (it said `ignore` whatever was set). Off by default, as every
+  key handler here.
 - **logind.conf `WallMessages=`** sets `EnableWallMessages`, defaulting to
   yes as in systemd; it was the last logind.conf key with an effect that
   slinit-logind did not read.

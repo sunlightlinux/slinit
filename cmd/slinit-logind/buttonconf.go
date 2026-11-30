@@ -38,6 +38,9 @@ const (
 	actionHybridSleep          buttonAction = "hybrid-sleep"
 	actionSuspendThenHibernate buttonAction = "suspend-then-hibernate"
 	actionLock                 buttonAction = "lock"
+	// actionSecureAttentionKey emits SecureAttentionKey (systemd 257):
+	// a display manager listening for it brings up its login screen.
+	actionSecureAttentionKey buttonAction = "secure-attention-key"
 )
 
 // knownActions is the set accepted from the config file. An unknown
@@ -48,7 +51,7 @@ const (
 var knownActions = map[buttonAction]struct{}{
 	actionIgnore: {}, actionPoweroff: {}, actionReboot: {}, actionHalt: {},
 	actionSuspend: {}, actionHibernate: {}, actionHybridSleep: {},
-	actionSuspendThenHibernate: {}, actionLock: {},
+	actionSuspendThenHibernate: {}, actionLock: {}, actionSecureAttentionKey: {},
 }
 
 // buttonConfig holds the handler settings. Zero value is every handler
@@ -77,6 +80,7 @@ type buttonConfig struct {
 
 	LidSwitch              buttonAction
 	LidSwitchExternalPower buttonAction
+	SecureAttentionKey     buttonAction // HandleSecureAttentionKey= (Ctrl+Alt+Shift+Esc)
 	LidSwitchDocked        buttonAction
 
 	// HoldoffTimeout suppresses lid events for this long after start-up
@@ -134,6 +138,7 @@ func defaultButtonConfig() buttonConfig {
 		HibernateKey: actionIgnore, RebootKey: actionIgnore,
 		PowerKeyLongPress: actionIgnore, SuspendKeyLongPress: actionIgnore,
 		HibernateKeyLongPress: actionIgnore, RebootKeyLongPress: actionIgnore,
+		SecureAttentionKey:     actionIgnore,
 		LidSwitch:              actionIgnore,
 		LidSwitchExternalPower: actionIgnore, LidSwitchDocked: actionIgnore,
 		LidSwitchIgnoreInhibited: true,
@@ -224,6 +229,8 @@ func (c *buttonConfig) parse(text, path string) {
 			c.LidSwitchExternalPower = c.action(value, key, where)
 		case "HandleLidSwitchDocked":
 			c.LidSwitchDocked = c.action(value, key, where)
+		case "HandleSecureAttentionKey":
+			c.SecureAttentionKey = c.action(value, key, where)
 		case "HoldoffTimeoutSec":
 			c.HoldoffTimeout = c.seconds(value, key, where, c.HoldoffTimeout)
 		case "InhibitDelayMaxSec":
@@ -369,8 +376,29 @@ func (m *manager) doActionOpts(action buttonAction, ignoreBlock bool) *dbus.Erro
 		return sleep(sleepVerb{method: "HybridSleep", state: "hybrid"})
 	case actionSuspendThenHibernate:
 		return sleep(sleepVerb{method: "SuspendThenHibernate", state: sthState})
+	case actionSecureAttentionKey:
+		m.emitSecureAttentionKey("seat0")
 	}
 	return nil
+}
+
+// sakHook, when set, sees each SecureAttentionKey emission (tests).
+var sakHook func(seat string)
+
+// emitSecureAttentionKey is systemd 257's SecureAttentionKey(seat_id,
+// object_path) on the manager, for the display manager to act on.
+func (m *manager) emitSecureAttentionKey(seat string) {
+	if sakHook != nil {
+		sakHook(seat)
+	}
+	fmt.Fprintf(os.Stderr, "slinit-logind: Secure Attention Key sequence pressed on seat %s\n", seat)
+	if m.conn == nil {
+		return
+	}
+	path := dbus.ObjectPath("/org/freedesktop/login1/seat/" + seat)
+	if err := m.conn.Emit(dbus.ObjectPath(objPath), iface+".SecureAttentionKey", seat, path); err != nil {
+		fmt.Fprintf(os.Stderr, "slinit-logind: emitting SecureAttentionKey: %v\n", err)
+	}
 }
 
 // actionInhibitClass is the block-lock class an action is held back by.
