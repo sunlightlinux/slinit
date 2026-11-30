@@ -346,3 +346,53 @@ func TestMaskedSystemdUnitDependency(t *testing.T) {
 		t.Errorf("waits-for a masked systemd unit: %v", err)
 	}
 }
+
+// A mask does not take an edge away on reload: dropping it would release
+// the target (stopping it if it runs). A changed dependency list in the
+// same reload keeps the edge to the masked service; a new edge to it is
+// not made.
+func TestReloadKeepsEdgeToMaskedService(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "c"), []byte("type = internal\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "d"), []byte("type = internal\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "e"), []byte("type = internal\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "a"), []byte("type = internal\nwaits-for = c\n"), 0o644)
+	set := service.NewServiceSet(&testReloadLogger{})
+	dl := NewDirLoader(set, []string{dir})
+	set.SetLoader(dl)
+	a, err := dl.LoadService("a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := dl.LoadService("e"); err != nil {
+		t.Fatal(err)
+	}
+	os.Remove(filepath.Join(dir, "c"))
+	os.Symlink(os.DevNull, filepath.Join(dir, "c"))
+	os.Symlink(os.DevNull, filepath.Join(dir, "e2")) // unrelated
+	os.Remove(filepath.Join(dir, "e"))
+	os.Symlink(os.DevNull, filepath.Join(dir, "e")) // e loaded, now masked
+	os.WriteFile(filepath.Join(dir, "a"), []byte("type = internal\nwaits-for = c\nafter = d\nwaits-for = e\n"), 0o644)
+	var reloaded service.Service
+	set.WithGraphLock(func() { reloaded, err = dl.ReloadService(a) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	has := func(name string, dt service.DependencyType) bool {
+		for _, d := range ownedRecordDeps(reloaded.Record()) {
+			if d.to.Name() == name && d.depType == dt {
+				return true
+			}
+		}
+		return false
+	}
+	if !has("c", service.DepWaitsFor) {
+		t.Error("the reload took away the edge to the masked service c")
+	}
+	if has("e", service.DepWaitsFor) {
+		t.Error("a new edge was made to the masked (still loaded) service e")
+	}
+	if !has("d", service.DepAfter) {
+		t.Error("the unrelated new edge was not made")
+	}
+}

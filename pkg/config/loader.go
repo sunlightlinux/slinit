@@ -2026,10 +2026,23 @@ func (dl *DirLoader) resolveDependencies(svc service.Service, desc *ServiceDescr
 			soft := spec.depType == service.DepWaitsFor || spec.depType == service.DepSoft ||
 				spec.depType == service.DepBefore || spec.depType == service.DepAfter
 			// Masked on disk is masked even when the target is still
-			// loaded from before the mask (a reload, reload-all in any
-			// order): the edge is left out, so the mask can retire it.
+			// loaded from before the mask: it gains no new edge (a
+			// reload in any order cannot tie it back in). An edge it
+			// already has stays: dropping it would release the target,
+			// and a mask must not stop a running service — systemd's
+			// daemon-reload does not; it refuses the next start.
 			if soft && dl.maskedOnDisk(depName) {
-				fmt.Fprintf(os.Stderr, "slinit: service '%s': %s '%s' is masked; left out\n", svc.Name(), spec.depType, depName)
+				kept := false
+				for _, d := range ownedRecordDeps(svc.Record()) {
+					if d.to.Name() == depName && d.depType == spec.depType {
+						out = append(out, resolvedDep{d.to, d.depType})
+						kept = true
+						break
+					}
+				}
+				if !kept {
+					fmt.Fprintf(os.Stderr, "slinit: service '%s': %s '%s' is masked; left out\n", svc.Name(), spec.depType, depName)
+				}
 				continue
 			}
 			var depSvc service.Service
@@ -3329,6 +3342,11 @@ func IsMaskFile(path string) bool {
 // maskedOnDisk reports name masked in the search path: a mask found
 // before any real description of the name or of its template.
 func (dl *DirLoader) maskedOnDisk(name string) bool {
+	for _, elem := range strings.Split(name, "/") {
+		if elem == ".." {
+			return false // findAndParse refuses it; the load says so
+		}
+	}
 	names := []string{name}
 	if i := strings.IndexByte(name, '@'); i >= 0 {
 		names = append(names, name[:i])
@@ -3339,7 +3357,8 @@ func (dl *DirLoader) maskedOnDisk(name string) bool {
 			if IsMaskFile(p) {
 				return true
 			}
-			if _, err := os.Lstat(p); err == nil {
+			// What findAndParse would open (a dangling link it skips).
+			if _, err := os.Stat(p); err == nil {
 				return false
 			}
 		}

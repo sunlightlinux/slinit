@@ -491,11 +491,13 @@ the service's process group, systemctl's *\--kill-whom=all*;
     needed. **is-enabled** reports *masked*; **\--now** is not taken.
     A **waits-for**, **after** or **before** naming a masked service is
     left out, as systemd ignores *Wants=*, *After=* and *Before=* of a
-    masked unit; a **depends-on** on one fails. A service already loaded
-    takes the mask at its next **reload** or **reload-all** (systemd's
-    *daemon-reload*): unloaded if it is stopped and nothing needs it, so
-    the next start is refused; one that runs keeps running until then.
-    An instance (*getty@tty3*) can be masked on its own.
+    masked unit; a **depends-on** on one fails. The mask acts when the
+    service is loaded: one already loaded keeps running, keeps the edges
+    it has, and gains no new ones; **reload-all** unloads it once it is
+    stopped and no other service names it, after which a start is
+    refused. Until then **slinitctl unload** it (or reboot) for the mask
+    to hold; a mask never stops a running service. An instance
+    (*getty@tty3*) can be masked on its own.
 
 **set-property** [**\--runtime**] *service* *PROPERTY*=*VALUE*...
 :   Change a running service's resource limits now, as **systemctl
