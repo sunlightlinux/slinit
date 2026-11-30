@@ -183,7 +183,7 @@ func (m *manager) mayPowerLocks(sender dbus.Sender, what string, checkLocks bool
 		return errAccessDenied("%s: access denied", what)
 	}
 	if checkLocks && m.inhibitors != nil {
-		if in := m.inhibitors.blockedBy(rule.class); in != nil {
+		if in, _ := m.inhibitors.blockedFor(rule.class, uid); in != nil {
 			m.dbgf("%s: refused uid %d, blocked by %q", what, uid, in.Who)
 			return errAccessDenied("%s: blocked by an inhibitor held by %s", what, in.Who)
 		}
@@ -324,7 +324,10 @@ func otherUsersLoggedIn(uid uint32) bool {
 // action when neither.
 func (m *manager) powerQuestions(uid uint32, rule powerRule) (multiple, blocked bool) {
 	multiple = otherUsersLoggedIn(uid)
-	blocked = m.inhibitors != nil && m.inhibitors.blockedBy(rule.class) != nil
+	if m.inhibitors != nil {
+		in, _ := m.inhibitors.blockedFor(rule.class, uid)
+		blocked = in != nil
+	}
 	return multiple, blocked
 }
 
@@ -344,7 +347,14 @@ func (m *manager) powerQuestions(uid uint32, rule powerRule) (multiple, blocked 
 // before, root ignored block locks and polkit was asked to override one
 // whether or not the caller meant to.
 func (m *manager) authorizePower(sender dbus.Sender, what string, interactive, skipInhibit bool) *dbus.Error {
-	if err := m.checkBlockLocks(what, skipInhibit); err != nil {
+	return m.authorizePowerWith(sender, what, interactive, skipInhibit, false)
+}
+
+// authorizePowerWith is authorizePower; rootCheck is
+// SD_LOGIND_ROOT_CHECK_INHIBITORS, which makes a block-weak lock refuse
+// root too.
+func (m *manager) authorizePowerWith(sender dbus.Sender, what string, interactive, skipInhibit, rootCheck bool) *dbus.Error {
+	if err := m.checkBlockLocks(sender, what, skipInhibit, rootCheck); err != nil {
 		return err
 	}
 	uid, err := senderUID(m, sender)
@@ -390,7 +400,12 @@ func (m *manager) authorizePower(sender dbus.Sender, what string, interactive, s
 
 // checkBlockLocks refuses what while a block lock covers it and the
 // caller did not ask to skip inhibitors.
-func (m *manager) checkBlockLocks(what string, skipInhibit bool) *dbus.Error {
+//
+// A block lock refuses outright; a block-weak one (systemd 257) only
+// root with SD_LOGIND_ROOT_CHECK_INHIBITORS, and not at all a caller of
+// the user holding it — for anyone else it is the polkit question (or
+// built-in rule) that follows, which lets root through.
+func (m *manager) checkBlockLocks(sender dbus.Sender, what string, skipInhibit, rootCheck bool) *dbus.Error {
 	if what == "kexec" || what == "soft-reboot" {
 		what = "reboot" // reboots to the inhibitors (ScheduleShutdown's types)
 	}
@@ -398,12 +413,17 @@ func (m *manager) checkBlockLocks(what string, skipInhibit bool) *dbus.Error {
 	if !ok || skipInhibit || m.inhibitors == nil {
 		return nil
 	}
-	if in := m.inhibitors.blockedBy(rule.class); in != nil {
-		m.dbgf("%s: refused, blocked by %q (no SD_LOGIND_SKIP_INHIBITORS)", what, in.Who)
-		return dbus.NewError("org.freedesktop.login1.BlockedByInhibitorLock",
-			[]any{fmt.Sprintf("Operation denied due to active block inhibitor (held by %s: %s)", in.Who, in.Why)})
+	uid, err := senderUID(m, sender)
+	if err != nil {
+		uid = 1<<32 - 1 // unknown: no weak lock is its own
 	}
-	return nil
+	in, strong := m.inhibitors.blockedFor(rule.class, uid)
+	if in == nil || (!strong && !(uid == 0 && rootCheck)) {
+		return nil
+	}
+	m.dbgf("%s: refused, blocked by %q (no SD_LOGIND_SKIP_INHIBITORS)", what, in.Who)
+	return dbus.NewError("org.freedesktop.login1.BlockedByInhibitorLock",
+		[]any{fmt.Sprintf("Operation denied due to active block inhibitor (held by %s: %s)", in.Who, in.Why)})
 }
 
 // powerAnswer is what CanPowerOff and the rest say for a caller polkitd

@@ -264,10 +264,8 @@ func parseArgs(argv []string) (o options, help bool, err error) {
 		case "--why":
 			o.why = val
 		case "--mode":
-			// slinit-logind takes these two; systemd's block-weak
-			// would be refused by it.
-			if val != "block" && val != "delay" {
-				return o, false, fmt.Errorf("--mode must be block or delay, got %q", val)
+			if val != "block" && val != "block-weak" && val != "delay" {
+				return o, false, fmt.Errorf("--mode must be block, block-weak or delay, got %q", val)
 			}
 			o.mode = val
 		case "--signal":
@@ -440,7 +438,7 @@ Run COMMAND while holding an inhibitor lock, as systemd-inhibit.
                       handle-reboot-key (default idle:sleep:shutdown)
      --who=STRING     Who is taking the lock (default: the command line)
      --why=STRING     Why the lock is taken (default "Unknown reason")
-     --mode=MODE      block or delay (default block)
+     --mode=MODE      block, block-weak or delay (default block)
      --signal=SIGNAL  With --mode=delay, send SIGNAL to COMMAND when the
                       delayed operation is about to happen
      --list           List the active inhibitor locks

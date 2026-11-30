@@ -152,8 +152,8 @@ func (r *inhibitRegistry) add(what, who, why, mode string, uid, pid uint32) (*os
 			return nil, nil, fmt.Errorf("unknown inhibitor class %q", tok)
 		}
 	}
-	if mode != "block" && mode != "delay" {
-		return nil, nil, fmt.Errorf("mode must be block or delay, got %q", mode)
+	if mode != "block" && mode != "block-weak" && mode != "delay" {
+		return nil, nil, fmt.Errorf("mode must be block, block-weak or delay, got %q", mode)
 	}
 
 	ourEnd, clientEnd, err := os.Pipe()
@@ -228,7 +228,7 @@ func (r *inhibitRegistry) list() []*inhibitor {
 // what an operator needs to go and close.
 func (r *inhibitRegistry) blockedBy(what string) *inhibitor {
 	for _, in := range r.list() {
-		if in.Mode == "block" && in.blocks(what) {
+		if (in.Mode == "block" || in.Mode == "block-weak") && in.blocks(what) {
 			return in
 		}
 	}
@@ -237,6 +237,27 @@ func (r *inhibitRegistry) blockedBy(what string) *inhibitor {
 
 // delayCount counts delay-mode locks covering `what` — how many holders
 // still have to let go before the operation may proceed.
+// blockedFor is the strongest block lock on what that applies to a call
+// from uid, as systemd 257's manager_is_inhibited with uid_to_ignore: a
+// block-weak lock its own user holds does not stop that user. strong
+// says the lock is a plain block (which wins over a weak one).
+func (r *inhibitRegistry) blockedFor(what string, uid uint32) (offending *inhibitor, strong bool) {
+	for _, in := range r.list() {
+		if !in.blocks(what) {
+			continue
+		}
+		switch in.Mode {
+		case "block":
+			return in, true
+		case "block-weak":
+			if in.UID != uid && offending == nil {
+				offending = in
+			}
+		}
+	}
+	return offending, false
+}
+
 func (r *inhibitRegistry) delayCount(what string) int {
 	n := 0
 	for _, in := range r.list() {

@@ -61,11 +61,13 @@ argument and every one after it are *COMMAND*.
 **--why=***STRING*
 :   Why the lock is taken. The default is "Unknown reason".
 
-**--mode=block**|**delay**
+**--mode=block**|**block-weak**|**delay**
 :   **block** (the default) refuses the operation while the lock is
-    held. **delay** postpones it until the lock is released, for at most
-    *InhibitDelayMaxSec* (see **slinit-logind**(8)). systemd's
-    **block-weak** is not accepted: **slinit-logind** does not have it.
+    held. **block-weak** (since 4.6.0, as systemd 257) refuses it too,
+    but not to the lock holder's own user, nor to root unless root asks
+    for inhibitors to be checked. **delay** postpones it until the lock
+    is released, for at most *InhibitDelayMaxSec* (see
+    **slinit-logind**(8)).
 
 **--list**
 :   List the locks held, with who holds them, as a table: *WHO*,

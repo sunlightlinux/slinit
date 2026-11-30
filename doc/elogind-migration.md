@@ -71,7 +71,6 @@ These are choices, each explained where the setting is documented.
 | `SuspendByUsing=`, `HibernateByUsing=` (elogind) | the kernel write happens in PID 1, bracketed by the hooks; a hook can run anything first |
 | `AllowSuspendInterrupts=`, `AllowPowerOffInterrupts=` and the `Broadcast*` keys (elogind) | a hook cannot cancel a sleep or a shutdown: an inhibitor lock is the interface for that |
 | `AttachDevice`, `FlushDevices` | multi-seat assignment is not implemented; every device belongs to `seat0` |
-| `block-weak` inhibitors | not implemented; `block` and `delay` are |
 | `UserStopDelaySec=` | there is no per-user manager to stop |
 
 ## Checking the switch worked

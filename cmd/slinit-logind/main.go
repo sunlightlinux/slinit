@@ -615,7 +615,7 @@ func (m *manager) shutdownFlags(sender dbus.Sender, verb string, flags uint64) *
 		return derr
 	}
 	// kexec and soft-reboot are reboots to polkit and to the inhibitors.
-	if err := m.authorizePower(sender, verb, flags&sdLogindInteractive != 0, flags&sdLogindSkipInhibitors != 0); err != nil {
+	if err := m.authorizePowerWith(sender, verb, flags&sdLogindInteractive != 0, flags&sdLogindSkipInhibitors != 0, flags&sdLogindRootCheckInhibitors != 0); err != nil {
 		return err
 	}
 	m.noteUserPower(sender, kind)
@@ -627,12 +627,14 @@ func (m *manager) sleepFlags(sender dbus.Sender, v sleepVerb, flags uint64) *dbu
 		return derr
 	}
 	skip := flags&sdLogindSkipInhibitors != 0
-	if err := m.authorizePower(sender, v.method, flags&sdLogindInteractive != 0, skip); err != nil {
+	if err := m.authorizePowerWith(sender, v.method, flags&sdLogindInteractive != 0, skip, flags&sdLogindRootCheckInhibitors != 0); err != nil {
 		return err
 	}
-	// Authorized to skip: m.sleep's own block-lock check must not refuse
-	// what the caller was just allowed.
-	v.ignoreBlock = v.ignoreBlock || skip
+	// Authorized past the locks (skipped, or only block-weak ones the
+	// caller may pass): m.sleep's own block-lock check must not refuse
+	// what the caller was just allowed. A plain block lock without the
+	// skip flag was refused above.
+	v.ignoreBlock = true
 	m.noteUserPower(sender, v.method)
 	return m.sleep(v)
 }

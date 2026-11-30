@@ -617,3 +617,38 @@ func TestCancelIgnoresLocksForUsers(t *testing.T) {
 		t.Errorf("with polkit: %v, asked %v", err, f.asked)
 	}
 }
+
+// block-weak (systemd 257): it does not stop its holder's own user, nor
+// root unless root asks for the check (ROOT_CHECK_INHIBITORS); keys and
+// Can* still see it as a block.
+func TestBlockWeak(t *testing.T) {
+	w := newPowerWorld(t, 2)
+	stubSlinitctl(t, 0)
+	root := w.caller(":1.root", 0, 1, "")
+	lock, _, err := w.m.inhibitors.add("sleep", "player", "playing", "block-weak", 1000, 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if err := w.m.SuspendWithFlags(root, 0); err != nil {
+		t.Errorf("root past a block-weak lock: %v", err)
+	}
+	w.m.mu.Lock()
+	w.m.sleeping = false
+	w.m.mu.Unlock()
+	if err := w.m.SuspendWithFlags(root, sdLogindRootCheckInhibitors); !blockedByLock(err) {
+		t.Errorf("root with ROOT_CHECK past a block-weak lock: %v", err)
+	}
+	if in, strong := w.m.inhibitors.blockedFor("sleep", 1000); in != nil || strong {
+		t.Error("a block-weak lock stopped its own user")
+	}
+	if in, _ := w.m.inhibitors.blockedFor("sleep", 1001); in == nil {
+		t.Error("a block-weak lock did not apply to another user")
+	}
+	if w.m.inhibitors.blockedBy("sleep") == nil {
+		t.Error("keys and the idle action must still see the weak lock")
+	}
+	if got := w.m.inhibitors.inhibitedClasses("block-weak"); got != "sleep" {
+		t.Errorf("BlockWeakInhibited = %q", got)
+	}
+}

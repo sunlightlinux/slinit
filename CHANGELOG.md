@@ -143,6 +143,12 @@ to read first: block inhibitor locks now bind root's logind calls too
   `-n`, `-F`/`--field`, `--json` and `-q`**, the coredumpctl options it
   lacked. The debugger is now called as coredumpctl calls it, `EXE -c
   CORE`, so lldb works too; gdb still gets `set auto-load off`.
+- **`block-weak` inhibitor locks**, systemd 257's: a block that the
+  holder's own user, and root unless it sets
+  `SD_LOGIND_ROOT_CHECK_INHIBITORS`, may go past — what `block` meant
+  before systemd 257. Taken by `Inhibit` and `slinit-inhibit
+  --mode=block-weak`, reported in `BlockWeakInhibited`; keys and the idle
+  action treat it as a block.
 - **Secure Attention Key (`HandleSecureAttentionKey=`)**, systemd 257's:
   Ctrl+Alt+Shift+Esc emits `SecureAttentionKey` for the display manager,
   or runs the configured action; `HandleSecureAttentionKey` reports the

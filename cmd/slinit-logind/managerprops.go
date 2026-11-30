@@ -164,11 +164,10 @@ var managerPropSpec = []managerProp{
 	// means no lock of that mode is held.
 	{Name: "BlockInhibited", Sig: "s", Emit: "false",
 		Get: func(m *manager) any { return m.inhibitors.inhibitedClasses("block") }},
-	// Weak inhibitors are a systemd addition we do not implement; no
-	// client of ours takes one, and reporting a class here would claim
-	// a guarantee nothing enforces.
+	// block-weak (systemd 257): a block that its holder's own user, and
+	// root unless it asks for the check, may go past.
 	{Name: "BlockWeakInhibited", Sig: "s", Emit: "false",
-		Get: func(m *manager) any { return "" }},
+		Get: func(m *manager) any { return m.inhibitors.inhibitedClasses("block-weak") }},
 	{Name: "DelayInhibited", Sig: "s", Emit: "false",
 		Get: func(m *manager) any { return m.inhibitors.inhibitedClasses("delay") }},
 	// How long a sleep waits for delay locks to clear. This used to be

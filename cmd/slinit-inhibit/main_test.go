@@ -58,9 +58,9 @@ func TestParseArgs(t *testing.T) {
 		t.Fatalf("defaults %+v", o)
 	}
 	for _, bad := range [][]string{
-		nil,                         // no command
-		{"--mode=block-weak", "sh"}, // slinit-logind refuses it
-		{"--what"},                  // missing value
+		nil,                   // no command
+		{"--mode=weak", "sh"}, // not a mode
+		{"--what"},            // missing value
 		{"--bogus", "sh"},
 		{"--list", "sh"},
 	} {

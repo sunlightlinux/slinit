@@ -454,8 +454,12 @@ unsuspendable.
 *handle-lid-switch*, *handle-reboot-key*. An unrecognised class is an
 error rather than a lock that silently guards nothing.
 
-*mode* is *block*, which refuses the operation, or *delay*, which asks
-for time before it. A locker takes a delay lock, locks the screen when it
+*mode* is *block*, which refuses the operation, *block-weak* (since
+4.6.0, systemd 257's), which refuses it too but not to the holder's own
+user nor to root unless the caller sets
+*SD_LOGIND_ROOT_CHECK_INHIBITORS* (the old meaning of *block*), or
+*delay*, which asks for time before it. *BlockWeakInhibited* lists the
+classes weak locks cover. A locker takes a delay lock, locks the screen when it
 sees *PrepareForSleep(true)*, then closes the descriptor to say it is
 done — which is why closure is detected per sleep rather than per
 session.
