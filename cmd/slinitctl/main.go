@@ -695,7 +695,7 @@ Commands:
   reset-env <svc>          Clear all runtime setenv mutations on <svc>
   setenv-global KEY=VALUE  Set global environment variable
   unsetenv-global KEY      Remove global environment variable
-  getallenv-global set-environment unset-environment show-environment daemon-reload         List all global environment variables
+  getallenv-global         List all global environment variables
   add-dep <from> <type> <to>  Add runtime dependency
   rm-dep <from> <type> <to>   Remove runtime dependency
   unpin <service>          Remove start/stop pins from a service
@@ -4892,7 +4892,10 @@ func waitReloadNotify(conn net.Conn, handle uint32, name string) error {
 				name, limit, keys["ReloadState"])
 		}
 		time.Sleep(50 * time.Millisecond)
-		keys = fetchShowKeys(conn, handle, "ReloadNotify", "ReloadState")
+		keys = fetchShowKeys(conn, handle, "ReloadNotify", "ReloadState", "State")
+		if keys["State"] != "" && keys["State"] != "STARTED" {
+			return fmt.Errorf("'%s' is %s; its reload did not finish", name, keys["State"])
+		}
 		if keys["ReloadNotify"] != "yes" {
 			return fmt.Errorf("lost track of the reload of '%s'", name)
 		}

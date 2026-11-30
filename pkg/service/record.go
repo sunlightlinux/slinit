@@ -2668,6 +2668,10 @@ func (sr *ServiceRecord) ReloadNotify() bool { return sr.reloadNotify.Load() }
 // reload its predecessor died in.
 func (sr *ServiceRecord) resetReloadState() { sr.reloadState.Store(reloadNone) }
 
+// ForgetReload drops a reload that was noted but never asked for (no
+// reload configured, no process, the reload-command failed).
+func (sr *ServiceRecord) ForgetReload() { sr.resetReloadState() }
+
 // NoteReloadSignalled starts a reload-notify reload: called just before
 // the reload-signal is sent, so a RELOADING=1 the service sends at once
 // is not taken for one from before.

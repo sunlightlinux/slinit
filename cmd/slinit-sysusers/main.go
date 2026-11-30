@@ -295,7 +295,7 @@ func parseLine(line string) (entry, error) {
 	}
 	// sysusers.d(5): a u line's ID may be UID:GID, the GID part being
 	// a number or a group name.
-	if e.kind == "u" && !strings.HasPrefix(e.idOrGid, "/") { // a path is a path, colons and all
+	if e.kind == "u" { // UID:GID, the UID part possibly a path (as systemd splits)
 		if uid, gid, ok := strings.Cut(e.idOrGid, ":"); ok {
 			e.idOrGid, e.gid = uid, gid
 			if e.idOrGid == "-" {
@@ -383,6 +383,7 @@ var loginDefsPath = "/etc/login.defs"
 func loginDefsMax(key string) uint32 {
 	if b, err := os.ReadFile(loginDefsPath); err == nil {
 		for _, l := range strings.Split(string(b), "\n") {
+			l, _, _ = strings.Cut(l, "#")
 			f := strings.Fields(l)
 			if len(f) == 2 && f[0] == key {
 				if n, err := strconv.ParseUint(f[1], 10, 32); err == nil {

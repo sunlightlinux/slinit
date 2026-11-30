@@ -1397,18 +1397,28 @@ func (c *Connection) handleReloadSignal(payload []byte) error {
 	hasPID, err := c.server.services.RunReloadCommand(svc)
 	if !errors.Is(err, service.ErrNoReloadCommand) {
 		if !hasPID {
+			svc.Record().ForgetReload()
 			return c.writePacket(RplySignalNoPID, nil)
 		}
 		if err != nil {
+			svc.Record().ForgetReload()
 			return c.writePacket(RplySignalErr, []byte(err.Error()))
 		}
 		if sig == 0 {
 			return c.writePacket(RplyACK, nil)
 		}
 	} else if sig == 0 {
+		svc.Record().ForgetReload()
 		return c.writePacket(RplyNAK, nil)
 	}
-	return c.replySignal(svc, sig)
+	if hasPID, err := c.server.services.SignalService(svc, sig); !hasPID || err != nil {
+		svc.Record().ForgetReload()
+		if !hasPID {
+			return c.writePacket(RplySignalNoPID, nil)
+		}
+		return c.writePacket(RplySignalErr, []byte(fmt.Sprintf("%v", err)))
+	}
+	return c.writePacket(RplyACK, nil)
 }
 
 // replySignal sends sig to svc and answers with the reply the signal and
