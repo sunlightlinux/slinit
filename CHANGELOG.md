@@ -121,6 +121,11 @@ to read first: block inhibitor locks now bind root's logind calls too
 
 ### Added
 
+- **`network-namespace-path`**, systemd's `NetworkNamespacePath=`, and
+  the systemd loader maps it: the service joins an existing network
+  namespace (`ip netns add vpn` → `/run/netns/vpn`, or `/proc/PID/ns/net`)
+  and gets a `/sys` that shows that namespace's interfaces. A unit with
+  it ran in the host's namespace before, on every interface.
 - **`no-exec-paths` / `exec-paths`**, systemd's `NoExecPaths=` and
   `ExecPaths=`, and the systemd loader maps them (they were reported "no
   equivalent", and the unit ran with no exec restriction): `no-exec-paths

@@ -685,6 +685,7 @@ type ServiceDescription struct {
 	InaccessiblePaths   []string
 	NoExecPaths         []string // files there may not be executed (systemd NoExecPaths=)
 	ExecPaths           []string // files there may be, below a no-exec path (systemd ExecPaths=)
+	NetworkNamespacePath string  // join this network namespace (systemd NetworkNamespacePath=)
 	ProtectProc         string
 	ProcSubset          string
 	BindPaths           []string
@@ -2919,6 +2920,21 @@ func applySetting(desc *ServiceDescription, setting, value string, op OperatorTy
 			return err
 		}
 		desc.ExecPaths = append(desc.ExecPaths, paths...)
+
+	case "network-namespace-path":
+		v := strings.TrimSpace(value)
+		if v == "" {
+			desc.NetworkNamespacePath = ""
+			break
+		}
+		paths, err := parseSandboxPaths(setting, v, serviceArg)
+		if err != nil {
+			return err
+		}
+		if len(paths) != 1 {
+			return fmt.Errorf("%s: one path, got %d", setting, len(paths))
+		}
+		desc.NetworkNamespacePath = paths[0]
 
 	case "protect-proc":
 		v := strings.ToLower(strings.TrimSpace(value))

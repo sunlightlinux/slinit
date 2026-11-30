@@ -1840,6 +1840,18 @@ before exec'ing the service. The host filesystem is untouched.
     /usr/lib` lets the service run only the system's programs.
     Repeatable with `+=`.
 
+**network-namespace-path**=*path*
+:   (since 4.6.0) Join the network namespace *path* names — */proc/PID/ns/net*,
+    or a bind mount of one such as `ip netns add NAME` makes at
+    */run/netns/NAME* — instead of running in the host's. The service
+    gets a private mount namespace with a */sys* mounted from inside the
+    joined namespace, so */sys/class/net* lists its interfaces (what was
+    mounted below the old */sys*, the cgroup tree among it, is kept).
+    *path* must name a network namespace when the service starts, or the
+    start fails. **namespace-net** has no effect with it. Sockets slinit
+    opens for the service (**socket-listen**) are still bound in the
+    host's namespace. Equivalent to systemd's **NetworkNamespacePath=**.
+
 **protect-proc**=*default*|*noaccess*|*invisible*|*ptraceable*
 :   Remount */proc* with the matching **hidepid=** option:
     *noaccess* hides PID entries of other users; *invisible* hides them

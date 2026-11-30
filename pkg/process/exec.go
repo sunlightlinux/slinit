@@ -1203,7 +1203,7 @@ func sandboxActive(p ExecParams) bool {
 	return p.PrivateTmp || p.PrivateDevices ||
 		p.ProtectSystem != "" || len(p.ReadOnlyPaths) > 0 || len(p.ReadWritePaths) > 0 ||
 		p.ProtectHome != "" || len(p.InaccessiblePaths) > 0 ||
-		len(p.NoExecPaths) > 0 || len(p.ExecPaths) > 0 ||
+		len(p.NoExecPaths) > 0 || len(p.ExecPaths) > 0 || p.NetworkNamespacePath != "" ||
 		p.ProtectProc != "" || p.ProcSubset != "" ||
 		len(p.BindPaths) > 0 || len(p.BindReadOnlyPaths) > 0 ||
 		len(p.TemporaryFileSystem) > 0
@@ -1294,6 +1294,9 @@ func wrapWithRunner(p ExecParams) []string {
 	}
 	for _, ep := range p.ExecPaths {
 		args = append(args, "--exec-path="+ep)
+	}
+	if p.NetworkNamespacePath != "" {
+		args = append(args, "--network-namespace-path="+p.NetworkNamespacePath)
 	}
 	if p.ProtectProc != "" {
 		args = append(args, "--protect-proc="+p.ProtectProc)

@@ -288,6 +288,9 @@ func RenderShow(s Service) string {
 	if len(sr.sandbox.ExecPaths) > 0 {
 		p("ExecPaths", strings.Join(sr.sandbox.ExecPaths, " "))
 	}
+	if sr.sandbox.NetworkNamespacePath != "" {
+		p("NetworkNamespacePath", sr.sandbox.NetworkNamespacePath)
+	}
 	if len(sr.sandbox.BindPaths) > 0 {
 		p("BindPaths", strings.Join(sr.sandbox.BindPaths, " "))
 	}

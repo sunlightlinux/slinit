@@ -2420,20 +2420,21 @@ func (sr *ServiceRecord) AppArmor() (load, profile string) {
 // Field semantics mirror their systemd counterparts; see slinit-service(5)
 // for the user-facing description.
 type SandboxConfig struct {
-	PrivateTmp          bool
-	PrivateDevices      bool
-	ProtectSystem       string // "" | "yes" | "full" | "strict"
-	ReadOnlyPaths       []string
-	ReadWritePaths      []string
-	ProtectHome         string // "" | "yes" | "read-only" | "tmpfs"
-	InaccessiblePaths   []string
-	NoExecPaths         []string
-	ExecPaths           []string
-	ProtectProc         string   // "" | "noaccess" | "invisible" | "ptraceable"
-	ProcSubset          string   // "" | "pid"
-	BindPaths           []string // "src:dst" pairs (writable)
-	BindReadOnlyPaths   []string // "src:dst" pairs (read-only)
-	TemporaryFileSystem []string // "path[:options]" tmpfs mounts
+	PrivateTmp           bool
+	PrivateDevices       bool
+	ProtectSystem        string // "" | "yes" | "full" | "strict"
+	ReadOnlyPaths        []string
+	ReadWritePaths       []string
+	ProtectHome          string // "" | "yes" | "read-only" | "tmpfs"
+	InaccessiblePaths    []string
+	NoExecPaths          []string
+	ExecPaths            []string
+	NetworkNamespacePath string
+	ProtectProc          string   // "" | "noaccess" | "invisible" | "ptraceable"
+	ProcSubset           string   // "" | "pid"
+	BindPaths            []string // "src:dst" pairs (writable)
+	BindReadOnlyPaths    []string // "src:dst" pairs (read-only)
+	TemporaryFileSystem  []string // "path[:options]" tmpfs mounts
 }
 
 // Active reports whether any sandbox knob is set. Used by the loader to
@@ -2443,7 +2444,7 @@ func (c SandboxConfig) Active() bool {
 	return c.PrivateTmp || c.PrivateDevices ||
 		c.ProtectSystem != "" || len(c.ReadOnlyPaths) > 0 || len(c.ReadWritePaths) > 0 ||
 		c.ProtectHome != "" || len(c.InaccessiblePaths) > 0 ||
-		len(c.NoExecPaths) > 0 || len(c.ExecPaths) > 0 ||
+		len(c.NoExecPaths) > 0 || len(c.ExecPaths) > 0 || c.NetworkNamespacePath != "" ||
 		c.ProtectProc != "" || c.ProcSubset != "" ||
 		len(c.BindPaths) > 0 || len(c.BindReadOnlyPaths) > 0 ||
 		len(c.TemporaryFileSystem) > 0
@@ -3100,6 +3101,7 @@ func (sr *ServiceRecord) ApplyProcessAttrs(params *process.ExecParams) {
 	params.InaccessiblePaths = sr.sandbox.InaccessiblePaths
 	params.NoExecPaths = sr.sandbox.NoExecPaths
 	params.ExecPaths = sr.sandbox.ExecPaths
+	params.NetworkNamespacePath = sr.sandbox.NetworkNamespacePath
 	params.ProtectProc = sr.sandbox.ProtectProc
 	params.ProcSubset = sr.sandbox.ProcSubset
 	params.BindPaths = sr.sandbox.BindPaths

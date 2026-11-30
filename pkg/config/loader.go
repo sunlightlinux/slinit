@@ -47,6 +47,7 @@ func chrootMountConflicts(desc *ServiceDescription) []string {
 	add(len(desc.InaccessiblePaths) > 0, "inaccessible-paths")
 	add(len(desc.NoExecPaths) > 0, "no-exec-paths")
 	add(len(desc.ExecPaths) > 0, "exec-paths")
+	add(desc.NetworkNamespacePath != "", "network-namespace-path")
 	add(desc.ProtectProc != "" && desc.ProtectProc != "default", "protect-proc")
 	add(desc.ProcSubset != "" && desc.ProcSubset != "all", "proc-subset")
 	add(len(desc.BindPaths) > 0, "bind-paths")
@@ -2533,20 +2534,21 @@ func applyToService(svc service.Service, desc *ServiceDescription) {
 	// private mount namespace. Recorded on the service record so the
 	// runner sets up the requested isolation inside that ns.
 	sandbox := service.SandboxConfig{
-		PrivateTmp:          desc.PrivateTmp,
-		PrivateDevices:      desc.PrivateDevices,
-		ProtectSystem:       desc.ProtectSystem,
-		ReadOnlyPaths:       desc.ReadOnlyPaths,
-		ReadWritePaths:      desc.ReadWritePaths,
-		ProtectHome:         desc.ProtectHome,
-		InaccessiblePaths:   desc.InaccessiblePaths,
-		NoExecPaths:         desc.NoExecPaths,
-		ExecPaths:           desc.ExecPaths,
-		ProtectProc:         desc.ProtectProc,
-		ProcSubset:          desc.ProcSubset,
-		BindPaths:           desc.BindPaths,
-		BindReadOnlyPaths:   desc.BindReadOnlyPaths,
-		TemporaryFileSystem: desc.TemporaryFileSystem,
+		PrivateTmp:           desc.PrivateTmp,
+		PrivateDevices:       desc.PrivateDevices,
+		ProtectSystem:        desc.ProtectSystem,
+		ReadOnlyPaths:        desc.ReadOnlyPaths,
+		ReadWritePaths:       desc.ReadWritePaths,
+		ProtectHome:          desc.ProtectHome,
+		InaccessiblePaths:    desc.InaccessiblePaths,
+		NoExecPaths:          desc.NoExecPaths,
+		ExecPaths:            desc.ExecPaths,
+		NetworkNamespacePath: desc.NetworkNamespacePath,
+		ProtectProc:          desc.ProtectProc,
+		ProcSubset:           desc.ProcSubset,
+		BindPaths:            desc.BindPaths,
+		BindReadOnlyPaths:    desc.BindReadOnlyPaths,
+		TemporaryFileSystem:  desc.TemporaryFileSystem,
 	}
 	if sandbox.Active() {
 		cloneflags |= syscall.CLONE_NEWNS

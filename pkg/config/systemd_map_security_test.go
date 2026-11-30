@@ -443,7 +443,7 @@ func TestSystemdSecProcessAttributes(t *testing.T) {
 func TestSystemdSecGaps(t *testing.T) {
 	for key, confine := range map[string]bool{
 		"RestrictFileSystems": true, "PrivateBPF": true,
-		"NetworkNamespacePath": true, "IPCNamespacePath": true, "UserNamespacePath": true,
+		"IPCNamespacePath": true, "UserNamespacePath": true,
 		"BindNetworkInterface": true, "RootImage": true, "RootMStack": true, "RootEphemeral": true,
 		"MountAPIVFS": false, "BindLogSockets": false, "CoredumpReceive": false,
 		"PAMName": false, "LUOSession": false, "ExtensionImages": false, "ExtensionDirectories": false,
@@ -495,5 +495,20 @@ func TestSystemdSecRootSharedProbe(t *testing.T) {
 		if got := secRootSharedIn(strings.NewReader(c.table)); got != c.want {
 			t.Errorf("%s: shared=%v, want %v", c.name, got, c.want)
 		}
+	}
+}
+
+// NoExecPaths=, ExecPaths= and NetworkNamespacePath= map to slinit's
+// settings (they were "no equivalent", the unit running unconfined).
+func TestSystemdExecPathsAndNetns(t *testing.T) {
+	d := secLoad(t, "NoExecPaths=/\nExecPaths=/usr/bin /usr/lib\nNetworkNamespacePath=/run/netns/vpn\n")
+	if strings.Join(d.NoExecPaths, " ") != "/" || strings.Join(d.ExecPaths, " ") != "/usr/bin /usr/lib" {
+		t.Errorf("exec paths: %q %q", d.NoExecPaths, d.ExecPaths)
+	}
+	if d.NetworkNamespacePath != "/run/netns/vpn" {
+		t.Errorf("NetworkNamespacePath = %q", d.NetworkNamespacePath)
+	}
+	if _, warns, _ := secConvert(t, "NetworkNamespacePath=relative\n"); !secWarned(warns, "WARN", "cannot be expressed") {
+		t.Errorf("a relative netns path: %+v", warns)
 	}
 }

@@ -128,6 +128,8 @@ func run() error {
 		"/proc subset= filter: pid (systemd ProcSubset=)")
 	var readOnlyPaths, readWritePaths, inaccessiblePaths stringList
 	var noExecPaths, execPaths stringList
+	netnsPath := fs.String("network-namespace-path", "",
+		"join the network namespace this path names, as systemd NetworkNamespacePath=")
 	var bindPaths, bindROPaths, tmpfsPaths stringList
 	var lateRlimits stringList
 	fs.Var(&lateRlimits, "rlimit-late",
@@ -306,6 +308,7 @@ func run() error {
 		inaccessiblePaths:   inaccessiblePaths,
 		noExecPaths:         noExecPaths,
 		execPaths:           execPaths,
+		netnsPath:           *netnsPath,
 		protectProc:         *protectProc,
 		procSubset:          *procSubset,
 		bindPaths:           bindPaths,

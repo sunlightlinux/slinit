@@ -191,7 +191,7 @@ var specifierKeys = map[string]bool{
 	// check out with a warning instead of passing "%x" on.
 	"WorkingDirectory": true, "RootDirectory": true, "EnvironmentFile": true, "PIDFile": true,
 	"ReadOnlyPaths": true, "ReadWritePaths": true, "InaccessiblePaths": true,
-	"NoExecPaths": true, "ExecPaths": true,
+	"NoExecPaths": true, "ExecPaths": true, "NetworkNamespacePath": true,
 	"BindReadOnlyPaths": true, "TemporaryFileSystem": true,
 	"RuntimeDirectory": true, "StateDirectory": true, "CacheDirectory": true,
 	"LogsDirectory": true, "ConfigurationDirectory": true,
@@ -954,6 +954,16 @@ func applyServiceKey(cfg *SystemdConfig, key, val string, preN, postN *int) []Sy
 		paths, w := systemdPaths(key, val, key != "InaccessiblePaths")
 		warns = append(warns, w...)
 		cfg.setMappedList(slinitKey, val, paths)
+	case "NetworkNamespacePath":
+		// One path, no "-" prefix in systemd; it must exist when the
+		// service starts, which the runner checks.
+		if v := strings.TrimSpace(trimQuotes(val)); v == "" {
+			cfg.dropMapped("network-namespace-path")
+		} else if p, ok, w := systemdPath(key, v, false); ok {
+			cfg.mapped = append(cfg.mapped, kvPair{"network-namespace-path", p})
+		} else {
+			warns = append(warns, w...)
+		}
 	case "BindReadOnlyPaths":
 		entries, w := systemdBindPaths(key, val)
 		warns = append(warns, w...)

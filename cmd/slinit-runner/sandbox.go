@@ -23,6 +23,7 @@ type sandboxSpec struct {
 	inaccessiblePaths   []string
 	noExecPaths         []string
 	execPaths           []string
+	netnsPath           string   // network-namespace-path (netns.go)
 	protectProc         string   // "" | "noaccess" | "invisible" | "ptraceable"
 	procSubset          string   // "" | "pid"
 	bindPaths           []string // "src:dst" entries, writable
@@ -37,7 +38,7 @@ func (s sandboxSpec) active() bool {
 	return s.privateTmp || s.privateDevices ||
 		s.protectSystem != "" || len(s.readOnlyPaths) > 0 || len(s.readWritePaths) > 0 ||
 		s.protectHome != "" || len(s.inaccessiblePaths) > 0 ||
-		len(s.noExecPaths) > 0 || len(s.execPaths) > 0 ||
+		len(s.noExecPaths) > 0 || len(s.execPaths) > 0 || s.netnsPath != "" ||
 		s.protectProc != "" || s.procSubset != "" ||
 		len(s.bindPaths) > 0 || len(s.bindROPaths) > 0 ||
 		len(s.temporaryFilesystem) > 0
@@ -63,6 +64,14 @@ func (s sandboxSpec) active() bool {
 func applySandbox(s sandboxSpec) error {
 	if err := unix.Mount("", "/", "", unix.MS_REC|unix.MS_PRIVATE, ""); err != nil {
 		return fmt.Errorf("make / private: %w", err)
+	}
+
+	// The network namespace first: the /sys remount it needs is the
+	// base the protections below act on.
+	if s.netnsPath != "" {
+		if err := joinNetworkNamespace(s.netnsPath); err != nil {
+			return err
+		}
 	}
 
 	// Order matches systemd's documented application order: replace

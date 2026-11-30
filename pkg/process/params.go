@@ -476,15 +476,16 @@ type ExecParams struct {
 	// Sandbox expansion (#3b). Same plumbing path through slinit-runner
 	// as the MVP fields above; see SandboxConfig in pkg/service for
 	// per-field semantics.
-	ProtectHome         string
-	InaccessiblePaths   []string
-	NoExecPaths         []string // systemd NoExecPaths=
-	ExecPaths           []string // systemd ExecPaths=
-	ProtectProc         string
-	ProcSubset          string
-	BindPaths           []string // "src:dst" pairs, writable
-	BindReadOnlyPaths   []string // "src:dst" pairs, read-only
-	TemporaryFileSystem []string // "path[:options]" entries
+	ProtectHome          string
+	InaccessiblePaths    []string
+	NoExecPaths          []string // systemd NoExecPaths=
+	ExecPaths            []string // systemd ExecPaths=
+	NetworkNamespacePath string   // join this netns (systemd NetworkNamespacePath=)
+	ProtectProc          string
+	ProcSubset           string
+	BindPaths            []string // "src:dst" pairs, writable
+	BindReadOnlyPaths    []string // "src:dst" pairs, read-only
+	TemporaryFileSystem  []string // "path[:options]" entries
 
 	// systemd-style seccomp-bpf filter (#4). The runner expands
 	// @group tokens, compiles the resolved list into BPF via
@@ -564,7 +565,7 @@ func (p *ExecParams) FullyPrivileged() {
 	p.PrivateTmp, p.ProtectSystem, p.ProtectHome = false, "", ""
 	p.PrivateDevices = false
 	p.ReadOnlyPaths, p.ReadWritePaths, p.InaccessiblePaths = nil, nil, nil
-	p.NoExecPaths, p.ExecPaths = nil, nil
+	p.NoExecPaths, p.ExecPaths, p.NetworkNamespacePath = nil, nil, ""
 	p.ProtectProc, p.ProcSubset = "", ""
 	p.BindPaths, p.BindReadOnlyPaths, p.TemporaryFileSystem = nil, nil, nil
 	p.SeccompFilter, p.SeccompArchitectures, p.SeccompErrorAction = nil, nil, ""

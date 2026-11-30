@@ -234,6 +234,7 @@ var BuiltinDirectives = []string{
 	"namespace-uid-map",
 	"namespace-user",
 	"namespace-uts",
+	"network-namespace-path",
 	"new-session",
 	"nice",
 	"no-boot-marker",
