@@ -454,15 +454,34 @@ func uaccessDevice(devnode, seat string) error {
 		return nil
 	}
 	d := helperDevice(devnode, seat)
-	active := int64(-1)
-	if d.uaccess {
-		active = seatActiveUID(seat)
+	want := func() []uint32 {
+		active := int64(-1)
+		if d.uaccess {
+			active = seatActiveUID(seat)
+		}
+		var grants []xaccessGrant
+		if len(d.xaccess) > 0 {
+			grants = recordGrants(uaccessSessionsDir)
+		}
+		return deviceUsers(d, active, grants)
 	}
-	var grants []xaccessGrant
-	if len(d.xaccess) > 0 {
-		grants = recordGrants(uaccessSessionsDir)
+	// The daemon rewrites the same ACL when a session opens or closes,
+	// and neither side locks the other out: a record that changed while
+	// this helper wrote its set would leave a user it has just removed
+	// (or miss one it has just added). So read the records again after
+	// writing and write again while they moved, a few times at most;
+	// the daemon's own write after a change is the one that settles it.
+	uids := want()
+	for try := 0; ; try++ {
+		if err := applyDeviceUsers(devnode, uids); err != nil {
+			return err
+		}
+		again := want()
+		if slices.Equal(again, uids) || try == 2 {
+			return nil
+		}
+		uids = again
 	}
-	return applyDeviceUsers(devnode, deviceUsers(d, active, grants))
 }
 
 // helperDevice is what the hotplug helper knows of the node's tags.

@@ -387,6 +387,54 @@ func TestUaccessDeviceXaccess(t *testing.T) {
 	}
 }
 
+// The daemon ends a session (removing its record and rewriting the ACL)
+// while the helper is writing the set it computed before: the helper
+// reads the records again and does not leave the stale user behind.
+func TestUaccessDeviceRecordsMoveDuringWrite(t *testing.T) {
+	seats, sessions := t.TempDir(), t.TempDir()
+	oldSeats, oldSessions, oldSet, oldEnv := uaccessSeatsDir, uaccessSessionsDir, setDeviceUsersFunc, deviceEnvFunc
+	t.Cleanup(func() {
+		uaccessSeatsDir, uaccessSessionsDir, setDeviceUsersFunc, deviceEnvFunc = oldSeats, oldSessions, oldSet, oldEnv
+	})
+	uaccessSeatsDir, uaccessSessionsDir = seats, sessions
+	if err := os.WriteFile(filepath.Join(sessions, "c2"), []byte("UID=1001\nEXTRA_DEVICE_ACCESS=render\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	deviceEnvFunc = func(k string) string {
+		return map[string]string{"TAGS": ":xaccess-render:", "CURRENT_TAGS": ":xaccess-render:"}[k]
+	}
+	var writes [][]uint32
+	setDeviceUsersFunc = func(_ string, uids []uint32) error {
+		writes = append(writes, uids)
+		if len(writes) == 1 {
+			os.Remove(filepath.Join(sessions, "c2")) // the daemon, in between
+		}
+		return nil
+	}
+	if err := uaccessDevice("/dev/dri/renderD128", ""); err != nil {
+		t.Fatal(err)
+	}
+	if len(writes) != 2 || len(writes[1]) != 0 {
+		t.Errorf("writes %v, want the stale [1001] then []", writes)
+	}
+
+	// Records that keep moving: three writes at most.
+	n := 0
+	setDeviceUsersFunc = func(_ string, uids []uint32) error {
+		n++
+		name := filepath.Join(sessions, "c2")
+		if len(uids) == 0 {
+			os.WriteFile(name, []byte("UID=1001\nEXTRA_DEVICE_ACCESS=render\n"), 0o644)
+		} else {
+			os.Remove(name)
+		}
+		return nil
+	}
+	if err := uaccessDevice("/dev/dri/renderD128", ""); err != nil || n != 3 {
+		t.Errorf("flapping records: %v, %d writes, want 3", err, n)
+	}
+}
+
 // A failed write takes every named user away, as systemd's builtin
 // resets the ACL, and the error is reported.
 func TestApplyDeviceUsersResetsOnError(t *testing.T) {
