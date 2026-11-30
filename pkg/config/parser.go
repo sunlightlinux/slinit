@@ -683,6 +683,8 @@ type ServiceDescription struct {
 	//   is forwarded to mount(2) verbatim.
 	ProtectHome         string
 	InaccessiblePaths   []string
+	NoExecPaths         []string // files there may not be executed (systemd NoExecPaths=)
+	ExecPaths           []string // files there may be, below a no-exec path (systemd ExecPaths=)
 	ProtectProc         string
 	ProcSubset          string
 	BindPaths           []string
@@ -2903,6 +2905,20 @@ func applySetting(desc *ServiceDescription, setting, value string, op OperatorTy
 			return err
 		}
 		desc.InaccessiblePaths = append(desc.InaccessiblePaths, paths...)
+
+	case "no-exec-paths":
+		paths, err := parseSandboxPaths(setting, value, serviceArg)
+		if err != nil {
+			return err
+		}
+		desc.NoExecPaths = append(desc.NoExecPaths, paths...)
+
+	case "exec-paths":
+		paths, err := parseSandboxPaths(setting, value, serviceArg)
+		if err != nil {
+			return err
+		}
+		desc.ExecPaths = append(desc.ExecPaths, paths...)
 
 	case "protect-proc":
 		v := strings.ToLower(strings.TrimSpace(value))

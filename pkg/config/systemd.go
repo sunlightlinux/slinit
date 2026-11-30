@@ -191,6 +191,7 @@ var specifierKeys = map[string]bool{
 	// check out with a warning instead of passing "%x" on.
 	"WorkingDirectory": true, "RootDirectory": true, "EnvironmentFile": true, "PIDFile": true,
 	"ReadOnlyPaths": true, "ReadWritePaths": true, "InaccessiblePaths": true,
+	"NoExecPaths": true, "ExecPaths": true,
 	"BindReadOnlyPaths": true, "TemporaryFileSystem": true,
 	"RuntimeDirectory": true, "StateDirectory": true, "CacheDirectory": true,
 	"LogsDirectory": true, "ConfigurationDirectory": true,
@@ -940,11 +941,13 @@ func applyServiceKey(cfg *SystemdConfig, key, val string, preN, postN *int) []Sy
 		warns = append(warns, cfg.capBounding.apply(key, val, allCaps)...)
 	case "AmbientCapabilities":
 		warns = append(warns, cfg.capAmbient.apply(key, val, 0)...)
-	case "ReadOnlyPaths", "ReadWritePaths", "InaccessiblePaths":
+	case "ReadOnlyPaths", "ReadWritePaths", "InaccessiblePaths", "NoExecPaths", "ExecPaths":
 		slinitKey := map[string]string{
 			"ReadOnlyPaths":     "read-only-paths",
 			"ReadWritePaths":    "read-write-paths",
 			"InaccessiblePaths": "inaccessible-paths",
+			"NoExecPaths":       "no-exec-paths",
+			"ExecPaths":         "exec-paths",
 		}[key]
 		// slinit hides a missing inaccessible path already; a missing
 		// read-only or read-write path fails the start.

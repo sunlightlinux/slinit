@@ -2427,6 +2427,8 @@ type SandboxConfig struct {
 	ReadWritePaths      []string
 	ProtectHome         string // "" | "yes" | "read-only" | "tmpfs"
 	InaccessiblePaths   []string
+	NoExecPaths         []string
+	ExecPaths           []string
 	ProtectProc         string   // "" | "noaccess" | "invisible" | "ptraceable"
 	ProcSubset          string   // "" | "pid"
 	BindPaths           []string // "src:dst" pairs (writable)
@@ -2441,6 +2443,7 @@ func (c SandboxConfig) Active() bool {
 	return c.PrivateTmp || c.PrivateDevices ||
 		c.ProtectSystem != "" || len(c.ReadOnlyPaths) > 0 || len(c.ReadWritePaths) > 0 ||
 		c.ProtectHome != "" || len(c.InaccessiblePaths) > 0 ||
+		len(c.NoExecPaths) > 0 || len(c.ExecPaths) > 0 ||
 		c.ProtectProc != "" || c.ProcSubset != "" ||
 		len(c.BindPaths) > 0 || len(c.BindReadOnlyPaths) > 0 ||
 		len(c.TemporaryFileSystem) > 0
@@ -3095,6 +3098,8 @@ func (sr *ServiceRecord) ApplyProcessAttrs(params *process.ExecParams) {
 	params.ReadWritePaths = sr.sandbox.ReadWritePaths
 	params.ProtectHome = sr.sandbox.ProtectHome
 	params.InaccessiblePaths = sr.sandbox.InaccessiblePaths
+	params.NoExecPaths = sr.sandbox.NoExecPaths
+	params.ExecPaths = sr.sandbox.ExecPaths
 	params.ProtectProc = sr.sandbox.ProtectProc
 	params.ProcSubset = sr.sandbox.ProcSubset
 	params.BindPaths = sr.sandbox.BindPaths

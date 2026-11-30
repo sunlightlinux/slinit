@@ -21,6 +21,8 @@ type sandboxSpec struct {
 	readWritePaths      []string
 	protectHome         string // "" | "yes" | "read-only" | "tmpfs"
 	inaccessiblePaths   []string
+	noExecPaths         []string
+	execPaths           []string
 	protectProc         string   // "" | "noaccess" | "invisible" | "ptraceable"
 	procSubset          string   // "" | "pid"
 	bindPaths           []string // "src:dst" entries, writable
@@ -35,6 +37,7 @@ func (s sandboxSpec) active() bool {
 	return s.privateTmp || s.privateDevices ||
 		s.protectSystem != "" || len(s.readOnlyPaths) > 0 || len(s.readWritePaths) > 0 ||
 		s.protectHome != "" || len(s.inaccessiblePaths) > 0 ||
+		len(s.noExecPaths) > 0 || len(s.execPaths) > 0 ||
 		s.protectProc != "" || s.procSubset != "" ||
 		len(s.bindPaths) > 0 || len(s.bindROPaths) > 0 ||
 		len(s.temporaryFilesystem) > 0
@@ -159,6 +162,12 @@ func applySandbox(s sandboxSpec) error {
 		if err := bindMount(p, p, true, holes...); err != nil {
 			return fmt.Errorf("read-only-path %q: %w", p, err)
 		}
+	}
+
+	// noexec after read-only, as systemd flips it in a later round
+	// (namespace.c's apply_mounts), and before the inaccessible mounts.
+	if err := applyExecPaths(s.noExecPaths, s.execPaths); err != nil {
+		return err
 	}
 
 	// Inaccessible paths come last so an earlier bind cannot
@@ -664,5 +673,94 @@ func (s *stringList) Set(v string) error {
 		return fmt.Errorf("empty path")
 	}
 	*s = append(*s, v)
+	return nil
+}
+
+// applyExecPaths is systemd's NoExecPaths= and ExecPaths=. Each path is
+// made a mount point of its own first (bound onto itself), then a
+// no-exec path is remounted MS_NOEXEC with every mount below it and an
+// exec path has MS_NOEXEC cleared the same way, each skipping the other
+// listed paths below it: the deeper path wins, so ExecPaths=/usr/bin
+// under NoExecPaths=/usr keeps /usr/bin executable. Like systemd's, an
+// exec path also clears a noexec the host mount had. A path that does
+// not exist fails the start, as read-only-paths does (the systemd
+// loader drops a "-" path that is missing).
+func applyExecPaths(noexec, exec []string) error {
+	if len(noexec)+len(exec) == 0 {
+		return nil
+	}
+	type entry struct {
+		path string
+		exec bool
+	}
+	var all []entry
+	for _, p := range noexec {
+		all = append(all, entry{p, false})
+	}
+	for _, p := range exec {
+		all = append(all, entry{p, true})
+	}
+	real := make([]string, len(all))
+	for i, e := range all {
+		r, err := filepath.EvalSymlinks(e.path)
+		if err != nil {
+			return fmt.Errorf("%s %q: %w", execPathSetting(e.exec), e.path, err)
+		}
+		real[i] = r
+		if _, err := mountTree(r); err != nil {
+			// Not a mount point yet: bind it onto itself (recursively,
+			// keeping what is mounted below it).
+			if err := unix.Mount(r, r, "", unix.MS_BIND|unix.MS_REC, ""); err != nil {
+				return fmt.Errorf("%s %q: bind: %w", execPathSetting(e.exec), e.path, err)
+			}
+		}
+	}
+	for i, e := range all {
+		var below []string
+		for j, r := range real {
+			if j != i && r != real[i] && underAny(r, []string{real[i]}) {
+				below = append(below, r)
+			}
+		}
+		if err := remountTreeExec(real[i], e.exec, below); err != nil {
+			return fmt.Errorf("%s %q: %w", execPathSetting(e.exec), e.path, err)
+		}
+	}
+	return nil
+}
+
+func execPathSetting(exec bool) string {
+	if exec {
+		return "exec-path"
+	}
+	return "no-exec-path"
+}
+
+// remountTreeExec sets (exec false) or clears MS_NOEXEC on top and every
+// mount below it not at or below keep, repeating each mount's other
+// flags as remountTreeRO does, its read-only state included.
+func remountTreeExec(top string, exec bool, keep []string) error {
+	tree, err := mountTree(top)
+	if err != nil {
+		return err
+	}
+	for i, m := range tree {
+		if i > 0 && underAny(m.point, keep) {
+			continue
+		}
+		flags := uintptr(unix.MS_REMOUNT|unix.MS_BIND) | m.flags
+		if exec {
+			flags &^= unix.MS_NOEXEC
+		} else {
+			flags |= unix.MS_NOEXEC
+		}
+		if m.ro {
+			flags |= unix.MS_RDONLY
+		}
+		err := unix.Mount("", m.point, "", flags, "")
+		if err != nil && (i == 0 || !hiddenMount(err)) {
+			return fmt.Errorf("remount %s: %w", m.point, err)
+		}
+	}
 	return nil
 }

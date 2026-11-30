@@ -1203,6 +1203,7 @@ func sandboxActive(p ExecParams) bool {
 	return p.PrivateTmp || p.PrivateDevices ||
 		p.ProtectSystem != "" || len(p.ReadOnlyPaths) > 0 || len(p.ReadWritePaths) > 0 ||
 		p.ProtectHome != "" || len(p.InaccessiblePaths) > 0 ||
+		len(p.NoExecPaths) > 0 || len(p.ExecPaths) > 0 ||
 		p.ProtectProc != "" || p.ProcSubset != "" ||
 		len(p.BindPaths) > 0 || len(p.BindReadOnlyPaths) > 0 ||
 		len(p.TemporaryFileSystem) > 0
@@ -1287,6 +1288,12 @@ func wrapWithRunner(p ExecParams) []string {
 	}
 	for _, ip := range p.InaccessiblePaths {
 		args = append(args, "--inaccessible-path="+ip)
+	}
+	for _, np := range p.NoExecPaths {
+		args = append(args, "--no-exec-path="+np)
+	}
+	for _, ep := range p.ExecPaths {
+		args = append(args, "--exec-path="+ep)
 	}
 	if p.ProtectProc != "" {
 		args = append(args, "--protect-proc="+p.ProtectProc)

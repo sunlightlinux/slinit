@@ -16,6 +16,7 @@ var fullyPrivilegedDrops = map[string]bool{
 	"Cloneflags": true, "UidMappings": true, "GidMappings": true,
 	"PrivateTmp": true, "PrivateDevices": true, "ProtectSystem": true, "ProtectHome": true,
 	"ReadOnlyPaths": true, "ReadWritePaths": true, "InaccessiblePaths": true,
+	"NoExecPaths": true, "ExecPaths": true,
 	"ProtectProc": true, "ProcSubset": true,
 	"BindPaths": true, "BindReadOnlyPaths": true, "TemporaryFileSystem": true,
 	"SeccompFilter": true, "SeccompArchitectures": true, "SeccompErrorAction": true,

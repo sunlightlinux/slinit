@@ -45,6 +45,8 @@ func chrootMountConflicts(desc *ServiceDescription) []string {
 	add(len(desc.ReadOnlyPaths) > 0, "read-only-paths")
 	add(len(desc.ReadWritePaths) > 0, "read-write-paths")
 	add(len(desc.InaccessiblePaths) > 0, "inaccessible-paths")
+	add(len(desc.NoExecPaths) > 0, "no-exec-paths")
+	add(len(desc.ExecPaths) > 0, "exec-paths")
 	add(desc.ProtectProc != "" && desc.ProtectProc != "default", "protect-proc")
 	add(desc.ProcSubset != "" && desc.ProcSubset != "all", "proc-subset")
 	add(len(desc.BindPaths) > 0, "bind-paths")
@@ -2538,6 +2540,8 @@ func applyToService(svc service.Service, desc *ServiceDescription) {
 		ReadWritePaths:      desc.ReadWritePaths,
 		ProtectHome:         desc.ProtectHome,
 		InaccessiblePaths:   desc.InaccessiblePaths,
+		NoExecPaths:         desc.NoExecPaths,
+		ExecPaths:           desc.ExecPaths,
 		ProtectProc:         desc.ProtectProc,
 		ProcSubset:          desc.ProcSubset,
 		BindPaths:           desc.BindPaths,

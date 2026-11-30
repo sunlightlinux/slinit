@@ -442,10 +442,10 @@ func TestSystemdSecProcessAttributes(t *testing.T) {
 // Neither refuses the unit.
 func TestSystemdSecGaps(t *testing.T) {
 	for key, confine := range map[string]bool{
-		"NoExecPaths": true, "RestrictFileSystems": true, "PrivateBPF": true,
+		"RestrictFileSystems": true, "PrivateBPF": true,
 		"NetworkNamespacePath": true, "IPCNamespacePath": true, "UserNamespacePath": true,
 		"BindNetworkInterface": true, "RootImage": true, "RootMStack": true, "RootEphemeral": true,
-		"ExecPaths": false, "MountAPIVFS": false, "BindLogSockets": false, "CoredumpReceive": false,
+		"MountAPIVFS": false, "BindLogSockets": false, "CoredumpReceive": false,
 		"PAMName": false, "LUOSession": false, "ExtensionImages": false, "ExtensionDirectories": false,
 		"MountImages": false, "MountImagePolicy": false, "ExtensionImagePolicy": false,
 		"RootImageOptions": false, "RootImagePolicy": false, "RootHash": false,

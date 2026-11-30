@@ -80,8 +80,6 @@ func init() {
 
 	// --- Gaps that leave the service less confined (WARN) ---
 	for sd, why := range map[string]string{
-		"NoExecPaths": "slinit cannot mount paths noexec for one service; the service may execute " +
-			"anything it can read. Remove the execute bits or mount the filesystem noexec",
 		"RestrictFileSystems": "slinit cannot filter file access by filesystem type (systemd does it with BPF-LSM); " +
 			"slinit's restrict-file-systems is a different control (it refuses the mount syscalls) and is not applied",
 		"PrivateBPF": "slinit mounts no private bpffs; the service sees the host's /sys/fs/bpf",
@@ -103,8 +101,6 @@ func init() {
 
 	// --- Gaps that leave the service no less confined (NOTE) ---
 	for sd, why := range map[string]string{
-		"ExecPaths": "slinit has no NoExecPaths= for it to make exceptions to; " +
-			"nothing is mounted noexec, so these paths are executable anyway",
 		"MountAPIVFS": "slinit mounts no /proc, /sys, /dev or /run inside a chroot; " +
 			"a chrooted service needs them prepared in the jail",
 		"BindLogSockets": "slinit binds no journal sockets into a service's namespace; " +

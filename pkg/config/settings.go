@@ -411,6 +411,8 @@ var KnownSettings = map[string]OperatorType{
 	"read-write-paths":     OpEquals | OpPlusEqual,
 	"protect-home":         OpEquals,
 	"inaccessible-paths":   OpEquals | OpPlusEqual,
+	"no-exec-paths":        OpEquals | OpPlusEqual,
+	"exec-paths":           OpEquals | OpPlusEqual,
 	"protect-proc":         OpEquals,
 	"proc-subset":          OpEquals,
 	"bind-paths":           OpEquals | OpPlusEqual,

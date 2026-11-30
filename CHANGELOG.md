@@ -121,6 +121,11 @@ to read first: block inhibitor locks now bind root's logind calls too
 
 ### Added
 
+- **`no-exec-paths` / `exec-paths`**, systemd's `NoExecPaths=` and
+  `ExecPaths=`, and the systemd loader maps them (they were reported "no
+  equivalent", and the unit ran with no exec restriction): `no-exec-paths
+  = /` with `exec-paths = /usr/bin /usr/lib` lets a service run only the
+  system's programs. The deeper path wins either way round.
 - **`slinitctl list-dependencies`**, systemctl's tree of what a service
   needs (`--reverse`: what needs it), each line marked ● started, ○
   stopped, × failed; ordering-only `before`/`after` edges are left out,

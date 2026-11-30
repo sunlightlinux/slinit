@@ -282,6 +282,12 @@ func RenderShow(s Service) string {
 	if len(sr.sandbox.InaccessiblePaths) > 0 {
 		p("InaccessiblePaths", strings.Join(sr.sandbox.InaccessiblePaths, " "))
 	}
+	if len(sr.sandbox.NoExecPaths) > 0 {
+		p("NoExecPaths", strings.Join(sr.sandbox.NoExecPaths, " "))
+	}
+	if len(sr.sandbox.ExecPaths) > 0 {
+		p("ExecPaths", strings.Join(sr.sandbox.ExecPaths, " "))
+	}
 	if len(sr.sandbox.BindPaths) > 0 {
 		p("BindPaths", strings.Join(sr.sandbox.BindPaths, " "))
 	}

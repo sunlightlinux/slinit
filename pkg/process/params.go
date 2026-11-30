@@ -478,6 +478,8 @@ type ExecParams struct {
 	// per-field semantics.
 	ProtectHome         string
 	InaccessiblePaths   []string
+	NoExecPaths         []string // systemd NoExecPaths=
+	ExecPaths           []string // systemd ExecPaths=
 	ProtectProc         string
 	ProcSubset          string
 	BindPaths           []string // "src:dst" pairs, writable
@@ -562,6 +564,7 @@ func (p *ExecParams) FullyPrivileged() {
 	p.PrivateTmp, p.ProtectSystem, p.ProtectHome = false, "", ""
 	p.PrivateDevices = false
 	p.ReadOnlyPaths, p.ReadWritePaths, p.InaccessiblePaths = nil, nil, nil
+	p.NoExecPaths, p.ExecPaths = nil, nil
 	p.ProtectProc, p.ProcSubset = "", ""
 	p.BindPaths, p.BindReadOnlyPaths, p.TemporaryFileSystem = nil, nil, nil
 	p.SeccompFilter, p.SeccompArchitectures, p.SeccompErrorAction = nil, nil, ""

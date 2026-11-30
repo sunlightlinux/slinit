@@ -127,6 +127,7 @@ func run() error {
 	procSubset := fs.String("proc-subset", "",
 		"/proc subset= filter: pid (systemd ProcSubset=)")
 	var readOnlyPaths, readWritePaths, inaccessiblePaths stringList
+	var noExecPaths, execPaths stringList
 	var bindPaths, bindROPaths, tmpfsPaths stringList
 	var lateRlimits stringList
 	fs.Var(&lateRlimits, "rlimit-late",
@@ -137,6 +138,10 @@ func run() error {
 		"add a path to remain writable when ProtectSystem= would make it read-only (repeatable)")
 	fs.Var(&inaccessiblePaths, "inaccessible-path",
 		"add a path to be hidden behind an empty inaccessible mount (repeatable)")
+	fs.Var(&noExecPaths, "no-exec-path",
+		"add a path whose files may not be executed, as systemd NoExecPaths= (repeatable)")
+	fs.Var(&execPaths, "exec-path",
+		"add a path whose files may be executed, as systemd ExecPaths= (repeatable)")
 	fs.Var(&bindPaths, "bind-path",
 		"add a writable bind-mount as src:dst (repeatable)")
 	fs.Var(&bindROPaths, "bind-ro-path",
@@ -299,6 +304,8 @@ func run() error {
 		readWritePaths:      readWritePaths,
 		protectHome:         *protectHome,
 		inaccessiblePaths:   inaccessiblePaths,
+		noExecPaths:         noExecPaths,
+		execPaths:           execPaths,
 		protectProc:         *protectProc,
 		procSubset:          *procSubset,
 		bindPaths:           bindPaths,

@@ -484,6 +484,7 @@ green shards. Run it yourself after touching anything in `lib/`.
 | 352 | reload-or-restart | `reload-or-restart` reloads a service with a reload-signal (same pid, trap ran) and restarts one without; `try-reload-or-restart` leaves a stopped service stopped, `reload-or-restart` starts it; `daemon-reload` is accepted (fails before 4.6.0) |
 | 353 | tmpfiles-modifiers | as root: `d-`, `L+`, `r!` apply, a `d` line without mode/owner leaves an existing directory's owner and mode, a bad line does not drop its file, and sysusers plans `u!` once (fails on 4.5: unsupported "d-", directory re-owned to root, u! unplanned) |
 | 354 | notify-exec | a service whose command is `slinit-notify --ready --status=serving --exec ; /bin/sleep 1000` is STARTED, its main process is the sleep, and StatusText is kept (fails before 4.6.0: unknown option) |
+| 356 | no-exec-paths | a script under a no-exec path exits 126, one under an exec-paths hole below it runs, a no-exec path below an exec path stays no-exec, the host keeps exec, and show reports it (fails before 4.6.0: unknown setting) |
 | 355 | list-dependencies | the tree below a service shows its waits-for and depends-on chain with started marks and leaves an after: edge out; a stopped leaf is marked not running; --reverse climbs from the leaf to the top (fails before 4.6.0: unknown command) |
 
 ## How It Works
