@@ -582,6 +582,8 @@ doneFlags:
 		err = cmdQueryLoadMech(conn)
 	case "list-dependencies":
 		err = cmdListDependencies(os.Stdout, conn, cmdArgs)
+	case "set-property":
+		err = cmdSetProperty(os.Stderr, conn, cmdArgs)
 	case "dependents":
 		if len(cmdArgs) < 1 {
 			usageFatal("Usage: slinitctl dependents <service>")
@@ -734,6 +736,8 @@ Commands:
   dependents <service>     List services that depend on a service
   list-dependencies <service> [--reverse] [--depth N]
                            Tree of what a service needs (--reverse: what needs it)
+  set-property <service> PROP=VAL...
+                           Change a running service's resource limits now (MemoryMax=1G, ...)
   query-name <service>     Query the canonical name of a service handle
   service-dirs             List configured service directories
   load-mech                Query loader mechanism info
@@ -927,6 +931,7 @@ var commands = map[string]cmdArity{
 	"action":          {min: 2, max: -1, usage: "Usage: slinitctl action <service> <action-name>"},
 
 	"list-dependencies": {min: 1, max: -1, usage: "Usage: slinitctl list-dependencies [--reverse] [--depth N] <service>"},
+	"set-property":      {min: 2, max: -1, usage: "Usage: slinitctl set-property [--runtime] <service> PROPERTY=VALUE..."},
 }
 
 // arityError returns the usage message if args has the wrong number of
@@ -6926,7 +6931,7 @@ const bashCompletion = `# Bash completion for slinitctl
 # Usage: eval "$(slinitctl completion bash)"
 
 _slinitctl_commands() {
-    echo "list ls start wake stop release restart status is-started is-active is-enabled is-system-running try-restart condrestart reload-or-restart try-reload-or-restart force-reload is-failed is-newer-than is-older-than shutdown trigger untrigger signal pause continue cont once reload reload-all start-all reload-signal unload boot-time analyze catlog cat clean setenv unsetenv getallenv reset-env setenv-global unsetenv-global getallenv-global set-environment unset-environment show-environment daemon-reload add-dep rm-dep unpin enable disable graph dependents list-dependencies query-name service-dirs load-mech list5 status5 attach platform completion"
+    echo "list ls start wake stop release restart status is-started is-active is-enabled is-system-running try-restart condrestart reload-or-restart try-reload-or-restart force-reload is-failed is-newer-than is-older-than shutdown trigger untrigger signal pause continue cont once reload reload-all start-all reload-signal unload boot-time analyze catlog cat clean setenv unsetenv getallenv reset-env setenv-global unsetenv-global getallenv-global set-environment unset-environment show-environment daemon-reload add-dep rm-dep unpin enable disable graph dependents list-dependencies set-property query-name service-dirs load-mech list5 status5 attach platform completion"
 }
 
 _slinitctl_services() {
@@ -6965,7 +6970,7 @@ _slinitctl() {
     fi
 
     case "$cmd" in
-        start|stop|wake|release|restart|status|is-started|is-active|is-enabled|try-restart|condrestart|reload-or-restart|try-reload-or-restart|force-reload|is-failed|trigger|untrigger|pause|continue|cont|once|reload|reload-signal|unload|unpin|enable|disable|query-name|getallenv|catlog|cat|clean|dependents|list-dependencies|setenv|unsetenv|status5|attach)
+        start|stop|wake|release|restart|status|is-started|is-active|is-enabled|try-restart|condrestart|reload-or-restart|try-reload-or-restart|force-reload|is-failed|trigger|untrigger|pause|continue|cont|once|reload|reload-signal|unload|unpin|enable|disable|query-name|getallenv|catlog|cat|clean|dependents|list-dependencies|set-property|setenv|unsetenv|status5|attach)
             COMPREPLY=( $(compgen -W "$(_slinitctl_services)" -- "$cur") ) ;;
         shutdown)
             COMPREPLY=( $(compgen -W "halt poweroff reboot kexec softreboot" -- "$cur") ) ;;

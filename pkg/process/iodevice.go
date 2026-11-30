@@ -78,3 +78,31 @@ func ioDeviceLine(s CgroupSetting) (string, error) {
 	}
 	return dev + " " + s.Value, nil
 }
+
+// WriteCgroupSetting writes one setting into an existing cgroup now — a
+// running service's (slinitctl set-property) — with the checks and the
+// device resolution the start applies. The cgroup must exist: a service
+// that has none running has nothing to change.
+func WriteCgroupSetting(cgroupPath string, s CgroupSetting) error {
+	if err := validateCgroupPath(cgroupPath); err != nil {
+		return err
+	}
+	if err := validateCgroupSettingFile(s.File); err != nil {
+		return err
+	}
+	if fi, err := os.Stat(cgroupPath); err != nil || !fi.IsDir() {
+		return fmt.Errorf("cgroup %s does not exist (is the service running?)", cgroupPath)
+	}
+	value := s.Value
+	if s.Device != "" {
+		line, err := ioDeviceLine(s)
+		if err != nil {
+			return fmt.Errorf("%s %s: %w", s.File, s.Device, err)
+		}
+		value = line
+	}
+	if err := os.WriteFile(filepath.Join(cgroupPath, s.File), []byte(value), 0o200); err != nil {
+		return fmt.Errorf("write %s = %s: %w", s.File, value, err)
+	}
+	return nil
+}

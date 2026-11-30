@@ -88,3 +88,28 @@ func TestApplyCgroupSettingsResolvesDevices(t *testing.T) {
 		t.Errorf("pids.max = %q", got)
 	}
 }
+
+// set-property's writer: into an existing cgroup only, the device
+// resolved, and a file name that leaves the directory refused.
+func TestWriteCgroupSetting(t *testing.T) {
+	root := t.TempDir()
+	withCgroupRoot(t, root)
+	cg := filepath.Join(root, "svc")
+	if err := WriteCgroupSetting(cg, CgroupSetting{File: "memory.max", Value: "1"}); err == nil {
+		t.Error("wrote into a cgroup that does not exist")
+	}
+	os.MkdirAll(cg, 0o755)
+	if err := WriteCgroupSetting(cg, CgroupSetting{File: "io.max", Value: "wbps=5", Device: "8:0"}); err != nil {
+		t.Fatal(err)
+	}
+	os.Chmod(filepath.Join(cg, "io.max"), 0o644)
+	if b, _ := os.ReadFile(filepath.Join(cg, "io.max")); string(b) != "8:0 wbps=5" {
+		t.Errorf("io.max = %q", b)
+	}
+	if err := WriteCgroupSetting(cg, CgroupSetting{File: "../escape", Value: "1"}); err == nil {
+		t.Error("a file name leaving the cgroup was accepted")
+	}
+	if err := WriteCgroupSetting("/etc", CgroupSetting{File: "x", Value: "1"}); err == nil {
+		t.Error("a path outside the cgroup root was accepted")
+	}
+}

@@ -165,6 +165,12 @@ func RenderShow(s Service) string {
 	if sr.slice != "" {
 		p("Slice", sr.slice)
 	}
+	// systemd's ControlGroup: the cgroup the service runs in, relative to
+	// the cgroup root, when it has one of its own (not the daemon-wide
+	// --cgroup-path several services share).
+	if own := sr.OwnCgroupPath(); own != "" {
+		p("ControlGroup", "/"+strings.TrimPrefix(strings.TrimPrefix(own, "/sys/fs/cgroup"), "/"))
+	}
 
 	// --- Process attributes ---
 	if sr.nice != nil {

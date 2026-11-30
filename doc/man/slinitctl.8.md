@@ -473,6 +473,18 @@ the service's process group, systemctl's *\--kill-whom=all*;
 :   Print the services that have a dependency of any type on
     *service*.
 
+**set-property** [**\--runtime**] *service* *PROPERTY*=*VALUE*...
+:   Change a running service's resource limits now, as **systemctl
+    set-property \--runtime** does (since 4.6.0): systemd's names
+    (*MemoryMax=1G*, *CPUQuota=50%*, *TasksMax=100*,
+    *IOReadBandwidthMax=/dev/sda 10M*) or slinit's **cgroup-\*** keys,
+    written into the service's cgroup. Only for a service with a cgroup
+    of its own (**slice** or **cgroup**): the daemon-wide one is shared,
+    and a limit there would cap every service in it. Nothing is saved —
+    the next start applies the description again, which is where a
+    lasting change goes. A property that is not a cgroup setting is
+    refused. **show** reports the cgroup as *ControlGroup*.
+
 **list-dependencies** [**\--reverse**] [**\--depth** *N*] *service*
 :   Draw *service* and what it needs as a tree, as **systemctl
     list-dependencies** does (since 4.6.0): each line marked with the
