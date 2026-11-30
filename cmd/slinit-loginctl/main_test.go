@@ -375,11 +375,12 @@ func TestPowerVerbs(t *testing.T) {
 			t.Errorf("%s: calls %q, want %q", argv, got, want)
 		}
 	}
-	// Without --no-ask-password, SD_LOGIND_INTERACTIVE (bit 63) is set.
+	// Interactivity travels in the message header (systemBus.interactive),
+	// not as bit 63, which a systemd-logind would refuse as invalid.
 	if o, err := parseArgs([]string{"suspend"}); err == nil {
 		b := newFakeBus()
 		_ = dispatch(io.Discard, b, o)
-		if len(b.calls) != 1 || b.calls[0] != "SuspendWithFlags 9223372036854775808" {
+		if len(b.calls) != 1 || b.calls[0] != "SuspendWithFlags 0" {
 			t.Errorf("interactive suspend: %v", b.calls)
 		}
 	}
