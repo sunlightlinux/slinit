@@ -2,6 +2,7 @@ package service
 
 import (
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -62,7 +63,7 @@ func TestChooseStoppedActionSkipsDuringRestart(t *testing.T) {
 	svc.Record().SetFailureAction(ActionReboot)
 	svc.Record().SetSuccessAction(ActionPoweroff)
 
-	if got := svc.Record().chooseStoppedAction(true); got != ActionNone {
+	if got, _ := svc.Record().chooseStoppedAction(true); got != ActionNone {
 		t.Errorf("willRestart=true should yield ActionNone, got %v", got)
 	}
 }
@@ -74,7 +75,7 @@ func TestChooseStoppedActionFailureOnStartFailed(t *testing.T) {
 	svc.Record().SetFailureAction(ActionReboot)
 
 	svc.Record().startFailed = true
-	if got := svc.Record().chooseStoppedAction(false); got != ActionReboot {
+	if got, _ := svc.Record().chooseStoppedAction(false); got != ActionReboot {
 		t.Errorf("startFailed should yield failure action, got %v", got)
 	}
 }
@@ -86,7 +87,7 @@ func TestChooseStoppedActionFailureOnReasonFailed(t *testing.T) {
 	svc.Record().SetFailureAction(ActionReboot)
 
 	svc.Record().stopReason = ReasonFailed
-	if got := svc.Record().chooseStoppedAction(false); got != ActionReboot {
+	if got, _ := svc.Record().chooseStoppedAction(false); got != ActionReboot {
 		t.Errorf("ReasonFailed should yield failure action, got %v", got)
 	}
 }
@@ -100,7 +101,7 @@ func TestChooseStoppedActionNoneOnOperatorStop(t *testing.T) {
 
 	// ReasonNormal = operator-issued stop; neither action should fire.
 	svc.Record().stopReason = ReasonNormal
-	if got := svc.Record().chooseStoppedAction(false); got != ActionNone {
+	if got, _ := svc.Record().chooseStoppedAction(false); got != ActionNone {
 		t.Errorf("operator stop should yield ActionNone, got %v", got)
 	}
 }
@@ -115,7 +116,7 @@ func TestOnSystemActionFiresOnFailure(t *testing.T) {
 		arg    string
 	}
 	calls := make(chan call, 1)
-	set.OnSystemAction = func(a SystemAction, arg string) {
+	set.OnSystemAction = func(a SystemAction, arg string, _ int) {
 		calls <- call{a, arg}
 	}
 
@@ -152,7 +153,7 @@ func TestOnSystemActionFiresOnFailure(t *testing.T) {
 func TestOnSystemActionCanStopAllServices(t *testing.T) {
 	set, _ := newTestSet()
 	done := make(chan struct{})
-	set.OnSystemAction = func(SystemAction, string) {
+	set.OnSystemAction = func(SystemAction, string, int) {
 		set.StopAllServices(ShutdownRemain)
 		close(done)
 	}
@@ -183,7 +184,7 @@ func TestOnSystemActionCanStopAllServices(t *testing.T) {
 func TestOnSystemActionSilentOnOperatorStop(t *testing.T) {
 	set, _ := newTestSet()
 	var fired atomic.Bool
-	set.OnSystemAction = func(SystemAction, string) { fired.Store(true) }
+	set.OnSystemAction = func(SystemAction, string, int) { fired.Store(true) }
 
 	svc := NewInternalService(set, "svc")
 	set.AddService(svc)
@@ -203,5 +204,102 @@ func TestOnSystemActionSilentOnOperatorStop(t *testing.T) {
 	time.Sleep(100 * time.Millisecond) // the callback runs on its own goroutine
 	if fired.Load() {
 		t.Errorf("OnSystemAction must NOT fire on operator-issued stop")
+	}
+}
+
+// The status an exit action passes on, as systemd's
+// unit_*_action_exit_status: the configured one, else the main
+// process's exit code, 255 for a signal; with none, -1 on success and
+// ExitStatusNoneOnFailure on a failure, which main turns into 255.
+func TestActionExitStatus(t *testing.T) {
+	set, _ := newTestSet()
+	svc := NewProcessService(set, "svc")
+	set.AddService(svc)
+	rec := svc.Record()
+	exited := func(code int) ExitStatus {
+		return ExitStatus{HasStatus: true, WaitStatus: syscall.WaitStatus(code << 8)}
+	}
+	for _, c := range []struct {
+		name          string
+		es            ExitStatus
+		fail, success int
+		want          [2]int
+	}{
+		{"no status", ExitStatus{}, -1, -1, [2]int{ExitStatusNoneOnFailure, -1}},
+		{"exit 3", exited(3), -1, -1, [2]int{3, 3}},
+		{"signal", ExitStatus{HasStatus: true, WaitStatus: syscall.WaitStatus(syscall.SIGKILL)}, -1, -1, [2]int{255, 255}},
+		{"configured", exited(3), 9, 0, [2]int{9, 0}},
+	} {
+		svc.exitStatus = c.es
+		rec.SetActionExitStatus(true, c.fail)
+		rec.SetActionExitStatus(false, c.success)
+		if got := [2]int{rec.actionExitStatus(true), rec.actionExitStatus(false)}; got != c.want {
+			t.Errorf("%s: %v, want %v", c.name, got, c.want)
+		}
+	}
+	// A start that failed on a dependency never ran: the status left
+	// from an earlier run is not passed on.
+	svc.exitStatus = exited(3)
+	rec.SetActionExitStatus(true, -1)
+	rec.stopReason = ReasonDepFailed
+	if got := rec.actionExitStatus(true); got != ExitStatusNoneOnFailure {
+		t.Errorf("dep-failed: %d, want none on failure", got)
+	}
+}
+
+// The callback gets the status, and tells a failure from a success
+// even when both actions are the same.
+func TestOnSystemActionPassesExitStatus(t *testing.T) {
+	set, _ := newTestSet()
+	type call struct {
+		a      SystemAction
+		status int
+	}
+	calls := make(chan call, 1)
+	set.OnSystemAction = func(a SystemAction, _ string, status int) { calls <- call{a, status} }
+	svc := NewInternalService(set, "svc")
+	set.AddService(svc)
+	rec := svc.Record()
+	rec.SetFailureAction(ActionExit)
+	rec.SetSuccessAction(ActionExit)
+	rec.SetActionExitStatus(true, 42)
+	rec.SetActionExitStatus(false, 7)
+	rec.startFailed = true
+	rec.stopReason = ReasonFailed
+	rec.desired.Store(StateStopped)
+	rec.state.Store(StateStarting)
+	rec.Stopped()
+	set.ProcessQueues()
+	select {
+	case c := <-calls:
+		if c.a != ActionExit || c.status != 42 {
+			t.Errorf("got %v/%d, want exit/42 (the failure's)", c.a, c.status)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("OnSystemAction never fired")
+	}
+}
+
+// An action fired before main wires the callback (a boot service that
+// failed at once, before the event loop) is kept and run when it is.
+func TestSystemActionBeforeTheCallbackIsKept(t *testing.T) {
+	set, _ := newTestSet()
+	svc := NewProcessService(set, "job")
+	svc.SetCommand([]string{"/nonexistent/binary"})
+	svc.Record().SetFailureAction(ActionExit)
+	set.AddService(svc)
+	set.StartService(svc)
+	if got := waitState(t, svc, StateStopped, 5*time.Second); got != StateStopped {
+		t.Fatalf("state %v", got)
+	}
+	calls := make(chan int, 2)
+	set.SetOnSystemAction(func(a SystemAction, _ string, status int) { calls <- status })
+	select {
+	case st := <-calls:
+		if st != ExitStatusNoneOnFailure {
+			t.Errorf("status %d, want none on failure (the command never ran)", st)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("the action fired before the callback was lost")
 	}
 }

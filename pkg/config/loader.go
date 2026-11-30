@@ -2377,6 +2377,8 @@ func applyToService(svc service.Service, desc *ServiceDescription) {
 	rec.SetPredicates(desc.Predicates)
 	rec.SetFailureAction(desc.FailureAction)
 	rec.SetSuccessAction(desc.SuccessAction)
+	rec.SetActionExitStatus(true, desc.FailureActionExitStatus)
+	rec.SetActionExitStatus(false, desc.SuccessActionExitStatus)
 	rec.SetStartLimitAction(desc.StartLimitAction)
 	rec.SetRebootArgument(desc.RebootArgument)
 	rec.SetRuntimeMax(desc.RuntimeMaxSec)

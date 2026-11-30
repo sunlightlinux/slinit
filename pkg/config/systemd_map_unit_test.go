@@ -433,7 +433,10 @@ func TestSystemdUnitStartLimitAndActions(t *testing.T) {
 		{name: "job timeout action", lines: "JobTimeoutAction=reboot-force", warn: "NOTE:failure-action"},
 		{name: "survive final kill", lines: "SurviveFinalKillSignal=yes", warn: "NOTE:kill sweep"},
 		{name: "survive final kill default", lines: "SurviveFinalKillSignal=no"},
-		{name: "exit status", lines: "FailureActionExitStatus=3", warn: "NOTE:exit status"},
+		{name: "exit status", lines: "FailureActionExitStatus=3", want: []string{"failure-action-exit-status = 3"}},
+		{name: "success exit status", lines: "SuccessActionExitStatus=0", want: []string{"success-action-exit-status = 0"}},
+		{name: "exit status reset", lines: "FailureActionExitStatus=3\nFailureActionExitStatus="},
+		{name: "exit status range", lines: "FailureActionExitStatus=256", warn: "WARN:0..255"},
 		{name: "ignored", lines: "AllowIsolate=yes\nIgnoreOnSnapshot=yes\nCollectMode=inactive-or-failed\nSourcePath=/etc/fstab\nTags=a.b"},
 	}, keys...)
 }
@@ -442,6 +445,7 @@ func TestSystemdUnitActionsParse(t *testing.T) {
 	p := writeUnit(t, t.TempDir(), "probe.service", "[Unit]\n"+
 		"StartLimitIntervalSec=1min\nStartLimitBurst=4\nStartLimitAction=poweroff-immediate\n"+
 		"FailureAction=reboot\nSuccessAction=halt\nRebootArgument=x\nJobTimeoutSec=90s\n"+
+		"FailureActionExitStatus=7\n"+
 		"[Service]\nExecStart=/bin/true\n")
 	desc, err := SystemdUnitToServiceDescription(p, "probe")
 	if err != nil {
@@ -453,6 +457,9 @@ func TestSystemdUnitActionsParse(t *testing.T) {
 	if desc.StartLimitAction != service.ActionPoweroff || desc.FailureAction != service.ActionReboot ||
 		desc.SuccessAction != service.ActionHalt {
 		t.Errorf("actions %v %v %v", desc.StartLimitAction, desc.FailureAction, desc.SuccessAction)
+	}
+	if desc.FailureActionExitStatus != 7 || desc.SuccessActionExitStatus != -1 {
+		t.Errorf("exit statuses %d %d", desc.FailureActionExitStatus, desc.SuccessActionExitStatus)
 	}
 	if desc.RebootArgument != "x" || desc.JobTimeoutSec != 90*time.Second {
 		t.Errorf("reboot argument %q, job timeout %v", desc.RebootArgument, desc.JobTimeoutSec)

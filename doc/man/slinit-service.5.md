@@ -1158,6 +1158,26 @@ trigger either action.
     Mostly useful for oneshot scripted services that drive a state
     transition the operator wants the whole system to follow.
 
+*exit* ends slinit: a user-mode slinit, or slinit in container mode
+(**-o**), where it is the container's PID 1 and its exit ends the
+container (before 4.6.0 container mode refused it as PID 1). As the
+system's PID 1 it is refused and logged. The exit status is the one
+below, or, without one, the service's: its main process's exit code,
+or 255 for one killed by a signal (systemd's default). With no status
+to pass on (a command that could not be run), a success leaves slinit's
+own (in a container, the boot service's) and a failure gives 255, never
+0. When several exit actions fire, the last status stands, as in
+systemd.
+
+**failure-action-exit-status**=*N* (since 4.6.0)
+:   systemd's **FailureActionExitStatus=**: the exit status (0..255)
+    slinit exits with when **failure-action** is *exit* and fires. In a
+    container it is the container's exit code.
+
+**success-action-exit-status**=*N* (since 4.6.0)
+:   systemd's **SuccessActionExitStatus=**: the same for
+    **success-action**.
+
 **reboot-argument**=*string*
 :   Argument handed to the kernel when **failure-action** or
     **success-action** reboots the machine, through **reboot**(2)'s

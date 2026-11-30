@@ -74,6 +74,11 @@ description linked to /dev/null is a mask (see Changed), and
 
 ### Changed
 
+- **`failure-action = exit` / `success-action = exit` work in container
+  mode.** slinit is the container's PID 1 there, and the action was
+  refused as "cannot exit as PID 1", so the container ran on; it now
+  ends the container, with the status above. A user-mode slinit ended
+  by an exit action now exits with that status (it exited 0).
 - **`startup-allowed-cpus` / `startup-allowed-memory-nodes` hold while
   the system boots and shuts down**, as systemd's `StartupAllowedCPUs=`
   and `StartupAllowedMemoryNodes=`, with the other startup-* values.
@@ -111,6 +116,12 @@ description linked to /dev/null is a mask (see Changed), and
 
 ### Fixed
 
+- **A failure-action, success-action or start-limit-action of a service
+  that ended before the event loop started was lost.** The callback
+  that carries it out was wired after the boot services were started,
+  so a boot service whose command did not exist, or that exited at
+  once, never rebooted, powered off or exited the container as asked.
+  Such an action is now kept and run once the callback is there.
 - **`temporary-filesystem = /x:noexec` failed to mount** (EINVAL): mount
   flags in the option list (noexec, ro, nosymfollow, noatime, ...) were
   passed to tmpfs as data. They are mount flags now, as in systemd, and
@@ -165,6 +176,12 @@ description linked to /dev/null is a mask (see Changed), and
 
 ### Added
 
+- **`failure-action-exit-status` / `success-action-exit-status`**,
+  systemd's `FailureActionExitStatus=` / `SuccessActionExitStatus=`
+  (mapped from units, where they were a gap): the status slinit exits
+  with when an exit action fires. Without one, the triggering
+  service's main process status is passed on (255 for a signal), as
+  systemd does.
 - **Boot-time cgroup values**: `startup-cpu-weight`, `startup-io-weight`,
   `startup-memory-high`, `-low`, `-max` and `startup-swap-max`, systemd's
   `StartupCPUWeight=` & co. (and mapped from units, where they used to

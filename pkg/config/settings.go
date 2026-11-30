@@ -501,14 +501,16 @@ var KnownSettings = map[string]OperatorType{
 	"alert-level": OpEquals,
 
 	// systemd-style appliance actions
-	"failure-action":           OpEquals,
-	"success-action":           OpEquals,
-	"start-limit-action":       OpEquals,
-	"reboot-argument":          OpEquals,
-	"runtime-max-sec":          OpEquals,
-	"runtime-randomized-extra": OpEquals,
-	"job-timeout-sec":          OpEquals,
-	"oom-policy":               OpEquals,
+	"failure-action":             OpEquals,
+	"success-action":             OpEquals,
+	"failure-action-exit-status": OpEquals,
+	"success-action-exit-status": OpEquals,
+	"start-limit-action":         OpEquals,
+	"reboot-argument":            OpEquals,
+	"runtime-max-sec":            OpEquals,
+	"runtime-randomized-extra":   OpEquals,
+	"job-timeout-sec":            OpEquals,
+	"oom-policy":                 OpEquals,
 
 	// systemd-style PSI pressure watches (cgroup v2). Both keys per
 	// resource are needed to arm the trigger: the *-watch key opts in,

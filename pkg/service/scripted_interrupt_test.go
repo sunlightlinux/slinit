@@ -140,7 +140,7 @@ func TestScriptedStopDuringStartEscalatesPastIgnoredSIGINT(t *testing.T) {
 func TestScriptedCancelledStartFiresNoFailureAction(t *testing.T) {
 	set, _ := newTestSet()
 	var fired []SystemAction
-	set.OnSystemAction = func(a SystemAction, _ string) { fired = append(fired, a) }
+	set.OnSystemAction = func(a SystemAction, _ string, _ int) { fired = append(fired, a) }
 	svc, _, _ := newInterruptibleScripted(t, set, "sc-action", "exec sleep 60")
 	svc.SetFailureAction(ActionReboot)
 	set.StartService(svc)

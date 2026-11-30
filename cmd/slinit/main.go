@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -349,6 +350,19 @@ func main() {
 
 	// Determine mode
 	isPID1 := os.Getpid() == 1
+
+	// The exit status an exit failure-action / success-action asks
+	// for (failure-action-exit-status & co.), -1 for none. Container
+	// mode exits with it below; a user-mode slinit here, after every
+	// other deferred call (registered first so it runs last: the
+	// pidfile removal below among them), as systemd --user returns it.
+	var actionExit atomic.Int32
+	actionExit.Store(-1)
+	defer func() {
+		if c := actionExit.Load(); c >= 0 && !isPID1 && !containerMode {
+			os.Exit(int(c))
+		}
+	}()
 
 	// --pidfile: record our own PID for an external supervisor.
 	//
@@ -2105,16 +2119,35 @@ func main() {
 		// operators trigger from slinitctl. ActionExit terminates
 		// slinit itself — only sensible in user/container mode where
 		// PID 1 abandonment isn't a kernel panic; in PID1 mode we
-		// downgrade it to a warning to keep the system bootable.
+		// downgrade it to a warning to keep the system bootable. A
+		// container's PID 1 exits at the end anyway, so there it is
+		// honoured (it used to be refused as "PID 1"), as systemd
+		// honours exit in a container. exitStatus, when not -1, is
+		// the status slinit then exits with.
 		// rebootArg (the service's reboot-argument) goes to the kernel
 		// with the reboot, through LINUX_REBOOT_CMD_RESTART2.
-		serviceSet.OnSystemAction = func(act service.SystemAction, rebootArg string) {
+		// Wired just before loop.Run (SetOnSystemAction below), once
+		// every loop hook is set: it also runs the actions fired
+		// before, a boot service that failed at once among them.
+		onSystemAction := func(act service.SystemAction, rebootArg string, exitStatus int) {
 			if act == service.ActionExit {
-				if isPID1 {
+				if isPID1 && !containerMode {
 					logger.Error("ignoring failure-action=exit: cannot exit as PID 1")
 					return
 				}
-				logger.Info("failure-action=exit: terminating slinit")
+				// As systemd's emergency_action: a status replaces
+				// any earlier one (the last action's stands); a
+				// failure with none to pass on must not report
+				// success, so it is 255 unless one is already set.
+				switch {
+				case exitStatus >= 0:
+					actionExit.Store(int32(exitStatus))
+				case exitStatus == service.ExitStatusNoneOnFailure:
+					if actionExit.Load() <= 0 {
+						actionExit.Store(255)
+					}
+				}
+				logger.Info("action exit: terminating slinit")
 				loop.InitiateShutdown(service.ShutdownRemain)
 				return
 			}
@@ -2295,6 +2328,7 @@ func main() {
 				loop.InitiateShutdown(st)
 			}
 		})
+		serviceSet.SetOnSystemAction(onSystemAction)
 
 		if err := loop.Run(ctx); err != nil {
 			if err == context.Canceled {
@@ -2307,6 +2341,10 @@ func main() {
 		// is up, a request is held instead of sent where nothing reads
 		// it.
 		shutdownGate.Reclaim()
+		// So is an action: held until the next loop wires its own,
+		// where it went to this finished loop and was lost (a
+		// recovery service started below, a remain).
+		serviceSet.SetOnSystemAction(nil)
 
 		if sentinelWatcher != nil {
 			sentinelWatcher.Close()
@@ -2354,6 +2392,13 @@ func main() {
 				exitCode = 1
 				shutdownType = service.ShutdownPoweroff
 				logger.Error("Boot failure detected (container mode, exit code 1)")
+			}
+			if c := actionExit.Load(); c >= 0 {
+				// An exit action's status: the configured one, or
+				// the triggering service's (systemd's
+				// *ActionExitStatus=).
+				exitCode = int(c)
+				logger.Info("Container exit code %d from an exit action", exitCode)
 			}
 			if err := shutdown.WriteContainerResults(exitCode, shutdownType); err != nil {
 				logger.Debug("Failed to write container results: %v", err)

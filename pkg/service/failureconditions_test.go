@@ -179,7 +179,7 @@ func TestFailureConditionsDriveStoppedAction(t *testing.T) {
 			set, svc, _ := runCountingService(t, "act-"+c.name, "sleep 0.1; "+c.script, RestartNever)
 			// The callback runs on the service's goroutine.
 			var got atomic.Uint32
-			set.OnSystemAction = func(a SystemAction, _ string) { got.Store(uint32(a)) }
+			set.OnSystemAction = func(a SystemAction, _ string, _ int) { got.Store(uint32(a)) }
 			fc, err := ParseFailureConditions(c.fc)
 			if err != nil {
 				t.Fatal(err)

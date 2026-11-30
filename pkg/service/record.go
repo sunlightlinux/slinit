@@ -571,6 +571,12 @@ type ServiceRecord struct {
 
 	failureAction SystemAction
 	successAction SystemAction
+	// failure-/success-action-exit-status: the status an exit action
+	// gives slinit, when set (systemd's *ActionExitStatus=).
+	failureActionExitStatus    int
+	successActionExitStatus    int
+	failureActionExitStatusSet bool
+	successActionExitStatusSet bool
 	// startLimitAction fires when restart-limit-count is exhausted,
 	// independently of failure-action/success-action which are gated on
 	// stopReason. This mirrors systemd's StartLimitAction=.
@@ -793,6 +799,54 @@ func (sr *ServiceRecord) SetFailureAction(a SystemAction) { sr.failureAction = a
 // SetSuccessAction records the system-level action to trigger when this
 // service finishes successfully (clean exit 0, no restart configured).
 func (sr *ServiceRecord) SetSuccessAction(a SystemAction) { sr.successAction = a }
+
+// SetActionExitStatus records failure-action-exit-status (failure) or
+// success-action-exit-status: the exit status of slinit when that
+// action is exit. A negative status unsets it: the main process's.
+func (sr *ServiceRecord) SetActionExitStatus(failure bool, status int) {
+	if failure {
+		sr.failureActionExitStatus, sr.failureActionExitStatusSet = status, status >= 0
+	} else {
+		sr.successActionExitStatus, sr.successActionExitStatusSet = status, status >= 0
+	}
+}
+
+// ExitStatusNoneOnFailure is the exit status OnSystemAction gets for a
+// failure with no status to pass on: slinit must not report success
+// then, so main turns it into 255 unless a status is already set, as
+// systemd's emergency_action does for EMERGENCY_ACTION_IS_FAILURE.
+const ExitStatusNoneOnFailure = -2
+
+// actionExitStatus is the exit status an exit failure-action
+// (failure) or success-action gives slinit, as systemd's
+// unit_failure_action_exit_status: the configured one, else the main
+// process's exit code, 255 for one killed by a signal, or, with none,
+// -1 on success and ExitStatusNoneOnFailure on a failure.
+func (sr *ServiceRecord) actionExitStatus(failure bool) int {
+	if failure && sr.failureActionExitStatusSet {
+		return sr.failureActionExitStatus
+	}
+	if !failure && sr.successActionExitStatusSet {
+		return sr.successActionExitStatus
+	}
+	none := -1
+	if failure {
+		none = ExitStatusNoneOnFailure
+	}
+	// A start that failed on a dependency never ran: the status there
+	// is a previous run's (only BringUp clears it).
+	if sr.stopReason == ReasonDepFailed {
+		return none
+	}
+	es := sr.self.GetExitStatus()
+	switch {
+	case es.Exited():
+		return es.ExitCode()
+	case es.Signaled():
+		return 255 // systemd's EXIT_EXCEPTION
+	}
+	return none
+}
 
 // SetStartLimitAction records the action fired when restart-limit-count
 // is exhausted. Independent of failure-action which is gated on stopReason;
@@ -1344,17 +1398,18 @@ func (sr *ServiceRecord) cancelJobTimeoutTimer() {
 // is already shutting down (we don't second-guess shutdown ordering),
 // when the service is about to restart (the failure is recoverable),
 // or when neither action is configured.
-func (sr *ServiceRecord) chooseStoppedAction(willRestart bool) SystemAction {
+// failure reports which of the two it is: the actions may be the same.
+func (sr *ServiceRecord) chooseStoppedAction(willRestart bool) (action SystemAction, failure bool) {
 	if willRestart || sr.services.IsShuttingDown() {
-		return ActionNone
+		return ActionNone, false
 	}
 	switch sr.stoppedAs() {
 	case endFailed:
-		return sr.failureAction
+		return sr.failureAction, true
 	case endClean:
-		return sr.successAction
+		return sr.successAction, false
 	}
-	return ActionNone
+	return ActionNone, false
 }
 
 // How a stop that does not restart ended, for failure-action /
@@ -4201,13 +4256,13 @@ func (sr *ServiceRecord) Stopped() {
 		// chooseStoppedAction — so it's independent of the failure-action
 		// path and always triggers when the operator asked for it.
 		if act := sr.startLimitAction; act != ActionNone {
-			if cb := sr.services.OnSystemAction; cb != nil {
-				sr.services.logger.Info(
-					"Service '%s': start-limit-action=%s — initiating system action",
-					sr.serviceName, act)
-				// Off the lock: see the OnSystemAction field.
-				go cb(act, sr.rebootArgument)
-			}
+			sr.services.logger.Info(
+				"Service '%s': start-limit-action=%s — initiating system action",
+				sr.serviceName, act)
+			// Off the lock: see the OnSystemAction field. A failure,
+			// with no status of its own (systemd passes none for
+			// StartLimitAction= either).
+			sr.services.fireSystemAction(act, sr.rebootArgument, ExitStatusNoneOnFailure)
 		}
 	}
 
@@ -4328,18 +4383,16 @@ func (sr *ServiceRecord) Stopped() {
 		(sr.stopReason != ReasonDepFailed || sr.failureConditions.Dependency) {
 		sr.services.queueOnFailure(sr.self)
 	}
-	if action := sr.chooseStoppedAction(willRestart); action != ActionNone {
-		if cb := sr.services.OnSystemAction; cb != nil {
-			kind := "success"
-			if action == sr.failureAction {
-				kind = "failure"
-			}
-			sr.services.logger.Info(
-				"Service '%s': %s-action=%s — initiating system action",
-				sr.serviceName, kind, action)
-			// Off the lock: see the OnSystemAction field.
-			go cb(action, sr.rebootArgument)
+	if action, failure := sr.chooseStoppedAction(willRestart); action != ActionNone {
+		kind := "success"
+		if failure {
+			kind = "failure"
 		}
+		sr.services.logger.Info(
+			"Service '%s': %s-action=%s — initiating system action",
+			sr.serviceName, kind, action)
+		// Off the lock: see the OnSystemAction field.
+		sr.services.fireSystemAction(action, sr.rebootArgument, sr.actionExitStatus(failure))
 	}
 
 	if !sr.startFailed {

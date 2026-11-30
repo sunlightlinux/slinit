@@ -596,6 +596,10 @@ type ServiceDescription struct {
 	// to reboot(2) for kexec-style transitions.
 	FailureAction service.SystemAction
 	SuccessAction service.SystemAction
+	// failure-action-exit-status / success-action-exit-status: slinit's
+	// exit status when that action is exit; -1, the main process's.
+	FailureActionExitStatus int
+	SuccessActionExitStatus int
 	// StartLimitAction fires when restart-limit-count is exhausted, in
 	// addition to (or instead of) FailureAction. systemd names it
 	// StartLimitAction=; slinit uses start-limit-action=.
@@ -890,6 +894,9 @@ func NewServiceDescription(name string) *ServiceDescription {
 		// the scheduler. The user can override by setting
 		// sched-reset-on-fork=no explicitly.
 		SchedResetOnFork: true,
+		// The exit status an exit action gives: the main process's.
+		FailureActionExitStatus: -1,
+		SuccessActionExitStatus: -1,
 	}
 }
 
@@ -1949,6 +1956,16 @@ func applySetting(desc *ServiceDescription, setting, value string, op OperatorTy
 			return err
 		}
 		desc.SuccessAction = act
+	case "failure-action-exit-status", "success-action-exit-status":
+		n, err := strconv.ParseUint(strings.TrimSpace(value), 10, 8)
+		if err != nil {
+			return fmt.Errorf("%s %q: an exit status is 0..255", setting, strings.TrimSpace(value))
+		}
+		if setting == "failure-action-exit-status" {
+			desc.FailureActionExitStatus = int(n)
+		} else {
+			desc.SuccessActionExitStatus = int(n)
+		}
 	case "start-limit-action":
 		act, err := service.ParseSystemAction(strings.TrimSpace(value))
 		if err != nil {

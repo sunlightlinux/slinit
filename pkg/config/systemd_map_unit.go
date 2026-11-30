@@ -162,8 +162,8 @@ func init() {
 	registerUnit("RebootArgument", sdRule{custom: sdRebootArgument})
 	registerUnit("JobTimeoutSec", sdRule{key: "job-timeout-sec", conv: sdJobTimeout})
 
-	sdUnitNoEquivalent["FailureActionExitStatus"] = sdGap{why: "failure-action = exit ends slinit with its own exit status, not a chosen one"}
-	sdUnitNoEquivalent["SuccessActionExitStatus"] = sdGap{why: "success-action = exit ends slinit with its own exit status, not a chosen one"}
+	registerUnit("FailureActionExitStatus", sdRule{custom: sdActionExitStatus})
+	registerUnit("SuccessActionExitStatus", sdRule{custom: sdActionExitStatus})
 	sdUnitNoEquivalent["JobRunningTimeoutSec"] = sdGap{why: "slinit has no timeout that starts when the start job begins to run; " +
 		"start-timeout bounds the start command, job-timeout-sec the whole start including the wait for dependencies"}
 	sdUnitNoEquivalent["JobTimeoutAction"] = sdGap{why: "a job-timeout-sec that fires fails the service, so failure-action is what runs then"}
@@ -1084,6 +1084,26 @@ func sdSuccessAction(v string) (string, []SystemdWarning, error) {
 				"not when it is stopped by hand as systemd does", v)})
 	}
 	return a, warns, err
+}
+
+// sdActionExitStatus is FailureActionExitStatus= / SuccessActionExitStatus=,
+// config_parse_exit_status: 0..255, an empty value the default (the
+// main process's status).
+func sdActionExitStatus(cfg *SystemdConfig, key, val string) []SystemdWarning {
+	slinitKey := "failure-action-exit-status"
+	if key == "SuccessActionExitStatus" {
+		slinitKey = "success-action-exit-status"
+	}
+	v := strings.TrimSpace(trimQuotes(val))
+	if v == "" {
+		cfg.dropMapped(slinitKey)
+		return nil
+	}
+	if _, err := strconv.ParseUint(v, 10, 8); err != nil {
+		return []SystemdWarning{{"WARN", fmt.Sprintf("[Unit] %s=%s ignored: an exit status is 0..255", key, val)}}
+	}
+	cfg.setMapped(slinitKey, v)
+	return nil
 }
 
 // sdRebootArgument is RebootArgument=: specifiers are expanded, as

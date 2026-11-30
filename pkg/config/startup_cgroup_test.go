@@ -45,3 +45,26 @@ startup-cpu-weight = 25
 		}
 	}
 }
+
+func TestActionExitStatusDirectives(t *testing.T) {
+	desc, err := Parse(strings.NewReader("type = process\ncommand = /bin/true\nfailure-action-exit-status = 7\nsuccess-action-exit-status = 0\n"), "s", "s")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if desc.FailureActionExitStatus != 7 || desc.SuccessActionExitStatus != 0 {
+		t.Errorf("exit statuses %d %d", desc.FailureActionExitStatus, desc.SuccessActionExitStatus)
+	}
+	// Unset is -1 (the main process's status), not 0.
+	desc, err = Parse(strings.NewReader("type = process\ncommand = /bin/true\n"), "s", "s")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if desc.FailureActionExitStatus != -1 || desc.SuccessActionExitStatus != -1 {
+		t.Errorf("unset exit statuses %d %d", desc.FailureActionExitStatus, desc.SuccessActionExitStatus)
+	}
+	for _, bad := range []string{"failure-action-exit-status = 256", "success-action-exit-status = -1", "failure-action-exit-status ="} {
+		if _, err := Parse(strings.NewReader("type = process\ncommand = /bin/true\n"+bad+"\n"), "s", "s"); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+}
