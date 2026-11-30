@@ -13,6 +13,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/sunlightlinux/slinit/pkg/getopt"
 	"github.com/sunlightlinux/slinit/pkg/unitname"
 )
 
@@ -59,92 +60,59 @@ func fail(stderr io.Writer, format string, a ...any) error {
 	return errUsage
 }
 
-// parse reads the command line as getopt_long does: options anywhere
-// among the strings, "--" ending them, short ones combinable (-up).
-// done is true for --help and --version, which print and succeed.
+var escapeOptions = []getopt.Option{
+	{Long: "help", Short: 'h'},
+	{Long: "version"},
+	{Long: "suffix", Arg: getopt.RequiredArg},
+	{Long: "template", Arg: getopt.RequiredArg},
+	{Long: "stdin"},
+	{Long: "instance"},
+	{Long: "unescape", Short: 'u'},
+	{Long: "mangle", Short: 'm'},
+	{Long: "path", Short: 'p'},
+}
+
+// parse reads the command line as systemd-escape does, with glibc's
+// getopt_long (pkg/getopt): each option acted on in turn, so a --help
+// before a bad option still prints the help. done is true for --help and
+// --version, which print and succeed.
 func parse(argv []string, stdout, stderr io.Writer) (o options, done bool, err error) {
 	prog := "slinit-escape"
-	for i := 0; i < len(argv); i++ {
-		a := argv[i]
-		if a == "--" {
-			o.args = append(o.args, argv[i+1:]...)
-			break
+	found, rest, perr := getopt.Parse(prog, argv, escapeOptions)
+	for _, f := range found {
+		switch f.Name {
+		case "help":
+			fmt.Fprintf(stdout, usage, prog)
+			return o, true, nil
+		case "version":
+			fmt.Fprintf(stdout, "slinit-escape %s\n", version)
+			return o, true, nil
+		case "suffix":
+			if !unitname.IsType(f.Value) {
+				return o, false, fail(stderr, "Invalid unit suffix type \"%s\".", f.Value)
+			}
+			o.suffix = f.Value
+		case "template":
+			if !unitname.IsValid(f.Value, unitname.Template) {
+				return o, false, fail(stderr, "Template name %s is not valid.", f.Value)
+			}
+			o.template = f.Value
+		case "stdin":
+			o.stdin = true
+		case "instance":
+			o.instance = true
+		case "unescape":
+			o.action = actUnescape
+		case "mangle":
+			o.action = actMangle
+		case "path":
+			o.path = true
 		}
-		if strings.HasPrefix(a, "--") {
-			name, val, hasVal := strings.Cut(a[2:], "=")
-			needVal := func() (string, error) {
-				if hasVal {
-					return val, nil
-				}
-				if i+1 >= len(argv) {
-					return "", fail(stderr, "%s: option '--%s' requires an argument", prog, name)
-				}
-				i++
-				return argv[i], nil
-			}
-			switch name {
-			case "help":
-				fmt.Fprintf(stdout, usage, prog)
-				return o, true, nil
-			case "version":
-				fmt.Fprintf(stdout, "slinit-escape %s\n", version)
-				return o, true, nil
-			case "suffix":
-				v, err := needVal()
-				if err != nil {
-					return o, false, err
-				}
-				if !unitname.IsType(v) {
-					return o, false, fail(stderr, "Invalid unit suffix type \"%s\".", v)
-				}
-				o.suffix = v
-			case "template":
-				v, err := needVal()
-				if err != nil {
-					return o, false, err
-				}
-				if !unitname.IsValid(v, unitname.Template) {
-					return o, false, fail(stderr, "Template name %s is not valid.", v)
-				}
-				o.template = v
-			case "stdin":
-				o.stdin = true
-			case "instance":
-				o.instance = true
-			case "unescape":
-				o.action = actUnescape
-			case "mangle":
-				o.action = actMangle
-			case "path":
-				o.path = true
-			default:
-				return o, false, fail(stderr, "%s: unrecognized option '%s'", prog, a)
-			}
-			if hasVal && (name == "stdin" || name == "instance" || name == "unescape" || name == "mangle" || name == "path") {
-				return o, false, fail(stderr, "%s: option '--%s' doesn't allow an argument", prog, name)
-			}
-			continue
-		}
-		if strings.HasPrefix(a, "-") && a != "-" {
-			for _, c := range a[1:] {
-				switch c {
-				case 'h':
-					fmt.Fprintf(stdout, usage, prog)
-					return o, true, nil
-				case 'u':
-					o.action = actUnescape
-				case 'm':
-					o.action = actMangle
-				case 'p':
-					o.path = true
-				default:
-					return o, false, fail(stderr, "%s: invalid option -- '%c'", prog, c)
-				}
-			}
-			continue
-		}
-		o.args = append(o.args, a)
 	}
+	if perr != nil {
+		return o, false, fail(stderr, "%s", perr)
+	}
+	o.args = rest
 
 	switch {
 	case o.stdin && len(o.args) > 0:
@@ -299,25 +267,32 @@ func run(argv []string, stdin io.Reader, stdout, stderr io.Writer) int {
 // longLineMax is systemd's LONG_LINE_MAX.
 const longLineMax = 1 << 20
 
-// splitLines ends a line where systemd's read_line does: at "\n",
-// "\r\n", "\r" or a NUL.
+// splitLines ends a line where systemd's read_line_full does: at a run
+// of end-of-line characters ("\n", "\r", NUL) in which each kind comes
+// at most once and a NUL comes last, so "\r\n", "\n\r", "\n\0" and
+// "\r\n\0" are one line end, and "\n\n" two.
 func splitLines(data []byte, atEOF bool) (advance int, token []byte, err error) {
 	for i, c := range data {
-		switch c {
-		case '\n', 0:
-			return i + 1, data[:i], nil
-		case '\r':
-			if i+1 < len(data) {
-				if data[i+1] == '\n' {
-					return i + 2, data[:i], nil
-				}
-				return i + 1, data[:i], nil
-			}
-			if atEOF {
-				return i + 1, data[:i], nil
-			}
-			return 0, nil, nil // a "\n" may follow
+		if c != '\n' && c != '\r' && c != 0 {
+			continue
 		}
+		seen := map[byte]bool{}
+		j := i
+		for ; j < len(data); j++ {
+			d := data[j]
+			if (d != '\n' && d != '\r' && d != 0) || seen[d] {
+				break
+			}
+			seen[d] = true
+			if d == 0 {
+				j++
+				break
+			}
+		}
+		if j == len(data) && !atEOF && !seen[0] {
+			return 0, nil, nil // the end may run on into what comes next
+		}
+		return j, data[:i], nil
 	}
 	if atEOF && len(data) > 0 {
 		return len(data), data, nil

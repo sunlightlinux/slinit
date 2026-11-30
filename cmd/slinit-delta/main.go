@@ -21,6 +21,8 @@ import (
 	"syscall"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/sunlightlinux/slinit/pkg/getopt"
 )
 
 var version = "dev"
@@ -44,6 +46,36 @@ var suffixes = []string{
 	"systemd/user-preset",
 	"udev/rules.d",
 	"modprobe.d",
+}
+
+// slinitPrefixes are the directories slinit itself reads its services
+// from, in its order, where that is not systemd's: the system instance
+// /etc, /run, /usr/local/lib and /lib (cmd/slinit's service dirs), the
+// user one's system directories /etc, /usr/lib, then /usr/local/lib.
+var slinitPrefixes = map[string][]string{
+	"slinit.d":      {"/etc", "/run", "/usr/local/lib", "/lib"},
+	"slinit.d/user": {"/etc", "/usr/lib", "/usr/local/lib"},
+}
+
+// prefixesFor is the search order for a suffix. /lib is shown as /usr/lib
+// where it is the same directory, as on a merged-/usr system.
+func prefixesFor(suffix string) []string {
+	ps, ok := slinitPrefixes[suffix]
+	if !ok {
+		return prefixes
+	}
+	out := make([]string, len(ps))
+	for i, p := range ps {
+		out[i] = p
+		if p == "/lib" {
+			a, err1 := filepath.EvalSymlinks(root + "/lib")
+			b, err2 := filepath.EvalSymlinks(root + "/usr/lib")
+			if err1 == nil && err2 == nil && a == b {
+				out[i] = "/usr/lib"
+			}
+		}
+	}
+	return out
 }
 
 // haveDropins are the suffixes whose files take <name>.d/*.conf drop-ins.
@@ -241,13 +273,13 @@ func (t *tables) enumerateDirD(toppath, drop string) error {
 	if err != nil {
 		return fmt.Errorf("Failed to enumerate %s: %w", rel(path), err)
 	}
-	names := make([]string, 0, len(ents))
+	sort.Slice(ents, func(i, j int) bool { return ents[i].Name() < ents[j].Name() })
 	for _, e := range ents {
-		names = append(names, e.Name())
-	}
-	sort.Strings(names)
-	for _, f := range names {
-		if !strings.HasSuffix(f, ".conf") {
+		// get_files_in_directory keeps files and links, not hidden or
+		// backup ones (dirent_is_file).
+		f := e.Name()
+		if !strings.HasSuffix(f, ".conf") || hiddenOrBackup(f) ||
+			!(e.Type().IsRegular() || e.Type()&fs.ModeSymlink != 0) {
 			continue
 		}
 		p := filepath.Join(path, f)
@@ -313,7 +345,7 @@ func isFile(p string) bool {
 func (d *delta) processSuffix(suffix, onlyprefix string) (int, error) {
 	t := &tables{drops: map[string]*ordered{}}
 	var firstErr error
-	for _, p := range prefixes {
+	for _, p := range prefixesFor(suffix) {
 		if err := t.enumerateDir(filepath.Join(root+p, suffix), haveDropins[suffix], slinitServiceDirs[suffix]); err != nil {
 			fmt.Fprintln(d.errw, err)
 			if firstErr == nil {
@@ -343,12 +375,10 @@ func (d *delta) processSuffix(suffix, onlyprefix string) (int, error) {
 			}
 		}
 		// slinit: the .override next to the description that wins, and
-		// a conf.d overlay of the service, extend it.
+		// a conf.d overlay of the service (the user instance reads them
+		// too, from the same default directory), extend it.
 		if slinitServiceDirs[suffix] {
 			for _, o := range []string{f + ".override", filepath.Join(root+confDir, key)} {
-				if suffix != "slinit.d" && strings.HasPrefix(o, root+confDir) {
-					continue // conf.d overlays are the system instance's
-				}
 				if isFile(o) && match(o) {
 					found += d.notify(showExtended, "[EXTENDED]", "  ", f, o)
 				}
@@ -376,7 +406,7 @@ func (d *delta) processSuffixChop(arg string) (int, error) {
 	if !strings.HasPrefix(arg, "/") {
 		return d.processSuffix(arg, "")
 	}
-	for _, p := range prefixes {
+	for _, p := range append(append([]string{}, prefixes...), "/lib") {
 		if s, ok := strings.CutPrefix(arg, p); ok {
 			s = strings.TrimLeft(s, "/")
 			if s != "" {
@@ -480,56 +510,43 @@ func run(argv []string, stdout, stderr io.Writer, tty bool) int {
 	prog := "slinit-delta"
 	d := &delta{out: stdout, errw: stderr}
 	diff := -1
-	var args []string
-	for i := 0; i < len(argv); i++ {
-		a := argv[i]
-		switch {
-		case a == "--":
-			args = append(args, argv[i+1:]...)
-			i = len(argv)
-		case a == "-h" || a == "--help":
+	given, args, perr := getopt.Parse(prog, argv, []getopt.Option{
+		{Long: "help", Short: 'h'},
+		{Long: "version"},
+		{Long: "no-pager"},
+		{Long: "diff", Arg: getopt.OptionalArg},
+		{Long: "type", Short: 't', Arg: getopt.RequiredArg},
+	})
+	for _, f := range given {
+		switch f.Name {
+		case "help":
 			fmt.Fprintf(stdout, usage, prog)
 			return 0
-		case a == "--version":
+		case "version":
 			fmt.Fprintf(stdout, "slinit-delta %s\n", version)
 			return 0
-		case a == "--no-pager":
-		case a == "--diff":
+		case "diff":
 			diff = 1
-		case strings.HasPrefix(a, "--diff="):
-			b, err := parseBool(strings.TrimPrefix(a, "--diff="))
-			if err != nil {
-				fmt.Fprintf(stderr, "Failed to parse --diff= argument: %s\n", strings.TrimPrefix(a, "--diff="))
-				return 1
-			}
-			diff = map[bool]int{true: 1, false: 0}[b]
-		case a == "-t" || a == "--type" || strings.HasPrefix(a, "--type=") || (strings.HasPrefix(a, "-t") && len(a) > 2):
-			var v string
-			switch {
-			case strings.HasPrefix(a, "--type="):
-				v = strings.TrimPrefix(a, "--type=")
-			case strings.HasPrefix(a, "-t") && len(a) > 2:
-				v = a[2:]
-			default:
-				if i+1 >= len(argv) {
-					fmt.Fprintf(stderr, "%s: option requires an argument -- 't'\n", prog)
+			if f.HasValue {
+				b, err := parseBool(f.Value)
+				if err != nil {
+					fmt.Fprintf(stderr, "Failed to parse --diff= argument: %s\n", f.Value)
 					return 1
 				}
-				i++
-				v = argv[i]
+				diff = map[bool]int{true: 1, false: 0}[b]
 			}
-			f, err := parseFlags(v, d.flags)
+		case "type":
+			fl, err := parseFlags(f.Value, d.flags)
 			if err != nil {
 				fmt.Fprintln(stderr, "Failed to parse flags field.")
 				return 1
 			}
-			d.flags = f
-		case strings.HasPrefix(a, "-") && a != "-":
-			fmt.Fprintf(stderr, "%s: unrecognized option '%s'\n", prog, a)
-			return 1
-		default:
-			args = append(args, a)
+			d.flags = fl
 		}
+	}
+	if perr != nil {
+		fmt.Fprintln(stderr, perr)
+		return 1
 	}
 	if d.flags == 0 {
 		d.flags = showDefaults

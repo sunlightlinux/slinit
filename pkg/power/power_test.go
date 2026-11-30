@@ -143,12 +143,14 @@ func TestDischargingAndLow(t *testing.T) {
 			s.supply("/sys/devices/b", "BAT0", low("3"))
 			s.supply("/sys/devices/c", "BAT1", low("x"))
 		}, false},
-		{"a mouse's low battery does not count", func(s sysfs) {
-			s.supply("/sys/devices/b", "BAT0", low("50"))
-			m := low("2")
+		// Only the machine's batteries count: a mouse's at 50% does not
+		// make a machine at 3% "not low".
+		{"a mouse's battery does not count", func(s sysfs) {
+			s.supply("/sys/devices/b", "BAT0", low("3"))
+			m := low("50")
 			m["scope"] = "Device"
 			s.supply("/sys/devices/h", "hid", m)
-		}, false},
+		}, true},
 		{"no battery", func(sysfs) {}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

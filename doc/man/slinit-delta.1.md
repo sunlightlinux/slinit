@@ -45,10 +45,14 @@ shadows another is reported:
 The directories are systemd-delta's (*sysctl.d*, *tmpfiles.d*,
 *modules-load.d*, *binfmt.d*, *systemd/system*, *systemd/user* and their
 *-preset* ones, *udev/rules.d*, *modprobe.d*) and slinit's: the service
-directories *slinit.d* and *slinit.d/user*, and *sysusers.d*. An *.override*
+directories *slinit.d* and *slinit.d/user*, and *sysusers.d*. The service
+directories are searched in slinit's own order: */etc*, */run*,
+*/usr/local/lib* and */lib* (shown as */usr/lib* on a merged-*/usr* system)
+for the system instance, */etc*, */usr/lib* and then */usr/local/lib* for a
+user instance's system services. An *.override*
 file in a service directory is reported with the service it extends, not
 on its own; files the daemons skip (hidden ones, *\~* and *.rpmnew*-like
-backups) are skipped.
+backups, directories in a drop-in directory) are skipped.
 
 A *SUFFIX* limits the report to one directory (*sysctl.d*,
 *slinit.d*); an absolute path to the files under one prefix
@@ -79,6 +83,9 @@ $ slinit-delta --diff=no slinit.d
 
 **-h**, **\--help**, **\--version**
 :   Print the usage or the version.
+
+Options are read as **getopt_long**(3) reads them: anywhere among the
+arguments, a long one abbreviated to a unique prefix.
 
 # COMPATIBILITY
 

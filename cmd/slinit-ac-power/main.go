@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 
+	"github.com/sunlightlinux/slinit/pkg/getopt"
 	"github.com/sunlightlinux/slinit/pkg/power"
 )
 
@@ -32,26 +33,33 @@ var sysRoot = ""
 func run(args []string, stdout, stderr io.Writer) int {
 	prog := "slinit-ac-power"
 	verbose, low := false, false
-	for _, a := range args {
-		switch a {
-		case "-h", "--help":
+	given, rest, perr := getopt.Parse(prog, args, []getopt.Option{
+		{Long: "help", Short: 'h'},
+		{Long: "version"},
+		{Long: "verbose", Short: 'v'},
+		{Long: "low"},
+	})
+	for _, f := range given {
+		switch f.Name {
+		case "help":
 			fmt.Fprintf(stdout, usage, prog)
 			return 0
-		case "--version":
+		case "version":
 			fmt.Fprintf(stdout, "slinit-ac-power %s\n", version)
 			return 0
-		case "-v", "--verbose":
+		case "verbose":
 			verbose = true
-		case "--low":
+		case "low":
 			low = true
-		default:
-			if len(a) > 1 && a[0] == '-' {
-				fmt.Fprintf(stderr, "%s: unrecognized option '%s'\n", prog, a)
-			} else {
-				fmt.Fprintln(stderr, "This program takes no arguments.")
-			}
-			return 1
 		}
+	}
+	if perr != nil {
+		fmt.Fprintln(stderr, perr)
+		return 1
+	}
+	if len(rest) > 0 {
+		fmt.Fprintln(stderr, "This program takes no arguments.")
+		return 1
 	}
 	var yes bool
 	if low {

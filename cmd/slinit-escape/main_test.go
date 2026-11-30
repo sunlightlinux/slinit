@@ -41,6 +41,10 @@ func inputs() []string {
 
 var optionSets = [][]string{
 	nil,
+	{"--unesc"},
+	{"--suf=service"},
+	{"--inst", "-u"},
+	{"-up"},
 	{"-p"},
 	{"-u"},
 	{"-u", "-p"},
@@ -119,6 +123,14 @@ func TestStdin(t *testing.T) {
 	}
 	if got, want := so.String(), "dev-sda1\nhome-a\\x20b\nx\ny\nz\n"; got != want {
 		t.Errorf("got %q, want %q", got, want)
+	}
+	// Combined line ends are one, as read_line_full reads them.
+	so.Reset()
+	if code := run([]string{"--stdin"}, strings.NewReader("a\n\rb\n\x00c\r\n\x00d\n\ne"), &so, &se); code != 0 {
+		t.Fatalf("exit %d: %s", code, se.String())
+	}
+	if got, want := so.String(), "a\nb\nc\nd\n\ne\n"; got != want {
+		t.Errorf("combined ends: got %q, want %q", got, want)
 	}
 	if code := run([]string{"--stdin", "x"}, strings.NewReader(""), &so, &se); code != 1 {
 		t.Errorf("--stdin with an argument: exit %d", code)

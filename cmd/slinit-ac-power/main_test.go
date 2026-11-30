@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -37,9 +38,18 @@ func TestACPowerCLI(t *testing.T) {
 		{[]string{"-v"}, "no\n", 1},
 		{[]string{"--low", "--verbose"}, "yes\n", 0},
 		{[]string{"x"}, "", 1},
+		{[]string{"-vv"}, "no\n", 1},
+		{[]string{"--verb"}, "no\n", 1},
+		{[]string{"--"}, "", 1},
+		{[]string{"x", "-h"}, "slinit-ac-power [OPTIONS...]\n", 0},
 	} {
 		var so, se bytes.Buffer
-		if code := run(tc.args, &so, &se); code != tc.code || so.String() != tc.out {
+		code := run(tc.args, &so, &se)
+		out := so.String()
+		if tc.code == 0 && len(tc.args) == 2 && tc.args[1] == "-h" {
+			out = strings.SplitAfter(out, "\n")[0] // the usage's first line
+		}
+		if code != tc.code || out != tc.out {
 			t.Errorf("%q: exit %d %q (%q), want %d %q", tc.args, code, so.String(), se.String(), tc.code, tc.out)
 		}
 	}

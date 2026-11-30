@@ -85,6 +85,9 @@ func TestDeltaKinds(t *testing.T) {
 	t.Setenv("LANG", "C")
 	t.Setenv("LC_ALL", "")
 
+	// A merged /usr, as Sunlight's: slinit reads /lib/slinit.d, which is
+	// /usr/lib/slinit.d.
+	symlink(t, "usr/lib", r+"/lib")
 	write(t, r+"/usr/lib/slinit.d/foo", "type = process\ncommand = /bin/a\n")
 	write(t, r+"/etc/slinit.d/foo", "type = process\ncommand = /bin/b\n")
 	write(t, r+"/usr/lib/slinit.d/bar", "type = internal\n")
@@ -142,5 +145,34 @@ func TestDeltaKinds(t *testing.T) {
 	if !strings.Contains(so, "[UNCHANGED]  /usr/lib/slinit.d/only") || strings.Contains(so, "rpmnew") ||
 		strings.Contains(so, "hidden") || strings.Contains(so, "boot.d") || strings.Contains(so, "svc.override") {
 		t.Errorf("unchanged:\n%s", so)
+	}
+}
+
+// The user instance's own order: /etc, then /usr/lib before
+// /usr/local/lib; its conf.d overlays count; a drop-in directory's hidden
+// files and directories are no drop-ins.
+func TestDeltaSlinitOrderAndDropins(t *testing.T) {
+	r := t.TempDir()
+	prev := root
+	root = r
+	t.Cleanup(func() { root = prev })
+	t.Setenv("LANG", "C")
+	t.Setenv("LC_ALL", "")
+	write(t, r+"/usr/lib/slinit.d/user/foo", "type = internal\n")
+	write(t, r+"/usr/local/lib/slinit.d/user/foo", "type = process\ncommand = /bin/x\n")
+	write(t, r+"/etc/slinit.conf.d/foo", "restart = yes\n")
+	write(t, r+"/usr/lib/systemd/system/x.service", "[Service]\n")
+	write(t, r+"/etc/systemd/system/x.service.d/.hidden.conf", "[Service]\n")
+	if err := os.MkdirAll(r+"/etc/systemd/system/x.service.d/dir.conf", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	so, se, code := runDelta(t, "--diff=no")
+	want := `[OVERRIDDEN] /usr/lib/slinit.d/user/foo -> /usr/local/lib/slinit.d/user/foo
+[EXTENDED]   /usr/lib/slinit.d/user/foo -> /etc/slinit.conf.d/foo
+
+2 overridden configuration files found.
+`
+	if code != 0 || so != want {
+		t.Errorf("exit %d %q, got:\n%s\nwant:\n%s", code, se, so, want)
 	}
 }
