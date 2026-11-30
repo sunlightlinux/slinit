@@ -596,3 +596,24 @@ func TestSkipInhibitorsReachesSleep(t *testing.T) {
 		t.Errorf("cancel's check (skip) refused: %v", err)
 	}
 }
+
+// Cancelling a scheduled shutdown ignores block locks for a desktop user
+// too: polkit is asked the plain action only, and the built-in rule does
+// not look at locks.
+func TestCancelIgnoresLocksForUsers(t *testing.T) {
+	w := newPowerWorld(t, 2)
+	w.session(SessionRecord{ID: "c2", UserID: 1000, SeatID: "seat0", VTNr: 2})
+	a := w.caller(":1.a", 1000, 10, "c2")
+	lock, _, err := w.m.inhibitors.add("shutdown", "backup", "copying", "block", 0, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if err := w.m.authorizeCancel(a, "reboot"); err != nil {
+		t.Errorf("without polkit, the active user's cancel: %v", err)
+	}
+	f := w.polkitd(func(action string) (bool, bool, error) { return action == "org.freedesktop.login1.reboot", false, nil })
+	if err := w.m.authorizeCancel(a, "reboot"); err != nil || len(f.asked) != 1 || f.asked[0] != "org.freedesktop.login1.reboot" {
+		t.Errorf("with polkit: %v, asked %v", err, f.asked)
+	}
+}

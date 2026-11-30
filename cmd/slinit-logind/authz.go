@@ -139,6 +139,36 @@ func (m *manager) authorizeUserVerb(sender dbus.Sender, uid uint32, verb, what s
 // process in no session or in someone else's, a seat whose foreground
 // cannot be read.
 func (m *manager) mayPower(sender dbus.Sender, what string) *dbus.Error {
+	return m.mayPowerLocks(sender, what, true)
+}
+
+// authorizeCancel decides CancelScheduledShutdown: the shutdown's plain
+// polkit action, no -multiple-sessions or -ignore-inhibit form and no
+// inhibitor check in the built-in rule either, as systemd's
+// method_cancel_scheduled_shutdown.
+func (m *manager) authorizeCancel(sender dbus.Sender, what string) *dbus.Error {
+	if what == "kexec" || what == "soft-reboot" {
+		what = "reboot"
+	}
+	uid, err := senderUID(m, sender)
+	rule, ok := powerRules[what]
+	if err == nil && uid != 0 && m.polkit != nil && ok {
+		granted, challenge, perr := m.polkit.Check(sender, rule.action, nil, false)
+		if perr == nil {
+			if granted {
+				return nil
+			}
+			if challenge {
+				return polkit.ErrInteractiveAuthRequired(rule.action)
+			}
+			return errAccessDenied("%s: access denied", what)
+		}
+	}
+	return m.mayPowerLocks(sender, what, false)
+}
+
+// mayPowerLocks is mayPower; checkLocks false leaves block locks out.
+func (m *manager) mayPowerLocks(sender dbus.Sender, what string, checkLocks bool) *dbus.Error {
 	uid, err := senderUID(m, sender)
 	if err != nil {
 		m.dbgf("%s: refused %s, uid unknown: %v", what, sender, err)
@@ -152,7 +182,7 @@ func (m *manager) mayPower(sender dbus.Sender, what string) *dbus.Error {
 		m.dbgf("%s: refused uid %d, root only", what, uid)
 		return errAccessDenied("%s: access denied", what)
 	}
-	if m.inhibitors != nil {
+	if checkLocks && m.inhibitors != nil {
 		if in := m.inhibitors.blockedBy(rule.class); in != nil {
 			m.dbgf("%s: refused uid %d, blocked by %q", what, uid, in.Who)
 			return errAccessDenied("%s: blocked by an inhibitor held by %s", what, in.Who)

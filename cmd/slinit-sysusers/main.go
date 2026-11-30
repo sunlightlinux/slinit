@@ -365,7 +365,9 @@ func parseLine(line string) (entry, error) {
 	}
 	// sysusers.d(5): a u line's ID may be UID:GID, the GID part being
 	// a number or a group name.
-	if e.kind == "u" { // UID:GID, the UID part possibly a path (as systemd splits)
+	// UID:GID; an absolute path is taken whole, colons and all, as
+	// systemd-sysusers takes it (uid_path), and only another ID is split.
+	if e.kind == "u" && !strings.HasPrefix(e.idOrGid, "/") {
 		if uid, gid, ok := strings.Cut(e.idOrGid, ":"); ok {
 			e.idOrGid, e.gid = uid, gid
 			if e.idOrGid == "-" {

@@ -452,8 +452,8 @@ func TestIDFromPath(t *testing.T) {
 	if e, _ := parseLine("u x /nonexistent/file"); e.idOrGid != "" {
 		t.Errorf("missing file gave id %q", e.idOrGid)
 	}
-	if e, _ := parseLine("u x /nonexistent/a:grp"); e.gid != "grp" || e.idOrGid != "" {
-		t.Errorf("UID-path:GID: id %q gid %q, want allocated and grp", e.idOrGid, e.gid)
+	if e, _ := parseLine("u x /nonexistent/a:grp"); e.gid != "" {
+		t.Errorf("a path with a colon was split: gid %q (systemd takes the path whole)", e.gid)
 	}
 	os.WriteFile(loginDefsPath, []byte("SYS_UID_MAX 2000000000 # comment\n"), 0o644)
 	if loginDefsMax("SYS_UID_MAX") != 2000000000 {

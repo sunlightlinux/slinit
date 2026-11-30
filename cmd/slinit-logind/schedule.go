@@ -163,10 +163,10 @@ func (m *manager) CancelScheduledShutdown(sender dbus.Sender) (bool, *dbus.Error
 	if !ok {
 		return false, nil
 	}
-	// No inhibitor check: a block lock taken after the schedule must not
-	// keep the machine from calling off a shutdown it no longer wants
-	// (systemd's CancelScheduledShutdown asks polkit only).
-	if err := m.authorizePower(sender, sched.Type, false, true); err != nil {
+	// No inhibitor at all: a block lock taken after the schedule must not
+	// keep anyone allowed the shutdown from calling it off; systemd's
+	// CancelScheduledShutdown asks polkit the plain action only.
+	if err := m.authorizeCancel(sender, sched.Type); err != nil {
 		return false, err
 	}
 	rply, _, err := pid1Request(control.CmdCancelShutdown, nil)
