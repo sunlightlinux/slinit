@@ -34,7 +34,7 @@ func readArgs(log string) string {
 // PowerOff, Reboot and Halt each reach slinit-shutdown with the flag it
 // parses, and the warning stays up: the machine is on its way down.
 func TestShutdownHandsOverWithTheRightFlag(t *testing.T) {
-	for verb, flag := range map[string]string{"poweroff": "-p", "reboot": "-r", "halt": "-h"} {
+	for verb, flag := range map[string]string{"poweroff": "-p", "reboot": "-r", "halt": "-h", "kexec": "-k", "soft-reboot": "-s"} {
 		t.Run(verb, func(t *testing.T) {
 			log := stubShutdown(t, 0)
 			m := &manager{inhibitors: newInhibitRegistry()}

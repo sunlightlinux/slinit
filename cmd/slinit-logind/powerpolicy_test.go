@@ -213,7 +213,7 @@ func TestUserPowerHonoursBlockInhibitors(t *testing.T) {
 	}
 	defer f.Close()
 
-	if !denied(w.m.PowerOff(a, false)) || !denied(w.m.Reboot(a, false)) {
+	if !blockedByLock(w.m.PowerOff(a, false)) || !blockedByLock(w.m.Reboot(a, false)) {
 		t.Error("power-off/reboot granted over a shutdown block lock")
 	}
 	if got, _ := w.m.CanPowerOff(a); got != "no" {
@@ -269,7 +269,7 @@ func TestPowerFollowsPolkitRules(t *testing.T) {
 	desk := w.caller(":1.desk", 1000, 10, "c2")
 
 	f := w.polkitd(func(string) (bool, bool, error) { return false, false, nil })
-	if err := w.m.authorizePower(desk, "reboot", false); !denied(err) {
+	if err := w.m.authorizePower(desk, "reboot", false, false); !denied(err) {
 		t.Errorf("reboot with polkit refusing: %v, want AccessDenied", err)
 	}
 	if got, _ := w.m.CanReboot(desk); got != "no" {
@@ -285,7 +285,7 @@ func TestPowerFollowsPolkitRules(t *testing.T) {
 		t.Fatal("the built-in rule lets an ssh user power off; the case proves nothing")
 	}
 	w.polkitd(func(string) (bool, bool, error) { return true, false, nil })
-	if err := w.m.authorizePower(ssh, "poweroff", false); err != nil {
+	if err := w.m.authorizePower(ssh, "poweroff", false, false); err != nil {
 		t.Errorf("poweroff with polkit allowing: %v", err)
 	}
 	if got, _ := w.m.CanPowerOff(ssh); got != "yes" {
@@ -310,14 +310,14 @@ func TestPowerAsksSystemdsActions(t *testing.T) {
 		"SuspendThenHibernate": "org.freedesktop.login1.hibernate",
 	} {
 		f.asked = nil
-		if err := w.m.authorizePower(a, what, false); err != nil || len(f.asked) != 1 || f.asked[0] != want {
+		if err := w.m.authorizePower(a, what, false, false); err != nil || len(f.asked) != 1 || f.asked[0] != want {
 			t.Errorf("%s: %v, asked %v, want [%s]", what, err, f.asked, want)
 		}
 	}
 
 	w.session(SessionRecord{ID: "c3", UserID: 1002, Class: "user"})
 	f.asked = nil
-	if err := w.m.authorizePower(a, "poweroff", true); err != nil ||
+	if err := w.m.authorizePower(a, "poweroff", true, false); err != nil ||
 		len(f.asked) != 1 || f.asked[0] != powerOffAction+"-multiple-sessions (interactive)" {
 		t.Errorf("another user logged in: %v, asked %v", err, f.asked)
 	}
@@ -327,14 +327,55 @@ func TestPowerAsksSystemdsActions(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer lock.Close()
+	// systemd 257: without SD_LOGIND_SKIP_INHIBITORS a block lock refuses
+	// outright, root included, and polkitd is not asked.
 	f.asked = nil
-	_ = w.m.authorizePower(a, "poweroff", false)
+	if err := w.m.authorizePower(a, "poweroff", false, false); !blockedByLock(err) || len(f.asked) != 0 {
+		t.Errorf("a block lock without the skip flag: %v, asked %v", err, f.asked)
+	}
+	root := w.caller(":1.root", 0, 1, "")
+	if err := w.m.authorizePower(root, "poweroff", false, false); !blockedByLock(err) {
+		t.Errorf("root over a block lock without the skip flag: %v", err)
+	}
+	// With it, overriding is polkit's -ignore-inhibit, and root may.
+	f.asked = nil
+	_ = w.m.authorizePower(a, "poweroff", false, true)
 	if len(f.asked) != 2 || f.asked[0] != powerOffAction+"-multiple-sessions" ||
 		f.asked[1] != powerOffAction+"-ignore-inhibit" {
 		t.Errorf("others logged in and a block lock: asked %v", f.asked)
 	}
-	if err := w.m.authorizePower(w.caller(":1.root", 0, 1, ""), "poweroff", false); err != nil {
-		t.Errorf("root refused: %v", err)
+	if err := w.m.authorizePower(root, "poweroff", false, true); err != nil {
+		t.Errorf("root refused with the skip flag: %v", err)
+	}
+}
+
+func blockedByLock(err *dbus.Error) bool {
+	return err != nil && err.Name == "org.freedesktop.login1.BlockedByInhibitorLock"
+}
+
+// The *WithFlags calls check their flags as systemd does and pick kexec
+// or soft-reboot for a reboot that asks for one.
+func TestPowerFlags(t *testing.T) {
+	for _, c := range []struct {
+		verb  string
+		flags uint64
+		want  string
+		bad   bool
+	}{
+		{"reboot", 0, "reboot", false},
+		{"reboot", sdLogindRebootViaKexec, "kexec", false},
+		{"reboot", sdLogindSoftReboot, "soft-reboot", false},
+		{"reboot", sdLogindSoftRebootIfNextrootSet, "reboot", false},
+		{"reboot", sdLogindSkipInhibitors | sdLogindInteractive, "reboot", false},
+		{"reboot", sdLogindRebootViaKexec | sdLogindSoftReboot, "", true},
+		{"poweroff", sdLogindRebootViaKexec, "", true},
+		{"Suspend", sdLogindSoftRebootIfNextrootSet, "", true},
+		{"poweroff", 1 << 20, "", true},
+	} {
+		got, err := powerFlags(c.verb, c.flags)
+		if (err != nil) != c.bad || got != c.want {
+			t.Errorf("powerFlags(%s, %#x) = %q, %v", c.verb, c.flags, got, err)
+		}
 	}
 }
 
@@ -348,7 +389,7 @@ func TestPowerPolkitRefusals(t *testing.T) {
 	a := w.caller(":1.a", 1000, 10, "c2")
 	f := w.polkitd(func(string) (bool, bool, error) { return false, true, nil })
 
-	err := w.m.authorizePower(a, "halt", false)
+	err := w.m.authorizePower(a, "halt", false, false)
 	if err == nil || err.Name != "org.freedesktop.DBus.Error.InteractiveAuthorizationRequired" {
 		t.Errorf("challenge, not interactive: %v", err)
 	}
@@ -369,7 +410,7 @@ func TestPowerPolkitRefusals(t *testing.T) {
 	}
 	defer lock.Close()
 	w.polkitd(func(string) (bool, bool, error) { return false, false, nil })
-	err = w.m.authorizePower(a, "Suspend", true)
+	err = w.m.authorizePower(a, "Suspend", true, false)
 	if err == nil || err.Name != "org.freedesktop.login1.BlockedByInhibitorLock" {
 		t.Errorf("refused over a block lock: %v, want BlockedByInhibitorLock", err)
 	}
@@ -386,10 +427,10 @@ func TestPowerWithoutPolkitdFallsBack(t *testing.T) {
 	w.polkitd(func(string) (bool, bool, error) {
 		return false, false, errors.New("org.freedesktop.DBus.Error.ServiceUnknown")
 	})
-	if err := w.m.authorizePower(desk, "poweroff", false); err != nil {
+	if err := w.m.authorizePower(desk, "poweroff", false, false); err != nil {
 		t.Errorf("active local user without polkitd: %v", err)
 	}
-	if err := w.m.authorizePower(ssh, "poweroff", false); !denied(err) {
+	if err := w.m.authorizePower(ssh, "poweroff", false, false); !denied(err) {
 		t.Errorf("ssh user without polkitd: %v, want AccessDenied", err)
 	}
 	if got, _ := w.m.CanPowerOff(desk); got != "yes" {
@@ -513,7 +554,7 @@ func TestRootPowerSkipsPolkit(t *testing.T) {
 	w := newPowerWorld(t, 2)
 	root := w.caller(":1.root", 0, 1, "")
 	f := w.polkitd(func(string) (bool, bool, error) { return false, false, nil })
-	if err := w.m.authorizePower(root, "halt", false); err != nil {
+	if err := w.m.authorizePower(root, "halt", false, false); err != nil {
 		t.Errorf("root refused: %v", err)
 	}
 	if got, _ := w.m.CanHalt(root); got != "yes" {

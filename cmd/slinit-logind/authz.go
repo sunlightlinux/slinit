@@ -145,7 +145,7 @@ func (m *manager) mayPower(sender dbus.Sender, what string) *dbus.Error {
 		return errAccessDenied("%s: cannot identify the caller", what)
 	}
 	if uid == 0 {
-		return nil
+		return nil // block locks were judged first (checkBlockLocks)
 	}
 	rule, ok := powerRules[what]
 	if !ok || !rule.activeMay {
@@ -254,6 +254,17 @@ func powerActions() []string {
 // as their boolean.
 const sdLogindInteractive uint64 = 1 << 63
 
+// The public flags of the *WithFlags calls (login-util.h).
+const (
+	sdLogindRootCheckInhibitors     uint64 = 1 << 0
+	sdLogindRebootViaKexec          uint64 = 1 << 1
+	sdLogindSoftReboot              uint64 = 1 << 2
+	sdLogindSoftRebootIfNextrootSet uint64 = 1 << 3
+	sdLogindSkipInhibitors          uint64 = 1 << 4
+	sdLogindFlagsPublic                    = sdLogindRootCheckInhibitors | sdLogindRebootViaKexec |
+		sdLogindSoftReboot | sdLogindSoftRebootIfNextrootSet | sdLogindSkipInhibitors
+)
+
 // inhibitorLikeClasses are the session classes systemd counts when it asks
 // whether other users are logged in (SESSION_CLASS_IS_INHIBITOR_LIKE): a
 // greeter, a lock screen or a background session is not someone to warn.
@@ -295,7 +306,17 @@ func (m *manager) powerQuestions(uid uint32, rule powerRule) (multiple, blocked 
 // running, or without these actions — the decision is mayPower's, which
 // is polkit's default rule built in, so a machine without polkit keeps
 // its power menu.
-func (m *manager) authorizePower(sender dbus.Sender, what string, interactive bool) *dbus.Error {
+//
+// A block lock refuses the operation outright, for root too, unless the
+// caller set SD_LOGIND_SKIP_INHIBITORS (skipInhibit): then root may go
+// ahead and anyone else needs polkit's -ignore-inhibit action. That is
+// systemd 257's rule ("logind now always obeys block inhibitor locks");
+// before, root ignored block locks and polkit was asked to override one
+// whether or not the caller meant to.
+func (m *manager) authorizePower(sender dbus.Sender, what string, interactive, skipInhibit bool) *dbus.Error {
+	if err := m.checkBlockLocks(what, skipInhibit); err != nil {
+		return err
+	}
 	uid, err := senderUID(m, sender)
 	if err != nil || uid == 0 || m.polkit == nil {
 		return m.mayPower(sender, what)
@@ -333,6 +354,21 @@ func (m *manager) authorizePower(sender dbus.Sender, what string, interactive bo
 				[]any{"Operation denied due to active block inhibitor"})
 		}
 		return errAccessDenied("%s: access denied", what)
+	}
+	return nil
+}
+
+// checkBlockLocks refuses what while a block lock covers it and the
+// caller did not ask to skip inhibitors.
+func (m *manager) checkBlockLocks(what string, skipInhibit bool) *dbus.Error {
+	rule, ok := powerRules[what]
+	if !ok || skipInhibit || m.inhibitors == nil {
+		return nil
+	}
+	if in := m.inhibitors.blockedBy(rule.class); in != nil {
+		m.dbgf("%s: refused, blocked by %q (no SD_LOGIND_SKIP_INHIBITORS)", what, in.Who)
+		return dbus.NewError("org.freedesktop.login1.BlockedByInhibitorLock",
+			[]any{fmt.Sprintf("Operation denied due to active block inhibitor (held by %s: %s)", in.Who, in.Why)})
 	}
 	return nil
 }

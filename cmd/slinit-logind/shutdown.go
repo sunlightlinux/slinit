@@ -37,9 +37,11 @@ import (
 // shutdownKind is systemd's handle_action_to_string for each verb, the
 // value of the "type" key in the metadata.
 var shutdownKind = map[string]string{
-	"poweroff": "poweroff",
-	"reboot":   "reboot",
-	"halt":     "halt",
+	"poweroff":    "poweroff",
+	"reboot":      "reboot",
+	"halt":        "halt",
+	"kexec":       "kexec",
+	"soft-reboot": "soft-reboot",
 }
 
 // shutdown runs the handshake for one shutdown verb.
@@ -184,6 +186,10 @@ func execShutdown(bin, verb string) error {
 		flag = "-h"
 	case "poweroff":
 		flag = "-p"
+	case "kexec":
+		flag = "-k"
+	case "soft-reboot":
+		flag = "-s"
 	default:
 		return fmt.Errorf("unknown shutdown verb %q", verb)
 	}

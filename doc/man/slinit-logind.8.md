@@ -418,8 +418,10 @@ them, take the shutdown half of the same sequence (since 4.6.0):
 1. a *block* inhibitor on *shutdown* refuses the call, unless the caller
    may override it (see **Who may call what**);
 2. *PrepareForShutdown(true)* and *PrepareForShutdownWithMetadata(true,
-   {"type": KIND})* are emitted, KIND being *poweroff*, *reboot* or
-   *halt*, and the *PreparingForShutdown* and
+   {"type": KIND})* are emitted, KIND being *poweroff*, *reboot*,
+   *halt*, *kexec* or *soft-reboot* (the last two from *RebootWithFlags*
+   with *SD_LOGIND_REBOOT_VIA_KEXEC* or *SD_LOGIND_SOFT_REBOOT*, since
+   4.6.0, run as **slinit-shutdown -k** and **-s**), and the *PreparingForShutdown* and
    *PreparingForShutdownWithMetadata* properties change with them;
 3. the method replies, as systemd-logind's does, and in the background
    *delay* inhibitors on *shutdown* are waited out, capped by
@@ -460,8 +462,15 @@ session.
 
 Enforcement covers sleep, shutdown and the key handlers below: a *delay*
 lock on *shutdown* holds back a power-off, reboot or halt asked of this
-daemon, and a *block* lock refuses one asked for by a user other than
-root (see **Who may call what**). A *block* lock on *idle* keeps the
+daemon, and a *block* lock refuses one outright — for root too — unless
+the caller set *SD_LOGIND_SKIP_INHIBITORS* in a *\*WithFlags* call
+(**loginctl -i**, **systemctl --check-inhibitors=no**); then root may go
+ahead and anyone else needs polkit's *-ignore-inhibit* action (see **Who
+may call what**). That is systemd 257's rule, since 4.6.0; before, root
+ignored block locks, and polkit was asked to override one whether or not
+the caller meant to. The flags of the *\*WithFlags* calls are checked as
+systemd checks them: an unknown bit, or a kexec or soft-reboot flag on
+anything but a reboot, is *InvalidArgs*. A *block* lock on *idle* keeps the
 machine from counting as idle (see **Idleness**). **loginctl
 list-inhibitors** shows every lock.
 

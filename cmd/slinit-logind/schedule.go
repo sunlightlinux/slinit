@@ -112,7 +112,7 @@ func (m *manager) ScheduleShutdown(sender dbus.Sender, kind string, usec uint64)
 	// soft-reboot have no polkit action of their own here, so they fall
 	// to mayPower's "root only".
 	verb := kind
-	if err := m.authorizePower(sender, verb, false); err != nil {
+	if err := m.authorizePower(sender, verb, false, false); err != nil {
 		return err
 	}
 
@@ -163,7 +163,7 @@ func (m *manager) CancelScheduledShutdown(sender dbus.Sender) (bool, *dbus.Error
 	if !ok {
 		return false, nil
 	}
-	if err := m.authorizePower(sender, sched.Type, false); err != nil {
+	if err := m.authorizePower(sender, sched.Type, false, false); err != nil {
 		return false, err
 	}
 	rply, _, err := pid1Request(control.CmdCancelShutdown, nil)

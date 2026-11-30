@@ -556,15 +556,76 @@ func hasPrefix(s, prefix string) bool {
 // standard failure code. The power and lid keys reach the same actions
 // through m.shutdown and m.sleep directly, so they are not affected.
 func (m *manager) shutdownAs(sender dbus.Sender, verb string, interactive bool) *dbus.Error {
-	if err := m.authorizePower(sender, verb, interactive); err != nil {
-		return err
-	}
-	m.noteUserPower(sender, verb)
-	return m.shutdown(verb)
+	return m.shutdownFlags(sender, verb, boolFlag(interactive))
 }
 
 func (m *manager) sleepAs(sender dbus.Sender, v sleepVerb, interactive bool) *dbus.Error {
-	if err := m.authorizePower(sender, v.method, interactive); err != nil {
+	return m.sleepFlags(sender, v, boolFlag(interactive))
+}
+
+func boolFlag(interactive bool) uint64 {
+	if interactive {
+		return sdLogindInteractive
+	}
+	return 0
+}
+
+// powerFlags checks the flags of a *WithFlags call as systemd's
+// method_do_shutdown_or_sleep does, and returns the shutdown verb they
+// select: kexec or soft-reboot for a reboot that asks for one. They were
+// all ignored but the interactive bit, so systemctl kexec rebooted
+// normally and --check-inhibitors=no did nothing. The interactive bit
+// travels in the message header for these calls; it is still taken from
+// the flags as well, as before.
+func powerFlags(verb string, flags uint64) (string, *dbus.Error) {
+	invalid := func(msg string) *dbus.Error {
+		return dbus.NewError("org.freedesktop.DBus.Error.InvalidArgs", []any{msg})
+	}
+	if flags&^(sdLogindFlagsPublic|sdLogindInteractive) != 0 {
+		return "", invalid("Invalid flags parameter")
+	}
+	if flags&sdLogindRebootViaKexec != 0 && flags&sdLogindSoftReboot != 0 {
+		return "", invalid("Both reboot via kexec and soft reboot selected, which is not supported")
+	}
+	if verb != "reboot" {
+		if flags&sdLogindRebootViaKexec != 0 {
+			return "", invalid("Reboot via kexec option is only applicable with reboot operations")
+		}
+		if flags&(sdLogindSoftReboot|sdLogindSoftRebootIfNextrootSet) != 0 {
+			return "", invalid("Soft reboot option is only applicable with reboot operations")
+		}
+		return verb, nil
+	}
+	switch {
+	case flags&sdLogindRebootViaKexec != 0:
+		return "kexec", nil
+	case flags&sdLogindSoftReboot != 0:
+		return "soft-reboot", nil
+	}
+	// SOFT_REBOOT_IF_NEXTROOT_SET_UP (systemctl sets it on every reboot):
+	// slinit's soft reboot does not switch to /run/nextroot, so this is
+	// the plain reboot systemd does when no next root is set up.
+	return verb, nil
+}
+
+func (m *manager) shutdownFlags(sender dbus.Sender, verb string, flags uint64) *dbus.Error {
+	kind, derr := powerFlags(verb, flags)
+	if derr != nil {
+		return derr
+	}
+	// kexec and soft-reboot are reboots to polkit and to the inhibitors.
+	if err := m.authorizePower(sender, verb, flags&sdLogindInteractive != 0, flags&sdLogindSkipInhibitors != 0); err != nil {
+		return err
+	}
+	m.noteUserPower(sender, kind)
+	return m.shutdown(kind)
+}
+
+func (m *manager) sleepFlags(sender dbus.Sender, v sleepVerb, flags uint64) *dbus.Error {
+	if _, derr := powerFlags(v.method, flags); derr != nil {
+		return derr
+	}
+	if err := m.authorizePower(sender, v.method, flags&sdLogindInteractive != 0, flags&sdLogindSkipInhibitors != 0); err != nil {
 		return err
 	}
 	m.noteUserPower(sender, v.method)
@@ -601,28 +662,28 @@ func (m *manager) SuspendThenHibernate(sender dbus.Sender, interactive bool) *db
 // modern lightdm both call the WithFlags forms exclusively; without
 // them the reboot/shutdown buttons in the greeter fail silently with
 // UnknownMethod and the operator has to drop to a TTY. flags is a
-// bitfield (SD_LOGIND_ROOT_CHECK_INHIBITORS etc.); of it only
-// SD_LOGIND_INTERACTIVE is read, and passed to polkit.
+// bitfield (SD_LOGIND_ROOT_CHECK_INHIBITORS etc.), checked and acted on
+// by powerFlags.
 func (m *manager) PowerOffWithFlags(sender dbus.Sender, flags uint64) *dbus.Error {
-	return m.shutdownAs(sender, "poweroff", flags&sdLogindInteractive != 0)
+	return m.shutdownFlags(sender, "poweroff", flags)
 }
 func (m *manager) RebootWithFlags(sender dbus.Sender, flags uint64) *dbus.Error {
-	return m.shutdownAs(sender, "reboot", flags&sdLogindInteractive != 0)
+	return m.shutdownFlags(sender, "reboot", flags)
 }
 func (m *manager) HaltWithFlags(sender dbus.Sender, flags uint64) *dbus.Error {
-	return m.shutdownAs(sender, "halt", flags&sdLogindInteractive != 0)
+	return m.shutdownFlags(sender, "halt", flags)
 }
 func (m *manager) SuspendWithFlags(sender dbus.Sender, flags uint64) *dbus.Error {
-	return m.sleepAs(sender, m.suspendVerb("Suspend"), flags&sdLogindInteractive != 0)
+	return m.sleepFlags(sender, m.suspendVerb("Suspend"), flags)
 }
 func (m *manager) HibernateWithFlags(sender dbus.Sender, flags uint64) *dbus.Error {
-	return m.sleepAs(sender, sleepVerb{method: "Hibernate", state: "disk"}, flags&sdLogindInteractive != 0)
+	return m.sleepFlags(sender, sleepVerb{method: "Hibernate", state: "disk"}, flags)
 }
 func (m *manager) HybridSleepWithFlags(sender dbus.Sender, flags uint64) *dbus.Error {
-	return m.sleepAs(sender, sleepVerb{method: "HybridSleep", state: "hybrid"}, flags&sdLogindInteractive != 0)
+	return m.sleepFlags(sender, sleepVerb{method: "HybridSleep", state: "hybrid"}, flags)
 }
 func (m *manager) SuspendThenHibernateWithFlags(sender dbus.Sender, flags uint64) *dbus.Error {
-	return m.sleepAs(sender, sleepVerb{method: "SuspendThenHibernate", state: sthState}, flags&sdLogindInteractive != 0)
+	return m.sleepFlags(sender, sleepVerb{method: "SuspendThenHibernate", state: sthState}, flags)
 }
 
 // Sleep is the systemd 253+ dispatcher — the client asks the daemon
@@ -631,7 +692,7 @@ func (m *manager) SuspendThenHibernateWithFlags(sender dbus.Sender, flags uint64
 // writing sysfs directly, which made it a third door past the
 // inhibitors and the PrepareForSleep announcement.
 func (m *manager) Sleep(sender dbus.Sender, flags uint64) *dbus.Error {
-	return m.sleepAs(sender, m.suspendVerb("Sleep"), flags&sdLogindInteractive != 0)
+	return m.sleepFlags(sender, m.suspendVerb("Sleep"), flags)
 }
 func (m *manager) CanSleep(sender dbus.Sender) (string, *dbus.Error) {
 	return m.canAnswer(sender, m.sleepCapability("Sleep"), "Sleep"), nil

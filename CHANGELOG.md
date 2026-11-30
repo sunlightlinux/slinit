@@ -41,6 +41,19 @@ verified with `git tag -v`.
   `slinit-check` warns about a `pid-file` under `/run` that neither
   covers, the usual case of a forking daemon.
 
+### Changed
+
+- **slinit-logind: a block inhibitor now binds root too** unless the
+  caller sets `SD_LOGIND_SKIP_INHIBITORS` (`loginctl -i`, `systemctl
+  --check-inhibitors=no`), as systemd 257 changed it; without the flag
+  the call is refused with `BlockedByInhibitorLock` and polkit is not
+  asked. The `*WithFlags` calls now check their flags as systemd does
+  (an unknown bit is `InvalidArgs`), and `RebootWithFlags` with
+  `SD_LOGIND_REBOOT_VIA_KEXEC` or `SD_LOGIND_SOFT_REBOOT` does a kexec or
+  a soft reboot; every flag but the interactive one used to be ignored,
+  so `systemctl kexec` rebooted normally. PID 1's own `slinitctl
+  shutdown` does not go through logind and is unaffected.
+
 ### Fixed
 
 - **slinit-sysusers did not create `u!` users.** `u!` declares a system

@@ -55,6 +55,10 @@ These are choices, each explained where the setting is documented.
   schedule to slinit's own scheduler, so `slinitctl shutdown --status`,
   the wall messages and `/run/nologin` are one mechanism. The `dry-*`
   types are refused; `slinitctl shutdown -k` only warns.
+- **Block locks bind root too**, as in systemd 257 and later: a
+  *block* inhibitor refuses a power-off, reboot or sleep asked of
+  logind by anyone, unless the caller asks to skip inhibitors
+  (`loginctl -i`). Older elogind let root through.
 - **No user service manager.** `slinit-logind` answers the
   `org.freedesktop.systemd1` calls desktops make at session start, but
   starts no units; lingering only exempts a user from `RemoveIPC`.
