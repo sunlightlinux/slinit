@@ -619,6 +619,10 @@ func attrsAt(dirfd int, name, path string, value, mask uint32, recursive bool) e
 	if !isDir && st.Mode&unix.S_IFMT != unix.S_IFREG {
 		return nil // a symlink, FIFO, socket or device: nothing to set
 	}
+	// Nor +i on a hard link to /etc/shadow planted under an H tree.
+	if err := checkHardlink(&st, path); err != nil {
+		return err
+	}
 	fd, err := unix.Open("/proc/self/fd/"+strconv.Itoa(pfd), unix.O_RDONLY|unix.O_NONBLOCK|unix.O_NOCTTY|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return &os.PathError{Op: "reopen", Path: path, Err: err}

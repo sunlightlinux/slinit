@@ -214,7 +214,8 @@ Globs in *PATH* are not supported.
     is systemd's **\--remove**). The bare **slinit-tmpfiles** applies
     every line, as it always has. Options go before the files. *CONFIG*
     names files to apply instead of all of them: a path, or a basename
-    looked up in the directories (either form).
+    looked up in the directories (either form), or **-** for standard
+    input (rpm's `%tmpfiles_create_package` pipes a snippet this way).
 
 **\--prefix**=*PATH*, **\--exclude-prefix**=*PATH* (since 4.6.0)
 :   Only the lines whose path is under a **\--prefix**, and none under an

@@ -366,8 +366,13 @@ func applyXattrs(e entry, recursive bool) error {
 	var attrs []kv
 	for _, f := range e.xargs {
 		n, v, ok := strings.Cut(f, "=")
-		if !ok || n == "" || !strings.Contains(n, ".") {
+		if !ok || n == "" {
 			return fmt.Errorf("%q is not namespace.attribute=value", f)
+		}
+		if !strings.Contains(n, ".") {
+			// systemd warns and ignores this one attribute.
+			fmt.Fprintf(os.Stderr, "slinit-tmpfiles: %s: %s has no namespace, skipping it\n", e.path, n)
+			continue
 		}
 		if v == "" {
 			fmt.Fprintf(os.Stderr, "slinit-tmpfiles: %s: %s has no value, skipping it\n", e.path, n)
@@ -398,6 +403,11 @@ func applyXattrs(e entry, recursive bool) error {
 		defer unix.Close(fd)
 		var st unix.Stat_t
 		if err := unix.Fstat(fd, &st); err != nil || st.Mode&unix.S_IFMT == unix.S_IFLNK {
+			return err
+		}
+		// A hard link to /etc/shadow planted under a T line's tree must
+		// not get root's xattrs.
+		if err := checkHardlink(&st, path); err != nil {
 			return err
 		}
 		inode := "/proc/self/fd/" + strconv.Itoa(fd)

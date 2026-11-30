@@ -172,7 +172,7 @@ func main() {
 	// option; one after a configuration file would be taken for another
 	// file, after the first had been applied without it.
 	for _, a := range flag.Args() {
-		if strings.HasPrefix(a, "-") {
+		if strings.HasPrefix(a, "-") && a != "-" {
 			fmt.Fprintf(os.Stderr, "slinit-tmpfiles: %s: options go before the configuration files\n", a)
 			os.Exit(2)
 		}
@@ -190,7 +190,13 @@ func main() {
 		// Named configuration files, as systemd-tmpfiles takes them: a
 		// path, or a basename looked up in the directories.
 		named := map[string]string{}
-		for _, a := range flag.Args() {
+		for i, a := range flag.Args() {
+			if a == "-" {
+				// Standard input, as rpm's %tmpfiles_create_package pipes
+				// a package's snippet to systemd-tmpfiles --create -.
+				named[fmt.Sprintf("~stdin-%d", i)] = "/dev/stdin"
+				continue
+			}
 			if strings.Contains(a, "/") {
 				named[filepath.Base(a)] = a
 				continue

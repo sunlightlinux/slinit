@@ -484,8 +484,14 @@ func TestNamedConfs(t *testing.T) {
 	}
 	c, cleanup, err = namedConfs([]string{"-", "/etc/b.conf", "a.conf"}, false, known, strings.NewReader("u z -\n"))
 	defer cleanup()
-	if err != nil || c["b.conf"] != "/etc/b.conf" || c["a.conf"] != known["a.conf"] || c["stdin"] == "" {
+	if err != nil || c["0001-b.conf"] != "/etc/b.conf" || c["0002-a.conf"] != known["a.conf"] || c["0000-stdin"] == "" {
 		t.Errorf("named: %v %v", c, err)
+	}
+	// Two paths with one basename both count, in argument order.
+	c, cleanup2, _ := namedConfs([]string{"/a/x.conf", "/b/x.conf"}, false, known, nil)
+	defer cleanup2()
+	if len(c) != 2 {
+		t.Errorf("same basename: %v", c)
 	}
 	if _, _, err := namedConfs([]string{"nope.conf"}, false, known, nil); err == nil {
 		t.Error("an unknown basename was accepted")

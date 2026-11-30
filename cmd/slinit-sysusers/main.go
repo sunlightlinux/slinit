@@ -122,31 +122,24 @@ func replaceConf(all map[string]string, dirs []string, replace string, given map
 		}
 		return -1
 	}
-	if cur, ok := all[base]; ok && cur != replace && rank(filepath.Dir(cur)) > rank(filepath.Dir(replace)) {
+	// A PATH outside the directories counts as the lowest of them, where
+	// a package's file would go.
+	replaceRank := max(rank(filepath.Dir(replace)), 0)
+	if cur, ok := all[base]; ok && cur != replace && rank(filepath.Dir(cur)) > replaceRank {
 		return all // overridden: the package's snippet does not count
 	}
 	delete(all, base)
-	i := 0
-	for _, a := range args {
-		key := filepath.Base(a)
-		if a == "-" {
-			key = "stdin"
-		}
-		p, ok := given[key]
-		if !ok {
-			continue
-		}
+	keys := make([]string, 0, len(given))
+	for k := range given {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys) // namedConfs' keys are in argument order
+	for i, k := range keys {
 		name := base
 		if i > 0 {
-			name = fmt.Sprintf("%s~%03d", base, i) // sorts after base, in argument order
+			name = fmt.Sprintf("%s~%03d", base, i) // sorts after base, in order
 		}
-		all[name] = p
-		i++
-	}
-	if len(given) > i { // --inline: one "inline" entry, not an argument
-		if p, ok := given["inline"]; ok {
-			all[base] = p
-		}
+		all[name] = given[k]
 	}
 	return all
 }
@@ -179,24 +172,27 @@ func namedConfs(args []string, inline bool, known map[string]string, stdin io.Re
 	if inline {
 		return confs, cleanup, temp("inline", []byte(strings.Join(args, "\n")+"\n"))
 	}
-	for _, a := range args {
+	// Keyed by position, so two paths with one basename both count and
+	// the files are read in command-line order, as systemd reads them.
+	for i, a := range args {
+		key := fmt.Sprintf("%04d-%s", i, filepath.Base(a))
 		switch {
 		case a == "-":
 			b, err := io.ReadAll(stdin)
 			if err != nil {
 				return confs, cleanup, err
 			}
-			if err := temp("stdin", b); err != nil {
+			if err := temp(fmt.Sprintf("%04d-stdin", i), b); err != nil {
 				return confs, cleanup, err
 			}
 		case strings.Contains(a, "/"):
-			confs[filepath.Base(a)] = a
+			confs[key] = a
 		default:
 			p, ok := known[a]
 			if !ok {
 				return confs, cleanup, fmt.Errorf("no configuration file %s", a)
 			}
-			confs[a] = p
+			confs[key] = p
 		}
 	}
 	return confs, cleanup, nil
