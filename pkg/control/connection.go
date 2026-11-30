@@ -889,10 +889,8 @@ func (c *Connection) handleStartService(payload []byte) error {
 	// refused, as systemd refuses one after the mask, though the
 	// service stays loaded while others name it. Read from disk, so no
 	// reload is needed; a running service is left alone.
-	if svc.State() == service.StateStopped {
-		if m, ok := c.server.services.GetLoader().(interface{ MaskedOnDisk(string) bool }); ok && m.MaskedOnDisk(svc.Name()) {
-			return c.writePacket(RplyNoService, nil)
-		}
+	if svc.State() == service.StateStopped && c.maskedOnDisk(svc) {
+		return c.writePacket(RplyNoService, nil)
 	}
 
 	if svc.Record().IsStopPinned() && !started {
@@ -963,6 +961,9 @@ func (c *Connection) handleWakeService(payload []byte) error {
 
 	if svc.Record().IsStopPinned() {
 		return c.writePacket(RplyNAK, nil)
+	}
+	if svc.State() == service.StateStopped && c.maskedOnDisk(svc) {
+		return c.writePacket(RplyNoService, nil)
 	}
 
 	if err := c.sendPreACK(flags); err != nil {
@@ -1810,6 +1811,7 @@ func (c *Connection) handleStartAll() error {
 		c.server.services.WithGraphLock(func() {
 			skip = rec.IsManualStart() || rec.RefusesManualStart() || rec.IsStopPinned()
 		})
+		skip = skip || c.maskedOnDisk(svc) // a mask refuses start-all's start too
 		if skip {
 			skipped++
 			continue
@@ -1906,6 +1908,12 @@ func (c *Connection) handleReloadAll() error {
 	binary.LittleEndian.PutUint16(payload[0:2], ok)
 	binary.LittleEndian.PutUint16(payload[2:4], failed)
 	return c.writePacket(RplyReloadAllResult, payload)
+}
+
+// maskedOnDisk reports svc's description masked on disk now.
+func (c *Connection) maskedOnDisk(svc service.Service) bool {
+	m, ok := c.server.services.GetLoader().(interface{ MaskedOnDisk(string) bool })
+	return ok && m.MaskedOnDisk(svc.Name())
 }
 
 // retireMasked applies a mask to a service loaded before it: a stopped
