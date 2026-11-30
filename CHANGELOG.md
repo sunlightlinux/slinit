@@ -100,7 +100,7 @@ verified with `git tag -v`.
   hard limit the cap is 4096, and 3840 connections each holding a
   half-sent 64 KiB message pinned 294 MB of heap. A peer that is not
   root, which may only call `GetInfo`, `GetInterfaceDescription`,
-  `ReleaseSession` and the List calls, is now limited to 4 KiB messages; 64 KiB is root's. A user in no session calling
+  `ReleaseSession` and the List calls, is now limited to 4 KiB messages; 64 KiB is root's. A user's connection also gets a 16 KiB send buffer: a List reply it does not read waited in the kernel, 183 KB per connection with the default, now 28 KB. A user in no session calling
   `ReleaseSession` made the daemon take the session lock and read every
   record per call (lock wait p50 14 ms for `CreateSession` under 16
   such connections); the leader lookup is now skipped for a user with

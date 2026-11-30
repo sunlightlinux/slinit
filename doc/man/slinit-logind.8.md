@@ -1089,6 +1089,8 @@ byte. One that breaks the protocol (not JSON, an unknown field, two of
 *oneway*, *more* and *upgrade*) or stalls is disconnected. Since 4.10.0
 the limits are:
 
+- A connection from anyone but root gets a small send buffer (16 KiB),
+  so a long List reply it does not read holds little kernel memory.
 - A message from root is at most 64 KiB, one from anyone else 4 KiB
   (all they may call is small), with at most 512 object members and
   array elements in all, nested at most 16 deep; anything larger is not

@@ -718,3 +718,32 @@ func TestVarlinkListSessionHints(t *testing.T) {
 		t.Errorf("c2: %q %v", e, rt)
 	}
 }
+
+// What a user's peer does not read waits in the kernel, and the send
+// buffer bounds it: well under the ~200 KiB a default buffer queues.
+func TestVarlinkUserSendBufferBounded(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root's connections keep the default buffer")
+	}
+	_, path := vlListFixture(t)
+	bigSessions(t, 400)
+	c, err := net.Dial("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if _, err := c.Write([]byte(`{"method":"io.systemd.Login.ListSessions","more":true}` + "\x00")); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(300 * time.Millisecond)
+	raw, _ := c.(*net.UnixConn).SyscallConn()
+	queued := 0
+	raw.Control(func(fd uintptr) { queued, _ = unix.IoctlGetInt(int(fd), unix.SIOCINQ) })
+	if queued == 0 {
+		t.Fatal("nothing queued: the test did not reach the server's write")
+	}
+	if queued > 96<<10 {
+		t.Errorf("%d bytes queued for a peer that does not read", queued)
+	}
+	t.Logf("%d bytes queued", queued)
+}

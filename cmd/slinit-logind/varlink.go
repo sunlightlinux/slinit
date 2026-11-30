@@ -465,6 +465,9 @@ func (s *varlinkServer) serve() {
 			}
 			continue
 		}
+		if peer.uid != 0 {
+			limitSendBuffer(c)
+		}
 		s.wg.Add(1)
 		go func() {
 			defer s.wg.Done()
@@ -472,6 +475,26 @@ func (s *varlinkServer) serve() {
 			s.handle(c, peer)
 		}()
 	}
+}
+
+// varlinkUserSendBuffer is SO_SNDBUF for a peer that is not root. A
+// List reply can be large, and what a peer does not read waits in the
+// kernel's send buffer for this socket, about 208 KiB by default, until
+// the write deadline closes the connection; across the 4096 connections
+// the total cap allows that is some 850 MB of kernel memory. A reader
+// that keeps up loses nothing to a smaller buffer: the writer refills it
+// as the peer reads. The kernel doubles the value it is given.
+const varlinkUserSendBuffer = 16 << 10
+
+// limitSendBuffer shrinks c's send buffer; best effort.
+func limitSendBuffer(c *net.UnixConn) {
+	raw, err := c.SyscallConn()
+	if err != nil {
+		return
+	}
+	_ = raw.Control(func(fd uintptr) {
+		_ = unix.SetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_SNDBUF, varlinkUserSendBuffer)
+	})
 }
 
 func suppressedNote(n int) string {
