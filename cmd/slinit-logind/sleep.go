@@ -41,6 +41,18 @@ type sleepVerb struct {
 	// ignoreBlock: a key or the lid set to *IgnoreInhibited=yes goes
 	// through a block lock on sleep.
 	ignoreBlock bool
+
+	// caller, for a D-Bus call that passed authorization: the lock check
+	// here is redone with its uid (a polkit prompt may have been open a
+	// long time, and a lock taken meanwhile counts, as systemd re-checks
+	// on the polkit reply), weak locks judged as authorizePower judges
+	// them. Keys and the lid have no caller: every block lock counts.
+	caller *sleepCaller
+}
+
+type sleepCaller struct {
+	uid       uint32
+	rootCheck bool
 }
 
 // sleep runs the handshake for one sleep operation.
@@ -55,7 +67,15 @@ func (m *manager) sleep(v sleepVerb) *dbus.Error {
 		return dbus.NewError("org.freedesktop.login1.SleepVerbNotSupported",
 			[]any{fmt.Sprintf("Sleep verb %q is disabled by configuration", v.method)})
 	}
-	if in := m.inhibitors.blockedBy("sleep"); in != nil && !v.ignoreBlock {
+	in := m.inhibitors.blockedBy("sleep")
+	if v.caller != nil && in != nil {
+		var strong bool
+		in, strong = m.inhibitors.blockedFor("sleep", v.caller.uid)
+		if in != nil && !strong && !(v.caller.uid == 0 && v.caller.rootCheck) {
+			in = nil // a weak lock this caller was allowed past
+		}
+	}
+	if in != nil && !v.ignoreBlock {
 		return dbus.NewError("org.freedesktop.login1.BlockedByInhibitorLock",
 			[]interface{}{fmt.Sprintf(
 				"%s is inhibited by %q (pid %d, uid %d): %s",

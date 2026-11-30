@@ -235,8 +235,6 @@ func (r *inhibitRegistry) blockedBy(what string) *inhibitor {
 	return nil
 }
 
-// delayCount counts delay-mode locks covering `what` — how many holders
-// still have to let go before the operation may proceed.
 // blockedFor is the strongest block lock on what that applies to a call
 // from uid, as systemd 257's manager_is_inhibited with uid_to_ignore: a
 // block-weak lock its own user holds does not stop that user. strong
@@ -258,6 +256,8 @@ func (r *inhibitRegistry) blockedFor(what string, uid uint32) (offending *inhibi
 	return offending, false
 }
 
+// delayCount counts delay-mode locks covering `what` — how many holders
+// still have to let go before the operation may proceed.
 func (r *inhibitRegistry) delayCount(what string) int {
 	n := 0
 	for _, in := range r.list() {

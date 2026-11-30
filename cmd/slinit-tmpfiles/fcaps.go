@@ -48,11 +48,11 @@ func applyCapsText(c *fileCaps, text string) error {
 	all := uint64(1)<<(lastCapNumber+1) - 1
 	for _, clause := range strings.Fields(text) {
 		if v, ok := strings.CutPrefix(clause, "rootuid="); ok {
-			n, err := strconv.ParseInt(v, 10, 32)
-			if err != nil || n < 0 {
+			n, err := strconv.ParseUint(v, 10, 32)
+			if err != nil || n == 1<<32-1 {
 				return fmt.Errorf("bad rootuid %q", v)
 			}
-			c.rootUID = n
+			c.rootUID = int64(n)
 			continue
 		}
 		i := strings.IndexAny(clause, "=+-")
@@ -61,20 +61,26 @@ func applyCapsText(c *fileCaps, text string) error {
 		}
 		names, ops := clause[:i], clause[i:]
 		var set uint64
-		if names == "" || strings.EqualFold(names, "all") {
-			set = all
-		} else {
-			nums, err := process.ParseCapabilities(names)
-			if err != nil {
-				return err
-			}
-			for _, n := range nums {
-				if n > lastCapNumber {
-					return fmt.Errorf("capability %d out of range", n)
+		for _, name := range strings.Split(names, ",") {
+			switch {
+			case name == "" && names == "", strings.EqualFold(name, "all"):
+				set = all
+			case name == "":
+				return fmt.Errorf("empty capability name in %q", clause)
+			default:
+				nums, err := process.ParseCapabilities(name)
+				if err != nil {
+					return err
 				}
-				set |= 1 << n
+				for _, n := range nums {
+					if n > lastCapNumber {
+						return fmt.Errorf("capability %d out of range", n)
+					}
+					set |= 1 << n
+				}
 			}
 		}
+		first := true
 		for len(ops) > 0 {
 			op := ops[0]
 			j := 1
@@ -83,6 +89,15 @@ func applyCapsText(c *fileCaps, text string) error {
 			}
 			flags := ops[1:j]
 			ops = ops[j:]
+			// As systemd's parser: = only as the first operation, and +
+			// or - with nothing after them is an error, not a no-op.
+			if op == '=' && !first {
+				return fmt.Errorf("capability clause %q: = may only come first", clause)
+			}
+			if op != '=' && flags == "" {
+				return fmt.Errorf("capability clause %q: %c needs flags", clause, op)
+			}
+			first = false
 			if op == '=' {
 				c.p, c.i, c.e = c.p&^set, c.i&^set, c.e&^set
 			}
@@ -105,6 +120,9 @@ func applyCapsText(c *fileCaps, text string) error {
 				}
 			}
 		}
+	}
+	if c.e != 0 && c.e != c.p|c.i {
+		return errors.New("inconsistent effective bits: a file's effective set is all of its permitted and inheritable sets, or empty")
 	}
 	return nil
 }
@@ -197,7 +215,7 @@ func applyCaps(e entry, recursive bool) error {
 			return setCaps(fd, &st, path, e)
 		case unix.S_IFDIR:
 			if !recursive {
-				return fmt.Errorf("%s: file capabilities go on regular files", path)
+				return nil // systemd skips it too: capabilities are a regular file's
 			}
 		default:
 			return nil

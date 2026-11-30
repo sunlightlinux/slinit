@@ -487,6 +487,12 @@ func parseLine(line string) (entry, error) {
 			return entry{}, err
 		}
 		e.arg = arg
+	} else if (e.kind == "k" || e.kind == "K") && e.arg == "-" {
+		// "-" is no argument, as in every column: a k line needs one
+		// (systemd: "Set capabilities requires argument"). Read as a
+		// capability text it meant "all, minus nothing" and stripped the
+		// file's capabilities.
+		e.arg = ""
 	} else if e.kind == "L" || e.kind == "C" {
 		if e.arg == "-" {
 			e.arg = ""

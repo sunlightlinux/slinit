@@ -630,11 +630,12 @@ func (m *manager) sleepFlags(sender dbus.Sender, v sleepVerb, flags uint64) *dbu
 	if err := m.authorizePowerWith(sender, v.method, flags&sdLogindInteractive != 0, skip, flags&sdLogindRootCheckInhibitors != 0); err != nil {
 		return err
 	}
-	// Authorized past the locks (skipped, or only block-weak ones the
-	// caller may pass): m.sleep's own block-lock check must not refuse
-	// what the caller was just allowed. A plain block lock without the
-	// skip flag was refused above.
-	v.ignoreBlock = true
+	// m.sleep checks the locks again, with this caller (see sleepCaller);
+	// skipping them was authorized above.
+	v.ignoreBlock = v.ignoreBlock || skip
+	if uid, err := senderUID(m, sender); err == nil {
+		v.caller = &sleepCaller{uid: uid, rootCheck: flags&sdLogindRootCheckInhibitors != 0}
+	}
 	m.noteUserPower(sender, v.method)
 	return m.sleep(v)
 }

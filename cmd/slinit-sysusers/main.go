@@ -93,22 +93,7 @@ func main() {
 	// --inline the lines themselves.
 	confs, cleanup, err := namedConfs(flag.Args(), *inline, collect(dirs), os.Stdin)
 	if err == nil && *replace != "" {
-		// --replace=PATH: every configuration file, the one named PATH
-		// replaced by what was given (systemd's package macros pipe a
-		// package's snippet in this way before installing it).
-		all := collect(dirs)
-		base := filepath.Base(*replace)
-		delete(all, base)
-		i := 0
-		for _, p := range confs {
-			key := base
-			if i > 0 {
-				key = fmt.Sprintf("%s~%d", base, i)
-			}
-			all[key] = p
-			i++
-		}
-		confs = all
+		confs = replaceConf(collect(dirs), dirs, *replace, confs, flag.Args())
 	}
 	rc := 1
 	if err != nil {
@@ -118,6 +103,52 @@ func main() {
 	}
 	cleanup() // before os.Exit, which runs no deferred call
 	os.Exit(rc)
+}
+
+// replaceConf is --replace=PATH: every configuration file, the one named
+// PATH replaced by what was given (systemd's package macros pipe a
+// package's snippet this way before installing it) — unless a file of
+// that name in a directory of higher precedence (an administrator's in
+// /etc) overrides PATH anyway, when the replacement is ignored, as
+// systemd's insert_replacement ignores it. The given inputs keep their
+// command-line order.
+func replaceConf(all map[string]string, dirs []string, replace string, given map[string]string, args []string) map[string]string {
+	base := filepath.Base(replace)
+	rank := func(dir string) int {
+		for i, d := range dirs {
+			if filepath.Clean(d) == filepath.Clean(dir) {
+				return i
+			}
+		}
+		return -1
+	}
+	if cur, ok := all[base]; ok && cur != replace && rank(filepath.Dir(cur)) > rank(filepath.Dir(replace)) {
+		return all // overridden: the package's snippet does not count
+	}
+	delete(all, base)
+	i := 0
+	for _, a := range args {
+		key := filepath.Base(a)
+		if a == "-" {
+			key = "stdin"
+		}
+		p, ok := given[key]
+		if !ok {
+			continue
+		}
+		name := base
+		if i > 0 {
+			name = fmt.Sprintf("%s~%03d", base, i) // sorts after base, in argument order
+		}
+		all[name] = p
+		i++
+	}
+	if len(given) > i { // --inline: one "inline" entry, not an argument
+		if p, ok := given["inline"]; ok {
+			all[base] = p
+		}
+	}
+	return all
 }
 
 // namedConfs resolves systemd-sysusers' arguments into the files to read:

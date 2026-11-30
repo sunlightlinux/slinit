@@ -58,6 +58,13 @@ func isPowerVerb(cmd string) bool {
 func power(w io.Writer, b login1, o options) error {
 	v := powerVerbs[o.cmd]
 	p := o.power
+	// --check-inhibitors is checked before anything is called: a bad
+	// value must not leave a firmware or boot-loader request behind.
+	switch p.checkInhibitors {
+	case "", "auto", "yes", "true", "1", "on", "no", "false", "0", "off":
+	default:
+		return fmt.Errorf("--check-inhibitors must be yes, no or auto, not %q", p.checkInhibitors)
+	}
 	shutdown := v.schedule != ""
 	rebootish := o.cmd == "reboot" || o.cmd == "kexec"
 	if !rebootish && (p.firmwareSetup || p.bootLoaderMenu != "" || p.bootLoaderEntry != "" || p.rebootArgument != "") {
@@ -170,13 +177,10 @@ func power(w io.Writer, b login1, o options) error {
 	// systemctl's --check-inhibitors: yes asks logind to hold root to
 	// block-weak locks too, no skips the locks (as -i).
 	switch p.checkInhibitors {
-	case "", "auto":
-	case "yes", "true", "1":
+	case "yes", "true", "1", "on":
 		flags |= sdLogindRootCheckInhibitors
-	case "no", "false", "0":
+	case "no", "false", "0", "off":
 		flags |= sdLogindSkipInhibitors
-	default:
-		return fmt.Errorf("--check-inhibitors must be yes, no or auto, not %q", p.checkInhibitors)
 	}
 	if o.cmd == "kexec" {
 		flags |= sdLogindRebootViaKexec

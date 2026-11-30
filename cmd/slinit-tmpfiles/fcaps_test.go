@@ -84,3 +84,25 @@ func TestCapsRealBlobs(t *testing.T) {
 		}
 	}
 }
+
+// "-" is no argument: the line fails instead of stripping capabilities;
+// the parser is as strict as systemd's.
+func TestCapsStrict(t *testing.T) {
+	e, err := parseLine("k /usr/bin/ping - - - - -")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := apply(e); err == nil {
+		t.Error("k with '-' was applied")
+	}
+	for _, bad := range []string{"cap_chown+", "cap_chown+p=e", "cap_chown+e", "cap_chown,,cap_kill+p"} {
+		c := fileCaps{rootUID: noRootUID}
+		if err := applyCapsText(&c, bad); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+	c := fileCaps{rootUID: noRootUID}
+	if err := applyCapsText(&c, "cap_chown,all+p rootuid=3000000000"); err != nil || c.p == 0 || c.rootUID != 3000000000 {
+		t.Errorf("all in a list, large rootuid: %+v %v", c, err)
+	}
+}
