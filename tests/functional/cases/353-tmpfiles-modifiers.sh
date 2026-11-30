@@ -24,8 +24,10 @@ r! $T/gone
 d $T/after 0700 - - -
 c! $T/dev/null2 0666 - - - 1:3
 p $T/fifo 0600 - - -
+k $T/capfile - - - - cap_net_raw+ep
 CONF
 touch "$T/gone"
+: > "$T/capfile"
 
 out=$(slinit-tmpfiles --dirs="$T/conf" 2>&1); rc=$?
 
@@ -65,6 +67,12 @@ if [ -p "$T/fifo" ]; then
     echo "OK: p made the FIFO"
 else
     echo "FAIL: p line"; _TESTS_FAILED=$((_TESTS_FAILED + 1))
+fi
+_TESTS_RUN=$((_TESTS_RUN + 1))
+if echo "$out" | grep "capfile" | grep -cv "skipped" > /dev/null; then
+    echo "FAIL: k line: $(echo "$out" | grep capfile)"; _TESTS_FAILED=$((_TESTS_FAILED + 1))
+else
+    echo "OK: k set file capabilities (or the file system took none: $(echo "$out" | grep -c capfile) message)"
 fi
 # One bad line (d?) is a failure: exit 1, and z- on a missing path is not.
 if [ $rc -eq 1 ] && echo "$out" | grep -c "1 failed" > /dev/null; then
