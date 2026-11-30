@@ -443,6 +443,7 @@ a `slinit` row with a TODO note as "unclassified", not as "invented here".
 | `part-of` | systemd | dependency | stopped and restarted with the named service, without depending on it (PartOf=) |
 | `pass-environment` | systemd | env | PassEnvironment= — vars inherited from slinit's env |
 | `private-devices` | systemd | sandbox | a /dev of pseudo devices only, CAP_MKNOD and CAP_SYS_RAWIO dropped (PrivateDevices=) |
+| `private-pids` | systemd | sandbox | systemd PrivatePIDs= (a PID namespace with a /proc of its own) |
 | `propagates-reload-to` | systemd | dependency | systemd PropagatesReloadTo= (reload-signal reaches it too) |
 | `propagates-stop-to` | systemd | dependency | systemd PropagatesStopTo= (a stop, crash or restart of this one stops it) |
 | `read-only-paths` | systemd | sandbox | ReadOnlyPaths= |

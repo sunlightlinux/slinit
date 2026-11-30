@@ -26,6 +26,17 @@ verified with `git tag -v`.
 
 ### Added
 
+- **`private-pids`**: systemd's `PrivatePIDs=`. The service runs in a PID
+  namespace of its own with a `/proc` that lists only its processes,
+  mounted by slinit-runner in the service's own mount namespace before
+  the sandbox and `protect-kernel-*`, so those act on it (mounted after,
+  it hid their read-only `/proc/sys`). `namespace-pid` is unchanged and
+  still leaves the host's `/proc` in place. Refused for bgprocess, whose
+  daemon would die with the namespace. The unit converter maps
+  `PrivatePIDs=` to it, where it mapped `namespace-pid` and warned that
+  the service would see every host process; with `Type=forking` it warns
+  and leaves it out, as systemd refuses the pair.
+
 - **`mount-api-vfs`**: systemd's `MountAPIVFS=`. A chrooted service
   with it finds `/proc` (its own procfs), `/dev` and `/sys` (the host's,
   bound in) and an empty, private `/run` in its jail, mounted by

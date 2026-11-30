@@ -234,6 +234,11 @@ type ExecParams struct {
 	Delegate            bool
 	DelegateControllers []string
 
+	// PrivatePIDs is private-pids (PrivatePIDs=): with CLONE_NEWPID in
+	// Cloneflags, the runner mounts a /proc of the new PID namespace, in
+	// a mount namespace of its own (in the jail with Chroot).
+	PrivatePIDs bool
+
 	// MountAPIVFS is mount-api-vfs (MountAPIVFS=): with Chroot, the
 	// runner mounts /proc, /dev, /sys and a private /run in the jail, in a
 	// mount namespace of its own, before it enters it.

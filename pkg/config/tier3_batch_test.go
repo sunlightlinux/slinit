@@ -197,3 +197,10 @@ func TestParseMountAPIVFS(t *testing.T) {
 		t.Error("a bad boolean was accepted")
 	}
 }
+
+func TestParsePrivatePIDs(t *testing.T) {
+	desc, err := parseServiceContent("type = process\ncommand = /bin/true\nprivate-pids = yes\n", "p")
+	if err != nil || !desc.PrivatePIDs || desc.NamespacePID {
+		t.Fatalf("%+v %v", desc.PrivatePIDs, err)
+	}
+}

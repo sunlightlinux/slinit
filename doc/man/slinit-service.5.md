@@ -2310,7 +2310,23 @@ kernel stacks filters and takes the most restrictive result.
 **namespace-net**=*yes*|*no*, **namespace-uts**=*yes*|*no*,
 **namespace-ipc**=*yes*|*no*, **namespace-user**=*yes*|*no*,
 **namespace-cgroup**=*yes*|*no*
-:   Create the corresponding new namespace before exec.
+:   Create the corresponding new namespace before exec. **namespace-pid**
+    alone leaves the host's */proc* in place, so the service still sees
+    every process there; **private-pids** does not.
+
+**private-pids**=*yes*|*no* (since 4.9.0)
+:   Run the service in a PID namespace of its own, with a */proc* that
+    lists only that namespace's processes: systemd's **PrivatePIDs=**.
+    slinit-runner mounts the new procfs in a mount namespace of the
+    service's own, before the sandbox and the **protect-kernel-\***
+    settings, which then act on it; with **chroot** it is mounted in the
+    jail, as **mount-api-vfs** does. The service's process is PID 1 of
+    the namespace, so, as under systemd, a SIGTERM it has no handler for
+    is ignored and a stop falls through to SIGKILL after **stop-timeout**.
+    Refused for **type**=*bgprocess*: the kernel kills a PID namespace
+    with its first process, and the launcher exits by design. Needs
+    privilege to mount, so a **slinit --user** service with it fails to
+    start.
 
 **namespace-uid-map**=*inside*:*outside*:*count*, **namespace-gid-map**=*inside*:*outside*:*count*
 :   ID mappings written into */proc/PID/uid_map* and */proc/PID/gid_map*

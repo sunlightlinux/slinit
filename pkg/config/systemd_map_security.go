@@ -422,12 +422,17 @@ func secFinishNamespaces(cfg *SystemdConfig, s *secState) []SystemdWarning {
 		cfg.setMapped("namespace-ipc", "yes")
 	}
 	if s.pids.on {
-		cfg.setMapped("namespace-pid", "yes")
-		// systemd mounts a /proc of the new namespace (MountAPIVFS=
-		// is implied); slinit's namespace-pid only clones, so /proc
-		// is still the host's.
-		warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("%s=%s -> namespace-pid = yes; slinit mounts no /proc "+
-			"of the new PID namespace, so the service still sees every host process under /proc", s.pids.key, s.pids.val)})
+		if cfg.svcType == "bgprocess" {
+			// systemd refuses PrivatePIDs= with Type=forking, and so
+			// does slinit's loader: the daemon would die with the
+			// namespace when the launcher exits.
+			warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("%s=%s with Type=forking ignored: the daemon would "+
+				"be killed with its PID namespace when the launcher exits (systemd refuses it too)", s.pids.key, s.pids.val)})
+		} else {
+			// A PID namespace with a /proc of its own, as systemd
+			// mounts one (MountAPIVFS= is implied).
+			cfg.setMapped("private-pids", "yes")
+		}
 	}
 	switch {
 	case s.mountFlags.on:

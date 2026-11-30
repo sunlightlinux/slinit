@@ -183,6 +183,9 @@ func RenderShow(s Service) string {
 			p("DelegateSubgroup", sr.delegateSubgroup)
 		}
 	}
+	if sr.privatePIDs {
+		p("PrivatePIDs", "yes")
+	}
 	if sr.mountAPIVFS {
 		p("MountAPIVFS", "yes")
 	}

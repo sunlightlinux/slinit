@@ -203,7 +203,8 @@ func TestSystemdSecNamespaces(t *testing.T) {
 		{name: "ipc yes then no", service: "PrivateIPC=yes\nPrivateIPC=false\n", absent: []string{"namespace-ipc"}},
 		{name: "ipc empty keeps", service: "PrivateIPC=yes\nPrivateIPC=\n", want: []string{"namespace-ipc = yes"}},
 		{name: "ipc invalid", service: "PrivateIPC=maybe\n", refused: "PrivateIPC=maybe confines the service"},
-		{name: "pids", service: "PrivatePIDs=yes\n", want: []string{"namespace-pid = yes"}, warn: "no /proc"},
+		{name: "pids", service: "PrivatePIDs=yes\n", want: []string{"private-pids = yes"}, absent: []string{"namespace-pid"}, quiet: true},
+		{name: "pids forking", service: "Type=forking\nPrivatePIDs=yes\n", absent: []string{"private-pids"}, warn: "Type=forking ignored"},
 		{name: "mounts", service: "PrivateMounts=yes\n", want: []string{"namespace-mount = yes"}, note: "private rather than slave"},
 		{name: "mounts no", service: "PrivateMounts=no\n", absent: []string{"namespace-mount"}, quiet: true},
 		// One saying no does not undo the other's namespace.
@@ -232,8 +233,8 @@ func TestSystemdSecNamespaces(t *testing.T) {
 			want: []string{"namespace-mount = yes"}, warn: "MountFlags=rshared ignored"},
 	})
 	d := secLoad(t, "PrivateIPC=yes\nPrivatePIDs=yes\nPrivateMounts=yes\n")
-	if !d.NamespaceIPC || !d.NamespacePID || !d.NamespaceMount {
-		t.Errorf("loaded ipc=%v pid=%v mount=%v", d.NamespaceIPC, d.NamespacePID, d.NamespaceMount)
+	if !d.NamespaceIPC || !d.PrivatePIDs || !d.NamespaceMount {
+		t.Errorf("loaded ipc=%v pids=%v mount=%v", d.NamespaceIPC, d.PrivatePIDs, d.NamespaceMount)
 	}
 
 	// Where / is shared, the namespace leaks the service's mounts to

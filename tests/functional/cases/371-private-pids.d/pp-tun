@@ -1,0 +1,5 @@
+type = process
+stop-timeout = 2
+private-pids = yes
+protect-kernel-tunables = yes
+command = /bin/sh -c "mkdir -p /run/371; (echo 371 > /proc/sys/kernel/domainname) 2>/dev/null && echo writable > /run/371/tun || echo read-only > /run/371/tun; ls /proc | grep -c '^[0-9]' > /run/371/tcount; exec sleep 600"

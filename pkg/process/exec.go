@@ -1170,6 +1170,9 @@ func runnerSecurityFeatures(p ExecParams) []string {
 	if p.Securebits != 0 {
 		missing = append(missing, "securebits")
 	}
+	if p.PrivatePIDs {
+		missing = append(missing, "private /proc (private-pids)")
+	}
 	return missing
 }
 
@@ -1215,7 +1218,7 @@ func needsRunnerWrap(p ExecParams) bool {
 		p.DebugStop || p.MemoryTHP != "" || p.KeyringMode != "" ||
 		sandboxActive(p) || seccompActive(p) || hardeningActive(p) ||
 		len(p.BoundingCaps) > 0 || p.NoNewPrivs || p.Securebits != 0 ||
-		bucketBActive(p) || (p.MountAPIVFS && p.Chroot != "")
+		bucketBActive(p) || (p.MountAPIVFS && p.Chroot != "") || p.PrivatePIDs
 }
 
 // bucketBActive reports whether any legacy-safe niche needs the
@@ -1511,9 +1514,13 @@ func wrapWithRunner(p ExecParams) []string {
 	// would make the kernel look the runner up inside the jail.
 	if p.Chroot != "" {
 		args = append(args, "--chroot="+p.Chroot)
-		if p.MountAPIVFS {
+		// A /proc of the PID namespace in the jail, as systemd's
+		// PrivatePIDs= implies MountAPIVFS=.
+		if p.MountAPIVFS || p.PrivatePIDs {
 			args = append(args, "--mount-api-vfs")
 		}
+	} else if p.PrivatePIDs {
+		args = append(args, "--private-pids")
 	}
 	// The working directory too: the runner enters it after dropping to
 	// the service's user (and inside the jail), as a direct start does.

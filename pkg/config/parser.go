@@ -122,6 +122,10 @@ type ServiceDescription struct {
 	NamespaceUser   bool // CLONE_NEWUSER
 	NamespaceCgroup bool // CLONE_NEWCGROUP
 
+	// PrivatePIDs is private-pids, systemd's PrivatePIDs=: a PID
+	// namespace and a /proc that shows only its processes.
+	PrivatePIDs bool
+
 	// User namespace UID/GID mappings (container:host:size format)
 	NamespaceUidMap []IDMapping
 	NamespaceGidMap []IDMapping
@@ -1691,6 +1695,12 @@ func applySetting(desc *ServiceDescription, setting, value string, op OperatorTy
 			return err
 		}
 		desc.NamespacePID = b
+	case "private-pids":
+		b, err := parseBool(value)
+		if err != nil {
+			return fmt.Errorf("private-pids: %w", err)
+		}
+		desc.PrivatePIDs = b
 	case "namespace-mount":
 		b, err := parseBool(value)
 		if err != nil {

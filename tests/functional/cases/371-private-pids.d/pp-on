@@ -1,0 +1,5 @@
+type = process
+# PID 1 of its namespace ignores a SIGTERM it has no handler for.
+stop-timeout = 2
+private-pids = yes
+command = /bin/sh -c "mkdir -p /run/371; echo $$$$ > /run/371/self; ls /proc | grep -c '^[0-9]' > /run/371/count; exec sleep 600"

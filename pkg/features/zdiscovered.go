@@ -275,6 +275,7 @@ var BuiltinDirectives = []string{
 	"pre-stop-hook",
 	"prepared-by",
 	"private-devices",
+	"private-pids",
 	"private-tmp",
 	"proc-subset",
 	"profile",

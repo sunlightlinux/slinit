@@ -302,6 +302,7 @@ var KnownSettings = map[string]OperatorType{
 	"lock-file":            OpEquals,
 	"new-session":          OpEquals,
 	"namespace-pid":        OpEquals,
+	"private-pids":         OpEquals, // systemd PrivatePIDs=
 	"namespace-mount":      OpEquals,
 	"namespace-net":        OpEquals,
 	"namespace-uts":        OpEquals,

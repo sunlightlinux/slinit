@@ -645,6 +645,7 @@ func (dl *DirLoader) updateTypeSpecificFields(svc service.Service, desc *Service
 		s.SetEnvGenerator(desc.EnvGenerator)
 		s.SetChroot(desc.Chroot)
 		s.Record().SetMountAPIVFS(desc.MountAPIVFS)
+		s.Record().SetPrivatePIDs(desc.PrivatePIDs)
 		s.SetLockFile(desc.LockFile)
 		s.SetNewSession(desc.NewSession)
 		s.SetCloseFDs(desc.CloseStdin, desc.CloseStdout, desc.CloseStderr)
@@ -1346,6 +1347,16 @@ func (dl *DirLoader) validateDesc(name string, desc *ServiceDescription) error {
 	// configuration claimed and did not have. That fails closed now, as
 	// missing confinement does elsewhere.
 	if desc.Type != service.TypeProcess {
+		// The kernel kills a PID namespace when its first process
+		// exits, and a bgprocess's launcher exits by design: its
+		// daemon would die with it. systemd refuses Type=forking too.
+		if desc.PrivatePIDs && desc.Type == service.TypeBGProcess {
+			return &ServiceLoadError{
+				ServiceName: name,
+				Message: "private-pids is not supported for type = bgprocess: the daemon would be " +
+					"killed with its PID namespace when the launcher exits",
+			}
+		}
 		if desc.Chroot != "" {
 			return &ServiceLoadError{
 				ServiceName: name,
@@ -2551,7 +2562,7 @@ func applyToService(svc service.Service, desc *ServiceDescription) {
 
 	// Namespace isolation (Linux clone flags)
 	var cloneflags uintptr
-	if desc.NamespacePID {
+	if desc.NamespacePID || desc.PrivatePIDs {
 		cloneflags |= syscall.CLONE_NEWPID
 	}
 	if desc.NamespaceMount {

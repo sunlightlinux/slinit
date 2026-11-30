@@ -79,3 +79,22 @@ func mountAt(root int, jail string, m apiVFSMount) error {
 	}
 	return nil
 }
+
+// mountPrivateProc mounts a procfs on /proc in a mount namespace of the
+// runner's own: private-pids, systemd's PrivatePIDs=. The runner was
+// cloned into the service's PID namespace, so the new instance shows only
+// that namespace's processes. Unsharing here rather than relying on a
+// CLONE_NEWNS from slinit keeps the host's /proc out of reach whatever
+// the service's other namespace settings say.
+func mountPrivateProc() error {
+	if err := unix.Unshare(unix.CLONE_NEWNS); err != nil {
+		return fmt.Errorf("private-pids: unshare mount namespace: %w", err)
+	}
+	if err := unix.Mount("", "/", "", unix.MS_SLAVE|unix.MS_REC, ""); err != nil {
+		return fmt.Errorf("private-pids: make / slave: %w", err)
+	}
+	if err := unix.Mount("proc", "/proc", "proc", unix.MS_NOSUID|unix.MS_NODEV|unix.MS_NOEXEC, ""); err != nil {
+		return fmt.Errorf("private-pids: mount /proc: %w", err)
+	}
+	return nil
+}
