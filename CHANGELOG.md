@@ -26,6 +26,14 @@ verified with `git tag -v`.
 
 ### Added
 
+- **slinit-check warns about the new settings written so they cannot
+  work**: a `job-timeout-action` with no `job-timeout-sec`, a
+  `job-timeout-reboot-argument` without a reboot action, a
+  `*-pressure-export = yes` with no cgroup of the service's own, and a
+  `propagates-reload-to` or `reload-propagated-from` naming no service.
+  slinit-check(8) now also says `upholds` is checked that way, as it
+  already was.
+
 - **`propagates-reload-to` and `reload-propagated-from`**: systemd's
   `PropagatesReloadTo=` and `ReloadPropagatedFrom=` (and their old
   spellings). `slinitctl reload-signal` (`systemctl reload`) of a

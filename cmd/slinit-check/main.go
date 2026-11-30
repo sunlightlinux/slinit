@@ -17,6 +17,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/sunlightlinux/slinit/pkg/config"
@@ -277,6 +278,8 @@ func main() {
 
 		warnings += checkStrictRun(desc, name)
 		warnings += checkReloadNotify(desc, name)
+		warnings += checkJobTimeoutAction(desc, name)
+		warnings += checkPressureExport(desc, name)
 		warnings += checkNoExec(desc, name)
 		warnings += checkNetnsSockets(desc, name)
 
@@ -386,6 +389,8 @@ func checkNamedRefs(loader *config.DirLoader, svcName string, desc *config.Servi
 		{"conflicts", desc.Conflicts},
 		{"on-failure", desc.OnFailure},
 		{"upholds", desc.Upholds},
+		{"propagates-reload-to", desc.PropagatesReloadTo},
+		{"reload-propagated-from", desc.ReloadPropagatedFrom},
 	}
 	if desc.ChainTo != "" {
 		refs = append(refs, struct {
@@ -875,6 +880,55 @@ func checkReloadNotify(desc *config.ServiceDescription, name string) int {
 	}
 	fmt.Fprintf(os.Stderr, "  WARNING [%s]: reload-notify is set, but there is no reload-signal or "+
 		"reload-command to ask the service to reload\n", name)
+	return 1
+}
+
+// checkJobTimeoutAction warns about a job-timeout-action that can never
+// fire (no job-timeout-sec) and a job-timeout-reboot-argument with no
+// reboot to pass it to.
+func checkJobTimeoutAction(desc *config.ServiceDescription, name string) int {
+	warns := 0
+	if desc.JobTimeoutAction != service.ActionNone && desc.JobTimeoutSec <= 0 {
+		fmt.Fprintf(os.Stderr, "  WARNING [%s]: job-timeout-action = %s never fires: there is no job-timeout-sec\n",
+			name, desc.JobTimeoutAction)
+		warns++
+	}
+	if desc.JobTimeoutRebootArgument != "" && desc.JobTimeoutAction != service.ActionReboot {
+		fmt.Fprintf(os.Stderr, "  WARNING [%s]: job-timeout-reboot-argument is set, but job-timeout-action is not reboot\n", name)
+		warns++
+	}
+	return warns
+}
+
+// checkPressureExport warns about a *-pressure-export = yes that exports
+// nothing: the service has no cgroup of its own, or names one that is
+// not its alone (the root or a slice directory). A cgroup another
+// service shares is only seen at start, where the daemon skips it too.
+func checkPressureExport(desc *config.ServiceDescription, name string) int {
+	yes := []string{}
+	for key, e := range map[string]service.PressureExport{
+		"memory-pressure-export": desc.MemoryPressureExport,
+		"cpu-pressure-export":    desc.CPUPressureExport,
+		"io-pressure-export":     desc.IOPressureExport,
+	} {
+		if e == service.PressureExportYes {
+			yes = append(yes, key)
+		}
+	}
+	if len(yes) == 0 {
+		return 0
+	}
+	sort.Strings(yes)
+	why := ""
+	switch p := filepath.Clean(desc.CgroupPath); {
+	case desc.CgroupPath == "" && desc.Slice == "":
+		why = "the service has no cgroup of its own (slice or cgroup)"
+	case desc.CgroupPath != "" && (p == "/sys/fs/cgroup" || strings.HasSuffix(filepath.Base(p), ".slice")):
+		why = fmt.Sprintf("cgroup = %s is not the service's alone", desc.CgroupPath)
+	default:
+		return 0
+	}
+	fmt.Fprintf(os.Stderr, "  WARNING [%s]: %s = yes exports nothing: %s\n", name, strings.Join(yes, ", "), why)
 	return 1
 }
 

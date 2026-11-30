@@ -101,7 +101,16 @@ service that need not be installed, so the daemon loads such a name
 without complaint and the setting then does nothing. Each name that
 resolves to no service file, init.d script or systemd unit is a
 warning (since 4.1.0): right for a service this host does not have,
-and the only sign of a typo.
+and the only sign of a typo. **upholds**, **propagates-reload-to** and
+**reload-propagated-from** are checked the same way (the last two since
+4.7.0).
+
+Settings that cannot take effect as written are warnings too (since
+4.7.0): a **job-timeout-action** without **job-timeout-sec**, which never
+fires; a **job-timeout-reboot-argument** whose **job-timeout-action** is
+not *reboot*; and a **memory-pressure-export** (or **cpu-**, **io-**) set
+to *yes* on a service with no cgroup of its own, or one whose **cgroup**
+is the root or a *.slice* directory, where nothing is exported.
 
 **consumer-of** is validated against the producer's service file:
 

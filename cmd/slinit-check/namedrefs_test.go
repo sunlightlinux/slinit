@@ -23,8 +23,11 @@ func TestCheckNamedRefs(t *testing.T) {
 		Conflicts: []string{"real"},
 		OnFailure: []string{"notfiy"},
 		ChainTo:   "real",
+
+		PropagatesReloadTo:   []string{"real", "cahce"},
+		ReloadPropagatedFrom: []string{"real"},
 	}
-	if n := checkNamedRefs(loader, "svc", desc); n != 2 {
-		t.Errorf("%d warnings, want 2 (rael, notfiy)", n)
+	if n := checkNamedRefs(loader, "svc", desc); n != 3 {
+		t.Errorf("%d warnings, want 3 (rael, notfiy, cahce)", n)
 	}
 }
