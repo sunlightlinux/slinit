@@ -1,0 +1,322 @@
+package main
+
+import (
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+
+	"github.com/sunlightlinux/slinit/internal/safepath"
+	"golang.org/x/sys/unix"
+)
+
+// POSIX ACLs for a/a+ and A/A+, written as the kernel's xattrs
+// (system.posix_acl_access, system.posix_acl_default) without libacl.
+
+const (
+	aclVersion  = 2
+	aclUserObj  = 0x01
+	aclUser     = 0x02
+	aclGroupObj = 0x04
+	aclGroup    = 0x08
+	aclMask     = 0x10
+	aclOther    = 0x20
+	aclNoID     = 0xFFFFFFFF
+
+	xattrACLAccess  = "system.posix_acl_access"
+	xattrACLDefault = "system.posix_acl_default"
+)
+
+type aclEntry struct {
+	tag  uint16
+	perm uint16
+	id   uint32
+	// execIfDir is a perm written with X: execute only on a directory or
+	// a file some class may already execute, decided per file.
+	execIfDir bool
+}
+
+// aclSpec is a/A's argument, split into the access and the default ACL.
+type aclSpec struct {
+	access, def []aclEntry
+}
+
+// parseACL reads tmpfiles.d(5)'s ACL text: comma-separated entries
+// [d[efault]:]TAG:QUALIFIER:PERMS, TAG u[ser], g[roup], m[ask] or
+// o[ther], QUALIFIER a name or number for u and g (empty for the owner's
+// and the group's own entry), PERMS of r, w, x, X and -.
+func parseACL(text string) (aclSpec, error) {
+	var spec aclSpec
+	for _, raw := range strings.Split(text, ",") {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			continue
+		}
+		f := strings.Split(raw, ":")
+		def := false
+		if len(f) == 4 && (f[0] == "d" || f[0] == "default") {
+			def, f = true, f[1:]
+		}
+		if len(f) == 2 && (f[0] == "m" || f[0] == "mask" || f[0] == "o" || f[0] == "other") {
+			f = []string{f[0], "", f[1]} // m::rwx may be written m:rwx
+		}
+		if len(f) != 3 {
+			return spec, fmt.Errorf("ACL entry %q is not TAG:QUALIFIER:PERMS", raw)
+		}
+		var e aclEntry
+		e.id = aclNoID
+		switch f[0] {
+		case "u", "user":
+			e.tag = aclUserObj
+			if f[1] != "" {
+				uid, err := lookupUID(f[1])
+				if err != nil {
+					return spec, err
+				}
+				e.tag, e.id = aclUser, uint32(uid)
+			}
+		case "g", "group":
+			e.tag = aclGroupObj
+			if f[1] != "" {
+				gid, err := lookupGID(f[1])
+				if err != nil {
+					return spec, err
+				}
+				e.tag, e.id = aclGroup, uint32(gid)
+			}
+		case "m", "mask":
+			e.tag = aclMask
+		case "o", "other":
+			e.tag = aclOther
+		default:
+			return spec, fmt.Errorf("ACL entry %q: unknown tag %q", raw, f[0])
+		}
+		if (e.tag == aclMask || e.tag == aclOther) && f[1] != "" {
+			return spec, fmt.Errorf("ACL entry %q: %s takes no qualifier", raw, f[0])
+		}
+		for _, c := range f[2] {
+			switch c {
+			case 'r':
+				e.perm |= 4
+			case 'w':
+				e.perm |= 2
+			case 'x':
+				e.perm |= 1
+			case 'X':
+				e.execIfDir = true
+			case '-':
+			default:
+				return spec, fmt.Errorf("ACL entry %q: bad permission %q", raw, c)
+			}
+		}
+		if def {
+			spec.def = append(spec.def, e)
+		} else {
+			spec.access = append(spec.access, e)
+		}
+	}
+	if len(spec.access) == 0 && len(spec.def) == 0 {
+		return spec, errors.New("empty ACL")
+	}
+	return spec, nil
+}
+
+// aclFromMode is the minimal ACL a mode stands for.
+func aclFromMode(mode uint32) []aclEntry {
+	return []aclEntry{
+		{tag: aclUserObj, perm: uint16(mode>>6) & 7, id: aclNoID},
+		{tag: aclGroupObj, perm: uint16(mode>>3) & 7, id: aclNoID},
+		{tag: aclOther, perm: uint16(mode) & 7, id: aclNoID},
+	}
+}
+
+func decodeACL(b []byte) ([]aclEntry, error) {
+	if len(b) < 4 || binary.LittleEndian.Uint32(b) != aclVersion || (len(b)-4)%8 != 0 {
+		return nil, errors.New("not a POSIX ACL")
+	}
+	var out []aclEntry
+	for off := 4; off < len(b); off += 8 {
+		out = append(out, aclEntry{
+			tag:  binary.LittleEndian.Uint16(b[off:]),
+			perm: binary.LittleEndian.Uint16(b[off+2:]),
+			id:   binary.LittleEndian.Uint32(b[off+4:]),
+		})
+	}
+	return out, nil
+}
+
+func encodeACL(es []aclEntry) []byte {
+	sort.SliceStable(es, func(i, j int) bool {
+		if es[i].tag != es[j].tag {
+			return es[i].tag < es[j].tag
+		}
+		return es[i].id < es[j].id
+	})
+	b := make([]byte, 4+8*len(es))
+	binary.LittleEndian.PutUint32(b, aclVersion)
+	for i, e := range es {
+		off := 4 + 8*i
+		binary.LittleEndian.PutUint16(b[off:], e.tag)
+		binary.LittleEndian.PutUint16(b[off+2:], e.perm)
+		binary.LittleEndian.PutUint32(b[off+4:], e.id)
+	}
+	return b
+}
+
+// mergeACL puts each entry of add into acl, replacing one with the same
+// tag and qualifier (a+'s modify).
+func mergeACL(acl, add []aclEntry) []aclEntry {
+	out := append([]aclEntry{}, acl...)
+next:
+	for _, a := range add {
+		for i := range out {
+			if out[i].tag == a.tag && out[i].id == a.id {
+				out[i] = a
+				continue next
+			}
+		}
+		out = append(out, a)
+	}
+	return out
+}
+
+// completeACL resolves X, adds the owner, group and other entries the
+// text left out from the file's mode (systemd's add_base_acls_if_needed),
+// and computes the mask an ACL with named entries needs (acl_calc_mask:
+// the union of the named entries and the group's), unless one was given
+// and recompute is false.
+func completeACL(es []aclEntry, mode uint32, recompute bool) []aclEntry {
+	// X executes on a directory, or when something may execute the file
+	// already or will by this ACL (systemd's parse_acl_cond_exec).
+	isDir := mode&unix.S_IFMT == unix.S_IFDIR
+	anyExec := mode&0o111 != 0
+	for _, e := range es {
+		anyExec = anyExec || e.tag != aclMask && e.perm&1 != 0
+	}
+	have := map[uint16]bool{}
+	out := make([]aclEntry, 0, len(es)+4)
+	for _, e := range es {
+		if e.execIfDir && (isDir || anyExec) {
+			e.perm |= 1
+		}
+		e.execIfDir = false
+		have[e.tag] = true
+		out = append(out, e)
+	}
+	for _, b := range aclFromMode(mode) {
+		if !have[b.tag] {
+			out = append(out, b)
+		}
+	}
+	if !have[aclUser] && !have[aclGroup] && !have[aclMask] {
+		return out
+	}
+	if have[aclMask] && !recompute {
+		return out
+	}
+	var mask uint16
+	kept := out[:0]
+	for _, e := range out {
+		switch e.tag {
+		case aclUser, aclGroup, aclGroupObj:
+			mask |= e.perm
+		}
+		if e.tag != aclMask {
+			kept = append(kept, e)
+		}
+	}
+	return append(kept, aclEntry{tag: aclMask, perm: mask, id: aclNoID})
+}
+
+// applyACL is a (set the ACL) and A (and below a directory), with + to
+// modify the ACL there instead of replacing it. The file is opened
+// without following a symlink and the xattr written through
+// /proc/self/fd, so the inode checked is the one changed. A file system
+// without ACLs skips the line, as systemd treats it.
+func applyACL(e entry, recursive bool) error {
+	spec, err := parseACL(e.arg)
+	if err != nil {
+		return err
+	}
+	pfd, name, err := safepath.OpenParent(e.path)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer unix.Close(pfd)
+	return aclAt(pfd, name, e.path, spec, e.plus, recursive)
+}
+
+func aclAt(dirfd int, name, path string, spec aclSpec, modify, recursive bool) error {
+	fd, err := unix.Openat(dirfd, name, unix.O_PATH|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err == unix.ENOENT {
+		return nil
+	}
+	if err != nil {
+		return &os.PathError{Op: "open", Path: path, Err: err}
+	}
+	defer unix.Close(fd)
+	var st unix.Stat_t
+	if err := unix.Fstat(fd, &st); err != nil {
+		return err
+	}
+	if st.Mode&unix.S_IFMT == unix.S_IFLNK {
+		return nil // a symlink has no ACL of its own
+	}
+	isDir := st.Mode&unix.S_IFMT == unix.S_IFDIR
+	inode := "/proc/self/fd/" + strconv.Itoa(fd)
+	set := func(attr string, add []aclEntry) error {
+		if len(add) == 0 {
+			return nil
+		}
+		base := []aclEntry(nil)
+		if modify {
+			buf := make([]byte, 4096)
+			if n, err := unix.Getxattr(inode, attr, buf); err == nil {
+				base, _ = decodeACL(buf[:n])
+			}
+			if base == nil && attr == xattrACLAccess {
+				base = aclFromMode(st.Mode)
+			}
+		}
+		acl := completeACL(mergeACL(base, add), st.Mode, modify)
+		if err := unix.Setxattr(inode, attr, encodeACL(acl), 0); err != nil {
+			if err == unix.EOPNOTSUPP || err == unix.ENOTSUP {
+				return errSkipped{fmt.Sprintf("%s: the file system has no ACLs", path)}
+			}
+			return &os.PathError{Op: "setxattr " + attr, Path: path, Err: err}
+		}
+		return nil
+	}
+	first := set(xattrACLAccess, spec.access)
+	if isDir {
+		if err := set(xattrACLDefault, spec.def); err != nil && first == nil {
+			first = err
+		}
+	}
+	if !recursive || !isDir {
+		return first
+	}
+	dfd, err := unix.Openat(fd, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return &os.PathError{Op: "open", Path: path, Err: err}
+	}
+	d := os.NewFile(uintptr(dfd), path)
+	names, rerr := d.Readdirnames(-1)
+	d.Close()
+	if rerr != nil {
+		return rerr
+	}
+	for _, n := range names {
+		if err := aclAt(fd, n, filepath.Join(path, n), spec, modify, true); err != nil && first == nil {
+			first = err
+		}
+	}
+	return first
+}

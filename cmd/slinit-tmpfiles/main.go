@@ -21,11 +21,12 @@
 //	x/X  accepted; there is no cleanup to exclude from
 //	p/c/b  make a FIFO, character or block device node
 //	h/H  set file attributes (chattr)
+//	a/A  set POSIX ACLs (setfacl)
 //
 // with the type modifiers (- + ~ ! = $; ^ skips), the ~ and : column
 // prefixes, and the specifiers (extra.go). Not implemented: age-based
 // cleanup (--clean pass), glob patterns, xattrs, ACLs, file attributes,
-// subvolumes, and the a/t/k types.
+// subvolumes, and the t/k types.
 package main
 
 import (
@@ -542,6 +543,8 @@ func apply(e entry) error {
 		return applyCopy(e)
 	case "h", "H":
 		return applyAttrs(e, e.kind == "H")
+	case "a", "A":
+		return applyACL(e, e.kind == "A")
 	case "p":
 		return applyNode(e, unix.S_IFIFO, 0)
 	case "c", "b":

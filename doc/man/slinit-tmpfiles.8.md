@@ -160,8 +160,20 @@ Supported types:
     directories are touched, never through a symlink; an attribute the
     file system cannot take skips the line with a message, as in systemd.
 
-Any other type (**a**, **A**, **t**, **T**, **k**, **K**) is an error for
-that line.
+**a** *path* — — — — *ACL*, **A** (since 4.6.0)
+:   Set the POSIX ACL, as **setfacl**(1): *ACL* is a comma-separated list
+    of [*d*[*efault*]*:*]*TAG*:*QUALIFIER*:*PERMS* (*u*, *g*, *m*, *o*; a
+    user or group name or number; *rwxX-*). **a** replaces the ACL, the
+    owner, group and other entries missing from it taken from the file's
+    mode; **a+** modifies the ACL there; a mask is computed when named
+    entries need one; *X* executes on a directory, or when the file or
+    the new ACL lets something execute. Default ACLs apply to
+    directories; **A** goes through everything below a directory. Written
+    through a descriptor, never through a symlink; a file system without
+    ACLs skips the line. The results match **setfacl** for the same
+    entries.
+
+Any other type (**t**, **T**, **k**, **K**) is an error for that line.
 
 # OPTIONS
 
