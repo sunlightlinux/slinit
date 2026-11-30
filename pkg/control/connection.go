@@ -1385,6 +1385,13 @@ func (c *Connection) handleReloadSignal(payload []byte) error {
 	var sig syscall.Signal
 	c.server.services.WithGraphLock(func() { sig = svc.Record().ReloadSignal() })
 
+	// reload-notify: the reload is over when the service says so, after
+	// the reload-command or the signal, whichever does the asking;
+	// slinitctl follows it in show's ReloadState. Noted before either
+	// runs, so a RELOADING=1 sent at once is not missed.
+	if svc.Record().ReloadNotify() {
+		svc.Record().NoteReloadSignalled()
+	}
 	// A reload-command runs first, and the reload-signal, if any, follows
 	// one that succeeded (see service/reload.go).
 	hasPID, err := c.server.services.RunReloadCommand(svc)
@@ -1400,11 +1407,6 @@ func (c *Connection) handleReloadSignal(payload []byte) error {
 		}
 	} else if sig == 0 {
 		return c.writePacket(RplyNAK, nil)
-	}
-	// reload-notify: the reload is over when the service says so;
-	// slinitctl follows it in show's ReloadState.
-	if svc.Record().ReloadNotify() {
-		svc.Record().NoteReloadSignalled()
 	}
 	return c.replySignal(svc, sig)
 }

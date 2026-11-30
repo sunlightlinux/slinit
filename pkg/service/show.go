@@ -67,7 +67,7 @@ func RenderShow(s Service) string {
 	pb("MarkedActive", sr.startExplicit)
 	pb("WaitingForDeps", sr.waitingForDeps)
 	pb("HaveConsole", sr.haveConsole)
-	if sr.reloadNotify {
+	if sr.reloadNotify.Load() {
 		p("ReloadNotify", "yes")
 		if rs := sr.ReloadState(); rs != "" {
 			p("ReloadState", rs)

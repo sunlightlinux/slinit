@@ -3139,6 +3139,7 @@ func (s *ProcessService) startProcess() error {
 	s.notifyStatus.Store("")
 	s.notifyErrno.Store(0)
 	s.notifyBusError.Store("")
+	s.resetReloadState()
 
 	// Set up output pipe based on log type
 	var outputPipe *os.File

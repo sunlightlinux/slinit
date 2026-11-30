@@ -702,7 +702,7 @@ type ServiceRecord struct {
 	// the CLOCK_MONOTONIC time (µs) the last reload-signal went out, and
 	// reloadState where that reload is (reload* constants); both are
 	// shared with the notify listener.
-	reloadNotify bool
+	reloadNotify atomic.Bool
 	reloadBegin  atomic.Int64
 	reloadState  atomic.Int32
 }
@@ -985,7 +985,7 @@ func (sr *ServiceRecord) OnNotify(msg process.NotifyMessage, fds []*os.File) {
 
 // handleNotify acts on a notify message from an allowed sender.
 func (sr *ServiceRecord) handleNotify(msg process.NotifyMessage, fds []*os.File) {
-	if sr.reloadNotify && (msg.Reloading || msg.Ready) {
+	if sr.reloadNotify.Load() && (msg.Reloading || msg.Ready) {
 		sr.noteReloadNotify(msg)
 	}
 	if msg.RestartReset {
@@ -2658,10 +2658,15 @@ const (
 )
 
 // SetReloadNotify sets reload-notify.
-func (sr *ServiceRecord) SetReloadNotify(b bool) { sr.reloadNotify = b }
+func (sr *ServiceRecord) SetReloadNotify(b bool) { sr.reloadNotify.Store(b) }
 
 // ReloadNotify reports reload-notify.
-func (sr *ServiceRecord) ReloadNotify() bool { return sr.reloadNotify }
+func (sr *ServiceRecord) ReloadNotify() bool { return sr.reloadNotify.Load() }
+
+// resetReloadState forgets a reload in progress: a new process has not
+// been asked to reload, and its startup READY=1 must not finish the
+// reload its predecessor died in.
+func (sr *ServiceRecord) resetReloadState() { sr.reloadState.Store(reloadNone) }
 
 // NoteReloadSignalled starts a reload-notify reload: called just before
 // the reload-signal is sent, so a RELOADING=1 the service sends at once

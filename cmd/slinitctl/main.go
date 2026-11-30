@@ -4892,9 +4892,12 @@ func waitReloadNotify(conn net.Conn, handle uint32, name string) error {
 				name, limit, keys["ReloadState"])
 		}
 		time.Sleep(50 * time.Millisecond)
-		keys = fetchShowKeys(conn, handle, "ReloadState")
-		if len(keys) == 0 {
+		keys = fetchShowKeys(conn, handle, "ReloadNotify", "ReloadState")
+		if keys["ReloadNotify"] != "yes" {
 			return fmt.Errorf("lost track of the reload of '%s'", name)
+		}
+		if keys["ReloadState"] == "" {
+			return fmt.Errorf("'%s' stopped or restarted before reporting its reload finished", name)
 		}
 	}
 	info("Reload of '%s' finished.\n", name)
