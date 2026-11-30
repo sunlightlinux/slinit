@@ -74,7 +74,9 @@ column](#reading-the-state-column).
 | `systemctl try-restart X` | `slinitctl try-restart X` (`condrestart`) | restarts only if started — what a package hook wants |
 | `systemctl enable X` | `slinitctl enable X` | **also starts it** — see difference 3 |
 | `systemctl disable X` | `slinitctl disable X` | removes the boot edge; stops it only if nothing else holds it up |
-| `systemctl daemon-reload` | `slinitctl reload-all` | |
+| `systemctl daemon-reload` | `slinitctl reload-all` | `slinitctl daemon-reload` is taken too |
+| `systemctl reload-or-restart X` / `try-reload-or-restart X` | the same | reload when the service has a reload, else restart; `try-` only if started |
+| `systemctl set-environment K=V` / `show-environment` | the same | `setenv-global` / `getallenv-global` |
 | `systemctl reload X` | `slinitctl reload-signal X` | needs `reload-signal =` on the service; with `reload-notify = yes` (Type=notify-reload) it waits for the reload to finish |
 | — | `slinitctl reload X` | re-read *this* service's description from disk |
 | `systemctl kill -s SIG X` | `slinitctl signal SIG X` | |
