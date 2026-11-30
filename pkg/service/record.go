@@ -647,6 +647,15 @@ type ServiceRecord struct {
 	// reaches STARTED or STOPPED.
 	jobTimeout      time.Duration
 	jobTimeoutTimer *time.Timer
+	// jobTimeoutAction is systemd's JobTimeoutAction=: the system
+	// action a job-timeout-sec that fires also takes, with
+	// jobTimeoutRebootArg for a reboot.
+	jobTimeoutAction    SystemAction
+	jobTimeoutRebootArg string
+	// jobTimeoutActed: this attempt's job timeout took
+	// job-timeout-action, which stands in for failure-action (systemd
+	// runs no FailureAction= for a job timeout). Cleared by a new start.
+	jobTimeoutActed bool
 
 	// oomPolicy is the action to take when the service's cgroup v2
 	// reports an OOM kill. OOMContinue (default) lets the kernel's
@@ -881,6 +890,12 @@ func (sr *ServiceRecord) SetJobTimeout(d time.Duration) { sr.jobTimeout = d }
 
 // JobTimeout returns the configured job-timeout duration.
 func (sr *ServiceRecord) JobTimeout() time.Duration { return sr.jobTimeout }
+
+// SetJobTimeoutAction records job-timeout-action and
+// job-timeout-reboot-argument.
+func (sr *ServiceRecord) SetJobTimeoutAction(a SystemAction, rebootArg string) {
+	sr.jobTimeoutAction, sr.jobTimeoutRebootArg = a, rebootArg
+}
 
 // SetRuntimeMax records the maximum total time the service may stay in
 // STARTED. A zero or negative duration disables the cap.
@@ -1381,10 +1396,24 @@ func (sr *ServiceRecord) armJobTimeoutTimer() {
 		set.logger.Error("Service '%s': job-timeout-sec (%s) elapsed, failing start",
 			name, d)
 		rec := svc.Record()
+		// job-timeout-action, as systemd's emergency_action for a job
+		// timeout: a failure with no exit status of its own (an exit
+		// gives 255). In place of failure-action, decided here so the
+		// stop below cannot race it. Not for a start the operator has
+		// since stopped (one that could not be interrupted is still
+		// STARTING), and not once a shutdown has begun, as
+		// failure-action is not.
+		act := rec.jobTimeoutAction
+		fire := act != ActionNone && rec.desired.Load() != StateStopped && !set.IsShuttingDown()
+		rec.jobTimeoutActed = fire
 		rec.stopReason = ReasonTimedOut
 		rec.startFailed = true
 		rec.UnrecoverableStop()
 		set.processQueuesLocked()
+		if fire {
+			set.logger.Error("Service '%s': job-timeout-action %s", name, act)
+			set.fireSystemAction(act, rec.jobTimeoutRebootArg, ExitStatusNoneOnFailure)
+		}
 	})
 	sr.jobTimeoutTimer = t
 }
@@ -1404,7 +1433,7 @@ func (sr *ServiceRecord) cancelJobTimeoutTimer() {
 // or when neither action is configured.
 // failure reports which of the two it is: the actions may be the same.
 func (sr *ServiceRecord) chooseStoppedAction(willRestart bool) (action SystemAction, failure bool) {
-	if willRestart || sr.services.IsShuttingDown() {
+	if willRestart || sr.services.IsShuttingDown() || sr.jobTimeoutActed {
 		return ActionNone, false
 	}
 	switch sr.stoppedAs() {
@@ -3867,6 +3896,7 @@ func (sr *ServiceRecord) initiateStart() {
 	// Arm the whole-job timer (JobTimeoutSec=): dep-wait + start-timeout
 	// combined. Disarmed when the service reaches STARTED / STOPPED so
 	// it never fires against a healthy service.
+	sr.jobTimeoutActed = false
 	sr.armJobTimeoutTimer()
 
 	if sr.startCheckDependencies() {

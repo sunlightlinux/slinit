@@ -405,7 +405,7 @@ func TestSystemdConditionDollarRoundTrip(t *testing.T) {
 
 func TestSystemdUnitStartLimitAndActions(t *testing.T) {
 	keys := []string{"restart-limit-", "start-limit-action", "failure-action", "success-action",
-		"reboot-argument", "job-timeout-sec"}
+		"reboot-argument", "job-timeout-"}
 	runSDUnitCases(t, []sdUnitCase{
 		{name: "interval span", lines: "StartLimitIntervalSec=5min", want: []string{"restart-limit-interval = 300"}},
 		{name: "interval old name", lines: "StartLimitInterval=10", want: []string{"restart-limit-interval = 10"}},
@@ -423,14 +423,17 @@ func TestSystemdUnitStartLimitAndActions(t *testing.T) {
 		{name: "invalid keeps the earlier", lines: "FailureAction=reboot\nFailureAction=bogus", want: []string{"failure-action = reboot"}, warn: "WARN:bogus"},
 		{name: "success action", lines: "SuccessAction=exit", want: []string{"success-action = exit"}, warn: "NOTE:stopped by hand"},
 		{name: "success none", lines: "SuccessAction=none", want: []string{"success-action = none"}},
-		{name: "reboot argument", lines: "RebootArgument=fw-update", want: []string{"reboot-argument = fw-update"}, warn: "NOTE:reboot(2)"},
-		{name: "reboot argument reset", lines: "RebootArgument=a\nRebootArgument=", warn: "NOTE:reboot(2)"},
-		{name: "reboot argument dollar", lines: "RebootArgument=a$b", want: []string{"reboot-argument = a$$b"}, warn: "NOTE:reboot(2)"},
+		{name: "reboot argument", lines: "RebootArgument=fw-update", want: []string{"reboot-argument = fw-update"}},
+		{name: "reboot argument reset", lines: "RebootArgument=a\nRebootArgument="},
+		{name: "reboot argument dollar", lines: "RebootArgument=a$b", want: []string{"reboot-argument = a$$b"}},
 		{name: "job timeout", lines: "JobTimeoutSec=2min", want: []string{"job-timeout-sec = 120"}, warn: "NOTE:marks it failed"},
 		{name: "job timeout infinity", lines: "JobTimeoutSec=infinity", want: []string{"job-timeout-sec = 0"}},
 		{name: "job timeout zero", lines: "JobTimeoutSec=0", want: []string{"job-timeout-sec = 0"}},
 		{name: "job running timeout", lines: "JobRunningTimeoutSec=10", warn: "NOTE:start-timeout"},
-		{name: "job timeout action", lines: "JobTimeoutAction=reboot-force", warn: "NOTE:failure-action"},
+		{name: "job timeout action", lines: "JobTimeoutAction=reboot-force", want: []string{"job-timeout-action = reboot"}, warn: "NOTE:stops the services first"},
+		{name: "job timeout action bad", lines: "JobTimeoutAction=kexec", warn: "WARN:no kexec action"},
+		{name: "job timeout reboot argument", lines: "JobTimeoutRebootArgument=a$b", want: []string{"job-timeout-reboot-argument = a$$b"}},
+		{name: "job timeout reboot argument reset", lines: "JobTimeoutRebootArgument=a\nJobTimeoutRebootArgument="},
 		{name: "survive final kill", lines: "SurviveFinalKillSignal=yes", warn: "NOTE:kill sweep"},
 		{name: "survive final kill default", lines: "SurviveFinalKillSignal=no"},
 		{name: "exit status", lines: "FailureActionExitStatus=3", want: []string{"failure-action-exit-status = 3"}},
@@ -445,7 +448,7 @@ func TestSystemdUnitActionsParse(t *testing.T) {
 	p := writeUnit(t, t.TempDir(), "probe.service", "[Unit]\n"+
 		"StartLimitIntervalSec=1min\nStartLimitBurst=4\nStartLimitAction=poweroff-immediate\n"+
 		"FailureAction=reboot\nSuccessAction=halt\nRebootArgument=x\nJobTimeoutSec=90s\n"+
-		"FailureActionExitStatus=7\n"+
+		"FailureActionExitStatus=7\nJobTimeoutAction=poweroff\nJobTimeoutRebootArgument=y\n"+
 		"[Service]\nExecStart=/bin/true\n")
 	desc, err := SystemdUnitToServiceDescription(p, "probe")
 	if err != nil {
@@ -463,6 +466,9 @@ func TestSystemdUnitActionsParse(t *testing.T) {
 	}
 	if desc.RebootArgument != "x" || desc.JobTimeoutSec != 90*time.Second {
 		t.Errorf("reboot argument %q, job timeout %v", desc.RebootArgument, desc.JobTimeoutSec)
+	}
+	if desc.JobTimeoutAction != service.ActionPoweroff || desc.JobTimeoutRebootArgument != "y" {
+		t.Errorf("job timeout action %v %q", desc.JobTimeoutAction, desc.JobTimeoutRebootArgument)
 	}
 }
 

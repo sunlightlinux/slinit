@@ -512,6 +512,10 @@ var KnownSettings = map[string]OperatorType{
 	"job-timeout-sec":            OpEquals,
 	"oom-policy":                 OpEquals,
 
+	// systemd JobTimeoutAction= / JobTimeoutRebootArgument=.
+	"job-timeout-action":          OpEquals,
+	"job-timeout-reboot-argument": OpEquals,
+
 	// systemd-style PSI pressure watches (cgroup v2). Both keys per
 	// resource are needed to arm the trigger: the *-watch key opts in,
 	// the *-threshold key sets the stall duration within a 2-second

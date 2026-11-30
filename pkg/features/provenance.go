@@ -238,6 +238,8 @@ var provenanceTable = []Feature{
 	{Name: "success-action-exit-status", Kind: KindDirective, Source: SourceSystemd, Category: CatLifecycle, Notes: "systemd SuccessActionExitStatus="},
 	{Name: "reload-notify", Kind: KindDirective, Source: SourceSystemd, Category: CatLifecycle, Notes: "systemd Type=notify-reload (RELOADING=1 / READY=1 reload handshake)"},
 	{Name: "socket-protocol", Kind: KindDirective, Source: SourceSystemd, Category: CatSocket, Notes: "systemd SocketProtocol= (Multipath TCP)"},
+	{Name: "job-timeout-action", Kind: KindDirective, Source: SourceSystemd, Category: CatLifecycle, Notes: "systemd JobTimeoutAction="},
+	{Name: "job-timeout-reboot-argument", Kind: KindDirective, Source: SourceSystemd, Category: CatLifecycle, Notes: "systemd JobTimeoutRebootArgument="},
 	{Name: "memory-pressure-watch", Kind: KindDirective, Source: SourceSystemd, Category: CatCgroup, Notes: "slinit arms the PSI trigger and emits an event; systemd's MemoryPressureWatch= is memory-pressure-export"},
 	{Name: "memory-pressure-export", Kind: KindDirective, Source: SourceSystemd, Category: CatCgroup, Notes: "systemd MemoryPressureWatch= (v254): $MEMORY_PRESSURE_WATCH/_WRITE for the service"},
 	{Name: "cpu-pressure-export", Kind: KindDirective, Source: SourceSystemd, Category: CatCgroup, Notes: "systemd CPUPressureWatch= (v261)"},

@@ -1037,14 +1037,33 @@ error. Repeat the line for several targets.
     systemd's **StartLimitAction=**.
 
 **job-timeout-sec**=*duration*
-:   Hard cap on how long a start or stop transition may take before
-    the transition is aborted and the service is forced into the
-    corresponding failure state. Distinct from **start-timeout** /
-    **stop-timeout**, which time out only the child process; this
-    covers the entire dependency-resolution + child-lifecycle window
-    (e.g. dependencies stuck in STARTING, ready-notification never
-    received). `0` (default) disables. Mirrors systemd's
-    **JobTimeoutSec=**.
+:   Hard cap on how long a start may take, from the moment it is asked
+    for until the service is STARTED, before the start is aborted and
+    the service stopped as failed (so **failure-action** runs, unless
+    **job-timeout-action** takes its place).
+    Distinct from **start-timeout**, which times out only the start
+    command; this covers the whole start, the wait for dependencies
+    included (dependencies stuck in STARTING, a readiness notification
+    never received). A stop is bounded by **stop-timeout** only. `0`
+    (default) disables. systemd's **JobTimeoutSec=**, which cancels the
+    job and leaves the unit as it is rather than failing it.
+
+**job-timeout-action**=*action* (since 4.7.0)
+:   systemd's **JobTimeoutAction=**: the system action (the values of
+    **failure-action**) taken when **job-timeout-sec** fires, in place
+    of the **failure-action** the failed start would take (systemd runs
+    no **FailureAction=** for a job timeout either); **on-failure** and
+    **restart** still see a failed start. It counts as a failure without
+    an exit status of its own: *exit* exits 255 unless another action
+    set a status. Not taken for a start the operator has stopped in the
+    meantime, nor once a shutdown has begun. Without
+    **job-timeout-sec** it never fires, and a stop never does: the
+    timeout bounds only a start.
+
+**job-timeout-reboot-argument**=*string* (since 4.7.0)
+:   systemd's **JobTimeoutRebootArgument=**: the argument a *reboot*
+    **job-timeout-action** passes to the kernel, as **reboot-argument**
+    does for **failure-action**.
 
 **restart-randomized-delay**=*duration*
 :   Additive jitter drawn uniformly from *[0, N)* added to the

@@ -736,8 +736,7 @@ func lcRebootArgument(cfg *SystemdConfig, key, val string) []SystemdWarning {
 		if v == "" {
 			return "", nil, nil
 		}
-		return strings.ReplaceAll(v, "$", "$$"), []SystemdWarning{{"NOTE", "RebootArgument= → reboot-argument; " +
-			"slinit logs it but does not pass it to reboot(2) yet"}}, nil
+		return strings.ReplaceAll(v, "$", "$$"), nil, nil
 	}})...)
 }
 

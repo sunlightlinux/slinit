@@ -26,6 +26,14 @@ verified with `git tag -v`.
 
 ### Added
 
+- **`job-timeout-action` and `job-timeout-reboot-argument`**: systemd's
+  `JobTimeoutAction=` and `JobTimeoutRebootArgument=`, the system
+  action (reboot, poweroff, halt, exit) a `job-timeout-sec` that fires
+  takes in place of `failure-action` (systemd runs no `FailureAction=`
+  for a job timeout), with its own reboot argument; an `exit` gives 255,
+  as a failure without a status. A start the operator has stopped in
+  the meantime takes none. The unit converter maps both, where it
+  reported them as having no equivalent.
 - **`memory-pressure-export`, `cpu-pressure-export`,
   `io-pressure-export`**: systemd's `MemoryPressureWatch=`,
   `CPUPressureWatch=` and `IOPressureWatch=`. A service with a cgroup
@@ -46,6 +54,13 @@ verified with `git tag -v`.
   `*PressureThresholdSec=` to `*-pressure-threshold`. `slinitctl show`
   prints `MemoryPressureWatch=` and `MemoryPressureThresholdUSec=` (and
   the CPU and IO ones) when set.
+
+### Fixed
+
+- **The unit converter said `RebootArgument=` was not passed to the
+  kernel.** It has been, through `LINUX_REBOOT_CMD_RESTART2`, since
+  4.1.0; the NOTE is gone. slinit-service(5) said `job-timeout-sec`
+  bounds a stop as well as a start; it bounds only a start.
 
 ## [4.6.0] — 2026-11-30
 

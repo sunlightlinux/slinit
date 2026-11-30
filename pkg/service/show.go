@@ -120,6 +120,12 @@ func RenderShow(s Service) string {
 	if sr.jobTimeout > 0 {
 		p("JobTimeoutUSec", strconv.FormatInt(sr.jobTimeout.Microseconds(), 10))
 	}
+	if sr.jobTimeoutAction != ActionNone {
+		p("JobTimeoutAction", sr.jobTimeoutAction.String())
+	}
+	if sr.jobTimeoutRebootArg != "" {
+		p("JobTimeoutRebootArgument", sr.jobTimeoutRebootArg)
+	}
 	if sr.runtimeMax > 0 {
 		p("RuntimeMaxUSec", strconv.FormatInt(sr.runtimeMax.Microseconds(), 10))
 	}

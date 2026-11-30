@@ -619,6 +619,11 @@ type ServiceDescription struct {
 	// whole start job (dep-wait + own start-timeout). Fires even when
 	// start-timeout=0 or the graph is stuck waiting.
 	JobTimeoutSec time.Duration
+	// JobTimeoutAction is systemd's JobTimeoutAction=, the system
+	// action job-timeout-sec firing also takes, with its own reboot
+	// argument (JobTimeoutRebootArgument=).
+	JobTimeoutAction         service.SystemAction
+	JobTimeoutRebootArgument string
 
 	// OOMPolicy controls how slinit reacts when the service's cgroup v2
 	// reports an OOM kill. Continue lets the kernel proceed unattended;
@@ -2012,6 +2017,14 @@ func applySetting(desc *ServiceDescription, setting, value string, op OperatorTy
 			return fmt.Errorf("job-timeout-sec must be >= 0")
 		}
 		desc.JobTimeoutSec = d
+	case "job-timeout-action":
+		act, err := service.ParseSystemAction(strings.TrimSpace(value))
+		if err != nil {
+			return fmt.Errorf("job-timeout-action: %w", err)
+		}
+		desc.JobTimeoutAction = act
+	case "job-timeout-reboot-argument":
+		desc.JobTimeoutRebootArgument = expandEnvVars(value, serviceArg)
 	case "oom-policy":
 		p, err := service.ParseOOMPolicy(strings.TrimSpace(value))
 		if err != nil {

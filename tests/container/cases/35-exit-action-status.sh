@@ -6,7 +6,9 @@
 # ran on.
 #
 # A failure with no status to pass on (the command does not exist) is
-# 255, never success, as systemd's EXIT_EXCEPTION.
+# 255, never success, as systemd's EXIT_EXCEPTION. So is
+# job-timeout-action = exit (systemd's JobTimeoutAction=, since 4.7.0)
+# for a start that never reports ready.
 #
 # The boot keeps a long-running workload, so the container's exit code
 # can only come from the action, not from a workload that finished.
@@ -22,7 +24,10 @@ failure-action-exit-status = 42:::42" \
     "sleep 1; exit 3:::failure-action = exit:::3" \
     "sleep 1; exit 0:::success-action = exit
 success-action-exit-status = 5:::5" \
-    "/nonexistent:::failure-action = exit:::255"; do
+    "/nonexistent:::failure-action = exit:::255" \
+    "exec sleep 600:::ready-notification = pipevar:READY_FD
+job-timeout-sec = 2s
+job-timeout-action = exit:::255"; do
     cmd=${round%%:::*}
     rest=${round#*:::}
     actions=${rest%%:::*}

@@ -2384,6 +2384,7 @@ func applyToService(svc service.Service, desc *ServiceDescription) {
 	rec.SetRuntimeMax(desc.RuntimeMaxSec)
 	rec.SetRuntimeMaxExtra(desc.RuntimeRandomizedExtra)
 	rec.SetJobTimeout(desc.JobTimeoutSec)
+	rec.SetJobTimeoutAction(desc.JobTimeoutAction, desc.JobTimeoutRebootArgument)
 	rec.SetOOMPolicy(desc.OOMPolicy)
 	rec.SetPSIMemoryWatch(desc.MemoryPressureWatch, desc.MemoryPressureThreshold)
 	rec.SetPSICPUWatch(desc.CPUPressureWatch, desc.CPUPressureThreshold)

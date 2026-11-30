@@ -188,7 +188,6 @@ func TestSystemdLifecycleMappings(t *testing.T) {
 		{name: "exit-force", unit: "StartLimitAction=exit-force", want: []string{"start-limit-action = exit"}},
 		{name: "action bad", unit: "FailureAction=", none: []string{"failure-action"}, warn: []string{"WARN", "FailureAction"}},
 		{name: "reboot argument", unit: "RebootArgument=a$b %n", want: []string{"reboot-argument = a$$b lc.service"},
-			warn:  []string{"NOTE", "reboot(2)"},
 			check: func(d *ServiceDescription) error { return lcEq("RebootArgument", d.RebootArgument, "a$b lc.service") }},
 
 		// Runtime limit.

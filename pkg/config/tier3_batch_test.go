@@ -1,8 +1,11 @@
 package config
 
 import (
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/sunlightlinux/slinit/pkg/service"
 )
 
 func TestParseJobTimeoutSec(t *testing.T) {
@@ -51,5 +54,20 @@ slice = system.slice
 	}
 	if desc.Slice != "system.slice" {
 		t.Errorf("Slice: got %q, want system.slice", desc.Slice)
+	}
+}
+
+func TestParseJobTimeoutAction(t *testing.T) {
+	desc, err := Parse(strings.NewReader("type = process\ncommand = /bin/true\njob-timeout-sec = 30s\n"+
+		"job-timeout-action = reboot\njob-timeout-reboot-argument = fw-update\n"), "svc", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if desc.JobTimeoutAction != service.ActionReboot || desc.JobTimeoutRebootArgument != "fw-update" {
+		t.Errorf("got %v %q", desc.JobTimeoutAction, desc.JobTimeoutRebootArgument)
+	}
+	if _, err := Parse(strings.NewReader("type = process\ncommand = /bin/true\njob-timeout-action = explode\n"), "svc", "test"); err == nil ||
+		!strings.Contains(err.Error(), "job-timeout-action") {
+		t.Errorf("bad action: %v", err)
 	}
 }

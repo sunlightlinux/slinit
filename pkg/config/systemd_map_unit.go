@@ -159,15 +159,15 @@ func init() {
 	registerUnit("StartLimitAction", sdRule{key: "start-limit-action", conv: sdEmergencyAction})
 	registerUnit("FailureAction", sdRule{key: "failure-action", conv: sdEmergencyAction})
 	registerUnit("SuccessAction", sdRule{key: "success-action", conv: sdSuccessAction})
-	registerUnit("RebootArgument", sdRule{custom: sdRebootArgument})
+	registerUnit("RebootArgument", sdRule{custom: sdRebootArgumentAs("reboot-argument")})
 	registerUnit("JobTimeoutSec", sdRule{key: "job-timeout-sec", conv: sdJobTimeout})
 
 	registerUnit("FailureActionExitStatus", sdRule{custom: sdActionExitStatus})
 	registerUnit("SuccessActionExitStatus", sdRule{custom: sdActionExitStatus})
 	sdUnitNoEquivalent["JobRunningTimeoutSec"] = sdGap{why: "slinit has no timeout that starts when the start job begins to run; " +
 		"start-timeout bounds the start command, job-timeout-sec the whole start including the wait for dependencies"}
-	sdUnitNoEquivalent["JobTimeoutAction"] = sdGap{why: "a job-timeout-sec that fires fails the service, so failure-action is what runs then"}
-	sdUnitNoEquivalent["JobTimeoutRebootArgument"] = sdGap{why: "slinit has no job-timeout action to pass it to"}
+	registerUnit("JobTimeoutAction", sdRule{key: "job-timeout-action", conv: sdEmergencyAction})
+	registerUnit("JobTimeoutRebootArgument", sdRule{custom: sdRebootArgumentAs("job-timeout-reboot-argument")})
 	sdUnitNoEquivalent["SurviveFinalKillSignal"] = sdGap{why: "slinit's final kill sweep at shutdown spares no process; " +
 		"its survive-final-kill-signal setting is something else (it skips the SIGKILL when a stop times out)"}
 
@@ -1106,25 +1106,29 @@ func sdActionExitStatus(cfg *SystemdConfig, key, val string) []SystemdWarning {
 	return nil
 }
 
-// sdRebootArgument is RebootArgument=: specifiers are expanded, as
+// sdRebootArgumentAs maps RebootArgument= (or JobTimeoutRebootArgument=)
+// onto slinitKey: specifiers are expanded, as
 // config_parse_reboot_parameter does, and an empty value clears it.
-func sdRebootArgument(cfg *SystemdConfig, key, val string) []SystemdWarning {
-	v := strings.TrimSpace(trimQuotes(val))
-	if v == "" {
-		cfg.dropMapped("reboot-argument")
+// slinit passes it to reboot(2) as systemd does (since 4.1.0), so there
+// is nothing to note.
+func sdRebootArgumentAs(slinitKey string) func(cfg *SystemdConfig, key, val string) []SystemdWarning {
+	return func(cfg *SystemdConfig, key, val string) []SystemdWarning {
+		v := strings.TrimSpace(trimQuotes(val))
+		if v == "" {
+			cfg.dropMapped(slinitKey)
+			return nil
+		}
+		v, w := expandSpecifiers(cfg, key, v)
+		if len(w) > 0 {
+			return []SystemdWarning{{"WARN", fmt.Sprintf("[Unit] %s=%s ignored: it uses a specifier slinit cannot expand", key, val)}}
+		}
+		out := strings.ReplaceAll(v, "$", "$$")
+		if err := validateSlinitSetting(slinitKey, out); err != nil {
+			return []SystemdWarning{{"WARN", fmt.Sprintf("[Unit] %s=%s ignored: %v", key, val, err)}}
+		}
+		cfg.setMapped(slinitKey, out)
 		return nil
 	}
-	v, w := expandSpecifiers(cfg, key, v)
-	if len(w) > 0 {
-		return []SystemdWarning{{"WARN", fmt.Sprintf("[Unit] %s=%s ignored: it uses a specifier slinit cannot expand", key, val)}}
-	}
-	out := strings.ReplaceAll(v, "$", "$$")
-	if err := validateSlinitSetting("reboot-argument", out); err != nil {
-		return []SystemdWarning{{"WARN", fmt.Sprintf("[Unit] %s=%s ignored: %v", key, val, err)}}
-	}
-	cfg.setMapped("reboot-argument", out)
-	return []SystemdWarning{{"NOTE", fmt.Sprintf(
-		"%s=%s mapped to reboot-argument, which slinit records but does not pass to reboot(2) yet", key, val)}}
 }
 
 // sdJobTimeout: JobTimeoutSec= takes a time span, 0 and "infinity"
