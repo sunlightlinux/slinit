@@ -293,3 +293,31 @@ func goPattern(c string) string {
 	}
 	return b.String()
 }
+
+// globMatches reports whether path matches the brace-free absolute
+// pattern pat component by component, as fnmatch(3) with FNM_PATHNAME
+// and FNM_PERIOD, which systemd-tmpfiles' find_glob uses: a wildcard
+// matches within one component, and a leading dot only literally.
+func globMatches(pat, path string) bool {
+	pc := strings.Split(strings.Trim(pat, "/"), "/")
+	nc := strings.Split(strings.Trim(path, "/"), "/")
+	if len(pc) != len(nc) {
+		return false
+	}
+	for i, c := range pc {
+		n := nc[i]
+		if !isGlob(c) {
+			if unquoteGlob(c) != n {
+				return false
+			}
+			continue
+		}
+		if n == "" || n[0] == '.' && !strings.HasPrefix(c, ".") && !strings.HasPrefix(c, `\.`) {
+			return false
+		}
+		if ok, err := filepath.Match(goPattern(c), n); err != nil || !ok {
+			return false
+		}
+	}
+	return true
+}

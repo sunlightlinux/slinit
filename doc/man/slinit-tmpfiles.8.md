@@ -99,7 +99,8 @@ Supported types:
 
 **D** *path* *mode* *uid* *gid* *age*
 :   Remove the directory and everything in it, then create it as
-    **d** does.
+    **d** does. With **\--create** it is **d**; with **\--remove** only
+    what is in it is removed.
 
 **L** *path* — — — — *arg*
 :   Create *path* as a symlink pointing at *arg*. An existing *path*
@@ -222,7 +223,7 @@ reported and not expanded.
 :   **systemd-tmpfiles**' own form, for package scripts. In it, as
     there, a line marked **!** applies only with **\--boot**, and nothing
     is removed: **r** and **R** are skipped and **D** does not wipe (that
-    is systemd's **\--remove**). The bare **slinit-tmpfiles** applies
+    is **\--remove**). The bare **slinit-tmpfiles** applies
     every line, as it always has. Options go before the files. *CONFIG*
     names files to apply instead of all of them: a path, or a basename
     looked up in the directories (either form), or **-** for standard
@@ -232,8 +233,28 @@ reported and not expanded.
 :   Only the lines whose path is under a **\--prefix**, and none under an
     **\--exclude-prefix**; each may be repeated.
 
-**\--remove**, **\--clean**
-:   Refused (exit 2): there is no removal pass and no age-based cleanup.
+**\--remove** [**\--create**] [**\--boot**] [*CONFIG*...] (since 4.6.0)
+:   systemd-tmpfiles' removal pass: the **r** and **R** paths are removed
+    and what is in each **D** directory goes; the directory itself is
+    neither created nor re-moded, and a symlink at its path is refused
+    (systemd would empty the link's target); an **R** path that is a
+    symlink or a file is removed itself.
+    As systemd's cleanup does, the removal below a **D** or **R**
+    directory leaves: a path another line names (literally or by a glob,
+    **x** and **X** included) with what is below it; a mount point; a
+    file with the sticky bit; a socket a process has bound; a device
+    node; what another process holds a BSD lock on; anything more than
+    256 levels down; and, when the directory is itself a mount's root,
+    a root-owned **lost+found**, **.journal**, **aquota.user** and
+    **aquota.group**. **R** then removes the directory unless something
+    stayed in it. A **D** whose path an earlier line already creates is
+    not emptied, and **-** does not excuse a failure here. Every other
+    line does nothing. With **\--create** too, every line's
+    removal runs before any line's creation, as in systemd. **!** lines
+    need **\--boot**, as with **\--create**.
+
+**\--clean**
+:   Refused (exit 2): there is no age-based cleanup.
 
 **-h**, **\--help**
 :   Print a usage summary and exit.

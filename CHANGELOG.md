@@ -140,8 +140,14 @@ description linked to /dev/null is a mask (see Changed), and
   as the kernel's xattrs, no libacl) (the last two are what `kmod
   static-nodes --format=tmpfiles` writes) and the %-specifiers are new.
   Every snippet in an openSUSE /usr/lib/tmpfiles.d now parses.
-  systemd-tmpfiles' command line (`--create [--boot] [CONFIG...]`,
-  `--prefix`, `--exclude-prefix`) is taken too.
+  systemd-tmpfiles' command line (`--create`, `--remove` and both
+  together, `--boot`, `[CONFIG...]`, `--prefix`, `--exclude-prefix`) is
+  taken too. `--remove` removes the `r` and `R` paths and empties the
+  `D` directories, leaving each directory itself as it is, with
+  systemd's cleanup rules (what another line or an `x` names, mount
+  points, sticky files, live sockets, device nodes and locked files
+  stay); with `--create` every removal runs before any creation, as in
+  systemd.
 
 ### Added
 

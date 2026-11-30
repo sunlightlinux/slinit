@@ -29,6 +29,11 @@
 // prefixes, the specifiers (extra.go) and globs (glob.go; r and R keep
 // their path literal). Not implemented: age-based cleanup (the --clean
 // pass) and btrfs subvolumes.
+//
+// The bare slinit-tmpfiles applies every line in order. systemd's
+// --create and --remove split it: --remove removes r and R paths and
+// empties D directories, --create does the rest (D as d), and with both
+// every removal runs before any creation.
 package main
 
 import (
@@ -86,6 +91,13 @@ type entry struct {
 	// bits (maskMode); :MODE, :USER and :GROUP apply only to an inode
 	// this run creates.
 	maskMode, modeOnCreate, uidOnCreate, gidOnCreate bool
+	// removePass: a D or R line in --remove's pass, which removes what
+	// is in the directory as systemd's dir_cleanup does (remove.go); D
+	// neither creates nor adjusts it then.
+	removePass bool
+	// keep, with removePass: a path inside the directory another line
+	// names, which the removal leaves alone.
+	keep func(path string) bool
 }
 
 // forExisting is e as it applies to an inode that was already there: the
@@ -153,19 +165,19 @@ func main() {
 	// --boot; the bare slinit form applies every line, as before.
 	create := flag.Bool("create", false, "systemd-tmpfiles form: create and adjust (lines marked ! only with --boot)")
 	boot := flag.Bool("boot", false, "with --create, also apply the lines marked !")
-	remove := flag.Bool("remove", false, "not supported")
+	remove := flag.Bool("remove", false, "systemd-tmpfiles form: remove (r, R) and empty D directories (lines marked ! only with --boot)")
 	clean := flag.Bool("clean", false, "not supported")
 	var prefixes, excludes multiFlag
 	flag.Var(&prefixes, "prefix", "only paths under this prefix (repeatable)")
 	flag.Var(&excludes, "exclude-prefix", "skip paths under this prefix (repeatable)")
 	flag.Parse()
-	if *remove || *clean {
-		fmt.Fprintln(os.Stderr, "slinit-tmpfiles: --remove and --clean are not supported (no removal or age-based cleanup pass)")
+	if *clean {
+		fmt.Fprintln(os.Stderr, "slinit-tmpfiles: --clean is not supported (no age-based cleanup pass)")
 		os.Exit(2)
 	}
-	skipBoot := *create && !*boot
-	if *boot && !*create {
-		fmt.Fprintln(os.Stderr, "slinit-tmpfiles: --boot goes with --create")
+	skipBoot := (*create || *remove) && !*boot
+	if *boot && !*create && !*remove {
+		fmt.Fprintln(os.Stderr, "slinit-tmpfiles: --boot goes with --create or --remove")
 		os.Exit(2)
 	}
 	// Go's flag parsing stops at the first argument that is not an
@@ -221,6 +233,7 @@ func main() {
 	sort.Strings(names)
 
 	var applied, failed int
+	var all []entry
 	for _, name := range names {
 		file := confs[name]
 		entries, bad, err := parseFile(file, os.Stderr)
@@ -234,16 +247,26 @@ func main() {
 			if (skipBoot && e.boot) || !underPrefixes(e.path, prefixes, excludes) {
 				continue
 			}
-			if *create {
-				// --create creates and adjusts, as systemd's: removing
-				// (r, R) and D's wipe belong to --remove, which a package
-				// script running --create must not get.
-				if e.kind == "r" || e.kind == "R" {
+			all = append(all, e)
+		}
+	}
+	keep := otherLines(all)
+	first := firstLines(all)
+	for _, p := range passes(*create, *remove) {
+		for _, e := range all {
+			e, ok := forPass(e, p)
+			if !ok {
+				continue
+			}
+			if e.removePass {
+				if k := first[filepath.Clean(e.path)]; e.kind == "D" && k != "D" {
+					// systemd ignores a second line creating the same
+					// path ("Duplicate line"); a D after a d does not
+					// empty what the d keeps.
+					fmt.Fprintf(os.Stderr, "slinit-tmpfiles: D %s: an earlier %s line has this path; not emptying it\n", e.path, k)
 					continue
 				}
-				if e.kind == "D" {
-					e.kind = "d"
-				}
+				e.keep = keep
 			}
 			if *dryRun {
 				// What a glob would act on, as apply expands it.
@@ -254,6 +277,10 @@ func main() {
 					}
 					continue
 				}
+				if e.removePass && e.kind == "D" {
+					fmt.Printf("would empty %s\n", e.path)
+					continue
+				}
 				fmt.Printf("would %s %s\n", e.kind, e.path)
 				continue
 			}
@@ -262,7 +289,7 @@ func main() {
 				switch {
 				case errors.As(err, &skip):
 					fmt.Fprintf(os.Stderr, "slinit-tmpfiles: %s %s: skipped: %v\n", e.kind, e.path, err)
-				case e.allowFail && e.kind != "r" && e.kind != "R":
+				case e.allowFail && p != passRemove && e.kind != "r" && e.kind != "R":
 					// '-': reported, not counted — in the create pass
 					// only, as systemd-tmpfiles tolerates it.
 					fmt.Fprintf(os.Stderr, "slinit-tmpfiles: %s %s: %v (ignored: '-')\n", e.kind, e.path, err)
@@ -280,6 +307,108 @@ func main() {
 	}
 	if failed > 0 {
 		os.Exit(1)
+	}
+}
+
+// pass is one of systemd-tmpfiles' phases: everything (the bare
+// slinit-tmpfiles), --remove's, or --create's.
+type pass int
+
+const (
+	passAll pass = iota
+	passRemove
+	passCreate
+)
+
+// passes is the order the phases run in. With --create and --remove
+// together every line's removal comes before any line's creation, as
+// systemd-tmpfiles runs PHASE_REMOVE_AND_CLEAN over all items before
+// PHASE_CREATE: a D emptied after another line created something in it
+// would lose it.
+func passes(create, remove bool) []pass {
+	switch {
+	case create && remove:
+		return []pass{passRemove, passCreate}
+	case remove:
+		return []pass{passRemove}
+	case create:
+		return []pass{passCreate}
+	}
+	return []pass{passAll}
+}
+
+// forPass is what a line does in pass p, and whether it does anything.
+// --remove removes r and R paths and empties D directories, without
+// creating or re-moding them; --create does the rest, D as d. The
+// removal a package script running --create must not get is --remove's.
+func forPass(e entry, p pass) (entry, bool) {
+	removing := e.kind == "r" || e.kind == "R"
+	switch p {
+	case passRemove:
+		if e.kind == "D" || e.kind == "R" {
+			e.removePass = true
+			return e, true
+		}
+		return e, removing
+	case passCreate:
+		if removing {
+			return e, false
+		}
+		if e.kind == "D" {
+			e.kind = "d"
+		}
+	}
+	return e, true
+}
+
+// createKinds are the types that create their path; two of them on one
+// path conflict, and systemd-tmpfiles keeps the first.
+const createKinds = "fFdDvqQpLcbCrR"
+
+// firstLines maps each literal path to the type of the first line that
+// creates it.
+func firstLines(all []entry) map[string]string {
+	m := map[string]string{}
+	for _, e := range all {
+		if !strings.Contains(createKinds, e.kind) {
+			continue
+		}
+		p := filepath.Clean(e.path)
+		if _, ok := m[p]; !ok {
+			m[p] = e.kind
+		}
+	}
+	return m
+}
+
+// otherLines reports a path some line names, literally or through a
+// glob (x and X included): emptying a D directory leaves it and what is
+// below it, as systemd's dir_cleanup skips a path with "a separate
+// entry" or "a separate glob".
+func otherLines(all []entry) func(string) bool {
+	lit := map[string]bool{}
+	var globs []string
+	for _, e := range all {
+		if isGlob(e.path) {
+			// Simplified as systemd's path_simplify does every path:
+			// /tmp//foo* is /tmp/foo*.
+			for _, g := range expandBraces(e.path) {
+				globs = append(globs, filepath.Clean(g))
+			}
+			continue
+		}
+		lit[filepath.Clean(e.path)] = true
+	}
+	return func(p string) bool {
+		if lit[p] {
+			return true
+		}
+		for _, g := range globs {
+			if globMatches(g, p) {
+				return true
+			}
+		}
+		return false
 	}
 }
 
@@ -699,6 +828,9 @@ func applyOne(e entry) error {
 		// directory otherwise, as systemd-tmpfiles falls back to.
 		return applyDir(e, false)
 	case "D":
+		if e.removePass {
+			return emptyDir(e)
+		}
 		return applyDir(e, true)
 	case "e":
 		return applyAdjust(e)
@@ -740,6 +872,9 @@ func applyOne(e entry) error {
 	case "r":
 		return applyRemove(e, false)
 	case "R":
+		if e.removePass {
+			return removeTree(e)
+		}
 		return applyRemove(e, true)
 	case "z":
 		return applyChown(e, false)
