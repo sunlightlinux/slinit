@@ -112,5 +112,18 @@ func (m *manager) SetUserLinger(sender dbus.Sender, uid uint32, b bool, interact
 	if props != nil {
 		setPropIfChanged(props, userIface, "Linger", b)
 	}
+	// A lingering user's service manager runs whether they are logged
+	// in or not, as systemd starts it on enable-linger; on
+	// disable-linger it goes the way of a last logout once they have no
+	// session (usermanager.go).
+	if b {
+		m.startLingerUserManager(uid, name)
+	} else {
+		sessionMu.Lock()
+		if !userHasOtherSessionsLocked(uid, "") {
+			m.userManagerLastSessionGone(uid, name)
+		}
+		sessionMu.Unlock()
+	}
 	return nil
 }

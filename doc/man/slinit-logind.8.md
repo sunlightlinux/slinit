@@ -251,9 +251,13 @@ nothing read them.
     *WallMessage* text is not handed to PID 1 with a scheduled shutdown;
     PID 1's own countdown broadcast is sent either way.
 
-**ReserveVT**=, **UserStopDelaySec**=
-:   Not used: slinit has no autovt service to reserve a terminal for, and
-    no per-user manager to stop.
+**UserStopDelaySec**=
+:   How long a user's service manager outlives their last session before
+    it is stopped (since 4.8.0; default 10 seconds, as systemd; *infinity*
+    never stops it). See **User service manager**.
+
+**ReserveVT**=
+:   Not used: slinit has no autovt service to reserve a terminal for.
 
 ## Linger
 
@@ -262,13 +266,54 @@ systemd keeps it, an empty file per user under
 */var/lib/systemd/linger*; elogind's */var/lib/elogind/linger* is read
 too, and disabling removes the user from both (since 4.6.0; before, the
 call answered success and kept nothing). The user's *Linger* property
-reports it. No per-user service manager is started for a lingering user;
-lingering exempts the user from **RemoveIPC**.
+reports it. A lingering user's service manager, where the system has
+one, runs from boot and is not stopped at their last logout (see **User
+service manager**); lingering also exempts the user from **RemoveIPC**.
 
 The file descriptor *CreateSession* returns is a placeholder, as it is in
 systemd since v258: a session no longer ends when it is closed. Before
 3.16 it was the read end of a FIFO under */run/slinit-logind/sessions*,
 which nothing watched.
+
+## User service manager
+
+systemd-logind has PID 1 start *user@UID.service*, the user's own
+service manager, for their first session, and stop it once their last
+session has been gone **UserStopDelaySec**. slinit-logind does the same
+with the slinit service *user-manager@UID* (since 4.8.0): for the first
+session of the classes systemd starts it for (*user*, *user-early*,
+*greeter*, *lock-screen*, *background*), for a session promoted from
+*user-incomplete* to *user*, for a lingering user at its start and on
+**loginctl enable-linger**, with the user's runtime directory made
+first. As systemd picks a light class for them by default, a system
+account (uid 999 and below) gets none for a *background* session (cron)
+or a non-graphical *user* one (**su**, **ssh**); root gets one for a
+*user* session (systemd's *user-early*). A login within the delay keeps
+it, and so does a session still open when the delay runs out. The calls
+go to PID 1 through **slinitctl**, which is not waited for:
+*CreateSession* answers at once. Those of one user are made one at a
+time, each checking when it runs that it is still wanted, so a start
+and a stop cannot overtake each other. A stop still waiting when
+slinit-logind restarts is lost: the manager then stays until the user's
+next logout.
+
+What *user-manager@UID* runs is the system's to provide, as the service
+file *user-manager* (a template's file is its base name, as in dinit;
+*user* would collide with the *user* directories below). Without one
+nothing is started, and a user instance started another way
+(**turnstile**, a session's own **slinit \--user**) is not disturbed. A
+template **run-as** takes the instance's argument (see
+**slinit-service**(5)):
+
+    type = process
+    run-as = $1
+    command = /usr/bin/env XDG_RUNTIME_DIR=/run/user/$1 /usr/bin/slinit --user
+
+**slinit \--user** exits when it finds no *boot* service. Besides the
+user's own *~/.config/slinit.d* it reads */etc/slinit.d/user* and
+*/usr/lib/slinit.d/user*, so a system that provides *user-manager* ships
+a *boot* there (a *type = internal* is enough), which a user's own
+*boot* overrides.
 
 # FILES
 

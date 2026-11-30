@@ -61,7 +61,9 @@ const (
 func usersBus(t *testing.T) *manager {
 	fakeBus(t, map[dbus.Sender]uint32{alice: 1000, bob: 1001, root: 0})
 	withSession(t, "c1", 1000)
-	return &manager{inhibitors: newInhibitRegistry()}
+	m := &manager{inhibitors: newInhibitRegistry()}
+	t.Cleanup(func() { m.userMgrs.inflight.Wait() })
+	return m
 }
 
 func denied(err *dbus.Error) bool {
@@ -350,6 +352,9 @@ func TestSelfLingerViaPolkit(t *testing.T) {
 	prevPW := passwdPath
 	passwdPath = passwd
 	t.Cleanup(func() { passwdPath = prevPW })
+	// enable-linger starts the user's manager in the background: done
+	// before the globals go back.
+	t.Cleanup(func() { w.m.userMgrs.inflight.Wait() })
 	alice := w.caller(":1.alice", 1000, 51, "")
 
 	if err := w.m.SetUserLinger(alice, 1000, true, false); !denied(err) {

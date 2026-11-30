@@ -1,0 +1,7 @@
+# The per-user service manager, as a system provides it for
+# slinit-logind (the template file is the base name, as in dinit): one
+# slinit --user per user, run as the user its instance names
+# (user-manager@65534).
+type = process
+run-as = $1
+command = /usr/bin/env XDG_RUNTIME_DIR=/run/user/$1 /sbin/slinit --user

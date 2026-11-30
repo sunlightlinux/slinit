@@ -91,6 +91,9 @@ func (s *sessionObject) SetType(sender dbus.Sender, typ string) *dbus.Error {
 // SetClass upgrades a user-incomplete session to user, the one change
 // systemd allows, and only to the session's owner: root may not either,
 // in systemd, since the point is the user having completed the login.
+//
+// The session now wants the user's service manager, which systemd's
+// session_set_class starts (usermanager.go).
 func (s *sessionObject) SetClass(sender dbus.Sender, class string) *dbus.Error {
 	if class != "user" {
 		return dbus.NewError("org.freedesktop.DBus.Error.NotSupported",
@@ -100,7 +103,8 @@ func (s *sessionObject) SetClass(sender dbus.Sender, class string) *dbus.Error {
 	if err != nil {
 		return errAccessDenied("SetClass: cannot identify the caller")
 	}
-	return s.m.updateSession(s.id, func(r *SessionRecord) *dbus.Error {
+	var rec SessionRecord
+	if derr := s.m.updateSession(s.id, func(r *SessionRecord) *dbus.Error {
 		if uid != r.UserID {
 			return errAccessDenied("Only owner of session may change its class")
 		}
@@ -109,8 +113,15 @@ func (s *sessionObject) SetClass(sender dbus.Sender, class string) *dbus.Error {
 				[]any{fmt.Sprintf("Only sessions of class 'user-incomplete' may change class, this one is '%s'", r.Class)})
 		}
 		r.Class = class
+		rec = *r
 		return nil
-	})
+	}); derr != nil {
+		return derr
+	}
+	if wantsUserManager(rec.Class, rec.Type, rec.UserID) {
+		s.m.startUserManager(rec.UserID, rec.UserName)
+	}
+	return nil
 }
 
 func (s *sessionObject) SetDisplay(sender dbus.Sender, display string) *dbus.Error {

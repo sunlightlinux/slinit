@@ -127,6 +127,7 @@ func TestSetUserLinger(t *testing.T) {
 	t.Cleanup(func() { passwdPath = prevPW })
 	fakeBus(t, map[dbus.Sender]uint32{":1.root": 0, ":1.alice": 1000})
 	m := &manager{inhibitors: newInhibitRegistry()}
+	t.Cleanup(func() { m.userMgrs.inflight.Wait() }) // enable-linger's start
 
 	if err := m.SetUserLinger(":1.alice", 1000, true, false); err == nil {
 		t.Error("a user enabled linger (root's alone)")

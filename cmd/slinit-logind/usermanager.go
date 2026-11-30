@@ -1,0 +1,260 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
+	"os/user"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+// The per-user service manager: systemd-logind starts user@UID.service
+// for a user's first session (of a class that wants one) and for a
+// lingering user at boot, and stops it once the user's last session has
+// been gone UserStopDelaySec, unless the user lingers. slinit-logind does
+// the same with the slinit service user-manager@<uid>, which PID 1
+// supervises: an instance of the template the system provides in the
+// service file user-manager (a template's file is its base name, as in
+// dinit; not "user", which names the directories user mode reads system
+// services from), typically running `slinit --user` with run-as = $1.
+// Without such a service nothing is started, and nothing changes for a
+// system whose users run their instances some other way (turnstile, a
+// session's own `slinit -u`): the template's presence is the switch, as
+// user@.service's is in systemd.
+//
+// The calls go through slinitctl, as the power methods' do, without
+// waiting for the start (systemd queues the job and answers
+// CreateSession at once as well) and off the locks. Those of one user are
+// made one at a time, each deciding when it runs whether it is still
+// wanted, so a start and a stop cannot reach PID 1 in the wrong order:
+// PID 1 queues systemd's jobs in order for the same reason.
+
+// userManagerService is the slinit service of the user's manager.
+func userManagerService(uid uint32) string {
+	return "user-manager@" + strconv.FormatUint(uint64(uid), 10)
+}
+
+// wantsUserManager reports whether a session of the class and type wants
+// the user's service manager: systemd's SESSION_CLASS_WANTS_SERVICE_MANAGER
+// (an empty class is "user", as CreateSession reads it), after the class
+// systemd would have picked for a system user, root among them, who did
+// not ask for one (pam_systemd and logind's CreateSession): a background
+// session of theirs is background-light, a user session user-light unless
+// it is graphical, and root's user-early. slpam always sends a class, so
+// that choice is made here, for the manager alone.
+func wantsUserManager(class, typ string, uid uint32) bool {
+	switch class {
+	case "", "user", "user-early", "greeter", "lock-screen", "background":
+	default:
+		return false
+	}
+	if uid > systemUIDMax {
+		return true
+	}
+	switch class {
+	case "background":
+		return false
+	case "", "user":
+		return uid == 0 || typ == "x11" || typ == "wayland" || typ == "mir"
+	}
+	return true
+}
+
+// slinitctlTimeout bounds one call to PID 1, so a control socket that
+// stopped answering does not leave a slinitctl behind per login.
+var slinitctlTimeout = 30 * time.Second
+
+// runSlinitctl runs slinitctl with args against the system instance.
+// A variable for the tests.
+var runSlinitctl = func(args ...string) error {
+	bin := slinitctlPath
+	if bin == "" {
+		p, err := exec.LookPath("slinitctl")
+		if err != nil {
+			return err
+		}
+		bin = p
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), slinitctlTimeout)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, bin, append([]string{"--system", "--no-wait"}, args...)...).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("%v: %s", err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+// userManagers tracks the stops waiting out UserStopDelaySec, so a new
+// session of the user calls one off.
+type userManagers struct {
+	mu    sync.Mutex
+	stops map[uint32]*time.Timer
+	// calls serialises each user's calls to PID 1 (userLock).
+	calls map[uint32]*sync.Mutex
+	// failed remembers the users whose start failed, so a system without
+	// a user-manager service logs it once per user, not at every login.
+	failed map[uint32]bool
+	// inflight counts the starts under way and the stops scheduled, so
+	// they can be waited for (the tests do).
+	inflight sync.WaitGroup
+}
+
+// userLock is the lock a user's calls to PID 1 are made under.
+func (um *userManagers) userLock(uid uint32) *sync.Mutex {
+	um.mu.Lock()
+	defer um.mu.Unlock()
+	if um.calls == nil {
+		um.calls = map[uint32]*sync.Mutex{}
+	}
+	l := um.calls[uid]
+	if l == nil {
+		l = &sync.Mutex{}
+		um.calls[uid] = l
+	}
+	return l
+}
+
+// userStillPresent reports whether the user has a session or lingers:
+// what keeps their manager.
+func userStillPresent(uid uint32, name string) bool {
+	sessionMu.Lock()
+	busy := userHasOtherSessionsLocked(uid, "")
+	sessionMu.Unlock()
+	return busy || userLingers(name)
+}
+
+// startUserManager starts the user's service manager, calling off a stop
+// that was waiting. It may be called with sessionMu held; the start
+// itself runs later, under the user's lock, and is dropped if by then
+// the user has neither a session nor linger.
+func (m *manager) startUserManager(uid uint32, name string) {
+	um := &m.userMgrs
+	um.mu.Lock()
+	if t := um.stops[uid]; t != nil {
+		if t.Stop() {
+			um.inflight.Done()
+		}
+		delete(um.stops, uid)
+	}
+	um.inflight.Add(1)
+	um.mu.Unlock()
+	go func() {
+		defer um.inflight.Done()
+		l := um.userLock(uid)
+		l.Lock()
+		defer l.Unlock()
+		if !userStillPresent(uid, name) {
+			return
+		}
+		err := runSlinitctl("start", userManagerService(uid))
+		um.mu.Lock()
+		defer um.mu.Unlock()
+		if err == nil {
+			delete(um.failed, uid)
+			return
+		}
+		if !um.failed[uid] {
+			if um.failed == nil {
+				um.failed = map[uint32]bool{}
+			}
+			um.failed[uid] = true
+			fmt.Fprintf(os.Stderr, "slinit-logind: no service manager for uid %d (%s): %v\n",
+				uid, userManagerService(uid), err)
+		}
+	}()
+}
+
+// userManagerLastSessionGone schedules the stop of the user's manager
+// for UserStopDelaySec from now, as systemd garbage-collects a user with
+// no session left; a lingering user keeps it, and "infinity" keeps it
+// for every user. When the delay runs out the user must still have no
+// session and not linger. Called with sessionMu held.
+func (m *manager) userManagerLastSessionGone(uid uint32, name string) {
+	delay := m.buttonCfg().UserStopDelay
+	if delay < 0 || userLingers(name) {
+		return
+	}
+	um := &m.userMgrs
+	um.mu.Lock()
+	defer um.mu.Unlock()
+	if t := um.stops[uid]; t != nil && t.Stop() {
+		um.inflight.Done()
+	}
+	if um.stops == nil {
+		um.stops = map[uint32]*time.Timer{}
+	}
+	um.inflight.Add(1)
+	var t *time.Timer
+	t = time.AfterFunc(delay, func() {
+		defer um.inflight.Done()
+		um.mu.Lock()
+		if um.stops[uid] != t {
+			um.mu.Unlock()
+			return // called off, or replaced
+		}
+		delete(um.stops, uid)
+		um.mu.Unlock()
+		l := um.userLock(uid)
+		l.Lock()
+		defer l.Unlock()
+		if userStillPresent(uid, name) {
+			return
+		}
+		if err := runSlinitctl("stop", userManagerService(uid)); err != nil {
+			um.mu.Lock()
+			quiet := um.failed[uid]
+			um.mu.Unlock()
+			if !quiet {
+				fmt.Fprintf(os.Stderr, "slinit-logind: stopping %s: %v\n", userManagerService(uid), err)
+			}
+		}
+	})
+	um.stops[uid] = t
+}
+
+// userRuntimeRoot holds the users' runtime directories; a variable for
+// the tests.
+var userRuntimeRoot = "/run/user"
+
+// startLingeringUserManagers starts the managers of the users who
+// linger, as systemd-logind does at startup, with the runtime directory
+// their sessions would have made.
+func (m *manager) startLingeringUserManagers() {
+	seen := map[string]bool{}
+	for _, d := range lingerDirs {
+		ents, _ := os.ReadDir(d)
+		for _, e := range ents {
+			name := e.Name()
+			if seen[name] || !validUserName(name) {
+				continue
+			}
+			seen[name] = true
+			u, err := user.Lookup(name)
+			if err != nil {
+				continue
+			}
+			uid64, err := strconv.ParseUint(u.Uid, 10, 32)
+			if err != nil {
+				continue
+			}
+			m.startLingerUserManager(uint32(uid64), name)
+		}
+	}
+}
+
+// startLingerUserManager starts the manager of a user who lingers, with
+// the runtime directory their first session would have made (systemd's
+// user_start makes it the same way, through user-runtime-dir@).
+func (m *manager) startLingerUserManager(uid uint32, name string) {
+	_ = os.MkdirAll(userRuntimeRoot, 0o755)
+	runtime := filepath.Join(userRuntimeRoot, strconv.FormatUint(uint64(uid), 10))
+	sessionMu.Lock()
+	makeRuntimeDir(runtime, uid, !fileExists(userFile(uid)))
+	sessionMu.Unlock()
+	m.startUserManager(uid, name)
+}

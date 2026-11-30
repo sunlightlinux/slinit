@@ -364,6 +364,15 @@ what tells you the oldest slinit your configuration will run on. See
     (since 4.2.0), as systemd sets them for *User=*; see "Default
     variables" under ENVIRONMENT.
 
+    In a template, *$1* (or *${1}*) is the instance's argument (since
+    4.8.0), as systemd's *User=%i*: the template *user-manager* with
+    **run-as** = *$1* runs *user-manager@1000* as uid 1000, which is how a
+    system provides the per-user service managers **slinit-logind**(8)
+    starts. Nothing else is expanded there (*$$* stays as written), and
+    an argument that is empty, which would leave the instance running as
+    slinit itself, or holds a *:*, which would choose the group, is
+    refused. dinit reads **run-as** literally.
+
 **supplementary-groups**=*grp1* [*grp2*...]
 :   Space-separated list of group names (or numeric GIDs) installed
     as the child's supplementary group set before the **run-as** drop.

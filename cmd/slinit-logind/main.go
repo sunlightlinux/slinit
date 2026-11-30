@@ -129,6 +129,10 @@ type manager struct {
 	mu   sync.RWMutex
 	conn *dbus.Conn
 
+	// userMgrs: the per-user service managers' pending stops
+	// (usermanager.go).
+	userMgrs userManagers
+
 	// leaderWatches holds each session's leader pidfd while
 	// watchSessionLeader waits on it; releaseSession closes it.
 	leaderMu      sync.Mutex
@@ -1155,6 +1159,9 @@ func main() {
 	// after ensureSeat so the first refresh has a seat to update.
 	go m.watchActiveVT()
 	go m.watchControllers()
+	// The service managers of lingering users come up at boot, as
+	// systemd-logind starts them (usermanager.go).
+	m.startLingeringUserManagers()
 	// The self/auto session paths. gnome-shell's greeter has no
 	// XDG_SESSION_ID and reaches for .../session/auto to find itself.
 	m.registerSessionAliases()

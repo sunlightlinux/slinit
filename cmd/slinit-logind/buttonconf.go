@@ -111,6 +111,10 @@ type buttonConfig struct {
 	// WallMessages is logind.conf's WallMessages= (default yes): the
 	// initial EnableWallMessages.
 	WallMessages bool
+	// UserStopDelay is UserStopDelaySec=: how long a user's service
+	// manager outlives their last session (usermanager.go); negative is
+	// "infinity", never stopped.
+	UserStopDelay time.Duration
 
 	// explicitExternalPower records whether the file set
 	// HandleLidSwitchExternalPower, so an operator who wrote "ignore"
@@ -123,6 +127,10 @@ type buttonConfig struct {
 	// because of one bad line takes the desktop with it.
 	Warnings []string
 }
+
+// defaultUserStopDelay is systemd's UserStopDelaySec= default; a
+// variable so the tests that end sessions schedule no stop.
+var defaultUserStopDelay = 10 * time.Second
 
 // defaultButtonConfig returns the settings used when no file is found.
 //
@@ -146,6 +154,7 @@ func defaultButtonConfig() buttonConfig {
 		InhibitDelayMax:          inhibitDelayMax,
 		IdleAction:               actionIgnore,
 		IdleActionSec:            30 * time.Minute,
+		UserStopDelay:            defaultUserStopDelay,
 	}
 }
 
@@ -244,6 +253,12 @@ func (c *buttonConfig) parse(text, path string) {
 				c.StopIdleSession = 0
 			} else {
 				c.StopIdleSession = c.seconds(value, key, where, c.StopIdleSession)
+			}
+		case "UserStopDelaySec":
+			if strings.EqualFold(value, "infinity") {
+				c.UserStopDelay = -1
+			} else {
+				c.UserStopDelay = c.seconds(value, key, where, c.UserStopDelay)
 			}
 		case "KillUserProcesses":
 			c.KillUserProcesses = c.boolean(value, key, where, c.KillUserProcesses)

@@ -178,8 +178,15 @@ var managerPropSpec = []managerProp{
 		Get: func(m *manager) any {
 			return uint64(m.buttonCfg().InhibitDelayMax / time.Microsecond)
 		}},
+	// How long a user's service manager outlives their last session
+	// (usermanager.go).
 	{Name: "UserStopDelayUSec", Sig: "t", Emit: "const",
-		Get: func(m *manager) any { return uint64(0) }},
+		Get: func(m *manager) any {
+			if d := m.buttonCfg().UserStopDelay; d >= 0 {
+				return uint64(d / time.Microsecond)
+			}
+			return infinity
+		}},
 
 	{Name: "SleepOperation", Sig: "as", Emit: "const",
 		Get: func(m *manager) any { return sleepOperations() }},

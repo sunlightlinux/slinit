@@ -530,6 +530,12 @@ func (m *manager) CreateSession(
 	// session is already on the foreground VT.
 	m.refreshActiveLocked()
 
+	// The user's service manager, if the system has one (usermanager.go);
+	// a stop still waiting from their last logout is called off.
+	if wantsUserManager(sessionClass, sessionType, uid) {
+		m.startUserManager(uid, rec.UserName)
+	}
+
 	// Reap the session when its leader dies. pam_close_session calls
 	// ReleaseSession on a clean logout, but a crashed greeter or a
 	// SIGKILLed session never gets there, and the stale record then
@@ -634,6 +640,9 @@ func (m *manager) endSession(id string, stopped bool) *dbus.Error {
 		if cfg.RemoveIPC && rec.UserID > systemUIDMax && !userLingers(rec.UserName) {
 			go m.removeIPCAfterLogout(rec.UserID)
 		}
+		// Their service manager stops after UserStopDelaySec, unless
+		// they linger (usermanager.go).
+		m.userManagerLastSessionGone(rec.UserID, rec.UserName)
 	}
 	// Devices the session's compositor was handed: close our copies so
 	// DRM master goes back to the pool for the next session.
@@ -667,9 +676,10 @@ var runtimeDirFallback sync.Once
 // directory, as before.
 //
 // Unlike systemd-logind, the directory is not removed at the user's last
-// logout: slinit-logind does not implement linger, and a user instance
-// running past the last session still uses it. The tmpfs stays mounted,
-// capped, until reboot.
+// logout: a user instance running past the last session still uses it
+// (one started another way, or the user-manager service, which outlives the
+// session by UserStopDelaySec and a lingering user's for good). The
+// tmpfs stays mounted, capped, until reboot.
 func makeRuntimeDir(path string, uid uint32, first bool) {
 	if err := os.MkdirAll(path, 0700); err != nil {
 		return

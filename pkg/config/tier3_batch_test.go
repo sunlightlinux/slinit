@@ -111,3 +111,50 @@ func TestParseOnSuccess(t *testing.T) {
 		t.Errorf("got %q (on-failure %q)", desc.OnSuccess, desc.OnFailure)
 	}
 }
+
+// run-as takes a templated service's argument (user@1000 runs as 1000)
+// and nothing else from the environment; an argument that would choose
+// the group is refused.
+func TestRunAsTemplateArgument(t *testing.T) {
+	t.Setenv("WHO", "root")
+	arg := func(s string) *string { return &s }
+	for _, tc := range []struct {
+		value string
+		arg   *string
+		want  string
+		err   bool
+	}{
+		{value: "$1", arg: arg("1000"), want: "1000"},
+		{value: "${1}:audio", arg: arg("1000"), want: "1000:audio"},
+		{value: "$1", arg: arg("1000:0"), err: true},
+		{value: "$1", arg: nil, want: "$1"},
+		{value: "$WHO", arg: arg("1000"), want: "$WHO"},
+		{value: "nobody", arg: arg("x:y"), want: "nobody"},
+		{value: "$1", arg: arg(""), err: true},
+		{value: "$1", arg: arg("  "), err: true},
+		{value: "$$1", arg: arg("5"), want: "$$1"},
+		{value: "${1}x$1", arg: arg("7"), want: "7x7"},
+	} {
+		text := "type = process\ncommand = /bin/true\nrun-as = " + tc.value + "\n"
+		var desc *ServiceDescription
+		var err error
+		if tc.arg == nil {
+			desc, err = Parse(strings.NewReader(text), "svc", "test")
+		} else {
+			desc, err = ParseWithArg(strings.NewReader(text), "svc@"+*tc.arg, "test", *tc.arg)
+		}
+		if tc.err {
+			if err == nil {
+				t.Errorf("%q with %v: accepted", tc.value, *tc.arg)
+			}
+			continue
+		}
+		if err != nil {
+			t.Errorf("%q: %v", tc.value, err)
+			continue
+		}
+		if desc.RunAs != tc.want {
+			t.Errorf("%q: RunAs %q, want %q", tc.value, desc.RunAs, tc.want)
+		}
+	}
+}

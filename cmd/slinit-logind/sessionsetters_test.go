@@ -37,7 +37,9 @@ func setterWorld(t *testing.T, rec SessionRecord) *manager {
 	prev := isControllerFn
 	isControllerFn = func(id, sender string) bool { return id == rec.ID && sender == ":1.ctl" }
 	t.Cleanup(func() { isControllerFn = prev })
-	return &manager{inhibitors: newInhibitRegistry()}
+	m := &manager{inhibitors: newInhibitRegistry()}
+	t.Cleanup(func() { m.userMgrs.inflight.Wait() }) // SetClass's start
+	return m
 }
 
 func readRec(t *testing.T, id string) SessionRecord {

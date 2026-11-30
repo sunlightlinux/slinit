@@ -36,6 +36,26 @@ verified with `git tag -v`.
   no equivalent; slinit-check warns about one with no reload to follow.
   `slinitctl show` of a bgprocess service now lists `ExecReload` too.
 
+- **slinit-logind starts each user's service manager**, as
+  systemd-logind starts `user@UID.service`: the slinit service
+  `user-manager@<uid>` for a user's first session (of the classes
+  systemd starts it for; as with systemd's default light classes, not a
+  system account's cron, su or ssh session), for a session promoted to
+  `user`, for a lingering user at its start and on `loginctl
+  enable-linger`; stopped once the last session has been gone
+  `UserStopDelaySec` (now read from logind.conf, default 10s, `infinity`
+  for never, and reported in `UserStopDelayUSec`, which said 0), unless
+  the user lingers. A user's start and stop reach PID 1 one at a time,
+  each checking when it runs that it is still wanted. What
+  `user-manager@<uid>` runs is the system's to provide as the template
+  file `user-manager`; without one nothing is started, so nothing
+  changes for a system whose users run their instances another way. A
+  template's `run-as` now takes the instance's argument (`run-as = $1`,
+  as systemd's `User=%i`), so `user-manager@1000` runs as uid 1000;
+  nothing else is expanded there, and an argument that is empty (the
+  instance would run as root) or holds a `:` (it would choose the
+  group) is refused. slinit-logind(8) shows a template.
+
 ### Fixed
 
 - **A `reload-notify` service that reported its reload while the

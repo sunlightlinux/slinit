@@ -2675,7 +2675,11 @@ func applySetting(desc *ServiceDescription, setting, value string, op OperatorTy
 		}
 		desc.WatchdogTimeout = d
 	case "run-as":
-		desc.RunAs = value
+		v, err := expandRunAsArg(value, serviceArg)
+		if err != nil {
+			return err
+		}
+		desc.RunAs = v
 	case "supplementary-groups":
 		groups := strings.Fields(value)
 		if op == OpPlusEqual {
@@ -4406,6 +4410,52 @@ const wordSplitSep = '\x00'
 // (splitCommand) treats NUL as a word-split boundary.
 func expandEnvVarsForCommand(s string, serviceArg *string) string {
 	return expandEnvVarsImpl(s, true, serviceArg)
+}
+
+// expandRunAsArg puts a templated service's argument into run-as: $1
+// and ${1}, so a template such as user-manager runs each instance as the
+// user its name gives (user-manager@1000 as uid 1000), as systemd's
+// User=%i does. Nothing else is expanded, and $$ stays as written: the
+// user a service runs as is not the environment's to choose. Where the
+// argument lands it may be neither empty, which would leave run-as unset
+// and the instance running as slinit itself, root under PID 1, nor hold
+// a ':', which would name the group (user-manager@1000:0, root's). One
+// written into a template that has no argument is left as it is, and
+// does not resolve at start. dinit reads run-as literally; this is
+// slinit's.
+func expandRunAsArg(v string, serviceArg *string) (string, error) {
+	if serviceArg == nil {
+		return v, nil
+	}
+	var b strings.Builder
+	used := false
+	for i := 0; i < len(v); i++ {
+		switch {
+		case strings.HasPrefix(v[i:], "$$"):
+			b.WriteString("$$")
+			i++
+		case strings.HasPrefix(v[i:], "${1}"):
+			b.WriteString(*serviceArg)
+			used = true
+			i += 3
+		case strings.HasPrefix(v[i:], "$1"):
+			b.WriteString(*serviceArg)
+			used = true
+			i++
+		default:
+			b.WriteByte(v[i])
+		}
+	}
+	if !used {
+		return v, nil
+	}
+	if strings.TrimSpace(*serviceArg) == "" {
+		return "", fmt.Errorf("run-as: the service argument is empty, which would leave the service running as slinit itself")
+	}
+	if strings.Contains(*serviceArg, ":") {
+		return "", fmt.Errorf("run-as: the service argument %q would choose the group", *serviceArg)
+	}
+	return b.String(), nil
 }
 
 // expandEnvVars expands environment variable references in a string.
