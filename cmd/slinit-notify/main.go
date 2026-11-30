@@ -45,6 +45,7 @@ func run(args []string, socket string, stdout, stderr io.Writer) int {
 	var lines []string
 	var fds []int
 	var fdName, wipe string
+	wipeSet := false
 	block, doExec := true, false
 	var cmdline []string
 	for i, a := range args {
@@ -71,7 +72,11 @@ func run(args []string, socket string, stdout, stderr io.Writer) int {
 		case strings.HasPrefix(a, "--fdname="):
 			fdName = strings.TrimPrefix(a, "--fdname=")
 		case strings.HasPrefix(a, "--fdstore-wipe="):
-			wipe = strings.TrimPrefix(a, "--fdstore-wipe=")
+			// An empty glob wipes everything, as systemd-notify says.
+			wipe, wipeSet = strings.TrimPrefix(a, "--fdstore-wipe="), true
+			if wipe == "" {
+				wipe = "*"
+			}
 		case a == "--version":
 			fmt.Fprintf(stdout, "slinit-notify %s\n", version)
 			return 0
@@ -125,7 +130,7 @@ func run(args []string, socket string, stdout, stderr io.Writer) int {
 			lines = append(lines, a)
 		}
 	}
-	if len(fds) > 0 && wipe != "" {
+	if len(fds) > 0 && wipeSet {
 		fmt.Fprintln(stderr, "slinit-notify: --fdstore-wipe may not be combined with --fd")
 		return 1
 	}
@@ -140,7 +145,7 @@ func run(args []string, socket string, stdout, stderr io.Writer) int {
 			lines = append(lines, "FDNAME="+fdName)
 		}
 	}
-	if wipe != "" {
+	if wipeSet {
 		lines = append(lines, "FDSTOREWIPE="+wipe)
 	}
 	if doExec && len(cmdline) == 0 {
@@ -157,7 +162,17 @@ func run(args []string, socket string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	if doExec {
+		// The descriptors handed to the store are not the command's, as
+		// systemd-notify closes them before it executes.
+		for _, fd := range fds {
+			if fd > 2 {
+				unix.Close(fd)
+			}
+		}
 		path, err := exec.LookPath(cmdline[0])
+		if errors.Is(err, exec.ErrDot) {
+			err = nil // found through "." in PATH: execvp would run it
+		}
 		if err == nil {
 			err = syscall.Exec(path, cmdline, os.Environ())
 		}

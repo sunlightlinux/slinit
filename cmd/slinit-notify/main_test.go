@@ -213,6 +213,12 @@ func TestFDStoreOptions(t *testing.T) {
 	if got := recv(t, c); got != "FDSTOREWIPE=conn-*" {
 		t.Errorf("sent %q", got)
 	}
+	if rc := run([]string{"--fdstore-wipe="}, sock, &out, &errb); rc != 0 {
+		t.Fatalf("empty wipe: exit %d: %s", rc, errb.String())
+	}
+	if got := recv(t, c); got != "FDSTOREWIPE=*" {
+		t.Errorf("empty --fdstore-wipe= sent %q, want everything", got)
+	}
 	for _, bad := range [][]string{
 		{"--fd=999999"},
 		{"--fdname=x", "--ready"},
