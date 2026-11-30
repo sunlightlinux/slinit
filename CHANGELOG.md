@@ -24,6 +24,8 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+## [4.6.0] — 2026-11-30
+
 **systemd and elogind parity, from the login manager to sd_notify.**
 `slinit-logind` now answers every method, property and signal of
 systemd's `org.freedesktop.login1` (multi-seat assignment aside),
@@ -50,10 +52,13 @@ slinit-tmpfiles failed every line with a type modifier and re-owned
 existing directories to root, slinit-sysusers created no `u!` user, and
 `temporary-filesystem` with `noexec` failed to mount. A minor release by
 STABILITY.md: new directives, new commands and new D-Bus surface; the
-control protocol stays at version 7. Three behaviour changes to read
-first: block inhibitor locks bind root's logind calls too and a
-description linked to /dev/null is a mask (see Changed), and
-`protect-system = strict` makes `/run` read-only (see Security).
+control protocol stays at version 7. Five behaviour changes to read
+first: block inhibitor locks bind root's logind calls too, a
+description linked to /dev/null is a mask, `startup-allowed-cpus`
+holds only while the system boots and shuts down, and an exit action
+ends a container-mode slinit and sets the exit status of a user-mode
+one (see Changed); `protect-system = strict` makes `/run` read-only
+(see Security).
 
 ### Security
 
