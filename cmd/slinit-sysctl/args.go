@@ -60,9 +60,11 @@ func parseArgs(args []string) (options, error) {
 			if err != nil {
 				return opts, err
 			}
-			// /net/ipv4/conf/eth0 or net.ipv4.conf.eth0, as systemd
-			// normalises it.
-			v = strings.Trim(strings.ReplaceAll(v, ".", "/"), "/")
+			// /net/ipv4/conf/eth0.100, /proc/sys/net/..., or the dotted
+			// net.ipv4.conf.eth0/100: normalised as keys are, so the dot
+			// of a VLAN in a slashed prefix stays (udev passes those).
+			v = strings.TrimPrefix(v, "/proc/sys")
+			v = strings.Trim(normalizeKey(strings.TrimLeft(v, "/")), "/")
 			if v == "" {
 				return opts, fmt.Errorf("empty --prefix")
 			}

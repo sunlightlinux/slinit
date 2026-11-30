@@ -39,3 +39,19 @@ func TestParseArgsUnknownIsError(t *testing.T) {
 		t.Error("expected error")
 	}
 }
+
+// --prefix is normalised as keys are: a VLAN's dot survives a slashed
+// prefix, /proc/sys is dropped, a dotted prefix swaps.
+func TestPrefixNormalised(t *testing.T) {
+	for in, want := range map[string]string{
+		"/net/ipv4/conf/eth0.100":      "net/ipv4/conf/eth0.100",
+		"/proc/sys/net/ipv4/conf/eth0": "net/ipv4/conf/eth0",
+		"net.ipv4.conf.eth0/100":       "net/ipv4/conf/eth0.100",
+		"net.ipv6.neigh.wlan0":         "net/ipv6/neigh/wlan0",
+	} {
+		o, err := parseArgs([]string{"--prefix=" + in})
+		if err != nil || len(o.prefixes) != 1 || o.prefixes[0] != want {
+			t.Errorf("%s: %v %v, want %s", in, o.prefixes, err, want)
+		}
+	}
+}

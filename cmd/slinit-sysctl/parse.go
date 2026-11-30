@@ -27,6 +27,24 @@ const globChars = "*?["
 
 func isGlob(key string) bool { return strings.ContainsAny(key, globChars) }
 
+// normalizeKey is sysctl.d(5)'s rule: if the first separator is '.',
+// dots and slashes swap (net.ipv4.conf.eth0/100.rp_filter names the VLAN
+// eth0.100); if it is '/', the key is used as is, dots included.
+func normalizeKey(raw string) string {
+	if i := strings.IndexAny(raw, "./"); i < 0 || raw[i] != '.' {
+		return raw
+	}
+	return strings.Map(func(r rune) rune {
+		switch r {
+		case '.':
+			return '/'
+		case '/':
+			return '.'
+		}
+		return r
+	}, raw)
+}
+
 // parseFile iterates r and returns one spec per assignment or
 // exclusion line. Blank / comment lines are dropped silently. A
 // malformed line is reported (as "source:line: reason") and skipped;
@@ -94,18 +112,7 @@ func parseLine(line string) (spec, error) {
 	// sysctl.d(5) does: if the first separator is '.', dots and slashes
 	// swap (net.ipv4.conf.eth0/100.rp_filter names the VLAN eth0.100);
 	// if it is '/', the key is used as is, dots included.
-	slashed := rawKey
-	if i := strings.IndexAny(rawKey, "./"); i >= 0 && rawKey[i] == '.' {
-		slashed = strings.Map(func(r rune) rune {
-			switch r {
-			case '.':
-				return '/'
-			case '/':
-				return '.'
-			}
-			return r
-		}, rawKey)
-	}
+	slashed := normalizeKey(rawKey)
 	if strings.HasPrefix(slashed, "/") {
 		return spec{}, fmt.Errorf("key cannot start with '/': %q", rawKey)
 	}

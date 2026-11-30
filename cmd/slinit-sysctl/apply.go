@@ -188,6 +188,9 @@ func applyGlob(set *optionSet, s *spec, strict, verbose bool, res *applyResult) 
 			s.rawKey, s.source, s.sourceLineNo, err))
 		return
 	}
+	if len(matches) == 0 && len(keyPrefixes) > 0 {
+		return // under --prefix (udev, per interface) a miss is no news
+	}
 	if len(matches) == 0 {
 		// systemd globs with GLOB_NOCHECK, so no match means writing
 		// the pattern itself — ENOENT, judged like a missing key.
