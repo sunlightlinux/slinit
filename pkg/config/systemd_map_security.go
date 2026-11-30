@@ -82,9 +82,7 @@ func init() {
 	for sd, why := range map[string]string{
 		"RestrictFileSystems": "slinit cannot filter file access by filesystem type (systemd does it with BPF-LSM); " +
 			"slinit's restrict-file-systems is a different control (it refuses the mount syscalls) and is not applied",
-		"PrivateBPF": "slinit mounts no private bpffs; the service sees the host's /sys/fs/bpf",
-		"IPCNamespacePath": "slinit cannot join an existing IPC namespace; the service shares the host's " +
-			"(namespace-ipc = yes gives it a new one instead)",
+		"PrivateBPF":        "slinit mounts no private bpffs; the service sees the host's /sys/fs/bpf",
 		"UserNamespacePath": "slinit cannot join an existing user namespace; the service runs in the host's",
 		"BindNetworkInterface": "slinit cannot bind a service's sockets to an interface or VRF; the service " +
 			"talks on every interface. Start it under `ip vrf exec` instead",

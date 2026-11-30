@@ -275,4 +275,12 @@ func TestNetnsRunnerArgs(t *testing.T) {
 	if !strings.Contains(args, "--network-namespace-join=/run/netns/vpn") || strings.Contains(args, "--network-namespace-path") {
 		t.Errorf("a + command must join without mounting: %s", args)
 	}
+	p = ExecParams{Command: []string{"/bin/true"}, IPCNamespacePath: "/proc/9/ns/ipc", RunnerPath: "/usr/bin/slinit-runner"}
+	if args := strings.Join(wrapWithRunner(p), " "); !strings.Contains(args, "--ipc-namespace-join=/proc/9/ns/ipc") {
+		t.Errorf("IPC without a mount namespace: %s", args)
+	}
+	p.Cloneflags = syscall.CLONE_NEWNS
+	if args := strings.Join(wrapWithRunner(p), " "); !strings.Contains(args, "--ipc-namespace-path=/proc/9/ns/ipc") {
+		t.Errorf("IPC with a mount namespace: %s", args)
+	}
 }

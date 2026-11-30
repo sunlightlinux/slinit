@@ -184,6 +184,7 @@ var BuiltinDirectives = []string{
 	"ioprio",
 	"ip-address-allow",
 	"ip-address-deny",
+	"ipc-namespace-path",
 	"job-timeout-sec",
 	"keyring-mode",
 	"keyword",

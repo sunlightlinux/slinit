@@ -1852,6 +1852,15 @@ before exec'ing the service. The host filesystem is untouched.
     opens for the service (**socket-listen**) are still bound in the
     host's namespace. Equivalent to systemd's **NetworkNamespacePath=**.
 
+**ipc-namespace-path**=*path*
+:   (since 4.6.0) Join the IPC namespace *path* names (*/proc/PID/ns/ipc*,
+    or a bind mount of one), so the service shares System V IPC and POSIX
+    message queues with what runs there instead of with the host. Its
+    */dev/mqueue* is remounted to show that namespace's queues, as systemd
+    does. *path* must name an IPC namespace when the service starts, or
+    the start fails; **namespace-ipc** has no effect with it. Equivalent
+    to systemd's **IPCNamespacePath=**.
+
 **protect-proc**=*default*|*noaccess*|*invisible*|*ptraceable*
 :   Remount */proc* with the matching **hidepid=** option:
     *noaccess* hides PID entries of other users; *invisible* hides them

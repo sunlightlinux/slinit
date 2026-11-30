@@ -1203,7 +1203,7 @@ func sandboxActive(p ExecParams) bool {
 	return p.PrivateTmp || p.PrivateDevices ||
 		p.ProtectSystem != "" || len(p.ReadOnlyPaths) > 0 || len(p.ReadWritePaths) > 0 ||
 		p.ProtectHome != "" || len(p.InaccessiblePaths) > 0 ||
-		len(p.NoExecPaths) > 0 || len(p.ExecPaths) > 0 || p.NetworkNamespacePath != "" ||
+		len(p.NoExecPaths) > 0 || len(p.ExecPaths) > 0 || p.NetworkNamespacePath != "" || p.IPCNamespacePath != "" ||
 		p.ProtectProc != "" || p.ProcSubset != "" ||
 		len(p.BindPaths) > 0 || len(p.BindReadOnlyPaths) > 0 ||
 		len(p.TemporaryFileSystem) > 0
@@ -1304,6 +1304,13 @@ func wrapWithRunner(p ExecParams) []string {
 			// which would be the host's mounts. systemd joins it there
 			// too, without the private /sys.
 			args = append(args, "--network-namespace-join="+p.NetworkNamespacePath)
+		}
+	}
+	if p.IPCNamespacePath != "" {
+		if p.Cloneflags&syscall.CLONE_NEWNS != 0 {
+			args = append(args, "--ipc-namespace-path="+p.IPCNamespacePath)
+		} else {
+			args = append(args, "--ipc-namespace-join="+p.IPCNamespacePath) // as the netns one
 		}
 	}
 	if p.ProtectProc != "" {

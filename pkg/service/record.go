@@ -2430,6 +2430,7 @@ type SandboxConfig struct {
 	NoExecPaths          []string
 	ExecPaths            []string
 	NetworkNamespacePath string
+	IPCNamespacePath     string
 	ProtectProc          string   // "" | "noaccess" | "invisible" | "ptraceable"
 	ProcSubset           string   // "" | "pid"
 	BindPaths            []string // "src:dst" pairs (writable)
@@ -2444,7 +2445,7 @@ func (c SandboxConfig) Active() bool {
 	return c.PrivateTmp || c.PrivateDevices ||
 		c.ProtectSystem != "" || len(c.ReadOnlyPaths) > 0 || len(c.ReadWritePaths) > 0 ||
 		c.ProtectHome != "" || len(c.InaccessiblePaths) > 0 ||
-		len(c.NoExecPaths) > 0 || len(c.ExecPaths) > 0 || c.NetworkNamespacePath != "" ||
+		len(c.NoExecPaths) > 0 || len(c.ExecPaths) > 0 || c.NetworkNamespacePath != "" || c.IPCNamespacePath != "" ||
 		c.ProtectProc != "" || c.ProcSubset != "" ||
 		len(c.BindPaths) > 0 || len(c.BindReadOnlyPaths) > 0 ||
 		len(c.TemporaryFileSystem) > 0
@@ -3102,6 +3103,7 @@ func (sr *ServiceRecord) ApplyProcessAttrs(params *process.ExecParams) {
 	params.NoExecPaths = sr.sandbox.NoExecPaths
 	params.ExecPaths = sr.sandbox.ExecPaths
 	params.NetworkNamespacePath = sr.sandbox.NetworkNamespacePath
+	params.IPCNamespacePath = sr.sandbox.IPCNamespacePath
 	params.ProtectProc = sr.sandbox.ProtectProc
 	params.ProcSubset = sr.sandbox.ProcSubset
 	params.BindPaths = sr.sandbox.BindPaths

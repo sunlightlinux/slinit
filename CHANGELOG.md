@@ -127,6 +127,9 @@ to read first: block inhibitor locks now bind root's logind calls too
   the systemd loader maps `IOReadBandwidthMax=` and the rest (they were
   dropped with a note). The device is a path, resolved when the service
   starts — a partition to its whole disk — as systemd resolves it.
+- **`ipc-namespace-path`**, systemd's `IPCNamespacePath=` (mapped by the
+  loader too): the service joins an existing IPC namespace and sees its
+  message queues at `/dev/mqueue`.
 - **`network-namespace-path`**, systemd's `NetworkNamespacePath=`, and
   the systemd loader maps it: the service joins an existing network
   namespace (`ip netns add vpn` → `/run/netns/vpn`, or `/proc/PID/ns/net`)

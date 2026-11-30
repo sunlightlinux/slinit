@@ -104,3 +104,38 @@ func remountSysForNetns() error {
 	moved = true
 	return nil
 }
+
+// joinIPCNamespace is systemd's IPCNamespacePath=: the service joins the
+// IPC namespace path names and, as systemd mounts it, gets the POSIX
+// message queues of that namespace at /dev/mqueue (an mqueue instance
+// belongs to the namespace that mounts it). Without a /dev/mqueue, or
+// without the right to mount one, the join alone stands.
+func joinIPCNamespace(path string) error {
+	if err := setnsIPC(path); err != nil {
+		return err
+	}
+	if fi, err := os.Stat("/dev/mqueue"); err != nil || !fi.IsDir() {
+		return nil
+	}
+	if err := unix.Mount("mqueue", "/dev/mqueue", "mqueue", unix.MS_NOSUID|unix.MS_NODEV|unix.MS_NOEXEC, ""); err != nil {
+		if err == unix.EPERM || err == unix.EACCES {
+			fmt.Fprintf(os.Stderr, "slinit-runner: ipc-namespace-path: no mqueue of the namespace's own (%v)\n", err)
+			return nil
+		}
+		return fmt.Errorf("ipc-namespace-path %q: mount /dev/mqueue: %w", path, err)
+	}
+	return nil
+}
+
+// setnsIPC joins the IPC namespace path names, and nothing else.
+func setnsIPC(path string) error {
+	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOCTTY, 0)
+	if err != nil {
+		return fmt.Errorf("ipc-namespace-path %q: %w", path, err)
+	}
+	defer unix.Close(fd)
+	if err := unix.Setns(fd, unix.CLONE_NEWIPC); err != nil {
+		return fmt.Errorf("ipc-namespace-path %q: setns: %w (not an IPC namespace?)", path, err)
+	}
+	return nil
+}

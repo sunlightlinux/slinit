@@ -481,6 +481,7 @@ type ExecParams struct {
 	NoExecPaths          []string // systemd NoExecPaths=
 	ExecPaths            []string // systemd ExecPaths=
 	NetworkNamespacePath string   // join this netns (systemd NetworkNamespacePath=)
+	IPCNamespacePath     string   // join this IPC namespace (systemd IPCNamespacePath=)
 	ProtectProc          string
 	ProcSubset           string
 	BindPaths            []string // "src:dst" pairs, writable

@@ -130,6 +130,10 @@ func run() error {
 	var noExecPaths, execPaths stringList
 	netnsPath := fs.String("network-namespace-path", "",
 		"join the network namespace this path names, as systemd NetworkNamespacePath=")
+	ipcnsPath := fs.String("ipc-namespace-path", "",
+		"join the IPC namespace this path names, as systemd IPCNamespacePath=")
+	ipcnsJoin := fs.String("ipc-namespace-join", "",
+		"join the IPC namespace this path names and mount nothing (no private mount namespace)")
 	netnsJoin := fs.String("network-namespace-join", "",
 		"join the network namespace this path names and mount nothing (no private mount namespace)")
 	var bindPaths, bindROPaths, tmpfsPaths stringList
@@ -311,6 +315,7 @@ func run() error {
 		noExecPaths:         noExecPaths,
 		execPaths:           execPaths,
 		netnsPath:           *netnsPath,
+		ipcnsPath:           *ipcnsPath,
 		protectProc:         *protectProc,
 		procSubset:          *procSubset,
 		bindPaths:           bindPaths,
@@ -334,6 +339,11 @@ func run() error {
 	}
 	if *netnsJoin != "" {
 		if err := setnsNet(*netnsJoin); err != nil {
+			return err
+		}
+	}
+	if *ipcnsJoin != "" {
+		if err := setnsIPC(*ipcnsJoin); err != nil {
 			return err
 		}
 	}

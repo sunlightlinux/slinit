@@ -291,6 +291,9 @@ func RenderShow(s Service) string {
 	if sr.sandbox.NetworkNamespacePath != "" {
 		p("NetworkNamespacePath", sr.sandbox.NetworkNamespacePath)
 	}
+	if sr.sandbox.IPCNamespacePath != "" {
+		p("IPCNamespacePath", sr.sandbox.IPCNamespacePath)
+	}
 	if len(sr.sandbox.BindPaths) > 0 {
 		p("BindPaths", strings.Join(sr.sandbox.BindPaths, " "))
 	}

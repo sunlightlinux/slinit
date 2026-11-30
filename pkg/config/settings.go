@@ -423,6 +423,7 @@ var KnownSettings = map[string]OperatorType{
 	"no-exec-paths":          OpEquals | OpPlusEqual,
 	"exec-paths":             OpEquals | OpPlusEqual,
 	"network-namespace-path": OpEquals,
+	"ipc-namespace-path":     OpEquals,
 	"protect-proc":           OpEquals,
 	"proc-subset":            OpEquals,
 	"bind-paths":             OpEquals | OpPlusEqual,

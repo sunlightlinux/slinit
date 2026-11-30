@@ -443,7 +443,7 @@ func TestSystemdSecProcessAttributes(t *testing.T) {
 func TestSystemdSecGaps(t *testing.T) {
 	for key, confine := range map[string]bool{
 		"RestrictFileSystems": true, "PrivateBPF": true,
-		"IPCNamespacePath": true, "UserNamespacePath": true,
+		"UserNamespacePath":    true,
 		"BindNetworkInterface": true, "RootImage": true, "RootMStack": true, "RootEphemeral": true,
 		"MountAPIVFS": false, "BindLogSockets": false, "CoredumpReceive": false,
 		"PAMName": false, "LUOSession": false, "ExtensionImages": false, "ExtensionDirectories": false,
@@ -510,6 +510,9 @@ func TestSystemdExecPathsAndNetns(t *testing.T) {
 	}
 	if _, warns, _ := secConvert(t, "NetworkNamespacePath=relative\n"); !secWarned(warns, "WARN", "cannot be expressed") {
 		t.Errorf("a relative netns path: %+v", warns)
+	}
+	if d := secLoad(t, "IPCNamespacePath=/proc/7/ns/ipc\n"); d.IPCNamespacePath != "/proc/7/ns/ipc" {
+		t.Errorf("IPCNamespacePath = %q", d.IPCNamespacePath)
 	}
 	if d := secLoad(t, "NetworkNamespacePath=-/run/netns/x\n"); d.NetworkNamespacePath != "" {
 		t.Errorf("a - prefix was accepted: %q", d.NetworkNamespacePath)

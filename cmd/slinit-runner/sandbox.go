@@ -24,6 +24,7 @@ type sandboxSpec struct {
 	noExecPaths         []string
 	execPaths           []string
 	netnsPath           string   // network-namespace-path (netns.go)
+	ipcnsPath           string   // ipc-namespace-path (netns.go)
 	protectProc         string   // "" | "noaccess" | "invisible" | "ptraceable"
 	procSubset          string   // "" | "pid"
 	bindPaths           []string // "src:dst" entries, writable
@@ -38,7 +39,7 @@ func (s sandboxSpec) active() bool {
 	return s.privateTmp || s.privateDevices ||
 		s.protectSystem != "" || len(s.readOnlyPaths) > 0 || len(s.readWritePaths) > 0 ||
 		s.protectHome != "" || len(s.inaccessiblePaths) > 0 ||
-		len(s.noExecPaths) > 0 || len(s.execPaths) > 0 || s.netnsPath != "" ||
+		len(s.noExecPaths) > 0 || len(s.execPaths) > 0 || s.netnsPath != "" || s.ipcnsPath != "" ||
 		s.protectProc != "" || s.procSubset != "" ||
 		len(s.bindPaths) > 0 || len(s.bindROPaths) > 0 ||
 		len(s.temporaryFilesystem) > 0
@@ -85,6 +86,13 @@ func applySandbox(s sandboxSpec) error {
 			return err
 		}
 		if err := dropPrivateDevCaps(); err != nil {
+			return err
+		}
+	}
+
+	// After /dev, so a private one does not hide the mqueue it mounts.
+	if s.ipcnsPath != "" {
+		if err := joinIPCNamespace(s.ipcnsPath); err != nil {
 			return err
 		}
 	}
