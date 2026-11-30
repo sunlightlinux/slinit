@@ -2,8 +2,11 @@ package main
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"sort"
+	"strings"
 
 	"github.com/sunlightlinux/slinit/pkg/config"
 )
@@ -84,4 +87,59 @@ func maskedIn(name string) string {
 		}
 	}
 	return ""
+}
+
+// cmdListUnitFiles is systemctl list-unit-files for slinit's
+// descriptions: each name the daemon's search path holds, the first copy
+// winning, with its state as is-enabled tells it — enabled, disabled or
+// masked ("bad" for one that does not parse). No daemon is needed.
+func cmdListUnitFiles(w io.Writer, dirs []string) int {
+	seen := map[string]bool{}
+	var names []string
+	for _, d := range dirs {
+		ents, err := os.ReadDir(d)
+		if err != nil {
+			continue
+		}
+		for _, e := range ents {
+			n := e.Name()
+			// Directories (waits-for.d, conf.d), overrides and editor
+			// leftovers are not descriptions.
+			if e.IsDir() || strings.HasPrefix(n, ".") || strings.HasSuffix(n, "~") ||
+				strings.HasSuffix(n, ".override") || strings.HasSuffix(n, ".env") || seen[n] {
+				continue
+			}
+			seen[n] = true
+			names = append(names, n)
+		}
+	}
+	sort.Strings(names)
+	tw := []string{}
+	width := len("SERVICE")
+	for _, n := range names {
+		width = max(width, len(n))
+	}
+	saveQuiet := quiet
+	quiet = true // cmdIsEnabled's own printing
+	defer func() { quiet = saveQuiet }()
+	for _, n := range names {
+		state := "disabled"
+		switch cmdIsEnabled(dirs, "", n) {
+		case 0:
+			state = "enabled"
+		case 4:
+			state = "bad"
+		default:
+			if maskedIn(n) != "" {
+				state = "masked"
+			}
+		}
+		tw = append(tw, fmt.Sprintf("%-*s  %s", width, n, state))
+	}
+	fmt.Fprintf(w, "%-*s  %s\n", width, "SERVICE", "STATE")
+	for _, l := range tw {
+		fmt.Fprintln(w, l)
+	}
+	fmt.Fprintf(w, "\n%d service files listed.\n", len(names))
+	return 0
 }

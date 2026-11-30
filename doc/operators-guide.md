@@ -65,7 +65,8 @@ column](#reading-the-state-column).
 | `systemctl cat X` | `slinitctl cat X` | the file, its overrides and drop-ins, and for a systemd unit what it reads as |
 | `systemctl show X` | `slinitctl show X` | dumps effective config as `Key=Value`; `-p Key,Key`, `--value` and `-P Key` as systemctl's, for scripts |
 | `systemctl clean X` | `slinitctl clean X` | `--what=` as systemd's; the service must be stopped |
-| `systemctl list-units` | `slinitctl list` (`ls`) | |
+| `systemctl list-units` | `slinitctl list` (`ls`, `list-units`) | |
+| `systemctl list-unit-files` | `slinitctl list-unit-files` | the descriptions on disk with enabled / disabled / masked |
 | `systemctl --failed` | `slinitctl list --failed` | each with its stop reason |
 | `systemctl is-active X…` | `slinitctl is-active X…` | prints systemctl's word per service (`active`, `activating`, `deactivating`, `failed`, `inactive`); exit 0 when one is active, 3 otherwise; `-q` prints nothing. `is-started` keeps slinit's own output |
 | `systemctl is-failed X` | `slinitctl is-failed X` | |

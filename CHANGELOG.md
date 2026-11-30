@@ -132,6 +132,8 @@ to read first: block inhibitor locks now bind root's logind calls too
   the systemd loader maps `IOReadBandwidthMax=` and the rest (they were
   dropped with a note). The device is a path, resolved when the service
   starts — a partition to its whole disk — as systemd resolves it.
+- **`slinitctl list-unit-files`** (the descriptions on disk and whether
+  each is enabled or masked) and **`list-units`** (an alias of `list`).
 - **`slinitctl mask` / `unmask`**: a service linked to /dev/null in
   /etc/slinit.d is refused for every start, as a masked systemd unit is,
   and shadows other copies; `is-enabled` says `masked`.

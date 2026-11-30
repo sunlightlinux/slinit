@@ -240,6 +240,10 @@ doneFlags:
 		maskSearchDirs = []string{offlineServicesDir("", false)}
 	}
 
+	if command == "list-unit-files" {
+		os.Exit(cmdListUnitFiles(os.Stdout, maskSearchDirs))
+	}
+
 	if command == "mask" || command == "unmask" {
 		for _, a := range cmdArgs {
 			if a == "--now" {
@@ -770,6 +774,7 @@ Commands:
   dependents <service>     List services that depend on a service
   list-dependencies <service> [--reverse] [--depth N]
                            Tree of what a service needs (--reverse: what needs it)
+  list-unit-files          The service descriptions on disk and whether each is enabled
   mask <service>...        Refuse every start of a service until unmasked (no daemon needed)
   unmask <service>...      Remove a mask
   set-property <service> PROP=VAL...
@@ -852,6 +857,8 @@ func systemctlAlias(cmd string, args []string) (string, []string) {
 	switch cmd {
 	case "daemon-reload":
 		return "reload-all", args
+	case "list-units":
+		return "list", args
 	case "show-environment":
 		return "getallenv-global", args
 	case "hibernate":
@@ -969,6 +976,7 @@ var commands = map[string]cmdArity{
 	"list-dependencies": {min: 1, max: -1, usage: "Usage: slinitctl list-dependencies [--reverse] [--depth N] <service>"},
 	"set-property":      {min: 2, max: -1, usage: "Usage: slinitctl set-property [--runtime] <service> PROPERTY=VALUE..."},
 	"mask":              {min: 1, max: -1, usage: "Usage: slinitctl mask <service>..."},
+	"list-unit-files":   {max: 0, usage: "Usage: slinitctl list-unit-files"},
 	"unmask":            {min: 1, max: -1, usage: "Usage: slinitctl unmask <service>..."},
 }
 
@@ -6976,7 +6984,7 @@ const bashCompletion = `# Bash completion for slinitctl
 # Usage: eval "$(slinitctl completion bash)"
 
 _slinitctl_commands() {
-    echo "list ls start wake stop release restart status is-started is-active is-enabled is-system-running try-restart condrestart reload-or-restart try-reload-or-restart force-reload is-failed is-newer-than is-older-than shutdown trigger untrigger signal pause continue cont once reload reload-all start-all reload-signal unload boot-time analyze catlog cat clean setenv unsetenv getallenv reset-env setenv-global unsetenv-global getallenv-global set-environment unset-environment show-environment daemon-reload add-dep rm-dep unpin enable disable graph dependents list-dependencies set-property mask unmask query-name service-dirs load-mech list5 status5 attach platform completion"
+    echo "list ls start wake stop release restart status is-started is-active is-enabled is-system-running try-restart condrestart reload-or-restart try-reload-or-restart force-reload is-failed is-newer-than is-older-than shutdown trigger untrigger signal pause continue cont once reload reload-all start-all reload-signal unload boot-time analyze catlog cat clean setenv unsetenv getallenv reset-env setenv-global unsetenv-global getallenv-global set-environment unset-environment show-environment daemon-reload add-dep rm-dep unpin enable disable graph dependents list-dependencies set-property mask unmask list-unit-files list-units query-name service-dirs load-mech list5 status5 attach platform completion"
 }
 
 _slinitctl_services() {

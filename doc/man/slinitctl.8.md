@@ -473,6 +473,12 @@ the service's process group, systemctl's *\--kill-whom=all*;
 :   Print the services that have a dependency of any type on
     *service*.
 
+**list-unit-files**
+:   The service descriptions the daemon's search path holds, the first
+    copy of a name winning, each with its state as **is-enabled** tells
+    it: *enabled*, *disabled*, *masked*, or *bad* for one that does not
+    parse (since 4.6.0). Needs no daemon. **list-units** is **list**.
+
 **mask** *service*..., **unmask** *service*...
 :   Refuse every start of a service — by hand, as a dependency, at boot —
     until it is unmasked, as **systemctl mask** does (since 4.6.0). The

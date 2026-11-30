@@ -74,6 +74,7 @@ _slinitctl() {
         'set-property:Change a running service resource limits'
         'mask:Refuse every start of a service'
         'unmask:Remove a mask'
+        'list-unit-files:Service descriptions on disk and their state'
         'graph:Print dependency graph (DOT format)'
         'list5:List services with v5 protocol extended info'
         'list-timers:Services started on a calendar, by next run'
