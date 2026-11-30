@@ -331,3 +331,18 @@ func TestMaskedDependency(t *testing.T) {
 		t.Errorf("depends-on a masked service: %v", err)
 	}
 }
+
+// A masked systemd unit is a masked target too: a soft edge to it is left
+// out instead of failing the service that names it.
+func TestMaskedSystemdUnitDependency(t *testing.T) {
+	native, units := t.TempDir(), t.TempDir()
+	os.Symlink(os.DevNull, filepath.Join(units, "bar.service"))
+	os.WriteFile(filepath.Join(native, "soft"), []byte("type = internal\nwaits-for = bar\n"), 0o644)
+	set := service.NewServiceSet(&testReloadLogger{})
+	dl := NewDirLoader(set, []string{native})
+	dl.SetSystemdDirs([]string{units})
+	set.SetLoader(dl)
+	if _, err := dl.LoadService("soft"); err != nil {
+		t.Errorf("waits-for a masked systemd unit: %v", err)
+	}
+}

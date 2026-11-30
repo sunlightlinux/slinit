@@ -1735,7 +1735,7 @@ func (dl *DirLoader) findAndParse(name string) (*ServiceDescription, string, err
 				return nil, "", &ServiceLoadError{
 					ServiceName: name,
 					Message:     fmt.Sprintf("systemd unit %s is masked", path),
-					Err:         ErrServiceNotFound,
+					Err:         ErrServiceMasked,
 				}
 			}
 			if IsSystemdUnit(path) {
@@ -3342,6 +3342,26 @@ func (dl *DirLoader) maskedOnDisk(name string) bool {
 			if _, err := os.Lstat(p); err == nil {
 				return false
 			}
+		}
+	}
+	// No native description: an init.d script comes next, as in
+	// findAndParse, and cannot be masked; then a systemd unit may be.
+	for _, dir := range dl.initDirs {
+		if IsInitDScript(filepath.Join(dir, name)) {
+			return false
+		}
+	}
+	unit := name
+	if !strings.HasSuffix(unit, ".service") {
+		unit += ".service"
+	}
+	for _, dir := range dl.systemdDirs {
+		p := filepath.Join(dir, unit)
+		if systemdUnitMasked(p) {
+			return true
+		}
+		if _, err := os.Lstat(p); err == nil {
+			return false
 		}
 	}
 	return false
