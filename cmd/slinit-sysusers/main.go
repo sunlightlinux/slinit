@@ -442,11 +442,16 @@ func idFromPath(e entry) string {
 		return ""
 	}
 	n := strconv.FormatUint(uint64(id), 10)
-	if fileHasID(file, n) || nssLookup(db, n) {
+	if fileHasID(file, n) || nssLookup(db, n) || claimedIDs[e.kind+n] {
 		return ""
 	}
+	claimedIDs[e.kind+n] = true // a second line naming the same file allocates
 	return n
 }
+
+// claimedIDs are the IDs path lines have taken in this run ("u1234",
+// "g1234"): free in the database but promised to an earlier line.
+var claimedIDs = map[string]bool{}
 
 // loginDefsPath is shadow's configuration; a variable for the tests.
 var loginDefsPath = "/etc/login.defs"

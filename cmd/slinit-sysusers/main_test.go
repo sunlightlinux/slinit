@@ -437,6 +437,10 @@ func TestIDFromPath(t *testing.T) {
 	if os.Getuid() != 0 && e.idOrGid != me {
 		t.Errorf("uid %q, want the file's %s", e.idOrGid, me)
 	}
+	if e2, _ := parseLine("u _other " + f); e2.idOrGid != "" {
+		t.Errorf("a second line took the same path ID %q", e2.idOrGid)
+	}
+	claimedIDs = map[string]bool{}
 	os.WriteFile(passwdFile, []byte("someone:x:"+me+":"+me+"::/:/bin/sh\n"), 0o644)
 	if e, _ := parseLine("u x " + f); e.idOrGid != "" {
 		t.Errorf("an ID in use was taken: %q", e.idOrGid)
