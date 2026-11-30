@@ -184,9 +184,19 @@ slinit's *70-slinit-uaccess.rules* tags the devices systemd gives IDs:
 render nodes and AMD's *kfd* as *xaccess-render*, accelerators as
 *xaccess-accel*, and anything with *ID_DEBUG_APPLIANCE* as
 *xaccess-debug-appliance* (and **uaccess**, as systemd does). Render
-and accelerator nodes are not tagged **uaccess**; systemd tags them only
-when built to keep them from everyone. An administrator's rule before
-*73-* may add other *xaccess-* tags.
+and accelerator nodes are not tagged **uaccess**. systemd tags them at
+all, **uaccess** and *xaccess-* both, only when built to keep them from
+everyone (a restrictive group-render-mode); with its default mode 0666
+they need no grant. Here they carry the *xaccess-* tag always, so the
+grant works whatever mode udev gives them; on a node open to everyone it
+changes nothing. An administrator's rule before *73-* may add other
+*xaccess-* tags.
+
+The named-user entries on a tagged device are the daemon's: one an
+administrator set by hand (with **setfacl**) is removed at the next
+change, as systemd's builtin removes it. If an ACL cannot be written,
+every named user is taken off that device rather than leaving a stale
+grant.
 
 The daemon writes the ACLs when a session with *ExtraDeviceAccess*
 opens or closes, before *CreateSession* answers, for the nodes listed
@@ -200,8 +210,13 @@ in state *closing*, as systemd's builtin does.
 
 The IDs come from the PAM module, from *XDG_SESSION_EXTRA_DEVICE_ACCESS*,
 which a lax PAM stack lets the user being logged in set, exactly as in
-systemd. What they can reach is only what an administrator's udev rules
-tag *xaccess-*ID; tag only devices any user who can log in may have.
+systemd: *pam_env.so user_readenv=1*, or an sshd that accepts the
+variable (**slpam-audit**(8) reports both). The grant does not depend on
+the session's class or on its being local: a remote or background
+session that names an ID holds those devices for as long as it lasts,
+as in systemd. What they can reach is only what an administrator's udev
+rules tag *xaccess-*ID; tag only devices any user who can log in may
+have.
 
 # SESSION CONTROL
 
