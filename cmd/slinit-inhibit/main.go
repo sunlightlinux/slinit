@@ -107,8 +107,17 @@ func (b systemBus) WatchPrepare(what string) (<-chan string, error) {
 	go func() {
 		for sig := range in {
 			op, ok := signals[strings.TrimPrefix(sig.Name, managerIface+".")]
-			if !ok || sig.Path != login1Path || len(sig.Body) == 0 || !fromLogind(sig.Sender, owner) {
+			if !ok || sig.Path != login1Path || len(sig.Body) == 0 {
 				continue
+			}
+			if !fromLogind(sig.Sender, owner) {
+				// logind may have restarted under a new unique name: ask
+				// the bus who owns login1 now before refusing.
+				var now string
+				if b.conn.BusObject().Call("org.freedesktop.DBus.GetNameOwner", 0, login1Dest).Store(&now) != nil || !fromLogind(sig.Sender, now) {
+					continue
+				}
+				owner = now
 			}
 			if start, _ := sig.Body[0].(bool); start {
 				select {
