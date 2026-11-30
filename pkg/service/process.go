@@ -1129,6 +1129,13 @@ func (s *ProcessService) watchdogLoop(pipe *os.File, timeout time.Duration,
 		if s.watchdogUSec.Load() != override || s.watchdogKick.Load() != kick {
 			continue
 		}
+		// A stop that came between the check at the top and the
+		// deadline above had its past deadline overwritten by ours.
+		select {
+		case <-stop:
+			return
+		default:
+		}
 
 		n, err := pipe.Read(buf)
 		// Cancellation racing with the read? Treat as clean shutdown.
