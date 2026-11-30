@@ -91,6 +91,24 @@ func TestSessionFromCgroup(t *testing.T) {
 			want:    "",
 		},
 		{
+			name:    "session scope made in a delegated subtree",
+			content: "0::/user-manager@1000/app/session-c2.scope\n",
+			known:   []string{"c2"},
+			want:    "",
+		},
+		{
+			name:    "session scope under a user's own manager",
+			content: "0::/user.slice/user-1000.slice/user@1000.service/session-c2.scope\n",
+			known:   []string{"c2"},
+			want:    "",
+		},
+		{
+			name:    "systemd nesting, child of the session scope",
+			content: "0::/user.slice/user-1000.slice/session-c2.scope/payload\n",
+			known:   []string{"c2"},
+			want:    "c2",
+		},
+		{
 			name:    "unified line among others",
 			content: "3:devices:/\n0::/c7\n",
 			known:   []string{"c7"},

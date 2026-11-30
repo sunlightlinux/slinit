@@ -43,6 +43,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -503,22 +504,44 @@ func sessionFromCgroup(content string, exists func(string) bool) string {
 		if first != "" && exists(first) {
 			return first
 		}
-		// systemd's nested naming: .../session-<id>.scope
-		for i := 0; i+len("session-") < len(p); i++ {
-			if p[i:i+len("session-")] != "session-" {
-				continue
-			}
-			end := i + len("session-")
-			for end < len(p) && p[end] != '.' && p[end] != '/' {
-				end++
-			}
-			if id := p[i+len("session-") : end]; exists(id) {
-				return id
-			}
-			break
+		// systemd's nested naming, at the one place systemd puts it:
+		// /user.slice/user-<uid>.slice/session-<id>.scope. Not anywhere
+		// in the path: a user with a delegated subtree (a run-as service
+		// with delegate=yes, a rootless container) can make a
+		// session-<id>.scope of their own under it, and would be taken
+		// for a member of someone else's session (ReleaseSession, the
+		// "self" alias). systemd's cg_path_get_session reads the unit at
+		// that position too.
+		if id := nestedSessionID(p); id != "" && exists(id) {
+			return id
 		}
 	}
 	return ""
+}
+
+// nestedSessionID is <id> when p is /user.slice/user-<uid>.slice/
+// session-<id>.scope, alone or followed by a child cgroup; "" otherwise.
+func nestedSessionID(p string) string {
+	parts := strings.SplitN(strings.TrimPrefix(p, "/"), "/", 4)
+	if len(parts) < 3 || parts[0] != "user.slice" {
+		return ""
+	}
+	uid, ok := strings.CutPrefix(parts[1], "user-")
+	if !ok || !strings.HasSuffix(uid, ".slice") {
+		return ""
+	}
+	if _, err := strconv.ParseUint(strings.TrimSuffix(uid, ".slice"), 10, 32); err != nil {
+		return ""
+	}
+	id, ok := strings.CutPrefix(parts[2], "session-")
+	if !ok || !strings.HasSuffix(id, ".scope") {
+		return ""
+	}
+	id = strings.TrimSuffix(id, ".scope")
+	if !validSessionID(id) {
+		return ""
+	}
+	return id
 }
 
 func indexByte(s string, c byte) int {

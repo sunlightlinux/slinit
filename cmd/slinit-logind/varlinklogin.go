@@ -475,6 +475,16 @@ var varlinkPeerSession = func(pid uint32) string {
 	return id
 }
 
+// varlinkPeerOwnsSession reports whether uid may release session id:
+// root, or the session's own user.
+func varlinkPeerOwnsSession(uid uint32, id string) bool {
+	if uid == 0 {
+		return true
+	}
+	var rec SessionRecord
+	return readJSON(sessionFile(id), &rec) && rec.UserID == uid
+}
+
 // releaseSession is io.systemd.Login.ReleaseSession. As in systemd it is
 // honoured only from inside the session it names, root or not: it is
 // pam_close_session's call, made by the session's own PAM process.
@@ -516,6 +526,12 @@ func (s *varlinkServer) releaseSession(c *varlinkCall) (map[string]any, *varlink
 		id = peerSession
 	}
 	if peerSession != id {
+		return nil, vlError(vlErrPermissionDenied)
+	}
+	// And it is the peer's own, as D-Bus ReleaseSession requires: being
+	// found in a session's cgroup is not enough on its own, should any
+	// lookup ever place a process in a session that is not its user's.
+	if !varlinkPeerOwnsSession(c.peer.uid, id) {
 		return nil, vlError(vlErrPermissionDenied)
 	}
 	if derr := s.m.releaseSession(id); derr != nil {

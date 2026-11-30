@@ -686,6 +686,25 @@ func TestVarlinkReleaseSessionRefused(t *testing.T) {
 	if !fileExists(sessionFile("c1")) {
 		t.Error("c1 is gone")
 	}
+
+	// Found in another user's session (a session-<id>.scope made in a
+	// delegated subtree, say): still not theirs to release.
+	if os.Getuid() == 0 {
+		return
+	}
+	peerIn = "c5"
+	if err := writeJSONAtomic(sessionFile("c5"), SessionRecord{ID: "c5", UserID: uint32(os.Getuid()) + 1}); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []any{"c5", "self", nil} {
+		p := map[string]any{"Id": id}
+		if _, e := v.call("io.systemd.Login.ReleaseSession", p); e != vlErrPermissionDenied {
+			t.Errorf("another user's session as %v: %q, want PermissionDenied", id, e)
+		}
+	}
+	if !fileExists(sessionFile("c5")) {
+		t.Error("another user's session was released")
+	}
 }
 
 // The record line systemd writes and sd_session_get_extra_device_access()

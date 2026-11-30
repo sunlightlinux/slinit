@@ -70,6 +70,20 @@ verified with `git tag -v`.
 
 ### Fixed
 
+- **slinit-logind: a session is found by its cgroup only where its
+  cgroup can be.** The lookup behind the "self" alias, GetSessionByPID
+  and (unreleased) Varlink ReleaseSession took `session-<id>.scope`
+  anywhere in a process's cgroup path, so a user with a delegated
+  subtree (a `delegate=yes` service, a rootless container runtime) could
+  make one and be taken for a member of another user's session. The
+  D-Bus methods behind the alias check the owner themselves, so before
+  this release it only misanswered lookups; the Varlink ReleaseSession
+  added after 4.9.0 ended the other user's session (shown with a
+  delegated scope before the fix). systemd's layout is now accepted
+  only as `/user.slice/user-<uid>.slice/session-<id>.scope`, and Varlink
+  ReleaseSession also requires the session to be the caller's user's,
+  as D-Bus ReleaseSession does. (since 4.10.0)
+
 - **slinit-logind stopped every login and logout while the bus daemon
   was not reading.** Signals were written to the bus socket from inside
   the session lock, with no deadline; once dbus-daemon stopped reading
