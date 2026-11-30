@@ -184,6 +184,22 @@ service name or rejected.
     stopped what the administrator stopped, where **restart** would start
     it.
 
+**reload-or-restart** *service*, **try-reload-or-restart** *service*, **force-reload** *service*
+:   As **systemctl** (since 4.6.0): reload *service* — its
+    **reload-signal** or **reload-command**, waited for as
+    **reload-signal** waits — when it has one, otherwise restart it.
+    **reload-or-restart** starts a service that is not started;
+    **try-reload-or-restart** (and its old name **force-reload**) leaves
+    it alone. Both take **-q** and **\--no-block** after the verb.
+
+**set-environment** *KEY=VALUE*..., **unset-environment** *KEY*...
+:   **setenv-global** and **unsetenv-global** for several variables at
+    once, as **systemctl** spells them (since 4.6.0).
+
+systemctl's **daemon-reload**, **show-environment**, **hibernate** and
+**hybrid-sleep** are taken as **reload-all**, **getallenv-global**,
+**suspend disk** and **suspend hybrid** (since 4.6.0).
+
 **signal** [**-l** | **\--list**] *signal* *service*
 :   Send *signal* to the service's main process. *signal* may be a
     name (`HUP`, `TERM`, `USR1`, …) or a number. **-l** lists the

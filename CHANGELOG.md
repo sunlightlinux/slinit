@@ -109,6 +109,12 @@ verified with `git tag -v`.
   `--mode=delay`, the command is sent the signal when logind announces
   the sleep or shutdown it delays, so a backup can wind down and let the
   operation go ahead instead of holding it to `InhibitDelayMaxSec`.
+- **slinitctl takes more systemctl verbs**: `reload-or-restart`,
+  `try-reload-or-restart` (and `force-reload`), `set-environment`,
+  `unset-environment`, and `daemon-reload`, `show-environment`,
+  `hibernate`, `hybrid-sleep` as aliases of `reload-all`,
+  `getallenv-global`, `suspend disk` and `suspend hybrid`. Functional
+  case 352.
 - **`slinit-hostnamectl tags` and the `set-*` verbs.** `hostnamectl
   set-hostname NAME` — obsolete in systemd, still taken there, and in a
   great many scripts and install guides — failed as an unknown command;

@@ -178,8 +178,7 @@ doneFlags:
 		os.Exit(exitUsage)
 	}
 
-	command := args[0]
-	cmdArgs := args[1:]
+	command, cmdArgs := systemctlAlias(args[0], args[1:])
 	if _, ok := commands[command]; !ok {
 		usageFatal("Unknown command: %s", command)
 	}
@@ -369,6 +368,22 @@ doneFlags:
 		err = requireServiceArg(cmdArgs, func(name string) error {
 			return cmdTryRestart(conn, name, pinFlag, forceFlag, noWait)
 		})
+	case "reload-or-restart", "try-reload-or-restart":
+		err = requireServiceArg(cmdArgs, func(name string) error {
+			return cmdReloadOrRestart(conn, name, command == "try-reload-or-restart", pinFlag, forceFlag, noWait)
+		})
+	case "set-environment":
+		for _, kv := range cmdArgs {
+			if err = cmdSetEnvGlobal(conn, kv); err != nil {
+				break
+			}
+		}
+	case "unset-environment":
+		for _, k := range cmdArgs {
+			if err = cmdUnsetEnvGlobal(conn, k); err != nil {
+				break
+			}
+		}
 	case "is-failed":
 		err = requireServiceArg(cmdArgs, func(name string) error {
 			return cmdIsFailed(conn, name)
@@ -635,6 +650,11 @@ Commands:
   is-system-running [--wait]
                            starting|running|degraded|stopping; exit 0 if running
   try-restart <service>    Restart only if started (alias: condrestart)
+  reload-or-restart <svc>  Reload if it has a reload, else restart (start if stopped)
+  try-reload-or-restart <svc>  The same, only if started (alias: force-reload)
+  set-environment K=V...   Set global environment (unset-environment K...)
+  (systemctl's daemon-reload, show-environment, hibernate and hybrid-sleep
+   are reload-all, getallenv-global, suspend disk and suspend hybrid)
   shutdown [type] [time]   Shutdown: type=halt|poweroff|reboot|kexec|softreboot
                            time=+N (min)|HH:MM, or 'now' to kill services
                            instead of waiting out their stop-timeouts
@@ -675,7 +695,7 @@ Commands:
   reset-env <svc>          Clear all runtime setenv mutations on <svc>
   setenv-global KEY=VALUE  Set global environment variable
   unsetenv-global KEY      Remove global environment variable
-  getallenv-global         List all global environment variables
+  getallenv-global set-environment unset-environment show-environment daemon-reload         List all global environment variables
   add-dep <from> <type> <to>  Add runtime dependency
   rm-dep <from> <type> <to>   Remove runtime dependency
   unpin <service>          Remove start/stop pins from a service
@@ -749,6 +769,28 @@ var (
 var scriptVerbs = map[string]bool{
 	"is-started": true, "is-active": true, "is-failed": true, "is-enabled": true,
 	"try-restart": true, "condrestart": true, "is-system-running": true,
+	"reload-or-restart": true, "try-reload-or-restart": true,
+}
+
+// systemctlAlias turns a systemctl verb with an exact slinitctl
+// equivalent into that command, so package scripts and fingers trained
+// on systemctl work: daemon-reload re-reads the service descriptions
+// (reload-all), show-environment lists the global environment, and
+// hibernate and hybrid-sleep are suspend to disk and to both.
+func systemctlAlias(cmd string, args []string) (string, []string) {
+	switch cmd {
+	case "daemon-reload":
+		return "reload-all", args
+	case "show-environment":
+		return "getallenv-global", args
+	case "hibernate":
+		return "suspend", append(args, "disk")
+	case "hybrid-sleep":
+		return "suspend", append(args, "hybrid")
+	case "force-reload":
+		return "try-reload-or-restart", args
+	}
+	return cmd, args
 }
 
 // stripScriptFlags takes -q/--quiet and --no-block out of a script verb's
@@ -788,7 +830,10 @@ var commands = map[string]cmdArity{
 
 	"start": svcArg, "wake": svcArg, "stop": svcArg, "release": svcArg,
 	"restart": svcArg, "is-started": scriptSvcArg, "is-failed": scriptSvcArg,
-	"try-restart": scriptSvcArg, "condrestart": scriptSvcArg, "is-active": scriptSvcArg, "is-enabled": scriptSvcArg,
+	"try-restart": scriptSvcArg, "condrestart": scriptSvcArg,
+	"reload-or-restart": scriptSvcArg, "try-reload-or-restart": scriptSvcArg,
+	"set-environment":   {min: 1, max: -1, usage: "Usage: slinitctl set-environment KEY=VALUE..."},
+	"unset-environment": {min: 1, max: -1, usage: "Usage: slinitctl unset-environment KEY..."}, "is-active": scriptSvcArg, "is-enabled": scriptSvcArg,
 	"trigger": svcArg, "untrigger": svcArg, "pause": svcArg,
 	"continue": svcArg, "cont": svcArg, "freeze": svcArg, "thaw": svcArg,
 	"once": svcArg, "reload": svcArg, "reload-signal": svcArg,
@@ -1351,6 +1396,33 @@ func offlineLinkPathIn(dirs []string, svcDir, from, to string) (string, string, 
 // try-restart does: a package upgrade's hook restarts what was running
 // and leaves alone what the administrator had stopped. `restart` starts
 // a stopped service, which is right for a person and wrong for a hook.
+// cmdReloadOrRestart is systemctl's reload-or-restart: the service's
+// reload (reload-signal or reload-command) when it has one, otherwise a
+// restart. try-reload-or-restart does nothing to a service that is not
+// started, as try-restart.
+func cmdReloadOrRestart(conn net.Conn, name string, try, pin, force, noWait bool) error {
+	status, err := getServiceStatus(conn, name)
+	if err != nil {
+		return err
+	}
+	if try && status.State != service.StateStarted {
+		info("Service '%s' is not started (%s); not reloading or restarting.\n", name, formatState(status.State))
+		return nil
+	}
+	handle, err := loadServiceHandle(conn, name)
+	if err != nil {
+		return err
+	}
+	keys := fetchShowKeys(conn, handle, "ReloadSignal", "ExecReload")
+	if status.State == service.StateStarted && (keys["ReloadSignal"] != "" || keys["ExecReload"] != "") {
+		return cmdReloadSignal(conn, name, noWait)
+	}
+	if status.State != service.StateStarted {
+		return cmdStart(conn, name, pin, noWait)
+	}
+	return cmdRestart(conn, name, pin, force, false, noWait)
+}
+
 func cmdTryRestart(conn net.Conn, name string, pin, force, noWait bool) error {
 	status, err := getServiceStatus(conn, name)
 	if err != nil {
@@ -6638,7 +6710,7 @@ const bashCompletion = `# Bash completion for slinitctl
 # Usage: eval "$(slinitctl completion bash)"
 
 _slinitctl_commands() {
-    echo "list ls start wake stop release restart status is-started is-active is-enabled is-system-running try-restart condrestart is-failed is-newer-than is-older-than shutdown trigger untrigger signal pause continue cont once reload reload-all start-all reload-signal unload boot-time analyze catlog cat clean setenv unsetenv getallenv reset-env setenv-global unsetenv-global getallenv-global add-dep rm-dep unpin enable disable graph dependents query-name service-dirs load-mech list5 status5 attach platform completion"
+    echo "list ls start wake stop release restart status is-started is-active is-enabled is-system-running try-restart condrestart reload-or-restart try-reload-or-restart force-reload is-failed is-newer-than is-older-than shutdown trigger untrigger signal pause continue cont once reload reload-all start-all reload-signal unload boot-time analyze catlog cat clean setenv unsetenv getallenv reset-env setenv-global unsetenv-global getallenv-global set-environment unset-environment show-environment daemon-reload add-dep rm-dep unpin enable disable graph dependents query-name service-dirs load-mech list5 status5 attach platform completion"
 }
 
 _slinitctl_services() {
@@ -6677,7 +6749,7 @@ _slinitctl() {
     fi
 
     case "$cmd" in
-        start|stop|wake|release|restart|status|is-started|is-active|is-enabled|try-restart|condrestart|is-failed|trigger|untrigger|pause|continue|cont|once|reload|reload-signal|unload|unpin|enable|disable|query-name|getallenv|catlog|cat|clean|dependents|setenv|unsetenv|status5|attach)
+        start|stop|wake|release|restart|status|is-started|is-active|is-enabled|try-restart|condrestart|reload-or-restart|try-reload-or-restart|force-reload|is-failed|trigger|untrigger|pause|continue|cont|once|reload|reload-signal|unload|unpin|enable|disable|query-name|getallenv|catlog|cat|clean|dependents|setenv|unsetenv|status5|attach)
             COMPREPLY=( $(compgen -W "$(_slinitctl_services)" -- "$cur") ) ;;
         shutdown)
             COMPREPLY=( $(compgen -W "halt poweroff reboot kexec softreboot" -- "$cur") ) ;;
@@ -6740,6 +6812,8 @@ _slinitctl() {
         'is-enabled:Check if service is enabled at boot'
         'is-system-running:Report starting, running, degraded or stopping'
         'try-restart:Restart service only if started'
+        'reload-or-restart:Reload the service if it can, else restart it'
+        'try-reload-or-restart:Reload or restart, only if started'
         'is-failed:Check if failed'
         'is-newer-than:Check if file A is newer than file B'
         'is-older-than:Check if file A is older than file B'
@@ -6803,7 +6877,7 @@ _slinitctl() {
         command) _describe 'command' commands ;;
         args)
             case ${words[1]} in
-                start|stop|wake|release|restart|status|is-started|is-active|is-enabled|try-restart|condrestart|is-failed|trigger|untrigger|pause|continue|cont|once|reload|reload-signal|unload|unpin|enable|disable|query-name|getallenv|catlog|cat|clean|dependents|setenv|unsetenv|status5|attach)
+                start|stop|wake|release|restart|status|is-started|is-active|is-enabled|try-restart|condrestart|reload-or-restart|try-reload-or-restart|force-reload|is-failed|trigger|untrigger|pause|continue|cont|once|reload|reload-signal|unload|unpin|enable|disable|query-name|getallenv|catlog|cat|clean|dependents|setenv|unsetenv|status5|attach)
                     _slinitctl_services ;;
                 shutdown) _describe 'type' '(halt poweroff reboot kexec softreboot)' ;;
                 signal) case $CURRENT in 2) _describe 'signal' '(SIGHUP SIGINT SIGQUIT SIGKILL SIGUSR1 SIGUSR2 SIGTERM)' ;; 3) _slinitctl_services ;; esac ;;
@@ -6824,7 +6898,7 @@ function __slinitctl_services
     slinitctl --system list 2>/dev/null | string replace -r '^\[.*\] ' '' | string replace -r ' \(.*' ''
 end
 
-set -l cmds list ls start wake stop release restart status is-started is-active is-enabled is-system-running try-restart condrestart is-failed is-newer-than is-older-than shutdown trigger untrigger signal pause continue cont once reload reload-all start-all reload-signal unload boot-time analyze catlog cat clean setenv unsetenv getallenv reset-env setenv-global unsetenv-global getallenv-global add-dep rm-dep unpin enable disable graph dependents query-name service-dirs load-mech list5 status5 attach completion
+set -l cmds list ls start wake stop release restart status is-started is-active is-enabled is-system-running try-restart condrestart reload-or-restart try-reload-or-restart force-reload is-failed is-newer-than is-older-than shutdown trigger untrigger signal pause continue cont once reload reload-all start-all reload-signal unload boot-time analyze catlog cat clean setenv unsetenv getallenv reset-env setenv-global unsetenv-global getallenv-global set-environment unset-environment show-environment daemon-reload add-dep rm-dep unpin enable disable graph dependents query-name service-dirs load-mech list5 status5 attach completion
 
 complete -c slinitctl -f
 complete -c slinitctl -n "not __fish_seen_subcommand_from $cmds" -s p -l socket-path -rF -d 'Socket path'
@@ -6837,11 +6911,11 @@ complete -c slinitctl -n "not __fish_seen_subcommand_from $cmds" -s q -l quiet -
 complete -c slinitctl -n "not __fish_seen_subcommand_from $cmds" -s h -l help -d 'Help'
 complete -c slinitctl -n "not __fish_seen_subcommand_from $cmds" -l version -d 'Version'
 
-for cmd in list ls start wake stop release restart status is-started is-active is-enabled is-system-running try-restart condrestart is-failed is-newer-than is-older-than shutdown trigger untrigger signal pause continue cont once reload reload-all start-all reload-signal unload boot-time analyze catlog cat clean setenv unsetenv getallenv reset-env setenv-global unsetenv-global getallenv-global add-dep rm-dep unpin enable disable graph dependents query-name service-dirs load-mech list5 status5 attach completion
+for cmd in list ls start wake stop release restart status is-started is-active is-enabled is-system-running try-restart condrestart reload-or-restart try-reload-or-restart force-reload is-failed is-newer-than is-older-than shutdown trigger untrigger signal pause continue cont once reload reload-all start-all reload-signal unload boot-time analyze catlog cat clean setenv unsetenv getallenv reset-env setenv-global unsetenv-global getallenv-global set-environment unset-environment show-environment daemon-reload add-dep rm-dep unpin enable disable graph dependents query-name service-dirs load-mech list5 status5 attach completion
     complete -c slinitctl -n "not __fish_seen_subcommand_from $cmds" -a $cmd
 end
 
-for cmd in start stop wake release restart status is-started is-active is-enabled is-system-running try-restart condrestart is-failed trigger untrigger pause continue cont once reload reload-signal unload unpin enable disable query-name getallenv reset-env catlog cat clean dependents setenv unsetenv status5 attach
+for cmd in start stop wake release restart status is-started is-active is-enabled is-system-running try-restart condrestart reload-or-restart try-reload-or-restart force-reload is-failed trigger untrigger pause continue cont once reload reload-signal unload unpin enable disable query-name getallenv reset-env catlog cat clean dependents setenv unsetenv status5 attach
     complete -c slinitctl -n "__fish_seen_subcommand_from $cmd" -a '(__slinitctl_services)'
 end
 
