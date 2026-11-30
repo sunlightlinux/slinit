@@ -483,6 +483,7 @@ green shards. Run it yourself after touching anything in `lib/`.
 | 351 | reload-notify | `slinitctl reload-signal` waits for a `reload-notify` service to send RELOADING=1 then READY=1 (>= 2.5 s), fails after `-w 2` for one that never does, and returns at once with `--no-wait` (fails before 4.6.0) |
 | 352 | reload-or-restart | `reload-or-restart` reloads a service with a reload-signal (same pid, trap ran) and restarts one without; `try-reload-or-restart` leaves a stopped service stopped, `reload-or-restart` starts it; `daemon-reload` is accepted (fails before 4.6.0) |
 | 353 | tmpfiles-modifiers | as root: `d-`, `L+`, `r!` apply, a `d` line without mode/owner leaves an existing directory's owner and mode, a bad line does not drop its file, and sysusers plans `u!` once (fails on 4.5: unsupported "d-", directory re-owned to root, u! unplanned) |
+| 354 | notify-exec | a service whose command is `slinit-notify --ready --status=serving --exec ; /bin/sleep 1000` is STARTED, its main process is the sleep, and StatusText is kept (fails before 4.6.0: unknown option) |
 
 ## How It Works
 

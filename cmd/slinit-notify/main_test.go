@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -35,9 +36,11 @@ func listen(t *testing.T, name string) *manager {
 			if err != nil {
 				return
 			}
+			nfds := 0
 			if scms, err := syscall.ParseSocketControlMessage(oob[:oobn]); err == nil {
 				for _, s := range scms {
 					fds, _ := syscall.ParseUnixRights(&s)
+					nfds += len(fds)
 					for _, fd := range fds {
 						syscall.Close(fd)
 					}
@@ -47,7 +50,11 @@ func listen(t *testing.T, name string) *manager {
 				m.barriers <- struct{}{}
 				continue
 			}
-			m.msgs <- string(buf[:n])
+			msg := string(buf[:n])
+			if nfds > 0 {
+				msg += fmt.Sprintf(" [fds=%d]", nfds)
+			}
+			m.msgs <- msg
 		}
 	}()
 	return m
@@ -179,5 +186,41 @@ func TestReloadingHasMonotonic(t *testing.T) {
 	n, err := strconv.ParseInt(us, 10, 64)
 	if !ok || err != nil || n <= 0 {
 		t.Errorf("sent %q", got)
+	}
+}
+
+// --fd stores descriptors (FDSTORE=1, FDNAME= with --fdname), sent with
+// the message; --fdstore-wipe sends FDSTOREWIPE=; the two do not mix.
+func TestFDStoreOptions(t *testing.T) {
+	sock := filepath.Join(t.TempDir(), "n.sock")
+	c := listen(t, sock)
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	defer w.Close()
+	var out, errb bytes.Buffer
+	if rc := run([]string{"--fd=" + strconv.Itoa(int(r.Fd())), "--fdname=pipe"}, sock, &out, &errb); rc != 0 {
+		t.Fatalf("exit %d: %s", rc, errb.String())
+	}
+	if got := recv(t, c); got != "FDSTORE=1\nFDNAME=pipe [fds=1]" {
+		t.Errorf("sent %q", got)
+	}
+	if rc := run([]string{"--fdstore-wipe=conn-*"}, sock, &out, &errb); rc != 0 {
+		t.Fatalf("exit %d: %s", rc, errb.String())
+	}
+	if got := recv(t, c); got != "FDSTOREWIPE=conn-*" {
+		t.Errorf("sent %q", got)
+	}
+	for _, bad := range [][]string{
+		{"--fd=999999"},
+		{"--fdname=x", "--ready"},
+		{"--fd=" + strconv.Itoa(int(r.Fd())), "--fdstore-wipe=*"},
+		{"--exec", "--ready"},
+	} {
+		if rc := run(bad, sock, &out, &errb); rc == 0 {
+			t.Errorf("%v accepted", bad)
+		}
 	}
 }

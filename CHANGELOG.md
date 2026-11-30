@@ -92,6 +92,10 @@ verified with `git tag -v`.
   (`restart-steps`, `restart-delay-step`) over, as systemd's resets its
   restart counter: a daemon that recovered need not wait out the grown
   delay at its next failure. Functional case 350.
+- **`slinit-notify --fd`, `--fdname`, `--fdstore-wipe` and `--exec`**,
+  systemd-notify's: a shell service can put descriptors in its fd store
+  and wipe them, and `slinit-notify --ready --exec ; daemon` reports and
+  then becomes the daemon. Functional case 354.
 - **A daemon's `STATUS=` is shown**: `slinitctl status` prints it as
   `Status: "..."` for a running service and `slinitctl show` as
   `StatusText=`, as systemctl does; it was only logged. `ERRNO=` and

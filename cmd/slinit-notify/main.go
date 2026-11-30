@@ -24,6 +24,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"os/exec"
 	"strconv"
 	"strings"
 	"syscall"
@@ -42,9 +43,35 @@ func main() {
 // the exit status.
 func run(args []string, socket string, stdout, stderr io.Writer) int {
 	var lines []string
-	block := true
-	for _, a := range args {
+	var fds []int
+	var fdName, wipe string
+	block, doExec := true, false
+	var cmdline []string
+	for i, a := range args {
+		if doExec && a == ";" {
+			// --exec: what follows the ";" is the command to run once
+			// the message is sent ("--" may come first, as in systemd).
+			cmdline = args[i+1:]
+			if len(cmdline) > 0 && cmdline[0] == "--" {
+				cmdline = cmdline[1:]
+			}
+			break
+		}
 		switch {
+		case a == "--exec":
+			doExec = true
+		case strings.HasPrefix(a, "--fd="):
+			n, err := strconv.Atoi(strings.TrimPrefix(a, "--fd="))
+			var st unix.Stat_t
+			if err != nil || n < 0 || unix.Fstat(n, &st) != nil {
+				fmt.Fprintf(stderr, "slinit-notify: %s is not an open descriptor\n", a)
+				return 1
+			}
+			fds = append(fds, n)
+		case strings.HasPrefix(a, "--fdname="):
+			fdName = strings.TrimPrefix(a, "--fdname=")
+		case strings.HasPrefix(a, "--fdstore-wipe="):
+			wipe = strings.TrimPrefix(a, "--fdstore-wipe=")
 		case a == "--version":
 			fmt.Fprintf(stdout, "slinit-notify %s\n", version)
 			return 0
@@ -98,13 +125,43 @@ func run(args []string, socket string, stdout, stderr io.Writer) int {
 			lines = append(lines, a)
 		}
 	}
+	if len(fds) > 0 && wipe != "" {
+		fmt.Fprintln(stderr, "slinit-notify: --fdstore-wipe may not be combined with --fd")
+		return 1
+	}
+	if fdName != "" && len(fds) == 0 {
+		fmt.Fprintln(stderr, "slinit-notify: --fdname needs --fd")
+		return 1
+	}
+	if len(fds) > 0 {
+		// The descriptors go to the fd store, as systemd-notify --fd.
+		lines = append(lines, "FDSTORE=1")
+		if fdName != "" {
+			lines = append(lines, "FDNAME="+fdName)
+		}
+	}
+	if wipe != "" {
+		lines = append(lines, "FDSTOREWIPE="+wipe)
+	}
+	if doExec && len(cmdline) == 0 {
+		fmt.Fprintln(stderr, "slinit-notify: --exec needs \";\" and a command line after it")
+		return 1
+	}
 	if len(lines) == 0 {
 		fmt.Fprintln(stderr, "slinit-notify: nothing to send")
 		usage(stderr)
 		return 1
 	}
-	if err := send(socket, strings.Join(lines, "\n"), block); err != nil {
+	if err := sendFDs(socket, strings.Join(lines, "\n"), fds, block); err != nil {
 		fmt.Fprintf(stderr, "slinit-notify: %v\n", err)
+		return 1
+	}
+	if doExec {
+		path, err := exec.LookPath(cmdline[0])
+		if err == nil {
+			err = syscall.Exec(path, cmdline, os.Environ())
+		}
+		fmt.Fprintf(stderr, "slinit-notify: cannot run %s: %v\n", cmdline[0], err)
 		return 1
 	}
 	return 0
@@ -118,7 +175,10 @@ func run(args []string, socket string, stdout, stderr io.Writer) int {
 // Until then this process is alive, so the manager can still tell it
 // belongs to the service: exiting at once, it was often gone when slinit
 // read the message, and READY=1 was refused as a stranger's.
-func send(socket, msg string, block bool) error {
+func send(socket, msg string, block bool) error { return sendFDs(socket, msg, nil, block) }
+
+// sendFDs is send with descriptors attached (SCM_RIGHTS).
+func sendFDs(socket, msg string, fds []int, block bool) error {
 	if socket == "" {
 		return errors.New("$NOTIFY_SOCKET is not set: the service does not use sd-notify readiness")
 	}
@@ -133,8 +193,25 @@ func send(socket, msg string, block bool) error {
 		return err
 	}
 	defer conn.Close()
-	if _, err := conn.Write([]byte(msg)); err != nil {
-		return err
+	if len(fds) == 0 {
+		if _, err := conn.Write([]byte(msg)); err != nil {
+			return err
+		}
+	} else {
+		raw, err := conn.SyscallConn()
+		if err != nil {
+			return err
+		}
+		var serr error
+		if err := raw.Write(func(fd uintptr) bool {
+			serr = syscall.Sendmsg(int(fd), []byte(msg), syscall.UnixRights(fds...), nil, 0)
+			return serr != syscall.EAGAIN
+		}); err != nil {
+			return err
+		}
+		if serr != nil {
+			return serr
+		}
 	}
 	if !block {
 		return nil
@@ -194,6 +271,10 @@ Send an sd_notify message to the service manager ($NOTIFY_SOCKET).
   --pid[=PID]        the service's main pid (MAINPID=); parent by default
   --booted           exit 0 if the system runs systemd (never, under slinit)
   --no-block         return once sent, without waiting for the manager
+  --fd=N             pass descriptor N to the fd store (FDSTORE=1); repeatable
+  --fdname=NAME      name for the --fd descriptors (FDNAME=)
+  --fdstore-wipe=GLOB  remove the stored descriptors whose names match
+  --exec             after the message, run the command that follows ";"
   --version          print the version
 
 Any VARIABLE=VALUE is sent as it is, e.g. WATCHDOG=1.

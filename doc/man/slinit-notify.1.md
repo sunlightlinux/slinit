@@ -49,6 +49,23 @@ while serve_one; do slinit-notify WATCHDOG=1; done
 :   Exit 0 if the system runs systemd, which under slinit it does not:
     exit 1. Scripts use it to choose a code path.
 
+**--fd**=*N*, **--fdname**=*NAME* (since 4.6.0)
+:   Pass descriptor *N* (repeatable) to the service's fd store with the
+    message (*FDSTORE=1*, *FDNAME=NAME*), as **systemd-notify --fd**: a
+    shell service can keep a socket or a file open across its restarts
+    (*fd-store-max* in **slinit-service**(5)), e.g.
+    `slinit-notify --fd=3 --fdname=listener 3<&0`.
+
+**--fdstore-wipe**=*GLOB* (since 4.6.0)
+:   Remove the stored descriptors whose names match *GLOB*
+    (*FDSTOREWIPE=*); not with **--fd**.
+
+**--exec** ... **;** *COMMAND* [*ARG*...] (since 4.6.0)
+:   Send the message, then replace slinit-notify with *COMMAND*: a
+    service's command can be `slinit-notify --ready --exec ; mydaemon`,
+    and the daemon is the service's main process. The **;** must be its
+    own argument (quote it in a shell); a **--** after it is skipped.
+
 **--no-block**
 :   Return as soon as the message is sent. By default slinit-notify
     then waits on a barrier, as systemd-notify does: it sends
