@@ -24,6 +24,29 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+**systemd and elogind parity, from the login manager to sd_notify.**
+`slinit-logind` now answers every method, property and signal of
+systemd's `org.freedesktop.login1` (multi-seat assignment aside),
+checked against systemd's own interface description by a test, as are
+`slinit-hostnamed`, `slinit-timedated` and `slinit-localed`; it takes
+part in shutdowns and sleeps as systemd-logind does (the PrepareFor*
+handshakes, delay locks, idle tracking, the boot loader and firmware
+targets, the Secure Attention Key) and obeys block locks as systemd 257
+does. PID 1 runs packages' system-sleep and system-shutdown hooks,
+real hybrid sleep and suspend-then-hibernate, and honours the rest of
+sd_notify: `EXTEND_TIMEOUT_USEC=`, `WATCHDOG=trigger`, `WATCHDOG_USEC=`,
+`RESTART_RESET=1` and the Type=notify-reload cycle (`reload-notify`).
+The command-line tools take the systemctl, loginctl, systemd-inhibit,
+systemd-notify, hostnamectl and coredumpctl options scripts use, and
+new ones cover inhibit, detect-virt, cat and coredumps. Fixed on the
+way: slinit-tmpfiles failed every line with a type modifier and
+re-owned existing directories to root, and slinit-sysusers created no
+`u!` user. A minor release by STABILITY.md: new directives
+(`reload-notify`, `socket-protocol`), new commands and new D-Bus
+surface; the control protocol stays at version 7. One behaviour change
+to read first: block inhibitor locks now bind root's logind calls too
+(see Changed).
+
 ### Security
 
 - **`protect-system = strict` makes `/run` read-only, and keeps the
