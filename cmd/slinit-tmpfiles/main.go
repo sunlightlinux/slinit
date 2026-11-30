@@ -20,11 +20,12 @@
 //	C  copy a file or tree (from /usr/share/factory by default)
 //	x/X  accepted; there is no cleanup to exclude from
 //	p/c/b  make a FIFO, character or block device node
+//	h/H  set file attributes (chattr)
 //
 // with the type modifiers (- + ~ ! = $; ^ skips), the ~ and : column
 // prefixes, and the specifiers (extra.go). Not implemented: age-based
 // cleanup (--clean pass), glob patterns, xattrs, ACLs, file attributes,
-// subvolumes, and the a/h/t/k types.
+// subvolumes, and the a/t/k types.
 package main
 
 import (
@@ -539,6 +540,8 @@ func apply(e entry) error {
 		return nil
 	case "C":
 		return applyCopy(e)
+	case "h", "H":
+		return applyAttrs(e, e.kind == "H")
 	case "p":
 		return applyNode(e, unix.S_IFIFO, 0)
 	case "c", "b":

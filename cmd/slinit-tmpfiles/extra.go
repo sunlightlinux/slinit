@@ -505,3 +505,130 @@ func applyNode(e entry, typ uint32, dev uint64) error {
 	}
 	return chownChmod(fd, &st, e.path, e)
 }
+
+// File attributes for h and H, systemd-tmpfiles' table (linux/fs.h).
+var attrFlags = map[byte]uint32{
+	'A': 0x00000080, // FS_NOATIME_FL
+	'S': 0x00000008, // FS_SYNC_FL
+	'D': 0x00010000, // FS_DIRSYNC_FL
+	'a': 0x00000020, // FS_APPEND_FL
+	'c': 0x00000004, // FS_COMPR_FL
+	'd': 0x00000040, // FS_NODUMP_FL
+	'e': 0x00080000, // FS_EXTENT_FL
+	'i': 0x00000010, // FS_IMMUTABLE_FL
+	'j': 0x00004000, // FS_JOURNAL_DATA_FL
+	's': 0x00000001, // FS_SECRM_FL
+	'u': 0x00000002, // FS_UNRM_FL
+	't': 0x00008000, // FS_NOTAIL_FL
+	'T': 0x00020000, // FS_TOPDIR_FL
+	'C': 0x00800000, // FS_NOCOW_FL
+	'P': 0x20000000, // FS_PROJINHERIT_FL
+}
+
+const fsDirsyncFL = 0x00010000
+
+// parseAttrs reads h's argument: +LETTERS adds (the default), -LETTERS
+// removes, =LETTERS sets exactly (every known attribute is in the mask).
+func parseAttrs(arg string) (value, mask uint32, err error) {
+	mode := byte('+')
+	if arg != "" && strings.ContainsRune("+-=", rune(arg[0])) {
+		mode, arg = arg[0], arg[1:]
+	}
+	if arg == "" && mode != '=' {
+		return 0, 0, fmt.Errorf("needs an attribute specification")
+	}
+	for i := 0; i < len(arg); i++ {
+		f, ok := attrFlags[arg[i]]
+		if !ok {
+			return 0, 0, fmt.Errorf("unknown file attribute %q", arg[i])
+		}
+		if mode != '-' {
+			value |= f
+		}
+		mask |= f
+	}
+	if mode == '=' {
+		for _, f := range attrFlags {
+			mask |= f
+		}
+	}
+	return value, mask, nil
+}
+
+// applyAttrs is h (this path) and H (with everything below a
+// directory): set or clear file attributes, through a descriptor opened
+// without following a symlink. As systemd, only regular files and
+// directories are touched (the ioctl on a device node would reach its
+// driver), FS_DIRSYNC_FL only on a directory, and a file system that
+// cannot take an attribute (C on ext4, say) skips the line rather than
+// failing it.
+func applyAttrs(e entry, recursive bool) error {
+	value, mask, err := parseAttrs(e.arg)
+	if err != nil {
+		return err
+	}
+	pfd, name, err := safepath.OpenParent(e.path)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer unix.Close(pfd)
+	return attrsAt(pfd, name, e.path, value, mask, recursive)
+}
+
+func attrsAt(dirfd int, name, path string, value, mask uint32, recursive bool) error {
+	fd, err := unix.Openat(dirfd, name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_NOCTTY|unix.O_CLOEXEC, 0)
+	if err == unix.ENOENT || err == unix.ELOOP {
+		return nil // missing, or a symlink: nothing to set
+	}
+	if err != nil {
+		return &os.PathError{Op: "open", Path: path, Err: err}
+	}
+	defer unix.Close(fd)
+	var st unix.Stat_t
+	if err := unix.Fstat(fd, &st); err != nil {
+		return err
+	}
+	isDir := st.Mode&unix.S_IFMT == unix.S_IFDIR
+	if !isDir && st.Mode&unix.S_IFMT != unix.S_IFREG {
+		return nil
+	}
+	v, m := value, mask
+	if !isDir {
+		v, m = v&^fsDirsyncFL, m&^fsDirsyncFL
+	}
+	cur, err := unix.IoctlGetUint32(fd, unix.FS_IOC_GETFLAGS)
+	if err == nil {
+		next := cur&^m | v&m
+		if next != cur {
+			err = unix.IoctlSetPointerInt(fd, unix.FS_IOC_SETFLAGS, int(next))
+		}
+	}
+	var first error
+	if err != nil {
+		first = errSkipped{fmt.Sprintf("cannot set file attributes on %s: %v", path, err)}
+	}
+	if !recursive || !isDir {
+		return first
+	}
+	// A descriptor of its own for the listing: fd is closed by the defer
+	// above, and an *os.File on it too would be a second owner.
+	dfd, err := unix.Openat(fd, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return &os.PathError{Op: "open", Path: path, Err: err}
+	}
+	d := os.NewFile(uintptr(dfd), path)
+	names, rerr := d.Readdirnames(-1)
+	d.Close()
+	if rerr != nil {
+		return rerr
+	}
+	for _, n := range names {
+		if err := attrsAt(fd, n, filepath.Join(path, n), value, mask, true); err != nil && first == nil {
+			first = err
+		}
+	}
+	return first
+}

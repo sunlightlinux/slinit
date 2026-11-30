@@ -368,3 +368,34 @@ func TestFIFOAndNodes(t *testing.T) {
 		t.Error("c without MAJOR:MINOR accepted")
 	}
 }
+
+// h's argument: +/-/= and systemd's letters; an attribute the file
+// system cannot take skips the line instead of failing it.
+func TestAttrs(t *testing.T) {
+	v, m, err := parseAttrs("+C")
+	if err != nil || v != 0x800000 || m != 0x800000 {
+		t.Errorf("+C: %#x %#x %v", v, m, err)
+	}
+	v, m, err = parseAttrs("-i")
+	if err != nil || v != 0 || m != 0x10 {
+		t.Errorf("-i: %#x %#x %v", v, m, err)
+	}
+	if v, m, err = parseAttrs("=a"); err != nil || v != 0x20 || m&0x10 == 0 {
+		t.Errorf("=a: %#x %#x %v", v, m, err)
+	}
+	for _, bad := range []string{"", "+", "+Z"} {
+		if _, _, err := parseAttrs(bad); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+	f := filepath.Join(t.TempDir(), "f")
+	os.WriteFile(f, nil, 0o644)
+	err = apply(entry{kind: "h", path: f, arg: "+C"})
+	var skip errSkipped
+	if err != nil && !asSkip(err, &skip) {
+		t.Errorf("h +C failed rather than skipped: %v", err)
+	}
+	if err := apply(entry{kind: "h", path: filepath.Join(t.TempDir(), "missing"), arg: "+d"}); err != nil {
+		t.Errorf("h on a missing path: %v", err)
+	}
+}

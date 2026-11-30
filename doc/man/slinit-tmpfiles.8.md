@@ -151,8 +151,17 @@ Supported types:
     directory). This is what **kmod static-nodes --format=tmpfiles**
     writes (*c! /dev/fuse 0600 - - - 10:229*).
 
-Any other type (**a**, **A**, **h**, **H**, **t**, **T**, **k**, **K**) is
-an error for that line.
+**h** *path* — — — — *ATTRS*, **H** (since 4.6.0)
+:   Set file attributes, as **chattr**(1): *+LETTERS* adds (the default),
+    *-LETTERS* removes, *=LETTERS* sets exactly; the letters are
+    systemd's (*A S D a c d e i j s u t T C P*), e.g. journald's
+    `h /var/log/journal - - - - +C` (no copy-on-write on btrfs). **H**
+    goes through everything below a directory. Only regular files and
+    directories are touched, never through a symlink; an attribute the
+    file system cannot take skips the line with a message, as in systemd.
+
+Any other type (**a**, **A**, **t**, **T**, **k**, **K**) is an error for
+that line.
 
 # OPTIONS
 
