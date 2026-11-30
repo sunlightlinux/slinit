@@ -154,6 +154,7 @@ func (m *manager) ScheduleShutdown(sender dbus.Sender, kind string, usec uint64)
 			[]any{fmt.Sprintf("PID 1 refused to schedule the %s (reply %d)", kind, rply)})
 	}
 	m.noteUserPower(sender, "scheduled "+verb)
+	m.armScheduledPrepare(verb, time.Now().Add(delay))
 	m.scheduledShutdownChanged()
 	return nil
 }
@@ -180,6 +181,7 @@ func (m *manager) CancelScheduledShutdown(sender dbus.Sender) (bool, *dbus.Error
 	if rply != control.RplyACK {
 		return false, nil
 	}
+	m.cancelScheduledPrepare()
 	m.scheduledShutdownChanged()
 	return true, nil
 }

@@ -146,6 +146,10 @@ type manager struct {
 	enableWallMessages bool
 	wallMessage        string
 
+	// sched is the handshake timer for a shutdown scheduled through
+	// ScheduleShutdown (schedprep.go).
+	sched schedPrep
+
 	// sessionProps holds each exported session's property table so a
 	// later SetLockedHint / SetIdleHint can write through it and emit
 	// PropertiesChanged. Guarded by mu like the rest of the struct.

@@ -155,6 +155,12 @@ to read first: block inhibitor locks now bind root's logind calls too
   or runs the configured action; `HandleSecureAttentionKey` reports the
   setting (it said `ignore` whatever was set). Off by default, as every
   key handler here.
+- **A shutdown scheduled through logind is announced.** `ScheduleShutdown`
+  (GNOME's "restart in 10 minutes", `loginctl reboot --when=+10m`) handed
+  the time to PID 1, whose timer has no D-Bus: nobody emitted
+  `PrepareForShutdown` or waited for delay locks. slinit-logind now runs
+  the handshake `InhibitDelayMaxSec` before the time, so PID 1 still
+  shuts down at the time given; a cancel withdraws the warning.
 - **logind.conf `WallMessages=`** sets `EnableWallMessages`, defaulting to
   yes as in systemd; it was the last logind.conf key with an effect that
   slinit-logind did not read.

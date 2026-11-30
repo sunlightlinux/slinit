@@ -622,7 +622,14 @@ property are a client of PID 1's (since 4.6.0):
   *reboot*, *halt*, *kexec* and *soft-reboot*, and a time in microseconds
   since the epoch. It replaces whatever was scheduled, as in systemd. A
   time already past is a shutdown now, which for *poweroff*, *reboot* and
-  *halt* is announced as *PowerOff* announces it (see **Shutdown**). The
+  *halt* is announced as *PowerOff* announces it (see **Shutdown**). A
+  later time is announced too: *InhibitDelayMaxSec* and a second before
+  it, this daemon emits *PrepareForShutdown(true)* and waits out delay
+  locks, and PID 1's timer then shuts down at the time given (since
+  4.6.0; before, a scheduled shutdown warned no one). A cancel withdraws
+  the warning, as does the machine still being up 30 seconds after the
+  time. *UINT64\_MAX* is systemd's "next maintenance window", a minute
+  from now here. The
   *dry-\** types, which wall a countdown and then do nothing, are refused
   with *org.freedesktop.DBus.Error.NotSupported*: PID 1 has no such mode;
   **slinitctl shutdown -k** is the warning-only command.
