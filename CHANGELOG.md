@@ -24,6 +24,29 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+### Added
+
+- **`memory-pressure-export`, `cpu-pressure-export`,
+  `io-pressure-export`**: systemd's `MemoryPressureWatch=`,
+  `CPUPressureWatch=` and `IOPressureWatch=`. A service with a cgroup
+  that is its alone (not a slice, the root or a cgroup holding another
+  service's) is told through `$MEMORY_PRESSURE_WATCH` and
+  `$MEMORY_PRESSURE_WRITE` (and the `CPU_`/`IO_` pairs) which PSI file
+  to watch and which trigger to write into it, so a service built on
+  sd-event or GLib's `GMemoryMonitor` sheds memory under pressure as it
+  does under systemd. The file is handed to the service's `run-as` user
+  and stays writable under `protect-control-groups`. `auto`, the
+  default, exports memory for every service with its own cgroup, cpu
+  and io when it sets a value of theirs; `no` is `/dev/null`, `skip`
+  sets nothing; `unset-environment` removes either variable. The
+  threshold is the existing `*-pressure-threshold`.
+  slinit's own `*-pressure-watch` (slinit watching, emitting an event)
+  is unchanged; the systemd unit converter used to report these
+  directives as having no equivalent and now maps them, with
+  `*PressureThresholdSec=` to `*-pressure-threshold`. `slinitctl show`
+  prints `MemoryPressureWatch=` and `MemoryPressureThresholdUSec=` (and
+  the CPU and IO ones) when set.
+
 ## [4.6.0] — 2026-11-30
 
 **systemd and elogind parity, from the login manager to sd_notify.**

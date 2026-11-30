@@ -192,6 +192,17 @@ func TestSystemdResourceMappings(t *testing.T) {
 		{"directory quota percent", "StateDirectoryQuota=10%\n", nil, []string{"state-directory-quota"}, "ignored"},
 		{"directory quota off", "LogsDirectoryQuota=1G\nLogsDirectoryQuota=off\n", nil, []string{"logs-directory-quota"}, ""},
 		{"directory accounting", "StateDirectoryAccounting=yes\n", []string{"state-directory-accounting = yes"}, nil, ""},
+
+		// pressure: the service watches its own (export), not slinit
+		{"MemoryPressureWatch", sl + "MemoryPressureWatch=on\n", []string{"memory-pressure-export = yes"}, []string{"memory-pressure-watch"}, ""},
+		{"CPUPressureWatch skip", sl + "CPUPressureWatch=skip\n", []string{"cpu-pressure-export = skip"}, nil, ""},
+		{"IOPressureWatch no", sl + "IOPressureWatch=false\n", []string{"io-pressure-export = no"}, nil, ""},
+		{"MemoryPressureWatch reset", sl + "MemoryPressureWatch=no\nMemoryPressureWatch=\n", nil, []string{"memory-pressure-export"}, ""},
+		{"MemoryPressureWatch bad", sl + "MemoryPressureWatch=maybe\n", nil, []string{"memory-pressure-export"}, "ignored"},
+		{"MemoryPressureThresholdSec", "MemoryPressureThresholdSec=150ms\n", []string{"memory-pressure-threshold = 150000us"}, nil, ""},
+		{"MemoryPressureThresholdSec infinity", "MemoryPressureThresholdSec=1s\nMemoryPressureThresholdSec=infinity\n", nil, []string{"memory-pressure-threshold"}, ""},
+		{"IOPressureThresholdSec zero", "IOPressureThresholdSec=0\n", []string{"io-pressure-threshold = 1us"}, nil, ""},
+		{"CPUPressureThresholdSec bad", "CPUPressureThresholdSec=soon\n", nil, []string{"cpu-pressure-threshold"}, "ignored"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -309,7 +320,6 @@ func TestSystemdResourceGapsAndIgnored(t *testing.T) {
 		{"BlockIOReadBandwidth=/dev/sda 1M\n", "NOTE", "removed in systemd 258"},
 		{"SocketBindDeny=any\n", "WARN", "socket-bind filter"},
 		{"StartupMemoryZSwapMax=1G\n", "NOTE", "zswap"},
-		{"MemoryPressureWatch=yes\n", "NOTE", "PRESSURE_WATCH"},
 		{"ManagedOOMSwap=kill\n", "NOTE", "OOM"},
 	} {
 		_, warns := convertService(t, c.body)

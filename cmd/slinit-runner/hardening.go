@@ -81,6 +81,10 @@ type hardeningSpec struct {
 	restrictAddressFamilies []int // empty when the directive is not set; explicit "no families" is len == 0 sentinel below
 	restrictAFEnabled       bool  // true when the directive appeared, distinguishes "unset" from "empty allow-list"
 	memoryDenyWriteExecute  bool
+
+	// pressurePaths are the service's PSI files: protect-control-groups
+	// leaves them writable, for the trigger the service writes.
+	pressurePaths []string
 }
 
 func (h hardeningSpec) active() bool {
@@ -189,7 +193,20 @@ func applyHardening(h hardeningSpec) error {
 		}
 	}
 	if h.protectControlGroups {
-		if err := remountROIfMount("/sys/fs/cgroup"); err != nil {
+		// Each PSI file is a mount of its own first, which the
+		// read-only remount below keeps writable; a file the kernel
+		// does not have (no PSI) is no hole to leave.
+		var keep []string
+		for _, p := range h.pressurePaths {
+			if _, err := os.Stat(p); err != nil {
+				continue
+			}
+			if err := unix.Mount(p, p, "", unix.MS_BIND, ""); err != nil {
+				return fmt.Errorf("protect-control-groups: bind %s: %w", p, err)
+			}
+			keep = append(keep, p)
+		}
+		if err := remountROIfMount("/sys/fs/cgroup", keep...); err != nil {
 			return fmt.Errorf("protect-control-groups: %w", err)
 		}
 	}

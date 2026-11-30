@@ -2388,6 +2388,7 @@ func applyToService(svc service.Service, desc *ServiceDescription) {
 	rec.SetPSIMemoryWatch(desc.MemoryPressureWatch, desc.MemoryPressureThreshold)
 	rec.SetPSICPUWatch(desc.CPUPressureWatch, desc.CPUPressureThreshold)
 	rec.SetPSIIOWatch(desc.IOPressureWatch, desc.IOPressureThreshold)
+	rec.SetPressureExport(desc.MemoryPressureExport, desc.CPUPressureExport, desc.IOPressureExport)
 	rec.SetCredentials(importCredentials(desc.Credentials, desc.ImportCredentials))
 	rec.SetDynamicUser(desc.DynamicUser)
 	rec.SetFDStoreMax(desc.FileDescriptorStoreMax)

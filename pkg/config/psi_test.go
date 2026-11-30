@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/sunlightlinux/slinit/pkg/service"
 )
 
 func TestParsePSIPressureWatch(t *testing.T) {
@@ -84,5 +86,30 @@ func TestParsePSIRejectsBadBool(t *testing.T) {
 		"cpu-pressure-watch = maybe\n"
 	if _, err := Parse(strings.NewReader(input), "svc", "test"); err == nil {
 		t.Fatal("expected error for invalid cpu-pressure-watch bool")
+	}
+}
+
+// *-pressure-export is the service watching (systemd's
+// MemoryPressureWatch=), apart from slinit's own *-pressure-watch.
+func TestParsePressureExport(t *testing.T) {
+	desc, err := Parse(strings.NewReader("type = process\ncommand = /bin/true\n"+
+		"memory-pressure-export = no\ncpu-pressure-export = yes\nio-pressure-export = skip\n"), "svc", "test")
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if desc.MemoryPressureExport != service.PressureExportNo || desc.CPUPressureExport != service.PressureExportYes ||
+		desc.IOPressureExport != service.PressureExportSkip {
+		t.Errorf("got %v %v %v", desc.MemoryPressureExport, desc.CPUPressureExport, desc.IOPressureExport)
+	}
+	if desc.MemoryPressureWatch || desc.CPUPressureWatch || desc.IOPressureWatch {
+		t.Error("an export turned on slinit's own watch")
+	}
+	def := NewServiceDescription("d")
+	if def.MemoryPressureExport != service.PressureExportAuto {
+		t.Errorf("default %v, want auto", def.MemoryPressureExport)
+	}
+	if _, err := Parse(strings.NewReader("type = process\ncommand = /bin/true\nio-pressure-export = sometimes\n"), "svc", "test"); err == nil ||
+		!strings.Contains(err.Error(), "io-pressure-export") {
+		t.Errorf("bad value: %v", err)
 	}
 }

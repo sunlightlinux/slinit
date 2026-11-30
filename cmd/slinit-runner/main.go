@@ -176,6 +176,9 @@ func run() error {
 	pkLog := fs.Bool("protect-kernel-logs", false, "block syslog(2) + hide /dev/kmsg")
 	pClock := fs.Bool("protect-clock", false, "block clock_settime/adjtime/settimeofday/adjtimex")
 	pCG := fs.Bool("protect-control-groups", false, "remount /sys/fs/cgroup read-only")
+	var pressurePaths stringList
+	fs.Var(&pressurePaths, "pressure-path",
+		"a PSI file of the service's cgroup that protect-control-groups leaves writable (repeatable)")
 	pHost := fs.Bool("protect-hostname", false, "block sethostname/setdomainname")
 	pPersonality := fs.Bool("lock-personality", false, "refuse personality(2) changes; querying is allowed")
 	rRealtime := fs.Bool("restrict-realtime", false, "block sched_setscheduler with SCHED_FIFO/RR/DEADLINE + sched_setattr")
@@ -383,6 +386,7 @@ func run() error {
 		protectKernelLogs:       *pkLog,
 		protectClock:            *pClock,
 		protectControlGroups:    *pCG,
+		pressurePaths:           pressurePaths,
 		protectHostname:         *pHost,
 		lockPersonality:         *pPersonality,
 		restrictRealtime:        *rRealtime,

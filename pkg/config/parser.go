@@ -642,6 +642,14 @@ type ServiceDescription struct {
 	IOPressureWatch         bool
 	IOPressureThreshold     time.Duration
 
+	// MemoryPressureExport and the cpu and io ones are
+	// memory-pressure-export & co., systemd's MemoryPressureWatch=: the
+	// service is told to watch its own cgroup's pressure, with the
+	// *-pressure-threshold above as the trigger.
+	MemoryPressureExport service.PressureExport
+	CPUPressureExport    service.PressureExport
+	IOPressureExport     service.PressureExport
+
 	// Credentials are file/inline secrets exposed to the service via a
 	// fresh tmpfs at /run/credentials/<svc>/ pointed to by
 	// $CREDENTIALS_DIRECTORY. load-credential = NAME:PATH copies from a
@@ -2046,6 +2054,19 @@ func applySetting(desc *ServiceDescription, setting, value string, op OperatorTy
 			return fmt.Errorf("io-pressure-threshold: %w", err)
 		}
 		desc.IOPressureThreshold = d
+	case "memory-pressure-export", "cpu-pressure-export", "io-pressure-export":
+		p, err := service.ParsePressureExport(value)
+		if err != nil {
+			return fmt.Errorf("%s: %w", setting, err)
+		}
+		switch setting {
+		case "memory-pressure-export":
+			desc.MemoryPressureExport = p
+		case "cpu-pressure-export":
+			desc.CPUPressureExport = p
+		default:
+			desc.IOPressureExport = p
+		}
 	case "load-credential":
 		// load-credential = NAME:PATH — copy a file from disk into
 		// /run/credentials/<svc>/NAME. NAME : PATH form is the only

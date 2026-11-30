@@ -219,6 +219,13 @@ type ExecParams struct {
 	// The cgroup directory is created if it does not exist.
 	CgroupSettings []CgroupSetting
 
+	// Pressure are the PSI watches the service is told about through
+	// $MEMORY_PRESSURE_WATCH and the CPU and IO pairs (pressure.go).
+	Pressure []PressureWatch
+	// PressureUnset are the pressure variables unset-environment names:
+	// they are not set (the filter runs before slinit adds them).
+	PressureUnset []string
+
 	// Delegate hands the service's own cgroup subtree to the service, so
 	// a payload that manages cgroups itself can create children inside it.
 	// DelegateControllers limits that to named controllers; empty with

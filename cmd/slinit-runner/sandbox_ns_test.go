@@ -436,3 +436,33 @@ func TestPrivateDevices(t *testing.T) {
 		}
 	}
 }
+
+// protect-control-groups leaves the service's PSI files writable, as
+// systemd does: the service writes its trigger into them. Every other
+// file of the tree goes read-only.
+func TestProtectControlGroupsKeepsPressureWritable(t *testing.T) {
+	if !inMountNS(t, "", false) {
+		return
+	}
+	if mountFlags(t, "/sys/fs/cgroup")&unix.ST_RDONLY != 0 {
+		t.Skip("/sys/fs/cgroup is read-only already")
+	}
+	self, err := os.ReadFile("/proc/self/cgroup")
+	if err != nil || !strings.HasPrefix(string(self), "0::") {
+		t.Skip("no cgroup v2 here")
+	}
+	cg := "/sys/fs/cgroup" + strings.TrimSpace(strings.TrimPrefix(string(self), "0::"))
+	file := cg + "/memory.pressure"
+	if _, err := os.Stat(file); err != nil {
+		t.Skip("no PSI here")
+	}
+	if err := applyHardening(hardeningSpec{
+		protectControlGroups: true,
+		pressurePaths:        []string{file, cg + "/no-such.pressure"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	wantRO(t, "/sys/fs/cgroup", true)
+	wantRO(t, cg+"/cgroup.procs", true)
+	wantRO(t, file, false)
+}

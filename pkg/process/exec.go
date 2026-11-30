@@ -687,6 +687,15 @@ func StartProcess(params ExecParams) (int, <-chan ChildExit, error) {
 		}
 	}
 
+	// The PSI watches, now that the cgroup and its pressure files exist.
+	if env := pressureEnv(params, params.Env); len(env) > 0 {
+		if cmd.Env == nil {
+			cmd.Env = make([]string, len(baseEnv), len(baseEnv)+len(env))
+			copy(cmd.Env, baseEnv)
+		}
+		cmd.Env = append(cmd.Env, env...)
+	}
+
 	// Per-service umask: apply just before fork so the child inherits it,
 	// then restore immediately. Safe because every StartProcess call runs
 	// serialized under ServiceSet.queueMu — no other goroutine forks or
@@ -1357,6 +1366,9 @@ func wrapWithRunner(p ExecParams) []string {
 	}
 	if p.ProtectControlGroups {
 		args = append(args, "--protect-control-groups")
+		for _, f := range pressureWritable(p) {
+			args = append(args, "--pressure-path="+f)
+		}
 	}
 	if p.ProtectHostname {
 		args = append(args, "--protect-hostname")

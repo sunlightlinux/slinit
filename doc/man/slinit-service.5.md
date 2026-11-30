@@ -2324,6 +2324,57 @@ Example — page a scaler when memory pressure spikes for a workload:
     memory-pressure-watch     = yes
     memory-pressure-threshold = 200ms
 
+**memory-pressure-export**=*auto*|*yes*|*no*|*skip* (since 4.7.0)
+
+**cpu-pressure-export**=*auto*|*yes*|*no*|*skip* (since 4.7.0)
+
+**io-pressure-export**=*auto*|*yes*|*no*|*skip* (since 4.7.0)
+:   systemd's **MemoryPressureWatch=**, **CPUPressureWatch=** and
+    **IOPressureWatch=**: the service watches its own pressure rather
+    than slinit watching it. slinit tells it how through two variables,
+    as systemd does: *$MEMORY_PRESSURE_WATCH* is the path of the
+    cgroup's *memory.pressure* file, and *$MEMORY_PRESSURE_WRITE* the
+    trigger to write into it, base64-encoded (`some <threshold> 2000000`
+    and a NUL, in microseconds); *CPU_* and *IO_* likewise.
+    **sd_event_add_memory_pressure**(3) and GLib's **GMemoryMonitor**
+    read them, so such a service sheds caches under pressure with no
+    configuration of its own. The file is handed to the service's
+    **run-as** user (mode 0644) so it can write the trigger, and stays
+    writable under **protect-control-groups**, which makes the rest of
+    the tree read-only.
+
+    *yes* exports the pair; *no* sets *$MEMORY_PRESSURE_WATCH* to
+    */dev/null*, telling the service not to watch; *skip* sets neither.
+    *auto*, the default, exports memory for every service with a cgroup
+    of its own (systemd accounts memory for every unit), and cpu or io
+    only when the service sets a value of theirs (**cgroup-cpu-weight**,
+    **cgroup-cpu-max**, **startup-cpu-weight**; **cgroup-io-weight**,
+    the per-device io settings, **startup-io-weight**). That is slinit's
+    rule, not systemd's **MemoryAccounting=**/**IOAccounting=**, which
+    slinit has no use for: a unit converted with *IOAccounting=yes* and
+    no io value gets no io pair under *auto*; write *yes* for it.
+
+    The pair needs a cgroup that is the service's alone (**slice**, or
+    a **cgroup** of its own): not the daemon's shared
+    **\--cgroup-path**, the root, a *.slice* directory, or a cgroup that
+    holds the default one or a loaded service's. Their pressure is not
+    the service's, and their files stay root's: *yes* exports nothing
+    there. A service loaded later into the cgroup is not seen. Nothing is exported either when the
+    kernel accounts no pressure (*psi=0*), or when the file cannot be
+    handed to the service's user. Each variable stands alone, as in
+    systemd: one the service's own environment sets is left as it set
+    it, and one **unset-environment** names is not set.
+
+    The threshold is the matching **memory-pressure-threshold** (and
+    **cpu-**, **io-**) above, default *200ms*, clamped to 1us..2s here;
+    **memory-pressure-watch** need not be on for it. The two can be used
+    together: slinit's event for a monitor, the variables for the
+    service.
+
+        slice                     = system.slice
+        memory-pressure-export    = yes
+        memory-pressure-threshold = 100ms
+
 ## RESOURCE LIMITS
 
 **rlimit-nofile**=*spec*, **rlimit-core**=*spec*,

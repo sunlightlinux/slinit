@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/sunlightlinux/slinit/pkg/service"
 	"golang.org/x/sys/unix"
 )
 
@@ -107,17 +108,25 @@ func init() {
 		"the service gets CPUShares=/BlockIOWeight= (or their successors) from the start",
 		"StartupCPUShares", "StartupBlockIOWeight")
 
-	// systemd's pressure protocol is for the service, not for systemd:
-	// it exports $MEMORY_PRESSURE_WATCH (the cgroup's pressure file) and
-	// $MEMORY_PRESSURE_WRITE (the trigger to arm there) so the service
-	// watches its own pressure, as sd_event_add_memory_pressure() does.
-	// slinit's *-pressure-watch arms the trigger itself and emits a
-	// service event for monitors, and sets no variable — a different
-	// mechanism with a different consumer, so it is not mapped.
-	gap(false, "systemd passes the service $*_PRESSURE_WATCH/$*_PRESSURE_WRITE so it watches its own pressure; "+
-		"slinit sets neither (its *-pressure-watch makes slinit emit a pressure event instead), so the service falls back to its own default",
-		"MemoryPressureWatch", "MemoryPressureThresholdSec", "CPUPressureWatch", "CPUPressureThresholdSec",
-		"IOPressureWatch", "IOPressureThresholdSec")
+	// systemd's pressure protocol is for the service: it exports
+	// $MEMORY_PRESSURE_WATCH (the cgroup's pressure file) and
+	// $MEMORY_PRESSURE_WRITE (the trigger to arm there), which is
+	// slinit's *-pressure-export, not its *-pressure-watch (slinit
+	// watching and emitting an event). The threshold is shared.
+	for sd, key := range map[string]string{
+		"MemoryPressureWatch": "memory-pressure-export",
+		"CPUPressureWatch":    "cpu-pressure-export",
+		"IOPressureWatch":     "io-pressure-export",
+	} {
+		registerService(sd, resScalar(key, true, convPressureExport))
+	}
+	for sd, key := range map[string]string{
+		"MemoryPressureThresholdSec": "memory-pressure-threshold",
+		"CPUPressureThresholdSec":    "cpu-pressure-threshold",
+		"IOPressureThresholdSec":     "io-pressure-threshold",
+	} {
+		registerService(sd, resScalar(key, false, convPressureThreshold))
+	}
 
 	// eBPF and netfilter based confinement.
 	gap(true, "slinit attaches no custom BPF program from a path (its ip-address-allow/-deny filter is its own); "+
@@ -1325,4 +1334,35 @@ func resIODevice(native string) func(*SystemdConfig, string, string) []SystemdWa
 		cfg.mapped = append(cfg.mapped, kvPair{native, v})
 		return cgroupNote(cfg, resState(cfg))
 	}
+}
+
+// convPressureExport is config_parse_pressure_watch: auto, skip or a
+// boolean; empty is the default, auto.
+func convPressureExport(v string) (string, []SystemdWarning, error) {
+	if v == "" {
+		return "", nil, nil
+	}
+	p, err := service.ParsePressureExport(v)
+	if err != nil {
+		return "", nil, err
+	}
+	return p.String(), nil, nil
+}
+
+// convPressureThreshold is a time span; systemd clamps it to [1us, 2s]
+// when it writes the trigger, and so does slinit, but 0 would read as
+// slinit's "default", so it is 1us here. infinity is systemd's "unset",
+// the default.
+func convPressureThreshold(v string) (string, []SystemdWarning, error) {
+	if v == "" || v == "infinity" {
+		return "", nil, nil
+	}
+	usec, ok := sdTimespanUsec(v)
+	if !ok {
+		return "", nil, fmt.Errorf("invalid time span %q", v)
+	}
+	if usec == 0 {
+		usec = 1
+	}
+	return strconv.FormatUint(usec, 10) + "us", nil, nil
 }

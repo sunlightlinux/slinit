@@ -1,0 +1,4 @@
+type = process
+cgroup = /sys/fs/cgroup/slinit/363-off
+memory-pressure-export = no
+command = /bin/sh -c "env | grep _PRESSURE_ | sort > /run/363/off.env; exec sleep 600"

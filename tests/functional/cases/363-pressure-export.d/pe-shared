@@ -1,0 +1,4 @@
+type = process
+# No cgroup of its own: the default one is everybody's, so nothing.
+memory-pressure-export = yes
+command = /bin/sh -c "env | grep _PRESSURE_ | sort > /run/363/shared.env; exec sleep 600"

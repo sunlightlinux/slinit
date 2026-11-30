@@ -127,6 +127,15 @@ func RenderShow(s Service) string {
 		p("RuntimeRandomizedExtraUSec", strconv.FormatInt(sr.runtimeMaxExtra.Microseconds(), 10))
 	}
 	p("OOMPolicy", sr.oomPolicy.String())
+	// systemd's names: its MemoryPressureWatch= is memory-pressure-export.
+	for i, name := range []string{"Memory", "CPU", "IO"} {
+		if e := sr.pressureExport[i]; e != PressureExportAuto {
+			p(name+"PressureWatch", e.String())
+		}
+		if thr := [3]time.Duration{sr.psiMemThr, sr.psiCPUThr, sr.psiIOThr}[i]; thr > 0 {
+			p(name+"PressureThresholdUSec", strconv.FormatInt(thr.Microseconds(), 10))
+		}
+	}
 
 	// --- Kill signals ---
 	p("KillMode", sr.killMode.String())

@@ -1,0 +1,9 @@
+type = process
+# Its own cgroup, an unprivileged user and a read-only cgroup tree: the
+# memory.pressure file is its user's and stays writable, and the trigger
+# slinit hands it is one the kernel takes.
+cgroup = /sys/fs/cgroup/slinit/363-own
+run-as = nobody
+protect-control-groups = yes
+memory-pressure-threshold = 150ms
+command = /bin/sh -c "env | grep _PRESSURE_ | sort > /run/363/own.env; stat -c %U $$MEMORY_PRESSURE_WATCH > /run/363/own.owner; if echo $$MEMORY_PRESSURE_WRITE | base64 -d > $$MEMORY_PRESSURE_WATCH; then echo ok; else echo failed; fi > /run/363/own.trigger; awk -v a=/sys/fs/cgroup -v b=/sys/fs/cgroup/slinit/363-own/memory.pressure '$$5 == a || $$5 == b { split($$6, o, /,/); m[$$5] = o[1] } END { print m[a], m[b] }' /proc/self/mountinfo > /run/363/own.mounts; exec sleep 600"

@@ -523,6 +523,11 @@ var KnownSettings = map[string]OperatorType{
 	"cpu-pressure-threshold":    OpEquals,
 	"io-pressure-watch":         OpEquals,
 	"io-pressure-threshold":     OpEquals,
+	// systemd MemoryPressureWatch= & co.: the service watches its own
+	// pressure, told how through $*_PRESSURE_WATCH/_WRITE.
+	"memory-pressure-export": OpEquals,
+	"cpu-pressure-export":    OpEquals,
+	"io-pressure-export":     OpEquals,
 
 	// systemd MemoryTHP= — Transparent Huge Pages policy per service.
 	// Applied child-side by slinit-runner via PR_SET_THP_DISABLE.

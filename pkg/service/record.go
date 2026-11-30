@@ -669,6 +669,10 @@ type ServiceRecord struct {
 	psiIOThr    time.Duration
 	psiWatch    *psiWatcher
 
+	// pressureExport is memory-, cpu- and io-pressure-export
+	// (pressureexport.go).
+	pressureExport [3]PressureExport
+
 	// credentials are file/literal secrets materialised at
 	// /run/credentials/<service>/ via a fresh ro tmpfs and exposed
 	// through $CREDENTIALS_DIRECTORY. Set up in StartProcess (parent
@@ -3056,6 +3060,8 @@ func (sr *ServiceRecord) ApplyProcessAttrs(params *process.ExecParams) {
 	// Only a cgroup of the service's own may be handed over.
 	params.Delegate = sr.delegate && sr.OwnCgroupPath() != ""
 	params.DelegateControllers = sr.delegateControllers
+	params.Pressure = sr.pressureWatches()
+	params.PressureUnset = sr.pressureUnset()
 	params.Rlimits = sr.rlimits
 	params.AmbientCaps = sr.ambientCaps
 	params.BoundingCaps = sr.boundingCaps
