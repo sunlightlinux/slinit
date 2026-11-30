@@ -278,6 +278,11 @@ func applyCgroupSettings(cgroupPath string, settings []CgroupSetting) error {
 		if err := os.WriteFile(path, []byte(value), 0200); err != nil {
 			lastErr = fmt.Errorf("write %s=%s: %w", s.File, value, err)
 		}
+		if s.File == "io.weight" && s.Device != "" {
+			// BFQ reads its own per-device weight, as systemd writes
+			// both (set_bfq_weight); absent without BFQ, which is fine.
+			_ = os.WriteFile(cgroupPath+"/io.bfq.weight", []byte(value), 0200)
+		}
 	}
 	return lastErr
 }

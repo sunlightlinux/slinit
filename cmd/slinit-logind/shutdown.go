@@ -66,7 +66,7 @@ func (m *manager) shutdown(verb string) *dbus.Error {
 		return derr
 	}
 
-	busy, tookSchedule := m.claimShutdown(kind)
+	busy, _ := m.claimShutdown(kind)
 	if busy {
 		return dbus.NewError("org.freedesktop.login1.OperationInProgress",
 			[]any{"There's already a shutdown or sleep operation in progress, refusing requested " + verb + " operation."})
@@ -74,9 +74,10 @@ func (m *manager) shutdown(verb string) *dbus.Error {
 
 	m.announceShutdown(true, kind)
 	go func() {
-		if !m.finishShutdown(bin, verb) && tookSchedule {
-			// The schedule it superseded is still in PID 1: give it its
-			// warning back.
+		if !m.finishShutdown(bin, verb) {
+			// A schedule PID 1 still has gets its warning (back): this
+			// one took it, or its time came while this one was busy and
+			// the handshake found the daemon occupied.
 			m.rearmScheduledFromPID1()
 		}
 	}()

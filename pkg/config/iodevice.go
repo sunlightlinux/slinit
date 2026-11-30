@@ -55,6 +55,10 @@ func parseIODeviceSetting(setting, value string) (CgroupSetting, error) {
 		}
 		line = strconv.FormatUint(w, 10)
 	case "io.latency":
+		if v == "infinity" {
+			line = "target=max" // as systemd writes it
+			break
+		}
 		us, ok := sdTimespanUsec(v)
 		if !ok {
 			return CgroupSetting{}, fmt.Errorf("%s: %q is not a time span", setting, v)
@@ -65,19 +69,39 @@ func parseIODeviceSetting(setting, value string) (CgroupSetting, error) {
 }
 
 // parseIOAmount is systemd's parse_size with base 1000 for the io
-// limits — "10M" is ten million — or "infinity", io.max's "max".
+// limits — "10M" is ten million, "1.5G" one and a half billion, "512B"
+// bytes — or "infinity", io.max's "max".
 func parseIOAmount(v string) (string, error) {
 	if v == "infinity" {
 		return "max", nil
 	}
+	bad := fmt.Errorf("%q is not a positive amount (K, M, G, T, P, E: powers of 1000; B: bytes) or infinity", v)
+	num := strings.TrimSuffix(v, "B")
 	mult := uint64(1)
-	if i := strings.IndexAny(v, "KMGTPE"); i >= 0 && i == len(v)-1 {
-		mult = uint64(math.Pow(1000, float64(1+strings.IndexByte("KMGTPE", v[i]))))
-		v = v[:i]
+	if num != "" {
+		if i := strings.IndexByte("KMGTPE", num[len(num)-1]); i >= 0 {
+			mult = uint64(math.Pow(1000, float64(1+i)))
+			num = num[:len(num)-1]
+		}
 	}
-	n, err := strconv.ParseUint(v, 10, 64)
-	if err != nil || n == 0 || n > math.MaxUint64/mult {
-		return "", fmt.Errorf("%q is not a positive amount (K, M, G, T, P, E: powers of 1000) or infinity", v)
+	whole, frac, hasFrac := strings.Cut(num, ".")
+	n, err := strconv.ParseUint(whole, 10, 64)
+	if err != nil || n > math.MaxUint64/mult {
+		return "", bad
 	}
-	return strconv.FormatUint(n*mult, 10), nil
+	total := n * mult
+	if hasFrac {
+		if frac == "" || len(frac) > 18 || mult == 1 {
+			return "", bad
+		}
+		f, err := strconv.ParseUint(frac, 10, 64)
+		if err != nil {
+			return "", bad
+		}
+		total += f * mult / uint64(math.Pow10(len(frac)))
+	}
+	if total == 0 {
+		return "", bad
+	}
+	return strconv.FormatUint(total, 10), nil
 }

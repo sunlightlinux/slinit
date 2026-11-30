@@ -1838,7 +1838,8 @@ before exec'ing the service. The host filesystem is untouched.
     executable for this service (since 4.6.0). Equivalent to systemd's
     **ExecPaths=**: `no-exec-paths = /` with `exec-paths = /usr` lets the
     service run only programs under */usr* (a narrower list must keep
-    the dynamic loader, which **slinit-check** verifies).
+    the dynamic loader and the libraries, which **slinit-check**
+    checks for the command).
     Repeatable with `+=`.
 
 **network-namespace-path**=*path*
@@ -2228,10 +2229,12 @@ kernel stacks filters and takes the most restrictive result.
 :   (since 4.6.0) Cap the service's reads from *device* at *bytes* per
     second (io.max *rbps*). *device* is a block device node, any path on
     the file system to limit, or *MAJ*:*MIN*; a path is resolved when the
-    service starts, a partition to its whole disk, as systemd does — a
+    service starts — a btrfs file system to its device, a LUKS or LVM
+    device to the disk under it, a partition to its whole disk — as
+    systemd does (a
     number fixed in the description would name another disk after a
-    reboot. *bytes* takes K, M, G, T, P, E as powers of 1000, or
-    *infinity*. A device that cannot be resolved (missing, or a file
+    reboot). *bytes* takes K, M, G, T, P, E as powers of 1000, fractions
+    (*1.5G*), or *infinity*. A device that cannot be resolved (missing, or a file
     system with no block device behind it, such as tmpfs) is logged and
     skipped. Repeatable, one device each; the service needs a cgroup of
     its own (**slice** or **cgroup**). Equivalent to systemd's

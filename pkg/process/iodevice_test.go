@@ -113,3 +113,56 @@ func TestWriteCgroupSetting(t *testing.T) {
 		t.Error("a path outside the cgroup root was accepted")
 	}
 }
+
+// A dm device (LUKS on a partition, or LVM) is followed to the disk its
+// slaves are on; slaves on two disks leave the dm device as it is.
+func TestOriginating(t *testing.T) {
+	root := t.TempDir()
+	mk := func(rel, dev string, partition bool) string {
+		d := filepath.Join(root, "devices", rel)
+		os.MkdirAll(d, 0o755)
+		os.WriteFile(filepath.Join(d, "dev"), []byte(dev+"\n"), 0o644)
+		if partition {
+			os.WriteFile(filepath.Join(d, "partition"), []byte("1\n"), 0o644)
+		}
+		return d
+	}
+	sda := mk("sda", "8:0", false)
+	sda2 := mk("sda/sda2", "8:2", true)
+	sdb := mk("sdb", "8:16", false)
+	dm0 := mk("dm-0", "253:0", false) // LUKS on sda2
+	dm1 := mk("dm-1", "253:1", false) // LVM on dm-0
+	dm2 := mk("dm-2", "253:2", false) // across sda2 and sdb
+	links := filepath.Join(root, "block")
+	os.MkdirAll(links, 0o755)
+	for dev, d := range map[string]string{"8:0": sda, "8:2": sda2, "8:16": sdb, "253:0": dm0, "253:1": dm1, "253:2": dm2} {
+		os.Symlink(d, filepath.Join(links, dev))
+	}
+	slave := func(dm, target string) {
+		os.MkdirAll(filepath.Join(dm, "slaves"), 0o755)
+		os.Symlink(target, filepath.Join(dm, "slaves", filepath.Base(target)))
+	}
+	slave(dm0, sda2)
+	slave(dm1, dm0)
+	slave(dm2, sda2)
+	slave(dm2, sdb)
+	old := sysDevBlock
+	sysDevBlock = links
+	t.Cleanup(func() { sysDevBlock = old })
+
+	for in, want := range map[[2]uint32]string{{253, 0}: "8:0", {253, 1}: "8:0", {253, 2}: "253:2", {8, 2}: "8:0"} {
+		m, n := originating(in[0], in[1], 0)
+		if got := wholeDisk(m, n); got != want {
+			t.Errorf("%d:%d -> %s, want %s", in[0], in[1], got, want)
+		}
+	}
+}
+
+func TestUnescapeOctal(t *testing.T) {
+	if got := unescapeOctal(`/mnt/a\040b`); got != "/mnt/a b" {
+		t.Errorf("got %q", got)
+	}
+	if got := unescapeOctal(`/x\04`); got != `/x\04` {
+		t.Errorf("short escape: %q", got)
+	}
+}

@@ -5,7 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-
+	"strconv"
 	"strings"
 
 	"golang.org/x/sys/unix"
@@ -39,12 +39,130 @@ func resolveIODevice(path string) (string, error) {
 	if st.Mode&unix.S_IFMT == unix.S_IFBLK {
 		dev = st.Rdev
 	}
-	if unix.Major(dev) == 0 {
-		// tmpfs, overlayfs, btrfs subvolumes: an anonymous device the io
-		// controller knows nothing about.
-		return "", fmt.Errorf("%s is not on a block device", path)
+	maj, min := unix.Major(dev), unix.Minor(dev)
+	if maj == 0 {
+		// An anonymous device: btrfs gives every subvolume one, and
+		// systemd then asks btrfs for the disk behind it; tmpfs and
+		// overlayfs have none.
+		b, err := btrfsBlockDevice(path)
+		if err != nil {
+			return "", err
+		}
+		maj, min = b[0], b[1]
 	}
-	return wholeDisk(unix.Major(dev), unix.Minor(dev)), nil
+	// LUKS, LVM: the device the dm one is built on, then its disk, as
+	// systemd's block_get_originating and block_get_whole_disk.
+	maj, min = originating(maj, min, 0)
+	return wholeDisk(maj, min), nil
+}
+
+// mountinfoPath and sysFsBtrfs are variables for the tests.
+var (
+	mountinfoPath = "/proc/self/mountinfo"
+	sysFsBtrfs    = "/sys/fs/btrfs"
+)
+
+// btrfsBlockDevice is the disk under a btrfs file system holding path,
+// when it has exactly one, as systemd's btrfs_get_block_device requires:
+// the source of the mount path is on, from mountinfo, checked against
+// /sys/fs/btrfs/<fsid>/devices.
+func btrfsBlockDevice(path string) ([2]uint32, error) {
+	none := fmt.Errorf("%s is not on a block device", path)
+	real, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return [2]uint32{}, none
+	}
+	data, err := os.ReadFile(mountinfoPath)
+	if err != nil {
+		return [2]uint32{}, none
+	}
+	best, fstype, source := "", "", ""
+	for _, line := range strings.Split(string(data), "\n") {
+		f := strings.Fields(line)
+		sep := -1
+		for i := 6; i < len(f); i++ {
+			if f[i] == "-" {
+				sep = i
+				break
+			}
+		}
+		if sep < 0 || sep+2 >= len(f) {
+			continue
+		}
+		mp := unescapeOctal(f[4])
+		if (real == mp || mp == "/" || strings.HasPrefix(real, mp+"/")) && len(mp) >= len(best) {
+			best, fstype, source = mp, f[sep+1], unescapeOctal(f[sep+2])
+		}
+	}
+	if fstype != "btrfs" || !filepath.IsAbs(source) {
+		return [2]uint32{}, none
+	}
+	var st unix.Stat_t
+	if err := unix.Stat(source, &st); err != nil || st.Mode&unix.S_IFMT != unix.S_IFBLK {
+		return [2]uint32{}, none
+	}
+	// One device only: a limit on one disk of several caps only a part.
+	if devs, _ := filepath.Glob(filepath.Join(sysFsBtrfs, "*", "devices", filepath.Base(source))); len(devs) == 1 {
+		if all, err := os.ReadDir(filepath.Dir(devs[0])); err == nil && len(all) != 1 {
+			return [2]uint32{}, fmt.Errorf("the btrfs file system holding %s spans %d devices", path, len(all))
+		}
+	}
+	return [2]uint32{unix.Major(st.Rdev), unix.Minor(st.Rdev)}, nil
+}
+
+// originating follows a dm device to the one disk all its slaves come
+// from; with none, or slaves on different disks, the device itself (as
+// systemd ignores block_get_originating failing).
+func originating(maj, min uint32, depth int) (uint32, uint32) {
+	if depth > 8 {
+		return maj, min
+	}
+	dir := filepath.Join(sysDevBlock, fmt.Sprintf("%d:%d", maj, min), "slaves")
+	slaves, err := os.ReadDir(dir)
+	if err != nil || len(slaves) == 0 {
+		return maj, min
+	}
+	found := ""
+	for _, s := range slaves {
+		b, err := os.ReadFile(filepath.Join(dir, s.Name(), "dev"))
+		if err != nil {
+			return maj, min
+		}
+		var sm, sn uint32
+		if _, err := fmt.Sscanf(strings.TrimSpace(string(b)), "%d:%d", &sm, &sn); err != nil {
+			return maj, min
+		}
+		om, on := originating(sm, sn, depth+1)
+		disk := wholeDisk(om, on)
+		if found != "" && found != disk {
+			return maj, min // not one disk: systemd's -ENOTUNIQ
+		}
+		found = disk
+	}
+	var fm, fn uint32
+	if _, err := fmt.Sscanf(found, "%d:%d", &fm, &fn); err != nil {
+		return maj, min
+	}
+	return fm, fn
+}
+
+// unescapeOctal reverses mountinfo's \ooo escapes.
+func unescapeOctal(s string) string {
+	if !strings.Contains(s, `\`) {
+		return s
+	}
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\\' && i+3 < len(s) {
+			if v, err := strconv.ParseUint(s[i+1:i+4], 8, 8); err == nil {
+				b.WriteByte(byte(v))
+				i += 3
+				continue
+			}
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
 }
 
 // wholeDisk is the disk a partition belongs to, from sysfs: a partition's
