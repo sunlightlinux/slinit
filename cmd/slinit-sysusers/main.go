@@ -93,7 +93,7 @@ func main() {
 	// --inline the lines themselves.
 	confs, cleanup, err := namedConfs(flag.Args(), *inline, collect(dirs), os.Stdin)
 	if err == nil && *replace != "" {
-		confs = replaceConf(collect(dirs), dirs, *replace, confs, flag.Args())
+		confs = replaceConf(collect(dirs), dirs, *replace, confs)
 	}
 	rc := 1
 	if err != nil {
@@ -112,7 +112,7 @@ func main() {
 // /etc) overrides PATH anyway, when the replacement is ignored, as
 // systemd's insert_replacement ignores it. The given inputs keep their
 // command-line order.
-func replaceConf(all map[string]string, dirs []string, replace string, given map[string]string, args []string) map[string]string {
+func replaceConf(all map[string]string, dirs []string, replace string, given map[string]string) map[string]string {
 	base := filepath.Base(replace)
 	rank := func(dir string) int {
 		for i, d := range dirs {

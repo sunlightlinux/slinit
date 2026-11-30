@@ -1,6 +1,7 @@
 package main
 
 import (
+	"io"
 	"reflect"
 	"slices"
 	"strings"
@@ -198,5 +199,18 @@ func TestRunProperties(t *testing.T) {
 	}
 	if _, err := runProperties([]string{"ExecStart=/bin/sh"}, false, &notes); err == nil {
 		t.Error("an Exec property was accepted")
+	}
+}
+
+func TestRunPropertiesUnknownAndSlice(t *testing.T) {
+	if _, err := runProperties([]string{"Bogsu=1"}, true, io.Discard); err == nil {
+		t.Error("an unknown systemd property was accepted")
+	}
+	props, err := runProperties([]string{"MemoryMax=1M"}, true, io.Discard)
+	if err != nil || !hasCgroupLine(props) {
+		t.Errorf("MemoryMax gives no cgroup line: %q %v", props, err)
+	}
+	if hasCgroupLine([]string{"nice=5", "restart=always"}) {
+		t.Error("a cgroup line found where there is none")
 	}
 }

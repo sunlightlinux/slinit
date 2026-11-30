@@ -74,6 +74,8 @@ complete -c slinitctl -n "not __fish_seen_subcommand_from $commands" -a list-dep
 complete -c slinitctl -n "not __fish_seen_subcommand_from $commands" -a set-property -d 'Change resource limits now'
 complete -c slinitctl -n "not __fish_seen_subcommand_from $commands" -a mask -d 'Refuse every start'
 complete -c slinitctl -n "not __fish_seen_subcommand_from $commands" -a unmask -d 'Remove a mask'
+complete -c slinitctl -n "not __fish_seen_subcommand_from $commands" -a list-unit-files -d 'Service files on disk and their state'
+complete -c slinitctl -n "not __fish_seen_subcommand_from $commands" -a list-units -d 'List services (alias of list)'
 complete -c slinitctl -n "not __fish_seen_subcommand_from $commands" -a platform -d 'Detect platform'
 
 # Service name completions for commands that take a service argument

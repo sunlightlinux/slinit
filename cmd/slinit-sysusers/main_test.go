@@ -504,12 +504,12 @@ func TestReplaceConf(t *testing.T) {
 	dirs := []string{"/usr/lib/sysusers.d", "/run/sysusers.d", "/etc/sysusers.d"}
 	given := map[string]string{"stdin": "/tmp/x"}
 	all := map[string]string{"foo.conf": "/usr/lib/sysusers.d/foo.conf", "bar.conf": "/usr/lib/sysusers.d/bar.conf"}
-	got := replaceConf(all, dirs, "/usr/lib/sysusers.d/foo.conf", given, []string{"-"})
+	got := replaceConf(all, dirs, "/usr/lib/sysusers.d/foo.conf", given)
 	if got["foo.conf"] != "/tmp/x" || got["bar.conf"] == "" {
 		t.Errorf("replacement: %v", got)
 	}
 	all = map[string]string{"foo.conf": "/etc/sysusers.d/foo.conf"}
-	got = replaceConf(all, dirs, "/usr/lib/sysusers.d/foo.conf", given, []string{"-"})
+	got = replaceConf(all, dirs, "/usr/lib/sysusers.d/foo.conf", given)
 	if got["foo.conf"] != "/etc/sysusers.d/foo.conf" {
 		t.Errorf("the /etc override lost to the replacement: %v", got)
 	}

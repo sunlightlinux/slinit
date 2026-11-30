@@ -271,7 +271,10 @@ the service's process group, systemctl's *\--kill-whom=all*;
       CamelCase one is a systemd [Service] property, as
       **systemd-run -p** takes it (*MemoryMax=500M*,
       *NoExecPaths=/*), mapped by the .service loader with its notes
-      (since 4.6.0).
+      (since 4.6.0). An unknown one is refused, as systemd-run refuses
+      it; one that sets a cgroup limit puts the service in
+      *system.slice* unless **\--slice** names another, as
+      systemd-run does, since a limit needs a cgroup of its own.
     - **\--wait** — block until STARTED (or STOPPED for scripted).
       60s cap.
     - **\--collect** — block until STOPPED, then unload + remove
@@ -521,7 +524,8 @@ the service's process group, systemctl's *\--kill-whom=all*;
     **before**/**after**, which only order two starts. A service already
     on the path is shown but not expanded again, so a cycle ends.
     **\--reverse** (**-r**) draws what depends on *service* instead,
-    by a dependency of any kind (the list **dependents** prints);
+    by the same requiring edges (an ordering-only **before**/**after**
+    does not count);
     **\--depth** *N* (**\--level**) stops *N* levels down.
 
 **query-name** *service*

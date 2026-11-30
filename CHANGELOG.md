@@ -154,7 +154,9 @@ to read first: block inhibitor locks now bind root's logind calls too
   cgroup as `ControlGroup`.
 - **`slinitctl run -p MemoryMax=500M`**: run takes systemd-run's
   CamelCase properties as well as slinit's own keys, mapped through the
-  .service loader; `-p` is short for `--property`.
+  .service loader; `-p` is short for `--property`. An unknown property
+  is refused, and one that sets a cgroup limit puts the service in
+  system.slice when no `--slice` is given, as systemd-run does.
 - **`ipc-namespace-path`**, systemd's `IPCNamespacePath=` (mapped by the
   loader too): the service joins an existing IPC namespace and sees its
   message queues at `/dev/mqueue`.

@@ -265,11 +265,9 @@ doneFlags:
 	}
 
 	if command == "is-enabled" {
-		dirs := []string{offlineServicesDir(servicesDir, systemMode || (!userMode && os.Getuid() == 0))}
-		if servicesDir == "" && (systemMode || (!userMode && os.Getuid() == 0)) {
-			// The directories the system daemon loads from, in its order.
-			dirs = []string{"/etc/slinit.d", "/run/slinit.d", "/usr/local/lib/slinit.d", "/lib/slinit.d"}
-		}
+		// The directories the daemon loads from, in its order (as
+		// list-unit-files and the mask lookup read them).
+		dirs := maskSearchDirs
 		// Every name, as systemctl: exit 0 when any is enabled, else 1
 		// when any exists, else 4.
 		rc := 4
@@ -3222,12 +3220,30 @@ func runProperties(properties []string, haveSlice bool, w io.Writer) ([]string, 
 		return nil, err
 	}
 	for _, wn := range warns {
+		if strings.Contains(wn.Msg, "` not mapped") {
+			// Not a property systemd defines either: a typo, which
+			// systemd-run refuses too ("Unknown assignment").
+			return nil, fmt.Errorf("unknown property: %s", wn.Msg)
+		}
+	}
+	for _, wn := range warns {
 		if haveSlice && strings.Contains(wn.Msg, "slice=") {
 			continue
 		}
 		fmt.Fprintf(w, "slinitctl: %s: %s\n", wn.Level, wn.Msg)
 	}
 	return append(native, lines...), nil
+}
+
+// hasCgroupLine reports a cgroup-* setting among run's properties.
+func hasCgroupLine(props []string) bool {
+	for _, p := range props {
+		k, _, _ := strings.Cut(p, "=")
+		if strings.HasPrefix(strings.TrimSpace(k), "cgroup-") {
+			return true
+		}
+	}
+	return false
 }
 
 // runArgEscaper undoes what the command line's parse would do to a
@@ -3435,9 +3451,16 @@ commandStart:
 			return usagef("run: --property must be KEY=VALUE, got %q", kv)
 		}
 	}
-	properties, err := runProperties(properties, slice != "", os.Stderr)
+	// A cgroup limit needs a cgroup of the service's own: without a
+	// slice it went to the daemon-wide one, shared, or nowhere. systemd-run
+	// puts a transient unit in system.slice; so does run when a property
+	// sets a cgroup limit and no --slice is given.
+	properties, err := runProperties(properties, true, os.Stderr)
 	if err != nil {
 		return usagef("run: %v", err)
+	}
+	if slice == "" && hasCgroupLine(properties) {
+		slice = "system.slice"
 	}
 	// --on-active accepts durations spelled the same way parseDuration
 	// on the daemon side accepts (bare integer = seconds, or the
@@ -7126,6 +7149,12 @@ _slinitctl() {
         'disable:Disable service'
         'graph:Export dependency graph (DOT format)'
         'dependents:List dependents'
+        'list-dependencies:Tree of what a service needs'
+        'set-property:Change a running service resource limits'
+        'mask:Refuse every start of a service'
+        'unmask:Remove a mask'
+        'list-unit-files:Service descriptions on disk and their state'
+        'list-units:List services (alias of list)'
         'query-name:Query service name'
         'service-dirs:List service dirs'
         'load-mech:Query loader mechanism'
@@ -7155,7 +7184,7 @@ _slinitctl() {
         command) _describe 'command' commands ;;
         args)
             case ${words[1]} in
-                start|stop|wake|release|restart|status|is-started|is-active|is-enabled|try-restart|condrestart|reload-or-restart|try-reload-or-restart|force-reload|is-failed|trigger|untrigger|pause|continue|cont|once|reload|reload-signal|unload|unpin|enable|disable|query-name|getallenv|catlog|cat|clean|dependents|setenv|unsetenv|status5|attach)
+                start|stop|wake|release|restart|status|is-started|is-active|is-enabled|try-restart|condrestart|reload-or-restart|try-reload-or-restart|force-reload|is-failed|trigger|untrigger|pause|continue|cont|once|reload|reload-signal|unload|unpin|enable|disable|query-name|getallenv|catlog|cat|clean|dependents|list-dependencies|set-property|mask|unmask|setenv|unsetenv|status5|attach)
                     _slinitctl_services ;;
                 shutdown) _describe 'type' '(halt poweroff reboot kexec softreboot)' ;;
                 signal) case $CURRENT in 2) _describe 'signal' '(SIGHUP SIGINT SIGQUIT SIGKILL SIGUSR1 SIGUSR2 SIGTERM)' ;; 3) _slinitctl_services ;; esac ;;
@@ -7176,7 +7205,7 @@ function __slinitctl_services
     slinitctl --system list 2>/dev/null | string replace -r '^\[.*\] ' '' | string replace -r ' \(.*' ''
 end
 
-set -l cmds list ls start wake stop release restart status is-started is-active is-enabled is-system-running try-restart condrestart reload-or-restart try-reload-or-restart force-reload is-failed is-newer-than is-older-than shutdown trigger untrigger signal pause continue cont once reload reload-all start-all reload-signal unload boot-time analyze catlog cat clean setenv unsetenv getallenv reset-env setenv-global unsetenv-global getallenv-global set-environment unset-environment show-environment daemon-reload add-dep rm-dep unpin enable disable graph dependents query-name service-dirs load-mech list5 status5 attach completion
+set -l cmds list ls start wake stop release restart status is-started is-active is-enabled is-system-running try-restart condrestart reload-or-restart try-reload-or-restart force-reload is-failed is-newer-than is-older-than shutdown trigger untrigger signal pause continue cont once reload reload-all start-all reload-signal unload boot-time analyze catlog cat clean setenv unsetenv getallenv reset-env setenv-global unsetenv-global getallenv-global set-environment unset-environment show-environment daemon-reload add-dep rm-dep unpin enable disable graph dependents list-dependencies set-property mask unmask list-unit-files list-units query-name service-dirs load-mech list5 status5 attach completion
 
 complete -c slinitctl -f
 complete -c slinitctl -n "not __fish_seen_subcommand_from $cmds" -s p -l socket-path -rF -d 'Socket path'
@@ -7189,11 +7218,11 @@ complete -c slinitctl -n "not __fish_seen_subcommand_from $cmds" -s q -l quiet -
 complete -c slinitctl -n "not __fish_seen_subcommand_from $cmds" -s h -l help -d 'Help'
 complete -c slinitctl -n "not __fish_seen_subcommand_from $cmds" -l version -d 'Version'
 
-for cmd in list ls start wake stop release restart status is-started is-active is-enabled is-system-running try-restart condrestart reload-or-restart try-reload-or-restart force-reload is-failed is-newer-than is-older-than shutdown trigger untrigger signal pause continue cont once reload reload-all start-all reload-signal unload boot-time analyze catlog cat clean setenv unsetenv getallenv reset-env setenv-global unsetenv-global getallenv-global set-environment unset-environment show-environment daemon-reload add-dep rm-dep unpin enable disable graph dependents query-name service-dirs load-mech list5 status5 attach completion
+for cmd in list ls start wake stop release restart status is-started is-active is-enabled is-system-running try-restart condrestart reload-or-restart try-reload-or-restart force-reload is-failed is-newer-than is-older-than shutdown trigger untrigger signal pause continue cont once reload reload-all start-all reload-signal unload boot-time analyze catlog cat clean setenv unsetenv getallenv reset-env setenv-global unsetenv-global getallenv-global set-environment unset-environment show-environment daemon-reload add-dep rm-dep unpin enable disable graph dependents list-dependencies set-property mask unmask list-unit-files list-units query-name service-dirs load-mech list5 status5 attach completion
     complete -c slinitctl -n "not __fish_seen_subcommand_from $cmds" -a $cmd
 end
 
-for cmd in start stop wake release restart status is-started is-active is-enabled is-system-running try-restart condrestart reload-or-restart try-reload-or-restart force-reload is-failed trigger untrigger pause continue cont once reload reload-signal unload unpin enable disable query-name getallenv reset-env catlog cat clean dependents setenv unsetenv status5 attach
+for cmd in start stop wake release restart status is-started is-active is-enabled is-system-running try-restart condrestart reload-or-restart try-reload-or-restart force-reload is-failed trigger untrigger pause continue cont once reload reload-signal unload unpin enable disable query-name getallenv reset-env catlog cat clean dependents list-dependencies set-property mask unmask setenv unsetenv status5 attach
     complete -c slinitctl -n "__fish_seen_subcommand_from $cmd" -a '(__slinitctl_services)'
 end
 
