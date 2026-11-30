@@ -646,8 +646,10 @@ func (m *manager) endSession(id string, stopped bool) *dbus.Error {
 	}
 	// KillUserProcesses=: what is still in the scope goes with the
 	// session, as on TerminateSession (cleanup.go).
+	// The user's record decides first (killProcesses), as in systemd.
 	cfg := m.buttonCfg()
-	if !stopped && cfg.shallKill(rec.UserName) && len(scopeProcs(rec.Scope)) > 0 {
+	kill := loadUserRecord(rec.UserName, rec.UserID).kill(cfg.shallKill(rec.UserName))
+	if !stopped && kill && len(scopeProcs(rec.Scope)) > 0 {
 		fmt.Fprintf(os.Stderr, "slinit-logind: session %s of %s ended, stopping what is left in it (KillUserProcesses)\n",
 			rec.ID, rec.UserName)
 		m.stopScope(rec)

@@ -24,6 +24,18 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+### Added
+
+- **slinit-logind reads a user's JSON user record** for the two
+  settings systemd-logind takes from it: `stopDelayUSec` over
+  `UserStopDelaySec=` (how long the user's service manager outlives
+  their last session) and `killProcesses` over `KillUserProcesses=`
+  (whether a session's leftovers are stopped). The record is
+  `/etc/userdb/<user>.user` and the drop-in directories systemd searches
+  after it, used only when it is root's alone and the user's; `perMachine`
+  sections apply. pam_slinit.so (slpam, after 1.13.0) applies the rest of
+  the record at login. slinit-logind(8), "User records".
+
 ### Fixed
 
 - **slinit-logind wrote a session's start in seconds where sd-login

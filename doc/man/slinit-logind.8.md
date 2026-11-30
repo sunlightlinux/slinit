@@ -301,7 +301,9 @@ nothing read them.
     The decision is systemd's: a user in **KillExcludeUsers** (root, when
     the key is unset) never; otherwise, with **KillOnlyUsers** set, only
     the users it lists; otherwise as **KillUserProcesses** says. Default
-    *no*. Linger does not change it, as in systemd.
+    *no*. Linger does not change it, as in systemd. A user's JSON user
+    record decides first when it says (*killProcesses*, since 4.10.0; see
+    **User records**).
 
 **RemoveIPC**=
 :   Whether the SysV shared memory, semaphores and message queues a user
@@ -323,10 +325,29 @@ nothing read them.
 **UserStopDelaySec**=
 :   How long a user's service manager outlives their last session before
     it is stopped (since 4.8.0; default 10 seconds, as systemd; *infinity*
-    never stops it). See **User service manager**.
+    never stops it). A user's JSON user record can set their own
+    (*stopDelayUSec*, since 4.10.0). See **User service manager**.
 
 **ReserveVT**=
 :   Not used: slinit has no autovt service to reserve a terminal for.
+
+## User records
+
+Two settings come per user from a systemd JSON user record, as
+systemd-logind reads them (since 4.10.0): *stopDelayUSec*, in
+microseconds (18446744073709551615 for never), in place of
+**UserStopDelaySec**, and *killProcesses*, *true* or *false*, in place
+of what **KillUserProcesses**, **KillOnlyUsers** and **KillExcludeUsers**
+decide for that user. The record is */etc/userdb/*USER*.user*, or the
+first found in */run/userdb*, */run/host/userdb*, */usr/local/lib/userdb*
+and */usr/lib/userdb*; it is used when it is a regular file owned by root
+and writable by nobody else, its *userName* is the user's and its *uid*,
+if given, theirs. *perMachine* sections that match this machine's id or
+hostname override the top level. **pam_slinit**(8) applies the rest of
+the record at login (umask, environment, language, limits); the per-user
+slice limits systemd-logind takes from a record (*memoryMax*, *tasksMax*
+and the like) are not applied, as sessions are not under the user's
+slice here.
 
 ## Linger
 

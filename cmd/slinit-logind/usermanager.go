@@ -175,7 +175,8 @@ func (m *manager) startUserManager(uid uint32, name string) {
 // for every user. When the delay runs out the user must still have no
 // session and not linger. Called with sessionMu held.
 func (m *manager) userManagerLastSessionGone(uid uint32, name string) {
-	delay := m.buttonCfg().UserStopDelay
+	// The user's record's stopDelayUSec over UserStopDelaySec=, as in systemd.
+	delay := loadUserRecord(name, uid).stopDelay(m.buttonCfg().UserStopDelay)
 	if delay < 0 || userLingers(name) {
 		return
 	}
