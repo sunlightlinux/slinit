@@ -55,7 +55,10 @@ These are choices, each explained where the setting is documented.
 - **Scheduled shutdowns are PID 1's.** `ScheduleShutdown` hands the
   schedule to slinit's own scheduler, so `slinitctl shutdown --status`,
   the wall messages and `/run/nologin` are one mechanism. The `dry-*`
-  types are refused; `slinitctl shutdown -k` only warns.
+  types are refused; `slinitctl shutdown -k` only warns. slinit-logind
+  still announces it: `PrepareForShutdown` and the wait for delay locks
+  come `InhibitDelayMaxSec` before the time, so the shutdown itself
+  happens at the time asked (systemd starts the handshake at it).
 - **Block locks bind root too**, as in systemd 257 and later: a
   *block* inhibitor refuses a power-off, reboot or sleep asked of
   logind by anyone, unless the caller asks to skip inhibitors
