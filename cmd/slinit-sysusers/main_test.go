@@ -447,6 +447,10 @@ func TestIDFromPath(t *testing.T) {
 	if e, _ := parseLine("u x /nonexistent/a:b"); e.gid != "" {
 		t.Errorf("a path with a colon was split: gid %q", e.gid)
 	}
+	os.WriteFile(loginDefsPath, []byte("SYS_UID_MAX 2000000000 # comment\n"), 0o644)
+	if loginDefsMax("SYS_UID_MAX") != 2000000000 {
+		t.Error("a login.defs comment broke the value")
+	}
 }
 
 // useradd --system ignores --expiredate, so a u! account was not locked:

@@ -383,6 +383,7 @@ var loginDefsPath = "/etc/login.defs"
 func loginDefsMax(key string) uint32 {
 	if b, err := os.ReadFile(loginDefsPath); err == nil {
 		for _, l := range strings.Split(string(b), "\n") {
+			l, _, _ = strings.Cut(l, "#")
 			f := strings.Fields(l)
 			if len(f) == 2 && f[0] == key {
 				if n, err := strconv.ParseUint(f[1], 10, 32); err == nil {
