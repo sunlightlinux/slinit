@@ -93,6 +93,20 @@ variant is written.
 :   Get or set the physical location (free-form string, e.g.
     *Bucharest, RO*).
 
+**tags** [*TAG*...] (since 4.6.0)
+:   Print the machine tags (*TAGS=* in */etc/machine-info*, the *Tags*
+    property of **slinit-hostnamed**), colon-separated, or set them: plain
+    arguments replace the whole list (an empty one clears it), an
+    argument starting with **+** adds its colon-separated tags and one
+    starting with **-** removes the tags whose key matches its glob; the
+    two kinds may not be mixed. Put **--** first when the first argument
+    starts with **-**. systemd's **--apply** (machine-tags.d over Varlink)
+    is not supported.
+
+**set-hostname** *NAME*, **set-icon-name**, **set-chassis**, **set-deployment**, **set-location** (since 4.6.0)
+:   The obsolete forms systemd still takes, the same as the commands
+    above with an argument.
+
 # OPTIONS
 
 **-h**, **\--help**

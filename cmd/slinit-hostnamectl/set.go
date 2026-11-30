@@ -132,3 +132,52 @@ func validateHostname(name string) error {
 	}
 	return nil
 }
+
+// runTags implements `hostnamectl tags [TAG...]`: no argument prints the
+// machine tags, colon-separated; arguments set them. As systemd's, an
+// argument with a leading '+' adds its (colon-separated) tags and one
+// with '-' removes those whose key matches a glob; plain arguments
+// replace the whole list (an empty one clears it), and the two kinds may
+// not be mixed.
+func runTags(out io.Writer, opts options) error {
+	mi, err := hostname.LoadMachineInfo()
+	if err != nil {
+		return err
+	}
+	cur := hostname.ParseTags(mi.Get("TAGS"))
+	if len(opts.args) == 0 {
+		fmt.Fprintln(out, strings.Join(cur, ":"))
+		return nil
+	}
+	var plain, add, remove []string
+	prefixed, unprefixed := false, false
+	for _, a := range opts.args {
+		dest := &plain
+		switch {
+		case strings.HasPrefix(a, "+"):
+			dest, a, prefixed = &add, a[1:], true
+		case strings.HasPrefix(a, "-"):
+			dest, a, prefixed = &remove, a[1:], true
+		default:
+			unprefixed = true
+		}
+		for _, t := range strings.Split(a, ":") {
+			if t != "" {
+				*dest = append(*dest, t)
+			}
+		}
+	}
+	if prefixed && unprefixed {
+		return errors.New("plain tags may not be combined with '+'/'-' prefixed tags")
+	}
+	next := plain
+	if prefixed {
+		next = append(hostname.RemoveTags(cur, remove), add...)
+	}
+	norm, err := hostname.NormalizeTags(next)
+	if err != nil {
+		return err
+	}
+	mi.Set("TAGS", strings.Join(norm, ":"))
+	return mi.Save()
+}

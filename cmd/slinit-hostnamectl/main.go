@@ -164,7 +164,21 @@ func parseArgs(argv []string) (options, error) {
 
 // dispatch routes the parsed options to the right subcommand handler.
 func dispatch(out io.Writer, opts options) error {
+	// The obsolete set-* forms systemd still takes (hostnamectl
+	// set-hostname NAME is in a great many scripts); each needs its
+	// argument.
+	if field, ok := strings.CutPrefix(opts.cmd, "set-"); ok {
+		switch field {
+		case "hostname", "icon-name", "chassis", "deployment", "location":
+			if len(opts.args) != 1 {
+				return fmt.Errorf("%s takes exactly one argument", opts.cmd)
+			}
+			opts.cmd = field
+		}
+	}
 	switch opts.cmd {
+	case "tags":
+		return runTags(out, opts)
 	case "status":
 		return runStatus(out, opts)
 	case "hostname":
@@ -207,6 +221,10 @@ Commands:
   chassis [TYPE]               Get/set chassis type for host
   deployment [ENV]             Get/set deployment environment for host
   location [LOCATION]          Get/set location for host
+  tags [TAG...]                Get/set machine tags (+TAG adds, -TAG removes)
+
+The obsolete set-hostname, set-icon-name, set-chassis, set-deployment and
+set-location are taken too.
 
 Options:
   -h, --help                   Show this help

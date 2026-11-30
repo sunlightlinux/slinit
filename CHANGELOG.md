@@ -109,6 +109,12 @@ verified with `git tag -v`.
   `--mode=delay`, the command is sent the signal when logind announces
   the sleep or shutdown it delays, so a backup can wind down and let the
   operation go ahead instead of holding it to `InhibitDelayMaxSec`.
+- **`slinit-hostnamectl tags` and the `set-*` verbs.** `hostnamectl
+  set-hostname NAME` — obsolete in systemd, still taken there, and in a
+  great many scripts and install guides — failed as an unknown command;
+  so did `set-icon-name`, `set-chassis`, `set-deployment`,
+  `set-location`. `tags` prints or edits the machine tags (`+TAG`,
+  `-GLOB`), as systemd 263's hostnamectl.
 - **`slinit-loginctl` power verbs, as elogind's loginctl**: `poweroff`,
   `reboot [ARG]`, `halt`, `kexec`, `suspend`, `hibernate`, `hybrid-sleep`,
   `suspend-then-hibernate`, `sleep`, with `-i`, `--when=TIME|cancel|show`,

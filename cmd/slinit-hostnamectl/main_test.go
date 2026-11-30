@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -190,4 +191,51 @@ func swapPath(p *string, v string) func() {
 // the caller wants to daisy-chain many `defer withPath(...)()` calls.
 func withPath(p *string, v string) func() {
 	return swapPath(p, v)
+}
+
+// tags: print, replace, add with '+', remove with '-' (a glob on the key).
+func TestTags(t *testing.T) {
+	old := hostname.MachineInfoPath
+	hostname.MachineInfoPath = filepath.Join(t.TempDir(), "machine-info")
+	t.Cleanup(func() { hostname.MachineInfoPath = old })
+	run := func(args ...string) string {
+		var out bytes.Buffer
+		if err := dispatch(&out, options{cmd: "tags", args: args}); err != nil {
+			t.Fatalf("tags %v: %v", args, err)
+		}
+		return strings.TrimSpace(out.String())
+	}
+	run("web", "env=prod:dc=1")
+	if got := run(); got != "dc=1:env=prod:web" {
+		t.Errorf("after set: %q", got)
+	}
+	run("+env=dev", "-dc")
+	if got := run(); got != "env=dev:web" {
+		t.Errorf("after +/-: %q", got)
+	}
+	if err := dispatch(io.Discard, options{cmd: "tags", args: []string{"a", "+b"}}); err == nil {
+		t.Error("plain and prefixed tags mixed")
+	}
+	run("")
+	if got := run(); got != "" {
+		t.Errorf("after clearing: %q", got)
+	}
+}
+
+// set-hostname and the other obsolete set-* verbs still work.
+func TestObsoleteSetVerbs(t *testing.T) {
+	old := hostname.MachineInfoPath
+	hostname.MachineInfoPath = filepath.Join(t.TempDir(), "machine-info")
+	t.Cleanup(func() { hostname.MachineInfoPath = old })
+	if err := dispatch(io.Discard, options{cmd: "set-location", args: []string{"Rack 4"}}); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	_ = dispatch(&out, options{cmd: "location"})
+	if strings.TrimSpace(out.String()) != "Rack 4" {
+		t.Errorf("location after set-location: %q", out.String())
+	}
+	if err := dispatch(io.Discard, options{cmd: "set-chassis"}); err == nil {
+		t.Error("set-chassis without an argument accepted")
+	}
 }
