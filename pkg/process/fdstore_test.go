@@ -252,3 +252,23 @@ func FuzzMatchFDName(f *testing.F) {
 		}
 	})
 }
+
+// FuzzParseNotifyMessage: PID 1 parses whatever a service sends on its
+// notify socket; no datagram may panic it or yield a negative duration.
+func FuzzParseNotifyMessage(f *testing.F) {
+	for _, s := range []string{
+		"READY=1", "STATUS=up\nWATCHDOG=1", "EXTEND_TIMEOUT_USEC=30000000",
+		"WATCHDOG=trigger\nWATCHDOG_USEC=0", "WATCHDOG_USEC=18446744073709551615",
+		"RELOADING=1\nMONOTONIC_USEC=123", "ERRNO=5\nBUSERROR=org.x.Y", "RESTART_RESET=1",
+		"FDSTORE=1\nFDNAME=a", "FDSTOREWIPE=", "FDSTOREREMOVE=1\nFDNAME=", "=\n\n#x\nnoeq",
+		"EXTEND_TIMEOUT_USEC=-1", "ERRNO=99999999999",
+	} {
+		f.Add([]byte(s))
+	}
+	f.Fuzz(func(t *testing.T, b []byte) {
+		m := ParseNotifyMessage(b)
+		if m.ExtendTimeout < 0 || m.WatchdogUSec < 0 || m.Errno < 0 {
+			t.Fatalf("negative value from %q: %+v", b, m)
+		}
+	})
+}

@@ -12,6 +12,11 @@ import (
 // double-quoted GECOS strings and container-relative UID/GID specs.
 func FuzzSysusersParseLine(f *testing.F) {
 	f.Add(`u root 0 "root" /root /bin/bash`)
+	f.Add(`u! pcscd - "PC/SC Smart Card Daemon"`)
+	f.Add(`u! _authd /usr/bin/authd "Authorization user"`)
+	f.Add(`u x /nonexistent/a:grp`)
+	f.Add(`u y 0:wheel`)
+	f.Add(`g! z -`)
 	f.Add(`u daemon 1 "daemon user" /`)
 	f.Add(`g wheel 10 -`)
 	f.Add(`m myuser wheel`)
