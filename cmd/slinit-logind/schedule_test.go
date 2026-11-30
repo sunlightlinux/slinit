@@ -203,9 +203,14 @@ func TestScheduleShutdownRejectsTypes(t *testing.T) {
 	}
 	// Past what PID 1's 32-bit seconds field can carry: refused, not
 	// wrapped into a near shutdown.
-	err := m.ScheduleShutdown(root, "reboot", ^uint64(0))
+	err := m.ScheduleShutdown(root, "reboot", uint64(1)<<62)
 	if err == nil || err.Name != "org.freedesktop.DBus.Error.InvalidArgs" {
 		t.Errorf("far future: %v", err)
+	}
+	// UINT64_MAX is systemd's "next maintenance window", a minute here:
+	// accepted, not refused as far future.
+	if err := m.ScheduleShutdown(root, "reboot", ^uint64(0)); err != nil && err.Name == "org.freedesktop.DBus.Error.InvalidArgs" {
+		t.Errorf("UINT64_MAX refused: %v", err)
 	}
 }
 

@@ -354,6 +354,9 @@ func (m *manager) authorizePower(sender dbus.Sender, what string, interactive, s
 // SD_LOGIND_ROOT_CHECK_INHIBITORS, which makes a block-weak lock refuse
 // root too.
 func (m *manager) authorizePowerWith(sender dbus.Sender, what string, interactive, skipInhibit, rootCheck bool) *dbus.Error {
+	if what == "kexec" || what == "soft-reboot" {
+		what = "reboot" // polkit's reboot actions, as systemd's HANDLE_KEXEC/SOFT_REBOOT
+	}
 	if err := m.checkBlockLocks(sender, what, skipInhibit, rootCheck); err != nil {
 		return err
 	}

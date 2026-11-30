@@ -108,14 +108,18 @@ func (m *manager) ScheduleShutdown(sender dbus.Sender, kind string, usec uint64)
 		return dbus.NewError("org.freedesktop.DBus.Error.InvalidArgs",
 			[]any{fmt.Sprintf("Unsupported shutdown type %q", kind)})
 	}
-	// The type is the verb authorizePower decides by. kexec and
-	// soft-reboot have no polkit action of their own here, so they fall
-	// to mayPower's "root only".
+	// The type is the verb authorizePower decides by (kexec and
+	// soft-reboot as reboot, as systemd's handle actions have them).
 	verb := kind
 	if err := m.authorizePower(sender, verb, false, false); err != nil {
 		return err
 	}
 
+	// UINT64_MAX is systemd's "the next maintenance window", or a minute
+	// from now without one; slinit has no maintenance window.
+	if usec == ^uint64(0) {
+		usec = uint64(time.Now().Add(time.Minute).UnixMicro())
+	}
 	delay := time.Until(time.UnixMicro(int64(min(usec, uint64(1<<62)))))
 	if delay < time.Second {
 		if _, announced := shutdownKind[verb]; announced {

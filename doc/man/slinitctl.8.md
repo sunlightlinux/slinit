@@ -862,8 +862,10 @@ the service's process group, systemctl's *\--kill-whom=all*;
     may; the reboot does not happen if one is refused. The menu and entry
     need systemd-boot. Also accepted by **shutdown reboot**, with a time.
 
-**suspend** [**\--no-coordination**] [*STATE*]
-:   Put the system to sleep. Default *STATE* is **mem**
+**suspend** [**\--no-coordination**] [**-i**] [*STATE*]
+:   Put the system to sleep. **-i**/**\--ignore-inhibitors** (since 4.6.0)
+    asks the login manager to go past block locks, which since 4.6.0
+    bind root too (systemd 257's rule). Default *STATE* is **mem**
     (suspend-to-RAM, ACPI S3). Other kernel values: **freeze**
     (suspend-to-idle, s2idle), **standby** (power-on suspend, S1),
     **disk** (hibernate, S4 — successful hibernate does not return),

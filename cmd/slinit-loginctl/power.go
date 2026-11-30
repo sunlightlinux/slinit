@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"io"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -139,8 +140,10 @@ func power(w io.Writer, b login1, o options) error {
 		return nil
 	}
 	if shutdown && (p.noWall || wall != "") {
+		// SetWallMessage is root's; for anyone else its refusal is a
+		// warning and the shutdown goes on, as systemctl has it.
 		if err := call("SetWallMessage", wall, !p.noWall); err != nil {
-			return err
+			fmt.Fprintf(os.Stderr, "loginctl: warning: %v\n", err)
 		}
 	}
 	if p.firmwareSetup {

@@ -30,7 +30,11 @@ const logindSuspendTimeout = time.Hour
 // should fall back to the direct path. An error means the daemon was
 // reached and refused, which is a real answer and must not be retried
 // behind its back: a block inhibitor saying "no" is the whole point.
-func suspendViaLogind(state string) (done bool, err error) {
+//
+// ignoreInhibitors (-i) calls the *WithFlags form with
+// SD_LOGIND_SKIP_INHIBITORS: since systemd 257 a block lock binds root
+// too unless the caller asks to skip it.
+func suspendViaLogind(state string, ignoreInhibitors bool) (done bool, err error) {
 	method, ok := logindSleepMethod(state)
 	if !ok {
 		// freeze and standby have no login1 method. Nothing is lost by
@@ -51,7 +55,13 @@ func suspendViaLogind(state string) (done bool, err error) {
 	defer cancel()
 
 	obj := conn.Object("org.freedesktop.login1", "/org/freedesktop/login1")
-	call := obj.CallWithContext(ctx, "org.freedesktop.login1.Manager."+method, 0, false)
+	var call *dbus.Call
+	if ignoreInhibitors {
+		const skipInhibitors = uint64(1) << 4
+		call = obj.CallWithContext(ctx, "org.freedesktop.login1.Manager."+method+"WithFlags", 0, skipInhibitors)
+	} else {
+		call = obj.CallWithContext(ctx, "org.freedesktop.login1.Manager."+method, 0, false)
+	}
 	if call.Err != nil {
 		if isLogindAbsent(call.Err) {
 			fmt.Fprintf(os.Stderr, "slinitctl: slinit-logind is not running; "+

@@ -3957,19 +3957,21 @@ func cmdEdit(conn net.Conn, args []string) error {
 // still has a reason to suspend, and refusing there would make this
 // command useless on exactly the systems that have no desktop to lock.
 func cmdSuspend(conn net.Conn, args []string) error {
-	direct := false
+	direct, ignoreInhibitors := false, false
 	var rest []string
 	for _, a := range args {
 		switch a {
 		case "--no-coordination":
 			direct = true
+		case "-i", "--ignore-inhibitors":
+			ignoreInhibitors = true
 		default:
 			rest = append(rest, a)
 		}
 	}
 	args = rest
 	if len(args) > 1 {
-		return usagef("usage: slinitctl suspend [--no-coordination] [STATE]")
+		return usagef("usage: slinitctl suspend [--no-coordination] [-i] [STATE]")
 	}
 	state := ""
 	if len(args) == 1 {
@@ -3977,7 +3979,7 @@ func cmdSuspend(conn net.Conn, args []string) error {
 	}
 
 	if !direct {
-		switch done, err := suspendViaLogind(state); {
+		switch done, err := suspendViaLogind(state, ignoreInhibitors); {
 		case err != nil:
 			return err
 		case done:

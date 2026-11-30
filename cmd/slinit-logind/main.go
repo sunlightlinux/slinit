@@ -43,6 +43,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"syscall"
 
@@ -797,6 +798,23 @@ func (m *manager) Inhibit(sender dbus.Sender, what, who, why, mode string) (dbus
 	}
 	if err := m.mayInhibit(sender, what, mode); err != nil {
 		return -1, err
+	}
+	if mode == "delay" {
+		// As systemd: delay locks exist for shutdown and sleep only, and
+		// none is taken while one of those is already under way.
+		for _, w := range strings.Split(what, ":") {
+			if w != "" && w != "shutdown" && w != "sleep" {
+				return -1, dbus.NewError("org.freedesktop.DBus.Error.InvalidArgs",
+					[]any{"Delay inhibitors only supported for shutdown and sleep"})
+			}
+		}
+		m.mu.RLock()
+		busy := m.preparingForShutdown || m.sleeping
+		m.mu.RUnlock()
+		if busy {
+			return -1, dbus.NewError("org.freedesktop.login1.OperationInProgress",
+				[]any{"The operation inhibition has been requested for is already running"})
+		}
 	}
 	var uid, pid uint32
 	if p, err := m.callerPID(string(sender)); err == nil {
