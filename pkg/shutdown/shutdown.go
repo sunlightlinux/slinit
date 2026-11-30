@@ -167,11 +167,14 @@ var shutdownHookDirs = []string{
 
 // runShutdownHookDirs runs the system-shutdown scripts; a soft-reboot
 // and a container stop are not the machine going down, and run none.
-func runShutdownHookDirs(st service.ShutdownType, logger *logging.Logger) {
+// It reports whether any script ran.
+func runShutdownHookDirs(st service.ShutdownType, logger *logging.Logger) bool {
 	if _, kernel := KernelShutdownCmd(st); !kernel {
-		return
+		return false
 	}
-	runHookDir(hookDirScripts(shutdownHookDirs), []string{shutdownTypeArg(st)}, EmergencyShutdownTimeout, logger)
+	scripts := hookDirScripts(shutdownHookDirs)
+	runHookDir(scripts, []string{shutdownTypeArg(st)}, EmergencyShutdownTimeout, logger)
+	return len(scripts) > 0
 }
 
 // shutdownHookPaths is the list of paths to search for a shutdown hook script.
@@ -217,7 +220,8 @@ var (
 
 // syncBounded runs syncFunc, returning when it finishes or when it has
 // stopped making progress.
-func syncBounded(logger *logging.Logger) {
+// It reports whether the sync finished.
+func syncBounded(logger *logging.Logger) bool {
 	done := make(chan struct{})
 	sync := syncFunc
 	go func() {
@@ -228,7 +232,7 @@ func syncBounded(logger *logging.Logger) {
 	for stalls := 0; stalls < syncStallChecks; {
 		select {
 		case <-done:
-			return
+			return true
 		case <-time.After(syncCheckInterval):
 		}
 		if cur, ok := pendingWritebackKB(); ok && cur < prev {
@@ -240,6 +244,7 @@ func syncBounded(logger *logging.Logger) {
 	}
 	logger.Error("Syncing filesystems: no progress for %v, continuing without it",
 		time.Duration(syncStallChecks)*syncCheckInterval)
+	return false
 }
 
 // pendingWritebackKB sums Dirty, Writeback and NFS_Unstable from
@@ -361,17 +366,23 @@ func Execute(shutdownType service.ShutdownType, logger *logging.Logger) {
 
 	// Sync filesystems to minimize data loss. Skipped when the caller
 	// asks for a fast exit via systemd's -n / --no-sync.
+	synced := false
 	if syncEnabled {
 		logger.Info("Syncing filesystems...")
-		syncBounded(logger)
+		synced = syncBounded(logger)
 	} else {
 		logger.Info("Skipping filesystem sync (--no-sync)")
 	}
 
 	// systemd's and elogind's system-shutdown scripts, at the point
 	// systemd-shutdown runs them: everything unmounted or read-only,
-	// right before the syscall.
-	runShutdownHookDirs(shutdownType, logger)
+	// right before the syscall. systemd syncs once more after them, as
+	// a script may have written (a firmware flag, a log on a file system
+	// it remounted); not after a sync that hung, which would only hang
+	// again.
+	if runShutdownHookDirs(shutdownType, logger) && synced {
+		syncBounded(logger)
+	}
 
 	// Issue the appropriate reboot command. Kexec has a well-known
 	// gotcha: LINUX_REBOOT_CMD_KEXEC returns EINVAL when no kernel

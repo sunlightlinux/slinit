@@ -3,6 +3,7 @@ package shutdown
 import (
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"syscall"
@@ -206,7 +207,7 @@ func TestRunSleepHookIsBounded(t *testing.T) {
 	}
 }
 
-// The system-sleep directories: scripts run in name order with systemd's
+// The system-sleep directories: scripts run with systemd's
 // arguments, /etc overriding /usr/lib by name, an empty file or a
 // /dev/null link masking, and only executables running.
 func TestSleepHookDirs(t *testing.T) {
@@ -238,7 +239,10 @@ func TestSleepHookDirs(t *testing.T) {
 
 	runSleepHookDirs("pre", "hybrid", nil)
 	b, _ := os.ReadFile(log)
-	if got, want := string(b), "lib-a pre hybrid-sleep hybrid-sleep\netc-b pre hybrid-sleep hybrid-sleep\n"; got != want {
+	// They run side by side, as systemd runs them, so in any order.
+	lines := strings.Split(strings.TrimSpace(string(b)), "\n")
+	sort.Strings(lines)
+	if got, want := strings.Join(lines, "\n"), "etc-b pre hybrid-sleep hybrid-sleep\nlib-a pre hybrid-sleep hybrid-sleep"; got != want {
 		t.Errorf("ran:\n%s\nwant:\n%s", got, want)
 	}
 }
