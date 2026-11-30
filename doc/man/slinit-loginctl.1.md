@@ -42,7 +42,10 @@ command on the seat of the caller's session, or *seat0*.
 
 **session-status** [*ID*...]
 :   A readable summary of each session, followed by the processes in
-    its cgroup.
+    its cgroup. *Limits* shows the resource limits that hold on that
+    cgroup (memory, tasks, CPU and IO weight), read from the kernel's own
+    files, when the session was given any (since 4.9.0; see
+    **slinit-logind**(8), "Resource limits").
 
 **show-session** [*ID*...]
 :   The session's properties as *NAME=value*, or with no *ID* the login

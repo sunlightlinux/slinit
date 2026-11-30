@@ -45,6 +45,10 @@ verified with `git tag -v`.
   still hold, as systemd's PID 1 applies a scope's attributes.
   `IOWeight` also goes to `io.bfq.weight`, scaled, as systemd writes it.
   slinit-logind(8), "Resource limits".
+- **`slinit-loginctl session-status` shows a session's limits** on a
+  *Limits* line, read from its cgroup (`memory.max`, `pids.max`,
+  `cpu.weight` or `cpu.idle`, `io.weight`), defaults left out: what holds,
+  as `systemctl status` shows it on a session scope.
 - **slinit-logind writes `REMOTE_HOST=` and `REMOTE_USER=`** into
   `/run/systemd/sessions/<id>`, as systemd and elogind do, so
   `sd_session_get_remote_host()` and `sd_session_get_remote_user()`

@@ -241,6 +241,7 @@ func sessionStatus(w io.Writer, b login1, id string) error {
 	bl.f("Idle", yesNo(idle))
 	if scope := str(props, "Scope"); scope != "" {
 		bl.f("Unit", scope)
+		bl.f("Limits", scopeLimits(scope))
 		bl.tree = processTree(scope)
 	}
 	bl.print(w)
@@ -335,6 +336,66 @@ func (b *block) print(w io.Writer) {
 // tree under "Unit:" without the nesting. slinit-logind reports the
 // scope as a cgroup directory; only one under cgroupRoot is read, and a
 // systemd unit name, which has no such directory, lists nothing.
+// scopeLimits reads, from the session's cgroup, the limits that hold on
+// it (slinit-logind writes them from CreateSession's properties since
+// 4.9.0), as systemctl status shows them on a session scope: what the
+// kernel has, not what was asked for. "" when there are none, or the
+// scope is not under the cgroup root.
+func scopeLimits(scope string) string {
+	dir := filepath.Clean(scope)
+	if !strings.HasPrefix(dir, "/") {
+		dir = filepath.Join(cgroupRoot, dir)
+	}
+	if rel, err := filepath.Rel(cgroupRoot, dir); err != nil || strings.HasPrefix(rel, "..") {
+		return ""
+	}
+	return formatLimits(func(name string) string {
+		b, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			return ""
+		}
+		return strings.TrimSpace(string(b))
+	})
+}
+
+// formatLimits renders the limits read through read (a cgroup file's
+// trimmed contents, "" when absent), leaving out the kernel's defaults.
+func formatLimits(read func(string) string) string {
+	var out []string
+	if v := read("memory.max"); v != "" && v != "max" {
+		if n, err := strconv.ParseUint(v, 10, 64); err == nil {
+			v = formatBytes(n)
+		}
+		out = append(out, "memory "+v)
+	}
+	if v := read("pids.max"); v != "" && v != "max" {
+		out = append(out, "tasks "+v)
+	}
+	if read("cpu.idle") == "1" {
+		out = append(out, "cpu idle")
+	} else if v := read("cpu.weight"); v != "" && v != "100" {
+		out = append(out, "cpu weight "+v)
+	}
+	if line, _, _ := strings.Cut(read("io.weight"), "\n"); strings.HasPrefix(line, "default ") && line != "default 100" {
+		out = append(out, "io weight "+strings.TrimPrefix(line, "default "))
+	}
+	return strings.Join(out, ", ")
+}
+
+// formatBytes is n in the largest binary unit that divides it, as
+// systemd prints a MemoryMax= (200M, 1.5G stays bytes-exact as 1536M).
+func formatBytes(n uint64) string {
+	for _, u := range []struct {
+		shift  uint
+		suffix string
+	}{{40, "T"}, {30, "G"}, {20, "M"}, {10, "K"}} {
+		if n >= 1<<u.shift && n%(1<<u.shift) == 0 {
+			return strconv.FormatUint(n>>u.shift, 10) + u.suffix
+		}
+	}
+	return strconv.FormatUint(n, 10)
+}
+
 func processTree(scope string) []string {
 	dir := filepath.Clean(scope)
 	if !strings.HasPrefix(dir, "/") {
