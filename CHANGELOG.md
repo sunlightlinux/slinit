@@ -103,6 +103,8 @@ to read first: block inhibitor locks now bind root's logind calls too
   as the kernel's xattrs, no libacl) (the last two are what `kmod
   static-nodes --format=tmpfiles` writes) and the %-specifiers are new.
   Every snippet in an openSUSE /usr/lib/tmpfiles.d now parses.
+  systemd-tmpfiles' command line (`--create [--boot] [CONFIG...]`,
+  `--prefix`, `--exclude-prefix`) is taken too.
 
 ### Added
 

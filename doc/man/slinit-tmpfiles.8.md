@@ -195,6 +195,20 @@ such a line is an error.
 :   Print each entry as **would** *TYPE* *PATH* without executing
     anything.
 
+**\--create** [**\--boot**] [*CONFIG*...] (since 4.6.0)
+:   **systemd-tmpfiles**' own form, for package scripts. In it, as
+    there, a line marked **!** applies only with **\--boot**; the bare
+    **slinit-tmpfiles** applies every line, as it always has. *CONFIG*
+    names files to apply instead of all of them: a path, or a basename
+    looked up in the directories (either form).
+
+**\--prefix**=*PATH*, **\--exclude-prefix**=*PATH* (since 4.6.0)
+:   Only the lines whose path is under a **\--prefix**, and none under an
+    **\--exclude-prefix**; each may be repeated.
+
+**\--remove**, **\--clean**
+:   Refused (exit 2): there is no removal pass and no age-based cleanup.
+
 **-h**, **\--help**
 :   Print a usage summary and exit.
 

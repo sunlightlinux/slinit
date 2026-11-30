@@ -399,3 +399,21 @@ func TestAttrs(t *testing.T) {
 		t.Errorf("h on a missing path: %v", err)
 	}
 }
+
+func TestUnderPrefixes(t *testing.T) {
+	for _, c := range []struct {
+		path      string
+		pre, excl []string
+		want      bool
+	}{
+		{"/run/x", nil, nil, true},
+		{"/run/x", []string{"/run"}, nil, true},
+		{"/runner", []string{"/run"}, nil, false},
+		{"/run/other/a", []string{"/run"}, []string{"/run/other"}, false},
+		{"/var/x", []string{"/run", "/var"}, nil, true},
+	} {
+		if got := underPrefixes(c.path, c.pre, c.excl); got != c.want {
+			t.Errorf("%s %v %v: %v", c.path, c.pre, c.excl, got)
+		}
+	}
+}

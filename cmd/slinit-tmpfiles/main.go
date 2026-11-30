@@ -144,7 +144,22 @@ func main() {
 	flag.StringVar(&dirsFlag, "dirs", "",
 		"comma-separated tmpfiles.d directories, lowest precedence first (defaults to /usr/lib+/run+/etc/tmpfiles.d)")
 	dryRun := flag.Bool("dry-run", false, "print actions without applying them")
+	// systemd-tmpfiles' own form, for package scripts: --create [--boot]
+	// [CONFIG...]. In it, as there, a line marked ! applies only with
+	// --boot; the bare slinit form applies every line, as before.
+	create := flag.Bool("create", false, "systemd-tmpfiles form: create and adjust (lines marked ! only with --boot)")
+	boot := flag.Bool("boot", false, "with --create, also apply the lines marked !")
+	remove := flag.Bool("remove", false, "not supported")
+	clean := flag.Bool("clean", false, "not supported")
+	var prefixes, excludes multiFlag
+	flag.Var(&prefixes, "prefix", "only paths under this prefix (repeatable)")
+	flag.Var(&excludes, "exclude-prefix", "skip paths under this prefix (repeatable)")
 	flag.Parse()
+	if *remove || *clean {
+		fmt.Fprintln(os.Stderr, "slinit-tmpfiles: --remove and --clean are not supported (no removal or age-based cleanup pass)")
+		os.Exit(2)
+	}
+	skipBoot := *create && !*boot
 
 	dirs := defaultDirs
 	if dirsFlag != "" {
@@ -154,6 +169,24 @@ func main() {
 	// Collect files by basename so later dirs (/run, then /etc) override
 	// earlier ones (/usr/lib). Matches systemd-tmpfiles precedence.
 	confs := collect(dirs)
+	if flag.NArg() > 0 {
+		// Named configuration files, as systemd-tmpfiles takes them: a
+		// path, or a basename looked up in the directories.
+		named := map[string]string{}
+		for _, a := range flag.Args() {
+			if strings.Contains(a, "/") {
+				named[filepath.Base(a)] = a
+				continue
+			}
+			p, ok := confs[a]
+			if !ok {
+				fmt.Fprintf(os.Stderr, "slinit-tmpfiles: no configuration file %s\n", a)
+				os.Exit(1)
+			}
+			named[a] = p
+		}
+		confs = named
+	}
 	names := make([]string, 0, len(confs))
 	for n := range confs {
 		names = append(names, n)
@@ -171,6 +204,9 @@ func main() {
 			continue
 		}
 		for _, e := range entries {
+			if (skipBoot && e.boot) || !underPrefixes(e.path, prefixes, excludes) {
+				continue
+			}
 			if *dryRun {
 				fmt.Printf("would %s %s\n", e.kind, e.path)
 				continue
@@ -199,6 +235,35 @@ func main() {
 	if failed > 0 {
 		os.Exit(1)
 	}
+}
+
+// multiFlag is a repeatable string flag.
+type multiFlag []string
+
+func (m *multiFlag) String() string     { return strings.Join(*m, ",") }
+func (m *multiFlag) Set(v string) error { *m = append(*m, v); return nil }
+
+// underPrefixes is --prefix and --exclude-prefix: a path counts when it is
+// under one of prefixes (or there are none) and under none of excludes.
+func underPrefixes(path string, prefixes, excludes []string) bool {
+	under := func(p string) bool {
+		p = filepath.Clean(p)
+		return path == p || strings.HasPrefix(path, p+"/") || p == "/"
+	}
+	for _, x := range excludes {
+		if under(x) {
+			return false
+		}
+	}
+	if len(prefixes) == 0 {
+		return true
+	}
+	for _, p := range prefixes {
+		if under(p) {
+			return true
+		}
+	}
+	return false
 }
 
 func collect(dirs []string) map[string]string {
