@@ -975,17 +975,29 @@ func writeCompatSessionFile(rec SessionRecord) error {
 	writeEnvAssignment(&b, "TYPE", rec.Type)
 	writeEnvAssignment(&b, "CLASS", rec.Class)
 	writeEnvAssignment(&b, "DESKTOP", rec.Desktop)
-	fmt.Fprintf(&b, "LEADER=%d\n", rec.LeaderPID)
+	// systemd writes LEADER= only for a session that has one; sd-login
+	// reads a missing one as -ENODATA and 0 as -ERANGE.
+	if rec.LeaderPID != 0 {
+		fmt.Fprintf(&b, "LEADER=%d\n", rec.LeaderPID)
+	}
 	// The creation time, not the write time: this file is rewritten on
 	// every VT switch now, and the session did not start at each one.
-	created := time.Now()
-	if t, err := time.Parse(time.RFC3339, rec.CreatedAt); err == nil {
-		created = t
-	}
-	fmt.Fprintf(&b, "REALTIME=%d\n", created.Unix())
-	fmt.Fprintf(&b, "MONOTONIC=%d\n", 0)
+	// In microseconds, as systemd's session_save() writes it and
+	// sd_session_get_start_time() returns it: seconds read as a date in
+	// January 1970. MONOTONIC= is left out rather than written as 0: there
+	// is no monotonic start to give, and no sd-login call reads it.
+	fmt.Fprintf(&b, "REALTIME=%d\n", sessionRealtime(rec))
 
 	return writeFileAtomic(compatSessionFile(rec.ID), []byte(b.String()), 0644)
+}
+
+// sessionRealtime is when the session was created, in microseconds since
+// the epoch; now for a record whose time cannot be read.
+func sessionRealtime(rec SessionRecord) int64 {
+	if t, err := time.Parse(time.RFC3339, rec.CreatedAt); err == nil {
+		return t.UnixMicro()
+	}
+	return time.Now().UnixMicro()
 }
 
 // loadSessionRecords reads every live session record off disk. The
@@ -1070,6 +1082,16 @@ func rewriteCompatAggregates() {
 		}
 		fmt.Fprintf(&u, "STOPPING=no\n")
 		writeEnvAssignment(&u, "RUNTIME", recs[0].RuntimePath)
+		// When the user came online, as systemd's user_save() writes it:
+		// sd_uid_get_login_time() reads it. Here the start of their
+		// earliest session still open.
+		first := sessionRealtime(recs[0])
+		for _, r := range recs[1:] {
+			if t := sessionRealtime(r); t < first {
+				first = t
+			}
+		}
+		fmt.Fprintf(&u, "REALTIME=%d\n", first)
 		if display != "" {
 			fmt.Fprintf(&u, "DISPLAY=%s\n", display)
 		}

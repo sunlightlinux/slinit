@@ -24,6 +24,19 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+### Fixed
+
+- **slinit-logind wrote a session's start in seconds where sd-login
+  reads microseconds**, so `sd_session_get_start_time()` answered a date
+  in January 1970; `REALTIME=` in `/run/systemd/sessions/<id>` is now in
+  microseconds, as systemd writes it. The user's record gains the
+  `REALTIME=` systemd writes there (the start of their earliest session),
+  without which `sd_uid_get_login_time()` answered -EIO; `LEADER=` is
+  left out for a session without a leader rather than written as 0
+  (-ERANGE where systemd gives -ENODATA); and `MONOTONIC=0`, a time
+  slinit-logind does not have, is no longer written. Found while
+  libslinit-login gained those calls (slpam, after 1.13.0).
+
 ## [4.9.0] — 2026-11-30
 
 **Session limits, and the checks systemd-logind makes on CreateSession.**

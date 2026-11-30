@@ -198,3 +198,54 @@ func TestCompatRecordsWakeLoginMonitors(t *testing.T) {
 		}
 	}
 }
+
+// The times and the leader as systemd writes them and sd-login reads
+// them: REALTIME= in microseconds (seconds read as January 1970 through
+// sd_session_get_start_time), the user's REALTIME= (sd_uid_get_login_time
+// answered -EIO without it) from their earliest session, and no LEADER=
+// for a session without one (LEADER=0 is -ERANGE, absent -ENODATA).
+func TestCompatRecordsTimesAndLeader(t *testing.T) {
+	origState, origCompat := stateRoot, compatRoot
+	stateRoot, compatRoot = t.TempDir(), t.TempDir()
+	t.Cleanup(func() { stateRoot, compatRoot = origState, origCompat })
+	for _, d := range []string{"sessions", "users", "seats"} {
+		if err := os.MkdirAll(filepath.Join(compatRoot, d), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Join(stateRoot, d), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	early := SessionRecord{ID: "c1", UserID: 1000, UserName: "alice", LeaderPID: 4242, Type: "tty",
+		Class: "user", RuntimePath: "/run/user/1000", CreatedAt: "2026-11-30T20:00:00Z"}
+	late := SessionRecord{ID: "c2", UserID: 1000, UserName: "alice", Type: "tty",
+		Class: "user", RuntimePath: "/run/user/1000", CreatedAt: "2026-11-30T21:00:00Z"}
+	for _, r := range []SessionRecord{late, early} {
+		if err := writeJSONAtomic(filepath.Join(stateRoot, "sessions", r.ID+".json"), r); err != nil {
+			t.Fatal(err)
+		}
+		if err := writeCompatSession(r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read := func(rel string) string {
+		b, err := os.ReadFile(filepath.Join(compatRoot, rel))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	c1, c2, user := read("sessions/c1"), read("sessions/c2"), read("users/1000")
+	if !strings.Contains(c1, "\nREALTIME=1796068800000000\n") {
+		t.Errorf("c1's REALTIME= is not 2026-11-30T20:00:00Z in microseconds:\n%s", c1)
+	}
+	if !strings.Contains(c1, "\nLEADER=4242\n") || strings.Contains(c2, "LEADER=") {
+		t.Errorf("LEADER= should be written for c1 (4242) and left out for c2 (none):\n%s\n%s", c1, c2)
+	}
+	if strings.Contains(c1, "MONOTONIC=") {
+		t.Errorf("MONOTONIC=0 is still written:\n%s", c1)
+	}
+	if !strings.Contains(user, "\nREALTIME=1796068800000000\n") {
+		t.Errorf("the user's REALTIME= is not their earliest session's:\n%s", user)
+	}
+}
