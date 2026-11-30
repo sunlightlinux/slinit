@@ -273,8 +273,10 @@ func (m *manager) CreateSession(
 	if derr := checkCreateSessionArgs(uid, sessionType, sessionClass, desktop, seatID, vtnr); derr != nil {
 		return "", "", "", -1, 0, "", 0, false, derr
 	}
-	// PID 1 never leads a session: its cgroup would become the scope.
-	if pid == 1 {
+	// Neither PID 1 nor this daemon leads a session: either would be
+	// moved into the session's scope, and ending the session would then
+	// kill it. systemd-logind refuses both (pidref_is_self).
+	if pid == 1 || (pid != 0 && pid == uint32(os.Getpid())) {
 		return "", "", "", -1, 0, "", 0, false,
 			dbus.NewError("org.freedesktop.DBus.Error.InvalidArgs", []any{"Invalid leader PID"})
 	}
@@ -336,16 +338,10 @@ func (m *manager) CreateSession(
 			dbus.NewError("org.freedesktop.login1.Error.CgroupSetupFailed",
 				[]interface{}{"session scope: " + err.Error()})
 	}
-	// The limits go in while the scope is still empty. A limit that
-	// cannot be written refuses the session (applySessionLimits).
-	if err := applySessionLimits(sessionScope, limits); err != nil {
-		fmt.Fprintf(os.Stderr, "slinit-logind: session %s: cannot apply its resource limits: %v\n", id, err)
-		if !userHasOtherSessionsLocked(uid, id) {
-			_ = os.Remove(userSlice) // rmdir: only if it is empty
-		}
-		return "", "", "", -1, 0, "", 0, false,
-			dbus.NewError("org.freedesktop.login1.Error.CgroupSetupFailed",
-				[]interface{}{"session limits: " + err.Error()})
+	// The limits go in while the scope is still empty. One the kernel
+	// will not take is logged and the rest hold (applySessionLimits).
+	for _, err := range applySessionLimits(sessionScope, limits) {
+		fmt.Fprintf(os.Stderr, "slinit-logind: session %s: a resource limit does not hold: %v\n", id, err)
 	}
 	// Move the caller's ancestor chain into the scope. The caller
 	// that reached CreateSession is usually a short-lived PAM helper

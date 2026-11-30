@@ -61,7 +61,7 @@ func TestCreateSessionStartsTheUserManager(t *testing.T) {
 	m.buttons = cfg
 	t.Cleanup(func() { m.userMgrs.inflight.Wait() })
 	c := recordCtl(t)
-	id, _, _, _, _, _, _, _, derr := m.CreateSession(root, 0, uint32(os.Getpid()),
+	id, _, _, _, _, _, _, _, derr := m.CreateSession(root, 0, nsLeader(t),
 		"login", "tty", "user", "", "", 0, "", "", false, "", "", nil)
 	if derr != nil {
 		t.Fatalf("CreateSession: %v", derr)
@@ -75,14 +75,23 @@ func TestCreateSessionStartsTheUserManager(t *testing.T) {
 	if got := c.wait(2); !slices.Equal(got, []string{"start user-manager@0", "stop user-manager@0"}) {
 		t.Errorf("after its end: %q", got)
 	}
-	if _, _, _, _, _, _, _, _, derr := m.CreateSession(root, 0, uint32(os.Getpid()),
-		"login", "tty", "manager", "", "", 0, "", "", false, "", "", nil); derr != nil {
+	mid, _, _, _, _, _, _, _, derr := m.CreateSession(root, 0, nsLeader(t),
+		"login", "tty", "manager", "", "", 0, "", "", false, "", "", nil)
+	if derr != nil {
 		t.Fatalf("CreateSession(manager): %v", derr)
 	}
 	time.Sleep(200 * time.Millisecond)
 	if got := c.get(); len(got) != 2 {
 		t.Errorf("a manager-class session called %q", got[2:])
 	}
+	// Ended here, not by its leader's death in the cleanups: that would
+	// end it on the daemon's goroutine while the cleanups put back the
+	// globals it reads. (The leader is a child: CreateSession refuses
+	// the daemon's own pid, as systemd-logind does.)
+	if derr := m.releaseSession(mid); derr != nil {
+		t.Fatal(derr)
+	}
+	m.userMgrs.inflight.Wait()
 }
 
 // ctlCalls records what slinit-logind asks slinitctl for.

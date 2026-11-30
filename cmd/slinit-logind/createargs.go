@@ -76,7 +76,8 @@ func checkCreateSessionArgs(uid uint32, sessionType, sessionClass, desktop, seat
 	invalid := func(format string, a ...any) *dbus.Error {
 		return dbus.NewError("org.freedesktop.DBus.Error.InvalidArgs", []any{fmt.Sprintf(format, a...)})
 	}
-	if uid == ^uint32(0) {
+	// systemd's uid_is_valid(): not -1, and not 65535, the 16-bit -1.
+	if uid == ^uint32(0) || uid == 0xFFFF {
 		return invalid("Invalid UID")
 	}
 	if sessionType != "" && !sessionTypes[sessionType] {

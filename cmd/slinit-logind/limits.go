@@ -29,6 +29,7 @@ import (
 	"math"
 	"math/bits"
 	"os"
+	"path/filepath"
 	"strconv"
 	"time"
 
@@ -210,21 +211,29 @@ func (l sessionLimits) cgroupSettings() []process.CgroupSetting {
 var writeCgroupSettings = process.ApplyCgroupSettings
 
 // applySessionLimits writes the limits into the session's freshly made,
-// still empty scope. When a write fails the scope is removed again and
-// the error returned: CreateSession then refuses the session rather than
-// open one whose limits silently do not hold, and pam_slinit.so opens it
-// without them and logs that it did, so the login still goes on and
-// nobody is told a limit holds that does not.
-func applySessionLimits(scope string, l sessionLimits) error {
-	settings := l.cgroupSettings()
-	if len(settings) == 0 {
-		return nil
+// still empty scope, each on its own, and returns the ones that could
+// not be written. As systemd's PID 1 applies a scope's attributes
+// (set_attribute_and_warn): a limit the kernel will not take is logged
+// and the others still hold, RuntimeMaxUSec included, which needs no
+// cgroup at all. Refusing the session instead lost every limit: pam_slinit
+// opens it again without any (and pam_systemd fails the login).
+//
+// IOWeight also goes to io.bfq.weight, scaled, as systemd's
+// set_io_weight() writes it: io.weight is the iocost controller's, which
+// does nothing until io.cost.qos enables it, and BFQ reads only its own
+// file. A missing io.bfq.weight (no BFQ) is not a failure.
+func applySessionLimits(scope string, l sessionLimits) []error {
+	var failed []error
+	for _, s := range l.cgroupSettings() {
+		if err := writeCgroupSettings(scope, []process.CgroupSetting{s}); err != nil {
+			failed = append(failed, err)
+		}
 	}
-	if err := writeCgroupSettings(scope, settings); err != nil {
-		_ = os.Remove(scope) // rmdir: nothing has been moved in yet
-		return err
+	if l.IOWeight != 0 {
+		_ = os.WriteFile(filepath.Join(scope, "io.bfq.weight"),
+			[]byte(strconv.FormatUint(process.BFQWeight(l.IOWeight), 10)), 0o200)
 	}
-	return nil
+	return failed
 }
 
 // monotonicUSec is CLOCK_MONOTONIC in microseconds; a variable for the

@@ -31,6 +31,7 @@ func TestCheckCreateSessionArgs(t *testing.T) {
 		{"user-incomplete", 1000, "wayland", "user-incomplete", "", "seat0", 2, ""},
 		{"a second seat without VTs", 1000, "wayland", "user", "", "seat1", 0, ""},
 		{"uid -1", ^uint32(0), "tty", "user", "", "", 0, invalid},
+		{"uid 65535, the 16-bit -1", 0xFFFF, "tty", "user", "", "", 0, invalid},
 		{"unknown type", 1000, "TTY", "user", "", "", 0, invalid},
 		{"unknown class", 1000, "tty", "admin", "", "", 0, invalid},
 		{"class none", 1000, "tty", "none", "", "", 0, invalid},
@@ -116,6 +117,18 @@ func TestCompatSessionFileCannotBeGivenLines(t *testing.T) {
 	for _, key := range []string{"REMOTE_HOST=", "REMOTE_USER="} {
 		if !strings.Contains(string(b), "\n"+key+`"x`) {
 			t.Errorf("no %s\"x... line, as systemd's session_save() writes it:\n%s", key, b)
+		}
+	}
+}
+
+// The daemon's own pid as the leader would move slinit-logind into the
+// session's scope, and ending the session would kill it.
+func TestCreateSessionRefusesItsOwnPidAndPid1(t *testing.T) {
+	m := usersBus(t)
+	for _, pid := range []uint32{1, uint32(os.Getpid())} {
+		_, _, _, _, _, _, _, _, err := m.CreateSession(root, 1000, pid, "login", "tty", "user", "", "", 0, "", "", false, "", "", nil)
+		if err == nil || err.Name != "org.freedesktop.DBus.Error.InvalidArgs" {
+			t.Errorf("leader %d: %v, want InvalidArgs", pid, err)
 		}
 	}
 }

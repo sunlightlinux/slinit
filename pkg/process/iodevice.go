@@ -250,6 +250,9 @@ func writeBFQWeight(cgroupPath, line string) {
 	_ = os.WriteFile(filepath.Join(cgroupPath, "io.bfq.weight"), []byte(dev+" "+strconv.FormatUint(bfqWeight(n), 10)), 0o200)
 }
 
+// BFQWeight is bfqWeight, for slinit-logind's session limits.
+func BFQWeight(w uint64) uint64 { return bfqWeight(w) }
+
 // bfqWeight is systemd's BFQ_WEIGHT: io.weight's 1..10000 (default 100)
 // onto io.bfq.weight's 1..1000 (default 100), each side of the default.
 func bfqWeight(w uint64) uint64 {

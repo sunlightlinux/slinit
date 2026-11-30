@@ -77,6 +77,18 @@ func freeBytes(t *testing.T, path string) uint64 {
 // nsLogind sets up, in the namespace, a 16 MiB /run, a writable
 // /sys/fs/cgroup and 40 MiB of "RAM" (so a 4 MiB runtime directory), and
 // returns a manager that takes root's calls.
+// nsLeader is a live process other than this one to lead a session:
+// CreateSession refuses the daemon's own pid, as systemd-logind does.
+func nsLeader(t *testing.T) uint32 {
+	t.Helper()
+	cmd := exec.Command("sleep", "60")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+	return uint32(cmd.Process.Pid)
+}
+
 func nsLogind(t *testing.T) *manager {
 	t.Helper()
 	meminfo := filepath.Join(t.TempDir(), "meminfo")
@@ -110,7 +122,7 @@ func TestRuntimeDirIsOwnTmpfs(t *testing.T) {
 
 	// Only uid 0 is mapped in the namespace.
 	const uid = 0
-	id, _, rt, _, _, _, _, _, derr := m.CreateSession(root, uid, uint32(os.Getpid()),
+	id, _, rt, _, _, _, _, _, derr := m.CreateSession(root, uid, nsLeader(t),
 		"login", "tty", "user", "", "", 0, "", "", false, "", "", nil)
 	if derr != nil {
 		t.Fatalf("CreateSession: %v", derr)
@@ -180,7 +192,7 @@ func TestRuntimeDirKeptForOpenSessions(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	id, _, rt, _, _, _, _, _, derr := m.CreateSession(root, 0, uint32(os.Getpid()),
+	id, _, rt, _, _, _, _, _, derr := m.CreateSession(root, 0, nsLeader(t),
 		"login", "tty", "user", "", "", 0, "", "", false, "", "", nil)
 	if derr != nil {
 		t.Fatalf("CreateSession: %v", derr)
@@ -219,7 +231,7 @@ func TestRuntimeDirNotMountedOverContent(t *testing.T) {
 	if err := os.WriteFile("/run/user/0/slinit.sock", nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	_, _, rt, _, _, _, _, _, derr := m.CreateSession(root, 0, uint32(os.Getpid()),
+	_, _, rt, _, _, _, _, _, derr := m.CreateSession(root, 0, nsLeader(t),
 		"login", "tty", "user", "", "", 0, "", "", false, "", "", nil)
 	if derr != nil {
 		t.Fatalf("CreateSession: %v", derr)

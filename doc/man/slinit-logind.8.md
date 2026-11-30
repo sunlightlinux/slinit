@@ -255,7 +255,9 @@ array was accepted and ignored.
 :   *cpu.weight*; *idle* sets *cpu.idle* to 1 instead, as systemd does.
 
 *IOWeight* (t, 1 to 10000)
-:   *io.weight*, as *default* *N*.
+:   *io.weight*, as *default* *N*, and *io.bfq.weight* scaled to BFQ's 1
+    to 1000, as systemd writes both: *io.weight* is the iocost
+    controller's and does nothing until *io.cost.qos* enables it.
 
 *RuntimeMaxUSec* (t, microseconds)
 :   The session is terminated when it runs out, as by *TerminateSession*
@@ -271,15 +273,21 @@ cgroup's *cgroup.subtree_control* first.
 Any other property name, a value of another D-Bus type, and a value out
 of systemd's range (*MemoryMax* or *TasksMax* of 0, a weight past 10000)
 are refused with *org.freedesktop.DBus.Error.InvalidArgs* before anything
-is created, not even a session id. A limit that cannot be written (its
-controller missing from the kernel or not available to the session's
-cgroup) refuses the session with
-*org.freedesktop.login1.Error.CgroupSetupFailed*, and the empty cgroup is
-removed again, rather than open a session that looks limited and is not.
-In both cases **pam_slinit**(8) opens the session again without the
-properties and logs a warning, so the login still goes on; **pam_systemd**
-fails the login instead. The limits applied are recorded under *limits*
-in the session's JSON record in */run/slinit-logind/sessions*.
+is created, not even a session id; **pam_slinit**(8) then opens the
+session again without the properties and logs a warning, so the login
+still goes on (**pam_systemd** fails the login instead). A limit that
+cannot be written (its controller missing from the kernel, or not
+available to the session's cgroup, as in a container whose root cgroup
+holds processes) is logged, and the other limits still hold, as systemd's
+PID 1 applies a scope's attributes one by one. The limits asked for are
+recorded under *limits* in the session's JSON record in
+*/run/slinit-logind/sessions*.
+
+The controllers enabled in */sys/fs/cgroup/cgroup.subtree_control* stay
+enabled for the rest of the boot: the first session with a *CPUWeight*
+puts every top-level cgroup under the *cpu* controller, each competing
+with the others by weight. systemd disables a controller again once no
+unit needs it; slinit-logind does not.
 
 ## What a logout cleans up
 

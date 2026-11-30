@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -158,22 +159,38 @@ func TestCreateSessionRefusesBadPropertiesBeforeMakingAnything(t *testing.T) {
 	}
 }
 
-// A limit that cannot be written must not leave a session that looks
-// limited: the scope goes again, and CreateSession refuses.
-func TestApplySessionLimitsFailureRemovesTheScope(t *testing.T) {
+// A limit the kernel will not take is reported, and the others are
+// still written: as systemd's set_attribute_and_warn, not all or nothing.
+func TestApplySessionLimitsOneFailureKeepsTheOthers(t *testing.T) {
 	scope := filepath.Join(t.TempDir(), "c7")
 	if err := os.Mkdir(scope, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	orig := writeCgroupSettings
 	t.Cleanup(func() { writeCgroupSettings = orig })
-	writeCgroupSettings = func(string, []process.CgroupSetting) error { return errors.New("no memory controller") }
-
-	if err := applySessionLimits(scope, sessionLimits{MemoryMax: 1 << 30}); err == nil {
-		t.Fatal("a failed write was not reported")
+	var written []string
+	writeCgroupSettings = func(_ string, s []process.CgroupSetting) error {
+		if s[0].File == "memory.max" {
+			return errors.New("no memory controller")
+		}
+		written = append(written, s[0].File)
+		return nil
 	}
-	if fileExists(scope) {
-		t.Error("the scope of a refused session was left behind")
+	w := uint64(300)
+	failed := applySessionLimits(scope, sessionLimits{MemoryMax: 1 << 30, TasksMax: 50, IOWeight: 300, CPUWeight: &w})
+	if len(failed) != 1 || !strings.Contains(failed[0].Error(), "memory") {
+		t.Errorf("failures %v, want the memory one alone", failed)
+	}
+	if strings.Join(written, " ") != "pids.max cpu.weight io.weight" {
+		t.Errorf("written %v, want pids.max cpu.weight io.weight", written)
+	}
+	// io.bfq.weight, scaled as systemd's BFQ_WEIGHT: 300 is 100 + 200*900/9900.
+	_ = os.Chmod(filepath.Join(scope, "io.bfq.weight"), 0o600) // written 0200, as a cgroup file
+	if b, err := os.ReadFile(filepath.Join(scope, "io.bfq.weight")); err != nil || string(b) != "118" {
+		t.Errorf("io.bfq.weight = %q (%v), want 118", b, err)
+	}
+	if !fileExists(scope) {
+		t.Error("the scope went with a limit that did not hold")
 	}
 }
 
@@ -184,7 +201,7 @@ func TestApplySessionLimitsWithoutLimitsWritesNothing(t *testing.T) {
 	writeCgroupSettings = func(string, []process.CgroupSetting) error { called = true; return errors.New("x") }
 	// RuntimeMaxUSec alone is a timer; no controller is involved.
 	five := uint64(5)
-	if err := applySessionLimits("/nonexistent", sessionLimits{RuntimeMaxUSec: &five}); err != nil || called {
+	if err := applySessionLimits("/nonexistent", sessionLimits{RuntimeMaxUSec: &five}); len(err) != 0 || called {
 		t.Errorf("applySessionLimits with no cgroup limit: err=%v, wrote=%v", err, called)
 	}
 }

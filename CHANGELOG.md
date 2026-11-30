@@ -39,12 +39,12 @@ verified with `git tag -v`.
   out, as PID 1 stops a scope whose `RuntimeMaxSec=` has passed; the
   timer is kept in the session's record and armed again after a
   restart. An unknown property, a value of the wrong type or out of
-  systemd's range is refused with `InvalidArgs` before anything is made;
-  a limit that cannot be written refuses the session
-  (`CgroupSetupFailed`) and removes its empty cgroup, rather than open a
-  session that looks limited and is not. pam_slinit.so opens the
-  session again without the limits in both cases and logs that it did,
-  so the login goes on. slinit-logind(8), "Resource limits".
+  systemd's range is refused with `InvalidArgs` before anything is made
+  (pam_slinit.so then opens the session without the limits and logs
+  that it did). A limit the kernel will not take is logged and the others
+  still hold, as systemd's PID 1 applies a scope's attributes.
+  `IOWeight` also goes to `io.bfq.weight`, scaled, as systemd writes it.
+  slinit-logind(8), "Resource limits".
 - **slinit-logind writes `REMOTE_HOST=` and `REMOTE_USER=`** into
   `/run/systemd/sessions/<id>`, as systemd and elogind do, so
   `sd_session_get_remote_host()` and `sd_session_get_remote_user()`
