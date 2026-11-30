@@ -295,11 +295,39 @@ func mountTmpfsEntry(entry string) error {
 	if err := os.MkdirAll(path, 0o755); err != nil && !os.IsExist(err) {
 		return fmt.Errorf("tmpfs mkdir %s: %w", path, err)
 	}
-	if err := unix.Mount("tmpfs", path, "tmpfs",
-		unix.MS_NOSUID|unix.MS_NODEV, opts); err != nil {
+	flags, data := tmpfsOptions(opts)
+	if err := unix.Mount("tmpfs", path, "tmpfs", flags, data); err != nil {
 		return fmt.Errorf("tmpfs mount %s: %w", path, err)
 	}
 	return nil
+}
+
+// tmpfsMountFlags are the options that are mount flags, not tmpfs data;
+// passed to tmpfs, which refuses them, they failed the mount (EINVAL).
+// suid and dev are not among them: the tmpfs is always nosuid and nodev.
+var tmpfsMountFlags = map[string]uintptr{
+	"ro": unix.MS_RDONLY, "rw": 0, "noexec": unix.MS_NOEXEC, "exec": 0,
+	"nosuid": 0, "nodev": 0, "nosymfollow": unix.MS_NOSYMFOLLOW, "symfollow": 0,
+	"noatime": unix.MS_NOATIME, "atime": 0, "nodiratime": unix.MS_NODIRATIME, "diratime": 0,
+	"relatime": unix.MS_RELATIME, "norelatime": 0, "strictatime": unix.MS_STRICTATIME, "nostrictatime": 0,
+}
+
+// tmpfsOptions splits a temporary-filesystem option list into mount
+// flags and tmpfs data, as systemd's mount_option_mangle does. suid and
+// dev are dropped: the tmpfs stays nosuid and nodev.
+func tmpfsOptions(opts string) (uintptr, string) {
+	flags := uintptr(unix.MS_NOSUID | unix.MS_NODEV)
+	var data []string
+	for _, o := range strings.Split(opts, ",") {
+		switch f, ok := tmpfsMountFlags[o]; {
+		case o == "" || o == "suid" || o == "dev":
+		case ok:
+			flags |= f
+		default:
+			data = append(data, o)
+		}
+	}
+	return flags, strings.Join(data, ",")
 }
 
 // bindPathEntry processes one "src:dst" entry from --bind-path or

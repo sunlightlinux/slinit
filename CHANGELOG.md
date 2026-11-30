@@ -82,6 +82,11 @@ to read first: block inhibitor locks now bind root's logind calls too
 
 ### Fixed
 
+- **`temporary-filesystem = /x:noexec` failed to mount** (EINVAL): mount
+  flags in the option list (noexec, ro, nosymfollow, noatime, ...) were
+  passed to tmpfs as data. They are mount flags now, as in systemd, and
+  the systemd loader keeps them for `TemporaryFileSystem=` instead of
+  dropping noexec with a warning.
 - **A crash was taken for a watchdog failure** (since 4.0.x). A
   watchdog-timeout service with pipe readiness that crashed closed its
   pipe, and the watcher could read that EOF as a missed keepalive before

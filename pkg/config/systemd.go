@@ -1924,9 +1924,8 @@ func systemdBindPaths(key, val string) ([]string, []SystemdWarning) {
 }
 
 // tmpfsMountFlags are TemporaryFileSystem= options that are mount flags
-// rather than tmpfs options, which slinit's temporary-filesystem passes
-// to tmpfs as they are; tmpfs refuses them. slinit's tmpfs is always
-// nosuid and nodev.
+// rather than tmpfs options; slinit-runner applies them as flags.
+// slinit's tmpfs is always nosuid and nodev.
 var tmpfsMountFlags = map[string]bool{
 	"nosuid": true, "suid": true, "nodev": true, "dev": true,
 	"noexec": true, "exec": true, "nosymfollow": true, "symfollow": true,
@@ -1953,10 +1952,10 @@ func systemdTmpfs(key, val string) ([]string, []SystemdWarning) {
 		for _, o := range strings.Split(opts, ",") {
 			switch {
 			case o == "":
+			case o == "suid" || o == "dev":
+				// slinit's tmpfs is always nosuid and nodev.
 			case tmpfsMountFlags[o]:
-				if o == "noexec" || o == "nosymfollow" {
-					warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("%s: %s on %s — slinit's tmpfs cannot be %s; mounted without it", key, o, path, o)})
-				}
+				keep = append(keep, o) // the runner applies it as a mount flag
 			default:
 				mode = mode || strings.HasPrefix(o, "mode=")
 				keep = append(keep, o)
