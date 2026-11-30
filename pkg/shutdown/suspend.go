@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -319,12 +320,16 @@ func hookDirScripts(dirs []string) []string {
 	return out
 }
 
-// runHookScript runs one hook with args, bounded by timeout, logging its
-// output and any failure; a failure is never fatal to what it hooks.
-func runHookScript(path string, args []string, timeout time.Duration, logger *logging.Logger, env ...string) {
-	if logger != nil {
-		logger.Notice("Running %s %s", path, strings.Join(args, " "))
-	}
+// hookResult is what one hook printed and how it ended.
+type hookResult struct {
+	output []byte
+	err    error
+}
+
+// runHookScript runs one hook with args, bounded by timeout; a failure
+// is never fatal to what it hooks. Logging is the caller's, so hooks run
+// side by side log in order.
+func runHookScript(path string, args []string, timeout time.Duration, env ...string) hookResult {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, path, args...)
@@ -341,16 +346,21 @@ func runHookScript(path string, args []string, timeout time.Duration, logger *lo
 	} else if ctx.Err() != nil {
 		err = fmt.Errorf("killed after %s: %w", timeout, err)
 	}
+	return hookResult{output.Bytes(), err}
+}
+
+// logHookResult logs one hook's output and any failure.
+func logHookResult(path string, r hookResult, logger *logging.Logger) {
 	if logger == nil {
 		return
 	}
-	for _, line := range bytes.Split(bytes.TrimSpace(output.Bytes()), []byte("\n")) {
+	for _, line := range bytes.Split(bytes.TrimSpace(r.output), []byte("\n")) {
 		if len(line) > 0 {
 			logger.Info("%s: %s", filepath.Base(path), string(line))
 		}
 	}
-	if err != nil {
-		logger.Error("%s failed: %v (continuing)", path, err)
+	if r.err != nil {
+		logger.Error("%s failed: %v (continuing)", path, r.err)
 	}
 }
 
@@ -363,22 +373,33 @@ func isBackupName(name string) bool {
 	return false
 }
 
-// runHookDir runs scripts with args under one budget for the whole
-// directory pass, as systemd gives its directories one timeout: three
-// hung scripts must not hold a lid-shut laptop awake, or a reboot, for
-// three times the limit. A script left without time is skipped, and
-// says so.
+// runHookDir runs scripts with args side by side under one budget, as
+// systemd's execute_directories does for these directories
+// (EXEC_DIR_PARALLEL, one alarm for the pass): a hung script neither
+// holds a lid-shut laptop awake, or a reboot, past the limit, nor keeps
+// the scripts after it from running. Output is logged in script order
+// once all have ended.
 func runHookDir(scripts, args []string, budget time.Duration, logger *logging.Logger, env ...string) {
-	deadline := time.Now().Add(budget)
-	for _, path := range scripts {
-		left := time.Until(deadline)
-		if left <= 0 {
-			if logger != nil {
-				logger.Error("%s skipped: the hooks before it used up %s", path, budget)
-			}
-			continue
+	if len(scripts) == 0 {
+		return
+	}
+	if logger != nil {
+		for _, path := range scripts {
+			logger.Notice("Running %s %s", path, strings.Join(args, " "))
 		}
-		runHookScript(path, args, left, logger, env...)
+	}
+	results := make([]hookResult, len(scripts))
+	var wg sync.WaitGroup
+	for i, path := range scripts {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			results[i] = runHookScript(path, args, budget, env...)
+		}()
+	}
+	wg.Wait()
+	for i, path := range scripts {
+		logHookResult(path, results[i], logger)
 	}
 }
 

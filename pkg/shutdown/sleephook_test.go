@@ -283,13 +283,20 @@ func TestHookDirBackupsAndBudget(t *testing.T) {
 	if err := os.WriteFile(slow, []byte("#!/bin/sh\nsleep 5\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	// Side by side under one budget, as systemd's EXEC_DIR_PARALLEL: the
+	// hung script is killed at the budget, and does not keep the one
+	// after it from running.
+	slow2 := filepath.Join(dir, "06-slow")
+	if err := os.WriteFile(slow2, []byte("#!/bin/sh\nsleep 5\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	start := time.Now()
-	runHookDir([]string{slow, filepath.Join(dir, "10-run")}, nil, 300*time.Millisecond, nil)
+	runHookDir([]string{slow, slow2, filepath.Join(dir, "10-run")}, nil, 300*time.Millisecond, nil)
 	if took := time.Since(start); took > 3*time.Second {
 		t.Errorf("the pass took %s past its 300ms budget", took)
 	}
-	if b, _ := os.ReadFile(log); len(b) != 0 {
-		t.Errorf("a script ran after the budget was used up: %q", b)
+	if b, _ := os.ReadFile(log); string(b) != "10-run\n" {
+		t.Errorf("the script after two hung ones did not run: %q", b)
 	}
 }
 

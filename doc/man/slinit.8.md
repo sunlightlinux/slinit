@@ -1000,8 +1000,10 @@ on the console:
 */etc/elogind/system-sleep/*, */etc/systemd/system-sleep/*, */usr/libexec/elogind/system-sleep/*, */usr/lib/elogind/system-sleep/*, */usr/lib/systemd/system-sleep/*
 :   Scripts packages install for systemd's and elogind's sleep (since
     4.6.0): each executable is run as `script pre|post OPERATION`, after
-    the sleep hook below on the way down and before it on the way up, in
-    name order, the whole pass bounded like the hook. A name in */etc*
+    the sleep hook below on the way down and before it on the way up, all
+    at once as systemd runs them, the whole pass bounded like the hook (a
+    hung script is killed then, and does not hold up the others); their
+    output is logged in name order. A name in */etc*
     overrides the same name under */usr/libexec* or */usr/lib*; an empty file or a link to
     */dev/null* there masks it. Hidden files and backup leftovers
     (*~*, *.rpmsave*, *.dpkg-old*, ...) are skipped, and a script not owned
