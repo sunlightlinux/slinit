@@ -488,6 +488,8 @@ green shards. Run it yourself after touching anything in `lib/`.
 | 356 | no-exec-paths | a script under a no-exec path exits 126, one under an exec-paths hole below it runs, a no-exec path below an exec path stays no-exec, the host keeps exec, and show reports it (fails before 4.6.0: unknown setting) |
 | 357 | network-namespace-path | (and ipc-namespace-path) a service joins another's network namespace through /proc/PID/ns/net, its /sys/class/net lists only that namespace's lo, the mounts below /sys are kept, and a path to an IPC namespace fails the start (fails before 4.6.0: unknown setting) |
 | 358 | mask | mask links a /lib/slinit.d service to /dev/null in /etc/slinit.d, is-enabled says masked, the start is refused and says masked, unmask removes only the link and the service starts (fails before 4.6.0: unknown command) |
+| 359 | tmpfiles-remove | as root, `--remove` empties a `D` directory keeping its owner and mode, the `x` path, a sticky file and a tmpfs mounted inside, removes `R`/`r`, leaves a `!` line without `--boot` and creates nothing; `--create --remove --boot` empties, then creates (fails on 4.5: `--remove` refused, exit 2) |
+| 360 | detect-virt-cvm | `slinit-detect-virt --cvm` says `none` (exit 1) on plain QEMU, `--list-cvm` prints systemd's table, `condition-security = cvm` skips a service and `!cvm` runs one (fails on 4.5: unknown option, unknown security framework) |
 
 ## How It Works
 

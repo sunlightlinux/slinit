@@ -130,6 +130,8 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags='-s -w' -o "${BUILD_DIR}
 # 165 / 166 (systemd-tmpfiles/sysusers.d compat helpers).
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags='-s -w' -o "${BUILD_DIR}/slinit-tmpfiles" ./cmd/slinit-tmpfiles
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags='-s -w' -o "${BUILD_DIR}/slinit-sysusers" ./cmd/slinit-sysusers
+# slinit-detect-virt: 360 (--cvm, --list-cvm).
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags='-s -w' -o "${BUILD_DIR}/slinit-detect-virt" ./cmd/slinit-detect-virt
 # slinit-cgtop: cgroup v2 top-like viewer (systemd-cgtop equivalent).
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags='-s -w' -o "${BUILD_DIR}/slinit-cgtop" ./cmd/slinit-cgtop
 # v2.0.0 → v2.1.12 companions: journal pipeline + self-introspection
@@ -363,6 +365,7 @@ install -m 755 "${BUILD_DIR}/slinit-init-maker" "${ROOTFS_DIR}/usr/bin/slinit-in
 install -m 755 "${BUILD_DIR}/slinit-seedrng" "${ROOTFS_DIR}/usr/bin/slinit-seedrng"
 install -m 755 "${BUILD_DIR}/slinit-tmpfiles" "${ROOTFS_DIR}/usr/bin/slinit-tmpfiles"
 install -m 755 "${BUILD_DIR}/slinit-sysusers" "${ROOTFS_DIR}/usr/bin/slinit-sysusers"
+install -m 755 "${BUILD_DIR}/slinit-detect-virt" "${ROOTFS_DIR}/usr/bin/slinit-detect-virt"
 install -m 755 "${BUILD_DIR}/slinit-cgtop" "${ROOTFS_DIR}/usr/bin/slinit-cgtop"
 install -m 755 "${BUILD_DIR}/slinit-supports" "${ROOTFS_DIR}/usr/bin/slinit-supports"
 install -m 755 "${BUILD_DIR}/slinit-notify" "${ROOTFS_DIR}/usr/bin/slinit-notify"
