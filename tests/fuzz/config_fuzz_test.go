@@ -70,6 +70,12 @@ func FuzzConfigParse(f *testing.F) {
 	f.Add("type = process\ncommand = /bin/true\nnice = 10\noom-score-adj = -500\nioprio = be:4\n")
 	f.Add("type = process\ncommand = /bin/true\nlog-include = ^ERROR\nlog-exclude = ^DEBUG\n")
 	f.Add("type = process\ncommand = /bin/true\ncron-command = /bin/check\ncron-interval = 60\n")
+	// Settings added in 4.6.0, each with its own value grammar.
+	f.Add("type = process\ncommand = /bin/true\ncgroup-io-read-bandwidth-max = /dev/sda 1.5M\ncgroup-io-device-latency-target = 8:0 infinity\n")
+	f.Add("type = process\ncommand = /bin/true\ncgroup-io-device-weight = /var/lib 200\ncgroup-io-write-iops-max = 8:0 2KB\n")
+	f.Add("type = process\ncommand = /bin/true\nno-exec-paths = /\nexec-paths = /usr\n")
+	f.Add("type = process\ncommand = /bin/true\nnetwork-namespace-path = /run/netns/vpn\nipc-namespace-path = /proc/1/ns/ipc\n")
+	f.Add("type = process\ncommand = /bin/true\nreload-notify = yes\nready-notification = sd-notify\n")
 
 	// Pull in every real service config from demo/services/ (52 files
 	// as of v2.2.3) as additional seed corpus. Each represents a
