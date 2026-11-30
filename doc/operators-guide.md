@@ -86,6 +86,7 @@ column](#reading-the-state-column).
 | `systemd-analyze` | `slinitctl boot-time` | |
 | `systemd-analyze plot` | `slinitctl analyze plot` | SVG timeline on stdout; redirect it to a file |
 | `systemctl poweroff` / `reboot` | `slinitctl poweroff` / `reboot` | or `slinitctl shutdown <type>` |
+| `systemd-run -p MemoryMax=1G --unit=x CMD` | `slinitctl run -p MemoryMax=1G --unit=x -- CMD` | systemd's property names are mapped; slinit's own keys work too |
 | `systemctl soft-reboot` | `slinitctl softreboot` | |
 | `systemctl suspend` / `hibernate` / `hybrid-sleep` | the same | through slinit-logind when it runs, so inhibitors and `PrepareForSleep` apply; `-i` to ignore block inhibitors, as root needs for one held by someone else |
 | `loginctl poweroff` / `reboot` / `suspend` | `slinit-loginctl` the same | the `slinit-loginctl` package links it as `loginctl` (it conflicts with elogind's); `--check-inhibitors=`, `--when=+10m` schedules a poweroff or reboot through PID 1 |

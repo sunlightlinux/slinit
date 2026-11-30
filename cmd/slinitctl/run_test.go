@@ -2,6 +2,7 @@ package main
 
 import (
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -168,5 +169,34 @@ func TestBuildRunBodyArgvRoundTrips(t *testing.T) {
 	}
 	if !reflect.DeepEqual(desc.Command, argv) {
 		t.Errorf("command = %q\nwant      %q\nbody:\n%s", desc.Command, argv, body)
+	}
+}
+
+// systemd-run's CamelCase properties are mapped by the .service loader;
+// slinit's own keys pass through; the body still parses back.
+func TestRunProperties(t *testing.T) {
+	var notes strings.Builder
+	props, err := runProperties([]string{"restart=on-failure", "MemoryMax=1M", "NoExecPaths=/srv"}, false, &notes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"restart=on-failure", "cgroup-memory-max = 1048576", "no-exec-paths = /srv"} {
+		if !slices.Contains(props, want) {
+			t.Errorf("properties %q lack %q", props, want)
+		}
+	}
+	if !strings.Contains(notes.String(), "slice=") {
+		t.Errorf("no cgroup note without --slice: %q", notes.String())
+	}
+	notes.Reset()
+	if _, err := runProperties([]string{"MemoryMax=1M"}, true, &notes); err != nil || strings.Contains(notes.String(), "slice=") {
+		t.Errorf("with --slice: %v %q", err, notes.String())
+	}
+	body := buildRunBody("process", "", []string{"/bin/true"}, "", "", "", "", props)
+	if _, err := config.Parse(strings.NewReader(body), "t", "t"); err != nil {
+		t.Errorf("the body does not parse back: %v\n%s", err, body)
+	}
+	if _, err := runProperties([]string{"ExecStart=/bin/sh"}, false, &notes); err == nil {
+		t.Error("an Exec property was accepted")
 	}
 }

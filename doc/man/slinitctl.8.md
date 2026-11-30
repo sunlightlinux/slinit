@@ -266,9 +266,12 @@ the service's process group, systemctl's *\--kill-whom=all*;
     - **\--setenv** *VAR*=*VAL* — repeatable; written to a
       companion *\<name\>.env* file and referenced via
       **env-file =**.
-    - **\--property** *KEY*=*VAL* — repeatable pass-through of
-      any slinit config directive (KEY is slinit-native kebab-
-      case).
+    - **-p**, **\--property** *KEY*=*VAL* — repeatable. A
+      kebab-case *KEY* is a slinit setting, passed through; a
+      CamelCase one is a systemd [Service] property, as
+      **systemd-run -p** takes it (*MemoryMax=500M*,
+      *NoExecPaths=/*), mapped by the .service loader with its notes
+      (since 4.6.0).
     - **\--wait** — block until STARTED (or STOPPED for scripted).
       60s cap.
     - **\--collect** — block until STOPPED, then unload + remove

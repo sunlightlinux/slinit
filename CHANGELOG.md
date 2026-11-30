@@ -127,6 +127,9 @@ to read first: block inhibitor locks now bind root's logind calls too
   the systemd loader maps `IOReadBandwidthMax=` and the rest (they were
   dropped with a note). The device is a path, resolved when the service
   starts — a partition to its whole disk — as systemd resolves it.
+- **`slinitctl run -p MemoryMax=500M`**: run takes systemd-run's
+  CamelCase properties as well as slinit's own keys, mapped through the
+  .service loader; `-p` is short for `--property`.
 - **`ipc-namespace-path`**, systemd's `IPCNamespacePath=` (mapped by the
   loader too): the service joins an existing IPC namespace and sees its
   message queues at `/dev/mqueue`.

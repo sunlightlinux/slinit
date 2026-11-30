@@ -3138,6 +3138,36 @@ func buildRunBody(svcType, description string, cmdParts []string, slice, niceVal
 	return body.String()
 }
 
+// runProperties sorts run's properties: systemd-run's (MemoryMax=500M,
+// NoExecPaths=/) are systemd's names, CamelCase, and the .service loader
+// maps them, its notes printed to w; slinit's own kebab-case keys pass
+// through as they are. haveSlice drops the note that a cgroup setting
+// wants a slice, which --slice gives.
+func runProperties(properties []string, haveSlice bool, w io.Writer) ([]string, error) {
+	var native, sdProps []string
+	for _, kv := range properties {
+		if c := kv[0]; c >= 'A' && c <= 'Z' {
+			sdProps = append(sdProps, kv)
+		} else {
+			native = append(native, kv)
+		}
+	}
+	if len(sdProps) == 0 {
+		return properties, nil
+	}
+	lines, warns, err := config.SystemdProperties(sdProps)
+	if err != nil {
+		return nil, err
+	}
+	for _, wn := range warns {
+		if haveSlice && strings.Contains(wn.Msg, "slice=") {
+			continue
+		}
+		fmt.Fprintf(w, "slinitctl: %s: %s\n", wn.Level, wn.Msg)
+	}
+	return append(native, lines...), nil
+}
+
 // runArgEscaper undoes what the command line's parse would do to a
 // token: $VAR expansion ($$ is a literal $) and backslash escapes.
 var runArgEscaper = strings.NewReplacer(`\`, `\\`, `"`, `\"`, "$", "$$")
@@ -3158,9 +3188,10 @@ var runArgEscaper = strings.NewReplacer(`\`, `\\`, `"`, `\"`, "$", "$$")
 //	                           argv in /bin/sh -c 'sleep N; exec …'
 //	                           (systemd-run --on-active).
 //	  --setenv VAR=VAL         repeatable
-//	  --property KEY=VAL       repeatable pass-through of any slinit
-//	                           config directive (KEY is slinit-native
-//	                           kebab-case, not systemd CamelCase)
+//	  --property KEY=VAL, -p   repeatable: a slinit setting (kebab-case
+//	                           key) passed through, or a systemd [Service]
+//	                           property (CamelCase, as systemd-run -p
+//	                           takes it) mapped by the .service loader
 //	  --wait                   block until STARTED (or STOPPED for
 //	                           scripted); 60s cap
 //	  --collect                block until STOPPED (a scripted unit is
@@ -3292,8 +3323,10 @@ func cmdRun(conn net.Conn, args []string) error {
 			// native kebab-case keys, not systemd CamelCase). E.g.
 			// --property=restart=on-failure or --property=cgroup=/my/cg
 			properties = append(properties, strings.TrimPrefix(args[i], "--property="))
-		case args[i] == "--property":
-			v, err := takeVal("--property")
+		case strings.HasPrefix(args[i], "-p") && len(args[i]) > 2:
+			properties = append(properties, args[i][2:]) // -pKEY=VALUE
+		case args[i] == "--property" || args[i] == "-p":
+			v, err := takeVal(args[i])
 			if err != nil {
 				return err
 			}
@@ -3339,6 +3372,10 @@ commandStart:
 		if !strings.Contains(kv, "=") {
 			return usagef("run: --property must be KEY=VALUE, got %q", kv)
 		}
+	}
+	properties, err := runProperties(properties, slice != "", os.Stderr)
+	if err != nil {
+		return usagef("run: %v", err)
 	}
 	// --on-active accepts durations spelled the same way parseDuration
 	// on the daemon side accepts (bare integer = seconds, or the
