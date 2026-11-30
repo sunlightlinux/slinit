@@ -39,7 +39,7 @@ otherwise, owner **root** (UID 0) and group GID 0 — except for **z**
 and **Z**, where a missing or **-** mode, owner or group is left as it
 is. *UID* and *GID* may be numbers or
 names; names are looked up in */etc/passwd* and */etc/group* directly,
-and an unknown name makes the whole file fail to parse. *AGE* is
+and an unknown name fails the line. *AGE* is
 accepted and ignored — no age-based cleanup is performed.
 
 A *MODE* of **~***MODE* is masked by the existing inode's bits (a class
@@ -77,8 +77,7 @@ skipped).
 For **f**, **F** and **w**, *ARG* may contain C-style escapes: **\\a**,
 **\\b**, **\\f**, **\\n**, **\\r**, **\\t**, **\\v**, **\\\\**,
 **\\"**, **\\'**, **\\s** (space), **\\x** plus two hex digits, and
-**\\** plus three octal digits. An invalid escape makes the whole file
-fail to parse.
+**\\** plus three octal digits. An invalid escape fails the line.
 
 Supported types:
 
@@ -170,8 +169,8 @@ Any other type (**p**, **c**, **b**, **a**, **A**, **h**, **H**, **t**,
 :   All directives applied successfully.
 
 **1**
-:   At least one directive failed, or a file could not be parsed (that
-    whole file is then skipped). Each error is written to stderr;
+:   At least one directive failed or did not parse, or a file could not
+    be read. Each error is written to stderr;
     other directives and files are still attempted.
 
 **2**
