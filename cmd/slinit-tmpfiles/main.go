@@ -18,7 +18,7 @@
 //	e  chown/chmod an existing directory
 //	v/q/Q  create a directory (no subvolumes)
 //	C  copy a file or tree (from /usr/share/factory by default)
-//	x/X  accepted; there is no cleanup to exclude from
+//	x/X  leave a path out of --remove's and --clean's walk
 //	p/c/b  make a FIFO, character or block device node
 //	h/H  set file attributes (chattr)
 //	a/A  set POSIX ACLs (setfacl)
@@ -27,13 +27,13 @@
 //
 // with the type modifiers (- + ~ ! = $; ^ skips), the ~ and : column
 // prefixes, the specifiers (extra.go) and globs (glob.go; r and R keep
-// their path literal). Not implemented: age-based cleanup (the --clean
-// pass) and btrfs subvolumes.
+// their path literal). Not implemented: btrfs subvolumes.
 //
 // The bare slinit-tmpfiles applies every line in order. systemd's
 // --create and --remove split it: --remove removes r and R paths and
 // empties D directories, --create does the rest (D as d), and with both
-// every removal runs before any creation.
+// every removal runs before any creation. --clean (clean.go) removes
+// what is older than a line's Age, between the two.
 package main
 
 import (
@@ -95,6 +95,10 @@ type entry struct {
 	// is in the directory as systemd's dir_cleanup does (remove.go); D
 	// neither creates nor adjusts it then.
 	removePass bool
+	// age is the Age column as written ("" for none); cleanPass marks a
+	// line in --clean's pass (clean.go).
+	age       string
+	cleanPass bool
 	// keep, with removePass: a path inside the directory another line
 	// names, which the removal leaves alone.
 	keep func(path string) bool
@@ -166,18 +170,14 @@ func main() {
 	create := flag.Bool("create", false, "systemd-tmpfiles form: create and adjust (lines marked ! only with --boot)")
 	boot := flag.Bool("boot", false, "with --create, also apply the lines marked !")
 	remove := flag.Bool("remove", false, "systemd-tmpfiles form: remove (r, R) and empty D directories (lines marked ! only with --boot)")
-	clean := flag.Bool("clean", false, "not supported")
+	clean := flag.Bool("clean", false, "systemd-tmpfiles form: remove what is older than a line's Age below its directory")
 	var prefixes, excludes multiFlag
 	flag.Var(&prefixes, "prefix", "only paths under this prefix (repeatable)")
 	flag.Var(&excludes, "exclude-prefix", "skip paths under this prefix (repeatable)")
 	flag.Parse()
-	if *clean {
-		fmt.Fprintln(os.Stderr, "slinit-tmpfiles: --clean is not supported (no age-based cleanup pass)")
-		os.Exit(2)
-	}
-	skipBoot := (*create || *remove) && !*boot
-	if *boot && !*create && !*remove {
-		fmt.Fprintln(os.Stderr, "slinit-tmpfiles: --boot goes with --create or --remove")
+	skipBoot := (*create || *remove || *clean) && !*boot
+	if *boot && !*create && !*remove && !*clean {
+		fmt.Fprintln(os.Stderr, "slinit-tmpfiles: --boot goes with --create, --remove or --clean")
 		os.Exit(2)
 	}
 	// Go's flag parsing stops at the first argument that is not an
@@ -252,21 +252,28 @@ func main() {
 	}
 	keep := otherLines(all)
 	first := firstLines(all)
-	for _, p := range passes(*create, *remove) {
-		for _, e := range all {
+	for _, p := range passes(*create, *remove, *clean) {
+		for i, e := range all {
 			e, ok := forPass(e, p)
 			if !ok {
 				continue
 			}
-			if e.removePass {
-				if k := first[filepath.Clean(e.path)]; e.kind == "D" && k != "D" {
-					// systemd ignores a second line creating the same
-					// path ("Duplicate line"); a D after a d does not
-					// empty what the d keeps.
-					fmt.Fprintf(os.Stderr, "slinit-tmpfiles: D %s: an earlier %s line has this path; not emptying it\n", e.path, k)
+			if e.removePass || e.cleanPass {
+				e.keep = keep
+			}
+			// systemd ignores a second line taking ownership of a path
+			// ("Duplicate line"): a D after a d does not empty what the
+			// d keeps, and a second d with a shorter Age does not clean
+			// what the first keeps.
+			if (e.removePass || e.cleanPass) && strings.Contains(createKinds, e.kind) {
+				if j := first[filepath.Clean(e.path)]; j != i {
+					fmt.Fprintf(os.Stderr, "slinit-tmpfiles: %s %s: an earlier %s line has this path; ignoring this one here\n", e.kind, e.path, all[j].kind)
 					continue
 				}
-				e.keep = keep
+			}
+			if *dryRun && e.cleanPass {
+				fmt.Printf("would clean %s (age %s)\n", e.path, e.age)
+				continue
 			}
 			if *dryRun {
 				// What a glob would act on, as apply expands it.
@@ -289,7 +296,7 @@ func main() {
 				switch {
 				case errors.As(err, &skip):
 					fmt.Fprintf(os.Stderr, "slinit-tmpfiles: %s %s: skipped: %v\n", e.kind, e.path, err)
-				case e.allowFail && p != passRemove && e.kind != "r" && e.kind != "R":
+				case e.allowFail && p != passRemove && p != passClean && e.kind != "r" && e.kind != "R":
 					// '-': reported, not counted — in the create pass
 					// only, as systemd-tmpfiles tolerates it.
 					fmt.Fprintf(os.Stderr, "slinit-tmpfiles: %s %s: %v (ignored: '-')\n", e.kind, e.path, err)
@@ -317,6 +324,7 @@ type pass int
 const (
 	passAll pass = iota
 	passRemove
+	passClean
 	passCreate
 )
 
@@ -325,16 +333,24 @@ const (
 // systemd-tmpfiles runs PHASE_REMOVE_AND_CLEAN over all items before
 // PHASE_CREATE: a D emptied after another line created something in it
 // would lose it.
-func passes(create, remove bool) []pass {
-	switch {
-	case create && remove:
-		return []pass{passRemove, passCreate}
-	case remove:
-		return []pass{passRemove}
-	case create:
-		return []pass{passCreate}
+//
+// --clean runs with --remove, in systemd's PHASE_REMOVE_AND_CLEAN: after
+// the removals, before any creation.
+func passes(create, remove, clean bool) []pass {
+	var ps []pass
+	if remove {
+		ps = append(ps, passRemove)
 	}
-	return []pass{passAll}
+	if clean {
+		ps = append(ps, passClean)
+	}
+	if create {
+		ps = append(ps, passCreate)
+	}
+	if len(ps) == 0 {
+		return []pass{passAll}
+	}
+	return ps
 }
 
 // forPass is what a line does in pass p, and whether it does anything.
@@ -350,6 +366,15 @@ func forPass(e entry, p pass) (entry, bool) {
 			return e, true
 		}
 		return e, removing
+	case passClean:
+		// The types systemd's clean_item cleans, when the line has an
+		// Age. r and R with an Age (systemd 258's age-based removal of
+		// the path itself) are not taken: their paths are left.
+		if e.age == "" || !strings.Contains("dDvqQCexX", e.kind) {
+			return e, false
+		}
+		e.cleanPass = true
+		return e, true
 	case passCreate:
 		if removing {
 			return e, false
@@ -361,21 +386,23 @@ func forPass(e entry, p pass) (entry, bool) {
 	return e, true
 }
 
-// createKinds are the types that create their path; two of them on one
-// path conflict, and systemd-tmpfiles keeps the first.
-const createKinds = "fFdDvqQpLcbCrR"
+// createKinds are the types that take ownership of their path
+// (systemd's takes_ownership); two of them on one path conflict, and
+// systemd-tmpfiles keeps the first, ignoring the other ("Duplicate
+// line"). r, R, e, x, X and the adjusting types sit beside them.
+const createKinds = "fFwdDvqQpLcbC"
 
-// firstLines maps each literal path to the type of the first line that
-// creates it.
-func firstLines(all []entry) map[string]string {
-	m := map[string]string{}
-	for _, e := range all {
+// firstLines maps each path to the index in all of the first line that
+// takes ownership of it.
+func firstLines(all []entry) map[string]int {
+	m := map[string]int{}
+	for i, e := range all {
 		if !strings.Contains(createKinds, e.kind) {
 			continue
 		}
 		p := filepath.Clean(e.path)
 		if _, ok := m[p]; !ok {
-			m[p] = e.kind
+			m[p] = i
 		}
 	}
 	return m
@@ -592,7 +619,11 @@ func parseLine(line string) (entry, error) {
 		}
 		e.gid = g
 	}
-	// fields[5] = Age (skipped in MVP).
+	// The Age column, kept as written: only --clean reads it, and a bad
+	// one fails the line there, not in the passes that ignore it.
+	if len(fields) > 5 && fields[5] != "-" {
+		e.age = fields[5]
+	}
 	if len(fields) > 6 {
 		e.arg = strings.Join(fields[6:], " ")
 	}
@@ -818,6 +849,9 @@ func isSkip(err error) bool {
 }
 
 func applyOne(e entry) error {
+	if e.cleanPass {
+		return cleanDir(e)
+	}
 	switch e.kind {
 	case "f":
 		return applyFile(e, e.plus)

@@ -490,6 +490,7 @@ green shards. Run it yourself after touching anything in `lib/`.
 | 358 | mask | mask links a /lib/slinit.d service to /dev/null in /etc/slinit.d, is-enabled says masked, the start is refused and says masked, unmask removes only the link and the service starts (fails before 4.6.0: unknown command) |
 | 359 | tmpfiles-remove | as root, `--remove` empties a `D` directory keeping its owner and mode, the `x` path, a sticky file and a tmpfs mounted inside, removes `R`/`r`, leaves a `!` line without `--boot` and creates nothing; `--create --remove --boot` empties, then creates (fails on 4.5: `--remove` refused, exit 2) |
 | 360 | detect-virt-cvm | `slinit-detect-virt --cvm` says `none` (exit 1) on plain QEMU, `--list-cvm` prints systemd's table, `condition-security = cvm` skips a service and `!cvm` runs one (fails on 4.5: unknown option, unknown security framework) |
+| 361 | tmpfiles-clean | as root, `--clean` with an `mM:` Age removes the old file and the old directory below a `d` line, keeps new ones, the `x` path and with `~` the first level, puts the directory's mtime back, ignores a second `d` line for the same path, and `--dry-run` names the directory (fails on 4.5: `--clean` refused, exit 2) |
 
 ## How It Works
 

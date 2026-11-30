@@ -433,8 +433,10 @@ modifiers, %-specifiers and globs (since 4.6.0; `r` and `R` keep their
 path literal on purpose). `-` reads a snippet from standard input, as
 rpm's `%tmpfiles_create_package` pipes it. `--remove` (since 4.6.0)
 removes the `r` and `R` paths and empties the `D` directories, alone or
-before `--create`'s pass, as systemd-tmpfiles does. There is no
-age-based `--clean`.
+before `--create`'s pass, as systemd-tmpfiles does, and `--clean`
+removes what is older than a line's Age below its directory (the
+cleanup systemd-tmpfiles-clean.timer runs), with systemd's age-by
+letters and `~`.
 
 ### slinit-logouthookd
 

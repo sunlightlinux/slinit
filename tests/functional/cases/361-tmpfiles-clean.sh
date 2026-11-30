@@ -1,0 +1,81 @@
+#!/bin/sh
+# 361-tmpfiles-clean: slinit-tmpfiles --clean as root (since 4.6.0; before,
+# --clean was refused with exit 2). The line ages by mtime only (m:), as
+# a test cannot set a file's ctime or btime back:
+# - what was last written before the Age goes, what is newer stays;
+# - an old directory goes once emptied, a new one stays;
+# - ~ keeps the first level; an x path stays however old;
+# - the directory itself stays, its mtime put back;
+# - of two d lines for one path only the first counts, as systemd ignores
+#   the duplicate: a shorter Age on the second does not clean.
+
+T=/tmp/361
+rm -rf "$T"
+mkdir -p "$T/conf" "$T/c/olddir" "$T/c/newdir" "$T/c/keep" "$T/k/sub" "$T/dup"
+echo x > "$T/dup/f"
+touch -m -t 202001010000 "$T/dup/f"
+echo x > "$T/c/old"
+echo x > "$T/c/new"
+echo x > "$T/c/olddir/f"
+echo x > "$T/c/newdir/f"
+echo x > "$T/c/keep/f"
+echo x > "$T/k/top"
+echo x > "$T/k/sub/deep"
+old=202001010000
+for p in c/old c/olddir/f c/olddir c/newdir/f c/keep/f c/keep k/top k/sub/deep k/sub; do
+    touch -m -t $old "$T/$p"
+done
+touch -m -t 202101010000 "$T/c" "$T/k"
+before=$(stat -c %Y "$T/c")
+
+cat > "$T/conf/t.conf" <<CONF
+d $T/c 0755 - - mM:1d
+x $T/c/keep
+d $T/k 0755 - - ~mM:1d
+d $T/dup 0755 - - mM:36500d
+d $T/dup 0755 - - mM:1d
+CONF
+
+out=$(slinit-tmpfiles --dirs="$T/conf" --clean 2>&1); rc=$?
+
+_TESTS_RUN=$((_TESTS_RUN + 7))
+if [ -f "$T/dup/f" ]; then
+    echo "OK: the second d line for a path was ignored (its shorter Age did not clean)"
+else
+    echo "FAIL: the duplicate line's 1d Age cleaned $T/dup"; _TESTS_FAILED=$((_TESTS_FAILED + 1))
+fi
+left=$(cd "$T/c" && find . | sort | tr '\n' ' ')
+if [ "$left" = ". ./keep ./keep/f ./new ./newdir " ]; then
+    echo "OK: the old file and old directory went, the new ones and the x path stayed"
+else
+    echo "FAIL: left in c: '$left' (rc $rc: $out)"; _TESTS_FAILED=$((_TESTS_FAILED + 1))
+fi
+if [ "$(stat -c %Y "$T/c")" = "$before" ]; then
+    echo "OK: the directory's mtime was put back"
+else
+    echo "FAIL: c's mtime $(stat -c %Y "$T/c"), was $before"; _TESTS_FAILED=$((_TESTS_FAILED + 1))
+fi
+if [ -f "$T/k/top" ] && [ -d "$T/k/sub" ] && [ ! -e "$T/k/sub/deep" ]; then
+    echo "OK: ~ kept the first level and cleaned below it"
+else
+    echo "FAIL: ~: $(cd "$T/k" && find . | sort | tr '\n' ' ')"; _TESTS_FAILED=$((_TESTS_FAILED + 1))
+fi
+if [ $rc -eq 0 ]; then
+    echo "OK: --clean exit status 0"
+else
+    echo "FAIL: --clean rc $rc: $out"; _TESTS_FAILED=$((_TESTS_FAILED + 1))
+fi
+dry=$(slinit-tmpfiles --dirs="$T/conf" --clean --dry-run 2>&1)
+case "$dry" in
+    *"would clean $T/c (age mM:1d)"*) echo "OK: --dry-run names the cleaned directory" ;;
+    *) echo "FAIL: --dry-run: $dry"; _TESTS_FAILED=$((_TESTS_FAILED + 1)) ;;
+esac
+out=$(slinit-tmpfiles --dirs="$T/conf" --boot 2>&1); rc=$?
+if [ $rc -eq 2 ]; then
+    echo "OK: --boot alone is refused"
+else
+    echo "FAIL: --boot alone rc $rc: $out"; _TESTS_FAILED=$((_TESTS_FAILED + 1))
+fi
+
+rm -rf "$T"
+test_summary

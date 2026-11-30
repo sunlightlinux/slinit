@@ -12,10 +12,10 @@ import (
 // The passes systemd-tmpfiles runs for each command line, and what each
 // line does in them.
 func TestPassesAndForPass(t *testing.T) {
-	if got := passes(true, true); !reflect.DeepEqual(got, []pass{passRemove, passCreate}) {
+	if got := passes(true, true, false); !reflect.DeepEqual(got, []pass{passRemove, passCreate}) {
 		t.Fatalf("--create --remove: %v, want removal before creation", got)
 	}
-	if got := passes(false, false); !reflect.DeepEqual(got, []pass{passAll}) {
+	if got := passes(false, false, false); !reflect.DeepEqual(got, []pass{passAll}) {
 		t.Fatalf("bare: %v", got)
 	}
 	cases := []struct {
@@ -163,10 +163,13 @@ func TestFirstLinesKeepsTheFirst(t *testing.T) {
 		{kind: "z", path: "/a"},
 		{kind: "d", path: "/a/"},
 		{kind: "D", path: "/a"},
+		{kind: "r", path: "/b"},
 		{kind: "D", path: "/b"},
 		{kind: "D", path: "/c/*"},
 	})
-	if m["/a"] != "d" || m["/b"] != "D" || m["/c/*"] != "D" || len(m) != 3 {
+	// z and r do not take ownership: the first owner of /a is the d at
+	// 1, of /b the D at 4.
+	if m["/a"] != 1 || m["/b"] != 4 || m["/c/*"] != 5 || len(m) != 3 {
 		t.Errorf("firstLines: %v", m)
 	}
 }
@@ -212,7 +215,7 @@ func TestEmptyDirStopsAtMounts(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer unix.Close(fd)
-	if err := newCleanup(nil).dir(fd, d, false, maxDepth); err != nil {
+	if err := newCleanup(nil).dir(fd, d, false, maxDepth, false, noTime, noTime); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(src, "precious")); err != nil {

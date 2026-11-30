@@ -29,6 +29,11 @@ type cleanup struct {
 	keep    func(path string) bool
 	sockets map[string]bool // /proc/net/unix's bound paths; nil: unknown
 	loaded  bool
+	// aged: --clean's walk (clean.go). Only what is older than cutoff
+	// by every time ageByFile/ageByDir names goes.
+	aged                bool
+	cutoff              int64 // nanoseconds since the epoch
+	ageByFile, ageByDir ageBy
 }
 
 // emptyDir is D in --remove's pass: what is in the directory goes, the
@@ -111,7 +116,19 @@ func (c *cleanup) top(fd int, path string) error {
 	if err := unix.Statx(fd, "", unix.AT_EMPTY_PATH, unix.STATX_TYPE, &sx); err != nil {
 		return &os.PathError{Op: "stat", Path: path, Err: err}
 	}
-	return c.dir(fd, path, isMountRoot(&sx), maxDepth)
+	return c.dir(fd, path, isMountRoot(&sx), maxDepth, false, noTime, noTime)
+}
+
+// noTime is systemd's NSEC_INFINITY: a time that is not there.
+const noTime = int64(-1)
+
+// statxNsec is a statx timestamp in nanoseconds, or noTime when the
+// mask says the file system did not give it.
+func statxNsec(sx *unix.Statx_t, bit uint32, ts unix.StatxTimestamp) int64 {
+	if sx.Mask&bit == 0 {
+		return noTime
+	}
+	return ts.Sec*1e9 + int64(ts.Nsec)
 }
 
 func isMountRoot(sx *unix.Statx_t) bool {
@@ -120,10 +137,16 @@ func isMountRoot(sx *unix.Statx_t) bool {
 
 // dir removes what may go in the directory dfd (at path); mountpoint is
 // whether dfd is the root of a mount, depth how many levels may still be
-// entered.
-func (c *cleanup) dir(dfd int, path string, mountpoint bool, depth int) error {
+// entered, keepLevel whether what is directly in it stays (the Age's ~,
+// first level only). selfAtime and selfMtime are dfd's own times, put
+// back when something was removed, as systemd's dir_cleanup does, so
+// cleaning a directory does not make it look new to the level above.
+func (c *cleanup) dir(dfd int, path string, mountpoint bool, depth int, keepLevel bool, selfAtime, selfMtime int64) error {
 	// A descriptor of its own, so reading the names leaves dfd as it is.
-	rfd, err := unix.Openat(dfd, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	rfd, err := unix.Openat(dfd, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC|unix.O_NOATIME, 0)
+	if err == unix.EPERM {
+		rfd, err = unix.Openat(dfd, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	}
 	if err != nil {
 		return &os.PathError{Op: "open", Path: path, Err: err}
 	}
@@ -139,10 +162,26 @@ func (c *cleanup) dir(dfd int, path string, mountpoint bool, depth int) error {
 			first = err
 		}
 	}
+	deleted := false
+	defer func() {
+		if deleted && (selfAtime != noTime || selfMtime != noTime) {
+			ts := []unix.Timespec{{Nsec: unix.UTIME_OMIT}, {Nsec: unix.UTIME_OMIT}}
+			if selfAtime != noTime {
+				ts[0] = unix.NsecToTimespec(selfAtime)
+			}
+			if selfMtime != noTime {
+				ts[1] = unix.NsecToTimespec(selfMtime)
+			}
+			if err := unix.UtimesNanoAt(dfd, "", ts, unix.AT_EMPTY_PATH); err != nil {
+				fmt.Fprintf(os.Stderr, "slinit-tmpfiles: %s: put the times back: %v\n", path, err)
+			}
+		}
+	}()
 	for _, n := range names {
 		child := filepath.Join(path, n)
 		var sx unix.Statx_t
-		if err := unix.Statx(dfd, n, unix.AT_SYMLINK_NOFOLLOW|unix.AT_NO_AUTOMOUNT, unix.STATX_TYPE|unix.STATX_MODE|unix.STATX_UID, &sx); err != nil {
+		if err := unix.Statx(dfd, n, unix.AT_SYMLINK_NOFOLLOW|unix.AT_NO_AUTOMOUNT,
+			unix.STATX_TYPE|unix.STATX_MODE|unix.STATX_UID|unix.STATX_ATIME|unix.STATX_MTIME|unix.STATX_CTIME|unix.STATX_BTIME, &sx); err != nil {
 			// Reported, and the walk goes on, as systemd's: FUSE, NFS
 			// and SELinux may refuse a stat.
 			if err != unix.ENOENT && err != unix.EACCES {
@@ -154,6 +193,10 @@ func (c *cleanup) dir(dfd int, path string, mountpoint bool, depth int) error {
 			continue
 		}
 		typ := uint32(sx.Mode) & unix.S_IFMT
+		atime := statxNsec(&sx, unix.STATX_ATIME, sx.Atime)
+		mtime := statxNsec(&sx, unix.STATX_MTIME, sx.Mtime)
+		ctime := statxNsec(&sx, unix.STATX_CTIME, sx.Ctime)
+		btime := statxNsec(&sx, unix.STATX_BTIME, sx.Btime)
 		if typ == unix.S_IFDIR {
 			if mountpoint && n == "lost+found" && sx.Uid == 0 {
 				continue
@@ -176,13 +219,27 @@ func (c *cleanup) dir(dfd int, path string, mountpoint bool, depth int) error {
 					unix.Close(cfd)
 					continue
 				}
-				note(c.dir(cfd, child, false, depth-1))
+				note(c.dir(cfd, child, false, depth-1, false, atime, mtime))
 				unix.Close(cfd)
 			}
-			// What stayed below it keeps the directory too.
-			if err := unix.Unlinkat(dfd, n, unix.AT_REMOVEDIR); err != nil && err != unix.ENOENT && err != unix.ENOTEMPTY && err != unix.EEXIST {
-				note(&os.PathError{Op: "remove", Path: child, Err: err})
+			if keepLevel {
+				continue
 			}
+			// The times from before its contents went: emptying it
+			// does not make it new.
+			if c.aged && !c.old(atime, btime, ctime, mtime, c.ageByDir) {
+				continue
+			}
+			// What stayed below it keeps the directory too.
+			if err := unix.Unlinkat(dfd, n, unix.AT_REMOVEDIR); err != nil {
+				if err != unix.ENOENT && err != unix.ENOTEMPTY && err != unix.EEXIST {
+					note(&os.PathError{Op: "remove", Path: child, Err: err})
+				}
+				if err == unix.ENOTEMPTY {
+					continue
+				}
+			}
+			deleted = true
 			continue
 		}
 		if sx.Mode&unix.S_ISVTX != 0 {
@@ -196,6 +253,12 @@ func (c *cleanup) dir(dfd int, path string, mountpoint bool, depth int) error {
 			continue
 		}
 		if typ == unix.S_IFCHR || typ == unix.S_IFBLK {
+			continue
+		}
+		if keepLevel {
+			continue
+		}
+		if c.aged && !c.old(atime, btime, ctime, mtime, c.ageByFile) {
 			continue
 		}
 		// A BSD lock another process holds keeps the file; the lock is
@@ -213,6 +276,7 @@ func (c *cleanup) dir(dfd int, path string, mountpoint bool, depth int) error {
 		if err := unix.Unlinkat(dfd, n, 0); err != nil && err != unix.ENOENT {
 			note(&os.PathError{Op: "remove", Path: child, Err: err})
 		}
+		deleted = true
 		if lfd >= 0 {
 			unix.Close(lfd)
 		}

@@ -42,7 +42,8 @@ directory was re-moded to 0755 and re-owned to root on every run), as it
 always was for **z** and **Z**. *UID* and *GID* may be numbers or
 names; names are looked up in */etc/passwd* and */etc/group* directly,
 and an unknown name fails the line. *AGE* is
-accepted and ignored — no age-based cleanup is performed.
+read only by **\--clean** (see below), which is also the only pass a bad
+one fails.
 
 A *MODE* of **~***MODE* is masked by the existing inode's bits (a class
 of read, write or execute bits it has nowhere is dropped, and the
@@ -121,8 +122,8 @@ Supported types:
 
 **e** *path* *mode* *uid* *gid* (since 4.6.0)
 :   Set the mode and owner of an existing directory, as **z**; a missing
-    one is not an error. (The age-based cleanup **e** also asks for is
-    not performed.)
+    one is not an error. With an *AGE*, **\--clean** cleans it (and it
+    takes a glob).
 
 **v**, **q**, **Q** *path* *mode* *uid* *gid* (since 4.6.0)
 :   Create a directory, as **d**: systemd makes a btrfs subvolume where
@@ -141,8 +142,11 @@ Supported types:
     **~**) are set on *path* afterwards. A missing source skips the line.
 
 **x**, **X** *path* (since 4.6.0)
-:   Exclusions from the age-based cleanup, which is not performed:
-    accepted, nothing done.
+:   Exclusions: **\--remove** and **\--clean** leave *path* (a glob
+    allowed) and what is below it. With an *AGE* of its own, **\--clean**
+    cleans below it by that age. An **X** without one does not take the
+    age of the directory line above it, as systemd's does: its contents
+    are left.
 
 **p** *path* *mode* *uid* *gid*, **c**, **b** *path* *mode* *uid* *gid* — *MAJOR*:*MINOR* (since 4.6.0)
 :   Make a FIFO, a character device or a block device node when nothing
@@ -253,8 +257,27 @@ reported and not expanded.
     removal runs before any line's creation, as in systemd. **!** lines
     need **\--boot**, as with **\--create**.
 
-**\--clean**
-:   Refused (exit 2): there is no age-based cleanup.
+**\--clean** [**\--create**] [**\--remove**] [**\--boot**] [*CONFIG*...] (since 4.6.0)
+:   systemd-tmpfiles' age-based cleanup. For each **d**, **D**, **v**,
+    **q**, **Q**, **C**, **e**, **x** or **X** line with an *AGE*, what
+    is below its directory and older than *AGE* goes; the directory
+    itself stays. *AGE* is a systemd time span (**10d**, **1h 30min**,
+    **infinity**), optionally after **~** (what is directly in the
+    directory stays, only deeper levels are cleaned) and an *age-by*
+    list and a colon: letters of **abcm** for files and **ABCM** for
+    directories, the access, birth, change and modification times an
+    entry must all be older by (by default all four for a file and all
+    but the change time for a directory, which emptying it changes). A
+    directory goes only once it is empty and itself old by the times
+    from before it was emptied; its times are put back after cleaning
+    inside it. What **\--remove** leaves stays here too however old it
+    is (other lines' paths, mount points, sticky files, live sockets,
+    devices, locked files). A symlink at a line's path is followed only
+    when root owns it. Of several lines creating one path only the first is
+    cleaned by, as systemd ignores the others: a second **d** with a
+    shorter *AGE* cleans nothing. Runs after **\--remove** and before
+    **\--create**. Not taken: **r** and **R** with an *AGE* (systemd
+    258), whose paths are left. **-** does not excuse a failure here.
 
 **-h**, **\--help**
 :   Print a usage summary and exit.

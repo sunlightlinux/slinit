@@ -1824,10 +1824,16 @@ func parseSystemdSeconds(v, inf string) (string, bool) {
 		if whole > ^uint64(0)/mult {
 			return v, false
 		}
-		usec += whole * mult
+		// The sum can wrap where no part does ("18446744073709551615us
+		// 2us" was 1us): systemd's parse_time refuses that too.
+		part := whole * mult
 		for k, m := 0, mult/10; k < len(frac) && m > 0; k, m = k+1, m/10 {
-			usec += uint64(frac[k]-'0') * m
+			part += uint64(frac[k]-'0') * m
 		}
+		if part < whole*mult || usec > ^uint64(0)-part {
+			return v, false
+		}
+		usec += part
 		something = true
 	}
 	if !something {

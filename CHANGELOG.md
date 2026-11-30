@@ -147,7 +147,11 @@ description linked to /dev/null is a mask (see Changed), and
   systemd's cleanup rules (what another line or an `x` names, mount
   points, sticky files, live sockets, device nodes and locked files
   stay); with `--create` every removal runs before any creation, as in
-  systemd.
+  systemd. `--clean`, the age-based cleanup systemd-tmpfiles-clean.timer
+  runs, removes what is older than a `d`/`D`/`v`/`q`/`Q`/`C`/`e`/`x`/`X`
+  line's Age below its directory, with systemd's `age-by:` letters, `~`
+  (keep the first level), directory times put back, and the same walk
+  and keep rules; `r`/`R` with an Age (systemd 258) are left.
 
 ### Added
 

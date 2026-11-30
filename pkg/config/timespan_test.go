@@ -14,7 +14,8 @@ func TestSystemdTimespan(t *testing.T) {
 			t.Errorf("SystemdTimespan(%q) = %v, %v; want %v", in, got, ok, want)
 		}
 	}
-	for _, in := range []string{"", "soon", "-5s", "18446744073709551615s"} {
+	// The last two wrap only in the sum (each part fits): refused, not 1us.
+	for _, in := range []string{"", "soon", "-5s", "18446744073709551615s", "18446744073709551615us 2us", "9223372036854775807us 9223372036854775807us 2us"} {
 		if got, ok := SystemdTimespan(in); ok {
 			t.Errorf("SystemdTimespan(%q) = %v, want refused", in, got)
 		}
