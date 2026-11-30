@@ -654,7 +654,7 @@ func TestVarlinkReleaseSessionRefused(t *testing.T) {
 	_ = m
 	orig := varlinkPeerSession
 	peerIn := ""
-	varlinkPeerSession = func(uint32) string { return peerIn }
+	varlinkPeerSession = func(uint32, uint32) string { return peerIn }
 	t.Cleanup(func() { varlinkPeerSession = orig })
 	v := vlDial(t, path)
 
@@ -791,7 +791,7 @@ func TestVarlinkCreateAndReleaseSession(t *testing.T) {
 		t.Fatal("released from outside the session")
 	}
 	orig := varlinkPeerSession
-	varlinkPeerSession = func(uint32) string { return id }
+	varlinkPeerSession = func(uint32, uint32) string { return id }
 	t.Cleanup(func() { varlinkPeerSession = orig })
 	if _, e := v.call("io.systemd.Login.ReleaseSession", map[string]any{"Id": "self"}); e != "" {
 		t.Fatalf("ReleaseSession from inside: %s", e)

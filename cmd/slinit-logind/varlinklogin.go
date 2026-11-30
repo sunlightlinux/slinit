@@ -363,8 +363,13 @@ func (s *varlinkServer) createSession(c *varlinkCall) (map[string]any, *varlinkE
 		return nil, verr
 	}
 	// The leader is pinned with a pidfd for as long as the session is
-	// being made: the pid passed on cannot have been reused for another
-	// process between the checks below and the call.
+	// being made. A pidfd keeps the process's identity, not its number:
+	// should the leader die and be reaped, the number can go to another
+	// process, and createSession works with the number (the cgroup.procs
+	// write, the PPid walk, the record's leader, the leader watch). So
+	// the pidfd is asked again once the session is made: a leader that
+	// still holds its number then held it throughout, and every use of
+	// the number meant it.
 	var fd int
 	var err error
 	if p.hasPID {
@@ -387,6 +392,13 @@ func (s *varlinkServer) createSession(c *varlinkCall) (map[string]any, *varlinkE
 	rec, derr := s.m.createSession(p.req)
 	if derr != nil {
 		return nil, varlinkCreateError(derr)
+	}
+	if !varlinkLeaderAlive(fd, pid) {
+		// Undone without KillUserProcesses: what landed in the scope
+		// may be a process that took the number, not the session's.
+		s.m.dbgf("varlink CreateSession %s: leader %d exited while the session was made; ending it", rec.ID, pid)
+		_ = s.m.endSession(rec.ID, true)
+		return nil, vlSystemError(unix.ESRCH)
 	}
 	if len(rec.ExtraDeviceAccess) > 0 {
 		s.m.dbgf("varlink CreateSession %s: ExtraDeviceAccess %v", rec.ID, rec.ExtraDeviceAccess)
@@ -462,15 +474,36 @@ func invalidArgsParameter(msg string) string {
 	return ""
 }
 
-// varlinkPeerSession is the session the process behind pidfd belongs
-// to, by its cgroup and then as a leader, as the D-Bus "self" alias
+// varlinkLeaderAlive reports whether the process pidfd pins still holds
+// pid. The kernel stops reporting a pid for it once it has been reaped,
+// which is also when the number becomes free for another process (a
+// zombie keeps it). A variable for the tests.
+var varlinkLeaderAlive = func(fd int, pid uint32) bool {
+	now, err := pidFromPidfd(fd)
+	return err == nil && now == pid
+}
+
+// varlinkPeerSession is the session the process pid of uid belongs to,
+// by its cgroup and then as a leader, as the D-Bus "self" alias
 // resolves it; "" for none. A variable so the tests need no cgroups.
-var varlinkPeerSession = func(pid uint32) string {
+//
+// The cgroup lookup reads one file and takes no lock. The leader
+// lookup reads every session record; it is skipped for an unprivileged
+// uid with no session at all (no user record), which could not release
+// one anyway (varlinkPeerOwnsSession), and is done without sessionMu:
+// records are replaced by rename, so a reader sees a whole one, and
+// what it finds is only a candidate: its owner is checked on the
+// record (varlinkPeerOwnsSession), and endSession reads it again under
+// the lock.
+// Holding sessionMu here let 16 connections of a user in no session
+// make every CreateSession wait 14 ms for the lock.
+var varlinkPeerSession = func(pid, uid uint32) string {
 	if id := findSessionByCgroup(pid); id != "" {
 		return id
 	}
-	sessionMu.Lock()
-	defer sessionMu.Unlock()
+	if uid != 0 && !fileExists(userFile(uid)) {
+		return ""
+	}
 	id, _ := findSessionByLeaderLocked(pid)
 	return id
 }
@@ -516,7 +549,7 @@ func (s *varlinkServer) releaseSession(c *varlinkCall) (map[string]any, *varlink
 	if err != nil {
 		return nil, noSuch
 	}
-	peerSession := varlinkPeerSession(pid)
+	peerSession := varlinkPeerSession(pid, c.peer.uid)
 	// Still the same process: the pidfd says so once the lookup by pid
 	// is done, so a pid reused in between cannot answer for the peer.
 	if _, err := pidFromPidfd(fd); err != nil || peerSession == "" {

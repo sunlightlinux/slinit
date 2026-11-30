@@ -45,7 +45,8 @@ verified with `git tag -v`.
   the leader with a pidfd and checks a ProcessId's `pidfdId` and
   `bootId`, then goes the way of D-Bus `CreateSessionWithPIDFD`;
   `ReleaseSession` is honoured only from inside the session. Messages are
-  bounded (1 MiB, 30 s each), unprivileged connections capped per uid.
+  bounded (64 KiB, 512 values, 30 s each) and connections capped in
+  total and per uid, with a reserve for root (see Fixed).
   `ExtraDeviceAccess` (`XDG_SESSION_EXTRA_DEVICE_ACCESS`) is recorded and
   exported as systemd does (`EXTRA_DEVICE_ACCESS=` in
   `/run/systemd/sessions/<id>`, the session's `ExtraDeviceAccess`
@@ -70,6 +71,34 @@ verified with `git tag -v`.
 
 ### Fixed
 
+- **slinit-logind's Varlink server holds up under a flood.** In the
+  Varlink server added above (unreleased, so no release had these), a
+  security review showed: connections were capped per uid only, so a
+  user with a subordinate uid range held 16 per subuid; with
+  `RLIMIT_NOFILE` 1024, 64 subuids took every descriptor, nobody else
+  was answered and `accept` logged EMFILE ten times a second. Now the
+  total is capped at a quarter of `RLIMIT_NOFILE` (at most 4096, as
+  sd-varlink), a sixteenth of it kept for root so PAM's `CreateSession`
+  still gets in; a connection over a cap is closed unanswered and the
+  refusal, like a failing `accept`, logged at most every 10 s. Under the
+  same flood the daemon holds 240 connections, logs no EMFILE, and root
+  is answered. Messages were allowed 1 MiB and decoded into a map before
+  an unknown parameter was refused: 16 connections sending
+  `{"0":0,"1":0,...}` took the daemon from 20 to 330 MB, 64 to 650 MB.
+  Now 64 KiB, at most 512 values and 16 levels, checked in one pass
+  before decoding: 25 and 27 MB. A user in no session calling
+  `ReleaseSession` made the daemon take the session lock and read every
+  record per call (lock wait p50 14 ms for `CreateSession` under 16
+  such connections); the leader lookup is now skipped for a user with
+  no session and made without the lock (p50 under 1 µs). `CreateSession`
+  checks again, once the session is made, that the pidfd-pinned leader
+  still holds its pid, and ends the session if not: the cgroup move and
+  the leader watch used the number, which a reaped leader frees. The
+  socket's directory must be root's and not writable by others, only a
+  socket is removed at its path, and its mode is set without following
+  a symlink; a peer's method name is quoted and cut short in the debug
+  log, where its newlines started lines of their own.
+  slinit-logind(8), "VARLINK INTERFACE".
 - **slinit-logind: a session is found by its cgroup only where its
   cgroup can be.** The lookup behind the "self" alias, GetSessionByPID
   and (unreleased) Varlink ReleaseSession took `session-<id>.scope`

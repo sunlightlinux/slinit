@@ -182,7 +182,7 @@ func TestBusStalledVarlinkKeepsAnswering(t *testing.T) {
 	var current atomic.Value
 	current.Store("")
 	orig := varlinkPeerSession
-	varlinkPeerSession = func(uint32) string { return current.Load().(string) }
+	varlinkPeerSession = func(uint32, uint32) string { return current.Load().(string) }
 	t.Cleanup(func() { varlinkPeerSession = orig })
 
 	if err := daemon.Signal(syscall.SIGSTOP); err != nil {

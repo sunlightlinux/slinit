@@ -656,7 +656,7 @@ func TestXaccessVarlinkLoginGrantsACL(t *testing.T) {
 	}
 
 	orig := varlinkPeerSession
-	varlinkPeerSession = func(uint32) string { return id }
+	varlinkPeerSession = func(uint32, uint32) string { return id }
 	t.Cleanup(func() { varlinkPeerSession = orig })
 	if _, e := v.call("io.systemd.Login.ReleaseSession", map[string]any{"Id": id}); e != "" {
 		t.Fatalf("ReleaseSession: %s", e)

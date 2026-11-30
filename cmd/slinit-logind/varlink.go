@@ -38,6 +38,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -48,9 +49,21 @@ var (
 	// the tests can listen elsewhere.
 	varlinkSocketPath = "/run/systemd/io.systemd.Login"
 	// varlinkMaxMessage bounds one message. CreateSession, the largest
-	// call, is a few hundred bytes; a peer that sends more without a NUL
-	// is cut off rather than buffered without end.
-	varlinkMaxMessage = 1 << 20
+	// call, is a few hundred bytes; the most pam_slinit can send is about
+	// 9 KiB of ExtraDeviceAccess (64 IDs of 128 characters) and a few
+	// PAM items (service, TTY, display, remote user and host), which are
+	// names and paths. 64 KiB leaves room for all of them at PATH_MAX and
+	// is what pam_slinit accepts for a reply. A peer that sends more
+	// without a NUL is cut off rather than buffered: a 1 MiB limit let
+	// 16 connections of one uid push this daemon from 20 to 300 MB.
+	varlinkMaxMessage = 64 << 10
+	// varlinkMaxValues and varlinkMaxDepth bound the JSON in one
+	// message, checked before it is decoded: object members and array
+	// elements, and nesting. CreateSession has about 90 values at most
+	// (64 of them ExtraDeviceAccess) and three levels. Without the
+	// bound a message of {"0":0,"1":0,...} cost a map entry per key.
+	varlinkMaxValues = 512
+	varlinkMaxDepth  = 16
 	// varlinkMessageTimeout is how long a peer has to send its next
 	// message, from the moment the server starts waiting for it, so a
 	// client that connects and stalls (or sends a byte a minute) cannot
@@ -60,11 +73,50 @@ var (
 	varlinkWriteTimeout = 10 * time.Second
 	// varlinkPerUIDMax is how many connections one unprivileged uid may
 	// hold at once. The socket is 0666, as systemd's: a local user may
-	// call GetInfo and ReleaseSession. Without a cap that user could
-	// open connections until the daemon runs out of descriptors, and
-	// root's logins with it. Root is not counted.
+	// call GetInfo and ReleaseSession. Root is not counted here.
+	//
+	// A per-uid cap alone does not protect the daemon: a user with a
+	// subordinate uid range (rootless containers) has thousands of uids.
+	// The total is capped too (varlinkConnLimits), with a reserve only
+	// root may use, so pam_slinit's CreateSession still gets in when
+	// everyone else has filled the rest.
 	varlinkPerUIDMax = 16
+	// varlinkNofile is the soft RLIMIT_NOFILE the total cap is derived
+	// from; a variable for the tests.
+	varlinkNofile = func() uint64 {
+		var rl unix.Rlimit
+		if err := unix.Getrlimit(unix.RLIMIT_NOFILE, &rl); err != nil || rl.Cur == unix.RLIM_INFINITY {
+			return 4096
+		}
+		return rl.Cur
+	}
 )
+
+// varlinkMaxConnsCeiling is sd-varlink's VARLINK_DEFAULT_CONNECTIONS_MAX.
+const varlinkMaxConnsCeiling = 4096
+
+// varlinkConnLimits derives the total connection cap from the
+// descriptor limit, and the part of it kept for root.
+//
+// A connection holds its socket, and while a call runs a pidfd for the
+// peer and a /proc file being read: up to three descriptors. A quarter
+// of RLIMIT_NOFILE leaves the rest to the daemon's own (D-Bus, a pidfd
+// per session leader, devices handed out), never more than sd-varlink's
+// 4096. The reserve is a sixteenth, at least 4.
+func varlinkConnLimits(nofile uint64) (total, rootReserve int) {
+	t := nofile / 4
+	if t > varlinkMaxConnsCeiling {
+		t = varlinkMaxConnsCeiling
+	}
+	if t < 16 {
+		t = 16
+	}
+	r := t / 16
+	if r < 4 {
+		r = 4
+	}
+	return int(t), int(r)
+}
 
 // soPeerPidfd is SO_PEERPIDFD (Linux 6.5), which x/sys does not name
 // yet: a pidfd for the process that connected. 77 on every architecture
@@ -155,19 +207,54 @@ type varlinkCall struct {
 
 type varlinkMethod func(c *varlinkCall) (map[string]any, *varlinkError)
 
-// varlinkServer holds the listener and the per-uid connection counts.
+// varlinkServer holds the listener and the connection counts.
 type varlinkServer struct {
 	m       *manager
 	l       *net.UnixListener
 	methods map[string]varlinkMethod
 
+	// maxConns is the total cap, rootReserve the part of it only root
+	// may use (varlinkConnLimits).
+	maxConns, rootReserve int
+
 	mu    sync.Mutex
-	conns map[uint32]int
+	conns map[uint32]int // unprivileged uids only
+	total int            // every connection, root's too
 	wg    sync.WaitGroup
+
+	// Logs a flood would repeat for every connection, at most one per
+	// varlinkLogInterval.
+	acceptLog, refuseLog rateLog
+}
+
+// varlinkLogInterval is how often a repeated complaint is logged.
+const varlinkLogInterval = 10 * time.Second
+
+// rateLog lets one line through per varlinkLogInterval and counts the
+// ones it held back.
+type rateLog struct {
+	mu         sync.Mutex
+	last       time.Time
+	suppressed int
+}
+
+// allow reports whether to log now, and how many were held back since
+// the last line.
+func (r *rateLog) allow(now time.Time) (bool, int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !r.last.IsZero() && now.Sub(r.last) < varlinkLogInterval {
+		r.suppressed++
+		return false, 0
+	}
+	n := r.suppressed
+	r.last, r.suppressed = now, 0
+	return true, n
 }
 
 func newVarlinkServer(m *manager) *varlinkServer {
 	s := &varlinkServer{m: m, conns: map[uint32]int{}}
+	s.maxConns, s.rootReserve = varlinkConnLimits(varlinkNofile())
 	s.methods = map[string]varlinkMethod{
 		"org.varlink.service.GetInfo":                 s.getInfo,
 		"org.varlink.service.GetInterfaceDescription": s.getInterfaceDescription,
@@ -194,24 +281,88 @@ func (m *manager) startVarlink() (*varlinkServer, error) {
 }
 
 func (s *varlinkServer) listen(path string) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := checkSocketDir(filepath.Dir(path)); err != nil {
 		return err
 	}
 	// A socket left by an instance that did not exit cleanly refuses
-	// connections, and bind() fails on it; systemd unlinks it the same way.
-	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+	// connections, and bind() fails on it; systemd unlinks it the same
+	// way. Only a socket: anything else there is not ours to remove.
+	if fi, err := os.Lstat(path); err == nil {
+		if fi.Mode().Type() != os.ModeSocket {
+			return fmt.Errorf("%s exists and is not a socket", path)
+		}
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	l, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
 	if err != nil {
 		return err
 	}
-	if err := os.Chmod(path, 0o666); err != nil {
+	if err := chmodSocket(path, 0o666); err != nil {
 		l.Close()
 		return err
 	}
 	s.l = l
 	return nil
+}
+
+// varlinkDirOwner is who the socket's directory must belong to: this
+// daemon's euid, root in production. A variable for the tests.
+var varlinkDirOwner = os.Geteuid
+
+// checkSocketDir makes the socket's directory (/run/systemd) when it is
+// missing and refuses one that is not a real directory of ours that
+// only we can write: anyone else who could rename entries there could
+// put a symlink where the socket goes, and every later step on the path
+// would follow it.
+func checkSocketDir(dir string) error {
+	fi, err := os.Lstat(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
+			return err
+		}
+		if err := os.Mkdir(dir, 0o755); err != nil && !errors.Is(err, os.ErrExist) {
+			return err
+		}
+		fi, err = os.Lstat(dir)
+	}
+	if err != nil {
+		return err
+	}
+	if !fi.IsDir() {
+		return fmt.Errorf("%s is not a directory", dir)
+	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !ok || int(st.Uid) != varlinkDirOwner() {
+		return fmt.Errorf("%s is not owned by uid %d", dir, varlinkDirOwner())
+	}
+	if fi.Mode().Perm()&0o022 != 0 {
+		return fmt.Errorf("%s is writable by group or others (mode %04o)", dir, fi.Mode().Perm())
+	}
+	return nil
+}
+
+// chmodSocket sets the mode of the socket just bound at path without
+// following a symlink: the path is opened O_PATH|O_NOFOLLOW, checked to
+// be a socket, and changed through /proc/self/fd, as systemd's
+// fchmod_opath() does (a socket cannot be opened for fchmod proper).
+func chmodSocket(path string, mode uint32) error {
+	fd, err := unix.Open(path, unix.O_PATH|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return err
+	}
+	defer unix.Close(fd)
+	var st unix.Stat_t
+	if err := unix.Fstat(fd, &st); err != nil {
+		return err
+	}
+	if st.Mode&unix.S_IFMT != unix.S_IFSOCK {
+		return fmt.Errorf("%s is not a socket", path)
+	}
+	return unix.Chmod(fmt.Sprintf("/proc/self/fd/%d", fd), mode)
 }
 
 // close stops accepting and removes the socket, so a PAM module started
@@ -230,8 +381,11 @@ func (s *varlinkServer) serve() {
 			if errors.Is(err, net.ErrClosed) {
 				return
 			}
-			// EMFILE and the like: back off instead of spinning.
-			fmt.Fprintf(os.Stderr, "slinit-logind: varlink accept: %v\n", err)
+			// EMFILE and the like: back off instead of spinning, and
+			// say so once in a while, not ten times a second.
+			if ok, n := s.acceptLog.allow(time.Now()); ok {
+				fmt.Fprintf(os.Stderr, "slinit-logind: varlink accept: %v%s\n", err, suppressedNote(n))
+			}
 			time.Sleep(100 * time.Millisecond)
 			continue
 		}
@@ -240,9 +394,14 @@ func (s *varlinkServer) serve() {
 			c.Close()
 			continue
 		}
-		if !s.admit(peer.uid) {
-			s.m.dbgf("varlink: refused a connection from uid %d: %d already open", peer.uid, varlinkPerUIDMax)
+		// Over a cap the connection is closed without a word, as
+		// sd-varlink closes it (ETOOMANYREFS): there is no call yet to
+		// answer, and a reply would be work done for the flood.
+		if why := s.admit(peer.uid); why != "" {
 			c.Close()
+			if ok, n := s.refuseLog.allow(time.Now()); ok {
+				fmt.Fprintf(os.Stderr, "slinit-logind: varlink: refusing connections: %s%s\n", why, suppressedNote(n))
+			}
 			continue
 		}
 		s.wg.Add(1)
@@ -254,25 +413,42 @@ func (s *varlinkServer) serve() {
 	}
 }
 
-func (s *varlinkServer) admit(uid uint32) bool {
-	if uid == 0 {
-		return true
+func suppressedNote(n int) string {
+	if n == 0 {
+		return ""
 	}
+	return fmt.Sprintf(" (%d more since the last report)", n)
+}
+
+// admit takes a connection slot for uid, or says why there is none:
+// every slot is taken (root's reserve included, for root), or every
+// slot but root's reserve is taken, or uid has its share.
+func (s *varlinkServer) admit(uid uint32) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.conns[uid] >= varlinkPerUIDMax {
-		return false
+	if s.total >= s.maxConns {
+		return fmt.Sprintf("%d connections open, the most there may be", s.total)
 	}
-	s.conns[uid]++
-	return true
+	if uid != 0 {
+		if s.total >= s.maxConns-s.rootReserve {
+			return fmt.Sprintf("%d connections open, the rest are kept for root (uid %d refused)", s.total, uid)
+		}
+		if s.conns[uid] >= varlinkPerUIDMax {
+			return fmt.Sprintf("uid %d has %d open, its share", uid, s.conns[uid])
+		}
+		s.conns[uid]++
+	}
+	s.total++
+	return ""
 }
 
 func (s *varlinkServer) release(uid uint32) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.total--
 	if uid == 0 {
 		return
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	if s.conns[uid]--; s.conns[uid] <= 0 {
 		delete(s.conns, uid)
 	}
@@ -307,9 +483,9 @@ func (s *varlinkServer) handle(c *net.UnixConn, peer *varlinkPeer) {
 				peer.uid, peer.pid, r, debug.Stack())
 		}
 	}()
-	// A buffer no larger than a message may be, so an oversized one is
-	// noticed as soon as its bytes are in, not when 64 KiB have come.
-	size := 64 << 10
+	// A small buffer: every connection holds one, idle or not, and a
+	// longer message is gathered from it chunk by chunk, up to the limit.
+	size := 4 << 10
 	if varlinkMaxMessage+1 < size {
 		size = varlinkMaxMessage + 1
 	}
@@ -376,6 +552,9 @@ func readVarlinkMessage(br *bufio.Reader, max int) ([]byte, error) {
 // a string "method", an object or null "parameters" and boolean flags,
 // at most one of them true, and nothing else.
 func parseVarlinkCall(msg []byte) (*varlinkCall, error) {
+	if err := checkJSONShape(msg, varlinkMaxValues, varlinkMaxDepth); err != nil {
+		return nil, err
+	}
 	var top map[string]json.RawMessage
 	dec := json.NewDecoder(bytes.NewReader(msg))
 	if err := dec.Decode(&top); err != nil {
@@ -418,7 +597,7 @@ func parseVarlinkCall(msg []byte) (*varlinkCall, error) {
 				c.Upgrade = b
 			}
 		default:
-			return nil, fmt.Errorf("unknown field %q", k)
+			return nil, fmt.Errorf("unknown field %s", logQuote(k))
 		}
 	}
 	if c.Method == "" {
@@ -434,6 +613,56 @@ func parseVarlinkCall(msg []byte) (*varlinkCall, error) {
 		return nil, errors.New("more than one of oneway, more and upgrade")
 	}
 	return c, nil
+}
+
+// checkJSONShape bounds the work a message can make before it is
+// decoded: at most maxValues object members and array elements in all,
+// nested at most maxDepth deep. One pass over the bytes, no allocation;
+// whether it is valid JSON is the decoder's to say.
+func checkJSONShape(msg []byte, maxValues, maxDepth int) error {
+	depth, values := 0, 0
+	inString, escaped := false, false
+	for _, b := range msg {
+		if inString {
+			switch {
+			case escaped:
+				escaped = false
+			case b == '\\':
+				escaped = true
+			case b == '"':
+				inString = false
+			}
+			continue
+		}
+		switch b {
+		case '"':
+			inString = true
+		case '{', '[':
+			if depth++; depth > maxDepth {
+				return fmt.Errorf("nested deeper than %d", maxDepth)
+			}
+			// The first value of a container; the rest follow commas.
+			values++
+		case '}', ']':
+			depth--
+		case ',':
+			values++
+		}
+		if values > maxValues {
+			return fmt.Errorf("more than %d values", maxValues)
+		}
+	}
+	return nil
+}
+
+// logQuote is a peer's string for a log line: quoted, so a newline in
+// it cannot start a line of its own, and cut short.
+func logQuote(s string) string {
+	const max = 128
+	if len(s) > max {
+		return fmt.Sprintf("%q...", s[:max])
+	}
+	return fmt.Sprintf("%q", s)
 }
 
 func isJSONNull(v json.RawMessage) bool {
@@ -463,7 +692,14 @@ func (s *varlinkServer) dispatch(c *varlinkCall) []byte {
 			params = map[string]any{}
 		}
 		out = map[string]any{"error": verr.Name, "parameters": params}
-		s.m.dbgf("varlink: %s from uid %d pid %d: %s %v", c.Method, c.peer.uid, c.peer.pid, verr.Name, params)
+		// The method and the parameters an error names come from the
+		// peer: quoted, and the parameters as JSON, which escapes
+		// newlines too.
+		pj, _ := json.Marshal(params)
+		if len(pj) > 256 {
+			pj = append(pj[:256:256], "..."...)
+		}
+		s.m.dbgf("varlink: %s from uid %d pid %d: %s %s", logQuote(c.Method), c.peer.uid, c.peer.pid, verr.Name, pj)
 	} else {
 		if reply == nil {
 			reply = map[string]any{}

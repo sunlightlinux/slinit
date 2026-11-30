@@ -1078,12 +1078,33 @@ cannot connect, and pam_slinit.so does the same. A login that goes this
 way has no dbus-daemon in its path, so a bus daemon that hangs no longer
 holds up *pam_open_session*. The socket is not served in **--user** mode;
 a stale one is replaced at start, and it is removed on a clean exit.
+*/run/systemd* is made if missing; the daemon serves nothing there unless
+it is a real directory (not a symlink) of root's that group and others
+cannot write, and replaces only a socket at the socket's path, never a
+symlink or a file. The mode is set on the socket itself, not through a
+link.
 
 The protocol is Varlink's: each message one JSON object followed by a NUL
-byte. A message is limited to 1 MiB, and a peer has 30 seconds to send
-each one; one that breaks the protocol (not JSON, an unknown field, two of
-*oneway*, *more* and *upgrade*) or stalls is disconnected. An unprivileged
-uid may hold 16 connections at once.
+byte. One that breaks the protocol (not JSON, an unknown field, two of
+*oneway*, *more* and *upgrade*) or stalls is disconnected. Since 4.10.0
+the limits are:
+
+- A message is at most 64 KiB, with at most 512 object members and
+  array elements in all, nested at most 16 deep; anything larger is not
+  read and the connection is closed. The largest call pam_slinit.so
+  makes (64 *ExtraDeviceAccess* IDs and long PAM items) is a fraction of
+  that. A peer has 30 seconds to send each message, and a reply that is
+  not read in 10 seconds ends the connection.
+- At most a quarter of the daemon's *RLIMIT_NOFILE* connections are open
+  at once, never more than 4096 (sd-varlink's default); a sixteenth of
+  those (at least 4) are kept for root, so *CreateSession* from PAM
+  still gets in when users hold the rest. An unprivileged uid may hold 16
+  at once; the total holds however many uids a user has (a subordinate
+  uid range). A connection over a limit is closed unanswered, as
+  sd-varlink closes it, and the refusal is logged at most once every 10
+  seconds, as is a failing *accept*.
+- A method name or parameter a peer sent is quoted and cut short in the
+  debug log.
 
 *io.systemd.Login.CreateSession*
 :   Root only (the peer's uid by *SO_PEERCRED*); anyone else gets
@@ -1099,13 +1120,17 @@ uid may hold 16 connections at once.
     this boot's, refuses the call. *Remote* defaults to true when
     *RemoteUser* or *RemoteHost* is given. The session is then made
     exactly as by D-Bus *CreateSessionWithPIDFD*, with the same checks.
+    A leader that has exited by the time the session is made ends it
+    again, and the call fails with *io.systemd.System* *ESRCH*: its pid
+    may by then name another process.
     The reply has *Id*, *RuntimePath*, *UID*, *Seat* (if any), *VTNr* (if
     not 0), *Type* and *Class*.
 
 *io.systemd.Login.ReleaseSession*
 :   Only from a process inside the session it names (by cgroup, or as
     its leader), root or not, as in systemd; *Id* absent or *self* means
-    the caller's session.
+    the caller's session. The leader lookup is not made for an
+    unprivileged peer whose user has no session.
 
 *org.varlink.service.GetInfo*, *GetInterfaceDescription*
 :   So **varlinkctl info** and **varlinkctl introspect** work. The
