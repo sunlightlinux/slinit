@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"math"
+	"math/big"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -85,23 +86,20 @@ func parseIOAmount(v string) (string, error) {
 		}
 	}
 	whole, frac, hasFrac := strings.Cut(num, ".")
-	n, err := strconv.ParseUint(whole, 10, 64)
-	if err != nil || n > math.MaxUint64/mult {
+	if hasFrac && (frac == "" || mult == 1) {
 		return "", bad
 	}
-	total := n * mult
-	if hasFrac {
-		if frac == "" || len(frac) > 18 || mult == 1 {
-			return "", bad
-		}
-		f, err := strconv.ParseUint(frac, 10, 64)
-		if err != nil {
-			return "", bad
-		}
-		total += f * mult / uint64(math.Pow10(len(frac)))
-	}
-	if total == 0 {
+	// Exact arithmetic: an 18-digit fraction times 10^18 overflows
+	// uint64 before the division that brings it back.
+	r, ok := new(big.Rat).SetString(whole + "." + frac + "0")
+	if !ok || r.Sign() < 0 || strings.ContainsAny(whole+frac, "+-eE/") || whole == "" {
 		return "", bad
 	}
+	r.Mul(r, new(big.Rat).SetInt(new(big.Int).SetUint64(mult)))
+	n := new(big.Int).Quo(r.Num(), r.Denom())
+	if !n.IsUint64() || n.Sign() == 0 {
+		return "", bad
+	}
+	total := n.Uint64()
 	return strconv.FormatUint(total, 10), nil
 }

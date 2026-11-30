@@ -2,6 +2,7 @@ package config
 
 import (
 	"slices"
+	"strconv"
 	"testing"
 )
 
@@ -63,4 +64,41 @@ func TestSystemdIODeviceDirectives(t *testing.T) {
 	if slices.Contains(d.CgroupSettings, CgroupSetting{File: "io.max", Value: "rbps=10000000", Device: "/dev/sda"}) {
 		t.Error("an empty IOReadBandwidthMax= did not reset the list")
 	}
+}
+
+// Exact for every size: an 18-digit fraction of an exabyte is computed
+// without overflowing, and a value past uint64 is refused.
+func TestParseIOAmountExact(t *testing.T) {
+	cases := map[string]string{
+		"1.999999999999999999E": "1999999999999999999",
+		"18E":                   "18000000000000000000",
+		"1.5G":                  "1500000000",
+		"0.5K":                  "500",
+		"7":                     "7",
+	}
+	for in, want := range cases {
+		if got, err := parseIOAmount(in); err != nil || got != want {
+			t.Errorf("%s = %q %v, want %s", in, got, err, want)
+		}
+	}
+	for _, bad := range []string{"19E", "-1M", "1e3", "1.M", ".5M", "0.0001K", "1/2M", "+5M"} {
+		if got, err := parseIOAmount(bad); err == nil {
+			t.Errorf("%q accepted as %s", bad, got)
+		}
+	}
+}
+
+func FuzzParseIOAmount(f *testing.F) {
+	for _, s := range []string{"1.5G", "10M", "infinity", "512B", "1.999999999999999999E", "0.1K"} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, s string) {
+		v, err := parseIOAmount(s)
+		if err != nil || v == "max" {
+			return
+		}
+		if n, perr := strconv.ParseUint(v, 10, 64); perr != nil || n == 0 {
+			t.Fatalf("%q gave %q", s, v)
+		}
+	})
 }
