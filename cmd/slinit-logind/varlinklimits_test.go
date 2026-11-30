@@ -105,9 +105,10 @@ func TestVarlinkTotalCapServes(t *testing.T) {
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		v := vlDial(t, path)
-		v.send(`{"method":"org.varlink.service.GetInfo"}`)
-		if _, err := v.recv(); err == nil {
-			break
+		if v.trySend(`{"method":"org.varlink.service.GetInfo"}`) == nil {
+			if _, err := v.recv(); err == nil {
+				break
+			}
 		}
 		if time.Now().After(deadline) {
 			t.Fatal("the slot of a closed connection was not freed")
@@ -172,6 +173,22 @@ func TestVarlinkLimitsFitTheBiggestCall(t *testing.T) {
 	v.send(`{"method":"org.varlink.service.GetInfo","parameters":{"x":"` + strings.Repeat("a", 65<<10) + `"}}`)
 	if !v.closed() {
 		t.Error("a 65 KiB message was read")
+	}
+
+	// A peer that is not root may send 4 KiB: all it may call is small.
+	if os.Getuid() == 0 {
+		return
+	}
+	v = vlDial(t, path)
+	if _, e := v.call("org.varlink.service.GetInfo", map[string]any{"x": strings.Repeat("a", 3<<10)}); e == "" {
+		t.Error("an unknown parameter was accepted") // read, then refused: under the limit
+	}
+	v = vlDial(t, path)
+	if _, err := v.c.Write([]byte(`{"method":"org.varlink.service.GetInfo","parameters":{"x":"` + strings.Repeat("a", 5<<10) + `"}}` + "\x00")); err != nil {
+		t.Fatal(err)
+	}
+	if !v.closed() {
+		t.Error("a 5 KiB message from a user was read")
 	}
 }
 

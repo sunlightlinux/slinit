@@ -86,7 +86,13 @@ verified with `git tag -v`.
   an unknown parameter was refused: 16 connections sending
   `{"0":0,"1":0,...}` took the daemon from 20 to 330 MB, 64 to 650 MB.
   Now 64 KiB, at most 512 values and 16 levels, checked in one pass
-  before decoding: 25 and 27 MB. A user in no session calling
+  before decoding: 25 and 27 MB. A second review showed the 240 above
+  holds only where the hard limit is 1024 too: the Go runtime raises
+  the soft `RLIMIT_NOFILE` to the hard one, so on a host with a high
+  hard limit the cap is 4096, and 3840 connections each holding a
+  half-sent 64 KiB message pinned 294 MB of heap. A peer that is not
+  root, which may only call `GetInfo`, `GetInterfaceDescription` and
+  `ReleaseSession`, is now limited to 4 KiB messages; 64 KiB is root's. A user in no session calling
   `ReleaseSession` made the daemon take the session lock and read every
   record per call (lock wait p50 14 ms for `CreateSession` under 16
   such connections); the leader lookup is now skipped for a user with

@@ -60,6 +60,13 @@ func (v *vlClient) send(raw string) {
 	}
 }
 
+// trySend is send for a connection the server may already have refused
+// and closed: the write error (EPIPE, ECONNRESET) is returned, not fatal.
+func (v *vlClient) trySend(raw string) error {
+	_, err := v.c.Write(append([]byte(raw), 0))
+	return err
+}
+
 // recv reads one reply; err is set when the server closed the connection.
 func (v *vlClient) recv() (map[string]any, error) {
 	_ = v.c.SetReadDeadline(time.Now().Add(5 * time.Second))
@@ -286,9 +293,10 @@ func TestVarlinkPerUIDCap(t *testing.T) {
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		d := vlDial(t, path)
-		d.send(`{"method":"org.varlink.service.GetInfo"}`)
-		if _, err := d.recv(); err == nil {
-			break
+		if d.trySend(`{"method":"org.varlink.service.GetInfo"}`) == nil {
+			if _, err := d.recv(); err == nil {
+				break
+			}
 		}
 		if time.Now().After(deadline) {
 			t.Fatal("the slot of a closed connection was not freed")

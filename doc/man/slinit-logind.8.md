@@ -1089,14 +1089,18 @@ byte. One that breaks the protocol (not JSON, an unknown field, two of
 *oneway*, *more* and *upgrade*) or stalls is disconnected. Since 4.10.0
 the limits are:
 
-- A message is at most 64 KiB, with at most 512 object members and
+- A message from root is at most 64 KiB, one from anyone else 4 KiB
+  (all they may call is small), with at most 512 object members and
   array elements in all, nested at most 16 deep; anything larger is not
   read and the connection is closed. The largest call pam_slinit.so
   makes (64 *ExtraDeviceAccess* IDs and long PAM items) is a fraction of
   that. A peer has 30 seconds to send each message, and a reply that is
   not read in 10 seconds ends the connection.
 - At most a quarter of the daemon's *RLIMIT_NOFILE* connections are open
-  at once, never more than 4096 (sd-varlink's default); a sixteenth of
+  at once, never more than 4096 (sd-varlink's default). The Go runtime
+  raises the soft limit to the hard one at start, so it is the hard
+  limit that counts: 1024 connections under the kernel's default of
+  4096, the ceiling from 16384 up. A sixteenth of
   those (at least 4) are kept for root, so *CreateSession* from PAM
   still gets in when users hold the rest. An unprivileged uid may hold 16
   at once; the total holds however many uids a user has (a subordinate

@@ -417,3 +417,23 @@ func TestSleepDelayIsOneBudget(t *testing.T) {
 		t.Errorf("sleep took %s with a 400ms InhibitDelayMaxSec", el)
 	}
 }
+
+// A ticket already written reports so with no time to wait, as
+// InhibitDelayMaxSec=0 gives; one not written reports false at once.
+func TestSentTicketWaitZero(t *testing.T) {
+	for i := 0; i < 1000; i++ {
+		w := newTicket()
+		w.finish(true)
+		if !w.wait(0) {
+			t.Fatalf("round %d: a written ticket reported not written with d=0", i)
+		}
+	}
+	p := newTicket()
+	start := time.Now()
+	if p.wait(0) || p.wait(-time.Second) {
+		t.Error("a pending ticket reported written")
+	}
+	if time.Since(start) > 50*time.Millisecond {
+		t.Error("d=0 waited")
+	}
+}

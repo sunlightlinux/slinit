@@ -57,6 +57,14 @@ var (
 	// without a NUL is cut off rather than buffered: a 1 MiB limit let
 	// 16 connections of one uid push this daemon from 20 to 300 MB.
 	varlinkMaxMessage = 64 << 10
+	// varlinkMaxMessageUser bounds a message from a peer that is not
+	// root. All it may call is GetInfo, GetInterfaceDescription and
+	// ReleaseSession, each a few dozen bytes. The total connection cap
+	// can be 4096 (RLIMIT_NOFILE below is in practice the hard limit),
+	// and 4096 half-sent 64 KiB messages held this daemon at 294 MB of
+	// heap for the 30 s timeout; at 4 KiB the same flood is bounded by
+	// some 50 MB with the read buffers.
+	varlinkMaxMessageUser = 4 << 10
 	// varlinkMaxValues and varlinkMaxDepth bound the JSON in one
 	// message, checked before it is decoded: object members and array
 	// elements, and nesting. CreateSession has about 90 values at most
@@ -82,7 +90,11 @@ var (
 	// everyone else has filled the rest.
 	varlinkPerUIDMax = 16
 	// varlinkNofile is the soft RLIMIT_NOFILE the total cap is derived
-	// from; a variable for the tests.
+	// from; a variable for the tests. The Go runtime (1.19 and later)
+	// raises the soft limit to the hard one at start, so this is the
+	// hard limit the daemon was started with: with the kernel's default
+	// hard limit of 4096 the total is 1024, with a hard limit of 16384
+	// or more it is the 4096 ceiling.
 	varlinkNofile = func() uint64 {
 		var rl unix.Rlimit
 		if err := unix.Getrlimit(unix.RLIMIT_NOFILE, &rl); err != nil || rl.Cur == unix.RLIM_INFINITY {
@@ -485,14 +497,18 @@ func (s *varlinkServer) handle(c *net.UnixConn, peer *varlinkPeer) {
 	}()
 	// A small buffer: every connection holds one, idle or not, and a
 	// longer message is gathered from it chunk by chunk, up to the limit.
+	limit := varlinkMaxMessage
+	if peer.uid != 0 {
+		limit = varlinkMaxMessageUser
+	}
 	size := 4 << 10
-	if varlinkMaxMessage+1 < size {
-		size = varlinkMaxMessage + 1
+	if limit+1 < size {
+		size = limit + 1
 	}
 	br := bufio.NewReaderSize(c, size)
 	for {
 		_ = c.SetReadDeadline(time.Now().Add(varlinkMessageTimeout))
-		msg, err := readVarlinkMessage(br, varlinkMaxMessage)
+		msg, err := readVarlinkMessage(br, limit)
 		if err != nil {
 			if !errors.Is(err, io.EOF) {
 				s.m.dbgf("varlink: closing connection of uid %d pid %d: %v", peer.uid, peer.pid, err)

@@ -165,7 +165,8 @@ func (m *manager) announceSleep(preparing bool) *sentTicket {
 // InhibitDelayMaxSec, as the delay locks' does: the two together last no
 // longer than it.
 func (m *manager) awaitAnnounced(t *sentTicket, signal, verb string, d time.Duration) {
-	if m.conn == nil {
+	// InhibitDelayMaxSec=0 asks for no wait at all: nothing to report.
+	if m.conn == nil || d <= 0 {
 		return
 	}
 	if !t.wait(d) {

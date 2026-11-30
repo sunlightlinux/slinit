@@ -90,6 +90,16 @@ func (t *sentTicket) wait(d time.Duration) bool {
 	if t == nil {
 		return false
 	}
+	// Already written: say so whatever d is. A zero timer is ready at
+	// once and would race the sender in the select below.
+	select {
+	case <-t.done:
+		return t.ok
+	default:
+	}
+	if d <= 0 {
+		return false
+	}
 	timer := time.NewTimer(d)
 	defer timer.Stop()
 	select {
