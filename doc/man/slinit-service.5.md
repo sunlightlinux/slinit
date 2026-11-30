@@ -455,7 +455,7 @@ what tells you the oldest slinit your configuration will run on. See
     jail's, and the service refuses to load. With a sandbox option set,
     the jail is entered by slinit-runner, after its own setup.
 
-**mount-api-vfs**=*yes*|*no* (since 4.9.0)
+**mount-api-vfs**=*yes*|*no* (since 4.10.0)
 :   With **chroot**, mount the API file systems in the jail before the
     service enters it: a procfs of its own on */proc*, the host's */dev*
     and */sys* bound in, and an empty tmpfs on */run* (size 20%, as
@@ -1921,7 +1921,7 @@ before exec'ing the service. The host filesystem is untouched.
 :   The addresses dropped unless **ip-address-allow** lists them; see
     there. systemd's **IPAddressDeny=**.
 
-**socket-bind-allow**=*rule* (since 4.9.0)
+**socket-bind-allow**=*rule* (since 4.10.0)
 :   A cgroup bind filter: two eBPF programs (cgroup/bind4, cgroup/bind6)
     on the service's cgroup judge each **bind**(2) of its processes. A
     bind an allow rule matches goes through; otherwise one a deny rule
@@ -1938,7 +1938,7 @@ before exec'ing the service. The host filesystem is untouched.
     systemd's **SocketBindAllow=** and **SocketBindDeny=**, with the same
     decision.
 
-**socket-bind-deny**=*rule* (since 4.9.0)
+**socket-bind-deny**=*rule* (since 4.10.0)
 :   The binds refused unless **socket-bind-allow** lets them through; see
     there. systemd's **SocketBindDeny=**.
 
@@ -2335,7 +2335,7 @@ kernel stacks filters and takes the most restrictive result.
     alone leaves the host's */proc* in place, so the service still sees
     every process there; **private-pids** does not.
 
-**private-pids**=*yes*|*no* (since 4.9.0)
+**private-pids**=*yes*|*no* (since 4.10.0)
 :   Run the service in a PID namespace of its own, with a */proc* that
     lists only that namespace's processes: systemd's **PrivatePIDs=**.
     slinit-runner mounts the new procfs in a mount namespace of the
@@ -2405,7 +2405,7 @@ kernel stacks filters and takes the most restrictive result.
 
     A **stop-command** or **reload-command** of a delegated service runs
     in its *.control* child, as systemd runs its control processes (since
-    4.9.0): once the payload has enabled controllers, the service's own
+    4.10.0): once the payload has enabled controllers, the service's own
     cgroup is an inner node, and a process started there was refused by
     the kernel, so the command never ran.
 
@@ -2416,7 +2416,7 @@ kernel stacks filters and takes the most restrictive result.
     directories per restart, since an *rmdir* of the parent can never
     succeed again.
 
-**delegate-subgroup**=*name* (since 4.9.0)
+**delegate-subgroup**=*name* (since 4.10.0)
 :   With **delegate**, start the main process in the child cgroup *name*
     of the service's cgroup, which slinit creates and, for a **run-as**
     service, hands to the user as it does the delegated cgroup: systemd's
@@ -3597,7 +3597,7 @@ form):
     when none is and a battery of the machine is discharging, and on AC
     when neither: a server or VM with no supply, a charged battery. A
     device's battery (a wireless mouse's, *scope* *Device*) does not
-    count (since 4.9.0; before, any battery present meant "on battery",
+    count (since 4.10.0; before, any battery present meant "on battery",
     and only a *Mains* supply meant AC). **slinit-ac-power**(1) answers
     the same question.
 

@@ -16,7 +16,7 @@ slinit-escape - escape strings for unit and instance names
 # DESCRIPTION
 
 **slinit-escape** turns a string into one that can be part of a unit
-name, or back (since 4.9.0): systemd's **systemd-escape**(1), with the
+name, or back (since 4.10.0): systemd's **systemd-escape**(1), with the
 same options, output and refusals, so a script that builds an instance
 name, *fsck@$(systemd-escape -p /dev/sda1).service* say, gets the same
 name. dracut and **e2scrub** call it. The package installs it as

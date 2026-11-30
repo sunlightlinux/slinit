@@ -15,7 +15,7 @@ slinit-delta - find overridden configuration files
 
 **slinit-delta** shows which configuration files an administrator, or
 another package, has put in front of the ones a package ships (since
-4.9.0): systemd's **systemd-delta**(1), with its options and output. A
+4.10.0): systemd's **systemd-delta**(1), with its options and output. A
 file can live under */etc*, */run*, */usr/local/lib*, */usr/local/share*,
 */usr/lib* and */usr/share*; the earliest one wins, and each winner that
 shadows another is reported:

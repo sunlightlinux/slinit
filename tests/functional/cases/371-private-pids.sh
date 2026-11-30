@@ -1,5 +1,5 @@
 #!/bin/sh
-# 371-private-pids: private-pids (systemd's PrivatePIDs=, since 4.9.0).
+# 371-private-pids: private-pids (systemd's PrivatePIDs=, since 4.10.0).
 # pp-on is PID 1 of its own PID namespace and its /proc lists only that
 # namespace's processes, while the host's /proc is untouched. pp-tun adds
 # protect-kernel-tunables, which must act on the service's /proc: its

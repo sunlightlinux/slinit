@@ -1,5 +1,5 @@
 #!/bin/sh
-# 370-mount-api-vfs: mount-api-vfs (systemd's MountAPIVFS=, since 4.9.0).
+# 370-mount-api-vfs: mount-api-vfs (systemd's MountAPIVFS=, since 4.10.0).
 # A chrooted service with it finds /proc, /dev, /sys and a private,
 # writable /run in its jail; the host sees none of those mounts. A jail
 # whose /proc is a symbolic link to a host directory is refused, and

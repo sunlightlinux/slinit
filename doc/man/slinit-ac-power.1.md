@@ -14,7 +14,7 @@ slinit-ac-power - report whether the machine runs on external power
 # DESCRIPTION
 
 **slinit-ac-power** exits 0 when the machine runs on external power and
-1 when it runs on battery (since 4.9.0): systemd's **systemd-ac-power**(1),
+1 when it runs on battery (since 4.10.0): systemd's **systemd-ac-power**(1),
 for scripts that should wait for the charger, such as a backup or a cron
 job.
 

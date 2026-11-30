@@ -1,6 +1,6 @@
 #!/bin/sh
 # 372-socket-bind: socket-bind-allow / socket-bind-deny (systemd's
-# SocketBindAllow= / SocketBindDeny=, since 4.9.0). sb-svc may bind TCP
+# SocketBindAllow= / SocketBindDeny=, since 4.10.0). sb-svc may bind TCP
 # port 8080 and nothing else: its listener there runs, the one on TCP 9090
 # and the UDP one on 8080 are refused with EPERM. The filter is on the
 # service's cgroup: the test's own shell still binds 9090.

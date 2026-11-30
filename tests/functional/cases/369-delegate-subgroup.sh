@@ -1,6 +1,6 @@
 #!/bin/sh
 # 369-delegate-subgroup: delegate-subgroup (systemd's DelegateSubgroup=,
-# since 4.9.0). dg-svc's main process starts in .../369-dg/supervisor, so
+# since 4.10.0). dg-svc's main process starts in .../369-dg/supervisor, so
 # the delegated 369-dg holds no process and the payload enables memory, a
 # domain controller the kernel refuses in a cgroup with processes, for
 # its children there. A reload-command, a control process, then starts in
