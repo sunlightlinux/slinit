@@ -66,6 +66,13 @@ to read first: block inhibitor locks now bind root's logind calls too
 
 ### Changed
 
+- **A service description that is a symlink to /dev/null is a mask.** It
+  loaded as an empty description, a do-nothing service that satisfied
+  dependencies; it is now refused, as a masked systemd unit is, and a
+  `depends-on` on it fails (`waits-for`, `after` and `before` are left
+  out). That is what `slinitctl mask` makes. A placeholder service
+  should be a file holding `type = internal` instead of a link to
+  /dev/null; an override linked to /dev/null still reads as empty.
 - **slinit-logind: a block inhibitor now binds root too** unless the
   caller sets `SD_LOGIND_SKIP_INHIBITORS` (`loginctl -i`, `systemctl
   --check-inhibitors=no`), as systemd 257 changed it; without the flag

@@ -26,6 +26,11 @@ import (
 // missing target from a real parse or filesystem error.
 var ErrServiceNotFound = errors.New("service description not found")
 
+// ErrServiceMasked is a masked service (slinitctl mask): a not-found that
+// says why. A soft or ordering dependency on one is dropped, as systemd
+// ignores Wants=, After= and Before= of a masked unit; a hard one fails.
+var ErrServiceMasked = fmt.Errorf("%w: the service is masked", ErrServiceNotFound)
+
 // Default init.d directories to search as fallback.
 var DefaultInitDDirs = []string{"/etc/init.d", "/etc/rc.d"}
 
@@ -1667,7 +1672,7 @@ func (dl *DirLoader) findAndParse(name string) (*ServiceDescription, string, err
 				return nil, "", &ServiceLoadError{
 					ServiceName: name,
 					Message:     fmt.Sprintf("service is masked (%s links to /dev/null)", path),
-					Err:         ErrServiceNotFound,
+					Err:         ErrServiceMasked,
 				}
 			}
 
@@ -2018,6 +2023,15 @@ func (dl *DirLoader) resolveDependencies(svc service.Service, desc *ServiceDescr
 			// breaks it, rather than refused depending on which of the two
 			// units happened to load first (multipathd: Wants=
 			// multipathd-queueing; multipathd-queueing: After=multipathd).
+			soft := spec.depType == service.DepWaitsFor || spec.depType == service.DepSoft ||
+				spec.depType == service.DepBefore || spec.depType == service.DepAfter
+			// Masked on disk is masked even when the target is still
+			// loaded from before the mask (a reload, reload-all in any
+			// order): the edge is left out, so the mask can retire it.
+			if soft && dl.maskedOnDisk(depName) {
+				fmt.Fprintf(os.Stderr, "slinit: service '%s': %s '%s' is masked; left out\n", svc.Name(), spec.depType, depName)
+				continue
+			}
 			var depSvc service.Service
 			var err error
 			unmark := spec.depType == service.DepBefore ||
@@ -2031,6 +2045,14 @@ func (dl *DirLoader) resolveDependencies(svc service.Service, desc *ServiceDescr
 			}
 			if err != nil {
 				if spec.optional && errors.Is(err, ErrServiceNotFound) {
+					continue
+				}
+				// A masked target of a soft or ordering edge is dropped,
+				// as systemd drops Wants=/After=/Before= of a masked unit:
+				// masking one service must not make every service that
+				// names it unloadable (boot's waits-for among them).
+				if errors.Is(err, ErrServiceMasked) && soft {
+					fmt.Fprintf(os.Stderr, "slinit: service '%s': %s '%s' is masked; left out\n", svc.Name(), spec.depType, depName)
 					continue
 				}
 				return nil, fmt.Errorf("loading dependency '%s' for service '%s': %w",
@@ -3302,4 +3324,25 @@ func IsMaskFile(path string) bool {
 	}
 	null, err := os.Stat(os.DevNull)
 	return err == nil && os.SameFile(fi, null)
+}
+
+// maskedOnDisk reports name masked in the search path: a mask found
+// before any real description of the name or of its template.
+func (dl *DirLoader) maskedOnDisk(name string) bool {
+	names := []string{name}
+	if i := strings.IndexByte(name, '@'); i >= 0 {
+		names = append(names, name[:i])
+	}
+	for _, dir := range dl.dirs {
+		for _, n := range names {
+			p := filepath.Join(dir, n)
+			if IsMaskFile(p) {
+				return true
+			}
+			if _, err := os.Lstat(p); err == nil {
+				return false
+			}
+		}
+	}
+	return false
 }

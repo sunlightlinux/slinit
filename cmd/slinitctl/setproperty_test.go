@@ -49,3 +49,20 @@ func TestSetPropertyNeedsOwnCgroup(t *testing.T) {
 		t.Errorf("ControlGroup = %q", cg)
 	}
 }
+
+func TestSetPropertyLiftAndEmpty(t *testing.T) {
+	got, err := setPropertySettings([]string{"MemoryMax=infinity", "CPUQuota=", "TasksMax=50"}, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []config.CgroupSetting{{File: "memory.max", Value: "max"}, {File: "cpu.max", Value: "max"}, {File: "pids.max", Value: "50"}} {
+		if !slices.Contains(got, want) {
+			t.Errorf("settings %+v lack %+v", got, want)
+		}
+	}
+	for _, bad := range [][]string{{""}, {"=x"}} {
+		if _, err := setPropertySettings(bad, io.Discard); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+}

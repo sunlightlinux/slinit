@@ -306,10 +306,18 @@ func mountTmpfsEntry(entry string) error {
 // passed to tmpfs, which refuses them, they failed the mount (EINVAL).
 // suid and dev are not among them: the tmpfs is always nosuid and nodev.
 var tmpfsMountFlags = map[string]uintptr{
-	"ro": unix.MS_RDONLY, "rw": 0, "noexec": unix.MS_NOEXEC, "exec": 0,
-	"nosuid": 0, "nodev": 0, "nosymfollow": unix.MS_NOSYMFOLLOW, "symfollow": 0,
-	"noatime": unix.MS_NOATIME, "atime": 0, "nodiratime": unix.MS_NODIRATIME, "diratime": 0,
-	"relatime": unix.MS_RELATIME, "norelatime": 0, "strictatime": unix.MS_STRICTATIME, "nostrictatime": 0,
+	"ro": unix.MS_RDONLY, "noexec": unix.MS_NOEXEC, "nosymfollow": unix.MS_NOSYMFOLLOW,
+	"noatime": unix.MS_NOATIME, "nodiratime": unix.MS_NODIRATIME,
+	"relatime": unix.MS_RELATIME, "strictatime": unix.MS_STRICTATIME,
+	"nosuid": 0, "nodev": 0,
+}
+
+// tmpfsNegations clear a flag, the later of the two winning (ro,rw is
+// writable), as in systemd's mount_option_mangle.
+var tmpfsNegations = map[string]uintptr{
+	"rw": unix.MS_RDONLY, "exec": unix.MS_NOEXEC, "symfollow": unix.MS_NOSYMFOLLOW,
+	"atime": unix.MS_NOATIME, "diratime": unix.MS_NODIRATIME,
+	"norelatime": unix.MS_RELATIME, "nostrictatime": unix.MS_STRICTATIME,
 }
 
 // tmpfsOptions splits a temporary-filesystem option list into mount
@@ -319,6 +327,10 @@ func tmpfsOptions(opts string) (uintptr, string) {
 	flags := uintptr(unix.MS_NOSUID | unix.MS_NODEV)
 	var data []string
 	for _, o := range strings.Split(opts, ",") {
+		if f, ok := tmpfsNegations[o]; ok {
+			flags &^= f
+			continue
+		}
 		switch f, ok := tmpfsMountFlags[o]; {
 		case o == "" || o == "suid" || o == "dev":
 		case ok:

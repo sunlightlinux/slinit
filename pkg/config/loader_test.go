@@ -312,3 +312,22 @@ func TestMaskedDescription(t *testing.T) {
 		t.Error("IsMaskFile")
 	}
 }
+
+// A masked service does not make the services that name it unloadable:
+// a soft or ordering edge to it is left out, as systemd ignores Wants=,
+// After= and Before= of a masked unit; depends-on still fails.
+func TestMaskedDependency(t *testing.T) {
+	dir := t.TempDir()
+	os.Symlink(os.DevNull, filepath.Join(dir, "foo"))
+	os.WriteFile(filepath.Join(dir, "soft"), []byte("type = internal\nwaits-for = foo\nafter = foo\nbefore = foo\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "hard"), []byte("type = internal\ndepends-on = foo\n"), 0o644)
+	set := service.NewServiceSet(&testReloadLogger{})
+	dl := NewDirLoader(set, []string{dir})
+	set.SetLoader(dl)
+	if _, err := dl.LoadService("soft"); err != nil {
+		t.Errorf("soft edges to a masked service: %v", err)
+	}
+	if _, err := dl.LoadService("hard"); err == nil || !errors.Is(err, ErrServiceMasked) {
+		t.Errorf("depends-on a masked service: %v", err)
+	}
+}

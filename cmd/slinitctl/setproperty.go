@@ -20,7 +20,26 @@ import (
 // make, refusing one that is not a cgroup setting (it cannot change in a
 // running service).
 func setPropertySettings(props []string, notes io.Writer) ([]config.CgroupSetting, error) {
-	lines, err := runProperties(props, true, notes)
+	// Lifting a limit: infinity is the description's default, so the
+	// loader writes nothing for it, but a running service has a limit
+	// to lift. Written as the cgroup's "max" directly.
+	var lifted []config.CgroupSetting
+	var rest []string
+	for _, p := range props {
+		k, v, _ := strings.Cut(p, "=")
+		if f, ok := liftable[k]; ok && (v == "infinity" || (k == "CPUQuota" && v == "")) {
+			lifted = append(lifted, config.CgroupSetting{File: f, Value: "max"})
+			continue
+		}
+		rest = append(rest, p)
+	}
+	if len(rest) == 0 {
+		if len(lifted) == 0 {
+			return nil, fmt.Errorf("no property given")
+		}
+		return lifted, nil
+	}
+	lines, err := runProperties(rest, true, notes)
 	if err != nil {
 		return nil, err
 	}
@@ -38,10 +57,18 @@ func setPropertySettings(props []string, notes io.Writer) ([]config.CgroupSettin
 	if err != nil {
 		return nil, err
 	}
-	if len(desc.CgroupSettings) == 0 {
+	if len(desc.CgroupSettings) == 0 && len(lifted) == 0 {
 		return nil, fmt.Errorf("the properties make no cgroup setting")
 	}
-	return desc.CgroupSettings, nil
+	return append(lifted, desc.CgroupSettings...), nil
+}
+
+// liftable are the limits infinity lifts, and their cgroup files
+// (CPUQuota= with nothing lifts cpu.max). The cpu.max line is "max" and
+// the period stays as it was.
+var liftable = map[string]string{
+	"MemoryMax": "memory.max", "MemoryHigh": "memory.high", "MemorySwapMax": "memory.swap.max",
+	"MemoryZSwapMax": "memory.zswap.max", "TasksMax": "pids.max", "CPUQuota": "cpu.max",
 }
 
 func cmdSetProperty(w io.Writer, conn net.Conn, args []string) error {

@@ -26,3 +26,18 @@ func TestSystemdProperties(t *testing.T) {
 		}
 	}
 }
+
+// A property whose line the bare unit has too is kept: Type=simple's
+// type = process overrides a caller's other type, StandardOutput=journal
+// a caller's other logging.
+func TestSystemdPropertiesBaselineKeys(t *testing.T) {
+	for prop, want := range map[string]string{"StandardOutput=journal": "log-type = journal", "Type=simple": "type = process", "Type=oneshot": "type = scripted"} {
+		lines, _, err := SystemdProperties([]string{prop})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Contains(lines, want) {
+			t.Errorf("%s: %q lacks %q", prop, lines, want)
+		}
+	}
+}

@@ -59,11 +59,29 @@ func SystemdProperties(props []string) ([]string, []SystemdWarning, error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	// A line the bare unit has too is kept when a property names its
+	// key (Type=simple's type = process, StandardOutput=journal's
+	// log-type = journal): the caller's own defaults may differ.
+	named := map[string]bool{}
+	for _, p := range props {
+		k, _, _ := strings.Cut(p, "=")
+		for _, key := range baselineKeys[k] {
+			named[key] = true
+		}
+	}
 	var out []string
 	for _, l := range lines {
-		if !base[l] {
+		key, _, _ := strings.Cut(l, "=")
+		if !base[l] || named[strings.TrimSpace(key)] {
 			out = append(out, l)
 		}
 	}
 	return out, warns, nil
+}
+
+// baselineKeys are the slinit keys a bare unit converts to, by the
+// systemd directive that sets them.
+var baselineKeys = map[string][]string{
+	"Type": {"type"}, "Restart": {"restart"},
+	"StandardOutput": {"log-type"}, "StandardError": {"log-type"},
 }

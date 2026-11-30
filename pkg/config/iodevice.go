@@ -77,16 +77,19 @@ func parseIOAmount(v string) (string, error) {
 		return "max", nil
 	}
 	bad := fmt.Errorf("%q is not a positive amount (K, M, G, T, P, E: powers of 1000; B: bytes) or infinity", v)
-	num := strings.TrimSuffix(v, "B")
-	mult := uint64(1)
-	if num != "" {
+	// One suffix, as systemd's parse_size takes it: B, or K..E (so not
+	// "10MB"), or none.
+	num, mult := v, uint64(1)
+	if strings.HasSuffix(num, "B") {
+		num = num[:len(num)-1]
+	} else if num != "" {
 		if i := strings.IndexByte("KMGTPE", num[len(num)-1]); i >= 0 {
 			mult = uint64(math.Pow(1000, float64(1+i)))
 			num = num[:len(num)-1]
 		}
 	}
 	whole, frac, hasFrac := strings.Cut(num, ".")
-	if hasFrac && (frac == "" || mult == 1) {
+	if hasFrac && frac == "" {
 		return "", bad
 	}
 	// Exact arithmetic: an 18-digit fraction times 10^18 overflows

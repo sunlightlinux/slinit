@@ -3,6 +3,9 @@
 # /lib/slinit.d; slinitctl mask links /etc/slinit.d/zz358 to /dev/null,
 # which the loader finds first: the start is refused and nothing runs,
 # is-enabled says masked. unmask removes the link and the start works.
+# zz358w names zz358 in an inline waits-for and still starts while it is
+# masked (the edge is left out). A service loaded before its mask is
+# refused once reload-all has seen the mask.
 
 mkdir -p /lib/slinit.d
 cat > /lib/slinit.d/zz358 <<'SVC'
@@ -19,6 +22,20 @@ else
     echo "FAIL: mask: link=$(readlink /etc/slinit.d/zz358) is-enabled=$(slinitctl --system is-enabled zz358 2>&1)"
     _TESTS_FAILED=$((_TESTS_FAILED + 1))
 fi
+
+cat > /etc/slinit.d/zz358w <<'SVC'
+type = internal
+waits-for = zz358
+SVC
+slinitctl --system start zz358w > /dev/null 2>&1
+_TESTS_RUN=$((_TESTS_RUN + 2))
+if [ "$(slinitctl --system status zz358w 2>/dev/null | awk '/State:/ { print $2 }')" = "STARTED" ]; then
+    echo "OK: a service with waits-for on a masked one still loads and starts"
+else
+    echo "FAIL: zz358w: $(slinitctl --system start zz358w 2>&1)"
+    _TESTS_FAILED=$((_TESTS_FAILED + 1))
+fi
+slinitctl --system stop zz358w > /dev/null 2>&1
 
 out=$(slinitctl --system start zz358 2>&1); rc=$?
 sleep 1
@@ -46,6 +63,20 @@ else
     _TESTS_FAILED=$((_TESTS_FAILED + 1))
 fi
 
+# Loaded (and stopped) before the mask: reload-all applies it.
 slinitctl --system stop zz358 > /dev/null 2>&1
-rm -f /lib/slinit.d/zz358 /etc/slinit.d/zz358 /run/358-ran
+rm -f /run/358-ran
+slinitctl --system mask zz358 > /dev/null 2>&1
+slinitctl --system reload-all > /dev/null 2>&1; rrc=$?
+slinitctl --system start zz358 > /dev/null 2>&1
+sleep 1
+if [ $rrc -eq 0 ] && [ ! -e /run/358-ran ]; then
+    echo "OK: reload-all applies a mask to a loaded, stopped service"
+else
+    echo "FAIL: after mask + reload-all: reload rc=$rrc ran=$( [ -e /run/358-ran ] && echo yes)"
+    _TESTS_FAILED=$((_TESTS_FAILED + 1))
+fi
+
+slinitctl --system stop zz358 > /dev/null 2>&1
+rm -f /lib/slinit.d/zz358 /etc/slinit.d/zz358 /etc/slinit.d/zz358w /run/358-ran
 test_summary

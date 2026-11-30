@@ -78,7 +78,23 @@ var maskSearchDirs []string
 // one, or "" when a real description comes first or there is none.
 func maskedIn(name string) string {
 	for _, d := range maskSearchDirs {
-		p := filepath.Join(d, stripServiceArg(name))
+		if p := maskedName(d, name); p != "" {
+			return p
+		}
+		for _, n := range []string{name, stripServiceArg(name)} {
+			if _, err := os.Lstat(filepath.Join(d, n)); err == nil {
+				return "" // a real description comes first
+			}
+		}
+	}
+	return ""
+}
+
+// maskedName is the mask for name in dir: the instance's own (tp@x), or
+// its template's (tp), as the loader looks the full name up first.
+func maskedName(dir, name string) string {
+	for _, n := range []string{name, stripServiceArg(name)} {
+		p := filepath.Join(dir, n)
 		if config.IsMaskFile(p) {
 			return p
 		}
@@ -87,6 +103,32 @@ func maskedIn(name string) string {
 		}
 	}
 	return ""
+}
+
+// daemonSearchDirs is the daemon's search path, as cmd/slinit's
+// resolveServiceDirs builds it.
+func daemonSearchDirs(flagDir string, system bool) []string {
+	if flagDir != "" {
+		return []string{flagDir}
+	}
+	if system {
+		return []string{"/etc/slinit.d", "/run/slinit.d", "/usr/local/lib/slinit.d", "/lib/slinit.d"}
+	}
+	var dirs []string
+	home, _ := os.UserHomeDir()
+	def := home + "/.config/slinit.d"
+	if xdg := os.Getenv("XDG_CONFIG_HOME"); xdg != "" {
+		dirs = append(dirs, xdg+"/slinit.d")
+		if xdg+"/slinit.d" != def {
+			dirs = append(dirs, def)
+		}
+	} else {
+		dirs = append(dirs, def)
+	}
+	if rt := os.Getenv("XDG_RUNTIME_DIR"); rt != "" {
+		dirs = append(dirs, rt+"/slinit.d")
+	}
+	return append(dirs, "/etc/slinit.d/user", "/usr/lib/slinit.d/user", "/usr/local/lib/slinit.d/user")
 }
 
 // cmdListUnitFiles is systemctl list-unit-files for slinit's
@@ -105,8 +147,7 @@ func cmdListUnitFiles(w io.Writer, dirs []string) int {
 			n := e.Name()
 			// Directories (waits-for.d, conf.d), overrides and editor
 			// leftovers are not descriptions.
-			if e.IsDir() || strings.HasPrefix(n, ".") || strings.HasSuffix(n, "~") ||
-				strings.HasSuffix(n, ".override") || strings.HasSuffix(n, ".env") || seen[n] {
+			if e.IsDir() || !isDescriptionName(n) || seen[n] {
 				continue
 			}
 			seen[n] = true
@@ -119,21 +160,8 @@ func cmdListUnitFiles(w io.Writer, dirs []string) int {
 	for _, n := range names {
 		width = max(width, len(n))
 	}
-	saveQuiet := quiet
-	quiet = true // cmdIsEnabled's own printing
-	defer func() { quiet = saveQuiet }()
 	for _, n := range names {
-		state := "disabled"
-		switch cmdIsEnabled(dirs, "", n) {
-		case 0:
-			state = "enabled"
-		case 4:
-			state = "bad"
-		default:
-			if maskedIn(n) != "" {
-				state = "masked"
-			}
-		}
+		state := unitFileState(dirs, n)
 		tw = append(tw, fmt.Sprintf("%-*s  %s", width, n, state))
 	}
 	fmt.Fprintf(w, "%-*s  %s\n", width, "SERVICE", "STATE")
@@ -142,4 +170,46 @@ func cmdListUnitFiles(w io.Writer, dirs []string) int {
 	}
 	fmt.Fprintf(w, "\n%d service files listed.\n", len(names))
 	return 0
+}
+
+// isDescriptionName leaves out what sits in a service directory without
+// being a service: hidden files, editor and package-manager leftovers,
+// overrides, env sidecars, READMEs and *.conf snippets.
+func isDescriptionName(n string) bool {
+	if strings.HasPrefix(n, ".") || strings.HasSuffix(n, "~") || strings.EqualFold(n, "README") ||
+		strings.HasPrefix(strings.ToUpper(n), "README.") {
+		return false
+	}
+	for _, suf := range []string{".override", ".env", ".conf", ".rpmnew", ".rpmsave", ".rpmorig",
+		".dpkg-old", ".dpkg-new", ".dpkg-dist", ".dpkg-bak", ".pacnew", ".pacsave", ".orig", ".bak", ".swp"} {
+		if strings.HasSuffix(n, suf) {
+			return false
+		}
+	}
+	return true
+}
+
+// unitFileState is list-unit-files' verdict for one name: masked, bad
+// (does not parse), enabled (the waits-for.d link is there), or disabled
+// — also when the enabling service cannot be found, where is-enabled
+// would report an error for every name.
+func unitFileState(dirs []string, n string) string {
+	for _, d := range dirs {
+		if maskedName(d, n) != "" {
+			return "masked"
+		}
+		if _, err := os.Lstat(filepath.Join(d, n)); err != nil {
+			continue
+		}
+		if _, _, err := offlineDesc(d, n); err != nil {
+			return "bad"
+		}
+		if link, _, err := offlineLinkPathIn(dirs, d, "", n); err == nil {
+			if _, err := os.Lstat(link); err == nil {
+				return "enabled"
+			}
+		}
+		return "disabled"
+	}
+	return "disabled"
 }

@@ -1735,6 +1735,9 @@ func (c *Connection) handleReloadService(payload []byte) error {
 		}
 		newSvc, reloadErr = loader.ReloadService(svc)
 	})
+	if !gone && errors.Is(reloadErr, config.ErrServiceMasked) && c.retireMasked(svc) {
+		return c.writePacket(RplyACK, nil)
+	}
 	if gone || reloadErr != nil {
 		return c.writePacket(RplyNAK, nil)
 	}
@@ -1867,6 +1870,13 @@ func (c *Connection) handleReloadAll() error {
 		if gone {
 			continue
 		}
+		if errors.Is(reloadErr, config.ErrServiceMasked) {
+			// Masked since it was loaded: the mask takes effect now, as
+			// systemd's does at daemon-reload. Not a failed reload.
+			c.retireMasked(svc)
+			ok++
+			continue
+		}
 		if reloadErr != nil {
 			failed++
 			continue
@@ -1886,6 +1896,35 @@ func (c *Connection) handleReloadAll() error {
 	binary.LittleEndian.PutUint16(payload[0:2], ok)
 	binary.LittleEndian.PutUint16(payload[2:4], failed)
 	return c.writePacket(RplyReloadAllResult, payload)
+}
+
+// retireMasked applies a mask to a service loaded before it: a stopped
+// one nothing else holds is unloaded, so the next start finds the mask
+// and is refused; a running or needed one stays as it is until then, and
+// says so. It reports whether the service was unloaded.
+func (c *Connection) retireMasked(svc service.Service) bool {
+	unloaded := false
+	if svc.State() == service.StateStopped {
+		unloaded = c.server.services.UnloadServiceIfLone(svc, func(s service.Service) bool {
+			return c.server.heldElsewhere(c, s)
+		})
+	}
+	if !unloaded {
+		c.server.logger.Notice("Service '%s' is masked; it stays loaded while it runs or is needed, "+
+			"and is refused once stopped and unloaded", svc.Name())
+		return false
+	}
+	svc.Record().RemoveListener(c)
+	c.handlesMu.Lock()
+	for h, s := range c.handles {
+		if s == svc {
+			delete(c.handles, h)
+		}
+	}
+	delete(c.revHandles, svc)
+	c.handlesMu.Unlock()
+	c.server.logger.Notice("Service '%s' is masked; unloaded", svc.Name())
+	return true
 }
 
 func (c *Connection) handleUnloadService(payload []byte) error {

@@ -489,6 +489,13 @@ the service's process group, systemctl's *\--kill-whom=all*;
     is not masked over: in slinit it is the service itself (set
     **manual** and **refuse-manual-start** in it instead). No daemon is
     needed. **is-enabled** reports *masked*; **\--now** is not taken.
+    A **waits-for**, **after** or **before** naming a masked service is
+    left out, as systemd ignores *Wants=*, *After=* and *Before=* of a
+    masked unit; a **depends-on** on one fails. A service already loaded
+    takes the mask at its next **reload** or **reload-all** (systemd's
+    *daemon-reload*): unloaded if it is stopped and nothing needs it, so
+    the next start is refused; one that runs keeps running until then.
+    An instance (*getty@tty3*) can be masked on its own.
 
 **set-property** [**\--runtime**] *service* *PROPERTY*=*VALUE*...
 :   Change a running service's resource limits now, as **systemctl

@@ -102,7 +102,13 @@ func btrfsBlockDevice(path string) ([2]uint32, error) {
 		return [2]uint32{}, none
 	}
 	// One device only: a limit on one disk of several caps only a part.
-	if devs, _ := filepath.Glob(filepath.Join(sysFsBtrfs, "*", "devices", filepath.Base(source))); len(devs) == 1 {
+	// /sys/fs/btrfs/<fsid>/devices lists kernel names (dm-0 for a
+	// /dev/mapper source), so the source's own sysfs name is looked up.
+	kname := filepath.Base(source)
+	if real, err := filepath.EvalSymlinks(filepath.Join(sysDevBlock, fmt.Sprintf("%d:%d", unix.Major(st.Rdev), unix.Minor(st.Rdev)))); err == nil {
+		kname = filepath.Base(real)
+	}
+	if devs, _ := filepath.Glob(filepath.Join(sysFsBtrfs, "*", "devices", kname)); len(devs) == 1 {
 		if all, err := os.ReadDir(filepath.Dir(devs[0])); err == nil && len(all) != 1 {
 			return [2]uint32{}, fmt.Errorf("the btrfs file system holding %s spans %d devices", path, len(all))
 		}
@@ -222,5 +228,33 @@ func WriteCgroupSetting(cgroupPath string, s CgroupSetting) error {
 	if err := os.WriteFile(filepath.Join(cgroupPath, s.File), []byte(value), 0o200); err != nil {
 		return fmt.Errorf("write %s = %s: %w", s.File, value, err)
 	}
+	if s.File == "io.weight" && s.Device != "" {
+		writeBFQWeight(cgroupPath, value)
+	}
 	return nil
+}
+
+// writeBFQWeight writes a per-device io.weight line ("MAJ:MIN W") to
+// io.bfq.weight as well, scaled to BFQ's range, as systemd's
+// set_bfq_weight does: BFQ reads only its own file. Absent without BFQ,
+// which is fine.
+func writeBFQWeight(cgroupPath, line string) {
+	dev, w, ok := strings.Cut(line, " ")
+	if !ok {
+		return
+	}
+	n, err := strconv.ParseUint(w, 10, 64)
+	if err != nil {
+		return
+	}
+	_ = os.WriteFile(filepath.Join(cgroupPath, "io.bfq.weight"), []byte(dev+" "+strconv.FormatUint(bfqWeight(n), 10)), 0o200)
+}
+
+// bfqWeight is systemd's BFQ_WEIGHT: io.weight's 1..10000 (default 100)
+// onto io.bfq.weight's 1..1000 (default 100), each side of the default.
+func bfqWeight(w uint64) uint64 {
+	if w <= 100 {
+		return 100 - (100-w)*(100-1)/(100-1)
+	}
+	return 100 + (w-100)*(1000-100)/(10000-100)
 }

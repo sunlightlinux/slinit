@@ -232,13 +232,7 @@ doneFlags:
 		}
 	}
 
-	if servicesDir != "" {
-		maskSearchDirs = []string{servicesDir}
-	} else if systemMode || (!userMode && os.Getuid() == 0) {
-		maskSearchDirs = []string{"/etc/slinit.d", "/run/slinit.d", "/usr/local/lib/slinit.d", "/lib/slinit.d"}
-	} else {
-		maskSearchDirs = []string{offlineServicesDir("", false)}
-	}
+	maskSearchDirs = daemonSearchDirs(servicesDir, systemMode || (!userMode && os.Getuid() == 0))
 
 	if command == "list-unit-files" {
 		os.Exit(cmdListUnitFiles(os.Stdout, maskSearchDirs))
@@ -1471,7 +1465,7 @@ func cmdIsEnabled(dirs []string, from, name string) int {
 	}
 	var lastErr error
 	for _, d := range dirs {
-		if config.IsMaskFile(filepath.Join(d, stripServiceArg(name))) {
+		if maskedName(d, name) != "" {
 			say("masked") // as systemctl, exit 1
 			return 1
 		}
@@ -1568,6 +1562,10 @@ func cmdTryRestart(conn net.Conn, name string, pin, force, noWait bool) error {
 
 // offlineEnable creates a waits-for.d symlink (offline mode).
 func offlineEnable(svcDir, from, to string) error {
+	if p := maskedName(svcDir, to); p != "" {
+		// As systemctl: "Unit file is masked."
+		return fmt.Errorf("service '%s' is masked (%s); unmask it first", to, p)
+	}
 	link, from, err := offlineLinkPath(svcDir, from, to, true)
 	if err != nil {
 		return err
@@ -3204,6 +3202,9 @@ func buildRunBody(svcType, description string, cmdParts []string, slice, niceVal
 func runProperties(properties []string, haveSlice bool, w io.Writer) ([]string, error) {
 	var native, sdProps []string
 	for _, kv := range properties {
+		if k, _, ok := strings.Cut(kv, "="); !ok || k == "" {
+			return nil, fmt.Errorf("property %q is not NAME=VALUE", kv)
+		}
 		if c := kv[0]; c >= 'A' && c <= 'Z' {
 			sdProps = append(sdProps, kv)
 		} else {

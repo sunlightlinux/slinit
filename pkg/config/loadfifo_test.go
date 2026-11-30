@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -88,8 +89,9 @@ func writeFile(t *testing.T, path, body string) {
 	}
 }
 
-// A description or override that is a symlink to /dev/null still
-// reads as an empty file, as before.
+// An override that is a symlink to /dev/null still reads as an empty
+// file. A description that is one is a mask since 4.6.0 (slinitctl
+// mask), refused as a masked systemd unit is.
 func TestLoadServiceDevNullStillEmpty(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "svc"), "type = internal\n")
@@ -100,9 +102,10 @@ func TestLoadServiceDevNullStillEmpty(t *testing.T) {
 		t.Fatal(err)
 	}
 	dl := NewDirLoader(service.NewServiceSet(&testReloadLogger{}), []string{dir})
-	for _, name := range []string{"svc", "empty"} {
-		if _, err := dl.LoadService(name); err != nil {
-			t.Errorf("%s: %v", name, err)
-		}
+	if _, err := dl.LoadService("svc"); err != nil {
+		t.Errorf("svc with a /dev/null override: %v", err)
+	}
+	if _, err := dl.LoadService("empty"); !errors.Is(err, ErrServiceMasked) {
+		t.Errorf("a description linked to /dev/null is a mask: %v", err)
 	}
 }

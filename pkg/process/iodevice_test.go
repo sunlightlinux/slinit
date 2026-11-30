@@ -166,3 +166,12 @@ func TestUnescapeOctal(t *testing.T) {
 		t.Errorf("short escape: %q", got)
 	}
 }
+
+// systemd's BFQ_WEIGHT values.
+func TestBFQWeight(t *testing.T) {
+	for in, want := range map[uint64]uint64{1: 1, 50: 50, 100: 100, 1000: 181, 10000: 1000} {
+		if got := bfqWeight(in); got != want {
+			t.Errorf("bfqWeight(%d) = %d, want %d", in, got, want)
+		}
+	}
+}

@@ -85,3 +85,12 @@ func TestTmpfsOptions(t *testing.T) {
 		t.Errorf("flags %#x data %q, want %#x %q", flags, data, want, "size=1M,mode=0700")
 	}
 }
+
+func TestTmpfsOptionsNegation(t *testing.T) {
+	if flags, _ := tmpfsOptions("ro,rw,noexec,exec"); flags != uintptr(unix.MS_NOSUID|unix.MS_NODEV) {
+		t.Errorf("a later negation did not clear the flag: %#x", flags)
+	}
+	if flags, _ := tmpfsOptions("rw,ro"); flags&unix.MS_RDONLY == 0 {
+		t.Error("ro after rw is not read-only")
+	}
+}
