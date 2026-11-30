@@ -337,11 +337,26 @@ func copyAt(sdirfd int, sname string, sst *unix.Stat_t, dirfd int, name, path st
 		if err != nil {
 			return &os.PathError{Op: "open", Path: sname, Err: err}
 		}
-		in, _, err := regularFile(ifd, sname)
+		in, fst, err := regularFile(ifd, sname)
 		if err != nil {
 			return err
 		}
 		defer in.Close()
+		// The inode opened must be the one stat'ed: a file swapped in
+		// between (a user renaming their own file over a hard link to a
+		// root setuid binary, with fs.protected_hardlinks off) would
+		// otherwise be copied with the old one's owner and mode.
+		if fst.Dev != sst.Dev || fst.Ino != sst.Ino {
+			return fmt.Errorf("%s changed while being copied", path)
+		}
+		uid, gid = int(fst.Uid), int(fst.Gid)
+		if e.uid >= 0 {
+			uid = e.uid
+		}
+		if e.gid >= 0 {
+			gid = e.gid
+		}
+		perm = copyPerm(fst, uid, gid)
 		fd, err := unix.Openat(dirfd, name, unix.O_CREAT|unix.O_EXCL|unix.O_WRONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o600)
 		if err == unix.EEXIST {
 			return nil // merging: an existing file is kept
@@ -381,6 +396,10 @@ func copyAt(sdirfd int, sname string, sst *unix.Stat_t, dirfd int, name, path st
 		}
 		sd := os.NewFile(uintptr(sfd), sname)
 		defer sd.Close()
+		var dst unix.Stat_t
+		if err := unix.Fstat(sfd, &dst); err != nil || dst.Dev != sst.Dev || dst.Ino != sst.Ino {
+			return fmt.Errorf("%s changed while being copied", path)
+		}
 		names, err := sd.Readdirnames(-1)
 		if err != nil {
 			return err
