@@ -1,6 +1,8 @@
 package service
 
 import (
+	"errors"
+	"io/fs"
 	"reflect"
 	"testing"
 
@@ -17,8 +19,83 @@ func recordStartupWrites(t *testing.T) *[]cgWrite {
 		seen = append(seen, cgWrite{path, s.File, s.Value})
 		return nil
 	}
-	t.Cleanup(func() { writeStartupCgroup = old })
+	oldRead := readStartupCgroup
+	readStartupCgroup = func(string, string) ([]byte, error) {
+		return nil, errors.New("fake cgroup: unreadable") // retune as if it held the startup value
+	}
+	t.Cleanup(func() { writeStartupCgroup, readStartupCgroup = old, oldRead })
 	return &seen
+}
+
+// cgroupHolds makes the retune read content from every cgroup file.
+func cgroupHolds(content map[string]string) {
+	readStartupCgroup = func(_ string, file string) ([]byte, error) {
+		if c, ok := content[file]; ok {
+			return []byte(c), nil
+		}
+		return nil, fs.ErrNotExist
+	}
+}
+
+// A weight changed since the start (slinitctl set-property writes the
+// cgroup directly) is the operator's: the end of the boot leaves it,
+// and retunes only a weight still at its startup value. A missing knob
+// (no io controller) is skipped.
+func TestBootEndKeepsASetPropertyWeight(t *testing.T) {
+	seen := recordStartupWrites(t)
+	set, _ := newTestSet()
+	set.SetBootServiceName("boot")
+	rec := startupRec(t, set, "web")
+	rec.SetStartupCgroupSettings([]process.CgroupSetting{
+		{File: "cpu.weight", Value: "50"}, {File: "io.weight", Value: "10"},
+	})
+	rec.spawnCgroupSettings()
+	set.StartService(rec.self)
+
+	for _, c := range []struct {
+		name    string
+		content map[string]string
+		want    []cgWrite
+	}{
+		{"both at startup", map[string]string{"cpu.weight": "50\n", "io.weight": "default 10\n8:0 300\n"},
+			[]cgWrite{{"/sys/fs/cgroup/slinit/web", "cpu.weight", "200"}, {"/sys/fs/cgroup/slinit/web", "io.weight", "default 100"}}},
+		{"cpu set-property", map[string]string{"cpu.weight": "700\n", "io.weight": "default 10\n"},
+			[]cgWrite{{"/sys/fs/cgroup/slinit/web", "io.weight", "default 100"}}},
+		{"io set-property, no cpu", map[string]string{"io.weight": "default 900\n"}, nil},
+	} {
+		rec.spawnCgroupSettings()
+		cgroupHolds(c.content)
+		*seen = nil
+		set.retuneStartupCgroups(false, []Service{rec.self})
+		if !reflect.DeepEqual(*seen, c.want) {
+			t.Errorf("%s: writes %v, want %v", c.name, *seen, c.want)
+		}
+	}
+	// A shutdown puts the startup weight back over a set-property one.
+	cgroupHolds(map[string]string{"cpu.weight": "700\n", "io.weight": "default 900\n"})
+	*seen = nil
+	set.retuneStartupCgroups(true, []Service{rec.self})
+	if len(*seen) != 2 {
+		t.Errorf("shutdown writes %v, want both startup weights", *seen)
+	}
+}
+
+func TestWeightIs(t *testing.T) {
+	for _, c := range []struct {
+		content, file, value string
+		want                 bool
+	}{
+		{"50\n", "cpu.weight", "50", true},
+		{"500\n", "cpu.weight", "50", false},
+		{"default 10\n8:0 300\n", "io.weight", "10", true},
+		{"default 10\n", "io.weight", "default 10", true},
+		{"8:0 10\ndefault 100\n", "io.weight", "10", false},
+		{"", "cpu.weight", "50", false},
+	} {
+		if got := weightIs([]byte(c.content), c.file, c.value); got != c.want {
+			t.Errorf("weightIs(%q, %s, %s) = %v", c.content, c.file, c.value, got)
+		}
+	}
 }
 
 func startupRec(t *testing.T, set *ServiceSet, name string) *ServiceRecord {
@@ -133,7 +210,7 @@ func TestRetuneAfterReloadDropsStartup(t *testing.T) {
 	rec := startupRec(t, set, "web")
 	rec.SetStartupCgroupSettings([]process.CgroupSetting{{File: "io.weight", Value: "10"}})
 	rec.spawnCgroupSettings() // a start while booting
-	if !reflect.DeepEqual(rec.startupWritten, []string{"io.weight"}) {
+	if !reflect.DeepEqual(rec.startupWritten, []process.CgroupSetting{{File: "io.weight", Value: "10"}}) {
 		t.Fatalf("startupWritten = %v", rec.startupWritten)
 	}
 	set.StartService(rec.self)

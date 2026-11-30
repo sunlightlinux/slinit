@@ -1,0 +1,8 @@
+type = process
+depends-on: system-init
+# Running when the boot finishes, with a weight set-property changed
+# during the boot (early-setprop): the boot's end leaves that one.
+cgroup              = /sys/fs/cgroup/slinit/362-sp
+cgroup-cpu-weight   = 200
+startup-cpu-weight  = 50
+command = /bin/sh -c "exec sleep 600"

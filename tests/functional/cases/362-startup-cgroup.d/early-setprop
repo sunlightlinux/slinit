@@ -1,0 +1,4 @@
+type = scripted
+depends-on: early-sp
+# A real slinitctl set-property while the system still boots.
+command = /bin/sh -c "slinitctl --system set-property early-sp CPUWeight=700"

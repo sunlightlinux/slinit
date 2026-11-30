@@ -3170,9 +3170,13 @@ func applySetting(desc *ServiceDescription, setting, value string, op OperatorTy
 		if file == "cpu.weight" || file == "io.weight" {
 			// The kernel's range, checked here: a bad weight would
 			// otherwise fail only at the boot it was meant for.
-			if w, err := strconv.ParseUint(v, 10, 32); err != nil || w < 1 || w > 10000 {
+			w, err := strconv.ParseUint(v, 10, 32)
+			if err != nil || w < 1 || w > 10000 {
 				return fmt.Errorf("%s %q: a weight is 1..10000", setting, v)
 			}
+			// As the kernel prints it back ("050" reads "50"): the
+			// boot's end compares the cgroup's value with this one.
+			v = strconv.FormatUint(w, 10)
 		}
 		// A later line for the same knob replaces the earlier one.
 		kept := desc.StartupCgroups[:0]

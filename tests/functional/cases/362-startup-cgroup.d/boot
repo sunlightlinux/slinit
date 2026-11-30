@@ -2,4 +2,5 @@ type = internal
 depends-on: system-init
 waits-for: early-probe
 waits-for: early-svc
+waits-for: early-setprop
 waits-for: test-runner

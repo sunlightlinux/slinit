@@ -381,9 +381,10 @@ type ServiceRecord struct {
 	// system boots or shuts down (startup.go).
 	startupCgroupSettings []process.CgroupSetting
 	// startupWritten: the retunable knobs (startup.go) this service's
-	// cgroup got a startup value for, kept so a reload that drops the
-	// startup-* line still gives the steady value back.
-	startupWritten []string
+	// cgroup got a startup value for, and the value, kept so a reload
+	// that drops the startup-* line still gives the steady value back,
+	// and so a weight changed since (set-property) is left alone.
+	startupWritten []process.CgroupSetting
 	// delegate: hand the service's own cgroup subtree to the service, for
 	// payloads that manage cgroups themselves. delegateControllers names
 	// which controllers; empty means whatever the parent can offer.

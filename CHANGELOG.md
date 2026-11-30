@@ -164,6 +164,8 @@ description linked to /dev/null is a mask (see Changed), and
   are retuned, as systemd's manager_invalidate_startup_units does; the
   memory values, as there, are written only when a service starts. A
   service started after the boot gets the steady values from the start.
+  A weight `slinitctl set-property` changed during the boot is kept
+  when the boot ends.
 - **Per-device io limits**: `cgroup-io-read-bandwidth-max`,
   `-write-bandwidth-max`, `-read-iops-max`, `-write-iops-max`,
   `cgroup-io-device-weight` and `cgroup-io-device-latency-target`, and

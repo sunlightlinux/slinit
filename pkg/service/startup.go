@@ -3,7 +3,10 @@ package service
 import (
 	"errors"
 	"io/fs"
+	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/sunlightlinux/slinit/pkg/process"
 )
@@ -73,7 +76,7 @@ func (sr *ServiceRecord) spawnCgroupSettings() []process.CgroupSetting {
 		sr.startupWritten = sr.startupWritten[:0]
 		for _, s := range sr.startupCgroupSettings {
 			if retunable[s.File] {
-				sr.startupWritten = append(sr.startupWritten, s.File)
+				sr.startupWritten = append(sr.startupWritten, s)
 			}
 		}
 		return append(out, sr.startupCgroupSettings...)
@@ -126,9 +129,34 @@ func (sr *ServiceRecord) steadyValue(file string) string {
 	return v
 }
 
-// writeStartupCgroup is the write retuneStartupCgroups makes; tests
-// record it, having no writable /sys/fs/cgroup.
-var writeStartupCgroup = process.WriteCgroupSetting
+// writeStartupCgroup is the write retuneStartupCgroups makes and
+// readStartupCgroup the read; tests fake both, having no writable
+// /sys/fs/cgroup.
+var (
+	writeStartupCgroup = process.WriteCgroupSetting
+	readStartupCgroup  = func(cg, file string) ([]byte, error) {
+		return os.ReadFile(filepath.Join(cg, file))
+	}
+)
+
+// weightIs reports whether a cpu.weight or io.weight file's content
+// holds the weight value (an io.weight value may be "default N", the
+// file always reads "default N" plus one line per device).
+func weightIs(content []byte, file, value string) bool {
+	want := strings.TrimPrefix(value, "default ")
+	for _, line := range strings.Split(string(content), "\n") {
+		line = strings.TrimSpace(line)
+		if file == "io.weight" {
+			w, ok := strings.CutPrefix(line, "default ")
+			if !ok {
+				continue
+			}
+			line = w
+		}
+		return line == want
+	}
+	return false
+}
 
 // retuneStartupCgroups changes the weights of every running service in
 // svcs with startup-* values: to those values (startup, a shutdown
@@ -136,6 +164,14 @@ var writeStartupCgroup = process.WriteCgroupSetting
 // also covers a weight a start wrote and a reload has since dropped the
 // startup-* line for. Best effort, as applySteadyStateCgroup: a write
 // that fails is logged.
+//
+// Back to steady writes a weight only while the cgroup still holds the
+// startup value: one that differs was changed since, by slinitctl
+// set-property (which writes the cgroup directly, as systemctl
+// set-property --runtime), and that is the value the operator wants
+// once the boot is over, as systemd's CPUWeight= from a runtime drop-in
+// takes over from StartupCPUWeight=. A shutdown puts the startup weight
+// back regardless, as systemd's MANAGER_STOPPING does.
 func (ss *ServiceSet) retuneStartupCgroups(startup bool, svcs []Service) {
 	for _, svc := range svcs {
 		rec := svc.Record()
@@ -157,16 +193,30 @@ func (ss *ServiceSet) retuneStartupCgroups(startup bool, svcs []Service) {
 				}
 			}
 		} else {
-			files := append([]string(nil), rec.startupWritten...)
+			// The startup value each weight should still hold: the
+			// one a start wrote, or for a service started before the
+			// startup-* line was loaded, the configured one.
+			held := append([]process.CgroupSetting(nil), rec.startupWritten...)
 			for _, s := range rec.startupCgroupSettings {
-				if retunable[s.File] && !slices.Contains(files, s.File) {
-					files = append(files, s.File)
+				if retunable[s.File] && !slices.ContainsFunc(held, func(h process.CgroupSetting) bool { return h.File == s.File }) {
+					held = append(held, s)
 				}
 			}
-			for _, f := range files {
-				if v := rec.steadyValue(f); v != "" {
-					writes = append(writes, process.CgroupSetting{File: f, Value: v})
+			for _, h := range held {
+				v := rec.steadyValue(h.File)
+				if v == "" {
+					continue
 				}
+				cur, err := readStartupCgroup(cg, h.File)
+				if errors.Is(err, fs.ErrNotExist) {
+					continue // no such controller: nothing to retune
+				}
+				if err == nil && !weightIs(cur, h.File, h.Value) {
+					// Changed since the start: set-property, or a
+					// steady value already there. Leave it.
+					continue
+				}
+				writes = append(writes, process.CgroupSetting{File: h.File, Value: v})
 			}
 			rec.startupWritten = nil
 		}

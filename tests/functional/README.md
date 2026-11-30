@@ -491,7 +491,7 @@ green shards. Run it yourself after touching anything in `lib/`.
 | 359 | tmpfiles-remove | as root, `--remove` empties a `D` directory keeping its owner and mode, the `x` path, a sticky file and a tmpfs mounted inside, removes `R`/`r`, leaves a `!` line without `--boot` and creates nothing; `--create --remove --boot` empties, then creates (fails on 4.5: `--remove` refused, exit 2) |
 | 360 | detect-virt-cvm | `slinit-detect-virt --cvm` says `none` (exit 1) on plain QEMU, `--list-cvm` prints systemd's table, `condition-security = cvm` skips a service and `!cvm` runs one (fails on 4.5: unknown option, unknown security framework) |
 | 361 | tmpfiles-clean | as root, `--clean` with an `mM:` Age removes the old file and the old directory below a `d` line, keeps new ones, the `x` path and with `~` the first level, puts the directory's mtime back, ignores a second `d` line for the same path, and `--dry-run` names the directory (fails on 4.5: `--clean` refused, exit 2) |
-| 362 | startup-cgroup | a scripted service in the boot set sees `startup-cpu-weight`/`startup-memory-high` in its cgroup (50, 64M); a process service running when the boot finishes gets `cgroup-cpu-weight` 200 back and keeps its startup `memory.high`; one started after the boot gets its steady weight (fails on 4.5: unknown setting) |
+| 362 | startup-cgroup | a scripted service in the boot set sees `startup-cpu-weight`/`startup-memory-high` in its cgroup (50, 64M); a process service running when the boot finishes gets `cgroup-cpu-weight` 200 back and keeps its startup `memory.high`; one started after the boot gets its steady weight; a weight `slinitctl set-property` changed during the boot (700) is kept at the boot's end (fails on 4.5: unknown setting) |
 
 ## How It Works
 

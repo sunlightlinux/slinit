@@ -3816,8 +3816,12 @@ mounted at `/run/credentials/<name>/`).
     boot and when the boot ends, so a **cgroup** path shared with
     another service gets that default too. Only a cgroup of the service's own
     (**slice** or **cgroup**) is written: in the shared default cgroup
-    the startup values are not applied. A **slinitctl set-property** of
-    the same knob is overwritten by the retune. A system with no boot
+    the startup values are not applied. A weight that **slinitctl
+    set-property** changed during the boot is kept when the boot ends
+    (only a weight still at its startup value is retuned, so one set
+    to exactly the startup value is retuned too), as systemd's
+    runtime **CPUWeight=** takes over then; a shutdown writes the
+    startup weight over it, as systemd does. A system with no boot
     service (a container) has no boot phase: the values then hold only
     during a shutdown. The same holds for the settings below.
 

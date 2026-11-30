@@ -10,7 +10,7 @@ func TestStartupCgroupDirectives(t *testing.T) {
 	desc, err := Parse(strings.NewReader(`type = process
 command = /bin/true
 startup-cpu-weight = 20
-startup-io-weight = 30
+startup-io-weight = 030
 startup-memory-high = 1G
 startup-memory-low = 0
 startup-memory-max = max
@@ -21,7 +21,7 @@ startup-cpu-weight = 25
 		t.Fatal(err)
 	}
 	want := []CgroupSetting{
-		{File: "io.weight", Value: "30"},
+		{File: "io.weight", Value: "30"}, // as the kernel prints it: the boot's end compares
 		{File: "memory.high", Value: "1G"},
 		{File: "memory.low", Value: "0"},
 		{File: "memory.max", Value: "max"},
