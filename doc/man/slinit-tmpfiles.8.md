@@ -55,16 +55,24 @@ truncate (as **F**), **w** append, and **L** replace an existing file or
 symlink (never a directory); **~** Base64-decodes the argument of **f**,
 **F** and **w**; **!** (boot only) is applied, as this tool runs at boot;
 **=** and **$** are accepted and have no effect; **^** (a credential) is
-not available, and the line is skipped with a message.
+not available, and the line is skipped with a message; **L?** skips the
+link when its target does not exist. **-** covers the create pass, not
+**r** and **R**.
 
-*PATH* and the argument of **L** and **C** may carry systemd's
-specifiers (since 4.6.0): **%a** (architecture), **%b** (boot ID),
-**%m** (machine ID), **%H**, **%l** (host name, short), **%v** (kernel
+*PATH* and the argument of **L**, **C**, **f**, **F** and **w** (after
+its escapes) may carry systemd's specifiers (since 4.6.0): **%a**
+(architecture), **%b** (boot ID), **%m** (machine ID), **%H**, **%l**
+(host name, short), **%q** (pretty host name), **%D** (*/usr/share*), **%v** (kernel
 release), **%o**, **%w**, **%W**, **%B**, **%M**, **%A** (os-release
 fields), **%t** (*/run*), **%S** (*/var/lib*), **%C** (*/var/cache*),
 **%L** (*/var/log*), **%T** (*/tmp*), **%V** (*/var/tmp*), **%h**
 (*/root*), **%u**, **%g** (*root*), **%U**, **%G** (*0*) and **%%**. An
-unknown specifier makes the file fail to parse.
+unknown specifier fails its line; a machine or boot ID that does not
+exist yet (a first boot) skips its line with a message.
+
+A line that does not parse is reported and counted as a failure, and the
+rest of its file still applies (since 4.6.0; before, the whole file was
+skipped).
 
 For **f**, **F** and **w**, *ARG* may contain C-style escapes: **\\a**,
 **\\b**, **\\f**, **\\n**, **\\r**, **\\t**, **\\v**, **\\\\**,
@@ -123,9 +131,12 @@ Supported types:
     *path* does not exist or is an empty directory (**C+** merges into
     one with content): a file, or a tree with its files, directories and
     symlinks (devices, FIFOs and sockets are left out), symlinks
-    recreated and never followed. Ownership is the source's unless the
-    line names one; a given *mode* is set on *path* afterwards. A missing
-    source skips the line.
+    recreated and never followed, both trees walked by descriptor. Only
+    what the copy creates is given an owner and mode: a directory merged
+    into, and a name already taken, keep theirs. Ownership is the
+    source's unless the line names one, and a copy given another owner
+    loses setuid and setgid. The line's owner and *mode* (with **:** and
+    **~**) are set on *path* afterwards. A missing source skips the line.
 
 **x**, **X** *path* (since 4.6.0)
 :   Exclusions from the age-based cleanup, which is not performed:
