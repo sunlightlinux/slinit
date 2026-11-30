@@ -313,7 +313,7 @@ type sessionRequest struct {
 	Properties                    []Property
 	ExtraDeviceAccess             []string
 	// callerPID stands in for a PID of 0, D-Bus's "the caller". Asked
-	// under sessionMu; nil leaves a 0 as it is.
+	// before sessionMu is taken; nil leaves a 0 as it is.
 	callerPID func() (uint32, bool)
 }
 
@@ -345,14 +345,16 @@ func (m *manager) createSession(req sessionRequest) (SessionRecord, *dbus.Error)
 	if lerr != nil {
 		return SessionRecord{}, lerr
 	}
-	sessionMu.Lock()
-	defer sessionMu.Unlock()
-
+	// A round trip to the bus daemon, so not under sessionMu: a daemon
+	// that stopped answering would hold every session operation with it
+	// (busemit.go).
 	if pid == 0 && req.callerPID != nil {
 		if callerPID, ok := req.callerPID(); ok {
 			pid = callerPID
 		}
 	}
+	sessionMu.Lock()
+	defer sessionMu.Unlock()
 
 	// Refused as systemd-logind refuses them (logind-dbus.c, 87da7901bb),
 	// for the same reasons; see busyReason.
@@ -1328,7 +1330,7 @@ func (m *manager) sendSessionLock(id string, lock bool) {
 		name = "Lock"
 	}
 	m.dbgf("session %s: emitting %s", id, name)
-	_ = m.conn.Emit(sessionPath(id), sessionIface+"."+name)
+	_ = m.emit(sessionPath(id), sessionIface+"."+name)
 }
 
 // TerminateSession is Manager.TerminateSession: the session's processes

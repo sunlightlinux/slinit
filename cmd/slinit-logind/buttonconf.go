@@ -411,9 +411,7 @@ func (m *manager) emitSecureAttentionKey(seat string) {
 		return
 	}
 	path := dbus.ObjectPath("/org/freedesktop/login1/seat/" + seat)
-	if err := m.conn.Emit(dbus.ObjectPath(objPath), iface+".SecureAttentionKey", seat, path); err != nil {
-		fmt.Fprintf(os.Stderr, "slinit-logind: emitting SecureAttentionKey: %v\n", err)
-	}
+	m.emit(dbus.ObjectPath(objPath), iface+".SecureAttentionKey", seat, path)
 }
 
 // actionInhibitClass is the block-lock class an action is held back by.

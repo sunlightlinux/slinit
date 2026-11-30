@@ -856,6 +856,20 @@ before calling anything, and treat a missing response as the daemon
 being absent, which drops them into degraded modes with broken menus
 and no power controls.
 
+## A bus daemon that stops reading
+
+Since 4.10.0 signals (*SessionNew*, *UserRemoved*, *PropertiesChanged*,
+*PrepareForSleep* and the rest) are queued and written by one sender, in
+the order they happened; a login, a logout or a VT switch does not wait
+for them to be written. While the bus daemon is not reading (stopped,
+hung, swamped) the queue holds 1024 of them on top of what the kernel
+buffers for the socket, and the rest are dropped and counted: the daemon
+logs once when it starts dropping and once, with the count, when the bus
+reads again. A client that missed signals sees the current state with
+*GetAll* or a *List...* call. Before 4.10.0 the first signal that no
+longer fit in the socket held every session operation until the bus
+daemon read again, the Varlink ones included.
+
 ## Who may call what
 
 Since 3.15.0 each call is checked against the caller's uid, with the

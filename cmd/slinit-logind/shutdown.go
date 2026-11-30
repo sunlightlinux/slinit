@@ -114,10 +114,10 @@ func (m *manager) announceShutdown(preparing bool, kind string) {
 	if m.conn == nil {
 		return
 	}
-	_ = m.conn.Emit(dbus.ObjectPath(objPath), iface+".PrepareForShutdownWithMetadata",
+	_ = m.emit(dbus.ObjectPath(objPath), iface+".PrepareForShutdownWithMetadata",
 		preparing, shutdownMetadata(kind))
-	_ = m.conn.Emit(dbus.ObjectPath(objPath), iface+".PrepareForShutdown", preparing)
-	_ = m.conn.Emit(dbus.ObjectPath(objPath),
+	_ = m.emit(dbus.ObjectPath(objPath), iface+".PrepareForShutdown", preparing)
+	_ = m.emit(dbus.ObjectPath(objPath),
 		"org.freedesktop.DBus.Properties.PropertiesChanged",
 		iface,
 		map[string]dbus.Variant{

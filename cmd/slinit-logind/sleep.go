@@ -143,8 +143,8 @@ func (m *manager) announceSleep(preparing bool) {
 	if m.conn == nil {
 		return
 	}
-	_ = m.conn.Emit(dbus.ObjectPath(objPath), iface+".PrepareForSleep", preparing)
-	_ = m.conn.Emit(dbus.ObjectPath(objPath),
+	_ = m.emit(dbus.ObjectPath(objPath), iface+".PrepareForSleep", preparing)
+	_ = m.emit(dbus.ObjectPath(objPath),
 		"org.freedesktop.DBus.Properties.PropertiesChanged",
 		iface,
 		map[string]dbus.Variant{"PreparingForSleep": dbus.MakeVariant(preparing)},

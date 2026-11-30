@@ -17,13 +17,11 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"reflect"
 	"strconv"
 	"strings"
 	"sync/atomic"
 
 	"github.com/godbus/dbus/v5"
-	"github.com/godbus/dbus/v5/prop"
 	"golang.org/x/sys/unix"
 )
 
@@ -135,7 +133,7 @@ func (m *manager) setSessionPropIfChanged(id, name string, value any) {
 // seat0 answered "no sessions, none active" while two were running.
 func (m *manager) refreshSeatProps(recs []SessionRecord) {
 	m.mu.RLock()
-	seats := make(map[string]*prop.Properties, len(m.seatProps))
+	seats := make(map[string]*busProps, len(m.seatProps))
 	for id, p := range m.seatProps {
 		seats[id] = p
 	}
@@ -163,7 +161,7 @@ func (m *manager) refreshSeatProps(recs []SessionRecord) {
 // Display is the user's first session, as userTupleSession picks it.
 func (m *manager) refreshUserProps(recs []SessionRecord) {
 	m.mu.RLock()
-	users := make(map[uint32]*prop.Properties, len(m.userProps))
+	users := make(map[uint32]*busProps, len(m.userProps))
 	for uid, p := range m.userProps {
 		users[uid] = p
 	}
@@ -200,11 +198,8 @@ func userState(recs []SessionRecord, uid uint32) string {
 	return "online"
 }
 
-func setPropIfChanged(props *prop.Properties, iface, name string, value any) {
-	if reflect.DeepEqual(props.GetMust(iface, name), value) {
-		return
-	}
-	props.SetMust(iface, name, value)
+func setPropIfChanged(props *busProps, iface, name string, value any) {
+	props.setIfChanged(iface, name, value)
 }
 
 // watchActiveVT follows VT switches for the life of the daemon.

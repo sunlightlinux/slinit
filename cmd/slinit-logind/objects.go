@@ -61,7 +61,7 @@ type SessionRef struct {
 // with InterfaceNotFound for empty iface. Wrapping is cheaper than
 // forking godbus's prop package.
 type propsWrapper struct {
-	props   *prop.Properties
+	props   *busProps
 	primary string
 	// session is set on a session's object: its writable hints are the
 	// owner's to set, as SetIdleHint and SetLockedHint are.
@@ -111,7 +111,7 @@ func (p *propsWrapper) Set(sender dbus.Sender, iface, property string, newVal db
 // right after each register* helper.
 //
 // session names the session the object belongs to, "" for a user or seat.
-func (m *manager) exportPropsWrapper(path dbus.ObjectPath, props *prop.Properties, primary, session string) {
+func (m *manager) exportPropsWrapper(path dbus.ObjectPath, props *busProps, primary, session string) {
 	w := &propsWrapper{props: props, primary: primary, session: session, m: m}
 	_ = m.conn.Export(w, path, "org.freedesktop.DBus.Properties")
 }
@@ -120,11 +120,11 @@ func (m *manager) exportPropsWrapper(path dbus.ObjectPath, props *prop.Propertie
 // later write can update a value and emit PropertiesChanged.
 // prop.Export hands the handle back once and we used to drop it, which
 // froze every property at its creation-time value.
-func (m *manager) rememberSessionProps(id string, props *prop.Properties) {
+func (m *manager) rememberSessionProps(id string, props *busProps) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.sessionProps == nil {
-		m.sessionProps = map[string]*prop.Properties{}
+		m.sessionProps = map[string]*busProps{}
 	}
 	m.sessionProps[id] = props
 }
@@ -293,7 +293,7 @@ func (m *manager) registerSessionObject(rec SessionRecord) {
 			Emit:     emit,
 		}
 	}
-	props, err := prop.Export(m.conn, path, propsSpec)
+	props, err := m.exportProps(path, propsSpec)
 	if err != nil {
 		return
 	}
@@ -327,7 +327,7 @@ func (m *manager) registerSessionObject(rec SessionRecord) {
 
 	// Fire SessionNew on the Manager. Wire signature per systemd:
 	// (session_id: s, object_path: o).
-	_ = m.conn.Emit(dbus.ObjectPath(objPath),
+	_ = m.emit(dbus.ObjectPath(objPath),
 		iface+".SessionNew", rec.ID, path)
 }
 
@@ -339,7 +339,7 @@ func (m *manager) unregisterSessionObject(id string) {
 	_ = m.conn.Export(nil, path, sessionIface)
 	_ = m.conn.Export(nil, path, "org.freedesktop.DBus.Properties")
 	_ = m.conn.Export(nil, path, "org.freedesktop.DBus.Introspectable")
-	_ = m.conn.Emit(dbus.ObjectPath(objPath),
+	_ = m.emit(dbus.ObjectPath(objPath),
 		iface+".SessionRemoved", id, path)
 }
 
@@ -372,7 +372,7 @@ func (m *manager) registerUserObject(rec UserRecord) {
 	path := userPath(rec.UID)
 
 	propsSpec := m.userPropsSpec(rec)
-	props, err := prop.Export(m.conn, path, propsSpec)
+	props, err := m.exportProps(path, propsSpec)
 	if err != nil {
 		return
 	}
@@ -380,7 +380,7 @@ func (m *manager) registerUserObject(rec UserRecord) {
 	// the user's sessions come and go.
 	m.mu.Lock()
 	if m.userProps == nil {
-		m.userProps = map[uint32]*prop.Properties{}
+		m.userProps = map[uint32]*busProps{}
 	}
 	m.userProps[rec.UID] = props
 	m.mu.Unlock()
@@ -401,7 +401,7 @@ func (m *manager) registerUserObject(rec UserRecord) {
 	}
 	_ = m.conn.Export(introspect.NewIntrospectable(node), path,
 		"org.freedesktop.DBus.Introspectable")
-	_ = m.conn.Emit(dbus.ObjectPath(objPath),
+	_ = m.emit(dbus.ObjectPath(objPath),
 		iface+".UserNew", rec.UID, path)
 }
 
@@ -414,7 +414,7 @@ func (m *manager) unregisterUserObject(uid uint32) {
 	_ = m.conn.Export(nil, path, userIface)
 	_ = m.conn.Export(nil, path, "org.freedesktop.DBus.Properties")
 	_ = m.conn.Export(nil, path, "org.freedesktop.DBus.Introspectable")
-	_ = m.conn.Emit(dbus.ObjectPath(objPath),
+	_ = m.emit(dbus.ObjectPath(objPath),
 		iface+".UserRemoved", uid, path)
 }
 
@@ -475,7 +475,7 @@ func (m *manager) ensureSeat(id string) {
 	path := seatPath(id)
 
 	propsSpec := m.seatPropsSpec(id)
-	props, err := prop.Export(m.conn, path, propsSpec)
+	props, err := m.exportProps(path, propsSpec)
 	if err != nil {
 		return
 	}
@@ -483,7 +483,7 @@ func (m *manager) ensureSeat(id string) {
 	// sessions come, go and switch VTs.
 	m.mu.Lock()
 	if m.seatProps == nil {
-		m.seatProps = map[string]*prop.Properties{}
+		m.seatProps = map[string]*busProps{}
 	}
 	m.seatProps[id] = props
 	m.mu.Unlock()
@@ -504,7 +504,7 @@ func (m *manager) ensureSeat(id string) {
 	}
 	_ = m.conn.Export(introspect.NewIntrospectable(node), path,
 		"org.freedesktop.DBus.Introspectable")
-	_ = m.conn.Emit(dbus.ObjectPath(objPath),
+	_ = m.emit(dbus.ObjectPath(objPath),
 		iface+".SeatNew", id, path)
 }
 

@@ -256,7 +256,7 @@ func (m *manager) publishIdle(recs []SessionRecord) {
 	m.lastIdle = idleProps{idle, real}
 	m.mu.Unlock()
 	if moved && m.conn != nil {
-		_ = m.conn.Emit(dbus.ObjectPath(objPath),
+		_ = m.emit(dbus.ObjectPath(objPath),
 			"org.freedesktop.DBus.Properties.PropertiesChanged",
 			iface,
 			map[string]dbus.Variant{

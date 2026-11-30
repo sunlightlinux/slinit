@@ -49,7 +49,6 @@ import (
 	"time"
 
 	"github.com/godbus/dbus/v5"
-	"github.com/godbus/dbus/v5/prop"
 
 	"github.com/sunlightlinux/slinit/pkg/dbusservice"
 	"github.com/sunlightlinux/slinit/pkg/polkit"
@@ -130,6 +129,11 @@ type manager struct {
 	mu   sync.RWMutex
 	conn *dbus.Conn
 
+	// emitter queues the signals for m.conn (busemit.go); made on
+	// first use.
+	emitOnce sync.Once
+	emitter  *busEmitter
+
 	// userMgrs: the per-user service managers' pending stops
 	// (usermanager.go).
 	userMgrs userManagers
@@ -163,15 +167,15 @@ type manager struct {
 	// sessionProps holds each exported session's property table so a
 	// later SetLockedHint / SetIdleHint can write through it and emit
 	// PropertiesChanged. Guarded by mu like the rest of the struct.
-	sessionProps map[string]*prop.Properties
+	sessionProps map[string]*busProps
 
 	// seatProps is the same for seats: ActiveSession and Sessions move
 	// with every session change and VT switch (see vt.go).
-	seatProps map[string]*prop.Properties
+	seatProps map[string]*busProps
 
 	// userProps is the same for users: Sessions, Display and State move
 	// as the user's sessions come and go.
-	userProps map[uint32]*prop.Properties
+	userProps map[uint32]*busProps
 
 	// preparingForSleep backs the PreparingForSleep property while a
 	// sleep handshake is in flight. Guarded by mu.

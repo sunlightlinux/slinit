@@ -217,7 +217,7 @@ func (m *manager) scheduledShutdownChanged() {
 		return
 	}
 	sched, _ := queryScheduled()
-	_ = m.conn.Emit(dbus.ObjectPath(objPath),
+	_ = m.emit(dbus.ObjectPath(objPath),
 		"org.freedesktop.DBus.Properties.PropertiesChanged",
 		iface, map[string]dbus.Variant{"ScheduledShutdown": dbus.MakeVariant(sched)}, []string{})
 }

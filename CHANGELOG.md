@@ -54,6 +54,19 @@ verified with `git tag -v`.
 
 ### Fixed
 
+- **slinit-logind stopped every login and logout while the bus daemon
+  was not reading.** Signals were written to the bus socket from inside
+  the session lock, with no deadline; once dbus-daemon stopped reading
+  (stopped, hung, swamped) the socket's buffer was full after about 230
+  signals, some 38 logins and logouts, and the next write held the lock
+  until it read again, so a Varlink `CreateSession`, which needs no bus,
+  waited too. Signals now go out through one sender with a bounded queue
+  (1024), in order; when it is full they are dropped, counted and logged.
+  With dbus-daemon stopped, 2000 Varlink logins and logouts in a row all
+  complete, and signals flow again once it reads. The bus daemon's
+  `GetConnectionUnixProcessID`, asked for a D-Bus `CreateSession` with
+  PID 0, is no longer asked under the lock either. slinit-logind(8),
+  "A bus daemon that stops reading".
 - **slinit-logind wrote a session's start in seconds where sd-login
   reads microseconds**, so `sd_session_get_start_time()` answered a date
   in January 1970; `REALTIME=` in `/run/systemd/sessions/<id>` is now in
