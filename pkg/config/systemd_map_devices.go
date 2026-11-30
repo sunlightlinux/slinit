@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/sunlightlinux/slinit/pkg/bpfdev"
+	"github.com/sunlightlinux/slinit/pkg/bpfbind"
 	"github.com/sunlightlinux/slinit/pkg/bpfip"
 )
 
@@ -34,6 +35,8 @@ func init() {
 	registerService("DeviceAllow", sdRule{custom: mapDeviceAllow})
 	registerService("IPAddressAllow", sdRule{custom: mapIPAddressList})
 	registerService("IPAddressDeny", sdRule{custom: mapIPAddressList})
+	registerService("SocketBindAllow", sdRule{custom: mapSocketBind})
+	registerService("SocketBindDeny", sdRule{custom: mapSocketBind})
 	registerFinisher(finishDeviceFilter)
 	registerUnit("RequiresMountsFor", sdRule{custom: mapRequiresMountsFor})
 }
@@ -90,11 +93,37 @@ func mapIPAddressList(cfg *SystemdConfig, key, val string) []SystemdWarning {
 	return warns
 }
 
+// mapSocketBind: SocketBindAllow= / SocketBindDeny= onto
+// socket-bind-allow / -deny (pkg/bpfbind); each assignment adds one
+// rule, an empty one clears. systemd skips a rule it cannot parse. A
+// skipped allow rule only refuses more; a skipped deny rule would let
+// through what the unit meant to refuse, so that refuses the unit.
+func mapSocketBind(cfg *SystemdConfig, key, val string) []SystemdWarning {
+	slinitKey := "socket-bind-allow"
+	if key == "SocketBindDeny" {
+		slinitKey = "socket-bind-deny"
+	}
+	v := strings.TrimSpace(trimQuotes(val))
+	if v == "" {
+		cfg.dropMapped(slinitKey)
+		return nil
+	}
+	if _, err := bpfbind.Parse(v); err != nil {
+		if key == "SocketBindDeny" {
+			cfg.errs = append(cfg.errs, fmt.Sprintf("%s=%s confines the service, and slinit cannot apply it (%v)", key, val, err))
+			return nil
+		}
+		return []SystemdWarning{{"WARN", fmt.Sprintf("%s: %v; skipped, as systemd skips it", key, err)}}
+	}
+	cfg.mapped = append(cfg.mapped, kvPair{slinitKey, v})
+	return nil
+}
+
 // finishDeviceFilter gives a unit with a device or IP filter a cgroup
 // of its own.
 func finishDeviceFilter(cfg *SystemdConfig) []SystemdWarning {
 	any := false
-	for _, k := range []string{"device-allow", "ip-address-allow", "ip-address-deny"} {
+	for _, k := range []string{"device-allow", "ip-address-allow", "ip-address-deny", "socket-bind-allow", "socket-bind-deny"} {
 		if _, ok := cfg.hasMapped(k); ok {
 			any = true
 		}
@@ -112,7 +141,7 @@ func finishDeviceFilter(cfg *SystemdConfig) []SystemdWarning {
 		return nil
 	}
 	cfg.setMapped("slice", "system.slice")
-	return []SystemdWarning{{"NOTE", "slice = system.slice: the device and IP filters go on a cgroup of the " +
+	return []SystemdWarning{{"NOTE", "slice = system.slice: the device, IP and bind filters go on a cgroup of the " +
 		"service's own, which systemd gives every service under system.slice"}}
 }
 

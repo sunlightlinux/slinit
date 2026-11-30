@@ -426,8 +426,8 @@ func secFinishNamespaces(cfg *SystemdConfig, s *secState) []SystemdWarning {
 			// systemd refuses PrivatePIDs= with Type=forking, and so
 			// does slinit's loader: the daemon would die with the
 			// namespace when the launcher exits.
-			warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("%s=%s with Type=forking ignored: the daemon would "+
-				"be killed with its PID namespace when the launcher exits (systemd refuses it too)", s.pids.key, s.pids.val)})
+			secRefuse(cfg, s.pids.key, s.pids.val, fmt.Errorf("not with Type=forking, which systemd refuses too: "+
+				"the daemon would be killed with its PID namespace when the launcher exits"))
 		} else {
 			// A PID namespace with a /proc of its own, as systemd
 			// mounts one (MountAPIVFS= is implied).
@@ -611,9 +611,16 @@ func secFinish(cfg *SystemdConfig) []SystemdWarning {
 	warns = append(warns, secFinishLSM(cfg, s)...)
 	if strings.TrimSpace(cfg.chroot) != "" {
 		// MountAPIVFS= defaults to yes with RootDirectory=
-		// (exec_context_get_effective_mount_apivfs).
-		if _, ok := cfg.hasMapped("mount-api-vfs"); !ok {
+		// (exec_context_get_effective_mount_apivfs). Not with
+		// PrivateDevices=, though: systemd's private /dev wins over the
+		// API bind of the host's, and slinit's mount-api-vfs would
+		// bind the host's whole /dev, disks included, into the jail.
+		_, pd := cfg.hasMapped("private-devices")
+		if v, ok := cfg.hasMapped("mount-api-vfs"); !ok && !pd {
 			cfg.setMapped("mount-api-vfs", "yes")
+		} else if ok && pd && v == "yes" {
+			cfg.errs = append(cfg.errs, fmt.Sprintf("MountAPIVFS=yes with PrivateDevices= and RootDirectory=%s: "+
+				"slinit would bind the host's whole /dev into the jail where systemd mounts a private one", cfg.chroot))
 		}
 		if v, ok := cfg.hasMapped("bind-paths"); ok {
 			// slinit-runner makes the bind mounts on host paths
@@ -639,7 +646,8 @@ func secFinish(cfg *SystemdConfig) []SystemdWarning {
 			cfg.capBounding.mask &^= 1<<process.CapMknod | 1<<process.CapSysRawio
 			warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("PrivateDevices= with RootDirectory=%s: slinit "+
 				"cannot build a private /dev inside a chroot, so the service sees the jail's own /dev (keep only "+
-				"the pseudo devices there); CAP_MKNOD and CAP_SYS_RAWIO are still dropped", cfg.chroot)})
+				"the pseudo devices there), and no API file systems are mounted in the jail (MountAPIVFS=): its "+
+				"own /proc and /sys too; CAP_MKNOD and CAP_SYS_RAWIO are still dropped", cfg.chroot)})
 		}
 	}
 	return warns
@@ -696,6 +704,12 @@ func secFinishDynamicUser(cfg *SystemdConfig, s *secState) []SystemdWarning {
 // systemd, only does something with RootDirectory=; an explicit no is
 // kept, so secFinish does not turn it on for the chroot.
 func secMountAPIVFS(cfg *SystemdConfig, key, val string) []SystemdWarning {
+	// A tristate in systemd: empty is back to auto, on with
+	// RootDirectory=.
+	if strings.TrimSpace(secValue(val)) == "" {
+		cfg.dropMapped("mount-api-vfs")
+		return nil
+	}
 	on, err := secBool(secValue(val))
 	if err != nil {
 		return []SystemdWarning{{"WARN", fmt.Sprintf("[Service] %s=%s ignored: %v", key, val, err)}}

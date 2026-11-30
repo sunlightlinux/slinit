@@ -318,9 +318,14 @@ type ServiceRecord struct {
 	// each start (process.applyIPFilter).
 	ipAddressAllow []string
 	ipAddressDeny  []string
-	// hadDeviceFilter / hadIPFilter: a filter was configured at some
-	// start, so one may be attached to the cgroup still.
-	hadDeviceFilter, hadIPFilter bool
+	// socketBindAllow / socketBindDeny: the cgroup bind filter, attached
+	// at each start (process.applyBindFilter).
+	socketBindAllow []string
+	socketBindDeny  []string
+	// hadDeviceFilter / hadIPFilter / hadBindFilter: a filter was
+	// configured at some start, so one may be attached to the cgroup
+	// still.
+	hadDeviceFilter, hadIPFilter, hadBindFilter bool
 	// onFailureStarts: when on-failure last started this service, for
 	// its start limit (onfailure.go).
 	onFailureStarts []time.Time
@@ -2523,11 +2528,17 @@ func (sr *ServiceRecord) SetCgroupPath(p string)     { sr.cgroupPath = p }
 func (sr *ServiceRecord) CarryFilterState(from *ServiceRecord) {
 	sr.hadDeviceFilter = sr.hadDeviceFilter || from.hadDeviceFilter
 	sr.hadIPFilter = sr.hadIPFilter || from.hadIPFilter
+	sr.hadBindFilter = sr.hadBindFilter || from.hadBindFilter
 }
 
 // SetIPFilter sets ip-address-allow and ip-address-deny.
 func (sr *ServiceRecord) SetIPFilter(allow, deny []string) {
 	sr.ipAddressAllow, sr.ipAddressDeny = allow, deny
+}
+
+// SetBindFilter sets socket-bind-allow and socket-bind-deny.
+func (sr *ServiceRecord) SetBindFilter(allow, deny []string) {
+	sr.socketBindAllow, sr.socketBindDeny = allow, deny
 }
 
 // SetDeviceFilter sets device-policy and device-allow.
@@ -3194,6 +3205,10 @@ func (sr *ServiceRecord) ApplyProcessAttrs(params *process.ExecParams) {
 	sr.hadIPFilter = sr.hadIPFilter || ipOn
 	params.DetachDeviceFilter = !devOn && sr.hadDeviceFilter && params.DeviceFilterOwnCgroup
 	params.DetachIPFilter = !ipOn && sr.hadIPFilter && params.DeviceFilterOwnCgroup
+	params.SocketBindAllow, params.SocketBindDeny = sr.socketBindAllow, sr.socketBindDeny
+	bindOn := len(sr.socketBindAllow) > 0 || len(sr.socketBindDeny) > 0
+	sr.hadBindFilter = sr.hadBindFilter || bindOn
+	params.DetachBindFilter = !bindOn && sr.hadBindFilter && params.DeviceFilterOwnCgroup
 	params.CgroupSettings = sr.cgroupSettings
 	// Only a cgroup of the service's own may be handed over.
 	params.Delegate = sr.delegate && sr.OwnCgroupPath() != ""

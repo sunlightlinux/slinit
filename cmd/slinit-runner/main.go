@@ -354,10 +354,18 @@ func run() error {
 			return err
 		}
 	}
-	// Before the sandbox and the hardening, which mount over /proc
+	// The API file systems in the jail and the PID namespace's /proc,
+	// before the sandbox and the hardening: those mount over /proc
 	// (protect-proc) or under it (/proc/sys read-only) and must act on
-	// this instance.
-	if *privatePIDs {
+	// this instance, and restrict-namespaces and restrict-file-systems
+	// install seccomp filters that refuse the unshare and the mounts
+	// made here. systemd builds the namespace before its seccomp too.
+	switch {
+	case *chrootDir != "" && *mountAPIFS:
+		if err := mountAPIVFS(*chrootDir); err != nil {
+			return err
+		}
+	case *chrootDir == "" && *privatePIDs:
 		if err := mountPrivateProc(); err != nil {
 			return err
 		}
@@ -436,11 +444,6 @@ func run() error {
 		// Everything read from /proc or /sys after this point would come
 		// from the jail; read what is needed now.
 		primeLastCap()
-		if *mountAPIFS {
-			if err := mountAPIVFS(*chrootDir); err != nil {
-				return err
-			}
-		}
 		if err := unix.Chroot(*chrootDir); err != nil {
 			return fmt.Errorf("chroot %s: %w", *chrootDir, err)
 		}

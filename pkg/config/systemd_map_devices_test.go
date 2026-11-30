@@ -196,3 +196,42 @@ func TestStartOnUnitActiveSecFloor(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+// SocketBindAllow= / SocketBindDeny= map one rule per assignment, an
+// empty one clears, a bad deny rule refuses the unit and a bad allow
+// rule is skipped; natively the filter needs a cgroup of its own.
+func TestSystemdSocketBind(t *testing.T) {
+	_, warns, desc := lcConvert(t, "SocketBindAllow=ipv6:10000-65535\nSocketBindAllow=tcp:80\nSocketBindDeny=any")
+	if strings.Join(desc.SocketBindAllow, "|") != "ipv6:10000-65535|tcp:80" || strings.Join(desc.SocketBindDeny, "|") != "any" {
+		t.Errorf("allow %q deny %q", desc.SocketBindAllow, desc.SocketBindDeny)
+	}
+	if desc.Slice != "system.slice" || !lcWarned(warns, "NOTE", "slice = system.slice") {
+		t.Errorf("slice %q", desc.Slice)
+	}
+	_, _, desc = lcConvert(t, "SocketBindDeny=any\nSocketBindDeny=")
+	if len(desc.SocketBindDeny) != 0 {
+		t.Errorf("an empty SocketBindDeny= left %q", desc.SocketBindDeny)
+	}
+	if _, err := lcConvertErr(t, "SocketBindDeny=sctp"); err == nil {
+		t.Error("a bad deny rule converted")
+	}
+	_, warns, desc = lcConvert(t, "SocketBindAllow=sctp\nSocketBindAllow=udp")
+	if strings.Join(desc.SocketBindAllow, "|") != "udp" || !lcWarned(warns, "WARN", "skipped") {
+		t.Errorf("bad allow rule: %q %+v", desc.SocketBindAllow, warns)
+	}
+	d, err := Parse(strings.NewReader("type = process\ncommand = /bin/true\nsocket-bind-deny = any\nsocket-bind-allow += tcp:443\n"), "x", "x")
+	if err != nil || strings.Join(d.SocketBindDeny, "|") != "any" || strings.Join(d.SocketBindAllow, "|") != "tcp:443" {
+		t.Fatalf("%v %q %q", err, d.SocketBindDeny, d.SocketBindAllow)
+	}
+	if _, err := Parse(strings.NewReader("type = process\ncommand = /bin/true\nsocket-bind-deny = tcp:ipv4\n"), "x", "x"); err == nil {
+		t.Error("a bad rule parsed")
+	}
+	dir := t.TempDir()
+	writeNSServiceFile(t, dir, "b", "type = process\ncommand = /bin/true\nsocket-bind-deny = any\n")
+	ss := service.NewServiceSet(&testServiceLogger{})
+	loader := NewDirLoader(ss, []string{dir})
+	ss.SetLoader(loader)
+	if _, err := loader.LoadService("b"); err == nil || !strings.Contains(err.Error(), "cgroup of the service's own") {
+		t.Errorf("no own cgroup: %v", err)
+	}
+}

@@ -41,6 +41,16 @@ func StartProcess(params ExecParams) (int, <-chan ChildExit, error) {
 		return 0, nil, &ExecError{Stage: StageDoExec, Err: os.ErrInvalid}
 	}
 
+	// private-pids: the main process only. systemd leaves control
+	// processes in the manager's PID namespace (exec_needs_pid_namespace),
+	// where a reload-command's kill $MAINPID finds the service.
+	if params.ControlProcess {
+		params.PrivatePIDs = false
+	}
+	if params.PrivatePIDs {
+		params.Cloneflags |= syscall.CLONE_NEWPID
+	}
+
 	// Load any service-shipped AppArmor profile into the kernel before
 	// the child starts. This is a kernel-side operation (not per-task),
 	// so the parent does it; a failure aborts the start because a
@@ -655,6 +665,11 @@ func StartProcess(params ExecParams) (int, <-chan ChildExit, error) {
 	}
 	if len(params.IPAddressAllow) > 0 || len(params.IPAddressDeny) > 0 || params.DetachIPFilter {
 		if err := applyIPFilter(params, cgroupFD); err != nil {
+			return 0, nil, &ExecError{Stage: StageEnterCgroup, Err: err}
+		}
+	}
+	if len(params.SocketBindAllow) > 0 || len(params.SocketBindDeny) > 0 || params.DetachBindFilter {
+		if err := applyBindFilter(params, cgroupFD); err != nil {
 			return 0, nil, &ExecError{Stage: StageEnterCgroup, Err: err}
 		}
 	}

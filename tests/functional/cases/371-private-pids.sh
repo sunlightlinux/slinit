@@ -17,6 +17,11 @@ h=$(ls /proc | grep -c '^[0-9]')
 assert_eq "$([ "$h" -gt 10 ] && echo many || echo "$h")" "many" "the host's /proc still lists every process"
 assert_eq "$(awk '$5 == "/proc"' /proc/self/mountinfo | wc -l)" "$base" "no /proc was mounted on the host"
 
+slinitctl --system reload-signal pp-on > /dev/null 2>&1
+r=$(cat /run/371/reload 2>/dev/null)
+assert_eq "$(echo "$r" | awk '{ print $1 }')" "found" "a reload-command finds \$MAINPID: it runs in the host's PID namespace"
+assert_eq "$(echo "$r" | awk '$2 == 1 { print "pid1" }')" "" "and is not PID 1 of a namespace of its own"
+
 slinitctl --system start pp-tun > /dev/null 2>&1
 wait_for_service pp-tun STARTED 10
 n=0

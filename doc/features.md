@@ -476,6 +476,8 @@ a `slinit` row with a TODO note as "unclassified", not as "invented here".
 | `send-sighup` | systemd | lifecycle | follow the stop signal with SIGHUP (SendSIGHUP=) |
 | `slice` | systemd | cgroup | systemd Slice= — place the service under a named slice |
 | `socket-activation` | systemd | socket-activation | systemd sd-socket activation |
+| `socket-bind-allow` | systemd | sandbox | systemd SocketBindAllow= (cgroup bind4/bind6 eBPF filter) |
+| `socket-bind-deny` | systemd | sandbox | systemd SocketBindDeny= (cgroup bind4/bind6 eBPF filter) |
 | `socket-protocol` | systemd | socket-activation | systemd SocketProtocol= (Multipath TCP) |
 | `start-on-boot-sec` | systemd | lifecycle | start once that long after the kernel booted (a timer's OnBootSec=) |
 | `start-on-calendar` | systemd | lifecycle | start the service at the times a calendar expression names (a timer's OnCalendar=) |

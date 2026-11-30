@@ -324,7 +324,6 @@ func TestSystemdResourceNeedsOwnCgroup(t *testing.T) {
 func TestSystemdResourceGapsAndIgnored(t *testing.T) {
 	for _, c := range []struct{ body, level, text string }{
 		{"BlockIOReadBandwidth=/dev/sda 1M\n", "NOTE", "removed in systemd 258"},
-		{"SocketBindDeny=any\n", "WARN", "socket-bind filter"},
 		{"StartupMemoryZSwapMax=1G\n", "NOTE", "zswap"},
 		{"ManagedOOMSwap=kill\n", "NOTE", "OOM"},
 	} {

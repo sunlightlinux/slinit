@@ -436,6 +436,8 @@ var KnownSettings = map[string]OperatorType{
 	"device-allow":           OpEquals | OpPlusEqual,
 	"ip-address-allow":       OpEquals | OpPlusEqual,
 	"ip-address-deny":        OpEquals | OpPlusEqual,
+	"socket-bind-allow":      OpEquals | OpPlusEqual,
+	"socket-bind-deny":       OpEquals | OpPlusEqual,
 	"protect-system":         OpEquals,
 	"read-only-paths":        OpEquals | OpPlusEqual,
 	"read-write-paths":       OpEquals | OpPlusEqual,

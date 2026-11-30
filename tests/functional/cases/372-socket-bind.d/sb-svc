@@ -1,0 +1,7 @@
+type = process
+depends-on: system-init
+cgroup = /sys/fs/cgroup/slinit/372-sb
+# TCP port 8080 only.
+socket-bind-allow = tcp:8080
+socket-bind-deny = any
+command = /bin/sh /etc/372-binds.sh

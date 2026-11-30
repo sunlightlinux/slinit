@@ -2478,6 +2478,7 @@ func applyToService(svc service.Service, desc *ServiceDescription) {
 	rec.SetSlice(desc.Slice)
 	rec.SetDeviceFilter(desc.DevicePolicy, desc.DeviceAllow)
 	rec.SetIPFilter(desc.IPAddressAllow, desc.IPAddressDeny)
+	rec.SetBindFilter(desc.SocketBindAllow, desc.SocketBindDeny)
 	rec.SetDelegate(desc.Delegate, desc.DelegateControllers)
 	rec.SetDelegateSubgroup(desc.DelegateSubgroup)
 	if desc.Delegate && desc.CgroupPath == "" && desc.Slice == "" {
@@ -2562,7 +2563,9 @@ func applyToService(svc service.Service, desc *ServiceDescription) {
 
 	// Namespace isolation (Linux clone flags)
 	var cloneflags uintptr
-	if desc.NamespacePID || desc.PrivatePIDs {
+	// private-pids adds CLONE_NEWPID at exec, for the main process
+	// only (process.StartProcess).
+	if desc.NamespacePID {
 		cloneflags |= syscall.CLONE_NEWPID
 	}
 	if desc.NamespaceMount {
@@ -3294,11 +3297,12 @@ func cgroupFilterProblem(desc *ServiceDescription) string {
 	return ""
 }
 
-// hasCgroupFilter reports whether desc attaches a device or IP filter
+// hasCgroupFilter reports whether desc attaches a device, IP or bind filter
 // (device-policy = auto with nothing allowed attaches none).
 func hasCgroupFilter(desc *ServiceDescription) bool {
 	return (desc.DevicePolicy != "" && desc.DevicePolicy != "auto") || len(desc.DeviceAllow) > 0 ||
-		len(desc.IPAddressAllow) > 0 || len(desc.IPAddressDeny) > 0
+		len(desc.IPAddressAllow) > 0 || len(desc.IPAddressDeny) > 0 ||
+		len(desc.SocketBindAllow) > 0 || len(desc.SocketBindDeny) > 0
 }
 
 // cgroupFilterShared refuses a filter on an explicit cgroup that holds

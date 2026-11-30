@@ -209,9 +209,15 @@ type ExecParams struct {
 	// fork (ipfilter.go). Both empty: no filter.
 	IPAddressAllow []string
 	IPAddressDeny  []string
-	// DetachDeviceFilter / DetachIPFilter: none is configured, but one
-	// may be attached from an earlier start; take it away.
-	DetachDeviceFilter, DetachIPFilter bool
+	// SocketBindAllow / SocketBindDeny are socket-bind-allow / -deny,
+	// one rule per entry: the bind filter attached to CgroupPath before
+	// the fork (bindfilter.go). Both empty: no filter.
+	SocketBindAllow []string
+	SocketBindDeny  []string
+	// DetachDeviceFilter / DetachIPFilter / DetachBindFilter: none is
+	// configured, but one may be attached from an earlier start; take it
+	// away.
+	DetachDeviceFilter, DetachIPFilter, DetachBindFilter bool
 
 	// CgroupSettings are key-value pairs written to the cgroup directory
 	// before moving the child process into it. Each entry is {file, value},
@@ -593,6 +599,7 @@ func (p *ExecParams) FullyPrivileged() {
 	p.AmbientCaps, p.BoundingCaps, p.Securebits = nil, nil, 0
 	p.AppArmorProfile, p.SELinuxContext, p.SMACKProcessLabel = "", "", ""
 	p.Cloneflags, p.UidMappings, p.GidMappings = 0, nil, nil
+	p.PrivatePIDs = false
 	p.PrivateTmp, p.ProtectSystem, p.ProtectHome = false, "", ""
 	p.PrivateDevices = false
 	p.ReadOnlyPaths, p.ReadWritePaths, p.InaccessiblePaths = nil, nil, nil

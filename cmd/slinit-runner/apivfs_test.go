@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -17,6 +18,8 @@ func TestMountAPIVFSRefusesALink(t *testing.T) {
 	if !inMountNS(t, "", false) {
 		return
 	}
+	// unshare acts on this thread; keep the test on it.
+	runtime.LockOSThread()
 	base := os.Getenv("SLINIT_TEST_MOUNTNS")
 	jail := filepath.Join(base, "jail")
 	target := filepath.Join(base, "target")
@@ -44,6 +47,8 @@ func TestMountAPIVFSMounts(t *testing.T) {
 	if !inMountNS(t, "", false) {
 		return
 	}
+	// unshare acts on this thread; keep the test on it.
+	runtime.LockOSThread()
 	jail := filepath.Join(os.Getenv("SLINIT_TEST_MOUNTNS"), "jail")
 	if err := os.MkdirAll(jail, 0o755); err != nil {
 		t.Fatal(err)

@@ -204,7 +204,7 @@ func TestSystemdSecNamespaces(t *testing.T) {
 		{name: "ipc empty keeps", service: "PrivateIPC=yes\nPrivateIPC=\n", want: []string{"namespace-ipc = yes"}},
 		{name: "ipc invalid", service: "PrivateIPC=maybe\n", refused: "PrivateIPC=maybe confines the service"},
 		{name: "pids", service: "PrivatePIDs=yes\n", want: []string{"private-pids = yes"}, absent: []string{"namespace-pid"}, quiet: true},
-		{name: "pids forking", service: "Type=forking\nPrivatePIDs=yes\n", absent: []string{"private-pids"}, warn: "Type=forking ignored"},
+		{name: "pids forking", service: "Type=forking\nPrivatePIDs=yes\n", refused: "not with Type=forking"},
 		{name: "mounts", service: "PrivateMounts=yes\n", want: []string{"namespace-mount = yes"}, note: "private rather than slave"},
 		{name: "mounts no", service: "PrivateMounts=no\n", absent: []string{"namespace-mount"}, quiet: true},
 		// One saying no does not undo the other's namespace.
@@ -528,6 +528,8 @@ func TestSystemdMountAPIVFS(t *testing.T) {
 		{"RootDirectory=/srv/jail\nMountAPIVFS=no\n", "mount-api-vfs = no"},
 		{"MountAPIVFS=yes\nRootDirectory=/srv/jail\n", "mount-api-vfs = yes"},
 		{"MountAPIVFS=yes\n", "mount-api-vfs = yes"},
+		// Empty is back to auto: yes with RootDirectory=.
+		{"RootDirectory=/srv/jail\nMountAPIVFS=no\nMountAPIVFS=\n", "mount-api-vfs = yes"},
 	} {
 		out, warns, err := secConvert(t, tc.body)
 		if err != nil || !strings.Contains(out, "\n"+tc.want+"\n") {
@@ -536,5 +538,15 @@ func TestSystemdMountAPIVFS(t *testing.T) {
 	}
 	if out, _, _ := secConvert(t, ""); strings.Contains(out, "mount-api-vfs") {
 		t.Errorf("no RootDirectory=, no MountAPIVFS=: emitted\n%s", out)
+	}
+	// PrivateDevices= keeps the host's /dev out of the jail: not turned
+	// on, and refused when the unit asks for it.
+	out, warns, err := secConvert(t, "RootDirectory=/srv/jail\nPrivateDevices=yes\n")
+	if err != nil || strings.Contains(out, "mount-api-vfs = yes") || !secWarned(warns, "WARN", "no API file systems") {
+		t.Errorf("PrivateDevices=: %v %+v\n%s", err, warns, out)
+	}
+	if _, _, err := secConvert(t, "RootDirectory=/srv/jail\nPrivateDevices=yes\nMountAPIVFS=yes\n"); err == nil ||
+		!strings.Contains(err.Error(), "host's whole /dev") {
+		t.Errorf("MountAPIVFS=yes + PrivateDevices=: %v", err)
 	}
 }

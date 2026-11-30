@@ -1921,6 +1921,27 @@ before exec'ing the service. The host filesystem is untouched.
 :   The addresses dropped unless **ip-address-allow** lists them; see
     there. systemd's **IPAddressDeny=**.
 
+**socket-bind-allow**=*rule* (since 4.9.0)
+:   A cgroup bind filter: two eBPF programs (cgroup/bind4, cgroup/bind6)
+    on the service's cgroup judge each **bind**(2) of its processes. A
+    bind an allow rule matches goes through; otherwise one a deny rule
+    matches fails with EPERM; otherwise it goes through. *rule* is
+    [*ipv4*|*ipv6*:][*tcp*|*udp*:][*port*[-*port*]] or *any*, each part
+    optional: `socket-bind-allow = tcp:8080` with `socket-bind-deny =
+    any` lets the service listen on TCP port 8080 and nothing else. A
+    rule without ports matches every port, 0 (an ephemeral one) too.
+    One rule per line, each adding (**+=** too), an empty value clears;
+    at most 128 per list. The filter follows the process, not its
+    network namespace. Attached, replaced and detached as
+    **ip-address-allow**'s, with the same need for a cgroup of the
+    service's own and the same failure when it cannot be attached.
+    systemd's **SocketBindAllow=** and **SocketBindDeny=**, with the same
+    decision.
+
+**socket-bind-deny**=*rule* (since 4.9.0)
+:   The binds refused unless **socket-bind-allow** lets them through; see
+    there. systemd's **SocketBindDeny=**.
+
 **device-allow**=*device* [*rwm*] (since 4.1.0)
 :   A device the filter lets through, with the access: **r** read,
     **w** write, **m** mknod; all three when left out. *device* is a node
@@ -2323,6 +2344,9 @@ kernel stacks filters and takes the most restrictive result.
     jail, as **mount-api-vfs** does. The service's process is PID 1 of
     the namespace, so, as under systemd, a SIGTERM it has no handler for
     is ignored and a stop falls through to SIGKILL after **stop-timeout**.
+    Control processes (**stop-command**, **reload-command**) stay in
+    slinit's PID namespace, as systemd's do, so *$MAINPID* names the
+    service there.
     Refused for **type**=*bgprocess*: the kernel kills a PID namespace
     with its first process, and the launcher exits by design. Needs
     privilege to mount, so a **slinit --user** service with it fails to

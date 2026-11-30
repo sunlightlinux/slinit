@@ -13,7 +13,7 @@ var fullyPrivilegedDrops = map[string]bool{
 	"RunAsUID": true, "RunAsGID": true, "SupplementaryGIDs": true,
 	"NoNewPrivs": true, "AmbientCaps": true, "BoundingCaps": true, "Securebits": true,
 	"AppArmorProfile": true, "SELinuxContext": true, "SMACKProcessLabel": true,
-	"Cloneflags": true, "UidMappings": true, "GidMappings": true,
+	"Cloneflags": true, "UidMappings": true, "GidMappings": true, "PrivatePIDs": true,
 	"PrivateTmp": true, "PrivateDevices": true, "ProtectSystem": true, "ProtectHome": true,
 	"ReadOnlyPaths": true, "ReadWritePaths": true, "InaccessiblePaths": true,
 	"NoExecPaths": true, "ExecPaths": true,

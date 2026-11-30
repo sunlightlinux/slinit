@@ -366,6 +366,8 @@ var BuiltinDirectives = []string{
 	"smooth-recovery",
 	"socket-accept",
 	"socket-activation",
+	"socket-bind-allow",
+	"socket-bind-deny",
 	"socket-gid",
 	"socket-listen",
 	"socket-multicast-group",

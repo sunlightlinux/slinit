@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/sunlightlinux/slinit/pkg/bpfdev"
+	"github.com/sunlightlinux/slinit/pkg/bpfbind"
 	"github.com/sunlightlinux/slinit/pkg/bpfip"
 	"github.com/sunlightlinux/slinit/pkg/features"
 	"github.com/sunlightlinux/slinit/pkg/journal"
@@ -715,6 +716,11 @@ type ServiceDescription struct {
 	// one value per line.
 	IPAddressAllow []string
 	IPAddressDeny  []string
+	// SocketBindAllow / SocketBindDeny: the cgroup bind filter
+	// (pkg/bpfbind), one rule per line.
+	SocketBindAllow []string
+	SocketBindDeny  []string
+
 	ProtectSystem  string
 	ReadOnlyPaths  []string
 	ReadWritePaths []string
@@ -2941,6 +2947,25 @@ func applySetting(desc *ServiceDescription, setting, value string, op OperatorTy
 		}
 		if _, err := bpfip.ParseList(v); err != nil {
 			return fmt.Errorf("%s: %w", setting, err)
+		}
+		*list = append(*list, v)
+	case "socket-bind-allow", "socket-bind-deny":
+		// One rule per line, each adding, as SocketBindAllow=; an empty
+		// value clears.
+		list := &desc.SocketBindAllow
+		if setting == "socket-bind-deny" {
+			list = &desc.SocketBindDeny
+		}
+		v := strings.TrimSpace(value)
+		if v == "" {
+			*list = nil
+			break
+		}
+		if _, err := bpfbind.Parse(v); err != nil {
+			return fmt.Errorf("%s: %w", setting, err)
+		}
+		if len(*list) >= bpfbind.MaxRules {
+			return fmt.Errorf("%s: more than %d rules", setting, bpfbind.MaxRules)
 		}
 		*list = append(*list, v)
 	case "device-allow":

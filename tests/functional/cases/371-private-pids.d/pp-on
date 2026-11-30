@@ -2,4 +2,7 @@ type = process
 # PID 1 of its namespace ignores a SIGTERM it has no handler for.
 stop-timeout = 2
 private-pids = yes
+# A control process stays in the host's PID namespace, as in systemd:
+# $MAINPID (a host pid) is there, and the command is not PID 1.
+reload-command = /bin/sh -c "kill -0 $$MAINPID && echo found $$$$ > /run/371/reload"
 command = /bin/sh -c "mkdir -p /run/371; echo $$$$ > /run/371/self; ls /proc | grep -c '^[0-9]' > /run/371/count; exec sleep 600"

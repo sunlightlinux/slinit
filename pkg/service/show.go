@@ -183,9 +183,6 @@ func RenderShow(s Service) string {
 			p("DelegateSubgroup", sr.delegateSubgroup)
 		}
 	}
-	if sr.privatePIDs {
-		p("PrivatePIDs", "yes")
-	}
 	if sr.mountAPIVFS {
 		p("MountAPIVFS", "yes")
 	}
@@ -290,6 +287,12 @@ func RenderShow(s Service) string {
 	}
 	for _, a := range sr.ipAddressDeny {
 		p("IPAddressDeny", a)
+	}
+	for _, a := range sr.socketBindAllow {
+		p("SocketBindAllow", a)
+	}
+	for _, a := range sr.socketBindDeny {
+		p("SocketBindDeny", a)
 	}
 	if sr.sandbox.PrivateTmp {
 		pb("PrivateTmp", true)
@@ -401,10 +404,10 @@ func RenderShow(s Service) string {
 	// Cloneflags is set at load time so any Private*= directive that
 	// asked for a namespace is reflected here. Matches systemd's per-
 	// namespace booleans.
-	if sr.cloneflags != 0 {
+	if sr.cloneflags != 0 || sr.privatePIDs {
 		pb("PrivateMounts", sr.cloneflags&uintptr(syscall.CLONE_NEWNS) != 0)
 		pb("PrivateUsers", sr.cloneflags&uintptr(syscall.CLONE_NEWUSER) != 0)
-		pb("PrivatePIDs", sr.cloneflags&uintptr(syscall.CLONE_NEWPID) != 0)
+		pb("PrivatePIDs", sr.cloneflags&uintptr(syscall.CLONE_NEWPID) != 0 || sr.privatePIDs)
 		pb("PrivateIPC", sr.cloneflags&uintptr(syscall.CLONE_NEWIPC) != 0)
 		pb("PrivateNetwork", sr.cloneflags&uintptr(syscall.CLONE_NEWNET) != 0)
 	}

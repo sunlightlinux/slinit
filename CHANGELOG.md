@@ -26,16 +26,26 @@ verified with `git tag -v`.
 
 ### Added
 
+- **`socket-bind-allow`, `socket-bind-deny`**: systemd's
+  `SocketBindAllow=` / `SocketBindDeny=`. A cgroup/bind4 and bind6 eBPF
+  program on the service's cgroup refuses a `bind(2)` with EPERM by
+  address family, protocol and port, with systemd's rule syntax and
+  decision (allow first, then deny, else through). The rules are written
+  into the program at start, where systemd loops over a map; the unit
+  converter maps both, where it reported them as having no equivalent.
+
 - **`private-pids`**: systemd's `PrivatePIDs=`. The service runs in a PID
   namespace of its own with a `/proc` that lists only its processes,
   mounted by slinit-runner in the service's own mount namespace before
   the sandbox and `protect-kernel-*`, so those act on it (mounted after,
-  it hid their read-only `/proc/sys`). `namespace-pid` is unchanged and
+  it hid their read-only `/proc/sys`). Control processes (stop and reload
+  commands) stay in slinit's PID namespace, as systemd's do, so
+  `$MAINPID` still names the service. `namespace-pid` is unchanged and
   still leaves the host's `/proc` in place. Refused for bgprocess, whose
   daemon would die with the namespace. The unit converter maps
   `PrivatePIDs=` to it, where it mapped `namespace-pid` and warned that
-  the service would see every host process; with `Type=forking` it warns
-  and leaves it out, as systemd refuses the pair.
+  the service would see every host process; with `Type=forking` it
+  refuses the unit, as systemd does.
 
 - **`mount-api-vfs`**: systemd's `MountAPIVFS=`. A chrooted service
   with it finds `/proc` (its own procfs), `/dev` and `/sys` (the host's,
@@ -45,8 +55,12 @@ verified with `git tag -v`.
   refused rather than followed: a service's user who can write the jail
   cannot have a mount land on a host directory. The unit converter maps
   it, and, as systemd does, turns it on for a unit with `RootDirectory=`
-  that does not say otherwise; slinit-check warns about it without
-  `chroot`.
+  that does not say otherwise, except with `PrivateDevices=`, where
+  systemd mounts a private `/dev` and slinit would bind the host's whole
+  one (refused when the unit asks for both); slinit-check warns about it
+  without `chroot`. The mounts are made before `restrict-namespaces` and
+  `restrict-file-systems` install their seccomp filters, which refuse
+  them.
 
 - **`delegate-subgroup`**: systemd's `DelegateSubgroup=`. With `delegate`,
   the main process starts in the named child of the service's cgroup,
