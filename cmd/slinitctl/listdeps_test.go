@@ -104,6 +104,8 @@ func TestListDependenciesDaemon(t *testing.T) {
 	find("boot").Record().AddDep(find("net"), service.DepWaitsFor)
 	find("net").Record().AddDep(find("dhcp"), service.DepRegular)
 	find("boot").Record().AddDep(find("late"), service.DepAfter) // ordering only
+	find("late").Record().AddDep(find("dhcp"), service.DepAfter) // ordering only
+	find("net").Record().AddDep(find("dhcp"), service.DepAfter)  // a second edge net->dhcp
 
 	var b bytes.Buffer
 	if err := cmdListDependencies(&b, conn, []string{"boot"}); err != nil {

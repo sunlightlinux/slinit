@@ -34,7 +34,7 @@ _slinitctl() {
         'restart:Restart a service'
         'status:Show service status'
         'is-started:Check if service is started'
-        'is-active:Check if service is started (alias of is-started)'
+        'is-active:Print active/inactive/failed as systemctl'
         'is-enabled:Check if service is enabled at boot'
         'is-system-running:Report starting, running, degraded or stopping'
         'try-restart:Restart service only if started'

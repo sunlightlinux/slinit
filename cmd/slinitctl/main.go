@@ -671,7 +671,8 @@ Commands:
   rusage self|children|<service>
                            Resource usage: slinit's own, all reaped children,
                            or one running service's main process
-  is-started <service>     Exit 0 if started, 1 otherwise (alias: is-active)
+  is-started <service>     Exit 0 if started, 1 otherwise
+  is-active <service>...   systemctl's: active/inactive/failed/..., exit 0 if one is active, else 3
   is-failed <service>      Exit 0 if failed, 1 otherwise
   is-enabled <service>     Exit 0 if enabled to start at boot, 1 otherwise
   is-system-running [--wait]
@@ -6986,7 +6987,7 @@ _slinitctl() {
         'restart:Restart a service'
         'status:Show service status'
         'is-started:Check if started'
-        'is-active:Check if service is started (alias of is-started)'
+        'is-active:Print active/inactive/failed as systemctl'
         'is-enabled:Check if service is enabled at boot'
         'is-system-running:Report starting, running, degraded or stopping'
         'try-restart:Restart service only if started'

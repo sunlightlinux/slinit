@@ -161,8 +161,39 @@ func queryRequirements(conn net.Conn, h uint32) ([]uint32, error) {
 	return out, nil
 }
 
-// queryDependents is the services that depend on h.
+// queryDependents is the services that require h, once each. The
+// daemon's dependents list carries no edge types and holds the
+// ordering-only before/after edges too, so each one's own dependencies
+// are asked whether one of them requires h, as the forward tree follows.
 func queryDependents(conn net.Conn, h uint32) ([]uint32, error) {
+	all, err := queryAllDependents(conn, h)
+	if err != nil {
+		return nil, err
+	}
+	seen := map[uint32]bool{}
+	var out []uint32
+	for _, d := range all {
+		if seen[d] {
+			continue
+		}
+		seen[d] = true
+		reqs, err := queryRequirements(conn, d)
+		if err != nil {
+			return out, err
+		}
+		for _, r := range reqs {
+			if r == h {
+				out = append(out, d)
+				break
+			}
+		}
+	}
+	return out, nil
+}
+
+// queryAllDependents is the daemon's dependents list for h, edges of
+// every kind, repeats included.
+func queryAllDependents(conn net.Conn, h uint32) ([]uint32, error) {
 	if err := control.WritePacket(conn, control.CmdQueryDependents, control.EncodeHandle(h)); err != nil {
 		return nil, err
 	}
