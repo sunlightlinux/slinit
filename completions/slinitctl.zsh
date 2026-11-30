@@ -70,6 +70,7 @@ _slinitctl() {
         'service-dirs:List service directories'
         'load-mech:Query service loader mechanism'
         'dependents:List service dependents'
+        'list-dependencies:Tree of what a service needs'
         'graph:Print dependency graph (DOT format)'
         'list5:List services with v5 protocol extended info'
         'list-timers:Services started on a calendar, by next run'
@@ -131,7 +132,7 @@ _slinitctl() {
             case ${words[1]} in
                 start|stop|wake|release|restart|status|is-started|is-active|is-enabled|try-restart|condrestart|is-failed|\
                 trigger|untrigger|reload|unload|unpin|enable|disable|\
-                query-name|getallenv|catlog|attach|pause|continue|once|dependents)
+                query-name|getallenv|catlog|attach|pause|continue|once|dependents|list-dependencies)
                     _slinitctl_services
                     ;;
                 shutdown)

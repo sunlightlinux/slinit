@@ -80,7 +80,7 @@ column](#reading-the-state-column).
 | `systemctl reload X` | `slinitctl reload-signal X` | needs `reload-signal =` on the service; with `reload-notify = yes` (Type=notify-reload) it waits for the reload to finish |
 | — | `slinitctl reload X` | re-read *this* service's description from disk |
 | `systemctl kill -s SIG X` | `slinitctl signal SIG X` | `slinitctl kill -s SIG X` is taken too |
-| `systemctl list-dependencies X` | `slinitctl dependents X` | the other direction; `slinitctl graph` for DOT output |
+| `systemctl list-dependencies [--reverse] X` | `slinitctl list-dependencies [--reverse] X` | the same tree and state marks; `--depth N`; `slinitctl graph` for DOT output of everything |
 | `systemctl mask X` | `manual = yes` **+** `refuse-manual-start = yes` | neither alone is mask: `manual` blocks auto-activation but still allows an explicit start; `refuse-manual-start` blocks the explicit start but still allows activation as a dependency |
 | `journalctl -u X` | `slinit-journalctl -u X` | the package also symlinks it as `journalctl` |
 | `systemd-analyze` | `slinitctl boot-time` | |

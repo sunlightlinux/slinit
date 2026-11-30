@@ -121,6 +121,11 @@ to read first: block inhibitor locks now bind root's logind calls too
 
 ### Added
 
+- **`slinitctl list-dependencies`**, systemctl's tree of what a service
+  needs (`--reverse`: what needs it), each line marked ● started, ○
+  stopped, × failed; ordering-only `before`/`after` edges are left out,
+  as systemctl leaves `After=` out. Before, only `dependents` (one
+  level, the other way) and `graph` (DOT for everything) existed.
 - **slinit-tmpfiles expands globs** for the types systemd-tmpfiles
   expands them on (`z /dev/snd/* 0660 root audio`, `w
   /sys/devices/system/cpu/cpu*/online`), with glob(3)'s rules and

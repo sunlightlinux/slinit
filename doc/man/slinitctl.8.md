@@ -470,6 +470,19 @@ the service's process group, systemctl's *\--kill-whom=all*;
 :   Print the services that have a dependency of any type on
     *service*.
 
+**list-dependencies** [**\--reverse**] [**\--depth** *N*] *service*
+:   Draw *service* and what it needs as a tree, as **systemctl
+    list-dependencies** does (since 4.6.0): each line marked with the
+    service's state, **●** started (green, yellow while starting or
+    stopping), **○** stopped, **×** failed (red). The edges that require
+    something are followed — **depends-on**, **depends-ms**,
+    **waits-for**, **prepared-by** and the soft dependencies —, not
+    **before**/**after**, which only order two starts. A service already
+    on the path is shown but not expanded again, so a cycle ends.
+    **\--reverse** (**-r**) draws what depends on *service* instead,
+    by a dependency of any kind (the list **dependents** prints);
+    **\--depth** *N* (**\--level**) stops *N* levels down.
+
 **query-name** *service*
 :   Load *service* and print the canonical name the daemon knows it
     under — for example the name a **provides** alias resolves to.
