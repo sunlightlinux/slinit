@@ -120,3 +120,17 @@ func FuzzGlobPattern(f *testing.F) {
 		}
 	})
 }
+
+// A line's trailing slash is dropped before the glob, as systemd's
+// path_simplify drops it: z /x/*/ adjusts files as well as directories.
+func TestApplyGlobTrailingSlash(t *testing.T) {
+	root := t.TempDir()
+	f := filepath.Join(root, "f")
+	os.WriteFile(f, nil, 0o600)
+	if err := apply(entry{kind: "z", path: root + "/*/", mode: 0o640, modeSet: true, uid: -1, gid: -1}); err != nil {
+		t.Fatal(err)
+	}
+	if fi, _ := os.Stat(f); fi.Mode().Perm() != 0o640 {
+		t.Errorf("z /x/*/ left the file at %v", fi.Mode().Perm())
+	}
+}

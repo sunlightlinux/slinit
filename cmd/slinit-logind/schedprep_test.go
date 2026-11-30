@@ -96,9 +96,16 @@ func TestImmediateShutdownTakesOverTheWarning(t *testing.T) {
 	m.buttons.InhibitDelayMax = 2 * time.Minute // the window is open at once
 	m.armScheduledPrepare("reboot", at)
 	waitUntil(t, 2*time.Second, "the warning", func() bool { p, _ := m.preparingForShutdownNow(); return p })
-	m.takeOverScheduledPrepare()
-	if p, _ := m.preparingForShutdownNow(); p {
-		t.Error("the warning is still the schedule's after a takeover")
+	busy, took := m.claimShutdown("reboot")
+	if busy || !took {
+		t.Errorf("claim in the warning window: busy=%v took=%v", busy, took)
+	}
+	if p, kind := m.preparingForShutdownNow(); !p || kind != "reboot" {
+		t.Error("the immediate shutdown does not own the preparation")
+	}
+	// A second immediate shutdown is busy now.
+	if busy, _ := m.claimShutdown("poweroff"); !busy {
+		t.Error("a second immediate shutdown was not refused")
 	}
 	m.sched.mu.Lock()
 	timer, prepared := m.sched.timer, m.sched.prepared
@@ -130,5 +137,33 @@ func TestCancelWithdrawsAWarningPID1Forgot(t *testing.T) {
 	}
 	if p, _ := m.preparingForShutdownNow(); p {
 		t.Error("PreparingForShutdown left set")
+	}
+}
+
+// While a sleep runs, an immediate shutdown is refused and the schedule
+// keeps its warning and timers.
+func TestClaimDuringSleepKeepsTheSchedule(t *testing.T) {
+	at := time.Now().Add(time.Minute)
+	old := queryScheduledFn
+	queryScheduledFn = func() (ScheduledShutdown, bool) {
+		return ScheduledShutdown{Type: "reboot", USec: uint64(at.UnixMicro())}, true
+	}
+	m := &manager{inhibitors: newInhibitRegistry()}
+	t.Cleanup(func() { m.cancelScheduledPrepare(); queryScheduledFn = old })
+	m.buttons = defaultButtonConfig()
+	m.buttons.InhibitDelayMax = 2 * time.Minute
+	m.armScheduledPrepare("reboot", at)
+	waitUntil(t, 2*time.Second, "the warning", func() bool { p, _ := m.preparingForShutdownNow(); return p })
+	m.mu.Lock()
+	m.sleeping = true
+	m.mu.Unlock()
+	if busy, took := m.claimShutdown("poweroff"); !busy || took {
+		t.Errorf("claim during sleep: busy=%v took=%v", busy, took)
+	}
+	m.sched.mu.Lock()
+	prepared, backstop := m.sched.prepared, m.sched.backstop
+	m.sched.mu.Unlock()
+	if !prepared || backstop == nil {
+		t.Error("the schedule lost its warning to a refused shutdown")
 	}
 }

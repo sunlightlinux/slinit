@@ -657,9 +657,14 @@ func apply(e entry) error {
 		return applyOne(e)
 	}
 	// Every match, the first failure reported, as systemd's glob_item
-	// gathers them; no match is not an error.
+	// gathers them; no match is not an error. A trailing slash goes
+	// first, as systemd's path_simplify drops it: Z /x/*/ is Z /x/*.
+	pat := e.path
+	for len(pat) > 1 && strings.HasSuffix(pat, "/") {
+		pat = pat[:len(pat)-1]
+	}
 	var first error
-	for _, m := range expandGlob(e.path) {
+	for _, m := range expandGlob(pat) {
 		one := e
 		one.path = m
 		if err := applyOne(one); err != nil && (first == nil || isSkip(first)) {

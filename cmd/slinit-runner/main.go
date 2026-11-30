@@ -130,6 +130,8 @@ func run() error {
 	var noExecPaths, execPaths stringList
 	netnsPath := fs.String("network-namespace-path", "",
 		"join the network namespace this path names, as systemd NetworkNamespacePath=")
+	netnsJoin := fs.String("network-namespace-join", "",
+		"join the network namespace this path names and mount nothing (no private mount namespace)")
 	var bindPaths, bindROPaths, tmpfsPaths stringList
 	var lateRlimits stringList
 	fs.Var(&lateRlimits, "rlimit-late",
@@ -329,6 +331,11 @@ func run() error {
 	if *chrootDir != "" && (spec.active() || (*pkTun || *pCG || *pkLog || *pkMod || *pHost)) {
 		return fmt.Errorf("chroot cannot be combined with the filesystem sandbox or " +
 			"protect-kernel-*/protect-control-groups/protect-hostname: they would apply to the host, not the jail")
+	}
+	if *netnsJoin != "" {
+		if err := setnsNet(*netnsJoin); err != nil {
+			return err
+		}
 	}
 	if spec.active() {
 		if err := applySandbox(spec); err != nil {

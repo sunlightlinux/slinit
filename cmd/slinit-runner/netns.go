@@ -19,6 +19,17 @@ import (
 // in the host's namespace. The runner's thread is locked (init), so the
 // namespace is the one the service's exec runs in.
 func joinNetworkNamespace(path string) error {
+	if err := setnsNet(path); err != nil {
+		return err
+	}
+	if err := remountSysForNetns(); err != nil {
+		return fmt.Errorf("network-namespace-path %q: %w", path, err)
+	}
+	return nil
+}
+
+// setnsNet joins the network namespace path names, and nothing else.
+func setnsNet(path string) error {
 	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOCTTY, 0)
 	if err != nil {
 		return fmt.Errorf("network-namespace-path %q: %w", path, err)
@@ -26,9 +37,6 @@ func joinNetworkNamespace(path string) error {
 	defer unix.Close(fd)
 	if err := unix.Setns(fd, unix.CLONE_NEWNET); err != nil {
 		return fmt.Errorf("network-namespace-path %q: setns: %w (not a network namespace?)", path, err)
-	}
-	if err := remountSysForNetns(); err != nil {
-		return fmt.Errorf("network-namespace-path %q: %w", path, err)
 	}
 	return nil
 }
@@ -46,10 +54,21 @@ func remountSysForNetns() error {
 	}
 	tmp, err := os.MkdirTemp("/run", "slinit-runner-sys.")
 	if err != nil {
-		return err
+		// /run not writable (a user namespace): the temporary directory
+		// can be anywhere, as mountPrivateDev's falls back.
+		if tmp, err = os.MkdirTemp("", "slinit-runner-sys."); err != nil {
+			return err
+		}
 	}
 	defer os.Remove(tmp)
 	if err := unix.Mount("sysfs", tmp, "sysfs", unix.MS_NOSUID|unix.MS_NODEV|unix.MS_NOEXEC, ""); err != nil {
+		if err == unix.EPERM || err == unix.EACCES {
+			// Not allowed a sysfs of our own (a namespace another user
+			// namespace owns): the host's /sys stays, as systemd falls
+			// back to it. The service is in the namespace all the same.
+			fmt.Fprintf(os.Stderr, "slinit-runner: network-namespace-path: no sysfs of the namespace's own (%v); /sys is the host's\n", err)
+			return nil
+		}
 		return fmt.Errorf("mount a sysfs for the namespace: %w", err)
 	}
 	moved := false
@@ -68,16 +87,17 @@ func remountSysForNetns() error {
 		}
 		rel := strings.TrimPrefix(m.point, "/sys")
 		if err := unix.Mount(m.point, tmp+rel, "", unix.MS_BIND|unix.MS_REC, ""); err != nil {
-			if err == unix.ENOENT || err == unix.ENOTDIR {
-				continue
-			}
-			return fmt.Errorf("keep %s: %w", m.point, err)
+			// systemd ignores these too (bind_mount_submounts): one the
+			// runner cannot reach (debugfs in a user namespace) or whose
+			// directory the new sysfs lacks is left out.
+			continue
 		}
 		bound = append(bound, m.point)
 	}
-	if err := unix.Unmount("/sys", unix.MNT_DETACH); err != nil {
-		return fmt.Errorf("detach the host's /sys: %w", err)
-	}
+	// A /sys locked by a parent user namespace cannot be detached
+	// (EINVAL); the new one goes on top of it then, as systemd ignores
+	// the unmount failing.
+	_ = unix.Unmount("/sys", unix.MNT_DETACH)
 	if err := unix.Mount(tmp, "/sys", "", unix.MS_MOVE, ""); err != nil {
 		return fmt.Errorf("move the new sysfs to /sys: %w", err)
 	}

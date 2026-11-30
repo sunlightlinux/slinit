@@ -1296,7 +1296,15 @@ func wrapWithRunner(p ExecParams) []string {
 		args = append(args, "--exec-path="+ep)
 	}
 	if p.NetworkNamespacePath != "" {
-		args = append(args, "--network-namespace-path="+p.NetworkNamespacePath)
+		if p.Cloneflags&syscall.CLONE_NEWNS != 0 {
+			args = append(args, "--network-namespace-path="+p.NetworkNamespacePath)
+		} else {
+			// No mount namespace of its own (a "+" command, which lifts
+			// the sandbox): join the network namespace and mount nothing,
+			// which would be the host's mounts. systemd joins it there
+			// too, without the private /sys.
+			args = append(args, "--network-namespace-join="+p.NetworkNamespacePath)
+		}
 	}
 	if p.ProtectProc != "" {
 		args = append(args, "--protect-proc="+p.ProtectProc)

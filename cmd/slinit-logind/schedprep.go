@@ -123,35 +123,41 @@ func (m *manager) cancelScheduledPrepare() {
 	m.announceShutdown(false, "")
 }
 
-// takeOverScheduledPrepare hands a scheduled shutdown's warning to an
-// immediate one, which supersedes the schedule: without it PowerOff in
-// the warning window was refused as "already in progress". No signal:
-// the immediate shutdown announces itself.
-//
-// Not while a sleep is under way: the immediate shutdown is refused
-// then, and the schedule must keep its warning.
-func (m *manager) takeOverScheduledPrepare() {
+// claimShutdown marks an immediate shutdown of kind as in progress,
+// unless a sleep or another shutdown is. A scheduled shutdown's warning
+// is not another shutdown: the immediate one supersedes the schedule and
+// takes the warning over (tookSchedule), its timers stopped, without a
+// signal of its own — the immediate shutdown announces itself. One step
+// under both locks, so a sleep cannot slip in between.
+func (m *manager) claimShutdown(kind string) (busy, tookSchedule bool) {
 	m.sched.mu.Lock()
 	defer m.sched.mu.Unlock()
-	m.mu.RLock()
-	sleeping := m.sleeping
-	m.mu.RUnlock()
-	if sleeping {
-		return
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.sleeping || (m.preparingForShutdown && !m.sched.prepared) {
+		return true, false
 	}
-	m.sched.gen++
-	for _, t := range []*time.Timer{m.sched.timer, m.sched.backstop} {
-		if t != nil {
-			t.Stop()
-		}
-	}
-	m.sched.timer, m.sched.backstop = nil, nil
 	if m.sched.prepared {
+		m.sched.gen++
+		for _, t := range []*time.Timer{m.sched.timer, m.sched.backstop} {
+			if t != nil {
+				t.Stop()
+			}
+		}
+		m.sched.timer, m.sched.backstop = nil, nil
 		m.sched.prepared = false
-		m.mu.Lock()
-		m.preparingForShutdown = false
-		m.shutdownType = ""
-		m.mu.Unlock()
+		tookSchedule = true
+	}
+	m.preparingForShutdown = true
+	m.shutdownType = kind
+	return false, tookSchedule
+}
+
+// rearmScheduledFromPID1 sets the handshake again for what PID 1 has
+// scheduled, after an immediate shutdown that took its warning failed.
+func (m *manager) rearmScheduledFromPID1() {
+	if sched, ok := queryScheduledFn(); ok {
+		m.armScheduledPrepare(sched.Type, time.UnixMicro(int64(sched.USec)))
 	}
 }
 

@@ -127,8 +127,9 @@ func globPOSIX(pat string) []string {
 	if !filepath.IsAbs(pat) {
 		return nil
 	}
-	// A trailing slash matches directories only, as glob(3)'s does
-	// (the parser cleans a line's path, so it comes only from here).
+	// A trailing slash matches directories only, as glob(3)'s does. A
+	// tmpfiles line never brings one: apply strips it first, as
+	// systemd-tmpfiles' path_simplify does.
 	dirsOnly := len(pat) > 1 && strings.HasSuffix(pat, "/")
 	comps := strings.Split(strings.Trim(pat, "/"), "/")
 	dirs := []string{"/"}

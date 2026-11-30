@@ -511,4 +511,7 @@ func TestSystemdExecPathsAndNetns(t *testing.T) {
 	if _, warns, _ := secConvert(t, "NetworkNamespacePath=relative\n"); !secWarned(warns, "WARN", "cannot be expressed") {
 		t.Errorf("a relative netns path: %+v", warns)
 	}
+	if d := secLoad(t, "NetworkNamespacePath=-/run/netns/x\n"); d.NetworkNamespacePath != "" {
+		t.Errorf("a - prefix was accepted: %q", d.NetworkNamespacePath)
+	}
 }

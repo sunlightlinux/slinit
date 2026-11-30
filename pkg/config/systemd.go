@@ -959,6 +959,9 @@ func applyServiceKey(cfg *SystemdConfig, key, val string, preN, postN *int) []Sy
 		// service starts, which the runner checks.
 		if v := strings.TrimSpace(trimQuotes(val)); v == "" {
 			cfg.dropMapped("network-namespace-path")
+		} else if strings.HasPrefix(v, "-") || strings.HasPrefix(v, "+") {
+			// systemd's config_parse_unit_path_printf takes no prefix.
+			warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("%s=%s: not an absolute path — not applied", key, v)})
 		} else if p, ok, w := systemdPath(key, v, false); ok {
 			cfg.mapped = append(cfg.mapped, kvPair{"network-namespace-path", p})
 		} else {

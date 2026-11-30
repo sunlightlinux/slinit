@@ -66,26 +66,26 @@ func (m *manager) shutdown(verb string) *dbus.Error {
 		return derr
 	}
 
-	m.takeOverScheduledPrepare()
-	m.mu.Lock()
-	busy := m.preparingForShutdown || m.sleeping
-	if !busy {
-		m.preparingForShutdown = true
-		m.shutdownType = kind
-	}
-	m.mu.Unlock()
+	busy, tookSchedule := m.claimShutdown(kind)
 	if busy {
 		return dbus.NewError("org.freedesktop.login1.OperationInProgress",
 			[]any{"There's already a shutdown or sleep operation in progress, refusing requested " + verb + " operation."})
 	}
 
 	m.announceShutdown(true, kind)
-	go m.finishShutdown(bin, verb)
+	go func() {
+		if !m.finishShutdown(bin, verb) && tookSchedule {
+			// The schedule it superseded is still in PID 1: give it its
+			// warning back.
+			m.rearmScheduledFromPID1()
+		}
+	}()
 	return nil
 }
 
-// finishShutdown is steps 3 and 4: the wait and the hand-over.
-func (m *manager) finishShutdown(bin, verb string) {
+// finishShutdown is steps 3 and 4: the wait and the hand-over. It
+// reports whether PID 1 took the shutdown.
+func (m *manager) finishShutdown(bin, verb string) bool {
 	delayMax := m.buttonCfg().InhibitDelayMax
 	if m.inhibitors != nil && m.inhibitors.waitForDelays("shutdown", delayMax) {
 		// As for sleep: a client that died holding a delay lock must
@@ -100,7 +100,9 @@ func (m *manager) finishShutdown(bin, verb string) {
 		m.shutdownType = ""
 		m.mu.Unlock()
 		m.announceShutdown(false, "")
+		return false
 	}
+	return true
 }
 
 // announceShutdown emits PrepareForShutdown and its metadata variant,

@@ -175,7 +175,16 @@ func applySandbox(s sandboxSpec) error {
 
 	// noexec after read-only, as systemd flips it in a later round
 	// (namespace.c's apply_mounts), and before the inaccessible mounts.
-	if err := applyExecPaths(s.noExecPaths, s.execPaths); err != nil {
+	// The sandbox's own noexec mounts stay noexec under an exec path
+	// above them, as systemd's deny list keeps them (namespace.c).
+	var ownNoexec []string
+	if s.privateDevices {
+		ownNoexec = append(ownNoexec, "/dev")
+	}
+	if s.protectProc != "" || s.procSubset != "" {
+		ownNoexec = append(ownNoexec, "/proc")
+	}
+	if err := applyExecPaths(s.noExecPaths, s.execPaths, ownNoexec...); err != nil {
 		return err
 	}
 
@@ -694,7 +703,11 @@ func (s *stringList) Set(v string) error {
 // exec path also clears a noexec the host mount had. A path that does
 // not exist fails the start, as read-only-paths does (the systemd
 // loader drops a "-" path that is missing).
-func applyExecPaths(noexec, exec []string) error {
+//
+// A path in both lists is no-exec, through a symlink alias too: systemd
+// merges the two entries and no-exec wins. keep names mounts an exec
+// path leaves noexec (the sandbox's own /dev and /proc).
+func applyExecPaths(noexec, exec []string, keep ...string) error {
 	if len(noexec)+len(exec) == 0 {
 		return nil
 	}
@@ -724,12 +737,24 @@ func applyExecPaths(noexec, exec []string) error {
 			}
 		}
 	}
+	noexecReal := map[string]bool{}
 	for i, e := range all {
+		if !e.exec {
+			noexecReal[real[i]] = true
+		}
+	}
+	for i, e := range all {
+		if e.exec && noexecReal[real[i]] {
+			continue // the same path is no-exec as well, and that wins
+		}
 		var below []string
 		for j, r := range real {
 			if j != i && r != real[i] && underAny(r, []string{real[i]}) {
 				below = append(below, r)
 			}
+		}
+		if e.exec {
+			below = append(below, keep...)
 		}
 		if err := remountTreeExec(real[i], e.exec, below); err != nil {
 			return fmt.Errorf("%s %q: %w", execPathSetting(e.exec), e.path, err)

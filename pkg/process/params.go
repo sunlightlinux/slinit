@@ -565,7 +565,9 @@ func (p *ExecParams) FullyPrivileged() {
 	p.PrivateTmp, p.ProtectSystem, p.ProtectHome = false, "", ""
 	p.PrivateDevices = false
 	p.ReadOnlyPaths, p.ReadWritePaths, p.InaccessiblePaths = nil, nil, nil
-	p.NoExecPaths, p.ExecPaths, p.NetworkNamespacePath = nil, nil, ""
+	p.NoExecPaths, p.ExecPaths = nil, nil
+	// NetworkNamespacePath stays: systemd joins it for a "+" command too
+	// (the join is not part of the sandbox it lifts).
 	p.ProtectProc, p.ProcSubset = "", ""
 	p.BindPaths, p.BindReadOnlyPaths, p.TemporaryFileSystem = nil, nil, nil
 	p.SeccompFilter, p.SeccompArchitectures, p.SeccompErrorAction = nil, nil, ""

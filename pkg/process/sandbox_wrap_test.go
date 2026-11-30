@@ -2,6 +2,8 @@ package process
 
 import (
 	"reflect"
+	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -255,5 +257,22 @@ func TestServiceDirsWritableUnderProtectSystem(t *testing.T) {
 	}
 	if has(wrapWithRunner(ExecParams{Command: []string{"/x"}, RunnerPath: "/r", ServiceDirs: dirs}), "--read-write-path=/var/lib/svc") {
 		t.Error("a read-write path was added without protect-system")
+	}
+}
+
+// With a mount namespace of its own the runner gets the full join (the
+// private /sys); without one — a "+" command, FullyPrivileged — only the
+// join, so it mounts nothing in the host's namespace.
+func TestNetnsRunnerArgs(t *testing.T) {
+	p := ExecParams{Command: []string{"/bin/true"}, NetworkNamespacePath: "/run/netns/vpn",
+		Cloneflags: syscall.CLONE_NEWNS, RunnerPath: "/usr/bin/slinit-runner"}
+	args := strings.Join(wrapWithRunner(p), " ")
+	if !strings.Contains(args, "--network-namespace-path=/run/netns/vpn") {
+		t.Errorf("with CLONE_NEWNS: %s", args)
+	}
+	p.FullyPrivileged()
+	args = strings.Join(wrapWithRunner(p), " ")
+	if !strings.Contains(args, "--network-namespace-join=/run/netns/vpn") || strings.Contains(args, "--network-namespace-path") {
+		t.Errorf("a + command must join without mounting: %s", args)
 	}
 }
