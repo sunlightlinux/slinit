@@ -63,15 +63,15 @@ column](#reading-the-state-column).
 | `systemctl restart X` | `slinitctl restart X` | |
 | `systemctl status X` | `slinitctl status X` | |
 | `systemctl cat X` | `slinitctl cat X` | the file, its overrides and drop-ins, and for a systemd unit what it reads as |
-| `systemctl show X` | `slinitctl show X` | dumps effective config as `Key=Value` |
+| `systemctl show X` | `slinitctl show X` | dumps effective config as `Key=Value`; `-p Key,Key`, `--value` and `-P Key` as systemctl's, for scripts |
 | `systemctl clean X` | `slinitctl clean X` | `--what=` as systemd's; the service must be stopped |
 | `systemctl list-units` | `slinitctl list` (`ls`) | |
 | `systemctl --failed` | `slinitctl list --failed` | each with its stop reason |
-| `systemctl is-active X` | `slinitctl is-active X` (`is-started`) | prints the state; exit 0 only when started |
+| `systemctl is-active X…` | `slinitctl is-active X…` | prints systemctl's word per service (`active`, `activating`, `deactivating`, `failed`, `inactive`); exit 0 when one is active, 3 otherwise; `-q` prints nothing. `is-started` keeps slinit's own output |
 | `systemctl is-failed X` | `slinitctl is-failed X` | |
 | `systemctl is-enabled X` | `slinitctl is-enabled X` | reads the disk, needs no daemon; exit 0/1, 4 for no such service |
 | `systemctl is-system-running [--wait]` | `slinitctl is-system-running [--wait]` | starting / running / degraded / stopping |
-| `systemctl try-restart X` | `slinitctl try-restart X` (`condrestart`) | restarts only if started — what a package hook wants |
+| `systemctl try-restart X…` | `slinitctl try-restart X…` (`condrestart`) | restarts only if started — what a package hook wants. This and the other systemctl verbs take several services, as systemctl does |
 | `systemctl enable X` | `slinitctl enable X` | **also starts it** — see difference 3 |
 | `systemctl disable X` | `slinitctl disable X` | removes the boot edge; stops it only if nothing else holds it up |
 | `systemctl daemon-reload` | `slinitctl reload-all` | `slinitctl daemon-reload` is taken too |
@@ -87,6 +87,11 @@ column](#reading-the-state-column).
 | `systemd-analyze plot` | `slinitctl analyze plot` | SVG timeline on stdout; redirect it to a file |
 | `systemctl poweroff` / `reboot` | `slinitctl poweroff` / `reboot` | or `slinitctl shutdown <type>` |
 | `systemctl soft-reboot` | `slinitctl softreboot` | |
+| `systemctl suspend` / `hibernate` / `hybrid-sleep` | the same | through slinit-logind when it runs, so inhibitors and `PrepareForSleep` apply; `-i` to ignore block inhibitors, as root needs for one held by someone else |
+| `loginctl poweroff` / `reboot` / `suspend` (`--when=`) | `slinit-loginctl` the same | the package links it as `loginctl`; `--check-inhibitors=`, `--when=+10m` schedules through PID 1 |
+| `systemd-inhibit` | `slinit-inhibit` | `--mode=delay --signal` runs a job before sleep or shutdown, and lets go |
+| `coredumpctl list` / `info` / `dump` | `slinit-coredumpctl` the same | records written by `slinit-coredump`, the kernel's `core_pattern` helper |
+| `systemd-tmpfiles --create` / `systemd-sysusers` | `slinit-tmpfiles` / `slinit-sysusers` the same | the CLI a package's install script calls; globs, ACLs, xattrs and file capabilities included; no age-based `--clean` |
 | `shutdown -r +10 "msg"` / `shutdown -c` | the same | a later time is scheduled, warned about on every terminal and refuses logins in its last five minutes; also `slinitctl shutdown reboot +10` |
 | — | `slinitctl start-all` | start everything not already running; no systemd equivalent |
 
