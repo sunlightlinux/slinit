@@ -1,0 +1,4 @@
+type = process
+# Its stop reaches sp-y, which it names, and sp-z, which names it.
+propagates-stop-to: sp-y
+command = /bin/sleep 3600

@@ -774,6 +774,32 @@ error. Repeat the line for several targets.
     as if *service* named it in **propagates-reload-to**; systemd's
     **ReloadPropagatedFrom=**.
 
+**propagates-stop-to**: *service* (since 4.7.0)
+:   A stop of this service stops *service* too, which need not depend on
+    it; systemd's **PropagatesStopTo=**. Two kinds of stop reach it, as
+    in systemd. A stop asked of this service itself (**slinitctl stop**,
+    the stop half of **slinitctl restart**, an **oom-policy** = *stop*),
+    in whatever state it is, already stopped included; *service* then
+    passes the stop on to what it names in turn. And this service's own
+    end once it had started: its process died, or its watchdog, health
+    check or **runtime-max-sec** stopped it; its automatic restart, if
+    one follows, does not bring *service* back. Nothing else: a stop or
+    restart this service gets from another one (a dependency stopping or
+    restarting, **part-of**, a shutdown) or a timer's run of a finished
+    job again does not reach *service*, as systemd propagates only from
+    the job asked of this unit. Nor an automatic restart with
+    **restart-mode** = *direct*, which never leaves *active*. A
+    *service* this service depends on comes back with its start, as
+    systemd restarts it there. The stop goes on to what depends on
+    *service*. Unlike **part-of**, a restart stops *service* rather than
+    restarting it, and a crash stops it. One way only: a stop of
+    *service* leaves this one running. By name, like **part-of**: a name
+    not loaded is skipped, and a loop stops each service once.
+
+**stop-propagated-from**: *service* (since 4.7.0)
+:   The reverse: a stop of *service* stops this service, as if *service*
+    named it in **propagates-stop-to**; systemd's **StopPropagatedFrom=**.
+
 **chain-to**=*service*
 :   Start *service* when this one finishes. Three conditions, all
     required: this service **terminated on its own** rather than being

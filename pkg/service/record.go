@@ -285,6 +285,11 @@ type ServiceRecord struct {
 	// reloadTo / reloadFrom are propagates-reload-to and
 	// reload-propagated-from (reloadsignal.go).
 	reloadTo, reloadFrom []string
+	// stopTo / stopFrom are propagates-stop-to and stop-propagated-from
+	// (stopprop.go); stopUnexpected says the stop under way is the
+	// service's own end, which reaches them from Stopped.
+	stopTo, stopFrom []string
+	stopUnexpected   bool
 	// inlineEnv: the environment setting's KEY=VALUE words, between the
 	// global environment and the env-file (BuildFullEnv).
 	inlineEnv []string
@@ -3888,6 +3893,7 @@ func (sr *ServiceRecord) initiateStart() {
 	// makes a timer that still fires bow out harmlessly.
 	sr.restartPending = false
 	sr.stopRestartAsked = false
+	sr.stopUnexpected = false
 	sr.startFailed = false
 	sr.startGen.Add(1)
 	// Clear the per-session Started()-emitted flag so the next
@@ -4315,6 +4321,17 @@ func (sr *ServiceRecord) Stopped() {
 		}
 	}
 
+	// propagates-stop-to: the service ended on its own (doStop noted
+	// it), so the services it reaches stop, and the restart to come does
+	// not bring them back; not with restart-mode = direct, which never
+	// leaves "active" (stopprop.go).
+	if sr.stopUnexpected {
+		sr.stopUnexpected = false
+		if !(willRestart && sr.restartMode == RestartModeDirect) {
+			sr.services.propagateStop(sr.self)
+		}
+	}
+
 	// fdStore lifetime — decided after willRestart so a stop-then-start
 	// (Restart(), auto-restart) preserves stashed fds regardless of the
 	// file-descriptor-store-preserve setting. That directive only
@@ -4614,6 +4631,13 @@ func (sr *ServiceRecord) doStop(withRestart bool) {
 		sr.partOfRestartOnStart = false
 		sr.inPartOfWave = false
 		sr.services.propagatePartOfStop(sr.self)
+	}
+	// propagates-stop-to, the retroactive half: the service's own end
+	// after it started (its process died; its watchdog, health check or
+	// runtime-max-sec stopped it), with no stop asked of it. Acted on in
+	// Stopped, which knows whether a restart follows (stopprop.go).
+	if sr.state.Load() == StateStarted && (sr.stopReason == ReasonTerminated || sr.stopReason == ReasonTimedOut) {
+		sr.stopUnexpected = true
 	}
 
 	forRestart := withRestart

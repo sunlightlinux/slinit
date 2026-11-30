@@ -48,6 +48,10 @@ var KnownSettings = map[string]OperatorType{
 	"propagates-reload-to":   OpColon,
 	"on-success":             OpColon, // systemd OnSuccess=; see service/onfailure.go
 	"reload-propagated-from": OpColon,
+	// systemd PropagatesStopTo= / StopPropagatedFrom=; see
+	// service/stopprop.go.
+	"propagates-stop-to":   OpColon,
+	"stop-propagated-from": OpColon,
 	// s6-rc-style bundle: names a group of services this "internal"
 	// service pulls up as a unit. Accepts either `=` (single-line
 	// comma/space list) or repeated `:` (one name per line).

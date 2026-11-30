@@ -392,6 +392,8 @@ func checkNamedRefs(loader *config.DirLoader, svcName string, desc *config.Servi
 		{"upholds", desc.Upholds},
 		{"propagates-reload-to", desc.PropagatesReloadTo},
 		{"reload-propagated-from", desc.ReloadPropagatedFrom},
+		{"propagates-stop-to", desc.PropagatesStopTo},
+		{"stop-propagated-from", desc.StopPropagatedFrom},
 	}
 	if desc.ChainTo != "" {
 		refs = append(refs, struct {

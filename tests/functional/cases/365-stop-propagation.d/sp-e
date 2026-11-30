@@ -1,0 +1,7 @@
+type = process
+# restart-mode = direct never passes through inactive: sp-f stays up.
+restart = yes
+restart-delay = 0.2
+restart-mode = direct
+propagates-stop-to: sp-f
+command = /bin/sleep 3600

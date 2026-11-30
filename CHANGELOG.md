@@ -26,6 +26,19 @@ verified with `git tag -v`.
 
 ### Added
 
+- **`propagates-stop-to` and `stop-propagated-from`**: systemd's
+  `PropagatesStopTo=` and `StopPropagatedFrom=`. A stop of a service
+  stops the services it names, and those naming it, which need not
+  depend on it, and on from them. As in systemd, two kinds of stop do:
+  one asked of the service itself (`slinitctl stop`, a restart's stop,
+  `oom-policy = stop`), in any state; and its own end once started (its
+  process died; watchdog, health check or `runtime-max-sec`), which its
+  automatic restart, unless `restart-mode = direct`, does not undo. A
+  stop the service gets from another one (a dependency, `part-of`, a
+  shutdown) or a timer's re-run does not. The unit converter maps both,
+  where it reported them as having no equivalent; slinit-check warns
+  about a name that is no service.
+
 - **`on-success`**: systemd's `OnSuccess=`, the other half of
   `on-failure`: the services named start when this one ends without
   failing (an exit 0, a stop asked for, an operator restart's stop) and

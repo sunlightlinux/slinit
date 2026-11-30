@@ -43,14 +43,15 @@ func (ss *ServiceSet) propagatePartOfStop(svc Service) {
 // stopForAnother stops m because of another service (part-of,
 // conflicts), as `slinitctl stop` would: its explicit activation goes
 // and what depends on it stops too. One already stopped or on its way
-// down is left alone, which also ends a loop. Caller holds queueMu.
-func (ss *ServiceSet) stopForAnother(m Service, why string) {
+// down is left alone, which also ends a loop; the result says whether m
+// was stopped. Caller holds queueMu.
+func (ss *ServiceSet) stopForAnother(m Service, why string) bool {
 	r := m.Record()
 	if r.desired.Load() == StateStopped {
-		return
+		return false
 	}
 	if r.state.Load() == StateStopped && !r.restartPending {
-		return
+		return false
 	}
 	ss.logger.Info("Service '%s': stopping, as %s", m.Name(), why)
 	r.desired.Store(StateStopped)
@@ -61,6 +62,7 @@ func (ss *ServiceSet) stopForAnother(m Service, why string) {
 	r.stopReason = ReasonNormal
 	r.propStop = true
 	ss.AddPropQueue(m)
+	return true
 }
 
 // propagatePartOfRestart restarts the running services part of svc,

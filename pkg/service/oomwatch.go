@@ -80,7 +80,10 @@ func (sr *ServiceRecord) armOOMWatcher() {
 				name, baseline.oomKill, cur.oomKill, policy)
 			switch policy {
 			case OOMStop:
+				// A stop job in systemd, so its propagates-stop-to
+				// reaches its targets (stopprop.go).
 				svc.Record().Stop(true)
+				set.propagateStop(svc)
 				set.processQueuesLocked()
 			case OOMKill:
 				_ = process.KillCgroup(cgPath, syscall.SIGKILL)

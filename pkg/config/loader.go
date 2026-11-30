@@ -2422,6 +2422,7 @@ func applyToService(svc service.Service, desc *ServiceDescription) {
 	rec.SetOnSuccess(desc.OnSuccess)
 	rec.SetUpholds(desc.Upholds)
 	rec.SetReloadPropagation(desc.PropagatesReloadTo, desc.ReloadPropagatedFrom)
+	rec.SetStopPropagation(desc.PropagatesStopTo, desc.StopPropagatedFrom)
 	if desc.SocketPath != "" {
 		rec.SetSocketDetails(desc.SocketPath, desc.SocketPerms, desc.SocketUID, desc.SocketGID)
 		rec.SetSocketPaths(desc.SocketPaths)

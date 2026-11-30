@@ -1,0 +1,6 @@
+type = process
+# Restarts on its own; a crash still stops sp-d, which it does not bring back.
+restart = yes
+restart-delay = 0.2
+propagates-stop-to: sp-d
+command = /bin/sleep 3600

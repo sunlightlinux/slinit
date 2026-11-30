@@ -17,6 +17,7 @@ func TestSystemdDependencyMapping(t *testing.T) {
 		upholds                  []string
 		reloadTo, reloadFrom     []string
 		onSuccess                []string
+		stopTo, stopFrom         []string
 		asserts                  []string
 		stopWhenUnneeded         bool
 		noteContains, notWarnFor string
@@ -89,6 +90,13 @@ func TestSystemdDependencyMapping(t *testing.T) {
 			reloadFrom: []string{"nginx"},
 		},
 		{
+			name:         "stop propagation, a target dropped",
+			unit:         "[Unit]\nPropagatesStopTo=worker.service shutdown.target\nStopPropagatedFrom=db.service\n",
+			stopTo:       []string{"worker"},
+			stopFrom:     []string{"db"},
+			noteContains: "shutdown.target",
+		},
+		{
 			name:      "OnSuccess= is on-success, a target dropped",
 			unit:      "[Unit]\nOnSuccess=next.service done.target\n",
 			onSuccess: []string{"next"},
@@ -138,6 +146,8 @@ func TestSystemdDependencyMapping(t *testing.T) {
 			eq("propagates-reload-to", desc.PropagatesReloadTo, tc.reloadTo)
 			eq("reload-propagated-from", desc.ReloadPropagatedFrom, tc.reloadFrom)
 			eq("on-success", desc.OnSuccess, tc.onSuccess)
+			eq("propagates-stop-to", desc.PropagatesStopTo, tc.stopTo)
+			eq("stop-propagated-from", desc.StopPropagatedFrom, tc.stopFrom)
 			var asserts []string
 			for _, p := range desc.Predicates {
 				if strings.Contains(p.String(), "service-started") {

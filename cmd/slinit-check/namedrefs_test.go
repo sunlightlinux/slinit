@@ -26,8 +26,11 @@ func TestCheckNamedRefs(t *testing.T) {
 
 		PropagatesReloadTo:   []string{"real", "cahce"},
 		ReloadPropagatedFrom: []string{"real"},
+
+		PropagatesStopTo:   []string{"real"},
+		StopPropagatedFrom: []string{"wroker"},
 	}
-	if n := checkNamedRefs(loader, "svc", desc); n != 3 {
-		t.Errorf("%d warnings, want 3 (rael, notfiy, cahce)", n)
+	if n := checkNamedRefs(loader, "svc", desc); n != 4 {
+		t.Errorf("%d warnings, want 4 (rael, notfiy, cahce, wroker)", n)
 	}
 }

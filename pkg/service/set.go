@@ -569,11 +569,14 @@ func (ss *ServiceSet) WakeService(svc Service) bool {
 	return ok
 }
 
-// StopService stops a service and processes queues.
+// StopService stops a service and processes queues. It is the stop or
+// restart asked of the service itself, so its propagates-stop-to
+// reaches its targets, whatever state it is in (stopprop.go).
 func (ss *ServiceSet) StopService(svc Service) {
 	ss.queueMu.Lock()
 	defer ss.queueMu.Unlock()
 	svc.Stop(true)
+	ss.propagateStop(svc)
 	ss.processQueuesLocked()
 }
 
@@ -582,6 +585,7 @@ func (ss *ServiceSet) ForceStopService(svc Service) {
 	ss.queueMu.Lock()
 	defer ss.queueMu.Unlock()
 	svc.Record().ForcedStop()
+	ss.propagateStop(svc)
 	ss.processQueuesLocked()
 }
 

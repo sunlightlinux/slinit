@@ -87,6 +87,21 @@ func TestParseReloadPropagation(t *testing.T) {
 	}
 }
 
+func TestParseStopPropagation(t *testing.T) {
+	desc, err := Parse(strings.NewReader("type = process\ncommand = /bin/true\n"+
+		"propagates-stop-to: worker\npropagates-stop-to: cache\npropagates-stop-to: worker\n"+
+		"stop-propagated-from = db\n"), "svc", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(desc.PropagatesStopTo, " ") != "worker cache" || strings.Join(desc.StopPropagatedFrom, " ") != "db" {
+		t.Errorf("got %q %q", desc.PropagatesStopTo, desc.StopPropagatedFrom)
+	}
+	if _, err := Parse(strings.NewReader("type = process\ncommand = /bin/true\nstop-propagated-from: ../x\n"), "svc", "test"); err == nil {
+		t.Error("a bad name was accepted")
+	}
+}
+
 func TestParseOnSuccess(t *testing.T) {
 	desc, err := Parse(strings.NewReader("type = process\ncommand = /bin/true\non-success: next\non-success: report\n"), "svc", "test")
 	if err != nil {

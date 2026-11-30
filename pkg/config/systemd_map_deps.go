@@ -9,10 +9,6 @@ import "slices"
 
 func init() {
 	gaps := map[string]sdGap{
-		"PropagatesStopTo": {why: "a stop of this service does not stop that unit; " +
-			"make that unit `depends-on:` this one if it must stop with it"},
-		"StopPropagatedFrom": {why: "a stop of that unit does not stop this service; " +
-			"`depends-on:` it if this service must stop with it"},
 		"JoinsNamespaceOf": {confine: true, why: "the service gets namespaces of its own, " +
 			"not those of that unit (see the namespace-* settings)"},
 		"WantsMountsFor": {why: "slinit does not order services after the mounts of a path"},
