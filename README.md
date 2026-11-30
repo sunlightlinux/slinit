@@ -144,7 +144,7 @@ the provenance has been traced, which is about half of them so far.
 | **launchd** | `start-on-mount` (watches `/proc/self/mountinfo`, since inotify cannot see a mount), `socket-accept` (one instance per connection via `slinit-inetd`), `socket-multicast-group`, `standard-input-file`, `slinitctl rusage` |
 | **immortal** | a supervised `output-logger` (slinit holds the pipe, so a dying logger cannot SIGPIPE its service), `logfile` and `output-logger` together, `stderr-logfile`, `hook-timeout`, `start-delay`, `follow-pid`, `slinit-immortal-convert` |
 | **sysvinit** | `SIGPWR` power events, `slinit-killall5`, `slinit-fstab-decode`, `/etc/inittab` conversion |
-| **systemd** | The service-manager subset — start predicates, managed service directories, the sandbox/seccomp/protect clusters, credentials, timers, `journalctl` parity, `logind`, the `timedate1`/`hostname1`/`locale1` daemons and their `*ctl` tools, `slinit-coredump` / `slinit-coredumpctl`, `slinit-inhibit`, `slinit-detect-virt`, `slinit-cat` |
+| **systemd** | The service-manager subset — start predicates, managed service directories, the sandbox/seccomp/protect clusters, credentials, timers, `journalctl` parity, `logind`, the `timedate1`/`hostname1`/`locale1` daemons and their `*ctl` tools, `slinit-coredump` / `slinit-coredumpctl`, `slinit-inhibit`, `slinit-detect-virt`, `slinit-cat`, `slinit-escape` |
 
 Two things are deferred by design rather than missing: finit's
 `org.finit` D-Bus control API (slinit stays Unix-socket-first) and a

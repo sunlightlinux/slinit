@@ -26,6 +26,18 @@ verified with `git tag -v`.
 
 ### Added
 
+- **`slinit-escape`**: systemd's `systemd-escape`, which dracut,
+  `e2scrub` and many units and scripts call to build an instance name
+  from a path or a string (`fsck@$(systemd-escape -p /dev/sda1).service`).
+  The same options (`--path`, `--unescape`, `--mangle`, `--template`,
+  `--suffix`, `--instance`, `--stdin`), output and refusals, on a new
+  `pkg/unitname` ported from systemd's unit-name.c, hashed long names
+  included; the tests compare it with systemd-escape over every option
+  and a few hundred inputs. An escaped NUL is refused when unescaping, as
+  systemd 263 refuses it.
+
+### Added
+
 - **slinit-logind applies a session's resource limits.** The
   `properties` array of `CreateSession` and `CreateSessionWithPIDFD`,
   which pam_slinit.so and pam_systemd fill from `systemd.memory_max`,

@@ -92,7 +92,7 @@ go test ./...
   `slinit-localectl`), `slinit-logind` with its client
   `slinit-loginctl`, the core dump helper `slinit-coredump` with
   `slinit-coredumpctl`, and the systemd look-alikes `slinit-inhibit`,
-  `slinit-detect-virt` and `slinit-cat`.
+  `slinit-detect-virt`, `slinit-cat` and `slinit-escape`.
 - `pkg/` - Core packages: `autofs`, `bootmode`, `catalog`, `checkpath`,
   `config`, `control`, `coredump`, `dbusservice`, `dinitwire`, `dissect`, `einfo`,
   `eventloop`, `features`, `fstab`, `hooks`, `hostname`, `journal`,

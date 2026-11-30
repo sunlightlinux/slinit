@@ -71,6 +71,7 @@ is for, followed by the invocations most worth knowing.
 | `slinit-inhibit` | systemd's `systemd-inhibit`: run a command holding a shutdown, sleep or idle lock from *org.freedesktop.login1*, or `--list` the locks held | [slinit-inhibit(1)](man/slinit-inhibit.1.md) |
 | `slinit-detect-virt` | systemd's `systemd-detect-virt`: print the VM or container the system runs in, by systemd's ids, from the probes behind `condition-virtualization` | [slinit-detect-virt(1)](man/slinit-detect-virt.1.md) |
 | `slinit-cat` | systemd's `systemd-cat`: log a command's output, or standard input, one message per line through `/dev/log` | [slinit-cat(1)](man/slinit-cat.1.md) |
+| `slinit-escape` | systemd's `systemd-escape`: escape strings and paths for unit and instance names, or back, with systemd's results | [slinit-escape(1)](man/slinit-escape.1.md) |
 | [`slinit-cgtop`](#slinit-cgtop) | `top`-like viewer for the cgroup v2 tree | [slinit-cgtop(8)](man/slinit-cgtop.8.md) |
 
 ### OpenRC-compatible utilities
