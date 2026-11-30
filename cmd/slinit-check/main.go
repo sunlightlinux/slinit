@@ -277,6 +277,8 @@ func main() {
 
 		warnings += checkStrictRun(desc, name)
 		warnings += checkReloadNotify(desc, name)
+		warnings += checkNoExec(desc, name)
+		warnings += checkNetnsSockets(desc, name)
 
 		// Check chroot path
 		if desc.Chroot != "" {
