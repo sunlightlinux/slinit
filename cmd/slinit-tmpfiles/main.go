@@ -448,7 +448,7 @@ func parseLine(line string) (entry, error) {
 	if len(fields) > 6 {
 		e.arg = strings.Join(fields[6:], " ")
 	}
-	if e.kind == "t" || e.kind == "T" {
+	if (e.kind == "t" || e.kind == "T") && len(fields) > 6 {
 		for _, f := range fields[6:] {
 			v, err := cunescape(f)
 			if err == nil {

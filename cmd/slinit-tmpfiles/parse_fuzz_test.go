@@ -38,6 +38,24 @@ func FuzzTmpfilesParseLine(f *testing.F) {
 	f.Add("d /path 07777 root root -") // invalid mode
 	f.Add("!d /path 0755 root root -") // only-boot ! prefix
 	f.Add("d+ /path 0755 root root -") // + suffix
+	// The 4.6.0 syntax: modifiers, prefixes, specifiers, the new types.
+	f.Add("L+? /run/link - - - - %t/target")
+	f.Add("f~ /etc/x - - - - aGVsbG8K")
+	f.Add("w^ /etc/x - - - - credname")
+	f.Add("d /var/lib/x ~2750 :root :0 -")
+	f.Add("d /var/log/journal/%m 2755 root systemd-journal -")
+	f.Add("c! /dev/fuse 0600 - - - 10:229")
+	f.Add("b+ /dev/x 0660 - - - 4095:1048575")
+	f.Add("p+ /run/fifo 0600 - - -")
+	f.Add("h /var/log/journal - - - - +C")
+	f.Add("H /srv - - - - =iA")
+	f.Add("a+ /var/lib/tpm 0 - - - default:group:tss:rwx,u::rwX,m::r")
+	f.Add("A /x - - - - d:u:0:rwx,g::r-x,o::---")
+	f.Add(`t /x - - - - user.a=1 "user.b=two words" user.c=a\tb`)
+	f.Add("x /tmp/keep-%b")
+	f.Add("e /tmp - - - 10d")
+	f.Add("q /var/lib/machines 0700 - - -")
+	f.Add("d /run/%Y")
 	f.Add("d- /path 0755 root root -") // - suffix
 
 	f.Fuzz(func(t *testing.T, data string) {
