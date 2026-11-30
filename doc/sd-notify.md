@@ -17,6 +17,11 @@ credentials on it name the service's main process or, unless
 `slinit-notify`, a worker). Anything else is dropped, descriptors
 attached included. `notify-access = none` turns notification off.
 
+A message that arrives while the service's socket is being closed —
+the service has exited and slinit is tearing it down — is dropped, not
+waited for: an `EXTEND_TIMEOUT_USEC=` sent on the way out has nothing
+left to extend.
+
 ## The keys
 
 | Key | slinit | Since |
