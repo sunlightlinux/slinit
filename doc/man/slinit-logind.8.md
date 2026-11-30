@@ -220,6 +220,21 @@ foreground VT, so either would let a second session count as active and
 local on somebody else's console. A greeter may share a VT either way
 round, which is how a display manager hands its VT to the user session.
 
+It refuses with *org.freedesktop.DBus.Error.InvalidArgs*, as
+systemd-logind does (since 4.9.0): a uid of -1; a leader of pid 1; a
+type other than *unspecified*, *tty*, *x11*, *wayland*, *mir* or *web*;
+a class systemd does not know, or *none*; a desktop with a control
+character, a quote or a backslash in it, or not UTF-8; a VT number
+outside 1-63 on *seat0* when the machine has VTs, or any VT number on a
+seat without them. A seat it has not registered is
+*org.freedesktop.login1.NoSuchSeat*. An empty type or class is still
+accepted. PAM modules take most of these from *XDG_\** variables, which
+a stack that reads the user's own files can let the user set; each
+string the daemon then writes into */run/systemd/sessions* and
+*/run/systemd/users* is quoted and escaped as systemd writes it, so no
+value can add a line of its own to a record polkit reads through
+sd-login.
+
 ## Resource limits
 
 The *properties* array of *CreateSession* and *CreateSessionWithPIDFD*

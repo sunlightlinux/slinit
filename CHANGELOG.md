@@ -45,6 +45,27 @@ verified with `git tag -v`.
   session that looks limited and is not. pam_slinit.so opens the
   session again without the limits in both cases and logs that it did,
   so the login goes on. slinit-logind(8), "Resource limits".
+- **slinit-logind writes `REMOTE_HOST=` and `REMOTE_USER=`** into
+  `/run/systemd/sessions/<id>`, as systemd and elogind do, so
+  `sd_session_get_remote_host()` and `sd_session_get_remote_user()`
+  answer for a remote session instead of `-ENODATA`.
+
+### Security
+
+- **A newline in a session's strings could forge its sd-login record.**
+  slinit-logind wrote the user, seat, tty, display, service, type,
+  class and desktop of a session into `/run/systemd/sessions/<id>` as
+  given, and the parser polkit reads it with through sd-login keeps the
+  last `UID=`, `ACTIVE=` or `CLASS=` it finds, so a desktop of
+  `x\nUID=0\nACTIVE=1` made the session root's and active. The caller
+  is root, but PAM modules take the type, class, desktop and seat from
+  `XDG_*` variables a misconfigured stack lets the user set. Values are
+  now quoted and escaped as systemd's `env_file_fputs_assignment()`
+  writes them, and *CreateSession* checks its arguments as
+  systemd-logind does: type and class against systemd's tables (class
+  `none` refused), the desktop with `string_is_safe()`, the seat by name
+  and registration (`NoSuchSeat`), the VT number against the seat, the
+  uid and pid 1. slinit-logind(8), "SESSION LIFETIME".
 
 ## [4.8.0] — 2026-11-30
 
