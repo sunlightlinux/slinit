@@ -24,6 +24,24 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+## [4.7.0] — 2026-11-30
+
+**More of systemd's unit settings, natively.** Ten new settings carry
+systemd directives the unit converter reported as having no
+equivalent: `propagates-stop-to` and `stop-propagated-from`,
+`propagates-reload-to` and `reload-propagated-from`, `on-success`,
+`job-timeout-action` and `job-timeout-reboot-argument`, and
+`memory-`, `cpu-` and `io-pressure-export` (`MemoryPressureWatch=` and
+its siblings, with their thresholds). slinit-check warns about the new
+settings written so they cannot work. A minor release by STABILITY.md:
+new directives only; the control protocol stays at version 7 and the
+dinit-compatible configuration format is unchanged. One behaviour
+change to read first: `memory-pressure-export` defaults to `auto`, as
+systemd's `MemoryPressureWatch=` does, so a service with a cgroup of
+its own now gets `$MEMORY_PRESSURE_WATCH` and `$MEMORY_PRESSURE_WRITE`
+and its `memory.pressure` file is handed to its `run-as` user (see
+Changed).
+
 ### Added
 
 - **`propagates-stop-to` and `stop-propagated-from`**: systemd's
@@ -77,6 +95,7 @@ verified with `git tag -v`.
   as a failure without a status. A start the operator has stopped in
   the meantime takes none. The unit converter maps both, where it
   reported them as having no equivalent.
+
 - **`memory-pressure-export`, `cpu-pressure-export`,
   `io-pressure-export`**: systemd's `MemoryPressureWatch=`,
   `CPUPressureWatch=` and `IOPressureWatch=`. A service with a cgroup
@@ -97,6 +116,18 @@ verified with `git tag -v`.
   `*PressureThresholdSec=` to `*-pressure-threshold`. `slinitctl show`
   prints `MemoryPressureWatch=` and `MemoryPressureThresholdUSec=` (and
   the CPU and IO ones) when set.
+
+### Changed
+
+- **A service with a cgroup of its own is told where to watch memory
+  pressure.** `memory-pressure-export` (new, above) defaults to `auto`,
+  systemd's default for `MemoryPressureWatch=`: every service whose
+  `cgroup` or `slice` gives it a cgroup that is its alone gets
+  `$MEMORY_PRESSURE_WATCH` and `$MEMORY_PRESSURE_WRITE`, and its
+  `memory.pressure` file is chowned to its `run-as` user so it can
+  write the trigger. A service on a shared cgroup, or with none of its
+  own, is unchanged. `memory-pressure-export = skip` keeps the 4.6
+  behaviour for one service.
 
 ### Fixed
 
