@@ -1392,42 +1392,16 @@ func (c *Connection) handleReloadSignal(payload []byte) error {
 		return c.writePacket(RplyBadReq, nil)
 	}
 
-	// Read under the graph lock: a reload rewrites it there.
-	var sig syscall.Signal
-	c.server.services.WithGraphLock(func() { sig = svc.Record().ReloadSignal() })
-
-	// reload-notify: the reload is over when the service says so, after
-	// the reload-command or the signal, whichever does the asking;
-	// slinitctl follows it in show's ReloadState. Noted before either
-	// runs, so a RELOADING=1 sent at once is not missed.
-	if svc.Record().ReloadNotify() {
-		svc.Record().NoteReloadSignalled()
-	}
-	// A reload-command runs first, and the reload-signal, if any, follows
-	// one that succeeded (see service/reload.go).
-	hasPID, err := c.server.services.RunReloadCommand(svc)
-	if !errors.Is(err, service.ErrNoReloadCommand) {
-		if !hasPID {
-			svc.Record().ForgetReload()
-			return c.writePacket(RplySignalNoPID, nil)
-		}
-		if err != nil {
-			svc.Record().ForgetReload()
-			return c.writePacket(RplySignalErr, []byte(err.Error()))
-		}
-		if sig == 0 {
-			return c.writePacket(RplyACK, nil)
-		}
-	} else if sig == 0 {
-		svc.Record().ForgetReload()
+	// The reload itself (reload-command, then reload-signal, and the
+	// propagation to propagates-reload-to) is service/reloadsignal.go's.
+	out, err := c.server.services.ReloadSignal(svc)
+	switch out {
+	case service.ReloadNoPID:
+		return c.writePacket(RplySignalNoPID, nil)
+	case service.ReloadNotConfigured:
 		return c.writePacket(RplyNAK, nil)
-	}
-	if hasPID, err := c.server.services.SignalService(svc, sig); !hasPID || err != nil {
-		svc.Record().ForgetReload()
-		if !hasPID {
-			return c.writePacket(RplySignalNoPID, nil)
-		}
-		return c.writePacket(RplySignalErr, []byte(fmt.Sprintf("%v", err)))
+	case service.ReloadFailed:
+		return c.writePacket(RplySignalErr, []byte(err.Error()))
 	}
 	return c.writePacket(RplyACK, nil)
 }

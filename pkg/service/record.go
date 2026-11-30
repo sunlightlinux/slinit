@@ -277,6 +277,9 @@ type ServiceRecord struct {
 	conflicts []string
 	onFailure []string
 	upholds   []string // upholds.go
+	// reloadTo / reloadFrom are propagates-reload-to and
+	// reload-propagated-from (reloadsignal.go).
+	reloadTo, reloadFrom []string
 	// inlineEnv: the environment setting's KEY=VALUE words, between the
 	// global environment and the env-file (BuildFullEnv).
 	inlineEnv []string

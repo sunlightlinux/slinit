@@ -26,6 +26,18 @@ verified with `git tag -v`.
 
 ### Added
 
+- **`propagates-reload-to` and `reload-propagated-from`**: systemd's
+  `PropagatesReloadTo=` and `ReloadPropagatedFrom=` (and their old
+  spellings). `slinitctl reload-signal` (`systemctl reload`) of a
+  service also reloads the started services it names, and those naming
+  it, and on from them, each once; a stopped one is left alone, as
+  systemd's try-reload. The command answers for the service asked for;
+  the propagated reloads run after it, and a failure there is logged.
+  The unit converter maps all four directives, where it reported them
+  as having no equivalent. The reload-signal sequence (reload-command,
+  then the signal, reload-notify) moved from the control server into
+  the service package, unchanged, so the propagation can reuse it.
+
 - **`job-timeout-action` and `job-timeout-reboot-argument`**: systemd's
   `JobTimeoutAction=` and `JobTimeoutRebootArgument=`, the system
   action (reboot, poweroff, halt, exit) a `job-timeout-sec` that fires

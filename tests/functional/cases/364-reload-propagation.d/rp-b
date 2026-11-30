@@ -1,0 +1,3 @@
+type = process
+reload-signal = SIGUSR1
+command = /bin/sh -c "trap 'echo b >> /run/364/hits' USR1; while true; do sleep 1; done"

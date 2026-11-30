@@ -71,3 +71,18 @@ func TestParseJobTimeoutAction(t *testing.T) {
 		t.Errorf("bad action: %v", err)
 	}
 }
+
+func TestParseReloadPropagation(t *testing.T) {
+	desc, err := Parse(strings.NewReader("type = process\ncommand = /bin/true\n"+
+		"propagates-reload-to: cache\npropagates-reload-to: cdn\npropagates-reload-to: cache\n"+
+		"reload-propagated-from: nginx\n"), "svc", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(desc.PropagatesReloadTo, " ") != "cache cdn" || strings.Join(desc.ReloadPropagatedFrom, " ") != "nginx" {
+		t.Errorf("got %q %q", desc.PropagatesReloadTo, desc.ReloadPropagatedFrom)
+	}
+	if _, err := Parse(strings.NewReader("type = process\ncommand = /bin/true\npropagates-reload-to: ../x\n"), "svc", "test"); err == nil {
+		t.Error("a bad name was accepted")
+	}
+}

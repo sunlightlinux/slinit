@@ -1,0 +1,5 @@
+type = process
+reload-signal = SIGUSR1
+# Its reload reaches rp-b, which it names, and rp-c and rp-d, which name it.
+propagates-reload-to: rp-b
+command = /bin/sh -c "trap 'echo a >> /run/364/hits' USR1; while true; do sleep 1; done"

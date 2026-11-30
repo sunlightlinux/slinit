@@ -9,10 +9,6 @@ import "slices"
 
 func init() {
 	gaps := map[string]sdGap{
-		"PropagatesReloadTo":   {why: "`slinitctl reload` of this service reloads only this service"},
-		"PropagateReloadTo":    {why: "`slinitctl reload` of this service reloads only this service"},
-		"ReloadPropagatedFrom": {why: "a reload of that unit does not reach this service"},
-		"PropagateReloadFrom":  {why: "a reload of that unit does not reach this service"},
 		"PropagatesStopTo": {why: "a stop of this service does not stop that unit; " +
 			"make that unit `depends-on:` this one if it must stop with it"},
 		"StopPropagatedFrom": {why: "a stop of that unit does not stop this service; " +

@@ -132,6 +132,8 @@ type SystemdConfig struct {
 	conflicts   []string // conflicts: X
 	onFailure   []string // on-failure: X
 	upholds     []string // upholds: X
+	reloadTo    []string // propagates-reload-to: X
+	reloadFrom  []string // reload-propagated-from: X
 	socketUnits []string // Sockets=: the socket units to read (systemd_socket.go)
 	before      []string // before: X (ordering only)
 	aliases     []string // [Install] Alias= .service names, bare
@@ -754,7 +756,8 @@ func applyUnitKey(cfg *SystemdConfig, key, val string) []SystemdWarning {
 		deps, targets, self := splitUnitRefs(val, cfg.svcName)
 		cfg.waitsFor = append(cfg.waitsFor, deps...)
 		warns = append(warns, noteDroppedTargets(key, targets, self)...)
-	case "Conflicts", "OnFailure", "Upholds":
+	case "Conflicts", "OnFailure", "Upholds",
+		"PropagatesReloadTo", "PropagateReloadTo", "ReloadPropagatedFrom", "PropagateReloadFrom":
 		// conflicts: and on-failure:, by name like part-of: (a name that
 		// is not installed changes nothing, as in systemd). A target in
 		// them is dropped: slinit has no targets to stop or start
@@ -766,6 +769,10 @@ func applyUnitKey(cfg *SystemdConfig, key, val string) []SystemdWarning {
 			list = &cfg.onFailure
 		case "Upholds":
 			list = &cfg.upholds
+		case "PropagatesReloadTo", "PropagateReloadTo":
+			list = &cfg.reloadTo
+		case "ReloadPropagatedFrom", "PropagateReloadFrom":
+			list = &cfg.reloadFrom
 		}
 		for _, d := range deps {
 			if !slices.Contains(*list, d) {
@@ -2410,6 +2417,12 @@ func EmitSlinitFile(w io.Writer, c *SystemdConfig) {
 	}
 	for _, d := range c.upholds {
 		fmt.Fprintf(w, "upholds: %s\n", d)
+	}
+	for _, d := range c.reloadTo {
+		fmt.Fprintf(w, "propagates-reload-to: %s\n", d)
+	}
+	for _, d := range c.reloadFrom {
+		fmt.Fprintf(w, "reload-propagated-from: %s\n", d)
 	}
 }
 

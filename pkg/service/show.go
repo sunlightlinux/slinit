@@ -555,6 +555,12 @@ func RenderShow(s Service) string {
 	if len(sr.upholds) > 0 {
 		p("Upholds", strings.Join(sr.upholds, " "))
 	}
+	if len(sr.reloadTo) > 0 {
+		p("PropagatesReloadTo", strings.Join(sr.reloadTo, " "))
+	}
+	if len(sr.reloadFrom) > 0 {
+		p("ReloadPropagatedFrom", strings.Join(sr.reloadFrom, " "))
+	}
 	if sr.startOnCalendarExpr != "" {
 		p("OnCalendar", sr.startOnCalendarExpr)
 		if sr.startOnCalendarPersistent {

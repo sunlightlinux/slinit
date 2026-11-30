@@ -43,6 +43,10 @@ var KnownSettings = map[string]OperatorType{
 	"conflicts":     OpColon, // see service/conflicts.go
 	"on-failure":    OpColon, // see service/onfailure.go
 	"upholds":       OpColon, // see service/upholds.go
+	// systemd PropagatesReloadTo= / ReloadPropagatedFrom=; see
+	// service/reloadsignal.go.
+	"propagates-reload-to":   OpColon,
+	"reload-propagated-from": OpColon,
 	// s6-rc-style bundle: names a group of services this "internal"
 	// service pulls up as a unit. Accepts either `=` (single-line
 	// comma/space list) or repeated `:` (one name per line).

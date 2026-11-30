@@ -1,0 +1,5 @@
+type = process
+reload-signal = SIGUSR1
+# Never started: a propagated reload must not start it.
+reload-propagated-from: rp-a
+command = /bin/sh -c "trap 'echo d >> /run/364/hits' USR1; while true; do sleep 1; done"

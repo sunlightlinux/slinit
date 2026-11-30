@@ -15,6 +15,7 @@ func TestSystemdDependencyMapping(t *testing.T) {
 		partOf                   []string
 		conflicts, onFailure     []string
 		upholds                  []string
+		reloadTo, reloadFrom     []string
 		asserts                  []string
 		stopWhenUnneeded         bool
 		noteContains, notWarnFor string
@@ -80,6 +81,13 @@ func TestSystemdDependencyMapping(t *testing.T) {
 			upholds: []string{"keeper"},
 		},
 		{
+			name: "reload propagation, the old names too, a target dropped",
+			unit: "[Unit]\nPropagatesReloadTo=cache.service web.target\nPropagateReloadTo=cdn.service\n" +
+				"ReloadPropagatedFrom=nginx.service\nPropagateReloadFrom=nginx.service\n",
+			reloadTo:   []string{"cache", "cdn"},
+			reloadFrom: []string{"nginx"},
+		},
+		{
 			name:         "PartOf= is part-of, a target in it dropped",
 			unit:         "[Unit]\nPartOf=db.service graphical.target\nPartOf=db.service web.service\n",
 			partOf:       []string{"db", "web"},
@@ -121,6 +129,8 @@ func TestSystemdDependencyMapping(t *testing.T) {
 			eq("conflicts", desc.Conflicts, tc.conflicts)
 			eq("on-failure", desc.OnFailure, tc.onFailure)
 			eq("upholds", desc.Upholds, tc.upholds)
+			eq("propagates-reload-to", desc.PropagatesReloadTo, tc.reloadTo)
+			eq("reload-propagated-from", desc.ReloadPropagatedFrom, tc.reloadFrom)
 			var asserts []string
 			for _, p := range desc.Predicates {
 				if strings.Contains(p.String(), "service-started") {

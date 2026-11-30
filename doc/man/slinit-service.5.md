@@ -734,6 +734,28 @@ error. Repeat the line for several targets.
     the service that needs it. systemd's **Upholds=**; by name, like
     **part-of**.
 
+**propagates-reload-to**: *service* (since 4.7.0)
+:   **slinitctl reload-signal** of this service (**systemctl reload**)
+    also reloads *service*, with its own **reload-command** and
+    **reload-signal**, and from there whatever *service* propagates to;
+    systemd's **PropagatesReloadTo=**. Only a *service* that is started
+    is reloaded, as systemd's try-reload: a reload never starts one. The
+    reload propagates once this service's reload has run, whether it
+    succeeded or not, and in the background, one service after another:
+    the command answers for this service only. A *service* whose reload
+    fails is logged and still passes it on, as systemd queued the whole
+    chain up front; one that has neither a reload-command nor a
+    reload-signal, or no process, is logged and passes nothing on. Each
+    service is reloaded once per command, a cycle included. Unlike
+    systemd, a reload-signal of a service that is not running is refused
+    and propagates nothing. By name, like **part-of**: a name not loaded
+    is skipped.
+
+**reload-propagated-from**: *service* (since 4.7.0)
+:   The reverse: a **reload-signal** of *service* reloads this service,
+    as if *service* named it in **propagates-reload-to**; systemd's
+    **ReloadPropagatedFrom=**.
+
 **chain-to**=*service*
 :   Start *service* when this one finishes. Three conditions, all
     required: this service **terminated on its own** rather than being
