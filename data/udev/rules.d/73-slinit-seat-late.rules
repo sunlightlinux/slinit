@@ -1,11 +1,13 @@
-# slinit-logind: hand a new uaccess device to the user at its seat.
+# slinit-logind: hand a new uaccess device to the user at its seat, and
+# a new xaccess-<ID> device to the sessions that asked for the ID.
 #
-# Runs after every package's rules up to 72- have had the chance to tag a
-# device "uaccess" or give it an ID_SEAT. A device with no ID_SEAT of its
-# own takes its parent's (a keyboard plugged into a seat's hub), and is
-# on seat0 when nothing names one.
+# Runs after every package's rules up to 72- have had the chance to tag
+# a device "uaccess" or "xaccess-<ID>" or give it an ID_SEAT. A device
+# with no ID_SEAT of its own takes its parent's (a keyboard plugged into
+# a seat's hub), and is on seat0 when nothing names one.
 #
-# The helper reads the seat's active user from /run/systemd/seats, which
+# The helper reads the seat's active user from /run/systemd/seats and the
+# sessions' EXTRA_DEVICE_ACCESS from /run/systemd/sessions, which
 # slinit-logind writes, and sets the device's ACL; it changes nothing
 # before slinit-logind has started. It is what elogind-uaccess-command
 # is to elogind and the uaccess builtin to systemd-udevd.
@@ -18,6 +20,6 @@ ACTION=="remove", GOTO="slinit_seat_late_end"
 ENV{ID_SEAT}=="", IMPORT{parent}="ID_SEAT"
 ENV{ID_SEAT}!="", TAG+="$env{ID_SEAT}"
 
-TAG=="uaccess", ENV{MAJOR}!="", RUN{program}+="/usr/bin/slinit-logind uaccess-device %N $env{ID_SEAT}"
+TAG=="uaccess|xaccess-*", ENV{MAJOR}!="", RUN{program}+="/usr/bin/slinit-logind uaccess-device %N $env{ID_SEAT}"
 
 LABEL="slinit_seat_late_end"

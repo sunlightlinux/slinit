@@ -49,8 +49,24 @@ verified with `git tag -v`.
   `ExtraDeviceAccess` (`XDG_SESSION_EXTRA_DEVICE_ACCESS`) is recorded and
   exported as systemd does (`EXTRA_DEVICE_ACCESS=` in
   `/run/systemd/sessions/<id>`, the session's `ExtraDeviceAccess`
-  property) but grants nothing yet. slinit-logind(8), "VARLINK
-  INTERFACE".
+  property). slinit-logind(8), "VARLINK INTERFACE".
+- **slinit-logind grants a session's `ExtraDeviceAccess`**, as
+  systemd-logind does: the session's user gets read/write (a POSIX ACL
+  entry) on every device udev tags `xaccess-<ID>` for one of its IDs,
+  for as long as the session lasts, at the screen or not. A device's
+  named users are now a set — the seat's active user when it is tagged
+  `uaccess`, plus every such session's user — so a VT switch no longer
+  takes a device from a session that asked for it. The daemon writes the
+  ACLs before `CreateSession` answers and again at logout; the udev
+  helper (`slinit-logind uaccess-device`, now run for `xaccess-*`
+  devices too) reads `EXTRA_DEVICE_ACCESS=` from
+  `/run/systemd/sessions` and skips closing sessions.
+  `70-slinit-uaccess.rules` tags render and KFD nodes `xaccess-render`,
+  accelerators `xaccess-accel` and debug appliances
+  `xaccess-debug-appliance` (and `uaccess`), systemd's IDs. The IDs come
+  from `XDG_SESSION_EXTRA_DEVICE_ACCESS`, which a lax PAM stack lets the
+  user set; they reach only what an administrator's rules tag.
+  slinit-logind(8), "Extra device access".
 
 ### Fixed
 

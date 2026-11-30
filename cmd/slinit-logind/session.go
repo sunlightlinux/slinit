@@ -1159,15 +1159,23 @@ func rewriteCompatAggregates() {
 	// with no session still has to advertise its capabilities or gdm
 	// won't spawn a greeter on it.
 	seatFiles, _ := filepath.Glob(filepath.Join(stateRoot, "seats", "*.json"))
+	seatUsers := make(map[string]int64, len(seatFiles))
 	for _, f := range seatFiles {
 		id := strings.TrimSuffix(filepath.Base(f), ".json")
-		writeCompatSeat(id, bySeat[id])
+		uid, has := writeCompatSeat(id, bySeat[id])
+		seatUsers[id] = seatWant(uid, has)
 	}
+	// Give the seats' devices to whoever is at them, and the xaccess
+	// devices to the sessions that asked for them (uaccess.go). After
+	// the records, so a device udev adds meanwhile is not missed: the
+	// hotplug helper reads the records.
+	applyDeviceAccess(seatUsers, sessionGrants(sessions), true)
 }
 
 // writeCompatSeat renders /run/systemd/seats/<id>. Field set and order
-// follow elogind's seat_save().
-func writeCompatSeat(id string, sessions []SessionRecord) {
+// follow elogind's seat_save(). It returns the seat's active user, has
+// false when there is none.
+func writeCompatSeat(id string, sessions []SessionRecord) (uid uint32, has bool) {
 	var s strings.Builder
 	fmt.Fprintf(&s, "# This is private data. Do not parse.\n")
 	fmt.Fprintf(&s, "IS_SEAT0=%d\n", boolInt(id == "seat0"))
@@ -1178,8 +1186,6 @@ func writeCompatSeat(id string, sessions []SessionRecord) {
 	if len(sessions) > 0 {
 		active, hasActive = activeSessionOnSeat(sessions, id)
 	}
-	// Give the seat's devices to whoever is at it (uaccess.go).
-	applySeatAccess(id, active.UserID, hasActive)
 	if len(sessions) > 0 {
 		// The session on the foreground VT; none when that VT has no
 		// session (a bare text console), as in elogind.
@@ -1198,6 +1204,7 @@ func writeCompatSeat(id string, sessions []SessionRecord) {
 		fmt.Fprintf(&s, "UIDS=%s\n", strings.Join(uids, " "))
 	}
 	_ = writeFileAtomic(compatSeatFile(id), []byte(s.String()), 0644)
+	return active.UserID, hasActive
 }
 
 func uniqueStrings(in []string) []string {

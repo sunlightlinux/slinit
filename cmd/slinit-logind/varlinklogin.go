@@ -10,8 +10,9 @@
 //   - ExtraDeviceAccess IDs are checked (letters, digits, '-', '_', '.')
 //     before they are stored and written to /run/systemd/sessions/<id>:
 //     they come from XDG_SESSION_EXTRA_DEVICE_ACCESS, which a lax PAM
-//     stack lets the user being logged in set. They are recorded and
-//     exported but not yet acted on; see the slinit-logind(8) page.
+//     stack lets the user being logged in set. What they grant is
+//     only what an administrator's udev rules tag "xaccess-<ID>"
+//     (uaccess.go); see the slinit-logind(8) page.
 //   - A string holding a NUL byte is an invalid parameter: it would end
 //     up in a record file that is read as C strings.
 package main
@@ -388,7 +389,7 @@ func (s *varlinkServer) createSession(c *varlinkCall) (map[string]any, *varlinkE
 		return nil, varlinkCreateError(derr)
 	}
 	if len(rec.ExtraDeviceAccess) > 0 {
-		s.m.dbgf("varlink CreateSession %s: ExtraDeviceAccess %v recorded, not granted", rec.ID, rec.ExtraDeviceAccess)
+		s.m.dbgf("varlink CreateSession %s: ExtraDeviceAccess %v", rec.ID, rec.ExtraDeviceAccess)
 	}
 	typ := rec.Type
 	if typ == "" {

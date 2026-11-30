@@ -1,8 +1,9 @@
 // POSIX access ACLs, encoded the way the kernel stores them in the
 // "system.posix_acl_access" extended attribute — what libacl's
 // acl_set_file writes. slinit-logind needs only one operation on them:
-// give one user read/write on a device node and take it from everyone
-// else it was given to (uaccess.go), so it does that without libacl.
+// give a set of users read/write on a device node and take it from
+// everyone else it was given to (uaccess.go), so it does that without
+// libacl.
 //
 // Layout: a 4-byte little-endian version (2), then 8-byte entries of
 // tag (u16), permissions (u16) and qualifier id (u32), sorted by tag and,
@@ -79,11 +80,13 @@ func aclFromMode(mode uint32) []aclEntry {
 	}
 }
 
-// grantOnlyUser returns acl with every named-user entry removed and, when
-// uid is non-negative, one read/write entry for uid added; the mask is
-// recomputed from the group class, and dropped when no named entry is
-// left, so the kernel folds a now-minimal ACL back into the mode bits.
-func grantOnlyUser(acl []aclEntry, uid int64) ([]aclEntry, error) {
+// grantOnlyUsers returns acl with exactly uids as its named users, each
+// with read/write, as systemd's devnode_acl() leaves a device node: a
+// named-user entry for anyone else is removed. The mask is recomputed
+// from the group class, and dropped when no named entry is left, so the
+// kernel folds a now-minimal ACL back into the mode bits. Named groups
+// and the owner, group and other entries are kept as they are.
+func grantOnlyUsers(acl []aclEntry, uids []uint32) ([]aclEntry, error) {
 	var out []aclEntry
 	var hasUserObj, hasGroupObj, hasOther bool
 	for _, e := range acl {
@@ -102,8 +105,13 @@ func grantOnlyUser(acl []aclEntry, uid int64) ([]aclEntry, error) {
 	if !hasUserObj || !hasGroupObj || !hasOther {
 		return nil, errors.New("acl: missing owner, group or other entry")
 	}
-	if uid >= 0 {
-		out = append(out, aclEntry{aclUser, aclRead | aclWrite, uint32(uid)})
+	seen := make(map[uint32]bool, len(uids))
+	for _, uid := range uids {
+		if seen[uid] {
+			continue
+		}
+		seen[uid] = true
+		out = append(out, aclEntry{aclUser, aclRead | aclWrite, uid})
 	}
 	named := false
 	var mask uint16

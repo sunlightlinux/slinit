@@ -1,9 +1,10 @@
 # slinit-logind: devices the user at the seat may use.
 #
 # A device tagged "uaccess" here gets a POSIX ACL entry for the user of
-# its seat's active session: slinit-logind rewrites the entries when the
-# active session changes, and 73-slinit-seat-late.rules runs its helper
-# for a device that appears later. The set of devices is the one
+# its seat's active session, one tagged "xaccess-<ID>" (at the end) one
+# for each session that asked for the ID: slinit-logind rewrites the
+# entries when either changes, and 73-slinit-seat-late.rules runs its
+# helper for a device that appears later. The set of devices is the one
 # systemd-logind and elogind tag (their 70-uaccess.rules), so a desktop
 # behaves the same on either. Rules from other packages (game
 # controllers, security keys, ...) add the tag themselves and must sort
@@ -60,5 +61,18 @@ SUBSYSTEM=="usb", ENV{ID_AV_PRODUCTION_CONTROLLER}=="1", TAG+="uaccess"
 
 # rfkill, so the desktop can switch radios on and off.
 KERNEL=="rfkill", SUBSYSTEM=="misc", TAG+="uaccess"
+
+# Extra device access: a session whose ExtraDeviceAccess (from
+# XDG_SESSION_EXTRA_DEVICE_ACCESS, Varlink logins only) names an ID gets
+# read/write on the devices tagged "xaccess-<ID>" for as long as it
+# lasts, at the screen or not: a headless test or compute session given
+# the GPU's render nodes. The IDs are systemd's. The render, accel and
+# KFD nodes are not tagged uaccess, as systemd does not tag them unless
+# it is built to keep them from everyone (group-render-mode); a debug
+# appliance (adb and the like) goes to the user at the seat as well.
+SUBSYSTEM=="drm", KERNEL=="renderD*", TAG+="xaccess-render"
+SUBSYSTEM=="accel", KERNEL=="accel*", TAG+="xaccess-accel"
+SUBSYSTEM=="kfd", KERNEL=="kfd", TAG+="xaccess-render"
+ENV{ID_DEBUG_APPLIANCE}=="?*", TAG+="uaccess", TAG+="xaccess-debug-appliance"
 
 LABEL="slinit_uaccess_end"

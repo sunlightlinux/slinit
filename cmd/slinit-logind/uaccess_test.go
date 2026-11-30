@@ -29,7 +29,7 @@ func TestACLRoundTrip(t *testing.T) {
 // at the seat the ACL is back to the mode bits.
 func TestGrantOnlyUser(t *testing.T) {
 	base := aclFromMode(0o660)
-	got, err := grantOnlyUser(base, 1000)
+	got, err := grantOnlyUsers(base, []uint32{1000})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,7 +37,7 @@ func TestGrantOnlyUser(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("grant 1000:\n got %v\nwant %v", got, want)
 	}
-	moved, _ := grantOnlyUser(got, 1001)
+	moved, _ := grantOnlyUsers(got, []uint32{1001})
 	var users []uint32
 	for _, e := range moved {
 		if e.tag == aclUser {
@@ -47,17 +47,17 @@ func TestGrantOnlyUser(t *testing.T) {
 	if !reflect.DeepEqual(users, []uint32{1001}) {
 		t.Errorf("after moving to 1001 the named users are %v", users)
 	}
-	none, _ := grantOnlyUser(moved, -1)
+	none, _ := grantOnlyUsers(moved, nil)
 	if !reflect.DeepEqual(none, base) {
 		t.Errorf("nobody at the seat:\n got %v\nwant %v", none, base)
 	}
 	// A named group another tool set stays, and keeps the mask.
 	withGroup := append(aclFromMode(0o660), aclEntry{aclGroup, 4, 44})
-	kept, _ := grantOnlyUser(withGroup, -1)
+	kept, _ := grantOnlyUsers(withGroup, nil)
 	if len(kept) != 5 || kept[2].tag != aclGroup || kept[3].tag != aclMask {
 		t.Errorf("named group dropped or mask missing: %v", kept)
 	}
-	if _, err := grantOnlyUser([]aclEntry{{aclUserObj, 6, aclUndefinedID}}, 1000); err == nil {
+	if _, err := grantOnlyUsers([]aclEntry{{aclUserObj, 6, aclUndefinedID}}, []uint32{1000}); err == nil {
 		t.Error("an ACL without group and other entries was accepted")
 	}
 }
@@ -70,7 +70,7 @@ func TestSetDeviceUserOnARealFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	uid := int64(os.Getuid() + 12345)
-	if err := setDeviceUser(p, uid); err != nil {
+	if err := setDeviceUsers(p, []uint32{uint32(uid)}); err != nil {
 		if errors.Is(err, unix.ENOTSUP) || errors.Is(err, unix.EOPNOTSUPP) {
 			t.Skip("no POSIX ACLs on the test filesystem")
 		}
@@ -91,7 +91,7 @@ func TestSetDeviceUserOnARealFile(t *testing.T) {
 	if !found {
 		t.Fatalf("kernel ACL after granting %d: %v", uid, acl)
 	}
-	if err := setDeviceUser(p, -1); err != nil {
+	if err := setDeviceUsers(p, nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := unix.Getxattr(p, aclXattr, buf); !errors.Is(err, unix.ENODATA) {
@@ -115,18 +115,15 @@ func TestApplySeatAccess(t *testing.T) {
 		uid  int64
 	}
 	var calls []call
-	oldDir, oldPath, oldSet, oldOn := udevRunDir, devNodePathFunc, setDeviceUserFunc, uaccessEnabled
+	oldDir, oldPath, oldSet, oldOn := udevRunDir, devNodePathFunc, setDeviceUsersFunc, uaccessEnabled
 	udevRunDir, uaccessEnabled = dir, true
 	devNodePathFunc = func(kind byte, maj, min string) (string, error) {
 		return "/dev/" + string(kind) + maj + ":" + min, nil
 	}
-	setDeviceUserFunc = func(path string, uid int64) error { calls = append(calls, call{path, uid}); return nil }
-	uaccessMu.Lock()
-	uaccessUser = map[string]int64{}
-	uaccessMu.Unlock()
+	setDeviceUsersFunc = func(path string, uids []uint32) error { calls = append(calls, call{path, oneUID(t, uids)}); return nil }
+	resetDeviceAccess(t)
 	t.Cleanup(func() {
-		udevRunDir, devNodePathFunc, setDeviceUserFunc, uaccessEnabled = oldDir, oldPath, oldSet, oldOn
-		uaccessUser = map[string]int64{}
+		udevRunDir, devNodePathFunc, setDeviceUsersFunc, uaccessEnabled = oldDir, oldPath, oldSet, oldOn
 	})
 
 	applySeatAccess("seat0", 1000, true)
@@ -172,15 +169,21 @@ func TestApplySeatAccess(t *testing.T) {
 // or a device node.
 func TestUaccessDevice(t *testing.T) {
 	dir := t.TempDir()
-	oldDir, oldSet := uaccessSeatsDir, setDeviceUserFunc
-	t.Cleanup(func() { uaccessSeatsDir, setDeviceUserFunc = oldDir, oldSet })
+	oldDir, oldSet, oldUdev, oldEnv := uaccessSeatsDir, setDeviceUsersFunc, udevRunDir, deviceEnvFunc
+	t.Cleanup(func() {
+		uaccessSeatsDir, setDeviceUsersFunc, udevRunDir, deviceEnvFunc = oldDir, oldSet, oldUdev, oldEnv
+	})
+	// No event environment and an empty udev database: the node counts
+	// as tagged uaccess alone, as before xaccess.
+	udevRunDir = t.TempDir()
+	deviceEnvFunc = func(string) string { return "" }
 	type call struct {
 		path string
 		uid  int64
 	}
 	var calls []call
-	setDeviceUserFunc = func(p string, uid int64) error {
-		calls = append(calls, call{p, uid})
+	setDeviceUsersFunc = func(p string, uids []uint32) error {
+		calls = append(calls, call{p, oneUID(t, uids)})
 		return nil
 	}
 

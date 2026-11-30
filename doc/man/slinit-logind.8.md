@@ -65,10 +65,11 @@ needed (since 4.3.0).
 
 **uaccess-device** *node* [*seat*] (since 4.3.0)
 :   Give the active user of *seat* (default *seat0*) read and write on
-    the device *node*, and take it from anyone else, then exit. It is
-    the udev hotplug helper, run from *73-slinit-seat-late.rules*; see
-    **DEVICE ACCESS**. Exits 1 on a name that is not a seat or not
-    under */dev*.
+    the device *node*, and take it from anyone else, then exit. Since
+    4.10.0 the users of sessions whose *ExtraDeviceAccess* names one of
+    the node's *xaccess-*ID tags get it too. It is the udev hotplug
+    helper, run from *73-slinit-seat-late.rules*; see **DEVICE ACCESS**.
+    Exits 1 on a name that is not a seat or not under */dev*.
 
 # SESSION ACTIVITY
 
@@ -163,6 +164,44 @@ server runs as root, but a Wayland compositor opens the card node
 itself: Plasma's Wayland session fell back to the login screen unless
 the user was put in the *video* group, which hands the card to that user
 whoever is at the screen.
+
+## Extra device access
+
+A session can also be given devices whether or not it is at the screen
+(since 4.10.0), as with systemd-logind: its *ExtraDeviceAccess*, which
+only a Varlink login carries (see **VARLINK INTERFACE**), lists IDs, and
+its user gets read and write on every device udev tags *xaccess-*ID for
+one of them, for as long as the session lasts — a headless test or
+compute session given the GPU's render nodes, say. A device's named
+users are then the union, as systemd's **uaccess** builtin computes it:
+the seat's active user when the device is tagged **uaccess**, and the
+user of every session asking for one of its *xaccess-* tags; a VT
+switch moves the first and leaves the others. Only current tags count
+(udev's *Q:* lines; *G:* on eudev, which writes no other), so a rule
+that stops tagging a device stops granting it. Root needs no entry.
+
+slinit's *70-slinit-uaccess.rules* tags the devices systemd gives IDs:
+render nodes and AMD's *kfd* as *xaccess-render*, accelerators as
+*xaccess-accel*, and anything with *ID_DEBUG_APPLIANCE* as
+*xaccess-debug-appliance* (and **uaccess**, as systemd does). Render
+and accelerator nodes are not tagged **uaccess**; systemd tags them only
+when built to keep them from everyone. An administrator's rule before
+*73-* may add other *xaccess-* tags.
+
+The daemon writes the ACLs when a session with *ExtraDeviceAccess*
+opens or closes, before *CreateSession* answers, for the nodes listed
+under */run/udev/tags/xaccess-*ID. systemd instead triggers a udev
+*change* event for them and lets its builtin recompute; doing it in the
+daemon re-runs no other rule for the device and leaves no window in
+which the new session lacks its devices. A device that appears later
+goes through the hotplug helper, which reads the sessions'
+*EXTRA_DEVICE_ACCESS=* from */run/systemd/sessions* and skips a session
+in state *closing*, as systemd's builtin does.
+
+The IDs come from the PAM module, from *XDG_SESSION_EXTRA_DEVICE_ACCESS*,
+which a lax PAM stack lets the user being logged in set, exactly as in
+systemd. What they can reach is only what an administrator's udev rules
+tag *xaccess-*ID; tag only devices any user who can log in may have.
 
 # SESSION CONTROL
 
@@ -454,9 +493,10 @@ a *boot* there (a *type = internal* is enough), which a user's own
 */usr/lib/udev/rules.d/70-slinit-uaccess.rules*, *71-slinit-seat.rules*,
 *73-slinit-seat-late.rules*
 :   Tag the devices for **DEVICE ACCESS** and run the hotplug helper
-    (since 4.3.0). Their names differ from elogind's so both packages
-    install together, and so dracut does not copy them into the
-    initramfs, where nothing needs them.
+    (since 4.3.0), for *xaccess-* tagged devices too (since 4.10.0).
+    Their names differ from elogind's so both packages install
+    together, and so dracut does not copy them into the initramfs,
+    where nothing needs them.
 
 Note the absence of */run/systemd/system* — see **What it is not**
 above.
@@ -1049,9 +1089,11 @@ ExtraDeviceAccess
     on a lax PAM stack. The IDs are stored in the session record, shown as
     the session's *ExtraDeviceAccess* property, and written to
     */run/systemd/sessions/*<id> as *EXTRA_DEVICE_ACCESS=*, as systemd
-    writes it. No access is granted for them yet: slinit's udev rules do
-    not tag *xaccess-* devices, and the **DEVICE ACCESS** ACLs are for the
-    seat's active user alone.
+    writes it. Since 4.10.0 they are acted on: the session's user gets
+    read and write on the devices tagged *xaccess-*ID while the session
+    lasts; see **Extra device access** under **DEVICE ACCESS**. D-Bus
+    *CreateSession* and *CreateSessionWithPIDFD* have no argument for
+    them, in systemd as here.
 
 # EXIT STATUS
 
