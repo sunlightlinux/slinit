@@ -2097,7 +2097,10 @@ func main() {
 		// downgrade it to a warning to keep the system bootable.
 		// rebootArg is parsed and stored per service for diagnostics;
 		// wiring it through LINUX_REBOOT_CMD_RESTART2 is a follow-up.
-		serviceSet.OnSystemAction = func(act service.SystemAction, rebootArg string) {
+		// Wired just before loop.Run (SetOnSystemAction below), once
+		// every loop hook is set: it also runs the actions fired
+		// before, a boot service that failed at once among them.
+		onSystemAction := func(act service.SystemAction, rebootArg string) {
 			if rebootArg != "" {
 				logger.Info("system-action reboot-argument=%q (not yet forwarded to reboot(2))", rebootArg)
 			}
@@ -2280,6 +2283,8 @@ func main() {
 			}
 		})
 
+		serviceSet.SetOnSystemAction(onSystemAction)
+
 		if err := loop.Run(ctx); err != nil {
 			if err == context.Canceled {
 				logger.Info("Event loop cancelled")
@@ -2291,6 +2296,10 @@ func main() {
 		// is up, a request is held instead of sent where nothing reads
 		// it.
 		shutdownGate.Reclaim()
+		// So is an action: held until the next loop wires its own,
+		// where it went to this finished loop and was lost (a
+		// recovery service started below, a remain).
+		serviceSet.SetOnSystemAction(nil)
 
 		if sentinelWatcher != nil {
 			sentinelWatcher.Close()

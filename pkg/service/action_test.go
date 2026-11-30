@@ -205,3 +205,27 @@ func TestOnSystemActionSilentOnOperatorStop(t *testing.T) {
 		t.Errorf("OnSystemAction must NOT fire on operator-issued stop")
 	}
 }
+
+// An action fired before main wires the callback (a boot service that
+// failed at once, before the event loop) is kept and run when it is.
+func TestSystemActionBeforeTheCallbackIsKept(t *testing.T) {
+	set, _ := newTestSet()
+	svc := NewProcessService(set, "job")
+	svc.SetCommand([]string{"/nonexistent/binary"})
+	svc.Record().SetFailureAction(ActionExit)
+	set.AddService(svc)
+	set.StartService(svc)
+	if got := waitState(t, svc, StateStopped, 5*time.Second); got != StateStopped {
+		t.Fatalf("state %v", got)
+	}
+	calls := make(chan SystemAction, 2)
+	set.SetOnSystemAction(func(a SystemAction, _ string) { calls <- a })
+	select {
+	case a := <-calls:
+		if a != ActionExit {
+			t.Errorf("action %v, want exit", a)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("the action fired before the callback was lost")
+	}
+}

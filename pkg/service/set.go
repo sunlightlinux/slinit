@@ -187,6 +187,13 @@ type ServiceSet struct {
 	// success-action, failure-action and start-limit-action logged
 	// "Shutting down" and froze PID 1 there, SIGTERM included.
 	OnSystemAction func(action SystemAction, rebootArg string)
+	// actionMu guards OnSystemAction's handover (SetOnSystemAction) and
+	// pendingActions: actions a service fired before main wired the
+	// callback, which it does only after the boot services are started.
+	// A boot service that failed at once (a command that does not
+	// exist) lost its failure-action that way.
+	actionMu       sync.Mutex
+	pendingActions []pendingAction
 
 	// Global daemon-level environment (from --env-file/-e)
 	// Protected by envMu for concurrent access from control socket goroutines.
@@ -1527,4 +1534,42 @@ func (ss *ServiceSet) CountByState() StateCounts {
 		}
 	}
 	return out
+}
+
+type pendingAction struct {
+	action    SystemAction
+	rebootArg string
+}
+
+// fireSystemAction runs OnSystemAction on its own goroutine (see the
+// field), or keeps the action for SetOnSystemAction when none is wired
+// yet.
+func (ss *ServiceSet) fireSystemAction(action SystemAction, rebootArg string) {
+	ss.actionMu.Lock()
+	cb := ss.OnSystemAction
+	if cb == nil {
+		ss.pendingActions = append(ss.pendingActions, pendingAction{action, rebootArg})
+	}
+	ss.actionMu.Unlock()
+	if cb != nil {
+		go cb(action, rebootArg)
+	}
+}
+
+// SetOnSystemAction wires OnSystemAction and runs the actions fired
+// before it was, in order.
+func (ss *ServiceSet) SetOnSystemAction(cb func(action SystemAction, rebootArg string)) {
+	ss.actionMu.Lock()
+	ss.OnSystemAction = cb
+	pending := ss.pendingActions
+	ss.pendingActions = nil
+	ss.actionMu.Unlock()
+	if cb == nil || len(pending) == 0 {
+		return
+	}
+	go func() {
+		for _, a := range pending {
+			cb(a.action, a.rebootArg)
+		}
+	}()
 }

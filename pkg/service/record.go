@@ -4042,13 +4042,11 @@ func (sr *ServiceRecord) Stopped() {
 		// chooseStoppedAction — so it's independent of the failure-action
 		// path and always triggers when the operator asked for it.
 		if act := sr.startLimitAction; act != ActionNone {
-			if cb := sr.services.OnSystemAction; cb != nil {
-				sr.services.logger.Info(
-					"Service '%s': start-limit-action=%s — initiating system action",
-					sr.serviceName, act)
-				// Off the lock: see the OnSystemAction field.
-				go cb(act, sr.rebootArgument)
-			}
+			sr.services.logger.Info(
+				"Service '%s': start-limit-action=%s — initiating system action",
+				sr.serviceName, act)
+			// Off the lock: see the OnSystemAction field.
+			sr.services.fireSystemAction(act, sr.rebootArgument)
 		}
 	}
 
@@ -4146,17 +4144,15 @@ func (sr *ServiceRecord) Stopped() {
 	// invoked AFTER state is STOPPED so a reboot-action service is
 	// reported as STOPPED to listeners that fire before the reboot.
 	if action := sr.chooseStoppedAction(willRestart); action != ActionNone {
-		if cb := sr.services.OnSystemAction; cb != nil {
-			kind := "success"
-			if action == sr.failureAction {
-				kind = "failure"
-			}
-			sr.services.logger.Info(
-				"Service '%s': %s-action=%s — initiating system action",
-				sr.serviceName, kind, action)
-			// Off the lock: see the OnSystemAction field.
-			go cb(action, sr.rebootArgument)
+		kind := "success"
+		if action == sr.failureAction {
+			kind = "failure"
 		}
+		sr.services.logger.Info(
+			"Service '%s': %s-action=%s — initiating system action",
+			sr.serviceName, kind, action)
+		// Off the lock: see the OnSystemAction field.
+		sr.services.fireSystemAction(action, sr.rebootArgument)
 	}
 
 	if !sr.startFailed {
