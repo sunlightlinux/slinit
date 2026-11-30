@@ -170,7 +170,9 @@ func TestVarlinkLimitsFitTheBiggestCall(t *testing.T) {
 	// Past 64 KiB a message is not read: the connection is closed.
 	path := vlServe(t, &manager{})
 	v := vlDial(t, path)
-	v.send(`{"method":"org.varlink.service.GetInfo","parameters":{"x":"` + strings.Repeat("a", 65<<10) + `"}}`)
+	// The server may close before the last byte is written (EPIPE): for
+	// a peer that is not root it stops reading at 4 KiB.
+	_ = v.trySend(`{"method":"org.varlink.service.GetInfo","parameters":{"x":"` + strings.Repeat("a", 65<<10) + `"}}`)
 	if !v.closed() {
 		t.Error("a 65 KiB message was read")
 	}

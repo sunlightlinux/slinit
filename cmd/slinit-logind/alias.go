@@ -75,9 +75,14 @@ func (m *manager) resolveAlias(sender dbus.Sender, name string) (SessionRecord, 
 // wayland/x11 over a tty one — the same preference sd_uid_get_display
 // encodes in the DISPLAY= field of /run/systemd/users/<uid>.
 func displaySessionForUID(uid uint32) (SessionRecord, bool) {
+	return displaySessionIn(loadSessionRecords(), uid)
+}
+
+// displaySessionIn is displaySessionForUID over records already read.
+func displaySessionIn(recs []SessionRecord, uid uint32) (SessionRecord, bool) {
 	var fallback SessionRecord
 	var haveFallback bool
-	for _, rec := range loadSessionRecords() {
+	for _, rec := range recs {
 		if rec.UserID != uid {
 			continue
 		}

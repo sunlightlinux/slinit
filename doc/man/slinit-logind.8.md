@@ -1071,7 +1071,7 @@ inhibitor held *inhibited*, *inhibitor-blocked* or
 # VARLINK INTERFACE
 
 Since 4.10.0 the daemon also serves systemd's Varlink interface
-*io.systemd.Login*, the session-registration part of it, on
+*io.systemd.Login* — session registration and the four List calls — on
 */run/systemd/io.systemd.Login* (mode 0666, as systemd-logind's). pam_systemd
 registers a session there first and falls back to D-Bus only when it
 cannot connect, and pam_slinit.so does the same. A login that goes this
@@ -1094,8 +1094,14 @@ the limits are:
   array elements in all, nested at most 16 deep; anything larger is not
   read and the connection is closed. The largest call pam_slinit.so
   makes (64 *ExtraDeviceAccess* IDs and long PAM items) is a fraction of
-  that. A peer has 30 seconds to send each message, and a reply that is
-  not read in 10 seconds ends the connection.
+  that. A peer has 30 seconds to send each message, and the replies to a
+  call that are not read in 10 seconds (all of a List stream together)
+  end the connection.
+- A List call's replies are built in memory, at most four at a time
+  across all connections, without the session lock, and only then
+  written. Replies built for peers other than root and not yet written
+  are held to 32 MiB in all; a List stream that would go over gets
+  *io.systemd.System* *ENOBUFS*. A *oneway* List call is not run.
 - At most a quarter of the daemon's *RLIMIT_NOFILE* connections are open
   at once, never more than 4096 (sd-varlink's default). The Go runtime
   raises the soft limit to the hard one at start, so it is the hard
@@ -1136,10 +1142,33 @@ the limits are:
     the caller's session. The leader lookup is not made for an
     unprivileged peer whose user has no session.
 
+*io.systemd.Login.ListSessions*, *ListUsers*, *ListSeats*, *ListInhibitors*
+:   Since 4.10.0, as systemd's (**varlinkctl call --more
+    /run/systemd/io.systemd.Login io.systemd.Login.ListSessions {}**).
+    Anyone may call them, and nothing is hidden from a peer that is not
+    root, as in systemd: the same facts are on the bus and in
+    */run/systemd/sessions*. Each reply is *{context, runtime}* with
+    systemd's fields and enum spellings (*user_early*, *block_weak*,
+    *handle_lid_switch*). With a filter — *ListSessions* *Id* (*self*
+    and *auto* name the caller's session) and/or *PID*, *ListUsers*
+    *UID* and/or *PID*, *ListSeats* *Id* (*self*, *auto*) — the call
+    answers the one match, with *more* or without, or
+    *io.systemd.Login.NoSuchSession*, *NoSuchUser* or *NoSuchSeat*; two
+    filters that name different objects are no match. Without a filter
+    the whole list is streamed and the call needs *more*
+    (*org.varlink.service.ExpectedMore* otherwise): every reply but the
+    last carries *continues*, and an empty list is a single empty reply.
+    *ListInhibitors* takes no parameters and always needs *more*.
+    Never sent, as this daemon does not have them: a session's *Audit*,
+    a user's *Service*; a session's *State* is *active* or *online*, a
+    seat's *CanTTY* and *CanGraphical* are always true (as on D-Bus), and
+    *ListUsers* by *PID* finds the user through the process's session,
+    not, as systemd, through its cgroup's owner.
+
 *org.varlink.service.GetInfo*, *GetInterfaceDescription*
 :   So **varlinkctl info** and **varlinkctl introspect** work. The
-    description lists only what is implemented; systemd's *ListSessions*
-    and the other calls answer *org.varlink.service.MethodNotFound*.
+    description lists what is implemented, which is all of systemd's
+    *io.systemd.Login* but the *TooManySessions* error.
 
 Errors
 :   *org.varlink.service.InvalidParameter* naming the parameter (also for
@@ -1151,8 +1180,9 @@ Errors
     *io.systemd.Login.NoSessionPIDFD* when the caller cannot be pinned;
     *io.systemd.Login.UnitAllocationFailed* when the session's cgroup
     cannot be made; *io.systemd.System* with an *errno* otherwise. A call
-    marked *more* is answered once, as systemd answers it for these
-    methods; *upgrade* is refused with *io.systemd.OperationNotSupported*.
+    to *CreateSession* or *ReleaseSession* marked *more* is answered once,
+    as systemd answers it for these methods; *upgrade* is refused with
+    *io.systemd.OperationNotSupported*.
 
 ExtraDeviceAccess
 :   The IDs from *XDG_SESSION_EXTRA_DEVICE_ACCESS*: each names the devices

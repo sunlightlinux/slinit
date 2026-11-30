@@ -190,8 +190,8 @@ func TestVarlinkIntrospection(t *testing.T) {
 		t.Errorf("unknown interface description: %q %v", e, p)
 	}
 
-	p, e = v.call("io.systemd.Login.ListSessions", nil)
-	if e != vlErrMethodNotFound || p["method"] != "io.systemd.Login.ListSessions" {
+	p, e = v.call("io.systemd.Login.ActivateSession", nil)
+	if e != vlErrMethodNotFound || p["method"] != "io.systemd.Login.ActivateSession" {
 		t.Errorf("unimplemented method: %q %v", e, p)
 	}
 	p, e = v.call("io.systemd.Nope.Foo", nil)

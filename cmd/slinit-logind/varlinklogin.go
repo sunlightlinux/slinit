@@ -508,6 +508,28 @@ var varlinkPeerSession = func(pid, uid uint32) string {
 	return id
 }
 
+// session is the session the peer's process belongs to
+// (varlinkPeerSession), "" for none or when the process cannot be
+// pinned. The process is pinned with a pidfd and asked for its pid
+// again once the lookup by pid is done, so a pid reused in between
+// cannot answer for the peer.
+func (p *varlinkPeer) session() string {
+	fd, err := p.pidfd()
+	if err != nil {
+		return ""
+	}
+	defer unix.Close(fd)
+	pid, err := pidFromPidfd(fd)
+	if err != nil {
+		return ""
+	}
+	id := varlinkPeerSession(pid, p.uid)
+	if _, err := pidFromPidfd(fd); err != nil {
+		return ""
+	}
+	return id
+}
+
 // varlinkPeerOwnsSession reports whether uid may release session id:
 // root, or the session's own user.
 func varlinkPeerOwnsSession(uid uint32, id string) bool {
@@ -540,19 +562,8 @@ func (s *varlinkServer) releaseSession(c *varlinkCall) (map[string]any, *varlink
 			return nil, noSuch
 		}
 	}
-	fd, err := c.peer.pidfd()
-	if err != nil {
-		return nil, noSuch
-	}
-	defer unix.Close(fd)
-	pid, err := pidFromPidfd(fd)
-	if err != nil {
-		return nil, noSuch
-	}
-	peerSession := varlinkPeerSession(pid, c.peer.uid)
-	// Still the same process: the pidfd says so once the lookup by pid
-	// is done, so a pid reused in between cannot answer for the peer.
-	if _, err := pidFromPidfd(fd); err != nil || peerSession == "" {
+	peerSession := c.peer.session()
+	if peerSession == "" {
 		return nil, noSuch
 	}
 	if id == "" || id == "self" || id == "auto" {

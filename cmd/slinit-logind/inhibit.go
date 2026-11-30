@@ -114,6 +114,8 @@ type inhibitor struct {
 	Mode string // "block" or "delay"
 	UID  uint32
 	PID  uint32
+	// Since is when the lock was taken (Varlink ListInhibitors).
+	Since time.Time
 
 	// ourEnd is the read end of the pipe. The client holds the write
 	// end; when it closes, poll reports POLLHUP here.
@@ -171,7 +173,7 @@ func (r *inhibitRegistry) add(what, who, why, mode string, uid, pid uint32) (*os
 	r.next++
 	in := &inhibitor{
 		ID: r.next, What: what, Who: who, Why: why, Mode: mode,
-		UID: uid, PID: pid, ourEnd: ourEnd,
+		UID: uid, PID: pid, Since: time.Now(), ourEnd: ourEnd,
 	}
 	r.m[in.ID] = in
 	r.mu.Unlock()

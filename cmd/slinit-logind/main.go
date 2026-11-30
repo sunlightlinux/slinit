@@ -306,16 +306,39 @@ func (m *manager) ListUsers() ([]User, *dbus.Error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	out := []User{}
+	for _, u := range loadUserRecords() {
+		out = append(out, User{UID: u.UID, Name: u.Name, Path: userPath(u.UID)})
+	}
+	return out, nil
+}
+
+// loadUserRecords reads every user record, in file name order, as
+// loadSessionRecords reads the sessions.
+func loadUserRecords() []UserRecord {
 	files, _ := filepath.Glob(filepath.Join(stateRoot, "users", "*.json"))
 	sort.Strings(files)
+	out := make([]UserRecord, 0, len(files))
 	for _, f := range files {
-		var u User
+		var u UserRecord
 		if readJSON(f, &u) {
-			u.Path = userPath(u.UID)
 			out = append(out, u)
 		}
 	}
-	return out, nil
+	return out
+}
+
+// loadSeatIDs is every seat with a record, in file name order.
+func loadSeatIDs() []string {
+	files, _ := filepath.Glob(filepath.Join(stateRoot, "seats", "*.json"))
+	sort.Strings(files)
+	out := make([]string, 0, len(files))
+	for _, f := range files {
+		var s Seat
+		if readJSON(f, &s) {
+			out = append(out, s.ID)
+		}
+	}
+	return out
 }
 
 // ListSeats returns [(id, path)]. seat0 is always present as the
@@ -326,14 +349,8 @@ func (m *manager) ListSeats() ([]Seat, *dbus.Error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	out := []Seat{}
-	files, _ := filepath.Glob(filepath.Join(stateRoot, "seats", "*.json"))
-	sort.Strings(files)
-	for _, f := range files {
-		var s Seat
-		if readJSON(f, &s) {
-			s.Path = seatPath(s.ID)
-			out = append(out, s)
-		}
+	for _, id := range loadSeatIDs() {
+		out = append(out, Seat{ID: id, Path: seatPath(id)})
 	}
 	return out, nil
 }

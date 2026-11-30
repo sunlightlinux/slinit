@@ -36,9 +36,17 @@ verified with `git tag -v`.
   sections apply. pam_slinit.so (slpam, after 1.13.0) applies the rest of
   the record at login. slinit-logind(8), "User records".
 - **slinit-logind serves `io.systemd.Login` over Varlink** on
-  `/run/systemd/io.systemd.Login`: `CreateSession` and `ReleaseSession`,
-  as systemd-logind serves them, plus `org.varlink.service.GetInfo` and
-  `GetInterfaceDescription` for `varlinkctl`. pam_systemd and
+  `/run/systemd/io.systemd.Login`: `CreateSession`, `ReleaseSession`,
+  `ListSessions`, `ListUsers`, `ListSeats` and `ListInhibitors`, as
+  systemd-logind serves them, plus `org.varlink.service.GetInfo` and
+  `GetInterfaceDescription` for `varlinkctl`. The List calls are open to
+  everyone, as in systemd; with a filter (`Id`, `UID`, `PID`) they answer
+  the one match or `NoSuchSession`/`NoSuchUser`/`NoSuchSeat`, without one
+  they stream the list to a `more` call (`continues` on all but the
+  last) and answer `ExpectedMore` otherwise. A list is built without the
+  session lock, at most four at once, then written; lists held for
+  peers that are not root and do not read are capped at 32 MiB in all.
+  200 sessions cost about 1.5 ms and 97 KB a list. pam_systemd and
   pam_slinit.so register a session there first, so a login no longer
   needs dbus-daemon in its path, whose hangs were the main cause of
   logins hanging. `CreateSession` is root's only (`SO_PEERCRED`), pins
@@ -91,8 +99,8 @@ verified with `git tag -v`.
   the soft `RLIMIT_NOFILE` to the hard one, so on a host with a high
   hard limit the cap is 4096, and 3840 connections each holding a
   half-sent 64 KiB message pinned 294 MB of heap. A peer that is not
-  root, which may only call `GetInfo`, `GetInterfaceDescription` and
-  `ReleaseSession`, is now limited to 4 KiB messages; 64 KiB is root's. A user in no session calling
+  root, which may only call `GetInfo`, `GetInterfaceDescription`,
+  `ReleaseSession` and the List calls, is now limited to 4 KiB messages; 64 KiB is root's. A user in no session calling
   `ReleaseSession` made the daemon take the session lock and read every
   record per call (lock wait p50 14 ms for `CreateSession` under 16
   such connections); the leader lookup is now skipped for a user with

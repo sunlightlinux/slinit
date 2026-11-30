@@ -58,8 +58,9 @@ var (
 	// 16 connections of one uid push this daemon from 20 to 300 MB.
 	varlinkMaxMessage = 64 << 10
 	// varlinkMaxMessageUser bounds a message from a peer that is not
-	// root. All it may call is GetInfo, GetInterfaceDescription and
-	// ReleaseSession, each a few dozen bytes. The total connection cap
+	// root. All it may call is GetInfo, GetInterfaceDescription,
+	// ReleaseSession and the List calls, each a few dozen bytes (a
+	// ListSessions with a PID object, the longest, about 150). The total connection cap
 	// can be 4096 (RLIMIT_NOFILE below is in practice the hard limit),
 	// and 4096 half-sent 64 KiB messages held this daemon at 294 MB of
 	// heap for the 30 s timeout; at 4 KiB the same flood is bounded by
@@ -185,6 +186,15 @@ type varlinkError struct {
 
 func (e *varlinkError) Error() string { return e.Name }
 
+// frame is the error as a reply.
+func (e *varlinkError) frame() map[string]any {
+	params := e.Params
+	if params == nil {
+		params = map[string]any{}
+	}
+	return map[string]any{"error": e.Name, "parameters": params}
+}
+
 func vlError(name string) *varlinkError { return &varlinkError{Name: name} }
 
 // The standard errors.
@@ -193,6 +203,7 @@ const (
 	vlErrMethodNotFound    = "org.varlink.service.MethodNotFound"
 	vlErrInvalidParameter  = "org.varlink.service.InvalidParameter"
 	vlErrPermissionDenied  = "org.varlink.service.PermissionDenied"
+	vlErrExpectedMore      = "org.varlink.service.ExpectedMore"
 	vlErrNotSupported      = "io.systemd.OperationNotSupported"
 	vlErrSystem            = "io.systemd.System"
 )
@@ -219,11 +230,41 @@ type varlinkCall struct {
 
 type varlinkMethod func(c *varlinkCall) (map[string]any, *varlinkError)
 
+// varlinkStreamMethod answers a call with any number of replies: the
+// List calls. A call made with "more" gets every one of them, with
+// "continues" on all but the last, and an empty list as one empty
+// reply, as sd-varlink sends them for a method with a sentinel. A call
+// without "more" must be answered with one reply or an error; the
+// method says ExpectedMore itself when it has a list to send.
+//
+// The replies are built in memory before the first byte is written: a
+// method takes whatever locks it needs while it builds them and none
+// while a peer is being written to.
+type varlinkStreamMethod func(c *varlinkCall) ([]any, *varlinkError)
+
+// varlinkListSlots bounds how many List replies are being built at
+// once, across every connection. Building one reads every session
+// record; with the slots a flood of List calls costs a few cores'
+// worth of file reads at most, however many connections it holds, and
+// a slot is never held while a peer is written to.
+var varlinkListSlots = make(chan struct{}, 4)
+
+// varlinkStreamBudget bounds the bytes of List replies built for peers
+// that are not root and not yet handed to the kernel, across every
+// connection. A peer that asks for a list and does not read it holds
+// the list until varlinkWriteTimeout; without the bound 16 such peers
+// of one user, over 400 sessions with long ExtraDeviceAccess lists,
+// held 51 MB of heap, and the total connection cap allows 4096. A call
+// that would go over it is answered with io.systemd.System ENOBUFS. A
+// variable for the tests.
+var varlinkStreamBudget int64 = 32 << 20
+
 // varlinkServer holds the listener and the connection counts.
 type varlinkServer struct {
 	m       *manager
 	l       *net.UnixListener
 	methods map[string]varlinkMethod
+	streams map[string]varlinkStreamMethod
 
 	// maxConns is the total cap, rootReserve the part of it only root
 	// may use (varlinkConnLimits).
@@ -232,7 +273,9 @@ type varlinkServer struct {
 	mu    sync.Mutex
 	conns map[uint32]int // unprivileged uids only
 	total int            // every connection, root's too
-	wg    sync.WaitGroup
+	// streamBytes is what varlinkStreamBudget counts.
+	streamBytes int64
+	wg          sync.WaitGroup
 
 	// Logs a flood would repeat for every connection, at most one per
 	// varlinkLogInterval.
@@ -272,6 +315,12 @@ func newVarlinkServer(m *manager) *varlinkServer {
 		"org.varlink.service.GetInterfaceDescription": s.getInterfaceDescription,
 		"io.systemd.Login.CreateSession":              s.createSession,
 		"io.systemd.Login.ReleaseSession":             s.releaseSession,
+	}
+	s.streams = map[string]varlinkStreamMethod{
+		"io.systemd.Login.ListSessions":   s.listSessions,
+		"io.systemd.Login.ListUsers":      s.listUsers,
+		"io.systemd.Login.ListSeats":      s.listSeats,
+		"io.systemd.Login.ListInhibitors": s.listInhibitors,
 	}
 	return s
 }
@@ -527,10 +576,56 @@ func (s *varlinkServer) handle(c *net.UnixConn, peer *varlinkPeer) {
 		if call.Oneway {
 			continue
 		}
+		out, release := s.reserveStream(peer, out)
+		// One deadline for every reply to the call: a peer that reads
+		// a stream slowly holds its own connection for at most
+		// varlinkWriteTimeout, and nothing else, since the replies
+		// were built before (varlinkStreamMethod).
 		_ = c.SetWriteDeadline(time.Now().Add(varlinkWriteTimeout))
-		if _, err := c.Write(out); err != nil {
+		err = writeFrames(c, out)
+		release()
+		if err != nil {
 			return
 		}
+	}
+}
+
+func writeFrames(c net.Conn, out [][]byte) error {
+	for _, frame := range out {
+		if _, err := c.Write(frame); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// reserveStream counts a stream of replies for a peer that is not root
+// against varlinkStreamBudget until release is called, once they are
+// written. Over the budget the replies are replaced by an ENOBUFS error.
+// A single reply is not counted: it is small, as every reply but a
+// List stream is.
+func (s *varlinkServer) reserveStream(peer *varlinkPeer, out [][]byte) ([][]byte, func()) {
+	if peer.uid == 0 || len(out) < 2 {
+		return out, func() {}
+	}
+	var n int64
+	for _, f := range out {
+		n += int64(len(f))
+	}
+	s.mu.Lock()
+	if s.streamBytes+n > varlinkStreamBudget {
+		held := s.streamBytes
+		s.mu.Unlock()
+		s.m.dbgf("varlink: list of %d bytes for uid %d pid %d refused: %d bytes held for peers not reading", n, peer.uid, peer.pid, held)
+		b, _ := json.Marshal(vlSystemError(unix.ENOBUFS).frame())
+		return [][]byte{append(b, 0)}, func() {}
+	}
+	s.streamBytes += n
+	s.mu.Unlock()
+	return out, func() {
+		s.mu.Lock()
+		s.streamBytes -= n
+		s.mu.Unlock()
 	}
 }
 
@@ -685,21 +780,44 @@ func isJSONNull(v json.RawMessage) bool {
 	return string(bytes.TrimSpace(v)) == "null"
 }
 
-// dispatch runs a call and returns the reply, framed.
+// dispatch runs a call and returns the replies, framed.
 //
-// "more" is accepted and answered with a single reply, as sd-varlink
-// answers it for a method that does not stream: the reply simply has no
-// "continues". "upgrade" is refused as sd-varlink refuses it for a
-// method that does not support it.
-func (s *varlinkServer) dispatch(c *varlinkCall) []byte {
+// "more" is accepted and answered with a single reply for a method that
+// does not stream, as sd-varlink answers it: the reply simply has no
+// "continues". A streaming method's replies all carry "continues" but
+// the last (varlinkStreamMethod). "upgrade" is refused as sd-varlink
+// refuses it for a method that does not support it.
+//
+// A oneway call to a streaming method is not run: its replies would be
+// thrown away, and without a reply to write there is nothing to slow a
+// peer down that sends one List call after another.
+func (s *varlinkServer) dispatch(c *varlinkCall) [][]byte {
 	var reply map[string]any
+	var stream []any
+	streaming := false
 	var verr *varlinkError
-	if fn, ok := s.methods[c.Method]; !ok {
+	fn, ok := s.methods[c.Method]
+	sfn, sok := s.streams[c.Method]
+	switch {
+	case !ok && !sok:
 		verr = unknownMethod(c.Method)
-	} else if c.Upgrade {
+	case c.Upgrade:
 		verr = vlError(vlErrNotSupported)
-	} else {
+	case sok && c.Oneway:
+		return nil
+	case sok:
+		varlinkListSlots <- struct{}{}
+		stream, verr = sfn(c)
+		<-varlinkListSlots
+		streaming = true
+		if verr == nil && !c.More && len(stream) != 1 {
+			verr = vlError(vlErrExpectedMore)
+		}
+	default:
 		reply, verr = fn(c)
+	}
+	if verr == nil && streaming {
+		return frameStream(stream, c.More)
 	}
 	var out map[string]any
 	if verr != nil {
@@ -726,13 +844,40 @@ func (s *varlinkServer) dispatch(c *varlinkCall) []byte {
 	if err != nil {
 		b, _ = json.Marshal(map[string]any{"error": vlErrSystem, "parameters": map[string]any{"errno": int(unix.EIO)}})
 	}
-	return append(b, 0)
+	return [][]byte{append(b, 0)}
+}
+
+// vlStreamReply is one reply of a stream.
+type vlStreamReply struct {
+	Parameters any  `json:"parameters"`
+	Continues  bool `json:"continues,omitempty"`
+}
+
+// frameStream frames a streaming method's replies: with more, every one
+// but the last continues, and no reply at all is sent as {}, which is
+// what sd-varlink sends for an empty stream (a reply without
+// parameters, which a client reads as empty ones).
+func frameStream(replies []any, more bool) [][]byte {
+	if len(replies) == 0 {
+		return [][]byte{[]byte("{}\x00")}
+	}
+	out := make([][]byte, 0, len(replies))
+	for i, r := range replies {
+		b, err := json.Marshal(vlStreamReply{Parameters: r, Continues: more && i < len(replies)-1})
+		if err != nil {
+			// The replies are this daemon's own structs; this cannot
+			// happen, and a half stream would be worse than an error.
+			b, _ = json.Marshal(map[string]any{"error": vlErrSystem, "parameters": map[string]any{"errno": int(unix.EIO)}})
+			return [][]byte{append(b, 0)}
+		}
+		out = append(out, append(b, 0))
+	}
+	return out
 }
 
 // unknownMethod: InterfaceNotFound for an interface this server does not
 // have, as the Varlink specification says; MethodNotFound for a method
-// it does not have in one it does (ListSessions and the rest of systemd's
-// io.systemd.Login, for now).
+// it does not have in one it does.
 func unknownMethod(method string) *varlinkError {
 	iface := ""
 	if i := strings.LastIndexByte(method, '.'); i > 0 {
@@ -792,8 +937,10 @@ func (s *varlinkServer) getInterfaceDescription(c *varlinkCall) (map[string]any,
 
 // varlinkInterfaces are the interface descriptions GetInterfaceDescription
 // hands out, in the Varlink IDL. io.systemd.Login lists what this server
-// implements of systemd's interface: its two session-registration
-// methods and the errors they return, with systemd's names and comments.
+// implements of systemd's interface: session registration, the four
+// List calls and the errors they return, with systemd's names, types
+// and comments. TooManySessions is left out: this daemon has no session
+// limit to report it for.
 var varlinkInterfaces = map[string]string{
 	"org.varlink.service": `# The Varlink Service Interface is provided by every varlink service. It
 # describes the service and the interfaces it implements.
@@ -831,8 +978,7 @@ error PermissionDenied ()
 # Method is expected to be called with 'more' set to true, but wasn't
 error ExpectedMore ()
 `,
-	"io.systemd.Login": `# APIs for managing login sessions. slinit-logind implements the session
-# registration part: CreateSession and ReleaseSession.
+	"io.systemd.Login": `# APIs for managing login sessions.
 interface io.systemd.Login
 
 # Process identifier
@@ -843,6 +989,14 @@ type ProcessId (
 	pidfdId: ?int,
 	# Boot ID of the system the inode number belongs to
 	bootId: ?string
+)
+
+# Dual timestamp
+type Timestamp (
+	# Timestamp in µs in the CLOCK_REALTIME clock (wallclock)
+	realtime: ?int,
+	# Timestamp in µs in the CLOCK_MONOTONIC clock
+	monotonic: ?int
 )
 
 # Various types of sessions
@@ -879,6 +1033,64 @@ type SessionClass (
 	manager,
 	# The special session of the service manager for the root user
 	manager_early
+)
+
+# Configuration aspects of a session (suitable for reuse as creation input)
+type SessionContext (
+	# Numeric UNIX UID of the user owning this session
+	UID: int,
+	# PID of the session leader
+	PID: ?ProcessId,
+	# The type of the session
+	Type: SessionType,
+	# The class of the session
+	Class: SessionClass,
+	# PAM service name
+	Service: ?string,
+	# Desktop identifier
+	Desktop: ?string,
+	# Seat this session is assigned to
+	Seat: ?string,
+	# Virtual terminal number of the session, if applicable
+	VTNr: ?int,
+	# TTY device of the session
+	TTY: ?string,
+	# X11 display of the session
+	Display: ?string,
+	# Whether this is a remote session
+	Remote: ?bool,
+	# Remote host, if this is a remote session
+	RemoteHost: ?string,
+	# Remote user, if this is a remote session
+	RemoteUser: ?string,
+	# Device paths this session has special access to
+	ExtraDeviceAccess: ?[]string
+)
+
+# Runtime state and dynamic information of a session
+type SessionRuntime (
+	# The session identifier
+	Id: string,
+	# systemd scope unit name
+	Scope: ?string,
+	# Audit session ID
+	Audit: ?int,
+	# The session timestamps
+	Timestamp: ?Timestamp,
+	# Current state of the session
+	State: string,
+	# Whether the session is active (i.e. in the foreground)
+	Active: bool,
+	# Whether the session is idle
+	IdleHint: bool,
+	# Timestamp when the session went idle, only present when IdleHint is true
+	IdleSinceHint: ?Timestamp,
+	# Whether the session is currently locked
+	LockedHint: bool,
+	# Whether this session class supports idle tracking
+	CanIdle: bool,
+	# Whether this session class supports locking
+	CanLock: bool
 )
 
 # Allocates a new session. Only root may call it.
@@ -934,11 +1146,168 @@ method ReleaseSession(
 	Id: ?string
 ) -> ()
 
+# Lists current sessions. If an Id or PID filter is provided, returns the single matching session; otherwise streams all current sessions (requires the 'more' flag).
+# [Supports 'more' flag]
+method ListSessions(
+	# If non-null, the identifier string of a session to look up. Supports the special names 'self' and 'auto' which resolve to the caller's session.
+	Id: ?string,
+	# If non-null, return the session containing the process with this PID. If both Id and PID are specified they must reference the same session, otherwise NoSuchSession is returned.
+	PID: ?ProcessId
+) -> (
+	# Configuration of the session
+	context: SessionContext,
+	# Runtime information of the session
+	runtime: SessionRuntime
+)
+
+# Configuration aspects of a user
+type UserContext (
+	# Numeric UNIX UID
+	UID: int,
+	# Numeric UNIX GID
+	GID: int,
+	# User name
+	Name: string,
+	# Whether lingering is enabled for this user
+	Linger: bool,
+	# Service manager unit name
+	Service: ?string,
+	# User slice unit name
+	Slice: ?string,
+	# Path to the user's runtime directory
+	RuntimePath: ?string
+)
+
+# Runtime state and dynamic information of a user
+type UserRuntime (
+	# Display session identifier
+	Display: ?string,
+	# Current state of the user
+	State: ?string,
+	# Identifiers of sessions belonging to this user
+	Sessions: ?[]string,
+	# Timestamp when the user was 'started' for the first time
+	Timestamp: ?Timestamp,
+	# Whether the user is idle
+	IdleHint: bool,
+	# Timestamp when the user went idle, only present when IdleHint is true
+	IdleSinceHint: ?Timestamp
+)
+
+# Lists current users. If a UID or PID filter is provided, returns the single matching user; otherwise streams all current users (requires the 'more' flag).
+# [Supports 'more' flag]
+method ListUsers(
+	# If non-null, the UNIX UID of a user to look up.
+	UID: ?int,
+	# If non-null, return the user owning the cgroup containing the process with this PID. If both UID and PID are specified they must reference the same user, otherwise NoSuchUser is returned.
+	PID: ?ProcessId
+) -> (
+	# Configuration of the user
+	context: UserContext,
+	# Runtime information of the user
+	runtime: UserRuntime
+)
+
+# Configuration aspects of a seat
+type SeatContext (
+	# The seat identifier
+	Id: string
+)
+
+# Runtime state and dynamic information of a seat
+type SeatRuntime (
+	# The currently active session on this seat, if any
+	ActiveSession: ?string,
+	# Identifiers of sessions assigned to this seat
+	Sessions: ?[]string,
+	# Whether this seat supports text terminal sessions
+	CanTTY: bool,
+	# Whether this seat supports graphical sessions
+	CanGraphical: bool,
+	# Whether the seat is idle
+	IdleHint: bool,
+	# Timestamp when the seat went idle, only present when IdleHint is true
+	IdleSinceHint: ?Timestamp
+)
+
+# Lists current seats. If an Id filter is provided, returns the single matching seat; otherwise streams all current seats (requires the 'more' flag).
+# [Supports 'more' flag]
+method ListSeats(
+	# If non-null, the identifier string of a seat to look up.
+	Id: ?string
+) -> (
+	# Configuration of the seat
+	context: SeatContext,
+	# Runtime information of the seat
+	runtime: SeatRuntime
+)
+
+# Inhibition mode
+type InhibitMode (
+	# Hard inhibition; blocks the operation entirely
+	block,
+	# Weak hard inhibition; like block, but the user who set it can override it without polkit authorization
+	block_weak,
+	# Soft inhibition; delays the operation but ultimately permits it
+	delay
+)
+
+# Operations that can be inhibited
+type InhibitWhat (
+	shutdown,
+	sleep,
+	idle,
+	handle_power_key,
+	handle_suspend_key,
+	handle_hibernate_key,
+	handle_lid_switch,
+	handle_reboot_key
+)
+
+# Configuration aspects of an inhibitor
+type InhibitorContext (
+	# The inhibitor identifier
+	Id: string,
+	# What is being inhibited
+	What: []InhibitWhat,
+	# A human-readable descriptive string of who is taking the inhibition
+	Who: ?string,
+	# A human-readable descriptive string of why the inhibition is taken
+	Why: ?string,
+	# The inhibition mode
+	Mode: InhibitMode,
+	# The UID of the user taking the inhibition
+	UID: int
+)
+
+# Runtime state and dynamic information of an inhibitor
+type InhibitorRuntime (
+	# The PID of the process taking the inhibition
+	PID: ?ProcessId,
+	# The inhibitor timestamps
+	Since: ?Timestamp
+)
+
+# Lists all current inhibitors.
+# [Requires 'more' flag]
+method ListInhibitors() -> (
+	# Configuration of the inhibitor
+	context: InhibitorContext,
+	# Runtime information of the inhibitor
+	runtime: InhibitorRuntime
+)
+
 # No session by this name found
 error NoSuchSession ()
 
 # No seat by this name found
 error NoSuchSeat ()
+
+# No user by this UID found
+error NoSuchUser ()
+
+# No inhibitor found
+error NoSuchInhibitor ()
 
 # Process already member of a session
 error AlreadySessionMember ()
