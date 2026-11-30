@@ -3513,9 +3513,16 @@ form):
     kernel argument `systemd.condition_needs_update=` overriding.
 
 **\*-ac-power**[=`yes`|`no`]
-:   Reads `/sys/class/power_supply` to detect AC vs battery. With no
-    power-supply class entries (server / VM) the system is assumed to
-    be on AC.
+:   Whether the machine runs on external power, as systemd's
+    **ConditionACPower=** decides it from `/sys/class/power_supply`: on AC
+    when a supply that is not a battery is online (a USB one only while
+    it draws power, as its type-C port's power role says), on battery
+    when none is and a battery of the machine is discharging, and on AC
+    when neither: a server or VM with no supply, a charged battery. A
+    device's battery (a wireless mouse's, *scope* *Device*) does not
+    count (since 4.9.0; before, any battery present meant "on battery",
+    and only a *Mains* supply meant AC). **slinit-ac-power**(1) answers
+    the same question.
 
 **\*-network-online**[=`yes`|`no`] (since 3.1.6)
 :   At least one non-loopback interface is up and has an IPv4 or IPv6

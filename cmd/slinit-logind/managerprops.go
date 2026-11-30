@@ -33,6 +33,8 @@ import (
 	"github.com/godbus/dbus/v5"
 	"github.com/godbus/dbus/v5/introspect"
 	"github.com/godbus/dbus/v5/prop"
+
+	"github.com/sunlightlinux/slinit/pkg/power"
 )
 
 // infinity is systemd's USEC_INFINITY / UINT64_MAX sentinel, used for
@@ -403,27 +405,11 @@ func lidClosed() bool {
 	return false
 }
 
-// onExternalPower mirrors systemd's on_ac_power(): true when any mains
-// supply is online. A machine that advertises no mains supply at all is
-// assumed to be on AC — that's the desktop/VM case, and reporting
-// "running on battery" there would make every desktop power applet
-// switch to its low-power presentation.
-func onExternalPower() bool {
-	supplies, _ := filepath.Glob("/sys/class/power_supply/*")
-	foundMains := false
-	for _, s := range supplies {
-		t, err := os.ReadFile(filepath.Join(s, "type"))
-		if err != nil || strings.TrimSpace(string(t)) != "Mains" {
-			continue
-		}
-		foundMains = true
-		online, err := os.ReadFile(filepath.Join(s, "online"))
-		if err == nil && strings.TrimSpace(string(online)) == "1" {
-			return true
-		}
-	}
-	return !foundMains
-}
+// onExternalPower is systemd's on_ac_power() (pkg/power): true when an
+// external supply is online, or when no battery is discharging, so a
+// desktop or VM with no battery reads as on AC, and so does a laptop
+// charging over USB-C, where the mains-only check said "battery".
+func onExternalPower() bool { return power.OnAC("") }
 
 // sleepOperations lists the sleep verbs Manager.Sleep will accept, in
 // preference order. Derived from what the kernel advertises in

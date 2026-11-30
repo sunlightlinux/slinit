@@ -26,6 +26,12 @@ verified with `git tag -v`.
 
 ### Added
 
+- **`slinit-ac-power`**: systemd's `systemd-ac-power`, for scripts that
+  should run only on external power (exit 0 on AC, 1 on battery; `-v`
+  prints yes or no; `--low` asks whether the battery is discharging and
+  at or below 5%). It answers what `condition-ac-power` and slinit-logind
+  now answer, from one port of systemd's on_ac_power (see Fixed).
+
 - **`slinit-delta`**: systemd's `systemd-delta`, which reports the
   configuration files `/etc` or `/run` put in front of what packages ship
   in `/usr`: overridden (with a diff), masked, redirected, equivalent or
@@ -43,8 +49,6 @@ verified with `git tag -v`.
   included; the tests compare it with systemd-escape over every option
   and a few hundred inputs. An escaped NUL is refused when unescaping, as
   systemd 263 refuses it.
-
-### Added
 
 - **slinit-logind applies a session's resource limits.** The
   `properties` array of `CreateSession` and `CreateSessionWithPIDFD`,
@@ -90,6 +94,19 @@ verified with `git tag -v`.
   `none` refused), the desktop with `string_is_safe()`, the seat by name
   and registration (`NoSuchSeat`), the VT number against the seat, the
   uid and pid 1. slinit-logind(8), "SESSION LIFETIME".
+
+### Fixed
+
+- **`condition-ac-power`, and slinit-logind's `OnExternalPower` and
+  `HibernateOnACPower=`, now decide AC as systemd does.** Two copies of
+  the check each had their own rule: the condition counted only a
+  *Mains* supply as AC and any battery present as "on battery", so a
+  desktop with a wireless mouse (whose battery the kernel lists) skipped
+  every `condition-ac-power` service; logind counted only *Mains* too, so
+  a laptop charging over USB-C read as on battery. Both now use one port
+  of systemd's on_ac_power: any supply that is not a battery and is
+  online (a USB one while it draws power), batteries only when they are
+  the machine's and discharging, and AC when there is neither.
 
 ## [4.8.0] — 2026-11-30
 

@@ -10,6 +10,8 @@ import (
 	"syscall"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/sunlightlinux/slinit/pkg/power"
 )
 
 // mountStatx is unix.Statx; tests replace it to stand in for kernels
@@ -322,15 +324,12 @@ func checkNeedsUpdate(param string) (bool, string) {
 	return false, fmt.Sprintf("invalid needs-update param %q", param)
 }
 
-// checkACPower reads /sys/class/power_supply to determine whether the
-// system is on AC. With no power supply class entries we treat the
-// system as AC-powered (desktop / VM / bare-metal server).
+// checkACPower is ConditionACPower=: whether the machine runs on external
+// power, as systemd's on_ac_power decides (pkg/power), so a device's
+// battery (a wireless mouse's) or a charged battery on a USB-C charger
+// no longer reads as "on battery".
 func checkACPower(param string) (bool, string) {
-	onAC, hasInfo := detectACPower()
-	if !hasInfo {
-		// Best-effort default: assume AC.
-		onAC = true
-	}
+	onAC := power.OnAC(predicateRoot)
 	switch strings.TrimSpace(param) {
 	case "", "yes":
 		if onAC {
@@ -344,42 +343,6 @@ func checkACPower(param string) (bool, string) {
 		return false, "system is on AC"
 	}
 	return false, fmt.Sprintf("invalid ac-power param %q", param)
-}
-
-func detectACPower() (bool, bool) {
-	entries, err := os.ReadDir(hostPath("/sys/class/power_supply"))
-	if err != nil || len(entries) == 0 {
-		return false, false
-	}
-	// If any AC adapter reports online=1, we're on AC.
-	for _, e := range entries {
-		typPath := filepath.Join(hostPath("/sys/class/power_supply"), e.Name(), "type")
-		t, err := os.ReadFile(typPath)
-		if err != nil {
-			continue
-		}
-		if strings.TrimSpace(string(t)) == "Mains" {
-			online, err := os.ReadFile(filepath.Join(hostPath("/sys/class/power_supply"), e.Name(), "online"))
-			if err != nil {
-				continue
-			}
-			if strings.TrimSpace(string(online)) == "1" {
-				return true, true
-			}
-		}
-	}
-	// No Mains-on reported → on battery iff at least one battery exists.
-	for _, e := range entries {
-		typPath := filepath.Join(hostPath("/sys/class/power_supply"), e.Name(), "type")
-		t, err := os.ReadFile(typPath)
-		if err != nil {
-			continue
-		}
-		if strings.TrimSpace(string(t)) == "Battery" {
-			return false, true
-		}
-	}
-	return false, false
 }
 
 // checkNetworkOnline reports whether the machine has usable networking,

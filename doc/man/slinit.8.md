@@ -1198,7 +1198,8 @@ System setup:
 **slinit-localectl**(1), **slinit-loginctl**(1), **slinit-hostnamed**(8),
 **slinit-timedated**(8), **slinit-localed**(8),
 **slinit-coredump**(8), **slinit-coredumpctl**(1), **slinit-inhibit**(1),
-**slinit-detect-virt**(1), **slinit-cat**(1), **slinit-escape**(1), **slinit-delta**(1).
+**slinit-detect-virt**(1), **slinit-cat**(1), **slinit-escape**(1), **slinit-delta**(1),
+**slinit-ac-power**(1).
 
 Compatibility with other init systems:
 **slinit-start-stop-daemon**(8), **slinit-supervise-daemon**(8),
