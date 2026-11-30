@@ -292,3 +292,41 @@ func TestCopyPermDropsSetuid(t *testing.T) {
 		t.Errorf("same owner lost setuid: %o", p)
 	}
 }
+
+// A d or f line without a mode or owner leaves an existing inode's own:
+// it used to chmod it to 0755 (0644) and chown it to root on every run.
+func TestDefaultsLeaveExistingAlone(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "svc")
+	os.Mkdir(dir, 0o700)
+	os.Chmod(dir, 0o700)
+	e, err := parseLine("d " + dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := apply(e); err != nil {
+		t.Fatalf("d on an existing directory: %v", err)
+	}
+	if st, _ := os.Stat(dir); st.Mode().Perm() != 0o700 {
+		t.Errorf("mode changed to %v", st.Mode().Perm())
+	}
+	f := filepath.Join(dir, "state")
+	os.WriteFile(f, nil, 0o600)
+	os.Chmod(f, 0o600)
+	e, _ = parseLine("f " + f)
+	if err := apply(e); err != nil {
+		t.Fatalf("f on an existing file: %v", err)
+	}
+	if st, _ := os.Stat(f); st.Mode().Perm() != 0o600 {
+		t.Errorf("file mode changed to %v", st.Mode().Perm())
+	}
+	// A new one gets the defaults.
+	n := filepath.Join(dir, "new")
+	e, _ = parseLine("d " + n + " - - -")
+	e.uid, e.gid = -1, -1 // not root here
+	if err := apply(e); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := os.Stat(n); st.Mode().Perm() != 0o755 {
+		t.Errorf("new directory mode %v, want 0755", st.Mode().Perm())
+	}
+}

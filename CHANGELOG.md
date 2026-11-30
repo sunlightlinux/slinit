@@ -56,6 +56,11 @@ verified with `git tag -v`.
 
 ### Fixed
 
+- **slinit-tmpfiles re-owned existing directories to root.** A `d` or
+  `f` line without a mode or owner (`d /var/lib/foo`) chmodded an
+  existing path to 0755/0644 and chowned it to root:root on every run,
+  taking a service's own directory back from it at each boot. As in
+  systemd, what a line leaves out now applies only to what it creates.
 - **slinit-sysusers did not create `u!` users.** `u!` declares a system
   user with a locked account, and 15 of the 22 users in an openSUSE
   /usr/lib/sysusers.d use it (bin, daemon, polkitd, ...); it was an

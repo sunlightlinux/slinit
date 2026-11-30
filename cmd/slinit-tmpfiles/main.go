@@ -70,6 +70,10 @@ type entry struct {
 	// say the same with -1.
 	keepMode bool
 	modeSet  bool // a Mode was given (C applies it after copying)
+	// modeDefault, uidDefault and gidDefault: the line left that column
+	// out ("-" or missing), and the default applies only to an inode the
+	// line creates; one already there keeps its own.
+	modeDefault, uidDefault, gidDefault bool
 	// Column prefixes: a Mode of ~MODE is masked by the existing inode's
 	// bits (maskMode); :MODE, :USER and :GROUP apply only to an inode
 	// this run creates.
@@ -78,14 +82,20 @@ type entry struct {
 
 // forExisting is e as it applies to an inode that was already there: the
 // :-prefixed columns drop out and a ~MODE is masked by the old mode.
+//
+// A column the line left out ("-" or missing) is not applied to an
+// existing inode either, as systemd-tmpfiles sets only mode_set/uid_set
+// values: d /var/lib/foo used to chmod an existing directory to 0755 and
+// chown it to root:root on every run, taking a service's own directory
+// back from it at each boot.
 func (e entry) forExisting(old uint32) entry {
-	if e.modeOnCreate {
+	if e.modeOnCreate || e.modeDefault {
 		e.keepMode = true
 	}
-	if e.uidOnCreate {
+	if e.uidOnCreate || e.uidDefault {
 		e.uid = -1
 	}
-	if e.gidOnCreate {
+	if e.gidOnCreate || e.gidDefault {
 		e.gid = -1
 	}
 	if e.maskMode && !e.keepMode {
@@ -297,6 +307,9 @@ func parseLine(line string) (entry, error) {
 	case "z", "Z", "e", "C":
 		e.keepMode, e.uid, e.gid = true, -1, -1
 	}
+	e.modeDefault = len(fields) <= 2 || fields[2] == "-"
+	e.uidDefault = len(fields) <= 3 || fields[3] == "-" || fields[3] == ":-"
+	e.gidDefault = len(fields) <= 4 || fields[4] == "-" || fields[4] == ":-"
 	if len(fields) > 2 && fields[2] != "-" {
 		ms := fields[2]
 		for len(ms) > 0 && (ms[0] == '~' || ms[0] == ':') {

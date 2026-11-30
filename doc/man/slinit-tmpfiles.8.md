@@ -34,10 +34,12 @@ Each line is one directive:
     TYPE  PATH  MODE  UID  GID  AGE  ARG
 
 Fields may be double-quoted to contain spaces. Missing fields, or
-**-**, take the defaults: mode **0755** for **d** and **D**, **0644**
-otherwise, owner **root** (UID 0) and group GID 0 — except for **z**
-and **Z**, where a missing or **-** mode, owner or group is left as it
-is. *UID* and *GID* may be numbers or
+**-**, take the defaults on a path the line creates: mode **0755** for
+**d** and **D**, **0644** otherwise, owner **root** (UID 0) and group GID
+0. On a path that is already there a missing or **-** mode, owner or
+group is left as it is (since 4.6.0, as systemd; before, an existing
+directory was re-moded to 0755 and re-owned to root on every run), as it
+always was for **z** and **Z**. *UID* and *GID* may be numbers or
 names; names are looked up in */etc/passwd* and */etc/group* directly,
 and an unknown name fails the line. *AGE* is
 accepted and ignored — no age-based cleanup is performed.
