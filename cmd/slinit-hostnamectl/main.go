@@ -139,6 +139,11 @@ func parseArgs(argv []string) (options, error) {
 			opts.machine = argv[i]
 		case strings.HasPrefix(a, "--machine="):
 			opts.machine = strings.TrimPrefix(a, "--machine=")
+		case a == "--":
+			// Everything after is an argument: tags -- -env removes.
+			positional = append(positional, argv[i+1:]...)
+			i = len(argv)
+			continue
 		case strings.HasPrefix(a, "-"):
 			return opts, fmt.Errorf("unknown flag %q (try --help)", a)
 		default:

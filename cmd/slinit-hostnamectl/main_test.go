@@ -239,3 +239,11 @@ func TestObsoleteSetVerbs(t *testing.T) {
 		t.Error("set-chassis without an argument accepted")
 	}
 }
+
+// "--" ends the options, so a tag to remove can start with '-'.
+func TestDoubleDash(t *testing.T) {
+	o, err := parseArgs([]string{"tags", "--", "-env", "+a"})
+	if err != nil || o.cmd != "tags" || len(o.args) != 2 || o.args[0] != "-env" {
+		t.Errorf("parsed %+v, %v", o, err)
+	}
+}
