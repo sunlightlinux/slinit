@@ -685,6 +685,8 @@ func (s *BGProcessService) execStopCommand() bool {
 		SupplementaryGIDs: s.supplementaryGIDs,
 	}
 	s.Record().ApplyProcessAttrs(&params)
+	// Beside the service's process: with delegation, in ".control".
+	params.ControlProcess = true
 	if s.privHooks.Stop {
 		params.FullyPrivileged()
 	}

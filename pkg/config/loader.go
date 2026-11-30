@@ -2467,6 +2467,7 @@ func applyToService(svc service.Service, desc *ServiceDescription) {
 	rec.SetDeviceFilter(desc.DevicePolicy, desc.DeviceAllow)
 	rec.SetIPFilter(desc.IPAddressAllow, desc.IPAddressDeny)
 	rec.SetDelegate(desc.Delegate, desc.DelegateControllers)
+	rec.SetDelegateSubgroup(desc.DelegateSubgroup)
 	if desc.Delegate && desc.CgroupPath == "" && desc.Slice == "" {
 		// Only a cgroup of the service's own can be handed over; the
 		// daemon's default one is shared with other services.

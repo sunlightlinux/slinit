@@ -234,6 +234,19 @@ type ExecParams struct {
 	Delegate            bool
 	DelegateControllers []string
 
+	// DelegateSubgroup is delegate-subgroup (DelegateSubgroup=): with
+	// Delegate, the main process starts in this child of CgroupPath, so
+	// the delegated cgroup holds no process and its payload can enable
+	// controllers for its children (cgroup v2's "no inner processes").
+	DelegateSubgroup string
+
+	// ControlProcess marks a command run beside the service's process
+	// (stop-command, reload-command). With Delegate it starts in the
+	// ".control" child of CgroupPath, as systemd's control processes do:
+	// by then the payload may have made the delegated cgroup an inner
+	// node, where the kernel refuses a process. See SpawnCgroupPath.
+	ControlProcess bool
+
 	// NoNewPrivs sets PR_SET_NO_NEW_PRIVS on the child process.
 	NoNewPrivs bool
 

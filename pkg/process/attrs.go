@@ -62,8 +62,9 @@ func applyPostForkAttrs(pid int, params ExecParams, inCgroup bool) []error {
 		// kernel's cgroup_threadgroup_rwsem for writing, which can mean an
 		// RCU grace period: 7-14ms measured on a 12-CPU VM, on every start.
 		if !inCgroup {
-			if err := applyCgroup(pid, params.CgroupPath); err != nil {
-				errs = append(errs, fmt.Errorf("cgroup(%s): %w", params.CgroupPath, err))
+			sp := params.SpawnCgroupPath()
+			if err := applyCgroup(pid, sp); err != nil {
+				errs = append(errs, fmt.Errorf("cgroup(%s): %w", sp, err))
 			}
 		}
 	}
@@ -300,6 +301,56 @@ func AvailableControllers(cgroupPath string) []string {
 		return nil
 	}
 	return strings.Fields(string(b))
+}
+
+// SpawnCgroupPath is the cgroup the process starts in, as systemd's
+// exec_params_get_cgroup_path decides it: CgroupPath, or with Delegate a
+// child of it, ".control" for a control process (with a subgroup set,
+// and for one run beside the main process) and DelegateSubgroup for the
+// main one. Limits and filters stay on CgroupPath, which the children
+// inherit.
+func (p *ExecParams) SpawnCgroupPath() string {
+	if !p.Delegate || p.CgroupPath == "" {
+		return p.CgroupPath
+	}
+	switch {
+	case p.ControlProcess:
+		return filepath.Join(p.CgroupPath, ".control")
+	case p.DelegateSubgroup != "":
+		return filepath.Join(p.CgroupPath, p.DelegateSubgroup)
+	}
+	return p.CgroupPath
+}
+
+// cgroupControllerNames are the names a cgroup file may start with
+// ("memory.max"); a subgroup named "memory.x" would shadow one.
+var cgroupControllerNames = []string{"cpu", "cpuacct", "cpuset", "io", "blkio", "memory", "devices", "pids",
+	"hugetlb", "rdma", "misc", "bpf-firewall", "bpf-devices", "bpf-foreign", "bpf-socket-bind",
+	"bpf-restrict-network-interfaces"}
+
+// ValidSubgroupName is systemd's cg_needs_escape, inverted: a name a
+// cgroup can have without colliding with a file the kernel puts there
+// (cgroup.procs, memory.max) or needing escaping (a leading '_' or '.').
+func ValidSubgroupName(n string) bool {
+	if n == "" || n == "." || n == ".." || len(n) > 255 || strings.ContainsAny(n, "/\x00") {
+		return false
+	}
+	if n[0] == '_' || n[0] == '.' {
+		return false
+	}
+	switch n {
+	case "notify_on_release", "release_agent", "tasks":
+		return false
+	}
+	if strings.HasPrefix(n, "cgroup.") {
+		return false
+	}
+	for _, c := range cgroupControllerNames {
+		if strings.HasPrefix(n, c+".") {
+			return false
+		}
+	}
+	return true
 }
 
 // DelegateCgroup hands a service's own cgroup subtree over to the service,

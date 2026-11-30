@@ -26,6 +26,15 @@ verified with `git tag -v`.
 
 ### Added
 
+- **`delegate-subgroup`**: systemd's `DelegateSubgroup=`. With `delegate`,
+  the main process starts in the named child of the service's cgroup,
+  which slinit creates and hands to the service's user as it does the
+  delegated cgroup, so the delegated cgroup holds no process and a
+  container runtime or nested manager can enable controllers for its
+  children at once (cgroup v2 refuses that while the cgroup has a
+  process). The unit converter maps it, where it reported it as having
+  no equivalent; slinit-check warns about one without `delegate`.
+
 - **`slinit-ac-power`**: systemd's `systemd-ac-power`, for scripts that
   should run only on external power (exit 0 on AC, 1 on battery; `-v`
   prints yes or no; `--low` asks whether the battery is discharging and
@@ -96,6 +105,12 @@ verified with `git tag -v`.
   uid and pid 1. slinit-logind(8), "SESSION LIFETIME".
 
 ### Fixed
+
+- **The stop-command and reload-command of a delegated service ran in
+  its cgroup**, which the payload makes an inner node once it enables
+  controllers for its children: the kernel refused the process, and the
+  command never ran. They now run in the `.control` child, as systemd's
+  control processes do.
 
 - **`condition-ac-power`, and slinit-logind's `OnExternalPower` and
   `HibernateOnACPower=`, now decide AC as systemd does.** Two copies of

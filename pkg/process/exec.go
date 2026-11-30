@@ -685,6 +685,26 @@ func StartProcess(params ExecParams) (int, <-chan ChildExit, error) {
 			// in its own way later, and this is the line that explains it.
 			return 0, nil, fmt.Errorf("delegate cgroup %s: %w", params.CgroupPath, err)
 		}
+		// The main process in its delegate-subgroup, a control process
+		// in ".control" (SpawnCgroupPath): made after the delegation and
+		// handed to the service's user as the delegated cgroup is, and
+		// the child born there instead. The limits and filters above
+		// stay on the service's cgroup, which its children inherit.
+		if sp := params.SpawnCgroupPath(); sp != params.CgroupPath {
+			if err := DelegateCgroup(sp, nil, uid, gid); err != nil {
+				return 0, nil, &ExecError{Stage: StageEnterCgroup, Err: fmt.Errorf("cgroup %s: %w", sp, err)}
+			}
+			if cgroupFD != nil {
+				cgroupFD.Close()
+				cgroupFD = nil
+				cmd.SysProcAttr.UseCgroupFD = false
+			}
+			if fd, err := os.Open(sp); err == nil {
+				cgroupFD = fd
+				cmd.SysProcAttr.UseCgroupFD = true
+				cmd.SysProcAttr.CgroupFD = int(fd.Fd())
+			}
+		}
 	}
 
 	// The PSI watches, now that the cgroup and its pressure files exist.

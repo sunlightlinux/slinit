@@ -179,6 +179,9 @@ func RenderShow(s Service) string {
 		} else {
 			p("Delegate", "yes")
 		}
+		if sr.delegateSubgroup != "" {
+			p("DelegateSubgroup", sr.delegateSubgroup)
+		}
 	}
 	if sr.slice != "" {
 		p("Slice", sr.slice)

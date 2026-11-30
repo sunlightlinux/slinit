@@ -144,6 +144,7 @@ var BuiltinDirectives = []string{
 	"cron-randomized-delay",
 	"debug",
 	"delegate",
+	"delegate-subgroup",
 	"depends-ms",
 	"depends-on",
 	"description",

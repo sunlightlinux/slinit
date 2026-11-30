@@ -2348,6 +2348,14 @@ kernel stacks filters and takes the most restrictive result.
     service's main process is in it, so slinit cannot do this on the
     payload's behalf. This is cgroup v2's "no inner processes" rule and
     delegation is the point at which it becomes the payload's problem.
+    **delegate-subgroup** starts the main process in a child to begin
+    with.
+
+    A **stop-command** or **reload-command** of a delegated service runs
+    in its *.control* child, as systemd runs its control processes (since
+    4.9.0): once the payload has enabled controllers, the service's own
+    cgroup is an inner node, and a process started there was refused by
+    the kernel, so the command never ran.
 
     On stop, a delegated cgroup is reclaimed together with the children
     the payload left behind, deepest first. Each removal is still an
@@ -2355,6 +2363,19 @@ kernel stacks filters and takes the most restrictive result.
     was. Without this a payload that exits untidily would leak one set of
     directories per restart, since an *rmdir* of the parent can never
     succeed again.
+
+**delegate-subgroup**=*name* (since 4.9.0)
+:   With **delegate**, start the main process in the child cgroup *name*
+    of the service's cgroup, which slinit creates and, for a **run-as**
+    service, hands to the user as it does the delegated cgroup: systemd's
+    **DelegateSubgroup=**. The delegated cgroup then holds no process,
+    so the payload can enable controllers for its children at once (a
+    container runtime, a nested manager). Limits and device or IP
+    filters stay on the service's cgroup, which the child inherits. The
+    name must be a cgroup name of its own: no */*, no leading *\_* or
+    *.*, not a file the kernel puts there (*cgroup.procs*,
+    *memory.max*). Without **delegate** it does nothing
+    (**slinit-check** warns).
 
 **cgroup-memory-max**=*N*, **cgroup-memory-high**=*N*,
 **cgroup-memory-min**=*N*, **cgroup-memory-low**=*N*,

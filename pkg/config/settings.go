@@ -192,6 +192,8 @@ var KnownSettings = map[string]OperatorType{
 	"slice":         OpEquals,
 	"delegate":      OpEquals,
 	"run-in-cgroup": OpEquals, // dinit compat alias for cgroup
+	// systemd DelegateSubgroup=; see process.SpawnCgroupPath.
+	"delegate-subgroup": OpEquals,
 
 	// cgroup v2 resource limits
 	"cgroup-memory-max":  OpEquals,

@@ -501,6 +501,11 @@ type ServiceDescription struct {
 	// /sys/fs/cgroup/<Slice>/<name>. Cheap way to get cumulative limits
 	// across a family of services without touching each config.
 	Slice string
+	// DelegateSubgroup is delegate-subgroup, systemd's DelegateSubgroup=:
+	// with Delegate, the child of the service's cgroup its main process
+	// starts in.
+	DelegateSubgroup string
+
 	// Delegate hands the service's cgroup subtree to the service itself,
 	// for payloads that manage cgroups (container runtimes, worker pools,
 	// nested managers). DelegateControllers narrows it to named
@@ -3673,6 +3678,14 @@ func applySetting(desc *ServiceDescription, setting, value string, op OperatorTy
 			desc.Delegate = true
 			desc.DelegateControllers = ctrls
 		}
+
+	case "delegate-subgroup":
+		v := strings.TrimSpace(value)
+		if v != "" && !process.ValidSubgroupName(v) {
+			return fmt.Errorf("delegate-subgroup: %q is not a cgroup name of its own (no '/', no leading '_' or '.', "+
+				"not a kernel file such as cgroup.procs or memory.max)", v)
+		}
+		desc.DelegateSubgroup = v
 
 	case "slice":
 		// Systemd-style hierarchical grouping. Value is a bare name

@@ -162,6 +162,8 @@ func (ss *ServiceSet) runReloadHook(svc Service, post bool) (hasPID bool, err er
 	}
 	params := spec.params
 	svc.Record().ApplyProcessAttrs(&params)
+	// Beside the service's process: with delegation, in ".control".
+	params.ControlProcess = true
 	if priv := svc.Record().privHooks; (!post && priv.Reload) || (post && priv.ReloadPost) {
 		params.FullyPrivileged()
 	}

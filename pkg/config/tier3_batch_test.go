@@ -172,3 +172,18 @@ func TestRunAsTemplateArgument(t *testing.T) {
 		}
 	}
 }
+
+func TestParseDelegateSubgroup(t *testing.T) {
+	desc, err := parseServiceContent("type = process\ncommand = /bin/true\ndelegate = yes\ndelegate-subgroup = supervisor\n", "p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if desc.DelegateSubgroup != "supervisor" || !desc.Delegate {
+		t.Errorf("got %q %v", desc.DelegateSubgroup, desc.Delegate)
+	}
+	for _, bad := range []string{"a/b", ".control", "cgroup.procs", "memory.max", "_x"} {
+		if _, err := parseServiceContent("type = process\ncommand = /bin/true\ndelegate-subgroup = "+bad+"\n", "p"); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+}

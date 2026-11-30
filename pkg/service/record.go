@@ -404,6 +404,10 @@ type ServiceRecord struct {
 	delegate            bool
 	delegateControllers []string
 
+	// delegateSubgroup is delegate-subgroup: with delegate, the child of
+	// the service's cgroup its main process starts in.
+	delegateSubgroup string
+
 	// slice: systemd-style hierarchical grouping (e.g. "system.slice",
 	// "system.slice/database.slice"). When set with no explicit
 	// cgroupPath, the effective cgroup becomes
@@ -2529,6 +2533,10 @@ func (sr *ServiceRecord) SetDelegate(on bool, controllers []string) {
 	sr.delegate = on
 	sr.delegateControllers = controllers
 }
+
+// SetDelegateSubgroup sets delegate-subgroup (DelegateSubgroup=).
+func (sr *ServiceRecord) SetDelegateSubgroup(name string) { sr.delegateSubgroup = name }
+
 func (sr *ServiceRecord) Delegate() bool                              { return sr.delegate }
 func (sr *ServiceRecord) DelegateControllers() []string               { return sr.delegateControllers }
 func (sr *ServiceRecord) SetCgroupSettings(s []process.CgroupSetting) { sr.cgroupSettings = s }
@@ -3176,6 +3184,7 @@ func (sr *ServiceRecord) ApplyProcessAttrs(params *process.ExecParams) {
 	// Only a cgroup of the service's own may be handed over.
 	params.Delegate = sr.delegate && sr.OwnCgroupPath() != ""
 	params.DelegateControllers = sr.delegateControllers
+	params.DelegateSubgroup = sr.delegateSubgroup
 	params.Pressure = sr.pressureWatches()
 	params.PressureUnset = sr.pressureUnset()
 	params.Rlimits = sr.rlimits
