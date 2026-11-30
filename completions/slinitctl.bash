@@ -3,7 +3,7 @@
 # Or source this file directly: source completions/slinitctl.bash
 
 _slinitctl_commands() {
-    echo "list ls start wake stop release restart status is-started is-active is-enabled is-system-running try-restart condrestart is-failed is-newer-than is-older-than shutdown trigger untrigger signal pause continue cont once reload unload boot-time analyze catlog attach setenv unsetenv getallenv setenv-global unsetenv-global getallenv-global add-dep rm-dep unpin enable disable graph query-name service-dirs load-mech dependents list-dependencies set-property list5 list-timers status5 platform completion"
+    echo "list ls start wake stop release restart status is-started is-active is-enabled is-system-running try-restart condrestart is-failed is-newer-than is-older-than shutdown trigger untrigger signal pause continue cont once reload unload boot-time analyze catlog attach setenv unsetenv getallenv setenv-global unsetenv-global getallenv-global add-dep rm-dep unpin enable disable graph query-name service-dirs load-mech dependents list-dependencies set-property mask unmask list5 list-timers status5 platform completion"
 }
 
 _slinitctl_global_flags() {
@@ -95,7 +95,7 @@ _slinitctl() {
     case "$cmd" in
         start|stop|wake|release|restart|status|is-started|is-active|is-enabled|try-restart|condrestart|is-failed|\
         trigger|untrigger|reload|unload|unpin|enable|disable|\
-        query-name|getallenv|catlog|attach|pause|continue|once|dependents|list-dependencies|set-property)
+        query-name|getallenv|catlog|attach|pause|continue|once|dependents|list-dependencies|set-property|mask|unmask)
             COMPREPLY=( $(compgen -W "$(_slinitctl_services)" -- "$cur") )
             ;;
         shutdown)

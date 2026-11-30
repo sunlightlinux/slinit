@@ -1,0 +1,87 @@
+package main
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+
+	"github.com/sunlightlinux/slinit/pkg/config"
+)
+
+// mask and unmask, systemctl's: a masked service is refused for every
+// start — by hand, as a dependency, at boot — until unmasked. As for a
+// systemd unit, the mask is a link to /dev/null under the service's name
+// in the first service directory (/etc/slinit.d), which the loader finds
+// before any other copy and before a systemd unit of that name. No daemon
+// is needed, so a package script in a chroot can mask.
+
+// cmdMask masks name in dir. A real description there is refused: in
+// slinit that file is the service itself (systemd keeps the vendor unit
+// elsewhere and masks over it), and replacing it would lose it.
+func cmdMask(dir, name string) error {
+	if err := checkMaskName(name); err != nil {
+		return err
+	}
+	path := filepath.Join(dir, name)
+	if config.IsMaskFile(path) {
+		info("Service '%s' is already masked.\n", name)
+		return nil
+	}
+	if _, err := os.Lstat(path); err == nil {
+		return fmt.Errorf("%s exists: it is the service's description, not a copy to mask over; "+
+			"move it away first, or use manual = yes and refuse-manual-start = yes in it", path)
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	if err := os.Symlink(os.DevNull, path); err != nil {
+		return fmt.Errorf("mask %s: %w", name, err)
+	}
+	info("Service '%s' masked (%s -> /dev/null).\n", name, path)
+	return nil
+}
+
+// cmdUnmask removes the mask, and nothing but a mask.
+func cmdUnmask(dir, name string) error {
+	if err := checkMaskName(name); err != nil {
+		return err
+	}
+	path := filepath.Join(dir, name)
+	if !config.IsMaskFile(path) {
+		info("Service '%s' is not masked.\n", name)
+		return nil
+	}
+	if err := os.Remove(path); err != nil {
+		return fmt.Errorf("unmask %s: %w", name, err)
+	}
+	info("Service '%s' unmasked.\n", name)
+	return nil
+}
+
+func checkMaskName(name string) error {
+	if name == "" || name == "." || name == ".." || filepath.Base(name) != name {
+		return fmt.Errorf("%q is not a service name", name)
+	}
+	return nil
+}
+
+// maskSearchDirs are the directories maskedIn looks in, the daemon's
+// search path for this instance; main sets them.
+var maskSearchDirs []string
+
+// maskedIn is the mask hiding name, for a clearer refusal than the
+// daemon's "not found" (a masked service loads as not found, as a masked
+// systemd unit does): the first directory of the search path holding
+// one, or "" when a real description comes first or there is none.
+func maskedIn(name string) string {
+	for _, d := range maskSearchDirs {
+		p := filepath.Join(d, stripServiceArg(name))
+		if config.IsMaskFile(p) {
+			return p
+		}
+		if _, err := os.Lstat(p); err == nil {
+			return ""
+		}
+	}
+	return ""
+}

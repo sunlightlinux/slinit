@@ -132,6 +132,9 @@ to read first: block inhibitor locks now bind root's logind calls too
   the systemd loader maps `IOReadBandwidthMax=` and the rest (they were
   dropped with a note). The device is a path, resolved when the service
   starts — a partition to its whole disk — as systemd resolves it.
+- **`slinitctl mask` / `unmask`**: a service linked to /dev/null in
+  /etc/slinit.d is refused for every start, as a masked systemd unit is,
+  and shadows other copies; `is-enabled` says `masked`.
 - **`slinitctl set-property X MemoryMax=1G`**, systemctl's
   `set-property --runtime`: a running service's resource limits change
   now, for a service with a cgroup of its own; `show` reports that

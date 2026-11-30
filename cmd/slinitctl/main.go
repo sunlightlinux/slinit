@@ -232,6 +232,40 @@ doneFlags:
 		}
 	}
 
+	if servicesDir != "" {
+		maskSearchDirs = []string{servicesDir}
+	} else if systemMode || (!userMode && os.Getuid() == 0) {
+		maskSearchDirs = []string{"/etc/slinit.d", "/run/slinit.d", "/usr/local/lib/slinit.d", "/lib/slinit.d"}
+	} else {
+		maskSearchDirs = []string{offlineServicesDir("", false)}
+	}
+
+	if command == "mask" || command == "unmask" {
+		for _, a := range cmdArgs {
+			if a == "--now" {
+				fatal("%s --now is not supported: stop the service with slinitctl stop", command)
+			}
+		}
+		if len(cmdArgs) == 0 {
+			usageFatal("Usage: slinitctl %s <service>...", command)
+		}
+		dir := offlineServicesDir(servicesDir, systemMode || (!userMode && os.Getuid() == 0))
+		rc := 0
+		for _, name := range cmdArgs {
+			var err error
+			if command == "mask" {
+				err = cmdMask(dir, name)
+			} else {
+				err = cmdUnmask(dir, name)
+			}
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "slinitctl: %v\n", err)
+				rc = 1
+			}
+		}
+		os.Exit(rc)
+	}
+
 	if command == "is-enabled" {
 		dirs := []string{offlineServicesDir(servicesDir, systemMode || (!userMode && os.Getuid() == 0))}
 		if servicesDir == "" && (systemMode || (!userMode && os.Getuid() == 0)) {
@@ -736,6 +770,8 @@ Commands:
   dependents <service>     List services that depend on a service
   list-dependencies <service> [--reverse] [--depth N]
                            Tree of what a service needs (--reverse: what needs it)
+  mask <service>...        Refuse every start of a service until unmasked (no daemon needed)
+  unmask <service>...      Remove a mask
   set-property <service> PROP=VAL...
                            Change a running service's resource limits now (MemoryMax=1G, ...)
   query-name <service>     Query the canonical name of a service handle
@@ -932,6 +968,8 @@ var commands = map[string]cmdArity{
 
 	"list-dependencies": {min: 1, max: -1, usage: "Usage: slinitctl list-dependencies [--reverse] [--depth N] <service>"},
 	"set-property":      {min: 2, max: -1, usage: "Usage: slinitctl set-property [--runtime] <service> PROPERTY=VALUE..."},
+	"mask":              {min: 1, max: -1, usage: "Usage: slinitctl mask <service>..."},
+	"unmask":            {min: 1, max: -1, usage: "Usage: slinitctl unmask <service>..."},
 }
 
 // arityError returns the usage message if args has the wrong number of
@@ -1425,6 +1463,10 @@ func cmdIsEnabled(dirs []string, from, name string) int {
 	}
 	var lastErr error
 	for _, d := range dirs {
+		if config.IsMaskFile(filepath.Join(d, stripServiceArg(name))) {
+			say("masked") // as systemctl, exit 1
+			return 1
+		}
 		if _, _, err := offlineDesc(d, name); err != nil {
 			lastErr = err
 			// A file that is there but does not parse is still the
@@ -1703,6 +1745,9 @@ func loadServiceHandle(conn net.Conn, name string) (uint32, error) {
 		handle := binary.LittleEndian.Uint32(payload[1:5])
 		return handle, nil
 	case control.RplyNoService:
+		if where := maskedIn(name); where != "" {
+			return 0, fmt.Errorf("service '%s' is masked (%s links to /dev/null; slinitctl unmask %s)", name, where, name)
+		}
 		return 0, fmt.Errorf("service '%s' not found", name)
 	case control.RplyServiceDescErr:
 		return 0, fmt.Errorf("service '%s' has a description error", name)
@@ -6931,7 +6976,7 @@ const bashCompletion = `# Bash completion for slinitctl
 # Usage: eval "$(slinitctl completion bash)"
 
 _slinitctl_commands() {
-    echo "list ls start wake stop release restart status is-started is-active is-enabled is-system-running try-restart condrestart reload-or-restart try-reload-or-restart force-reload is-failed is-newer-than is-older-than shutdown trigger untrigger signal pause continue cont once reload reload-all start-all reload-signal unload boot-time analyze catlog cat clean setenv unsetenv getallenv reset-env setenv-global unsetenv-global getallenv-global set-environment unset-environment show-environment daemon-reload add-dep rm-dep unpin enable disable graph dependents list-dependencies set-property query-name service-dirs load-mech list5 status5 attach platform completion"
+    echo "list ls start wake stop release restart status is-started is-active is-enabled is-system-running try-restart condrestart reload-or-restart try-reload-or-restart force-reload is-failed is-newer-than is-older-than shutdown trigger untrigger signal pause continue cont once reload reload-all start-all reload-signal unload boot-time analyze catlog cat clean setenv unsetenv getallenv reset-env setenv-global unsetenv-global getallenv-global set-environment unset-environment show-environment daemon-reload add-dep rm-dep unpin enable disable graph dependents list-dependencies set-property mask unmask query-name service-dirs load-mech list5 status5 attach platform completion"
 }
 
 _slinitctl_services() {
@@ -6970,7 +7015,7 @@ _slinitctl() {
     fi
 
     case "$cmd" in
-        start|stop|wake|release|restart|status|is-started|is-active|is-enabled|try-restart|condrestart|reload-or-restart|try-reload-or-restart|force-reload|is-failed|trigger|untrigger|pause|continue|cont|once|reload|reload-signal|unload|unpin|enable|disable|query-name|getallenv|catlog|cat|clean|dependents|list-dependencies|set-property|setenv|unsetenv|status5|attach)
+        start|stop|wake|release|restart|status|is-started|is-active|is-enabled|try-restart|condrestart|reload-or-restart|try-reload-or-restart|force-reload|is-failed|trigger|untrigger|pause|continue|cont|once|reload|reload-signal|unload|unpin|enable|disable|query-name|getallenv|catlog|cat|clean|dependents|list-dependencies|set-property|mask|unmask|setenv|unsetenv|status5|attach)
             COMPREPLY=( $(compgen -W "$(_slinitctl_services)" -- "$cur") ) ;;
         shutdown)
             COMPREPLY=( $(compgen -W "halt poweroff reboot kexec softreboot" -- "$cur") ) ;;

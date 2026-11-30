@@ -81,7 +81,7 @@ column](#reading-the-state-column).
 | — | `slinitctl reload X` | re-read *this* service's description from disk |
 | `systemctl kill -s SIG X` | `slinitctl signal SIG X` | `slinitctl kill -s SIG X` is taken too |
 | `systemctl list-dependencies [--reverse] X` | `slinitctl list-dependencies [--reverse] X` | the same tree and state marks; `--depth N`; `slinitctl graph` for DOT output of everything |
-| `systemctl mask X` | `manual = yes` **+** `refuse-manual-start = yes` | neither alone is mask: `manual` blocks auto-activation but still allows an explicit start; `refuse-manual-start` blocks the explicit start but still allows activation as a dependency |
+| `systemctl mask X` / `unmask X` | `slinitctl mask X` / `unmask X` | a `/dev/null` link in `/etc/slinit.d`, as systemd's; it shadows a description further down the search path (or `manual = yes` **+** `refuse-manual-start = yes` inside a description you own) |
 | `journalctl -u X` | `slinit-journalctl -u X` | the package also symlinks it as `journalctl` |
 | `systemd-analyze` | `slinitctl boot-time` | |
 | `systemd-analyze plot` | `slinitctl analyze plot` | SVG timeline on stdout; redirect it to a file |

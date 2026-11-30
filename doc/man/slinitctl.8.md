@@ -473,6 +473,17 @@ the service's process group, systemctl's *\--kill-whom=all*;
 :   Print the services that have a dependency of any type on
     *service*.
 
+**mask** *service*..., **unmask** *service*...
+:   Refuse every start of a service — by hand, as a dependency, at boot —
+    until it is unmasked, as **systemctl mask** does (since 4.6.0). The
+    mask is a link to */dev/null* under the service's name in the first
+    service directory (*/etc/slinit.d*), which the loader finds before
+    any other copy and before a systemd unit of that name; **unmask**
+    removes it, and nothing else. A real description in that directory
+    is not masked over: in slinit it is the service itself (set
+    **manual** and **refuse-manual-start** in it instead). No daemon is
+    needed. **is-enabled** reports *masked*; **\--now** is not taken.
+
 **set-property** [**\--runtime**] *service* *PROPERTY*=*VALUE*...
 :   Change a running service's resource limits now, as **systemctl
     set-property \--runtime** does (since 4.6.0): systemd's names

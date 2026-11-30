@@ -72,6 +72,8 @@ _slinitctl() {
         'dependents:List service dependents'
         'list-dependencies:Tree of what a service needs'
         'set-property:Change a running service resource limits'
+        'mask:Refuse every start of a service'
+        'unmask:Remove a mask'
         'graph:Print dependency graph (DOT format)'
         'list5:List services with v5 protocol extended info'
         'list-timers:Services started on a calendar, by next run'
@@ -133,7 +135,7 @@ _slinitctl() {
             case ${words[1]} in
                 start|stop|wake|release|restart|status|is-started|is-active|is-enabled|try-restart|condrestart|is-failed|\
                 trigger|untrigger|reload|unload|unpin|enable|disable|\
-                query-name|getallenv|catlog|attach|pause|continue|once|dependents|list-dependencies|set-property)
+                query-name|getallenv|catlog|attach|pause|continue|once|dependents|list-dependencies|set-property|mask|unmask)
                     _slinitctl_services
                     ;;
                 shutdown)

@@ -1658,6 +1658,18 @@ func (dl *DirLoader) findAndParse(name string) (*ServiceDescription, string, err
 					Message:     fmt.Sprintf("error reading %s: %v", path, err),
 				}
 			}
+			// A description that is a link to /dev/null is masked, as a
+			// systemd unit is (slinitctl mask): refused for every start,
+			// and it shadows the same name further down the search path
+			// and as a systemd unit.
+			if IsMaskFile(path) {
+				f.Close()
+				return nil, "", &ServiceLoadError{
+					ServiceName: name,
+					Message:     fmt.Sprintf("service is masked (%s links to /dev/null)", path),
+					Err:         ErrServiceNotFound,
+				}
+			}
 
 			var desc *ServiceDescription
 			if serviceArg != nil {
@@ -3275,4 +3287,19 @@ func (dl *DirLoader) cgroupFilterShared(name string, desc *ServiceDescription) s
 		}
 	}
 	return ""
+}
+
+// IsMaskFile reports a service description masked: a symlink to
+// /dev/null, which is what slinitctl mask makes (an empty regular file
+// is not a mask, unlike for a systemd unit: it would hide a mistake).
+func IsMaskFile(path string) bool {
+	if fi, err := os.Lstat(path); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		return false
+	}
+	fi, err := os.Stat(path)
+	if err != nil {
+		return false
+	}
+	null, err := os.Stat(os.DevNull)
+	return err == nil && os.SameFile(fi, null)
 }

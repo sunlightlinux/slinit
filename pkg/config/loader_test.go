@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -288,5 +289,26 @@ func TestLoadSharedLoggerAndConsumerAreNotCycles(t *testing.T) {
 	writeConsumerServiceFile(t, dir2, "app-log", "type = process\ncommand = /bin/logd\nconsumer-of = app\n")
 	if _, err := loader2.LoadService("app-log"); err != nil {
 		t.Errorf("consumer whose producer waits for it: %v", err)
+	}
+}
+
+// A description linked to /dev/null is masked: not loaded, and the same
+// name further down the search path is not reached either.
+func TestMaskedDescription(t *testing.T) {
+	etc, lib := t.TempDir(), t.TempDir()
+	os.WriteFile(filepath.Join(lib, "foo"), []byte("type = internal\n"), 0o644)
+	if err := os.Symlink(os.DevNull, filepath.Join(etc, "foo")); err != nil {
+		t.Fatal(err)
+	}
+	dl := NewDirLoader(service.NewServiceSet(&testReloadLogger{}), []string{etc, lib})
+	_, _, err := dl.findAndParse("foo")
+	if err == nil || !strings.Contains(err.Error(), "masked") {
+		t.Fatalf("masked foo: %v", err)
+	}
+	if !errors.Is(err, ErrServiceNotFound) {
+		t.Errorf("a masked service should read as not found: %v", err)
+	}
+	if !IsMaskFile(filepath.Join(etc, "foo")) || IsMaskFile(filepath.Join(lib, "foo")) {
+		t.Error("IsMaskFile")
 	}
 }

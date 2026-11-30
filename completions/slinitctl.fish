@@ -7,7 +7,7 @@ function __slinitctl_services
 end
 
 # Subcommands
-set -l commands list ls start wake stop release restart status is-started is-active is-enabled is-system-running try-restart condrestart is-failed is-newer-than is-older-than shutdown trigger untrigger signal pause continue cont once reload unload boot-time analyze catlog attach setenv unsetenv getallenv setenv-global unsetenv-global getallenv-global add-dep rm-dep unpin enable disable graph query-name service-dirs load-mech dependents list-dependencies set-property list5 list-timers status5 platform completion
+set -l commands list ls start wake stop release restart status is-started is-active is-enabled is-system-running try-restart condrestart is-failed is-newer-than is-older-than shutdown trigger untrigger signal pause continue cont once reload unload boot-time analyze catlog attach setenv unsetenv getallenv setenv-global unsetenv-global getallenv-global add-dep rm-dep unpin enable disable graph query-name service-dirs load-mech dependents list-dependencies set-property mask unmask list5 list-timers status5 platform completion
 
 # Disable file completions by default
 complete -c slinitctl -f
@@ -72,10 +72,12 @@ complete -c slinitctl -n "not __fish_seen_subcommand_from $commands" -a load-mec
 complete -c slinitctl -n "not __fish_seen_subcommand_from $commands" -a dependents -d 'List dependents'
 complete -c slinitctl -n "not __fish_seen_subcommand_from $commands" -a list-dependencies -d 'Tree of what a service needs'
 complete -c slinitctl -n "not __fish_seen_subcommand_from $commands" -a set-property -d 'Change resource limits now'
+complete -c slinitctl -n "not __fish_seen_subcommand_from $commands" -a mask -d 'Refuse every start'
+complete -c slinitctl -n "not __fish_seen_subcommand_from $commands" -a unmask -d 'Remove a mask'
 complete -c slinitctl -n "not __fish_seen_subcommand_from $commands" -a platform -d 'Detect platform'
 
 # Service name completions for commands that take a service argument
-for cmd in start wake stop release restart status is-started is-active is-enabled is-system-running try-restart condrestart is-failed trigger untrigger reload unload unpin enable disable query-name getallenv catlog attach pause continue once dependents list-dependencies set-property
+for cmd in start wake stop release restart status is-started is-active is-enabled is-system-running try-restart condrestart is-failed trigger untrigger reload unload unpin enable disable query-name getallenv catlog attach pause continue once dependents list-dependencies set-property mask unmask
     complete -c slinitctl -n "__fish_seen_subcommand_from $cmd" -a '(__slinitctl_services)' -d 'Service'
 end
 
