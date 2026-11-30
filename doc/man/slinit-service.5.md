@@ -722,6 +722,24 @@ error. Repeat the line for several targets.
     systemd's **OnFailure=**; a template instance such as *notify@web*
     works, as *notify@%n.service* does in a unit.
 
+**on-success**: *service* (since 4.7.0)
+:   The other half: start *service* when this one ends without failing,
+    systemd's **OnSuccess=** (it fires when a unit enters *inactive*
+    rather than *failed*). That is a clean exit, a stop that was asked
+    for (the stop half of **slinitctl restart** included, as systemd's
+    restart passes through *inactive*), a stop because a dependency
+    stopped or failed, and an end **failure-conditions** does not count
+    as a failure. Not a failure, an automatic restart (**restart** =
+    *always* after an exit 0), the restart a dependency's restart passes
+    on (unlike systemd, whose propagated restart goes through
+    *inactive*), a start stopped or ended before the
+    service was launched (still waiting for its dependencies), or the
+    stops of a shutdown. Unlike **chain-to**, which needs the service to
+    have ended on its own, a **slinitctl stop** fires it too.
+    Shares **on-failure**'s limit of 5 starts in 10 seconds per service
+    named; a service naming itself is skipped. Not **restart** =
+    *on-success*, which restarts this service.
+
 **upholds**: *service* (since 4.1.0)
 :   While this service is started, *service* is started whenever it is
     found stopped: when this one reaches *started*, and each time

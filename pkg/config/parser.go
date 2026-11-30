@@ -143,6 +143,9 @@ type ServiceDescription struct {
 	// service also reloads the other (service/reloadsignal.go).
 	PropagatesReloadTo   []string
 	ReloadPropagatedFrom []string
+	// OnSuccess is on-success, systemd's OnSuccess=: started when this
+	// one ends without failing, with no restart to come.
+	OnSuccess []string
 
 	// fromSystemd marks a description read from a systemd unit; the
 	// loader commits it to DirLoader.systemdLoaded when it installs it.
@@ -1931,13 +1934,13 @@ func applySetting(desc *ServiceDescription, setting, value string, op OperatorTy
 			return fmt.Errorf("invalid dependency name: %w", err)
 		}
 		desc.After = append(desc.After, depName)
-	case "part-of", "conflicts", "on-failure", "upholds", "propagates-reload-to", "reload-propagated-from":
+	case "part-of", "conflicts", "on-failure", "on-success", "upholds", "propagates-reload-to", "reload-propagated-from":
 		name := expandEnvVars(value, serviceArg)
 		if err := ValidateServiceName(name); err != nil {
 			return fmt.Errorf("invalid %s name: %w", setting, err)
 		}
 		list := map[string]*[]string{"part-of": &desc.PartOf, "conflicts": &desc.Conflicts,
-			"on-failure": &desc.OnFailure, "upholds": &desc.Upholds,
+			"on-failure": &desc.OnFailure, "on-success": &desc.OnSuccess, "upholds": &desc.Upholds,
 			"propagates-reload-to": &desc.PropagatesReloadTo, "reload-propagated-from": &desc.ReloadPropagatedFrom}[setting]
 		if !slices.Contains(*list, name) {
 			*list = append(*list, name)

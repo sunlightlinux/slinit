@@ -86,3 +86,13 @@ func TestParseReloadPropagation(t *testing.T) {
 		t.Error("a bad name was accepted")
 	}
 }
+
+func TestParseOnSuccess(t *testing.T) {
+	desc, err := Parse(strings.NewReader("type = process\ncommand = /bin/true\non-success: next\non-success: report\n"), "svc", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(desc.OnSuccess, " ") != "next report" || len(desc.OnFailure) != 0 {
+		t.Errorf("got %q (on-failure %q)", desc.OnSuccess, desc.OnFailure)
+	}
+}

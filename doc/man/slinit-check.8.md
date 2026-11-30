@@ -101,9 +101,9 @@ service that need not be installed, so the daemon loads such a name
 without complaint and the setting then does nothing. Each name that
 resolves to no service file, init.d script or systemd unit is a
 warning (since 4.1.0): right for a service this host does not have,
-and the only sign of a typo. **upholds**, **propagates-reload-to** and
-**reload-propagated-from** are checked the same way (the last two since
-4.7.0).
+and the only sign of a typo. **upholds**, **on-success**,
+**propagates-reload-to** and **reload-propagated-from** are checked the
+same way (the last three since 4.7.0).
 
 Settings that cannot take effect as written are warnings too (since
 4.7.0): a **job-timeout-action** without **job-timeout-sec**, which never

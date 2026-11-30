@@ -16,8 +16,6 @@ func init() {
 		"JoinsNamespaceOf": {confine: true, why: "the service gets namespaces of its own, " +
 			"not those of that unit (see the namespace-* settings)"},
 		"WantsMountsFor": {why: "slinit does not order services after the mounts of a path"},
-		"OnSuccess": {why: "`chain-to` starts a service when this one exits 0 on its own; " +
-			"systemd also starts it after a clean stop. Use chain-to if that is the case that matters"},
 	}
 	for k, g := range gaps {
 		sdUnitNoEquivalent[k] = g

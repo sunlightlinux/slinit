@@ -26,6 +26,16 @@ verified with `git tag -v`.
 
 ### Added
 
+- **`on-success`**: systemd's `OnSuccess=`, the other half of
+  `on-failure`: the services named start when this one ends without
+  failing (an exit 0, a stop asked for, an operator restart's stop) and
+  no automatic restart is to come, as systemd starts them when a unit
+  enters "inactive" rather than "failed"; not for a start stopped
+  before the service was launched. It shares on-failure's queue and
+  start limit. The unit
+  converter maps `OnSuccess=`, which it pointed to `chain-to` (that
+  fires only for a service that ended on its own).
+
 - **slinit-check warns about the new settings written so they cannot
   work**: a `job-timeout-action` with no `job-timeout-sec`, a
   `job-timeout-reboot-argument` without a reboot action, a

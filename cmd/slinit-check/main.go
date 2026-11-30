@@ -388,6 +388,7 @@ func checkNamedRefs(loader *config.DirLoader, svcName string, desc *config.Servi
 		{"part-of", desc.PartOf},
 		{"conflicts", desc.Conflicts},
 		{"on-failure", desc.OnFailure},
+		{"on-success", desc.OnSuccess},
 		{"upholds", desc.Upholds},
 		{"propagates-reload-to", desc.PropagatesReloadTo},
 		{"reload-propagated-from", desc.ReloadPropagatedFrom},

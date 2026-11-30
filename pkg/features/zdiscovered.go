@@ -257,6 +257,7 @@ var BuiltinDirectives = []string{
 	"numa-mempolicy",
 	"numa-nodes",
 	"on-failure",
+	"on-success",
 	"oom-policy",
 	"oom-score-adj",
 	"open-file",

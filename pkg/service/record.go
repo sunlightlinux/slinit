@@ -276,6 +276,11 @@ type ServiceRecord struct {
 	// see conflicts.go and onfailure.go.
 	conflicts []string
 	onFailure []string
+	onSuccess []string // onfailure.go
+	// broughtUp: this attempt reached BringUp, so the service left
+	// systemd's "inactive"; a start cancelled or refused before it did
+	// not, and fires no on-success. Cleared by initiateStart.
+	broughtUp bool
 	upholds   []string // upholds.go
 	// reloadTo / reloadFrom are propagates-reload-to and
 	// reload-propagated-from (reloadsignal.go).
@@ -1897,6 +1902,9 @@ func (sr *ServiceRecord) SetConflicts(names []string) {
 	}
 }
 func (sr *ServiceRecord) SetOnFailure(names []string) { sr.onFailure = names }
+
+// SetOnSuccess records on-success (systemd's OnSuccess=, onfailure.go).
+func (sr *ServiceRecord) SetOnSuccess(names []string) { sr.onSuccess = names }
 
 // SetStartOnCalendar sets the start-on-calendar expression (see
 // calendarstart.go); "" clears it.
@@ -3900,6 +3908,7 @@ func (sr *ServiceRecord) initiateStart() {
 	// combined. Disarmed when the service reaches STARTED / STOPPED so
 	// it never fires against a healthy service.
 	sr.jobTimeoutActed = false
+	sr.broughtUp = false
 	sr.armJobTimeoutTimer()
 
 	if sr.startCheckDependencies() {
@@ -4074,6 +4083,7 @@ func (sr *ServiceRecord) callBringUp() {
 		sr.refuseStart(true)
 		return
 	}
+	sr.broughtUp = true
 	if !sr.self.BringUp() {
 		sr.state.Store(StateStopping)
 		sr.failedToStart(false, true)
@@ -4421,6 +4431,18 @@ func (sr *ServiceRecord) Stopped() {
 	if len(sr.onFailure) > 0 && !willRestart && !sr.services.IsShuttingDown() && sr.stoppedAs() == endFailed &&
 		(sr.stopReason != ReasonDepFailed || sr.failureConditions.Dependency) {
 		sr.services.queueOnFailure(sr.self)
+	}
+	// on-success: systemd starts the OnSuccess= units when the unit
+	// enters "inactive", not "failed": an end that is no failure, a
+	// stop asked for included (a stop for a dependency's failure too,
+	// unless failure-conditions counts it), with no automatic restart
+	// to come (auto-restart is not inactive). Only once the attempt
+	// reached BringUp: a start cancelled while it waited for its
+	// dependencies, or ended by a dependency's failure then, never left
+	// "inactive" in systemd.
+	if len(sr.onSuccess) > 0 && sr.broughtUp && !willRestart && !sr.services.IsShuttingDown() &&
+		sr.stoppedAs() != endFailed {
+		sr.services.queueOnSuccess(sr.self)
 	}
 	if action, failure := sr.chooseStoppedAction(willRestart); action != ActionNone {
 		kind := "success"

@@ -31,7 +31,7 @@ const (
 type onFailureStart struct {
 	from string
 	name string
-	why  string // "" for on-failure, "upholds" (upholds.go)
+	why  string // "" for on-failure, "on-success", "upholds" (upholds.go)
 }
 
 // queueOnFailure queues svc's on-failure starts. Caller holds queueMu.
@@ -42,6 +42,19 @@ func (ss *ServiceSet) queueOnFailure(svc Service) {
 			continue
 		}
 		ss.onFailureQueue = append(ss.onFailureQueue, onFailureStart{from: svc.Name(), name: name})
+	}
+}
+
+// queueOnSuccess queues svc's on-success starts (systemd's OnSuccess=),
+// through the same queue and start limit as on-failure. Caller holds
+// queueMu.
+func (ss *ServiceSet) queueOnSuccess(svc Service) {
+	for _, name := range svc.Record().onSuccess {
+		if name == svc.Name() {
+			ss.logger.Error("Service '%s': on-success names the service itself; skipped", svc.Name())
+			continue
+		}
+		ss.onFailureQueue = append(ss.onFailureQueue, onFailureStart{from: svc.Name(), name: name, why: "on-success"})
 	}
 }
 
@@ -80,7 +93,7 @@ func (ss *ServiceSet) startQueuedOnFailure() bool {
 		if st.why != "" {
 			what = st.why
 		}
-		if st.why != "" && (h.State() != StateStopped || h.Record().pinnedStopped ||
+		if st.why == "upholds" && (h.State() != StateStopped || h.Record().pinnedStopped ||
 			h.Record().restartPending || !ss.upheldByActive(st.name)) {
 			// upholds: up again by now, pinned down, coming back by its
 			// own restart-delay, or no upholder up any more (systemd's
@@ -93,9 +106,12 @@ func (ss *ServiceSet) startQueuedOnFailure() bool {
 			continue
 		}
 		r.onFailureStarts = append(r.onFailureStarts, now)
-		if st.why != "" {
+		switch st.why {
+		case "upholds":
 			ss.logger.Info("Service '%s': starting '%s', which it upholds", st.from, st.name)
-		} else {
+		case "on-success":
+			ss.logger.Info("Service '%s': stopped; starting '%s' (on-success)", st.from, st.name)
+		default:
 			ss.logger.Info("Service '%s': failed; starting '%s' (on-failure)", st.from, st.name)
 		}
 		h.Start()

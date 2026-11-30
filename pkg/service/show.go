@@ -552,6 +552,9 @@ func RenderShow(s Service) string {
 	if len(sr.onFailure) > 0 {
 		p("OnFailure", strings.Join(sr.onFailure, " "))
 	}
+	if len(sr.onSuccess) > 0 {
+		p("OnSuccess", strings.Join(sr.onSuccess, " "))
+	}
 	if len(sr.upholds) > 0 {
 		p("Upholds", strings.Join(sr.upholds, " "))
 	}

@@ -16,6 +16,7 @@ func TestSystemdDependencyMapping(t *testing.T) {
 		conflicts, onFailure     []string
 		upholds                  []string
 		reloadTo, reloadFrom     []string
+		onSuccess                []string
 		asserts                  []string
 		stopWhenUnneeded         bool
 		noteContains, notWarnFor string
@@ -88,6 +89,11 @@ func TestSystemdDependencyMapping(t *testing.T) {
 			reloadFrom: []string{"nginx"},
 		},
 		{
+			name:      "OnSuccess= is on-success, a target dropped",
+			unit:      "[Unit]\nOnSuccess=next.service done.target\n",
+			onSuccess: []string{"next"},
+		},
+		{
 			name:         "PartOf= is part-of, a target in it dropped",
 			unit:         "[Unit]\nPartOf=db.service graphical.target\nPartOf=db.service web.service\n",
 			partOf:       []string{"db", "web"},
@@ -131,6 +137,7 @@ func TestSystemdDependencyMapping(t *testing.T) {
 			eq("upholds", desc.Upholds, tc.upholds)
 			eq("propagates-reload-to", desc.PropagatesReloadTo, tc.reloadTo)
 			eq("reload-propagated-from", desc.ReloadPropagatedFrom, tc.reloadFrom)
+			eq("on-success", desc.OnSuccess, tc.onSuccess)
 			var asserts []string
 			for _, p := range desc.Predicates {
 				if strings.Contains(p.String(), "service-started") {

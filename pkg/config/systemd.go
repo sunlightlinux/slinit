@@ -131,6 +131,7 @@ type SystemdConfig struct {
 	restartRaw  string   // Restart= as written, for lcFinishOneshotRestart
 	conflicts   []string // conflicts: X
 	onFailure   []string // on-failure: X
+	onSuccess   []string // on-success: X
 	upholds     []string // upholds: X
 	reloadTo    []string // propagates-reload-to: X
 	reloadFrom  []string // reload-propagated-from: X
@@ -756,7 +757,7 @@ func applyUnitKey(cfg *SystemdConfig, key, val string) []SystemdWarning {
 		deps, targets, self := splitUnitRefs(val, cfg.svcName)
 		cfg.waitsFor = append(cfg.waitsFor, deps...)
 		warns = append(warns, noteDroppedTargets(key, targets, self)...)
-	case "Conflicts", "OnFailure", "Upholds",
+	case "Conflicts", "OnFailure", "OnSuccess", "Upholds",
 		"PropagatesReloadTo", "PropagateReloadTo", "ReloadPropagatedFrom", "PropagateReloadFrom":
 		// conflicts: and on-failure:, by name like part-of: (a name that
 		// is not installed changes nothing, as in systemd). A target in
@@ -767,6 +768,8 @@ func applyUnitKey(cfg *SystemdConfig, key, val string) []SystemdWarning {
 		switch key {
 		case "OnFailure":
 			list = &cfg.onFailure
+		case "OnSuccess":
+			list = &cfg.onSuccess
 		case "Upholds":
 			list = &cfg.upholds
 		case "PropagatesReloadTo", "PropagateReloadTo":
@@ -2414,6 +2417,9 @@ func EmitSlinitFile(w io.Writer, c *SystemdConfig) {
 	}
 	for _, d := range c.onFailure {
 		fmt.Fprintf(w, "on-failure: %s\n", d)
+	}
+	for _, d := range c.onSuccess {
+		fmt.Fprintf(w, "on-success: %s\n", d)
 	}
 	for _, d := range c.upholds {
 		fmt.Fprintf(w, "upholds: %s\n", d)
