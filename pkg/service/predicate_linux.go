@@ -236,7 +236,8 @@ func checkHostMatch(param string) (bool, string) {
 }
 
 // checkSecurity returns true when the named LSM is active. systemd's
-// ConditionSecurity recognises selinux/apparmor/tomoyo/ima/audit/smack.
+// ConditionSecurity recognises selinux/apparmor/tomoyo/ima/audit/smack,
+// and cvm, measured-os, measured-uki.
 // We probe via /sys/kernel/security/<lsm>/ and /proc/self/attr.
 func checkSecurity(param string) (bool, string) {
 	want := strings.ToLower(strings.TrimSpace(param))
@@ -268,6 +269,13 @@ func checkSecurity(param string) (bool, string) {
 		if auditUsable(auditProbe()) {
 			return true, ""
 		}
+	case "cvm":
+		// systemd 254: a confidential VM (SEV, TDX, s390x Secure
+		// Execution, Arm CCA), as systemd-detect-virt --cvm finds it.
+		if id := DetectConfidentialVirtualization(); id != "none" {
+			return true, ""
+		}
+		return false, "not a confidential VM"
 	case "measured-os":
 		return measuredOS()
 	case "measured-uki":

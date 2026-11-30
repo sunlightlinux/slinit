@@ -91,3 +91,35 @@ func TestList(t *testing.T) {
 		}
 	}
 }
+
+func TestRunCVM(t *testing.T) {
+	saved := detectCVM
+	t.Cleanup(func() { detectCVM = saved })
+	for _, tc := range []struct {
+		id   string
+		args []string
+		out  string
+		code int
+	}{
+		{"none", []string{"--cvm"}, "none\n", 1},
+		{"sev-snp", []string{"--cvm"}, "sev-snp\n", 0},
+		{"tdx", []string{"--cvm", "-q"}, "", 0},
+		{"none", []string{"-q", "--cvm"}, "", 1},
+	} {
+		detectCVM = func() string { return tc.id }
+		var out, errb bytes.Buffer
+		if code := run(tc.args, &out, &errb); code != tc.code || out.String() != tc.out {
+			t.Errorf("%v with %s: code %d out %q, want %d %q", tc.args, tc.id, code, out.String(), tc.code, tc.out)
+		}
+	}
+	var out bytes.Buffer
+	if code := run([]string{"--list-cvm"}, &out, &out); code != 0 || out.String() != "none\nsev\nsev-es\nsev-snp\ntdx\nprotvirt\ncca\n" {
+		t.Errorf("--list-cvm: %d %q", code, out.String())
+	}
+	// A list is printed as soon as it is read, as systemd's: a mode after
+	// it does not run.
+	out.Reset()
+	if code := run([]string{"--list-cvm", "--cvm"}, &out, &out); code != 0 || !strings.HasPrefix(out.String(), "none\nsev\n") {
+		t.Errorf("--list-cvm --cvm: %d %q", code, out.String())
+	}
+}

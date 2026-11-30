@@ -51,12 +51,27 @@ know is printed as it is rather than as **container-other**.
 **--list**
 :   Print every id that can be printed, **none** first.
 
+**--cvm** (since 4.6.0)
+:   Detect only a confidential VM, and print its id: **sev**,
+    **sev-es**, **sev-snp** (AMD SEV), **tdx** (Intel TDX), **protvirt**
+    (s390x Secure Execution), **cca** (Arm CCA), or **none**. As
+    systemd's: on x86-64 CPUID tells, with Hyper-V's isolation leaves
+    for Azure's guests, and the SEV mode is read from the SEV_STATUS
+    register in */dev/cpu/0/msr* (root and the **msr** module). When the
+    CPU says SEV but that register cannot be read, the answer is **sev**,
+    never **none**: a confidential guest taken for an ordinary one would
+    trust what the hypervisor hands it. The same detection answers
+    **condition-security = cvm**.
+
+**--list-cvm** (since 4.6.0)
+:   Print every confidential VM id, **none** first.
+
 **-h**, **--help**, **--version**
 
 # EXIT STATUS
 
 0 when virtualization (or, with **-r** or **--private-users**, a chroot
-or a user namespace) is detected, 1 when it is not, when **-r** cannot
+or a user namespace; with **--cvm**, a confidential VM) is detected, 1 when it is not, when **-r** cannot
 tell, or for an invalid argument.
 
 # SEE ALSO

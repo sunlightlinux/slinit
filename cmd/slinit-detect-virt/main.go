@@ -12,6 +12,7 @@
 //	slinit-detect-virt --vm       the hypervisor, even from a container
 //	slinit-detect-virt -cq        exit status only
 //	slinit-detect-virt --chroot   exit 0 in a chroot
+//	slinit-detect-virt --cvm      the confidential VM (sev, tdx, ...)
 package main
 
 import (
@@ -35,6 +36,7 @@ var (
 	detectVM        = service.DetectVM
 	inUserns        = service.RunningInUserns
 	inChroot        = runningInChroot
+	detectCVM       = service.DetectConfidentialVirtualization
 )
 
 func main() {
@@ -49,7 +51,7 @@ const (
 	modeVM
 	modeChroot
 	modePrivateUsers
-	modeList
+	modeCVM
 )
 
 // run parses args as systemd-detect-virt does and returns the exit
@@ -74,7 +76,21 @@ func run(args []string, stdout, stderr io.Writer) int {
 		case "--private-users":
 			m = modePrivateUsers
 		case "--list":
-			m = modeList
+			// Printed as soon as it is read, as systemd's
+			// DUMP_STRING_TABLE returns from option parsing.
+			vms, containers := service.VirtualizationIDs()
+			fmt.Fprintln(stdout, "none")
+			for _, s := range append(vms, containers...) {
+				fmt.Fprintln(stdout, s)
+			}
+			return 0
+		case "--cvm":
+			m = modeCVM
+		case "--list-cvm":
+			for _, s := range service.ConfidentialVirtualizationIDs() {
+				fmt.Fprintln(stdout, s)
+			}
+			return 0
 		case "--quiet":
 			quiet = true
 		default:
@@ -107,13 +123,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 
 	var id string
 	switch m {
-	case modeList:
-		vms, containers := service.VirtualizationIDs()
-		fmt.Fprintln(stdout, "none")
-		for _, s := range append(vms, containers...) {
-			fmt.Fprintln(stdout, s)
+	case modeCVM:
+		id := detectCVM()
+		if !quiet {
+			fmt.Fprintln(stdout, id)
 		}
-		return 0
+		return status(id != "none")
 	case modeChroot:
 		yes, err := inChroot()
 		if err != nil {
@@ -176,6 +191,8 @@ Detect execution in a virtualized environment, as systemd-detect-virt.
      --private-users   Detect whether this is a user namespace (exit status only)
   -q --quiet           Do not print the id
      --list            List the ids that can be printed
+     --cvm             Only detect whether this is a confidential VM
+     --list-cvm        List the confidential VM ids that can be printed
   -h --help            Show this help
      --version         Show the version
 `)

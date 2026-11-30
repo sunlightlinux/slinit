@@ -3299,7 +3299,8 @@ form):
 :   Named LSM or feature is active. Recognised: `selinux`, `apparmor`,
     `tomoyo`, `smack`, `ima`, `audit`, `measured-uki` (the sd-stub
     *StubPcrKernelImage* EFI variable exists and the TPM measurement log
-    is not empty) and `measured-os`. `audit` holds when the kernel's
+    is not empty), `measured-os` and `cvm` (since 4.6.0: a confidential
+    VM, as **slinit-detect-virt**(1) **\--cvm** finds it). `audit` holds when the kernel's
     audit netlink socket can be opened and answers, as systemd's
     `use_audit` decides (until 4.1 it looked for audit in the LSM list,
     where it never is, and never held). `measured-os` follows

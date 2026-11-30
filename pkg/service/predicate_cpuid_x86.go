@@ -34,3 +34,7 @@ func hostCPUIDHypervisor() (bool, string) {
 
 // virtCPUID is the CPUID probe detectVM uses; tests replace it.
 var virtCPUID func() (bool, string) = hostCPUIDHypervisor
+
+// cvmCPUID is the CPUID the confidential-VM probe uses
+// (predicate_cvm.go).
+var cvmCPUID = cpuid

@@ -289,6 +289,7 @@ func TestSystemdConditionKinds(t *testing.T) {
 		{name: "security audit", lines: "ConditionSecurity=audit", want: []string{"condition-security = audit"}, warn: "NOTE:libaudit"},
 		{name: "security measured-os", lines: "AssertSecurity=measured-os", want: []string{"assert-security = measured-os"}},
 		{name: "security tpm2", lines: "AssertSecurity=tpm2", err: "tpm2"},
+		{name: "security cvm", lines: "ConditionSecurity=cvm", want: []string{"condition-security = cvm"}},
 
 		// Users, groups, booleans, environment, credentials.
 		{name: "user system", lines: "ConditionUser=@system", want: []string{"condition-user = @system"}},

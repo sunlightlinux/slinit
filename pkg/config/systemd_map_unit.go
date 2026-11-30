@@ -938,10 +938,10 @@ func sdCondFirmware(v string, negate bool) ([]sdPred, []SystemdWarning, error) {
 }
 
 // sdCondSecurity: the frameworks slinit detects as systemd does.
-// "uefi-secureboot", "tpm2" and "cvm" it does not know.
+// "uefi-secureboot" and "tpm2" it does not know.
 var sdSecurityOK = map[string]bool{
 	"selinux": true, "apparmor": true, "smack": true, "ima": true, "tomoyo": true,
-	"measured-uki": true, "measured-os": true, "audit": true,
+	"measured-uki": true, "measured-os": true, "audit": true, "cvm": true,
 }
 
 func sdCondSecurity(v string, negate bool) ([]sdPred, []SystemdWarning, error) {

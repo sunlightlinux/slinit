@@ -308,6 +308,13 @@ description linked to /dev/null is a mask (see Changed), and
   `-c`, `-v`, `-q`, `-r`/`--chroot`, `--private-users` and `--list`. It
   asks the probes `condition-virtualization` uses, now exported from
   `pkg/service`, so a script and a service condition cannot disagree.
+  `--cvm` names a confidential VM (`sev`, `sev-es`, `sev-snp`, `tdx`,
+  `protvirt`, `cca`), detected as systemd does (CPUID, Hyper-V's
+  isolation leaves for Azure, the SEV_STATUS MSR; SEV advertised with
+  the MSR unreadable is `sev`, never `none`), and `--list-cvm` lists
+  them. The same detection answers the new `condition-security = cvm`,
+  and a unit's `ConditionSecurity=cvm` now maps to it instead of being
+  refused.
 - **`slinit-cat`, systemd's `systemd-cat`.** Logs a command's output, or
   its standard input, one message per line, with `-t`, `-p`,
   `--stderr-priority` and `--level-prefix` (`<N>` prefixes, on by
