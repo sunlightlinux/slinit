@@ -155,6 +155,15 @@ description linked to /dev/null is a mask (see Changed), and
 
 ### Added
 
+- **Boot-time cgroup values**: `startup-cpu-weight`, `startup-io-weight`,
+  `startup-memory-high`, `-low`, `-max` and `startup-swap-max`, systemd's
+  `StartupCPUWeight=` & co. (and mapped from units, where they used to
+  be a gap): written into the service's own cgroup while the system
+  boots and again once a shutdown begins. When the boot service reaches
+  STARTED, and when a shutdown begins, the running services' weights
+  are retuned, as systemd's manager_invalidate_startup_units does; the
+  memory values, as there, are written only when a service starts. A
+  service started after the boot gets the steady values from the start.
 - **Per-device io limits**: `cgroup-io-read-bandwidth-max`,
   `-write-bandwidth-max`, `-read-iops-max`, `-write-iops-max`,
   `cgroup-io-device-weight` and `cgroup-io-device-latency-target`, and

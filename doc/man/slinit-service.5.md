@@ -3795,6 +3795,53 @@ mounted at `/run/credentials/<name>/`).
     service reaches STARTED. Without the steady-state counterpart,
     the startup value stays for the service's lifetime.
 
+**startup-cpu-weight**=*N* (since 4.6.0)
+:   systemd's **StartupCPUWeight=**: the `cpu.weight` (1..10000) the
+    service's cgroup has while the system boots (until the boot service
+    reaches STARTED) and again once a shutdown begins. In between it
+    has its **cgroup-cpu-weight**, or the kernel's default (100) when
+    it sets none: a service started during the boot gets the startup
+    value and is retuned when the boot finishes, a running service is
+    retuned when a shutdown begins, and one started after the boot gets
+    the steady value from the start. As in systemd, only the weights
+    are changed in a running service; the memory values below are
+    written only when a service starts (lowering **memory.max** under a
+    running service would make the kernel OOM-kill in it), so a service
+    started during the boot keeps them until it restarts. Only the
+    start of the service's main process (or its start command) gets the
+    startup values; a **stop-command** or **reload-command** runs with
+    the plain ones. A boot service that fails ends the boot as well. A
+    service with a startup weight and no **cgroup-** weight of its own
+    gets the kernel's default weight written when it starts after the
+    boot and when the boot ends, so a **cgroup** path shared with
+    another service gets that default too. Only a cgroup of the service's own
+    (**slice** or **cgroup**) is written: in the shared default cgroup
+    the startup values are not applied. A **slinitctl set-property** of
+    the same knob is overwritten by the retune. A system with no boot
+    service (a container) has no boot phase: the values then hold only
+    during a shutdown. The same holds for the settings below.
+
+**startup-io-weight**=*N* (since 4.6.0)
+:   systemd's **StartupIOWeight=**: `io.weight` (1..10000) as
+    **startup-cpu-weight**; steady value **cgroup-io-weight** or 100.
+
+**startup-memory-high**=*V* (since 4.6.0)
+:   systemd's **StartupMemoryHigh=**: `memory.high` as
+    **startup-cpu-weight**, the value as the cgroup file takes it
+    (bytes, `max`); steady value **cgroup-memory-high** or `max`.
+
+**startup-memory-low**=*V* (since 4.6.0)
+:   systemd's **StartupMemoryLow=**: `memory.low`; steady value
+    **cgroup-memory-low** or 0.
+
+**startup-memory-max**=*V* (since 4.6.0)
+:   systemd's **StartupMemoryMax=**: `memory.max`; steady value
+    **cgroup-memory-max** or `max`.
+
+**startup-swap-max**=*V* (since 4.6.0)
+:   systemd's **StartupMemorySwapMax=**: `memory.swap.max`; steady
+    value **cgroup-swap-max** or `max`.
+
 **cache-directory-quota**, **logs-directory-quota**, **state-directory-quota**=*bytes*
 :   Filesystem quota bytes on the auto-managed service directories.
     Suffix K/M/G/T (base 1024). Currently RECORDED but not applied

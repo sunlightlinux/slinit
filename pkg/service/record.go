@@ -377,6 +377,13 @@ type ServiceRecord struct {
 	ioPrioLevel    int
 	cgroupPath     string
 	cgroupSettings []process.CgroupSetting // cgroup v2 resource limits
+	// startupCgroupSettings: startup-cpu-weight & co., written while the
+	// system boots or shuts down (startup.go).
+	startupCgroupSettings []process.CgroupSetting
+	// startupWritten: the retunable knobs (startup.go) this service's
+	// cgroup got a startup value for, kept so a reload that drops the
+	// startup-* line still gives the steady value back.
+	startupWritten []string
 	// delegate: hand the service's own cgroup subtree to the service, for
 	// payloads that manage cgroups themselves. delegateControllers names
 	// which controllers; empty means whatever the parent can offer.
@@ -4083,6 +4090,10 @@ func (sr *ServiceRecord) Started() {
 	// Auto-detect boot service reaching STARTED
 	if sr.services.bootServiceName != "" && sr.serviceName == sr.services.bootServiceName && sr.services.bootReadyTime.IsZero() {
 		sr.services.bootReadyTime = time.Now()
+		sr.services.bootDone.Store(true)
+		// The boot is over: startup-* cgroup values give way to the
+		// steady ones, as systemd's do when it leaves MANAGER_STARTING.
+		sr.services.retuneStartupCgroups(false, sr.services.ListServices())
 		if cb := sr.services.OnBootReady; cb != nil {
 			// Off the lock: see the OnBootReady field.
 			go cb()
@@ -4474,6 +4485,13 @@ func (sr *ServiceRecord) refuseStart(immediateStop bool) {
 
 // failedToStart handles start failure.
 func (sr *ServiceRecord) failedToStart(depFailed bool, immediateStop bool) {
+	// A boot that failed is over too: systemd leaves MANAGER_STARTING
+	// when its job queue empties, failed jobs or not. Without this the
+	// startup-* values held for every later start, forever.
+	if sr.services.bootServiceName != "" && sr.serviceName == sr.services.bootServiceName && !sr.services.bootDone.Load() {
+		sr.services.bootDone.Store(true)
+		sr.services.retuneStartupCgroups(false, sr.services.ListServices())
+	}
 	// A start that failed on its own is a failure, not a stop on
 	// request: a container that ends now must not report an operator's
 	// earlier stop (a restart whose start failed after an upgrade

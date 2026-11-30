@@ -1,0 +1,185 @@
+package service
+
+import (
+	"errors"
+	"io/fs"
+	"slices"
+
+	"github.com/sunlightlinux/slinit/pkg/process"
+)
+
+// startup-cpu-weight, startup-io-weight, startup-memory-high/low/max and
+// startup-swap-max are systemd's StartupCPUWeight= & co.: values that
+// hold while the system boots (until the boot service reaches STARTED)
+// and again once a shutdown begins, the service's cgroup-* value — or
+// the kernel's default when it has none — the rest of the time.
+// systemd applies them in MANAGER_STARTING and MANAGER_STOPPING.
+//
+// As systemd's manager_invalidate_startup_units, only the weights are
+// changed in a running service's cgroup when the boot ends and when a
+// shutdown begins. The memory values are written only when a service
+// starts: lowering memory.max under a running service makes the kernel
+// reclaim and then OOM-kill inside it, from PID 1, and memory.high
+// reclaims synchronously on the write.
+//
+// Only a cgroup of the service's own is touched: a service in the
+// default cgroup would retune everyone in it.
+
+func (sr *ServiceRecord) SetStartupCgroupSettings(s []process.CgroupSetting) {
+	sr.startupCgroupSettings = s
+}
+
+// StartupCgroupSettings reports the startup-* values.
+func (sr *ServiceRecord) StartupCgroupSettings() []process.CgroupSetting {
+	return sr.startupCgroupSettings
+}
+
+// inStartupPhase reports whether startup-* values hold now: the boot
+// service has not reached STARTED yet, or a shutdown has begun. With no
+// boot service (a test) there is no boot to wait for.
+func (ss *ServiceSet) inStartupPhase() bool {
+	if ss.IsShuttingDown() {
+		return true
+	}
+	return ss.bootServiceName != "" && !ss.bootDone.Load()
+}
+
+// retunable are the knobs changed in a running cgroup: the weights.
+var retunable = map[string]bool{"cpu.weight": true, "io.weight": true}
+
+// ApplyStartCgroups gives the start of the service's main process (or
+// its start command) the cgroup values spawnCgroupSettings picks. Only
+// a start: a stop-command or reload-command runs while the main process
+// is still in the cgroup, and a startup memory.max written under it
+// would be an OOM kill (systemd's ExecStop=/ExecReload= apply no cgroup
+// values either). They keep the plain settings ApplyProcessAttrs gives.
+func (sr *ServiceRecord) ApplyStartCgroups(params *process.ExecParams) {
+	params.CgroupSettings = sr.spawnCgroupSettings()
+}
+
+// spawnCgroupSettings are the cgroup values a start writes: the
+// service's own, then, in the startup phase, the startup-* ones over
+// them. Outside it, a startup weight the service sets no cgroup-* value
+// for is written with the kernel default: that enables the controller,
+// as systemd enables one for any value a unit has, for the weight a
+// shutdown retunes to.
+func (sr *ServiceRecord) spawnCgroupSettings() []process.CgroupSetting {
+	if len(sr.startupCgroupSettings) == 0 || sr.OwnCgroupPath() == "" {
+		return sr.cgroupSettings
+	}
+	out := make([]process.CgroupSetting, 0, len(sr.cgroupSettings)+len(sr.startupCgroupSettings))
+	out = append(out, sr.cgroupSettings...)
+	if sr.services.inStartupPhase() {
+		sr.startupWritten = sr.startupWritten[:0]
+		for _, s := range sr.startupCgroupSettings {
+			if retunable[s.File] {
+				sr.startupWritten = append(sr.startupWritten, s.File)
+			}
+		}
+		return append(out, sr.startupCgroupSettings...)
+	}
+	for _, s := range sr.startupCgroupSettings {
+		if !retunable[s.File] || sr.hasSteadySetting(s.File) {
+			continue
+		}
+		if v := sr.steadyValue(s.File); v != "" {
+			out = append(out, process.CgroupSetting{File: s.File, Value: v})
+		}
+	}
+	return out
+}
+
+// hasSteadySetting reports a cgroup-* value of the service's for file.
+func (sr *ServiceRecord) hasSteadySetting(file string) bool {
+	for _, cs := range sr.cgroupSettings {
+		if cs.File == file && cs.Device == "" {
+			return true
+		}
+	}
+	return false
+}
+
+// steadyDefaults are the kernel's values for the knobs startup-* set,
+// written back when the service sets no cgroup-* value of its own (as
+// systemd falls back to CGROUP_WEIGHT_DEFAULT and "max").
+var steadyDefaults = map[string]string{
+	"cpu.weight":      "100",
+	"io.weight":       "default 100",
+	"memory.high":     "max",
+	"memory.low":      "0",
+	"memory.max":      "max",
+	"memory.swap.max": "max",
+}
+
+// steadyValue is what file holds outside the startup phase: the
+// service's last cgroup-* value for it, or the kernel's default.
+func (sr *ServiceRecord) steadyValue(file string) string {
+	v, ok := steadyDefaults[file]
+	for _, cs := range sr.cgroupSettings {
+		if cs.File == file && cs.Device == "" {
+			v, ok = cs.Value, true
+		}
+	}
+	if !ok {
+		return ""
+	}
+	return v
+}
+
+// writeStartupCgroup is the write retuneStartupCgroups makes; tests
+// record it, having no writable /sys/fs/cgroup.
+var writeStartupCgroup = process.WriteCgroupSetting
+
+// retuneStartupCgroups changes the weights of every running service in
+// svcs with startup-* values: to those values (startup, a shutdown
+// begins) or back to the steady ones (the boot is over). Back to steady
+// also covers a weight a start wrote and a reload has since dropped the
+// startup-* line for. Best effort, as applySteadyStateCgroup: a write
+// that fails is logged.
+func (ss *ServiceSet) retuneStartupCgroups(startup bool, svcs []Service) {
+	for _, svc := range svcs {
+		rec := svc.Record()
+		if len(rec.startupCgroupSettings) == 0 && len(rec.startupWritten) == 0 {
+			continue
+		}
+		if svc.State() == StateStopped {
+			continue
+		}
+		cg := rec.OwnCgroupPath()
+		if cg == "" {
+			continue
+		}
+		var writes []process.CgroupSetting
+		if startup {
+			for _, s := range rec.startupCgroupSettings {
+				if retunable[s.File] {
+					writes = append(writes, s)
+				}
+			}
+		} else {
+			files := append([]string(nil), rec.startupWritten...)
+			for _, s := range rec.startupCgroupSettings {
+				if retunable[s.File] && !slices.Contains(files, s.File) {
+					files = append(files, s.File)
+				}
+			}
+			for _, f := range files {
+				if v := rec.steadyValue(f); v != "" {
+					writes = append(writes, process.CgroupSetting{File: f, Value: v})
+				}
+			}
+			rec.startupWritten = nil
+		}
+		for _, w := range writes {
+			if err := writeStartupCgroup(cg, w); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				// A knob that is not there (no io controller) is
+				// nothing to retune.
+				phase := "after boot"
+				if startup {
+					phase = "shutdown"
+				}
+				ss.logger.Error("Service '%s': %s %s = %s: %v", rec.serviceName, phase, w.File, w.Value, err)
+			}
+		}
+	}
+}

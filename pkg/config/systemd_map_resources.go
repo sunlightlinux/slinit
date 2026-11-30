@@ -28,8 +28,8 @@ import (
 // of the gaps below:
 //
 //   - "Startup" values in systemd hold while the system boots and shuts
-//     down; slinit only has startup cpusets, which hold while the service
-//     itself starts.
+//     down. slinit's startup-cpu-weight & co. do too (since 4.6.0), but
+//     its startup cpusets hold only while the service itself starts.
 //   - the eBPF and netfilter programs systemd attaches to a unit's cgroup
 //     (device, IP, socket-bind, interface filters) have no slinit
 //     counterpart.
@@ -48,6 +48,10 @@ func init() {
 	registerService("CPUQuota", sdRule{custom: resCPUQuota})
 	registerService("CPUQuotaPeriodSec", sdRule{custom: resCPUQuota})
 	registerService("IOWeight", sdRule{custom: resIOWeight})
+	for _, k := range []string{"StartupCPUWeight", "StartupIOWeight", "StartupMemoryHigh",
+		"StartupMemoryLow", "StartupMemoryMax", "StartupMemorySwapMax"} {
+		registerService(k, sdRule{custom: resStartup})
+	}
 	registerService("BlockIOWeight", sdRule{custom: resIOWeight})
 	registerService("IOSchedulingClass", sdRule{custom: resIOPrio})
 	registerService("IOSchedulingPriority", sdRule{custom: resIOPrio})
@@ -97,9 +101,8 @@ func init() {
 		"BlockIODeviceWeight", "BlockIOReadBandwidth", "BlockIOWriteBandwidth")
 
 	// Boot-time values: see the package comment above.
-	gap(false, "slinit has no value that holds only while the system boots; the service gets the non-Startup setting from the start",
-		"StartupCPUWeight", "StartupIOWeight", "StartupMemoryHigh", "StartupMemoryLow", "StartupMemoryMax",
-		"StartupMemorySwapMax", "StartupMemoryZSwapMax")
+	gap(false, "slinit has no startup value for memory.zswap.max; the service gets MemoryZSwapMax= from the start",
+		"StartupMemoryZSwapMax")
 	gap(false, "removed in systemd 258, and slinit has no value that holds only while the system boots; "+
 		"the service gets CPUShares=/BlockIOWeight= (or their successors) from the start",
 		"StartupCPUShares", "StartupBlockIOWeight")
@@ -777,6 +780,76 @@ func resCPUWeight(cfg *SystemdConfig, sd, val string) []SystemdWarning {
 		cfg.setMapped("cgroup-cpu-weight", strconv.FormatUint(w, 10))
 	}
 	return append(warns, cgroupNote(cfg, st)...)
+}
+
+// startupKeys are the startup-* settings systemd's Startup*= become.
+var startupKeys = map[string]string{
+	"StartupCPUWeight": "startup-cpu-weight", "StartupIOWeight": "startup-io-weight",
+	"StartupMemoryHigh": "startup-memory-high", "StartupMemoryLow": "startup-memory-low",
+	"StartupMemoryMax": "startup-memory-max", "StartupMemorySwapMax": "startup-swap-max",
+}
+
+// resStartup: StartupCPUWeight=, StartupIOWeight= and StartupMemory*=,
+// values that hold while the system boots and shuts down. They take
+// what CPUWeight=, IOWeight= and the memory settings take. An empty
+// weight unsets; an empty memory value is, as config_parse_memory_limit
+// reads it, no limit (0 for StartupMemoryLow=), still a startup value.
+func resStartup(cfg *SystemdConfig, sd, val string) []SystemdWarning {
+	key := startupKeys[sd]
+	v := strings.TrimSpace(trimQuotes(val))
+	if v == "" {
+		switch sd {
+		case "StartupCPUWeight", "StartupIOWeight":
+			cfg.dropMapped(key)
+			return nil
+		case "StartupMemoryLow":
+			v = "0"
+		default:
+			v = "infinity"
+		}
+	}
+	var warns []SystemdWarning
+	switch sd {
+	case "StartupCPUWeight", "StartupIOWeight":
+		if v == "idle" {
+			return resFailed(cfg, sd, val, fmt.Errorf("slinit has no startup value for cpu.idle"))
+		}
+		w, err := sdWeight(v, 1, 10000)
+		if err != nil {
+			return resFailed(cfg, sd, val, err)
+		}
+		v = strconv.FormatUint(w, 10)
+	default:
+		if v == "infinity" {
+			v = "max"
+			break
+		}
+		r, isPct, err := sdPermyriad(v, true)
+		var bytes uint64
+		switch {
+		case err != nil:
+			return resFailed(cfg, sd, val, err)
+		case isPct:
+			mem, err := sdPhysicalMemory()
+			if err != nil {
+				return resFailed(cfg, sd, val, fmt.Errorf("cannot read this machine's RAM: %w", err))
+			}
+			bytes = memScale(mem, uint64(r))
+			warns = append(warns, SystemdWarning{"NOTE", fmt.Sprintf(
+				"%s=%s is %d bytes of this machine's memory, computed now, as systemd computes it when it loads the unit", sd, v, bytes)})
+		default:
+			if bytes, err = sdParseSize(v); err != nil {
+				return resFailed(cfg, sd, val, err)
+			}
+		}
+		zeroOK := sd == "StartupMemorySwapMax" || sd == "StartupMemoryLow"
+		if bytes == sdLimitMax || (bytes == 0 && !zeroOK) {
+			return resFailed(cfg, sd, val, fmt.Errorf("memory limit out of range"))
+		}
+		v = strconv.FormatUint(bytes, 10)
+	}
+	cfg.setMapped(key, v)
+	return append(warns, cgroupNote(cfg, resState(cfg))...)
 }
 
 // resCPUQuota: CPUQuota= and CPUQuotaPeriodSec= make one cpu.max line,

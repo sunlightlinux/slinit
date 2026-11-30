@@ -491,6 +491,7 @@ type ServiceDescription struct {
 	Delegate            bool
 	DelegateControllers []string
 	CgroupSettings      []CgroupSetting // cgroup v2 controller knobs
+	StartupCgroups      []CgroupSetting // startup-* knobs: while booting and shutting down
 	CPUAffinity         []uint          // CPU numbers to pin to
 
 	// Real-time scheduling
@@ -3155,6 +3156,32 @@ func applySetting(desc *ServiceDescription, setting, value string, op OperatorTy
 		desc.StartupAllowedCPUs = strings.TrimSpace(value)
 	case "startup-allowed-memory-nodes":
 		desc.StartupAllowedMemoryNodes = strings.TrimSpace(value)
+	case "startup-cpu-weight", "startup-io-weight", "startup-memory-high",
+		"startup-memory-low", "startup-memory-max", "startup-swap-max":
+		file := map[string]string{
+			"startup-cpu-weight": "cpu.weight", "startup-io-weight": "io.weight",
+			"startup-memory-high": "memory.high", "startup-memory-low": "memory.low",
+			"startup-memory-max": "memory.max", "startup-swap-max": "memory.swap.max",
+		}[setting]
+		v := strings.TrimSpace(value)
+		if v == "" {
+			return fmt.Errorf("%s needs a value", setting)
+		}
+		if file == "cpu.weight" || file == "io.weight" {
+			// The kernel's range, checked here: a bad weight would
+			// otherwise fail only at the boot it was meant for.
+			if w, err := strconv.ParseUint(v, 10, 32); err != nil || w < 1 || w > 10000 {
+				return fmt.Errorf("%s %q: a weight is 1..10000", setting, v)
+			}
+		}
+		// A later line for the same knob replaces the earlier one.
+		kept := desc.StartupCgroups[:0]
+		for _, cs := range desc.StartupCgroups {
+			if cs.File != file {
+				kept = append(kept, cs)
+			}
+		}
+		desc.StartupCgroups = append(kept, CgroupSetting{File: file, Value: v})
 	case "timeout-stop-failure-mode":
 		m, err := service.ParseTimeoutFailureMode(strings.TrimSpace(value))
 		if err != nil {

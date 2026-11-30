@@ -91,6 +91,14 @@ func TestSystemdResourceMappings(t *testing.T) {
 
 		// CPU weight, CPUShares= as systemd 257 applied it
 		{"CPUWeight", sl + "CPUWeight=200\n", []string{"cgroup-cpu-weight = 200"}, nil, ""},
+		{"StartupCPUWeight", sl + "StartupCPUWeight=20\nCPUWeight=200\n", []string{"startup-cpu-weight = 20", "cgroup-cpu-weight = 200"}, nil, ""},
+		{"StartupIOWeight", sl + "StartupIOWeight=10\n", []string{"startup-io-weight = 10"}, nil, ""},
+		{"StartupMemoryHigh", sl + "StartupMemoryHigh=1G\n", []string{"startup-memory-high = 1073741824"}, nil, ""},
+		{"StartupMemoryMax infinity", sl + "StartupMemoryMax=infinity\n", []string{"startup-memory-max = max"}, nil, ""},
+		{"StartupMemorySwapMax 0", sl + "StartupMemorySwapMax=0\n", []string{"startup-swap-max = 0"}, nil, ""},
+		{"StartupCPUWeight empty", sl + "StartupCPUWeight=20\nStartupCPUWeight=\n", nil, []string{"startup-cpu-weight"}, ""},
+		{"StartupMemoryMax empty", sl + "StartupMemoryMax=\n", []string{"startup-memory-max = max"}, nil, ""},
+		{"StartupMemoryLow empty", sl + "StartupMemoryLow=\n", []string{"startup-memory-low = 0"}, nil, ""},
 		{"CPUWeight idle", sl + "CPUWeight=idle\n", []string{"cgroup-setting = cpu.idle 1"}, []string{"cgroup-cpu-weight"}, ""},
 		{"CPUWeight idle then number", sl + "CPUWeight=idle\nCPUWeight=50\n",
 			[]string{"cgroup-cpu-weight = 50"}, []string{"cgroup-setting = cpu.idle"}, ""},
@@ -299,7 +307,7 @@ func TestSystemdResourceGapsAndIgnored(t *testing.T) {
 	for _, c := range []struct{ body, level, text string }{
 		{"BlockIOReadBandwidth=/dev/sda 1M\n", "NOTE", "removed in systemd 258"},
 		{"SocketBindDeny=any\n", "WARN", "socket-bind filter"},
-		{"StartupCPUWeight=20\n", "NOTE", "boots"},
+		{"StartupMemoryZSwapMax=1G\n", "NOTE", "zswap"},
 		{"MemoryPressureWatch=yes\n", "NOTE", "PRESSURE_WATCH"},
 		{"ManagedOOMSwap=kill\n", "NOTE", "OOM"},
 	} {

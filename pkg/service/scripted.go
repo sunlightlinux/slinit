@@ -386,6 +386,7 @@ func (s *ScriptedService) BringUp() bool {
 		InputPipe:         inputPipe,
 	}
 	s.Record().ApplyProcessAttrs(&params)
+	s.Record().ApplyStartCgroups(&params)
 
 	pid, exitCh, err := process.StartProcess(params)
 	// A shared-logger producer gets a new pipe from the mux on every

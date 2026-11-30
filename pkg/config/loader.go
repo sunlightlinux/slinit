@@ -2499,6 +2499,11 @@ func applyToService(svc service.Service, desc *ServiceDescription) {
 		})
 	}
 	rec.SetCgroupSettings(cgSettings)
+	var startupCg []process.CgroupSetting
+	for _, cs := range desc.StartupCgroups {
+		startupCg = append(startupCg, process.CgroupSetting{File: cs.File, Value: cs.Value})
+	}
+	rec.SetStartupCgroupSettings(startupCg)
 	ioClass, ioLevel := 0, 0
 	if desc.IOPrio != "" {
 		if class, level := parseIOPrio(desc.IOPrio); class >= 0 {

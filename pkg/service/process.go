@@ -3496,6 +3496,7 @@ func (s *ProcessService) startProcess() error {
 		CloseStderr:       s.closeStderr,
 	}
 	s.Record().ApplyProcessAttrs(&params)
+	s.Record().ApplyStartCgroups(&params)
 
 	// Notify anyone holding the console (e.g. the boot debugger's
 	// raw-mode reader) that a service is about to inherit /dev/console.

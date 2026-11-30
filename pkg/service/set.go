@@ -56,6 +56,10 @@ type ServiceSet struct {
 	// queueMu by StopAllServices but read without it, by control
 	// connections through IsShuttingDown.
 	restartEnabled atomic.Bool
+	// bootDone: the boot service has reached STARTED (bootReadyTime is
+	// set). Atomic, as ResetBootTiming clears it off the queue lock
+	// while starts read it (startup.go).
+	bootDone atomic.Bool
 	// stopsLast holds the services StopAllServices pinned because they
 	// are marked stops-last; they are released once everything else has
 	// stopped (releaseStopsLastLocked).
@@ -730,6 +734,9 @@ func (ss *ServiceSet) StopAllServices(shutdownType ShutdownType) {
 	// The type first: whoever sees the shutdown sees its type.
 	ss.shutdownType.Store(uint32(shutdownType))
 	ss.restartEnabled.Store(false)
+	// Shutting down: startup-* cgroup values hold again, as systemd's
+	// do in MANAGER_STOPPING.
+	ss.retuneStartupCgroups(true, snapshot)
 	ss.stopsLast, ss.stopsLastBlocker = nil, nil
 	for _, svc := range snapshot {
 		rec := svc.Record()
@@ -1150,6 +1157,7 @@ func (ss *ServiceSet) SoftReboots() int            { return ss.softReboots }
 func (ss *ServiceSet) ResetBootTiming() {
 	ss.bootStartTime = time.Now()
 	ss.bootReadyTime = time.Time{}
+	ss.bootDone.Store(false)
 }
 
 // --- Global daemon settings ---
