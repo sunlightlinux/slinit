@@ -236,3 +236,28 @@ func TestReloadNotifyCycle(t *testing.T) {
 		t.Errorf("parsed %+v", m)
 	}
 }
+
+// A notify handler waiting for queueMu gives up once the listener is
+// being stopped by someone holding queueMu (Stopped -> teardownNotifySocket
+// waits for the listener goroutine): without that, PID 1 deadlocked.
+func TestNotifyHandlerYieldsToTeardown(t *testing.T) {
+	set := NewServiceSet(&testLogger{})
+	s := NewProcessService(set, "closing")
+	set.queueMu.Lock()
+	done := make(chan struct{})
+	go func() {
+		s.extendTimeout(time.Minute)
+		s.resetRestartBackoff()
+		s.overrideWatchdog(time.Second)
+		s.forceWatchdog()
+		close(done)
+	}()
+	time.Sleep(20 * time.Millisecond) // the handlers are waiting for the lock
+	s.notifyClosing.Store(true)       // as teardownNotifySocket does before Stop
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("a notify handler kept waiting for queueMu while the listener was being stopped")
+	}
+	set.queueMu.Unlock()
+}

@@ -705,6 +705,9 @@ type ServiceRecord struct {
 	reloadNotify atomic.Bool
 	reloadBegin  atomic.Int64
 	reloadState  atomic.Int32
+
+	// notifyClosing: the notify listener is being stopped (lockForNotify).
+	notifyClosing atomic.Bool
 }
 
 // NewServiceRecord creates a new ServiceRecord with default values.
@@ -1158,8 +1161,10 @@ func parentPID(pid int) int {
 // path goes into the child's environment.
 func (sr *ServiceRecord) setupNotifySocket(uid, gid uint32) (string, error) {
 	if sr.notifySock != nil {
+		sr.notifyClosing.Store(true)
 		sr.notifySock.Stop()
 	}
+	sr.notifyClosing.Store(false)
 	l, err := process.NewNotifySocketListener(sr.serviceName, uid, gid)
 	if err != nil {
 		return "", err
@@ -1170,11 +1175,42 @@ func (sr *ServiceRecord) setupNotifySocket(uid, gid uint32) (string, error) {
 }
 
 // teardownNotifySocket stops the listener if running.
+//
+// It runs under queueMu (Stopped, BringUp), and Stop waits for the
+// listener goroutine, which may itself be waiting for queueMu in a
+// handler (EXTEND_TIMEOUT_USEC=, WATCHDOG_USEC=, RESTART_RESET=,
+// WATCHDOG=trigger): notifyClosing, set first, tells those handlers to
+// drop the message instead (lockForNotify), so the wait ends.
 func (sr *ServiceRecord) teardownNotifySocket() {
 	if sr.notifySock != nil {
+		sr.notifyClosing.Store(true)
 		sr.notifySock.Stop()
 		sr.notifySock = nil
 	}
+}
+
+// lockForNotify takes queueMu for a notify handler, which runs on the
+// listener goroutine: false, and no lock, once the listener is being
+// stopped by someone who holds queueMu and waits for this goroutine.
+func (sr *ServiceRecord) lockForNotify() bool {
+	for !sr.services.queueMu.TryLock() {
+		if sr.notifyClosing.Load() {
+			return false
+		}
+		time.Sleep(time.Millisecond)
+	}
+	return true
+}
+
+// rlockForNotify is lockForNotify for a read lock.
+func (sr *ServiceRecord) rlockForNotify() bool {
+	for !sr.services.queueMu.TryRLock() {
+		if sr.notifyClosing.Load() {
+			return false
+		}
+		time.Sleep(time.Millisecond)
+	}
+	return true
 }
 
 // armRuntimeMaxTimer schedules a stop request runtimeMax after now.

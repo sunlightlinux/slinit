@@ -31,6 +31,15 @@ func (l *schedLock) Lock() {
 	l.turns.Add(1)
 }
 
+// TryLock is Lock's non-blocking form, counted as Lock counts.
+func (l *schedLock) TryLock() bool {
+	if !l.RWMutex.TryLock() {
+		return false
+	}
+	l.turns.Add(1)
+	return true
+}
+
 // Turns is how many times the lock has been taken for writing.
 func (l *schedLock) Turns() uint64 { return l.turns.Load() }
 

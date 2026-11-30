@@ -1452,7 +1452,9 @@ func (s *ProcessService) SetReadyNotificationSD(on bool) { s.readySD = on }
 // restart-delay-step delay, as systemd resets n_restarts. Taken while it
 // runs or stops, as there.
 func (s *ProcessService) resetRestartBackoff() {
-	s.services.queueMu.Lock()
+	if !s.lockForNotify() {
+		return // the listener is being stopped under queueMu
+	}
 	defer s.services.queueMu.Unlock()
 	if st := s.state.Load(); st != StateStarted && st != StateStopping {
 		return
@@ -1474,7 +1476,9 @@ func (s *ProcessService) resetRestartBackoff() {
 func (s *ProcessService) overrideWatchdog(d time.Duration) {
 	s.watchdogUSec.Store(int64(d) + 1)
 	s.watchdogKick.Store(monoNow())
-	s.services.queueMu.RLock()
+	if !s.rlockForNotify() {
+		return
+	}
 	defer s.services.queueMu.RUnlock()
 	if s.watchdogStop != nil && s.readyPipeRead != nil {
 		// Wake the watcher's read; it re-reads both values and re-arms.
@@ -1488,7 +1492,9 @@ func (s *ProcessService) overrideWatchdog(d time.Duration) {
 // and asks for the watchdog action now. As in systemd it needs no
 // watchdog-timeout, only a running service.
 func (s *ProcessService) forceWatchdog() {
-	s.services.queueMu.Lock()
+	if !s.lockForNotify() {
+		return // the listener is being stopped under queueMu
+	}
 	defer s.services.queueMu.Unlock()
 	if s.pid <= 0 {
 		return
@@ -1513,7 +1519,9 @@ func (s *ProcessService) forceWatchdog() {
 // would have, as systemd's service_extend_timeout. A daemon doing a long
 // migration keeps asking, and is killed only once it stops asking.
 func (s *ProcessService) extendTimeout(d time.Duration) {
-	s.services.queueMu.Lock()
+	if !s.lockForNotify() {
+		return // the listener is being stopped under queueMu
+	}
 	defer s.services.queueMu.Unlock()
 	until := time.Now().Add(d)
 	switch s.timerPurpose {
