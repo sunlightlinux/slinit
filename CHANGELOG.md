@@ -92,7 +92,7 @@ to read first: block inhibitor locks now bind root's logind calls too
   `u` line whose account also expires at once, as systemd-sysusers locks
   it. An ID that is a path takes that file's owner, as sysusers.d(5) has
   it; it was passed to useradd as a UID. systemd-sysusers' command line
-  (configuration files, `-`, `--inline`) is taken too.
+  (configuration files, `-`, `--inline`, `--replace`) is taken too.
 - **slinit-tmpfiles failed every line with a type modifier.** `L+`,
   `z-`, `r!`, `d$`, `f+!` are common in distributions' tmpfiles.d, and the
   modifiers were stripped from the left of the type, where they never are,

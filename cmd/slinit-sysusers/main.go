@@ -74,6 +74,7 @@ func main() {
 		"comma-separated sysusers.d dirs, lowest precedence first (defaults to /usr/lib+/run+/etc/sysusers.d)")
 	dryRun := flag.Bool("dry-run", false, "print actions without executing them")
 	inline := flag.Bool("inline", false, "systemd-sysusers form: the arguments are configuration lines")
+	replace := flag.String("replace", "", "systemd-sysusers form: the given configuration stands in for this file")
 	flag.Parse()
 
 	dirs := defaultDirs
@@ -81,12 +82,34 @@ func main() {
 		dirs = strings.Split(dirsFlag, ",")
 	}
 	if flag.NArg() == 0 {
+		if *inline || *replace != "" {
+			fmt.Fprintln(os.Stderr, "slinit-sysusers: --inline and --replace need configuration after them")
+			os.Exit(2)
+		}
 		os.Exit(run(dirs, *dryRun, os.Stdout, os.Stderr))
 	}
 	// systemd-sysusers' own form, for package scripts: configuration
 	// files by path or basename ("-" for standard input), or with
 	// --inline the lines themselves.
 	confs, cleanup, err := namedConfs(flag.Args(), *inline, collect(dirs), os.Stdin)
+	if err == nil && *replace != "" {
+		// --replace=PATH: every configuration file, the one named PATH
+		// replaced by what was given (systemd's package macros pipe a
+		// package's snippet in this way before installing it).
+		all := collect(dirs)
+		base := filepath.Base(*replace)
+		delete(all, base)
+		i := 0
+		for _, p := range confs {
+			key := base
+			if i > 0 {
+				key = fmt.Sprintf("%s~%d", base, i)
+			}
+			all[key] = p
+			i++
+		}
+		confs = all
+	}
 	rc := 1
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "slinit-sysusers: %v\n", err)

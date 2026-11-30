@@ -111,7 +111,10 @@ double quotes. Missing fields at end-of-line are treated as **-**
 :   **systemd-sysusers**' own forms, for package scripts: configuration
     files to read instead of all of them — a path, a basename looked up
     in the directories, or **-** for standard input — or with
-    **\--inline** the configuration lines themselves.
+    **\--inline** the configuration lines themselves. **\--replace**=*PATH*
+    reads every configuration file, the one named *PATH* replaced by the
+    configuration given (systemd's package macros pipe a package's
+    snippet this way: `--replace=/usr/lib/sysusers.d/foo.conf -`).
 
 **-h**, **\--help**
 :   Print a usage summary and exit.
