@@ -6,6 +6,9 @@
 # its children there. A reload-command, a control process, then starts in
 # .../369-dg/.control, as systemd's do: in 369-dg itself, now an inner
 # node, the kernel would refuse it. The stop takes the whole tree down.
+# dg-ns adds a cgroup namespace, whose root must be the delegated cgroup
+# (the payload sees itself in /supervisor), not the subgroup (/). dg-bg,
+# a bgprocess with guess-main-pid, finds its daemon in the subgroup.
 
 if [ ! -e /sys/fs/cgroup/cgroup.controllers ]; then
     skip_case "cgroup v2 not present"
@@ -35,5 +38,20 @@ if [ -d "$CG" ]; then
 else
     assert_eq "gone" "gone" "the delegated tree went with the service"
 fi
+
+slinitctl --system start dg-ns > /dev/null 2>&1
+wait_for_service "dg-ns" "STARTED" 10
+n=0
+while [ ! -s /run/369/ns-cg ] && [ "$n" -lt 50 ]; do sleep 0.1; n=$((n + 1)); done
+assert_eq "$(cat /run/369/ns-cg 2>/dev/null)" "0::/supervisor" "the cgroup namespace's root is the delegated cgroup"
+pid=$(slinitctl --system status dg-ns 2>/dev/null | awk '/PID:/ { print $2; exit }')
+assert_eq "$(sed 's/^0:://' /proc/$pid/cgroup 2>/dev/null)" "/slinit/369-dgns/supervisor" "and the payload runs in its subgroup"
+slinitctl --system stop dg-ns > /dev/null 2>&1
+
+slinitctl --system start dg-bg > /dev/null 2>&1
+wait_for_service "dg-bg" "STARTED" 10
+pid=$(slinitctl --system status dg-bg 2>/dev/null | awk '/PID:/ { print $2; exit }')
+assert_eq "$(tr '\0' ' ' < /proc/$pid/cmdline 2>/dev/null)" "sleep 600 " "guess-main-pid found the daemon in the subgroup"
+slinitctl --system stop dg-bg > /dev/null 2>&1
 
 test_summary

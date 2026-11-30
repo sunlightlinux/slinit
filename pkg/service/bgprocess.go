@@ -990,7 +990,7 @@ func (s *BGProcessService) handleLauncherExit(exit process.ChildExit) {
 					return
 				}
 			} else if s.Record().GuessMainPID() {
-				if pid, err := guessMainPIDFromCgroup(s.OwnCgroupPath()); err == nil {
+				if pid, err := guessMainPIDFromCgroup(s.mainCgroupPath()); err == nil {
 					s.bringDownForkedDaemonLocked(pid)
 					return
 				}
@@ -1059,7 +1059,7 @@ func (s *BGProcessService) handleLauncherExit(exit process.ChildExit) {
 			return
 		}
 	} else if s.Record().GuessMainPID() {
-		pid, err = guessMainPIDFromCgroup(s.OwnCgroupPath())
+		pid, err = guessMainPIDFromCgroup(s.mainCgroupPath())
 		if err != nil {
 			result = process.PIDResultFailed
 		} else {

@@ -2386,7 +2386,11 @@ kernel stacks filters and takes the most restrictive result.
     filters stay on the service's cgroup, which the child inherits. The
     name must be a cgroup name of its own: no */*, no leading *\_* or
     *.*, not a file the kernel puts there (*cgroup.procs*,
-    *memory.max*). Without **delegate** it does nothing
+    *memory.max*). With **namespace-cgroup** the namespace's root is
+    still the service's cgroup, so the payload can manage what it was
+    given: the process is born there and moved into the subgroup before
+    it runs, as systemd does. **guess-main-pid** looks for the main
+    process in the subgroup. Without **delegate** it does nothing
     (**slinit-check** warns).
 
 **cgroup-memory-max**=*N*, **cgroup-memory-high**=*N*,

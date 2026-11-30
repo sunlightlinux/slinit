@@ -690,19 +690,27 @@ func StartProcess(params ExecParams) (int, <-chan ChildExit, error) {
 		// handed to the service's user as the delegated cgroup is, and
 		// the child born there instead. The limits and filters above
 		// stay on the service's cgroup, which its children inherit.
+		// With a cgroup namespace the child is still born in the
+		// service's cgroup, which then becomes the namespace's root, and
+		// is moved into the subgroup at the start gate (moveAfterFork):
+		// born in the subgroup, the payload would see only that, and
+		// could not manage the delegated cgroup it was given. systemd
+		// unshares in the service's cgroup and attaches after, too.
 		if sp := params.SpawnCgroupPath(); sp != params.CgroupPath {
 			if err := DelegateCgroup(sp, nil, uid, gid); err != nil {
 				return 0, nil, &ExecError{Stage: StageEnterCgroup, Err: fmt.Errorf("cgroup %s: %w", sp, err)}
 			}
-			if cgroupFD != nil {
-				cgroupFD.Close()
-				cgroupFD = nil
-				cmd.SysProcAttr.UseCgroupFD = false
-			}
-			if fd, err := os.Open(sp); err == nil {
-				cgroupFD = fd
-				cmd.SysProcAttr.UseCgroupFD = true
-				cmd.SysProcAttr.CgroupFD = int(fd.Fd())
+			if !moveAfterFork(params) {
+				if cgroupFD != nil {
+					cgroupFD.Close()
+					cgroupFD = nil
+					cmd.SysProcAttr.UseCgroupFD = false
+				}
+				if fd, err := os.Open(sp); err == nil {
+					cgroupFD = fd
+					cmd.SysProcAttr.UseCgroupFD = true
+					cmd.SysProcAttr.CgroupFD = int(fd.Fd())
+				}
 			}
 		}
 	}
@@ -777,6 +785,12 @@ func StartProcess(params ExecParams) (int, <-chan ChildExit, error) {
 	if errs := applyPostForkAttrs(pid, params, cgroupFD != nil); len(errs) > 0 {
 		for _, err := range errs {
 			fmt.Fprintf(os.Stderr, "slinit: pid %d: post-fork attr warning: %v\n", pid, err)
+		}
+	}
+	if cgroupFD != nil && moveAfterFork(params) {
+		sp := params.SpawnCgroupPath()
+		if err := applyCgroup(pid, sp); err != nil {
+			fmt.Fprintf(os.Stderr, "slinit: pid %d: post-fork attr warning: cgroup(%s): %v\n", pid, sp, err)
 		}
 	}
 	// Open the start gate: the runner may go on to exec the service.
@@ -1167,7 +1181,17 @@ const StartGateEnv = "SLINIT_RUNNER_START_GATE_FD"
 // attribute to set on the child, from outside and after the fork.
 func hasPostForkAttrs(p ExecParams) bool {
 	return p.Nice != nil || p.OOMScoreAdj != nil || len(p.Rlimits) > 0 ||
-		p.IOPrioClass > 0 || len(p.CPUAffinity) > 0 || p.SchedPolicy != 0
+		p.IOPrioClass > 0 || len(p.CPUAffinity) > 0 || p.SchedPolicy != 0 ||
+		moveAfterFork(p)
+}
+
+// moveAfterFork reports whether the child is born in the service's cgroup
+// and moved into its subgroup (SpawnCgroupPath) after the fork, before
+// the start gate opens: with a cgroup namespace, whose root is the cgroup
+// the child is born in.
+func moveAfterFork(p ExecParams) bool {
+	return p.Cloneflags&syscall.CLONE_NEWCGROUP != 0 && p.CgroupPath != "" &&
+		p.SpawnCgroupPath() != p.CgroupPath
 }
 
 // passesListenFDs reports whether the child gets LISTEN_FDS: sockets,

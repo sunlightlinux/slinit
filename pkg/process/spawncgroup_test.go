@@ -1,6 +1,9 @@
 package process
 
-import "testing"
+import (
+	"syscall"
+	"testing"
+)
 
 // SpawnCgroupPath is systemd's exec_params_get_cgroup_path: a delegated
 // service's main process in its delegate-subgroup, its control processes
@@ -36,5 +39,23 @@ func TestValidSubgroupName(t *testing.T) {
 		if got := ValidSubgroupName(n); got != want {
 			t.Errorf("%q: %v, want %v", n, got, want)
 		}
+	}
+}
+
+// With a cgroup namespace the child is born in the service's cgroup,
+// the namespace's root, and moved into the subgroup behind the start
+// gate; never for a control process's .control alone without one.
+func TestMoveAfterFork(t *testing.T) {
+	p := ExecParams{CgroupPath: "/sys/fs/cgroup/x", Delegate: true, DelegateSubgroup: "sup", Cloneflags: syscall.CLONE_NEWCGROUP}
+	if !moveAfterFork(p) || !hasPostForkAttrs(p) {
+		t.Error("namespace + subgroup: not moved after the fork, or no start gate")
+	}
+	p.Cloneflags = syscall.CLONE_NEWPID
+	if moveAfterFork(p) {
+		t.Error("no cgroup namespace: moved after the fork")
+	}
+	p.Cloneflags, p.DelegateSubgroup = syscall.CLONE_NEWCGROUP, ""
+	if moveAfterFork(p) {
+		t.Error("no subgroup: moved after the fork")
 	}
 }

@@ -43,7 +43,10 @@ verified with `git tag -v`.
   delegated cgroup, so the delegated cgroup holds no process and a
   container runtime or nested manager can enable controllers for its
   children at once (cgroup v2 refuses that while the cgroup has a
-  process). The unit converter maps it, where it reported it as having
+  process). With `namespace-cgroup` the namespace's root stays the
+  service's cgroup, as in systemd, and `guess-main-pid` looks in the
+  subgroup (systemd's GuessMainPID= does not, and fails the start). The
+  unit converter maps it, where it reported it as having
   no equivalent; slinit-check warns about one without `delegate`.
 
 - **`slinit-ac-power`**: systemd's `systemd-ac-power`, for scripts that

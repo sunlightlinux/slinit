@@ -18,6 +18,12 @@ import (
 //
 // Returns an error when the cgroup is empty, missing, or the file
 // can't be parsed — the caller treats that as PIDResultFailed.
+//
+// A delegated service with delegate-subgroup starts its main process in
+// the subgroup (mainCgroupPath), and cgroup.procs lists only a cgroup's
+// own processes: the service's cgroup would show none. systemd looks
+// there regardless and fails such a start; slinit looks where it put
+// the process.
 func guessMainPIDFromCgroup(cgPath string) (int, error) {
 	if cgPath == "" {
 		return 0, fmt.Errorf("guess-main-pid: no delegated cgroup — set cgroup = or slice = for this service")
@@ -45,4 +51,14 @@ func guessMainPIDFromCgroup(cgPath string) (int, error) {
 		return 0, fmt.Errorf("guess-main-pid: cgroup.procs contained no candidate pid")
 	}
 	return best, nil
+}
+
+// mainCgroupPath is the cgroup the main process was started in: the
+// service's own, or its delegate-subgroup inside it.
+func (sr *ServiceRecord) mainCgroupPath() string {
+	p := sr.OwnCgroupPath()
+	if p != "" && sr.delegate && sr.delegateSubgroup != "" {
+		return p + "/" + sr.delegateSubgroup
+	}
+	return p
 }
