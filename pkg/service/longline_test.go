@@ -113,17 +113,33 @@ func TestForwardOnlyLoopSurvivesALongLine(t *testing.T) {
 	}
 	s := &ProcessService{}
 	go s.forwardOnlyLoop(pr, fw)
+	defer pw.Close()
 
-	done := writeAll(pw, longOutput())
+	// Written without closing the pipe: LAST may have to be sent again.
+	done := make(chan error, 1)
+	go func() { _, err := pw.Write(longOutput()); done <- err }()
 	select {
 	case <-done:
 	case <-time.After(5 * time.Second):
 		t.Fatal("the service's write blocked: nothing drains its pipe after a long line")
 	}
-	select {
-	case <-sawLast:
-	case <-time.After(5 * time.Second):
-		t.Fatal("output after the long line was never forwarded")
+	// The forwarder speaks UDP, which drops datagrams when the receiver
+	// falls behind a 20000-line burst (a loaded machine: 3 failures in 7
+	// full runs, on main as well). What is being proved is that the loop
+	// still forwards after the long line, so LAST is written again until
+	// one arrives, instead of trusting the burst's last datagram.
+	deadline := time.After(5 * time.Second)
+	tick := time.NewTicker(100 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		select {
+		case <-sawLast:
+			return
+		case <-tick.C:
+			pw.Write([]byte("LAST\n"))
+		case <-deadline:
+			t.Fatal("output after the long line was never forwarded")
+		}
 	}
 }
 
