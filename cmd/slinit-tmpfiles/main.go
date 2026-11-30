@@ -251,7 +251,7 @@ func main() {
 		}
 	}
 	keep := otherLines(all)
-	first := firstLines(all)
+	dup := duplicateLines(all)
 	for _, p := range passes(*create, *remove, *clean) {
 		for i, e := range all {
 			e, ok := forPass(e, p)
@@ -261,15 +261,13 @@ func main() {
 			if e.removePass || e.cleanPass {
 				e.keep = keep
 			}
-			// systemd ignores a second line taking ownership of a path
-			// ("Duplicate line"): a D after a d does not empty what the
-			// d keeps, and a second d with a shorter Age does not clean
-			// what the first keeps.
-			if (e.removePass || e.cleanPass) && strings.Contains(createKinds, e.kind) {
-				if j := first[filepath.Clean(e.path)]; j != i {
-					fmt.Fprintf(os.Stderr, "slinit-tmpfiles: %s %s: an earlier %s line has this path; ignoring this one here\n", e.kind, e.path, all[j].kind)
-					continue
-				}
+			// systemd ignores a line that conflicts with an earlier one
+			// for the same path ("Duplicate line"): a D after a d does
+			// not empty what the d keeps, and a second d or e with a
+			// shorter Age does not clean what the first keeps.
+			if (e.removePass || e.cleanPass) && dup[i] >= 0 {
+				fmt.Fprintf(os.Stderr, "slinit-tmpfiles: %s %s: conflicts with an earlier %s line for this path; ignored here\n", e.kind, e.path, all[dup[i]].kind)
+				continue
 			}
 			if *dryRun && e.cleanPass {
 				fmt.Printf("would clean %s (age %s)\n", e.path, e.age)
@@ -386,26 +384,62 @@ func forPass(e entry, p pass) (entry, bool) {
 	return e, true
 }
 
-// createKinds are the types that take ownership of their path
-// (systemd's takes_ownership); two of them on one path conflict, and
-// systemd-tmpfiles keeps the first, ignoring the other ("Duplicate
-// line"). r, R, e, x, X and the adjusting types sit beside them.
-const createKinds = "fFwdDvqQpLcbC"
+// ownKinds are systemd's takes_ownership types. Two lines of them for
+// one path conflict unless they are the same line in all but the type
+// (item_compatible); systemd-tmpfiles keeps the first and ignores the
+// other. Lines are only compared within one of systemd's two tables:
+// globKinds (needs_glob) in one, the rest in the other, so an r beside
+// a D, or an x beside a d, is no conflict.
+const (
+	ownKinds  = "fFwdDvqQpLcbCexXrR"
+	globKinds = "wetTaAkKhHxXrRzZm"
+)
 
-// firstLines maps each path to the index in all of the first line that
-// takes ownership of it.
-func firstLines(all []entry) map[string]int {
-	m := map[string]int{}
+// duplicateLines reports, for each line, the index of an earlier line it
+// conflicts with (the line is then ignored), or -1.
+func duplicateLines(all []entry) []int {
+	type key struct {
+		glob bool
+		path string
+	}
+	kept := map[key][]int{}
+	dup := make([]int, len(all))
 	for i, e := range all {
-		if !strings.Contains(createKinds, e.kind) {
+		dup[i] = -1
+		if !strings.Contains(ownKinds, e.kind) {
 			continue
 		}
-		p := filepath.Clean(e.path)
-		if _, ok := m[p]; !ok {
-			m[p] = i
+		k := key{strings.Contains(globKinds, e.kind), filepath.Clean(e.path)}
+		for _, j := range kept[k] {
+			a := all[j]
+			if compatibleLines(a, e) {
+				continue
+			}
+			// Several w+ lines append, and may coexist.
+			if a.kind == "w" && a.plus && e.kind == "w" && e.plus {
+				continue
+			}
+			dup[i] = j
+			break
+		}
+		if dup[i] < 0 {
+			kept[k] = append(kept[k], i)
 		}
 	}
-	return m
+	return dup
+}
+
+// compatibleLines is item_compatible for two ownership lines: the same
+// argument, owner, group, mode and Age, with the same prefixes. The Age
+// is compared as written: "1d" and "24h" count as different, and the
+// later line is ignored, where systemd would keep both — which only
+// leaves data.
+func compatibleLines(a, b entry) bool {
+	return a.arg == b.arg &&
+		a.uid == b.uid && a.uidDefault == b.uidDefault && a.uidOnCreate == b.uidOnCreate &&
+		a.gid == b.gid && a.gidDefault == b.gidDefault && a.gidOnCreate == b.gidOnCreate &&
+		a.mode == b.mode && a.modeDefault == b.modeDefault && a.modeOnCreate == b.modeOnCreate &&
+		a.maskMode == b.maskMode && a.age == b.age
 }
 
 // otherLines reports a path some line names, literally or through a

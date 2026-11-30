@@ -158,19 +158,30 @@ func TestEmptyDirKeepsOtherLines(t *testing.T) {
 	}
 }
 
-func TestFirstLinesKeepsTheFirst(t *testing.T) {
-	m := firstLines([]entry{
-		{kind: "z", path: "/a"},
-		{kind: "d", path: "/a/"},
-		{kind: "D", path: "/a"},
-		{kind: "r", path: "/b"},
-		{kind: "D", path: "/b"},
-		{kind: "D", path: "/c/*"},
-	})
-	// z and r do not take ownership: the first owner of /a is the d at
-	// 1, of /b the D at 4.
-	if m["/a"] != 1 || m["/b"] != 4 || m["/c/*"] != 5 || len(m) != 3 {
-		t.Errorf("firstLines: %v", m)
+func TestDuplicateLines(t *testing.T) {
+	d := func(kind, path, age string) entry {
+		return entry{kind: kind, path: path, age: age, mode: 0o755, uid: -1, gid: -1}
+	}
+	all := []entry{
+		d("z", "/a", ""),      // 0: not an ownership type
+		d("d", "/a/", "30d"),  // 1
+		d("d", "/a", "1d"),    // 2: other Age: ignored
+		d("D", "/a", "30d"),   // 3: same line but the type: kept, as systemd
+		d("r", "/b", ""),      // 4: globs table
+		d("D", "/b", "1d"),    // 5: items table: no conflict with r
+		d("x", "/p", ""),      // 6
+		d("e", "/p", "m:1d"),  // 7: Age differs from the x: ignored
+		d("e", "/q", "m:30d"), // 8
+		d("e", "/q", "m:1d"),  // 9: ignored
+		{kind: "w", path: "/w", plus: true, arg: "a", uid: -1, gid: -1},
+		{kind: "w", path: "/w", plus: true, arg: "b", uid: -1, gid: -1}, // 11: w+ lines coexist
+	}
+	got := duplicateLines(all)
+	want := []int{-1, -1, 1, -1, -1, -1, -1, 6, -1, 8, -1, -1}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("line %d (%s %s %s): %d, want %d", i, all[i].kind, all[i].path, all[i].age, got[i], want[i])
+		}
 	}
 }
 
