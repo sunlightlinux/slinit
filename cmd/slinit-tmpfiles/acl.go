@@ -167,6 +167,25 @@ func encodeACL(es []aclEntry) []byte {
 	return b
 }
 
+// getxattrAll reads an xattr of any size.
+func getxattrAll(path, attr string) ([]byte, error) {
+	for {
+		n, err := unix.Getxattr(path, attr, nil)
+		if err != nil {
+			return nil, err
+		}
+		buf := make([]byte, n)
+		m, err := unix.Getxattr(path, attr, buf)
+		if err == unix.ERANGE {
+			continue // it grew in between
+		}
+		if err != nil {
+			return nil, err
+		}
+		return buf[:m], nil
+	}
+}
+
 // mergeACL puts each entry of add into acl, replacing one with the same
 // tag and qualifier (a+'s modify).
 func mergeACL(acl, add []aclEntry) []aclEntry {
@@ -269,6 +288,11 @@ func aclAt(dirfd int, name, path string, spec aclSpec, modify, recursive bool) e
 	if st.Mode&unix.S_IFMT == unix.S_IFLNK {
 		return nil // a symlink has no ACL of its own
 	}
+	// A hard link to /etc/shadow planted where a line grants a user
+	// access must not get the grant (systemd's hardlink_vulnerable).
+	if err := checkHardlink(&st, path); err != nil {
+		return err
+	}
 	isDir := st.Mode&unix.S_IFMT == unix.S_IFDIR
 	inode := "/proc/self/fd/" + strconv.Itoa(fd)
 	set := func(attr string, add []aclEntry) error {
@@ -277,15 +301,27 @@ func aclAt(dirfd int, name, path string, spec aclSpec, modify, recursive bool) e
 		}
 		base := []aclEntry(nil)
 		if modify {
-			buf := make([]byte, 4096)
-			if n, err := unix.Getxattr(inode, attr, buf); err == nil {
-				base, _ = decodeACL(buf[:n])
+			// The ACL there, whatever its size: a read that fails
+			// must fail the line, not leave a+ to write the ACL over
+			// with the new entries alone.
+			old, err := getxattrAll(inode, attr)
+			switch {
+			case err == unix.ENODATA:
+			case err != nil:
+				return &os.PathError{Op: "getxattr " + attr, Path: path, Err: err}
+			default:
+				if base, err = decodeACL(old); err != nil {
+					return fmt.Errorf("%s: %s: %w", path, attr, err)
+				}
 			}
 			if base == nil && attr == xattrACLAccess {
 				base = aclFromMode(st.Mode)
 			}
 		}
-		acl := completeACL(mergeACL(base, add), st.Mode, modify)
+		// A mask there or on the line is kept, as systemd's
+		// calc_acl_mask_if_needed keeps one; it is computed only when
+		// named entries need one and there is none.
+		acl := completeACL(mergeACL(base, add), st.Mode, false)
 		if err := unix.Setxattr(inode, attr, encodeACL(acl), 0); err != nil {
 			if err == unix.EOPNOTSUPP || err == unix.ENOTSUP {
 				return errSkipped{fmt.Sprintf("%s: the file system has no ACLs", path)}
@@ -328,12 +364,16 @@ func aclAt(dirfd int, name, path string, spec aclSpec, modify, recursive bool) e
 func applyXattrs(e entry, recursive bool) error {
 	type kv struct{ name, value string }
 	var attrs []kv
-	for _, f := range strings.Fields(e.arg) {
+	for _, f := range e.xargs {
 		n, v, ok := strings.Cut(f, "=")
 		if !ok || n == "" || !strings.Contains(n, ".") {
 			return fmt.Errorf("%q is not namespace.attribute=value", f)
 		}
-		attrs = append(attrs, kv{n, strings.Trim(v, `"`)})
+		if v == "" {
+			fmt.Fprintf(os.Stderr, "slinit-tmpfiles: %s: %s has no value, skipping it\n", e.path, n)
+			continue
+		}
+		attrs = append(attrs, kv{n, v})
 	}
 	if len(attrs) == 0 {
 		return errors.New("t needs namespace.attribute=value")

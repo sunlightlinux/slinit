@@ -78,6 +78,9 @@ type entry struct {
 	// out ("-" or missing), and the default applies only to an inode the
 	// line creates; one already there keeps its own.
 	modeDefault, uidDefault, gidDefault bool
+	// xargs are t/T's NAME=VALUE arguments, one per field of the line
+	// (quotes keep spaces in a value), unescaped and specifier-expanded.
+	xargs []string
 	// Column prefixes: a Mode of ~MODE is masked by the existing inode's
 	// bits (maskMode); :MODE, :USER and :GROUP apply only to an inode
 	// this run creates.
@@ -160,6 +163,19 @@ func main() {
 		os.Exit(2)
 	}
 	skipBoot := *create && !*boot
+	if *boot && !*create {
+		fmt.Fprintln(os.Stderr, "slinit-tmpfiles: --boot goes with --create")
+		os.Exit(2)
+	}
+	// Go's flag parsing stops at the first argument that is not an
+	// option; one after a configuration file would be taken for another
+	// file, after the first had been applied without it.
+	for _, a := range flag.Args() {
+		if strings.HasPrefix(a, "-") {
+			fmt.Fprintf(os.Stderr, "slinit-tmpfiles: %s: options go before the configuration files\n", a)
+			os.Exit(2)
+		}
+	}
 
 	dirs := defaultDirs
 	if dirsFlag != "" {
@@ -206,6 +222,17 @@ func main() {
 		for _, e := range entries {
 			if (skipBoot && e.boot) || !underPrefixes(e.path, prefixes, excludes) {
 				continue
+			}
+			if *create {
+				// --create creates and adjusts, as systemd's: removing
+				// (r, R) and D's wipe belong to --remove, which a package
+				// script running --create must not get.
+				if e.kind == "r" || e.kind == "R" {
+					continue
+				}
+				if e.kind == "D" {
+					e.kind = "d"
+				}
 			}
 			if *dryRun {
 				fmt.Printf("would %s %s\n", e.kind, e.path)
@@ -420,6 +447,18 @@ func parseLine(line string) (entry, error) {
 	// fields[5] = Age (skipped in MVP).
 	if len(fields) > 6 {
 		e.arg = strings.Join(fields[6:], " ")
+	}
+	if e.kind == "t" || e.kind == "T" {
+		for _, f := range fields[6:] {
+			v, err := cunescape(f)
+			if err == nil {
+				v, err = expandSpecifiers(v)
+			}
+			if err != nil {
+				return entry{}, err
+			}
+			e.xargs = append(e.xargs, v)
+		}
 	}
 	writes := e.kind == "f" || e.kind == "F" || e.kind == "w"
 	if (b64 || e.cred) && !writes {

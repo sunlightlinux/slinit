@@ -94,11 +94,16 @@ func TestApplyACL(t *testing.T) {
 	}
 }
 
-// t sets user.* attributes (tmpfs and xfs take them); bad arguments fail.
+// t sets user.* attributes (tmpfs and xfs take them), a quoted value
+// keeping its space and escapes resolved; bad arguments fail.
 func TestApplyXattrs(t *testing.T) {
 	f := filepath.Join(t.TempDir(), "f")
 	os.WriteFile(f, nil, 0o644)
-	err := apply(entry{kind: "t", path: f, arg: "user.slinit=yes user.n=2"})
+	e, err := parseLine("t " + f + ` - - - - user.slinit=yes "user.comment=hello world" user.tab=a\tb`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = apply(e)
 	var skip errSkipped
 	if err != nil && asSkip(err, &skip) {
 		t.Skip("no user xattrs here")
@@ -106,13 +111,77 @@ func TestApplyXattrs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	buf := make([]byte, 16)
-	if n, err := unix.Getxattr(f, "user.slinit", buf); err != nil || string(buf[:n]) != "yes" {
-		t.Errorf("user.slinit = %q, %v", buf[:n], err)
+	for name, want := range map[string]string{"user.slinit": "yes", "user.comment": "hello world", "user.tab": "a\tb"} {
+		buf := make([]byte, 32)
+		if n, err := unix.Getxattr(f, name, buf); err != nil || string(buf[:n]) != want {
+			t.Errorf("%s = %q, %v; want %q", name, buf[:n], err, want)
+		}
 	}
 	for _, bad := range []string{"", "noeq", "nonamespace=1"} {
-		if err := apply(entry{kind: "t", path: f, arg: bad}); err == nil {
+		e, err := parseLine("t " + f + " - - - - " + bad)
+		if err == nil {
+			err = apply(e)
+		}
+		if err == nil {
 			t.Errorf("t %q accepted", bad)
 		}
+	}
+}
+
+// a+ keeps a mask the line gives or the file has (systemd computes one
+// only when none exists), and keeps a large existing ACL whole.
+func TestACLModifyKeepsMaskAndBigACLs(t *testing.T) {
+	f := filepath.Join(t.TempDir(), "f")
+	os.WriteFile(f, nil, 0o640)
+	uid := strconv.Itoa(os.Getuid())
+	err := apply(entry{kind: "a", plus: true, path: f, arg: "u:" + uid + ":rwx,m::r--"})
+	var skip errSkipped
+	if err != nil && asSkip(err, &skip) {
+		t.Skip("no ACLs here")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	mask := func() uint16 {
+		b, err := getxattrAll(f, xattrACLAccess)
+		if err != nil {
+			t.Fatal(err)
+		}
+		es, _ := decodeACL(b)
+		for _, e := range es {
+			if e.tag == aclMask {
+				return e.perm
+			}
+		}
+		return 99
+	}
+	if m := mask(); m != 4 {
+		t.Errorf("explicit m::r-- became %o", m)
+	}
+	if err := apply(entry{kind: "a", plus: true, path: f, arg: "g:" + strconv.Itoa(os.Getgid()) + ":rw"}); err != nil {
+		t.Fatal(err)
+	}
+	if m := mask(); m != 4 {
+		t.Errorf("an existing mask r-- was widened to %o", m)
+	}
+
+	// 600 named entries: more than a 4 KiB read holds.
+	big := filepath.Join(t.TempDir(), "big")
+	os.WriteFile(big, nil, 0o640)
+	es := aclFromMode(0o640)
+	for i := 0; i < 600; i++ {
+		es = append(es, aclEntry{tag: aclUser, perm: 4, id: uint32(20000 + i)})
+	}
+	es = append(es, aclEntry{tag: aclMask, perm: 4, id: aclNoID})
+	if err := unix.Setxattr(big, xattrACLAccess, encodeACL(es), 0); err != nil {
+		t.Skipf("cannot store a large ACL here: %v", err)
+	}
+	if err := apply(entry{kind: "a", plus: true, path: big, arg: "u:" + uid + ":rw"}); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := getxattrAll(big, xattrACLAccess)
+	after, _ := decodeACL(b)
+	if len(after) < 600 {
+		t.Errorf("a+ left %d entries of a 604-entry ACL", len(after))
 	}
 }

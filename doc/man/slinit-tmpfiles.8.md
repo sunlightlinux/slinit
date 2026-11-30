@@ -197,8 +197,10 @@ such a line is an error.
 
 **\--create** [**\--boot**] [*CONFIG*...] (since 4.6.0)
 :   **systemd-tmpfiles**' own form, for package scripts. In it, as
-    there, a line marked **!** applies only with **\--boot**; the bare
-    **slinit-tmpfiles** applies every line, as it always has. *CONFIG*
+    there, a line marked **!** applies only with **\--boot**, and nothing
+    is removed: **r** and **R** are skipped and **D** does not wipe (that
+    is systemd's **\--remove**). The bare **slinit-tmpfiles** applies
+    every line, as it always has. Options go before the files. *CONFIG*
     names files to apply instead of all of them: a path, or a basename
     looked up in the directories (either form).
 
