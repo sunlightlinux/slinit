@@ -417,3 +417,33 @@ func TestUnderPrefixes(t *testing.T) {
 		}
 	}
 }
+
+// p+ keeps a FIFO that is already there (a reader may be on it); H walks
+// past a socket and a FIFO without opening them.
+func TestNodeKeepAndAttrsSkipSpecials(t *testing.T) {
+	dir := t.TempDir()
+	f := filepath.Join(dir, "fifo")
+	unix.Mkfifo(f, 0o600)
+	var before unix.Stat_t
+	unix.Stat(f, &before)
+	if err := apply(entry{kind: "p", plus: true, path: f, mode: 0o600, uid: -1, gid: -1}); err != nil {
+		t.Fatal(err)
+	}
+	var after unix.Stat_t
+	unix.Stat(f, &after)
+	if before.Ino != after.Ino {
+		t.Error("p+ recreated a FIFO that was already there")
+	}
+
+	sock := filepath.Join(dir, "sock")
+	fd, _ := unix.Socket(unix.AF_UNIX, unix.SOCK_STREAM, 0)
+	defer unix.Close(fd)
+	if err := unix.Bind(fd, &unix.SockaddrUnix{Name: sock}); err != nil {
+		t.Fatal(err)
+	}
+	err := apply(entry{kind: "H", path: dir, arg: "+d"})
+	var skip errSkipped
+	if err != nil && !asSkip(err, &skip) {
+		t.Errorf("H over a tree with a socket and a FIFO: %v", err)
+	}
+}

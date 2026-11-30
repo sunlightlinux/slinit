@@ -619,7 +619,10 @@ func apply(e entry) error {
 		maj, min, ok := strings.Cut(e.arg, ":")
 		ma, err1 := strconv.ParseUint(maj, 10, 32)
 		mi, err2 := strconv.ParseUint(min, 10, 32)
-		if !ok || err1 != nil || err2 != nil {
+		// systemd's DEVICE_MAJOR_VALID/DEVICE_MINOR_VALID: mknodat's dev
+		// is the kernel's 32-bit encoding, 12 bits of major, 20 of minor;
+		// a larger value would be truncated into another device.
+		if !ok || err1 != nil || err2 != nil || ma >= 1<<12 || mi >= 1<<20 {
 			return fmt.Errorf("%s: argument %q is not MAJOR:MINOR", e.kind, e.arg)
 		}
 		typ := uint32(unix.S_IFCHR)

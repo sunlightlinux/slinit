@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"syscall"
 
@@ -452,40 +453,56 @@ func copyAt(sdirfd int, sname string, sst *unix.Stat_t, dirfd int, name, path st
 
 // applyNode is p, c and b: make a FIFO, character or block device node
 // (typ, with dev for a device) if nothing is there, as systemd-tmpfiles
-// does, missing parents included. With + an existing file or node of
-// another kind is replaced (a directory never is); without, an existing
-// node of the same kind gets the line's owner and mode, and anything
-// else is left alone and reported.
+// does, missing parents included. An existing node of the same kind (and
+// device) is kept and gets the line's owner and mode; with + something
+// of another kind is replaced (never a directory), without it reported.
+// The inode the owner and mode go to is opened and checked to be that
+// node, so a file renamed onto the name in between is not re-owned. A
+// privilege error (no CAP_MKNOD, a device cgroup) skips the line, as in
+// systemd.
 func applyNode(e entry, typ uint32, dev uint64) error {
 	pfd, name, err := safepath.MkdirParent(e.path, 0o755)
 	if err != nil {
 		return err
 	}
 	defer unix.Close(pfd)
+	matches := func(st *unix.Stat_t) bool {
+		return st.Mode&unix.S_IFMT == typ && (typ == unix.S_IFIFO || st.Rdev == dev)
+	}
+	mknod := func() error {
+		err := unix.Mknodat(pfd, name, typ|e.mode&0o777, int(dev))
+		if err == unix.EPERM || err == unix.EACCES {
+			return errSkipped{fmt.Sprintf("%s: no permission to make the node (%v)", e.path, err)}
+		}
+		if err != nil {
+			return &os.PathError{Op: "mknod", Path: e.path, Err: err}
+		}
+		return nil
+	}
 	created := true
-	err = unix.Mknodat(pfd, name, typ|e.mode&0o777, int(dev))
-	if err == unix.EEXIST {
+	var existing unix.Stat_t
+	err = mknod()
+	var pe *os.PathError
+	if errors.As(err, &pe) && pe.Err == unix.EEXIST {
 		created = false
-		var st unix.Stat_t
-		if serr := unix.Fstatat(pfd, name, &st, unix.AT_SYMLINK_NOFOLLOW); serr != nil {
+		if serr := unix.Fstatat(pfd, name, &existing, unix.AT_SYMLINK_NOFOLLOW); serr != nil {
 			return &os.PathError{Op: "stat", Path: e.path, Err: serr}
 		}
-		same := st.Mode&unix.S_IFMT == typ && (typ == unix.S_IFIFO || st.Rdev == dev)
 		switch {
-		case same && !e.plus:
-			err = nil
-		case e.plus && st.Mode&unix.S_IFMT != unix.S_IFDIR:
+		case matches(&existing):
+			err = nil // what the line asks for is there: keep it, + or not
+		case e.plus && existing.Mode&unix.S_IFMT != unix.S_IFDIR:
 			if uerr := unix.Unlinkat(pfd, name, 0); uerr != nil {
 				return &os.PathError{Op: "unlink", Path: e.path, Err: uerr}
 			}
-			err = unix.Mknodat(pfd, name, typ|e.mode&0o777, int(dev))
+			err = mknod()
 			created = err == nil
 		default:
 			return fmt.Errorf("%s exists and is not the %s node the line asks for", e.path, e.kind)
 		}
 	}
 	if err != nil {
-		return &os.PathError{Op: "mknod", Path: e.path, Err: err}
+		return err
 	}
 	fd, err := unix.Openat(pfd, name, unix.O_PATH|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
@@ -495,6 +512,9 @@ func applyNode(e entry, typ uint32, dev uint64) error {
 	var st unix.Stat_t
 	if err := unix.Fstat(fd, &st); err != nil {
 		return err
+	}
+	if !matches(&st) || (!created && (st.Dev != existing.Dev || st.Ino != existing.Ino)) {
+		return fmt.Errorf("%s changed under us; not changing its owner or mode", e.path)
 	}
 	if created {
 		ne := e
@@ -579,22 +599,31 @@ func applyAttrs(e entry, recursive bool) error {
 }
 
 func attrsAt(dirfd int, name, path string, value, mask uint32, recursive bool) error {
-	fd, err := unix.Openat(dirfd, name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_NOCTTY|unix.O_CLOEXEC, 0)
-	if err == unix.ENOENT || err == unix.ELOOP {
-		return nil // missing, or a symlink: nothing to set
+	// O_PATH first and the type from fstat, as systemd: opening a FIFO,
+	// a socket or a device for real has effects (a blocked writer let
+	// go, ENXIO, a watchdog armed). Only a regular file or a directory is
+	// then reopened, through /proc/self/fd, for the ioctl.
+	pfd, err := unix.Openat(dirfd, name, unix.O_PATH|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err == unix.ENOENT {
+		return nil
 	}
 	if err != nil {
 		return &os.PathError{Op: "open", Path: path, Err: err}
 	}
-	defer unix.Close(fd)
+	defer unix.Close(pfd)
 	var st unix.Stat_t
-	if err := unix.Fstat(fd, &st); err != nil {
+	if err := unix.Fstat(pfd, &st); err != nil {
 		return err
 	}
 	isDir := st.Mode&unix.S_IFMT == unix.S_IFDIR
 	if !isDir && st.Mode&unix.S_IFMT != unix.S_IFREG {
-		return nil
+		return nil // a symlink, FIFO, socket or device: nothing to set
 	}
+	fd, err := unix.Open("/proc/self/fd/"+strconv.Itoa(pfd), unix.O_RDONLY|unix.O_NONBLOCK|unix.O_NOCTTY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return &os.PathError{Op: "reopen", Path: path, Err: err}
+	}
+	defer unix.Close(fd)
 	v, m := value, mask
 	if !isDir {
 		v, m = v&^fsDirsyncFL, m&^fsDirsyncFL
@@ -602,8 +631,22 @@ func attrsAt(dirfd int, name, path string, value, mask uint32, recursive bool) e
 	cur, err := unix.IoctlGetUint32(fd, unix.FS_IOC_GETFLAGS)
 	if err == nil {
 		next := cur&^m | v&m
-		if next != cur {
-			err = unix.IoctlSetPointerInt(fd, unix.FS_IOC_SETFLAGS, int(next))
+		if next != cur && unix.IoctlSetPointerInt(fd, unix.FS_IOC_SETFLAGS, int(next)) != nil {
+			// All at once refused (ext4 will not clear e, say): bit by
+			// bit, as systemd's CHATTR_FALLBACK_BITWISE, so the rest
+			// still lands; a bit refused is reported.
+			err = nil
+			for bit := uint32(1); bit != 0; bit <<= 1 {
+				if (cur^next)&bit == 0 {
+					continue
+				}
+				try := cur ^ bit
+				if serr := unix.IoctlSetPointerInt(fd, unix.FS_IOC_SETFLAGS, int(try)); serr != nil {
+					err = fmt.Errorf("attribute %#x: %w", bit, serr)
+					continue
+				}
+				cur = try
+			}
 		}
 	}
 	var first error
