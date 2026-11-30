@@ -26,9 +26,9 @@
 //	k/K  set file capabilities
 //
 // with the type modifiers (- + ~ ! = $; ^ skips), the ~ and : column
-// prefixes, and the specifiers (extra.go). Not implemented: age-based
-// cleanup (--clean pass), glob patterns, xattrs, ACLs, file attributes,
-// subvolumes and globs.
+// prefixes, the specifiers (extra.go) and globs (glob.go; r and R keep
+// their path literal). Not implemented: age-based cleanup (the --clean
+// pass) and btrfs subvolumes.
 package main
 
 import (
@@ -640,6 +640,38 @@ func apply(e entry) error {
 	if e.cred {
 		return errSkipped{"credentials (^) are not available to slinit-tmpfiles"}
 	}
+	if !isGlob(e.path) {
+		return applyOne(e)
+	}
+	if !globTypes[e.kind] {
+		if e.kind == "r" || e.kind == "R" {
+			// Literal, deliberately (glob.go); say so, since a snippet
+			// written for systemd expects the expansion.
+			fmt.Fprintf(os.Stderr, "slinit-tmpfiles: %s %s: glob characters in an %s path are not expanded; the path is taken literally\n",
+				e.kind, e.path, e.kind)
+		}
+		return applyOne(e)
+	}
+	// Every match, the first failure reported, as systemd's glob_item
+	// gathers them; no match is not an error.
+	var first error
+	for _, m := range expandGlob(e.path) {
+		one := e
+		one.path = m
+		if err := applyOne(one); err != nil && (first == nil || isSkip(first)) {
+			first = err
+		}
+	}
+	return first
+}
+
+// isSkip reports a skipped line rather than a failure.
+func isSkip(err error) bool {
+	var s errSkipped
+	return errors.As(err, &s)
+}
+
+func applyOne(e entry) error {
 	switch e.kind {
 	case "f":
 		return applyFile(e, e.plus)

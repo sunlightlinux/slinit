@@ -192,7 +192,17 @@ Supported types:
     capabilities. Written as the kernel's *security.capability* xattr
     (checked byte for byte against libcap's).
 
-Globs in *PATH* are not supported.
+A *PATH* holding *\**, *?* or *[* is a glob for the types systemd
+expands (since 4.6.0): **w**, **e**, **t**, **T**, **a**, **A**, **k**,
+**K**, **h**, **H**, **x**, **X**, **z** and **Z** act on every existing
+path it matches, and on none when nothing matches. The syntax is glob(3)'s
+with braces (*/sys/devices/system/cpu/cpu{0,1}/online*): a wildcard or
+bracket never matches a name's leading dot unless the pattern spells it,
+and *.* and *..* are never matched (systemd's safe\_glob). A line whose
+braces expand to more than 4096 patterns matches nothing. For **r** and
+**R** the path stays literal, deliberately: systemd's *R! /dir/.\**
+once removed the whole system (systemd#5644), and a glob there is
+reported and not expanded.
 
 # OPTIONS
 

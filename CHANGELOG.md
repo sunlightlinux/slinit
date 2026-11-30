@@ -121,6 +121,12 @@ to read first: block inhibitor locks now bind root's logind calls too
 
 ### Added
 
+- **slinit-tmpfiles expands globs** for the types systemd-tmpfiles
+  expands them on (`z /dev/snd/* 0660 root audio`, `w
+  /sys/devices/system/cpu/cpu*/online`), with glob(3)'s rules and
+  braces, checked against glibc's. `.` and `..` are never matched. `r`
+  and `R` keep their path literal, as before, and now say so when it
+  looks like a glob.
 - **`reload-notify` (systemd's `Type=notify-reload`).** A service that
   reports its reload with `RELOADING=1` and `READY=1` is followed: PID 1
   tracks the cycle (shown as `ReloadState=`), and `slinitctl
