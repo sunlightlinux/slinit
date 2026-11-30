@@ -1139,8 +1139,11 @@ error. Repeat the line for several targets.
     command; this covers the whole start, the wait for dependencies
     included (dependencies stuck in STARTING, a readiness notification
     never received). A stop is bounded by **stop-timeout** only. `0`
-    (default) disables. systemd's **JobTimeoutSec=**, which cancels the
-    job and leaves the unit as it is rather than failing it.
+    (default) disables. A *scripted* service whose start command has
+    begun is stopped only once that command ends (its **start-timeout**
+    still applies), unless it has **options** = *start-interruptible*,
+    as any stop of it is. systemd's **JobTimeoutSec=**, which cancels
+    the job and leaves the unit as it is rather than failing it.
 
 **job-running-timeout-sec**=*duration* (since 4.8.0)
 :   The same cap, counted from when the start begins to run, its
