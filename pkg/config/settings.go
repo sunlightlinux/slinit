@@ -298,6 +298,7 @@ var KnownSettings = map[string]OperatorType{
 	"env-dir":              OpEquals,
 	"env-generator":        OpEquals,
 	"chroot":               OpEquals,
+	"mount-api-vfs":        OpEquals, // systemd MountAPIVFS=
 	"lock-file":            OpEquals,
 	"new-session":          OpEquals,
 	"namespace-pid":        OpEquals,

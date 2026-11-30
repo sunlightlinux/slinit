@@ -72,6 +72,7 @@ func init() {
 	// --- Identity and process attributes ---
 	registerService("DynamicUser", sdRule{custom: secFlagLine(func(s *secState) *secFlag { return &s.dyn }, false)})
 	registerService("RemoveIPC", sdRule{custom: secRemoveIPC})
+	registerService("MountAPIVFS", sdRule{custom: secMountAPIVFS})
 	registerService("SecureBits", sdRule{custom: secSecureBits})
 	registerService("Personality", sdRule{custom: secScalar(sdRule{key: "personality", conv: secPersonality})})
 	registerService("KeyringMode", sdRule{custom: secKeyringMode})
@@ -97,8 +98,6 @@ func init() {
 
 	// --- Gaps that leave the service no less confined (NOTE) ---
 	for sd, why := range map[string]string{
-		"MountAPIVFS": "slinit mounts no /proc, /sys, /dev or /run inside a chroot; " +
-			"a chrooted service needs them prepared in the jail",
 		"BindLogSockets": "slinit binds no journal sockets into a service's namespace; " +
 			"the service's stdout and stderr still reach slinit's logger",
 		"CoredumpReceive": "slinit forwards no coredumps into containers; " +
@@ -606,6 +605,11 @@ func secFinish(cfg *SystemdConfig) []SystemdWarning {
 	warns = append(warns, secFinishDynamicUser(cfg, s)...)
 	warns = append(warns, secFinishLSM(cfg, s)...)
 	if strings.TrimSpace(cfg.chroot) != "" {
+		// MountAPIVFS= defaults to yes with RootDirectory=
+		// (exec_context_get_effective_mount_apivfs).
+		if _, ok := cfg.hasMapped("mount-api-vfs"); !ok {
+			cfg.setMapped("mount-api-vfs", "yes")
+		}
 		if v, ok := cfg.hasMapped("bind-paths"); ok {
 			// slinit-runner makes the bind mounts on host paths
 			// before it enters the chroot, and the loader refuses the
@@ -683,6 +687,22 @@ func secFinishDynamicUser(cfg *SystemdConfig, s *secState) []SystemdWarning {
 // sweeps when this service stops, whatever else runs as the same user.
 // A DynamicUser=yes forces it on in secFinishDynamicUser, whatever this
 // says.
+// secMountAPIVFS maps MountAPIVFS= onto mount-api-vfs, which, as in
+// systemd, only does something with RootDirectory=; an explicit no is
+// kept, so secFinish does not turn it on for the chroot.
+func secMountAPIVFS(cfg *SystemdConfig, key, val string) []SystemdWarning {
+	on, err := secBool(secValue(val))
+	if err != nil {
+		return []SystemdWarning{{"WARN", fmt.Sprintf("[Service] %s=%s ignored: %v", key, val, err)}}
+	}
+	if on {
+		cfg.setMapped("mount-api-vfs", "yes")
+	} else {
+		cfg.setMapped("mount-api-vfs", "no")
+	}
+	return nil
+}
+
 func secRemoveIPC(cfg *SystemdConfig, key, val string) []SystemdWarning {
 	on, err := secBool(secValue(val))
 	if err != nil {

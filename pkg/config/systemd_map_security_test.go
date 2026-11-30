@@ -445,7 +445,7 @@ func TestSystemdSecGaps(t *testing.T) {
 		"RestrictFileSystems": true, "PrivateBPF": true,
 		"UserNamespacePath":    true,
 		"BindNetworkInterface": true, "RootImage": true, "RootMStack": true, "RootEphemeral": true,
-		"MountAPIVFS": false, "BindLogSockets": false, "CoredumpReceive": false,
+		"BindLogSockets": false, "CoredumpReceive": false,
 		"PAMName": false, "LUOSession": false, "ExtensionImages": false, "ExtensionDirectories": false,
 		"MountImages": false, "MountImagePolicy": false, "ExtensionImagePolicy": false,
 		"RootImageOptions": false, "RootImagePolicy": false, "RootHash": false,
@@ -516,5 +516,24 @@ func TestSystemdExecPathsAndNetns(t *testing.T) {
 	}
 	if d := secLoad(t, "NetworkNamespacePath=-/run/netns/x\n"); d.NetworkNamespacePath != "" {
 		t.Errorf("a - prefix was accepted: %q", d.NetworkNamespacePath)
+	}
+}
+
+// MountAPIVFS= is mount-api-vfs; with RootDirectory= it is on unless the
+// unit says no, as exec_context_get_effective_mount_apivfs decides.
+func TestSystemdMountAPIVFS(t *testing.T) {
+	for _, tc := range []struct{ body, want string }{
+		{"RootDirectory=/srv/jail\n", "mount-api-vfs = yes"},
+		{"RootDirectory=/srv/jail\nMountAPIVFS=no\n", "mount-api-vfs = no"},
+		{"MountAPIVFS=yes\nRootDirectory=/srv/jail\n", "mount-api-vfs = yes"},
+		{"MountAPIVFS=yes\n", "mount-api-vfs = yes"},
+	} {
+		out, warns, err := secConvert(t, tc.body)
+		if err != nil || !strings.Contains(out, "\n"+tc.want+"\n") {
+			t.Errorf("%q: %v %v, want %q in:\n%s", tc.body, err, warns, tc.want, out)
+		}
+	}
+	if out, _, _ := secConvert(t, ""); strings.Contains(out, "mount-api-vfs") {
+		t.Errorf("no RootDirectory=, no MountAPIVFS=: emitted\n%s", out)
 	}
 }

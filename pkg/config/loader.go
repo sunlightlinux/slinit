@@ -644,6 +644,7 @@ func (dl *DirLoader) updateTypeSpecificFields(svc service.Service, desc *Service
 		s.SetEnvDir(desc.EnvDir)
 		s.SetEnvGenerator(desc.EnvGenerator)
 		s.SetChroot(desc.Chroot)
+		s.Record().SetMountAPIVFS(desc.MountAPIVFS)
 		s.SetLockFile(desc.LockFile)
 		s.SetNewSession(desc.NewSession)
 		s.SetCloseFDs(desc.CloseStdin, desc.CloseStdout, desc.CloseStderr)

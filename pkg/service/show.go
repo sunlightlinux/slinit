@@ -183,6 +183,9 @@ func RenderShow(s Service) string {
 			p("DelegateSubgroup", sr.delegateSubgroup)
 		}
 	}
+	if sr.mountAPIVFS {
+		p("MountAPIVFS", "yes")
+	}
 	if sr.slice != "" {
 		p("Slice", sr.slice)
 	}

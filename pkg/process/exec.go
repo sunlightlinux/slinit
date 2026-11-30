@@ -1191,7 +1191,7 @@ func needsRunnerWrap(p ExecParams) bool {
 		p.DebugStop || p.MemoryTHP != "" || p.KeyringMode != "" ||
 		sandboxActive(p) || seccompActive(p) || hardeningActive(p) ||
 		len(p.BoundingCaps) > 0 || p.NoNewPrivs || p.Securebits != 0 ||
-		bucketBActive(p)
+		bucketBActive(p) || (p.MountAPIVFS && p.Chroot != "")
 }
 
 // bucketBActive reports whether any legacy-safe niche needs the
@@ -1487,6 +1487,9 @@ func wrapWithRunner(p ExecParams) []string {
 	// would make the kernel look the runner up inside the jail.
 	if p.Chroot != "" {
 		args = append(args, "--chroot="+p.Chroot)
+		if p.MountAPIVFS {
+			args = append(args, "--mount-api-vfs")
+		}
 	}
 	// The working directory too: the runner enters it after dropping to
 	// the service's user (and inside the jail), as a direct start does.

@@ -150,6 +150,7 @@ var provenanceTable = []Feature{
 	{Name: "syslog-level-prefix", Kind: KindDirective, Source: SourceSystemd, Category: CatLogging, Notes: "read a <N> kernel-style priority prefix off each line (SyslogLevelPrefix=)"},
 	{Name: "log-extra-fields", Kind: KindDirective, Source: SourceSystemd, Category: CatLogging, Notes: "extra FIELD=value pairs on each journal line (LogExtraFields=)"},
 	{Name: "environment", Kind: KindDirective, Source: SourceSystemd, Category: CatEnv, Notes: "inline KEY=VALUE words; the env-file overrides them (Environment=)"},
+	{Name: "mount-api-vfs", Kind: KindDirective, Source: SourceSystemd, Category: CatSandbox, Notes: "systemd MountAPIVFS= (/proc, /dev, /sys and a private /run in a chroot)"},
 	{Name: "ip-address-allow", Kind: KindDirective, Source: SourceSystemd, Category: CatSandbox, Notes: "cgroup eBPF IP filter: addresses that pass (IPAddressAllow=)"},
 	{Name: "ip-address-deny", Kind: KindDirective, Source: SourceSystemd, Category: CatSandbox, Notes: "cgroup eBPF IP filter: addresses dropped unless allowed (IPAddressDeny=)"},
 	{Name: "keyring-mode", Kind: KindDirective, Source: SourceSystemd, Category: CatSandbox, Notes: "a session keyring of the service's own (KeyringMode=)"},

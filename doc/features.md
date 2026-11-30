@@ -432,6 +432,7 @@ a `slinit` row with a TODO note as "unclassified", not as "invented here".
 | `memory-pressure-threshold` | systemd | cgroup |  |
 | `memory-pressure-watch` | systemd | cgroup | slinit arms the PSI trigger and emits an event; systemd's MemoryPressureWatch= is memory-pressure-export |
 | `memory-thp` | systemd | cgroup | systemd MemoryTHP= (v261) |
+| `mount-api-vfs` | systemd | sandbox | systemd MountAPIVFS= (/proc, /dev, /sys and a private /run in a chroot) |
 | `network-namespace-path` | systemd | sandbox | systemd NetworkNamespacePath= (join an existing network namespace) |
 | `no-exec-paths` | systemd | sandbox | systemd NoExecPaths= |
 | `on-failure` | systemd | dependency | start services when this one ends failed, no restart to come (OnFailure=) |

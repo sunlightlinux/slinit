@@ -404,6 +404,10 @@ type ServiceRecord struct {
 	delegate            bool
 	delegateControllers []string
 
+	// mountAPIVFS is mount-api-vfs: with a chroot, the API file systems
+	// in the jail (slinit-runner's mountAPIVFS).
+	mountAPIVFS bool
+
 	// delegateSubgroup is delegate-subgroup: with delegate, the child of
 	// the service's cgroup its main process starts in.
 	delegateSubgroup string
@@ -2534,6 +2538,9 @@ func (sr *ServiceRecord) SetDelegate(on bool, controllers []string) {
 	sr.delegateControllers = controllers
 }
 
+// SetMountAPIVFS sets mount-api-vfs (MountAPIVFS=).
+func (sr *ServiceRecord) SetMountAPIVFS(on bool) { sr.mountAPIVFS = on }
+
 // SetDelegateSubgroup sets delegate-subgroup (DelegateSubgroup=).
 func (sr *ServiceRecord) SetDelegateSubgroup(name string) { sr.delegateSubgroup = name }
 
@@ -3185,6 +3192,7 @@ func (sr *ServiceRecord) ApplyProcessAttrs(params *process.ExecParams) {
 	params.Delegate = sr.delegate && sr.OwnCgroupPath() != ""
 	params.DelegateControllers = sr.delegateControllers
 	params.DelegateSubgroup = sr.delegateSubgroup
+	params.MountAPIVFS = sr.mountAPIVFS
 	params.Pressure = sr.pressureWatches()
 	params.PressureUnset = sr.pressureUnset()
 	params.Rlimits = sr.rlimits

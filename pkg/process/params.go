@@ -234,6 +234,11 @@ type ExecParams struct {
 	Delegate            bool
 	DelegateControllers []string
 
+	// MountAPIVFS is mount-api-vfs (MountAPIVFS=): with Chroot, the
+	// runner mounts /proc, /dev, /sys and a private /run in the jail, in a
+	// mount namespace of its own, before it enters it.
+	MountAPIVFS bool
+
 	// DelegateSubgroup is delegate-subgroup (DelegateSubgroup=): with
 	// Delegate, the main process starts in this child of CgroupPath, so
 	// the delegated cgroup holds no process and its payload can enable

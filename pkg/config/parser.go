@@ -501,6 +501,10 @@ type ServiceDescription struct {
 	// /sys/fs/cgroup/<Slice>/<name>. Cheap way to get cumulative limits
 	// across a family of services without touching each config.
 	Slice string
+	// MountAPIVFS is mount-api-vfs, systemd's MountAPIVFS=: with chroot,
+	// /proc, /dev, /sys and a private /run in the jail.
+	MountAPIVFS bool
+
 	// DelegateSubgroup is delegate-subgroup, systemd's DelegateSubgroup=:
 	// with Delegate, the child of the service's cgroup its main process
 	// starts in.
@@ -1661,6 +1665,12 @@ func applySetting(desc *ServiceDescription, setting, value string, op OperatorTy
 		return setPrivilegedCommand(&desc.PreStopHook, &desc.Privileged.PreStop, setting, value, op, serviceArg)
 	case "chroot":
 		desc.Chroot = expandEnvVars(value, serviceArg)
+	case "mount-api-vfs":
+		b, err := parseBool(value)
+		if err != nil {
+			return fmt.Errorf("mount-api-vfs: %w", err)
+		}
+		desc.MountAPIVFS = b
 	case "lock-file":
 		desc.LockFile = expandEnvVars(value, serviceArg)
 	case "new-session":

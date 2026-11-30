@@ -226,6 +226,8 @@ func run() error {
 		"export LISTEN_PID=<own pid> before exec, for socket-activated services (sd_listen_fds)")
 	chrootDir := fs.String("chroot", "",
 		"enter this directory with chroot(2) after the sandbox and hardening setup, before the credential drop")
+	mountAPIFS := fs.Bool("mount-api-vfs", false,
+		"with --chroot, mount /proc, /dev, /sys and a private /run in the jail, in a mount namespace of its own")
 	chdirDir := fs.String("chdir", "",
 		"the service's working directory, entered after the credential drop (inside the jail with --chroot)")
 	argv0 := fs.String("argv0", "",
@@ -424,6 +426,11 @@ func run() error {
 		// Everything read from /proc or /sys after this point would come
 		// from the jail; read what is needed now.
 		primeLastCap()
+		if *mountAPIFS {
+			if err := mountAPIVFS(*chrootDir); err != nil {
+				return err
+			}
+		}
 		if err := unix.Chroot(*chrootDir); err != nil {
 			return fmt.Errorf("chroot %s: %w", *chrootDir, err)
 		}

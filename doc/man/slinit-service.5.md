@@ -455,6 +455,18 @@ what tells you the oldest slinit your configuration will run on. See
     jail's, and the service refuses to load. With a sandbox option set,
     the jail is entered by slinit-runner, after its own setup.
 
+**mount-api-vfs**=*yes*|*no* (since 4.9.0)
+:   With **chroot**, mount the API file systems in the jail before the
+    service enters it: a procfs of its own on */proc*, the host's */dev*
+    and */sys* bound in, and an empty tmpfs on */run* (size 20%, as
+    systemd's), all in a mount namespace of the service's own, so the
+    host sees none of them: systemd's **MountAPIVFS=**. The mount points
+    are created when missing; one that is a symbolic link is refused, so
+    a user who can write the jail cannot make a mount land on a host
+    directory. Without **chroot** it does nothing (**slinit-check**
+    warns). Defaults to *no*; the unit converter turns it on for a unit
+    with **RootDirectory=**, as systemd does.
+
 **new-session**=*yes*|*no*
 :   Place the service in a new POSIX session (`setsid`).
 

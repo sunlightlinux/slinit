@@ -240,6 +240,7 @@ var BuiltinDirectives = []string{
 	"memory-pressure-watch",
 	"memory-thp",
 	"mlockall",
+	"mount-api-vfs",
 	"namespace-cgroup",
 	"namespace-gid-map",
 	"namespace-ipc",

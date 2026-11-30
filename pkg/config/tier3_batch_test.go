@@ -187,3 +187,13 @@ func TestParseDelegateSubgroup(t *testing.T) {
 		}
 	}
 }
+
+func TestParseMountAPIVFS(t *testing.T) {
+	desc, err := parseServiceContent("type = process\ncommand = /bin/true\nchroot = /srv/j\nmount-api-vfs = yes\n", "p")
+	if err != nil || !desc.MountAPIVFS {
+		t.Fatalf("%v %v", desc, err)
+	}
+	if _, err := parseServiceContent("type = process\ncommand = /bin/true\nmount-api-vfs = maybe\n", "p"); err == nil {
+		t.Error("a bad boolean was accepted")
+	}
+}

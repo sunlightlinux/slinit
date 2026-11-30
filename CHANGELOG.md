@@ -26,6 +26,17 @@ verified with `git tag -v`.
 
 ### Added
 
+- **`mount-api-vfs`**: systemd's `MountAPIVFS=`. A chrooted service
+  with it finds `/proc` (its own procfs), `/dev` and `/sys` (the host's,
+  bound in) and an empty, private `/run` in its jail, mounted by
+  slinit-runner in a mount namespace of the service's own, so the host
+  sees none of them. A mount point in the jail that is a symbolic link is
+  refused rather than followed: a service's user who can write the jail
+  cannot have a mount land on a host directory. The unit converter maps
+  it, and, as systemd does, turns it on for a unit with `RootDirectory=`
+  that does not say otherwise; slinit-check warns about it without
+  `chroot`.
+
 - **`delegate-subgroup`**: systemd's `DelegateSubgroup=`. With `delegate`,
   the main process starts in the named child of the service's cgroup,
   which slinit creates and hands to the service's user as it does the

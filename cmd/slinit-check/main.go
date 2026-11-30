@@ -281,6 +281,10 @@ func main() {
 		warnings += checkJobTimeoutAction(desc, name)
 		warnings += checkReloadPost(desc, name)
 		warnings += checkDelegateSubgroup(desc, name)
+		if desc.MountAPIVFS && desc.Chroot == "" {
+			fmt.Fprintf(os.Stderr, "  WARNING [%s]: mount-api-vfs does nothing without chroot\n", name)
+			warnings++
+		}
 		warnings += checkPressureExport(desc, name)
 		warnings += checkNoExec(desc, name)
 		warnings += checkNetnsSockets(desc, name)
