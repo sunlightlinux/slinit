@@ -416,9 +416,9 @@ slinit-tmpfiles --create --boot  # systemd-tmpfiles' boot form
 slinit-tmpfiles --dry-run
 ```
 
-Every tmpfiles.d line type is handled but **k**/**K** (file
-capabilities): files, directories, symlinks, copies, device nodes and
-FIFOs, file attributes, ACLs and extended attributes, with the type
+Every tmpfiles.d line type is handled: files, directories, symlinks,
+copies, device nodes and FIFOs, file attributes, ACLs, extended
+attributes and file capabilities, with the type
 modifiers and %-specifiers (since 4.6.0).
 
 ### slinit-logouthookd

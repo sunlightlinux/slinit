@@ -56,6 +56,8 @@ func FuzzTmpfilesParseLine(f *testing.F) {
 	f.Add("e /tmp - - - 10d")
 	f.Add("q /var/lib/machines 0700 - - -")
 	f.Add("d /run/%Y")
+	f.Add("k /usr/bin/ping - - - - cap_net_raw+ep")
+	f.Add("k+ /x - - - - cap_setuid-eip cap_chown=p rootuid=100000")
 	f.Add("d- /path 0755 root root -") // - suffix
 
 	f.Fuzz(func(t *testing.T, data string) {

@@ -13,7 +13,7 @@ slinit-tmpfiles - declarative /run and /var bootstrap
 # DESCRIPTION
 
 **slinit-tmpfiles** applies **systemd-tmpfiles.d**(5) directives — every
-line type but **k**/**K** (since 4.6.0; a subset before) — to create and
+line type (since 4.6.0; a subset before) — to create and
 adjust files, directories, symlinks, nodes, attributes and ACLs on
 volatile filesystems (*/run*, */tmp*) or persistent ones (*/var*). Reads config from */etc/tmpfiles.d/\*.conf*,
 */run/tmpfiles.d/\*.conf* and */usr/lib/tmpfiles.d/\*.conf* by
@@ -179,8 +179,20 @@ Supported types:
     everything below a directory. A file system that refuses the
     namespace skips the line. A value cannot contain a space.
 
-**k**, **K** (file capabilities) and globs in *PATH* are not supported;
-such a line is an error.
+**k** *path* — — — — *CAPS*, **K** (since 4.6.0)
+:   Set file capabilities, as **setcap**(8): *CAPS* in the
+    **cap_text_formats**(7) form (*cap_net_raw+ep*,
+    *cap_chown,cap_kill=p*, *all=*), and tmpfiles.d's *rootuid=N* for a
+    user namespace's root. **k** starts from no capabilities, **k+** from
+    the file's own; **K** goes through every regular file below a
+    directory. Only regular files, never through a symlink, never a
+    hard-linked file while *fs.protected\_hardlinks* is off. A file has
+    one effective bit, so the effective set must be all of the permitted
+    and inheritable sets or none; an empty result removes the
+    capabilities. Written as the kernel's *security.capability* xattr
+    (checked byte for byte against libcap's).
+
+Globs in *PATH* are not supported.
 
 # OPTIONS
 
