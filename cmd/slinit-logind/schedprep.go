@@ -66,12 +66,20 @@ func (m *manager) runScheduledPrepare(gen uint64, verb string, at time.Time, que
 	}
 	m.mu.Lock()
 	busy := m.preparingForShutdown || m.sleeping
+	sleeping := m.sleeping
 	if !busy {
 		m.preparingForShutdown = true
 		m.shutdownType = kind
 	}
 	m.mu.Unlock()
 	if busy {
+		// A sleep under way: try again once it is over (it ends with
+		// the resume), so the shutdown is still announced; bounded by
+		// the backstop past the time. Another shutdown in progress owns
+		// the preparation, and a failed one re-arms this schedule.
+		if sleeping && time.Now().Before(at.Add(backstop)) {
+			m.sched.timer = time.AfterFunc(time.Second, func() { m.runScheduledPrepare(gen, verb, at, query, backstop) })
+		}
 		m.sched.mu.Unlock()
 		return
 	}

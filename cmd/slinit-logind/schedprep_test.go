@@ -167,3 +167,29 @@ func TestClaimDuringSleepKeepsTheSchedule(t *testing.T) {
 		t.Error("the schedule lost its warning to a refused shutdown")
 	}
 }
+
+// When the warning's time comes during a sleep, the handshake retries
+// and announces the shutdown once the sleep is over.
+func TestScheduledPrepareRetriesAfterSleep(t *testing.T) {
+	at := time.Now().Add(time.Minute)
+	old := queryScheduledFn
+	queryScheduledFn = func() (ScheduledShutdown, bool) {
+		return ScheduledShutdown{Type: "reboot", USec: uint64(at.UnixMicro())}, true
+	}
+	m := &manager{inhibitors: newInhibitRegistry()}
+	t.Cleanup(func() { m.cancelScheduledPrepare(); queryScheduledFn = old })
+	m.buttons = defaultButtonConfig()
+	m.buttons.InhibitDelayMax = 2 * time.Minute
+	m.mu.Lock()
+	m.sleeping = true
+	m.mu.Unlock()
+	m.armScheduledPrepare("reboot", at)
+	time.Sleep(300 * time.Millisecond)
+	if p, _ := m.preparingForShutdownNow(); p {
+		t.Fatal("announced during the sleep")
+	}
+	m.mu.Lock()
+	m.sleeping = false
+	m.mu.Unlock()
+	waitUntil(t, 3*time.Second, "the announcement after the sleep", func() bool { p, _ := m.preparingForShutdownNow(); return p })
+}

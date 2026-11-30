@@ -1178,6 +1178,11 @@ func main() {
 		fmt.Fprintf(os.Stderr, "slinit-logind: registered as %s at %s\n", busName, objPath)
 	}
 
+	// A shutdown PID 1 already has scheduled (by a slinit-logind that
+	// restarted since, or slinitctl shutdown) is announced at its time
+	// too: the handshake timer is this daemon's, so it is set again.
+	m.rearmScheduledFromPID1()
+
 	// systemd1-compat stub — hosts org.freedesktop.systemd1 on the
 	// same connection so gnome-session-binary and gdm-x-session can
 	// complete their startup handshake. Fails soft: if the name is
