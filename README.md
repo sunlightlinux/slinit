@@ -111,8 +111,8 @@ summarises them by topic.
 | **Lifecycle** | SIGTERM with per-service timeout then SIGKILL, restart policies with rate limiting and smooth recovery, `normal-exit` codes, pause/continue, pinning |
 | **Activation** | explicit, dependency-driven, socket activation (`LISTEN_FDS`, Unix/TCP/UDP, `SO_REUSEPORT`), path activation via inotify, calendar and monotonic timers (`slinitctl list-timers`), on-demand (lazy) socket activation |
 | **Readiness** | `pipefd`/`pipevar` protocol, `ready-check-command` polling, D-Bus name readiness, `sd_notify` |
-| **Isolation & hardening** | filesystem sandbox (`private-tmp`, `private-devices`, `protect-system`, bind/read-only/inaccessible paths), seccomp with systemd's syscall groups, the `restrict-*` and `protect-*` clusters, eBPF device and IP filters on the service's cgroup, AppArmor/SELinux/SMACK transitions, capabilities, securebits — all fail-closed |
-| **Resources** | cgroup v2 limits and weights, slices and delegation, nice, ioprio, oom-score-adj, rlimits, CPU affinity, PSI pressure watches |
+| **Isolation & hardening** | filesystem sandbox (`private-tmp`, `private-devices`, `protect-system`, bind/read-only/inaccessible/no-exec paths), joining an existing network or IPC namespace, seccomp with systemd's syscall groups, the `restrict-*` and `protect-*` clusters, eBPF device and IP filters on the service's cgroup, AppArmor/SELinux/SMACK transitions, capabilities, securebits — all fail-closed |
+| **Resources** | cgroup v2 limits and weights (per-device io limits included, the device resolved at start), changed live with `slinitctl set-property`, slices and delegation, nice, ioprio, oom-score-adj, rlimits, CPU affinity, PSI pressure watches |
 | **Logging** | in-memory buffers, files with rotation/filtering/processors, consumer pipes, catch-all early-boot logger, `/dev/log` served into the journal for syslog(3) clients, a full journal pipeline (`slinit-journalctl`: all 28 short and 70/72 long options of systemd v262's, FSS-sealed binary format, namespaces, message catalog) |
 | **Control** | binary protocol over a Unix socket, goroutine per connection, push notifications for state and environment changes, runtime env and dependency edits, Prometheus metrics endpoint |
 | **PID 1 duties** | console setup, Ctrl+Alt+Del, child subreaper and orphan reaping, four degrees of shutdown haste, soft-reboot, kexec, `switch-root`, hardware watchdog, UPS power events, boot-failure recovery with an interactive rescue prompt |
@@ -225,6 +225,8 @@ slinitctl list                          # every loaded service and its state
 slinitctl status myservice              # one service, in detail
 slinitctl is-started myservice          # prints the state; exit 0 iff started
 slinitctl graph                         # dependency graph, Graphviz DOT
+slinitctl list-dependencies myservice   # what it needs, as a tree with state marks
+slinitctl list-unit-files               # the descriptions on disk: enabled / disabled / masked
 
 # Lifecycle
 slinitctl start|stop|restart myservice
@@ -233,12 +235,15 @@ slinitctl once myservice                 # start with restart=never (until reloa
 slinitctl signal HUP myservice
 slinitctl pause|continue myservice       # SIGSTOP / SIGCONT
 slinitctl run -- /usr/bin/thing          # transient service (systemd-run analogue)
+slinitctl run -p MemoryMax=500M -p NoExecPaths=/ -- /usr/bin/thing   # systemd-run's properties work
 
 # Configuration, at runtime
 slinitctl reload myservice               # re-read from disk, no restart
 slinitctl reload-all
 slinitctl unload myservice                # drop a stopped service from memory
 slinitctl enable|disable myservice        # persisted waits-for edge from boot; also starts/stops
+slinitctl mask|unmask myservice           # refuse every start, as systemctl mask
+slinitctl set-property myservice MemoryMax=1G   # resource limits of a running service, now
 slinitctl add-dep|rm-dep myservice waits-for other   # either argument order
 slinitctl setenv myservice KEY=VALUE      # per service; setenv-global for all
 
