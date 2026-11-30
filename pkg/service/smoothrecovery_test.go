@@ -527,3 +527,37 @@ func TestBGStaleRecoveryPollStandsDown(t *testing.T) {
 	set.StopService(a)
 	mustReachState(t, a, StateStopped)
 }
+
+// The same with nothing but the main process holding the pipe: its death
+// is an EOF at once, which the watcher took for a watchdog failure (a
+// miss counted, the service stopped) when it beat the exit handler to
+// queueMu — 26 times in 30 before the fix.
+func TestSmoothRecoveryCrashIsNotAWatchdogMiss(t *testing.T) {
+	set, _ := newTestSet()
+	svc := NewProcessService(set, "smooth-wd-eof")
+	svc.SetCommand([]string{"/bin/sh", "-c",
+		"echo ready >&3; while :; do echo k >&3; sleep 0.1 3>&-; done"})
+	svc.SetReadyNotification(3, "")
+	svc.SetWatchdogTimeout(1 * time.Second)
+	svc.SetSmoothRecovery(true)
+	svc.SetRestartDelay(10 * time.Millisecond)
+	svc.SetStartTimeout(0)
+	set.AddService(svc)
+	set.StartService(svc)
+	if waitForState(t, svc, StateStarted, 2*time.Second) != StateStarted {
+		t.Fatal("not started")
+	}
+	t.Cleanup(func() {
+		set.StopService(svc)
+		waitForState(t, svc, StateStopped, 3*time.Second)
+	})
+	time.Sleep(300 * time.Millisecond)
+	first := lockedPID(set, svc)
+	syscall.Kill(first, syscall.SIGKILL)
+	second := waitForNewPID(set, svc, first, 2*time.Second)
+	time.Sleep(300 * time.Millisecond)
+	if second == 0 || svc.State() != StateStarted || set.WatchdogMisses() != 0 {
+		t.Errorf("crash taken for a watchdog failure: pid %d -> %d, state=%v, misses=%d",
+			first, second, svc.State(), set.WatchdogMisses())
+	}
+}
