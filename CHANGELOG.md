@@ -98,6 +98,52 @@ verified with `git tag -v`.
   and a few hundred inputs. An escaped NUL is refused when unescaping, as
   systemd 263 refuses it.
 
+### Fixed
+
+- **The stop-command and reload-command of a delegated service ran in
+  its cgroup**, which the payload makes an inner node once it enables
+  controllers for its children: the kernel refused the process, and the
+  command never ran. They now run in the `.control` child, as systemd's
+  control processes do.
+
+- **`condition-ac-power`, and slinit-logind's `OnExternalPower` and
+  `HibernateOnACPower=`, now decide AC as systemd does.** Two copies of
+  the check each had their own rule: the condition counted only a
+  *Mains* supply as AC and any battery present as "on battery", so a
+  desktop with a wireless mouse (whose battery the kernel lists) skipped
+  every `condition-ac-power` service; logind counted only *Mains* too, so
+  a laptop charging over USB-C read as on battery. Both now use one port
+  of systemd's on_ac_power: any supply that is not a battery and is
+  online (a USB one while it draws power), batteries only when they are
+  the machine's and discharging, and AC when there is neither.
+
+## [4.9.0] — 2026-11-30
+
+**Session limits, and the checks systemd-logind makes on CreateSession.**
+slinit-logind now applies the resource limits pam_slinit.so and
+pam_systemd send with a session (`MemoryMax`, `TasksMax`, `CPUWeight`,
+`IOWeight`, `RuntimeMaxUSec`) to the session's cgroup, where it had
+accepted and ignored them, and `slinit-loginctl session-status` shows
+the ones that hold. It also writes the session's strings into
+`/run/systemd/sessions` quoted, as systemd does: a newline in one, such
+as a desktop name a misconfigured PAM stack let the user set, could add
+lines of its own to the record polkit reads through sd-login and make
+the session root's and active (see Security). A minor release by
+STABILITY.md: no setting, directive or protocol changes; the control
+protocol stays at version 7. Three behaviour changes to read first, all
+in slinit-logind and all systemd-logind's own: `CreateSession` refuses
+what systemd-logind refuses (a type or class outside systemd's tables,
+class `none`, a desktop with a quote, backslash or control character,
+an unregistered seat, a VT number out of range for the seat, uid -1 or
+65535, PID 1 or the daemon as leader); a property it does not know, or
+a value out of systemd's range, is refused rather than ignored
+(pam_slinit then opens the session without the limits); and limits a
+PAM stack sets now hold. slpam 1.13.0's end-to-end suite and elogind
+252's own `pam_elogind.so` get a session against it in every case they
+make.
+
+### Added
+
 - **slinit-logind applies a session's resource limits.** The
   `properties` array of `CreateSession` and `CreateSessionWithPIDFD`,
   which pam_slinit.so and pam_systemd fill from `systemd.memory_max`,
@@ -142,25 +188,6 @@ verified with `git tag -v`.
   `none` refused), the desktop with `string_is_safe()`, the seat by name
   and registration (`NoSuchSeat`), the VT number against the seat, the
   uid and pid 1. slinit-logind(8), "SESSION LIFETIME".
-
-### Fixed
-
-- **The stop-command and reload-command of a delegated service ran in
-  its cgroup**, which the payload makes an inner node once it enables
-  controllers for its children: the kernel refused the process, and the
-  command never ran. They now run in the `.control` child, as systemd's
-  control processes do.
-
-- **`condition-ac-power`, and slinit-logind's `OnExternalPower` and
-  `HibernateOnACPower=`, now decide AC as systemd does.** Two copies of
-  the check each had their own rule: the condition counted only a
-  *Mains* supply as AC and any battery present as "on battery", so a
-  desktop with a wireless mouse (whose battery the kernel lists) skipped
-  every `condition-ac-power` service; logind counted only *Mains* too, so
-  a laptop charging over USB-C read as on battery. Both now use one port
-  of systemd's on_ac_power: any supply that is not a battery and is
-  online (a USB one while it draws power), batteries only when they are
-  the machine's and discharging, and AC when there is neither.
 
 ## [4.8.0] — 2026-11-30
 
