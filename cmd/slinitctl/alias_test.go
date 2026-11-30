@@ -53,3 +53,23 @@ func TestKillArgs(t *testing.T) {
 		}
 	}
 }
+
+// show -p/--value/-P, as systemctl show.
+func TestShowFilter(t *testing.T) {
+	body := "Id=sshd\nState=STARTED\nMainPID=42\n"
+	for args, want := range map[string]string{
+		"sshd":                          body,
+		"-p State sshd":                 "State=STARTED\n",
+		"--property=State,MainPID sshd": "State=STARTED\nMainPID=42\n",
+		"-P MainPID sshd":               "42\n",
+		"-pState --value sshd":          "STARTED\n",
+	} {
+		f, rest := parseShowArgs(strings.Fields(args))
+		if len(rest) != 1 || rest[0] != "sshd" {
+			t.Errorf("%s: rest %v", args, rest)
+		}
+		if got := f.apply(body); got != want {
+			t.Errorf("%s: %q, want %q", args, got, want)
+		}
+	}
+}

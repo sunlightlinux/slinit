@@ -322,13 +322,17 @@ the service's process group, systemctl's *\--kill-whom=all*;
     (since 4.6.0; **show** has them as *StatusText=*, *StatusErrno=* and
     *StatusBusError=*).
 
-**show** [**-l**] *service*
+**show** [**-l**] [**-p** *NAME*[,*NAME*]] [**\--value**] [**-P** *NAME*] *service*
 :   Dump the service's full configuration and live state as
     *Key=Value* lines, one per line, in the manner of **systemctl
     show**. Fields are grouped semantically — identity, state,
     timestamps, restart, kill, cgroup, security, dependencies, exec —
     rather than alphabetically, so a naked **show** reads top to
     bottom like a unit dump. Unset optional fields are omitted.
+
+    **-p**/**\--property** keeps the named keys, **\--value** prints
+    the values alone and **-P** *NAME* is both, as **systemctl show** has
+    them (since 4.6.0): `slinitctl show -P MainPID sshd`.
 
     This is the machine-readable surface: parse it with `awk -F=` or
     `grep '^Key='`, by key and never by line number. Keys are not

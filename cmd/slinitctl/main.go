@@ -345,8 +345,9 @@ doneFlags:
 		if showLong {
 			fmt.Fprintln(os.Stderr, "slinitctl: warning: `show` already renders every field; -l/--long is a no-op here")
 		}
+		filter, showArgs := parseShowArgs(showArgs)
 		err = requireServiceArg(showArgs, func(name string) error {
-			return cmdShow(conn, name)
+			return cmdShow(conn, name, filter)
 		})
 	case "clean":
 		err = cmdClean(conn, cmdArgs, os.Stdout)
@@ -2557,7 +2558,70 @@ func fetchSkipped(conn net.Conn, handle uint32) (bool, string) {
 	return skipped, reason
 }
 
-func cmdShow(conn net.Conn, name string) error {
+// showFilter is show's -p/--property and --value, as systemctl show's.
+type showFilter struct {
+	props []string // keys to print; all when empty
+	value bool     // the values alone
+}
+
+// parseShowArgs takes -p NAME[,NAME], -pNAME, --property=NAME,
+// --property NAME, -P NAME (--value -p NAME) and --value out of show's
+// arguments.
+func parseShowArgs(args []string) (showFilter, []string) {
+	var f showFilter
+	var rest []string
+	add := func(v string) {
+		for _, p := range strings.Split(v, ",") {
+			if p != "" {
+				f.props = append(f.props, p)
+			}
+		}
+	}
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case (a == "-p" || a == "--property" || a == "-P") && i+1 < len(args):
+			add(args[i+1])
+			f.value = f.value || a == "-P"
+			i++
+		case strings.HasPrefix(a, "--property="):
+			add(strings.TrimPrefix(a, "--property="))
+		case strings.HasPrefix(a, "-p") && len(a) > 2:
+			add(a[2:])
+		case strings.HasPrefix(a, "-P") && len(a) > 2:
+			add(a[2:])
+			f.value = true
+		case a == "--value":
+			f.value = true
+		default:
+			rest = append(rest, a)
+		}
+	}
+	return f, rest
+}
+
+// apply keeps the Key=value lines f asks for, in the order show prints
+// them; with value set, only the values.
+func (f showFilter) apply(body string) string {
+	if len(f.props) == 0 && !f.value {
+		return body
+	}
+	var b strings.Builder
+	for _, line := range strings.Split(strings.TrimRight(body, "\n"), "\n") {
+		k, v, ok := strings.Cut(line, "=")
+		if !ok || (len(f.props) > 0 && !slices.Contains(f.props, k)) {
+			continue
+		}
+		if f.value {
+			b.WriteString(v + "\n")
+		} else {
+			b.WriteString(line + "\n")
+		}
+	}
+	return b.String()
+}
+
+func cmdShow(conn net.Conn, name string, f showFilter) error {
 	handle, err := loadServiceHandle(conn, name)
 	if err != nil {
 		return err
@@ -2573,7 +2637,8 @@ func cmdShow(conn net.Conn, name string) error {
 		return fmt.Errorf("show: unexpected reply %d", rply)
 	}
 	body := string(payload)
-	fmt.Print(body)
+	var out strings.Builder
+	out.WriteString(body)
 
 	// Live cgroup v2 accounting — reads at request time so counters
 	// reflect the moment the operator asked. Resolves the path from
@@ -2582,8 +2647,9 @@ func cmdShow(conn net.Conn, name string) error {
 	// output when the service has no cgroup or the counters are
 	// unreadable (permission, cgroup v1, sysfs not populated yet).
 	if cg := resolveCgroupPath(conn, handle, body); cg != "" {
-		printCgroupAccounting(cg)
+		printCgroupAccounting(&out, cg)
 	}
+	fmt.Print(f.apply(out.String()))
 	return nil
 }
 
@@ -2635,44 +2701,44 @@ func resolveCgroupPath(conn net.Conn, handle uint32, showBody string) string {
 // surfaces from the unified cgroup hierarchy. Each file is best-effort:
 // missing files on older kernels or unrooted controllers silently
 // skip the associated key rather than emitting error noise.
-func printCgroupAccounting(cg string) {
+func printCgroupAccounting(w io.Writer, cg string) {
 	// Memory
 	if v := readCgroupUint(cg + "/memory.current"); v != "" {
-		fmt.Println("MemoryCurrent=" + v)
+		fmt.Fprintln(w, "MemoryCurrent="+v)
 	}
 	if v := readCgroupUint(cg + "/memory.peak"); v != "" {
-		fmt.Println("MemoryPeak=" + v)
+		fmt.Fprintln(w, "MemoryPeak="+v)
 	}
 	if v := readCgroupUint(cg + "/memory.swap.current"); v != "" {
-		fmt.Println("MemorySwapCurrent=" + v)
+		fmt.Fprintln(w, "MemorySwapCurrent="+v)
 	}
 	if v := readCgroupUint(cg + "/memory.swap.peak"); v != "" {
-		fmt.Println("MemorySwapPeak=" + v)
+		fmt.Fprintln(w, "MemorySwapPeak="+v)
 	}
 	// CPU — cpu.stat is flat "key value" lines; usage_usec is what
 	// systemd reports as CPUUsageNSec (× 1000).
 	if kv := readCgroupFlat(cg + "/cpu.stat"); kv != nil {
 		if usec, ok := kv["usage_usec"]; ok {
-			fmt.Println("CPUUsageNSec=" + mulString(usec, 1000))
+			fmt.Fprintln(w, "CPUUsageNSec="+mulString(usec, 1000))
 		}
 		if v, ok := kv["user_usec"]; ok {
-			fmt.Println("CPUUserNSec=" + mulString(v, 1000))
+			fmt.Fprintln(w, "CPUUserNSec="+mulString(v, 1000))
 		}
 		if v, ok := kv["system_usec"]; ok {
-			fmt.Println("CPUSystemNSec=" + mulString(v, 1000))
+			fmt.Fprintln(w, "CPUSystemNSec="+mulString(v, 1000))
 		}
 	}
 	// Tasks (thread groups + threads); pids.current when the pids
 	// controller is enabled, else count entries in cgroup.procs.
 	if v := readCgroupUint(cg + "/pids.current"); v != "" {
-		fmt.Println("TasksCurrent=" + v)
+		fmt.Fprintln(w, "TasksCurrent="+v)
 	} else if b, err := os.ReadFile(cg + "/cgroup.procs"); err == nil {
-		fmt.Printf("TasksCurrent=%d\n", len(strings.Fields(string(b))))
+		fmt.Fprintf(w, "TasksCurrent=%d\n", len(strings.Fields(string(b))))
 	}
 	// OOM events — memory.events has "oom_kill N" among its lines.
 	if kv := readCgroupFlat(cg + "/memory.events"); kv != nil {
 		if v, ok := kv["oom_kill"]; ok {
-			fmt.Println("OOMKills=" + v)
+			fmt.Fprintln(w, "OOMKills="+v)
 		}
 	}
 	// I/O — io.stat is one line per device: "MAJ:MIN rbytes=… wbytes=…".
@@ -2702,10 +2768,10 @@ func printCgroupAccounting(cg string) {
 			}
 		}
 		if rb > 0 || wb > 0 || ro > 0 || wo > 0 {
-			fmt.Printf("IOReadBytes=%d\n", rb)
-			fmt.Printf("IOWriteBytes=%d\n", wb)
-			fmt.Printf("IOReadOperations=%d\n", ro)
-			fmt.Printf("IOWriteOperations=%d\n", wo)
+			fmt.Fprintf(w, "IOReadBytes=%d\n", rb)
+			fmt.Fprintf(w, "IOWriteBytes=%d\n", wb)
+			fmt.Fprintf(w, "IOReadOperations=%d\n", ro)
+			fmt.Fprintf(w, "IOWriteOperations=%d\n", wo)
 		}
 	}
 }

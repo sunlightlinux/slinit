@@ -161,6 +161,9 @@ to read first: block inhibitor locks now bind root's logind calls too
   `--mode=delay`, the command is sent the signal when logind announces
   the sleep or shutdown it delays, so a backup can wind down and let the
   operation go ahead instead of holding it to `InhibitDelayMaxSec`.
+- **`slinitctl show -p NAME`, `--value`, `-P NAME`**, systemctl show's
+  filters (`slinitctl show -P MainPID sshd`), and `slinitctl kill [-s
+  SIG]` as `signal`.
 - **slinitctl takes more systemctl verbs**: `reload-or-restart`,
   `try-reload-or-restart` (and `force-reload`), `set-environment`,
   `unset-environment`, and `daemon-reload`, `show-environment`,

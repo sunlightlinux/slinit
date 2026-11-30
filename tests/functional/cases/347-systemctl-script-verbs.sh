@@ -43,6 +43,9 @@ fi
 
 out=$(slinitctl --system is-active --quiet zz347 2>&1); rc=$?
 assert_eq "$rc:$out" "0:" "is-active --quiet after the verb: exit 0, no output"
+assert_eq "$(slinitctl --system show -P State zz347 2>&1)" "STARTED" "show -P State prints the value alone (4.6.0)"
+assert_eq "$(slinitctl --system show -p State --value zz347 2>&1)" "STARTED" "show -p State --value (4.6.0)"
+assert_eq "$(slinitctl --system kill -s CONT zz347 >/dev/null 2>&1; echo rc=$?)" "rc=0" "kill -s CONT is taken as signal (4.6.0)"
 slinitctl --system stop zz347 > /dev/null 2>&1
 slinitctl --system is-active --quiet zz347 > /dev/null 2>&1
 assert_eq "$?" "1" "is-active of a stopped service exits 1"
