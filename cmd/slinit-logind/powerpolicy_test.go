@@ -100,7 +100,7 @@ func TestActiveLocalUserMayPowerOffButNotHalt(t *testing.T) {
 	if got, _ := w.m.CanHalt(a); got != "no" {
 		t.Errorf("CanHalt = %q, want no", got)
 	}
-	if !denied(w.m.Halt(a, false)) || !denied(w.m.HaltWithFlags(a, 0)) {
+	if !denied(w.m.Halt(a, false)) || !denied(w.m.HaltWithFlags(a, dbus.Message{}, 0)) {
 		t.Error("Halt from a user must be refused")
 	}
 }
@@ -394,7 +394,7 @@ func TestPowerPolkitRefusals(t *testing.T) {
 		t.Errorf("challenge, not interactive: %v", err)
 	}
 	f.asked = nil
-	_ = w.m.HaltWithFlags(a, sdLogindInteractive)
+	_ = w.m.HaltWithFlags(a, dbus.Message{}, sdLogindInteractive)
 	if len(f.asked) != 1 || f.asked[0] != "org.freedesktop.login1.halt (interactive)" {
 		t.Errorf("HaltWithFlags(INTERACTIVE) asked %v", f.asked)
 	}
@@ -520,14 +520,14 @@ func TestEveryPowerMethodPassesInteractive(t *testing.T) {
 		return 0
 	}
 	withFlags := map[string]func(uint64) *dbus.Error{
-		"PowerOffWithFlags":             func(f uint64) *dbus.Error { return w.m.PowerOffWithFlags(a, f) },
-		"RebootWithFlags":               func(f uint64) *dbus.Error { return w.m.RebootWithFlags(a, f) },
-		"HaltWithFlags":                 func(f uint64) *dbus.Error { return w.m.HaltWithFlags(a, f) },
-		"SuspendWithFlags":              func(f uint64) *dbus.Error { return w.m.SuspendWithFlags(a, f) },
-		"HibernateWithFlags":            func(f uint64) *dbus.Error { return w.m.HibernateWithFlags(a, f) },
-		"HybridSleepWithFlags":          func(f uint64) *dbus.Error { return w.m.HybridSleepWithFlags(a, f) },
-		"SuspendThenHibernateWithFlags": func(f uint64) *dbus.Error { return w.m.SuspendThenHibernateWithFlags(a, f) },
-		"Sleep":                         func(f uint64) *dbus.Error { return w.m.Sleep(a, f) },
+		"PowerOffWithFlags":             func(f uint64) *dbus.Error { return w.m.PowerOffWithFlags(a, dbus.Message{}, f) },
+		"RebootWithFlags":               func(f uint64) *dbus.Error { return w.m.RebootWithFlags(a, dbus.Message{}, f) },
+		"HaltWithFlags":                 func(f uint64) *dbus.Error { return w.m.HaltWithFlags(a, dbus.Message{}, f) },
+		"SuspendWithFlags":              func(f uint64) *dbus.Error { return w.m.SuspendWithFlags(a, dbus.Message{}, f) },
+		"HibernateWithFlags":            func(f uint64) *dbus.Error { return w.m.HibernateWithFlags(a, dbus.Message{}, f) },
+		"HybridSleepWithFlags":          func(f uint64) *dbus.Error { return w.m.HybridSleepWithFlags(a, dbus.Message{}, f) },
+		"SuspendThenHibernateWithFlags": func(f uint64) *dbus.Error { return w.m.SuspendThenHibernateWithFlags(a, dbus.Message{}, f) },
+		"Sleep":                         func(f uint64) *dbus.Error { return w.m.Sleep(a, dbus.Message{}, f) },
 	}
 	for _, interactive := range []bool{false, true} {
 		check := func(name string, err *dbus.Error) {
@@ -577,10 +577,10 @@ func TestSkipInhibitorsReachesSleep(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer lock.Close()
-	if err := w.m.SuspendWithFlags(root, 0); err == nil {
+	if err := w.m.SuspendWithFlags(root, dbus.Message{}, 0); err == nil {
 		t.Error("suspend went through a sleep block lock without the skip flag")
 	}
-	if err := w.m.SuspendWithFlags(root, sdLogindSkipInhibitors); err != nil {
+	if err := w.m.SuspendWithFlags(root, dbus.Message{}, sdLogindSkipInhibitors); err != nil {
 		t.Errorf("suspend with SKIP_INHIBITORS as root: %v", err)
 	}
 
@@ -630,13 +630,13 @@ func TestBlockWeak(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer lock.Close()
-	if err := w.m.SuspendWithFlags(root, 0); err != nil {
+	if err := w.m.SuspendWithFlags(root, dbus.Message{}, 0); err != nil {
 		t.Errorf("root past a block-weak lock: %v", err)
 	}
 	w.m.mu.Lock()
 	w.m.sleeping = false
 	w.m.mu.Unlock()
-	if err := w.m.SuspendWithFlags(root, sdLogindRootCheckInhibitors); !blockedByLock(err) {
+	if err := w.m.SuspendWithFlags(root, dbus.Message{}, sdLogindRootCheckInhibitors); !blockedByLock(err) {
 		t.Errorf("root with ROOT_CHECK past a block-weak lock: %v", err)
 	}
 	if in, strong := w.m.inhibitors.blockedFor("sleep", 1000); in != nil || strong {
@@ -650,5 +650,25 @@ func TestBlockWeak(t *testing.T) {
 	}
 	if got := w.m.inhibitors.inhibitedClasses("block-weak"); got != "sleep" {
 		t.Errorf("BlockWeakInhibited = %q", got)
+	}
+}
+
+// The *WithFlags calls take interactivity from the message header, as
+// systemd's do: GNOME, KDE and gdm set ALLOW_INTERACTIVE_AUTHORIZATION
+// there, not bit 63 of the flags.
+func TestWithFlagsReadsTheHeader(t *testing.T) {
+	w := newPowerWorld(t, 2)
+	w.session(SessionRecord{ID: "c2", UserID: 1000, SeatID: "seat0", VTNr: 2})
+	a := w.caller(":1.a", 1000, 10, "c2")
+	f := w.polkitd(func(string) (bool, bool, error) { return false, true, nil })
+	msg := dbus.Message{Flags: dbus.FlagAllowInteractiveAuthorization}
+	_ = w.m.HaltWithFlags(a, msg, 0)
+	if len(f.asked) == 0 || !strings.HasSuffix(f.asked[0], "(interactive)") {
+		t.Errorf("header's interactive flag not passed to polkit: %v", f.asked)
+	}
+	f.asked = nil
+	_ = w.m.HaltWithFlags(a, dbus.Message{}, 0)
+	if len(f.asked) == 0 || strings.HasSuffix(f.asked[0], "(interactive)") {
+		t.Errorf("without the header flag: %v", f.asked)
 	}
 }

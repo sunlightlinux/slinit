@@ -108,9 +108,9 @@ func TestMethodsRefuseOtherUsers(t *testing.T) {
 
 	refused := map[string]*dbus.Error{
 		"PowerOff":                     m.PowerOff(alice, false),
-		"RebootWithFlags":              m.RebootWithFlags(alice, 0),
+		"RebootWithFlags":              m.RebootWithFlags(alice, dbus.Message{}, 0),
 		"Suspend":                      m.Suspend(alice, false),
-		"Sleep":                        m.Sleep(alice, 0),
+		"Sleep":                        m.Sleep(alice, dbus.Message{}, 0),
 		"LockSessions":                 m.LockSessions(alice),
 		"TerminateSeat":                m.TerminateSeat(alice, "seat0"),
 		"SetUserLinger(self)":          m.SetUserLinger(alice, 1000, true, false),
@@ -211,7 +211,7 @@ func TestCanAnswersMatchTheAction(t *testing.T) {
 		{"Hibernate", m.CanHibernate, func(s dbus.Sender) *dbus.Error { return m.Hibernate(s, false) }},
 		{"HybridSleep", m.CanHybridSleep, func(s dbus.Sender) *dbus.Error { return m.HybridSleep(s, false) }},
 		{"SuspendThenHibernate", m.CanSuspendThenHibernate, func(s dbus.Sender) *dbus.Error { return m.SuspendThenHibernate(s, false) }},
-		{"Sleep", m.CanSleep, func(s dbus.Sender) *dbus.Error { return m.Sleep(s, 0) }},
+		{"Sleep", m.CanSleep, func(s dbus.Sender) *dbus.Error { return m.Sleep(s, dbus.Message{}, 0) }},
 	}
 	for _, p := range pairs {
 		for _, who := range []dbus.Sender{alice, bob, ghost} {

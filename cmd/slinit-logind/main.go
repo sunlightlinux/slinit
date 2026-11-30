@@ -568,6 +568,16 @@ func (m *manager) sleepAs(sender dbus.Sender, v sleepVerb, interactive bool) *db
 	return m.sleepFlags(sender, v, boolFlag(interactive))
 }
 
+// withHeader adds SD_LOGIND_INTERACTIVE to flags when the call's header
+// allows interactive authorization, which is how systemd's *WithFlags
+// methods learn it (GNOME, KDE and gdm set the header, not the flag).
+func withHeader(msg dbus.Message, flags uint64) uint64 {
+	if msg.Flags&dbus.FlagAllowInteractiveAuthorization != 0 {
+		flags |= sdLogindInteractive
+	}
+	return flags
+}
+
 func boolFlag(interactive bool) uint64 {
 	if interactive {
 		return sdLogindInteractive
@@ -579,10 +589,9 @@ func boolFlag(interactive bool) uint64 {
 // method_do_shutdown_or_sleep does, and returns the shutdown verb they
 // select: kexec or soft-reboot for a reboot that asks for one. They were
 // all ignored but the interactive bit, so systemctl kexec rebooted
-// normally and --check-inhibitors=no did nothing. Under systemd the
-// interactive bit travels in the message header for these calls; godbus
-// gives a method no header, so it is taken from bit 63 of the flags,
-// which slinit-loginctl sets.
+// normally and --check-inhibitors=no did nothing. The interactive bit
+// travels in the message header for these calls (withHeader), and is
+// taken from bit 63 of the flags as well, which slinit-loginctl sets.
 func powerFlags(verb string, flags uint64) (string, *dbus.Error) {
 	invalid := func(msg string) *dbus.Error {
 		return dbus.NewError("org.freedesktop.DBus.Error.InvalidArgs", []any{msg})
@@ -677,26 +686,26 @@ func (m *manager) SuspendThenHibernate(sender dbus.Sender, interactive bool) *db
 // UnknownMethod and the operator has to drop to a TTY. flags is a
 // bitfield (SD_LOGIND_ROOT_CHECK_INHIBITORS etc.), checked and acted on
 // by powerFlags.
-func (m *manager) PowerOffWithFlags(sender dbus.Sender, flags uint64) *dbus.Error {
-	return m.shutdownFlags(sender, "poweroff", flags)
+func (m *manager) PowerOffWithFlags(sender dbus.Sender, msg dbus.Message, flags uint64) *dbus.Error {
+	return m.shutdownFlags(sender, "poweroff", withHeader(msg, flags))
 }
-func (m *manager) RebootWithFlags(sender dbus.Sender, flags uint64) *dbus.Error {
-	return m.shutdownFlags(sender, "reboot", flags)
+func (m *manager) RebootWithFlags(sender dbus.Sender, msg dbus.Message, flags uint64) *dbus.Error {
+	return m.shutdownFlags(sender, "reboot", withHeader(msg, flags))
 }
-func (m *manager) HaltWithFlags(sender dbus.Sender, flags uint64) *dbus.Error {
-	return m.shutdownFlags(sender, "halt", flags)
+func (m *manager) HaltWithFlags(sender dbus.Sender, msg dbus.Message, flags uint64) *dbus.Error {
+	return m.shutdownFlags(sender, "halt", withHeader(msg, flags))
 }
-func (m *manager) SuspendWithFlags(sender dbus.Sender, flags uint64) *dbus.Error {
-	return m.sleepFlags(sender, m.suspendVerb("Suspend"), flags)
+func (m *manager) SuspendWithFlags(sender dbus.Sender, msg dbus.Message, flags uint64) *dbus.Error {
+	return m.sleepFlags(sender, m.suspendVerb("Suspend"), withHeader(msg, flags))
 }
-func (m *manager) HibernateWithFlags(sender dbus.Sender, flags uint64) *dbus.Error {
-	return m.sleepFlags(sender, sleepVerb{method: "Hibernate", state: "disk"}, flags)
+func (m *manager) HibernateWithFlags(sender dbus.Sender, msg dbus.Message, flags uint64) *dbus.Error {
+	return m.sleepFlags(sender, sleepVerb{method: "Hibernate", state: "disk"}, withHeader(msg, flags))
 }
-func (m *manager) HybridSleepWithFlags(sender dbus.Sender, flags uint64) *dbus.Error {
-	return m.sleepFlags(sender, sleepVerb{method: "HybridSleep", state: "hybrid"}, flags)
+func (m *manager) HybridSleepWithFlags(sender dbus.Sender, msg dbus.Message, flags uint64) *dbus.Error {
+	return m.sleepFlags(sender, sleepVerb{method: "HybridSleep", state: "hybrid"}, withHeader(msg, flags))
 }
-func (m *manager) SuspendThenHibernateWithFlags(sender dbus.Sender, flags uint64) *dbus.Error {
-	return m.sleepFlags(sender, sleepVerb{method: "SuspendThenHibernate", state: sthState}, flags)
+func (m *manager) SuspendThenHibernateWithFlags(sender dbus.Sender, msg dbus.Message, flags uint64) *dbus.Error {
+	return m.sleepFlags(sender, sleepVerb{method: "SuspendThenHibernate", state: sthState}, withHeader(msg, flags))
 }
 
 // Sleep is the systemd 253+ dispatcher — the client asks the daemon
@@ -704,8 +713,8 @@ func (m *manager) SuspendThenHibernateWithFlags(sender dbus.Sender, flags uint64
 // Suspend as the safest default, through the same handshake: it was
 // writing sysfs directly, which made it a third door past the
 // inhibitors and the PrepareForSleep announcement.
-func (m *manager) Sleep(sender dbus.Sender, flags uint64) *dbus.Error {
-	return m.sleepFlags(sender, m.suspendVerb("Sleep"), flags)
+func (m *manager) Sleep(sender dbus.Sender, msg dbus.Message, flags uint64) *dbus.Error {
+	return m.sleepFlags(sender, m.suspendVerb("Sleep"), withHeader(msg, flags))
 }
 func (m *manager) CanSleep(sender dbus.Sender) (string, *dbus.Error) {
 	return m.canAnswer(sender, m.sleepCapability("Sleep"), "Sleep"), nil

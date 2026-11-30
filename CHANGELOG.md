@@ -74,7 +74,9 @@ to read first: block inhibitor locks now bind root's logind calls too
   (an unknown bit is `InvalidArgs`), and `RebootWithFlags` with
   `SD_LOGIND_REBOOT_VIA_KEXEC` or `SD_LOGIND_SOFT_REBOOT` does a kexec or
   a soft reboot; every flag but the interactive one used to be ignored,
-  so `systemctl kexec` rebooted normally. PID 1's own `slinitctl
+  so `systemctl kexec` rebooted normally; they now also take polkit's
+  interactivity from the message header, where GNOME, KDE and gdm set
+  it (polkit could not prompt for them). PID 1's own `slinitctl
   shutdown` does not go through logind and is unaffected; `slinitctl
   suspend`, which does, takes `-i` to go past block locks.
 
