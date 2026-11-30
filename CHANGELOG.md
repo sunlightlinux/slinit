@@ -120,6 +120,9 @@ to read first: block inhibitor locks now bind root's logind calls too
   (`restart-steps`, `restart-delay-step`) over, as systemd's resets its
   restart counter: a daemon that recovered need not wait out the grown
   delay at its next failure. Functional case 350.
+- **`slinit-sysctl --prefix`**, systemd-sysctl's: only keys under the
+  prefix, as udev runs it for an interface that appears, so sysctl.d
+  globs reach hot-plugged interfaces.
 - **`slinit-notify --fd`, `--fdname`, `--fdstore-wipe` and `--exec`**,
   systemd-notify's: a shell service can put descriptors in its fd store
   and wipe them, and `slinit-notify --ready --exec ; daemon` reports and

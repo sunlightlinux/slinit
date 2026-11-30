@@ -54,6 +54,7 @@ func main() {
 		createMissing = true
 	}
 
+	keyPrefixes = opts.prefixes
 	paths := opts.files
 	if len(paths) == 0 {
 		paths = discover(sysctlDirs, legacySysctlConf)

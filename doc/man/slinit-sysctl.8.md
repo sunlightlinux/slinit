@@ -100,6 +100,13 @@ managers protect sysctls) is ignored silently (shown under
 :   Emit a one-line summary (**applied=N ignored=M errors=E**) plus
     a line per skipped write to stderr.
 
+**-p**, **\--prefix**=*KEY* (since 4.6.0)
+:   Only the keys under *KEY* (*/net/ipv4/conf/eth0* or
+    *net.ipv4.conf.eth0*), literal or matched by a glob; repeatable. udev
+    runs **systemd-sysctl --prefix=/net/ipv4/conf/$name ...** for an
+    interface that appears, so a glob such as
+    *net.ipv4.conf.\*.rp\_filter* reaches a hot-plugged interface too.
+
 **--root** *DIR*
 :   Prefix *DIR* onto every hardcoded path — the four scan roots,
     the legacy /etc/sysctl.conf, and **/proc/sys**. Values are then

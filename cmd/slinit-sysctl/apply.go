@@ -95,6 +95,22 @@ func writeKey(key, value string) (string, error) {
 	return path, cerr
 }
 
+// keyPrefixes is --prefix (slashed keys, no leading slash); nil for all.
+var keyPrefixes []string
+
+// underKeyPrefixes reports whether key is to be written under --prefix.
+func underKeyPrefixes(key string) bool {
+	if len(keyPrefixes) == 0 {
+		return true
+	}
+	for _, p := range keyPrefixes {
+		if key == p || strings.HasPrefix(key, p+"/") {
+			return true
+		}
+	}
+	return false
+}
+
 // applySpec writes one literal (non-glob) assignment.
 func applySpec(s spec, strict bool) error {
 	path, err := writeKey(s.key, s.value)
@@ -183,6 +199,9 @@ func applyGlob(set *optionSet, s *spec, strict, verbose bool, res *applyResult) 
 	prefix := filepath.Clean(procSysRoot) + "/"
 	for _, m := range matches {
 		key := strings.TrimPrefix(m, prefix)
+		if !underKeyPrefixes(key) {
+			continue
+		}
 		if set.has(key) {
 			if verbose {
 				fmt.Fprintf(os.Stderr, "not setting %s from %s (explicit setting exists)\n", key, s.rawKey)
@@ -242,6 +261,9 @@ func applyFiles(paths []string, strict, verbose bool) *applyResult {
 		}
 		if isGlob(s.key) {
 			applyGlob(set, s, strict, verbose, res)
+			continue
+		}
+		if !underKeyPrefixes(s.key) {
 			continue
 		}
 		record(applySpec(*s, strict), verbose, res)

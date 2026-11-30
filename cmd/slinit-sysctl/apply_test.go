@@ -339,3 +339,25 @@ func TestApplyFilesWriteRefusedIgnored(t *testing.T) {
 		t.Errorf("strict: %s %v", res, res.errors)
 	}
 }
+
+// --prefix: only keys under it, literal or matched by a glob, as udev
+// runs systemd-sysctl for an interface that appears.
+func TestPrefixLimitsKeys(t *testing.T) {
+	setupFakeProc(t)
+	eth := prepKernelKey(t, "net/ipv4/conf/eth9/rp_filter")
+	lo := prepKernelKey(t, "net/ipv4/conf/lo/rp_filter")
+	sw := prepKernelKey(t, "vm/swappiness")
+	conf := filepath.Join(t.TempDir(), "x.conf")
+	os.WriteFile(conf, []byte("net.ipv4.conf.*.rp_filter = 2\nvm.swappiness = 10\n"), 0o644)
+	opts, err := parseArgs([]string{"--prefix=/net/ipv4/conf/eth9"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyPrefixes = opts.prefixes
+	t.Cleanup(func() { keyPrefixes = nil })
+	applyFiles([]string{conf}, false, false)
+	read := func(p string) string { b, _ := os.ReadFile(p); return string(b) }
+	if read(eth) != "2\n" || read(lo) != "0\n" || read(sw) != "0\n" {
+		t.Errorf("eth9=%q lo=%q swappiness=%q; want only eth9 written", read(eth), read(lo), read(sw))
+	}
+}

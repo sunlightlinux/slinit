@@ -10,6 +10,9 @@ type options struct {
 	strict  bool
 	verbose bool
 	root    string
+	// prefixes is --prefix: only keys under these (slashed, no leading
+	// slash), as udev runs systemd-sysctl for an interface that appears.
+	prefixes []string
 }
 
 // parseArgs is the same getopt_long-lite walker as slinit-binfmt.
@@ -52,6 +55,18 @@ func parseArgs(args []string) (options, error) {
 			opts.strict = true
 		case "-v", "--verbose":
 			opts.verbose = true
+		case "-p", "--prefix":
+			v, err := need(name, attached)
+			if err != nil {
+				return opts, err
+			}
+			// /net/ipv4/conf/eth0 or net.ipv4.conf.eth0, as systemd
+			// normalises it.
+			v = strings.Trim(strings.ReplaceAll(v, ".", "/"), "/")
+			if v == "" {
+				return opts, fmt.Errorf("empty --prefix")
+			}
+			opts.prefixes = append(opts.prefixes, v)
 		case "--root":
 			v, err := need(name, attached)
 			if err != nil {
@@ -96,6 +111,8 @@ unless --strict.
 Options:
   -s, --strict     every failed write is an error ('-' prefix included)
   -v, --verbose    print a summary line to stderr; log skipped writes
+  -p, --prefix=KEY only keys under KEY (/net/ipv4/conf/eth0); repeatable,
+                   as udev runs it for an interface that appears
       --root DIR   prefix DIR onto every hardcoded path (test seam)
   -h, --help       this help
   -V, --version    version string
