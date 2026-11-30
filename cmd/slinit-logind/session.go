@@ -265,6 +265,13 @@ func (m *manager) CreateSession(
 		return "", "", "", -1, 0, "", 0, false,
 			dbus.NewError("org.freedesktop.DBus.Error.InvalidArgs", []any{terr.Error()})
 	}
+	// A seat name goes into the libelogind records; one that is not a
+	// seat name (a newline, a blank, a path) is refused, as systemd does.
+	if seatID != "" && !validSeatName(seatID) {
+		return "", "", "", -1, 0, "", 0, false,
+			dbus.NewError("org.freedesktop.login1.NoSuchSeat",
+				[]any{fmt.Sprintf("No seat '%s' known", seatID)})
+	}
 	sessionMu.Lock()
 	defer sessionMu.Unlock()
 
@@ -884,29 +891,24 @@ func writeCompatSessionFile(rec SessionRecord) error {
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "# This is private data. Do not parse.\n")
+	// Every string that came from the caller goes through
+	// writeEnvAssignment (createargs.go), as systemd's session_save()
+	// writes them: a newline in one must not become a line of its own.
 	fmt.Fprintf(&b, "UID=%d\n", rec.UserID)
-	fmt.Fprintf(&b, "USER=%s\n", rec.UserName)
+	writeEnvAssignment(&b, "USER", rec.UserName)
 	fmt.Fprintf(&b, "ACTIVE=%d\n", boolInt(sessionIsActive(rec)))
 	fmt.Fprintf(&b, "STATE=%s\n", sessionState(rec))
 	fmt.Fprintf(&b, "REMOTE=%d\n", boolInt(rec.Remote))
-	if rec.SeatID != "" {
-		fmt.Fprintf(&b, "SEAT=%s\n", rec.SeatID)
-	}
-	if rec.TTY != "" {
-		fmt.Fprintf(&b, "TTY=%s\n", rec.TTY)
-	}
-	if rec.Display != "" {
-		fmt.Fprintf(&b, "DISPLAY=%s\n", rec.Display)
-	}
+	writeEnvAssignment(&b, "SEAT", rec.SeatID)
+	writeEnvAssignment(&b, "TTY", rec.TTY)
+	writeEnvAssignment(&b, "DISPLAY", rec.Display)
 	if rec.VTNr > 0 {
 		fmt.Fprintf(&b, "VTNR=%d\n", rec.VTNr)
 	}
-	fmt.Fprintf(&b, "SERVICE=%s\n", rec.Service)
-	fmt.Fprintf(&b, "TYPE=%s\n", rec.Type)
-	fmt.Fprintf(&b, "CLASS=%s\n", rec.Class)
-	if rec.Desktop != "" {
-		fmt.Fprintf(&b, "DESKTOP=%s\n", rec.Desktop)
-	}
+	writeEnvAssignment(&b, "SERVICE", rec.Service)
+	writeEnvAssignment(&b, "TYPE", rec.Type)
+	writeEnvAssignment(&b, "CLASS", rec.Class)
+	writeEnvAssignment(&b, "DESKTOP", rec.Desktop)
 	fmt.Fprintf(&b, "LEADER=%d\n", rec.LeaderPID)
 	// The creation time, not the write time: this file is rewritten on
 	// every VT switch now, and the session did not start at each one.
@@ -994,14 +996,14 @@ func rewriteCompatAggregates() {
 
 		var u strings.Builder
 		fmt.Fprintf(&u, "# This is private data. Do not parse.\n")
-		fmt.Fprintf(&u, "NAME=%s\n", recs[0].UserName)
+		writeEnvAssignment(&u, "NAME", recs[0].UserName)
 		if len(activeIDs) > 0 {
 			fmt.Fprintf(&u, "STATE=active\n")
 		} else {
 			fmt.Fprintf(&u, "STATE=online\n")
 		}
 		fmt.Fprintf(&u, "STOPPING=no\n")
-		fmt.Fprintf(&u, "RUNTIME=%s\n", recs[0].RuntimePath)
+		writeEnvAssignment(&u, "RUNTIME", recs[0].RuntimePath)
 		if display != "" {
 			fmt.Fprintf(&u, "DISPLAY=%s\n", display)
 		}

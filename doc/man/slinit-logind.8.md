@@ -151,6 +151,15 @@ foreground VT, so either would let a second session count as active and
 local on somebody else's console. A greeter may share a VT either way
 round, which is how a display manager hands its VT to the user session.
 
+Each string of a session that the daemon writes into
+*/run/systemd/sessions* and */run/systemd/users* is quoted and escaped as
+systemd writes it, so no value can add a line of its own to a record
+polkit reads through sd-login. PAM modules take the type, class, desktop
+and seat from *XDG_\** variables, which a stack that reads the user's own
+files can let the user set. A seat whose name is not *seat* followed by
+letters, digits, *-* and *_* is refused with
+*org.freedesktop.login1.NoSuchSeat*.
+
 The file descriptor *CreateSession* returns is a placeholder, as it is in
 systemd since v258: a session no longer ends when it is closed. Before
 3.16 it was the read end of a FIFO under */run/slinit-logind/sessions*,
