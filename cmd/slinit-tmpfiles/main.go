@@ -32,6 +32,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -62,8 +63,9 @@ type entry struct {
 	// this tool runs at boot. allowFail is '-': a failure is reported but
 	// not counted. plus is '+' (f+ truncates, w+ appends, L+ replaces).
 	// cred is '^': the argument names a credential, which slinit-tmpfiles
-	// cannot read, so the line is skipped.
-	boot, allowFail, plus, cred bool
+	// cannot read, so the line is skipped. ignoreMissing is '?' (L only):
+	// skip the line when the link's target does not exist.
+	boot, allowFail, plus, cred, ignoreMissing bool
 	// keepMode: z/Z/e with no Mode — leave the mode as it is. uid and gid
 	// say the same with -1.
 	keepMode bool
@@ -147,7 +149,8 @@ func main() {
 	var applied, failed int
 	for _, name := range names {
 		file := confs[name]
-		entries, err := parseFile(file)
+		entries, bad, err := parseFile(file, os.Stderr)
+		failed += bad
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "slinit-tmpfiles: parse %s: %v\n", file, err)
 			failed++
@@ -163,8 +166,9 @@ func main() {
 				switch {
 				case errors.As(err, &skip):
 					fmt.Fprintf(os.Stderr, "slinit-tmpfiles: %s %s: skipped: %v\n", e.kind, e.path, err)
-				case e.allowFail:
-					// '-': reported, not counted, as systemd-tmpfiles.
+				case e.allowFail && e.kind != "r" && e.kind != "R":
+					// '-': reported, not counted — in the create pass
+					// only, as systemd-tmpfiles tolerates it.
 					fmt.Fprintf(os.Stderr, "slinit-tmpfiles: %s %s: %v (ignored: '-')\n", e.kind, e.path, err)
 				default:
 					fmt.Fprintf(os.Stderr, "slinit-tmpfiles: %s %s: %v\n", e.kind, e.path, err)
@@ -203,13 +207,18 @@ func collect(dirs []string) map[string]string {
 	return out
 }
 
-func parseFile(path string) ([]entry, error) {
+// parseFile reads one file. A line that does not parse is reported and
+// counted (bad), and the rest of the file still applies, as in
+// systemd-tmpfiles: dropping the whole file for one line left /run
+// half-made at boot. A line with a specifier that cannot be resolved yet
+// (%m before the machine ID exists, on a first boot) is skipped with a
+// message and not counted, as systemd skips it.
+func parseFile(path string, warn io.Writer) (out []entry, bad int, err error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer f.Close()
-	var out []entry
 	sc := bufio.NewScanner(f)
 	lineno := 0
 	for sc.Scan() {
@@ -219,12 +228,18 @@ func parseFile(path string) ([]entry, error) {
 			continue
 		}
 		e, err := parseLine(line)
-		if err != nil {
-			return nil, fmt.Errorf("line %d: %w", lineno, err)
+		var unres errUnresolvable
+		switch {
+		case errors.As(err, &unres):
+			fmt.Fprintf(warn, "slinit-tmpfiles: %s:%d: %v, skipping the line\n", path, lineno, err)
+		case err != nil:
+			fmt.Fprintf(warn, "slinit-tmpfiles: %s:%d: %v\n", path, lineno, err)
+			bad++
+		default:
+			out = append(out, e)
 		}
-		out = append(out, e)
 	}
-	return out, sc.Err()
+	return out, bad, sc.Err()
 }
 
 // parseLine splits on whitespace, honouring '-' as "default/skip".
@@ -257,6 +272,8 @@ func parseLine(line string) (entry, error) {
 			b64 = true
 		case '^':
 			e.cred = true
+		case '?':
+			e.ignoreMissing = true
 		case '=', '$':
 			// '=' replaces a mismatching path type and '$' marks a line
 			// for --purge; neither is implemented, the line is applied.
@@ -264,9 +281,12 @@ func parseLine(line string) (entry, error) {
 			return entry{}, fmt.Errorf("unknown type modifier %q in %q", m, typ)
 		}
 	}
+	if e.ignoreMissing && e.kind != "L" {
+		return entry{}, fmt.Errorf("modifier ? only applies to L, not %q", typ)
+	}
 	path, err := expandSpecifiers(fields[1])
 	if err != nil {
-		return entry{}, fmt.Errorf("path %q: %w", fields[1], err)
+		return entry{}, err
 	}
 	e.path = path
 	// tmpfiles.d(5): a missing or "-" Mode is 0755 for a directory, and
@@ -335,9 +355,14 @@ func parseLine(line string) (entry, error) {
 			arg = string(b)
 		} else if !e.cred {
 			arg, err = cunescape(e.arg)
+			if err == nil {
+				// Specifiers after the escapes, as systemd expands them
+				// for f, F and w too (so 100%% writes 100%).
+				arg, err = expandSpecifiers(arg)
+			}
 		}
 		if err != nil {
-			return entry{}, fmt.Errorf("argument %q: %w", e.arg, err)
+			return entry{}, err
 		}
 		e.arg = arg
 	} else if e.kind == "L" || e.kind == "C" {
@@ -346,7 +371,7 @@ func parseLine(line string) (entry, error) {
 		}
 		arg, err := expandSpecifiers(e.arg)
 		if err != nil {
-			return entry{}, fmt.Errorf("argument %q: %w", e.arg, err)
+			return entry{}, err
 		}
 		e.arg = arg
 	}
@@ -540,15 +565,20 @@ func applyFile(e entry, force bool) error {
 	// for a reader, and hung the boot. The type is checked on the
 	// descriptor before anything is written, and the truncate waits for
 	// that check: O_TRUNC in the open would have run first.
-	flag := unix.O_CREAT | unix.O_WRONLY | unix.O_NOFOLLOW | unix.O_NONBLOCK | unix.O_NOCTTY | unix.O_CLOEXEC
-	if !force {
-		flag |= unix.O_EXCL
-	}
-	fd, err := unix.Openat(pfd, name, flag, e.mode&0o777)
-	if err != nil {
-		if !force && err == unix.EEXIST {
+	//
+	// The exclusive create is tried first for F too, so the code knows
+	// whether the file is new: the :-prefixed columns and ~MODE treat an
+	// existing file differently.
+	flag := unix.O_WRONLY | unix.O_NOFOLLOW | unix.O_NONBLOCK | unix.O_NOCTTY | unix.O_CLOEXEC
+	fd, err := unix.Openat(pfd, name, flag|unix.O_CREAT|unix.O_EXCL, e.mode&0o777)
+	created := err == nil
+	if err == unix.EEXIST {
+		if !force {
 			return applyChown(e, false)
 		}
+		fd, err = unix.Openat(pfd, name, flag, 0)
+	}
+	if err != nil {
 		return &os.PathError{Op: "open", Path: e.path, Err: err}
 	}
 	f, st, err := regularFile(fd, e.path)
@@ -565,6 +595,13 @@ func applyFile(e entry, force bool) error {
 			return err
 		}
 	}
+	if created {
+		if e.maskMode {
+			e.mode = maskedMode(e.mode, unix.S_IFREG|e.mode&0o777)
+		}
+	} else {
+		e = e.forExisting(st.Mode)
+	}
 	if e.arg != "" {
 		if _, err := f.WriteString(e.arg); err != nil {
 			f.Close()
@@ -576,13 +613,17 @@ func applyFile(e entry, force bool) error {
 	// the umask and an F on an existing file kept its old mode, so set
 	// the mode explicitly — raw, after the chown (see applyDir and
 	// chownChmod).
-	if err := f.Chown(e.uid, e.gid); err != nil {
-		f.Close()
-		return err
+	if e.uid >= 0 || e.gid >= 0 {
+		if err := f.Chown(e.uid, e.gid); err != nil {
+			f.Close()
+			return err
+		}
 	}
-	if err := syscall.Fchmod(int(f.Fd()), e.mode); err != nil {
-		f.Close()
-		return err
+	if !e.keepMode {
+		if err := syscall.Fchmod(int(f.Fd()), e.mode); err != nil {
+			f.Close()
+			return err
+		}
 	}
 	return f.Close()
 }
@@ -680,6 +721,15 @@ var afterWipeHook func()
 func applyLink(e entry) error {
 	if e.arg == "" {
 		return fmt.Errorf("L: missing target Argument")
+	}
+	if e.ignoreMissing {
+		target := e.arg
+		if !filepath.IsAbs(target) {
+			target = filepath.Join(filepath.Dir(e.path), target)
+		}
+		if _, err := os.Lstat(target); errors.Is(err, os.ErrNotExist) {
+			return nil // L?: nothing to point at, nothing to do
+		}
 	}
 	pfd, name, err := safepath.OpenParent(e.path)
 	if err != nil {
@@ -864,10 +914,15 @@ func chownAt(dirfd int, name, path string, e entry, recursive bool) error {
 // setuid/setgid on a regular file, even with -1/-1. The mode goes in raw
 // (see applyDir).
 func chownChmod(fd int, st *unix.Stat_t, path string, e entry) error {
+	return chownChmodNew(fd, st, path, e.forExisting(st.Mode)) // what is there
+}
+
+// chownChmodNew is chownChmod for an inode this run created, or with
+// forExisting already applied.
+func chownChmodNew(fd int, st *unix.Stat_t, path string, e entry) error {
 	if err := checkHardlink(st, path); err != nil {
 		return err
 	}
-	e = e.forExisting(st.Mode) // only ever applied to what is there
 	inode := "/proc/self/fd/" + strconv.Itoa(fd)
 	if e.uid >= 0 || e.gid >= 0 {
 		if err := os.Chown(inode, e.uid, e.gid); err != nil {

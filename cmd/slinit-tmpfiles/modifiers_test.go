@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"golang.org/x/sys/unix"
@@ -191,5 +192,103 @@ func TestModePrefixes(t *testing.T) {
 	}
 	if st, _ := os.Stat(fresh); st.Mode().Perm() != 0o700 {
 		t.Errorf(":0700 on a new directory gave %v", st.Mode().Perm())
+	}
+}
+
+// One bad line no longer drops its file; %m before the machine ID exists
+// skips only its line.
+func TestParseFileKeepsGoodLines(t *testing.T) {
+	dir := t.TempDir()
+	old := machineIDPath
+	machineIDPath = filepath.Join(dir, "machine-id")
+	t.Cleanup(func() { machineIDPath = old })
+	os.WriteFile(machineIDPath, []byte("uninitialized\n"), 0o644)
+	conf := filepath.Join(dir, "t.conf")
+	os.WriteFile(conf, []byte("d /run/a\nd /var/log/journal/%m\nd? /bad\nd /run/b\n"), 0o644)
+	var warn strings.Builder
+	es, bad, err := parseFile(conf, &warn)
+	if err != nil || len(es) != 2 || bad != 1 {
+		t.Fatalf("entries %d bad %d err %v; warnings:\n%s", len(es), bad, err, warn.String())
+	}
+	if !strings.Contains(warn.String(), "skipping the line") {
+		t.Errorf("no skip message for %%m: %s", warn.String())
+	}
+}
+
+// Specifiers apply to f/F/w arguments after the escapes; %D and %q exist.
+func TestSpecifiersInWriteArgs(t *testing.T) {
+	e, err := parseLine(`w /p - - - - 100%%`)
+	if err != nil || e.arg != "100%" {
+		t.Errorf("w 100%%%%: %q %v", e.arg, err)
+	}
+	if v, err := expandSpecifiers("%D"); err != nil || v != "/usr/share" {
+		t.Errorf("%%D: %q %v", v, err)
+	}
+	if _, err := expandSpecifiers("%q"); err != nil {
+		t.Errorf("%%q: %v", err)
+	}
+}
+
+// L? skips a link whose target is missing.
+func TestLinkIgnoreMissing(t *testing.T) {
+	dir := t.TempDir()
+	l := filepath.Join(dir, "l")
+	if err := apply(entry{kind: "L", ignoreMissing: true, path: l, arg: filepath.Join(dir, "nope")}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(l); err == nil {
+		t.Error("L? created a link to a missing target")
+	}
+}
+
+// F with :MODE leaves an existing file's mode; C with :MODE sets it on
+// the target it creates; C+ keeps an existing directory's mode.
+func TestCreationOnlyModes(t *testing.T) {
+	dir := t.TempDir()
+	f := filepath.Join(dir, "f")
+	os.WriteFile(f, []byte("x"), 0o640)
+	os.Chmod(f, 0o640)
+	if err := apply(entry{kind: "F", path: f, mode: 0o600, modeOnCreate: true, uid: -1, gid: -1}); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := os.Stat(f); st.Mode().Perm() != 0o640 {
+		t.Errorf("F :0600 on an existing file gave %v", st.Mode().Perm())
+	}
+
+	src := filepath.Join(dir, "src")
+	os.WriteFile(src, []byte("s"), 0o644)
+	dst := filepath.Join(dir, "dst")
+	if err := apply(entry{kind: "C", path: dst, arg: src, mode: 0o600, modeSet: true, modeOnCreate: true, uid: -1, gid: -1}); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := os.Stat(dst); st.Mode().Perm() != 0o600 {
+		t.Errorf("C :0600 on a created file gave %v", st.Mode().Perm())
+	}
+
+	stree := filepath.Join(dir, "stree")
+	os.MkdirAll(filepath.Join(stree, "sub"), 0o755)
+	os.WriteFile(filepath.Join(stree, "sub", "n"), []byte("n"), 0o644)
+	dtree := filepath.Join(dir, "dtree")
+	os.MkdirAll(filepath.Join(dtree, "sub"), 0o700)
+	os.Chmod(filepath.Join(dtree, "sub"), 0o700)
+	if err := apply(entry{kind: "C", plus: true, path: dtree, arg: stree, uid: -1, gid: -1, keepMode: true}); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := os.Stat(filepath.Join(dtree, "sub")); st.Mode().Perm() != 0o700 {
+		t.Errorf("C+ re-moded an existing directory to %v", st.Mode().Perm())
+	}
+	if _, err := os.Stat(filepath.Join(dtree, "sub", "n")); err != nil {
+		t.Errorf("C+ did not merge: %v", err)
+	}
+}
+
+// A copy given another owner loses setuid and setgid.
+func TestCopyPermDropsSetuid(t *testing.T) {
+	st := unix.Stat_t{Mode: unix.S_IFREG | 0o4755, Uid: 1000, Gid: 1000}
+	if p := copyPerm(&st, 0, 0); p != 0o755 {
+		t.Errorf("owner change kept %o", p)
+	}
+	if p := copyPerm(&st, 1000, 1000); p != 0o4755 {
+		t.Errorf("same owner lost setuid: %o", p)
 	}
 }

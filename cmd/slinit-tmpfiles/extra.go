@@ -23,6 +23,14 @@ var (
 	factoryDir    = "/usr/share/factory"
 )
 
+// errUnresolvable is a specifier whose value does not exist yet (the
+// machine ID before it is set up): the line is skipped, not failed.
+type errUnresolvable struct{ spec byte }
+
+func (e errUnresolvable) Error() string {
+	return fmt.Sprintf("specifier %%%c cannot be resolved yet", e.spec)
+}
+
 // expandSpecifiers resolves tmpfiles.d(5)'s %-specifiers in a path or
 // argument, as systemd-tmpfiles does for the system instance (so %u is
 // root and %h /root). An unknown specifier is an error for the line, as
@@ -56,10 +64,24 @@ func specifier(c byte) (string, error) {
 		return "%", nil
 	case 'a':
 		return architecture(), nil
-	case 'b':
-		return id128(bootIDPath)
-	case 'm':
-		return id128(machineIDPath)
+	case 'b', 'm':
+		path := bootIDPath
+		if c == 'm' {
+			path = machineIDPath
+		}
+		v, err := id128(path)
+		if err != nil {
+			return "", errUnresolvable{c}
+		}
+		return v, nil
+	case 'q':
+		// The pretty hostname, else the hostname, as systemd's %q.
+		if v := machineInfo("PRETTY_HOSTNAME"); v != "" {
+			return v, nil
+		}
+		return os.Hostname()
+	case 'D':
+		return "/usr/share", nil
 	case 'H':
 		return os.Hostname()
 	case 'l':
@@ -119,9 +141,19 @@ func id128(path string) (string, error) {
 	return id, nil
 }
 
+// machineInfoPath is /etc/machine-info; a variable for the tests.
+var machineInfoPath = "/etc/machine-info"
+
+func machineInfo(key string) string {
+	return envFileValue([]string{machineInfoPath}, key)
+}
+
 // osRelease is one os-release field, unquoted; "" when absent.
-func osRelease(key string) string {
-	for _, p := range osReleasePath {
+func osRelease(key string) string { return envFileValue(osReleasePath, key) }
+
+// envFileValue is KEY's value in the first of paths that exists.
+func envFileValue(paths []string, key string) string {
+	for _, p := range paths {
 		f, err := os.Open(p)
 		if err != nil {
 			continue
@@ -184,18 +216,36 @@ func applyAdjust(e entry) error {
 // /usr/share/factory) to the path, recursively for a directory, when the
 // path does not exist yet, or (as systemd's COPY_MERGE_EMPTY) is an empty
 // directory; C+ merges into a directory that has content. A missing
-// source skips the line, as systemd-tmpfiles skips it. The target side
-// goes by descriptor below its safely opened parent; the copied tree's
-// symlinks are recreated, never followed, and devices, FIFOs and sockets
-// are left out. Ownership is the source's unless the line names one; the
-// mode, when the line gives one, is set on the top entry afterwards.
+// source skips the line, as systemd-tmpfiles skips it.
+//
+// Both trees go by descriptor: the source is opened O_NOFOLLOW from its
+// parent and walked with openat, so a user who can write a source tree
+// cannot swap a directory for a symlink to /root mid-copy, and files are
+// opened O_NONBLOCK and checked on the descriptor, so a FIFO swapped in
+// cannot hang the boot. The target side is below its safely opened
+// parent, and only what this copy creates is given an owner and mode:
+// an existing directory merged into keeps its own (systemd changes it
+// only with COPY_MERGE_APPLY_STAT), and a name already taken is left
+// alone, symlinks included. Ownership is the source's unless the line
+// names one; a setuid or setgid bit is dropped when the owner changes,
+// so a user's file never becomes root's setuid program. The line's mode
+// is then set on the top entry, with the :MODE and ~MODE rules.
 func applyCopy(e entry) error {
 	src := e.arg
 	if src == "" {
 		src = filepath.Join(factoryDir, e.path)
 	}
+	sdir, sname := filepath.Split(filepath.Clean(src))
+	sdfd, err := unix.Open(sdir, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		if err == unix.ENOENT {
+			return errSkipped{fmt.Sprintf("source %s does not exist", src)}
+		}
+		return &os.PathError{Op: "open", Path: sdir, Err: err}
+	}
+	defer unix.Close(sdfd)
 	var sst unix.Stat_t
-	if err := unix.Lstat(src, &sst); err != nil {
+	if err := unix.Fstatat(sdfd, sname, &sst, unix.AT_SYMLINK_NOFOLLOW); err != nil {
 		if err == unix.ENOENT {
 			return errSkipped{fmt.Sprintf("source %s does not exist", src)}
 		}
@@ -210,19 +260,22 @@ func applyCopy(e entry) error {
 	var tst unix.Stat_t
 	exists := unix.Fstatat(pfd, name, &tst, unix.AT_SYMLINK_NOFOLLOW) == nil
 	if exists {
-		if tst.Mode&unix.S_IFMT != unix.S_IFDIR || sst.Mode&unix.S_IFMT != unix.S_IFDIR {
-			return nil // something is there already: leave it
+		if tst.Mode&unix.S_IFMT != sst.Mode&unix.S_IFMT {
+			return nil // something of another type is there: leave it
 		}
-		if !e.plus && !emptyDirAt(pfd, name) {
-			return nil
+		if tst.Mode&unix.S_IFMT == unix.S_IFDIR && (e.plus || emptyDirAt(pfd, name)) {
+			if err := copyAt(sdfd, sname, &sst, pfd, name, e.path, e, true); err != nil {
+				return err
+			}
 		}
-	}
-	if err := copyAt(src, &sst, pfd, name, e.path, e); err != nil {
+	} else if err := copyAt(sdfd, sname, &sst, pfd, name, e.path, e, false); err != nil {
 		return err
 	}
-	if !e.modeSet {
+	if !e.modeSet && e.uid < 0 && e.gid < 0 {
 		return nil
 	}
+	// The line's owner and mode on the top entry, as systemd applies them
+	// to an existing target of the same type too.
 	fd, err := unix.Openat(pfd, name, unix.O_PATH|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return &os.PathError{Op: "open", Path: e.path, Err: err}
@@ -232,9 +285,17 @@ func applyCopy(e entry) error {
 	if err := unix.Fstat(fd, &st); err != nil || st.Mode&unix.S_IFMT == unix.S_IFLNK {
 		return err
 	}
-	only := e
-	only.uid, only.gid = -1, -1 // ownership was set during the copy
-	return chownChmod(fd, &st, e.path, only)
+	if !exists {
+		// Created now: :MODE and :USER apply, ~MODE masks as for a new
+		// inode.
+		ne := e
+		ne.modeOnCreate, ne.uidOnCreate, ne.gidOnCreate, ne.maskMode = false, false, false, false
+		if e.maskMode && !e.keepMode {
+			ne.mode = maskedMode(e.mode, st.Mode)
+		}
+		return chownChmodNew(fd, &st, e.path, ne)
+	}
+	return chownChmod(fd, &st, e.path, e)
 }
 
 func emptyDirAt(dirfd int, name string) bool {
@@ -248,8 +309,20 @@ func emptyDirAt(dirfd int, name string) bool {
 	return err == io.EOF && len(names) == 0
 }
 
-// copyAt copies src (lstat'ed as sst) to name in dirfd.
-func copyAt(src string, sst *unix.Stat_t, dirfd int, name, path string, e entry) error {
+// copyPerm is the mode a copied inode gets: the source's, without setuid
+// and setgid when the copy's owner is not the source's.
+func copyPerm(sst *unix.Stat_t, uid, gid int) uint32 {
+	perm := sst.Mode & 0o7777
+	if uint32(uid) != sst.Uid || uint32(gid) != sst.Gid {
+		perm &^= 0o6000
+	}
+	return perm
+}
+
+// copyAt copies sname in sdirfd (lstat'ed as sst) to name in dirfd.
+// merging says name is an existing directory to copy into, which keeps
+// its own owner and mode.
+func copyAt(sdirfd int, sname string, sst *unix.Stat_t, dirfd int, name, path string, e entry, merging bool) error {
 	uid, gid := int(sst.Uid), int(sst.Gid)
 	if e.uid >= 0 {
 		uid = e.uid
@@ -257,10 +330,14 @@ func copyAt(src string, sst *unix.Stat_t, dirfd int, name, path string, e entry)
 	if e.gid >= 0 {
 		gid = e.gid
 	}
-	perm := sst.Mode & 0o7777
+	perm := copyPerm(sst, uid, gid)
 	switch sst.Mode & unix.S_IFMT {
 	case unix.S_IFREG:
-		in, err := os.OpenFile(src, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+		ifd, err := unix.Openat(sdirfd, sname, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+		if err != nil {
+			return &os.PathError{Op: "open", Path: sname, Err: err}
+		}
+		in, _, err := regularFile(ifd, sname)
 		if err != nil {
 			return err
 		}
@@ -285,31 +362,49 @@ func copyAt(src string, sst *unix.Stat_t, dirfd int, name, path string, e entry)
 		}
 		return err
 	case unix.S_IFDIR:
-		if err := unix.Mkdirat(dirfd, name, 0o700); err != nil && err != unix.EEXIST {
-			return &os.PathError{Op: "mkdir", Path: path, Err: err}
+		created := false
+		if !merging {
+			if err := unix.Mkdirat(dirfd, name, 0o700); err == nil {
+				created = true
+			} else if err != unix.EEXIST {
+				return &os.PathError{Op: "mkdir", Path: path, Err: err}
+			}
 		}
 		fd, err := unix.Openat(dirfd, name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 		if err != nil {
 			return &os.PathError{Op: "open", Path: path, Err: err}
 		}
 		defer unix.Close(fd)
-		ents, err := os.ReadDir(src)
+		sfd, err := unix.Openat(sdirfd, sname, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+		if err != nil {
+			return &os.PathError{Op: "open", Path: sname, Err: err}
+		}
+		sd := os.NewFile(uintptr(sfd), sname)
+		defer sd.Close()
+		names, err := sd.Readdirnames(-1)
 		if err != nil {
 			return err
 		}
 		var first error
-		for _, ent := range ents {
-			s := filepath.Join(src, ent.Name())
+		for _, n := range names {
 			var cst unix.Stat_t
-			if err := unix.Lstat(s, &cst); err != nil {
+			if err := unix.Fstatat(sfd, n, &cst, unix.AT_SYMLINK_NOFOLLOW); err != nil {
 				if first == nil {
 					first = err
 				}
 				continue
 			}
-			if err := copyAt(s, &cst, fd, ent.Name(), filepath.Join(path, ent.Name()), e); err != nil && first == nil {
+			sub := false
+			if cst.Mode&unix.S_IFMT == unix.S_IFDIR {
+				var t unix.Stat_t
+				sub = unix.Fstatat(fd, n, &t, unix.AT_SYMLINK_NOFOLLOW) == nil && t.Mode&unix.S_IFMT == unix.S_IFDIR
+			}
+			if err := copyAt(sfd, n, &cst, fd, n, filepath.Join(path, n), e, sub); err != nil && first == nil {
 				first = err
 			}
+		}
+		if !created {
+			return first // an existing directory keeps its owner and mode
 		}
 		if err := syscall.Fchown(fd, uid, gid); err != nil && first == nil {
 			first = err
@@ -319,11 +414,15 @@ func copyAt(src string, sst *unix.Stat_t, dirfd int, name, path string, e entry)
 		}
 		return first
 	case unix.S_IFLNK:
-		target, err := os.Readlink(src)
+		buf := make([]byte, unix.PathMax)
+		n, err := unix.Readlinkat(sdirfd, sname, buf)
 		if err != nil {
 			return err
 		}
-		if err := unix.Symlinkat(target, dirfd, name); err != nil && err != unix.EEXIST {
+		if err := unix.Symlinkat(string(buf[:n]), dirfd, name); err != nil {
+			if err == unix.EEXIST {
+				return nil // a name already taken is left alone, never re-owned
+			}
 			return &os.PathError{Op: "symlink", Path: path, Err: err}
 		}
 		_ = unix.Fchownat(dirfd, name, uid, gid, unix.AT_SYMLINK_NOFOLLOW)
