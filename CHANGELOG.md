@@ -51,9 +51,9 @@ existing directories to root, slinit-sysusers created no `u!` user, and
 `temporary-filesystem` with `noexec` failed to mount. A minor release by
 STABILITY.md: new directives, new commands and new D-Bus surface; the
 control protocol stays at version 7. Three behaviour changes to read
-first (see Changed): block inhibitor locks bind root's logind calls too,
-`protect-system = strict` makes `/run` read-only, and a description
-linked to /dev/null is a mask.
+first: block inhibitor locks bind root's logind calls too and a
+description linked to /dev/null is a mask (see Changed), and
+`protect-system = strict` makes `/run` read-only (see Security).
 
 ### Security
 
