@@ -295,7 +295,7 @@ func parseLine(line string) (entry, error) {
 	}
 	// sysusers.d(5): a u line's ID may be UID:GID, the GID part being
 	// a number or a group name.
-	if e.kind == "u" {
+	if e.kind == "u" && !strings.HasPrefix(e.idOrGid, "/") { // a path is a path, colons and all
 		if uid, gid, ok := strings.Cut(e.idOrGid, ":"); ok {
 			e.idOrGid, e.gid = uid, gid
 			if e.idOrGid == "-" {
@@ -303,9 +303,9 @@ func parseLine(line string) (entry, error) {
 			}
 		}
 	}
-	// An ID that is a path takes the owner of that file (u: its UID and,
-	// unless one is given, its GID; g: its GID); a missing file leaves the
-	// ID to be allocated, as sysusers.d(5) has it.
+	// An ID that is a path takes the owner of that file (u: its UID; g:
+	// its GID) when that is a free system ID; otherwise, or when the file
+	// is missing, the ID is allocated, as sysusers.d(5) has it.
 	if strings.HasPrefix(e.idOrGid, "/") && (e.kind == "u" || e.kind == "g") {
 		e.idOrGid = idFromPath(e)
 	}
@@ -352,15 +352,61 @@ func splitFields(line string) []string {
 	return out
 }
 
+// idFromPath is the ID a path names, or "" to allocate one. As
+// systemd-sysusers, a candidate that is 0, above the system range
+// (SYS_UID_MAX / SYS_GID_MAX in login.defs, 999 by default) or already
+// someone's is not used: useradd --uid 0 failed with "not unique" and
+// left the user uncreated.
 func idFromPath(e entry) string {
 	var st syscall.Stat_t
 	if err := syscall.Stat(e.idOrGid, &st); err != nil {
 		return ""
 	}
+	id, file, db, key := st.Uid, passwdFile, "passwd", "SYS_UID_MAX"
 	if e.kind == "g" {
-		return strconv.FormatUint(uint64(st.Gid), 10)
+		id, file, db, key = st.Gid, groupFile, "group", "SYS_GID_MAX"
 	}
-	return strconv.FormatUint(uint64(st.Uid), 10)
+	if id == 0 || id > loginDefsMax(key) {
+		return ""
+	}
+	n := strconv.FormatUint(uint64(id), 10)
+	if fileHasID(file, n) || nssLookup(db, n) {
+		return ""
+	}
+	return n
+}
+
+// loginDefsPath is shadow's configuration; a variable for the tests.
+var loginDefsPath = "/etc/login.defs"
+
+// loginDefsMax is key from login.defs, 999 when unset.
+func loginDefsMax(key string) uint32 {
+	if b, err := os.ReadFile(loginDefsPath); err == nil {
+		for _, l := range strings.Split(string(b), "\n") {
+			f := strings.Fields(l)
+			if len(f) == 2 && f[0] == key {
+				if n, err := strconv.ParseUint(f[1], 10, 32); err == nil {
+					return uint32(n)
+				}
+			}
+		}
+	}
+	return 999
+}
+
+// fileHasID reports whether a passwd- or group-format file has an entry
+// with ID id (the third field).
+func fileHasID(path, id string) bool {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	for _, l := range strings.Split(string(b), "\n") {
+		if f := strings.Split(l, ":"); len(f) > 2 && f[2] == id {
+			return true
+		}
+	}
+	return false
 }
 
 func apply(e entry) error {

@@ -414,20 +414,45 @@ func TestLockedUser(t *testing.T) {
 	}
 }
 
-// An ID that is a path takes the file's owner; a missing file leaves the
-// ID to be allocated.
+// An ID that is a path takes the file's owner when that is a free system
+// ID; root, an ID above the system range or one in use is allocated
+// instead, as systemd-sysusers does.
 func TestIDFromPath(t *testing.T) {
-	f := filepath.Join(t.TempDir(), "authd")
+	dir := t.TempDir()
+	f := filepath.Join(dir, "authd")
 	os.WriteFile(f, nil, 0o755)
+	me := strconv.Itoa(os.Getuid())
+	oldDefs, oldPw, oldNss := loginDefsPath, passwdFile, nssLookup
+	t.Cleanup(func() { loginDefsPath, passwdFile, nssLookup = oldDefs, oldPw, oldNss })
+	loginDefsPath = filepath.Join(dir, "login.defs")
+	passwdFile = filepath.Join(dir, "passwd")
+	nssLookup = func(string, string) bool { return false }
+	os.WriteFile(loginDefsPath, []byte("SYS_UID_MAX 2000000000\n"), 0o644)
+	os.WriteFile(passwdFile, nil, 0o644)
+
 	e, err := parseLine("u! _authd " + f + ` "Authorization user"`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := strconv.Itoa(os.Getuid()); e.idOrGid != want {
-		t.Errorf("uid %q, want the file's %s", e.idOrGid, want)
+	if os.Getuid() != 0 && e.idOrGid != me {
+		t.Errorf("uid %q, want the file's %s", e.idOrGid, me)
 	}
-	e, _ = parseLine("u x /nonexistent/file")
-	if e.idOrGid != "" {
+	os.WriteFile(passwdFile, []byte("someone:x:"+me+":"+me+"::/:/bin/sh\n"), 0o644)
+	if e, _ := parseLine("u x " + f); e.idOrGid != "" {
+		t.Errorf("an ID in use was taken: %q", e.idOrGid)
+	}
+	os.WriteFile(loginDefsPath, []byte("SYS_UID_MAX 999\n"), 0o644)
+	os.WriteFile(passwdFile, nil, 0o644)
+	if e, _ := parseLine("u x " + f); os.Getuid() > 999 && e.idOrGid != "" {
+		t.Errorf("an ID above the system range was taken: %q", e.idOrGid)
+	}
+	if e, _ := parseLine("u x /"); e.idOrGid != "" {
+		t.Errorf("root's ID was taken: %q", e.idOrGid)
+	}
+	if e, _ := parseLine("u x /nonexistent/file"); e.idOrGid != "" {
 		t.Errorf("missing file gave id %q", e.idOrGid)
+	}
+	if e, _ := parseLine("u x /nonexistent/a:b"); e.gid != "" {
+		t.Errorf("a path with a colon was split: gid %q", e.gid)
 	}
 }

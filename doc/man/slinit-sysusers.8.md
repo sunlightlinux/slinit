@@ -58,8 +58,10 @@ Directives:
     becomes the primary group, as with **systemd-sysusers**;
     otherwise **useradd** creates it. Without *home* no home directory is
     created; without *shell* the shell is */sbin/nologin*. A *uid* that
-    is a path takes the UID of that file (and, without *gid*, nothing
-    else), or is allocated when the file is missing (since 4.6.0).
+    is a path takes the UID of that file when it is a free system UID
+    (not 0, not above *SYS_UID_MAX* in */etc/login.defs*, 999 by
+    default, not anyone's yet), and is allocated otherwise or when the
+    file is missing (since 4.6.0).
 
 **u!** *name* ... (since 4.6.0)
 :   As **u**, for a fully locked account: the account also expires at
