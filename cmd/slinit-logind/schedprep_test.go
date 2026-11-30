@@ -11,10 +11,11 @@ import (
 // announced at all once PID 1 no longer has it.
 func TestScheduledShutdownHandshake(t *testing.T) {
 	var stillScheduled atomic.Bool
+	var schedAt atomic.Int64
 	stillScheduled.Store(true)
 	old := queryScheduledFn
 	queryScheduledFn = func() (ScheduledShutdown, bool) {
-		return ScheduledShutdown{Type: "reboot"}, stillScheduled.Load()
+		return ScheduledShutdown{Type: "reboot", USec: uint64(schedAt.Load())}, stillScheduled.Load()
 	}
 	m := &manager{inhibitors: newInhibitRegistry()}
 	t.Cleanup(func() {
@@ -26,6 +27,7 @@ func TestScheduledShutdownHandshake(t *testing.T) {
 	m.buttons.InhibitDelayMax = 100 * time.Millisecond
 
 	at := time.Now().Add(300 * time.Millisecond) // the handshake starts at once
+	schedAt.Store(at.UnixMicro())
 	m.armScheduledPrepare("reboot", at)
 	waitUntil(t, 2*time.Second, "PrepareForShutdown before the scheduled time", func() bool {
 		p, kind := m.preparingForShutdownNow()
@@ -39,9 +41,21 @@ func TestScheduledShutdownHandshake(t *testing.T) {
 		t.Error("a cancel left PreparingForShutdown set")
 	}
 
+	// Moved in PID 1 behind logind's back (shutdown -r +60): nothing
+	// announced at the old time.
+	at = time.Now().Add(150 * time.Millisecond)
+	schedAt.Store(at.Add(time.Hour).UnixMicro())
+	m.armScheduledPrepare("reboot", at)
+	time.Sleep(400 * time.Millisecond)
+	if p, _ := m.preparingForShutdownNow(); p {
+		t.Error("announced a shutdown PID 1 moved an hour later")
+	}
+
 	// Cancelled in PID 1 behind logind's back: nothing announced.
 	stillScheduled.Store(false)
-	m.armScheduledPrepare("reboot", time.Now().Add(150*time.Millisecond))
+	at = time.Now().Add(150 * time.Millisecond)
+	schedAt.Store(at.UnixMicro())
+	m.armScheduledPrepare("reboot", at)
 	time.Sleep(400 * time.Millisecond)
 	if p, _ := m.preparingForShutdownNow(); p {
 		t.Error("announced a shutdown PID 1 no longer has")
@@ -51,7 +65,10 @@ func TestScheduledShutdownHandshake(t *testing.T) {
 // If the machine is still up well after the time, the warning goes.
 func TestScheduledShutdownBackstop(t *testing.T) {
 	old, oldB := queryScheduledFn, scheduledBackstop
-	queryScheduledFn = func() (ScheduledShutdown, bool) { return ScheduledShutdown{Type: "poweroff"}, true }
+	at := time.Now()
+	queryScheduledFn = func() (ScheduledShutdown, bool) {
+		return ScheduledShutdown{Type: "poweroff", USec: uint64(at.UnixMicro())}, true
+	}
 	scheduledBackstop = 100 * time.Millisecond
 	m := &manager{inhibitors: newInhibitRegistry()}
 	t.Cleanup(func() {
@@ -60,7 +77,58 @@ func TestScheduledShutdownBackstop(t *testing.T) {
 	})
 	m.buttons = defaultButtonConfig()
 	m.buttons.InhibitDelayMax = 10 * time.Millisecond
-	m.armScheduledPrepare("poweroff", time.Now())
+	m.armScheduledPrepare("poweroff", at)
 	waitUntil(t, 2*time.Second, "the announcement", func() bool { p, _ := m.preparingForShutdownNow(); return p })
 	waitUntil(t, 2*time.Second, "the backstop to withdraw it", func() bool { p, _ := m.preparingForShutdownNow(); return !p })
+}
+
+// An immediate shutdown in the warning window takes the warning over
+// instead of being refused as already in progress.
+func TestImmediateShutdownTakesOverTheWarning(t *testing.T) {
+	at := time.Now().Add(time.Minute)
+	old := queryScheduledFn
+	queryScheduledFn = func() (ScheduledShutdown, bool) {
+		return ScheduledShutdown{Type: "reboot", USec: uint64(at.UnixMicro())}, true
+	}
+	m := &manager{inhibitors: newInhibitRegistry()}
+	t.Cleanup(func() { m.cancelScheduledPrepare(); queryScheduledFn = old })
+	m.buttons = defaultButtonConfig()
+	m.buttons.InhibitDelayMax = 2 * time.Minute // the window is open at once
+	m.armScheduledPrepare("reboot", at)
+	waitUntil(t, 2*time.Second, "the warning", func() bool { p, _ := m.preparingForShutdownNow(); return p })
+	m.takeOverScheduledPrepare()
+	if p, _ := m.preparingForShutdownNow(); p {
+		t.Error("the warning is still the schedule's after a takeover")
+	}
+	m.sched.mu.Lock()
+	timer, prepared := m.sched.timer, m.sched.prepared
+	m.sched.mu.Unlock()
+	if timer != nil || prepared {
+		t.Error("the schedule's timer survived the takeover")
+	}
+}
+
+// A cancel when PID 1 has nothing scheduled (slinitctl shutdown -c got
+// there first) still withdraws the warning this daemon gave.
+func TestCancelWithdrawsAWarningPID1Forgot(t *testing.T) {
+	at := time.Now().Add(time.Minute)
+	var scheduled atomic.Bool
+	scheduled.Store(true)
+	old := queryScheduledFn
+	queryScheduledFn = func() (ScheduledShutdown, bool) {
+		return ScheduledShutdown{Type: "reboot", USec: uint64(at.UnixMicro())}, scheduled.Load()
+	}
+	m := &manager{inhibitors: newInhibitRegistry()}
+	t.Cleanup(func() { m.cancelScheduledPrepare(); queryScheduledFn = old })
+	m.buttons = defaultButtonConfig()
+	m.buttons.InhibitDelayMax = 2 * time.Minute
+	m.armScheduledPrepare("reboot", at)
+	waitUntil(t, 2*time.Second, "the warning", func() bool { p, _ := m.preparingForShutdownNow(); return p })
+	scheduled.Store(false)
+	if ok, err := m.CancelScheduledShutdown(":1.x"); ok || err != nil {
+		t.Errorf("cancel with nothing in PID 1 = %v, %v", ok, err)
+	}
+	if p, _ := m.preparingForShutdownNow(); p {
+		t.Error("PreparingForShutdown left set")
+	}
 }

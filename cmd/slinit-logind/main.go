@@ -571,12 +571,23 @@ func (m *manager) sleepAs(sender dbus.Sender, v sleepVerb, interactive bool) *db
 // withHeader adds SD_LOGIND_INTERACTIVE to flags when the call's header
 // allows interactive authorization, which is how systemd's *WithFlags
 // methods learn it (GNOME, KDE and gdm set the header, not the flag).
+//
+// Bit 63, which carries the header's answer inside this daemon, is not
+// a public flag: a caller that sets it is refused as systemd refuses any
+// flag outside SD_LOGIND_SHUTDOWN_AND_SLEEP_FLAGS_PUBLIC (marking it with
+// another non-public bit makes powerFlags say so).
 func withHeader(msg dbus.Message, flags uint64) uint64 {
+	if flags&sdLogindInteractive != 0 {
+		return flags | sdLogindWireInvalid
+	}
 	if msg.Flags&dbus.FlagAllowInteractiveAuthorization != 0 {
 		flags |= sdLogindInteractive
 	}
 	return flags
 }
+
+// sdLogindWireInvalid marks flags a caller sent that withHeader refuses.
+const sdLogindWireInvalid uint64 = 1 << 62
 
 func boolFlag(interactive bool) uint64 {
 	if interactive {

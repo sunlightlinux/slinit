@@ -66,6 +66,7 @@ func (m *manager) shutdown(verb string) *dbus.Error {
 		return derr
 	}
 
+	m.takeOverScheduledPrepare()
 	m.mu.Lock()
 	busy := m.preparingForShutdown || m.sleeping
 	if !busy {

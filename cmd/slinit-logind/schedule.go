@@ -164,8 +164,11 @@ func (m *manager) ScheduleShutdown(sender dbus.Sender, kind string, usec uint64)
 // shutdown, as in systemd: being allowed to cancel a reboot is being
 // allowed to decide whether the machine reboots.
 func (m *manager) CancelScheduledShutdown(sender dbus.Sender) (bool, *dbus.Error) {
-	sched, ok := queryScheduled()
+	sched, ok := queryScheduledFn()
 	if !ok {
+		// Nothing in PID 1 (cancelled behind this daemon's back): a
+		// warning this daemon gave still goes.
+		m.cancelScheduledPrepare()
 		return false, nil
 	}
 	// No inhibitor at all: a block lock taken after the schedule must not

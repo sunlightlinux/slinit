@@ -394,7 +394,7 @@ func TestPowerPolkitRefusals(t *testing.T) {
 		t.Errorf("challenge, not interactive: %v", err)
 	}
 	f.asked = nil
-	_ = w.m.HaltWithFlags(a, dbus.Message{}, sdLogindInteractive)
+	_ = w.m.HaltWithFlags(a, dbus.Message{Flags: dbus.FlagAllowInteractiveAuthorization}, 0)
 	if len(f.asked) != 1 || f.asked[0] != "org.freedesktop.login1.halt (interactive)" {
 		t.Errorf("HaltWithFlags(INTERACTIVE) asked %v", f.asked)
 	}
@@ -520,14 +520,14 @@ func TestEveryPowerMethodPassesInteractive(t *testing.T) {
 		return 0
 	}
 	withFlags := map[string]func(uint64) *dbus.Error{
-		"PowerOffWithFlags":             func(f uint64) *dbus.Error { return w.m.PowerOffWithFlags(a, dbus.Message{}, f) },
-		"RebootWithFlags":               func(f uint64) *dbus.Error { return w.m.RebootWithFlags(a, dbus.Message{}, f) },
-		"HaltWithFlags":                 func(f uint64) *dbus.Error { return w.m.HaltWithFlags(a, dbus.Message{}, f) },
-		"SuspendWithFlags":              func(f uint64) *dbus.Error { return w.m.SuspendWithFlags(a, dbus.Message{}, f) },
-		"HibernateWithFlags":            func(f uint64) *dbus.Error { return w.m.HibernateWithFlags(a, dbus.Message{}, f) },
-		"HybridSleepWithFlags":          func(f uint64) *dbus.Error { return w.m.HybridSleepWithFlags(a, dbus.Message{}, f) },
-		"SuspendThenHibernateWithFlags": func(f uint64) *dbus.Error { return w.m.SuspendThenHibernateWithFlags(a, dbus.Message{}, f) },
-		"Sleep":                         func(f uint64) *dbus.Error { return w.m.Sleep(a, dbus.Message{}, f) },
+		"PowerOffWithFlags":             func(f uint64) *dbus.Error { h, f := asHeader(f); return w.m.PowerOffWithFlags(a, h, f) },
+		"RebootWithFlags":               func(f uint64) *dbus.Error { h, f := asHeader(f); return w.m.RebootWithFlags(a, h, f) },
+		"HaltWithFlags":                 func(f uint64) *dbus.Error { h, f := asHeader(f); return w.m.HaltWithFlags(a, h, f) },
+		"SuspendWithFlags":              func(f uint64) *dbus.Error { h, f := asHeader(f); return w.m.SuspendWithFlags(a, h, f) },
+		"HibernateWithFlags":            func(f uint64) *dbus.Error { h, f := asHeader(f); return w.m.HibernateWithFlags(a, h, f) },
+		"HybridSleepWithFlags":          func(f uint64) *dbus.Error { h, f := asHeader(f); return w.m.HybridSleepWithFlags(a, h, f) },
+		"SuspendThenHibernateWithFlags": func(f uint64) *dbus.Error { h, f := asHeader(f); return w.m.SuspendThenHibernateWithFlags(a, h, f) },
+		"Sleep":                         func(f uint64) *dbus.Error { h, f := asHeader(f); return w.m.Sleep(a, h, f) },
 	}
 	for _, interactive := range []bool{false, true} {
 		check := func(name string, err *dbus.Error) {
@@ -670,5 +670,25 @@ func TestWithFlagsReadsTheHeader(t *testing.T) {
 	_ = w.m.HaltWithFlags(a, dbus.Message{}, 0)
 	if len(f.asked) == 0 || strings.HasSuffix(f.asked[0], "(interactive)") {
 		t.Errorf("without the header flag: %v", f.asked)
+	}
+}
+
+// asHeader turns the test's bit-63 shorthand for "interactive" into the
+// header flag callers really send; bit 63 itself is refused on the wire.
+func asHeader(f uint64) (dbus.Message, uint64) {
+	if f&sdLogindInteractive != 0 {
+		return dbus.Message{Flags: dbus.FlagAllowInteractiveAuthorization}, f &^ sdLogindInteractive
+	}
+	return dbus.Message{}, f
+}
+
+// Bit 63 from the caller is not a public flag, so it is refused.
+func TestWireBit63Refused(t *testing.T) {
+	w := newPowerWorld(t, 2)
+	w.session(SessionRecord{ID: "c2", UserID: 1000, SeatID: "seat0", VTNr: 2})
+	a := w.caller(":1.a", 1000, 10, "c2")
+	err := w.m.HaltWithFlags(a, dbus.Message{}, sdLogindInteractive)
+	if err == nil || err.Name != "org.freedesktop.DBus.Error.InvalidArgs" {
+		t.Errorf("bit 63 on the wire: %v", err)
 	}
 }

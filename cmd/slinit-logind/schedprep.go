@@ -53,9 +53,10 @@ func (m *manager) runScheduledPrepare(gen uint64, verb string, at time.Time, que
 	if !ok {
 		return
 	}
-	// Still this schedule, and still in PID 1 (slinitctl shutdown -c may
-	// have cancelled it without this daemon hearing)?
-	if sched, ok := query(); !ok || sched.Type != verb {
+	// Still this schedule, and still in PID 1? slinitctl shutdown -c may
+	// have cancelled it, or shutdown -r +60 moved it, without this daemon
+	// hearing; PID 1 reports the time to the second.
+	if sched, ok := query(); !ok || sched.Type != verb || !sameSecond(sched.USec, at) {
 		return
 	}
 	m.sched.mu.Lock()
@@ -84,9 +85,11 @@ func (m *manager) runScheduledPrepare(gen uint64, verb string, at time.Time, que
 			m.cancelScheduledPrepare()
 		}
 	})
+	// Signalled under sched.mu, as the withdrawal is: a cancel landing
+	// between them must not send its false before this true.
+	m.announceShutdown(true, kind)
 	m.sched.mu.Unlock()
 
-	m.announceShutdown(true, kind)
 	delayMax := m.buttonCfg().InhibitDelayMax
 	if m.inhibitors != nil && m.inhibitors.waitForDelays("shutdown", delayMax) {
 		fmt.Fprintf(os.Stderr, "slinit-logind: delay inhibitors on shutdown still held after %s before the scheduled %s\n",
@@ -109,7 +112,7 @@ func (m *manager) cancelScheduledPrepare() {
 	}
 	withdraw := m.sched.prepared
 	m.sched.prepared = false
-	m.sched.mu.Unlock()
+	defer m.sched.mu.Unlock()
 	if !withdraw {
 		return
 	}
@@ -118,6 +121,45 @@ func (m *manager) cancelScheduledPrepare() {
 	m.shutdownType = ""
 	m.mu.Unlock()
 	m.announceShutdown(false, "")
+}
+
+// takeOverScheduledPrepare hands a scheduled shutdown's warning to an
+// immediate one, which supersedes the schedule: without it PowerOff in
+// the warning window was refused as "already in progress". No signal:
+// the immediate shutdown announces itself.
+//
+// Not while a sleep is under way: the immediate shutdown is refused
+// then, and the schedule must keep its warning.
+func (m *manager) takeOverScheduledPrepare() {
+	m.sched.mu.Lock()
+	defer m.sched.mu.Unlock()
+	m.mu.RLock()
+	sleeping := m.sleeping
+	m.mu.RUnlock()
+	if sleeping {
+		return
+	}
+	m.sched.gen++
+	for _, t := range []*time.Timer{m.sched.timer, m.sched.backstop} {
+		if t != nil {
+			t.Stop()
+		}
+	}
+	m.sched.timer, m.sched.backstop = nil, nil
+	if m.sched.prepared {
+		m.sched.prepared = false
+		m.mu.Lock()
+		m.preparingForShutdown = false
+		m.shutdownType = ""
+		m.mu.Unlock()
+	}
+}
+
+// sameSecond reports PID 1's scheduled time (microseconds, computed
+// from whole seconds remaining) naming at.
+func sameSecond(usec uint64, at time.Time) bool {
+	d := time.UnixMicro(int64(usec)).Sub(at)
+	return d > -2*time.Second && d < 2*time.Second
 }
 
 // queryScheduledFn is queryScheduled, replaceable in tests.
