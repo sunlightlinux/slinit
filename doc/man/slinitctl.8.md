@@ -196,9 +196,12 @@ service name or rejected.
 :   **setenv-global** and **unsetenv-global** for several variables at
     once, as **systemctl** spells them (since 4.6.0).
 
-systemctl's **daemon-reload**, **show-environment**, **hibernate** and
-**hybrid-sleep** are taken as **reload-all**, **getallenv-global**,
-**suspend disk** and **suspend hybrid** (since 4.6.0).
+systemctl's **daemon-reload**, **show-environment**, **hibernate**,
+**hybrid-sleep** and **kill** [**-s** *SIG*] *service* are taken as
+**reload-all**, **getallenv-global**, **suspend disk**, **suspend hybrid**
+and **signal** *SIG* *service* (SIGTERM by default; the signal reaches
+the service's process group, systemctl's *\--kill-whom=all*;
+*\--kill-whom=main* is refused) (since 4.6.0).
 
 **signal** [**-l** | **\--list**] *signal* *service*
 :   Send *signal* to the service's main process. *signal* may be a

@@ -37,3 +37,19 @@ func TestSystemctlAlias(t *testing.T) {
 		t.Error("set-environment without arguments accepted")
 	}
 }
+
+// systemctl kill becomes signal: -s/--signal, SIGTERM by default,
+// --kill-whom=all dropped (signal reaches the process group).
+func TestKillArgs(t *testing.T) {
+	for in, want := range map[string]string{
+		"sshd":                        "TERM sshd",
+		"-s HUP sshd":                 "HUP sshd",
+		"--signal=USR1 sshd":          "USR1 sshd",
+		"-sKILL --kill-whom=all sshd": "KILL sshd",
+		"--kill-whom=main sshd":       "TERM --kill-whom=main sshd",
+	} {
+		if got := strings.Join(killArgs(strings.Fields(in)), " "); got != want {
+			t.Errorf("kill %s -> %q, want %q", in, got, want)
+		}
+	}
+}

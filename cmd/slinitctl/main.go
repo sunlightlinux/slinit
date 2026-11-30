@@ -424,6 +424,9 @@ doneFlags:
 		if len(cmdArgs) < 2 {
 			usageFatal("Usage: slinitctl signal [-l|--list] <signal> <service>")
 		}
+		if strings.HasPrefix(cmdArgs[1], "-") {
+			usageFatal("slinitctl signal/kill: %s is not supported: the signal reaches the service's whole process group (systemctl's --kill-whom=all)", cmdArgs[1])
+		}
 		err = cmdSignal(conn, cmdArgs[1], cmdArgs[0])
 	case "pause":
 		err = requireServiceArg(cmdArgs, func(name string) error {
@@ -653,8 +656,9 @@ Commands:
   reload-or-restart <svc>  Reload if it has a reload, else restart (start if stopped)
   try-reload-or-restart <svc>  The same, only if started (alias: force-reload)
   set-environment K=V...   Set global environment (unset-environment K...)
-  (systemctl's daemon-reload, show-environment, hibernate and hybrid-sleep
-   are reload-all, getallenv-global, suspend disk and suspend hybrid)
+  (systemctl's daemon-reload, show-environment, hibernate, hybrid-sleep and
+   kill [-s SIG] are reload-all, getallenv-global, suspend disk, suspend
+   hybrid and signal SIG)
   shutdown [type] [time]   Shutdown: type=halt|poweroff|reboot|kexec|softreboot
                            time=+N (min)|HH:MM, or 'now' to kill services
                            instead of waiting out their stop-timeouts
@@ -789,8 +793,36 @@ func systemctlAlias(cmd string, args []string) (string, []string) {
 		return "suspend", append(args, "hybrid")
 	case "force-reload":
 		return "try-reload-or-restart", args
+	case "kill":
+		return "signal", killArgs(args)
 	}
 	return cmd, args
+}
+
+// killArgs turns systemctl kill's [-s SIG|--signal=SIG] [--kill-whom=all]
+// SERVICE into signal's SIG SERVICE (SIGTERM by default, as systemctl's).
+// slinitctl signal reaches the service's whole process group, which is
+// --kill-whom=all; main and control are not something it can do, so
+// they are left in place for signal to refuse as a bad argument.
+func killArgs(args []string) []string {
+	sig := "TERM"
+	var rest []string
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case (a == "-s" || a == "--signal") && i+1 < len(args):
+			sig = args[i+1]
+			i++
+		case strings.HasPrefix(a, "--signal="):
+			sig = strings.TrimPrefix(a, "--signal=")
+		case strings.HasPrefix(a, "-s") && len(a) > 2:
+			sig = a[2:]
+		case a == "--kill-whom=all" || a == "--kill-who=all":
+		default:
+			rest = append(rest, a)
+		}
+	}
+	return append([]string{sig}, rest...)
 }
 
 // stripScriptFlags takes -q/--quiet and --no-block out of a script verb's
