@@ -36,9 +36,14 @@ const RecordSuffix = ".json"
 // has no zstd, xz or lz4 and slinit takes no dependency for this.
 const CompressSuffix = ".gz"
 
-// maxRecordSize bounds a record read back. slinit-coredump bounds every
-// field it writes far below this.
-const maxRecordSize = 64 << 10
+// maxRecordSize bounds a record read back. slinit-coredump bounds each
+// field before escaping, and the escaping multiplies: Escape writes a
+// byte as up to four, and JSON a control byte as six, so a crashing
+// process with a command line and a working directory of control bytes
+// produced a ~123 KiB record, which a 64 KiB bound left unreadable to
+// slinit-coredumpctl (its crash missing from list and info). 1 MiB is
+// well above that worst case and still bounds what is read.
+const maxRecordSize = 1 << 20
 
 // Record is one crash.
 //

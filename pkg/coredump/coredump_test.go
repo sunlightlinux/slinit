@@ -80,3 +80,25 @@ func TestEscapeRoundTrip(t *testing.T) {
 		}
 	}
 }
+
+// The worst a crashing process can make its own record grow to — a
+// command line and a working directory of control bytes, escaped and
+// then JSON-encoded — still reads back.
+func TestWorstCaseRecordReads(t *testing.T) {
+	r := Record{MessageID: MessageID, PID: 1,
+		Cmdline: Escape(strings.Repeat("\x01", 8<<10)),
+		Cwd:     Escape("/" + strings.Repeat("\x01", 4<<10)),
+		Exe:     Escape("/" + strings.Repeat("\x01", 4<<10))}
+	b, err := json.Marshal(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(b) <= 64<<10 {
+		t.Fatalf("the case is meant to exceed the old bound: %d bytes", len(b))
+	}
+	p := filepath.Join(t.TempDir(), "core.x.json")
+	os.WriteFile(p, b, 0o640)
+	if _, err := ReadRecord(p); err != nil {
+		t.Errorf("a %d-byte record did not read: %v", len(b), err)
+	}
+}
