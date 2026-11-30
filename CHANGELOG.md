@@ -26,6 +26,14 @@ verified with `git tag -v`.
 
 ### Added
 
+- **`slinit-delta`**: systemd's `systemd-delta`, which reports the
+  configuration files `/etc` or `/run` put in front of what packages ship
+  in `/usr`: overridden (with a diff), masked, redirected, equivalent or
+  extended. Over systemd's directories its output is systemd-delta's (the
+  tests compare the two); it also looks at slinit's service directories,
+  where a `.override` file or an `/etc/slinit.conf.d` overlay extends a
+  service, and at `sysusers.d`.
+
 - **`slinit-escape`**: systemd's `systemd-escape`, which dracut,
   `e2scrub` and many units and scripts call to build an instance name
   from a path or a string (`fsck@$(systemd-escape -p /dev/sda1).service`).
