@@ -233,8 +233,8 @@ func TestSystemdResourceDescription(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []CgroupSetting{
-		{"memory.max", "536870912"}, {"memory.zswap.max", "1073741824"}, {"pids.max", "100"},
-		{"cpu.max", "50000 100000"}, {"cpu.idle", "1"}, {"cpuset.cpus", "0-3"},
+		{File: "memory.max", Value: "536870912"}, {File: "memory.zswap.max", Value: "1073741824"}, {File: "pids.max", Value: "100"},
+		{File: "cpu.max", Value: "50000 100000"}, {File: "cpu.idle", Value: "1"}, {File: "cpuset.cpus", Value: "0-3"},
 	} {
 		if !slices.Contains(desc.CgroupSettings, want) {
 			t.Errorf("CgroupSettings %v lacks %v", desc.CgroupSettings, want)
@@ -297,7 +297,6 @@ func TestSystemdResourceNeedsOwnCgroup(t *testing.T) {
 // with a WARN, a behavioural one with a NOTE, an ignored one silently.
 func TestSystemdResourceGapsAndIgnored(t *testing.T) {
 	for _, c := range []struct{ body, level, text string }{
-		{"IOReadBandwidthMax=/dev/sda 1M\n", "NOTE", "MAJ:MIN"},
 		{"BlockIOReadBandwidth=/dev/sda 1M\n", "NOTE", "removed in systemd 258"},
 		{"SocketBindDeny=any\n", "WARN", "socket-bind filter"},
 		{"StartupCPUWeight=20\n", "NOTE", "boots"},

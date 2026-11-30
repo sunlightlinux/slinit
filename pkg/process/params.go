@@ -585,6 +585,10 @@ func (p *ExecParams) FullyPrivileged() {
 type CgroupSetting struct {
 	File  string
 	Value string
+	// Device, when set, is a path (or MAJ:MIN) resolved to the device's
+	// MAJ:MIN when the setting is written, the line being "MAJ:MIN Value"
+	// (io.max, io.weight, io.latency; iodevice.go).
+	Device string
 }
 
 // OpenFileEntry is one systemd OpenFile= directive resolved to the

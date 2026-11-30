@@ -24,14 +24,9 @@ import (
 // lines after every assignment. The outcome then does not depend on the
 // order the directives appear in, as it does not in systemd.
 //
-// Three things systemd does that slinit does not, and that decide most
+// Two things systemd does that slinit does not, and that decide most
 // of the gaps below:
 //
-//   - systemd resolves a device path (IOReadBandwidthMax=/dev/sda 1M) to
-//     its MAJ:MIN when it applies the setting; slinit's cgroup-setting
-//     writes a literal line. A MAJ:MIN fixed when the unit is converted
-//     names whatever disk holds that number after the next reboot, so
-//     the per-device io settings are not translated.
 //   - "Startup" values in systemd hold while the system boots and shuts
 //     down; slinit only has startup cpusets, which hold while the service
 //     itself starts.
@@ -92,14 +87,13 @@ func init() {
 		}
 	}
 
-	// Per-device io settings: see the package comment above.
-	gap(false, "slinit writes io.weight/io.max/io.latency lines literally and so needs the device's MAJ:MIN, "+
-		"which systemd resolves from the path when it starts the service; add `cgroup-setting = io.max MAJ:MIN rbps=N` "+
-		"(or io.weight / io.latency) by hand for the machine it runs on",
-		"IOReadBandwidthMax", "IOWriteBandwidthMax", "IOReadIOPSMax", "IOWriteIOPSMax",
-		"IODeviceWeight", "IODeviceLatencyTargetSec")
-	gap(false, "removed in systemd 258; systemd 257 and earlier applied it as IODeviceWeight=/IO*BandwidthMax=, "+
-		"which slinit cannot translate either (it needs the device's MAJ:MIN): add `cgroup-setting = io.weight|io.max MAJ:MIN ...` by hand",
+	// Per-device io settings: the device path is resolved when the
+	// service starts, as systemd resolves it (iodevice.go).
+	for native, spec := range ioDeviceSettings {
+		registerService(spec.systemd, sdRule{custom: resIODevice(native)})
+	}
+	gap(false, "removed in systemd 258, which ignores it; systemd 257 and earlier applied it as IODeviceWeight=/IO*BandwidthMax=, "+
+		"which slinit maps: write those instead",
 		"BlockIODeviceWeight", "BlockIOReadBandwidth", "BlockIOWriteBandwidth")
 
 	// Boot-time values: see the package comment above.
@@ -1256,4 +1250,22 @@ func convDirectoryQuota(v string) (string, []SystemdWarning, error) {
 	}
 	return strconv.FormatUint(n, 10), []SystemdWarning{{"NOTE",
 		"slinit records directory quotas but does not enforce them yet"}}, nil
+}
+
+// resIODevice maps one of the per-device io directives to its native
+// setting. Each assignment adds a device; an empty one resets the list,
+// as in systemd.
+func resIODevice(native string) func(*SystemdConfig, string, string) []SystemdWarning {
+	return func(cfg *SystemdConfig, sd, val string) []SystemdWarning {
+		v := strings.TrimSpace(trimQuotes(val))
+		if v == "" {
+			cfg.dropMapped(native)
+			return nil
+		}
+		if _, err := parseIODeviceSetting(native, v); err != nil {
+			return resFailed(cfg, sd, val, err)
+		}
+		cfg.mapped = append(cfg.mapped, kvPair{native, v})
+		return cgroupNote(cfg, resState(cfg))
+	}
 }

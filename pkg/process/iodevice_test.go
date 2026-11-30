@@ -1,0 +1,90 @@
+package process
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"golang.org/x/sys/unix"
+)
+
+// A partition resolves to its disk through sysfs; a disk, or anything
+// sysfs does not call a partition, to itself.
+func TestWholeDisk(t *testing.T) {
+	root := t.TempDir()
+	disk := filepath.Join(root, "devices", "sda")
+	part := filepath.Join(disk, "sda1")
+	os.MkdirAll(part, 0o755)
+	os.WriteFile(filepath.Join(disk, "dev"), []byte("8:0\n"), 0o644)
+	os.WriteFile(filepath.Join(part, "dev"), []byte("8:1\n"), 0o644)
+	os.WriteFile(filepath.Join(part, "partition"), []byte("1\n"), 0o644)
+	links := filepath.Join(root, "block")
+	os.MkdirAll(links, 0o755)
+	os.Symlink(disk, filepath.Join(links, "8:0"))
+	os.Symlink(part, filepath.Join(links, "8:1"))
+	old := sysDevBlock
+	sysDevBlock = links
+	t.Cleanup(func() { sysDevBlock = old })
+
+	for in, want := range map[[2]uint32]string{{8, 1}: "8:0", {8, 0}: "8:0", {9, 7}: "9:7"} {
+		if got := wholeDisk(in[0], in[1]); got != want {
+			t.Errorf("wholeDisk(%d:%d) = %s, want %s", in[0], in[1], got, want)
+		}
+	}
+}
+
+// A MAJ:MIN is taken as it is; a file names the device its file system
+// is on; a file system with no block device behind it is refused.
+func TestResolveIODevice(t *testing.T) {
+	if got, err := resolveIODevice("253:4"); err != nil || got != "253:4" {
+		t.Errorf("MAJ:MIN: %q %v", got, err)
+	}
+	if _, err := resolveIODevice("/nonexistent/x"); err == nil {
+		t.Error("a missing path resolved")
+	}
+	var st unix.Stat_t
+	if err := unix.Stat("/proc/self", &st); err == nil && unix.Major(st.Dev) == 0 {
+		if _, err := resolveIODevice("/proc/self"); err == nil || !strings.Contains(err.Error(), "not on a block device") {
+			t.Errorf("procfs: %v", err)
+		}
+	}
+	// The test's own directory: whatever device it is on, as sysfs sees it.
+	dir := t.TempDir()
+	if err := unix.Stat(dir, &st); err == nil && unix.Major(st.Dev) != 0 {
+		got, err := resolveIODevice(dir)
+		if err != nil || got != wholeDisk(unix.Major(st.Dev), unix.Minor(st.Dev)) {
+			t.Errorf("%s: %q %v", dir, got, err)
+		}
+	}
+}
+
+// The device line is written as "MAJ:MIN VALUE"; one that cannot be
+// resolved is left out and reported, and the other settings still land.
+func TestApplyCgroupSettingsResolvesDevices(t *testing.T) {
+	root := t.TempDir()
+	withCgroupRoot(t, root)
+	cg := filepath.Join(root, "svc")
+	err := applyCgroupSettings(cg, []CgroupSetting{
+		{File: "io.max", Value: "rbps=1000000", Device: "8:16"},
+		{File: "io.weight", Value: "200", Device: "/nonexistent/disk"},
+		{File: "pids.max", Value: "10"},
+	})
+	if err == nil || !strings.Contains(err.Error(), "/nonexistent/disk") {
+		t.Errorf("unresolvable device not reported: %v", err)
+	}
+	read := func(f string) string { // written 0200, as cgroup files are
+		os.Chmod(filepath.Join(cg, f), 0o644)
+		b, _ := os.ReadFile(filepath.Join(cg, f))
+		return string(b)
+	}
+	if got := read("io.max"); got != "8:16 rbps=1000000" {
+		t.Errorf("io.max = %q", got)
+	}
+	if got := read("io.weight"); got != "" {
+		t.Errorf("io.weight written for an unresolvable device: %q", got)
+	}
+	if got := read("pids.max"); got != "10" {
+		t.Errorf("pids.max = %q", got)
+	}
+}

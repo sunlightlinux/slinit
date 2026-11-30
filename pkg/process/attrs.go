@@ -264,8 +264,19 @@ func applyCgroupSettings(cgroupPath string, settings []CgroupSetting) error {
 	var lastErr error
 	for _, s := range settings {
 		path := cgroupPath + "/" + s.File
-		if err := os.WriteFile(path, []byte(s.Value), 0200); err != nil {
-			lastErr = fmt.Errorf("write %s=%s: %w", s.File, s.Value, err)
+		value := s.Value
+		if s.Device != "" {
+			// A device that cannot be resolved leaves its line out and is
+			// reported, as systemd logs and skips it.
+			line, err := ioDeviceLine(s)
+			if err != nil {
+				lastErr = fmt.Errorf("%s %s: %w", s.File, s.Device, err)
+				continue
+			}
+			value = line
+		}
+		if err := os.WriteFile(path, []byte(value), 0200); err != nil {
+			lastErr = fmt.Errorf("write %s=%s: %w", s.File, value, err)
 		}
 	}
 	return lastErr

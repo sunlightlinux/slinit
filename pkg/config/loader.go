@@ -2418,7 +2418,7 @@ func applyToService(svc service.Service, desc *ServiceDescription) {
 	rec.SetSteadyAllowedCPUs("")
 	rec.SetSteadyAllowedMemoryNodes("")
 	for _, cs := range desc.CgroupSettings {
-		cgSettings = append(cgSettings, process.CgroupSetting{File: cs.File, Value: cs.Value})
+		cgSettings = append(cgSettings, process.CgroupSetting{File: cs.File, Value: cs.Value, Device: cs.Device})
 	}
 	if desc.CpusetPartition != "" {
 		cgSettings = append(cgSettings, process.CgroupSetting{

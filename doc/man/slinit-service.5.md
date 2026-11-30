@@ -2214,6 +2214,39 @@ kernel stacks filters and takes the most restrictive result.
 **cgroup-io-weight**=*N*
 :   io.weight.
 
+**cgroup-io-read-bandwidth-max**=*device* *bytes*
+:   (since 4.6.0) Cap the service's reads from *device* at *bytes* per
+    second (io.max *rbps*). *device* is a block device node, any path on
+    the file system to limit, or *MAJ*:*MIN*; a path is resolved when the
+    service starts, a partition to its whole disk, as systemd does — a
+    number fixed in the description would name another disk after a
+    reboot. *bytes* takes K, M, G, T, P, E as powers of 1000, or
+    *infinity*. A device that cannot be resolved (missing, or a file
+    system with no block device behind it, such as tmpfs) is logged and
+    skipped. Repeatable, one device each; the service needs a cgroup of
+    its own (**slice** or **cgroup**). Equivalent to systemd's
+    **IOReadBandwidthMax=**.
+
+**cgroup-io-write-bandwidth-max**=*device* *bytes*
+:   (since 4.6.0) The same for writes (io.max *wbps*); systemd's
+    **IOWriteBandwidthMax=**.
+
+**cgroup-io-read-iops-max**=*device* *count*
+:   (since 4.6.0) Cap read operations per second (io.max *riops*);
+    systemd's **IOReadIOPSMax=**.
+
+**cgroup-io-write-iops-max**=*device* *count*
+:   (since 4.6.0) Cap write operations per second (io.max *wiops*);
+    systemd's **IOWriteIOPSMax=**.
+
+**cgroup-io-device-weight**=*device* *weight*
+:   (since 4.6.0) The service's io weight on *device*, 1 to 10000
+    (io.weight); systemd's **IODeviceWeight=**.
+
+**cgroup-io-device-latency-target**=*device* *time*
+:   (since 4.6.0) The latency target on *device* (io.latency *target*),
+    a time span such as *25ms*; systemd's **IODeviceLatencyTargetSec=**.
+
 **cgroup-cpuset-cpus**=*list*, **cgroup-cpuset-mems**=*list*
 :   cpuset.cpus, cpuset.mems.
 

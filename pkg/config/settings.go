@@ -192,6 +192,15 @@ var KnownSettings = map[string]OperatorType{
 	"cgroup-cpu-weight":  OpEquals,
 	"cgroup-cpu-max":     OpEquals,
 	"cgroup-io-weight":   OpEquals,
+
+	// per-device io limits, "DEVICE VALUE" (repeatable, one per device)
+	"cgroup-io-read-bandwidth-max":    OpEquals | OpPlusEqual,
+	"cgroup-io-write-bandwidth-max":   OpEquals | OpPlusEqual,
+	"cgroup-io-read-iops-max":         OpEquals | OpPlusEqual,
+	"cgroup-io-write-iops-max":        OpEquals | OpPlusEqual,
+	"cgroup-io-device-weight":         OpEquals | OpPlusEqual,
+	"cgroup-io-device-latency-target": OpEquals | OpPlusEqual,
+
 	"cgroup-cpuset-cpus": OpEquals,
 	"cgroup-cpuset-mems": OpEquals,
 	"cgroup-hugetlb":     OpEquals,

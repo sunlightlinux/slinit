@@ -121,6 +121,12 @@ to read first: block inhibitor locks now bind root's logind calls too
 
 ### Added
 
+- **Per-device io limits**: `cgroup-io-read-bandwidth-max`,
+  `-write-bandwidth-max`, `-read-iops-max`, `-write-iops-max`,
+  `cgroup-io-device-weight` and `cgroup-io-device-latency-target`, and
+  the systemd loader maps `IOReadBandwidthMax=` and the rest (they were
+  dropped with a note). The device is a path, resolved when the service
+  starts — a partition to its whole disk — as systemd resolves it.
 - **`network-namespace-path`**, systemd's `NetworkNamespacePath=`, and
   the systemd loader maps it: the service joins an existing network
   namespace (`ip netns add vpn` → `/run/netns/vpn`, or `/proc/PID/ns/net`)

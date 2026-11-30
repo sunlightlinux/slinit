@@ -22,9 +22,9 @@ func TestApplyCgroupSettingsWritesFiles(t *testing.T) {
 	cgDir := filepath.Join(root, "myservice")
 
 	settings := []CgroupSetting{
-		{"memory.max", "536870912"},
-		{"pids.max", "100"},
-		{"cpu.weight", "50"},
+		{File: "memory.max", Value: "536870912"},
+		{File: "pids.max", Value: "100"},
+		{File: "cpu.weight", Value: "50"},
 	}
 
 	err := applyCgroupSettings(cgDir, settings)
@@ -62,7 +62,7 @@ func TestApplyCgroupSettingsAutoCreateDir(t *testing.T) {
 	cgDir := filepath.Join(root, "deep", "nested", "cgroup")
 
 	settings := []CgroupSetting{
-		{"pids.max", "42"},
+		{File: "pids.max", Value: "42"},
 	}
 
 	err := applyCgroupSettings(cgDir, settings)
@@ -122,10 +122,10 @@ func TestEnableSubtreeControllers(t *testing.T) {
 	}
 
 	settings := []CgroupSetting{
-		{"memory.max", "1G"},
-		{"pids.max", "100"},
-		{"cpu.weight", "50"},
-		{"memory.high", "800M"}, // duplicate controller: memory
+		{File: "memory.max", Value: "1G"},
+		{File: "pids.max", Value: "100"},
+		{File: "cpu.weight", Value: "50"},
+		{File: "memory.high", Value: "800M"}, // duplicate controller: memory
 	}
 
 	enableSubtreeControllers(child, settings)

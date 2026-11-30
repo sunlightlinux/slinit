@@ -72,6 +72,9 @@ func ParseIDMapping(s string) (IDMapping, error) {
 type CgroupSetting struct {
 	File  string
 	Value string
+	// Device: a path or MAJ:MIN the line is for, resolved when the
+	// service starts (the per-device io settings, iodevice.go).
+	Device string
 }
 
 // ServiceDescription holds the parsed configuration of a service.
@@ -3555,27 +3558,35 @@ func applySetting(desc *ServiceDescription, setting, value string, op OperatorTy
 	// Cgroup v2 resource limits — dedicated settings for common controllers.
 	// Values are written as-is to the corresponding cgroup v2 knob file.
 	case "cgroup-memory-max":
-		desc.CgroupSettings = append(desc.CgroupSettings, CgroupSetting{"memory.max", value})
+		desc.CgroupSettings = append(desc.CgroupSettings, CgroupSetting{File: "memory.max", Value: value})
 	case "cgroup-memory-high":
-		desc.CgroupSettings = append(desc.CgroupSettings, CgroupSetting{"memory.high", value})
+		desc.CgroupSettings = append(desc.CgroupSettings, CgroupSetting{File: "memory.high", Value: value})
 	case "cgroup-memory-min":
-		desc.CgroupSettings = append(desc.CgroupSettings, CgroupSetting{"memory.min", value})
+		desc.CgroupSettings = append(desc.CgroupSettings, CgroupSetting{File: "memory.min", Value: value})
 	case "cgroup-memory-low":
-		desc.CgroupSettings = append(desc.CgroupSettings, CgroupSetting{"memory.low", value})
+		desc.CgroupSettings = append(desc.CgroupSettings, CgroupSetting{File: "memory.low", Value: value})
 	case "cgroup-swap-max":
-		desc.CgroupSettings = append(desc.CgroupSettings, CgroupSetting{"memory.swap.max", value})
+		desc.CgroupSettings = append(desc.CgroupSettings, CgroupSetting{File: "memory.swap.max", Value: value})
 	case "cgroup-pids-max":
-		desc.CgroupSettings = append(desc.CgroupSettings, CgroupSetting{"pids.max", value})
+		desc.CgroupSettings = append(desc.CgroupSettings, CgroupSetting{File: "pids.max", Value: value})
 	case "cgroup-cpu-weight":
-		desc.CgroupSettings = append(desc.CgroupSettings, CgroupSetting{"cpu.weight", value})
+		desc.CgroupSettings = append(desc.CgroupSettings, CgroupSetting{File: "cpu.weight", Value: value})
 	case "cgroup-cpu-max":
-		desc.CgroupSettings = append(desc.CgroupSettings, CgroupSetting{"cpu.max", value})
+		desc.CgroupSettings = append(desc.CgroupSettings, CgroupSetting{File: "cpu.max", Value: value})
 	case "cgroup-io-weight":
-		desc.CgroupSettings = append(desc.CgroupSettings, CgroupSetting{"io.weight", value})
+		desc.CgroupSettings = append(desc.CgroupSettings, CgroupSetting{File: "io.weight", Value: value})
+	case "cgroup-io-read-bandwidth-max", "cgroup-io-write-bandwidth-max",
+		"cgroup-io-read-iops-max", "cgroup-io-write-iops-max",
+		"cgroup-io-device-weight", "cgroup-io-device-latency-target":
+		cs, err := parseIODeviceSetting(setting, expandEnvVars(value, serviceArg))
+		if err != nil {
+			return err
+		}
+		desc.CgroupSettings = append(desc.CgroupSettings, cs)
 	case "cgroup-cpuset-cpus":
-		desc.CgroupSettings = append(desc.CgroupSettings, CgroupSetting{"cpuset.cpus", value})
+		desc.CgroupSettings = append(desc.CgroupSettings, CgroupSetting{File: "cpuset.cpus", Value: value})
 	case "cgroup-cpuset-mems":
-		desc.CgroupSettings = append(desc.CgroupSettings, CgroupSetting{"cpuset.mems", value})
+		desc.CgroupSettings = append(desc.CgroupSettings, CgroupSetting{File: "cpuset.mems", Value: value})
 	case "cgroup-hugetlb":
 		// Format: "size value" e.g. "2MB 8M" → hugetlb.2MB.max = 8M. The
 		// kernel reads the value as bytes, not pages.
@@ -3584,8 +3595,8 @@ func applySetting(desc *ServiceDescription, setting, value string, op OperatorTy
 			return fmt.Errorf("cgroup-hugetlb requires 'size value' (e.g., '2MB 8M')")
 		}
 		desc.CgroupSettings = append(desc.CgroupSettings, CgroupSetting{
-			"hugetlb." + strings.TrimSpace(parts[0]) + ".max",
-			strings.TrimSpace(parts[1]),
+			File:  "hugetlb." + strings.TrimSpace(parts[0]) + ".max",
+			Value: strings.TrimSpace(parts[1]),
 		})
 
 	// Generic cgroup v2 setting: write any controller knob.
@@ -3596,8 +3607,8 @@ func applySetting(desc *ServiceDescription, setting, value string, op OperatorTy
 			return fmt.Errorf("cgroup-setting requires '<file> <value>'")
 		}
 		desc.CgroupSettings = append(desc.CgroupSettings, CgroupSetting{
-			strings.TrimSpace(parts[0]),
-			strings.TrimSpace(parts[1]),
+			File:  strings.TrimSpace(parts[0]),
+			Value: strings.TrimSpace(parts[1]),
 		})
 
 	case "cpu-affinity":
