@@ -24,6 +24,25 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+## [4.8.0] — 2026-11-30
+
+**The per-user service manager, and the rest of systemd's reload and
+job timeouts.** slinit-logind now starts each user's own service
+manager the way systemd-logind starts `user@UID.service`, as the slinit
+service `user-manager@<uid>` (opt-in: only where the system provides the
+`user-manager` template, whose `run-as = $1` now takes the instance's
+user), and stops it `UserStopDelaySec` after the last logout unless the
+user lingers. `reload-post-command` is systemd's `ExecReloadPost=` and
+`job-running-timeout-sec` its `JobRunningTimeoutSec=`. A minor release
+by STABILITY.md: new settings and a new daemon behaviour behind a file
+the system must provide; the control protocol stays at version 7 and the
+dinit-compatible format gains keys only (dinit reads `run-as` literally,
+so no dinit file changes meaning). Two behaviour changes to read first:
+a `reload-notify` service that reports its reload while the
+`reload-command` runs is no longer sent the `reload-signal` too (see
+Fixed), and slinit-logind's `UserStopDelayUSec` reports the configured
+delay, 10 seconds by default, where it said 0.
+
 ### Added
 
 - **`reload-post-command`**: systemd's `ExecReloadPost=` (v259), a
