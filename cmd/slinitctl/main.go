@@ -238,7 +238,15 @@ doneFlags:
 			// The directories the system daemon loads from, in its order.
 			dirs = []string{"/etc/slinit.d", "/run/slinit.d", "/usr/local/lib/slinit.d", "/lib/slinit.d"}
 		}
-		os.Exit(cmdIsEnabled(dirs, fromSvc, cmdArgs[0]))
+		// Every name, as systemctl: exit 0 when any is enabled, else 1
+		// when any exists, else 4.
+		rc := 4
+		for _, name := range cmdArgs {
+			if r := cmdIsEnabled(dirs, fromSvc, name); r < rc {
+				rc = r
+			}
+		}
+		os.Exit(rc)
 	}
 
 	// Offline mode: enable/disable without connecting to daemon
