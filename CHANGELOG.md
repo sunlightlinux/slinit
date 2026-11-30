@@ -38,14 +38,22 @@ sd_notify: `EXTEND_TIMEOUT_USEC=`, `WATCHDOG=trigger`, `WATCHDOG_USEC=`,
 `RESTART_RESET=1` and the Type=notify-reload cycle (`reload-notify`).
 The command-line tools take the systemctl, loginctl, systemd-inhibit,
 systemd-notify, hostnamectl and coredumpctl options scripts use, and
-new ones cover inhibit, detect-virt, cat and coredumps. Fixed on the
-way: slinit-tmpfiles failed every line with a type modifier and
-re-owned existing directories to root, and slinit-sysusers created no
-`u!` user. A minor release by STABILITY.md: new directives
-(`reload-notify`, `socket-protocol`), new commands and new D-Bus
-surface; the control protocol stays at version 7. One behaviour change
-to read first: block inhibitor locks now bind root's logind calls too
-(see Changed).
+new ones cover inhibit, detect-virt, cat and coredumps. The sandbox
+gains `no-exec-paths`/`exec-paths` and joining an existing network or
+IPC namespace, the resources per-device io limits, and the systemd
+loader maps all of them from units. slinitctl adds `list-dependencies`,
+`mask`/`unmask`, `list-unit-files`, `set-property` on a running service
+and systemd-run's `run -p`; slinit-tmpfiles handles every line type and
+globs. Fixed on the way: a crashed watchdog service was counted as a
+watchdog miss (smooth recovery left it stopped; 4.0.4 onwards),
+slinit-tmpfiles failed every line with a type modifier and re-owned
+existing directories to root, slinit-sysusers created no `u!` user, and
+`temporary-filesystem` with `noexec` failed to mount. A minor release by
+STABILITY.md: new directives, new commands and new D-Bus surface; the
+control protocol stays at version 7. Three behaviour changes to read
+first (see Changed): block inhibitor locks bind root's logind calls too,
+`protect-system = strict` makes `/run` read-only, and a description
+linked to /dev/null is a mask.
 
 ### Security
 
