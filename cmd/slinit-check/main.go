@@ -276,6 +276,7 @@ func main() {
 		warnings += w
 
 		warnings += checkStrictRun(desc, name)
+		warnings += checkReloadNotify(desc, name)
 
 		// Check chroot path
 		if desc.Chroot != "" {
@@ -860,6 +861,18 @@ func checkStrictRun(desc *config.ServiceDescription, name string) int {
 	}
 	fmt.Fprintf(os.Stderr, "  WARNING [%s]: pid-file %s is under /run, which protect-system = strict "+
 		"makes read-only: add a runtime-directory for it, or a read-write-paths entry\n", name, desc.PIDFile)
+	return 1
+}
+
+// checkReloadNotify warns about reload-notify with nothing to ask for a
+// reload: no reload-signal and no reload-command. slinitctl reload-signal
+// is then refused, and the setting does nothing.
+func checkReloadNotify(desc *config.ServiceDescription, name string) int {
+	if !desc.ReloadNotify || desc.ReloadSignal != 0 || len(desc.ReloadCommand) > 0 {
+		return 0
+	}
+	fmt.Fprintf(os.Stderr, "  WARNING [%s]: reload-notify is set, but there is no reload-signal or "+
+		"reload-command to ask the service to reload\n", name)
 	return 1
 }
 

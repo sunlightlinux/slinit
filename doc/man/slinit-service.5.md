@@ -489,7 +489,9 @@ what tells you the oldest slinit your configuration will run on. See
     **-w** says, failing if it does not come. **--no-wait** does not
     wait. **slinitctl show** reports where the last reload is as
     *ReloadState=* (*signalled*, *reloading*, *done*). Requires
-    *ready-notification = sd-notify*. Default *no*.
+    *ready-notification = sd-notify*, and a **reload-signal** or
+    **reload-command** to ask for the reload (**slinit-check** warns
+    without one). Default *no*.
 
 ### The + prefix (privileged commands)
 
