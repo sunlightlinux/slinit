@@ -61,6 +61,18 @@ func TestLogin1Signatures(t *testing.T) {
 	for _, p := range managerPropSpec {
 		got["Manager property "+p.Name] = p.Sig
 	}
+	for iface, sigs := range map[string][]introspect.Signal{"Manager": managerSignals, "Session": sessionSignals} {
+		for _, sg := range sigs {
+			var t string
+			for _, a := range sg.Args {
+				t += a.Type
+			}
+			if t == "" {
+				t = "-"
+			}
+			got[iface+" signal "+sg.Name] = t
+		}
+	}
 	for name, v := range sessionPropValues(SessionRecord{}) {
 		got["Session property "+name] = dbus.SignatureOf(v).String()
 	}

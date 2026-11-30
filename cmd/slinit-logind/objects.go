@@ -318,15 +318,7 @@ func (m *manager) registerSessionObject(rec SessionRecord) {
 				Name:       sessionIface,
 				Methods:    introspect.Methods(so),
 				Properties: props.Introspection(sessionIface),
-				// Lock / Unlock are how logind asks whoever owns the
-				// session's screen to lock it or let go. gnome-shell's
-				// screenShield lifts the lock screen from Unlock and
-				// nothing else, so a client that introspects before
-				// subscribing has to find them declared here.
-				Signals: []introspect.Signal{
-					{Name: "Lock"},
-					{Name: "Unlock"},
-				},
+				Signals:    sessionSignals,
 			},
 		},
 	}
@@ -543,48 +535,77 @@ func (m *manager) registerManagerIntrospection() {
 				Name:       iface,
 				Properties: managerIntrospectProps(),
 				Methods:    introspect.Methods(m),
-				Signals: []introspect.Signal{
-					{Name: "SessionNew", Args: []introspect.Arg{
-						{Name: "session_id", Type: "s", Direction: "out"},
-						{Name: "object_path", Type: "o", Direction: "out"},
-					}},
-					{Name: "SessionRemoved", Args: []introspect.Arg{
-						{Name: "session_id", Type: "s", Direction: "out"},
-						{Name: "object_path", Type: "o", Direction: "out"},
-					}},
-					{Name: "UserNew", Args: []introspect.Arg{
-						{Name: "uid", Type: "u", Direction: "out"},
-						{Name: "object_path", Type: "o", Direction: "out"},
-					}},
-					{Name: "UserRemoved", Args: []introspect.Arg{
-						{Name: "uid", Type: "u", Direction: "out"},
-						{Name: "object_path", Type: "o", Direction: "out"},
-					}},
-					{Name: "SeatNew", Args: []introspect.Arg{
-						{Name: "seat_id", Type: "s", Direction: "out"},
-						{Name: "object_path", Type: "o", Direction: "out"},
-					}},
-					{Name: "SeatRemoved", Args: []introspect.Arg{
-						{Name: "seat_id", Type: "s", Direction: "out"},
-						{Name: "object_path", Type: "o", Direction: "out"},
-					}},
-					{Name: "PrepareForShutdown", Args: []introspect.Arg{
-						{Name: "start", Type: "b", Direction: "out"},
-					}},
-					{Name: "PrepareForShutdownWithMetadata", Args: []introspect.Arg{
-						{Name: "start", Type: "b", Direction: "out"},
-						{Name: "metadata", Type: "a{sv}", Direction: "out"},
-					}},
-					{Name: "PrepareForSleep", Args: []introspect.Arg{
-						{Name: "start", Type: "b", Direction: "out"},
-					}},
-				},
+				Signals:    managerSignals,
 			},
 		},
 	}
 	_ = m.conn.Export(introspect.NewIntrospectable(node),
 		dbus.ObjectPath(objPath),
 		"org.freedesktop.DBus.Introspectable")
+}
+
+// managerSignals are the manager's signals as introspection declares
+// them; TestLogin1Signatures holds them to systemd's.
+var managerSignals = []introspect.Signal{
+	{Name: "SecureAttentionKey", Args: []introspect.Arg{
+		{Name: "seat_id", Type: "s", Direction: "out"},
+		{Name: "object_path", Type: "o", Direction: "out"},
+	}},
+	{Name: "SessionNew", Args: []introspect.Arg{
+		{Name: "session_id", Type: "s", Direction: "out"},
+		{Name: "object_path", Type: "o", Direction: "out"},
+	}},
+	{Name: "SessionRemoved", Args: []introspect.Arg{
+		{Name: "session_id", Type: "s", Direction: "out"},
+		{Name: "object_path", Type: "o", Direction: "out"},
+	}},
+	{Name: "UserNew", Args: []introspect.Arg{
+		{Name: "uid", Type: "u", Direction: "out"},
+		{Name: "object_path", Type: "o", Direction: "out"},
+	}},
+	{Name: "UserRemoved", Args: []introspect.Arg{
+		{Name: "uid", Type: "u", Direction: "out"},
+		{Name: "object_path", Type: "o", Direction: "out"},
+	}},
+	{Name: "SeatNew", Args: []introspect.Arg{
+		{Name: "seat_id", Type: "s", Direction: "out"},
+		{Name: "object_path", Type: "o", Direction: "out"},
+	}},
+	{Name: "SeatRemoved", Args: []introspect.Arg{
+		{Name: "seat_id", Type: "s", Direction: "out"},
+		{Name: "object_path", Type: "o", Direction: "out"},
+	}},
+	{Name: "PrepareForShutdown", Args: []introspect.Arg{
+		{Name: "start", Type: "b", Direction: "out"},
+	}},
+	{Name: "PrepareForShutdownWithMetadata", Args: []introspect.Arg{
+		{Name: "start", Type: "b", Direction: "out"},
+		{Name: "metadata", Type: "a{sv}", Direction: "out"},
+	}},
+	{Name: "PrepareForSleep", Args: []introspect.Arg{
+		{Name: "start", Type: "b", Direction: "out"},
+	}},
+}
+
+// sessionSignals are a session's signals: Lock / Unlock are how logind
+// asks whoever owns the session's screen to lock it or let go
+// (gnome-shell's screenShield lifts the lock screen from Unlock and
+// nothing else, so a client that introspects before subscribing has to
+// find them declared), and PauseDevice / ResumeDevice tell the session
+// controller about its devices.
+var sessionSignals = []introspect.Signal{
+	{Name: "PauseDevice", Args: []introspect.Arg{
+		{Name: "major", Type: "u", Direction: "out"},
+		{Name: "minor", Type: "u", Direction: "out"},
+		{Name: "type", Type: "s", Direction: "out"},
+	}},
+	{Name: "ResumeDevice", Args: []introspect.Arg{
+		{Name: "major", Type: "u", Direction: "out"},
+		{Name: "minor", Type: "u", Direction: "out"},
+		{Name: "fd", Type: "h", Direction: "out"},
+	}},
+	{Name: "Lock"},
+	{Name: "Unlock"},
 }
 
 // rehydrateObjects re-exports per-Session / User objects for the

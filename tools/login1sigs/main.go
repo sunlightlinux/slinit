@@ -100,6 +100,18 @@ func main() {
 				lines = append(lines, method(iface, strings.Join(pending, " ")))
 				pending = nil
 			}
+		case "signals":
+			if strings.HasPrefix(strings.TrimSpace(l), "@") {
+				continue
+			}
+			if pending == nil && !methodRe.MatchString(l) {
+				continue
+			}
+			pending = append(pending, l)
+			if strings.Contains(l, ");") {
+				lines = append(lines, signal(iface, strings.Join(pending, " ")))
+				pending = nil
+			}
 		case "properties":
 			if m := propRe.FindStringSubmatch(l); m != nil {
 				lines = append(lines, fmt.Sprintf("%s property %s %s", iface, m[2], m[1]))
@@ -124,6 +136,26 @@ func main() {
 		os.Exit(1)
 	}
 	fmt.Printf("%s: %d entries from systemd %s\n", *out, len(lines), strings.TrimSpace(string(ver)))
+}
+
+// signal is "Iface signal Name SIG", SIG the argument types run
+// together ("-" for none): signals' arguments carry no direction.
+func signal(iface, text string) string {
+	m := methodRe.FindStringSubmatch(text)
+	inner := m[2]
+	if i := strings.Index(inner, ")"); i >= 0 {
+		inner = inner[:i]
+	}
+	var sig string
+	for _, a := range strings.Split(inner, ",") {
+		if f := strings.Fields(a); len(f) > 0 {
+			sig += f[0]
+		}
+	}
+	if sig == "" {
+		sig = "-"
+	}
+	return fmt.Sprintf("%s signal %s %s", iface, m[1], sig)
 }
 
 func method(iface, text string) string {

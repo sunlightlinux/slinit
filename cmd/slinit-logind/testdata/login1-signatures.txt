@@ -61,6 +61,16 @@ Manager method SetRebootToBootLoaderMenu t -
 Manager method CanRebootToBootLoaderEntry - s
 Manager method SetRebootToBootLoaderEntry s -
 Manager method SetWallMessage sb -
+Manager signal SecureAttentionKey so
+Manager signal SessionNew so
+Manager signal SessionRemoved so
+Manager signal UserNew uo
+Manager signal UserRemoved uo
+Manager signal SeatNew so
+Manager signal SeatRemoved so
+Manager signal PrepareForShutdown b
+Manager signal PrepareForShutdownWithMetadata ba{sv}
+Manager signal PrepareForSleep b
 Manager property EnableWallMessages b
 Manager property WallMessage s
 Manager property NAutoVTs u
@@ -159,6 +169,10 @@ Session method TakeDevice uu hb
 Session method ReleaseDevice uu -
 Session method PauseDeviceComplete uu -
 Session method SetBrightness ssu -
+Session signal PauseDevice uus
+Session signal ResumeDevice uuh
+Session signal Lock -
+Session signal Unlock -
 Session property Id s
 Session property User (uo)
 Session property Name s
