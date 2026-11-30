@@ -123,7 +123,11 @@ func execDeps(path string) (interp, envProg string, libs, runpath []string) {
 			}
 		}
 		libs, _ = f.ImportedLibraries()
+		// ld.so expands $ORIGIN from the file's real location.
 		origin := filepath.Dir(path)
+		if real, err := filepath.EvalSymlinks(path); err == nil {
+			origin = filepath.Dir(real)
+		}
 		for _, tag := range []elf.DynTag{elf.DT_RUNPATH, elf.DT_RPATH} {
 			if vals, err := f.DynString(tag); err == nil {
 				for _, v := range vals {
