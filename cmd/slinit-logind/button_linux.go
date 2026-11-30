@@ -212,6 +212,9 @@ func (w *buttonWatcher) run() {
 			for _, f := range files {
 				_ = f.Close()
 			}
+			// The descriptors are new: modifier state keyed by the old
+			// numbers would land on whatever device gets them now.
+			w.mods = nil
 			files = w.openInterestingDevices()
 			lastScan = time.Now()
 			if w.m != nil && w.m.debug {
@@ -254,6 +257,7 @@ func (w *buttonWatcher) run() {
 				// Device went away, and a key held on it will never be
 				// released: forget the presses and rescan.
 				w.forgetPresses()
+				w.mods = nil
 				lastScan = time.Time{}
 			}
 		}
@@ -291,6 +295,7 @@ func (w *buttonWatcher) handle(typ, code uint16, value int32) {
 		// The kernel dropped events: key-ups among them, possibly.
 		if code == synDropped {
 			w.forgetPresses()
+			w.mods = nil // a modifier's release may be among them
 		}
 	case evSW:
 		if code != swLID {
@@ -320,21 +325,36 @@ func (w *buttonWatcher) handle(typ, code uint16, value int32) {
 	}
 }
 
-// Modifier bits for the Secure Attention Key.
+// Modifier bits for the Secure Attention Key, left and right apart (as
+// systemd keeps them): releasing one Shift while the other is held keeps
+// Shift held.
 const (
-	modShift uint8 = 1 << iota
-	modCtrl
-	modAlt
+	modLeftShift uint8 = 1 << iota
+	modRightShift
+	modLeftCtrl
+	modRightCtrl
+	modLeftAlt
+	modRightAlt
+
+	modShift = modLeftShift | modRightShift
+	modCtrl  = modLeftCtrl | modRightCtrl
+	modAlt   = modLeftAlt | modRightAlt
 )
 
 func modifierOf(code uint16) uint8 {
 	switch code {
-	case keyLeftShift, keyRightShift:
-		return modShift
-	case keyLeftCtrl, keyRightCtrl:
-		return modCtrl
-	case keyLeftAlt, keyRightAlt:
-		return modAlt
+	case keyLeftShift:
+		return modLeftShift
+	case keyRightShift:
+		return modRightShift
+	case keyLeftCtrl:
+		return modLeftCtrl
+	case keyRightCtrl:
+		return modRightCtrl
+	case keyLeftAlt:
+		return modLeftAlt
+	case keyRightAlt:
+		return modRightAlt
 	}
 	return 0
 }
@@ -359,7 +379,7 @@ func (w *buttonWatcher) secureAttentionKey(dev int, code uint16, value int32) bo
 		}
 		return true
 	}
-	if code == keyEsc && value == 1 && w.mods[dev] == modShift|modCtrl|modAlt {
+	if m := w.mods[dev]; code == keyEsc && value == 1 && m&modShift != 0 && m&modCtrl != 0 && m&modAlt != 0 {
 		w.act(w.cfg.SecureAttentionKey, "", "secure attention key", true)
 		return true
 	}

@@ -352,8 +352,8 @@ func (m *manager) performIdleAction(action buttonAction) {
 	switch action {
 	case actionPoweroff, actionReboot, actionHalt:
 		class = "shutdown"
-	case actionLock:
-		class = ""
+	case actionLock, actionSecureAttentionKey:
+		class = "" // neither sleeps nor shuts down
 	}
 	if class != "" && m.inhibitors != nil {
 		if in := m.inhibitors.blockedBy(class); in != nil {

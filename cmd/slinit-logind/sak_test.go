@@ -40,3 +40,27 @@ func TestSecureAttentionKey(t *testing.T) {
 		t.Error("the default config took the key")
 	}
 }
+
+// Left and right modifiers are apart: releasing the right Shift while the
+// left is held keeps Shift held; dropped events forget them all.
+func TestSecureAttentionKeyModifiers(t *testing.T) {
+	var n int
+	sakHook = func(string) { n++ }
+	t.Cleanup(func() { sakHook = nil })
+	cfg := defaultButtonConfig()
+	cfg.SecureAttentionKey = actionSecureAttentionKey
+	w := &buttonWatcher{m: &manager{inhibitors: newInhibitRegistry()}, cfg: cfg}
+	for _, k := range []uint16{keyLeftShift, keyRightShift, keyLeftCtrl, keyLeftAlt} {
+		w.secureAttentionKey(5, k, 1)
+	}
+	w.secureAttentionKey(5, keyRightShift, 0)
+	w.secureAttentionKey(5, keyEsc, 1)
+	if n != 1 {
+		t.Fatalf("emitted %d times, want 1 (left Shift still held)", n)
+	}
+	w.handle(evSyn, synDropped, 0)
+	w.secureAttentionKey(5, keyEsc, 1)
+	if n != 1 {
+		t.Error("modifiers survived SYN_DROPPED")
+	}
+}
