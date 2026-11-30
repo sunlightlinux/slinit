@@ -386,6 +386,9 @@ accepted. List-valued settings accept `+=` to append.
 | `rlimit-core` | soft[:hard] \| `unlimited` | Core dump size |
 | `rlimit-data` | soft[:hard] \| `unlimited` | Data segment size |
 | `rlimit-as` | soft[:hard] \| `unlimited` | Address space (alias `rlimit-addrspace`, dinit) |
+| `cgroup-io-read-bandwidth-max` | device bytes | Read cap per device (also `-write-bandwidth-max`, `-read-iops-max`, `-write-iops-max`); the device is a path resolved at start, or `MAJ:MIN` |
+| `cgroup-io-device-weight` | device 1…10000 | io weight on one device |
+| `cgroup-io-device-latency-target` | device time | io latency target on one device |
 
 ### Identity, privileges and credentials
 
@@ -417,6 +420,29 @@ installed for any service that uses these directives.
 | `temporary-filesystem` | path[:options]… | Mount a fresh tmpfs |
 | `protect-proc` | `default` \| `noaccess` \| `invisible` \| `ptraceable` | `/proc` `hidepid` mode |
 | `proc-subset` | `all` \| `pid` | Subset of `/proc` that is visible |
+| `no-exec-paths` | path… | Nothing under them may be executed (mounted `noexec`) |
+| `exec-paths` | path… | Executable again below a `no-exec-paths` entry; the deeper path wins |
+| `network-namespace-path` | path | Join an existing network namespace (`/run/netns/NAME`, `/proc/PID/ns/net`), with a matching `/sys` |
+| `ipc-namespace-path` | path | Join an existing IPC namespace |
+
+A service that may run only the system's programs, kept to a VPN's
+network namespace (`ip netns add vpn`), with its writes confined:
+
+```ini
+# /etc/slinit.d/fetcher
+type = process
+command = /usr/bin/fetcher --out /var/lib/fetcher
+run-as = fetcher
+protect-system = strict
+state-directory = fetcher
+private-tmp = yes
+no-exec-paths = /
+exec-paths = /usr/bin /usr/lib /usr/lib64 /lib /lib64
+network-namespace-path = /run/netns/vpn
+```
+
+`slinit-check fetcher` says so if the command or its loader is left
+under `no-exec-paths`.
 
 ### System-call filtering and kernel protection
 
