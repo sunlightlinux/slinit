@@ -66,10 +66,14 @@ KERNEL=="rfkill", SUBSYSTEM=="misc", TAG+="uaccess"
 # XDG_SESSION_EXTRA_DEVICE_ACCESS, Varlink logins only) names an ID gets
 # read/write on the devices tagged "xaccess-<ID>" for as long as it
 # lasts, at the screen or not: a headless test or compute session given
-# the GPU's render nodes. The IDs are systemd's. The render, accel and
-# KFD nodes are not tagged uaccess, as systemd does not tag them unless
-# it is built to keep them from everyone (group-render-mode); a debug
-# appliance (adb and the like) goes to the user at the seat as well.
+# the GPU's render nodes. The IDs are systemd's. systemd tags the
+# render, accel and KFD nodes (uaccess and xaccess both) only when built
+# with a group-render-mode that keeps them from everyone; with its
+# default 0666 they need no grant. Here they get the xaccess tag always,
+# so the grant works whatever mode the system's udev gives them, and not
+# uaccess, which they did not have before either. On a 0666 node the
+# entry changes nothing. A debug appliance (adb and the like) goes to
+# the user at the seat as well, as in systemd.
 SUBSYSTEM=="drm", KERNEL=="renderD*", TAG+="xaccess-render"
 SUBSYSTEM=="accel", KERNEL=="accel*", TAG+="xaccess-accel"
 SUBSYSTEM=="kfd", KERNEL=="kfd", TAG+="xaccess-render"
