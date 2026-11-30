@@ -74,3 +74,14 @@ func TestParseMountOpts(t *testing.T) {
 		t.Error("rw read as ro")
 	}
 }
+
+// Mount flags in a temporary-filesystem option list are flags, not tmpfs
+// data (which made the mount fail with EINVAL); suid and dev never lift
+// nosuid and nodev.
+func TestTmpfsOptions(t *testing.T) {
+	flags, data := tmpfsOptions("size=1M,noexec,mode=0700,suid,ro,nosymfollow")
+	want := uintptr(unix.MS_NOSUID | unix.MS_NODEV | unix.MS_NOEXEC | unix.MS_RDONLY | unix.MS_NOSYMFOLLOW)
+	if flags != want || data != "size=1M,mode=0700" {
+		t.Errorf("flags %#x data %q, want %#x %q", flags, data, want, "size=1M,mode=0700")
+	}
+}
