@@ -564,3 +564,35 @@ func TestRootPowerSkipsPolkit(t *testing.T) {
 		t.Errorf("polkitd asked about root: %v", f.asked)
 	}
 }
+
+// SKIP_INHIBITORS takes a sleep past a block lock (root here), not only
+// past authorization; without it the lock refuses; kexec scheduled
+// through ScheduleShutdown's types meets the reboot's lock rule.
+func TestSkipInhibitorsReachesSleep(t *testing.T) {
+	w := newPowerWorld(t, 2)
+	stubSlinitctl(t, 0)
+	root := w.caller(":1.root", 0, 1, "")
+	lock, _, err := w.m.inhibitors.add("sleep", "burner", "writing a disc", "block", 0, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if err := w.m.SuspendWithFlags(root, 0); err == nil {
+		t.Error("suspend went through a sleep block lock without the skip flag")
+	}
+	if err := w.m.SuspendWithFlags(root, sdLogindSkipInhibitors); err != nil {
+		t.Errorf("suspend with SKIP_INHIBITORS as root: %v", err)
+	}
+
+	shut, _, err := w.m.inhibitors.add("shutdown", "backup", "copying", "block", 0, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer shut.Close()
+	if err := w.m.authorizePower(root, "kexec", false, false); !blockedByLock(err) {
+		t.Errorf("kexec past a shutdown block lock: %v", err)
+	}
+	if err := w.m.authorizePower(root, "reboot", false, true); err != nil {
+		t.Errorf("cancel's check (skip) refused: %v", err)
+	}
+}

@@ -574,9 +574,10 @@ func boolFlag(interactive bool) uint64 {
 // method_do_shutdown_or_sleep does, and returns the shutdown verb they
 // select: kexec or soft-reboot for a reboot that asks for one. They were
 // all ignored but the interactive bit, so systemctl kexec rebooted
-// normally and --check-inhibitors=no did nothing. The interactive bit
-// travels in the message header for these calls; it is still taken from
-// the flags as well, as before.
+// normally and --check-inhibitors=no did nothing. Under systemd the
+// interactive bit travels in the message header for these calls; godbus
+// gives a method no header, so it is taken from bit 63 of the flags,
+// which slinit-loginctl sets.
 func powerFlags(verb string, flags uint64) (string, *dbus.Error) {
 	invalid := func(msg string) *dbus.Error {
 		return dbus.NewError("org.freedesktop.DBus.Error.InvalidArgs", []any{msg})
@@ -625,9 +626,13 @@ func (m *manager) sleepFlags(sender dbus.Sender, v sleepVerb, flags uint64) *dbu
 	if _, derr := powerFlags(v.method, flags); derr != nil {
 		return derr
 	}
-	if err := m.authorizePower(sender, v.method, flags&sdLogindInteractive != 0, flags&sdLogindSkipInhibitors != 0); err != nil {
+	skip := flags&sdLogindSkipInhibitors != 0
+	if err := m.authorizePower(sender, v.method, flags&sdLogindInteractive != 0, skip); err != nil {
 		return err
 	}
+	// Authorized to skip: m.sleep's own block-lock check must not refuse
+	// what the caller was just allowed.
+	v.ignoreBlock = v.ignoreBlock || skip
 	m.noteUserPower(sender, v.method)
 	return m.sleep(v)
 }

@@ -31,6 +31,7 @@ type powerOptions struct {
 const (
 	sdLogindRebootViaKexec uint64 = 1 << 1
 	sdLogindSkipInhibitors uint64 = 1 << 4
+	sdLogindInteractive    uint64 = 1 << 63
 )
 
 // powerVerbs maps a verb to its login1 method and, for the shutdown
@@ -166,6 +167,11 @@ func power(w io.Writer, b login1, o options) error {
 	}
 	if o.cmd == "kexec" {
 		flags |= sdLogindRebootViaKexec
+	}
+	if !o.noAskPassword {
+		// SD_LOGIND_INTERACTIVE: slinit-logind reads it from the flags
+		// (godbus gives a method no message header).
+		flags |= sdLogindInteractive
 	}
 	return call(v.method+"WithFlags", flags)
 }

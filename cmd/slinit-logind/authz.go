@@ -361,6 +361,9 @@ func (m *manager) authorizePower(sender dbus.Sender, what string, interactive, s
 // checkBlockLocks refuses what while a block lock covers it and the
 // caller did not ask to skip inhibitors.
 func (m *manager) checkBlockLocks(what string, skipInhibit bool) *dbus.Error {
+	if what == "kexec" || what == "soft-reboot" {
+		what = "reboot" // reboots to the inhibitors (ScheduleShutdown's types)
+	}
 	rule, ok := powerRules[what]
 	if !ok || skipInhibit || m.inhibitors == nil {
 		return nil

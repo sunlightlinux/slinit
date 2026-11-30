@@ -343,7 +343,7 @@ func TestParseArgsCapitalP(t *testing.T) {
 // REBOOT_VIA_KEXEC, and reboot's argument is the reboot parameter.
 func TestPowerVerbs(t *testing.T) {
 	run := func(argv ...string) ([]string, error) {
-		o, err := parseArgs(argv)
+		o, err := parseArgs(append([]string{"--no-ask-password"}, argv...))
 		if err != nil {
 			return nil, err
 		}
@@ -371,6 +371,14 @@ func TestPowerVerbs(t *testing.T) {
 		}
 		if got := strings.Join(calls, "|"); got != want {
 			t.Errorf("%s: calls %q, want %q", argv, got, want)
+		}
+	}
+	// Without --no-ask-password, SD_LOGIND_INTERACTIVE (bit 63) is set.
+	if o, err := parseArgs([]string{"suspend"}); err == nil {
+		b := newFakeBus()
+		_ = dispatch(io.Discard, b, o)
+		if len(b.calls) != 1 || b.calls[0] != "SuspendWithFlags 9223372036854775808" {
+			t.Errorf("interactive suspend: %v", b.calls)
 		}
 	}
 	calls, err := run("--when=+10min", "reboot")
