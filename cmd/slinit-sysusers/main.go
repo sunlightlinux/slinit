@@ -73,13 +73,79 @@ func main() {
 	flag.StringVar(&dirsFlag, "dirs", "",
 		"comma-separated sysusers.d dirs, lowest precedence first (defaults to /usr/lib+/run+/etc/sysusers.d)")
 	dryRun := flag.Bool("dry-run", false, "print actions without executing them")
+	inline := flag.Bool("inline", false, "systemd-sysusers form: the arguments are configuration lines")
 	flag.Parse()
 
 	dirs := defaultDirs
 	if dirsFlag != "" {
 		dirs = strings.Split(dirsFlag, ",")
 	}
-	os.Exit(run(dirs, *dryRun, os.Stdout, os.Stderr))
+	if flag.NArg() == 0 {
+		os.Exit(run(dirs, *dryRun, os.Stdout, os.Stderr))
+	}
+	// systemd-sysusers' own form, for package scripts: configuration
+	// files by path or basename ("-" for standard input), or with
+	// --inline the lines themselves.
+	confs, cleanup, err := namedConfs(flag.Args(), *inline, collect(dirs), os.Stdin)
+	rc := 1
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "slinit-sysusers: %v\n", err)
+	} else {
+		rc = runNamed(confs, *dryRun, os.Stdout, os.Stderr)
+	}
+	cleanup() // before os.Exit, which runs no deferred call
+	os.Exit(rc)
+}
+
+// namedConfs resolves systemd-sysusers' arguments into the files to read:
+// a path, a basename found among known (the directories' files), "-" for
+// stdin, or with inline every argument a line. Lines that do not come
+// from a file are written to a private temporary one, removed by cleanup.
+func namedConfs(args []string, inline bool, known map[string]string, stdin io.Reader) (map[string]string, func(), error) {
+	confs := map[string]string{}
+	var temps []string
+	cleanup := func() {
+		for _, t := range temps {
+			os.Remove(t)
+		}
+	}
+	temp := func(name string, data []byte) error {
+		f, err := os.CreateTemp("", "slinit-sysusers-*.conf")
+		if err != nil {
+			return err
+		}
+		temps = append(temps, f.Name())
+		_, err = f.Write(data)
+		if cerr := f.Close(); err == nil {
+			err = cerr
+		}
+		confs[name] = f.Name()
+		return err
+	}
+	if inline {
+		return confs, cleanup, temp("inline", []byte(strings.Join(args, "\n")+"\n"))
+	}
+	for _, a := range args {
+		switch {
+		case a == "-":
+			b, err := io.ReadAll(stdin)
+			if err != nil {
+				return confs, cleanup, err
+			}
+			if err := temp("stdin", b); err != nil {
+				return confs, cleanup, err
+			}
+		case strings.Contains(a, "/"):
+			confs[filepath.Base(a)] = a
+		default:
+			p, ok := known[a]
+			if !ok {
+				return confs, cleanup, fmt.Errorf("no configuration file %s", a)
+			}
+			confs[a] = p
+		}
+	}
+	return confs, cleanup, nil
 }
 
 // run reads every file first and only then touches the account
@@ -87,7 +153,11 @@ func main() {
 // users, then all memberships. A line may therefore refer to a group
 // or user declared later in the same file or in a later file.
 func run(dirs []string, dryRun bool, stdout, stderr io.Writer) int {
-	confs := collect(dirs)
+	return runNamed(collect(dirs), dryRun, stdout, stderr)
+}
+
+// runNamed is run over the given files (basename to path).
+func runNamed(confs map[string]string, dryRun bool, stdout, stderr io.Writer) int {
 	names := make([]string, 0, len(confs))
 	for n := range confs {
 		names = append(names, n)

@@ -460,3 +460,30 @@ func TestIDFromPath(t *testing.T) {
 		t.Error("a login.defs comment broke the value")
 	}
 }
+
+// systemd-sysusers' arguments: --inline lines, "-" for stdin, a path or
+// a known basename; an unknown basename fails; temporaries are removed.
+func TestNamedConfs(t *testing.T) {
+	dir := t.TempDir()
+	known := map[string]string{"a.conf": filepath.Join(dir, "a.conf")}
+	c, cleanup, err := namedConfs([]string{"u x -", "g y -"}, true, known, nil)
+	if err != nil || len(c) != 1 {
+		t.Fatalf("inline: %v %v", c, err)
+	}
+	b, _ := os.ReadFile(c["inline"])
+	if string(b) != "u x -\ng y -\n" {
+		t.Errorf("inline file %q", b)
+	}
+	cleanup()
+	if _, err := os.Stat(c["inline"]); err == nil {
+		t.Error("cleanup left the temporary file")
+	}
+	c, cleanup, err = namedConfs([]string{"-", "/etc/b.conf", "a.conf"}, false, known, strings.NewReader("u z -\n"))
+	defer cleanup()
+	if err != nil || c["b.conf"] != "/etc/b.conf" || c["a.conf"] != known["a.conf"] || c["stdin"] == "" {
+		t.Errorf("named: %v %v", c, err)
+	}
+	if _, _, err := namedConfs([]string{"nope.conf"}, false, known, nil); err == nil {
+		t.Error("an unknown basename was accepted")
+	}
+}

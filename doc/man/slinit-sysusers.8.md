@@ -107,6 +107,12 @@ double quotes. Missing fields at end-of-line are treated as **-**
     implied by **m** lines), without executing anything, and without checking whether the
     account already exists.
 
+**\--inline** *LINE*..., *CONFIG*... (since 4.6.0)
+:   **systemd-sysusers**' own forms, for package scripts: configuration
+    files to read instead of all of them — a path, a basename looked up
+    in the directories, or **-** for standard input — or with
+    **\--inline** the configuration lines themselves.
+
 **-h**, **\--help**
 :   Print a usage summary and exit.
 
