@@ -12,10 +12,10 @@ slinit-tmpfiles - declarative /run and /var bootstrap
 
 # DESCRIPTION
 
-**slinit-tmpfiles** applies a subset of **systemd-tmpfiles.d**(5)
-directives at boot to create and adjust files, directories and
-symlinks on volatile filesystems (*/run*, */tmp*) or persistent ones
-(*/var*). Reads config from */etc/tmpfiles.d/\*.conf*,
+**slinit-tmpfiles** applies **systemd-tmpfiles.d**(5) directives — every
+line type but **k**/**K** (since 4.6.0; a subset before) — to create and
+adjust files, directories, symlinks, nodes, attributes and ACLs on
+volatile filesystems (*/run*, */tmp*) or persistent ones (*/var*). Reads config from */etc/tmpfiles.d/\*.conf*,
 */run/tmpfiles.d/\*.conf* and */usr/lib/tmpfiles.d/\*.conf* by
 default. When the same basename exists in more than one directory,
 */etc* overrides */run*, which overrides */usr/lib* (as in systemd).

@@ -405,10 +405,21 @@ slinit-sysusers                  # apply everything
 slinit-sysusers --dry-run        # preview actions without touching passwd/group
 slinit-sysusers --dirs /etc/sysusers.d  # override search path
 
+# a package script, as with systemd's tools: one file, nothing removed,
+# lines marked ! only at boot
+slinit-sysusers --replace=/usr/lib/sysusers.d/foo.conf - < foo.conf
+slinit-tmpfiles --create foo.conf
+
 # Runtime paths — reads /usr/lib, /etc and /run tmpfiles.d/*.conf, same precedence
-slinit-tmpfiles                  # create/clean per config
+slinit-tmpfiles                  # apply every line (the boot run)
+slinit-tmpfiles --create --boot  # systemd-tmpfiles' boot form
 slinit-tmpfiles --dry-run
 ```
+
+Every tmpfiles.d line type is handled but **k**/**K** (file
+capabilities): files, directories, symlinks, copies, device nodes and
+FIFOs, file attributes, ACLs and extended attributes, with the type
+modifiers and %-specifiers (since 4.6.0).
 
 ### slinit-logouthookd
 
