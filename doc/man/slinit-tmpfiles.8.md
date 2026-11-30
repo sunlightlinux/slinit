@@ -221,7 +221,13 @@ reported and not expanded.
 
 **\--dry-run**
 :   Print each entry as **would** *TYPE* *PATH* without executing
-    anything.
+    anything. With **\--remove** and **\--clean** (since 4.6.0) the
+    **D**, **R** and cleaned lines walk their directories as the real
+    run would and print **would remove** *PATH* (or **would remove
+    directory** *PATH*) for each entry that would go; nothing is
+    removed, locked or re-timed. As systemd's dry run, it is an upper
+    bound: a directory the real run keeps because something stays in it,
+    and what another process has locked, are listed too.
 
 **\--create** [**\--boot**] [*CONFIG*...] (since 4.6.0)
 :   **systemd-tmpfiles**' own form, for package scripts. In it, as

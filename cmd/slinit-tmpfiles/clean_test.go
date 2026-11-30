@@ -234,3 +234,35 @@ func TestCleanEdges(t *testing.T) {
 		t.Errorf("a bad age: %v, kept %v", err, exists(keep))
 	}
 }
+
+// --dry-run walks as the real run does, prints what would go, and
+// removes nothing.
+func TestCleanDryRunRemovesNothing(t *testing.T) {
+	base := time.Now()
+	withNow(t, base.Add(48*time.Hour))
+	d := filepath.Join(t.TempDir(), "d")
+	mk(t, filepath.Join(d, "old"), base)
+	mk(t, filepath.Join(d, "olddir", "f"), base)
+	os.Chtimes(filepath.Join(d, "olddir"), base, base)
+	dryWalk = true
+	t.Cleanup(func() { dryWalk = false })
+	for _, e := range []entry{
+		{kind: "d", path: d, age: "1d"},
+		{kind: "D", path: d},
+		{kind: "R", path: d},
+	} {
+		p := passClean
+		if e.age == "" {
+			p = passRemove
+		}
+		e, _ = forPass(e, p)
+		if err := apply(e); err != nil {
+			t.Fatalf("%s: %v", e.kind, err)
+		}
+	}
+	for _, p := range []string{"old", "olddir/f", "olddir", "."} {
+		if !exists(filepath.Join(d, p)) {
+			t.Errorf("the dry run removed %s", p)
+		}
+	}
+}

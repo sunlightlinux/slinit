@@ -175,6 +175,7 @@ func main() {
 	flag.Var(&prefixes, "prefix", "only paths under this prefix (repeatable)")
 	flag.Var(&excludes, "exclude-prefix", "skip paths under this prefix (repeatable)")
 	flag.Parse()
+	dryWalk = *dryRun
 	skipBoot := (*create || *remove || *clean) && !*boot
 	if *boot && !*create && !*remove && !*clean {
 		fmt.Fprintln(os.Stderr, "slinit-tmpfiles: --boot goes with --create, --remove or --clean")
@@ -269,8 +270,13 @@ func main() {
 				fmt.Fprintf(os.Stderr, "slinit-tmpfiles: %s %s: conflicts with an earlier %s line for this path; ignored here\n", e.kind, e.path, all[dup[i]].kind)
 				continue
 			}
-			if *dryRun && e.cleanPass {
-				fmt.Printf("would clean %s (age %s)\n", e.path, e.age)
+			if *dryRun && (e.cleanPass || (e.removePass && (e.kind == "D" || e.kind == "R"))) {
+				// The walk itself, printing what it would remove
+				// (remove.go's dryWalk) and removing nothing.
+				if err := apply(e); err != nil {
+					fmt.Fprintf(os.Stderr, "slinit-tmpfiles: %s %s: %v\n", e.kind, e.path, err)
+					failed++
+				}
 				continue
 			}
 			if *dryRun {
@@ -280,10 +286,6 @@ func main() {
 					for _, m := range expandGlob(pat) {
 						fmt.Printf("would %s %s\n", e.kind, m)
 					}
-					continue
-				}
-				if e.removePass && e.kind == "D" {
-					fmt.Printf("would empty %s\n", e.path)
 					continue
 				}
 				fmt.Printf("would %s %s\n", e.kind, e.path)

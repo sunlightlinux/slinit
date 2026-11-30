@@ -36,6 +36,10 @@ d $T/dup 0755 - - mM:36500d
 d $T/dup 0755 - - mM:1d
 CONF
 
+# The dry run first: it lists what would go and removes nothing.
+dry=$(slinit-tmpfiles --dirs="$T/conf" --clean --dry-run 2>&1)
+dryleft=$(cd "$T/c" && find . | sort | tr '\n' ' ')
+
 out=$(slinit-tmpfiles --dirs="$T/conf" --clean 2>&1); rc=$?
 
 _TESTS_RUN=$((_TESTS_RUN + 7))
@@ -65,9 +69,13 @@ if [ $rc -eq 0 ]; then
 else
     echo "FAIL: --clean rc $rc: $out"; _TESTS_FAILED=$((_TESTS_FAILED + 1))
 fi
-dry=$(slinit-tmpfiles --dirs="$T/conf" --clean --dry-run 2>&1)
 case "$dry" in
-    *"would clean $T/c (age mM:1d)"*) echo "OK: --dry-run names the cleaned directory" ;;
+    *"would remove $T/c/old"*"would remove directory $T/c/olddir"*)
+        if [ "$dryleft" = ". ./keep ./keep/f ./new ./newdir ./newdir/f ./old ./olddir ./olddir/f " ]; then
+            echo "OK: --dry-run listed what would go and removed nothing"
+        else
+            echo "FAIL: --dry-run removed something: '$dryleft'"; _TESTS_FAILED=$((_TESTS_FAILED + 1))
+        fi ;;
     *) echo "FAIL: --dry-run: $dry"; _TESTS_FAILED=$((_TESTS_FAILED + 1)) ;;
 esac
 out=$(slinit-tmpfiles --dirs="$T/conf" --boot 2>&1); rc=$?

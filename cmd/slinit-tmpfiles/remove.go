@@ -25,6 +25,20 @@ import (
 // maxDepth is systemd's MAX_DEPTH: deeper directories are left.
 const maxDepth = 256
 
+// dryWalk is --dry-run for the walk: what would be removed is printed
+// ("would remove PATH"), nothing is removed, locked or re-timed, as
+// systemd-tmpfiles --dry-run logs "Would remove".
+var dryWalk bool
+
+// wouldRemove prints a removal the dry run skips.
+func wouldRemove(path string, dir bool) {
+	if dir {
+		fmt.Printf("would remove directory %s\n", path)
+		return
+	}
+	fmt.Printf("would remove %s\n", path)
+}
+
 type cleanup struct {
 	keep    func(path string) bool
 	sockets map[string]bool // /proc/net/unix's bound paths; nil: unknown
@@ -84,6 +98,10 @@ func removeTree(e entry) error {
 	case unix.ENOENT:
 		return nil
 	case unix.ENOTDIR, unix.ELOOP:
+		if dryWalk {
+			wouldRemove(e.path, false)
+			return nil
+		}
 		if err := unix.Unlinkat(pfd, name, 0); err != nil && err != unix.ENOENT {
 			return &os.PathError{Op: "remove", Path: e.path, Err: err}
 		}
@@ -95,6 +113,10 @@ func removeTree(e entry) error {
 	unix.Close(fd)
 	if werr != nil {
 		return werr
+	}
+	if dryWalk {
+		wouldRemove(e.path, true)
+		return nil
 	}
 	if err := unix.Unlinkat(pfd, name, unix.AT_REMOVEDIR); err != nil && err != unix.ENOENT && err != unix.ENOTEMPTY && err != unix.EEXIST {
 		return &os.PathError{Op: "remove", Path: e.path, Err: err}
@@ -164,7 +186,7 @@ func (c *cleanup) dir(dfd int, path string, mountpoint bool, depth int, keepLeve
 	}
 	deleted := false
 	defer func() {
-		if deleted && (selfAtime != noTime || selfMtime != noTime) {
+		if deleted && !dryWalk && (selfAtime != noTime || selfMtime != noTime) {
 			ts := []unix.Timespec{{Nsec: unix.UTIME_OMIT}, {Nsec: unix.UTIME_OMIT}}
 			if selfAtime != noTime {
 				ts[0] = unix.NsecToTimespec(selfAtime)
@@ -215,7 +237,7 @@ func (c *cleanup) dir(dfd int, path string, mountpoint bool, depth int, keepLeve
 					continue
 				}
 				// Held by another process: left, with what is in it.
-				if unix.Flock(cfd, unix.LOCK_EX|unix.LOCK_NB) != nil {
+				if !dryWalk && unix.Flock(cfd, unix.LOCK_EX|unix.LOCK_NB) != nil {
 					unix.Close(cfd)
 					continue
 				}
@@ -228,6 +250,11 @@ func (c *cleanup) dir(dfd int, path string, mountpoint bool, depth int, keepLeve
 			// The times from before its contents went: emptying it
 			// does not make it new.
 			if c.aged && !c.old(atime, btime, ctime, mtime, c.ageByDir) {
+				continue
+			}
+			if dryWalk {
+				wouldRemove(child, true)
+				deleted = true
 				continue
 			}
 			// What stayed below it keeps the directory too.
@@ -259,6 +286,11 @@ func (c *cleanup) dir(dfd int, path string, mountpoint bool, depth int, keepLeve
 			continue
 		}
 		if c.aged && !c.old(atime, btime, ctime, mtime, c.ageByFile) {
+			continue
+		}
+		if dryWalk {
+			wouldRemove(child, false)
+			deleted = true
 			continue
 		}
 		// A BSD lock another process holds keeps the file; the lock is
