@@ -69,6 +69,8 @@ type SessionRecord struct {
 	Scope       string `json:"scope"`
 	RuntimePath string `json:"runtime_path"`
 	CreatedAt   string `json:"created_at"`
+	// Limits are what CreateSession's properties asked for (limits.go).
+	Limits *sessionLimits `json:"limits,omitempty"`
 }
 
 // UserRecord is /run/slinit-logind/users/<uid>.json.
@@ -233,6 +235,10 @@ func (m *manager) CreateSessionWithPIDFD(
 // Without this fallback pam_elogind's usual invocation lands with
 // leader_pid=0, no cgroup migration happens, and every downstream
 // PID→session lookup fails.
+//
+// properties carries the session's resource limits (MemoryMax, TasksMax,
+// CPUWeight, IOWeight, RuntimeMaxUSec), as pam_systemd sends them;
+// limits.go checks them and applies them to the session's scope.
 func (m *manager) CreateSession(
 	sender dbus.Sender,
 	uid, pid uint32,
@@ -263,6 +269,12 @@ func (m *manager) CreateSession(
 	if seatID, tty, vtnr, terr = seatFromTTY(seatID, tty, vtnr); terr != nil {
 		return "", "", "", -1, 0, "", 0, false,
 			dbus.NewError("org.freedesktop.DBus.Error.InvalidArgs", []any{terr.Error()})
+	}
+	// Checked before anything is made, so a refusal leaves nothing
+	// behind, not even a used session id.
+	limits, lerr := parseSessionLimits(properties)
+	if lerr != nil {
+		return "", "", "", -1, 0, "", 0, false, lerr
 	}
 	sessionMu.Lock()
 	defer sessionMu.Unlock()
@@ -315,6 +327,17 @@ func (m *manager) CreateSession(
 		return "", "", "", 0, 0, "", 0, false,
 			dbus.NewError("org.freedesktop.login1.Error.CgroupSetupFailed",
 				[]interface{}{"session scope: " + err.Error()})
+	}
+	// The limits go in while the scope is still empty. A limit that
+	// cannot be written refuses the session (applySessionLimits).
+	if err := applySessionLimits(sessionScope, limits); err != nil {
+		fmt.Fprintf(os.Stderr, "slinit-logind: session %s: cannot apply its resource limits: %v\n", id, err)
+		if !userHasOtherSessionsLocked(uid, id) {
+			_ = os.Remove(userSlice) // rmdir: only if it is empty
+		}
+		return "", "", "", -1, 0, "", 0, false,
+			dbus.NewError("org.freedesktop.login1.Error.CgroupSetupFailed",
+				[]interface{}{"session limits: " + err.Error()})
 	}
 	// Move the caller's ancestor chain into the scope. The caller
 	// that reached CreateSession is usually a short-lived PAM helper
@@ -489,6 +512,12 @@ func (m *manager) CreateSession(
 		RuntimePath: runtimePath,
 		CreatedAt:   time.Now().UTC().Format(time.RFC3339),
 	}
+	if !limits.empty() {
+		if limits.RuntimeMaxUSec != nil {
+			limits.RuntimeDeadline = runtimeDeadline(monotonicUSec(), *limits.RuntimeMaxUSec)
+		}
+		rec.Limits = &limits
+	}
 	if err := writeJSONAtomic(sessionFile(id), rec); err != nil {
 		return "", "", "", 0, 0, "", 0, false,
 			dbus.NewError("org.freedesktop.login1.Error.SessionPersistFailed",
@@ -541,6 +570,9 @@ func (m *manager) CreateSession(
 	// SIGKILLed session never gets there, and the stale record then
 	// blocks the display manager from starting a replacement.
 	m.watchSessionLeader(id, pid)
+	if limits.RuntimeDeadline != 0 {
+		m.armRuntimeMax(id, limits.RuntimeDeadline)
+	}
 
 	// The session ends with its leader (watchSessionLeader) or an
 	// explicit ReleaseSession; the fd slot is a placeholder, as in
@@ -601,6 +633,7 @@ func (m *manager) endSession(id string, stopped bool) *dbus.Error {
 	sessionMu.Lock()
 	defer sessionMu.Unlock()
 	m.stopLeaderWatch(id)
+	m.stopRuntimeMax(id)
 
 	var rec SessionRecord
 	if !readJSON(sessionFile(id), &rec) {
@@ -789,6 +822,11 @@ func (m *manager) stopLeaderWatch(id string) {
 // don't linger — the state lives in /run, so it survives us.
 func (m *manager) reapDeadSessions() {
 	for _, rec := range loadSessionRecords() {
+		// A runtime limit counts on from where it was; releasing the
+		// session below disarms it again.
+		if rec.Limits != nil && rec.Limits.RuntimeDeadline != 0 {
+			m.armRuntimeMax(rec.ID, rec.Limits.RuntimeDeadline)
+		}
 		if rec.LeaderPID == 0 {
 			continue
 		}

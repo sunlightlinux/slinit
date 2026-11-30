@@ -239,6 +239,12 @@ func PrepareCgroupForFD(cgroupPath string, settings []CgroupSetting) (*os.File, 
 	return os.Open(cgroupPath)
 }
 
+// ApplyCgroupSettings is applyCgroupSettings for callers outside the
+// package: slinit-logind writes a session's limits into its scope with it.
+func ApplyCgroupSettings(cgroupPath string, settings []CgroupSetting) error {
+	return applyCgroupSettings(cgroupPath, settings)
+}
+
 // applyCgroupSettings writes resource limit values to the cgroup directory.
 // It also enables the required subtree controllers on the parent cgroup so
 // that delegation works (e.g., writing "memory.max" requires "+memory" in

@@ -220,6 +220,52 @@ foreground VT, so either would let a second session count as active and
 local on somebody else's console. A greeter may share a VT either way
 round, which is how a display manager hands its VT to the user session.
 
+## Resource limits
+
+The *properties* array of *CreateSession* and *CreateSessionWithPIDFD*
+carries the limits **pam_slinit**(8) and **pam_systemd**(8) send when a
+module earlier in the PAM stack set *systemd.memory_max*,
+*systemd.tasks_max*, *systemd.cpu_weight*, *systemd.io_weight* or
+*systemd.runtime_max_sec*. Since 4.9.0 they are applied to the session's
+cgroup, as systemd applies them to the session's scope; before, the
+array was accepted and ignored.
+
+*MemoryMax* (t, bytes) and *MemoryMaxScale* (u, a share of RAM scaled to 4294967295)
+:   *memory.max*.
+
+*TasksMax* (t)
+:   *pids.max*.
+
+*CPUWeight* (t, 1 to 10000, or 0 for systemd's *idle*)
+:   *cpu.weight*; *idle* sets *cpu.idle* to 1 instead, as systemd does.
+
+*IOWeight* (t, 1 to 10000)
+:   *io.weight*, as *default* *N*.
+
+*RuntimeMaxUSec* (t, microseconds)
+:   The session is terminated when it runs out, as by *TerminateSession*
+    (see above). It is counted on **CLOCK_MONOTONIC** from the session's
+    start and kept in the session's record, so a restarted daemon arms
+    it again.
+
+18446744073709551615 (*UINT64_MAX*) is *infinity* for *MemoryMax*,
+*TasksMax* and *RuntimeMaxUSec* and *unset* for the weights; nothing is
+written for it. The controllers a limit needs are enabled in the parent
+cgroup's *cgroup.subtree_control* first.
+
+Any other property name, a value of another D-Bus type, and a value out
+of systemd's range (*MemoryMax* or *TasksMax* of 0, a weight past 10000)
+are refused with *org.freedesktop.DBus.Error.InvalidArgs* before anything
+is created, not even a session id. A limit that cannot be written (its
+controller missing from the kernel or not available to the session's
+cgroup) refuses the session with
+*org.freedesktop.login1.Error.CgroupSetupFailed*, and the empty cgroup is
+removed again, rather than open a session that looks limited and is not.
+In both cases **pam_slinit**(8) opens the session again without the
+properties and logs a warning, so the login still goes on; **pam_systemd**
+fails the login instead. The limits applied are recorded under *limits*
+in the session's JSON record in */run/slinit-logind/sessions*.
+
 ## What a logout cleans up
 
 Since 4.6.0 the daemon reads the clean-up keys of *logind.conf* (see

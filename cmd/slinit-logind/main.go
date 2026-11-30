@@ -46,6 +46,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/godbus/dbus/v5"
 	"github.com/godbus/dbus/v5/prop"
@@ -137,6 +138,11 @@ type manager struct {
 	// watchSessionLeader waits on it; releaseSession closes it.
 	leaderMu      sync.Mutex
 	leaderWatches map[string]*os.File
+
+	// runtimeTimers holds each session's RuntimeMaxUSec timer
+	// (limits.go); endSession disarms it.
+	runtimeMu     sync.Mutex
+	runtimeTimers map[string]*time.Timer
 
 	// scopes removes the cgroup scopes of ended sessions once they
 	// have emptied (scopereaper.go); made on first use.

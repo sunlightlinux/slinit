@@ -24,6 +24,28 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+### Added
+
+- **slinit-logind applies a session's resource limits.** The
+  `properties` array of `CreateSession` and `CreateSessionWithPIDFD`,
+  which pam_slinit.so and pam_systemd fill from `systemd.memory_max`,
+  `systemd.tasks_max`, `systemd.cpu_weight`, `systemd.io_weight` and
+  `systemd.runtime_max_sec`, was accepted and ignored, so a limit set
+  that way did not hold. Now `MemoryMax` and `MemoryMaxScale` go to the
+  session cgroup's `memory.max`, `TasksMax` to `pids.max`, `CPUWeight`
+  to `cpu.weight` (`idle`, weight 0, to `cpu.idle` as in systemd),
+  `IOWeight` to `io.weight`, with their controllers enabled in the
+  parent first, and `RuntimeMaxUSec` terminates the session when it runs
+  out, as PID 1 stops a scope whose `RuntimeMaxSec=` has passed; the
+  timer is kept in the session's record and armed again after a
+  restart. An unknown property, a value of the wrong type or out of
+  systemd's range is refused with `InvalidArgs` before anything is made;
+  a limit that cannot be written refuses the session
+  (`CgroupSetupFailed`) and removes its empty cgroup, rather than open a
+  session that looks limited and is not. pam_slinit.so opens the
+  session again without the limits in both cases and logs that it did,
+  so the login goes on. slinit-logind(8), "Resource limits".
+
 ## [4.8.0] — 2026-11-30
 
 **The per-user service manager, and the rest of systemd's reload and
