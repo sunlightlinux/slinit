@@ -88,10 +88,10 @@ column](#reading-the-state-column).
 | `systemctl poweroff` / `reboot` | `slinitctl poweroff` / `reboot` | or `slinitctl shutdown <type>` |
 | `systemctl soft-reboot` | `slinitctl softreboot` | |
 | `systemctl suspend` / `hibernate` / `hybrid-sleep` | the same | through slinit-logind when it runs, so inhibitors and `PrepareForSleep` apply; `-i` to ignore block inhibitors, as root needs for one held by someone else |
-| `loginctl poweroff` / `reboot` / `suspend` (`--when=`) | `slinit-loginctl` the same | the package links it as `loginctl`; `--check-inhibitors=`, `--when=+10m` schedules through PID 1 |
+| `loginctl poweroff` / `reboot` / `suspend` (`--when=`) | `slinit-loginctl` the same | the `slinit-loginctl` package links it as `loginctl` (it conflicts with elogind's); `--check-inhibitors=`, `--when=+10m` schedules through PID 1 |
 | `systemd-inhibit` | `slinit-inhibit` | `--mode=delay --signal` runs a job before sleep or shutdown, and lets go |
 | `coredumpctl list` / `info` / `dump` | `slinit-coredumpctl` the same | records written by `slinit-coredump`, the kernel's `core_pattern` helper |
-| `systemd-tmpfiles --create` / `systemd-sysusers` | `slinit-tmpfiles` / `slinit-sysusers` the same | the CLI a package's install script calls; globs, ACLs, xattrs and file capabilities included; no age-based `--clean` |
+| `systemd-tmpfiles --create` / `systemd-sysusers` | `slinit-tmpfiles` / `slinit-sysusers` the same | they take systemd-tmpfiles' and systemd-sysusers' command lines, which package install scripts use (under those names, linked by the distribution); globs, ACLs, xattrs and file capabilities included; no age-based `--clean` |
 | `shutdown -r +10 "msg"` / `shutdown -c` | the same | a later time is scheduled, warned about on every terminal and refuses logins in its last five minutes; also `slinitctl shutdown reboot +10` |
 | — | `slinitctl start-all` | start everything not already running; no systemd equivalent |
 
