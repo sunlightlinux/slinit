@@ -636,6 +636,9 @@ type ServiceDescription struct {
 	// whole start job (dep-wait + own start-timeout). Fires even when
 	// start-timeout=0 or the graph is stuck waiting.
 	JobTimeoutSec time.Duration
+	// JobRunningTimeoutSec is JobRunningTimeoutSec=: the same cap,
+	// counted from when the start begins to run.
+	JobRunningTimeoutSec time.Duration
 	// JobTimeoutAction is systemd's JobTimeoutAction=, the system
 	// action job-timeout-sec firing also takes, with its own reboot
 	// argument (JobTimeoutRebootArgument=).
@@ -2024,21 +2027,25 @@ func applySetting(desc *ServiceDescription, setting, value string, op OperatorTy
 			return fmt.Errorf("runtime-randomized-extra must be >= 0")
 		}
 		desc.RuntimeRandomizedExtra = d
-	case "job-timeout-sec":
+	case "job-timeout-sec", "job-running-timeout-sec":
 		d, err := time.ParseDuration(value)
 		if err != nil {
 			secs, err2 := strconv.ParseFloat(value, 64)
 			if err2 != nil {
-				return fmt.Errorf("invalid job-timeout-sec: %w", err)
+				return fmt.Errorf("invalid %s: %w", setting, err)
 			}
 			if d, err2 = secondsToDuration(secs); err2 != nil {
 				return fmt.Errorf("invalid duration %q: %w", value, err2)
 			}
 		}
 		if d < 0 {
-			return fmt.Errorf("job-timeout-sec must be >= 0")
+			return fmt.Errorf("%s must be >= 0", setting)
 		}
-		desc.JobTimeoutSec = d
+		if setting == "job-running-timeout-sec" {
+			desc.JobRunningTimeoutSec = d
+		} else {
+			desc.JobTimeoutSec = d
+		}
 	case "job-timeout-action":
 		act, err := service.ParseSystemAction(strings.TrimSpace(value))
 		if err != nil {

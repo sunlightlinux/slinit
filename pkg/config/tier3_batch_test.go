@@ -8,6 +8,20 @@ import (
 	"github.com/sunlightlinux/slinit/pkg/service"
 )
 
+func TestParseJobRunningTimeoutSec(t *testing.T) {
+	desc, err := parseServiceContent("type = process\ncommand = /bin/true\njob-running-timeout-sec = 5\n", "p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if desc.JobRunningTimeoutSec != 5*time.Second || desc.JobTimeoutSec != 0 {
+		t.Errorf("got running %v job %v", desc.JobRunningTimeoutSec, desc.JobTimeoutSec)
+	}
+	if _, err := parseServiceContent("type = process\ncommand = /bin/true\njob-running-timeout-sec = -1s\n", ""); err == nil ||
+		!strings.Contains(err.Error(), "job-running-timeout-sec") {
+		t.Errorf("negative: %v", err)
+	}
+}
+
 func TestParseJobTimeoutSec(t *testing.T) {
 	desc, err := parseServiceContent(`
 type = process

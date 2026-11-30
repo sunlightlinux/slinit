@@ -243,6 +243,7 @@ var provenanceTable = []Feature{
 	{Name: "propagates-reload-to", Kind: KindDirective, Source: SourceSystemd, Category: CatDependency, Notes: "systemd PropagatesReloadTo= (reload-signal reaches it too)"},
 	{Name: "reload-propagated-from", Kind: KindDirective, Source: SourceSystemd, Category: CatDependency, Notes: "systemd ReloadPropagatedFrom="},
 	{Name: "on-success", Kind: KindDirective, Source: SourceSystemd, Category: CatDependency, Notes: "systemd OnSuccess= (started when this one ends without failing)"},
+	{Name: "job-running-timeout-sec", Kind: KindDirective, Source: SourceSystemd, Category: CatLifecycle, Notes: "systemd JobRunningTimeoutSec= (counted from when the start runs)"},
 	{Name: "reload-post-command", Kind: KindDirective, Source: SourceSystemd, Category: CatLifecycle, Notes: "systemd ExecReloadPost= (v259: after a successful reload)"},
 	{Name: "propagates-stop-to", Kind: KindDirective, Source: SourceSystemd, Category: CatDependency, Notes: "systemd PropagatesStopTo= (a stop, crash or restart of this one stops it)"},
 	{Name: "stop-propagated-from", Kind: KindDirective, Source: SourceSystemd, Category: CatDependency, Notes: "systemd StopPropagatedFrom="},

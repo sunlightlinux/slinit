@@ -904,9 +904,9 @@ func checkReloadPost(desc *config.ServiceDescription, name string) int {
 // reboot to pass it to.
 func checkJobTimeoutAction(desc *config.ServiceDescription, name string) int {
 	warns := 0
-	if desc.JobTimeoutAction != service.ActionNone && desc.JobTimeoutSec <= 0 {
-		fmt.Fprintf(os.Stderr, "  WARNING [%s]: job-timeout-action = %s never fires: there is no job-timeout-sec\n",
-			name, desc.JobTimeoutAction)
+	if desc.JobTimeoutAction != service.ActionNone && desc.JobTimeoutSec <= 0 && desc.JobRunningTimeoutSec <= 0 {
+		fmt.Fprintf(os.Stderr, "  WARNING [%s]: job-timeout-action = %s never fires: there is no job-timeout-sec "+
+			"or job-running-timeout-sec\n", name, desc.JobTimeoutAction)
 		warns++
 	}
 	if desc.JobTimeoutRebootArgument != "" && desc.JobTimeoutAction != service.ActionReboot {

@@ -16,6 +16,7 @@ func TestCheckJobTimeoutAction(t *testing.T) {
 		{config.ServiceDescription{}, 0},
 		{config.ServiceDescription{JobTimeoutAction: service.ActionReboot}, 1},
 		{config.ServiceDescription{JobTimeoutAction: service.ActionReboot, JobTimeoutSec: time.Minute}, 0},
+		{config.ServiceDescription{JobTimeoutAction: service.ActionReboot, JobRunningTimeoutSec: time.Minute}, 0},
 		{config.ServiceDescription{JobTimeoutAction: service.ActionReboot, JobTimeoutSec: time.Minute, JobTimeoutRebootArgument: "x"}, 0},
 		{config.ServiceDescription{JobTimeoutAction: service.ActionPoweroff, JobTimeoutSec: time.Minute, JobTimeoutRebootArgument: "x"}, 1},
 		{config.ServiceDescription{JobTimeoutRebootArgument: "x"}, 1},

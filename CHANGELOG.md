@@ -36,6 +36,16 @@ verified with `git tag -v`.
   no equivalent; slinit-check warns about one with no reload to follow.
   `slinitctl show` of a bgprocess service now lists `ExecReload` too.
 
+- **`job-running-timeout-sec`**: systemd's `JobRunningTimeoutSec=`, the
+  start's cap counted from when it begins to run (its dependencies up)
+  rather than from when it was asked for. With `job-timeout-sec` too,
+  the sooner deadline ends the start, as systemd's running timeout only
+  ever brings the job's deadline forward; it fails the start as
+  `job-timeout-sec` does, with `job-timeout-action` if set. The unit
+  converter maps it, where it reported it as having no equivalent, and
+  slinit-check no longer calls a `job-timeout-action` with only this
+  timeout one that never fires.
+
 - **slinit-logind starts each user's service manager**, as
   systemd-logind starts `user@UID.service`: the slinit service
   `user-manager@<uid>` for a user's first session (of the classes

@@ -660,6 +660,12 @@ type ServiceRecord struct {
 	// reaches STARTED or STOPPED.
 	jobTimeout      time.Duration
 	jobTimeoutTimer *time.Timer
+	// jobRunningTimeout is JobRunningTimeoutSec=: the same cap, counted
+	// from when the start begins to run (BringUp, its dependencies up)
+	// rather than from when it was asked for; it only ever brings the
+	// deadline forward. jobDeadline is when jobTimeoutTimer fires.
+	jobRunningTimeout time.Duration
+	jobDeadline       time.Time
 	// jobTimeoutAction is systemd's JobTimeoutAction=: the system
 	// action a job-timeout-sec that fires also takes, with
 	// jobTimeoutRebootArg for a reboot.
@@ -908,6 +914,9 @@ func (sr *ServiceRecord) RebootArgument() string { return sr.rebootArgument }
 // (dep-wait + own start-timeout) is aborted when this elapses.
 // Zero disables. Cancelled at Started() / Stopped().
 func (sr *ServiceRecord) SetJobTimeout(d time.Duration) { sr.jobTimeout = d }
+
+// SetJobRunningTimeout sets job-running-timeout-sec (JobRunningTimeoutSec=).
+func (sr *ServiceRecord) SetJobRunningTimeout(d time.Duration) { sr.jobRunningTimeout = d }
 
 // JobTimeout returns the configured job-timeout duration.
 func (sr *ServiceRecord) JobTimeout() time.Duration { return sr.jobTimeout }
@@ -1399,7 +1408,27 @@ func (sr *ServiceRecord) armJobTimeoutTimer() {
 	if sr.jobTimeout <= 0 {
 		return
 	}
-	d := sr.jobTimeout
+	sr.armJobTimer(sr.jobTimeout, "job-timeout-sec")
+}
+
+// armJobRunningTimeout applies job-running-timeout-sec once the start
+// begins to run, as systemd's job_start_timer does when the job starts:
+// the deadline moves only if this one comes sooner.
+func (sr *ServiceRecord) armJobRunningTimeout() {
+	d := sr.jobRunningTimeout
+	if d <= 0 {
+		return
+	}
+	if sr.jobTimeoutTimer != nil && !sr.jobDeadline.After(time.Now().Add(d)) {
+		return
+	}
+	sr.cancelJobTimeoutTimer()
+	sr.armJobTimer(d, "job-running-timeout-sec")
+}
+
+// armJobTimer arms the job's timer to fire d from now; what names the
+// setting in the log.
+func (sr *ServiceRecord) armJobTimer(d time.Duration, what string) {
 	svc := sr.self
 	set := sr.services
 	name := sr.serviceName
@@ -1414,8 +1443,8 @@ func (sr *ServiceRecord) armJobTimeoutTimer() {
 		if sr.jobTimeoutTimer != t || svc.State() != StateStarting {
 			return
 		}
-		set.logger.Error("Service '%s': job-timeout-sec (%s) elapsed, failing start",
-			name, d)
+		set.logger.Error("Service '%s': %s (%s) elapsed, failing start",
+			name, what, d)
 		rec := svc.Record()
 		// job-timeout-action, as systemd's emergency_action for a job
 		// timeout: a failure with no exit status of its own (an exit
@@ -1437,6 +1466,7 @@ func (sr *ServiceRecord) armJobTimeoutTimer() {
 		}
 	})
 	sr.jobTimeoutTimer = t
+	sr.jobDeadline = time.Now().Add(d)
 }
 
 // cancelJobTimeoutTimer disarms the job-timeout timer if armed.
@@ -4131,6 +4161,7 @@ func (sr *ServiceRecord) callBringUp() {
 		return
 	}
 	sr.broughtUp = true
+	sr.armJobRunningTimeout()
 	if !sr.self.BringUp() {
 		sr.state.Store(StateStopping)
 		sr.failedToStart(false, true)

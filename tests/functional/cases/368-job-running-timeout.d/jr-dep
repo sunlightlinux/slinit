@@ -1,0 +1,4 @@
+type = scripted
+# Up after 3 seconds.
+command = /bin/sh -c 'sleep 3'
+restart = no

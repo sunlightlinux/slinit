@@ -405,7 +405,7 @@ func TestSystemdConditionDollarRoundTrip(t *testing.T) {
 
 func TestSystemdUnitStartLimitAndActions(t *testing.T) {
 	keys := []string{"restart-limit-", "start-limit-action", "failure-action", "success-action",
-		"reboot-argument", "job-timeout-"}
+		"reboot-argument", "job-timeout-", "job-running-timeout-"}
 	runSDUnitCases(t, []sdUnitCase{
 		{name: "interval span", lines: "StartLimitIntervalSec=5min", want: []string{"restart-limit-interval = 300"}},
 		{name: "interval old name", lines: "StartLimitInterval=10", want: []string{"restart-limit-interval = 10"}},
@@ -429,7 +429,8 @@ func TestSystemdUnitStartLimitAndActions(t *testing.T) {
 		{name: "job timeout", lines: "JobTimeoutSec=2min", want: []string{"job-timeout-sec = 120"}, warn: "NOTE:marks it failed"},
 		{name: "job timeout infinity", lines: "JobTimeoutSec=infinity", want: []string{"job-timeout-sec = 0"}},
 		{name: "job timeout zero", lines: "JobTimeoutSec=0", want: []string{"job-timeout-sec = 0"}},
-		{name: "job running timeout", lines: "JobRunningTimeoutSec=10", warn: "NOTE:start-timeout"},
+		{name: "job running timeout", lines: "JobRunningTimeoutSec=10", want: []string{"job-running-timeout-sec = 10"}, warn: "NOTE:JobRunningTimeoutSec=10 mapped"},
+		{name: "job running timeout infinity", lines: "JobRunningTimeoutSec=infinity", want: []string{"job-running-timeout-sec = 0"}},
 		{name: "job timeout action", lines: "JobTimeoutAction=reboot-force", want: []string{"job-timeout-action = reboot"}, warn: "NOTE:stops the services first"},
 		{name: "job timeout action bad", lines: "JobTimeoutAction=kexec", warn: "WARN:no kexec action"},
 		{name: "job timeout reboot argument", lines: "JobTimeoutRebootArgument=a$b", want: []string{"job-timeout-reboot-argument = a$$b"}},

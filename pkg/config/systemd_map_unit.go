@@ -164,8 +164,7 @@ func init() {
 
 	registerUnit("FailureActionExitStatus", sdRule{custom: sdActionExitStatus})
 	registerUnit("SuccessActionExitStatus", sdRule{custom: sdActionExitStatus})
-	sdUnitNoEquivalent["JobRunningTimeoutSec"] = sdGap{why: "slinit has no timeout that starts when the start job begins to run; " +
-		"start-timeout bounds the start command, job-timeout-sec the whole start including the wait for dependencies"}
+	registerUnit("JobRunningTimeoutSec", sdRule{key: "job-running-timeout-sec", conv: sdJobTimeoutAs("JobRunningTimeoutSec", "job-running-timeout-sec")})
 	registerUnit("JobTimeoutAction", sdRule{key: "job-timeout-action", conv: sdEmergencyAction})
 	registerUnit("JobTimeoutRebootArgument", sdRule{custom: sdRebootArgumentAs("job-timeout-reboot-argument")})
 	sdUnitNoEquivalent["SurviveFinalKillSignal"] = sdGap{why: "slinit's final kill sweep at shutdown spares no process; " +
@@ -1137,15 +1136,24 @@ func sdRebootArgumentAs(slinitKey string) func(cfg *SystemdConfig, key, val stri
 // differs: systemd cancels the job and leaves the unit as it is, slinit
 // stops the service and marks it failed, so failure-action runs.
 func sdJobTimeout(v string) (string, []SystemdWarning, error) {
-	s, ok := parseSystemdSeconds(v, "0")
-	if !ok {
-		return "", nil, fmt.Errorf("%q is not a time span", v)
+	return sdJobTimeoutAs("JobTimeoutSec", "job-timeout-sec")(v)
+}
+
+// sdJobTimeoutAs converts JobTimeoutSec= or JobRunningTimeoutSec= into
+// key, with the note on what differs from systemd.
+func sdJobTimeoutAs(directive, key string) func(string) (string, []SystemdWarning, error) {
+	return func(v string) (string, []SystemdWarning, error) {
+		s, ok := parseSystemdSeconds(v, "0")
+		if !ok {
+			return "", nil, fmt.Errorf("%q is not a time span", v)
+		}
+		var warns []SystemdWarning
+		if f, err := strconv.ParseFloat(s, 64); err == nil && f > 0 {
+			warns = append(warns, SystemdWarning{"NOTE", fmt.Sprintf(
+				"%s=%s mapped to %s: when it fires slinit stops the service and marks it failed "+
+					"(so failure-action runs), where systemd only cancels the start job; a stop job is not bounded",
+				directive, v, key)})
+		}
+		return s, warns, nil
 	}
-	var warns []SystemdWarning
-	if f, err := strconv.ParseFloat(s, 64); err == nil && f > 0 {
-		warns = append(warns, SystemdWarning{"NOTE", fmt.Sprintf(
-			"JobTimeoutSec=%s mapped to job-timeout-sec: when it fires slinit stops the service and marks it failed "+
-				"(so failure-action runs), where systemd only cancels the start job; a stop job is not bounded", v)})
-	}
-	return s, warns, nil
 }

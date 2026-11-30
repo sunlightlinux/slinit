@@ -523,9 +523,11 @@ var KnownSettings = map[string]OperatorType{
 	"job-timeout-sec":            OpEquals,
 	"oom-policy":                 OpEquals,
 
-	// systemd JobTimeoutAction= / JobTimeoutRebootArgument=.
+	// systemd JobTimeoutAction= / JobTimeoutRebootArgument= /
+	// JobRunningTimeoutSec=.
 	"job-timeout-action":          OpEquals,
 	"job-timeout-reboot-argument": OpEquals,
+	"job-running-timeout-sec":     OpEquals,
 
 	// systemd-style PSI pressure watches (cgroup v2). Both keys per
 	// resource are needed to arm the trigger: the *-watch key opts in,

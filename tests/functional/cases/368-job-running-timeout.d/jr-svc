@@ -1,0 +1,10 @@
+type = scripted
+depends-on: jr-dep
+# Counted from when its dependency is up: fires about 4s in.
+job-running-timeout-sec = 1
+# Its start command can be cut short (dinit's start-interruptible); without
+# it a scripted start that has begun runs to its end.
+options = start-interruptible
+start-timeout = 300
+command = /bin/sh -c 'sleep 300'
+restart = no

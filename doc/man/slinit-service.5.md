@@ -59,8 +59,8 @@ Duration values are not parsed uniformly. **start-timeout**,
 **restart-max-delay** take plain decimal seconds (*10*, *0.5*) and reject
 a unit. **ready-check-interval**, **runtime-max-sec** and the
 **\*-pressure-threshold** settings require a unit (*500ms*, *30s*).
-**job-timeout-sec**, **restart-delay-step**, **restart-delay-cap** and
-**restart-randomized-delay** accept either.
+**job-timeout-sec**, **job-running-timeout-sec**, **restart-delay-step**,
+**restart-delay-cap** and **restart-randomized-delay** accept either.
 
 ### Includes
 
@@ -1142,6 +1142,15 @@ error. Repeat the line for several targets.
     (default) disables. systemd's **JobTimeoutSec=**, which cancels the
     job and leaves the unit as it is rather than failing it.
 
+**job-running-timeout-sec**=*duration* (since 4.8.0)
+:   The same cap, counted from when the start begins to run, its
+    dependencies up, rather than from when it was asked for: systemd's
+    **JobRunningTimeoutSec=**. The wait for dependencies is not counted.
+    With **job-timeout-sec** set too, whichever deadline comes sooner
+    ends the start, as in systemd, where the running timeout only ever
+    brings the job's deadline forward. It fails the start the same way,
+    with **job-timeout-action** if set. `0` (default) disables.
+
 **job-timeout-action**=*action* (since 4.7.0)
 :   systemd's **JobTimeoutAction=**: the system action (the values of
     **failure-action**) taken when **job-timeout-sec** fires, in place
@@ -1151,8 +1160,8 @@ error. Repeat the line for several targets.
     an exit status of its own: *exit* exits 255 unless another action
     set a status. Not taken for a start the operator has stopped in the
     meantime, nor once a shutdown has begun. Without
-    **job-timeout-sec** it never fires, and a stop never does: the
-    timeout bounds only a start.
+    **job-timeout-sec** or **job-running-timeout-sec** it never fires,
+    and a stop never does: the timeout bounds only a start.
 
 **job-timeout-reboot-argument**=*string* (since 4.7.0)
 :   systemd's **JobTimeoutRebootArgument=**: the argument a *reboot*

@@ -1,0 +1,7 @@
+type = scripted
+depends-on: jr-dep2
+# Counted from the request: fires about 1s in, while jr-dep2 still starts.
+job-timeout-sec = 1
+start-timeout = 300
+command = /bin/sh -c 'sleep 300'
+restart = no

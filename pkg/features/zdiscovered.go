@@ -188,6 +188,7 @@ var BuiltinDirectives = []string{
 	"ip-address-allow",
 	"ip-address-deny",
 	"ipc-namespace-path",
+	"job-running-timeout-sec",
 	"job-timeout-action",
 	"job-timeout-reboot-argument",
 	"job-timeout-sec",
