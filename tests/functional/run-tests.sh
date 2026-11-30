@@ -289,6 +289,7 @@ SVC
     # cases written against SeaBIOS, and one case needs it. The variable
     # store is a per-run copy; the system's file is only ever read.
     local firmware_args=""
+    local vm_mem=384
     if [ -f "${services_dir}/firmware" ]; then
         local firmware
         firmware=$(grep -v '^#' "${services_dir}/firmware" | tr -d ' \t\n')
@@ -303,6 +304,12 @@ SVC
                 cp "${OVMF_VARS}" "${test_dir}/efivars.fd"
                 chmod u+w "${test_dir}/efivars.fd"
                 firmware_args="-drive if=pflash,format=raw,unit=0,readonly=on,file=${OVMF_CODE} -drive if=pflash,format=raw,unit=1,file=${test_dir}/efivars.fd"
+                # OVMF keeps more of the RAM than SeaBIOS: at 384 MB the
+                # 4.6.0 image (47 MB compressed, 111 MB unpacked) failed
+                # "Initramfs unpacking failed: write error" under it and
+                # the kernel panicked with no root, while every SeaBIOS
+                # case still booted.
+                vm_mem=512
                 ;;
             *)
                 log_fail "${test_name} (unknown firmware '${firmware}' in ${test_name}.d/firmware)"
@@ -342,7 +349,7 @@ SVC
 
     # Launch QEMU in background.
     #
-    # -m 384, not 256: the initramfs is unpacked into RAM next to the
+    # -m 384 (512 under OVMF, see above), not 256: the initramfs is unpacked into RAM next to the
     # compressed copy, and at 256 MB the base image had about 3 MB of
     # headroom. Adding slinit-mount (3.4 MB) tipped it over: "Initramfs
     # unpacking failed: write error", the case's overlay never landed and
@@ -352,7 +359,7 @@ SVC
         -kernel "${kernel_image}" \
         -initrd "${test_dir}/initramfs.cpio.gz" \
         -append "console=ttyS0 rdinit=/sbin/init loglevel=3 quiet ${extra_kernel_args}" \
-        -m 384 \
+        -m "${vm_mem}" \
         ${firmware_args} \
         ${extra_qemu_args} \
         -nographic \
