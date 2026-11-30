@@ -93,6 +93,9 @@ func cmdSetProperty(w io.Writer, conn net.Conn, args []string) error {
 	if err != nil {
 		return usagef("set-property: %v", err)
 	}
+	if _, ok := conn.(*dinitConn); ok {
+		return fmt.Errorf("set-property: a dinit daemon has no cgroup settings to change")
+	}
 	handle, err := loadServiceHandle(conn, name)
 	if err != nil {
 		return err

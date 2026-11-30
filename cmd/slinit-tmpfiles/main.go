@@ -246,6 +246,14 @@ func main() {
 				}
 			}
 			if *dryRun {
+				// What a glob would act on, as apply expands it.
+				if isGlob(e.path) && globTypes[e.kind] {
+					pat := strings.TrimRight(e.path, "/")
+					for _, m := range expandGlob(pat) {
+						fmt.Printf("would %s %s\n", e.kind, m)
+					}
+					continue
+				}
 				fmt.Printf("would %s %s\n", e.kind, e.path)
 				continue
 			}
