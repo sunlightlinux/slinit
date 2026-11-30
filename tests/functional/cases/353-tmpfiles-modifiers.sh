@@ -22,6 +22,8 @@ z- $T/missing 0600
 d? $T/bad
 r! $T/gone
 d $T/after 0700 - - -
+c! $T/dev/null2 0666 - - - 1:3
+p $T/fifo 0600 - - -
 CONF
 touch "$T/gone"
 
@@ -52,6 +54,17 @@ if [ -d "$T/after" ]; then
     echo "OK: the line after a bad one still applied"
 else
     echo "FAIL: the line after a bad one was dropped: $out"; _TESTS_FAILED=$((_TESTS_FAILED + 1))
+fi
+_TESTS_RUN=$((_TESTS_RUN + 2))
+if [ -c "$T/dev/null2" ] && [ "$(stat -c '%t:%T %a' "$T/dev/null2")" = "1:3 666" ]; then
+    echo "OK: c! made the character device (and its parent)"
+else
+    echo "FAIL: c! line: $(stat -c '%F %t:%T %a' "$T/dev/null2" 2>&1)"; _TESTS_FAILED=$((_TESTS_FAILED + 1))
+fi
+if [ -p "$T/fifo" ]; then
+    echo "OK: p made the FIFO"
+else
+    echo "FAIL: p line"; _TESTS_FAILED=$((_TESTS_FAILED + 1))
 fi
 # One bad line (d?) is a failure: exit 1, and z- on a missing path is not.
 if [ $rc -eq 1 ] && echo "$out" | grep -c "1 failed" > /dev/null; then

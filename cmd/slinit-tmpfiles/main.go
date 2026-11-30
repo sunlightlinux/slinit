@@ -19,11 +19,12 @@
 //	v/q/Q  create a directory (no subvolumes)
 //	C  copy a file or tree (from /usr/share/factory by default)
 //	x/X  accepted; there is no cleanup to exclude from
+//	p/c/b  make a FIFO, character or block device node
 //
 // with the type modifiers (- + ~ ! = $; ^ skips), the ~ and : column
 // prefixes, and the specifiers (extra.go). Not implemented: age-based
 // cleanup (--clean pass), glob patterns, xattrs, ACLs, file attributes,
-// subvolumes, and the p/c/b/a/h/t/k types.
+// subvolumes, and the a/h/t/k types.
 package main
 
 import (
@@ -538,6 +539,20 @@ func apply(e entry) error {
 		return nil
 	case "C":
 		return applyCopy(e)
+	case "p":
+		return applyNode(e, unix.S_IFIFO, 0)
+	case "c", "b":
+		maj, min, ok := strings.Cut(e.arg, ":")
+		ma, err1 := strconv.ParseUint(maj, 10, 32)
+		mi, err2 := strconv.ParseUint(min, 10, 32)
+		if !ok || err1 != nil || err2 != nil {
+			return fmt.Errorf("%s: argument %q is not MAJOR:MINOR", e.kind, e.arg)
+		}
+		typ := uint32(unix.S_IFCHR)
+		if e.kind == "b" {
+			typ = unix.S_IFBLK
+		}
+		return applyNode(e, typ, unix.Mkdev(uint32(ma), uint32(mi)))
 	case "L":
 		return applyLink(e)
 	case "w":

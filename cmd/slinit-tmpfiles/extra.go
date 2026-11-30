@@ -449,3 +449,59 @@ func copyAt(sdirfd int, sname string, sst *unix.Stat_t, dirfd int, name, path st
 	}
 	return nil // a device, FIFO or socket is not copied
 }
+
+// applyNode is p, c and b: make a FIFO, character or block device node
+// (typ, with dev for a device) if nothing is there, as systemd-tmpfiles
+// does, missing parents included. With + an existing file or node of
+// another kind is replaced (a directory never is); without, an existing
+// node of the same kind gets the line's owner and mode, and anything
+// else is left alone and reported.
+func applyNode(e entry, typ uint32, dev uint64) error {
+	pfd, name, err := safepath.MkdirParent(e.path, 0o755)
+	if err != nil {
+		return err
+	}
+	defer unix.Close(pfd)
+	created := true
+	err = unix.Mknodat(pfd, name, typ|e.mode&0o777, int(dev))
+	if err == unix.EEXIST {
+		created = false
+		var st unix.Stat_t
+		if serr := unix.Fstatat(pfd, name, &st, unix.AT_SYMLINK_NOFOLLOW); serr != nil {
+			return &os.PathError{Op: "stat", Path: e.path, Err: serr}
+		}
+		same := st.Mode&unix.S_IFMT == typ && (typ == unix.S_IFIFO || st.Rdev == dev)
+		switch {
+		case same && !e.plus:
+			err = nil
+		case e.plus && st.Mode&unix.S_IFMT != unix.S_IFDIR:
+			if uerr := unix.Unlinkat(pfd, name, 0); uerr != nil {
+				return &os.PathError{Op: "unlink", Path: e.path, Err: uerr}
+			}
+			err = unix.Mknodat(pfd, name, typ|e.mode&0o777, int(dev))
+			created = err == nil
+		default:
+			return fmt.Errorf("%s exists and is not the %s node the line asks for", e.path, e.kind)
+		}
+	}
+	if err != nil {
+		return &os.PathError{Op: "mknod", Path: e.path, Err: err}
+	}
+	fd, err := unix.Openat(pfd, name, unix.O_PATH|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return &os.PathError{Op: "open", Path: e.path, Err: err}
+	}
+	defer unix.Close(fd)
+	var st unix.Stat_t
+	if err := unix.Fstat(fd, &st); err != nil {
+		return err
+	}
+	if created {
+		ne := e
+		if e.maskMode {
+			ne.mode = maskedMode(e.mode, st.Mode)
+		}
+		return chownChmodNew(fd, &st, e.path, ne)
+	}
+	return chownChmod(fd, &st, e.path, e)
+}

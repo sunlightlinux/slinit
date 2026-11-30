@@ -330,3 +330,41 @@ func TestDefaultsLeaveExistingAlone(t *testing.T) {
 		t.Errorf("new directory mode %v, want 0755", st.Mode().Perm())
 	}
 }
+
+// p makes a FIFO, keeps one that is there, and with p+ replaces a file;
+// c/b need MAJOR:MINOR.
+func TestFIFOAndNodes(t *testing.T) {
+	dir := t.TempDir()
+	f := filepath.Join(dir, "sub", "fifo")
+	e, err := parseLine("p " + f + " 0600 - - -")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.uid, e.gid = -1, -1
+	if err := apply(e); err != nil {
+		t.Fatal(err)
+	}
+	st, err := os.Lstat(f)
+	if err != nil || st.Mode()&os.ModeNamedPipe == 0 || st.Mode().Perm() != 0o600 {
+		t.Fatalf("p: %v %v", st, err)
+	}
+	if err := apply(e); err != nil {
+		t.Errorf("p over an existing FIFO: %v", err)
+	}
+	plain := filepath.Join(dir, "plain")
+	os.WriteFile(plain, nil, 0o644)
+	e.path = plain
+	if err := apply(e); err == nil {
+		t.Error("p over a regular file without + succeeded")
+	}
+	e.plus = true
+	if err := apply(e); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := os.Lstat(plain); st.Mode()&os.ModeNamedPipe == 0 {
+		t.Error("p+ did not replace the file")
+	}
+	if err := apply(entry{kind: "c", path: filepath.Join(dir, "x"), arg: "bogus"}); err == nil {
+		t.Error("c without MAJOR:MINOR accepted")
+	}
+}

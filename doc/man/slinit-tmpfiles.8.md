@@ -143,8 +143,16 @@ Supported types:
 :   Exclusions from the age-based cleanup, which is not performed:
     accepted, nothing done.
 
-Any other type (**p**, **c**, **b**, **a**, **A**, **h**, **H**, **t**,
-**T**, **k**, **K**) is an error for that line.
+**p** *path* *mode* *uid* *gid*, **c**, **b** *path* *mode* *uid* *gid* — *MAJOR*:*MINOR* (since 4.6.0)
+:   Make a FIFO, a character device or a block device node when nothing
+    is there, missing parents included; an existing node of the same kind
+    gets the line's owner and mode, anything else is left and reported.
+    **p+**, **c+**, **b+** replace an existing file or node (never a
+    directory). This is what **kmod static-nodes --format=tmpfiles**
+    writes (*c! /dev/fuse 0600 - - - 10:229*).
+
+Any other type (**a**, **A**, **h**, **H**, **t**, **T**, **k**, **K**) is
+an error for that line.
 
 # OPTIONS
 
