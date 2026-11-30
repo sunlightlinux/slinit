@@ -107,6 +107,7 @@ func flagValue(argv []string, i *int, a, long, short string) (string, bool, erro
 
 func parseArgs(argv []string) (options, error) {
 	opts := options{signal: unix.SIGTERM, killWhom: "all"}
+
 	var pos []string
 	for i := 0; i < len(argv); i++ {
 		a := argv[i]
@@ -152,6 +153,7 @@ func parseArgs(argv []string) (options, error) {
 			{"--boot-loader-menu", &opts.power.bootLoaderMenu},
 			{"--boot-loader-entry", &opts.power.bootLoaderEntry},
 			{"--reboot-argument", &opts.power.rebootArgument},
+			{"--check-inhibitors", &opts.power.checkInhibitors},
 		} {
 			v, ok, err := flagValue(argv, &i, a, f.long, "")
 			if !ok {
@@ -328,6 +330,7 @@ Options:
   -i --ignore-inhibitors   Override block inhibitor locks (polkit permitting)
      --when=TIME           Schedule the shutdown: +SPAN, HH:MM, a date,
                            "cancel" or "show"
+     --check-inhibitors=yes|no|auto  yes: block-weak locks bind root too; no: as -i
      --no-wall             Do not send a wall message
      --dry-run             Only say what would be done
      --firmware-setup      Reboot into the firmware setup

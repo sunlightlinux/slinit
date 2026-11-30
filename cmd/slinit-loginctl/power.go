@@ -19,6 +19,7 @@ import (
 // powerOptions are the options the power verbs read.
 type powerOptions struct {
 	ignoreInhibitors bool   // -i: SD_LOGIND_SKIP_INHIBITORS
+	checkInhibitors  string // --check-inhibitors: yes, no or auto
 	dryRun           bool   // print what would be done
 	noWall           bool   // no wall message
 	when             string // --when: a time, "cancel" or "show"
@@ -29,9 +30,10 @@ type powerOptions struct {
 }
 
 const (
-	sdLogindRebootViaKexec uint64 = 1 << 1
-	sdLogindSkipInhibitors uint64 = 1 << 4
-	sdLogindInteractive    uint64 = 1 << 63
+	sdLogindRootCheckInhibitors uint64 = 1 << 0
+	sdLogindRebootViaKexec      uint64 = 1 << 1
+	sdLogindSkipInhibitors      uint64 = 1 << 4
+	sdLogindInteractive         uint64 = 1 << 63
 )
 
 // powerVerbs maps a verb to its login1 method and, for the shutdown
@@ -164,6 +166,17 @@ func power(w io.Writer, b login1, o options) error {
 	var flags uint64
 	if p.ignoreInhibitors {
 		flags |= sdLogindSkipInhibitors
+	}
+	// systemctl's --check-inhibitors: yes asks logind to hold root to
+	// block-weak locks too, no skips the locks (as -i).
+	switch p.checkInhibitors {
+	case "", "auto":
+	case "yes", "true", "1":
+		flags |= sdLogindRootCheckInhibitors
+	case "no", "false", "0":
+		flags |= sdLogindSkipInhibitors
+	default:
+		return fmt.Errorf("--check-inhibitors must be yes, no or auto, not %q", p.checkInhibitors)
 	}
 	if o.cmd == "kexec" {
 		flags |= sdLogindRebootViaKexec

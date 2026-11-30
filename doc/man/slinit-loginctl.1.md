@@ -165,6 +165,11 @@ polkit, for a user, allows overriding it).
 :   With a system command, override block inhibitor locks
     (*SD_LOGIND_SKIP_INHIBITORS*), polkit permitting (since 4.6.0).
 
+**--check-inhibitors**=*yes*|*no*|*auto*
+:   As **systemctl**'s (since 4.6.0): *yes* asks the login manager to hold
+    root to *block-weak* locks too (*SD_LOGIND_ROOT_CHECK_INHIBITORS*),
+    *no* skips the locks as **-i** does.
+
 **--when**=*TIME*|*cancel*|*show*
 :   Schedule **poweroff**, **reboot**, **halt** or **kexec** instead of
     doing it now (*ScheduleShutdown*): *+SPAN* (a systemd time span from

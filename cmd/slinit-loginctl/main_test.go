@@ -352,17 +352,19 @@ func TestPowerVerbs(t *testing.T) {
 		return b.calls, err
 	}
 	for argv, want := range map[string]string{
-		"suspend":                 "SuspendWithFlags 0",
-		"-i poweroff":             "PowerOffWithFlags 16",
-		"kexec":                   "RebootWithFlags 2",
-		"suspend-then-hibernate":  "SuspendThenHibernateWithFlags 0",
-		"hybrid-sleep":            "HybridSleepWithFlags 0",
-		"sleep":                   "SleepWithFlags 0",
-		"--no-wall halt":          "SetWallMessage  false|HaltWithFlags 0",
-		"reboot quiet":            "SetRebootParameter quiet|RebootWithFlags 0",
-		"--firmware-setup reboot": "SetRebootToFirmwareSetup true|RebootWithFlags 0",
-		"--when=cancel poweroff":  "CancelScheduledShutdown",
-		"poweroff going down now": "SetWallMessage going down now true|PowerOffWithFlags 0",
+		"suspend":                     "SuspendWithFlags 0",
+		"-i poweroff":                 "PowerOffWithFlags 16",
+		"--check-inhibitors=yes halt": "HaltWithFlags 1",
+		"--check-inhibitors=no halt":  "HaltWithFlags 16",
+		"kexec":                       "RebootWithFlags 2",
+		"suspend-then-hibernate":      "SuspendThenHibernateWithFlags 0",
+		"hybrid-sleep":                "HybridSleepWithFlags 0",
+		"sleep":                       "SleepWithFlags 0",
+		"--no-wall halt":              "SetWallMessage  false|HaltWithFlags 0",
+		"reboot quiet":                "SetRebootParameter quiet|RebootWithFlags 0",
+		"--firmware-setup reboot":     "SetRebootToFirmwareSetup true|RebootWithFlags 0",
+		"--when=cancel poweroff":      "CancelScheduledShutdown",
+		"poweroff going down now":     "SetWallMessage going down now true|PowerOffWithFlags 0",
 	} {
 		calls, err := run(strings.Fields(argv)...)
 		if err != nil {
