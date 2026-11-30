@@ -44,7 +44,7 @@ func TestReloadCommandScriptedBoundAndSkip(t *testing.T) {
 	defer set.StopService(s)
 	waitState(t, s, StateStarted, 3*time.Second)
 	set.queueMu.Lock()
-	spec, _ := s.reloadSpec()
+	spec, _ := s.reloadSpec(false)
 	set.queueMu.Unlock()
 	if !spec.running || spec.timeout != 0 {
 		t.Errorf("start-timeout 0: running %v timeout %v, want no bound", spec.running, spec.timeout)

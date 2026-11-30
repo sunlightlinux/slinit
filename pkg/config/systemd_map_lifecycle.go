@@ -123,7 +123,6 @@ func init() {
 		"NonBlocking": "the socket descriptors slinit passes keep the blocking mode they were created with",
 		"PermissionsStartOnly": "slinit runs ExecStartPre=, ExecStartPost= and ExecStop= with the service's run-as; " +
 			"give those commands slinit's \"+\" prefix to run them as root",
-		"ExecReloadPost":         "slinit's reload is a signal (reload-signal) and runs no command after it",
 		"RefreshOnReload":        "slinit's reload does not refresh credentials or extension images",
 		"USBFunctionDescriptors": "slinit does not set up USB FunctionFS endpoints; write the descriptors from an ExecStartPre= script",
 		"USBFunctionStrings":     "slinit does not set up USB FunctionFS endpoints; write the strings from an ExecStartPre= script",

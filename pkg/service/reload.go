@@ -22,14 +22,20 @@ import (
 // non-zero exit is the reload's failure, as it fails systemctl reload.
 // A reload-signal set as well is sent after a command that succeeded,
 // as Type=notify-reload sends ReloadSignal= after ExecReload=.
+//
+// reload-post-command (systemd's ExecReloadPost=, v259) runs the same
+// way once the reload has succeeded: after the reload-command and the
+// signal, or, with reload-notify, once the service's READY=1 ends the
+// reload (reloadsignal.go).
 
-// ErrNoReloadCommand: the service has no reload-command.
+// ErrNoReloadCommand: the service has no reload-command (or, asked for
+// the post command, no reload-post-command).
 var ErrNoReloadCommand = errors.New("no reload-command")
 
 // reloadSpec is what RunReloadCommand needs of a service type: the
-// command, its exec parameters with $MAINPID, and the bound. ok is false
-// when there is no command; pid 0 when the service is not running.
-// Caller holds queueMu.
+// command, its exec parameters with $MAINPID, and the bound. post asks
+// for the reload-post-command instead. ok is false when there is no
+// command; pid 0 when the service is not running. Caller holds queueMu.
 type reloadSpec struct {
 	params  process.ExecParams
 	pid     int
@@ -37,15 +43,19 @@ type reloadSpec struct {
 	timeout time.Duration
 }
 
-func (s *ProcessService) reloadSpec() (reloadSpec, bool) {
-	if len(s.reloadCommand) == 0 {
+func (s *ProcessService) reloadSpec(post bool) (reloadSpec, bool) {
+	cmd := s.reloadCommand
+	if post {
+		cmd = s.reloadPostCommand
+	}
+	if len(cmd) == 0 {
 		return reloadSpec{}, false
 	}
 	if s.state.Load() != StateStarted || s.pid <= 0 {
 		return reloadSpec{}, true
 	}
 	params := process.ExecParams{
-		Command:           s.reloadCommand,
+		Command:           cmd,
 		WorkingDir:        s.workingDir,
 		Env:               append(s.hookEnv(), "MAINPID="+strconv.Itoa(s.pid)),
 		RunAsUID:          s.effectiveRunAsUID(),
@@ -55,8 +65,12 @@ func (s *ProcessService) reloadSpec() (reloadSpec, bool) {
 	return reloadSpec{params: params, pid: s.pid, running: true, timeout: reloadBound(s.startTimeout, s.effectiveHookTimeout())}, true
 }
 
-func (s *BGProcessService) reloadSpec() (reloadSpec, bool) {
-	if len(s.reloadCommand) == 0 {
+func (s *BGProcessService) reloadSpec(post bool) (reloadSpec, bool) {
+	cmd := s.reloadCommand
+	if post {
+		cmd = s.reloadPostCommand
+	}
+	if len(cmd) == 0 {
 		return reloadSpec{}, false
 	}
 	pid := s.daemonPID
@@ -64,7 +78,7 @@ func (s *BGProcessService) reloadSpec() (reloadSpec, bool) {
 		return reloadSpec{}, true
 	}
 	params := process.ExecParams{
-		Command:           s.reloadCommand,
+		Command:           cmd,
 		WorkingDir:        s.workingDir,
 		Env:               append(s.buildEnv(), "MAINPID="+strconv.Itoa(pid)),
 		RunAsUID:          s.effectiveRunAsUID(),
@@ -77,8 +91,12 @@ func (s *BGProcessService) reloadSpec() (reloadSpec, bool) {
 // A scripted job (a oneshot that stays started, nftables, apparmor)
 // reloads by its command while started: there is no main process, so
 // no $MAINPID, as systemd leaves it unset for a oneshot.
-func (s *ScriptedService) reloadSpec() (reloadSpec, bool) {
-	if len(s.reloadCommand) == 0 {
+func (s *ScriptedService) reloadSpec(post bool) (reloadSpec, bool) {
+	cmd := s.reloadCommand
+	if post {
+		cmd = s.reloadPostCommand
+	}
+	if len(cmd) == 0 {
 		return reloadSpec{}, false
 	}
 	// Skipped by a condition, it is started without having run: not
@@ -87,7 +105,7 @@ func (s *ScriptedService) reloadSpec() (reloadSpec, bool) {
 		return reloadSpec{}, true
 	}
 	params := process.ExecParams{
-		Command:           s.reloadCommand,
+		Command:           cmd,
 		WorkingDir:        s.workingDir,
 		Env:               s.Record().BuildEnvWithFile(s.envFile),
 		RunAsUID:          s.effectiveRunAsUID(),
@@ -113,12 +131,27 @@ func reloadBound(startTimeout, hook time.Duration) time.Duration {
 // as for a signal. What the command leaves behind in its process group
 // is killed when it ends, as stop-command's is.
 func (ss *ServiceSet) RunReloadCommand(svc Service) (hasPID bool, err error) {
-	r, ok := svc.(interface{ reloadSpec() (reloadSpec, bool) })
+	return ss.runReloadHook(svc, false)
+}
+
+// RunReloadPostCommand runs svc's reload-post-command, as
+// RunReloadCommand runs the reload-command; ErrNoReloadCommand when it
+// has none.
+func (ss *ServiceSet) RunReloadPostCommand(svc Service) (hasPID bool, err error) {
+	return ss.runReloadHook(svc, true)
+}
+
+func (ss *ServiceSet) runReloadHook(svc Service, post bool) (hasPID bool, err error) {
+	what := "reload-command"
+	if post {
+		what = "reload-post-command"
+	}
+	r, ok := svc.(interface{ reloadSpec(bool) (reloadSpec, bool) })
 	if !ok {
 		return true, ErrNoReloadCommand
 	}
 	ss.queueMu.Lock()
-	spec, has := r.reloadSpec()
+	spec, has := r.reloadSpec(post)
 	if !has {
 		ss.queueMu.Unlock()
 		return true, ErrNoReloadCommand
@@ -129,16 +162,16 @@ func (ss *ServiceSet) RunReloadCommand(svc Service) (hasPID bool, err error) {
 	}
 	params := spec.params
 	svc.Record().ApplyProcessAttrs(&params)
-	if svc.Record().privHooks.Reload {
+	if priv := svc.Record().privHooks; (!post && priv.Reload) || (post && priv.ReloadPost) {
 		params.FullyPrivileged()
 	}
 	params.ReuseCredentials = true // the running service's, left in place
 	pid, exitCh, err := process.StartProcess(params)
 	ss.queueMu.Unlock()
 	if err != nil {
-		return true, fmt.Errorf("reload-command: %w", err)
+		return true, fmt.Errorf("%s: %w", what, err)
 	}
-	ss.logger.Info("Service '%s': reload-command started (pid %d)", svc.Name(), pid)
+	ss.logger.Info("Service '%s': %s started (pid %d)", svc.Name(), what, pid)
 	defer process.KillProcessGroup(pid)
 	var timeout <-chan time.Time // nil, for no bound, never fires
 	if spec.timeout > 0 {
@@ -149,18 +182,18 @@ func (ss *ServiceSet) RunReloadCommand(svc Service) (hasPID bool, err error) {
 	select {
 	case exit := <-exitCh:
 		if exit.ExecErr != nil {
-			return true, fmt.Errorf("reload-command: %w", exit.ExecErr)
+			return true, fmt.Errorf("%s: %w", what, exit.ExecErr)
 		}
 		if !exit.Status.Exited() || exit.Status.ExitStatus() != 0 {
 			if exit.Status.Signaled() {
-				return true, fmt.Errorf("reload-command killed by %v", exit.Status.Signal())
+				return true, fmt.Errorf("%s killed by %v", what, exit.Status.Signal())
 			}
-			return true, fmt.Errorf("reload-command exited %d", exit.Status.ExitStatus())
+			return true, fmt.Errorf("%s exited %d", what, exit.Status.ExitStatus())
 		}
 		return true, nil
 	case <-timeout:
 		_ = syscall.Kill(pid, syscall.SIGKILL)
 		<-exitCh
-		return true, fmt.Errorf("reload-command did not finish within %v; killed", spec.timeout)
+		return true, fmt.Errorf("%s did not finish within %v; killed", what, spec.timeout)
 	}
 }

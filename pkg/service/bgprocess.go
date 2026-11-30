@@ -40,6 +40,9 @@ type BGProcessService struct {
 	workingDir    string
 	envFile       string
 
+	// reloadPostCommand: reload-post-command (reload.go).
+	reloadPostCommand []string
+
 	// PID file path (required)
 	pidFile string
 
@@ -234,6 +237,9 @@ func (s *BGProcessService) SetPIDFile(path string)        { s.pidFile = path }
 func (s *BGProcessService) GetPIDFile() string            { return s.pidFile }
 func (s *BGProcessService) SetFollowPID(path string)      { s.followPID = path }
 func (s *BGProcessService) GetFollowPID() string          { return s.followPID }
+
+// SetReloadPostCommand sets reload-post-command (ExecReloadPost=).
+func (s *BGProcessService) SetReloadPostCommand(cmd []string) { s.reloadPostCommand = cmd }
 
 // pidFileToWatch is the file the daemon's pid is read from: the one an
 // adopted process's owner writes, or the one our own launcher writes.

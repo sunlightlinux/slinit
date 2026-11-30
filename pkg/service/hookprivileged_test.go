@@ -128,10 +128,25 @@ func TestPrivilegedHooksRunAsRoot(t *testing.T) {
 	}
 	set.queueMu.Unlock()
 
+	// reload-post-command with "+" runs as root; the reload-command
+	// before it, without, keeps run-as.
+	rl := NewScriptedService(set, "rl")
+	rl.SetRunAs(65534, 65534)
+	rl.SetStartCommand([]string{"/bin/true"})
+	rl.Record().SetPrivilegedHooks(PrivilegedHooks{ReloadPost: true})
+	rl.SetReloadCommand(reportUIDOK(dir, "reload"))
+	rl.SetReloadPostCommand(reportUIDOK(dir, "reload-post"))
+	set.AddService(rl)
+	set.StartService(rl)
+	waitState(t, rl, StateStarted, 3*time.Second)
+	if out, err := set.ReloadSignal(rl); out != ReloadDone {
+		t.Errorf("reload: %v %v", out, err)
+	}
+
 	for n, want := range map[string]string{
 		"finish": "0", "pre-stop": "0", "control-HUP": "0", "control-USR1": "65534",
 		"stop-process": "0", "stop-bgprocess": "0", "stop-scripted": "0",
-		"cond-plus": "0", "cond": "65534",
+		"cond-plus": "0", "cond": "65534", "reload": "65534", "reload-post": "0",
 	} {
 		if got := waitForFile(filepath.Join(dir, n)); got != want {
 			t.Errorf("%s ran as uid %q; want %s", n, got, want)

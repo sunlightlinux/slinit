@@ -24,6 +24,26 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+### Added
+
+- **`reload-post-command`**: systemd's `ExecReloadPost=` (v259), a
+  command run once a reload has succeeded: after the `reload-command`
+  and the `reload-signal`, or, with `reload-notify`, once the service's
+  `READY=1` ends the reload. It runs as `reload-command` does (run-as,
+  sandbox, `$MAINPID`, `start-timeout`, `+` for root), and its failure
+  fails `slinitctl reload-signal`, as systemd fails the reload. The
+  unit converter maps `ExecReloadPost=`, where it reported it as having
+  no equivalent; slinit-check warns about one with no reload to follow.
+  `slinitctl show` of a bgprocess service now lists `ExecReload` too.
+
+### Fixed
+
+- **A `reload-notify` service that reported its reload while the
+  `reload-command` still ran was sent the `reload-signal` too**, which
+  asked for a second reload whose `RELOADING=1`/`READY=1` were then
+  ignored. systemd skips the signal once the service has reported, and
+  so does slinit now.
+
 ## [4.7.0] — 2026-11-30
 
 **More of systemd's unit settings, natively.** Ten new settings carry

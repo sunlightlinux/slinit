@@ -102,6 +102,7 @@ func init() {
 
 	registerService("ExecStopPost", sdRule{custom: mapExecStopPost})
 	registerService("ExecReload", sdRule{custom: mapExecReload})
+	registerService("ExecReloadPost", sdRule{custom: mapExecReloadPost})
 	registerService("ReloadSignal", sdRule{custom: mapReloadSignal})
 
 	registerFinisher(exFinish)
@@ -1484,6 +1485,52 @@ func mapExecReload(cfg *SystemdConfig, key, val string) []SystemdWarning {
 	return nil
 }
 
+// mapExecReloadPost: ExecReloadPost= (systemd 259) is slinit's
+// reload-post-command, run once a reload has succeeded, in the
+// service's context as ExecReload= is; its variables, $MAINPID among
+// them, are expanded when it runs. slinit runs one: a second command
+// is dropped with a warning. An empty assignment drops it.
+func mapExecReloadPost(cfg *SystemdConfig, key, val string) []SystemdWarning {
+	if strings.TrimSpace(val) == "" {
+		cfg.dropMapped("reload-post-command")
+		return nil
+	}
+	cmds, warns, err := parseExecLine(cfg, key, val)
+	if err != nil {
+		cfg.errs = append(cfg.errs, err.Error())
+		return warns
+	}
+	for _, c := range cmds {
+		argv := c.cmd.argv
+		mainpid := slices.Contains(c.refs, "$MAINPID") || slices.Contains(c.refs, "${MAINPID}")
+		rt := runtimeVars(c.refs) || mainpid
+		if rt {
+			argv = runtimeShellArgv(argv)
+		}
+		if c.ignoreFailure {
+			argv = ignoreFailureArgv(argv)
+		}
+		value, ok := slinitCommandValue(argv)
+		if !ok {
+			warns = append(warns, exWarn(key, val, "an argument holds a newline, which a slinit command setting cannot — command dropped"))
+			continue
+		}
+		if prev, ok := exMapped(cfg, "reload-post-command"); ok {
+			warns = append(warns, exWarn(key, val, fmt.Sprintf(
+				"slinit runs one reload-post-command, keeping the first, %q (dropped: %q)", prev, value)))
+			continue
+		}
+		value = privPrefix(c.fullPriv) + value
+		if err := validateSlinitSetting("reload-post-command", value); err != nil {
+			warns = append(warns, exIgnored(key, val, err))
+			continue
+		}
+		warns = append(warns, warnExecVarsRT(key, c.refs, c.bad, rt)...)
+		cfg.setMapped("reload-post-command", value)
+	}
+	return warns
+}
+
 // mapReloadSignal records ReloadSignal=; an empty assignment resets it
 // to the default, as config_parse_signal does.
 func mapReloadSignal(cfg *SystemdConfig, key, val string) []SystemdWarning {
@@ -1520,6 +1567,12 @@ func exFinishReload(cfg *SystemdConfig, st *exState) []SystemdWarning {
 		cfg.dropMapped("reload-command")
 		warns = append(warns, exWarn("ExecReload", v, fmt.Sprintf(
 			"dropped: slinit runs a reload-command for a process, bgprocess or scripted service, and this one is %s", cfg.svcType)))
+	}
+	if v, ok := exMapped(cfg, "reload-post-command"); ok && cfg.svcType != "process" && cfg.svcType != "bgprocess" &&
+		cfg.svcType != "scripted" {
+		cfg.dropMapped("reload-post-command")
+		warns = append(warns, exWarn("ExecReloadPost", v, fmt.Sprintf(
+			"dropped: slinit runs a reload-post-command for a process, bgprocess or scripted service, and this one is %s", cfg.svcType)))
 	}
 	es, rs := st.execReloadSignal, st.reloadSignal
 	switch {

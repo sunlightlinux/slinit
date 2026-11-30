@@ -279,6 +279,7 @@ func main() {
 		warnings += checkStrictRun(desc, name)
 		warnings += checkReloadNotify(desc, name)
 		warnings += checkJobTimeoutAction(desc, name)
+		warnings += checkReloadPost(desc, name)
 		warnings += checkPressureExport(desc, name)
 		warnings += checkNoExec(desc, name)
 		warnings += checkNetnsSockets(desc, name)
@@ -883,6 +884,18 @@ func checkReloadNotify(desc *config.ServiceDescription, name string) int {
 	}
 	fmt.Fprintf(os.Stderr, "  WARNING [%s]: reload-notify is set, but there is no reload-signal or "+
 		"reload-command to ask the service to reload\n", name)
+	return 1
+}
+
+// checkReloadPost warns about a reload-post-command with no reload for
+// it to follow: no reload-signal and no reload-command, so slinitctl
+// reload-signal is refused and the command never runs.
+func checkReloadPost(desc *config.ServiceDescription, name string) int {
+	if len(desc.ReloadPostCommand) == 0 || desc.ReloadSignal != 0 || len(desc.ReloadCommand) > 0 {
+		return 0
+	}
+	fmt.Fprintf(os.Stderr, "  WARNING [%s]: reload-post-command never runs: there is no reload-signal or "+
+		"reload-command to reload the service with\n", name)
 	return 1
 }
 

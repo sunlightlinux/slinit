@@ -1,0 +1,4 @@
+type = process
+command = /bin/sleep 3600
+reload-command = /bin/sh -c "echo cmd >> /run/366/log"
+reload-post-command = /bin/sh -c "echo post $$MAINPID >> /run/366/log"

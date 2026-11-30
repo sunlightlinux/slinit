@@ -519,6 +519,29 @@ func TestSystemdExecReload(t *testing.T) {
 	})
 }
 
+func TestSystemdExecReloadPost(t *testing.T) {
+	runExCases(t, []exCase{
+		{name: "a command", body: "ExecReload=/bin/r\nExecReloadPost=/usr/bin/notify-reloaded\n",
+			lines: map[string][]string{"reload-post-command": {"/usr/bin/notify-reloaded"}},
+			desc: func(t *testing.T, d *ServiceDescription) {
+				if strings.Join(d.ReloadPostCommand, " ") != "/usr/bin/notify-reloaded" || d.Privileged.ReloadPost {
+					t.Errorf("ReloadPostCommand = %q, privileged %v", d.ReloadPostCommand, d.Privileged.ReloadPost)
+				}
+			}},
+		{name: "+ is root", body: "ExecReload=/bin/r\nExecReloadPost=+/bin/p\n",
+			lines: map[string][]string{"reload-post-command": {"+/bin/p"}},
+			desc: func(t *testing.T, d *ServiceDescription) {
+				if !d.Privileged.ReloadPost || d.Privileged.Reload {
+					t.Errorf("privileged: post %v reload %v", d.Privileged.ReloadPost, d.Privileged.Reload)
+				}
+			}},
+		{name: "a second command is dropped", body: "ExecReload=/bin/r\nExecReloadPost=/bin/a\nExecReloadPost=/bin/b\n",
+			lines: map[string][]string{"reload-post-command": {"/bin/a"}}, warn: []string{"WARN", "keeping the first"}},
+		{name: "reset", body: "ExecReload=/bin/r\nExecReloadPost=/bin/a\nExecReloadPost=\n",
+			lines: map[string][]string{"reload-post-command": nil}},
+	})
+}
+
 func TestSystemdExecGaps(t *testing.T) {
 	for key, val := range map[string]string{
 		"LoadCredentialEncrypted": "k:/etc/k.cred", "SetCredentialEncrypted": "k:AAAA",

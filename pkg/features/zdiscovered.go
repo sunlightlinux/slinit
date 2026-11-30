@@ -297,6 +297,7 @@ var BuiltinDirectives = []string{
 	"refuse-manual-stop",
 	"reload-command",
 	"reload-notify",
+	"reload-post-command",
 	"reload-propagated-from",
 	"reload-signal",
 	"remove-ipc",

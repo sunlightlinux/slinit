@@ -109,7 +109,9 @@ way (all but **upholds** since 4.7.0).
 Settings that cannot take effect as written are warnings too (since
 4.7.0): a **job-timeout-action** without **job-timeout-sec**, which never
 fires; a **job-timeout-reboot-argument** whose **job-timeout-action** is
-not *reboot*; and a **memory-pressure-export** (or **cpu-**, **io-**) set
+not *reboot*; a **reload-post-command** with no **reload-command** or
+**reload-signal**, which never runs (since 4.8.0); and a
+**memory-pressure-export** (or **cpu-**, **io-**) set
 to *yes* on a service with no cgroup of its own, or one whose **cgroup**
 is the root or a *.slice* directory, where nothing is exported.
 

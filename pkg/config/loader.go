@@ -617,6 +617,7 @@ func (dl *DirLoader) updateTypeSpecificFields(svc service.Service, desc *Service
 		s.SetArgv0(desc.Argv0)
 		s.SetStopCommand(desc.StopCommand)
 		s.SetReloadCommand(desc.ReloadCommand)
+		s.SetReloadPostCommand(desc.ReloadPostCommand)
 		s.SetFinishCommand(desc.FinishCommand)
 		s.SetPreStartCommand(desc.PreStartCommand)
 		s.SetPostStartCommand(desc.PostStartCommand)
@@ -706,6 +707,7 @@ func (dl *DirLoader) updateTypeSpecificFields(svc service.Service, desc *Service
 		s.SetWorkingDir(desc.WorkingDir)
 		s.SetEnvFile(desc.EnvFile)
 		s.SetReloadCommand(desc.ReloadCommand)
+		s.SetReloadPostCommand(desc.ReloadPostCommand)
 		s.SetStartTimeout(desc.StartTimeout)
 		s.SetStopTimeout(desc.StopTimeout)
 		applyLogSettings(s, desc)
@@ -714,6 +716,7 @@ func (dl *DirLoader) updateTypeSpecificFields(svc service.Service, desc *Service
 		s.SetArgv0(desc.Argv0)
 		s.SetStopCommand(desc.StopCommand)
 		s.SetReloadCommand(desc.ReloadCommand)
+		s.SetReloadPostCommand(desc.ReloadPostCommand)
 		s.SetWorkingDir(desc.WorkingDir)
 		s.SetEnvFile(desc.EnvFile)
 		s.SetPIDFile(desc.PIDFile)
@@ -1238,6 +1241,11 @@ func (dl *DirLoader) validateDesc(name string, desc *ServiceDescription) error {
 		desc.Type != service.TypeScripted {
 		return &ServiceLoadError{ServiceName: name,
 			Message: fmt.Sprintf("reload-command is for type = process, bgprocess and scripted (type = %s has nothing to reload)", desc.Type)}
+	}
+	if len(desc.ReloadPostCommand) > 0 && desc.Type != service.TypeProcess && desc.Type != service.TypeBGProcess &&
+		desc.Type != service.TypeScripted {
+		return &ServiceLoadError{ServiceName: name,
+			Message: fmt.Sprintf("reload-post-command is for type = process, bgprocess and scripted (type = %s has nothing to reload)", desc.Type)}
 	}
 
 	// restart-steps grows the delay geometrically from restart-delay to

@@ -1,0 +1,5 @@
+type = process
+command = /bin/sleep 3600
+reload-command = /bin/true
+# Its failure is the reload's.
+reload-post-command = /bin/sh -c "exit 3"

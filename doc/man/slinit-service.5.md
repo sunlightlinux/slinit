@@ -243,6 +243,25 @@ what tells you the oldest slinit your configuration will run on. See
     systemd's **ExecReload=** with a command; its *kill -HUP $MAINPID*
     form is **reload-signal**.
 
+**reload-post-command**=[**+**]*program* [*args*...] (since 4.8.0)
+:   Runs once a reload has succeeded, systemd's **ExecReloadPost=**:
+    after the **reload-command** and the **reload-signal**, whichever
+    the service has; with **reload-notify**, once the service's
+    *READY=1* has ended the reload. It runs as **reload-command** does
+    (the same context, *MAINPID*, bound and types; **+** for root), and
+    with **reload-notify** off **slinitctl reload-signal** waits for it
+    and fails when it exits non-zero, as systemd fails the reload. With
+    **reload-notify** nobody waits by then, and a failure is logged. A
+    reload that failed runs none, and neither does a service with no
+    **reload-command** or **reload-signal**, which has no reload to
+    follow (**slinit-check** warns). A **reload-notify** service that
+    reports the reload while its **reload-command** still runs gets no
+    **reload-signal** after it, as in systemd, and the command waits
+    for the **reload-command** to have succeeded. Only a reload asked
+    of slinit runs it: unlike systemd, one the service starts by itself
+    (a *RELOADING=1* nobody asked for) does not. For a cache to flush
+    or a dependent daemon to tell once the new configuration is live.
+
 **finish-command**=[**+**]*program* [*args*...]
 :   Runit-style: a program executed *after* **command** exits, before
     a possible restart. It runs as the service's **run-as** user, or as

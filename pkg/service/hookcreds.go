@@ -159,6 +159,8 @@ func prepareHookCmdFor(ctx context.Context, svc Service, cmd *exec.Cmd) bool {
 // An exec-condition carries its own flag (Predicate.Privileged).
 type PrivilegedHooks struct {
 	PreStart, PostStart, Stop, Finish, PreStop, Reload bool
+	// ReloadPost: reload-post-command, run as reload-command is.
+	ReloadPost bool
 	// Control is keyed by the upper-case signal name, as the
 	// control-command-* map is.
 	Control map[string]bool

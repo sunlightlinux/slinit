@@ -61,12 +61,15 @@ func (ss *ServiceSet) reloadSignalOne(svc Service) (ReloadOutcome, error) {
 	// the reload-command or the signal, whichever does the asking;
 	// slinitctl follows it in show's ReloadState. Noted before either
 	// runs, so a RELOADING=1 sent at once is not missed.
-	if rec.ReloadNotify() {
+	notify := rec.ReloadNotify()
+	if notify {
 		rec.NoteReloadSignalled()
 	}
 	// A reload-command runs first, and the reload-signal, if any,
 	// follows one that succeeded.
+	rec.beginReloadCommand()
 	hasPID, err := ss.RunReloadCommand(svc)
+	ended := rec.endReloadCommand()
 	if !errors.Is(err, ErrNoReloadCommand) {
 		if !hasPID {
 			rec.ForgetReload()
@@ -76,8 +79,19 @@ func (ss *ServiceSet) reloadSignalOne(svc Service) (ReloadOutcome, error) {
 			rec.ForgetReload()
 			return ReloadFailed, err
 		}
-		if sig == 0 {
+		// reload-notify: the service may have reported the reload while
+		// the command ran, and then no signal is sent, as systemd skips
+		// it. A READY=1 that ended it leaves the post command to run now;
+		// a RELOADING=1 alone has it under way, and the READY=1 to come
+		// runs the post command (finishReloadNotify).
+		if ended {
+			return ss.runReloadPost(svc)
+		}
+		if notify && rec.reloadState.Load() != reloadSignalled {
 			return ReloadDone, nil
+		}
+		if sig == 0 {
+			return ss.reloadPost(svc)
 		}
 	} else if sig == 0 {
 		rec.ForgetReload()
@@ -90,7 +104,42 @@ func (ss *ServiceSet) reloadSignalOne(svc Service) (ReloadOutcome, error) {
 		}
 		return ReloadFailed, err
 	}
+	return ss.reloadPost(svc)
+}
+
+// reloadPost ends a reload that reached the service with its
+// reload-post-command (ExecReloadPost=), whose failure is the reload's,
+// as in systemd. With reload-notify the reload is over only when the
+// service says so, so the command waits for that (reloadNotifyDone).
+func (ss *ServiceSet) reloadPost(svc Service) (ReloadOutcome, error) {
+	if svc.Record().ReloadNotify() {
+		return ReloadDone, nil
+	}
+	return ss.runReloadPost(svc)
+}
+
+// runReloadPost runs the reload-post-command of a reload that reached
+// the service. One no longer running by then has had its reload; the
+// command is not run, and that is logged.
+func (ss *ServiceSet) runReloadPost(svc Service) (ReloadOutcome, error) {
+	hasPID, err := ss.RunReloadPostCommand(svc)
+	switch {
+	case errors.Is(err, ErrNoReloadCommand):
+	case !hasPID:
+		ss.logger.Info("Service '%s': not running any more, reload-post-command not run", svc.Name())
+	case err != nil:
+		return ReloadFailed, err
+	}
 	return ReloadDone, nil
+}
+
+// reloadNotifyDone runs svc's reload-post-command once its READY=1 has
+// ended a reload-notify reload. Nobody waits for it by then, so a
+// failure is logged.
+func (ss *ServiceSet) reloadNotifyDone(svc Service) {
+	if _, err := ss.RunReloadPostCommand(svc); err != nil && !errors.Is(err, ErrNoReloadCommand) {
+		ss.logger.Error("Service '%s': %v", svc.Name(), err)
+	}
 }
 
 // reloadTargets are the loaded services a reload of svc reaches

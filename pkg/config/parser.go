@@ -151,6 +151,9 @@ type ServiceDescription struct {
 	// also stops the other (service/stopprop.go).
 	PropagatesStopTo   []string
 	StopPropagatedFrom []string
+	// ReloadPostCommand is reload-post-command, systemd's
+	// ExecReloadPost=: run once a reload has succeeded (service/reload.go).
+	ReloadPostCommand []string
 
 	// fromSystemd marks a description read from a systemd unit; the
 	// loader commits it to DirLoader.systemdLoaded when it installs it.
@@ -1618,6 +1621,8 @@ func applySetting(desc *ServiceDescription, setting, value string, op OperatorTy
 		return setPrivilegedCommand(&desc.StopCommand, &desc.Privileged.Stop, setting, value, op, serviceArg)
 	case "reload-command":
 		return setPrivilegedCommand(&desc.ReloadCommand, &desc.Privileged.Reload, setting, value, op, serviceArg)
+	case "reload-post-command":
+		return setPrivilegedCommand(&desc.ReloadPostCommand, &desc.Privileged.ReloadPost, setting, value, op, serviceArg)
 	case "finish-command":
 		return setPrivilegedCommand(&desc.FinishCommand, &desc.Privileged.Finish, setting, value, op, serviceArg)
 	case "pre-start-command":

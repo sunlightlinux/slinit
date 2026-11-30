@@ -20,8 +20,10 @@ type ScriptedService struct {
 	stopCommand  []string
 	workingDir   string
 	envFile      string // read at each run, as for a process service
-	// reloadCommand: reload-command, run while started (reload.go).
-	reloadCommand []string
+	// reloadCommand: reload-command, run while started (reload.go);
+	// reloadPostCommand: reload-post-command, after a reload succeeded.
+	reloadCommand     []string
+	reloadPostCommand []string
 
 	// Credentials
 	runAsUID          uint32
@@ -145,6 +147,9 @@ func (s *ScriptedService) SetStopCommand(cmd []string) { s.stopCommand = cmd }
 // SetWorkingDir sets the working directory.
 // SetReloadCommand sets reload-command.
 func (s *ScriptedService) SetReloadCommand(cmd []string) { s.reloadCommand = cmd }
+
+// SetReloadPostCommand sets reload-post-command (ExecReloadPost=).
+func (s *ScriptedService) SetReloadPostCommand(cmd []string) { s.reloadPostCommand = cmd }
 
 // SetEnvFile sets the env-file the commands' environment is read from.
 func (s *ScriptedService) SetEnvFile(path string) { s.envFile = path }

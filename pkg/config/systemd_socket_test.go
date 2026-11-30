@@ -226,6 +226,10 @@ func TestReloadCommandTypes(t *testing.T) {
 	if v, ok := cfg.hasMapped("reload-command"); !ok || v != "/bin/r" {
 		t.Errorf("oneshot ExecReload=: %q %v %v", v, ok, warns)
 	}
+	writeServiceFile(t, dir, "sp", "type = internal\nreload-post-command = /bin/true\n")
+	if _, err := dl.LoadService("sp"); err == nil || !strings.Contains(err.Error(), "reload-post-command") {
+		t.Errorf("internal with reload-post-command: %v, want refused", err)
+	}
 }
 
 func TestSystemdTimerRead(t *testing.T) {

@@ -737,6 +737,14 @@ type ServiceRecord struct {
 	reloadNotify atomic.Bool
 	reloadBegin  atomic.Int64
 	reloadState  atomic.Int32
+	// reloadMu orders a reload-notify reload's end against the
+	// reload-command that asked for it (reloadsignal.go): while
+	// reloadCmdRunning, a READY=1 that ends the reload only sets
+	// reloadPostPending, and the reload-post-command waits for the
+	// command's result.
+	reloadMu          sync.Mutex
+	reloadCmdRunning  bool
+	reloadPostPending bool
 
 	// notifyClosing: the notify listener is being stopped (lockForNotify).
 	notifyClosing atomic.Bool
@@ -2803,12 +2811,45 @@ func (sr *ServiceRecord) noteReloadNotify(msg process.NotifyMessage) {
 	if msg.Reloading && msg.MonotonicUSec != 0 &&
 		int64(msg.MonotonicUSec) >= sr.reloadBegin.Load() &&
 		sr.reloadState.CompareAndSwap(reloadSignalled, reloadReloading) && msg.Ready {
-		sr.reloadState.CompareAndSwap(reloadReloading, reloadDone)
+		sr.finishReloadNotify()
 		return
 	}
 	if msg.Ready && !msg.Reloading {
-		sr.reloadState.CompareAndSwap(reloadReloading, reloadDone)
+		sr.finishReloadNotify()
 	}
+}
+
+// finishReloadNotify ends a reload-notify reload under way; the
+// reload-post-command, if any, follows off the notify listener, or,
+// while the reload-command still runs, once it has succeeded.
+func (sr *ServiceRecord) finishReloadNotify() {
+	sr.reloadMu.Lock()
+	defer sr.reloadMu.Unlock()
+	if !sr.reloadState.CompareAndSwap(reloadReloading, reloadDone) {
+		return
+	}
+	if sr.reloadCmdRunning {
+		sr.reloadPostPending = true
+		return
+	}
+	go sr.services.reloadNotifyDone(sr.self)
+}
+
+// beginReloadCommand and endReloadCommand bracket a reload-command run;
+// endReloadCommand reports whether the service's READY=1 ended the
+// reload meanwhile.
+func (sr *ServiceRecord) beginReloadCommand() {
+	sr.reloadMu.Lock()
+	sr.reloadCmdRunning, sr.reloadPostPending = true, false
+	sr.reloadMu.Unlock()
+}
+
+func (sr *ServiceRecord) endReloadCommand() bool {
+	sr.reloadMu.Lock()
+	defer sr.reloadMu.Unlock()
+	done := sr.reloadPostPending
+	sr.reloadCmdRunning, sr.reloadPostPending = false, false
+	return done
 }
 
 // SetSocketReusePort enables SO_REUSEPORT on this service's inet
