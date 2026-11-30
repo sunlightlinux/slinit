@@ -320,3 +320,76 @@ func aclAt(dirfd int, name, path string, spec aclSpec, modify, recursive bool) e
 	}
 	return first
 }
+
+// applyXattrs is t (this path) and T (and below a directory): set
+// extended attributes, each NAME=VALUE of the argument, through a
+// descriptor that never follows a symlink. A file system that refuses
+// the namespace skips the line.
+func applyXattrs(e entry, recursive bool) error {
+	type kv struct{ name, value string }
+	var attrs []kv
+	for _, f := range strings.Fields(e.arg) {
+		n, v, ok := strings.Cut(f, "=")
+		if !ok || n == "" || !strings.Contains(n, ".") {
+			return fmt.Errorf("%q is not namespace.attribute=value", f)
+		}
+		attrs = append(attrs, kv{n, strings.Trim(v, `"`)})
+	}
+	if len(attrs) == 0 {
+		return errors.New("t needs namespace.attribute=value")
+	}
+	pfd, name, err := safepath.OpenParent(e.path)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer unix.Close(pfd)
+	var walk func(dirfd int, name, path string) error
+	walk = func(dirfd int, name, path string) error {
+		fd, err := unix.Openat(dirfd, name, unix.O_PATH|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+		if err == unix.ENOENT {
+			return nil
+		}
+		if err != nil {
+			return &os.PathError{Op: "open", Path: path, Err: err}
+		}
+		defer unix.Close(fd)
+		var st unix.Stat_t
+		if err := unix.Fstat(fd, &st); err != nil || st.Mode&unix.S_IFMT == unix.S_IFLNK {
+			return err
+		}
+		inode := "/proc/self/fd/" + strconv.Itoa(fd)
+		var first error
+		for _, a := range attrs {
+			if err := unix.Setxattr(inode, a.name, []byte(a.value), 0); err != nil && first == nil {
+				if err == unix.EOPNOTSUPP || err == unix.ENOTSUP {
+					first = errSkipped{fmt.Sprintf("%s: the file system takes no %s", path, a.name)}
+				} else {
+					first = &os.PathError{Op: "setxattr " + a.name, Path: path, Err: err}
+				}
+			}
+		}
+		if !recursive || st.Mode&unix.S_IFMT != unix.S_IFDIR {
+			return first
+		}
+		dfd, err := unix.Openat(fd, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+		if err != nil {
+			return &os.PathError{Op: "open", Path: path, Err: err}
+		}
+		d := os.NewFile(uintptr(dfd), path)
+		names, rerr := d.Readdirnames(-1)
+		d.Close()
+		if rerr != nil {
+			return rerr
+		}
+		for _, n := range names {
+			if err := walk(fd, n, filepath.Join(path, n)); err != nil && first == nil {
+				first = err
+			}
+		}
+		return first
+	}
+	return walk(pfd, name, e.path)
+}

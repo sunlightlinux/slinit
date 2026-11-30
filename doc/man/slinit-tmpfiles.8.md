@@ -173,7 +173,14 @@ Supported types:
     ACLs skips the line. The results match **setfacl** for the same
     entries.
 
-Any other type (**t**, **T**, **k**, **K**) is an error for that line.
+**t** *path* — — — — *NAME=VALUE*..., **T** (since 4.6.0)
+:   Set extended attributes (*user.foo=bar*, *security.SMACK64=...*),
+    through a descriptor, never through a symlink; **T** goes through
+    everything below a directory. A file system that refuses the
+    namespace skips the line. A value cannot contain a space.
+
+**k**, **K** (file capabilities) and globs in *PATH* are not supported;
+such a line is an error.
 
 # OPTIONS
 

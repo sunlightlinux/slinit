@@ -93,3 +93,26 @@ func TestApplyACL(t *testing.T) {
 		}
 	}
 }
+
+// t sets user.* attributes (tmpfs and xfs take them); bad arguments fail.
+func TestApplyXattrs(t *testing.T) {
+	f := filepath.Join(t.TempDir(), "f")
+	os.WriteFile(f, nil, 0o644)
+	err := apply(entry{kind: "t", path: f, arg: "user.slinit=yes user.n=2"})
+	var skip errSkipped
+	if err != nil && asSkip(err, &skip) {
+		t.Skip("no user xattrs here")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	buf := make([]byte, 16)
+	if n, err := unix.Getxattr(f, "user.slinit", buf); err != nil || string(buf[:n]) != "yes" {
+		t.Errorf("user.slinit = %q, %v", buf[:n], err)
+	}
+	for _, bad := range []string{"", "noeq", "nonamespace=1"} {
+		if err := apply(entry{kind: "t", path: f, arg: bad}); err == nil {
+			t.Errorf("t %q accepted", bad)
+		}
+	}
+}

@@ -99,7 +99,7 @@ to read first: block inhibitor locks now bind root's logind calls too
   accepted). They are now parsed after the letter and carry their meaning
   (`-` tolerates a failure, `+` truncates/appends/replaces, `~` Base64);
   the `~MODE` and `:MODE`/`:USER` column prefixes, the `e`, `v`, `q`, `Q`,
-  `C`, `x`, `X`, `p`, `c`, `b`, `h`, `H`, `a` and `A` types (ACLs written
+  `C`, `x`, `X`, `p`, `c`, `b`, `h`, `H`, `a`, `A`, `t` and `T` types (ACLs written
   as the kernel's xattrs, no libacl) (the last two are what `kmod
   static-nodes --format=tmpfiles` writes) and the %-specifiers are new.
   Every snippet in an openSUSE /usr/lib/tmpfiles.d now parses.
