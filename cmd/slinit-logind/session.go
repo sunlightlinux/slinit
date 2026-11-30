@@ -71,6 +71,9 @@ type SessionRecord struct {
 	CreatedAt   string `json:"created_at"`
 	// Limits are what CreateSession's properties asked for (limits.go).
 	Limits *sessionLimits `json:"limits,omitempty"`
+	// ExtraDeviceAccess are the udev "xaccess-<ID>" tag IDs the session
+	// asked for over Varlink (varlinklogin.go); D-Bus has no way to.
+	ExtraDeviceAccess []string `json:"extra_device_access,omitempty"`
 }
 
 // UserRecord is /run/slinit-logind/users/<uid>.json.
@@ -117,6 +120,13 @@ func nextSessionID() (string, error) {
 	return "c" + strconv.FormatUint(n, 10), nil
 }
 
+// busyReason's answers; the Varlink server tells them apart
+// (AlreadySessionMember, VirtualTerminalAlreadyTaken).
+const (
+	busyInSession = "Already running in a session or user slice"
+	busyVT        = "Virtual terminal already occupied by a session"
+)
+
 // busyReason says why a new session may not be created, or "" when it may.
 //
 // A leader that already leads or sits inside a session is refused: that is
@@ -135,10 +145,10 @@ func nextSessionID() (string, error) {
 func busyReason(pid uint32, seat string, vtnr uint32, class string, sessions []SessionRecord) string {
 	if pid != 0 {
 		if id, _ := findSessionByLeaderLocked(pid); id != "" {
-			return "Already running in a session or user slice"
+			return busyInSession
 		}
 		if findSessionByCgroup(pid) != "" {
-			return "Already running in a session or user slice"
+			return busyInSession
 		}
 	}
 	if class == "greeter" || seat != "seat0" || vtnr == 0 {
@@ -146,7 +156,7 @@ func busyReason(pid uint32, seat string, vtnr uint32, class string, sessions []S
 	}
 	for _, rec := range sessions {
 		if rec.SeatID == "seat0" && rec.VTNr == vtnr && rec.Class != "greeter" {
-			return "Virtual terminal already occupied by a session"
+			return busyVT
 		}
 	}
 	return ""
@@ -265,33 +275,81 @@ func (m *manager) CreateSession(
 	if err := m.authorize(sender, noGoodUser, "CreateSession"); err != nil {
 		return "", "", "", -1, 0, "", 0, false, err
 	}
+	rec, derr := m.createSession(sessionRequest{
+		UID: uid, PID: pid,
+		Service: service, Type: sessionType, Class: sessionClass, Desktop: desktop,
+		Seat: seatID, VTNr: vtnr, TTY: tty, Display: display,
+		Remote: remote, RemoteUser: remoteUser, RemoteHost: remoteHost,
+		Properties: properties,
+		// pid=0 → resolve via D-Bus caller. systemd/elogind's convention.
+		callerPID: func() (uint32, bool) {
+			if sender == "" {
+				return 0, false
+			}
+			p, err := m.callerPID(string(sender))
+			return p, err == nil
+		},
+	})
+	if derr != nil {
+		return "", "", "", -1, 0, "", 0, false, derr
+	}
+	// The session ends with its leader (watchSessionLeader) or an
+	// explicit ReleaseSession; the fd slot is a placeholder, as in
+	// systemd since v258 (see sessionFD).
+	return rec.ID, sessionPath(rec.ID), rec.RuntimePath, sessionFD(),
+		rec.UserID, rec.SeatID, rec.VTNr, false, nil
+}
+
+// sessionRequest is what a CreateSession asks for, over D-Bus or Varlink
+// (varlinklogin.go); both go through createSession.
+type sessionRequest struct {
+	UID, PID                      uint32
+	Service, Type, Class, Desktop string
+	Seat                          string
+	VTNr                          uint32
+	TTY, Display                  string
+	Remote                        bool
+	RemoteUser, RemoteHost        string
+	Properties                    []Property
+	ExtraDeviceAccess             []string
+	// callerPID stands in for a PID of 0, D-Bus's "the caller". Asked
+	// under sessionMu; nil leaves a 0 as it is.
+	callerPID func() (uint32, bool)
+}
+
+// createSession checks a request and makes the session: the caller has
+// been authorized by its transport. Its errors are D-Bus errors, which
+// the Varlink server translates (varlinkCreateError).
+func (m *manager) createSession(req sessionRequest) (SessionRecord, *dbus.Error) {
+	uid, pid := req.UID, req.PID
+	service, sessionType, sessionClass, desktop := req.Service, req.Type, req.Class, req.Desktop
+	seatID, vtnr, tty, display := req.Seat, req.VTNr, req.TTY, req.Display
+	remote, remoteUser, remoteHost := req.Remote, req.RemoteUser, req.RemoteHost
+	properties := req.Properties
 	var terr error
 	if seatID, tty, vtnr, terr = seatFromTTY(seatID, tty, vtnr); terr != nil {
-		return "", "", "", -1, 0, "", 0, false,
-			dbus.NewError("org.freedesktop.DBus.Error.InvalidArgs", []any{terr.Error()})
+		return SessionRecord{}, dbus.NewError("org.freedesktop.DBus.Error.InvalidArgs", []any{terr.Error()})
 	}
 	if derr := checkCreateSessionArgs(uid, sessionType, sessionClass, desktop, seatID, vtnr); derr != nil {
-		return "", "", "", -1, 0, "", 0, false, derr
+		return SessionRecord{}, derr
 	}
 	// Neither PID 1 nor this daemon leads a session: either would be
 	// moved into the session's scope, and ending the session would then
 	// kill it. systemd-logind refuses both (pidref_is_self).
 	if pid == 1 || (pid != 0 && pid == uint32(os.Getpid())) {
-		return "", "", "", -1, 0, "", 0, false,
-			dbus.NewError("org.freedesktop.DBus.Error.InvalidArgs", []any{"Invalid leader PID"})
+		return SessionRecord{}, dbus.NewError("org.freedesktop.DBus.Error.InvalidArgs", []any{"Invalid leader PID"})
 	}
 	// Checked before anything is made, so a refusal leaves nothing
 	// behind, not even a used session id.
 	limits, lerr := parseSessionLimits(properties)
 	if lerr != nil {
-		return "", "", "", -1, 0, "", 0, false, lerr
+		return SessionRecord{}, lerr
 	}
 	sessionMu.Lock()
 	defer sessionMu.Unlock()
 
-	// pid=0 → resolve via D-Bus caller. systemd/elogind's convention.
-	if pid == 0 && sender != "" {
-		if callerPID, err := m.callerPID(string(sender)); err == nil {
+	if pid == 0 && req.callerPID != nil {
+		if callerPID, ok := req.callerPID(); ok {
 			pid = callerPID
 		}
 	}
@@ -300,15 +358,13 @@ func (m *manager) CreateSession(
 	// for the same reasons; see busyReason.
 	if why := busyReason(pid, seatID, vtnr, sessionClass, loadSessionRecords()); why != "" {
 		m.dbgf("CreateSession uid=%d leader=%d refused: %s", uid, pid, why)
-		return "", "", "", -1, 0, "", 0, false,
-			dbus.NewError("org.freedesktop.login1.SessionBusy", []any{why})
+		return SessionRecord{}, dbus.NewError("org.freedesktop.login1.SessionBusy", []any{why})
 	}
 
 	id, err := nextSessionID()
 	if err != nil {
-		return "", "", "", 0, 0, "", 0, false,
-			dbus.NewError("org.freedesktop.login1.Error.SessionAllocFailed",
-				[]interface{}{err.Error()})
+		return SessionRecord{}, dbus.NewError("org.freedesktop.login1.Error.SessionAllocFailed",
+			[]interface{}{err.Error()})
 	}
 
 	// Session scope layout — Void's libelogind (bundled with the
@@ -329,14 +385,12 @@ func (m *manager) CreateSession(
 	runtimePath := fmt.Sprintf("/run/user/%d", uid)
 
 	if err := ensureCgroup(userSlice); err != nil {
-		return "", "", "", 0, 0, "", 0, false,
-			dbus.NewError("org.freedesktop.login1.Error.CgroupSetupFailed",
-				[]interface{}{"user slice: " + err.Error()})
+		return SessionRecord{}, dbus.NewError("org.freedesktop.login1.Error.CgroupSetupFailed",
+			[]interface{}{"user slice: " + err.Error()})
 	}
 	if err := ensureCgroup(sessionScope); err != nil {
-		return "", "", "", 0, 0, "", 0, false,
-			dbus.NewError("org.freedesktop.login1.Error.CgroupSetupFailed",
-				[]interface{}{"session scope: " + err.Error()})
+		return SessionRecord{}, dbus.NewError("org.freedesktop.login1.Error.CgroupSetupFailed",
+			[]interface{}{"session scope: " + err.Error()})
 	}
 	// The limits go in while the scope is still empty. One the kernel
 	// will not take is logged and the rest hold (applySessionLimits).
@@ -515,6 +569,8 @@ func (m *manager) CreateSession(
 		Scope:       sessionScope,
 		RuntimePath: runtimePath,
 		CreatedAt:   time.Now().UTC().Format(time.RFC3339),
+
+		ExtraDeviceAccess: req.ExtraDeviceAccess,
 	}
 	if !limits.empty() {
 		if limits.RuntimeMaxUSec != nil {
@@ -523,9 +579,8 @@ func (m *manager) CreateSession(
 		rec.Limits = &limits
 	}
 	if err := writeJSONAtomic(sessionFile(id), rec); err != nil {
-		return "", "", "", 0, 0, "", 0, false,
-			dbus.NewError("org.freedesktop.login1.Error.SessionPersistFailed",
-				[]interface{}{err.Error()})
+		return SessionRecord{}, dbus.NewError("org.freedesktop.login1.Error.SessionPersistFailed",
+			[]interface{}{err.Error()})
 	}
 
 	// Compat: libelogind/libsystemd clients (polkitd, PAM helpers,
@@ -578,18 +633,7 @@ func (m *manager) CreateSession(
 		m.armRuntimeMax(id, limits.RuntimeDeadline)
 	}
 
-	// The session ends with its leader (watchSessionLeader) or an
-	// explicit ReleaseSession; the fd slot is a placeholder, as in
-	// systemd since v258 (see sessionFD).
-	return id,
-		sessionPath(id),
-		runtimePath,
-		sessionFD(),
-		uid,
-		seatID,
-		vtnr,
-		false,
-		nil
+	return rec, nil
 }
 
 // ReleaseSession is the pam_close_session hook. Tear down the JSON
@@ -982,6 +1026,9 @@ func writeCompatSessionFile(rec SessionRecord) error {
 	if rec.LeaderPID != 0 {
 		fmt.Fprintf(&b, "LEADER=%d\n", rec.LeaderPID)
 	}
+	// Space-separated, as systemd's session_save() writes it and
+	// sd_session_get_extra_device_access() splits it.
+	writeEnvAssignment(&b, "EXTRA_DEVICE_ACCESS", strings.Join(rec.ExtraDeviceAccess, " "))
 	// The creation time, not the write time: this file is rewritten on
 	// every VT switch now, and the session did not start at each one.
 	// In microseconds, as systemd's session_save() writes it and

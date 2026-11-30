@@ -1172,6 +1172,15 @@ func main() {
 	// XDG_SESSION_ID and reaches for .../session/auto to find itself.
 	m.registerSessionAliases()
 
+	// io.systemd.Login over Varlink (varlink.go): pam_systemd and
+	// pam_slinit register sessions there first, with no bus daemon in
+	// the way. Not fatal: without it they fall back to D-Bus.
+	if vl, err := m.startVarlink(); err != nil {
+		fmt.Fprintf(os.Stderr, "slinit-logind: varlink %s: %v\n", varlinkSocketPath, err)
+	} else {
+		defer vl.close()
+	}
+
 	// Request the well-known bus name. RequestNameFlagReplaceExisting
 	// makes us take over from elogind on a running system without
 	// requiring elogind to release the name first — Phase B rip-and-

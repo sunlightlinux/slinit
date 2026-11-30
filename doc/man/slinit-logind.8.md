@@ -424,6 +424,9 @@ a *boot* there (a *type = internal* is enough), which a user's own
     it is missing, so the daemon creates it on launch the way elogind
     does.
 
+*/run/systemd/io.systemd.Login*
+:   The Varlink socket (since 4.10.0); see **VARLINK INTERFACE**.
+
 */run/systemd/inaccessible/*
 :   Immutable placeholders for services that request *PrivateDevices*
     or *InaccessibleDirectories*, so a unit migrated from systemd does
@@ -965,6 +968,76 @@ Off for a user it would refuse, instead of offering a button that answers
 *challenge* where an agent would ask for a password, and with a *block*
 inhibitor held *inhibited*, *inhibitor-blocked* or
 *challenge-inhibitor-blocked*, computed as systemd 262 does.
+
+# VARLINK INTERFACE
+
+Since 4.10.0 the daemon also serves systemd's Varlink interface
+*io.systemd.Login*, the session-registration part of it, on
+*/run/systemd/io.systemd.Login* (mode 0666, as systemd-logind's). pam_systemd
+registers a session there first and falls back to D-Bus only when it
+cannot connect, and pam_slinit.so does the same. A login that goes this
+way has no dbus-daemon in its path, so a bus daemon that hangs no longer
+holds up *pam_open_session*. The socket is not served in **--user** mode;
+a stale one is replaced at start, and it is removed on a clean exit.
+
+The protocol is Varlink's: each message one JSON object followed by a NUL
+byte. A message is limited to 1 MiB, and a peer has 30 seconds to send
+each one; one that breaks the protocol (not JSON, an unknown field, two of
+*oneway*, *more* and *upgrade*) or stalls is disconnected. An unprivileged
+uid may hold 16 connections at once.
+
+*io.systemd.Login.CreateSession*
+:   Root only (the peer's uid by *SO_PEERCRED*); anyone else gets
+    *org.varlink.service.PermissionDenied*, before the parameters are
+    looked at. Parameters as systemd's: *UID*, *Type* and *Class*
+    mandatory; *PID*, *Service*, *Desktop*, *Seat*, *VTNr*, *TTY*,
+    *Display*, *Remote*, *RemoteUser*, *RemoteHost* and
+    *ExtraDeviceAccess* optional. Enum values are spelled the Varlink way,
+    with underscores (*user_early*, *background_light*, *lock_screen*).
+    *PID* is a ProcessId — a number, or *{"pid", "pidfdId", "bootId"}* —
+    or absent for the caller. The leader is pinned with a pidfd; a
+    *pidfdId* that is not that pidfd's inode, or a *bootId* that is not
+    this boot's, refuses the call. *Remote* defaults to true when
+    *RemoteUser* or *RemoteHost* is given. The session is then made
+    exactly as by D-Bus *CreateSessionWithPIDFD*, with the same checks.
+    The reply has *Id*, *RuntimePath*, *UID*, *Seat* (if any), *VTNr* (if
+    not 0), *Type* and *Class*.
+
+*io.systemd.Login.ReleaseSession*
+:   Only from a process inside the session it names (by cgroup, or as
+    its leader), root or not, as in systemd; *Id* absent or *self* means
+    the caller's session.
+
+*org.varlink.service.GetInfo*, *GetInterfaceDescription*
+:   So **varlinkctl info** and **varlinkctl introspect** work. The
+    description lists only what is implemented; systemd's *ListSessions*
+    and the other calls answer *org.varlink.service.MethodNotFound*.
+
+Errors
+:   *org.varlink.service.InvalidParameter* naming the parameter (also for
+    D-Bus *InvalidArgs* — a bad UID, type, class, desktop, seat, TTY or
+    VT); *io.systemd.Login.AlreadySessionMember* for a leader already in a
+    session, which pam_systemd and pam_slinit.so take as nothing to open;
+    *io.systemd.Login.VirtualTerminalAlreadyTaken*;
+    *io.systemd.Login.NoSuchSeat*; *io.systemd.Login.NoSuchSession*;
+    *io.systemd.Login.NoSessionPIDFD* when the caller cannot be pinned;
+    *io.systemd.Login.UnitAllocationFailed* when the session's cgroup
+    cannot be made; *io.systemd.System* with an *errno* otherwise. A call
+    marked *more* is answered once, as systemd answers it for these
+    methods; *upgrade* is refused with *io.systemd.OperationNotSupported*.
+
+ExtraDeviceAccess
+:   The IDs from *XDG_SESSION_EXTRA_DEVICE_ACCESS*: each names the devices
+    udev tags *xaccess-*ID, as in systemd (*render*, *accel*,
+    *debug-appliance*), not device paths. An ID must be letters, digits,
+    *-*, *_* and *.*, at most 64 of them; a path such as */dev/sda* is
+    refused, since the variable can come from the user's own environment
+    on a lax PAM stack. The IDs are stored in the session record, shown as
+    the session's *ExtraDeviceAccess* property, and written to
+    */run/systemd/sessions/*<id> as *EXTRA_DEVICE_ACCESS=*, as systemd
+    writes it. No access is granted for them yet: slinit's udev rules do
+    not tag *xaccess-* devices, and the **DEVICE ACCESS** ACLs are for the
+    seat's active user alone.
 
 # EXIT STATUS
 

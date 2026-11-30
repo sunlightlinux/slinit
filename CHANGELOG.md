@@ -35,6 +35,22 @@ verified with `git tag -v`.
   after it, used only when it is root's alone and the user's; `perMachine`
   sections apply. pam_slinit.so (slpam, after 1.13.0) applies the rest of
   the record at login. slinit-logind(8), "User records".
+- **slinit-logind serves `io.systemd.Login` over Varlink** on
+  `/run/systemd/io.systemd.Login`: `CreateSession` and `ReleaseSession`,
+  as systemd-logind serves them, plus `org.varlink.service.GetInfo` and
+  `GetInterfaceDescription` for `varlinkctl`. pam_systemd and
+  pam_slinit.so register a session there first, so a login no longer
+  needs dbus-daemon in its path, whose hangs were the main cause of
+  logins hanging. `CreateSession` is root's only (`SO_PEERCRED`), pins
+  the leader with a pidfd and checks a ProcessId's `pidfdId` and
+  `bootId`, then goes the way of D-Bus `CreateSessionWithPIDFD`;
+  `ReleaseSession` is honoured only from inside the session. Messages are
+  bounded (1 MiB, 30 s each), unprivileged connections capped per uid.
+  `ExtraDeviceAccess` (`XDG_SESSION_EXTRA_DEVICE_ACCESS`) is recorded and
+  exported as systemd does (`EXTRA_DEVICE_ACCESS=` in
+  `/run/systemd/sessions/<id>`, the session's `ExtraDeviceAccess`
+  property) but grants nothing yet. slinit-logind(8), "VARLINK
+  INTERFACE".
 
 ### Fixed
 

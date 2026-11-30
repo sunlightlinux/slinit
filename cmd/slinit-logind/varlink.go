@@ -1,0 +1,703 @@
+// A Varlink server on /run/systemd/io.systemd.Login.
+//
+// pam_systemd registers a session over Varlink first and falls back to
+// D-Bus only when it cannot connect, and pam_slinit does the same. Over
+// Varlink a login needs no dbus-daemon in its path: it talks to this
+// daemon directly, so a bus daemon that hangs (the main cause of logins
+// hanging) no longer holds up pam_open_session. It is also the only way
+// XDG_SESSION_EXTRA_DEVICE_ACCESS reaches logind: D-Bus CreateSession
+// has no argument for it.
+//
+// The protocol (https://varlink.org, and sd-varlink, which pam_systemd
+// and varlinkctl use): over a stream socket, each message is one JSON
+// object followed by a NUL byte. A call is
+//
+//	{"method": "iface.Method", "parameters": {...}}
+//
+// with an optional "oneway" (no reply), "more" (more than one reply) or
+// "upgrade" (the connection becomes something else) set to true. A
+// reply is {"parameters": {...}}, an error {"error": "name",
+// "parameters": {...}}.
+//
+// This file is the transport: socket, framing, limits and the
+// org.varlink.service introspection calls. The io.systemd.Login methods
+// are in varlinklogin.go.
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
+	"runtime/debug"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"golang.org/x/sys/unix"
+)
+
+var (
+	// varlinkSocketPath is where systemd-logind listens; a variable so
+	// the tests can listen elsewhere.
+	varlinkSocketPath = "/run/systemd/io.systemd.Login"
+	// varlinkMaxMessage bounds one message. CreateSession, the largest
+	// call, is a few hundred bytes; a peer that sends more without a NUL
+	// is cut off rather than buffered without end.
+	varlinkMaxMessage = 1 << 20
+	// varlinkMessageTimeout is how long a peer has to send its next
+	// message, from the moment the server starts waiting for it, so a
+	// client that connects and stalls (or sends a byte a minute) cannot
+	// hold a goroutine and a connection slot for ever.
+	varlinkMessageTimeout = 30 * time.Second
+	// varlinkWriteTimeout bounds a reply to a peer that does not read.
+	varlinkWriteTimeout = 10 * time.Second
+	// varlinkPerUIDMax is how many connections one unprivileged uid may
+	// hold at once. The socket is 0666, as systemd's: a local user may
+	// call GetInfo and ReleaseSession. Without a cap that user could
+	// open connections until the daemon runs out of descriptors, and
+	// root's logins with it. Root is not counted.
+	varlinkPerUIDMax = 16
+)
+
+// soPeerPidfd is SO_PEERPIDFD (Linux 6.5), which x/sys does not name
+// yet: a pidfd for the process that connected. 77 on every architecture
+// Sunlight builds for (the asm-generic value).
+const soPeerPidfd = 77
+
+// varlinkPeer is who is at the other end of a connection, from
+// SO_PEERCRED: the credentials the peer had when it connected.
+type varlinkPeer struct {
+	uid  uint32
+	pid  int32
+	conn *net.UnixConn
+}
+
+// pidfd pins the peer's process: SO_PEERPIDFD where the kernel has it,
+// which cannot name a process that took a reused pid, else a pidfd
+// opened on the SO_PEERCRED pid. The caller closes it.
+func (p *varlinkPeer) pidfd() (int, error) {
+	if p.conn != nil {
+		raw, err := p.conn.SyscallConn()
+		if err != nil {
+			return -1, err
+		}
+		fd := -1
+		var serr error
+		if cerr := raw.Control(func(s uintptr) {
+			fd, serr = unix.GetsockoptInt(int(s), unix.SOL_SOCKET, soPeerPidfd)
+		}); cerr != nil {
+			return -1, cerr
+		}
+		if serr == nil && fd >= 0 {
+			unix.CloseOnExec(fd)
+			return fd, nil
+		}
+		if serr != nil && !errors.Is(serr, unix.ENOPROTOOPT) && !errors.Is(serr, unix.EINVAL) {
+			return -1, serr
+		}
+	}
+	if p.pid <= 0 {
+		return -1, errors.New("peer pid unknown")
+	}
+	return unix.PidfdOpen(int(p.pid), 0)
+}
+
+// varlinkPeerPrivileged is systemd's varlink_check_privileged_peer():
+// uid 0. A variable so the tests, which are not root, can stand in.
+var varlinkPeerPrivileged = func(p *varlinkPeer) bool { return p.uid == 0 }
+
+// varlinkError is an error reply.
+type varlinkError struct {
+	Name   string
+	Params map[string]any
+}
+
+func (e *varlinkError) Error() string { return e.Name }
+
+func vlError(name string) *varlinkError { return &varlinkError{Name: name} }
+
+// The standard errors.
+const (
+	vlErrInterfaceNotFound = "org.varlink.service.InterfaceNotFound"
+	vlErrMethodNotFound    = "org.varlink.service.MethodNotFound"
+	vlErrInvalidParameter  = "org.varlink.service.InvalidParameter"
+	vlErrPermissionDenied  = "org.varlink.service.PermissionDenied"
+	vlErrNotSupported      = "io.systemd.OperationNotSupported"
+	vlErrSystem            = "io.systemd.System"
+)
+
+func vlInvalidParameter(name string) *varlinkError {
+	return &varlinkError{Name: vlErrInvalidParameter, Params: map[string]any{"parameter": name}}
+}
+
+// vlSystemError is sd-varlink's answer for a method that failed with an
+// errno: io.systemd.System with that errno.
+func vlSystemError(errno unix.Errno) *varlinkError {
+	return &varlinkError{Name: vlErrSystem, Params: map[string]any{"errno": int(errno)}}
+}
+
+// varlinkCall is one method call, parsed.
+type varlinkCall struct {
+	Method  string
+	Params  map[string]json.RawMessage
+	Oneway  bool
+	More    bool
+	Upgrade bool
+	peer    *varlinkPeer
+}
+
+type varlinkMethod func(c *varlinkCall) (map[string]any, *varlinkError)
+
+// varlinkServer holds the listener and the per-uid connection counts.
+type varlinkServer struct {
+	m       *manager
+	l       *net.UnixListener
+	methods map[string]varlinkMethod
+
+	mu    sync.Mutex
+	conns map[uint32]int
+	wg    sync.WaitGroup
+}
+
+func newVarlinkServer(m *manager) *varlinkServer {
+	s := &varlinkServer{m: m, conns: map[uint32]int{}}
+	s.methods = map[string]varlinkMethod{
+		"org.varlink.service.GetInfo":                 s.getInfo,
+		"org.varlink.service.GetInterfaceDescription": s.getInterfaceDescription,
+		"io.systemd.Login.CreateSession":              s.createSession,
+		"io.systemd.Login.ReleaseSession":             s.releaseSession,
+	}
+	return s
+}
+
+// startVarlink listens on varlinkSocketPath, mode 0666 as systemd-logind
+// listens, after removing a socket a previous instance left behind, and
+// serves it in the background.
+func (m *manager) startVarlink() (*varlinkServer, error) {
+	s := newVarlinkServer(m)
+	if err := s.listen(varlinkSocketPath); err != nil {
+		return nil, err
+	}
+	s.wg.Add(1)
+	go func() {
+		defer s.wg.Done()
+		s.serve()
+	}()
+	return s, nil
+}
+
+func (s *varlinkServer) listen(path string) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	// A socket left by an instance that did not exit cleanly refuses
+	// connections, and bind() fails on it; systemd unlinks it the same way.
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	l, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+	if err != nil {
+		return err
+	}
+	if err := os.Chmod(path, 0o666); err != nil {
+		l.Close()
+		return err
+	}
+	s.l = l
+	return nil
+}
+
+// close stops accepting and removes the socket, so a PAM module started
+// while the daemon is down falls back to D-Bus at once. Connections in
+// progress finish on their own.
+func (s *varlinkServer) close() {
+	if s != nil && s.l != nil {
+		s.l.Close()
+	}
+}
+
+func (s *varlinkServer) serve() {
+	for {
+		c, err := s.l.AcceptUnix()
+		if err != nil {
+			if errors.Is(err, net.ErrClosed) {
+				return
+			}
+			// EMFILE and the like: back off instead of spinning.
+			fmt.Fprintf(os.Stderr, "slinit-logind: varlink accept: %v\n", err)
+			time.Sleep(100 * time.Millisecond)
+			continue
+		}
+		peer, err := peerCred(c)
+		if err != nil {
+			c.Close()
+			continue
+		}
+		if !s.admit(peer.uid) {
+			s.m.dbgf("varlink: refused a connection from uid %d: %d already open", peer.uid, varlinkPerUIDMax)
+			c.Close()
+			continue
+		}
+		s.wg.Add(1)
+		go func() {
+			defer s.wg.Done()
+			defer s.release(peer.uid)
+			s.handle(c, peer)
+		}()
+	}
+}
+
+func (s *varlinkServer) admit(uid uint32) bool {
+	if uid == 0 {
+		return true
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.conns[uid] >= varlinkPerUIDMax {
+		return false
+	}
+	s.conns[uid]++
+	return true
+}
+
+func (s *varlinkServer) release(uid uint32) {
+	if uid == 0 {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.conns[uid]--; s.conns[uid] <= 0 {
+		delete(s.conns, uid)
+	}
+}
+
+func peerCred(c *net.UnixConn) (*varlinkPeer, error) {
+	raw, err := c.SyscallConn()
+	if err != nil {
+		return nil, err
+	}
+	var cred *unix.Ucred
+	var cerr error
+	if err := raw.Control(func(fd uintptr) {
+		cred, cerr = unix.GetsockoptUcred(int(fd), unix.SOL_SOCKET, unix.SO_PEERCRED)
+	}); err != nil {
+		return nil, err
+	}
+	if cerr != nil {
+		return nil, cerr
+	}
+	return &varlinkPeer{uid: cred.Uid, pid: cred.Pid, conn: c}, nil
+}
+
+// handle serves one connection until the peer closes it, breaks the
+// protocol or stalls. A panic in a method ends the connection, not the
+// daemon.
+func (s *varlinkServer) handle(c *net.UnixConn, peer *varlinkPeer) {
+	defer c.Close()
+	defer func() {
+		if r := recover(); r != nil {
+			fmt.Fprintf(os.Stderr, "slinit-logind: varlink: panic serving uid %d pid %d: %v\n%s",
+				peer.uid, peer.pid, r, debug.Stack())
+		}
+	}()
+	// A buffer no larger than a message may be, so an oversized one is
+	// noticed as soon as its bytes are in, not when 64 KiB have come.
+	size := 64 << 10
+	if varlinkMaxMessage+1 < size {
+		size = varlinkMaxMessage + 1
+	}
+	br := bufio.NewReaderSize(c, size)
+	for {
+		_ = c.SetReadDeadline(time.Now().Add(varlinkMessageTimeout))
+		msg, err := readVarlinkMessage(br, varlinkMaxMessage)
+		if err != nil {
+			if !errors.Is(err, io.EOF) {
+				s.m.dbgf("varlink: closing connection of uid %d pid %d: %v", peer.uid, peer.pid, err)
+			}
+			return
+		}
+		call, err := parseVarlinkCall(msg)
+		if err != nil {
+			// sd-varlink drops a connection that breaks the protocol:
+			// there is no call to answer.
+			s.m.dbgf("varlink: protocol error from uid %d pid %d: %v", peer.uid, peer.pid, err)
+			return
+		}
+		call.peer = peer
+		out := s.dispatch(call)
+		if call.Oneway {
+			continue
+		}
+		_ = c.SetWriteDeadline(time.Now().Add(varlinkWriteTimeout))
+		if _, err := c.Write(out); err != nil {
+			return
+		}
+	}
+}
+
+var errVarlinkTooLarge = errors.New("message too large")
+
+// readVarlinkMessage returns the next message, without its NUL. A
+// message longer than max is an error: there is no way to resync on a
+// stream once its frame has been lost.
+func readVarlinkMessage(br *bufio.Reader, max int) ([]byte, error) {
+	var msg []byte
+	for {
+		chunk, err := br.ReadSlice(0)
+		if len(msg)+len(chunk) > max+1 {
+			return nil, errVarlinkTooLarge
+		}
+		msg = append(msg, chunk...)
+		switch {
+		case err == nil:
+			return msg[:len(msg)-1], nil
+		case errors.Is(err, bufio.ErrBufferFull):
+			// More than max bytes and still no NUL.
+			if len(msg) > max {
+				return nil, errVarlinkTooLarge
+			}
+			continue
+		case errors.Is(err, io.EOF) && len(msg) > 0:
+			return nil, io.ErrUnexpectedEOF
+		default:
+			return nil, err
+		}
+	}
+}
+
+// parseVarlinkCall reads a call the way sd-varlink does: an object with
+// a string "method", an object or null "parameters" and boolean flags,
+// at most one of them true, and nothing else.
+func parseVarlinkCall(msg []byte) (*varlinkCall, error) {
+	var top map[string]json.RawMessage
+	dec := json.NewDecoder(bytes.NewReader(msg))
+	if err := dec.Decode(&top); err != nil {
+		return nil, err
+	}
+	if top == nil {
+		return nil, errors.New("message is not an object")
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return nil, errors.New("trailing data after the message")
+	}
+	c := &varlinkCall{}
+	for k, v := range top {
+		switch k {
+		case "method":
+			if err := json.Unmarshal(v, &c.Method); err != nil || c.Method == "" {
+				return nil, errors.New("method is not a string")
+			}
+		case "parameters":
+			if isJSONNull(v) {
+				continue
+			}
+			if !bytes.HasPrefix(bytes.TrimLeft(v, " \t\r\n"), []byte("{")) {
+				return nil, errors.New("parameters is not an object")
+			}
+			if err := json.Unmarshal(v, &c.Params); err != nil {
+				return nil, err
+			}
+		case "oneway", "more", "upgrade":
+			var b bool
+			if err := json.Unmarshal(v, &b); err != nil {
+				return nil, fmt.Errorf("%s is not a boolean", k)
+			}
+			switch k {
+			case "oneway":
+				c.Oneway = b
+			case "more":
+				c.More = b
+			default:
+				c.Upgrade = b
+			}
+		default:
+			return nil, fmt.Errorf("unknown field %q", k)
+		}
+	}
+	if c.Method == "" {
+		return nil, errors.New("no method")
+	}
+	n := 0
+	for _, b := range []bool{c.Oneway, c.More, c.Upgrade} {
+		if b {
+			n++
+		}
+	}
+	if n > 1 {
+		return nil, errors.New("more than one of oneway, more and upgrade")
+	}
+	return c, nil
+}
+
+func isJSONNull(v json.RawMessage) bool {
+	return string(bytes.TrimSpace(v)) == "null"
+}
+
+// dispatch runs a call and returns the reply, framed.
+//
+// "more" is accepted and answered with a single reply, as sd-varlink
+// answers it for a method that does not stream: the reply simply has no
+// "continues". "upgrade" is refused as sd-varlink refuses it for a
+// method that does not support it.
+func (s *varlinkServer) dispatch(c *varlinkCall) []byte {
+	var reply map[string]any
+	var verr *varlinkError
+	if fn, ok := s.methods[c.Method]; !ok {
+		verr = unknownMethod(c.Method)
+	} else if c.Upgrade {
+		verr = vlError(vlErrNotSupported)
+	} else {
+		reply, verr = fn(c)
+	}
+	var out map[string]any
+	if verr != nil {
+		params := verr.Params
+		if params == nil {
+			params = map[string]any{}
+		}
+		out = map[string]any{"error": verr.Name, "parameters": params}
+		s.m.dbgf("varlink: %s from uid %d pid %d: %s %v", c.Method, c.peer.uid, c.peer.pid, verr.Name, params)
+	} else {
+		if reply == nil {
+			reply = map[string]any{}
+		}
+		out = map[string]any{"parameters": reply}
+	}
+	b, err := json.Marshal(out)
+	if err != nil {
+		b, _ = json.Marshal(map[string]any{"error": vlErrSystem, "parameters": map[string]any{"errno": int(unix.EIO)}})
+	}
+	return append(b, 0)
+}
+
+// unknownMethod: InterfaceNotFound for an interface this server does not
+// have, as the Varlink specification says; MethodNotFound for a method
+// it does not have in one it does (ListSessions and the rest of systemd's
+// io.systemd.Login, for now).
+func unknownMethod(method string) *varlinkError {
+	iface := ""
+	if i := strings.LastIndexByte(method, '.'); i > 0 {
+		iface = method[:i]
+	}
+	if _, ok := varlinkInterfaces[iface]; iface != "" && !ok {
+		return &varlinkError{Name: vlErrInterfaceNotFound, Params: map[string]any{"interface": iface}}
+	}
+	return &varlinkError{Name: vlErrMethodNotFound, Params: map[string]any{"method": method}}
+}
+
+// noParams refuses any parameter, for the calls that take none.
+func noParams(c *varlinkCall) *varlinkError {
+	for k := range c.Params {
+		return vlInvalidParameter(k)
+	}
+	return nil
+}
+
+func (s *varlinkServer) getInfo(c *varlinkCall) (map[string]any, *varlinkError) {
+	if verr := noParams(c); verr != nil {
+		return nil, verr
+	}
+	ifaces := make([]string, 0, len(varlinkInterfaces))
+	for name := range varlinkInterfaces {
+		ifaces = append(ifaces, name)
+	}
+	sort.Strings(ifaces)
+	return map[string]any{
+		"vendor":     "Sunlight Linux",
+		"product":    "slinit-logind",
+		"version":    version,
+		"url":        "https://github.com/sunlightlinux/slinit",
+		"interfaces": ifaces,
+	}, nil
+}
+
+func (s *varlinkServer) getInterfaceDescription(c *varlinkCall) (map[string]any, *varlinkError) {
+	var name string
+	for k, v := range c.Params {
+		if k != "interface" {
+			return nil, vlInvalidParameter(k)
+		}
+		if err := json.Unmarshal(v, &name); err != nil {
+			return nil, vlInvalidParameter("interface")
+		}
+	}
+	if name == "" {
+		return nil, vlInvalidParameter("interface")
+	}
+	desc, ok := varlinkInterfaces[name]
+	if !ok {
+		return nil, &varlinkError{Name: vlErrInterfaceNotFound, Params: map[string]any{"interface": name}}
+	}
+	return map[string]any{"description": desc}, nil
+}
+
+// varlinkInterfaces are the interface descriptions GetInterfaceDescription
+// hands out, in the Varlink IDL. io.systemd.Login lists what this server
+// implements of systemd's interface: its two session-registration
+// methods and the errors they return, with systemd's names and comments.
+var varlinkInterfaces = map[string]string{
+	"org.varlink.service": `# The Varlink Service Interface is provided by every varlink service. It
+# describes the service and the interfaces it implements.
+interface org.varlink.service
+
+# Get a list of all the interfaces a service provides and information
+# about the implementation.
+method GetInfo() -> (
+	vendor: string,
+	product: string,
+	version: string,
+	url: string,
+	interfaces: []string
+)
+
+# Get the description of an interface that is implemented by this service.
+method GetInterfaceDescription(interface: string) -> (description: string)
+
+# The requested interface was not found.
+error InterfaceNotFound (interface: string)
+
+# The requested method was not found
+error MethodNotFound (method: string)
+
+# The interface defines the requested method, but the service does not
+# implement it.
+error MethodNotImplemented (method: string)
+
+# One of the passed parameters is invalid.
+error InvalidParameter (parameter: string)
+
+# Client is denied access
+error PermissionDenied ()
+
+# Method is expected to be called with 'more' set to true, but wasn't
+error ExpectedMore ()
+`,
+	"io.systemd.Login": `# APIs for managing login sessions. slinit-logind implements the session
+# registration part: CreateSession and ReleaseSession.
+interface io.systemd.Login
+
+# Process identifier
+type ProcessId (
+	# Numeric UNIX PID value
+	pid: int,
+	# 64bit inode number of pidfd if known
+	pidfdId: ?int,
+	# Boot ID of the system the inode number belongs to
+	bootId: ?string
+)
+
+# Various types of sessions
+type SessionType (
+	unspecified,
+	tty,
+	x11,
+	wayland,
+	mir,
+	web
+)
+
+# Various classes of sessions
+type SessionClass (
+	# Regular user sessions
+	user,
+	# Session of the root user that shall be open for login from earliest moment on, and not be delayed for /run/nologin
+	user_early,
+	# Regular user session whose home directory is not available right now, but will be later, at which point the session class can be upgraded to 'user'
+	user_incomplete,
+	# A user session that doesn't pull in the per-user service manager
+	user_light,
+	# The combination of user_early and user_light
+	user_early_light,
+	# Display manager greeter screen used for login
+	greeter,
+	# Similar, but a lock screen
+	lock_screen,
+	# Background session (that has no TTY, VT, Seat)
+	background,
+	# Similar, but for which no service manager is invoked
+	background_light,
+	# The special session of the service manager
+	manager,
+	# The special session of the service manager for the root user
+	manager_early
+)
+
+# Allocates a new session. Only root may call it.
+method CreateSession(
+	# Numeric UNIX UID of the user owning this session
+	UID: int,
+	# PID of the session leader; the caller when null
+	PID: ?ProcessId,
+	# The type of the session
+	Type: SessionType,
+	# The class of the session
+	Class: SessionClass,
+	# PAM service name
+	Service: ?string,
+	# Desktop identifier
+	Desktop: ?string,
+	# Seat this session is assigned to
+	Seat: ?string,
+	# Virtual terminal number of the session, if applicable
+	VTNr: ?int,
+	# TTY device of the session
+	TTY: ?string,
+	# X11 display of the session
+	Display: ?string,
+	# Whether this is a remote session
+	Remote: ?bool,
+	# Remote host, if this is a remote session
+	RemoteHost: ?string,
+	# Remote user, if this is a remote session
+	RemoteUser: ?string,
+	# IDs of udev "xaccess-<ID>" device tags this session has special access to
+	ExtraDeviceAccess: ?[]string
+) -> (
+	# The identifier string of the session of the user.
+	Id: string,
+	# The runtime path ($XDG_RUNTIME_DIR) of the user.
+	RuntimePath: string,
+	# The original UID of this session.
+	UID: int,
+	# The seat this session has been assigned to
+	Seat: ?string,
+	# The virtual terminal number the session has been assigned to
+	VTNr: ?int,
+	# The assigned session type
+	Type: SessionType,
+	# The assigned session class
+	Class: SessionClass
+)
+
+# Releases an existing session. Refused unless it comes from the session to release itself.
+method ReleaseSession(
+	# The identifier string of the session to release. If unspecified or 'self', the caller's session.
+	Id: ?string
+) -> ()
+
+# No session by this name found
+error NoSuchSession ()
+
+# No seat by this name found
+error NoSuchSeat ()
+
+# Process already member of a session
+error AlreadySessionMember ()
+
+# The specified virtual terminal (VT) is already taken by another session
+error VirtualTerminalAlreadyTaken ()
+
+# Failed to allocate a unit for the session
+error UnitAllocationFailed ()
+
+# The session leader process does not have a pidfd
+error NoSessionPIDFD ()
+`,
+}

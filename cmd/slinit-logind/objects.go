@@ -190,7 +190,7 @@ func sessionPropValues(rec SessionRecord) map[string]any {
 		"Remote":                 rec.Remote,
 		"RemoteHost":             rec.RemoteHost,
 		"RemoteUser":             rec.RemoteUser,
-		"ExtraDeviceAccess":      []string{}, // systemd 258: no extra devices are granted here
+		"ExtraDeviceAccess":      append([]string{}, rec.ExtraDeviceAccess...),
 		"Service":                rec.Service,
 		"Leader":                 rec.LeaderPID,
 		"Audit":                  uint32(0),
