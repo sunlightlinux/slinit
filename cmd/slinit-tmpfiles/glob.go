@@ -127,14 +127,25 @@ func globPOSIX(pat string) []string {
 	if !filepath.IsAbs(pat) {
 		return nil
 	}
+	// A trailing slash matches directories only, as glob(3)'s does
+	// (the parser cleans a line's path, so it comes only from here).
+	dirsOnly := len(pat) > 1 && strings.HasSuffix(pat, "/")
 	comps := strings.Split(strings.Trim(pat, "/"), "/")
 	dirs := []string{"/"}
+	// join appends a name without cleaning: glob(3) leaves "lnk/.." as
+	// it is, and through a symlink it is not where Clean would put it.
+	join := func(d, n string) string {
+		if d == "/" {
+			return "/" + n
+		}
+		return d + "/" + n
+	}
 	for i, c := range comps {
 		last := i == len(comps)-1
 		var next []string
 		for _, d := range dirs {
 			if !isGlob(c) {
-				p := filepath.Join(d, unquoteGlob(c))
+				p := join(d, unquoteGlob(c))
 				if last {
 					if _, err := os.Lstat(p); err == nil {
 						next = append(next, p)
@@ -152,15 +163,15 @@ func globPOSIX(pat string) []string {
 				if n == "." || n == ".." {
 					continue
 				}
-				if n[0] == '.' && !strings.HasPrefix(c, ".") {
+				if n[0] == '.' && !strings.HasPrefix(c, ".") && !strings.HasPrefix(c, `\.`) {
 					continue // POSIX: a leading dot is matched only literally
 				}
 				if ok, err := filepath.Match(goPattern(c), n); err == nil && ok {
-					next = append(next, filepath.Join(d, n))
+					next = append(next, join(d, n))
 				}
 			}
 		}
-		if !last {
+		if !last || dirsOnly {
 			// Only directories (through symlinks, as glob(3) opens them)
 			// have components below them.
 			kept := next[:0]
@@ -252,7 +263,7 @@ func goPattern(c string) string {
 					}
 				}
 				set.WriteString(`\[`)
-			case c[j] == ']' || c[j] == '-' && first:
+			case c[j] == ']' || c[j] == '-' && (first || j+1 < len(c) && c[j+1] == ']'):
 				set.WriteByte('\\')
 				set.WriteByte(c[j])
 			case c[j] == '\\' && j+1 < len(c):

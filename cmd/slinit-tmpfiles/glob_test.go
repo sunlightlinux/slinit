@@ -55,6 +55,9 @@ func TestExpandGlob(t *testing.T) {
 		"/nothing*":        nil,
 		"/*.lock":          {"dangling.lock"}, // lstat: a dangling link exists
 		"/cpu?/missing":    nil,
+		"/[c-]*":           {"cpu0", "cpu1", "cpufreq"}, // a trailing - is literal
+		"/\\.*":            {".hidden"},                 // an escaped dot spells the dot
+		"/*/":              {"cpu0", "cpu1"},            // a trailing slash: directories only
 	}
 	for pat, want := range cases {
 		if got := rel(expandGlob(root + pat)); !reflect.DeepEqual(got, want) {

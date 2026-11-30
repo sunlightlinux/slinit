@@ -189,16 +189,20 @@ func main() {
 	if flag.NArg() > 0 {
 		// Named configuration files, as systemd-tmpfiles takes them: a
 		// path, or a basename looked up in the directories.
+		// Keyed by position, so two paths with one basename both count
+		// and the files are read in command-line order, as systemd reads
+		// them (its first line for a path wins).
 		named := map[string]string{}
 		for i, a := range flag.Args() {
+			key := fmt.Sprintf("%04d", i)
 			if a == "-" {
 				// Standard input, as rpm's %tmpfiles_create_package pipes
 				// a package's snippet to systemd-tmpfiles --create -.
-				named[fmt.Sprintf("~stdin-%d", i)] = "/dev/stdin"
+				named[key] = "/dev/stdin"
 				continue
 			}
 			if strings.Contains(a, "/") {
-				named[filepath.Base(a)] = a
+				named[key] = a
 				continue
 			}
 			p, ok := confs[a]
@@ -206,7 +210,7 @@ func main() {
 				fmt.Fprintf(os.Stderr, "slinit-tmpfiles: no configuration file %s\n", a)
 				os.Exit(1)
 			}
-			named[a] = p
+			named[key] = p
 		}
 		confs = named
 	}
