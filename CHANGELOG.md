@@ -82,6 +82,14 @@ to read first: block inhibitor locks now bind root's logind calls too
 
 ### Fixed
 
+- **A crash was taken for a watchdog failure** (since 4.0.x). A
+  watchdog-timeout service with pipe readiness that crashed closed its
+  pipe, and the watcher could read that EOF as a missed keepalive before
+  the exit handler stopped it: a watchdog miss was counted, and a
+  smooth-recovery service was left stopped instead of recovered. The
+  exit handler now stops the watcher first, and an EOF waits a moment for
+  that before counting as a failure. The cause of an intermittent
+  TestSmoothRecoveryRearmsWatchdog failure.
 - **slinit-tmpfiles re-owned existing directories to root.** A `d` or
   `f` line without a mode or owner (`d /var/lib/foo`) chmodded an
   existing path to 0755/0644 and chowned it to root:root on every run,

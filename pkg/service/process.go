@@ -1060,6 +1060,11 @@ func (s *ProcessService) startWatchdogWatcher() {
 	go s.watchdogLoop(pipe, timeout, stop, done)
 }
 
+// watchdogEOFGrace is how long a watcher that read EOF waits for the
+// exit handler to stop it before taking the EOF for a watchdog failure.
+// A variable for the tests.
+var watchdogEOFGrace = 500 * time.Millisecond
+
 // monoBase anchors watchdogKick to the monotonic clock: a kick is
 // stored as the time since monoBase and rebuilt from it, so a
 // wall-clock step (NTP, date -s, an RTC set to local time) neither
@@ -1159,6 +1164,16 @@ func (s *ProcessService) watchdogLoop(pipe *os.File, timeout time.Duration,
 			// if a watchdog is in force at all.
 			if effectiveWatchdog(timeout, s.watchdogUSec.Load()) <= 0 {
 				return
+			}
+			// A single-process service that crashes closes the pipe
+			// before the reaper sees the exit, so EOF usually means
+			// death, which handleChildExit is about to handle (and stop
+			// this watcher): give it the chance before calling it a
+			// watchdog failure.
+			select {
+			case <-stop:
+				return
+			case <-time.After(watchdogEOFGrace):
 			}
 			s.services.logger.Error("Service '%s': watchdog pipe lost (%v) — restarting",
 				s.serviceName, err)
@@ -3908,6 +3923,11 @@ func (s *ProcessService) handleChildExit(exit process.ChildExit) {
 	s.services.queueMu.Lock()
 	flags := s.Flags
 	inittabID, inittabLine := s.inittabID, s.inittabLine
+	// The process is gone: its watchdog goes now, before the group kill
+	// below closes the last copy of the pipe's write end and hands the
+	// watcher an EOF it would read as a watchdog failure — counted as a
+	// miss, a smooth-recovery service then left STOPPED.
+	s.stopWatchdogWatcherLocked()
 	s.services.queueMu.Unlock()
 
 	if !flags.SignalProcessOnly {
