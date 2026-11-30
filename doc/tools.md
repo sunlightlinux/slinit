@@ -128,7 +128,17 @@ slinit-check --online -p /run/slinit.ctl myservice
 ```
 
 It checks file existence, type validity, command executability,
-dependency references, dependency cycles and depth limits.
+dependency references, dependency cycles and depth limits — and, since
+4.6.0, the mistakes that only show at start: a pid file under `/run`
+with `protect-system = strict`, `reload-notify` with nothing to reload,
+`socket-listen` with `network-namespace-path` (the sockets stay in the
+host's namespace), and a `no-exec-paths` that blocks the service's own
+command — its loader, a library, a `#!` interpreter or what `env` runs:
+
+```
+WARNING [web]: the library libc.so.6 (needed by /usr/bin/web), /lib64/libc.so.6 is under
+no-exec-paths with no exec-paths entry for it: the service cannot start
+```
 
 ### slinit-monitor
 
@@ -419,7 +429,10 @@ slinit-tmpfiles --dry-run
 Every tmpfiles.d line type is handled: files, directories, symlinks,
 copies, device nodes and FIFOs, file attributes, ACLs, extended
 attributes and file capabilities, with the type
-modifiers and %-specifiers (since 4.6.0).
+modifiers, %-specifiers and globs (since 4.6.0; `r` and `R` keep their
+path literal on purpose). `-` reads a snippet from standard input, as
+rpm's `%tmpfiles_create_package` pipes it. There is no age-based
+`--clean` and no `--remove`.
 
 ### slinit-logouthookd
 
