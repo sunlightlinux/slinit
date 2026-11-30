@@ -5,4 +5,5 @@ cgroup              = /sys/fs/cgroup/slinit/362-early
 cgroup-cpu-weight   = 200
 startup-cpu-weight  = 50
 startup-memory-high = 64M
+startup-allowed-cpus = 0
 command = /bin/sh -c "exec sleep 600"

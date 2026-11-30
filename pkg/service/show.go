@@ -386,17 +386,21 @@ func RenderShow(s Service) string {
 	if sr.cpusetPartition != "" {
 		p("CPUSetPartition", sr.cpusetPartition)
 	}
-	if sr.startupAllowedCPUs != "" {
-		p("StartupAllowedCPUs", sr.startupAllowedCPUs)
+	for _, cs := range sr.cgroupSettings {
+		if cs.Device != "" {
+			continue
+		}
+		switch cs.File {
+		case "cpuset.cpus":
+			p("AllowedCPUs", cs.Value)
+		case "cpuset.mems":
+			p("AllowedMemoryNodes", cs.Value)
+		}
 	}
-	if sr.startupAllowedMemoryNodes != "" {
-		p("StartupAllowedMemoryNodes", sr.startupAllowedMemoryNodes)
-	}
-	if sr.steadyAllowedCPUs != "" {
-		p("AllowedCPUs", sr.steadyAllowedCPUs)
-	}
-	if sr.steadyAllowedMemoryNodes != "" {
-		p("AllowedMemoryNodes", sr.steadyAllowedMemoryNodes)
+	for _, cs := range sr.startupCgroupSettings {
+		if k := startupShowKeys[cs.File]; k != "" {
+			p(k, cs.Value)
+		}
 	}
 	if sr.numaMempolicySet {
 		p("NUMAPolicy", strconv.FormatUint(uint64(sr.numaMempolicy), 10))
@@ -864,4 +868,12 @@ func showCommand(argv []string, privileged bool) string {
 		return "+" + strings.Join(argv, " ")
 	}
 	return strings.Join(argv, " ")
+}
+
+// startupShowKeys are systemd's property names for the startup-* knobs.
+var startupShowKeys = map[string]string{
+	"cpu.weight": "StartupCPUWeight", "io.weight": "StartupIOWeight",
+	"memory.high": "StartupMemoryHigh", "memory.low": "StartupMemoryLow",
+	"memory.max": "StartupMemoryMax", "memory.swap.max": "StartupMemorySwapMax",
+	"cpuset.cpus": "StartupAllowedCPUs", "cpuset.mems": "StartupAllowedMemoryNodes",
 }

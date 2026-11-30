@@ -753,21 +753,19 @@ type ServiceDescription struct {
 	UtmpMode       string // "" (default init) | "init" | "login" | "user"
 
 	// Bucket C — v261/262 catch-up.
-	CpusetPartition           string // "" | "root" | "isolated" | "member"
-	CacheDirectoryQuota       int64  // bytes; 0 = don't set a quota
-	LogsDirectoryQuota        int64
-	StateDirectoryQuota       int64
-	CacheDirectoryAccounting  bool
-	LogsDirectoryAccounting   bool
-	StateDirectoryAccounting  bool
-	StartupAllowedCPUs        string // cpuset spec used during Startup, then swapped
-	StartupAllowedMemoryNodes string
-	TimeoutStopFailureMode    service.TimeoutFailureMode
-	WatchdogSignal            syscall.Signal // 0 = default (SIGABRT)
-	FinalKillSignal           syscall.Signal // 0 = default (SIGKILL)
-	SurviveFinalKillSignal    bool
-	RestartKillSignal         syscall.Signal
-	KillMode                  service.KillMode
+	CpusetPartition          string // "" | "root" | "isolated" | "member"
+	CacheDirectoryQuota      int64  // bytes; 0 = don't set a quota
+	LogsDirectoryQuota       int64
+	StateDirectoryQuota      int64
+	CacheDirectoryAccounting bool
+	LogsDirectoryAccounting  bool
+	StateDirectoryAccounting bool
+	TimeoutStopFailureMode   service.TimeoutFailureMode
+	WatchdogSignal           syscall.Signal // 0 = default (SIGABRT)
+	FinalKillSignal          syscall.Signal // 0 = default (SIGKILL)
+	SurviveFinalKillSignal   bool
+	RestartKillSignal        syscall.Signal
+	KillMode                 service.KillMode
 
 	// Bucket D — env + credential pipeline.
 	// PassEnvironment filters which env vars from PID 1 are forwarded
@@ -3152,20 +3150,28 @@ func applySetting(desc *ServiceDescription, setting, value string, op OperatorTy
 		case "state-directory-accounting":
 			desc.StateDirectoryAccounting = b
 		}
-	case "startup-allowed-cpus":
-		desc.StartupAllowedCPUs = strings.TrimSpace(value)
-	case "startup-allowed-memory-nodes":
-		desc.StartupAllowedMemoryNodes = strings.TrimSpace(value)
 	case "startup-cpu-weight", "startup-io-weight", "startup-memory-high",
-		"startup-memory-low", "startup-memory-max", "startup-swap-max":
+		"startup-memory-low", "startup-memory-max", "startup-swap-max",
+		"startup-allowed-cpus", "startup-allowed-memory-nodes":
 		file := map[string]string{
 			"startup-cpu-weight": "cpu.weight", "startup-io-weight": "io.weight",
 			"startup-memory-high": "memory.high", "startup-memory-low": "memory.low",
 			"startup-memory-max": "memory.max", "startup-swap-max": "memory.swap.max",
+			"startup-allowed-cpus": "cpuset.cpus", "startup-allowed-memory-nodes": "cpuset.mems",
 		}[setting]
 		v := strings.TrimSpace(value)
 		if v == "" {
 			return fmt.Errorf("%s needs a value", setting)
+		}
+		if file == "cpuset.cpus" || file == "cpuset.mems" {
+			// The kernel's list form ("0-3,5"), as it prints the
+			// file back: the boot's end compares the cgroup's value
+			// with this one.
+			var set cpuSet
+			if warns := set.assign(setting, v); len(warns) != 0 {
+				return fmt.Errorf("%s %q: a list of numbers and ranges, as 0-3,5", setting, v)
+			}
+			v = set.String()
 		}
 		if file == "cpu.weight" || file == "io.weight" {
 			// The kernel's range, checked here: a bad weight would

@@ -1,6 +1,7 @@
 package config
 
 import (
+	"reflect"
 	"strings"
 	"syscall"
 	"testing"
@@ -48,11 +49,8 @@ kill-mode = mixed
 		t.Errorf("accounting flags: %v %v %v",
 			desc.CacheDirectoryAccounting, desc.LogsDirectoryAccounting, desc.StateDirectoryAccounting)
 	}
-	if desc.StartupAllowedCPUs != "0-3" {
-		t.Errorf("startup-allowed-cpus = %q", desc.StartupAllowedCPUs)
-	}
-	if desc.StartupAllowedMemoryNodes != "0" {
-		t.Errorf("startup-allowed-memory-nodes = %q", desc.StartupAllowedMemoryNodes)
+	if want := []CgroupSetting{{File: "cpuset.cpus", Value: "0-3"}, {File: "cpuset.mems", Value: "0"}}; !reflect.DeepEqual(desc.StartupCgroups, want) {
+		t.Errorf("startup-allowed-* = %v, want %v", desc.StartupCgroups, want)
 	}
 	if desc.TimeoutStopFailureMode != service.TimeoutFailureAbort {
 		t.Errorf("timeout-stop-failure-mode = %v, want abort", desc.TimeoutStopFailureMode)

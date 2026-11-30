@@ -1,0 +1,2 @@
+# Two CPUs: the startup cpuset (0) differs from the one it gives way to.
+-smp 2

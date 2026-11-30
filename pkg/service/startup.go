@@ -7,19 +7,21 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 
 	"github.com/sunlightlinux/slinit/pkg/process"
 )
 
-// startup-cpu-weight, startup-io-weight, startup-memory-high/low/max and
-// startup-swap-max are systemd's StartupCPUWeight= & co.: values that
+// startup-cpu-weight, startup-io-weight, startup-memory-high/low/max,
+// startup-swap-max and startup-allowed-cpus/-memory-nodes are systemd's
+// StartupCPUWeight= & co.: values that
 // hold while the system boots (until the boot service reaches STARTED)
 // and again once a shutdown begins, the service's cgroup-* value — or
 // the kernel's default when it has none — the rest of the time.
 // systemd applies them in MANAGER_STARTING and MANAGER_STOPPING.
 //
-// As systemd's manager_invalidate_startup_units, only the weights are
-// changed in a running service's cgroup when the boot ends and when a
+// As systemd's manager_invalidate_startup_units, only the weights and
+// cpuset.cpus are changed in a running service's cgroup when the boot ends and when a
 // shutdown begins. The memory values are written only when a service
 // starts: lowering memory.max under a running service makes the kernel
 // reclaim and then OOM-kill inside it, from PID 1, and memory.high
@@ -47,8 +49,12 @@ func (ss *ServiceSet) inStartupPhase() bool {
 	return ss.bootServiceName != "" && !ss.bootDone.Load()
 }
 
-// retunable are the knobs changed in a running cgroup: the weights.
-var retunable = map[string]bool{"cpu.weight": true, "io.weight": true}
+// retunable are the knobs changed in a running cgroup: the weights and
+// cpuset.cpus (systemd's CGROUP_MASK_CPU|IO|CPUSET). Not cpuset.mems,
+// which systemd retunes too: the write migrates the service's memory to
+// the new nodes and blocks the writer, PID 1, until it is moved; it is
+// written when a service starts, as the memory values are.
+var retunable = map[string]bool{"cpu.weight": true, "io.weight": true, "cpuset.cpus": true}
 
 // ApplyStartCgroups gives the start of the service's main process (or
 // its start command) the cgroup values spawnCgroupSettings picks. Only
@@ -106,6 +112,10 @@ func (sr *ServiceRecord) hasSteadySetting(file string) bool {
 // written back when the service sets no cgroup-* value of its own (as
 // systemd falls back to CGROUP_WEIGHT_DEFAULT and "max").
 var steadyDefaults = map[string]string{
+	// An empty cpuset is the parent's (systemd lifts the startup
+	// restriction); written as a line, as systemd writes it.
+	"cpuset.cpus":     "\n",
+	"cpuset.mems":     "\n",
 	"cpu.weight":      "100",
 	"io.weight":       "default 100",
 	"memory.high":     "max",
@@ -115,9 +125,14 @@ var steadyDefaults = map[string]string{
 }
 
 // steadyValue is what file holds outside the startup phase: the
-// service's last cgroup-* value for it, or the kernel's default.
+// service's last cgroup-* value for it, or the kernel's default. A
+// cpuset partition keeps its startup CPUs without a cgroup-cpuset-cpus
+// to go to: an empty cpuset.cpus would make the partition invalid.
 func (sr *ServiceRecord) steadyValue(file string) string {
 	v, ok := steadyDefaults[file]
+	if file == "cpuset.cpus" && sr.hasSteadySetting("cpuset.cpus.partition") {
+		ok = false
+	}
 	for _, cs := range sr.cgroupSettings {
 		if cs.File == file && cs.Device == "" {
 			v, ok = cs.Value, true
@@ -139,10 +154,25 @@ var (
 	}
 )
 
-// weightIs reports whether a cpu.weight or io.weight file's content
-// holds the weight value (an io.weight value may be "default N", the
-// file always reads "default N" plus one line per device).
-func weightIs(content []byte, file, value string) bool {
+// possibleCPUSet is every CPU (cpuset.cpus) or memory node
+// (cpuset.mems) the kernel can have, "" if it cannot tell.
+var possibleCPUSet = func(file string) string {
+	path := "/sys/devices/system/cpu/possible"
+	if file == "cpuset.mems" {
+		path = "/sys/devices/system/node/possible"
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(b))
+}
+
+// holdsValue reports whether a retunable file's content holds value: a
+// weight (an io.weight value may be "default N"; the file reads
+// "default N" plus one line per device) or a cpuset in the kernel's
+// list form, as the parser normalises both.
+func holdsValue(content []byte, file, value string) bool {
 	want := strings.TrimPrefix(value, "default ")
 	for _, line := range strings.Split(string(content), "\n") {
 		line = strings.TrimSpace(line)
@@ -162,7 +192,7 @@ func weightIs(content []byte, file, value string) bool {
 // svcs with startup-* values: to those values (startup, a shutdown
 // begins) or back to the steady ones (the boot is over). Back to steady
 // also covers a weight a start wrote and a reload has since dropped the
-// startup-* line for. Best effort, as applySteadyStateCgroup: a write
+// startup-* line for. Best effort: a write
 // that fails is logged.
 //
 // Back to steady writes a weight only while the cgroup still holds the
@@ -211,7 +241,7 @@ func (ss *ServiceSet) retuneStartupCgroups(startup bool, svcs []Service) {
 				if errors.Is(err, fs.ErrNotExist) {
 					continue // no such controller: nothing to retune
 				}
-				if err == nil && !weightIs(cur, h.File, h.Value) {
+				if err == nil && !holdsValue(cur, h.File, h.Value) {
 					// Changed since the start: set-property, or a
 					// steady value already there. Leave it.
 					continue
@@ -221,7 +251,19 @@ func (ss *ServiceSet) retuneStartupCgroups(startup bool, svcs []Service) {
 			rec.startupWritten = nil
 		}
 		for _, w := range writes {
-			if err := writeStartupCgroup(cg, w); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			err := writeStartupCgroup(cg, w)
+			if errors.Is(err, syscall.ENOSPC) && w.Value == steadyDefaults[w.File] {
+				// Some kernels refuse the empty cpuset under a
+				// populated cgroup (measured on 6.12; systemd's
+				// write fails there too). Every possible CPU lifts
+				// the restriction as well: the cgroup gets what
+				// its parent has.
+				if all := possibleCPUSet(w.File); all != "" {
+					w.Value = all
+					err = writeStartupCgroup(cg, w)
+				}
+			}
+			if err != nil && !errors.Is(err, fs.ErrNotExist) {
 				// A knob that is not there (no io controller) is
 				// nothing to retune.
 				phase := "after boot"

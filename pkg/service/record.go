@@ -496,21 +496,13 @@ type ServiceRecord struct {
 	utmpMode       string // "" (init) | "init" | "login" | "user"
 
 	// Bucket C — v261/262 catch-up.
-	cpusetPartition           string
-	cacheDirectoryQuota       int64
-	logsDirectoryQuota        int64
-	stateDirectoryQuota       int64
-	cacheDirectoryAccounting  bool
-	logsDirectoryAccounting   bool
-	stateDirectoryAccounting  bool
-	startupAllowedCPUs        string
-	startupAllowedMemoryNodes string
-	// steadyAllowedCPUs / steadyAllowedMemoryNodes hold the values
-	// that the cgroup should carry AFTER Started() fires. Populated by
-	// the loader only when the startup-* twin is set; retune fires in
-	// applySteadyStateCgroup().
-	steadyAllowedCPUs        string
-	steadyAllowedMemoryNodes string
+	cpusetPartition          string
+	cacheDirectoryQuota      int64
+	logsDirectoryQuota       int64
+	stateDirectoryQuota      int64
+	cacheDirectoryAccounting bool
+	logsDirectoryAccounting  bool
+	stateDirectoryAccounting bool
 	timeoutStopFailureMode   TimeoutFailureMode
 	watchdogSignal           syscall.Signal // 0 = default SIGABRT (systemd), or SIGTERM if the operator hasn't opted in — see fireWatchdogStop.
 	finalKillSignal          syscall.Signal // 0 = default SIGKILL
@@ -2561,51 +2553,14 @@ func (sr *ServiceRecord) RemoveIPCEnabled() bool { return sr.removeIPC }
 func (sr *ServiceRecord) UtmpMode() string { return sr.utmpMode }
 
 // Bucket C setters + accessors.
-func (sr *ServiceRecord) SetCpusetPartition(s string)           { sr.cpusetPartition = s }
-func (sr *ServiceRecord) SetCacheDirectoryQuota(n int64)        { sr.cacheDirectoryQuota = n }
-func (sr *ServiceRecord) SetLogsDirectoryQuota(n int64)         { sr.logsDirectoryQuota = n }
-func (sr *ServiceRecord) SetStateDirectoryQuota(n int64)        { sr.stateDirectoryQuota = n }
-func (sr *ServiceRecord) SetCacheDirectoryAccounting(b bool)    { sr.cacheDirectoryAccounting = b }
-func (sr *ServiceRecord) SetLogsDirectoryAccounting(b bool)     { sr.logsDirectoryAccounting = b }
-func (sr *ServiceRecord) SetStateDirectoryAccounting(b bool)    { sr.stateDirectoryAccounting = b }
-func (sr *ServiceRecord) SetStartupAllowedCPUs(s string)        { sr.startupAllowedCPUs = s }
-func (sr *ServiceRecord) SetStartupAllowedMemoryNodes(s string) { sr.startupAllowedMemoryNodes = s }
-func (sr *ServiceRecord) SetSteadyAllowedCPUs(s string)         { sr.steadyAllowedCPUs = s }
-func (sr *ServiceRecord) SetSteadyAllowedMemoryNodes(s string)  { sr.steadyAllowedMemoryNodes = s }
+func (sr *ServiceRecord) SetCpusetPartition(s string)        { sr.cpusetPartition = s }
+func (sr *ServiceRecord) SetCacheDirectoryQuota(n int64)     { sr.cacheDirectoryQuota = n }
+func (sr *ServiceRecord) SetLogsDirectoryQuota(n int64)      { sr.logsDirectoryQuota = n }
+func (sr *ServiceRecord) SetStateDirectoryQuota(n int64)     { sr.stateDirectoryQuota = n }
+func (sr *ServiceRecord) SetCacheDirectoryAccounting(b bool) { sr.cacheDirectoryAccounting = b }
+func (sr *ServiceRecord) SetLogsDirectoryAccounting(b bool)  { sr.logsDirectoryAccounting = b }
+func (sr *ServiceRecord) SetStateDirectoryAccounting(b bool) { sr.stateDirectoryAccounting = b }
 
-// applySteadyStateCgroup rewrites cpuset.cpus / cpuset.mems to the
-// operator's steady-state values after the service reaches Started.
-// A no-op unless startup-allowed-cpus / startup-allowed-memory-nodes
-// were set — otherwise the initial cgroup write already carries the
-// desired state. Best-effort: errors are logged, not surfaced (the
-// service is already Started; failing here would be worse than
-// leaving the wrong cpuset for a beat).
-func (sr *ServiceRecord) applySteadyStateCgroup() {
-	if sr.startupAllowedCPUs == "" && sr.startupAllowedMemoryNodes == "" {
-		return
-	}
-	cgPath := sr.EffectiveCgroupPath()
-	if cgPath == "" {
-		return
-	}
-	if sr.startupAllowedCPUs != "" && sr.steadyAllowedCPUs != "" {
-		writeCgroupFile(cgPath, "cpuset.cpus", sr.steadyAllowedCPUs, sr)
-	}
-	if sr.startupAllowedMemoryNodes != "" && sr.steadyAllowedMemoryNodes != "" {
-		writeCgroupFile(cgPath, "cpuset.mems", sr.steadyAllowedMemoryNodes, sr)
-	}
-}
-
-// writeCgroupFile writes value to <cgPath>/name. Best-effort: an error
-// (missing file, no controller, unwritable delegation) is logged with
-// the service name and swallowed.
-func writeCgroupFile(cgPath, name, value string, sr *ServiceRecord) {
-	full := cgPath + "/" + name
-	if err := os.WriteFile(full, []byte(value), 0); err != nil {
-		sr.services.logger.Error("Service '%s': cgroup retune write %s = %q: %v",
-			sr.serviceName, name, value, err)
-	}
-}
 func (sr *ServiceRecord) SetTimeoutStopFailureMode(m TimeoutFailureMode) {
 	sr.timeoutStopFailureMode = m
 }
@@ -2653,16 +2608,6 @@ func (sr *ServiceRecord) InAutoRestart() bool { return sr.inAutoRestart }
 // CpusetPartition returns the cgroup v2 cpuset partition mode ("" =
 // don't touch).
 func (sr *ServiceRecord) CpusetPartition() string { return sr.cpusetPartition }
-
-// StartupAllowedCPUs returns the cpuset spec used during Startup (empty
-// = use the steady-state allowed-cpus / cgroup-cpuset-cpus).
-func (sr *ServiceRecord) StartupAllowedCPUs() string { return sr.startupAllowedCPUs }
-
-// StartupAllowedMemoryNodes returns the memory-node spec used during
-// Startup.
-func (sr *ServiceRecord) StartupAllowedMemoryNodes() string {
-	return sr.startupAllowedMemoryNodes
-}
 
 // OpenFileRecord is the service-package copy of pkg/config's
 // OpenFileSpec — kept here so the service package doesn't import
@@ -4080,13 +4025,6 @@ func (sr *ServiceRecord) Started() {
 	}
 
 	sr.startedTime = time.Now()
-
-	// systemd StartupAllowedCPUs= / StartupAllowedMemoryNodes= — after
-	// the service reaches Started, retune the cgroup cpuset to the
-	// steady-state values. No-op unless a startup-* override was set
-	// AND a steady-state cgroup-cpuset-* value was configured for the
-	// retune target.
-	sr.applySteadyStateCgroup()
 
 	// Auto-detect boot service reaching STARTED
 	if sr.services.bootServiceName != "" && sr.serviceName == sr.services.bootServiceName && sr.services.bootReadyTime.IsZero() {

@@ -6,7 +6,9 @@
 # and keeps the startup memory.high, as systemd re-applies only CPU and
 # IO to running units; one started after the boot gets the steady values
 # from the start. A weight slinitctl set-property changed during the
-# boot is the operator's: the boot's end leaves it.
+# boot is the operator's: the boot's end leaves it. startup-allowed-cpus
+# holds during the boot too, and with no cgroup-cpuset-cpus gives way
+# to the parent's CPUs (an empty cpuset.cpus) when it ends.
 
 if [ ! -e /sys/fs/cgroup/cgroup.controllers ]; then
     skip_case "cgroup v2 not present"
@@ -14,12 +16,20 @@ fi
 wait_for_service "boot" "STARTED" 15
 wait_for_service "early-svc" "STARTED" 10
 
-_TESTS_RUN=$((_TESTS_RUN + 4))
+_TESTS_RUN=$((_TESTS_RUN + 6))
 probe=$(tr '\n' ' ' < /run/362-probe 2>/dev/null)
 if [ "$probe" = "50 67108864 " ]; then
     echo "OK: a service started during the boot got the startup values"
 else
     echo "FAIL: during the boot the cgroup held '$probe' (want '50 67108864 ')"
+    _TESTS_FAILED=$((_TESTS_FAILED + 1))
+fi
+
+c=$(cat /run/362-cpuset 2>/dev/null)
+if [ "$c" = 0 ]; then
+    echo "OK: a service started during the boot got startup-allowed-cpus"
+else
+    echo "FAIL: during the boot cpuset.cpus held '$c' (want 0)"
     _TESTS_FAILED=$((_TESTS_FAILED + 1))
 fi
 
@@ -33,6 +43,16 @@ if [ "$w" = 200 ] && [ "$h" = 67108864 ]; then
     echo "OK: after the boot the running service got its weight back (200) and kept memory.high"
 else
     echo "FAIL: after the boot: cpu.weight '$w', memory.high '$h'"
+    _TESTS_FAILED=$((_TESTS_FAILED + 1))
+fi
+
+# Empty, or every possible CPU where the kernel refuses the empty set
+# under a populated cgroup (6.12 does): either way the parent's CPUs.
+c=$(cat $CG/cpuset.cpus 2>&1); all=$(cat /sys/devices/system/cpu/possible)
+if [ "$all" != 0 ] && { [ -z "$c" ] || [ "$c" = "$all" ]; }; then
+    echo "OK: after the boot the running service's cpuset gave way to the parent's ('$c')"
+else
+    echo "FAIL: after the boot cpuset.cpus '$c' (want empty or '$all', of more than one CPU)"
     _TESTS_FAILED=$((_TESTS_FAILED + 1))
 fi
 
@@ -62,5 +82,5 @@ else
     _TESTS_FAILED=$((_TESTS_FAILED + 1))
 fi
 slinitctl --system stop zz362late > /dev/null 2>&1
-rm -f /etc/slinit.d/zz362late /run/362-probe
+rm -f /etc/slinit.d/zz362late /run/362-probe /run/362-cpuset
 test_summary

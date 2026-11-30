@@ -8,8 +8,8 @@
 # failed is only logged and the service still reaches STARTED, so the
 # state alone proved nothing. (The case used to check memory.high and
 # print a note instead of failing when it was wrong.)
-# startup-allowed-* only act during boot bring-up; they stay parse
-# coverage.
+# startup-allowed-* act while the system boots and shuts down; here
+# they stay parse coverage, 362-startup-cgroup checks them.
 
 if [ ! -e /sys/fs/cgroup/cgroup.controllers ]; then
     skip_case "cgroup v2 not present"

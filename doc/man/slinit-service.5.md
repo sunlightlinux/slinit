@@ -3788,12 +3788,26 @@ mounted at `/run/credentials/<name>/`).
 **cpuset-partition**=*root*|*isolated*|*member*
 :   Cgroup v2 `cpuset.cpus.partition` value.
 
-**startup-allowed-cpus**=*SPEC*, **startup-allowed-memory-nodes**=*SPEC*
-:   Cpuset used at cgroup creation. When set alongside the
-    steady-state **cgroup-cpuset-cpus** / **cgroup-cpuset-mems**,
-    slinit retunes the cgroup to the steady value after the
-    service reaches STARTED. Without the steady-state counterpart,
-    the startup value stays for the service's lifetime.
+**startup-allowed-cpus**=*LIST*, **startup-allowed-memory-nodes**=*LIST*
+:   systemd's **StartupAllowedCPUs=** and **StartupAllowedMemoryNodes=**:
+    `cpuset.cpus` / `cpuset.mems` (a list of numbers and ranges, as
+    `0-3,5`) while the system boots and shuts down, as
+    **startup-cpu-weight** below, retuned in a running service like the
+    weights. The steady value is **cgroup-cpuset-cpus** /
+    **cgroup-cpuset-mems**, or, without one, the empty set: the parent
+    cgroup's CPUs and nodes, as systemd lifts the restriction (in a
+    running service, on a kernel that refuses the empty set there,
+    every possible CPU, which comes to the same). Like the weights,
+    **cpuset.cpus** is changed in a running service when the boot ends
+    and when a shutdown begins; **cpuset.mems**, like the memory
+    values, only when a service starts (systemd retunes it too, but the
+    write moves the service's memory and blocks PID 1 until it is
+    done). A service with **cpuset-partition** and no
+    **cgroup-cpuset-cpus** keeps its startup CPUs: an empty set would
+    make the partition invalid. Until
+    4.6.0 the startup value held only until the service itself reached
+    STARTED, also for a start long after the boot, and for good with
+    no steady value.
 
 **startup-cpu-weight**=*N* (since 4.6.0)
 :   systemd's **StartupCPUWeight=**: the `cpu.weight` (1..10000) the

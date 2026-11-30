@@ -2458,44 +2458,15 @@ func applyToService(svc service.Service, desc *ServiceDescription) {
 			"slice =; without one nothing is delegated\n", svc.Name())
 	}
 	// Cgroup settings: user-declared cgroup-setting entries + Bucket C
-	// cpuset-partition + startup-allowed-cpus/mems. The Startup values
-	// win over the steady-state cgroup-cpuset-cpus at cgroup creation
-	// time; ServiceRecord.applySteadyStateCgroup() retunes to the
-	// steady value when Started() fires.
+	// cpuset-partition. The startup-* values (startup-allowed-cpus
+	// among them) go on their own, below.
 	var cgSettings []process.CgroupSetting
-	rec.SetSteadyAllowedCPUs("")
-	rec.SetSteadyAllowedMemoryNodes("")
 	for _, cs := range desc.CgroupSettings {
 		cgSettings = append(cgSettings, process.CgroupSetting{File: cs.File, Value: cs.Value, Device: cs.Device})
 	}
 	if desc.CpusetPartition != "" {
 		cgSettings = append(cgSettings, process.CgroupSetting{
 			File: "cpuset.cpus.partition", Value: desc.CpusetPartition,
-		})
-	}
-	if desc.StartupAllowedCPUs != "" {
-		// Record the steady value BEFORE we overwrite with startup.
-		// The loop above already appended any cgroup-cpuset-cpus
-		// entry; capture its value so the record can retune on
-		// Started(). No cgroup-cpuset-cpus set → nothing to retune to,
-		// startup value stays for the service's lifetime.
-		for _, cs := range desc.CgroupSettings {
-			if cs.File == "cpuset.cpus" {
-				rec.SetSteadyAllowedCPUs(cs.Value)
-			}
-		}
-		cgSettings = append(cgSettings, process.CgroupSetting{
-			File: "cpuset.cpus", Value: desc.StartupAllowedCPUs,
-		})
-	}
-	if desc.StartupAllowedMemoryNodes != "" {
-		for _, cs := range desc.CgroupSettings {
-			if cs.File == "cpuset.mems" {
-				rec.SetSteadyAllowedMemoryNodes(cs.Value)
-			}
-		}
-		cgSettings = append(cgSettings, process.CgroupSetting{
-			File: "cpuset.mems", Value: desc.StartupAllowedMemoryNodes,
 		})
 	}
 	rec.SetCgroupSettings(cgSettings)
@@ -2659,8 +2630,6 @@ func applyToService(svc service.Service, desc *ServiceDescription) {
 	// final-kill-signal, restart-kill-signal, kill-mode, quotas,
 	// accounting) are recorded here for the state machine to consume.
 	rec.SetCpusetPartition(desc.CpusetPartition)
-	rec.SetStartupAllowedCPUs(desc.StartupAllowedCPUs)
-	rec.SetStartupAllowedMemoryNodes(desc.StartupAllowedMemoryNodes)
 	rec.SetCacheDirectoryQuota(desc.CacheDirectoryQuota)
 	rec.SetLogsDirectoryQuota(desc.LogsDirectoryQuota)
 	rec.SetStateDirectoryQuota(desc.StateDirectoryQuota)

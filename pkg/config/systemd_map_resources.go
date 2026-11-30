@@ -1166,12 +1166,8 @@ func (s cpuSet) String() string {
 }
 
 // resCPUSet: CPUAffinity=, AllowedCPUs=, AllowedMemoryNodes= and their
-// Startup forms. A Startup set maps to slinit's startup-allowed-*, which
-// differs from systemd twice over: it holds until the service is
-// started, not until the system has booted (nor again at shutdown), and
-// it falls back only to an explicit cgroup-cpuset-*, keeping the startup
-// set for good without one, where systemd lifts the restriction. So it
-// is emitted only together with the steady set.
+// Startup forms, which map to slinit's startup-allowed-*: held while the
+// system boots and shuts down, as systemd's.
 func resCPUSet(cfg *SystemdConfig, sd, val string) []SystemdWarning {
 	st := resState(cfg)
 	v := strings.TrimSpace(trimQuotes(val))
@@ -1203,25 +1199,13 @@ func resCPUSet(cfg *SystemdConfig, sd, val string) []SystemdWarning {
 		warns = st.startupMems.assign(sd, v)
 	}
 	emitted := false
-	render := func(steadyKey, startupKey string, steady, startup cpuSet, sdSteady, sdStartup string) {
+	render := func(steadyKey, startupKey string, steady, startup cpuSet) {
 		setOrDrop(cfg, steadyKey, steady.String())
-		if len(startup) > 0 && len(steady) == 0 && sd == sdStartup {
-			warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("[Service] %s=%s dropped unless the unit also sets %s=: "+
-				"slinit would keep the startup set for the service's whole life, where systemd lifts it once the system has booted", sd, v, sdSteady)})
-		}
-		if len(startup) > 0 && len(steady) > 0 {
-			cfg.setMapped(startupKey, startup.String())
-			if sd == sdStartup || sd == sdSteady {
-				warns = append(warns, SystemdWarning{"NOTE", fmt.Sprintf("%s= holds in slinit until the service is started, "+
-					"not until the system has booted, and is not applied again at shutdown", sd)})
-			}
-		} else {
-			cfg.dropMapped(startupKey)
-		}
-		emitted = emitted || len(steady) > 0
+		setOrDrop(cfg, startupKey, startup.String())
+		emitted = emitted || len(steady) > 0 || len(startup) > 0
 	}
-	render("cgroup-cpuset-cpus", "startup-allowed-cpus", st.cpus, st.startupCPUs, "AllowedCPUs", "StartupAllowedCPUs")
-	render("cgroup-cpuset-mems", "startup-allowed-memory-nodes", st.mems, st.startupMems, "AllowedMemoryNodes", "StartupAllowedMemoryNodes")
+	render("cgroup-cpuset-cpus", "startup-allowed-cpus", st.cpus, st.startupCPUs)
+	render("cgroup-cpuset-mems", "startup-allowed-memory-nodes", st.mems, st.startupMems)
 	if emitted {
 		warns = append(warns, cgroupNote(cfg, st)...)
 	}

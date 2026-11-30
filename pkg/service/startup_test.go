@@ -2,8 +2,10 @@ package service
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"reflect"
+	"syscall"
 	"testing"
 
 	"github.com/sunlightlinux/slinit/pkg/process"
@@ -80,7 +82,7 @@ func TestBootEndKeepsASetPropertyWeight(t *testing.T) {
 	}
 }
 
-func TestWeightIs(t *testing.T) {
+func TestHoldsValue(t *testing.T) {
 	for _, c := range []struct {
 		content, file, value string
 		want                 bool
@@ -91,9 +93,12 @@ func TestWeightIs(t *testing.T) {
 		{"default 10\n", "io.weight", "default 10", true},
 		{"8:0 10\ndefault 100\n", "io.weight", "10", false},
 		{"", "cpu.weight", "50", false},
+		{"0-3,5\n", "cpuset.cpus", "0-3,5", true},
+		{"0-3\n", "cpuset.cpus", "0-3,5", false},
+		{"\n", "cpuset.mems", "0", false},
 	} {
-		if got := weightIs([]byte(c.content), c.file, c.value); got != c.want {
-			t.Errorf("weightIs(%q, %s, %s) = %v", c.content, c.file, c.value, got)
+		if got := holdsValue([]byte(c.content), c.file, c.value); got != c.want {
+			t.Errorf("holdsValue(%q, %s, %s) = %v", c.content, c.file, c.value, got)
 		}
 	}
 }
@@ -280,5 +285,50 @@ func TestFailedBootEndsStartup(t *testing.T) {
 	want := []cgWrite{{"/sys/fs/cgroup/slinit/web", "cpu.weight", "200"}}
 	if !reflect.DeepEqual(*seen, want) {
 		t.Errorf("writes: %v, want %v", *seen, want)
+	}
+}
+
+// A startup cpuset with no cgroup-cpuset-cpus gives way to the parent's
+// CPUs when the boot ends: the empty set, or, where the kernel refuses
+// that under a populated cgroup (ENOSPC, measured on 6.12), every
+// possible CPU. cpuset.mems is not retuned (a migration PID 1 would
+// wait for), and a cpuset partition keeps its startup CPUs.
+func TestBootEndLiftsAStartupCpuset(t *testing.T) {
+	seen := recordStartupWrites(t)
+	writeStartupCgroup = func(path string, s process.CgroupSetting) error {
+		*seen = append(*seen, cgWrite{path, s.File, s.Value})
+		if s.Value == "\n" {
+			return fmt.Errorf("write %s: %w", s.File, syscall.ENOSPC)
+		}
+		return nil
+	}
+	oldPossible := possibleCPUSet
+	possibleCPUSet = func(file string) string { return map[string]string{"cpuset.cpus": "0-7"}[file] }
+	t.Cleanup(func() { possibleCPUSet = oldPossible })
+
+	set, _ := newTestSet()
+	set.SetBootServiceName("boot")
+	svc := NewInternalService(set, "web")
+	set.AddService(svc)
+	rec := svc.Record()
+	rec.SetSlice("slinit")
+	rec.SetStartupCgroupSettings([]process.CgroupSetting{{File: "cpuset.cpus", Value: "0"}, {File: "cpuset.mems", Value: "0"}})
+	rec.spawnCgroupSettings()
+	set.StartService(svc)
+	cgroupHolds(map[string]string{"cpuset.cpus": "0\n", "cpuset.mems": "0\n"})
+	*seen = nil
+	set.retuneStartupCgroups(false, []Service{svc})
+	cg := "/sys/fs/cgroup/slinit/web"
+	want := []cgWrite{{cg, "cpuset.cpus", "\n"}, {cg, "cpuset.cpus", "0-7"}}
+	if !reflect.DeepEqual(*seen, want) {
+		t.Errorf("writes %q, want %q", *seen, want)
+	}
+
+	rec.SetCgroupSettings([]process.CgroupSetting{{File: "cpuset.cpus.partition", Value: "root"}})
+	rec.spawnCgroupSettings()
+	*seen = nil
+	set.retuneStartupCgroups(false, []Service{svc})
+	if len(*seen) != 0 {
+		t.Errorf("a partition's cpuset was retuned: %q", *seen)
 	}
 }

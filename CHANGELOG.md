@@ -74,6 +74,16 @@ description linked to /dev/null is a mask (see Changed), and
 
 ### Changed
 
+- **`startup-allowed-cpus` / `startup-allowed-memory-nodes` hold while
+  the system boots and shuts down**, as systemd's `StartupAllowedCPUs=`
+  and `StartupAllowedMemoryNodes=`, with the other startup-* values.
+  They held until the service itself reached STARTED, so a start long
+  after the boot ran on the startup CPUs at first, a shutdown never
+  applied them, and with no `cgroup-cpuset-cpus` the startup set stayed
+  for good; it now gives way to the parent's CPUs and nodes, as
+  systemd lifts the restriction. A value that is not a list of numbers
+  and ranges is refused at load. The unit converter now maps
+  `StartupAllowedCPUs=` without `AllowedCPUs=` (it dropped it).
 - **A service description that is a symlink to /dev/null is a mask.** It
   loaded as an empty description, a do-nothing service that satisfied
   dependencies; it is now refused, as a masked systemd unit is, and a

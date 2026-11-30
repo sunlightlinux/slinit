@@ -5,4 +5,5 @@ cgroup              = /sys/fs/cgroup/slinit/362-probe
 cgroup-cpu-weight   = 200
 startup-cpu-weight  = 50
 startup-memory-high = 64M
-command = /bin/sh -c "cat /sys/fs/cgroup/slinit/362-probe/cpu.weight /sys/fs/cgroup/slinit/362-probe/memory.high > /run/362-probe"
+startup-allowed-cpus = 0
+command = /bin/sh -c "cat /sys/fs/cgroup/slinit/362-probe/cpu.weight /sys/fs/cgroup/slinit/362-probe/memory.high > /run/362-probe; cat /sys/fs/cgroup/slinit/362-probe/cpuset.cpus > /run/362-cpuset"

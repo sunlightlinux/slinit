@@ -165,9 +165,10 @@ func TestSystemdResourceMappings(t *testing.T) {
 		{"CPUAffinity numa", "CPUAffinity=numa\n", nil, []string{"cpu-affinity"}, "CPUAffinity=numa ignored"},
 		{"AllowedCPUs", sl + "AllowedCPUs=0 2\n", []string{"cgroup-cpuset-cpus = 0,2"}, nil, ""},
 		{"AllowedMemoryNodes", sl + "AllowedMemoryNodes=0-1\n", []string{"cgroup-cpuset-mems = 0-1"}, nil, ""},
-		{"StartupAllowedCPUs alone", sl + "StartupAllowedCPUs=0\n", nil, []string{"startup-allowed-cpus", "cgroup-cpuset-cpus"}, "dropped unless"},
+		{"StartupAllowedCPUs alone", sl + "StartupAllowedCPUs=0\n", []string{"startup-allowed-cpus = 0"}, []string{"cgroup-cpuset-cpus"}, ""},
+		{"StartupAllowedCPUs reset", sl + "StartupAllowedCPUs=0\nStartupAllowedCPUs=\n", nil, []string{"startup-allowed-cpus"}, ""},
 		{"StartupAllowedCPUs with steady", sl + "StartupAllowedCPUs=0\nAllowedCPUs=0-3\n",
-			[]string{"startup-allowed-cpus = 0", "cgroup-cpuset-cpus = 0-3"}, nil, "dropped unless"},
+			[]string{"startup-allowed-cpus = 0", "cgroup-cpuset-cpus = 0-3"}, nil, ""},
 		{"steady then StartupAllowedCPUs", sl + "AllowedCPUs=0-3\nStartupAllowedCPUs=0\n",
 			[]string{"startup-allowed-cpus = 0", "cgroup-cpuset-cpus = 0-3"}, nil, ""},
 		{"StartupAllowedMemoryNodes with steady", sl + "AllowedMemoryNodes=0-1\nStartupAllowedMemoryNodes=0\n",
@@ -248,8 +249,8 @@ func TestSystemdResourceDescription(t *testing.T) {
 			t.Errorf("CgroupSettings %v lacks %v", desc.CgroupSettings, want)
 		}
 	}
-	if desc.StartupAllowedCPUs != "0" {
-		t.Errorf("StartupAllowedCPUs = %q", desc.StartupAllowedCPUs)
+	if !slices.Contains(desc.StartupCgroups, CgroupSetting{File: "cpuset.cpus", Value: "0"}) {
+		t.Errorf("StartupCgroups = %v", desc.StartupCgroups)
 	}
 	if desc.IOPrio != "best-effort:6" {
 		t.Errorf("IOPrio = %q", desc.IOPrio)

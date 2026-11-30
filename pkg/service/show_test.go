@@ -518,10 +518,14 @@ func TestRenderShowOptionalFields(t *testing.T) {
 	sr.standardInputSet = true
 	sr.standardInput = []byte("hello")
 	sr.cpusetPartition = "root"
-	sr.startupAllowedCPUs = "0-1"
-	sr.startupAllowedMemoryNodes = "0"
-	sr.steadyAllowedCPUs = "0-3"
-	sr.steadyAllowedMemoryNodes = "0-1"
+	sr.startupCgroupSettings = []process.CgroupSetting{
+		{File: "cpuset.cpus", Value: "0-1"}, {File: "cpuset.mems", Value: "0"},
+		{File: "cpu.weight", Value: "20"}, {File: "memory.swap.max", Value: "0"},
+	}
+	sr.cgroupSettings = []process.CgroupSetting{
+		{File: "cpuset.cpus", Value: "0-3"}, {File: "cpuset.mems", Value: "0-1"},
+		{File: "io.weight", Device: "8:0", Value: "300"},
+	}
 	sr.numaMempolicySet = true
 	sr.numaMempolicy = 2
 	sr.numaNodes = []uint{0, 1}
@@ -604,6 +608,8 @@ func TestRenderShowOptionalFields(t *testing.T) {
 		"StartupAllowedMemoryNodes":  "0",
 		"AllowedCPUs":                "0-3",
 		"AllowedMemoryNodes":         "0-1",
+		"StartupCPUWeight":           "20",
+		"StartupMemorySwapMax":       "0",
 		"NUMAPolicy":                 "2",
 		"NUMAMask":                   "0 1",
 		"ManagedDirectory":           "/var/cache/x (mode=0700)",
