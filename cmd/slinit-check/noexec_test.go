@@ -88,3 +88,33 @@ func TestCheckNoExecResolvesSymlinks(t *testing.T) {
 		t.Errorf("a loader reached through a symlink into an exec path: %d warnings, want 0", got)
 	}
 }
+
+// A library is mapped executable, so one left under no-exec-paths stops
+// the program though its loader is allowed; and the program env runs
+// for a #!/usr/bin/env script is checked as well.
+func TestCheckNoExecLibrariesAndEnv(t *testing.T) {
+	loader := interpreterOf("/usr/bin/true")
+	if loader == "" {
+		t.Skip("/usr/bin/true is not a dynamic ELF here")
+	}
+	d := &config.ServiceDescription{Command: []string{"/usr/bin/true"}, NoExecPaths: []string{"/usr", "/lib", "/lib64"},
+		ExecPaths: []string{"/usr/bin", loader}}
+	if got := checkNoExec(d, "t"); got == 0 {
+		t.Error("libc under no-exec-paths was not flagged")
+	}
+	if lookPathDefault("env") == "" {
+		return
+	}
+	dir := t.TempDir()
+	script := filepath.Join(dir, "app")
+	os.WriteFile(script, []byte("#!/usr/bin/env -S sh -e\necho\n"), 0o755)
+	sh := lookPathDefault("sh")
+	d = &config.ServiceDescription{Command: []string{script}, NoExecPaths: []string{filepath.Dir(sh)},
+		ExecPaths: []string{"/usr/bin/env"}}
+	if filepath.Dir(sh) != "/usr/bin" {
+		d.ExecPaths = append(d.ExecPaths, "/usr/bin")
+	}
+	if got := checkNoExec(d, "t"); got == 0 {
+		t.Errorf("the program env runs (%s) under no-exec-paths was not flagged", sh)
+	}
+}
