@@ -83,6 +83,7 @@ against the same PID 1 contract these cases pin.
 | 33-other-failure-loops | a bgprocess daemon crash-looping (boot `restart = yes`), a process with `smooth-recovery`, and a failed scripted setup step: each ends the container as a failure after the runs it is allowed (4, 4, 1) and the workload never starts after the failed setup (4.0.3 hung on the bgprocess loop after 3 runs) |
 | 34-no-wait-restart-keeps-dependency | eight `slinitctl --no-wait restart app` with app the only holder of dep: app and dep are STARTED after each (4.0.3: app waited in STARTING for a stopped dep at the first) |
 | 35-exit-action-status | `failure-action = exit` with `failure-action-exit-status = 42`, the same unset (the job's exit 3), and `success-action = exit` with status 5, beside a long-running workload: the container exits with 42, 3, 5; a job whose command does not exist exits 255, not success (4.5: exit refused as PID 1, the container ran on) |
+| 36-unprivileged-boot-time | `slinitctl boot-time` run as nobody asks over the read-only socket `/run/slinit-ro.socket` and gets the system's boot report with no PIDs; the main socket and every other command over the read-only one stay closed to it (before 4.12.0 it reached no system manager) |
 
 `soak.sh` runs the lifecycle over and over against a tree with a
 worker, an orphan generator and a SIGTERM-ignoring service. It rotates

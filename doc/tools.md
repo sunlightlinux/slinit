@@ -1,8 +1,8 @@
 # slinit companion tools
 
 Besides the daemon (`slinit`) and its control CLI (`slinitctl`), slinit
-ships 56 tools: 55 Go binaries and `slinit-resource`, a shell OCF
-resource agent. `go build ./...` builds the 55 Go ones.
+ships 59 tools: 58 Go binaries and `slinit-resource`, a shell OCF
+resource agent. `go build ./...` builds the 58 Go ones.
 
 Each tool has a man page under [doc/man](man), which is the
 authoritative reference. This document is an overview: what each tool

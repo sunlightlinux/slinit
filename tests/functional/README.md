@@ -8,7 +8,7 @@ script inside the guest via a virtio-serial channel, and validates the output.
 ## Usage
 
 ```bash
-# Run all tests (344 cases)
+# Run all tests (371 cases)
 ./tests/functional/run-tests.sh
 
 # Run a single test
@@ -415,6 +415,13 @@ green shards. Run it yourself after touching anything in `lib/`.
 | 275 | ssd-exec-symlink | slinit-start-stop-daemon `--exec` through a symlinked dir (merged /usr) finds the daemon; an `--exec` busybox applet link matches no other busybox process |
 | 276 | systemd-exec-comment-continuation | a `#`/`;` comment line inside a backslash-continued `ExecStart=` is skipped for a directly loaded `.service` unit |
 | 277 | slinit-mount-bind-flags | an autofs `bind,ro,noexec` unit from slinit-mount gives a read-only, noexec bind (mountinfo, write and exec refused); skips without `autofs4.ko` |
+| 278 | slinitctl-edit | `slinitctl edit NAME` opens the file the service was loaded from, and the change is live afterwards |
+| 279 | slinitctl-start-all | `slinitctl start-all` starts every loaded STOPPED service and passes over `manual = yes`, `refuse-manual-start = yes` and a service pinned stopped |
+| 280 | slinitctl-v5-queries | the dinit-v5 wire queries: `status5` for a running service, an exited process and a failed exec; `list5`; `query-name`; `query-load-mech` |
+| 281 | failure-conditions-start-delay-ms | `failure-conditions`, `start-delay`, `depends-ms`, `rlimit-memlock` and `rlimit-as`, each checked by what it changes |
+| 282 | no-boot-marker | `no-boot-marker = yes` suppresses the `[ OK ] name` boot-console line, and only for that service |
+| 283 | stops-last | `options = stops-last` keeps a service, and what it hard-depends on, running until every other service has stopped at shutdown |
+| 284 | reuseport-stderr-rotate | `socket-reuseport` lets two instances share one TCP port (without it the second gets EADDRINUSE); `stderr-logfile-rotate-time` rotates the stderr log |
 | 285 | boot-missing | no boot service file: PID 1 survives, logs the load failure, parks at the recovery menu with the control socket answering (runner outside the graph, see `rootfs/sbin/init` below) |
 | 286 | boot-unparseable | a syntax error in the boot file: the error names `/etc/slinit.d/boot:3`, never "not found"; recovery menu, socket answers |
 | 287 | boot-dep-broken | boot's hard dependency does not parse (soft one absent): the error names it; a `start` sent while the menu is up returns instead of hanging |

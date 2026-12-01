@@ -58,12 +58,12 @@ go test ./...
 
 ### Testing
 
-- **Unit tests**: `go test ./...` (~2900 tests across 101 Go dirs, 494 _test.go files)
-- **Functional tests**: `./tests/functional/run-tests.sh` (344 QEMU-based cases). `SLINIT_NO_KVM=1` forces software emulation, which is how CI runs them — reach for it when a case passes here and fails on the runner.
+- **Unit tests**: `go test ./...` (~4850 tests across 127 Go dirs, 900 _test.go files)
+- **Functional tests**: `./tests/functional/run-tests.sh` (371 QEMU-based cases). `SLINIT_NO_KVM=1` forces software emulation, which is how CI runs them — reach for it when a case passes here and fails on the runner.
 - **Acceptance tests**: `./tests/acceptance/ssh/run.sh` (218 SSH-driven cases against a live VM)
 - **Performance harnesses**: `./tests/performance/ssh/run.sh` (93 SSH-driven perf cases) + `./tests/performance/demo/{cold-boot,minimal-boot,fork-exec-throughput,pid1-footprint,softreboot-cycle}.sh` (QEMU boot benchmarks) + `./tests/performance/runtime/` (Go microbenchmarks)
-- **Fuzz targets**: 54 repo-wide — 29 under `tests/fuzz` (`go test -fuzz=FuzzConfigParse ./tests/fuzz`), 25 beside the code they exercise (`go test -fuzz=FuzzStateMachine ./pkg/service`, the runit, openrc, sysvinit and immortal converters, the sysusers/tmpfiles/killall5 parsers, `pkg/timedate`, `pkg/hostname`, `pkg/journal`, `pkg/process`, `pkg/config`, the `pkg/control` server and its shutdown-time parser, the PID-1 kernel command-line scan in `cmd/slinit`, journalctl's rendering of sender-chosen fields). CI fuzzes each package listed in `.github/workflows/tests.yml`; `go test ./tools/stats` fails if one with a target is missing. `grep -rl '^func Fuzz' --include='*_test.go' .` finds them all
-- **Container**: `./tests/container/run.sh` (34 cases with slinit as real PID 1 under Docker or `CONTAINER_RUNTIME=podman`) + `./tests/container/soak.sh` (spawn+shutdown loop; `SOAK_BUDGET_SEC` bounds it by wall time)
+- **Fuzz targets**: 57 repo-wide — 29 under `tests/fuzz` (`go test -fuzz=FuzzConfigParse ./tests/fuzz`), 28 beside the code they exercise (`go test -fuzz=FuzzStateMachine ./pkg/service`, the runit, openrc, sysvinit and immortal converters, the sysusers/tmpfiles/killall5 parsers, `pkg/timedate`, `pkg/hostname`, `pkg/journal`, `pkg/process`, `pkg/config`, the `pkg/control` server and its shutdown-time parser, the PID-1 kernel command-line scan in `cmd/slinit`, journalctl's rendering of sender-chosen fields). CI fuzzes each package listed in `.github/workflows/tests.yml`; `go test ./tools/stats` fails if one with a target is missing. `grep -rl '^func Fuzz' --include='*_test.go' .` finds them all
+- **Container**: `./tests/container/run.sh` (36 cases with slinit as real PID 1 under Docker or `CONTAINER_RUNTIME=podman`) + `./tests/container/soak.sh` (spawn+shutdown loop; `SOAK_BUDGET_SEC` bounds it by wall time)
 - **Kubernetes**: `./tests/k8s/run.sh` (10 cases against a local `kind` cluster)
 - **udev rules under eudev**: `./tests/udev/eudev.sh` (the rules in `data/udev/rules.d` through Void's eudev, which Sunlight runs, in a container; run it after changing them: a host's systemd-udevd accepts rule syntax eudev does not)
 - Requires `qemu-system-x86_64` for functional tests, Docker for the container suite, `kind` + `kubectl` for the Kubernetes one
@@ -71,7 +71,7 @@ go test ./...
 
 ### Project Structure
 
-- `cmd/` - Entry points (58 directories: 57 Go binaries plus the
+- `cmd/` - Entry points (61 directories: 60 Go binaries plus the
   `slinit-resource` shell agent; run `ls cmd/` for the live
   list). Highlights: `slinit` (PID 1), `slinitctl` (control CLI),
   `slinit-runner` (post-fork hardening wrapper), `slinit-check` (config
@@ -95,23 +95,27 @@ go test ./...
   `slinit-coredumpctl`, and the systemd look-alikes `slinit-inhibit`,
   `slinit-detect-virt`, `slinit-cat`, `slinit-escape`, `slinit-delta` and
   `slinit-ac-power`.
-- `pkg/` - Core packages: `autofs`, `bootmode`, `catalog`, `checkpath`,
-  `config`, `control`, `coredump`, `dbusservice`, `dinitwire`, `dissect`, `einfo`,
-  `eventloop`, `features`, `fstab`, `hooks`, `hostname`, `journal`,
+- `pkg/` - Core packages: `autofs`, `bootmode`, `bpfbind`, `bpfdev`,
+  `bpfip`, `catalog`, `checkpath`, `config`, `control`, `coredump`,
+  `dbusservice`, `dinitwire`, `dissect`, `ebpf`, `einfo`, `eventloop`,
+  `features`, `fstab`, `getopt`, `hooks`, `hostname`, `journal`,
   `journalbin`, `journald`, `locale`, `logging`, `machine`, `metrics`,
   `mounts`, `mountwatch`, `network`, `pathwatch`, `persist`,
-  `platform`, `polkit`, `process`, `recovery`, `rng`, `rusage`,
+  `platform`, `polkit`, `power`, `process`, `recovery`, `rng`, `rusage`,
   `seccomp`, `service`, `shutdown`, `snapshot`, `svcdirwatch`,
-  `switchroot`, `timedate`, `utmp`, `watchdog` (46 total; run
+  `switchroot`, `timedate`, `unitname`, `utmp`, `watchdog` (50 total; run
   `ls pkg/` for the live list).
-- `internal/` - `util` (path and parsing utilities), and test helpers:
-  `dbustest` (a private dbus-daemon), `iouringtest`
+- `internal/` - `util` (path and parsing utilities), `atomicfile`
+  (whole-file writes into place), `safepath` (directory resolution for
+  privileged callers), and test helpers: `dbustest` (a private
+  dbus-daemon), `iouringtest`, `nstest` (a test re-run as root of a user
+  namespace), `reftree` (finds upstream source trees to check against)
 - `completions/` - Shell completions (bash, zsh, fish)
-- `tests/functional/` - QEMU integration tests (344 cases)
+- `tests/functional/` - QEMU integration tests (371 cases)
 - `tests/acceptance/ssh/` - SSH-driven live-VM cases (218)
 - `tests/performance/` - performance harnesses (93 SSH + 5 QEMU harnesses + runtime microbenchmarks)
-- `tests/fuzz/` - Fuzz targets (27)
-- `tests/container/` - slinit as PID 1 under Docker or Podman (34 cases + soak loop)
+- `tests/fuzz/` - Fuzz targets (29; 28 more beside the code)
+- `tests/container/` - slinit as PID 1 under Docker or Podman (36 cases + soak loop)
 - `tests/k8s/` - the same image as a pod on a `kind` cluster (10 cases)
 - `tests/udev/` - the shipped udev rules under eudev (`eudev.sh`)
 - `demo/` - QEMU demo environment

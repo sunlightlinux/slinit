@@ -4,7 +4,7 @@ Go native fuzz tests (`testing.F`) for slinit's input parsing surfaces.
 
 ## This directory is not all of them
 
-29 targets live here. Another 25 sit beside the code they exercise,
+29 targets live here. Another 28 sit beside the code they exercise,
 because a fuzz target for an unexported parser has to live in its own
 package:
 
@@ -13,16 +13,16 @@ package:
 | `pkg/service` | `FuzzStateMachine` |
 | `cmd/slinit-runit-convert` | `FuzzAnalyzeRunScript`, `FuzzParseChpst` |
 | `cmd/slinit-openrc-convert` | `FuzzParseOpenrcScript`, `FuzzParseDepend` |
-| `pkg/config` | `FuzzParseSystemdUnit` |
+| `pkg/config` | `FuzzParseSystemdUnit`, `FuzzParseIOAmount` |
 | `cmd/slinit-sysvinit-convert` | `FuzzParseInittab` |
 | `cmd/slinit-killall5` | `FuzzParseStat` |
 | `cmd/slinit-sysusers` | `FuzzSysusersParseLine` |
-| `cmd/slinit-tmpfiles` | `FuzzTmpfilesParseLine` |
+| `cmd/slinit-tmpfiles` | `FuzzTmpfilesParseLine`, `FuzzGlobPattern` |
 | `cmd/slinit-immortal-convert` | `FuzzParseImmortalYAML` |
 | `pkg/timedate` | `FuzzReadZoneTab`, `FuzzValidateZone` |
 | `pkg/hostname` | `FuzzDecodeValue`, `FuzzLoadMachineInfo`, `FuzzParseOSRelease`, `FuzzReadStatic` |
 | `pkg/journal` | `FuzzParseSyslog`, `FuzzAppendJSONMatchesMarshal`, `FuzzUIDLimiter` |
-| `pkg/process` | `FuzzMatchFDName` |
+| `pkg/process` | `FuzzMatchFDName`, `FuzzParseNotifyMessage` |
 | `pkg/control` | `FuzzControlServer`, `FuzzParseShutdownTime` |
 | `cmd/slinit` | `FuzzScanSysArgs` |
 | `cmd/slinit-journalctl` | `FuzzRenderSenderFields` |
