@@ -24,6 +24,15 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+## [4.13.0] — 2026-12-01
+
+**`slinitctl` starts faster.** Every call paid for building the systemd
+unit translation's tables at program start, `--version` included; they
+are now built on the first unit read. Nothing changes behaviour: the
+same units convert to the same settings, and the control protocol
+stays at version 7. A patch would do by STABILITY.md; it is cut as a
+minor at the maintainer's choice.
+
 ### Changed
 
 - **`slinitctl` starts faster: the systemd unit tables are built on
