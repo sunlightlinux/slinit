@@ -257,6 +257,15 @@ leader by a pidfd instead of a pid, so a pid reused between the caller
 reading it and the daemon acting on it cannot make another process the
 leader.
 
+Session records live in */run* and outlast the daemon. A restarted
+slinit-logind ends every session whose leader is gone and watches the
+rest. Since 4.10.0 the leader is the process the record names, not just
+its pid: the record keeps the leader's pidfd inode (*LeaderPIDFDId*,
+on Linux 6.9 and later), and a session whose leader exited while no daemon ran, its pid since
+taken by another process, is ended too. Before, it stayed open,
+watching the other process. The scopes of sessions that no longer exist
+are removed at the start, or once they empty.
+
 *TerminateSession*, *TerminateUser*, *TerminateSeat* and the user and
 seat objects' *Terminate* end the session's processes as well as the
 session, as systemd-logind stops the session's scope (since 4.0.3): every
@@ -355,7 +364,8 @@ nothing read them.
     The decision is systemd's: a user in **KillExcludeUsers** (root, when
     the key is unset) never; otherwise, with **KillOnlyUsers** set, only
     the users it lists; otherwise as **KillUserProcesses** says. Default
-    *no*. Linger does not change it, as in systemd. A user's JSON user
+    *no*. Linger does not change it, as in systemd (elogind exempts a
+    lingering user). A user's JSON user
     record decides first when it says (*killProcesses*, since 4.10.0; see
     **User records**).
 

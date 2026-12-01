@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/godbus/dbus/v5"
+	"golang.org/x/sys/unix"
 )
 
 type sessionRow struct {
@@ -663,6 +664,12 @@ func writeJSON(w io.Writer, mode string, rows []map[string]any) error {
 	if rows == nil {
 		rows = []map[string]any{}
 	}
+	if mode == "auto" {
+		mode = "short"
+		if isTerminal(w) {
+			mode = "pretty"
+		}
+	}
 	var b []byte
 	var err error
 	if mode == "pretty" {
@@ -675,6 +682,16 @@ func writeJSON(w io.Writer, mode string, rows []map[string]any) error {
 	}
 	_, err = fmt.Fprintf(w, "%s\n", b)
 	return err
+}
+
+// isTerminal says whether w is a terminal, for -j.
+func isTerminal(w io.Writer) bool {
+	f, ok := w.(*os.File)
+	if !ok {
+		return false
+	}
+	_, err := unix.IoctlGetTermios(int(f.Fd()), unix.TCGETS)
+	return err == nil
 }
 
 func orNull(s string) any {

@@ -77,8 +77,28 @@ verified with `git tag -v`.
   user set; they reach only what an administrator's rules tag.
   slinit-logind(8), "Extra device access".
 
+- **slinit-loginctl takes `-j`**, as loginctl does: `--json=pretty`
+  when standard output is a terminal, `--json=short` otherwise, with no
+  legend. It was refused as an unknown option. slinit-loginctl(1).
+
 ### Fixed
 
+- **A restarted slinit-logind no longer keeps a session whose leader's
+  pid went to another process.** At the start it ended the sessions
+  whose leader pid no longer existed and watched the others by pid. A
+  leader that exited while no slinit-logind ran frees its pid, and when
+  a process started since held it, the session stayed registered until
+  that unrelated process exited. The record now keeps the leader's pidfd
+  inode (`LeaderPIDFDId`, see below), and the watch is checked against
+  it, on the pidfd it then waits on, at the start and at
+  `CreateSession`; a record written by 4.9.0 or earlier has none and is
+  checked by pid alone, as before. Measured with a record naming a live
+  process under another inode: the session was kept before, is ended
+  now and its scope removed. elogind reworked the same restart path
+  (its issue 381: leaderless sessions after a restart, orphaned session
+  cgroups); slinit-logind's orphaned-scope cleanup, the other half of
+  that work, has been in place since 4.0.6 and 4.1.1.
+  slinit-logind(8), "SESSION LIFETIME".
 - **slinit-logind's Varlink server holds up under a flood.** In the
   Varlink server added above (unreleased, so no release had these), a
   security review showed: connections were capped per uid only, so a

@@ -20,13 +20,14 @@ import (
 // and elogind's directory is read as well, so a machine migrating off
 // elogind keeps what was enabled there.
 //
-// slinit-logind runs no per-user service manager, so lingering does not
-// start anything at boot. What it changes here is what happens at the
-// user's last logout: as in systemd, a lingering user's IPC objects are
-// not removed by RemoveIPC= (cleanup.go), which is the point of
-// lingering for a user whose daemons outlive their sessions.
-// KillUserProcesses= acts on the session's scope and ignores linger, as
-// systemd's does.
+// A lingering user's service manager, where the system has one, comes up
+// at boot and stays past the last logout (usermanager.go). At that
+// logout, as in systemd, a lingering user's IPC objects are not removed
+// by RemoveIPC= (cleanup.go), which is the point of lingering for a user
+// whose daemons outlive their sessions. KillUserProcesses= acts on the
+// session's scope and ignores linger, as systemd's does; elogind, which
+// has no user manager to keep a user's daemons out of the scope, exempts
+// a lingering user instead.
 
 // lingerDirs are where linger is recorded: the first is written, all are
 // read. Variables for the tests.

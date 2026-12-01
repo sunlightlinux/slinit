@@ -413,3 +413,41 @@ func TestParseWhen(t *testing.T) {
 		}
 	}
 }
+
+// -j is loginctl's: JSON, pretty on a terminal and short otherwise, with
+// no legend. It used to be refused as an unknown option.
+func TestJSONShortFlag(t *testing.T) {
+	o, err := parseArgs([]string{"-j", "list-sessions"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o.json != "auto" || !o.noLegend || o.cmd != "list-sessions" {
+		t.Fatalf("-j: json=%q noLegend=%v cmd=%q", o.json, o.noLegend, o.cmd)
+	}
+	out := run(t, newFakeBus(), "-j", "list-sessions")
+	var rows []map[string]any
+	if err := json.Unmarshal([]byte(out), &rows); err != nil || len(rows) != 2 {
+		t.Fatalf("-j list-sessions: %v: %q", err, out)
+	}
+	if strings.Count(out, "\n") != 1 {
+		t.Errorf("-j to a pipe should print short JSON, one line: %q", out)
+	}
+
+	ptmx, err := os.OpenFile("/dev/ptmx", os.O_RDWR, 0)
+	if err != nil {
+		t.Skipf("no pty: %v", err)
+	}
+	defer ptmx.Close()
+	if !isTerminal(ptmx) {
+		t.Error("a pty is not taken for a terminal")
+	}
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	defer w.Close()
+	if isTerminal(w) {
+		t.Error("a pipe is taken for a terminal")
+	}
+}

@@ -648,7 +648,7 @@ func (m *manager) createSession(req sessionRequest) (SessionRecord, *dbus.Error)
 	// ReleaseSession on a clean logout, but a crashed greeter or a
 	// SIGKILLed session never gets there, and the stale record then
 	// blocks the display manager from starting a replacement.
-	m.watchSessionLeader(id, pid)
+	m.watchSessionLeader(id, pid, rec.LeaderPIDFDID)
 	if limits.RuntimeDeadline != 0 {
 		m.armRuntimeMax(id, limits.RuntimeDeadline)
 	}
@@ -837,9 +837,28 @@ func isMountPoint(path string) bool {
 // is kept in m.leaderWatches until releaseSession closes it, which ends
 // the wait: a session released while its leader lives on (a daemonised
 // or nohup'd process) leaves nothing behind.
-func (m *manager) watchSessionLeader(id string, leader uint32) {
+//
+// want is the leader's pidfd inode from the record (LeaderPIDFDID), 0
+// when there is none to check.
+func (m *manager) watchSessionLeader(id string, leader uint32, want uint64) {
+	if m.armLeaderWatch(id, leader, want) {
+		go func() {
+			m.dbgf("session %s: leader %d exited, releasing", id, leader)
+			_ = m.releaseSession(id)
+		}()
+	}
+}
+
+// armLeaderWatch watches the session's leader, or reports it gone: no
+// process by its number, or one that is not the process the record
+// names. The number alone does not say which: a leader that exited
+// while no slinit-logind ran freed it, and a process started since may
+// hold it, which the session would then wait on until it exited. The
+// check is made on the pidfd the watch then waits on, so the number
+// cannot change hands in between.
+func (m *manager) armLeaderWatch(id string, leader uint32, want uint64) (gone bool) {
 	if leader == 0 {
-		return
+		return false
 	}
 	f, err := openPidWatch(leader)
 	if err != nil {
@@ -847,15 +866,23 @@ func (m *manager) watchSessionLeader(id string, leader uint32) {
 		// which is a session to reap right now, not one to skip.
 		// Anything else means we can't watch it; say so rather
 		// than silently leaving a session unreaped.
+		// A kernel without pidfd_open (before 5.3) still says
+		// whether the number is taken.
 		if err != unix.ESRCH {
+			if _, serr := os.Stat(fmt.Sprintf("/proc/%d", leader)); errors.Is(serr, os.ErrNotExist) {
+				return true
+			}
 			m.dbgf("session %s: cannot watch leader %d: %v", id, leader, err)
-			return
+			return false
 		}
-		go func() {
-			m.dbgf("session %s: leader %d exited, releasing", id, leader)
-			_ = m.releaseSession(id)
-		}()
-		return
+		return true
+	}
+	if want != 0 {
+		if ino := pidWatchInode(f); ino != 0 && ino != want {
+			f.Close()
+			m.dbgf("session %s: pid %d is not its leader any more", id, leader)
+			return true
+		}
 	}
 	m.leaderMu.Lock()
 	if m.leaderWatches == nil {
@@ -873,6 +900,21 @@ func (m *manager) watchSessionLeader(id string, leader uint32) {
 		m.dbgf("session %s: leader %d exited, releasing", id, leader)
 		_ = m.releaseSession(id)
 	}()
+	return false
+}
+
+// pidWatchInode is the watch's pidfd inode (pidfdInode), read without
+// f.Fd(), which would take the descriptor out of the netpoller.
+func pidWatchInode(f *os.File) uint64 {
+	rc, err := f.SyscallConn()
+	if err != nil {
+		return 0
+	}
+	var ino uint64
+	if rc.Control(func(fd uintptr) { ino = pidfdInode(int(fd)) }) != nil {
+		return 0
+	}
+	return ino
 }
 
 // stopLeaderWatch closes the session's leader watch, ending its wait.
@@ -897,15 +939,10 @@ func (m *manager) reapDeadSessions() {
 		if rec.Limits != nil && rec.Limits.RuntimeDeadline != 0 {
 			m.armRuntimeMax(rec.ID, rec.Limits.RuntimeDeadline)
 		}
-		if rec.LeaderPID == 0 {
-			continue
-		}
-		if _, err := os.Stat(fmt.Sprintf("/proc/%d", rec.LeaderPID)); err != nil {
+		if m.armLeaderWatch(rec.ID, rec.LeaderPID, rec.LeaderPIDFDID) {
 			m.dbgf("session %s: leader %d gone at startup, releasing", rec.ID, rec.LeaderPID)
 			_ = m.releaseSession(rec.ID)
-			continue
 		}
-		m.watchSessionLeader(rec.ID, rec.LeaderPID)
 	}
 }
 

@@ -44,7 +44,7 @@ type options struct {
 	args []string
 
 	noLegend bool
-	json     string // "", "pretty" or "short": list-* as JSON, as loginctl --json
+	json     string // "", "pretty", "short" or "auto" (-j): list-* as JSON, as loginctl --json
 	all      bool
 	value    bool
 	property []string
@@ -224,6 +224,10 @@ func parseArgs(argv []string) (options, error) {
 			return opts, nil
 		case a == "--no-legend":
 			opts.noLegend = true
+		case a == "-j":
+			// loginctl's: --json=pretty on a terminal, short
+			// otherwise, and no legend.
+			opts.json, opts.noLegend = "auto", true
 		case a == "-a" || a == "--all":
 			opts.all = true
 		case a == "--value":
@@ -321,6 +325,7 @@ Options:
      --version             Show package version
      --no-legend           Do not show the headers and footers
      --json=MODE           List as JSON: pretty, short or off
+  -j                       Same as --json=pretty on a terminal, --json=short otherwise
   -p --property=NAME       Show only properties by this name
      --value               When showing properties, only print the value
   -P NAME                  Equivalent to --value --property=NAME

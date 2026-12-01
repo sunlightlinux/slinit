@@ -73,7 +73,7 @@ func TestLeaderWatchesDoNotHoldThreads(t *testing.T) {
 	for i := 0; i < n; i++ {
 		id := fmt.Sprintf("c%d", 100+i)
 		withSession(t, id, 1000)
-		m.watchSessionLeader(id, leader)
+		m.watchSessionLeader(id, leader, 0)
 	}
 	// Give every watcher time to reach its wait.
 	time.Sleep(500 * time.Millisecond)
@@ -102,7 +102,7 @@ func TestReleaseSessionCancelsLeaderWatch(t *testing.T) {
 	for i := 0; i < n; i++ {
 		id := fmt.Sprintf("c%d", 500+i)
 		withSession(t, id, 1000)
-		m.watchSessionLeader(id, leader)
+		m.watchSessionLeader(id, leader, 0)
 	}
 	if !settle(func() bool { return openFDs(t) >= baseFD+n }) {
 		t.Fatalf("watches armed: %d fds, want at least %d", openFDs(t), baseFD+n)
@@ -127,7 +127,7 @@ func TestLeaderExitStillReleasesSession(t *testing.T) {
 		t.Skipf("cannot spawn helper: %v", err)
 	}
 	withSession(t, "c42", 1000)
-	m.watchSessionLeader("c42", uint32(cmd.Process.Pid))
+	m.watchSessionLeader("c42", uint32(cmd.Process.Pid), 0)
 	time.Sleep(100 * time.Millisecond)
 	if !fileExists(sessionFile("c42")) {
 		t.Fatal("session released while its leader lives")
