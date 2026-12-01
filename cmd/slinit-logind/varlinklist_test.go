@@ -780,10 +780,21 @@ func TestVarlinkUserSendBufferBounded(t *testing.T) {
 	if _, err := c.Write([]byte(`{"method":"io.systemd.Login.ListSessions","more":true}` + "\x00")); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(300 * time.Millisecond)
+	// Wait until the server has filled what it can: the queue stops
+	// growing. Building 400 sessions takes a while under the race
+	// detector on a slow runner.
 	raw, _ := c.(*net.UnixConn).SyscallConn()
-	queued := 0
-	raw.Control(func(fd uintptr) { queued, _ = unix.IoctlGetInt(int(fd), unix.SIOCINQ) })
+	queued, last, still := 0, -1, 0
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline) && still < 5; {
+		time.Sleep(50 * time.Millisecond)
+		raw.Control(func(fd uintptr) { queued, _ = unix.IoctlGetInt(int(fd), unix.SIOCINQ) })
+		if queued > 0 && queued == last {
+			still++
+		} else {
+			still = 0
+		}
+		last = queued
+	}
 	if queued == 0 {
 		t.Fatal("nothing queued: the test did not reach the server's write")
 	}
