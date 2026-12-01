@@ -684,9 +684,17 @@ func TestVarlinkStreamBudget(t *testing.T) {
 		}
 		held = append(held, stalled)
 	}
-	time.Sleep(500 * time.Millisecond)
+	// Once the four lists are built and held (slow under the race
+	// detector), a fifth is refused.
 	v := vlDial(t, path)
-	rs := v.stream("io.systemd.Login.ListSessions", nil, true)
+	var rs []map[string]any
+	for deadline := time.Now().Add(10 * time.Second); ; {
+		time.Sleep(100 * time.Millisecond)
+		rs = v.stream("io.systemd.Login.ListSessions", nil, true)
+		if len(rs) == 1 || time.Now().After(deadline) {
+			break
+		}
+	}
 	if len(rs) != 1 || rs[0]["error"] != vlErrSystem {
 		t.Fatalf("over the budget: %d replies, first %v", len(rs), rs[0]["error"])
 	}
