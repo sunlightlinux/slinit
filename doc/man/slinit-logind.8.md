@@ -67,7 +67,7 @@ needed (since 4.3.0).
 :   Give the active user of *seat* (default *seat0*) read and write on
     the device *node*, and take it from anyone else, then exit. Since
     4.10.0 the users of sessions whose *ExtraDeviceAccess* names one of
-    the node's *xaccess-*ID tags get it too. It is the udev hotplug
+    the node's *xaccess-ID* tags get it too. It is the udev hotplug
     helper, run from *73-slinit-seat-late.rules*; see **DEVICE ACCESS**.
     Exits 1 on a name that is not a seat or not under */dev*.
 
@@ -170,7 +170,7 @@ whoever is at the screen.
 A session can also be given devices whether or not it is at the screen
 (since 4.10.0), as with systemd-logind: its *ExtraDeviceAccess*, which
 only a Varlink login carries (see **VARLINK INTERFACE**), lists IDs, and
-its user gets read and write on every device udev tags *xaccess-*ID for
+its user gets read and write on every device udev tags *xaccess-ID* for
 one of them, for as long as the session lasts — a headless test or
 compute session given the GPU's render nodes, say. A device's named
 users are then the union, as systemd's **uaccess** builtin computes it:
@@ -200,7 +200,7 @@ grant.
 
 The daemon writes the ACLs when a session with *ExtraDeviceAccess*
 opens or closes, before *CreateSession* answers, for the nodes listed
-under */run/udev/tags/xaccess-*ID. systemd instead triggers a udev
+under */run/udev/tags/xaccess-ID*. systemd instead triggers a udev
 *change* event for them and lets its builtin recompute; doing it in the
 daemon re-runs no other rule for the device and leaves no window in
 which the new session lacks its devices. A device that appears later
@@ -215,7 +215,7 @@ variable (**slpam-audit**(8) reports both). The grant does not depend on
 the session's class or on its being local: a remote or background
 session that names an ID holds those devices for as long as it lasts,
 as in systemd. What they can reach is only what an administrator's udev
-rules tag *xaccess-*ID; tag only devices any user who can log in may
+rules tag *xaccess-ID*; tag only devices any user who can log in may
 have.
 
 # SESSION CONTROL
@@ -1204,7 +1204,7 @@ Errors
 
 ExtraDeviceAccess
 :   The IDs from *XDG_SESSION_EXTRA_DEVICE_ACCESS*: each names the devices
-    udev tags *xaccess-*ID, as in systemd (*render*, *accel*,
+    udev tags *xaccess-ID*, as in systemd (*render*, *accel*,
     *debug-appliance*), not device paths. An ID must be letters, digits,
     *-*, *_* and *.*, at most 64 of them; a path such as */dev/sda* is
     refused, since the variable can come from the user's own environment
@@ -1212,7 +1212,7 @@ ExtraDeviceAccess
     the session's *ExtraDeviceAccess* property, and written to
     */run/systemd/sessions/*<id> as *EXTRA_DEVICE_ACCESS=*, as systemd
     writes it. Since 4.10.0 they are acted on: the session's user gets
-    read and write on the devices tagged *xaccess-*ID while the session
+    read and write on the devices tagged *xaccess-ID* while the session
     lasts; see **Extra device access** under **DEVICE ACCESS**. D-Bus
     *CreateSession* and *CreateSessionWithPIDFD* have no argument for
     them, in systemd as here.
