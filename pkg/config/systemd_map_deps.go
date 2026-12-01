@@ -7,7 +7,7 @@ import "slices"
 // applyUnitKey (Requires=, Wants=, After=, Before=, BindsTo=, ...),
 // because they feed the dependency lists rather than one setting.
 
-func init() {
+func sdRegisterDeps() {
 	gaps := map[string]sdGap{
 		"JoinsNamespaceOf": {confine: true, why: "the service gets namespaces of its own, " +
 			"not those of that unit (see the namespace-* settings)"},

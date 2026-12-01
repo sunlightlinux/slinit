@@ -27,7 +27,7 @@ func sdNotifyStateOf(cfg *SystemdConfig) *sdNotifyState {
 	return sdState(cfg, "notify", func() *sdNotifyState { return &sdNotifyState{} })
 }
 
-func init() {
+func sdRegisterNotify() {
 	registerFinisher(sdNotifyFinish)
 }
 

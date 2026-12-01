@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 
 	"golang.org/x/sys/unix"
 )
@@ -18,7 +19,7 @@ import (
 // when the description is loaded: a number fixed at load names whatever
 // disk holds it after the next reboot.
 
-var majMinRE = regexp.MustCompile(`^[0-9]+:[0-9]+$`)
+var majMinRE = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[0-9]+:[0-9]+$`) })
 
 // sysDevBlock is /sys/dev/block, a variable for the tests.
 var sysDevBlock = "/sys/dev/block"
@@ -28,7 +29,7 @@ var sysDevBlock = "/sys/dev/block"
 // device its file system is on; and a partition is replaced by its whole
 // disk, where the io controller keeps its per-device state.
 func resolveIODevice(path string) (string, error) {
-	if majMinRE.MatchString(path) {
+	if majMinRE().MatchString(path) {
 		return path, nil
 	}
 	var st unix.Stat_t
@@ -188,7 +189,7 @@ func wholeDisk(maj, min uint32) string {
 	if err != nil {
 		return self
 	}
-	if d := strings.TrimSpace(string(b)); majMinRE.MatchString(d) {
+	if d := strings.TrimSpace(string(b)); majMinRE().MatchString(d) {
 		return d
 	}
 	return self

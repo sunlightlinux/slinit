@@ -59,7 +59,7 @@ func exFinish(cfg *SystemdConfig) []SystemdWarning {
 	return append(warns, exFinishStopPost(cfg)...)
 }
 
-func init() {
+func sdRegisterExec() {
 	// The TTY cluster. slinit acts on tty-path only, where systemd acts
 	// on TTYPath= (or /dev/console) whenever the service touches a TTY.
 	registerService("TTYPath", sdRule{custom: mapTTYPath})

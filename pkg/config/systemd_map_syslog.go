@@ -14,7 +14,7 @@ import (
 // which a converted process service's does (log-type = journal, see
 // defaultToJournal). An empty assignment resets, as in systemd.
 
-func init() {
+func sdRegisterSyslog() {
 	ident := exScalar("syslog-identifier", func(v string) (string, []SystemdWarning, error) { return v, nil, nil })
 	registerService("SyslogIdentifier", sdRule{custom: func(cfg *SystemdConfig, key, val string) []SystemdWarning {
 		// config_parse_unit_string_printf: specifiers are expanded.

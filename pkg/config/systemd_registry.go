@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"strings"
+	"sync"
 )
 
 // The directive registry of the .service loader.
@@ -86,6 +87,32 @@ var (
 	sdUnitIgnored    = map[string]string{}
 )
 
+// sdRegistryOnce fills the tables above on the first systemd unit read,
+// not at package init. pkg/config is imported by every binary,
+// slinitctl included, which starts afresh for each command: built at
+// init, the tables cost it ~0.2 ms and ~750 allocations per run, even
+// for slinitctl --version. ensureSdRegistry is called by every reader
+// of the tables (applyUnitKey, applyServiceKey, finishSystemdUnit).
+//
+// The order is the one the init functions ran in before (file names,
+// sorted), which is the order the finishers run in.
+var sdRegistryOnce sync.Once
+
+func ensureSdRegistry() {
+	sdRegistryOnce.Do(func() {
+		sdRegisterDeps()
+		sdRegisterDevices()
+		sdRegisterExec()
+		sdRegisterLifecycle()
+		sdRegisterNotify()
+		sdRegisterResources()
+		sdRegisterRlimits()
+		sdRegisterSecurity()
+		sdRegisterSyslog()
+		sdRegisterUnit()
+	})
+}
+
 // sdFinishers run once the whole unit and its drop-ins are read, before
 // the folds of finishSystemdUnit. A mapping whose meaning depends on
 // other directives (Type=, a later reset, RootDirectory=, an implied
@@ -122,7 +149,7 @@ func (cfg *SystemdConfig) hasMapped(key string) (string, bool) {
 	return "", false
 }
 
-// registerService / registerUnit add rules at package init. A directive
+// registerService / registerUnit add rules from ensureSdRegistry. A directive
 // registered twice is a programming error caught at start-up, not a
 // silent override.
 func registerService(sd string, r sdRule) { register(sdServiceRules, "Service", sd, r) }

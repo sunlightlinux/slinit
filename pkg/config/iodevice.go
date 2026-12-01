@@ -8,9 +8,10 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 )
 
-var majMinRE = regexp.MustCompile(`^[0-9]+:[0-9]+$`)
+var majMinRE = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[0-9]+:[0-9]+$`) })
 
 // The per-device io settings, systemd's IO*Max=, IODeviceWeight= and
 // IODeviceLatencyTargetSec=: "DEVICE VALUE", DEVICE a path (a block
@@ -38,7 +39,7 @@ func parseIODeviceSetting(setting, value string) (CgroupSetting, error) {
 		return CgroupSetting{}, fmt.Errorf("%s: want DEVICE VALUE, got %q", setting, value)
 	}
 	dev, v := f[0], f[1]
-	if !majMinRE.MatchString(dev) && (!filepath.IsAbs(dev) || strings.Contains("/"+dev+"/", "/../")) {
+	if !majMinRE().MatchString(dev) && (!filepath.IsAbs(dev) || strings.Contains("/"+dev+"/", "/../")) {
 		return CgroupSetting{}, fmt.Errorf("%s: %q is neither an absolute path nor MAJ:MIN", setting, dev)
 	}
 	var line string

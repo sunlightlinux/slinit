@@ -59,11 +59,11 @@ func applySystemdTimer(cfg *SystemdConfig, unitDirs []string) []SystemdWarning {
 			if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, ";") {
 				continue
 			}
-			if m := sectionRe.FindStringSubmatch(line); m != nil {
+			if m := sectionRe().FindStringSubmatch(line); m != nil {
 				section = m[1]
 				continue
 			}
-			m := kvRe.FindStringSubmatch(line)
+			m := kvRe().FindStringSubmatch(line)
 			if m != nil && section == "Unit" && (strings.HasPrefix(m[1], "Condition") || strings.HasPrefix(m[1], "Assert")) {
 				if strings.TrimSpace(trimQuotes(strings.TrimSpace(m[2]))) == "" {
 					// An empty one empties the timer's list of its kind

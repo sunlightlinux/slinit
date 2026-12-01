@@ -34,6 +34,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 
 	"github.com/sunlightlinux/slinit/pkg/process"
@@ -375,8 +376,8 @@ var sdKeepQuotes = map[string]bool{
 }
 
 var (
-	sectionRe = regexp.MustCompile(`^\[([A-Za-z]+)\]\s*$`)
-	kvRe      = regexp.MustCompile(`^([A-Za-z][A-Za-z0-9]*)\s*=\s*(.*)$`)
+	sectionRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^\[([A-Za-z]+)\]\s*$`) })
+	kvRe      = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^([A-Za-z][A-Za-z0-9]*)\s*=\s*(.*)$`) })
 )
 
 // joinSystemdLines splits a unit into logical lines the way systemd's
@@ -467,11 +468,11 @@ func parseSystemdFile(cfg *SystemdConfig, content string, preStartCount, postSta
 		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, ";") {
 			continue
 		}
-		if m := sectionRe.FindStringSubmatch(line); m != nil {
+		if m := sectionRe().FindStringSubmatch(line); m != nil {
 			section = m[1]
 			continue
 		}
-		m := kvRe.FindStringSubmatch(line)
+		m := kvRe().FindStringSubmatch(line)
 		if m == nil {
 			continue
 		}
@@ -507,6 +508,7 @@ func parseSystemdFile(cfg *SystemdConfig, content string, preStartCount, postSta
 // included: capability and address-family sets, the syscall filter, and
 // the settings that depend on Type=.
 func finishSystemdUnit(cfg *SystemdConfig) []SystemdWarning {
+	ensureSdRegistry()
 	var warns []SystemdWarning
 	for _, f := range sdFinishers {
 		warns = append(warns, f(cfg)...)
@@ -690,6 +692,7 @@ func dropAliasRefs(cfg *SystemdConfig) []SystemdWarning {
 
 // [Unit] section directives.
 func applyUnitKey(cfg *SystemdConfig, key, val string) []SystemdWarning {
+	ensureSdRegistry()
 	if r, ok := sdUnitRules[key]; ok {
 		return cfg.applyRule("Unit", key, val, r)
 	}
@@ -806,6 +809,7 @@ func applyUnitKey(cfg *SystemdConfig, key, val string) []SystemdWarning {
 
 // [Service] section directives.
 func applyServiceKey(cfg *SystemdConfig, key, val string, preN, postN *int) []SystemdWarning {
+	ensureSdRegistry()
 	if r, ok := sdServiceRules[key]; ok {
 		return cfg.applyRule("Service", key, val, r)
 	}
@@ -1361,7 +1365,7 @@ func shellWord(w string) string {
 	if !strings.Contains(w, "$") {
 		return shellQuote(w) // openrc_confd.go
 	}
-	if loneVarRe.MatchString(w) {
+	if loneVarRe().MatchString(w) {
 		return w
 	}
 	var b strings.Builder
@@ -1441,7 +1445,7 @@ func refsShellSet(refs []string) bool {
 }
 
 // loneVarRe matches a word that is one unbraced $VAR, nothing else.
-var loneVarRe = regexp.MustCompile(`^\$[A-Za-z_][A-Za-z0-9_]*$`)
+var loneVarRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^\$[A-Za-z_][A-Za-z0-9_]*$`) })
 
 // foldCmd is one ExecStartPre= / ExecStartPost= line.
 type foldCmd struct {

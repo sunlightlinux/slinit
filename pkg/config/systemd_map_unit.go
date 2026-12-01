@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/sunlightlinux/slinit/pkg/process"
 )
@@ -137,7 +138,7 @@ const sdPSIGap = "slinit's pressure checks hold when the 10s 'some' average is A
 	"and fail without PSI; systemd's hold when the (default 5min, 'full') average is AT MOST it, " +
 	"and pass without PSI"
 
-func init() {
+func sdRegisterUnit() {
 	registerFinisher(sdFinishTriggers)
 	for kind, k := range sdConditionKinds {
 		k := k
@@ -491,14 +492,14 @@ func sdCondVirtualization(v string, negate bool) ([]sdPred, []SystemdWarning, er
 // sdCondGlob: systemd's glob(3) takes braces and "[!...]"; Go's does
 // neither, and its "*" also matches a leading dot, which glob(3) does
 // not.
-var sdGlobLeadingWild = regexp.MustCompile(`(^|/)[*?\[]`)
+var sdGlobLeadingWild = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(^|/)[*?\[]`) })
 
 func sdCondGlob(v string, negate bool) ([]sdPred, []SystemdWarning, error) {
 	if strings.Contains(v, "{") || strings.Contains(v, "[!") {
 		return nil, nil, errors.New("slinit's glob has no {a,b} or [!...] forms")
 	}
 	var warns []SystemdWarning
-	if sdGlobLeadingWild.MatchString(v) {
+	if sdGlobLeadingWild().MatchString(v) {
 		warns = append(warns, SystemdWarning{"NOTE", fmt.Sprintf(
 			"path-exists-glob %s: slinit's wildcard also matches names that begin with a dot, which systemd's does not", v)})
 	}
@@ -741,7 +742,7 @@ func ucParseSize(s string) (uint64, error) {
 // for every kernel release, which has three; for ">" and "<=" it does
 // not: "6.12.0-1" is newer than "6.12.0" to systemd and equal to slinit.
 // "=" and "!=" compare whole strings in systemd.
-var sdNumericVersion = regexp.MustCompile(`^[0-9]+(\.[0-9]+){0,2}$`)
+var sdNumericVersion = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[0-9]+(\.[0-9]+){0,2}$`) })
 
 func sdCondVersion(v string, negate bool) ([]sdPred, []SystemdWarning, error) {
 	if strings.ContainsAny(v, "'\"\\") {
@@ -782,7 +783,7 @@ func sdCondVersion(v string, negate bool) ([]sdPred, []SystemdWarning, error) {
 		if op != ">=" && op != "<" {
 			return nil, nil, fmt.Errorf("slinit compares versions as systemd does only with >= and <, not %s", op)
 		}
-		if !sdNumericVersion.MatchString(f) {
+		if !sdNumericVersion().MatchString(f) {
 			return nil, nil, fmt.Errorf("slinit compares only versions of up to three numbers, not %q", f)
 		}
 		preds = append(preds, sdPred{op + f, negate})
@@ -804,7 +805,7 @@ func sdCondVersion(v string, negate bool) ([]sdPred, []SystemdWarning, error) {
 // one KEY=VALUE, compared as a string, which is systemd's "=". Its "!="
 // is that negated: a key missing from os-release is "" to systemd, and
 // to slinit a failed check, which the negation turns the same way.
-var sdEnvName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+var sdEnvName = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`) })
 
 func sdCondOSRelease(v string, negate bool) ([]sdPred, []SystemdWarning, error) {
 	if strings.ContainsAny(v, "'\"\\") {
@@ -817,7 +818,7 @@ func sdCondOSRelease(v string, negate bool) ([]sdPred, []SystemdWarning, error) 
 	var preds []sdPred
 	for _, w := range words {
 		i := strings.IndexAny(w, "!<=>$")
-		if i <= 0 || !sdEnvName.MatchString(w[:i]) {
+		if i <= 0 || !sdEnvName().MatchString(w[:i]) {
 			return nil, nil, fmt.Errorf("%q is not KEY=VALUE", w)
 		}
 		key, rest := w[:i], w[i:]
@@ -840,7 +841,9 @@ func sdCondOSRelease(v string, negate bool) ([]sdPred, []SystemdWarning, error) 
 
 // sdIsID128 reports a value systemd's ConditionHost= first compares with
 // the machine ID, boot ID and product UUID.
-var sdID128 = regexp.MustCompile(`^([0-9a-fA-F]{32}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$`)
+var sdID128 = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^([0-9a-fA-F]{32}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$`)
+})
 
 // sdCondHost: systemd matches the hostname as a case-insensitive glob,
 // or an ID; slinit compares the hostname, case-insensitively, as a
@@ -849,7 +852,7 @@ func sdCondHost(v string, negate bool) ([]sdPred, []SystemdWarning, error) {
 	if strings.ContainsAny(v, "*?[") {
 		return nil, nil, errors.New("slinit's host check takes no wildcards")
 	}
-	if sdID128.MatchString(v) {
+	if sdID128().MatchString(v) {
 		return nil, nil, errors.New("slinit's host check does not compare the machine ID, boot ID or product UUID")
 	}
 	return sdOne(v, negate), nil, nil

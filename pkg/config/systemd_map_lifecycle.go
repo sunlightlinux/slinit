@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -48,7 +49,7 @@ func lcStateOf(cfg *SystemdConfig) *lcState {
 	return sdState(cfg, "lifecycle", func() *lcState { return &lcState{} })
 }
 
-func init() {
+func sdRegisterLifecycle() {
 	// --- Restart policy ---
 
 	// slinit's normal-exit is upstart's "normal exit": exit codes and
@@ -759,7 +760,7 @@ func lcRemainAfterExit(_ *SystemdConfig, key, val string) []SystemdWarning {
 
 // lcLoneRef is a word that is one $VAR reference, which systemd splits
 // into words once expanded.
-var lcLoneRef = regexp.MustCompile(`^\$[A-Za-z_][A-Za-z0-9_]*$`)
+var lcLoneRef = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^\$[A-Za-z_][A-Za-z0-9_]*$`) })
 
 // lcShellCommand writes argv, in slinit's $ syntax, as the shell
 // command an exec-condition runs with /bin/sh -c. Every word is single
@@ -773,7 +774,7 @@ func lcShellCommand(argv []string) (string, bool) {
 		if strings.ContainsAny(w, "\n\r") {
 			return "", false
 		}
-		if lcLoneRef.MatchString(w) {
+		if lcLoneRef().MatchString(w) {
 			parts[i] = w
 			continue
 		}

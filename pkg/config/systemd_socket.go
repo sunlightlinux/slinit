@@ -135,11 +135,11 @@ func SystemdAcceptTemplate(dirs []string, name string) (string, bool) {
 		section := ""
 		for _, raw := range joinSystemdLines(string(b)) {
 			line := strings.TrimSpace(raw)
-			if m := sectionRe.FindStringSubmatch(line); m != nil {
+			if m := sectionRe().FindStringSubmatch(line); m != nil {
 				section = m[1]
 				continue
 			}
-			if m := kvRe.FindStringSubmatch(line); m != nil && section == "Socket" && m[1] == "Accept" {
+			if m := kvRe().FindStringSubmatch(line); m != nil && section == "Socket" && m[1] == "Accept" {
 				accept = truthy(strings.TrimSpace(m[2]))
 			}
 		}
@@ -228,11 +228,11 @@ func readSystemdSocket(cfg *SystemdConfig, path, name string, unitDirs []string)
 			if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, ";") {
 				continue
 			}
-			if m := sectionRe.FindStringSubmatch(line); m != nil {
+			if m := sectionRe().FindStringSubmatch(line); m != nil {
 				section = m[1]
 				continue
 			}
-			m := kvRe.FindStringSubmatch(line)
+			m := kvRe().FindStringSubmatch(line)
 			if m == nil || section != "Socket" {
 				continue
 			}

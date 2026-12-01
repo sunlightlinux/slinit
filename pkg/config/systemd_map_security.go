@@ -22,7 +22,7 @@ import (
 // for the reason PrivateDevices= and PrivateUsers= only warn: refusing
 // would stop a great many upstream units from loading at all.
 
-func init() {
+func sdRegisterSecurity() {
 	// The lines below record what the unit says in secState; secFinish
 	// decides once the whole unit and its drop-ins are read, so that the
 	// order of the lines does not change the result (DynamicUser= before

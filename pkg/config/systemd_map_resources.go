@@ -39,7 +39,7 @@ import (
 // The cgroup settings only reach a cgroup of the service's own when the
 // slinit service has slice= or cgroup=; see cgroupNote.
 
-func init() {
+func sdRegisterResources() {
 	for _, k := range []string{"MemoryMin", "MemoryLow", "MemoryHigh", "MemoryMax",
 		"MemorySwapMax", "MemoryZSwapMax", "MemoryLimit"} {
 		registerService(k, sdRule{custom: resMemory})

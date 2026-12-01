@@ -18,7 +18,7 @@ import (
 // Slice= nor a cgroup of its own gets slice = system.slice, systemd's
 // default for a service, as the loader refuses the filter without one.
 
-func init() {
+func sdRegisterDevices() {
 	registerService("DevicePolicy", sdRule{key: "device-policy", class: sdConfine,
 		conv: func(val string) (string, []SystemdWarning, error) {
 			if strings.TrimSpace(trimQuotes(val)) == "" {

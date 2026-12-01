@@ -24,6 +24,21 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+### Changed
+
+- **`slinitctl` starts faster: the systemd unit tables are built on
+  first use, not at program start.** Between 4.0.6 and 4.12.0 the
+  `.service` translation in `pkg/config` gained ten `init()` functions
+  and nine package-level regexps, all built by every program that
+  imports the package — `slinitctl --version` included, on every
+  call. They are now built on the first unit read (`sync.Once`,
+  `sync.OnceValue`), as is the one regexp in `pkg/process`. Measured
+  with `GODEBUG=inittrace=1 slinitctl --version`: `pkg/config` init
+  0.16 ms / 922 allocations / 176 KB → 0.05 ms / 145 / 55 KB (4.0.6:
+  165 allocations); a `--version` call 1.72 → 1.60 ms (4.0.6: 1.45 ms;
+  the rest of the gap is not package init). A test fails on a new
+  `func init()` or package-level `regexp.MustCompile` in `pkg/config`.
+
 ## [4.12.0] — 2026-12-01
 
 **`slinitctl boot-time` run by a normal user reports the system's

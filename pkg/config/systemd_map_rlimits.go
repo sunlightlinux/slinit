@@ -36,7 +36,7 @@ var sdRlimits = []struct {
 	{"LimitNICE", "rlimit-nice", rlimitNice},
 }
 
-func init() {
+func sdRegisterRlimits() {
 	for _, r := range sdRlimits {
 		r := r
 		registerService(r.sd, sdRule{custom: func(cfg *SystemdConfig, key, val string) []SystemdWarning {
