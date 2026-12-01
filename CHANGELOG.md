@@ -75,13 +75,30 @@ verified with `git tag -v`.
   `xaccess-debug-appliance` (and `uaccess`), systemd's IDs. The IDs come
   from `XDG_SESSION_EXTRA_DEVICE_ACCESS`, which a lax PAM stack lets the
   user set; they reach only what an administrator's rules tag.
-  slinit-logind(8), "Extra device access".
+  slinit-logind(8), "Extra device access". **Check before upgrading:**
+  the named-user ACL entries on render, KFD and accelerator nodes are
+  now the daemon's, and it rewrites them at start: an entry set by hand
+  (`setfacl -m u:svcuser:rw /dev/dri/renderD128`, a compute service's)
+  is removed. Grant such a user the `render` group instead, or give its
+  session `ExtraDeviceAccess`.
 
 - **slinit-loginctl takes `-j`**, as loginctl does: `--json=pretty`
   when standard output is a terminal, `--json=short` otherwise, with no
   legend. It was refused as an unknown option. slinit-loginctl(1).
 
 ### Fixed
+
+- **slinit-logind, from a review of what 4.10.0 changes for an
+  upgrade:** a suspend or shutdown with `InhibitDelayMaxSec=0` now
+  still waits, up to a quarter of a second, for `PrepareFor*(true)` to
+  be written, which the queued signals had made it skip; a second
+  instance started by hand no longer removes the running daemon's live
+  Varlink socket (it serves no Varlink instead); a FIFO in a userdb
+  directory is refused instead of blocking the logout under the session
+  lock. Also documented: a method's reply can now reach the client
+  before the signal it caused (slinit-logind(8), "A bus daemon that
+  stops reading"), and the compat records' field changes (FILES).
+  (since 4.10.0)
 
 - **slinit-logind: `CreateSession` with PID 0 from a caller whose pid
   the bus cannot give is refused**, as systemd-logind refuses it. It

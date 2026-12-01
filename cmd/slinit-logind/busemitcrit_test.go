@@ -437,3 +437,31 @@ func TestSentTicketWaitZero(t *testing.T) {
 		t.Error("d=0 waited")
 	}
 }
+
+// InhibitDelayMaxSec=0 waits for no delay lock, but the sleep still does
+// not start before PrepareForSleep(true) is written, as long as the bus
+// reads within announceFloor.
+func TestSleepWithNoDelayStillWaitsForTheSignal(t *testing.T) {
+	s := &sink{}
+	m, log := sleepTestManager(t, s, 0)
+	s.gate.Lock()
+	done := make(chan *dbus.Error)
+	go func() { done <- m.sleep(sleepVerb{method: "Suspend", state: "mem"}) }()
+	time.Sleep(80 * time.Millisecond) // under announceFloor
+	if _, err := os.Stat(log); err == nil {
+		t.Fatal("suspended before PrepareForSleep(true) was written")
+	}
+	s.gate.Unlock()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the sleep did not go on")
+	}
+	m.emitter.close()
+	if got := s.sent(); len(got) == 0 || !strings.Contains(got[0], "PrepareForSleep [true]") {
+		t.Errorf("sent first: %v", got)
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -319,6 +320,19 @@ func TestVarlinkListenPathChecks(t *testing.T) {
 	unix.Close(fd)
 	if err := listen(filepath.Join(stale, "io.systemd.Login")); err != nil {
 		t.Errorf("stale socket: %v", err)
+	}
+
+	// A live one, another instance's, is left alone: the second
+	// instance does not serve, and the first keeps its socket.
+	second := newVarlinkServer(&manager{})
+	if err := second.listen(path); err == nil {
+		second.close()
+		t.Error("a second instance took a live socket")
+	}
+	if c, err := net.Dial("unix", path); err != nil {
+		t.Errorf("the first instance lost its socket: %v", err)
+	} else {
+		c.Close()
 	}
 	s.close()
 

@@ -298,6 +298,12 @@ string the daemon then writes into */run/systemd/sessions* and
 value can add a line of its own to a record polkit reads through
 sd-login.
 
+A leader of pid 0 means the D-Bus caller. When the bus cannot say which
+process that is, *CreateSession* fails with
+*org.freedesktop.DBus.Error.Failed*, as systemd-logind does (since
+4.10.0); before, it made a session with no leader, which nothing ever
+ended.
+
 ## Resource limits
 
 The *properties* array of *CreateSession* and *CreateSessionWithPIDFD*
@@ -486,7 +492,11 @@ a *boot* there (a *type = internal* is enough), which a user's own
     a stable interface, because other projects read them. Desktop
     stacks probe this tree at startup and refuse to spawn a greeter if
     it is missing, so the daemon creates it on launch the way elogind
-    does.
+    does. Since 4.10.0 they are written as systemd writes them:
+    *REALTIME=* in microseconds (seconds before), in a user's record
+    too; no *MONOTONIC=0*; no *LEADER=* when there is no leader; and
+    *EXTRA_DEVICE_ACCESS=* when the session has extra device access. A
+    script that read *REALTIME=* as seconds must divide by 10^6.
 
 */run/systemd/io.systemd.Login*
 :   The Varlink socket (since 4.10.0); see **VARLINK INTERFACE**.
@@ -935,6 +945,14 @@ reads again. A client that missed signals sees the current state with
 longer fit in the socket held every session operation until the bus
 daemon read again, the Varlink ones included.
 
+A method's reply no longer comes after the signals it caused: the reply
+to *SetLockedHint*, *Lock*, a property *Set* or *CreateSession* is
+usually written before the *PropertiesChanged*, *Lock* or *SessionNew*
+that follows from it, where 4.9.0 and systemd-logind write the signal
+first. A client that needs the new state right after the reply reads
+the property, or waits for the signal; one that adds its match only
+after the reply may miss the signal.
+
 A bus daemon stops reading a sender for more than being stopped: one
 client that subscribes to every signal (a match any connection may add)
 and never reads makes dbus-daemon keep a copy of each for it, charged to
@@ -958,8 +976,10 @@ hold.
 
 A suspend, hibernate or shutdown waits for *PrepareForSleep(true)* or
 *PrepareForShutdown(true)* to be written to the bus socket before it
-proceeds, at most *InhibitDelayMaxSec*; the wait counts against that
-delay together with the delay inhibitors'. When the bus has not read it by
+proceeds, at most *InhibitDelayMaxSec* and at least a quarter of a
+second, so a delay of 0 still tells lockers before the machine sleeps;
+the wait counts against that delay together with the delay inhibitors'.
+When the bus has not read it by
 then, the daemon logs "PrepareForSleep was not written to the bus within
 ...; proceeding" and goes on, as a delay lock held too long does not hold
 the machine up either. On *SIGTERM* the daemon writes what is still
@@ -1093,7 +1113,10 @@ for root's and a user's console, remote and *ExtraDeviceAccess* logins.
 One difference remains: systemd-logind keeps a released session listed
 as *closing* for 20 seconds and until its scope is empty, this daemon
 ends it at once (over D-Bus as well). The socket is not served in **--user** mode;
-a stale one is replaced at start, and it is removed on a clean exit.
+a stale one is replaced at start, and it is removed on a clean exit. A
+socket that still accepts belongs to another instance and is left
+alone: a second daemon started by hand serves no Varlink rather than
+cutting the running one off.
 */run/systemd* is made if missing; the daemon serves nothing there unless
 it is a real directory (not a symlink) of root's that group and others
 cannot write, and replaces only a socket at the socket's path, never a

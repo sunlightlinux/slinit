@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 func u64(v uint64) *uint64 { return &v }
@@ -141,5 +143,26 @@ func TestUserManagerStopDelayFromTheRecord(t *testing.T) {
 	sessionMu.Unlock()
 	if got := c.wait(2); len(got) != 2 || got[1] != "stop user-manager@1000" {
 		t.Errorf("the record's 50 ms stop delay was not used over the hour configured: %q", got)
+	}
+}
+
+// A FIFO where a record goes is refused at once, not waited on.
+func TestLoadUserRecordFIFODoesNotBlock(t *testing.T) {
+	dir := t.TempDir()
+	orig := userdbDirs
+	userdbDirs = []string{dir}
+	t.Cleanup(func() { userdbDirs = orig })
+	if err := unix.Mkfifo(filepath.Join(dir, "alice.user"), 0o644); err != nil {
+		t.Skip(err)
+	}
+	done := make(chan userRecordSettings, 1)
+	go func() { done <- loadUserRecord("alice", 1000) }()
+	select {
+	case s := <-done:
+		if s.StopDelayUSec != nil || s.KillProcesses != nil {
+			t.Errorf("settings from a FIFO: %+v", s)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("loadUserRecord blocked on a FIFO")
 	}
 }

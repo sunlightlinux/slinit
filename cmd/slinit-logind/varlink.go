@@ -348,9 +348,18 @@ func (s *varlinkServer) listen(path string) error {
 	// A socket left by an instance that did not exit cleanly refuses
 	// connections, and bind() fails on it; systemd unlinks it the same
 	// way. Only a socket: anything else there is not ours to remove.
+	//
+	// One that still accepts is another instance's (a second daemon
+	// started by hand to debug, say): removing it would cut the running
+	// daemon off its socket, and this one's exit would then remove the
+	// path for good. That one is left alone.
 	if fi, err := os.Lstat(path); err == nil {
 		if fi.Mode().Type() != os.ModeSocket {
 			return fmt.Errorf("%s exists and is not a socket", path)
+		}
+		if c, err := net.DialTimeout("unix", path, time.Second); err == nil {
+			c.Close()
+			return fmt.Errorf("%s is served by another instance", path)
 		}
 		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err

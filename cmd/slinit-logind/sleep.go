@@ -127,6 +127,11 @@ func (m *manager) sleep(v sleepVerb) *dbus.Error {
 	return err
 }
 
+// announceFloor is how long a sleep or shutdown waits for its
+// PrepareFor* signal to be written whatever InhibitDelayMaxSec says: a
+// bus that reads at all takes well under it.
+const announceFloor = 250 * time.Millisecond
+
 // announceSleep flips the PreparingForSleep property and emits the
 // PrepareForSleep signal clients actually listen for. Both, because
 // loginctl reads the property while lockers subscribe to the signal.
@@ -165,9 +170,14 @@ func (m *manager) announceSleep(preparing bool) *sentTicket {
 // InhibitDelayMaxSec, as the delay locks' does: the two together last no
 // longer than it.
 func (m *manager) awaitAnnounced(t *sentTicket, signal, verb string, d time.Duration) {
-	// InhibitDelayMaxSec=0 asks for no wait at all: nothing to report.
-	if m.conn == nil || d <= 0 {
+	if m.conn == nil {
 		return
+	}
+	// InhibitDelayMaxSec=0 asks not to wait for delay locks; it does not
+	// ask to sleep before lockers are told, which 4.9.0, writing the
+	// signal itself, never did. A written signal returns at once.
+	if d < announceFloor {
+		d = announceFloor
 	}
 	if !t.wait(d) {
 		fmt.Fprintf(os.Stderr, "slinit-logind: %s was not written to the bus within %s; proceeding with %s\n",

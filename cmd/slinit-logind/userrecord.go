@@ -128,7 +128,11 @@ func loadUserRecord(user string, uid uint32) userRecordSettings {
 	}
 	for _, dir := range userdbDirs {
 		path := filepath.Join(dir, user+".user")
-		f, err := os.Open(path)
+		// O_NONBLOCK: a FIFO there (only root can put one) would
+		// otherwise block the open, under sessionMu, until something
+		// wrote to it; it is then refused as not a regular file, as
+		// pam_slinit refuses it.
+		f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOCTTY, 0)
 		if err != nil {
 			continue
 		}
