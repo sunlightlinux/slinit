@@ -243,7 +243,18 @@ func TestBusStalledVarlinkKeepsAnswering(t *testing.T) {
 	}
 
 	// Running again, the signals flow: the ones queued, and new ones.
+	// A signal emitted while the queue is still full is dropped, by
+	// design; so the new session is made once the backlog has gone out
+	// (slow on one CPU under the race detector, where making it at once
+	// lost its SessionNew).
 	_ = daemon.Signal(syscall.SIGCONT)
+	for drain := time.Now().Add(30 * time.Second); len(m.signals().q) > 0; {
+		if time.Now().After(drain) {
+			t.Fatalf("the queue did not drain after SIGCONT: %d left", len(m.signals().q))
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	droppedBefore := m.droppedSignals()
 	leader := nsLeader(t)
 	p, e, ok := vlTryCall(c, br, 5*time.Second, "io.systemd.Login.CreateSession", map[string]any{
 		"UID": 0, "PID": map[string]any{"pid": leader}, "Service": "login", "Type": "tty", "Class": "user",
@@ -266,7 +277,8 @@ func TestBusStalledVarlinkKeepsAnswering(t *testing.T) {
 				return
 			}
 		case <-deadline:
-			t.Fatalf("SessionNew for %s not delivered after SIGCONT (%d others were)", last, got)
+			t.Fatalf("SessionNew for %s not delivered after SIGCONT (%d others were; %d dropped since the queue drained)",
+				last, got, m.droppedSignals()-droppedBefore)
 		}
 	}
 }
