@@ -191,7 +191,10 @@ everyone (a restrictive group-render-mode); with its default mode 0666
 they need no grant. Here they carry the *xaccess-* tag always, so the
 grant works whatever mode udev gives them; on a node open to everyone it
 changes nothing. An administrator's rule before *73-* may add other
-*xaccess-* tags.
+*xaccess-* tags; it also sets *ENV{SLINIT_XACCESS}="1"*, so a device
+that appears later reaches the helper. *73-slinit-seat-late.rules*
+names each tag it acts on exactly: eudev compares *TAG==* as a plain
+string, so a pattern there would match nothing.
 
 The named-user entries on a tagged device are the daemon's: one an
 administrator set by hand (with **setfacl**) is removed at the next

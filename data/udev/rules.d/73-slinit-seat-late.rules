@@ -20,6 +20,20 @@ ACTION=="remove", GOTO="slinit_seat_late_end"
 ENV{ID_SEAT}=="", IMPORT{parent}="ID_SEAT"
 ENV{ID_SEAT}!="", TAG+="$env{ID_SEAT}"
 
-TAG=="uaccess|xaccess-*", ENV{MAJOR}!="", RUN{program}+="/usr/bin/slinit-logind uaccess-device %N $env{ID_SEAT}"
+# One exact tag per line: eudev compares TAG== with strcmp, so neither
+# "a|b" nor a glob matches anything there (systemd-udevd takes both).
+# The xaccess IDs are the ones 70-slinit-uaccess.rules tags; a rule that
+# tags a device with an xaccess ID of its own also sets
+# ENV{SLINIT_XACCESS}="1", or the device reaches the helper only when
+# slinit-logind rewrites the ACLs (at a login or logout asking for it).
+TAG=="uaccess", GOTO="slinit_access_run"
+TAG=="xaccess-render", GOTO="slinit_access_run"
+TAG=="xaccess-accel", GOTO="slinit_access_run"
+TAG=="xaccess-debug-appliance", GOTO="slinit_access_run"
+ENV{SLINIT_XACCESS}=="1", GOTO="slinit_access_run"
+GOTO="slinit_seat_late_end"
+
+LABEL="slinit_access_run"
+ENV{MAJOR}!="", RUN{program}+="/usr/bin/slinit-logind uaccess-device %N $env{ID_SEAT}"
 
 LABEL="slinit_seat_late_end"

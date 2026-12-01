@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -510,12 +511,36 @@ func TestRulesXaccess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(late), `TAG=="uaccess|xaccess-*", ENV{MAJOR}!="", RUN{program}+=`) {
-		t.Error("73-slinit-seat-late.rules does not run the helper for xaccess-* devices")
+	if !strings.Contains(string(late), `LABEL="slinit_access_run"`+"\n"+`ENV{MAJOR}!="", RUN{program}+=`) {
+		t.Error("73-slinit-seat-late.rules does not run the helper")
 	}
 	tagging, err := os.ReadFile("../../data/udev/rules.d/70-slinit-uaccess.rules")
 	if err != nil {
 		t.Fatal(err)
+	}
+	// Every tag 70- adds that needs the helper has an exact TAG== line
+	// in 73- leading to it: eudev, Sunlight's udev, matches TAG== with
+	// strcmp, so a glob or an "a|b" list there matches nothing (it did,
+	// for every uaccess device, between 230abc42 and the fix).
+	for _, tag := range append([]string{"uaccess"}, regexp.MustCompile(`TAG\+="(xaccess-[^"]+)"`).FindAllString(string(tagging), -1)...) {
+		tag = strings.TrimSuffix(strings.TrimPrefix(tag, `TAG+="`), `"`)
+		if !strings.Contains(string(late), `TAG=="`+tag+`", GOTO="slinit_access_run"`) {
+			t.Errorf("73-slinit-seat-late.rules has no exact line for %s", tag)
+		}
+	}
+	files, _ := filepath.Glob("../../data/udev/rules.d/*.rules")
+	for _, f := range files {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, line := range strings.Split(string(b), "\n") {
+			for _, m := range regexp.MustCompile(`TAG=="([^"]*)"`).FindAllStringSubmatch(line, -1) {
+				if strings.ContainsAny(m[1], "|*?[") {
+					t.Errorf("%s:%d: TAG==%q matches nothing on eudev", filepath.Base(f), i+1, m[1])
+				}
+			}
+		}
 	}
 	for _, tag := range []string{"xaccess-render", "xaccess-accel", "xaccess-debug-appliance"} {
 		if !strings.Contains(string(tagging), fmt.Sprintf(`TAG+="%s"`, tag)) {

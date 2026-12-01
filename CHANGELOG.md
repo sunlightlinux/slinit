@@ -88,6 +88,16 @@ verified with `git tag -v`.
 
 ### Fixed
 
+- **The udev hotplug rule matched nothing on eudev** (unreleased, from
+  the xaccess grant above): `TAG=="uaccess|xaccess-*"` is a pattern
+  systemd-udevd takes, while eudev, Sunlight's udev, compares `TAG==`
+  as a plain string, so on eudev the helper ran for no device, uaccess
+  ones included, which 4.9.0's `TAG=="uaccess"` handled. Shown with
+  Alpine's eudev `udevadm test`: helper lines 0 before, 1 after, for a
+  uaccess and an xaccess-render device. Each tag now has an exact line;
+  an administrator's own xaccess tag sets `ENV{SLINIT_XACCESS}="1"`. A
+  test fails on any `TAG==` pattern in the shipped rules.
+
 - **slinit-logind, from a review of what 4.10.0 changes for an
   upgrade:** a suspend or shutdown with `InhibitDelayMaxSec=0` now
   still waits, up to a quarter of a second, for `PrepareFor*(true)` to
