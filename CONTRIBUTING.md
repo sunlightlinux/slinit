@@ -65,6 +65,7 @@ go test ./...
 - **Fuzz targets**: 54 repo-wide — 29 under `tests/fuzz` (`go test -fuzz=FuzzConfigParse ./tests/fuzz`), 25 beside the code they exercise (`go test -fuzz=FuzzStateMachine ./pkg/service`, the runit, openrc, sysvinit and immortal converters, the sysusers/tmpfiles/killall5 parsers, `pkg/timedate`, `pkg/hostname`, `pkg/journal`, `pkg/process`, `pkg/config`, the `pkg/control` server and its shutdown-time parser, the PID-1 kernel command-line scan in `cmd/slinit`, journalctl's rendering of sender-chosen fields). CI fuzzes each package listed in `.github/workflows/tests.yml`; `go test ./tools/stats` fails if one with a target is missing. `grep -rl '^func Fuzz' --include='*_test.go' .` finds them all
 - **Container**: `./tests/container/run.sh` (34 cases with slinit as real PID 1 under Docker or `CONTAINER_RUNTIME=podman`) + `./tests/container/soak.sh` (spawn+shutdown loop; `SOAK_BUDGET_SEC` bounds it by wall time)
 - **Kubernetes**: `./tests/k8s/run.sh` (10 cases against a local `kind` cluster)
+- **udev rules under eudev**: `./tests/udev/eudev.sh` (the rules in `data/udev/rules.d` through Void's eudev, which Sunlight runs, in a container; run it after changing them: a host's systemd-udevd accepts rule syntax eudev does not)
 - Requires `qemu-system-x86_64` for functional tests, Docker for the container suite, `kind` + `kubectl` for the Kubernetes one
 - A functional case whose precondition is missing calls `skip_case` and is counted as SKIPPED, not passed (since v2.7.1) — read all three numbers, since roughly one case in ten skips for want of cgroup v2, `chrt`, a machine-id, a TPM or NUMA (see `tests/functional/README.md`)
 
@@ -112,6 +113,7 @@ go test ./...
 - `tests/fuzz/` - Fuzz targets (27)
 - `tests/container/` - slinit as PID 1 under Docker or Podman (34 cases + soak loop)
 - `tests/k8s/` - the same image as a pod on a `kind` cluster (10 cases)
+- `tests/udev/` - the shipped udev rules under eudev (`eudev.sh`)
 - `demo/` - QEMU demo environment
 - `doc/man/` - pandoc-flavored markdown → roff via `go tool md2man`
 

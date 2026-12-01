@@ -309,6 +309,19 @@ jobs:
   # machine, so there is no version of this trade worth taking the other
   # way, and no reason to narrow it to "the concurrency packages" when
   # the whole tree fits in the same couple of minutes.
+  # slinit's udev rules under eudev, which is what Sunlight runs; the
+  # runner and most developers' hosts run systemd-udevd, which accepts
+  # rule syntax eudev does not (a TAG== pattern matched nothing on eudev
+  # while every other check passed: tests/udev/eudev.sh says how). Void's
+  # eudev, Sunlight's base, in a throwaway container; no privilege needed.
+  udev-eudev:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: The shipped udev rules under eudev
+        run: tests/udev/eudev.sh
+
   unit:
     runs-on: ubuntu-latest
     steps:
