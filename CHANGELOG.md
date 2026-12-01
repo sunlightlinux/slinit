@@ -24,6 +24,21 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+## [4.12.0] — 2026-12-01
+
+**`slinitctl boot-time` run by a normal user reports the system's
+boot.** The system manager opens a second, read-only socket for it,
+`/run/slinit-ro.socket`, which any local user may connect to and which
+answers the boot-time report and nothing else. A minor release by
+STABILITY.md: new behaviour and a new socket, nothing removed; the
+control protocol stays at version 7. Two behaviour changes to read
+first: for a user other than root, `slinitctl boot-time` and
+`slinitctl analyze` / `time` / `blame` / `plot` now report the system
+manager, not the user's own instance, which `--user` still reaches;
+and the system manager now has a socket in `/run` that every local
+user can connect to — read-only, PIDs left out, at most 16 connections
+of 5 seconds each.
+
 ### Added
 
 - **`slinitctl boot-time` as a normal user reports the system's boot.**
