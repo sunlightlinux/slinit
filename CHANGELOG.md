@@ -24,6 +24,28 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+## [4.10.0] — 2026-12-01
+
+**Four sandbox and cgroup settings from systemd, and its escape, delta
+and ac-power tools.** `delegate-subgroup`, `mount-api-vfs`,
+`private-pids` and `socket-bind-allow`/`socket-bind-deny` are systemd's
+`DelegateSubgroup=`, `MountAPIVFS=`, `PrivatePIDs=` and
+`SocketBindAllow=`/`SocketBindDeny=`, and the unit converter maps all of
+them where it had reported them as gaps or mapped them loosely;
+`slinit-escape`, `slinit-delta` and `slinit-ac-power` are
+`systemd-escape`, `systemd-delta` and `systemd-ac-power`. A minor
+release by STABILITY.md: new settings and commands, no setting removed
+or changed in meaning; the control protocol stays at version 7. Four
+behaviour changes to read first: `condition-ac-power` and slinit-logind
+decide AC as systemd does (a desktop with a wireless mouse, or a laptop
+charging over USB-C, is no longer "on battery"); the
+stop-command and reload-command of a delegated service run in its
+`.control` child rather than in its cgroup; the unit converter maps
+`PrivatePIDs=` to `private-pids` rather than `namespace-pid`, and
+refuses it with `Type=forking`; and it turns `mount-api-vfs` on for a
+unit with `RootDirectory=`, as systemd does, except with
+`PrivateDevices=`.
+
 ### Added
 
 - **`socket-bind-allow`, `socket-bind-deny`**: systemd's
