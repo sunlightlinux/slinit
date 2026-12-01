@@ -19,6 +19,7 @@ and what behaves differently on purpose. The reference is
 | `pam_elogind.so` | works | `pam_slinit.so` from slpam is the native module |
 | `libelogind.so` (`sd_login_*`) | works against the same `/run/systemd/{sessions,users,seats}` records | slpam's `libslinit-login` replaces it |
 | polkit rules for `org.freedesktop.login1.*` | apply | the policy file declares systemd's action ids and defaults |
+| — | `io.systemd.Login` over Varlink (since 4.10.0) | elogind has none; `pam_slinit.so` and systemd's `pam_systemd.so` register there first, without dbus-daemon in the path |
 
 Both daemons own the same bus name, so stop elogind before starting
 `slinit-logind` (`slinitctl start logind` with slinit-services), and keep
@@ -63,9 +64,20 @@ These are choices, each explained where the setting is documented.
   *block* inhibitor refuses a power-off, reboot or sleep asked of
   logind by anyone, unless the caller asks to skip inhibitors
   (`loginctl -i`). Older elogind let root through.
-- **No user service manager.** `slinit-logind` answers the
-  `org.freedesktop.systemd1` calls desktops make at session start, but
-  starts no units; lingering only exempts a user from `RemoveIPC`.
+- **The user service manager is slinit's.** Since 4.8.0 `slinit-logind`
+  starts the slinit service `user-manager@<uid>` at a user's first
+  session, where the system provides the `user-manager` template, and
+  stops it `UserStopDelaySec=` after the last logout unless the user
+  lingers (a user's JSON record, `stopDelayUSec`, overrides the delay
+  since 4.10.0). It still answers the `org.freedesktop.systemd1` calls
+  desktops make at session start without starting units. (This page
+  said, until 4.10.0, that there was no user service manager and that
+  `UserStopDelaySec=` was not supported; both were out of date since
+  4.8.0.)
+- **Lingering does not exempt a user from `KillUserProcesses=yes`**, as
+  in systemd. elogind exempts lingering users, so a tmux or screen that
+  survived logout there is ended here; exempt the user with
+  `KillExcludeUsers=`, or `"killProcesses": false` in their record.
 
 ## Not supported
 
@@ -74,7 +86,6 @@ These are choices, each explained where the setting is documented.
 | `SuspendByUsing=`, `HibernateByUsing=` (elogind) | the kernel write happens in PID 1, bracketed by the hooks; a hook can run anything first |
 | `AllowSuspendInterrupts=`, `AllowPowerOffInterrupts=` and the `Broadcast*` keys (elogind) | a hook cannot cancel a sleep or a shutdown: an inhibitor lock is the interface for that |
 | `AttachDevice`, `FlushDevices` | multi-seat assignment is not implemented; every device belongs to `seat0` |
-| `UserStopDelaySec=` | there is no per-user manager to stop |
 
 ## Checking the switch worked
 
