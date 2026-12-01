@@ -1,5 +1,12 @@
 # slinit
 
+[![Tests](https://github.com/sunlightlinux/slinit/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/sunlightlinux/slinit/actions/workflows/tests.yml)
+[![Release](https://img.shields.io/github/v/tag/sunlightlinux/slinit?sort=semver&label=release)](CHANGELOG.md)
+[![Go](https://img.shields.io/github/go-mod/go-version/sunlightlinux/slinit)](go.mod)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
+
+<sub>Part of **[Sunlight Linux](https://github.com/sunlightlinux)** · **slinit** · [slpam](https://github.com/sunlightlinux/slpam) · [slinstaller](https://github.com/sunlightlinux/slinstaller) · [slkernel](https://github.com/sunlightlinux/slkernel) · [slpkgs](https://github.com/sunlightlinux/slpkgs) · [sldocs](https://github.com/sunlightlinux/sldocs) · [slmanifests](https://github.com/sunlightlinux/slmanifests)</sub>
+
 **A service manager and init system for Linux, written in Go.** Runs as
 PID 1 or as an unprivileged per-user service manager, with a
 dinit-compatible configuration format.
@@ -40,7 +47,7 @@ session and seat management, and the `timedate1`, `hostname1` and
 ## Install
 
 ```bash
-go build ./...          # the daemon, slinitctl and 55 companion tools
+go build ./...          # the daemon, slinitctl and 58 companion tools
 make -C lib/slinit-mlock install   # libslinit-mlock.so, needed for `mlockall =`
 ```
 
@@ -52,7 +59,7 @@ Three binaries matter most:
 | `slinitctl` | The control CLI (around 90 verbs, aliases included) |
 | `slinit-runner` | Post-fork exec wrapper; **required** by any service using LSM, seccomp or `restrict-*` (and, with `libslinit-mlock.so` from `lib/slinit-mlock`, by `mlockall`) |
 
-The other 48 are linters, converters from other init systems, drop-in
+The rest are linters, converters from other init systems, drop-in
 clones of OpenRC and systemd utilities, the journal pipeline and the
 container helpers — see [doc/tools.md](doc/tools.md). Every binary has a
 man page under [doc/man](doc/man).
@@ -283,7 +290,7 @@ slinit keeps dinit's service-management design and expresses it in Go:
   connection, with push notifications for state and environment changes
 
 ```
-cmd/              58 directories: 57 Go binaries + a shell resource agent
+cmd/              61 directories: 60 Go binaries + a shell resource agent
 pkg/service/      state machine, service types, the dependency graph
 pkg/config/       dinit-compatible parser and the service loader
 pkg/control/      the binary protocol, server and connections
@@ -291,7 +298,7 @@ pkg/process/      fork/exec, child monitoring, fd handling
 pkg/seccomp/      cBPF compiler, syscall groups, the restrict-* cluster
 pkg/journal/      journal readers, writers and the binary format
 pkg/shutdown/     shutdown sequences, power events, soft-reboot
-doc/man/          59 man pages — the reference for every binary
+doc/man/          62 man pages — the reference for every binary
 tests/            unit, functional (QEMU), acceptance and container suites
 ```
 
@@ -323,10 +330,10 @@ it escalates the shutdown instead.
 | [doc/sd-notify.md](doc/sd-notify.md) | The sd_notify protocol: every key systemd documents and what slinit does with it |
 | [doc/elogind-migration.md](doc/elogind-migration.md) | Replacing elogind with slinit-logind: what carries over, what differs, what is not supported |
 | [doc/configuration.md](doc/configuration.md) | Service examples by shape, directive tables by topic, daemon flags |
-| [doc/tools.md](doc/tools.md) | Index of the 56 companion tools, with usage examples |
+| [doc/tools.md](doc/tools.md) | Index of the companion tools, with usage examples |
 | [doc/features.md](doc/features.md) | Generated list of every accepted directive and opcode, by upstream |
 | [doc/roadmap.md](doc/roadmap.md) | Development history and what is planned |
-| [doc/man/](doc/man) | 54 man pages — one per binary, plus slinit-service(5) |
+| [doc/man/](doc/man) | 62 man pages — one per binary, plus slinit-service(5) |
 | [STABILITY.md](STABILITY.md) | What will not break, and how deprecation works |
 | [CHANGELOG.md](CHANGELOG.md) | Release history, with the reasoning behind each version number |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | How to build, test and submit a change |
@@ -335,8 +342,8 @@ it escalates the shutdown instead.
 ## Testing
 
 ```bash
-go test ./...                             # ~2900 unit tests and benchmarks
-./tests/functional/run-tests.sh           # 344 cases, each in its own QEMU VM
+go test ./...                             # ~4800 unit tests and 35 benchmarks
+./tests/functional/run-tests.sh           # 371 cases, each in its own QEMU VM
 ./tests/functional/selftest.sh            # checks the harness can still fail a case
 ./tests/container/run.sh                  # 35 cases with slinit as a container's PID 1
 ./tests/udev/eudev.sh                     # the udev rules under Void's eudev, in a container
@@ -352,7 +359,7 @@ ACCEPTANCE_HOST=... ACCEPTANCE_PORT=... ACCEPTANCE_USER=root \
   ./tests/performance/ssh/run.sh          # 93 cases; see tests/performance/README.md
 ```
 
-54 fuzz targets in all: 29 under `tests/fuzz`, the rest beside the code
+57 fuzz targets in all: 29 under `tests/fuzz`, the rest beside the code
 they exercise, so `./tests/fuzz` alone does not reach them —
 `grep -rl '^func Fuzz' --include='*_test.go' .` finds every one. CI runs
 the unit, functional, fuzz and performance suites plus a nightly
