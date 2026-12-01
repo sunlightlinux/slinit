@@ -829,9 +829,12 @@ func (s *varlinkServer) dispatch(c *varlinkCall) [][]byte {
 	case sok && c.Oneway:
 		return nil
 	case sok:
+		// The slot is held until the replies are framed too: building
+		// the list shares its strings and is cheap, marshalling it is
+		// what costs memory (inhibitors' Who and Why, escaped).
 		varlinkListSlots <- struct{}{}
+		defer func() { <-varlinkListSlots }()
 		stream, verr = sfn(c)
-		<-varlinkListSlots
 		streaming = true
 		if verr == nil && !c.More && len(stream) != 1 {
 			verr = vlError(vlErrExpectedMore)
@@ -840,7 +843,17 @@ func (s *varlinkServer) dispatch(c *varlinkCall) [][]byte {
 		reply, verr = fn(c)
 	}
 	if verr == nil && streaming {
-		return frameStream(stream, c.More)
+		limit := int64(-1)
+		if c.peer.uid != 0 {
+			limit = s.streamBudgetLeft()
+		}
+		out, ok := frameStream(stream, c.More, limit)
+		if !ok {
+			s.m.dbgf("varlink: list for uid %d pid %d refused: over the %d bytes left for peers that are not root", c.peer.uid, c.peer.pid, limit)
+			b, _ := json.Marshal(vlSystemError(unix.ENOBUFS).frame())
+			return [][]byte{append(b, 0)}
+		}
+		return out
 	}
 	var out map[string]any
 	if verr != nil {
@@ -880,22 +893,57 @@ type vlStreamReply struct {
 // but the last continues, and no reply at all is sent as {}, which is
 // what sd-varlink sends for an empty stream (a reply without
 // parameters, which a client reads as empty ones).
-func frameStream(replies []any, more bool) [][]byte {
+//
+// limit, when not negative, bounds the framed size: past it framing
+// stops and ok is false, so a list too big for a peer's budget costs no
+// more than the budget to find out. HTML characters are not escaped
+// (<, > and & would take six bytes each): this is not HTML.
+func frameStream(replies []any, more bool, limit int64) (out [][]byte, ok bool) {
 	if len(replies) == 0 {
-		return [][]byte{[]byte("{}\x00")}
+		return [][]byte{[]byte("{}\x00")}, true
 	}
-	out := make([][]byte, 0, len(replies))
+	out = make([][]byte, 0, len(replies))
+	var total int64
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
 	for i, r := range replies {
-		b, err := json.Marshal(vlStreamReply{Parameters: r, Continues: more && i < len(replies)-1})
-		if err != nil {
+		buf.Reset()
+		if err := enc.Encode(vlStreamReply{Parameters: r, Continues: more && i < len(replies)-1}); err != nil {
 			// The replies are this daemon's own structs; this cannot
 			// happen, and a half stream would be worse than an error.
-			b, _ = json.Marshal(map[string]any{"error": vlErrSystem, "parameters": map[string]any{"errno": int(unix.EIO)}})
-			return [][]byte{append(b, 0)}
+			b, _ := json.Marshal(map[string]any{"error": vlErrSystem, "parameters": map[string]any{"errno": int(unix.EIO)}})
+			return [][]byte{append(b, 0)}, true
 		}
-		out = append(out, append(b, 0))
+		b := buf.Bytes()
+		b = b[:len(b)-1] // Encode ends with a newline
+		total += int64(len(b)) + 1
+		if limit >= 0 && total > limit {
+			return nil, false
+		}
+		f := make([]byte, len(b)+1)
+		copy(f, b)
+		out = append(out, f)
 	}
-	return out
+	return out, true
+}
+
+// streamBudgetLeft is how much one list for a peer that is not root may
+// take: what the replies not yet written leave of varlinkStreamBudget,
+// and at most a slot's share of it (8 MiB, some ten thousand sessions).
+func (s *varlinkServer) streamBudgetLeft() int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	left := varlinkStreamBudget - s.streamBytes
+	// A share of the budget per build slot: the slots frame at the same
+	// time, and what they frame is held until it is written or refused.
+	if share := varlinkStreamBudget / int64(cap(varlinkListSlots)); left > share {
+		left = share
+	}
+	if left < 0 {
+		left = 0
+	}
+	return left
 }
 
 // unknownMethod: InterfaceNotFound for an interface this server does not

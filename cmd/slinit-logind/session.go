@@ -74,6 +74,23 @@ type SessionRecord struct {
 	// ExtraDeviceAccess are the udev "xaccess-<ID>" tag IDs the session
 	// asked for over Varlink (varlinklogin.go); D-Bus has no way to.
 	ExtraDeviceAccess []string `json:"extra_device_access,omitempty"`
+	// LeaderPIDFDID is the leader's pidfd inode when the session was
+	// made: the process, where LeaderPID is only its number, which a
+	// reaped leader frees. 0 where pidfds are not on pidfs.
+	LeaderPIDFDID uint64 `json:"leader_pidfd_id,omitempty"`
+}
+
+// leaderPIDFDID is the pidfd inode of rec's leader: the one recorded at
+// creation, and nothing once that process is gone (another process may
+// hold the number by now, and its inode would name the wrong process to
+// a client that pins by it). A record from before it was recorded is
+// asked the kernel now, as it was.
+func (rec *SessionRecord) leaderPIDFDID() uint64 {
+	now := pidfdID(rec.LeaderPID)
+	if rec.LeaderPIDFDID == 0 || now == rec.LeaderPIDFDID {
+		return now
+	}
+	return 0
 }
 
 // UserRecord is /run/slinit-logind/users/<uid>.json.
@@ -573,6 +590,7 @@ func (m *manager) createSession(req sessionRequest) (SessionRecord, *dbus.Error)
 		CreatedAt:   time.Now().UTC().Format(time.RFC3339),
 
 		ExtraDeviceAccess: req.ExtraDeviceAccess,
+		LeaderPIDFDID:     pidfdID(pid),
 	}
 	if !limits.empty() {
 		if limits.RuntimeMaxUSec != nil {

@@ -114,6 +114,9 @@ type inhibitor struct {
 	Mode string // "block" or "delay"
 	UID  uint32
 	PID  uint32
+	// PIDFDID is the taker's pidfd inode when the lock was taken
+	// (SessionRecord.LeaderPIDFDID says why).
+	PIDFDID uint64
 	// Since is when the lock was taken (Varlink ListInhibitors).
 	Since time.Time
 
@@ -173,7 +176,7 @@ func (r *inhibitRegistry) add(what, who, why, mode string, uid, pid uint32) (*os
 	r.next++
 	in := &inhibitor{
 		ID: r.next, What: what, Who: who, Why: why, Mode: mode,
-		UID: uid, PID: pid, Since: time.Now(), ourEnd: ourEnd,
+		UID: uid, PID: pid, PIDFDID: pidfdID(pid), Since: time.Now(), ourEnd: ourEnd,
 	}
 	r.m[in.ID] = in
 	r.mu.Unlock()

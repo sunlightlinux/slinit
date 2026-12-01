@@ -181,12 +181,21 @@ func createdStamp(createdAt string) *vlTimestamp {
 // process is a ProcessId for pid, with the pidfd inode and the boot ID
 // where pidfs gives one, as json_variant_new_pidref writes it. nil for
 // no pid.
-func (x *vlListCtx) process(pid uint32) *vlProcess {
+//
+// recorded is the pidfd inode noted when the session or lock was made
+// (0 for none): the inode is given only while the process holding pid is
+// still that one, so a reused pid is never named by another process's
+// inode, which a client pinning by it would trust.
+func (x *vlListCtx) process(pid uint32, recorded uint64) *vlProcess {
 	if pid == 0 {
 		return nil
 	}
 	p := &vlProcess{PID: pid}
-	if p.PidfdID = pidfdID(pid); p.PidfdID != 0 {
+	p.PidfdID = pidfdID(pid)
+	if recorded != 0 && p.PidfdID != recorded {
+		p.PidfdID = 0
+	}
+	if p.PidfdID != 0 {
 		if !x.booted {
 			x.bootID, _ = localBootID()
 			x.booted = true
@@ -238,7 +247,7 @@ func (x *vlListCtx) session(rec SessionRecord) vlSession {
 	return vlSession{
 		Context: vlSessionContext{
 			UID:               rec.UserID,
-			PID:               x.process(rec.LeaderPID),
+			PID:               x.process(rec.LeaderPID, rec.LeaderPIDFDID),
 			Type:              enumForVarlink(typ),
 			Class:             enumForVarlink(class),
 			Service:           rec.Service,
@@ -353,7 +362,7 @@ func (x *vlListCtx) inhibitor(in *inhibitor) vlInhibitor {
 			UID:  in.UID,
 		},
 		Runtime: vlInhibitorRuntime{
-			PID:   x.process(in.PID),
+			PID:   x.process(in.PID, in.PIDFDID),
 			Since: vlStamp(in.Since, x.now),
 		},
 	}
@@ -378,22 +387,38 @@ func vlStringParam(name string, v json.RawMessage) (string, *varlinkError) {
 // vlPIDParam reads a nullable ProcessId parameter. A pidfdId or bootId
 // given with it must match the process (processID.pin); a process that
 // does not is no process, and the lookup finds nothing.
-func vlPIDParam(v json.RawMessage) (pid uint32, has, gone bool, verr *varlinkError) {
+//
+// A PID given with its pidfdId or bootId is pinned, and pin is the
+// pidfd (-1 for none), which the caller closes once its lookup by the
+// number is done and checks again with vlStillPinned: the process may
+// have died and its number gone to another in between.
+func vlPIDParam(v json.RawMessage) (pid uint32, has, gone bool, pin int, verr *varlinkError) {
 	p, ok, err := parseProcessID(v)
 	if err != nil {
-		return 0, false, false, vlInvalidParameter("PID")
+		return 0, false, false, -1, vlInvalidParameter("PID")
 	}
 	if !ok {
-		return 0, false, false, nil
+		return 0, false, false, -1, nil
 	}
 	if p.PidfdID != 0 || p.BootID != "" {
 		fd, err := p.pin()
 		if err != nil {
-			return p.PID, true, true, nil
+			return p.PID, true, true, -1, nil
 		}
-		unix.Close(fd)
+		return p.PID, true, false, fd, nil
 	}
-	return p.PID, true, false, nil
+	return p.PID, true, false, -1, nil
+}
+
+// vlStillPinned reports whether the pinned process still holds its pid
+// (no pin: nothing to check), and closes the pin.
+func vlStillPinned(pin int) bool {
+	if pin < 0 {
+		return true
+	}
+	defer unix.Close(pin)
+	_, err := pidFromPidfd(pin)
+	return err == nil
 }
 
 // vlSessionOfPID is the session pid belongs to, by its cgroup and then as
@@ -438,6 +463,8 @@ func (s *varlinkServer) listSessions(c *varlinkCall) ([]any, *varlinkError) {
 	var id string
 	var pid uint32
 	var hasID, hasPID, pidGone bool
+	pin := -1
+	defer func() { vlStillPinned(pin) }()
 	for k, v := range c.Params {
 		var verr *varlinkError
 		switch k {
@@ -445,7 +472,7 @@ func (s *varlinkServer) listSessions(c *varlinkCall) ([]any, *varlinkError) {
 			id, verr = vlStringParam(k, v)
 			hasID = !isJSONNull(v)
 		case "PID":
-			pid, hasPID, pidGone, verr = vlPIDParam(v)
+			pid, hasPID, pidGone, pin, verr = vlPIDParam(v)
 		default:
 			verr = vlInvalidParameter(k)
 		}
@@ -474,6 +501,10 @@ func (s *varlinkServer) listSessions(c *varlinkCall) ([]any, *varlinkError) {
 		if hasPID {
 			if !pidGone {
 				byPID = vlSessionOfPID(pid, recs)
+				if !vlStillPinned(pin) {
+					byPID = ""
+				}
+				pin = -1
 			}
 			if byPID == "" {
 				return nil, noSuch
@@ -506,6 +537,8 @@ func (s *varlinkServer) listSessions(c *varlinkCall) ([]any, *varlinkError) {
 func (s *varlinkServer) listUsers(c *varlinkCall) ([]any, *varlinkError) {
 	var uid, pid uint32
 	var hasUID, hasPID, pidGone bool
+	pin := -1
+	defer func() { vlStillPinned(pin) }()
 	for k, v := range c.Params {
 		var verr *varlinkError
 		switch k {
@@ -520,7 +553,7 @@ func (s *varlinkServer) listUsers(c *varlinkCall) ([]any, *varlinkError) {
 			}
 			uid, hasUID = uint32(n), true
 		case "PID":
-			pid, hasPID, pidGone, verr = vlPIDParam(v)
+			pid, hasPID, pidGone, pin, verr = vlPIDParam(v)
 		default:
 			verr = vlInvalidParameter(k)
 		}
@@ -537,6 +570,10 @@ func (s *varlinkServer) listUsers(c *varlinkCall) ([]any, *varlinkError) {
 			sid := ""
 			if !pidGone {
 				sid = vlSessionOfPID(pid, recs)
+				if !vlStillPinned(pin) {
+					sid = ""
+				}
+				pin = -1
 			}
 			rec, ok := findSession(recs, sid)
 			if !ok || hasUID && rec.UserID != uid {

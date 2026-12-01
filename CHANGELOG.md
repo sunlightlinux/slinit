@@ -103,8 +103,19 @@ verified with `git tag -v`.
   `ReleaseSession` and the List calls, is now limited to 4 KiB messages;
   64 KiB is root's. A user's connection also gets a 16 KiB send buffer:
   a List reply it does not read waited in the kernel, 183 KB per
-  connection with the default, now 28 KB. A user in no session calling
-  `ReleaseSession` made the daemon take the session lock and read every
+  connection with the default, now 28 KB. A third review, of the List
+  calls, showed a user could take a thousand inhibitors with 4 KiB names
+  and reasons and make each 57-byte `ListInhibitors` marshal a 49 MB
+  list before the budget refused it: 16 connections held 1.2 GB of heap,
+  8192 inhibitors 1.7 GB with two. A list is now framed inside its build
+  slot, stops at the budget left (at most a slot's share, 8 MiB, for a
+  peer that is not root) and leaves `<`, `>` and `&` unescaped: 120 and
+  132 MB in the same runs. A session's leader and an inhibitor's taker
+  are listed with the pidfd inode recorded when they were made, and none
+  once that process is gone, rather than whatever process holds the
+  number now; D-Bus `LeaderPIDFDId` likewise. A `PID` filter's pinned
+  process is checked again after the lookup by number. A user in no
+  session calling `ReleaseSession` made the daemon take the session lock and read every
   record per call (lock wait p50 14 ms for `CreateSession` under 16
   such connections); the leader lookup is now skipped for a user with
   no session and made without the lock (p50 under 1 µs). `CreateSession`

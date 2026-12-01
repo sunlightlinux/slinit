@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -361,18 +362,46 @@ func TestVarlinkListInhibitors(t *testing.T) {
 
 // frameStream marks every reply but the last; the empty stream is {}.
 func TestFrameStream(t *testing.T) {
-	got := frameStream([]any{1, 2, 3}, true)
+	got, _ := frameStream([]any{1, 2, 3}, true, -1)
 	want := []string{`{"parameters":1,"continues":true}`, `{"parameters":2,"continues":true}`, `{"parameters":3}`}
 	for i := range want {
 		if string(got[i]) != want[i]+"\x00" {
 			t.Errorf("reply %d: %q, want %q", i, got[i], want[i])
 		}
 	}
-	if got := frameStream([]any{1}, false); len(got) != 1 || string(got[0]) != `{"parameters":1}`+"\x00" {
+	if got, _ := frameStream([]any{1}, false, -1); len(got) != 1 || string(got[0]) != `{"parameters":1}`+"\x00" {
 		t.Errorf("one reply: %q", got)
 	}
-	if got := frameStream(nil, true); len(got) != 1 || string(got[0]) != "{}\x00" {
+	if got, _ := frameStream(nil, true, 0); len(got) != 1 || string(got[0]) != "{}\x00" {
 		t.Errorf("empty: %q", got)
+	}
+	// Not HTML: <, > and & go as they are.
+	if got, _ := frameStream([]any{"<a&b>"}, false, -1); string(got[0]) != `{"parameters":"<a&b>"}`+"\x00" {
+		t.Errorf("escaped: %q", got[0])
+	}
+}
+
+// Framing stops at the limit: a list bigger than a peer's budget costs
+// at most the budget to refuse, not the whole list.
+func TestFrameStreamLimit(t *testing.T) {
+	big := strings.Repeat("x", 1000)
+	replies := make([]any, 1000)
+	for i := range replies {
+		replies[i] = big
+	}
+	if _, ok := frameStream(replies, true, 1<<20); !ok {
+		t.Error("a 1 MB list refused under a 1 MiB+ limit")
+	}
+	if out, ok := frameStream(replies, true, 10_000); ok || out != nil {
+		t.Error("a 1 MB list framed under a 10 kB limit")
+	}
+	var ms0, ms1 runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&ms0)
+	frameStream(replies, true, 10_000)
+	runtime.ReadMemStats(&ms1)
+	if d := ms1.TotalAlloc - ms0.TotalAlloc; d > 200_000 {
+		t.Errorf("refusing at 10 kB allocated %d bytes", d)
 	}
 }
 
@@ -635,21 +664,27 @@ func TestVarlinkStreamBudget(t *testing.T) {
 		t.Skip("the budget is for peers that are not root")
 	}
 	orig := varlinkStreamBudget
-	varlinkStreamBudget = 4 << 20
+	// A slot's share is 3 MiB: one list of some 2.8 MB fits, and four
+	// held leave too little for a fifth.
+	varlinkStreamBudget = 12 << 20
 	t.Cleanup(func() { varlinkStreamBudget = orig })
 	_, path := vlListFixture(t)
-	bigSessions(t, 400) // some 2.8 MB a list: one fits, two do not
+	bigSessions(t, 400)
 
-	stalled, err := net.Dial("unix", path)
-	if err != nil {
-		t.Fatal(err)
+	var held []net.Conn
+	for i := 0; i < 4; i++ {
+		stalled, err := net.Dial("unix", path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, _ := stalled.(*net.UnixConn).SyscallConn()
+		raw.Control(func(fd uintptr) { _ = unix.SetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_RCVBUF, 4096) })
+		if _, err := stalled.Write([]byte(`{"method":"io.systemd.Login.ListSessions","more":true}` + "\x00")); err != nil {
+			t.Fatal(err)
+		}
+		held = append(held, stalled)
 	}
-	raw, _ := stalled.(*net.UnixConn).SyscallConn()
-	raw.Control(func(fd uintptr) { _ = unix.SetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_RCVBUF, 4096) })
-	if _, err := stalled.Write([]byte(`{"method":"io.systemd.Login.ListSessions","more":true}` + "\x00")); err != nil {
-		t.Fatal(err)
-	}
-	time.Sleep(300 * time.Millisecond)
+	time.Sleep(500 * time.Millisecond)
 	v := vlDial(t, path)
 	rs := v.stream("io.systemd.Login.ListSessions", nil, true)
 	if len(rs) != 1 || rs[0]["error"] != vlErrSystem {
@@ -658,8 +693,10 @@ func TestVarlinkStreamBudget(t *testing.T) {
 	if p, _ := rs[0]["parameters"].(map[string]any); p["errno"] != float64(unix.ENOBUFS) {
 		t.Errorf("errno %v", p["errno"])
 	}
-	// The stalled peer gone, its share comes back.
-	stalled.Close()
+	// The stalled peers gone, their share comes back.
+	for _, c := range held {
+		c.Close()
+	}
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		if rs := v.stream("io.systemd.Login.ListSessions", nil, true); len(rs) == 403 {
@@ -670,6 +707,14 @@ func TestVarlinkStreamBudget(t *testing.T) {
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
+	// One list over a slot's share is refused whatever is free, and
+	// framing it stopped at the share.
+	varlinkStreamBudget = 4 << 20
+	if rs := v.stream("io.systemd.Login.ListSessions", nil, true); len(rs) != 1 || rs[0]["error"] != vlErrSystem {
+		t.Errorf("a list over the share: %d replies", len(rs))
+	}
+	varlinkStreamBudget = 12 << 20
+
 	// A single reply is not counted.
 	if _, e := v.call("io.systemd.Login.ListSessions", map[string]any{"Id": "b1"}); e != "" {
 		t.Errorf("one session: %q", e)
@@ -746,4 +791,59 @@ func TestVarlinkUserSendBufferBounded(t *testing.T) {
 		t.Errorf("%d bytes queued for a peer that does not read", queued)
 	}
 	t.Logf("%d bytes queued", queued)
+}
+
+// A pid whose process is no longer the one recorded is not given the
+// new process's pidfd inode: a client pinning by it would trust the
+// wrong process.
+func TestVarlinkListPidfdIDOfRecordedProcessOnly(t *testing.T) {
+	me := uint32(os.Getpid())
+	now := pidfdID(me)
+	if now == 0 {
+		t.Skip("pidfds are not on pidfs here")
+	}
+	x := (&varlinkServer{m: &manager{}}).listCtx()
+	if p := x.process(me, now); p.PidfdID != now {
+		t.Errorf("the recorded process: pidfdId %d, want %d", p.PidfdID, now)
+	}
+	if p := x.process(me, now+1); p.PidfdID != 0 || p.PID != me {
+		t.Errorf("another process on the pid: pidfdId %d", p.PidfdID)
+	}
+	if p := x.process(me, 0); p.PidfdID != now {
+		t.Errorf("nothing recorded (an older record): pidfdId %d, want %d", p.PidfdID, now)
+	}
+	rec := SessionRecord{LeaderPID: me, LeaderPIDFDID: now + 1}
+	if got := rec.leaderPIDFDID(); got != 0 {
+		t.Errorf("D-Bus LeaderPIDFDId of a reused pid: %d", got)
+	}
+	rec.LeaderPIDFDID = now
+	if got := rec.leaderPIDFDID(); got != now {
+		t.Errorf("D-Bus LeaderPIDFDId: %d, want %d", got, now)
+	}
+}
+
+// A process pinned by the PID filter that dies during the lookup does
+// not answer: its number may be another's by then.
+func TestVlStillPinned(t *testing.T) {
+	if !vlStillPinned(-1) {
+		t.Error("no pin")
+	}
+	cmd := exec.Command("sleep", "30")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	fd, err := unix.PidfdOpen(cmd.Process.Pid, 0)
+	if err != nil {
+		cmd.Process.Kill()
+		t.Skip("no pidfd_open")
+	}
+	fd2, _ := unix.Dup(fd)
+	if !vlStillPinned(fd) {
+		t.Error("a live process")
+	}
+	cmd.Process.Kill()
+	cmd.Wait()
+	if vlStillPinned(fd2) {
+		t.Error("a reaped process still pinned")
+	}
 }

@@ -205,7 +205,7 @@ func sessionPropValues(rec SessionRecord) map[string]any {
 		"CanIdle":                classCanIdle(rec.Class),
 		"CanLock":                classCanLock(rec.Class),
 		"TimestampMonotonic":     createdAtMonotonic(rec.CreatedAt),
-		"LeaderPIDFDId":          pidfdID(rec.LeaderPID),
+		"LeaderPIDFDId":          rec.leaderPIDFDID(),
 		"Scope":                  rec.Scope,
 		"Desktop":                rec.Desktop,
 	}
