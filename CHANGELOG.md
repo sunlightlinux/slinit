@@ -83,6 +83,13 @@ verified with `git tag -v`.
 
 ### Fixed
 
+- **slinit-logind: `CreateSession` with PID 0 from a caller whose pid
+  the bus cannot give is refused**, as systemd-logind refuses it. It
+  made a session with no leader: no leader watch ever ended it, and it
+  could still become the seat's active session (what elogind's
+  bc97717cd guards against at activation). pam_elogind.so, which sends
+  PID 0, still gets its sessions. (since 4.10.0)
+
 - **A restarted slinit-logind no longer keeps a session whose leader's
   pid went to another process.** At the start it ended the sessions
   whose leader pid no longer existed and watched the others by pid. A

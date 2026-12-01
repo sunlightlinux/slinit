@@ -280,3 +280,18 @@ func TestRuntimeMaxReArmedFromTheRecord(t *testing.T) {
 		t.Error("a session without a runtime limit was ended")
 	}
 }
+
+// PID 0 asks for the caller; a caller whose pid the bus cannot give gets
+// no session, as systemd-logind refuses it, rather than one with no
+// leader that nothing would ever end.
+func TestCreateSessionRefusesAnUnknownCallerPID(t *testing.T) {
+	m := usersBus(t)
+	before, _ := filepath.Glob(filepath.Join(stateRoot, "sessions", "*"))
+	_, _, _, _, _, _, _, _, err := m.CreateSession(root, 1000, 0, "login", "tty", "user", "", "", 0, "", "", false, "", "", nil)
+	if err == nil || err.Name != "org.freedesktop.DBus.Error.Failed" {
+		t.Fatalf("CreateSession with an unknown caller pid: %v, want Failed", err)
+	}
+	if after, _ := filepath.Glob(filepath.Join(stateRoot, "sessions", "*")); len(after) != len(before) {
+		t.Errorf("sessions %v, before %v", after, before)
+	}
+}

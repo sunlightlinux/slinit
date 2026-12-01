@@ -365,10 +365,17 @@ func (m *manager) createSession(req sessionRequest) (SessionRecord, *dbus.Error)
 	// A round trip to the bus daemon, so not under sessionMu: a daemon
 	// that stopped answering would hold every session operation with it
 	// (busemit.go).
+	// A caller whose pid cannot be learnt gets no session, as
+	// systemd-logind refuses it (bus_query_sender_pidref failing): a
+	// session without a leader is watched by nothing, so nothing would
+	// ever end it, and it could still become the seat's active one.
 	if pid == 0 && req.callerPID != nil {
-		if callerPID, ok := req.callerPID(); ok {
-			pid = callerPID
+		callerPID, ok := req.callerPID()
+		if !ok || callerPID == 0 {
+			return SessionRecord{}, dbus.NewError("org.freedesktop.DBus.Error.Failed",
+				[]any{"Failed to determine the caller's PID"})
 		}
+		pid = callerPID
 	}
 	sessionMu.Lock()
 	defer sessionMu.Unlock()
