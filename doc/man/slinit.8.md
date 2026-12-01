@@ -1106,6 +1106,15 @@ on the console:
 */run/slinit.socket*
 :   Default control socket for system mode.
 
+*/run/slinit-ro.socket*
+:   Read-only socket of the system manager (since 4.12.0), beside the
+    control socket under the same name with *-ro* (*path*.ro when
+    **-p** gives a path not ending in *.socket*). Any local user may
+    connect; it answers only the boot-time report (**slinitctl
+    boot-time**), with PIDs left out, and closes on anything else. At
+    most 16 connections at once, each closed after 5 seconds. A user
+    instance does not open one.
+
 */var/lib/slinit/clock*
 :   Persistent timestamp updated periodically and at shutdown; used
     on the next boot as a clock floor when the RTC has reset.

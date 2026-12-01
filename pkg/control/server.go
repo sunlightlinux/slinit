@@ -124,6 +124,14 @@ type Server struct {
 	// (or a store built with an empty dir) is a valid no-op — every
 	// call site invokes it unconditionally.
 	Pins *persist.PinStore
+
+	// ROSockPath, when set, is the read-only socket any local user may
+	// connect to for the boot-time report (see rosocket.go). Empty
+	// disables it; cmd/slinit sets it for the system manager only.
+	ROSockPath string
+	roListener net.Listener
+	roConns    map[net.Conn]struct{} // guarded by mu
+	roSlots    chan struct{}
 }
 
 // ErrSocketActive means another process answers on the control socket:
@@ -191,6 +199,14 @@ func (s *Server) Start(ctx context.Context) error {
 	go s.acceptLoop(s.listener, s.stopAccept)
 
 	s.logger.Info("Control socket listening on %s", s.sockPath)
+
+	// The read-only socket is a convenience: failing to bind it costs
+	// users their boot-time report, not root its control socket.
+	if s.ROSockPath != "" {
+		if err := s.startReadOnly(s.stopAccept); err != nil {
+			s.logger.Error("Read-only control socket: %v", err)
+		}
+	}
 	return nil
 }
 
@@ -218,6 +234,7 @@ func (s *Server) Stop() error {
 	// net's UnixListener unlinks on Close as well; this does not rely
 	// on it.
 	os.Remove(s.sockPath)
+	s.stopReadOnly()
 
 	// Collect connections under lock, close outside to avoid holding lock during I/O
 	s.mu.Lock()
@@ -307,6 +324,10 @@ func (s *Server) Reopen() error {
 	if s.listener != nil {
 		s.listener.Close()
 	}
+	if s.roListener != nil {
+		s.roListener.Close()
+		s.roListener = nil
+	}
 
 	// Wait for the old acceptLoop goroutine to finish before starting a new one
 	s.acceptWg.Wait()
@@ -336,6 +357,11 @@ func (s *Server) Reopen() error {
 	go s.acceptLoop(listener, stopCh)
 
 	s.logger.Info("Control socket re-opened on %s", s.sockPath)
+	if s.ROSockPath != "" {
+		if err := s.startReadOnly(stopCh); err != nil {
+			s.logger.Error("Read-only control socket: %v", err)
+		}
+	}
 	return nil
 }
 

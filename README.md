@@ -345,7 +345,7 @@ it escalates the shutdown instead.
 go test ./...                             # ~4800 unit tests and 35 benchmarks
 ./tests/functional/run-tests.sh           # 371 cases, each in its own QEMU VM
 ./tests/functional/selftest.sh            # checks the harness can still fail a case
-./tests/container/run.sh                  # 35 cases with slinit as a container's PID 1
+./tests/container/run.sh                  # 36 cases with slinit as a container's PID 1
 ./tests/udev/eudev.sh                     # the udev rules under Void's eudev, in a container
 go test -fuzz=FuzzConfigParse ./tests/fuzz
 ```

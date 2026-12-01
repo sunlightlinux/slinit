@@ -311,6 +311,18 @@ doneFlags:
 	var err error
 	if useCFD {
 		conn, err = connectPassedFD()
+	} else if ro, explicit := readOnlyBootSocket(command, cmdArgs, socketPath, systemMode, userMode); ro != "" {
+		// A user asking how the boot went means the system's boot, as
+		// systemd-analyze time does; --user asks for its own instance.
+		// The system's 0600 socket is closed to them, so it is asked
+		// over its read-only one. A manager without one (older than
+		// this slinitctl) leaves the old answer: the user's instance.
+		conn, err = connectSocket(ro)
+		if err == nil || explicit {
+			sockPath = ro
+		} else {
+			conn, err = connectSocket(sockPath)
+		}
 	} else {
 		conn, err = connectSocket(sockPath)
 	}
@@ -1053,6 +1065,32 @@ func resolveSocketPath(flagValue string, systemMode, userMode bool) string {
 		return defaultUserSocket
 	}
 	return home + "/" + defaultUserSocket
+}
+
+// readOnlyBootSocket returns the system manager's read-only socket when
+// a non-root user runs a boot-time report against the system manager —
+// asked with --system (explicit) or by default — and "" otherwise.
+// Only the reports that need nothing but CmdBootTime qualify; the
+// read-only socket answers nothing else.
+func readOnlyBootSocket(command string, args []string, socketPath string, systemMode, userMode bool) (path string, explicit bool) {
+	if os.Getuid() == 0 || userMode || socketPath != "" ||
+		os.Getenv("DINIT_SOCKET_PATH") != "" || os.Getenv("SLINIT_SOCKET_PATH") != "" {
+		return "", false
+	}
+	switch command {
+	case "boot-time":
+	case "analyze":
+		if len(args) > 0 {
+			switch args[0] {
+			case "time", "blame", "plot":
+			default:
+				return "", false
+			}
+		}
+	default:
+		return "", false
+	}
+	return control.ReadOnlySocketPath(defaultSystemSocket), systemMode
 }
 
 func connectSocket(path string) (net.Conn, error) {

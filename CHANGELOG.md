@@ -24,6 +24,26 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+### Added
+
+- **`slinitctl boot-time` as a normal user reports the system's boot.**
+  It used to fall back to the user's own instance (`user-manager@UID`),
+  whose "boot" took microseconds, because the system's control socket
+  is root's. The system manager now also listens on
+  `/run/slinit-ro.socket` (0666), which answers the version handshake
+  and the boot-time report — PIDs zeroed — and nothing else, served by
+  a loop of its own rather than the main dispatcher, so no command can
+  become reachable there by omission. At most 16 connections, 5 s
+  each, since PID 1 serves it to everyone. `boot-time` and `analyze
+  time|blame|plot` use it for a non-root caller unless `--user`, `-p`
+  or `SLINIT_SOCKET_PATH`/`DINIT_SOCKET_PATH` say otherwise, the way
+  `systemd-analyze time` reads the system manager; against an older
+  manager without the socket they fall back to the user instance as
+  before. `analyze critical-chain` and `dot` need the dependency graph,
+  which the socket does not give, and stay with the user's instance.
+  A user instance opens no such socket. Container case 36 runs it as
+  nobody against slinit as a container's PID 1.
+
 ## [4.11.0] — 2026-12-01
 
 **slinit-logind serves systemd's Varlink login interface, grants a

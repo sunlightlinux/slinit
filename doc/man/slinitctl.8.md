@@ -580,6 +580,16 @@ the service's process group, systemctl's *\--kill-whom=all*;
     carries no kernel figure, and the output says so rather than
     substituting the uptime.
 
+    Run by a user other than root (since 4.12.0), **boot-time** and
+    **analyze** *time*, *blame* and *plot* report the system's boot, as
+    `systemd-analyze time` does, not the user's own instance; **\--user** asks for that one. The system manager's
+    control socket is root's alone, so they ask over its read-only
+    socket, */run/slinit-ro.socket*, which answers this report and
+    nothing else, with the PIDs left out. A system manager too old to
+    have that socket leaves the report to the user's instance, as
+    before. *critical-chain* and *dot* need the dependency graph as well,
+    which that socket does not give, and stay with the user's instance.
+
 **catlog** [**\--clear**] *service*
 :   Print *service*'s in-memory log buffer. **\--clear** truncates the
     buffer after printing. The reply is one protocol packet, so at most

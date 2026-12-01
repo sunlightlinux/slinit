@@ -1,0 +1,47 @@
+package main
+
+import (
+	"os"
+	"testing"
+)
+
+// A non-root boot-time report goes to the system manager's read-only
+// socket unless --user, a socket path or the env names another target.
+func TestReadOnlyBootSocket(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root always uses the system's main socket")
+	}
+	t.Setenv("DINIT_SOCKET_PATH", "")
+	t.Setenv("SLINIT_SOCKET_PATH", "")
+	const ro = "/run/slinit-ro.socket"
+	for _, c := range []struct {
+		cmd      string
+		args     []string
+		sock     string
+		sys, usr bool
+		want     string
+		explicit bool
+	}{
+		{cmd: "boot-time", want: ro},
+		{cmd: "boot-time", sys: true, want: ro, explicit: true},
+		{cmd: "analyze", want: ro},
+		{cmd: "analyze", args: []string{"blame"}, want: ro},
+		{cmd: "analyze", args: []string{"critical-chain", "x"}},
+		{cmd: "analyze", args: []string{"plot"}, want: ro},
+		{cmd: "analyze", args: []string{"dot"}},
+		{cmd: "boot-time", usr: true},
+		{cmd: "boot-time", sock: "/tmp/x"},
+		{cmd: "list"},
+		{cmd: "status", args: []string{"boot"}},
+	} {
+		got, explicit := readOnlyBootSocket(c.cmd, c.args, c.sock, c.sys, c.usr)
+		if got != c.want || explicit != c.explicit {
+			t.Errorf("%s %v sock=%q sys=%v usr=%v: got (%q, %v), want (%q, %v)",
+				c.cmd, c.args, c.sock, c.sys, c.usr, got, explicit, c.want, c.explicit)
+		}
+	}
+	t.Setenv("SLINIT_SOCKET_PATH", "/tmp/y")
+	if got, _ := readOnlyBootSocket("boot-time", nil, "", false, false); got != "" {
+		t.Errorf("SLINIT_SOCKET_PATH set: got %q, want the env's socket", got)
+	}
+}

@@ -1,0 +1,198 @@
+package control
+
+import (
+	"context"
+	"net"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/sunlightlinux/slinit/pkg/logging"
+	"github.com/sunlightlinux/slinit/pkg/service"
+)
+
+func TestReadOnlySocketPath(t *testing.T) {
+	for in, want := range map[string]string{
+		"/run/slinit.socket": "/run/slinit-ro.socket",
+		"/tmp/ctl":           "/tmp/ctl.ro",
+	} {
+		if got := ReadOnlySocketPath(in); got != want {
+			t.Errorf("ReadOnlySocketPath(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func setupROServer(t *testing.T) (*Server, *service.ServiceSet, string) {
+	t.Helper()
+	dir := t.TempDir()
+	sock := filepath.Join(dir, "ctl.socket")
+	ss := service.NewServiceSet(&testLogger{})
+	s := NewServer(ss, sock, logging.New(logging.LevelError))
+	s.ROSockPath = ReadOnlySocketPath(sock)
+	if err := s.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Stop() })
+	return s, ss, s.ROSockPath
+}
+
+// A user reads the boot report, without the PIDs.
+func TestReadOnlySocketBootTime(t *testing.T) {
+	_, ss, ro := setupROServer(t)
+
+	fi, err := os.Stat(ro)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi.Mode().Perm() != 0o666 || fi.Mode()&os.ModeSocket == 0 {
+		t.Errorf("read-only socket mode %v, want a 0666 socket", fi.Mode())
+	}
+
+	svc := service.NewProcessService(ss, "sleeper")
+	svc.SetCommand([]string{"/bin/sleep", "60"})
+	ss.AddService(svc)
+	ss.StartService(svc)
+	deadline := time.Now().Add(3 * time.Second)
+	for svc.State() != service.StateStarted && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if svc.PID() <= 0 {
+		t.Fatalf("sleeper not running (state %v)", svc.State())
+	}
+	t.Cleanup(func() { ss.StopService(svc) })
+
+	conn := connectTest(t, ro)
+	defer conn.Close()
+	if err := WritePacket(conn, CmdQueryVersion, nil); err != nil {
+		t.Fatal(err)
+	}
+	if rply, _ := readReply(t, conn); rply != RplyCPVersion {
+		t.Fatalf("version reply %d, want RplyCPVersion", rply)
+	}
+	if err := WritePacket(conn, CmdBootTime, nil); err != nil {
+		t.Fatal(err)
+	}
+	rply, payload := readReply(t, conn)
+	if rply != RplyBootTime {
+		t.Fatalf("boot-time reply %d, want RplyBootTime", rply)
+	}
+	info, err := DecodeBootTime(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, e := range info.Services {
+		if e.Name == "sleeper" {
+			found = true
+			if e.PID != 0 {
+				t.Errorf("read-only reply carries PID %d", e.PID)
+			}
+			if e.StartupNs <= 0 {
+				t.Errorf("startup time missing: %d", e.StartupNs)
+			}
+		}
+	}
+	if !found {
+		t.Error("sleeper missing from the read-only boot report")
+	}
+}
+
+// Nothing outside the read-only list is served: the reply is BadReq,
+// the connection ends, and no hook runs.
+func TestReadOnlySocketRefusesOtherCommands(t *testing.T) {
+	s, _, ro := setupROServer(t)
+	called := make(chan struct{}, 1)
+	s.ShutdownFunc = func(service.ShutdownType, uint8) { called <- struct{}{} }
+
+	for _, cmd := range []uint8{CmdShutdown, CmdListServices, CmdFindService, CmdStartService, CmdSetEnv} {
+		conn := connectTest(t, ro)
+		if err := WritePacket(conn, cmd, []byte{byte(service.ShutdownPoweroff)}); err != nil {
+			t.Fatal(err)
+		}
+		conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+		rply, _, err := ReadPacket(conn)
+		if err != nil || rply != RplyBadReq {
+			t.Errorf("cmd %d: reply %d err %v, want RplyBadReq", cmd, rply, err)
+		}
+		if _, _, err := ReadPacket(conn); err == nil {
+			t.Errorf("cmd %d: connection still open after a refused command", cmd)
+		}
+		conn.Close()
+	}
+	select {
+	case <-called:
+		t.Fatal("shutdown reached the read-only socket's server")
+	default:
+	}
+}
+
+// PID 1 serves the socket to everyone: connections are capped and each
+// one ends on its own.
+func TestReadOnlySocketBounded(t *testing.T) {
+	orig := roConnLifetime
+	roConnLifetime = 300 * time.Millisecond
+	t.Cleanup(func() { roConnLifetime = orig })
+	_, _, ro := setupROServer(t)
+
+	var held []net.Conn
+	for i := 0; i < roMaxConns; i++ {
+		c := connectTest(t, ro)
+		held = append(held, c)
+		// One round trip makes sure the server has taken the slot.
+		if err := WritePacket(c, CmdQueryVersion, nil); err != nil {
+			t.Fatal(err)
+		}
+		if rply, _ := readReply(t, c); rply != RplyCPVersion {
+			t.Fatalf("conn %d: reply %d", i, rply)
+		}
+	}
+	extra := connectTest(t, ro)
+	extra.SetReadDeadline(time.Now().Add(2 * time.Second))
+	WritePacket(extra, CmdQueryVersion, nil)
+	if _, _, err := ReadPacket(extra); err == nil {
+		t.Error("a connection past the cap was served")
+	}
+	extra.Close()
+
+	// The held ones end at their lifetime, freeing the slots.
+	for _, c := range held {
+		c.SetReadDeadline(time.Now().Add(2 * time.Second))
+		if _, _, err := ReadPacket(c); err == nil {
+			t.Error("read-only connection outlived its lifetime")
+		}
+		c.Close()
+	}
+	var ok bool
+	for i := 0; i < 50 && !ok; i++ {
+		c := connectTest(t, ro)
+		c.SetReadDeadline(time.Now().Add(time.Second))
+		WritePacket(c, CmdQueryVersion, nil)
+		rply, _, err := ReadPacket(c)
+		ok = err == nil && rply == RplyCPVersion
+		c.Close()
+		if !ok {
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	if !ok {
+		t.Error("slots not freed after the connections ended")
+	}
+}
+
+// Stop removes the read-only socket too.
+func TestReadOnlySocketStop(t *testing.T) {
+	s, _, ro := setupROServer(t)
+	c := connectTest(t, ro)
+	defer c.Close()
+	done := make(chan struct{})
+	go func() { s.Stop(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Stop waited on an idle read-only connection")
+	}
+	if _, err := os.Lstat(ro); !os.IsNotExist(err) {
+		t.Errorf("read-only socket left behind: %v", err)
+	}
+}

@@ -1761,6 +1761,11 @@ func main() {
 	// use slinitctl itself.
 	ctx := context.Background()
 	ctrlServer := control.NewServer(serviceSet, sock, logger)
+	// Users read the system's boot report (slinitctl boot-time) over a
+	// second, read-only socket; a user instance has no one to serve.
+	if systemMode {
+		ctrlServer.ROSockPath = control.ReadOnlySocketPath(sock)
+	}
 
 	// Wire pin-intent persistence when the operator opted in with
 	// --persist-intent. Empty dir means "disabled" and every hook
