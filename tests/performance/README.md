@@ -90,3 +90,25 @@ after panicking PID 1 on v2.2.6; the gate was retired once both were
 verified on v3.1.1, so they now run with the rest. One case (`810`
 socket-activation-on-demand) is a documented SKIP pending semantics
 review.
+
+## Comparing `slinitctl` start-up between two builds
+
+Every `slinitctl` call starts a new process, so a slower start-up shows
+up in every case of the `ssh/` suite. To compare two builds directly:
+
+- `GODEBUG=inittrace=1 slinitctl --version` gives the cost of each
+  package's init. Its `@` times start at `runtime.main`, so they leave
+  out exec and the runtime's own bootstrap.
+- For the whole call, spawn each binary a few thousand times,
+  alternating between the two, and read the child's user and system
+  CPU from `wait4`. A difference in user time is Go code (init, runtime);
+  one in system time is the kernel.
+- **Turn transparent huge pages off for the children**
+  (`prctl(PR_SET_THP_DISABLE)` in the launcher, inherited across exec)
+  when the host runs THP `always`. There, whether a build's BSS gets a
+  2 MB huge page depends on where the linker happens to put the data
+  segment. That one zero-fill cost ~0.1 ms per call on a build whose
+  user time matched 4.0.6's exactly (2026-12-01, openSUSE host). The
+  Sunlight kernel defaults to THP `madvise`.
+- `strace -T` cannot see this: the extra time is a page fault, not a
+  syscall, and strace's own overhead is larger than the difference.

@@ -36,7 +36,9 @@ verified with `git tag -v`.
   with `GODEBUG=inittrace=1 slinitctl --version`: `pkg/config` init
   0.16 ms / 922 allocations / 176 KB → 0.05 ms / 145 / 55 KB (4.0.6:
   165 allocations); a `--version` call 1.72 → 1.60 ms (4.0.6: 1.45 ms;
-  the rest of the gap is not package init). A test fails on a new
+  user CPU per call now equals 4.0.6's; the rest is a 2 MB huge page
+  the measuring host's THP `always` gave this build's BSS, which the
+  Sunlight kernel's THP `madvise` does not). A test fails on a new
   `func init()` or package-level `regexp.MustCompile` in `pkg/config`.
 
 ## [4.12.0] — 2026-12-01
