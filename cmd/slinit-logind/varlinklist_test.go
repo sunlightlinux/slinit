@@ -866,3 +866,32 @@ func TestVlStillPinned(t *testing.T) {
 		t.Error("a reaped process still pinned")
 	}
 }
+
+// A process in no session (a user's service manager, a nohup'd job) is
+// its own uid's when that user is logged in, as D-Bus GetUserByPID
+// answers; a user who is not gets NoSuchUser.
+func TestVarlinkListUsersByPIDOutsideSessions(t *testing.T) {
+	_, path := vlListFixture(t)
+	cmd := exec.Command("sleep", "30")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cmd.Process.Kill(); cmd.Wait() })
+	v := vlDial(t, path)
+	rs := v.stream("io.systemd.Login.ListUsers", map[string]any{"PID": cmd.Process.Pid}, false)
+	if len(rs) != 1 || rs[0]["error"] != nil {
+		t.Fatalf("a logged-in user's process outside sessions: %v", rs)
+	}
+	p, _ := rs[0]["parameters"].(map[string]any)
+	ctx, _ := p["context"].(map[string]any)
+	if ctx["UID"] != float64(os.Getuid()) {
+		t.Errorf("UID %v, want %d (%v)", ctx["UID"], os.Getuid(), rs[0])
+	}
+	// That user not logged in: none.
+	if err := os.Remove(userFile(uint32(os.Getuid()))); err != nil {
+		t.Fatal(err)
+	}
+	if rs := v.stream("io.systemd.Login.ListUsers", map[string]any{"PID": cmd.Process.Pid}, false); len(rs) != 1 || rs[0]["error"] != "io.systemd.Login.NoSuchUser" {
+		t.Errorf("a user not logged in: %v", rs)
+	}
+}

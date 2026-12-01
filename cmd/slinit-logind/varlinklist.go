@@ -567,19 +567,26 @@ func (s *varlinkServer) listUsers(c *varlinkCall) ([]any, *varlinkError) {
 	if hasUID || hasPID {
 		noSuch := vlError("io.systemd.Login.NoSuchUser")
 		if hasPID {
-			sid := ""
+			// The user of the pid's session; for a process in none (a
+			// user's service manager, a nohup'd job), the process's own
+			// uid when that user is logged in, as D-Bus GetUserByPID
+			// answers. systemd asks the cgroup's owner.
+			owner, found := uint32(0), false
 			if !pidGone {
-				sid = vlSessionOfPID(pid, recs)
+				if rec, ok := findSession(recs, vlSessionOfPID(pid, recs)); ok {
+					owner, found = rec.UserID, true
+				} else if u, ok := procUID(pid); ok && fileExists(userFile(u)) {
+					owner, found = u, true
+				}
 				if !vlStillPinned(pin) {
-					sid = ""
+					found = false
 				}
 				pin = -1
 			}
-			rec, ok := findSession(recs, sid)
-			if !ok || hasUID && rec.UserID != uid {
+			if !found || hasUID && owner != uid {
 				return nil, noSuch
 			}
-			uid = rec.UserID
+			uid = owner
 		}
 		for _, u := range users {
 			if u.UID == uid {

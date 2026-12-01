@@ -1209,7 +1209,8 @@ the limits are:
     a user's *Service*; a session's *State* is *active* or *online*, a
     seat's *CanTTY* and *CanGraphical* are always true (as on D-Bus), and
     *ListUsers* by *PID* finds the user through the process's session,
-    not, as systemd, through its cgroup's owner.
+    or, for a process in none, by its own uid when that user is logged
+    in, as D-Bus *GetUserByPID* does; systemd asks the cgroup's owner.
 
 *org.varlink.service.GetInfo*, *GetInterfaceDescription*
 :   So **varlinkctl info** and **varlinkctl introspect** work. The
