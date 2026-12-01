@@ -1076,7 +1076,13 @@ Since 4.10.0 the daemon also serves systemd's Varlink interface
 registers a session there first and falls back to D-Bus only when it
 cannot connect, and pam_slinit.so does the same. A login that goes this
 way has no dbus-daemon in its path, so a bus daemon that hangs no longer
-holds up *pam_open_session*. The socket is not served in **--user** mode;
+holds up *pam_open_session*. systemd 262's own *pam_systemd.so* was run
+against it (2026-12-01, in a user and mount namespace): it registered
+and released its sessions over Varlink alone, with no call on the bus,
+for root's and a user's console, remote and *ExtraDeviceAccess* logins.
+One difference remains: systemd-logind keeps a released session listed
+as *closing* for 20 seconds and until its scope is empty, this daemon
+ends it at once (over D-Bus as well). The socket is not served in **--user** mode;
 a stale one is replaced at start, and it is removed on a clean exit.
 */run/systemd* is made if missing; the daemon serves nothing there unless
 it is a real directory (not a symlink) of root's that group and others
