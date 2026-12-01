@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/sunlightlinux/slinit/pkg/bpfdev"
+	"github.com/sunlightlinux/slinit/pkg/bpfbind"
 	"github.com/sunlightlinux/slinit/pkg/bpfip"
 	"github.com/sunlightlinux/slinit/pkg/features"
 	"github.com/sunlightlinux/slinit/pkg/journal"
@@ -121,6 +122,10 @@ type ServiceDescription struct {
 	NamespaceIPC    bool // CLONE_NEWIPC
 	NamespaceUser   bool // CLONE_NEWUSER
 	NamespaceCgroup bool // CLONE_NEWCGROUP
+
+	// PrivatePIDs is private-pids, systemd's PrivatePIDs=: a PID
+	// namespace and a /proc that shows only its processes.
+	PrivatePIDs bool
 
 	// User namespace UID/GID mappings (container:host:size format)
 	NamespaceUidMap []IDMapping
@@ -501,6 +506,15 @@ type ServiceDescription struct {
 	// /sys/fs/cgroup/<Slice>/<name>. Cheap way to get cumulative limits
 	// across a family of services without touching each config.
 	Slice string
+	// MountAPIVFS is mount-api-vfs, systemd's MountAPIVFS=: with chroot,
+	// /proc, /dev, /sys and a private /run in the jail.
+	MountAPIVFS bool
+
+	// DelegateSubgroup is delegate-subgroup, systemd's DelegateSubgroup=:
+	// with Delegate, the child of the service's cgroup its main process
+	// starts in.
+	DelegateSubgroup string
+
 	// Delegate hands the service's cgroup subtree to the service itself,
 	// for payloads that manage cgroups (container runtimes, worker pools,
 	// nested managers). DelegateControllers narrows it to named
@@ -702,6 +716,11 @@ type ServiceDescription struct {
 	// one value per line.
 	IPAddressAllow []string
 	IPAddressDeny  []string
+	// SocketBindAllow / SocketBindDeny: the cgroup bind filter
+	// (pkg/bpfbind), one rule per line.
+	SocketBindAllow []string
+	SocketBindDeny  []string
+
 	ProtectSystem  string
 	ReadOnlyPaths  []string
 	ReadWritePaths []string
@@ -1656,6 +1675,12 @@ func applySetting(desc *ServiceDescription, setting, value string, op OperatorTy
 		return setPrivilegedCommand(&desc.PreStopHook, &desc.Privileged.PreStop, setting, value, op, serviceArg)
 	case "chroot":
 		desc.Chroot = expandEnvVars(value, serviceArg)
+	case "mount-api-vfs":
+		b, err := parseBool(value)
+		if err != nil {
+			return fmt.Errorf("mount-api-vfs: %w", err)
+		}
+		desc.MountAPIVFS = b
 	case "lock-file":
 		desc.LockFile = expandEnvVars(value, serviceArg)
 	case "new-session":
@@ -1676,6 +1701,12 @@ func applySetting(desc *ServiceDescription, setting, value string, op OperatorTy
 			return err
 		}
 		desc.NamespacePID = b
+	case "private-pids":
+		b, err := parseBool(value)
+		if err != nil {
+			return fmt.Errorf("private-pids: %w", err)
+		}
+		desc.PrivatePIDs = b
 	case "namespace-mount":
 		b, err := parseBool(value)
 		if err != nil {
@@ -2918,6 +2949,25 @@ func applySetting(desc *ServiceDescription, setting, value string, op OperatorTy
 			return fmt.Errorf("%s: %w", setting, err)
 		}
 		*list = append(*list, v)
+	case "socket-bind-allow", "socket-bind-deny":
+		// One rule per line, each adding, as SocketBindAllow=; an empty
+		// value clears.
+		list := &desc.SocketBindAllow
+		if setting == "socket-bind-deny" {
+			list = &desc.SocketBindDeny
+		}
+		v := strings.TrimSpace(value)
+		if v == "" {
+			*list = nil
+			break
+		}
+		if _, err := bpfbind.Parse(v); err != nil {
+			return fmt.Errorf("%s: %w", setting, err)
+		}
+		if len(*list) >= bpfbind.MaxRules {
+			return fmt.Errorf("%s: more than %d rules", setting, bpfbind.MaxRules)
+		}
+		*list = append(*list, v)
 	case "device-allow":
 		// One entry per line, each adding to the list, as DeviceAllow=;
 		// an empty value clears it.
@@ -3673,6 +3723,14 @@ func applySetting(desc *ServiceDescription, setting, value string, op OperatorTy
 			desc.Delegate = true
 			desc.DelegateControllers = ctrls
 		}
+
+	case "delegate-subgroup":
+		v := strings.TrimSpace(value)
+		if v != "" && !process.ValidSubgroupName(v) {
+			return fmt.Errorf("delegate-subgroup: %q is not a cgroup name of its own (no '/', no leading '_' or '.', "+
+				"not a kernel file such as cgroup.procs or memory.max)", v)
+		}
+		desc.DelegateSubgroup = v
 
 	case "slice":
 		// Systemd-style hierarchical grouping. Value is a bare name

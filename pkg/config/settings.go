@@ -192,6 +192,8 @@ var KnownSettings = map[string]OperatorType{
 	"slice":         OpEquals,
 	"delegate":      OpEquals,
 	"run-in-cgroup": OpEquals, // dinit compat alias for cgroup
+	// systemd DelegateSubgroup=; see process.SpawnCgroupPath.
+	"delegate-subgroup": OpEquals,
 
 	// cgroup v2 resource limits
 	"cgroup-memory-max":  OpEquals,
@@ -296,9 +298,11 @@ var KnownSettings = map[string]OperatorType{
 	"env-dir":              OpEquals,
 	"env-generator":        OpEquals,
 	"chroot":               OpEquals,
+	"mount-api-vfs":        OpEquals, // systemd MountAPIVFS=
 	"lock-file":            OpEquals,
 	"new-session":          OpEquals,
 	"namespace-pid":        OpEquals,
+	"private-pids":         OpEquals, // systemd PrivatePIDs=
 	"namespace-mount":      OpEquals,
 	"namespace-net":        OpEquals,
 	"namespace-uts":        OpEquals,
@@ -432,6 +436,8 @@ var KnownSettings = map[string]OperatorType{
 	"device-allow":           OpEquals | OpPlusEqual,
 	"ip-address-allow":       OpEquals | OpPlusEqual,
 	"ip-address-deny":        OpEquals | OpPlusEqual,
+	"socket-bind-allow":      OpEquals | OpPlusEqual,
+	"socket-bind-deny":       OpEquals | OpPlusEqual,
 	"protect-system":         OpEquals,
 	"read-only-paths":        OpEquals | OpPlusEqual,
 	"read-write-paths":       OpEquals | OpPlusEqual,

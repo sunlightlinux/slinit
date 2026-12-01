@@ -66,7 +66,7 @@ PAGES_7 = slinit-resource.7
 PAGES_5 = slinit-service.5
 
 PAGES_1 = slinit-shell-var.1 slinit-svc-value.1 slinit-notify.1 slinit-hostnamectl.1 slinit-timedatectl.1 slinit-localectl.1 slinit-loginctl.1 \
-	slinit-coredumpctl.1 slinit-inhibit.1 slinit-detect-virt.1 slinit-cat.1
+	slinit-coredumpctl.1 slinit-inhibit.1 slinit-detect-virt.1 slinit-cat.1 slinit-escape.1 slinit-delta.1 slinit-ac-power.1
 
 PAGES   = $(PAGES_8) $(PAGES_7) $(PAGES_5) $(PAGES_1)
 

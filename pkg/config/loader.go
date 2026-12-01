@@ -644,6 +644,8 @@ func (dl *DirLoader) updateTypeSpecificFields(svc service.Service, desc *Service
 		s.SetEnvDir(desc.EnvDir)
 		s.SetEnvGenerator(desc.EnvGenerator)
 		s.SetChroot(desc.Chroot)
+		s.Record().SetMountAPIVFS(desc.MountAPIVFS)
+		s.Record().SetPrivatePIDs(desc.PrivatePIDs)
 		s.SetLockFile(desc.LockFile)
 		s.SetNewSession(desc.NewSession)
 		s.SetCloseFDs(desc.CloseStdin, desc.CloseStdout, desc.CloseStderr)
@@ -1345,6 +1347,16 @@ func (dl *DirLoader) validateDesc(name string, desc *ServiceDescription) error {
 	// configuration claimed and did not have. That fails closed now, as
 	// missing confinement does elsewhere.
 	if desc.Type != service.TypeProcess {
+		// The kernel kills a PID namespace when its first process
+		// exits, and a bgprocess's launcher exits by design: its
+		// daemon would die with it. systemd refuses Type=forking too.
+		if desc.PrivatePIDs && desc.Type == service.TypeBGProcess {
+			return &ServiceLoadError{
+				ServiceName: name,
+				Message: "private-pids is not supported for type = bgprocess: the daemon would be " +
+					"killed with its PID namespace when the launcher exits",
+			}
+		}
 		if desc.Chroot != "" {
 			return &ServiceLoadError{
 				ServiceName: name,
@@ -2466,7 +2478,9 @@ func applyToService(svc service.Service, desc *ServiceDescription) {
 	rec.SetSlice(desc.Slice)
 	rec.SetDeviceFilter(desc.DevicePolicy, desc.DeviceAllow)
 	rec.SetIPFilter(desc.IPAddressAllow, desc.IPAddressDeny)
+	rec.SetBindFilter(desc.SocketBindAllow, desc.SocketBindDeny)
 	rec.SetDelegate(desc.Delegate, desc.DelegateControllers)
+	rec.SetDelegateSubgroup(desc.DelegateSubgroup)
 	if desc.Delegate && desc.CgroupPath == "" && desc.Slice == "" {
 		// Only a cgroup of the service's own can be handed over; the
 		// daemon's default one is shared with other services.
@@ -2549,6 +2563,8 @@ func applyToService(svc service.Service, desc *ServiceDescription) {
 
 	// Namespace isolation (Linux clone flags)
 	var cloneflags uintptr
+	// private-pids adds CLONE_NEWPID at exec, for the main process
+	// only (process.StartProcess).
 	if desc.NamespacePID {
 		cloneflags |= syscall.CLONE_NEWPID
 	}
@@ -3281,11 +3297,12 @@ func cgroupFilterProblem(desc *ServiceDescription) string {
 	return ""
 }
 
-// hasCgroupFilter reports whether desc attaches a device or IP filter
+// hasCgroupFilter reports whether desc attaches a device, IP or bind filter
 // (device-policy = auto with nothing allowed attaches none).
 func hasCgroupFilter(desc *ServiceDescription) bool {
 	return (desc.DevicePolicy != "" && desc.DevicePolicy != "auto") || len(desc.DeviceAllow) > 0 ||
-		len(desc.IPAddressAllow) > 0 || len(desc.IPAddressDeny) > 0
+		len(desc.IPAddressAllow) > 0 || len(desc.IPAddressDeny) > 0 ||
+		len(desc.SocketBindAllow) > 0 || len(desc.SocketBindDeny) > 0
 }
 
 // cgroupFilterShared refuses a filter on an explicit cgroup that holds

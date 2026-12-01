@@ -209,9 +209,15 @@ type ExecParams struct {
 	// fork (ipfilter.go). Both empty: no filter.
 	IPAddressAllow []string
 	IPAddressDeny  []string
-	// DetachDeviceFilter / DetachIPFilter: none is configured, but one
-	// may be attached from an earlier start; take it away.
-	DetachDeviceFilter, DetachIPFilter bool
+	// SocketBindAllow / SocketBindDeny are socket-bind-allow / -deny,
+	// one rule per entry: the bind filter attached to CgroupPath before
+	// the fork (bindfilter.go). Both empty: no filter.
+	SocketBindAllow []string
+	SocketBindDeny  []string
+	// DetachDeviceFilter / DetachIPFilter / DetachBindFilter: none is
+	// configured, but one may be attached from an earlier start; take it
+	// away.
+	DetachDeviceFilter, DetachIPFilter, DetachBindFilter bool
 
 	// CgroupSettings are key-value pairs written to the cgroup directory
 	// before moving the child process into it. Each entry is {file, value},
@@ -233,6 +239,29 @@ type ExecParams struct {
 	// See DelegateCgroup for the two kernel rules this has to respect.
 	Delegate            bool
 	DelegateControllers []string
+
+	// PrivatePIDs is private-pids (PrivatePIDs=): with CLONE_NEWPID in
+	// Cloneflags, the runner mounts a /proc of the new PID namespace, in
+	// a mount namespace of its own (in the jail with Chroot).
+	PrivatePIDs bool
+
+	// MountAPIVFS is mount-api-vfs (MountAPIVFS=): with Chroot, the
+	// runner mounts /proc, /dev, /sys and a private /run in the jail, in a
+	// mount namespace of its own, before it enters it.
+	MountAPIVFS bool
+
+	// DelegateSubgroup is delegate-subgroup (DelegateSubgroup=): with
+	// Delegate, the main process starts in this child of CgroupPath, so
+	// the delegated cgroup holds no process and its payload can enable
+	// controllers for its children (cgroup v2's "no inner processes").
+	DelegateSubgroup string
+
+	// ControlProcess marks a command run beside the service's process
+	// (stop-command, reload-command). With Delegate it starts in the
+	// ".control" child of CgroupPath, as systemd's control processes do:
+	// by then the payload may have made the delegated cgroup an inner
+	// node, where the kernel refuses a process. See SpawnCgroupPath.
+	ControlProcess bool
 
 	// NoNewPrivs sets PR_SET_NO_NEW_PRIVS on the child process.
 	NoNewPrivs bool
@@ -570,6 +599,7 @@ func (p *ExecParams) FullyPrivileged() {
 	p.AmbientCaps, p.BoundingCaps, p.Securebits = nil, nil, 0
 	p.AppArmorProfile, p.SELinuxContext, p.SMACKProcessLabel = "", "", ""
 	p.Cloneflags, p.UidMappings, p.GidMappings = 0, nil, nil
+	p.PrivatePIDs = false
 	p.PrivateTmp, p.ProtectSystem, p.ProtectHome = false, "", ""
 	p.PrivateDevices = false
 	p.ReadOnlyPaths, p.ReadWritePaths, p.InaccessiblePaths = nil, nil, nil

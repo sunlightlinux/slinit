@@ -280,6 +280,11 @@ func main() {
 		warnings += checkReloadNotify(desc, name)
 		warnings += checkJobTimeoutAction(desc, name)
 		warnings += checkReloadPost(desc, name)
+		warnings += checkDelegateSubgroup(desc, name)
+		if desc.MountAPIVFS && desc.Chroot == "" {
+			fmt.Fprintf(os.Stderr, "  WARNING [%s]: mount-api-vfs does nothing without chroot\n", name)
+			warnings++
+		}
 		warnings += checkPressureExport(desc, name)
 		warnings += checkNoExec(desc, name)
 		warnings += checkNetnsSockets(desc, name)
@@ -884,6 +889,18 @@ func checkReloadNotify(desc *config.ServiceDescription, name string) int {
 	}
 	fmt.Fprintf(os.Stderr, "  WARNING [%s]: reload-notify is set, but there is no reload-signal or "+
 		"reload-command to ask the service to reload\n", name)
+	return 1
+}
+
+// checkDelegateSubgroup warns about a delegate-subgroup that does
+// nothing: without delegate the main process starts in the service's
+// cgroup, as systemd ignores DelegateSubgroup= without Delegate=.
+func checkDelegateSubgroup(desc *config.ServiceDescription, name string) int {
+	if desc.DelegateSubgroup == "" || desc.Delegate {
+		return 0
+	}
+	fmt.Fprintf(os.Stderr, "  WARNING [%s]: delegate-subgroup = %s does nothing without delegate\n",
+		name, desc.DelegateSubgroup)
 	return 1
 }
 

@@ -455,6 +455,18 @@ what tells you the oldest slinit your configuration will run on. See
     jail's, and the service refuses to load. With a sandbox option set,
     the jail is entered by slinit-runner, after its own setup.
 
+**mount-api-vfs**=*yes*|*no* (since 4.10.0)
+:   With **chroot**, mount the API file systems in the jail before the
+    service enters it: a procfs of its own on */proc*, the host's */dev*
+    and */sys* bound in, and an empty tmpfs on */run* (size 20%, as
+    systemd's), all in a mount namespace of the service's own, so the
+    host sees none of them: systemd's **MountAPIVFS=**. The mount points
+    are created when missing; one that is a symbolic link is refused, so
+    a user who can write the jail cannot make a mount land on a host
+    directory. Without **chroot** it does nothing (**slinit-check**
+    warns). Defaults to *no*; the unit converter turns it on for a unit
+    with **RootDirectory=**, as systemd does.
+
 **new-session**=*yes*|*no*
 :   Place the service in a new POSIX session (`setsid`).
 
@@ -1909,6 +1921,27 @@ before exec'ing the service. The host filesystem is untouched.
 :   The addresses dropped unless **ip-address-allow** lists them; see
     there. systemd's **IPAddressDeny=**.
 
+**socket-bind-allow**=*rule* (since 4.10.0)
+:   A cgroup bind filter: two eBPF programs (cgroup/bind4, cgroup/bind6)
+    on the service's cgroup judge each **bind**(2) of its processes. A
+    bind an allow rule matches goes through; otherwise one a deny rule
+    matches fails with EPERM; otherwise it goes through. *rule* is
+    [*ipv4*|*ipv6*:][*tcp*|*udp*:][*port*[-*port*]] or *any*, each part
+    optional: `socket-bind-allow = tcp:8080` with `socket-bind-deny =
+    any` lets the service listen on TCP port 8080 and nothing else. A
+    rule without ports matches every port, 0 (an ephemeral one) too.
+    One rule per line, each adding (**+=** too), an empty value clears;
+    at most 128 per list. The filter follows the process, not its
+    network namespace. Attached, replaced and detached as
+    **ip-address-allow**'s, with the same need for a cgroup of the
+    service's own and the same failure when it cannot be attached.
+    systemd's **SocketBindAllow=** and **SocketBindDeny=**, with the same
+    decision.
+
+**socket-bind-deny**=*rule* (since 4.10.0)
+:   The binds refused unless **socket-bind-allow** lets them through; see
+    there. systemd's **SocketBindDeny=**.
+
 **device-allow**=*device* [*rwm*] (since 4.1.0)
 :   A device the filter lets through, with the access: **r** read,
     **w** write, **m** mknod; all three when left out. *device* is a node
@@ -2298,7 +2331,26 @@ kernel stacks filters and takes the most restrictive result.
 **namespace-net**=*yes*|*no*, **namespace-uts**=*yes*|*no*,
 **namespace-ipc**=*yes*|*no*, **namespace-user**=*yes*|*no*,
 **namespace-cgroup**=*yes*|*no*
-:   Create the corresponding new namespace before exec.
+:   Create the corresponding new namespace before exec. **namespace-pid**
+    alone leaves the host's */proc* in place, so the service still sees
+    every process there; **private-pids** does not.
+
+**private-pids**=*yes*|*no* (since 4.10.0)
+:   Run the service in a PID namespace of its own, with a */proc* that
+    lists only that namespace's processes: systemd's **PrivatePIDs=**.
+    slinit-runner mounts the new procfs in a mount namespace of the
+    service's own, before the sandbox and the **protect-kernel-\***
+    settings, which then act on it; with **chroot** it is mounted in the
+    jail, as **mount-api-vfs** does. The service's process is PID 1 of
+    the namespace, so, as under systemd, a SIGTERM it has no handler for
+    is ignored and a stop falls through to SIGKILL after **stop-timeout**.
+    Control processes (**stop-command**, **reload-command**) stay in
+    slinit's PID namespace, as systemd's do, so *$MAINPID* names the
+    service there.
+    Refused for **type**=*bgprocess*: the kernel kills a PID namespace
+    with its first process, and the launcher exits by design. Needs
+    privilege to mount, so a **slinit --user** service with it fails to
+    start.
 
 **namespace-uid-map**=*inside*:*outside*:*count*, **namespace-gid-map**=*inside*:*outside*:*count*
 :   ID mappings written into */proc/PID/uid_map* and */proc/PID/gid_map*
@@ -2348,6 +2400,14 @@ kernel stacks filters and takes the most restrictive result.
     service's main process is in it, so slinit cannot do this on the
     payload's behalf. This is cgroup v2's "no inner processes" rule and
     delegation is the point at which it becomes the payload's problem.
+    **delegate-subgroup** starts the main process in a child to begin
+    with.
+
+    A **stop-command** or **reload-command** of a delegated service runs
+    in its *.control* child, as systemd runs its control processes (since
+    4.10.0): once the payload has enabled controllers, the service's own
+    cgroup is an inner node, and a process started there was refused by
+    the kernel, so the command never ran.
 
     On stop, a delegated cgroup is reclaimed together with the children
     the payload left behind, deepest first. Each removal is still an
@@ -2355,6 +2415,23 @@ kernel stacks filters and takes the most restrictive result.
     was. Without this a payload that exits untidily would leak one set of
     directories per restart, since an *rmdir* of the parent can never
     succeed again.
+
+**delegate-subgroup**=*name* (since 4.10.0)
+:   With **delegate**, start the main process in the child cgroup *name*
+    of the service's cgroup, which slinit creates and, for a **run-as**
+    service, hands to the user as it does the delegated cgroup: systemd's
+    **DelegateSubgroup=**. The delegated cgroup then holds no process,
+    so the payload can enable controllers for its children at once (a
+    container runtime, a nested manager). Limits and device or IP
+    filters stay on the service's cgroup, which the child inherits. The
+    name must be a cgroup name of its own: no */*, no leading *\_* or
+    *.*, not a file the kernel puts there (*cgroup.procs*,
+    *memory.max*). With **namespace-cgroup** the namespace's root is
+    still the service's cgroup, so the payload can manage what it was
+    given: the process is born there and moved into the subgroup before
+    it runs, as systemd does. **guess-main-pid** looks for the main
+    process in the subgroup. Without **delegate** it does nothing
+    (**slinit-check** warns).
 
 **cgroup-memory-max**=*N*, **cgroup-memory-high**=*N*,
 **cgroup-memory-min**=*N*, **cgroup-memory-low**=*N*,
@@ -3513,9 +3590,16 @@ form):
     kernel argument `systemd.condition_needs_update=` overriding.
 
 **\*-ac-power**[=`yes`|`no`]
-:   Reads `/sys/class/power_supply` to detect AC vs battery. With no
-    power-supply class entries (server / VM) the system is assumed to
-    be on AC.
+:   Whether the machine runs on external power, as systemd's
+    **ConditionACPower=** decides it from `/sys/class/power_supply`: on AC
+    when a supply that is not a battery is online (a USB one only while
+    it draws power, as its type-C port's power role says), on battery
+    when none is and a battery of the machine is discharging, and on AC
+    when neither: a server or VM with no supply, a charged battery. A
+    device's battery (a wireless mouse's, *scope* *Device*) does not
+    count (since 4.10.0; before, any battery present meant "on battery",
+    and only a *Mains* supply meant AC). **slinit-ac-power**(1) answers
+    the same question.
 
 **\*-network-online**[=`yes`|`no`] (since 3.1.6)
 :   At least one non-loopback interface is up and has an IPv4 or IPv6

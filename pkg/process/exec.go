@@ -41,6 +41,16 @@ func StartProcess(params ExecParams) (int, <-chan ChildExit, error) {
 		return 0, nil, &ExecError{Stage: StageDoExec, Err: os.ErrInvalid}
 	}
 
+	// private-pids: the main process only. systemd leaves control
+	// processes in the manager's PID namespace (exec_needs_pid_namespace),
+	// where a reload-command's kill $MAINPID finds the service.
+	if params.ControlProcess {
+		params.PrivatePIDs = false
+	}
+	if params.PrivatePIDs {
+		params.Cloneflags |= syscall.CLONE_NEWPID
+	}
+
 	// Load any service-shipped AppArmor profile into the kernel before
 	// the child starts. This is a kernel-side operation (not per-task),
 	// so the parent does it; a failure aborts the start because a
@@ -658,6 +668,11 @@ func StartProcess(params ExecParams) (int, <-chan ChildExit, error) {
 			return 0, nil, &ExecError{Stage: StageEnterCgroup, Err: err}
 		}
 	}
+	if len(params.SocketBindAllow) > 0 || len(params.SocketBindDeny) > 0 || params.DetachBindFilter {
+		if err := applyBindFilter(params, cgroupFD); err != nil {
+			return 0, nil, &ExecError{Stage: StageEnterCgroup, Err: err}
+		}
+	}
 
 	// Delegation, once the directory exists and before the payload can
 	// look at it. Deliberately after the settings above: slinit's own
@@ -684,6 +699,34 @@ func StartProcess(params ExecParams) (int, <-chan ChildExit, error) {
 			// a payload that expected to manage its own cgroups will fail
 			// in its own way later, and this is the line that explains it.
 			return 0, nil, fmt.Errorf("delegate cgroup %s: %w", params.CgroupPath, err)
+		}
+		// The main process in its delegate-subgroup, a control process
+		// in ".control" (SpawnCgroupPath): made after the delegation and
+		// handed to the service's user as the delegated cgroup is, and
+		// the child born there instead. The limits and filters above
+		// stay on the service's cgroup, which its children inherit.
+		// With a cgroup namespace the child is still born in the
+		// service's cgroup, which then becomes the namespace's root, and
+		// is moved into the subgroup at the start gate (moveAfterFork):
+		// born in the subgroup, the payload would see only that, and
+		// could not manage the delegated cgroup it was given. systemd
+		// unshares in the service's cgroup and attaches after, too.
+		if sp := params.SpawnCgroupPath(); sp != params.CgroupPath {
+			if err := DelegateCgroup(sp, nil, uid, gid); err != nil {
+				return 0, nil, &ExecError{Stage: StageEnterCgroup, Err: fmt.Errorf("cgroup %s: %w", sp, err)}
+			}
+			if !moveAfterFork(params) {
+				if cgroupFD != nil {
+					cgroupFD.Close()
+					cgroupFD = nil
+					cmd.SysProcAttr.UseCgroupFD = false
+				}
+				if fd, err := os.Open(sp); err == nil {
+					cgroupFD = fd
+					cmd.SysProcAttr.UseCgroupFD = true
+					cmd.SysProcAttr.CgroupFD = int(fd.Fd())
+				}
+			}
 		}
 	}
 
@@ -757,6 +800,12 @@ func StartProcess(params ExecParams) (int, <-chan ChildExit, error) {
 	if errs := applyPostForkAttrs(pid, params, cgroupFD != nil); len(errs) > 0 {
 		for _, err := range errs {
 			fmt.Fprintf(os.Stderr, "slinit: pid %d: post-fork attr warning: %v\n", pid, err)
+		}
+	}
+	if cgroupFD != nil && moveAfterFork(params) {
+		sp := params.SpawnCgroupPath()
+		if err := applyCgroup(pid, sp); err != nil {
+			fmt.Fprintf(os.Stderr, "slinit: pid %d: post-fork attr warning: cgroup(%s): %v\n", pid, sp, err)
 		}
 	}
 	// Open the start gate: the runner may go on to exec the service.
@@ -1136,6 +1185,9 @@ func runnerSecurityFeatures(p ExecParams) []string {
 	if p.Securebits != 0 {
 		missing = append(missing, "securebits")
 	}
+	if p.PrivatePIDs {
+		missing = append(missing, "private /proc (private-pids)")
+	}
 	return missing
 }
 
@@ -1147,7 +1199,17 @@ const StartGateEnv = "SLINIT_RUNNER_START_GATE_FD"
 // attribute to set on the child, from outside and after the fork.
 func hasPostForkAttrs(p ExecParams) bool {
 	return p.Nice != nil || p.OOMScoreAdj != nil || len(p.Rlimits) > 0 ||
-		p.IOPrioClass > 0 || len(p.CPUAffinity) > 0 || p.SchedPolicy != 0
+		p.IOPrioClass > 0 || len(p.CPUAffinity) > 0 || p.SchedPolicy != 0 ||
+		moveAfterFork(p)
+}
+
+// moveAfterFork reports whether the child is born in the service's cgroup
+// and moved into its subgroup (SpawnCgroupPath) after the fork, before
+// the start gate opens: with a cgroup namespace, whose root is the cgroup
+// the child is born in.
+func moveAfterFork(p ExecParams) bool {
+	return p.Cloneflags&syscall.CLONE_NEWCGROUP != 0 && p.CgroupPath != "" &&
+		p.SpawnCgroupPath() != p.CgroupPath
 }
 
 // passesListenFDs reports whether the child gets LISTEN_FDS: sockets,
@@ -1171,7 +1233,7 @@ func needsRunnerWrap(p ExecParams) bool {
 		p.DebugStop || p.MemoryTHP != "" || p.KeyringMode != "" ||
 		sandboxActive(p) || seccompActive(p) || hardeningActive(p) ||
 		len(p.BoundingCaps) > 0 || p.NoNewPrivs || p.Securebits != 0 ||
-		bucketBActive(p)
+		bucketBActive(p) || (p.MountAPIVFS && p.Chroot != "") || p.PrivatePIDs
 }
 
 // bucketBActive reports whether any legacy-safe niche needs the
@@ -1467,6 +1529,13 @@ func wrapWithRunner(p ExecParams) []string {
 	// would make the kernel look the runner up inside the jail.
 	if p.Chroot != "" {
 		args = append(args, "--chroot="+p.Chroot)
+		// A /proc of the PID namespace in the jail, as systemd's
+		// PrivatePIDs= implies MountAPIVFS=.
+		if p.MountAPIVFS || p.PrivatePIDs {
+			args = append(args, "--mount-api-vfs")
+		}
+	} else if p.PrivatePIDs {
+		args = append(args, "--private-pids")
 	}
 	// The working directory too: the runner enters it after dropping to
 	// the service's user (and inside the jail), as a direct start does.

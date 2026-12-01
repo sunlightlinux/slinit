@@ -86,3 +86,12 @@ func TestJobRunningTimeoutShow(t *testing.T) {
 	_, kv := showKV(t, svc)
 	wantKV(t, kv, map[string]string{"JobRunningTimeoutUSec": "1500000"})
 }
+
+func TestDelegateSubgroupShow(t *testing.T) {
+	set, _ := newTestSet()
+	svc := NewProcessService(set, "rt")
+	svc.Record().SetDelegate(true, []string{"memory"})
+	svc.Record().SetDelegateSubgroup("supervisor")
+	_, kv := showKV(t, svc)
+	wantKV(t, kv, map[string]string{"Delegate": "memory", "DelegateSubgroup": "supervisor"})
+}

@@ -685,6 +685,8 @@ func (s *BGProcessService) execStopCommand() bool {
 		SupplementaryGIDs: s.supplementaryGIDs,
 	}
 	s.Record().ApplyProcessAttrs(&params)
+	// Beside the service's process: with delegation, in ".control".
+	params.ControlProcess = true
 	if s.privHooks.Stop {
 		params.FullyPrivileged()
 	}
@@ -988,7 +990,7 @@ func (s *BGProcessService) handleLauncherExit(exit process.ChildExit) {
 					return
 				}
 			} else if s.Record().GuessMainPID() {
-				if pid, err := guessMainPIDFromCgroup(s.OwnCgroupPath()); err == nil {
+				if pid, err := guessMainPIDFromCgroup(s.mainCgroupPath()); err == nil {
 					s.bringDownForkedDaemonLocked(pid)
 					return
 				}
@@ -1057,7 +1059,7 @@ func (s *BGProcessService) handleLauncherExit(exit process.ChildExit) {
 			return
 		}
 	} else if s.Record().GuessMainPID() {
-		pid, err = guessMainPIDFromCgroup(s.OwnCgroupPath())
+		pid, err = guessMainPIDFromCgroup(s.mainCgroupPath())
 		if err != nil {
 			result = process.PIDResultFailed
 		} else {

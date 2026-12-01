@@ -19,7 +19,7 @@ and what behaves differently on purpose. The reference is
 | `pam_elogind.so` | works | `pam_slinit.so` from slpam is the native module |
 | `libelogind.so` (`sd_login_*`) | works against the same `/run/systemd/{sessions,users,seats}` records | slpam's `libslinit-login` replaces it |
 | polkit rules for `org.freedesktop.login1.*` | apply | the policy file declares systemd's action ids and defaults |
-| — | `io.systemd.Login` over Varlink (since 4.10.0) | elogind has none; `pam_slinit.so` and systemd's `pam_systemd.so` register there first, without dbus-daemon in the path |
+| — | `io.systemd.Login` over Varlink (since 4.11.0) | elogind has none; `pam_slinit.so` and systemd's `pam_systemd.so` register there first, without dbus-daemon in the path |
 
 Both daemons own the same bus name, so stop elogind before starting
 `slinit-logind` (`slinitctl start logind` with slinit-services), and keep
@@ -69,9 +69,9 @@ These are choices, each explained where the setting is documented.
   session, where the system provides the `user-manager` template, and
   stops it `UserStopDelaySec=` after the last logout unless the user
   lingers (a user's JSON record, `stopDelayUSec`, overrides the delay
-  since 4.10.0). It still answers the `org.freedesktop.systemd1` calls
+  since 4.11.0). It still answers the `org.freedesktop.systemd1` calls
   desktops make at session start without starting units. (This page
-  said, until 4.10.0, that there was no user service manager and that
+  said, until 4.11.0, that there was no user service manager and that
   `UserStopDelaySec=` was not supported; both were out of date since
   4.8.0.)
 - **Lingering does not exempt a user from `KillUserProcesses=yes`**, as

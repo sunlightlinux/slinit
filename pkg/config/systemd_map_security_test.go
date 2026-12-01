@@ -203,7 +203,8 @@ func TestSystemdSecNamespaces(t *testing.T) {
 		{name: "ipc yes then no", service: "PrivateIPC=yes\nPrivateIPC=false\n", absent: []string{"namespace-ipc"}},
 		{name: "ipc empty keeps", service: "PrivateIPC=yes\nPrivateIPC=\n", want: []string{"namespace-ipc = yes"}},
 		{name: "ipc invalid", service: "PrivateIPC=maybe\n", refused: "PrivateIPC=maybe confines the service"},
-		{name: "pids", service: "PrivatePIDs=yes\n", want: []string{"namespace-pid = yes"}, warn: "no /proc"},
+		{name: "pids", service: "PrivatePIDs=yes\n", want: []string{"private-pids = yes"}, absent: []string{"namespace-pid"}, quiet: true},
+		{name: "pids forking", service: "Type=forking\nPrivatePIDs=yes\n", refused: "not with Type=forking"},
 		{name: "mounts", service: "PrivateMounts=yes\n", want: []string{"namespace-mount = yes"}, note: "private rather than slave"},
 		{name: "mounts no", service: "PrivateMounts=no\n", absent: []string{"namespace-mount"}, quiet: true},
 		// One saying no does not undo the other's namespace.
@@ -232,8 +233,8 @@ func TestSystemdSecNamespaces(t *testing.T) {
 			want: []string{"namespace-mount = yes"}, warn: "MountFlags=rshared ignored"},
 	})
 	d := secLoad(t, "PrivateIPC=yes\nPrivatePIDs=yes\nPrivateMounts=yes\n")
-	if !d.NamespaceIPC || !d.NamespacePID || !d.NamespaceMount {
-		t.Errorf("loaded ipc=%v pid=%v mount=%v", d.NamespaceIPC, d.NamespacePID, d.NamespaceMount)
+	if !d.NamespaceIPC || !d.PrivatePIDs || !d.NamespaceMount {
+		t.Errorf("loaded ipc=%v pids=%v mount=%v", d.NamespaceIPC, d.PrivatePIDs, d.NamespaceMount)
 	}
 
 	// Where / is shared, the namespace leaks the service's mounts to
@@ -445,7 +446,7 @@ func TestSystemdSecGaps(t *testing.T) {
 		"RestrictFileSystems": true, "PrivateBPF": true,
 		"UserNamespacePath":    true,
 		"BindNetworkInterface": true, "RootImage": true, "RootMStack": true, "RootEphemeral": true,
-		"MountAPIVFS": false, "BindLogSockets": false, "CoredumpReceive": false,
+		"BindLogSockets": false, "CoredumpReceive": false,
 		"PAMName": false, "LUOSession": false, "ExtensionImages": false, "ExtensionDirectories": false,
 		"MountImages": false, "MountImagePolicy": false, "ExtensionImagePolicy": false,
 		"RootImageOptions": false, "RootImagePolicy": false, "RootHash": false,
@@ -516,5 +517,36 @@ func TestSystemdExecPathsAndNetns(t *testing.T) {
 	}
 	if d := secLoad(t, "NetworkNamespacePath=-/run/netns/x\n"); d.NetworkNamespacePath != "" {
 		t.Errorf("a - prefix was accepted: %q", d.NetworkNamespacePath)
+	}
+}
+
+// MountAPIVFS= is mount-api-vfs; with RootDirectory= it is on unless the
+// unit says no, as exec_context_get_effective_mount_apivfs decides.
+func TestSystemdMountAPIVFS(t *testing.T) {
+	for _, tc := range []struct{ body, want string }{
+		{"RootDirectory=/srv/jail\n", "mount-api-vfs = yes"},
+		{"RootDirectory=/srv/jail\nMountAPIVFS=no\n", "mount-api-vfs = no"},
+		{"MountAPIVFS=yes\nRootDirectory=/srv/jail\n", "mount-api-vfs = yes"},
+		{"MountAPIVFS=yes\n", "mount-api-vfs = yes"},
+		// Empty is back to auto: yes with RootDirectory=.
+		{"RootDirectory=/srv/jail\nMountAPIVFS=no\nMountAPIVFS=\n", "mount-api-vfs = yes"},
+	} {
+		out, warns, err := secConvert(t, tc.body)
+		if err != nil || !strings.Contains(out, "\n"+tc.want+"\n") {
+			t.Errorf("%q: %v %v, want %q in:\n%s", tc.body, err, warns, tc.want, out)
+		}
+	}
+	if out, _, _ := secConvert(t, ""); strings.Contains(out, "mount-api-vfs") {
+		t.Errorf("no RootDirectory=, no MountAPIVFS=: emitted\n%s", out)
+	}
+	// PrivateDevices= keeps the host's /dev out of the jail: not turned
+	// on, and refused when the unit asks for it.
+	out, warns, err := secConvert(t, "RootDirectory=/srv/jail\nPrivateDevices=yes\n")
+	if err != nil || strings.Contains(out, "mount-api-vfs = yes") || !secWarned(warns, "WARN", "no API file systems") {
+		t.Errorf("PrivateDevices=: %v %+v\n%s", err, warns, out)
+	}
+	if _, _, err := secConvert(t, "RootDirectory=/srv/jail\nPrivateDevices=yes\nMountAPIVFS=yes\n"); err == nil ||
+		!strings.Contains(err.Error(), "host's whole /dev") {
+		t.Errorf("MountAPIVFS=yes + PrivateDevices=: %v", err)
 	}
 }

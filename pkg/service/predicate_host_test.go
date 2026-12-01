@@ -666,55 +666,47 @@ func supply(t *testing.T, root, name, typ, online string) {
 	}
 }
 
+// condition-ac-power answers as systemd's on_ac_power (pkg/power, whose
+// tests cover the cases one by one): external power online, or no
+// battery of the machine discharging.
 func TestACPowerPredicate(t *testing.T) {
 	onAC := []predCase{{"", false, true}, {"yes", false, true}, {"no", false, false}, {"yes", true, false}}
 	onBat := []predCase{{"", false, false}, {"yes", false, false}, {"no", false, true}, {"no", true, false}}
 	for _, tc := range []struct {
-		name    string
-		setup   func(t *testing.T, root string)
-		ac, has bool
+		name  string
+		setup func(t *testing.T, root string)
+		ac    bool
 	}{
-		{"no class dir", func(*testing.T, string) {}, false, false},
+		{"no class dir", func(*testing.T, string) {}, true},
 		{"empty class dir", func(t *testing.T, root string) {
 			mkdir(t, root, "/sys/class/power_supply")
-		}, false, false},
+		}, true},
 		{"mains online", func(t *testing.T, root string) {
 			supply(t, root, "AC", "Mains", "1")
 			supply(t, root, "BAT0", "Battery", "")
-		}, true, true},
+		}, true},
 		{"mains offline + battery", func(t *testing.T, root string) {
 			supply(t, root, "AC", "Mains", "0")
 			supply(t, root, "BAT0", "Battery", "")
-		}, false, true},
+		}, false},
 		{"battery only", func(t *testing.T, root string) {
 			supply(t, root, "BAT0", "Battery", "")
-		}, false, true},
-		{"one of two mains online", func(t *testing.T, root string) {
-			supply(t, root, "ACA", "Mains", "0")
-			supply(t, root, "ACB", "Mains", "1")
-			supply(t, root, "BAT0", "Battery", "")
-		}, true, true},
+		}, false},
 		{"mains offline, no battery", func(t *testing.T, root string) {
 			supply(t, root, "AC", "Mains", "0")
-		}, false, false},
-		{"mains without online file", func(t *testing.T, root string) {
-			supply(t, root, "AC", "Mains", "")
-			supply(t, root, "BAT0", "Battery", "")
-		}, false, true},
-		{"untyped entries ignored", func(t *testing.T, root string) {
-			supply(t, root, "hidpp", "", "1")
-			supply(t, root, "ucsi", "USB", "1")
-		}, false, false},
+		}, true},
+		// A wireless mouse's battery on a desktop is not the machine's:
+		// it used to make every condition-ac-power service skip.
+		{"device battery", func(t *testing.T, root string) {
+			supply(t, root, "hidpp_battery_0", "Battery", "")
+			put(t, root, "/sys/class/power_supply/hidpp_battery_0/scope", "Device\n")
+			put(t, root, "/sys/class/power_supply/hidpp_battery_0/status", "Discharging\n")
+		}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := withPredicateRoot(t)
 			tc.setup(t, root)
-			ac, has := detectACPower()
-			if ac != tc.ac || has != tc.has {
-				t.Fatalf("detectACPower() = (%v, %v), want (%v, %v)", ac, has, tc.ac, tc.has)
-			}
-			// No information at all means AC, as in systemd.
-			if tc.ac || !tc.has {
+			if tc.ac {
 				runPred(t, PredACPower, onAC)
 			} else {
 				runPred(t, PredACPower, onBat)

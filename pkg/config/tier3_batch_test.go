@@ -172,3 +172,35 @@ func TestRunAsTemplateArgument(t *testing.T) {
 		}
 	}
 }
+
+func TestParseDelegateSubgroup(t *testing.T) {
+	desc, err := parseServiceContent("type = process\ncommand = /bin/true\ndelegate = yes\ndelegate-subgroup = supervisor\n", "p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if desc.DelegateSubgroup != "supervisor" || !desc.Delegate {
+		t.Errorf("got %q %v", desc.DelegateSubgroup, desc.Delegate)
+	}
+	for _, bad := range []string{"a/b", ".control", "cgroup.procs", "memory.max", "_x"} {
+		if _, err := parseServiceContent("type = process\ncommand = /bin/true\ndelegate-subgroup = "+bad+"\n", "p"); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+}
+
+func TestParseMountAPIVFS(t *testing.T) {
+	desc, err := parseServiceContent("type = process\ncommand = /bin/true\nchroot = /srv/j\nmount-api-vfs = yes\n", "p")
+	if err != nil || !desc.MountAPIVFS {
+		t.Fatalf("%v %v", desc, err)
+	}
+	if _, err := parseServiceContent("type = process\ncommand = /bin/true\nmount-api-vfs = maybe\n", "p"); err == nil {
+		t.Error("a bad boolean was accepted")
+	}
+}
+
+func TestParsePrivatePIDs(t *testing.T) {
+	desc, err := parseServiceContent("type = process\ncommand = /bin/true\nprivate-pids = yes\n", "p")
+	if err != nil || !desc.PrivatePIDs || desc.NamespacePID {
+		t.Fatalf("%+v %v", desc.PrivatePIDs, err)
+	}
+}

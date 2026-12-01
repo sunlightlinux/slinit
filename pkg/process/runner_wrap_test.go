@@ -263,3 +263,50 @@ func TestKeyringModeWraps(t *testing.T) {
 		t.Errorf("runnerSecurityFeatures = %v", m)
 	}
 }
+
+// mount-api-vfs with a chroot needs the runner, which mounts the API
+// file systems in the jail; without a chroot it does nothing and needs
+// nothing.
+func TestMountAPIVFSGoesToRunner(t *testing.T) {
+	p := ExecParams{RunnerPath: "/sbin/slinit-runner", Command: []string{"/bin/sh"}, Chroot: "/srv/jail", MountAPIVFS: true}
+	if !needsRunnerWrap(p) {
+		t.Error("mount-api-vfs with a chroot does not need the runner")
+	}
+	argv := wrapWithRunner(p)
+	want := []string{"--chroot=/srv/jail", "--mount-api-vfs", "--", "/bin/sh"}
+	if got := argv[len(argv)-len(want):]; !reflect.DeepEqual(got, want) {
+		t.Errorf("argv tail = %q, want %q", got, want)
+	}
+	p.Chroot = ""
+	if needsRunnerWrap(p) {
+		t.Error("mount-api-vfs without a chroot needs the runner")
+	}
+	for _, a := range wrapWithRunner(p) {
+		if a == "--mount-api-vfs" {
+			t.Error("--mount-api-vfs passed without a chroot")
+		}
+	}
+}
+
+// private-pids always needs the runner, which mounts the namespace's
+// /proc; in a jail it does so there, as mount-api-vfs does.
+func TestPrivatePIDsGoesToRunner(t *testing.T) {
+	p := ExecParams{RunnerPath: "/sbin/slinit-runner", Command: []string{"/bin/sh"}, PrivatePIDs: true}
+	if !needsRunnerWrap(p) {
+		t.Error("private-pids does not need the runner")
+	}
+	if got := runnerSecurityFeatures(p); len(got) != 1 {
+		t.Errorf("without the runner it would not fail closed: %q", got)
+	}
+	argv := wrapWithRunner(p)
+	want := []string{"--private-pids", "--", "/bin/sh"}
+	if got := argv[len(argv)-len(want):]; !reflect.DeepEqual(got, want) {
+		t.Errorf("argv tail = %q, want %q", got, want)
+	}
+	p.Chroot = "/srv/jail"
+	argv = wrapWithRunner(p)
+	want = []string{"--chroot=/srv/jail", "--mount-api-vfs", "--", "/bin/sh"}
+	if got := argv[len(argv)-len(want):]; !reflect.DeepEqual(got, want) {
+		t.Errorf("chroot: argv tail = %q, want %q", got, want)
+	}
+}

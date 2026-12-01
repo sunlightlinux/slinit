@@ -1,0 +1,9 @@
+type = process
+depends-on: system-init
+cgroup = /sys/fs/cgroup/slinit/369-dg
+delegate = memory pids
+# The main process in a child of the delegated cgroup, which then holds no
+# process: the payload can enable controllers for its own children.
+delegate-subgroup = supervisor
+reload-command = /bin/sh -c "cat /proc/self/cgroup > /run/369/reload-cg"
+command = /bin/sh -c "mkdir -p /run/369; cat /proc/self/cgroup > /run/369/main-cg; echo +memory > /sys/fs/cgroup/slinit/369-dg/cgroup.subtree_control && echo enabled > /run/369/enabled; exec sleep 600"

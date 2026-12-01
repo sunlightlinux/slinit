@@ -1,0 +1,9 @@
+type = process
+depends-on: system-init
+cgroup = /sys/fs/cgroup/slinit/369-dgns
+delegate = yes
+delegate-subgroup = supervisor
+# The cgroup namespace's root is the delegated cgroup, not the subgroup:
+# the payload sees itself in /supervisor of its namespace.
+namespace-cgroup = yes
+command = /bin/sh -c "mkdir -p /run/369; cat /proc/self/cgroup > /run/369/ns-cg; exec sleep 600"

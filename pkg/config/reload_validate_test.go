@@ -264,3 +264,17 @@ func TestReloadNotifyNeedsSDNotify(t *testing.T) {
 		t.Error("reload-notify not set on the record")
 	}
 }
+
+// private-pids on a bgprocess is refused: the launcher is the PID
+// namespace's first process, and its exit kills the daemon with it.
+func TestLoadRefusesPrivatePIDsOnBGProcess(t *testing.T) {
+	dir, _, loader := newReloadTestLoader(t)
+	writeServiceFile(t, dir, "bg", "type = bgprocess\ncommand = /bin/true\npid-file = /run/x.pid\nprivate-pids = yes\n")
+	if _, err := loader.LoadService("bg"); err == nil || !strings.Contains(err.Error(), "private-pids is not supported for type = bgprocess") {
+		t.Fatalf("load: err = %v, want the private-pids refusal", err)
+	}
+	writeServiceFile(t, dir, "p", "type = process\ncommand = /bin/true\nprivate-pids = yes\n")
+	if _, err := loader.LoadService("p"); err != nil {
+		t.Fatalf("process with private-pids: %v", err)
+	}
+}

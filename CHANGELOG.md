@@ -33,7 +33,7 @@ verified with `git tag -v`.
   (whether a session's leftovers are stopped). The record is
   `/etc/userdb/<user>.user` and the drop-in directories systemd searches
   after it, used only when it is root's alone and the user's; `perMachine`
-  sections apply. pam_slinit.so (slpam, after 1.13.0) applies the rest of
+  sections apply. pam_slinit.so (slpam 1.14.0) applies the rest of
   the record at login. slinit-logind(8), "User records".
 - **slinit-logind serves `io.systemd.Login` over Varlink** on
   `/run/systemd/io.systemd.Login`: `CreateSession`, `ReleaseSession`,
@@ -92,14 +92,14 @@ verified with `git tag -v`.
   the xaccess grant above): `TAG=="uaccess|xaccess-*"` is a pattern
   systemd-udevd takes, while eudev, Sunlight's udev, compares `TAG==`
   as a plain string, so on eudev the helper ran for no device, uaccess
-  ones included, which 4.9.0's `TAG=="uaccess"` handled. Shown with
+  ones included, which 4.10.0's `TAG=="uaccess"` handled. Shown with
   Alpine's eudev `udevadm test`: helper lines 0 before, 1 after, for a
   uaccess and an xaccess-render device. Each tag now has an exact line;
   an administrator's own xaccess tag sets `ENV{SLINIT_XACCESS}="1"`. A
   test fails on any `TAG==` pattern in the shipped rules.
 
-- **slinit-logind, from a review of what 4.10.0 changes for an
-  upgrade:** a suspend or shutdown with `InhibitDelayMaxSec=0` now
+- **slinit-logind, from a review of what this release changes
+  for an upgrade:** a suspend or shutdown with `InhibitDelayMaxSec=0` now
   still waits, up to a quarter of a second, for `PrepareFor*(true)` to
   be written, which the queued signals had made it skip; a second
   instance started by hand no longer removes the running daemon's live
@@ -108,14 +108,14 @@ verified with `git tag -v`.
   lock. Also documented: a method's reply can now reach the client
   before the signal it caused (slinit-logind(8), "A bus daemon that
   stops reading"), and the compat records' field changes (FILES).
-  (since 4.10.0)
+  (since 4.11.0)
 
 - **slinit-logind: `CreateSession` with PID 0 from a caller whose pid
   the bus cannot give is refused**, as systemd-logind refuses it. It
   made a session with no leader: no leader watch ever ended it, and it
   could still become the seat's active session (what elogind's
   bc97717cd guards against at activation). pam_elogind.so, which sends
-  PID 0, still gets its sessions. (since 4.10.0)
+  PID 0, still gets its sessions. (since 4.11.0)
 
 - **A restarted slinit-logind no longer keeps a session whose leader's
   pid went to another process.** At the start it ended the sessions
@@ -125,7 +125,7 @@ verified with `git tag -v`.
   that unrelated process exited. The record now keeps the leader's pidfd
   inode (`LeaderPIDFDId`, see below), and the watch is checked against
   it, on the pidfd it then waits on, at the start and at
-  `CreateSession`; a record written by 4.9.0 or earlier has none and is
+  `CreateSession`; a record written by 4.10.0 or earlier has none and is
   checked by pid alone, as before. Measured with a record naming a live
   process under another inode: the session was kept before, is ended
   now and its scope removed. elogind reworked the same restart path
@@ -189,11 +189,11 @@ verified with `git tag -v`.
   make one and be taken for a member of another user's session. The
   D-Bus methods behind the alias check the owner themselves, so before
   this release it only misanswered lookups; the Varlink ReleaseSession
-  added after 4.9.0 ended the other user's session (shown with a
+  added after 4.10.0 ended the other user's session (shown with a
   delegated scope before the fix). systemd's layout is now accepted
   only as `/user.slice/user-<uid>.slice/session-<id>.scope`, and Varlink
   ReleaseSession also requires the session to be the caller's user's,
-  as D-Bus ReleaseSession does. (since 4.10.0)
+  as D-Bus ReleaseSession does. (since 4.11.0)
 
 - **slinit-logind stopped every login and logout while the bus daemon
   was not reading.** Signals were written to the bus socket from inside
@@ -230,7 +230,122 @@ verified with `git tag -v`.
   left out for a session without a leader rather than written as 0
   (-ERANGE where systemd gives -ENODATA); and `MONOTONIC=0`, a time
   slinit-logind does not have, is no longer written. Found while
-  libslinit-login gained those calls (slpam, after 1.13.0).
+  libslinit-login gained those calls (slpam 1.14.0).
+
+## [4.10.0] — 2026-12-01
+
+**Four sandbox and cgroup settings from systemd, and its escape, delta
+and ac-power tools.** `delegate-subgroup`, `mount-api-vfs`,
+`private-pids` and `socket-bind-allow`/`socket-bind-deny` are systemd's
+`DelegateSubgroup=`, `MountAPIVFS=`, `PrivatePIDs=` and
+`SocketBindAllow=`/`SocketBindDeny=`, and the unit converter maps all of
+them where it had reported them as gaps or mapped them loosely;
+`slinit-escape`, `slinit-delta` and `slinit-ac-power` are
+`systemd-escape`, `systemd-delta` and `systemd-ac-power`. A minor
+release by STABILITY.md: new settings and commands, no setting removed
+or changed in meaning; the control protocol stays at version 7. Four
+behaviour changes to read first: `condition-ac-power` and slinit-logind
+decide AC as systemd does (a desktop with a wireless mouse, or a laptop
+charging over USB-C, is no longer "on battery"); the
+stop-command and reload-command of a delegated service run in its
+`.control` child rather than in its cgroup; the unit converter maps
+`PrivatePIDs=` to `private-pids` rather than `namespace-pid`, and
+refuses it with `Type=forking`; and it turns `mount-api-vfs` on for a
+unit with `RootDirectory=`, as systemd does, except with
+`PrivateDevices=`.
+
+### Added
+
+- **`socket-bind-allow`, `socket-bind-deny`**: systemd's
+  `SocketBindAllow=` / `SocketBindDeny=`. A cgroup/bind4 and bind6 eBPF
+  program on the service's cgroup refuses a `bind(2)` with EPERM by
+  address family, protocol and port, with systemd's rule syntax and
+  decision (allow first, then deny, else through). The rules are written
+  into the program at start, where systemd loops over a map; the unit
+  converter maps both, where it reported them as having no equivalent.
+
+- **`private-pids`**: systemd's `PrivatePIDs=`. The service runs in a PID
+  namespace of its own with a `/proc` that lists only its processes,
+  mounted by slinit-runner in the service's own mount namespace before
+  the sandbox and `protect-kernel-*`, so those act on it (mounted after,
+  it hid their read-only `/proc/sys`). Control processes (stop and reload
+  commands) stay in slinit's PID namespace, as systemd's do, so
+  `$MAINPID` still names the service. `namespace-pid` is unchanged and
+  still leaves the host's `/proc` in place. Refused for bgprocess, whose
+  daemon would die with the namespace. The unit converter maps
+  `PrivatePIDs=` to it, where it mapped `namespace-pid` and warned that
+  the service would see every host process; with `Type=forking` it
+  refuses the unit, as systemd does.
+
+- **`mount-api-vfs`**: systemd's `MountAPIVFS=`. A chrooted service
+  with it finds `/proc` (its own procfs), `/dev` and `/sys` (the host's,
+  bound in) and an empty, private `/run` in its jail, mounted by
+  slinit-runner in a mount namespace of the service's own, so the host
+  sees none of them. A mount point in the jail that is a symbolic link is
+  refused rather than followed: a service's user who can write the jail
+  cannot have a mount land on a host directory. The unit converter maps
+  it, and, as systemd does, turns it on for a unit with `RootDirectory=`
+  that does not say otherwise, except with `PrivateDevices=`, where
+  systemd mounts a private `/dev` and slinit would bind the host's whole
+  one (refused when the unit asks for both); slinit-check warns about it
+  without `chroot`. The mounts are made before `restrict-namespaces` and
+  `restrict-file-systems` install their seccomp filters, which refuse
+  them.
+
+- **`delegate-subgroup`**: systemd's `DelegateSubgroup=`. With `delegate`,
+  the main process starts in the named child of the service's cgroup,
+  which slinit creates and hands to the service's user as it does the
+  delegated cgroup, so the delegated cgroup holds no process and a
+  container runtime or nested manager can enable controllers for its
+  children at once (cgroup v2 refuses that while the cgroup has a
+  process). With `namespace-cgroup` the namespace's root stays the
+  service's cgroup, as in systemd, and `guess-main-pid` looks in the
+  subgroup (systemd's GuessMainPID= does not, and fails the start). The
+  unit converter maps it, where it reported it as having
+  no equivalent; slinit-check warns about one without `delegate`.
+
+- **`slinit-ac-power`**: systemd's `systemd-ac-power`, for scripts that
+  should run only on external power (exit 0 on AC, 1 on battery; `-v`
+  prints yes or no; `--low` asks whether the battery is discharging and
+  at or below 5%). It answers what `condition-ac-power` and slinit-logind
+  now answer, from one port of systemd's on_ac_power (see Fixed).
+
+- **`slinit-delta`**: systemd's `systemd-delta`, which reports the
+  configuration files `/etc` or `/run` put in front of what packages ship
+  in `/usr`: overridden (with a diff), masked, redirected, equivalent or
+  extended. Over systemd's directories its output is systemd-delta's (the
+  tests compare the two); it also looks at slinit's service directories,
+  where a `.override` file or an `/etc/slinit.conf.d` overlay extends a
+  service, and at `sysusers.d`.
+
+- **`slinit-escape`**: systemd's `systemd-escape`, which dracut,
+  `e2scrub` and many units and scripts call to build an instance name
+  from a path or a string (`fsck@$(systemd-escape -p /dev/sda1).service`).
+  The same options (`--path`, `--unescape`, `--mangle`, `--template`,
+  `--suffix`, `--instance`, `--stdin`), output and refusals, on a new
+  `pkg/unitname` ported from systemd's unit-name.c, hashed long names
+  included; the tests compare it with systemd-escape over every option
+  and a few hundred inputs. An escaped NUL is refused when unescaping, as
+  systemd 263 refuses it.
+
+### Fixed
+
+- **The stop-command and reload-command of a delegated service ran in
+  its cgroup**, which the payload makes an inner node once it enables
+  controllers for its children: the kernel refused the process, and the
+  command never ran. They now run in the `.control` child, as systemd's
+  control processes do.
+
+- **`condition-ac-power`, and slinit-logind's `OnExternalPower` and
+  `HibernateOnACPower=`, now decide AC as systemd does.** Two copies of
+  the check each had their own rule: the condition counted only a
+  *Mains* supply as AC and any battery present as "on battery", so a
+  desktop with a wireless mouse (whose battery the kernel lists) skipped
+  every `condition-ac-power` service; logind counted only *Mains* too, so
+  a laptop charging over USB-C read as on battery. Both now use one port
+  of systemd's on_ac_power: any supply that is not a battery and is
+  online (a USB one while it draws power), batteries only when they are
+  the machine's and discharging, and AC when there is neither.
 
 ## [4.9.0] — 2026-11-30
 

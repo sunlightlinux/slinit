@@ -174,7 +174,7 @@ func (m *manager) awaitAnnounced(t *sentTicket, signal, verb string, d time.Dura
 		return
 	}
 	// InhibitDelayMaxSec=0 asks not to wait for delay locks; it does not
-	// ask to sleep before lockers are told, which 4.9.0, writing the
+	// ask to sleep before lockers are told, which 4.10.0 and before, writing the
 	// signal itself, never did. A written signal returns at once.
 	if d < announceFloor {
 		d = announceFloor

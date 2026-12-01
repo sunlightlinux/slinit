@@ -164,7 +164,7 @@ polkit, for a user, allows overriding it).
     *linger*, *state*; *seat*), numbers as numbers and a missing value as
     *null*. For scripts and agents that should not parse a table.
 
-**-j** (since 4.10.0)
+**-j** (since 4.11.0)
 :   As **loginctl -j**: **--json=pretty** when standard output is a
     terminal, **--json=short** otherwise, and no legend.
 

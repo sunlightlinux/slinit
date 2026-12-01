@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/sunlightlinux/slinit/pkg/process"
 	"github.com/sunlightlinux/slinit/pkg/service"
 	"golang.org/x/sys/unix"
 )
@@ -132,8 +133,6 @@ func init() {
 	gap(true, "slinit attaches no custom BPF program from a path (its ip-address-allow/-deny filter is its own); "+
 		"use namespace-net or a host firewall rule matching the service's cgroup",
 		"IPIngressFilterPath", "IPEgressFilterPath")
-	gap(true, "slinit has no socket-bind filter (systemd attaches an eBPF program to the cgroup)",
-		"SocketBindAllow", "SocketBindDeny")
 	gap(true, "slinit has no per-service network interface filter (systemd attaches an eBPF program to the cgroup); "+
 		"use namespace-net",
 		"RestrictNetworkInterfaces")
@@ -144,9 +143,20 @@ func init() {
 		"BPFDelegateCommands", "BPFDelegateMaps", "BPFDelegatePrograms", "BPFDelegateAttachments")
 
 	// Delegation details.
-	gap(false, "slinit starts the payload in the delegated cgroup itself; the payload must move into a child cgroup "+
-		"before it enables controllers there",
-		"DelegateSubgroup")
+	// DelegateSubgroup=: an invalid name is ignored with a warning, as
+	// config_parse_delegate_subgroup ignores it; empty turns it off.
+	registerService("DelegateSubgroup", sdRule{custom: func(cfg *SystemdConfig, key, val string) []SystemdWarning {
+		v := strings.TrimSpace(trimQuotes(val))
+		if v == "" {
+			cfg.dropMapped("delegate-subgroup")
+			return nil
+		}
+		if !process.ValidSubgroupName(v) {
+			return []SystemdWarning{{"WARN", fmt.Sprintf("[Service] %s=%s ignored: invalid control group name %q", key, val, v)}}
+		}
+		cfg.setMapped("delegate-subgroup", v)
+		return nil
+	}})
 	gap(false, "slinit does not hand namespace ownership to a user namespace of the service",
 		"DelegateNamespaces")
 	gap(false, "slinit does not withhold controllers from a service's cgroup subtree; "+

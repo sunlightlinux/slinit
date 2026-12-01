@@ -39,3 +39,18 @@ func TestCheckReloadPost(t *testing.T) {
 		}
 	}
 }
+
+func TestCheckDelegateSubgroup(t *testing.T) {
+	for _, c := range []struct {
+		desc config.ServiceDescription
+		want int
+	}{
+		{config.ServiceDescription{}, 0},
+		{config.ServiceDescription{DelegateSubgroup: "supervisor"}, 1},
+		{config.ServiceDescription{DelegateSubgroup: "supervisor", Delegate: true}, 0},
+	} {
+		if got := checkDelegateSubgroup(&c.desc, "t"); got != c.want {
+			t.Errorf("%+v: %d warnings, want %d", c.desc, got, c.want)
+		}
+	}
+}

@@ -67,7 +67,7 @@ needed (since 4.3.0).
 **uaccess-device** *node* [*seat*] (since 4.3.0)
 :   Give the active user of *seat* (default *seat0*) read and write on
     the device *node*, and take it from anyone else, then exit. Since
-    4.10.0 the users of sessions whose *ExtraDeviceAccess* names one of
+    4.11.0 the users of sessions whose *ExtraDeviceAccess* names one of
     the node's *xaccess-ID* tags get it too. It is the udev hotplug
     helper, run from *73-slinit-seat-late.rules*; see **DEVICE ACCESS**.
     Exits 1 on a name that is not a seat or not under */dev*.
@@ -169,7 +169,7 @@ whoever is at the screen.
 ## Extra device access
 
 A session can also be given devices whether or not it is at the screen
-(since 4.10.0), as with systemd-logind: its *ExtraDeviceAccess*, which
+(since 4.11.0), as with systemd-logind: its *ExtraDeviceAccess*, which
 only a Varlink login carries (see **VARLINK INTERFACE**), lists IDs, and
 its user gets read and write on every device udev tags *xaccess-ID* for
 one of them, for as long as the session lasts — a headless test or
@@ -263,7 +263,7 @@ leader.
 
 Session records live in */run* and outlast the daemon. A restarted
 slinit-logind ends every session whose leader is gone and watches the
-rest. Since 4.10.0 the leader is the process the record names, not just
+rest. Since 4.11.0 the leader is the process the record names, not just
 its pid: the record keeps the leader's pidfd inode (*LeaderPIDFDId*,
 on Linux 6.9 and later), and a session whose leader exited while no daemon ran, its pid since
 taken by another process, is ended too. Before, it stayed open,
@@ -305,7 +305,7 @@ sd-login.
 A leader of pid 0 means the D-Bus caller. When the bus cannot say which
 process that is, *CreateSession* fails with
 *org.freedesktop.DBus.Error.Failed*, as systemd-logind does (since
-4.10.0); before, it made a session with no leader, which nothing ever
+4.11.0); before, it made a session with no leader, which nothing ever
 ended.
 
 ## Resource limits
@@ -376,7 +376,7 @@ nothing read them.
     the users it lists; otherwise as **KillUserProcesses** says. Default
     *no*. Linger does not change it, as in systemd (elogind exempts a
     lingering user). A user's JSON user
-    record decides first when it says (*killProcesses*, since 4.10.0; see
+    record decides first when it says (*killProcesses*, since 4.11.0; see
     **User records**).
 
 **RemoveIPC**=
@@ -400,7 +400,7 @@ nothing read them.
 :   How long a user's service manager outlives their last session before
     it is stopped (since 4.8.0; default 10 seconds, as systemd; *infinity*
     never stops it). A user's JSON user record can set their own
-    (*stopDelayUSec*, since 4.10.0). See **User service manager**.
+    (*stopDelayUSec*, since 4.11.0). See **User service manager**.
 
 **ReserveVT**=
 :   Not used: slinit has no autovt service to reserve a terminal for.
@@ -408,7 +408,7 @@ nothing read them.
 ## User records
 
 Two settings come per user from a systemd JSON user record, as
-systemd-logind reads them (since 4.10.0): *stopDelayUSec*, in
+systemd-logind reads them (since 4.11.0): *stopDelayUSec*, in
 microseconds (18446744073709551615 for never), in place of
 **UserStopDelaySec**, and *killProcesses*, *true* or *false*, in place
 of what **KillUserProcesses**, **KillOnlyUsers** and **KillExcludeUsers**
@@ -496,14 +496,14 @@ a *boot* there (a *type = internal* is enough), which a user's own
     a stable interface, because other projects read them. Desktop
     stacks probe this tree at startup and refuse to spawn a greeter if
     it is missing, so the daemon creates it on launch the way elogind
-    does. Since 4.10.0 they are written as systemd writes them:
+    does. Since 4.11.0 they are written as systemd writes them:
     *REALTIME=* in microseconds (seconds before), in a user's record
     too; no *MONOTONIC=0*; no *LEADER=* when there is no leader; and
     *EXTRA_DEVICE_ACCESS=* when the session has extra device access. A
     script that read *REALTIME=* as seconds must divide by 10^6.
 
 */run/systemd/io.systemd.Login*
-:   The Varlink socket (since 4.10.0); see **VARLINK INTERFACE**.
+:   The Varlink socket (since 4.11.0); see **VARLINK INTERFACE**.
 
 */run/systemd/inaccessible/*
 :   Immutable placeholders for services that request *PrivateDevices*
@@ -532,7 +532,7 @@ a *boot* there (a *type = internal* is enough), which a user's own
 */usr/lib/udev/rules.d/70-slinit-uaccess.rules*, *71-slinit-seat.rules*,
 *73-slinit-seat-late.rules*
 :   Tag the devices for **DEVICE ACCESS** and run the hotplug helper
-    (since 4.3.0), for *xaccess-* tagged devices too (since 4.10.0).
+    (since 4.3.0), for *xaccess-* tagged devices too (since 4.11.0).
     Their names differ from elogind's so both packages install
     together, and so dracut does not copy them into the initramfs,
     where nothing needs them.
@@ -937,7 +937,7 @@ and no power controls.
 
 ## A bus daemon that stops reading
 
-Since 4.10.0 signals (*SessionNew*, *UserRemoved*, *PropertiesChanged*,
+Since 4.11.0 signals (*SessionNew*, *UserRemoved*, *PropertiesChanged*,
 *PrepareForSleep* and the rest) are queued and written by one sender, in
 the order they happened; a login, a logout or a VT switch does not wait
 for them to be written. While the bus daemon is not reading (stopped,
@@ -945,14 +945,14 @@ hung, swamped) the queue holds 1024 of them on top of what the kernel
 buffers for the socket, and the rest are dropped and counted: the daemon
 logs once when it starts dropping and once, with the count, when the bus
 reads again. A client that missed signals sees the current state with
-*GetAll* or a *List...* call. Before 4.10.0 the first signal that no
+*GetAll* or a *List...* call. Before 4.11.0 the first signal that no
 longer fit in the socket held every session operation until the bus
 daemon read again, the Varlink ones included.
 
 A method's reply no longer comes after the signals it caused: the reply
 to *SetLockedHint*, *Lock*, a property *Set* or *CreateSession* is
 usually written before the *PropertiesChanged*, *Lock* or *SessionNew*
-that follows from it, where 4.9.0 and systemd-logind write the signal
+that follows from it, where 4.10.0 and before, and systemd-logind, write the signal
 first. A client that needs the new state right after the reply reads
 the property, or waits for the signal; one that adds its match only
 after the reply may miss the signal.
@@ -1104,7 +1104,7 @@ inhibitor held *inhibited*, *inhibitor-blocked* or
 
 # VARLINK INTERFACE
 
-Since 4.10.0 the daemon also serves systemd's Varlink interface
+Since 4.11.0 the daemon also serves systemd's Varlink interface
 *io.systemd.Login* — session registration and the four List calls — on
 */run/systemd/io.systemd.Login* (mode 0666, as systemd-logind's). pam_systemd
 registers a session there first and falls back to D-Bus only when it
@@ -1133,7 +1133,7 @@ link.
 
 The protocol is Varlink's: each message one JSON object followed by a NUL
 byte. One that breaks the protocol (not JSON, an unknown field, two of
-*oneway*, *more* and *upgrade*) or stalls is disconnected. Since 4.10.0
+*oneway*, *more* and *upgrade*) or stalls is disconnected. Since 4.11.0
 the limits are:
 
 - A connection from anyone but root gets a small send buffer (16 KiB),
@@ -1192,7 +1192,7 @@ the limits are:
     unprivileged peer whose user has no session.
 
 *io.systemd.Login.ListSessions*, *ListUsers*, *ListSeats*, *ListInhibitors*
-:   Since 4.10.0, as systemd's (**varlinkctl call --more
+:   Since 4.11.0, as systemd's (**varlinkctl call --more
     /run/systemd/io.systemd.Login io.systemd.Login.ListSessions {}**).
     Anyone may call them, and nothing is hidden from a peer that is not
     root, as in systemd: the same facts are on the bus and in
@@ -1243,7 +1243,7 @@ ExtraDeviceAccess
     on a lax PAM stack. The IDs are stored in the session record, shown as
     the session's *ExtraDeviceAccess* property, and written to
     */run/systemd/sessions/*<id> as *EXTRA_DEVICE_ACCESS=*, as systemd
-    writes it. Since 4.10.0 they are acted on: the session's user gets
+    writes it. Since 4.11.0 they are acted on: the session's user gets
     read and write on the devices tagged *xaccess-ID* while the session
     lasts; see **Extra device access** under **DEVICE ACCESS**. D-Bus
     *CreateSession* and *CreateSessionWithPIDFD* have no argument for

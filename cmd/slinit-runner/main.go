@@ -226,6 +226,10 @@ func run() error {
 		"export LISTEN_PID=<own pid> before exec, for socket-activated services (sd_listen_fds)")
 	chrootDir := fs.String("chroot", "",
 		"enter this directory with chroot(2) after the sandbox and hardening setup, before the credential drop")
+	privatePIDs := fs.Bool("private-pids", false,
+		"mount a /proc of the PID namespace the runner was cloned into, in a mount namespace of its own")
+	mountAPIFS := fs.Bool("mount-api-vfs", false,
+		"with --chroot, mount /proc, /dev, /sys and a private /run in the jail, in a mount namespace of its own")
 	chdirDir := fs.String("chdir", "",
 		"the service's working directory, entered after the credential drop (inside the jail with --chroot)")
 	argv0 := fs.String("argv0", "",
@@ -347,6 +351,22 @@ func run() error {
 	}
 	if *ipcnsJoin != "" {
 		if err := setnsIPC(*ipcnsJoin); err != nil {
+			return err
+		}
+	}
+	// The API file systems in the jail and the PID namespace's /proc,
+	// before the sandbox and the hardening: those mount over /proc
+	// (protect-proc) or under it (/proc/sys read-only) and must act on
+	// this instance, and restrict-namespaces and restrict-file-systems
+	// install seccomp filters that refuse the unshare and the mounts
+	// made here. systemd builds the namespace before its seccomp too.
+	switch {
+	case *chrootDir != "" && *mountAPIFS:
+		if err := mountAPIVFS(*chrootDir); err != nil {
+			return err
+		}
+	case *chrootDir == "" && *privatePIDs:
+		if err := mountPrivateProc(); err != nil {
 			return err
 		}
 	}

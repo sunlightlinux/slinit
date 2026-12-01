@@ -1,0 +1,4 @@
+type = bgprocess
+pid-file = /run/371/bg.pid
+private-pids = yes
+command = /bin/sh -c "sleep 600 & echo $$! > /run/371/bg.pid"

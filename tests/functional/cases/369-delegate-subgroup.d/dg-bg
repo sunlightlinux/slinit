@@ -1,0 +1,9 @@
+type = bgprocess
+depends-on: system-init
+cgroup = /sys/fs/cgroup/slinit/369-dgbg
+delegate = yes
+delegate-subgroup = supervisor
+# No pid-file: the daemon is found in the cgroup, in the subgroup it was
+# started in (the service's cgroup lists no process of its own).
+guess-main-pid = yes
+command = /bin/sh -c "sleep 600 > /dev/null 2>&1 & exit 0"

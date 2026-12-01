@@ -72,6 +72,7 @@ func init() {
 	// --- Identity and process attributes ---
 	registerService("DynamicUser", sdRule{custom: secFlagLine(func(s *secState) *secFlag { return &s.dyn }, false)})
 	registerService("RemoveIPC", sdRule{custom: secRemoveIPC})
+	registerService("MountAPIVFS", sdRule{custom: secMountAPIVFS})
 	registerService("SecureBits", sdRule{custom: secSecureBits})
 	registerService("Personality", sdRule{custom: secScalar(sdRule{key: "personality", conv: secPersonality})})
 	registerService("KeyringMode", sdRule{custom: secKeyringMode})
@@ -97,8 +98,6 @@ func init() {
 
 	// --- Gaps that leave the service no less confined (NOTE) ---
 	for sd, why := range map[string]string{
-		"MountAPIVFS": "slinit mounts no /proc, /sys, /dev or /run inside a chroot; " +
-			"a chrooted service needs them prepared in the jail",
 		"BindLogSockets": "slinit binds no journal sockets into a service's namespace; " +
 			"the service's stdout and stderr still reach slinit's logger",
 		"CoredumpReceive": "slinit forwards no coredumps into containers; " +
@@ -423,12 +422,17 @@ func secFinishNamespaces(cfg *SystemdConfig, s *secState) []SystemdWarning {
 		cfg.setMapped("namespace-ipc", "yes")
 	}
 	if s.pids.on {
-		cfg.setMapped("namespace-pid", "yes")
-		// systemd mounts a /proc of the new namespace (MountAPIVFS=
-		// is implied); slinit's namespace-pid only clones, so /proc
-		// is still the host's.
-		warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("%s=%s -> namespace-pid = yes; slinit mounts no /proc "+
-			"of the new PID namespace, so the service still sees every host process under /proc", s.pids.key, s.pids.val)})
+		if cfg.svcType == "bgprocess" {
+			// systemd refuses PrivatePIDs= with Type=forking, and so
+			// does slinit's loader: the daemon would die with the
+			// namespace when the launcher exits.
+			secRefuse(cfg, s.pids.key, s.pids.val, fmt.Errorf("not with Type=forking, which systemd refuses too: "+
+				"the daemon would be killed with its PID namespace when the launcher exits"))
+		} else {
+			// A PID namespace with a /proc of its own, as systemd
+			// mounts one (MountAPIVFS= is implied).
+			cfg.setMapped("private-pids", "yes")
+		}
 	}
 	switch {
 	case s.mountFlags.on:
@@ -606,6 +610,18 @@ func secFinish(cfg *SystemdConfig) []SystemdWarning {
 	warns = append(warns, secFinishDynamicUser(cfg, s)...)
 	warns = append(warns, secFinishLSM(cfg, s)...)
 	if strings.TrimSpace(cfg.chroot) != "" {
+		// MountAPIVFS= defaults to yes with RootDirectory=
+		// (exec_context_get_effective_mount_apivfs). Not with
+		// PrivateDevices=, though: systemd's private /dev wins over the
+		// API bind of the host's, and slinit's mount-api-vfs would
+		// bind the host's whole /dev, disks included, into the jail.
+		_, pd := cfg.hasMapped("private-devices")
+		if v, ok := cfg.hasMapped("mount-api-vfs"); !ok && !pd {
+			cfg.setMapped("mount-api-vfs", "yes")
+		} else if ok && pd && v == "yes" {
+			cfg.errs = append(cfg.errs, fmt.Sprintf("MountAPIVFS=yes with PrivateDevices= and RootDirectory=%s: "+
+				"slinit would bind the host's whole /dev into the jail where systemd mounts a private one", cfg.chroot))
+		}
 		if v, ok := cfg.hasMapped("bind-paths"); ok {
 			// slinit-runner makes the bind mounts on host paths
 			// before it enters the chroot, and the loader refuses the
@@ -630,7 +646,8 @@ func secFinish(cfg *SystemdConfig) []SystemdWarning {
 			cfg.capBounding.mask &^= 1<<process.CapMknod | 1<<process.CapSysRawio
 			warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("PrivateDevices= with RootDirectory=%s: slinit "+
 				"cannot build a private /dev inside a chroot, so the service sees the jail's own /dev (keep only "+
-				"the pseudo devices there); CAP_MKNOD and CAP_SYS_RAWIO are still dropped", cfg.chroot)})
+				"the pseudo devices there), and no API file systems are mounted in the jail (MountAPIVFS=): its "+
+				"own /proc and /sys too; CAP_MKNOD and CAP_SYS_RAWIO are still dropped", cfg.chroot)})
 		}
 	}
 	return warns
@@ -683,6 +700,28 @@ func secFinishDynamicUser(cfg *SystemdConfig, s *secState) []SystemdWarning {
 // sweeps when this service stops, whatever else runs as the same user.
 // A DynamicUser=yes forces it on in secFinishDynamicUser, whatever this
 // says.
+// secMountAPIVFS maps MountAPIVFS= onto mount-api-vfs, which, as in
+// systemd, only does something with RootDirectory=; an explicit no is
+// kept, so secFinish does not turn it on for the chroot.
+func secMountAPIVFS(cfg *SystemdConfig, key, val string) []SystemdWarning {
+	// A tristate in systemd: empty is back to auto, on with
+	// RootDirectory=.
+	if strings.TrimSpace(secValue(val)) == "" {
+		cfg.dropMapped("mount-api-vfs")
+		return nil
+	}
+	on, err := secBool(secValue(val))
+	if err != nil {
+		return []SystemdWarning{{"WARN", fmt.Sprintf("[Service] %s=%s ignored: %v", key, val, err)}}
+	}
+	if on {
+		cfg.setMapped("mount-api-vfs", "yes")
+	} else {
+		cfg.setMapped("mount-api-vfs", "no")
+	}
+	return nil
+}
+
 func secRemoveIPC(cfg *SystemdConfig, key, val string) []SystemdWarning {
 	on, err := secBool(secValue(val))
 	if err != nil {

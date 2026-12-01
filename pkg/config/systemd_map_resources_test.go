@@ -53,6 +53,12 @@ func TestSystemdResourceMappings(t *testing.T) {
 		warn       string   // a WARN must contain this; "" means no WARN
 	}{
 		// memory: sizes, percentages, infinity, reset
+		// DelegateSubgroup=: the main process's child cgroup; a name
+		// that would collide with a kernel file is ignored, as systemd
+		// ignores it.
+		{"DelegateSubgroup", sl + "Delegate=yes\nDelegateSubgroup=supervisor\n", []string{"delegate-subgroup = supervisor"}, nil, ""},
+		{"DelegateSubgroup reset", sl + "DelegateSubgroup=a\nDelegateSubgroup=\n", nil, []string{"delegate-subgroup"}, ""},
+		{"DelegateSubgroup kernel name", sl + "DelegateSubgroup=cgroup.procs\n", nil, []string{"delegate-subgroup"}, "cgroup.procs"},
 		{"MemoryMax size", sl + "MemoryMax=512M\n", []string{"cgroup-memory-max = 536870912"}, nil, ""},
 		{"MemoryMax fraction", sl + "MemoryMax=1.5G\n", []string{"cgroup-memory-max = 1610612736"}, nil, ""},
 		{"MemoryMax sum", sl + "MemoryMax=1G 512M\n", []string{"cgroup-memory-max = 1610612736"}, nil, ""},
@@ -318,7 +324,6 @@ func TestSystemdResourceNeedsOwnCgroup(t *testing.T) {
 func TestSystemdResourceGapsAndIgnored(t *testing.T) {
 	for _, c := range []struct{ body, level, text string }{
 		{"BlockIOReadBandwidth=/dev/sda 1M\n", "NOTE", "removed in systemd 258"},
-		{"SocketBindDeny=any\n", "WARN", "socket-bind filter"},
 		{"StartupMemoryZSwapMax=1G\n", "NOTE", "zswap"},
 		{"ManagedOOMSwap=kill\n", "NOTE", "OOM"},
 	} {
