@@ -24,6 +24,28 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+## [4.11.0] — 2026-12-01
+
+**slinit-logind serves systemd's Varlink login interface, grants a
+session's extra device access, and reads user records.** It answers
+`io.systemd.Login` on `/run/systemd/io.systemd.Login` (`CreateSession`,
+`ReleaseSession` and the four `List` calls), where slpam 1.14.0's
+`pam_slinit.so` and systemd's own `pam_systemd.so` register first, so a
+login no longer waits on a stopped or wedged dbus-daemon; it grants the
+udev `xaccess-<ID>` devices a session asks for; it takes `stopDelayUSec`
+and `killProcesses` from a user's JSON record; and `slinit-loginctl`
+takes `-j`. What three independent reviews of the new socket found is
+fixed in this release. A minor release by STABILITY.md: a new interface
+and new behaviour, no setting removed; the control protocol stays at
+version 7. Five behaviour changes to read first: D-Bus signals are now
+written by a queue, so a method's reply can reach a client before the
+signal it caused; the named-user ACL entries on render, KFD and
+accelerator nodes are the daemon's, and one set by hand is removed;
+`/run/systemd/sessions/<id>` gives `REALTIME=` in microseconds and no
+longer writes `MONOTONIC=0` or `LEADER=0`; `CreateSession` with PID 0
+from a caller whose pid cannot be learnt is refused; and a session is
+found by its cgroup only at the place slinit-logind or systemd puts it.
+
 ### Added
 
 - **slinit-logind reads a user's JSON user record** for the two
