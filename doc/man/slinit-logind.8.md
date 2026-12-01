@@ -32,7 +32,8 @@ desktop stack does.
 
 ## What it is not
 
-**slinit-logind** is not a user service manager. It answers
+**slinit-logind** is not a user service manager. It starts each user's
+own one, slinit's *user-manager@*uid service (since 4.8.0), and answers
 *org.freedesktop.systemd1* well enough for per-user auto-activation to
 succeed, but it starts no units. That is deliberate: it also does not
 create */run/systemd/system*, the beacon **sd_booted**(3) looks for, so
@@ -1110,6 +1111,10 @@ holds up *pam_open_session*. systemd 262's own *pam_systemd.so* was run
 against it (2026-12-01, in a user and mount namespace): it registered
 and released its sessions over Varlink alone, with no call on the bus,
 for root's and a user's console, remote and *ExtraDeviceAccess* logins.
+It does so without */run/systemd/system*, which this daemon does not
+create (see **What it is not**): *pam_systemd.so* does not ask
+**sd_booted**(3), and the same test without that directory registered
+the same sessions.
 One difference remains: systemd-logind keeps a released session listed
 as *closing* for 20 seconds and until its scope is empty, this daemon
 ends it at once (over D-Bus as well). The socket is not served in **--user** mode;
