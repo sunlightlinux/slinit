@@ -3,7 +3,7 @@
 # Or source this file directly: source completions/slinitctl.bash
 
 _slinitctl_commands() {
-    echo "list ls start wake stop release restart status is-started is-active is-enabled is-system-running try-restart condrestart is-failed is-newer-than is-older-than shutdown trigger untrigger signal pause continue cont once reload unload boot-time analyze catlog attach setenv unsetenv getallenv setenv-global unsetenv-global getallenv-global add-dep rm-dep unpin enable disable graph query-name service-dirs load-mech dependents list-dependencies set-property mask unmask list-unit-files list-units list5 list-timers status5 platform completion"
+    echo "action activate-profile active-profile add-dep analyze attach boot-time cat catlog clean completion condrestart cont continue daemon-reload dependents disable edit enable force-reload freeze getallenv getallenv-global graph halt hibernate hybrid-sleep is-active is-enabled is-failed is-newer-than is-older-than is-started is-system-running kexec kill list list-actions list-dependencies list-profiles list-sockets list-timers list-unit-files list-units list5 load-mech log-level ls mask once pause platform poweroff query-load-mech query-name reboot release reload reload-all reload-or-restart reload-signal reset-env reset-failed restart revert rm-dep run rusage service-dirs set-environment set-property setenv setenv-global show show-environment shutdown signal soft-reboot softreboot start start-all status status5 stop suspend switch-root switch_root thaw trigger try-reload-or-restart try-restart unload unmask unpin unset-environment unsetenv unsetenv-global untrigger wake"
 }
 
 _slinitctl_global_flags() {
@@ -93,9 +93,7 @@ _slinitctl() {
 
     # Subcommand-specific completions
     case "$cmd" in
-        start|stop|wake|release|restart|status|is-started|is-active|is-enabled|try-restart|condrestart|is-failed|\
-        trigger|untrigger|reload|unload|unpin|enable|disable|\
-        query-name|getallenv|catlog|attach|pause|continue|once|dependents|list-dependencies|set-property|mask|unmask)
+        attach|cat|catlog|clean|condrestart|cont|continue|dependents|disable|edit|enable|force-reload|freeze|getallenv|is-active|is-enabled|is-failed|is-started|kill|list-actions|list-dependencies|mask|once|pause|query-name|release|reload|reload-or-restart|reload-signal|reset-env|restart|revert|set-property|show|start|status|status5|stop|thaw|trigger|try-reload-or-restart|try-restart|unload|unmask|unpin|untrigger|wake)
             COMPREPLY=( $(compgen -W "$(_slinitctl_services)" -- "$cur") )
             ;;
         shutdown)

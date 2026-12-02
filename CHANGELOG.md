@@ -155,6 +155,16 @@ verified with `git tag -v`.
 
 ### Fixed
 
+- **Shell completion knew a third of the commands.** The completion
+  scripts were hand-written twice (built into `slinitctl completion` and
+  again in `completions/`), had fallen behind (`run`, `edit`, `freeze`,
+  `reset-failed`, `start-all`, `clean`, `suspend` and today's commands
+  were never completed), and differed: only the shipped files followed
+  `--user`/`--socket-path` when listing services. The shipped scripts are
+  now templates built into `slinitctl`; their command lists come from
+  its command table and their descriptions from `--help`, and a test
+  fails when `completions/` is not what `slinitctl completion` prints.
+
 - **systemd socket units: `%n` named the service, and `Listen*=` took no
   specifiers.** In a `.socket` unit `%n` is the socket unit's own name;
   the translator expanded it to `foo.service`, which now reaches
