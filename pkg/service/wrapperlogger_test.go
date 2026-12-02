@@ -29,7 +29,13 @@ func TestWrapperLoggerChildStalledKeepsRestartAndQueueMu(t *testing.T) {
 	svc.SetRestartDelay(50 * time.Millisecond)
 	set.AddService(svc)
 	set.StartService(svc)
-	t.Cleanup(func() { set.StopService(svc) })
+	// Wait for the stop: it is what kills the logger's process group
+	// (stopLoggerCommands). Returning at once left logger.sh and its
+	// sleep 1000 running past the test, one pair per run.
+	t.Cleanup(func() {
+		set.StopService(svc)
+		waitState(t, svc, StateStopped, 5*time.Second)
+	})
 	if got := waitState(t, svc, StateStarted, 5*time.Second); got != StateStarted {
 		t.Fatalf("service did not start: %v", got)
 	}
