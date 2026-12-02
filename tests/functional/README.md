@@ -8,7 +8,7 @@ script inside the guest via a virtio-serial channel, and validates the output.
 ## Usage
 
 ```bash
-# Run all tests (376 cases)
+# Run all tests (383 cases)
 ./tests/functional/run-tests.sh
 
 # Run a single test
@@ -520,6 +520,7 @@ green shards. Run it yourself after touching anything in `lib/`.
 | 381 | slinitctl-whoami | `slinitctl whoami` (4.14.0): the main pid of test-381 and its forked child both answer `test-381` (no cgroup here: the child is found up the PPid chain), no PID answers the caller's service (`test-runner`); an orphan adopted by PID 1 exits 1, "belongs to no service"; a missing pid beside a good one exits 1, names it, and still prints the good one (mutant: no PPid climb fails the child and the no-PID checks) |
 | 382 | slinitctl-list-paths | `slinitctl list-paths` (4.14.0): a `start-on-path-exists` watch is listed as `PATH PathExists SERVICE stopped`, a `start-on-directory-not-empty` one as `DirectoryNotEmpty`, and after the path is created the row says `started` (mutant: the StartOnPathExists show key not read fails 2 checks) |
 | 383 | systemd-alias-loop | a systemd alias loop (4.14.0): `/etc/systemd/system/test-383a.service` links to `/usr/lib/systemd/system/test-383b.service` and `test-383b.service` to `.../test-383a.service` (unit files from `.d/rootfs`, so both directories exist at boot); `start` of either fails with "could not be loaded" and PID 1 logs `systemd alias loop: ... (test-383a -> test-383b -> test-383a)`, then still answers and starts a plain alias as its target (mutant: the loop check removed: the chain grows until the guest's kernel panics, "System is deadlocked on memory", no result) |
+| 384 | clock-zone-change | `start-on-clock-change` and `start-on-timezone-change` (4.14.0): loading runs none of three scripted jobs; a `date -s` step runs the clock-change job once and a second step runs the finished job again; installing `/etc/localtime` (Etc/GMT-2 from `.d/rootfs`; the image has no tzdata) runs only the zone-change job; the job with neither never runs (mutants: the step not dispatched to clock triggers fails 5 checks; the zone change not dispatched fails 2) |
 
 ## How It Works
 
