@@ -196,6 +196,19 @@ const (
 	// the removed paths, one per line (empty: nothing to remove), or
 	// RplyNAK with the reason. Additive, per STABILITY.md.
 	CmdCleanService uint8 = 69
+	// CmdLogLevel reads or changes the daemon's log level at run time:
+	// systemd's `systemctl log-level`. Payload: [op(1)], plus [level(1)]
+	// (a logging.Level) when op is LogLevelSet, which sets the console
+	// and the main log alike. Reply: RplyLogLevel with the levels in
+	// force afterwards, or RplyBadReq for an unknown op or level.
+	// Additive, per STABILITY.md.
+	CmdLogLevel uint8 = 70
+)
+
+// CmdLogLevel operations.
+const (
+	LogLevelQuery uint8 = 0
+	LogLevelSet   uint8 = 1
 )
 
 // What CmdCleanService removes; systemctl clean --what's six kinds.
@@ -290,6 +303,9 @@ const (
 	// RplyCleanResult: CmdCleanService's removed paths, UTF-8, one per
 	// line.
 	RplyCleanResult uint8 = 121
+	// RplyLogLevel answers CmdLogLevel: [console(1)][main(1)], each a
+	// logging.Level.
+	RplyLogLevel uint8 = 122
 )
 
 // Info codes (server → client, unsolicited).

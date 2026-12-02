@@ -2969,21 +2969,11 @@ func isTerminal(fd uintptr) bool {
 	return err == nil
 }
 
+// parseLogLevel reads --log-level and the kernel command line's level;
+// an unknown name is info, as it always was.
 func parseLogLevel(s string) logging.Level {
-	switch strings.ToLower(s) {
-	case "debug":
-		return logging.LevelDebug
-	case "info":
-		return logging.LevelInfo
-	case "notice":
-		return logging.LevelNotice
-	case "warn", "warning":
-		return logging.LevelWarn
-	case "error":
-		return logging.LevelError
-	default:
-		return logging.LevelInfo
-	}
+	level, _ := logging.ParseLevel(s)
+	return level
 }
 
 func resolveServiceDirs(flagValue string, systemMode bool) []string {

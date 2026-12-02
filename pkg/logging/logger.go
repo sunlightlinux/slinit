@@ -14,6 +14,12 @@ import (
 // Level represents the logging level.
 type Level int
 
+// atomicLevel is a Level read and written without a lock.
+type atomicLevel struct{ v atomic.Int32 }
+
+func (a *atomicLevel) Load() Level       { return Level(a.v.Load()) }
+func (a *atomicLevel) Store(level Level) { a.v.Store(int32(level)) }
+
 const (
 	LevelDebug Level = iota
 	LevelInfo
@@ -109,6 +115,31 @@ func (l Level) String() string {
 	}
 }
 
+// Name is the level's lowercase name as --log-level and slinitctl
+// log-level spell it.
+func (l Level) Name() string { return strings.ToLower(l.String()) }
+
+// Valid reports whether l is one of the defined levels.
+func (l Level) Valid() bool { return l >= LevelDebug && l <= LevelError }
+
+// ParseLevel reads a level name: debug, info, notice, warn (or warning),
+// error, in any case.
+func ParseLevel(s string) (Level, bool) {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "debug":
+		return LevelDebug, true
+	case "info":
+		return LevelInfo, true
+	case "notice":
+		return LevelNotice, true
+	case "warn", "warning":
+		return LevelWarn, true
+	case "error", "err":
+		return LevelError, true
+	}
+	return LevelInfo, false
+}
+
 func (l Level) syslogPriority() syslog.Priority {
 	switch l {
 	case LevelDebug:
@@ -128,11 +159,11 @@ func (l Level) syslogPriority() syslog.Priority {
 
 // Logger provides structured logging for slinit.
 type Logger struct {
-	level     Level
+	level     atomicLevel // console minimum; changed at run time by slinitctl log-level
 	output    io.Writer
 	syslogW   *syslog.Writer
 	syslogQ   *syslogQueue
-	mainLevel Level // minimum level for main log (syslog/file); defaults to same as level
+	mainLevel atomicLevel // minimum level for main log (syslog/file); defaults to same as level
 
 	// consoleDup is an optional secondary writer that receives a copy of
 	// every console-level log line. Used with --console-dup / -1 to tee
@@ -184,7 +215,10 @@ const (
 
 // New creates a new Logger with the specified minimum level.
 func New(level Level) *Logger {
-	return &Logger{level: level, output: os.Stderr, mainLevel: level, consoleIsTTY: true}
+	l := &Logger{output: os.Stderr, consoleIsTTY: true}
+	l.level.Store(level)
+	l.mainLevel.Store(level)
+	return l
 }
 
 // SetRingBuffer attaches a ring buffer that receives a copy of every
@@ -207,15 +241,23 @@ func (l *Logger) SetConsoleDup(w io.Writer) {
 }
 
 // SetLevel changes the minimum logging level.
+// Safe to call while other goroutines log: the control socket's
+// log-level command does so on a running daemon.
 func (l *Logger) SetLevel(level Level) {
-	l.level = level
-	l.mainLevel = level
+	l.level.Store(level)
+	l.mainLevel.Store(level)
 }
+
+// Level returns the console's minimum level.
+func (l *Logger) Level() Level { return l.level.Load() }
+
+// MainLevel returns the main log's (syslog/file) minimum level.
+func (l *Logger) MainLevel() Level { return l.mainLevel.Load() }
 
 // SetMainLevel sets the minimum level for the main log (syslog/file) independently
 // of the console level. This mirrors dinit's separate log-level / console-level.
 func (l *Logger) SetMainLevel(level Level) {
-	l.mainLevel = level
+	l.mainLevel.Store(level)
 }
 
 // SetBootConsole toggles the production boot console. When enabled, service
@@ -358,7 +400,7 @@ func (l *Logger) markerStopped() string {
 // console. Used by the boot-console reporter, which prints its own compact
 // status line to the console but still wants the full event in the main log.
 func (l *Logger) mainLog(level Level, format string, args ...interface{}) {
-	if l.syslogW == nil || level < l.mainLevel {
+	if l.syslogW == nil || level < l.mainLevel.Load() {
 		return
 	}
 	l.logToSyslog(level, fmt.Sprintf(format, args...))
@@ -536,8 +578,8 @@ func (sq *syslogQueue) stop() bool {
 }
 
 func (l *Logger) log(level Level, format string, args ...interface{}) {
-	consoleOK := level >= l.level
-	syslogOK := l.syslogW != nil && level >= l.mainLevel
+	consoleOK := level >= l.level.Load()
+	syslogOK := l.syslogW != nil && level >= l.mainLevel.Load()
 	if !consoleOK && !syslogOK {
 		return
 	}

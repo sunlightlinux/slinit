@@ -90,6 +90,7 @@ var provenanceTable = []Feature{
 	{Name: "CmdSwitchRoot", Kind: KindOpcode, Source: SourceFinit, Category: CatLifecycle, Notes: "opcode 64 — pivot to a new root and exec its init (finit `initctl switch_root`)"},
 	{Name: "CmdSuspend", Kind: KindOpcode, Source: SourceFinit, Category: CatShutdown, Notes: "opcode 65 — write a state to /sys/power/state (finit `initctl suspend`)"},
 	{Name: "CmdCleanService", Kind: KindOpcode, Source: SourceSystemd, Category: CatLifecycle, Notes: "opcode 69 — slinitctl clean, systemctl clean: remove a stopped service's runtime/state/cache/logs/configuration directories and fd store"},
+	{Name: "CmdLogLevel", Kind: KindOpcode, Source: SourceSystemd, Category: CatLogging, Notes: "opcode 70 — slinitctl log-level, systemctl log-level: read or change the running daemon's log level"},
 	{Name: "CmdServiceRusage", Kind: KindOpcode, Source: SourceLaunchd, Category: CatObservability, Notes: "opcode 68 — resource usage (launchctl getrusage); 7 of 16 struct rusage fields are unmaintained on Linux and omitted"},
 	{Name: "socket-accept", Kind: KindDirective, Source: SourceLaunchd, Category: CatServiceConfig, Notes: "inetd nowait / InetdCompatibility Wait=false / systemd Accept=yes — one instance per connection via slinit-inetd"},
 	{Name: "socket-multicast-group", Kind: KindDirective, Source: SourceLaunchd, Category: CatServiceConfig, Notes: "MulticastGroup — join a group on a datagram listener after bind"},

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/sunlightlinux/slinit/pkg/config"
+	"github.com/sunlightlinux/slinit/pkg/logging"
 	"github.com/sunlightlinux/slinit/pkg/persist"
 	"github.com/sunlightlinux/slinit/pkg/process"
 	"github.com/sunlightlinux/slinit/pkg/rusage"
@@ -537,6 +538,8 @@ func (c *Connection) dispatch(cmd uint8, payload []byte) error {
 		return c.handleServiceRusage(payload)
 	case CmdCleanService:
 		return c.handleCleanService(payload)
+	case CmdLogLevel:
+		return c.handleLogLevel(payload)
 	case CmdRunAction:
 		return c.handleRunAction(payload)
 	case CmdListActions:
@@ -2847,4 +2850,34 @@ func (c *Connection) releaseRestart() {
 	if held {
 		c.server.services.EndClientRestart()
 	}
+}
+
+// handleLogLevel reads or sets the daemon's log level. Setting it is the
+// way to turn on debug output in a running PID 1, where restarting with
+// --log-level=debug means a reboot. The change is logged at notice, above
+// the default threshold, so the log shows when its own verbosity moved.
+func (c *Connection) handleLogLevel(payload []byte) error {
+	if len(payload) < 1 {
+		return c.writePacket(RplyBadReq, nil)
+	}
+	lg := c.server.logger
+	switch payload[0] {
+	case LogLevelQuery:
+	case LogLevelSet:
+		if len(payload) < 2 {
+			return c.writePacket(RplyBadReq, nil)
+		}
+		level := logging.Level(payload[1])
+		if !level.Valid() {
+			return c.writePacket(RplyBadReq, nil)
+		}
+		old := lg.Level()
+		lg.SetLevel(level)
+		if old != level {
+			lg.Notice("Log level changed from %s to %s by a control request", old.Name(), level.Name())
+		}
+	default:
+		return c.writePacket(RplyBadReq, nil)
+	}
+	return c.writePacket(RplyLogLevel, []byte{byte(lg.Level()), byte(lg.MainLevel())})
 }

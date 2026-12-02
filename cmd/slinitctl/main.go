@@ -25,6 +25,7 @@ import (
 	"github.com/sunlightlinux/slinit/pkg/config"
 	"github.com/sunlightlinux/slinit/pkg/control"
 	"github.com/sunlightlinux/slinit/pkg/dinitwire"
+	"github.com/sunlightlinux/slinit/pkg/logging"
 	"github.com/sunlightlinux/slinit/pkg/platform"
 	"github.com/sunlightlinux/slinit/pkg/rusage"
 	"github.com/sunlightlinux/slinit/pkg/service"
@@ -538,6 +539,8 @@ doneFlags:
 		})
 	case "reload-all":
 		err = cmdReloadAll(conn)
+	case "log-level":
+		err = cmdLogLevel(conn, cmdArgs)
 	case "start-all":
 		err = cmdStartAll(conn)
 	case "activate-profile":
@@ -788,6 +791,8 @@ Commands:
   reload-signal <service>  Send service's configured reload-signal to its process
   unload <service>         Unload a stopped service from memory
   boot-time                Show boot timing analysis
+  log-level [LEVEL]        Print or set the daemon's log level (debug, info,
+                           notice, warn, error)
   catlog [--clear] <svc>   Show buffered service output
   cat <svc>                Show the service's files: description, overrides,
                            drop-ins, and what a systemd unit reads as
@@ -1004,6 +1009,7 @@ var commands = map[string]cmdArity{
 
 	"list": noArgs, "ls": noArgs, "is-system-running": scriptNoArgs,
 	"reload-all": noArgs, "start-all": noArgs,
+	"log-level":      {max: 1, usage: "Usage: slinitctl log-level [debug|info|notice|warn|error]"},
 	"active-profile": noArgs, "list-profiles": noArgs, "getallenv-global": noArgs,
 	"service-dirs": noArgs, "query-load-mech": noArgs, "load-mech": noArgs,
 	"list5": noArgs, "list-timers": noArgs, "graph": noArgs, "analyze": noArgs, "boot-time": noArgs,
@@ -5327,6 +5333,49 @@ func waitReloadNotify(conn net.Conn, handle uint32, name string) error {
 // slinit-native: dinit has no bulk start. Named after reload-all rather
 // than spelled as a flag on `start`, because it is the same shape of
 // operation — one request, a summary back.
+// cmdLogLevel prints the daemon's log level, or sets it: systemd's
+// `systemctl log-level [LEVEL]`. A bad name is a usage error, refused
+// before anything is sent. The level is printed as --log-level spells
+// it; when the main log was set apart from the console (--log-level
+// beside a quieter console), both are printed.
+func cmdLogLevel(conn net.Conn, args []string) error {
+	req := []byte{control.LogLevelQuery}
+	if len(args) == 1 {
+		level, ok := logging.ParseLevel(args[0])
+		if !ok {
+			return usagef("log-level: unknown level %q (debug, info, notice, warn, error)", args[0])
+		}
+		req = []byte{control.LogLevelSet, byte(level)}
+	}
+	if err := control.WritePacket(conn, control.CmdLogLevel, req); err != nil {
+		return err
+	}
+	rply, payload, err := readReply(conn)
+	if err != nil {
+		return err
+	}
+	switch rply {
+	case control.RplyLogLevel:
+		if len(payload) < 2 {
+			return fmt.Errorf("log-level: short reply (%d bytes)", len(payload))
+		}
+		console, main := logging.Level(payload[0]), logging.Level(payload[1])
+		if len(args) == 1 {
+			return nil // set: silent on success, as systemctl
+		}
+		if console == main {
+			fmt.Println(console.Name())
+		} else {
+			fmt.Printf("%s (main log: %s)\n", console.Name(), main.Name())
+		}
+		return nil
+	case control.RplyBadReq:
+		return fmt.Errorf("log-level: the daemon does not support it (older than this slinitctl?)")
+	default:
+		return fmt.Errorf("log-level: unexpected reply: %d", rply)
+	}
+}
+
 func cmdStartAll(conn net.Conn) error {
 	if err := control.WritePacket(conn, control.CmdStartAll, nil); err != nil {
 		return err

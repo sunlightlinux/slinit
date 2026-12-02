@@ -548,6 +548,18 @@ the service's process group, systemctl's *\--kill-whom=all*;
 :   Print the daemon's load mechanism (which is currently always
     *file*; reserved for future load backends).
 
+**log-level** [*LEVEL*]
+:   With no argument, print the daemon's log level: *debug*, *info*,
+    *notice*, *warn* or *error*, followed by the main log's level in
+    parentheses when the two differ. With *LEVEL* (*warning* and *err*
+    are accepted too), set the console and the main log to it at once,
+    silently on success, as **systemctl log-level** does. This is how to
+    get debug output from a running PID 1, where restarting it with
+    **\--log-level=debug** means a reboot; the change itself is logged at
+    *notice*, and lasts until the next change or until the daemon
+    restarts. An unknown name is a usage error (2), refused before
+    anything is sent.
+
 **boot-time** (alias **analyze** [*subcommand*])
 :   Print boot-time analysis: kernel→userspace handoff, slinit
     startup, per-service start times, slow services. As **analyze** it

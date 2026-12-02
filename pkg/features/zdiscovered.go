@@ -27,6 +27,7 @@ var BuiltinOpcodes = []string{
 	"CmdListServices5",
 	"CmdListenEnv",
 	"CmdLoadService",
+	"CmdLogLevel",
 	"CmdOnceService",
 	"CmdPauseService",
 	"CmdQueryBundleMembers",

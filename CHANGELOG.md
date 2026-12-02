@@ -24,6 +24,15 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+### Added
+
+- **`slinitctl log-level [LEVEL]`** prints the running daemon's log
+  level, or changes it (systemd's `systemctl log-level`), over a new
+  additive control command, `CmdLogLevel` (opcode 70). Getting debug
+  output from PID 1 no longer takes a reboot with `--log-level=debug`.
+  The change is logged at notice. The logger's levels are now atomic, so
+  the change is safe while services log.
+
 ### Fixed
 
 - **`slinitctl start a b` started only `a`** and exited 0; the other

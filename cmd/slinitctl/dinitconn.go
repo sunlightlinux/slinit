@@ -66,6 +66,7 @@ var dinitCmdNames = map[uint8]string{
 	control.CmdStartAll:            "start-all",
 	control.CmdServiceRusage:       "rusage",
 	control.CmdCleanService:        "clean",
+	control.CmdLogLevel:            "log-level",
 }
 
 // dinitConn makes a dinit daemon look like a slinit one to the rest of
