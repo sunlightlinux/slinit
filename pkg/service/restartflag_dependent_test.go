@@ -51,3 +51,27 @@ func TestRestartFlagWithSlowHardDependentRestartsProcess(t *testing.T) {
 	set.StopService(dep)
 	mustReachState(t, dep, StateStopped)
 }
+
+// A restart's mark that arrives after the stop has already finished (the
+// control server checks the state without queueMu) is dropped: nothing
+// would clear it if the start never came.
+func TestMarkRestartingStoppedServiceIsDropped(t *testing.T) {
+	set, _ := newTestSet()
+	s := NewInternalService(set, "s")
+	set.AddService(s)
+	set.MarkRestartingService(s)
+	set.queueMu.Lock()
+	marked := s.Record().restarting
+	set.queueMu.Unlock()
+	if marked {
+		t.Error("a STOPPED service was marked restarting")
+	}
+	set.StartService(s)
+	set.MarkRestartingService(s)
+	set.queueMu.Lock()
+	marked = s.Record().restarting
+	set.queueMu.Unlock()
+	if !marked {
+		t.Error("a STARTED service was not marked")
+	}
+}

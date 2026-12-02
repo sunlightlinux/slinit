@@ -90,10 +90,9 @@ service name or rejected.
     with it. A pin is not overridden: a service pinned started is
     refused, forced or not, as with **dinitctl**(8); **unpin** it first.
     (Before 4.0.7 a forced stop of a pinned service was accepted and
-    did nothing, and **slinitctl** waited for good.) A dependent pinned
-    started holds the stop: the service stays STOPPING until that
-    dependent is unpinned, and then both stop; give **\--timeout** to
-    bound the wait.
+    did nothing, and **slinitctl** waited for good.) A service whose
+    dependent is pinned started carries that pin too, so its stop is
+    refused the same way: unpin the dependent.
 
 **\--ignore-unstarted**
 :   Accepted for **dinitctl**(8) compatibility. It changes nothing:
