@@ -39,8 +39,8 @@ assert_service_state test-373 "STARTED" "the launcher's exit after MAINPID= did 
 assert_eq "$(wc -l < /run/test-373.launches 2>/dev/null | tr -d ' ')" "1" "the launcher ran once (no restart on its exit)"
 p1=$(slinitctl --system status test-373 2>/dev/null | awk '/PID:/{print $2; exit}')
 assert_eq "${p1:-none}" "${d1:-unset}" "status shows the daemon's pid as the service's"
-assert_eq "$(awk '/^PPid:/{print $2}' /proc/"${d1:-0}"/status 2>/dev/null)" "1" \
-    "the daemon was re-parented to PID 1"
+# (Its re-parenting to PID 1 proves nothing: an orphan is re-parented
+# whether slinit adopted it or not. The restart below is the proof.)
 
 # The daemon's death is the service's exit: restarted, a new daemon.
 kill -9 "${d1:-0}" 2>/dev/null
@@ -71,7 +71,11 @@ assert_service_state test-373 "STARTED" "STARTED again after the restart"
 # A stop signals the adopted main process.
 slinitctl --system stop test-373 >/dev/null 2>&1
 _TESTS_RUN=$((_TESTS_RUN + 1))
-if [ -n "$d2" ] && kill -0 "$d2" 2>/dev/null; then
+wait_for_service test-373 "STOPPED" 10
+if [ -z "$d2" ]; then
+    _TESTS_FAILED=$((_TESTS_FAILED + 1))
+    echo "FAIL: no second daemon to stop (see above)"
+elif kill -0 "$d2" 2>/dev/null; then
     _TESTS_FAILED=$((_TESTS_FAILED + 1))
     echo "FAIL: daemon $d2 still alive after stop"
     kill -9 "$d2" 2>/dev/null

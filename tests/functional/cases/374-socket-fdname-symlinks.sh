@@ -7,7 +7,8 @@
 # in fd order, so "ctl" pairs with the Unix socket. socket-symlinks
 # points /run/test-374-old/ctl.sock (its directory made by slinit) at
 # the Unix socket while the service runs, and the link is gone after
-# the stop. list-sockets lists both listeners with the service.
+# the stop - also after a reload that names another link path, since
+# the link removed is the one made. list-sockets lists both listeners.
 
 cat > /run/test-374-svc <<'EOF'
 #!/bin/sh
@@ -54,15 +55,24 @@ else
     echo "FAIL: list-sockets did not list two rows for test-374:"; echo "$ls"
 fi
 
+# A reload that moves the link while the socket is open: the stop must
+# remove the link that was made (the old path), not the one the reloaded
+# description names - removal by the description's paths would leave
+# /run/test-374-old/ctl.sock behind and act on a path never created.
+sed -i 's|^socket-symlinks = .*|socket-symlinks = /run/test-374-new/ctl.sock|' /etc/slinit.d/test-374
+rm -rf /run/test-374-new
+slinitctl --system reload test-374 >/dev/null 2>&1
+
 slinitctl --system stop test-374 >/dev/null 2>&1
 wait_for_service test-374 "STOPPED" 10
 _TESTS_RUN=$((_TESTS_RUN + 1))
 if [ -L /run/test-374-old/ctl.sock ] || [ -e /run/test-374-old/ctl.sock ]; then
     _TESTS_FAILED=$((_TESTS_FAILED + 1))
-    echo "FAIL: socket-symlinks link still there after stop"
+    echo "FAIL: socket-symlinks link (made before the reload) still there after stop"
 else
-    echo "OK: the link is removed when the socket is closed"
+    echo "OK: the link made is removed when the socket is closed, after a reload moved it"
 fi
 assert_exit_code "test -e /run/test-374.sock" 1 "the socket file is removed too"
+assert_exit_code "test -L /run/test-374-new/ctl.sock" 1 "the reloaded link path was never made while the socket stayed open"
 
 test_summary
