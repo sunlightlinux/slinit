@@ -1175,16 +1175,34 @@ func resolveSocketPath(flagValue string, systemMode, userMode bool) string {
 }
 
 // readOnlyBootSocket returns the system manager's read-only socket when
-// a non-root user runs a boot-time report against the system manager —
-// asked with --system (explicit) or by default — and "" otherwise.
-// Only the reports that need nothing but CmdBootTime qualify; the
-// read-only socket answers nothing else.
+// a non-root user asks the system manager for something it answers
+// there, and "" otherwise:
+//   - a boot-time report, asked with --system (explicit) or by default,
+//     as systemd-analyze time reports the system's boot;
+//   - (since 4.14.0) list, list --failed, status with no service, and
+//     is-system-running without --wait, with --system only: without it
+//     a user's slinitctl talks to the user's own instance, as before.
+//
+// Only commands built from the read-only socket's replies (boot time
+// and the two service lists) qualify; it answers nothing else.
 func readOnlyBootSocket(command string, args []string, socketPath string, systemMode, userMode bool) (path string, explicit bool) {
 	if os.Getuid() == 0 || userMode || socketPath != "" ||
 		os.Getenv("DINIT_SOCKET_PATH") != "" || os.Getenv("SLINIT_SOCKET_PATH") != "" {
 		return "", false
 	}
 	switch command {
+	case "list", "ls", "is-system-running", "status":
+		if !systemMode {
+			return "", false
+		}
+		for _, a := range args {
+			// status NAME needs a handle; --wait outlives the
+			// read-only connection's few seconds.
+			if command == "status" || (a != "--failed" && command != "is-system-running") || a == "--wait" {
+				return "", false
+			}
+		}
+		return control.ReadOnlySocketPath(defaultSystemSocket), true
 	case "boot-time":
 	case "analyze":
 		if len(args) > 0 {

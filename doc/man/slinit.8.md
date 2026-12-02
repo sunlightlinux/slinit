@@ -1234,7 +1234,11 @@ on the console:
     control socket under the same name with *-ro* (*path*.ro when
     **-p** gives a path not ending in *.socket*). Any local user may
     connect; it answers only the boot-time report (**slinitctl
-    boot-time**), with PIDs left out, and closes on anything else. At
+    boot-time**) and, since 4.14.0, the service list (**slinitctl
+    \--system list**, the **status** overview, **is-system-running**):
+    names, states, types and how each service last stopped, with PIDs
+    left out. No command line, environment, log or file is given there.
+    It closes on anything else. At
     most 16 connections at once, each closed after 5 seconds. A user
     instance does not open one.
 

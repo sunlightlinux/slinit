@@ -26,6 +26,14 @@ verified with `git tag -v`.
 
 ### Added
 
+- **A user can list the system's services.** `slinitctl --system list`
+  (and `list --failed`, `status` with no service, `is-system-running`)
+  run by a user other than root now ask the system manager's read-only
+  socket, as `boot-time` has since 4.12.0, and print what
+  `systemctl list-units` shows any user: names, states and how each
+  service last stopped, without PIDs. Before, the control socket
+  (root's alone) refused them. Without `--system`, a user's slinitctl
+  still talks to the user's own instance.
 - **`inherit-environment`, and `PassEnvironment=` in units.** The new
   setting names the variables of slinit's own environment a service
   inherits; its `environment`, `env-file`, `env-dir` and `setenv`

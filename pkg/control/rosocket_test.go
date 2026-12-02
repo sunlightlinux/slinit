@@ -105,7 +105,8 @@ func TestReadOnlySocketRefusesOtherCommands(t *testing.T) {
 	called := make(chan struct{}, 1)
 	s.ShutdownFunc = func(service.ShutdownType, uint8) { called <- struct{}{} }
 
-	for _, cmd := range []uint8{CmdShutdown, CmdListServices, CmdFindService, CmdStartService, CmdSetEnv} {
+	for _, cmd := range []uint8{CmdShutdown, CmdFindService, CmdLoadService, CmdStartService, CmdSetEnv,
+		CmdServiceStatus5, CmdCatLog, CmdGetAllEnv, CmdServiceShow, CmdQueryDescription, CmdJournalQuery} {
 		conn := connectTest(t, ro)
 		if err := WritePacket(conn, cmd, []byte{byte(service.ShutdownPoweroff)}); err != nil {
 			t.Fatal(err)
@@ -194,5 +195,67 @@ func TestReadOnlySocketStop(t *testing.T) {
 	}
 	if _, err := os.Lstat(ro); !os.IsNotExist(err) {
 		t.Errorf("read-only socket left behind: %v", err)
+	}
+}
+
+// A user lists the system's services (slinitctl --system list), with no
+// PID in either list form.
+func TestReadOnlySocketListsServices(t *testing.T) {
+	_, ss, ro := setupROServer(t)
+	svc := service.NewProcessService(ss, "sleeper")
+	svc.SetCommand([]string{"/bin/sleep", "60"})
+	ss.AddService(svc)
+	ss.StartService(svc)
+	deadline := time.Now().Add(3 * time.Second)
+	for svc.State() != service.StateStarted && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if svc.PID() <= 0 {
+		t.Fatalf("sleeper not running (state %v)", svc.State())
+	}
+	t.Cleanup(func() { ss.StopService(svc) })
+
+	conn := connectTest(t, ro)
+	defer conn.Close()
+	for _, cmd := range []uint8{CmdListServices, CmdListServices5, CmdListServices} {
+		if err := WritePacket(conn, cmd, nil); err != nil {
+			t.Fatal(err)
+		}
+		seen := false
+		for {
+			rply, payload := readReply(t, conn)
+			if rply == RplyListDone {
+				break
+			}
+			if rply != RplySvcInfo {
+				t.Fatalf("cmd %d: reply %d", cmd, rply)
+			}
+			if cmd == CmdListServices {
+				e, _, err := DecodeSvcInfo(payload)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if e.Name == "sleeper" {
+					seen = true
+					if e.State != service.StateStarted || e.PID != 0 {
+						t.Errorf("sleeper: state %v pid %d, want STARTED and no pid", e.State, e.PID)
+					}
+				}
+			} else {
+				e, _, err := DecodeSvcInfo5(payload)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if e.Name == "sleeper" {
+					seen = true
+					if e.Status.State != service.StateStarted {
+						t.Errorf("sleeper (list5): state %v", e.Status.State)
+					}
+				}
+			}
+		}
+		if !seen {
+			t.Errorf("cmd %d: sleeper not listed", cmd)
+		}
 	}
 }

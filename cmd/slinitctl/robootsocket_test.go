@@ -33,6 +33,16 @@ func TestReadOnlyBootSocket(t *testing.T) {
 		{cmd: "boot-time", sock: "/tmp/x"},
 		{cmd: "list"},
 		{cmd: "status", args: []string{"boot"}},
+		// The lists and the overview: with --system only.
+		{cmd: "list", sys: true, want: ro, explicit: true},
+		{cmd: "ls", args: []string{"--failed"}, sys: true, want: ro, explicit: true},
+		{cmd: "status", sys: true, want: ro, explicit: true},
+		{cmd: "is-system-running", sys: true, want: ro, explicit: true},
+		{cmd: "is-system-running", args: []string{"--wait"}, sys: true},
+		{cmd: "is-system-running"},
+		{cmd: "status", args: []string{"boot"}, sys: true},
+		{cmd: "list", args: []string{"--bogus"}, sys: true},
+		{cmd: "list", sys: true, usr: true},
 	} {
 		got, explicit := readOnlyBootSocket(c.cmd, c.args, c.sock, c.sys, c.usr)
 		if got != c.want || explicit != c.explicit {

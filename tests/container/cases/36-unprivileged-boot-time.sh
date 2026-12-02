@@ -8,7 +8,8 @@
 # Run as nobody (65534): the report lists the system's services and no
 # PIDs; the main socket stays closed to them, and so does every other
 # command over the read-only one; --user still means the user's own
-# instance.
+# instance. Since 4.14.0 --system list, status (the overview) and
+# is-system-running are answered there too, without PIDs.
 
 N=slinit-ct-robt-$$
 SVC=$(new_svcdir)
@@ -53,8 +54,24 @@ check $? "root's report keeps the PIDs"
 # Nothing else is reachable for nobody.
 asuser slinitctl stop worker >/dev/null 2>&1
 [ $? -ne 0 ]; check $? "stop as nobody is refused"
-asuser slinitctl --system list >/dev/null 2>&1
-[ $? -ne 0 ]; check $? "list over the system socket as nobody is refused"
+asuser slinitctl --system status worker >/dev/null 2>&1
+[ $? -ne 0 ]; check $? "status of a service as nobody is refused"
+asuser slinitctl --system setenv FOO=1 >/dev/null 2>&1
+[ $? -ne 0 ]; check $? "setenv as nobody is refused"
+
+# Since 4.14.0: the system's service list and overview, without PIDs.
+out=$(asuser slinitctl --system list 2>&1)
+rc=$?
+[ $rc -eq 0 ]; check $? "--system list as nobody exits 0 (rc $rc)"
+echo "$out" | grep -q "\] worker"; check $? "--system list shows the system's worker ($out)"
+echo "$out" | grep -q "pid:"; [ $? -ne 0 ]; check $? "--system list shows no PIDs"
+out=$(asuser slinitctl --system status 2>&1)
+echo "$out" | grep -qi "running\|degraded\|starting"; check $? "--system status (overview) as nobody ($out)"
+out=$(asuser slinitctl --system is-system-running 2>/dev/null)
+[ -n "$out" ]; check $? "--system is-system-running as nobody answers ($out)"
+# Without --system, a user's slinitctl still means the user's instance.
+asuser slinitctl list >/dev/null 2>&1
+[ $? -ne 0 ]; check $? "list without --system does not reach the system manager"
 "$RUNTIME" exec $N slinitctl status worker 2>/dev/null | grep -q STARTED
 check $? "worker still running"
 

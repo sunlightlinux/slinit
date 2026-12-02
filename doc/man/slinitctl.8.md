@@ -670,6 +670,12 @@ the service's process group, systemctl's *\--kill-whom=all*;
     have that socket leaves the report to the user's instance, as
     before. *critical-chain* and *dot* need the dependency graph as well,
     which that socket does not give, and stay with the user's instance.
+    The same socket answers **\--system list**, **list \--failed**,
+    **status** with no service, and **is-system-running** without
+    **\--wait** for such a user (since 4.14.0): names, states and how
+    each service last stopped, no PIDs. Without **\--system** these
+    still ask the user's own instance. **status** *service* and the
+    rest need the control socket.
 
 **catlog** [**\--clear**] *service*
 :   Print *service*'s in-memory log buffer. **\--clear** truncates the

@@ -9,6 +9,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/sunlightlinux/slinit/pkg/service"
 )
 
 // The read-only control socket lets an unprivileged user ask the system
@@ -24,7 +26,14 @@ import (
 //   - CmdQueryVersion, for the client's handshake;
 //   - CmdBootTime, with every PID zeroed (with /proc mounted
 //     hidepid=2 a user cannot see other users' PIDs; this socket must
-//     not hand them out).
+//     not hand them out);
+//   - CmdListServices, PIDs zeroed, and CmdListServices5, which carries
+//     none (since 4.14.0): each service's name, state, target state,
+//     type, flags and how it last stopped - what slinitctl --system
+//     list, list --failed, status and is-system-running print, and what
+//     systemctl list-units shows any user. Nothing names a command
+//     line, an environment, a log line or a file: those stay on the
+//     main socket.
 //
 // Anything else is answered RplyBadReq and the connection closed. The
 // socket is world-connectable and PID 1 serves it, so it is bounded:
@@ -179,6 +188,14 @@ func serveReadOnly(s *Server, conn net.Conn) {
 			if WritePacket(conn, RplyBootTime, EncodeBootTime(readOnlyBootTime(s))) != nil {
 				return
 			}
+		case CmdListServices:
+			if writeReadOnlyList(conn, s, readOnlySvcInfo) != nil {
+				return
+			}
+		case CmdListServices5:
+			if writeReadOnlyList(conn, s, EncodeSvcInfo5) != nil {
+				return
+			}
 		default:
 			_ = WritePacket(conn, RplyBadReq, nil)
 			return
@@ -194,4 +211,31 @@ func readOnlyBootTime(s *Server) BootTimeInfo {
 		info.Services[i].PID = 0
 	}
 	return info
+}
+
+// readOnlySvcInfo is the list entry with the PID taken out, as in
+// readOnlyBootTime.
+func readOnlySvcInfo(svc service.Service) []byte {
+	b := EncodeSvcInfo(svc)
+	binary.LittleEndian.PutUint32(b[len(b)-4:], 0)
+	return b
+}
+
+// writeReadOnlyList answers a list command as Connection.writeServiceList
+// does: the entries encoded under the graph lock, one RplySvcInfo each,
+// then RplyListDone, in one write.
+func writeReadOnlyList(conn net.Conn, s *Server, encode func(service.Service) []byte) error {
+	var buf []byte
+	s.services.WithGraphLock(func() {
+		for _, svc := range s.services.ListServices() {
+			info := encode(svc)
+			if len(info) > MaxPayloadSize {
+				continue // a name too long to frame; the main socket fails on it
+			}
+			buf = appendPacket(buf, RplySvcInfo, info)
+		}
+	})
+	buf = appendPacket(buf, RplyListDone, nil)
+	_, err := conn.Write(buf)
+	return err
 }
