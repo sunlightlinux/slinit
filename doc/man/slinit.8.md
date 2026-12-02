@@ -649,10 +649,24 @@ again). One expression is kept; **Persistent=** is
 **OnUnitActiveSec=** is **start-on-unit-active-sec**; **OnActiveSec=**
 and **OnUnitInactiveSec=** are reported, not carried. The calendar is
 armed again when the wall clock is set or the time zone changes (since
-4.14.0), as systemd's is; **OnClockChange=** and **OnTimezoneChange=**,
-which also start the service on those events, are reported, not
-carried. **AccuracySec=** is reported too: slinit starts the service
-at the time itself, where systemd may start it up to that much later.
+4.14.0), as systemd's is. Since 4.14.0 **OnClockChange=** and
+**OnTimezoneChange=**, which start the service on those events, are
+**start-on-clock-change** and **start-on-timezone-change** (a timer
+with only those is carried too); **FixedRandomDelay=** is
+**start-on-calendar-fixed-random-delay** and **RandomizedOffsetSec=**
+**start-on-calendar-randomized-offset**, both from systemd's own hash
+of the machine ID and the timer's name, so a machine keeps the delay
+and offset systemd gave it. **AccuracySec=** is read and needs nothing:
+systemd may start the service anywhere from the time named to that
+much later, to coalesce wake-ups, and slinit starts it at the time
+itself, which is in that window. **DeferReactivation=yes** is what
+slinit does for every calendar: a time that comes while the job still
+runs is not started, and the next is the expression's next; without
+it systemd starts the job again as soon as it ends, which slinit does
+not. **WakeSystem=yes** is reported: slinit's timers do not wake a
+suspended machine, and a time that passed while it slept starts the
+service when it resumes. **RemainAfterElapse=no** is reported: slinit
+has no timer unit to unload once its last time has passed.
 
 A service's path unit is read with it as well (since 4.14.0):
 *foo.path*, with its drop-ins (one whose **Unit=** names another

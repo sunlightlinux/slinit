@@ -294,7 +294,7 @@ func TestSystemdTimerRead(t *testing.T) {
 		manual              bool
 		warn                string
 	}{
-		{name: "daily", timer: "[Timer]\nOnCalendar=daily\nAccuracySec=1h\n", cal: "daily", manual: true, warn: "AccuracySec=1h not carried"},
+		{name: "daily", timer: "[Timer]\nOnCalendar=daily\nAccuracySec=1h\n", cal: "daily", manual: true},
 		{name: "drop-in resets and sets", timer: "[Timer]\nOnCalendar=daily\n", dropin: "[Timer]\nOnCalendar=\nOnCalendar=Mon 04:00\n", cal: "Mon 04:00", manual: true},
 		{name: "two expressions", timer: "[Timer]\nOnCalendar=daily\nOnCalendar=weekly\n", cal: "daily", manual: true, warn: "takes one expression"},
 		{name: "monotonic unsupported", timer: "[Timer]\nOnActiveSec=5min\n", warn: "count from the boot"},

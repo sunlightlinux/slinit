@@ -641,7 +641,15 @@ func timersChanged(svc service.Service, desc *ServiceDescription) bool {
 	return svc.Record().StartOnCalendarExpr() != desc.StartOnCalendar ||
 		svc.Record().StartOnCalendarPersistent() != desc.StartOnCalendarPersistent ||
 		svc.Record().StartOnCalendarRandomizedDelay() != desc.StartOnCalendarRandomizedDelay ||
+		svc.Record().StartOnCalendarFixedRandomDelay() != desc.StartOnCalendarFixedRandomDelay ||
+		svc.Record().StartOnCalendarRandomizedOffset() != desc.StartOnCalendarRandomizedOffset ||
+		clockTriggersChanged(svc, desc) ||
 		monotonicChanged(svc, desc)
+}
+
+func clockTriggersChanged(svc service.Service, desc *ServiceDescription) bool {
+	clock, zone := svc.Record().StartOnClockChange()
+	return clock != desc.StartOnClockChange || zone != desc.StartOnTimezoneChange
 }
 
 func monotonicChanged(svc service.Service, desc *ServiceDescription) bool {
@@ -2835,6 +2843,9 @@ func applyToService(svc service.Service, desc *ServiceDescription, scope *Manage
 	_ = rec.SetStartOnCalendar(desc.StartOnCalendar) // checked by the parser
 	rec.SetStartOnCalendarPersistent(desc.StartOnCalendarPersistent)
 	rec.SetStartOnCalendarRandomizedDelay(desc.StartOnCalendarRandomizedDelay)
+	rec.SetStartOnCalendarFixedRandomDelay(desc.StartOnCalendarFixedRandomDelay)
+	rec.SetStartOnCalendarRandomizedOffset(desc.StartOnCalendarRandomizedOffset)
+	rec.SetStartOnClockChange(desc.StartOnClockChange, desc.StartOnTimezoneChange)
 	rec.SetStartOnMonotonic(desc.StartOnBootSec, desc.StartOnUnitActiveSec)
 	rec.SetGuessMainPID(desc.GuessMainPID)
 	rec.SetSELinuxContext(desc.SELinuxContext)

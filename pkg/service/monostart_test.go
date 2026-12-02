@@ -180,3 +180,37 @@ func TestMonoUnitActiveWaitsForStop(t *testing.T) {
 		t.Errorf("not started again after its stop: %v", got)
 	}
 }
+
+// start-on-calendar-fixed-random-delay holds for the monotonic timers
+// too, as FixedRandomDelay= for every elapse: the delay is the stable
+// one, never drawn.
+func TestMonoFixedRandomDelay(t *testing.T) {
+	withTimerHashInputs(t, []byte("0123456789abcdef0123456789abcdef\n"), 0, false)
+	old := calendarJitter
+	defer func() { calendarJitter = old }()
+	drawn := make(chan struct{}, 1)
+	calendarJitter = func(time.Duration) time.Duration {
+		select {
+		case drawn <- struct{}{}:
+		default:
+		}
+		return 0
+	}
+	set, logger := newTestSet()
+	s, runs := monoJob(t, set, "boot-fixed")
+	s.Record().SetStartOnMonotonic(time.Second, 0)
+	// A delay under a millisecond: the start is not held up.
+	s.Record().SetStartOnCalendarRandomizedDelay(time.Millisecond)
+	s.Record().SetStartOnCalendarFixedRandomDelay(true)
+	m := NewMonoStarter(set, logger)
+	m.bootTime = time.Now().Add(-time.Hour)
+	defer m.Close()
+	defer set.StopService(s)
+	m.Add(s)
+	waitRuns(t, runs, 1, 2*time.Second)
+	select {
+	case <-drawn:
+		t.Error("the fixed delay was drawn at random")
+	default:
+	}
+}

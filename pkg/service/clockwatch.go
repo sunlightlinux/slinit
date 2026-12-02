@@ -59,6 +59,14 @@ type zoneChangeSource interface {
 	Close() error
 }
 
+// ClockEvent is what a ClockWatcher saw.
+type ClockEvent int
+
+const (
+	ClockStepped     ClockEvent = iota // the wall clock was set
+	ClockZoneChanged                   // the time zone changed
+)
+
 // ClockWatcher tells its subscribers when the wall clock was stepped or
 // the time zone changed. Its methods are safe for concurrent use.
 type ClockWatcher struct {
@@ -68,7 +76,7 @@ type ClockWatcher struct {
 	loadZone func() (*time.Location, []byte, error)
 
 	mu       sync.Mutex // serializes dispatch, and guards what follows
-	subs     []func(zone *time.Location)
+	subs     []func(zone *time.Location, ev ClockEvent)
 	zone     *time.Location
 	zoneData []byte // the zone file as last read, to tell a real change
 
@@ -119,6 +127,12 @@ func newClockWatcher(logger ServiceLogger, steps clockStepSource, zones zoneChan
 // zone to reckon in. Calls are serialized; fn must not call back into
 // the watcher.
 func (w *ClockWatcher) Subscribe(fn func(zone *time.Location)) {
+	w.SubscribeEvents(func(zone *time.Location, _ ClockEvent) { fn(zone) })
+}
+
+// SubscribeEvents is Subscribe for a subscriber that tells a step from
+// a zone change (CalendarStarter.ClockEvent).
+func (w *ClockWatcher) SubscribeEvents(fn func(zone *time.Location, ev ClockEvent)) {
 	w.mu.Lock()
 	w.subs = append(w.subs, fn)
 	w.mu.Unlock()
@@ -140,7 +154,7 @@ func (w *ClockWatcher) Run() {
 					return
 				}
 				w.logger.Info("Wall clock was set; calendar timers re-armed")
-				w.dispatch(nil)
+				w.dispatch(nil, ClockStepped)
 			}
 		}()
 	}
@@ -180,19 +194,19 @@ func (w *ClockWatcher) zoneChanged() {
 		return
 	}
 	w.logger.Info("Time zone changed; calendar timers re-armed")
-	w.dispatch(loc)
+	w.dispatch(loc, ClockZoneChanged)
 }
 
 // dispatch tells every subscriber; zone is the new zone, or nil for a
 // step, which keeps the current one.
-func (w *ClockWatcher) dispatch(zone *time.Location) {
+func (w *ClockWatcher) dispatch(zone *time.Location, ev ClockEvent) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if zone != nil {
 		w.zone = zone
 	}
 	for _, fn := range w.subs {
-		fn(w.zone)
+		fn(w.zone, ev)
 	}
 }
 

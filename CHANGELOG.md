@@ -247,6 +247,25 @@ verified with `git tag -v`.
   load without one. systemd units' `ManagedOOM*=` settings are now
   translated (`OOMRules=` remains a gap); see slinit-service(5),
   "Managed OOM kills".
+- **Timers: stable delay and offset, clock and zone triggers.**
+  `start-on-calendar-fixed-random-delay = yes` takes the randomized
+  delay from systemd's own hash of the machine ID, the manager's kind
+  and uid and `<service>.timer`, so it is the same at every time and
+  every boot, and the one systemd gave that timer on the same machine
+  (checked against systemd 262 to the microsecond); it applies to
+  `start-on-boot-sec` and `start-on-unit-active-sec` too.
+  `start-on-calendar-randomized-offset = <duration>` moves every
+  calendar time by a stable offset from the same hash, reckoned from
+  before the offset so a late start skips nothing.
+  `start-on-clock-change` and `start-on-timezone-change` start the
+  service when the wall clock is set or the time zone changes, with or
+  without a calendar. A `.timer` unit's `FixedRandomDelay=`,
+  `RandomizedOffsetSec=`, `OnClockChange=` and `OnTimezoneChange=` are
+  carried onto them; `AccuracySec=` and `DeferReactivation=yes` are no
+  longer reported, as slinit already meets them; `WakeSystem=yes` and
+  `RemainAfterElapse=no` are reported with what is left out.
+  `slinitctl list-timers` and `show` reflect the offset and the fixed
+  delay.
 
 ### Fixed
 

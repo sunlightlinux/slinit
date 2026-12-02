@@ -266,6 +266,36 @@ func TestClockWatcherDispatch(t *testing.T) {
 	expect("step after the zone change", plus2)
 }
 
+// SubscribeEvents tells a step from a zone change.
+func TestClockWatcherEventKinds(t *testing.T) {
+	_, logger := newTestSet()
+	steps, zones := newFakeSource(), newFakeSource()
+	data := []byte("zone-a")
+	w := newClockWatcher(logger, steps, zones, func() (*time.Location, []byte, error) {
+		return time.UTC, data, nil
+	})
+	got := make(chan ClockEvent, 4)
+	w.SubscribeEvents(func(_ *time.Location, ev ClockEvent) { got <- ev })
+	w.Run()
+	defer w.Close()
+	expect := func(want ClockEvent) {
+		t.Helper()
+		select {
+		case ev := <-got:
+			if ev != want {
+				t.Errorf("event %v, want %v", ev, want)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("no dispatch")
+		}
+	}
+	steps.ch <- true
+	expect(ClockStepped)
+	data = []byte("zone-b") // read by the watcher's goroutine after the send
+	zones.ch <- true
+	expect(ClockZoneChanged)
+}
+
 // Close ends Run's goroutines, also with nothing ever reported.
 func TestClockWatcherClose(t *testing.T) {
 	_, logger := newTestSet()

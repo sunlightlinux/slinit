@@ -531,6 +531,11 @@ func Mangle(name string) (out string, mangled bool, err error) {
 // StringIsGlob is string_is_glob.
 func StringIsGlob(s string) bool { return strings.ContainsAny(s, globChars) }
 
+// SipHash24 is SipHash-2-4 of in under the key k, as systemd's
+// siphash24(): for the other hashes slinit must agree with systemd on
+// (a timer's FixedRandomDelay=, in pkg/service).
+func SipHash24(in []byte, k [16]byte) uint64 { return siphash24(in, k) }
+
 // siphash24 is SipHash-2-4, as systemd's siphash24().
 func siphash24(in []byte, k [16]byte) uint64 {
 	k0 := binary.LittleEndian.Uint64(k[0:8])

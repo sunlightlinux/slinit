@@ -3405,8 +3405,9 @@ a second service naming a path another one watched got no watch).
 **start-on-calendar-randomized-delay**=*duration* (since 4.1.0)
 :   Start the service up to *duration* (a Go duration: *30m*, *1h30m*)
     later than each time **start-on-calendar** names, a fresh random
-    amount each time, so a fleet does not run a job at the same
-    instant. The next time is the expression's next after the late
+    amount each time (the same one with
+    **start-on-calendar-fixed-random-delay**), so a fleet does not run
+    a job at the same instant. The next time is the expression's next after the late
     start, as systemd reckons from the last trigger. systemd's
     **RandomizedDelaySec=**.
 
@@ -3420,6 +3421,51 @@ a second service naming a path another one watched got no watch).
     service is loaded, which for a service of the boot graph is early:
     with */var* on a file system of its own, mounted later, the record
     is not there yet and nothing is caught up.
+
+**start-on-calendar-fixed-random-delay**=*yes*|*no* (since 4.14.0)
+:   Take the delay of **start-on-calendar-randomized-delay** from a hash
+    of the machine ID (*/etc/machine-id*), of whether slinit is the
+    system's or a user's manager, of its uid and of the service's name
+    with *.timer*, instead of drawing it at each time: every start is
+    that same amount late, at every boot, while services and machines
+    still spread over the window. The hash is systemd's, so a service
+    that loads *foo.timer* gets the delay systemd gave that timer on the
+    same machine. Without a machine ID (not written yet, or
+    *uninitialized*) the hash takes 16 zero bytes, as systemd's: still
+    stable. It applies to **start-on-boot-sec** and
+    **start-on-unit-active-sec** as well. **slinitctl list-timers**
+    shows the time with the delay in. systemd's **FixedRandomDelay=**.
+
+**start-on-calendar-randomized-offset**=*duration* (since 4.14.0)
+:   Move every time **start-on-calendar** names by a stable offset
+    between 0 and *duration*, taken from the same hash as
+    **start-on-calendar-fixed-random-delay**: with *start-on-calendar =
+    weekly* and *6d*, each machine runs the job on a weekday of its
+    own, every week, whether or not it was rebooted meanwhile, where a
+    randomized delay starts counting again at each boot. The next time
+    is reckoned from before the offset, so a start made late (a
+    catch-up) does not skip the time after it. It combines with the
+    randomized delay, which comes on top; **start-on-calendar-persistent**
+    catches up the offset times. **slinitctl list-timers** shows the
+    moved times. systemd's **RandomizedOffsetSec=**.
+
+**start-on-clock-change**=*yes*|*no* (since 4.14.0)
+:   Start the service when the wall clock is set (**date -s**, an NTP
+    step, **slinit-timedatectl set-time**; a gradual correction is no
+    step), as **start-on-calendar** would: a stopped service is
+    started, a finished **scripted** job is run again, one running is
+    left alone. With **start-on-calendar** too, its next time is then
+    reckoned from the change, so a step forward over a time it names
+    runs the job once, not twice. Needs no calendar of its own: pair it
+    with **manual** = *yes* for a service the change alone starts.
+    systemd's **OnClockChange=**.
+
+**start-on-timezone-change**=*yes*|*no* (since 4.14.0)
+:   Start the service when the time zone changes (*/etc/localtime*
+    replaced or rewritten with another zone), as
+    **start-on-clock-change** does for a step. With **TZ** in slinit's
+    environment the zone is that one and is not watched, so this never
+    fires. systemd's **OnTimezoneChange=**.
 
 **start-on-mount**=*yes*|*no*|*path* (since 3.1.6)
 :   Start the service when a filesystem is mounted. This is launchd's

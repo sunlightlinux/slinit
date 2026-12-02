@@ -301,8 +301,18 @@ type ServiceRecord struct {
 	// startOnCalendarPersistent: catch up a time missed while slinit
 	// was down (calendarstart.go).
 	startOnCalendarPersistent bool
-	// startOnCalendarDelay: start-on-calendar-randomized-delay.
-	startOnCalendarDelay time.Duration
+	// startOnCalendarDelay: start-on-calendar-randomized-delay;
+	// startOnCalendarFixedDelay: start-on-calendar-fixed-random-delay,
+	// the delay taken from timerFixedHash rather than drawn.
+	startOnCalendarDelay      time.Duration
+	startOnCalendarFixedDelay bool
+	// startOnCalendarOffset: start-on-calendar-randomized-offset, the
+	// span the stable offset of each calendar time is taken from.
+	startOnCalendarOffset time.Duration
+	// startOnClockChange / startOnTimezoneChange: start-on-clock-change
+	// and start-on-timezone-change, systemd's OnClockChange= and
+	// OnTimezoneChange= (CalendarStarter.ClockEvent).
+	startOnClockChange, startOnTimezoneChange bool
 	// startOnBootSec / startOnUnitActiveSec: the monotonic timers
 	// (monostart.go), a .timer's OnBootSec= / OnUnitActiveSec=.
 	startOnBootSec, startOnUnitActiveSec time.Duration
@@ -2057,6 +2067,40 @@ func (sr *ServiceRecord) SetStartOnCalendarRandomizedDelay(d time.Duration) {
 // start-on-calendar-randomized-delay.
 func (sr *ServiceRecord) StartOnCalendarRandomizedDelay() time.Duration {
 	return sr.startOnCalendarDelay
+}
+
+// SetStartOnCalendarFixedRandomDelay sets
+// start-on-calendar-fixed-random-delay.
+func (sr *ServiceRecord) SetStartOnCalendarFixedRandomDelay(on bool) {
+	sr.startOnCalendarFixedDelay = on
+}
+
+// StartOnCalendarFixedRandomDelay reports
+// start-on-calendar-fixed-random-delay.
+func (sr *ServiceRecord) StartOnCalendarFixedRandomDelay() bool { return sr.startOnCalendarFixedDelay }
+
+// SetStartOnCalendarRandomizedOffset sets
+// start-on-calendar-randomized-offset.
+func (sr *ServiceRecord) SetStartOnCalendarRandomizedOffset(d time.Duration) {
+	sr.startOnCalendarOffset = d
+}
+
+// StartOnCalendarRandomizedOffset reports
+// start-on-calendar-randomized-offset.
+func (sr *ServiceRecord) StartOnCalendarRandomizedOffset() time.Duration {
+	return sr.startOnCalendarOffset
+}
+
+// SetStartOnClockChange sets start-on-clock-change and
+// start-on-timezone-change.
+func (sr *ServiceRecord) SetStartOnClockChange(clock, zone bool) {
+	sr.startOnClockChange, sr.startOnTimezoneChange = clock, zone
+}
+
+// StartOnClockChange reports start-on-clock-change and
+// start-on-timezone-change.
+func (sr *ServiceRecord) StartOnClockChange() (clock, zone bool) {
+	return sr.startOnClockChange, sr.startOnTimezoneChange
 }
 
 // SetStartOnMonotonic sets start-on-boot-sec and

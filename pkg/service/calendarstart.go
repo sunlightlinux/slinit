@@ -27,6 +27,13 @@ import (
 // clock: when the wall clock is stepped or the time zone changes,
 // ClockChanged (from a ClockWatcher) arms every timer again for the
 // time the expression names on the new clock, as systemd does.
+//
+// start-on-calendar-randomized-offset moves every time the expression
+// names by a stable offset, and start-on-calendar-fixed-random-delay
+// takes the randomized delay from the same stable hash instead of
+// drawing it (timerhash.go). start-on-clock-change and
+// start-on-timezone-change start the service on those events
+// (ClockEvent), with or without a calendar.
 
 // CalendarStarter fires start-on-calendar. Its methods are safe for
 // concurrent use; it takes no service lock while holding its own.
@@ -44,7 +51,10 @@ type CalendarStarter struct {
 	// (stopped before firing, the time named past), for the Add a
 	// reload makes right after (Remove, then Add).
 	stopped map[string]stoppedRun
-	delays  map[string]time.Duration // each armed timer's randomized delay
+	timings map[string]calTiming // each armed timer's delay and offset
+	// onChange: the services start-on-clock-change or
+	// start-on-timezone-change starts, by name.
+	onChange map[string]clockTriggers
 	// specs and bases are each calendar timer's expression and the time
 	// its next was reckoned from, for ClockChanged; a timer that starts
 	// the service at once (a catch-up) has none.
@@ -59,8 +69,8 @@ type CalendarStarter struct {
 // NewCalendarStarter returns a starter for the services of ss.
 func NewCalendarStarter(ss *ServiceSet, logger ServiceLogger) *CalendarStarter {
 	c := &CalendarStarter{set: ss, logger: logger, timers: map[string]*time.Timer{}, nominal: map[string]time.Time{},
-		stopped: map[string]stoppedRun{}, delays: map[string]time.Duration{},
-		specs: map[string]*CalendarSpec{}, bases: map[string]time.Time{}}
+		stopped: map[string]stoppedRun{}, timings: map[string]calTiming{},
+		specs: map[string]*CalendarSpec{}, bases: map[string]time.Time{}, onChange: map[string]clockTriggers{}}
 	c.zone.Store(time.Local)
 	c.now = func() time.Time { return time.Now().In(c.zone.Load()) }
 	return c
@@ -71,13 +81,54 @@ type stoppedRun struct {
 	delay  time.Duration
 }
 
+// calTiming is how a service's calendar times are moved: by the
+// randomized delay (drawn at each time, or the stable one), and by the
+// stable offset.
+type calTiming struct {
+	delay  time.Duration // start-on-calendar-randomized-delay
+	fixed  bool          // start-on-calendar-fixed-random-delay
+	offset time.Duration // start-on-calendar-randomized-offset
+}
+
+func calTimingOf(r *ServiceRecord) calTiming {
+	return calTiming{r.startOnCalendarDelay, r.startOnCalendarFixedDelay, r.startOnCalendarOffset}
+}
+
+// jitter is the delay for this time.
+func (tm calTiming) jitter(name string) time.Duration { return timerJitter(name, tm.delay, tm.fixed) }
+
+// offsetFor is the offset of every time for the service name.
+func (tm calTiming) offsetFor(name string) time.Duration { return TimerOffset(name, tm.offset) }
+
+// clockTriggers: start-on-clock-change, start-on-timezone-change.
+type clockTriggers struct{ clock, zone bool }
+
+// calendarNextAfter is the first time spec names after from, every
+// time moved by off: systemd reckons from before the offset and adds
+// it after (timer_enter_waiting), so a time fired late is not taken
+// for the next.
+func calendarNextAfter(spec *CalendarSpec, from time.Time, off time.Duration) time.Time {
+	next := spec.NextAfter(from.Add(-off))
+	if next.IsZero() {
+		return next
+	}
+	return next.Add(off)
+}
+
 // Add arms svc's start-on-calendar, replacing an earlier timer of the
 // same name; a service without one only has an earlier timer removed.
 func (c *CalendarStarter) Add(svc Service) {
 	name := svc.Name()
-	spec := svc.Record().StartOnCalendar()
+	r := svc.Record()
+	spec := r.StartOnCalendar()
+	trig := clockTriggers{r.startOnClockChange, r.startOnTimezoneChange}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if trig.clock || trig.zone {
+		c.onChange[name] = trig
+	} else {
+		delete(c.onChange, name)
+	}
 	// A timer stopped before it fired, for a time already past: the
 	// reload came inside the randomized delay. That run is due; systemd
 	// reckons from the last trigger and so starts it at once.
@@ -103,16 +154,16 @@ func (c *CalendarStarter) Add(svc Service) {
 	if spec == nil {
 		return
 	}
-	delay := svc.Record().startOnCalendarDelay
+	tm := calTimingOf(r)
 	if !missed.IsZero() {
-		c.armMissedLocked(name, spec, delay, missed)
+		c.armMissedLocked(name, spec, tm, missed)
 		return
 	}
-	if svc.Record().startOnCalendarPersistent {
-		c.armCatchUpLocked(name, spec, delay)
+	if r.startOnCalendarPersistent {
+		c.armCatchUpLocked(name, spec, tm)
 		return
 	}
-	c.armLocked(name, spec, delay)
+	c.armLocked(name, spec, tm)
 }
 
 // armCatchUpLocked is start-on-calendar-persistent, systemd's
@@ -122,7 +173,7 @@ func (c *CalendarStarter) Add(svc Service) {
 // not at load, and the timer is the service's one, so a second Add
 // (a reload) replaces it rather than catch up twice. With no record
 // nothing is caught up, as in systemd.
-func (c *CalendarStarter) armCatchUpLocked(name string, spec *CalendarSpec, delay time.Duration) {
+func (c *CalendarStarter) armCatchUpLocked(name string, spec *CalendarSpec, tm calTiming) {
 	var t *time.Timer
 	t = time.AfterFunc(0, func() {
 		c.mu.Lock()
@@ -133,9 +184,9 @@ func (c *CalendarStarter) armCatchUpLocked(name string, spec *CalendarSpec, dela
 		last, ok := readStamp(calendarStampPath(name))
 		missed := time.Time{}
 		if ok {
-			missed = spec.NextAfter(last)
+			missed = calendarNextAfter(spec, last, tm.offsetFor(name))
 		}
-		c.armLocked(name, spec, delay)
+		c.armLocked(name, spec, tm)
 		c.mu.Unlock()
 		if missed.IsZero() || !missed.Before(c.now()) {
 			return
@@ -181,12 +232,13 @@ func (c *CalendarStarter) Remove(name string) {
 	defer c.mu.Unlock()
 	if t := c.timers[name]; t != nil {
 		if t.Stop() && !c.nominal[name].IsZero() && !c.nominal[name].After(c.now()) {
-			c.stopped[name] = stoppedRun{c.nominal[name], c.delays[name]}
+			c.stopped[name] = stoppedRun{c.nominal[name], c.timings[name].delay}
 		}
 		delete(c.timers, name)
 	}
 	delete(c.nominal, name)
-	delete(c.delays, name)
+	delete(c.timings, name)
+	delete(c.onChange, name)
 	delete(c.specs, name)
 	delete(c.bases, name)
 }
@@ -194,7 +246,7 @@ func (c *CalendarStarter) Remove(name string) {
 // armMissedLocked starts the service at once for missed, a time the
 // expression named that a re-arm caught inside its randomized delay,
 // then arms the calendar after it.
-func (c *CalendarStarter) armMissedLocked(name string, spec *CalendarSpec, delay time.Duration, missed time.Time) {
+func (c *CalendarStarter) armMissedLocked(name string, spec *CalendarSpec, tm calTiming, missed time.Time) {
 	var t *time.Timer
 	t = time.AfterFunc(0, func() {
 		c.mu.Lock()
@@ -202,7 +254,7 @@ func (c *CalendarStarter) armMissedLocked(name string, spec *CalendarSpec, delay
 			c.mu.Unlock()
 			return
 		}
-		c.armAfterLocked(name, spec, missed, delay)
+		c.armAfterLocked(name, spec, missed, tm)
 		c.mu.Unlock()
 		if s := c.set.FindService(name, false); s != nil && c.set.calendarFire(s) {
 			c.stamp(s)
@@ -210,7 +262,7 @@ func (c *CalendarStarter) armMissedLocked(name string, spec *CalendarSpec, delay
 	})
 	c.timers[name] = t
 	c.nominal[name] = missed
-	c.delays[name] = delay
+	c.timings[name] = tm
 	delete(c.specs, name)
 	delete(c.bases, name)
 }
@@ -225,8 +277,8 @@ func (c *CalendarStarter) Close() {
 	}
 }
 
-func (c *CalendarStarter) armLocked(name string, spec *CalendarSpec, delay time.Duration) {
-	c.armAfterLocked(name, spec, time.Time{}, delay)
+func (c *CalendarStarter) armLocked(name string, spec *CalendarSpec, tm calTiming) {
+	c.armAfterLocked(name, spec, time.Time{}, tm)
 }
 
 // calendarJitter is the random part of start-on-calendar-randomized-delay, in
@@ -239,20 +291,35 @@ var calendarJitter = func(delay time.Duration) time.Duration {
 	return time.Duration(rand.Int64N(int64(delay)))
 }
 
+// timerJitter is the randomized delay of a timer of the service name:
+// drawn (calendarJitter), or with fixed
+// (start-on-calendar-fixed-random-delay) the one the stable hash names,
+// the same at every time and every boot, as systemd's
+// FixedRandomDelay=.
+func timerJitter(name string, delay time.Duration, fixed bool) time.Duration {
+	if delay <= 0 {
+		return 0
+	}
+	if fixed {
+		return TimerFixedDelay(name, delay)
+	}
+	return calendarJitter(delay)
+}
+
 // armAfterLocked arms the timer for the first time the expression names
 // after now, and after fired, the time just fired for: a wall clock
 // stepped back while the timer ran would otherwise name that same time
 // again, and the job run twice.
-func (c *CalendarStarter) armAfterLocked(name string, spec *CalendarSpec, fired time.Time, delay time.Duration) {
+func (c *CalendarStarter) armAfterLocked(name string, spec *CalendarSpec, fired time.Time, tm calTiming) {
 	now := c.now()
-	c.armFromLocked(name, spec, calendarFrom(now, fired), now, delay)
+	c.armFromLocked(name, spec, calendarFrom(now, fired), now, tm)
 }
 
 // armFromLocked arms the timer for the first time the expression names
-// after from; one already past (from before now) starts the service at
-// once.
-func (c *CalendarStarter) armFromLocked(name string, spec *CalendarSpec, from, now time.Time, delay time.Duration) {
-	next := spec.NextAfter(from)
+// after from (moved by the offset); one already past (from before now)
+// starts the service at once.
+func (c *CalendarStarter) armFromLocked(name string, spec *CalendarSpec, from, now time.Time, tm calTiming) {
+	next := calendarNextAfter(spec, from, tm.offsetFor(name))
 	if next.IsZero() {
 		c.logger.Error("Service '%s': start-on-calendar names no future time", name)
 		return
@@ -262,13 +329,13 @@ func (c *CalendarStarter) armFromLocked(name string, spec *CalendarSpec, from, n
 	// next), as systemd reckons from the last trigger: a delay longer
 	// than the interval skips a time, there as here.
 	var t *time.Timer
-	t = time.AfterFunc(next.Add(calendarJitter(delay)).Sub(now), func() {
+	t = time.AfterFunc(next.Add(tm.jitter(name)).Sub(now), func() {
 		c.mu.Lock()
 		if c.timers[name] != t {
 			c.mu.Unlock() // replaced or removed since
 			return
 		}
-		c.armAfterLocked(name, spec, next, delay)
+		c.armAfterLocked(name, spec, next, tm)
 		c.mu.Unlock()
 		// By name: a reload that changed the type replaced the record.
 		if s := c.set.FindService(name, false); s != nil && c.set.calendarFire(s) {
@@ -277,7 +344,7 @@ func (c *CalendarStarter) armFromLocked(name string, spec *CalendarSpec, from, n
 	})
 	c.timers[name] = t
 	c.nominal[name] = next
-	c.delays[name] = delay
+	c.timings[name] = tm
 	c.specs[name] = spec
 	c.bases[name] = from
 }
@@ -296,6 +363,13 @@ func (c *CalendarStarter) ClockChanged(zone *time.Location) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.rearmLocked(nil)
+}
+
+// rearmLocked is ClockChanged's re-arm; the timers of the services in
+// startedNow are reckoned from now, the time they are started for the
+// change itself (ClockEvent).
+func (c *CalendarStarter) rearmLocked(startedNow map[string]bool) {
 	now := c.now()
 	for name, spec := range c.specs {
 		t := c.timers[name]
@@ -303,10 +377,51 @@ func (c *CalendarStarter) ClockChanged(zone *time.Location) {
 			continue
 		}
 		from := c.bases[name]
-		if from.After(now) {
+		if from.After(now) || startedNow[name] {
 			from = now
 		}
-		c.armFromLocked(name, spec, from.In(now.Location()), now, c.delays[name])
+		c.armFromLocked(name, spec, from.In(now.Location()), now, c.timings[name])
+	}
+}
+
+// ClockEvent is ClockChanged for a ClockWatcher event, which also
+// starts the services start-on-clock-change (a step) or
+// start-on-timezone-change (a zone change) names, as systemd's
+// OnClockChange= and OnTimezoneChange= trigger their unit
+// (timer_time_change, timer_timezone_change): through timerFire, so a
+// service up is left alone and a finished scripted job is run again.
+// Their calendar, if any, is reckoned again from now, as systemd
+// reckons from that trigger: a step forward over a time the expression
+// names does not start them a second time.
+func (c *CalendarStarter) ClockEvent(zone *time.Location, ev ClockEvent) {
+	if zone != nil {
+		c.zone.Store(zone)
+	}
+	c.mu.Lock()
+	start := map[string]bool{}
+	for name, trig := range c.onChange {
+		if (ev == ClockStepped && trig.clock) || (ev == ClockZoneChanged && trig.zone) {
+			start[name] = true
+		}
+	}
+	c.rearmLocked(start)
+	c.mu.Unlock()
+	what := "start-on-clock-change"
+	if ev == ClockZoneChanged {
+		what = "start-on-timezone-change"
+	}
+	for name := range start {
+		s := c.set.FindService(name, false)
+		if s == nil {
+			continue
+		}
+		armed := func(r *ServiceRecord) bool { return r.startOnClockChange }
+		if ev == ClockZoneChanged {
+			armed = func(r *ServiceRecord) bool { return r.startOnTimezoneChange }
+		}
+		if c.set.timerFire(s, what, armed) {
+			c.stamp(s)
+		}
 	}
 }
 

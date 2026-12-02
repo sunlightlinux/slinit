@@ -177,6 +177,7 @@ func (m *MonoStarter) Close() { close(m.done) }
 
 type monoConf struct {
 	boot, active, delay time.Duration
+	fixed               bool // start-on-calendar-fixed-random-delay
 	started             time.Time
 	// running: started and not a scripted job, which a timer cannot
 	// start again; its start-on-unit-active-sec waits for the stop, as
@@ -196,7 +197,8 @@ func (m *MonoStarter) conf(svc Service) monoConf {
 	r := svc.Record()
 	_, scripted := svc.(*ScriptedService)
 	running := r.state.Load() == StateStarted && !scripted
-	return monoConf{r.startOnBootSec, r.startOnUnitActiveSec, r.startOnCalendarDelay, r.startedTime, running}
+	return monoConf{r.startOnBootSec, r.startOnUnitActiveSec, r.startOnCalendarDelay, r.startOnCalendarFixedDelay,
+		r.startedTime, running}
 }
 
 // target is the next time name's timers name, or zero.
@@ -233,7 +235,7 @@ func (m *MonoStarter) arm(name string) {
 	if target.IsZero() {
 		return
 	}
-	wait := target.Add(calendarJitter(c.delay)).Sub(m.now())
+	wait := target.Add(timerJitter(name, c.delay, c.fixed)).Sub(m.now())
 	var t *time.Timer
 	t = time.AfterFunc(max(wait, 0), func() { m.do(func() { m.fired(name, t, target) }) })
 	m.timers[name] = t

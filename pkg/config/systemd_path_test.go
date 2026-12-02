@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sunlightlinux/slinit/pkg/service"
 )
@@ -261,18 +262,75 @@ func TestEveryTriggerDirectiveIsClassified(t *testing.T) {
 }
 
 // What a timer key slinit leaves out changes, where it is less than
-// "not carried" says; and a boolean set to its default off is no loss.
+// "not carried" says; a boolean set to the value slinit behaves as is no
+// loss; AccuracySec= and DeferReactivation=yes are met as they are.
 func TestSystemdTimerNotCarriedReasons(t *testing.T) {
 	dir := t.TempDir()
-	writeUnit(t, dir, "foo.timer", "[Timer]\nOnCalendar=daily\nAccuracySec=1h\nOnClockChange=yes\nOnTimezoneChange=no\nWakeSystem=false\n")
+	writeUnit(t, dir, "foo.timer", "[Timer]\nOnCalendar=daily\nAccuracySec=1h\nWakeSystem=yes\nRemainAfterElapse=no\n"+
+		"DeferReactivation=yes\n")
 	_, warns := sockConvert(t, dir, sockSvc)
-	for _, w := range []string{"AccuracySec=1h not carried: slinit starts the service at the time itself",
-		"OnClockChange=yes not carried: slinit arms its calendar again when the wall clock is set"} {
+	for _, w := range []string{"WakeSystem=yes not carried: slinit's timers do not wake a suspended machine",
+		"RemainAfterElapse=no not carried: slinit has no timer unit to unload"} {
 		if !sockWarned(warns, w) {
 			t.Errorf("no warning containing %q: %v", w, warns)
 		}
 	}
-	if sockWarned(warns, "OnTimezoneChange") || sockWarned(warns, "WakeSystem") {
-		t.Errorf("a boolean left at its default is reported: %v", warns)
+	if sockWarned(warns, "AccuracySec") || sockWarned(warns, "DeferReactivation") {
+		t.Errorf("a key met as it is is reported: %v", warns)
+	}
+	dir = t.TempDir()
+	writeUnit(t, dir, "foo.timer", "[Timer]\nOnCalendar=daily\nWakeSystem=false\nRemainAfterElapse=yes\nAccuracySec=1us\n")
+	if _, warns := sockConvert(t, dir, sockSvc); sockWarned(warns, "WakeSystem") || sockWarned(warns, "RemainAfterElapse") ||
+		sockWarned(warns, "AccuracySec") {
+		t.Errorf("a boolean left at slinit's way is reported: %v", warns)
+	}
+	dir = t.TempDir()
+	writeUnit(t, dir, "foo.timer", "[Timer]\nOnCalendar=daily\nAccuracySec=soon\n")
+	if _, warns := sockConvert(t, dir, sockSvc); !sockWarned(warns, "AccuracySec=soon is no time span") {
+		t.Errorf("a bad AccuracySec= is not reported: %v", warns)
+	}
+}
+
+// FixedRandomDelay=, RandomizedOffsetSec=, OnClockChange= and
+// OnTimezoneChange= are carried; a timer with only the last two is read.
+func TestSystemdTimerStableAndChangeKeys(t *testing.T) {
+	dir := t.TempDir()
+	writeUnit(t, dir, "foo.timer", "[Timer]\nOnCalendar=weekly\nRandomizedDelaySec=1h\nFixedRandomDelay=yes\n"+
+		"RandomizedOffsetSec=6d\nOnClockChange=yes\nOnTimezoneChange=true\n")
+	desc, warns := sockConvert(t, dir, sockSvc)
+	if desc.StartOnCalendar != "weekly" || desc.StartOnCalendarRandomizedDelay != time.Hour ||
+		!desc.StartOnCalendarFixedRandomDelay || desc.StartOnCalendarRandomizedOffset != 6*24*time.Hour ||
+		!desc.StartOnClockChange || !desc.StartOnTimezoneChange {
+		t.Errorf("%+v %v", desc, warns)
+	}
+	if sockWarned(warns, "not carried") {
+		t.Errorf("reported: %v", warns)
+	}
+	// FixedRandomDelay= without a delay has nothing to fix.
+	dir = t.TempDir()
+	writeUnit(t, dir, "foo.timer", "[Timer]\nOnCalendar=weekly\nFixedRandomDelay=yes\n")
+	if desc, _ := sockConvert(t, dir, sockSvc); desc.StartOnCalendarFixedRandomDelay {
+		t.Error("FixedRandomDelay= carried with no delay")
+	}
+	// Only the change triggers: read, manual, no calendar.
+	dir = t.TempDir()
+	writeUnit(t, dir, "foo.timer", "[Timer]\nOnTimezoneChange=yes\n")
+	desc, warns = sockConvert(t, dir, sockSvc)
+	if desc.StartOnCalendar != "" || !desc.StartOnTimezoneChange || desc.StartOnClockChange || !desc.ManualStart ||
+		!sockWarned(warns, "a time zone change") {
+		t.Errorf("zone only: %+v %v", desc, warns)
+	}
+	// An offset with no calendar moves nothing, and says so.
+	dir = t.TempDir()
+	writeUnit(t, dir, "foo.timer", "[Timer]\nOnBootSec=5min\nRandomizedOffsetSec=1h\n")
+	desc, warns = sockConvert(t, dir, sockSvc)
+	if desc.StartOnCalendarRandomizedOffset != 0 || !sockWarned(warns, "moves calendar times only") {
+		t.Errorf("offset without calendar: %v %v", desc.StartOnCalendarRandomizedOffset, warns)
+	}
+	// Off is off.
+	dir = t.TempDir()
+	writeUnit(t, dir, "foo.timer", "[Timer]\nOnCalendar=daily\nOnClockChange=no\n")
+	if desc, _ := sockConvert(t, dir, sockSvc); desc.StartOnClockChange {
+		t.Error("OnClockChange=no carried as yes")
 	}
 }

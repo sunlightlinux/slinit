@@ -619,6 +619,21 @@ func RenderShow(s Service) string {
 	}
 	if sr.startOnCalendarDelay > 0 && (sr.startOnCalendarExpr != "" || sr.startOnBootSec > 0 || sr.startOnUnitActiveSec > 0) {
 		p("OnCalendarRandomizedDelay", sr.startOnCalendarDelay.String())
+		if sr.startOnCalendarFixedDelay {
+			// The delay itself, stable: list-timers shows the time.
+			p("OnCalendarFixedRandomDelay", "yes")
+			p("OnCalendarFixedDelay", TimerFixedDelay(sr.serviceName, sr.startOnCalendarDelay).String())
+		}
+	}
+	if sr.startOnCalendarOffset > 0 && sr.startOnCalendarExpr != "" {
+		p("OnCalendarRandomizedOffset", sr.startOnCalendarOffset.String())
+		p("OnCalendarOffset", TimerOffset(sr.serviceName, sr.startOnCalendarOffset).String())
+	}
+	if sr.startOnClockChange {
+		p("OnClockChange", "yes")
+	}
+	if sr.startOnTimezoneChange {
+		p("OnTimezoneChange", "yes")
 	}
 	if sr.startOnBootSec > 0 {
 		p("OnBootSec", sr.startOnBootSec.String())

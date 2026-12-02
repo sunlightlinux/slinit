@@ -504,6 +504,9 @@ func main() {
 		// Default to user mode if not PID 1
 		userMode = true
 	}
+	// A timer's stable delay and offset hash the manager's kind, as
+	// systemd's (start-on-calendar-fixed-random-delay).
+	service.SetUserManager(!systemMode)
 
 	// Set up logger
 	mainLogLevel := parseLogLevel(logLevel)
@@ -1544,7 +1547,8 @@ func main() {
 	// Its times are wall-clock times: armed again when the clock is
 	// stepped or the time zone changes.
 	clockWatcher := service.NewClockWatcher(logger)
-	clockWatcher.Subscribe(calStarter.ClockChanged)
+	// start-on-clock-change / start-on-timezone-change: told which.
+	clockWatcher.SubscribeEvents(calStarter.ClockEvent)
 	clockWatcher.Subscribe(service.WallClockChanged) // cron-calendar
 	clockWatcher.Subscribe(logging.SetZone)          // console timestamps
 	clockWatcher.Run()
@@ -1563,7 +1567,8 @@ func main() {
 			if prevLoaded != nil {
 				prevLoaded(svc)
 			}
-			if svc.Record().StartOnCalendar() != nil {
+			clock, zone := svc.Record().StartOnClockChange()
+			if svc.Record().StartOnCalendar() != nil || clock || zone {
 				calStarter.Add(svc)
 			}
 			if boot, active := svc.Record().StartOnMonotonic(); boot > 0 || active > 0 {

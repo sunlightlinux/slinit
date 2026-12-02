@@ -349,7 +349,13 @@ the service's process group, systemctl's *\--kill-whom=all*;
     **start-on-calendar-randomized-delay**), *LAST* (the last calendar
     start, known for a **start-on-calendar-persistent** service),
     *SERVICE* and *CALENDAR*. The next time is reckoned by
-    **slinitctl** from the expression, in its own time zone.
+    **slinitctl** from the expression, in its own time zone. Since
+    4.14.0 it is moved by the service's
+    **start-on-calendar-randomized-offset** (*CALENDAR* shows "+" the
+    offset) and, with **start-on-calendar-fixed-random-delay**, by that
+    delay, both as slinit computed them (read from **show**); a service
+    with **start-on-clock-change** or **start-on-timezone-change** is
+    listed too, with no time of its own for those.
     **systemctl list-timers** for slinit's calendar activation. Human
     oriented, like **status**.
 

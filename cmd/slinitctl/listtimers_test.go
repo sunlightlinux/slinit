@@ -52,6 +52,33 @@ func TestListTimersRows(t *testing.T) {
 	}
 }
 
+// The stable offset and fixed delay are in the time shown; the clock
+// and zone triggers are listed, with no time of their own.
+func TestListTimersOffsetAndChanges(t *testing.T) {
+	now := time.Date(2026, 11, 28, 10, 0, 0, 0, time.Local)
+	r, ok := timerRowFrom("backup", "OnCalendar=daily\nOnCalendarRandomizedOffset=6h0m0s\nOnCalendarOffset=3h0m0s\n"+
+		"OnCalendarRandomizedDelay=1h0m0s\nOnCalendarFixedRandomDelay=yes\nOnCalendarFixedDelay=20m0s\n", now, now)
+	if !ok {
+		t.Fatal("not listed")
+	}
+	if want := time.Date(2026, 11, 29, 3, 20, 0, 0, time.Local); !r.next.Equal(want) {
+		t.Errorf("next %v, want %v (midnight + 3h offset + 20min delay)", r.next, want)
+	}
+	if r.delay != "" || r.expr != "daily + 3h0m0s" {
+		t.Errorf("delay %q expr %q", r.delay, r.expr)
+	}
+	// Today's 03:20 start: still ahead at 03:10 though midnight+3h passed.
+	r, _ = timerRowFrom("backup", "OnCalendar=daily\nOnCalendarOffset=3h0m0s\nOnCalendarFixedDelay=20m0s\n",
+		time.Date(2026, 11, 28, 3, 10, 0, 0, time.Local), now)
+	if want := time.Date(2026, 11, 28, 3, 20, 0, 0, time.Local); !r.next.Equal(want) {
+		t.Errorf("inside the delay: next %v, want %v", r.next, want)
+	}
+	c, ok := timerRowFrom("ntp-hook", "OnClockChange=yes\nOnTimezoneChange=yes\n", now, now)
+	if !ok || !c.next.IsZero() || c.expr != "on clock change; on time zone change" {
+		t.Errorf("changes: %+v %v", c, ok)
+	}
+}
+
 func TestRoughDuration(t *testing.T) {
 	for d, want := range map[time.Duration]string{
 		40 * time.Second:             "40s",

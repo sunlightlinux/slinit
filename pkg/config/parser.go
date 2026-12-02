@@ -410,6 +410,16 @@ type ServiceDescription struct {
 	StartOnCalendarPersistent bool
 	// StartOnCalendarRandomizedDelay: each start up to this much later.
 	StartOnCalendarRandomizedDelay time.Duration
+	// StartOnCalendarFixedRandomDelay: that delay the same every time
+	// (systemd FixedRandomDelay=).
+	StartOnCalendarFixedRandomDelay bool
+	// StartOnCalendarRandomizedOffset: each calendar time moved by a
+	// stable offset under this (systemd RandomizedOffsetSec=).
+	StartOnCalendarRandomizedOffset time.Duration
+	// StartOnClockChange / StartOnTimezoneChange: start when the wall
+	// clock is set / the time zone changes (OnClockChange=,
+	// OnTimezoneChange=).
+	StartOnClockChange, StartOnTimezoneChange bool
 	// StartOnBootSec / StartOnUnitActiveSec: the monotonic timers.
 	StartOnBootSec, StartOnUnitActiveSec time.Duration
 
@@ -3590,6 +3600,25 @@ func applySetting(desc *ServiceDescription, setting, value string, op OperatorTy
 			return fmt.Errorf("start-on-calendar-randomized-delay: want a duration >= 0 (%q)", value)
 		}
 		desc.StartOnCalendarRandomizedDelay = d
+	case "start-on-calendar-randomized-offset":
+		d, err := time.ParseDuration(strings.TrimSpace(value))
+		if err != nil || d < 0 {
+			return fmt.Errorf("start-on-calendar-randomized-offset: want a duration >= 0 (%q)", value)
+		}
+		desc.StartOnCalendarRandomizedOffset = d
+	case "start-on-calendar-fixed-random-delay", "start-on-clock-change", "start-on-timezone-change":
+		b, err := parseBool(value)
+		if err != nil {
+			return fmt.Errorf("%s: %w", setting, err)
+		}
+		switch setting {
+		case "start-on-calendar-fixed-random-delay":
+			desc.StartOnCalendarFixedRandomDelay = b
+		case "start-on-clock-change":
+			desc.StartOnClockChange = b
+		default:
+			desc.StartOnTimezoneChange = b
+		}
 	case "start-on-calendar-persistent":
 		b, err := parseBool(value)
 		if err != nil {
