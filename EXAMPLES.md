@@ -123,9 +123,11 @@ type ScheduleFactory struct{}
 func (ScheduleFactory) Build(cfg CronConfig) ScheduleStrategy { /* ... */ }
 ```
 
-**Problem:** slinit has exactly **one** scheduler (fixed interval with
-optional initial delay). No second implementation exists. The interface
-+ factory + decorator are all speculative.
+**Problem:** slinit has exactly **one** scheduler type,
+`CronRunner` in `pkg/service/cron.go`. Its two modes (a fixed interval
+with optional initial delay, and a systemd-style `OnCalendar`
+expression) are a nil check on one field, not two implementations of an
+interface. The interface + factory + decorator are all speculative.
 
 **What should happen (minimum code):**
 
@@ -166,8 +168,8 @@ func (r *EnvFileReader) Read() (map[string]string, error) {
 
 **Problem:** the ask was one meta-command. Caching, observers, cycle
 detection, validators — nobody asked for any of it. slinit's actual
-`pkg/process/envfile.go` is 148 lines total and handles all four
-meta-commands (`!clear`, `!unset`, `!import`, `!include`).
+`pkg/process/envfile.go` is under 200 lines and handles dinit's three
+meta-commands (`!clear`, `!unset`, `!import`) in one `switch`.
 
 **What should happen:**
 
@@ -384,7 +386,7 @@ Skip step 4 if no one asks for it. Ship 1-3 as a usable feature.
 
 | Principle | Anti-pattern | Fix |
 |---|---|---|
-| Think Before Coding | Silently invents a new `xxx-timeout` key | List the three existing timeouts; ask which |
+| Think Before Coding | Silently invents a new `xxx-timeout` key | List the existing timeout knobs; ask which |
 | Simplicity First | Interface + factory for a single scheduler | One function, `switch` on cron field |
 | Surgical Changes | Reformats comments, wraps errors, adds doc lines while fixing a panic | Add only the `len(cmd) == 0` check |
 | Goal-Driven | `defer recover()` on a hunch for a deadlock | Write a failing test that reproduces it, fix the actual blocking read |
