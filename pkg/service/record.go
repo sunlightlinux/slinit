@@ -3471,8 +3471,15 @@ func (sr *ServiceRecord) IsFundamentallyStopped() bool {
 // still has the old run's exit, or end of recovery, to deliver. The
 // start is not lost: desired stays STARTED, and the stop, once the hook
 // is done, restarts the service.
+//
+// Nor the stop half of a restart (MarkRestarting): the start that
+// follows it is the other half, and taking the stop back left the
+// service running its old process — not restarted, its hard dependents
+// stopped — whenever they took any time to stop (`slinitctl --no-wait
+// restart`, a dinitctl restart). dinit's restart() forces the stop for
+// the same reason.
 func (sr *ServiceRecord) CanInterruptStop() bool {
-	return sr.waitingForDeps && !sr.forceStop && !stateHookBusy(sr.self)
+	return sr.waitingForDeps && !sr.forceStop && !sr.restarting && !stateHookBusy(sr.self)
 }
 
 // --- State machine methods ---
@@ -4401,6 +4408,12 @@ func (sr *ServiceRecord) Started() {
 		sr.doStop(false)
 		return
 	}
+	// Staying up: a restart whose stop was put off by this start (the
+	// start cannot be interrupted) and whose start then came is over,
+	// this run being the fresh one. Left set, the flag made the next,
+	// unrelated stop uninterruptible (CanInterruptStop) and kept the fd
+	// store through a final stop.
+	sr.restarting = false
 
 	// Notify dependents
 	for _, dept := range sr.dependents {

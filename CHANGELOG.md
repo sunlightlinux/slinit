@@ -177,6 +177,19 @@ verified with `git tag -v`.
 
 ### Fixed
 
+- **A restart sent as one request did not restart a service with hard
+  dependents.** `slinitctl --no-wait restart` and a dinitctl restart
+  (the stop's restart flag) send the start while the stop still waits
+  for the hard dependents to go; the start took the stop back, so the
+  service kept its old process and was never restarted, while its
+  dependents were stopped. The stop half of a restart can no longer be
+  taken back, as in dinit, whose restart forces the stop; the service
+  stops once its dependents have and starts again. The default
+  `slinitctl restart`, which waits for the stop, was not affected. Also,
+  a restart that folded into a start still under way no longer leaves
+  the service marked restarting, which made its next stop
+  uninterruptible and kept its fd store through a final stop.
+
 - **A root user-mode instance now uses the XDG roots** for
   `runtime-directory`, `state-directory` and the like, as every user
   instance does since today's change (systemd --user does the same for
