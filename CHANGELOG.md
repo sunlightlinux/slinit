@@ -34,6 +34,13 @@ verified with `git tag -v`.
   `--no-wait`.** The lifecycle flags (`--no-wait`, `--pin`,
   `--force`/`-f`, `--ignore-unstarted`) are now taken after the verb too,
   as systemctl takes its flags anywhere.
+- **A missing dependency was reported as the service itself missing.**
+  `slinitctl start wf`, where `wf` waits for a service whose description
+  does not exist, said `service 'wf' not found`. The daemon now names the
+  missing service in a trailing block of its not-found reply (an
+  additive change the control protocol allows; older clients ignore it),
+  and slinitctl says `service 'wf' could not be loaded: 'nosuch', which
+  it depends on, was not found`.
 
 ## [4.13.0] — 2026-12-01
 

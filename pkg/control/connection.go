@@ -783,6 +783,26 @@ func loadNotFoundSelf(name string, err error) bool {
 		errors.Is(le.Err, config.ErrServiceNotFound)
 }
 
+// missingService names the service whose description was not found when
+// loading name failed with err, or "" when err is not a not-found error.
+// The chain nests one error per dependency hop ("loading dependency 'mid'
+// for service 'wf': ... service 'nosuch': service description not
+// found"), so the innermost not-found service is the missing one.
+func missingService(err error) string {
+	missing := ""
+	for e := err; e != nil; e = errors.Unwrap(e) {
+		switch t := e.(type) {
+		case *service.ServiceNotFound:
+			missing = t.Name
+		case *config.ServiceLoadError:
+			if errors.Is(t.Err, config.ErrServiceNotFound) {
+				missing = t.ServiceName
+			}
+		}
+	}
+	return missing
+}
+
 func (c *Connection) handleLoadService(payload []byte) error {
 	name, _, err := DecodeServiceName(payload)
 	if err != nil {
@@ -821,6 +841,13 @@ func (c *Connection) handleLoadService(payload []byte) error {
 			// The DirLoader reports a missing description (the
 			// service's own or a dependency's) as a ServiceLoadError
 			// wrapping ErrServiceNotFound; dinit answers NOSERVICE.
+			// When the missing one is a dependency, its name follows as
+			// a trailing block (STABILITY.md: a reply may grow one), so
+			// slinitctl can name it instead of the service it asked for.
+			// Older clients read the opcode alone, as before.
+			if m := missingService(err); m != "" && m != name {
+				return c.writePacket(RplyNoService, EncodeServiceName(m))
+			}
 			return c.writePacket(RplyNoService, nil)
 		case errors.As(err, &parseErr):
 			return c.writePacket(RplyServiceDescErr, nil)

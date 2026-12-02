@@ -33,25 +33,45 @@ func TestLoadServiceErrorReplies(t *testing.T) {
 	write("badtype", "type = nonsense\n")
 	write("baddep", "type = internal\ndepends-on: missing-dep\n")
 	write("good", "type = internal\n")
+	write("indirect", "type = internal\nwaits-for: baddep\n")
 
 	conn := connectTest(t, sockPath)
 	defer conn.Close()
 	for _, tc := range []struct {
-		name string
-		want uint8
+		name    string
+		want    uint8
+		missing string // the trailing block of a NOSERVICE reply
 	}{
-		{"absent", RplyNoService},
-		{"badsyntax", RplyServiceDescErr},
-		{"badtype", RplyServiceDescErr},
-		{"baddep", RplyNoService},
-		{"good", RplyServiceRecord},
+		{"absent", RplyNoService, ""},
+		{"badsyntax", RplyServiceDescErr, ""},
+		{"badtype", RplyServiceDescErr, ""},
+		{"baddep", RplyNoService, "missing-dep"},
+		{"indirect", RplyNoService, "missing-dep"},
+		{"good", RplyServiceRecord, ""},
 	} {
 		if err := WritePacket(conn, CmdLoadService, EncodeServiceName(tc.name)); err != nil {
 			t.Fatal(err)
 		}
-		rply, _ := readReply(t, conn)
+		rply, payload := readReply(t, conn)
 		if rply != tc.want {
 			t.Errorf("load %q: reply %d, want %d", tc.name, rply, tc.want)
+		}
+		if rply != RplyNoService {
+			continue
+		}
+		// A missing dependency is named, so slinitctl does not report
+		// the service it asked for as the one not found; a missing
+		// service of its own keeps the bare reply.
+		got := ""
+		if len(payload) > 0 {
+			n, _, err := DecodeServiceName(payload)
+			if err != nil {
+				t.Fatalf("load %q: trailing block: %v", tc.name, err)
+			}
+			got = n
+		}
+		if got != tc.missing {
+			t.Errorf("load %q: missing %q, want %q", tc.name, got, tc.missing)
 		}
 	}
 }

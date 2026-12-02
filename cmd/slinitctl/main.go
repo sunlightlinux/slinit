@@ -1857,6 +1857,14 @@ func loadServiceHandle(conn net.Conn, name string) (uint32, error) {
 		handle := binary.LittleEndian.Uint32(payload[1:5])
 		return handle, nil
 	case control.RplyNoService:
+		// A daemon since this release names a missing dependency in a
+		// trailing block; without one, the service itself was not found.
+		if dep, _, derr := control.DecodeServiceName(payload); derr == nil && dep != "" && dep != name {
+			if where := maskedIn(dep); where != "" {
+				return 0, fmt.Errorf("service '%s' could not be loaded: '%s', which it depends on, is masked (%s links to /dev/null)", name, dep, where)
+			}
+			return 0, fmt.Errorf("service '%s' could not be loaded: '%s', which it depends on, was not found", name, dep)
+		}
 		if where := maskedIn(name); where != "" {
 			return 0, fmt.Errorf("service '%s' is masked (%s links to /dev/null; slinitctl unmask %s)", name, where, name)
 		}
