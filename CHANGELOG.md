@@ -24,7 +24,61 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+## [4.14.0] — 2026-12-02
+
+**systemd and elogind parity, and four PID-1 fixes.** systemd's `.path`
+units, timer clock/zone triggers and stable delays, `MAINPID=`, the
+rest of the socket unit settings, `PassEnvironment=`,
+`WantsMountsFor=`, managed-oom kills and the user units of a
+`slinit -u` instance; elogind's sleep.conf (`SuspendByUsing=`,
+`HandleNvidiaSleep=` ...), logind.conf drop-ins and limits; and
+slinitctl's `whoami`, `list-paths`, `list-sockets`, `log-level`, a
+checked `edit` and `status` for users. The fixes: two systemd alias
+links naming each other overflowed PID 1's stack (a kernel panic); a
+hook or sleep program that ran `kill 0` sent PID 1 SIGTERM, a reboot;
+a sleep program or hook could be reached through a directory or link a
+user controlled; and every service started with Ctrl+Z and the tty
+signals ignored. The control protocol stays at version 7: the new
+commands and replies are additive, and dinit's clients see what they
+saw. What changes for an existing setup:
+
+- A user instance keeps `state-`, `cache-`, `logs-`, `runtime-` and
+  `configuration-directory` under the XDG roots (`~/.local/state` ...),
+  not `/var/lib` and the like, unless it has none, and reads its
+  conf.d overlays from `~/.config/slinit.conf.d`.
+- Services, hooks and gettys get SIGTSTP, SIGTTIN and SIGTTOU at their
+  default (SIGPIPE stays ignored); container mode keeps them ignored.
+- The daemon refuses a forced stop of a pinned service, as dinit does;
+  `slinitctl --force` then removes the pin and stops it.
+- A systemd alias symlink loads its target under the target's name
+  (`dbus` is `dbus-broker`), a native description first.
+- A systemd service with a `.path` unit beside it and no `[Install]`
+  loads as `manual = yes`, as with a `.timer`.
+- slinit-logind writes `/sys/power/disk` on hibernation (systemd's
+  `HibernateMode=` default), reads elogind's leftover drop-ins, and
+  computes a seat's `CanGraphical` from its devices.
+- The sleep, power and shutdown hooks run in a process group of their
+  own; a SuspendUsing program or hook-directory script reached through
+  procfs, a user's link or directory, or a FUSE or nosuid filesystem
+  is refused.
+- Any local user may list the system's services and see one's state
+  over `/run/slinit-ro.socket` (no PIDs, commands or logs), within
+  per-user bounds.
+
 ### Added
+- **`slinit-systemd1-env`, opt-in: the session bus's systemd1
+  environment methods for a user instance.** It owns
+  `org.freedesktop.systemd1` on the session bus and answers
+  `SetEnvironment`, `UnsetEnvironment` and `UnsetAndSetEnvironment` of
+  its Manager by setting the instance's global environment, so
+  `dbus-update-activation-environment --systemd`, gnome-session and
+  plasma hand their variables to the user's services as under systemd.
+  Every other method is unknown; it is never D-Bus-activated, and
+  refuses to start beside a systemd --user.
+- **slinitctl says why a service could not be loaded.** A load-error
+  reply now carries the reason (the setting at fault, the alias loop,
+  the dependency cycle) after the opcode, and slinitctl prints it:
+  `service 'x' could not be loaded: ...`. Before, only PID 1's log had it.
 - **`socket-set-environment`, and a socket unit's
   `ExecStartPost=systemctl --user set-environment`.** `dbus.socket`
   publishes `DBUS_SESSION_BUS_ADDRESS` that way, `gcr-ssh-agent.socket`
@@ -602,19 +656,6 @@ of 5 seconds each.
 
 ### Added
 
-- **`slinit-systemd1-env`, opt-in: the session bus's systemd1
-  environment methods for a user instance.** It owns
-  `org.freedesktop.systemd1` on the session bus and answers
-  `SetEnvironment`, `UnsetEnvironment` and `UnsetAndSetEnvironment` of
-  its Manager by setting the instance's global environment, so
-  `dbus-update-activation-environment --systemd`, gnome-session and
-  plasma hand their variables to the user's services as under systemd.
-  Every other method is unknown; it is never D-Bus-activated, and
-  refuses to start beside a systemd --user.
-- **slinitctl says why a service could not be loaded.** A load-error
-  reply now carries the reason (the setting at fault, the alias loop,
-  the dependency cycle) after the opcode, and slinitctl prints it:
-  `service 'x' could not be loaded: ...`. Before, only PID 1's log had it.
 - **`slinitctl boot-time` as a normal user reports the system's boot.**
   It used to fall back to the user's own instance (`user-manager@UID`),
   whose "boot" took microseconds, because the system's control socket
