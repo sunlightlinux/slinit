@@ -22,8 +22,6 @@
 //     Service (no per-user service manager unit name), and a session's
 //     State is "active" or "online", never "closing": a session is gone
 //     once released.
-//   - CanTTY and CanGraphical are true for every seat, as the D-Bus
-//     properties say.
 //   - ListUsers by PID finds the user through the process's session;
 //     systemd reads the owner of its cgroup, so a process of the user's
 //     outside every session (its service manager) is found there and
@@ -330,8 +328,8 @@ func (x *vlListCtx) seat(id string, recs []SessionRecord) vlSeat {
 	}
 	idle, since := x.m.aggregateIdle(mine, x.now)
 	out.Runtime.Sessions = ids
-	out.Runtime.CanTTY = true
-	out.Runtime.CanGraphical = true
+	out.Runtime.CanTTY = seatCanTTY(id)
+	out.Runtime.CanGraphical = seatCanGraphical(id)
 	out.Runtime.IdleHint = idle
 	out.Runtime.IdleSinceHint = x.idleStamp(idle, since)
 	return out

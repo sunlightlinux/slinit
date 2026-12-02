@@ -88,6 +88,15 @@ verified with `git tag -v`.
 
 ### Fixed
 
+- **slinit-logind: a seat's `CanTTY` and `CanGraphical` were always
+  true**, on D-Bus, over Varlink and in `/run/systemd/seats/`, so a
+  headless server or a VT-less kernel told display managers to start a
+  greeter. They are now systemd's: `CanTTY` is seat0 with `/dev/tty0`,
+  `CanGraphical` a `master-of-seat` device on the seat (udev's tag index
+  and `ID_SEAT`, or a DRM card / framebuffer in sysfs without udev). A
+  seat whose GPU appears after start-up turns graphical then, with
+  `PropertiesChanged` and a rewritten seat file; once true it stays true.
+
 - **`slinitctl start a b` started only `a`** and exited 0; the other
   names were ignored without a word, and so were they for `stop`,
   `restart`, `wake` and `release`. They now act on every name, in order,

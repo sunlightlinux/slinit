@@ -164,6 +164,28 @@ itself: Plasma's Wayland session fell back to the login screen unless
 the user was put in the *video* group, which hands the card to that user
 whoever is at the screen.
 
+## What a seat can do
+
+A seat's *CanTTY* and *CanGraphical* (on D-Bus, over Varlink, and as
+*CAN_TTY=* and *CAN_GRAPHICAL=* in */run/systemd/seats/*, which
+**sd_seat_can_tty**(3) and **sd_seat_can_graphical**(3) read) are worked
+out as systemd-logind works them out. *CanTTY*: the seat is *seat0* and
+the machine has virtual terminals (*/dev/tty0*). *CanGraphical*: a device
+udev tagged **master-of-seat** is on the seat — a DRM card, or with
+*nomodeset* a framebuffer (*71-slinit-seat.rules*, or elogind's
+*71-seat.rules*) — read from */run/udev/tags/master-of-seat* and each
+device's *ID_SEAT*. Without that index (no udev, or no rule tagging
+**master-of-seat**) a DRM card or framebuffer under */sys/class* makes
+*seat0* graphical.
+
+A GPU udev probes after the daemon starts makes the seat graphical then:
+a seat that is not yet is probed again every second for the first
+minute and every ten seconds after, and when it becomes graphical
+*CanGraphical* changes with *PropertiesChanged* and the seat file is
+rewritten, which is what SDDM and GDM wait for. Once true it stays true.
+Both were always true before, so a display manager on a headless server
+or a kernel without VTs was told it could start a greeter there.
+
 ## Extra device access
 
 A session can also be given devices whether or not it is at the screen
@@ -1274,8 +1296,9 @@ the limits are:
     last carries *continues*, and an empty list is a single empty reply.
     *ListInhibitors* takes no parameters and always needs *more*.
     Never sent, as this daemon does not have them: a session's *Audit*,
-    a user's *Service*; a session's *State* is *active* or *online*, a
-    seat's *CanTTY* and *CanGraphical* are always true (as on D-Bus), and
+    a user's *Service*; a session's *State* is *active* or *online*;
+    a seat's *CanTTY* and *CanGraphical* are as on D-Bus (**What a seat
+    can do**); and
     *ListUsers* by *PID* finds the user through the process's session,
     or, for a process in none, by its own uid when that user is logged
     in, as D-Bus *GetUserByPID* does; systemd asks the cgroup's owner.

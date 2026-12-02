@@ -1252,8 +1252,8 @@ func writeCompatSeat(id string, sessions []SessionRecord) (uid uint32, has bool)
 	fmt.Fprintf(&s, "# This is private data. Do not parse.\n")
 	fmt.Fprintf(&s, "IS_SEAT0=%d\n", boolInt(id == "seat0"))
 	fmt.Fprintf(&s, "CAN_MULTI_SESSION=1\n")
-	fmt.Fprintf(&s, "CAN_TTY=1\n")
-	fmt.Fprintf(&s, "CAN_GRAPHICAL=1\n")
+	fmt.Fprintf(&s, "CAN_TTY=%d\n", boolInt(seatCanTTY(id)))
+	fmt.Fprintf(&s, "CAN_GRAPHICAL=%d\n", boolInt(seatCanGraphical(id)))
 	active, hasActive := SessionRecord{}, false
 	if len(sessions) > 0 {
 		active, hasActive = activeSessionOnSeat(sessions, id)

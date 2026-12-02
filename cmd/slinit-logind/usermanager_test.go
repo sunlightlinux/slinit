@@ -18,6 +18,9 @@ import (
 // tests of the user manager set their own delay.
 func TestMain(m *testing.M) {
 	runSlinitctl = func(args ...string) error { return nil }
+	// Nor read the host's udev database or sysfs for a seat's GPU
+	// (seatcaps.go): seats are graphical unless a test says otherwise.
+	seatHasMasterDevice = func(string) bool { return true }
 	shippedUserStopDelay = defaultUserStopDelay
 	defaultUserStopDelay = -1
 	// Nor touch the host's runtime directories (SetUserLinger makes one).

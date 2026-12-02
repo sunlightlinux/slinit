@@ -264,6 +264,7 @@ func TestVarlinkListUsers(t *testing.T) {
 }
 
 func TestVarlinkListSeats(t *testing.T) {
+	fakeSeatCaps(t, true, true)
 	_, path := vlListFixture(t)
 	if err := writeJSONAtomic(filepath.Join(stateRoot, "seats", "seat1.json"), Seat{ID: "seat1"}); err != nil {
 		t.Fatal(err)

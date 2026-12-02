@@ -430,9 +430,9 @@ func (m *manager) seatPropsSpec(id string) map[string]map[string]*prop.Prop {
 		seatIface: {
 			"Id":                     {Value: id, Emit: prop.EmitConst},
 			"ActiveSession":          {Value: active, Emit: prop.EmitTrue},
-			"CanTTY":                 {Value: true, Emit: prop.EmitConst},
+			"CanTTY":                 {Value: seatCanTTY(id), Emit: prop.EmitConst},
 			"CanMultiSession":        {Value: true, Emit: prop.EmitConst}, // hidden in systemd, constant true
-			"CanGraphical":           {Value: true, Emit: prop.EmitConst},
+			"CanGraphical":           {Value: seatCanGraphical(id), Emit: prop.EmitTrue},
 			"Sessions":               {Value: m.seatSessions(id), Emit: prop.EmitTrue},
 			"IdleHint":               {Value: false, Emit: prop.EmitTrue},
 			"IdleSinceHint":          {Value: uint64(0), Emit: prop.EmitTrue},
@@ -491,6 +491,8 @@ func (m *manager) ensureSeat(id string) {
 	m.mu.Unlock()
 	m.exportPropsWrapper(path, props, seatIface, "")
 	_ = m.conn.Export(so, path, seatIface)
+	// A GPU udev has not probed yet makes the seat graphical later.
+	go m.watchSeatGraphical(id, nil)
 
 	node := &introspect.Node{
 		Name: string(path),
