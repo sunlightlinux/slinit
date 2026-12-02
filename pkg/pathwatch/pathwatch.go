@@ -280,6 +280,13 @@ func (r *Registration) Rearm() {
 	r.fired = false
 	for _, s := range r.specs {
 		s.lost = false
+		// Start from no watch, as systemd does (path_unwatch while
+		// running): an inotify watch kept across the run would deliver
+		// events still queued from before the service stopped, firing
+		// it again for a write it has seen. A watch no other spec
+		// uses gets a new descriptor, and the old one's events are
+		// dropped as unknown.
+		w.dropSpecLocked(s)
 	}
 	w.mu.Unlock()
 	r.arm(false)
@@ -494,15 +501,20 @@ func (w *Watcher) watchStep(s *spec, initial, rearm bool) (good, again bool, err
 		// editors and package managers write; a watch on the directory
 		// for writes would wake PID 1 for every write to every file in
 		// it (/run, /var/log). So the directory is watched for names
-		// only, filtered by basename, and the inode for its writes.
+		// only, filtered by basename, and the inode for its writes. A
+		// directory needs no such watch: its removal or replacement
+		// ends its inode's watch (IN_DELETE_SELF / IN_MOVE_SELF), and
+		// the parent's every entry would wake PID 1 for nothing.
 		if err := w.addWatch(s, &s.targetWd, s.path, mask); err != nil {
 			if !missing(err) {
 				return false, false, err
 			}
 			break
 		}
-		if err := w.watchParent(s); err != nil {
-			return false, false, err
+		if !info.IsDir() {
+			if err := w.watchParent(s); err != nil {
+				return false, false, err
+			}
 		}
 		w.mu.Lock()
 		s.isDir = info.IsDir()
@@ -532,9 +544,8 @@ func (w *Watcher) watchStep(s *spec, initial, rearm bool) (good, again bool, err
 			}
 			break
 		}
-		if err := w.watchParent(s); err != nil {
-			return false, false, err
-		}
+		// No parent watch, as for a changed directory: its own watch
+		// reports it removed or replaced.
 		w.mu.Lock()
 		s.notDir = false
 		w.mu.Unlock()

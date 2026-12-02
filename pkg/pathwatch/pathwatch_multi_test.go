@@ -373,3 +373,94 @@ func TestRegisterRemoveRace(t *testing.T) {
 		t.Errorf("%d watches leaked", n)
 	}
 }
+
+// TestDirectoryTargetIgnoresSiblings: a watched directory's parent is
+// not watched, so entries coming and going beside it (/run) queue no
+// event; its removal is still seen through its own watch.
+func TestDirectoryTargetIgnoresSiblings(t *testing.T) {
+	for _, trig := range []Trigger{TriggerChanged, TriggerDirNotEmpty} {
+		t.Run(trig.String(), func(t *testing.T) {
+			w, err := New(testLogger{t})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				unix.Close(w.fd)
+				unix.Close(w.wakeFd)
+			})
+			parent := t.TempDir()
+			target := filepath.Join(parent, "spool")
+			if err := os.Mkdir(target, 0755); err != nil {
+				t.Fatal(err)
+			}
+			add(t, w, target, trig, func() {})
+			queued := func() bool {
+				fds := []unix.PollFd{{Fd: int32(w.fd), Events: unix.POLLIN}}
+				n, _ := unix.Poll(fds, 100)
+				return n > 0
+			}
+			for i := 0; i < 10; i++ {
+				f := filepath.Join(parent, fmt.Sprintf("sib%d", i))
+				os.WriteFile(f, nil, 0644)
+				os.Remove(f)
+			}
+			if queued() {
+				t.Error("entries beside the watched directory queued events")
+			}
+			if err := os.Remove(target); err != nil {
+				t.Fatal(err)
+			}
+			if !queued() {
+				t.Error("removing the watched directory queued no event")
+			}
+		})
+	}
+}
+
+// TestRearmDropsQueuedEvents: events queued before Rearm (a write the
+// fired service has seen) must not fire the registration again once it
+// is re-armed. Rearm starts from no watch, so they arrive for a
+// descriptor nothing uses. Without Run, the events are read and
+// dispatched by hand, around the Rearm.
+func TestRearmDropsQueuedEvents(t *testing.T) {
+	w, err := New(testLogger{t})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		unix.Close(w.fd)
+		unix.Close(w.wakeFd)
+	})
+	path := filepath.Join(t.TempDir(), "log")
+	if err := os.WriteFile(path, nil, 0644); err != nil {
+		t.Fatal(err)
+	}
+	var fired atomic.Int32
+	r := add(t, w, path, TriggerModified, func() { fired.Add(1) })
+	buf := make([]byte, 4096)
+	read := func() []byte {
+		t.Helper()
+		n, err := readWithPoll(w.fd, w.wakeFd, buf, 1000)
+		if err != nil || n == 0 {
+			t.Fatalf("no event read: %d %v", n, err)
+		}
+		return append([]byte(nil), buf[:n]...)
+	}
+	os.WriteFile(path, []byte("a"), 0644)
+	w.dispatch(read())
+	if fired.Load() != 1 {
+		t.Fatalf("fired %d, want 1", fired.Load())
+	}
+	os.WriteFile(path, []byte("b"), 0644)
+	stale := read()
+	r.Rearm()
+	w.dispatch(stale)
+	if fired.Load() != 1 {
+		t.Fatal("an event queued before Rearm fired the registration again")
+	}
+	os.WriteFile(path, []byte("c"), 0644)
+	w.dispatch(read())
+	if fired.Load() != 2 {
+		t.Fatalf("a write after Rearm did not fire: %d", fired.Load())
+	}
+}
