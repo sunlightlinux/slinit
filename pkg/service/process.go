@@ -3758,8 +3758,12 @@ func (s *ProcessService) watchReadyPipe(pipe *os.File, ch chan bool) {
 		if err != nil {
 			// A deadline pushed into the past is how stopping a service
 			// unblocks this goroutine on purpose, so it is not a fault
-			// and must not be reported as one.
-			if !errors.Is(err, os.ErrDeadlineExceeded) {
+			// and must not be reported as one. Nor is a pipe slinit closed
+			// itself: the exit path closes it when the process exits
+			// during startup, and reports that exit; the read then failed
+			// with "file already closed", logged as an ERROR before the
+			// real reason.
+			if !errors.Is(err, os.ErrDeadlineExceeded) && !errors.Is(err, os.ErrClosed) {
 				// Info, not Error: a process that exits without
 				// signalling is already reported as a start failure by
 				// the exit path, and a second Error line for the same
