@@ -327,6 +327,11 @@ verified with `git tag -v`.
 
 ### Fixed
 
+- **A unit's dependency on its own other name failed the load.** With
+  `x.service` a link to `y.service`, a `Requires=x.service` in y was a
+  cycle; it is now dropped with a note, as systemd drops a dependency on
+  itself.
+
 - **A user instance read the system's overlays.** `slinit -u` applied
   `/etc/slinit.conf.d`, so an overlay written for a system service
   changed every user's service of that name, and `slinitctl --user edit

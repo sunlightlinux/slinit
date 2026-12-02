@@ -68,3 +68,28 @@ func TestSystemdAliasAmongDependenciesIsNoLoop(t *testing.T) {
 		t.Fatalf("a0: %v", err)
 	}
 }
+
+// A dependency on another name of the unit itself (x.service a link to
+// y.service, y Requires=x.service) is dropped with a note, as systemd
+// drops a dependency on itself; it failed the load as a cycle.
+func TestSystemdDependencyOnOwnLinkIsDropped(t *testing.T) {
+	root := t.TempDir()
+	etc, lib := filepath.Join(root, "etc"), filepath.Join(root, "lib")
+	writeUnit(t, lib, "y.service", "[Unit]\nRequires=x.service\nAfter=x.service\nWants=z.service\n[Service]\nExecStart=/bin/y\n")
+	writeUnit(t, lib, "z.service", "[Service]\nExecStart=/bin/z\n")
+	os.MkdirAll(etc, 0o755)
+	os.Symlink(filepath.Join(lib, "y.service"), filepath.Join(etc, "x.service"))
+	set := service.NewServiceSet(&testConsumerLogger{})
+	dl := NewDirLoader(set, []string{filepath.Join(root, "slinit.d")})
+	dl.SetSystemdDirs([]string{etc, lib})
+	set.SetLoader(dl)
+	for _, n := range []string{"y", "x"} {
+		svc, err := dl.LoadService(n)
+		if err != nil || svc.Name() != "y" {
+			t.Fatalf("load %s: %v %v", n, svc, err)
+		}
+	}
+	if set.FindService("z", false) == nil {
+		t.Error("the other dependency was dropped too")
+	}
+}
