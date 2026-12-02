@@ -96,3 +96,33 @@ func TestStripScriptFlags(t *testing.T) {
 		t.Errorf("got %v %v %v", rest, q, nb)
 	}
 }
+
+// A systemd unit with no native description is enabled as a native
+// service is, by the link enable makes from boot; is-enabled answered
+// "not found" (4) for it although enable had worked.
+func TestIsEnabledSystemdUnit(t *testing.T) {
+	native, units := t.TempDir(), t.TempDir()
+	if err := os.WriteFile(filepath.Join(native, "boot"), []byte("type = internal\nwaits-for.d = boot.d\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(units, "pw.service"), []byte("[Service]\nExecStart=/bin/true\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	old := isEnabledUnitDirs
+	isEnabledUnitDirs = func() []string { return []string{units} }
+	t.Cleanup(func() { isEnabledUnitDirs = old })
+	dirs := []string{native}
+	if got := cmdIsEnabled(dirs, "", "pw"); got != 1 {
+		t.Errorf("before enable: %d, want 1", got)
+	}
+	os.MkdirAll(filepath.Join(native, "boot.d"), 0o755)
+	if err := os.Symlink("../pw", filepath.Join(native, "boot.d", "pw")); err != nil {
+		t.Fatal(err)
+	}
+	if got := cmdIsEnabled(dirs, "", "pw"); got != 0 {
+		t.Errorf("after enable: %d, want 0", got)
+	}
+	if got := cmdIsEnabled(dirs, "", "absent"); got != 4 {
+		t.Errorf("no such unit: %d, want 4", got)
+	}
+}

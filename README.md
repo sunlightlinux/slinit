@@ -350,6 +350,7 @@ it escalates the shutdown instead.
 | Document | Contents |
 |---|---|
 | [doc/operators-guide.md](doc/operators-guide.md) | Start here if you run systems: systemd mappings, first service, troubleshooting |
+| [doc/user-services.md](doc/user-services.md) | Per-user service managers: starting one, systemd user units (PipeWire and the like), the session's environment |
 | [doc/sd-notify.md](doc/sd-notify.md) | The sd_notify protocol: every key systemd documents and what slinit does with it |
 | [doc/elogind-migration.md](doc/elogind-migration.md) | Replacing elogind with slinit-logind: what carries over, what differs, what is not supported |
 | [doc/configuration.md](doc/configuration.md) | Service examples by shape, directive tables by topic, daemon flags |

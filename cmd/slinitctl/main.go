@@ -244,6 +244,7 @@ doneFlags:
 
 	maskSearchDirs = daemonSearchDirs(servicesDir, systemMode || (!userMode && os.Getuid() == 0))
 	catUserScope = !(systemMode || (!userMode && os.Getuid() == 0))
+	isEnabledUnitDirs = func() []string { return config.CurrentManagerScope(catUserScope).ExistingUnitDirs() }
 
 	if command == "list-unit-files" {
 		os.Exit(cmdListUnitFiles(os.Stdout, maskSearchDirs))
@@ -1634,8 +1635,43 @@ func cmdIsEnabled(dirs []string, from, name string) int {
 		say("disabled")
 		return 1
 	}
+	// No native description: a systemd unit the daemon would load for
+	// the name is enabled as a native one is, by the link enable makes
+	// (from boot). It used to be "not found" although enable worked.
+	if isEnabledUnitDirs != nil && findSystemdUnit(name, isEnabledUnitDirs()) {
+		link, _, err := offlineLinkPathIn(dirs, "", from, name)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "slinitctl: is-enabled %s: %v\n", name, err)
+			return 4
+		}
+		if _, err := os.Lstat(link); err == nil {
+			say("enabled")
+			return 0
+		}
+		say("disabled")
+		return 1
+	}
 	fmt.Fprintf(os.Stderr, "slinitctl: is-enabled %s: %v\n", name, lastErr)
 	return 4
+}
+
+// isEnabledUnitDirs is the systemd unit search path of the instance
+// slinitctl addresses (main sets it), for is-enabled.
+var isEnabledUnitDirs func() []string
+
+// findSystemdUnit reports whether a unit for the service name exists in
+// dirs, a regular file or a link to one, as the loader's fallback finds.
+func findSystemdUnit(name string, dirs []string) bool {
+	unit := name
+	if !strings.HasSuffix(unit, ".service") {
+		unit += ".service"
+	}
+	for _, d := range dirs {
+		if fi, err := os.Stat(filepath.Join(d, unit)); err == nil && fi.Mode().IsRegular() {
+			return true
+		}
+	}
+	return false
 }
 
 // offlineLinkPathIn is offlineLinkPath for a service found in svcDir

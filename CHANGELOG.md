@@ -177,6 +177,12 @@ verified with `git tag -v`.
 
 ### Fixed
 
+- **`slinitctl is-enabled` said "not found" for an enabled systemd
+  unit.** It looked only for native descriptions, so a unit loaded from
+  the systemd unit directories was reported missing (4) even after
+  `slinitctl enable` had linked it from `boot`. It now finds the unit in
+  the instance's unit search path and answers from the link.
+
 - **A systemd alias loaded a second copy of its unit.** A unit file that
   is a symlink to another unit (`/etc/systemd/user/dbus.service` →
   `dbus-broker.service`, as packages and `systemctl enable` make them)
