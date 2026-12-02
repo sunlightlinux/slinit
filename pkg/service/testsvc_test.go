@@ -42,6 +42,13 @@ type testSvc struct {
 	// the two bools above cannot tell a second request from the first.
 	upCount   int
 	downCount int
+	// delayRestart makes the service defer its restarts to a
+	// restart-delay timer, as a process service with restart-delay does
+	// (ScheduleRestartWithBackoff). The timer never fires on its own:
+	// restartArmed says one is armed, and fireRestartDelay plays its
+	// expiry, so a scenario decides what arrives before it.
+	delayRestart bool
+	restartArmed bool
 }
 
 func newTestSvc(t *testing.T, set *ServiceSet, name string) *testSvc {
@@ -91,6 +98,44 @@ func (s *testSvc) Started() {
 		s.t.Errorf("%s: Started() without a preceding BringUp()", s.Name())
 	}
 	s.ServiceRecord.Started()
+}
+
+// ScheduleRestartWithBackoff arms the stand-in restart-delay timer.
+func (s *testSvc) ScheduleRestartWithBackoff() bool {
+	if !s.delayRestart {
+		return false
+	}
+	s.restartArmed = true
+	return true
+}
+
+// CancelPendingRestart disarms it, as ProcessService's does.
+func (s *testSvc) CancelPendingRestart() bool {
+	armed := s.restartArmed
+	s.restartArmed = false
+	return armed
+}
+
+// fireRestartDelay plays the expiry of the restart-delay timer: the
+// gate of ProcessService.fireDelayedInitiateStart, the one part of the
+// restart-delay path that lives outside the state machine, without its
+// timer. A disarmed timer does not fire (time.Timer.Stop). The decisions
+// the scenarios check are the record's: abandonPendingRestart and
+// initiateStart.
+func (s *testSvc) fireRestartDelay() {
+	if !s.restartArmed {
+		return
+	}
+	s.restartArmed = false
+	if s.State() != StateStopped {
+		return
+	}
+	if s.TargetState() != StateStarted || s.IsStopPinned() {
+		s.Record().abandonPendingRestart()
+	} else {
+		s.Record().initiateStart()
+	}
+	s.services.ProcessQueues()
 }
 
 func (s *testSvc) CanInterruptStart() bool { return s.interruptible }
