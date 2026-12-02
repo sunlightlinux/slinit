@@ -29,7 +29,7 @@ func TestServiceOfPID(t *testing.T) {
 		t.Errorf("a session shell under sshd: %q, want no service", got)
 	}
 	whoamiProc(t, proc, 101, 1, "/system.slice/web/worker") // double-forked into web's cgroup
-	whoamiProc(t, proc, 102, 1, "/system.slice/webx")        // a sibling, not web's
+	whoamiProc(t, proc, 102, 1, "/system.slice/webx")       // a sibling, not web's
 	whoamiProc(t, proc, 200, 1, "/")
 	whoamiProc(t, proc, 201, 200, "/")
 	whoamiProc(t, proc, 202, 201, "/")

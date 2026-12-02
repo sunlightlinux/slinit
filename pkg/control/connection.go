@@ -14,6 +14,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/sunlightlinux/slinit/pkg/config"
 	"github.com/sunlightlinux/slinit/pkg/logging"
@@ -876,12 +877,16 @@ func (c *Connection) handleLoadService(payload []byte) error {
 				return c.writePacket(RplyNoService, EncodeServiceName(m))
 			}
 			return c.writePacket(RplyNoService, nil)
+		// The reason follows as a trailing block (since 4.14.0;
+		// STABILITY.md: a reply may grow one), so slinitctl can say
+		// why instead of sending the operator to the log; older
+		// clients read the opcode alone.
 		case errors.As(err, &parseErr):
-			return c.writePacket(RplyServiceDescErr, nil)
+			return c.writePacket(RplyServiceDescErr, loadErrorReason(err))
 		case errors.As(err, &loadErr):
-			return c.writePacket(RplyServiceLoadErr2, nil)
+			return c.writePacket(RplyServiceLoadErr2, loadErrorReason(err))
 		default:
-			return c.writePacket(RplyServiceLoadErr, nil)
+			return c.writePacket(RplyServiceLoadErr, loadErrorReason(err))
 		}
 	}
 
@@ -2909,4 +2914,21 @@ func (c *Connection) handleLogLevel(payload []byte) error {
 		return c.writePacket(RplyBadReq, nil)
 	}
 	return c.writePacket(RplyLogLevel, []byte{byte(lg.Level()), byte(lg.MainLevel())})
+}
+
+// maxLoadErrorReason bounds the reason a load-error reply carries.
+const maxLoadErrorReason = 2048
+
+// loadErrorReason is a load error's text as a trailing reply block,
+// one line, cut at maxLoadErrorReason bytes on a rune boundary.
+func loadErrorReason(err error) []byte {
+	msg := strings.Join(strings.Fields(strings.ReplaceAll(err.Error(), "\x00", "")), " ")
+	if len(msg) > maxLoadErrorReason {
+		cut := maxLoadErrorReason
+		for cut > 0 && !utf8.RuneStart(msg[cut]) {
+			cut--
+		}
+		msg = msg[:cut] + "..."
+	}
+	return EncodeServiceName(msg)
 }

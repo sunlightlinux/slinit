@@ -116,3 +116,18 @@ func TestSuspendUsingArgs(t *testing.T) {
 		t.Error("two states accepted")
 	}
 }
+
+// A load error's reason, which a daemon since 4.14.0 sends after the
+// opcode, is part of the message; an older daemon's bare reply is not.
+func TestLoadErrorReasonShown(t *testing.T) {
+	reply := append([]byte{control.RplyServiceLoadErr2}, control.EncodeServiceName("systemd alias loop: a leads back to itself (a -> b -> a)")...)
+	conn, _, _ := fakeSuspendDaemon(t, [][]byte{reply})
+	_, err := loadServiceHandle(conn, "a")
+	if err == nil || err.Error() != "service 'a' could not be loaded: systemd alias loop: a leads back to itself (a -> b -> a)" {
+		t.Errorf("got %v", err)
+	}
+	conn, _, _ = fakeSuspendDaemon(t, [][]byte{{control.RplyServiceDescErr}})
+	if _, err := loadServiceHandle(conn, "b"); err == nil || err.Error() != "service 'b' has a description error" {
+		t.Errorf("older daemon: %v", err)
+	}
+}

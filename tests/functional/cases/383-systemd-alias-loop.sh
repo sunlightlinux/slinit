@@ -6,9 +6,10 @@
 # to .../test-383a.service, both targets regular files: each name is an
 # alias of the other. Loading either redirected for ever - a stack
 # overflow, which in PID 1 is a kernel panic. Now `slinitctl start`
-# fails ("could not be loaded": the reply carries no reason), PID 1 logs
-# the alias loop with its chain, and goes on answering and loading. A plain alias (test-383x -> test-383y) still loads as its
-# target.
+# fails, saying why (the load-error reply carries the reason since
+# 4.14.0), PID 1 logs the alias loop with its chain, and goes on
+# answering and loading. A plain alias (test-383x -> test-383y) still
+# loads as its target.
 
 # The unit files, and both directories, come from .d/rootfs: slinit
 # searches the unit directories that exist when it boots.
@@ -27,8 +28,8 @@ else
     _TESTS_FAILED=$((_TESTS_FAILED + 1))
     echo "FAIL: start of a looping alias: exit $rc ($out)"
 fi
-# The control reply carries no reason; PID 1's log does.
-assert_contains "$out" "could not be loaded" "slinitctl says the service could not be loaded"
+assert_contains "$out" "could not be loaded: " "slinitctl says the service could not be loaded"
+assert_contains "$out" "alias loop" "and why: the reply carries the reason"
 log=$(cat /run/slinit/catch-all.log 2>/dev/null)
 assert_contains "$log" "systemd alias loop: test-383a leads back to itself (test-383a -> test-383b -> test-383a)" \
     "PID 1 logs the alias loop and its chain"

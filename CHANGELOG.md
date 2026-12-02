@@ -569,6 +569,10 @@ of 5 seconds each.
 
 ### Added
 
+- **slinitctl says why a service could not be loaded.** A load-error
+  reply now carries the reason (the setting at fault, the alias loop,
+  the dependency cycle) after the opcode, and slinitctl prints it:
+  `service 'x' could not be loaded: ...`. Before, only PID 1's log had it.
 - **`slinitctl boot-time` as a normal user reports the system's boot.**
   It used to fall back to the user's own instance (`user-manager@UID`),
   whose "boot" took microseconds, because the system's control socket

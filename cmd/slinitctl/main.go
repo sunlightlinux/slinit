@@ -2007,11 +2007,11 @@ func loadServiceHandle(conn net.Conn, name string) (uint32, error) {
 		}
 		return 0, fmt.Errorf("service '%s' not found", name)
 	case control.RplyServiceDescErr:
-		return 0, fmt.Errorf("service '%s' has a description error", name)
+		return 0, fmt.Errorf("service '%s' has a description error%s", name, loadReason(payload))
 	case control.RplyServiceLoadErr2:
-		return 0, fmt.Errorf("service '%s' could not be loaded", name)
+		return 0, fmt.Errorf("service '%s' could not be loaded%s", name, loadReason(payload))
 	case control.RplyServiceLoadErr:
-		return 0, fmt.Errorf("service '%s' load error", name)
+		return 0, fmt.Errorf("service '%s' load error%s", name, loadReason(payload))
 	default:
 		return 0, fmt.Errorf("unexpected reply: %d", rply)
 	}
@@ -7570,4 +7570,13 @@ func restartStopRefusal(name string, rply uint8) error {
 		return fmt.Errorf("restart: the system is shutting down")
 	}
 	return fmt.Errorf("restart: stop failed: reply %d", rply)
+}
+
+// loadReason is the reason a load-error reply carries since 4.14.0, as
+// ": reason", or "" from an older daemon (see its log).
+func loadReason(payload []byte) string {
+	if r, _, err := control.DecodeServiceName(payload); err == nil && r != "" {
+		return ": " + printable(r)
+	}
+	return ""
 }

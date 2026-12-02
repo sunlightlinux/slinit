@@ -56,6 +56,15 @@ func TestLoadServiceErrorReplies(t *testing.T) {
 		if rply != tc.want {
 			t.Errorf("load %q: reply %d, want %d", tc.name, rply, tc.want)
 		}
+		if rply == RplyServiceDescErr {
+			// The reason follows (since 4.14.0): the setting at fault.
+			r, _, err := DecodeServiceName(payload)
+			if err != nil || r == "" {
+				t.Errorf("load %q: no reason in the reply (%v)", tc.name, err)
+			} else if tc.name == "badsyntax" && !strings.Contains(r, "no-such-setting") {
+				t.Errorf("load %q: reason %q does not name the setting", tc.name, r)
+			}
+		}
 		if rply != RplyNoService {
 			continue
 		}
