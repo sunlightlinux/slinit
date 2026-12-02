@@ -32,6 +32,13 @@ verified with `git tag -v`.
   output from PID 1 no longer takes a reboot with `--log-level=debug`.
   The change is logged at notice. The logger's levels are now atomic, so
   the change is safe while services log.
+- **`PermissionsStartOnly=yes` in systemd units is carried.** It is
+  systemd's deprecated form of `+` on every command but `ExecStart=`; it
+  was reported as having no equivalent and dropped, so units that use it
+  (lvm2-lvmpolld, mariadb, multipathd) ran their pre-start, stop and
+  reload commands as the unprivileged `User=`. Those commands are now
+  written with slinit's `+`, wherever the setting stands in the unit or
+  its drop-ins.
 
 ### Fixed
 

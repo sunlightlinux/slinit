@@ -115,15 +115,16 @@ func sdRegisterLifecycle() {
 	// before the gap table, and it pointed at a setting that does not
 	// take the keepalives such a service sends.
 	registerService("WatchdogSec", sdRule{custom: mapWatchdogSec})
+	// Read ahead of the other keys (permissionsStartOnly in systemd.go);
+	// the rule only validates and reports it.
+	registerService("PermissionsStartOnly", sdRule{custom: lcPermissionsStartOnly})
 
 	// --- No equivalent ---
 
 	for k, why := range map[string]string{
 		"TimeoutAbortSec": "it bounds the wait after a watchdog abort, and slinit's timeout-abort-sec instead puts a SIGABRT " +
 			"phase into every stop timeout; with TimeoutStopFailureMode=abort, set timeout-abort-sec by hand",
-		"NonBlocking": "the socket descriptors slinit passes keep the blocking mode they were created with",
-		"PermissionsStartOnly": "slinit runs ExecStartPre=, ExecStartPost= and ExecStop= with the service's run-as; " +
-			"give those commands slinit's \"+\" prefix to run them as root",
+		"NonBlocking":            "the socket descriptors slinit passes keep the blocking mode they were created with",
 		"RefreshOnReload":        "slinit's reload does not refresh credentials or extension images",
 		"USBFunctionDescriptors": "slinit does not set up USB FunctionFS endpoints; write the descriptors from an ExecStartPre= script",
 		"USBFunctionStrings":     "slinit does not set up USB FunctionFS endpoints; write the strings from an ExecStartPre= script",
@@ -135,7 +136,7 @@ func sdRegisterLifecycle() {
 	// DISABLED_LEGACY), or uses them only for an operation slinit lacks.
 	sdServiceIgnored["BusPolicy"] = "kdbus-era; systemd ignores it since v226"
 	sdServiceIgnored["SysVStartPriority"] = "SysV ordering hint; systemd ignores it"
-	sdServiceIgnored["TimeoutCleanSec"] = "bounds `systemctl clean`, an operation slinit does not have"
+	sdServiceIgnored["TimeoutCleanSec"] = "bounds `systemctl clean`; slinitctl clean removes the directories itself, without a time limit"
 
 	registerService("RestartSteps", sdRule{custom: func(cfg *SystemdConfig, _, val string) []SystemdWarning {
 		lcStateOf(cfg).restartSteps = strings.TrimSpace(val)
@@ -821,4 +822,24 @@ func lcExecCondition(cfg *SystemdConfig, key, val string) []SystemdWarning {
 	}
 	return append(warns, SystemdWarning{"NOTE", "ExecCondition=" + val + " → exec-condition, run with /bin/sh -c for at " +
 		"most 10 s; any failure skips the service, where systemd fails the start on exit 255 or a signal"})
+}
+
+// lcPermissionsStartOnly reports PermissionsStartOnly=. Its effect is
+// applied by parseExecLine, which writes every Exec*= command but
+// ExecStart= with slinit's "+" while it is on: systemd runs those
+// control commands without the sandbox and the User=/Group= switch.
+func lcPermissionsStartOnly(cfg *SystemdConfig, key, val string) []SystemdWarning {
+	v := strings.TrimSpace(val)
+	if v == "" {
+		return nil
+	}
+	on, err := secBool(v)
+	if err != nil {
+		return []SystemdWarning{{"WARN", fmt.Sprintf("[Service] %s=%s ignored: %v", key, val, err)}}
+	}
+	if !on {
+		return nil
+	}
+	return []SystemdWarning{{"NOTE", key + "=" + val + ": systemd's deprecated form of \"+\" on every command but ExecStart= — " +
+		"those are written with slinit's \"+\" (run as root, without the service's run-as and sandbox)"}}
 }

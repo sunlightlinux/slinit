@@ -216,6 +216,9 @@ func cunescapeOne(s string) (out []byte, n int, ok bool) {
 // as in config_parse_exec.
 type execPrefixes struct {
 	ignoreFailure, separateArgv0, noEnvExpand, viaShell, fullPriv, noSetuid bool
+	// impliedPriv: fullPriv comes from PermissionsStartOnly=yes, not a
+	// "+" in the line, so the notes do not quote a "+" that is not there.
+	impliedPriv bool
 }
 
 // cutExecPrefixes reads the prefix characters off the first word. Each
@@ -284,6 +287,11 @@ func parseExecLine(cfg *SystemdConfig, key, val string) (cmds []parsedExec, warn
 			continue
 		}
 		pre, f := cutExecPrefixes(first)
+		// PermissionsStartOnly=yes is a "+" on every control command:
+		// systemd drops EXEC_APPLY_SANDBOXING for all but the main one.
+		if cfg != nil && cfg.permStartOnly && key != "ExecStart" && !pre.fullPriv && !pre.noSetuid {
+			pre.fullPriv, pre.impliedPriv = true, true
+		}
 		refuse := func(why string) ([]parsedExec, []SystemdWarning, error) {
 			if pre.ignoreFailure {
 				warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("%s=%s: %s — command ignored, as systemd does for a \"-\" command", key, val, why)})

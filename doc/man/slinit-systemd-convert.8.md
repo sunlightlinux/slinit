@@ -117,6 +117,14 @@ root is what is kept. **!** on **ExecStop**, and **+** and **!** on
 sandbox, and its main **command** takes no prefix. A program whose own
 path starts with **+** (systemd's **!+path**) cannot be written without
 slinit reading that **+** as its prefix, and is dropped with a warning.
+**PermissionsStartOnly=yes**, systemd's deprecated way of saying **+** on
+every command but **ExecStart**, writes those commands with **+** as if
+each had it: **ExecStartPre**, **ExecStartPost**, **ExecStop**,
+**ExecStopPost**, **ExecReload** and **ExecCondition**, wherever they
+stand in the unit or its drop-ins relative to it. Until then it was
+reported as having no equivalent, and such a unit (lvm2-lvmpolld,
+mariadb, multipathd) ran its pre-start commands as the unprivileged
+user.
 
 **TimeoutStartSec** becomes **start-timeout** and **TimeoutStopSec**
 **stop-timeout**; **TimeoutSec** sets both. **infinity** and **0** both

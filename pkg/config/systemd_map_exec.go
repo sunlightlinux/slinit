@@ -1397,6 +1397,8 @@ func mapExecStopPost(cfg *SystemdConfig, key, val string) []SystemdWarning {
 		warns = append(warns, warnExecVarsRT(key, c.refs, c.bad, rt)...)
 		warns = append(warns, warnArgv0(key, c.cmd.argv0)...)
 		switch {
+		case c.impliedPriv:
+			warns = append(warns, exNote(key, val, `PermissionsStartOnly=yes — written with slinit's "+": run as root, without the service's run-as`))
 		case c.fullPriv:
 			warns = append(warns, exNote(key, val, `"+" — carried as slinit's "+": run as root, without the service's run-as`))
 		case c.noSetuid:

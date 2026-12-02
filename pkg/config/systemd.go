@@ -58,6 +58,11 @@ type SystemdConfig struct {
 
 	startWhenIdle bool // Type=idle
 
+	// PermissionsStartOnly=yes: every command but ExecStart= runs with
+	// full privileges, as with "+". Read before the keys are applied
+	// (permissionsStartOnly), since it covers Exec*= lines above it.
+	permStartOnly bool
+
 	svcType      string // process | bgprocess | scripted
 	unitType     string // Type= as systemd names it, once it is one systemd knows
 	command      string
@@ -451,10 +456,42 @@ func parseSystemdUnit(cfg *SystemdConfig, content string, dropins ...string) []S
 	preStartCount := 0
 	postStartCount := 0
 
-	for _, file := range append([]string{content}, dropins...) {
+	files := append([]string{content}, dropins...)
+	cfg.permStartOnly = permissionsStartOnly(files)
+	for _, file := range files {
 		warns = append(warns, parseSystemdFile(cfg, file, &preStartCount, &postStartCount)...)
 	}
 	return append(warns, finishSystemdUnit(cfg)...)
+}
+
+// permissionsStartOnly reads PermissionsStartOnly= ahead of the other
+// keys: it applies to every Exec*= line of the unit, wherever it stands
+// among them. The last assignment wins, an empty one resets it, and a
+// value that is not a boolean leaves it as it was (the rule warns about
+// it when the keys are applied).
+func permissionsStartOnly(files []string) bool {
+	on := false
+	for _, file := range files {
+		section := ""
+		for _, raw := range joinSystemdLines(file) {
+			line := strings.TrimSpace(raw)
+			if m := sectionRe().FindStringSubmatch(line); m != nil {
+				section = m[1]
+				continue
+			}
+			m := kvRe().FindStringSubmatch(line)
+			if m == nil || section != "Service" || m[1] != "PermissionsStartOnly" {
+				continue
+			}
+			v := trimQuotes(strings.TrimSpace(m[2]))
+			if v == "" {
+				on = false
+			} else if b, err := secBool(v); err == nil {
+				on = b
+			}
+		}
+	}
+	return on
 }
 
 // parseSystemdFile applies the assignments of one unit file or drop-in.
@@ -1580,6 +1617,8 @@ func execPrefixNotes(key, val string, p execPrefixes) []SystemdWarning {
 		note("NOTE", `"|" — run with /bin/sh -c; systemd uses the login shell of User=, /bin/sh when it has none`)
 	}
 	switch {
+	case p.impliedPriv && (hook || key == "ExecStop"):
+		note("NOTE", `PermissionsStartOnly=yes — written with slinit's "+": run as root, without the service's run-as and sandbox`)
 	case p.fullPriv && (hook || key == "ExecStop"):
 		note("NOTE", `"+" — carried as slinit's "+": run as root, without the service's run-as and sandbox`)
 	case p.fullPriv:
