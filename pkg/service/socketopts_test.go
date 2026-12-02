@@ -270,3 +270,88 @@ func TestSocketSymlinkToRelativeSocket(t *testing.T) {
 		t.Errorf("%s -> %q (%v), want %s", link, got, err, filepath.Join(dir, "rel.sock"))
 	}
 }
+
+// A reload that changes socket-symlinks or socket-listen while the
+// socket is open must not strand the links made at open: openSocket
+// does not run again for it, so close removes what open made, not what
+// the configuration now says.
+func TestSocketSymlinksSurviveReload(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		reload func(s *ProcessService, dir string)
+	}{
+		{"symlinks changed", func(s *ProcessService, dir string) {
+			s.Record().SetSocketOptions(SocketOptions{Symlinks: []string{filepath.Join(dir, "b")}})
+		}},
+		{"socket-listen changed", func(s *ProcessService, dir string) {
+			other := filepath.Join(dir, "other.sock")
+			s.Record().SetSocketDetails(other, 0, -1, -1)
+			s.Record().SetSocketPaths([]string{other})
+		}},
+		{"symlinks dropped", func(s *ProcessService, dir string) {
+			s.Record().SetSocketOptions(SocketOptions{})
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			a := filepath.Join(dir, "a")
+			s, _ := openWithOpts(t, SocketOptions{Symlinks: []string{a}}, filepath.Join(dir, "s.sock"))
+			if _, err := os.Readlink(a); err != nil {
+				t.Fatalf("not made: %v", err)
+			}
+			tc.reload(s, dir)
+			s.closeSocket()
+			if _, err := os.Lstat(a); !os.IsNotExist(err) {
+				t.Errorf("%s left behind after a reload and close: %v", a, err)
+			}
+			if _, err := os.Lstat(filepath.Join(dir, "b")); !os.IsNotExist(err) {
+				t.Errorf("a link from the new configuration exists without being made: %v", err)
+			}
+		})
+	}
+}
+
+// The directory a link was made in is checked at removal: when it was
+// replaced (here by a symlink to another directory holding a link of
+// the same name and target), the link there is not slinit's.
+func TestSocketSymlinkDirSwapped(t *testing.T) {
+	dir := t.TempDir()
+	sock := filepath.Join(dir, "s.sock")
+	link := filepath.Join(dir, "d", "link")
+	s, _ := openWithOpts(t, SocketOptions{Symlinks: []string{link}}, sock)
+
+	decoy := filepath.Join(dir, "decoy")
+	if err := os.MkdirAll(decoy, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(sock, filepath.Join(decoy, "link")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(dir, "d"), filepath.Join(dir, "d.old")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(decoy, filepath.Join(dir, "d")); err != nil {
+		t.Fatal(err)
+	}
+	s.closeSocket()
+	if _, err := os.Lstat(filepath.Join(decoy, "link")); err != nil {
+		t.Errorf("link through a swapped directory removed: %v", err)
+	}
+
+	// The same with a real directory put in its place.
+	os.Remove(filepath.Join(dir, "d"))
+	s, _ = openWithOpts(t, SocketOptions{Symlinks: []string{link}}, sock)
+	if err := os.Rename(filepath.Join(dir, "d"), filepath.Join(dir, "d.old2")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "d"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(sock, link); err != nil {
+		t.Fatal(err)
+	}
+	s.closeSocket()
+	if _, err := os.Lstat(link); err != nil {
+		t.Errorf("link in a replacement directory removed: %v", err)
+	}
+}

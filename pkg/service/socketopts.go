@@ -3,7 +3,6 @@ package service
 import (
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -231,63 +230,131 @@ func (s *ProcessService) unixSocketPath() string {
 	return ""
 }
 
+// socketLink is a socket-symlink slinit made: where, to what, and the
+// directory it was made in (device and inode), so that the symlink
+// removed at close is the one made at open whatever the configuration
+// says by then. A reload may change socket-symlinks or socket-listen
+// while the socket is open; openSocket does not run again for it, and
+// working from the new configuration at close left every old link
+// behind.
+type socketLink struct {
+	path, target string
+	dirDev       uint64
+	dirIno       uint64
+}
+
 // linkSocket makes the socket-symlinks to the Unix socket just bound,
 // logging the ones it cannot make: as in systemd, a missing symlink
-// does not stop the service.
+// does not stop the service. The ones made are remembered for
+// unlinkSocket.
 func (s *ProcessService) linkSocket() {
 	target := s.unixSocketPath()
 	if target == "" || len(s.socketOpts.Symlinks) == 0 {
 		return
 	}
-	for _, err := range createSocketSymlinks(target, s.socketOpts.Symlinks) {
+	made, errs := createSocketSymlinks(target, s.socketOpts.Symlinks)
+	s.socketLinks = append(s.socketLinks, made...)
+	for _, err := range errs {
 		s.services.logger.Error("Service '%s': socket-symlinks: %v", s.serviceName, err)
 	}
 }
 
-// unlinkSocket removes the socket-symlinks that still point to the
-// service's socket.
+// unlinkSocket removes the socket-symlinks linkSocket made, those that
+// are still what it made.
 func (s *ProcessService) unlinkSocket() {
-	if target := s.unixSocketPath(); target != "" {
-		removeSocketSymlinks(target, s.socketOpts.Symlinks)
-	}
+	removeSocketSymlinks(s.socketLinks)
+	s.socketLinks = nil
+}
+
+// errLinkTaken: something other than our symlink is at the name.
+var errLinkTaken = errors.New("taken")
+
+// openLinkDir opens the directory a socket-symlink lives in without
+// following a symlink in its last component, which a writer of the
+// grandparent could swap in to redirect the symlink calls.
+func openLinkDir(dir string) (int, error) {
+	return unix.Open(dir, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 }
 
 // createSocketSymlinks makes each link a symlink to target, creating its
-// directory as the socket's own is created. symlink(2) never follows or
-// replaces what is already at the name, so nothing there is clobbered: a
-// symlink to target, left by a run that did not clean up, is taken as
-// made, and anything else — a file, a directory, a symlink elsewhere —
-// is left alone and reported.
-func createSocketSymlinks(target string, links []string) []error {
+// directory as the socket's own is created, and returns the ones that
+// now point to target. symlink(2) never follows or replaces what is
+// already at the name, so nothing there is clobbered: a symlink to
+// target, left by a run that did not clean up, is taken as made, and
+// anything else — a file, a directory, a symlink elsewhere — is left
+// alone and reported.
+func createSocketSymlinks(target string, links []string) ([]socketLink, []error) {
+	var made []socketLink
 	var errs []error
 	for _, l := range links {
-		if err := os.MkdirAll(filepath.Dir(l), 0o755); err != nil {
+		dir, base := filepath.Split(l)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", l, err))
 			continue
 		}
-		err := os.Symlink(target, l)
-		if err == nil {
+		dfd, err := openLinkDir(dir)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: directory: %w", l, err))
 			continue
 		}
-		if errors.Is(err, fs.ErrExist) {
-			if cur, rerr := os.Readlink(l); rerr == nil && cur == target {
-				continue
+		var st unix.Stat_t
+		err = unix.Fstat(dfd, &st)
+		if err == nil {
+			err = unix.Symlinkat(target, dfd, base)
+			if errors.Is(err, unix.EEXIST) {
+				if cur, rerr := readlinkat(dfd, base); rerr == nil && cur == target {
+					err = nil
+				} else {
+					err = errLinkTaken
+				}
 			}
+		}
+		unix.Close(dfd)
+		if errors.Is(err, errLinkTaken) {
 			errs = append(errs, fmt.Errorf("%s exists and is not a symlink to %s: left as it is", l, target))
 			continue
 		}
-		errs = append(errs, fmt.Errorf("%s: %w", l, err))
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", l, err))
+			continue
+		}
+		made = append(made, socketLink{path: l, target: target, dirDev: uint64(st.Dev), dirIno: uint64(st.Ino)})
 	}
-	return errs
+	return made, errs
 }
 
-// removeSocketSymlinks removes each link that is still a symlink to
-// target. One that was replaced since — by the service, or by an
-// operator — is not slinit's to remove.
-func removeSocketSymlinks(target string, links []string) {
+// removeSocketSymlinks removes each link that is still the symlink
+// createSocketSymlinks made: in the same directory (by device and
+// inode, opened without following a swapped-in symlink) and pointing
+// to the same target. One replaced since — by the service, or by an
+// operator — is not slinit's to remove. The name is removed with
+// unlinkat relative to that directory, never by a path walked again.
+func removeSocketSymlinks(links []socketLink) {
 	for _, l := range links {
-		if cur, err := os.Readlink(l); err == nil && cur == target {
-			os.Remove(l)
+		dir, base := filepath.Split(l.path)
+		dfd, err := openLinkDir(dir)
+		if err != nil {
+			continue
 		}
+		var st unix.Stat_t
+		if unix.Fstat(dfd, &st) == nil && uint64(st.Dev) == l.dirDev && uint64(st.Ino) == l.dirIno {
+			if cur, err := readlinkat(dfd, base); err == nil && cur == l.target {
+				_ = unix.Unlinkat(dfd, base, 0)
+			}
+		}
+		unix.Close(dfd)
 	}
+}
+
+// readlinkat reads the symlink name in directory dfd.
+func readlinkat(dfd int, name string) (string, error) {
+	buf := make([]byte, unix.PathMax)
+	n, err := unix.Readlinkat(dfd, name, buf)
+	if err != nil {
+		return "", err
+	}
+	if n == len(buf) {
+		return "", unix.ENAMETOOLONG
+	}
+	return string(buf[:n]), nil
 }

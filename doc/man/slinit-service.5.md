@@ -3127,8 +3127,11 @@ mlockall       = current+future
     pointing elsewhere is left as it is and the failure logged, and the
     service starts without that symlink, as under systemd. A symlink to
     the socket that a previous run left behind is taken as made. On
-    close, slinit removes only the symlinks that still point to the
-    socket.
+    close, slinit removes the symlinks it made when the socket was
+    opened, and of those only the ones still pointing to the socket in
+    the directory they were made in; a reload that changes
+    **socket-symlinks** or **socket-listen** while the socket is open
+    takes effect the next time it is opened.
 
 **socket-accept**=*yes*|*no* (since 3.1.6)
 :   Run one instance of the service's command per accepted connection,

@@ -273,6 +273,9 @@ type ProcessService struct {
 	demandWake     *os.File   // write end of the watcher's wake pipe; closing it disarms
 	demandGen      uint64     // bumped on every arm/disarm; a stale watcher's activation is a no-op
 
+	// The socket-symlinks linkSocket made, which unlinkSocket removes.
+	socketLinks []socketLink
+
 	// Recent on-demand launches, for the trigger limit (ondemand.go),
 	// and whether the last launch's process exited cleanly (code 0).
 	demandTriggers  []time.Time

@@ -343,8 +343,9 @@ verified with `git tag -v`.
 - **`socket-symlinks`**, systemd's `Symlinks=`: symlinks to the
   service's Unix socket, made after bind and removed on close. Nothing
   already at a name is replaced (a file, a directory, a symlink
-  elsewhere stays and the failure is logged), and only symlinks that
-  still point to the socket are removed. The service needs exactly one
+  elsewhere stays and the failure is logged), and on close only the
+  symlinks made at open that still point to the socket are removed,
+  whatever a reload changed meanwhile. The service needs exactly one
   Unix `socket-listen`; any other number is a load error.
 - **`socket-max-connections` and `socket-max-connections-per-source`**,
   systemd's `MaxConnections=` and `MaxConnectionsPerSource=`: with
