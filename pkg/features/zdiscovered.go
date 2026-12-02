@@ -374,6 +374,7 @@ var BuiltinDirectives = []string{
 	"socket-activation",
 	"socket-bind-allow",
 	"socket-bind-deny",
+	"socket-fdname",
 	"socket-gid",
 	"socket-listen",
 	"socket-multicast-group",

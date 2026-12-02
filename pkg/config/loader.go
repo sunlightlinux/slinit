@@ -1574,6 +1574,10 @@ func (dl *DirLoader) validateDesc(name string, desc *ServiceDescription) error {
 		}
 	}
 
+	if err := validateSocketOptions(desc); err != nil {
+		return &ServiceLoadError{ServiceName: name, Message: err.Error()}
+	}
+
 	// Validate: follow-pid adopts a process slinit did not start, so the
 	// directives that describe starting one have nothing to act on.
 	if desc.FollowPID != "" {
@@ -2700,6 +2704,7 @@ func applyToService(svc service.Service, desc *ServiceDescription) {
 	rec.SetSocketProtocol(desc.SocketProtocol)
 	rec.SetSocketMulticastGroup(desc.SocketMulticastGroup)
 	rec.SetSocketAccept(desc.SocketAccept)
+	rec.SetSocketOptions(desc.SocketOpts)
 	rec.SetStartOnMount(desc.StartOnMount)
 	rec.SetInlineEnv(desc.Environment)
 	_ = rec.SetStartOnCalendar(desc.StartOnCalendar) // checked by the parser

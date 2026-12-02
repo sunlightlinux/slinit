@@ -482,30 +482,33 @@ func StartProcess(params ExecParams) (int, <-chan ChildExit, error) {
 	// Socket activation: pre-opened listening sockets starting at fd 3.
 	// Order: fd-store handoffs first (so a restart re-attaches its old
 	// sockets at the same fd numbers), then SocketFD + extras.
-	listenNames := make([]string, 0, len(params.StoredFDs))
+	var storedNames []string
 	nFDs := 0
 	for _, e := range params.StoredFDs {
 		if e.File == nil {
 			continue
 		}
 		cmd.ExtraFiles = append(cmd.ExtraFiles, e.File)
-		listenNames = append(listenNames, e.Name)
+		storedNames = append(storedNames, e.Name)
 		nFDs++
 	}
+	nSockets := 0
 	if params.SocketFD != nil {
 		cmd.ExtraFiles = append(cmd.ExtraFiles, params.SocketFD)
-		nFDs++
+		nSockets++
 		for _, extraFD := range params.ExtraSocketFDs {
 			cmd.ExtraFiles = append(cmd.ExtraFiles, extraFD)
-			nFDs++
+			nSockets++
 		}
 	}
+	nFDs += nSockets
 	// systemd OpenFile= — open each configured path, append to
 	// ExtraFiles, and carry the fdname alongside LISTEN_FDNAMES so
 	// the child can look it up by name. Opened files are closed on
 	// the parent side after cmd.Start(); the kernel keeps the file
 	// alive as long as the child holds its fd.
 	openedForClose := make([]*os.File, 0, len(params.OpenFiles))
+	openNames := make([]string, 0, len(params.OpenFiles))
 	for _, of := range params.OpenFiles {
 		f, err := openConfiguredFile(of)
 		if err != nil {
@@ -514,7 +517,7 @@ func StartProcess(params ExecParams) (int, <-chan ChildExit, error) {
 		undo = append(undo, func() { f.Close() })
 		cmd.ExtraFiles = append(cmd.ExtraFiles, f)
 		openedForClose = append(openedForClose, f)
-		listenNames = append(listenNames, of.FDName)
+		openNames = append(openNames, of.FDName)
 		nFDs++
 	}
 
@@ -525,14 +528,8 @@ func StartProcess(params ExecParams) (int, <-chan ChildExit, error) {
 		} else {
 			cmd.Env = append(cmd.Env, listenEnv)
 		}
-		// LISTEN_FDNAMES is only set when we have names to advertise
-		// (fd-store entries always carry one; socket-listen sockets
-		// don't, so we fill blanks for them).
-		if len(listenNames) > 0 {
-			for len(listenNames) < nFDs {
-				listenNames = append(listenNames, "")
-			}
-			cmd.Env = append(cmd.Env, "LISTEN_FDNAMES="+strings.Join(listenNames, ":"))
+		if names, ok := listenFDNames(storedNames, nSockets, params.SocketFDNames, openNames); ok {
+			cmd.Env = append(cmd.Env, "LISTEN_FDNAMES="+names)
 		}
 		// LISTEN_PID is exported by slinit-runner (--listen-pid), which
 		// is the only code that runs as the service's pid before exec.
@@ -1210,6 +1207,42 @@ func hasPostForkAttrs(p ExecParams) bool {
 func moveAfterFork(p ExecParams) bool {
 	return p.Cloneflags&syscall.CLONE_NEWCGROUP != 0 && p.CgroupPath != "" &&
 		p.SpawnCgroupPath() != p.CgroupPath
+}
+
+// listenFDNames returns the value of LISTEN_FDNAMES for the descriptors
+// passed from fd 3 on, in the order they are passed: the fd store's
+// (stored), then the socket-listen sockets (nSockets of them, named by
+// socketNames), then the open-file entries (openNames). One name per
+// descriptor, so sd_listen_fds_with_names(3) pairs each fd with its own.
+//
+// socketNames holds either one name, which every socket takes (systemd's
+// FileDescriptorName= names all the fds of its socket unit), or one per
+// socket; the loader refuses any other count, and here a mismatch names
+// the sockets "" rather than shifting a name onto the wrong fd.
+//
+// ok is false when nothing passed has a name source at all — sockets
+// without socket-fdname and nothing else — which leaves LISTEN_FDNAMES
+// unset, as it always was for such a service. Otherwise an unnamed
+// socket is an empty field, which sd_listen_fds_with_names reports as
+// "unknown".
+func listenFDNames(stored []string, nSockets int, socketNames, openNames []string) (string, bool) {
+	if len(stored) == 0 && len(openNames) == 0 && (nSockets == 0 || len(socketNames) == 0) {
+		return "", false
+	}
+	names := make([]string, 0, len(stored)+nSockets+len(openNames))
+	names = append(names, stored...)
+	for i := 0; i < nSockets; i++ {
+		switch len(socketNames) {
+		case 1:
+			names = append(names, socketNames[0])
+		case nSockets:
+			names = append(names, socketNames[i])
+		default:
+			names = append(names, "")
+		}
+	}
+	names = append(names, openNames...)
+	return strings.Join(names, ":"), true
 }
 
 // passesListenFDs reports whether the child gets LISTEN_FDS: sockets,

@@ -143,6 +143,7 @@ var KnownSettings = map[string]OperatorType{
 	"socket-uid":             OpEquals,
 	"socket-gid":             OpEquals,
 	"socket-activation":      OpEquals, // "immediate" (default) or "on-demand"
+	"socket-fdname":          OpEquals | OpPlusEqual,
 
 	// Chaining
 	"chain-to": OpEquals,

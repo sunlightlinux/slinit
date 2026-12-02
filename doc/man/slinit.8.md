@@ -674,8 +674,10 @@ drop-ins, from the unit's directory or the unit directories. Its
 (a path is a Unix stream socket, a port or *host*:*port* is *tcp:* or
 *udp:*, a port alone on every address), **SocketMode=**,
 **SocketUser=** and **SocketGroup=** become **socket-permissions**,
-**socket-uid** and **socket-gid**, and **ReusePort=** becomes
-**socket-reuseport**, so a daemon written to be handed its sockets
+**socket-uid** and **socket-gid**, **ReusePort=** becomes
+**socket-reuseport**, and the unit's name, or its
+**FileDescriptorName=**, becomes **socket-fdname** for its listeners
+(since 4.14.0), so a daemon written to be handed its sockets
 (**LISTEN_FDS**) is started with them. It starts with the service
 rather than on the first connection; **socket-activation** =
 *on-demand* in an override gives the lazy start. Listeners slinit

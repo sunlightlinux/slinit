@@ -155,6 +155,11 @@ type ExecParams struct {
 	// Combined with SocketFD, LISTEN_FDS is set to 1+len(ExtraSocketFDs).
 	ExtraSocketFDs []*os.File
 
+	// SocketFDNames names SocketFD and ExtraSocketFDs in LISTEN_FDNAMES
+	// (socket-fdname): one name for all of them, or one per socket in
+	// the same order. Empty leaves them unnamed.
+	SocketFDNames []string
+
 	// ControlSocketFD, if non-nil, is the client end of a Unix socketpair
 	// connected to the control server. It is passed to the child as an extra
 	// fd, and the env var SLINIT_CS_FD is set to its fd number.

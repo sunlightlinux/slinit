@@ -243,6 +243,7 @@ var provenanceTable = []Feature{
 	{Name: "success-action-exit-status", Kind: KindDirective, Source: SourceSystemd, Category: CatLifecycle, Notes: "systemd SuccessActionExitStatus="},
 	{Name: "reload-notify", Kind: KindDirective, Source: SourceSystemd, Category: CatLifecycle, Notes: "systemd Type=notify-reload (RELOADING=1 / READY=1 reload handshake)"},
 	{Name: "socket-protocol", Kind: KindDirective, Source: SourceSystemd, Category: CatSocket, Notes: "systemd SocketProtocol= (Multipath TCP)"},
+	{Name: "socket-fdname", Kind: KindDirective, Source: SourceSystemd, Category: CatSocket, Notes: "systemd FileDescriptorName= — the listeners' names in LISTEN_FDNAMES"},
 	{Name: "job-timeout-action", Kind: KindDirective, Source: SourceSystemd, Category: CatLifecycle, Notes: "systemd JobTimeoutAction="},
 	{Name: "job-timeout-reboot-argument", Kind: KindDirective, Source: SourceSystemd, Category: CatLifecycle, Notes: "systemd JobTimeoutRebootArgument="},
 	{Name: "propagates-reload-to", Kind: KindDirective, Source: SourceSystemd, Category: CatDependency, Notes: "systemd PropagatesReloadTo= (reload-signal reaches it too)"},

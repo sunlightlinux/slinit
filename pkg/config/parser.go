@@ -437,6 +437,9 @@ type ServiceDescription struct {
 	SocketUID            int
 	SocketGID            int
 	SocketActivation     string // "immediate" (default) or "on-demand"
+	// SocketOpts are the socket-* options applied to every listener
+	// (socket-fdname and the rest; see socketopts.go).
+	SocketOpts service.SocketOptions
 
 	// Chaining
 	ChainTo string
@@ -2782,6 +2785,8 @@ func applySetting(desc *ServiceDescription, setting, value string, op OperatorTy
 			// Reset paths when = is used (override)
 			desc.SocketPaths = []string{path}
 		}
+	case "socket-fdname":
+		return applySocketOption(desc, setting, value, op, serviceArg)
 	case "socket-activation":
 		switch value {
 		case "immediate", "on-demand":

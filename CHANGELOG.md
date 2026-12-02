@@ -205,6 +205,23 @@ verified with `git tag -v`.
   additive change the control protocol allows; older clients ignore it),
   and slinitctl says `service 'wf' could not be loaded: 'nosuch', which
   it depends on, was not found`.
+- **`LISTEN_FDNAMES` put an `open-file` name on the wrong descriptor**
+  when the service also had a `socket-listen`: the names of the
+  `open-file` entries followed the fd store's straight away, so the
+  first socket's fd got the first file's name and the file got none.
+  Each name now sits on its own fd: the fd store's, then the sockets',
+  then the `open-file` entries'.
+
+### Added
+
+- **`socket-fdname` names the listeners in `LISTEN_FDNAMES`**, systemd's
+  `FileDescriptorName=`: one name for every `socket-listen`, or one per
+  `socket-listen` with `+=`. Names are checked as systemd checks them
+  (1 to 255 printable ASCII characters, no `:`). A systemd socket unit
+  read with its service now names its listeners after itself
+  (`foo.socket`) or its `FileDescriptorName=`, as systemd does, instead
+  of leaving them unnamed with a note. A service without the directive
+  is passed its sockets as before.
 
 ## [4.13.0] — 2026-12-01
 

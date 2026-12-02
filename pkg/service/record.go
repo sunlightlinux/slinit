@@ -257,6 +257,7 @@ type ServiceRecord struct {
 	socketProtocol  string         // "", "mptcp" or "mptcp-auto" (see SetSocketProtocol)
 	socketMcastGrp  string         // multicast group a datagram listener joins after bind
 	socketAccept    bool           // inetd nowait: one instance per accepted connection
+	socketOpts      SocketOptions  // per-listener options (socketopts.go)
 	startOnMount    string         // mount point whose appearance starts this service ("*" = any)
 	socketPerms     int
 	socketUID       int
@@ -3318,6 +3319,7 @@ func (sr *ServiceRecord) ApplyProcessAttrs(params *process.ExecParams) {
 	params.RunnerPath = sr.services.RunnerPath()
 	params.InetdPath = sr.services.InetdPath()
 	params.SocketAccept = sr.socketAccept
+	sr.socketOpts.applySocketParams(params)
 	params.Cloneflags = sr.cloneflags
 	params.UidMappings = sr.uidMappings
 	params.GidMappings = sr.gidMappings

@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/sunlightlinux/slinit/pkg/process"
 )
 
 // A service's .socket unit.
@@ -58,7 +60,7 @@ func applySystemdSockets(cfg *SystemdConfig, unitDirs []string) []SystemdWarning
 	dirs := append(append([]string(nil), unitDirs...), filepath.Dir(cfg.unitPath))
 	names, explicit := sdSocketUnits(cfg)
 	var warns []SystemdWarning
-	var listens []string
+	var listens, fdnames []string
 	var opts sdSocketOpts
 	for _, name := range names {
 		path := findUnitFile(name, dirs)
@@ -74,6 +76,16 @@ func applySystemdSockets(cfg *SystemdConfig, unitDirs []string) []SystemdWarning
 			continue
 		}
 		listens = append(listens, s.listens...)
+		// systemd names every fd of a socket unit after the unit
+		// unless FileDescriptorName= says otherwise: one name per
+		// listener here, so two units keep their own names.
+		fdname := s.fdname
+		if fdname == "" {
+			fdname = name
+		}
+		for range s.listens {
+			fdnames = append(fdnames, fdname)
+		}
 		opts.merge(s.opts, name, &warns)
 	}
 	if len(listens) == 0 {
@@ -108,8 +120,33 @@ func applySystemdSockets(cfg *SystemdConfig, unitDirs []string) []SystemdWarning
 	}
 	if opts.accept {
 		cfg.setMapped("socket-accept", "yes")
+	} else {
+		// With Accept=yes the listeners go to slinit-inetd, which
+		// hands each instance its connection on stdio and no
+		// LISTEN_FDNAMES, so the names would reach nobody.
+		mapFDNames(cfg, fdnames)
 	}
 	return warns
+}
+
+// mapFDNames writes the listeners' names as socket-fdname: one value
+// when every listener has the same name, else one per socket-listen.
+func mapFDNames(cfg *SystemdConfig, names []string) {
+	same := true
+	for _, n := range names[1:] {
+		same = same && n == names[0]
+	}
+	if same {
+		cfg.setMapped("socket-fdname", names[0])
+		return
+	}
+	for i, n := range names {
+		key := "socket-fdname"
+		if i > 0 {
+			key = "socket-fdname+"
+		}
+		cfg.mapped = append(cfg.mapped, kvPair{key, n})
+	}
 }
 
 // SystemdAcceptTemplate returns foo@.service when foo.socket in dirs has
@@ -191,6 +228,7 @@ func (o *sdSocketOpts) merge(n sdSocketOpts, unit string, warns *[]SystemdWarnin
 type sdSocket struct {
 	listens []string
 	opts    sdSocketOpts
+	fdname  string // FileDescriptorName=, "" for the unit's name
 }
 
 // sdSocketIgnored are [Socket] settings that change nothing slinit has
@@ -290,7 +328,17 @@ func readSystemdSocket(cfg *SystemdConfig, path, name string, unitDirs []string)
 					warns = append(warns, SystemdWarning{"NOTE", fmt.Sprintf("%s: SocketProtocol=%s has no slinit equivalent (mptcp and mptcp-auto do)", name, val)})
 				}
 			case "FileDescriptorName":
-				warns = append(warns, SystemdWarning{"NOTE", fmt.Sprintf("%s: FileDescriptorName=%s not carried: slinit passes socket-listen descriptors without names (LISTEN_FDNAMES)", name, val)})
+				if val == "" {
+					s.fdname = "" // back to the unit's name
+					continue
+				}
+				v, w := expandSpecifiers(cfg, key, val)
+				warns = append(warns, w...)
+				if !process.ValidFDName(v) {
+					warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("%s: FileDescriptorName=%s is not a valid descriptor name — ignored, as systemd does", name, val)})
+					continue
+				}
+				s.fdname = v
 			case "Symlinks", "PassCredentials", "PassSecurity", "PassPacketInfo", "PassFileDescriptorsToExec",
 				"SmackLabel", "SmackLabelIPIn", "SmackLabelIPOut", "SELinuxContextFromNet", "BindToDevice",
 				"ExecStartPre", "ExecStartPost", "ExecStopPre", "ExecStopPost", "TCPCongestion", "ReusePortGroup":

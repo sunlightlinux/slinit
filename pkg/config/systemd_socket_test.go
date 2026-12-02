@@ -49,8 +49,54 @@ func TestSystemdSocketPairIsRead(t *testing.T) {
 	if desc.SocketPerms != 0o660 || desc.SocketUID != 0 || desc.SocketGID != 0 {
 		t.Errorf("perms %o uid %d gid %d", desc.SocketPerms, desc.SocketUID, desc.SocketGID)
 	}
-	if !sockWarned(warns, "FileDescriptorName=foo not carried") || sockWarned(warns, "Backlog") {
+	if sockWarned(warns, "FileDescriptorName") || sockWarned(warns, "Backlog") {
 		t.Errorf("notes: %v", warns)
+	}
+	if !slices.Equal(desc.SocketOpts.FDNames, []string{"foo"}) {
+		t.Errorf("socket-fdname %q, want [foo]", desc.SocketOpts.FDNames)
+	}
+}
+
+// FileDescriptorName= names every fd of its socket unit, and a unit
+// without one names them after itself, as systemd does: two socket
+// units of one service keep their own names, one per listener, in the
+// order the listeners are passed.
+func TestSystemdSocketFDNames(t *testing.T) {
+	for _, tc := range []struct {
+		name, socket, other, svc string
+		want                     []string
+		warn                     string
+	}{
+		{name: "default is the unit name", socket: "[Socket]\nListenStream=/run/a\nListenStream=/run/b\n", svc: sockSvc,
+			want: []string{"foo.socket"}},
+		{name: "explicit", socket: "[Socket]\nListenStream=/run/a\nFileDescriptorName=varlink\n", svc: sockSvc,
+			want: []string{"varlink"}},
+		{name: "empty resets to the unit name", socket: "[Socket]\nListenStream=/run/a\nFileDescriptorName=x\nFileDescriptorName=\n",
+			svc: sockSvc, want: []string{"foo.socket"}},
+		{name: "invalid is ignored", socket: "[Socket]\nListenStream=/run/a\nFileDescriptorName=a:b\n", svc: sockSvc,
+			want: []string{"foo.socket"}, warn: "not a valid descriptor name"},
+		{name: "specifier", socket: "[Socket]\nListenStream=/run/a\nFileDescriptorName=%N-ctl\n", svc: sockSvc,
+			want: []string{"foo-ctl"}},
+		{name: "two units, one name per listener",
+			other:  "[Socket]\nListenStream=/run/o1\nListenStream=/run/o2\nFileDescriptorName=other\nService=foo.service\n",
+			socket: "[Socket]\nListenStream=/run/a\n",
+			svc:    "[Service]\nExecStart=/usr/bin/foo\nSockets=foo.socket other.socket\n",
+			want:   []string{"foo.socket", "other", "other"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			writeUnit(t, dir, "foo.socket", tc.socket)
+			if tc.other != "" {
+				writeUnit(t, dir, "other.socket", tc.other)
+			}
+			desc, warns := sockConvert(t, dir, tc.svc)
+			if !slices.Equal(desc.SocketOpts.FDNames, tc.want) {
+				t.Errorf("socket-fdname %q, want %q", desc.SocketOpts.FDNames, tc.want)
+			}
+			if tc.warn != "" && !sockWarned(warns, tc.warn) {
+				t.Errorf("no %q in %v", tc.warn, warns)
+			}
+		})
 	}
 }
 

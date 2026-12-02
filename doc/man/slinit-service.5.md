@@ -3027,6 +3027,27 @@ mlockall       = current+future
     repeat; **sd_listen_fds**(3) checks it when set). Use `+=` for
     multiple sockets, which yields *LISTEN_FDS=N* in declaration order.
 
+**socket-fdname**=*name* (since 4.14.0)
+:   Name the listening sockets in **LISTEN_FDNAMES**, which
+    **sd_listen_fds_with_names**(3) reads, so a service passed several
+    sockets can tell them apart by name rather than by position. This is
+    systemd's **FileDescriptorName=**. One value names every
+    **socket-listen**; with `+=`, give one name per **socket-listen**, in
+    the same order (any other count is a load error). An empty `=` clears
+    the names. A name is 1 to 255 printable ASCII characters other than
+    *:*, as systemd requires.
+
+    **LISTEN_FDNAMES** lists one name per passed descriptor, in fd
+    order: the fd store's descriptors first (see
+    **file-descriptor-store-max**), then the **socket-listen** sockets,
+    then the **open-file** entries. A socket without a name is an empty
+    field there. Without **socket-fdname**, a service passed only
+    sockets gets no **LISTEN_FDNAMES** at all, as before. A systemd
+    socket unit read with its service names its sockets after itself
+    (*foo.socket*) unless **FileDescriptorName=** says otherwise, as
+    systemd does. Ignored with **socket-accept**, whose instances get
+    their connection on stdio and no **LISTEN_FDNAMES**.
+
 **socket-accept**=*yes*|*no* (since 3.1.6)
 :   Run one instance of the service's command per accepted connection,
     with the **connected** socket on standard input, output and error.
