@@ -8,7 +8,7 @@ script inside the guest via a virtio-serial channel, and validates the output.
 ## Usage
 
 ```bash
-# Run all tests (371 cases)
+# Run all tests (376 cases)
 ./tests/functional/run-tests.sh
 
 # Run a single test
@@ -509,6 +509,11 @@ green shards. Run it yourself after touching anything in `lib/`.
 | 370 | mount-api-vfs | `mount-api-vfs` (systemd `MountAPIVFS=`): a chrooted busybox service finds a procfs, `/dev/null`, `/sys/kernel` and a writable `/run` in its jail while the host sees none of the mounts and its own `/run` stays untouched; a jail whose `/proc` is a symlink to a host directory is refused with nothing mounted on the target; without the setting the jail is left as it is; mav-rn adds `restrict-namespaces`, whose seccomp filter refused the mounts while they came after it (fails on 4.9: unknown setting) |
 | 371 | private-pids | `private-pids` (systemd `PrivatePIDs=`): pp-on is PID 1 of its namespace and its `/proc` lists at most 3 processes while the host's lists them all and gains no `/proc` mount; pp-tun adds `protect-kernel-tunables`, whose read-only `/proc/sys` must be on the service's `/proc` (mounted after it, the service changed the host's domainname); a bgprocess with it is refused at load, and slinit-check says why; a `reload-command` finds `$MAINPID` and is not PID 1, as a control process stays in the host's PID namespace (fails on 4.9: unknown setting) |
 | 372 | socket-bind | `socket-bind-allow` / `socket-bind-deny` (systemd `SocketBindAllow=`/`SocketBindDeny=`): with `tcp:8080` allowed and `any` denied, the service's `nc` listener on TCP 8080 runs while TCP 9090 and UDP 8080 fail with EPERM, and the test's own shell still binds 9090 (fails on 4.9: unknown setting; the first program the kernel saw was refused for an unreachable jump) |
+| 373 | sd-notify-mainpid | sd_notify `MAINPID=` (4.14.0): a launcher forks `sleep`, sends `slinit-notify --pid=<daemon> --ready` and exits; the service stays STARTED, the launcher is not rerun, `status` shows the daemon's pid and the daemon's parent is PID 1; killing the daemon restarts the service with the new daemon as main process, and a stop ends it (mutant: `MAINPID=` ignored in `handleNotify` fails 7 of 8 checks) |
+| 374 | socket-fdname-symlinks | `socket-fdname` and `socket-symlinks` (4.14.0): a Unix and a TCP `socket-listen` named `ctl` and `web` give `LISTEN_FDS=2`, `LISTEN_FDNAMES=ctl:web`, and fd 3 is the Unix socket (by inode in `/proc/net/unix`); the symlink in a directory slinit made points to the socket while it runs and is gone after the stop; `list-sockets` lists both listeners with the service |
+| 375 | slinitctl-log-level | `slinitctl log-level` on PID 1 (4.14.0): reads `warn (main log: info)` at a quiet boot; after `log-level debug` the reaping of an orphan is logged in `/run/slinit/catch-all.log` and is not at the boot level or after `log-level info`; an unknown level exits 2 and changes nothing. `slinitctl status` with no service names a failed service and counts the loaded ones as `list` does |
+| 376 | path-unit-ancestors | a systemd `.path` unit (`PathExists=`) read with its `.service` from `/etc/systemd/system`: loading starts nothing, creating the path starts the service; `start-on-path-exists` on `/run/test-376/a/b/ready`, three directories missing at load, fires once the chain and the file are created step by step (4.14.0) |
+| 377 | calendar-clock-step | `start-on-calendar` follows a wall-clock step (4.14.0): a job due ~31 minutes ahead runs within seconds when `date -s` steps the clock to 3 s before it, and runs once; waits count sleeps, not `date +%s` |
 
 ## How It Works
 
