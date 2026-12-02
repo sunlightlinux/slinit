@@ -1,6 +1,11 @@
 package shutdown
 
 import (
+	"os"
+	"os/exec"
+	"os/signal"
+	"strconv"
+	"strings"
 	"syscall"
 	"testing"
 )
@@ -22,9 +27,30 @@ func TestSetChildSubreaper(t *testing.T) {
 	}
 }
 
+// The job-control signals are caught, not ignored, so a child started
+// afterwards gets them at their default; SIGPIPE stays ignored, as
+// systemd leaves it for services. And PID 1 does not stop on SIGTSTP.
 func TestIgnoreTerminalSignals(t *testing.T) {
-	// Just verify it doesn't panic
 	ignoreTerminalSignals()
+	t.Cleanup(func() { signal.Stop(terminalSigCh); signal.Reset(syscall.SIGPIPE) })
+	out, err := exec.Command("/bin/sh", "-c", "awk '/^SigIgn/{print $2}' /proc/self/status").Output()
+	if err != nil {
+		t.Skip(err)
+	}
+	ign, err := strconv.ParseUint(strings.TrimSpace(string(out)), 16, 64)
+	if err != nil {
+		t.Fatalf("SigIgn %q: %v", out, err)
+	}
+	bit := func(s syscall.Signal) bool { return ign&(1<<(uint(s)-1)) != 0 }
+	for _, s := range []syscall.Signal{syscall.SIGTSTP, syscall.SIGTTIN, syscall.SIGTTOU} {
+		if bit(s) {
+			t.Errorf("a child inherits %v ignored (SigIgn %x)", s, ign)
+		}
+	}
+	if !bit(syscall.SIGPIPE) {
+		t.Errorf("SIGPIPE not ignored in the child (SigIgn %x)", ign)
+	}
+	syscall.Kill(os.Getpid(), syscall.SIGTSTP) // would stop the test process if not caught
 }
 
 func TestSetBootBanner(t *testing.T) {

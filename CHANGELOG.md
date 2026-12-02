@@ -327,6 +327,14 @@ verified with `git tag -v`.
 
 ### Fixed
 
+- **Services started with Ctrl+Z and the tty signals ignored.** PID 1
+  ignored SIGTSTP, SIGTTIN and SIGTTOU, and an ignored signal stays
+  ignored across exec, so every service, hook and getty began with them
+  ignored (`SigIgn: 0x381000`): job control in a console shell did not
+  stop anything. PID 1 now catches them instead, so its children get
+  the default, as under systemd; SIGPIPE stays ignored, systemd's
+  default for services too.
+
 - **A user instance read the system's overlays.** `slinit -u` applied
   `/etc/slinit.conf.d`, so an overlay written for a system service
   changed every user's service of that name, and `slinitctl --user edit

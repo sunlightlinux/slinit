@@ -194,7 +194,7 @@ func InitPID1(logger *logging.Logger) error {
 
 	// Ignore terminal job control signals
 	ignoreTerminalSignals()
-	logger.Debug("Terminal signals ignored (SIGTSTP, SIGTTIN, SIGTTOU, SIGPIPE)")
+	logger.Debug("Terminal signals caught (SIGTSTP, SIGTTIN, SIGTTOU), SIGPIPE ignored")
 
 	// Clock guard: advance system clock if it's in the past
 	// (protects against dead CMOS battery / missing RTC resetting to epoch)
@@ -532,17 +532,28 @@ func isChildSubreaper() (bool, error) {
 	return result != 0, nil
 }
 
-// ignoreTerminalSignals ignores signals related to terminal job control.
-// These signals are not meaningful for an init system and would otherwise
-// cause it to stop or interfere with process management.
+// ignoreTerminalSignals keeps the job-control signals from stopping
+// PID 1, and ignores SIGPIPE.
+//
+// The job-control ones (SIGTSTP, SIGTTIN, SIGTTOU) are caught, not
+// ignored: a disposition of SIG_IGN survives execve, so every service,
+// hook and getty slinit started began with them ignored (SigIgn
+// 0x381000 in a service's /proc/PID/status) - a shell on a console
+// whose Ctrl+Z did nothing, a job that could not be stopped - where
+// systemd gives its services the default. A caught signal is reset to
+// the default at exec, and PID 1 itself still never stops: the signals
+// land on terminalSigCh, which nobody reads (a full channel drops).
+//
+// SIGPIPE stays ignored, and so it reaches the children ignored: that is
+// systemd's default for services (IgnoreSIGPIPE=yes) and slinit's.
 func ignoreTerminalSignals() {
-	signal.Ignore(
-		syscall.SIGTSTP, // Terminal stop (Ctrl+Z)
-		syscall.SIGTTIN, // Background process attempting read
-		syscall.SIGTTOU, // Background process attempting write
-		syscall.SIGPIPE, // Broken pipe
-	)
+	signal.Notify(terminalSigCh, syscall.SIGTSTP, syscall.SIGTTIN, syscall.SIGTTOU)
+	signal.Ignore(syscall.SIGPIPE)
 }
+
+// terminalSigCh receives the job-control signals PID 1 catches so as
+// not to stop on them; never read.
+var terminalSigCh = make(chan os.Signal, 1)
 
 // InitContainer performs initialization for container mode (-o / --container).
 // Unlike InitPID1, it skips console setup, devtmpfs/proc mounts, and CAD
@@ -558,7 +569,7 @@ func InitContainer(logger *logging.Logger) error {
 
 	// Ignore terminal job control signals
 	ignoreTerminalSignals()
-	logger.Debug("Terminal signals ignored (SIGTSTP, SIGTTIN, SIGTTOU, SIGPIPE)")
+	logger.Debug("Terminal signals caught (SIGTSTP, SIGTTIN, SIGTTOU), SIGPIPE ignored")
 
 	// Clock guard: advance system clock if it's in the past
 	// (containers can inherit a stale clock from the host)
