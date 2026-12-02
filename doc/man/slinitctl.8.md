@@ -204,6 +204,16 @@ Their flags (**\--no-wait**, **\--pin**, **\--force**/**-f**,
 :   **setenv-global** and **unsetenv-global** for several variables at
     once, as **systemctl** spells them (since 4.6.0).
 
+**import-environment** [*VAR*...]
+:   Set the named variables of **slinitctl**'s own environment in the
+    daemon's global environment, as **systemctl import-environment** does:
+    how a desktop session hands *DISPLAY*, *WAYLAND\_DISPLAY*,
+    *XDG\_CURRENT\_DESKTOP* and the like to the user instance before it
+    starts the session's services. A *VAR* may be a shell glob
+    (*XDG\_\**); one not set here is skipped. With no *VAR* the whole
+    environment is imported, with a warning, as systemctl still does.
+    Silent on success.
+
 systemctl's **daemon-reload**, **show-environment**, **hibernate**,
 **hybrid-sleep** and **kill** [**-s** *SIG*] *service* are taken as
 **reload-all**, **getallenv-global**, **suspend disk**, **suspend hybrid**

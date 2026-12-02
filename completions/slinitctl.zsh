@@ -52,6 +52,7 @@ _slinitctl() {
         'halt:Shortcut for "shutdown <that kind>", taking the same time argument and flags'
         'hibernate:hibernate'
         'hybrid-sleep:hybrid-sleep'
+        'import-environment:Copy variables (names or globs) from this shells environment into the global one'
         'is-active:systemctls\: active/inactive/failed/..., exit 0 if one is active, else 3'
         'is-enabled:Exit 0 if enabled to start at boot, 1 otherwise'
         'is-failed:Exit 0 if failed, 1 otherwise'

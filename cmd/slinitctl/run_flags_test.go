@@ -42,3 +42,15 @@ func TestRunExtraLines(t *testing.T) {
 		}
 	}
 }
+
+func TestImportedVars(t *testing.T) {
+	env := []string{"DISPLAY=:0", "WAYLAND_DISPLAY=wayland-0", "XDG_SESSION_TYPE=wayland", "XDG_CURRENT_DESKTOP=KDE", "HOME=/home/u", "EMPTY="}
+	got := importedVars([]string{"DISPLAY", "XDG_*", "MISSING", "EMPTY"}, env)
+	want := []string{"DISPLAY=:0", "XDG_SESSION_TYPE=wayland", "XDG_CURRENT_DESKTOP=KDE", "EMPTY="}
+	if !slices.Equal(got, want) {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	if all := importedVars(nil, env); len(all) != len(env) {
+		t.Errorf("no names: %d of %d imported", len(all), len(env))
+	}
+}

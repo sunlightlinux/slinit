@@ -13,6 +13,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -463,6 +464,8 @@ doneFlags:
 				break
 			}
 		}
+	case "import-environment":
+		err = cmdImportEnvironment(conn, cmdArgs, os.Environ(), os.Stderr)
 	case "unset-environment":
 		for _, k := range cmdArgs {
 			if err = cmdUnsetEnvGlobal(conn, k); err != nil {
@@ -767,6 +770,9 @@ Commands:
   reload-or-restart <svc>  Reload if it has a reload, else restart (start if stopped)
   try-reload-or-restart <svc>  The same, only if started (alias: force-reload)
   set-environment K=V...   Set global environment (unset-environment K...)
+  import-environment [VAR...]
+                           Copy variables (names or globs) from this shell's
+                           environment into the global one
   (systemctl's daemon-reload, show-environment, hibernate, hybrid-sleep and
    kill [-s SIG] are reload-all, getallenv-global, suspend disk, suspend
    hybrid and signal SIG)
@@ -1039,8 +1045,9 @@ var commands = map[string]cmdArity{
 	"restart": lifecycleArg, "is-started": scriptSvcArg, "is-failed": scriptSvcArg,
 	"try-restart": scriptSvcArg, "condrestart": scriptSvcArg,
 	"reload-or-restart": scriptSvcArg, "try-reload-or-restart": scriptSvcArg,
-	"set-environment":   {min: 1, max: -1, usage: "Usage: slinitctl set-environment KEY=VALUE..."},
-	"unset-environment": {min: 1, max: -1, usage: "Usage: slinitctl unset-environment KEY..."}, "is-active": scriptSvcArg, "is-enabled": scriptSvcArg,
+	"set-environment":    {min: 1, max: -1, usage: "Usage: slinitctl set-environment KEY=VALUE..."},
+	"import-environment": {max: -1},
+	"unset-environment":  {min: 1, max: -1, usage: "Usage: slinitctl unset-environment KEY..."}, "is-active": scriptSvcArg, "is-enabled": scriptSvcArg,
 	"trigger": svcArg, "untrigger": svcArg, "pause": svcArg,
 	"continue": svcArg, "cont": svcArg, "freeze": svcArg, "thaw": svcArg,
 	"once": svcArg, "reload": svcArg, "reload-signal": svcArg,
@@ -5816,12 +5823,19 @@ func cmdSetEnvGlobal(conn net.Conn, kvPair string) error {
 	}
 	key := kvPair[:idx]
 	value := kvPair[idx+1:]
+	if err := setEnvGlobal(conn, key, value); err != nil {
+		return err
+	}
+	info("Global: set %s=%s\n", key, value)
+	return nil
+}
 
+// setEnvGlobal sets one variable in the daemon's global environment.
+func setEnvGlobal(conn net.Conn, key, value string) error {
 	payload := control.EncodeSetEnv(0, key, value, false)
 	if err := control.WritePacket(conn, control.CmdSetEnv, payload); err != nil {
 		return err
 	}
-
 	rply, _, err := readReply(conn)
 	if err != nil {
 		return err
@@ -5829,7 +5843,6 @@ func cmdSetEnvGlobal(conn net.Conn, kvPair string) error {
 	if rply != control.RplyACK {
 		return fmt.Errorf("setenv-global failed: reply %d", rply)
 	}
-	info("Global: set %s=%s\n", key, value)
 	return nil
 }
 
@@ -7299,4 +7312,49 @@ func makeRaw(fd int) (*syscall.Termios, error) {
 func restoreTerminal(fd int, state *syscall.Termios) {
 	syscall.Syscall6(syscall.SYS_IOCTL, uintptr(fd),
 		uintptr(syscall.TCSETS), uintptr(unsafe.Pointer(state)), 0, 0, 0)
+}
+
+// cmdImportEnvironment is systemctl import-environment: the named
+// variables of the caller's environment set in the daemon's global one,
+// as a desktop session does for DISPLAY, WAYLAND_DISPLAY and the like
+// before it starts its user services. A name may be a shell glob
+// (XDG_*), as systemctl allows; a name not set in the caller's
+// environment is skipped. With no names everything is imported, which
+// systemctl still does with a warning that it is deprecated; so does
+// this. Quiet on success, as systemctl is.
+func cmdImportEnvironment(conn net.Conn, names []string, environ []string, warn io.Writer) error {
+	vars := importedVars(names, environ)
+	if len(names) == 0 {
+		fmt.Fprintln(warn, "slinitctl: import-environment with no names imports the whole environment; name the variables instead")
+	}
+	for _, kv := range vars {
+		k, v, _ := strings.Cut(kv, "=")
+		if err := setEnvGlobal(conn, k, v); err != nil {
+			return fmt.Errorf("import-environment %s: %w", k, err)
+		}
+	}
+	return nil
+}
+
+// importedVars picks the KEY=VALUE entries of environ that names (exact
+// names or globs) select, in environ's order; every entry for none.
+func importedVars(names []string, environ []string) []string {
+	var out []string
+	for _, kv := range environ {
+		k, _, ok := strings.Cut(kv, "=")
+		if !ok || k == "" {
+			continue
+		}
+		if len(names) == 0 {
+			out = append(out, kv)
+			continue
+		}
+		for _, n := range names {
+			if m, err := path.Match(n, k); (err == nil && m) || n == k {
+				out = append(out, kv)
+				break
+			}
+		}
+	}
+	return out
 }

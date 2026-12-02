@@ -7,7 +7,7 @@ function __slinitctl_services
 end
 
 # Subcommands
-set -l commands action activate-profile active-profile add-dep analyze attach boot-time cat catlog clean completion condrestart cont continue daemon-reload dependents disable edit enable force-reload freeze getallenv getallenv-global graph halt hibernate hybrid-sleep is-active is-enabled is-failed is-newer-than is-older-than is-started is-system-running kexec kill list list-actions list-dependencies list-profiles list-sockets list-timers list-unit-files list-units list5 load-mech log-level ls mask once pause platform poweroff query-load-mech query-name reboot release reload reload-all reload-or-restart reload-signal reset-env reset-failed restart revert rm-dep run rusage service-dirs set-environment set-property setenv setenv-global show show-environment shutdown signal soft-reboot softreboot start start-all status status5 stop suspend switch-root switch_root thaw trigger try-reload-or-restart try-restart unload unmask unpin unset-environment unsetenv unsetenv-global untrigger wake
+set -l commands action activate-profile active-profile add-dep analyze attach boot-time cat catlog clean completion condrestart cont continue daemon-reload dependents disable edit enable force-reload freeze getallenv getallenv-global graph halt hibernate hybrid-sleep import-environment is-active is-enabled is-failed is-newer-than is-older-than is-started is-system-running kexec kill list list-actions list-dependencies list-profiles list-sockets list-timers list-unit-files list-units list5 load-mech log-level ls mask once pause platform poweroff query-load-mech query-name reboot release reload reload-all reload-or-restart reload-signal reset-env reset-failed restart revert rm-dep run rusage service-dirs set-environment set-property setenv setenv-global show show-environment shutdown signal soft-reboot softreboot start start-all status status5 stop suspend switch-root switch_root thaw trigger try-reload-or-restart try-restart unload unmask unpin unset-environment unsetenv unsetenv-global untrigger wake
 
 # Disable file completions by default
 complete -c slinitctl -f
@@ -56,6 +56,7 @@ complete -c slinitctl -n "not __fish_seen_subcommand_from $commands" -a graph -d
 complete -c slinitctl -n "not __fish_seen_subcommand_from $commands" -a halt -d 'Shortcut for "shutdown <that kind>", taking the same time argument and flags'
 complete -c slinitctl -n "not __fish_seen_subcommand_from $commands" -a hibernate -d 'hibernate'
 complete -c slinitctl -n "not __fish_seen_subcommand_from $commands" -a hybrid-sleep -d 'hybrid-sleep'
+complete -c slinitctl -n "not __fish_seen_subcommand_from $commands" -a import-environment -d 'Copy variables (names or globs) from this shells environment into the global one'
 complete -c slinitctl -n "not __fish_seen_subcommand_from $commands" -a is-active -d 'systemctls: active/inactive/failed/..., exit 0 if one is active, else 3'
 complete -c slinitctl -n "not __fish_seen_subcommand_from $commands" -a is-enabled -d 'Exit 0 if enabled to start at boot, 1 otherwise'
 complete -c slinitctl -n "not __fish_seen_subcommand_from $commands" -a is-failed -d 'Exit 0 if failed, 1 otherwise'

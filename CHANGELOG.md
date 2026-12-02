@@ -59,6 +59,11 @@ verified with `git tag -v`.
   as `systemctl status` does: the `is-system-running` state, the failed
   services, how many are loaded and started, and the boot's duration.
   With several services it shows each (it showed only the first).
+- **`slinitctl import-environment [VAR...]`**, systemctl's: copies the
+  named variables (names or globs) from the caller's environment into
+  the daemon's global one, as desktop session scripts and
+  `dbus-update-activation-environment --systemd` expect of a user
+  service manager.
 - **`slinitctl list-sockets`**, systemctl's: the `socket-listen`
   listeners of the loaded services with the service each is passed to
   and its state.
