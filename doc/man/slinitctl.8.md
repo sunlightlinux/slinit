@@ -347,8 +347,14 @@ the service's process group, systemctl's *\--kill-whom=all*;
     **show**'s *SocketPath*/*SocketPaths*, so a path with a space in it
     is listed in pieces. Human oriented, like **status**.
 
-**status** [**-l** | **\--long** | **\--full**] *service*
-:   Print a multi-line status block for *service*. Human-oriented: the
+**status** [**-l** | **\--long** | **\--full**] [*service*...]
+:   With no *service*, the system's overview, as **systemctl status**
+    begins: the state **is-system-running** answers, the services that
+    make it *degraded*, how many services are loaded and started, and
+    how long the boot service took to start. With several, each one's
+    block in turn, a blank line apart (only the first was shown before).
+
+    Print a multi-line status block for *service*. Human-oriented: the
     wording, colours and alignment are free to change between releases.
     Use **show** for anything a script reads. **-l** appends a
     *Details:* block with the service's full configuration. A running

@@ -404,10 +404,21 @@ doneFlags:
 		// -l/--long/--full appends a Details: block from CmdServiceShow
 		// so the operator can pull the full config without a second
 		// invocation — same shape as `status5 -l`.
+		// With no service, the system's overview, as systemctl status;
+		// with several, each in turn, a blank line apart.
 		statusLong, statusArgs := extractLongFlag(cmdArgs)
-		err = requireServiceArg(statusArgs, func(name string) error {
-			return cmdStatus(conn, name, statusLong)
-		})
+		if len(statusArgs) == 0 {
+			err = cmdStatusOverview(conn, os.Stdout)
+			break
+		}
+		for i, name := range statusArgs {
+			if i > 0 {
+				fmt.Println()
+			}
+			if e := cmdStatus(conn, name, statusLong); e != nil && err == nil {
+				err = e
+			}
+		}
 	case "show":
 		// show already dumps every field, so -l is a no-op — warn to
 		// stderr rather than swallow silently so a scripter using it
@@ -734,7 +745,8 @@ Commands:
   stop <service>...        Stop services
   release <service>...     Remove active mark (stop if unrequired)
   restart <service>...     Restart services (stop + start)
-  status <service>         Show detailed service status
+  status [<service>...]    Show detailed service status; with none, the system's
+                           overview
   show <service>           Dump every configured field as Key=Value (scripting)
   clean [--what=KIND] <service>...
                            Remove a stopped service's directories and fd store
@@ -1035,7 +1047,7 @@ var commands = map[string]cmdArity{
 	"unload": svcArg, "getallenv": svcArg, "reset-env": svcArg,
 	"unpin": svcArg, "enable": svcArg, "disable": svcArg,
 	"query-name": svcArg, "list-actions": svcArg,
-	"status": longArg, "status5": longArg, "show": longArg,
+	"status": {max: -1, flags: []string{"-l", "--long", "--full"}}, "status5": longArg, "show": longArg,
 
 	"shutdown": shutdownArgs, "halt": shutdownArgs, "poweroff": shutdownArgs,
 	"reboot": shutdownArgs, "kexec": shutdownArgs, "softreboot": shutdownArgs,

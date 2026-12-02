@@ -55,6 +55,10 @@ verified with `git tag -v`.
   next boot, and the reload only then reported it. `edit --overlay`
   (`--drop-in`) edits an `/etc/slinit.conf.d/NAME` overlay instead of a
   packaged description, and **`slinitctl revert NAME`** removes it.
+- **`slinitctl status` with no service** prints the system's overview,
+  as `systemctl status` does: the `is-system-running` state, the failed
+  services, how many are loaded and started, and the boot's duration.
+  With several services it shows each (it showed only the first).
 - **`slinitctl list-sockets`**, systemctl's: the `socket-listen`
   listeners of the loaded services with the service each is passed to
   and its state.

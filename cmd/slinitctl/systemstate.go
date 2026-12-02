@@ -2,8 +2,10 @@ package main
 
 import (
 	"fmt"
+	"io"
 	"net"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/sunlightlinux/slinit/pkg/control"
@@ -157,4 +159,56 @@ func cmdListFailed(conn net.Conn) error {
 		}
 	}
 	return nil
+}
+
+// cmdStatusOverview is `slinitctl status` with no service: the system's
+// state, as systemctl status prints at the top of its tree - the answer
+// is-system-running gives, the services that make it degraded, how many
+// are loaded and started, and how long the boot took.
+func cmdStatusOverview(conn net.Conn, w io.Writer) error {
+	if err := control.WritePacket(conn, control.CmdBootTime, nil); err != nil {
+		return err
+	}
+	rply, payload, err := readReply(conn)
+	if err != nil {
+		return err
+	}
+	if rply != control.RplyBootTime {
+		return fmt.Errorf("unexpected reply: %d", rply)
+	}
+	boot, err := control.DecodeBootTime(payload)
+	if err != nil {
+		return err
+	}
+	svcs, err := listServices5(conn)
+	if err != nil {
+		return err
+	}
+	printOverview(w, boot, svcs)
+	return nil
+}
+
+func printOverview(w io.Writer, boot control.BootTimeInfo, svcs []control.SvcInfoEntry5) {
+	state, failed, _ := classifySystem(boot, svcs)
+	started := 0
+	for _, s := range svcs {
+		if s.Status.State == service.StateStarted {
+			started++
+		}
+	}
+	fmt.Fprintf(w, "    State: %s\n", state)
+	if len(failed) > 0 {
+		fmt.Fprintf(w, "   Failed: %d (%s)\n", len(failed), strings.Join(failed, ", "))
+	}
+	fmt.Fprintf(w, " Services: %d loaded, %d started\n", len(svcs), started)
+	switch {
+	case boot.BootReadyNs > 0 && boot.BootReadyNs >= boot.BootStartNs:
+		fmt.Fprintf(w, "     Boot: %s reached in %s of userspace\n", boot.BootSvcName,
+			time.Duration(boot.BootReadyNs-boot.BootStartNs).Round(time.Millisecond))
+	case boot.BootSvcName != "":
+		fmt.Fprintf(w, "     Boot: %s not started yet\n", boot.BootSvcName)
+	}
+	if boot.SoftReboots > 0 {
+		fmt.Fprintf(w, "  Soft reboots: %d\n", boot.SoftReboots)
+	}
 }

@@ -79,7 +79,9 @@ func TestArityError(t *testing.T) {
 		{"start", nil, false},
 		{"start", []string{"x"}, true},
 		{"start", []string{"x", "y"}, true},
-		{"status", []string{"-l"}, false},
+		{"status", nil, true},            // the system's overview
+		{"status", []string{"-l"}, true}, // the same; -l has no service to detail
+		{"show", []string{"-l"}, false},
 		{"status", []string{"--full", "x"}, true},
 		{"catlog", []string{"--clear"}, false},
 		{"catlog", []string{"--clear", "x"}, true},

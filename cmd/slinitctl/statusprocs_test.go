@@ -6,6 +6,9 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/sunlightlinux/slinit/pkg/control"
+	"github.com/sunlightlinux/slinit/pkg/service"
 )
 
 // fakeProc makes procRoot/<pid>/{stat,cmdline} for pid -> ppid.
@@ -72,5 +75,27 @@ func TestLastLinesAndPrintable(t *testing.T) {
 	}
 	if p := printable("ok\x1b[2Jx\tz"); p != "ok?[2Jx\tz" {
 		t.Errorf("printable = %q", p)
+	}
+}
+
+// status with no service: the system's state, the failed services, the
+// counts and the boot.
+func TestPrintOverview(t *testing.T) {
+	boot := control.BootTimeInfo{BootStartNs: 1e9, BootReadyNs: 1.25e9, BootSvcName: "boot"}
+	svcs := []control.SvcInfoEntry5{
+		{Name: "boot", Status: control.ServiceStatusInfo5{State: service.StateStarted, TargetState: service.StateStarted}},
+		{Name: "a", Status: control.ServiceStatusInfo5{State: service.StateStarted, TargetState: service.StateStarted}},
+		{Name: "b", Status: control.ServiceStatusInfo5{State: service.StateStopped}},
+	}
+	var b strings.Builder
+	printOverview(&b, boot, svcs)
+	out := b.String()
+	for _, want := range []string{"State: running", "Services: 3 loaded, 2 started", "Boot: boot reached in 250ms"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "Failed") {
+		t.Errorf("no failure, but:\n%s", out)
 	}
 }
