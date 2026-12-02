@@ -271,6 +271,18 @@ the service's process group, systemctl's *\--kill-whom=all*;
       */bin/sh -c 'sleep N; exec …'*. Accepts *5s* / *200ms* /
       *1h* / bare-integer-seconds. systemd-run's
       **\--on-active**.
+    - **\--on-calendar** *SPEC* — systemd-run's timer form: nothing
+      runs now; the description gets **start-on-calendar =** *SPEC*
+      and is only loaded, which arms it, and the command runs at each
+      time *SPEC* names (the next one is printed). *SPEC* is checked
+      with the daemon's own parser first. Cannot be combined with
+      **\--on-active**, **\--wait** or **\--collect**.
+    - **\--working-directory** *DIR* — **working-dir =** *DIR*; *DIR*
+      must be absolute. **\--same-dir**, **-d**: the directory
+      **slinitctl** runs in, as systemd-run's.
+    - **\--uid** *USER*, **\--gid** *GROUP* — systemd-run's spelling of
+      **\--run-as** *USER*[:*GROUP*]; **\--gid** needs **\--uid**, and
+      giving **\--run-as** too is a usage error.
     - **\--setenv** *VAR*=*VAL* — repeatable; written to a
       companion *\<name\>.env* file and referenced via
       **env-file =**.

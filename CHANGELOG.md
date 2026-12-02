@@ -39,6 +39,13 @@ verified with `git tag -v`.
   reload commands as the unprivileged `User=`. Those commands are now
   written with slinit's `+`, wherever the setting stands in the unit or
   its drop-ins.
+- **`slinitctl run` takes more of systemd-run's flags:**
+  `--on-calendar SPEC` (load a transient unit whose start-on-calendar
+  runs it, instead of running it now; the next time is printed),
+  `--working-directory DIR`, `--same-dir`/`-d`, and `--uid`/`--gid` as
+  another spelling of `--run-as`. Contradictory combinations
+  (`--on-calendar` with `--wait`, `--run-as` with `--uid`, a relative
+  directory) are usage errors.
 
 ### Fixed
 

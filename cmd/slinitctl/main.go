@@ -3282,6 +3282,53 @@ func shellSingleQuote(s string) string {
 // the caller writes the KEY=VAL contents separately (cmdRun does
 // this alongside the description write). Kept out of the body-
 // building logic so tests don't have to hit disk.
+// runExtraLines checks run's systemd-run flags that become plain
+// settings and returns their lines. --uid/--gid are systemd-run's
+// spelling of --run-as and fold into it (both at once is a usage error);
+// --working-directory must be absolute, as systemd-run wants it;
+// --on-calendar is checked with the daemon's own parser, and cannot be
+// combined with --on-active or with waiting for a run that has not
+// started.
+func runExtraLines(runAs *string, uid, gid, workDir, onCalendar, onActive string, wait bool) ([]string, error) {
+	var lines []string
+	for flag, v := range map[string]string{"--uid": uid, "--gid": gid, "--working-directory": workDir, "--on-calendar": onCalendar} {
+		if strings.ContainsAny(v, "\n\x00") {
+			return nil, usagef("run: %s must not contain a newline or NUL", flag)
+		}
+	}
+	if uid != "" || gid != "" {
+		if *runAs != "" {
+			return nil, usagef("run: --run-as and --uid/--gid both name the user; give one")
+		}
+		if uid == "" {
+			return nil, usagef("run: --gid needs --uid (run-as names the user first)")
+		}
+		*runAs = uid
+		if gid != "" {
+			*runAs += ":" + gid
+		}
+	}
+	if workDir != "" {
+		if !filepath.IsAbs(workDir) {
+			return nil, usagef("run: --working-directory must be an absolute path, got %q", workDir)
+		}
+		lines = append(lines, "working-dir = "+workDir)
+	}
+	if onCalendar != "" {
+		if onActive != "" {
+			return nil, usagef("run: --on-calendar and --on-active cannot be combined")
+		}
+		if wait {
+			return nil, usagef("run: --on-calendar starts nothing now, so --wait and --collect have nothing to wait for")
+		}
+		if _, err := service.ParseCalendar(onCalendar); err != nil {
+			return nil, usagef("run: --on-calendar: %v", err)
+		}
+		lines = append(lines, "start-on-calendar = "+onCalendar)
+	}
+	return lines, nil
+}
+
 func buildRunBody(svcType, description string, cmdParts []string, slice, niceVal, runAs, envFilePath string, properties []string) string {
 	var body strings.Builder
 	body.WriteString("type = " + svcType + "\n")
@@ -3387,6 +3434,11 @@ var runArgEscaper = strings.NewReplacer(`\`, `\\`, `"`, `\"`, "$", "$$")
 //	                           before exec'ing the target. Wraps the
 //	                           argv in /bin/sh -c 'sleep N; exec …'
 //	                           (systemd-run --on-active).
+//	  --on-calendar SPEC       systemd-run's timer form: load only, the
+//	                           description's start-on-calendar runs it
+//	  --working-directory DIR  working-dir (absolute); --same-dir, -d:
+//	                           the client's own directory
+//	  --uid USER, --gid GROUP  systemd-run's spelling of --run-as
 //	  --setenv VAR=VAL         repeatable
 //	  --property KEY=VAL, -p   repeatable: a slinit setting (kebab-case
 //	                           key) passed through, or a systemd [Service]
@@ -3424,6 +3476,9 @@ func cmdRun(conn net.Conn, args []string) error {
 		properties  []string // --property=key=value (slinit-native), repeatable
 		runAs       string   // --run-as=user[:group]
 		onActive    string   // --on-active=DURATION — one-shot timer form
+		onCalendar  string   // --on-calendar=SPEC — load now, start at those times
+		workDir     string   // --working-directory=DIR / --same-dir
+		uid, gid    string   // --uid / --gid, systemd-run's spelling of --run-as
 	)
 	// Simple front-loaded flag parser. The `--` sentinel separates
 	// slinitctl's own flags from the command to execute; anything after
@@ -3517,6 +3572,44 @@ func cmdRun(conn net.Conn, args []string) error {
 				return err
 			}
 			onActive = v
+		case strings.HasPrefix(args[i], "--on-calendar="):
+			onCalendar = strings.TrimPrefix(args[i], "--on-calendar=")
+		case args[i] == "--on-calendar":
+			v, err := takeVal("--on-calendar")
+			if err != nil {
+				return err
+			}
+			onCalendar = v
+		case strings.HasPrefix(args[i], "--working-directory="):
+			workDir = strings.TrimPrefix(args[i], "--working-directory=")
+		case args[i] == "--working-directory":
+			v, err := takeVal("--working-directory")
+			if err != nil {
+				return err
+			}
+			workDir = v
+		case args[i] == "--same-dir" || args[i] == "-d":
+			wd, err := os.Getwd()
+			if err != nil {
+				return fmt.Errorf("run: --same-dir: %w", err)
+			}
+			workDir = wd
+		case strings.HasPrefix(args[i], "--uid="):
+			uid = strings.TrimPrefix(args[i], "--uid=")
+		case args[i] == "--uid":
+			v, err := takeVal("--uid")
+			if err != nil {
+				return err
+			}
+			uid = v
+		case strings.HasPrefix(args[i], "--gid="):
+			gid = strings.TrimPrefix(args[i], "--gid=")
+		case args[i] == "--gid":
+			v, err := takeVal("--gid")
+			if err != nil {
+				return err
+			}
+			gid = v
 		case strings.HasPrefix(args[i], "--property="):
 			// Generic escape hatch: pass any slinit config directive
 			// through directly. Format: --property=key=value (slinit-
@@ -3568,6 +3661,10 @@ commandStart:
 			return usagef("run: --nice must be an integer, got %q", niceVal)
 		}
 	}
+	extra, err := runExtraLines(&runAs, uid, gid, workDir, onCalendar, onActive, waitStarted || collect)
+	if err != nil {
+		return err
+	}
 	for _, kv := range properties {
 		if !strings.Contains(kv, "=") {
 			return usagef("run: --property must be KEY=VALUE, got %q", kv)
@@ -3577,10 +3674,11 @@ commandStart:
 	// slice it went to the daemon-wide one, shared, or nowhere. systemd-run
 	// puts a transient unit in system.slice; so does run when a property
 	// sets a cgroup limit and no --slice is given.
-	properties, err := runProperties(properties, true, os.Stderr)
+	properties, err = runProperties(properties, true, os.Stderr)
 	if err != nil {
 		return usagef("run: %v", err)
 	}
+	properties = append(properties, extra...)
 	if slice == "" && hasCgroupLine(properties) {
 		slice = "system.slice"
 	}
@@ -3649,6 +3747,22 @@ commandStart:
 	// `slinitctl run` block until the transient unit finished, which
 	// for a scripted one means until the command exits — the opposite
 	// of the fire-and-forget this is for.
+	if onCalendar != "" {
+		// systemd-run --on-calendar runs nothing now: it sets up a timer.
+		// Loading the description arms its start-on-calendar.
+		if _, err := loadServiceHandle(conn, unitName); err != nil {
+			cleanupOnErr()
+			return fmt.Errorf("run: load '%s': %w", unitName, err)
+		}
+		next := "never"
+		if spec, err := service.ParseCalendar(onCalendar); err == nil {
+			if t := spec.NextAfter(time.Now()); !t.IsZero() {
+				next = t.Format("Mon 2006-01-02 15:04:05 MST")
+			}
+		}
+		info("Transient unit '%s' loaded (%s); it starts at the times %q names, next %s.\n", unitName, path, onCalendar, next)
+		return nil
+	}
 	if err := cmdStart(conn, unitName, false, true); err != nil {
 		cleanupOnErr()
 		return fmt.Errorf("run: start '%s': %w", unitName, err)
