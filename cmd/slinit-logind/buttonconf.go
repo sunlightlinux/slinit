@@ -122,6 +122,14 @@ type buttonConfig struct {
 	SessionsMax   uint64
 	InhibitorsMax uint64
 
+	// RuntimeDirectorySize= in bytes, a percentage already scaled to
+	// physical memory; 0 is unset, systemd's 10% (runtimedirsize.go).
+	// RuntimeDirectoryInodesMax= counts only when runtimeDirInodesSet,
+	// since 0 is a value there (tmpfs: no inode limit).
+	RuntimeDirectorySize      uint64
+	RuntimeDirectoryInodesMax uint64
+	runtimeDirInodesSet       bool
+
 	// explicitExternalPower records whether the file set
 	// HandleLidSwitchExternalPower, so an operator who wrote "ignore"
 	// there on purpose is not overridden by the rule that otherwise
@@ -281,6 +289,12 @@ func (c *buttonConfig) parseFile(text, path string) {
 			c.SessionsMax = c.count(value, key, where, c.SessionsMax)
 		case "InhibitorsMax":
 			c.InhibitorsMax = c.count(value, key, where, c.InhibitorsMax)
+		case "RuntimeDirectorySize":
+			c.RuntimeDirectorySize = c.tmpfsSize(value, key, where, c.RuntimeDirectorySize)
+		case "RuntimeDirectoryInodesMax":
+			if n, ok := c.iecCount(value, key, where); ok {
+				c.RuntimeDirectoryInodesMax, c.runtimeDirInodesSet = n, true
+			}
 		case "KillOnlyUsers":
 			c.KillOnlyUsers = strvAssign(c.KillOnlyUsers, value)
 		case "KillExcludeUsers":

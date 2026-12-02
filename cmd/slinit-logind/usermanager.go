@@ -254,8 +254,9 @@ func (m *manager) startLingeringUserManagers() {
 func (m *manager) startLingerUserManager(uid uint32, name string) {
 	_ = os.MkdirAll(userRuntimeRoot, 0o755)
 	runtime := filepath.Join(userRuntimeRoot, strconv.FormatUint(uint64(uid), 10))
+	rtSize, rtInodes := m.runtimeDirLimits()
 	sessionMu.Lock()
-	makeRuntimeDir(runtime, uid, !fileExists(userFile(uid)))
+	makeRuntimeDir(runtime, uid, !fileExists(userFile(uid)), rtSize, rtInodes)
 	sessionMu.Unlock()
 	m.startUserManager(uid, name)
 }

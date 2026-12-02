@@ -251,7 +251,7 @@ func TestRuntimeDirFallsBackToPlainDir(t *testing.T) {
 		t.Skip("root may be able to mount")
 	}
 	dir := filepath.Join(t.TempDir(), "1000")
-	makeRuntimeDir(dir, uint32(os.Getuid()), true)
+	makeRuntimeDir(dir, uint32(os.Getuid()), true, 1<<20, 256)
 	fi, err := os.Stat(dir)
 	if err != nil {
 		t.Fatalf("no runtime dir: %v", err)
@@ -261,5 +261,36 @@ func TestRuntimeDirFallsBackToPlainDir(t *testing.T) {
 	}
 	if isMountPoint(dir) {
 		t.Error("runtime dir is a mount point without the right to mount")
+	}
+}
+
+// RuntimeDirectorySize= and RuntimeDirectoryInodesMax= size the tmpfs a
+// first session mounts; they were fixed at 10% of RAM and one inode per
+// 4 KiB of it.
+func TestRuntimeDirHonoursConfiguredSize(t *testing.T) {
+	if !inMountNS(t) {
+		return
+	}
+	m := nsLogind(t) // 40 MiB of "RAM": the default would be 4 MiB
+	cfg := defaultButtonConfig()
+	cfg.parse("[Login]\nRuntimeDirectorySize=5%\nRuntimeDirectoryInodesMax=16\n", "t")
+	if len(cfg.Warnings) != 0 {
+		t.Fatal(cfg.Warnings)
+	}
+	m.buttons = cfg
+	_, _, rt, _, _, _, _, _, derr := m.CreateSession(root, 0, nsLeader(t),
+		"login", "tty", "user", "", "", 0, "", "", false, "", "", nil)
+	if derr != nil {
+		t.Fatalf("CreateSession: %v", derr)
+	}
+	var st unix.Statfs_t
+	if err := unix.Statfs(rt, &st); err != nil {
+		t.Fatal(err)
+	}
+	if size := st.Blocks * uint64(st.Bsize); size != 2048<<10 {
+		t.Errorf("runtime dir is %d KiB, want 5%% of 40 MiB = 2048 KiB", size>>10)
+	}
+	if st.Files != 16 {
+		t.Errorf("runtime dir has %d inodes, want 16", st.Files)
 	}
 }

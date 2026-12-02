@@ -26,7 +26,6 @@ package main
 import (
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
@@ -266,12 +265,13 @@ var managerPropSpec = []managerProp{
 	{Name: "RemoveIPC", Sig: "b", Emit: "const",
 		Get: func(m *manager) any { return m.buttonCfg().RemoveIPC }},
 
-	// XDG_RUNTIME_DIR sizing: what systemd uses (10% of RAM, one inode
-	// per 4 KiB), and what makeRuntimeDir mounts the tmpfs with.
+	// XDG_RUNTIME_DIR sizing: RuntimeDirectorySize= and
+	// RuntimeDirectoryInodesMax= (runtimedirsize.go), what makeRuntimeDir
+	// mounts the tmpfs with.
 	{Name: "RuntimeDirectorySize", Sig: "t", Emit: "const",
-		Get: func(m *manager) any { return runtimeDirectorySize() }},
+		Get: func(m *manager) any { s, _ := m.runtimeDirLimits(); return s }},
 	{Name: "RuntimeDirectoryInodesMax", Sig: "t", Emit: "const",
-		Get: func(m *manager) any { return runtimeDirectorySize() / 4096 }},
+		Get: func(m *manager) any { _, n := m.runtimeDirLimits(); return n }},
 
 	// InhibitorsMax= and SessionsMax= (logind.conf). The inhibitor cap
 	// reported is the one in force, which the descriptor limit may hold
@@ -432,30 +432,4 @@ func sleepOperations() []string {
 		out = append(out, "hibernate")
 	}
 	return out
-}
-
-// runtimeDirectorySize returns 10% of physical RAM, systemd's default
-// XDG_RUNTIME_DIR tmpfs budget. Falls back to 128 MiB when /proc/meminfo
-// is unreadable (container without a procfs mount).
-func runtimeDirectorySize() uint64 {
-	const fallback = 128 * 1024 * 1024
-	b, err := os.ReadFile("/proc/meminfo")
-	if err != nil {
-		return fallback
-	}
-	for _, line := range strings.Split(string(b), "\n") {
-		if !strings.HasPrefix(line, "MemTotal:") {
-			continue
-		}
-		fields := strings.Fields(line)
-		if len(fields) < 2 {
-			break
-		}
-		kb, err := strconv.ParseUint(fields[1], 10, 64)
-		if err != nil {
-			break
-		}
-		return kb * 1024 / 10
-	}
-	return fallback
 }

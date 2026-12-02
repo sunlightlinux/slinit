@@ -854,6 +854,21 @@ with it.
     Both take a non-negative decimal integer; anything else is reported
     and the previous value kept.
 
+**RuntimeDirectorySize**=, **RuntimeDirectoryInodesMax**=
+:   The size and inode count of the tmpfs mounted on a user's runtime
+    directory, */run/user/UID*, when their first session opens (or a
+    lingering user's manager starts) and the directory is empty and not
+    yet a mount point. **RuntimeDirectorySize** is a percentage of
+    physical memory (*10%*, *12.5%*, *5‰*) or a base-1024 size (*512M*,
+    *1.5G*), rounded to whole pages; zero, over 100% or anything else is
+    reported and the previous value kept. Default 10% of RAM.
+    **RuntimeDirectoryInodesMax** is a base-1024 count (*64K*); *0* is
+    tmpfs's "no limit". Its default is one inode per 4 KiB of the
+    *default* size, whatever **RuntimeDirectorySize** says, as in
+    systemd. The properties of the same names report what is mounted. A
+    change applies to runtime directories mounted after it: one already
+    mounted keeps its size until reboot.
+
 The timeouts take systemd's time spans (*30min*, *1h 30s*), a bare
 number of seconds, or a Go duration such as *1500ms*.
 

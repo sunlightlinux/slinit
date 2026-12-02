@@ -584,7 +584,8 @@ func (m *manager) createSession(req sessionRequest) (SessionRecord, *dbus.Error)
 	// systemd-logind does (makeRuntimeDir).
 	_ = os.MkdirAll("/run/user", 0755)
 	_ = os.Chmod("/run/user", 0755)
-	makeRuntimeDir(runtimePath, uid, !fileExists(userFile(uid)))
+	rtSize, rtInodes := m.runtimeDirLimits()
+	makeRuntimeDir(runtimePath, uid, !fileExists(userFile(uid)), rtSize, rtInodes)
 
 	rec := SessionRecord{
 		ID:          id,
@@ -800,14 +801,13 @@ var runtimeDirFallback sync.Once
 // (one started another way, or the user-manager service, which outlives the
 // session by UserStopDelaySec and a lingering user's for good). The
 // tmpfs stays mounted, capped, until reboot.
-func makeRuntimeDir(path string, uid uint32, first bool) {
+func makeRuntimeDir(path string, uid uint32, first bool, size, inodes uint64) {
 	if err := os.MkdirAll(path, 0700); err != nil {
 		return
 	}
 	if first && !isMountPoint(path) && dirEmpty(path) {
-		size := runtimeDirectorySize()
 		opts := fmt.Sprintf("mode=0700,uid=%d,gid=%d,size=%d,nr_inodes=%d",
-			uid, lookupGID(uid), size, size/4096)
+			uid, lookupGID(uid), size, inodes)
 		err := unix.Mount("tmpfs", path, "tmpfs", unix.MS_NODEV|unix.MS_NOSUID, opts)
 		if err == nil {
 			return

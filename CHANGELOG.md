@@ -76,6 +76,12 @@ verified with `git tag -v`.
   The `SessionsMax` and `InhibitorsMax` properties report the configured
   limits; `InhibitorsMax` the one in force, which the descriptor-limit
   ceiling may hold lower than configured.
+- **slinit-logind: `RuntimeDirectorySize=` and
+  `RuntimeDirectoryInodesMax=`** size the tmpfs on `/run/user/UID`
+  (systemd's syntax: a percentage of RAM or a base-1024 size; a
+  base-1024 inode count). They were fixed at 10% of RAM and one inode
+  per 4 KiB of it, still the defaults. `pkg/config` exports
+  `SystemdPermyriad` for the percentage.
 
 ### Fixed
 
