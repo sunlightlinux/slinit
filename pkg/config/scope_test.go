@@ -450,3 +450,18 @@ func TestUserScopeNativeServiceDirs(t *testing.T) {
 		t.Errorf("system instance: %v", err)
 	}
 }
+
+// WorkingDirectory=-~: a missing home is no error, as the "-" says; it
+// was dropped and the missing home written, failing the start.
+func TestUserScopeWorkingDirTildeOptional(t *testing.T) {
+	scope := testUserScope(t, map[string]string{"HOME": "/nonexistent/home"})
+	p := writeUnit(t, t.TempDir(), "w.service", "[Service]\nExecStart=/bin/true\nWorkingDirectory=-~\n")
+	cfg, _, err := ConvertSystemdUnitFor(scope, p, nil)
+	if err != nil || cfg.workingDir != "" {
+		t.Errorf("-~ with a missing home: %q %v, want no working-dir", cfg.workingDir, err)
+	}
+	present := testUserScope(t, nil)
+	if cfg, _, err = ConvertSystemdUnitFor(present, p, nil); err != nil || cfg.workingDir != present.Home {
+		t.Errorf("-~ with a home: %q %v, want %q", cfg.workingDir, err, present.Home)
+	}
+}

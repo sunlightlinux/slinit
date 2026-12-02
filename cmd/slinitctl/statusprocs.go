@@ -36,14 +36,10 @@ func showValue(body, key string) string {
 // the tests. Silent when nothing can be read.
 func printProcesses(w io.Writer, mainPID int, controlGroup, cgroupRoot, procRoot string) {
 	if controlGroup != "" && controlGroup != "/" {
-		data, err := os.ReadFile(filepath.Join(cgroupRoot, controlGroup, "cgroup.procs"))
-		if err == nil {
-			pids := strings.Fields(string(data))
-			if len(pids) > 0 {
-				fmt.Fprintf(w, "\n  CGroup: %s\n", controlGroup)
-				printProcList(w, pids, procRoot)
-				return
-			}
+		if pids := cgroupSubtreeProcs(filepath.Join(cgroupRoot, controlGroup)); len(pids) > 0 {
+			fmt.Fprintf(w, "\n  CGroup: %s\n", controlGroup)
+			printProcList(w, pids, procRoot)
+			return
 		}
 	}
 	pids := descendants(mainPID, procRoot)
@@ -212,6 +208,34 @@ func (l *lazyShow) keys(names ...string) map[string]string {
 	for _, n := range names {
 		if v := l.value(n); v != "" {
 			out[n] = v
+		}
+	}
+	return out
+}
+
+// cgroupSubtreeProcs lists the processes of a cgroup and of the cgroups
+// below it, as systemctl status shows a unit's whole tree: a delegated
+// service (a user instance sits in its init.scope, its services in
+// slices) holds none at the top. Bounded, so a deep or wide subtree
+// cannot make status crawl.
+func cgroupSubtreeProcs(dir string) []string {
+	const maxCgroups = 512
+	var out []string
+	queue := []string{dir}
+	for n := 0; len(queue) > 0 && n < maxCgroups; n++ {
+		d := queue[0]
+		queue = queue[1:]
+		if b, err := os.ReadFile(filepath.Join(d, "cgroup.procs")); err == nil {
+			out = append(out, strings.Fields(string(b))...)
+		}
+		ents, err := os.ReadDir(d)
+		if err != nil {
+			continue
+		}
+		for _, e := range ents {
+			if e.IsDir() {
+				queue = append(queue, filepath.Join(d, e.Name()))
+			}
 		}
 	}
 	return out

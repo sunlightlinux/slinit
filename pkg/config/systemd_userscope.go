@@ -77,6 +77,15 @@ func userWorkingDir(cfg *SystemdConfig) []SystemdWarning {
 		if home == "" {
 			return []SystemdWarning{{"WARN", "WorkingDirectory=~: this user instance knows no home directory; left out"}}
 		}
+		// "-": a missing directory is no error (systemd ignores it).
+		// slinit's working-dir has no such prefix, so a missing home is
+		// left out rather than written and failing the start.
+		if cfg.workingDir == "-~" {
+			if fi, err := os.Stat(home); err != nil || !fi.IsDir() {
+				cfg.workingDir = ""
+				return nil
+			}
+		}
 		cfg.workingDir = home
 	case "":
 		if home == "" || strings.TrimSpace(cfg.chroot) != "" {

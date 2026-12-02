@@ -99,3 +99,23 @@ func TestPrintOverview(t *testing.T) {
 		t.Errorf("no failure, but:\n%s", out)
 	}
 }
+
+// A delegated service holds no process at its top: the user instance
+// sits in init.scope and its services in slices. The whole subtree is
+// listed.
+func TestPrintProcessesCgroupSubtree(t *testing.T) {
+	proc := fakeProc(t, map[int]int{100: 1, 300: 100})
+	cg := t.TempDir()
+	top := filepath.Join(cg, "user.slice", "user-manager@1000")
+	os.MkdirAll(filepath.Join(top, "init.scope"), 0o755)
+	os.MkdirAll(filepath.Join(top, "app.slice", "foo"), 0o755)
+	os.WriteFile(filepath.Join(top, "cgroup.procs"), nil, 0o644)
+	os.WriteFile(filepath.Join(top, "init.scope", "cgroup.procs"), []byte("100\n"), 0o644)
+	os.WriteFile(filepath.Join(top, "app.slice", "foo", "cgroup.procs"), []byte("300\n"), 0o644)
+	var b strings.Builder
+	printProcesses(&b, 100, "/user.slice/user-manager@1000", cg, proc)
+	out := b.String()
+	if !strings.Contains(out, "CGroup: /user.slice/user-manager@1000") || !strings.Contains(out, "100 cmd-100") || !strings.Contains(out, "300 cmd-300") {
+		t.Errorf("subtree not listed:\n%s", out)
+	}
+}
