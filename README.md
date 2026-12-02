@@ -128,16 +128,16 @@ summarises them by topic.
 | **Service types** | `process`, `scripted`, `bgprocess`, `internal`, `triggered` |
 | **Dependencies** | 6 kinds — `depends-on`, `waits-for`, `depends-ms`, `before`, `after`, `prepared-by`; two-phase transitions; cycle and depth checks. Relations by name that add no dependency: `part-of`, `conflicts`, `on-failure`, `on-success`, `upholds`, reload and stop propagation |
 | **Lifecycle** | SIGTERM with per-service timeout then SIGKILL, restart policies with rate limiting and smooth recovery, `normal-exit` codes, pause/continue, pinning |
-| **Activation** | explicit, dependency-driven, socket activation (`LISTEN_FDS`, Unix/TCP/UDP, `SO_REUSEPORT`), path activation via inotify, calendar and monotonic timers (`slinitctl list-timers`), on-demand (lazy) socket activation |
-| **Readiness** | `pipefd`/`pipevar` protocol, `ready-check-command` polling, D-Bus name readiness, `sd_notify` |
+| **Activation** | explicit, dependency-driven, socket activation (`LISTEN_FDS` with `LISTEN_FDNAMES`, Unix/TCP/UDP, `SO_REUSEPORT`, socket options and symlinks, `slinitctl list-sockets`), path activation via inotify, calendar and monotonic timers that follow wall-clock steps and time zone changes (`slinitctl list-timers`), on-demand (lazy) socket activation |
+| **Readiness** | `pipefd`/`pipevar` protocol, `ready-check-command` polling, D-Bus name readiness, `sd_notify` (with `MAINPID=` and `NOTIFYACCESS=`, senders authenticated by pidfd) |
 | **Isolation & hardening** | filesystem sandbox (`private-tmp`, `private-devices`, `protect-system`, bind/read-only/inaccessible/no-exec paths), joining an existing network or IPC namespace, seccomp with systemd's syscall groups, the `restrict-*` and `protect-*` clusters, eBPF device and IP filters on the service's cgroup, AppArmor/SELinux/SMACK transitions, capabilities, securebits — all fail-closed |
-| **Resources** | cgroup v2 limits and weights (per-device io limits included, the device resolved at start), changed live with `slinitctl set-property`, slices and delegation, nice, ioprio, oom-score-adj, rlimits, CPU affinity, PSI pressure watches |
+| **Resources** | cgroup v2 limits and weights (per-device io limits included, the device resolved at start), changed live with `slinitctl set-property`, slices and delegation, nice, ioprio, oom-score-adj, rlimits, CPU affinity, PSI pressure watches, systemd-oomd's per-service kills on memory pressure or swap (`managed-oom-*`) |
 | **Logging** | in-memory buffers, files with rotation/filtering/processors, consumer pipes, catch-all early-boot logger, `/dev/log` served into the journal for syslog(3) clients, a full journal pipeline (`slinit-journalctl`: all 28 short and 70/72 long options of systemd v262's, FSS-sealed binary format, namespaces, message catalog) |
 | **Control** | binary protocol over a Unix socket, goroutine per connection, push notifications for state and environment changes, runtime env and dependency edits, Prometheus metrics endpoint |
 | **PID 1 duties** | console setup, Ctrl+Alt+Del, child subreaper and orphan reaping, four degrees of shutdown haste, soft-reboot, kexec, `switch-root`, hardware watchdog, UPS power events, boot-failure recovery with an interactive rescue prompt |
 
 systemd `.service` units load directly, with their drop-ins and their
-`.socket` and `.timer` units; every one of the 437 directives systemd defines for
+`.socket`, `.timer` and `.path` units; every one of the 437 directives systemd defines for
 them is either read or reported with the reason slinit does without
 it, and a test fails the build on one that is neither. Most of the
 sandbox, hardening, resource and timer directives mirror systemd's
@@ -251,6 +251,8 @@ slinitctl is-started myservice          # prints the state; exit 0 iff started
 slinitctl graph                         # dependency graph, Graphviz DOT
 slinitctl list-dependencies myservice   # what it needs, as a tree with state marks
 slinitctl list-unit-files               # the descriptions on disk: enabled / disabled / masked
+slinitctl status                        # no service: the system's state, failed services, boot time
+slinitctl list-sockets                  # the socket-listen listeners and their services
 
 # Lifecycle
 slinitctl start|stop|restart myservice
@@ -260,9 +262,12 @@ slinitctl signal HUP myservice
 slinitctl pause|continue myservice       # SIGSTOP / SIGCONT
 slinitctl run -- /usr/bin/thing          # transient service (systemd-run analogue)
 slinitctl run -p MemoryMax=500M -p NoExecPaths=/ -- /usr/bin/thing   # systemd-run's properties work
+slinitctl run --on-calendar 'Mon 03:00' -- /usr/bin/backup             # a transient timer
 
 # Configuration, at runtime
 slinitctl reload myservice               # re-read from disk, no restart
+slinitctl edit myservice                 # checked before it is installed; --overlay edits a conf.d overlay
+slinitctl revert myservice               # drop that overlay
 slinitctl reload-all
 slinitctl unload myservice                # drop a stopped service from memory
 slinitctl enable|disable myservice        # persisted waits-for edge from boot; also starts/stops
@@ -279,6 +284,7 @@ slinitctl attach myservice                # the service's virtual TTY, Ctrl+] de
 slinitctl shutdown poweroff|reboot|halt|kexec|soft-reboot
 slinitctl shutdown reboot +5             # or HH:MM; `shutdown -c` cancels
 slinitctl analyze                         # boot timing; `analyze plot` draws an SVG
+slinitctl log-level debug                 # PID 1's log level, changed without a reboot
 slinitctl boot-time
 ```
 
