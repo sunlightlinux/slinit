@@ -2494,7 +2494,7 @@ func cmdRestart(conn net.Conn, name string, pin bool, force bool, ignoreUnstarte
 		if ignoreUnstarted && rply == control.RplyAlreadySS {
 			// already stopped, proceed
 		} else {
-			return fmt.Errorf("stop failed: reply %d", rply)
+			return restartStopRefusal(name, rply)
 		}
 	}
 	if rply == control.RplyACK && !noWait {
@@ -7482,4 +7482,18 @@ func queryHandleName(conn net.Conn, handle uint32) string {
 		return ""
 	}
 	return n
+}
+
+// restartStopRefusal says why the stop half of a restart was refused,
+// as stop's own messages do; it read "stop failed: reply 68".
+func restartStopRefusal(name string, rply uint8) error {
+	switch rply {
+	case control.RplyPinnedStarted:
+		return fmt.Errorf("restart: service '%s' is pinned started, or a service depending on it is: unpin that one first (--force does not override a pin)", name)
+	case control.RplyManualRefused:
+		return fmt.Errorf("restart: service '%s' refuses manual stop (refuse-manual-stop = yes) — use --force to override", name)
+	case control.RplyShuttingDown:
+		return fmt.Errorf("restart: the system is shutting down")
+	}
+	return fmt.Errorf("restart: stop failed: reply %d", rply)
 }
