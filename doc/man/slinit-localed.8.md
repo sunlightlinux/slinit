@@ -42,6 +42,15 @@ What it changes, and why a start failed, is logged to syslog as well as
 stderr, since its stderr is dbus-daemon's and usually goes nowhere; read
 it with **slinit-journalctl -t slinit-localed** (since 3.21.2).
 
+# OPTIONS
+
+**-exit-idle** *duration*
+:   Exit after this long without requests (default *30s*; *0* keeps
+    it running).
+
+**\--version**
+:   Print the version and exit. Recognised only as the sole argument.
+
 # CONVERSION
 
 With *convert* set, **SetVConsoleKeyboard** also sets the X11 layout and

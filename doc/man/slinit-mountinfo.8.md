@@ -117,6 +117,12 @@ Non-standard, but useful for automated testing:
 **-v**, **--verbose**
 :   Accepted for OpenRC compatibility and ignored.
 
+**-h**, **--help**
+:   Print a usage summary and exit.
+
+**-V**, **--version**
+:   Print the version and exit.
+
 # ENVIRONMENT
 
 **EINFO_QUIET** — when set to a truthy value (**yes**, **1**,

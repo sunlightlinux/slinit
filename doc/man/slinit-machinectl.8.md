@@ -88,6 +88,11 @@ and shell one-liners.
     **STARTTIME=** unless the entry is legacy.
     Suitable for scripts that want to parse it with their own tools.
 
+# OPTIONS
+
+**\--version** (since 3.7.0)
+:   Print the version and exit. Recognised only as the sole argument.
+
 # ENVIRONMENT
 
 **SLINIT_MACHINES_DIR**

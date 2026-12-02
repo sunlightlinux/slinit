@@ -84,6 +84,9 @@ printed only with **-verbose**.
     Warnings, such as the **chpst** options that could not be mapped,
     are printed without it.
 
+**\--version** (since 3.7.0)
+:   Print the version and exit. Recognised only as the sole argument.
+
 # EXAMPLES
 
 Convert a single svdir and inspect the result:

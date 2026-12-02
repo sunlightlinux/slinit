@@ -63,6 +63,16 @@ default is **/run/slinit**.
     safe. Always exits **0** once given at least one name; a failed
     write is not reported.
 
+# OPTIONS
+
+**-h**, **--help**, **help**
+:   As the first argument, under any applet name: print a usage summary
+    and exit **0**.
+
+**-V**, **--version**, **version**
+:   As the first argument, under any applet name: print the version and
+    exit **0**.
+
 # ENVIRONMENT
 
 **RC_SVCNAME** (or, when it is unset or empty,

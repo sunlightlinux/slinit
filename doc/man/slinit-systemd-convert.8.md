@@ -269,6 +269,9 @@ suffix stripped.
 **-no-dropins**
 :   Convert the unit file alone, ignoring its drop-ins.
 
+**\--version** (since 3.7.0)
+:   Print the version and exit. Recognised only as the sole argument.
+
 # EXAMPLES
 
 Convert a single unit and inspect the result:

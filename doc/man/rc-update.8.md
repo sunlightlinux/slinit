@@ -74,6 +74,11 @@ service-description tree. Custom runlevels work the same way: define
 your own **runlevel-myrunlevel** description and use it as the second
 argument.
 
+# OPTIONS
+
+**\--version** (since 3.7.0)
+:   Print the version and exit. Recognised only as the sole argument.
+
 # ENVIRONMENT
 
 **SLINITCTL**

@@ -272,6 +272,12 @@ child before **exec**(2) — a peer task cannot set them from outside.
     already running, and **0** instead of **5** when **--stop** finds
     nothing to stop but the **--pidfile** still exists.
 
+**-h**, **--help**
+:   Print a usage summary and exit **0**.
+
+**-V**, **--version**
+:   Print the version and exit **0**.
+
 # EXIT STATUS
 
 - **0**: success. **--stop** also returns 0 when nothing matched and

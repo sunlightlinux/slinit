@@ -147,6 +147,9 @@ printed only with **-verbose**.
     OpenRC dependencies were left out, and which scripts required the
     fallback wrapper. Warnings are printed without it.
 
+**\--version** (since 3.7.0)
+:   Print the version and exit. Recognised only as the sole argument.
+
 # EXAMPLES
 
 Convert one init.d script and inspect the result:

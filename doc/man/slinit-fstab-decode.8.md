@@ -60,6 +60,11 @@ caller's shell has one pid to wait on and signal, the exit status needs no
 relaying, and an **xargs**(1) pipeline behaves exactly as it does with
 sysvinit's version.
 
+# OPTIONS
+
+**\--version** (since 3.7.0)
+:   Print the version and exit. Recognised only as the sole argument.
+
 # EXIT STATUS
 
 **127**

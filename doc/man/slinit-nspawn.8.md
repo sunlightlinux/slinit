@@ -187,6 +187,9 @@ needs a user namespace, which it does not provide.
 **-h**
 :   Show flag summary.
 
+**\--version** (since 3.7.0)
+:   Print the version and exit. Recognised only as the sole argument.
+
 # ENVIRONMENT
 
 The container's init starts with **systemd-nspawn**(1)'s environment

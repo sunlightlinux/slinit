@@ -168,6 +168,9 @@ outcome.
 **\--verbose**
 :   Name each file as it is written.
 
+**\--version** (since 3.7.0)
+:   Print the version and exit. Recognised only as the sole argument.
+
 # EXAMPLES
 
 Review before committing to anything:
