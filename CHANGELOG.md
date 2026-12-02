@@ -68,6 +68,14 @@ verified with `git tag -v`.
   order — at start-up, on `SIGHUP` and on `Reload`. The main file is
   looked up as before. An existing file that cannot be read is now
   reported instead of skipped.
+- **slinit-logind: `SessionsMax=` and `InhibitorsMax=`** in logind.conf.
+  Sessions had no limit at all, and the inhibitor cap was a fixed 8192.
+  Both default to systemd's 8192; past `SessionsMax=` *CreateSession*
+  fails with `org.freedesktop.DBus.Error.LimitsExceeded`, Varlink with
+  `io.systemd.Login.TooManySessions` (now in the interface description).
+  The `SessionsMax` and `InhibitorsMax` properties report the configured
+  limits; `InhibitorsMax` the one in force, which the descriptor-limit
+  ceiling may hold lower than configured.
 
 ### Fixed
 

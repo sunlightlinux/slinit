@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"sort"
 	"strings"
@@ -83,28 +84,42 @@ func replyFD(f *os.File) (dbus.UnixFD, error) {
 // to have five seconds gets five seconds.
 const inhibitDelayMax = 5 * time.Second
 
-// inhibitorsMax caps the locks held at once, as systemd's InhibitorsMax
-// (8192) does. Each costs a pipe and a goroutine here, and anyone may
-// take a delay lock, so without a cap one user could run slinit-logind
-// out of descriptors.
-var inhibitorsMax = 8192
+// defaultInhibitorsMax and defaultSessionsMax are systemd's
+// InhibitorsMax= and SessionsMax= defaults; logind.conf may change them.
+const (
+	defaultInhibitorsMax = 8192
+	defaultSessionsMax   = 8192
+)
 
-// capInhibitorsToFDs lowers inhibitorsMax to a quarter of the
-// descriptor limit. systemd's 8192 comes with logind's
-// LimitNOFILE=524288; under the kernel's default 4096 the locks alone
-// would use every descriptor, and logind at EMFILE starts no session.
-// Called once from main.
+// inhibitorsFDCap is a ceiling on InhibitorsMax= that the descriptor
+// limit sets. Each lock costs a pipe and a goroutine here, and anyone
+// may take a delay lock, so without one a user could run slinit-logind
+// out of descriptors. Unlimited until capInhibitorsToFDs.
+var inhibitorsFDCap uint64 = math.MaxUint64
+
+// capInhibitorsToFDs sets inhibitorsFDCap to a quarter of the descriptor
+// limit. systemd's 8192 comes with logind's LimitNOFILE=524288; under
+// the kernel's default 4096 the locks alone would use every descriptor,
+// and logind at EMFILE starts no session. Called once from main.
 func capInhibitorsToFDs() {
 	var rl unix.Rlimit
 	if unix.Getrlimit(unix.RLIMIT_NOFILE, &rl) != nil {
 		return
 	}
-	if n := rl.Cur / 4; n < uint64(inhibitorsMax) {
-		inhibitorsMax = int(n)
-	}
+	inhibitorsFDCap = rl.Cur / 4
 }
 
 var errTooManyInhibitors = errors.New("maximum number of inhibitors reached")
+
+// tooManyInhibitors is errTooManyInhibitors with systemd's message,
+// which names the limit.
+type tooManyInhibitors struct{ limit uint64 }
+
+func (e tooManyInhibitors) Error() string {
+	return fmt.Sprintf("Maximum number of inhibitors (%d) reached, refusing further inhibitors.", e.limit)
+}
+
+func (e tooManyInhibitors) Is(target error) bool { return target == errTooManyInhibitors }
 
 type inhibitor struct {
 	ID   uint32
@@ -139,10 +154,32 @@ type inhibitRegistry struct {
 	mu   sync.Mutex
 	next uint32
 	m    map[uint32]*inhibitor
+	// max is InhibitorsMax= as configured; limit() is what holds.
+	max uint64
 }
 
 func newInhibitRegistry() *inhibitRegistry {
-	return &inhibitRegistry{m: map[uint32]*inhibitor{}}
+	return &inhibitRegistry{m: map[uint32]*inhibitor{}, max: defaultInhibitorsMax}
+}
+
+// setMax applies InhibitorsMax=. Lowering it below the locks held keeps
+// them, as systemd does, and refuses new ones until enough are released.
+func (r *inhibitRegistry) setMax(n uint64) {
+	r.mu.Lock()
+	r.max = n
+	r.mu.Unlock()
+}
+
+// limit is the cap in force: InhibitorsMax=, or the descriptor ceiling
+// when that is lower.
+func (r *inhibitRegistry) limit() uint64 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.limitLocked()
+}
+
+func (r *inhibitRegistry) limitLocked() uint64 {
+	return min(r.max, inhibitorsFDCap)
 }
 
 // add registers a lock and returns the client's end of its pipe, which
@@ -167,11 +204,11 @@ func (r *inhibitRegistry) add(what, who, why, mode string, uid, pid uint32) (*os
 	}
 
 	r.mu.Lock()
-	if len(r.m) >= inhibitorsMax {
+	if limit := r.limitLocked(); uint64(len(r.m)) >= limit {
 		r.mu.Unlock()
 		ourEnd.Close()
 		clientEnd.Close()
-		return nil, nil, errTooManyInhibitors
+		return nil, nil, tooManyInhibitors{limit}
 	}
 	r.next++
 	in := &inhibitor{

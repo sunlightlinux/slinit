@@ -28,6 +28,7 @@ func (m *manager) reloadConfig() {
 	buttons := loadButtonConfig()
 	sleep := loadSleepConfig()
 	m.logConfigLoad(buttons, sleep)
+	m.inhibitors.setMax(buttons.InhibitorsMax)
 	m.cfgMu.Lock()
 	m.buttons = buttons
 	m.sleepCfg = &sleep

@@ -834,6 +834,26 @@ with it.
     idle (see **Idleness**) that long, as *TerminateSession* would
     (since 4.6.0). Default *infinity*, never.
 
+**SessionsMax**=
+:   How many sessions may exist at once, counting every session, greeters
+    and those closing. Default 8192, as in systemd. Past it D-Bus
+    *CreateSession* and *CreateSessionWithPIDFD* fail with
+    *org.freedesktop.DBus.Error.LimitsExceeded* ("Maximum number of
+    sessions (N) reached, refusing further sessions.") and Varlink with
+    *io.systemd.Login.TooManySessions*, after the *SessionBusy* checks,
+    so a nested **su** is still told it has nothing to open. Before this
+    key was read there was no limit.
+
+**InhibitorsMax**=
+:   How many inhibitor locks may be held at once. Default 8192, as in
+    systemd. Each lock holds a descriptor here, so the cap in force is at
+    most a quarter of the daemon's descriptor limit (1024 under the
+    kernel's default 4096); the *InhibitorsMax* property reports the cap
+    in force. Lowering it on reload keeps the locks already held.
+
+    Both take a non-negative decimal integer; anything else is reported
+    and the previous value kept.
+
 The timeouts take systemd's time spans (*30min*, *1h 30s*), a bare
 number of seconds, or a Go duration such as *1500ms*.
 
@@ -1046,9 +1066,9 @@ Root, or whom polkit allows (since 4.6.0)
     *shutdown* or *sleep*, and any lock on a *handle-\** key, needs the
     caller's process to be in a local session of its own, in the
     foreground or not. A lock naming several classes needs what the
-    strictest of them needs. At most 8192 locks are held at once, as
-    systemd's *InhibitorsMax*; past that the call fails with
-    *org.freedesktop.DBus.Error.LimitsExceeded*. A user's block lock
+    strictest of them needs. At most **InhibitorsMax**= locks (default
+    8192, see **CONFIGURATION**) are held at once; past that the call
+    fails with *org.freedesktop.DBus.Error.LimitsExceeded*. A user's block lock
     refuses other users' power calls, never root's.
 
 Root, or whom polkit allows (since 4.5.0)
@@ -1247,7 +1267,7 @@ the limits are:
 *org.varlink.service.GetInfo*, *GetInterfaceDescription*
 :   So **varlinkctl info** and **varlinkctl introspect** work. The
     description lists what is implemented, which is all of systemd's
-    *io.systemd.Login* but the *TooManySessions* error.
+    *io.systemd.Login*.
 
 Errors
 :   *org.varlink.service.InvalidParameter* naming the parameter (also for
@@ -1255,6 +1275,7 @@ Errors
     VT); *io.systemd.Login.AlreadySessionMember* for a leader already in a
     session, which pam_systemd and pam_slinit.so take as nothing to open;
     *io.systemd.Login.VirtualTerminalAlreadyTaken*;
+    *io.systemd.Login.TooManySessions* past **SessionsMax**=;
     *io.systemd.Login.NoSuchSeat*; *io.systemd.Login.NoSuchSession*;
     *io.systemd.Login.NoSessionPIDFD* when the caller cannot be pinned;
     *io.systemd.Login.UnitAllocationFailed* when the session's cgroup

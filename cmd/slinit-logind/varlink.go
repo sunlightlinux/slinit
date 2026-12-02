@@ -1019,8 +1019,7 @@ func (s *varlinkServer) getInterfaceDescription(c *varlinkCall) (map[string]any,
 // hands out, in the Varlink IDL. io.systemd.Login lists what this server
 // implements of systemd's interface: session registration, the four
 // List calls and the errors they return, with systemd's names, types
-// and comments. TooManySessions is left out: this daemon has no session
-// limit to report it for.
+// and comments.
 var varlinkInterfaces = map[string]string{
 	"org.varlink.service": `# The Varlink Service Interface is provided by every varlink service. It
 # describes the service and the interfaces it implements.
@@ -1394,6 +1393,9 @@ error AlreadySessionMember ()
 
 # The specified virtual terminal (VT) is already taken by another session
 error VirtualTerminalAlreadyTaken ()
+
+# Maximum number of sessions reached
+error TooManySessions ()
 
 # Failed to allocate a unit for the session
 error UnitAllocationFailed ()

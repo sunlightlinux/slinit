@@ -75,10 +75,8 @@ func TestInhibitFollowsPolkitDefaults(t *testing.T) {
 // Anyone may take a delay lock, so the number held is capped, as
 // systemd's InhibitorsMax does, or one user could exhaust logind's fds.
 func TestInhibitorsAreCapped(t *testing.T) {
-	old := inhibitorsMax
-	inhibitorsMax = 3
-	t.Cleanup(func() { inhibitorsMax = old })
 	r := newInhibitRegistry()
+	r.setMax(3) // InhibitorsMax=3
 	for i := 0; i < 3; i++ {
 		c, _, err := r.add("sleep", "w", "y", "delay", 1000, 1)
 		if err != nil {
@@ -153,13 +151,13 @@ func TestInhibitorsCapLeavesDescriptors(t *testing.T) {
 		t.Skip("cannot lower RLIMIT_NOFILE:", err)
 	}
 	t.Cleanup(func() { syscall.Setrlimit(syscall.RLIMIT_NOFILE, &orig) })
-	old := inhibitorsMax
-	t.Cleanup(func() { inhibitorsMax = old })
+	old := inhibitorsFDCap
+	t.Cleanup(func() { inhibitorsFDCap = old })
 
 	capInhibitorsToFDs()
 
 	r := newInhibitRegistry()
-	for i := 0; i < old; i++ {
+	for i := 0; i < defaultInhibitorsMax; i++ {
 		var c *os.File
 		if c, _, err = r.add("sleep", "w", "y", "delay", 1000, 1); err != nil {
 			break

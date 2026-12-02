@@ -116,6 +116,12 @@ type buttonConfig struct {
 	// "infinity", never stopped.
 	UserStopDelay time.Duration
 
+	// SessionsMax and InhibitorsMax cap the sessions and the inhibitor
+	// locks held at once (systemd's defaults, 8192 each). Reaching
+	// either refuses the next with LimitsExceeded.
+	SessionsMax   uint64
+	InhibitorsMax uint64
+
 	// explicitExternalPower records whether the file set
 	// HandleLidSwitchExternalPower, so an operator who wrote "ignore"
 	// there on purpose is not overridden by the rule that otherwise
@@ -158,6 +164,8 @@ func defaultButtonConfig() buttonConfig {
 		IdleAction:               actionIgnore,
 		IdleActionSec:            30 * time.Minute,
 		UserStopDelay:            defaultUserStopDelay,
+		SessionsMax:              defaultSessionsMax,
+		InhibitorsMax:            defaultInhibitorsMax,
 	}
 }
 
@@ -269,6 +277,10 @@ func (c *buttonConfig) parseFile(text, path string) {
 			c.RemoveIPC = c.boolean(value, key, where, c.RemoveIPC)
 		case "WallMessages":
 			c.WallMessages = c.boolean(value, key, where, c.WallMessages)
+		case "SessionsMax":
+			c.SessionsMax = c.count(value, key, where, c.SessionsMax)
+		case "InhibitorsMax":
+			c.InhibitorsMax = c.count(value, key, where, c.InhibitorsMax)
 		case "KillOnlyUsers":
 			c.KillOnlyUsers = strvAssign(c.KillOnlyUsers, value)
 		case "KillExcludeUsers":
@@ -329,6 +341,19 @@ func (c *buttonConfig) boolean(value, key, where string, fallback bool) bool {
 	c.Warnings = append(c.Warnings, fmt.Sprintf(
 		"%s: %s=%q is not a boolean; keeping %v", where, key, value, fallback))
 	return fallback
+}
+
+// count reads a non-negative decimal integer, systemd's
+// config_parse_uint64. A sign, a fraction, garbage or a number past
+// 2^64-1 keeps the fallback and says so.
+func (c *buttonConfig) count(value, key, where string, fallback uint64) uint64 {
+	n, err := strconv.ParseUint(value, 10, 64)
+	if err != nil {
+		c.Warnings = append(c.Warnings, fmt.Sprintf(
+			"%s: %s=%q is not a non-negative integer; keeping %d", where, key, value, fallback))
+		return fallback
+	}
+	return n
 }
 
 func (c *buttonConfig) seconds(value, key, where string, fallback time.Duration) time.Duration {

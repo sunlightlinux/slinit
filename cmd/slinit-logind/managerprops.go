@@ -273,13 +273,16 @@ var managerPropSpec = []managerProp{
 	{Name: "RuntimeDirectoryInodesMax", Sig: "t", Emit: "const",
 		Get: func(m *manager) any { return runtimeDirectorySize() / 4096 }},
 
+	// InhibitorsMax= and SessionsMax= (logind.conf). The inhibitor cap
+	// reported is the one in force, which the descriptor limit may hold
+	// below the configured value (capInhibitorsToFDs).
 	{Name: "InhibitorsMax", Sig: "t", Emit: "const",
-		Get: func(m *manager) any { return uint64(8192) }},
+		Get: func(m *manager) any { return m.inhibitors.limit() }},
 	// The locks are held in memory (inhibit.go), not as state files.
 	{Name: "NCurrentInhibitors", Sig: "t", Emit: "false",
 		Get: func(m *manager) any { return uint64(len(m.inhibitors.list())) }},
 	{Name: "SessionsMax", Sig: "t", Emit: "const",
-		Get: func(m *manager) any { return uint64(8192) }},
+		Get: func(m *manager) any { return m.buttonCfg().SessionsMax }},
 	{Name: "NCurrentSessions", Sig: "t", Emit: "false",
 		Get: func(m *manager) any { return countStateFiles("sessions") }},
 

@@ -443,6 +443,8 @@ func varlinkCreateError(e *dbus.Error) *varlinkError {
 		return vlError("io.systemd.Login.AlreadySessionMember")
 	case "org.freedesktop.login1.NoSuchSeat":
 		return vlError("io.systemd.Login.NoSuchSeat")
+	case "org.freedesktop.DBus.Error.LimitsExceeded":
+		return vlError("io.systemd.Login.TooManySessions")
 	case "org.freedesktop.login1.Error.CgroupSetupFailed":
 		return vlError("io.systemd.Login.UnitAllocationFailed")
 	}

@@ -1156,6 +1156,7 @@ func main() {
 	// to decide whether logind already owns the keys.
 	m.buttons = loadButtonConfig()
 	m.enableWallMessages = m.buttons.WallMessages
+	m.inhibitors.setMax(m.buttons.InhibitorsMax)
 	sc := loadSleepConfig()
 	m.sleepCfg = &sc
 	m.logConfigLoad(m.buttons, sc)

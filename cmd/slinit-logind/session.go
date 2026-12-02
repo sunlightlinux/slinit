@@ -382,9 +382,19 @@ func (m *manager) createSession(req sessionRequest) (SessionRecord, *dbus.Error)
 
 	// Refused as systemd-logind refuses them (logind-dbus.c, 87da7901bb),
 	// for the same reasons; see busyReason.
-	if why := busyReason(pid, seatID, vtnr, sessionClass, loadSessionRecords()); why != "" {
+	records := loadSessionRecords()
+	if why := busyReason(pid, seatID, vtnr, sessionClass, records); why != "" {
 		m.dbgf("CreateSession uid=%d leader=%d refused: %s", uid, pid, why)
 		return SessionRecord{}, dbus.NewError("org.freedesktop.login1.SessionBusy", []any{why})
+	}
+	// SessionsMax=, checked after the busy reasons as systemd does
+	// (manager_create_session). Counted under sessionMu, which every
+	// session creation holds until its record is written, so two
+	// callers cannot both take the last slot.
+	if limit := m.buttonCfg().SessionsMax; uint64(len(records)) >= limit {
+		m.dbgf("CreateSession uid=%d leader=%d refused: %d sessions, SessionsMax=%d", uid, pid, len(records), limit)
+		return SessionRecord{}, dbus.NewError("org.freedesktop.DBus.Error.LimitsExceeded", []any{
+			fmt.Sprintf("Maximum number of sessions (%d) reached, refusing further sessions.", limit)})
 	}
 
 	id, err := nextSessionID()
