@@ -188,10 +188,14 @@ func StartProcess(params ExecParams) (int, <-chan ChildExit, error) {
 					"start it unconfined (install slinit-runner beside the slinit "+
 					"binary, or in /sbin)", strings.Join(missing, ", "))
 		}
-		fmt.Fprintf(os.Stderr,
-			"slinit: %s: slinit-runner not found — mlockall/NUMA/THP/debug "+
-				"options and LISTEN_PID were skipped; the service starts without them\n",
-			params.ServiceName)
+		msg := "slinit-runner not found — mlockall/NUMA/THP/debug " +
+			"options and LISTEN_PID were skipped; the service starts without them " +
+			"(a socket-activated daemon will not find its sockets)"
+		if params.Warn != nil {
+			params.Warn(msg)
+		} else {
+			fmt.Fprintf(os.Stderr, "slinit: %s: %s\n", params.ServiceName, msg)
+		}
 	}
 
 	if wrapped {

@@ -3425,6 +3425,7 @@ func (sr *ServiceRecord) ApplyProcessAttrs(params *process.ExecParams) {
 	params.MemoryTHP = sr.memoryTHP
 	params.KeyringMode = sr.keyringMode
 	params.RunnerPath = sr.services.RunnerPath()
+	params.Warn = func(msg string) { logWarn(sr.services.logger, "Service '%s': %s", sr.serviceName, msg) }
 	params.InetdPath = sr.services.InetdPath()
 	params.SocketAccept = sr.socketAccept
 	sr.socketOpts.applySocketParams(params)

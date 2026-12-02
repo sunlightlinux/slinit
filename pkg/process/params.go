@@ -101,6 +101,12 @@ type ExecParams struct {
 	// environment as well.
 	InheritEnv func(name string) bool
 
+	// Warn, when set, receives the warnings StartProcess has about a
+	// start that goes ahead without something it asked for (slinit-runner
+	// missing), so they reach the service's log; nil prints them on
+	// slinit's stderr, which a --log-file instance does not keep.
+	Warn func(msg string)
+
 	// RunAsUID/RunAsGID specify credentials to run as (0 means no change).
 	RunAsUID uint32
 	RunAsGID uint32
