@@ -629,7 +629,11 @@ Re-read with *logind.conf*.
 **SuspendState**=
 :   The kernel states a suspend may use, in order of preference; the
     first one */sys/power/state* lists is used. Default *mem standby
-    freeze*.
+    freeze*. As in systemd (since 4.14.0), the key is a list: repeated,
+    it adds to the list a file set, and empty, it goes back to the
+    default; *disk* is not a suspend state and is dropped with a warning.
+    A list left empty that way offers no suspend: *CanSuspend* answers
+    *na* and *Suspend* is refused.
 
 **HibernateDelaySec**=
 :   How long suspend-then-hibernate stays suspended. Default 2 hours,
@@ -640,14 +644,46 @@ Re-read with *logind.conf*.
     sleep) and to */sys/power/disk* before a hibernation: the first of
     the listed modes the kernel takes (*s2idle*, *shallow*, *deep*;
     *platform*, *shutdown*, *reboot*, ...). None taken refuses the sleep
-    before it starts. Unset (the default) leaves the kernel's choice
-    alone; systemd's own default for **HibernateMode** is *platform
-    shutdown*, which is what the kernel picks anyway.
+    before it starts. **MemorySleepMode** unset leaves the kernel's
+    choice alone. **HibernateMode** defaults to systemd's *platform
+    shutdown* (since 4.14.0; before, unset left the kernel's choice), and
+    set empty it leaves the kernel's choice; *suspend* in it is warned
+    about, hybrid sleep being the operation for that. As in systemd's
+    *sleep_supported* (since 4.14.0), a sleep whose mode the kernel does
+    not list answers *na* to its *Can...* query: a suspend whose
+    **SuspendState** includes *mem*, and a hybrid sleep, need a
+    **MemorySleepMode** in */sys/power/mem_sleep*; a hibernation needs a
+    **HibernateMode** in */sys/power/disk*; suspend-then-hibernate needs
+    both.
 
 **HibernateOnACPower**=
 :   With *no*, suspend-then-hibernate only hibernates on battery: an alarm
     that finds the machine on AC puts it back to sleep for another
     **HibernateDelaySec**. Default *yes*.
+
+**SuspendEstimationSec**=
+:   Read (since 4.14.0) and reported at load as having no effect. In
+    systemd it is how long suspend-then-hibernate stays suspended between
+    battery readings while it learns the discharge rate, with
+    **HibernateDelaySec** unset; slinit-logind does not estimate the
+    battery, and **HibernateDelaySec** is the whole suspend.
+
+**SuspendMode**=, **HibernateState**=, **HybridSleepState**=, **HybridSleepMode**=
+:   Removed from systemd and elogind, which ignore them; reported at load
+    with systemd's message and ignored (since 4.14.0). A hibernation and
+    a hybrid sleep always write *disk*, and a hybrid sleep's
+    */sys/power/disk* mode is always *suspend*.
+
+**AllowSuspendInterrupts**=, **AllowPowerOffInterrupts**=,
+**BroadcastSuspendInterrupts**=, **BroadcastPowerOffInterrupts**=
+:   elogind's: with *yes*, a *system-sleep* or *system-shutdown* script
+    that fails, or prints a line starting *error*, *failed*, *critical*
+    or *cancelled*, cancels the operation, and the cancellation is walled
+    unless the **Broadcast** key says *no*. Here those scripts are run by
+    PID 1 (see **slinit**(8)), and a failing one is logged and never
+    cancels anything: elogind's default, *no*. An **Allow** key set to
+    *yes* and either **Broadcast** key are reported at load as having no
+    effect (since 4.14.0); *no* is what is done, and is accepted quietly.
 
 elogind's **HandleNvidiaSleep**= is not read: the NVIDIA driver's own
 sleep script, which Void's package installs in elogind's

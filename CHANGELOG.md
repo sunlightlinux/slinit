@@ -136,6 +136,20 @@ verified with `git tag -v`.
   (`ScheduleShutdown` with `UINT64_MAX`, `systemctl reboot --when=auto`)
   waits for the next time it names instead of a minute; none left is
   `DesignatedMaintenanceTimeNotScheduled`, and the property reports it.
+- **slinit-logind reads the rest of systemd's and elogind's sleep.conf.**
+  `SuspendState=` is systemd's list (repeated it adds, empty it resets
+  to the default) and drops `disk` with a warning; one left empty offers
+  no suspend instead of PID 1 suspending to `mem`. `HibernateMode=`
+  defaults to systemd's `platform shutdown`, and `suspend` in it is
+  warned about. `CanSuspend`, `CanHibernate`, `CanHybridSleep` and
+  `CanSuspendThenHibernate` answer `na` when the kernel lists none of
+  the configured `MemorySleepMode=`/`HibernateMode=`, as systemd's
+  `sleep_supported`. The keys both upstreams removed (`SuspendMode=`,
+  `HibernateState=`, `HybridSleepState=`, `HybridSleepMode=`) are
+  reported with systemd's message; `SuspendEstimationSec=` and elogind's
+  `Allow*Interrupts=yes` and `Broadcast*Interrupts=` are reported as
+  having no effect (no battery estimation; hook scripts are PID 1's and
+  never cancel). Each was silently ignored before.
 - **slinit-logind: the `SessionCgroupPrefix` property**, elogind's
   (read-only, `s`): the cgroup under which sessions are made, which a
   prefix-aware libelogind strips before reading a process's session. It

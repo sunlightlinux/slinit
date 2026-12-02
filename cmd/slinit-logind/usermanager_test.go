@@ -29,6 +29,15 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	userRuntimeRoot = rt
+	// Nor write the host's sleep modes: HibernateMode= has a default
+	// (platform shutdown), written before every hibernation. Stand-ins
+	// listing what a typical kernel offers.
+	memSleepPath = filepath.Join(rt, "mem_sleep")
+	powerDiskPath = filepath.Join(rt, "disk")
+	if os.WriteFile(memSleepPath, []byte("s2idle [deep]\n"), 0o644) != nil ||
+		os.WriteFile(powerDiskPath, []byte("[platform] shutdown reboot suspend test_resume\n"), 0o644) != nil {
+		panic("cannot write the sleep-mode stand-ins")
+	}
 	code := m.Run()
 	os.RemoveAll(rt)
 	os.Exit(code)

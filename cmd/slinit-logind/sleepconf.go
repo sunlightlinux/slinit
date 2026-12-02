@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -30,30 +31,50 @@ type sleepConfig struct {
 	AllowHibernation          bool
 	AllowHybridSleep          *bool // nil: AllowSuspend && AllowHibernation, as systemd
 	AllowSuspendThenHibernate *bool
-	SuspendState              []string
-	HibernateDelay            time.Duration
+	// SuspendState is systemd's list (config_parse_strv): a repeated key
+	// adds to it, an empty one resets it to the default (nil, which
+	// finish fills in, dropping "disk").
+	SuspendState    []string
+	suspendStateSet bool // a file set it: its list replaces the default
+	HibernateDelay  time.Duration
 	// MemorySleepMode and HibernateMode are written to
 	// /sys/power/mem_sleep and /sys/power/disk before the sleep that
 	// uses them, the first the kernel takes; empty leaves the kernel's
-	// choice alone. HibernateOnACPower=no keeps suspend-then-hibernate
+	// choice alone. HibernateMode defaults to systemd's "platform
+	// shutdown". HibernateOnACPower=no keeps suspend-then-hibernate
 	// suspended while on AC.
 	MemorySleepMode    []string
 	HibernateMode      []string
 	HibernateOnACPower bool
-	Sources            []string // the files read, in order (debug log)
-	Warnings           []string
+	// SuspendEstimation is read and kept for the record: nothing here
+	// estimates the battery (see finish).
+	SuspendEstimation time.Duration
+	Sources           []string // the files read, in order (debug log)
+	Warnings          []string
 }
 
 // defaultHibernateDelay is systemd's for a machine whose battery it
 // cannot estimate.
 const defaultHibernateDelay = 2 * time.Hour
 
+// defaultSuspendEstimation is systemd's DEFAULT_SUSPEND_ESTIMATION_USEC.
+const defaultSuspendEstimation = time.Hour
+
+// defaultSuspendState and defaultHibernateMode are systemd's
+// sleep_default_state_table and sleep_default_mode_table entries.
+var (
+	defaultSuspendState  = []string{"mem", "standby", "freeze"}
+	defaultHibernateMode = []string{"platform", "shutdown"}
+)
+
 func defaultSleepConfig() sleepConfig {
 	return sleepConfig{
 		AllowSuspend: true, AllowHibernation: true,
-		SuspendState:       []string{"mem", "standby", "freeze"},
+		SuspendState:       append([]string(nil), defaultSuspendState...),
+		HibernateMode:      append([]string(nil), defaultHibernateMode...),
 		HibernateDelay:     defaultHibernateDelay,
 		HibernateOnACPower: true,
+		SuspendEstimation:  defaultSuspendEstimation,
 	}
 }
 
@@ -66,8 +87,35 @@ func loadSleepConfig() sleepConfig {
 	for _, f := range files {
 		c.parse(f.Data, f.Path)
 	}
+	c.finish()
 	c.Sources = confPaths(files)
 	return c
+}
+
+// legacySleepKeys are the keys systemd and elogind removed (both
+// DISABLED_LEGACY): a hibernation and a hybrid sleep always write
+// "disk", the hybrid mode is always "suspend", and SuspendMode= has no
+// successor. They are reported with systemd's message and do nothing.
+var legacySleepKeys = map[string]bool{
+	"SuspendMode": true, "HibernateState": true,
+	"HybridSleepState": true, "HybridSleepMode": true,
+}
+
+// finish applies what depends on every file having been read, as
+// parse_sleep_config does after config_parse_standard_file_with_dropins.
+func (c *sleepConfig) finish() {
+	if c.SuspendState == nil {
+		c.SuspendState = append([]string(nil), defaultSuspendState...)
+	}
+	// sleep_config_validate_state_and_mode: "disk" is a hibernation,
+	// with none of hibernation's checks; it is no suspend state.
+	if slices.Contains(c.SuspendState, "disk") {
+		c.SuspendState = slices.DeleteFunc(c.SuspendState, func(s string) bool { return s == "disk" })
+		c.Warnings = append(c.Warnings, "sleep.conf: sleep state 'disk' is not supported by operation suspend, ignoring")
+	}
+	if slices.Contains(c.HibernateMode, "suspend") {
+		c.Warnings = append(c.Warnings, "sleep.conf: sleep mode 'suspend' should not be used by operation hibernate; use hybrid-sleep instead")
+	}
 }
 
 // parse reads the [Sleep] section of one file; each later file
@@ -102,9 +150,10 @@ func (c *sleepConfig) parse(text, path string) {
 			v := bc.boolean(value, key, where, true)
 			c.AllowSuspendThenHibernate = &v
 		case "SuspendState":
-			if f := strings.Fields(value); len(f) > 0 {
-				c.SuspendState = f
+			if !c.suspendStateSet {
+				c.SuspendState, c.suspendStateSet = nil, true
 			}
+			c.SuspendState = strvAssign(c.SuspendState, value)
 		case "HibernateDelaySec":
 			c.HibernateDelay = bc.seconds(value, key, where, c.HibernateDelay)
 		case "MemorySleepMode":
@@ -113,6 +162,42 @@ func (c *sleepConfig) parse(text, path string) {
 			c.HibernateMode = strings.Fields(value)
 		case "HibernateOnACPower":
 			c.HibernateOnACPower = bc.boolean(value, key, where, c.HibernateOnACPower)
+		case "SuspendEstimationSec":
+			// systemd's: how long suspend-then-hibernate stays suspended
+			// between battery readings while it learns the discharge
+			// rate, HibernateDelaySec unset. Nothing here estimates the
+			// battery: HibernateDelaySec (2 hours by default) is the
+			// whole suspend. Read, so a bad value is reported, and said
+			// to have no effect.
+			c.SuspendEstimation = bc.seconds(value, key, where, c.SuspendEstimation)
+			if c.SuspendEstimation == 0 {
+				c.SuspendEstimation = defaultSuspendEstimation
+			}
+			c.Warnings = append(c.Warnings, fmt.Sprintf(
+				"%s: %s= has no effect: slinit-logind does not estimate the battery; "+
+					"suspend-then-hibernate suspends for HibernateDelaySec=", where, key))
+		case "AllowPowerOffInterrupts", "AllowSuspendInterrupts":
+			// elogind's: a system-shutdown or system-sleep script that
+			// fails, or prints "error", "failed", "critical" or
+			// "cancelled", cancels the operation. Those scripts are
+			// run by PID 1 here (pkg/shutdown), where a failing one is
+			// logged and never cancels anything: elogind's default.
+			if bc.boolean(value, key, where, false) {
+				c.Warnings = append(c.Warnings, fmt.Sprintf(
+					"%s: %s=yes is not supported: the hook scripts are run by PID 1, and a failing one "+
+						"never cancels the operation (as %s=no)", where, key, key))
+			}
+		case "BroadcastPowerOffInterrupts", "BroadcastSuspendInterrupts":
+			// Walls elogind's cancellation above; with nothing ever
+			// cancelled there is nothing to broadcast.
+			bc.boolean(value, key, where, true)
+			c.Warnings = append(c.Warnings, fmt.Sprintf(
+				"%s: %s= has no effect: hook scripts never interrupt a sleep or shutdown here", where, key))
+		default:
+			if legacySleepKeys[key] {
+				c.Warnings = append(c.Warnings, fmt.Sprintf(
+					"%s: support for option %s= has been removed and it is ignored", where, key))
+			}
 		}
 	}
 	c.Warnings = append(c.Warnings, bc.Warnings...)
@@ -130,14 +215,62 @@ func (c sleepConfig) allowSTH() bool {
 }
 
 // suspendState is the first SuspendState= the kernel offers, as in
-// systemd; "mem" when it offers none of them, so the error names it.
+// systemd; "mem" when it offers none of them, so the error names it,
+// and "" when the list is empty: no suspend is configured.
 func (c sleepConfig) suspendState() string {
+	if len(c.SuspendState) == 0 {
+		return ""
+	}
 	for _, s := range c.SuspendState {
 		if canSleep(s) == "yes" {
 			return s
 		}
 	}
 	return "mem"
+}
+
+// modeSupported is systemd's sleep_mode_supported: no modes configured
+// is the kernel's choice, so yes; otherwise one of them must be among
+// those path lists ("s2idle [deep]", "[platform] shutdown ...").
+func modeSupported(path string, modes []string) bool {
+	if len(modes) == 0 {
+		return true
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	for _, tok := range strings.Fields(string(b)) {
+		if slices.Contains(modes, strings.Trim(tok, "[]")) {
+			return true
+		}
+	}
+	return false
+}
+
+// modesSupported is the mode half of systemd's sleep_supported_internal
+// for a method: a suspend whose states include "mem", and a hybrid
+// sleep (its disk mode is "suspend"), need a MemorySleepMode= the
+// kernel has (sleep_needs_mem_sleep); a hibernation needs a
+// HibernateMode= it has; suspend-then-hibernate needs both halves. A
+// suspend with no state configured is not supported.
+func (c sleepConfig) modesSupported(method string) bool {
+	suspend := func() bool {
+		if len(c.SuspendState) == 0 {
+			return false
+		}
+		return !slices.Contains(c.SuspendState, "mem") || modeSupported(memSleepPath, c.MemorySleepMode)
+	}
+	hibernate := func() bool { return modeSupported(powerDiskPath, c.HibernateMode) }
+	switch method {
+	case "Hibernate":
+		return hibernate()
+	case "HybridSleep":
+		return modeSupported(memSleepPath, c.MemorySleepMode)
+	case "SuspendThenHibernate":
+		return suspend() && hibernate()
+	}
+	return suspend()
 }
 
 // powerDiskPath and powerStatePath are sysfs. Variables for the tests.
@@ -328,7 +461,7 @@ func (c sleepConfig) sleepAllowed(method string) bool {
 // sleepCapability is the Can* probe for a method: "na" when sleep.conf
 // disallows it, else what the kernel offers.
 func (m *manager) sleepCapability(method string) string {
-	if !m.sleepConf().sleepAllowed(method) {
+	if !m.sleepConf().sleepAllowed(method) || !m.sleepConf().modesSupported(method) {
 		return "na"
 	}
 	switch method {

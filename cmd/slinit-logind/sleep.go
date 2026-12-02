@@ -68,6 +68,12 @@ func (m *manager) sleep(v sleepVerb) *dbus.Error {
 		return dbus.NewError("org.freedesktop.login1.SleepVerbNotSupported",
 			[]any{fmt.Sprintf("Sleep verb %q is disabled by configuration", v.method)})
 	}
+	if v.state == "" || (v.state == sthState && m.sleepConf().suspendState() == "") {
+		// SuspendState= named nothing but "disk", which finish drops:
+		// systemd's "No sleep states configured", not PID 1's default.
+		return dbus.NewError("org.freedesktop.login1.SleepVerbNotSupported",
+			[]any{fmt.Sprintf("No sleep states configured for %s", v.method)})
+	}
 	in := m.inhibitors.blockedBy("sleep")
 	if v.caller != nil && in != nil {
 		var strong bool
