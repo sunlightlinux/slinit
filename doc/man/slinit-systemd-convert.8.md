@@ -274,7 +274,8 @@ suffix stripped.
     the dash-prefix and template forms, and *service.d*), highest priority
     first; repeat it for several. Without it the unit's own directory is
     searched first, then */etc/systemd/system*, */run/systemd/system*,
-    */usr/lib/systemd/system* and */lib/systemd/system*. Drop-ins apply on
+    */usr/lib/systemd/system* and */lib/systemd/system*, or with
+    **-user** the user unit directories. Drop-ins apply on
     top of the unit as systemd applies them: a file in a higher-priority
     directory replaces one of the same name in a lower one, a symlink to
     */dev/null* masks it, and the files are read in the order of their
@@ -282,6 +283,24 @@ suffix stripped.
 
 **-no-dropins**
 :   Convert the unit file alone, ignoring its drop-ins.
+
+**-user** (since 4.14.0)
+:   Convert for the calling user's instance (**slinit -u**), as
+    **systemd \--user** reads the unit: drop-ins and the service's
+    socket, timer and path units are searched in the user unit
+    directories (*~/.config/systemd/user* ... */usr/lib/systemd/user*,
+    the order **slinit**(8) gives under *User instances*); **%t**,
+    **%S**, **%C**, **%L**, **%E** are the caller's *$XDG_RUNTIME_DIR*,
+    *$XDG_STATE_HOME*, *$XDG_CACHE_HOME*, *$XDG_STATE_HOME/log* and
+    *$XDG_CONFIG_HOME*, and **%h**, **%s**, **%u**, **%U**, **%g**,
+    **%G**, **%D** the caller's home, shell, name, UID, group, GID and
+    *$XDG_DATA_HOME*; **User=** and **Group=** naming the caller are
+    left out and another user refuses the unit, as does
+    **DynamicUser=yes**; and a unit without **WorkingDirectory=** runs
+    in the home directory. The values are written into the output, so
+    it is for the caller's own *~/.config/slinit.d*. Without **-user**,
+    a unit from a *systemd/user* directory is converted for the system
+    instance with a warning saying so.
 
 **\--version** (since 3.7.0)
 :   Print the version and exit. Recognised only as the sole argument.
@@ -299,6 +318,11 @@ staging area for review:
     mkdir /tmp/staging
     slinit-systemd-convert --output-dir=/tmp/staging \
       --verbose /usr/lib/systemd/system/*.service
+
+Convert a user unit for your own user instance:
+
+    slinit-systemd-convert --user /usr/lib/systemd/user/pipewire.service \
+        > ~/.config/slinit.d/pipewire
 
 Preview a bulk conversion:
 

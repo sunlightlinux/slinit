@@ -51,6 +51,11 @@ The linter performs four passes over the loaded service graph:
     *$XDG_RUNTIME_DIR/slinit.d* when that is set, then the
     system-wide user-mode dirs under */etc/slinit.d/user*,
     */usr/lib/slinit.d/user*, */usr/local/lib/slinit.d/user*.
+    A name with no description resolves, as in **slinit -u**, to a
+    user unit (*~/.config/systemd/user* ... */usr/lib/systemd/user*),
+    never a system unit or an init.d script, read with the user's
+    specifiers (since 4.14.0; before, **-u** checked against the
+    system units).
 
 **-n**, **--online**
 :   Online mode. Connect to the running daemon, retrieve its current

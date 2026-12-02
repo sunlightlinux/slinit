@@ -26,6 +26,23 @@ verified with `git tag -v`.
 
 ### Added
 
+- **User units for user instances.** `slinit -u` now loads the systemd
+  units packages ship for the user manager (pipewire, wireplumber,
+  gpg-agent, dbus-broker, xdg-desktop-portal ...), from systemd's user
+  unit search path: `~/.config/systemd/user`, `$XDG_CONFIG_DIRS`,
+  `/etc/systemd/user`, `$XDG_RUNTIME_DIR/systemd/user`,
+  `/run/systemd/user`, `~/.local/share/systemd/user`, `$XDG_DATA_DIRS`,
+  `/usr/local/lib/systemd/user`, `/usr/lib/systemd/user`. Their units
+  read as `systemd --user` reads them: `%t %S %C %L %E` are
+  `$XDG_RUNTIME_DIR`, `~/.local/state`, `~/.cache`, `~/.local/state/log`
+  and `~/.config` (their XDG variables when set), `%h %s %u %U %g %G %D`
+  the user's own; `User=`/`Group=` naming the user are left out and
+  another user, or `DynamicUser=yes`, refuses the unit; a unit without
+  `WorkingDirectory=` runs in the home directory;
+  `WantedBy=default.target` points at `slinitctl --user enable`.
+  `slinit-check --user` and `slinitctl --user cat` read units the same
+  way, and `slinit-systemd-convert --user` converts for the caller's
+  user instance.
 - **`slinitctl log-level [LEVEL]`** prints the running daemon's log
   level, or changes it (systemd's `systemctl log-level`), over a new
   additive control command, `CmdLogLevel` (opcode 70). Getting debug
@@ -169,6 +186,19 @@ verified with `git tag -v`.
   now templates built into `slinitctl`; their command lists come from
   its command table and their descriptions from `--help`, and a test
   fails when `completions/` is not what `slinitctl completion` prints.
+- **A user instance resolved names against the system's units.**
+  `slinit -u` searched `/etc/systemd/system`, `/usr/lib/systemd/system` and the
+  init.d directories, as PID 1 does, so a name with no description of
+  its own ran a system service (or init script) unprivileged under the
+  user's name, and specifiers in it meant the system's (`%t` was `/run`).
+  It now searches the user unit directories only. `slinit-check -u` had
+  the same search.
+
+- **`runtime-directory` and its siblings in a user instance were made
+  under `/run`, `/var/lib`, `/var/cache`, `/var/log` and `/etc`**, which
+  a user cannot write, so the start failed. They are made under the
+  user's XDG directories, as systemd's user manager makes them; one whose
+  root is unknown (no `$XDG_RUNTIME_DIR`) refuses the load.
 
 - **systemd socket units: `%n` named the service, and `Listen*=` took no
   specifiers.** In a `.socket` unit `%n` is the socket unit's own name;

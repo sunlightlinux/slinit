@@ -1085,6 +1085,9 @@ the service's process group, systemctl's *\--kill-whom=all*;
     worked out from the default unit directories and the unit's own;
     the daemon searches only those that existed when it started, so a
     drop-in directory created later can show here before it applies.
+    For a user instance those are the user unit directories, and the
+    unit reads as **slinit -u** reads it, with the user's specifiers
+    (since 4.14.0).
 
 **switch-root** *NEWROOT* [*INIT*]
 :   Transition from an initramfs to the real root filesystem.

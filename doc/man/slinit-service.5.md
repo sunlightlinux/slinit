@@ -1825,6 +1825,15 @@ directory (parents included) before the service starts, sets its mode,
 and — when **run-as** is set — chowns it to that user/group. A creation
 failure fails the start.
 
+The roots below are the system instance's. In a user instance
+(**slinit -u**, since 4.14.0) they are the user's, as in systemd's user
+manager: *$XDG_RUNTIME_DIR*, *$XDG_STATE_HOME* (*~/.local/state*),
+*$XDG_CACHE_HOME* (*~/.cache*), *$XDG_STATE_HOME/log* and
+*$XDG_CONFIG_HOME* (*~/.config*). A setting whose root the instance does
+not have (**runtime-directory** without *$XDG_RUNTIME_DIR*) refuses the
+load; until 4.14.0 a user instance tried */run* and the others and
+failed the start.
+
 **runtime-directory**=*name*...
 :   Created under */run*. **Removed when the service stops** (subject
     to **runtime-directory-preserve**).

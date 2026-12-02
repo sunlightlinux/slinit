@@ -118,6 +118,20 @@ is translated in memory — nothing is written to disk.
 slinitctl start nginx          # finds /etc/systemd/system/nginx.service
 ```
 
+A user instance (`slinit -u`) resolves names against the user units
+instead, as `systemd --user` does: `~/.config/systemd/user`,
+`/etc/systemd/user`, `$XDG_RUNTIME_DIR/systemd/user`, `/run/systemd/user`,
+`~/.local/share/systemd/user` and `/usr/lib/systemd/user` (since 4.14.0;
+before, it found the system's units and never the user ones). There `%t`
+is `$XDG_RUNTIME_DIR`, `%h` your home, `RuntimeDirectory=` lands under
+`$XDG_RUNTIME_DIR` and `StateDirectory=` under `~/.local/state`, and a
+`User=` naming someone else refuses the unit. See slinit(8), *User
+instances*.
+
+```sh
+slinitctl --user start pipewire   # finds /usr/lib/systemd/user/pipewire.service
+```
+
 Both spellings work: `nginx` and `nginx.service`. A native description in
 `/etc/slinit.d` always wins, so migrating one service at a time is safe.
 Only `.service` loads; targets are not units slinit pretends to
@@ -158,7 +172,8 @@ the notes. The common ones:
   reported as warnings so you know the hardening is not there; so are
   the forms of the sandbox directives slinit cannot express (a `+` path,
   a `%` specifier other than `%%`, `%n`, `%N`, `%p`, `%i`, `%t`, `%S`,
-  `%C`, `%L`, `%E` and `%v`, which are expanded).
+  `%C`, `%L`, `%E` and `%v`, which are expanded; in a user instance
+  `%h`, `%s`, `%u`, `%U`, `%g`, `%G` and `%D` are expanded too).
 - **An empty `CapabilityBoundingSet=`** cannot be expressed either, and
   refuses the unit: it would run with every capability. Remove the
   line, or write a native description, if that is acceptable.

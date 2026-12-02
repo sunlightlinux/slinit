@@ -86,7 +86,11 @@ long options may be written with one or two leading dashes.
     is not PID 1 and neither **\--system** nor **\--container** is
     given. The socket goes to *$XDG_RUNTIME_DIR/slinitctl* (or
     *$HOME/.slinitctl*) and the default service directories shift to
-    user-scope paths.
+    user-scope paths. systemd units come from the user unit
+    directories, never the system's, and read as systemd's user
+    manager reads them; the *\*-directory* settings are made under the
+    user's XDG directories (see *User instances* under **FOREIGN
+    SERVICE FORMATS**).
 
 **-o**, **\--container**
 :   Container mode, for PID 1 inside Docker, LXC, Podman and similar.
@@ -596,7 +600,9 @@ SysV/LSB init scripts under the *init.d* directories, then systemd
 *.service* units under */etc/systemd/system*,
 */run/systemd/system*, */usr/lib/systemd/system* and
 */lib/systemd/system*, searched in that order so an administrator's
-override in */etc* beats the packaged unit. A unit masked the way
+override in */etc* beats the packaged unit. That is the system
+instance; a user instance searches the user unit directories and no
+init.d scripts (*User instances*, below). A unit masked the way
 **systemctl mask** does it, a symlink to */dev/null* or an empty file,
 ends the search: the name does not load, and a *Wants=* naming it is
 left out.
@@ -735,6 +741,50 @@ directive. Use **slinit-systemd-convert**(8) to see the same notes on
 a terminal, and to produce an editable slinit file when a unit needs
 hand-finishing. Both paths share one translation, so a unit runs the
 same whether loaded directly or converted first.
+
+### User instances
+
+A user instance (**slinit -u**) reads user units, as **systemd \--user**
+does (since 4.14.0). Until then it searched the system unit directories,
+so a name resolved to */usr/lib/systemd/system* and a system service ran
+under the user's name, while the user units packages ship (pipewire,
+wireplumber, gpg-agent, dbus-broker, xdg-desktop-portal ...) were never
+found. The search path is systemd's **User Unit Search Path**, highest
+priority first, each directory only if it exists:
+*$XDG_CONFIG_HOME/systemd/user* (*~/.config/systemd/user*),
+*$XDG_CONFIG_DIRS/systemd/user* (*/etc/xdg/systemd/user*),
+*/etc/systemd/user*, *$XDG_RUNTIME_DIR/systemd/user*,
+*/run/systemd/user*, *$XDG_DATA_HOME/systemd/user*
+(*~/.local/share/systemd/user*), *$XDG_DATA_DIRS/systemd/user*
+(*/usr/local/share*, */usr/share*), */usr/local/lib/systemd/user* and
+*/usr/lib/systemd/user*. Drop-ins and a service's socket, timer and
+path units come from the same directories. A user instance has no
+init.d fallback: an init.d script is a system service.
+
+The unit is translated as the user manager translates it:
+
+- **%t**, **%S**, **%C**, **%L**, **%E** are *$XDG_RUNTIME_DIR*,
+  *$XDG_STATE_HOME* (*~/.local/state*), *$XDG_CACHE_HOME* (*~/.cache*),
+  *$XDG_STATE_HOME/log* and *$XDG_CONFIG_HOME* (*~/.config*), and
+  **%h**, **%s**, **%u**, **%U**, **%g**, **%G**, **%D** the user's home,
+  shell, name, UID, group, GID and *$XDG_DATA_HOME*. An XDG variable
+  counts only when it is an absolute path. Without *$XDG_RUNTIME_DIR*
+  **%t** is left as written, with a warning.
+- **runtime-directory**, **state-directory**, **cache-directory**,
+  **logs-directory** and **configuration-directory**, of a unit's
+  **RuntimeDirectory=** and the like as of a native description, are
+  made under those same roots; one whose root the instance does not
+  have (*runtime-directory* without *$XDG_RUNTIME_DIR*) refuses the
+  load.
+- **User=** and **Group=** naming the instance's own user and primary
+  group are left out with a note; another user or group refuses the
+  unit, which systemd's user manager could not start either.
+  **DynamicUser=yes** refuses it, as systemd does.
+- A unit without **WorkingDirectory=** runs in the home directory,
+  when it exists; **WorkingDirectory=~** is the home directory.
+- **WantedBy=default.target** is the user instance's boot service, as
+  **WantedBy=multi-user.target** is the system's:
+  **slinitctl \--user enable** *NAME* adds it there.
 
 ## RUNNING AS SYSTEM MANAGER / PID 1
 
@@ -1001,6 +1051,14 @@ on the console:
 :   Default service description directories for user mode. The
     runtime one (only when *XDG_RUNTIME_DIR* is set) is where
     **slinitctl --user run** writes transient services.
+
+*/etc/systemd/system*, */run/systemd/system*, */usr/lib/systemd/system*, */lib/systemd/system*
+:   systemd units the system instance loads directly, in this order.
+
+*~/.config/systemd/user*, */etc/systemd/user*, *$XDG_RUNTIME_DIR/systemd/user*, */run/systemd/user*, *~/.local/share/systemd/user*, */usr/local/lib/systemd/user*, */usr/lib/systemd/user*
+:   systemd units a user instance loads directly (since 4.14.0; the
+    full order, with the *$XDG_CONFIG_DIRS* and *$XDG_DATA_DIRS* ones,
+    is under *User instances*).
 
 */etc/slinit.conf.d*
 :   Default conf.d overlay directory. Files dropped here override
