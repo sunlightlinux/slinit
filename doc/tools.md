@@ -2,7 +2,9 @@
 
 Besides the daemon (`slinit`) and its control CLI (`slinitctl`), slinit
 ships 59 tools: 58 Go binaries and `slinit-resource`, a shell OCF
-resource agent. `go build ./...` builds the 58 Go ones.
+resource agent. `go build -o bin/ ./cmd/...` builds all 60 Go binaries
+(these 58, `slinit` and `slinitctl`) into `bin/`; `go build ./...` alone
+only compiles them.
 
 Each tool has a man page under [doc/man](man), which is the
 authoritative reference. This document is an overview: what each tool

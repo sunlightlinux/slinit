@@ -47,9 +47,17 @@ session and seat management, and the `timedate1`, `hostname1` and
 ## Install
 
 ```bash
-go build ./...          # the daemon, slinitctl and 58 companion tools
-make -C lib/slinit-mlock install   # libslinit-mlock.so, needed for `mlockall =`
+go build -o bin/ ./cmd/...         # the daemon, slinitctl and 58 companion tools, into bin/
+make -C lib/slinit-mlock install   # libslinit-mlock.so into /usr/lib/slinit, needed for `mlockall =`
+make -C doc/man install            # the man pages, under /usr/local/share/man
 ```
+
+`go build ./...` on its own only compiles: given several packages, Go
+discards the binaries. Release builds also stamp the version, which
+`--version` otherwise reports as `dev`:
+`go build -ldflags "-X main.version=4.13.0" -o bin/ ./cmd/...`.
+Shell completions for `slinitctl` are in [completions/](completions), or
+printed by `slinitctl completion bash|zsh|fish`.
 
 Three binaries matter most:
 
@@ -58,6 +66,10 @@ Three binaries matter most:
 | `slinit` | The daemon — PID 1, system manager, or user manager |
 | `slinitctl` | The control CLI (around 90 verbs, aliases included) |
 | `slinit-runner` | Post-fork exec wrapper; **required** by any service using LSM, seccomp or `restrict-*` (and, with `libslinit-mlock.so` from `lib/slinit-mlock`, by `mlockall`) |
+
+slinit looks for `slinit-runner` (and `slinit-inetd`) in its own
+directory first, then in `PATH`, then in `/usr/sbin`, `/sbin` and
+`/usr/local/sbin`, so install them alongside `slinit`.
 
 The rest are linters, converters from other init systems, drop-in
 clones of OpenRC and systemd utilities, the journal pipeline and the
@@ -342,7 +354,7 @@ it escalates the shutdown instead.
 ## Testing
 
 ```bash
-go test ./...                             # ~4800 unit tests and 35 benchmarks
+go test ./...                             # ~4850 unit tests and 35 benchmarks
 ./tests/functional/run-tests.sh           # 371 cases, each in its own QEMU VM
 ./tests/functional/selftest.sh            # checks the harness can still fail a case
 ./tests/container/run.sh                  # 36 cases with slinit as a container's PID 1
