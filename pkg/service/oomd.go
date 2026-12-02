@@ -286,35 +286,51 @@ func (m *oomMonitor) swapTick(set *ServiceSet, entries []*oomEntry, now time.Tim
 // instance, and records why on the service. The service's process
 // exits are what stop it; its restart policy then applies.
 func (m *oomMonitor) kill(set *ServiceSet, e *oomEntry, now time.Time, why string) bool {
-	set.queueMu.Lock()
-	if !m.current(e) || e.rec.state.Load() != StateStarted {
-		set.queueMu.Unlock()
+	// Each locked section is a function with a deferred unlock: loop's
+	// recover keeps a panic in here from taking PID 1 down, which would
+	// be no help with queueMu left locked and every start and stop
+	// waiting on it for good.
+	sr := e.rec
+	var err error
+	if !func() bool {
+		set.queueMu.Lock()
+		defer set.queueMu.Unlock()
+		if !m.current(e) || sr.state.Load() != StateStarted {
+			return false
+		}
+		e.killed = true
+		sr.managedOOMKills++
+		sr.managedOOMLast = now
+		sr.managedOOMLastDetail = why
+		logWarn(set.logger, "Service '%s': killed by the managed-oom monitor: %s", e.name, why)
+		err = writeCgroupKill(e.cgPath)
+		return true
+	}() {
 		return false
 	}
-	e.killed = true
-	sr := e.rec
-	sr.managedOOMKills++
-	sr.managedOOMLast = now
-	sr.managedOOMLastDetail = why
-	logWarn(set.logger, "Service '%s': killed by the managed-oom monitor: %s", e.name, why)
-	err := writeCgroupKill(e.cgPath)
-	set.queueMu.Unlock()
 	if err == nil {
 		return true
 	}
 	set.logger.Info("Service '%s': cgroup.kill: %v; signalling the cgroup's processes instead", e.name, err)
 	for i := 0; i < oomdKillRounds; i++ {
-		set.queueMu.Lock()
-		// Stop at a new instance: one being started, or started and
-		// registered anew. STOPPING and STOPPED are still this one's
-		// leftovers.
-		st := sr.state.Load()
-		if st == StateStarting || (st == StateStarted && !m.current(e)) {
-			set.queueMu.Unlock()
+		var n int
+		var kerr error
+		newInstance := func() bool {
+			set.queueMu.Lock()
+			defer set.queueMu.Unlock()
+			// Stop at a new instance: one being started, or started and
+			// registered anew. STOPPING and STOPPED are still this one's
+			// leftovers.
+			st := sr.state.Load()
+			if st == StateStarting || (st == StateStarted && !m.current(e)) {
+				return true
+			}
+			n, kerr = sigkillCgroupProcs(e.cgPath)
+			return false
+		}()
+		if newInstance {
 			break
 		}
-		n, kerr := sigkillCgroupProcs(e.cgPath)
-		set.queueMu.Unlock()
 		if kerr != nil {
 			set.logger.Error("Service '%s': managed-oom kill: %v", e.name, kerr)
 		}
