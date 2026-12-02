@@ -1,6 +1,4 @@
-% SLINIT-LOGINCTL(1) slinit | Sunlight Linux
-% Ionut Nechita
-% 2026-11-28
+% SLINIT-LOGINCTL 1 "2026-11-28" "slinit" "Sunlight Linux"
 
 # NAME
 
@@ -227,3 +225,7 @@ options cannot be parsed.
 **slinit-timedatectl**(1), **slinit-localectl**(1)
 
 *loginctl*(1) from systemd is the reference.
+
+# AUTHORS
+
+Ionut Nechita and contributors. slinit is licensed under Apache 2.0.

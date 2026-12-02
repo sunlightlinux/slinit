@@ -1,6 +1,4 @@
-% SLINIT-TIMEDATECTL(1) slinit | Sunlight Linux
-% Ionut Nechita
-% 2026-08-09
+% SLINIT-TIMEDATECTL 1 "2026-08-09" "slinit" "Sunlight Linux"
 
 # NAME
 
@@ -211,3 +209,7 @@ slinit-timedatectl is a byte-for-byte independent implementation of
 the systemd **timedatectl**(1) CLI, written in Go, with zero D-Bus
 dependency. It shares no code with systemd's **timedated**; it shares
 its code with **slinit-timedated**(8).
+
+# AUTHORS
+
+Ionut Nechita and contributors. slinit is licensed under Apache 2.0.

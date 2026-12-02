@@ -1,6 +1,4 @@
-% SLINIT-BINFMT(8) slinit | Sunlight Linux
-% Ionut Nechita
-% 2026-07-21
+% SLINIT-BINFMT 8 "2026-07-21" "slinit" "Sunlight Linux"
 
 # NAME
 
@@ -121,3 +119,7 @@ slinit-binfmt --unregister
 
 **binfmt.d**(5), **binfmt_misc**(8) (kernel documentation),
 **systemd-binfmt**(1), **slinit**(8).
+
+# AUTHORS
+
+Ionut Nechita and contributors. slinit is licensed under Apache 2.0.

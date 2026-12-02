@@ -1,6 +1,4 @@
-% SLINIT-COREDUMP(8) slinit | Sunlight Linux
-% Ionut Nechita
-% 2026-11-29
+% SLINIT-COREDUMP 8 "2026-11-29" "slinit" "Sunlight Linux"
 
 # NAME
 
@@ -263,3 +261,7 @@ when the arguments are wrong or the run timed out.
 **slinit-coredumpctl**(1), **slinit-service**(5), **slinit**(8),
 **core**(5), **sysctl.d**(5), **systemd-coredump**(8),
 **coredump.conf**(5)
+
+# AUTHORS
+
+Ionut Nechita and contributors. slinit is licensed under Apache 2.0.

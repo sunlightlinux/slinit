@@ -1,6 +1,4 @@
-% SLINIT-SYSTEMD-CONVERT(8) slinit | Sunlight Linux
-% Ionut Nechita
-% 2026-09-08
+% SLINIT-SYSTEMD-CONVERT 8 "2026-09-08" "slinit" "Sunlight Linux"
 
 # NAME
 
@@ -310,3 +308,7 @@ Preview a bulk conversion:
 **slinit-service**(5), **slinit-openrc-convert**(8),
 **slinit-runit-convert**(8), **slinit-check**(8),
 **slinit-runner**(8), **systemd.service**(5)
+
+# AUTHORS
+
+Ionut Nechita and contributors. slinit is licensed under Apache 2.0.

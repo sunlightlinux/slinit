@@ -1,6 +1,4 @@
-% SLINITCTL(8) slinit | Sunlight Linux
-% Ionut Nechita
-% 2026-07-20
+% SLINITCTL 8 "2026-07-20" "slinit" "Sunlight Linux"
 
 ## NAME
 
@@ -1094,3 +1092,7 @@ Inspect the dependency graph as DOT:
 
 **slinit**(8), **slinit-service**(5), **slinit-monitor**(8),
 **slinit-shutdown**(8).
+
+## AUTHORS
+
+Ionut Nechita and contributors. slinit is licensed under Apache 2.0.

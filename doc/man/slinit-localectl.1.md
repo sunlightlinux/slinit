@@ -1,6 +1,4 @@
-% SLINIT-LOCALECTL(1) slinit | Sunlight Linux
-% Ionut Nechita
-% 2026-11-18
+% SLINIT-LOCALECTL 1 "2026-11-18" "slinit" "Sunlight Linux"
 
 # NAME
 
@@ -78,3 +76,7 @@ slinit-services' boot script loads, and loads the keymap at once.
 
 **slinit-localed**(8), **slinit-hostnamectl**(1),
 **slinit-timedatectl**(1), **locale.conf**(5), **vconsole.conf**(5)
+
+# AUTHORS
+
+Ionut Nechita and contributors. slinit is licensed under Apache 2.0.

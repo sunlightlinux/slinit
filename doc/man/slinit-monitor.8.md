@@ -1,6 +1,4 @@
-% SLINIT-MONITOR(8) slinit | Sunlight Linux
-% Ionut Nechita
-% 2026-07-21
+% SLINIT-MONITOR 8 "2026-07-21" "slinit" "Sunlight Linux"
 
 # NAME
 

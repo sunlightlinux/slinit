@@ -1,6 +1,4 @@
-% SLINIT-SUPERVISE-DAEMON(8) slinit | Sunlight Linux
-% Ionut Nechita
-% 2026-07-21
+% SLINIT-SUPERVISE-DAEMON 8 "2026-07-21" "slinit" "Sunlight Linux"
 
 # NAME
 
@@ -277,3 +275,7 @@ slinit-supervise-daemon nginx --stop \\
 
 **slinit**(8), **slinit-service**(5), **slinit-start-stop-daemon**(8),
 **supervise-daemon**(8) (OpenRC).
+
+# AUTHORS
+
+Ionut Nechita and contributors. slinit is licensed under Apache 2.0.

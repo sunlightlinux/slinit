@@ -1,6 +1,4 @@
-% SLINIT-RESOURCE(7) slinit | Sunlight Linux
-% Ionut Nechita
-% 2026-07-20
+% SLINIT-RESOURCE 7 "2026-07-20" "slinit" "Sunlight Linux"
 
 ## NAME
 

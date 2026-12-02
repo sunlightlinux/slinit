@@ -1,6 +1,4 @@
-% SLINIT-TMPFILES(8) slinit | Sunlight Linux
-% Ionut Nechita
-% 2026-07-18
+% SLINIT-TMPFILES 8 "2026-07-18" "slinit" "Sunlight Linux"
 
 # NAME
 
@@ -326,3 +324,7 @@ Apply everything under an alternate tree (staging):
 **slinit**(8), **slinit-sysusers**(8), **slinit-checkpath**(8),
 **tmpfiles.d**(5), **systemd-tmpfiles**(8) — the systemd
 counterpart this is modelled after.
+
+# AUTHORS
+
+Ionut Nechita and contributors. slinit is licensed under Apache 2.0.

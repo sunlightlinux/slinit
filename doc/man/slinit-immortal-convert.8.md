@@ -1,6 +1,4 @@
-% SLINIT-IMMORTAL-CONVERT(8) slinit | Sunlight Linux
-% Ionut Nechita
-% 2026-10-10
+% SLINIT-IMMORTAL-CONVERT 8 "2026-10-10" "slinit" "Sunlight Linux"
 
 # NAME
 
@@ -161,3 +159,7 @@ systems share, and **slinit-check**(8) is what catches the rest:
 **slinit-service**(5), **slinit-runit-convert**(8),
 **slinit-openrc-convert**(8), **slinit-systemd-convert**(8),
 **slinit-sysvinit-convert**(8), **slinit-check**(8)
+
+# AUTHORS
+
+Ionut Nechita and contributors. slinit is licensed under Apache 2.0.

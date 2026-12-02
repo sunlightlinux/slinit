@@ -1,6 +1,4 @@
-% SLINIT-START-STOP-DAEMON(8) slinit | Sunlight Linux
-% Ionut Nechita
-% 2026-07-21
+% SLINIT-START-STOP-DAEMON 8 "2026-07-21" "slinit" "Sunlight Linux"
 
 # NAME
 
@@ -337,3 +335,7 @@ slinit-start-stop-daemon --status --pidfile /run/nginx.pid
 
 **slinit**(8), **slinit-service**(5), **slinit-nuke**(8),
 **start-stop-daemon**(8) (Debian).
+
+# AUTHORS
+
+Ionut Nechita and contributors. slinit is licensed under Apache 2.0.

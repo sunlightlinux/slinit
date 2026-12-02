@@ -1,6 +1,4 @@
-% SLINIT-HOSTNAMECTL(1) slinit | Sunlight Linux
-% Ionut Nechita
-% 2026-08-09
+% SLINIT-HOSTNAMECTL 1 "2026-08-09" "slinit" "Sunlight Linux"
 
 # NAME
 
@@ -212,3 +210,7 @@ slinit-hostnamectl is a byte-for-byte independent implementation of
 the systemd **hostnamectl**(1) CLI, written in Go, with zero D-Bus
 dependency. It shares no code with systemd's **systemd-hostnamed**;
 it shares its code with **slinit-hostnamed**(8).
+
+# AUTHORS
+
+Ionut Nechita and contributors. slinit is licensed under Apache 2.0.

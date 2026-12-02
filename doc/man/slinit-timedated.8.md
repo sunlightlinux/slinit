@@ -1,6 +1,4 @@
-% SLINIT-TIMEDATED(8) slinit | Sunlight Linux
-% Ionut Nechita
-% 2026-11-18
+% SLINIT-TIMEDATED 8 "2026-11-18" "slinit" "Sunlight Linux"
 
 # NAME
 
@@ -148,3 +146,7 @@ is already owned.
 
 **slinit-timedatectl**(1), **slinit-hostnamectl**(1),
 **slinit-logind**(8), **polkit**(8), **hwclock**(8)
+
+# AUTHORS
+
+Ionut Nechita and contributors. slinit is licensed under Apache 2.0.

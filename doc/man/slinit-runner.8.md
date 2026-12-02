@@ -1,6 +1,4 @@
-% SLINIT-RUNNER(8) slinit | Sunlight Linux
-% Ionut Nechita
-% 2026-07-20
+% SLINIT-RUNNER 8 "2026-07-20" "slinit" "Sunlight Linux"
 
 ## NAME
 

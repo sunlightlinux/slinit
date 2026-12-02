@@ -1,6 +1,4 @@
-% SLINIT-KILLALL5(8) slinit | Sunlight Linux
-% Ionut Nechita
-% 2026-10-02
+% SLINIT-KILLALL5 8 "2026-10-02" "slinit" "Sunlight Linux"
 
 # NAME
 
@@ -118,3 +116,7 @@ Spare a database that is mid-checkpoint along with its helper:
 
 **slinit-nuke**(8), **slinit**(8), **slinitctl**(8), **killall5**(8),
 **pidof**(8)
+
+# AUTHORS
+
+Ionut Nechita and contributors. slinit is licensed under Apache 2.0.

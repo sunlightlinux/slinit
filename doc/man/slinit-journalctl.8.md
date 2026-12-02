@@ -1,6 +1,4 @@
-% SLINIT-JOURNALCTL(8) slinit | Sunlight Linux
-% Ionut Nechita
-% 2026-09-08
+% SLINIT-JOURNALCTL 8 "2026-09-08" "slinit" "Sunlight Linux"
 
 # NAME
 
@@ -521,3 +519,7 @@ Query a rescue image:
 **slinit-journald**(8), **slinit-journal-migrate**(8),
 **slinit**(8), **slinit-service**(5), **slinit-machinectl**(8),
 **journalctl**(1) (systemd's, for the 65-flag parity project)
+
+# AUTHORS
+
+Ionut Nechita and contributors. slinit is licensed under Apache 2.0.

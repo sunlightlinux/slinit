@@ -1,6 +1,4 @@
-% SLINIT-SYSVINIT-CONVERT(8) slinit | Sunlight Linux
-% Ionut Nechita
-% 2026-10-02
+% SLINIT-SYSVINIT-CONVERT 8 "2026-10-02" "slinit" "Sunlight Linux"
 
 # NAME
 
@@ -215,3 +213,7 @@ Read the generated files without writing them:
 **slinit-openrc-convert**(8), **slinit-runit-convert**(8),
 **slinit-systemd-convert**(8), **rc-update**(8), **inittab**(5),
 **busybox**(1)
+
+# AUTHORS
+
+Ionut Nechita and contributors. slinit is licensed under Apache 2.0.

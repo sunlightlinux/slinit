@@ -1,6 +1,4 @@
-% SLINIT-JOURNALD(8) slinit | Sunlight Linux
-% Ionut Nechita
-% 2026-09-08
+% SLINIT-JOURNALD 8 "2026-09-08" "slinit" "Sunlight Linux"
 
 # NAME
 
@@ -233,3 +231,7 @@ Dry-run to a terminal for debugging:
 
 The on-disk binary format is described in the source tree, in the
 package documentation of *pkg/journalbin/format.go*.
+
+# AUTHORS
+
+Ionut Nechita and contributors. slinit is licensed under Apache 2.0.

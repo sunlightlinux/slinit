@@ -1,6 +1,4 @@
-% SLINIT-MACHINECTL(8) slinit | Sunlight Linux
-% Ionut Nechita
-% 2026-09-08
+% SLINIT-MACHINECTL 8 "2026-09-08" "slinit" "Sunlight Linux"
 
 # NAME
 
@@ -146,3 +144,7 @@ Feed a registry entry into a script:
 
 **slinit-nspawn**(8), **slinit-journalctl**(8), **slinitctl**(8),
 **slinit**(8)
+
+# AUTHORS
+
+Ionut Nechita and contributors. slinit is licensed under Apache 2.0.

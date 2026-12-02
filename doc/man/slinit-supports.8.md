@@ -1,6 +1,4 @@
-% SLINIT-SUPPORTS(8) slinit | Sunlight Linux
-% Ionut Nechita
-% 2026-09-08
+% SLINIT-SUPPORTS 8 "2026-09-08" "slinit" "Sunlight Linux"
 
 # NAME
 
@@ -133,3 +131,7 @@ regressions or additions in a release-candidate:
 
 The compiled feature inventory this tool emits is checked into
 *doc/features.md* in the source tree and refreshed on every release.
+
+# AUTHORS
+
+Ionut Nechita and contributors. slinit is licensed under Apache 2.0.

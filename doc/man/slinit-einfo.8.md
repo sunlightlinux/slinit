@@ -1,6 +1,4 @@
-% SLINIT-EINFO(8) slinit | Sunlight Linux
-% Ionut Nechita
-% 2026-07-21
+% SLINIT-EINFO 8 "2026-07-21" "slinit" "Sunlight Linux"
 
 # NAME
 
@@ -178,3 +176,7 @@ esyslog daemon.warning myservice "config file was regenerated"
 
 **einfo**(1) (OpenRC), **syslog**(3), **slinit**(8),
 **slinit-fstabinfo**(8), **slinit-mountinfo**(8).
+
+# AUTHORS
+
+Ionut Nechita and contributors. slinit is licensed under Apache 2.0.

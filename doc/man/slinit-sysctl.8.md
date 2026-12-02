@@ -1,6 +1,4 @@
-% SLINIT-SYSCTL(8) slinit | Sunlight Linux
-% Ionut Nechita
-% 2026-07-21
+% SLINIT-SYSCTL 8 "2026-07-21" "slinit" "Sunlight Linux"
 
 # NAME
 
@@ -154,3 +152,7 @@ slinit-sysctl --strict --verbose
 
 **sysctl**(8), **sysctl.conf**(5), **sysctl.d**(5), **proc**(5),
 **systemd-sysctl**(1), **slinit**(8), **slinit-binfmt**(8).
+
+# AUTHORS
+
+Ionut Nechita and contributors. slinit is licensed under Apache 2.0.

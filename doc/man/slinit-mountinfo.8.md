@@ -1,6 +1,4 @@
-% SLINIT-MOUNTINFO(8) slinit | Sunlight Linux
-% Ionut Nechita
-% 2026-07-21
+% SLINIT-MOUNTINFO 8 "2026-07-21" "slinit" "Sunlight Linux"
 
 # NAME
 
@@ -165,3 +163,7 @@ slinit-mountinfo --node /home
 
 **mount**(8), **proc**(5), **slinit-fstabinfo**(8), **slinit**(8),
 **mountinfo**(8) (OpenRC).
+
+# AUTHORS
+
+Ionut Nechita and contributors. slinit is licensed under Apache 2.0.

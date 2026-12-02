@@ -1,6 +1,4 @@
-% SLINIT-NOTIFY(1) slinit | Sunlight Linux
-% Ionut Nechita
-% 2026-11-28
+% SLINIT-NOTIFY 1 "2026-11-28" "slinit" "Sunlight Linux"
 
 # NAME
 
@@ -96,3 +94,7 @@ reached, an argument is invalid, there is nothing to send, or for
 
 **slinit-service**(5), **slinit**(8), **sd_notify**(3),
 **systemd-notify**(1)
+
+# AUTHORS
+
+Ionut Nechita and contributors. slinit is licensed under Apache 2.0.

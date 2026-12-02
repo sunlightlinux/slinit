@@ -1,6 +1,4 @@
-% SLINIT-SVC-VALUE(1) slinit | Sunlight Linux
-% Ionut Nechita
-% 2026-07-21
+% SLINIT-SVC-VALUE 1 "2026-07-21" "slinit" "Sunlight Linux"
 
 # NAME
 
@@ -123,3 +121,7 @@ service_export DAEMON_UID DAEMON_GID LISTEN_PORT
 
 **value**(1) (OpenRC), **service**(1) (OpenRC),
 **slinit-einfo**(8), **slinit**(8).
+
+# AUTHORS
+
+Ionut Nechita and contributors. slinit is licensed under Apache 2.0.

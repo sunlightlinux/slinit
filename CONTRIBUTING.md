@@ -133,7 +133,11 @@ go test ./...
 - `tests/k8s/` - the same image as a pod on a `kind` cluster (10 cases)
 - `tests/udev/` - the shipped udev rules under eudev (`eudev.sh`)
 - `demo/` - QEMU demo environment
-- `doc/man/` - pandoc-flavored markdown → roff via `go tool md2man`
+- `doc/man/` - man pages in markdown, rendered to roff by go-md2man
+  (`make -C doc/man`, which runs `go tool github.com/cpuguy83/go-md2man/v2`).
+  A page starts with a one-line title, `% NAME SECTION "DATE" "slinit"
+  "Sunlight Linux"`, which becomes the roff `.TH` line, and ends with an
+  AUTHORS section
 
 ## License
 

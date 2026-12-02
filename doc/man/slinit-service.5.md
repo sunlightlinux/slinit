@@ -1,6 +1,4 @@
-% SLINIT-SERVICE(5) slinit | Sunlight Linux
-% Ionut Nechita
-% 2026-07-20
+% SLINIT-SERVICE 5 "2026-07-20" "slinit" "Sunlight Linux"
 
 # NAME
 
@@ -4198,3 +4196,7 @@ reached:
 
 **slinit**(8), **slinitctl**(8), **slinit-check**(8),
 **slinit-monitor**(8).
+
+# AUTHORS
+
+Ionut Nechita and contributors. slinit is licensed under Apache 2.0.

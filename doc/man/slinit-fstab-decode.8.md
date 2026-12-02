@@ -1,6 +1,4 @@
-% SLINIT-FSTAB-DECODE(8) slinit | Sunlight Linux
-% Ionut Nechita
-% 2026-10-02
+% SLINIT-FSTAB-DECODE 8 "2026-10-02" "slinit" "Sunlight Linux"
 
 # NAME
 
@@ -91,3 +89,7 @@ Print the mount points of every VFAT filesystem:
 
 **slinit-fstabinfo**(8), **slinit-mountinfo**(8), **slinit**(8),
 **fstab-decode**(8), **fstab**(5), **umount**(8)
+
+# AUTHORS
+
+Ionut Nechita and contributors. slinit is licensed under Apache 2.0.

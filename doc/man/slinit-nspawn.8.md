@@ -1,6 +1,4 @@
-% SLINIT-NSPAWN(8) slinit | Sunlight Linux
-% Ionut Nechita
-% 2026-09-08
+% SLINIT-NSPAWN 8 "2026-09-08" "slinit" "Sunlight Linux"
 
 # NAME
 
@@ -274,3 +272,7 @@ Stream the container's journal from the host:
 
 The *demo/alpine-nspawn/* directory in the source tree walks
 end-to-end from empty rootfs to running container.
+
+# AUTHORS
+
+Ionut Nechita and contributors. slinit is licensed under Apache 2.0.

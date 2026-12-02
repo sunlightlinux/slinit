@@ -1,6 +1,4 @@
-% SLINIT-DELTA(1) slinit | Sunlight Linux
-% Ionut Nechita
-% 2026-11-30
+% SLINIT-DELTA 1 "2026-11-30" "slinit" "Sunlight Linux"
 
 # NAME
 
@@ -101,3 +99,7 @@ elsewhere is not followed.
 # SEE ALSO
 
 **systemd-delta**(1), **slinit-service**(5), **slinit**(8)
+
+# AUTHORS
+
+Ionut Nechita and contributors. slinit is licensed under Apache 2.0.

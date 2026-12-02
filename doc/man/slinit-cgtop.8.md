@@ -1,6 +1,4 @@
-% SLINIT-CGTOP(8) slinit | Sunlight Linux
-% Ionut Nechita
-% 2026-07-19
+% SLINIT-CGTOP 8 "2026-07-19" "slinit" "Sunlight Linux"
 
 # NAME
 
@@ -115,3 +113,7 @@ cgroups:
 
 **slinit**(8), **slinit-service**(5), **systemd-cgtop**(1),
 **cgroups**(7)
+
+# AUTHORS
+
+Ionut Nechita and contributors. slinit is licensed under Apache 2.0.

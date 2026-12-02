@@ -1,6 +1,4 @@
-% SLINIT-ESCAPE(1) slinit | Sunlight Linux
-% Ionut Nechita
-% 2026-11-30
+% SLINIT-ESCAPE 1 "2026-11-30" "slinit" "Sunlight Linux"
 
 # NAME
 
@@ -95,3 +93,7 @@ into the result.
 # SEE ALSO
 
 **systemd-escape**(1), **slinit-service**(5), **slinit**(8)
+
+# AUTHORS
+
+Ionut Nechita and contributors. slinit is licensed under Apache 2.0.

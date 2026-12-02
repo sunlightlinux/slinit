@@ -1,6 +1,4 @@
-% SLINIT-LOGIND(8) slinit | Sunlight Linux
-% Ionut Nechita
-% 2026-09-24
+% SLINIT-LOGIND 8 "2026-09-24" "slinit" "Sunlight Linux"
 
 # NAME
 
@@ -1264,3 +1262,7 @@ still running and holding *org.freedesktop.login1* with
 
 *org.freedesktop.login1* is defined by systemd; **logind**(8) and
 **org.freedesktop.login1**(5) from that project are the reference.
+
+# AUTHORS
+
+Ionut Nechita and contributors. slinit is licensed under Apache 2.0.

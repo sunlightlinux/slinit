@@ -1,6 +1,4 @@
-% SLINIT-DETECT-VIRT(1) slinit | Sunlight Linux
-% Ionut Nechita
-% 2026-11-29
+% SLINIT-DETECT-VIRT 1 "2026-11-29" "slinit" "Sunlight Linux"
 
 # NAME
 
@@ -77,3 +75,7 @@ tell, or for an invalid argument.
 # SEE ALSO
 
 **slinit-service**(5), **systemd-detect-virt**(1)
+
+# AUTHORS
+
+Ionut Nechita and contributors. slinit is licensed under Apache 2.0.

@@ -1,6 +1,4 @@
-% SLINIT-INHIBIT(1) slinit | Sunlight Linux
-% Ionut Nechita
-% 2026-11-29
+% SLINIT-INHIBIT 1 "2026-11-29" "slinit" "Sunlight Linux"
 
 # NAME
 
@@ -107,3 +105,7 @@ argument is invalid. With **--list**, 0 unless the bus call fails.
 # SEE ALSO
 
 **slinit-logind**(8), **slinit-loginctl**(1), **systemd-inhibit**(1)
+
+# AUTHORS
+
+Ionut Nechita and contributors. slinit is licensed under Apache 2.0.

@@ -1,6 +1,4 @@
-% SLINIT-SHUTDOWN(8) slinit | Sunlight Linux
-% Ionut Nechita
-% 2026-07-21
+% SLINIT-SHUTDOWN 8 "2026-07-21" "slinit" "Sunlight Linux"
 
 # NAME
 

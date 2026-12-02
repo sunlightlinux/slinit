@@ -1,6 +1,4 @@
-% SLINIT-COREDUMPCTL(1) slinit | Sunlight Linux
-% Ionut Nechita
-% 2026-11-29
+% SLINIT-COREDUMPCTL 1 "2026-11-29" "slinit" "Sunlight Linux"
 
 # NAME
 
@@ -166,3 +164,7 @@ Debug the most recent crash:
 # SEE ALSO
 
 **slinit-coredump**(8), **gdb**(1), **coredumpctl**(1), **core**(5)
+
+# AUTHORS
+
+Ionut Nechita and contributors. slinit is licensed under Apache 2.0.

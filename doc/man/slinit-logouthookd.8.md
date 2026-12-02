@@ -1,6 +1,4 @@
-% SLINIT-LOGOUTHOOKD(8) slinit | Sunlight Linux
-% Ionut Nechita
-% 2026-07-13
+% SLINIT-LOGOUTHOOKD 8 "2026-07-13" "slinit" "Sunlight Linux"
 
 # NAME
 
@@ -98,3 +96,7 @@ closed without writing a record.
 **slinit**(8), **utmp**(5), **login**(1),
 **s6-linux-init-logouthookd**(8) — the s6 counterpart this is
 modelled after.
+
+# AUTHORS
+
+Ionut Nechita and contributors. slinit is licensed under Apache 2.0.

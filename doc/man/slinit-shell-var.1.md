@@ -1,6 +1,4 @@
-% SLINIT-SHELL-VAR(1) slinit | Sunlight Linux
-% Ionut Nechita
-% 2026-07-21
+% SLINIT-SHELL-VAR 1 "2026-07-21" "slinit" "Sunlight Linux"
 
 # NAME
 
@@ -54,3 +52,7 @@ a_b c_d
 # SEE ALSO
 
 **shell_var**(1) (OpenRC), **slinit-einfo**(8).
+
+# AUTHORS
+
+Ionut Nechita and contributors. slinit is licensed under Apache 2.0.

@@ -1,6 +1,4 @@
-% SLINIT-GETTY(8) slinit | Sunlight Linux
-% Ionut Nechita
-% 2026-09-11
+% SLINIT-GETTY 8 "2026-09-11" "slinit" "Sunlight Linux"
 
 # NAME
 
@@ -173,3 +171,7 @@ slinit-getty warns when it finds itself in that situation.
 
 **login**(1), **getty**(8), **agetty**(8), **slinit**(8),
 **slinit-service**(5)
+
+# AUTHORS
+
+Ionut Nechita and contributors. slinit is licensed under Apache 2.0.

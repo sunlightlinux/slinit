@@ -1,6 +1,4 @@
-% SLINIT-WATCHDOGD(8) slinit | Sunlight Linux
-% Ionut Nechita
-% 2026-09-11
+% SLINIT-WATCHDOGD 8 "2026-09-11" "slinit" "Sunlight Linux"
 
 # NAME
 
@@ -163,3 +161,7 @@ Hand-off to an external **watchdogd**(8) at runtime:
 
 Kernel-side reference: *Documentation/watchdog/watchdog-api.rst*
 in the Linux source tree.
+
+# AUTHORS
+
+Ionut Nechita and contributors. slinit is licensed under Apache 2.0.

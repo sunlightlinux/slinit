@@ -1,6 +1,4 @@
-% SLINIT-FSTABINFO(8) slinit | Sunlight Linux
-% Ionut Nechita
-% 2026-07-21
+% SLINIT-FSTABINFO 8 "2026-07-21" "slinit" "Sunlight Linux"
 
 # NAME
 
@@ -166,3 +164,7 @@ slinit-fstabinfo --fstype ext4 --remount
 
 **fstab**(5), **mount**(8), **slinit**(8),
 **fstabinfo**(8) (OpenRC).
+
+# AUTHORS
+
+Ionut Nechita and contributors. slinit is licensed under Apache 2.0.
