@@ -429,7 +429,6 @@ func convertSystemdUnit(scope *ManagerScope, abs, name string, unitDirs []string
 	}
 
 	warns := parseSystemdUnit(cfg, string(data), dropins...)
-	warns = append(warns, dropSelfLinkRefs(cfg, unitDirs)...)
 	warns = append(warns, applySystemdSockets(cfg, unitDirs)...)
 	if !accept {
 		warns = append(warns, applySystemdTimer(cfg, unitDirs)...)
@@ -770,44 +769,21 @@ func dropAliasRefs(cfg *SystemdConfig) []SystemdWarning {
 	if len(cfg.aliases) == 0 {
 		return nil
 	}
-	return dropSelfRefs(cfg, func(n string) bool { return slices.Contains(cfg.aliases, n) }, "its Alias=")
-}
-
-// dropSelfLinkRefs leaves out the dependencies naming a unit whose file
-// in the search path is a symbolic link to this unit's own: another
-// name of the same unit (x.service -> y.service, y Requires=x.service),
-// which systemd drops as a dependency on itself and slinit's loader
-// would refuse as a cycle.
-func dropSelfLinkRefs(cfg *SystemdConfig, unitDirs []string) []SystemdWarning {
-	own, err := filepath.EvalSymlinks(cfg.unitPath)
-	if err != nil {
-		return nil
-	}
-	return dropSelfRefs(cfg, func(n string) bool {
-		p := findUnitFile(n+".service", unitDirs)
-		if p == "" {
-			return false
-		}
-		fi, err := os.Lstat(p)
-		if err != nil || fi.Mode()&os.ModeSymlink == 0 {
-			return false
-		}
-		real, err := filepath.EvalSymlinks(p)
-		return err == nil && real == own
-	}, "a symbolic link to its unit file")
-}
-
-// dropSelfRefs leaves out the dependencies and Requisite= on a name
-// isSelf says is this service's own, with a note giving how.
-func dropSelfRefs(cfg *SystemdConfig, isSelf func(string) bool, how string) []SystemdWarning {
 	var warns []SystemdWarning
-	isAlias := isSelf
+	isAlias := func(n string) bool {
+		for _, a := range cfg.aliases {
+			if a == n {
+				return true
+			}
+		}
+		return false
+	}
 	filter := func(key string, refs []string) []string {
 		var out []string
 		for _, r := range refs {
 			if isAlias(r) {
 				warns = append(warns, SystemdWarning{"NOTE", fmt.Sprintf(
-					"%s %s dropped — it names this service itself, through %s", key, r, how)})
+					"%s %s dropped — it names this service itself, through its Alias=", key, r)})
 				continue
 			}
 			out = append(out, r)
@@ -822,7 +798,7 @@ func dropSelfRefs(cfg *SystemdConfig, isSelf func(string) bool, how string) []Sy
 	for _, c := range cfg.conditions {
 		if c.name == "assert-service-started" && isAlias(c.value) {
 			warns = append(warns, SystemdWarning{"NOTE", fmt.Sprintf(
-				"Requisite on %s dropped — it names this service itself, through %s", c.value, how)})
+				"Requisite on %s dropped — it names this service itself, through its Alias=", c.value)})
 			continue
 		}
 		conds = append(conds, c)
