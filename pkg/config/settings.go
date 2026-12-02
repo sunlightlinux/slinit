@@ -551,6 +551,12 @@ var KnownSettings = map[string]OperatorType{
 	"memory-pressure-export": OpEquals,
 	"cpu-pressure-export":    OpEquals,
 	"io-pressure-export":     OpEquals,
+	// systemd ManagedOOM*=: slinit's managed-oom monitor (oomd.go).
+	"managed-oom-memory-pressure":          OpEquals,
+	"managed-oom-memory-pressure-limit":    OpEquals,
+	"managed-oom-memory-pressure-duration": OpEquals,
+	"managed-oom-swap":                     OpEquals,
+	"managed-oom-preference":               OpEquals,
 
 	// systemd MemoryTHP= — Transparent Huge Pages policy per service.
 	// Applied child-side by slinit-runner via PR_SET_THP_DISABLE.

@@ -701,6 +701,15 @@ type ServiceRecord struct {
 	oomPolicy OOMPolicy
 	oomWatch  *oomWatcher
 
+	// managedOOM is managed-oom-* (managedoom.go), acted on by the
+	// set's monitor (oomd.go). The kill count and the last kill are
+	// written by the monitor under queueMu and live as long as the
+	// record.
+	managedOOM           ManagedOOM
+	managedOOMKills      uint64
+	managedOOMLast       time.Time
+	managedOOMLastDetail string
+
 	// PSI pressure watches (cgroup v2, systemd-parity). Each threshold
 	// is the stall time within a fixed 2s window that must be exceeded
 	// before a SERVICEEVENT is emitted. A zero threshold when the
@@ -4345,6 +4354,10 @@ func (sr *ServiceRecord) Started() {
 	// Start the cgroup OOM watcher (if oom-policy demands it).
 	sr.armOOMWatcher()
 
+	// Put the service under the managed-oom monitor (if managed-oom-*
+	// = kill).
+	sr.registerManagedOOM()
+
 	// Arm the cgroup v2 PSI pressure watches (if any pressure-watch is
 	// enabled). No-op when no cgroup path is set — pressure files live
 	// under the cgroup tree.
@@ -4398,6 +4411,7 @@ func (sr *ServiceRecord) Stopped() {
 
 	// Cancel the OOM watcher (if armed). Idempotent — nil-safe.
 	sr.cancelOOMWatcher()
+	sr.unregisterManagedOOM()
 
 	// Cancel any armed PSI pressure watchers. Idempotent — nil-safe.
 	sr.cancelPSIWatcher()
@@ -4930,6 +4944,8 @@ func (sr *ServiceRecord) doStop(withRestart bool) {
 	// and closing the triggers now keeps their teardown off the rmdir in
 	// Stopped (see psiWatcher).
 	sr.cancelPSIWatcher()
+	// Nor is a managed-oom kill of a service already stopping.
+	sr.unregisterManagedOOM()
 	sr.waitingForDeps = !allDepsStopped
 	if allDepsStopped {
 		sr.services.AddTransitionQueue(sr.self)

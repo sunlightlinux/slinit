@@ -689,6 +689,10 @@ type ServiceDescription struct {
 	CPUPressureExport    service.PressureExport
 	IOPressureExport     service.PressureExport
 
+	// ManagedOOM is managed-oom-*, systemd's ManagedOOM*=: slinit's
+	// monitor kills the service's cgroup on memory pressure or swap use.
+	ManagedOOM service.ManagedOOM
+
 	// Credentials are file/inline secrets exposed to the service via a
 	// fresh tmpfs at /run/credentials/<svc>/ pointed to by
 	// $CREDENTIALS_DIRECTORY. load-credential = NAME:PATH copies from a
@@ -2139,6 +2143,11 @@ func applySetting(desc *ServiceDescription, setting, value string, op OperatorTy
 			desc.CPUPressureExport = p
 		default:
 			desc.IOPressureExport = p
+		}
+	case "managed-oom-memory-pressure", "managed-oom-swap", "managed-oom-memory-pressure-limit",
+		"managed-oom-memory-pressure-duration", "managed-oom-preference":
+		if err := parseManagedOOM(&desc.ManagedOOM, setting, value); err != nil {
+			return fmt.Errorf("%s: %w", setting, err)
 		}
 	case "load-credential":
 		// load-credential = NAME:PATH — copy a file from disk into

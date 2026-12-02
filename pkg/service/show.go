@@ -136,6 +136,20 @@ func RenderShow(s Service) string {
 		p("RuntimeRandomizedExtraUSec", strconv.FormatInt(sr.runtimeMaxExtra.Microseconds(), 10))
 	}
 	p("OOMPolicy", sr.oomPolicy.String())
+	// managed-oom-*, under systemd's names; only when set, so the
+	// output of existing setups is unchanged.
+	if m := sr.managedOOM; m != (ManagedOOM{}) || sr.managedOOMKills > 0 {
+		p("ManagedOOMMemoryPressure", m.MemoryPressure.String())
+		p("ManagedOOMMemoryPressureLimit", FormatPermyriad(m.EffectiveLimit()))
+		p("ManagedOOMMemoryPressureDurationUSec", strconv.FormatInt(m.EffectiveDuration().Microseconds(), 10))
+		p("ManagedOOMSwap", m.Swap.String())
+		p("ManagedOOMPreference", m.Preference.String())
+		p("ManagedOOMKills", strconv.FormatUint(sr.managedOOMKills, 10))
+		if sr.managedOOMKills > 0 {
+			p("ManagedOOMLastKillTimestamp", sr.managedOOMLast.Format(time.RFC3339))
+			p("ManagedOOMLastKillReason", sr.managedOOMLastDetail)
+		}
+	}
 	// systemd's names: its MemoryPressureWatch= is memory-pressure-export.
 	for i, name := range []string{"Memory", "CPU", "IO"} {
 		if e := sr.pressureExport[i]; e != PressureExportAuto {

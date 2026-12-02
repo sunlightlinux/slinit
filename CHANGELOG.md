@@ -123,6 +123,22 @@ verified with `git tag -v`.
   before that exit. Process services (the ones with `$NOTIFY_SOCKET`).
 - **sd_notify `NOTIFYACCESS=`** sets `notify-access` until the service's
   next start; `slinitctl show` reports the value in force.
+- **managed-oom: systemd-oomd's per-service kills, in PID 1.**
+  `managed-oom-memory-pressure = kill` SIGKILLs the service's cgroup
+  when its memory pressure (`full avg10` of `memory.pressure`) stays
+  above `managed-oom-memory-pressure-limit` (default 60%) for
+  `managed-oom-memory-pressure-duration` (default 30s);
+  `managed-oom-swap = kill` makes it a candidate when memory and swap
+  are both more than 90% used, the one using the most swap going first;
+  `managed-oom-preference = avoid|omit` orders or exempts it. One
+  monitor samples every second; the kill uses `cgroup.kill`, with a
+  pid walk on kernels before 5.14, is logged with the measured values,
+  and shows in `slinitctl show` (`ManagedOOMKills`,
+  `ManagedOOMLastKill*`) and `slinitctl status`; the restart policy then
+  applies. A kill needs a cgroup of the service's own and is refused at
+  load without one. systemd units' `ManagedOOM*=` settings are now
+  translated (`OOMRules=` remains a gap); see slinit-service(5),
+  "Managed OOM kills".
 
 ### Fixed
 

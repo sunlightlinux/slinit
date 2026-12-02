@@ -2517,7 +2517,8 @@ func cmdStatus(conn net.Conn, name string, long bool) error {
 	// service stopped normally costs no round-trip.
 	if status.Flags&control.StatusFlagHasPID != 0 ||
 		(status.State == service.StateStopped && (status.Flags&control.StatusFlagStartFailed != 0 || status.ExitStatus != 0)) {
-		keys := fetchShowKeys(conn, handle, "StatusText", "StatusErrno", "StatusBusError")
+		keys := fetchShowKeys(conn, handle, "StatusText", "StatusErrno", "StatusBusError",
+			"ManagedOOMKills", "ManagedOOMLastKillTimestamp", "ManagedOOMLastKillReason")
 		if st := keys["StatusText"]; st != "" {
 			fmt.Printf("  Status:  %q\n", st)
 		}
@@ -2526,6 +2527,12 @@ func cmdStatus(conn net.Conn, name string, long bool) error {
 		}
 		if b := keys["StatusBusError"]; b != "" {
 			fmt.Printf("  Error:   %s\n", b)
+		}
+		// The managed-oom monitor's kills, as systemctl status prints
+		// systemd-oomd's: the last one, and how many there were.
+		if n, err := strconv.ParseUint(keys["ManagedOOMKills"], 10, 64); err == nil && n > 0 {
+			fmt.Printf("  OOM:     killed by the managed-oom monitor at %s: %s (%d time(s) since loaded)\n",
+				keys["ManagedOOMLastKillTimestamp"], keys["ManagedOOMLastKillReason"], n)
 		}
 	}
 	if status.ExitStatus != 0 {

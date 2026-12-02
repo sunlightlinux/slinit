@@ -1405,6 +1405,9 @@ func (dl *DirLoader) validateDesc(name string, desc *ServiceDescription) error {
 	if msg := dl.cgroupFilterShared(name, desc); msg != "" {
 		return &ServiceLoadError{ServiceName: name, Message: msg}
 	}
+	if msg := dl.managedOOMCgroupProblem(name, desc); msg != "" {
+		return &ServiceLoadError{ServiceName: name, Message: msg}
+	}
 	if desc.Chroot != "" {
 		if opts := chrootMountConflicts(desc); len(opts) > 0 {
 			return &ServiceLoadError{
@@ -2411,6 +2414,7 @@ func applyToService(svc service.Service, desc *ServiceDescription) {
 	rec.SetPSICPUWatch(desc.CPUPressureWatch, desc.CPUPressureThreshold)
 	rec.SetPSIIOWatch(desc.IOPressureWatch, desc.IOPressureThreshold)
 	rec.SetPressureExport(desc.MemoryPressureExport, desc.CPUPressureExport, desc.IOPressureExport)
+	rec.SetManagedOOM(desc.ManagedOOM)
 	rec.SetCredentials(importCredentials(desc.Credentials, desc.ImportCredentials))
 	rec.SetDynamicUser(desc.DynamicUser)
 	rec.SetFDStoreMax(desc.FileDescriptorStoreMax)

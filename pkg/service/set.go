@@ -305,6 +305,9 @@ type ServiceSet struct {
 	// a requested teardown from a collapse: both end with nothing
 	// running, but only one of them is a failure.
 	operatorStopped atomic.Bool
+
+	// managedOOM is the managed-oom monitor (oomd.go).
+	managedOOM oomMonitor
 }
 
 // NewServiceSet creates a new ServiceSet.

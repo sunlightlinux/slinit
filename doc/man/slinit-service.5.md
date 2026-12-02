@@ -2575,6 +2575,103 @@ Example — page a scaler when memory pressure spikes for a workload:
         memory-pressure-export    = yes
         memory-pressure-threshold = 100ms
 
+### Managed OOM kills (systemd-oomd's ManagedOOM*=)
+
+slinit's PID 1 does what **systemd-oomd**(8) does for a unit with
+**ManagedOOMMemoryPressure=kill** or **ManagedOOMSwap=kill**, without a
+daemon of its own: it watches the memory pressure of the service's
+cgroup, and the system's memory and swap use, and SIGKILLs the
+service's cgroup when they stay too high. The kernel's OOM killer acts
+only once memory is gone; this acts while the system is still thrashing.
+**oom-policy** above is about the kernel's kills; the two can be used
+together.
+
+One monitor serves every service, sampling once a second while at least
+one monitored service is STARTED. A service is put under it when it
+starts, with its settings as they are then (a reload applies them at
+the next start), and taken off when it begins to stop.
+
+The kill writes *1* to the cgroup's **cgroup.kill** (Linux ≥ 5.14), which
+SIGKILLs every process in the subtree at once; on an older kernel, the
+pids listed in its **cgroup.procs** files are SIGKILLed, in up to ten
+rounds until none are left. It is logged as a warning with the measured
+values, and **slinitctl show** reports it as **ManagedOOMKills** (the
+count since the service was loaded), **ManagedOOMLastKillTimestamp**
+and **ManagedOOMLastKillReason**; **slinitctl status** prints it as an
+*OOM:* line. The service then stops as for any process killed by
+SIGKILL (**StopReason**=*terminated*, signal *KILL*), and its **restart**
+policy applies: *on-failure* and *yes* restart it. Each started instance
+is killed at most once.
+
+The monitor reads and kills the service's cgroup, which must therefore
+be the service's alone: a *kill* needs **slice** (the service gets
+*slice*/<service>) or a **cgroup** of its own. A service without one is
+refused at load, as is one whose **cgroup** is the root, a *.slice*
+directory, the daemon's shared **\--cgroup-path** or a cgroup that
+holds another loaded service's. A service loaded later into the cgroup
+is caught when the monitored one next starts, and that start is then
+not monitored (logged as an error). Requires cgroup v2 and a kernel
+with PSI (*psi=1*) for the memory pressure, and the memory controller
+with swap accounting for the swap kill.
+
+**managed-oom-memory-pressure**=*auto*|*kill* (since 4.14.0)
+:   *kill* watches the *full avg10* figure of the cgroup's
+    **memory.pressure**: the share of the last ten seconds in which
+    every task of the cgroup was stalled waiting for memory. When it
+    is above **managed-oom-memory-pressure-limit** for
+    **managed-oom-memory-pressure-duration**, the cgroup is killed.
+    *auto*, the default, watches nothing (in systemd, *auto* leaves the
+    decision to an ancestor slice set to *kill*; slinit has no such
+    slices). At most one service is killed per second for pressure,
+    and after a pressure kill none is for 15 seconds, as systemd-oomd
+    waits for the lagging averages to come down.
+
+**managed-oom-memory-pressure-limit**=*percent* (since 4.14.0)
+:   The limit, as a percentage from *0%* to *100%* with at most two
+    decimals (*60%*, *12.5%*, *33.33%*); the *%* is required. *0%* is
+    the default, as in systemd: *60%*, oomd.conf's
+    **DefaultMemoryPressureLimit=**. The pressure must be above the
+    limit, so *100%* never fires.
+
+**managed-oom-memory-pressure-duration**=*duration* (since 4.14.0)
+:   How long the pressure must stay above the limit, as a duration
+    with a unit (*30s*, *1m30s*), at least *1s*. Default *30s*,
+    oomd.conf's **DefaultMemoryPressureDurationSec=**. A sample at or
+    below the limit starts the count again.
+
+**managed-oom-swap**=*auto*|*kill* (since 4.14.0)
+:   *kill* makes the service a candidate for the swap kill. When both
+    the available memory and the free swap of the system
+    (*/proc/meminfo*) are below 10% of their totals — oomd.conf's
+    **SwapUsedLimit=**, fixed at *90%* used in slinit — the candidate
+    using the most swap (its cgroup's **memory.swap.current**) is
+    killed, one per second, among those using more than 5% of the
+    swap there is. A system without swap never triggers it. *auto*,
+    the default, is not a candidate.
+
+**managed-oom-preference**=*none*|*avoid*|*omit* (since 4.14.0)
+:   *avoid* puts the service after every *none* candidate for the swap
+    kill: it is killed only when no other qualifies. *omit* means the
+    monitor never kills it, for pressure or swap. *none* is the
+    default. A pressure kill has the service as its only candidate,
+    so *avoid* does not change it.
+
+What systemd-oomd does that this does not: it picks the cgroup to kill
+among the descendants of a monitored slice by their reclaim rate, and
+skips a pressure kill when there was no reclaim in the last 30
+seconds; slinit kills the monitored service's cgroup. **OOMRules=**
+(oomd's rulesets) has no counterpart. A systemd unit's **ManagedOOM*=**
+settings are translated to the directives above; a *kill* in a unit
+without **Slice=** is dropped with a warning, since the service would
+have no cgroup of its own.
+
+    slice                                = system.slice
+    managed-oom-memory-pressure          = kill
+    managed-oom-memory-pressure-limit    = 50%
+    managed-oom-memory-pressure-duration = 20s
+    managed-oom-swap                     = kill
+    restart                              = on-failure
+
 ## RESOURCE LIMITS
 
 **rlimit-nofile**=*spec*, **rlimit-core**=*spec*,

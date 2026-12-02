@@ -361,7 +361,12 @@ the service's process group, systemctl's *\--kill-whom=all*;
     service that reported a status line with sd_notify's `STATUS=` has
     it printed as *Status:*, and an `ERRNO=` or `BUSERROR=` as *Error:*
     (since 4.6.0; **show** has them as *StatusText=*, *StatusErrno=* and
-    *StatusBusError=*).
+    *StatusBusError=*). A service the managed-oom monitor killed (see
+    **slinit-service**(5), "Managed OOM kills") has an *OOM:* line with
+    the last kill's time and reason and the number of kills, while it
+    runs again or after it failed (since 4.14.0; **show** has them as
+    *ManagedOOMKills=*, *ManagedOOMLastKillTimestamp=* and
+    *ManagedOOMLastKillReason=*).
 
     A running service's processes follow, as **systemctl status**
     lists its cgroup: with a cgroup of its own (**show**'s
