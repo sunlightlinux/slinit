@@ -2474,6 +2474,9 @@ func cmdStatus(conn net.Conn, name string, long bool) error {
 	if err != nil {
 		return err
 	}
+	// The show body, asked for once and only when a line below needs it:
+	// status is timed (perf case 900), and a milestone needs none.
+	show := &lazyShow{conn: conn, handle: handle}
 
 	// Fetch load-time mod stamp separately so we can render
 	// "(modified since loaded)" without giving up the PID/Type/Exit
@@ -2517,7 +2520,7 @@ func cmdStatus(conn net.Conn, name string, long bool) error {
 	// service stopped normally costs no round-trip.
 	if status.Flags&control.StatusFlagHasPID != 0 ||
 		(status.State == service.StateStopped && (status.Flags&control.StatusFlagStartFailed != 0 || status.ExitStatus != 0)) {
-		keys := fetchShowKeys(conn, handle, "StatusText", "StatusErrno", "StatusBusError",
+		keys := show.keys("StatusText", "StatusErrno", "StatusBusError",
 			"ManagedOOMKills", "ManagedOOMLastKillTimestamp", "ManagedOOMLastKillReason")
 		if st := keys["StatusText"]; st != "" {
 			fmt.Printf("  Status:  %q\n", st)
@@ -2584,7 +2587,7 @@ func cmdStatus(conn net.Conn, name string, long bool) error {
 	if canBeSkipped(status.SvcType) &&
 		status.State == service.StateStarted &&
 		status.Flags&control.StatusFlagHasPID == 0 {
-		if skipped, reason := fetchSkipped(conn, handle); skipped {
+		if skipped, reason := show.value("StartSkipped") == "yes", show.value("StartSkipReason"); skipped {
 			if reason != "" {
 				fmt.Printf("  Skipped: yes (%s)\n", reason)
 			} else {
@@ -2596,14 +2599,8 @@ func cmdStatus(conn net.Conn, name string, long bool) error {
 	// systemctl-style extras: cgroup tree + recent journal. Both are
 	// best-effort — no error is fatal because status still worked, and
 	// the state/PID lines above are the authoritative wire truth.
-	var showText string
-	if err := control.WritePacket(conn, control.CmdServiceShow, control.EncodeHandle(handle)); err == nil {
-		if r, p, err := readReply(conn); err == nil && r == control.RplyServiceShow {
-			showText = string(p)
-		}
-	}
 	if status.Flags&control.StatusFlagHasPID != 0 {
-		printProcesses(os.Stdout, int(status.PID), showValue(showText, "ControlGroup"), "/sys/fs/cgroup", "/proc")
+		printProcesses(os.Stdout, int(status.PID), show.value("ControlGroup"), "/sys/fs/cgroup", "/proc")
 	}
 	if !printRecentJournal(name, 10) {
 		printBufferedLog(conn, handle, 10)
@@ -2613,13 +2610,11 @@ func cmdStatus(conn net.Conn, name string, long bool) error {
 	// mirroring status5's -l behaviour so the two commands stay
 	// symmetric. Uses the same CmdServiceShow wire as `slinitctl show`.
 	if long {
-		if err := control.WritePacket(conn, control.CmdServiceShow, control.EncodeHandle(handle)); err == nil {
-			if r, p, err := readReply(conn); err == nil && r == control.RplyServiceShow {
-				fmt.Println()
-				fmt.Println("  Details:")
-				for _, line := range strings.Split(strings.TrimRight(string(p), "\n"), "\n") {
-					fmt.Printf("    %s\n", line)
-				}
+		if body, ok := show.get(); ok {
+			fmt.Println()
+			fmt.Println("  Details:")
+			for _, line := range strings.Split(strings.TrimRight(body, "\n"), "\n") {
+				fmt.Printf("    %s\n", line)
 			}
 		}
 	}
@@ -2721,9 +2716,6 @@ func canBeSkipped(t service.ServiceType) bool {
 	return false
 }
 
-// fetchSkipped asks `show` whether this service's last start was
-// skipped by a predicate, and why. Best-effort: a failure here means no
-// line, never a failed status.
 // fetchShowKeys is some keys of the service's `show` dump, in one
 // round-trip; a key absent, or a daemon that cannot answer, gives "".
 func fetchShowKeys(conn net.Conn, handle uint32, keys ...string) map[string]string {
@@ -2743,27 +2735,6 @@ func fetchShowKeys(conn net.Conn, handle uint32, keys ...string) map[string]stri
 		}
 	}
 	return out
-}
-
-func fetchSkipped(conn net.Conn, handle uint32) (bool, string) {
-	if err := control.WritePacket(conn, control.CmdServiceShow,
-		control.EncodeHandle(handle)); err != nil {
-		return false, ""
-	}
-	rply, payload, err := readReply(conn)
-	if err != nil || rply != control.RplyServiceShow {
-		return false, ""
-	}
-	skipped, reason := false, ""
-	for _, line := range strings.Split(string(payload), "\n") {
-		if v, ok := strings.CutPrefix(line, "StartSkipped="); ok {
-			skipped = v == "yes"
-		}
-		if v, ok := strings.CutPrefix(line, "StartSkipReason="); ok {
-			reason = v
-		}
-	}
-	return skipped, reason
 }
 
 // showFilter is show's -p/--property and --value, as systemctl show's.

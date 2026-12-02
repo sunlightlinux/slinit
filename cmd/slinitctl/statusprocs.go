@@ -179,3 +179,40 @@ func lastLines(data []byte, n int) []string {
 	}
 	return lines
 }
+
+// lazyShow fetches a service's show body on first use and keeps it, so
+// status asks the daemon at most once however many lines read from it.
+type lazyShow struct {
+	conn    net.Conn
+	handle  uint32
+	fetched bool
+	body    string
+	ok      bool
+}
+
+func (l *lazyShow) get() (string, bool) {
+	if !l.fetched {
+		l.fetched = true
+		if err := control.WritePacket(l.conn, control.CmdServiceShow, control.EncodeHandle(l.handle)); err == nil {
+			if r, p, err := readReply(l.conn); err == nil && r == control.RplyServiceShow {
+				l.body, l.ok = string(p), true
+			}
+		}
+	}
+	return l.body, l.ok
+}
+
+func (l *lazyShow) value(key string) string {
+	body, _ := l.get()
+	return showValue(body, key)
+}
+
+func (l *lazyShow) keys(names ...string) map[string]string {
+	out := map[string]string{}
+	for _, n := range names {
+		if v := l.value(n); v != "" {
+			out[n] = v
+		}
+	}
+	return out
+}
