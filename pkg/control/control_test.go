@@ -1863,6 +1863,17 @@ func TestPinnedStartedReply(t *testing.T) {
 	if rply != RplyPinnedStarted {
 		t.Fatalf("expected PinnedStarted (%d), got %d", RplyPinnedStarted, rply)
 	}
+
+	// Forced: refused too. It was ACKed, and nothing stopped: ForcedStop
+	// leaves a start-pinned service up, and the client waited for good.
+	forced := append(EncodeHandle(handle), 0x02)
+	WritePacket(conn, CmdStopService, forced)
+	if rply, _ := readReply(t, conn); rply != RplyPinnedStarted {
+		t.Fatalf("forced stop of a pinned service: reply %d, want PinnedStarted (%d)", rply, RplyPinnedStarted)
+	}
+	if st := svc.State(); st != service.StateStarted {
+		t.Errorf("state %v after the refused stop, want STARTED", st)
+	}
 }
 
 func TestQueryDependencies(t *testing.T) {
