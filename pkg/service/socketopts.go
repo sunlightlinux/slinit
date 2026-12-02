@@ -46,6 +46,13 @@ type SocketOptions struct {
 	// remote address; 0 keeps its defaults (64, no per-source cap).
 	MaxConnections          int
 	MaxConnectionsPerSource int
+	// SetEnvironment are NAME=VALUE assignments made in the manager's
+	// environment (as slinitctl setenv-global) once the sockets are open
+	// (socket-set-environment): what a .socket unit's
+	// ExecStartPost=systemctl --user set-environment does, so the
+	// services started after it find the socket (DBUS_SESSION_BUS_ADDRESS,
+	// SSH_AUTH_SOCK).
+	SetEnvironment []string
 }
 
 // SetSocketOptions sets the per-listener socket options.
@@ -205,6 +212,9 @@ func (o *SocketOptions) show(p func(k, v string)) {
 	}
 	if o.MaxConnectionsPerSource > 0 {
 		p("MaxConnectionsPerSource", strconv.Itoa(o.MaxConnectionsPerSource))
+	}
+	if len(o.SetEnvironment) > 0 {
+		p("SocketSetEnvironment", strings.Join(o.SetEnvironment, " "))
 	}
 }
 

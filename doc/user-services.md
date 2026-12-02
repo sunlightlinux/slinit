@@ -88,14 +88,15 @@ and `dbus-broker` reports ready with `sd_notify` before PipeWire starts.
 What does not carry over is reported when the unit loads, in the
 instance's log and by `slinitctl --user cat NAME`: `Before=basic.target`
 and other target orderings, for instance, since slinit has no targets.
-One worth knowing: `dbus.socket` sets `DBUS_SESSION_BUS_ADDRESS` with an
-`ExecStartPost=systemctl --user set-environment ...`, which slinit does
-not run. A session that starts the bus this way should export the
-address itself, or set it in the instance:
 
-```console
-$ slinitctl --user set-environment DBUS_SESSION_BUS_ADDRESS=unix:path=$XDG_RUNTIME_DIR/bus
-```
+`dbus.socket` publishes the bus with
+`ExecStartPost=systemctl --user set-environment DBUS_SESSION_BUS_ADDRESS=...`,
+and `gcr-ssh-agent.socket` its agent's `SSH_AUTH_SOCK` the same way.
+slinit runs no `systemctl`; it reads that line as `socket-set-environment`
+(since 4.14.0) and sets the variable in the instance itself when it opens
+the socket, so the services started after it find the bus. Before
+4.14.0 a session had to set it by hand
+(`slinitctl --user set-environment DBUS_SESSION_BUS_ADDRESS=unix:path=$XDG_RUNTIME_DIR/bus`).
 
 ## The session's environment
 

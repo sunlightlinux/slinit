@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -354,4 +355,40 @@ func TestSocketSymlinkDirSwapped(t *testing.T) {
 	if _, err := os.Lstat(link); err != nil {
 		t.Errorf("link in a replacement directory removed: %v", err)
 	}
+}
+
+// socket-set-environment: once the service's socket is open its
+// assignments are in the manager's environment, so a service started
+// after it (here, one depending on it) finds the socket.
+func TestSocketSetEnvironmentPublishes(t *testing.T) {
+	set, _ := newTestSet()
+	dir := t.TempDir()
+	sock, out := filepath.Join(dir, "bus"), filepath.Join(dir, "env")
+	bus := NewProcessService(set, "bus")
+	bus.SetCommand([]string{"/bin/sleep", "60"})
+	bus.Record().SetSocketDetails(sock, 0o600, -1, -1)
+	bus.Record().SetSocketPaths([]string{sock})
+	bus.Record().SetSocketOptions(SocketOptions{SetEnvironment: []string{"SLINIT_TEST_BUS=unix:path=" + sock}})
+	set.AddService(bus)
+	client := NewProcessService(set, "client")
+	client.SetCommand([]string{"/bin/sh", "-c", "echo \"$SLINIT_TEST_BUS\" > " + out + "; exec sleep 60"})
+	client.Record().AddDep(bus, DepRegular)
+	set.AddService(client)
+	t.Cleanup(func() {
+		set.StopService(client)
+		set.StopService(bus)
+		waitState(t, bus, StateStopped, 3*time.Second)
+	})
+	set.StartService(client)
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if b, err := os.ReadFile(out); err == nil && strings.HasSuffix(string(b), "\n") {
+			if got := strings.TrimSpace(string(b)); got != "unix:path="+sock {
+				t.Errorf("client saw %q, want the bus address", got)
+			}
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("client never wrote its environment (bus %v, client %v)", bus.State(), client.State())
 }

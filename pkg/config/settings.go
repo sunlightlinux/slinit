@@ -144,6 +144,7 @@ var KnownSettings = map[string]OperatorType{
 	"socket-gid":             OpEquals,
 	"socket-activation":      OpEquals, // "immediate" (default) or "on-demand"
 	"socket-fdname":          OpEquals | OpPlusEqual,
+	"socket-set-environment": OpEquals | OpPlusEqual,
 
 	// Per-listener socket options (socketopts.go)
 	"socket-pass-credentials": OpEquals,

@@ -2202,6 +2202,15 @@ func (s *ProcessService) bringUpCheckedLocked() bool {
 		s.services.logger.Error("Service '%s': %v", s.serviceName, err)
 		return false
 	}
+	// socket-set-environment: the socket is there now, so say where, for
+	// what starts after it (the global env listeners hear it, as for
+	// setenv-global; their writes are bounded, as service events are).
+	if s.socketFD != nil {
+		for _, kv := range s.socketOpts.SetEnvironment {
+			k, v, _ := strings.Cut(kv, "=")
+			s.services.GlobalSetEnv(k, v)
+		}
+	}
 
 	// socket-activation = on-demand: the sockets are open and accepting,
 	// which is all a dependent needs, so the service is STARTED now and

@@ -550,3 +550,58 @@ func TestSystemdSocketMaxConnections(t *testing.T) {
 		t.Errorf("Accept=no: caps %+v, warnings %v", desc.SocketOpts, warns)
 	}
 }
+
+// dbus.socket and gcr-ssh-agent.socket publish their socket with
+// ExecStartPost=-/usr/bin/systemctl --user set-environment NAME=%t/...;
+// it becomes socket-set-environment. Other ExecStartPost= commands keep
+// their note.
+func TestSystemdSocketSetEnvironment(t *testing.T) {
+	dir := t.TempDir()
+	writeUnit(t, dir, "foo.socket", "[Socket]\nListenStream=/run/foo.sock\n"+
+		"ExecStartPost=-/usr/bin/systemctl --user set-environment DBUS_SESSION_BUS_ADDRESS=unix:path=%t/bus\n"+
+		"ExecStartPost=systemctl set-environment \"SSH_AUTH_SOCK=/run/x\" BAD-NAME=1\n"+
+		"ExecStartPost=/usr/bin/touch /run/marker\n"+
+		"ExecStartPost=/usr/bin/systemctl --user import-environment FOO\n")
+	desc, warns := sockConvert(t, dir, sockSvc)
+	want := []string{"DBUS_SESSION_BUS_ADDRESS=unix:path=/run/bus", "SSH_AUTH_SOCK=/run/x"}
+	if !slices.Equal(desc.SocketOpts.SetEnvironment, want) {
+		t.Errorf("socket-set-environment %q, want %q", desc.SocketOpts.SetEnvironment, want)
+	}
+	if !sockWarned(warns, `"BAD-NAME=1"`) || !sockWarned(warns, "touch /run/marker has no slinit equivalent") ||
+		!sockWarned(warns, "import-environment FOO has no slinit equivalent") {
+		t.Errorf("warnings: %v", warns)
+	}
+}
+
+func TestParseSocketSetEnvironment(t *testing.T) {
+	d, err := Parse(strings.NewReader("type = process\ncommand = /bin/true\nsocket-listen = /run/a.sock\n"+
+		"socket-set-environment = A=unix:path=/run/a.sock\nsocket-set-environment += B=2\n"), "s", "/x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(d.SocketOpts.SetEnvironment, []string{"A=unix:path=/run/a.sock", "B=2"}) {
+		t.Errorf("got %q", d.SocketOpts.SetEnvironment)
+	}
+	for _, bad := range []string{
+		"socket-listen = /run/a.sock\nsocket-set-environment = NOEQUALS\n",
+		"socket-listen = /run/a.sock\nsocket-set-environment = 1X=2\n",
+	} {
+		if _, err := Parse(strings.NewReader("type = process\ncommand = /bin/true\n"+bad), "s", "/x"); err == nil {
+			t.Errorf("accepted %q", bad)
+		}
+	}
+	// Checked with the description, as the loader does: it needs a
+	// socket slinit opens.
+	for _, bad := range []string{
+		"socket-set-environment = A=1\n",
+		"socket-listen = /run/a.sock\nsocket-accept = yes\nsocket-set-environment = A=1\n",
+	} {
+		d, err := Parse(strings.NewReader("type = process\ncommand = /bin/true\n"+bad), "s", "/x")
+		if err == nil {
+			err = validateSocketOptions(d)
+		}
+		if err == nil {
+			t.Errorf("accepted %q", bad)
+		}
+	}
+}

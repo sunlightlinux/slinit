@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/sunlightlinux/slinit/pkg/process"
+	"github.com/sunlightlinux/slinit/pkg/service"
 )
 
 // A service's .socket unit.
@@ -144,6 +145,14 @@ func applySystemdSockets(cfg *SystemdConfig, unitDirs []string) []SystemdWarning
 				strings.Join(opts.symlinks, " "), n)})
 		}
 	}
+	if len(opts.setEnv) > 0 {
+		if opts.accept {
+			warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("ExecStartPost=systemctl set-environment %s left out: with Accept=yes slinit-inetd opens the sockets, not slinit",
+				strings.Join(opts.setEnv, " "))})
+		} else {
+			cfg.setMapped("socket-set-environment", strings.Join(opts.setEnv, " "))
+		}
+	}
 	if opts.accept {
 		cfg.setMapped("socket-accept", "yes")
 		// The caps apply to slinit-inetd's accept loop; without
@@ -242,6 +251,7 @@ type sdSocketOpts struct {
 	rcvbuf, sndbuf, backlog                   string
 	symlinks                                  []string // Symlinks=, from every unit
 	maxConn, maxPerSource                     string   // for Accept=yes only
+	setEnv                                    []string // ExecStartPost=systemctl set-environment, from every unit
 }
 
 // sdSocketOptKeys maps the [Socket] settings that become a per-listener
@@ -314,6 +324,7 @@ func (o *sdSocketOpts) merge(n sdSocketOpts, unit string, warns *[]SystemdWarnin
 	}
 	o.reusePort = o.reusePort || n.reusePort
 	o.symlinks = append(o.symlinks, n.symlinks...)
+	o.setEnv = append(o.setEnv, n.setEnv...)
 	o.accept = o.accept || n.accept
 }
 
@@ -482,9 +493,16 @@ func readSystemdSocket(cfg *SystemdConfig, path, name string, unitDirs []string)
 					continue
 				}
 				s.fdname = v
+			case "ExecStartPost":
+				if env, ok, w := sdSocketSetEnvironment(cfg, name, val); ok {
+					warns = append(warns, w...)
+					s.opts.setEnv = append(s.opts.setEnv, env...)
+					continue
+				}
+				warns = append(warns, SystemdWarning{"NOTE", fmt.Sprintf("%s: %s=%s has no slinit equivalent", name, key, val)})
 			case "PassFileDescriptorsToExec",
 				"SmackLabel", "SmackLabelIPIn", "SmackLabelIPOut", "SELinuxContextFromNet", "BindToDevice",
-				"ExecStartPre", "ExecStartPost", "ExecStopPre", "ExecStopPost", "TCPCongestion", "ReusePortGroup":
+				"ExecStartPre", "ExecStopPre", "ExecStopPost", "TCPCongestion", "ReusePortGroup":
 				warns = append(warns, SystemdWarning{"NOTE", fmt.Sprintf("%s: %s=%s has no slinit equivalent", name, key, val)})
 			default:
 				if !sdSocketIgnored[key] {
@@ -567,4 +585,55 @@ func sdLookupID(key, v string) (string, error) {
 		return "", err
 	}
 	return g.Gid, nil
+}
+
+// sdSocketSetEnvironment recognises the one ExecStartPost= of socket
+// units that matters to the services after them: systemctl
+// [--user|--system] set-environment NAME=VALUE..., which dbus.socket uses
+// to publish DBUS_SESSION_BUS_ADDRESS and gcr-ssh-agent.socket
+// SSH_AUTH_SOCK. It becomes socket-set-environment: slinit makes the
+// assignments itself when it opens the sockets, which is when systemd's
+// command runs. Anything else (another program, another verb, an option
+// slinit cannot honour) is not recognised (ok false) and keeps its note.
+// The command's "-" (failure ignored) and "@"/":" prefixes change nothing
+// here: a failure cannot happen, and argv[0] is not run.
+func sdSocketSetEnvironment(cfg *SystemdConfig, unit, val string) (env []string, ok bool, warns []SystemdWarning) {
+	cmd := strings.TrimLeft(strings.TrimSpace(val), "-@:+!")
+	var argv []string
+	for p := cmd; ; {
+		word, rest, found, err := extractSystemdWord(p, false)
+		if err != nil {
+			return nil, false, nil
+		}
+		if !found {
+			break
+		}
+		p = rest
+		argv = append(argv, word)
+	}
+	if len(argv) < 3 || filepath.Base(argv[0]) != "systemctl" {
+		return nil, false, nil
+	}
+	i := 1
+	for ; i < len(argv) && strings.HasPrefix(argv[i], "-"); i++ {
+		switch argv[i] {
+		case "--user", "--system", "--no-ask-password", "-q", "--quiet":
+		default:
+			return nil, false, nil
+		}
+	}
+	if i >= len(argv) || argv[i] != "set-environment" || i+1 >= len(argv) {
+		return nil, false, nil
+	}
+	for _, a := range argv[i+1:] {
+		a, w := expandSpecifiers(cfg, "ExecStartPost", a)
+		warns = append(warns, w...)
+		k, v, has := strings.Cut(a, "=")
+		if !has || !isEnvName(k) || !service.ValidEnvAssignment(k, v) || strings.ContainsAny(v, " \t") {
+			warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("%s: ExecStartPost= sets %q, which slinit's socket-set-environment cannot (NAME=VALUE without spaces); left out", unit, a)})
+			continue
+		}
+		env = append(env, a)
+	}
+	return env, true, warns
 }

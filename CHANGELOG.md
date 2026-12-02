@@ -26,6 +26,13 @@ verified with `git tag -v`.
 
 ### Added
 
+- **`socket-set-environment`, and a socket unit's
+  `ExecStartPost=systemctl --user set-environment`.** `dbus.socket`
+  publishes `DBUS_SESSION_BUS_ADDRESS` that way, `gcr-ssh-agent.socket`
+  `SSH_AUTH_SOCK`; the line was reported and dropped, so a user
+  instance's services did not find the session bus unless the session
+  set it by hand. slinit now makes the assignments in the manager's
+  environment when it opens the sockets.
 - **`slinitctl whoami [PID...]`**, systemctl's: the service each
   process belongs to (by its cgroup, or as the main process or one of
   its descendants); with no PID, slinitctl's own.

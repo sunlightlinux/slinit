@@ -253,6 +253,7 @@ var provenanceTable = []Feature{
 	{Name: "socket-receive-buffer", Kind: KindDirective, Source: SourceSystemd, Category: CatSocket, Notes: "systemd ReceiveBuffer= — SO_RCVBUF, SO_RCVBUFFORCE past rmem_max"},
 	{Name: "socket-send-buffer", Kind: KindDirective, Source: SourceSystemd, Category: CatSocket, Notes: "systemd SendBuffer= — SO_SNDBUF, SO_SNDBUFFORCE past wmem_max"},
 	{Name: "socket-backlog", Kind: KindDirective, Source: SourceSystemd, Category: CatSocket, Notes: "systemd Backlog= — listen(2) backlog of stream listeners"},
+	{Name: "socket-set-environment", Kind: KindDirective, Source: SourceSystemd, Category: CatSocket, Notes: "a .socket unit's ExecStartPost=systemctl set-environment, made when the sockets open"},
 	{Name: "socket-symlinks", Kind: KindDirective, Source: SourceSystemd, Category: CatSocket, Notes: "systemd Symlinks= — symlinks to the Unix socket, never clobbering"},
 	{Name: "socket-max-connections", Kind: KindDirective, Source: SourceSystemd, Category: CatSocket, Notes: "systemd MaxConnections= — slinit-inetd --max-concurrent under socket-accept"},
 	{Name: "socket-max-connections-per-source", Kind: KindDirective, Source: SourceSystemd, Category: CatSocket, Notes: "systemd MaxConnectionsPerSource= — slinit-inetd --max-per-source under socket-accept"},

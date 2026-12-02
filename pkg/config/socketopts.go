@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/sunlightlinux/slinit/pkg/process"
+	"github.com/sunlightlinux/slinit/pkg/service"
 )
 
 // applySocketOption parses the socket-* options that shape each
@@ -89,6 +90,22 @@ func applySocketOption(desc *ServiceDescription, setting, value string, op Opera
 		} else {
 			o.Symlinks = links
 		}
+	case "socket-set-environment":
+		// NAME=VALUE words; `=` replaces the list (empty clears it),
+		// `+=` adds. A value cannot hold a space.
+		var set []string
+		for _, w := range strings.Fields(expandEnvVars(value, serviceArg)) {
+			k, v, ok := strings.Cut(w, "=")
+			if !ok || !isEnvName(k) || !service.ValidEnvAssignment(k, v) {
+				return fmt.Errorf("socket-set-environment: %q is no NAME=VALUE assignment", w)
+			}
+			set = append(set, w)
+		}
+		if op == OpPlusEqual {
+			o.SetEnvironment = append(o.SetEnvironment, set...)
+		} else {
+			o.SetEnvironment = set
+		}
 	case "socket-max-connections", "socket-max-connections-per-source":
 		// slinit-inetd's caps under socket-accept. The total must be
 		// at least 1, as systemd's MaxConnections=; 0 per source means
@@ -139,6 +156,12 @@ func validateSocketOptions(desc *ServiceDescription) error {
 		if n != 1 {
 			return fmt.Errorf("socket-symlinks needs exactly one Unix socket-listen to point to, not %d", n)
 		}
+	}
+	if len(o.SetEnvironment) > 0 && (len(desc.SocketPaths) == 0 || desc.SocketAccept) {
+		// Made when slinit opens the service's sockets; under
+		// socket-accept slinit-inetd opens them, and without one
+		// nothing is opened at all.
+		return fmt.Errorf("socket-set-environment needs a socket-listen that slinit opens (not socket-accept)")
 	}
 	if (o.MaxConnections > 0 || o.MaxConnectionsPerSource > 0) && !desc.SocketAccept {
 		// Without socket-accept the service accepts for itself and

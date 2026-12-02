@@ -3128,6 +3128,19 @@ mlockall       = current+future
     because the option does not apply to that kind of socket, or for
     lack of privilege, is logged at info level.
 
+**socket-set-environment**=*NAME*=*VALUE* ... (since 4.14.0)
+:   Assignments made in the manager's environment, as **slinitctl
+    setenv-global** makes them, each time slinit opens the service's
+    sockets: services started after this one, its dependents among them,
+    find the socket by them. A value cannot hold a space; *=* replaces
+    the list, *+=* adds. Needs a **socket-listen** that slinit opens
+    itself, not **socket-accept**. Nothing is unset when the sockets
+    close, as in systemd. A *.socket* unit's
+    *ExecStartPost=systemctl \--user set-environment NAME=VALUE*, the
+    way *dbus.socket* publishes *DBUS_SESSION_BUS_ADDRESS* and
+    *gcr-ssh-agent.socket* *SSH_AUTH_SOCK*, becomes this setting; any
+    other *ExecStartPost=* of a socket unit is reported and left out.
+
 **socket-symlinks**=*path* ... (since 4.14.0)
 :   Symlinks to the service's Unix socket, made once it is bound and
     removed when it is closed: systemd's **Symlinks=**, typically to keep
