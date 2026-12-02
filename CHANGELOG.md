@@ -602,6 +602,15 @@ of 5 seconds each.
 
 ### Added
 
+- **`slinit-systemd1-env`, opt-in: the session bus's systemd1
+  environment methods for a user instance.** It owns
+  `org.freedesktop.systemd1` on the session bus and answers
+  `SetEnvironment`, `UnsetEnvironment` and `UnsetAndSetEnvironment` of
+  its Manager by setting the instance's global environment, so
+  `dbus-update-activation-environment --systemd`, gnome-session and
+  plasma hand their variables to the user's services as under systemd.
+  Every other method is unknown; it is never D-Bus-activated, and
+  refuses to start beside a systemd --user.
 - **slinitctl says why a service could not be loaded.** A load-error
   reply now carries the reason (the setting at fault, the alias loop,
   the dependency cycle) after the opcode, and slinitctl prints it:

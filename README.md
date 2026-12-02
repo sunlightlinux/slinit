@@ -36,8 +36,10 @@ the ecosystem daemons a distribution already gets elsewhere (networkd,
 resolved, homed). What *is* implemented from that side is the service
 manager, a `journalctl` accepting all 28 short and 70 of 72 long options
 of systemd v262's, with its own journal format, `slinit-logind` for
-session and seat management, and the `timedate1`, `hostname1` and
-`locale1` daemons GNOME's settings panels call.
+session and seat management, the `timedate1`, `hostname1` and
+`locale1` daemons GNOME's settings panels call, and, opt-in for a user
+instance, the environment methods of `systemd1`'s Manager on the session
+bus that desktop sessions call (`slinit-systemd1-env`).
 
 > **New here, or coming from systemd?** Start with the
 > [operator's guide](doc/operators-guide.md): a systemctl ↔ slinitctl
@@ -319,7 +321,7 @@ slinit keeps dinit's service-management design and expresses it in Go:
   connection, with push notifications for state and environment changes
 
 ```
-cmd/              61 directories: 60 Go binaries + a shell resource agent
+cmd/              62 directories: 61 Go binaries + a shell resource agent
 pkg/service/      state machine, service types, the dependency graph
 pkg/config/       dinit-compatible parser and the service loader
 pkg/control/      the binary protocol, server and connections
@@ -327,7 +329,7 @@ pkg/process/      fork/exec, child monitoring, fd handling
 pkg/seccomp/      cBPF compiler, syscall groups, the restrict-* cluster
 pkg/journal/      journal readers, writers and the binary format
 pkg/shutdown/     shutdown sequences, power events, soft-reboot
-doc/man/          62 man pages — the reference for every binary
+doc/man/          63 man pages — the reference for every binary
 tests/            unit, functional (QEMU), acceptance and container suites
 ```
 
@@ -363,7 +365,7 @@ it escalates the shutdown instead.
 | [doc/tools.md](doc/tools.md) | Index of the companion tools, with usage examples |
 | [doc/features.md](doc/features.md) | Generated list of every accepted directive and opcode, by upstream |
 | [doc/roadmap.md](doc/roadmap.md) | Development history and what is planned |
-| [doc/man/](doc/man) | 62 man pages — one per binary, plus slinit-service(5) |
+| [doc/man/](doc/man) | 63 man pages — one per binary, plus slinit-service(5) |
 | [STABILITY.md](STABILITY.md) | What will not break, and how deprecation works |
 | [CHANGELOG.md](CHANGELOG.md) | Release history, with the reasoning behind each version number |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | How to build, test and submit a change |

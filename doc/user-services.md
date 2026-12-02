@@ -108,10 +108,24 @@ $ slinitctl --user import-environment DISPLAY WAYLAND_DISPLAY XDG_CURRENT_DESKTO
 ```
 
 Names may be globs. Put the line in the session's startup, after the
-variables are known. `dbus-update-activation-environment --systemd`
-does not reach a slinit user instance: it calls
-`org.freedesktop.systemd1.Manager.SetEnvironment` on the session bus,
-which the instance does not serve.
+variables are known.
+
+`dbus-update-activation-environment --systemd`, gnome-session and
+plasma call `org.freedesktop.systemd1.Manager.SetEnvironment` on the
+session bus instead, which the instance does not serve itself. Since
+4.14.0, `slinit-systemd1-env` (slinit-systemd1-env(8)) answers those
+environment methods for it, and nothing else of systemd's interface. It
+is opt-in, a service of the instance:
+
+```ini
+# ~/.config/slinit.d/systemd1-env
+type = process
+command = /usr/bin/slinit-systemd1-env
+restart = yes
+depends-on: dbus
+```
+
+with `waits-for: systemd1-env` added to the instance's `boot`.
 
 Every service of the instance inherits its whole environment, imported
 variables included. A user unit's `PassEnvironment=` is left out, with a

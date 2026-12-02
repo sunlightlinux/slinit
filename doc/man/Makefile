@@ -57,6 +57,7 @@ PAGES_8 = \
 	slinit-timedated.8 \
 	slinit-hostnamed.8 \
 	slinit-localed.8 \
+	slinit-systemd1-env.8 \
 	rc-service.8 \
 	rc-update.8 \
 	rc-status.8

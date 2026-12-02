@@ -71,7 +71,7 @@ go test ./...
 
 ### Project Structure
 
-- `cmd/` - Entry points: 61 directories, 60 Go binaries plus the
+- `cmd/` - Entry points: 62 directories, 61 Go binaries plus the
   `slinit-resource` shell agent (`ls cmd/` for the live list). The core
   is `slinit` (the daemon, PID 1 or not) and `slinitctl` (control CLI);
   [doc/tools.md](doc/tools.md) indexes the rest by purpose, the same

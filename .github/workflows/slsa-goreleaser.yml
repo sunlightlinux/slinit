@@ -113,6 +113,7 @@ jobs:
           - slinit-timedated
           - slinit-hostnamed
           - slinit-localed
+          - slinit-systemd1-env
           - slinit-localectl
           - slinit-loginctl
           - slinit-inhibit
