@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // sleepTool writes an executable program that logs its name, its
@@ -319,5 +321,61 @@ func TestSleepToolTrailingSlashRefused(t *testing.T) {
 	os.WriteFile(tool, []byte("#!/bin/sh\n"), 0o755)
 	if why := sleepToolUntrusted(tool + "/"); !strings.Contains(why, "not a directory") {
 		t.Errorf("tool/: %q, want refused", why)
+	}
+}
+
+// A tool reached through procfs is refused: /proc/<pid>/root and the
+// like jump where their text does not say, so the walk and the kernel
+// would reach different files. Real procfs, real statfs.
+func TestSleepToolThroughProcRefused(t *testing.T) {
+	prev := fsStat
+	fsStat = realFsStat
+	t.Cleanup(func() { fsStat = prev })
+	if why := sleepToolUntrusted("/proc/self/root/bin/sh"); !strings.Contains(why, "procfs") {
+		t.Errorf("/proc/self/root/bin/sh: %q, want refused as procfs", why)
+	}
+}
+
+// A tool on a nosuid mount (as every user mount is: udisks, FUSE) is
+// refused: its owners are whatever the user wrote. /dev/shm is nosuid
+// on most systems; skipped where it is not.
+func TestSleepToolOnNosuidMountRefused(t *testing.T) {
+	prev := fsStat
+	fsStat = realFsStat
+	t.Cleanup(func() { fsStat = prev })
+	var st unix.Statfs_t
+	if err := unix.Statfs("/dev/shm", &st); err != nil || st.Flags&unix.ST_NOSUID == 0 {
+		t.Skip("no nosuid /dev/shm here")
+	}
+	dir, err := os.MkdirTemp("/dev/shm", "slinit-test-")
+	if err != nil {
+		t.Skip(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	tool := filepath.Join(dir, "tool")
+	os.WriteFile(tool, []byte("#!/bin/sh\n"), 0o755)
+	if why := sleepToolUntrusted(tool); !strings.Contains(why, "nosuid") {
+		t.Errorf("a tool on nosuid /dev/shm: %q, want refused", why)
+	}
+	// And a system program stays accepted on its own filesystem.
+	if fsUntrusted("/bin/sh", false) != "" && unix.Statfs("/bin/sh", &st) == nil && st.Flags&unix.ST_NOSUID == 0 {
+		t.Errorf("/bin/sh refused: %q", fsUntrusted("/bin/sh", false))
+	}
+}
+
+// FUSE is refused whatever its mount flags (stubbed statfs).
+func TestSleepToolOnFUSERefused(t *testing.T) {
+	prev := fsStat
+	fsStat = func(p string) (unix.Statfs_t, error) {
+		if strings.HasSuffix(p, "/tool") {
+			return unix.Statfs_t{Type: unix.FUSE_SUPER_MAGIC}, nil
+		}
+		return unix.Statfs_t{}, nil
+	}
+	t.Cleanup(func() { fsStat = prev })
+	tool := filepath.Join(t.TempDir(), "tool")
+	os.WriteFile(tool, []byte("#!/bin/sh\n"), 0o755)
+	if why := sleepToolUntrusted(tool); !strings.Contains(why, "FUSE") {
+		t.Errorf("a tool on FUSE: %q, want refused", why)
 	}
 }

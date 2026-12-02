@@ -3,6 +3,8 @@ package shutdown
 import (
 	"os"
 	"testing"
+
+	"golang.org/x/sys/unix"
 )
 
 // TestMain keeps every test off the host's system-sleep and
@@ -16,5 +18,8 @@ func TestMain(m *testing.M) {
 	hookFileTrusted = func(string, os.FileInfo) bool { return true }
 	dirTrusted = func(os.FileInfo) bool { return true }
 	linkTrusted = func(os.FileInfo) bool { return true }
+	// Temporary directories may be on a nosuid /tmp; the filesystem
+	// checks have tests of their own (realFsStat).
+	fsStat = func(string) (unix.Statfs_t, error) { return unix.Statfs_t{}, nil }
 	os.Exit(m.Run())
 }

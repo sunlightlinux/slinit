@@ -14,6 +14,8 @@ import (
 	"syscall"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/sunlightlinux/slinit/pkg/logging"
 	"github.com/sunlightlinux/slinit/pkg/process"
 )
@@ -224,7 +226,44 @@ func sleepToolTrusted(tool string) (string, string) {
 	if !hookFileTrusted(filepath.Dir(real), info) {
 		return "", "not owned by root, or writable by others"
 	}
+	// Ownership means nothing on a filesystem a user supplied: a FUSE
+	// mount reports whatever its daemon says, and an image a user had
+	// mounted (udisks) holds whatever owners they wrote. Both are mounted
+	// nosuid, as user mounts always are; the system's programs are not.
+	if why := fsUntrusted(real, false); why != "" {
+		return "", why
+	}
 	return real, ""
+}
+
+// fsUntrusted says why the filesystem path is on cannot be trusted, or
+// "": procfs (dir: any path through it - its magic links, such as
+// /proc/<pid>/root, jump where their text does not say, so the walk
+// would check one file and the kernel run another), FUSE, or for the
+// file itself a nosuid mount.
+func fsUntrusted(path string, dir bool) string {
+	st, err := fsStat(path)
+	if err != nil {
+		return err.Error()
+	}
+	switch {
+	case st.Type == unix.PROC_SUPER_MAGIC:
+		return fmt.Sprintf("%s is on procfs", path)
+	case st.Type == unix.FUSE_SUPER_MAGIC:
+		return fmt.Sprintf("%s is on a FUSE filesystem", path)
+	case !dir && st.Flags&unix.ST_NOSUID != 0:
+		return fmt.Sprintf("%s is on a filesystem mounted nosuid, as user mounts are", path)
+	}
+	return ""
+}
+
+// fsStat is statfs(2); a variable for the tests.
+var fsStat = realFsStat
+
+func realFsStat(path string) (unix.Statfs_t, error) {
+	var st unix.Statfs_t
+	err := unix.Statfs(path, &st)
+	return st, err
 }
 
 // resolveTrusted resolves path one component at a time, as the kernel
@@ -297,6 +336,9 @@ func resolveTrusted(path string) (string, string) {
 		}
 		if !dirTrusted(li) {
 			return "", fmt.Sprintf("not owned by root, or writable by others: %s", next)
+		}
+		if why := fsUntrusted(next, true); why != "" {
+			return "", why
 		}
 		cur = next
 	}
