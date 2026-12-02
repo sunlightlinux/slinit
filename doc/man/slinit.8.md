@@ -605,7 +605,15 @@ instance; a user instance searches the user unit directories and no
 init.d scripts (*User instances*, below). A unit masked the way
 **systemctl mask** does it, a symlink to */dev/null* or an empty file,
 ends the search: the name does not load, and a *Wants=* naming it is
-left out.
+left out. A unit that is a symlink to another unit (an alias, as the
+dbus-broker package and **systemctl enable** make *dbus.service* →
+*dbus-broker.service*) is that unit (since 4.14.0): the name loads the
+target under its own name, with the target's drop-ins, and becomes its
+alias, so *Requires=dbus.service* and **slinitctl start dbus** reach the
+one *dbus-broker* service. Before, the alias loaded a second copy of
+the unit under its own name. A unit's first **Alias=** is its
+**provides** too, so the alias resolves once the unit is loaded even
+without a symlink.
 
 Both fallbacks resolve a name that something already asked for. A
 directory is never enumerated, so installing a package that ships

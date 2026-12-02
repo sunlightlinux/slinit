@@ -386,6 +386,13 @@ func (ss *ServiceSet) ReplaceService(oldSvc, newSvc Service) bool {
 	if alias := oldSvc.Record().Provides(); alias != "" {
 		delete(ss.aliases, alias)
 	}
+	// An alias registered for the service otherwise (a systemd alias
+	// symlink the loader followed) moves to the replacement.
+	for a, s := range ss.aliases {
+		if s == oldSvc {
+			ss.aliases[a] = newSvc
+		}
+	}
 	ss.records[oldSvc.Name()] = newSvc
 	// Register new alias
 	if alias := newSvc.Record().Provides(); alias != "" {
@@ -431,6 +438,12 @@ func (ss *ServiceSet) RemoveService(svc Service) {
 	delete(ss.records, svc.Name())
 	if alias := svc.Record().Provides(); alias != "" {
 		delete(ss.aliases, alias)
+	}
+	// And any other alias naming it: none may outlive the service.
+	for a, s := range ss.aliases {
+		if s == svc {
+			delete(ss.aliases, a)
+		}
 	}
 }
 

@@ -177,6 +177,16 @@ verified with `git tag -v`.
 
 ### Fixed
 
+- **A systemd alias loaded a second copy of its unit.** A unit file that
+  is a symlink to another unit (`/etc/systemd/user/dbus.service` →
+  `dbus-broker.service`, as packages and `systemctl enable` make them)
+  was loaded under the alias name as a service of its own, without the
+  target's drop-ins, and a service naming the target as well got a
+  second copy. The loader now loads the target under its own name and
+  registers the alias for it; a unit's first `Alias=` becomes its
+  `provides`; and an alias no longer outlives its service on unload or
+  reload.
+
 - **A user instance's slices went to the system's cgroup root.**
   `slice = session.slice` (and a user unit's `Slice=`) made
   `/sys/fs/cgroup/session.slice/NAME`, which a user cannot create: the

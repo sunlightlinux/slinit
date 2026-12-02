@@ -242,7 +242,51 @@ func (dl *DirLoader) loadServiceLocked(name string) (service.Service, error) {
 	if svc := dl.set.FindService(name, false); svc != nil {
 		return svc, nil
 	}
-	return dl.loadServiceImpl(name, dl.curDepth)
+	svc, err := dl.loadServiceImpl(name, dl.curDepth)
+	var alias *systemdAliasError
+	if errors.As(err, &alias) {
+		// name is a systemd alias symlink: the unit is its target,
+		// loaded under its own name, and name is that service's alias,
+		// as systemd treats every name of a unit as the one unit.
+		svc, err = dl.loadServiceLocked(alias.target)
+		if err == nil {
+			dl.set.RegisterAlias(name, svc)
+		}
+	}
+	return svc, err
+}
+
+// systemdAliasError is findAndParse's answer for a name whose systemd
+// unit file is a symlink to another unit's (dbus.service →
+// dbus-broker.service): load target instead.
+type systemdAliasError struct{ name, target string }
+
+func (e *systemdAliasError) Error() string {
+	return fmt.Sprintf("%s is an alias of %s", e.name, e.target)
+}
+
+// systemdAliasTarget reports the unit an alias symlink at path names,
+// when it is another .service unit found under that name in dirs; ""
+// otherwise (a plain file, a link to the same name, a template, or a
+// target the search path would not find by its name).
+func systemdAliasTarget(path, name string, dirs []string) string {
+	fi, err := os.Lstat(path)
+	if err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		return ""
+	}
+	real, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return ""
+	}
+	target, ok := strings.CutSuffix(filepath.Base(real), ".service")
+	base := strings.TrimSuffix(name, ".service")
+	if !ok || target == base || strings.Contains(target, "@") || strings.Contains(base, "@") {
+		return ""
+	}
+	if findUnitFile(target+".service", dirs) == "" {
+		return ""
+	}
+	return target
 }
 
 // ReloadService reloads a service description from file.
@@ -1787,6 +1831,9 @@ func (dl *DirLoader) findAndParse(name string) (*ServiceDescription, string, err
 				}
 			}
 			if IsSystemdUnit(path) {
+				if target := systemdAliasTarget(path, name, dl.systemdDirs); target != "" {
+					return nil, "", &systemdAliasError{name: name, target: target}
+				}
 				desc, err := systemdUnitDescription(dl.scope, path, name, dl.systemdDirs)
 				if err == nil {
 					desc.fromSystemd = true
