@@ -3,45 +3,80 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
-// A user instance with a writable cgroup makes its slices there, after
-// moving into init.scope; without one, slices are off.
-func TestUserSliceRoot(t *testing.T) {
-	root := t.TempDir()
-	own := "/user.slice/user-1000.slice/user-manager@1000.service"
-	if err := os.MkdirAll(filepath.Join(root, own), 0o755); err != nil {
+// fakeDelegated makes a fake cgroup owned by the test's uid (a delegated
+// one, as delegate = ... chowns it), with the files the kernel would have.
+func fakeDelegated(t *testing.T, root, own, controllers string) string {
+	t.Helper()
+	dir := filepath.Join(root, own)
+	scope := filepath.Join(dir, "init.scope")
+	if err := os.MkdirAll(scope, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	cg := filepath.Join(t.TempDir(), "cgroup")
-	os.WriteFile(cg, []byte("0::"+own+"\n"), 0o644)
-	// A fake cgroupfs has no cgroup.procs until one is made: the
-	// kernel makes it; here the test does, as a stand-in.
-	scope := filepath.Join(root, own, "init.scope")
-	os.MkdirAll(scope, 0o755)
+	for _, f := range []string{"cgroup.procs", "cgroup.subtree_control"} {
+		os.WriteFile(filepath.Join(dir, f), nil, 0o644)
+	}
+	os.WriteFile(filepath.Join(dir, "cgroup.controllers"), []byte(controllers), 0o644)
 	os.WriteFile(filepath.Join(scope, "cgroup.procs"), nil, 0o644)
+	return dir
+}
 
-	got, err := userSliceRoot(cg, root, 4242)
-	if err != nil || got != filepath.Join(root, own) {
-		t.Fatalf("got %q %v, want the instance's cgroup", got, err)
-	}
-	if b, _ := os.ReadFile(filepath.Join(scope, "cgroup.procs")); string(b) != "4242" {
-		t.Errorf("the instance was not moved into init.scope: %q", b)
-	}
+func cgroupFile(t *testing.T, own string) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "cgroup")
+	os.WriteFile(p, []byte("0::"+own+"\n"), 0o644)
+	return p
+}
 
-	// Already in init.scope (a re-exec): its parent.
-	os.WriteFile(cg, []byte("0::"+own+"/init.scope\n"), 0o644)
-	if got, err := userSliceRoot(cg, root, 4242); err != nil || got != filepath.Join(root, own) {
-		t.Errorf("from init.scope: %q %v", got, err)
+// A delegated cgroup (owned by the instance's uid): slices go there,
+// after the instance moved into init.scope and handed its controllers
+// down.
+func TestUserSliceRootDelegated(t *testing.T) {
+	uid := os.Getuid()
+	if uid == 0 {
+		t.Skip("needs a non-root uid: root's instance takes no cgroup as delegated")
 	}
+	root := t.TempDir()
+	own := "/user.slice/user-manager@1000"
+	dir := fakeDelegated(t, root, own, "cpu memory pids\n")
+	got, err := userSliceRoot(cgroupFile(t, own), root, 4242, uid)
+	if err != nil || got != dir {
+		t.Fatalf("got %q %v, want %s", got, err, dir)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "init.scope", "cgroup.procs")); string(b) != "4242" {
+		t.Errorf("not moved into init.scope: %q", b)
+	}
+	// A regular file stands in for subtree_control: each write lands at
+	// offset 0 over the last, so the last controller leads what is left.
+	if b, _ := os.ReadFile(filepath.Join(dir, "cgroup.subtree_control")); !strings.HasPrefix(string(b), "+pids") {
+		t.Errorf("controllers not handed down: %q", b)
+	}
+}
 
-	// Not writable (a session scope owned by root): off, and nothing left.
-	os.WriteFile(cg, []byte("0::/user.slice/user-1000.slice/session-1.scope\n"), 0o644)
-	if got, err := userSliceRoot(cg, root, 4242); err == nil || got != "" {
-		t.Errorf("unwritable cgroup: %q %v, want off", got, err)
+// Writable is not delegated: root, another manager's init.scope, and a
+// cgroup owned by someone else get no slices.
+func TestUserSliceRootRefuses(t *testing.T) {
+	root := t.TempDir()
+	own := "/system.slice/user-manager@1000"
+	fakeDelegated(t, root, own, "")
+	for name, c := range map[string]struct {
+		own string
+		uid int
+	}{
+		"root's instance":            {own, 0},
+		"another manager's scope":    {own + "/init.scope", os.Getuid()},
+		"a cgroup owned by another":  {own, os.Getuid() + 1},
+		"not in a cgroup of its own": {"/", os.Getuid()},
+	} {
+		got, err := userSliceRoot(cgroupFile(t, c.own), root, 4242, c.uid)
+		if err == nil || got != "" {
+			t.Errorf("%s: %q %v, want slices off", name, got, err)
+		}
 	}
-	if got, err := userSliceRoot(filepath.Join(t.TempDir(), "none"), root, 1); err == nil || got != "" {
-		t.Errorf("no cgroup file: %q %v", got, err)
+	if b, _ := os.ReadFile(filepath.Join(root, own, "init.scope", "cgroup.procs")); strings.TrimSpace(string(b)) != "" {
+		t.Errorf("a refused instance moved itself: %q", b)
 	}
 }

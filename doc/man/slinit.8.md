@@ -797,13 +797,18 @@ The unit is translated as the user manager translates it:
   cgroup, as **systemd \--user** makes *session.slice* and *app.slice*
   under *user@UID.service* (since 4.14.0; before, a user instance tried
   */sys/fs/cgroup/session.slice*, was refused, and warned at every
-  start). That needs the cgroup delegated to the user: the system's
-  **user-manager** service for **slinit-logind**(8) with **delegate =
-  yes**, or **systemd-run \--user \--scope -p Delegate=yes**. The
-  instance then moves itself into an *init.scope* child, which cgroup v2
-  requires of a cgroup whose children get controllers. Without a
-  delegated cgroup it says so once at start, slices are ignored, and its
-  services run in its own cgroup, none of them with one of its own.
+  start). That needs the cgroup delegated to the user: its directory,
+  *cgroup.procs* and *cgroup.subtree_control* owned by the instance's
+  user, as the system's **user-manager** service for
+  **slinit-logind**(8) with **delegate** = ... leaves them, or
+  **systemd-run \--user \--scope -p Delegate=yes**. Being able to write
+  the cgroup is not enough: root's instance, and one started inside
+  another manager's *init.scope*, get no slices. The instance then
+  moves itself into an *init.scope* child, which cgroup v2 requires of a
+  cgroup whose children get controllers, and hands the controllers it
+  was given down to its slices. Without a delegated cgroup it says so
+  once at start, slices are ignored, and its services run in its own
+  cgroup, none of them with one of its own.
 
 ## RUNNING AS SYSTEM MANAGER / PID 1
 

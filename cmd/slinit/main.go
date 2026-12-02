@@ -1125,7 +1125,7 @@ func main() {
 	// delegated to it; otherwise slice settings are ignored and its
 	// services stay in its cgroup.
 	if userMode && !systemMode {
-		root, err := userSliceRoot("/proc/self/cgroup", "/sys/fs/cgroup", os.Getpid())
+		root, err := userSliceRoot("/proc/self/cgroup", "/sys/fs/cgroup", os.Getpid(), os.Getuid())
 		serviceSet.SetSliceRoot(root)
 		if err != nil {
 			logger.Info("No delegated cgroup (%v): slice settings are ignored, services run in this instance's cgroup", err)

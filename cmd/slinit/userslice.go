@@ -7,20 +7,36 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 )
 
 // userSliceRoot is the cgroup a user instance makes its slices under: its
-// own, as systemd --user makes its slices under user@UID.service. That
-// works only when the cgroup was delegated to the user (the system's
-// user-manager service with delegate = yes). cgroup v2 forbids a cgroup
-// that holds processes from also handing controllers to children, so
-// the instance first moves itself into an init.scope child, as systemd
-// --user does; the move is also the test that it may write there.
+// own, as systemd --user makes its slices under user@UID.service — when
+// that cgroup was delegated to it.
+//
+// Delegated means what slinit's delegate = ... (and systemd's Delegate=)
+// leave behind: the cgroup directory, its cgroup.procs and its
+// cgroup.subtree_control owned by the instance's user. Being able to
+// write there is no proof: root can write any cgroup, and a cgroup that
+// belongs to a PID-1 service, a login scope or another instance must not
+// grow slices that its owner would then fail to remove, or kill. So:
+//   - root's instance gets no slices (uid 0 owns every cgroup);
+//   - a cgroup already named init.scope is someone else's init.scope —
+//     an instance started from inside another one's — not one to use;
+//   - the three files must be owned by uid.
+//
+// cgroup v2 forbids a cgroup that holds processes from also handing
+// controllers to children, so the instance then moves itself into an
+// init.scope child, as systemd --user does, and enables in its cgroup the
+// controllers it was given, so the slices' limits apply.
 //
 // cgroupFile and cgroupRoot are /proc/self/cgroup and /sys/fs/cgroup,
-// parameters for the tests; pid is the process to move. On any failure
-// it returns "" (slices off) and why.
-func userSliceRoot(cgroupFile, cgroupRoot string, pid int) (string, error) {
+// parameters for the tests; pid and uid are the instance's. On any
+// failure it returns "" (slices off) and why.
+func userSliceRoot(cgroupFile, cgroupRoot string, pid, uid int) (string, error) {
+	if uid == 0 {
+		return "", errors.New("a root instance does not take a cgroup as delegated")
+	}
 	b, err := os.ReadFile(cgroupFile)
 	if err != nil {
 		return "", err
@@ -37,8 +53,17 @@ func userSliceRoot(cgroupFile, cgroupRoot string, pid int) (string, error) {
 	}
 	root := filepath.Join(cgroupRoot, own)
 	if filepath.Base(root) == "init.scope" {
-		// Already moved (a re-exec): its parent is the instance's.
-		return filepath.Dir(root), nil
+		return "", fmt.Errorf("%s is another manager's init.scope", root)
+	}
+	for _, p := range []string{root, filepath.Join(root, "cgroup.procs"), filepath.Join(root, "cgroup.subtree_control")} {
+		fi, err := os.Stat(p)
+		if err != nil {
+			return "", err
+		}
+		st, ok := fi.Sys().(*syscall.Stat_t)
+		if !ok || int(st.Uid) != uid {
+			return "", fmt.Errorf("%s is not delegated to uid %d", p, uid)
+		}
 	}
 	scope := filepath.Join(root, "init.scope")
 	if err := os.Mkdir(scope, 0o755); err != nil && !errors.Is(err, os.ErrExist) {
@@ -55,5 +80,25 @@ func userSliceRoot(cgroupFile, cgroupRoot string, pid int) (string, error) {
 		os.Remove(scope)
 		return "", fmt.Errorf("moving into %s: %w", scope, errors.Join(werr, cerr))
 	}
+	enableDelegatedControllers(root)
 	return root, nil
+}
+
+// enableDelegatedControllers hands the controllers the instance's cgroup
+// has (cgroup.controllers) down to its children, so a slice's limits
+// apply. Best effort, one at a time: a controller the kernel refuses
+// here leaves the others.
+func enableDelegatedControllers(root string) {
+	b, err := os.ReadFile(filepath.Join(root, "cgroup.controllers"))
+	if err != nil {
+		return
+	}
+	for _, c := range strings.Fields(string(b)) {
+		f, err := os.OpenFile(filepath.Join(root, "cgroup.subtree_control"), os.O_WRONLY, 0)
+		if err != nil {
+			return
+		}
+		f.WriteString("+" + c)
+		f.Close()
+	}
 }

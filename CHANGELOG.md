@@ -177,6 +177,14 @@ verified with `git tag -v`.
 
 ### Fixed
 
+- **A root user-mode instance now uses the XDG roots** for
+  `runtime-directory`, `state-directory` and the like, as every user
+  instance does since today's change (systemd --user does the same for
+  root): `$XDG_RUNTIME_DIR` (a load error without it) and
+  `~/.local/state` rather than `/run` and `/var/lib`. A root setup that
+  ran `slinit` without `-s` (user mode) and relied on the system roots
+  should pass `-s`.
+
 - **`slinitctl is-enabled` said "not found" for an enabled systemd
   unit.** It looked only for native descriptions, so a unit loaded from
   the systemd unit directories was reported missing (4) even after
@@ -199,7 +207,9 @@ verified with `git tag -v`.
   start warned every time and the service ran without its cgroup. A user
   instance now makes slices under its own cgroup when it was delegated
   (moving itself into `init.scope` first, as systemd --user does), and
-  otherwise ignores them, saying so once at start.
+  otherwise ignores them, saying so once at start. Delegated means owned
+  by the instance's user: root's instance and one started inside
+  another manager's `init.scope` get no slices.
 
 - **Shell completion knew a third of the commands.** The completion
   scripts were hand-written twice (built into `slinitctl completion` and
