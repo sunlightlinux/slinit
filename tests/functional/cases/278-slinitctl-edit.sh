@@ -31,8 +31,11 @@ slinitctl --system status test-edit >/dev/null 2>&1
 
 VISUAL= EDITOR=/tmp/278-editor.sh timeout 10 slinitctl --system edit test-edit >/dev/null 2>&1
 assert_eq "$?" "0" "edit of a plain service succeeds"
-assert_eq "$(sed -n 1p /tmp/278-opened)" "/etc/slinit.d/test-edit" \
-    "the editor got the service's own file"
+# The editor works on a copy that keeps the file's name (edit parses it
+# before it replaces the file); the change on disk says the right file
+# was replaced.
+assert_eq "$(basename "$(sed -n 1p /tmp/278-opened)")" "test-edit" \
+    "the editor got a copy of the service's own file"
 assert_contains "$(cat /etc/slinit.d/test-edit)" "sleep 2781.2" "the editor's change is on disk"
 
 # The reload after the editor is what makes the change live.
@@ -45,13 +48,13 @@ slinitctl --system stop test-edit >/dev/null 2>&1
 slinitctl --system start test-edit-tpl@a >/dev/null 2>&1
 VISUAL= EDITOR=/tmp/278-editor.sh timeout 10 slinitctl --system edit test-edit-tpl@a >/dev/null 2>&1
 assert_eq "$?" "0" "edit of a template instance succeeds"
-assert_eq "$(sed -n 2p /tmp/278-opened)" "/etc/slinit.d/test-edit-tpl" \
+assert_eq "$(basename "$(sed -n 2p /tmp/278-opened)")" "test-edit-tpl" \
     "a template instance opens the template file"
 
 slinitctl --system status test-edit-unit >/dev/null 2>&1
 VISUAL= EDITOR=/tmp/278-editor.sh timeout 10 slinitctl --system edit test-edit-unit >/dev/null 2>&1
 assert_eq "$?" "0" "edit of a systemd unit succeeds"
-assert_eq "$(sed -n 3p /tmp/278-opened)" "/etc/systemd/system/test-edit-unit.service" \
+assert_eq "$(basename "$(sed -n 3p /tmp/278-opened)")" "test-edit-unit.service" \
     "a systemd unit opens NAME.service"
 
 # A failing editor must not reload: the file may be half written.

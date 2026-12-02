@@ -126,3 +126,20 @@ func TestInstallFileThroughASymlink(t *testing.T) {
 		t.Errorf("target = %q, want new", b)
 	}
 }
+
+// A systemd unit is checked as the loader reads one, through the unit
+// translation: the native parser refused every unit, so edit could not
+// install any change to one.
+func TestDescriptionValidatorSystemdUnit(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "web.service")
+	v := descriptionValidator("web", path)
+	if err := v([]byte("[Service]\nType=simple\nExecStart=/bin/sleep 1\n")); err != nil {
+		t.Errorf("a valid unit refused: %v", err)
+	}
+	// One the loader refuses: an ExecStart= systemd would refuse too
+	// (an argument whose quote never closes).
+	if err := v([]byte("[Service]\nExecStart=/bin/sh -c \"unterminated\n")); err == nil {
+		t.Error("a unit the loader refuses was accepted")
+	}
+}

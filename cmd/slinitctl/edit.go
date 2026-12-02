@@ -78,7 +78,7 @@ func cmdEdit(conn net.Conn, args []string) error {
 		old = []byte(fmt.Sprintf("# Overlay for %s, applied on top of %s.\n"+
 			"# Settings here replace the description's; += appends to a list.\n", name, svcPath))
 	}
-	edited, err := editUntilValid(editorCommand(), name, old, validate, stdinIsTerminal(), os.Stdin, os.Stderr)
+	edited, err := editUntilValid(editorCommand(), filepath.Base(target), old, validate, stdinIsTerminal(), os.Stdin, os.Stderr)
 	if err != nil {
 		return err
 	}
@@ -133,12 +133,20 @@ func editorCommand() string {
 // With ask (a terminal), a copy that does not parse is offered for
 // another edit; otherwise, or when declined, it is an error and nothing
 // is installed. An editor that fails is an error at once.
-func editUntilValid(editor, name string, content []byte, validate func([]byte) error, ask bool, in io.Reader, out io.Writer) ([]byte, error) {
-	tmp, err := os.CreateTemp("", "slinitctl-edit-"+strings.ReplaceAll(name, "/", "_")+"-*")
+func editUntilValid(editor, base string, content []byte, validate func([]byte) error, ask bool, in io.Reader, out io.Writer) ([]byte, error) {
+	// The copy keeps the file's name, in a directory of its own: an
+	// editor picks its syntax by the name (foo.service), and the name is
+	// what the user sees.
+	tmpDir, err := os.MkdirTemp("", "slinitctl-edit-")
 	if err != nil {
 		return nil, fmt.Errorf("edit: %w", err)
 	}
-	defer os.Remove(tmp.Name())
+	defer os.RemoveAll(tmpDir)
+	name := base
+	tmp, err := os.OpenFile(filepath.Join(tmpDir, filepath.Base(base)), os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("edit: %w", err)
+	}
 	if _, err := tmp.Write(content); err != nil {
 		tmp.Close()
 		return nil, fmt.Errorf("edit: %w", err)
@@ -153,7 +161,7 @@ func editUntilValid(editor, name string, content []byte, validate func([]byte) e
 		cmd := exec.Command("/bin/sh", "-c", editor+` "$1"`, "sh", tmp.Name())
 		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 		if err := cmd.Run(); err != nil {
-			return nil, fmt.Errorf("edit: %s exited %v (nothing changed)", editor, err)
+			return nil, fmt.Errorf("edit: %s exited %v (nothing installed, change NOT reloaded)", editor, err)
 		}
 		edited, err := os.ReadFile(tmp.Name())
 		if err != nil {
@@ -176,9 +184,15 @@ func editUntilValid(editor, name string, content []byte, validate func([]byte) e
 }
 
 // descriptionValidator parses a whole description as the loader does.
-// An instance (name@arg) is parsed with its argument.
+// An instance (name@arg) is parsed with its argument; a systemd unit
+// (NAME.service) is read as the loader reads one, through the unit
+// translation, not as a slinit description.
 func descriptionValidator(name, path string) func([]byte) error {
 	return func(b []byte) error {
+		if strings.HasSuffix(path, ".service") {
+			_, err := parseSystemdUnitCopy(name, path, b)
+			return err
+		}
 		var err error
 		if base, arg, ok := strings.Cut(name, "@"); ok && arg != "" {
 			_, err = config.ParseWithArg(bytes.NewReader(b), base+"@"+arg, path, arg)
@@ -202,8 +216,16 @@ func overlayValidator(name, descPath string) func([]byte) error {
 		var desc *config.ServiceDescription
 		if _, arg, ok := strings.Cut(name, "@"); ok && arg != "" {
 			argp = &arg
-			desc, err = config.ParseWithArg(f, name, descPath, arg)
-		} else {
+		}
+		switch {
+		case strings.HasSuffix(descPath, ".service"):
+			var b []byte
+			if b, err = os.ReadFile(descPath); err == nil {
+				desc, err = parseSystemdUnitCopy(name, descPath, b)
+			}
+		case argp != nil:
+			desc, err = config.ParseWithArg(f, name, descPath, *argp)
+		default:
 			desc, err = config.Parse(f, name, descPath)
 		}
 		if err != nil {
@@ -263,4 +285,22 @@ func installFile(path string, data []byte) error {
 func stdinIsTerminal() bool {
 	_, err := unix.IoctlGetTermios(int(os.Stdin.Fd()), unix.TCGETS)
 	return err == nil
+}
+
+// parseSystemdUnitCopy reads content as the systemd unit at path would
+// be read by the instance slinitctl addresses: written under the unit's
+// own name in a scratch directory, with path's directory searched for
+// its drop-ins.
+func parseSystemdUnitCopy(name, path string, content []byte) (*config.ServiceDescription, error) {
+	dir, err := os.MkdirTemp("", "slinitctl-unit-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(dir)
+	tmp := filepath.Join(dir, filepath.Base(path))
+	if err := os.WriteFile(tmp, content, 0o600); err != nil {
+		return nil, err
+	}
+	return config.SystemdUnitToServiceDescriptionFor(config.CurrentManagerScope(catUserScope), tmp,
+		strings.TrimSuffix(name, ".service"), filepath.Dir(path))
 }

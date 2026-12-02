@@ -2656,6 +2656,13 @@ func SystemdUnitToServiceDescription(unitPath, name string, unitDirs ...string) 
 	return systemdUnitDescription(nil, unitPath, name, unitDirs)
 }
 
+// SystemdUnitToServiceDescriptionFor is SystemdUnitToServiceDescription
+// for a manager scope (nil: the system instance), as the loader of that
+// instance reads the unit.
+func SystemdUnitToServiceDescriptionFor(scope *ManagerScope, unitPath, name string, unitDirs ...string) (*ServiceDescription, error) {
+	return systemdUnitDescription(scope, unitPath, name, unitDirs)
+}
+
 // systemdUnitDescription is SystemdUnitToServiceDescription for the
 // loader's scope.
 func systemdUnitDescription(scope *ManagerScope, unitPath, name string, unitDirs []string) (*ServiceDescription, error) {
