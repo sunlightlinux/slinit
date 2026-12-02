@@ -44,7 +44,9 @@ func TestReadOnlyBootSocket(t *testing.T) {
 		{cmd: "is-system-running", sys: true, want: ro, explicit: true},
 		{cmd: "is-system-running", args: []string{"--wait"}, sys: true},
 		{cmd: "is-system-running"},
-		{cmd: "status", args: []string{"boot"}, sys: true},
+		{cmd: "status", args: []string{"boot"}, sys: true, want: ro, explicit: true},
+		{cmd: "status", args: []string{"a", "b", "c"}, sys: true},
+		{cmd: "status", args: []string{"-l", "boot"}, sys: true},
 		{cmd: "list", args: []string{"--bogus"}, sys: true},
 		{cmd: "list", sys: true, usr: true},
 	} {

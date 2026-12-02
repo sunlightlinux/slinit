@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/sunlightlinux/slinit/pkg/config"
 	"github.com/sunlightlinux/slinit/pkg/service"
 )
 
@@ -28,6 +29,10 @@ import (
 //   - CmdBootTime, with every PID zeroed (with /proc mounted
 //     hidepid=2 a user cannot see other users' PIDs; this socket must
 //     not hand them out);
+//   - CmdFindService (a loaded service, never a load), and for its
+//     handle CmdServiceStatus5 (no PID) and CmdQueryDescription (since
+//     4.14.0): slinitctl --system status NAME for a user, as
+//     systemctl status shows any user a unit's state and description;
 //   - CmdListServices, PIDs zeroed, and CmdListServices5, which carries
 //     none (since 4.14.0): each service's name, state, target state,
 //     type, flags and how it last stopped - what slinitctl --system
@@ -206,8 +211,18 @@ func (s *Server) roAcceptLoop(ln net.Listener, stopCh chan struct{}) {
 // up, sends anything else, or the connection's lifetime runs out.
 func serveReadOnly(s *Server, conn net.Conn) {
 	_ = conn.SetDeadline(time.Now().Add(roConnLifetime))
+	// Handles of this connection's CmdFindService answers: few, since a
+	// connection makes at most roMaxRequests requests.
+	var handles []service.Service
+	byHandle := func(payload []byte) service.Service {
+		h, err := DecodeHandle(payload)
+		if err != nil || h == 0 || int(h) > len(handles) {
+			return nil
+		}
+		return handles[h-1]
+	}
 	for n := 0; n < roMaxRequests; n++ {
-		cmd, _, err := ReadPacket(conn)
+		cmd, payload, err := ReadPacket(conn)
 		if err != nil {
 			return
 		}
@@ -229,6 +244,51 @@ func serveReadOnly(s *Server, conn net.Conn) {
 			}
 		case CmdListServices5:
 			if writeReadOnlyList(conn, s, 1, EncodeSvcInfo5) != nil {
+				return
+			}
+		case CmdFindService:
+			// A loaded service only: nothing is loaded for a peer here
+			// (CmdLoadService stays refused), as dinit's FIND.
+			name, _, err := DecodeServiceName(payload)
+			var svc service.Service
+			if err == nil && config.ValidateServiceName(name) == nil {
+				svc = s.services.FindService(name, false)
+			}
+			if svc == nil {
+				if WritePacket(conn, RplyNoService, nil) != nil {
+					return
+				}
+				continue
+			}
+			handles = append(handles, svc)
+			reply := make([]byte, 6)
+			reply[0] = uint8(svc.State())
+			binary.LittleEndian.PutUint32(reply[1:], uint32(len(handles)))
+			reply[5] = uint8(svc.TargetState())
+			if WritePacket(conn, RplyServiceRecord, reply) != nil {
+				return
+			}
+		case CmdServiceStatus5:
+			// State, target, flags, how it last stopped: no PID.
+			svc := byHandle(payload)
+			if svc == nil {
+				_ = WritePacket(conn, RplyBadReq, nil)
+				return
+			}
+			var b []byte
+			s.services.WithGraphLock(func() { b = EncodeServiceStatus5(svc) })
+			if WritePacket(conn, RplyServiceStatus, b) != nil {
+				return
+			}
+		case CmdQueryDescription:
+			svc := byHandle(payload)
+			if svc == nil {
+				_ = WritePacket(conn, RplyBadReq, nil)
+				return
+			}
+			var b []byte
+			s.services.WithGraphLock(func() { b = EncodeServiceName(svc.Record().Description()) })
+			if WritePacket(conn, RplyDescription, b) != nil {
 				return
 			}
 		default:

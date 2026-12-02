@@ -54,8 +54,13 @@ check $? "root's report keeps the PIDs"
 # Nothing else is reachable for nobody.
 asuser slinitctl stop worker >/dev/null 2>&1
 [ $? -ne 0 ]; check $? "stop as nobody is refused"
-asuser slinitctl --system status worker >/dev/null 2>&1
-[ $? -ne 0 ]; check $? "status of a service as nobody is refused"
+out=$(asuser slinitctl --system status worker 2>&1)
+rc=$?
+[ $rc -eq 0 ]; check $? "status of a service as nobody answers (since 4.14.0; rc $rc)"
+echo "$out" | grep -q "State: *STARTED"; check $? "status shows the worker STARTED ($out)"
+echo "$out" | grep -q "PID:"; [ $? -ne 0 ]; check $? "status as nobody shows no PID"
+asuser slinitctl --system status nosuchsvc >/dev/null 2>&1
+[ $? -ne 0 ]; check $? "status of a service not loaded fails, nothing is loaded for a user"
 asuser slinitctl --system setenv FOO=1 >/dev/null 2>&1
 [ $? -ne 0 ]; check $? "setenv as nobody is refused"
 

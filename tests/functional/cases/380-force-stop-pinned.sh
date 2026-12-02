@@ -1,13 +1,14 @@
 #!/bin/sh
-# Test: `slinitctl --force stop` of a start-pinned service is refused
-# (4.14.0).
+# Test: `slinitctl --force stop` of a start-pinned service (4.14.0).
 #
 # A start pin defers the service's stop until the unpin. --force used to
-# skip the pin check: the stop was ACKed, nothing stopped, and slinitctl
-# waited for good for a Stopped event (no --timeout by default). Now the
-# forced stop is refused at once, with a message that says to unpin,
-# and the service stays up. The same holds for a service whose
-# dependent is the pinned one. After an unpin a forced stop works.
+# skip the pin check in the daemon: the stop was ACKed, nothing stopped,
+# and slinitctl waited for good for a Stopped event. Now the daemon
+# refuses a forced stop of a pinned service, as dinit does, and
+# slinitctl's --force answers that by unpinning the service and
+# stopping it - promptly, and saying so. A pin carried down from a
+# pinned dependent is that dependent's: it is not removed, the forced
+# stop is refused and says so. After that unpin a forced stop works.
 
 cat > /etc/slinit.d/test-380 <<'SVC'
 type = process
@@ -31,21 +32,18 @@ stop_forced() {
 slinitctl --system --pin start test-380 >/dev/null 2>&1
 wait_for_service test-380 "STARTED" 10
 stop_forced test-380
-_TESTS_RUN=$((_TESTS_RUN + 1))
-if [ "$rc" = 124 ]; then
-    _TESTS_FAILED=$((_TESTS_FAILED + 1))
-    echo "FAIL: --force stop of a pinned service hung (killed after 10 s)"
-elif [ "$rc" = 0 ]; then
-    _TESTS_FAILED=$((_TESTS_FAILED + 1))
-    echo "FAIL: --force stop of a pinned service exited 0: $out"
-else
-    echo "OK: --force stop of a pinned service refused promptly (exit $rc)"
-fi
-assert_contains "$out" "unpin" "the refusal says to unpin"
-assert_service_state test-380 "STARTED" "the pinned service is still STARTED"
+assert_eq "$rc" "0" "--force stop of a pinned service succeeds, promptly (124 = hung)"
+assert_contains "$out" "unpinned (--force)" "and says it removed the pin"
+wait_for_service test-380 "STOPPED" 10
+assert_service_state test-380 "STOPPED" "the pinned service is STOPPED"
+# The pin is gone, not just stepped over: a plain stop after a start works.
+slinitctl --system start test-380 >/dev/null 2>&1
+wait_for_service test-380 "STARTED" 10
+assert_exit_code "timeout 10 slinitctl --system stop test-380" 0 "no pin left: a plain stop works"
+wait_for_service test-380 "STOPPED" 10
 
 # The pin held by a dependent: test-380-top pinned, test-380 under it.
-slinitctl --system unpin test-380 >/dev/null 2>&1
+slinitctl --system start test-380 >/dev/null 2>&1
 slinitctl --system --pin start test-380-top >/dev/null 2>&1
 wait_for_service test-380-top "STARTED" 10
 stop_forced test-380

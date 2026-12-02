@@ -1261,9 +1261,10 @@ on the console:
     **-p** gives a path not ending in *.socket*). Any local user may
     connect; it answers only the boot-time report (**slinitctl
     boot-time**) and, since 4.14.0, the service list (**slinitctl
-    \--system list**, the **status** overview, **is-system-running**):
-    names, states, types and how each service last stopped, with PIDs
-    left out. No command line, environment, log or file is given there.
+    \--system list**, the **status** overview, **is-system-running**)
+    and a loaded service's state and description (**status** *service*,
+    through a find that never loads): names, states, types and how each
+    service last stopped, with PIDs left out. No command line, environment, log or file is given there.
     It closes on anything else. At
     most 16 connections at once, 4 of them a user's (by the uid the
     kernel reports for the peer: a user with a range of subordinate

@@ -2,6 +2,7 @@ package control
 
 import (
 	"context"
+	"encoding/binary"
 	"net"
 	"os"
 	"path/filepath"
@@ -105,8 +106,8 @@ func TestReadOnlySocketRefusesOtherCommands(t *testing.T) {
 	called := make(chan struct{}, 1)
 	s.ShutdownFunc = func(service.ShutdownType, uint8) { called <- struct{}{} }
 
-	for _, cmd := range []uint8{CmdShutdown, CmdFindService, CmdLoadService, CmdStartService, CmdSetEnv,
-		CmdServiceStatus5, CmdCatLog, CmdGetAllEnv, CmdServiceShow, CmdQueryDescription, CmdJournalQuery} {
+	for _, cmd := range []uint8{CmdShutdown, CmdLoadService, CmdStartService, CmdSetEnv,
+		CmdCatLog, CmdGetAllEnv, CmdServiceShow, CmdJournalQuery, CmdServiceStatus, CmdQueryServiceDscDir} {
 		conn := connectTest(t, ro)
 		if err := WritePacket(conn, cmd, []byte{byte(service.ShutdownPoweroff)}); err != nil {
 			t.Fatal(err)
@@ -305,5 +306,48 @@ func TestReadOnlySocketRequestCap(t *testing.T) {
 	}
 	if n != roMaxRequests {
 		t.Errorf("answered %d requests, want %d then closed", n, roMaxRequests)
+	}
+}
+
+// A user's status NAME: a loaded service found (never loaded), its state
+// without a PID, its description. A handle not given out is refused.
+func TestReadOnlySocketStatusOfAService(t *testing.T) {
+	_, ss, ro := setupROServer(t)
+	svc := service.NewInternalService(ss, "web")
+	svc.Record().SetDescription("The web server")
+	ss.AddService(svc)
+	ss.StartService(svc)
+
+	conn := connectTest(t, ro)
+	defer conn.Close()
+	WritePacket(conn, CmdFindService, EncodeServiceName("not-loaded"))
+	if rply, _ := readReply(t, conn); rply != RplyNoService {
+		t.Fatalf("find of a service not loaded: reply %d", rply)
+	}
+	WritePacket(conn, CmdFindService, EncodeServiceName("web"))
+	rply, payload := readReply(t, conn)
+	if rply != RplyServiceRecord || len(payload) < 6 {
+		t.Fatalf("find web: reply %d %v", rply, payload)
+	}
+	h := binary.LittleEndian.Uint32(payload[1:5])
+	WritePacket(conn, CmdServiceStatus5, EncodeHandle(h))
+	rply, payload = readReply(t, conn)
+	if rply != RplyServiceStatus {
+		t.Fatalf("status5: reply %d", rply)
+	}
+	if st, err := DecodeServiceStatus5(payload); err != nil || st.State != service.StateStarted {
+		t.Errorf("status5: %+v %v", st, err)
+	}
+	WritePacket(conn, CmdQueryDescription, EncodeHandle(h))
+	rply, payload = readReply(t, conn)
+	if d, _, _ := DecodeServiceName(payload); rply != RplyDescription || d != "The web server" {
+		t.Errorf("description: reply %d %q", rply, d)
+	}
+	WritePacket(conn, CmdServiceStatus5, EncodeHandle(h+5))
+	if rply, _ := readReply(t, conn); rply != RplyBadReq {
+		t.Errorf("a handle not given out: reply %d, want BadReq", rply)
+	}
+	if ss.FindService("not-loaded", false) != nil {
+		t.Error("the read-only find loaded a service")
 	}
 }

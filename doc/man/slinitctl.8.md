@@ -87,13 +87,15 @@ is `slinitctl --force stop db` (see *Service lifecycle*).
 
 **-f**, **\--force**
 :   For **stop** and **restart**: stop the service even when it
-    declares **refuse-manual-stop**. Dependents are force-stopped along
-    with it. A pin is not overridden: a service pinned started is
-    refused, forced or not, as with **dinitctl**(8); **unpin** it first.
-    (Before 4.14.0 a forced stop of a pinned service was accepted and
-    did nothing, and **slinitctl** waited for good.) A service whose
-    dependent is pinned started carries that pin too, so its stop is
-    refused the same way: unpin the dependent.
+    declares **refuse-manual-stop**, or is pinned started. Dependents
+    are force-stopped along with it. The daemon refuses a forced stop of
+    a pinned service, as **dinit**(8) does, so **dinitctl**(8) and the
+    protocol are unchanged; **slinitctl** then removes the pin (as
+    **unpin** does, persisted intent included), says so, and stops the
+    service (since 4.14.0; before, the forced stop was accepted, did
+    nothing, and **slinitctl** waited for good). A pin carried down from
+    a pinned dependent is that dependent's and is not removed: the stop
+    is refused, naming it; unpin the dependent.
 
 **\--ignore-unstarted**
 :   Accepted for **dinitctl**(8) compatibility. It changes nothing:
@@ -706,8 +708,11 @@ the service's process group, systemctl's *\--kill-whom=all*;
     each service last stopped, no PIDs; a system manager older than
     4.14.0 answers only the boot report there, and slinitctl says so
     and suggests running it as root. Without **\--system** these
-    still ask the user's own instance. **status** *service* and the
-    rest need the control socket.
+    still ask the user's own instance. **status** *service* (one or two
+    services, since 4.14.0) is answered there too: a loaded service's
+    state, target, how it last stopped and its description, no PID,
+    command, file or log; a service not loaded is not loaded for a
+    user. **status -l** and the rest need the control socket.
 
 **catlog** [**\--clear**] *service*
 :   Print *service*'s in-memory log buffer. **\--clear** truncates the
@@ -1254,10 +1259,11 @@ Bring a service up and print its buffered log:
     slinitctl start nginx
     slinitctl catlog nginx
 
-Stop a service pinned started (**\--force** does not override a pin):
+Stop a service pinned started, removing the pin (**\--force**), or
+unpin it first:
 
-    slinitctl unpin database
-    slinitctl stop database
+    slinitctl --force stop database
+    slinitctl unpin database && slinitctl stop database
 
 Reboot the machine:
 

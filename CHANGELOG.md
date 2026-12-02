@@ -43,7 +43,9 @@ verified with `git tag -v`.
   run by a user other than root now ask the system manager's read-only
   socket, as `boot-time` has since 4.12.0, and print what
   `systemctl list-units` shows any user: names, states and how each
-  service last stopped, without PIDs. Before, the control socket
+  service last stopped, without PIDs. `slinitctl --system status NAME`
+  too: a loaded service's state, target, last stop and description
+  (never loading one), still no PID, command, file or log. Before, the control socket
   (root's alone) refused them. Without `--system`, a user's slinitctl
   still talks to the user's own instance. A system manager older than
   4.14.0 answers only `boot-time` there; slinitctl then says so and
@@ -377,13 +379,11 @@ verified with `git tag -v`.
 - **`slinitctl --force stop` of a pinned service hung.** The daemon
   skipped the pin check under force and ACKed, but the forced stop
   leaves a start-pinned service up, so nothing stopped and slinitctl
-  waited for good. A pin now refuses a forced stop too, as in dinit,
-  and the message says to unpin first, or to unpin the dependent whose
-  pin is carried down to the service. slinitctl(8) described a force
-  that overrode the pin, which never worked; it is corrected.
-  `slinitctl restart` refused the same way says why (a pin,
-  `refuse-manual-stop`, a shutdown in progress) instead of `stop
-  failed: reply 68`.
+  waited for good. The daemon now refuses a forced stop of a pinned
+  service, as dinit does (dinitctl and the protocol unchanged), and
+  slinitctl's `--force` answers that by removing the pin, saying so,
+  and stopping the service. A pin carried from a pinned dependent is
+  not removed; the refusal names it.
 - **By-name relations ignored aliases.** `part-of`, `stop-propagated-from`,
   `conflicts`, `upholds` and `reload-propagated-from` compared the
   service's own name only, so `PartOf=dbus.service` never matched the

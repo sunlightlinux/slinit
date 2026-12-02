@@ -426,7 +426,11 @@ doneFlags:
 			if i > 0 {
 				fmt.Println()
 			}
-			if e := cmdStatus(conn, name, statusLong); e != nil && err == nil {
+			st := cmdStatus
+			if sockPath == control.ReadOnlySocketPath(defaultSystemSocket) {
+				st = func(conn net.Conn, name string, _ bool) error { return cmdStatusReadOnly(conn, name, os.Stdout) }
+			}
+			if e := st(conn, name, statusLong); e != nil && err == nil {
 				err = e
 			}
 		}
@@ -1226,10 +1230,23 @@ func readOnlyBootSocket(command string, args []string, socketPath string, system
 		if !systemMode {
 			return "", false
 		}
+		if command == "status" {
+			// status NAME (since 4.14.0): find, state and description
+			// for each, three requests of the connection's eight after
+			// the handshake, so two names at most; -l needs show.
+			if len(args) > 2 {
+				return "", false
+			}
+			for _, a := range args {
+				if strings.HasPrefix(a, "-") {
+					return "", false
+				}
+			}
+			return control.ReadOnlySocketPath(defaultSystemSocket), true
+		}
 		for _, a := range args {
-			// status NAME needs a handle; --wait outlives the
-			// read-only connection's few seconds.
-			if command == "status" || (a != "--failed" && command != "is-system-running") || a == "--wait" {
+			// --wait outlives the read-only connection's few seconds.
+			if (a != "--failed" && command != "is-system-running") || a == "--wait" {
 				return "", false
 			}
 		}
@@ -2446,11 +2463,7 @@ func cmdStop(conn net.Conn, name string, pin bool, force bool, ignoreUnstarted b
 	}
 
 	payload := encodeStartStopFlags(handle, pin, force)
-	if err := control.WritePacket(conn, control.CmdStopService, payload); err != nil {
-		return err
-	}
-
-	rply, _, err := readReplyWithProgress(conn, fmt.Sprintf("stopping %s", name))
+	rply, err := sendStop(conn, handle, name, payload, force)
 	if err != nil {
 		return err
 	}
@@ -2469,13 +2482,58 @@ func cmdStop(conn net.Conn, name string, pin bool, force bool, ignoreUnstarted b
 	case control.RplyAlreadySS:
 		info("Service '%s' is already stopped.\n", name)
 	case control.RplyPinnedStarted:
-		return fmt.Errorf("service '%s' is pinned started, or a service depending on it is: unpin that one first (--force does not override a pin)", name)
+		return pinnedRefusal("", name, force)
 	case control.RplyManualRefused:
 		return fmt.Errorf("service '%s' refuses manual stop (refuse-manual-stop = yes) — use --force to override", name)
 	default:
 		return fmt.Errorf("unexpected reply: %d", rply)
 	}
 	return nil
+}
+
+// sendStop sends a stop request and reads its reply. With --force, a
+// refusal because the service is pinned started is answered as the
+// operator asked for: the pin is removed (CmdUnpinService, which also
+// drops the persisted intent) and the stop sent again, once. The daemon
+// keeps refusing a forced stop of a pinned service, as dinit does, so
+// dinitctl and the protocol are unchanged; it is slinitctl's --force
+// that means "pins and all". A pin carried down from a pinned dependent
+// is that dependent's and is not removed: the second refusal says so.
+func sendStop(conn net.Conn, handle uint32, name string, payload []byte, force bool) (uint8, error) {
+	if err := control.WritePacket(conn, control.CmdStopService, payload); err != nil {
+		return 0, err
+	}
+	rply, _, err := readReplyWithProgress(conn, fmt.Sprintf("stopping %s", name))
+	if err != nil || rply != control.RplyPinnedStarted || !force {
+		return rply, err
+	}
+	if err := control.WritePacket(conn, control.CmdUnpinService, control.EncodeHandle(handle)); err != nil {
+		return 0, err
+	}
+	if r, _, err := readReply(conn); err != nil {
+		return 0, err
+	} else if r != control.RplyACK {
+		return rply, nil
+	}
+	info("Service '%s' unpinned (--force).\n", name)
+	if err := control.WritePacket(conn, control.CmdStopService, payload); err != nil {
+		return 0, err
+	}
+	rply, _, err = readReplyWithProgress(conn, fmt.Sprintf("stopping %s", name))
+	return rply, err
+}
+
+// pinnedRefusal explains a PinnedStarted reply; verb is "" for stop.
+func pinnedRefusal(verb, name string, force bool) error {
+	prefix := ""
+	if verb != "" {
+		prefix = verb + ": "
+	}
+	if force {
+		// --force removed the service's own pin and was refused again.
+		return fmt.Errorf("%sservice '%s' is held by a service depending on it that is pinned started: unpin that one (see slinitctl dependents %s)", prefix, name, name)
+	}
+	return fmt.Errorf("%sservice '%s' is pinned started, or a service depending on it is: unpin it, or use --force", prefix, name)
 }
 
 func cmdRestart(conn net.Conn, name string, pin bool, force bool, ignoreUnstarted bool, noWait bool) error {
@@ -2493,10 +2551,7 @@ func cmdRestart(conn net.Conn, name string, pin bool, force bool, ignoreUnstarte
 		stopPayload = append(stopPayload, 0)
 	}
 	stopPayload[4] |= stopFlagRestarting
-	if err := control.WritePacket(conn, control.CmdStopService, stopPayload); err != nil {
-		return err
-	}
-	rply, _, err := readReplyWithProgress(conn, fmt.Sprintf("stopping %s", name))
+	rply, err := sendStop(conn, handle, name, stopPayload, force)
 	if err != nil {
 		return err
 	}
@@ -2504,7 +2559,7 @@ func cmdRestart(conn net.Conn, name string, pin bool, force bool, ignoreUnstarte
 		if ignoreUnstarted && rply == control.RplyAlreadySS {
 			// already stopped, proceed
 		} else {
-			return restartStopRefusal(name, rply)
+			return restartStopRefusal(name, rply, force)
 		}
 	}
 	if rply == control.RplyACK && !noWait {
@@ -7531,10 +7586,10 @@ func queryHandleName(conn net.Conn, handle uint32) string {
 
 // restartStopRefusal says why the stop half of a restart was refused,
 // as stop's own messages do; it read "stop failed: reply 68".
-func restartStopRefusal(name string, rply uint8) error {
+func restartStopRefusal(name string, rply uint8, force bool) error {
 	switch rply {
 	case control.RplyPinnedStarted:
-		return fmt.Errorf("restart: service '%s' is pinned started, or a service depending on it is: unpin that one first (--force does not override a pin)", name)
+		return pinnedRefusal("restart", name, force)
 	case control.RplyManualRefused:
 		return fmt.Errorf("restart: service '%s' refuses manual stop (refuse-manual-stop = yes) — use --force to override", name)
 	case control.RplyShuttingDown:
@@ -7550,4 +7605,55 @@ func loadReason(payload []byte) string {
 		return ": " + printable(r)
 	}
 	return ""
+}
+
+// cmdStatusReadOnly is status NAME for a user, over the system manager's
+// read-only socket (since 4.14.0): what that socket gives - a loaded
+// service's state, target, how it last stopped, and its description - as
+// systemctl status shows any user. No PID, command, file or log: those
+// stay with root.
+func cmdStatusReadOnly(conn net.Conn, name string, w io.Writer) error {
+	if err := control.WritePacket(conn, control.CmdFindService, control.EncodeServiceName(name)); err != nil {
+		return err
+	}
+	rply, payload, err := readReply(conn)
+	if err != nil {
+		return err
+	}
+	switch {
+	case rply == control.RplyNoService:
+		return fmt.Errorf("service '%s' is not loaded (a user sees the system's loaded services only)", name)
+	case rply != control.RplyServiceRecord || len(payload) < 6:
+		return fmt.Errorf("unexpected reply: %d", rply)
+	}
+	handle := binary.LittleEndian.Uint32(payload[1:5])
+	if err := control.WritePacket(conn, control.CmdServiceStatus5, control.EncodeHandle(handle)); err != nil {
+		return err
+	}
+	rply, payload, err = readReply(conn)
+	if err != nil {
+		return err
+	}
+	if rply != control.RplyServiceStatus {
+		return fmt.Errorf("unexpected reply: %d", rply)
+	}
+	st, err := control.DecodeServiceStatus5(payload)
+	if err != nil {
+		return err
+	}
+	desc, _ := fetchDescription(conn, handle)
+	fmt.Fprintf(w, "Service: %s\n", name)
+	if desc != "" {
+		fmt.Fprintf(w, "  Description: %s\n", printable(desc))
+	}
+	fmt.Fprintf(w, "  State:   %s\n", paint(stateColor(st.State), formatState(st.State)))
+	fmt.Fprintf(w, "  Target:  %s\n", formatTarget(st.TargetState))
+	if st.State == service.StateStopped && st.StopReason != uint8(service.ReasonNormal) {
+		fmt.Fprintf(w, "  Stopped: %s\n", stopReasonStr(st.StopReason))
+	}
+	if control.StatusShowsFailure(st) {
+		fmt.Fprintf(w, "  Failed:  yes\n")
+	}
+	fmt.Fprintf(w, "  (as a user: no PID, command or log; run as root for those)\n")
+	return nil
 }
