@@ -551,6 +551,18 @@ func ignoreTerminalSignals() {
 	signal.Ignore(syscall.SIGPIPE)
 }
 
+// ignoreTerminalSignalsContainer is the container mode's: all four
+// ignored, as before. There slinit may run in a background process group
+// of a controlling terminal (started with & from a shell), and a caught
+// SIGTTOU makes a tty ioctl of its own (confirm-spawn's TCSETS, the
+// recovery prompt) restart for ever - the kernel signals the group and
+// returns ERESTARTSYS, and Go's handlers restart - where an ignored one
+// lets the call through. PID 1 on a machine has no controlling terminal
+// in the background, so it catches them and its children get defaults.
+func ignoreTerminalSignalsContainer() {
+	signal.Ignore(syscall.SIGTSTP, syscall.SIGTTIN, syscall.SIGTTOU, syscall.SIGPIPE)
+}
+
 // terminalSigCh receives the job-control signals PID 1 catches so as
 // not to stop on them; never read.
 var terminalSigCh = make(chan os.Signal, 1)
@@ -568,8 +580,8 @@ func InitContainer(logger *logging.Logger) error {
 	}
 
 	// Ignore terminal job control signals
-	ignoreTerminalSignals()
-	logger.Debug("Terminal signals caught (SIGTSTP, SIGTTIN, SIGTTOU), SIGPIPE ignored")
+	ignoreTerminalSignalsContainer()
+	logger.Debug("Terminal signals ignored (SIGTSTP, SIGTTIN, SIGTTOU, SIGPIPE)")
 
 	// Clock guard: advance system clock if it's in the past
 	// (containers can inherit a stale clock from the host)
