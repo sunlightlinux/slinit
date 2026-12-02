@@ -205,9 +205,10 @@ restart = on-failure
 EOF
 ```
 
-No dependency line on purpose. A hard dependency on a service that does
-not exist is fatal — the description will not load at all — and names
-like `network` exist on some systems and not others. Add
+No dependency line on purpose. A dependency on a service that does not
+exist is fatal — the description will not load at all, and that holds
+for `waits-for:`, `after:` and `before:` as much as `depends-on:` — and
+names like `network` exist on some systems and not others. Add
 `depends-on: <name>` once you have checked that `<name>` is really there,
 with `slinitctl list`. `:` is the dinit convention for dependency keys;
 since 3.21.0 `=` works there too, as in dinit, and `:` on any other
@@ -348,8 +349,10 @@ failed.
 
 ### "service description not found" for a dependency
 
-A missing hard dependency is fatal: the dependent will not load at all.
-Most often this is a converted unit whose `depends-on` names something
+A missing dependency is fatal, whatever its kind (`waits-for:` and
+`after:` too): the dependent will not load at all, and `slinitctl start`
+reports the *dependent* as not found. Most often this is a converted
+unit whose `depends-on` names something
 that does not exist on this machine. Check with
 `slinit-check -d /etc/slinit.d X`, which resolves dependencies.
 

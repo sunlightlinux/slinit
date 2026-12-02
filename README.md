@@ -126,7 +126,7 @@ summarises them by topic.
 | Area | Capabilities |
 |---|---|
 | **Service types** | `process`, `scripted`, `bgprocess`, `internal`, `triggered` |
-| **Dependencies** | 6 kinds — `depends-on`, `waits-for`, `depends-ms`, `before`, `after`, `prepared-by`; two-phase transitions; cycle and depth checks |
+| **Dependencies** | 6 kinds — `depends-on`, `waits-for`, `depends-ms`, `before`, `after`, `prepared-by`; two-phase transitions; cycle and depth checks. Relations by name that add no dependency: `part-of`, `conflicts`, `on-failure`, `on-success`, `upholds`, reload and stop propagation |
 | **Lifecycle** | SIGTERM with per-service timeout then SIGKILL, restart policies with rate limiting and smooth recovery, `normal-exit` codes, pause/continue, pinning |
 | **Activation** | explicit, dependency-driven, socket activation (`LISTEN_FDS`, Unix/TCP/UDP, `SO_REUSEPORT`), path activation via inotify, calendar and monotonic timers (`slinitctl list-timers`), on-demand (lazy) socket activation |
 | **Readiness** | `pipefd`/`pipevar` protocol, `ready-check-command` polling, D-Bus name readiness, `sd_notify` |
@@ -227,6 +227,11 @@ capabilities = cap_net_bind_service,cap_sys_nice
 options = no-new-privs
 env-file = /etc/worker.env
 ```
+
+`depends-on: network` and `waits-for: logging` assume services of those
+names exist: a dependency of any kind (`waits-for:` and `after:`
+included) on a name with no description stops the description loading
+at all. Check the names with `slinitctl list` first.
 
 Templates (`name@argument` with `$1`), consumer pipes, socket and path
 activation, shared loggers, console services, credentials and the rest
