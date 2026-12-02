@@ -58,7 +58,7 @@ column](#reading-the-state-column).
 
 | systemd | slinit | Notes |
 |---|---|---|
-| `systemctl start X` | `slinitctl start X` | blocks until the service settles; `slinitctl --no-wait start X` returns immediately (the option goes before the command) |
+| `systemctl start X` | `slinitctl start X` | blocks until the service settles; `slinitctl --no-wait start X` (or `start --no-wait X`) returns immediately |
 | `systemctl stop X` | `slinitctl stop X` | blocks until it has stopped; `slinitctl --no-wait stop X` returns immediately; hard dependents stop too |
 | `systemctl restart X` | `slinitctl restart X` | |
 | `systemctl status X` | `slinitctl status X` | |

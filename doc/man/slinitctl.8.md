@@ -37,11 +37,14 @@ service name are refused; use the **-global** forms.
 
 ## GLOBAL OPTIONS
 
-Global options go before the command: `slinitctl --force stop db`, not
-`slinitctl stop --force db`. Parsing stops at the first word that is not
-one of them, and that word is the command; anything after it is the
-command's own arguments, so a global option placed there is taken as a
-service name or rejected.
+Global options go before the command. Parsing stops at the first word
+that is not one of them, and that word is the command; anything after it
+is the command's own arguments, so a global option placed there is taken
+as a service name or rejected. The lifecycle flags are the exception:
+**start**, **stop**, **restart**, **wake** and **release** also take
+**\--no-wait**, **\--pin**, **\--force**/**-f** and
+**\--ignore-unstarted** after the command, so `slinitctl stop --force db`
+is `slinitctl --force stop db` (see *Service lifecycle*).
 
 **-p** *path*, **\--socket-path** *path*, **\--socket-path=***path*
 :   Path to the slinit control socket. Without it, *$DINIT_SOCKET_PATH*
