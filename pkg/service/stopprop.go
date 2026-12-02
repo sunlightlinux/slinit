@@ -35,7 +35,6 @@ func (sr *ServiceRecord) SetStopPropagation(to, from []string) {
 // Caller holds queueMu; takes mu, as partOfMembers.
 func (ss *ServiceSet) stopTargets(svc Service) []Service {
 	src := svc.Record()
-	name := svc.Name()
 	ss.mu.RLock()
 	defer ss.mu.RUnlock()
 	var out []Service
@@ -52,7 +51,7 @@ func (ss *ServiceSet) stopTargets(svc Service) []Service {
 		}
 	}
 	for _, s := range ss.records {
-		if slices.Contains(s.Record().stopFrom, name) {
+		if ss.namesLocked(s.Record().stopFrom, svc) {
 			add(s)
 		}
 	}

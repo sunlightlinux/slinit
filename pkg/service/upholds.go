@@ -49,7 +49,7 @@ func (ss *ServiceSet) upholdOnStopped(svc Service) {
 	ss.mu.RLock()
 	var by string
 	for _, s := range ss.records {
-		if s != svc && s.State() == StateStarted && slices.Contains(s.Record().upholds, name) {
+		if s != svc && s.State() == StateStarted && ss.namesLocked(s.Record().upholds, svc) {
 			by = s.Name()
 			break
 		}

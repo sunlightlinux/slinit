@@ -15,16 +15,32 @@ import "slices"
 // nothing to the dependency graph (no start, no order, no edge a client
 // sees).
 
+// namesLocked reports whether list names svc: by its own name, or by an
+// alias the set resolves to it (a systemd alias symlink the loader
+// followed, a provides), as a by-name relation to dbus.service means
+// dbus-broker when that is what dbus loads. Caller holds mu (read).
+func (ss *ServiceSet) namesLocked(list []string, svc Service) bool {
+	name := svc.Name()
+	for _, n := range list {
+		if n == name {
+			return true
+		}
+		if a, ok := ss.aliases[n]; ok && a == svc {
+			return true
+		}
+	}
+	return false
+}
+
 // partOfMembers returns the loaded services that name svc in part-of.
 // Called under queueMu; takes mu for the records, as
 // releaseStopsLastLocked does.
 func (ss *ServiceSet) partOfMembers(svc Service) []Service {
-	name := svc.Name()
 	ss.mu.RLock()
 	defer ss.mu.RUnlock()
 	var out []Service
 	for _, s := range ss.records {
-		if s != svc && slices.Contains(s.Record().partOf, name) && !slices.Contains(out, s) {
+		if s != svc && ss.namesLocked(s.Record().partOf, svc) && !slices.Contains(out, s) {
 			out = append(out, s)
 		}
 	}

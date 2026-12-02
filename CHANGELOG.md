@@ -177,6 +177,13 @@ verified with `git tag -v`.
 
 ### Fixed
 
+- **By-name relations ignored aliases.** `part-of`, `stop-propagated-from`,
+  `conflicts`, `upholds` and `propagates-reload-from` compared the
+  service's own name only, so `PartOf=dbus.service` never matched the
+  service that `dbus` loads (dbus-broker, through its alias), nor a
+  `provides` name. They now match any name the set resolves to the
+  service.
+
 - **A restart sent as one request did not restart a service with hard
   dependents.** `slinitctl --no-wait restart` and a dinitctl restart
   (the stop's restart flag) send the start while the stop still waits

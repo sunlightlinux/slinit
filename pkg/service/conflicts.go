@@ -21,7 +21,7 @@ func (ss *ServiceSet) stopConflicting(svc Service) {
 		if s == svc || slices.Contains(hit, s) {
 			continue
 		}
-		if slices.Contains(own, s.Name()) || slices.Contains(s.Record().conflicts, name) {
+		if ss.namesLocked(own, s) || ss.namesLocked(s.Record().conflicts, svc) {
 			hit = append(hit, s)
 		}
 	}

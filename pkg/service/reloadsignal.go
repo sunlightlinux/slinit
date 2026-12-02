@@ -158,7 +158,7 @@ func (ss *ServiceSet) reloadTargets(svc Service) []Service {
 			add(ss.FindService(name, false))
 		}
 		for _, s := range ss.ListServices() {
-			if slices.Contains(s.Record().reloadFrom, svc.Name()) {
+			if slices.ContainsFunc(s.Record().reloadFrom, func(n string) bool { return ss.FindService(n, false) == svc }) {
 				add(s)
 			}
 		}

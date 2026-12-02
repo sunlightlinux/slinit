@@ -216,3 +216,17 @@ func TestPartOfStopDuringRestartDelay(t *testing.T) {
 		t.Errorf("m started %d times, want 2: x's plain start restarted it", n)
 	}
 }
+
+// A part-of naming an alias of x (PartOf=dbus.service, dbus being
+// dbus-broker's alias) reaches x's stop: by-name relations compared the
+// service's own name only.
+func TestPartOfThroughAnAlias(t *testing.T) {
+	r := newPartOfRig(t, func(r *partOfRig) {
+		r.set.RegisterAlias("x-alias", r.x)
+		r.m.SetPartOf([]string{"x-alias"})
+	})
+	r.set.StopService(r.x)
+	if got := waitState(t, r.m, StateStopped, 3*time.Second); got != StateStopped {
+		t.Fatalf("m is %v after x (named by its alias) was stopped, want STOPPED", got)
+	}
+}
