@@ -2839,6 +2839,7 @@ func applyToService(svc service.Service, desc *ServiceDescription, scope *Manage
 	rec.SetSocketAccept(desc.SocketAccept)
 	rec.SetSocketOptions(desc.SocketOpts)
 	rec.SetStartOnMount(desc.StartOnMount)
+	rec.SetWantsMountsFor(desc.WantsMountsFor)
 	rec.SetInlineEnv(desc.Environment)
 	_ = rec.SetStartOnCalendar(desc.StartOnCalendar) // checked by the parser
 	rec.SetStartOnCalendarPersistent(desc.StartOnCalendarPersistent)

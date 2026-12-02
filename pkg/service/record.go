@@ -294,6 +294,9 @@ type ServiceRecord struct {
 	// inlineEnv: the environment setting's KEY=VALUE words, between the
 	// global environment and the env-file (BuildFullEnv).
 	inlineEnv []string
+	// wantsMountsFor: wants-mounts-for, checked at each start without
+	// failing it (CheckPredicates, mountsfor.go).
+	wantsMountsFor []string
 	// startOnCalendar: when CalendarStarter starts the service
 	// (calendarstart.go); nil for none.
 	startOnCalendar     *CalendarSpec
@@ -1738,7 +1741,11 @@ func (sr *ServiceRecord) CheckPredicates() (PredicateOutcome, string) {
 			res[i].ok, res[i].why = p.evaluateWith(prep)
 		}
 	}
-	return combinePredicates(sr.predicates, res)
+	out, why := combinePredicates(sr.predicates, res)
+	if out == PredOK {
+		sr.warnWantsMountsFor()
+	}
+	return out, why
 }
 
 // predResult is one predicate's answer.

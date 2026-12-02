@@ -198,10 +198,13 @@ A unit loaded directly is more forgiving, as systemd is: see
 **upholds** (a target in any of them is dropped;
 **OnFailure=emergency.target** is a **failure-action**'s job).
 **PropagatesReloadTo**,
-**PropagatesStopTo**, **JoinsNamespaceOf**, **RequiresMountsFor** and
-**OnSuccess** have no slinit equivalent and are reported with what to
-use instead; **WantedBy** / **RequiredBy** produce a note suggesting
-**slinitctl enable**.
+**PropagatesStopTo**, **JoinsNamespaceOf** and **OnSuccess** have no
+slinit equivalent and are reported with what to use instead;
+**RequiresMountsFor** becomes **assert-mounts-for** and
+**WantsMountsFor** (since 4.14.0) **wants-mounts-for**, which warns at
+the start about a missing mount and starts the service anyway;
+**WantedBy** / **RequiredBy** produce a note suggesting **slinitctl
+enable**.
 
 Since 4.1.0 every directive systemd defines for a **.service** unit
 (the [Unit], [Service] and [Install] keys of its own parsing table) has

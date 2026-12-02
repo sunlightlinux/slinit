@@ -405,6 +405,9 @@ type ServiceDescription struct {
 	// mount (launchd's boolean form); an absolute path fires when that
 	// path becomes a mount point.
 	StartOnMount string
+	// WantsMountsFor: paths whose /etc/fstab mounts the start wants,
+	// warning when one is not mounted (systemd WantsMountsFor=).
+	WantsMountsFor []string
 	StartOnCalendar string // start-on-calendar: a systemd OnCalendar= expression
 	// StartOnCalendarPersistent: catch up a time missed while down.
 	StartOnCalendarPersistent bool
@@ -3739,6 +3742,23 @@ func applySetting(desc *ServiceDescription, setting, value string, op OperatorTy
 			return fmt.Errorf("invalid runtime-directory-preserve: %q (expected no, yes, or restart)", value)
 		}
 
+	case "wants-mounts-for":
+		// Each line adds its paths, as WantsMountsFor= does; an empty
+		// value clears the list.
+		fields := strings.Fields(value)
+		if len(fields) == 0 {
+			desc.WantsMountsFor = nil
+			break
+		}
+		for _, p := range fields {
+			if !filepath.IsAbs(p) {
+				return fmt.Errorf("wants-mounts-for: path must be absolute: %q", p)
+			}
+			p = filepath.Clean(p)
+			if !slices.Contains(desc.WantsMountsFor, p) {
+				desc.WantsMountsFor = append(desc.WantsMountsFor, p)
+			}
+		}
 	case "start-on-path-exists", "start-on-path-changed",
 		"start-on-path-modified", "start-on-directory-not-empty":
 		if !filepath.IsAbs(value) {

@@ -629,6 +629,9 @@ func RenderShow(s Service) string {
 		p("OnCalendarRandomizedOffset", sr.startOnCalendarOffset.String())
 		p("OnCalendarOffset", TimerOffset(sr.serviceName, sr.startOnCalendarOffset).String())
 	}
+	if len(sr.wantsMountsFor) > 0 {
+		p("WantsMountsFor", strings.Join(sr.wantsMountsFor, " "))
+	}
 	if sr.startOnClockChange {
 		p("OnClockChange", "yes")
 	}

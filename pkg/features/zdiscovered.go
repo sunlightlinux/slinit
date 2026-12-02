@@ -473,6 +473,7 @@ var BuiltinDirectives = []string{
 	"vtty",
 	"vtty-scrollback",
 	"waits-for",
+	"wants-mounts-for",
 	"watchdog-signal",
 	"watchdog-timeout",
 	"working-dir",

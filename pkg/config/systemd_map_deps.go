@@ -11,7 +11,6 @@ func sdRegisterDeps() {
 	gaps := map[string]sdGap{
 		"JoinsNamespaceOf": {confine: true, why: "the service gets namespaces of its own, " +
 			"not those of that unit (see the namespace-* settings)"},
-		"WantsMountsFor": {why: "slinit does not order services after the mounts of a path"},
 	}
 	for k, g := range gaps {
 		sdUnitNoEquivalent[k] = g

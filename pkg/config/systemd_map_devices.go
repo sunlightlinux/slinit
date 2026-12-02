@@ -39,6 +39,7 @@ func sdRegisterDevices() {
 	registerService("SocketBindDeny", sdRule{custom: mapSocketBind})
 	registerFinisher(finishDeviceFilter)
 	registerUnit("RequiresMountsFor", sdRule{custom: mapRequiresMountsFor})
+	registerUnit("WantsMountsFor", sdRule{custom: mapWantsMountsFor})
 }
 
 // mapDeviceAllow: each assignment adds an entry, an empty one clears the
@@ -143,6 +144,37 @@ func finishDeviceFilter(cfg *SystemdConfig) []SystemdWarning {
 	cfg.setMapped("slice", "system.slice")
 	return []SystemdWarning{{"NOTE", "slice = system.slice: the device, IP and bind filters go on a cgroup of the " +
 		"service's own, which systemd gives every service under system.slice"}}
+}
+
+// mapWantsMountsFor: WantsMountsFor=, the weak RequiresMountsFor=:
+// systemd wants the mounts on the way to each path and orders the unit
+// after them, and starts it when one is missing. wants-mounts-for logs
+// a mount point /etc/fstab names on the way that is not mounted at the
+// start, and starts the service all the same. An empty assignment
+// clears the list.
+func mapWantsMountsFor(cfg *SystemdConfig, key, val string) []SystemdWarning {
+	v := strings.TrimSpace(trimQuotes(val))
+	if v == "" {
+		cfg.dropMapped("wants-mounts-for")
+		return nil
+	}
+	var kept []string
+	var out []SystemdWarning
+	for _, w := range strings.Fields(v) {
+		p, ok, w2 := systemdPath(key, w, false)
+		out = append(out, w2...)
+		if !ok {
+			continue
+		}
+		kept = append(kept, p) // systemdPath refuses a "$"
+	}
+	if len(kept) == 0 {
+		return out
+	}
+	cfg.appendMapped("wants-mounts-for", strings.Join(kept, " "))
+	return append(out, SystemdWarning{"NOTE", key + "=" + v + " → wants-mounts-for: slinit mounts nothing for a " +
+		"service and its boot graph orders the mounts; the start logs a mount point /etc/fstab names on the way " +
+		"that is not mounted by then, and goes on, as systemd starts the unit without it"})
 }
 
 // mapRequiresMountsFor: systemd pulls in the mounts on the way to each

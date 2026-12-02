@@ -3849,6 +3849,21 @@ form):
     service, so the boot graph must have mounted them, and the start
     fails, saying which, when one is not, rather than let the service
     write into the directory underneath. With no */etc/fstab* it holds.
+    For the weak form, which never stops the start, see
+    **wants-mounts-for**.
+
+**wants-mounts-for**=*path*... (since 4.14.0)
+:   Not a predicate, though it checks what **\*-mounts-for** checks:
+    at each start, every mount point */etc/fstab* names on the way to
+    each *path* that is not mounted is logged as a warning, saying
+    which, and the start goes on. systemd's **WantsMountsFor=**: systemd
+    wants those mounts and orders the unit after them, and starts the
+    unit when one is missing or fails; slinit mounts nothing for a
+    service and leaves the ordering to the boot graph, so what is left
+    is the warning, where **assert-mounts-for** would fail the start and
+    **condition-mounts-for** skip it. Each line adds its paths
+    (absolute, separated by spaces); an empty value clears the list.
+    **slinitctl show** lists them as *WantsMountsFor*.
 
 **\*-path-exists**=*path*
 :   *path* exists (any file type, symlinks followed).

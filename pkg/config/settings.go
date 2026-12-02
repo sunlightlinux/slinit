@@ -268,6 +268,7 @@ var KnownSettings = map[string]OperatorType{
 	"start-on-path-modified":               OpEquals | OpPlusEqual,
 	"start-on-directory-not-empty":         OpEquals | OpPlusEqual,
 	"start-on-mount":                       OpEquals,
+	"wants-mounts-for":                     OpEquals | OpPlusEqual,
 	"start-on-calendar":                    OpEquals,
 	"start-on-calendar-persistent":         OpEquals,
 	"start-on-calendar-randomized-delay":   OpEquals,

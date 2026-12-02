@@ -168,6 +168,7 @@ var provenanceTable = []Feature{
 	{Name: "start-on-calendar-randomized-delay", Kind: KindDirective, Source: SourceSystemd, Category: CatLifecycle, Notes: "each calendar start up to this much later, at random (a timer's RandomizedDelaySec=)"},
 	{Name: "start-on-calendar-fixed-random-delay", Kind: KindDirective, Source: SourceSystemd, Category: CatLifecycle, Notes: "the randomized delay the same every time and boot, from the machine ID and the name (a timer's FixedRandomDelay=)"},
 	{Name: "start-on-calendar-randomized-offset", Kind: KindDirective, Source: SourceSystemd, Category: CatLifecycle, Notes: "every calendar time moved by a stable offset under this (a timer's RandomizedOffsetSec=)"},
+	{Name: "wants-mounts-for", Kind: KindDirective, Source: SourceSystemd, Category: CatLifecycle, Notes: "at each start, log a /etc/fstab mount on the way to the path that is not mounted, and start anyway (WantsMountsFor=)"},
 	{Name: "start-on-clock-change", Kind: KindDirective, Source: SourceSystemd, Category: CatLifecycle, Notes: "start the service when the wall clock is set (a timer's OnClockChange=)"},
 	{Name: "start-on-timezone-change", Kind: KindDirective, Source: SourceSystemd, Category: CatLifecycle, Notes: "start the service when the time zone changes (a timer's OnTimezoneChange=)"},
 	{Name: "start-on-calendar-persistent", Kind: KindDirective, Source: SourceSystemd, Category: CatLifecycle, Notes: "catch up a calendar time missed while down (a timer's Persistent=)"},

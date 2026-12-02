@@ -188,6 +188,48 @@ func TestSystemdRequiresMountsFor(t *testing.T) {
 	}
 }
 
+// WantsMountsFor=, the weak form: wants-mounts-for, each assignment
+// adding, an empty one clearing; no predicate, so nothing fails or
+// skips the start.
+func TestSystemdWantsMountsFor(t *testing.T) {
+	desc, warns := sockConvert(t, t.TempDir(), "[Unit]\nWantsMountsFor=/var/lib/foo /srv/x\nWantsMountsFor=/var/lib/foo /data\n"+
+		"WantsMountsFor=relative\n[Service]\nExecStart=/usr/bin/lc\n")
+	if got := strings.Join(desc.WantsMountsFor, "|"); got != "/var/lib/foo|/srv/x|/data" {
+		t.Errorf("wants-mounts-for %q", got)
+	}
+	if len(desc.Predicates) != 0 {
+		t.Errorf("predicates %v: the weak form must not fail or skip the start", desc.Predicates)
+	}
+	if !sockWarned(warns, "→ wants-mounts-for") || !sockWarned(warns, `"relative" cannot be expressed`) ||
+		sockWarned(warns, "no slinit equivalent") {
+		t.Errorf("warns %v", warns)
+	}
+	desc, _ = sockConvert(t, t.TempDir(), "[Unit]\nWantsMountsFor=/a\nWantsMountsFor=\nWantsMountsFor=/b\n[Service]\nExecStart=/usr/bin/lc\n")
+	if got := strings.Join(desc.WantsMountsFor, "|"); got != "/b" {
+		t.Errorf("after an empty WantsMountsFor=: %q", got)
+	}
+}
+
+// The native directive: absolute paths, each line adding, empty
+// clearing, duplicates once.
+func TestWantsMountsForDirective(t *testing.T) {
+	d, err := Parse(strings.NewReader("type = process\ncommand = /bin/true\nwants-mounts-for = /srv/a /srv/b/\n"+
+		"wants-mounts-for += /srv/a /home\n"), "x", "x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(d.WantsMountsFor, "|"); got != "/srv/a|/srv/b|/home" {
+		t.Errorf("%q", got)
+	}
+	d, err = Parse(strings.NewReader("type = process\ncommand = /bin/true\nwants-mounts-for = /srv/a\nwants-mounts-for =\n"), "x", "x")
+	if err != nil || len(d.WantsMountsFor) != 0 {
+		t.Errorf("empty did not clear: %v %v", d.WantsMountsFor, err)
+	}
+	if _, err := Parse(strings.NewReader("type = process\ncommand = /bin/true\nwants-mounts-for = srv\n"), "x", "x"); err == nil {
+		t.Error("a relative path accepted")
+	}
+}
+
 func TestStartOnUnitActiveSecFloor(t *testing.T) {
 	if _, err := Parse(strings.NewReader("type = scripted\ncommand = /bin/true\nstart-on-unit-active-sec = 1ms\n"), "x", "x"); err == nil {
 		t.Error("start-on-unit-active-sec = 1ms accepted")

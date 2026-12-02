@@ -51,3 +51,36 @@ func checkMountsFor(path, fstabPath string, isMount func(string) (bool, string))
 	}
 	return true, ""
 }
+
+// wants-mounts-for, systemd's WantsMountsFor=: the weak form of
+// assert-mounts-for. systemd adds Wants= and After= on the mount units
+// for the path and the directories above it, so it mounts them first
+// when it can, and starts the unit all the same when a mount is missing
+// or fails. slinit mounts nothing for a service; its boot graph does
+// the mounting, and the ordering is that graph's. What is left is the
+// check: at each start, a mount point /etc/fstab names on the way that
+// is not mounted is logged, saying which, and the start goes on, where
+// assert-mounts-for would fail it and condition-mounts-for skip it.
+
+// wantsMountsCheck is checkMountsFor on the system's fstab; a var for
+// tests.
+var wantsMountsCheck = func(path string) (bool, string) {
+	return checkMountsFor(path, fstab.DefaultPath, pathIsMountPoint)
+}
+
+// SetWantsMountsFor sets wants-mounts-for.
+func (sr *ServiceRecord) SetWantsMountsFor(paths []string) { sr.wantsMountsFor = paths }
+
+// WantsMountsFor reports wants-mounts-for.
+func (sr *ServiceRecord) WantsMountsFor() []string { return sr.wantsMountsFor }
+
+// warnWantsMountsFor logs each wants-mounts-for path a mount on the way
+// is missing for; it never stops the start. Called by CheckPredicates
+// when the start goes ahead.
+func (sr *ServiceRecord) warnWantsMountsFor() {
+	for _, p := range sr.wantsMountsFor {
+		if ok, why := wantsMountsCheck(p); !ok {
+			logWarn(sr.services.logger, "Service '%s': wants-mounts-for: %s; starting without it", sr.serviceName, why)
+		}
+	}
+}

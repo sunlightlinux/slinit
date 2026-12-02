@@ -266,6 +266,14 @@ verified with `git tag -v`.
   `RemainAfterElapse=no` are reported with what is left out.
   `slinitctl list-timers` and `show` reflect the offset and the fixed
   delay.
+- **`wants-mounts-for = <path>...`, systemd's `WantsMountsFor=`.** The
+  weak form of `assert-mounts-for`: at each start, a mount point
+  `/etc/fstab` names on the way to a path that is not mounted is logged
+  as a warning, naming it, and the service starts anyway, as systemd
+  starts the unit when a wanted mount is missing. slinit mounts nothing
+  for a service and leaves the ordering to the boot graph. A unit's
+  `WantsMountsFor=` is carried onto it instead of being reported as
+  having no equivalent; `slinitctl show` lists it as `WantsMountsFor`.
 
 ### Fixed
 
