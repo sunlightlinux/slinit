@@ -3084,6 +3084,22 @@ watch; the service remains startable via `slinitctl start`.
     restart, and not while a running service depends on it, as its
     stop would wait for that service or take it down.
 
+    The times are wall-clock times in the system's time zone, and
+    follow both (since 4.14.0): when the wall clock is set (an NTP step,
+    **date -s**, **slinit-timedatectl set-time**) or */etc/localtime* is
+    replaced, the next time is reckoned again on the new clock, as
+    systemd does. Until then a timer counted down the time it was armed
+    with, so a step or a new zone made a job run at the wrong hour, or
+    a day late. A step forward over a time the expression names starts
+    the service once, at once; after a step back the times are named
+    again from the new time, so a job already run may run again. On a
+    machine without a real-time clock the first NTP step at boot is
+    such a step forward: each calendar job whose time it passes runs
+    then, as under systemd. A gradual NTP correction is no step. With
+    **TZ** in slinit's environment the zone is that one, and a change
+    of */etc/localtime* is not followed. **cron-calendar** does not
+    follow either yet.
+
 **start-on-boot-sec**=*duration* (since 4.1.0)
 :   Start the service once, *duration* (a Go duration: *15m*) after the
     kernel booted, counted on the monotonic clock, which pauses while

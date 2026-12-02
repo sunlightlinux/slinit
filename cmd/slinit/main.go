@@ -1517,6 +1517,12 @@ func main() {
 	// start-on-calendar: one timer per service, armed when it loads.
 	calStarter := service.NewCalendarStarter(serviceSet, logger)
 	defer calStarter.Close()
+	// Its times are wall-clock times: armed again when the clock is
+	// stepped or the time zone changes.
+	clockWatcher := service.NewClockWatcher(logger)
+	clockWatcher.Subscribe(calStarter.ClockChanged)
+	clockWatcher.Run()
+	defer clockWatcher.Close()
 	// start-on-boot-sec / start-on-unit-active-sec: the monotonic timers.
 	monoStarter := service.NewMonoStarter(serviceSet, logger)
 	defer monoStarter.Close()

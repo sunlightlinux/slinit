@@ -28,6 +28,24 @@ var sdTimerNotCarried = map[string]bool{
 	"RandomizedOffsetSec": true, "DeferReactivation": true,
 }
 
+// sdTimerWhy says, for the keys of sdTimerNotCarried that have a
+// reason worth giving, why leaving them out changes less than it seems.
+var sdTimerWhy = map[string]string{
+	"AccuracySec": "slinit starts the service at the time itself, where systemd may start it up to AccuracySec= later " +
+		"to coalesce wake-ups",
+	"OnClockChange": "slinit arms its calendar again when the wall clock is set, as systemd does, " +
+		"but does not start the service then",
+	"OnTimezoneChange": "slinit arms its calendar again when the time zone changes, as systemd does, " +
+		"but does not start the service then",
+}
+
+// sdTimerOffByDefault are the booleans of sdTimerNotCarried whose
+// default is off: set to no, nothing is left out.
+var sdTimerOffByDefault = map[string]bool{
+	"OnClockChange": true, "OnTimezoneChange": true, "WakeSystem": true,
+	"FixedRandomDelay": true, "DeferReactivation": true,
+}
+
 var sdTimerMonotonic = map[string]bool{
 	"OnActiveSec": true, "OnBootSec": true, "OnStartupSec": true, "OnUnitActiveSec": true, "OnUnitInactiveSec": true,
 }
@@ -100,8 +118,15 @@ func applySystemdTimer(cfg *SystemdConfig, unitDirs []string) []SystemdWarning {
 			warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf(
 				"%s: %s=%s not carried: slinit's timers count from the boot and from the service's last start only", name, key, val)})
 		case sdTimerNotCarried[key]:
+			if sdTimerOffByDefault[key] && !truthy(val) {
+				break // off, as without it
+			}
 			if val != "" {
-				warns = append(warns, SystemdWarning{"NOTE", fmt.Sprintf("%s: %s=%s not carried", name, key, val)})
+				msg := fmt.Sprintf("%s: %s=%s not carried", name, key, val)
+				if why := sdTimerWhy[key]; why != "" {
+					msg += ": " + why
+				}
+				warns = append(warns, SystemdWarning{"NOTE", msg})
 			}
 		default:
 			warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("%s: [Timer] %s= is unknown; ignored", name, key)})

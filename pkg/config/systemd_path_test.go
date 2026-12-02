@@ -230,3 +230,20 @@ func TestEveryTriggerDirectiveIsClassified(t *testing.T) {
 		t.Errorf("an unknown [Timer] key is not reported: %v", warns)
 	}
 }
+
+// What a timer key slinit leaves out changes, where it is less than
+// "not carried" says; and a boolean set to its default off is no loss.
+func TestSystemdTimerNotCarriedReasons(t *testing.T) {
+	dir := t.TempDir()
+	writeUnit(t, dir, "foo.timer", "[Timer]\nOnCalendar=daily\nAccuracySec=1h\nOnClockChange=yes\nOnTimezoneChange=no\nWakeSystem=false\n")
+	_, warns := sockConvert(t, dir, sockSvc)
+	for _, w := range []string{"AccuracySec=1h not carried: slinit starts the service at the time itself",
+		"OnClockChange=yes not carried: slinit arms its calendar again when the wall clock is set"} {
+		if !sockWarned(warns, w) {
+			t.Errorf("no warning containing %q: %v", w, warns)
+		}
+	}
+	if sockWarned(warns, "OnTimezoneChange") || sockWarned(warns, "WakeSystem") {
+		t.Errorf("a boolean left at its default is reported: %v", warns)
+	}
+}

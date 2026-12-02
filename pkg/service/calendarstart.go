@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -21,6 +22,11 @@ import (
 // service is loaded, re-armed after each firing for the next time the
 // expression names, removed when it is unloaded. A reload that keeps
 // the expression re-arms it; one that drops it removes the timer.
+//
+// The times are wall-clock times, and a Go timer counts on the monotonic
+// clock: when the wall clock is stepped or the time zone changes,
+// ClockChanged (from a ClockWatcher) arms every timer again for the
+// time the expression names on the new clock, as systemd does.
 
 // CalendarStarter fires start-on-calendar. Its methods are safe for
 // concurrent use; it takes no service lock while holding its own.
@@ -39,12 +45,25 @@ type CalendarStarter struct {
 	// reload makes right after (Remove, then Add).
 	stopped map[string]stoppedRun
 	delays  map[string]time.Duration // each armed timer's randomized delay
-	now     func() time.Time         // for tests
+	// specs and bases are each calendar timer's expression and the time
+	// its next was reckoned from, for ClockChanged; a timer that starts
+	// the service at once (a catch-up) has none.
+	specs map[string]*CalendarSpec
+	bases map[string]time.Time
+	// zone is the time zone the expressions are reckoned in: time.Local
+	// until ClockChanged hands another.
+	zone atomic.Pointer[time.Location]
+	now  func() time.Time // for tests
 }
 
 // NewCalendarStarter returns a starter for the services of ss.
 func NewCalendarStarter(ss *ServiceSet, logger ServiceLogger) *CalendarStarter {
-	return &CalendarStarter{set: ss, logger: logger, timers: map[string]*time.Timer{}, nominal: map[string]time.Time{}, stopped: map[string]stoppedRun{}, delays: map[string]time.Duration{}, now: time.Now}
+	c := &CalendarStarter{set: ss, logger: logger, timers: map[string]*time.Timer{}, nominal: map[string]time.Time{},
+		stopped: map[string]stoppedRun{}, delays: map[string]time.Duration{},
+		specs: map[string]*CalendarSpec{}, bases: map[string]time.Time{}}
+	c.zone.Store(time.Local)
+	c.now = func() time.Time { return time.Now().In(c.zone.Load()) }
+	return c
 }
 
 type stoppedRun struct {
@@ -70,6 +89,8 @@ func (c *CalendarStarter) Add(svc Service) {
 		delete(c.timers, name)
 		delete(c.nominal, name)
 	}
+	delete(c.specs, name)
+	delete(c.bases, name)
 	// Or one the Remove of this reload stopped: due if still within the
 	// delay it was waiting out, and stale (a real unload, long ago)
 	// after.
@@ -125,6 +146,8 @@ func (c *CalendarStarter) armCatchUpLocked(name string, spec *CalendarSpec, dela
 		}
 	})
 	c.timers[name] = t
+	delete(c.specs, name)
+	delete(c.bases, name)
 }
 
 // CalendarStampPath is calendarStampPath, for slinitctl list-timers.
@@ -164,6 +187,8 @@ func (c *CalendarStarter) Remove(name string) {
 	}
 	delete(c.nominal, name)
 	delete(c.delays, name)
+	delete(c.specs, name)
+	delete(c.bases, name)
 }
 
 // armMissedLocked starts the service at once for missed, a time the
@@ -186,6 +211,8 @@ func (c *CalendarStarter) armMissedLocked(name string, spec *CalendarSpec, delay
 	c.timers[name] = t
 	c.nominal[name] = missed
 	c.delays[name] = delay
+	delete(c.specs, name)
+	delete(c.bases, name)
 }
 
 // Close disarms every timer.
@@ -218,7 +245,14 @@ var calendarJitter = func(delay time.Duration) time.Duration {
 // again, and the job run twice.
 func (c *CalendarStarter) armAfterLocked(name string, spec *CalendarSpec, fired time.Time, delay time.Duration) {
 	now := c.now()
-	next := nextCalendarFire(spec, now, fired)
+	c.armFromLocked(name, spec, calendarFrom(now, fired), now, delay)
+}
+
+// armFromLocked arms the timer for the first time the expression names
+// after from; one already past (from before now) starts the service at
+// once.
+func (c *CalendarStarter) armFromLocked(name string, spec *CalendarSpec, from, now time.Time, delay time.Duration) {
+	next := spec.NextAfter(from)
 	if next.IsZero() {
 		c.logger.Error("Service '%s': start-on-calendar names no future time", name)
 		return
@@ -244,16 +278,51 @@ func (c *CalendarStarter) armAfterLocked(name string, spec *CalendarSpec, fired 
 	c.timers[name] = t
 	c.nominal[name] = next
 	c.delays[name] = delay
+	c.specs[name] = spec
+	c.bases[name] = from
+}
+
+// ClockChanged arms every calendar timer again after the wall clock was
+// stepped or the time zone changed (zone, the one to reckon in from
+// now on), for the first time its expression names after the time it
+// was reckoned from, on the new clock: as systemd's timer_time_change,
+// a step forward over a time the expression names starts the service
+// once, at once; a reckoning time the step left in the future is
+// brought back to now, so the times are named again from there. A timer
+// firing right now is left to its own re-arm, which reads the new clock.
+func (c *CalendarStarter) ClockChanged(zone *time.Location) {
+	if zone != nil {
+		c.zone.Store(zone)
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	now := c.now()
+	for name, spec := range c.specs {
+		t := c.timers[name]
+		if t == nil || !t.Stop() {
+			continue
+		}
+		from := c.bases[name]
+		if from.After(now) {
+			from = now
+		}
+		c.armFromLocked(name, spec, from.In(now.Location()), now, c.delays[name])
+	}
 }
 
 // nextCalendarFire is the first time spec names after now and after
 // fired (see armAfterLocked).
 func nextCalendarFire(spec *CalendarSpec, now, fired time.Time) time.Time {
-	from := now
-	if fired.After(from) {
-		from = fired
+	return spec.NextAfter(calendarFrom(now, fired))
+}
+
+// calendarFrom is the time the next is reckoned from: the later of now
+// and fired.
+func calendarFrom(now, fired time.Time) time.Time {
+	if fired.After(now) {
+		return fired
 	}
-	return spec.NextAfter(from)
+	return now
 }
 
 // calendarFire starts s for its start-on-calendar: a stopped service is

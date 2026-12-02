@@ -111,6 +111,19 @@ verified with `git tag -v`.
   and `ID_SEAT`, or a DRM card / framebuffer in sysfs without udev). A
   seat whose GPU appears after start-up turns graphical then, with
   `PropertiesChanged` and a rewritten seat file; once true it stays true.
+- **`start-on-calendar` ignored wall-clock steps and time zone
+  changes.** A calendar timer counted down, on the monotonic clock, the
+  time it was armed with, so after an NTP step, `date -s`, timedated's
+  SetTime or a new `/etc/localtime` a job ran at the wrong hour or a day
+  late. One watcher in PID 1 (a `CLOCK_REALTIME` timerfd armed with
+  `TFD_TIMER_CANCEL_ON_SET`, and inotify on `/etc`'s `localtime`) now
+  has every calendar timer armed again on the new clock, as systemd
+  does: a step forward over a time named starts the service once, and
+  the zone is read again from `/etc/localtime` for the calendar (Go's
+  `time.Local` is not reloaded; with `TZ` set, only steps are followed).
+  `cron-calendar` does not follow them yet. A timer's `AccuracySec=`,
+  `OnClockChange=` and `OnTimezoneChange=` notes now say what leaving
+  them out changes.
 
 - **`slinitctl start a b` started only `a`** and exited 0; the other
   names were ignored without a word, and so were they for `stop`,

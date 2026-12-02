@@ -631,7 +631,12 @@ again). One expression is kept; **Persistent=** is
 **RandomizedDelaySec=** is **start-on-calendar-randomized-delay**;
 **OnBootSec=** and **OnStartupSec=** are **start-on-boot-sec**,
 **OnUnitActiveSec=** is **start-on-unit-active-sec**; **OnActiveSec=**
-and **OnUnitInactiveSec=** are reported, not carried.
+and **OnUnitInactiveSec=** are reported, not carried. The calendar is
+armed again when the wall clock is set or the time zone changes (since
+4.14.0), as systemd's is; **OnClockChange=** and **OnTimezoneChange=**,
+which also start the service on those events, are reported, not
+carried. **AccuracySec=** is reported too: slinit starts the service
+at the time itself, where systemd may start it up to that much later.
 
 A service's path unit is read with it as well (since 4.14.0):
 *foo.path*, with its drop-ins (one whose **Unit=** names another
