@@ -516,6 +516,7 @@ A summary of every option, grouped by topic;
 | `-d`, `--services-dir` | Service directories, comma-separated | see [below](#default-service-directories) |
 | `--conf-dir` | `conf.d` overlay directories, comma-separated; `none` disables overlays | |
 | `-p`, `--socket-path` | Control socket path | `~/.slinitctl` (user), `/run/slinit.socket` (system) |
+| `--pidfile` | Write slinit's own PID to this file, for `--system-mgr` and `--user` instances | |
 | `--version` | Print the version and exit | |
 
 ### Boot
