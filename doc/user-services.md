@@ -106,10 +106,11 @@ start their services, as they do with systemd:
 $ slinitctl --user import-environment DISPLAY WAYLAND_DISPLAY XDG_CURRENT_DESKTOP 'XDG_SESSION_*'
 ```
 
-Names may be globs. `dbus-update-activation-environment --systemd` and
-the session scripts of Plasma and GNOME issue the systemctl form; a
-`systemctl` shim that forwards `--user import-environment` to slinitctl
-covers them.
+Names may be globs. Put the line in the session's startup, after the
+variables are known. `dbus-update-activation-environment --systemd`
+does not reach a slinit user instance: it calls
+`org.freedesktop.systemd1.Manager.SetEnvironment` on the session bus,
+which the instance does not serve.
 
 ## Looking at a service
 
