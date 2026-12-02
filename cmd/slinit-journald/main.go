@@ -344,7 +344,7 @@ var version = "dev"
 func main() {
 	var (
 		sockPath     = flag.String("socket", journal.SocketPath, "events socket path to bind")
-		dir          = flag.String("dir", journald.DefaultJournalDir, "directory for persistent JSONL files (ignored under --dry-run)")
+		dir          = flag.String("dir", journald.DefaultJournalDir, "directory for the persistent journal files (ignored under --dry-run)")
 		volatileDir  = flag.String("volatile-dir", journald.DefaultVolatileDir, "fallback directory when --dir is not writable ('' disables fallback)")
 		fsyncEvery   = flag.Int("fsync-every", journald.DefaultFsyncEvery, "fsync every N events (ignored under --dry-run)")
 		maxSize      = flag.Int64("max-size", journald.DefaultMaxSize, "rotate the current jsonl when it exceeds this many bytes (0 = disabled)")
@@ -366,8 +366,10 @@ func main() {
 	flag.Usage = func() {
 		fmt.Fprintf(os.Stderr, `Usage: slinit-journald [flags]
 
-Consumes events from the slinit journal event bus and (in later
-Phase 3 batches) persists them to /var/log/slinit-journal/*.jsonl.
+Consumes events from the slinit journal event bus and persists them
+under --dir (default /var/log/slinit-journal), in the binary SLJRNL01
+format by default or as JSON lines with --format=jsonl. Read them with
+slinit-journalctl.
 
 Flags:
 `)
