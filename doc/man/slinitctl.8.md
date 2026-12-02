@@ -1010,13 +1010,35 @@ the service's process group, systemctl's *\--kill-whom=all*;
     when there is no system bus or no daemon on the name — a container
     or an initramfs can still suspend.
 
-**edit** *NAME*
-:   Open the on-disk service description for *NAME* in **$VISUAL**
-    (falls back to **$EDITOR**, then **vi**), then reload the
-    daemon's view once the editor exits with success. Cleaner than
-    the `vi /etc/slinit.d/NAME && slinitctl reload NAME` idiom —
-    a non-zero editor exit aborts without touching the daemon.
-    finit-parity (`initctl edit NAME`) polish.
+**edit** [**\--overlay** | **\--drop-in** | **\--full**] *NAME*
+:   Edit the service description for *NAME* in **$VISUAL** (falls back
+    to **$EDITOR**, then **vi**; the value may carry arguments, as in
+    *code \--wait*), then reload the service. finit's `initctl edit`.
+
+    The editor works on a copy. When it exits successfully, the copy is
+    parsed as the daemon parses a description; one that does not parse
+    is not installed, so a typo cannot reach the file PID 1 loads next
+    boot. On a terminal the editor is offered again (*Edit again?
+    [Y/n]*); otherwise **edit** fails (1) with the parser's message. An
+    unchanged copy installs and reloads nothing. A changed one replaces
+    the file atomically (written beside it and renamed over it, keeping
+    its mode) before the reload. A failing editor changes nothing.
+
+    By default (**\--full**) the description file itself is edited.
+    **\--overlay** (or **\--drop-in**, systemctl edit's default form)
+    edits */etc/slinit.conf.d/NAME* instead, an overlay applied on top
+    of the description (see **slinit-service**(5)), created on first use:
+    a packaged description stays as shipped, and **revert** undoes the
+    edit. The overlay is checked on top of the description as it is on
+    disk. A daemon started with its own **\--conf-dir** applies other
+    directories, as **cat** notes.
+
+**revert** *NAME*
+:   Remove the overlay **edit \--overlay** wrote,
+    */etc/slinit.conf.d/NAME*, and reload *NAME*: systemctl revert.
+    The description file and a sibling *NAME*.override are left alone,
+    as they may be the only copy. Without an overlay it does nothing
+    and says so.
 
 **cat** *NAME*
 :   Print the files the service was loaded from, each under a `# path`

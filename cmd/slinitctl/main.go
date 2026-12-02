@@ -491,6 +491,8 @@ doneFlags:
 		err = cmdSuspend(conn, cmdArgs)
 	case "edit":
 		err = cmdEdit(conn, cmdArgs)
+	case "revert":
+		err = cmdRevert(conn, cmdArgs)
 	case "cat":
 		err = cmdCat(conn, cmdArgs, os.Stdout)
 	case "trigger":
@@ -786,7 +788,11 @@ Commands:
   action <svc> <action>    Run a custom extra-command action
   list-actions <service>   List available extra-command actions
   reload <service>         Reload service configuration from disk
-  edit <service>           Edit its description in $VISUAL/$EDITOR, then reload it
+  edit [--overlay] <service>
+                           Edit its description (or, with --overlay, an
+                           /etc/slinit.conf.d overlay) in $VISUAL/$EDITOR;
+                           installed and reloaded only if it parses
+  revert <service>         Remove the overlay edit --overlay made, and reload
   reload-all               Reload every loaded service from disk (skips transitional)
   start-all                Start every service not already STARTED (skips
                            transitional, manual=yes, refuse-manual-start,
@@ -1042,7 +1048,8 @@ var commands = map[string]cmdArity{
 	"switch_root":      {min: 1, max: 2, usage: "Error: usage: slinitctl switch-root NEWROOT [INIT]"},
 	"suspend": {max: 1, usage: "Error: usage: slinitctl suspend [--no-coordination] [STATE]",
 		flags: []string{"--no-coordination"}},
-	"edit":            {min: 1, max: 1, usage: "Error: usage: slinitctl edit NAME"},
+	"edit":            {min: 1, max: 1, usage: "Error: usage: slinitctl edit [--overlay] NAME", flags: []string{"--overlay", "--drop-in", "--full"}},
+	"revert":          {min: 1, max: 1, usage: "Error: usage: slinitctl revert NAME"},
 	"cat":             {min: 1, max: 1, usage: "Error: usage: slinitctl cat NAME"},
 	"signal":          {min: 2, max: -1, usage: "Usage: slinitctl signal [-l|--list] <signal> <service>"},
 	"catlog":          {min: 1, max: -1, usage: "Usage: slinitctl catlog [--clear] <service>", flags: []string{"--clear"}},
@@ -4333,42 +4340,6 @@ func cmdCat(conn net.Conn, args []string, w io.Writer) error {
 		fmt.Fprintln(w, line)
 	}
 	return nil
-}
-
-// cmdEdit implements `slinitctl edit NAME`: fetch the service's
-// on-disk description path (editDescriptionPath), open it in $EDITOR / $VISUAL / vi as
-// fallback, then trigger a reload once the editor exits with success.
-// finit-parity `initctl edit NAME` polish.
-func cmdEdit(conn net.Conn, args []string) error {
-	if len(args) != 1 {
-		return usagef("usage: slinitctl edit NAME")
-	}
-	name := args[0]
-	svcPath, err := editDescriptionPath(conn, name)
-	if err != nil {
-		return err
-	}
-	// Editor priority: $VISUAL (systemctl edit convention), $EDITOR,
-	// then vi as the POSIX guaranteed fallback.
-	editor := os.Getenv("VISUAL")
-	if editor == "" {
-		editor = os.Getenv("EDITOR")
-	}
-	if editor == "" {
-		editor = "vi"
-	}
-	// Run the editor with the service path. Inherit stdio so the
-	// operator sees the tty session directly.
-	cmd := exec.Command(editor, svcPath)
-	cmd.Stdin = os.Stdin
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("edit: %s exited %v (change NOT reloaded)", editor, err)
-	}
-	// Reload so the daemon picks up the edited description.
-	info("edit: reloading %s\n", name)
-	return cmdReload(conn, name)
 }
 
 // cmdSuspend implements `slinitctl suspend [STATE]`, finit-parity

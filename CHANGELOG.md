@@ -46,6 +46,15 @@ verified with `git tag -v`.
   another spelling of `--run-as`. Contradictory combinations
   (`--on-calendar` with `--wait`, `--run-as` with `--uid`, a relative
   directory) are usage errors.
+- **`slinitctl edit` checks the edit before it installs it.** The
+  editor works on a copy, which is parsed as the daemon parses a
+  description; one that does not parse is not installed (on a terminal
+  the editor is offered again), an unchanged copy reloads nothing, and
+  a changed one replaces the file atomically. Until now the editor
+  wrote the live file, so a typo reached the file PID 1 loads at the
+  next boot, and the reload only then reported it. `edit --overlay`
+  (`--drop-in`) edits an `/etc/slinit.conf.d/NAME` overlay instead of a
+  packaged description, and **`slinitctl revert NAME`** removes it.
 - **`slinitctl list-sockets`**, systemctl's: the `socket-listen`
   listeners of the loaded services with the service each is passed to
   and its state.
