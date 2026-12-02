@@ -72,22 +72,40 @@ func chrootMountConflicts(desc *ServiceDescription) []string {
 	return opts
 }
 
-// EnableDefaultFallbackDirs turns on the init.d and systemd .service
-// fallbacks for those of DefaultInitDDirs and DefaultSystemdDirs that
-// exist, as PID 1 does. init.d scripts are auto-detected; systemd units
-// are searched last, after native descriptions and init.d scripts, and
-// only for a name something already asked for: a unit directory is never
+// EnableDefaultFallbackDirs sets the loader's scope (SetScope) and turns
+// on the fallbacks that scope searches, those of its directories that
+// exist. For the system instance (scope nil) they are the init.d
+// scripts of DefaultInitDDirs and the units of DefaultSystemdDirs, as
+// PID 1 does. A user instance gets the user unit search path of its
+// scope (ManagerScope.UnitDirs) and no init.d fallback: an init.d script
+// and a unit in /usr/lib/systemd/system are system services, and a user
+// instance that resolved a name against them ran a system daemon under
+// the user's name. init.d scripts are auto-detected; systemd units are
+// searched last, after native descriptions and init.d scripts, and only
+// for a name something already asked for: a unit directory is never
 // enumerated, so nothing is pulled into the boot graph just by being
-// installed. slinit-check calls it too, so it judges a configuration as
-// the daemon's loader will.
-func (dl *DirLoader) EnableDefaultFallbackDirs() {
-	if d := existingDirs(DefaultInitDDirs); len(d) > 0 {
-		dl.SetInitDDirs(d)
+// installed. slinit-check calls it too, with the scope of the instance
+// it checks, so it judges a configuration as the daemon's loader will.
+func (dl *DirLoader) EnableDefaultFallbackDirs(scope *ManagerScope) {
+	dl.SetScope(scope)
+	if !scope.IsUser() {
+		if d := existingDirs(DefaultInitDDirs); len(d) > 0 {
+			dl.SetInitDDirs(d)
+		}
 	}
-	if d := existingDirs(DefaultSystemdDirs); len(d) > 0 {
+	if d := scope.ExistingUnitDirs(); len(d) > 0 {
 		dl.SetSystemdDirs(d)
 	}
 }
+
+// SetScope sets the service manager the loader serves; nil, the
+// default, is the system instance. It decides how a systemd unit is
+// translated (its specifiers, User=) and under which roots the
+// *-directory settings of every service are made (ManagerScope).
+func (dl *DirLoader) SetScope(scope *ManagerScope) { dl.scope = scope }
+
+// Scope returns the scope set by SetScope; nil is the system instance.
+func (dl *DirLoader) Scope() *ManagerScope { return dl.scope }
 
 func existingDirs(dirs []string) []string {
 	var out []string
@@ -113,9 +131,10 @@ func existingDirs(dirs []string) []string {
 // TestDirLoader_ConcurrentLoadService.
 type DirLoader struct {
 	dirs        []string
-	initDirs    []string // init.d directories for fallback (empty = disabled)
-	systemdDirs []string // systemd unit directories for fallback (empty = disabled)
-	overlayDirs []string // conf.d overlay directories (default: /etc/slinit.conf.d)
+	initDirs    []string      // init.d directories for fallback (empty = disabled)
+	systemdDirs []string      // systemd unit directories for fallback (empty = disabled)
+	scope       *ManagerScope // the instance served; nil = system (SetScope)
+	overlayDirs []string      // conf.d overlay directories (default: /etc/slinit.conf.d)
 	set         *service.ServiceSet
 	loading     map[string]bool // tracks loading state for circular dependency detection
 	// systemdLoaded names the services whose description came from a
@@ -352,7 +371,7 @@ func (dl *DirLoader) reloadStopped(svc service.Service, desc *ServiceDescription
 		}
 
 		// Apply common settings
-		applyToService(newSvc, desc)
+		applyToService(newSvc, desc, dl.scope)
 		applyLoadOptions(newSvc, desc)
 		newSvc.Record().SetProfiles(desc.Profiles)
 		newSvc.Record().SetBundleMembers(desc.BundleMembers)
@@ -507,7 +526,7 @@ func (dl *DirLoader) updateInPlace(svc service.Service, desc *ServiceDescription
 
 	// Update common settings
 	oldAlias := svc.Record().Provides()
-	applyToService(svc, desc)
+	applyToService(svc, desc, dl.scope)
 	// The set looks services up by their provides alias as well; keep
 	// it in step, as AddService and ReplaceService do.
 	if alias := svc.Record().Provides(); alias != oldAlias {
@@ -1174,7 +1193,7 @@ func (dl *DirLoader) loadServiceImpl(name string, depth int) (service.Service, e
 	beforeDepth.Commit()
 
 	// Apply settings to the service record
-	applyToService(svc, desc)
+	applyToService(svc, desc, dl.scope)
 
 	// Check for 'down' marker file (runit-inspired: service starts in stopped state).
 	// Uses <service-name>.down in the same directory as the service file.
@@ -1236,6 +1255,9 @@ func (dl *DirLoader) loadServiceImpl(name string, depth int) (service.Service, e
 // field rule. Load and reload both call it, so a reload cannot install a
 // description a fresh load would refuse.
 func (dl *DirLoader) validateDesc(name string, desc *ServiceDescription) error {
+	if err := checkServiceDirRoots(name, desc, dl.scope); err != nil {
+		return err
+	}
 	// reload-command needs a running main process to reload: a new
 	// setting, so refusing it elsewhere costs no config that loads today.
 	if len(desc.ReloadCommand) > 0 && desc.Type != service.TypeProcess && desc.Type != service.TypeBGProcess &&
@@ -1765,7 +1787,7 @@ func (dl *DirLoader) findAndParse(name string) (*ServiceDescription, string, err
 				}
 			}
 			if IsSystemdUnit(path) {
-				desc, err := SystemdUnitToServiceDescription(path, name, dl.systemdDirs...)
+				desc, err := systemdUnitDescription(dl.scope, path, name, dl.systemdDirs)
 				if err == nil {
 					desc.fromSystemd = true
 				}
@@ -1785,7 +1807,7 @@ func (dl *DirLoader) findAndParse(name string) (*ServiceDescription, string, err
 			if tmpl, ok := SystemdAcceptTemplate(dl.systemdDirs, base); ok && !systemdUnitMasked(tmpl) {
 				// The service name, as in base: "lpd.service" is lpd,
 				// whose socket is lpd.socket.
-				desc, err := SystemdAcceptToServiceDescription(tmpl, base, dl.systemdDirs...)
+				desc, err := systemdAcceptDescription(dl.scope, tmpl, base, dl.systemdDirs)
 				if err != nil {
 					return nil, "", &ServiceLoadError{ServiceName: name, Message: err.Error()}
 				}
@@ -2363,18 +2385,23 @@ func applyLogSettings(svc logSettable, desc *ServiceDescription) {
 }
 
 // resolveServiceDirs turns the parsed *-directory name lists into
-// absolute process.ServiceDir specs. Bases follow systemd:
-// runtime-directory→/run, state-directory→/var/lib,
+// absolute process.ServiceDir specs. Bases follow systemd.exec(5): for
+// the system instance runtime-directory→/run, state-directory→/var/lib,
 // cache-directory→/var/cache, logs-directory→/var/log,
-// configuration-directory→/etc. Only runtime-directory entries are
-// volatile (removed on stop). Modes default to 0755.
-func resolveServiceDirs(desc *ServiceDescription) []process.ServiceDir {
+// configuration-directory→/etc; for a user instance $XDG_RUNTIME_DIR,
+// $XDG_STATE_HOME, $XDG_CACHE_HOME, $XDG_STATE_HOME/log and
+// $XDG_CONFIG_HOME (ManagerScope). A base the user scope does not know
+// is refused at load (validateDesc), so it is never "" here. Only
+// runtime-directory entries are volatile (removed on stop). Modes
+// default to 0755.
+func resolveServiceDirs(desc *ServiceDescription, scope *ManagerScope) []process.ServiceDir {
 	var out []process.ServiceDir
-	add := func(names []string, base string, mode *uint32, volatile bool, kind string) {
+	add := func(names []string, mode *uint32, volatile bool, kind string) {
 		m := os.FileMode(0o755)
 		if mode != nil {
 			m = os.FileMode(*mode)
 		}
+		base := scope.serviceDirRoot(kind)
 		for _, n := range names {
 			out = append(out, process.ServiceDir{
 				Path:     filepath.Join(base, n),
@@ -2384,16 +2411,41 @@ func resolveServiceDirs(desc *ServiceDescription) []process.ServiceDir {
 			})
 		}
 	}
-	add(desc.RuntimeDirs, "/run", desc.RuntimeDirMode, true, "runtime")
-	add(desc.StateDirs, "/var/lib", desc.StateDirMode, false, "state")
-	add(desc.CacheDirs, "/var/cache", desc.CacheDirMode, false, "cache")
-	add(desc.LogsDirs, "/var/log", desc.LogsDirMode, false, "logs")
-	add(desc.ConfigDirs, "/etc", desc.ConfigDirMode, false, "configuration")
+	add(desc.RuntimeDirs, desc.RuntimeDirMode, true, "runtime")
+	add(desc.StateDirs, desc.StateDirMode, false, "state")
+	add(desc.CacheDirs, desc.CacheDirMode, false, "cache")
+	add(desc.LogsDirs, desc.LogsDirMode, false, "logs")
+	add(desc.ConfigDirs, desc.ConfigDirMode, false, "configuration")
 	return out
 }
 
+// checkServiceDirRoots refuses a *-directory setting whose root a user
+// instance does not know: runtime-directory without $XDG_RUNTIME_DIR,
+// the others without a home directory. Joined to "" the name would be a
+// path relative to slinit's working directory.
+func checkServiceDirRoots(name string, desc *ServiceDescription, scope *ManagerScope) error {
+	for _, d := range []struct {
+		names         []string
+		kind, setting string
+		need          string
+	}{
+		{desc.RuntimeDirs, "runtime", "runtime-directory", "$XDG_RUNTIME_DIR"},
+		{desc.StateDirs, "state", "state-directory", "$XDG_STATE_HOME or a home directory"},
+		{desc.CacheDirs, "cache", "cache-directory", "$XDG_CACHE_HOME or a home directory"},
+		{desc.LogsDirs, "logs", "logs-directory", "$XDG_STATE_HOME or a home directory"},
+		{desc.ConfigDirs, "configuration", "configuration-directory", "$XDG_CONFIG_HOME or a home directory"},
+	} {
+		if len(d.names) > 0 && scope.serviceDirRoot(d.kind) == "" {
+			return &ServiceLoadError{ServiceName: name, Message: fmt.Sprintf(
+				"%s = %s: a user instance makes it under %s, which this instance does not have",
+				d.setting, strings.Join(d.names, " "), d.need)}
+		}
+	}
+	return nil
+}
+
 // applyToService applies parsed configuration to the service record.
-func applyToService(svc service.Service, desc *ServiceDescription) {
+func applyToService(svc service.Service, desc *ServiceDescription, scope *ManagerScope) {
 	rec := svc.Record()
 	rec.SetDescription(desc.Description)
 	rec.SetAuthor(desc.Author)
@@ -2469,7 +2521,7 @@ func applyToService(svc service.Service, desc *ServiceDescription) {
 	rec.SetStartOnPaths(desc.StartOnPaths)
 	rec.SetAppArmor(desc.AppArmorLoad, desc.AppArmorSwitch)
 	rec.SetDebug(desc.Debug)
-	if dirs := resolveServiceDirs(desc); len(dirs) > 0 {
+	if dirs := resolveServiceDirs(desc, scope); len(dirs) > 0 {
 		rec.SetServiceDirs(dirs, desc.RuntimeDirPreserve)
 	} else {
 		rec.SetServiceDirs(nil, 0)

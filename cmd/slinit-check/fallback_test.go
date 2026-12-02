@@ -29,7 +29,7 @@ func TestCheckLoaderFindsSystemdUnits(t *testing.T) {
 	defer func() { config.DefaultSystemdDirs = saved }()
 
 	set := service.NewServiceSet(logging.New(logging.LevelError))
-	if _, err := newCheckLoader(set, []string{native}).LoadService("app"); err != nil {
+	if _, err := newCheckLoader(set, []string{native}, false).LoadService("app"); err != nil {
 		t.Fatalf("app depends on a systemd unit PID 1 would load: %v", err)
 	}
 }

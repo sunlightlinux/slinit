@@ -113,7 +113,7 @@ configuration-directory = cfg
 	if err != nil {
 		t.Fatalf("parse failed: %v", err)
 	}
-	dirs := resolveServiceDirs(desc)
+	dirs := resolveServiceDirs(desc, nil)
 	want := map[string]bool{ // path -> volatile
 		"/run/r":       true,
 		"/var/lib/s":   false,
@@ -148,7 +148,7 @@ func TestResolveServiceDirsModeOverride(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse failed: %v", err)
 	}
-	dirs := resolveServiceDirs(desc)
+	dirs := resolveServiceDirs(desc, nil)
 	if len(dirs) != 1 || dirs[0].Mode != 0o700 {
 		t.Fatalf("expected /run/r mode 0700, got %v", dirs)
 	}

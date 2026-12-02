@@ -243,6 +243,7 @@ doneFlags:
 	}
 
 	maskSearchDirs = daemonSearchDirs(servicesDir, systemMode || (!userMode && os.Getuid() == 0))
+	catUserScope = !(systemMode || (!userMode && os.Getuid() == 0))
 
 	if command == "list-unit-files" {
 		os.Exit(cmdListUnitFiles(os.Stdout, maskSearchDirs))
@@ -4220,6 +4221,12 @@ func editDescriptionPath(conn net.Conn, name string) (string, error) {
 	return "", fmt.Errorf("edit: no description file for %s in %s", name, dir)
 }
 
+// catUserScope is set when slinitctl addresses a user instance, for
+// cmdCat's reading of a systemd unit; main sets it. The scope itself is
+// built only by the command that needs it, which reads the user
+// databases.
+var catUserScope bool
+
 // cmdCat implements `slinitctl cat NAME`, as `systemctl cat`: the file
 // the daemon loaded the service from, then each file applied on top of
 // it, each under a "# path" header. For a systemd unit loaded directly,
@@ -4229,8 +4236,11 @@ func editDescriptionPath(conn net.Conn, name string) (string, error) {
 // overlay in the default conf.d directory.
 //
 // The drop-ins and the conversion are worked out here from the default
-// unit directories (and the unit's own), not asked of the daemon, so a
-// daemon started with other directories may apply a different set.
+// unit directories of the instance addressed (and the unit's own), not
+// asked of the daemon, so a daemon started with other directories may
+// apply a different set. For a user instance those are the user unit
+// directories, and the unit reads as the user's (config.ManagerScope),
+// as slinit -u loads it.
 func cmdCat(conn net.Conn, args []string, w io.Writer) error {
 	if len(args) != 1 {
 		return usagef("usage: slinitctl cat NAME")
@@ -4265,7 +4275,8 @@ func cmdCat(conn net.Conn, args []string, w io.Writer) error {
 		}
 		return nil
 	}
-	dirs := config.DefaultSystemdDirs
+	scope := config.CurrentManagerScope(catUserScope)
+	dirs := scope.UnitSearchPath()
 	if own := filepath.Dir(path); !slices.Contains(dirs, own) {
 		dirs = append([]string{own}, dirs...)
 	}
@@ -4275,7 +4286,7 @@ func cmdCat(conn net.Conn, args []string, w io.Writer) error {
 			return err
 		}
 	}
-	cfg, warns, err := config.ConvertSystemdUnitIn(path, dirs)
+	cfg, warns, err := config.ConvertSystemdUnitFor(scope, path, dirs)
 	fmt.Fprintln(w)
 	if err != nil {
 		fmt.Fprintf(w, "# slinit cannot load this unit: %v\n", err)

@@ -1353,9 +1353,12 @@ func main() {
 		}
 	}
 
-	// init.d and systemd .service fallbacks (slinit-check sets up the
-	// same, so it judges a configuration as this loader will).
-	loader.EnableDefaultFallbackDirs()
+	// init.d and systemd .service fallbacks, for this instance's scope:
+	// a user instance searches the user unit directories and resolves
+	// specifiers and *-directory roots against the user's XDG
+	// directories (slinit-check sets up the same, so it judges a
+	// configuration as this loader will).
+	loader.EnableDefaultFallbackDirs(config.CurrentManagerScope(!systemMode))
 
 	serviceSet.SetLoader(loader)
 

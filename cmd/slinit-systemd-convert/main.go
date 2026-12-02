@@ -18,6 +18,12 @@
 //	slinit-systemd-convert /etc/systemd/system/foo.service > /etc/slinit.d/foo
 //	slinit-systemd-convert --output-dir=/etc/slinit.d /usr/lib/systemd/system/*.service
 //	slinit-systemd-convert --dry-run --verbose foo.service
+//	slinit-systemd-convert --user /usr/lib/systemd/user/pipewire.service > ~/.config/slinit.d/pipewire
+//
+// --user converts for the caller's user instance (slinit -u), as
+// systemd's user manager reads the unit: the user unit directories for
+// drop-ins, specifiers such as %t and %h as the caller's
+// $XDG_RUNTIME_DIR and home, User= checked against the caller.
 package main
 
 import (
@@ -48,13 +54,15 @@ func main() {
 		dryRun    bool
 		verbose   bool
 		noDropins bool
+		userUnits bool
 		unitDirs  multiFlag
 	)
 	flag.StringVar(&outputDir, "output-dir", "", "batch mode: write one slinit file per input into DIR")
 	flag.BoolVar(&dryRun, "dry-run", false, "print what would be written without touching the filesystem")
 	flag.BoolVar(&verbose, "verbose", false, "also print conversion notes to stderr (warnings are always printed)")
 	flag.BoolVar(&noDropins, "no-dropins", false, "convert the unit file alone, without its drop-ins")
-	flag.Var(&unitDirs, "unit-dir", "a unit directory to search for drop-ins, highest priority first; repeatable\n(default: the unit's own directory, then "+strings.Join(config.DefaultSystemdDirs, ", ")+")")
+	flag.BoolVar(&userUnits, "user", false, "convert for the calling user's instance (slinit -u), as systemd --user reads the unit:\nthe user unit directories, the user's specifiers (%t %h %u ...) and *-directory roots")
+	flag.Var(&unitDirs, "unit-dir", "a unit directory to search for drop-ins, highest priority first; repeatable\n(default: the unit's own directory, then "+strings.Join(config.DefaultSystemdDirs, ", ")+",\nor with --user the user unit directories)")
 	flag.Usage = func() {
 		fmt.Fprintf(os.Stderr, `slinit-systemd-convert — port a systemd .service unit to a slinit service file
 
@@ -88,13 +96,17 @@ Flags:
 		}
 	}
 
+	scope := config.CurrentManagerScope(userUnits)
 	var hadErrors bool
 	for _, in := range inputs {
 		var dirs []string
 		if !noDropins {
-			dirs = dropinDirs(in, unitDirs)
+			dirs = dropinDirs(in, unitDirs, scope)
 		}
-		cfg, warns, err := config.ConvertSystemdUnitIn(in, dirs)
+		if !userUnits && isUserUnitPath(in) {
+			fmt.Fprintf(os.Stderr, "[WARN] %s: a user unit converted for the system instance; pass --user to convert it for slinit -u\n", in)
+		}
+		cfg, warns, err := config.ConvertSystemdUnitFor(scope, in, dirs)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "slinit-systemd-convert: %s: %v\n", in, err)
 			hadErrors = true
@@ -143,23 +155,33 @@ func (m *multiFlag) String() string     { return strings.Join(*m, ",") }
 func (m *multiFlag) Set(v string) error { *m = append(*m, v); return nil }
 
 // dropinDirs returns the directories searched for in's drop-ins. Given
-// --unit-dir, those, in the order given. Otherwise systemd's unit
-// directories, with the unit's own directory first when it is not one of
-// them: converting a copy of a unit next to its foo.service.d should
-// apply that directory's drop-ins, and an override in /etc should still
-// apply to a unit converted from /usr/lib.
-func dropinDirs(in string, given []string) []string {
+// --unit-dir, those, in the order given. Otherwise the scope's unit
+// directories (systemd's system ones, or with --user the user ones),
+// with the unit's own directory first when it is not one of them:
+// converting a copy of a unit next to its foo.service.d should apply
+// that directory's drop-ins, and an override in /etc should still apply
+// to a unit converted from /usr/lib.
+func dropinDirs(in string, given []string, scope *config.ManagerScope) []string {
 	if len(given) > 0 {
 		return given
 	}
+	search := scope.UnitSearchPath()
 	own, err := filepath.Abs(filepath.Dir(in))
 	if err != nil {
-		return config.DefaultSystemdDirs
+		return search
 	}
-	for _, d := range config.DefaultSystemdDirs {
+	for _, d := range search {
 		if d == own {
-			return config.DefaultSystemdDirs
+			return search
 		}
 	}
-	return append([]string{own}, config.DefaultSystemdDirs...)
+	return append([]string{own}, search...)
+}
+
+// isUserUnitPath reports whether in lies in a user unit directory
+// (…/systemd/user/), where a unit converted without --user is most
+// likely converted for the wrong instance.
+func isUserUnitPath(in string) bool {
+	abs, err := filepath.Abs(in)
+	return err == nil && strings.HasSuffix(filepath.Dir(abs), "/systemd/user")
 }

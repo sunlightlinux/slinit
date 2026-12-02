@@ -17,7 +17,7 @@ func TestCheckNamedRefs(t *testing.T) {
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, "real"), []byte("type = internal\n"), 0o644)
 	set := service.NewServiceSet(logging.New(logging.LevelError))
-	loader := newCheckLoader(set, []string{dir})
+	loader := newCheckLoader(set, []string{dir}, false)
 	desc := &config.ServiceDescription{
 		PartOf:    []string{"real", "rael"},
 		Conflicts: []string{"real"},

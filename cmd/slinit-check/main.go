@@ -147,7 +147,7 @@ func main() {
 
 	logger := logging.New(logging.LevelInfo)
 	set := service.NewServiceSet(logger)
-	loader := newCheckLoader(set, dirs)
+	loader := newCheckLoader(set, dirs, userMode)
 
 	var errors int
 	var warnings int
@@ -373,12 +373,15 @@ func main() {
 // pointer) in every error path — a non-existing producer must not
 // trigger a nil-pointer deref.
 // newCheckLoader builds the loader the checks run against. It enables
-// the init.d and systemd fallbacks as PID 1 does: without them, a
-// depends-on naming a systemd unit or an init.d script was reported as
-// "service description not found" although the daemon loads it.
-func newCheckLoader(set *service.ServiceSet, dirs []string) *config.DirLoader {
+// the init.d and systemd fallbacks as the daemon does for the instance
+// checked: without them, a depends-on naming a systemd unit or an init.d
+// script was reported as "service description not found" although the
+// daemon loads it. With --user it is the user instance's scope, as
+// slinit -u sets up: the user unit directories, no init.d scripts, and
+// the user's specifiers and *-directory roots.
+func newCheckLoader(set *service.ServiceSet, dirs []string, userMode bool) *config.DirLoader {
 	loader := config.NewDirLoader(set, dirs)
-	loader.EnableDefaultFallbackDirs()
+	loader.EnableDefaultFallbackDirs(config.CurrentManagerScope(userMode))
 	set.SetLoader(loader)
 	return loader
 }

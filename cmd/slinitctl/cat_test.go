@@ -81,3 +81,25 @@ func TestParseCleanArgs(t *testing.T) {
 		}
 	}
 }
+
+// For a user instance, cat reads a systemd unit as slinit -u loads it:
+// %t is the user's $XDG_RUNTIME_DIR, not /run.
+func TestCatUserScope(t *testing.T) {
+	set, conn := editTestDaemon(t)
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "pw.service"), []byte("[Service]\nExecStart=/usr/bin/pw %t/pw.sock\n"), 0o644)
+	addEditTestService(set, "pw", dir)
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_RUNTIME_DIR", "/run/user/77")
+	for user, want := range map[bool]string{true: "command = /usr/bin/pw /run/user/77/pw.sock\n", false: "command = /usr/bin/pw /run/pw.sock\n"} {
+		catUserScope = user
+		var out bytes.Buffer
+		if err := cmdCat(conn, []string{"pw"}, &out); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("user=%v: no %q in:\n%s", user, want, out.String())
+		}
+	}
+	catUserScope = false
+}
