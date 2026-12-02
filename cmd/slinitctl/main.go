@@ -364,6 +364,8 @@ doneFlags:
 		}
 	case "is-system-running":
 		err = cmdIsSystemRunning(conn, cmdArgs)
+	case "list-sockets":
+		err = cmdListSockets(conn)
 	case "list-timers":
 		err = cmdListTimers(conn, time.Now(), userMode || (!systemMode && os.Getuid() != 0))
 	case "run":
@@ -722,6 +724,7 @@ Options:
 Commands:
   list [--failed]          List all loaded services, or only the failed ones
   list-timers              Loaded services started on a calendar, by next run
+  list-sockets             The socket-listen listeners of loaded services
   start <service>...       Start services (marks active)
   run [flags] -- CMD [ARGS...]
                            Start CMD as a transient one-shot service (systemd-run)
@@ -1012,7 +1015,7 @@ var commands = map[string]cmdArity{
 	"log-level":      {max: 1, usage: "Usage: slinitctl log-level [debug|info|notice|warn|error]"},
 	"active-profile": noArgs, "list-profiles": noArgs, "getallenv-global": noArgs,
 	"service-dirs": noArgs, "query-load-mech": noArgs, "load-mech": noArgs,
-	"list5": noArgs, "list-timers": noArgs, "graph": noArgs, "analyze": noArgs, "boot-time": noArgs,
+	"list5": noArgs, "list-timers": noArgs, "list-sockets": noArgs, "graph": noArgs, "analyze": noArgs, "boot-time": noArgs,
 
 	"start": lifecycleArg, "wake": lifecycleArg, "stop": lifecycleArg, "release": lifecycleArg,
 	"restart": lifecycleArg, "is-started": scriptSvcArg, "is-failed": scriptSvcArg,

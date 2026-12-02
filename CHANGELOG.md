@@ -46,6 +46,9 @@ verified with `git tag -v`.
   another spelling of `--run-as`. Contradictory combinations
   (`--on-calendar` with `--wait`, `--run-as` with `--uid`, a relative
   directory) are usage errors.
+- **`slinitctl list-sockets`**, systemctl's: the `socket-listen`
+  listeners of the loaded services with the service each is passed to
+  and its state.
 
 ### Fixed
 

@@ -338,6 +338,15 @@ the service's process group, systemctl's *\--kill-whom=all*;
     **systemctl list-timers** for slinit's calendar activation. Human
     oriented, like **status**.
 
+**list-sockets**
+:   The **socket-listen** listeners of the loaded services, one line
+    each, by address: *LISTEN* (the path, or the **tcp:**/**udp:** form
+    as written), *TYPE*, the *SERVICE* the descriptor is passed to, and
+    that service's *STATE*. **systemctl list-sockets**, where a socket
+    unit and the service it activates are one slinit service. Read from
+    **show**'s *SocketPath*/*SocketPaths*, so a path with a space in it
+    is listed in pieces. Human oriented, like **status**.
+
 **status** [**-l** | **\--long** | **\--full**] *service*
 :   Print a multi-line status block for *service*. Human-oriented: the
     wording, colours and alignment are free to change between releases.
