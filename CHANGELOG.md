@@ -334,6 +334,17 @@ verified with `git tag -v`.
   first socket's fd got the first file's name and the file got none.
   Each name now sits on its own fd: the fd store's, then the sockets',
   then the `open-file` entries'.
+- **Closing a service's sockets removed the files its current
+  `socket-listen` named, not the sockets it had bound.** After a reload
+  that changed `socket-listen` while the socket was open, stopping the
+  service left the old socket file behind and removed the new path,
+  which slinit had never bound and which could be anyone's file. When a
+  `socket-listen` failed to open because a regular file stood at its
+  path, the cleanup removed that file. slinit now records each socket
+  file when it binds it (path, inode, and the directory's inode) and on
+  close removes only those, and only while the same socket inode is
+  still there, through the directory opened without following a
+  symlink.
 
 ### Added
 

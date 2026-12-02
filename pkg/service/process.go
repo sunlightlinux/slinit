@@ -275,6 +275,8 @@ type ProcessService struct {
 
 	// The socket-symlinks linkSocket made, which unlinkSocket removes.
 	socketLinks []socketLink
+	// The Unix socket files openSocket bound, which closeSocket removes.
+	socketFiles []socketFile
 
 	// Recent on-demand launches, for the trigger limit (ondemand.go),
 	// and whether the last launch's process exited cleanly (code 0).
@@ -1803,6 +1805,7 @@ func (s *ProcessService) openOneSocket(path string) (*os.File, error) {
 		return nil, fmt.Errorf("unix listen: %w", err)
 	}
 	unixListener.SetUnlinkOnClose(false)
+	s.recordSocketFile(path)
 
 	fd, err := unixListener.File()
 	if err != nil {
@@ -1882,17 +1885,7 @@ func (s *ProcessService) closeSocket() {
 	}
 	s.socketFDs = nil
 	s.unlinkSocket()
-
-	// Remove Unix socket files
-	paths := s.socketPaths
-	if len(paths) == 0 && s.socketPath != "" {
-		paths = []string{s.socketPath}
-	}
-	for _, p := range paths {
-		if !strings.Contains(p, ":") {
-			os.Remove(p)
-		}
-	}
+	s.removeSocketFiles()
 }
 
 // BecomingInactive is called when the service won't restart. Cleans up socket.
