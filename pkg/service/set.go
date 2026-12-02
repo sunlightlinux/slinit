@@ -679,10 +679,18 @@ func (ss *ServiceSet) ResetFailedService(svc Service) {
 }
 
 // MarkRestartingService records that a start follows the coming stop
-// (see MarkRestarting).
+// (see MarkRestarting). A service already STOPPED has no stop coming:
+// the caller checked its state without this lock, and the stop may have
+// finished since. Marked then, nothing would clear the flag (no Stopped
+// or Started follows when the start never comes), and the service's
+// next, unrelated stop would run as a restart's: uninterruptible, its
+// part-of members left up, its fd store kept.
 func (ss *ServiceSet) MarkRestartingService(svc Service) {
 	ss.queueMu.Lock()
 	defer ss.queueMu.Unlock()
+	if svc.State() == StateStopped {
+		return
+	}
 	svc.Record().MarkRestarting()
 }
 

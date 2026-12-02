@@ -230,3 +230,26 @@ func TestPartOfThroughAnAlias(t *testing.T) {
 		t.Fatalf("m is %v after x (named by its alias) was stopped, want STOPPED", got)
 	}
 }
+
+// A name that is a loaded service's own is that service: an alias of the
+// same name (another's provides) does not make part-of match it too.
+func TestPartOfRealNameWinsOverAlias(t *testing.T) {
+	r := newPartOfRig(t, func(r *partOfRig) {
+		r.set.RegisterAlias("m", r.x) // x provides the name m already has
+		r.m.SetPartOf(nil)
+	})
+	other := NewProcessService(r.set, "o")
+	other.SetCommand([]string{"/bin/sleep", "60"})
+	other.autoRestart = RestartNever
+	other.SetPartOf([]string{"m"}) // the real m, not x
+	r.set.AddService(other)
+	r.set.StartService(other)
+	waitState(t, other, StateStarted, 3*time.Second)
+	t.Cleanup(func() { r.set.StopService(other); waitState(t, other, StateStopped, 3*time.Second) })
+	r.set.StopService(r.x)
+	waitState(t, r.x, StateStopped, 3*time.Second)
+	partOfSettle()
+	if st := other.State(); st != StateStarted {
+		t.Errorf("o (part-of the real m) is %v after x, which provides m, stopped; want STARTED", st)
+	}
+}

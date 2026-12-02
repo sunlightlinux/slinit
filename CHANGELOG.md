@@ -46,7 +46,9 @@ verified with `git tag -v`.
   variables are untouched. A unit's `PassEnvironment=` now becomes it.
   Before, it was reported and dropped, since `pass-environment` also
   filters `EnvironmentFile=` variables, which systemd always passes, and
-  the service inherited all of slinit's environment.
+  the service inherited all of slinit's environment. In a user
+  instance it is left out, with a note: systemd's user manager passes
+  its whole environment, the session's variables, whatever it says.
 - **User units for user instances.** `slinit -u` now loads the systemd
   units packages ship for the user manager (pipewire, wireplumber,
   gpg-agent, dbus-broker, xdg-desktop-portal ...), from systemd's user
@@ -246,7 +248,8 @@ verified with `git tag -v`.
   target's drop-ins, and a service naming the target as well got a
   second copy. The loader now loads the target under its own name and
   registers the alias for it (two links naming each other are refused
-  as a loop), and an alias no longer outlives its service on unload or
+  as a loop; an alias met again among the target's dependencies is
+  not one), and an alias no longer outlives its service on unload or
   reload.
 
 - **A user instance's slices went to the system's cgroup root.**

@@ -130,10 +130,6 @@ func existingDirs(dirs []string) []string {
 // from any path that hasn't taken the lock. Regression covered by
 // TestDirLoader_ConcurrentLoadService.
 type DirLoader struct {
-	// aliasHops: the names of the systemd alias redirect chain being
-	// followed (loadServiceLocked), to refuse a loop. Under dl.mu.
-	aliasHops map[string]bool
-
 	dirs        []string
 	initDirs    []string      // init.d directories for fallback (empty = disabled)
 	systemdDirs []string      // systemd unit directories for fallback (empty = disabled)
@@ -247,32 +243,37 @@ func (dl *DirLoader) loadServiceLocked(name string) (service.Service, error) {
 		return svc, nil
 	}
 	svc, err := dl.loadServiceImpl(name, dl.curDepth)
-	var alias *systemdAliasError
-	if errors.As(err, &alias) {
-		// name is a systemd alias symlink: the unit is its target,
-		// loaded under its own name, and name is that service's alias,
-		// as systemd treats every name of a unit as the one unit.
-		//
-		// Two links naming each other (a.service -> b.service,
-		// b.service -> a.service, both resolving to regular files)
-		// would redirect for ever: each hop's loading mark is gone by
-		// the time the next one starts, and the depth is restored on
-		// return. A stack overflow in PID 1 is a kernel panic, so the
-		// names of the chain being followed are kept (only the chain:
-		// each is dropped when its hop returns, so aliases among the
-		// target's dependencies do not count) and a repeat refused.
-		if dl.aliasHops == nil {
-			dl.aliasHops = map[string]bool{}
+	// name may be a systemd alias symlink: the unit is its target,
+	// loaded under its own name, and name is that service's alias, as
+	// systemd treats every name of a unit as the one unit. A target may
+	// itself be an alias; the chain is followed here, a hop at a time,
+	// and only the chain's own names are remembered. Two links naming
+	// each other (a.service -> b.service, b.service -> a.service, both
+	// resolving to regular files) would otherwise redirect for ever: a
+	// stack overflow, which in PID 1 is a kernel panic. A name met again
+	// in a later dependency is no loop: by then its target is loaded,
+	// or being loaded, and FindService returns it.
+	chain := []string{name}
+	for {
+		var alias *systemdAliasError
+		if !errors.As(err, &alias) {
+			break
 		}
-		if dl.aliasHops[name] || len(dl.aliasHops) >= maxAliasHops {
+		target := alias.target
+		if slices.Contains(chain, target) || len(chain) > maxAliasHops {
 			return nil, &ServiceLoadError{ServiceName: name,
-				Message: fmt.Sprintf("systemd alias loop: %s leads back to itself through %s", name, alias.target)}
+				Message: fmt.Sprintf("systemd alias loop: %s leads back to itself (%s)", name, strings.Join(append(chain, target), " -> "))}
 		}
-		dl.aliasHops[name] = true
-		svc, err = dl.loadServiceLocked(alias.target)
-		delete(dl.aliasHops, name)
-		if err == nil {
-			dl.set.RegisterAlias(name, svc)
+		chain = append(chain, target)
+		if found := dl.set.FindService(target, false); found != nil {
+			svc, err = found, nil
+			break
+		}
+		svc, err = dl.loadServiceImpl(target, dl.curDepth)
+	}
+	if err == nil {
+		for _, n := range chain[:len(chain)-1] {
+			dl.set.RegisterAlias(n, svc)
 		}
 	}
 	return svc, err

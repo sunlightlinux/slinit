@@ -450,6 +450,16 @@ func TestSystemdPassEnvironment(t *testing.T) {
 	if !d.InheritEnvSet || len(d.InheritEnvironment) != 0 {
 		t.Errorf("after the reset: %q set %v, want set and empty", d.InheritEnvironment, d.InheritEnvSet)
 	}
+	// A user manager passes its whole environment (the session's
+	// variables), as systemd's does: nothing is filtered there.
+	os.WriteFile(unit, []byte("[Service]\nExecStart=/bin/true\nPassEnvironment=TERM\n"), 0o644)
+	d, err = SystemdUnitToServiceDescriptionFor(testUserScope(t, nil), unit, "pe")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.InheritEnvSet {
+		t.Errorf("user scope: inherit-environment = %q, want unset", d.InheritEnvironment)
+	}
 }
 
 func TestSystemdExecStopPost(t *testing.T) {

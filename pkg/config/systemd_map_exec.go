@@ -1308,6 +1308,14 @@ func exCredGlobValid(s string) bool {
 // passes none of the manager's variables, so it maps to an empty,
 // set inherit-environment, not to an unset one (which inherits all).
 func mapPassEnvironment(cfg *SystemdConfig, key, val string) []SystemdWarning {
+	// systemd's user manager passes its whole environment to its
+	// children whatever PassEnvironment= says (manager_default_environment:
+	// the session's variables live there); a user instance keeps them in
+	// its own environment, so filtering it would strip DISPLAY,
+	// DBUS_SESSION_BUS_ADDRESS, HOME and the rest.
+	if cfg.scope.IsUser() {
+		return []SystemdWarning{{"NOTE", fmt.Sprintf("%s=%s: a user manager passes its whole environment, as systemd's does; nothing to filter", key, val)}}
+	}
 	v := strings.TrimSpace(val)
 	if v == "" {
 		cfg.dropMapped("inherit-environment")

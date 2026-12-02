@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -32,5 +33,38 @@ func TestSystemdAliasLoopIsRefused(t *testing.T) {
 	writeUnit(t, lib, "c.service", "[Service]\nExecStart=/bin/c\n")
 	if _, err := dl.LoadService("c"); err != nil {
 		t.Errorf("after the loop: %v", err)
+	}
+}
+
+// The loop guard counts only one chain of redirects. An alias met again
+// further down the target's dependencies (x -> y; y Before=z; z
+// After=x) is no loop: x was refused as one, so x could not load at all.
+// Nor do many aliases among the dependencies add up to a limit.
+func TestSystemdAliasAmongDependenciesIsNoLoop(t *testing.T) {
+	root := t.TempDir()
+	etc, lib := filepath.Join(root, "etc"), filepath.Join(root, "lib")
+	writeUnit(t, lib, "y.service", "[Unit]\nBefore=z.service\n[Service]\nExecStart=/bin/y\n")
+	writeUnit(t, lib, "z.service", "[Unit]\nAfter=x.service\n[Service]\nExecStart=/bin/z\n")
+	os.MkdirAll(etc, 0o755)
+	os.Symlink(filepath.Join(lib, "y.service"), filepath.Join(etc, "x.service"))
+	// a0 -> t0 After=a1, a1 -> t1 After=a2, ... seventeen aliases deep.
+	for i := 0; i <= 16; i++ {
+		body := "[Service]\nExecStart=/bin/t\n"
+		if i < 16 {
+			body = fmt.Sprintf("[Unit]\nAfter=a%d.service\n", i+1) + body
+		}
+		writeUnit(t, lib, fmt.Sprintf("t%d.service", i), body)
+		os.Symlink(filepath.Join(lib, fmt.Sprintf("t%d.service", i)), filepath.Join(etc, fmt.Sprintf("a%d.service", i)))
+	}
+	set := service.NewServiceSet(&testConsumerLogger{})
+	dl := NewDirLoader(set, []string{filepath.Join(root, "slinit.d")})
+	dl.SetSystemdDirs([]string{etc, lib})
+	set.SetLoader(dl)
+	svc, err := dl.LoadService("x")
+	if err != nil || svc.Name() != "y" {
+		t.Fatalf("x: %v %v, want y", svc, err)
+	}
+	if _, err := dl.LoadService("a0"); err != nil {
+		t.Fatalf("a0: %v", err)
 	}
 }

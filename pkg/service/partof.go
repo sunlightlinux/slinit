@@ -18,12 +18,18 @@ import "slices"
 // namesLocked reports whether list names svc: by its own name, or by an
 // alias the set resolves to it (a systemd alias symlink the loader
 // followed, a provides), as a by-name relation to dbus.service means
-// dbus-broker when that is what dbus loads. Caller holds mu (read).
+// dbus-broker when that is what dbus loads. A name that is a loaded
+// service's own is that service, as FindService resolves it: an alias
+// of the same name (a provides) does not match too. Caller holds mu
+// (read).
 func (ss *ServiceSet) namesLocked(list []string, svc Service) bool {
 	name := svc.Name()
 	for _, n := range list {
 		if n == name {
 			return true
+		}
+		if _, real := ss.records[n]; real {
+			continue
 		}
 		if a, ok := ss.aliases[n]; ok && a == svc {
 			return true
