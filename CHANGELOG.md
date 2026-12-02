@@ -82,6 +82,9 @@ verified with `git tag -v`.
   base-1024 inode count). They were fixed at 10% of RAM and one inode
   per 4 KiB of it, still the defaults. `pkg/config` exports
   `SystemdPermyriad` for the percentage.
+- **`slinit-loginctl daemon-reload`**, as elogind's loginctl has it:
+  calls the login manager's `Reload`, which re-reads logind.conf and
+  sleep.conf with their drop-ins.
 
 ### Fixed
 

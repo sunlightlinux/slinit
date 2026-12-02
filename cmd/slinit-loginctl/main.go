@@ -17,6 +17,7 @@
 //	enable-linger [USER...] | disable-linger [USER...]
 //	terminate-user USER... | kill-user USER...
 //	seat-status [NAME...] | show-seat [NAME...] | terminate-seat NAME...
+//	daemon-reload
 //
 // With no ID a session command acts on the caller's own session (the
 // "auto" session of login1), a user command on the caller's user and a
@@ -310,6 +311,7 @@ Seat commands:
   terminate-seat NAME...   Terminate all sessions on one or more seats
 
 System commands (as elogind's loginctl):
+  daemon-reload            Reload the login manager's configuration
   poweroff [WALL...]       Turn off the machine
   reboot [ARG] [WALL...]   Reboot the machine, ARG as the reboot parameter
   halt [WALL...]           Halt the machine
@@ -507,6 +509,17 @@ func dispatch(w io.Writer, b login1, o options) error {
 			if _, err := b.Call(login1Path, managerIface, "TerminateSeat", s); err != nil {
 				return err
 			}
+		}
+		return nil
+
+	case "daemon-reload":
+		// elogind's loginctl daemon-reload: Manager.Reload, which
+		// re-reads logind.conf and sleep.conf with their drop-ins.
+		if err := none(); err != nil {
+			return err
+		}
+		if _, err := b.Call(login1Path, managerIface, "Reload"); err != nil {
+			return fmt.Errorf("could not reload the login manager's configuration: %w", err)
 		}
 		return nil
 

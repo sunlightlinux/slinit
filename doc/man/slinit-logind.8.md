@@ -703,7 +703,8 @@ list-inhibitors** shows every lock.
 # CONFIGURATION
 
 Read at start-up, and again on *SIGHUP* or the manager's *Reload*
-method (since 4.6.0; root only). The main file is the first of these that exists:
+method (since 4.6.0; root only), which **slinit-loginctl daemon-reload**
+calls. The main file is the first of these that exists:
 
 */etc/slinit/logind.conf*
 :   slinit's own.

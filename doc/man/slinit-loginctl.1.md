@@ -124,6 +124,12 @@ As elogind's **loginctl** has them — an elogind system has no
 A *block* inhibitor lock refuses all of these unless **-i** is given (and
 polkit, for a user, allows overriding it).
 
+**daemon-reload**
+:   Make the login manager re-read its configuration (*Reload*, as
+    elogind's **loginctl daemon-reload**): for **slinit-logind**,
+    *logind.conf* and *sleep.conf* with their drop-ins, the same as
+    *SIGHUP*. Root only.
+
 # OPTIONS
 
 **-p**, **--property**=*NAME*

@@ -451,3 +451,36 @@ func TestJSONShortFlag(t *testing.T) {
 		t.Error("a pipe is taken for a terminal")
 	}
 }
+
+// daemon-reload is elogind's loginctl verb: Manager.Reload, no
+// arguments; a refusal is reported, not swallowed.
+func TestDaemonReload(t *testing.T) {
+	b := newFakeBus()
+	run(t, b, "daemon-reload")
+	if len(b.calls) != 1 || b.calls[0] != "Reload" {
+		t.Errorf("calls %v, want Reload", b.calls)
+	}
+	o, err := parseArgs([]string{"daemon-reload", "extra"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := dispatch(&bytes.Buffer{}, newFakeBus(), o); err == nil {
+		t.Error("daemon-reload took an argument")
+	}
+	o, _ = parseArgs([]string{"daemon-reload"})
+	denied := &refusingBus{newFakeBus()}
+	err = dispatch(&bytes.Buffer{}, denied, o)
+	if err == nil || !strings.Contains(err.Error(), "Access denied") {
+		t.Errorf("refused Reload: %v", err)
+	}
+}
+
+// refusingBus refuses Reload as slinit-logind refuses a non-root caller.
+type refusingBus struct{ *fakeBus }
+
+func (r *refusingBus) Call(p dbus.ObjectPath, iface, method string, args ...any) ([]any, error) {
+	if method == "Reload" {
+		return nil, dbus.Error{Name: "org.freedesktop.DBus.Error.AccessDenied", Body: []any{"Access denied"}}
+	}
+	return r.fakeBus.Call(p, iface, method, args...)
+}
