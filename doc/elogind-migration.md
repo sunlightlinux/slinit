@@ -79,12 +79,22 @@ These are choices, each explained where the setting is documented.
   in systemd. elogind exempts lingering users, so a tmux or screen that
   survived logout there is ended here; exempt the user with
   `KillExcludeUsers=`, or `"killProcesses": false` in their record.
+- **`SuspendByUsing=` and `HibernateByUsing=` take absolute paths**
+  (since 4.14.0). elogind looks a bare name up in `PATH`; here a name
+  that is not an absolute path is reported at load and left out, and
+  PID 1, which runs the program between its sleep hooks, runs only one
+  that is root's and writable by no one else. Write
+  `SuspendByUsing=/usr/sbin/s2ram`, not `s2ram`.
+- **`HandleNvidiaSleep=yes` tells the driver around the sleep hooks,
+  not between them and the kernel write** (since 4.14.0), where
+  systemd's NVIDIA services do it, and refuses a sleep the driver does
+  not answer within 60 seconds.
 
 ## Not supported
 
 | Setting or call | Why |
 |---|---|
-| `AllowSuspendInterrupts=`, `AllowPowerOffInterrupts=` and the `Broadcast*` keys (elogind) | a hook cannot cancel a sleep or a shutdown: an inhibitor lock is the interface for that |
+| `AllowSuspendInterrupts=`, `AllowPowerOffInterrupts=` and the `Broadcast*` keys (elogind) | a hook cannot cancel a sleep or a shutdown: an inhibitor lock is the interface for that; `=yes` and the `Broadcast*` keys are reported at load as having no effect (since 4.14.0) |
 | `AttachDevice`, `FlushDevices` | multi-seat assignment is not implemented; every device belongs to `seat0` |
 
 ## Checking the switch worked
