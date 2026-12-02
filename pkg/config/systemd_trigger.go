@@ -1,0 +1,132 @@
+package config
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+// A trigger unit: a .timer or .path that starts a service.
+//
+// slinit has no trigger units; what one does is an activation directive
+// on the service it starts (start-on-calendar, start-on-path-*), so the
+// loader reads foo.timer and foo.path with foo.service. Both are read
+// the same way, here: the unit and its drop-ins, the [Unit]
+// Condition*=/Assert*= that gate it, and the assignments of its own
+// section, which systemd_timer.go and systemd_path.go interpret.
+
+// triggerUnit is a trigger unit as read.
+type triggerUnit struct {
+	name  string      // foo.timer
+	conds [][2]string // [Unit] Condition*= / Assert*=, an empty one applied
+	keys  [][2]string // the type section's assignments, in order, unquoted
+}
+
+// readTriggerUnit reads the service's trigger unit of the given suffix
+// (".timer", ".path"), whose own section is section ("Timer", "Path").
+// ok is false when there is none, or it is masked; a read error comes
+// back as a warning.
+func readTriggerUnit(cfg *SystemdConfig, unitDirs []string, suffix, section string) (tu triggerUnit, ok bool, warns []SystemdWarning) {
+	dirs := append(append([]string(nil), unitDirs...), filepath.Dir(cfg.unitPath))
+	tu.name = cfg.svcName + suffix
+	path := firstUnitEntry(tu.name, dirs)
+	if path == "" || systemdUnitMasked(path) {
+		return tu, false, nil
+	}
+	for _, f := range append([]string{path}, systemdDropins(unitDirs, tu.name)...) {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			return tu, false, []SystemdWarning{{"WARN", fmt.Sprintf("%s: %v — not read", tu.name, err)}}
+		}
+		sec := ""
+		for _, raw := range joinSystemdLines(string(b)) {
+			line := strings.TrimSpace(raw)
+			if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, ";") {
+				continue
+			}
+			if m := sectionRe().FindStringSubmatch(line); m != nil {
+				sec = m[1]
+				continue
+			}
+			m := kvRe().FindStringSubmatch(line)
+			if m == nil {
+				continue
+			}
+			if sec == "Unit" && (strings.HasPrefix(m[1], "Condition") || strings.HasPrefix(m[1], "Assert")) {
+				if strings.TrimSpace(trimQuotes(strings.TrimSpace(m[2]))) == "" {
+					// An empty one empties the unit's list of its kind
+					// (conditions or assertions), a drop-in's included.
+					prefix := "Condition"
+					if strings.HasPrefix(m[1], "Assert") {
+						prefix = "Assert"
+					}
+					kept := tu.conds[:0]
+					for _, c := range tu.conds {
+						if !strings.HasPrefix(c[0], prefix) {
+							kept = append(kept, c)
+						}
+					}
+					tu.conds = kept
+					continue
+				}
+				tu.conds = append(tu.conds, [2]string{m[1], strings.TrimSpace(m[2])})
+				continue
+			}
+			if sec == section {
+				tu.keys = append(tu.keys, [2]string{m[1], strings.TrimSpace(trimQuotes(strings.TrimSpace(m[2])))})
+			}
+		}
+	}
+	return tu, true, nil
+}
+
+// finishTriggerUnit settles how the service is started once its trigger
+// unit has been carried over: what is the phrase the closing note gives
+// ("at OnCalendar=daily", "when PathExists=/x").
+//
+// A service its own [Install] has wanted by a target is started at boot
+// as well as by the trigger in systemd, and so it is in slinit; the
+// trigger unit's conditions gate only the trigger, so they cannot become
+// the service's. Otherwise nothing but the trigger starts it in
+// systemd, and manual = yes keeps it so when an enable, or a unit
+// naming it, loads it; a hard dependency on it then waits for the
+// trigger, where systemd would start it: said, since that is a unit's
+// choice. The trigger unit's conditions gate the only thing that starts
+// it, so they become the service's, ANDed with its own (fstrim.timer:
+// ConditionVirtualization=!container). Not an empty one, which would
+// reset the service's own list, nor a triggering one, whose "one of"
+// would join the service's.
+func finishTriggerUnit(cfg *SystemdConfig, tu triggerUnit, what string) []SystemdWarning {
+	var warns []SystemdWarning
+	if cfg.installed {
+		for _, c := range tu.conds {
+			warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf(
+				"%s: %s=%s not carried: it gates the %s, and this service also starts at boot", tu.name, c[0], c[1], triggerKind(tu.name))})
+		}
+		return append(warns, SystemdWarning{"NOTE", fmt.Sprintf(
+			"%s read: started %s, and at boot when enabled, as its [Install] asks", tu.name, what)})
+	}
+	cfg.setMapped("manual", "yes")
+	for _, c := range tu.conds {
+		v := strings.TrimSpace(trimQuotes(c[1]))
+		if v == "" || strings.HasPrefix(v, "|") {
+			warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf(
+				"%s: %s=%s not carried to the service: an empty or triggering (|) check of the %s cannot join the service's own",
+				tu.name, c[0], c[1], triggerKind(tu.name))})
+			continue
+		}
+		warns = append(warns, applyUnitKey(cfg, c[0], c[1])...)
+	}
+	return append(warns, SystemdWarning{"NOTE", fmt.Sprintf(
+		"%s read: started %s, with manual = yes so the %s alone starts it "+
+			"(a service that depends on it does not start it; drop manual if one should)", tu.name, what, triggerKind(tu.name))})
+}
+
+// triggerKind is "timer" or "path unit", for messages.
+func triggerKind(name string) string {
+	if strings.HasSuffix(name, ".timer") {
+		return "timer"
+	}
+	return "path unit"
+}

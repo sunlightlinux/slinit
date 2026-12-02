@@ -1,0 +1,159 @@
+package config
+
+import (
+	"fmt"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// A service's .path unit.
+//
+// systemd starts foo.service when a path foo.path watches meets its
+// condition. slinit has that as an activation directive on the service,
+// the start-on-path-* family (pkg/pathwatch), so the loader reads
+// foo.path with foo.service, as it reads foo.timer (systemd_timer.go):
+// PathExists=, PathChanged=, PathModified= and DirectoryNotEmpty=
+// become start-on-path-exists, -changed, -modified and
+// start-on-directory-not-empty, and the service gets manual = yes
+// unless its own [Install] has it started at boot (finishTriggerUnit).
+//
+// Both re-arm the same way: the condition is checked again when the
+// service stops, so a PathExists= whose file is still there starts it
+// again, under the same trigger limit (2 s / 200, systemd's default).
+// What differs is reported where it applies, and documented in
+// slinit.8: slinit watches one path per service, needs the path of a
+// changed/modified/not-empty trigger to exist when the service loads
+// (systemd also watches for it to appear), has no globs, does not
+// create directories (MakeDirectory=), and counts hidden files in
+// DirectoryNotEmpty=.
+
+// sdPathSpecs are the [Path] keys that name a path to watch, with the
+// slinit directive each becomes ("" for PathExistsGlob=, which becomes
+// start-on-path-exists only when its pattern holds no glob).
+var sdPathSpecs = map[string]string{
+	"PathExists":        "start-on-path-exists",
+	"PathExistsGlob":    "",
+	"PathChanged":       "start-on-path-changed",
+	"PathModified":      "start-on-path-modified",
+	"DirectoryNotEmpty": "start-on-directory-not-empty",
+}
+
+// sdPathOther are the other [Path] keys systemd has, each handled by a
+// case of applySystemdPath (TestEveryTriggerDirectiveIsClassified).
+var sdPathOther = map[string]bool{
+	"Unit": true, "MakeDirectory": true, "DirectoryMode": true,
+	"TriggerLimitIntervalSec": true, "TriggerLimitBurst": true,
+}
+
+// The trigger limit pkg/pathwatch applies, systemd's default for a path
+// unit.
+const (
+	sdPathTriggerInterval = 2 * time.Second
+	sdPathTriggerBurst    = 200
+)
+
+type sdPathSpec struct{ key, path string }
+
+// applySystemdPath maps the service's foo.path onto start-on-path-*.
+func applySystemdPath(cfg *SystemdConfig, unitDirs []string) []SystemdWarning {
+	tu, ok, warns := readTriggerUnit(cfg, unitDirs, ".path", "Path")
+	if !ok {
+		return warns
+	}
+	name := tu.name
+	var specs []sdPathSpec
+	makeDir := false
+	limitNote := ""
+	for _, kv := range tu.keys {
+		key, val := kv[0], kv[1]
+		if _, isSpec := sdPathSpecs[key]; isSpec {
+			if val == "" {
+				// An empty one resets the list of paths, every kind.
+				specs = nil
+				continue
+			}
+			p, w := sdPathValue(cfg, name, key, val)
+			warns = append(warns, w...)
+			if p == "" {
+				continue
+			}
+			if key == "PathExistsGlob" {
+				if strings.ContainsAny(p, "*?[") {
+					warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf(
+						"%s: PathExistsGlob=%s not carried: slinit watches a path, not a pattern", name, val)})
+					continue
+				}
+				key = "PathExists"
+			}
+			specs = append(specs, sdPathSpec{key, p})
+			continue
+		}
+		switch key {
+		case "Unit":
+			if strings.TrimSuffix(val, ".service") != cfg.svcName {
+				return []SystemdWarning{{"NOTE", fmt.Sprintf("%s starts %s, not this service: not read", name, val)}}
+			}
+		case "MakeDirectory":
+			makeDir = truthy(val)
+		case "DirectoryMode":
+			// Only meaningful with MakeDirectory=, which is reported.
+			if _, err := strconv.ParseUint(val, 8, 32); val != "" && err != nil {
+				warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("%s: DirectoryMode=%s is no octal mode; ignored", name, val)})
+			}
+		case "TriggerLimitIntervalSec":
+			us, ok := sdTimespanUsec(val)
+			if val != "" && (!ok || time.Duration(us)*time.Microsecond != sdPathTriggerInterval) {
+				limitNote = key + "=" + val
+			}
+		case "TriggerLimitBurst":
+			if n, err := strconv.ParseUint(val, 10, 32); val != "" && (err != nil || n != sdPathTriggerBurst) {
+				limitNote = key + "=" + val
+			}
+		default:
+			warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("%s: [Path] %s= is unknown; ignored", name, key)})
+		}
+	}
+	if limitNote != "" {
+		warns = append(warns, SystemdWarning{"NOTE", fmt.Sprintf(
+			"%s: %s not carried: slinit's path trigger limit is systemd's default, %d starts in %v",
+			name, limitNote, sdPathTriggerBurst, sdPathTriggerInterval)})
+	}
+	if len(specs) == 0 {
+		return warns
+	}
+	if len(specs) > 1 {
+		var rest []string
+		for _, s := range specs[1:] {
+			rest = append(rest, s.key+"="+s.path)
+		}
+		warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf(
+			"%s: slinit watches one path per service, so %s=%s is kept and %s not carried",
+			name, specs[0].key, specs[0].path, strings.Join(rest, ", "))})
+	}
+	s := specs[0]
+	if makeDir && s.key != "PathExists" {
+		warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf(
+			"%s: MakeDirectory= not carried: slinit does not create %s, and %s needs it to exist when the service loads "+
+				"(a tmpfiles.d \"d\" line creates it at boot)", name, s.path, sdPathSpecs[s.key])})
+	}
+	cfg.setMapped(sdPathSpecs[s.key], s.path)
+	return append(warns, finishTriggerUnit(cfg, tu, "when "+s.key+"="+s.path)...)
+}
+
+// sdPathValue checks one path of a [Path] key: absolute, specifiers
+// expanded, cleaned. "" (with a warning) for one slinit cannot watch.
+func sdPathValue(cfg *SystemdConfig, name, key, val string) (string, []SystemdWarning) {
+	// %n is the path unit's name here, foo.path, not the service's.
+	if strings.Contains(strings.ReplaceAll(val, "%%", ""), "%n") {
+		return "", []SystemdWarning{{"WARN", fmt.Sprintf(
+			"%s: %s=%s not carried: %%n names the path unit, which slinit does not have", name, key, val)}}
+	}
+	p, warns := expandSpecifiers(cfg, key, val)
+	if len(warns) > 0 || !filepath.IsAbs(p) {
+		return "", append(warns, SystemdWarning{"WARN", fmt.Sprintf(
+			"%s: %s=%s not carried: not an absolute path slinit can spell", name, key, val)})
+	}
+	return filepath.Clean(p), nil
+}

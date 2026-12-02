@@ -157,11 +157,12 @@ func TestOnlyServiceUnitsAreLoaded(t *testing.T) {
 	units := filepath.Join(root, "systemd")
 	writeUnit(t, units, "probe.timer", "[Timer]\nOnCalendar=daily\n")
 	writeUnit(t, units, "probe.socket", "[Socket]\nListenStream=9000\n")
+	writeUnit(t, units, "probe.path", "[Path]\nPathExists=/run/probe\n")
 
 	dl := NewDirLoader(service.NewServiceSet(&testConsumerLogger{}), []string{filepath.Join(root, "slinit.d")})
 	dl.SetSystemdDirs([]string{units})
 
-	for _, n := range []string{"probe", "probe.timer", "probe.socket"} {
+	for _, n := range []string{"probe", "probe.timer", "probe.socket", "probe.path"} {
 		if _, _, err := dl.findAndParse(n); err == nil {
 			t.Errorf("%q should not resolve: only .service units load", n)
 		}

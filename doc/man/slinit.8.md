@@ -612,8 +612,9 @@ The unit is read and translated in memory; nothing is written to
 disk. Name resolution takes both spellings: *foo* and *foo.service*
 find */etc/systemd/system/foo.service*.
 
-Only *.service* units load. *.timer*, *.socket*, *.path*, *.mount*
-and *.target* are systemd abstractions that map onto different slinit
+Only *.service* units load; a service's own timer, socket and path
+units are read with it, below. *.timer*, *.socket*, *.path*, *.mount*
+and *.target* on their own are systemd abstractions that map onto different slinit
 facilities — **cron=**, path-activation directives, the boot service
 graph — and translating them mechanically would produce a service
 that starts and does the wrong thing.
@@ -631,6 +632,35 @@ again). One expression is kept; **Persistent=** is
 **OnBootSec=** and **OnStartupSec=** are **start-on-boot-sec**,
 **OnUnitActiveSec=** is **start-on-unit-active-sec**; **OnActiveSec=**
 and **OnUnitInactiveSec=** are reported, not carried.
+
+A service's path unit is read with it as well (since 4.14.0):
+*foo.path*, with its drop-ins (one whose **Unit=** names another
+service is not read). **PathExists=**, **PathChanged=**,
+**PathModified=** and **DirectoryNotEmpty=** become
+**start-on-path-exists**, **start-on-path-changed**,
+**start-on-path-modified** and **start-on-directory-not-empty**;
+**PathExistsGlob=** becomes **start-on-path-exists** when its pattern
+holds no wildcard and is reported otherwise. **manual**, the path
+unit's **Condition\*=** and **Assert\*=**, and a service its
+**[Install]** has wanted by a target are handled as for a timer unit
+(*lvm-devices-import.path*'s *ConditionPathExists=!...* gates the
+service). Both re-arm alike: the path is checked again when the
+service stops, so a file still there starts it again, under the same
+trigger limit, 200 starts in 2 seconds, which is systemd's default
+(another **TriggerLimitIntervalSec=** or **TriggerLimitBurst=** is
+reported). Where slinit differs, it says so when the unit loads:
+it watches **one path per service**, the first the unit names
+(*ca-certificates.path* names four: its **PathExists=** is kept); the
+path of a changed, modified or not-empty trigger must exist when the
+service loads, where systemd also waits for it to appear, and
+**MakeDirectory=** is not carried, so a directory a path unit would
+create needs a *tmpfiles.d* line; a *path* whose parent is missing
+disables a **start-on-path-exists** watch, where systemd watches the
+nearest ancestor. **DirectoryNotEmpty=** counts hidden files, which
+systemd ignores. One path is watched by one service: a second
+service naming the same path gets no watch (the
+*systemd-ask-password-\*.path* units share one directory, and are
+systemd's own anyway).
 
 A service's socket unit is read with it, though (since 4.1.0):
 *foo.socket*, or the units its **Sockets=** names, with their

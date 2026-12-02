@@ -43,9 +43,9 @@ exist, but as directives on the service itself — socket activation,
 `start-on-calendar` (a timer's `OnCalendar=`: the service is started at
 those times, with its own sandbox) and the `cron-*` family (a command
 run beside a service), path activation. One file per service, always.
-(A systemd unit's own `foo.socket` and `foo.timer` are read with
-`foo.service`, and become its `socket-listen` and `start-on-calendar`;
-see below.)
+(A systemd unit's own `foo.socket`, `foo.timer` and `foo.path` are read with
+`foo.service`, and become its `socket-listen`, `start-on-calendar` and
+`start-on-path-*`; see below.)
 
 **5. A service can be running without being "enabled".** slinit
 distinguishes *marked active* (something or someone asked for it
@@ -116,7 +116,8 @@ Both spellings work: `nginx` and `nginx.service`. A native description in
 `/etc/slinit.d` always wins, so migrating one service at a time is safe.
 Only `.service` loads; targets are not units slinit pretends to
 understand. A service's timer unit (`fstrim.timer`) is read with it and
-becomes its `start-on-calendar`. A service's socket unit (`nginx.socket`, or what its
+becomes its `start-on-calendar`; its path unit (`cups.path`) becomes its
+`start-on-path-*`. A service's socket unit (`nginx.socket`, or what its
 `Sockets=` names) is read with it: its listeners become `socket-listen`,
 so a daemon expecting to be handed its sockets gets them. Drop-ins
 (`nginx.service.d/*.conf`) apply as in systemd. A daemon using
@@ -171,6 +172,7 @@ How the relations between units carry over:
 | `Upholds=` | `upholds:` | the other is kept started while this one is up |
 | `foo.socket` | `socket-listen` | read with `foo.service`; `Accept=yes` with `foo@.service` is `socket-accept` |
 | `foo.timer` | `start-on-calendar` | read with `foo.service`; `OnCalendar=`, `Persistent=`; `manual = yes` unless `[Install]` wants it at boot |
+| `foo.path` | `start-on-path-*` | read with `foo.service`; one path per service (the first); the path must exist at load except for `PathExists=`; `manual = yes` as for a timer |
 
 `part-of`, `conflicts`, `on-failure` and `upholds` link by name and add
 no dependency: the other service need not be installed, and

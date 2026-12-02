@@ -1,0 +1,232 @@
+package config
+
+import (
+	"bufio"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// The .path units below are written after real ones (cups.path,
+// ca-certificates.path, lvm-devices-import.path,
+// systemd-ask-password-wall.path, btrfsmaintenance-refresh.path), the
+// keys and shapes kept, the text our own.
+func TestSystemdPathRead(t *testing.T) {
+	for _, tc := range []struct {
+		name, svc, path, dropin string
+		trigger                 int
+		watch                   string
+		manual                  bool
+		warn                    []string
+	}{
+		{
+			name:    "cups: PathExists, service installed",
+			svc:     sockSvc + "\n[Install]\nWantedBy=multi-user.target\n",
+			path:    "[Unit]\nDescription=scheduler\nPartOf=foo.service\n[Path]\nPathExists=/var/cache/cups/org.cups.cupsd\n[Install]\nWantedBy=multi-user.target\n",
+			trigger: 1, watch: "/var/cache/cups/org.cups.cupsd",
+			warn: []string{"at boot when enabled"},
+		},
+		{
+			name:    "ca-certificates: several paths, the first kept",
+			path:    "[Unit]\nAfter=local-fs.target\n[Path]\nUnit=foo.service\nPathExists=/etc/pki/trust/.updated\nPathChanged=/etc/pki/trust\nPathChanged=/etc/pki/trust/anchors\n[Install]\nWantedBy=default.target\n",
+			trigger: 1, watch: "/etc/pki/trust/.updated", manual: true,
+			warn: []string{"one path per service", "PathChanged=/etc/pki/trust/anchors not carried", "manual = yes"},
+		},
+		{
+			name:    "btrfsmaintenance-refresh: PathChanged",
+			path:    "[Path]\nPathChanged=/etc/sysconfig/btrfsmaintenance\n",
+			trigger: 2, watch: "/etc/sysconfig/btrfsmaintenance", manual: true,
+		},
+		{
+			name: "PathModified", path: "[Path]\nPathModified=/etc/foo.conf\n",
+			trigger: 3, watch: "/etc/foo.conf", manual: true,
+		},
+		{
+			name:    "ask-password: DirectoryNotEmpty with MakeDirectory",
+			path:    "[Unit]\nDefaultDependencies=no\n[Path]\nDirectoryNotEmpty=/run/systemd/ask-password\nMakeDirectory=yes\nDirectoryMode=0700\n",
+			trigger: 4, watch: "/run/systemd/ask-password", manual: true,
+			warn: []string{"MakeDirectory= not carried"},
+		},
+		{
+			name: "specifier and an untidy path", path: "[Path]\nDirectoryNotEmpty=%t//foo/./spool/\n",
+			trigger: 4, watch: "/run/foo/spool", manual: true,
+		},
+		{
+			name: "glob without a pattern is PathExists", path: "[Path]\nPathExistsGlob=/run/foo.ready\n",
+			trigger: 1, watch: "/run/foo.ready", manual: true,
+		},
+		{
+			name: "glob", path: "[Path]\nPathExistsGlob=/run/foo/*.req\n",
+			warn: []string{"not a pattern"},
+		},
+		{
+			name: "glob skipped, the next kept", path: "[Path]\nPathExistsGlob=/run/foo/*.req\nPathExists=/run/bar\n",
+			trigger: 1, watch: "/run/bar", manual: true, warn: []string{"not a pattern"},
+		},
+		{
+			name: "relative path", path: "[Path]\nPathExists=run/foo\n",
+			warn: []string{"not an absolute path"},
+		},
+		{
+			name: "%n is the path unit", path: "[Path]\nPathExists=/run/%n\n",
+			warn: []string{"%n names the path unit"},
+		},
+		{
+			name: "for another unit", path: "[Path]\nPathExists=/run/x\nUnit=other.service\n",
+			warn: []string{"not this service"},
+		},
+		{
+			name: "drop-in resets and sets", path: "[Path]\nPathExists=/run/a\n", dropin: "[Path]\nPathExists=\nPathChanged=/etc/b\n",
+			trigger: 2, watch: "/etc/b", manual: true,
+		},
+		{
+			name: "trigger limit at the default is silent", path: "[Path]\nPathExists=/run/a\nTriggerLimitIntervalSec=2s\nTriggerLimitBurst=200\n",
+			trigger: 1, watch: "/run/a", manual: true,
+		},
+		{
+			name: "trigger limit elsewhere", path: "[Path]\nPathExists=/run/a\nTriggerLimitBurst=5\n",
+			trigger: 1, watch: "/run/a", manual: true, warn: []string{"TriggerLimitBurst=5 not carried"},
+		},
+		{
+			name: "unknown key", path: "[Path]\nPathExists=/run/a\nPathFrobs=/x\n",
+			trigger: 1, watch: "/run/a", manual: true, warn: []string{"PathFrobs= is unknown"},
+		},
+		{
+			name: "nothing to watch", path: "[Path]\nMakeDirectory=yes\n",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			writeUnit(t, dir, "foo.path", tc.path)
+			if tc.dropin != "" {
+				os.MkdirAll(filepath.Join(dir, "foo.path.d"), 0o755)
+				os.WriteFile(filepath.Join(dir, "foo.path.d", "x.conf"), []byte(tc.dropin), 0o644)
+			}
+			svc := tc.svc
+			if svc == "" {
+				svc = sockSvc
+			}
+			desc, warns := sockConvert(t, dir, svc)
+			if desc.StartOnPathTrigger != tc.trigger || desc.StartOnPath != tc.watch || desc.ManualStart != tc.manual {
+				t.Errorf("trigger %d path %q manual %v, want %d %q %v (warns %v)",
+					desc.StartOnPathTrigger, desc.StartOnPath, desc.ManualStart, tc.trigger, tc.watch, tc.manual, warns)
+			}
+			for _, w := range tc.warn {
+				if !sockWarned(warns, w) {
+					t.Errorf("no warning containing %q: %v", w, warns)
+				}
+			}
+		})
+	}
+}
+
+// lvm-devices-import.path: the path unit's condition gates the only
+// thing that starts the service, so it becomes the service's.
+func TestSystemdPathConditions(t *testing.T) {
+	dir := t.TempDir()
+	writeUnit(t, dir, "foo.path", "[Unit]\nConditionPathExists=!/etc/lvm/devices/system.devices\n[Path]\nPathExists=/run/lvm/lvm-devices-import\nUnit=foo.service\n")
+	desc, _ := sockConvert(t, dir, sockSvc)
+	if !strings.Contains(predParams(desc), "/etc/lvm/devices/system.devices") || !desc.ManualStart {
+		t.Errorf("conditions %q manual %v", predParams(desc), desc.ManualStart)
+	}
+	dir = t.TempDir()
+	writeUnit(t, dir, "foo.path", "[Unit]\nConditionPathExists=!/etc/x\n[Path]\nPathExists=/run/x\n")
+	desc, warns := sockConvert(t, dir, sockSvc+"\n[Install]\nWantedBy=multi-user.target\n")
+	if strings.Contains(predParams(desc), "/etc/x") || desc.ManualStart || !sockWarned(warns, "gates the path unit") {
+		t.Errorf("installed: conditions %q manual %v warns %v", predParams(desc), desc.ManualStart, warns)
+	}
+}
+
+// A masked path unit is not read.
+func TestSystemdPathMasked(t *testing.T) {
+	root := t.TempDir()
+	etc, lib := filepath.Join(root, "etc"), filepath.Join(root, "lib")
+	writeUnit(t, lib, "foo.path", "[Path]\nPathExists=/run/x\n")
+	os.MkdirAll(etc, 0o755)
+	os.Symlink("/dev/null", filepath.Join(etc, "foo.path"))
+	p := writeUnit(t, lib, "foo.service", sockSvc)
+	d, err := SystemdUnitToServiceDescription(p, "foo", etc, lib)
+	if err != nil || d.StartOnPath != "" || d.ManualStart {
+		t.Errorf("masked path unit read: %q manual %v %v", d.StartOnPath, d.ManualStart, err)
+	}
+}
+
+// A service with a timer and a path unit gets both: the calendar and
+// the path start it.
+func TestSystemdPathAndTimer(t *testing.T) {
+	dir := t.TempDir()
+	writeUnit(t, dir, "foo.path", "[Path]\nPathChanged=/etc/foo.conf\n")
+	writeUnit(t, dir, "foo.timer", "[Timer]\nOnCalendar=daily\n")
+	desc, _ := sockConvert(t, dir, sockSvc)
+	if desc.StartOnCalendar != "daily" || desc.StartOnPath != "/etc/foo.conf" || desc.StartOnPathTrigger != 2 || !desc.ManualStart {
+		t.Errorf("calendar %q path %q/%d manual %v", desc.StartOnCalendar, desc.StartOnPath, desc.StartOnPathTrigger, desc.ManualStart)
+	}
+}
+
+// TestEveryTriggerDirectiveIsClassified: every key systemd defines for
+// [Timer] and [Path] (testdata/systemd-trigger-directives.txt, from
+// tools/systemddirectives) has a case in the reader, so none falls to
+// the "unknown" warning; and one the reader does not know does.
+func TestEveryTriggerDirectiveIsClassified(t *testing.T) {
+	f, err := os.Open("testdata/systemd-trigger-directives.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	n := 0
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		line := sc.Text()
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		sec, key, _ := strings.Cut(line, " ")
+		n++
+		var known bool
+		switch sec {
+		case "Timer":
+			known = sdTimerRead[key] || sdTimerNotCarried[key] || sdTimerMonotonic[key]
+		case "Path":
+			_, spec := sdPathSpecs[key]
+			known = spec || sdPathOther[key]
+		default:
+			t.Errorf("unexpected section in %q", line)
+			continue
+		}
+		if !known {
+			t.Errorf("[%s] %s= has no case in the %s reader", sec, key, strings.ToLower(sec))
+			continue
+		}
+		// And reading it does not say it is unknown.
+		dir := t.TempDir()
+		ext, first := ".timer", "OnCalendar=daily"
+		if sec == "Path" {
+			ext, first = ".path", "PathExists=/run/x"
+		}
+		val := "yes"
+		switch {
+		case strings.HasSuffix(key, "Sec"):
+			val = "5"
+		case strings.HasPrefix(key, "Path") || key == "DirectoryNotEmpty":
+			val = "/run/y"
+		case key == "Unit":
+			val = "foo.service"
+		case key == "DirectoryMode" || key == "TriggerLimitBurst":
+			val = "0755"
+		}
+		writeUnit(t, dir, "foo"+ext, "["+sec+"]\n"+first+"\n"+key+"="+val+"\n")
+		_, warns := sockConvert(t, dir, sockSvc)
+		if sockWarned(warns, "is unknown") {
+			t.Errorf("[%s] %s=%s: %v", sec, key, val, warns)
+		}
+	}
+	if n < 20 {
+		t.Fatalf("only %d directives in testdata/systemd-trigger-directives.txt — regenerate it", n)
+	}
+	dir := t.TempDir()
+	writeUnit(t, dir, "foo.timer", "[Timer]\nOnCalendar=daily\nOnFullMoon=yes\n")
+	if _, warns := sockConvert(t, dir, sockSvc); !sockWarned(warns, "OnFullMoon= is unknown") {
+		t.Errorf("an unknown [Timer] key is not reported: %v", warns)
+	}
+}

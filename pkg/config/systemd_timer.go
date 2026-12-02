@@ -2,8 +2,6 @@ package config
 
 import (
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -34,110 +32,79 @@ var sdTimerMonotonic = map[string]bool{
 	"OnActiveSec": true, "OnBootSec": true, "OnStartupSec": true, "OnUnitActiveSec": true, "OnUnitInactiveSec": true,
 }
 
+// sdTimerRead are the [Timer] keys applySystemdTimer carries or reports
+// by a case of its own. With sdTimerNotCarried and sdTimerMonotonic they
+// are every key systemd's [Timer] has (TestEveryTriggerDirectiveIsClassified).
+var sdTimerRead = map[string]bool{
+	"OnCalendar": true, "Persistent": true, "RandomizedDelaySec": true, "Unit": true,
+}
+
 // applySystemdTimer maps the service's foo.timer onto start-on-calendar.
 func applySystemdTimer(cfg *SystemdConfig, unitDirs []string) []SystemdWarning {
-	dirs := append(append([]string(nil), unitDirs...), filepath.Dir(cfg.unitPath))
-	name := cfg.svcName + ".timer"
-	path := firstUnitEntry(name, dirs)
-	if path == "" || systemdUnitMasked(path) {
-		return nil
+	tu, ok, warns := readTriggerUnit(cfg, unitDirs, ".timer", "Timer")
+	if !ok {
+		return warns
 	}
+	name := tu.name
 	var cals []string
-	var conds [][2]string // the timer's [Unit] Condition*= / Assert*=
-	var warns []SystemdWarning
 	persistent := false
 	delay := ""
 	var bootSec, activeSec time.Duration
-	for _, f := range append([]string{path}, systemdDropins(unitDirs, name)...) {
-		b, err := os.ReadFile(f)
-		if err != nil {
-			return []SystemdWarning{{"WARN", fmt.Sprintf("%s: %v — not read", name, err)}}
-		}
-		section := ""
-		for _, raw := range joinSystemdLines(string(b)) {
-			line := strings.TrimSpace(raw)
-			if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, ";") {
-				continue
+	for _, kv := range tu.keys {
+		key, val := kv[0], kv[1]
+		switch {
+		case (key == "OnCalendar" || sdTimerMonotonic[key]) && val == "":
+			// An empty one resets the timer's list, calendar and
+			// monotonic times alike.
+			cals, bootSec, activeSec = nil, 0, 0
+		case key == "OnCalendar":
+			cals = append(cals, val)
+		case key == "OnBootSec" || key == "OnStartupSec" || key == "OnUnitActiveSec":
+			// OnStartupSec= counts from the manager's start, which
+			// for PID 1 is the boot: start-on-boot-sec.
+			us, ok := sdTimespanUsec(val)
+			if !ok {
+				warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("%s: %s=%s is no time span; ignored", name, key, val)})
+				break
 			}
-			if m := sectionRe().FindStringSubmatch(line); m != nil {
-				section = m[1]
-				continue
+			d := &bootSec
+			if key == "OnUnitActiveSec" {
+				d = &activeSec
 			}
-			m := kvRe().FindStringSubmatch(line)
-			if m != nil && section == "Unit" && (strings.HasPrefix(m[1], "Condition") || strings.HasPrefix(m[1], "Assert")) {
-				if strings.TrimSpace(trimQuotes(strings.TrimSpace(m[2]))) == "" {
-					// An empty one empties the timer's list of its kind
-					// (conditions or assertions), a drop-in's included.
-					prefix := "Condition"
-					if strings.HasPrefix(m[1], "Assert") {
-						prefix = "Assert"
-					}
-					kept := conds[:0]
-					for _, c := range conds {
-						if !strings.HasPrefix(c[0], prefix) {
-							kept = append(kept, c)
-						}
-					}
-					conds = kept
-					continue
-				}
-				conds = append(conds, [2]string{m[1], strings.TrimSpace(m[2])})
-				continue
+			// Several: the earliest elapses first; slinit keeps one.
+			// 0 elapses at once: a millisecond for the boot time, as 0
+			// means unset in slinit. An interval after each start
+			// below a second would rerun a job without pause: a
+			// second at least.
+			v := max(time.Duration(us)*time.Microsecond, time.Millisecond)
+			if key == "OnUnitActiveSec" {
+				v = max(v, time.Second)
 			}
-			if m == nil || section != "Timer" {
-				continue
+			if *d == 0 || v < *d {
+				*d = v
 			}
-			key, val := m[1], strings.TrimSpace(trimQuotes(strings.TrimSpace(m[2])))
-			switch {
-			case (key == "OnCalendar" || sdTimerMonotonic[key]) && val == "":
-				// An empty one resets the timer's list, calendar and
-				// monotonic times alike.
-				cals, bootSec, activeSec = nil, 0, 0
-			case key == "OnCalendar":
-				cals = append(cals, val)
-			case key == "OnBootSec" || key == "OnStartupSec" || key == "OnUnitActiveSec":
-				// OnStartupSec= counts from the manager's start, which
-				// for PID 1 is the boot: start-on-boot-sec.
-				us, ok := sdTimespanUsec(val)
-				if !ok {
-					warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("%s: %s=%s is no time span; ignored", name, key, val)})
-					break
-				}
-				d := &bootSec
-				if key == "OnUnitActiveSec" {
-					d = &activeSec
-				}
-				// Several: the earliest elapses first; slinit keeps one.
-				// 0 elapses at once: a millisecond for the boot time, as 0
-				// means unset in slinit. An interval after each start
-				// below a second would rerun a job without pause: a
-				// second at least.
-				v := max(time.Duration(us)*time.Microsecond, time.Millisecond)
-				if key == "OnUnitActiveSec" {
-					v = max(v, time.Second)
-				}
-				if *d == 0 || v < *d {
-					*d = v
-				}
-			case key == "Persistent":
-				persistent = truthy(val)
-			case key == "RandomizedDelaySec":
-				delay = ""
-				if us, ok := sdTimespanUsec(val); ok && us > 0 {
-					delay = (time.Duration(us) * time.Microsecond).String()
-				} else if !ok {
-					warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("%s: RandomizedDelaySec=%s is no time span; ignored", name, val)})
-				}
-			case key == "Unit":
-				if strings.TrimSuffix(val, ".service") != cfg.svcName {
-					return []SystemdWarning{{"NOTE", fmt.Sprintf("%s starts %s, not this service: not read", name, val)}}
-				}
-			case sdTimerMonotonic[key]:
-				warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf(
-					"%s: %s=%s not carried: slinit's timers count from the boot and from the service's last start only", name, key, val)})
-			case sdTimerNotCarried[key] && val != "":
+		case key == "Persistent":
+			persistent = truthy(val)
+		case key == "RandomizedDelaySec":
+			delay = ""
+			if us, ok := sdTimespanUsec(val); ok && us > 0 {
+				delay = (time.Duration(us) * time.Microsecond).String()
+			} else if !ok {
+				warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("%s: RandomizedDelaySec=%s is no time span; ignored", name, val)})
+			}
+		case key == "Unit":
+			if strings.TrimSuffix(val, ".service") != cfg.svcName {
+				return []SystemdWarning{{"NOTE", fmt.Sprintf("%s starts %s, not this service: not read", name, val)}}
+			}
+		case sdTimerMonotonic[key]:
+			warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf(
+				"%s: %s=%s not carried: slinit's timers count from the boot and from the service's last start only", name, key, val)})
+		case sdTimerNotCarried[key]:
+			if val != "" {
 				warns = append(warns, SystemdWarning{"NOTE", fmt.Sprintf("%s: %s=%s not carried", name, key, val)})
 			}
+		default:
+			warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("%s: [Timer] %s= is unknown; ignored", name, key)})
 		}
 	}
 	if len(cals) > 0 {
@@ -174,36 +141,5 @@ func applySystemdTimer(cfg *SystemdConfig, unitDirs []string) []SystemdWarning {
 	if delay != "" {
 		cfg.setMapped("start-on-calendar-randomized-delay", delay)
 	}
-	if cfg.installed {
-		// Wanted by a target too: systemd starts it at boot as well as
-		// at the times, and so may slinit.
-		for _, c := range conds {
-			warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf(
-				"%s: %s=%s not carried: it gates the timer, and this service also starts at boot", name, c[0], c[1])})
-		}
-		return append(warns, SystemdWarning{"NOTE", fmt.Sprintf(
-			"%s read: started at %s, and at boot when enabled, as its [Install] asks", name, strings.Join(what, ", "))})
-	}
-	// Nothing starts it but the timer, in systemd. manual = yes keeps
-	// it so when an enable, or a unit naming it, loads it; a hard
-	// dependency on it then waits for the calendar, where systemd would
-	// start it: said, since that is a unit's choice.
-	cfg.setMapped("manual", "yes")
-	// The timer's conditions gate the only thing that starts it, so they
-	// become the service's, ANDed with its own (fstrim.timer:
-	// ConditionVirtualization=!container). Not an empty one, which would
-	// reset the service's own list, nor a triggering one, whose "one of"
-	// would join the service's.
-	for _, c := range conds {
-		v := strings.TrimSpace(trimQuotes(c[1]))
-		if v == "" || strings.HasPrefix(v, "|") {
-			warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf(
-				"%s: %s=%s not carried to the service: an empty or triggering (|) check of the timer cannot join the service's own", name, c[0], c[1])})
-			continue
-		}
-		warns = append(warns, applyUnitKey(cfg, c[0], c[1])...)
-	}
-	return append(warns, SystemdWarning{"NOTE", fmt.Sprintf(
-		"%s read: started at %s, with manual = yes so the timer alone starts it "+
-			"(a service that depends on it does not start it; drop manual if one should)", name, strings.Join(what, ", "))})
+	return append(warns, finishTriggerUnit(cfg, tu, "at "+strings.Join(what, ", "))...)
 }

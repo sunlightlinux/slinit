@@ -85,6 +85,21 @@ verified with `git tag -v`.
 - **`slinit-loginctl daemon-reload`**, as elogind's loginctl has it:
   calls the login manager's `Reload`, which re-reads logind.conf and
   sleep.conf with their drop-ins.
+- **A service's systemd `.path` unit is read with it.** `cups.path`,
+  `ca-certificates.path`, `lvm-devices-import.path` and the like were
+  dropped without a word, so the service never started when its path
+  did what the unit waits for. `foo.path` is now read with
+  `foo.service`, as `foo.timer` is: `PathExists=`, `PathChanged=`,
+  `PathModified=` and `DirectoryNotEmpty=` become the matching
+  `start-on-path-*` directive, `PathExistsGlob=` without a wildcard
+  becomes `start-on-path-exists`, and `manual`, the path unit's
+  conditions and `[Install]` are handled as for a timer. What slinit
+  cannot carry is reported: a second path (one is watched per
+  service), a glob, `MakeDirectory=`, a trigger limit other than
+  systemd's default. An unknown `[Timer]` or `[Path]` key is now
+  reported too, and a test checks every key systemd defines for both
+  sections against the readers (`tools/systemddirectives` writes
+  `testdata/systemd-trigger-directives.txt`).
 
 ### Fixed
 

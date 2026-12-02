@@ -354,6 +354,7 @@ func convertSystemdUnit(abs, name string, unitDirs []string, accept bool) (*Syst
 	warns = append(warns, applySystemdSockets(cfg, unitDirs)...)
 	if !accept {
 		warns = append(warns, applySystemdTimer(cfg, unitDirs)...)
+		warns = append(warns, applySystemdPath(cfg, unitDirs)...)
 	}
 	if len(applied) > 0 {
 		warns = append(warns, SystemdWarning{"NOTE", "drop-ins applied: " + strings.Join(applied, " ")})
