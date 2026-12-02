@@ -72,7 +72,9 @@ also ships what else `slinit-logind` took from the elogind *package*:
 the login1 bus policy, the polkit action and the udev rules for device
 access. What keeps that package installed is now distribution work: the
 desktop meta-packages depend on it, and twelve packages link
-`libelogind`, a separate package.
+`libelogind`, a separate package. (Note, 2026-12-02: slpam 1.12.0,
+2026-11-29, ships `libslinit-login`, a replacement for
+`libelogind.so.0` — see [Moving from elogind](elogind-migration.md).)
 
 ## Open now
 
