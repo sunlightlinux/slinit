@@ -285,6 +285,11 @@ func resolveTrusted(path string) (string, string) {
 			continue
 		}
 		if len(rest) == 0 || allEmpty(rest) {
+			// A trailing "/" (or "/.") names a directory, as the kernel
+			// takes it: on a file it fails at exec, so it is refused here.
+			if len(rest) > 0 && !li.IsDir() {
+				return "", fmt.Sprintf("%s is not a directory", next)
+			}
 			return next, "" // the file itself: checked by the caller
 		}
 		if !li.IsDir() {
@@ -499,18 +504,19 @@ func hookDirScripts(dirs []string) []string {
 			if err != nil || !info.Mode().IsRegular() || info.Size() == 0 || info.Mode().Perm()&0o111 == 0 {
 				continue
 			}
-			// A link is judged by where it leads: the file it names and
-			// the directory that file is in must be root's too.
-			trustDir := d
-			if real, err := filepath.EvalSymlinks(path); err == nil && real != path {
-				trustDir = filepath.Dir(real)
-				if !hookFileTrusted(d, info) {
-					fmt.Fprintf(os.Stderr, "slinit: refusing hook %s: not owned by root, or writable by others\n", path)
-					continue
-				}
-			}
-			if !hookFileTrusted(trustDir, info) {
+			// Judged as a SuspendUsing program is (sleepToolTrusted): every
+			// directory and link on the way to the file it ends at is
+			// root's, and so are the file and its directory. The hook is
+			// run by this path, which the kernel resolves again; checking
+			// only the hook directory and the target's own directory let a
+			// user who owned a directory further along (vendor software
+			// under /opt chowned to its user) swap the program in between.
+			if !hookFileTrusted(d, info) {
 				fmt.Fprintf(os.Stderr, "slinit: refusing hook %s: not owned by root, or writable by others\n", path)
+				continue
+			}
+			if _, why := sleepToolTrusted(path); why != "" {
+				fmt.Fprintf(os.Stderr, "slinit: refusing hook %s: %s\n", path, why)
 				continue
 			}
 			names = append(names, name)

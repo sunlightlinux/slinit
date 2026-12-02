@@ -292,3 +292,32 @@ func TestSleepToolDotDotInsideTarget(t *testing.T) {
 		t.Errorf("got %q %q, want %q (where the kernel goes)", real, why, want)
 	}
 }
+
+// A hook in a hook directory that links through a directory a user
+// controls is refused, as a SuspendUsing program is: it is run by the
+// link, which the kernel resolves again at exec.
+func TestHookDirLinkThroughUntrustedDir(t *testing.T) {
+	prev := dirTrusted
+	dirTrusted = func(fi os.FileInfo) bool { return fi.Name() != "open" }
+	t.Cleanup(func() { dirTrusted = prev })
+	root := t.TempDir()
+	hooks, bin := filepath.Join(root, "system-sleep"), filepath.Join(root, "open", "bin")
+	os.MkdirAll(hooks, 0o755)
+	os.MkdirAll(bin, 0o755)
+	os.WriteFile(filepath.Join(bin, "h"), []byte("#!/bin/sh\n"), 0o755)
+	os.Symlink(filepath.Join(bin, "h"), filepath.Join(hooks, "h"))
+	os.WriteFile(filepath.Join(hooks, "plain"), []byte("#!/bin/sh\n"), 0o755)
+	got := hookDirScripts([]string{hooks})
+	if len(got) != 1 || filepath.Base(got[0]) != "plain" {
+		t.Errorf("hooks %v, want only plain (h links through a user's directory)", got)
+	}
+}
+
+func TestSleepToolTrailingSlashRefused(t *testing.T) {
+	dir := t.TempDir()
+	tool := filepath.Join(dir, "tool")
+	os.WriteFile(tool, []byte("#!/bin/sh\n"), 0o755)
+	if why := sleepToolUntrusted(tool + "/"); !strings.Contains(why, "not a directory") {
+		t.Errorf("tool/: %q, want refused", why)
+	}
+}
