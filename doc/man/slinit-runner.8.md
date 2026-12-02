@@ -33,14 +33,20 @@ applied to the *calling* process rather than to the parent. Examples:
 The helper:
 
 1. Parses the flags below.
-2. Applies each active setup step in a fixed order: memory locking,
-   NUMA and THP policy → sandbox mounts → the **system-call-filter**
-   seccomp filter → other process attributes (coredump filter, timer
-   slack, KSM, SIGPIPE, personality) → the **restrict-\*** /
-   **protect-\*** hardening filters → the **--debug** stop →
+2. Applies each active setup step in a fixed order: NUMA policy,
+   memory locking and THP policy → joining a network or IPC namespace
+   without a mount namespace of its own (**\--\*-namespace-join**) →
+   the API file systems of a chroot jail (**\--mount-api-vfs**) or a
+   PID namespace's */proc* (**\--private-pids**) → sandbox mounts →
+   other process attributes (coredump filter, timer slack, KSM,
+   SIGPIPE, personality) → the **restrict-\*** / **protect-\***
+   hardening filters → the **\--debug** stop → **\--chroot** →
    capability bounding set → run-as UID/GID drop with ambient caps
-   restored → **PR_SET_NO_NEW_PRIVS** → securebits → SMACK label →
-   SELinux `exec` context → AppArmor `exec` profile.
+   restored → session keyring → working directory (**\--chdir**) →
+   **PR_SET_NO_NEW_PRIVS** → securebits → SMACK label → SELinux `exec`
+   context → AppArmor `exec` profile → *LISTEN_PID* → the
+   **io-uring-filter** filters → the **system-call-filter** seccomp
+   filter, then the late resource limits (**\--rlimit-late**).
 3. Replaces itself with *COMMAND* via **execve**(2).
 
 After **execve**(2) the running process is the real service binary,
@@ -99,14 +105,7 @@ and **\--syscall-filter** carries **system-call-filter**).
     comma-separated singles and hyphen ranges (e.g. *0-3* or
     *0,2,4*). Rejected for *local* and *default*.
 
-### AppArmor & debugging
-
-**\--apparmor**=*PROFILE*
-:   AppArmor profile to transition into on the upcoming **execve**.
-    slinit-runner writes `exec` *PROFILE* to `/proc/self/attr/exec`
-    just before exec; the kernel binds the transition to the task
-    that performs the exec, which is why this must happen in the
-    child, not in the parent. Requires the AppArmor LSM to be active.
+### Debugging
 
 **\--debug**
 :   Raise **SIGSTOP** before **execve** so a debugger can attach.
@@ -156,6 +155,64 @@ and **\--syscall-filter** carries **system-call-filter**).
 :   Mount a fresh **tmpfs** at *PATH*. *OPTIONS* is a comma-separated
     `mount(8)`-style list (e.g. `size=64M,mode=0700`). Repeatable.
 
+**\--private-devices** (since 4.1.0)
+:   Mount a */dev* holding pseudo devices only (*null*, *zero*, *full*,
+    *random*, *urandom*, *tty*), no physical device. Mirrors systemd
+    **PrivateDevices=**; slinit passes it for **private-devices**.
+
+**\--no-exec-path**=*PATH* (since 4.6.0)
+:   Mount *PATH* with **noexec**: its files may not be executed.
+    Repeatable. Mirrors systemd **NoExecPaths=**.
+
+**\--exec-path**=*PATH* (since 4.6.0)
+:   Keep *PATH* executable below a **\--no-exec-path**. Repeatable.
+    Mirrors systemd **ExecPaths=**.
+
+**\--network-namespace-path**=*PATH* (since 4.6.0)
+:   Join the network namespace *PATH* names (*/proc/PID/ns/net*, or a
+    bind mount of one such as `ip netns add` makes under */run/netns*),
+    and remount */sys* so it shows that namespace's interfaces. A path
+    that is not a network namespace fails the start. Mirrors systemd
+    **NetworkNamespacePath=**.
+
+**\--ipc-namespace-path**=*PATH* (since 4.6.0)
+:   Join the IPC namespace *PATH* names and, where it can, mount that
+    namespace's POSIX message queues at */dev/mqueue*. Mirrors systemd
+    **IPCNamespacePath=**.
+
+**\--network-namespace-join**=*PATH*, **\--ipc-namespace-join**=*PATH* (since 4.6.0)
+:   Join the namespace and mount nothing. slinit passes these instead
+    of the two above when the command has no mount namespace of its own
+    (a `+`-prefixed command, which lifts the sandbox), so no mount
+    could stay private to it.
+
+**\--private-pids** (since 4.10.0)
+:   Mount a */proc* of the PID namespace the runner was cloned into,
+    in a mount namespace of its own. slinit passes it for
+    **private-pids** when the service has no **chroot**.
+
+**\--chroot**=*DIR* (since 4.0.3)
+:   Enter *DIR* with **chroot**(2) after the sandbox and hardening
+    setup and before the credential drop, then change to */* inside it.
+    slinit leaves the chroot to the runner because a chroot at fork
+    would make the kernel look the runner itself up inside the jail.
+    Refused together with the filesystem sandbox, the
+    **protect-kernel-\***, **protect-control-groups** and
+    **protect-hostname** mounts (they would apply to the host, not the
+    jail) and with an AppArmor, SELinux or SMACK label.
+
+**\--mount-api-vfs** (since 4.10.0)
+:   With **\--chroot**: mount */proc*, */dev*, */sys* and a private
+    */run* inside the jail, in a mount namespace of its own. slinit
+    passes it for **mount-api-vfs**, and for **private-pids** on a
+    chrooted service. Mirrors systemd **MountAPIVFS=**.
+
+**\--chdir**=*DIR* (since 4.0.3)
+:   The service's working directory (**working-dir**), entered after
+    the credential drop, as the service's user and inside the jail
+    with **\--chroot**: a directory that user cannot enter fails the
+    start.
+
 ### Seccomp
 
 **\--syscall-action**=*ACTION*
@@ -178,6 +235,12 @@ and **\--syscall-filter** carries **system-call-filter**).
 :   Add a syscall (or **@**-group) that is always logged via
     **SECCOMP_RET_LOG**, regardless of the allow/deny decision.
     Repeatable.
+
+**\--io-uring-filter**=*ASSIGNMENT* (since 3.18.0)
+:   One **io-uring-filter** assignment: io_uring operation names, with
+    a leading **~** to deny them instead of allowing them. Repeatable.
+    Registered before the **system-call-filter**, which may refuse the
+    **io_uring_register**(2) call that registering needs.
 
 ### Restrict/Protect hardening cluster
 
@@ -210,6 +273,13 @@ seccomp filter plus a small set of mount operations applied before
 **\--protect-control-groups**
 :   Remount `/sys/fs/cgroup` read-only. Mirrors
     **ProtectControlGroups=**.
+
+**\--pressure-path**=*FILE* (since 4.7.0)
+:   A PSI file of the service's cgroup that **\--protect-control-groups**
+    leaves writable, so the service can write its trigger into it.
+    Repeatable. slinit passes the files **memory-pressure-export**,
+    **cpu-pressure-export** and **io-pressure-export** hand to the
+    service.
 
 **\--protect-hostname**
 :   Block **sethostname**(2) / **setdomainname**(2) and remount
@@ -253,7 +323,9 @@ seccomp filter plus a small set of mount operations applied before
 
 **\--apparmor**=*profile*
 :   AppArmor profile to transition into on the upcoming exec (writes
-    `exec profile` to `/proc/self/attr/exec`). Fails closed if
+    `exec profile` to `/proc/self/attr/exec`). The kernel binds the
+    transition to the task that performs the exec, which is why this
+    must happen in the child, not in the parent. Fails closed if
     `/sys/kernel/security/apparmor` is absent.
 
 **\--selinux-context**=*context*
@@ -296,6 +368,25 @@ executed; see **slinit-service**(5).
 :   Transparent Huge Page policy (systemd *MemoryTHP=*). Only *never*
     has a per-process effect (**PR_SET_THP_DISABLE**); *madvise* and
     *always* leave the system default in place.
+
+**\--keyring-mode**=*private*|*shared* (since 4.1.0)
+:   Give the service a new session keyring (*private*), or a new one
+    linked to the service user's keyring (*shared*). Applied after the
+    credential drop, so the keyring belongs to the service's user.
+    Mirrors systemd **KeyringMode=**.
+
+**\--listen-pid** (since 4.0.3)
+:   Export *LISTEN_PID*=*its own PID* before **execve**, and
+    *LISTEN_PIDFDID* where the kernel has pidfs. Only the runner knows
+    the PID the service will run as, so slinit passes this for a
+    socket-activated service instead of setting the variable itself;
+    **sd_listen_fds**(3) ignores *LISTEN_FDS* without it.
+
+**\--rlimit-late**=*RESOURCE*:*SOFT*:*HARD* (since 4.0.3)
+:   Numeric resource and limits to set with **setrlimit**(2) as the
+    very last step, after the seccomp filters are compiled: the Go
+    runtime cannot reserve address space under a low limit. slinit
+    passes **rlimit-as** and **rlimit-data** this way. Repeatable.
 
 ### Credentials & capabilities
 
