@@ -1,0 +1,199 @@
+package service
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+
+	"golang.org/x/sys/unix"
+)
+
+// fmtLogger keeps what was logged, formatted, by level.
+type fmtLogger struct {
+	testLogger
+	mu          sync.Mutex
+	errs, infos []string
+}
+
+func (l *fmtLogger) Error(format string, args ...interface{}) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.errs = append(l.errs, fmt.Sprintf(format, args...))
+}
+
+func (l *fmtLogger) Info(format string, args ...interface{}) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.infos = append(l.infos, fmt.Sprintf(format, args...))
+}
+
+func (l *fmtLogger) logged() (errs, infos string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return strings.Join(l.errs, "\n"), strings.Join(l.infos, "\n")
+}
+
+// openWithOpts opens the given socket-listen entries for a service with
+// the options o, as a start would.
+func openWithOpts(t *testing.T, o SocketOptions, paths ...string) (*ProcessService, *fmtLogger) {
+	t.Helper()
+	log := &fmtLogger{}
+	set := NewServiceSet(log)
+	s := NewProcessService(set, "opts")
+	s.Record().SetSocketDetails(paths[0], 0, -1, -1)
+	s.Record().SetSocketPaths(paths)
+	s.Record().SetSocketOptions(o)
+	if err := s.openSocket(); err != nil {
+		t.Fatalf("openSocket: %v", err)
+	}
+	t.Cleanup(s.closeSocket)
+	return s, log
+}
+
+func (s *ProcessService) listenFDs() []int {
+	fds := []int{int(s.socketFD.Fd())}
+	for _, f := range s.socketFDs {
+		fds = append(fds, int(f.Fd()))
+	}
+	return fds
+}
+
+func getInt(t *testing.T, fd, level, opt int) int {
+	t.Helper()
+	v, err := unix.GetsockoptInt(fd, level, opt)
+	if err != nil {
+		t.Fatalf("getsockopt(%d, %d): %v", level, opt, err)
+	}
+	return v
+}
+
+// Every option is read back from the kernel on each kind of listener
+// slinit opens: a Unix stream socket, TCP and UDP.
+func TestSocketOptionsApplied(t *testing.T) {
+	sock := filepath.Join(t.TempDir(), "s.sock")
+	o := SocketOptions{
+		PassCredentials: true, PassSecurity: true, PassPacketInfo: true, KeepAlive: true,
+		ReceiveBuffer: 48 * 1024, SendBuffer: 40 * 1024,
+	}
+	s, log := openWithOpts(t, o, sock, "tcp4:127.0.0.1:0", "udp4:127.0.0.1:0", "udp6:[::1]:0")
+	fds := s.listenFDs()
+	for i, fd := range fds {
+		if getInt(t, fd, unix.SOL_SOCKET, unix.SO_KEEPALIVE) != 1 {
+			t.Errorf("listener %d: SO_KEEPALIVE off", i)
+		}
+		// The kernel stores twice what was asked; 48K and 40K are under
+		// the default rmem_max/wmem_max, so no FORCE (and no root) is
+		// needed for them.
+		if v := getInt(t, fd, unix.SOL_SOCKET, unix.SO_RCVBUF); v != 2*48*1024 {
+			t.Errorf("listener %d: SO_RCVBUF %d, want %d", i, v, 2*48*1024)
+		}
+		if v := getInt(t, fd, unix.SOL_SOCKET, unix.SO_SNDBUF); v != 2*40*1024 {
+			t.Errorf("listener %d: SO_SNDBUF %d, want %d", i, v, 2*40*1024)
+		}
+	}
+	// SO_PASSCRED and SO_PASSSEC on the Unix socket. Linux 6.16 took
+	// them away from inet sockets (EOPNOTSUPP), where they never did
+	// anything; older kernels accept them there.
+	if getInt(t, fds[0], unix.SOL_SOCKET, unix.SO_PASSCRED) != 1 {
+		t.Error("unix: SO_PASSCRED off")
+	}
+	if getInt(t, fds[0], unix.SOL_SOCKET, unix.SO_PASSSEC) != 1 {
+		t.Error("unix: SO_PASSSEC off")
+	}
+	if getInt(t, fds[1], unix.IPPROTO_IP, unix.IP_PKTINFO) != 1 {
+		t.Error("tcp4: IP_PKTINFO off")
+	}
+	if getInt(t, fds[2], unix.IPPROTO_IP, unix.IP_PKTINFO) != 1 {
+		t.Error("udp4: IP_PKTINFO off")
+	}
+	if getInt(t, fds[3], unix.IPPROTO_IPV6, unix.IPV6_RECVPKTINFO) != 1 {
+		t.Error("udp6: IPV6_RECVPKTINFO off")
+	}
+	// What does not apply to a kind of socket — packet info on the Unix
+	// one, and the pass options on inet ones where the kernel refuses
+	// them — is logged at info level, never as an error.
+	errs, infos := log.logged()
+	if errs != "" {
+		t.Errorf("errors logged: %s", errs)
+	}
+	if !strings.Contains(infos, s.Record().socketPaths[0]+": failed to set packet info socket option, ignoring") {
+		t.Errorf("packet info on the Unix socket not noted: %q", infos)
+	}
+}
+
+// The zero value leaves every option where the kernel puts it.
+func TestSocketOptionsZeroChangesNothing(t *testing.T) {
+	sock := filepath.Join(t.TempDir(), "s.sock")
+	s, _ := openWithOpts(t, SocketOptions{}, sock, "tcp4:127.0.0.1:0")
+	fds := s.listenFDs()
+	for _, opt := range []int{unix.SO_PASSCRED, unix.SO_PASSSEC, unix.SO_KEEPALIVE} {
+		if getInt(t, fds[0], unix.SOL_SOCKET, opt) != 0 {
+			t.Errorf("unix: option %d on without being asked for", opt)
+		}
+	}
+	if getInt(t, fds[1], unix.SOL_SOCKET, unix.SO_KEEPALIVE) != 0 {
+		t.Error("tcp: SO_KEEPALIVE on without being asked for")
+	}
+	if getInt(t, fds[1], unix.IPPROTO_IP, unix.IP_PKTINFO) != 0 {
+		t.Error("tcp: IP_PKTINFO on without being asked for")
+	}
+}
+
+// socket-backlog re-listens a stream listener with the backlog asked for.
+// TCP_INFO reports a listener's maximum backlog in tcpi_sacked.
+func TestSocketBacklog(t *testing.T) {
+	s, _ := openWithOpts(t, SocketOptions{Backlog: 7}, "tcp4:127.0.0.1:0", "udp4:127.0.0.1:0")
+	fds := s.listenFDs()
+	info, err := unix.GetsockoptTCPInfo(fds[0], unix.IPPROTO_TCP, unix.TCP_INFO)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Sacked != 7 {
+		t.Errorf("tcp backlog %d, want 7", info.Sacked)
+	}
+
+	s, _ = openWithOpts(t, SocketOptions{}, "tcp4:127.0.0.1:0")
+	info, err = unix.GetsockoptTCPInfo(s.listenFDs()[0], unix.IPPROTO_TCP, unix.TCP_INFO)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Without the option the backlog is what it always was: Go's
+	// listen(2) with net.core.somaxconn.
+	b, err := os.ReadFile("/proc/sys/net/core/somaxconn")
+	if err != nil {
+		t.Skip(err)
+	}
+	if want := strings.TrimSpace(string(b)); strconv.FormatUint(uint64(info.Sacked), 10) != want {
+		t.Errorf("no socket-backlog: backlog %d, want somaxconn %s", info.Sacked, want)
+	}
+}
+
+// A refused option does not fail the socket: the service still gets
+// its listener, and the refusal is logged. SO_PASSSEC is refused by
+// nothing on Linux, so the refusal comes from an absurd buffer size
+// that the parser would never let through.
+func TestSocketOptionRefusalIsLoggedNotFatal(t *testing.T) {
+	o := SocketOptions{ReceiveBuffer: 1 << 40}
+	s, log := openWithOpts(t, o, "tcp4:127.0.0.1:0")
+	if s.socketFD == nil {
+		t.Fatal("no listener after a refused option")
+	}
+	if errs, _ := log.logged(); !strings.Contains(errs, "failed to set SO_RCVBUF/SO_RCVBUFFORCE socket option, ignoring") {
+		t.Errorf("refusal not logged as an error: %q", errs)
+	}
+}
+
+// slinitctl show lists the options under systemd's names.
+func TestSocketOptionsShow(t *testing.T) {
+	o := SocketOptions{FDNames: []string{"a", "b"}, PassCredentials: true, ReceiveBuffer: 4096, Backlog: 9}
+	var b strings.Builder
+	o.show(func(k, v string) { b.WriteString(k + "=" + v + "\n") })
+	want := "FileDescriptorName=a b\nPassCredentials=yes\nReceiveBuffer=4096\nBacklog=9\n"
+	if b.String() != want {
+		t.Errorf("show:\n%s\nwant:\n%s", b.String(), want)
+	}
+}

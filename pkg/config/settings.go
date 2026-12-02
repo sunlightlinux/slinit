@@ -145,6 +145,15 @@ var KnownSettings = map[string]OperatorType{
 	"socket-activation":      OpEquals, // "immediate" (default) or "on-demand"
 	"socket-fdname":          OpEquals | OpPlusEqual,
 
+	// Per-listener socket options (socketopts.go)
+	"socket-pass-credentials": OpEquals,
+	"socket-pass-security":    OpEquals,
+	"socket-pass-packet-info": OpEquals,
+	"socket-keepalive":        OpEquals,
+	"socket-receive-buffer":   OpEquals,
+	"socket-send-buffer":      OpEquals,
+	"socket-backlog":          OpEquals,
+
 	// Chaining
 	"chain-to": OpEquals,
 

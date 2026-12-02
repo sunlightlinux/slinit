@@ -1650,6 +1650,7 @@ func (s *ProcessService) openSocket() error {
 			s.closeSocket()
 			return fmt.Errorf("socket-listen[%d] %q: %w", i, path, err)
 		}
+		s.applySocketOptions(fd, path)
 		if i == 0 {
 			s.socketFD = fd
 		} else {

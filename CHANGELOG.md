@@ -222,6 +222,17 @@ verified with `git tag -v`.
   (`foo.socket`) or its `FileDescriptorName=`, as systemd does, instead
   of leaving them unnamed with a note. A service without the directive
   is passed its sockets as before.
+- **Socket options: `socket-pass-credentials`, `socket-pass-security`,
+  `socket-pass-packet-info`, `socket-keepalive`, `socket-receive-buffer`,
+  `socket-send-buffer` and `socket-backlog`**, systemd's
+  `PassCredentials=`, `PassSecurity=`, `PassPacketInfo=`, `KeepAlive=`,
+  `ReceiveBuffer=`, `SendBuffer=` and `Backlog=`: `SO_PASSCRED`,
+  `SO_PASSSEC`, `IP_PKTINFO`/`IPV6_RECVPKTINFO`, `SO_KEEPALIVE`,
+  `SO_RCVBUF`/`SO_SNDBUF` (the `FORCE` variants past the sysctl cap, as
+  systemd does) and the `listen(2)` backlog, set on every listener of
+  the service. As in systemd, an option the kernel refuses is logged
+  and the socket passed without it. A systemd socket unit read with its
+  service carries them instead of dropping them.
 
 ## [4.13.0] — 2026-12-01
 

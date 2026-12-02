@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -58,6 +59,47 @@ func TestSocketFDNameParse(t *testing.T) {
 			}
 			if got := svc.Record().SocketOptions().FDNames; !slices.Equal(got, tc.want) {
 				t.Errorf("FDNames = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestSocketOptionsParse(t *testing.T) {
+	const listen = "socket-listen = tcp:127.0.0.1:0\n"
+	for _, tc := range []struct {
+		name, body string
+		want       service.SocketOptions
+		err        string
+	}{
+		{name: "none", body: listen},
+		{name: "booleans", body: listen + "socket-pass-credentials = yes\nsocket-pass-security = true\n" +
+			"socket-pass-packet-info = 1\nsocket-keepalive = yes\n",
+			want: service.SocketOptions{PassCredentials: true, PassSecurity: true, PassPacketInfo: true, KeepAlive: true}},
+		{name: "a later no wins", body: listen + "socket-keepalive = yes\nsocket-keepalive = no\n"},
+		{name: "sizes", body: listen + "socket-receive-buffer = 4M\nsocket-send-buffer = 65536\n",
+			want: service.SocketOptions{ReceiveBuffer: 4 << 20, SendBuffer: 65536}},
+		{name: "size 0 is the default", body: listen + "socket-receive-buffer = 0\n"},
+		{name: "size past INT_MAX", body: listen + "socket-receive-buffer = 2G\n", err: "more than a socket buffer"},
+		{name: "size garbage", body: listen + "socket-send-buffer = lots\n", err: "socket-send-buffer"},
+		{name: "backlog", body: listen + "socket-backlog = 128\n", want: service.SocketOptions{Backlog: 128}},
+		{name: "backlog 0", body: listen + "socket-backlog = 0\n", err: "socket-backlog: want a number"},
+		{name: "backlog past INT_MAX", body: listen + "socket-backlog = 2147483648\n", err: "socket-backlog"},
+		{name: "bad boolean", body: listen + "socket-keepalive = maybe\n", err: "socket-keepalive"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, err := loadSockSvc(t, tc.body)
+			if tc.err != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.err) {
+					t.Fatalf("err = %v, want one containing %q", err, tc.err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := svc.Record().SocketOptions()
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("options %+v, want %+v", got, tc.want)
 			}
 		})
 	}

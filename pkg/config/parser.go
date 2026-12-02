@@ -2785,7 +2785,8 @@ func applySetting(desc *ServiceDescription, setting, value string, op OperatorTy
 			// Reset paths when = is used (override)
 			desc.SocketPaths = []string{path}
 		}
-	case "socket-fdname":
+	case "socket-fdname", "socket-pass-credentials", "socket-pass-security", "socket-pass-packet-info",
+		"socket-keepalive", "socket-receive-buffer", "socket-send-buffer", "socket-backlog":
 		return applySocketOption(desc, setting, value, op, serviceArg)
 	case "socket-activation":
 		switch value {

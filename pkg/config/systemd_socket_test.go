@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -444,5 +445,39 @@ func TestSystemdSocketProtocol(t *testing.T) {
 	d, err := Parse(strings.NewReader("type = process\ncommand = /bin/true\nsocket-protocol = mptcp\n"), "x", "x")
 	if err != nil || d.SocketProtocol != "mptcp" {
 		t.Errorf("socket-protocol = mptcp: %v %q", err, d.SocketProtocol)
+	}
+}
+
+// The [Socket] options slinit has a socket-* form for are carried; a
+// value slinit would refuse is left out with a warning rather than
+// making the converted service fail to load.
+func TestSystemdSocketOptions(t *testing.T) {
+	dir := t.TempDir()
+	writeUnit(t, dir, "foo.socket", "[Socket]\nListenStream=/run/a\nPassCredentials=yes\nPassSecurity=on\n"+
+		"PassPacketInfo=true\nKeepAlive=yes\nReceiveBuffer=8M\nSendBuffer=16K\nBacklog=64\n")
+	desc, warns := sockConvert(t, dir, sockSvc)
+	want := service.SocketOptions{FDNames: []string{"foo.socket"}, PassCredentials: true, PassSecurity: true,
+		PassPacketInfo: true, KeepAlive: true, ReceiveBuffer: 8 << 20, SendBuffer: 16 << 10, Backlog: 64}
+	if !reflect.DeepEqual(desc.SocketOpts, want) {
+		t.Errorf("options %+v,\nwant %+v", desc.SocketOpts, want)
+	}
+	for _, k := range []string{"PassCredentials", "PassSecurity", "PassPacketInfo", "KeepAlive", "ReceiveBuffer", "SendBuffer", "Backlog"} {
+		if sockWarned(warns, k) {
+			t.Errorf("%s noted: %v", k, warns)
+		}
+	}
+
+	dir = t.TempDir()
+	writeUnit(t, dir, "foo.socket", "[Socket]\nListenStream=/run/a\nReceiveBuffer=3G\nBacklog=0\nKeepAlive=perhaps\n"+
+		"PassCredentials=yes\nPassCredentials=\n")
+	desc, warns = sockConvert(t, dir, sockSvc)
+	if desc.SocketOpts.ReceiveBuffer != 0 || desc.SocketOpts.Backlog != 0 || desc.SocketOpts.KeepAlive ||
+		desc.SocketOpts.PassCredentials {
+		t.Errorf("refused or reset values carried: %+v", desc.SocketOpts)
+	}
+	for _, w := range []string{"ReceiveBuffer=3G left out", "Backlog=0 left out", "KeepAlive=perhaps left out"} {
+		if !sockWarned(warns, w) {
+			t.Errorf("no %q in %v", w, warns)
+		}
 	}
 }

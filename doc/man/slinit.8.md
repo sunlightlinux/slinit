@@ -676,8 +676,13 @@ drop-ins, from the unit's directory or the unit directories. Its
 **SocketUser=** and **SocketGroup=** become **socket-permissions**,
 **socket-uid** and **socket-gid**, **ReusePort=** becomes
 **socket-reuseport**, and the unit's name, or its
-**FileDescriptorName=**, becomes **socket-fdname** for its listeners
-(since 4.14.0), so a daemon written to be handed its sockets
+**FileDescriptorName=**, becomes **socket-fdname** for its listeners,
+and **PassCredentials=**, **PassSecurity=**, **PassPacketInfo=**,
+**KeepAlive=**, **ReceiveBuffer=**, **SendBuffer=** and **Backlog=**
+become **socket-pass-credentials**, **socket-pass-security**,
+**socket-pass-packet-info**, **socket-keepalive**,
+**socket-receive-buffer**, **socket-send-buffer** and
+**socket-backlog** (since 4.14.0), so a daemon written to be handed its sockets
 (**LISTEN_FDS**) is started with them. It starts with the service
 rather than on the first connection; **socket-activation** =
 *on-demand* in an override gives the lazy start. Listeners slinit

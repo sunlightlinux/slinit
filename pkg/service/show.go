@@ -626,6 +626,7 @@ func RenderShow(s Service) string {
 	if sr.socketReusePort {
 		p("SocketReusePort", "yes")
 	}
+	sr.socketOpts.show(p)
 	if sr.inittabID != "" {
 		p("InittabID", sr.inittabID)
 	}

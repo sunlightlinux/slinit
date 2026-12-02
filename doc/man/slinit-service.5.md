@@ -3048,6 +3048,59 @@ mlockall       = current+future
     systemd does. Ignored with **socket-accept**, whose instances get
     their connection on stdio and no **LISTEN_FDNAMES**.
 
+**socket-pass-credentials**=*yes*|*no* (since 4.14.0)
+:   Set **SO_PASSCRED** on the listeners, so the service receives each
+    sender's credentials (**SCM_CREDENTIALS**) with its messages:
+    systemd's **PassCredentials=**. Default *no*.
+
+**socket-pass-security**=*yes*|*no* (since 4.14.0)
+:   Set **SO_PASSSEC** on the listeners, so the service receives the
+    sender's security context (**SCM_SECURITY**) with its messages:
+    systemd's **PassSecurity=**. Default *no*.
+
+**socket-pass-packet-info**=*yes*|*no* (since 4.14.0)
+:   Set **IP_PKTINFO** on IPv4 listeners and **IPV6_RECVPKTINFO** on
+    IPv6 ones, so a datagram service learns the address and interface
+    each packet arrived on: systemd's **PassPacketInfo=**. A Unix
+    listener has no packet information; the option is skipped there.
+    Default *no*.
+
+**socket-keepalive**=*yes*|*no* (since 4.14.0)
+:   Set **SO_KEEPALIVE** on the listeners, which the connections
+    accepted from them inherit: TCP then probes an idle peer (after
+    *net.ipv4.tcp_keepalive_time*, two hours by default). systemd's
+    **KeepAlive=**. Default *no*.
+
+**socket-receive-buffer**=*size* (since 4.14.0)
+:   Set **SO_RCVBUF** on the listeners, systemd's **ReceiveBuffer=**.
+    *size* is in bytes, or with a *K*, *M*, *G* or *T* suffix (base
+    1024); at most 2147483647, and *0* leaves the kernel's default. As
+    systemd does, slinit sets the plain option first, which the kernel
+    caps at *net.core.rmem_max*, and **SO_RCVBUFFORCE** when the kernel
+    did not grant the size, which goes past the cap for a manager with
+    **CAP_NET_ADMIN** (the system manager; not a user instance).
+
+**socket-send-buffer**=*size* (since 4.14.0)
+:   Set **SO_SNDBUF** on the listeners, systemd's **SendBuffer=**, as
+    **socket-receive-buffer** sets **SO_RCVBUF** (the cap is
+    *net.core.wmem_max*, the forcing option **SO_SNDBUFFORCE**).
+
+**socket-backlog**=*N* (since 4.14.0)
+:   The **listen**(2) backlog of the stream listeners (*tcp:* and Unix
+    sockets): how many connections the kernel queues before the service
+    accepts them. systemd's **Backlog=**. *N* is 1 to 2147483647, and
+    the kernel caps it at *net.core.somaxconn*. Without it the backlog
+    is *net.core.somaxconn* itself; systemd's default is **SOMAXCONN**
+    (4096), which differs only on a host that raised somaxconn past
+    that. A *udp:* listener has no backlog and is left alone.
+
+    An option the kernel refuses — this one or any of the socket options
+    above — does not stop the service from starting: as in systemd, it
+    is logged ("failed to set ... socket option, ignoring") and the
+    socket is passed without it. A refusal
+    because the option does not apply to that kind of socket, or for
+    lack of privilege, is logged at info level.
+
 **socket-accept**=*yes*|*no* (since 3.1.6)
 :   Run one instance of the service's command per accepted connection,
     with the **connected** socket on standard input, output and error.

@@ -2,9 +2,12 @@ package config
 
 import (
 	"fmt"
+	"maps"
+	"math"
 	"os"
 	"os/user"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -118,6 +121,12 @@ func applySystemdSockets(cfg *SystemdConfig, unitDirs []string) []SystemdWarning
 	if opts.protocol != "" {
 		cfg.setMapped("socket-protocol", opts.protocol)
 	}
+	for _, key := range slices.Sorted(maps.Keys(sdSocketOptKeys)) {
+		k := sdSocketOptKeys[key]
+		if v := *k.field(&opts); v != "" && v != "no" {
+			cfg.setMapped(k.setting, v)
+		}
+	}
 	if opts.accept {
 		cfg.setMapped("socket-accept", "yes")
 	} else {
@@ -202,6 +211,55 @@ type sdSocketOpts struct {
 	reusePort      bool
 	accept         bool
 	protocol       string
+	// The per-listener options with a socket-* form, as the values of
+	// those settings ("" = not set).
+	passCred, passSec, passPktInfo, keepAlive string
+	rcvbuf, sndbuf, backlog                   string
+}
+
+// sdSocketOptKeys maps the [Socket] settings that become a per-listener
+// socket option to that option, and says where their value is kept.
+var sdSocketOptKeys = map[string]struct {
+	setting string
+	field   func(*sdSocketOpts) *string
+}{
+	"PassCredentials": {"socket-pass-credentials", func(o *sdSocketOpts) *string { return &o.passCred }},
+	"PassSecurity":    {"socket-pass-security", func(o *sdSocketOpts) *string { return &o.passSec }},
+	"PassPacketInfo":  {"socket-pass-packet-info", func(o *sdSocketOpts) *string { return &o.passPktInfo }},
+	"KeepAlive":       {"socket-keepalive", func(o *sdSocketOpts) *string { return &o.keepAlive }},
+	"ReceiveBuffer":   {"socket-receive-buffer", func(o *sdSocketOpts) *string { return &o.rcvbuf }},
+	"SendBuffer":      {"socket-send-buffer", func(o *sdSocketOpts) *string { return &o.sndbuf }},
+	"Backlog":         {"socket-backlog", func(o *sdSocketOpts) *string { return &o.backlog }},
+}
+
+// sdSocketOptValue checks a per-listener setting's value against the
+// socket-* option it becomes and returns the value to write, so a
+// converted service never fails to load over one: what slinit would
+// refuse is left out with a warning instead.
+func sdSocketOptValue(key, val string) (string, error) {
+	switch key {
+	case "ReceiveBuffer", "SendBuffer":
+		n, err := parseByteSize(val)
+		if err != nil || n > math.MaxInt32 {
+			return "", fmt.Errorf("not a size slinit takes (bytes, or K, M, G with base 1024; at most %d)", math.MaxInt32)
+		}
+		return strconv.FormatInt(n, 10), nil
+	case "Backlog":
+		n, err := strconv.ParseUint(val, 10, 31)
+		if err != nil || n == 0 {
+			return "", fmt.Errorf("not a backlog slinit takes (1 to %d)", math.MaxInt32)
+		}
+		return val, nil
+	default:
+		// systemd's parse_boolean.
+		switch strings.ToLower(val) {
+		case "1", "yes", "y", "true", "t", "on":
+			return "yes", nil
+		case "0", "no", "n", "false", "f", "off":
+			return "no", nil
+		}
+		return "", fmt.Errorf("not a boolean")
+	}
 }
 
 // merge folds the settings of another socket unit of the same service
@@ -221,6 +279,10 @@ func (o *sdSocketOpts) merge(n sdSocketOpts, unit string, warns *[]SystemdWarnin
 	pick("SocketUser", &o.uid, n.uid)
 	pick("SocketGroup", &o.gid, n.gid)
 	pick("SocketProtocol", &o.protocol, n.protocol)
+	for _, key := range slices.Sorted(maps.Keys(sdSocketOptKeys)) {
+		k := sdSocketOptKeys[key]
+		pick(key, k.field(o), *k.field(&n))
+	}
 	o.reusePort = o.reusePort || n.reusePort
 	o.accept = o.accept || n.accept
 }
@@ -235,10 +297,10 @@ type sdSocket struct {
 // to reproduce for the daemon to work, or that only concern systemd's
 // own bookkeeping; they are left out without a word.
 var sdSocketIgnored = map[string]bool{
-	"Backlog": true, "BindIPv6Only": true, "DirectoryMode": true, "RemoveOnStop": true,
-	"MaxConnections": true, "MaxConnectionsPerSource": true, "KeepAlive": true,
+	"BindIPv6Only": true, "DirectoryMode": true, "RemoveOnStop": true,
+	"MaxConnections": true, "MaxConnectionsPerSource": true,
 	"KeepAliveTimeSec": true, "KeepAliveIntervalSec": true, "KeepAliveProbes": true,
-	"NoDelay": true, "Priority": true, "ReceiveBuffer": true, "SendBuffer": true,
+	"NoDelay": true, "Priority": true,
 	"IPTOS": true, "IPTTL": true, "Mark": true, "TriggerLimitIntervalSec": true,
 	"TriggerLimitBurst": true, "PollLimitIntervalSec": true, "PollLimitBurst": true,
 	"DeferAcceptSec": true, "DeferTrigger": true, "DeferTriggerMaxSec": true,
@@ -327,6 +389,19 @@ func readSystemdSocket(cfg *SystemdConfig, path, name string, unitDirs []string)
 				default:
 					warns = append(warns, SystemdWarning{"NOTE", fmt.Sprintf("%s: SocketProtocol=%s has no slinit equivalent (mptcp and mptcp-auto do)", name, val)})
 				}
+			case "PassCredentials", "PassSecurity", "PassPacketInfo", "KeepAlive",
+				"ReceiveBuffer", "SendBuffer", "Backlog":
+				f := sdSocketOptKeys[key].field(&s.opts)
+				if val == "" {
+					*f = "" // an empty assignment is the default again
+					continue
+				}
+				v, err := sdSocketOptValue(key, val)
+				if err != nil {
+					warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("%s: %s=%s left out: %v", name, key, val, err)})
+					continue
+				}
+				*f = v
 			case "FileDescriptorName":
 				if val == "" {
 					s.fdname = "" // back to the unit's name
@@ -339,7 +414,7 @@ func readSystemdSocket(cfg *SystemdConfig, path, name string, unitDirs []string)
 					continue
 				}
 				s.fdname = v
-			case "Symlinks", "PassCredentials", "PassSecurity", "PassPacketInfo", "PassFileDescriptorsToExec",
+			case "Symlinks", "PassFileDescriptorsToExec",
 				"SmackLabel", "SmackLabelIPIn", "SmackLabelIPOut", "SELinuxContextFromNet", "BindToDevice",
 				"ExecStartPre", "ExecStartPost", "ExecStopPre", "ExecStopPost", "TCPCongestion", "ReusePortGroup":
 				warns = append(warns, SystemdWarning{"NOTE", fmt.Sprintf("%s: %s=%s has no slinit equivalent", name, key, val)})
