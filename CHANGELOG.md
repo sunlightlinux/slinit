@@ -142,6 +142,13 @@ verified with `git tag -v`.
 
 ### Fixed
 
+- **systemd socket units: `%n` named the service, and `Listen*=` took no
+  specifiers.** In a `.socket` unit `%n` is the socket unit's own name;
+  the translator expanded it to `foo.service`, which now reaches
+  `FileDescriptorName=` and `Symlinks=`. And `ListenStream=%t/foo.sock`,
+  common in packaged units, was refused as a relative path: `Listen*=`
+  values are now expanded as systemd expands them.
+
 - **A SIGKILL to a service's cgroup could kill nothing.** `KillCgroup`
   wrote `cgroup.kill` with `O_CREAT`: on a path that is not a cgroup (no
   cgroupfs there, a wrong `cgroup-path`) it created a regular file, took

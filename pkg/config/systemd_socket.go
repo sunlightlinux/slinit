@@ -344,6 +344,11 @@ func readSystemdSocket(cfg *SystemdConfig, path, name string, unitDirs []string)
 	files := []string{path}
 	files = append(files, systemdDropins(unitDirs, name)...)
 	s := &sdSocket{}
+	// In a socket unit %n is the socket unit's own name, not the
+	// service's (systemd's unit_name_printf on that unit).
+	prevSpec := cfg.specUnit
+	cfg.specUnit = name
+	defer func() { cfg.specUnit = prevSpec }()
 	var warns []SystemdWarning
 	accept := false
 	for _, f := range files {
@@ -372,7 +377,11 @@ func readSystemdSocket(cfg *SystemdConfig, path, name string, unitDirs []string)
 					s.listens = nil // an empty assignment resets the list
 					continue
 				}
-				l, err := sdListenSpec(key, val)
+				// systemd expands specifiers in Listen*= values
+				// (%t/foo.sock, %n.sock), as in every path setting.
+				ev, w := expandSpecifiers(cfg, key, val)
+				warns = append(warns, w...)
+				l, err := sdListenSpec(key, ev)
 				if err != nil {
 					warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("%s: %s=%s left out: %v", name, key, val, err)})
 					continue

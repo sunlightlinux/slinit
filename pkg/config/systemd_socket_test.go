@@ -78,6 +78,10 @@ func TestSystemdSocketFDNames(t *testing.T) {
 			want: []string{"foo.socket"}, warn: "not a valid descriptor name"},
 		{name: "specifier", socket: "[Socket]\nListenStream=/run/a\nFileDescriptorName=%N-ctl\n", svc: sockSvc,
 			want: []string{"foo-ctl"}},
+		// %n in a socket unit is the socket unit's name (it was the
+		// service's, foo.service).
+		{name: "%n is the socket unit", socket: "[Socket]\nListenStream=/run/a\nFileDescriptorName=%n\n", svc: sockSvc,
+			want: []string{"foo.socket"}},
 		{name: "two units, one name per listener",
 			other:  "[Socket]\nListenStream=/run/o1\nListenStream=/run/o2\nFileDescriptorName=other\nService=foo.service\n",
 			socket: "[Socket]\nListenStream=/run/a\n",
@@ -109,6 +113,10 @@ func TestSystemdSocketEdges(t *testing.T) {
 		warn              string
 	}{
 		{name: "no socket unit", svc: sockSvc},
+		// Listen*= values take specifiers, as in systemd; %t/foo.sock
+		// was refused as a relative path.
+		{name: "specifiers in ListenStream", socket: "[Socket]\nListenStream=%t/%N.sock\n", svc: sockSvc,
+			listens: []string{"/run/foo.sock"}},
 		{name: "a reset", socket: "[Socket]\nListenStream=/run/a\nListenStream=\nListenStream=/run/b\n", svc: sockSvc,
 			listens: []string{"/run/b"}},
 		{name: "drop-in adds", socket: "[Socket]\nListenStream=/run/a\n", dropin: "[Socket]\nListenStream=/run/b\n", svc: sockSvc,

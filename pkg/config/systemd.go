@@ -58,6 +58,10 @@ type SystemdConfig struct {
 
 	startWhenIdle bool // Type=idle
 
+	// specUnit is the unit %n names while another unit of the service
+	// (its .socket) is read; "" is the service's own NAME.service.
+	specUnit string
+
 	// PermissionsStartOnly=yes: every command but ExecStart= runs with
 	// full privileges, as with "+". Read before the keys are applied
 	// (permissionsStartOnly), since it covers Exec*= lines above it.
@@ -232,7 +236,11 @@ func expandSpecifiers(cfg *SystemdConfig, key, val string) (string, []SystemdWar
 		case '%':
 			b.WriteByte('%')
 		case 'n':
-			b.WriteString(cfg.svcName + ".service")
+			if cfg.specUnit != "" {
+				b.WriteString(cfg.specUnit)
+			} else {
+				b.WriteString(cfg.svcName + ".service")
+			}
 		case 'N', 'p':
 			b.WriteString(cfg.svcName)
 		case 'i':
