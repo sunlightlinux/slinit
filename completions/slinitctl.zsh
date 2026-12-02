@@ -65,6 +65,7 @@ _slinitctl() {
         'list:List all loaded services, or only the failed ones'
         'list-actions:List available extra-command actions'
         'list-dependencies:Tree of what a service needs (--reverse\: what needs it)'
+        'list-paths:The start-on-path-* watches of loaded services'
         'list-profiles:List the profiles loaded services declare'
         'list-sockets:The socket-listen listeners of loaded services'
         'list-timers:Loaded services started on a calendar, by next run'

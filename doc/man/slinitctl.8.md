@@ -363,6 +363,15 @@ the service's process group, systemctl's *\--kill-whom=all*;
     **show**'s *SocketPath*/*SocketPaths*, so a path with a space in it
     is listed in pieces. Human oriented, like **status**.
 
+**list-paths**
+:   The **start-on-path-\*** watches of the loaded services (since
+    4.14.0), one line each, by path: *PATH*, the *CONDITION* that starts
+    the service in systemd's names (*PathExists*, *PathChanged*,
+    *PathModified*, *DirectoryNotEmpty*), the *SERVICE* and its *STATE*.
+    **systemctl list-paths**, where a *.path* unit and the service it
+    starts are one slinit service. Read from **show**; a path holding
+    " /" is listed in pieces. Human oriented, like **status**.
+
 **status** [**-l** | **\--long** | **\--full**] [*service*...]
 :   With no *service*, the system's overview, as **systemctl status**
     begins: the state **is-system-running** answers, the services that

@@ -7,7 +7,7 @@ function __slinitctl_services
 end
 
 # Subcommands
-set -l commands action activate-profile active-profile add-dep analyze attach boot-time cat catlog clean completion condrestart cont continue daemon-reload dependents disable edit enable force-reload freeze getallenv getallenv-global graph halt hibernate hybrid-sleep import-environment is-active is-enabled is-failed is-newer-than is-older-than is-started is-system-running kexec kill list list-actions list-dependencies list-profiles list-sockets list-timers list-unit-files list-units list5 load-mech log-level ls mask once pause platform poweroff query-load-mech query-name reboot release reload reload-all reload-or-restart reload-signal reset-env reset-failed restart revert rm-dep run rusage service-dirs set-environment set-property setenv setenv-global show show-environment shutdown signal soft-reboot softreboot start start-all status status5 stop suspend switch-root switch_root thaw trigger try-reload-or-restart try-restart unload unmask unpin unset-environment unsetenv unsetenv-global untrigger wake
+set -l commands action activate-profile active-profile add-dep analyze attach boot-time cat catlog clean completion condrestart cont continue daemon-reload dependents disable edit enable force-reload freeze getallenv getallenv-global graph halt hibernate hybrid-sleep import-environment is-active is-enabled is-failed is-newer-than is-older-than is-started is-system-running kexec kill list list-actions list-dependencies list-paths list-profiles list-sockets list-timers list-unit-files list-units list5 load-mech log-level ls mask once pause platform poweroff query-load-mech query-name reboot release reload reload-all reload-or-restart reload-signal reset-env reset-failed restart revert rm-dep run rusage service-dirs set-environment set-property setenv setenv-global show show-environment shutdown signal soft-reboot softreboot start start-all status status5 stop suspend switch-root switch_root thaw trigger try-reload-or-restart try-restart unload unmask unpin unset-environment unsetenv unsetenv-global untrigger wake
 
 # Disable file completions by default
 complete -c slinitctl -f
@@ -69,6 +69,7 @@ complete -c slinitctl -n "not __fish_seen_subcommand_from $commands" -a kill -d 
 complete -c slinitctl -n "not __fish_seen_subcommand_from $commands" -a list -d 'List all loaded services, or only the failed ones'
 complete -c slinitctl -n "not __fish_seen_subcommand_from $commands" -a list-actions -d 'List available extra-command actions'
 complete -c slinitctl -n "not __fish_seen_subcommand_from $commands" -a list-dependencies -d 'Tree of what a service needs (--reverse: what needs it)'
+complete -c slinitctl -n "not __fish_seen_subcommand_from $commands" -a list-paths -d 'The start-on-path-* watches of loaded services'
 complete -c slinitctl -n "not __fish_seen_subcommand_from $commands" -a list-profiles -d 'List the profiles loaded services declare'
 complete -c slinitctl -n "not __fish_seen_subcommand_from $commands" -a list-sockets -d 'The socket-listen listeners of loaded services'
 complete -c slinitctl -n "not __fish_seen_subcommand_from $commands" -a list-timers -d 'Loaded services started on a calendar, by next run'
