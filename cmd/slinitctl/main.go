@@ -702,6 +702,8 @@ Commands:
   list [--failed]          List all loaded services, or only the failed ones
   list-timers              Loaded services started on a calendar, by next run
   start <service>          Start a service (marks active)
+  run [flags] -- CMD [ARGS...]
+                           Start CMD as a transient one-shot service (systemd-run)
   wake <service>           Start without marking active
   stop <service>           Stop a service
   release <service>        Remove active mark (stop if unrequired)
@@ -718,6 +720,8 @@ Commands:
   is-started <service>     Exit 0 if started, 1 otherwise
   is-active <service>...   systemctl's: active/inactive/failed/..., exit 0 if one is active, else 3
   is-failed <service>      Exit 0 if failed, 1 otherwise
+  reset-failed <service>|--all
+                           Clear the start-failed mark (all loaded services with --all)
   is-enabled <service>     Exit 0 if enabled to start at boot, 1 otherwise
   is-system-running [--wait]
                            starting|running|degraded|stopping; exit 0 if running
@@ -743,15 +747,22 @@ Commands:
                            Where the next boot goes, asked of login1 first
   shutdown -c              Cancel scheduled shutdown
   shutdown --status        Show pending shutdown info
+  suspend [-i] [STATE]     Put the system to sleep (STATE: mem, freeze, standby,
+                           disk, hybrid; default mem)
+  switch-root NEWROOT [INIT]
+                           From an initramfs, hand PID 1 to the real root
   trigger <service>        Trigger a triggered service
   untrigger <service>      Reset trigger state
   signal [-l] <sig> <svc>  Send signal to service process (-l to list)
   pause <service>          Pause (SIGSTOP) a running service
   continue <service>       Continue (SIGCONT) a paused service
+  freeze <service>         Freeze the service's cgroup (cgroup v2 cgroup.freeze)
+  thaw <service>           Thaw a frozen service
   once <service>           Start service but don't restart on exit
   action <svc> <action>    Run a custom extra-command action
   list-actions <service>   List available extra-command actions
   reload <service>         Reload service configuration from disk
+  edit <service>           Edit its description in $VISUAL/$EDITOR, then reload it
   reload-all               Reload every loaded service from disk (skips transitional)
   start-all                Start every service not already STARTED (skips
                            transitional, manual=yes, refuse-manual-start,
@@ -772,6 +783,10 @@ Commands:
   add-dep <from> <type> <to>  Add runtime dependency
   rm-dep <from> <type> <to>   Remove runtime dependency
   unpin <service>          Remove start/stop pins from a service
+  activate-profile <name>|-
+                           Switch the active profile ('-' clears the filter)
+  active-profile           Print the active profile
+  list-profiles            List the profiles loaded services declare
   enable <service>         Enable service (add waits-for to boot + start)
   disable <service>        Disable service (remove waits-for from boot + stop)
   graph                    Export dependency graph in DOT format (Graphviz)
@@ -790,6 +805,7 @@ Commands:
   status5 <service>        Show service status (protocol v5, detailed)
   attach <service>         Attach to service virtual terminal
   platform                 Detect and display virtualization/container platform
+  is-newer-than <a> <b>    Exit 0 if path a is newer than b (is-older-than: older)
   completion [shell]       Output shell completion script (bash|zsh|fish)
 `)
 }
