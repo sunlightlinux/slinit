@@ -709,7 +709,11 @@ become **socket-pass-credentials**, **socket-pass-security**,
 **socket-receive-buffer**, **socket-send-buffer** and
 **socket-backlog**, and **Symlinks=** becomes **socket-symlinks** when
 the service has one Unix socket (since 4.14.0), so a daemon written to be handed its sockets
-(**LISTEN_FDS**) is started with them. It starts with the service
+(**LISTEN_FDS**) is started with them. An **ExecStartPost=systemctl
+\--user set-environment** *NAME*=*VALUE* (how *dbus.socket* publishes
+*DBUS_SESSION_BUS_ADDRESS*) becomes **socket-set-environment**, made
+in the manager's environment when the sockets open (since 4.14.0);
+any other **ExecStartPost=** of a socket unit is reported. It starts with the service
 rather than on the first connection; **socket-activation** =
 *on-demand* in an override gives the lazy start. Listeners slinit
 cannot open (Unix datagram, abstract, FIFO, netlink, ...) are left out

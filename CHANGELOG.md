@@ -344,7 +344,7 @@ verified with `git tag -v`.
   `refuse-manual-stop`, a shutdown in progress) instead of `stop
   failed: reply 68`.
 - **By-name relations ignored aliases.** `part-of`, `stop-propagated-from`,
-  `conflicts`, `upholds` and `propagates-reload-from` compared the
+  `conflicts`, `upholds` and `reload-propagated-from` compared the
   service's own name only, so `PartOf=dbus.service` never matched the
   service that `dbus` loads (dbus-broker, through its alias), nor a
   `provides` name. They now match any name the set resolves to the

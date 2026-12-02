@@ -13,12 +13,14 @@ slinit-systemd-convert - port a systemd .service unit to a slinit service file
 **slinit-systemd-convert** reads one or more systemd unit files
 (**.service** only) and emits equivalent slinit service files.
 
-Only **.service** units are handled. **timer**, **socket**, **path**,
-**mount**, and **target** units are systemd-specific abstractions
-that map onto different slinit facilities — timer to a cron-alike
-service, socket to **socket-listen** on the target service, path to
-**start-on-path-\*** directives, mount to **slinit-mount**(8), target
-to a **type = internal** aggregate. Convert those by hand.
+Only **.service** units are converted. A service's own **.socket**,
+**.timer** and **.path** units are read beside it and become settings
+of the one slinit service (**socket-listen** and the other
+**socket-** settings, **start-on-calendar** and its kin,
+**start-on-path-\***; see below). Given on their own, and **mount**
+and **target** units, they are not converted: a mount maps to
+**slinit-mount**(8) and a target to a **type = internal** aggregate,
+by hand.
 
 The unit is read as systemd reads it: a line ending in an unescaped
 backslash continues on the next, and a comment line (first non-blank
@@ -62,15 +64,19 @@ file system.
 Confinement slinit cannot express makes the conversion fail, and a unit
 loaded directly fail to load, rather than run less confined than the
 unit says: a **CapabilityBoundingSet** that keeps no capability at all,
-**PrivateDevices=yes**, and a **RestrictAddressFamilies=~** naming a
+and a **RestrictAddressFamilies=~** naming a
 family the converter does not know.
 
 **Restart** keeps its meaning where slinit has it (**always** →
 **yes**, **on-success** → **on-success**; **on-failure**,
 **on-abnormal** and **on-abort** → **on-failure**). slinit runs one
 command per service, so of several **ExecStart** lines (a oneshot) only
-the last is kept, with a warning naming the ones dropped; likewise only
-the first **ExecStartPre** and **ExecStartPost**.
+the last is kept, with a warning naming the ones dropped. Several
+**ExecStartPre** (or **ExecStartPost**) lines become one
+**pre-start-command** (**post-start-command**) running them in turn, as
+systemd does, each having to succeed unless it has the **-** prefix
+(since 4.1.0); lines that differ in **+** cannot share one command,
+and only the first is kept, with a warning.
 
 An **Exec** line is split into words as systemd splits it: single and
 double quotes group, **""** is an empty argument, the C escapes
@@ -158,7 +164,10 @@ keeps the program the service's process. Before, slinit expanded them
 when the file was loaded, from its own environment, and one the
 env-file set came out empty. slinit reads
 a single **env-file**: of several **EnvironmentFile** lines the last is
-kept, with a warning. slinit has no **$MAINPID**: an **ExecStop** of
+kept, with a warning. slinit gives **$MAINPID** to the reload commands
+only (an **ExecReload** of the form **kill -HUP $MAINPID** becomes
+**reload-signal**, any other a **reload-command** that reads it), not
+to a **stop-command**: an **ExecStop** of
 the form **kill** [**-s** *SIG*] **$MAINPID** becomes
 **term-signal =** *SIG* when *SIG* is **TERM**, **INT**, **QUIT**,
 **KILL** or the signal **KillSignal** names (a **HUP** or **USR1** sent
@@ -196,15 +205,51 @@ A unit loaded directly is more forgiving, as systemd is: see
 **slinit**(8). **PartOf** becomes **part-of**, **Conflicts**
 **conflicts**, **OnFailure** **on-failure** and **Upholds**
 **upholds** (a target in any of them is dropped;
-**OnFailure=emergency.target** is a **failure-action**'s job).
-**PropagatesReloadTo**,
-**PropagatesStopTo**, **JoinsNamespaceOf** and **OnSuccess** have no
-slinit equivalent and are reported with what to use instead;
+**OnFailure=emergency.target** is a **failure-action**'s job), and,
+since 4.7.0, **OnSuccess** **on-success**, **PropagatesReloadTo** and
+**ReloadPropagatedFrom** **propagates-reload-to** and
+**reload-propagated-from**, **PropagatesStopTo** and
+**StopPropagatedFrom** **propagates-stop-to** and
+**stop-propagated-from**. **JoinsNamespaceOf** has no slinit
+equivalent and is reported with what to use instead;
 **RequiresMountsFor** becomes **assert-mounts-for** and
 **WantsMountsFor** (since 4.14.0) **wants-mounts-for**, which warns at
 the start about a missing mount and starts the service anyway;
 **WantedBy** / **RequiredBy** produce a note suggesting **slinitctl
-enable**.
+enable**. **Alias** is not written as a second name: as in systemd it
+takes effect where its symlink exists, which **slinit**(8) follows
+when it loads units (since 4.14.0); a dependency on the unit's own
+alias is dropped with a note.
+
+**PassEnvironment** becomes **inherit-environment** (since 4.14.0;
+before, it was reported and dropped): the names of slinit's own
+environment the service inherits, while its **Environment** and
+**EnvironmentFile** variables are passed whatever it says, as in
+systemd; after an empty assignment it inherits none of slinit's
+variables but *PATH*. With **-user** it is left
+out with a note, since systemd's user manager passes its whole
+environment. **PermissionsStartOnly** is described above, the
+**ManagedOOM\*** keys below.
+
+Of the socket unit, since 4.14.0, **FileDescriptorName** (or the
+unit's own name) becomes **socket-fdname**, **Symlinks**
+**socket-symlinks**, **PassCredentials**, **PassSecurity**,
+**PassPacketInfo**, **KeepAlive**, **ReceiveBuffer**, **SendBuffer**
+and **Backlog** the matching **socket-\*** options, **MaxConnections**
+and **MaxConnectionsPerSource** (with **Accept=yes**)
+**socket-max-connections** and **socket-max-connections-per-source**,
+and an **ExecStartPost=systemctl \--user set-environment** *VAR*=*VALUE*
+(**dbus.socket**'s) **socket-set-environment**; specifiers in
+**Listen\*** values are expanded, and **%n** is the socket unit's name.
+Of the timer unit, **FixedRandomDelay**, **RandomizedOffsetSec**,
+**OnClockChange** and **OnTimezoneChange** become
+**start-on-calendar-fixed-random-delay**,
+**start-on-calendar-randomized-offset**, **start-on-clock-change** and
+**start-on-timezone-change** (since 4.14.0). Of the path unit,
+**PathExists**, **PathChanged**, **PathModified** and
+**DirectoryNotEmpty** become the matching **start-on-path-\***
+directive, every path it names (since 4.14.0). **slinit**(8) describes
+each in full, with what is reported instead of carried.
 
 Since 4.1.0 every directive systemd defines for a **.service** unit
 (the [Unit], [Service] and [Install] keys of its own parsing table) has
@@ -234,9 +279,10 @@ dropped with a warning, as the monitor needs a cgroup of the service's
 own (see **slinit-service**(5), "Managed OOM kills"). **OOMRules=** has
 no equivalent.
 
-Not carried over, and reported: inline **Environment=** (slinit takes
-an **EnvironmentFile** only), **PrivateUsers**, **PrivateDevices**,
-and the directives listed in the notes of a conversion.
+Not carried over, and reported: **PrivateUsers** and the directives
+listed in the notes of a conversion. (**Environment** becomes
+**environment** and **PrivateDevices** **private-devices** since
+4.1.0.)
 
 Warnings — something was dropped or will not behave as it did — are
 always printed on stderr; notes about mappings that did happen, or
