@@ -16,14 +16,17 @@ func TestHookKillZeroSparesTheParent(t *testing.T) {
 	signal.Notify(ch, syscall.SIGTERM)
 	defer signal.Stop(ch)
 	dir := t.TempDir()
-	hook := filepath.Join(dir, "hook")
-	os.WriteFile(hook, []byte("#!/bin/sh\ntrap 'kill 0' EXIT\nexit 0\n"), 0o755)
+	hook, ran := filepath.Join(dir, "hook"), filepath.Join(dir, "ran")
+	os.WriteFile(hook, []byte("#!/bin/sh\ntouch "+ran+"\ntrap 'kill 0' EXIT\nexit 0\n"), 0o755)
 	useSleepHook(t, hook, 5*time.Second)
-	runSleepHook("pre", "mem", nil)
+	runSleepHook("pre", "mem", nil) // its kill 0 ends the hook itself too
 	select {
 	case <-ch:
 		t.Fatal("the hook's kill 0 reached the process that ran it")
 	case <-time.After(300 * time.Millisecond):
+	}
+	if _, err := os.Stat(ran); err != nil {
+		t.Fatal("the hook did not run, so its kill 0 proves nothing")
 	}
 }
 
