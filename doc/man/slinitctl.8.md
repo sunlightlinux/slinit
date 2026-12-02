@@ -86,9 +86,15 @@ is `slinitctl --force stop db` (see *Service lifecycle*).
     **unpin** to clear.
 
 **-f**, **\--force**
-:   For **stop** and **restart**: stop the service even when it is
-    pinned started or declares **refuse-manual-stop**. Dependents are
-    force-stopped along with it, pins and all.
+:   For **stop** and **restart**: stop the service even when it
+    declares **refuse-manual-stop**. Dependents are force-stopped along
+    with it. A pin is not overridden: a service pinned started is
+    refused, forced or not, as with **dinitctl**(8); **unpin** it first.
+    (Before 4.14.0 a forced stop of a pinned service was accepted and
+    did nothing, and **slinitctl** waited for good.) A dependent pinned
+    started holds the stop: the service stays STOPPING until that
+    dependent is unpinned, and then both stop; give **\--timeout** to
+    bound the wait.
 
 **\--ignore-unstarted**
 :   Accepted for **dinitctl**(8) compatibility. It changes nothing:

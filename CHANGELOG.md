@@ -184,6 +184,13 @@ verified with `git tag -v`.
 
 ### Fixed
 
+- **`slinitctl --force stop` of a pinned service hung.** The daemon
+  skipped the pin check under force and ACKed, but the forced stop
+  leaves a start-pinned service up, so nothing stopped and slinitctl
+  waited for good. A pin now refuses a forced stop too, as in dinit,
+  and the message says to unpin first. slinitctl(8) described a force
+  that overrode the pin, which never worked; it is corrected.
+
 - **By-name relations ignored aliases.** `part-of`, `stop-propagated-from`,
   `conflicts`, `upholds` and `propagates-reload-from` compared the
   service's own name only, so `PartOf=dbus.service` never matched the

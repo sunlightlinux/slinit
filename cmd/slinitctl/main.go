@@ -2420,7 +2420,7 @@ func cmdStop(conn net.Conn, name string, pin bool, force bool, ignoreUnstarted b
 	case control.RplyAlreadySS:
 		info("Service '%s' is already stopped.\n", name)
 	case control.RplyPinnedStarted:
-		return fmt.Errorf("service '%s' is pinned started", name)
+		return fmt.Errorf("service '%s' is pinned started; 'slinitctl unpin %s' first (--force does not override a pin)", name, name)
 	case control.RplyManualRefused:
 		return fmt.Errorf("service '%s' refuses manual stop (refuse-manual-stop = yes) — use --force to override", name)
 	default:

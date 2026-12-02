@@ -1064,7 +1064,12 @@ func (c *Connection) handleStopService(payload []byte) error {
 		return c.writePacket(RplyAlreadySS, nil)
 	}
 
-	if !force && svc.Record().IsStartPinned() {
+	// A start pin is refused even under force, as dinit does. force used
+	// to skip this check, but ForcedStop leaves a start-pinned service
+	// up (its stop waits for the unpin), so the request was ACKed, did
+	// nothing, and slinitctl --force stop waited for good for a stop that
+	// never came. The pin is the operator's recorded intent: unpin it.
+	if svc.Record().IsStartPinned() {
 		return c.writePacket(RplyPinnedStarted, nil)
 	}
 
