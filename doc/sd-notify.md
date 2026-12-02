@@ -34,7 +34,7 @@ left to extend.
 | `WATCHDOG_USEC=…` | the watchdog timeout for the rest of the run, from now; arms one where none was configured; `0` turns it off; kept however early it comes | 4.6.0 |
 | `EXTEND_TIMEOUT_USEC=…` | the start, stop or abort timeout, `runtime-max-sec` and the watchdog fire no sooner than this from now | 4.6.0 |
 | `RESTART_RESET=1` | the `restart-steps` / `restart-delay-step` backoff starts over | 4.6.0 |
-| `FDSTORE=1`, `FDNAME=…` | the attached descriptors go to the fd store (`fd-store-max`) and come back on the next start | 1.10.55 |
+| `FDSTORE=1`, `FDNAME=…` | the attached descriptors go to the fd store (`file-descriptor-store-max`) and come back on the next start | 1.10.55 |
 | `FDSTOREREMOVE=1`, `FDSTOREWIPE=…` | remove stored descriptors by name or by glob | 3.6.0 |
 | `BARRIER=1` | works: slinit closes every descriptor it does not store, which is what `sd_notify_barrier()` waits for | — |
 | `STOPPING=1` | parsed, no effect: the exit that follows is judged as any exit is | — |

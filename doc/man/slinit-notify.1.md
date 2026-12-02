@@ -51,7 +51,7 @@ while serve_one; do slinit-notify WATCHDOG=1; done
 :   Pass descriptor *N* (repeatable) to the service's fd store with the
     message (*FDSTORE=1*, *FDNAME=NAME*), as **systemd-notify --fd**: a
     shell service can keep a socket or a file open across its restarts
-    (*fd-store-max* in **slinit-service**(5)), e.g.
+    (*file-descriptor-store-max* in **slinit-service**(5)), e.g.
     `slinit-notify --fd=3 --fdname=listener 3<&0`.
 
 **--fdstore-wipe**=*GLOB* (since 4.6.0)
