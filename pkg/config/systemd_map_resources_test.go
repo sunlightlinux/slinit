@@ -325,7 +325,7 @@ func TestSystemdResourceGapsAndIgnored(t *testing.T) {
 	for _, c := range []struct{ body, level, text string }{
 		{"BlockIOReadBandwidth=/dev/sda 1M\n", "NOTE", "removed in systemd 258"},
 		{"StartupMemoryZSwapMax=1G\n", "NOTE", "zswap"},
-		{"ManagedOOMSwap=kill\n", "NOTE", "OOM"},
+		{"OOMRules=heavy\n", "NOTE", "oomd rulesets"},
 	} {
 		_, warns := convertService(t, c.body)
 		if !slices.ContainsFunc(warns, func(w SystemdWarning) bool {

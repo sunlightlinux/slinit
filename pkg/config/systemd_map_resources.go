@@ -163,11 +163,8 @@ func sdRegisterResources() {
 		"`delegate = <controllers>` names the ones handed over",
 		"DisableControllers")
 
-	// systemd-oomd.
-	gap(false, "slinit has no userspace OOM killer acting on pressure or swap use; the kernel OOM killer and "+
-		"oom-policy remain, and memory-high throttles before memory-max kills",
-		"ManagedOOMSwap", "ManagedOOMMemoryPressure", "ManagedOOMMemoryPressureLimit",
-		"ManagedOOMMemoryPressureDurationSec", "ManagedOOMPreference", "OOMRules")
+	// systemd-oomd: slinit's managed-oom monitor.
+	sdRegisterManagedOOM()
 
 	// Accounting only feeds systemd's own reporting. slinit enables a
 	// controller in the parent when a setting needs it (attrs.go,

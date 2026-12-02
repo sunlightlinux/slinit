@@ -224,7 +224,12 @@ differently from systemd's in a way that matters (**RuntimeMaxSec=**
 does not mark the service failed, **KillMode=process** still signals
 the process group, an **AppArmorProfile=** with **-** fails the start
 where systemd would run unconfined, a cgroup setting needs a
-**slice=**), the mapping carries a note saying so.
+**slice=**), the mapping carries a note saying so. The **ManagedOOM\***
+keys of systemd-oomd become slinit's **managed-oom-\*** (since 4.14.0),
+which PID 1 acts on itself; a *kill* in a unit without **Slice=** is
+dropped with a warning, as the monitor needs a cgroup of the service's
+own (see **slinit-service**(5), "Managed OOM kills"). **OOMRules=** has
+no equivalent.
 
 Not carried over, and reported: inline **Environment=** (slinit takes
 an **EnvironmentFile** only), **PrivateUsers**, **PrivateDevices**,
