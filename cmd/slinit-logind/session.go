@@ -416,7 +416,7 @@ func (m *manager) createSession(req sessionRequest) (SessionRecord, *dbus.Error)
 	// User slice tracked separately for future extension (per-user
 	// accounting via memory.max on user-<uid>.slice), but the session
 	// leader lives directly under /<id>.
-	sessionScope := fmt.Sprintf("/sys/fs/cgroup/%s", id)
+	sessionScope := sessionScopePath(id)
 	userSlice := fmt.Sprintf("/sys/fs/cgroup/user.slice/user-%d.slice", uid)
 	runtimePath := fmt.Sprintf("/run/user/%d", uid)
 
@@ -1774,6 +1774,18 @@ func validSessionID(id string) bool {
 func errBadSessionID(id string) *dbus.Error {
 	return dbus.NewError("org.freedesktop.login1.NoSuchSession",
 		[]interface{}{id})
+}
+
+// sessionCgroupPrefix is where under the cgroupfs root sessions are
+// made: nowhere, they sit at the root as elogind's do by default, because
+// that is the layout Void's libelogind parses (see CreateSession). The
+// Manager's SessionCgroupPrefix property reports it, and libelogind
+// strips it from a process's cgroup before reading the session id.
+const sessionCgroupPrefix = ""
+
+// sessionScopePath is the cgroup CreateSession makes for session id.
+func sessionScopePath(id string) string {
+	return filepath.Join("/sys/fs/cgroup", sessionCgroupPrefix, id)
 }
 
 // scopeUnderCgroupFS reports whether a scope path read back from a

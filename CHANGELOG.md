@@ -136,6 +136,12 @@ verified with `git tag -v`.
   (`ScheduleShutdown` with `UINT64_MAX`, `systemctl reboot --when=auto`)
   waits for the next time it names instead of a minute; none left is
   `DesignatedMaintenanceTimeNotScheduled`, and the property reports it.
+- **slinit-logind: the `SessionCgroupPrefix` property**, elogind's
+  (read-only, `s`): the cgroup under which sessions are made, which a
+  prefix-aware libelogind strips before reading a process's session. It
+  is `""`, true for slinit-logind, which makes sessions at the cgroup
+  root. logind.conf's `SessionCgroupPrefix=` is accepted when empty; a
+  prefix is reported at load and ignored, not silently dropped.
 - **`slinit-loginctl daemon-reload`**, as elogind's loginctl has it:
   calls the login manager's `Reload`, which re-reads logind.conf and
   sleep.conf with their drop-ins.

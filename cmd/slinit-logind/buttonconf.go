@@ -315,6 +315,16 @@ func (c *buttonConfig) parseFile(text, path string) {
 			c.KillOnlyUsers = strvAssign(c.KillOnlyUsers, value)
 		case "KillExcludeUsers":
 			c.KillExcludeUsers = strvAssign(c.KillExcludeUsers, value)
+		case "SessionCgroupPrefix":
+			// elogind's: make sessions under a cgroup other than the
+			// root. Not done here (sessionCgroupPrefix), and the
+			// property says so; a prefix asked for is reported, never
+			// silently dropped.
+			if value != "" {
+				c.Warnings = append(c.Warnings, fmt.Sprintf(
+					"%s: %s=%q is not supported: slinit-logind makes sessions at the cgroup root; ignored",
+					where, key, value))
+			}
 		}
 	}
 }

@@ -128,6 +128,17 @@ var managerPropSpec = []managerProp{
 	{Name: "KillUserProcesses", Sig: "b", Emit: "const",
 		Get: func(m *manager) any { return m.buttonCfg().KillUserProcesses }},
 
+	// SessionCgroupPrefix is elogind's: the cgroup, relative to the
+	// cgroupfs root, under which sessions are made. libelogind's
+	// sd_pid_get_session and sd_pid_get_owner_uid read it and strip it
+	// from a process's cgroup before taking the first component as the
+	// session id. slinit-logind makes every session at the root,
+	// /sys/fs/cgroup/<id> (CreateSession, session.go), so the true value
+	// is "", elogind's own default; logind.conf's SessionCgroupPrefix=
+	// is refused rather than reported here as a layout that is not used.
+	{Name: "SessionCgroupPrefix", Sig: "s", Emit: "const",
+		Get: func(m *manager) any { return sessionCgroupPrefix }},
+
 	// Reboot-target plumbing: EFI variables (firmware.go, and
 	// bootloader.go for systemd-boot's one-shot menu and entry).
 	{Name: "RebootParameter", Sig: "s", Emit: "false",

@@ -1,6 +1,8 @@
 package main
 
 import (
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/godbus/dbus/v5"
@@ -19,6 +21,7 @@ var elogindManagerProps = map[string]string{
 	"KillOnlyUsers":                    "as",
 	"KillExcludeUsers":                 "as",
 	"KillUserProcesses":                "b",
+	"SessionCgroupPrefix":              "s",
 	"RebootParameter":                  "s",
 	"RebootToFirmwareSetup":            "b",
 	"RebootToBootLoaderMenu":           "t",
@@ -272,5 +275,48 @@ func TestNCurrentInhibitorsCountsHeldLocks(t *testing.T) {
 	}
 	if got := v.Value().(uint64); got != 2 {
 		t.Errorf("NCurrentInhibitors=%d with 2 locks held", got)
+	}
+}
+
+// TestSessionCgroupPrefix: the property is where CreateSession really
+// puts a session, relative to the cgroupfs root, and that is the root,
+// which is what findSessionByCgroup and libelogind's first-component
+// parse rely on.
+func TestSessionCgroupPrefix(t *testing.T) {
+	m := &manager{inhibitors: newInhibitRegistry()}
+	var got any
+	for _, mp := range managerPropSpec {
+		if mp.Name == "SessionCgroupPrefix" {
+			got = mp.Get(m)
+		}
+	}
+	prefix, ok := got.(string)
+	if !ok {
+		t.Fatalf("SessionCgroupPrefix = %#v, want a string", got)
+	}
+	if prefix != "" {
+		t.Errorf("SessionCgroupPrefix = %q, want \"\" (sessions at the cgroup root)", prefix)
+	}
+	if want := filepath.Join("/sys/fs/cgroup", prefix, "c7"); sessionScopePath("c7") != want {
+		t.Errorf("session scope %q, property says %q", sessionScopePath("c7"), want)
+	}
+	if sessionScopePath("c7") != "/sys/fs/cgroup/c7" {
+		t.Errorf("session scope %q, want /sys/fs/cgroup/c7", sessionScopePath("c7"))
+	}
+}
+
+// TestSessionCgroupPrefixKey: logind.conf's SessionCgroupPrefix= is
+// reported when it asks for a layout this daemon does not make, and an
+// empty one (elogind's default) is accepted quietly.
+func TestSessionCgroupPrefixKey(t *testing.T) {
+	c := defaultButtonConfig()
+	c.parseFile("[Login]\nSessionCgroupPrefix=\n", "a.conf")
+	if len(c.Warnings) != 0 {
+		t.Errorf("empty prefix warned: %v", c.Warnings)
+	}
+	c.parseFile("[Login]\nSessionCgroupPrefix=host\n", "b.conf")
+	if len(c.Warnings) != 1 || !strings.Contains(c.Warnings[0], "SessionCgroupPrefix") ||
+		!strings.Contains(c.Warnings[0], "not supported") {
+		t.Errorf("warnings %v, want one naming SessionCgroupPrefix as not supported", c.Warnings)
 	}
 }

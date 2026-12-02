@@ -905,6 +905,14 @@ with it.
     change applies to runtime directories mounted after it: one already
     mounted keeps its size until reboot.
 
+**SessionCgroupPrefix**=
+:   elogind's: the cgroup under which sessions are made. slinit-logind
+    makes every session at the cgroup root, */sys/fs/cgroup/ID*, which is
+    the layout libelogind's *sd_pid_get_session* parses; a non-empty value
+    is reported at load and ignored, and the empty one is accepted (since
+    4.14.0). The read-only *SessionCgroupPrefix* property is *""*, what
+    is in force, which libelogind reads to find a process's session.
+
 The timeouts take systemd's time spans (*30min*, *1h 30s*), a bare
 number of seconds, or a Go duration such as *1500ms*.
 
@@ -1029,6 +1037,13 @@ Scheduled shutdown (since 4.6.0)
 
 Inhibitors
 :   *Inhibit*, *ListInhibitors*.
+
+Session cgroup layout (since 4.14.0)
+:   The read-only *SessionCgroupPrefix* property, elogind's: the cgroup,
+    relative to the cgroupfs root, under which sessions are made. It is
+    *""*: sessions are at the root (see **SessionCgroupPrefix**= under
+    **CONFIGURATION**). A libelogind that reads it strips it from a
+    process's cgroup before taking the session id.
 
 The daemon answers *Introspect* on the manager path. That is not
 optional politeness: the XFCE session, gvfs and the portals probe it
