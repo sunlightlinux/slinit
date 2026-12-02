@@ -1586,8 +1586,7 @@ func (c *Connection) handleBootTime() error {
 	var info BootTimeInfo
 	ss.WithGraphLock(func() { info = bootTimeLocked(ss) })
 
-	payload := EncodeBootTime(info)
-	return c.writePacket(RplyBootTime, payload)
+	return c.writePackets(BootTimePackets(EncodeBootTime(info)))
 }
 
 // bootTimeLocked builds the boot-time reply. Caller holds the graph lock.

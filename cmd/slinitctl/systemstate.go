@@ -52,17 +52,7 @@ func listServices5(conn net.Conn) ([]control.SvcInfoEntry5, error) {
 // systemState computes the answer from the boot timing and the service
 // list; failed names the services that make it degraded.
 func systemState(conn net.Conn) (state string, failed []string, err error) {
-	if err := control.WritePacket(conn, control.CmdBootTime, nil); err != nil {
-		return "", nil, err
-	}
-	rply, payload, err := readReply(conn)
-	if err != nil {
-		return "", nil, err
-	}
-	if rply != control.RplyBootTime {
-		return "", nil, fmt.Errorf("unexpected reply: %d", rply)
-	}
-	boot, err := control.DecodeBootTime(payload)
+	boot, err := fetchBootTime(conn)
 	if err != nil {
 		return "", nil, err
 	}
@@ -166,17 +156,7 @@ func cmdListFailed(conn net.Conn) error {
 // is-system-running gives, the services that make it degraded, how many
 // are loaded and started, and how long the boot took.
 func cmdStatusOverview(conn net.Conn, w io.Writer) error {
-	if err := control.WritePacket(conn, control.CmdBootTime, nil); err != nil {
-		return err
-	}
-	rply, payload, err := readReply(conn)
-	if err != nil {
-		return err
-	}
-	if rply != control.RplyBootTime {
-		return fmt.Errorf("unexpected reply: %d", rply)
-	}
-	boot, err := control.DecodeBootTime(payload)
+	boot, err := fetchBootTime(conn)
 	if err != nil {
 		return err
 	}
@@ -211,4 +191,14 @@ func printOverview(w io.Writer, boot control.BootTimeInfo, svcs []control.SvcInf
 	if boot.SoftReboots > 0 {
 		fmt.Fprintf(w, "  Soft reboots: %d\n", boot.SoftReboots)
 	}
+}
+
+// fetchBootTime asks for the boot-time report and reads it, in one
+// packet or, from a daemon since 4.14.0 with thousands of services, in
+// parts (control.ReadBootTime).
+func fetchBootTime(conn net.Conn) (control.BootTimeInfo, error) {
+	if err := control.WritePacket(conn, control.CmdBootTime, nil); err != nil {
+		return control.BootTimeInfo{}, err
+	}
+	return control.ReadBootTime(func() (uint8, []byte, error) { return readReply(conn) })
 }

@@ -5034,20 +5034,7 @@ func cmdListActions(conn net.Conn, svcName string) error {
 }
 
 func cmdBootTime(conn net.Conn) error {
-	if err := control.WritePacket(conn, control.CmdBootTime, nil); err != nil {
-		return err
-	}
-
-	rply, payload, err := readReply(conn)
-	if err != nil {
-		return err
-	}
-
-	if rply != control.RplyBootTime {
-		return fmt.Errorf("unexpected reply: %d", rply)
-	}
-
-	info, err := control.DecodeBootTime(payload)
+	info, err := fetchBootTime(conn)
 	if err != nil {
 		return err
 	}
@@ -5204,17 +5191,7 @@ func cmdAnalyze(conn net.Conn, args []string) error {
 //
 //	slinitctl analyze plot > boot.svg
 func cmdAnalyzePlot(conn net.Conn) error {
-	if err := control.WritePacket(conn, control.CmdBootTime, nil); err != nil {
-		return err
-	}
-	rply, payload, err := readReply(conn)
-	if err != nil {
-		return err
-	}
-	if rply != control.RplyBootTime {
-		return fmt.Errorf("unexpected reply: %d", rply)
-	}
-	info, err := control.DecodeBootTime(payload)
+	info, err := fetchBootTime(conn)
 	if err != nil {
 		return err
 	}
@@ -5238,17 +5215,7 @@ func cmdAnalyzePlot(conn net.Conn) error {
 // proportional to number of services, not query size.
 func cmdAnalyzeCriticalChain(conn net.Conn, startSvc string) error {
 	// --- Timing data ---
-	if err := control.WritePacket(conn, control.CmdBootTime, nil); err != nil {
-		return err
-	}
-	rply, payload, err := readReply(conn)
-	if err != nil {
-		return err
-	}
-	if rply != control.RplyBootTime {
-		return fmt.Errorf("unexpected reply: %d", rply)
-	}
-	info, err := control.DecodeBootTime(payload)
+	info, err := fetchBootTime(conn)
 	if err != nil {
 		return err
 	}

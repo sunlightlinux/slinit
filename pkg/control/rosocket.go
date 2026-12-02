@@ -220,7 +220,7 @@ func serveReadOnly(s *Server, conn net.Conn) {
 				return
 			}
 		case CmdBootTime:
-			if WritePacket(conn, RplyBootTime, EncodeBootTime(readOnlyBootTime(s))) != nil {
+			if _, err := conn.Write(BootTimePackets(EncodeBootTime(readOnlyBootTime(s)))); err != nil {
 				return
 			}
 		case CmdListServices:

@@ -327,6 +327,12 @@ verified with `git tag -v`.
 
 ### Fixed
 
+- **`slinitctl boot-time` failed with thousands of services.** The
+  report is one packet, at most 64 KiB, and a larger one could not be
+  written: the connection closed and `boot-time`, `analyze` and the
+  `status` overview failed with a read error (about 2500 services and
+  up). It now goes in parts when it must, which slinitctl joins.
+
 - **Services started with Ctrl+Z and the tty signals ignored.** PID 1
   ignored SIGTSTP, SIGTTIN and SIGTTOU, and an ignored signal stays
   ignored across exec, so every service, hook and getty began with them

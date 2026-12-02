@@ -323,6 +323,9 @@ const (
 	// RplyLogLevel answers CmdLogLevel: [console(1)][main(1)], each a
 	// logging.Level.
 	RplyLogLevel uint8 = 122
+	// RplyBootTimePart carries a leading piece of a boot-time reply too
+	// large for one packet (since 4.14.0; see BootTimePackets).
+	RplyBootTimePart uint8 = 123
 )
 
 // Info codes (server → client, unsolicited).
@@ -1290,4 +1293,51 @@ func DecodeActivateResult(data []byte) (active string, stopped, started, kept []
 		return "", nil, nil, nil, err
 	}
 	return active, stopped, started, kept, nil
+}
+
+// BootTimePackets frames an encoded boot-time reply. One that fits a
+// packet is the single RplyBootTime it always was. A larger one - a few
+// thousand services - could not be sent at all (the write failed and
+// the connection closed); it now goes as RplyBootTimePart packets with
+// the last piece in the closing RplyBootTime, and a client joins the
+// payloads before decoding (ReadBootTime). The encoding itself is
+// unchanged, and a client that predates the parts gets an unexpected
+// reply where it used to get a closed connection.
+func BootTimePackets(payload []byte) []byte {
+	var buf []byte
+	for len(payload) > MaxPayloadSize {
+		buf = appendPacket(buf, RplyBootTimePart, payload[:MaxPayloadSize])
+		payload = payload[MaxPayloadSize:]
+	}
+	return appendPacket(buf, RplyBootTime, payload)
+}
+
+// maxBootTimeReply bounds what ReadBootTime joins: far above any real
+// service count (65535 services, the format's own limit, with long names).
+const maxBootTimeReply = 64 << 20
+
+// ReadBootTime reads a boot-time reply, single or in parts, with read,
+// which returns the next reply's type and payload.
+func ReadBootTime(read func() (uint8, []byte, error)) (BootTimeInfo, error) {
+	var joined []byte
+	for {
+		rply, payload, err := read()
+		if err != nil {
+			return BootTimeInfo{}, err
+		}
+		switch rply {
+		case RplyBootTimePart:
+			if len(joined)+len(payload) > maxBootTimeReply {
+				return BootTimeInfo{}, fmt.Errorf("boot-time reply larger than %d bytes", maxBootTimeReply)
+			}
+			joined = append(joined, payload...)
+		case RplyBootTime:
+			if joined != nil {
+				payload = append(joined, payload...)
+			}
+			return DecodeBootTime(payload)
+		default:
+			return BootTimeInfo{}, fmt.Errorf("unexpected reply: %d", rply)
+		}
+	}
 }
