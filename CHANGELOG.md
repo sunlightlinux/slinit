@@ -26,6 +26,13 @@ verified with `git tag -v`.
 
 ### Added
 
+- **`inherit-environment`, and `PassEnvironment=` in units.** The new
+  setting names the variables of slinit's own environment a service
+  inherits; its `environment`, `env-file`, `env-dir` and `setenv`
+  variables are untouched. A unit's `PassEnvironment=` now becomes it.
+  Before, it was reported and dropped, since `pass-environment` also
+  filters `EnvironmentFile=` variables, which systemd always passes, and
+  the service inherited all of slinit's environment.
 - **User units for user instances.** `slinit -u` now loads the systemd
   units packages ship for the user manager (pipewire, wireplumber,
   gpg-agent, dbus-broker, xdg-desktop-portal ...), from systemd's user

@@ -99,6 +99,7 @@ func sdRegisterExec() {
 	registerService("ImportCredential", sdRule{custom: mapImportCredential})
 
 	registerService("UnsetEnvironment", sdRule{custom: mapUnsetEnvironment})
+	registerService("PassEnvironment", sdRule{custom: mapPassEnvironment})
 
 	registerService("ExecStopPost", sdRule{custom: mapExecStopPost})
 	registerService("ExecReload", sdRule{custom: mapExecReload})
@@ -115,11 +116,6 @@ func sdRegisterExec() {
 		"the service's lines go to the default journal"}
 	sdServiceNoEquivalent["SyslogFacility"] = sdGap{why: "slinit's journal records carry no facility; " +
 		"log-forward-facility sets one for UDP forwarding only"}
-	// The bespoke case in applyServiceKey still answers PassEnvironment=
-	// with a vaguer note; this entry is reached once that case is gone.
-	sdServiceNoEquivalent["PassEnvironment"] = sdGap{why: "slinit's pass-environment also filters the env-file and slinitctl setenv " +
-		"variables, which systemd always passes, so mapping it would drop the unit's EnvironmentFile= variables; " +
-		"the service inherits slinit's whole environment instead"}
 }
 
 // --- shared helpers -------------------------------------------------
@@ -1302,6 +1298,47 @@ func exCredGlobValid(s string) bool {
 }
 
 // --- environment ----------------------------------------------------
+
+// mapPassEnvironment: PassEnvironment= → inherit-environment, the names
+// of the manager's own variables the service gets. Not pass-environment:
+// that one filters Environment=, EnvironmentFile= and setenv variables
+// too, which systemd always passes. The words are read as systemd reads
+// them (quotes, specifiers); an invalid name is left out with a warning.
+// An empty assignment resets the list, and in systemd an empty list
+// passes none of the manager's variables, so it maps to an empty,
+// set inherit-environment, not to an unset one (which inherits all).
+func mapPassEnvironment(cfg *SystemdConfig, key, val string) []SystemdWarning {
+	v := strings.TrimSpace(val)
+	if v == "" {
+		cfg.dropMapped("inherit-environment")
+		cfg.setMapped("inherit-environment", "")
+		return nil
+	}
+	var names []string
+	var warns []SystemdWarning
+	for p := v; ; {
+		word, rest, found, err := extractSystemdWord(p, false)
+		if err != nil {
+			warns = append(warns, exWarn(key, val, fmt.Sprintf("%v — the rest of the line ignored, as systemd does", err)))
+			break
+		}
+		if !found {
+			break
+		}
+		p = rest
+		word, w := expandSpecifiers(cfg, key, word)
+		warns = append(warns, w...)
+		if !isEnvName(word) {
+			warns = append(warns, exIgnored(key, val, fmt.Errorf("%q is no variable name", word)))
+			continue
+		}
+		names = append(names, word)
+	}
+	if len(names) > 0 {
+		cfg.appendMapped("inherit-environment", strings.Join(names, " "))
+	}
+	return warns
+}
 
 // mapUnsetEnvironment: UnsetEnvironment= → unset-environment, both
 // applied last, to the whole environment. systemd reads the words with

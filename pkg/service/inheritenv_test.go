@@ -78,3 +78,37 @@ func TestPassEnvironmentKeepsInheritedPATH(t *testing.T) {
 	}
 	t.Fatal("the service never wrote its PATH")
 }
+
+// inherit-environment (systemd's PassEnvironment=) filters what the
+// child inherits from slinit's own environment and nothing else: the
+// service's environment and env-file variables reach it whatever the
+// list says, where pass-environment would drop them.
+func TestInheritEnvironmentFiltersOnlyTheInherited(t *testing.T) {
+	t.Setenv("SLINIT_TEST_INH_A", "a")
+	t.Setenv("SLINIT_TEST_INH_B", "b")
+	set, _ := newTestSet()
+	dir := t.TempDir()
+	out, envFile := filepath.Join(dir, "env"), filepath.Join(dir, "file")
+	os.WriteFile(envFile, []byte("SLINIT_TEST_FROM_FILE=f\n"), 0o644)
+	p := NewProcessService(set, "p")
+	p.SetCommand([]string{"/bin/sh", "-c",
+		"echo \"a=$SLINIT_TEST_INH_A b=$SLINIT_TEST_INH_B inline=$SLINIT_TEST_INLINE file=$SLINIT_TEST_FROM_FILE path=${PATH:+set}\" > " + out + "; exec sleep 30"})
+	p.SetEnvFile(envFile)
+	p.Record().SetInlineEnv([]string{"SLINIT_TEST_INLINE=i"})
+	p.Record().SetInheritEnvironment([]string{"SLINIT_TEST_INH_A"}, true)
+	set.AddService(p)
+	set.StartService(p)
+	defer set.StopService(p)
+	want := "a=a b= inline=i file=f path=set"
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if b, err := os.ReadFile(out); err == nil && strings.HasSuffix(string(b), "\n") {
+			if got := strings.TrimSpace(string(b)); got != want {
+				t.Errorf("child saw %q, want %q", got, want)
+			}
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatal("the service never wrote its environment")
+}

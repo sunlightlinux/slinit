@@ -836,6 +836,12 @@ type ServiceDescription struct {
 	// list restricts to just those names. `+=` extends.
 	PassEnvironment []string
 	PassEnvSet      bool
+	// InheritEnvironment filters only what the child inherits from
+	// slinit's own process environment (systemd's PassEnvironment=):
+	// environment, env-file and setenv variables are not touched. Unset
+	// = inherit everything. `+=` extends.
+	InheritEnvironment []string
+	InheritEnvSet      bool
 	// UnsetEnvironment names env vars to remove after all other env-
 	// building has run. `+=` extends.
 	UnsetEnvironment []string
@@ -3457,6 +3463,20 @@ func applySetting(desc *ServiceDescription, setting, value string, op OperatorTy
 		// Presence marker: "= " with an empty value still switches to
 		// filter mode (forward nothing), matching systemd behaviour.
 		desc.PassEnvSet = true
+	case "inherit-environment":
+		toks := strings.Fields(expandEnvVars(value, serviceArg))
+		for _, t := range toks {
+			if !isEnvName(t) {
+				return fmt.Errorf("inherit-environment: %q is no variable name", t)
+			}
+		}
+		if op == OpEquals {
+			desc.InheritEnvironment = toks
+		} else {
+			desc.InheritEnvironment = append(desc.InheritEnvironment, toks...)
+		}
+		// Present, even empty: inherit nothing but PATH.
+		desc.InheritEnvSet = true
 	case "unset-environment":
 		toks := strings.Fields(expandEnvVars(value, serviceArg))
 		if op == OpEquals {

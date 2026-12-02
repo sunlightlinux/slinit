@@ -421,11 +421,34 @@ func TestSystemdEnvironmentFilters(t *testing.T) {
 		{name: "reset", body: "UnsetEnvironment=FOO\nUnsetEnvironment=\n",
 			lines: map[string][]string{"unset-environment": nil}},
 	})
-	if _, ok := sdServiceRules["PassEnvironment"]; ok {
-		t.Error("PassEnvironment is mapped, though slinit's pass-environment also drops the env-file variables")
+}
+
+// PassEnvironment= names the manager's variables the service inherits:
+// inherit-environment, which leaves Environment= and EnvironmentFile=
+// alone (pass-environment would drop them).
+func TestSystemdPassEnvironment(t *testing.T) {
+	dir := t.TempDir()
+	unit := filepath.Join(dir, "pe.service")
+	body := "[Service]\nExecStart=/bin/true\nEnvironment=A=1\nPassEnvironment=TERM \"LANG\" 9bad\nPassEnvironment=TZ\n"
+	os.WriteFile(unit, []byte(body), 0o644)
+	d, err := SystemdUnitToServiceDescription(unit, "pe")
+	if err != nil {
+		t.Fatal(err)
 	}
-	if g, ok := sdServiceNoEquivalent["PassEnvironment"]; !ok || g.why == "" {
-		t.Error("PassEnvironment has no gap entry")
+	if got := strings.Join(d.InheritEnvironment, " "); !d.InheritEnvSet || got != "TERM LANG TZ" {
+		t.Errorf("inherit-environment = %q (set %v), want TERM LANG TZ", got, d.InheritEnvSet)
+	}
+	if d.PassEnvSet {
+		t.Error("PassEnvironment= set pass-environment, which would drop Environment=")
+	}
+	// An empty assignment: the list is reset, and an empty list passes none.
+	os.WriteFile(unit, []byte("[Service]\nExecStart=/bin/true\nPassEnvironment=TERM\nPassEnvironment=\n"), 0o644)
+	d, err = SystemdUnitToServiceDescription(unit, "pe")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !d.InheritEnvSet || len(d.InheritEnvironment) != 0 {
+		t.Errorf("after the reset: %q set %v, want set and empty", d.InheritEnvironment, d.InheritEnvSet)
 	}
 }
 

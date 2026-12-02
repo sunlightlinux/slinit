@@ -2808,6 +2808,7 @@ func applyToService(svc service.Service, desc *ServiceDescription, scope *Manage
 
 	// Bucket D — env + credential pipeline.
 	rec.SetPassEnvironment(desc.PassEnvironment, desc.PassEnvSet)
+	rec.SetInheritEnvironment(desc.InheritEnvironment, desc.InheritEnvSet)
 	rec.SetUnsetEnvironment(desc.UnsetEnvironment)
 	rec.SetExecSearchPath(desc.ExecSearchPath)
 	rec.SetStandardInput(desc.StandardInput, desc.StandardInputSet)

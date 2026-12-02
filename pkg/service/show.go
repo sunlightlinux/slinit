@@ -662,6 +662,9 @@ func RenderShow(s Service) string {
 	if len(sr.passEnvironment) > 0 {
 		p("PassEnvironment", strings.Join(sr.passEnvironment, " "))
 	}
+	if sr.inheritEnvSet {
+		p("InheritEnvironment", strings.Join(sr.inheritEnv, " "))
+	}
 	if len(sr.unsetEnvironment) > 0 {
 		p("UnsetEnvironment", strings.Join(sr.unsetEnvironment, " "))
 	}

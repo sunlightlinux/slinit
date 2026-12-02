@@ -180,6 +180,7 @@ var BuiltinDirectives = []string{
 	"ignore-sigpipe",
 	"import-credential",
 	"inaccessible-paths",
+	"inherit-environment",
 	"inittab-id",
 	"inittab-line",
 	"io-pressure-export",

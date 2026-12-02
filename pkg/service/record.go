@@ -544,6 +544,8 @@ type ServiceRecord struct {
 	// cluster semantics with each other.
 	passEnvironment   []string
 	passEnvSet        bool
+	inheritEnv        []string // inherit-environment: slinit's own variables passed
+	inheritEnvSet     bool
 	unsetEnvironment  []string
 	execSearchPath    string
 	standardInput     []byte
@@ -2452,21 +2454,26 @@ func (sr *ServiceRecord) BuildEnvWithFile(envFile string) []string {
 	return sr.applyBucketDEnvFilters(env)
 }
 
-// inheritedEnvFilter applies pass-environment and unset-environment to
-// the environment the child inherits from slinit itself, which
-// slinit-service(5) says they filter too: the variables the kernel or a
-// login session gave slinit reached every service whatever its
-// allow-list said. Nil when neither is set, so the child inherits as
-// before.
+// inheritedEnvFilter applies pass-environment, inherit-environment and
+// unset-environment to the environment the child inherits from slinit
+// itself, which slinit-service(5) says they filter too: the variables
+// the kernel or a login session gave slinit reached every service
+// whatever its allow-list said. A name must pass both allow-lists that
+// are set. Nil when none is set, so the child inherits as before.
 func (sr *ServiceRecord) inheritedEnvFilter() func(string) bool {
 	pass, passSet := sr.PassEnvironment()
+	inherit, inheritSet := sr.InheritEnvironment()
 	unset := sr.UnsetEnvironment()
-	if !passSet && len(unset) == 0 {
+	if !passSet && !inheritSet && len(unset) == 0 {
 		return nil
 	}
 	allow := make(map[string]struct{}, len(pass))
 	for _, n := range pass {
 		allow[n] = struct{}{}
+	}
+	inh := make(map[string]struct{}, len(inherit))
+	for _, n := range inherit {
+		inh[n] = struct{}{}
 	}
 	drop := make(map[string]struct{}, len(unset))
 	for _, n := range unset {
@@ -2483,6 +2490,11 @@ func (sr *ServiceRecord) inheritedEnvFilter() func(string) bool {
 		// systemd's PassEnvironment= leaves the manager's PATH alone too.
 		if passSet && name != "PATH" {
 			if _, ok := allow[name]; !ok {
+				return false
+			}
+		}
+		if inheritSet && name != "PATH" {
+			if _, ok := inh[name]; !ok {
 				return false
 			}
 		}
@@ -2859,6 +2871,19 @@ func (sr *ServiceRecord) SetPassEnvironment(names []string, set bool) {
 }
 func (sr *ServiceRecord) SetUnsetEnvironment(names []string) { sr.unsetEnvironment = names }
 func (sr *ServiceRecord) SetExecSearchPath(p string)         { sr.execSearchPath = p }
+
+// SetInheritEnvironment sets inherit-environment: the names of slinit's
+// own variables the child inherits; set with no names inherits none.
+func (sr *ServiceRecord) SetInheritEnvironment(names []string, set bool) {
+	sr.inheritEnv = names
+	sr.inheritEnvSet = set
+}
+
+// InheritEnvironment returns inherit-environment's names and whether it
+// is set.
+func (sr *ServiceRecord) InheritEnvironment() ([]string, bool) {
+	return sr.inheritEnv, sr.inheritEnvSet
+}
 
 // SetStandardInputFile routes fd 0 from a file (launchd StandardInPath).
 func (sr *ServiceRecord) SetStandardInputFile(path string) {

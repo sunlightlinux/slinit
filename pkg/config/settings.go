@@ -397,6 +397,7 @@ var KnownSettings = map[string]OperatorType{
 
 	// Bucket D — env + credential pipeline.
 	"pass-environment":    OpEquals | OpPlusEqual,
+	"inherit-environment": OpEquals | OpPlusEqual,
 	"unset-environment":   OpEquals | OpPlusEqual,
 	"exec-search-path":    OpEquals,
 	"standard-input-file": OpEquals,

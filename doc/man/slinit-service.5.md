@@ -33,6 +33,7 @@ extensions.
     processors, ...) appends to the existing list rather than replacing
     it. Only list-valued settings accept it (commands, hooks,
     **normal-exit**, **supplementary-groups**, **pass-environment**,
+    **inherit-environment**,
     ...); **+=** on any other setting is a parse error.
 
 **:**
@@ -619,7 +620,22 @@ service's **run-as** user.
     so is the inherited **PATH**, as systemd's **PassEnvironment=**
     leaves the manager's PATH alone; **unset-environment** can still
     remove it.
-    Repeatable via *+=*. Systemd **PassEnvironment=**.
+    Repeatable via *+=*. Not what a systemd unit's **PassEnvironment=**
+    becomes: see **inherit-environment**.
+
+**inherit-environment**=*NAME*... (since 4.14.0)
+:   The names of slinit's own environment variables the service
+    inherits: what the kernel, the boot or a login session gave slinit
+    itself. Every other one is left out. The service's **environment**,
+    **env-file**, **env-dir** and **slinitctl setenv** variables are not
+    affected, unlike with **pass-environment**. Set with no names, the
+    service inherits none of them. The inherited **PATH** is kept, as with
+    **pass-environment**; **unset-environment** can remove it. Names are
+    checked when the description is read. Repeatable via *+=*. With both
+    **pass-environment** and **inherit-environment** set, an inherited
+    variable must be in both lists. A systemd unit's **PassEnvironment=**
+    becomes this setting; an empty **PassEnvironment=** resets the list to
+    an empty one, which inherits nothing, as in systemd.
 
 **unset-environment**=*NAME*...
 :   Explicit unset list; runs after **pass-environment** so a
