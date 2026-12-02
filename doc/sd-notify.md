@@ -17,6 +17,15 @@ credentials on it name the service's main process or, unless
 `slinit-notify`, a worker). Anything else is dropped, descriptors
 attached included. `notify-access = none` turns notification off.
 
+The sender is the pid in the message's `SCM_CREDENTIALS`. A process with
+`CAP_SYS_ADMIN` may put any pid there, so on Linux 6.5 and later the
+socket also asks for `SO_PASSPIDFD`, as systemd does: the kernel then
+attaches a pidfd for the process that really sent the message, which no
+sender sets. While that process lives the pidfd decides who sent it, and
+a message whose credentials name another process is dropped. On an
+older kernel, or once the sender has exited before slinit reads it,
+the credentials are all there is.
+
 A service can change who may send while it runs with `NOTIFYACCESS=`
 (`main`, `exec`, `all` or `none`), as systemd allows: it applies from the
 next message until the service is started again. `none` is then final for

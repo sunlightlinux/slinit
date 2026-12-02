@@ -1,12 +1,15 @@
 package process
 
 import (
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -70,6 +73,11 @@ func NewNotifySocketListener(serviceName string, uid, gid uint32) (*NotifySocket
 		var serr error
 		err = rc.Control(func(fd uintptr) {
 			serr = unix.SetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_PASSCRED, 1)
+			// SO_PASSPIDFD (Linux 6.5): the kernel also attaches a
+			// pidfd for the sending process, which, unlike the pid in
+			// SCM_CREDENTIALS, a sender with CAP_SYS_ADMIN cannot set.
+			// Best effort: an older kernel has only the credentials.
+			_ = unix.SetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_PASSPIDFD, 1)
 		})
 		if err == nil {
 			err = serr
@@ -131,7 +139,7 @@ func (l *NotifySocketListener) readLoop(handler NotifySocketHandler) {
 		return
 	}
 	bodyBuf := make([]byte, 4096)
-	oobBuf := make([]byte, unix.CmsgSpace(32*4)+unix.CmsgSpace(unix.SizeofUcred))
+	oobBuf := make([]byte, unix.CmsgSpace(32*4)+unix.CmsgSpace(unix.SizeofUcred)+unix.CmsgSpace(4))
 
 	for {
 		select {
@@ -164,13 +172,21 @@ func (l *NotifySocketListener) readLoop(handler NotifySocketHandler) {
 		msg := ParseNotifyMessage(bodyBuf[:n])
 		var fds []*os.File
 		var fromSelf bool
+		pidfdPID := 0 // the sender as its pidfd names it; 0: none, or gone
 		if oobn > 0 {
 			if cmsgs, err := unix.ParseSocketControlMessage(oobBuf[:oobn]); err == nil {
 				for _, cm := range cmsgs {
 					if cm.Header.Level == unix.SOL_SOCKET && cm.Header.Type == unix.SCM_CREDENTIALS {
 						if cred, err := unix.ParseUnixCredentials(&cm); err == nil {
 							msg.SenderPID = int(cred.Pid)
-							fromSelf = msg.SenderPID == os.Getpid() && string(bodyBuf[:n]) == syncBarrier
+						}
+						continue
+					}
+					if cm.Header.Level == unix.SOL_SOCKET && cm.Header.Type == unix.SCM_PIDFD {
+						if len(cm.Data) >= 4 {
+							fd := int(int32(binary.NativeEndian.Uint32(cm.Data[:4])))
+							pidfdPID = pidfdPid(fd)
+							unix.Close(fd)
 						}
 						continue
 					}
@@ -187,6 +203,15 @@ func (l *NotifySocketListener) readLoop(handler NotifySocketHandler) {
 				}
 			}
 		}
+		sender, ok := notifySender(msg.SenderPID, pidfdPID)
+		if !ok {
+			for _, f := range fds {
+				f.Close()
+			}
+			continue
+		}
+		msg.SenderPID = sender
+		fromSelf = msg.SenderPID == os.Getpid() && string(bodyBuf[:n]) == syncBarrier
 		if fromSelf {
 			// Sync's barrier: slinit is no process of the service, and
 			// closing the descriptor is the answer.
@@ -246,4 +271,42 @@ func (l *NotifySocketListener) Sync(timeout time.Duration) bool {
 	var b [1]byte
 	_, err = r.Read(b[:])
 	return errors.Is(err, io.EOF)
+}
+
+// pidfdPid reads the pid a pidfd refers to from /proc/self/fdinfo; 0
+// when it cannot be read or the process is gone (the kernel shows -1).
+func pidfdPid(fd int) int {
+	b, err := os.ReadFile(fmt.Sprintf("/proc/self/fdinfo/%d", fd))
+	if err != nil {
+		return 0
+	}
+	for _, line := range strings.Split(string(b), "\n") {
+		if v, ok := strings.CutPrefix(line, "Pid:"); ok {
+			pid, err := strconv.Atoi(strings.TrimSpace(v))
+			if err != nil || pid <= 0 {
+				return 0
+			}
+			return pid
+		}
+	}
+	return 0
+}
+
+// notifySender decides who sent a notify message from the pid in its
+// SCM_CREDENTIALS and the pid its SCM_PIDFD refers to (0 for either
+// absent, or a pidfd whose process is gone). A pidfd names the sender
+// for certain while it lives; the credentials' pid is one a sender with
+// CAP_SYS_ADMIN may choose. When both are there and disagree, the
+// message speaks for a process that did not send it, and is dropped
+// (ok false). Without a live pidfd (a kernel before 6.5, or a sender
+// already gone) the credentials are all there is.
+func notifySender(credPID, pidfdPID int) (pid int, ok bool) {
+	switch {
+	case pidfdPID > 0 && credPID != 0 && pidfdPID != credPID:
+		return 0, false
+	case pidfdPID > 0:
+		return pidfdPID, true
+	default:
+		return credPID, true
+	}
 }

@@ -126,6 +126,13 @@ verified with `git tag -v`.
 
 ### Fixed
 
+- **A notify message's sender could be forged by a privileged process.**
+  The notify socket took the sender from `SCM_CREDENTIALS`, whose pid a
+  process with `CAP_SYS_ADMIN` may set to the service's main process. It
+  now also asks for `SO_PASSPIDFD` (Linux 6.5+), as systemd does, and a
+  message whose credentials disagree with the kernel's pidfd for the
+  real sender is dropped.
+
 - **`slinitctl status` listed processes that were not the service's.**
   For a service without a cgroup of its own it listed the whole cgroup
   its main process sat in: the daemon's, or for a user instance the
