@@ -188,7 +188,7 @@ slinitctl untrigger trigger-test # reset trigger flag
 
 # Service lifecycle
 slinitctl stop ticker
-slinitctl --force stop ticker    # stop even if pinned started
+slinitctl --force stop ticker    # stop with its dependents (a pin still refuses)
 slinitctl list
 slinitctl start ticker           # marks active (stays running)
 slinitctl --pin start ticker     # start and pin in started state

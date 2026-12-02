@@ -871,9 +871,10 @@ Bring a service up and print its buffered log:
     slinitctl start nginx
     slinitctl catlog nginx
 
-Stop a service even though it is pinned started:
+Stop a service pinned started (**\--force** does not override a pin):
 
-    slinitctl --force stop database
+    slinitctl unpin database
+    slinitctl stop database
 
 Reboot the machine:
 
