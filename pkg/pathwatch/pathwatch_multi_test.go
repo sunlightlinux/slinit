@@ -464,3 +464,62 @@ func TestRearmDropsQueuedEvents(t *testing.T) {
 		t.Fatalf("a write after Rearm did not fire: %d", fired.Load())
 	}
 }
+
+// TestAddWatchIgnoredBeforeRecord: the descriptor inotify_add_watch
+// returns dies, and Run reads its IN_IGNORED, before addWatch records
+// it. Recorded anyway, the spec waited on a watch that could never
+// report, and the path appearing never fired. The kernel watch is
+// removed and its IN_IGNORED dispatched in the window by a hook; the
+// add must ask again and settle on a live watch.
+func TestAddWatchIgnoredBeforeRecord(t *testing.T) {
+	for _, trig := range []Trigger{TriggerExists, TriggerChanged, TriggerDirNotEmpty} {
+		t.Run(trig.String(), func(t *testing.T) {
+			w, err := New(testLogger{t})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				unix.Close(w.fd)
+				unix.Close(w.wakeFd)
+			})
+			buf := make([]byte, 4096)
+			// drain reads and dispatches whatever is queued.
+			drain := func() {
+				for {
+					n, err := readWithPoll(w.fd, w.wakeFd, buf, 200)
+					if err != nil || n == 0 {
+						return
+					}
+					w.dispatch(append([]byte(nil), buf[:n]...))
+				}
+			}
+			adds := 0
+			w.testAfterAdd = func(wd int32) {
+				adds++
+				if adds == 1 {
+					unix.InotifyRmWatch(w.fd, uint32(wd))
+					drain()
+				}
+			}
+			// The parent of a missing path: watched as its ancestor.
+			path := filepath.Join(t.TempDir(), "x")
+			var fired atomic.Int32
+			add(t, w, path, trig, func() { fired.Add(1) })
+			w.testAfterAdd = nil
+			if adds < 2 {
+				t.Fatalf("%d adds: a descriptor ignored before it was recorded was kept", adds)
+			}
+			if trig == TriggerDirNotEmpty {
+				os.Mkdir(path, 0755)
+				drain()
+				os.WriteFile(filepath.Join(path, "job"), nil, 0644)
+			} else {
+				os.WriteFile(path, nil, 0644)
+			}
+			drain()
+			if fired.Load() != 1 {
+				t.Fatalf("fired %d, want 1: the spec kept a dead watch", fired.Load())
+			}
+		})
+	}
+}

@@ -173,6 +173,17 @@ type Watcher struct {
 
 	lastRearm time.Time // last rearmLost pass
 
+	// IN_IGNORED bookkeeping for addWatch: ignoredSeq counts the ones
+	// Run handled, ignored maps a descriptor to the count when it was
+	// last ignored, kept only while an add is in flight (adding > 0).
+	ignoredSeq uint64
+	ignored    map[int32]uint64
+	adding     int
+
+	// testAfterAdd, when set, runs between the kernel add and the
+	// bookkeeping (tests inject an IN_IGNORED there).
+	testAfterAdd func(wd int32)
+
 	quit chan struct{}
 	done chan struct{}
 }
@@ -190,13 +201,14 @@ func New(logger Logger) (*Watcher, error) {
 		return nil, fmt.Errorf("eventfd: %w", err)
 	}
 	return &Watcher{
-		fd:     fd,
-		wakeFd: wakeFd,
-		logger: logger,
-		regs:   make(map[*Registration]struct{}),
-		byWd:   make(map[int32][]*spec),
-		quit:   make(chan struct{}),
-		done:   make(chan struct{}),
+		fd:      fd,
+		wakeFd:  wakeFd,
+		logger:  logger,
+		regs:    make(map[*Registration]struct{}),
+		byWd:    make(map[int32][]*spec),
+		ignored: make(map[int32]uint64),
+		quit:    make(chan struct{}),
+		done:    make(chan struct{}),
 	}, nil
 }
 
@@ -379,13 +391,56 @@ var errRemoved = errors.New("registration removed")
 // addWatch adds an inotify watch on target and records it in *slot.
 // The kernel call is made outside w.mu (it resolves a path, which may
 // block), the bookkeeping under it.
+//
+// The descriptor the kernel returns can die before w.mu is taken: its
+// inode removed, or its last other user dropping it (unlinkLocked). If
+// Run reads that IN_IGNORED in the window, it finds no record of s on
+// the descriptor, and s would keep a watch that can never report
+// again. So every IN_IGNORED Run handles bumps ignoredSeq and is noted
+// in ignored while an add is in flight; an add whose descriptor was
+// ignored after its call began asks the kernel again, which returns a
+// live descriptor or the error for a path that is gone.
 func (w *Watcher) addWatch(s *spec, slot *int32, target string, mask uint32) error {
-	wd, err := unix.InotifyAddWatch(w.fd, target, mask|unix.IN_MASK_ADD)
-	if err != nil {
-		return err
+	for attempt := 0; ; attempt++ {
+		w.mu.Lock()
+		seq := w.ignoredSeq
+		w.adding++
+		w.mu.Unlock()
+
+		wd, err := unix.InotifyAddWatch(w.fd, target, mask|unix.IN_MASK_ADD)
+		if w.testAfterAdd != nil && err == nil {
+			w.testAfterAdd(int32(wd))
+		}
+
+		w.mu.Lock()
+		w.adding--
+		stale := err == nil && w.ignored[int32(wd)] > seq
+		if w.adding == 0 {
+			clear(w.ignored)
+		}
+		if err != nil {
+			w.mu.Unlock()
+			return err
+		}
+		if !stale {
+			err = w.recordWatchLocked(s, slot, wd)
+			w.mu.Unlock()
+			return err
+		}
+		w.mu.Unlock()
+		if attempt >= maxStaleAdds {
+			return fmt.Errorf("inotify_add_watch %q: the watch was removed under every one of %d attempts", target, maxStaleAdds+1)
+		}
 	}
-	w.mu.Lock()
-	defer w.mu.Unlock()
+}
+
+// maxStaleAdds bounds addWatch's retries of a descriptor that died
+// while it was being added.
+const maxStaleAdds = 8
+
+// recordWatchLocked records the live descriptor wd for s's slot.
+// Caller holds w.mu.
+func (w *Watcher) recordWatchLocked(s *spec, slot *int32, wd int) error {
 	if s.reg.removed {
 		if len(w.byWd[int32(wd)]) == 0 {
 			_, _ = unix.InotifyRmWatch(w.fd, uint32(wd))
@@ -804,6 +859,10 @@ func (w *Watcher) dispatch(buf []byte) {
 		// Forget the descriptor in every spec using it, and re-watch
 		// them, which climbs to an ancestor that still exists.
 		if raw.Mask&unix.IN_IGNORED != 0 {
+			w.ignoredSeq++
+			if w.adding > 0 {
+				w.ignored[raw.Wd] = w.ignoredSeq
+			}
 			for _, s := range list {
 				for _, slot := range []*int32{&s.targetWd, &s.dirWd, &s.ancWd} {
 					if *slot == raw.Wd {
