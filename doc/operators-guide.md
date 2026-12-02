@@ -447,6 +447,14 @@ read from one that was not. Without it, ask the bus directly:
 existing `/etc/elogind/logind.conf` is used when slinit's own file is
 absent, so a machine migrating off elogind needs no copying.
 
+Drop-ins work as under systemd: a `*.conf` in `/etc/slinit/logind.conf.d/`
+(or `/run/…`, `/usr/local/lib/…`, `/usr/lib/…`, and the same under
+`elogind/`) is applied after the main file, in file-name order, so a
+package can ship `/usr/lib/slinit/logind.conf.d/50-vendor.conf` and an
+administrator override it by writing the same name under `/etc`, or mask
+it with a symlink to `/dev/null`. `slinit-logind --debug` logs which files
+it read.
+
 A laptop driving an external monitor counts as docked, as under systemd,
 so with the file above closing its lid does nothing:
 `HandleLidSwitchDocked=` (default `ignore`) applies instead.
@@ -474,7 +482,8 @@ laptop that wakes up still idle gets another full `IdleActionSec` first.
 ### Hibernate is offered but does not work here
 
 Take it off the menu in `/etc/slinit/sleep.conf` (elogind's
-`/etc/elogind/sleep.conf` is read when it is absent):
+`/etc/elogind/sleep.conf` is read when it is absent), or in a drop-in
+such as `/etc/slinit/sleep.conf.d/50-no-hibernate.conf`:
 
 ```ini
 [Sleep]

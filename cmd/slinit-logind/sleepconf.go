@@ -40,6 +40,7 @@ type sleepConfig struct {
 	MemorySleepMode    []string
 	HibernateMode      []string
 	HibernateOnACPower bool
+	Sources            []string // the files read, in order (debug log)
 	Warnings           []string
 }
 
@@ -56,22 +57,21 @@ func defaultSleepConfig() sleepConfig {
 	}
 }
 
-// sleepConfigPaths are read like buttonConfigPaths: the first present.
-var sleepConfigPaths = []string{"/etc/slinit/sleep.conf", "/etc/elogind/sleep.conf"}
-
+// loadSleepConfig reads sleep.conf and its drop-ins, as logind.conf
+// (confdirs.go).
 func loadSleepConfig() sleepConfig {
 	c := defaultSleepConfig()
-	for _, p := range sleepConfigPaths {
-		b, err := os.ReadFile(p)
-		if err != nil {
-			continue
-		}
-		c.parse(string(b), p)
-		break
+	files, warnings := readConfFiles(confLayoutFor("sleep.conf"))
+	c.Warnings = append(c.Warnings, warnings...)
+	for _, f := range files {
+		c.parse(f.Data, f.Path)
 	}
+	c.Sources = confPaths(files)
 	return c
 }
 
+// parse reads the [Sleep] section of one file; each later file
+// overrides the keys it sets.
 func (c *sleepConfig) parse(text, path string) {
 	var bc buttonConfig // for its value readers and warnings
 	inSleep := false

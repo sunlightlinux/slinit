@@ -3,10 +3,12 @@ package main
 import (
 	"fmt"
 	"os"
+	"strings"
 )
 
-// Reloading logind.conf and sleep.conf: Manager.Reload and SIGHUP, as
-// systemd-logind re-reads its configuration on SIGHUP.
+// Reloading logind.conf and sleep.conf, drop-ins included (confdirs.go):
+// Manager.Reload and SIGHUP, as systemd-logind re-reads its
+// configuration on SIGHUP.
 //
 // The handlers read the configuration through buttonCfg and sleepConf at
 // every use, so they follow at once. The button watcher and the idle
@@ -25,9 +27,7 @@ func (m *manager) reloadConfig() {
 	defer m.reloadMu.Unlock()
 	buttons := loadButtonConfig()
 	sleep := loadSleepConfig()
-	for _, w := range append(append([]string{}, buttons.Warnings...), sleep.Warnings...) {
-		fmt.Fprintf(os.Stderr, "slinit-logind: %s\n", w)
-	}
+	m.logConfigLoad(buttons, sleep)
 	m.cfgMu.Lock()
 	m.buttons = buttons
 	m.sleepCfg = &sleep
@@ -38,6 +38,25 @@ func (m *manager) reloadConfig() {
 	m.stopWatchers()
 	m.startWatchers()
 	fmt.Fprintln(os.Stderr, "slinit-logind: configuration reloaded")
+}
+
+// logConfigLoad reports one reading of the configuration: every
+// warning, and with --debug the files read, in the order applied, so an
+// operator can see which drop-ins are in force.
+func (m *manager) logConfigLoad(buttons buttonConfig, sleep sleepConfig) {
+	for _, w := range append(append([]string{}, buttons.Warnings...), sleep.Warnings...) {
+		fmt.Fprintf(os.Stderr, "slinit-logind: %s\n", w)
+	}
+	for _, c := range []struct {
+		name    string
+		sources []string
+	}{{"logind.conf", buttons.Sources}, {"sleep.conf", sleep.Sources}} {
+		if len(c.sources) == 0 {
+			m.dbgf("%s: no files, defaults", c.name)
+		} else {
+			m.dbgf("%s: read %s", c.name, strings.Join(c.sources, ", "))
+		}
+	}
 }
 
 // startWatchers starts the button watcher and, when IdleAction= or

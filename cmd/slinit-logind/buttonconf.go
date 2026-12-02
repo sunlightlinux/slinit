@@ -122,7 +122,10 @@ type buttonConfig struct {
 	// makes it follow HandleLidSwitch.
 	explicitExternalPower bool
 
-	// Warnings collects what was wrong with the file so the caller can
+	// Sources are the files read, in the order applied (debug log).
+	Sources []string
+
+	// Warnings collects what was wrong with the files so the caller can
 	// log it. Parsing never fails: a daemon that refuses to start
 	// because of one bad line takes the desktop with it.
 	Warnings []string
@@ -158,32 +161,32 @@ func defaultButtonConfig() buttonConfig {
 	}
 }
 
-// buttonConfigPaths is searched in order, first existing file wins.
-var buttonConfigPaths = []string{
-	"/etc/slinit/logind.conf",
-	"/etc/elogind/logind.conf",
-}
-
-// loadButtonConfig reads the first config file that exists. A missing
-// file is not an error — it means the defaults, which is every handler
-// off.
+// loadButtonConfig reads logind.conf and its drop-ins (confdirs.go). No
+// file at all is not an error — it means the defaults, which is every
+// handler off.
 func loadButtonConfig() buttonConfig {
 	cfg := defaultButtonConfig()
-	for _, path := range buttonConfigPaths {
-		b, err := os.ReadFile(path)
-		if err != nil {
-			continue
-		}
-		cfg.parse(string(b), path)
-		break
+	files, warnings := readConfFiles(confLayoutFor("logind.conf"))
+	cfg.Warnings = append(cfg.Warnings, warnings...)
+	for _, f := range files {
+		cfg.parseFile(f.Data, f.Path)
 	}
+	cfg.finish()
+	cfg.Sources = confPaths(files)
 	return cfg
 }
 
-// parse reads the [Login] section. Keys outside it are ignored, as are
-// unknown keys inside it — logind.conf carries plenty this daemon has no
-// opinion on, and warning about each would bury the warnings that matter.
+// parse reads one logind.conf on its own: parseFile, then finish.
 func (c *buttonConfig) parse(text, path string) {
+	c.parseFile(text, path)
+	c.finish()
+}
+
+// parseFile reads the [Login] section of one file. Keys outside it are
+// ignored, as are unknown keys inside it — logind.conf carries plenty
+// this daemon has no opinion on, and warning about each would bury the
+// warnings that matter.
+func (c *buttonConfig) parseFile(text, path string) {
 	inLogin := false
 	for n, raw := range strings.Split(text, "\n") {
 		line := strings.TrimSpace(raw)
@@ -272,11 +275,16 @@ func (c *buttonConfig) parse(text, path string) {
 			c.KillExcludeUsers = strvAssign(c.KillExcludeUsers, value)
 		}
 	}
+}
 
+// finish applies what depends on the configuration as a whole, once
+// the main file and every drop-in are read.
+func (c *buttonConfig) finish() {
 	// systemd's rule: an unset HandleLidSwitchExternalPower follows
 	// HandleLidSwitch, so configuring the plain one is enough for a
 	// machine that behaves the same on battery and mains. Applied after
-	// the whole file is read, so key order does not matter.
+	// every file is read, so neither key order nor which file sets which
+	// key matters.
 	if c.LidSwitchExternalPower == actionIgnore && c.LidSwitch != actionIgnore &&
 		!c.explicitExternalPower {
 		c.LidSwitchExternalPower = c.LidSwitch

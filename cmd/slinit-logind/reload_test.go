@@ -11,12 +11,9 @@ import (
 // Reload re-reads logind.conf and sleep.conf; it used to answer success
 // and re-read nothing.
 func TestReloadRereadsConfig(t *testing.T) {
-	dir := t.TempDir()
-	login := filepath.Join(dir, "logind.conf")
-	sleep := filepath.Join(dir, "sleep.conf")
-	pb, ps := buttonConfigPaths, sleepConfigPaths
-	buttonConfigPaths, sleepConfigPaths = []string{login}, []string{sleep}
-	t.Cleanup(func() { buttonConfigPaths, sleepConfigPaths = pb, ps })
+	root := fakeConfRoot(t)
+	login := filepath.Join(root, "etc/slinit/logind.conf")
+	sleep := filepath.Join(root, "etc/slinit/sleep.conf")
 	fakeBus(t, map[dbus.Sender]uint32{":1.root": 0, ":1.user": 1000})
 
 	m := &manager{inhibitors: newInhibitRegistry()}

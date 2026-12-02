@@ -13,9 +13,7 @@ import (
 // change what the hardware does with nothing having asked for it — a
 // laptop that starts suspending on lid close after a package update.
 func TestNoConfigMeansEveryHandlerOff(t *testing.T) {
-	prev := buttonConfigPaths
-	buttonConfigPaths = []string{filepath.Join(t.TempDir(), "absent.conf")}
-	t.Cleanup(func() { buttonConfigPaths = prev })
+	fakeConfRoot(t)
 
 	cfg := loadButtonConfig()
 	for name, got := range map[string]buttonAction{
@@ -37,14 +35,8 @@ func TestNoConfigMeansEveryHandlerOff(t *testing.T) {
 
 func writeConf(t *testing.T, body string) buttonConfig {
 	t.Helper()
-	dir := t.TempDir()
-	p := filepath.Join(dir, "logind.conf")
-	if err := os.WriteFile(p, []byte(body), 0644); err != nil {
-		t.Fatal(err)
-	}
-	prev := buttonConfigPaths
-	buttonConfigPaths = []string{p}
-	t.Cleanup(func() { buttonConfigPaths = prev })
+	root := fakeConfRoot(t)
+	writeConfFile(t, root, "etc/slinit/logind.conf", body)
 	return loadButtonConfig()
 }
 
@@ -176,15 +168,9 @@ func TestLidActionPrecedence(t *testing.T) {
 // migrating off elogind keeps its configuration without the operator
 // copying it across.
 func TestFallsBackToElogindConfig(t *testing.T) {
-	dir := t.TempDir()
-	slinitConf := filepath.Join(dir, "slinit-logind.conf")
-	elogindConf := filepath.Join(dir, "elogind-logind.conf")
-	if err := os.WriteFile(elogindConf, []byte("[Login]\nHandleLidSwitch=hibernate\n"), 0644); err != nil {
-		t.Fatal(err)
-	}
-	prev := buttonConfigPaths
-	buttonConfigPaths = []string{slinitConf, elogindConf}
-	t.Cleanup(func() { buttonConfigPaths = prev })
+	root := fakeConfRoot(t)
+	slinitConf := filepath.Join(root, "etc/slinit/logind.conf")
+	writeConfFile(t, root, "etc/elogind/logind.conf", "[Login]\nHandleLidSwitch=hibernate\n")
 
 	if got := loadButtonConfig().LidSwitch; got != actionHibernate {
 		t.Errorf("elogind config not used: LidSwitch = %q", got)

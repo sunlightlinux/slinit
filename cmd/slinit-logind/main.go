@@ -1156,14 +1156,9 @@ func main() {
 	// to decide whether logind already owns the keys.
 	m.buttons = loadButtonConfig()
 	m.enableWallMessages = m.buttons.WallMessages
-	for _, warn := range m.buttons.Warnings {
-		fmt.Fprintf(os.Stderr, "slinit-logind: %s\n", warn)
-	}
 	sc := loadSleepConfig()
 	m.sleepCfg = &sc
-	for _, warn := range sc.Warnings {
-		fmt.Fprintf(os.Stderr, "slinit-logind: %s\n", warn)
-	}
+	m.logConfigLoad(m.buttons, sc)
 
 	if err := conn.Export(m, dbus.ObjectPath(objPath), iface); err != nil {
 		fmt.Fprintf(os.Stderr, "slinit-logind: export: %v\n", err)

@@ -479,6 +479,11 @@ a *boot* there (a *type = internal* is enough), which a user's own
 
 # FILES
 
+*/etc/slinit/logind.conf*, */etc/slinit/sleep.conf*, and their
+*\*.conf.d/* drop-in directories (also under */run*, */usr/local/lib*,
+*/usr/lib*, and elogind's namespace)
+:   The configuration; see **CONFIGURATION** and **sleep.conf**.
+
 */run/slinit-logind/sessions/*<id>*.json*
 :   One record per session; a superset of what the wire exposes.
 
@@ -588,7 +593,9 @@ hibernation and a wake alarm.
 
 Read at start-up from the first of */etc/slinit/sleep.conf* and
 */etc/elogind/sleep.conf* that exists, **[Sleep]** section, in systemd's
-format (since 4.6.0):
+format (since 4.6.0), then from the *sleep.conf.d/\*.conf* drop-ins in the
+same directories and order as *logind.conf.d* (see **CONFIGURATION**).
+Re-read with *logind.conf*.
 
 **AllowSuspend**=, **AllowHibernation**=, **AllowHybridSleep**=,
 **AllowSuspendThenHibernate**=
@@ -696,7 +703,7 @@ list-inhibitors** shows every lock.
 # CONFIGURATION
 
 Read at start-up, and again on *SIGHUP* or the manager's *Reload*
-method (since 4.6.0; root only), from the first file that exists:
+method (since 4.6.0; root only). The main file is the first of these that exists:
 
 */etc/slinit/logind.conf*
 :   slinit's own.
@@ -704,6 +711,30 @@ method (since 4.6.0; root only), from the first file that exists:
 */etc/elogind/logind.conf*
 :   read when the above is absent, so a machine migrating off elogind
     keeps its settings without the operator copying them.
+
+Then the drop-ins, as systemd reads them: every *\*.conf* file in a
+*logind.conf.d/* directory under, highest priority first,
+
+    /etc/slinit/      /etc/elogind/
+    /run/slinit/      /run/elogind/
+    /usr/local/lib/slinit/  /usr/local/lib/elogind/
+    /usr/lib/slinit/  /usr/lib/elogind/
+
+(read row by row, left to right). A drop-in hides a file of the same
+name in every directory below it, so an administrator's
+*/etc/slinit/logind.conf.d/50-lid.conf* replaces a vendor's
+*/usr/lib/slinit/logind.conf.d/50-lid.conf*; a drop-in that is a
+symbolic link to */dev/null* masks the name. The drop-ins left are
+applied after the main file in the order of their file names,
+whichever directory each came from, and a key set again later wins.
+Drop-ins apply with or without a main file. elogind's directories are
+read too, so the drop-ins an elogind package or its administrator
+installed keep applying, as its main file does. Hidden files, other
+suffixes and anything but a regular file are skipped; a file or
+directory that exists and cannot be read (or a file over 1 MiB) is
+reported on stderr, never skipped in silence. With **--debug** the
+files read are logged in the order applied. Before drop-ins were read,
+a *logind.conf.d* file was ignored without a word.
 
 The format is systemd's *logind.conf*: an INI file whose **[Login]**
 section holds the keys. Keys outside that section are ignored, as are

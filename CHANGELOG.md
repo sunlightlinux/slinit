@@ -58,6 +58,16 @@ verified with `git tag -v`.
 - **`slinitctl list-sockets`**, systemctl's: the `socket-listen`
   listeners of the loaded services with the service each is passed to
   and its state.
+- **slinit-logind reads `logind.conf.d/` and `sleep.conf.d/` drop-ins.**
+  Only the main file was read, so a `logind.conf.d/*.conf` override
+  (`HandleLidSwitch=`, `KillUserProcesses=`, …) was silently ignored.
+  The drop-ins are read as systemd reads them — `*.conf` under `/etc`,
+  `/run`, `/usr/local/lib` and `/usr/lib`, for slinit's namespace and
+  elogind's; a same-named file in a higher directory hides lower ones, a
+  symlink to `/dev/null` masks; applied after the main file in file-name
+  order — at start-up, on `SIGHUP` and on `Reload`. The main file is
+  looked up as before. An existing file that cannot be read is now
+  reported instead of skipped.
 
 ### Fixed
 
