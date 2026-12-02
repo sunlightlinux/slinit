@@ -372,6 +372,16 @@ the service's process group, systemctl's *\--kill-whom=all*;
     starts are one slinit service. Read from **show**; a path holding
     " /" is listed in pieces. Human oriented, like **status**.
 
+**whoami** [*pid*...]
+:   The service each process belongs to, a name per line (since
+    4.14.0); with no *pid*, slinitctl's own, so a script can ask which
+    service runs it. **systemctl whoami**. A service with a cgroup of its
+    own (*ControlGroup* in **show**) owns every process in it, the
+    deepest such cgroup winning; a process outside them belongs to the
+    service whose main process it is or descends from. A *pid* that
+    belongs to no service is an error (exit 1), after the names of the
+    others.
+
 **status** [**-l** | **\--long** | **\--full**] [*service*...]
 :   With no *service*, the system's overview, as **systemctl status**
     begins: the state **is-system-running** answers, the services that

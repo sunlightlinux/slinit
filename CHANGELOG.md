@@ -26,6 +26,9 @@ verified with `git tag -v`.
 
 ### Added
 
+- **`slinitctl whoami [PID...]`**, systemctl's: the service each
+  process belongs to (by its cgroup, or as the main process or one of
+  its descendants); with no PID, slinitctl's own.
 - **`slinitctl list-paths`**, systemctl's: every `start-on-path-*` watch
   of the loaded services (a `.path` unit's, too), with the condition in
   systemd's names, the service and its state.

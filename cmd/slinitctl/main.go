@@ -371,6 +371,8 @@ doneFlags:
 		err = cmdListSockets(conn)
 	case "list-paths":
 		err = cmdListPaths(conn)
+	case "whoami":
+		err = cmdWhoami(conn, cmdArgs)
 	case "list-timers":
 		err = cmdListTimers(conn, time.Now(), userMode || (!systemMode && os.Getuid() != 0))
 	case "run":
@@ -761,6 +763,7 @@ Commands:
   list-timers              Loaded services started on a calendar, by next run
   list-sockets             The socket-listen listeners of loaded services
   list-paths               The start-on-path-* watches of loaded services
+  whoami [PID...]          The service each process belongs to (default: slinitctl's own)
   start <service>...       Start services (marks active)
   run [flags] -- CMD [ARGS...]
                            Start CMD as a transient one-shot service (systemd-run)
@@ -1054,7 +1057,7 @@ var commands = map[string]cmdArity{
 	"clean":         {min: 1, max: -1, usage: "Usage: slinitctl clean [--what=KIND[,KIND...]] <service>..."},
 	"is-older-than": {min: 2, max: 2, usage: "Usage: slinitctl is-older-than <file-a> <file-b>"},
 
-	"list": noArgs, "ls": noArgs, "is-system-running": scriptNoArgs,
+	"list": noArgs, "ls": noArgs, "is-system-running": scriptNoArgs, "whoami": noArgs,
 	"reload-all": noArgs, "start-all": noArgs,
 	"log-level":      {max: 1, usage: "Usage: slinitctl log-level [debug|info|notice|warn|error]"},
 	"active-profile": noArgs, "list-profiles": noArgs, "getallenv-global": noArgs,

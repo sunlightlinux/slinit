@@ -126,6 +126,7 @@ _slinitctl() {
         'unsetenv-global:Remove global environment variable'
         'untrigger:Reset trigger state'
         'wake:Start without marking active'
+        'whoami:The service each process belongs to (default\: slinitctls own)'
     )
 
     global_opts=(
