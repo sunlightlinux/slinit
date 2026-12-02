@@ -32,7 +32,7 @@ func TestOpenPTY(t *testing.T) {
 }
 
 func TestVirtualTTY_CreateAndClose(t *testing.T) {
-	tmpDir := t.TempDir()
+	tmpDir := vttyDir(t)
 
 	vt, slavePath, err := OpenVirtualTTY("test-svc", 1024, tmpDir)
 	if err != nil {
@@ -62,7 +62,7 @@ func TestVirtualTTY_CreateAndClose(t *testing.T) {
 }
 
 func TestVirtualTTY_RingBuffer(t *testing.T) {
-	tmpDir := t.TempDir()
+	tmpDir := vttyDir(t)
 
 	vt, slavePath, err := OpenVirtualTTY("ring-svc", 32, tmpDir)
 	if err != nil {
@@ -98,7 +98,7 @@ func TestVirtualTTY_RingBuffer(t *testing.T) {
 }
 
 func TestVirtualTTY_RingBufferOverflow(t *testing.T) {
-	tmpDir := t.TempDir()
+	tmpDir := vttyDir(t)
 
 	// Small ring buffer
 	vt, slavePath, err := OpenVirtualTTY("overflow-svc", 16, tmpDir)
@@ -138,7 +138,7 @@ func waitFor(timeout time.Duration, cond func() bool) bool {
 }
 
 func TestVirtualTTY_ClientAttach(t *testing.T) {
-	tmpDir := t.TempDir()
+	tmpDir := vttyDir(t)
 
 	vt, slavePath, err := OpenVirtualTTY("attach-svc", 4096, tmpDir)
 	if err != nil {
@@ -201,7 +201,7 @@ func TestVirtualTTY_ClientAttach(t *testing.T) {
 }
 
 func TestVirtualTTY_ClientInput(t *testing.T) {
-	tmpDir := t.TempDir()
+	tmpDir := vttyDir(t)
 
 	vt, slavePath, err := OpenVirtualTTY("input-svc", 4096, tmpDir)
 	if err != nil {
@@ -241,7 +241,7 @@ func TestVirtualTTY_ClientInput(t *testing.T) {
 }
 
 func TestVirtualTTY_MultipleClients(t *testing.T) {
-	tmpDir := t.TempDir()
+	tmpDir := vttyDir(t)
 
 	vt, _, err := OpenVirtualTTY("multi-svc", 4096, tmpDir)
 	if err != nil {
@@ -347,7 +347,7 @@ func TestVirtualTTY_WedgedClientDoesNotStallThePump(t *testing.T) {
 	vttyWriteDeadline = 200 * time.Millisecond
 	defer func() { vttyWriteDeadline = restore }()
 
-	tmpDir := t.TempDir()
+	tmpDir := vttyDir(t)
 	vt, slavePath, err := OpenVirtualTTY("wedge-svc", 4096, tmpDir)
 	if err != nil {
 		t.Fatalf("OpenVirtualTTY failed: %v", err)
@@ -427,7 +427,7 @@ func waitForClients(t *testing.T, vt *VirtualTTY, want int) {
 // old reader then took the new terminal's output, and it was lost. Close
 // and reopen back to back is exactly that reuse, so this loops on it.
 func TestVirtualTTYCloseDoesNotStealNextPTY(t *testing.T) {
-	dir := t.TempDir()
+	dir := vttyDir(t)
 	for i := 0; i < 300; i++ {
 		old, _, err := OpenVirtualTTY("steal-old", 4096, dir)
 		if err != nil {
@@ -501,7 +501,7 @@ func TestVirtualTTY_ScrollbackTimeoutDoesNotHangAccept(t *testing.T) {
 	// Scrollback far larger than any unix socket buffer, so a client that
 	// never reads makes the scrollback write time out.
 	const size = 4 << 20
-	vt, _, err := OpenVirtualTTY("scrollback-hang-svc", size, t.TempDir())
+	vt, _, err := OpenVirtualTTY("scrollback-hang-svc", size, vttyDir(t))
 	if err != nil {
 		t.Fatalf("OpenVirtualTTY failed: %v", err)
 	}
@@ -548,4 +548,19 @@ func TestVirtualTTY_ScrollbackTimeoutDoesNotHangAccept(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("Close did not return")
 	}
+}
+
+// vttyDir is a socket directory for a virtual-TTY test. A unix socket
+// path is limited to 108 bytes, and t.TempDir() under a long TMPDIR (go
+// test points it at GOTMPDIR) put a service's socket past it: "bind:
+// invalid argument", a failure of the test's machine, not of slinit. A
+// short directory under /tmp keeps the path well inside the limit.
+func vttyDir(t *testing.T) string {
+	t.Helper()
+	d, err := os.MkdirTemp("/tmp", "vt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(d) })
+	return d
 }
