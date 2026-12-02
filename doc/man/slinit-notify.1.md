@@ -36,8 +36,13 @@ while serve_one; do slinit-notify WATCHDOG=1; done
 :   A status line (**STATUS=**), which slinit logs.
 
 **--reloading**, **--stopping**
-:   **RELOADING=1**, **STOPPING=1**. Sent as given; slinit does not act
-    on them yet.
+:   **RELOADING=1**, with **MONOTONIC_USEC=** the current
+    *CLOCK_MONOTONIC* time as **systemd-notify** sends it, and
+    **STOPPING=1**. With **reload-notify** (*Type=notify-reload*), a
+    **RELOADING=1** stamped no earlier than the reload signal, then
+    **\--ready**, ends the reload **slinitctl reload-signal** waits for
+    (since 4.6.0); **STOPPING=1** is parsed and has no effect (see
+    *doc/sd-notify.md*).
 
 **--pid**[=*PID*]
 :   **MAINPID=**: the parent's pid by default, or *PID*, *parent* or

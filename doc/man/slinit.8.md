@@ -115,7 +115,9 @@ long options may be written with one or two leading dashes.
 
 **\--conf-dir** *dirs*
 :   Override the default conf.d overlay directories
-    (*/etc/slinit.conf.d* in system mode). Comma-separated; the
+    (*/etc/slinit.conf.d*, which a user instance reads too, so a
+    user instance that should not take the system's overlays passes
+    **\--conf-dir**=*none* or its own directory). Comma-separated; the
     literal `none` disables overlays entirely.
 
 **-p** *path*, **\--socket-path** *path*
