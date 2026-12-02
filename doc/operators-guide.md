@@ -61,7 +61,12 @@ column](#reading-the-state-column).
 | `systemctl start X` | `slinitctl start X` | blocks until the service settles; `slinitctl --no-wait start X` (or `start --no-wait X`) returns immediately |
 | `systemctl stop X` | `slinitctl stop X` | blocks until it has stopped; `slinitctl --no-wait stop X` returns immediately; hard dependents stop too |
 | `systemctl restart X` | `slinitctl restart X` | |
-| `systemctl status X` | `slinitctl status X` | |
+| `systemctl status X` | `slinitctl status X` | the processes (the cgroup's, or the main process's tree without one), the last journal or buffered lines |
+| `systemctl status` | `slinitctl status` | no service: the system's state, failed services, how many run, the boot's duration |
+| `systemctl edit X` / `edit --full X` | `slinitctl edit --overlay X` / `edit X` | the edit is parsed before it is installed; `--overlay` writes `/etc/slinit.conf.d/X` on top of the description |
+| `systemctl revert X` | `slinitctl revert X` | removes that overlay |
+| `systemctl log-level [LEVEL]` | `slinitctl log-level [LEVEL]` | PID 1's level, changed without a reboot |
+| `systemctl list-sockets` | `slinitctl list-sockets` | the `socket-listen` listeners and their services |
 | `systemctl cat X` | `slinitctl cat X` | the file, its overrides and drop-ins, and for a systemd unit what it reads as |
 | `systemctl show X` | `slinitctl show X` | dumps effective config as `Key=Value`; `-p Key,Key`, `--value` and `-P Key` as systemctl's, for scripts |
 | `systemctl clean X` | `slinitctl clean X` | `--what=` as systemd's; the service must be stopped |
@@ -88,7 +93,8 @@ column](#reading-the-state-column).
 | `systemd-analyze plot` | `slinitctl analyze plot` | SVG timeline on stdout; redirect it to a file |
 | `systemctl poweroff` / `reboot` | `slinitctl poweroff` / `reboot` | or `slinitctl shutdown <type>` |
 | `systemctl set-property --runtime X MemoryMax=1G` | `slinitctl set-property X MemoryMax=1G` | runtime only, for a service with a slice or cgroup; put it in the description to keep it |
-| `systemd-run -p MemoryMax=1G --unit=x CMD` | `slinitctl run -p MemoryMax=1G --unit=x -- CMD` | systemd's property names are mapped; slinit's own keys work too |
+| `systemd-run -p MemoryMax=1G --unit=x CMD` | `slinitctl run -p MemoryMax=1G --unit=x -- CMD` | systemd's property names are mapped; slinit's own keys work too; `--working-directory`, `--same-dir`, `--uid`/`--gid` |
+| `systemd-run --on-calendar=SPEC CMD` | `slinitctl run --on-calendar SPEC -- CMD` | loads a transient service that its `start-on-calendar` runs |
 | `systemctl soft-reboot` | `slinitctl softreboot` | |
 | `systemctl suspend` / `hibernate` / `hybrid-sleep` | the same | through slinit-logind when it runs, so inhibitors and `PrepareForSleep` apply; `-i` to ignore block inhibitors, as root needs for one held by someone else |
 | `loginctl poweroff` / `reboot` / `suspend` | `slinit-loginctl` the same | the `slinit-loginctl` package links it as `loginctl` (it conflicts with elogind's); `--check-inhibitors=`, `--when=+10m` schedules a poweroff or reboot through PID 1 |
