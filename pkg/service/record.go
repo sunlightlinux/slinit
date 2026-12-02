@@ -3223,7 +3223,16 @@ var removeCgroupTreeFunc = process.RemoveCgroupTree
 // other service in it (kill-mode = control-group SIGKILLed sshd and the
 // gettys; delegate = yes chowned the common ancestor to the service user).
 func (sr *ServiceRecord) OwnCgroupPath() string {
-	if sr.cgroupPath == "" && sr.slice == "" {
+	if sr.cgroupPath != "" {
+		return sr.cgroupPath
+	}
+	if sr.slice == "" {
+		return ""
+	}
+	// A slice with nowhere to go (a user instance without a delegated
+	// cgroup) is no cgroup of the service's own: answering the shared
+	// one here would have a stop kill and remove the instance's cgroup.
+	if _, ok := sr.services.SliceRoot(); !ok {
 		return ""
 	}
 	return sr.EffectiveCgroupPath()
@@ -3254,7 +3263,9 @@ func (sr *ServiceRecord) EffectiveCgroupPath() string {
 		return sr.cgroupPath
 	}
 	if sr.slice != "" {
-		return "/sys/fs/cgroup/" + sr.slice + "/" + sr.serviceName
+		if root, ok := sr.services.SliceRoot(); ok {
+			return root + "/" + sr.slice + "/" + sr.serviceName
+		}
 	}
 	return sr.services.DefaultCgroupPath()
 }

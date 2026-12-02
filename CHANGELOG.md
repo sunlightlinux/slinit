@@ -177,6 +177,14 @@ verified with `git tag -v`.
 
 ### Fixed
 
+- **A user instance's slices went to the system's cgroup root.**
+  `slice = session.slice` (and a user unit's `Slice=`) made
+  `/sys/fs/cgroup/session.slice/NAME`, which a user cannot create: the
+  start warned every time and the service ran without its cgroup. A user
+  instance now makes slices under its own cgroup when it was delegated
+  (moving itself into `init.scope` first, as systemd --user does), and
+  otherwise ignores them, saying so once at start.
+
 - **Shell completion knew a third of the commands.** The completion
   scripts were hand-written twice (built into `slinitctl completion` and
   again in `completions/`), had fallen behind (`run`, `edit`, `freeze`,

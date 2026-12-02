@@ -257,6 +257,13 @@ type ServiceSet struct {
 
 	// Default cgroup base path (from --cgroup-path/-b)
 	defaultCgroupPath string
+	// sliceRoot is the cgroup a slice setting is made under:
+	// /sys/fs/cgroup for the system instance (the zero value), the
+	// instance's own delegated cgroup for a user one, as systemd --user
+	// makes its slices under user@UID.service. slicesOff: a user instance
+	// with no cgroup it may write, whose services stay in its own.
+	sliceRoot string
+	slicesOff bool
 
 	// Default CPU affinity (from --cpu-affinity/-a)
 	defaultCPUAffinity []uint
@@ -1391,8 +1398,26 @@ func (ss *ServiceSet) RemoveSharedLogMux(loggerName string) {
 	}
 }
 
-func (ss *ServiceSet) SetDefaultCgroupPath(p string)     { ss.defaultCgroupPath = p }
-func (ss *ServiceSet) DefaultCgroupPath() string         { return ss.defaultCgroupPath }
+func (ss *ServiceSet) SetDefaultCgroupPath(p string) { ss.defaultCgroupPath = p }
+func (ss *ServiceSet) DefaultCgroupPath() string     { return ss.defaultCgroupPath }
+
+// SetSliceRoot sets the cgroup slices are made under; "" turns slices
+// off (a user instance with no delegated cgroup). Set once at start.
+func (ss *ServiceSet) SetSliceRoot(p string) {
+	ss.sliceRoot, ss.slicesOff = p, p == ""
+}
+
+// SliceRoot is where a slice setting puts a service's cgroup; false when
+// slices are off.
+func (ss *ServiceSet) SliceRoot() (string, bool) {
+	if ss.slicesOff {
+		return "", false
+	}
+	if ss.sliceRoot == "" {
+		return "/sys/fs/cgroup", true
+	}
+	return ss.sliceRoot, true
+}
 func (ss *ServiceSet) SetDefaultCPUAffinity(cpus []uint) { ss.defaultCPUAffinity = cpus }
 func (ss *ServiceSet) DefaultCPUAffinity() []uint        { return ss.defaultCPUAffinity }
 func (ss *ServiceSet) SetRunnerPath(p string)            { ss.runnerPath = p }

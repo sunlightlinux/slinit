@@ -2382,7 +2382,9 @@ kernel stacks filters and takes the most restrictive result.
     (`system.slice/database.slice`), where systemd encodes nesting in the
     name with dashes; **slinit-systemd-convert**(8) and the direct unit
     loader translate `Slice=user-1000.slice` into
-    `user.slice/user-1000.slice` for you.
+    `user.slice/user-1000.slice` for you. In a user instance the slice
+    is made under the instance's own cgroup when that was delegated to
+    it, and ignored otherwise (see *User instances* in **slinit**(8)).
 
 **delegate**=*yes*|*no*|*controller* [*controller*...] (since 2.6.0)
 :   Hand this service's own cgroup subtree to the service, so a payload

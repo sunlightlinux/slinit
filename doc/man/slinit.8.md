@@ -785,6 +785,17 @@ The unit is translated as the user manager translates it:
 - **WantedBy=default.target** is the user instance's boot service, as
   **WantedBy=multi-user.target** is the system's:
   **slinitctl \--user enable** *NAME* adds it there.
+- **Slice=** (and a native **slice**) is made under the instance's own
+  cgroup, as **systemd \--user** makes *session.slice* and *app.slice*
+  under *user@UID.service* (since 4.14.0; before, a user instance tried
+  */sys/fs/cgroup/session.slice*, was refused, and warned at every
+  start). That needs the cgroup delegated to the user: the system's
+  **user-manager** service for **slinit-logind**(8) with **delegate =
+  yes**, or **systemd-run \--user \--scope -p Delegate=yes**. The
+  instance then moves itself into an *init.scope* child, which cgroup v2
+  requires of a cgroup whose children get controllers. Without a
+  delegated cgroup it says so once at start, slices are ignored, and its
+  services run in its own cgroup, none of them with one of its own.
 
 ## RUNNING AS SYSTEM MANAGER / PID 1
 
