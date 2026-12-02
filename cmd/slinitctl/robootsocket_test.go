@@ -1,8 +1,12 @@
 package main
 
 import (
+	"fmt"
 	"os"
+	"strings"
 	"testing"
+
+	"github.com/sunlightlinux/slinit/pkg/control"
 )
 
 // A non-root boot-time report goes to the system manager's read-only
@@ -53,5 +57,18 @@ func TestReadOnlyBootSocket(t *testing.T) {
 	t.Setenv("SLINIT_SOCKET_PATH", "/tmp/y")
 	if got, _ := readOnlyBootSocket("boot-time", nil, "", false, false); got != "" {
 		t.Errorf("SLINIT_SOCKET_PATH set: got %q, want the env's socket", got)
+	}
+}
+
+// An older system manager's read-only socket refuses the list: the
+// error says why instead of "unexpected reply: 52".
+func TestReadOnlyRefusalExplained(t *testing.T) {
+	got := readOnlyRefusal(fmt.Errorf("unexpected reply: %d", control.RplyBadReq), "list").Error()
+	if !strings.Contains(got, "older than this slinitctl") || !strings.Contains(got, "list") {
+		t.Errorf("got %q", got)
+	}
+	other := fmt.Errorf("unexpected reply: 99")
+	if readOnlyRefusal(other, "list") != other {
+		t.Error("another error was rewritten")
 	}
 }

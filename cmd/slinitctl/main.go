@@ -713,8 +713,23 @@ doneFlags:
 		if errors.As(err, &ue) {
 			usageFatal("Error: %v", err)
 		}
+		if sockPath == control.ReadOnlySocketPath(defaultSystemSocket) {
+			err = readOnlyRefusal(err, command)
+		}
 		fatal("Error: %v", err)
 	}
+}
+
+// readOnlyRefusal explains a refusal from the read-only socket: a
+// system manager older than this slinitctl answers fewer commands there
+// (the service list only since 4.14.0) and replies BADREQ to the rest,
+// which read "unexpected reply: 52".
+func readOnlyRefusal(err error, command string) error {
+	if !strings.Contains(err.Error(), fmt.Sprintf("unexpected reply: %d", control.RplyBadReq)) {
+		return err
+	}
+	return fmt.Errorf("the system manager does not answer %s over its read-only socket (%s): it is older than this slinitctl; run it as root",
+		command, control.ReadOnlySocketPath(defaultSystemSocket))
 }
 
 func printUsage(w io.Writer) {
