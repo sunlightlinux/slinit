@@ -273,3 +273,26 @@ func TestUpholdsLeavesAMarkedDownServiceAlone(t *testing.T) {
 		t.Errorf("h %v, marked down %v: upholds overrode the down marker", st, h.Record().IsMarkedDown())
 	}
 }
+
+// conflicts names an alias of the other service (Conflicts=dbus.service,
+// dbus loading dbus-broker): it reaches that service, both ways.
+func TestConflictsThroughAnAlias(t *testing.T) {
+	set, _ := newTestSet()
+	a, x := sleeper(set, "a"), sleeper(set, "x")
+	set.RegisterAlias("x-alias", x)
+	a.SetConflicts([]string{"x-alias"})
+	defer func() {
+		set.StopService(a)
+		set.StopService(x)
+	}()
+	set.StartService(x)
+	waitState(t, x, StateStarted, 3*time.Second)
+	set.StartService(a)
+	if got := waitState(t, x, StateStopped, 3*time.Second); got != StateStopped {
+		t.Fatalf("x is %v after a, which conflicts with its alias, started", got)
+	}
+	set.StartService(x)
+	if got := waitState(t, a, StateStopped, 3*time.Second); got != StateStopped {
+		t.Fatalf("a is %v after x started", got)
+	}
+}

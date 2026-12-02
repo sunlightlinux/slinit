@@ -357,3 +357,18 @@ func TestPropagatesStopSparesAHardDependentOnARestart(t *testing.T) {
 		t.Errorf("m %v after x's restart when x names it, %v when it does not", end[true], end[false])
 	}
 }
+
+// stop-propagated-from naming an alias of x reaches x's stop.
+func TestStopPropagatedFromAnAlias(t *testing.T) {
+	set, _ := newTestSet()
+	x, z := sleeper(set, "x"), sleeper(set, "z")
+	set.RegisterAlias("x-alias", x)
+	z.SetStopPropagation(nil, []string{"x-alias"})
+	t.Cleanup(func() { set.StopService(x); set.StopService(z) })
+	for _, s := range []Service{x, z} {
+		set.StartService(s)
+		waitState(t, s, StateStarted, 3*time.Second)
+	}
+	set.StopService(x)
+	wantStopped(t, "x stopped, named by its alias", z)
+}
