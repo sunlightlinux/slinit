@@ -1638,7 +1638,15 @@ func cmdIsEnabled(dirs []string, from, name string) int {
 	// No native description: a systemd unit the daemon would load for
 	// the name is enabled as a native one is, by the link enable makes
 	// (from boot). It used to be "not found" although enable worked.
-	if isEnabledUnitDirs != nil && findSystemdUnit(name, isEnabledUnitDirs()) {
+	found, masked := false, false
+	if isEnabledUnitDirs != nil {
+		found, masked = findSystemdUnit(name, isEnabledUnitDirs())
+	}
+	if masked {
+		say("masked") // as systemctl, exit 1
+		return 1
+	}
+	if found {
 		link, _, err := offlineLinkPathIn(dirs, "", from, name)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "slinitctl: is-enabled %s: %v\n", name, err)
@@ -1660,18 +1668,26 @@ func cmdIsEnabled(dirs []string, from, name string) int {
 var isEnabledUnitDirs func() []string
 
 // findSystemdUnit reports whether a unit for the service name exists in
-// dirs, a regular file or a link to one, as the loader's fallback finds.
-func findSystemdUnit(name string, dirs []string) bool {
+// dirs, as the loader's fallback finds it: the first directory holding
+// the name decides, and a mask there (a link to /dev/null, or an empty
+// file, systemctl mask's two forms) is masked, not a unit further down.
+func findSystemdUnit(name string, dirs []string) (found, masked bool) {
 	unit := name
 	if !strings.HasSuffix(unit, ".service") {
 		unit += ".service"
 	}
 	for _, d := range dirs {
-		if fi, err := os.Stat(filepath.Join(d, unit)); err == nil && fi.Mode().IsRegular() {
-			return true
+		p := filepath.Join(d, unit)
+		if _, err := os.Lstat(p); err != nil {
+			continue
 		}
+		if config.SystemdUnitMasked(p) {
+			return false, true
+		}
+		fi, err := os.Stat(p)
+		return err == nil && fi.Mode().IsRegular(), false
 	}
-	return false
+	return false, false
 }
 
 // offlineLinkPathIn is offlineLinkPath for a service found in svcDir
@@ -4240,6 +4256,12 @@ func editDescriptionPath(conn net.Conn, name string) (string, error) {
 	}
 	if dir == "" {
 		return "", fmt.Errorf("edit: %s has no description file (not loaded from disk)", name)
+	}
+	// The file is named after the service, not after the name typed: an
+	// alias (dbus for dbus-broker) answers with the service's handle, and
+	// looking for dbus.service in its directory could open another unit.
+	if real := queryHandleName(conn, handle); real != "" {
+		name = real
 	}
 	cands := []string{name}
 	if i := strings.IndexByte(name, '@'); i >= 0 {
@@ -7404,4 +7426,21 @@ func importedVars(names []string, environ []string) []string {
 		}
 	}
 	return out
+}
+
+// queryHandleName is the name of the service a handle stands for, ""
+// when the daemon does not say.
+func queryHandleName(conn net.Conn, handle uint32) string {
+	if err := control.WritePacket(conn, control.CmdQueryServiceName, control.EncodeHandle(handle)); err != nil {
+		return ""
+	}
+	rply, payload, err := readReply(conn)
+	if err != nil || rply != control.RplyServiceName {
+		return ""
+	}
+	n, _, err := control.DecodeServiceName(payload)
+	if err != nil {
+		return ""
+	}
+	return n
 }

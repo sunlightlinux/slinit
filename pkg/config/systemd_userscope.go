@@ -75,6 +75,7 @@ func userWorkingDir(cfg *SystemdConfig) []SystemdWarning {
 	switch cfg.workingDir {
 	case "~", "-~":
 		if home == "" {
+			cfg.workingDir = ""
 			return []SystemdWarning{{"WARN", "WorkingDirectory=~: this user instance knows no home directory; left out"}}
 		}
 		// "-": a missing directory is no error (systemd ignores it).

@@ -53,17 +53,26 @@ func userSliceRoot(cgroupFile, cgroupRoot string, pid, uid int) (string, error) 
 	}
 	root := filepath.Join(cgroupRoot, own)
 	if filepath.Base(root) == "init.scope" {
-		return "", fmt.Errorf("%s is another manager's init.scope", root)
-	}
-	for _, p := range []string{root, filepath.Join(root, "cgroup.procs"), filepath.Join(root, "cgroup.subtree_control")} {
-		fi, err := os.Stat(p)
-		if err != nil {
+		// Started into the init.scope of a delegated cgroup (the
+		// service's delegate-subgroup = init.scope, as systemd's
+		// user@.service does): the parent is the instance's, provided
+		// the instance is alone in it. Another process there is the
+		// manager whose init.scope this is - an instance started from
+		// inside another one - whose slices are not this one's.
+		parent := filepath.Dir(root)
+		if err := ownedBy(parent, uid); err != nil {
 			return "", err
 		}
-		st, ok := fi.Sys().(*syscall.Stat_t)
-		if !ok || int(st.Uid) != uid {
-			return "", fmt.Errorf("%s is not delegated to uid %d", p, uid)
+		if b, err := os.ReadFile(filepath.Join(root, "cgroup.procs")); err != nil {
+			return "", err
+		} else if f := strings.Fields(string(b)); len(f) != 1 || f[0] != strconv.Itoa(pid) {
+			return "", fmt.Errorf("%s is another manager's init.scope", root)
 		}
+		enableDelegatedControllers(parent)
+		return parent, nil
+	}
+	if err := ownedBy(root, uid); err != nil {
+		return "", err
 	}
 	scope := filepath.Join(root, "init.scope")
 	if err := os.Mkdir(scope, 0o755); err != nil && !errors.Is(err, os.ErrExist) {
@@ -87,18 +96,42 @@ func userSliceRoot(cgroupFile, cgroupRoot string, pid, uid int) (string, error) 
 // enableDelegatedControllers hands the controllers the instance's cgroup
 // has (cgroup.controllers) down to its children, so a slice's limits
 // apply. Best effort, one at a time: a controller the kernel refuses
-// here leaves the others.
+// here (EBUSY while another process is still in the cgroup itself)
+// leaves the others, and is named in the log.
 func enableDelegatedControllers(root string) {
 	b, err := os.ReadFile(filepath.Join(root, "cgroup.controllers"))
 	if err != nil {
 		return
 	}
+	var refused []string
 	for _, c := range strings.Fields(string(b)) {
 		f, err := os.OpenFile(filepath.Join(root, "cgroup.subtree_control"), os.O_WRONLY, 0)
 		if err != nil {
-			return
+			refused = append(refused, c)
+			continue
 		}
-		f.WriteString("+" + c)
+		if _, werr := f.WriteString("+" + c); werr != nil {
+			refused = append(refused, c+" ("+werr.Error()+")")
+		}
 		f.Close()
 	}
+	if len(refused) > 0 {
+		fmt.Fprintf(os.Stderr, "slinit: controllers not handed to the slices: %s; their limits will not apply\n", strings.Join(refused, ", "))
+	}
+}
+
+// ownedBy checks what delegation leaves: the cgroup directory, its
+// cgroup.procs and its cgroup.subtree_control owned by uid.
+func ownedBy(dir string, uid int) error {
+	for _, p := range []string{dir, filepath.Join(dir, "cgroup.procs"), filepath.Join(dir, "cgroup.subtree_control")} {
+		fi, err := os.Stat(p)
+		if err != nil {
+			return err
+		}
+		st, ok := fi.Sys().(*syscall.Stat_t)
+		if !ok || int(st.Uid) != uid {
+			return fmt.Errorf("%s is not delegated to uid %d", p, uid)
+		}
+	}
+	return nil
 }

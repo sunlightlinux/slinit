@@ -67,6 +67,12 @@ func cmdEdit(conn net.Conn, args []string) error {
 		svcPath = real
 	}
 	target, validate := svcPath, descriptionValidator(name, svcPath)
+	if overlay && strings.HasSuffix(svcPath, ".service") {
+		// The loader applies /etc/slinit.conf.d overlays to slinit
+		// descriptions only; one for a systemd unit would be installed
+		// and change nothing.
+		return usagef("edit --overlay: %s is a systemd unit; put the change in a drop-in, %s.d/override.conf, or edit the unit", svcPath, svcPath)
+	}
 	if overlay {
 		target, validate = filepath.Join(overlayDir, name), overlayValidator(name, svcPath)
 	}

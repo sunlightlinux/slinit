@@ -67,7 +67,7 @@ func TestUserSliceRootRefuses(t *testing.T) {
 		uid int
 	}{
 		"root's instance":            {own, 0},
-		"another manager's scope":    {own + "/init.scope", os.Getuid()},
+		"another manager's scope":    {own + "/init.scope", os.Getuid()}, // holds no 4242 alone
 		"a cgroup owned by another":  {own, os.Getuid() + 1},
 		"not in a cgroup of its own": {"/", os.Getuid()},
 	} {
@@ -78,5 +78,27 @@ func TestUserSliceRootRefuses(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(filepath.Join(root, own, "init.scope", "cgroup.procs")); strings.TrimSpace(string(b)) != "" {
 		t.Errorf("a refused instance moved itself: %q", b)
+	}
+}
+
+// Started into a delegated cgroup's init.scope (delegate-subgroup =
+// init.scope) and alone there: the parent is the instance's.
+func TestUserSliceRootDelegateSubgroup(t *testing.T) {
+	uid := os.Getuid()
+	if uid == 0 {
+		t.Skip("needs a non-root uid")
+	}
+	root := t.TempDir()
+	own := "/user.slice/user-manager@1000"
+	dir := fakeDelegated(t, root, own, "pids\n")
+	os.WriteFile(filepath.Join(dir, "init.scope", "cgroup.procs"), []byte("4242\n"), 0o644)
+	got, err := userSliceRoot(cgroupFile(t, own+"/init.scope"), root, 4242, uid)
+	if err != nil || got != dir {
+		t.Fatalf("got %q %v, want the delegated parent %s", got, err, dir)
+	}
+	// Not alone: another manager's init.scope.
+	os.WriteFile(filepath.Join(dir, "init.scope", "cgroup.procs"), []byte("4242\n999\n"), 0o644)
+	if got, err := userSliceRoot(cgroupFile(t, own+"/init.scope"), root, 4242, uid); err == nil || got != "" {
+		t.Errorf("shared init.scope: %q %v, want slices off", got, err)
 	}
 }

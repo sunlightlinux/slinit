@@ -611,9 +611,11 @@ dbus-broker package and **systemctl enable** make *dbus.service* →
 target under its own name, with the target's drop-ins, and becomes its
 alias, so *Requires=dbus.service* and **slinitctl start dbus** reach the
 one *dbus-broker* service. Before, the alias loaded a second copy of
-the unit under its own name. A unit's first **Alias=** is its
-**provides** too, so the alias resolves once the unit is loaded even
-without a symlink.
+the unit under its own name. As in systemd, an **Alias=** in a unit
+takes effect where its symlink exists: with two units offering the same
+alias (dbus-daemon's *dbus.service* and dbus-broker's), the one the link
+names is the one loaded. Two links naming each other are refused as a
+loop.
 
 Both fallbacks resolve a name that something already asked for. A
 directory is never enumerated, so installing a package that ships

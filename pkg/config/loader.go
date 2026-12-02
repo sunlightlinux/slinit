@@ -130,6 +130,10 @@ func existingDirs(dirs []string) []string {
 // from any path that hasn't taken the lock. Regression covered by
 // TestDirLoader_ConcurrentLoadService.
 type DirLoader struct {
+	// aliasHops: the names of the systemd alias redirect chain being
+	// followed (loadServiceLocked), to refuse a loop. Under dl.mu.
+	aliasHops map[string]bool
+
 	dirs        []string
 	initDirs    []string      // init.d directories for fallback (empty = disabled)
 	systemdDirs []string      // systemd unit directories for fallback (empty = disabled)
@@ -248,13 +252,34 @@ func (dl *DirLoader) loadServiceLocked(name string) (service.Service, error) {
 		// name is a systemd alias symlink: the unit is its target,
 		// loaded under its own name, and name is that service's alias,
 		// as systemd treats every name of a unit as the one unit.
+		//
+		// Two links naming each other (a.service -> b.service,
+		// b.service -> a.service, both resolving to regular files)
+		// would redirect for ever: each hop's loading mark is gone by
+		// the time the next one starts, and the depth is restored on
+		// return. A stack overflow in PID 1 is a kernel panic, so the
+		// names of the chain being followed are kept (only the chain:
+		// each is dropped when its hop returns, so aliases among the
+		// target's dependencies do not count) and a repeat refused.
+		if dl.aliasHops == nil {
+			dl.aliasHops = map[string]bool{}
+		}
+		if dl.aliasHops[name] || len(dl.aliasHops) >= maxAliasHops {
+			return nil, &ServiceLoadError{ServiceName: name,
+				Message: fmt.Sprintf("systemd alias loop: %s leads back to itself through %s", name, alias.target)}
+		}
+		dl.aliasHops[name] = true
 		svc, err = dl.loadServiceLocked(alias.target)
+		delete(dl.aliasHops, name)
 		if err == nil {
 			dl.set.RegisterAlias(name, svc)
 		}
 	}
 	return svc, err
 }
+
+// maxAliasHops bounds one chain of systemd alias redirects.
+const maxAliasHops = 16
 
 // systemdAliasError is findAndParse's answer for a name whose systemd
 // unit file is a symlink to another unit's (dbus.service →

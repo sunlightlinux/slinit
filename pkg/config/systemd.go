@@ -708,7 +708,6 @@ func finishSystemdUnit(cfg *SystemdConfig) []SystemdWarning {
 	}
 	warns = append(warns, applyStopSignal(cfg)...)
 	warns = append(warns, dropAliasRefs(cfg)...)
-	warns = append(warns, aliasProvides(cfg)...)
 	defaultToJournal(cfg)
 	return warns
 }
@@ -759,26 +758,6 @@ func applyStopSignal(cfg *SystemdConfig) []SystemdWarning {
 		"ExecStop=%s uses $MAINPID, which slinit does not provide — dropped; %s does not stop a daemon as KillSignal= does, "+
 			"so it is not made the term-signal; slinit stops the service with its term-signal",
 		cfg.stopLine, cfg.stopSignal)}}
-}
-
-// aliasProvides carries the unit's first Alias= as provides, so a
-// dependency on the alias (Requires=dbus.service, for dbus-broker's
-// Alias=dbus.service) resolves to this service once it is loaded; the
-// loader also follows an alias symlink to it before then. slinit takes
-// one provides: further aliases are noted.
-func aliasProvides(cfg *SystemdConfig) []SystemdWarning {
-	if len(cfg.aliases) == 0 {
-		return nil
-	}
-	if _, ok := cfg.hasMapped("provides"); ok {
-		return nil
-	}
-	cfg.mapped = append(cfg.mapped, kvPair{"provides", cfg.aliases[0]})
-	warns := []SystemdWarning{{"NOTE", fmt.Sprintf("[Install] Alias=%s.service → provides = %s: a dependency on %s resolves to this service once it is loaded, and an alias symlink in a unit directory leads the loader here", cfg.aliases[0], cfg.aliases[0], cfg.aliases[0])}}
-	for _, a := range cfg.aliases[1:] {
-		warns = append(warns, SystemdWarning{"NOTE", fmt.Sprintf("[Install] Alias=%s.service: slinit takes one alias per service; only an alias symlink leads to this one", a)})
-	}
-	return warns
 }
 
 // dropAliasRefs leaves out the dependencies naming one of the unit's own
@@ -1325,7 +1304,7 @@ func applyInstallKey(cfg *SystemdConfig, key, val string) []SystemdWarning {
 				cfg.aliases = append(cfg.aliases, n)
 			}
 		}
-		return nil // aliasProvides, once the unit is read
+		return []SystemdWarning{{"NOTE", fmt.Sprintf("[Install] Alias=%s — an alias takes effect where its symlink exists, as systemctl enable makes it; slinit's loader follows such a link to this unit", val)}}
 	}
 	return nil
 }
@@ -2627,6 +2606,9 @@ func IsSystemdUnit(path string) bool {
 	fi, err := os.Stat(path)
 	return err == nil && fi.Mode().IsRegular()
 }
+
+// SystemdUnitMasked is systemdUnitMasked, for slinitctl is-enabled.
+func SystemdUnitMasked(path string) bool { return systemdUnitMasked(path) }
 
 // systemdUnitMasked reports whether path masks its unit, as systemctl
 // mask does: a symlink to /dev/null, or an empty file. A mask ends the

@@ -269,9 +269,12 @@ func (s *ProcessService) unlinkSocket() {
 // errLinkTaken: something other than our symlink is at the name.
 var errLinkTaken = errors.New("taken")
 
-// openLinkDir opens the directory a socket-symlink lives in without
-// following a symlink in its last component, which a writer of the
-// grandparent could swap in to redirect the symlink calls.
+// openLinkDir opens the directory a socket-symlink lives in, for the
+// *at calls. O_NOFOLLOW does not stop a symlink in its last component
+// here: the callers pass filepath.Split's directory, which ends in "/",
+// and the kernel follows a link before a trailing slash. What guards a
+// removal is the directory's device and inode, recorded when the link
+// was made and compared before unlinkat; a swapped directory fails it.
 func openLinkDir(dir string) (int, error) {
 	return unix.Open(dir, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 }

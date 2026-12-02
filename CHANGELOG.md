@@ -197,8 +197,8 @@ verified with `git tag -v`.
   was loaded under the alias name as a service of its own, without the
   target's drop-ins, and a service naming the target as well got a
   second copy. The loader now loads the target under its own name and
-  registers the alias for it; a unit's first `Alias=` becomes its
-  `provides`; and an alias no longer outlives its service on unload or
+  registers the alias for it (two links naming each other are refused
+  as a loop), and an alias no longer outlives its service on unload or
   reload.
 
 - **A user instance's slices went to the system's cgroup root.**

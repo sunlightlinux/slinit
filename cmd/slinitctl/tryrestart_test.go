@@ -126,3 +126,25 @@ func TestIsEnabledSystemdUnit(t *testing.T) {
 		t.Errorf("no such unit: %d, want 4", got)
 	}
 }
+
+// A systemd unit masked in a higher directory is masked, not the copy
+// further down: the loader stops at the mask.
+func TestIsEnabledMaskedSystemdUnit(t *testing.T) {
+	native, etc, lib := t.TempDir(), t.TempDir(), t.TempDir()
+	os.WriteFile(filepath.Join(native, "boot"), []byte("type = internal\nwaits-for.d = boot.d\n"), 0o644)
+	os.WriteFile(filepath.Join(lib, "pw.service"), []byte("[Service]\nExecStart=/bin/true\n"), 0o644)
+	if err := os.Symlink("/dev/null", filepath.Join(etc, "pw.service")); err != nil {
+		t.Fatal(err)
+	}
+	old := isEnabledUnitDirs
+	isEnabledUnitDirs = func() []string { return []string{etc, lib} }
+	t.Cleanup(func() { isEnabledUnitDirs = old })
+	if got := cmdIsEnabled([]string{native}, "", "pw"); got != 1 {
+		t.Errorf("masked unit: %d, want 1 (masked)", got)
+	}
+	os.Remove(filepath.Join(etc, "pw.service"))
+	os.WriteFile(filepath.Join(etc, "pw.service"), nil, 0o644) // the empty-file mask
+	if f, m := findSystemdUnit("pw", []string{etc, lib}); f || !m {
+		t.Errorf("empty-file mask: found=%v masked=%v", f, m)
+	}
+}
