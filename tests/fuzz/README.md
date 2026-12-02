@@ -27,8 +27,8 @@ package:
 | `cmd/slinit` | `FuzzScanSysArgs` |
 | `cmd/slinit-journalctl` | `FuzzRenderSenderFields` |
 
-So `go test -fuzz=... ./tests/fuzz/` reaches about three fifths of the
-fuzzing surface. CI fuzzes every package in its matrix
+So `go test -fuzz=... ./tests/fuzz/` reaches about half of the fuzzing
+surface. CI fuzzes every package in its matrix
 (`.github/workflows/tests.yml`), and `go test ./tools/stats` fails when
 a package holding a target is missing from it. The authoritative list is:
 

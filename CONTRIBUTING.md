@@ -58,7 +58,7 @@ go test ./...
 
 ### Testing
 
-- **Unit tests**: `go test ./...` (~4850 tests across 127 Go dirs, 900 _test.go files)
+- **Unit tests**: `go test ./...` (~4850 tests across 127 Go dirs, 901 _test.go files)
 - **Functional tests**: `./tests/functional/run-tests.sh` (371 QEMU-based cases). `SLINIT_NO_KVM=1` forces software emulation, which is how CI runs them — reach for it when a case passes here and fails on the runner.
 - **Acceptance tests**: `./tests/acceptance/ssh/run.sh` (218 SSH-driven cases against a live VM)
 - **Performance harnesses**: `./tests/performance/ssh/run.sh` (93 SSH-driven perf cases) + `./tests/performance/demo/{cold-boot,minimal-boot,fork-exec-throughput,pid1-footprint,softreboot-cycle}.sh` (QEMU boot benchmarks) + `./tests/performance/runtime/` (Go microbenchmarks)
@@ -71,30 +71,44 @@ go test ./...
 
 ### Project Structure
 
-- `cmd/` - Entry points (61 directories: 60 Go binaries plus the
-  `slinit-resource` shell agent; run `ls cmd/` for the live
-  list). Highlights: `slinit` (PID 1), `slinitctl` (control CLI),
-  `slinit-runner` (post-fork hardening wrapper), `slinit-check` (config
-  linter), `slinit-monitor` / `slinit-shutdown`, `slinit-journalctl` /
-  `slinit-journald` / `slinit-journal-migrate` (journal pipeline),
-  `slinit-supports` (self-introspection), `slinit-runit-convert` /
-  `slinit-openrc-convert` / `slinit-systemd-convert` (migration
-  converters), plus OpenRC shims (`rc-service`, `rc-update`,
-  `rc-status`) and helper binaries (`slinit-tmpfiles`,
-  `slinit-sysusers`, `slinit-binfmt`, `slinit-sysctl`, `slinit-nuke`,
-  `slinit-mount`, `slinit-checkpath`, `slinit-seedrng`, `slinit-cgtop`,
-  `slinit-notify`,
-  `slinit-logouthookd`, `slinit-svc-value`, `slinit-shell-var`,
-  `slinit-einfo`, `slinit-fstabinfo`, `slinit-mountinfo`,
-  `slinit-start-stop-daemon`, `slinit-supervise-daemon`,
-  `slinit-init-maker`, `slinit-resource`), and the D-Bus settings
-  daemons with their CLIs (`slinit-timedated` / `slinit-timedatectl`,
-  `slinit-hostnamed` / `slinit-hostnamectl`, `slinit-localed` /
-  `slinit-localectl`), `slinit-logind` with its client
-  `slinit-loginctl`, the core dump helper `slinit-coredump` with
-  `slinit-coredumpctl`, and the systemd look-alikes `slinit-inhibit`,
-  `slinit-detect-virt`, `slinit-cat`, `slinit-escape`, `slinit-delta` and
-  `slinit-ac-power`.
+- `cmd/` - Entry points: 61 directories, 60 Go binaries plus the
+  `slinit-resource` shell agent (`ls cmd/` for the live list). The core
+  is `slinit` (the daemon, PID 1 or not) and `slinitctl` (control CLI);
+  [doc/tools.md](doc/tools.md) indexes the rest by purpose, the same
+  grouping as here:
+  - service execution and configuration: `slinit-runner` (post-fork
+    hardening wrapper), `slinit-check` (linter), `slinit-supports`,
+    `slinit-monitor`, `slinit-init-maker`
+  - migration converters: `slinit-systemd-convert`,
+    `slinit-openrc-convert`, `slinit-runit-convert`,
+    `slinit-sysvinit-convert`, `slinit-immortal-convert`
+  - journal: `slinit-journalctl`, `slinit-journald`,
+    `slinit-journal-migrate`
+  - system daemons: `slinit-logind`, `slinit-logouthookd`,
+    `slinit-getty`, `slinit-watchdogd`, `slinit-mount`,
+    `slinit-seedrng`, `slinit-inetd`
+  - systemd look-alikes: `slinit-sysusers`, `slinit-tmpfiles`,
+    `slinit-notify`, `slinit-sysctl`, `slinit-binfmt`, the D-Bus settings
+    daemons and their CLIs (`slinit-timedated` / `slinit-timedatectl`,
+    `slinit-hostnamed` / `slinit-hostnamectl`, `slinit-localed` /
+    `slinit-localectl`), `slinit-loginctl`, `slinit-coredump` /
+    `slinit-coredumpctl`, `slinit-inhibit`, `slinit-detect-virt`,
+    `slinit-cat`, `slinit-escape`, `slinit-delta`, `slinit-ac-power`,
+    `slinit-cgtop`
+  - OpenRC shims and clones: `rc-service`, `rc-update`, `rc-status`,
+    `slinit-start-stop-daemon`, `slinit-supervise-daemon`,
+    `slinit-einfo`, `slinit-checkpath`, `slinit-fstabinfo`,
+    `slinit-mountinfo`, `slinit-shell-var`, `slinit-svc-value`
+  - sysvinit: `slinit-killall5`, `slinit-fstab-decode`
+  - containers and HA: `slinit-nspawn`, `slinit-machinectl`,
+    `slinit-resource`
+  - shutdown and recovery: `slinit-shutdown`, `slinit-nuke`
+
+  A new `cmd/<name>` also needs a man page with an entry in
+  `doc/man/Makefile` and a row in doc/tools.md (nothing checks those),
+  and, for a Go command, a `.slsa-goreleaser/` config and an entry in
+  the release matrix of `.github/workflows/slsa-goreleaser.yml`
+  (`go test ./tools/stats` fails without them).
 - `pkg/` - Core packages: `autofs`, `bootmode`, `bpfbind`, `bpfdev`,
   `bpfip`, `catalog`, `checkpath`, `config`, `control`, `coredump`,
   `dbusservice`, `dinitwire`, `dissect`, `ebpf`, `einfo`, `eventloop`,
