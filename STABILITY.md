@@ -132,7 +132,9 @@ and `:`), their accepted values, and what they do.
   error (and, for `is-newer-than` / `is-older-than`, a path that cannot
   be examined), and the systemctl codes its systemctl-compatible verbs
   return as systemctl does (since 4.6.0: `is-active` exits `3` when no
-  listed service is active, `is-enabled` `4` for no such service). A subcommand that exits `0` today on an outcome does not start
+  listed service is active, `is-enabled` `4` when there is no such
+  service, or its file or the service it is enabled from cannot be
+  read). A subcommand that exits `0` today on an outcome does not start
   exiting non-zero on the same outcome, or the reverse, outside a major
   release — except under [Exceptions](#exceptions).
 - `slinitctl show`'s `Key=Value` output: keys are not removed or

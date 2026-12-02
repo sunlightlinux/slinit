@@ -423,7 +423,8 @@ the service's process group, systemctl's *\--kill-whom=all*;
     **\--from** — that is, if the link **enable** makes is in that
     service's *waits-for.d*; print *disabled* and exit 1 otherwise, and
     exit 4 when there is no such service, as **systemctl is-enabled**
-    does (since 4.6.0). It reads the service directories (**-d**, else
+    does (since 4.6.0), and also when the service's file does not parse
+    or the service it is enabled from cannot be found. It reads the service directories (**-d**, else
     the ones the system daemon loads, */etc/slinit.d*, */run/slinit.d*,
     */usr/local/lib/slinit.d*, */lib/slinit.d*, in that order, or the
     user's) and never contacts the daemon, so it works before slinit
@@ -1057,7 +1058,9 @@ the service's process group, systemctl's *\--kill-whom=all*;
 **3**, **4**
 :   Only from the systemctl-compatible verbs, with systemctl's meaning
     (since 4.6.0): **is-active** exits 3 when no listed service is
-    active, **is-enabled** exits 4 when there is no such service.
+    active, **is-enabled** exits 4 when there is no such service, or when its
+    file, or the service it is enabled from (**boot** or its
+    **enable-via**), cannot be read.
 
 An unknown command, a bad global option and a wrong number of arguments
 to a command are reported without contacting the daemon. The argument
