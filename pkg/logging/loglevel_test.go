@@ -3,6 +3,7 @@ package logging
 import (
 	"io"
 	"testing"
+	"time"
 )
 
 // The control socket sets the level while services log from their own
@@ -37,5 +38,20 @@ func TestParseLevel(t *testing.T) {
 		if got, _ := ParseLevel(l.Name()); got != l {
 			t.Errorf("%v does not round-trip through Name", l)
 		}
+	}
+}
+
+// After a zone change PID 1 kept stamping its log in the zone it started
+// with; SetZone moves the timestamps.
+func TestSetZoneMovesTimestamps(t *testing.T) {
+	t.Cleanup(func() { logZone.Store(nil) })
+	at := time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC)
+	SetZone(time.FixedZone("X+3", 3*3600))
+	if got := formatTimestamp(at); got != "13:00:00" {
+		t.Errorf("got %q, want 13:00:00", got)
+	}
+	SetZone(nil) // a step: the zone stays
+	if got := formatTimestamp(at); got != "13:00:00" {
+		t.Errorf("after SetZone(nil): %q", got)
 	}
 }

@@ -122,7 +122,9 @@ verified with `git tag -v`.
   the zone is read again from `/etc/localtime` for the calendar (Go's
   `time.Local` is not reloaded; with `TZ` set, only steps are followed).
   `cron-calendar` follows them too: its wait is woken by the same
-  watcher, reckons again, and runs once when a step passed its time. A timer's `AccuracySec=`,
+  watcher, reckons again, and runs once when a step passed its time.
+  PID 1's own log timestamps move to the new zone as well (service
+  logfiles are stamped in UTC and were not affected). A timer's `AccuracySec=`,
   `OnClockChange=` and `OnTimezoneChange=` notes now say what leaving
   them out changes.
 

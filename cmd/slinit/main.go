@@ -1522,6 +1522,7 @@ func main() {
 	clockWatcher := service.NewClockWatcher(logger)
 	clockWatcher.Subscribe(calStarter.ClockChanged)
 	clockWatcher.Subscribe(service.WallClockChanged) // cron-calendar
+	clockWatcher.Subscribe(logging.SetZone)          // console timestamps
 	clockWatcher.Run()
 	defer clockWatcher.Close()
 	// start-on-boot-sec / start-on-unit-active-sec: the monotonic timers.

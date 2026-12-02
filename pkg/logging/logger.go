@@ -75,10 +75,27 @@ var timestampFormat = TimestampWallclock
 // for all subsequent log lines.
 func SetTimestampFormat(f TimestampFormat) { timestampFormat = f }
 
+// logZone is the zone console timestamps are shown in; nil is
+// time.Local. Go reads time.Local once, so after /etc/localtime changes
+// PID 1 kept stamping its log in the old zone; SetZone, fed by the
+// service package's ClockWatcher, moves it.
+var logZone atomic.Pointer[time.Location]
+
+// SetZone sets the zone of the timestamps on later log lines. Safe while
+// other goroutines log.
+func SetZone(zone *time.Location) {
+	if zone != nil {
+		logZone.Store(zone)
+	}
+}
+
 // formatTimestamp renders t according to the currently selected format.
 // Returns an empty string for TimestampNone so callers can drop the
 // entire "[...] " prefix.
 func formatTimestamp(t time.Time) string {
+	if z := logZone.Load(); z != nil {
+		t = t.In(z)
+	}
 	switch timestampFormat {
 	case TimestampISO8601:
 		return t.Format("2006-01-02T15:04:05.000")
