@@ -64,7 +64,7 @@ func printProcList(w io.Writer, pids []string, procRoot string) {
 		if i == len(pids)-1 {
 			branch = "└─"
 		}
-		fmt.Fprintf(w, "    %s%s %s\n", branch, pstr, procLabel(procRoot, pstr))
+		fmt.Fprintf(w, "    %s%s %s\n", branch, pstr, printable(procLabel(procRoot, pstr)))
 	}
 }
 

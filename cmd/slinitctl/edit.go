@@ -58,6 +58,14 @@ func cmdEdit(conn net.Conn, args []string) error {
 	if err != nil {
 		return err
 	}
+	// A description that is a symlink (to a packaged file, say) is
+	// edited where it points, as the editor would have written through
+	// the link: renaming a new file over the link would have replaced it
+	// with a private copy that package updates no longer reach.
+	if real, err := filepath.EvalSymlinks(svcPath); err == nil && real != svcPath {
+		info("edit: %s is a link to %s; editing that (edit --overlay leaves it as shipped)\n", svcPath, real)
+		svcPath = real
+	}
 	target, validate := svcPath, descriptionValidator(name, svcPath)
 	if overlay {
 		target, validate = filepath.Join(overlayDir, name), overlayValidator(name, svcPath)
@@ -210,6 +218,9 @@ func overlayValidator(name, descPath string) func([]byte) error {
 // mode is kept; a new one is 0644. The directory is created (0755) for
 // a first overlay.
 func installFile(path string, data []byte) error {
+	if real, err := filepath.EvalSymlinks(path); err == nil {
+		path = real // replace the file a link names, not the link
+	}
 	dir := filepath.Dir(path)
 	mode := os.FileMode(0o644)
 	if st, err := os.Stat(path); err == nil {

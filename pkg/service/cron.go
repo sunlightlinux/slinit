@@ -377,8 +377,7 @@ const (
 // sleepUntilWall waits until the wall-clock time t, or a clock change,
 // or a stop. A Go timer counts on the monotonic clock, so a step would
 // otherwise go unnoticed.
-func (cr *CronRunner) sleepUntilWall(t time.Time) wallWait {
-	changed := wallClockChange()
+func (cr *CronRunner) sleepUntilWall(t time.Time, changed <-chan struct{}) wallWait {
 	d := time.Until(t)
 	if d <= 0 {
 		return wallElapsed
@@ -516,6 +515,9 @@ func (cr *CronRunner) loopCalendar() {
 	}
 
 	for {
+		// The change channel is taken before the time is read, so a
+		// change in between wakes the wait rather than being missed.
+		changed := wallClockChange()
 		now = wallNow()
 		next := cr.calendar.NextAfter(now)
 		if next.IsZero() {
@@ -534,7 +536,7 @@ func (cr *CronRunner) loopCalendar() {
 		// Wait on the wall clock: a step or a new zone wakes the wait,
 		// and next is reckoned again unless the step went past it, which
 		// runs the job once now, as start-on-calendar and systemd do.
-		switch cr.sleepUntilWall(next) {
+		switch cr.sleepUntilWall(next, changed) {
 		case wallStop:
 			return
 		case wallChanged:

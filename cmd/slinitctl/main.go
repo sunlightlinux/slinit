@@ -5405,7 +5405,7 @@ func cmdLogLevel(conn net.Conn, args []string) error {
 		}
 		return nil
 	case control.RplyBadReq:
-		return fmt.Errorf("log-level: the daemon does not support it (older than this slinitctl?)")
+		return fmt.Errorf("log-level: refused by the daemon (one older than this slinitctl does not have the command)")
 	default:
 		return fmt.Errorf("log-level: unexpected reply: %d", rply)
 	}

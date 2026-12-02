@@ -103,3 +103,26 @@ func TestInstallFileKeepsModeAndReplacesAtomically(t *testing.T) {
 		}
 	}
 }
+
+// A description that is a link (to a packaged file) is replaced where it
+// points; the link stays a link. Renaming over the link made it a
+// private copy that package updates no longer reached.
+func TestInstallFileThroughASymlink(t *testing.T) {
+	dir := t.TempDir()
+	pkg := filepath.Join(dir, "lib", "svc")
+	os.MkdirAll(filepath.Dir(pkg), 0o755)
+	os.WriteFile(pkg, []byte("old"), 0o644)
+	link := filepath.Join(dir, "etc-svc")
+	if err := os.Symlink(pkg, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := installFile(link, []byte("new")); err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Lstat(link); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("the link was replaced: %v %v", fi, err)
+	}
+	if b, _ := os.ReadFile(pkg); string(b) != "new" {
+		t.Errorf("target = %q, want new", b)
+	}
+}

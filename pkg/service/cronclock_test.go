@@ -11,7 +11,7 @@ import (
 func TestCronWaitWakesOnClockChange(t *testing.T) {
 	cr := &CronRunner{stopCh: make(chan struct{})}
 	res := make(chan wallWait, 1)
-	go func() { res <- cr.sleepUntilWall(time.Now().Add(time.Hour)) }()
+	go func() { res <- cr.sleepUntilWall(time.Now().Add(time.Hour), wallClockChange()) }()
 	time.Sleep(20 * time.Millisecond)
 	WallClockChanged(nil)
 	select {
@@ -23,13 +23,13 @@ func TestCronWaitWakesOnClockChange(t *testing.T) {
 		t.Fatal("an hour-long wait was not woken by a clock change")
 	}
 
-	go func() { res <- cr.sleepUntilWall(time.Now().Add(time.Hour)) }()
+	go func() { res <- cr.sleepUntilWall(time.Now().Add(time.Hour), wallClockChange()) }()
 	time.Sleep(20 * time.Millisecond)
 	close(cr.stopCh)
 	if got := <-res; got != wallStop {
 		t.Fatalf("got %v after stop, want wallStop", got)
 	}
-	if got := cr.sleepUntilWall(time.Now().Add(-time.Second)); got != wallElapsed {
+	if got := cr.sleepUntilWall(time.Now().Add(-time.Second), wallClockChange()); got != wallElapsed {
 		t.Fatalf("a past time: got %v, want wallElapsed", got)
 	}
 }
@@ -45,5 +45,16 @@ func TestWallNowFollowsTheReportedZone(t *testing.T) {
 	WallClockChanged(zone)
 	if got := wallNow().Location(); got != zone {
 		t.Fatalf("wallNow in %v, want %v", got, zone)
+	}
+}
+
+// A change between taking the channel and waiting is not lost: the
+// loop takes the channel before it reads the time.
+func TestCronWaitSeesAChangeBeforeTheWait(t *testing.T) {
+	cr := &CronRunner{stopCh: make(chan struct{})}
+	ch := wallClockChange()
+	WallClockChanged(nil)
+	if got := cr.sleepUntilWall(time.Now().Add(time.Hour), ch); got != wallChanged {
+		t.Fatalf("got %v, want wallChanged", got)
 	}
 }
