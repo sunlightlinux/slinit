@@ -164,6 +164,23 @@ func (dl *DirLoader) vttySockDir() string {
 // defaultOverlayDir is the default conf.d overlay location.
 const defaultOverlayDir = "/etc/slinit.conf.d"
 
+// UserOverlayDir is a user instance's conf.d overlay directory (since
+// 4.14.0): $XDG_CONFIG_HOME/slinit.conf.d, else ~/.config/slinit.conf.d,
+// beside its slinit.d. /etc/slinit.conf.d holds the system's overlays:
+// read by a user instance, one written for a system service applied to
+// every user's service of that name too, and a user could not write
+// there to make one of their own.
+func UserOverlayDir() string {
+	if xdg := os.Getenv("XDG_CONFIG_HOME"); xdg != "" {
+		return filepath.Join(xdg, "slinit.conf.d")
+	}
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return ""
+	}
+	return filepath.Join(home, ".config", "slinit.conf.d")
+}
+
 // NewDirLoader creates a new directory-based service loader.
 func NewDirLoader(set *service.ServiceSet, dirs []string) *DirLoader {
 	return &DirLoader{

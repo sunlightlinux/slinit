@@ -244,6 +244,10 @@ doneFlags:
 
 	maskSearchDirs = daemonSearchDirs(servicesDir, systemMode || (!userMode && os.Getuid() == 0))
 	catUserScope = !(systemMode || (!userMode && os.Getuid() == 0))
+	if catUserScope {
+		// A user instance's overlays are the user's (UserOverlayDir).
+		overlayDir = config.UserOverlayDir()
+	}
 	isEnabledUnitDirs = func() []string { return config.CurrentManagerScope(catUserScope).ExistingUnitDirs() }
 
 	if command == "list-unit-files" {
@@ -4368,7 +4372,7 @@ func cmdCat(conn net.Conn, args []string, w io.Writer) error {
 		return err
 	}
 	if !strings.HasSuffix(path, ".service") {
-		for _, p := range []string{path + ".override", filepath.Join("/etc/slinit.conf.d", name)} {
+		for _, p := range []string{path + ".override", filepath.Join(overlayDir, name)} {
 			if st, err := os.Stat(p); err == nil && st.Mode().IsRegular() {
 				fmt.Fprintln(w)
 				if err := show(p); err != nil {

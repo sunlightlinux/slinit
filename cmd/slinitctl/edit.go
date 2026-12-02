@@ -18,7 +18,8 @@ import (
 )
 
 // overlayDir is the conf.d directory a daemon started without --conf-dir
-// applies (config.defaultOverlayDir); edit --overlay and revert write
+// applies (config.defaultOverlayDir; a user instance's is
+// config.UserOverlayDir, set in main); edit --overlay and revert write
 // there, as cat reads there.
 var overlayDir = "/etc/slinit.conf.d"
 
@@ -73,6 +74,9 @@ func cmdEdit(conn net.Conn, args []string) error {
 		// and change nothing.
 		return usagef("edit --overlay: %s is a systemd unit; put the change in a drop-in, %s.d/override.conf, or edit the unit", svcPath, svcPath)
 	}
+	if overlay && overlayDir == "" {
+		return fmt.Errorf("edit --overlay: no home directory to keep a user instance's overlays in")
+	}
 	if overlay {
 		target, validate = filepath.Join(overlayDir, name), overlayValidator(name, svcPath)
 	}
@@ -111,6 +115,9 @@ func cmdRevert(conn net.Conn, args []string) error {
 	name := args[0]
 	if err := config.ValidateServiceName(name); err != nil {
 		return usagef("revert: %v", err)
+	}
+	if overlayDir == "" {
+		return fmt.Errorf("revert: no home directory where a user instance's overlays are kept")
 	}
 	p := filepath.Join(overlayDir, name)
 	if err := os.Remove(p); err != nil {

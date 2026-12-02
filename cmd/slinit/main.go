@@ -1352,8 +1352,16 @@ func main() {
 	loader.SetVTTYDir(service.VTTYSocketDir(!systemMode))
 
 	// Configure conf.d overlay directories.
-	// Default (--conf-dir not passed) keeps built-in /etc/slinit.conf.d.
+	// Default (--conf-dir not passed) keeps built-in /etc/slinit.conf.d,
+	// for a user instance the user's own (config.UserOverlayDir).
 	// --conf-dir=none disables overlays; otherwise comma-separated list.
+	if confDir == "" && !systemMode {
+		if d := config.UserOverlayDir(); d != "" {
+			loader.SetOverlayDirs([]string{d})
+		} else {
+			loader.SetOverlayDirs(nil)
+		}
+	}
 	if confDir != "" {
 		if confDir == "none" {
 			loader.SetOverlayDirs(nil)

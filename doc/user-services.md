@@ -131,8 +131,10 @@ $ slinitctl --user edit NAME          # its description, checked before it is in
 To change a packaged user unit, put a drop-in in
 `~/.config/systemd/user/NAME.service.d/`: `edit` would replace the
 packaged file, which a user cannot write, and `edit --overlay` refuses
-a systemd unit. Overlays are written to `/etc/slinit.conf.d`, which
-every instance reads, the system's included; they are not per user.
+a systemd unit. A native description's overlay (`edit --overlay`) is
+the user's own: a user instance reads its overlays from
+`$XDG_CONFIG_HOME/slinit.conf.d` (`~/.config/slinit.conf.d`), not the
+system's `/etc/slinit.conf.d` (since 4.14.0).
 
 A user can also look at the system's services:
 `slinitctl --system list` (and `status` with no service) asks the

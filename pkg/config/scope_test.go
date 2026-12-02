@@ -465,3 +465,15 @@ func TestUserScopeWorkingDirTildeOptional(t *testing.T) {
 		t.Errorf("-~ with a home: %q %v, want %q", cfg.workingDir, err, present.Home)
 	}
 }
+
+func TestUserOverlayDir(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", "/x/cfg")
+	if got := UserOverlayDir(); got != "/x/cfg/slinit.conf.d" {
+		t.Errorf("with XDG_CONFIG_HOME: %q", got)
+	}
+	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("HOME", "/home/alice")
+	if got := UserOverlayDir(); got != "/home/alice/.config/slinit.conf.d" {
+		t.Errorf("from HOME: %q", got)
+	}
+}

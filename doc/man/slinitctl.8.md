@@ -1127,7 +1127,8 @@ the service's process group, systemctl's *\--kill-whom=all*;
 
     By default (**\--full**) the description file itself is edited.
     **\--overlay** (or **\--drop-in**, systemctl edit's default form)
-    edits */etc/slinit.conf.d/NAME* instead, an overlay applied on top
+    edits */etc/slinit.conf.d/NAME* instead (for **\--user**,
+    *$XDG_CONFIG_HOME/slinit.conf.d/NAME*, since 4.14.0), an overlay applied on top
     of the description (see **slinit-service**(5)), created on first use:
     a packaged description stays as shipped, and **revert** undoes the
     edit. The overlay is checked on top of the description as it is on

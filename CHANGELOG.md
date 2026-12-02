@@ -327,6 +327,14 @@ verified with `git tag -v`.
 
 ### Fixed
 
+- **A user instance read the system's overlays.** `slinit -u` applied
+  `/etc/slinit.conf.d`, so an overlay written for a system service
+  changed every user's service of that name, and `slinitctl --user edit
+  --overlay` tried to write there. A user instance now reads its own,
+  `$XDG_CONFIG_HOME/slinit.conf.d`, and `edit --overlay`, `revert` and
+  `cat` use it with `--user`. Also: a notify service exiting during
+  startup no longer logs "readiness pipe not readable" first.
+
 - **A hook or sleep tool's `kill 0` reached PID 1.** The sleep, power
   and shutdown hooks and the new SuspendByUsing= programs ran in PID 1's
   own process group, so `kill 0` (or `trap 'kill 0' EXIT`) sent it

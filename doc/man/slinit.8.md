@@ -114,11 +114,12 @@ long options may be written with one or two leading dashes.
     **FILES** are *not* searched.
 
 **\--conf-dir** *dirs*
-:   Override the default conf.d overlay directories
-    (*/etc/slinit.conf.d*, which a user instance reads too, so a
-    user instance that should not take the system's overlays passes
-    **\--conf-dir**=*none* or its own directory). Comma-separated; the
-    literal `none` disables overlays entirely.
+:   Override the default conf.d overlay directories: */etc/slinit.conf.d*,
+    and for a user instance (since 4.14.0) the user's own,
+    *$XDG_CONFIG_HOME/slinit.conf.d* (*~/.config/slinit.conf.d*); before
+    4.14.0 a user instance read */etc/slinit.conf.d*, so an overlay
+    written for a system service applied to every user's service of that
+    name. Comma-separated; the literal `none` disables overlays entirely.
 
 **-p** *path*, **\--socket-path** *path*
 :   Path of the control socket used by **slinitctl**(8). Default for
