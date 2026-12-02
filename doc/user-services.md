@@ -113,6 +113,11 @@ does not reach a slinit user instance: it calls
 `org.freedesktop.systemd1.Manager.SetEnvironment` on the session bus,
 which the instance does not serve.
 
+Every service of the instance inherits its whole environment, imported
+variables included. A user unit's `PassEnvironment=` is left out, with a
+note, as systemd's user manager passes its whole environment whatever
+the unit says; in the system instance it becomes `inherit-environment`.
+
 ## Looking at a service
 
 ```console
@@ -120,8 +125,19 @@ $ slinitctl --user status pipewire     # state, its processes, its last log line
 $ slinitctl --user status              # the instance: state, failed services, boot time
 $ slinitctl --user catlog NAME         # a log-type = buffer service's output
 $ slinitctl --user log-level debug     # the instance's own log, more verbose, now
-$ slinitctl --user edit --overlay NAME # an overlay, checked before it is installed
+$ slinitctl --user edit NAME          # its description, checked before it is installed
 ```
+
+To change a packaged user unit, put a drop-in in
+`~/.config/systemd/user/NAME.service.d/`: `edit` would replace the
+packaged file, which a user cannot write, and `edit --overlay` refuses
+a systemd unit. Overlays are written to `/etc/slinit.conf.d`, which
+every instance reads, the system's included; they are not per user.
+
+A user can also look at the system's services:
+`slinitctl --system list` (and `status` with no service) asks the
+system manager's read-only socket and shows names and states, without
+PIDs.
 
 ## Limits
 

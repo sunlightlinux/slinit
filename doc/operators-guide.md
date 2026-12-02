@@ -63,14 +63,17 @@ column](#reading-the-state-column).
 | `systemctl restart X` | `slinitctl restart X` | |
 | `systemctl status X` | `slinitctl status X` | the processes (the cgroup's, or the main process's tree without one), the last journal or buffered lines |
 | `systemctl status` | `slinitctl status` | no service: the system's state, failed services, how many run, the boot's duration |
-| `systemctl edit X` / `edit --full X` | `slinitctl edit --overlay X` / `edit X` | the edit is parsed before it is installed; `--overlay` writes `/etc/slinit.conf.d/X` on top of the description |
+| `systemctl edit X` / `edit --full X` | `slinitctl edit --overlay X` / `edit X` | the edit is parsed before it is installed; `--overlay` writes `/etc/slinit.conf.d/X` on top of the description. A systemd unit takes no overlay: put the change in `X.service.d/override.conf` |
 | `systemctl revert X` | `slinitctl revert X` | removes that overlay |
 | `systemctl log-level [LEVEL]` | `slinitctl log-level [LEVEL]` | PID 1's level, changed without a reboot |
 | `systemctl list-sockets` | `slinitctl list-sockets` | the `socket-listen` listeners and their services |
+| `systemctl list-paths` | `slinitctl list-paths` | the `start-on-path-*` watches and their services |
+| `systemctl whoami [PID]` | `slinitctl whoami [PID]` | the service a process belongs to |
+| `systemctl --user import-environment VAR…` | `slinitctl --user import-environment VAR…` | names or globs; see [doc/user-services.md](user-services.md) |
 | `systemctl cat X` | `slinitctl cat X` | the file, its overrides and drop-ins, and for a systemd unit what it reads as |
 | `systemctl show X` | `slinitctl show X` | dumps effective config as `Key=Value`; `-p Key,Key`, `--value` and `-P Key` as systemctl's, for scripts |
 | `systemctl clean X` | `slinitctl clean X` | `--what=` as systemd's; the service must be stopped |
-| `systemctl list-units` | `slinitctl list` (`ls`, `list-units`) | |
+| `systemctl list-units` | `slinitctl list` (`ls`, `list-units`) | a user's `slinitctl --system list` shows the system's services without PIDs |
 | `systemctl list-unit-files` | `slinitctl list-unit-files` | the descriptions on disk with enabled / disabled / masked |
 | `systemctl --failed` | `slinitctl list --failed` | each with its stop reason |
 | `systemctl is-active X…` | `slinitctl is-active X…` | prints systemctl's word per service (`active`, `activating`, `deactivating`, `failed`, `inactive`); exit 0 when one is active, 3 otherwise; `-q` prints nothing. `is-started` keeps slinit's own output |
