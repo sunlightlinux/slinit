@@ -103,6 +103,24 @@ has a record of what is known about it.
   Checked against seven injected state-machine defects, they catch six,
   three of which no ported case notices. None found a defect in the
   current code. The next useful ones are the restart and pin paths.
+  *2026-12-02:* 26 more scenarios cover them
+  (`transition_restart_pin_test.go`): restart while starting, while
+  stopping, and with a hard dependency or dependent stopping; a stop,
+  start, release or wake in the stop phase of a restart; auto-restart
+  racing a stop, a start and a `stop --pin`; a start, a stop or the
+  expiry while a restart-delay is pending (the harness gained a held
+  restart-delay timer); pin-start and pin-stop while starting, unpin
+  while starting and while stopping, stop-pinned hard and soft
+  dependencies, and a pinned service at shutdown under a dependent still
+  stopping. Checked against sixteen injected defects in the restart and
+  pin code, they catch all sixteen; nothing else in `pkg/service`
+  catches five of the fourteen made on the code as it was (a restart
+  that does not force its stop, a stop that ignores a start pin, a
+  release that drops StartCancelled, an abandoned restart leaving its
+  timer armed, a restart that does not restart the hard dependents).
+  One found a real defect: a restart sent as one request (`--no-wait`,
+  a dinitctl restart) did not restart a service whose hard dependents
+  took any time to stop, because the start took the stop back. Fixed.
 - **A soft-reboot-only start failure, seen once.** After a real
   `slinitctl shutdown softreboot now`, the demo's `trigger-autofire`
   (a scripted service whose start command drives `slinitctl` against
