@@ -159,7 +159,8 @@ var sleepToolTimeout = 5 * time.Minute
 func runSleepTools(using []string, state string, logger *logging.Logger) (slept bool, err error) {
 	op := sleepOperationArg(state)
 	for _, tool := range using {
-		if why := sleepToolUntrusted(tool); why != "" {
+		real, why := sleepToolTrusted(tool)
+		if why != "" {
 			if logger != nil {
 				logger.Error("suspend: not running %s: %s", tool, why)
 			}
@@ -168,7 +169,10 @@ func runSleepTools(using []string, state string, logger *logging.Logger) (slept 
 		if logger != nil {
 			logger.Notice("suspend: running %s to %s", tool, op)
 		}
-		r := runHookScript(tool, nil, sleepToolTimeout, "SYSTEMD_SLEEP_ACTION="+op)
+		// The file checked, by its resolved path: no link is followed
+		// again between the check and the exec, and every directory on
+		// the way is root's, so nothing can be swapped in between.
+		r := runHookScript(real, nil, sleepToolTimeout, "SYSTEMD_SLEEP_ACTION="+op)
 		logHookResult(tool, r, logger)
 		if r.timedOut {
 			return false, fmt.Errorf("suspend: %s did not finish within %s; not writing %s", tool, sleepToolTimeout, powerStatePath)
@@ -183,27 +187,95 @@ func runSleepTools(using []string, state string, logger *logging.Logger) (slept 
 	return false, nil
 }
 
-// sleepToolUntrusted says why PID 1 will not run a SuspendUsing program,
-// or "". As the hooks: an executable regular file, owned by root and
-// writable by no one else, in a directory that is too; for a symbolic
-// link, both the link's directory and the target's.
+// sleepToolUntrusted is sleepToolTrusted's reason alone.
 func sleepToolUntrusted(tool string) string {
-	real, err := filepath.EvalSymlinks(tool)
+	_, why := sleepToolTrusted(tool)
+	return why
+}
+
+// sleepToolTrusted resolves a SuspendUsing program and says why PID 1
+// will not run it, or "" with the resolved path to run. As the hooks: an
+// executable regular file owned by root and writable by no one else.
+// And nobody else may be able to replace it: every directory on the way
+// to it - each ancestor of the path as given, of every symbolic link
+// followed, and of the file it ends at, up to / - must be root's and not
+// writable by group or others, unless sticky (a user can then add
+// entries there, but not rename or remove root's). Checking only the
+// file's own directory let a user who could write a grandparent rename
+// the directory under it and put a program of their own in its place,
+// which PID 1 would then run as root.
+func sleepToolTrusted(tool string) (string, string) {
+	const maxHops = 40
+	p := filepath.Clean(tool)
+	visited := []string{p}
+	for hops := 0; ; hops++ {
+		if hops > maxHops {
+			return "", "too many levels of symbolic links"
+		}
+		li, err := os.Lstat(p)
+		if err != nil {
+			return "", err.Error()
+		}
+		if li.Mode()&os.ModeSymlink == 0 {
+			break
+		}
+		t, err := os.Readlink(p)
+		if err != nil {
+			return "", err.Error()
+		}
+		if !filepath.IsAbs(t) {
+			t = filepath.Join(filepath.Dir(p), t)
+		}
+		p = filepath.Clean(t)
+		visited = append(visited, p)
+	}
+	// Directories on the way may themselves be links: the file is run by
+	// its fully resolved path, whose ancestors are checked too.
+	real, err := filepath.EvalSymlinks(p)
 	if err != nil {
-		return err.Error()
+		return "", err.Error()
 	}
 	info, err := os.Stat(real)
 	if err != nil {
-		return err.Error()
+		return "", err.Error()
 	}
 	if !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 {
-		return "not an executable file"
+		return "", "not an executable file"
 	}
-	if !hookFileTrusted(filepath.Dir(real), info) ||
-		(real != tool && !hookFileTrusted(filepath.Dir(tool), info)) {
-		return "not owned by root, or writable by others"
+	for _, v := range append(visited, real) {
+		if why := ancestorsUntrusted(v); why != "" {
+			return "", why
+		}
 	}
-	return ""
+	if !hookFileTrusted(filepath.Dir(real), info) {
+		return "", "not owned by root, or writable by others"
+	}
+	return real, ""
+}
+
+// ancestorsUntrusted checks every directory above p up to /: owned by
+// root and not writable by group or others unless sticky
+// (dirTrusted).
+func ancestorsUntrusted(p string) string {
+	for d := filepath.Dir(p); ; d = filepath.Dir(d) {
+		fi, err := os.Stat(d)
+		if err != nil {
+			return err.Error()
+		}
+		if !dirTrusted(fi) {
+			return fmt.Sprintf("not owned by root, or writable by others: %s", d)
+		}
+		if d == "/" {
+			return ""
+		}
+	}
+}
+
+// dirTrusted is the check on each directory above a sleep tool; a
+// variable for the tests, which run as a user in temporary directories.
+var dirTrusted = func(fi os.FileInfo) bool {
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	return ok && st.Uid == 0 && (fi.Mode().Perm()&0o022 == 0 || fi.Mode()&os.ModeSticky != 0)
 }
 
 // sleepOperationArg maps a kernel sleep state to the operation name
@@ -288,6 +360,7 @@ func runSleepHook(phase, state string, logger *logging.Logger) {
 	ctx, cancel := context.WithTimeout(context.Background(), sleepHookTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, hookPath, phase, op, state)
+	ownProcessGroup(cmd)
 	cmd.Env = append(os.Environ(), "SYSTEMD_SLEEP_ACTION="+op)
 	cmd.WaitDelay = 2 * time.Second
 	var output bytes.Buffer
@@ -422,6 +495,7 @@ func runHookScript(path string, args []string, timeout time.Duration, env ...str
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, path, args...)
+	ownProcessGroup(cmd)
 	if len(env) > 0 {
 		cmd.Env = append(os.Environ(), env...)
 	}

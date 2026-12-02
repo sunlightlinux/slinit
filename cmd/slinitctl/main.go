@@ -4469,8 +4469,16 @@ func cmdSuspend(conn net.Conn, args []string) error {
 		case done:
 			return nil
 		}
-		// PID 1 predates CmdSuspendUsing: write the state, which is
-		// what elogind does when no program succeeds, and say so.
+		// PID 1 predates CmdSuspendUsing. For hibernation the programs
+		// are there because the kernel's own may not work here (uswsusp,
+		// no resume= device): writing "disk" instead could lose the
+		// session, so that is refused. For a suspend, write the state,
+		// which is what elogind does when no program succeeds, and say
+		// so.
+		if state == "disk" || state == "hybrid" {
+			return fmt.Errorf("suspend: this slinit cannot run %s instead of the kernel write (PID 1 is older than slinitctl); "+
+				"not hibernating through the kernel in its place", strings.Join(using, " or "))
+		}
 		fmt.Fprintf(os.Stderr, "slinitctl: suspend: this slinit cannot run %s instead of the kernel write; "+
 			"writing the state (PID 1 is older than slinitctl)\n", strings.Join(using, " or "))
 	}

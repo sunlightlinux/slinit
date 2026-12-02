@@ -74,6 +74,18 @@ func TestSuspendUsingOlderDaemon(t *testing.T) {
 	if len(*cmds) != 1 {
 		t.Errorf("sent %v after a refusal, want nothing more", *cmds)
 	}
+
+	// Hibernation is not done through the kernel in the programs' place:
+	// they exist where the kernel's own would lose the session.
+	for _, st := range []string{"disk", "hybrid"} {
+		conn, cmds, _ = fakeSuspendDaemon(t, [][]byte{{control.RplyBadReq}, {control.RplyACK}})
+		if err := cmdSuspend(conn, []string{"--no-coordination", "--using=/sbin/a", st}); err == nil {
+			t.Errorf("%s: an older PID 1 led to the kernel write", st)
+		}
+		if len(*cmds) != 1 {
+			t.Errorf("%s: sent %v, want only CmdSuspendUsing", st, *cmds)
+		}
+	}
 }
 
 // --using without --no-coordination, and a relative program, are usage

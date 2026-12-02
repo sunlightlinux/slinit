@@ -168,3 +168,41 @@ func TestSleepToolUntrusted(t *testing.T) {
 		t.Errorf("/bin/sh: %q", why)
 	}
 }
+
+// Every directory on the way to a sleep tool is checked, not only the
+// file's own: one a user can write, higher up or along a chain of links,
+// would let them swap the program PID 1 runs as root.
+func TestSleepToolAncestorsChecked(t *testing.T) {
+	prev := dirTrusted
+	dirTrusted = func(fi os.FileInfo) bool { return fi.Name() != "open" }
+	t.Cleanup(func() { dirTrusted = prev })
+	root := t.TempDir()
+	deep := filepath.Join(root, "open", "sub")
+	os.MkdirAll(deep, 0o755)
+	tool := filepath.Join(deep, "tool")
+	os.WriteFile(tool, []byte("#!/bin/sh\n"), 0o755)
+	if why := sleepToolUntrusted(tool); !strings.Contains(why, "open") {
+		t.Errorf("tool below a writable grandparent: %q, want refused naming it", why)
+	}
+	// A clean place, reached through a link that lives in the open dir.
+	clean := filepath.Join(root, "clean")
+	os.MkdirAll(clean, 0o755)
+	good := filepath.Join(clean, "tool")
+	os.WriteFile(good, []byte("#!/bin/sh\n"), 0o755)
+	if real, why := sleepToolTrusted(good); why != "" || real != good {
+		t.Fatalf("clean tool: %q %q", real, why)
+	}
+	hop := filepath.Join(root, "open", "hop")
+	os.Symlink(good, hop)
+	entry := filepath.Join(clean, "entry")
+	os.Symlink(hop, entry)
+	if why := sleepToolUntrusted(entry); !strings.Contains(why, "open") {
+		t.Errorf("a chain through a writable dir: %q, want refused", why)
+	}
+	// A chain through clean places only resolves to the file itself.
+	entry2 := filepath.Join(clean, "entry2")
+	os.Symlink(good, entry2)
+	if real, why := sleepToolTrusted(entry2); why != "" || real != good {
+		t.Errorf("clean chain: %q %q, want %q", real, why, good)
+	}
+}

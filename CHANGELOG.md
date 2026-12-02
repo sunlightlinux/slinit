@@ -277,6 +277,12 @@ verified with `git tag -v`.
 
 ### Fixed
 
+- **A hook or sleep tool's `kill 0` reached PID 1.** The sleep, power
+  and shutdown hooks and the new SuspendByUsing= programs ran in PID 1's
+  own process group, so `kill 0` (or `trap 'kill 0' EXIT`) sent it
+  SIGTERM: a reboot. Each now runs in a group of its own, and a timeout
+  kills the whole group, not just the first process.
+
 - **`slinitctl --force stop` of a pinned service hung.** The daemon
   skipped the pin check under force and ACKed, but the forced stop
   leaves a start-pinned service up, so nothing stopped and slinitctl

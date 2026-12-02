@@ -1078,13 +1078,18 @@ the service's process group, systemctl's *\--kill-whom=all*;
     sleep: PID 1 runs the hooks as usual, and between them runs each
     *PROGRAM* in turn, with no arguments, instead of writing the state,
     until one exits 0; when none does, it writes the state after all.
-    *PROGRAM* must be an absolute path, and PID 1 runs it only if it,
-    and its directory, are owned by root and writable by no one else,
-    as for the hooks. One still running after 5 minutes awake (time
-    suspended does not count) is killed and the sleep fails with
-    nothing written, since it may already have slept. A PID 1 older than
-    this option does not know the request: the command says so on
-    stderr and writes the state without the programs. **slinit-logind**(8)
+    *PROGRAM* must be an absolute path, and PID 1 runs it only if it is
+    owned by root and writable by no one else, and so is every directory
+    on the way to it, through every symbolic link (a sticky one may be
+    writable by others); it runs the resolved file. Each runs in a
+    process group of its own. One still running after 5 minutes awake
+    (time suspended does not count) is killed with everything it
+    started, and the sleep fails with nothing written, since it may
+    already have slept. A PID 1 older than this option does not know the
+    request: for *mem*, *freeze* or *standby* the command says so on
+    stderr and writes the state without the programs; for *disk* and
+    *hybrid* it refuses, since the programs are there where the kernel's
+    hibernation may not work. **slinit-logind**(8)
     passes sleep.conf's **SuspendByUsing**= and **HibernateByUsing**=
     this way.
 

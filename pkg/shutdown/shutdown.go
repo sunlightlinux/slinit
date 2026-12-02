@@ -870,6 +870,7 @@ func runShutdownHook(shutdownType service.ShutdownType, logger *logging.Logger) 
 	// given as long as it takes, as dinit gives it — it may be an fsck
 	// or a backup, and killing it mid-write is the worse failure.
 	cmd := exec.Command(hookPath, arg)
+	ownProcessGroup(cmd)
 	cmd.WaitDelay = 2 * time.Second
 	var output bytes.Buffer
 	cmd.Stdout = &output

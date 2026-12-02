@@ -672,9 +672,10 @@ Re-read with *logind.conf*.
     bare name up in *PATH*, each must be an absolute path; one that is
     not, or one past the eighth, is reported at load and left out, and
     one not executable at load is reported and kept. PID 1 runs only a
-    program that, with its directory, is owned by root and writable by
-    no one else, kills one still running after 5 minutes awake, and then
-    fails the sleep without writing the state. A repeated key adds to
+    program that, with every directory on the way to it, is owned by
+    root and writable by no one else, in a process group of its own;
+    it kills one still running after 5 minutes awake, with what it
+    started, and then fails the sleep without writing the state. A repeated key adds to
     the list; an empty one clears it.
 
 **SuspendEstimationSec**=
