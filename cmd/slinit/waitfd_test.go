@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -15,9 +16,7 @@ func TestWaitForFDCloseReturnsOnEOF(t *testing.T) {
 	if err != nil {
 		t.Fatalf("pipe: %v", err)
 	}
-	// waitForFDClose takes ownership (defer f.Close on the read end),
-	// so we only track the write end from here.
-	fd := int(r.Fd())
+	fd := ownedReadFD(t, r)
 
 	done := make(chan error, 1)
 	go func() { done <- waitForFDClose(fd) }()
@@ -45,7 +44,7 @@ func TestWaitForFDCloseDrainsBytes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("pipe: %v", err)
 	}
-	fd := int(r.Fd())
+	fd := ownedReadFD(t, r)
 
 	done := make(chan error, 1)
 	go func() { done <- waitForFDClose(fd) }()
@@ -79,4 +78,19 @@ func TestWaitForFDCloseRejectsReservedFDs(t *testing.T) {
 			t.Errorf("fd %d: error = %v, want mention of 'reserved'", fd, err)
 		}
 	}
+}
+
+// ownedReadFD hands waitForFDClose a descriptor of its own: a dup of r,
+// r closed. Passing r.Fd() gave the descriptor two owners - waitForFDClose
+// closes it, and r's finalizer closed it too once r was unreachable,
+// sometimes while waitForFDClose was still reading (EBADF under -race),
+// and could close another test's descriptor that reused the number.
+func ownedReadFD(t *testing.T, r *os.File) int {
+	t.Helper()
+	fd, err := syscall.Dup(int(r.Fd()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Close()
+	return fd
 }
