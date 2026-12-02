@@ -1866,6 +1866,10 @@ func main() {
 		logger.Notice("suspend: writing %q to /sys/power/state", state)
 		return shutdown.Suspend(state, logger)
 	}
+	ctrlServer.SuspendUsingFunc = func(state string, using []string) error {
+		logger.Notice("suspend: %q, by running %s", state, strings.Join(using, " or "))
+		return shutdown.SuspendUsing(state, using, logger)
+	}
 
 	// switch-root wire-up. Only enabled when slinit runs as PID 1
 	// (the switchroot package rejects non-PID-1 callers anyway,

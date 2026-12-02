@@ -816,6 +816,9 @@ Commands:
   shutdown --status        Show pending shutdown info
   suspend [-i] [STATE]     Put the system to sleep (STATE: mem, freeze, standby,
                            disk, hybrid; default mem)
+  suspend --no-coordination [--using=PROGRAM]... [STATE]
+                           Ask PID 1 directly, running PROGRAM instead of
+                           the kernel write
   switch-root NEWROOT [INIT]
                            From an initramfs, hand PID 1 to the real root
   trigger <service>        Trigger a triggered service
@@ -1088,8 +1091,8 @@ var commands = map[string]cmdArity{
 	"activate-profile": {min: 1, max: -1, usage: "Error: usage: activate-profile <name> (or '-' to deactivate)"},
 	"switch-root":      {min: 1, max: 2, usage: "Error: usage: slinitctl switch-root NEWROOT [INIT]"},
 	"switch_root":      {min: 1, max: 2, usage: "Error: usage: slinitctl switch-root NEWROOT [INIT]"},
-	"suspend": {max: 1, usage: "Error: usage: slinitctl suspend [--no-coordination] [STATE]",
-		flags: []string{"--no-coordination"}},
+	"suspend": {max: 1, usage: "Error: usage: slinitctl suspend [--no-coordination [--using=PROGRAM]...] [-i] [STATE]",
+		flags: []string{"--no-coordination", "-i", "--ignore-inhibitors", "--using="}},
 	"edit":            {min: 1, max: 1, usage: "Error: usage: slinitctl edit [--overlay] NAME", flags: []string{"--overlay", "--drop-in", "--full"}},
 	"revert":          {min: 1, max: 1, usage: "Error: usage: slinitctl revert NAME"},
 	"cat":             {min: 1, max: 1, usage: "Error: usage: slinitctl cat NAME"},
@@ -1122,7 +1125,10 @@ func arityError(command string, args []string) string {
 	}
 	n := 0
 	for _, arg := range args {
-		if !slices.Contains(a.flags, arg) {
+		// A flag ending in "=" takes its value in the same argument.
+		if !slices.ContainsFunc(a.flags, func(f string) bool {
+			return f == arg || (strings.HasSuffix(f, "=") && strings.HasPrefix(arg, f))
+		}) {
 			n++
 		}
 	}
@@ -4423,26 +4429,50 @@ func cmdCat(conn net.Conn, args []string, w io.Writer) error {
 // initramfs, or a system where slinit-logind is simply not installed
 // still has a reason to suspend, and refusing there would make this
 // command useless on exactly the systems that have no desktop to lock.
+//
+// --using=PROGRAM, with --no-coordination, is elogind's SuspendByUsing=
+// for this one sleep: PID 1 runs the programs in turn between its hooks
+// instead of writing the state, and writes it when none exits 0
+// (CmdSuspendUsing). slinit-logind passes sleep.conf's this way.
 func cmdSuspend(conn net.Conn, args []string) error {
 	direct, ignoreInhibitors := false, false
-	var rest []string
+	var rest, using []string
 	for _, a := range args {
-		switch a {
-		case "--no-coordination":
+		switch {
+		case a == "--no-coordination":
 			direct = true
-		case "-i", "--ignore-inhibitors":
+		case a == "-i" || a == "--ignore-inhibitors":
 			ignoreInhibitors = true
+		case strings.HasPrefix(a, "--using="):
+			using = append(using, strings.TrimPrefix(a, "--using="))
 		default:
 			rest = append(rest, a)
 		}
 	}
 	args = rest
 	if len(args) > 1 {
-		return usagef("usage: slinitctl suspend [--no-coordination] [-i] [STATE]")
+		return usagef("usage: slinitctl suspend [--no-coordination [--using=PROGRAM]...] [-i] [STATE]")
+	}
+	if len(using) > 0 && !direct {
+		// Through slinit-logind the programs are sleep.conf's: one
+		// named here would be dropped without a word.
+		return usagef("suspend: --using needs --no-coordination")
 	}
 	state := ""
 	if len(args) == 1 {
 		state = args[0]
+	}
+	if len(using) > 0 {
+		switch done, err := suspendUsing(conn, state, using); {
+		case err != nil:
+			return err
+		case done:
+			return nil
+		}
+		// PID 1 predates CmdSuspendUsing: write the state, which is
+		// what elogind does when no program succeeds, and say so.
+		fmt.Fprintf(os.Stderr, "slinitctl: suspend: this slinit cannot run %s instead of the kernel write; "+
+			"writing the state (PID 1 is older than slinitctl)\n", strings.Join(using, " or "))
 	}
 
 	if !direct {
@@ -4482,6 +4512,38 @@ func cmdSuspend(conn net.Conn, args []string) error {
 		return fmt.Errorf("suspend: %s", msg)
 	default:
 		return fmt.Errorf("suspend: unexpected reply %d", rply)
+	}
+}
+
+// suspendUsing sends CmdSuspendUsing. done is false, with no error, when
+// the daemon does not know the command: its RplyBadReq carries no text,
+// where every refusal of the command's own does.
+func suspendUsing(conn net.Conn, state string, using []string) (done bool, err error) {
+	payload, err := control.EncodeSuspendUsing(state, using)
+	if err != nil {
+		return false, fmt.Errorf("suspend: %w", err)
+	}
+	if err := control.WritePacket(conn, control.CmdSuspendUsing, payload); err != nil {
+		return false, err
+	}
+	rply, reply, err := readReply(conn)
+	if err != nil {
+		return false, err
+	}
+	switch rply {
+	case control.RplyACK:
+		if state == "" {
+			state = "mem"
+		}
+		info("suspend: %s wake completed\n", state)
+		return true, nil
+	case control.RplyBadReq:
+		if len(reply) == 0 {
+			return false, nil
+		}
+		return false, fmt.Errorf("suspend: %s", reply)
+	default:
+		return false, fmt.Errorf("suspend: unexpected reply %d", rply)
 	}
 }
 

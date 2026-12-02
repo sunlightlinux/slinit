@@ -150,6 +150,18 @@ verified with `git tag -v`.
   `Allow*Interrupts=yes` and `Broadcast*Interrupts=` are reported as
   having no effect (no battery estimation; hook scripts are PID 1's and
   never cancel). Each was silently ignored before.
+- **elogind's `SuspendByUsing=` and `HibernateByUsing=`.** sleep.conf
+  can name programs to run instead of writing `/sys/power/state`; they
+  are tried in turn, the state written when none exits 0, as in
+  elogind. PID 1 runs them between its sleep hooks, so the hooks still
+  bracket the sleep: `slinitctl suspend --no-coordination
+  --using=PROGRAM`, a new additive control command `CmdSuspendUsing`
+  (opcode 71); an older PID 1 answers it as unknown, and `slinitctl`
+  then writes the state and says so. Each program must be an absolute
+  path, owned with its directory by root and writable by no one else;
+  one running past 5 minutes awake is killed and fails the sleep
+  without a write. `slinitctl suspend -i STATE` is no longer refused
+  as two states.
 - **slinit-logind: the `SessionCgroupPrefix` property**, elogind's
   (read-only, `s`): the cgroup under which sessions are made, which a
   prefix-aware libelogind strips before reading a process's session. It

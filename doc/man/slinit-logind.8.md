@@ -661,6 +661,22 @@ Re-read with *logind.conf*.
     that finds the machine on AC puts it back to sleep for another
     **HibernateDelaySec**. Default *yes*.
 
+**SuspendByUsing**=, **HibernateByUsing**=
+:   elogind's (since 4.14.0): programs to run instead of writing
+    */sys/power/state*, for a suspend, and for a hibernation or a hybrid
+    sleep; suspend-then-hibernate uses each for its half. They are tried
+    in turn, with no arguments, until one exits 0, and the state is
+    written when none does, as in elogind. PID 1 runs them between its
+    sleep hooks (**slinitctl suspend \--using**, see **slinitctl**(8)),
+    so the hooks still bracket the sleep. Unlike elogind, which looks a
+    bare name up in *PATH*, each must be an absolute path; one that is
+    not, or one past the eighth, is reported at load and left out, and
+    one not executable at load is reported and kept. PID 1 runs only a
+    program that, with its directory, is owned by root and writable by
+    no one else, kills one still running after 5 minutes awake, and then
+    fails the sleep without writing the state. A repeated key adds to
+    the list; an empty one clears it.
+
 **SuspendEstimationSec**=
 :   Read (since 4.14.0) and reported at load as having no effect. In
     systemd it is how long suspend-then-hibernate stays suspended between

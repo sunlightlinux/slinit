@@ -1,0 +1,170 @@
+package shutdown
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// sleepTool writes an executable program that logs its name, its
+// arguments and SYSTEMD_SLEEP_ACTION to log, then runs body.
+func sleepTool(t *testing.T, dir, name, log, body string) string {
+	t.Helper()
+	p := filepath.Join(dir, name)
+	script := "#!/bin/sh\necho \"" + name + " [$*] $SYSTEMD_SLEEP_ACTION\" >> " + log + "\n" + body + "\n"
+	if err := os.WriteFile(p, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func readLog(t *testing.T, p string) []string {
+	t.Helper()
+	b, _ := os.ReadFile(p)
+	s := strings.TrimSpace(string(b))
+	if s == "" {
+		return nil
+	}
+	return strings.Split(s, "\n")
+}
+
+// The programs run between the hooks in place of the write: the first
+// to exit 0 ends it, with no arguments and the hooks' action variable;
+// one that fails hands over to the next; none succeeding, the state is
+// written after all, as elogind's execute_external falls back.
+func TestSuspendUsing(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		exits   []string // each program's exit status
+		want    []string // the log, hooks included
+		written bool
+	}{
+		{"first succeeds", []string{"0", "0"},
+			[]string{"pre", "a [] suspend", "post"}, false},
+		{"second succeeds", []string{"1", "0"},
+			[]string{"pre", "a [] suspend", "b [] suspend", "post"}, false},
+		{"none succeeds", []string{"1", "3"},
+			[]string{"pre", "a [] suspend", "b [] suspend", "post"}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			state := withFakePowerState(t, "freeze mem disk")
+			log := withSleepHook(t, `echo "$1" >> @LOG@`)
+			dir := t.TempDir()
+			a := sleepTool(t, dir, "a", log, "exit "+tc.exits[0])
+			b := sleepTool(t, dir, "b", log, "exit "+tc.exits[1])
+
+			if err := SuspendUsing("mem", []string{a, b}, nil); err != nil {
+				t.Fatalf("SuspendUsing: %v", err)
+			}
+			if got := readLog(t, log); strings.Join(got, "|") != strings.Join(tc.want, "|") {
+				t.Errorf("ran %q, want %q", got, tc.want)
+			}
+			data, _ := os.ReadFile(state)
+			if written := strings.TrimSpace(string(data)) == "mem"; written != tc.written {
+				t.Errorf("state written %v, want %v (%q)", written, tc.written, data)
+			}
+		})
+	}
+}
+
+// A hibernation and a hybrid sleep tell their programs which, as the
+// hooks are told.
+func TestSuspendUsingHibernateAction(t *testing.T) {
+	withFakePowerState(t, "mem disk")
+	log := filepath.Join(t.TempDir(), "log")
+	tool := sleepTool(t, t.TempDir(), "h", log, "exit 0")
+	if err := SuspendUsing("disk", []string{tool}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := readLog(t, log); len(got) != 1 || got[0] != "h [] hibernate" {
+		t.Errorf("ran %q, want [h [] hibernate]", got)
+	}
+}
+
+// One that hangs is killed at the bound and the sleep fails with
+// nothing written and nothing more tried: it may have slept already.
+// The post hook still runs.
+func TestSuspendUsingTimeout(t *testing.T) {
+	state := withFakePowerState(t, "freeze mem disk")
+	log := withSleepHook(t, `echo "$1" >> @LOG@`)
+	prev := sleepToolTimeout
+	sleepToolTimeout = 300 * time.Millisecond
+	t.Cleanup(func() { sleepToolTimeout = prev })
+	dir := t.TempDir()
+	a := sleepTool(t, dir, "a", log, "sleep 30")
+	b := sleepTool(t, dir, "b", log, "exit 0")
+
+	start := time.Now()
+	err := SuspendUsing("mem", []string{a, b}, nil)
+	if err == nil || !strings.Contains(err.Error(), "did not finish") {
+		t.Fatalf("err %v, want the timeout", err)
+	}
+	if time.Since(start) > 10*time.Second {
+		t.Errorf("took %s: the bound did not hold", time.Since(start))
+	}
+	if got := readLog(t, log); strings.Join(got, "|") != "pre|a [] suspend|post" {
+		t.Errorf("ran %q, want pre, a, post", got)
+	}
+	if data, _ := os.ReadFile(state); strings.TrimSpace(string(data)) == "mem" {
+		t.Error("the state was written after a program timed out")
+	}
+}
+
+// A program PID 1 does not trust, or that is not there, is skipped like
+// one that failed; one that is not an absolute clean path refuses the
+// request before any hook runs.
+func TestSuspendUsingRefusals(t *testing.T) {
+	state := withFakePowerState(t, "freeze mem disk")
+	log := withSleepHook(t, `echo "$1" >> @LOG@`)
+	dir := t.TempDir()
+	bad := sleepTool(t, dir, "bad", log, "exit 0")
+	good := sleepTool(t, dir, "good", log, "exit 0")
+	prev := hookFileTrusted
+	hookFileTrusted = func(_ string, fi os.FileInfo) bool { return fi.Name() != "bad" }
+	t.Cleanup(func() { hookFileTrusted = prev })
+
+	if err := SuspendUsing("mem", []string{filepath.Join(dir, "absent"), bad, good}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := readLog(t, log); strings.Join(got, "|") != "pre|good [] suspend|post" {
+		t.Errorf("ran %q, want only good between the hooks", got)
+	}
+
+	os.Remove(log)
+	for _, p := range []string{"good", dir + "/../x/good", ""} {
+		if err := SuspendUsing("mem", []string{p}, nil); err == nil {
+			t.Errorf("program %q accepted", p)
+		}
+	}
+	if got := readLog(t, log); len(got) != 0 {
+		t.Errorf("a refused request ran %q", got)
+	}
+	if data, _ := os.ReadFile(state); strings.TrimSpace(string(data)) == "mem" {
+		t.Error("a refused request wrote the state")
+	}
+}
+
+// The real trust check: a program in a directory others may write is
+// refused, as a hook there is.
+func TestSleepToolUntrusted(t *testing.T) {
+	prev := hookFileTrusted
+	hookFileTrusted = trustedHook
+	t.Cleanup(func() { hookFileTrusted = prev })
+	dir := t.TempDir()
+	p := filepath.Join(dir, "tool")
+	os.WriteFile(p, []byte("#!/bin/sh\n"), 0o755)
+	if os.Getuid() != 0 {
+		if why := sleepToolUntrusted(p); !strings.Contains(why, "not owned by root") {
+			t.Errorf("a program of uid %d: %q, want refused as not root's", os.Getuid(), why)
+		}
+	}
+	os.Chmod(p, 0o644)
+	if why := sleepToolUntrusted(p); why != "not an executable file" {
+		t.Errorf("non-executable: %q", why)
+	}
+	if why := sleepToolUntrusted("/bin/sh"); why != "" && os.Getuid() == 0 {
+		t.Errorf("/bin/sh: %q", why)
+	}
+}

@@ -1041,7 +1041,7 @@ the service's process group, systemctl's *\--kill-whom=all*;
     may; the reboot does not happen if one is refused. The menu and entry
     need systemd-boot. Also accepted by **shutdown reboot**, with a time.
 
-**suspend** [**\--no-coordination**] [**-i**] [*STATE*]
+**suspend** [**\--no-coordination** [**\--using**=*PROGRAM*]...] [**-i**] [*STATE*]
 :   Put the system to sleep. **-i**/**\--ignore-inhibitors** (since 4.6.0)
     asks the login manager to go past block locks, which since 4.6.0
     bind root too (systemd 257's rule). Default *STATE* is **mem**
@@ -1066,6 +1066,21 @@ the service's process group, systemctl's *\--kill-whom=all*;
     hook still runs either side, but no signal is emitted and no
     inhibitor is consulted, so **nothing locks the screen**. Use it to
     test a sleep hook, or on a system with no logind at all.
+
+    **\--using**=*PROGRAM* (since 4.14.0, with **\--no-coordination**
+    only; repeatable) is elogind's **SuspendByUsing**= for this one
+    sleep: PID 1 runs the hooks as usual, and between them runs each
+    *PROGRAM* in turn, with no arguments, instead of writing the state,
+    until one exits 0; when none does, it writes the state after all.
+    *PROGRAM* must be an absolute path, and PID 1 runs it only if it,
+    and its directory, are owned by root and writable by no one else,
+    as for the hooks. One still running after 5 minutes awake (time
+    suspended does not count) is killed and the sleep fails with
+    nothing written, since it may already have slept. A PID 1 older than
+    this option does not know the request: the command says so on
+    stderr and writes the state without the programs. **slinit-logind**(8)
+    passes sleep.conf's **SuspendByUsing**= and **HibernateByUsing**=
+    this way.
 
     *freeze* and *standby* have no *org.freedesktop.login1* method, so
     they always take the direct path; the command says so on stderr

@@ -121,7 +121,7 @@ var ctlFuzzCmds = []uint8{
 	CmdFreezeService, CmdThawService, CmdJournalQuery,
 	CmdJournalSubscribe, CmdDisableServiceV7, CmdQueryServiceLoadDir,
 	CmdSwitchRoot, CmdSuspend, CmdServiceShow, CmdStartAll,
-	CmdServiceRusage,
+	CmdServiceRusage, CmdSuspendUsing,
 	CmdCleanService,
 	// Unassigned.
 	31, 32, 33, 34, 69, 99, 200, 255,

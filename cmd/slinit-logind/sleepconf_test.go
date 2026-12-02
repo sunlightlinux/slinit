@@ -392,3 +392,76 @@ func TestSleepConfigNoEffectKeys(t *testing.T) {
 		t.Errorf("SuspendEstimationSec read as %s", c.SuspendEstimation)
 	}
 }
+
+// SuspendByUsing= and HibernateByUsing= are lists of absolute programs:
+// a relative one is reported and left out, a missing one reported and
+// kept, an empty value resets.
+func TestSleepConfigByUsing(t *testing.T) {
+	c := defaultSleepConfig()
+	c.parse("[Sleep]\nSuspendByUsing=/bin/sh s2ram /no/such/tool\nHibernateByUsing=/bin/sh\n"+
+		"HibernateByUsing=\nHibernateByUsing=/bin/true\n", "s.conf")
+	c.finish()
+	if !slices.Equal(c.SuspendByUsing, []string{"/bin/sh", "/no/such/tool"}) {
+		t.Errorf("SuspendByUsing %q", c.SuspendByUsing)
+	}
+	if !slices.Equal(c.HibernateByUsing, []string{"/bin/true"}) {
+		t.Errorf("HibernateByUsing %q", c.HibernateByUsing)
+	}
+	if warningsWith(c.Warnings, "s2ram", "not absolute") != 1 ||
+		warningsWith(c.Warnings, "/no/such/tool", "not an executable") != 1 || len(c.Warnings) != 2 {
+		t.Errorf("warnings %v", c.Warnings)
+	}
+	for state, want := range map[string][]string{
+		"mem": c.SuspendByUsing, "freeze": c.SuspendByUsing, "disk": c.HibernateByUsing,
+		"hybrid": c.HibernateByUsing, sthState: nil,
+	} {
+		if got := c.using(state); !slices.Equal(got, want) {
+			t.Errorf("using(%s) = %q, want %q", state, got, want)
+		}
+	}
+	c = defaultSleepConfig()
+	c.parse("[Sleep]\nSuspendByUsing=/1 /2 /3 /4 /5 /6 /7 /8 /9\n", "s.conf")
+	if len(c.SuspendByUsing) != 8 || warningsWith(c.Warnings, "more than 8") != 1 {
+		t.Errorf("nine programs: kept %d, warnings %v", len(c.SuspendByUsing), c.Warnings)
+	}
+}
+
+// The programs reach PID 1 through slinitctl, the suspend's for a
+// suspend and the hibernation's for each half of suspend-then-hibernate
+// and for a hybrid sleep; none configured, none passed.
+func TestSleepPassesByUsing(t *testing.T) {
+	fakeAlarm(t, true)
+	cfg := defaultSleepConfig()
+	cfg.SuspendState = []string{"nosuch"}
+	cfg.SuspendByUsing = []string{"/sbin/s1", "/sbin/s2"}
+	cfg.HibernateByUsing = []string{"/sbin/h"}
+	m := &manager{inhibitors: newInhibitRegistry(), sleepCfg: &cfg}
+	for _, tc := range []struct {
+		v    sleepVerb
+		want []string
+	}{
+		{sleepVerb{method: "Suspend", state: "mem"},
+			[]string{"--system suspend --no-coordination --using=/sbin/s1 --using=/sbin/s2 mem"}},
+		{sleepVerb{method: "HybridSleep", state: "hybrid"},
+			[]string{"--system suspend --no-coordination --using=/sbin/h hybrid"}},
+		{sleepVerb{method: "SuspendThenHibernate", state: sthState},
+			[]string{"--system suspend --no-coordination --using=/sbin/s1 --using=/sbin/s2 mem",
+				"--system suspend --no-coordination --using=/sbin/h disk"}},
+	} {
+		log := stubSlinitctl(t, 0)
+		if err := m.sleep(tc.v); err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Split(strings.TrimSpace(readArgs(log)), "\n"); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: PID 1 asked %q, want %q", tc.v.method, got, tc.want)
+		}
+	}
+	log := stubSlinitctl(t, 0)
+	m = &manager{inhibitors: newInhibitRegistry()}
+	if err := m.sleep(sleepVerb{method: "Hibernate", state: "disk"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.TrimSpace(readArgs(log)); got != "--system suspend --no-coordination disk" {
+		t.Errorf("without programs PID 1 asked %q", got)
+	}
+}

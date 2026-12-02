@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"os/exec"
@@ -123,7 +124,7 @@ func (m *manager) sleep(v sleepVerb) *dbus.Error {
 	case v.state == sthState:
 		err = m.suspendThenHibernate(m.sleepConf().suspendState(), m.sleepConf().HibernateDelay)
 	default:
-		err = suspendViaInit(v.state)
+		err = suspendViaInit(v.state, m.sleepConf().using(v.state))
 	}
 
 	// Always announced, even when the request failed, so a locker that
@@ -206,7 +207,11 @@ func (m *manager) preparingForSleepNow() bool {
 // using it keeps this daemon free of the control-protocol wire format —
 // the same reason the power methods exec slinit-shutdown rather than
 // speaking the protocol themselves.
-func suspendViaInit(state string) *dbus.Error {
+//
+// using is sleep.conf's SuspendByUsing= or HibernateByUsing= for the
+// state: PID 1 runs them in its place of the kernel write (slinitctl
+// suspend --using, CmdSuspendUsing).
+func suspendViaInit(state string, using []string) *dbus.Error {
 	bin := slinitctlSuspendPath
 	if bin == "" {
 		p, err := exec.LookPath("slinitctl")
@@ -223,11 +228,21 @@ func suspendViaInit(state string) *dbus.Error {
 	// slinitctl again, every five seconds, for as long as the bus lets the
 	// calls nest. slinitctl began routing through login1 in the same
 	// release (2.5.1) this call was written for the older direct default.
-	out, err := exec.Command(bin, "--system", "suspend", "--no-coordination", state).CombinedOutput()
+	args := []string{"--system", "suspend", "--no-coordination"}
+	for _, u := range using {
+		args = append(args, "--using="+u)
+	}
+	out, err := exec.Command(bin, append(args, state)...).CombinedOutput()
 	if err != nil {
 		return dbus.NewError("org.freedesktop.login1.SleepVerbNotSupported",
 			[]interface{}{fmt.Sprintf("slinitctl suspend %s: %v: %s",
 				state, err, trimOutput(out))})
+	}
+	if len(using) > 0 && len(out) > 0 {
+		// What slinitctl says on success is worth keeping only here:
+		// that PID 1 is too old to run the programs and wrote the
+		// state instead.
+		fmt.Fprintf(os.Stderr, "slinit-logind: %s\n", trimOutput(bytes.TrimSpace(out)))
 	}
 	return nil
 }

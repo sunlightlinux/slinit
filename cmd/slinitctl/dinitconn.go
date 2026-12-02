@@ -62,6 +62,7 @@ var dinitCmdNames = map[uint8]string{
 	control.CmdQueryServiceLoadDir: "the per-service load directory",
 	control.CmdSwitchRoot:          "switch-root",
 	control.CmdSuspend:             "suspend",
+	control.CmdSuspendUsing:        "suspend --using",
 	control.CmdServiceShow:         "show",
 	control.CmdStartAll:            "start-all",
 	control.CmdServiceRusage:       "rusage",

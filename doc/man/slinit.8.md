@@ -1162,6 +1162,11 @@ on the console:
     wakes, and runs even when the kernel write failed, so a *pre*
     hook that stopped something always gets its counterpart.
 
+    Programs named with **slinitctl suspend \--using** (elogind's
+    **SuspendByUsing**= and **HibernateByUsing**=, passed on by
+    **slinit-logind**) run between the *pre* and *post* calls, in place
+    of the kernel write (since 4.14.0); see **slinitctl**(8).
+
     A hook that exits non-zero is logged and otherwise ignored,
     matching systemd. Aborting the sleep would be worse on the
     hardware this is for: a laptop whose lid is shut and which then

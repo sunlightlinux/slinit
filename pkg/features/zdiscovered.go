@@ -65,6 +65,7 @@ var BuiltinOpcodes = []string{
 	"CmdStartService",
 	"CmdStopService",
 	"CmdSuspend",
+	"CmdSuspendUsing",
 	"CmdSwitchRoot",
 	"CmdThawService",
 	"CmdUnloadService",

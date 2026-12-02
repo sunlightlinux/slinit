@@ -203,6 +203,23 @@ const (
 	// force afterwards, or RplyBadReq for an unknown op or level.
 	// Additive, per STABILITY.md.
 	CmdLogLevel uint8 = 70
+	// CmdSuspendUsing is CmdSuspend with elogind's SuspendByUsing= /
+	// HibernateByUsing=: the sleep hooks run as for CmdSuspend, and
+	// between them each program listed is run in turn instead of the
+	// kernel write, until one exits 0; when none does, the state is
+	// written after all. Payload: see EncodeSuspendUsing. Reply as
+	// CmdSuspend. A new code rather than a block appended to
+	// CmdSuspend's payload: a daemon that predates it answers
+	// RplyBadReq with no text instead of sleeping without the
+	// programs. Additive, per STABILITY.md.
+	CmdSuspendUsing uint8 = 71
+)
+
+// Bounds of a CmdSuspendUsing request: elogind's lists are a few names
+// long, and a path is at most PATH_MAX.
+const (
+	SuspendUsingMax     = 8
+	SuspendUsingPathMax = 4095
 )
 
 // CmdLogLevel operations.

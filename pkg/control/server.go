@@ -100,6 +100,11 @@ type Server struct {
 	// write is in pkg/shutdown so tests can substitute a mock.
 	SuspendFunc func(state string) error
 
+	// SuspendUsingFunc is SuspendFunc with programs to run in turn
+	// instead of the kernel write, the first to exit 0 ending the
+	// sleep (CmdSuspendUsing). Nil: refused, as SuspendFunc.
+	SuspendUsingFunc func(state string, using []string) error
+
 	// Scheduled shutdown state.
 	scheduledMu        sync.Mutex
 	scheduledTimer     *time.Timer

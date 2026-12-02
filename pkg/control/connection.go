@@ -566,6 +566,8 @@ func (c *Connection) dispatch(cmd uint8, payload []byte) error {
 		return c.handleSwitchRoot(payload)
 	case CmdSuspend:
 		return c.handleSuspend(payload)
+	case CmdSuspendUsing:
+		return c.handleSuspendUsing(payload)
 	default:
 		return c.writePacket(RplyBadReq, nil)
 	}
@@ -621,6 +623,28 @@ func (c *Connection) handleSuspend(payload []byte) error {
 			[]byte("suspend not supported (hook not wired)"))
 	}
 	if err := c.server.SuspendFunc(state); err != nil {
+		return c.writePacket(RplyBadReq, []byte(err.Error()))
+	}
+	return c.writePacket(RplyACK, nil)
+}
+
+// handleSuspendUsing is handleSuspend with the programs to run instead
+// of the kernel write (CmdSuspendUsing). Its failures always carry text,
+// so a client can tell them from an older daemon's empty RplyBadReq for
+// a command it does not know.
+func (c *Connection) handleSuspendUsing(payload []byte) error {
+	state, using, err := DecodeSuspendUsing(payload)
+	if err != nil {
+		return c.writePacket(RplyBadReq, []byte(err.Error()))
+	}
+	if state == "" {
+		state = "mem"
+	}
+	if c.server.SuspendUsingFunc == nil {
+		return c.writePacket(RplyBadReq,
+			[]byte("suspend with programs not supported (hook not wired)"))
+	}
+	if err := c.server.SuspendUsingFunc(state, using); err != nil {
 		return c.writePacket(RplyBadReq, []byte(err.Error()))
 	}
 	return c.writePacket(RplyACK, nil)

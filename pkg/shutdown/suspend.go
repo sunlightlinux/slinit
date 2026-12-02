@@ -70,6 +70,21 @@ var sleepHookPaths = []string{
 // its D-Bus Suspend() through here rather than writing sysfs itself, so
 // a lid close and `slinitctl suspend` get the same hooks.
 func Suspend(state string, logger *logging.Logger) error {
+	return SuspendUsing(state, nil, logger)
+}
+
+// SuspendUsing is Suspend with elogind's SuspendByUsing= and
+// HibernateByUsing=: between the sleep hooks, each program in using is
+// run in turn instead of the kernel write until one exits 0, and the
+// state is written only when none does (runSleepTools). The hooks, the
+// hybrid disk mode and the checks are Suspend's. A program that is not
+// an absolute clean path is refused before anything runs.
+func SuspendUsing(state string, using []string, logger *logging.Logger) error {
+	for _, p := range using {
+		if !filepath.IsAbs(p) || filepath.Clean(p) != p {
+			return fmt.Errorf("suspend: program %q is not an absolute path", p)
+		}
+	}
 	state = strings.TrimSpace(state)
 	if state == "" {
 		state = "mem"
@@ -106,16 +121,89 @@ func Suspend(state string, logger *logging.Logger) error {
 	}
 	runSleepHook("pre", state, logger)
 	runSleepHookDirs("pre", state, logger)
-	err := os.WriteFile(powerStatePath, []byte(kernelState), 0)
+	slept, err := runSleepTools(using, state, logger)
+	if !slept && err == nil {
+		if err = os.WriteFile(powerStatePath, []byte(kernelState), 0); err != nil {
+			err = fmt.Errorf("suspend: write %s: %w", powerStatePath, err)
+		}
+	}
 	// The post hooks run even when the write failed, so a pre hook that
 	// stopped something always gets its counterpart. Scripts tell the
 	// two apart by $1.
 	runSleepHookDirs("post", state, logger)
 	runSleepHook("post", state, logger)
-	if err != nil {
-		return fmt.Errorf("suspend: write %s: %w", powerStatePath, err)
+	return err
+}
+
+// sleepToolTimeout bounds one program of SuspendUsing. It is awake time:
+// Go's timers run on CLOCK_MONOTONIC, which stops while the machine is
+// suspended, so the sleep itself does not count; writing a hibernation
+// image does, hence minutes. A var for tests.
+var sleepToolTimeout = 5 * time.Minute
+
+// runSleepTools runs elogind's SuspendByUsing= / HibernateByUsing=
+// programs (sleep.c, execute_external): each in turn, with no arguments,
+// until one exits 0, which is the sleep done (slept). One that fails, or
+// that PID 1 will not run (hookFileTrusted, as the hooks: owned by root
+// and writable by no one else, nor its directory), is logged and the
+// next tried; none left, the caller writes the state, as elogind does.
+//
+// One that outlives sleepToolTimeout is killed and the sleep fails (err)
+// with nothing more tried: whether it slept before it hung cannot be
+// known, and writing the state after one that did would put a machine
+// just woken straight back to sleep. elogind waits for ever.
+//
+// Each runs as the hooks do: no shell, stdin /dev/null, its output
+// logged, no descriptor of PID 1's but the standard three (every other
+// one is close-on-exec), SYSTEMD_SLEEP_ACTION set as for the hooks.
+func runSleepTools(using []string, state string, logger *logging.Logger) (slept bool, err error) {
+	op := sleepOperationArg(state)
+	for _, tool := range using {
+		if why := sleepToolUntrusted(tool); why != "" {
+			if logger != nil {
+				logger.Error("suspend: not running %s: %s", tool, why)
+			}
+			continue
+		}
+		if logger != nil {
+			logger.Notice("suspend: running %s to %s", tool, op)
+		}
+		r := runHookScript(tool, nil, sleepToolTimeout, "SYSTEMD_SLEEP_ACTION="+op)
+		logHookResult(tool, r, logger)
+		if r.timedOut {
+			return false, fmt.Errorf("suspend: %s did not finish within %s; not writing %s", tool, sleepToolTimeout, powerStatePath)
+		}
+		if r.err == nil {
+			return true, nil
+		}
 	}
-	return nil
+	if len(using) > 0 && logger != nil {
+		logger.Notice("suspend: no program put the machine to sleep; writing %s", powerStatePath)
+	}
+	return false, nil
+}
+
+// sleepToolUntrusted says why PID 1 will not run a SuspendUsing program,
+// or "". As the hooks: an executable regular file, owned by root and
+// writable by no one else, in a directory that is too; for a symbolic
+// link, both the link's directory and the target's.
+func sleepToolUntrusted(tool string) string {
+	real, err := filepath.EvalSymlinks(tool)
+	if err != nil {
+		return err.Error()
+	}
+	info, err := os.Stat(real)
+	if err != nil {
+		return err.Error()
+	}
+	if !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 {
+		return "not an executable file"
+	}
+	if !hookFileTrusted(filepath.Dir(real), info) ||
+		(real != tool && !hookFileTrusted(filepath.Dir(tool), info)) {
+		return "not owned by root, or writable by others"
+	}
+	return ""
 }
 
 // sleepOperationArg maps a kernel sleep state to the operation name
@@ -322,8 +410,9 @@ func hookDirScripts(dirs []string) []string {
 
 // hookResult is what one hook printed and how it ended.
 type hookResult struct {
-	output []byte
-	err    error
+	output   []byte
+	err      error
+	timedOut bool // killed at the timeout
 }
 
 // runHookScript runs one hook with args, bounded by timeout; a failure
@@ -346,7 +435,7 @@ func runHookScript(path string, args []string, timeout time.Duration, env ...str
 	} else if ctx.Err() != nil {
 		err = fmt.Errorf("killed after %s: %w", timeout, err)
 	}
-	return hookResult{output.Bytes(), err}
+	return hookResult{output.Bytes(), err, ctx.Err() != nil && err != nil}
 }
 
 // logHookResult logs one hook's output and any failure.

@@ -96,6 +96,7 @@ a `slinit` row with a TODO note as "unclassified", not as "invented here".
 | Name | Source | Category | Notes |
 |------|--------|----------|-------|
 | `CmdSuspend` | finit | shutdown | opcode 65 — write a state to /sys/power/state (finit `initctl suspend`) |
+| `CmdSuspendUsing` | finit | shutdown | opcode 71 — CmdSuspend running programs instead of the kernel write, between the sleep hooks: slinitctl suspend --using, for elogind's SuspendByUsing=/HibernateByUsing= |
 | `CmdSwitchRoot` | finit | lifecycle | opcode 64 — pivot to a new root and exec its init (finit `initctl switch_root`) |
 
 ## launchd

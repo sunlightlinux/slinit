@@ -9,6 +9,8 @@ import (
 
 	"github.com/godbus/dbus/v5"
 	"golang.org/x/sys/unix"
+
+	"github.com/sunlightlinux/slinit/pkg/control"
 )
 
 // sleep.conf, and the two sleeps that are more than one kernel write.
@@ -49,8 +51,13 @@ type sleepConfig struct {
 	// SuspendEstimation is read and kept for the record: nothing here
 	// estimates the battery (see finish).
 	SuspendEstimation time.Duration
-	Sources           []string // the files read, in order (debug log)
-	Warnings          []string
+	// SuspendByUsing and HibernateByUsing are elogind's: programs PID 1
+	// runs in turn instead of the kernel write for a suspend, and for a
+	// hibernation or hybrid sleep, until one exits 0 (using).
+	SuspendByUsing   []string
+	HibernateByUsing []string
+	Sources          []string // the files read, in order (debug log)
+	Warnings         []string
 }
 
 // defaultHibernateDelay is systemd's for a machine whose battery it
@@ -176,6 +183,10 @@ func (c *sleepConfig) parse(text, path string) {
 			c.Warnings = append(c.Warnings, fmt.Sprintf(
 				"%s: %s= has no effect: slinit-logind does not estimate the battery; "+
 					"suspend-then-hibernate suspends for HibernateDelaySec=", where, key))
+		case "SuspendByUsing":
+			c.SuspendByUsing = c.sleepPrograms(c.SuspendByUsing, value, key, where)
+		case "HibernateByUsing":
+			c.HibernateByUsing = c.sleepPrograms(c.HibernateByUsing, value, key, where)
 		case "AllowPowerOffInterrupts", "AllowSuspendInterrupts":
 			// elogind's: a system-shutdown or system-sleep script that
 			// fails, or prints "error", "failed", "critical" or
@@ -201,6 +212,51 @@ func (c *sleepConfig) parse(text, path string) {
 		}
 	}
 	c.Warnings = append(c.Warnings, bc.Warnings...)
+}
+
+// sleepPrograms reads SuspendByUsing= or HibernateByUsing=, elogind's
+// config_parse_strv: a repeated key adds, an empty one resets. elogind
+// execlp()s each name, so a bare name was looked up in PATH; here each
+// must be an absolute clean path (control.CheckSuspendUsingPath), as
+// the program PID 1 runs as root must be the one named. One that is not,
+// or one past control.SuspendUsingMax, is reported and left out. A
+// program missing or not executable now is reported too, and kept: it
+// may be installed later, and PID 1 checks it again, ownership included,
+// when it runs it.
+func (c *sleepConfig) sleepPrograms(cur []string, value, key, where string) []string {
+	f := strings.Fields(value)
+	if len(f) == 0 {
+		return nil
+	}
+	for _, p := range f {
+		if err := control.CheckSuspendUsingPath(p); err != nil {
+			c.Warnings = append(c.Warnings, fmt.Sprintf("%s: %s=: %v; ignored", where, key, err))
+			continue
+		}
+		if len(cur) == control.SuspendUsingMax {
+			c.Warnings = append(c.Warnings, fmt.Sprintf("%s: %s=: more than %d programs; %s ignored",
+				where, key, control.SuspendUsingMax, p))
+			continue
+		}
+		if fi, err := os.Stat(p); err != nil || !fi.Mode().IsRegular() || fi.Mode().Perm()&0o111 == 0 {
+			c.Warnings = append(c.Warnings, fmt.Sprintf("%s: %s=: %s is not an executable file (yet)", where, key, p))
+		}
+		cur = append(cur, p)
+	}
+	return cur
+}
+
+// using is the programs PID 1 runs instead of writing state: elogind's
+// HibernateByUsing= for a hibernation and a hybrid sleep, SuspendByUsing=
+// for a suspend (execute_external).
+func (c sleepConfig) using(state string) []string {
+	switch state {
+	case "disk", "hybrid":
+		return c.HibernateByUsing
+	case "mem", "standby", "freeze":
+		return c.SuspendByUsing
+	}
+	return nil
 }
 
 // allowHybrid and allowSTH: the key when set, else yes — and in either
@@ -366,7 +422,7 @@ func (m *manager) suspendThenHibernate(state string, delay time.Duration) *dbus.
 			return dbus.NewError("org.freedesktop.login1.SleepVerbNotSupported",
 				[]any{fmt.Sprintf("Cannot set a wake alarm to come back and hibernate: %v", err)})
 		}
-		serr := suspendViaInit(state)
+		serr := suspendViaInit(state, cfg.using(state))
 		woke := fired()
 		release()
 		if serr != nil {
@@ -388,7 +444,7 @@ func (m *manager) suspendThenHibernate(state string, delay time.Duration) *dbus.
 	if err := writeSleepMode(powerDiskPath, cfg.HibernateMode); err != nil {
 		return err
 	}
-	return suspendViaInit("disk")
+	return suspendViaInit("disk", cfg.using("disk"))
 }
 
 // acPower is onExternalPower, a variable for the tests.
