@@ -1,0 +1,3 @@
+# Unknown NAME=VALUE words on the kernel command line are put in init's
+# environment: slinit's own, which inherit-environment filters.
+SL379_A=one SL379_B=two

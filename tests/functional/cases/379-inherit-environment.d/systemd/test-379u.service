@@ -1,0 +1,5 @@
+[Service]
+PassEnvironment=SL379_A
+Environment=SL379_C=three
+EnvironmentFile=/run/test-379.env
+ExecStart=/run/test-379-rec /run/test-379.u
