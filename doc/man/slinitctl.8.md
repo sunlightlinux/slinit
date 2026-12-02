@@ -211,7 +211,8 @@ Their flags (**\--no-wait**, **\--pin**, **\--force**/**-f**,
 
 **import-environment** [*VAR*...]
 :   Set the named variables of **slinitctl**'s own environment in the
-    daemon's global environment, as **systemctl import-environment** does:
+    daemon's global environment, as **systemctl import-environment** does
+    (since 4.14.0):
     how a desktop session hands *DISPLAY*, *WAYLAND\_DISPLAY*,
     *XDG\_CURRENT\_DESKTOP* and the like to the user instance before it
     starts the session's services. A *VAR* may be a shell glob
@@ -286,7 +287,8 @@ the service's process group, systemctl's *\--kill-whom=all*;
       */bin/sh -c 'sleep N; exec …'*. Accepts *5s* / *200ms* /
       *1h* / bare-integer-seconds. systemd-run's
       **\--on-active**.
-    - **\--on-calendar** *SPEC* — systemd-run's timer form: nothing
+    - **\--on-calendar** *SPEC* (since 4.14.0, as are the three
+      below) — systemd-run's timer form: nothing
       runs now; the description gets **start-on-calendar =** *SPEC*
       and is only loaded, which arms it, and the command runs at each
       time *SPEC* names (the next one is printed). *SPEC* is checked
@@ -360,7 +362,8 @@ the service's process group, systemctl's *\--kill-whom=all*;
     oriented, like **status**.
 
 **list-sockets**
-:   The **socket-listen** listeners of the loaded services, one line
+:   The **socket-listen** listeners of the loaded services (since
+    4.14.0), one line
     each, by address: *LISTEN* (the path, or the **tcp:**/**udp:** form
     as written), *TYPE*, the *SERVICE* the descriptor is passed to, and
     that service's *STATE*. **systemctl list-sockets**, where a socket
@@ -637,7 +640,8 @@ the service's process group, systemctl's *\--kill-whom=all*;
     *notice*, *warn* or *error*, followed by the main log's level in
     parentheses when the two differ. With *LEVEL* (*warning* and *err*
     are accepted too), set the console and the main log to it at once,
-    silently on success, as **systemctl log-level** does. This is how to
+    silently on success, as **systemctl log-level** does (since 4.14.0;
+    an older daemon refuses the request). This is how to
     get debug output from a running PID 1, where restarting it with
     **\--log-level=debug** means a reboot; the change itself is logged at
     *notice*, and lasts until the next change or until the daemon
@@ -697,7 +701,9 @@ the service's process group, systemctl's *\--kill-whom=all*;
     The same socket answers **\--system list**, **list \--failed**,
     **status** with no service, and **is-system-running** without
     **\--wait** for such a user (since 4.14.0): names, states and how
-    each service last stopped, no PIDs. Without **\--system** these
+    each service last stopped, no PIDs; a system manager older than
+    4.14.0 answers only the boot report there, and slinitctl says so
+    and suggests running it as root. Without **\--system** these
     still ask the user's own instance. **status** *service* and the
     rest need the control socket.
 
@@ -1104,14 +1110,20 @@ the service's process group, systemctl's *\--kill-whom=all*;
     to **$EDITOR**, then **vi**; the value may carry arguments, as in
     *code \--wait*), then reload the service. finit's `initctl edit`.
 
-    The editor works on a copy. When it exits successfully, the copy is
-    parsed as the daemon parses a description; one that does not parse
+    The editor works on a copy (since 4.14.0; before, it wrote the file
+    itself), named as the file is, so the editor picks its syntax. When
+    it exits successfully, the copy is parsed as the daemon parses a
+    description, and a systemd *NAME*.service unit as the loader reads
+    one, through the unit translation with the unit's drop-ins; one that
+    does not parse
     is not installed, so a typo cannot reach the file PID 1 loads next
     boot. On a terminal the editor is offered again (*Edit again?
     [Y/n]*); otherwise **edit** fails (1) with the parser's message. An
     unchanged copy installs and reloads nothing. A changed one replaces
     the file atomically (written beside it and renamed over it, keeping
-    its mode) before the reload. A failing editor changes nothing.
+    its mode) before the reload. A failing editor changes nothing. A
+    description that is a symlink (to a packaged file, say) is edited
+    through it: the file it names is replaced and the link stays.
 
     By default (**\--full**) the description file itself is edited.
     **\--overlay** (or **\--drop-in**, systemctl edit's default form)
@@ -1119,11 +1131,13 @@ the service's process group, systemctl's *\--kill-whom=all*;
     of the description (see **slinit-service**(5)), created on first use:
     a packaged description stays as shipped, and **revert** undoes the
     edit. The overlay is checked on top of the description as it is on
-    disk. A daemon started with its own **\--conf-dir** applies other
+    disk. A systemd unit takes no overlay (the loader applies them to
+    slinit descriptions only): **\--overlay** refuses one and points at
+    a drop-in, *NAME*.service.d/override.conf, or editing the unit. A daemon started with its own **\--conf-dir** applies other
     directories, as **cat** notes.
 
 **revert** *NAME*
-:   Remove the overlay **edit \--overlay** wrote,
+:   Remove the overlay **edit \--overlay** wrote (since 4.14.0),
     */etc/slinit.conf.d/NAME*, and reload *NAME*: systemctl revert.
     The description file and a sibling *NAME*.override are left alone,
     as they may be the only copy. Without an overlay it does nothing
@@ -1233,9 +1247,10 @@ Bring a service up and print its buffered log:
     slinitctl start nginx
     slinitctl catlog nginx
 
-Stop a service even though it is pinned started:
+Stop a service pinned started (**\--force** does not override a pin):
 
-    slinitctl --force stop database
+    slinitctl unpin database
+    slinitctl stop database
 
 Reboot the machine:
 
