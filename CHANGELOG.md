@@ -150,6 +150,13 @@ verified with `git tag -v`.
   `Allow*Interrupts=yes` and `Broadcast*Interrupts=` are reported as
   having no effect (no battery estimation; hook scripts are PID 1's and
   never cancel). Each was silently ignored before.
+- **elogind's `HandleNvidiaSleep=`** in sleep.conf, for an NVIDIA driver
+  too old to ship its own sleep script: each sleep parks the console on
+  VT 63, tells `/proc/driver/nvidia/suspend` `suspend` or `hibernate`,
+  and after the wake `resume`, giving the VT back. A driver file that
+  cannot be opened refuses the sleep, as in elogind; a driver that does
+  not answer within 60 seconds refuses it too (elogind waits for ever)
+  and is told `resume` when it does answer. It was not read.
 - **elogind's `SuspendByUsing=` and `HibernateByUsing=`.** sleep.conf
   can name programs to run instead of writing `/sys/power/state`; they
   are tried in turn, the state written when none exits 0, as in

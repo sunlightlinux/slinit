@@ -56,8 +56,11 @@ type sleepConfig struct {
 	// hibernation or hybrid sleep, until one exits 0 (using).
 	SuspendByUsing   []string
 	HibernateByUsing []string
-	Sources          []string // the files read, in order (debug log)
-	Warnings         []string
+	// HandleNvidiaSleep is elogind's: tell the NVIDIA driver about each
+	// sleep (nvidiasleep.go).
+	HandleNvidiaSleep bool
+	Sources           []string // the files read, in order (debug log)
+	Warnings          []string
 }
 
 // defaultHibernateDelay is systemd's for a machine whose battery it
@@ -187,6 +190,8 @@ func (c *sleepConfig) parse(text, path string) {
 			c.SuspendByUsing = c.sleepPrograms(c.SuspendByUsing, value, key, where)
 		case "HibernateByUsing":
 			c.HibernateByUsing = c.sleepPrograms(c.HibernateByUsing, value, key, where)
+		case "HandleNvidiaSleep":
+			c.HandleNvidiaSleep = bc.boolean(value, key, where, c.HandleNvidiaSleep)
 		case "AllowPowerOffInterrupts", "AllowSuspendInterrupts":
 			// elogind's: a system-shutdown or system-sleep script that
 			// fails, or prints "error", "failed", "critical" or
@@ -413,7 +418,7 @@ func canSuspendThenHibernate() string {
 // With HibernateOnACPower=no, an alarm that finds the machine on AC puts
 // it back to sleep for another delay instead of hibernating, so the
 // countdown only ends on battery, as systemd's does.
-func (m *manager) suspendThenHibernate(state string, delay time.Duration) *dbus.Error {
+func (m *manager) suspendThenHibernate(state string, delay time.Duration, uid uint32) *dbus.Error {
 	delay = max(delay, time.Second)
 	cfg := m.sleepConf()
 	for {
@@ -422,7 +427,7 @@ func (m *manager) suspendThenHibernate(state string, delay time.Duration) *dbus.
 			return dbus.NewError("org.freedesktop.login1.SleepVerbNotSupported",
 				[]any{fmt.Sprintf("Cannot set a wake alarm to come back and hibernate: %v", err)})
 		}
-		serr := suspendViaInit(state, cfg.using(state))
+		serr := m.sleepViaInit(state, uid)
 		woke := fired()
 		release()
 		if serr != nil {
@@ -444,7 +449,7 @@ func (m *manager) suspendThenHibernate(state string, delay time.Duration) *dbus.
 	if err := writeSleepMode(powerDiskPath, cfg.HibernateMode); err != nil {
 		return err
 	}
-	return suspendViaInit("disk", cfg.using("disk"))
+	return m.sleepViaInit("disk", uid)
 }
 
 // acPower is onExternalPower, a variable for the tests.

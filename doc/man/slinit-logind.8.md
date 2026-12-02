@@ -701,10 +701,26 @@ Re-read with *logind.conf*.
     *yes* and either **Broadcast** key are reported at load as having no
     effect (since 4.14.0); *no* is what is done, and is accepted quietly.
 
-elogind's **HandleNvidiaSleep**= is not read: the NVIDIA driver's own
-sleep script, which Void's package installs in elogind's
-*system-sleep* directory (*/usr/libexec/elogind/system-sleep*), is run
-from there (see **slinit**(8)).
+**HandleNvidiaSleep**=
+:   elogind's (since 4.14.0; before, not read). With *yes*, each sleep
+    tells the proprietary NVIDIA driver itself: */proc/driver/nvidia/suspend*
+    is opened first, and a sleep that cannot open it is refused; the
+    console is moved from the active session's VT to VT 63, the driver
+    is told *suspend* (or *hibernate*, for a hibernation or a hybrid
+    sleep), PID 1 is asked to sleep, and after the wake the driver is told
+    *resume* and the VT given back. The session is the caller's, or for
+    root, a key or the lid, root's or else the first user's with one, as
+    in elogind. A write that fails is logged and the sleep goes on, as in
+    elogind; one the driver does not answer within 60 seconds refuses
+    the sleep (elogind waits for ever), and the driver is told *resume*
+    when it does answer. Unlike elogind, which does this between the
+    sleep hooks and the kernel write, it is done before the hooks and
+    after them, where systemd's *nvidia-suspend* and *nvidia-resume*
+    services do it. Default *no*. It is for a driver too old to ship its
+    own sleep script: the script Void's package installs in elogind's
+    *system-sleep* directory (*/usr/libexec/elogind/system-sleep*) is run
+    by PID 1 (see **slinit**(8)), and with both the driver would be told
+    twice; elogind's manual says the same.
 
 ## Shutdown
 

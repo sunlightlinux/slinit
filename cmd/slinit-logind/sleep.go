@@ -122,9 +122,9 @@ func (m *manager) sleep(v sleepVerb) *dbus.Error {
 	switch {
 	case err != nil:
 	case v.state == sthState:
-		err = m.suspendThenHibernate(m.sleepConf().suspendState(), m.sleepConf().HibernateDelay)
+		err = m.suspendThenHibernate(m.sleepConf().suspendState(), m.sleepConf().HibernateDelay, v.uid())
 	default:
-		err = suspendViaInit(v.state, m.sleepConf().using(v.state))
+		err = m.sleepViaInit(v.state, v.uid())
 	}
 
 	// Always announced, even when the request failed, so a locker that
@@ -197,6 +197,27 @@ func (m *manager) preparingForSleepNow() bool {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	return m.preparingForSleep
+}
+
+// uid is the user who asked for the sleep, 0 for root or for a key or
+// the lid (HandleNvidiaSleep's VT).
+func (v sleepVerb) uid() uint32 {
+	if v.caller == nil {
+		return 0
+	}
+	return v.caller.uid
+}
+
+// sleepViaInit is one kernel sleep: the NVIDIA driver told when
+// sleep.conf asks for it, and PID 1 asked to sleep with the programs
+// sleep.conf names for the state.
+func (m *manager) sleepViaInit(state string, uid uint32) *dbus.Error {
+	resume, err := m.nvidiaSuspend(state, uid)
+	if err != nil {
+		return err
+	}
+	defer resume()
+	return suspendViaInit(state, m.sleepConf().using(state))
 }
 
 // suspendViaInit asks PID 1 to perform the sleep, and waits: the call
