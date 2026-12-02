@@ -10,6 +10,7 @@ import (
 	"github.com/godbus/dbus/v5"
 
 	"github.com/sunlightlinux/slinit/pkg/config"
+	"github.com/sunlightlinux/slinit/pkg/service"
 )
 
 // Configuration for the button and lid handlers.
@@ -121,6 +122,13 @@ type buttonConfig struct {
 	// either refuses the next with LimitsExceeded.
 	SessionsMax   uint64
 	InhibitorsMax uint64
+
+	// DesignatedMaintenanceTime= (systemd 257): the calendar expression
+	// a ScheduleShutdown for "the next maintenance window" (usec
+	// UINT64_MAX; shutdown --when=auto) waits for. Empty: none, and
+	// such a request is a minute from now.
+	MaintenanceTime     string
+	maintenanceCalendar *service.CalendarSpec
 
 	// RuntimeDirectorySize= in bytes, a percentage already scaled to
 	// physical memory; 0 is unset, systemd's 10% (runtimedirsize.go).
@@ -285,6 +293,14 @@ func (c *buttonConfig) parseFile(text, path string) {
 			c.RemoveIPC = c.boolean(value, key, where, c.RemoveIPC)
 		case "WallMessages":
 			c.WallMessages = c.boolean(value, key, where, c.WallMessages)
+		case "DesignatedMaintenanceTime":
+			if value == "" {
+				c.MaintenanceTime, c.maintenanceCalendar = "", nil
+			} else if spec, err := service.ParseCalendar(value); err != nil {
+				c.Warnings = append(c.Warnings, fmt.Sprintf("%s: %s=%q: %v; ignored", where, key, value, err))
+			} else {
+				c.MaintenanceTime, c.maintenanceCalendar = value, spec
+			}
 		case "SessionsMax":
 			c.SessionsMax = c.count(value, key, where, c.SessionsMax)
 		case "InhibitorsMax":

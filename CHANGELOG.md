@@ -82,6 +82,11 @@ verified with `git tag -v`.
   base-1024 inode count). They were fixed at 10% of RAM and one inode
   per 4 KiB of it, still the defaults. `pkg/config` exports
   `SystemdPermyriad` for the percentage.
+- **slinit-logind: `DesignatedMaintenanceTime=`** (systemd 257) in
+  logind.conf. A shutdown scheduled for "the next maintenance window"
+  (`ScheduleShutdown` with `UINT64_MAX`, `systemctl reboot --when=auto`)
+  waits for the next time it names instead of a minute; none left is
+  `DesignatedMaintenanceTimeNotScheduled`, and the property reports it.
 - **`slinit-loginctl daemon-reload`**, as elogind's loginctl has it:
   calls the login manager's `Reload`, which re-reads logind.conf and
   sleep.conf with their drop-ins.

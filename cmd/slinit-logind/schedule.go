@@ -115,10 +115,17 @@ func (m *manager) ScheduleShutdown(sender dbus.Sender, kind string, usec uint64)
 		return err
 	}
 
-	// UINT64_MAX is systemd's "the next maintenance window", or a minute
-	// from now without one; slinit has no maintenance window.
+	// UINT64_MAX is systemd's "the next maintenance window"
+	// (DesignatedMaintenanceTime=), or a minute from now without one.
 	if usec == ^uint64(0) {
-		usec = uint64(time.Now().Add(time.Minute).UnixMicro())
+		next, err := nextMaintenanceWindow(m.buttonCfg().maintenanceCalendar, time.Now())
+		if err != nil {
+			return err
+		}
+		usec = uint64(next.UnixMicro())
+		if m.buttonCfg().maintenanceCalendar != nil {
+			m.dbgf("scheduled %s at the maintenance window %s", kind, next.Format(time.RFC3339))
+		}
 	}
 	delay := time.Until(time.UnixMicro(int64(min(usec, uint64(1<<62)))))
 	if delay < time.Second {
@@ -239,4 +246,21 @@ func (m *manager) SetWallMessage(sender dbus.Sender, message string, enable bool
 	m.enableWallMessages = enable
 	m.mu.Unlock()
 	return nil
+}
+
+// nextMaintenanceWindow is when a shutdown "at the next maintenance
+// window" runs: the next time spec names, or a minute from now with no
+// DesignatedMaintenanceTime=, as systemd's logind decides. A spec with
+// no time left (a past year) is systemd's
+// DesignatedMaintenanceTimeNotScheduled.
+func nextMaintenanceWindow(spec *service.CalendarSpec, now time.Time) (time.Time, *dbus.Error) {
+	if spec == nil {
+		return now.Add(time.Minute), nil
+	}
+	next := spec.NextAfter(now)
+	if next.IsZero() {
+		return time.Time{}, dbus.NewError("org.freedesktop.login1.DesignatedMaintenanceTimeNotScheduled",
+			[]any{"No upcoming maintenance window scheduled"})
+	}
+	return next, nil
 }

@@ -857,6 +857,19 @@ with it.
     idle (see **Idleness**) that long, as *TerminateSession* would
     (since 4.6.0). Default *infinity*, never.
 
+**DesignatedMaintenanceTime**=
+:   A calendar expression (the forms of **start-on-calendar** in
+    **slinit-service**(5): *daily*, *Sun 04:00*, *\*-\*-\* 03:00*) naming
+    the maintenance windows, as systemd 257's. A *ScheduleShutdown*
+    asking for the next window (*UINT64\_MAX*, **systemctl reboot
+    \--when=auto**) waits for the next time it names; with none left (a
+    past year) it fails with
+    *org.freedesktop.login1.DesignatedMaintenanceTimeNotScheduled*. It
+    is the *DesignatedMaintenanceTime* property, as written. An
+    expression that does not parse is a warning and ignored; empty
+    resets it. Without it such a request is a minute from now, as
+    before.
+
 **SessionsMax**=
 :   How many sessions may exist at once, counting every session, greeters
     and those closing. Default 8192, as in systemd. Past it D-Bus
@@ -932,8 +945,9 @@ property are a client of PID 1's (since 4.6.0):
   locks, and PID 1's timer then shuts down at the time given (since
   4.6.0; before, a scheduled shutdown warned no one). A cancel withdraws
   the warning, as does the machine still being up 30 seconds after the
-  time. *UINT64\_MAX* is systemd's "next maintenance window", a minute
-  from now here. The
+  time. *UINT64\_MAX* is systemd's "next maintenance window": the next
+  time **DesignatedMaintenanceTime**= names, or a minute from now without
+  it. The
   *dry-\** types, which wall a countdown and then do nothing, are refused
   with *org.freedesktop.DBus.Error.NotSupported*: PID 1 has no such mode;
   **slinitctl shutdown -k** is the warning-only command.

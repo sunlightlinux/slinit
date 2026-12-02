@@ -250,7 +250,7 @@ var managerPropSpec = []managerProp{
 	{Name: "ScheduledShutdown", Sig: "(st)", Emit: "false",
 		Get: func(m *manager) any { s, _ := queryScheduled(); return s }},
 	{Name: "DesignatedMaintenanceTime", Sig: "s", Emit: "const",
-		Get: func(m *manager) any { return "" }},
+		Get: func(m *manager) any { return m.buttonCfg().MaintenanceTime }},
 
 	// Chassis state, read live: docked (docked.go), lid, AC.
 	{Name: "Docked", Sig: "b", Emit: "false",
