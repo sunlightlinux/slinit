@@ -1,0 +1,3 @@
+[Socket]
+ListenStream=/run/test-378u.sock
+ExecStartPost=-/usr/bin/systemctl set-environment SL378_FOO=bar

@@ -1,0 +1,6 @@
+[Unit]
+Description=its socket unit publishes SL378_FOO
+Requires=test-378u.socket
+
+[Service]
+ExecStart=/bin/sleep 1000

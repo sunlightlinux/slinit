@@ -514,6 +514,7 @@ green shards. Run it yourself after touching anything in `lib/`.
 | 375 | slinitctl-log-level | `slinitctl log-level` on PID 1 (4.14.0): reads `warn (main log: info)` at a quiet boot; after `log-level debug` the reaping of an orphan is logged in `/run/slinit/catch-all.log` and is not at the boot level or after `log-level info`; an unknown level exits 2 and changes nothing. `slinitctl status` with no service names a failed service and counts the loaded ones as `list` does |
 | 376 | path-unit-ancestors | a systemd `.path` unit (`PathExists=`) read with its `.service` from `/etc/systemd/system`: loading starts nothing, creating the path starts the service; `start-on-path-exists` on `/run/test-376/a/b/ready`, three directories missing at load, fires once the chain and the file are created step by step (4.14.0) |
 | 377 | calendar-clock-step | `start-on-calendar` follows a wall-clock step (4.14.0): a job due ~31 minutes ahead runs within seconds when `date -s` steps the clock to 3 s before it, and runs once; waits count sleeps, not `date +%s` |
+| 378 | socket-set-environment | `socket-set-environment` (4.14.0): a dependent of a service listening on `/run/test-378.sock` is started with `SL378_BUS=unix:path=...` and `getallenv-global` lists it; a systemd `.socket` with `ExecStartPost=-/usr/bin/systemctl set-environment SL378_FOO=bar` sets `SL378_FOO` when its service starts, and a service started later sees both (mutants: the `GlobalSetEnv` call dropped fails 4 checks; the translator not recognising the `ExecStartPost=` fails 2) |
 
 ## How It Works
 
