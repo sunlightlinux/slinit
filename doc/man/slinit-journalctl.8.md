@@ -115,15 +115,15 @@ live queries.
 
 **-b**, **--boot** [*ID*]
 :   Restrict output to a boot. Empty argument or **0** = current;
-    **-N** = *N*-th prior boot; **+N** = *N*-th after the oldest;
-    full 32-hex ID also accepted. With **--file**, **--directory** or
-    **--image**, the empty argument and **0** are the newest boot in
-    the files and **-N** counts back from it; **+N** is refused.
+    **-N** = *N*-th prior boot; full 32-hex ID also accepted. With
+    **--file**, **--directory** or **--image**, the empty argument and
+    **0** are the newest boot in the files and **-N** counts back from
+    it. **+N** (systemd's count forward from the oldest boot) is
+    refused.
 
 **--this-boot**
-:   Accepted for parity and ignored. The live path only holds the
-    current boot anyway; with **--file** or **--directory** use
-    **-b** to restrict to a boot.
+:   The same as **-b 0**: the current boot on the live path, the
+    newest boot in the files with **--file** or **--directory**.
 
 ## Cursor navigation (resume from a known position)
 

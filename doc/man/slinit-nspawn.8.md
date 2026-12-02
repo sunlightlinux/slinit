@@ -182,8 +182,8 @@ needs a user namespace, which it does not provide.
     init as argv, after argv[0]. Use this to hand *slinit* its own
     flags (**-d** service dir override, **--services-dir=**, etc.).
 
-**-h**
-:   Show flag summary.
+**-h**, **\--help**
+:   Show flag summary. **-help** is accepted too.
 
 **\--version** (since 3.7.0)
 :   Print the version and exit. Recognised only as the sole argument.

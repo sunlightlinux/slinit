@@ -4432,7 +4432,7 @@ Flags:
   -k, --dmesg                 Show only kernel (kmsg) events
   -m, --merge                 Accept for parity; no-op on single-source setups
       --list-boots            List boot IDs the journal buffer covers and exit
-  -b, --boot [ID]             Restrict to a boot (empty or "0" = current; full hex ID also accepted)
+  -b, --boot [ID]             Restrict to a boot (empty or "0" = current, -N = N-th before it; full hex ID also accepted)
       --this-boot             Alias for --boot=0
   -c, --cursor=TOKEN          Resume at cursor (inclusive)
       --after-cursor=TOKEN    Resume strictly after cursor (exclusive)
