@@ -1054,6 +1054,11 @@ the service's process group, systemctl's *\--kill-whom=all*;
     **is-older-than** also exit 2 when a path cannot be examined for a
     reason other than not existing.
 
+**3**, **4**
+:   Only from the systemctl-compatible verbs, with systemctl's meaning
+    (since 4.6.0): **is-active** exits 3 when no listed service is
+    active, **is-enabled** exits 4 when there is no such service.
+
 An unknown command, a bad global option and a wrong number of arguments
 to a command are reported without contacting the daemon. The argument
 values themselves (a signal name, a dependency type, a shutdown kind,

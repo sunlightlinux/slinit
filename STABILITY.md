@@ -130,7 +130,9 @@ and `:`), their accepted values, and what they do.
 - `slinitctl`'s subcommands and flags, as documented in `slinitctl(8)`.
 - `slinitctl`'s exit statuses: `0` success, `1` failure, `2` usage
   error (and, for `is-newer-than` / `is-older-than`, a path that cannot
-  be examined). A subcommand that exits `0` today on an outcome does not start
+  be examined), and the systemctl codes its systemctl-compatible verbs
+  return as systemctl does (since 4.6.0: `is-active` exits `3` when no
+  listed service is active, `is-enabled` `4` for no such service). A subcommand that exits `0` today on an outcome does not start
   exiting non-zero on the same outcome, or the reverse, outside a major
   release — except under [Exceptions](#exceptions).
 - `slinitctl show`'s `Key=Value` output: keys are not removed or
