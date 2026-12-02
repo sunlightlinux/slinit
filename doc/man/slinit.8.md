@@ -682,7 +682,8 @@ and **PassCredentials=**, **PassSecurity=**, **PassPacketInfo=**,
 become **socket-pass-credentials**, **socket-pass-security**,
 **socket-pass-packet-info**, **socket-keepalive**,
 **socket-receive-buffer**, **socket-send-buffer** and
-**socket-backlog** (since 4.14.0), so a daemon written to be handed its sockets
+**socket-backlog**, and **Symlinks=** becomes **socket-symlinks** when
+the service has one Unix socket (since 4.14.0), so a daemon written to be handed its sockets
 (**LISTEN_FDS**) is started with them. It starts with the service
 rather than on the first connection; **socket-activation** =
 *on-demand* in an override gives the lazy start. Listeners slinit

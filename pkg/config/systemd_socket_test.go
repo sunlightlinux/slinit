@@ -481,3 +481,23 @@ func TestSystemdSocketOptions(t *testing.T) {
 		}
 	}
 }
+
+func TestSystemdSocketSymlinks(t *testing.T) {
+	dir := t.TempDir()
+	writeUnit(t, dir, "foo.socket", "[Socket]\nListenStream=/run/foo.sock\nListenStream=80\n"+
+		"Symlinks=/dev/log %t/foo/alias\nSymlinks=relative\n")
+	desc, warns := sockConvert(t, dir, sockSvc)
+	if want := []string{"/dev/log", "/run/foo/alias"}; !slices.Equal(desc.SocketOpts.Symlinks, want) {
+		t.Errorf("socket-symlinks %q, want %q", desc.SocketOpts.Symlinks, want)
+	}
+	if !sockWarned(warns, "Symlinks=relative left out") || sockWarned(warns, "Symlinks=/dev/log") {
+		t.Errorf("warnings: %v", warns)
+	}
+
+	dir = t.TempDir()
+	writeUnit(t, dir, "foo.socket", "[Socket]\nListenStream=80\nSymlinks=/run/x\n")
+	desc, warns = sockConvert(t, dir, sockSvc)
+	if len(desc.SocketOpts.Symlinks) != 0 || !sockWarned(warns, "need exactly one Unix socket") {
+		t.Errorf("symlinks without a Unix socket: %q, %v", desc.SocketOpts.Symlinks, warns)
+	}
+}

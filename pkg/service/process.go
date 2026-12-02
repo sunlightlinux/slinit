@@ -1657,6 +1657,7 @@ func (s *ProcessService) openSocket() error {
 			s.socketFDs = append(s.socketFDs, fd)
 		}
 	}
+	s.linkSocket()
 	return nil
 }
 
@@ -1877,6 +1878,7 @@ func (s *ProcessService) closeSocket() {
 		fd.Close()
 	}
 	s.socketFDs = nil
+	s.unlinkSocket()
 
 	// Remove Unix socket files
 	paths := s.socketPaths

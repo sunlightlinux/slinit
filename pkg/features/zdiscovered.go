@@ -388,6 +388,7 @@ var BuiltinDirectives = []string{
 	"socket-receive-buffer",
 	"socket-reuseport",
 	"socket-send-buffer",
+	"socket-symlinks",
 	"socket-uid",
 	"standard-input-data",
 	"standard-input-file",

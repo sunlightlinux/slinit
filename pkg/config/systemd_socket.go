@@ -127,6 +127,23 @@ func applySystemdSockets(cfg *SystemdConfig, unitDirs []string) []SystemdWarning
 			cfg.setMapped(k.setting, v)
 		}
 	}
+	if len(opts.symlinks) > 0 {
+		// slinit points the symlinks at the service's one Unix
+		// socket; systemd at the one of their own unit, and ignores
+		// them, with a warning, when that is not exactly one.
+		n := 0
+		for _, l := range listens {
+			if strings.HasPrefix(l, "/") {
+				n++
+			}
+		}
+		if n == 1 {
+			cfg.setMapped("socket-symlinks", strings.Join(opts.symlinks, " "))
+		} else {
+			warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("Symlinks=%s left out: they need exactly one Unix socket among the service's listeners, not %d",
+				strings.Join(opts.symlinks, " "), n)})
+		}
+	}
 	if opts.accept {
 		cfg.setMapped("socket-accept", "yes")
 	} else {
@@ -215,6 +232,7 @@ type sdSocketOpts struct {
 	// those settings ("" = not set).
 	passCred, passSec, passPktInfo, keepAlive string
 	rcvbuf, sndbuf, backlog                   string
+	symlinks                                  []string // Symlinks=, from every unit
 }
 
 // sdSocketOptKeys maps the [Socket] settings that become a per-listener
@@ -284,6 +302,7 @@ func (o *sdSocketOpts) merge(n sdSocketOpts, unit string, warns *[]SystemdWarnin
 		pick(key, k.field(o), *k.field(&n))
 	}
 	o.reusePort = o.reusePort || n.reusePort
+	o.symlinks = append(o.symlinks, n.symlinks...)
 	o.accept = o.accept || n.accept
 }
 
@@ -402,6 +421,20 @@ func readSystemdSocket(cfg *SystemdConfig, path, name string, unitDirs []string)
 					continue
 				}
 				*f = v
+			case "Symlinks":
+				if val == "" {
+					s.opts.symlinks = nil // an empty assignment resets the list
+					continue
+				}
+				v, w := expandSpecifiers(cfg, key, val)
+				warns = append(warns, w...)
+				for _, l := range strings.Fields(v) {
+					if !filepath.IsAbs(l) {
+						warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("%s: Symlinks=%s left out: not an absolute path", name, l)})
+						continue
+					}
+					s.opts.symlinks = append(s.opts.symlinks, filepath.Clean(l))
+				}
 			case "FileDescriptorName":
 				if val == "" {
 					s.fdname = "" // back to the unit's name
@@ -414,7 +447,7 @@ func readSystemdSocket(cfg *SystemdConfig, path, name string, unitDirs []string)
 					continue
 				}
 				s.fdname = v
-			case "Symlinks", "PassFileDescriptorsToExec",
+			case "PassFileDescriptorsToExec",
 				"SmackLabel", "SmackLabelIPIn", "SmackLabelIPOut", "SELinuxContextFromNet", "BindToDevice",
 				"ExecStartPre", "ExecStartPost", "ExecStopPre", "ExecStopPost", "TCPCongestion", "ReusePortGroup":
 				warns = append(warns, SystemdWarning{"NOTE", fmt.Sprintf("%s: %s=%s has no slinit equivalent", name, key, val)})

@@ -251,6 +251,7 @@ var provenanceTable = []Feature{
 	{Name: "socket-receive-buffer", Kind: KindDirective, Source: SourceSystemd, Category: CatSocket, Notes: "systemd ReceiveBuffer= — SO_RCVBUF, SO_RCVBUFFORCE past rmem_max"},
 	{Name: "socket-send-buffer", Kind: KindDirective, Source: SourceSystemd, Category: CatSocket, Notes: "systemd SendBuffer= — SO_SNDBUF, SO_SNDBUFFORCE past wmem_max"},
 	{Name: "socket-backlog", Kind: KindDirective, Source: SourceSystemd, Category: CatSocket, Notes: "systemd Backlog= — listen(2) backlog of stream listeners"},
+	{Name: "socket-symlinks", Kind: KindDirective, Source: SourceSystemd, Category: CatSocket, Notes: "systemd Symlinks= — symlinks to the Unix socket, never clobbering"},
 	{Name: "job-timeout-action", Kind: KindDirective, Source: SourceSystemd, Category: CatLifecycle, Notes: "systemd JobTimeoutAction="},
 	{Name: "job-timeout-reboot-argument", Kind: KindDirective, Source: SourceSystemd, Category: CatLifecycle, Notes: "systemd JobTimeoutRebootArgument="},
 	{Name: "propagates-reload-to", Kind: KindDirective, Source: SourceSystemd, Category: CatDependency, Notes: "systemd PropagatesReloadTo= (reload-signal reaches it too)"},

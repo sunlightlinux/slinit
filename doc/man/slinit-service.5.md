@@ -3101,6 +3101,24 @@ mlockall       = current+future
     because the option does not apply to that kind of socket, or for
     lack of privilege, is logged at info level.
 
+**socket-symlinks**=*path* ... (since 4.14.0)
+:   Symlinks to the service's Unix socket, made once it is bound and
+    removed when it is closed: systemd's **Symlinks=**, typically to keep
+    the name a socket had before it moved (*/var/run/foo.sock* for
+    */run/foo/foo.sock*). Space-separated absolute paths; `=` replaces the list (empty clears
+    it), `+=` adds. Their directories are created as the socket's is.
+    The service needs exactly one Unix **socket-listen** for them to
+    point to (it may have inet ones besides); any other number is a
+    load error, where systemd ignores the symlinks with a warning.
+
+    Nothing already at a symlink's name is replaced: **symlink**(2)
+    never follows or overwrites it, so a file, a directory or a symlink
+    pointing elsewhere is left as it is and the failure logged, and the
+    service starts without that symlink, as under systemd. A symlink to
+    the socket that a previous run left behind is taken as made. On
+    close, slinit removes only the symlinks that still point to the
+    socket.
+
 **socket-accept**=*yes*|*no* (since 3.1.6)
 :   Run one instance of the service's command per accepted connection,
     with the **connected** socket on standard input, output and error.

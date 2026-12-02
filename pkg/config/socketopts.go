@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"math"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -73,6 +74,21 @@ func applySocketOption(desc *ServiceDescription, setting, value string, op Opera
 			return fmt.Errorf("socket-backlog: want a number from 1 to %d, not %q", math.MaxInt32, value)
 		}
 		o.Backlog = int(n)
+	case "socket-symlinks":
+		// Space-separated absolute paths, as systemd's Symlinks=; `=`
+		// replaces the list (empty clears it), `+=` adds.
+		var links []string
+		for _, l := range strings.Fields(expandEnvVars(value, serviceArg)) {
+			if !filepath.IsAbs(l) {
+				return fmt.Errorf("socket-symlinks: %q is not an absolute path", l)
+			}
+			links = append(links, filepath.Clean(l))
+		}
+		if op == OpPlusEqual {
+			o.Symlinks = append(o.Symlinks, links...)
+		} else {
+			o.Symlinks = links
+		}
 	default:
 		return fmt.Errorf("unknown socket option %q", setting)
 	}
@@ -90,6 +106,21 @@ func validateSocketOptions(desc *ServiceDescription) error {
 		if n != 1 && n != len(desc.SocketPaths) {
 			return fmt.Errorf("socket-fdname gives %d names for %d socket-listen entries: "+
 				"give one name for all of them, or one per socket-listen", n, len(desc.SocketPaths))
+		}
+	}
+	if len(o.Symlinks) > 0 {
+		// The symlinks point at the service's Unix socket, so there
+		// has to be exactly one; systemd ignores them otherwise, which
+		// leaves a service its clients cannot find with nothing said
+		// at load time.
+		n := 0
+		for _, p := range desc.SocketPaths {
+			if !strings.Contains(p, ":") {
+				n++
+			}
+		}
+		if n != 1 {
+			return fmt.Errorf("socket-symlinks needs exactly one Unix socket-listen to point to, not %d", n)
 		}
 	}
 	return nil

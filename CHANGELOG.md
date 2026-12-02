@@ -233,6 +233,12 @@ verified with `git tag -v`.
   the service. As in systemd, an option the kernel refuses is logged
   and the socket passed without it. A systemd socket unit read with its
   service carries them instead of dropping them.
+- **`socket-symlinks`**, systemd's `Symlinks=`: symlinks to the
+  service's Unix socket, made after bind and removed on close. Nothing
+  already at a name is replaced (a file, a directory, a symlink
+  elsewhere stays and the failure is logged), and only symlinks that
+  still point to the socket are removed. The service needs exactly one
+  Unix `socket-listen`; any other number is a load error.
 
 ## [4.13.0] — 2026-12-01
 

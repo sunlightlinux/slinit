@@ -153,6 +153,7 @@ var KnownSettings = map[string]OperatorType{
 	"socket-receive-buffer":   OpEquals,
 	"socket-send-buffer":      OpEquals,
 	"socket-backlog":          OpEquals,
+	"socket-symlinks":         OpEquals | OpPlusEqual,
 
 	// Chaining
 	"chain-to": OpEquals,

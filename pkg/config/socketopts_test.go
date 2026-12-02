@@ -104,3 +104,40 @@ func TestSocketOptionsParse(t *testing.T) {
 		})
 	}
 }
+
+func TestSocketSymlinksParse(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		want       []string
+		err        string
+	}{
+		{name: "list", body: "socket-listen = /run/a.sock\nsocket-symlinks = /run/x /run/y//z\n",
+			want: []string{"/run/x", "/run/y/z"}},
+		{name: "+= adds", body: "socket-listen = /run/a.sock\nsocket-symlinks = /run/x\nsocket-symlinks += /run/y\n",
+			want: []string{"/run/x", "/run/y"}},
+		{name: "empty clears", body: "socket-listen = /run/a.sock\nsocket-symlinks = /run/x\nsocket-symlinks =\n"},
+		{name: "relative refused", body: "socket-listen = /run/a.sock\nsocket-symlinks = run/x\n", err: "not an absolute path"},
+		{name: "beside an inet listener", body: "socket-listen = /run/a.sock\nsocket-listen += tcp:127.0.0.1:0\n" +
+			"socket-symlinks = /run/x\n", want: []string{"/run/x"}},
+		{name: "no Unix socket", body: "socket-listen = tcp:127.0.0.1:0\nsocket-symlinks = /run/x\n",
+			err: "exactly one Unix socket-listen to point to, not 0"},
+		{name: "two Unix sockets", body: "socket-listen = /run/a.sock\nsocket-listen += /run/b.sock\nsocket-symlinks = /run/x\n",
+			err: "not 2"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, err := loadSockSvc(t, tc.body)
+			if tc.err != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.err) {
+					t.Fatalf("err = %v, want one containing %q", err, tc.err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := svc.Record().SocketOptions().Symlinks; !slices.Equal(got, tc.want) {
+				t.Errorf("Symlinks = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

@@ -197,3 +197,76 @@ func TestSocketOptionsShow(t *testing.T) {
 		t.Errorf("show:\n%s\nwant:\n%s", b.String(), want)
 	}
 }
+
+// socket-symlinks: made after bind, removed on close, and never at the
+// cost of something already at the name.
+func TestSocketSymlinks(t *testing.T) {
+	dir := t.TempDir()
+	sock := filepath.Join(dir, "run", "s.sock")
+	made := filepath.Join(dir, "deep", "er", "link") // directories created
+	stale := filepath.Join(dir, "stale")             // a symlink to the socket left by a crash
+	file := filepath.Join(dir, "file")               // a regular file: not clobbered
+	elsewhere := filepath.Join(dir, "elsewhere")     // a symlink to something else: not replaced
+	if err := os.Symlink(sock, stale); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, []byte("keep"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("/etc/passwd", elsewhere); err != nil {
+		t.Fatal(err)
+	}
+
+	s, log := openWithOpts(t, SocketOptions{Symlinks: []string{made, stale, file, elsewhere}}, sock, "tcp4:127.0.0.1:0")
+	for _, l := range []string{made, stale} {
+		if got, err := os.Readlink(l); err != nil || got != sock {
+			t.Errorf("%s -> %q (%v), want %s", l, got, err, sock)
+		}
+	}
+	if b, err := os.ReadFile(file); err != nil || string(b) != "keep" {
+		t.Errorf("regular file at a symlink's name changed: %q, %v", b, err)
+	}
+	if got, _ := os.Readlink(elsewhere); got != "/etc/passwd" {
+		t.Errorf("foreign symlink replaced: -> %q", got)
+	}
+	errs, _ := log.logged()
+	for _, l := range []string{file, elsewhere} {
+		if !strings.Contains(errs, l+" exists and is not a symlink to "+sock) {
+			t.Errorf("%s not reported: %q", l, errs)
+		}
+	}
+	if strings.Contains(errs, made) || strings.Contains(errs, stale+" ") {
+		t.Errorf("a symlink that was made reported as failed: %q", errs)
+	}
+
+	// The service replaced one of its symlinks with a file of its own
+	// while it ran: closing must not remove that.
+	if err := os.Remove(stale); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(stale, []byte("mine"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s.closeSocket()
+	if _, err := os.Lstat(made); !os.IsNotExist(err) {
+		t.Errorf("%s still there after close: %v", made, err)
+	}
+	for _, l := range []string{stale, file, elsewhere} {
+		if _, err := os.Lstat(l); err != nil {
+			t.Errorf("%s removed on close: %v", l, err)
+		}
+	}
+}
+
+// A relative socket-listen is bound relative to slinit's working
+// directory, so its symlinks hold the absolute path, not the relative
+// one, which would resolve relative to the symlink's own directory.
+func TestSocketSymlinkToRelativeSocket(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	link := filepath.Join(dir, "sub", "link")
+	openWithOpts(t, SocketOptions{Symlinks: []string{link}}, "rel.sock")
+	if got, err := os.Readlink(link); err != nil || got != filepath.Join(dir, "rel.sock") {
+		t.Errorf("%s -> %q (%v), want %s", link, got, err, filepath.Join(dir, "rel.sock"))
+	}
+}

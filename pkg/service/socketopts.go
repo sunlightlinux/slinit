@@ -2,7 +2,10 @@ package service
 
 import (
 	"errors"
+	"fmt"
+	"io/fs"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -35,6 +38,10 @@ type SocketOptions struct {
 	// the default, the kernel's somaxconn (systemd's SOMAXCONN, which
 	// the kernel caps at somaxconn too).
 	Backlog int
+	// Symlinks are made to the service's Unix socket once it is bound
+	// and removed when it is closed (socket-symlinks). The loader
+	// guarantees one Unix socket-listen to point them at.
+	Symlinks []string
 }
 
 // SetSocketOptions sets the per-listener socket options.
@@ -183,5 +190,91 @@ func (o *SocketOptions) show(p func(k, v string)) {
 	}
 	if o.Backlog > 0 {
 		p("Backlog", strconv.Itoa(o.Backlog))
+	}
+	if len(o.Symlinks) > 0 {
+		p("Symlinks", strings.Join(o.Symlinks, " "))
+	}
+}
+
+// unixSocketPath is the service's Unix socket-listen path, the target
+// of socket-symlinks, or "" when it has none. Like closeSocket, it takes
+// any entry without a ':' for a path.
+func (s *ProcessService) unixSocketPath() string {
+	paths := s.socketPaths
+	if len(paths) == 0 && s.socketPath != "" {
+		paths = []string{s.socketPath}
+	}
+	for _, p := range paths {
+		if !strings.Contains(p, ":") {
+			// A relative socket-listen is bound relative to slinit's
+			// working directory; a symlink holding it as written would
+			// resolve relative to its own directory instead.
+			if abs, err := filepath.Abs(p); err == nil {
+				return abs
+			}
+			return p
+		}
+	}
+	return ""
+}
+
+// linkSocket makes the socket-symlinks to the Unix socket just bound,
+// logging the ones it cannot make: as in systemd, a missing symlink
+// does not stop the service.
+func (s *ProcessService) linkSocket() {
+	target := s.unixSocketPath()
+	if target == "" || len(s.socketOpts.Symlinks) == 0 {
+		return
+	}
+	for _, err := range createSocketSymlinks(target, s.socketOpts.Symlinks) {
+		s.services.logger.Error("Service '%s': socket-symlinks: %v", s.serviceName, err)
+	}
+}
+
+// unlinkSocket removes the socket-symlinks that still point to the
+// service's socket.
+func (s *ProcessService) unlinkSocket() {
+	if target := s.unixSocketPath(); target != "" {
+		removeSocketSymlinks(target, s.socketOpts.Symlinks)
+	}
+}
+
+// createSocketSymlinks makes each link a symlink to target, creating its
+// directory as the socket's own is created. symlink(2) never follows or
+// replaces what is already at the name, so nothing there is clobbered: a
+// symlink to target, left by a run that did not clean up, is taken as
+// made, and anything else — a file, a directory, a symlink elsewhere —
+// is left alone and reported.
+func createSocketSymlinks(target string, links []string) []error {
+	var errs []error
+	for _, l := range links {
+		if err := os.MkdirAll(filepath.Dir(l), 0o755); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", l, err))
+			continue
+		}
+		err := os.Symlink(target, l)
+		if err == nil {
+			continue
+		}
+		if errors.Is(err, fs.ErrExist) {
+			if cur, rerr := os.Readlink(l); rerr == nil && cur == target {
+				continue
+			}
+			errs = append(errs, fmt.Errorf("%s exists and is not a symlink to %s: left as it is", l, target))
+			continue
+		}
+		errs = append(errs, fmt.Errorf("%s: %w", l, err))
+	}
+	return errs
+}
+
+// removeSocketSymlinks removes each link that is still a symlink to
+// target. One that was replaced since — by the service, or by an
+// operator — is not slinit's to remove.
+func removeSocketSymlinks(target string, links []string) {
+	for _, l := range links {
+		if cur, err := os.Readlink(l); err == nil && cur == target {
+			os.Remove(l)
+		}
 	}
 }
