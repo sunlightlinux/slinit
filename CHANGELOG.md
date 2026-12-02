@@ -142,6 +142,13 @@ verified with `git tag -v`.
 
 ### Fixed
 
+- **A SIGKILL to a service's cgroup could kill nothing.** `KillCgroup`
+  wrote `cgroup.kill` with `O_CREAT`: on a path that is not a cgroup (no
+  cgroupfs there, a wrong `cgroup-path`) it created a regular file, took
+  the write as success and never signalled the processes listed in
+  `cgroup.procs`. It now opens `cgroup.kill` without creating it, and
+  falls back to signalling each process when it is not there.
+
 - **A notify message's sender could be forged by a privileged process.**
   The notify socket took the sender from `SCM_CREDENTIALS`, whose pid a
   process with `CAP_SYS_ADMIN` may set to the service's main process. It

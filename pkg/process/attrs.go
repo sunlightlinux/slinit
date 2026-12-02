@@ -540,9 +540,15 @@ func KillCgroup(cgroupPath string, sig syscall.Signal) error {
 	// whole subtree in one atomic write. Only valid for SIGKILL per the
 	// kernel interface contract.
 	if sig == syscall.SIGKILL {
-		killPath := cgroupPath + "/cgroup.kill"
-		if err := os.WriteFile(killPath, []byte("1"), 0200); err == nil {
-			return nil
+		// Opened without O_CREAT: on a path that is not a cgroup (no
+		// cgroupfs mounted there, a wrong cgroup-path) WriteFile created
+		// a regular file, "succeeded", and nothing was killed.
+		if f, err := os.OpenFile(cgroupPath+"/cgroup.kill", os.O_WRONLY, 0); err == nil {
+			_, werr := f.Write([]byte("1"))
+			cerr := f.Close()
+			if werr == nil && cerr == nil {
+				return nil
+			}
 		}
 		// cgroup.kill not available or failed; fall through to manual walk
 	}

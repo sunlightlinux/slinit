@@ -2,10 +2,13 @@ package process
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 )
 
 func TestKillCgroupEmptyPath(t *testing.T) {
@@ -46,29 +49,45 @@ func TestKillCgroupWithProcsFile(t *testing.T) {
 }
 
 func TestKillCgroupSIGKILLTriesCgroupKill(t *testing.T) {
+	// An existing cgroup.kill (a real cgroup) takes the "1".
 	dir := t.TempDir()
-
-	// With SIGKILL, KillCgroup tries cgroup.kill first. In a temp dir,
-	// writing "1" to cgroup.kill succeeds (regular file), so it returns nil.
 	killPath := filepath.Join(dir, "cgroup.kill")
-	// Don't pre-create cgroup.kill — WriteFile will create it and succeed
-	_ = killPath
+	if err := os.WriteFile(killPath, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := KillCgroup(dir, syscall.SIGKILL); err != nil {
+		t.Fatalf("KillCgroup SIGKILL via cgroup.kill: %v", err)
+	}
+	if data, _ := os.ReadFile(killPath); string(data) != "1" {
+		t.Errorf("cgroup.kill = %q, want 1", data)
+	}
+}
 
-	err := KillCgroup(dir, syscall.SIGKILL)
-	if err != nil {
-		t.Fatalf("KillCgroup SIGKILL should succeed via cgroup.kill write, got: %v", err)
+// On a directory that is not a cgroup there is no cgroup.kill. It used
+// to be created (WriteFile has O_CREAT), the write "succeeded", and the
+// processes listed were never signalled.
+func TestKillCgroupWithoutCgroupKillSignalsTheProcesses(t *testing.T) {
+	dir := t.TempDir()
+	cmd := exec.Command("sleep", "60")
+	if err := cmd.Start(); err != nil {
+		t.Skip(err)
 	}
-
-	// Verify cgroup.kill was written (file was created with 0200, so chmod before read)
-	if err := os.Chmod(killPath, 0644); err != nil {
-		t.Fatalf("chmod cgroup.kill: %v", err)
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	if err := os.WriteFile(filepath.Join(dir, "cgroup.procs"), []byte(strconv.Itoa(cmd.Process.Pid)+"\n"), 0o644); err != nil {
+		t.Fatal(err)
 	}
-	data, err := os.ReadFile(killPath)
-	if err != nil {
-		t.Fatalf("cgroup.kill should have been created: %v", err)
+	if err := KillCgroup(dir, syscall.SIGKILL); err != nil {
+		t.Fatalf("KillCgroup: %v", err)
 	}
-	if string(data) != "1" {
-		t.Fatalf("cgroup.kill content = %q, want \"1\"", data)
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		cmd.Process.Kill()
+		t.Fatal("the listed process was not killed")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "cgroup.kill")); err == nil {
+		t.Error("a cgroup.kill file was created outside cgroupfs")
 	}
 }
 
