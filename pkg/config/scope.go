@@ -57,22 +57,32 @@ func (s *ManagerScope) IsUser() bool { return s != nil && s.User }
 // configuration-directory name is made under, by kind as
 // process.ServiceDir names it; "" when a user scope does not know it.
 func (s *ManagerScope) serviceDirRoot(kind string) string {
+	system := map[string]string{
+		"runtime":       "/run",
+		"state":         "/var/lib",
+		"cache":         "/var/cache",
+		"logs":          "/var/log",
+		"configuration": "/etc",
+	}[kind]
 	if !s.IsUser() {
-		return map[string]string{
-			"runtime":       "/run",
-			"state":         "/var/lib",
-			"cache":         "/var/cache",
-			"logs":          "/var/log",
-			"configuration": "/etc",
-		}[kind]
+		return system
 	}
-	return map[string]string{
+	root := map[string]string{
 		"runtime":       s.RuntimeDir,
 		"state":         s.StateDir,
 		"cache":         s.CacheDir,
 		"logs":          s.LogsDir,
 		"configuration": s.ConfigDir,
 	}[kind]
+	if root == "" {
+		// A user instance without $XDG_RUNTIME_DIR (or a home) keeps the
+		// system root it used before 4.14.0: refusing the description
+		// at load instead failed the whole boot graph of a setup that
+		// worked - against a directory an admin created for the user,
+		// or as root - where now only that service's start may fail.
+		return system
+	}
+	return root
 }
 
 // UnitSearchPath is the systemd unit search path of s, highest priority

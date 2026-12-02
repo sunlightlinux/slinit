@@ -2,7 +2,6 @@ package config
 
 import (
 	"bytes"
-	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -438,12 +437,17 @@ func TestUserScopeNativeServiceDirs(t *testing.T) {
 		t.Errorf("dirs\n got %q\nwant %q", got, want)
 	}
 
+	// Without $XDG_RUNTIME_DIR a user instance keeps the root it used
+	// before 4.14.0, /run, and the description loads: refusing it at load
+	// failed the boot graph of a setup that worked (an admin-made /run/r).
+	noRT := testUserScope(t, map[string]string{"XDG_RUNTIME_DIR": ""})
+	if dirs := resolveServiceDirs(desc, noRT); len(dirs) == 0 || dirs[0].Path != "/run/r" {
+		t.Errorf("runtime-directory without $XDG_RUNTIME_DIR: %v, want /run/r", dirs)
+	}
 	dl := NewDirLoader(service.NewServiceSet(&testConsumerLogger{}), nil)
-	dl.SetScope(testUserScope(t, map[string]string{"XDG_RUNTIME_DIR": ""}))
-	err = dl.validateDesc("svc", desc)
-	var le *ServiceLoadError
-	if !errors.As(err, &le) || !strings.Contains(le.Message, "$XDG_RUNTIME_DIR") {
-		t.Errorf("runtime-directory without $XDG_RUNTIME_DIR: %v", err)
+	dl.SetScope(noRT)
+	if err := dl.validateDesc("svc", desc); err != nil {
+		t.Errorf("user instance without $XDG_RUNTIME_DIR refused at load: %v", err)
 	}
 	dl.SetScope(nil)
 	if err := dl.validateDesc("svc", desc); err != nil {

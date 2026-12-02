@@ -1353,9 +1353,6 @@ func (dl *DirLoader) loadServiceImpl(name string, depth int) (service.Service, e
 // field rule. Load and reload both call it, so a reload cannot install a
 // description a fresh load would refuse.
 func (dl *DirLoader) validateDesc(name string, desc *ServiceDescription) error {
-	if err := checkServiceDirRoots(name, desc, dl.scope); err != nil {
-		return err
-	}
 	// reload-command needs a running main process to reload: a new
 	// setting, so refusing it elsewhere costs no config that loads today.
 	if len(desc.ReloadCommand) > 0 && desc.Type != service.TypeProcess && desc.Type != service.TypeBGProcess &&
@@ -2518,31 +2515,6 @@ func resolveServiceDirs(desc *ServiceDescription, scope *ManagerScope) []process
 	add(desc.LogsDirs, desc.LogsDirMode, false, "logs")
 	add(desc.ConfigDirs, desc.ConfigDirMode, false, "configuration")
 	return out
-}
-
-// checkServiceDirRoots refuses a *-directory setting whose root a user
-// instance does not know: runtime-directory without $XDG_RUNTIME_DIR,
-// the others without a home directory. Joined to "" the name would be a
-// path relative to slinit's working directory.
-func checkServiceDirRoots(name string, desc *ServiceDescription, scope *ManagerScope) error {
-	for _, d := range []struct {
-		names         []string
-		kind, setting string
-		need          string
-	}{
-		{desc.RuntimeDirs, "runtime", "runtime-directory", "$XDG_RUNTIME_DIR"},
-		{desc.StateDirs, "state", "state-directory", "$XDG_STATE_HOME or a home directory"},
-		{desc.CacheDirs, "cache", "cache-directory", "$XDG_CACHE_HOME or a home directory"},
-		{desc.LogsDirs, "logs", "logs-directory", "$XDG_STATE_HOME or a home directory"},
-		{desc.ConfigDirs, "configuration", "configuration-directory", "$XDG_CONFIG_HOME or a home directory"},
-	} {
-		if len(d.names) > 0 && scope.serviceDirRoot(d.kind) == "" {
-			return &ServiceLoadError{ServiceName: name, Message: fmt.Sprintf(
-				"%s = %s: a user instance makes it under %s, which this instance does not have",
-				d.setting, strings.Join(d.names, " "), d.need)}
-		}
-	}
-	return nil
 }
 
 // applyToService applies parsed configuration to the service record.

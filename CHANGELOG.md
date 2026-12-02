@@ -317,13 +317,18 @@ verified with `git tag -v`.
 
 ### Changed
 
-- **A root user-mode instance now uses the XDG roots** for
-  `runtime-directory`, `state-directory` and the like, as every user
-  instance now does (systemd --user does the same for
-  root): `$XDG_RUNTIME_DIR` (a load error without it) and
-  `~/.local/state` rather than `/run` and `/var/lib`. A root setup that
-  ran `slinit` without `-s` (user mode) and relied on the system roots
-  should pass `-s`.
+- **User instances use the XDG roots** for `runtime-directory`,
+  `state-directory`, `cache-directory`, `logs-directory` and
+  `configuration-directory`, as systemd --user does, root's included:
+  `$XDG_RUNTIME_DIR`, `~/.local/state`, `~/.cache`, `~/.local/state/log`
+  and `~/.config` rather than `/run`, `/var/lib`, `/var/cache`,
+  `/var/log` and `/etc`. Where an instance has no such root (no
+  `$XDG_RUNTIME_DIR`, no home) it keeps the system one, as before. A
+  service of a user instance that kept state in a directory an admin
+  created for it under `/var/lib` now starts with an empty one under
+  `~/.local/state`: move the data, or name the directory explicitly. A
+  root setup that ran `slinit` without `-s` (user mode) and relied on
+  the system roots should pass `-s`.
 
 ### Fixed
 
