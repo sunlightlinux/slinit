@@ -794,3 +794,28 @@ func TestTriggerLimitReset(t *testing.T) {
 		t.Fatal("Rearm after ResetLimit did not fire")
 	}
 }
+
+// A spec that cannot be watched when registered on an idle watcher is
+// retried, as the warning says: Run was asleep in a poll with no
+// timeout, and nothing woke it until some unrelated event.
+func TestLostSpecRetriedOnIdleWatcher(t *testing.T) {
+	w := newWatcher(t)
+	time.Sleep(100 * time.Millisecond) // let Run settle in its idle poll
+	dir := t.TempDir()
+	loop := filepath.Join(dir, "loop")
+	if err := os.Symlink("loop", loop); err != nil { // ELOOP on every walk
+		t.Fatal(err)
+	}
+	var fired atomic.Int32
+	add(t, w, filepath.Join(loop, "f"), TriggerExists, func() { fired.Add(1) })
+	os.Remove(loop)
+	os.Mkdir(loop, 0o755)
+	os.WriteFile(filepath.Join(loop, "f"), []byte("x"), 0o644)
+	deadline := time.Now().Add(5 * time.Second)
+	for fired.Load() == 0 && time.Now().Before(deadline) {
+		time.Sleep(50 * time.Millisecond)
+	}
+	if fired.Load() == 0 {
+		t.Error("the lost spec was never retried while the watcher was idle")
+	}
+}

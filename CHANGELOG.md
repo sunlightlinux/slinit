@@ -328,9 +328,20 @@ verified with `git tag -v`.
   created for it under `/var/lib` now starts with an empty one under
   `~/.local/state`: move the data, or name the directory explicitly. A
   root setup that ran `slinit` without `-s` (user mode) and relied on
-  the system roots should pass `-s`.
+  the system roots should pass `-s`: such an instance also makes no
+  slices now (`slice` is ignored, its cgroup not being delegated to a
+  user), reads its conf.d overlays from `~/.config/slinit.conf.d` and
+  falls back to the user unit directories for systemd units.
 
 ### Fixed
+
+- **Release-review fixes.** A path watch that could not be set up
+  (`ELOOP`, no inotify watches left) was retried only after some other
+  event reached the watcher, though its warning said "every 1s"; a
+  `smooth-recovery` service killed once by the managed-oom monitor was
+  not watched again until a full restart; and a service sending
+  refused `MAINPID=` values without end made PID 1 check and log each
+  one (now 10 per 10 s, then ignored for the rest of the window).
 
 - **`slinitctl boot-time` failed with thousands of services.** The
   report is one packet, at most 64 KiB, and a larger one could not be

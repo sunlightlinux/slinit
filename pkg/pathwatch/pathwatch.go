@@ -164,8 +164,11 @@ const (
 // Watcher multiplexes a single inotify fd across many registrations.
 type Watcher struct {
 	fd     int
-	wakeFd int // eventfd Close writes to, so Run's poll needs no timeout
-	logger Logger
+	wakeFd int // eventfd Close and kick write to, so Run's poll needs no timeout
+	// fdsClosed is set under mu once Close has closed fd and wakeFd, so a
+	// late kick does not write to a number reused for another file.
+	fdsClosed bool
+	logger    Logger
 
 	mu   sync.Mutex
 	regs map[*Registration]struct{}
@@ -521,6 +524,11 @@ func (w *Watcher) watchSpec(s *spec, initial, rearm bool) bool {
 	s.lost = true
 	logIt := !s.failing
 	s.failing = true
+	// Run may be idle in a poll with no timeout (nothing was lost when
+	// it computed it): wake it, so it polls at rearmInterval and the
+	// retry the log line promises happens. watchSpec is also called from
+	// Register and Rearm, outside Run's goroutine.
+	w.kickLocked()
 	w.mu.Unlock()
 	if logIt {
 		w.logger.Warn("pathwatch: %s %q: cannot watch: %v; retrying every %v",
@@ -730,7 +738,7 @@ func (w *Watcher) Run() {
 	defer close(w.done)
 	var buf [16 * 1024]byte
 	for {
-		n, err := readWithPoll(w.fd, w.wakeFd, buf[:], w.pollTimeout())
+		n, err := readWithPoll(w.fd, w.wakeFd, buf[:], w.pollTimeout(), w.quit)
 		if err != nil {
 			if errors.Is(err, errQuit) {
 				return
@@ -973,8 +981,20 @@ func (w *Watcher) Close() {
 	// already reused for another file.
 	_, _ = unix.Write(w.wakeFd, []byte{1, 0, 0, 0, 0, 0, 0, 0})
 	<-w.done
+	w.mu.Lock()
+	w.fdsClosed = true
 	_ = unix.Close(w.fd)
 	_ = unix.Close(w.wakeFd)
+	w.mu.Unlock()
+}
+
+// kickLocked wakes Run's poll so it recomputes its timeout. Caller holds
+// mu. The eventfd is non-blocking; a pending kick is enough.
+func (w *Watcher) kickLocked() {
+	if w.fdsClosed {
+		return
+	}
+	_, _ = unix.Write(w.wakeFd, []byte{1, 0, 0, 0, 0, 0, 0, 0})
 }
 
 // errQuit is a sentinel from readWithPoll when Close woke it.
@@ -983,7 +1003,7 @@ var errQuit = errors.New("pathwatch: quit")
 // readWithPoll reads from fd, returning errQuit once wakeFd is
 // signalled. A poll timeout (timeout ms) returns (0, nil); Run passes -1
 // unless a spec waits to be re-watched.
-func readWithPoll(fd, wakeFd int, buf []byte, timeout int) (int, error) {
+func readWithPoll(fd, wakeFd int, buf []byte, timeout int, quit <-chan struct{}) (int, error) {
 	for {
 		fds := []unix.PollFd{
 			{Fd: int32(fd), Events: unix.POLLIN},
@@ -1000,7 +1020,19 @@ func readWithPoll(fd, wakeFd int, buf []byte, timeout int) (int, error) {
 			return 0, nil
 		}
 		if fds[1].Revents != 0 {
-			return 0, errQuit
+			if quit == nil {
+				return 0, errQuit // no way to tell a kick: as before
+			}
+			select {
+			case <-quit:
+				return 0, errQuit
+			default:
+			}
+			// A kick, not Close: drain it and return, so Run
+			// recomputes its poll timeout and retries what was lost.
+			var b [8]byte
+			_, _ = unix.Read(wakeFd, b[:])
+			return 0, nil
 		}
 		if fds[0].Revents&(unix.POLLIN|unix.POLLHUP|unix.POLLERR) == 0 {
 			continue

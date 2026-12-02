@@ -161,6 +161,11 @@ type ProcessService struct {
 	launchGone          atomic.Bool
 	launchGroup         atomic.Int64
 	lastRejectedMainPID int
+	// mainPIDRefused counts the MAINPID= refusals since mainPIDWindow
+	// began (adoptMainPID); past mainPIDRefusalBurst the rest of the
+	// window is ignored. Under queueMu.
+	mainPIDRefused int
+	mainPIDWindow  time.Time
 	// mainExitSeen: the monitor has taken the main process's exit as
 	// the service's; a MAINPID= is no longer taken for this run.
 	mainExitSeen bool
@@ -4420,7 +4425,13 @@ func (s *ProcessService) smoothRelaunchNowLocked() {
 		s.services.logger.Error("Service '%s': smooth recovery failed: %v",
 			s.serviceName, err)
 		s.handleRecoveryFailureLocked()
+		return
 	}
+	// The service stays STARTED, so Started (which registers it with the
+	// managed-oom monitor) does not run again: an entry the monitor marked
+	// killed would leave it unwatched until a full stop and start. Register
+	// it afresh for the new process.
+	s.registerManagedOOM()
 }
 
 // cancelSmoothRecovery disarms a smooth-recovery relaunch still waiting

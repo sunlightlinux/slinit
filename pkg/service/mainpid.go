@@ -107,6 +107,13 @@ func (s *ProcessService) setMainPIDLocked(pid, sender int) {
 	}
 }
 
+// mainPIDRefusalBurst refusals within mainPIDRefusalWindow end the
+// handling of MAINPID= for the rest of that window.
+const (
+	mainPIDRefusalBurst  = 10
+	mainPIDRefusalWindow = 10 * time.Second
+)
+
 // adoptMainPID is MAINPID=, from sender, a sender notify-access allows.
 // pid is -1 when the value was not a pid.
 func (s *ProcessService) adoptMainPID(pid, sender int) {
@@ -114,8 +121,27 @@ func (s *ProcessService) adoptMainPID(pid, sender int) {
 		return // the listener is being stopped under queueMu
 	}
 	defer s.services.queueMu.Unlock()
+	// A sender that keeps naming pids that are refused (MAINPID=2, 3, 4
+	// ...) made PID 1 walk /proc under queueMu, and log, for each
+	// datagram. Past a burst of refusals in a window, the rest of the
+	// window is ignored, said once.
+	now := time.Now()
+	if now.Sub(s.mainPIDWindow) > mainPIDRefusalWindow {
+		s.mainPIDWindow, s.mainPIDRefused = now, 0
+	}
+	if s.mainPIDRefused >= mainPIDRefusalBurst {
+		return
+	}
 	err := s.adoptMainPIDLocked(pid, sender)
-	if err == nil || pid == s.lastRejectedMainPID {
+	if err == nil {
+		return
+	}
+	if s.mainPIDRefused++; s.mainPIDRefused == mainPIDRefusalBurst {
+		s.services.logger.Error("Service '%s': %d MAINPID= refused within %v; ignoring MAINPID= for the rest of it",
+			s.serviceName, mainPIDRefusalBurst, mainPIDRefusalWindow)
+		return
+	}
+	if pid == s.lastRejectedMainPID {
 		return
 	}
 	s.lastRejectedMainPID = pid

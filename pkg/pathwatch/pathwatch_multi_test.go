@@ -440,7 +440,7 @@ func TestRearmDropsQueuedEvents(t *testing.T) {
 	buf := make([]byte, 4096)
 	read := func() []byte {
 		t.Helper()
-		n, err := readWithPoll(w.fd, w.wakeFd, buf, 1000)
+		n, err := readWithPoll(w.fd, w.wakeFd, buf, 1000, nil)
 		if err != nil || n == 0 {
 			t.Fatalf("no event read: %d %v", n, err)
 		}
@@ -486,7 +486,7 @@ func TestAddWatchIgnoredBeforeRecord(t *testing.T) {
 			// drain reads and dispatches whatever is queued.
 			drain := func() {
 				for {
-					n, err := readWithPoll(w.fd, w.wakeFd, buf, 200)
+					n, err := readWithPoll(w.fd, w.wakeFd, buf, 200, nil)
 					if err != nil || n == 0 {
 						return
 					}
