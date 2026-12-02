@@ -372,7 +372,11 @@ type groupSweep struct {
 // moment ago, so it cannot have been reused by a stranger's group: the
 // launched process, if it has not exited; otherwise the adopted process
 // itself, whose group and session were read while it was an unreaped
-// zombie (exit.Pgrp, exit.Sid). Each member is then checked and killed
+// zombie (exit.Pgrp, exit.Sid), or, when PID 1's reaper took it before
+// that read, when it was last seen alive: a number then freed and
+// reused within that moment is the one case this cannot rule out, as
+// KillProcessGroup's kill(-pid) after a reap cannot. Each member is
+// then checked and killed
 // through a pidfd (process.KillGroupMembers). A group the adopted
 // process joined that is neither is not the service's, and is left.
 func adoptedExitSweep(exit process.ChildExit, launchPID int, launchGone bool) []groupSweep {

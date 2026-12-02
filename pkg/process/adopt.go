@@ -7,6 +7,7 @@ import (
 	"os"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -53,6 +54,11 @@ type AdoptedProcess struct {
 
 	releaseOnce sync.Once
 	released    chan struct{}
+
+	// lastPgrp and lastSid are the group and session the process was
+	// last seen in while alive (noteIDs): what its exit reports when
+	// the zombie was reaped before it could be read.
+	lastPgrp, lastSid atomic.Int64
 }
 
 // routedWait bounds how long a process found exited, but not collectable
@@ -61,6 +67,10 @@ type AdoptedProcess struct {
 // reaped is never routed, and costs this much delay before it is
 // reported as vanished.
 var routedWait = 250 * time.Millisecond
+
+// adoptedBeforeStat runs just before the exited process's /proc entry
+// is read: a test reaps it there, as PID 1's reaper can.
+var adoptedBeforeStat = func(int) {}
 
 // adoptedWaitid is waitidPidfd; a test stands in for PID 1's reaper
 // winning the race to the zombie.
@@ -120,6 +130,7 @@ func adoptProcess(router *ExitRouter, pid int, check func(pid int) error) (*Adop
 		routed:   routed,
 		released: make(chan struct{}),
 	}
+	a.noteIDs()
 	go a.watch()
 	return a, nil
 }
@@ -192,9 +203,22 @@ func (a *AdoptedProcess) Signal(sig syscall.Signal) error {
 	return serr
 }
 
-// Alive reports whether the process is still running.
+// Alive reports whether the process is still running, and notes its
+// group and session while it is.
 func (a *AdoptedProcess) Alive() bool {
+	return a.noteIDs()
+}
+
+// noteIDs reads the process's group and session and keeps them if the
+// pidfd confirms afterwards that it is still running, so the read was
+// its own. Reports whether it is running.
+func (a *AdoptedProcess) noteIDs() bool {
+	_, pg, sid, ok := procStatIDs(a.pid)
 	alive, _ := pidfdAlive(a.f)
+	if ok && alive {
+		a.lastPgrp.Store(int64(pg))
+		a.lastSid.Store(int64(sid))
+	}
 	return alive
 }
 
@@ -239,12 +263,17 @@ func (a *AdoptedProcess) watch() {
 	// its own: who its parent is (and so whether a status can come
 	// here), and the group and session it leaves. The pidfd signal
 	// after the read confirms it was not reaped before it.
+	adoptedBeforeStat(a.pid)
 	ppid, pg, sid, statOK := procStatIDs(a.pid)
 	if statOK && !pidfdUnreaped(a.f) {
 		statOK = false
 	}
 	if statOK {
 		exit.Pgrp, exit.Sid = pg, sid
+	} else {
+		// Reaped already (PID 1's reaper is quick): the ids it was
+		// last seen with while alive.
+		exit.Pgrp, exit.Sid = int(a.lastPgrp.Load()), int(a.lastSid.Load())
 	}
 	var si siginfoChild
 	var werr error
@@ -256,11 +285,14 @@ func (a *AdoptedProcess) watch() {
 	switch {
 	case werr == nil && si.Pid != 0:
 		exit.Status = si.waitStatus()
-	case statOK && ppid == os.Getpid():
+	case !statOK || ppid == os.Getpid():
 		// Ours, so PID 1's reaper took it, and routes the status right
-		// after. Until it is routed the registration stays: the pid
-		// number cannot be anybody else's before the reap, and the
-		// route follows the reap.
+		// after; or reaped before its /proc entry could be read, most
+		// likely by that same reaper, whose route may not have run yet.
+		// Either way the registration stays until routedWait: the
+		// route follows the reap, and a child started meanwhile with
+		// the same number registers over this one, not under it. Only
+		// a process known not to be slinit's lets go at once (below).
 		t := time.NewTimer(routedWait)
 		select {
 		case st := <-a.routed:

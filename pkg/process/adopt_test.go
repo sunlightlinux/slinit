@@ -345,25 +345,34 @@ func otherThreadID() int {
 	return 0
 }
 
-// A process slinit is not the parent of gets no routed status, so its
-// registration is let go as soon as its exit is seen: a child slinit
-// starts next with the same pid number cannot have its status routed
-// to the old adoption. Not after routedWait.
+// A process known not to be slinit's child (its zombie's parent is
+// another process) gets no routed status, so its registration is let go
+// as soon as its exit is seen: a child slinit starts next with the same
+// pid number cannot have its status routed to the old adoption. Not
+// after routedWait. Its parent is stopped, so the zombie stays readable.
 func TestAdoptProcessNotOursUnregistersAtOnce(t *testing.T) {
 	old := routedWait
 	routedWait = 10 * time.Second
-	defer func() { routedWait = old }()
-	cmd := exec.Command("sh", "-c", "sleep 0.3 & echo $!; wait")
+	cmd := exec.Command("sh", "-c", "sleep 0.3 & echo $!; kill -STOP $$; wait")
 	out, _ := cmd.StdoutPipe()
 	if err := cmd.Start(); err != nil {
+		routedWait = old
 		t.Skip(err)
 	}
 	defer cmd.Wait()
+	defer cmd.Process.Signal(syscall.SIGCONT)
 	buf := make([]byte, 32)
 	n, _ := out.Read(buf)
 	pid, _ := strconv.Atoi(strings.TrimSpace(string(buf[:n])))
 	r := NewExitRouter()
 	a := adoptForTest(t, r, pid, nil)
+	defer func() {
+		// The watch reads routedWait: restore it once the watch is done.
+		a.Release()
+		for range a.Exit() {
+		}
+		routedWait = old
+	}()
 	e := waitAdoptedExit(t, a, 3*time.Second)
 	if !e.Vanished {
 		t.Errorf("exit %+v, want vanished", e)
@@ -438,4 +447,43 @@ func procStopped(pid int) bool {
 	}
 	i := strings.LastIndexByte(string(b), ')')
 	return i >= 0 && i+2 < len(b) && b[i+2] == 'T'
+}
+
+// PID 1's reaper reaps the exited process before the watch reads its
+// /proc entry, and routes its status a moment later. The exit is still
+// the routed status, not vanished, and still carries the group and
+// session the process was seen in alive, which the service sweeps.
+func TestAdoptProcessReapedBeforeStatRead(t *testing.T) {
+	cmd := exec.Command("sleep", "30")
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := cmd.Start(); err != nil {
+		t.Skip(err)
+	}
+	pid := cmd.Process.Pid
+	cmd.Process.Release()
+	r := NewExitRouter()
+	routed := make(chan struct{})
+	adoptedBeforeStat = func(p int) {
+		var ws syscall.WaitStatus
+		if _, err := syscall.Wait4(p, &ws, 0, nil); err != nil {
+			close(routed)
+			return
+		}
+		go func() {
+			time.Sleep(30 * time.Millisecond)
+			r.Route(p, ws)
+			close(routed)
+		}()
+	}
+	defer func() { adoptedBeforeStat = func(int) {} }()
+	a := adoptForTest(t, r, pid, nil)
+	_ = a.Signal(syscall.SIGTERM)
+	e := waitAdoptedExit(t, a, 5*time.Second)
+	<-routed
+	if e.Vanished || !e.Signaled() || e.Status.Signal() != syscall.SIGTERM {
+		t.Errorf("exit %+v, want the routed SIGTERM", e)
+	}
+	if e.Pgrp != pid || e.Sid != pid {
+		t.Errorf("exit pgrp %d sid %d, want %d for both (its own session)", e.Pgrp, e.Sid, pid)
+	}
 }
