@@ -139,7 +139,9 @@ summarises them by topic.
 systemd `.service` units load directly, with their drop-ins and their
 `.socket`, `.timer` and `.path` units; every one of the 437 directives systemd defines for
 them is either read or reported with the reason slinit does without
-it, and a test fails the build on one that is neither. Most of the
+it, and a test fails the build on one that is neither. A user
+instance (`slinit -u`) reads the systemd user units packages ship
+(PipeWire, gpg-agent, dbus-broker ...) from the user unit search path. Most of the
 sandbox, hardening, resource and timer directives mirror systemd's
 under kebab-case names. Every upstart stanza that fits a
 dependency graph (its event-driven `start on` / `stop on` model does
@@ -253,6 +255,8 @@ slinitctl list-dependencies myservice   # what it needs, as a tree with state ma
 slinitctl list-unit-files               # the descriptions on disk: enabled / disabled / masked
 slinitctl status                        # no service: the system's state, failed services, boot time
 slinitctl list-sockets                  # the socket-listen listeners and their services
+slinitctl list-paths                    # the start-on-path-* watches and their services
+slinitctl whoami 1234                   # the service a process belongs to
 
 # Lifecycle
 slinitctl start|stop|restart myservice
@@ -275,6 +279,7 @@ slinitctl mask|unmask myservice           # refuse every start, as systemctl mas
 slinitctl set-property myservice MemoryMax=1G   # resource limits of a running service, now
 slinitctl add-dep|rm-dep myservice waits-for other   # either argument order
 slinitctl setenv myservice KEY=VALUE      # per service; setenv-global for all
+slinitctl --user import-environment DISPLAY WAYLAND_DISPLAY   # the session's variables, for its services
 
 # Logs and attach
 slinitctl catlog myservice                # the in-memory buffer
@@ -290,7 +295,8 @@ slinitctl boot-time
 
 Every subcommand, its flags and its exit codes:
 [slinitctl(8)](doc/man/slinitctl.8.md). `--system` and `--user` pick the
-instance explicitly.
+instance explicitly; a user's `slinitctl --system list` (or `status`)
+reads the system's services through a read-only socket, without PIDs.
 
 **slinitctl** also controls a live [dinit](https://github.com/davmac314/dinit)
 daemon — it detects dinit at connection time and speaks dinit's own control
