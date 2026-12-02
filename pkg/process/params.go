@@ -689,6 +689,12 @@ type ChildExit struct {
 	// its own parent. Status is then meaningless, and Exited and
 	// Signaled both report false rather than read it as "exited 0".
 	Vanished bool
+
+	// Pgrp and Sid are the process group and session the process was
+	// in when it exited, read while it was a zombie not yet reaped; 0
+	// when not known. Set for an adopted main process only, whose
+	// groups slinit sweeps after it (KillGroupMembers).
+	Pgrp, Sid int
 }
 
 // Exited returns true if the child exited normally.

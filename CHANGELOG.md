@@ -124,7 +124,8 @@ verified with `git tag -v`.
 - **sd_notify `MAINPID=`**: a service names another of its processes as
   its main process, as with systemd, and slinit follows it: its exit is
   the service's exit (restart policy included), stop, reload, pause and
-  watchdog signals go to it, and the launcher's own exit is only logged.
+  watchdog signals go to it, and the launcher's own exit is only logged;
+  when it exits, what is left of its group, and of the launcher's, goes too.
   Accepted only for a running process of the service: in its cgroup when
   it has one, otherwise a descendant of the main process or in the
   process group or session slinit launched it in; never PID 1, slinit,

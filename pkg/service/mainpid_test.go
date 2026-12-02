@@ -21,7 +21,9 @@ import (
 //	           sends MAINPID=<daemon> and READY=1 and exits, at once
 //	           (in its group) or after a barrier (in its session);
 //	           SLINIT_MAINPID_WAIT=file: not before file exists
-//	daemon     waits for the file $SLINIT_MAINPID_GO, then exits 7
+//	daemon     waits for the file $SLINIT_MAINPID_GO, then exits 7;
+//	           with SLINIT_MAINPID_WORKER it first starts a sleep 300
+//	           worker and writes its pid to $SLINIT_MAINPID_GO.worker
 //	name       sends MAINPID=$SLINIT_MAINPID_TARGET and READY=1, then
 //	           stays
 //	selfname   forks a daemon (mode daemonself) and stays; the daemon
@@ -56,6 +58,15 @@ func mainPIDHelper(mode string) {
 		}
 		os.Exit(0)
 	case "daemon":
+		if os.Getenv("SLINIT_MAINPID_WORKER") != "" {
+			// A worker in the daemon's process group (or session),
+			// which outlives the daemon unless slinit sweeps it.
+			w := exec.Command("sleep", "300")
+			if w.Start() == nil {
+				_ = os.WriteFile(os.Getenv("SLINIT_MAINPID_GO")+".worker",
+					[]byte(strconv.Itoa(w.Process.Pid)), 0o644)
+			}
+		}
 		for {
 			if _, err := os.Stat(os.Getenv("SLINIT_MAINPID_GO")); err == nil {
 				os.Exit(7)
@@ -512,5 +523,83 @@ func TestNotifyGroupJoinerIsNoSender(t *testing.T) {
 	time.Sleep(200 * time.Millisecond)
 	if st, pid := svc.State(), svc.PID(); st != StateStarting || pid != main {
 		t.Fatalf("state %v pid %d after a group joiner's READY=1 and MAINPID=, want STARTING with %d", st, pid, main)
+	}
+}
+
+// The daemon's worker, in the process group (or session) slinit created
+// for the launcher, goes when the daemon does, as a launched main
+// process's group always went with it: after the launcher has exited
+// too, nothing else would have ended it.
+func TestMainPIDDaemonExitSweepsWorker(t *testing.T) {
+	for _, setsid := range []bool{false, true} {
+		t.Run("setsid="+strconv.FormatBool(setsid), func(t *testing.T) {
+			asSubreaper(t)
+			set, _ := newTestSet()
+			env := []string{"SLINIT_MAINPID_WORKER=1"}
+			if setsid {
+				env = append(env, "SLINIT_MAINPID_SETSID=1")
+			}
+			svc, goFile := mainPIDService(t, set, "mpworker", "launcher", env...)
+			set.StartService(svc)
+			if st := waitForState(t, svc, StateStarted, 5*time.Second); st != StateStarted {
+				t.Fatalf("state %v, want STARTED", st)
+			}
+			launcher := launchPIDOf(svc)
+			if !waitMP(t, 3*time.Second, func() bool { return svc.PID() != launcher && svc.PID() > 0 }) {
+				t.Fatal("not adopted")
+			}
+			var worker int
+			waitMP(t, 3*time.Second, func() bool {
+				b, _ := os.ReadFile(goFile + ".worker")
+				worker, _ = strconv.Atoi(string(b))
+				return worker > 0
+			})
+			if worker <= 0 {
+				t.Fatal("no worker")
+			}
+			defer syscall.Kill(worker, syscall.SIGKILL)
+			waitMP(t, 2*time.Second, func() bool { return !procAlive(launcher) })
+			_ = os.WriteFile(goFile, nil, 0o644)
+			if st := waitForState(t, svc, StateStopped, 5*time.Second); st != StateStopped {
+				t.Fatalf("state %v after the daemon exited, want STOPPED", st)
+			}
+			if !waitMP(t, 2*time.Second, func() bool { return !procAlive(worker) }) {
+				t.Fatalf("worker %d outlived its service", worker)
+			}
+		})
+	}
+}
+
+// Stopped, a daemon that exits on SIGTERM takes a worker that ignores it
+// along: the worker is swept with the daemon's group.
+func TestMainPIDStopSweepsStubbornWorker(t *testing.T) {
+	asSubreaper(t)
+	set, _ := newTestSet()
+	svc, goFile := mainPIDService(t, set, "mpstubborn", "launcher", "SLINIT_MAINPID_WORKER=1")
+	set.StartService(svc)
+	if st := waitForState(t, svc, StateStarted, 5*time.Second); st != StateStarted {
+		t.Fatalf("state %v, want STARTED", st)
+	}
+	launcher := launchPIDOf(svc)
+	waitMP(t, 3*time.Second, func() bool { return svc.PID() != launcher && svc.PID() > 0 })
+	var worker int
+	waitMP(t, 3*time.Second, func() bool {
+		b, _ := os.ReadFile(goFile + ".worker")
+		worker, _ = strconv.Atoi(string(b))
+		return worker > 0
+	})
+	if worker <= 0 {
+		t.Fatal("no worker")
+	}
+	defer syscall.Kill(worker, syscall.SIGKILL)
+	waitMP(t, 2*time.Second, func() bool { return !procAlive(launcher) })
+	// The worker ignores the stop signal: SIGSTOP holds SIGTERM pending.
+	_ = syscall.Kill(worker, syscall.SIGSTOP)
+	set.StopService(svc)
+	if st := waitForState(t, svc, StateStopped, 5*time.Second); st != StateStopped {
+		t.Fatalf("state %v after stop, want STOPPED", st)
+	}
+	if !waitMP(t, 2*time.Second, func() bool { return !procAlive(worker) }) {
+		t.Fatalf("worker %d outlived the stop", worker)
 	}
 }

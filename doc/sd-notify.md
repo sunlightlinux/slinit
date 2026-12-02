@@ -72,7 +72,11 @@ policy like any other; stop, reload, pause and watchdog signals go to it
 (to its process group too, as before, when it leads its own group or is
 still in the one slinit created for the service; otherwise to it alone);
 `slinitctl status` shows its pid. The launcher's own exit is then only
-logged. A `READY=1` in the same message counts, so a launcher can say
+logged. When the new main process exits, what is left of the process
+group and session slinit created for the launcher, and of the new main
+process's own if it led one, is killed with it, as a launched main
+process's group is (not with `signal-process-only`): a worker it forked
+does not outlive the service. A `READY=1` in the same message counts, so a launcher can say
 both at once:
 
 ```sh

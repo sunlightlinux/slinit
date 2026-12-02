@@ -11,6 +11,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 func TestParseNotifyMessageMainPID(t *testing.T) {
@@ -143,27 +145,34 @@ func TestAdoptProcessNotOursVanishes(t *testing.T) {
 	}
 }
 
-// A status the exit router delivers is the adopted process's status.
+// A status the exit router delivers is the adopted process's status:
+// the process is slinit's child, and PID 1's reaper (played here by the
+// test) collects it before the watch's own waitid can.
 func TestAdoptProcessRoutedStatus(t *testing.T) {
-	cmd := exec.Command("sh", "-c", "sleep 0.4 & echo $!; wait")
-	out, _ := cmd.StdoutPipe()
+	cmd := exec.Command("sh", "-c", "kill -STOP $$; exit 3")
+	r := NewExitRouter()
+	reaped := make(chan struct{})
+	adoptedWaitid = func(fd int, si *siginfoChild, opts int) error {
+		pid := cmd.Process.Pid
+		var ws syscall.WaitStatus
+		if _, err := syscall.Wait4(pid, &ws, 0, nil); err == nil {
+			r.Route(pid, ws)
+		}
+		close(reaped)
+		return syscall.ECHILD
+	}
+	defer func() { adoptedWaitid = waitidPidfd }()
+	// It stops itself until adopted, so it cannot exit first.
 	if err := cmd.Start(); err != nil {
 		t.Skip(err)
 	}
-	defer cmd.Wait()
-	buf := make([]byte, 32)
-	n, _ := out.Read(buf)
-	pid, _ := strconv.Atoi(strings.TrimSpace(string(buf[:n])))
-	r := NewExitRouter()
-	a := adoptForTest(t, r, pid, nil)
-	// As PID 1's reaper would, had it reaped the process.
-	go func() {
-		for a.Alive() {
-			time.Sleep(10 * time.Millisecond)
-		}
-		r.Route(pid, syscall.WaitStatus(3<<8))
-	}()
+	for !procStopped(cmd.Process.Pid) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	a := adoptForTest(t, r, cmd.Process.Pid, nil)
+	_ = syscall.Kill(cmd.Process.Pid, syscall.SIGCONT)
 	e := waitAdoptedExit(t, a, 5*time.Second)
+	<-reaped
 	if e.Vanished || !e.Exited() || e.Status.ExitStatus() != 3 {
 		t.Errorf("exit %+v, want the routed exit code 3", e)
 	}
@@ -334,4 +343,99 @@ func otherThreadID() int {
 		}
 	}
 	return 0
+}
+
+// A process slinit is not the parent of gets no routed status, so its
+// registration is let go as soon as its exit is seen: a child slinit
+// starts next with the same pid number cannot have its status routed
+// to the old adoption. Not after routedWait.
+func TestAdoptProcessNotOursUnregistersAtOnce(t *testing.T) {
+	old := routedWait
+	routedWait = 10 * time.Second
+	defer func() { routedWait = old }()
+	cmd := exec.Command("sh", "-c", "sleep 0.3 & echo $!; wait")
+	out, _ := cmd.StdoutPipe()
+	if err := cmd.Start(); err != nil {
+		t.Skip(err)
+	}
+	defer cmd.Wait()
+	buf := make([]byte, 32)
+	n, _ := out.Read(buf)
+	pid, _ := strconv.Atoi(strings.TrimSpace(string(buf[:n])))
+	r := NewExitRouter()
+	a := adoptForTest(t, r, pid, nil)
+	e := waitAdoptedExit(t, a, 3*time.Second)
+	if !e.Vanished {
+		t.Errorf("exit %+v, want vanished", e)
+	}
+	if r.registered(pid) {
+		t.Error("still registered after the exit was delivered")
+	}
+}
+
+// The exit of a zombie slinit's own child carries the group and session
+// it left, read before it was reaped.
+func TestAdoptProcessExitCarriesGroup(t *testing.T) {
+	cmd := exec.Command("sleep", "30")
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := cmd.Start(); err != nil {
+		t.Skip(err)
+	}
+	defer cmd.Process.Release()
+	a := adoptForTest(t, NewExitRouter(), cmd.Process.Pid, nil)
+	_ = a.Signal(syscall.SIGKILL)
+	e := waitAdoptedExit(t, a, 5*time.Second)
+	if e.Pgrp != cmd.Process.Pid || e.Sid != mySid() {
+		t.Errorf("exit pgrp %d sid %d, want %d and ours", e.Pgrp, e.Sid, cmd.Process.Pid)
+	}
+}
+
+// KillGroupMembers kills every member of the group, reaps the killed
+// children nobody waits for, and leaves one the exit router has a
+// waiter for to that waiter, which KillProcessGroup's wait4(-pgid)
+// would have taken.
+func TestKillGroupMembers(t *testing.T) {
+	leader := exec.Command("sleep", "30")
+	leader.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := leader.Start(); err != nil {
+		t.Skip(err)
+	}
+	pg := leader.Process.Pid
+	member := exec.Command("sleep", "30")
+	member.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pgid: pg}
+	if err := member.Start(); err != nil {
+		t.Fatal(err)
+	}
+	mpid := member.Process.Pid
+	member.Process.Release()
+	DefaultExitRouter.Register(pg)
+	defer DefaultExitRouter.Unregister(pg)
+	if n := KillGroupMembers(pg, false); n != 2 {
+		t.Errorf("killed %d, want 2", n)
+	}
+	err := leader.Wait()
+	var ee *exec.ExitError
+	if !errors.As(err, &ee) || ee.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL {
+		t.Errorf("the registered leader's own wait got %v, want its SIGKILL", err)
+	}
+	if _, err := os.Stat("/proc/" + strconv.Itoa(mpid)); err == nil {
+		t.Errorf("member %d left behind (a zombie: not reaped)", mpid)
+	}
+	if n := KillGroupMembers(pg, false); n != 0 {
+		t.Errorf("a second sweep killed %d", n)
+	}
+}
+
+func mySid() int {
+	sid, _ := unix.Getsid(0)
+	return sid
+}
+
+func procStopped(pid int) bool {
+	b, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
+	if err != nil {
+		return false
+	}
+	i := strings.LastIndexByte(string(b), ')')
+	return i >= 0 && i+2 < len(b) && b[i+2] == 'T'
 }

@@ -3999,12 +3999,13 @@ func (s *ProcessService) handleChildExit(exit process.ChildExit) {
 	s.services.queueMu.Lock()
 	flags := s.Flags
 	inittabID, inittabLine := s.inittabID, s.inittabLine
-	// An adopted main process (MAINPID=) leaves the group slinit made
-	// for the launched one: cleaned up as well while that process has
-	// not exited, which keeps its number from naming anyone else's.
-	launchGroup := 0
-	if a := s.adoption.Load(); a != nil && a.proc.PID() == exit.PID && !s.launchGone.Load() {
-		launchGroup = s.launchPID
+	// An adopted main process (MAINPID=): its group is swept member by
+	// member instead (adoptedExitSweep).
+	var sweep []groupSweep
+	adopted := false
+	if a := s.adoption.Load(); a != nil && a.proc.PID() == exit.PID {
+		adopted = true
+		sweep = adoptedExitSweep(exit, s.launchPID, s.launchGone.Load())
 	}
 	// The process is gone: its watchdog goes now, before the group kill
 	// below closes the last copy of the pipe's write end and hands the
@@ -4014,9 +4015,12 @@ func (s *ProcessService) handleChildExit(exit process.ChildExit) {
 	s.services.queueMu.Unlock()
 
 	if !flags.SignalProcessOnly {
-		process.KillProcessGroup(exit.PID)
-		if launchGroup > 0 && launchGroup != exit.PID {
-			process.KillProcessGroup(launchGroup)
+		if adopted {
+			for _, g := range sweep {
+				process.KillGroupMembers(g.id, g.session)
+			}
+		} else {
+			process.KillProcessGroup(exit.PID)
 		}
 	}
 

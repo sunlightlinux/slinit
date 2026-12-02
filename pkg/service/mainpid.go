@@ -354,3 +354,51 @@ func (t mainSignalTarget) signal(sig syscall.Signal, processOnly bool) error {
 	}
 	return t.adopted.Signal(sig)
 }
+
+// groupSweep is a process group, or with session a session, to SIGKILL
+// what is left of after an adopted main process's exit.
+type groupSweep struct {
+	id      int
+	session bool
+}
+
+// adoptedExitSweep picks the groups and sessions left behind by an
+// adopted main process's exit that are the service's to end, as a
+// launched main process's group is ended with it (KillProcessGroup):
+// the group and session slinit created for the launched process, and
+// the adopted process's own, if it led one.
+//
+// An id is taken only while something of the service still held it a
+// moment ago, so it cannot have been reused by a stranger's group: the
+// launched process, if it has not exited; otherwise the adopted process
+// itself, whose group and session were read while it was an unreaped
+// zombie (exit.Pgrp, exit.Sid). Each member is then checked and killed
+// through a pidfd (process.KillGroupMembers). A group the adopted
+// process joined that is neither is not the service's, and is left.
+func adoptedExitSweep(exit process.ChildExit, launchPID int, launchGone bool) []groupSweep {
+	var out []groupSweep
+	add := func(id int, session bool) {
+		if id <= 1 {
+			return
+		}
+		for _, g := range out {
+			if g.id == id && g.session == session {
+				return
+			}
+		}
+		out = append(out, groupSweep{id, session})
+	}
+	if !launchGone {
+		add(launchPID, false)
+		add(launchPID, true)
+	}
+	for _, own := range []int{launchPID, exit.PID} {
+		if exit.Pgrp == own {
+			add(own, false)
+		}
+		if exit.Sid == own {
+			add(own, true)
+		}
+	}
+	return out
+}

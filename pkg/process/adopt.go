@@ -1,9 +1,11 @@
 package process
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"os"
+	"strconv"
 	"sync"
 	"syscall"
 	"time"
@@ -59,6 +61,10 @@ type AdoptedProcess struct {
 // reaped is never routed, and costs this much delay before it is
 // reported as vanished.
 var routedWait = 250 * time.Millisecond
+
+// adoptedWaitid is waitidPidfd; a test stands in for PID 1's reaper
+// winning the race to the zombie.
+var adoptedWaitid = waitidPidfd
 
 // AdoptProcess opens a pidfd for pid, calls check(pid) — which judges
 // the process from /proc and returns an error to refuse it — and then
@@ -229,17 +235,32 @@ func (a *AdoptedProcess) watch() {
 	}
 
 	exit := ChildExit{PID: a.pid}
+	// While the process is an unreaped zombie its /proc entry is still
+	// its own: who its parent is (and so whether a status can come
+	// here), and the group and session it leaves. The pidfd signal
+	// after the read confirms it was not reaped before it.
+	ppid, pg, sid, statOK := procStatIDs(a.pid)
+	if statOK && !pidfdUnreaped(a.f) {
+		statOK = false
+	}
+	if statOK {
+		exit.Pgrp, exit.Sid = pg, sid
+	}
 	var si siginfoChild
 	var werr error
 	_ = rc.Control(func(fd uintptr) {
 		// WNOHANG: the process has exited, so if it is ours to collect
 		// this returns at once; if it is not ours, ECHILD.
-		werr = waitidPidfd(int(fd), &si, unix.WEXITED|unix.WNOHANG)
+		werr = adoptedWaitid(int(fd), &si, unix.WEXITED|unix.WNOHANG)
 	})
 	switch {
 	case werr == nil && si.Pid != 0:
 		exit.Status = si.waitStatus()
-	default:
+	case statOK && ppid == os.Getpid():
+		// Ours, so PID 1's reaper took it, and routes the status right
+		// after. Until it is routed the registration stays: the pid
+		// number cannot be anybody else's before the reap, and the
+		// route follows the reap.
 		t := time.NewTimer(routedWait)
 		select {
 		case st := <-a.routed:
@@ -251,6 +272,18 @@ func (a *AdoptedProcess) watch() {
 			return
 		}
 		t.Stop()
+	default:
+		// Not ours: no status will be routed here. Let the pid number
+		// go at once, so a child slinit starts next with the same
+		// number is not taken for this one; a status routed before
+		// that is still in the channel.
+		a.router.unregisterIf(a.pid, a.routed)
+		select {
+		case st := <-a.routed:
+			exit.Status = st
+		default:
+			exit.Vanished = true
+		}
 	}
 	select {
 	case <-a.released:
@@ -269,4 +302,40 @@ func (r *ExitRouter) unregisterIf(pid int, ch <-chan syscall.WaitStatus) {
 	if cur, ok := r.m[pid]; ok && (<-chan syscall.WaitStatus)(cur) == ch {
 		delete(r.m, pid)
 	}
+}
+
+// pidfdUnreaped reports whether the pidfd's process has not been reaped:
+// it is running or a zombie, so its pid number, and /proc entry, are
+// still its own.
+func pidfdUnreaped(f *os.File) bool {
+	rc, err := f.SyscallConn()
+	if err != nil {
+		return false
+	}
+	var serr error
+	if rc.Control(func(fd uintptr) { serr = unix.PidfdSendSignal(int(fd), 0, nil, 0) }) != nil {
+		return false
+	}
+	return serr == nil
+}
+
+// procStatIDs is pid's parent, process group and session from
+// /proc/PID/stat; ok false when it cannot be read.
+func procStatIDs(pid int) (ppid, pgrp, sid int, ok bool) {
+	b, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
+	if err != nil {
+		return 0, 0, 0, false
+	}
+	i := bytes.LastIndexByte(b, ')')
+	if i < 0 {
+		return 0, 0, 0, false
+	}
+	f := bytes.Fields(b[i+1:]) // state ppid pgrp session ...
+	if len(f) < 4 {
+		return 0, 0, 0, false
+	}
+	pp, e1 := strconv.Atoi(string(f[1]))
+	pg, e2 := strconv.Atoi(string(f[2]))
+	sd, e3 := strconv.Atoi(string(f[3]))
+	return pp, pg, sd, e1 == nil && e2 == nil && e3 == nil
 }
