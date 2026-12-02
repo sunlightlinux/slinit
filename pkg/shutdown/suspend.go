@@ -134,6 +134,7 @@ func runSleepHook(phase, state string, logger *logging.Logger) {
 	ctx, cancel := context.WithTimeout(context.Background(), sleepHookTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, hookPath, phase, op, state)
+	ownProcessGroup(cmd)
 	cmd.WaitDelay = 2 * time.Second
 	var output bytes.Buffer
 	cmd.Stdout = &output

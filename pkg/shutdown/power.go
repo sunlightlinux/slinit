@@ -149,6 +149,7 @@ func RunPowerHook(state PowerState, logger *logging.Logger) {
 	}
 
 	cmd := exec.Command(hookPath, string(state))
+	ownProcessGroup(cmd)
 	var output bytes.Buffer
 	cmd.Stdout = &output
 	cmd.Stderr = &output
