@@ -134,6 +134,36 @@ func (m *manager) sleep(v sleepVerb) *dbus.Error {
 	return err
 }
 
+// SendPrepareForSleep is elogind's: emit PrepareForSleep(active) for a
+// sleep performed by someone else, so screen lockers lock before it and
+// clients resume after (elogind's own sleep binary calls it around the
+// kernel write). The signal only, as elogind's send_prepare_for: no
+// handshake, no inhibitor, and the PreparingForSleep property is left to
+// the sleeps this daemon performs.
+//
+// A forged PrepareForSleep(true) makes every locker lock and every
+// client pause, so the authorization is elogind's exactly. Its vtable
+// entry has no SD_BUS_VTABLE_UNPRIVILEGED, so sd-bus admits a sender
+// with CAP_SYS_ADMIN, or, with the capabilities unknown, as on
+// dbus-daemon where only /proc could tell them and sd-bus refuses that
+// race, one of elogind's own uid: root. Here: root, by the uid the bus
+// daemon reports. The bus policy does not open the method to anyone
+// else either, as elogind's does not.
+func (m *manager) SendPrepareForSleep(sender dbus.Sender, active bool) *dbus.Error {
+	if err := m.authorize(sender, noGoodUser, "SendPrepareForSleep"); err != nil {
+		return err
+	}
+	// Its own key on the lane that is never dropped: a sleep of this
+	// daemon's under way keeps its signal and property change.
+	t := m.emitCritical("sent-prepare-for-sleep", active,
+		busSignal{dbus.ObjectPath(objPath), iface + ".PrepareForSleep", []any{active}})
+	if !t.wait(announceFloor) {
+		fmt.Fprintf(os.Stderr, "slinit-logind: SendPrepareForSleep(%v) was not written to the bus within %s\n",
+			active, announceFloor)
+	}
+	return nil
+}
+
 // announceFloor is how long a sleep or shutdown waits for its
 // PrepareFor* signal to be written whatever InhibitDelayMaxSec says: a
 // bus that reads at all takes well under it.

@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -219,5 +220,41 @@ func TestSleepHonoursInhibitDelayMaxSec(t *testing.T) {
 	}
 	if took := time.Since(start); took > time.Second {
 		t.Errorf("InhibitDelayMaxSec=0.2 but the sleep waited %s for a held delay lock", took)
+	}
+}
+
+// SendPrepareForSleep is root's alone, as elogind's (no
+// SD_BUS_VTABLE_UNPRIVILEGED); it emits the signal and nothing else:
+// the property stays the daemon's own sleeps', and nothing sleeps.
+func TestSendPrepareForSleep(t *testing.T) {
+	m := usersBus(t)
+	log := stubSlinitctl(t, 0)
+	s := &sink{}
+	e, _ := quietEmitter(t, s.send, 8)
+	m.emitOnce.Do(func() { m.emitter = e })
+
+	for _, who := range []dbus.Sender{alice, bob, ghost} {
+		if err := m.SendPrepareForSleep(who, true); !denied(err) {
+			t.Errorf("%s: %v, want AccessDenied", who, err)
+		}
+	}
+	if got := s.sent(); len(got) != 0 {
+		t.Fatalf("a refused caller got %q onto the bus", got)
+	}
+	if err := m.SendPrepareForSleep(root, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.SendPrepareForSleep(root, false); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		objPath + " " + iface + ".PrepareForSleep [true]",
+		objPath + " " + iface + ".PrepareForSleep [false]",
+	}
+	if got := s.sent(); !slices.Equal(got, want) {
+		t.Errorf("sent %q, want %q", got, want)
+	}
+	if m.preparingForSleepNow() || readArgs(log) != "" {
+		t.Error("SendPrepareForSleep changed PreparingForSleep or slept")
 	}
 }

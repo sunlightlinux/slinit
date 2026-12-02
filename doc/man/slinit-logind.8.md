@@ -1064,6 +1064,14 @@ Power and sleep
     *...WithFlags* variant, and the matching *Can...* queries that
     desktops use to decide whether to grey out a menu entry.
 
+    *SendPrepareForSleep(active)* (since 4.14.0), elogind's: emits
+    *PrepareForSleep(active)* for a sleep performed by someone else,
+    so lockers lock before it and clients resume after. The signal only,
+    as in elogind: no inhibitor is consulted and *PreparingForSleep* is
+    left alone. Root's alone, as elogind's (its method is not marked
+    unprivileged), and not opened by the bus policy; a forged
+    *PrepareForSleep(true)* would make every locker lock.
+
 Reboot into firmware setup (since 4.6.0)
 :   *CanRebootToFirmwareSetup*, *SetRebootToFirmwareSetup*, and the
     *RebootToFirmwareSetup* property: the

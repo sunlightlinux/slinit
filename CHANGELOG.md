@@ -150,6 +150,10 @@ verified with `git tag -v`.
   `Allow*Interrupts=yes` and `Broadcast*Interrupts=` are reported as
   having no effect (no battery estimation; hook scripts are PID 1's and
   never cancel). Each was silently ignored before.
+- **slinit-logind: elogind's `SendPrepareForSleep(b)`**, which emits
+  `PrepareForSleep` for a sleep someone else performs. Root's alone, as
+  in elogind, and the signal only: no inhibitor, `PreparingForSleep`
+  unchanged.
 - **elogind's `HandleNvidiaSleep=`** in sleep.conf, for an NVIDIA driver
   too old to ship its own sleep script: each sleep parks the console on
   VT 63, tells `/proc/driver/nvidia/suspend` `suspend` or `hibernate`,
