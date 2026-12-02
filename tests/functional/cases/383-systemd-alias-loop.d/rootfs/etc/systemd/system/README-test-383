@@ -1,0 +1,2 @@
+# Makes /etc/systemd/system exist at boot: slinit searches only the unit
+# directories present then. The case adds its alias links here.
