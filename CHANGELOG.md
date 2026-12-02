@@ -24,6 +24,17 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+### Fixed
+
+- **`slinitctl start a b` started only `a`** and exited 0; the other
+  names were ignored without a word, and so were they for `stop`,
+  `restart`, `wake` and `release`. They now act on every name, in order,
+  as systemctl does, and exit non-zero if any failed.
+- **`slinitctl start --no-wait foo` asked for a service named
+  `--no-wait`.** The lifecycle flags (`--no-wait`, `--pin`,
+  `--force`/`-f`, `--ignore-unstarted`) are now taken after the verb too,
+  as systemctl takes its flags anywhere.
+
 ## [4.13.0] — 2026-12-01
 
 **`slinitctl` starts faster.** Every call paid for building the systemd

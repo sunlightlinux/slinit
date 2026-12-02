@@ -197,6 +197,14 @@ doneFlags:
 		// nothing there; only --quiet does.
 		quiet = quietMode
 	}
+	if lifecycleVerbs[command] {
+		var nw, pin, force, ign bool
+		cmdArgs, nw, pin, force, ign = stripLifecycleFlags(cmdArgs)
+		noWait = noWait || nw
+		pinFlag = pinFlag || pin
+		forceFlag = forceFlag || force
+		ignoreUnst = ignoreUnst || ign
+	}
 
 	// Commands that don't need a daemon connection
 	if command == "platform" {
@@ -360,23 +368,33 @@ doneFlags:
 	case "run":
 		err = cmdRun(conn, cmdArgs)
 	case "start":
-		err = requireServiceArg(cmdArgs, func(name string) error {
+		// Every name given, as systemctl does; extra names used to be
+		// ignored without a word.
+		err = eachServiceArg(cmdArgs, func(name string) error {
 			return cmdStart(conn, name, pinFlag, noWait)
 		})
 	case "wake":
-		err = requireServiceArg(cmdArgs, func(name string) error {
+		// Every name given, as systemctl does; extra names used to be
+		// ignored without a word.
+		err = eachServiceArg(cmdArgs, func(name string) error {
 			return cmdWake(conn, name)
 		})
 	case "stop":
-		err = requireServiceArg(cmdArgs, func(name string) error {
+		// Every name given, as systemctl does; extra names used to be
+		// ignored without a word.
+		err = eachServiceArg(cmdArgs, func(name string) error {
 			return cmdStop(conn, name, pinFlag, forceFlag, ignoreUnst, noWait)
 		})
 	case "release":
-		err = requireServiceArg(cmdArgs, func(name string) error {
+		// Every name given, as systemctl does; extra names used to be
+		// ignored without a word.
+		err = eachServiceArg(cmdArgs, func(name string) error {
 			return cmdRelease(conn, name)
 		})
 	case "restart":
-		err = requireServiceArg(cmdArgs, func(name string) error {
+		// Every name given, as systemctl does; extra names used to be
+		// ignored without a word.
+		err = eachServiceArg(cmdArgs, func(name string) error {
 			return cmdRestart(conn, name, pinFlag, forceFlag, ignoreUnst, noWait)
 		})
 	case "status":
@@ -701,13 +719,13 @@ Options:
 Commands:
   list [--failed]          List all loaded services, or only the failed ones
   list-timers              Loaded services started on a calendar, by next run
-  start <service>          Start a service (marks active)
+  start <service>...       Start services (marks active)
   run [flags] -- CMD [ARGS...]
                            Start CMD as a transient one-shot service (systemd-run)
-  wake <service>           Start without marking active
-  stop <service>           Stop a service
-  release <service>        Remove active mark (stop if unrequired)
-  restart <service>        Restart a service (stop + start)
+  wake <service>...        Start without marking active
+  stop <service>...        Stop services
+  release <service>...     Remove active mark (stop if unrequired)
+  restart <service>...     Restart services (stop + start)
   status <service>         Show detailed service status
   show <service>           Dump every configured field as Key=Value (scripting)
   clean [--what=KIND] <service>...
@@ -859,7 +877,43 @@ var (
 	scriptFlags  = []string{"-q", "--quiet", "--no-block"}
 	scriptSvcArg = cmdArity{min: 1, max: -1, usage: "Service name required", flags: scriptFlags}
 	scriptNoArgs = cmdArity{max: -1, flags: scriptFlags}
+
+	// lifecycleArg is start/stop/restart/wake/release: one or more
+	// services, with the lifecycle flags also accepted after the verb.
+	lifecycleArg = cmdArity{min: 1, max: -1, usage: "Service name required", flags: lifecycleFlags}
 )
+
+// lifecycleFlags are the global flags that only matter to the lifecycle
+// verbs. Given after the verb (`slinitctl start --no-wait foo`, as
+// systemctl takes its flags anywhere) they used to be taken as the
+// service name; stripLifecycleFlags sets them aside instead.
+var lifecycleFlags = []string{"--no-wait", "--pin", "--force", "-f", "--ignore-unstarted"}
+
+// lifecycleVerbs are the commands stripLifecycleFlags applies to.
+var lifecycleVerbs = map[string]bool{
+	"start": true, "stop": true, "restart": true, "wake": true, "release": true,
+}
+
+// stripLifecycleFlags removes lifecycleFlags from a lifecycle verb's
+// arguments and reports which were given. Service names never start with
+// '-', so nothing that could be a name is taken.
+func stripLifecycleFlags(args []string) (rest []string, noWait, pin, force, ignoreUnstarted bool) {
+	for _, a := range args {
+		switch a {
+		case "--no-wait":
+			noWait = true
+		case "--pin":
+			pin = true
+		case "--force", "-f":
+			force = true
+		case "--ignore-unstarted":
+			ignoreUnstarted = true
+		default:
+			rest = append(rest, a)
+		}
+	}
+	return rest, noWait, pin, force, ignoreUnstarted
+}
 
 // scriptVerbs are the commands stripScriptFlags applies to.
 var scriptVerbs = map[string]bool{
@@ -954,8 +1008,8 @@ var commands = map[string]cmdArity{
 	"service-dirs": noArgs, "query-load-mech": noArgs, "load-mech": noArgs,
 	"list5": noArgs, "list-timers": noArgs, "graph": noArgs, "analyze": noArgs, "boot-time": noArgs,
 
-	"start": svcArg, "wake": svcArg, "stop": svcArg, "release": svcArg,
-	"restart": svcArg, "is-started": scriptSvcArg, "is-failed": scriptSvcArg,
+	"start": lifecycleArg, "wake": lifecycleArg, "stop": lifecycleArg, "release": lifecycleArg,
+	"restart": lifecycleArg, "is-started": scriptSvcArg, "is-failed": scriptSvcArg,
 	"try-restart": scriptSvcArg, "condrestart": scriptSvcArg,
 	"reload-or-restart": scriptSvcArg, "try-reload-or-restart": scriptSvcArg,
 	"set-environment":   {min: 1, max: -1, usage: "Usage: slinitctl set-environment KEY=VALUE..."},

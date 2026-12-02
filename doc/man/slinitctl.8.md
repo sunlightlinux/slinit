@@ -132,7 +132,14 @@ service name or rejected.
 
 ### Service lifecycle
 
-**start** *service*
+**start**, **stop**, **restart**, **wake** and **release** act on every
+service named, in order, as **systemctl** does, and exit non-zero if any
+of them failed; each name is still tried after an earlier one failed.
+Their flags (**\--no-wait**, **\--pin**, **\--force**/**-f**,
+**\--ignore-unstarted**) may come before the command or after it:
+`slinitctl start --no-wait foo` is `slinitctl --no-wait start foo`.
+
+**start** *service*...
 :   Activate *service*. Starts dependencies as needed.
 
     Waits until *service* reaches a terminal state and exits non-zero
@@ -145,7 +152,7 @@ service name or rejected.
     `slinitctl start` on one blocks until something else triggers it.
     Use **\--no-wait** there.
 
-**wake** *service*
+**wake** *service*...
 :   Start *service* without marking it explicitly active, on behalf of
     its dependents: it succeeds only if at least one service that
     depends on it is started or starting, and the service then stays up
@@ -153,7 +160,7 @@ service name or rejected.
     stop-pinned service, and for a **manual** service that has not been
     started explicitly. Used to "rejoin" a previously released service.
 
-**stop** *service*
+**stop** *service*...
 :   Stop *service*. Services with a hard dependency on it are stopped
     too; **waits-for** dependents lose the link and keep running.
     Refused for a service pinned started or declaring
@@ -165,11 +172,11 @@ service name or rejected.
     accepted the request: a script run by the service itself must, as it
     would otherwise wait for its own end.
 
-**release** *service*
+**release** *service*...
 :   Remove explicit activation from *service*. Stops it iff no other
     active service still requires it.
 
-**restart** *service*
+**restart** *service*...
 :   Stop *service*, wait until it has stopped, start it, and wait for the
     outcome (since 3.11.0), exiting non-zero if it did not come back up.
     **\--no-wait** sends the two requests back to back without waiting
