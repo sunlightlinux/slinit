@@ -542,8 +542,7 @@ func (dl *DirLoader) updateInPlace(svc service.Service, desc *ServiceDescription
 // start-on-path-* and start-on-mount. Those re-arm on load and may fire
 // on arm, so only a change goes through unload + load.
 func watchChanged(svc service.Service, desc *ServiceDescription) bool {
-	path, trigger := svc.Record().StartOnPath()
-	return path != desc.StartOnPath || trigger != desc.StartOnPathTrigger ||
+	return !slices.Equal(svc.Record().StartOnPaths(), desc.StartOnPaths) ||
 		svc.Record().StartOnMount() != desc.StartOnMount
 }
 
@@ -2467,7 +2466,7 @@ func applyToService(svc service.Service, desc *ServiceDescription) {
 	rec.SetNice(desc.Nice)
 	rec.SetOOMScoreAdj(desc.OOMScoreAdj)
 	rec.SetUmask(desc.Umask)
-	rec.SetStartOnPath(desc.StartOnPath, desc.StartOnPathTrigger)
+	rec.SetStartOnPaths(desc.StartOnPaths)
 	rec.SetAppArmor(desc.AppArmorLoad, desc.AppArmorSwitch)
 	rec.SetDebug(desc.Debug)
 	if dirs := resolveServiceDirs(desc); len(dirs) > 0 {

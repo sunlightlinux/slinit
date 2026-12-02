@@ -436,14 +436,13 @@ type ServiceRecord struct {
 	cpuAffinity  []uint
 	umask        *uint32 // file-creation mask for the service process (nil = inherit slinit's)
 
-	// Path-based activation. startOnPath is the filesystem path (or
-	// directory) whose state triggers start; startOnPathTrigger names
-	// which condition (1=exists, 2=changed, 3=modified, 4=dir-not-empty).
-	// Wiring lives outside pkg/service (main.go + pkg/pathwatch) to
-	// avoid coupling the service core to inotify; this record only
-	// carries the config-time values so an external watcher can read them.
-	startOnPath        string
-	startOnPathTrigger int
+	// Path-based activation: the start-on-path-* stanzas, in
+	// configuration order; any one meeting its condition starts the
+	// service. Wiring lives outside pkg/service (main.go +
+	// pkg/pathwatch) to avoid coupling the service core to inotify;
+	// this record only carries the config-time values so an external
+	// watcher can read them.
+	startOnPaths []StartOnPathSpec
 
 	// AppArmor confinement. appArmorLoad is an absolute path to a
 	// profile parsed (apparmor_parser -r) before the service starts;
@@ -3119,19 +3118,41 @@ func (sr *ServiceRecord) cleanupServiceDirs(willRestart bool) {
 	}
 }
 
-// SetStartOnPath records the path-activation configuration. trigger must
-// match the pathwatch.Trigger constants (1=exists, 2=changed,
-// 3=modified, 4=dir-not-empty). Calling with trigger=0 clears the
-// configuration.
-func (sr *ServiceRecord) SetStartOnPath(path string, trigger int) {
-	sr.startOnPath = path
-	sr.startOnPathTrigger = trigger
+// StartOnPathSpec is one start-on-path-* stanza. Trigger matches the
+// pathwatch.Trigger constants (1=exists, 2=changed, 3=modified,
+// 4=dir-not-empty).
+type StartOnPathSpec struct {
+	Path    string
+	Trigger int
 }
 
-// StartOnPath returns the path-activation configuration. Empty path and
+// SetStartOnPath records a single path-activation stanza. Calling with
+// trigger=0 or an empty path clears the configuration.
+func (sr *ServiceRecord) SetStartOnPath(path string, trigger int) {
+	if path == "" || trigger == 0 {
+		sr.startOnPaths = nil
+		return
+	}
+	sr.startOnPaths = []StartOnPathSpec{{Path: path, Trigger: trigger}}
+}
+
+// SetStartOnPaths records the path-activation stanzas (nil clears).
+func (sr *ServiceRecord) SetStartOnPaths(specs []StartOnPathSpec) {
+	sr.startOnPaths = append([]StartOnPathSpec(nil), specs...)
+}
+
+// StartOnPaths returns a copy of the path-activation stanzas.
+func (sr *ServiceRecord) StartOnPaths() []StartOnPathSpec {
+	return append([]StartOnPathSpec(nil), sr.startOnPaths...)
+}
+
+// StartOnPath returns the first path-activation stanza. Empty path and
 // trigger==0 mean "not configured".
 func (sr *ServiceRecord) StartOnPath() (path string, trigger int) {
-	return sr.startOnPath, sr.startOnPathTrigger
+	if len(sr.startOnPaths) == 0 {
+		return "", 0
+	}
+	return sr.startOnPaths[0].Path, sr.startOnPaths[0].Trigger
 }
 
 // SetSchedPolicy programs the kernel scheduling policy (unix.SCHED_*).

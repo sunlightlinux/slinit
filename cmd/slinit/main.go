@@ -2592,13 +2592,13 @@ func (l *debuggerStopOnStart) ServiceEvent(_ service.Service, event service.Serv
 }
 
 // pathSpecs is the service's start-on-path-* configuration as
-// pathwatch specs.
+// pathwatch specs; any one of them starts the service.
 func pathSpecs(svc service.Service) []pathwatch.Spec {
-	path, trig := svc.Record().StartOnPath()
-	if path == "" || trig == 0 {
-		return nil
+	var specs []pathwatch.Spec
+	for _, s := range svc.Record().StartOnPaths() {
+		specs = append(specs, pathwatch.Spec{Path: s.Path, Trigger: pathwatch.Trigger(s.Trigger)})
 	}
-	return []pathwatch.Spec{{Path: path, Trigger: pathwatch.Trigger(trig)}}
+	return specs
 }
 
 // pathRearmListener re-arms a service's path-activation registration

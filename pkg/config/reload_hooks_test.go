@@ -226,3 +226,44 @@ func TestReloadTimersOnlyLeavesWatch(t *testing.T) {
 		t.Errorf("watch change: %d loads, %d unloads", loads, unloads)
 	}
 }
+
+// A reload that changes only a later start-on-path-* stanza re-arms the
+// watch: the change check compared the first path alone, so a second
+// path added or edited by reload was never watched until the next
+// restart. An unchanged list leaves the watch alone.
+func TestReloadComparesEveryPath(t *testing.T) {
+	dir := t.TempDir()
+	ss := service.NewServiceSet(&testReloadLogger{})
+	loader := NewDirLoader(ss, []string{dir})
+	ss.SetLoader(loader)
+
+	var events []string
+	ss.OnServiceLoaded = func(svc service.Service) {
+		events = append(events, fmt.Sprint("load ", svc.Record().StartOnPaths()))
+	}
+	ss.OnServiceUnloaded = func(svc service.Service) {
+		events = append(events, fmt.Sprint("unload ", svc.Record().StartOnPaths()))
+	}
+
+	writeServiceFile(t, dir, "pa", "type = internal\nstart-on-path-exists = /run/a\nstart-on-path-changed = /run/c\n")
+	svc, err := loader.LoadService("pa")
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	writeServiceFile(t, dir, "pa", "type = internal\nstart-on-path-exists = /run/a\nstart-on-path-changed = /run/c\n"+
+		"start-on-path-changed += /run/d\n")
+	if _, err := loader.ReloadService(svc); err != nil {
+		t.Fatalf("reload: %v", err)
+	}
+	if _, err := loader.ReloadService(svc); err != nil {
+		t.Fatalf("reload unchanged: %v", err)
+	}
+	want := []string{
+		"load [{/run/a 1} {/run/c 2}]",
+		"unload [{/run/a 1} {/run/c 2}]",
+		"load [{/run/a 1} {/run/c 2} {/run/d 2}]",
+	}
+	if fmt.Sprint(events) != fmt.Sprint(want) {
+		t.Errorf("hooks saw\n  %q\nwant\n  %q", events, want)
+	}
+}

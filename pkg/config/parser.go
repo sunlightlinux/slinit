@@ -495,12 +495,12 @@ type ServiceDescription struct {
 	RuntimeDirMode, StateDirMode, CacheDirMode, LogsDirMode, ConfigDirMode *uint32
 	RuntimeDirPreserve                                                     int
 
-	// Path-based activation. StartOnPath is empty when no trigger is
-	// configured; otherwise StartOnPathTrigger is 1..4 corresponding to
-	// pathwatch.Trigger{Exists,Changed,Modified,DirNotEmpty}. The four
-	// stanzas are mutually exclusive — setting any clears the others.
-	StartOnPath        string
-	StartOnPathTrigger int
+	// Path-based activation: the start-on-path-* stanzas in order,
+	// Trigger 1..4 corresponding to
+	// pathwatch.Trigger{Exists,Changed,Modified,DirNotEmpty}. Each
+	// directive is a list: "=" replaces that directive's paths, "+="
+	// adds one; the four mix.
+	StartOnPaths []service.StartOnPathSpec
 	NoNewPrivs         bool
 	IOPrio             string // "class:level" e.g. "be:4", "idle"
 	CgroupPath         string // run-in-cgroup path
@@ -3694,20 +3694,18 @@ func applySetting(desc *ServiceDescription, setting, value string, op OperatorTy
 		if !filepath.IsAbs(value) {
 			return fmt.Errorf("%s: path must be absolute: %q", setting, value)
 		}
-		if desc.StartOnPathTrigger != 0 {
-			return fmt.Errorf("%s: only one start-on-* stanza is allowed per service", setting)
+		trigger := map[string]int{"start-on-path-exists": 1, "start-on-path-changed": 2,
+			"start-on-path-modified": 3, "start-on-directory-not-empty": 4}[setting]
+		if op != OpPlusEqual {
+			kept := desc.StartOnPaths[:0:0]
+			for _, s := range desc.StartOnPaths {
+				if s.Trigger != trigger {
+					kept = append(kept, s)
+				}
+			}
+			desc.StartOnPaths = kept
 		}
-		desc.StartOnPath = value
-		switch setting {
-		case "start-on-path-exists":
-			desc.StartOnPathTrigger = 1
-		case "start-on-path-changed":
-			desc.StartOnPathTrigger = 2
-		case "start-on-path-modified":
-			desc.StartOnPathTrigger = 3
-		case "start-on-directory-not-empty":
-			desc.StartOnPathTrigger = 4
-		}
+		desc.StartOnPaths = append(desc.StartOnPaths, service.StartOnPathSpec{Path: value, Trigger: trigger})
 
 	case "ioprio":
 		desc.IOPrio = value

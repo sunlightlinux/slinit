@@ -4,8 +4,11 @@ import (
 	"bufio"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/sunlightlinux/slinit/pkg/service"
 )
 
 // The .path units below are written after real ones (cups.path,
@@ -17,8 +20,10 @@ func TestSystemdPathRead(t *testing.T) {
 		name, svc, path, dropin string
 		trigger                 int
 		watch                   string
+		more                    []service.StartOnPathSpec // paths after the first
 		manual                  bool
 		warn                    []string
+		noWarn                  []string
 	}{
 		{
 			name:    "cups: PathExists, service installed",
@@ -28,10 +33,24 @@ func TestSystemdPathRead(t *testing.T) {
 			warn: []string{"at boot when enabled"},
 		},
 		{
-			name:    "ca-certificates: several paths, the first kept",
-			path:    "[Unit]\nAfter=local-fs.target\n[Path]\nUnit=foo.service\nPathExists=/etc/pki/trust/.updated\nPathChanged=/etc/pki/trust\nPathChanged=/etc/pki/trust/anchors\n[Install]\nWantedBy=default.target\n",
+			// Every path carried; it kept the first and warned about
+			// the rest.
+			name: "ca-certificates: several paths, all carried",
+			path: "[Unit]\nAfter=local-fs.target\n[Path]\nUnit=foo.service\nPathExists=/etc/pki/trust/.updated\n" +
+				"PathChanged=/etc/pki/trust\nPathChanged=/etc/pki/trust/anchors\nPathExists=/var/lib/ca-certificates/.dirty\n" +
+				"[Install]\nWantedBy=default.target\n",
 			trigger: 1, watch: "/etc/pki/trust/.updated", manual: true,
-			warn: []string{"one path per service", "PathChanged=/etc/pki/trust/anchors not carried", "manual = yes"},
+			more: []service.StartOnPathSpec{{Path: "/etc/pki/trust", Trigger: 2}, {Path: "/etc/pki/trust/anchors", Trigger: 2},
+				{Path: "/var/lib/ca-certificates/.dirty", Trigger: 1}},
+			warn:   []string{"manual = yes", "PathChanged=/etc/pki/trust or PathChanged=/etc/pki/trust/anchors"},
+			noWarn: []string{"not carried", "one path"},
+		},
+		{
+			name: "MakeDirectory names every path it would create",
+			path: "[Path]\nPathExists=/run/e\nDirectoryNotEmpty=/run/q\nPathChanged=/run/c\nMakeDirectory=yes\n",
+			trigger: 1, watch: "/run/e", manual: true,
+			more: []service.StartOnPathSpec{{Path: "/run/q", Trigger: 4}, {Path: "/run/c", Trigger: 2}},
+			warn: []string{"does not create /run/q, /run/c, and waits"},
 		},
 		{
 			name:    "btrfsmaintenance-refresh: PathChanged",
@@ -108,13 +127,22 @@ func TestSystemdPathRead(t *testing.T) {
 				svc = sockSvc
 			}
 			desc, warns := sockConvert(t, dir, svc)
-			if desc.StartOnPathTrigger != tc.trigger || desc.StartOnPath != tc.watch || desc.ManualStart != tc.manual {
-				t.Errorf("trigger %d path %q manual %v, want %d %q %v (warns %v)",
-					desc.StartOnPathTrigger, desc.StartOnPath, desc.ManualStart, tc.trigger, tc.watch, tc.manual, warns)
+			var want []service.StartOnPathSpec
+			if tc.watch != "" {
+				want = append([]service.StartOnPathSpec{{Path: tc.watch, Trigger: tc.trigger}}, tc.more...)
+			}
+			if !slices.Equal(desc.StartOnPaths, want) || desc.ManualStart != tc.manual {
+				t.Errorf("paths %v manual %v, want %v %v (warns %v)",
+					desc.StartOnPaths, desc.ManualStart, want, tc.manual, warns)
 			}
 			for _, w := range tc.warn {
 				if !sockWarned(warns, w) {
 					t.Errorf("no warning containing %q: %v", w, warns)
+				}
+			}
+			for _, w := range tc.noWarn {
+				if sockWarned(warns, w) {
+					t.Errorf("a warning contains %q: %v", w, warns)
 				}
 			}
 		})
@@ -147,8 +175,8 @@ func TestSystemdPathMasked(t *testing.T) {
 	os.Symlink("/dev/null", filepath.Join(etc, "foo.path"))
 	p := writeUnit(t, lib, "foo.service", sockSvc)
 	d, err := SystemdUnitToServiceDescription(p, "foo", etc, lib)
-	if err != nil || d.StartOnPath != "" || d.ManualStart {
-		t.Errorf("masked path unit read: %q manual %v %v", d.StartOnPath, d.ManualStart, err)
+	if err != nil || len(d.StartOnPaths) != 0 || d.ManualStart {
+		t.Errorf("masked path unit read: %v manual %v %v", d.StartOnPaths, d.ManualStart, err)
 	}
 }
 
@@ -159,8 +187,9 @@ func TestSystemdPathAndTimer(t *testing.T) {
 	writeUnit(t, dir, "foo.path", "[Path]\nPathChanged=/etc/foo.conf\n")
 	writeUnit(t, dir, "foo.timer", "[Timer]\nOnCalendar=daily\n")
 	desc, _ := sockConvert(t, dir, sockSvc)
-	if desc.StartOnCalendar != "daily" || desc.StartOnPath != "/etc/foo.conf" || desc.StartOnPathTrigger != 2 || !desc.ManualStart {
-		t.Errorf("calendar %q path %q/%d manual %v", desc.StartOnCalendar, desc.StartOnPath, desc.StartOnPathTrigger, desc.ManualStart)
+	want := []service.StartOnPathSpec{{Path: "/etc/foo.conf", Trigger: 2}}
+	if desc.StartOnCalendar != "daily" || !slices.Equal(desc.StartOnPaths, want) || !desc.ManualStart {
+		t.Errorf("calendar %q paths %v manual %v", desc.StartOnCalendar, desc.StartOnPaths, desc.ManualStart)
 	}
 }
 

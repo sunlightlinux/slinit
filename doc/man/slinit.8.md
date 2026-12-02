@@ -653,9 +653,10 @@ service). Both re-arm alike: the path is checked again when the
 service stops, so a file still there starts it again, under the same
 trigger limit, 200 starts in 2 seconds, which is systemd's default
 (another **TriggerLimitIntervalSec=** or **TriggerLimitBurst=** is
-reported). Where slinit differs, it says so when the unit loads:
-it watches **one path per service**, the first the unit names
-(*ca-certificates.path* names four: its **PathExists=** is kept); and
+reported). Every path the unit names is carried, the first of each
+kind with **=** and the rest with **+=**, and any one starts the
+service (*ca-certificates.path* names four; until 4.14.0 only the first
+was kept). Where slinit differs, it says so when the unit loads:
 **MakeDirectory=** is not carried, so a directory a path unit would
 create needs a *tmpfiles.d* line (until it is there, the path is
 waited for, as systemd waits for a path that does not exist yet).

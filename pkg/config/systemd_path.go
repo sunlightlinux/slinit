@@ -23,10 +23,11 @@ import (
 // service stops, so a PathExists= whose file is still there starts it
 // again, under the same trigger limit (2 s / 200, systemd's default).
 // What differs is reported where it applies, and documented in
-// slinit.8: slinit watches one path per service, has no globs, does
-// not create directories (MakeDirectory=), and counts hidden files in
-// DirectoryNotEmpty=. A path that does not exist yet is waited for, as
-// systemd waits for it (pkg/pathwatch).
+// slinit.8: slinit has no globs, does not create directories
+// (MakeDirectory=), and counts hidden files in DirectoryNotEmpty=. Every
+// path the unit names is carried, any one starting the service, and a
+// path that does not exist yet is waited for, as systemd does
+// (pkg/pathwatch).
 
 // sdPathSpecs are the [Path] keys that name a path to watch, with the
 // slinit directive each becomes ("" for PathExistsGlob=, which becomes
@@ -122,23 +123,33 @@ func applySystemdPath(cfg *SystemdConfig, unitDirs []string) []SystemdWarning {
 	if len(specs) == 0 {
 		return warns
 	}
-	if len(specs) > 1 {
-		var rest []string
-		for _, s := range specs[1:] {
-			rest = append(rest, s.key+"="+s.path)
+	// Every path is carried: the first of each directive with "=",
+	// which replaces whatever the service file set, the rest with "+=".
+	// systemd starts the service when any one meets its condition, and
+	// so does slinit.
+	var made, what []string
+	used := make(map[string]bool)
+	for _, s := range specs {
+		key := sdPathSpecs[s.key]
+		if used[key] {
+			cfg.mapped = append(cfg.mapped, kvPair{key + "+", s.path})
+		} else {
+			used[key] = true
+			cfg.dropMapped(key)
+			cfg.mapped = append(cfg.mapped, kvPair{key, s.path})
 		}
-		warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf(
-			"%s: slinit watches one path per service, so %s=%s is kept and %s not carried",
-			name, specs[0].key, specs[0].path, strings.Join(rest, ", "))})
+		what = append(what, s.key+"="+s.path)
+		// systemd's MakeDirectory= creates every path but a PathExists='s.
+		if makeDir && s.key != "PathExists" {
+			made = append(made, s.path)
+		}
 	}
-	s := specs[0]
-	if makeDir && s.key != "PathExists" {
+	if len(made) > 0 {
 		warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf(
-			"%s: MakeDirectory= not carried: slinit does not create %s, and %s waits until it exists "+
-				"(a tmpfiles.d \"d\" line creates it at boot)", name, s.path, sdPathSpecs[s.key])})
+			"%s: MakeDirectory= not carried: slinit does not create %s, and waits until it exists "+
+				"(a tmpfiles.d \"d\" line creates it at boot)", name, strings.Join(made, ", "))})
 	}
-	cfg.setMapped(sdPathSpecs[s.key], s.path)
-	return append(warns, finishTriggerUnit(cfg, tu, "when "+s.key+"="+s.path)...)
+	return append(warns, finishTriggerUnit(cfg, tu, "when "+strings.Join(what, " or "))...)
 }
 
 // sdPathValue checks one path of a [Path] key: absolute, specifiers

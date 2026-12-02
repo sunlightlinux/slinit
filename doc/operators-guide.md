@@ -172,7 +172,7 @@ How the relations between units carry over:
 | `Upholds=` | `upholds:` | the other is kept started while this one is up |
 | `foo.socket` | `socket-listen` | read with `foo.service`; `Accept=yes` with `foo@.service` is `socket-accept` |
 | `foo.timer` | `start-on-calendar` | read with `foo.service`; `OnCalendar=`, `Persistent=`; `manual = yes` unless `[Install]` wants it at boot |
-| `foo.path` | `start-on-path-*` | read with `foo.service`; one path per service (the first); a missing path is waited for; `manual = yes` as for a timer |
+| `foo.path` | `start-on-path-*` | read with `foo.service`; every path, any one starts it; a missing path is waited for; `manual = yes` as for a timer |
 
 `part-of`, `conflicts`, `on-failure` and `upholds` link by name and add
 no dependency: the other service need not be installed, and

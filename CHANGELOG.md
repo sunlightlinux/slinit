@@ -94,6 +94,18 @@ verified with `git tag -v`.
 - **`slinit-loginctl daemon-reload`**, as elogind's loginctl has it:
   calls the login manager's `Reload`, which re-reads logind.conf and
   sleep.conf with their drop-ins.
+- **`start-on-path-exists`, `-changed`, `-modified` and
+  `start-on-directory-not-empty` are lists, and mix.** A service could
+  have one of the four, with one path, so it could not wait on a file
+  and a directory at once, and a systemd path unit naming several paths
+  kept the first. Each directive now takes `+=` to add a path, `=`
+  replacing the paths it named before (another directive's are kept);
+  any one path meeting its condition starts the service, once per
+  arming, under one trigger limit. `slinitctl show` adds
+  `StartOnPathExists`, `StartOnPathChanged`, `StartOnPathModified` and
+  `StartOnDirectoryNotEmpty`; `StartOnPath` and `StartOnPathTrigger`
+  still show the first. A reload that changes any of the paths, not
+  only the first, re-arms the watch.
 - **A service's systemd `.path` unit is read with it.** `cups.path`,
   `ca-certificates.path`, `lvm-devices-import.path` and the like were
   dropped without a word, so the service never started when its path
@@ -102,10 +114,10 @@ verified with `git tag -v`.
   `PathModified=` and `DirectoryNotEmpty=` become the matching
   `start-on-path-*` directive, `PathExistsGlob=` without a wildcard
   becomes `start-on-path-exists`, and `manual`, the path unit's
-  conditions and `[Install]` are handled as for a timer. What slinit
-  cannot carry is reported: a second path (one is watched per
-  service), a glob, `MakeDirectory=`, a trigger limit other than
-  systemd's default. An unknown `[Timer]` or `[Path]` key is now
+  conditions and `[Install]` are handled as for a timer. Every path
+  the unit names is carried (`ca-certificates.path` names four). What
+  slinit cannot carry is reported: a glob, `MakeDirectory=`, a trigger
+  limit other than systemd's default. An unknown `[Timer]` or `[Path]` key is now
   reported too, and a test checks every key systemd defines for both
   sections against the readers (`tools/systemddirectives` writes
   `testdata/systemd-trigger-directives.txt`).

@@ -540,8 +540,7 @@ func TestRenderShowOptionalFields(t *testing.T) {
 	sr.startSkipped = true
 	sr.startSkipReason = "condition failed"
 	sr.startOnMount = "/mnt/data"
-	sr.startOnPath = "/run/flag"
-	sr.startOnPathTrigger = 2
+	sr.startOnPaths = []StartOnPathSpec{{"/run/flag", 2}, {"/run/a", 1}, {"/run/b b", 2}, {"/run/q", 4}}
 	sr.predicates = []Predicate{
 		{Kind: PredPathIsDirectory, Param: "/srv"},
 		{Kind: PredPathExists, Param: "/etc/x", Negate: true, IsAssert: true},
@@ -629,6 +628,9 @@ func TestRenderShowOptionalFields(t *testing.T) {
 		"StartOnMount":               "/mnt/data",
 		"StartOnPath":                "/run/flag",
 		"StartOnPathTrigger":         "2",
+		"StartOnPathExists":          "/run/a",
+		"StartOnPathChanged":         "/run/flag /run/b b",
+		"StartOnDirectoryNotEmpty":   "/run/q",
 		"Conditions":                 "assert-path-exists=!/etc/x condition-path-is-directory=/srv",
 		"EnableVia":                  "multi-user",
 		"ChainTo":                    "next",

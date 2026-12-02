@@ -548,10 +548,22 @@ func RenderShow(s Service) string {
 	if sr.startOnMount != "" {
 		p("StartOnMount", sr.startOnMount)
 	}
-	if sr.startOnPath != "" {
-		p("StartOnPath", sr.startOnPath)
-		if sr.startOnPathTrigger != 0 {
-			p("StartOnPathTrigger", strconv.Itoa(sr.startOnPathTrigger))
+	if len(sr.startOnPaths) > 0 {
+		// The first stanza, as these two keys showed when a service
+		// had one; then every path, a key per stanza (since 4.14.0).
+		p("StartOnPath", sr.startOnPaths[0].Path)
+		p("StartOnPathTrigger", strconv.Itoa(sr.startOnPaths[0].Trigger))
+		byKind := map[int][]string{}
+		for _, s := range sr.startOnPaths {
+			byKind[s.Trigger] = append(byKind[s.Trigger], s.Path)
+		}
+		for _, k := range []struct {
+			trigger int
+			key     string
+		}{{1, "StartOnPathExists"}, {2, "StartOnPathChanged"}, {3, "StartOnPathModified"}, {4, "StartOnDirectoryNotEmpty"}} {
+			if paths := byKind[k.trigger]; len(paths) > 0 {
+				p(k.key, strings.Join(paths, " "))
+			}
 		}
 	}
 

@@ -619,11 +619,9 @@ func TestParseStartOnPath(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: Parse failed: %v", c.stanza, err)
 		}
-		if desc.StartOnPath != "/var/lib/foo" {
-			t.Errorf("%s: got path %q, want /var/lib/foo", c.stanza, desc.StartOnPath)
-		}
-		if desc.StartOnPathTrigger != c.wantTrigger {
-			t.Errorf("%s: got trigger %d, want %d", c.stanza, desc.StartOnPathTrigger, c.wantTrigger)
+		want := []service.StartOnPathSpec{{Path: "/var/lib/foo", Trigger: c.wantTrigger}}
+		if !reflect.DeepEqual(desc.StartOnPaths, want) {
+			t.Errorf("%s: got %v, want %v", c.stanza, desc.StartOnPaths, want)
 		}
 	}
 }
@@ -642,12 +640,41 @@ func TestParseStartOnPathRelative(t *testing.T) {
 	}
 }
 
-func TestParseStartOnPathMutuallyExclusive(t *testing.T) {
-	input := "type = process\ncommand = /bin/true\n" +
-		"start-on-path-exists = /tmp/a\n" +
-		"start-on-path-modified = /tmp/b\n"
+// TestParseStartOnPathLists: the four directives were mutually
+// exclusive and took one path each, so a service could not wait on two
+// paths (ca-certificates.path names four). Each is a list now: "+="
+// adds a path, "=" replaces that directive's paths and leaves the
+// others', and the four mix, in file order.
+func TestParseStartOnPathLists(t *testing.T) {
+	type sp = service.StartOnPathSpec
+	for _, tc := range []struct {
+		name, body string
+		want       []sp
+	}{
+		{"mixed kinds", "start-on-path-exists = /tmp/a\nstart-on-path-modified = /tmp/b\n",
+			[]sp{{Path: "/tmp/a", Trigger: 1}, {Path: "/tmp/b", Trigger: 3}}},
+		{"+= adds", "start-on-path-changed = /a\nstart-on-path-changed += /b\nstart-on-directory-not-empty += /q\n",
+			[]sp{{Path: "/a", Trigger: 2}, {Path: "/b", Trigger: 2}, {Path: "/q", Trigger: 4}}},
+		{"= replaces its own kind only",
+			"start-on-path-changed = /a\nstart-on-path-exists = /e\nstart-on-path-changed += /b\nstart-on-path-changed = /c\n",
+			[]sp{{Path: "/e", Trigger: 1}, {Path: "/c", Trigger: 2}}},
+		{"ca-certificates", "start-on-path-exists = /etc/pki/trust/.updated\n" +
+			"start-on-path-changed = /etc/pki/trust\nstart-on-path-changed += /etc/pki/trust/anchors\n",
+			[]sp{{Path: "/etc/pki/trust/.updated", Trigger: 1}, {Path: "/etc/pki/trust", Trigger: 2}, {Path: "/etc/pki/trust/anchors", Trigger: 2}}},
+	} {
+		input := "type = process\ncommand = /bin/true\n" + tc.body
+		desc, err := Parse(strings.NewReader(input), "test", "test-file")
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if !reflect.DeepEqual(desc.StartOnPaths, tc.want) {
+			t.Errorf("%s: got %v, want %v", tc.name, desc.StartOnPaths, tc.want)
+		}
+	}
+	// "+=" keeps the absolute-path check.
+	input := "type = process\ncommand = /bin/true\nstart-on-path-exists = /a\nstart-on-path-exists += rel\n"
 	if _, err := Parse(strings.NewReader(input), "test", "test-file"); err == nil {
-		t.Error("expected error when two start-on-* stanzas are set on the same service")
+		t.Error("a relative path after += was accepted")
 	}
 }
 

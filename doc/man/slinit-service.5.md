@@ -3269,9 +3269,22 @@ mlockall       = current+future
 ## PATH-BASED ACTIVATION
 
 slinit can start a service when a filesystem condition is met, in the
-spirit of systemd path units. The four stanzas are **mutually
-exclusive** — at most one may appear per service. Each path must be
-absolute. Activation is one-shot: after the trigger fires the watch is
+spirit of systemd path units. Each of the four stanzas is a list (since
+4.14.0; before, a service could have one stanza with one path): **+=**
+adds a path, **=** replaces the paths that stanza named earlier
+(another stanza's are kept), and the four may be mixed. Any one path
+meeting its condition starts the service, as any path of a systemd path
+unit starts its service:
+
+    start-on-path-exists = /etc/pki/trust/.updated
+    start-on-path-changed = /etc/pki/trust
+    start-on-path-changed += /etc/pki/trust/anchors
+
+Each path must be absolute. **slinitctl show** reports them as
+*StartOnPathExists*, *StartOnPathChanged*, *StartOnPathModified* and
+*StartOnDirectoryNotEmpty* (the paths of each stanza, space-separated),
+and the first stanza as *StartOnPath* and *StartOnPathTrigger*, as
+before. Activation is one-shot: after the trigger fires the watch is
 re-armed only when the service returns to **STOPPED**.
 
 A path need not exist when the service loads (since 4.14.0; before,

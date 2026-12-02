@@ -261,11 +261,11 @@ var KnownSettings = map[string]OperatorType{
 	// developer debug: SIGSTOP child before exec
 	"debug": OpEquals,
 
-	// path-based activation (the four are mutually exclusive per service)
-	"start-on-path-exists":               OpEquals,
-	"start-on-path-changed":              OpEquals,
-	"start-on-path-modified":             OpEquals,
-	"start-on-directory-not-empty":       OpEquals,
+	// path-based activation: lists, "+=" adds a path (any one fires)
+	"start-on-path-exists":               OpEquals | OpPlusEqual,
+	"start-on-path-changed":              OpEquals | OpPlusEqual,
+	"start-on-path-modified":             OpEquals | OpPlusEqual,
+	"start-on-directory-not-empty":       OpEquals | OpPlusEqual,
 	"start-on-mount":                     OpEquals,
 	"start-on-calendar":                  OpEquals,
 	"start-on-calendar-persistent":       OpEquals,

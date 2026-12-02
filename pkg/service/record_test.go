@@ -834,4 +834,21 @@ func TestStartOnPathSetterGetter(t *testing.T) {
 	if p, tr := rec.StartOnPath(); p != "" || tr != 0 {
 		t.Errorf("after clear, got (%q, %d), want empty", p, tr)
 	}
+
+	// Several stanzas: StartOnPath is the first, StartOnPaths a copy.
+	specs := []StartOnPathSpec{{"/a", 1}, {"/b", 2}}
+	rec.SetStartOnPaths(specs)
+	specs[0].Path = "/changed"
+	got := rec.StartOnPaths()
+	if len(got) != 2 || got[0] != (StartOnPathSpec{"/a", 1}) || got[1] != (StartOnPathSpec{"/b", 2}) {
+		t.Errorf("StartOnPaths = %v", got)
+	}
+	got[1].Path = "/changed"
+	if p, tr := rec.StartOnPath(); p != "/a" || tr != 1 || rec.StartOnPaths()[1].Path != "/b" {
+		t.Errorf("the record shares its list with a caller")
+	}
+	rec.SetStartOnPaths(nil)
+	if len(rec.StartOnPaths()) != 0 {
+		t.Errorf("SetStartOnPaths(nil) did not clear")
+	}
 }
