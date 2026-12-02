@@ -131,13 +131,19 @@ func TestHandleNvidiaSleepTimeout(t *testing.T) {
 	if !slices.Equal(*vts, []uint32{63, 2}) {
 		t.Errorf("VT switches %v, want [63 2]", *vts)
 	}
+	// While that write is unanswered, another sleep is refused: its
+	// "suspend" could land before the late "resume".
+	if err := nvidiaManager(true).sleep(sleepVerb{method: "Suspend", state: "mem"}); err == nil ||
+		!strings.Contains(err.Error(), "not answered") {
+		t.Errorf("a sleep during the late write: %v, want refused", err)
+	}
 	close(release)
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		mu.Lock()
 		got := slices.Clone(words)
 		mu.Unlock()
-		if slices.Equal(got, []string{"suspend\n", "resume\n"}) {
+		if slices.Equal(got, []string{"suspend\n", "resume\n"}) && nvidiaIdle.Load() {
 			break
 		}
 		if time.Now().After(deadline) {

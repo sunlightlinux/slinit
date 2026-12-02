@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"sync/atomic"
 	"time"
 
 	"github.com/godbus/dbus/v5"
@@ -68,6 +69,10 @@ func nvidiaSleepVT(recs []SessionRecord, uid uint32) uint32 {
 	return find(func(SessionRecord) bool { return true })
 }
 
+// nvidiaIdle is false from a HandleNvidiaSleep request until its last
+// write to the driver has answered, late ones included.
+var nvidiaIdle = func() *atomic.Bool { b := &atomic.Bool{}; b.Store(true); return b }()
+
 // nvidiaWrite writes word to the driver, bounded by nvidiaWriteTimeout.
 // A write still running then (timedOut) is left to finish, and late is
 // called with its result when it does; f is then late's to close.
@@ -94,8 +99,17 @@ func (m *manager) nvidiaSuspend(state string, uid uint32) (resume func(), derr *
 	if !m.sleepConf().HandleNvidiaSleep {
 		return func() {}, nil
 	}
+	// A write that outran its bound is still owed its answer (and then a
+	// "resume"): a new sleep's "suspend" could land before that late
+	// "resume", leaving the GPU awake while the machine sleeps.
+	if !nvidiaIdle.CompareAndSwap(true, false) {
+		return nil, dbus.NewError("org.freedesktop.login1.OperationInProgress",
+			[]any{"HandleNvidiaSleep=yes: the driver has not answered the last request yet"})
+	}
+	idle := func() { nvidiaIdle.Store(true) }
 	f, err := os.OpenFile(nvidiaSuspendPath, os.O_WRONLY, 0)
 	if err != nil {
+		idle()
 		return nil, dbus.NewError("org.freedesktop.login1.SleepVerbNotSupported",
 			[]any{fmt.Sprintf("HandleNvidiaSleep=yes: %v", err)})
 	}
@@ -119,6 +133,7 @@ func (m *manager) nvidiaSuspend(state string, uid uint32) (resume func(), derr *
 	// A write that answers after the bound did put the GPU to sleep, on
 	// a machine that will not sleep now: wake it, and only then close.
 	lateResume := func(err error) {
+		defer idle()
 		if err == nil {
 			err = nvidiaWriteString(f, "resume\n")
 		}
@@ -133,6 +148,7 @@ func (m *manager) nvidiaSuspend(state string, uid uint32) (resume func(), derr *
 			[]any{fmt.Sprintf("HandleNvidiaSleep=yes: %v; not sleeping", err)})
 	} else if err != nil {
 		f.Close()
+		idle()
 		back()
 		fmt.Fprintf(os.Stderr, "slinit-logind: HandleNvidiaSleep: write %q to %s: %v; sleeping anyway\n",
 			word, nvidiaSuspendPath, err)
@@ -140,6 +156,7 @@ func (m *manager) nvidiaSuspend(state string, uid uint32) (resume func(), derr *
 	}
 	return func() {
 		late := func(err error) {
+			defer idle()
 			f.Close()
 			if err != nil {
 				fmt.Fprintf(os.Stderr, "slinit-logind: HandleNvidiaSleep: late \"resume\": %v\n", err)
@@ -148,6 +165,7 @@ func (m *manager) nvidiaSuspend(state string, uid uint32) (resume func(), derr *
 		timedOut, err := nvidiaWrite(f, "resume", late)
 		if !timedOut {
 			f.Close()
+			idle()
 		}
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "slinit-logind: HandleNvidiaSleep: write \"resume\" to %s: %v\n", nvidiaSuspendPath, err)
