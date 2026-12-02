@@ -1089,7 +1089,9 @@ the service's process group, systemctl's *\--kill-whom=all*;
     *PROGRAM* must be an absolute path, and PID 1 runs it only if it is
     owned by root and writable by no one else, and so is every directory
     on the way to it, through every symbolic link (a sticky one may be
-    writable by others); it runs the resolved file. Each runs in a
+    writable by others), and every link followed is root's; it runs the
+    program by the name given, as elogind does (pm-suspend, a link to
+    pm-action, reads its own name). Each runs in a
     process group of its own. One still running after 5 minutes awake
     (time suspended does not count) is killed with everything it
     started, and the sleep fails with nothing written, since it may

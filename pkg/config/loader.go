@@ -171,7 +171,10 @@ const defaultOverlayDir = "/etc/slinit.conf.d"
 // every user's service of that name too, and a user could not write
 // there to make one of their own.
 func UserOverlayDir() string {
-	if xdg := os.Getenv("XDG_CONFIG_HOME"); xdg != "" {
+	// A relative $XDG_CONFIG_HOME is ignored, as sd-path (and
+	// ManagerScope) ignore it: it would name a directory that depends on
+	// the working directory of the daemon and of slinitctl.
+	if xdg := os.Getenv("XDG_CONFIG_HOME"); filepath.IsAbs(xdg) {
 		return filepath.Join(xdg, "slinit.conf.d")
 	}
 	home, err := os.UserHomeDir()

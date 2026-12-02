@@ -4372,7 +4372,11 @@ func cmdCat(conn net.Conn, args []string, w io.Writer) error {
 		return err
 	}
 	if !strings.HasSuffix(path, ".service") {
-		for _, p := range []string{path + ".override", filepath.Join(overlayDir, name)} {
+		cands := []string{path + ".override"}
+		if overlayDir != "" { // none for a user instance without a home
+			cands = append(cands, filepath.Join(overlayDir, name))
+		}
+		for _, p := range cands {
 			if st, err := os.Stat(p); err == nil && st.Mode().IsRegular() {
 				fmt.Fprintln(w)
 				if err := show(p); err != nil {

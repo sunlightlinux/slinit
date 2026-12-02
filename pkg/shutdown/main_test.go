@@ -15,5 +15,6 @@ func TestMain(m *testing.M) {
 	// The tests' hook files are the test user's, not root's.
 	hookFileTrusted = func(string, os.FileInfo) bool { return true }
 	dirTrusted = func(os.FileInfo) bool { return true }
+	linkTrusted = func(os.FileInfo) bool { return true }
 	os.Exit(m.Run())
 }

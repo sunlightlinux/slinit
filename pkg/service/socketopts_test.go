@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -398,4 +399,48 @@ func TestSocketSetEnvironmentPublishes(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	t.Fatalf("client never wrote its environment (bus %v, client %v)", bus.State(), client.State())
+}
+
+// The assignments are made when the sockets open, not at every bring-up:
+// an automatic restart keeps the socket, and must not undo an operator's
+// unsetenv-global made since.
+func TestSocketSetEnvironmentOncePerOpening(t *testing.T) {
+	set, _ := newTestSet()
+	sock := filepath.Join(t.TempDir(), "bus")
+	bus := NewProcessService(set, "bus")
+	bus.SetCommand([]string{"/bin/sleep", "60"})
+	bus.autoRestart = RestartAlways
+	bus.Record().SetSocketDetails(sock, 0o600, -1, -1)
+	bus.Record().SetSocketPaths([]string{sock})
+	bus.Record().SetSocketOptions(SocketOptions{SetEnvironment: []string{"SLINIT_TEST_ONCE=1"}})
+	set.AddService(bus)
+	t.Cleanup(func() { set.StopService(bus); waitState(t, bus, StateStopped, 3*time.Second) })
+	set.StartService(bus)
+	if got := waitState(t, bus, StateStarted, 3*time.Second); got != StateStarted {
+		t.Fatalf("bus %v", got)
+	}
+	has := func() bool {
+		for _, kv := range set.GlobalEnv() {
+			if kv == "SLINIT_TEST_ONCE=1" {
+				return true
+			}
+		}
+		return false
+	}
+	if !has() {
+		t.Fatal("not set when the socket opened")
+	}
+	set.GlobalUnsetEnv("SLINIT_TEST_ONCE")
+	pid := bus.PID()
+	syscall.Kill(pid, syscall.SIGKILL)
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) && (bus.PID() == pid || bus.PID() <= 0 || bus.State() != StateStarted) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if bus.PID() == pid || bus.State() != StateStarted {
+		t.Fatalf("no automatic restart (state %v)", bus.State())
+	}
+	if has() {
+		t.Error("the restart, with the socket kept open, set the variable again")
+	}
 }

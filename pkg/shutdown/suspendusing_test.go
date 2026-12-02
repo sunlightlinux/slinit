@@ -206,3 +206,54 @@ func TestSleepToolAncestorsChecked(t *testing.T) {
 		t.Errorf("clean chain: %q %q, want %q", real, why, good)
 	}
 }
+
+// A tool is called by the name it was given, though the resolved file
+// is what runs: pm-suspend is a link to pm-action, which reads $0.
+func TestSleepToolKeepsItsName(t *testing.T) {
+	dir := t.TempDir()
+	logf := filepath.Join(dir, "argv0")
+	action := filepath.Join(dir, "pm-action")
+	os.WriteFile(action, []byte("#!/bin/sh\necho \"$0\" > "+logf+"\n"), 0o755)
+	link := filepath.Join(dir, "pm-suspend")
+	os.Symlink(action, link)
+	if slept, err := runSleepTools([]string{link}, "mem", nil); err != nil || !slept {
+		t.Fatalf("slept %v err %v", slept, err)
+	}
+	b, _ := os.ReadFile(logf)
+	if got := strings.TrimSpace(string(b)); got != link {
+		t.Errorf("argv[0] %q, want the configured name %q", got, link)
+	}
+}
+
+// A relative link is resolved from where it really is, as the kernel
+// does: through a linked directory, ".." climbs from the real one.
+func TestSleepToolRelativeLinkThroughLinkedDir(t *testing.T) {
+	root := t.TempDir()
+	os.MkdirAll(filepath.Join(root, "x", "y"), 0o755)
+	os.MkdirAll(filepath.Join(root, "x", "other"), 0o755)
+	os.MkdirAll(filepath.Join(root, "other"), 0o755)
+	good := filepath.Join(root, "x", "other", "tool")
+	os.WriteFile(good, []byte("#!/bin/sh\n"), 0o755)
+	os.WriteFile(filepath.Join(root, "other", "tool"), []byte("#!/bin/sh\n"), 0o755) // the lexical decoy
+	os.Symlink(filepath.Join(root, "x", "y"), filepath.Join(root, "l"))
+	os.Symlink("../other/tool", filepath.Join(root, "x", "y", "entry"))
+	real, why := sleepToolTrusted(filepath.Join(root, "l", "entry"))
+	if why != "" || real != good {
+		t.Errorf("got %q %q, want %q (what the kernel reaches)", real, why, good)
+	}
+}
+
+// A link not root's is refused, even where every directory is trusted.
+func TestSleepToolLinkMustBeRoots(t *testing.T) {
+	prev := linkTrusted
+	linkTrusted = func(fi os.FileInfo) bool { return fi.Name() != "users-link" }
+	t.Cleanup(func() { linkTrusted = prev })
+	dir := t.TempDir()
+	tool := filepath.Join(dir, "tool")
+	os.WriteFile(tool, []byte("#!/bin/sh\n"), 0o755)
+	link := filepath.Join(dir, "users-link")
+	os.Symlink(tool, link)
+	if why := sleepToolUntrusted(link); !strings.Contains(why, "not root's") {
+		t.Errorf("a user's link: %q, want refused", why)
+	}
+}

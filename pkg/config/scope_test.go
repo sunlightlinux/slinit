@@ -471,7 +471,7 @@ func TestUserOverlayDir(t *testing.T) {
 	if got := UserOverlayDir(); got != "/x/cfg/slinit.conf.d" {
 		t.Errorf("with XDG_CONFIG_HOME: %q", got)
 	}
-	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("XDG_CONFIG_HOME", "relative/cfg") // ignored, as sd-path does
 	t.Setenv("HOME", "/home/alice")
 	if got := UserOverlayDir(); got != "/home/alice/.config/slinit.conf.d" {
 		t.Errorf("from HOME: %q", got)

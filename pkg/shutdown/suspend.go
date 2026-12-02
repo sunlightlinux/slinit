@@ -159,8 +159,7 @@ var sleepToolTimeout = 5 * time.Minute
 func runSleepTools(using []string, state string, logger *logging.Logger) (slept bool, err error) {
 	op := sleepOperationArg(state)
 	for _, tool := range using {
-		real, why := sleepToolTrusted(tool)
-		if why != "" {
+		if _, why := sleepToolTrusted(tool); why != "" {
 			if logger != nil {
 				logger.Error("suspend: not running %s: %s", tool, why)
 			}
@@ -169,10 +168,13 @@ func runSleepTools(using []string, state string, logger *logging.Logger) (slept 
 		if logger != nil {
 			logger.Notice("suspend: running %s to %s", tool, op)
 		}
-		// The file checked, by its resolved path: no link is followed
-		// again between the check and the exec, and every directory on
-		// the way is root's, so nothing can be swapped in between.
-		r := runHookScript(real, nil, sleepToolTimeout, "SYSTEMD_SLEEP_ACTION="+op)
+		// Run by the name as configured, as elogind's execlp runs it:
+		// pm-suspend and pm-hibernate are links to pm-action, which picks
+		// the action from its own name, and a script's $0 is the path
+		// given to execve. Every link on the way and every directory
+		// above them is root's (sleepToolTrusted), so nothing can be
+		// swapped between the check and the exec.
+		r := runHookScript(tool, nil, sleepToolTimeout, "SYSTEMD_SLEEP_ACTION="+op)
 		logHookResult(tool, r, logger)
 		if r.timedOut {
 			return false, fmt.Errorf("suspend: %s did not finish within %s; not writing %s", tool, sleepToolTimeout, powerStatePath)
@@ -194,7 +196,7 @@ func sleepToolUntrusted(tool string) string {
 }
 
 // sleepToolTrusted resolves a SuspendUsing program and says why PID 1
-// will not run it, or "" with the resolved path to run. As the hooks: an
+// will not run it, or "" with the file it resolves to. As the hooks: an
 // executable regular file owned by root and writable by no one else.
 // And nobody else may be able to replace it: every directory on the way
 // to it - each ancestor of the path as given, of every symbolic link
@@ -203,7 +205,10 @@ func sleepToolUntrusted(tool string) string {
 // entries there, but not rename or remove root's). Checking only the
 // file's own directory let a user who could write a grandparent rename
 // the directory under it and put a program of their own in its place,
-// which PID 1 would then run as root.
+// which PID 1 would then run as root. Every link followed must be root's
+// as well, and a relative one is resolved from its real directory, as
+// the kernel does. The program is then run by the name it was given
+// (its $0), which nobody but root can now redirect.
 func sleepToolTrusted(tool string) (string, string) {
 	const maxHops = 40
 	p := filepath.Clean(tool)
@@ -219,12 +224,28 @@ func sleepToolTrusted(tool string) (string, string) {
 		if li.Mode()&os.ModeSymlink == 0 {
 			break
 		}
+		// The link itself must be root's: a user's link in a sticky
+		// directory (which the walk accepts, since nobody else can
+		// rename root's entries there) would let that user choose which
+		// root-owned program PID 1 runs - and fs.protected_symlinks,
+		// which would refuse the kernel to follow it for root, is not
+		// consulted when slinit reads and follows it itself.
+		if !linkTrusted(li) {
+			return "", fmt.Sprintf("the symbolic link %s is not root's", p)
+		}
 		t, err := os.Readlink(p)
 		if err != nil {
 			return "", err.Error()
 		}
 		if !filepath.IsAbs(t) {
-			t = filepath.Join(filepath.Dir(p), t)
+			// Relative to where the link really is, as the kernel
+			// takes it: its directory may be reached through a link,
+			// and a ".." in t climbs from the real one.
+			dir, err := filepath.EvalSymlinks(filepath.Dir(p))
+			if err != nil {
+				return "", err.Error()
+			}
+			t = filepath.Join(dir, t)
 		}
 		p = filepath.Clean(t)
 		visited = append(visited, p)
@@ -269,6 +290,13 @@ func ancestorsUntrusted(p string) string {
 			return ""
 		}
 	}
+}
+
+// linkTrusted is the check on each symbolic link followed to a sleep
+// tool: root's. A variable for the tests, as dirTrusted.
+var linkTrusted = func(fi os.FileInfo) bool {
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	return ok && st.Uid == 0
 }
 
 // dirTrusted is the check on each directory above a sleep tool; a
