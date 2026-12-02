@@ -4,7 +4,7 @@
 # Complements `130`/`260` drift detectors on the read side.
 #
 # NOTE: catlog only works against services configured with
-# `log-type = buffer` or `log-file = /path`. If the target
+# `log-type = buffer` or `log-type = file` + `logfile = /path`. If the target
 # service doesn't carry either, the CLI returns an error immediately
 # and this case is measuring the error-return path, not the log-
 # read path. Detect + skip so the result isn't misinterpreted.
