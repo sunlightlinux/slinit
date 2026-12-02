@@ -25,7 +25,6 @@ verified with `git tag -v`.
 ## [Unreleased]
 
 ### Added
-
 - **`socket-set-environment`, and a socket unit's
   `ExecStartPost=systemctl --user set-environment`.** `dbus.socket`
   publishes `DBUS_SESSION_BUS_ADDRESS` that way, `gcr-ssh-agent.socket`
@@ -46,7 +45,9 @@ verified with `git tag -v`.
   `systemctl list-units` shows any user: names, states and how each
   service last stopped, without PIDs. Before, the control socket
   (root's alone) refused them. Without `--system`, a user's slinitctl
-  still talks to the user's own instance.
+  still talks to the user's own instance. A system manager older than
+  4.14.0 answers only `boot-time` there; slinitctl then says so and
+  suggests running it as root, instead of `unexpected reply: 52`.
 - **`inherit-environment`, and `PassEnvironment=` in units.** The new
   setting names the variables of slinit's own environment a service
   inherits; its `environment`, `env-file`, `env-dir` and `setenv`
@@ -69,6 +70,7 @@ verified with `git tag -v`.
   the user's own; `User=`/`Group=` naming the user are left out and
   another user, or `DynamicUser=yes`, refuses the unit; a unit without
   `WorkingDirectory=` runs in the home directory;
+  `WorkingDirectory=-~` with no home directory is left out;
   `WantedBy=default.target` points at `slinitctl --user enable`.
   `slinit-check --user` and `slinitctl --user cat` read units the same
   way, and `slinit-systemd-convert --user` converts for the caller's
@@ -102,6 +104,12 @@ verified with `git tag -v`.
   next boot, and the reload only then reported it. `edit --overlay`
   (`--drop-in`) edits an `/etc/slinit.conf.d/NAME` overlay instead of a
   packaged description, and **`slinitctl revert NAME`** removes it.
+  A systemd unit is checked as the loader reads it, through the unit
+  translation with its drop-ins, and `--overlay` refuses one (the
+  loader applies overlays to native descriptions only), pointing at a
+  `NAME.service.d/` drop-in. A description that is a symlink is edited
+  through the link, so the link stays. The editor's copy keeps the
+  file's name.
 - **`slinitctl status` with no service** prints the system's overview,
   as `systemctl status` does: the `is-system-running` state, the failed
   services, how many are loaded and started, and the boot's duration.
@@ -274,6 +282,48 @@ verified with `git tag -v`.
   for a service and leaves the ordering to the boot graph. A unit's
   `WantsMountsFor=` is carried onto it instead of being reported as
   having no equivalent; `slinitctl show` lists it as `WantsMountsFor`.
+- **`socket-fdname` names the listeners in `LISTEN_FDNAMES`**, systemd's
+  `FileDescriptorName=`: one name for every `socket-listen`, or one per
+  `socket-listen` with `+=`. Names are checked as systemd checks them
+  (1 to 255 printable ASCII characters, no `:`). A systemd socket unit
+  read with its service now names its listeners after itself
+  (`foo.socket`) or its `FileDescriptorName=`, as systemd does, instead
+  of leaving them unnamed with a note. A service without the directive
+  is passed its sockets as before.
+- **Socket options: `socket-pass-credentials`, `socket-pass-security`,
+  `socket-pass-packet-info`, `socket-keepalive`, `socket-receive-buffer`,
+  `socket-send-buffer` and `socket-backlog`**, systemd's
+  `PassCredentials=`, `PassSecurity=`, `PassPacketInfo=`, `KeepAlive=`,
+  `ReceiveBuffer=`, `SendBuffer=` and `Backlog=`: `SO_PASSCRED`,
+  `SO_PASSSEC`, `IP_PKTINFO`/`IPV6_RECVPKTINFO`, `SO_KEEPALIVE`,
+  `SO_RCVBUF`/`SO_SNDBUF` (the `FORCE` variants past the sysctl cap, as
+  systemd does) and the `listen(2)` backlog, set on every listener of
+  the service. As in systemd, an option the kernel refuses is logged
+  and the socket passed without it. A systemd socket unit read with its
+  service carries them instead of dropping them.
+- **`socket-symlinks`**, systemd's `Symlinks=`: symlinks to the
+  service's Unix socket, made after bind and removed on close. Nothing
+  already at a name is replaced (a file, a directory, a symlink
+  elsewhere stays and the failure is logged), and on close only the
+  symlinks made at open that still point to the socket are removed,
+  whatever a reload changed meanwhile. The service needs exactly one
+  Unix `socket-listen`; any other number is a load error.
+- **`socket-max-connections` and `socket-max-connections-per-source`**,
+  systemd's `MaxConnections=` and `MaxConnectionsPerSource=`: with
+  `socket-accept`, slinit-inetd's `--max-concurrent` and
+  `--max-per-source` for the service (defaults 64 and no cap, as
+  systemd's). An Accept=yes socket unit carries them. Without
+  `socket-accept` they are a load error.
+
+### Changed
+
+- **A root user-mode instance now uses the XDG roots** for
+  `runtime-directory`, `state-directory` and the like, as every user
+  instance now does (systemd --user does the same for
+  root): `$XDG_RUNTIME_DIR` (a load error without it) and
+  `~/.local/state` rather than `/run` and `/var/lib`. A root setup that
+  ran `slinit` without `-s` (user mode) and relied on the system roots
+  should pass `-s`.
 
 ### Fixed
 
@@ -287,16 +337,19 @@ verified with `git tag -v`.
   skipped the pin check under force and ACKed, but the forced stop
   leaves a start-pinned service up, so nothing stopped and slinitctl
   waited for good. A pin now refuses a forced stop too, as in dinit,
-  and the message says to unpin first. slinitctl(8) described a force
+  and the message says to unpin first, or to unpin the dependent whose
+  pin is carried down to the service. slinitctl(8) described a force
   that overrode the pin, which never worked; it is corrected.
-
+  `slinitctl restart` refused the same way says why (a pin,
+  `refuse-manual-stop`, a shutdown in progress) instead of `stop
+  failed: reply 68`.
 - **By-name relations ignored aliases.** `part-of`, `stop-propagated-from`,
   `conflicts`, `upholds` and `propagates-reload-from` compared the
   service's own name only, so `PartOf=dbus.service` never matched the
   service that `dbus` loads (dbus-broker, through its alias), nor a
   `provides` name. They now match any name the set resolves to the
-  service.
-
+  service; a name that is a loaded service's own still means that
+  service only, not another one's `provides` of the same name.
 - **A restart sent as one request did not restart a service with hard
   dependents.** `slinitctl --no-wait restart` and a dinitctl restart
   (the stop's restart flag) send the start while the stop still waits
@@ -309,21 +362,11 @@ verified with `git tag -v`.
   a restart that folded into a start still under way no longer leaves
   the service marked restarting, which made its next stop
   uninterruptible and kept its fd store through a final stop.
-
-- **A root user-mode instance now uses the XDG roots** for
-  `runtime-directory`, `state-directory` and the like, as every user
-  instance does since today's change (systemd --user does the same for
-  root): `$XDG_RUNTIME_DIR` (a load error without it) and
-  `~/.local/state` rather than `/run` and `/var/lib`. A root setup that
-  ran `slinit` without `-s` (user mode) and relied on the system roots
-  should pass `-s`.
-
 - **`slinitctl is-enabled` said "not found" for an enabled systemd
   unit.** It looked only for native descriptions, so a unit loaded from
   the systemd unit directories was reported missing (4) even after
   `slinitctl enable` had linked it from `boot`. It now finds the unit in
   the instance's unit search path and answers from the link.
-
 - **A systemd alias loaded a second copy of its unit.** A unit file that
   is a symlink to another unit (`/etc/systemd/user/dbus.service` →
   `dbus-broker.service`, as packages and `systemctl enable` make them)
@@ -333,8 +376,9 @@ verified with `git tag -v`.
   registers the alias for it (two links naming each other are refused
   as a loop; an alias met again among the target's dependencies is
   not one), and an alias no longer outlives its service on unload or
-  reload.
-
+  reload. A unit's `Alias=` is not a name by itself: as in systemd it
+  counts where its symlink exists, so a native description of that
+  name still wins.
 - **A user instance's slices went to the system's cgroup root.**
   `slice = session.slice` (and a user unit's `Slice=`) made
   `/sys/fs/cgroup/session.slice/NAME`, which a user cannot create: the
@@ -344,7 +388,6 @@ verified with `git tag -v`.
   otherwise ignores them, saying so once at start. Delegated means owned
   by the instance's user: root's instance and one started inside
   another manager's `init.scope` get no slices.
-
 - **Shell completion knew a third of the commands.** The completion
   scripts were hand-written twice (built into `slinitctl completion` and
   again in `completions/`), had fallen behind (`run`, `edit`, `freeze`,
@@ -361,43 +404,39 @@ verified with `git tag -v`.
   user's name, and specifiers in it meant the system's (`%t` was `/run`).
   It now searches the user unit directories only. `slinit-check -u` had
   the same search.
-
 - **`runtime-directory` and its siblings in a user instance were made
   under `/run`, `/var/lib`, `/var/cache`, `/var/log` and `/etc`**, which
   a user cannot write, so the start failed. They are made under the
   user's XDG directories, as systemd's user manager makes them; one whose
   root is unknown (no `$XDG_RUNTIME_DIR`) refuses the load.
-
 - **systemd socket units: `%n` named the service, and `Listen*=` took no
   specifiers.** In a `.socket` unit `%n` is the socket unit's own name;
   the translator expanded it to `foo.service`, which now reaches
   `FileDescriptorName=` and `Symlinks=`. And `ListenStream=%t/foo.sock`,
   common in packaged units, was refused as a relative path: `Listen*=`
   values are now expanded as systemd expands them.
-
 - **A SIGKILL to a service's cgroup could kill nothing.** `KillCgroup`
   wrote `cgroup.kill` with `O_CREAT`: on a path that is not a cgroup (no
   cgroupfs there, a wrong `cgroup-path`) it created a regular file, took
   the write as success and never signalled the processes listed in
   `cgroup.procs`. It now opens `cgroup.kill` without creating it, and
   falls back to signalling each process when it is not there.
-
 - **A notify message's sender could be forged by a privileged process.**
   The notify socket took the sender from `SCM_CREDENTIALS`, whose pid a
   process with `CAP_SYS_ADMIN` may set to the service's main process. It
   now also asks for `SO_PASSPIDFD` (Linux 6.5+), as systemd does, and a
   message whose credentials disagree with the kernel's pidfd for the
   real sender is dropped.
-
 - **`slinitctl status` listed processes that were not the service's.**
   For a service without a cgroup of its own it listed the whole cgroup
   its main process sat in: the daemon's, or for a user instance the
   entire login session. It now lists the main process and its
   descendants in that case, and the whole cgroup only for a service with
-  its own (`ControlGroup` in `show`). When the journal has nothing to
+  its own (`ControlGroup` in `show`), walking its subtree, so a
+  delegated service (`user-manager@UID`, whose instance sits in
+  `init.scope`) lists its processes. When the journal has nothing to
   show, status prints the last lines of the service's buffered output
   instead of nothing, with control characters masked.
-
 - **A path that did not exist when its service loaded was never
   watched.** `start-on-path-changed`, `-modified` and
   `start-on-directory-not-empty` refused a missing path ("requires
@@ -446,7 +485,6 @@ verified with `git tag -v`.
   logfiles are stamped in UTC and were not affected). A timer's `AccuracySec=`,
   `OnClockChange=` and `OnTimezoneChange=` notes now say what leaving
   them out changes.
-
 - **`slinitctl start a b` started only `a`** and exited 0; the other
   names were ignored without a word, and so were they for `stop`,
   `restart`, `wake` and `release`. They now act on every name, in order,
@@ -479,41 +517,6 @@ verified with `git tag -v`.
   close removes only those, and only while the same socket inode is
   still there, through the directory opened without following a
   symlink.
-
-### Added
-
-- **`socket-fdname` names the listeners in `LISTEN_FDNAMES`**, systemd's
-  `FileDescriptorName=`: one name for every `socket-listen`, or one per
-  `socket-listen` with `+=`. Names are checked as systemd checks them
-  (1 to 255 printable ASCII characters, no `:`). A systemd socket unit
-  read with its service now names its listeners after itself
-  (`foo.socket`) or its `FileDescriptorName=`, as systemd does, instead
-  of leaving them unnamed with a note. A service without the directive
-  is passed its sockets as before.
-- **Socket options: `socket-pass-credentials`, `socket-pass-security`,
-  `socket-pass-packet-info`, `socket-keepalive`, `socket-receive-buffer`,
-  `socket-send-buffer` and `socket-backlog`**, systemd's
-  `PassCredentials=`, `PassSecurity=`, `PassPacketInfo=`, `KeepAlive=`,
-  `ReceiveBuffer=`, `SendBuffer=` and `Backlog=`: `SO_PASSCRED`,
-  `SO_PASSSEC`, `IP_PKTINFO`/`IPV6_RECVPKTINFO`, `SO_KEEPALIVE`,
-  `SO_RCVBUF`/`SO_SNDBUF` (the `FORCE` variants past the sysctl cap, as
-  systemd does) and the `listen(2)` backlog, set on every listener of
-  the service. As in systemd, an option the kernel refuses is logged
-  and the socket passed without it. A systemd socket unit read with its
-  service carries them instead of dropping them.
-- **`socket-symlinks`**, systemd's `Symlinks=`: symlinks to the
-  service's Unix socket, made after bind and removed on close. Nothing
-  already at a name is replaced (a file, a directory, a symlink
-  elsewhere stays and the failure is logged), and on close only the
-  symlinks made at open that still point to the socket are removed,
-  whatever a reload changed meanwhile. The service needs exactly one
-  Unix `socket-listen`; any other number is a load error.
-- **`socket-max-connections` and `socket-max-connections-per-source`**,
-  systemd's `MaxConnections=` and `MaxConnectionsPerSource=`: with
-  `socket-accept`, slinit-inetd's `--max-concurrent` and
-  `--max-per-source` for the service (defaults 64 and no cap, as
-  systemd's). An Accept=yes socket unit carries them. Without
-  `socket-accept` they are a load error.
 
 ## [4.13.0] — 2026-12-01
 
