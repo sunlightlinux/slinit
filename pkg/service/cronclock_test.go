@@ -1,0 +1,49 @@
+package service
+
+import (
+	"testing"
+	"time"
+)
+
+// A cron-calendar loop waits on a Go timer, which counts on the
+// monotonic clock; a wall-clock step or a zone change must wake it so
+// the next time is reckoned again.
+func TestCronWaitWakesOnClockChange(t *testing.T) {
+	cr := &CronRunner{stopCh: make(chan struct{})}
+	res := make(chan wallWait, 1)
+	go func() { res <- cr.sleepUntilWall(time.Now().Add(time.Hour)) }()
+	time.Sleep(20 * time.Millisecond)
+	WallClockChanged(nil)
+	select {
+	case got := <-res:
+		if got != wallChanged {
+			t.Fatalf("got %v, want wallChanged", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("an hour-long wait was not woken by a clock change")
+	}
+
+	go func() { res <- cr.sleepUntilWall(time.Now().Add(time.Hour)) }()
+	time.Sleep(20 * time.Millisecond)
+	close(cr.stopCh)
+	if got := <-res; got != wallStop {
+		t.Fatalf("got %v after stop, want wallStop", got)
+	}
+	if got := cr.sleepUntilWall(time.Now().Add(-time.Second)); got != wallElapsed {
+		t.Fatalf("a past time: got %v, want wallElapsed", got)
+	}
+}
+
+// wallNow reckons in the zone last reported.
+func TestWallNowFollowsTheReportedZone(t *testing.T) {
+	t.Cleanup(func() {
+		wallClock.Lock()
+		wallClock.zone = nil
+		wallClock.Unlock()
+	})
+	zone := time.FixedZone("TEST+5", 5*3600)
+	WallClockChanged(zone)
+	if got := wallNow().Location(); got != zone {
+		t.Fatalf("wallNow in %v, want %v", got, zone)
+	}
+}

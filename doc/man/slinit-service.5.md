@@ -3097,8 +3097,8 @@ watch; the service remains startable via `slinitctl start`.
     such a step forward: each calendar job whose time it passes runs
     then, as under systemd. A gradual NTP correction is no step. With
     **TZ** in slinit's environment the zone is that one, and a change
-    of */etc/localtime* is not followed. **cron-calendar** does not
-    follow either yet.
+    of */etc/localtime* is not followed. **cron-calendar** follows both
+    the same way.
 
 **start-on-boot-sec**=*duration* (since 4.1.0)
 :   Start the service once, *duration* (a Go duration: *15m*) after the

@@ -121,7 +121,8 @@ verified with `git tag -v`.
   does: a step forward over a time named starts the service once, and
   the zone is read again from `/etc/localtime` for the calendar (Go's
   `time.Local` is not reloaded; with `TZ` set, only steps are followed).
-  `cron-calendar` does not follow them yet. A timer's `AccuracySec=`,
+  `cron-calendar` follows them too: its wait is woken by the same
+  watcher, reckons again, and runs once when a step passed its time. A timer's `AccuracySec=`,
   `OnClockChange=` and `OnTimezoneChange=` notes now say what leaving
   them out changes.
 

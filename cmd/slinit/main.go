@@ -1521,6 +1521,7 @@ func main() {
 	// stepped or the time zone changes.
 	clockWatcher := service.NewClockWatcher(logger)
 	clockWatcher.Subscribe(calStarter.ClockChanged)
+	clockWatcher.Subscribe(service.WallClockChanged) // cron-calendar
 	clockWatcher.Run()
 	defer clockWatcher.Close()
 	// start-on-boot-sec / start-on-unit-active-sec: the monotonic timers.

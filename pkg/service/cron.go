@@ -366,6 +366,35 @@ func (cr *CronRunner) loopInterval() {
 	}
 }
 
+type wallWait int
+
+const (
+	wallElapsed wallWait = iota // the time came
+	wallChanged                 // the clock was stepped or the zone changed first
+	wallStop                    // a stop was requested first
+)
+
+// sleepUntilWall waits until the wall-clock time t, or a clock change,
+// or a stop. A Go timer counts on the monotonic clock, so a step would
+// otherwise go unnoticed.
+func (cr *CronRunner) sleepUntilWall(t time.Time) wallWait {
+	changed := wallClockChange()
+	d := time.Until(t)
+	if d <= 0 {
+		return wallElapsed
+	}
+	tm := time.NewTimer(d)
+	defer tm.Stop()
+	select {
+	case <-tm.C:
+		return wallElapsed
+	case <-changed:
+		return wallChanged
+	case <-cr.stopCh:
+		return wallStop
+	}
+}
+
 // sleep waits for d, reporting false if a stop was requested first.
 func (cr *CronRunner) sleep(d time.Duration) bool {
 	if d <= 0 {
@@ -487,7 +516,7 @@ func (cr *CronRunner) loopCalendar() {
 	}
 
 	for {
-		now = time.Now()
+		now = wallNow()
 		next := cr.calendar.NextAfter(now)
 		if next.IsZero() {
 			// Spec has no future match — exit quietly. With a year
@@ -502,8 +531,16 @@ func (cr *CronRunner) loopCalendar() {
 		// two.
 		next = snapToAccuracy(next.Add(cr.jitterFor()), cr.accuracy)
 
-		if !cr.sleep(time.Until(next)) {
+		// Wait on the wall clock: a step or a new zone wakes the wait,
+		// and next is reckoned again unless the step went past it, which
+		// runs the job once now, as start-on-calendar and systemd do.
+		switch cr.sleepUntilWall(next) {
+		case wallStop:
 			return
+		case wallChanged:
+			if wallNow().Before(next) {
+				continue
+			}
 		}
 		cr.lastRun = next
 		if !cr.runOnce() {

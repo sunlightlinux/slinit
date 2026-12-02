@@ -366,3 +366,45 @@ func inotifyNames(buf []byte, base string) bool {
 }
 
 func (l *localtimeWatch) Close() error { return l.f.Close() }
+
+// wallClock tells the cron-calendar loops of a wall-clock step or zone
+// change. CalendarStarter is told by the ClockWatcher directly; a cron
+// loop is a goroutine waiting on a timer, so it needs something it can
+// select on: a channel closed at each change and replaced. Subscribe
+// WallClockChanged to the ClockWatcher.
+var wallClock = struct {
+	sync.Mutex
+	ch   chan struct{}
+	zone *time.Location // nil: time.Local
+}{ch: make(chan struct{})}
+
+// WallClockChanged records a step (zone nil) or a new zone and wakes
+// every cron-calendar loop waiting for its next time.
+func WallClockChanged(zone *time.Location) {
+	wallClock.Lock()
+	defer wallClock.Unlock()
+	if zone != nil {
+		wallClock.zone = zone
+	}
+	close(wallClock.ch)
+	wallClock.ch = make(chan struct{})
+}
+
+// wallClockChange returns a channel closed at the next change.
+func wallClockChange() <-chan struct{} {
+	wallClock.Lock()
+	defer wallClock.Unlock()
+	return wallClock.ch
+}
+
+// wallNow is the time in the zone the ClockWatcher last reported, or in
+// time.Local before it reported one.
+func wallNow() time.Time {
+	wallClock.Lock()
+	zone := wallClock.zone
+	wallClock.Unlock()
+	if zone == nil {
+		return time.Now()
+	}
+	return time.Now().In(zone)
+}
