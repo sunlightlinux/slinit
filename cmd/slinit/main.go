@@ -1380,13 +1380,12 @@ func main() {
 		pathRearms := make(map[service.Service]*pathRearmListener)
 
 		serviceSet.OnServiceLoaded = func(svc service.Service) {
-			path, trig := svc.Record().StartOnPath()
-			if path == "" || trig == 0 {
+			specs := pathSpecs(svc)
+			if len(specs) == 0 {
 				return
 			}
-			kind := pathwatch.Trigger(trig)
 			name := svc.Name()
-			if err := pathWatcher.Add(path, kind, func() {
+			reg, err := pathWatcher.Register(name, specs, func(spec pathwatch.Spec) {
 				// The whole body goes on a goroutine, not just the
 				// start. pathwatch calls fire() -> fn() synchronously,
 				// from three places that must not run arbitrary work:
@@ -1412,28 +1411,37 @@ func main() {
 						return
 					}
 					logger.Info("Service '%s': path activation fired (%s on %s)",
-						name, kind, path)
+						name, spec.Trigger, spec.Path)
 					serviceSet.StartService(s)
 				}()
-			}); err != nil {
-				logger.Warn("Service '%s': %s disabled: %v", name, kind, err)
+			})
+			if err != nil {
+				logger.Warn("Service '%s': path activation disabled: %v", name, err)
 				return
 			}
-			l := &pathRearmListener{watcher: pathWatcher, path: path, logger: logger}
+			l := &pathRearmListener{reg: reg}
 			svc.Record().AddListener(l)
 			pathRearmsMu.Lock()
+			old := pathRearms[svc]
 			pathRearms[svc] = l
 			pathRearmsMu.Unlock()
-		}
-		serviceSet.OnServiceUnloaded = func(svc service.Service) {
-			if path, _ := svc.Record().StartOnPath(); path != "" {
-				pathWatcher.Remove(path)
+			if old != nil {
+				// Loaded again without an unload in between: the
+				// earlier registration must not outlive its listener.
+				old.reg.Remove()
+				svc.Record().RemoveListener(old)
 			}
+		}
+		// The registration travels with the listener, so unloading
+		// removes this service's watch and no other's, whatever paths
+		// other services name.
+		serviceSet.OnServiceUnloaded = func(svc service.Service) {
 			pathRearmsMu.Lock()
 			l := pathRearms[svc]
 			delete(pathRearms, svc)
 			pathRearmsMu.Unlock()
 			if l != nil {
+				l.reg.Remove()
 				svc.Record().RemoveListener(l)
 			}
 		}
@@ -2583,34 +2591,38 @@ func (l *debuggerStopOnStart) ServiceEvent(_ service.Service, event service.Serv
 	go l.once.Do(l.dbg.Stop)
 }
 
-// pathRearmListener re-arms a path-activation watch each time the
-// service becomes STOPPED. Registered per-service by the
+// pathSpecs is the service's start-on-path-* configuration as
+// pathwatch specs.
+func pathSpecs(svc service.Service) []pathwatch.Spec {
+	path, trig := svc.Record().StartOnPath()
+	if path == "" || trig == 0 {
+		return nil
+	}
+	return []pathwatch.Spec{{Path: path, Trigger: pathwatch.Trigger(trig)}}
+}
+
+// pathRearmListener re-arms a service's path-activation registration
+// each time the service becomes STOPPED. Registered per-service by the
 // OnServiceLoaded hook above; gives the watcher one-shot semantics
 // (fires once per service-stopped cycle), matching systemd path units.
 type pathRearmListener struct {
-	watcher *pathwatch.Watcher
-	path    string
-	logger  *logging.Logger
+	reg *pathwatch.Registration
 }
 
-func (l *pathRearmListener) ServiceEvent(svc service.Service, event service.ServiceEvent) {
+func (l *pathRearmListener) ServiceEvent(_ service.Service, event service.ServiceEvent) {
 	switch event {
 	case service.EventStarted:
 		// A start the watch did not make (the operator's, or a
 		// dependent's) lifts a trigger limit; one it made cannot
 		// follow a refused fire. Lock only, no I/O.
-		l.watcher.ResetLimit(l.path)
+		l.reg.ResetLimit()
 	case service.EventStopped:
 		// Rearm stats, reads and watches the path, and this runs under
 		// the state machine's lock: a path on a hung NFS or FUSE mount
 		// froze every start and stop. Order does not matter: a stale
 		// Rearm at worst fires a start of a running service, a no-op.
-		name := svc.Name()
-		go func() {
-			if err := l.watcher.Rearm(l.path); err != nil {
-				l.logger.Warn("Service '%s': path watch re-arm failed: %v", name, err)
-			}
-		}()
+		// A path it cannot watch is logged and retried by pathwatch.
+		go l.reg.Rearm()
 	}
 }
 

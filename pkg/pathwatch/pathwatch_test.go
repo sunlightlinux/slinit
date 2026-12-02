@@ -53,19 +53,34 @@ func waitFire(t *testing.T, fired *atomic.Int32, want int32, timeout time.Durati
 	return false
 }
 
-func TestAddRejectsRelativePath(t *testing.T) {
+// add registers one spec, as a service with one start-on-path-* stanza.
+func add(t *testing.T, w *Watcher, path string, trig Trigger, fn func()) *Registration {
+	t.Helper()
+	r, err := w.Register("test", []Spec{{Path: path, Trigger: trig}}, func(Spec) { fn() })
+	if err != nil {
+		t.Fatalf("Register %s %s: %v", trig, path, err)
+	}
+	return r
+}
+
+func TestRegisterRejectsRelativePath(t *testing.T) {
 	w := newWatcher(t)
-	err := w.Add("relative/path", TriggerExists, func() {})
-	if err == nil {
+	if _, err := w.Register("t", []Spec{{"relative/path", TriggerExists}}, func(Spec) {}); err == nil {
 		t.Fatal("expected error for relative path")
+	}
+	// One bad spec rejects the registration: nothing is watched.
+	if _, err := w.Register("t", []Spec{{"/tmp", TriggerExists}, {"rel", TriggerExists}}, func(Spec) {}); err == nil {
+		t.Fatal("expected error for a relative path among absolute ones")
 	}
 }
 
-func TestAddRejectsInvalidTrigger(t *testing.T) {
+func TestRegisterRejectsInvalidTrigger(t *testing.T) {
 	w := newWatcher(t)
-	err := w.Add("/tmp", Trigger(99), func() {})
-	if err == nil {
+	if _, err := w.Register("t", []Spec{{"/tmp", Trigger(99)}}, func(Spec) {}); err == nil {
 		t.Fatal("expected error for invalid trigger")
+	}
+	if _, err := w.Register("t", nil, func(Spec) {}); err == nil {
+		t.Fatal("expected error for no spec")
 	}
 }
 
@@ -77,9 +92,7 @@ func TestExistsImmediateFire(t *testing.T) {
 		t.Fatal(err)
 	}
 	var fired atomic.Int32
-	if err := w.Add(path, TriggerExists, func() { fired.Add(1) }); err != nil {
-		t.Fatalf("Add: %v", err)
-	}
+	add(t, w, path, TriggerExists, func() { fired.Add(1) })
 	if fired.Load() != 1 {
 		t.Errorf("expected immediate fire, got %d", fired.Load())
 	}
@@ -90,9 +103,7 @@ func TestExistsFiresOnAppear(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "marker")
 	var fired atomic.Int32
-	if err := w.Add(path, TriggerExists, func() { fired.Add(1) }); err != nil {
-		t.Fatalf("Add: %v", err)
-	}
+	add(t, w, path, TriggerExists, func() { fired.Add(1) })
 	if fired.Load() != 0 {
 		t.Fatalf("fired prematurely: %d", fired.Load())
 	}
@@ -110,9 +121,7 @@ func TestExistsIgnoresOtherFiles(t *testing.T) {
 	target := filepath.Join(dir, "want")
 	other := filepath.Join(dir, "other")
 	var fired atomic.Int32
-	if err := w.Add(target, TriggerExists, func() { fired.Add(1) }); err != nil {
-		t.Fatalf("Add: %v", err)
-	}
+	add(t, w, target, TriggerExists, func() { fired.Add(1) })
 	// Touching an unrelated sibling must not fire.
 	if err := os.WriteFile(other, []byte("z"), 0644); err != nil {
 		t.Fatal(err)
@@ -131,9 +140,7 @@ func TestChangedFiresOnCloseWrite(t *testing.T) {
 		t.Fatal(err)
 	}
 	var fired atomic.Int32
-	if err := w.Add(path, TriggerChanged, func() { fired.Add(1) }); err != nil {
-		t.Fatalf("Add: %v", err)
-	}
+	add(t, w, path, TriggerChanged, func() { fired.Add(1) })
 	if err := os.WriteFile(path, []byte("b"), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -142,12 +149,40 @@ func TestChangedFiresOnCloseWrite(t *testing.T) {
 	}
 }
 
-func TestChangedErrorsOnMissingPath(t *testing.T) {
-	w := newWatcher(t)
-	dir := t.TempDir()
-	err := w.Add(filepath.Join(dir, "nope"), TriggerChanged, func() {})
-	if err == nil {
-		t.Fatal("expected error for missing path with TriggerChanged")
+// TestChangedWaitsForMissingPath: a changed/modified path missing at
+// registration was refused ("requires existing path") and the service
+// never watched it. As in systemd, its appearance is a change: it fires,
+// and once re-armed, writes to it fire.
+func TestChangedWaitsForMissingPath(t *testing.T) {
+	for _, trig := range []Trigger{TriggerChanged, TriggerModified} {
+		t.Run(trig.String(), func(t *testing.T) {
+			w := newWatcher(t)
+			path := filepath.Join(t.TempDir(), "nope")
+			var fired atomic.Int32
+			r := add(t, w, path, trig, func() { fired.Add(1) })
+			if fired.Load() != 0 {
+				t.Fatal("fired on a missing path")
+			}
+			if err := os.WriteFile(path, []byte("a"), 0644); err != nil {
+				t.Fatal(err)
+			}
+			if !waitFire(t, &fired, 1, 2*time.Second) {
+				t.Fatal("did not fire when the path appeared")
+			}
+			// Let Run read the write's IN_CLOSE_WRITE while fired: an
+			// event queued before Rearm fires after it.
+			time.Sleep(100 * time.Millisecond)
+			r.Rearm()
+			if fired.Load() != 1 {
+				t.Fatal("Rearm fired on a path that only exists")
+			}
+			if err := os.WriteFile(path, []byte("b"), 0644); err != nil {
+				t.Fatal(err)
+			}
+			if !waitFire(t, &fired, 2, 2*time.Second) {
+				t.Fatal("did not fire on a write after Rearm")
+			}
+		})
 	}
 }
 
@@ -159,9 +194,7 @@ func TestModifiedFiresOnWrite(t *testing.T) {
 		t.Fatal(err)
 	}
 	var fired atomic.Int32
-	if err := w.Add(path, TriggerModified, func() { fired.Add(1) }); err != nil {
-		t.Fatalf("Add: %v", err)
-	}
+	add(t, w, path, TriggerModified, func() { fired.Add(1) })
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0644)
 	if err != nil {
 		t.Fatal(err)
@@ -185,9 +218,7 @@ func TestDirNotEmptyImmediateWhenPopulated(t *testing.T) {
 		t.Fatal(err)
 	}
 	var fired atomic.Int32
-	if err := w.Add(dir, TriggerDirNotEmpty, func() { fired.Add(1) }); err != nil {
-		t.Fatalf("Add: %v", err)
-	}
+	add(t, w, dir, TriggerDirNotEmpty, func() { fired.Add(1) })
 	if fired.Load() != 1 {
 		t.Errorf("expected immediate fire, got %d", fired.Load())
 	}
@@ -197,9 +228,7 @@ func TestDirNotEmptyFiresOnFirstEntry(t *testing.T) {
 	w := newWatcher(t)
 	dir := t.TempDir()
 	var fired atomic.Int32
-	if err := w.Add(dir, TriggerDirNotEmpty, func() { fired.Add(1) }); err != nil {
-		t.Fatalf("Add: %v", err)
-	}
+	add(t, w, dir, TriggerDirNotEmpty, func() { fired.Add(1) })
 	if fired.Load() != 0 {
 		t.Fatalf("fired prematurely: %d", fired.Load())
 	}
@@ -211,16 +240,39 @@ func TestDirNotEmptyFiresOnFirstEntry(t *testing.T) {
 	}
 }
 
-func TestDirNotEmptyErrorsOnFile(t *testing.T) {
+// TestDirNotEmptyOnFileWaits: a file where the directory belongs does
+// not fire, and is waited on: replaced by a populated directory, it
+// fires.
+func TestDirNotEmptyOnFileWaits(t *testing.T) {
 	w := newWatcher(t)
 	dir := t.TempDir()
 	path := filepath.Join(dir, "f")
 	if err := os.WriteFile(path, []byte(""), 0644); err != nil {
 		t.Fatal(err)
 	}
-	err := w.Add(path, TriggerDirNotEmpty, func() {})
-	if err == nil {
-		t.Fatal("expected error: TriggerDirNotEmpty on a file")
+	var fired atomic.Int32
+	add(t, w, path, TriggerDirNotEmpty, func() { fired.Add(1) })
+	if fired.Load() != 0 {
+		t.Fatal("fired on a file")
+	}
+	if specLost(w) {
+		t.Fatal("a file in place of the directory left the spec polling")
+	}
+	staged := filepath.Join(dir, "staged")
+	if err := os.Mkdir(staged, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(staged, "job"), nil, 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(staged, path); err != nil {
+		t.Fatal(err)
+	}
+	if !waitFire(t, &fired, 1, 2*time.Second) {
+		t.Fatal("did not fire when the file was replaced by a populated directory")
 	}
 }
 
@@ -232,9 +284,7 @@ func TestOneShotIgnoresSubsequentEvents(t *testing.T) {
 		t.Fatal(err)
 	}
 	var fired atomic.Int32
-	if err := w.Add(path, TriggerModified, func() { fired.Add(1) }); err != nil {
-		t.Fatalf("Add: %v", err)
-	}
+	add(t, w, path, TriggerModified, func() { fired.Add(1) })
 	for i := 0; i < 3; i++ {
 		if err := os.WriteFile(path, []byte("b"), 0644); err != nil {
 			t.Fatal(err)
@@ -254,9 +304,7 @@ func TestRearmFiresAgain(t *testing.T) {
 		t.Fatal(err)
 	}
 	var fired atomic.Int32
-	if err := w.Add(path, TriggerModified, func() { fired.Add(1) }); err != nil {
-		t.Fatalf("Add: %v", err)
-	}
+	rp := add(t, w, path, TriggerModified, func() { fired.Add(1) })
 	if err := os.WriteFile(path, []byte("b"), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -264,9 +312,7 @@ func TestRearmFiresAgain(t *testing.T) {
 		t.Fatalf("did not fire initially")
 	}
 
-	if err := w.Rearm(path); err != nil {
-		t.Fatalf("Rearm: %v", err)
-	}
+	rp.Rearm()
 	if err := os.WriteFile(path, []byte("c"), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -283,15 +329,11 @@ func TestRearmExistsRefiresImmediatelyIfStillThere(t *testing.T) {
 		t.Fatal(err)
 	}
 	var fired atomic.Int32
-	if err := w.Add(path, TriggerExists, func() { fired.Add(1) }); err != nil {
-		t.Fatalf("Add: %v", err)
-	}
+	rp := add(t, w, path, TriggerExists, func() { fired.Add(1) })
 	if fired.Load() != 1 {
 		t.Fatalf("first fire expected, got %d", fired.Load())
 	}
-	if err := w.Rearm(path); err != nil {
-		t.Fatalf("Rearm: %v", err)
-	}
+	rp.Rearm()
 	if fired.Load() != 2 {
 		t.Errorf("expected re-fire on Rearm while path exists, got %d", fired.Load())
 	}
@@ -305,10 +347,8 @@ func TestRemoveStopsFiring(t *testing.T) {
 		t.Fatal(err)
 	}
 	var fired atomic.Int32
-	if err := w.Add(path, TriggerModified, func() { fired.Add(1) }); err != nil {
-		t.Fatalf("Add: %v", err)
-	}
-	w.Remove(path)
+	rp := add(t, w, path, TriggerModified, func() { fired.Add(1) })
+	rp.Remove()
 	if err := os.WriteFile(path, []byte("b"), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -318,18 +358,43 @@ func TestRemoveStopsFiring(t *testing.T) {
 	}
 }
 
-func TestDuplicateAddRejected(t *testing.T) {
+// TestTwoServicesOnePath: watches were keyed by path, so a second
+// service naming a path another one watched got "already registered"
+// and no watch. Both fire now, and removing one leaves the other's
+// watch in place, the inotify watch they share included.
+func TestTwoServicesOnePath(t *testing.T) {
 	w := newWatcher(t)
-	dir := t.TempDir()
-	path := filepath.Join(dir, "f")
+	path := filepath.Join(t.TempDir(), "f")
 	if err := os.WriteFile(path, []byte(""), 0644); err != nil {
 		t.Fatal(err)
 	}
-	if err := w.Add(path, TriggerModified, func() {}); err != nil {
-		t.Fatalf("first Add: %v", err)
+	var one, two atomic.Int32
+	r1 := add(t, w, path, TriggerModified, func() { one.Add(1) })
+	r2 := add(t, w, path, TriggerModified, func() { two.Add(1) })
+	if err := os.WriteFile(path, []byte("a"), 0644); err != nil {
+		t.Fatal(err)
 	}
-	if err := w.Add(path, TriggerModified, func() {}); err == nil {
-		t.Error("expected error on duplicate Add")
+	if !waitFire(t, &one, 1, 2*time.Second) || !waitFire(t, &two, 1, 2*time.Second) {
+		t.Fatalf("fired %d and %d, want both", one.Load(), two.Load())
+	}
+	r1.Remove()
+	r1.Rearm() // after Remove: a no-op
+	r2.Rearm()
+	if err := os.WriteFile(path, []byte("b"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if !waitFire(t, &two, 2, 2*time.Second) {
+		t.Fatal("removing one service dropped the other's watch")
+	}
+	time.Sleep(100 * time.Millisecond)
+	if one.Load() != 1 {
+		t.Fatalf("a removed registration fired: %d", one.Load())
+	}
+	r2.Remove()
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if len(w.byWd) != 0 || len(w.regs) != 0 {
+		t.Fatalf("after removing both: %d watches, %d registrations left", len(w.byWd), len(w.regs))
 	}
 }
 
@@ -370,12 +435,8 @@ func TestTwoTriggersInOneDirectory(t *testing.T) {
 	dir := t.TempDir()
 	a, b := filepath.Join(dir, "a"), filepath.Join(dir, "b")
 	var firedA, firedB atomic.Int32
-	if err := w.Add(a, TriggerExists, func() { firedA.Add(1) }); err != nil {
-		t.Fatalf("Add a: %v", err)
-	}
-	if err := w.Add(b, TriggerExists, func() { firedB.Add(1) }); err != nil {
-		t.Fatalf("Add b: %v", err)
-	}
+	ra := add(t, w, a, TriggerExists, func() { firedA.Add(1) })
+	rb := add(t, w, b, TriggerExists, func() { firedB.Add(1) })
 	if err := os.WriteFile(a, []byte("x"), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -387,10 +448,8 @@ func TestTwoTriggersInOneDirectory(t *testing.T) {
 	if err := os.Remove(a); err != nil {
 		t.Fatal(err)
 	}
-	if err := w.Rearm(a); err != nil {
-		t.Fatalf("Rearm a: %v", err)
-	}
-	w.Remove(b)
+	ra.Rearm()
+	rb.Remove()
 	if err := os.WriteFile(a, []byte("x"), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -413,12 +472,8 @@ func TestTwoTriggersOneDirectoryMasks(t *testing.T) {
 		t.Fatal(err)
 	}
 	var changed, exists atomic.Int32
-	if err := w.Add(dir, TriggerChanged, func() { changed.Add(1) }); err != nil {
-		t.Fatalf("Add dir: %v", err)
-	}
-	if err := w.Add(filepath.Join(dir, "later"), TriggerExists, func() { exists.Add(1) }); err != nil {
-		t.Fatalf("Add later: %v", err)
-	}
+	add(t, w, dir, TriggerChanged, func() { changed.Add(1) })
+	add(t, w, filepath.Join(dir, "later"), TriggerExists, func() { exists.Add(1) })
 	if err := os.Remove(victim); err != nil {
 		t.Fatal(err)
 	}
@@ -453,23 +508,17 @@ func TestChangedFiresOnRenameOver(t *testing.T) {
 				t.Fatal(err)
 			}
 			var fired atomic.Int32
-			if err := w.Add(path, trig, func() { fired.Add(1) }); err != nil {
-				t.Fatalf("Add: %v", err)
-			}
+			rp := add(t, w, path, trig, func() { fired.Add(1) })
 			replaceFile(t, path, "b")
 			if !waitFire(t, &fired, 1, 2*time.Second) {
 				t.Fatalf("did not fire on rename-over")
 			}
-			if err := w.Rearm(path); err != nil {
-				t.Fatalf("Rearm: %v", err)
-			}
+			rp.Rearm()
 			replaceFile(t, path, "c")
 			if !waitFire(t, &fired, 2, 2*time.Second) {
 				t.Fatalf("did not fire on a second rename-over after Rearm")
 			}
-			if err := w.Rearm(path); err != nil {
-				t.Fatalf("Rearm: %v", err)
-			}
+			rp.Rearm()
 			if err := os.WriteFile(path, []byte("d"), 0644); err != nil {
 				t.Fatal(err)
 			}
@@ -477,9 +526,7 @@ func TestChangedFiresOnRenameOver(t *testing.T) {
 				t.Fatalf("did not fire on an in-place write to the replacement")
 			}
 			// A sibling's changes are not the watched file's.
-			if err := w.Rearm(path); err != nil {
-				t.Fatalf("Rearm: %v", err)
-			}
+			rp.Rearm()
 			if err := os.WriteFile(filepath.Join(filepath.Dir(path), "other"), []byte("x"), 0644); err != nil {
 				t.Fatal(err)
 			}
@@ -513,9 +560,7 @@ func TestFileTriggerIgnoresSiblingWrites(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if err := w.Add(path, trig, func() {}); err != nil {
-				t.Fatalf("Add: %v", err)
-			}
+			add(t, w, path, trig, func() {})
 			queued := func() bool {
 				fds := []unix.PollFd{{Fd: int32(w.fd), Events: unix.POLLIN}}
 				n, _ := unix.Poll(fds, 100)
@@ -557,12 +602,8 @@ func TestFileTriggerSharesDirectoryWithExists(t *testing.T) {
 		t.Fatal(err)
 	}
 	var changed, exists atomic.Int32
-	if err := w.Add(path, TriggerChanged, func() { changed.Add(1) }); err != nil {
-		t.Fatalf("Add config: %v", err)
-	}
-	if err := w.Add(later, TriggerExists, func() { exists.Add(1) }); err != nil {
-		t.Fatalf("Add later: %v", err)
-	}
+	add(t, w, path, TriggerChanged, func() { changed.Add(1) })
+	rl := add(t, w, later, TriggerExists, func() { exists.Add(1) })
 	if err := os.WriteFile(later, []byte("x"), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -572,7 +613,7 @@ func TestFileTriggerSharesDirectoryWithExists(t *testing.T) {
 	if changed.Load() != 0 {
 		t.Errorf("changed trigger fired on another name")
 	}
-	w.Remove(later)
+	rl.Remove()
 	replaceFile(t, path, "b")
 	if !waitFire(t, &changed, 1, 2*time.Second) {
 		t.Errorf("removing the exists trigger dropped the changed trigger's directory watch")
@@ -623,9 +664,7 @@ func TestExistsSurvivesParentRecreate(t *testing.T) {
 		t.Fatal(err)
 	}
 	var fired atomic.Int32
-	if err := w.Add(filepath.Join(sub, "marker"), TriggerExists, func() { fired.Add(1) }); err != nil {
-		t.Fatalf("Add: %v", err)
-	}
+	add(t, w, filepath.Join(sub, "marker"), TriggerExists, func() { fired.Add(1) })
 	if err := os.Remove(sub); err != nil {
 		t.Fatal(err)
 	}
@@ -651,9 +690,7 @@ func TestDirNotEmptySurvivesRecreate(t *testing.T) {
 		t.Fatal(err)
 	}
 	var fired atomic.Int32
-	if err := w.Add(sub, TriggerDirNotEmpty, func() { fired.Add(1) }); err != nil {
-		t.Fatalf("Add: %v", err)
-	}
+	add(t, w, sub, TriggerDirNotEmpty, func() { fired.Add(1) })
 	if err := os.Remove(sub); err != nil {
 		t.Fatal(err)
 	}
@@ -691,9 +728,7 @@ func TestQueueOverflowRearms(t *testing.T) {
 	})
 	path := filepath.Join(t.TempDir(), "marker")
 	var fired atomic.Int32
-	if err := w.Add(path, TriggerExists, func() { fired.Add(1) }); err != nil {
-		t.Fatalf("Add: %v", err)
-	}
+	add(t, w, path, TriggerExists, func() { fired.Add(1) })
 	if err := os.WriteFile(path, nil, 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -712,12 +747,10 @@ func TestQueueOverflowRearms(t *testing.T) {
 
 // rearmLoop re-arms path n times, as pathRearmListener does after each
 // stop of a service that fails while its condition still holds.
-func rearmLoop(t *testing.T, w *Watcher, path string, n int) {
+func rearmLoop(t *testing.T, r *Registration, n int) {
 	t.Helper()
 	for i := 0; i < n; i++ {
-		if err := w.Rearm(path); err != nil {
-			t.Fatalf("Rearm: %v", err)
-		}
+		r.Rearm()
 	}
 }
 
@@ -732,10 +765,8 @@ func TestTriggerLimit(t *testing.T) {
 		t.Fatal(err)
 	}
 	var fired atomic.Int32
-	if err := w.Add(path, TriggerExists, func() { fired.Add(1) }); err != nil {
-		t.Fatalf("Add: %v", err)
-	}
-	rearmLoop(t, w, path, 300)
+	rp := add(t, w, path, TriggerExists, func() { fired.Add(1) })
+	rearmLoop(t, rp, 300)
 	if got := fired.Load(); got != 200 {
 		t.Fatalf("fired %d times in a burst, want the limit of 200", got)
 	}
@@ -750,17 +781,15 @@ func TestTriggerLimitReset(t *testing.T) {
 		t.Fatal(err)
 	}
 	var fired atomic.Int32
-	if err := w.Add(path, TriggerExists, func() { fired.Add(1) }); err != nil {
-		t.Fatalf("Add: %v", err)
-	}
-	rearmLoop(t, w, path, 250)
+	rp := add(t, w, path, TriggerExists, func() { fired.Add(1) })
+	rearmLoop(t, rp, 250)
 	before := fired.Load()
-	rearmLoop(t, w, path, 1)
+	rearmLoop(t, rp, 1)
 	if fired.Load() != before {
 		t.Fatal("a limited entry fired on Rearm")
 	}
-	w.ResetLimit(path)
-	rearmLoop(t, w, path, 1)
+	rp.ResetLimit()
+	rearmLoop(t, rp, 1)
 	if fired.Load() != before+1 {
 		t.Fatal("Rearm after ResetLimit did not fire")
 	}

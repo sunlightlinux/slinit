@@ -3274,9 +3274,24 @@ exclusive** — at most one may appear per service. Each path must be
 absolute. Activation is one-shot: after the trigger fires the watch is
 re-armed only when the service returns to **STOPPED**.
 
-If the configured path (or its parent, for **start-on-path-exists**)
-does not exist at load time, slinit logs a warning and skips the
-watch; the service remains startable via `slinitctl start`.
+A path need not exist when the service loads (since 4.14.0; before,
+a missing path, or the missing parent of a **start-on-path-exists**
+path, disabled the watch for good). As systemd does, slinit watches the
+nearest directory on the path that exists for the next component to
+appear, and follows the path down as directories are created and back
+up as they are removed; every step adds the watch before it looks, so
+an entry made in between is not missed. A component that is there but
+cannot be watched (a file where a directory belongs, a directory a
+**--user** instance may not read) is waited on until it is replaced. A
+watch the kernel refuses (*fs.inotify.max_user_watches* reached) is
+logged and retried every second. When the kernel's inotify queue
+overflows and events are lost, every watched path is checked again:
+a condition that holds fires then, and so does a changed or modified
+path that appeared or went away meanwhile; a write to a file that
+existed throughout cannot be recovered, as in systemd.
+
+Any number of services may watch the same path (since 4.14.0; before,
+a second service naming a path another one watched got no watch).
 
 **start-on-calendar**=*expression* (since 4.1.0)
 :   Start the service at each time the systemd-style calendar
@@ -3385,9 +3400,9 @@ watch; the service remains startable via `slinitctl start`.
 
 **start-on-path-exists**=*path*
 :   Fire when *path* exists. If *path* already exists at load time the
-    service starts immediately; otherwise slinit watches the parent
-    directory for *basename* to appear (via **IN_CREATE** /
-    **IN_MOVED_TO**).
+    service starts immediately; otherwise slinit waits for it to appear
+    (**IN_CREATE** / **IN_MOVED_TO** on the nearest existing directory
+    on the way to it).
 
 **start-on-path-changed**=*path*
 :   Fire when *path* is written and closed (file) or has entries
@@ -3395,15 +3410,20 @@ watch; the service remains startable via `slinitctl start`.
     directory mutation events. A file's parent directory is also
     watched for the file's name, so replacing it by renaming another
     file over it, or removing it, also fires, and the trigger keeps
-    working on the replacement.
+    working on the replacement. As in systemd, *path* appearing or
+    disappearing fires too; at load and on re-arm its existence is only
+    noted.
 
 **start-on-path-modified**=*path*
 :   Like **start-on-path-changed** but also fires on every write
     (**IN_MODIFY**), not only on close.
 
 **start-on-directory-not-empty**=*path*
-:   *path* must be an existing directory. Fires when it contains at
-    least one entry; if already non-empty at load, fires immediately.
+:   Fires when the directory *path* contains at least one entry; if
+    already non-empty at load, fires immediately. A missing *path* is
+    waited for; a file in its place is logged and waited on until it
+    is replaced by a directory. Hidden files count, where systemd's
+    **DirectoryNotEmpty=** ignores them.
 
 ## HEALTH CHECKS
 

@@ -655,17 +655,11 @@ trigger limit, 200 starts in 2 seconds, which is systemd's default
 (another **TriggerLimitIntervalSec=** or **TriggerLimitBurst=** is
 reported). Where slinit differs, it says so when the unit loads:
 it watches **one path per service**, the first the unit names
-(*ca-certificates.path* names four: its **PathExists=** is kept); the
-path of a changed, modified or not-empty trigger must exist when the
-service loads, where systemd also waits for it to appear, and
+(*ca-certificates.path* names four: its **PathExists=** is kept); and
 **MakeDirectory=** is not carried, so a directory a path unit would
-create needs a *tmpfiles.d* line; a *path* whose parent is missing
-disables a **start-on-path-exists** watch, where systemd watches the
-nearest ancestor. **DirectoryNotEmpty=** counts hidden files, which
-systemd ignores. One path is watched by one service: a second
-service naming the same path gets no watch (the
-*systemd-ask-password-\*.path* units share one directory, and are
-systemd's own anyway).
+create needs a *tmpfiles.d* line (until it is there, the path is
+waited for, as systemd waits for a path that does not exist yet).
+**DirectoryNotEmpty=** counts hidden files, which systemd ignores.
 
 A service's socket unit is read with it, though (since 4.1.0):
 *foo.socket*, or the units its **Sockets=** names, with their

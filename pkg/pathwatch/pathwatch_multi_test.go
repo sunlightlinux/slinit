@@ -1,0 +1,375 @@
+package pathwatch
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+	"unsafe"
+
+	"golang.org/x/sys/unix"
+)
+
+// watchCount is the number of inotify watches the watcher holds.
+func watchCount(w *Watcher) int {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return len(w.byWd)
+}
+
+// specLost reports whether any spec failed to settle on a watch and is
+// left to Run's retry, which costs a wakeup a second. failing, not
+// lost: Run clears lost while it retries.
+func specLost(w *Watcher) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for r := range w.regs {
+		for _, s := range r.specs {
+			if s.lost || s.failing {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// TestSeveralPathsOneService: a service with several start-on-path-*
+// stanzas (ca-certificates.path has four) starts when any one fires,
+// once per arming, and a Rearm checks them all again.
+func TestSeveralPathsOneService(t *testing.T) {
+	w := newWatcher(t)
+	dir := t.TempDir()
+	exists := filepath.Join(dir, "exists")
+	changed := filepath.Join(dir, "changed")
+	queue := filepath.Join(dir, "queue")
+	if err := os.WriteFile(changed, []byte("a"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(queue, 0755); err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	var got []Spec
+	r, err := w.Register("svc", []Spec{
+		{exists, TriggerExists},
+		{changed, TriggerChanged},
+		{queue, TriggerDirNotEmpty},
+		{changed + "/", TriggerChanged}, // the same spec once cleaned
+	}, func(s Spec) {
+		mu.Lock()
+		got = append(got, s)
+		mu.Unlock()
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := len(r.Specs()); n != 3 {
+		t.Fatalf("%d specs, want 3 (duplicate kept?)", n)
+	}
+	fires := func() []Spec {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]Spec(nil), got...)
+	}
+	waitN := func(n int) {
+		t.Helper()
+		deadline := time.Now().Add(2 * time.Second)
+		for len(fires()) < n && time.Now().Before(deadline) {
+			time.Sleep(10 * time.Millisecond)
+		}
+		if len(fires()) != n {
+			t.Fatalf("fires %v, want %d", fires(), n)
+		}
+	}
+
+	// The second path fires; the others then are ignored until Rearm.
+	if err := os.WriteFile(changed, []byte("b"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	waitN(1)
+	if f := fires()[0]; f.Path != changed || f.Trigger != TriggerChanged {
+		t.Fatalf("fired by %v, want the changed file", f)
+	}
+	if err := os.WriteFile(filepath.Join(queue, "job"), nil, 0644); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(100 * time.Millisecond)
+	waitN(1)
+
+	// Rearm: the queue is not empty, so it fires at once.
+	r.Rearm()
+	waitN(2)
+	if f := fires()[1]; f.Path != queue {
+		t.Fatalf("Rearm fired by %v, want the queue", f)
+	}
+
+	// Empty the queue; the first path now fires.
+	if err := os.Remove(filepath.Join(queue, "job")); err != nil {
+		t.Fatal(err)
+	}
+	r.Rearm()
+	if err := os.WriteFile(exists, nil, 0644); err != nil {
+		t.Fatal(err)
+	}
+	waitN(3)
+	if f := fires()[2]; f.Path != exists {
+		t.Fatalf("fired by %v, want the exists path", f)
+	}
+	r.Remove()
+	if n := watchCount(w); n != 0 {
+		t.Fatalf("%d watches left after Remove", n)
+	}
+}
+
+// TestMissingParentChain: a path whose parent does not exist disabled
+// the watch for good (changed, modified and not-empty refused a missing
+// path; exists, a missing parent). systemd watches the nearest existing
+// ancestor and walks down as directories appear; so does pathwatch, for
+// all four triggers, whether the chain appears a level at a time or at
+// once.
+func TestMissingParentChain(t *testing.T) {
+	for _, trig := range []Trigger{TriggerExists, TriggerChanged, TriggerModified, TriggerDirNotEmpty} {
+		for _, oneByOne := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s/stepwise=%v", trig, oneByOne), func(t *testing.T) {
+				w := newWatcher(t)
+				root := t.TempDir()
+				dirs := []string{filepath.Join(root, "a"), filepath.Join(root, "a", "b"), filepath.Join(root, "a", "b", "c")}
+				path := filepath.Join(dirs[2], "target")
+				var fired atomic.Int32
+				add(t, w, path, trig, func() { fired.Add(1) })
+				if specLost(w) {
+					t.Fatal("a missing path is retried by polling, not watched")
+				}
+				if oneByOne {
+					for _, d := range dirs {
+						if err := os.Mkdir(d, 0755); err != nil {
+							t.Fatal(err)
+						}
+						time.Sleep(30 * time.Millisecond)
+					}
+				} else if err := os.MkdirAll(dirs[2], 0755); err != nil {
+					t.Fatal(err)
+				}
+				time.Sleep(50 * time.Millisecond)
+				if fired.Load() != 0 {
+					t.Fatal("fired before the path appeared")
+				}
+				if trig == TriggerDirNotEmpty {
+					if err := os.Mkdir(path, 0755); err != nil {
+						t.Fatal(err)
+					}
+					time.Sleep(50 * time.Millisecond)
+					if fired.Load() != 0 {
+						t.Fatal("fired on an empty directory")
+					}
+					if err := os.WriteFile(filepath.Join(path, "job"), nil, 0644); err != nil {
+						t.Fatal(err)
+					}
+				} else if err := os.WriteFile(path, []byte("x"), 0644); err != nil {
+					t.Fatal(err)
+				}
+				if !waitFire(t, &fired, 1, 2*time.Second) {
+					t.Fatal("did not fire once the chain and the path appeared")
+				}
+				if specLost(w) {
+					t.Fatal("a spec was left polling")
+				}
+			})
+		}
+	}
+}
+
+// TestChainRemovedAndRecreated: removing the directories under a
+// watched path moves the watch back up to what still exists, and
+// recreating them moves it down again.
+func TestChainRemovedAndRecreated(t *testing.T) {
+	w := newWatcher(t)
+	root := t.TempDir()
+	deep := filepath.Join(root, "a", "b")
+	if err := os.MkdirAll(deep, 0755); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(deep, "marker")
+	var fired atomic.Int32
+	add(t, w, path, TriggerExists, func() { fired.Add(1) })
+	if err := os.RemoveAll(filepath.Join(root, "a")); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(100 * time.Millisecond)
+	if specLost(w) {
+		t.Fatal("removing the chain left the spec polling")
+	}
+	if err := os.MkdirAll(deep, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, nil, 0644); err != nil {
+		t.Fatal(err)
+	}
+	if !waitFire(t, &fired, 1, 2*time.Second) {
+		t.Fatal("did not fire after the chain was recreated")
+	}
+}
+
+// TestChangedFiresOnRemoval: a changed trigger fires when its path goes
+// away (systemd: the existence flipped), then waits for it to return.
+func TestChangedFiresOnRemoval(t *testing.T) {
+	w := newWatcher(t)
+	sub := filepath.Join(t.TempDir(), "sub")
+	if err := os.Mkdir(sub, 0755); err != nil {
+		t.Fatal(err)
+	}
+	var fired atomic.Int32
+	r := add(t, w, sub, TriggerChanged, func() { fired.Add(1) })
+	if err := os.Remove(sub); err != nil {
+		t.Fatal(err)
+	}
+	if !waitFire(t, &fired, 1, 2*time.Second) {
+		t.Fatal("did not fire when the directory was removed")
+	}
+	r.Rearm()
+	if err := os.Mkdir(sub, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if !waitFire(t, &fired, 2, 2*time.Second) {
+		t.Fatal("did not fire when the directory came back")
+	}
+}
+
+// TestNotADirectoryOnTheWay: a file where a directory of the path
+// belongs is waited on, not polled, and replacing it lets the path
+// appear.
+func TestNotADirectoryOnTheWay(t *testing.T) {
+	w := newWatcher(t)
+	root := t.TempDir()
+	blocker := filepath.Join(root, "a")
+	if err := os.WriteFile(blocker, nil, 0644); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(blocker, "b", "marker")
+	var fired atomic.Int32
+	add(t, w, path, TriggerExists, func() { fired.Add(1) })
+	if specLost(w) {
+		t.Fatal("a file on the way left the spec polling")
+	}
+	if err := os.Remove(blocker); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, nil, 0644); err != nil {
+		t.Fatal(err)
+	}
+	if !waitFire(t, &fired, 1, 2*time.Second) {
+		t.Fatal("did not fire once the file on the way was replaced")
+	}
+}
+
+// TestUnreadableAncestor: a directory slinit may not read (a --user
+// instance) cannot be watched; the spec settles on its parent instead
+// of re-walking forever.
+func TestUnreadableAncestor(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads every directory")
+	}
+	w := newWatcher(t)
+	locked := filepath.Join(t.TempDir(), "locked")
+	if err := os.Mkdir(locked, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(locked, 0755) })
+	add(t, w, filepath.Join(locked, "x", "marker"), TriggerExists, func() {})
+	if specLost(w) {
+		t.Fatal("an unreadable ancestor left the spec polling")
+	}
+}
+
+// TestQueueOverflowChanged: a changed path created while events were
+// lost to an overflow fires on the re-check, as its appearance is a
+// change.
+func TestQueueOverflowChanged(t *testing.T) {
+	w, err := New(testLogger{t})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		unix.Close(w.fd)
+		unix.Close(w.wakeFd)
+	})
+	path := filepath.Join(t.TempDir(), "a", "file")
+	var fired atomic.Int32
+	add(t, w, path, TriggerChanged, func() { fired.Add(1) })
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, nil, 0644); err != nil {
+		t.Fatal(err)
+	}
+	buf := make([]byte, unix.SizeofInotifyEvent)
+	ev := (*unix.InotifyEvent)(unsafe.Pointer(&buf[0]))
+	ev.Wd = -1
+	ev.Mask = unix.IN_Q_OVERFLOW
+	w.dispatch(buf)
+	w.rearmLost()
+	if fired.Load() != 1 {
+		t.Fatalf("fired %d times after an overflow, want 1", fired.Load())
+	}
+}
+
+// TestRegisterRemoveRace: services loaded, re-armed and unloaded while
+// their paths churn. Run under -race; every watch must be gone at the
+// end.
+func TestRegisterRemoveRace(t *testing.T) {
+	w := newWatcher(t)
+	root := t.TempDir()
+	stop := make(chan struct{})
+	var churn sync.WaitGroup
+	churn.Add(1)
+	go func() {
+		defer churn.Done()
+		for i := 0; ; i++ {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			d := filepath.Join(root, fmt.Sprintf("d%d", i%3), "sub")
+			os.MkdirAll(d, 0755)
+			os.WriteFile(filepath.Join(d, "f"), []byte("x"), 0644)
+			os.RemoveAll(filepath.Dir(d))
+		}
+	}()
+
+	var wg sync.WaitGroup
+	for g := 0; g < 4; g++ {
+		wg.Add(1)
+		go func(g int) {
+			defer wg.Done()
+			for i := 0; i < 50; i++ {
+				var specs []Spec
+				for k := 0; k < 3; k++ {
+					specs = append(specs, Spec{filepath.Join(root, fmt.Sprintf("d%d", k), "sub", "f"), Trigger(1 + (g+k)%4)})
+				}
+				r, err := w.Register("svc", specs, func(Spec) {})
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				r.Rearm()
+				r.Remove()
+				r.Rearm()
+			}
+		}(g)
+	}
+	wg.Wait()
+	close(stop)
+	churn.Wait()
+	// Let Run finish the re-watches already gathered.
+	time.Sleep(100 * time.Millisecond)
+	if n := watchCount(w); n != 0 {
+		t.Errorf("%d watches leaked", n)
+	}
+}

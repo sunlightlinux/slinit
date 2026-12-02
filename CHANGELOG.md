@@ -172,6 +172,30 @@ verified with `git tag -v`.
   show, status prints the last lines of the service's buffered output
   instead of nothing, with control characters masked.
 
+- **A path that did not exist when its service loaded was never
+  watched.** `start-on-path-changed`, `-modified` and
+  `start-on-directory-not-empty` refused a missing path ("requires
+  existing path") and `start-on-path-exists` a missing parent, with one
+  warning at load and no watch from then on, so a service waiting for
+  `/run/foo/ready` or a spool directory created later never started.
+  pathwatch now waits for the path as systemd does: the nearest
+  existing directory on the way is watched for the next component, and
+  the watch follows the path down as directories appear and back up as
+  they go. Each step adds the watch before it looks, and is bounded; a
+  component that cannot be watched (a file where a directory belongs, a
+  directory a `--user` instance may not read) is waited on, not polled.
+  As in systemd, a changed/modified path appearing or going away fires
+  it. A removed directory is followed at once instead of being retried
+  every second, an inotify queue overflow re-checks every path (an
+  appearance missed in it fires), and a watch the kernel refuses is
+  logged once and retried every second.
+- **Two services watching the same path: the second got no watch.**
+  pathwatch kept one registration per path, so the second service
+  logged "already registered" and never started on it, and unloading
+  either service removed the path's watch by name. Watches are now
+  registered per service, sharing inotify watch descriptors with a list
+  of users; a service's unload removes its own registration only, and
+  the kernel watch goes with its last user.
 - **slinit-logind: a seat's `CanTTY` and `CanGraphical` were always
   true**, on D-Bus, over Varlink and in `/run/systemd/seats/`, so a
   headless server or a VT-less kernel told display managers to start a

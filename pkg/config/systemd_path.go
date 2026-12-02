@@ -23,11 +23,10 @@ import (
 // service stops, so a PathExists= whose file is still there starts it
 // again, under the same trigger limit (2 s / 200, systemd's default).
 // What differs is reported where it applies, and documented in
-// slinit.8: slinit watches one path per service, needs the path of a
-// changed/modified/not-empty trigger to exist when the service loads
-// (systemd also watches for it to appear), has no globs, does not
-// create directories (MakeDirectory=), and counts hidden files in
-// DirectoryNotEmpty=.
+// slinit.8: slinit watches one path per service, has no globs, does
+// not create directories (MakeDirectory=), and counts hidden files in
+// DirectoryNotEmpty=. A path that does not exist yet is waited for, as
+// systemd waits for it (pkg/pathwatch).
 
 // sdPathSpecs are the [Path] keys that name a path to watch, with the
 // slinit directive each becomes ("" for PathExistsGlob=, which becomes
@@ -135,7 +134,7 @@ func applySystemdPath(cfg *SystemdConfig, unitDirs []string) []SystemdWarning {
 	s := specs[0]
 	if makeDir && s.key != "PathExists" {
 		warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf(
-			"%s: MakeDirectory= not carried: slinit does not create %s, and %s needs it to exist when the service loads "+
+			"%s: MakeDirectory= not carried: slinit does not create %s, and %s waits until it exists "+
 				"(a tmpfiles.d \"d\" line creates it at boot)", name, s.path, sdPathSpecs[s.key])})
 	}
 	cfg.setMapped(sdPathSpecs[s.key], s.path)

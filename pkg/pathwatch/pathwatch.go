@@ -1,17 +1,31 @@
 // Package pathwatch provides inotify-based path activation for slinit
-// services. A service can declare one of the start-on-path-* stanzas to
-// be started when an external filesystem condition is met (file appears,
-// file changes, directory becomes non-empty). The watcher fires the
-// service's start callback once per arming; the caller is expected to
-// re-arm the watch when the service becomes inactive again, mirroring
-// systemd path-unit one-shot semantics.
+// services. A service declares start-on-path-* stanzas, each naming a
+// path and a filesystem condition (the path exists, changed, was
+// modified, a directory is not empty); the watcher calls the service's
+// start callback when any of them is met. It fires once per arming;
+// the caller re-arms the registration when the service becomes
+// inactive again, mirroring systemd path-unit one-shot semantics.
+//
+// One Watcher serves every service through a single inotify fd.
+// inotify keeps one watch descriptor per inode, so watches are shared:
+// each descriptor carries the list of specs that use it, and is
+// removed from the kernel only when the last one lets go.
+//
+// A path that does not exist yet is waited for as systemd waits for it
+// (src/core/path.c, path_spec_watch): the nearest existing ancestor is
+// watched for the next component of the path to appear, and the watch
+// moves down as directories are created, and back up as they are
+// removed. Every step adds the watch first and checks the filesystem
+// after, so a component created between the two is not missed.
 package pathwatch
 
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -26,18 +40,17 @@ type Trigger int
 const (
 	// TriggerNone means no trigger configured (zero value).
 	TriggerNone Trigger = 0
-	// TriggerExists fires when the path exists. If the path already exists
-	// at arm time, fires immediately; otherwise the parent directory is
-	// watched for the basename to appear.
+	// TriggerExists fires when the path exists, at once if it already
+	// does when armed.
 	TriggerExists Trigger = 1
-	// TriggerChanged fires when the path is written and closed (file) or
-	// has entries created/removed/renamed (directory).
+	// TriggerChanged fires when the path is written and closed (file),
+	// has entries created/removed/renamed (directory), or appears,
+	// disappears or is replaced.
 	TriggerChanged Trigger = 2
-	// TriggerModified fires on every write to the path (or to entries
-	// inside a watched directory).
+	// TriggerModified is TriggerChanged plus every write (IN_MODIFY).
 	TriggerModified Trigger = 3
 	// TriggerDirNotEmpty fires when the directory contains at least one
-	// entry. Fires immediately if already non-empty.
+	// entry, at once if it already does when armed.
 	TriggerDirNotEmpty Trigger = 4
 )
 
@@ -57,6 +70,12 @@ func (t Trigger) String() string {
 	}
 }
 
+// Spec is one path a registration watches and the condition on it.
+type Spec struct {
+	Path    string
+	Trigger Trigger
+}
+
 // Logger is the minimum interface pathwatch needs.
 type Logger interface {
 	Info(format string, args ...interface{})
@@ -64,25 +83,54 @@ type Logger interface {
 	Error(format string, args ...interface{})
 }
 
-type entry struct {
-	path    string // user-supplied absolute path
-	parent  string // parent dir being watched (for "appear" mode)
-	base    string // basename filter for parent-dir watches
-	byName  bool   // changed/modified on a file: inode for writes, parent for base
-	trigger Trigger
-	fn      func()
+// Registration is one service's path activation: its specs, the
+// callback, and the one-shot and rate-limit state they share. Any spec
+// meeting its condition fires the registration, as any path of a
+// systemd path unit starts its service.
+type Registration struct {
+	w     *Watcher
+	name  string
+	specs []*spec
+	fn    func(Spec)
 
-	// State protected by Watcher.mu.
-	wd       int32  // current inotify watch descriptor (-1 if none)
-	dirWd    int32  // byName: the parent directory's watch (-1 if none)
-	fired    bool   // one-shot: ignore further events until Rearm
-	lost     bool   // the kernel dropped a watch before firing; Run re-arms
+	// Protected by Watcher.mu.
+	fired   bool // one-shot: ignore further events until Rearm
+	removed bool // Remove was called; nothing may install a watch
 
 	// Trigger rate limit (systemd's TriggerLimitIntervalSec/Burst).
 	limitStart time.Time // start of the current interval
 	limitCount int       // fires in it
-	limited    bool      // limit hit: Rearm leaves the entry fired
-	watching string // path currently registered with inotify (parent or path itself)
+	limited    bool      // limit hit: Rearm leaves the registration fired
+}
+
+// spec is one watched path of a registration.
+type spec struct {
+	reg     *Registration
+	path    string
+	parent  string
+	base    string
+	trigger Trigger
+
+	// armMu serializes building this spec's watches (Register, Rearm,
+	// Run's re-watch after an event). It is taken before Watcher.mu and
+	// never held while a callback runs. Remove does not take it, so a
+	// path on a hung filesystem cannot block a service unload.
+	armMu sync.Mutex
+
+	// Protected by Watcher.mu. Exactly one of the two shapes holds:
+	// the path exists and targetWd (plus dirWd on its parent) is set,
+	// or it does not and ancWd watches the nearest existing ancestor for
+	// the component next.
+	targetWd int32
+	dirWd    int32
+	ancWd    int32
+	next     string
+	isDir    bool  // the target was a directory when watched
+	existed  bool  // changed/modified: the path existed at the last check
+	touched  uint8 // slots the current watch step added (bit per slots())
+	lost     bool  // needs re-watching by Run (error, overflow)
+	failing  bool  // the last watch attempt failed (logged once)
+	notDir   bool  // directory-not-empty on a non-directory (logged once)
 }
 
 // The trigger rate limit, systemd's defaults for a path unit
@@ -94,15 +142,34 @@ const (
 	triggerLimitBurst    = 200
 )
 
-// Watcher multiplexes a single inotify fd across many service registrations.
+// maxWalkSteps bounds one re-watch: each step either settles or finds
+// a component that appeared between adding a watch and checking for it,
+// and goes one level deeper. A path whose components are created and
+// removed faster than that is retried by Run a second later instead of
+// spinning PID 1.
+const maxWalkSteps = 64
+
+// Masks. A directory watched in place of a missing path waits for its
+// next component; the parent of an existing path watches its name, so
+// a replacement or removal is seen; the target's own mask depends on
+// the trigger.
+const (
+	selfGone  = unix.IN_DELETE_SELF | unix.IN_MOVE_SELF
+	nameMask  = unix.IN_CREATE | unix.IN_DELETE | unix.IN_MOVED_TO | unix.IN_MOVED_FROM
+	ancMask   = unix.IN_CREATE | unix.IN_MOVED_TO | selfGone | unix.IN_ONLYDIR
+	dirMask   = nameMask | selfGone | unix.IN_ONLYDIR
+	appearing = unix.IN_CREATE | unix.IN_MOVED_TO
+)
+
+// Watcher multiplexes a single inotify fd across many registrations.
 type Watcher struct {
 	fd     int
 	wakeFd int // eventfd Close writes to, so Run's poll needs no timeout
 	logger Logger
 
-	mu      sync.Mutex
-	entries map[string]*entry  // path → entry (callers key by path)
-	byWd    map[int32][]*entry // wd → entries sharing it (one wd per inode)
+	mu   sync.Mutex
+	regs map[*Registration]struct{}
+	byWd map[int32][]*spec // wd → specs using it (one wd per inode)
 
 	lastRearm time.Time // last rearmLost pass
 
@@ -123,126 +190,170 @@ func New(logger Logger) (*Watcher, error) {
 		return nil, fmt.Errorf("eventfd: %w", err)
 	}
 	return &Watcher{
-		fd:      fd,
-		wakeFd:  wakeFd,
-		logger:  logger,
-		entries: make(map[string]*entry),
-		byWd:    make(map[int32][]*entry),
-		quit:    make(chan struct{}),
-		done:    make(chan struct{}),
+		fd:     fd,
+		wakeFd: wakeFd,
+		logger: logger,
+		regs:   make(map[*Registration]struct{}),
+		byWd:   make(map[int32][]*spec),
+		quit:   make(chan struct{}),
+		done:   make(chan struct{}),
 	}, nil
 }
 
-// Add registers a service callback for the given path and trigger. The
-// callback may be invoked from the watcher's Run goroutine (or
-// synchronously, for triggers that match at arm time). It is the
-// caller's responsibility to make fn goroutine-safe.
+// Register watches specs for one service (name is for logs) and calls
+// fn with the spec that met its condition. fn may be called from the
+// Run goroutine, or synchronously from Register and Rearm for a
+// condition that already holds; it must not block or call back into the
+// Watcher on the same goroutine.
 //
-// Returns an error if the configuration is unusable (relative path,
-// missing parent for "appear" mode, missing path for in-place modes).
-// The error is non-fatal: the caller should log it and continue.
-func (w *Watcher) Add(path string, trigger Trigger, fn func()) error {
-	if !filepath.IsAbs(path) {
-		return fmt.Errorf("path must be absolute: %q", path)
+// An error means the configuration is unusable (no spec, a relative
+// path, an unknown trigger) and nothing is watched. A path that does not
+// exist is not an error: it is waited for. A watch the kernel refuses
+// (the watch limit, a permission) is logged and retried every second.
+// Several registrations may watch the same path.
+func (w *Watcher) Register(name string, specs []Spec, fn func(Spec)) (*Registration, error) {
+	if len(specs) == 0 {
+		return nil, errors.New("no path to watch")
 	}
-	if trigger < TriggerExists || trigger > TriggerDirNotEmpty {
-		return fmt.Errorf("invalid trigger %d", trigger)
+	r := &Registration{w: w, name: name, fn: fn}
+	seen := make(map[Spec]bool)
+	for _, sp := range specs {
+		if !filepath.IsAbs(sp.Path) {
+			return nil, fmt.Errorf("path must be absolute: %q", sp.Path)
+		}
+		if sp.Trigger < TriggerExists || sp.Trigger > TriggerDirNotEmpty {
+			return nil, fmt.Errorf("invalid trigger %d for %q", sp.Trigger, sp.Path)
+		}
+		sp.Path = filepath.Clean(sp.Path)
+		if seen[sp] {
+			continue
+		}
+		seen[sp] = true
+		r.specs = append(r.specs, &spec{
+			reg:      r,
+			path:     sp.Path,
+			parent:   filepath.Dir(sp.Path),
+			base:     filepath.Base(sp.Path),
+			trigger:  sp.Trigger,
+			targetWd: -1,
+			dirWd:    -1,
+			ancWd:    -1,
+		})
 	}
-
-	e := &entry{
-		path:    path,
-		parent:  filepath.Dir(path),
-		base:    filepath.Base(path),
-		trigger: trigger,
-		fn:      fn,
-		wd:      -1,
-		dirWd:   -1,
-	}
-
 	w.mu.Lock()
-	if existing, ok := w.entries[path]; ok {
-		w.mu.Unlock()
-		_ = existing
-		return fmt.Errorf("path %q already registered", path)
-	}
-	w.entries[path] = e
+	w.regs[r] = struct{}{}
 	w.mu.Unlock()
-
-	return w.arm(e)
+	r.arm(true)
+	return r, nil
 }
 
-// Rearm clears the one-shot fired flag and re-evaluates the trigger so
+// Specs returns the registration's specs, cleaned and de-duplicated.
+func (r *Registration) Specs() []Spec {
+	out := make([]Spec, len(r.specs))
+	for i, s := range r.specs {
+		out[i] = Spec{Path: s.path, Trigger: s.trigger}
+	}
+	return out
+}
+
+// arm watches every spec, firing on the first whose condition holds.
+func (r *Registration) arm(initial bool) {
+	for _, s := range r.specs {
+		if r.w.watchSpec(s, initial, !initial) {
+			r.w.fire(s)
+			return
+		}
+	}
+}
+
+// Rearm clears the one-shot fired flag and checks every spec again, so
 // the service can be activated again. Called when the service becomes
-// inactive (BecomingInactive / EventStopped). Safe to call concurrently.
-func (w *Watcher) Rearm(path string) error {
+// inactive. Safe to call concurrently; a no-op after Remove, while
+// armed, or once the trigger limit is hit.
+func (r *Registration) Rearm() {
+	w := r.w
 	w.mu.Lock()
-	e, ok := w.entries[path]
-	if !ok {
+	if r.removed || !r.fired || r.limited {
 		w.mu.Unlock()
-		return fmt.Errorf("path %q not registered", path)
-	}
-	if !e.fired {
-		w.mu.Unlock()
-		return nil // already armed
-	}
-	if e.limited {
-		w.mu.Unlock()
-		return nil // trigger limit hit; ResetLimit or a reload lifts it
-	}
-	e.fired = false
-	e.lost = false
-	// Drop any old watch — arm() will install a fresh one matching current state.
-	w.dropWatchLocked(e)
-	w.mu.Unlock()
-	return w.arm(e)
-}
-
-// ResetLimit lifts a trigger limit hit on path, so the next Rearm arms
-// it again. Called when the service is started by other means. It does
-// no I/O and is a no-op unless the limit was hit.
-func (w *Watcher) ResetLimit(path string) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if e, ok := w.entries[path]; ok && e.limited {
-		e.limited = false
-		e.limitStart = time.Time{}
-		e.limitCount = 0
-	}
-}
-
-// Remove cancels a registration and drops its inotify watch.
-func (w *Watcher) Remove(path string) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	e, ok := w.entries[path]
-	if !ok {
 		return
 	}
-	w.dropWatchLocked(e)
-	delete(w.entries, path)
+	r.fired = false
+	for _, s := range r.specs {
+		s.lost = false
+	}
+	w.mu.Unlock()
+	r.arm(false)
 }
 
-// dropWatchLocked detaches e from its watch descriptors. Caller holds
-// w.mu.
-func (w *Watcher) dropWatchLocked(e *entry) {
-	w.unlinkLocked(e, e.wd)
-	w.unlinkLocked(e, e.dirWd)
-	e.wd = -1
-	e.dirWd = -1
-	e.watching = ""
+// ResetLimit lifts a trigger limit, so the next Rearm arms again.
+// Called when the service is started by other means. No I/O.
+func (r *Registration) ResetLimit() {
+	r.w.mu.Lock()
+	defer r.w.mu.Unlock()
+	if r.limited {
+		r.limited = false
+		r.limitStart = time.Time{}
+		r.limitCount = 0
+	}
 }
 
-// unlinkLocked detaches e from wd, removing the inotify watch only when
-// no other entry shares it. The kernel mask keeps the bits e added;
-// events no remaining entry wants are filtered by eventMatches. Caller
+// Remove cancels the registration and drops its watches. It does no
+// path lookup, so it cannot block on a hung filesystem; a watch being
+// built concurrently is dropped as soon as it is added. Idempotent.
+func (r *Registration) Remove() {
+	w := r.w
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if r.removed {
+		return
+	}
+	r.removed = true
+	for _, s := range r.specs {
+		w.dropSpecLocked(s)
+		s.lost = false
+	}
+	delete(w.regs, r)
+}
+
+// dropSpecLocked detaches s from all its watch descriptors. Caller
 // holds w.mu.
-func (w *Watcher) unlinkLocked(e *entry, wd int32) {
+func (w *Watcher) dropSpecLocked(s *spec) {
+	for _, slot := range s.slots() {
+		w.unlinkLocked(s, *slot)
+		*slot = -1
+	}
+	s.next = ""
+}
+
+// dropUntouchedLocked detaches s from the watches the last step did
+// not add. Caller holds w.mu.
+func (w *Watcher) dropUntouchedLocked(s *spec) {
+	for i, slot := range s.slots() {
+		if s.touched&(1<<i) == 0 {
+			w.unlinkLocked(s, *slot)
+			*slot = -1
+		}
+	}
+	if s.ancWd < 0 {
+		s.next = ""
+	}
+}
+
+// slots are s's watch descriptor fields; bit i of touched is slot i.
+func (s *spec) slots() [3]*int32 {
+	return [3]*int32{&s.targetWd, &s.dirWd, &s.ancWd}
+}
+
+// unlinkLocked detaches s from wd, removing the inotify watch only when
+// no other spec uses it. The kernel mask keeps the bits s added; events
+// no remaining spec wants are filtered in specEvent. Caller holds w.mu.
+func (w *Watcher) unlinkLocked(s *spec, wd int32) {
 	if wd < 0 {
 		return
 	}
 	list := w.byWd[wd]
 	for i, other := range list {
-		if other == e {
+		if other == s {
 			list = append(list[:i:i], list[i+1:]...)
 			break
 		}
@@ -255,138 +366,300 @@ func (w *Watcher) unlinkLocked(e *entry, wd int32) {
 	}
 }
 
-// arm installs the inotify watch appropriate for the entry's current
-// trigger and filesystem state, firing synchronously if the condition
-// already holds. Always called outside w.mu.
-func (w *Watcher) arm(e *entry) error {
-	switch e.trigger {
-	case TriggerExists:
-		if _, err := os.Stat(e.path); err == nil {
-			w.fire(e)
-			return nil
-		} else if !errors.Is(err, os.ErrNotExist) {
-			w.logger.Warn("pathwatch: stat %q: %v", e.path, err)
-		}
-		// Watch parent for IN_CREATE | IN_MOVED_TO.
-		return w.addWatch(e, e.parent, unix.IN_CREATE|unix.IN_MOVED_TO)
+// errRemoved: the registration was removed while a watch was built.
+var errRemoved = errors.New("registration removed")
 
-	case TriggerChanged, TriggerModified:
-		info, err := os.Stat(e.path)
-		if err != nil {
-			return fmt.Errorf("%s requires existing path: %w", e.trigger, err)
-		}
-		writes := uint32(unix.IN_CLOSE_WRITE)
-		if e.trigger == TriggerModified {
-			writes |= unix.IN_MODIFY
-		}
-		e.byName = !info.IsDir()
-		if !e.byName {
-			return w.addWatch(e, e.path, writes|unix.IN_CREATE|unix.IN_DELETE|unix.IN_MOVED_TO|unix.IN_MOVED_FROM)
-		}
-		// A file needs two watches. A watch on its inode alone died
-		// when the file was replaced by rename — the way editors and
-		// package managers write — and saw only IN_DELETE_SELF; a
-		// watch on its directory for writes woke PID 1 for every write
-		// to every file there (/run, /var/log). So the directory is
-		// watched for names only, filtered by basename, which sees a
-		// replacement or removal, and the inode for its writes. Firing
-		// on the replacement leads to Rearm, which watches the new
-		// inode.
-		if err := w.addWatchSlot(e, &e.dirWd, e.parent,
-			unix.IN_CREATE|unix.IN_DELETE|unix.IN_MOVED_TO|unix.IN_MOVED_FROM); err != nil {
-			return err
-		}
-		return w.addWatch(e, e.path, writes)
-
-	case TriggerDirNotEmpty:
-		info, err := os.Stat(e.path)
-		if err != nil {
-			return fmt.Errorf("%s requires existing directory: %w", e.trigger, err)
-		}
-		if !info.IsDir() {
-			return fmt.Errorf("%s: %q is not a directory", e.trigger, e.path)
-		}
-		empty, err := dirIsEmpty(e.path)
-		if err != nil {
-			return fmt.Errorf("%s: read %q: %w", e.trigger, e.path, err)
-		}
-		if !empty {
-			w.fire(e)
-			return nil
-		}
-		return w.addWatch(e, e.path, unix.IN_CREATE|unix.IN_MOVED_TO)
-	}
-	return fmt.Errorf("unhandled trigger %v", e.trigger)
-}
-
-// addWatch installs an inotify watch on `target` with `mask` and records
-// the wd in the entry. target may be the path itself or its parent.
-//
-// inotify keeps one watch per inode: adding a watch on an inode already
-// watched returns the same wd, and without IN_MASK_ADD replaces its
-// mask. Two triggers in one directory therefore share a wd, so the mask
-// is OR'd in and byWd keeps every entry on it.
-func (w *Watcher) addWatch(e *entry, target string, mask uint32) error {
-	return w.addWatchSlot(e, &e.wd, target, mask)
-}
-
-// addWatchSlot is addWatch for either of e's watches: slot is &e.wd or
-// &e.dirWd.
-func (w *Watcher) addWatchSlot(e *entry, slot *int32, target string, mask uint32) error {
+// addWatch adds an inotify watch on target and records it in *slot.
+// The kernel call is made outside w.mu (it resolves a path, which may
+// block), the bookkeeping under it.
+func (w *Watcher) addWatch(s *spec, slot *int32, target string, mask uint32) error {
 	wd, err := unix.InotifyAddWatch(w.fd, target, mask|unix.IN_MASK_ADD)
 	if err != nil {
-		return fmt.Errorf("inotify_add_watch %q: %w", target, err)
+		return err
 	}
-
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if s.reg.removed {
+		if len(w.byWd[int32(wd)]) == 0 {
+			_, _ = unix.InotifyRmWatch(w.fd, uint32(wd))
+			delete(w.byWd, int32(wd))
+		}
+		return errRemoved
+	}
+	for i, sl := range s.slots() {
+		if sl == slot {
+			s.touched |= 1 << i
+		}
+	}
 	if *slot == int32(wd) {
 		return nil
 	}
-	// If another arm() raced us (unlikely — arm is serialized per entry by
-	// the caller flow), drop the duplicate.
-	w.unlinkLocked(e, *slot)
+	w.unlinkLocked(s, *slot)
 	*slot = int32(wd)
-	if slot == &e.wd {
-		e.watching = target
-	}
-	w.byWd[int32(wd)] = append(w.byWd[int32(wd)], e)
+	w.byWd[int32(wd)] = append(w.byWd[int32(wd)], s)
 	return nil
 }
 
-// fire invokes the entry's callback under w.mu so the fired flag flips
-// atomically with the call. The callback runs synchronously — service
-// callers must not block (slinit's StartService returns immediately
-// after queuing the start).
-func (w *Watcher) fire(e *entry) {
+// watchSpec rebuilds s's watches for the current state of the
+// filesystem and reports whether its condition holds. initial is the
+// registration's first check, rearm one after the service stopped:
+// neither counts a changed/modified path's appearance or disappearance
+// since the last check as a change, as in systemd's
+// path_spec_check_good. A failure marks s lost for Run to retry.
+func (w *Watcher) watchSpec(s *spec, initial, rearm bool) bool {
+	s.armMu.Lock()
+	defer s.armMu.Unlock()
+
+	var err error
+	for step := 0; step < maxWalkSteps; step++ {
+		w.mu.Lock()
+		if s.reg.removed || s.reg.fired {
+			w.mu.Unlock()
+			return false
+		}
+		s.touched = 0
+		w.mu.Unlock()
+
+		// The new watches are added before the old ones are dropped,
+		// so a watch kept across the step (the same inode) is never
+		// briefly missing, and its events are not lost.
+		var good, again bool
+		good, again, err = w.watchStep(s, initial, rearm)
+		if errors.Is(err, errRemoved) {
+			return false
+		}
+		if err != nil {
+			break
+		}
+		w.mu.Lock()
+		w.dropUntouchedLocked(s)
+		w.mu.Unlock()
+		if again {
+			continue
+		}
+		w.mu.Lock()
+		recovered := s.failing
+		s.failing = false
+		s.lost = false
+		w.mu.Unlock()
+		if recovered {
+			w.logger.Info("pathwatch: %s %q is watched again", s.trigger, s.path)
+		}
+		return good
+	}
+	if err == nil {
+		err = fmt.Errorf("the path changed under every one of %d attempts", maxWalkSteps)
+	}
 	w.mu.Lock()
-	if e.fired {
+	if s.reg.removed {
 		w.mu.Unlock()
-		return
+		return false
 	}
-	e.fired = true
-	now := time.Now()
-	if now.Sub(e.limitStart) > triggerLimitInterval {
-		e.limitStart = now
-		e.limitCount = 0
-	}
-	if e.limitCount >= triggerLimitBurst {
-		e.limited = true
-		w.mu.Unlock()
-		w.logger.Warn("pathwatch: %s %q: trigger limit hit (%d in %v), refusing further activation until the service is started or reloaded",
-			e.trigger, e.path, triggerLimitBurst, triggerLimitInterval)
-		return
-	}
-	e.limitCount++
-	fn := e.fn
+	w.dropSpecLocked(s)
+	s.lost = true
+	logIt := !s.failing
+	s.failing = true
 	w.mu.Unlock()
-	if fn != nil {
-		fn()
+	if logIt {
+		w.logger.Warn("pathwatch: %s %q: cannot watch: %v; retrying every %v",
+			s.trigger, s.path, err, rearmInterval)
+	}
+	return false
+}
+
+// watchStep is one attempt of watchSpec. again: a component appeared
+// between adding a watch and checking for it; watch from scratch.
+func (w *Watcher) watchStep(s *spec, initial, rearm bool) (good, again bool, err error) {
+	exists := false
+	switch s.trigger {
+	case TriggerExists:
+		if _, serr := os.Stat(s.path); serr == nil {
+			return true, false, nil
+		}
+
+	case TriggerChanged, TriggerModified:
+		info, serr := os.Stat(s.path)
+		if serr != nil {
+			break
+		}
+		mask := uint32(unix.IN_CLOSE_WRITE | selfGone)
+		if s.trigger == TriggerModified {
+			mask |= unix.IN_MODIFY
+		}
+		if info.IsDir() {
+			mask |= nameMask
+		}
+		// A file needs its directory watched too. A watch on its inode
+		// alone dies when the file is replaced by rename, the way
+		// editors and package managers write; a watch on the directory
+		// for writes would wake PID 1 for every write to every file in
+		// it (/run, /var/log). So the directory is watched for names
+		// only, filtered by basename, and the inode for its writes.
+		if err := w.addWatch(s, &s.targetWd, s.path, mask); err != nil {
+			if !missing(err) {
+				return false, false, err
+			}
+			break
+		}
+		if err := w.watchParent(s); err != nil {
+			return false, false, err
+		}
+		w.mu.Lock()
+		s.isDir = info.IsDir()
+		w.mu.Unlock()
+		exists = true
+
+	case TriggerDirNotEmpty:
+		err := w.addWatch(s, &s.targetWd, s.path, appearing|selfGone|unix.IN_ONLYDIR)
+		if errors.Is(err, unix.ENOTDIR) {
+			if _, serr := os.Lstat(s.path); serr == nil {
+				// It is there but not a directory: wait for its name
+				// to be replaced.
+				w.mu.Lock()
+				logIt := !s.notDir
+				s.notDir = true
+				w.mu.Unlock()
+				if logIt {
+					w.logger.Warn("pathwatch: %s %q is not a directory; waiting for it to become one",
+						s.trigger, s.path)
+				}
+				return false, false, w.watchParent(s)
+			}
+		}
+		if err != nil {
+			if !missing(err) {
+				return false, false, err
+			}
+			break
+		}
+		if err := w.watchParent(s); err != nil {
+			return false, false, err
+		}
+		w.mu.Lock()
+		s.notDir = false
+		w.mu.Unlock()
+		// After the watch: an entry made before it is seen here, one
+		// made after by the watch.
+		empty, derr := dirIsEmpty(s.path)
+		if derr != nil {
+			if missing(derr) {
+				return false, true, nil
+			}
+			return false, false, derr
+		}
+		return !empty, false, nil
+	}
+
+	if !exists {
+		again, err = w.watchAncestor(s)
+		if err != nil || again {
+			return false, again, err
+		}
+	}
+	if s.trigger == TriggerChanged || s.trigger == TriggerModified {
+		w.mu.Lock()
+		good = !initial && !rearm && exists != s.existed
+		s.existed = exists
+		w.mu.Unlock()
+	}
+	return good, false, nil
+}
+
+// watchParent watches the parent of an existing path for its name, so
+// its replacement or removal is seen.
+func (w *Watcher) watchParent(s *spec) error {
+	if s.parent == s.path { // "/"
+		return nil
+	}
+	err := w.addWatch(s, &s.dirWd, s.parent, dirMask)
+	if err != nil && missing(err) {
+		// The parent went away after the path was found; the watch on
+		// the path reports it gone.
+		return nil
+	}
+	return err
+}
+
+// watchAncestor watches the nearest existing ancestor of the missing
+// path for the next component to appear. The watch is added before the
+// check for that component, so one created in between is seen by the
+// check (again) if not by the watch.
+//
+// A component that is there but cannot be watched — a file where a
+// directory belongs, a directory slinit may not read (a --user
+// instance) — is not one that appeared: the walk settles on its parent
+// and waits for it to be replaced, as systemd does, rather than going
+// round again.
+func (w *Watcher) watchAncestor(s *spec) (again bool, err error) {
+	childDenied := false
+	for dir := s.parent; ; dir = filepath.Dir(dir) {
+		aerr := w.addWatch(s, &s.ancWd, dir, ancMask)
+		if aerr == nil {
+			next := strings.TrimPrefix(s.path[len(dir):], "/")
+			if i := strings.IndexByte(next, '/'); i >= 0 {
+				next = next[:i]
+			}
+			w.mu.Lock()
+			s.next = next
+			w.mu.Unlock()
+			if childDenied {
+				return false, nil
+			}
+			child := filepath.Join(dir, next)
+			if info, serr := os.Stat(child); serr == nil && (child == s.path || info.IsDir()) {
+				return true, nil
+			}
+			return false, nil
+		}
+		if errors.Is(aerr, errRemoved) || (!missing(aerr) && !errors.Is(aerr, unix.EACCES)) {
+			return false, aerr
+		}
+		if dir == "/" {
+			return false, aerr
+		}
+		childDenied = errors.Is(aerr, unix.EACCES)
 	}
 }
 
-// Run reads inotify events in a loop and dispatches to entries. Returns
-// when Close() is called or the inotify fd is shut down.
+// missing reports a lookup error meaning the path is not (or no
+// longer) there.
+func missing(err error) bool {
+	return errors.Is(err, unix.ENOENT) || errors.Is(err, unix.ENOTDIR) ||
+		errors.Is(err, os.ErrNotExist)
+}
+
+// fire runs s's registration callback once per arming. The fired flag
+// flips under w.mu; the callback runs without it.
+func (w *Watcher) fire(s *spec) {
+	r := s.reg
+	w.mu.Lock()
+	if r.fired || r.removed {
+		w.mu.Unlock()
+		return
+	}
+	r.fired = true
+	now := time.Now()
+	if now.Sub(r.limitStart) > triggerLimitInterval {
+		r.limitStart = now
+		r.limitCount = 0
+	}
+	if r.limitCount >= triggerLimitBurst {
+		r.limited = true
+		w.mu.Unlock()
+		w.logger.Warn("pathwatch: %s: %s %q: trigger limit hit (%d in %v), refusing further activation until the service is started or reloaded",
+			r.name, s.trigger, s.path, triggerLimitBurst, triggerLimitInterval)
+		return
+	}
+	r.limitCount++
+	fn := r.fn
+	w.mu.Unlock()
+	if fn != nil {
+		fn(Spec{Path: s.path, Trigger: s.trigger})
+	}
+}
+
+// Run reads inotify events in a loop and dispatches them. Returns when
+// Close() is called or the inotify fd fails.
 func (w *Watcher) Run() {
 	defer close(w.done)
 	var buf [16 * 1024]byte
@@ -407,39 +680,48 @@ func (w *Watcher) Run() {
 	}
 }
 
-// rearmInterval is how often Run retries arming an entry whose watch
-// the kernel dropped.
+// rearmInterval is how often Run retries a spec it could not watch.
 const rearmInterval = time.Second
 
-// pollTimeout is Run's poll timeout in ms: rearmInterval while an entry
-// is lost, otherwise none.
+// pollTimeout is Run's poll timeout in ms: rearmInterval while a spec
+// waits to be re-watched, otherwise none, so an idle watcher costs PID 1
+// no wakeups.
 func (w *Watcher) pollTimeout() int {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	for _, e := range w.entries {
-		if e.lost && !e.fired {
-			return int(rearmInterval / time.Millisecond)
+	for r := range w.regs {
+		if r.fired {
+			continue
+		}
+		for _, s := range r.specs {
+			if s.lost {
+				return int(rearmInterval / time.Millisecond)
+			}
 		}
 	}
 	return -1
 }
 
-// rearmLost arms again each unfired entry whose watch the kernel dropped
-// (its directory was removed). Until the directory is back arm fails and
-// the entry stays lost; once it is, arm fires at once if the condition
-// already holds, so a file created before the retry is not missed.
+// rearmLost re-watches each spec of an unfired registration marked
+// lost: one whose watch failed, or every one after a queue overflow.
+// Re-watching checks the condition afresh, so a trigger whose event was
+// lost fires now.
 func (w *Watcher) rearmLost() {
 	w.mu.Lock()
 	if time.Since(w.lastRearm) < rearmInterval {
 		w.mu.Unlock()
 		return
 	}
-	var lost []*entry
-	for _, e := range w.entries {
-		if e.lost && !e.fired {
-			e.lost = false
-			w.dropWatchLocked(e)
-			lost = append(lost, e)
+	var lost []*spec
+	for r := range w.regs {
+		if r.fired {
+			continue
+		}
+		for _, s := range r.specs {
+			if s.lost {
+				s.lost = false
+				lost = append(lost, s)
+			}
 		}
 	}
 	if len(lost) > 0 {
@@ -447,21 +729,29 @@ func (w *Watcher) rearmLost() {
 	}
 	w.mu.Unlock()
 
-	for _, e := range lost {
-		if err := w.arm(e); err != nil {
-			w.mu.Lock()
-			if w.entries[e.path] == e && !e.fired {
-				e.lost = true
-			}
-			w.mu.Unlock()
-			continue
+	for _, s := range lost {
+		if w.watchSpec(s, false, false) {
+			w.fire(s)
 		}
-		w.logger.Info("pathwatch: %s %q is watched again", e.trigger, e.path)
 	}
 }
 
-// dispatch parses inotify events out of buf and notifies matching entries.
+// Actions an event asks of a spec.
+const (
+	actFire    = 1 << iota // the condition is met
+	actRewatch             // the path's shape changed: watch it afresh
+)
+
+// dispatch parses inotify events out of buf, then fires and re-watches
+// the specs they concern. Actions are gathered for the whole buffer
+// first, so several events about one spec cost one re-watch.
 func (w *Watcher) dispatch(buf []byte) {
+	acts := make(map[*spec]int)
+	var order []*spec
+	var gone []*spec
+	overflowed := false
+
+	w.mu.Lock()
 	for off := 0; off+unix.SizeofInotifyEvent <= len(buf); {
 		raw := (*unix.InotifyEvent)(unsafe.Pointer(&buf[off]))
 		nameStart := off + unix.SizeofInotifyEvent
@@ -469,6 +759,7 @@ func (w *Watcher) dispatch(buf []byte) {
 		if nameEnd > len(buf) {
 			break
 		}
+		off = nameEnd
 		name := ""
 		if raw.Len > 0 {
 			// name is NUL-terminated, possibly NUL-padded.
@@ -482,102 +773,120 @@ func (w *Watcher) dispatch(buf []byte) {
 			name = string(b)
 		}
 
-		w.mu.Lock()
-
 		// The kernel's queue filled and events were dropped (wd is -1).
-		// Any unfired entry may have missed its trigger: re-arm them
-		// all, which checks each condition afresh.
+		// Any spec may have missed its event: re-watch them all, which
+		// checks each condition afresh.
 		if raw.Mask&unix.IN_Q_OVERFLOW != 0 {
-			for _, e := range w.entries {
-				if !e.fired {
-					e.lost = true
+			for r := range w.regs {
+				for _, s := range r.specs {
+					s.lost = true
 				}
 			}
 			w.lastRearm = time.Time{}
-			w.mu.Unlock()
-			w.logger.Warn("pathwatch: inotify queue overflowed, re-arming every watch")
-			off = nameEnd
+			overflowed = true
 			continue
 		}
 
 		list := w.byWd[raw.Wd]
 
-		// IN_IGNORED means the kernel removed the watch (target was
-		// deleted, or InotifyRmWatch was called). Drop our record. An
-		// entry still waiting to fire would never fire again: Run
-		// re-arms it once its directory is back.
+		// IN_IGNORED: the kernel removed the watch (its inode is gone).
+		// Forget the descriptor in every spec using it, and re-watch
+		// them, which climbs to an ancestor that still exists.
 		if raw.Mask&unix.IN_IGNORED != 0 {
-			var lost []*entry
-			for _, e := range list {
-				if e.wd == raw.Wd {
-					e.wd = -1
-					e.watching = ""
+			for _, s := range list {
+				for _, slot := range []*int32{&s.targetWd, &s.dirWd, &s.ancWd} {
+					if *slot == raw.Wd {
+						*slot = -1
+					}
 				}
-				if e.dirWd == raw.Wd {
-					e.dirWd = -1
-				}
-				if !e.fired && !e.lost {
-					e.lost = true
-					lost = append(lost, e)
-				}
+				gone = append(gone, s)
 			}
 			delete(w.byWd, raw.Wd)
-			w.mu.Unlock()
-			for _, e := range lost {
-				w.logger.Warn("pathwatch: %s %q lost its watch (directory removed?), retrying every %v",
-					e.trigger, e.path, rearmInterval)
-			}
-			off = nameEnd
 			continue
 		}
 
-		var matched []*entry
-		for _, e := range list {
-			if w.eventMatches(e, raw.Wd, raw.Mask, name) {
-				matched = append(matched, e)
+		for _, s := range list {
+			if a := specEvent(s, raw.Wd, raw.Mask, name); a != 0 {
+				if acts[s] == 0 {
+					order = append(order, s)
+				}
+				acts[s] |= a
 			}
 		}
-		w.mu.Unlock()
-
-		for _, e := range matched {
-			w.fire(e)
+	}
+	for _, s := range gone {
+		if acts[s] == 0 {
+			order = append(order, s)
 		}
-		off = nameEnd
+		acts[s] |= actRewatch
+	}
+	w.mu.Unlock()
+	if overflowed {
+		w.logger.Warn("pathwatch: inotify queue overflowed, re-checking every watched path")
+	}
+
+	for _, s := range order {
+		a := acts[s]
+		if a&actFire != 0 {
+			w.fire(s)
+			continue
+		}
+		if a&actRewatch != 0 && w.watchSpec(s, false, false) {
+			w.fire(s)
+		}
 	}
 }
 
-// eventMatches decides whether `mask`/`name` on watch `wd` of `e`
-// represents the configured trigger condition. Caller holds w.mu.
-func (w *Watcher) eventMatches(e *entry, wd int32, mask uint32, name string) bool {
-	if e.fired {
-		return false
+// specEvent decides what an event on watch wd means for s. Caller
+// holds w.mu.
+func specEvent(s *spec, wd int32, mask uint32, name string) int {
+	if s.reg.fired || s.reg.removed {
+		return 0
 	}
-	switch e.trigger {
-	case TriggerExists:
-		// Watching parent dir for basename appearance.
-		return (mask&(unix.IN_CREATE|unix.IN_MOVED_TO) != 0) && name == e.base
-	case TriggerChanged, TriggerModified:
-		// A file's directory watch is for its name being created,
-		// replaced or removed; the directory may be shared with other
-		// triggers, so the name must be the file's.
-		if e.byName && wd == e.dirWd {
-			return name == e.base &&
-				mask&(unix.IN_CREATE|unix.IN_DELETE|unix.IN_MOVED_TO|unix.IN_MOVED_FROM) != 0
+	act := 0
+	if wd == s.ancWd {
+		// Waiting for the next component of a missing path, or the
+		// ancestor itself went away.
+		if (mask&appearing != 0 && name == s.next) || mask&selfGone != 0 {
+			act |= actRewatch
 		}
-		// The file's inode, or a directory target and its entries.
-		writes := uint32(unix.IN_CLOSE_WRITE)
-		if e.trigger == TriggerModified {
-			writes |= unix.IN_MODIFY
-		}
-		if e.byName {
-			return mask&writes != 0
-		}
-		return mask&(writes|unix.IN_CREATE|unix.IN_DELETE|
-			unix.IN_MOVED_TO|unix.IN_MOVED_FROM) != 0
-	case TriggerDirNotEmpty:
-		return mask&(unix.IN_CREATE|unix.IN_MOVED_TO) != 0
 	}
-	return false
+	if wd == s.dirWd {
+		if mask&selfGone != 0 {
+			act |= actRewatch
+		}
+		if name == s.base && mask&nameMask != 0 {
+			// The path was created, replaced or removed.
+			if s.trigger == TriggerChanged || s.trigger == TriggerModified {
+				act |= actFire
+			} else {
+				act |= actRewatch
+			}
+		}
+	}
+	if wd == s.targetWd {
+		if mask&selfGone != 0 {
+			act |= actRewatch
+		}
+		switch s.trigger {
+		case TriggerChanged, TriggerModified:
+			writes := uint32(unix.IN_CLOSE_WRITE)
+			if s.trigger == TriggerModified {
+				writes |= unix.IN_MODIFY
+			}
+			if s.isDir {
+				writes |= nameMask
+			}
+			if mask&writes != 0 {
+				act |= actFire
+			}
+		case TriggerDirNotEmpty:
+			if mask&appearing != 0 {
+				act |= actFire
+			}
+		}
+	}
+	return act
 }
 
 // Close stops the Run goroutine and releases the inotify fd. Safe to
@@ -603,8 +912,7 @@ var errQuit = errors.New("pathwatch: quit")
 
 // readWithPoll reads from fd, returning errQuit once wakeFd is
 // signalled. A poll timeout (timeout ms) returns (0, nil); Run passes -1
-// unless an entry waits to be re-armed, so an idle watcher costs PID 1
-// no wakeups.
+// unless a spec waits to be re-watched.
 func readWithPoll(fd, wakeFd int, buf []byte, timeout int) (int, error) {
 	for {
 		fds := []unix.PollFd{
@@ -646,15 +954,8 @@ func dirIsEmpty(dir string) (bool, error) {
 	}
 	defer f.Close()
 	names, err := f.Readdirnames(1)
-	if err != nil {
-		if errors.Is(err, syscall.ENOENT) {
-			return true, nil
-		}
-		// os.ReadDirnames returns io.EOF when truly empty.
-		if err.Error() == "EOF" {
-			return true, nil
-		}
-		// Fall through: empty if names is empty.
+	if err != nil && !errors.Is(err, io.EOF) {
+		return false, err
 	}
 	return len(names) == 0, nil
 }
