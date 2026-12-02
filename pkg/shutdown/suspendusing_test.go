@@ -257,3 +257,38 @@ func TestSleepToolLinkMustBeRoots(t *testing.T) {
 		t.Errorf("a user's link: %q, want refused", why)
 	}
 }
+
+// A directory link in the middle of the path is a link like any other:
+// one not root's is refused (its owner could repoint it between the
+// check and the exec).
+func TestSleepToolDirectoryLinkChecked(t *testing.T) {
+	prev := linkTrusted
+	linkTrusted = func(fi os.FileInfo) bool { return fi.Name() != "users-dir" }
+	t.Cleanup(func() { linkTrusted = prev })
+	root := t.TempDir()
+	os.MkdirAll(filepath.Join(root, "bin"), 0o755)
+	os.WriteFile(filepath.Join(root, "bin", "tool"), []byte("#!/bin/sh\n"), 0o755)
+	os.Symlink(filepath.Join(root, "bin"), filepath.Join(root, "users-dir"))
+	if why := sleepToolUntrusted(filepath.Join(root, "users-dir", "tool")); !strings.Contains(why, "not root's") {
+		t.Errorf("through a user's directory link: %q, want refused", why)
+	}
+}
+
+// ".." inside a link target climbs from where the kernel is, not
+// lexically: target sub/../tool with sub a directory link reaches
+// other/tool, which is what is checked.
+func TestSleepToolDotDotInsideTarget(t *testing.T) {
+	root := t.TempDir()
+	for _, d := range []string{"bin", "x/other", "x/real"} {
+		os.MkdirAll(filepath.Join(root, d), 0o755)
+	}
+	os.WriteFile(filepath.Join(root, "bin", "tool"), []byte("#!/bin/sh\n"), 0o755) // the lexical answer
+	want := filepath.Join(root, "x", "other", "tool")
+	os.WriteFile(want, []byte("#!/bin/sh\n"), 0o755)
+	os.Symlink(filepath.Join(root, "x", "real"), filepath.Join(root, "bin", "sub"))
+	os.Symlink("sub/../other/tool", filepath.Join(root, "bin", "entry"))
+	real, why := sleepToolTrusted(filepath.Join(root, "bin", "entry"))
+	if why != "" || real != want {
+		t.Errorf("got %q %q, want %q (where the kernel goes)", real, why, want)
+	}
+}

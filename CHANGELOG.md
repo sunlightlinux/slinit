@@ -339,7 +339,10 @@ verified with `git tag -v`.
   ignored (`SigIgn: 0x381000`): job control in a console shell did not
   stop anything. PID 1 now catches them instead, so its children get
   the default, as under systemd; SIGPIPE stays ignored, systemd's
-  default for services too.
+  default for services too. Container mode keeps them ignored: a
+  container's slinit may sit in a background process group of a
+  terminal, where a caught SIGTTOU makes its own tty ioctls restart for
+  ever.
 
 - **A user instance read the system's overlays.** `slinit -u` applied
   `/etc/slinit.conf.d`, so an overlay written for a system service

@@ -36,7 +36,7 @@ func TestBootTimePacketsRoundTrip(t *testing.T) {
 			got.Services[n-1].StartedNs != int64(n) || got.SoftReboots != 1 {
 			t.Errorf("%d services: decoded %d, last %+v", n, len(got.Services), got.Services[len(got.Services)-1])
 		}
-		if wantParts := len(payload) / MaxPayloadSize; len(types)-1 != wantParts || types[len(types)-1] != RplyBootTime {
+		if wantParts := (len(payload) - 1) / MaxPayloadSize; len(types)-1 != wantParts || types[len(types)-1] != RplyBootTime {
 			t.Errorf("%d services (%d bytes): replies %v", n, len(payload), types)
 		}
 		if n == 3 && len(types) != 1 {

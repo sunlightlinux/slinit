@@ -210,51 +210,9 @@ func sleepToolUntrusted(tool string) string {
 // the kernel does. The program is then run by the name it was given
 // (its $0), which nobody but root can now redirect.
 func sleepToolTrusted(tool string) (string, string) {
-	const maxHops = 40
-	p := filepath.Clean(tool)
-	visited := []string{p}
-	for hops := 0; ; hops++ {
-		if hops > maxHops {
-			return "", "too many levels of symbolic links"
-		}
-		li, err := os.Lstat(p)
-		if err != nil {
-			return "", err.Error()
-		}
-		if li.Mode()&os.ModeSymlink == 0 {
-			break
-		}
-		// The link itself must be root's: a user's link in a sticky
-		// directory (which the walk accepts, since nobody else can
-		// rename root's entries there) would let that user choose which
-		// root-owned program PID 1 runs - and fs.protected_symlinks,
-		// which would refuse the kernel to follow it for root, is not
-		// consulted when slinit reads and follows it itself.
-		if !linkTrusted(li) {
-			return "", fmt.Sprintf("the symbolic link %s is not root's", p)
-		}
-		t, err := os.Readlink(p)
-		if err != nil {
-			return "", err.Error()
-		}
-		if !filepath.IsAbs(t) {
-			// Relative to where the link really is, as the kernel
-			// takes it: its directory may be reached through a link,
-			// and a ".." in t climbs from the real one.
-			dir, err := filepath.EvalSymlinks(filepath.Dir(p))
-			if err != nil {
-				return "", err.Error()
-			}
-			t = filepath.Join(dir, t)
-		}
-		p = filepath.Clean(t)
-		visited = append(visited, p)
-	}
-	// Directories on the way may themselves be links: the file is run by
-	// its fully resolved path, whose ancestors are checked too.
-	real, err := filepath.EvalSymlinks(p)
-	if err != nil {
-		return "", err.Error()
+	real, why := resolveTrusted(tool)
+	if why != "" {
+		return "", why
 	}
 	info, err := os.Stat(real)
 	if err != nil {
@@ -263,33 +221,91 @@ func sleepToolTrusted(tool string) (string, string) {
 	if !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 {
 		return "", "not an executable file"
 	}
-	for _, v := range append(visited, real) {
-		if why := ancestorsUntrusted(v); why != "" {
-			return "", why
-		}
-	}
 	if !hookFileTrusted(filepath.Dir(real), info) {
 		return "", "not owned by root, or writable by others"
 	}
 	return real, ""
 }
 
-// ancestorsUntrusted checks every directory above p up to /: owned by
-// root and not writable by group or others unless sticky
-// (dirTrusted).
-func ancestorsUntrusted(p string) string {
-	for d := filepath.Dir(p); ; d = filepath.Dir(d) {
-		fi, err := os.Stat(d)
+// resolveTrusted resolves path one component at a time, as the kernel
+// does when it is executed, and says why it cannot be trusted, or ""
+// with the file it ends at. Every directory traversed must pass
+// dirTrusted, and every symbolic link met - a directory one in the
+// middle of the path included - must pass linkTrusted, its target taking
+// the place of the link in what is left of the path; ".." climbs from
+// the real directory reached so far, never lexically. The program is
+// then executed by the path as given, which the kernel resolves through
+// the same links and directories: none of them can be changed by anyone
+// but root in between. Checking only the final component's link, or
+// resolving a link target's ".." lexically, let a user who owns a
+// directory link (in a sticky directory) or a link in the middle point
+// PID 1 at a program of their own between the check and the exec.
+func resolveTrusted(path string) (string, string) {
+	const maxLinks = 40
+	if !filepath.IsAbs(path) {
+		return "", "not an absolute path"
+	}
+	fi, err := os.Stat("/")
+	if err != nil || !dirTrusted(fi) {
+		return "", "not owned by root, or writable by others: /"
+	}
+	cur := "/"
+	rest := strings.Split(path, "/")
+	links := 0
+	for len(rest) > 0 {
+		c := rest[0]
+		rest = rest[1:]
+		switch c {
+		case "", ".":
+			continue
+		case "..":
+			cur = filepath.Dir(cur) // cur is a real directory: no link in it
+			continue
+		}
+		next := filepath.Join(cur, c)
+		li, err := os.Lstat(next)
 		if err != nil {
-			return err.Error()
+			return "", err.Error()
 		}
-		if !dirTrusted(fi) {
-			return fmt.Sprintf("not owned by root, or writable by others: %s", d)
+		if li.Mode()&os.ModeSymlink != 0 {
+			if links++; links > maxLinks {
+				return "", "too many levels of symbolic links"
+			}
+			if !linkTrusted(li) {
+				return "", fmt.Sprintf("the symbolic link %s is not root's", next)
+			}
+			t, err := os.Readlink(next)
+			if err != nil {
+				return "", err.Error()
+			}
+			if filepath.IsAbs(t) {
+				cur = "/"
+			}
+			rest = append(strings.Split(t, "/"), rest...)
+			continue
 		}
-		if d == "/" {
-			return ""
+		if len(rest) == 0 || allEmpty(rest) {
+			return next, "" // the file itself: checked by the caller
+		}
+		if !li.IsDir() {
+			return "", fmt.Sprintf("%s is not a directory", next)
+		}
+		if !dirTrusted(li) {
+			return "", fmt.Sprintf("not owned by root, or writable by others: %s", next)
+		}
+		cur = next
+	}
+	return "", "the path names a directory"
+}
+
+// allEmpty reports whether the components left are only "" and ".".
+func allEmpty(rest []string) bool {
+	for _, c := range rest {
+		if c != "" && c != "." {
+			return false
 		}
 	}
+	return true
 }
 
 // linkTrusted is the check on each symbolic link followed to a sleep
