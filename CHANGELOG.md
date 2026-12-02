@@ -108,6 +108,15 @@ verified with `git tag -v`.
 
 ### Fixed
 
+- **`slinitctl status` listed processes that were not the service's.**
+  For a service without a cgroup of its own it listed the whole cgroup
+  its main process sat in: the daemon's, or for a user instance the
+  entire login session. It now lists the main process and its
+  descendants in that case, and the whole cgroup only for a service with
+  its own (`ControlGroup` in `show`). When the journal has nothing to
+  show, status prints the last lines of the service's buffered output
+  instead of nothing, with control characters masked.
+
 - **slinit-logind: a seat's `CanTTY` and `CanGraphical` were always
   true**, on D-Bus, over Varlink and in `/run/systemd/seats/`, so a
   headless server or a VT-less kernel told display managers to start a

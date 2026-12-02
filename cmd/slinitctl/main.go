@@ -2577,10 +2577,18 @@ func cmdStatus(conn net.Conn, name string, long bool) error {
 	// systemctl-style extras: cgroup tree + recent journal. Both are
 	// best-effort — no error is fatal because status still worked, and
 	// the state/PID lines above are the authoritative wire truth.
-	if status.Flags&control.StatusFlagHasPID != 0 {
-		printCgroupTree(int(status.PID))
+	var showText string
+	if err := control.WritePacket(conn, control.CmdServiceShow, control.EncodeHandle(handle)); err == nil {
+		if r, p, err := readReply(conn); err == nil && r == control.RplyServiceShow {
+			showText = string(p)
+		}
 	}
-	printRecentJournal(name, 10)
+	if status.Flags&control.StatusFlagHasPID != 0 {
+		printProcesses(os.Stdout, int(status.PID), showValue(showText, "ControlGroup"), "/sys/fs/cgroup", "/proc")
+	}
+	if !printRecentJournal(name, 10) {
+		printBufferedLog(conn, handle, 10)
+	}
 
 	// -l/--long: append every configured field as a Details: block,
 	// mirroring status5's -l behaviour so the two commands stay
@@ -2599,68 +2607,16 @@ func cmdStatus(conn net.Conn, name string, long bool) error {
 	return nil
 }
 
-// printCgroupTree renders a `systemctl status`-style CGroup section
-// for the service. It derives the cgroup v2 path from /proc/PID/cgroup
-// (line format "0::<path>" on unified hierarchy), lists the sibling
-// PIDs from cgroup.procs, and prints each with its /proc/PID/comm.
-// Silent on any error — a service without a cgroup, on cgroup v1, or
-// with a PID that just exited simply produces no output.
-func printCgroupTree(pid int) {
-	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/cgroup", pid))
-	if err != nil {
-		return
-	}
-	var cgPath string
-	for _, line := range strings.Split(strings.TrimRight(string(data), "\n"), "\n") {
-		// cgroup v2 (unified): "0::/path"
-		if strings.HasPrefix(line, "0::") {
-			cgPath = strings.TrimPrefix(line, "0::")
-			break
-		}
-	}
-	if cgPath == "" || cgPath == "/" {
-		return
-	}
-	procsFile := "/sys/fs/cgroup" + cgPath + "/cgroup.procs"
-	procsData, err := os.ReadFile(procsFile)
-	if err != nil {
-		return
-	}
-	pids := strings.Fields(string(procsData))
-	if len(pids) == 0 {
-		return
-	}
-	fmt.Printf("\n  CGroup: %s\n", cgPath)
-	for i, pstr := range pids {
-		branch := "├─"
-		if i == len(pids)-1 {
-			branch = "└─"
-		}
-		comm := "?"
-		if b, err := os.ReadFile("/proc/" + pstr + "/comm"); err == nil {
-			comm = strings.TrimRight(string(b), "\n")
-		}
-		// cmdline is nicer than comm when it fits — matches systemctl.
-		if b, err := os.ReadFile("/proc/" + pstr + "/cmdline"); err == nil && len(b) > 0 {
-			cl := strings.ReplaceAll(strings.TrimRight(string(b), "\x00"), "\x00", " ")
-			if cl != "" {
-				comm = cl
-			}
-		}
-		fmt.Printf("    %s%s %s\n", branch, pstr, comm)
-	}
-}
-
 // printRecentJournal shells out to slinit-journalctl to render the
 // last n entries for the named service. Matches systemctl's own
 // pattern of exec'ing journalctl for its status output. Silent when
 // slinit-journalctl is absent (older installs) or when the query
 // fails (no journal daemon running, permission denied, etc.) so
 // status still returns cleanly.
-func printRecentJournal(name string, n int) {
+func printRecentJournal(name string, n int) bool {
 	bin, err := exec.LookPath("slinit-journalctl")
 	if err != nil {
-		return
+		return false
 	}
 	cmd := exec.Command(bin,
 		"-u", name,
@@ -2669,12 +2625,13 @@ func printRecentJournal(name string, n int) {
 		"--output=short")
 	out, err := cmd.Output()
 	if err != nil || len(out) == 0 {
-		return
+		return false
 	}
 	fmt.Printf("\n  Journal (last %d):\n", n)
 	for _, line := range strings.Split(strings.TrimRight(string(out), "\n"), "\n") {
 		fmt.Printf("    %s\n", line)
 	}
+	return true
 }
 
 // cmdShow prints the systemd-`show`-style Key=Value dump of a

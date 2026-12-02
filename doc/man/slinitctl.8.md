@@ -357,6 +357,18 @@ the service's process group, systemctl's *\--kill-whom=all*;
     (since 4.6.0; **show** has them as *StatusText=*, *StatusErrno=* and
     *StatusBusError=*).
 
+    A running service's processes follow, as **systemctl status**
+    lists its cgroup: with a cgroup of its own (**show**'s
+    *ControlGroup*), every process in it, a daemon that double-forked
+    out of the main process's tree included; without one, the main
+    process and its descendants, since the cgroup it runs in is shared
+    (the daemon's, or for a user instance the login session's, which was
+    listed whole before). Then the service's last journal lines, read
+    with **slinit-journalctl**; when that has nothing, the last lines of
+    its **log-type = buffer** output (**catlog** prints it all), with
+    control characters shown as *?* so an escape sequence in a
+    service's output does not act on the terminal.
+
 **show** [**-l**] [**-p** *NAME*[,*NAME*]] [**\--value**] [**-P** *NAME*] *service*
 :   Dump the service's full configuration and live state as
     *Key=Value* lines, one per line, in the manner of **systemctl
