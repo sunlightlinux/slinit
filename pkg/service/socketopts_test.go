@@ -386,6 +386,13 @@ func TestSocketSetEnvironmentPublishes(t *testing.T) {
 			if got := strings.TrimSpace(string(b)); got != "unix:path="+sock {
 				t.Errorf("client saw %q, want the bus address", got)
 			}
+			// Configuration, not the operator's intent: a soft reboot
+			// does not carry it over.
+			for _, kv := range set.OperatorGlobalEnv() {
+				if strings.HasPrefix(kv, "SLINIT_TEST_BUS=") {
+					t.Errorf("socket-set-environment counted as an operator setenv: %q", kv)
+				}
+			}
 			return
 		}
 		time.Sleep(20 * time.Millisecond)

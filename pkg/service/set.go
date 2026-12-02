@@ -1267,6 +1267,20 @@ func ValidEnvAssignment(key, value string) bool {
 // left it pointing past the slice, and the next set of that key indexed
 // out of range in PID 1.
 func (ss *ServiceSet) GlobalSetEnv(key, value string) {
+	ss.globalSetEnv(key, value, true)
+}
+
+// ServiceSetGlobalEnv is GlobalSetEnv for a value a service's
+// configuration supplies (socket-set-environment): the same variable for
+// every service and the same notification, but not the operator's
+// intent, so OperatorGlobalEnv (what a soft reboot carries over) leaves
+// it out; the next generation sets it again from its own configuration,
+// or not at all if that changed.
+func (ss *ServiceSet) ServiceSetGlobalEnv(key, value string) {
+	ss.globalSetEnv(key, value, false)
+}
+
+func (ss *ServiceSet) globalSetEnv(key, value string, operator bool) {
 	if !ValidEnvAssignment(key, value) {
 		return
 	}
@@ -1283,10 +1297,12 @@ func (ss *ServiceSet) GlobalSetEnv(key, value string) {
 		ss.globalEnvIdx[key] = len(ss.globalEnv)
 		ss.globalEnv = append(ss.globalEnv, varStr)
 	}
-	if ss.operatorEnv == nil {
-		ss.operatorEnv = make(map[string]struct{})
+	if operator {
+		if ss.operatorEnv == nil {
+			ss.operatorEnv = make(map[string]struct{})
+		}
+		ss.operatorEnv[key] = struct{}{}
 	}
-	ss.operatorEnv[key] = struct{}{}
 	ss.globalEnvVer++
 	listeners := ss.copyEnvListeners()
 	ss.envMu.Unlock()

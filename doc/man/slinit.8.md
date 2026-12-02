@@ -1265,7 +1265,9 @@ on the console:
     names, states, types and how each service last stopped, with PIDs
     left out. No command line, environment, log or file is given there.
     It closes on anything else. At
-    most 16 connections at once, each closed after 5 seconds. A user
+    most 16 connections at once, 4 of them a user's, each closed after 5
+    seconds or 8 requests; the list is encoded at most every 250 ms,
+    whoever asks. A user
     instance does not open one.
 
 */var/lib/slinit/clock*

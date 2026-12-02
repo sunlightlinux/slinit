@@ -2177,6 +2177,9 @@ func (s *ProcessService) execConditionDoneLocked(preds []Predicate, res []predRe
 		s.markSkippedStartReason(reason)
 		return
 	}
+	// The start goes ahead: wants-mounts-for's warning, as CheckPredicates
+	// gives it on the synchronous path.
+	s.warnWantsMountsFor()
 	if !s.bringUpCheckedLocked() {
 		// As callBringUp does for a BringUp that fails.
 		s.state.Store(StateStopping)
@@ -2198,6 +2201,7 @@ func (s *ProcessService) bringUpCheckedLocked() bool {
 	}
 
 	// Open activation socket before starting the process
+	wasOpen := s.socketFD != nil
 	if err := s.openSocket(); err != nil {
 		s.services.logger.Error("Service '%s': %v", s.serviceName, err)
 		return false
@@ -2205,10 +2209,13 @@ func (s *ProcessService) bringUpCheckedLocked() bool {
 	// socket-set-environment: the socket is there now, so say where, for
 	// what starts after it (the global env listeners hear it, as for
 	// setenv-global; their writes are bounded, as service events are).
-	if s.socketFD != nil {
+	// Once per opening, as systemd runs the socket's ExecStartPost= once
+	// per socket start: a restart that kept the socket open does not undo
+	// an operator's unsetenv-global or setenv-global since.
+	if !wasOpen && s.socketFD != nil {
 		for _, kv := range s.socketOpts.SetEnvironment {
 			k, v, _ := strings.Cut(kv, "=")
-			s.services.GlobalSetEnv(k, v)
+			s.services.ServiceSetGlobalEnv(k, v)
 		}
 	}
 

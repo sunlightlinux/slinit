@@ -21,6 +21,12 @@ func TestServiceOfPID(t *testing.T) {
 		{name: "web", controlGroup: "/system.slice/web", pid: 100},
 		{name: "slice-owner", controlGroup: "/system.slice", pid: 0},
 		{name: "plain", pid: 200},
+		{name: "sshd", controlGroup: "/system.slice/sshd", pid: 400},
+	}
+	whoamiProc(t, proc, 400, 1, "/system.slice/sshd")
+	whoamiProc(t, proc, 401, 400, "/user.slice/session-1") // moved to its session
+	if got, err := serviceOfPID(401, svcs, proc); err == nil {
+		t.Errorf("a session shell under sshd: %q, want no service", got)
 	}
 	whoamiProc(t, proc, 101, 1, "/system.slice/web/worker") // double-forked into web's cgroup
 	whoamiProc(t, proc, 102, 1, "/system.slice/webx")        // a sibling, not web's

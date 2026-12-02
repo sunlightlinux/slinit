@@ -87,9 +87,13 @@ func serviceOfPID(pid int, svcs []svcProcs, procRoot string) (string, error) {
 			return best, nil
 		}
 	}
+	// Only a service without a cgroup of its own can own a process by
+	// descent: one with its own cgroup holds its processes there, and a
+	// descendant outside it was moved out on purpose (an sshd session's
+	// shell, now in the session's scope) and is not the service's.
 	byPID := map[int]string{}
 	for _, s := range svcs {
-		if s.pid > 0 {
+		if s.pid > 0 && (s.controlGroup == "" || s.controlGroup == "/") {
 			byPID[s.pid] = s.name
 		}
 	}

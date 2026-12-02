@@ -131,9 +131,10 @@ func TestReadOnlySocketRefusesOtherCommands(t *testing.T) {
 // PID 1 serves the socket to everyone: connections are capped and each
 // one ends on its own.
 func TestReadOnlySocketBounded(t *testing.T) {
-	orig := roConnLifetime
+	orig, origUID := roConnLifetime, roMaxPerUID
 	roConnLifetime = 300 * time.Millisecond
-	t.Cleanup(func() { roConnLifetime = orig })
+	roMaxPerUID = roMaxConns // the whole cap, from one test uid
+	t.Cleanup(func() { roConnLifetime, roMaxPerUID = orig, origUID })
 	_, _, ro := setupROServer(t)
 
 	var held []net.Conn
@@ -257,5 +258,52 @@ func TestReadOnlySocketListsServices(t *testing.T) {
 		if !seen {
 			t.Errorf("cmd %d: sleeper not listed", cmd)
 		}
+	}
+}
+
+// One user holds at most roMaxPerUID connections: reconnecting in a loop
+// cannot take every slot from the others.
+func TestReadOnlySocketPerUserCap(t *testing.T) {
+	_, _, ro := setupROServer(t)
+	var held []net.Conn
+	for i := 0; i < roMaxPerUID; i++ {
+		c := connectTest(t, ro)
+		held = append(held, c)
+		WritePacket(c, CmdQueryVersion, nil)
+		if rply, _ := readReply(t, c); rply != RplyCPVersion {
+			t.Fatalf("conn %d: reply %d", i, rply)
+		}
+	}
+	extra := connectTest(t, ro)
+	extra.SetReadDeadline(time.Now().Add(2 * time.Second))
+	WritePacket(extra, CmdQueryVersion, nil)
+	if _, _, err := ReadPacket(extra); err == nil {
+		t.Error("a connection past this user's share was served")
+	}
+	extra.Close()
+	for _, c := range held {
+		c.Close()
+	}
+}
+
+// A connection answers at most roMaxRequests requests, then is closed:
+// pipelined list requests cannot keep PID 1 encoding.
+func TestReadOnlySocketRequestCap(t *testing.T) {
+	_, _, ro := setupROServer(t)
+	c := connectTest(t, ro)
+	defer c.Close()
+	for i := 0; i < roMaxRequests+1; i++ {
+		WritePacket(c, CmdQueryVersion, nil)
+	}
+	c.SetReadDeadline(time.Now().Add(2 * time.Second))
+	n := 0
+	for {
+		if _, _, err := ReadPacket(c); err != nil {
+			break
+		}
+		n++
+	}
+	if n != roMaxRequests {
+		t.Errorf("answered %d requests, want %d then closed", n, roMaxRequests)
 	}
 }

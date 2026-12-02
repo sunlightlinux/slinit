@@ -136,6 +136,8 @@ type Server struct {
 	ROSockPath string
 	roListener net.Listener
 	roConns    map[net.Conn]struct{} // guarded by mu
+	roPerUID   map[uint32]int        // read-only connections per peer uid, guarded by mu
+	roList     roListCache
 	roSlots    chan struct{}
 }
 

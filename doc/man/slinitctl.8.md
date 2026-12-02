@@ -386,7 +386,9 @@ the service's process group, systemctl's *\--kill-whom=all*;
     service runs it. **systemctl whoami**. A service with a cgroup of its
     own (*ControlGroup* in **show**) owns every process in it, the
     deepest such cgroup winning; a process outside them belongs to the
-    service whose main process it is or descends from. A *pid* that
+    service whose main process it is or descends from, if that service
+    has no cgroup of its own (one that has keeps its processes there; a
+    descendant moved out, as an sshd session's shell, is not its). A *pid* that
     belongs to no service is an error (exit 1), after the names of the
     others.
 

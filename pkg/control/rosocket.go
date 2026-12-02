@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -50,6 +51,21 @@ func ReadOnlySocketPath(sockPath string) string {
 }
 
 const roMaxConns = 16
+
+// roMaxPerUID: one user may hold at most this many of the roMaxConns
+// connections, so reconnecting in a loop cannot lock the others out.
+var roMaxPerUID = 4 // a variable for the tests
+
+// roMaxRequests: what one connection may ask before it is closed. A
+// slinitctl report asks two or three things; a peer pipelining list
+// requests made PID 1 encode its whole service list under the graph lock
+// for each, as fast as the socket took them.
+const roMaxRequests = 8
+
+// roListTTL: an encoded list is reused for this long, by every peer, so
+// a flood of list requests costs one encode under the graph lock per
+// interval, not one per request.
+const roListTTL = 250 * time.Millisecond
 
 var roConnLifetime = 5 * time.Second
 
@@ -140,6 +156,14 @@ func (s *Server) roAcceptLoop(ln net.Listener, stopCh chan struct{}) {
 			continue
 		}
 		delay = 0
+		uid, uidOK := peerUID(conn)
+		s.mu.Lock()
+		if uidOK && s.roPerUID[uid] >= roMaxPerUID {
+			s.mu.Unlock()
+			conn.Close() // this user holds their share already
+			continue
+		}
+		s.mu.Unlock()
 		select {
 		case s.roSlots <- struct{}{}:
 		default:
@@ -153,6 +177,12 @@ func (s *Server) roAcceptLoop(ln net.Listener, stopCh chan struct{}) {
 			s.roConns = make(map[net.Conn]struct{})
 		}
 		s.roConns[conn] = struct{}{}
+		if uidOK {
+			if s.roPerUID == nil {
+				s.roPerUID = make(map[uint32]int)
+			}
+			s.roPerUID[uid]++
+		}
 		s.mu.Unlock()
 		s.wg.Add(1)
 		go func() {
@@ -161,6 +191,11 @@ func (s *Server) roAcceptLoop(ln net.Listener, stopCh chan struct{}) {
 			serveReadOnly(s, conn)
 			s.mu.Lock()
 			delete(s.roConns, conn)
+			if uidOK {
+				if s.roPerUID[uid]--; s.roPerUID[uid] <= 0 {
+					delete(s.roPerUID, uid)
+				}
+			}
 			s.mu.Unlock()
 			conn.Close()
 		}()
@@ -171,7 +206,7 @@ func (s *Server) roAcceptLoop(ln net.Listener, stopCh chan struct{}) {
 // up, sends anything else, or the connection's lifetime runs out.
 func serveReadOnly(s *Server, conn net.Conn) {
 	_ = conn.SetDeadline(time.Now().Add(roConnLifetime))
-	for {
+	for n := 0; n < roMaxRequests; n++ {
 		cmd, _, err := ReadPacket(conn)
 		if err != nil {
 			return
@@ -189,11 +224,11 @@ func serveReadOnly(s *Server, conn net.Conn) {
 				return
 			}
 		case CmdListServices:
-			if writeReadOnlyList(conn, s, readOnlySvcInfo) != nil {
+			if writeReadOnlyList(conn, s, 0, readOnlySvcInfo) != nil {
 				return
 			}
 		case CmdListServices5:
-			if writeReadOnlyList(conn, s, EncodeSvcInfo5) != nil {
+			if writeReadOnlyList(conn, s, 1, EncodeSvcInfo5) != nil {
 				return
 			}
 		default:
@@ -221,10 +256,32 @@ func readOnlySvcInfo(svc service.Service) []byte {
 	return b
 }
 
+// roListCache keeps the two encoded lists for roListTTL.
+type roListCache struct {
+	mu  sync.Mutex
+	at  [2]time.Time
+	buf [2][]byte
+}
+
 // writeReadOnlyList answers a list command as Connection.writeServiceList
 // does: the entries encoded under the graph lock, one RplySvcInfo each,
-// then RplyListDone, in one write.
-func writeReadOnlyList(conn net.Conn, s *Server, encode func(service.Service) []byte) error {
+// then RplyListDone, in one write. kind (0: CmdListServices, 1: v5)
+// selects the cached encoding, reused for roListTTL.
+func writeReadOnlyList(conn net.Conn, s *Server, kind int, encode func(service.Service) []byte) error {
+	c := &s.roList
+	c.mu.Lock()
+	buf := c.buf[kind]
+	if buf == nil || time.Since(c.at[kind]) > roListTTL {
+		buf = encodeReadOnlyList(s, encode)
+		c.buf[kind], c.at[kind] = buf, time.Now()
+	}
+	c.mu.Unlock()
+	_, err := conn.Write(buf)
+	return err
+}
+
+// encodeReadOnlyList encodes the whole list reply.
+func encodeReadOnlyList(s *Server, encode func(service.Service) []byte) []byte {
 	var buf []byte
 	s.services.WithGraphLock(func() {
 		for _, svc := range s.services.ListServices() {
@@ -235,7 +292,5 @@ func writeReadOnlyList(conn net.Conn, s *Server, encode func(service.Service) []
 			buf = appendPacket(buf, RplySvcInfo, info)
 		}
 	})
-	buf = appendPacket(buf, RplyListDone, nil)
-	_, err := conn.Write(buf)
-	return err
+	return appendPacket(buf, RplyListDone, nil)
 }
