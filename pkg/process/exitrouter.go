@@ -121,6 +121,28 @@ func (r *ExitRouter) Register(pid int) <-chan syscall.WaitStatus {
 	return ch
 }
 
+// RegisterLive is Register for a process the caller knows to be alive
+// after the call returns (it checks, through a pidfd, once registered):
+// one slinit did not fork, adopted by its pid (MAINPID=). A status
+// already held for that pid number can then only be an earlier
+// process's, reaped as an orphan before the number came round again, so
+// it is dropped instead of handed over as this one's exit.
+//
+// ok is false, and nothing registered, when pid already is: a process
+// slinit forked itself and is waiting for (a service's main process, a
+// hook). Such a process is not adopted; its waiter keeps its status.
+func (r *ExitRouter) RegisterLive(pid int) (ch <-chan syscall.WaitStatus, ok bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, taken := r.m[pid]; taken {
+		return nil, false
+	}
+	delete(r.pending, pid) // its pendingOrder ref is now stale, and skipped
+	c := make(chan syscall.WaitStatus, 1)
+	r.m[pid] = c
+	return c, true
+}
+
 // Unregister removes pid from the routing table. Idempotent — safe to
 // call even if Route already consumed the entry.
 func (r *ExitRouter) Unregister(pid int) {

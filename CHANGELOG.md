@@ -109,6 +109,20 @@ verified with `git tag -v`.
   reported too, and a test checks every key systemd defines for both
   sections against the readers (`tools/systemddirectives` writes
   `testdata/systemd-trigger-directives.txt`).
+- **sd_notify `MAINPID=`**: a service names another of its processes as
+  its main process, as with systemd, and slinit follows it: its exit is
+  the service's exit (restart policy included), stop, reload, pause and
+  watchdog signals go to it, and the launcher's own exit is only logged.
+  Accepted only for a running process of the service: in its cgroup when
+  it has one, otherwise a descendant of the main process or in the
+  process group or session slinit launched it in; never PID 1, slinit,
+  or a process slinit started itself. The process is held by a pidfd from
+  before it is checked, so pid reuse cannot redirect a signal. Unlike
+  systemd, a root sender does not lift the rule. A refusal is logged with
+  the sender. A `MAINPID=` queued before the launcher's exit is handled
+  before that exit. Process services (the ones with `$NOTIFY_SOCKET`).
+- **sd_notify `NOTIFYACCESS=`** sets `notify-access` until the service's
+  next start; `slinitctl show` reports the value in force.
 
 ### Fixed
 

@@ -752,6 +752,9 @@ type ServiceRecord struct {
 	// (StatusErrno, StatusBusError), kept like notifyStatus.
 	notifyErrno    atomic.Int32
 	notifyBusError atomic.Value
+	// notifyAccessOverride is NOTIFYACCESS=: the notify-access the
+	// service set for itself, plus one; 0 for none. Cleared on start.
+	notifyAccessOverride atomic.Int32
 
 	// reloadNotify is reload-notify (Type=notify-reload). reloadBegin is
 	// the CLOCK_MONOTONIC time (µs) the last reload-signal went out, and
@@ -1108,6 +1111,17 @@ func (sr *ServiceRecord) OnNotify(msg process.NotifyMessage, fds []*os.File) {
 
 // handleNotify acts on a notify message from an allowed sender.
 func (sr *ServiceRecord) handleNotify(msg process.NotifyMessage, fds []*os.File) {
+	// MAINPID= first, as systemd takes it: a READY=1 in the same message
+	// is then the new main process's (mainpid.go).
+	if msg.HasMainPID {
+		if a, ok := sr.self.(interface{ adoptMainPID(pid, sender int) }); ok {
+			a.adoptMainPID(msg.MainPID, msg.SenderPID)
+		}
+	}
+	// NOTIFYACCESS= governs the messages after this one.
+	if msg.NotifyAccess != "" {
+		sr.overrideNotifyAccess(msg.NotifyAccess)
+	}
 	if sr.reloadNotify.Load() && (msg.Reloading || msg.Ready) {
 		sr.noteReloadNotify(msg)
 	}
@@ -1225,12 +1239,25 @@ func (sr *ServiceRecord) NotifyError() (errno int, busError string) {
 
 // notifySenderAllowed reports whether a notify message from pid counts:
 // it must come from the service's main process, or, unless
-// notify-access = main is set, from a process descended from it (a
+// notify-access = main is in force, from a process descended from it (a
 // shell script's slinit-notify, a daemon's worker). The descent is read
 // from /proc, at most 64 generations up; a process re-parented away from
 // the main process (a double fork) is no longer its descendant.
+// NOTIFYACCESS=none drops every message until the next start.
+//
+// Membership of the process group slinit created for the run, which a
+// MAINPID= target may show instead (inLaunchGroup), does not make a
+// sender: a group can be joined from anywhere in its session, which for
+// a service started without one of its own is slinit's, shared with
+// other services, so another service could join it and speak for this
+// one. A target that joined has only put itself in reach of the
+// signals the group already gets.
 func (sr *ServiceRecord) notifySenderAllowed(pid int) bool {
 	if pid <= 0 {
+		return false
+	}
+	access, set := sr.effectiveNotifyAccess()
+	if set && access == NotifyAccessNone && sr.notifyAccessOverride.Load() != 0 {
 		return false
 	}
 	p, ok := sr.self.(interface{ PID() int })
@@ -1244,16 +1271,38 @@ func (sr *ServiceRecord) notifySenderAllowed(pid int) bool {
 	if pid == main {
 		return true
 	}
-	if sr.notifyAccessSet && sr.notifyAccess == NotifyAccessMain {
+	if set && access == NotifyAccessMain {
 		return false
 	}
-	for i := 0; i < 64 && pid > 1; i++ {
-		pid = parentPID(pid)
-		if pid == main {
-			return true
-		}
+	return isDescendantOf(pid, main)
+}
+
+// effectiveNotifyAccess is the notify-access in force: NOTIFYACCESS=
+// when the service has sent one since it started, else the configured
+// one; set is false when neither says.
+func (sr *ServiceRecord) effectiveNotifyAccess() (access NotifyAccess, set bool) {
+	if o := sr.notifyAccessOverride.Load(); o != 0 {
+		return NotifyAccess(o - 1), true
 	}
-	return false
+	return sr.notifyAccess, sr.notifyAccessSet
+}
+
+// overrideNotifyAccess is NOTIFYACCESS=: the service sets its own
+// notify-access until its next start, as systemd's
+// service_override_notify_access. Taken from any sender notify-access
+// allowed, as there; *none* is then final for the run.
+func (sr *ServiceRecord) overrideNotifyAccess(v string) {
+	n, err := ParseNotifyAccess(v)
+	if err != nil || v == "" {
+		sr.services.logger.Error("Service '%s': NOTIFYACCESS=%q is not main, exec, all or none, ignoring",
+			sr.serviceName, v)
+		return
+	}
+	if old, set := sr.effectiveNotifyAccess(); set && old == n {
+		return
+	}
+	sr.notifyAccessOverride.Store(int32(n) + 1)
+	sr.services.logger.Info("Service '%s': notify-access set to %s by NOTIFYACCESS=", sr.serviceName, n)
 }
 
 // parentPID is pid's parent from /proc/PID/stat, 0 when it cannot be

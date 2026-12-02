@@ -143,9 +143,27 @@ type ProcessService struct {
 
 	// pidPublished mirrors pid for readers that cannot take queueMu —
 	// PID(), and through it the log rotator's GetPID callback and the
-	// status encoders. Written at pid's two assignment sites only; see
-	// PID() for why the bare int read it replaced was a data race.
+	// status encoders. Written at pid's three assignment sites only (the
+	// launch, the exit, and a MAINPID= adoption); see PID() for why the
+	// bare int read it replaced was a data race.
 	pidPublished atomic.Int64
+
+	// MAINPID= (mainpid.go). launchPID and launchExitCh are the process
+	// launched for this run and its exit; adoption, the main process the
+	// service has since named in its place, if any (pid is then that
+	// one's). launchGone: the launched process has exited since.
+	// launchGroup is launchPID while the process group and session
+	// slinit created for the run may be taken as the service's (0
+	// otherwise); atomic, as the notify listener reads it unlocked.
+	launchPID           int
+	launchExitCh        <-chan process.ChildExit
+	adoption            atomic.Pointer[mainAdoption]
+	launchGone          atomic.Bool
+	launchGroup         atomic.Int64
+	lastRejectedMainPID int
+	// mainExitSeen: the monitor has taken the main process's exit as
+	// the service's; a MAINPID= is no longer taken for this run.
+	mainExitSeen bool
 
 	// hookTimeout bounds every hook: pre-start-command,
 	// post-start-command, finish-command, pre-stop-hook,
@@ -1275,7 +1293,7 @@ func (s *ProcessService) watchdogActLocked() {
 		if s.pid > 0 {
 			s.services.logger.Error("Service '%s': watchdog expired, sending %s to process %d",
 				s.serviceName, signalName(sig), s.pid)
-			process.SignalProcess(s.pid, sig, s.Flags.SignalProcessOnly)
+			s.signalMain(sig, s.Flags.SignalProcessOnly)
 		}
 		return
 	}
@@ -1916,9 +1934,10 @@ func (s *ProcessService) PID() int {
 	// exactly that through its GetPID callback, which the multiwriter
 	// test finally exercised.
 	//
-	// The mirror is written at both of s.pid's two assignments and
-	// nowhere else. Keep it that way, or make s.pid itself the atomic
-	// and convert its ~30 in-lock readers.
+	// The mirror is written at each of s.pid's three assignments (the
+	// launch, the exit, a MAINPID= adoption) and nowhere else. Keep it
+	// that way, or make s.pid itself the atomic and convert its ~30
+	// in-lock readers.
 	return int(s.pidPublished.Load())
 }
 
@@ -2560,7 +2579,7 @@ func (s *ProcessService) issueStopLocked() {
 	s.services.logger.Info("Service '%s': sending %s to process %d",
 		s.serviceName, signalName(sig), s.pid)
 
-	err := process.SignalProcess(s.pid, sig, s.Flags.SignalProcessOnly)
+	err := s.signalMain(sig, s.Flags.SignalProcessOnly)
 	if err != nil {
 		s.logStopSignalFailure(err)
 	}
@@ -2599,7 +2618,7 @@ func (s *ProcessService) sendHangupLocked(sig syscall.Signal) {
 	if !s.Record().sendSIGHUP || sig == syscall.SIGHUP {
 		return
 	}
-	if err := process.SignalProcess(s.pid, syscall.SIGHUP, s.Flags.SignalProcessOnly); err != nil &&
+	if err := s.signalMain(syscall.SIGHUP, s.Flags.SignalProcessOnly); err != nil &&
 		!errors.Is(err, syscall.ESRCH) {
 		s.services.logger.Error("Service '%s': SIGHUP after the stop signal failed: %v", s.serviceName, err)
 	}
@@ -2620,7 +2639,7 @@ func (s *ProcessService) resumeForStop() {
 		return
 	}
 	s.paused = false
-	if err := process.SignalProcess(s.pid, syscall.SIGCONT, s.Flags.SignalProcessOnly); err != nil &&
+	if err := s.signalMain(syscall.SIGCONT, s.Flags.SignalProcessOnly); err != nil &&
 		!errors.Is(err, syscall.ESRCH) {
 		s.services.logger.Error("Service '%s': SIGCONT on stop failed: %v", s.serviceName, err)
 	}
@@ -2722,6 +2741,7 @@ func (s *ProcessService) execStopCommand() bool {
 		s.stopPID = 0
 		mainGone := s.mainGoneDuringStop
 		mainPID := s.pid
+		mainTarget := s.mainTarget()
 		if mainGone {
 			// The main process already exited while this command was
 			// running, so its exit could not complete the stop. Do it
@@ -2758,7 +2778,7 @@ func (s *ProcessService) execStopCommand() bool {
 			}
 			s.services.logger.Info("Service '%s': sending %s to the main process (pid %d)",
 				s.serviceName, signalName(sig), mainPID)
-			process.SignalProcess(mainPID, sig, s.Flags.SignalProcessOnly)
+			_ = mainTarget.signal(sig, s.Flags.SignalProcessOnly)
 		}
 	}()
 
@@ -2808,7 +2828,7 @@ func (s *ProcessService) InterruptStart() bool {
 	if s.pid > 0 {
 		s.services.logger.Info("Service '%s': interrupting start (SIGINT to %d)",
 			s.serviceName, s.pid)
-		process.SignalProcess(s.pid, syscall.SIGINT, s.Flags.SignalProcessOnly)
+		s.signalMain(syscall.SIGINT, s.Flags.SignalProcessOnly)
 		// Can't immediately transition; need to wait for process to die
 		s.stopInterruptedStart()
 		return false
@@ -3175,6 +3195,7 @@ func (s *ProcessService) startProcess() error {
 	s.notifyStatus.Store("")
 	s.notifyErrno.Store(0)
 	s.notifyBusError.Store("")
+	s.notifyAccessOverride.Store(0) // NOTIFYACCESS= lasts until the next start
 	s.resetReloadState()
 
 	// Set up output pipe based on log type
@@ -3644,6 +3665,7 @@ func (s *ProcessService) startProcess() error {
 	s.pid = pid
 	s.pidPublished.Store(int64(pid))
 	s.procHandle = process.ProcessHandle{PID: pid, ExitCh: exitCh}
+	s.noteLaunchLocked(pid, exitCh)
 	s.paused = false
 
 	// Create utmp entry if inittab-id or inittab-line is configured
@@ -3753,13 +3775,49 @@ func (s *ProcessService) watchReadyPipe(pipe *os.File, ch chan bool) {
 
 // monitorProcess runs in a goroutine, waiting for the process to exit,
 // readiness notification, or for timers to fire.
+//
+// After a MAINPID= the main process is another one (adoption): the
+// launched process's exit is then only noted, and the adopted one's is
+// the service's. An adoption made while this runs reaches it through
+// timerUpdateCh, which wakes the select to look again.
 func (s *ProcessService) monitorProcess(exitCh <-chan process.ChildExit) {
+	launchCh := exitCh
+	var released *mainAdoption
 	for {
 		timer := s.getTimer()
+		var adopted *mainAdoption
+		var adoptedCh <-chan process.ChildExit
+		if a := s.adoption.Load(); a != nil && a.launchCh == launchCh && a != released {
+			adopted, adoptedCh = a, a.proc.Exit()
+		}
 		select {
 		case exit, ok := <-exitCh:
 			if !ok {
+				if adopted != nil {
+					exitCh = nil
+					continue
+				}
 				return
+			}
+			// A MAINPID= the service sent before this exit is handled
+			// first, as systemd reads its notify socket before reaping.
+			s.syncNotifyBeforeExit()
+			if s.launchExitSuperseded(exit) {
+				exitCh = nil
+				continue
+			}
+			s.handleChildExit(exit)
+			return
+
+		case exit, ok := <-adoptedCh:
+			if !ok {
+				// Released: a later MAINPID= named another process.
+				released = adopted
+				continue
+			}
+			if !s.adoptedExitCurrent(exit) {
+				released = adopted
+				continue
 			}
 			s.handleChildExit(exit)
 			return
@@ -3774,7 +3832,8 @@ func (s *ProcessService) monitorProcess(exitCh <-chan process.ChildExit) {
 			s.handleTimerExpired(timer)
 
 		case <-s.timerUpdateCh:
-			// Timer was armed from outside; re-enter select to pick up new timer channel
+			// Timer was armed from outside, or the main process changed;
+			// re-enter select to pick up the new channels
 			continue
 
 		case <-s.doneCh:
@@ -3937,6 +3996,13 @@ func (s *ProcessService) handleChildExit(exit process.ChildExit) {
 	s.services.queueMu.Lock()
 	flags := s.Flags
 	inittabID, inittabLine := s.inittabID, s.inittabLine
+	// An adopted main process (MAINPID=) leaves the group slinit made
+	// for the launched one: cleaned up as well while that process has
+	// not exited, which keeps its number from naming anyone else's.
+	launchGroup := 0
+	if a := s.adoption.Load(); a != nil && a.proc.PID() == exit.PID && !s.launchGone.Load() {
+		launchGroup = s.launchPID
+	}
 	// The process is gone: its watchdog goes now, before the group kill
 	// below closes the last copy of the pipe's write end and hands the
 	// watcher an EOF it would read as a watchdog failure — counted as a
@@ -3946,6 +4012,9 @@ func (s *ProcessService) handleChildExit(exit process.ChildExit) {
 
 	if !flags.SignalProcessOnly {
 		process.KillProcessGroup(exit.PID)
+		if launchGroup > 0 && launchGroup != exit.PID {
+			process.KillProcessGroup(launchGroup)
+		}
 	}
 
 	// Kill entire cgroup tree to clean up any orphaned processes
@@ -3970,10 +4039,14 @@ func (s *ProcessService) handleChildExit(exit process.ChildExit) {
 		s.exitStatus.ExecStage = uint8(exit.ExecErr.Stage)
 		s.exitStatus.ExecErrno = extractErrno(exit.ExecErr.Err)
 	}
+	if exit.Vanished {
+		s.exitStatus = ExitStatus{Vanished: true}
+	}
 
 	s.pid = 0
 	s.pidPublished.Store(0)
 	s.procHandle.Clear()
+	s.clearAdoptionLocked()
 	// The pause belonged to the process that just exited.
 	s.paused = false
 	// Cancelled unconditionally. Keeping the stop-timeout armed here
@@ -4171,6 +4244,9 @@ func (s *ProcessService) dispatchAfterExitLocked(state ServiceState, exit proces
 		} else if exit.Signaled() {
 			s.services.logger.Error("Service '%s': process killed by %s",
 				s.serviceName, signalName(exit.Status.Signal()))
+		} else if exit.Vanished {
+			s.services.logger.Error("Service '%s': main process %d terminated; its exit status is unknown (it was not slinit's child to reap)",
+				s.serviceName, exit.PID)
 		}
 
 		if s.socketOnDemand {
@@ -4369,7 +4445,7 @@ func (s *ProcessService) handleTimerExpired(timer *time.Timer) {
 			sig, label := s.startTimeoutSignal()
 			s.services.logger.Error("Service '%s': start timeout exceeded, sending %s",
 				s.serviceName, label)
-			process.SignalProcess(s.pid, sig, s.Flags.SignalProcessOnly)
+			s.signalMain(sig, s.Flags.SignalProcessOnly)
 			if s.onDemandListening() {
 				// The service stays up; the exit re-arms the sockets.
 				return
@@ -4391,7 +4467,7 @@ func (s *ProcessService) handleTimerExpired(timer *time.Timer) {
 			if s.pid > 0 {
 				s.services.logger.Error("Service '%s': stop timeout exceeded, sending %s",
 					s.serviceName, label)
-				process.SignalProcess(s.pid, sig, s.Flags.SignalProcessOnly)
+				s.signalMain(sig, s.Flags.SignalProcessOnly)
 			}
 			if s.killsToGroup() {
 				s.killCgroupTree(sig)
@@ -4411,7 +4487,7 @@ func (s *ProcessService) handleTimerExpired(timer *time.Timer) {
 		if s.timeoutAbortSec > 0 && s.pid > 0 {
 			s.services.logger.Error("Service '%s': stop timeout exceeded, sending SIGABRT (timeout-abort-sec=%v)",
 				s.serviceName, s.timeoutAbortSec)
-			process.SignalProcess(s.pid, syscall.SIGABRT, s.Flags.SignalProcessOnly)
+			s.signalMain(syscall.SIGABRT, s.Flags.SignalProcessOnly)
 			s.armTimer(s.timeoutAbortSec, timerAbortTimeout)
 			return
 		}
@@ -4427,7 +4503,7 @@ func (s *ProcessService) handleTimerExpired(timer *time.Timer) {
 		if s.pid > 0 {
 			s.services.logger.Error("Service '%s': stop timeout exceeded, sending %s",
 				s.serviceName, signalName(finalSig))
-			process.SignalProcess(s.pid, finalSig, false) // Always kill group
+			s.signalMain(finalSig, false) // Always kill group
 		}
 		// Kill entire cgroup tree on final-signal escalation, per
 		// kill-mode + kill-all-on-stop option.
@@ -4454,7 +4530,7 @@ func (s *ProcessService) handleTimerExpired(timer *time.Timer) {
 		if s.pid > 0 {
 			s.services.logger.Error("Service '%s': abort timeout exceeded, sending %s",
 				s.serviceName, signalName(finalSig))
-			process.SignalProcess(s.pid, finalSig, false)
+			s.signalMain(finalSig, false)
 		}
 		if s.killsToGroup() {
 			s.killCgroupTree(finalSig)
@@ -4814,7 +4890,7 @@ func (s *ProcessService) signalWithControl(sig syscall.Signal) (run func(), hasP
 	if cmd, ok := s.controlCommands[sigName]; ok && len(cmd) > 0 {
 		return s.prepareControlCommand(sigName, cmd), true, nil
 	}
-	return nil, true, process.SignalProcess(s.pid, sig, s.Flags.SignalProcessOnly)
+	return nil, true, s.signalMain(sig, s.Flags.SignalProcessOnly)
 }
 
 // pause suspends the service process with SIGSTOP, or returns
@@ -4827,7 +4903,7 @@ func (s *ProcessService) pause() (run func(), ok bool) {
 	if cmd, ok := s.controlCommands["STOP"]; ok && len(cmd) > 0 {
 		run = s.prepareControlCommand("STOP", cmd)
 	} else {
-		if err := process.SignalProcess(s.pid, syscall.SIGSTOP, s.Flags.SignalProcessOnly); err != nil {
+		if err := s.signalMain(syscall.SIGSTOP, s.Flags.SignalProcessOnly); err != nil {
 			s.services.logger.Error("Service '%s': SIGSTOP failed: %v", s.serviceName, err)
 			return nil, false
 		}
@@ -4847,7 +4923,7 @@ func (s *ProcessService) resume() (run func(), ok bool) {
 	if cmd, ok := s.controlCommands["CONT"]; ok && len(cmd) > 0 {
 		run = s.prepareControlCommand("CONT", cmd)
 	} else {
-		if err := process.SignalProcess(s.pid, syscall.SIGCONT, s.Flags.SignalProcessOnly); err != nil {
+		if err := s.signalMain(syscall.SIGCONT, s.Flags.SignalProcessOnly); err != nil {
 			s.services.logger.Error("Service '%s': SIGCONT failed: %v", s.serviceName, err)
 			return nil, false
 		}

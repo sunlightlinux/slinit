@@ -672,11 +672,18 @@ type ChildExit struct {
 	// ExecErr is set if the process failed during setup (before exec).
 	// If nil, the process was exec'd successfully and later terminated.
 	ExecErr *ExecError
+
+	// Vanished is set when the process is known to have terminated but
+	// no wait status could be had for it: an adopted main process
+	// (MAINPID=) that was not slinit's child to reap, and was reaped by
+	// its own parent. Status is then meaningless, and Exited and
+	// Signaled both report false rather than read it as "exited 0".
+	Vanished bool
 }
 
 // Exited returns true if the child exited normally.
 func (c ChildExit) Exited() bool {
-	return c.ExecErr == nil && c.Status.Exited()
+	return c.ExecErr == nil && !c.Vanished && c.Status.Exited()
 }
 
 // ExitedClean returns true if the child exited with code 0.
@@ -686,5 +693,5 @@ func (c ChildExit) ExitedClean() bool {
 
 // Signaled returns true if the child was killed by a signal.
 func (c ChildExit) Signaled() bool {
-	return c.ExecErr == nil && c.Status.Signaled()
+	return c.ExecErr == nil && !c.Vanished && c.Status.Signaled()
 }

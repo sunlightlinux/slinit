@@ -1,11 +1,14 @@
 package process
 
 import (
+	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -160,12 +163,14 @@ func (l *NotifySocketListener) readLoop(handler NotifySocketHandler) {
 		}
 		msg := ParseNotifyMessage(bodyBuf[:n])
 		var fds []*os.File
+		var fromSelf bool
 		if oobn > 0 {
 			if cmsgs, err := unix.ParseSocketControlMessage(oobBuf[:oobn]); err == nil {
 				for _, cm := range cmsgs {
 					if cm.Header.Level == unix.SOL_SOCKET && cm.Header.Type == unix.SCM_CREDENTIALS {
 						if cred, err := unix.ParseUnixCredentials(&cm); err == nil {
 							msg.SenderPID = int(cred.Pid)
+							fromSelf = msg.SenderPID == os.Getpid() && string(bodyBuf[:n]) == syncBarrier
 						}
 						continue
 					}
@@ -182,8 +187,63 @@ func (l *NotifySocketListener) readLoop(handler NotifySocketHandler) {
 				}
 			}
 		}
+		if fromSelf {
+			// Sync's barrier: slinit is no process of the service, and
+			// closing the descriptor is the answer.
+			for _, f := range fds {
+				f.Close()
+			}
+			continue
+		}
 		if handler != nil {
 			handler.OnNotify(msg, fds)
 		}
 	}
+}
+
+// syncBarrier is Sync's message. Its X_ key (sd_notify leaves X_ keys
+// to applications) tells it from a BARRIER=1 a test sends as slinit.
+const syncBarrier = "BARRIER=1\nX_SLINIT_SYNC=1"
+
+// Sync waits until the listener has handled every datagram queued on the
+// socket before the call, at most timeout; false when it could not tell.
+// The barrier is sd_notify_barrier's: a BARRIER=1 carrying the write end
+// of a pipe, sent by slinit itself, which the reader closes once it gets
+// to it, after everything queued ahead. A listener stopped meanwhile
+// drops the queue, the descriptor with it, so Sync returns then too.
+func (l *NotifySocketListener) Sync(timeout time.Duration) bool {
+	select {
+	case <-l.stopCh:
+		return false
+	default:
+	}
+	r, w, err := os.Pipe()
+	if err != nil {
+		return false
+	}
+	defer r.Close()
+	sock, err := unix.Socket(unix.AF_UNIX, unix.SOCK_DGRAM|unix.SOCK_CLOEXEC, 0)
+	if err != nil {
+		w.Close()
+		return false
+	}
+	wrc, err := w.SyscallConn()
+	if err == nil {
+		cerr := wrc.Control(func(fd uintptr) {
+			err = unix.Sendmsg(sock, []byte(syncBarrier), unix.UnixRights(int(fd)),
+				&unix.SockaddrUnix{Name: l.path}, unix.MSG_DONTWAIT|unix.MSG_NOSIGNAL)
+		})
+		if err == nil {
+			err = cerr
+		}
+	}
+	unix.Close(sock)
+	w.Close()
+	if err != nil {
+		return false // the socket is gone, or its queue full
+	}
+	_ = r.SetReadDeadline(time.Now().Add(timeout))
+	var b [1]byte
+	_, err = r.Read(b[:])
+	return errors.Is(err, io.EOF)
 }

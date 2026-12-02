@@ -374,8 +374,8 @@ func RenderShow(s Service) string {
 	}
 
 	// --- Notify / MainPID hints ---
-	if sr.notifyAccessSet {
-		p("NotifyAccess", sr.notifyAccess.String())
+	if access, set := sr.effectiveNotifyAccess(); set {
+		p("NotifyAccess", access.String()) // NOTIFYACCESS= included
 	}
 	pb("GuessMainPID", sr.guessMainPID)
 

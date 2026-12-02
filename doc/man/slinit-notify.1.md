@@ -41,7 +41,13 @@ while serve_one; do slinit-notify WATCHDOG=1; done
 
 **--pid**[=*PID*]
 :   **MAINPID=**: the parent's pid by default, or *PID*, *parent* or
-    *self*.
+    *self*. slinit then follows that process as the service's main
+    process (since 4.14.0): a launcher that started its daemon in the
+    background runs `slinit-notify --pid=$! --ready` and may exit. Only
+    a process of the service is accepted; see *doc/sd-notify.md*. Keep
+    the default barrier (no **--no-block**) when the daemon has left the
+    launcher's process group and session: it is known to be the
+    service's only while the launcher lives.
 
 **--booted**
 :   Exit 0 if the system runs systemd, which under slinit it does not:

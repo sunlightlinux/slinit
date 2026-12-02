@@ -4060,10 +4060,12 @@ mounted at `/run/credentials/<name>/`).
     are the same here. The sender is read from the kernel's credentials
     on each message; one from anyone else is dropped. *none* turns
     notification off, so a config that carries **ready-notification**
-    but wants to opt out need not remove it. With a pipe
-    (*pipefd:*, *pipevar:*) only a process holding the write end can
-    write, whatever this says. See *doc/sd-notify.md* for every message
-    and what slinit does with it.
+    but wants to opt out need not remove it. The service can change it
+    while it runs with *NOTIFYACCESS=*, until its next start (since
+    4.14.0). With a pipe (*pipefd:*, *pipevar:*) only a process holding
+    the write end can write, whatever this says. See *doc/sd-notify.md*
+    for every message and what slinit does with it, *MAINPID=* (a new
+    main process) among them.
 
 **open-file**=*PATH*[:*FDNAME*[:*OPTIONS*]]
 :   Pre-open a file at *PATH*, pass its fd to the child via the

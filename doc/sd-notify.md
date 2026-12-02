@@ -17,6 +17,12 @@ credentials on it name the service's main process or, unless
 `slinit-notify`, a worker). Anything else is dropped, descriptors
 attached included. `notify-access = none` turns notification off.
 
+A service can change who may send while it runs with `NOTIFYACCESS=`
+(`main`, `exec`, `all` or `none`), as systemd allows: it applies from the
+next message until the service is started again. `none` is then final for
+that run, since no later message counts. `slinitctl show` reports the
+value in force as `NotifyAccess=`.
+
 A message that arrives while the service's socket is being closed —
 the service has exited and slinit is tearing it down — is dropped, not
 waited for: an `EXTEND_TIMEOUT_USEC=` sent on the way out has nothing
@@ -40,11 +46,69 @@ left to extend.
 | `STOPPING=1` | parsed, no effect: the exit that follows is judged as any exit is | — |
 | `RELOADING=1`, `MONOTONIC_USEC=…` | with `reload-notify` (`Type=notify-reload`): `RELOADING=1` with a timestamp no older than the reload-signal, then `READY=1`, ends the reload `slinitctl reload-signal` waits for; `slinit-notify --reloading` adds the timestamp | 4.6.0 |
 | `READY=0` | ignored | — |
-| `MAINPID=…`, `MAINPIDFD=1`, `MAINPIDFDID=…` | ignored: slinit follows the process it started | — |
-| `NOTIFYACCESS=…` | ignored: `notify-access` is set in the service file | — |
+| `MAINPID=…` | another process of the service becomes its main process: see below | 4.14.0 |
+| `MAINPIDFD=1`, `MAINPIDFDID=…` | ignored; `MAINPID=` in the same message is taken without the pidfd check | — |
+| `NOTIFYACCESS=…` | sets `notify-access` until the next start (see *Who may send*) | 4.14.0 |
 | `FDPOLL=0` | ignored: slinit does not poll stored descriptors | — |
-| `VARLINKERROR=…`, `EXIT_STATUS=…` | ignored | — |
+| `EXIT_STATUS=…` | ignored, as systemd ignores it from a service (it is for a manager telling its container's manager how it ended); the service's exit status is the one its main process exits with | — |
+| `VARLINKERROR=…` | ignored | — |
 | `X_*` | ignored, as systemd does with keys it does not know | — |
+
+## MAINPID=: a new main process
+
+A launcher that forks the daemon and exits tells slinit which process to
+follow with `MAINPID=<pid>`; from then on that process is the service's
+main process. Its exit is the service's exit, judged by the restart
+policy like any other; stop, reload, pause and watchdog signals go to it
+(to its process group too, as before, when it leads its own group or is
+still in the one slinit created for the service; otherwise to it alone);
+`slinitctl status` shows its pid. The launcher's own exit is then only
+logged. A `READY=1` in the same message counts, so a launcher can say
+both at once:
+
+```sh
+mydaemon --foreground &
+slinit-notify --pid=$! --ready     # waits until slinit has read it
+```
+
+Only a process of the service is accepted, since it is the process slinit
+will signal and kill; `MAINPID=` naming anything else is refused and
+logged with the sender's pid. The process named must be
+
+- running: not a zombie, not a thread id, not gone;
+- not PID 1 or slinit, and not a process slinit started and waits for
+  itself (another service's process, a hook) — except the one it
+  launched for the service, to which naming it hands the main process
+  back;
+- in a service with a cgroup of its own (`cgroup`, `slice`), in that
+  cgroup or below it, which is systemd's rule; in one without, a
+  descendant of the current main process, or in the process group or
+  session slinit created when it launched the service.
+
+systemd also accepts a process outside the service when the message was
+sent as root; slinit does not, as most services run as root. The message
+counts while the service is starting or started; during a stop, or while
+one of its hooks runs, it is refused. slinit holds the new process by a
+pidfd from before it checks it, so the checks and everything after are
+about that process, never about another that took its pid number.
+
+Send `MAINPID=` from the launcher, or from a process that stays until
+slinit has read it, as `slinit-notify` does by default and
+`sd_notify_barrier()` provides. A daemon that sends it for itself and
+whose launcher then exits is no longer the main process's descendant,
+and its message is refused as a stranger's if slinit reads it after
+that exit (the process group does not make a sender: it can be joined
+from other services). Likewise, without a cgroup, a daemon that left the
+launcher's process group and session (`setsid()`, a double fork) is the
+service's only as the launcher's descendant, while the launcher lives.
+A `MAINPID=` queued before the launcher exits is handled before its exit
+is, as systemd reads its notify socket before reaping.
+
+slinit as PID 1, or in a container (`-o`), is the subreaper the daemon is
+re-parented to when its launcher exits, so it gets the daemon's exit
+status. Running under another subreaper, the daemon is reaped by that
+one, and the service sees only that it ended: the exit counts as a
+failure (*exit status unknown*), as a `bgprocess` daemon's does.
 
 ## From a shell
 

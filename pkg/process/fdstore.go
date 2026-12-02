@@ -231,7 +231,7 @@ func (s *FDStore) Close() {
 // understands (READY, STATUS, FDSTORE, FDSTOREREMOVE, FDSTOREWIPE,
 // FDNAME, WATCHDOG (=1 and =trigger), WATCHDOG_USEC, STOPPING,
 // EXTEND_TIMEOUT_USEC, RESTART_RESET, ERRNO, BUSERROR, RELOADING,
-// MONOTONIC_USEC). Unknown keys are ignored.
+// MONOTONIC_USEC, MAINPID, NOTIFYACCESS). Unknown keys are ignored.
 type NotifyMessage struct {
 	Ready         bool
 	Stopping      bool
@@ -264,6 +264,14 @@ type NotifyMessage struct {
 	Errno    int
 	HasErrno bool
 	BusError string
+	// MainPID is MAINPID=: the process the service names as its main
+	// process from now on. HasMainPID says it came; MainPID is then -1
+	// when the value is not a pid (a positive decimal number).
+	MainPID    int
+	HasMainPID bool
+	// NotifyAccess is NOTIFYACCESS=, the notify-access the service sets
+	// for itself until its next start; "" when absent.
+	NotifyAccess string
 	// SenderPID is the sending process, from the SCM_CREDENTIALS the
 	// kernel attaches (SO_PASSCRED); 0 when the message carried none.
 	SenderPID int
@@ -319,6 +327,10 @@ func ParseNotifyMessage(body []byte) NotifyMessage {
 			}
 		case "STATUS":
 			m.Status = string(val)
+		case "MAINPID":
+			m.MainPID, m.HasMainPID = parseNotifyPID(string(val)), true
+		case "NOTIFYACCESS":
+			m.NotifyAccess = string(val)
 		case "EXTEND_TIMEOUT_USEC":
 			if us, err := strconv.ParseUint(string(val), 10, 63); err == nil && us <= uint64(math.MaxInt64/int64(time.Microsecond)) {
 				m.ExtendTimeout = time.Duration(us) * time.Microsecond
@@ -326,4 +338,18 @@ func ParseNotifyMessage(body []byte) NotifyMessage {
 		}
 	}
 	return m
+}
+
+// parseNotifyPID reads a MAINPID= value: a positive decimal pid, as
+// systemd's parse_pid, else -1. No sign, no leading zeros or spaces, and
+// at most what a pid_t holds.
+func parseNotifyPID(v string) int {
+	if v == "" || len(v) > 10 || v[0] < '1' || v[0] > '9' {
+		return -1
+	}
+	n, err := strconv.ParseInt(v, 10, 32)
+	if err != nil || n <= 0 {
+		return -1
+	}
+	return int(n)
 }
