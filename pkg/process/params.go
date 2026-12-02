@@ -359,6 +359,11 @@ type ExecParams struct {
 	// process and not something slinit does itself.
 	InetdPath    string
 	SocketAccept bool
+	// SocketMaxConnections and SocketMaxPerSource are slinit-inetd's
+	// --max-concurrent and --max-per-source (socket-max-connections,
+	// socket-max-connections-per-source); 0 keeps the helper's default.
+	SocketMaxConnections int
+	SocketMaxPerSource   int
 
 	// AppArmorLoadProfile, if non-empty, is an absolute path to an
 	// AppArmor profile loaded with `apparmor_parser -r` in the parent

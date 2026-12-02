@@ -146,6 +146,14 @@ func applySystemdSockets(cfg *SystemdConfig, unitDirs []string) []SystemdWarning
 	}
 	if opts.accept {
 		cfg.setMapped("socket-accept", "yes")
+		// The caps apply to slinit-inetd's accept loop; without
+		// Accept=yes they mean nothing to systemd either.
+		if opts.maxConn != "" {
+			cfg.setMapped("socket-max-connections", opts.maxConn)
+		}
+		if opts.maxPerSource != "" && opts.maxPerSource != "0" {
+			cfg.setMapped("socket-max-connections-per-source", opts.maxPerSource)
+		}
 	} else {
 		// With Accept=yes the listeners go to slinit-inetd, which
 		// hands each instance its connection on stdio and no
@@ -233,6 +241,7 @@ type sdSocketOpts struct {
 	passCred, passSec, passPktInfo, keepAlive string
 	rcvbuf, sndbuf, backlog                   string
 	symlinks                                  []string // Symlinks=, from every unit
+	maxConn, maxPerSource                     string   // for Accept=yes only
 }
 
 // sdSocketOptKeys maps the [Socket] settings that become a per-listener
@@ -297,6 +306,8 @@ func (o *sdSocketOpts) merge(n sdSocketOpts, unit string, warns *[]SystemdWarnin
 	pick("SocketUser", &o.uid, n.uid)
 	pick("SocketGroup", &o.gid, n.gid)
 	pick("SocketProtocol", &o.protocol, n.protocol)
+	pick("MaxConnections", &o.maxConn, n.maxConn)
+	pick("MaxConnectionsPerSource", &o.maxPerSource, n.maxPerSource)
 	for _, key := range slices.Sorted(maps.Keys(sdSocketOptKeys)) {
 		k := sdSocketOptKeys[key]
 		pick(key, k.field(o), *k.field(&n))
@@ -317,7 +328,6 @@ type sdSocket struct {
 // own bookkeeping; they are left out without a word.
 var sdSocketIgnored = map[string]bool{
 	"BindIPv6Only": true, "DirectoryMode": true, "RemoveOnStop": true,
-	"MaxConnections": true, "MaxConnectionsPerSource": true,
 	"KeepAliveTimeSec": true, "KeepAliveIntervalSec": true, "KeepAliveProbes": true,
 	"NoDelay": true, "Priority": true,
 	"IPTOS": true, "IPTTL": true, "Mark": true, "TriggerLimitIntervalSec": true,
@@ -421,6 +431,22 @@ func readSystemdSocket(cfg *SystemdConfig, path, name string, unitDirs []string)
 					continue
 				}
 				*f = v
+			case "MaxConnections", "MaxConnectionsPerSource":
+				f := &s.opts.maxConn
+				least := uint64(1)
+				if key == "MaxConnectionsPerSource" {
+					f, least = &s.opts.maxPerSource, 0
+				}
+				if val == "" {
+					*f = ""
+					continue
+				}
+				n, err := strconv.ParseUint(val, 10, 31)
+				if err != nil || n < least {
+					warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("%s: %s=%s left out: want a number from %d to %d", name, key, val, least, math.MaxInt32)})
+					continue
+				}
+				*f = strconv.FormatUint(n, 10)
 			case "Symlinks":
 				if val == "" {
 					s.opts.symlinks = nil // an empty assignment resets the list

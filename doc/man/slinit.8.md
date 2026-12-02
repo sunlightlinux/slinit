@@ -696,7 +696,10 @@ A socket with **Accept=yes** is for a template, *foo@.service*, of
 which systemd starts an instance per connection. When there is no
 *foo.service*, the name *foo* loads that pair: the template's command
 with **socket-accept** = *yes*, run once per connection with the
-connection on its standard input, output and error (*cups-lpd*,
+connection on its standard input, output and error, and the socket's
+**MaxConnections=** and **MaxConnectionsPerSource=** as
+**socket-max-connections** and **socket-max-connections-per-source**
+(since 4.14.0) (*cups-lpd*,
 *polkit-agent-helper*, *xvnc* are such pairs). A template whose socket
 has no listener slinit can open is not loaded.
 

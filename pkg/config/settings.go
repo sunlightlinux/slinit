@@ -155,6 +155,9 @@ var KnownSettings = map[string]OperatorType{
 	"socket-backlog":          OpEquals,
 	"socket-symlinks":         OpEquals | OpPlusEqual,
 
+	"socket-max-connections":            OpEquals,
+	"socket-max-connections-per-source": OpEquals,
+
 	// Chaining
 	"chain-to": OpEquals,
 

@@ -141,3 +141,36 @@ func TestSocketSymlinksParse(t *testing.T) {
 		})
 	}
 }
+
+func TestSocketMaxConnectionsParse(t *testing.T) {
+	const accept = "socket-listen = tcp:127.0.0.1:0\nsocket-accept = yes\n"
+	for _, tc := range []struct {
+		name, body    string
+		total, perSrc int
+		err           string
+	}{
+		{name: "both", body: accept + "socket-max-connections = 10\nsocket-max-connections-per-source = 3\n", total: 10, perSrc: 3},
+		{name: "per-source 0 is no cap", body: accept + "socket-max-connections-per-source = 0\n"},
+		{name: "total 0 refused", body: accept + "socket-max-connections = 0\n", err: "from 1 to"},
+		{name: "negative refused", body: accept + "socket-max-connections-per-source = -1\n", err: "from 0 to"},
+		{name: "without socket-accept", body: "socket-listen = tcp:127.0.0.1:0\nsocket-max-connections = 10\n",
+			err: "need socket-accept"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, err := loadSockSvc(t, tc.body)
+			if tc.err != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.err) {
+					t.Fatalf("err = %v, want one containing %q", err, tc.err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			o := svc.Record().SocketOptions()
+			if o.MaxConnections != tc.total || o.MaxConnectionsPerSource != tc.perSrc {
+				t.Errorf("caps %d/%d, want %d/%d", o.MaxConnections, o.MaxConnectionsPerSource, tc.total, tc.perSrc)
+			}
+		})
+	}
+}

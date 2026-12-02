@@ -89,6 +89,23 @@ func applySocketOption(desc *ServiceDescription, setting, value string, op Opera
 		} else {
 			o.Symlinks = links
 		}
+	case "socket-max-connections", "socket-max-connections-per-source":
+		// slinit-inetd's caps under socket-accept. The total must be
+		// at least 1, as systemd's MaxConnections=; 0 per source means
+		// no per-source cap, as systemd's MaxConnectionsPerSource=.
+		least := uint64(0)
+		if setting == "socket-max-connections" {
+			least = 1
+		}
+		n, err := strconv.ParseUint(strings.TrimSpace(value), 10, 31)
+		if err != nil || n < least {
+			return fmt.Errorf("%s: want a number from %d to %d, not %q", setting, least, math.MaxInt32, value)
+		}
+		if setting == "socket-max-connections" {
+			o.MaxConnections = int(n)
+		} else {
+			o.MaxConnectionsPerSource = int(n)
+		}
 	default:
 		return fmt.Errorf("unknown socket option %q", setting)
 	}
@@ -122,6 +139,12 @@ func validateSocketOptions(desc *ServiceDescription) error {
 		if n != 1 {
 			return fmt.Errorf("socket-symlinks needs exactly one Unix socket-listen to point to, not %d", n)
 		}
+	}
+	if (o.MaxConnections > 0 || o.MaxConnectionsPerSource > 0) && !desc.SocketAccept {
+		// Without socket-accept the service accepts for itself and
+		// slinit counts nothing: the cap could never apply.
+		return fmt.Errorf("socket-max-connections and socket-max-connections-per-source " +
+			"need socket-accept (a service handed its listener accepts for itself)")
 	}
 	return nil
 }

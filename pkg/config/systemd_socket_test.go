@@ -501,3 +501,44 @@ func TestSystemdSocketSymlinks(t *testing.T) {
 		t.Errorf("symlinks without a Unix socket: %q, %v", desc.SocketOpts.Symlinks, warns)
 	}
 }
+
+// MaxConnections= and MaxConnectionsPerSource= become slinit-inetd's
+// caps for an Accept=yes pair; an Accept=no socket drops them without a
+// word, as they mean nothing to systemd there either.
+func TestSystemdSocketMaxConnections(t *testing.T) {
+	root := t.TempDir()
+	units := filepath.Join(root, "units")
+	writeUnit(t, units, "lpd.socket", "[Socket]\nListenStream=515\nAccept=yes\nMaxConnections=10\nMaxConnectionsPerSource=2\n")
+	writeUnit(t, units, "lpd@.service", "[Service]\nExecStart=/usr/lib/cups/daemon/cups-lpd\n")
+	writeUnit(t, units, "bad.socket", "[Socket]\nListenStream=516\nAccept=yes\nMaxConnections=0\nMaxConnectionsPerSource=0\n")
+	writeUnit(t, units, "bad@.service", "[Service]\nExecStart=/bin/bad\n")
+	_, dl, _ := cycleLoader(t, root)
+	desc, _, err := dl.findAndParse("lpd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if desc.SocketOpts.MaxConnections != 10 || desc.SocketOpts.MaxConnectionsPerSource != 2 {
+		t.Errorf("caps %+v", desc.SocketOpts)
+	}
+	desc, _, err = dl.findAndParse("bad")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if desc.SocketOpts.MaxConnections != 0 || desc.SocketOpts.MaxConnectionsPerSource != 0 {
+		t.Errorf("refused or zero caps carried: %+v", desc.SocketOpts)
+	}
+	_, warns, err := ConvertSystemdAcceptUnitIn(filepath.Join(units, "bad@.service"), "bad", []string{units})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !sockWarned(warns, "MaxConnections=0 left out") || sockWarned(warns, "MaxConnectionsPerSource") {
+		t.Errorf("warnings: %v", warns)
+	}
+
+	dir := t.TempDir()
+	writeUnit(t, dir, "foo.socket", "[Socket]\nListenStream=/run/a\nMaxConnections=5\n")
+	desc, warns = sockConvert(t, dir, sockSvc)
+	if desc.SocketOpts.MaxConnections != 0 || sockWarned(warns, "MaxConnections") {
+		t.Errorf("Accept=no: caps %+v, warnings %v", desc.SocketOpts, warns)
+	}
+}

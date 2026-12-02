@@ -42,6 +42,11 @@ type SocketOptions struct {
 	// and removed when it is closed (socket-symlinks). The loader
 	// guarantees one Unix socket-listen to point them at.
 	Symlinks []string
+	// MaxConnections and MaxConnectionsPerSource cap the connections
+	// slinit-inetd serves at once under socket-accept, in all and per
+	// remote address; 0 keeps its defaults (64, no per-source cap).
+	MaxConnections          int
+	MaxConnectionsPerSource int
 }
 
 // SetSocketOptions sets the per-listener socket options.
@@ -54,6 +59,8 @@ func (sr *ServiceRecord) SocketOptions() SocketOptions { return sr.socketOpts }
 // exec parameters.
 func (o *SocketOptions) applySocketParams(params *process.ExecParams) {
 	params.SocketFDNames = o.FDNames
+	params.SocketMaxConnections = o.MaxConnections
+	params.SocketMaxPerSource = o.MaxConnectionsPerSource
 }
 
 // socketOptionError is one option the kernel refused on one listener.
@@ -193,6 +200,12 @@ func (o *SocketOptions) show(p func(k, v string)) {
 	}
 	if len(o.Symlinks) > 0 {
 		p("Symlinks", strings.Join(o.Symlinks, " "))
+	}
+	if o.MaxConnections > 0 {
+		p("MaxConnections", strconv.Itoa(o.MaxConnections))
+	}
+	if o.MaxConnectionsPerSource > 0 {
+		p("MaxConnectionsPerSource", strconv.Itoa(o.MaxConnectionsPerSource))
 	}
 }
 

@@ -157,7 +157,7 @@ func StartProcess(params ExecParams) (int, <-chan ChildExit, error) {
 					"refusing to start it with the listener on stdio instead " +
 					"(install slinit-inetd beside the slinit binary, or in /sbin)")
 		}
-		params.Command = append([]string{params.InetdPath, "--"}, params.Command...)
+		params.Command = append(inetdArgs(params), params.Command...)
 	}
 
 	command := params.Command
@@ -1207,6 +1207,22 @@ func hasPostForkAttrs(p ExecParams) bool {
 func moveAfterFork(p ExecParams) bool {
 	return p.Cloneflags&syscall.CLONE_NEWCGROUP != 0 && p.CgroupPath != "" &&
 		p.SpawnCgroupPath() != p.CgroupPath
+}
+
+// inetdArgs is the slinit-inetd command line that goes before the
+// service's command under socket-accept. The connection caps are passed
+// only when set, so the helper's own defaults (64 concurrent, no
+// per-source cap — systemd's MaxConnections= and
+// MaxConnectionsPerSource= defaults) apply otherwise.
+func inetdArgs(p ExecParams) []string {
+	args := []string{p.InetdPath}
+	if p.SocketMaxConnections > 0 {
+		args = append(args, "--max-concurrent="+strconv.Itoa(p.SocketMaxConnections))
+	}
+	if p.SocketMaxPerSource > 0 {
+		args = append(args, "--max-per-source="+strconv.Itoa(p.SocketMaxPerSource))
+	}
+	return append(args, "--")
 }
 
 // listenFDNames returns the value of LISTEN_FDNAMES for the descriptors

@@ -127,3 +127,23 @@ func TestListenFDNamesMatchTheirDescriptors(t *testing.T) {
 		t.Errorf("LISTEN_FDNAMES=%q, want stored:first:second:config", lines[5])
 	}
 }
+
+// The connection caps reach slinit-inetd as its flags, and only when
+// set, so its own defaults (64, no per-source cap) apply otherwise.
+func TestInetdArgs(t *testing.T) {
+	for _, tc := range []struct {
+		total, perSrc int
+		want          string
+	}{
+		{0, 0, "/sbin/slinit-inetd --"},
+		{10, 0, "/sbin/slinit-inetd --max-concurrent=10 --"},
+		{0, 2, "/sbin/slinit-inetd --max-per-source=2 --"},
+		{10, 2, "/sbin/slinit-inetd --max-concurrent=10 --max-per-source=2 --"},
+	} {
+		got := strings.Join(inetdArgs(ExecParams{InetdPath: "/sbin/slinit-inetd",
+			SocketMaxConnections: tc.total, SocketMaxPerSource: tc.perSrc}), " ")
+		if got != tc.want {
+			t.Errorf("caps %d/%d: %q, want %q", tc.total, tc.perSrc, got, tc.want)
+		}
+	}
+}

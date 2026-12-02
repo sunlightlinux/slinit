@@ -379,6 +379,8 @@ var BuiltinDirectives = []string{
 	"socket-gid",
 	"socket-keepalive",
 	"socket-listen",
+	"socket-max-connections",
+	"socket-max-connections-per-source",
 	"socket-multicast-group",
 	"socket-pass-credentials",
 	"socket-pass-packet-info",

@@ -239,6 +239,12 @@ verified with `git tag -v`.
   elsewhere stays and the failure is logged), and only symlinks that
   still point to the socket are removed. The service needs exactly one
   Unix `socket-listen`; any other number is a load error.
+- **`socket-max-connections` and `socket-max-connections-per-source`**,
+  systemd's `MaxConnections=` and `MaxConnectionsPerSource=`: with
+  `socket-accept`, slinit-inetd's `--max-concurrent` and
+  `--max-per-source` for the service (defaults 64 and no cap, as
+  systemd's). An Accept=yes socket unit carries them. Without
+  `socket-accept` they are a load error.
 
 ## [4.13.0] — 2026-12-01
 

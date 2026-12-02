@@ -59,7 +59,8 @@ path.
     for a reason worth keeping: an unbounded fork per inbound
     connection is a denial of service that costs the whole machine, not
     just the service. Raise it for a genuinely concurrent workload;
-    there is no way to disable it.
+    there is no way to disable it. **socket-max-connections** in
+    **slinit-service**(5) sets it for a service.
 
 **\--max-per-source** *N*
 :   Maximum number of connections from one remote IP address being
@@ -74,7 +75,8 @@ path.
     on every network-facing listener, in particular one reachable from
     untrusted hosts. Clients
     without an IP address, such as those of a **unix:** listener, are
-    not counted.
+    not counted. **socket-max-connections-per-source** in
+    **slinit-service**(5) sets it for a service.
 
 **\--quiet**
 :   Do not log accepted connections. By default each one is logged with

@@ -3150,6 +3150,27 @@ mlockall       = current+future
     Each instance's stderr is the client's socket, which is inetd
     behaviour and worth knowing before using this on a chatty program.
 
+**socket-max-connections**=*N* (since 4.14.0)
+:   With **socket-accept**, the most connections served at once, all
+    listeners together: **slinit-inetd**(8)'s **\--max-concurrent**,
+    and systemd's **MaxConnections=**. *N* is at least 1; the default is
+    64, as systemd's. Unlike systemd, which closes a connection past the
+    cap at once, **slinit-inetd** leaves it waiting in the backlog until
+    a slot frees. Without **socket-accept** it is a load error: a
+    service handed its listener accepts for itself, and nothing would
+    count.
+
+**socket-max-connections-per-source**=*N* (since 4.14.0)
+:   With **socket-accept**, the most connections from one remote IP
+    address served or waiting at once: **slinit-inetd**(8)'s
+    **\--max-per-source**, and systemd's **MaxConnectionsPerSource=**. A
+    connection past it is closed as soon as it is accepted, as systemd
+    closes it. *0*, the default, is no cap, as in systemd; set it below
+    **socket-max-connections** on a listener reachable from untrusted
+    hosts, or one host can hold every slot. Clients of a Unix listener
+    are not counted, where systemd counts them per UID. Without
+    **socket-accept** it is a load error.
+
 **socket-multicast-group**=*address*|*hostname* (since 3.1.6)
 :   Join a multicast group on this service's datagram listeners, after
     bind. This is launchd's **MulticastGroup** key. The common use is a
