@@ -125,60 +125,55 @@ func TestLimitLargerThanMatchCount_systemd1596(t *testing.T) {
 //
 // What does grow with journal size is the explicit file path —
 // --file, --directory, and -b for a past boot — where readJSONLFile is
-// a linear scan keeping the last N, at roughly 13 ms per megabyte. An
+// a linear scan keeping the last N, at roughly 5 ms per megabyte. An
 // operator asking to read a file gets a file read; the .idx companion
 // does not shortcut it, since IdxReader bisects by timestamp and "last
 // N entries of unit X" can be anywhere in the file.
 //
-// This test is a ceiling on that file path, not an endorsement. It is
-// set well above the measured cost so it does not flake on a loaded CI
-// box, and low enough to catch a regression into upstream's territory —
-// if someone makes the tail read super-linear, or drops the early-trim
-// so the whole journal is held in memory, this fails.
+// This test guards that file path against going super-linear, not its
+// absolute speed. An absolute ceiling flaked: 46 ms alone on a 12-core
+// box became 1.2 s under -race and 5.5 s under `go test -race ./...`,
+// with nothing wrong in the code. So it times the same tail read on n
+// and 4n entries (best of three each, to shed scheduler noise) and
+// checks the ratio: linear gives ~4, quadratic ~16. Slowdowns from the
+// race detector or a loaded box scale both sides and cancel out. A
+// dropped early trim is TestTailReadKeepsMemoryFlat's job.
 func TestTailReadDoesNotDegradeToSystemdLatency_systemd2460(t *testing.T) {
 	if testing.Short() {
 		t.Skip("allocates a ~10 MB journal")
 	}
-	const entries = 100000 // ~9.5 MB of JSONL
+	const small, large = 25000, 100000 // ~1.2 MB and ~5 MB of JSONL
 
-	var sb strings.Builder
-	for i := 0; i < entries; i++ {
-		evt := &journal.Event{
-			Msg:  "a fairly typical log line from some service",
-			Unit: "svc",
-			Prio: journal.PriorityInfo,
-			Ts:   int64(i),
+	tailTime := func(n int) time.Duration {
+		data := buildJSONL(t, n)
+		best := time.Duration(1<<63 - 1)
+		for run := 0; run < 3; run++ {
+			start := time.Now()
+			events, err := readJSONLFile(strings.NewReader(data),
+				journal.QueryFilter{MinPriority: -1}, 10)
+			elapsed := time.Since(start)
+			if err != nil {
+				t.Fatalf("readJSONLFile: %v", err)
+			}
+			if len(events) != 10 {
+				t.Fatalf("tail-10 returned %d entries", len(events))
+			}
+			if events[9].Msg == "" {
+				t.Fatal("tail returned empty entries")
+			}
+			best = min(best, elapsed)
 		}
-		line, err := evt.MarshalJSONL()
-		if err != nil {
-			t.Fatalf("MarshalJSONL: %v", err)
-		}
-		sb.Write(line)
-		if !strings.HasSuffix(string(line), "\n") {
-			sb.WriteByte('\n')
-		}
-	}
-	data := sb.String()
-
-	start := time.Now()
-	events, err := readJSONLFile(strings.NewReader(data),
-		journal.QueryFilter{MinPriority: -1}, 10)
-	elapsed := time.Since(start)
-	if err != nil {
-		t.Fatalf("readJSONLFile: %v", err)
-	}
-	if len(events) != 10 {
-		t.Fatalf("tail-10 returned %d entries", len(events))
-	}
-	if events[9].Msg == "" {
-		t.Error("tail returned empty entries")
+		t.Logf("tail-10 of %d entries (%d bytes): best %v", n, len(data), best)
+		return best
 	}
 
-	t.Logf("tail-10 of %d entries (%d bytes) took %v", entries, len(data), elapsed)
-	if elapsed > 5*time.Second {
-		t.Errorf("tail-10 of a %d-byte journal took %v — that is systemd#2460 "+
-			"territory; the scan has stopped being linear or the early trim "+
-			"is gone", len(data), elapsed)
+	tSmall, tLarge := tailTime(small), tailTime(large)
+	ratio := float64(tLarge) / float64(tSmall)
+	t.Logf("4x the entries cost %.1fx the time", ratio)
+	if ratio > 10 {
+		t.Errorf("tail-10 of 4x the entries took %.1fx as long (%v vs %v) — "+
+			"the scan has stopped being linear, which is systemd#2460 "+
+			"territory", ratio, tLarge, tSmall)
 	}
 }
 
