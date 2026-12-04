@@ -1129,7 +1129,6 @@ func sessionRealtime(rec SessionRecord) int64 {
 // restart).
 func loadSessionRecords() []SessionRecord {
 	files, _ := filepath.Glob(filepath.Join(stateRoot, "sessions", "*.json"))
-	sort.Strings(files)
 	out := make([]SessionRecord, 0, len(files))
 	for _, f := range files {
 		var rec SessionRecord
@@ -1137,7 +1136,20 @@ func loadSessionRecords() []SessionRecord {
 			out = append(out, rec)
 		}
 	}
+	// Oldest first, which activeSessionOnSeat relies on to prefer the
+	// newest: ids are "c<N>" from a counter, so a shorter id is an older
+	// one, and the file names' plain order put c10 before c9.
+	sort.Slice(out, func(i, j int) bool { return sessionIDLess(out[i].ID, out[j].ID) })
 	return out
+}
+
+// sessionIDLess orders session ids by creation: by length, then
+// lexically, which for "c<N>" (and bare decimals) is numeric order.
+func sessionIDLess(a, b string) bool {
+	if len(a) != len(b) {
+		return len(a) < len(b)
+	}
+	return a < b
 }
 
 // rewriteCompatAggregates rebuilds /run/systemd/users/<uid> and

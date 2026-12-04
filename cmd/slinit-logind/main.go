@@ -399,7 +399,28 @@ func (m *manager) GetUser(uid uint32) (dbus.ObjectPath, *dbus.Error) {
 	}
 	return userPath(uid), nil
 }
-func (m *manager) GetSeat(id string) (dbus.ObjectPath, *dbus.Error) {
+
+// GetSeat refuses a seat that does not exist and a name that is not a
+// seat name, as GetSession and GetUser do; it used to answer a path for
+// anything. "", "self" and "auto" are the caller's own seat, as in
+// systemd (manager_get_seat_from_creds).
+func (m *manager) GetSeat(sender dbus.Sender, id string) (dbus.ObjectPath, *dbus.Error) {
+	if id == "" || id == "self" || id == "auto" {
+		rec, ok := m.resolveAlias(sender, "self")
+		if !ok {
+			return "/", dbus.NewError("org.freedesktop.login1.NoSessionForPID",
+				[]interface{}{"caller is not part of any session"})
+		}
+		if rec.SeatID == "" {
+			return "/", dbus.NewError("org.freedesktop.login1.NoSuchSeat",
+				[]interface{}{"the caller's session has no seat"})
+		}
+		id = rec.SeatID
+	}
+	if !validSeatName(id) || !fileExists(filepath.Join(stateRoot, "seats", id+".json")) {
+		return "/", dbus.NewError("org.freedesktop.login1.NoSuchSeat",
+			[]interface{}{id})
+	}
 	return seatPath(id), nil
 }
 

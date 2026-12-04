@@ -47,6 +47,8 @@ type sessionDevices struct {
 	// this daemon holds it for the controller (vtcontrol.go).
 	vtnr uint32
 	vt   *os.File
+	// vtuid is the user the VT was given to with it.
+	vtuid uint32
 }
 
 // devNote is a PauseDevice or ResumeDevice signal owed to a controller.
@@ -142,9 +144,28 @@ func closeSessionDevicesLocked(id string) {
 		delete(sd.paused, key)
 	}
 	if sd.vt != nil {
-		restoreVT(sd.vt, sd.vtnr)
+		// A greeter and the session started from it can share a VT,
+		// each holding it for its controller. Only the last holder puts
+		// it back; until then it stays the other session's, which gets
+		// the tty's ownership back if this one had taken it over.
+		if other := vtHolderLocked(id, sd.vtnr); other != nil {
+			_ = other.vt.Chown(int(other.vtuid), -1)
+			_ = sd.vt.Close()
+		} else {
+			restoreVT(sd.vt, sd.vtnr)
+		}
 		sd.vt = nil
 	}
+}
+
+// vtHolderLocked is another session than id holding VT vtnr, or nil.
+func vtHolderLocked(id string, vtnr uint32) *sessionDevices {
+	for other, sd := range devices {
+		if other != id && sd.vt != nil && sd.vtnr == vtnr {
+			return sd
+		}
+	}
+	return nil
 }
 
 // attachVT records the session's VT against its controller and, on a
@@ -167,7 +188,7 @@ func (m *manager) attachVT(id, controller string, vtnr, uid uint32) {
 		fmt.Fprintf(os.Stderr, "slinit-logind: session %s: cannot take tty%d, VT switches will not pause its devices: %v\n", id, vtnr, err)
 		return
 	}
-	sd.vt = f
+	sd.vt, sd.vtuid = f, uid
 	m.dbgf("session %s: holding tty%d for its controller", id, vtnr)
 }
 
