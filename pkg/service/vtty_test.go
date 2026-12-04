@@ -564,3 +564,75 @@ func vttyDir(t *testing.T) string {
 	t.Cleanup(func() { os.RemoveAll(d) })
 	return d
 }
+
+// A wedged client that has also typed more than the service reads: its
+// input forwarder is blocked writing to the master, because the slave's
+// input queue is full, and closing the client's socket does not wake a
+// write to the master. removeClient then waited on the forwarder for
+// good, inside the pump, and the service's output stopped being drained
+// — the freeze vttyWriteDeadline exists to prevent.
+func TestVirtualTTY_WedgedTypingClientDoesNotStallThePump(t *testing.T) {
+	restore := vttyWriteDeadline
+	vttyWriteDeadline = 200 * time.Millisecond
+	defer func() { vttyWriteDeadline = restore }()
+
+	tmpDir := vttyDir(t)
+	vt, slavePath, err := OpenVirtualTTY("wedge-type-svc", 4096, tmpDir)
+	if err != nil {
+		t.Fatalf("OpenVirtualTTY failed: %v", err)
+	}
+	// Close (below) is what finally unblocks the forwarder.
+	defer vt.Close()
+
+	// The service writes to its console and never reads its input. Its
+	// writes carry a deadline so a stalled pump fails the test instead
+	// of hanging it.
+	slave, err := os.OpenFile(slavePath, os.O_WRONLY|syscall.O_NOCTTY, 0)
+	if err != nil {
+		t.Fatalf("open slave failed: %v", err)
+	}
+	defer slave.Close()
+	write := func(b []byte) error {
+		_ = slave.SetWriteDeadline(time.Now().Add(100 * time.Millisecond))
+		_, err := slave.Write(b)
+		return err
+	}
+
+	stuck, err := net.Dial("unix", vt.SocketPath())
+	if err != nil {
+		t.Fatalf("stuck client connect failed: %v", err)
+	}
+	defer stuck.Close()
+	waitForClients(t, vt, 1)
+
+	// Type far more than the pty's input queue holds, never reading.
+	go func() {
+		line := []byte(strings.Repeat("y", 1023) + "\n")
+		for i := 0; i < 1024; i++ {
+			if _, err := stuck.Write(line); err != nil {
+				return
+			}
+		}
+	}()
+	time.Sleep(300 * time.Millisecond)
+
+	// Output until the silent client is dropped.
+	chunk := []byte(strings.Repeat("x", 4095) + "\n")
+	deadline := time.Now().Add(10 * time.Second)
+	for vt.ClientCount() != 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("wedged client never dropped")
+		}
+		_ = write(chunk)
+	}
+
+	// Output produced after the drop must still reach the scrollback.
+	deadline = time.Now().Add(3 * time.Second)
+	for !strings.Contains(string(vt.Scrollback()), "MARKER-AFTER-WEDGE") {
+		if time.Now().After(deadline) {
+			t.Fatal("pump is stalled: output written after the wedged client was dropped never arrived")
+		}
+		_ = write([]byte("MARKER-AFTER-WEDGE\n"))
+		time.Sleep(50 * time.Millisecond)
+	}
+}

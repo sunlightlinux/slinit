@@ -134,6 +134,7 @@ func (ls *loggerSupervisor) supervise() {
 			// instead of ECHILD.
 			waitErr := process.WaitAdhoc(cmd)
 			ls.releaseReaped(cmd)
+			ls.forgetReaped(cmd)
 			if ls.isStopped() {
 				// We killed it on purpose, or it was retired and
 				// read to EOF; nothing to report.
@@ -192,6 +193,30 @@ func (ls *loggerSupervisor) releaseReaped(cmd *exec.Cmd) {
 	pid := cmd.Process.Pid
 	_ = cmd.Process.Release()
 	cmd.Process.Pid = pid
+}
+
+// forgetReaped drops a logger that has been waited for, and sweeps what
+// is left of its process group now, while the group id can still only
+// be its own. Kept in ls.cmd, it was signalled by Stop — kill(-pid,
+// SIGKILL) — whenever Stop came: after a restart-delay, when the next
+// start retired this supervisor, by which time the pid number may
+// belong to an unrelated process group leader, which was killed.
+func (ls *loggerSupervisor) forgetReaped(cmd *exec.Cmd) {
+	ls.mu.Lock()
+	if ls.cmd != cmd || cmd.Process == nil {
+		// Stop has it (and signalled it), or it was never current.
+		ls.mu.Unlock()
+		return
+	}
+	pid := cmd.Process.Pid
+	ls.cmd = nil
+	ls.mu.Unlock()
+	if pid > 1 {
+		// A wrapper's child that inherited the pipe would keep reading
+		// it beside the next logger; the leader was just reaped, so
+		// the number cannot have been reused unless the group is empty.
+		_ = syscall.Kill(-pid, syscall.SIGKILL)
+	}
 }
 
 // current returns the running logger, or nil when none is.
