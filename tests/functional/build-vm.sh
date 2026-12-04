@@ -33,7 +33,7 @@ PACKAGES_URL="${ALPINE_MIRROR}/v${ALPINE_VERSION}/main/${ALPINE_ARCH}"
 # pcre_free_study: symbol not found" and exit 127, which slinit reports
 # as a plain failed start. The 3.23 build does link pcre2, so this pin
 # has to be rechecked against `.PKGINFO` whenever ALPINE_VERSION moves.
-NGINX_PKG="nginx-1.26.3-r5.apk"
+NGINX_PKG="nginx-1.26.3-r6.apk"
 PCRE_PKG="pcre-8.45-r3.apk"
 
 # Headers for building libslinit-mlock.so against musl with the host's
@@ -157,6 +157,26 @@ tar xzf "${ROOTFS_TAR}" -C "${ROOTFS_DIR}"
 # extract straight into the rootfs; the post-install script that would
 # normally create the user and chown the tree never runs, so the next
 # block does that part by hand.
+# Alpine keeps only the newest build of a package in a stable branch, so
+# a rebuild (nginx -r4 -> -r5 -> -r6 so far) removes the pinned file and
+# the fetch 404s; only the Actions cache kept the vm-image job green
+# then, and a fresh checkout could not build the image at all. As in
+# demo/build.sh: a pin that is neither cached nor in the index is
+# swapped for the package's current build, with a warning so the pin
+# can be bumped.
+PKG_INDEX=""
+for var in PCRE_PKG NGINX_PKG; do
+    pinned="${!var}"
+    [ -f "${CACHE_DIR}/${pinned}" ] && continue
+    [ -n "${PKG_INDEX}" ] || PKG_INDEX=$(curl -fsSL "${PACKAGES_URL}/")
+    grep -qF "\"${pinned}\"" <<<"${PKG_INDEX}" && continue
+    name=$(sed -E 's/-[0-9][^-]*-r[0-9]+\.apk$//' <<<"${pinned}")
+    current=$(grep -oE "\"${name}-[0-9][^\"]*-r[0-9]+\.apk\"" <<<"${PKG_INDEX}" | tr -d '"' | sort -V | tail -1 || true)
+    if [ -n "${current}" ]; then
+        echo "  WARNING: ${pinned} is gone from the mirror, using ${current}"
+        printf -v "${var}" '%s' "${current}"
+    fi
+done
 for pkg in "${PCRE_PKG}" "${NGINX_PKG}"; do
     if [ ! -f "${CACHE_DIR}/${pkg}" ]; then
         echo "  Fetching ${pkg}..."
