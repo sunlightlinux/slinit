@@ -1073,7 +1073,9 @@ func checkHardlink(st *unix.Stat_t, path string) error {
 }
 
 func applyDir(e entry, wipe bool) error {
-	pfd, name, err := safepath.MkdirParent(e.path, e.mode&0o777)
+	// Missing parents get 0755, as systemd's mkdir_parents_label(path, 0755):
+	// the line's Mode is for the directory itself.
+	pfd, name, err := safepath.MkdirParent(e.path, 0o755)
 	if err != nil {
 		return err
 	}
