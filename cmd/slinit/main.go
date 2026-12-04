@@ -131,6 +131,7 @@ func main() {
 	// rebooting it. Signals that arrive before the loop starts queue on
 	// this channel and are acted on as soon as it turns.
 	earlySignals := eventloop.SetupEarlySignals()
+	holdFatalSignals(os.Getpid() == 1)
 
 	// Whether our output is a terminal, decided here because the
 	// catch-all logger later points fd 1 at a pipe: asking afterwards
@@ -316,6 +317,17 @@ func main() {
 
 	bootWords := parseArgs(flag.CommandLine, os.Args[1:], os.Getpid() == 1)
 
+	// As the host's PID 1 an exit is a kernel panic ("Attempted to kill
+	// init!"), so an option whose value is only checked below is
+	// reported and ignored there, as scanSysArgs does for the rest. A
+	// container's slinit is PID 1 of its namespace only: exiting ends
+	// the container, which is the loud failure its runtime expects.
+	hostPID1 := os.Getpid() == 1 && !containerMode && !looksLikeContainer(sysOverride)
+
+	if showVersion && hostPID1 {
+		fmt.Fprintf(os.Stderr, "slinit: ignoring --version as PID 1\n")
+		showVersion = false
+	}
 	if showVersion {
 		detected := platform.Detect()
 		if detected == platform.None {
@@ -335,7 +347,9 @@ func main() {
 	if waitFD >= 0 {
 		if err := waitForFDClose(waitFD); err != nil {
 			fmt.Fprintf(os.Stderr, "slinit: --wait-fd %d: %v\n", waitFD, err)
-			os.Exit(1)
+			if !hostPID1 {
+				os.Exit(1)
+			}
 		}
 	}
 
@@ -767,7 +781,10 @@ func main() {
 		parsedRlimits, err = shutdown.ParseBootRlimits(bootRlimits)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "slinit: --rlimits: %v\n", err)
-			exitFlushed(cal, 1)
+			if !hostPID1 {
+				exitFlushed(cal, 1)
+			}
+			parsedRlimits = nil
 		}
 	}
 
@@ -777,7 +794,10 @@ func main() {
 		parsedSecurebits, err = process.ParseSecurebits(managerSecurebits)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "slinit: --securebits: %v\n", err)
-			exitFlushed(cal, 1)
+			if !hostPID1 {
+				exitFlushed(cal, 1)
+			}
+			parsedSecurebits = 0
 		}
 	}
 
@@ -1302,7 +1322,10 @@ func main() {
 			logger.Info("Platform override: %s", detectedPlatform)
 		} else {
 			logger.Error("Invalid --sys value %q (valid: docker, lxc, podman, wsl, xen0, xenu, openvz, vserver, systemd-nspawn, uml, rkt, none)", sysOverride)
-			exitFlushed(cal, 1)
+			if !hostPID1 {
+				exitFlushed(cal, 1)
+			}
+			detectedPlatform = platform.Detect()
 		}
 	} else {
 		detectedPlatform = platform.Detect()
