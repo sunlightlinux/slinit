@@ -36,18 +36,18 @@ func emitSlinitFile(w io.Writer, cfg *immortalConfig, name string) []warning {
 	// file that does not load.
 	if cfg.PidFollow != "" {
 		fmt.Fprintf(w, "type = bgprocess\n")
-		fmt.Fprintf(w, "follow-pid = %s\n", cfg.PidFollow)
+		fmt.Fprintf(w, "follow-pid = %s\n", dollar(cfg.PidFollow))
 	} else {
 		fmt.Fprintf(w, "type = process\n")
 		cmdLine, cmdWarn := absoluteCommand(cfg.Cmd)
-		fmt.Fprintf(w, "command = %s\n", cmdLine)
+		fmt.Fprintf(w, "command = %s\n", dollar(cmdLine))
 		if cmdWarn != nil {
 			warns = append(warns, *cmdWarn)
 		}
 	}
 
 	if cfg.Cwd != "" {
-		fmt.Fprintf(w, "working-dir = %s\n", cfg.Cwd)
+		fmt.Fprintf(w, "working-dir = %s\n", dollar(cfg.Cwd))
 	}
 	if cfg.User != "" {
 		fmt.Fprintf(w, "run-as = %s\n", cfg.User)
@@ -114,7 +114,7 @@ func emitSlinitFile(w io.Writer, cfg *immortalConfig, name string) []warning {
 	}
 
 	if cfg.RequireCmd != "" {
-		fmt.Fprintf(w, "exec-condition = %s\n", cfg.RequireCmd)
+		fmt.Fprintf(w, "exec-condition = %s\n", dollar(cfg.RequireCmd))
 		warns = append(warns, warning{"NOTE",
 			"require_cmd became exec-condition, which SKIPS the service when the " +
 				"command fails. Use assert-exec-condition to fail the start instead, " +
@@ -125,7 +125,7 @@ func emitSlinitFile(w io.Writer, cfg *immortalConfig, name string) []warning {
 	// finish-command gets the exit code and the wait status, so the
 	// script keeps working and gains a second argument.
 	if cfg.PostExit != "" {
-		fmt.Fprintf(w, "finish-command = %s\n", cfg.PostExit)
+		fmt.Fprintf(w, "finish-command = %s\n", dollar(cfg.PostExit))
 		warns = append(warns, warning{"NOTE",
 			"post_exit became finish-command. immortal passes it the exit code; " +
 				"slinit passes the exit code AND the wait status, so an existing " +
@@ -141,10 +141,10 @@ func emitLogging(w io.Writer, cfg *immortalConfig) []warning {
 	var warns []warning
 
 	if cfg.Log.File != "" {
-		fmt.Fprintf(w, "logfile = %s\n", cfg.Log.File)
+		fmt.Fprintf(w, "logfile = %s\n", dollar(cfg.Log.File))
 	}
 	if cfg.Logger != "" {
-		fmt.Fprintf(w, "output-logger = %s\n", cfg.Logger)
+		fmt.Fprintf(w, "output-logger = %s\n", dollar(cfg.Logger))
 	}
 	// immortal writes to the file and the logger at the same time
 	// through a multiwriter; slinit does too when both are named.
@@ -155,7 +155,7 @@ func emitLogging(w io.Writer, cfg *immortalConfig) []warning {
 	}
 
 	if cfg.Stderr.File != "" {
-		fmt.Fprintf(w, "stderr-logfile = %s\n", cfg.Stderr.File)
+		fmt.Fprintf(w, "stderr-logfile = %s\n", dollar(cfg.Stderr.File))
 	}
 
 	// Rotation. immortal keeps a separate set of knobs per stream;
@@ -276,10 +276,17 @@ func absoluteCommand(cmd string) (string, *warning) {
 				"this service will not start until the path is made absolute.",
 			fields[0])}
 	}
-	fields[0] = resolved
-	return strings.Join(fields, " "), &warning{"NOTE", fmt.Sprintf(
+	// Only the first word is replaced: re-joining the fields would also
+	// squeeze the spaces inside a quoted argument.
+	cmd = strings.Replace(cmd, fields[0], resolved, 1)
+	return cmd, &warning{"NOTE", fmt.Sprintf(
 		"command %q resolved to %s. immortal searches PATH and slinit does not, so "+
 			"the absolute path was written in. It was looked up on the converting "+
 			"machine — check it exists at that path on the target.",
-		strings.Fields(cmd)[0], resolved)}
+		fields[0], resolved)}
 }
+
+// dollar escapes the dollar signs in a value, which slinit would expand
+// from its own environment when it loads the file. immortal does no
+// expansion, so a `$HOME` in its config is for the program it runs.
+func dollar(s string) string { return strings.ReplaceAll(s, "$", "$$") }

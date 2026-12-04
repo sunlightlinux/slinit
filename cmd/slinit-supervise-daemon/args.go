@@ -23,6 +23,7 @@ func parseArgs(args []string) (Options, error) {
 	}
 
 	positional := []string{}
+	args = append([]string(nil), args...) // bundled flags are spliced in below
 	i := 0
 	need := func(name, attached string) (string, error) {
 		if attached != "" {
@@ -53,8 +54,13 @@ func parseArgs(args []string) (Options, error) {
 				name = name[:eq]
 			}
 		} else if len(name) > 2 {
-			// Short flag with attached value: -N10, -x/bin/foo.
-			attached = name[2:]
+			if strings.IndexByte("sxpugdrNkIe012DPmRaA", name[1]) >= 0 {
+				// Short flag with attached value: -N10, -x/bin/foo.
+				attached = name[2:]
+			} else {
+				// getopt bundling: "-Sv" is "-S -v".
+				args = append(args[:i+1], append([]string{"-" + name[2:]}, args[i+1:]...)...)
+			}
 			name = name[:2]
 		}
 

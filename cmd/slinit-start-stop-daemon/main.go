@@ -112,6 +112,7 @@ func parseArgs(args []string) (Options, []string, error) {
 	var opts Options
 	opts.Signal = syscall.SIGTERM
 	var rest []string
+	args = append([]string(nil), args...) // bundled flags are spliced in below
 
 	i := 0
 	// need is a small helper that pulls the value for a flag whose
@@ -147,7 +148,13 @@ func parseArgs(args []string) (Options, []string, error) {
 				name = name[:eq]
 			}
 		} else if len(name) > 2 {
-			attached = name[2:]
+			if shortTakesValue(name[1]) {
+				attached = name[2:]
+			} else {
+				// getopt bundling: "-Sq" is "-S -q". The rest of the
+				// cluster is parsed as the next argument.
+				args = append(args[:i+1], append([]string{"-" + name[2:]}, args[i+1:]...)...)
+			}
 			name = name[:2]
 		}
 
@@ -379,6 +386,12 @@ func parseArgs(args []string) (Options, []string, error) {
 		}
 	}
 	return opts, rest, nil
+}
+
+// shortTakesValue reports whether the short option c takes an argument, so
+// the rest of a "-xVALUE" cluster is its value rather than more flags.
+func shortTakesValue(c byte) bool {
+	return strings.IndexByte("xapnucgdrNk012eIsRw34", c) >= 0
 }
 
 func parseIONice(s string) (int, int, error) {
