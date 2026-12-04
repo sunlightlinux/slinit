@@ -24,6 +24,96 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+### Fixed
+
+Found in one pass over the tree (2026-12-04), each with a test that
+failed before.
+
+**PID 1 and shutdown**
+
+- `kill -ABRT 1` ended PID 1, a kernel panic, and so did a sent SIGSYS,
+  SIGTRAP, SIGSTKFLT, SIGSEGV, SIGBUS, SIGFPE or SIGILL: Go's default
+  for them is to crash, and its runtime has a handler for every signal,
+  so the kernel delivers them to init. PID 1 claims them now.
+- A bad value for `--rlimits`, `--securebits`, `--sys`, `--wait-fd`, or
+  `--version` on init's command line made PID 1 exit. The host's PID 1
+  reports and ignores it.
+- A terminal stopped with Ctrl-S held the shutdown message, and with it
+  PID 1 before `reboot(2)`, for ever: any logged-in user could keep the
+  machine from rebooting.
+- A user holding a read lock on `/run/utmp` stalled a shutdown by 10 s
+  per logged-in session. The logout records get 5 s in all.
+- The shutdown hook and the system-shutdown scripts started with SIGHUP,
+  SIGINT and SIGTERM ignored, so `trap` and `timeout` did nothing in
+  them. They start with the defaults.
+- Cancelling a scheduled shutdown as its timer fired said "cancelled"
+  and shut down.
+- A soft reboot lost its snapshot when the old command line spelled
+  `--run-mode remount` (or `-run-mode=`) rather than `--run-mode=`.
+- `reboot -f` and `slinit-shutdown -f` never returned when the reboot
+  syscall was refused.
+
+**Services**
+
+- `slinitctl stop --force` restarted a `restart = yes` service instead
+  of stopping it.
+- Five ways a dependency graph stayed STARTING or STOPPING for good:
+  a dependent in its restart delay when its dependency is stopped; a
+  service started again while it was starting; a milestone dependency
+  not reached yet; two overlapping restarts on a chain; a release put
+  off by a start pin (shutdown then waited its whole timeout).
+- An output-logger command that had exited was sent SIGKILL by pid
+  after the restart delay, killing whichever service had got that pid.
+- A suspended `slinitctl attach` that had pasted input froze the
+  service's output until the service was stopped.
+- Pruning the rotated files of logfile `app` deleted another service's
+  `app.log`. `logfile-rotate-time` no longer rotates an empty file,
+  which with `log-max-files` pushed out real history.
+
+**Journal**
+
+- One log line over 64 kB cut every `slinit-journalctl` query and
+  follow session short; the message is cut to fit a packet.
+- `slinit-journalctl -f` lost what was logged while it received the
+  backlog.
+- A message of `<` characters made a JSONL journal line longer than the
+  reader accepts, hiding the rest of that file (`--format=jsonl` only).
+- `--vacuum-time` and `--vacuum-size` overflowed silently.
+
+**logind**
+
+- From the tenth session on (`c10`), a greeter sharing the VT counted
+  as the active session: the user lost power actions, VT switching and
+  the seat's devices.
+- A VT held by two sessions was reset to text mode when the first one
+  let go.
+- `GetSeat` answered a path for any name; `""`, `self` and `auto` are
+  the caller's seat.
+
+**Unit files and settings**
+
+- Keys under a section systemd would ignore (`[X-Vendor]`, `[Foo-Bar]`)
+  were applied to the section before it.
+- `${VAR-default}` was empty when the default held a colon.
+- `WorkingDirectory=-/path` kept its `-`; an empty `SocketMode=`,
+  `SocketUser=` or `SocketGroup=` did not reset; a timer span over
+  292 years became "at once".
+
+**Tools**
+
+- `slinit-start-stop-daemon` and `slinit-supervise-daemon` dropped
+  bundled short flags (`-Sq`, `-Ko`, `-qS`).
+- `slinit-tmpfiles` `d`/`D` created missing parents with the line's
+  mode instead of 0755.
+- `slinit-immortal-convert` let slinit expand `$` at load, and squeezed
+  spaces inside quoted arguments.
+
+**Tests**
+
+- The functional VM image could not be built from a fresh checkout:
+  Alpine had replaced the pinned `nginx-1.26.3-r5`. The pin is bumped
+  and a dead pin now falls back to the current build with a warning.
+
 ## [4.14.0] — 2026-12-02
 
 **systemd and elogind parity, and four PID-1 fixes.** systemd's `.path`
