@@ -436,11 +436,10 @@ func (vt *VirtualTTY) addClient(conn net.Conn) {
 		done: make(chan struct{}),
 	}
 	// Start input forwarding (client → master) before the client becomes
-	// visible. removeClient waits on done, which only the forwarder
-	// closes: started after the scrollback write, a client dropped before
-	// then — its scrollback write timing out here, or the pump's live
-	// write to it failing first — left removeClient waiting forever, and
-	// with it the accept loop or the pump and then Close.
+	// visible. Close waits on done, which only the forwarder closes:
+	// started after the scrollback write, a client dropped before then
+	// had no forwarder to close it, and the wait never ended.
+	// (removeClient waited on it too, until that froze the pump.)
 	go vt.forwardInput(c)
 	vt.clients[id] = c
 
@@ -469,8 +468,14 @@ func (vt *VirtualTTY) removeClient(id int) {
 	delete(vt.clients, id)
 	vt.mu.Unlock()
 
+	// Not waited for: the forwarder may be blocked writing the client's
+	// typed input to the master, when the service does not read its
+	// console, and closing the socket does not wake that write. This runs
+	// on the pump and the accept loop, so waiting froze the service's
+	// output for as long as the service lived. The forwarder ends when
+	// its write completes or fails — at the latest when Close closes the
+	// master, which, being in the poller, interrupts it.
 	c.conn.Close()
-	<-c.done
 }
 
 // forwardInput reads from client and writes to PTY master.
