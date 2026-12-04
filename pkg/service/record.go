@@ -3751,26 +3751,46 @@ func (sr *ServiceRecord) Unpin() {
 				// (e.g. StopAllServices calls processQueuesLocked,
 				// handleUnpinService calls ProcessQueues).
 			}
-		} else if st == StateStopped && sr.requiredBy == 0 && sr.countedActive && !sr.restartPending {
+		} else {
 			// Pinned while STOPPING (a `start --pin` that could not
 			// interrupt the stop), it stopped with the pin up: the
 			// release its activation made was put off by the pin, so
 			// it is still counted active, and may hold its
 			// dependencies. Settle it now.
-			for _, dep := range sr.dependsOn {
-				if dep.HoldingAcq {
-					sr.propRelease = true
-					sr.services.AddPropQueue(sr.self)
-					break
-				}
-			}
-			sr.countedActive = false
-			sr.services.ServiceInactive(sr.self)
+			sr.settleUnpinnedStopped()
 		}
 	}
 	if sr.pinnedStopped {
 		sr.pinnedStopped = false
 	}
+}
+
+// settleUnpinnedStopped settles a STOPPED service whose last start pin
+// has just gone: a release that reached 0 while it was pinned returned
+// early (Release), so it may still be counted active and hold its
+// dependencies. Every door that drops a start pin must call this —
+// Unpin, the dept-pin recompute in DoPropagation, failedToStart.
+func (sr *ServiceRecord) settleUnpinnedStopped() {
+	if sr.IsStartPinned() || sr.state.Load() != StateStopped || sr.requiredBy != 0 {
+		return
+	}
+	if sr.restartPending {
+		// Nothing wants the restart the pin kept waiting.
+		sr.abandonPendingRestart()
+		return
+	}
+	if !sr.countedActive {
+		return
+	}
+	for _, dep := range sr.dependsOn {
+		if dep.HoldingAcq {
+			sr.propRelease = true
+			sr.services.AddPropQueue(sr.self)
+			break
+		}
+	}
+	sr.countedActive = false
+	sr.services.ServiceInactive(sr.self)
 }
 
 // unpinDependencies has the dependencies this service's start pin
@@ -4039,6 +4059,8 @@ func (sr *ServiceRecord) DoPropagation() {
 				if st := sr.state.Load(); (sr.desired.Load() == StateStopped || sr.forceStop) &&
 					(st == StateStarted || st == StateStarting) {
 					sr.doStop(false)
+				} else {
+					sr.settleUnpinnedStopped()
 				}
 			}
 		}
@@ -4103,6 +4125,7 @@ func (sr *ServiceRecord) notifyListeners(event ServiceEvent) {
 
 func (sr *ServiceRecord) doStart() {
 	wasActive := sr.state.Load() != StateStopped
+	wasDesired := sr.desired.Load()
 
 	sr.desired.Store(StateStarted)
 
@@ -4136,6 +4159,19 @@ func (sr *ServiceRecord) doStart() {
 
 	if wasActive {
 		if sr.state.Load() != StateStopping {
+			// STARTING with a stop put off until the start completes
+			// (CanInterruptStart said no): the release that stop made
+			// may already have let go of the dependencies. Take them
+			// back, as a start from STOPPED does; left alone, the start
+			// completed holding nothing, and a hard dependency waiting
+			// for this dependent to stop stayed STOPPING for good.
+			if sr.state.Load() == StateStarting && wasDesired == StateStopped {
+				sr.propRequire = !sr.propRelease
+				sr.propRelease = false
+				if sr.propRequire {
+					sr.services.AddPropQueue(sr.self)
+				}
+			}
 			return
 		}
 		if !sr.CanInterruptStop() {
@@ -4231,6 +4267,17 @@ func (sr *ServiceRecord) startCheckDependencies() bool {
 			dep.WaitingOn = true
 			allStarted = false
 		}
+		// A dependency STOPPING and waiting for its dependents may have
+		// been waiting for this one: STARTING and waiting for its
+		// dependencies now, this service counts as stopped to it
+		// (IsFundamentallyStopped), but only a dependentStopped would
+		// have told it so, and a stop taken back by a start (doStart)
+		// never calls Stopped. Let it look again; left alone, a
+		// dependency that cannot take its own stop back (the stop half
+		// of a restart) waited for good, and this start with it.
+		if dr := to.Record(); dr.state.Load() == StateStopping && dr.waitingForDeps {
+			sr.services.AddTransitionQueue(to)
+		}
 		// A hard dependency this start neither holds nor is about to
 		// require (propRequire) would be waited on with nothing to start
 		// it, for good. Two ways to get there: a restart coming back
@@ -4243,7 +4290,10 @@ func (sr *ServiceRecord) startCheckDependencies() bool {
 		// stopped or marked it down) fails this start, as the
 		// dependents already STARTING are failed then; one that was only
 		// let go of is required again.
-		if (dep.DepType == DepRegular || dep.DepType == DepPreparedBy) &&
+		// A milestone not reached yet is as hard as a regular
+		// dependency (IsHard) and is waited on above just the same.
+		if (dep.DepType == DepRegular || dep.DepType == DepPreparedBy ||
+			(dep.DepType == DepMilestone && dep.WaitingOn)) &&
 			!dep.HoldingAcq && !sr.propRequire {
 			dr := to.Record()
 			if dr.state.Load() == StateStopped && dr.desired.Load() == StateStopped &&
@@ -4483,6 +4533,34 @@ func (sr *ServiceRecord) Started() {
 
 	if sr.forceStop || sr.desired.Load() == StateStopped {
 		sr.doStop(false)
+		return
+	}
+	// A hard dependency that went down while this start could not be
+	// interrupted, and is waiting in STOPPING for this dependent to stop:
+	// staying up would hold it there for good, and this service would run
+	// without it. Do what stopDependents would have done had this start
+	// been interruptible: restart with a dependency that is restarting,
+	// stop with one that is stopping for good.
+	for _, dep := range sr.dependsOn {
+		if !dep.IsHard() {
+			continue
+		}
+		dr := dep.To.Record()
+		if dr.state.Load() != StateStopping || !dr.waitingForDeps {
+			continue
+		}
+		if dr.desired.Load() == StateStarted {
+			sr.stopReason = ReasonDepRestart
+			sr.doStop(true)
+		} else {
+			sr.stopReason = ReasonNormal
+			sr.desired.Store(StateStopped)
+			if sr.startExplicit {
+				sr.startExplicit = false
+				sr.Release(false)
+			}
+			sr.doStop(false)
+		}
 		return
 	}
 	// Staying up: a restart whose stop was put off by this start (the
@@ -4904,6 +4982,7 @@ func (sr *ServiceRecord) failedToStart(depFailed bool, immediateStop bool) {
 		if !sr.deptPinnedStarted {
 			sr.unpinDependencies()
 		}
+		sr.settleUnpinnedStopped()
 	}
 
 	if immediateStop {
@@ -5201,7 +5280,16 @@ func (sr *ServiceRecord) stopDependents(forRestart bool, restartDeps bool) bool 
 				}
 			}
 
-			if dept.From.Record().state.Load() != StateStopped {
+			if depFrom.state.Load() == StateStopped && depFrom.restartPending {
+				// Parked on its restart delay, still holding this
+				// service: a stop of this service is the stop of its
+				// restart too. Left wanting to start, it came back
+				// when the delay ran out and waited for good on this
+				// service, STOPPED and held by it.
+				if sr.desired.Load() == StateStopped {
+					depFrom.abandonPendingRestart()
+				}
+			} else if dept.From.Record().state.Load() != StateStopped {
 				if sr.desired.Load() == StateStopped {
 					if depFrom.desired.Load() != StateStopped {
 						depFrom.desired.Store(StateStopped)

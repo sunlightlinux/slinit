@@ -604,9 +604,15 @@ func (ss *ServiceSet) StopService(svc Service) {
 }
 
 // ForceStopService force-stops a service and all its dependents.
+//
+// The stop comes first, as in dinit's control.cc (stop(true) then
+// forced_stop()): it drops the explicit activation and sets the desired
+// state to STOPPED. ForcedStop alone left both, so a restart = yes
+// service, or one a dependent held, was restarted rather than stopped.
 func (ss *ServiceSet) ForceStopService(svc Service) {
 	ss.queueMu.Lock()
 	defer ss.queueMu.Unlock()
+	svc.Stop(true)
 	svc.Record().ForcedStop()
 	ss.propagateStop(svc)
 	ss.processQueuesLocked()
