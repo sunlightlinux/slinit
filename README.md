@@ -23,7 +23,7 @@ features layered in from [runit](http://smarden.org/runit/),
 [s6-linux-init](https://skarnet.org/software/s6-linux-init/),
 [OpenRC](https://github.com/OpenRC/openrc),
 [upstart](https://code.launchpad.net/upstart),
-[finit](https://github.com/troglobit/finit),
+[finit](https://github.com/finit-project/finit),
 [launchd](https://github.com/apple-oss-distributions/launchd),
 [immortal](https://github.com/immortal/immortal),
 sysvinit and the service-manager
