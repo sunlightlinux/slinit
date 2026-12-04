@@ -178,6 +178,20 @@ func (s *Server) roAcceptLoop(ln net.Listener, stopCh chan struct{}) {
 			continue
 		}
 		s.mu.Lock()
+		// Stop closes stopCh, then the listener, then the connections it
+		// finds in roConns. One accepted just before the listener closed
+		// was registered after that sweep, was closed by nobody, and Stop
+		// waited out its whole lifetime in wg.Wait. Checked under the
+		// lock the sweep takes: either the sweep sees this connection, or
+		// this sees the stop.
+		select {
+		case <-stopCh:
+			s.mu.Unlock()
+			<-s.roSlots
+			conn.Close()
+			return
+		default:
+		}
 		if s.roConns == nil {
 			s.roConns = make(map[net.Conn]struct{})
 		}

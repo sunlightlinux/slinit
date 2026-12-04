@@ -52,6 +52,9 @@ failed before.
   `--run-mode remount` (or `-run-mode=`) rather than `--run-mode=`.
 - `reboot -f` and `slinit-shutdown -f` never returned when the reboot
   syscall was refused.
+- Stopping the control server could wait 5 s on a read-only-socket
+  connection accepted just as it stopped (also why
+  `TestReadOnlySocketStop` failed now and then).
 
 **Services**
 
