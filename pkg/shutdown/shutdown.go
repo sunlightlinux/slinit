@@ -124,6 +124,31 @@ func flushQueuedUtmp(logger *logging.Logger) {
 	}
 }
 
+// writeShutdownRecords closes every login session in utmp and wtmp and
+// appends the shutdown record, waiting at most utmpFlushTimeout for it.
+// Both files are readable by every local user, and a reader may hold a
+// shared lock on them: glibc then waits 10 s for the write lock, per
+// record, so one session after another the shutdown stood still - before
+// the kill-all that would have ended the reader. The records are worth
+// less than the shutdown; the write is left behind.
+func writeShutdownRecords(logger *logging.Logger) {
+	done := make(chan int, 1)
+	logout, logShutdown := logoutAllUsersFunc, logShutdownFunc
+	go func() {
+		n := logout()
+		logShutdown()
+		done <- n
+	}()
+	select {
+	case n := <-done:
+		if n > 0 {
+			logger.Info("Logged out %d active session(s)", n)
+		}
+	case <-time.After(utmpFlushTimeout):
+		logger.Warn("utmp/wtmp shutdown records not written after %v; going on without them", utmpFlushTimeout)
+	}
+}
+
 // rebootDelay is finit-parity for the `reboot-delay = N` global
 // option: an operator-configurable pause after the shutdown-hook
 // completes but before the kernel reboot syscall fires. Zero
@@ -287,7 +312,7 @@ func Execute(shutdownType service.ShutdownType, logger *logging.Logger) {
 	// the SIGKILL sweep and never reaches the reboot syscall. PID 1 has no
 	// controlling tty so this is a no-op there; running it unconditionally
 	// keeps the two entry paths symmetric.
-	signal.Ignore(syscall.SIGHUP, syscall.SIGTERM, syscall.SIGINT, syscall.SIGPIPE)
+	holdShutdownSignals()
 
 	logger.Notice("Executing shutdown: %s", shutdownType)
 
@@ -322,10 +347,7 @@ func Execute(shutdownType service.ShutdownType, logger *logging.Logger) {
 	// Gated by wtmpEnabled (systemd's -d / --no-wtmp on reboot(8)).
 	flushQueuedUtmp(logger)
 	if wtmpEnabled {
-		if n := logoutAllUsersFunc(); n > 0 {
-			logger.Info("Logged out %d active session(s)", n)
-		}
-		logShutdownFunc()
+		writeShutdownRecords(logger)
 	}
 
 	// Kill all remaining processes
@@ -438,6 +460,25 @@ func Execute(shutdownType service.ShutdownType, logger *logging.Logger) {
 	InfiniteHold()
 }
 
+// heldSignals receives the SIGHUP, SIGTERM and SIGINT the shutdown paths
+// keep from ending the process; never read (a full channel drops).
+var heldSignals = make(chan os.Signal, 1)
+
+// holdShutdownSignals keeps SIGHUP, SIGTERM and SIGINT from ending the
+// process carrying out a shutdown, and ignores SIGPIPE.
+//
+// The three are caught, not ignored: SIG_IGN survives execve, and the
+// shutdown hook and the system-shutdown scripts started after this
+// began with them ignored - a script cannot trap a signal ignored on
+// entry, and `timeout cmd` in a hook could not stop cmd with its
+// SIGTERM, holding the shutdown for good. A caught signal is reset to
+// the default at exec, as systemd resets every signal for its
+// system-shutdown scripts.
+func holdShutdownSignals() {
+	signal.Notify(heldSignals, syscall.SIGHUP, syscall.SIGTERM, syscall.SIGINT)
+	signal.Ignore(syscall.SIGPIPE)
+}
+
 // ExecuteForce performs the minimal "get out now" shutdown path used by
 // systemd's reboot -f: utmp shutdown record, filesystem sync, and the
 // kernel reboot syscall. Services are NOT stopped and filesystems are
@@ -451,14 +492,15 @@ func Execute(shutdownType service.ShutdownType, logger *logging.Logger) {
 //   - no kill(-1); the reboot syscall is what stops everything;
 //   - no umount / swapoff / shutdown-hook.
 //
-// Callers: `/sbin/reboot -f`, `slinit-shutdown -f`. PID 1's own shutdown
+// Callers: `/sbin/reboot -f`, `slinit-shutdown -f`, which exit 1 when it
+// returns: outside PID 1 it does return if the syscall fails. PID 1's own shutdown
 // flow uses Execute instead, which stops services and unmounts before
 // the reboot syscall.
 func ExecuteForce(shutdownType service.ShutdownType, logger *logging.Logger) {
 	loadRebootParam(shutdownType)
 	// Insurance against a session-leader SIGHUP if the caller ever ends
 	// up in a killed pgroup — cheap, harmless on PID 1.
-	signal.Ignore(syscall.SIGHUP, syscall.SIGTERM, syscall.SIGINT, syscall.SIGPIPE)
+	holdShutdownSignals()
 
 	logger.Notice("Forced shutdown: %s (filesystems not unmounted)", shutdownType)
 	// Say so when the kernel has no such operation: it will be halted
@@ -473,10 +515,7 @@ func ExecuteForce(shutdownType service.ShutdownType, logger *logging.Logger) {
 	// slinit has no such helper, so we always write unless -d.
 	flushQueuedUtmp(logger)
 	if wtmpEnabled {
-		if n := logoutAllUsersFunc(); n > 0 {
-			logger.Info("Logged out %d active session(s)", n)
-		}
-		logShutdownFunc()
+		writeShutdownRecords(logger)
 	}
 
 	// Persist the clock timestamp — the file is small and the write is
@@ -514,6 +553,12 @@ func ExecuteForce(shutdownType service.ShutdownType, logger *logging.Logger) {
 		}
 	}
 	logger.Error("Forced shutdown syscall returned unexpectedly")
+	// PID 1 must not exit. `reboot -f` and `slinit-shutdown -f` run this
+	// in a process of their own and exit 1 when it returns; held, a
+	// refused syscall (no CAP_SYS_BOOT) parked the command for good.
+	if getpidFunc() != 1 {
+		return
+	}
 	InfiniteHold()
 }
 
@@ -531,7 +576,7 @@ func ExecuteForce(shutdownType service.ShutdownType, logger *logging.Logger) {
 // Caller: `slinitctl shutdown <type> --superfast`.
 func ExecuteImmediate(shutdownType service.ShutdownType, logger *logging.Logger) {
 	loadRebootParam(shutdownType)
-	signal.Ignore(syscall.SIGHUP, syscall.SIGTERM, syscall.SIGINT, syscall.SIGPIPE)
+	holdShutdownSignals()
 
 	// One line, because an operator reading the console afterwards
 	// should know the filesystems were never synced.

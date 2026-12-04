@@ -959,3 +959,31 @@ func TestSoftRebootFlushesQueuedUtmp(t *testing.T) {
 		t.Fatal("queued utmp writes were not flushed before the soft-reboot exec")
 	}
 }
+
+// slinit takes an option with one dash or two, and its value after '='
+// or as the next word. injectFlag dropped only the "--name=value"
+// spelling, so an operator's `--run-mode remount` or `-run-mode=remount`
+// stayed in argv after the injected --run-mode=keep and, coming later,
+// won: the new generation unmounted /run, and the snapshot on it, before
+// reading it - the operator intent the soft reboot exists to carry was
+// lost.
+func TestSoftRebootArgvOverridesEverySpelling(t *testing.T) {
+	orig := statFunc
+	statFunc = func(string) (os.FileInfo, error) { return fakeFileInfo{}, nil }
+	defer func() { statFunc = orig }()
+
+	for _, args := range [][]string{
+		{"/sbin/slinit", "--run-mode", "remount"},
+		{"/sbin/slinit", "-run-mode", "remount"},
+		{"/sbin/slinit", "-run-mode=remount"},
+		{"/sbin/slinit", "-restore-from-snapshot", "/old.json"},
+		{"/sbin/slinit", "-restore-from-snapshot=/old.json"},
+	} {
+		got := softRebootArgv(args, "/run/slinit/x.json")
+		snapPath, runMode := parseSoftRebootArgv(t, got)
+		if snapPath != "/run/slinit/x.json" || runMode != "keep" {
+			t.Errorf("args %q: restore-from-snapshot = %q, run-mode = %q; argv = %q",
+				args[1:], snapPath, runMode, got)
+		}
+	}
+}

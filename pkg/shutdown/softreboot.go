@@ -190,10 +190,20 @@ func injectFlag(args []string, prefix, value string) []string {
 	if len(args) == 0 {
 		return []string{prefix + value}
 	}
+	// Every spelling slinit accepts: one dash or two, the value after
+	// '=' or as the next word. A copy left in any of them comes after
+	// ours and wins.
+	name := strings.TrimSuffix(strings.TrimLeft(prefix, "-"), "=")
 	out := make([]string, 0, len(args)+1)
 	out = append(out, args[0], prefix+value)
-	for _, a := range args[1:] {
-		if strings.HasPrefix(a, prefix) {
+	rest := args[1:]
+	for i := 0; i < len(rest); i++ {
+		a := rest[i]
+		if a == "-"+name || a == "--"+name {
+			i++ // and its value
+			continue
+		}
+		if strings.HasPrefix(a, "-"+name+"=") || strings.HasPrefix(a, "--"+name+"=") {
 			continue
 		}
 		out = append(out, a)

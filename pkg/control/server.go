@@ -485,8 +485,17 @@ func (s *Server) ScheduleShutdown(st service.ShutdownType, delay time.Duration, 
 		}
 	}
 
-	s.scheduledTimer = time.AfterFunc(delay, func() {
+	// The callback checks that it is still the scheduled shutdown: one
+	// that fired as CancelShutdown or a new ScheduleShutdown stopped it
+	// (Stop is too late once the callback has started) waits here for
+	// scheduledMu, and went on to shut down a cancelled shutdown.
+	var timer *time.Timer
+	timer = time.AfterFunc(delay, func() {
 		s.scheduledMu.Lock()
+		if s.scheduledTimer != timer {
+			s.scheduledMu.Unlock()
+			return
+		}
 		s.scheduledDeadline = time.Time{}
 		s.scheduledTimer = nil
 		s.scheduledMessage = ""
@@ -504,6 +513,7 @@ func (s *Server) ScheduleShutdown(st service.ShutdownType, delay time.Duration, 
 			s.ShutdownFunc(st, 0)
 		}
 	})
+	s.scheduledTimer = timer
 }
 
 // clearScheduledLocked stops the main timer + every reminder and
