@@ -138,9 +138,21 @@ func Wall(msg string, logger *logging.Logger) {
 // isTerminal reports whether f is a terminal. A variable so tests can
 // stand regular files in for TTYs.
 var isTerminal = func(f *os.File) bool {
-	_, err := unix.IoctlGetTermios(int(f.Fd()), unix.TCGETS)
-	return err == nil
+	// Through SyscallConn, not f.Fd(): Fd puts the fd back in blocking
+	// mode, and writeToTTY's write must not block.
+	rc, err := f.SyscallConn()
+	if err != nil {
+		return false
+	}
+	ok := false
+	_ = rc.Control(func(fd uintptr) {
+		_, terr := unix.IoctlGetTermios(int(fd), unix.TCGETS)
+		ok = terr == nil
+	})
+	return ok
 }
+
+var errWallNoWrite = fmt.Errorf("no raw access to the file")
 
 func writeToTTY(line, payload string, logger *logging.Logger) {
 	// ut_line comes from utmp, which group utmp can write, so it is
@@ -181,9 +193,22 @@ func writeToTTY(line, payload string, logger *logging.Logger) {
 		return
 	}
 
-	// Best-effort write; ignore short writes and EAGAIN.
-	if _, err := f.WriteString(payload); err != nil && logger != nil {
-		logger.Debug("Wall: write %s: %v", path, err)
+	// Best-effort write; ignore short writes and EAGAIN. One raw write,
+	// not f.WriteString: os.OpenFile put the fd in Go's poller, so a
+	// write that got EAGAIN waited for POLLOUT, and a terminal whose
+	// output is stopped (its user pressed Ctrl-S) never reports it.
+	// O_NONBLOCK alone left PID 1 waiting for ever: in shutdown.Execute
+	// before reboot(2), or holding the control server's scheduledMu.
+	werr := errWallNoWrite
+	if rc, err := f.SyscallConn(); err == nil {
+		_ = rc.Write(func(fd uintptr) bool {
+			_ = unix.SetNonblock(int(fd), true)
+			_, werr = unix.Write(int(fd), []byte(payload))
+			return true // done, whatever came of it: never wait
+		})
+	}
+	if werr != nil && logger != nil {
+		logger.Debug("Wall: write %s: %v", path, werr)
 	}
 }
 
