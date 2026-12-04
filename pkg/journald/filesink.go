@@ -2,7 +2,6 @@ package journald
 
 import (
 	"bufio"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -199,7 +198,10 @@ func (s *FileSink) Stats() (written, writeErrs uint64) {
 // events: the events it lost are counted in writeErrs, the file is cut
 // back to its last complete line, and the next event tries again.
 func (s *FileSink) Handle(evt *journal.Event) error {
-	data, err := json.Marshal(evt)
+	// MarshalJSONL, not json.Marshal: it enforces MaxEventSize on the encoded
+	// line, which readers rely on (a '<' in a message encodes as 6 bytes, so a
+	// datagram under the cap could otherwise become a line far over it).
+	data, err := evt.MarshalJSONL()
 	if err != nil {
 		s.writeErrs.Add(1)
 		return err

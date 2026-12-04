@@ -23,6 +23,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"os"
 	"path/filepath"
@@ -1055,6 +1056,9 @@ func parseSizeArg(s string) (int64, error) {
 	if n < 0 {
 		return 0, fmt.Errorf("size must be non-negative, got %d", n)
 	}
+	if n > math.MaxInt64/mult {
+		return 0, fmt.Errorf("size %q is too large", s)
+	}
 	return n * mult, nil
 }
 
@@ -1099,6 +1103,9 @@ func parseDurationArg(s string) (time.Duration, error) {
 		mult = 365 * 24 * time.Hour
 	default:
 		return 0, fmt.Errorf("bad duration unit %q (want s/m/h/d/w/M/y)", string(unit))
+	}
+	if n > int64(math.MaxInt64/mult) {
+		return 0, fmt.Errorf("duration %q is too large", s)
 	}
 	return time.Duration(n) * mult, nil
 }
