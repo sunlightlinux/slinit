@@ -361,7 +361,7 @@ accepted. List-valued settings accept `+=` to append.
 | `logfile-uid`, `logfile-gid` | integer | Log file ownership |
 | `logfile-max-size` | bytes | Rotate when the file reaches this size |
 | `logfile-max-files` | integer | Number of rotated files to keep |
-| `logfile-rotate-time` | seconds | Rotate at this interval |
+| `logfile-rotate-time` | seconds | Rotate at this interval; a file that got nothing since the last rotation is left as it is |
 | `log-processor` | program [args…] | Command run on each rotated file |
 | `log-include` | regex | Write only matching lines |
 | `log-exclude` | regex | Drop matching lines |

@@ -449,7 +449,7 @@ func (lr *LogRotator) StartReader() {
 		lr.rotateTimer = time.AfterFunc(lr.rotateInt, func() {
 			lr.mu.Lock()
 			defer lr.mu.Unlock()
-			lr.rotateLocked()
+			lr.timedRotateLocked()
 			if lr.rotateTimer != nil {
 				lr.rotateTimer.Reset(lr.rotateInt)
 			}
@@ -1049,6 +1049,19 @@ func (lr *LogRotator) openFileLocked() error {
 	return nil
 }
 
+// timedRotateLocked is the time-triggered rotation: a file that
+// got nothing since it was opened is left alone. Renaming it would add an
+// empty file to the rotated set and, with log-max-files, prune a real one
+// to make room, so a quiet service lost its history one interval at a time.
+func (lr *LogRotator) timedRotateLocked() {
+	lr.flushPendLocked()
+	if lr.file != nil && lr.currentSize == 0 {
+		lr.lastRotate = time.Now()
+		return
+	}
+	lr.rotateLocked()
+}
+
 // rotateLocked rotates the logfile. Must be called with mu held.
 func (lr *LogRotator) rotateLocked() {
 	if lr.file == nil {
@@ -1110,7 +1123,6 @@ func (lr *LogRotator) rotateLocked() {
 func (lr *LogRotator) freeSpaceLocked() bool {
 	dir := filepath.Dir(lr.filePath)
 	base := filepath.Base(lr.filePath)
-	prefix := base + "."
 
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -1122,7 +1134,7 @@ func (lr *LogRotator) freeSpaceLocked() bool {
 		if e.IsDir() {
 			continue
 		}
-		if strings.HasPrefix(e.Name(), prefix) && e.Name() != base {
+		if isRotatedName(e.Name(), base) {
 			rotated = append(rotated, e.Name())
 		}
 	}
@@ -1154,12 +1166,29 @@ func (lr *LogRotator) freeSpaceLocked() bool {
 	return removed > 0
 }
 
+// isRotatedName reports whether name is a rotated copy of the logfile
+// base: base, a dot and the "YYYYMMDD-HHMMSS" stamp rotateLocked appends
+// (plus whatever a log processor adds after it). A bare "base." prefix
+// also matched another service's logfile that merely starts with ours
+// ("app" and "app.log"), and pruned it.
+func isRotatedName(name, base string) bool {
+	rest, ok := strings.CutPrefix(name, base+".")
+	if !ok || len(rest) < 15 || rest[8] != '-' {
+		return false
+	}
+	for i := 0; i < 15; i++ {
+		if i != 8 && (rest[i] < '0' || rest[i] > '9') {
+			return false
+		}
+	}
+	return true
+}
+
 // cleanOldFilesLocked removes the oldest rotated files until at most
 // keep remain. Must be called with mu held.
 func (lr *LogRotator) cleanOldFilesLocked(keep int) {
 	dir := filepath.Dir(lr.filePath)
 	base := filepath.Base(lr.filePath)
-	prefix := base + "."
 
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -1171,7 +1200,7 @@ func (lr *LogRotator) cleanOldFilesLocked(keep int) {
 		if e.IsDir() {
 			continue
 		}
-		if strings.HasPrefix(e.Name(), prefix) && e.Name() != base {
+		if isRotatedName(e.Name(), base) {
 			rotated = append(rotated, e.Name())
 		}
 	}
