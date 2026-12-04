@@ -4695,7 +4695,7 @@ func expandEnvVarsImpl(s string, allowWordSplit bool, serviceArg *string) string
 
 			// Resolve variable or service argument ($1)
 			var resolved string
-			if colonIdx := strings.IndexByte(expr, ':'); colonIdx >= 0 && colonIdx+1 < len(expr) {
+			if colonIdx := strings.IndexByte(expr, ':'); colonIdx >= 0 && colonIdx+1 < len(expr) && isVarName(expr[:colonIdx]) {
 				// Colon variants: ${VAR:-default}, ${VAR:+alt}
 				// Check unset OR empty
 				varName := expr[:colonIdx]
@@ -4827,6 +4827,21 @@ func isVarChar(ch byte, first bool) bool {
 		return true
 	}
 	return false
+}
+
+// isVarName reports whether s is a variable name or "1" (the service
+// argument). A ':' that follows anything else belongs to the operand of a
+// ${VAR-default} / ${VAR+alt}, not to a ${VAR:-default}.
+func isVarName(s string) bool {
+	if s == "1" {
+		return true
+	}
+	for k := 0; k < len(s); k++ {
+		if !isVarChar(s[k], k == 0) {
+			return false
+		}
+	}
+	return true
 }
 
 // parseNonColonOp checks if expr contains a non-colon operator: ${VAR-default}

@@ -460,7 +460,7 @@ var sdKeepQuotes = map[string]bool{
 }
 
 var (
-	sectionRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^\[([A-Za-z]+)\]\s*$`) })
+	sectionRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^\[([^\[\]]+)\]\s*$`) })
 	kvRe      = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^([A-Za-z][A-Za-z0-9]*)\s*=\s*(.*)$`) })
 )
 
@@ -630,6 +630,17 @@ func finishSystemdUnit(cfg *SystemdConfig) []SystemdWarning {
 		warns = append(warns, f(cfg)...)
 	}
 	warns = append(warns, finishUserScope(cfg)...)
+	if d, ok := strings.CutPrefix(cfg.workingDir, "-"); ok && filepath.IsAbs(d) {
+		// "-": a missing directory is no error in systemd; slinit's
+		// working-dir has no such prefix, so it is left out when it is
+		// not there, and written bare when it is.
+		if fi, err := os.Stat(d); err == nil && fi.IsDir() {
+			cfg.workingDir = d
+		} else {
+			cfg.workingDir = ""
+			warns = append(warns, SystemdWarning{"NOTE", fmt.Sprintf("WorkingDirectory=-%s does not exist — left out, as systemd would ignore it", d)})
+		}
+	}
 	warns = append(warns, foldStartHooks("ExecStartPre", "pre-start-command", cfg.preStartAll, &cfg.preStart, &cfg.preStartPriv)...)
 	warns = append(warns, foldStartHooks("ExecStartPost", "post-start-command", cfg.postStartAll, &cfg.postStart, &cfg.postStartPriv)...)
 	warns = append(warns, cgroupWarning(cfg)...)

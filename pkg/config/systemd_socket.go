@@ -408,12 +408,24 @@ func readSystemdSocket(cfg *SystemdConfig, path, name string, unitDirs []string)
 					return nil, []SystemdWarning{{"NOTE", fmt.Sprintf("%s is for %s, not this service: not read", name, val)}}
 				}
 			case "SocketMode":
+				if val == "" {
+					s.opts.mode = "" // an empty assignment is the default again
+					continue
+				}
 				if _, err := strconv.ParseUint(val, 8, 32); err != nil {
 					warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("%s: SocketMode=%s is no octal mode — ignored, as systemd does", name, val)})
 					continue
 				}
 				s.opts.mode = val
 			case "SocketUser", "SocketGroup":
+				if val == "" {
+					if key == "SocketUser" {
+						s.opts.uid = ""
+					} else {
+						s.opts.gid = ""
+					}
+					continue
+				}
 				id, err := sdLookupID(key, val)
 				if err != nil {
 					warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("%s: %s=%s ignored: %v; the socket keeps slinit's ownership", name, key, val, err)})

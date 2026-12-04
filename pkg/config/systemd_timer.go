@@ -76,7 +76,7 @@ func applySystemdTimer(cfg *SystemdConfig, unitDirs []string) []SystemdWarning {
 	var bootSec, activeSec time.Duration
 	span := func(key, val string) string {
 		if us, ok := sdTimespanUsec(val); ok && us > 0 {
-			return (time.Duration(us) * time.Microsecond).String()
+			return usecDuration(us).String()
 		} else if !ok {
 			warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("%s: %s=%s is no time span; ignored", name, key, val)})
 		}
@@ -108,7 +108,7 @@ func applySystemdTimer(cfg *SystemdConfig, unitDirs []string) []SystemdWarning {
 			// means unset in slinit. An interval after each start
 			// below a second would rerun a job without pause: a
 			// second at least.
-			v := max(time.Duration(us)*time.Microsecond, time.Millisecond)
+			v := max(usecDuration(us), time.Millisecond)
 			if key == "OnUnitActiveSec" {
 				v = max(v, time.Second)
 			}
@@ -209,4 +209,14 @@ func applySystemdTimer(cfg *SystemdConfig, unitDirs []string) []SystemdWarning {
 		}
 	}
 	return append(warns, finishTriggerUnit(cfg, tu, "at "+strings.Join(what, ", "))...)
+}
+
+// usecDuration is us microseconds as a Duration, saturating where a
+// Duration runs out (292 years) instead of wrapping to a negative one, so
+// that a span of centuries is a long wait and not "at once".
+func usecDuration(us uint64) time.Duration {
+	if us > uint64(maxConfigDuration/time.Microsecond) {
+		return maxConfigDuration
+	}
+	return time.Duration(us) * time.Microsecond
 }
