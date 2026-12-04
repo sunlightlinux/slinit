@@ -95,6 +95,37 @@ func (req JournalQueryRequest) ToFilter() journal.QueryFilter {
 	return f
 }
 
+// journalEntryPayload encodes evt for one RplyJournalEntry packet. The ring
+// takes a message up to journal.MaxMessageLen, but a packet carries at most
+// MaxPayloadSize bytes, and a write past that failed and closed the
+// connection, so one long log line in the ring cut every query that reached
+// it short. A message too long for a packet is cut at its end to fit;
+// false when even without it the event does not.
+func journalEntryPayload(evt *journal.Event) ([]byte, bool) {
+	data, err := evt.MarshalJSONL()
+	if err != nil {
+		return nil, false
+	}
+	if len(data) <= MaxPayloadSize {
+		return data, true
+	}
+	cut := *evt
+	for len(data) > MaxPayloadSize && cut.Msg != "" {
+		// A byte of the message is at least a byte of the encoding, so
+		// dropping the excess is enough unless the cut splits a rune,
+		// whose replacement can encode longer; then it goes round again.
+		over := len(data) - MaxPayloadSize
+		if over > len(cut.Msg) {
+			over = len(cut.Msg)
+		}
+		cut.Msg = cut.Msg[:len(cut.Msg)-over]
+		if data, err = cut.MarshalJSONL(); err != nil {
+			return nil, false
+		}
+	}
+	return data, len(data) <= MaxPayloadSize
+}
+
 // handleJournalQuery reads a JSON-encoded JournalQueryRequest, resolves
 // it against the process-wide journal ring buffer, and streams matching
 // events back as RplyJournalEntry packets followed by RplyJournalDone.
@@ -125,8 +156,8 @@ func (c *Connection) handleJournalQuery(payload []byte) error {
 	}
 	events, _ := buf.Query(filter, req.Limit)
 	for _, evt := range events {
-		data, err := evt.MarshalJSONL()
-		if err != nil {
+		data, ok := journalEntryPayload(evt)
+		if !ok {
 			// One oversized/broken event should not sink the whole
 			// stream — skip it and keep going. The dropped counter on
 			// the emitter side would surface these; slinit-journalctl
@@ -181,13 +212,30 @@ func (c *Connection) handleJournalSubscribe(payload []byte) error {
 		_ = tc.SetReadDeadline(time.Time{})
 	}
 
-	// 1. Backlog first — matches user expectation for `slinit-journalctl -f`
+	// 1. Subscribe BEFORE reading the backlog. Subscribing after it left
+	// a gap: whatever was emitted while the backlog was being written
+	// (a slow client blocks the write) was in neither, and a follower
+	// silently missed it. An event pushed between the subscription and
+	// the backlog query is in both; the backlog's events are remembered
+	// so the live loop does not send them twice.
+	//
+	// A nil channel means no global emitter (test / embedded mode):
+	// nothing to follow, which is answered after the backlog, as before.
+	ch, cancel := journal.GlobalSubscribe(512)
+	if ch != nil {
+		defer cancel()
+	}
+
+	// 2. Backlog — matches user expectation for `slinit-journalctl -f`
 	// (systemd prints last N then follows). Only if a buffer exists.
+	var sent map[*journal.Event]struct{}
 	if buf := journal.GlobalBuffer(); buf != nil {
 		past, _ := buf.Query(filter, req.Limit)
+		sent = make(map[*journal.Event]struct{}, len(past))
 		for _, evt := range past {
-			data, err := evt.MarshalJSONL()
-			if err != nil {
+			sent[evt] = struct{}{}
+			data, ok := journalEntryPayload(evt)
+			if !ok {
 				continue
 			}
 			if err := c.writePacket(RplyJournalEntry, data); err != nil {
@@ -196,13 +244,9 @@ func (c *Connection) handleJournalSubscribe(payload []byte) error {
 		}
 	}
 
-	// 2. Subscribe to new events. Nil channel means no global emitter
-	// (test / embedded mode) — treat as "nothing to follow", close cleanly.
-	ch, cancel := journal.GlobalSubscribe(512)
 	if ch == nil {
 		return c.writePacket(RplyJournalErr, []byte("journal: no emitter available"))
 	}
-	defer cancel()
 
 	// Watcher goroutine: a follow session is one-way (client sends
 	// nothing after the initial CmdJournalSubscribe payload), so we
@@ -222,11 +266,19 @@ func (c *Connection) handleJournalSubscribe(payload []byte) error {
 			if !ok {
 				return nil
 			}
+			// Already sent with the backlog. The set is not dropped at
+			// the first event that is not in it: one that the filter
+			// rejects, or older than the backlog's limit, can come on
+			// the channel before one that is.
+			if _, dup := sent[evt]; dup {
+				delete(sent, evt)
+				continue
+			}
 			if !filter.Match(evt) {
 				continue
 			}
-			data, err := evt.MarshalJSONL()
-			if err != nil {
+			data, ok := journalEntryPayload(evt)
+			if !ok {
 				continue
 			}
 			if err := c.writePacket(RplyJournalEntry, data); err != nil {
