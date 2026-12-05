@@ -74,6 +74,12 @@ jq -r '.usage | "tokens: \(.input_tokens) in, \(.output_tokens) out"' "$work/res
 	no "no text in the answer (stop_reason: $stop)"
 out answered true
 out stop_reason "$stop"
+# In the log too: the summary cannot be read back through the API, and a
+# run looked at from a terminal should show what it was told.
+echo "::group::The answer"
+cat "$ANSWER_FILE"
+echo
+echo "::endgroup::"
 
 if [ -n "${TITLE:-}" ] && [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
 	{
