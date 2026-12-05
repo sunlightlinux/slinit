@@ -1,0 +1,94 @@
+# One request to the Claude API, for the workflows of the sunlightlinux
+# repositories that ask the model something: a system prompt and a user
+# message from two files, the answer to a file and to the run summary.
+#
+# Why this exists: every such workflow needs the same forty lines (build
+# the request, the workspace header, the status check, the usage line),
+# and the first two were written twice. The collecting and the prompt
+# stay with each workflow; this is only the request.
+#
+# It is advice, not a gate. A missing key, an input over the cap or a
+# failed request ends in a warning, `answered` = false and exit 0, so a
+# caller that must fail on that checks the output.
+#
+# Cost control is here, in one place: the model defaults to the cheapest
+# one, `max-input-bytes` refuses an input that grew past what the caller
+# planned for (a refusal costs nothing, a request for 2 MB of log does),
+# and the usage of every request is printed in the log.
+#
+# Security: the files are sent as data and the model has no tools. What
+# the caller does with the answer is the caller's decision; the summary
+# is the only place this writes it.
+name: Ask Claude
+description: Send one request to the Claude API and write the answer to a file and the run summary.
+
+inputs:
+  api-key:
+    description: "The repository's ANTHROPIC_API_KEY secret."
+    required: false
+    default: ""
+  workspace-id:
+    description: "The repository variable ANTHROPIC_WORKSPACE_ID, for a key that is not scoped to a workspace."
+    required: false
+    default: ""
+  system-file:
+    description: "File holding the system prompt."
+    required: true
+  user-file:
+    description: "File holding the user message."
+    required: true
+  model:
+    description: "The model to ask."
+    required: false
+    default: claude-haiku-5-5
+  effort:
+    description: "low, medium or high."
+    required: false
+    default: low
+  max-tokens:
+    description: "The most the answer may be."
+    required: false
+    default: "2000"
+  max-input-bytes:
+    description: "Refuse, without a request, when the two files together are larger than this."
+    required: false
+    default: "200000"
+  title:
+    description: "Heading of the summary section. Empty: the answer is not written to the summary."
+    required: false
+    default: ""
+  note:
+    description: "A line under the answer saying what the model was shown."
+    required: false
+    default: ""
+  answer-file:
+    description: "Where to write the answer."
+    required: false
+    default: claude-answer.md
+
+outputs:
+  answered:
+    description: "true when the model answered, false otherwise."
+    value: ${{ steps.ask.outputs.answered }}
+  stop-reason:
+    description: "The API's stop_reason, when it answered."
+    value: ${{ steps.ask.outputs.stop_reason }}
+
+runs:
+  using: composite
+  steps:
+    - id: ask
+      shell: bash
+      env:
+        ANTHROPIC_API_KEY: ${{ inputs.api-key }}
+        ANTHROPIC_WORKSPACE_ID: ${{ inputs.workspace-id }}
+        SYSTEM_FILE: ${{ inputs.system-file }}
+        USER_FILE: ${{ inputs.user-file }}
+        MODEL: ${{ inputs.model }}
+        EFFORT: ${{ inputs.effort }}
+        MAX_TOKENS: ${{ inputs.max-tokens }}
+        MAX_INPUT_BYTES: ${{ inputs.max-input-bytes }}
+        TITLE: ${{ inputs.title }}
+        NOTE: ${{ inputs.note }}
+        ANSWER_FILE: ${{ inputs.answer-file }}
+      run: bash "$GITHUB_ACTION_PATH/ask.sh"

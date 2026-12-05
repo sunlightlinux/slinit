@@ -1,0 +1,55 @@
+# When a release tag is pushed, compare its CHANGELOG section with the
+# commits since the release before it and write, in the run summary,
+# which user-visible commits have no entry.
+#
+# Why this exists: a cut is written from memory of what the release
+# holds, and a commit that was never given an entry stays out of the
+# notes for good. The work is done by the action in
+# sunlightlinux/slinit/.github/actions/release-notes-check, so the three
+# repositories that cut releases share one prompt; its comments say
+# what is sent and why.
+#
+# It is advice, not a gate: it runs after the tag exists, nothing
+# depends on it, and a missing key or a failed request ends in a
+# warning. A tag is never moved because of what it says; a missing
+# entry is added under the next release, or the notes of the GitHub
+# release are corrected.
+#
+# Security: it runs on a pushed tag or by hand, never on a pull request,
+# and the model is shown text only and has no tools.
+#
+# Cost: one request per release to Claude Haiku 5.5, of the section and
+# each commit's subject, file names and message (no diffs).
+#
+# Setup: repository secret ANTHROPIC_API_KEY.
+name: Release notes check
+
+on:
+  push:
+    tags: ['v[0-9]*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "An existing release tag to check"
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # Every commit and tag, no file contents: the check reads commit
+      # messages and file names, and CHANGELOG.md is fetched on demand.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          filter: blob:none
+      - uses: sunlightlinux/slinit/.github/actions/release-notes-check@main
+        with:
+          tag: ${{ inputs.tag || github.ref_name }}
+          api-key: ${{ secrets.ANTHROPIC_API_KEY }}
+          workspace-id: ${{ vars.ANTHROPIC_WORKSPACE_ID }}

@@ -1,0 +1,57 @@
+# Compares a release's CHANGELOG section with the commits since the
+# release before it, and says which user-visible commits have no entry.
+#
+# Why this exists: a cut is written from memory of what the release
+# holds. On 2026-12-05 two cuts on the same day each missed a commit
+# (slinstaller's bash completion fix, slpam-audit's --help), and both
+# were found only because the commit list was read again by hand. This
+# reads it every time.
+#
+# Run it in a job that has checked the repository out with its tags
+# (fetch-depth: 0). What is sent: the section, and for each commit its
+# subject, file names and the start of its message; no diffs. Without a
+# section for the tag, or without an earlier tag, it says so and asks
+# nothing. It is advice: the answer goes to the run summary and nothing
+# fails on it.
+name: Release notes check
+description: Ask Claude which commits of a release have no CHANGELOG entry.
+
+inputs:
+  tag:
+    description: "The release's tag."
+    required: true
+  api-key:
+    description: "The repository's ANTHROPIC_API_KEY secret."
+    required: false
+    default: ""
+  workspace-id:
+    description: "The repository variable ANTHROPIC_WORKSPACE_ID, if the key needs it."
+    required: false
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        TAG: ${{ inputs.tag }}
+        ANTHROPIC_API_KEY: ${{ inputs.api-key }}
+        ANTHROPIC_WORKSPACE_ID: ${{ inputs.workspace-id }}
+      run: |
+        set -u
+        rc=0
+        bash "$GITHUB_ACTION_PATH/collect.sh" "$TAG" "$RUNNER_TEMP/release-notes-user.txt" \
+          > "$RUNNER_TEMP/release-notes-skip.md" || rc=$?
+        if [ "$rc" = 3 ]; then
+          { echo "## Release notes of $TAG"; echo; cat "$RUNNER_TEMP/release-notes-skip.md"; } |
+            tee -a "$GITHUB_STEP_SUMMARY"
+          exit 0
+        fi
+        [ "$rc" = 0 ] || { echo "::warning::could not collect the commits of $TAG; no check."; exit 0; }
+        SYSTEM_FILE="$GITHUB_ACTION_PATH/system.txt" \
+        USER_FILE="$RUNNER_TEMP/release-notes-user.txt" \
+        MODEL=claude-haiku-5-5 EFFORT=medium MAX_TOKENS=3000 MAX_INPUT_BYTES=300000 \
+        TITLE="Release notes of $TAG" \
+        NOTE="from the CHANGELOG section and each commit's subject, file names and message, not from diffs" \
+        ANSWER_FILE="$RUNNER_TEMP/release-notes-answer.md" \
+          bash "$GITHUB_ACTION_PATH/../ask-claude/ask.sh"
