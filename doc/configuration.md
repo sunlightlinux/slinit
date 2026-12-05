@@ -377,7 +377,7 @@ accepted. List-valued settings accept `+=` to append.
 |---|---|---|
 | `nice` | −20 … 19 | Scheduling priority |
 | `oom-score-adj` | −1000 … 1000 | OOM-killer score adjustment |
-| `ioprio` | `be:N` \| `rt:N` \| `idle` | I/O scheduling class and level |
+| `ioprio` | `be:N` \| `rt:N` \| `idle` | I/O scheduling class and level, N from 0 (highest) to 7. A value that cannot be read is ignored with a warning in the log and from `slinit-check` |
 | `cpu-affinity` | list | CPU set, e.g. `0-3`, `0 1 2`, `0,2,4` |
 | `cgroup` | path | cgroup for the child process, absolute and under `/sys/fs/cgroup` (alias `run-in-cgroup`, dinit) |
 | `slice` | name | Hierarchical cgroup parent, systemd-style |

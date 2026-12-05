@@ -1631,6 +1631,13 @@ func parseDirMode(setting, value string) (*uint32, error) {
 // before it happens rather than at it.
 var OnDeprecatedDirective func(service, directive, since, replacedBy string)
 
+// OnIgnoredSetting is called when a setting's value cannot be used and
+// the setting is left out instead of failing the load: the cases where
+// refusing would break a description that loaded before. Wired like
+// OnDeprecatedDirective (daemon log, slinit-check's WARNING channel);
+// nil is silent.
+var OnIgnoredSetting func(service, setting, value, reason string)
+
 // deprecationLookup is features.Deprecation, indirected so a test can
 // supply a deprecated directive. Nothing in the shipped table is
 // deprecated yet, so without this the wiring below would have no way
@@ -3778,6 +3785,17 @@ func applySetting(desc *ServiceDescription, setting, value string, op OperatorTy
 		desc.StartOnPaths = append(desc.StartOnPaths, service.StartOnPathSpec{Path: value, Trigger: trigger})
 
 	case "ioprio":
+		// A value the loader cannot read is warned about and left out,
+		// not refused: such a file loaded before, and a description
+		// that stops loading at an update is worse than a priority not
+		// set (STABILITY.md). What it must not do is what it did:
+		// "be:9" ran at level 0, the highest of its class.
+		if err := validateIOPrio(value); err != nil {
+			if OnIgnoredSetting != nil {
+				OnIgnoredSetting(desc.Name, setting, value, err.Error())
+			}
+			break
+		}
 		desc.IOPrio = value
 
 	case "cgroup", "run-in-cgroup":
@@ -5162,4 +5180,25 @@ func SyslogFacilityCode(name string) int {
 		return v
 	}
 	return -1
+}
+
+// validateIOPrio says why the loader could not use an ioprio value:
+// a class that is none of none, realtime (rt), best-effort (be), idle
+// or 0..3, or a level outside 0..7.
+func validateIOPrio(v string) error {
+	class, level, hasLevel := strings.Cut(v, ":")
+	class = strings.ToLower(strings.TrimSpace(class))
+	switch class {
+	case "none", "realtime", "rt", "best-effort", "be", "idle":
+	default:
+		if n, err := strconv.Atoi(class); err != nil || n < 0 || n > 3 {
+			return fmt.Errorf("unknown class %q (none, realtime, best-effort, idle or 0..3)", class)
+		}
+	}
+	if hasLevel {
+		if n, err := strconv.Atoi(strings.TrimSpace(level)); err != nil || n < 0 || n > 7 {
+			return fmt.Errorf("level %q is not 0..7", strings.TrimSpace(level))
+		}
+	}
+	return nil
 }

@@ -564,6 +564,10 @@ func main() {
 			svc, directive, since, replacedBy)
 	}
 
+	config.OnIgnoredSetting = func(svc, setting, value, reason string) {
+		logger.Warn("Service '%s': %s = %s ignored: %s", svc, setting, value, reason)
+	}
+
 	// A unit loaded directly has no terminal to print conversion notes
 	// to, unlike slinit-systemd-convert. Route them to the log so a
 	// directive with no slinit equivalent is something the operator can

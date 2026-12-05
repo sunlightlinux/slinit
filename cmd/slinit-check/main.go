@@ -58,6 +58,15 @@ func main() {
 			svc, directive, since, replacedBy)
 	}
 
+	config.OnIgnoredSetting = func(svc, setting, value, reason string) {
+		k := svc + "\x00" + setting + "\x00" + value
+		if warned[k] {
+			return
+		}
+		warned[k] = true
+		fmt.Fprintf(os.Stderr, "  WARNING [%s]: %s = %s is ignored: %s\n", svc, setting, value, reason)
+	}
+
 	dirs := []string{}
 	services := []string{}
 	var envFile string

@@ -101,6 +101,10 @@ failed before.
 - `WorkingDirectory=-/path` kept its `-`; an empty `SocketMode=`,
   `SocketUser=` or `SocketGroup=` did not reset; a timer span over
   292 years became "at once".
+- `ioprio = be:9` ran the service at level 0, the highest of its
+  class, and an unknown class set nothing, both in silence. Such a
+  value is now left out with a warning in the daemon log and from
+  `slinit-check`; the description still loads.
 
 **Tools**
 
