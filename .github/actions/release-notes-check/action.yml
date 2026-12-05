@@ -50,7 +50,7 @@ runs:
         [ "$rc" = 0 ] || { echo "::warning::could not collect the commits of $TAG; no check."; exit 0; }
         SYSTEM_FILE="$GITHUB_ACTION_PATH/system.txt" \
         USER_FILE="$RUNNER_TEMP/release-notes-user.txt" \
-        MODEL=claude-haiku-5-5 EFFORT=medium MAX_TOKENS=3000 MAX_INPUT_BYTES=300000 \
+        MODEL=claude-haiku-5-5 EFFORT=medium MAX_TOKENS=8000 MAX_INPUT_BYTES=300000 \
         TITLE="Release notes of $TAG" \
         NOTE="from the CHANGELOG section and each commit's subject, file names and message, not from diffs" \
         ANSWER_FILE="$RUNNER_TEMP/release-notes-answer.md" \

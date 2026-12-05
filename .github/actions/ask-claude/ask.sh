@@ -11,7 +11,7 @@ no() { echo "::warning::$1; no answer."; out answered false; exit 0; }
 
 MODEL=${MODEL:-claude-haiku-5-5}
 EFFORT=${EFFORT:-low}
-MAX_TOKENS=${MAX_TOKENS:-2000}
+MAX_TOKENS=${MAX_TOKENS:-6000}
 MAX_INPUT_BYTES=${MAX_INPUT_BYTES:-200000}
 ANSWER_FILE=${ANSWER_FILE:-claude-answer.md}
 work=$(mktemp -d) || exit 1
@@ -71,7 +71,7 @@ jq -r '[.content[] | select(.type == "text") | .text] | join("\n")' \
 stop=$(jq -r '.stop_reason' "$work/response.json")
 jq -r '.usage | "tokens: \(.input_tokens) in, \(.output_tokens) out"' "$work/response.json"
 [ -s "$ANSWER_FILE" ] && [ "$(tr -d '[:space:]' < "$ANSWER_FILE")" != "" ] ||
-	no "no text in the answer (stop_reason: $stop)"
+	no "no text in the answer (stop_reason: $stop; with max_tokens, the limit was spent on reasoning: raise max-tokens)"
 out answered true
 out stop_reason "$stop"
 # In the log too: the summary cannot be read back through the API, and a

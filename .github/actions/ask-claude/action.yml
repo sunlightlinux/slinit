@@ -46,9 +46,9 @@ inputs:
     required: false
     default: low
   max-tokens:
-    description: "The most the answer may be."
+    description: "The most the model may write: its reasoning counts, not only the answer. Too low, and it stops before the answer starts: paid for, with nothing to show."
     required: false
-    default: "2000"
+    default: "6000"
   max-input-bytes:
     description: "Refuse, without a request, when the two files together are larger than this."
     required: false
