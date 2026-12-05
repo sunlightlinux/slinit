@@ -24,6 +24,37 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+## [4.14.1] — 2026-12-05
+
+**Fixes only: about forty bugs from one pass over the tree, the worst
+of them in PID 1 and shutdown.** A signal anyone with root could send (`kill -ABRT
+1`) ended PID 1, a kernel panic; a terminal stopped with Ctrl-S, or a
+lock on `/run/utmp`, held a reboot back, the first for ever; `slinitctl
+stop --force` restarted a `restart = yes` service; five sequences left
+a dependency graph in STARTING or STOPPING for good; one long log line
+cut every journal query short; and a tenth login session cost the user
+their seat. No new settings, commands or options; the control protocol
+stays at version 7. What changes for an existing setup:
+
+- The shutdown hook and the system-shutdown scripts start with SIGHUP,
+  SIGINT and SIGTERM at their defaults, not ignored: a script that
+  relied on surviving them must `trap` them itself.
+- A service whose start cannot be interrupted, started again while a
+  stop of its dependency was put off, takes its dependencies back and
+  then restarts or stops with a hard dependency that waited for it, as
+  an interruptible dependent already did.
+- `WorkingDirectory=-/path` of a systemd unit is decided when the unit
+  is loaded: a directory that appears later is not used until a reload.
+- An unreadable `ioprio` (`be:9`, an unknown class) is left out with a
+  warning; `be:9` used to run at level 0.
+- With `--format=jsonl`, an event too long for a journal line is
+  dropped rather than written; the binary journal is not affected.
+- `logfile-rotate-time` leaves an empty logfile alone.
+- `slinit-tmpfiles` creates the missing parents of a `d`/`D` path with
+  mode 0755, as systemd-tmpfiles does, not with the line's mode.
+- logind's `GetSeat` answers `NoSuchSeat` for a seat that does not
+  exist.
+
 ### Fixed
 
 Found in one pass over the tree (2026-12-04), each with a test that

@@ -106,7 +106,7 @@ For multi-step tasks, state a brief plan:
 **Verification commands in slinit:**
 - `go build ./...` — full build, catches typos fast.
 - `go vet ./...` — catches misuse before tests.
-- `go test ./...` — ~5100 unit tests across the Go tree (50 pkg/ + cmd/ + tests + tools).
+- `go test ./...` — ~5200 unit tests across the Go tree (50 pkg/ + cmd/ + tests + tools).
 - `go test -race ./pkg/service/... ./pkg/control/...` — concurrency sanity
   check for the state machine & control server.
 - `./tests/functional/run-tests.sh` — 383 QEMU-based integration tests

@@ -11,7 +11,7 @@ Brief description of the changes.
 
 ## Testing
 
-- [ ] Unit tests pass (`go test ./...` — ~5100 tests)
+- [ ] Unit tests pass (`go test ./...` — ~5200 tests)
 - [ ] Race check clean (`go test -race ./pkg/service/... ./pkg/control/...`)
 - [ ] Functional tests pass (`./tests/functional/run-tests.sh` — 383 QEMU cases; skip if no local qemu)
 - [ ] Acceptance tests pass against a VM (`./tests/acceptance/ssh/run.sh` — 218 SSH cases; skip if no live target)
