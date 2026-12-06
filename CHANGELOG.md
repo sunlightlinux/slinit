@@ -25,7 +25,6 @@ verified with `git tag -v`.
 ## [Unreleased]
 
 ### Added
-
 - **`slinitctl COMMAND --help`** (and `-h`) prints the command's
   synopsis, what it does and its own options, and exits 0. It used to
   look for a service called `--help` and exit 1. The options come from
@@ -107,67 +106,6 @@ verified with `git tag -v`.
   status can read now has a `Log:` line saying so, as catlog does,
   instead of nothing: no protocol change, it is catlog's existing NAK.
 
-### Changed
-
-- **An option a slinitctl command does not take is a usage error.**
-  After the command, an argument that starts with `-` and is not one of
-  its options was taken as a service name (`status -x web` printed
-  web's status, then `service '-x' not found`, exit 1; `status
-  --lines=5 web`, before status took `--lines`, ended in `unexpected
-  reply: 52`), or ignored (`list --yaml` printed the plain list and
-  exited 0). It now stops before the daemon is asked anything, with
-  `slinitctl: status: unknown option -x (see slinitctl status --help)`
-  and exit 2. `--` ends the options, so a
-  service whose name starts with `-` is still reachable (`slinitctl stop
-  -- -odd`); a lone `-` (`activate-profile -`) is an argument as before.
-  Every option the commands took keeps working where it worked,
-  including the lifecycle flags after `start`/`stop`/`restart`/`wake`/
-  `release` and `-q`/`--no-block` after the systemctl verbs, which the
-  lifecycle verbs now take too (`start -q x`, `stop --no-block x` were
-  refused as service names), as the restarting systemctl verbs take
-  `--no-wait`, `--pin` and `--force`. After `--` nothing is taken for a
-  flag: `stop -- --pin` stops a service called `--pin`.
-  systemctl's options that only shape its output are accepted and do
-  nothing: `--no-pager`, `--no-legend`, `--plain`, `--no-ask-password`,
-  `-l`/`--full` where the command has no such option, `-a`/`--all` after
-  the listing commands, and `--system` unless the instance is a user's.
-  **Compat:** these used to exit 0 and exit 2 now, because they choose
-  what systemctl acts on and slinitctl cannot honour them: `list`
-  (`list-units`) with `--type=`, `--state=` (the message points at
-  `list --failed`) or `--user`, and any other option that a command
-  which took no options ignored (`list`, `reload-all`, `start-all`,
-  `service-dirs`, `list-profiles` and the like). Drop the option, or
-  for `--user` put it before the command.
-- **slinit-logind: `SleepOperation=` and the `sleep`, `kexec` and
-  `soft-reboot` handler actions** (systemd 256's). `SleepOperation=` in
-  logind.conf lists the sleeps the `sleep` action and `Manager.Sleep`
-  may perform; they are tried in systemd's fixed order
-  (suspend-then-hibernate, hybrid-sleep, suspend, hibernate) and the
-  first that sleep.conf allows and the machine supports is performed, as
-  that method, its authorization included. `Sleep` always suspended
-  before, whatever was configured. The default is `suspend`, not
-  systemd's `suspend-then-hibernate suspend hibernate`, so `Sleep` does
-  what it did. `HandleLidSwitch=` and the other handlers accept `sleep`,
-  `kexec` and `soft-reboot`, which they reported as unknown and treated
-  as `ignore`; `factory-reset` still is. Compat: the `SleepOperation`
-  property reports the configured list, as systemd's does, where it
-  listed what `/sys/power/state` offered (`suspend hibernate` on most
-  machines, `suspend` now by default); `Sleep` on a machine that cannot
-  suspend is `SleepVerbNotSupported` before authorization, as in
-  systemd.
-
-- **slinit-logind: `KEY_POWER2` is a power key**, handled by
-  `HandlePowerKey=` and `HandlePowerKeyLongPress=` as in systemd-logind.
-  It did nothing before.
-
-- **slinit-logind: inhibitor and lid properties emit
-  `PropertiesChanged`.** `BlockInhibited`, `BlockWeakInhibited`,
-  `DelayInhibited` and `NCurrentInhibitors` are signalled as a lock is
-  taken or let go, and `LidClosed` as the lid moves while the button
-  watcher runs (a lid action is configured). They were declared as
-  changing without notice, so a client had to poll them. `LidClosed`
-  keeps that annotation, since with no lid action nothing watches the
-  lid; while the watcher runs it reports what the lid switch said.
 - **`capability-bounding-set = none`: an empty bounding set.** There was
   no way to say it: `none` was an unknown capability and an empty value
   is the directive left out, which drops nothing. So a systemd unit with
@@ -182,6 +120,7 @@ verified with `git tag -v`.
   beside `--bounding-cap`. An ambient capability outside the set fails
   the start, as it already did for a keep-list that left it out, and as
   under systemd.
+
 - **`restrict-namespaces` takes a list of namespace types**, systemd's
   `RestrictNamespaces=net ipc` (allowed) and `~user mnt` (refused).
   It was yes or no, so the converter turned any list into `yes` with a
@@ -201,6 +140,7 @@ verified with `git tag -v`.
   `RestrictNamespaces=` as systemd does: `no`, `yes` when no type is
   allowed, or the allowed types (`cgroup net`); the key is unchanged,
   its value for a list is the new form.
+
 - **`namespace-net` brings the namespace's loopback up.** A new network
   namespace starts with `lo` down, and slinit left it so: a service with
   `namespace-net` (`PrivateNetwork=yes`) could not reach itself on
@@ -214,37 +154,6 @@ verified with `git tag -v`.
   goes through the runner; without one it starts with `lo` down and a
   message on the console.
 
-### Security
-
-- **A service's mounts no longer reach the host through
-  `namespace-mount`.** The mount namespace was a bare `CLONE_NEWNS`:
-  every mount kept the propagation it had on the host, so where `/` is
-  shared — a host systemd booted, many containers — a mount the service
-  made appeared on the host, which is what a private mount namespace is
-  there to prevent. `slinit-runner` now makes `/` a slave first, then
-  shared again inside the namespace, as systemd's `PrivateMounts=`
-  does (`--private-mounts`), before anything else is mounted. The
-  converter's WARN for `PrivateMounts=` and `MountFlags=` on such a host
-  ("/ is a shared mount on this host and slinit does not make the
-  namespace slave") is gone; `MountFlags=slave` and `=private` get a
-  NOTE that the namespace ends shared inside.
-  **Compat:** a service that relied on its mounts showing up on the
-  host must drop `namespace-mount`. A service with a mount namespace
-  now goes through `slinit-runner`, and without the runner it fails to
-  start (it is confinement, as the sandbox is). On a host slinit booted
-  `/` is not shared and nothing reached the host before either; the
-  one difference there is that mounts the service makes now reach the
-  mount namespaces it creates itself. With a `namespace-user` whose map
-  leaves out host root the runner may not remount; it then checks that
-  the kernel already made every mount a slave and the namespace stays
-  slave, and fails the start if a mount is still shared.
-- **The bounding set is narrowed to the kernel's last capability even
-  where `/proc` is hidden.** `slinit-runner` read that number from
-  `/proc/sys/kernel/cap_last_cap` and took 40 when it could not, which
-  after `proc-subset = pid` left any capability past 40 of a newer
-  kernel in the bounding set of a service whose
-  `capability-bounding-set` leaves it out. It asks the kernel with
-  `PR_CAPBSET_READ` instead, once, before any sandbox.
 - **The converter folds several `ExecStopPost=` lines into the one
   `finish-command`.** Only the first line was kept, the rest dropped with
   a warning (nfs-server). They now run in turn from one shell, each only
@@ -263,6 +172,7 @@ verified with `git tag -v`.
   no credential. Such a value now renames; one that is no rename
   (`x?:y`, `a[b]:c`, a bad new name) is warned about and left out, as it
   matched nothing before, and the service still loads.
+
 - **`start-on-path-make-directory` creates the watched directories, and
   the converter carries `MakeDirectory=` and `DirectoryMode=`.** A path
   unit's `MakeDirectory=` was reported as not carried and the directory
@@ -271,11 +181,6 @@ verified with `git tag -v`.
   path is now created, parents included, before it is watched, with the
   mode (`yes` is 0755, as systemd's default); `start-on-path-exists`
   paths are left alone, as in `path_spec_mkdir`.
-- **The converter folds several `ExecStopPost=` lines into the one
-  `finish-command`.** Only the first line was kept, the rest dropped with
-  a warning (nfs-server). They now run in turn from one shell, each only
-  if the one before succeeded unless it has `-`, as the `ExecStartPre=`
-  lines are folded.
 
 - **`env-file` can name several files, and the converter carries every
   `EnvironmentFile=`.** A service read one env-file, and a second
@@ -337,8 +242,101 @@ verified with `git tag -v`.
   error that says to use `@name` or a plain path. `slinit-check` still
   checks the directory of a path holding a colon.
 
-### Fixed
+### Changed
+- **An option a slinitctl command does not take is a usage error.**
+  After the command, an argument that starts with `-` and is not one of
+  its options was taken as a service name (`status -x web` printed
+  web's status, then `service '-x' not found`, exit 1; `status
+  --lines=5 web`, before status took `--lines`, ended in `unexpected
+  reply: 52`), or ignored (`list --yaml` printed the plain list and
+  exited 0). It now stops before the daemon is asked anything, with
+  `slinitctl: status: unknown option -x (see slinitctl status --help)`
+  and exit 2. `--` ends the options, so a
+  service whose name starts with `-` is still reachable (`slinitctl stop
+  -- -odd`); a lone `-` (`activate-profile -`) is an argument as before.
+  Every option the commands took keeps working where it worked,
+  including the lifecycle flags after `start`/`stop`/`restart`/`wake`/
+  `release` and `-q`/`--no-block` after the systemctl verbs, which the
+  lifecycle verbs now take too (`start -q x`, `stop --no-block x` were
+  refused as service names), as the restarting systemctl verbs take
+  `--no-wait`, `--pin` and `--force`. After `--` nothing is taken for a
+  flag: `stop -- --pin` stops a service called `--pin`.
+  systemctl's options that only shape its output are accepted and do
+  nothing: `--no-pager`, `--no-legend`, `--plain`, `--no-ask-password`,
+  `-l`/`--full` where the command has no such option, `-a`/`--all` after
+  the listing commands, and `--system` unless the instance is a user's.
+  **Compat:** these used to exit 0 and exit 2 now, because they choose
+  what systemctl acts on and slinitctl cannot honour them: `list`
+  (`list-units`) with `--type=`, `--state=` (the message points at
+  `list --failed`) or `--user`, and any other option that a command
+  which took no options ignored (`list`, `reload-all`, `start-all`,
+  `service-dirs`, `list-profiles` and the like). Drop the option, or
+  for `--user` put it before the command.
 
+- **slinit-logind: `SleepOperation=` and the `sleep`, `kexec` and
+  `soft-reboot` handler actions** (systemd 256's). `SleepOperation=` in
+  logind.conf lists the sleeps the `sleep` action and `Manager.Sleep`
+  may perform; they are tried in systemd's fixed order
+  (suspend-then-hibernate, hybrid-sleep, suspend, hibernate) and the
+  first that sleep.conf allows and the machine supports is performed, as
+  that method, its authorization included. `Sleep` always suspended
+  before, whatever was configured. The default is `suspend`, not
+  systemd's `suspend-then-hibernate suspend hibernate`, so `Sleep` does
+  what it did. `HandleLidSwitch=` and the other handlers accept `sleep`,
+  `kexec` and `soft-reboot`, which they reported as unknown and treated
+  as `ignore`; `factory-reset` still is. Compat: the `SleepOperation`
+  property reports the configured list, as systemd's does, where it
+  listed what `/sys/power/state` offered (`suspend hibernate` on most
+  machines, `suspend` now by default); `Sleep` on a machine that cannot
+  suspend is `SleepVerbNotSupported` before authorization, as in
+  systemd.
+
+- **slinit-logind: `KEY_POWER2` is a power key**, handled by
+  `HandlePowerKey=` and `HandlePowerKeyLongPress=` as in systemd-logind.
+  It did nothing before.
+
+- **slinit-logind: inhibitor and lid properties emit
+  `PropertiesChanged`.** `BlockInhibited`, `BlockWeakInhibited`,
+  `DelayInhibited` and `NCurrentInhibitors` are signalled as a lock is
+  taken or let go, and `LidClosed` as the lid moves while the button
+  watcher runs (a lid action is configured). They were declared as
+  changing without notice, so a client had to poll them. `LidClosed`
+  keeps that annotation, since with no lid action nothing watches the
+  lid; while the watcher runs it reports what the lid switch said.
+
+### Security
+- **A service's mounts no longer reach the host through
+  `namespace-mount`.** The mount namespace was a bare `CLONE_NEWNS`:
+  every mount kept the propagation it had on the host, so where `/` is
+  shared — a host systemd booted, many containers — a mount the service
+  made appeared on the host, which is what a private mount namespace is
+  there to prevent. `slinit-runner` now makes `/` a slave first, then
+  shared again inside the namespace, as systemd's `PrivateMounts=`
+  does (`--private-mounts`), before anything else is mounted. The
+  converter's WARN for `PrivateMounts=` and `MountFlags=` on such a host
+  ("/ is a shared mount on this host and slinit does not make the
+  namespace slave") is gone; `MountFlags=slave` and `=private` get a
+  NOTE that the namespace ends shared inside.
+  **Compat:** a service that relied on its mounts showing up on the
+  host must drop `namespace-mount`. A service with a mount namespace
+  now goes through `slinit-runner`, and without the runner it fails to
+  start (it is confinement, as the sandbox is). On a host slinit booted
+  `/` is not shared and nothing reached the host before either; the
+  one difference there is that mounts the service makes now reach the
+  mount namespaces it creates itself. With a `namespace-user` whose map
+  leaves out host root the runner may not remount; it then checks that
+  the kernel already made every mount a slave and the namespace stays
+  slave, and fails the start if a mount is still shared.
+
+- **The bounding set is narrowed to the kernel's last capability even
+  where `/proc` is hidden.** `slinit-runner` read that number from
+  `/proc/sys/kernel/cap_last_cap` and took 40 when it could not, which
+  after `proc-subset = pid` left any capability past 40 of a newer
+  kernel in the bounding set of a service whose
+  `capability-bounding-set` leaves it out. It asks the kernel with
+  `PR_CAPBSET_READ` instead, once, before any sandbox.
+
+### Fixed
 - **`slinitctl is-enabled` named one directory of the several it
   searched.** For a service it found nowhere it said `service 'web' not
   found in /usr/local/lib/slinit.d/user`, the last directory only, which
@@ -423,7 +421,6 @@ verified with `git tag -v`.
   descriptor instead.
 
 ### Tests
-
 - **The container suite runs under rootless Podman on a SELinux host**
   (AlmaLinux 10, Podman 6.1: 35 of 36, `17-memory-limit` skipped). It
   switches SELinux labelling off for its containers where SELinux is
