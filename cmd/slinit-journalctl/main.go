@@ -1804,6 +1804,9 @@ func loadFileEvents(opts options) ([]*journal.Event, error) {
 	if cerr := filter.CompileGrep(); cerr != nil {
 		return nil, fmt.Errorf("--grep: %w", cerr)
 	}
+	if cerr := filter.CompileMatches(); cerr != nil {
+		return nil, cerr
+	}
 	var events []*journal.Event
 	for _, e := range all {
 		if filter.Match(e) {
@@ -2086,6 +2089,9 @@ func runFromFiles(files []string, opts options, out io.Writer) error {
 	filter := buildRequest(opts).ToFilter()
 	if err := filter.CompileGrep(); err != nil {
 		return fmt.Errorf("--grep: %w", err)
+	}
+	if err := filter.CompileMatches(); err != nil {
+		return err
 	}
 	tails := map[string]*entryTail{}
 	var kept []seqEntry

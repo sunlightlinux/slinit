@@ -31,25 +31,29 @@ const MaxMatchTerms = 256
 type coreField struct {
 	name  string
 	value func(*Event) string
+	// num, for the ids export prints only when positive, gives the
+	// number itself, so a match compares ints rather than formatting
+	// one per event.
+	num func(*Event) int
 }
 
 // exportFields are the fields `-o export` prints, besides its two
 // __ timestamps and the freeform Fields, in the order it prints them.
 var exportFields = []coreField{
-	{"PRIORITY", func(e *Event) string { return strconv.Itoa(int(e.Prio)) }},
-	{"MESSAGE", func(e *Event) string { return e.Msg }},
-	{"SYSLOG_IDENTIFIER", func(e *Event) string { return e.SyslogIdentifier }},
-	{"_TRANSPORT", func(e *Event) string { return string(e.Transport) }},
-	{"_SLINIT_UNIT", func(e *Event) string { return e.Unit }},
-	{"_PID", func(e *Event) string { return positiveInt(e.Pid) }},
-	{"_UID", func(e *Event) string { return positiveInt(e.Uid) }},
-	{"_GID", func(e *Event) string { return positiveInt(e.Gid) }},
-	{"_COMM", func(e *Event) string { return e.Comm }},
-	{"_EXE", func(e *Event) string { return e.Exe }},
-	{"_CMDLINE", func(e *Event) string { return e.Cmdline }},
-	{"_HOSTNAME", func(e *Event) string { return e.Hostname }},
-	{"_BOOT_ID", func(e *Event) string { return e.BootID }},
-	{"_MACHINE_ID", func(e *Event) string { return e.MachineID }},
+	{"PRIORITY", func(e *Event) string { return strconv.Itoa(int(e.Prio)) }, nil},
+	{"MESSAGE", func(e *Event) string { return e.Msg }, nil},
+	{"SYSLOG_IDENTIFIER", func(e *Event) string { return e.SyslogIdentifier }, nil},
+	{"_TRANSPORT", func(e *Event) string { return string(e.Transport) }, nil},
+	{"_SLINIT_UNIT", func(e *Event) string { return e.Unit }, nil},
+	{"_PID", func(e *Event) string { return positiveInt(e.Pid) }, func(e *Event) int { return e.Pid }},
+	{"_UID", func(e *Event) string { return positiveInt(e.Uid) }, func(e *Event) int { return e.Uid }},
+	{"_GID", func(e *Event) string { return positiveInt(e.Gid) }, func(e *Event) int { return e.Gid }},
+	{"_COMM", func(e *Event) string { return e.Comm }, nil},
+	{"_EXE", func(e *Event) string { return e.Exe }, nil},
+	{"_CMDLINE", func(e *Event) string { return e.Cmdline }, nil},
+	{"_HOSTNAME", func(e *Event) string { return e.Hostname }, nil},
+	{"_BOOT_ID", func(e *Event) string { return e.BootID }, nil},
+	{"_MACHINE_ID", func(e *Event) string { return e.MachineID }, nil},
 }
 
 // coreFieldByName indexes exportFields for matching. The names only
@@ -60,10 +64,10 @@ var exportFields = []coreField{
 // prints it beside the computed one, and a match finds either. The
 // trusted forms are the _ fields (_SLINIT_UNIT, _TRANSPORT, ...), which
 // no sender can set.
-var coreFieldByName = func() map[string]func(*Event) string {
-	m := make(map[string]func(*Event) string, len(exportFields))
-	for _, f := range exportFields {
-		m[f.name] = f.value
+var coreFieldByName = func() map[string]*coreField {
+	m := make(map[string]*coreField, len(exportFields))
+	for i := range exportFields {
+		m[exportFields[i].name] = &exportFields[i]
 	}
 	return m
 }()
@@ -92,16 +96,31 @@ func (e *Event) EachExportField(fn func(name, value string)) {
 	}
 }
 
-// hasFieldValue reports whether e has value for the field name: the
+// match reports whether e has one of a's values for a's field: the
 // stored field of that name or the freeform one, either may match.
-func (e *Event) hasFieldValue(name string, values []string) bool {
-	if get, ok := coreFieldByName[name]; ok {
-		if v := get(e); v != "" && containsString(values, v) {
+func (a *matchAlt) match(e *Event) bool {
+	switch {
+	case a.core == nil:
+	case a.core.num != nil:
+		if n := a.core.num(e); n > 0 && containsInt(a.ints, n) {
+			return true
+		}
+	default:
+		if v := a.core.value(e); v != "" && containsString(a.values, v) {
 			return true
 		}
 	}
-	if v, ok := e.Fields[name]; ok && v != "" && containsString(values, v) {
+	if v, ok := e.Fields[a.name]; ok && v != "" && containsString(a.values, v) {
 		return true
+	}
+	return false
+}
+
+func containsInt(list []int, n int) bool {
+	for _, v := range list {
+		if v == n {
+			return true
+		}
 	}
 	return false
 }
@@ -119,14 +138,16 @@ func containsString(list []string, s string) bool {
 type matchAlt struct {
 	name   string
 	values []string
+	core   *coreField // the stored field of that name, if any
+	ints   []int      // for a numeric core field: values in export's form
 }
 
 // matchGroup is the AND of its fields.
 type matchGroup []matchAlt
 
 func (g matchGroup) match(e *Event) bool {
-	for _, a := range g {
-		if !e.hasFieldValue(a.name, a.values) {
+	for i := range g {
+		if !g[i].match(e) {
 			return false
 		}
 	}
@@ -149,6 +170,19 @@ func compileGroups(groups [][]string) []matchGroup {
 				g = append(g, matchAlt{name: name})
 			}
 			g[i].values = append(g[i].values, value)
+		}
+		for i := range g {
+			g[i].core = coreFieldByName[g[i].name]
+			if g[i].core == nil || g[i].core.num == nil {
+				continue
+			}
+			// Only the form export prints can match: "7", never
+			// "007", "+7" or "0".
+			for _, v := range g[i].values {
+				if n, err := strconv.Atoi(v); err == nil && n > 0 && strconv.Itoa(n) == v {
+					g[i].ints = append(g[i].ints, n)
+				}
+			}
 		}
 		out = append(out, g)
 	}
