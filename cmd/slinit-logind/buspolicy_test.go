@@ -242,7 +242,10 @@ func TestPolkitPolicy(t *testing.T) {
 	}
 	want := append([]string{chvtAction, firmwareSetupAction, rebootParameterAction,
 		manageAction, lockSessionsAction, setSelfLingerAction, setUserLingerAction,
-		bootLoaderMenuAction, bootLoaderEntryAction}, powerActions()...)
+		bootLoaderMenuAction, bootLoaderEntryAction, setWallMessageAction}, powerActions()...)
+	for a := range inhibitActions {
+		want = append(want, a)
+	}
 	sort.Strings(got)
 	sort.Strings(want)
 	if !reflect.DeepEqual(got, want) {

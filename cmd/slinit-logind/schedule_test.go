@@ -219,17 +219,17 @@ func TestScheduleShutdownRejectsTypes(t *testing.T) {
 func TestSetWallMessage(t *testing.T) {
 	fakeBus(t, map[dbus.Sender]uint32{":1.user": 1000, ":1.root": 0})
 	m := &manager{inhibitors: newInhibitRegistry()}
-	if err := m.SetWallMessage(":1.user", "hi", true); err == nil {
+	if err := m.SetWallMessage(":1.user", dbus.Message{}, "hi", true); err == nil {
 		t.Error("uid 1000 set the wall message")
 	}
-	if err := m.SetWallMessage(":1.root", "maintenance", true); err != nil {
+	if err := m.SetWallMessage(":1.root", dbus.Message{}, "maintenance", true); err != nil {
 		t.Fatal(err)
 	}
 	if m.wallMessage != "maintenance" || !m.enableWallMessages {
 		t.Errorf("stored %q/%v", m.wallMessage, m.enableWallMessages)
 	}
 	long := make([]byte, 4097)
-	if err := m.SetWallMessage(":1.root", string(long), true); err == nil {
+	if err := m.SetWallMessage(":1.root", dbus.Message{}, string(long), true); err == nil {
 		t.Error("a 4097-byte message was accepted")
 	}
 }

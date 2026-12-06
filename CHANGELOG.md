@@ -488,6 +488,38 @@ verified with `git tag -v`.
   for five minutes plus their own time); an ssh session can now be idle,
   and is ended by `StopIdleSessionSec=` as under systemd.
 
+### Security
+
+- **slinit-logind asks polkitd about `Inhibit` and `SetWallMessage`.**
+  `Inhibit` applied polkit's defaults for
+  `org.freedesktop.login1.inhibit-*` itself and never asked polkitd, so
+  a site's rule for those actions (no `handle-power-key` lock for a
+  kiosk user, say) had no effect; `SetWallMessage` was root's alone,
+  where systemd-logind asks `org.freedesktop.login1.set-wall-message`.
+  Both now ask polkitd as systemd does: `Inhibit` once for each class
+  the lock names (`inhibit-block-*` for `block` and `block-weak`,
+  `inhibit-delay-*`, `inhibit-block-idle`, `inhibit-handle-*`), after
+  checking its arguments, and refuses the lock if any is refused;
+  `SetWallMessage` only for a call that changes something. Root is not
+  asked. Interaction is allowed when the call's header allows it. When
+  polkitd cannot be asked, the built-in defaults decide as before:
+  anyone for a delay lock or an idle block, a local session's user for
+  the others, root for the wall message. The shipped policy file now
+  declares the ten `inhibit-*` actions and `set-wall-message`, with
+  systemd's defaults. A wall message, set either way, may no longer hold
+  a control character other than newline and tab (it is written to every
+  terminal) and keeps its 4096-byte limit, as systemd checks it.
+  Every question to polkitd is now bounded at 25 seconds, sd-bus's
+  timeout for a call, for slinit-logind, slinit-timedated,
+  slinit-hostnamed and slinit-localed alike: a polkitd that stopped
+  answering held each caller indefinitely (a screen locker taking its
+  delay lock at login, among them). Past the bound slinit-logind's
+  built-in defaults decide and the other three refuse, as when polkitd
+  is not there. Compat: with polkitd running and a rule that refuses an
+  inhibit action, a lock it used to grant is refused; a user whom a rule
+  grants `set-wall-message` may now set the message; a wall message with
+  an escape or other control character is refused with `InvalidArgs`.
+
 ### Tests
 
 - **The container suite runs under rootless Podman on a SELinux host**

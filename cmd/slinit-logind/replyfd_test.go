@@ -55,7 +55,7 @@ func TestInhibitReplyFDIsItsOwn(t *testing.T) {
 	fdSendGrace = 50 * time.Millisecond
 	t.Cleanup(func() { fdSendGrace = prev })
 
-	fd, derr := m.Inhibit(":1.u", "sleep", "w", "y", "delay")
+	fd, derr := m.Inhibit(":1.u", dbus.Message{}, "sleep", "w", "y", "delay")
 	if derr != nil {
 		t.Fatal(derr)
 	}

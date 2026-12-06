@@ -552,22 +552,61 @@ func (m *manager) callerLocalSession(sender dbus.Sender, uid uint32) (*SessionRe
 	return &rec, ""
 }
 
-// mayInhibit is polkit's default for org.freedesktop.login1.inhibit-*,
-// for a caller other than root:
+// inhibitAction is the polkit action systemd's method_inhibit asks about
+// for one class of a lock: a block or block-weak lock on shutdown or
+// sleep is inhibit-block-*, a delay lock inhibit-delay-*, idle is always
+// inhibit-block-idle, and the key locks are inhibit-handle-*.
+func inhibitAction(class, mode string) string {
+	switch class {
+	case "shutdown", "sleep":
+		if mode == "delay" {
+			return "org.freedesktop.login1.inhibit-delay-" + class
+		}
+		return "org.freedesktop.login1.inhibit-block-" + class
+	case "idle":
+		return "org.freedesktop.login1.inhibit-block-idle"
+	}
+	return "org.freedesktop.login1.inhibit-" + class
+}
+
+// inhibitActions are the actions inhibitAction names, with whether
+// polkit's default lets anyone take the lock (allow_any = yes) rather
+// than the user of a local session only (allow_inactive and
+// allow_active = yes, allow_any auth_admin_keep or no). The shipped
+// policy declares these defaults.
+var inhibitActions = map[string]bool{
+	"org.freedesktop.login1.inhibit-block-shutdown":       false,
+	"org.freedesktop.login1.inhibit-delay-shutdown":       true,
+	"org.freedesktop.login1.inhibit-block-sleep":          false,
+	"org.freedesktop.login1.inhibit-delay-sleep":          true,
+	"org.freedesktop.login1.inhibit-block-idle":           true,
+	"org.freedesktop.login1.inhibit-handle-power-key":     false,
+	"org.freedesktop.login1.inhibit-handle-suspend-key":   false,
+	"org.freedesktop.login1.inhibit-handle-hibernate-key": false,
+	"org.freedesktop.login1.inhibit-handle-lid-switch":    false,
+	"org.freedesktop.login1.inhibit-handle-reboot-key":    false,
+}
+
+// mayInhibit decides an Inhibit call as systemd's method_inhibit does:
+// root may take any lock; anyone else needs, for each class in what, the
+// polkit action inhibitAction names, asked of polkitd with interaction
+// if the call's header allows it, so that a site's rule for
+// org.freedesktop.login1.inhibit-* applies. When polkitd cannot be asked
+// (absent, or no answer within the Checker's bound) the action's
+// default decides, built in:
 //
 //   - a delay lock on shutdown or sleep, and a block on idle, are
 //     allow_any = yes: anyone may take one. A delay lock only buys the
-//     holder inhibitDelayMax before the action goes ahead anyway.
+//     holder InhibitDelayMaxSec before the action goes ahead anyway.
 //   - a block on shutdown or sleep, and the handle-* key locks, are
 //     allow_inactive/allow_active = yes, allow_any no or auth_admin: the
 //     user of a local session, in the foreground or not, may take one.
 //
 // Root's own power calls are not held back by a user's block lock; it
 // refuses other users' power calls, as polkit's -ignore-inhibit rule does.
-// This used to be root only, so gnome-session could not take the delay
-// lock it locks the screen under before a suspend ("Failed to get delay
-// inhibitor: access denied"), nor gsd-power take over the power key.
-func (m *manager) mayInhibit(sender dbus.Sender, what, mode string) *dbus.Error {
+// Until 4.15.0 the defaults were applied without asking polkitd, so a
+// rule of the site's was never consulted.
+func (m *manager) mayInhibit(sender dbus.Sender, what, mode string, interactive bool) *dbus.Error {
 	uid, err := senderUID(m, sender)
 	if err != nil {
 		m.dbgf("Inhibit: refused %s, uid unknown: %v", sender, err)
@@ -576,20 +615,42 @@ func (m *manager) mayInhibit(sender dbus.Sender, what, mode string) *dbus.Error 
 	if uid == 0 {
 		return nil
 	}
-	needLocal := false
+	asked := map[string]bool{}
+	local := false
 	for _, tok := range strings.Split(what, ":") {
-		switch {
-		case tok == "idle", mode == "delay" && (tok == "shutdown" || tok == "sleep"):
-		default:
-			needLocal = true
+		if tok == "" {
+			continue
 		}
-	}
-	if !needLocal {
-		return nil
-	}
-	if rec, why := m.callerLocalSession(sender, uid); rec == nil {
-		m.dbgf("Inhibit %s/%s: refused uid %d: %s", what, mode, uid, why)
-		return errAccessDenied("Inhibit: access denied")
+		action := inhibitAction(tok, mode)
+		anyMay, known := inhibitActions[action]
+		if !known || asked[action] {
+			continue // checkInhibitArgs refused an unknown class already
+		}
+		asked[action] = true
+		if m.polkit != nil {
+			ok, challenge, perr := m.polkit.Check(sender, action, nil, interactive)
+			if perr == nil {
+				if ok {
+					continue
+				}
+				m.dbgf("Inhibit %s/%s: refused uid %d by polkit on %s", what, mode, uid, action)
+				if challenge && !interactive {
+					return polkit.ErrInteractiveAuthRequired(action)
+				}
+				return errAccessDenied("Inhibit: access denied")
+			}
+			m.dbgf("Inhibit: polkitd not asked about %s (%v), built-in rule decides", action, perr)
+		}
+		if anyMay {
+			continue
+		}
+		if !local {
+			if rec, why := m.callerLocalSession(sender, uid); rec == nil {
+				m.dbgf("Inhibit %s/%s: refused uid %d: %s", what, mode, uid, why)
+				return errAccessDenied("Inhibit: access denied")
+			}
+			local = true
+		}
 	}
 	return nil
 }

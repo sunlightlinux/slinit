@@ -229,17 +229,47 @@ func (m *manager) scheduledShutdownChanged() {
 		iface, map[string]dbus.Variant{"ScheduledShutdown": dbus.MakeVariant(sched)}, []string{})
 }
 
+// setWallMessageAction is polkit's action for SetWallMessage
+// (auth_admin_keep throughout: root's, without a rule of the site's).
+const setWallMessageAction = "org.freedesktop.login1.set-wall-message"
+
+// validWallMessage is systemd's wall_message_validate: at most 4096
+// bytes, and no control character but newline and tab, since the text
+// is written to every terminal.
+func validWallMessage(s string) *dbus.Error {
+	if len(s) > 4096 {
+		return dbus.NewError("org.freedesktop.DBus.Error.InvalidArgs",
+			[]any{"Wall message too long, maximum permitted length is 4096 characters."})
+	}
+	for _, r := range s {
+		if (r < ' ' && r != '\n' && r != '\t') || r == 0x7f {
+			return dbus.NewError("org.freedesktop.DBus.Error.InvalidArgs",
+				[]any{"Wall message contains control characters, refusing."})
+		}
+	}
+	return nil
+}
+
 // SetWallMessage sets WallMessage and EnableWallMessages in one call, as
-// systemd's does, with the rule for writing the manager's properties:
-// root only. The message is what a ScheduleShutdown made here hands PID
-// 1 to append to its broadcasts.
-func (m *manager) SetWallMessage(sender dbus.Sender, message string, enable bool) *dbus.Error {
-	if err := m.authorize(sender, noGoodUser, "SetWallMessage"); err != nil {
+// systemd's method_set_wall_message does: the message is checked, a call
+// that changes nothing succeeds without asking, and otherwise polkit's
+// set-wall-message decides (with interaction if the header allows it),
+// root without asking, and root alone when polkitd cannot be asked. The
+// message is what a ScheduleShutdown made here hands PID 1 to append to
+// its broadcasts.
+func (m *manager) SetWallMessage(sender dbus.Sender, msg dbus.Message, message string, enable bool) *dbus.Error {
+	if err := validWallMessage(message); err != nil {
 		return err
 	}
-	if len(message) > 4096 {
-		return dbus.NewError("org.freedesktop.DBus.Error.InvalidArgs",
-			[]any{"Wall message too long, maximum permitted length is 4096 characters"})
+	m.mu.RLock()
+	same := m.wallMessage == message && m.enableWallMessages == enable
+	m.mu.RUnlock()
+	if same {
+		return nil
+	}
+	interactive := msg.Flags&dbus.FlagAllowInteractiveAuthorization != 0
+	if err := m.authorizeActionInteractive(sender, setWallMessageAction, "SetWallMessage", interactive); err != nil {
+		return err
 	}
 	m.mu.Lock()
 	m.wallMessage = message

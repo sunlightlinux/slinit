@@ -139,12 +139,19 @@ var actionActiveMay = map[string]bool{
 	rebootParameterAction: false,
 	bootLoaderMenuAction:  true,
 	bootLoaderEntryAction: true,
+	setWallMessageAction:  false,
 }
 
 // authorizeAction decides a call guarded by one polkit action: root
 // always; anyone else as polkitd says; and without polkitd, the action's
 // default applied here, as authorizePower falls back to mayPower.
 func (m *manager) authorizeAction(sender dbus.Sender, action, what string) *dbus.Error {
+	return m.authorizeActionInteractive(sender, action, what, false)
+}
+
+// authorizeActionInteractive is authorizeAction for a call whose header
+// may allow an agent to prompt (interactive).
+func (m *manager) authorizeActionInteractive(sender dbus.Sender, action, what string, interactive bool) *dbus.Error {
 	uid, err := senderUID(m, sender)
 	if err != nil {
 		return errAccessDenied("%s: cannot identify the caller", what)
@@ -153,12 +160,12 @@ func (m *manager) authorizeAction(sender dbus.Sender, action, what string) *dbus
 		return nil
 	}
 	if m.polkit != nil {
-		ok, challenge, err := m.polkit.Check(sender, action, nil, false)
+		ok, challenge, err := m.polkit.Check(sender, action, nil, interactive)
 		if err == nil {
 			if ok {
 				return nil
 			}
-			if challenge {
+			if challenge && !interactive {
 				return polkit.ErrInteractiveAuthRequired(action)
 			}
 			return errAccessDenied("%s: access denied", what)

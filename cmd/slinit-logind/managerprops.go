@@ -102,6 +102,9 @@ var managerPropSpec = []managerProp{
 			if !ok {
 				return prop.ErrInvalidArg
 			}
+			if err := validWallMessage(s); err != nil {
+				return err
+			}
 			m.mu.Lock()
 			m.wallMessage = s
 			m.mu.Unlock()

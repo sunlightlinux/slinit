@@ -911,15 +911,18 @@ func (m *manager) CanSuspendThenHibernate(sender dbus.Sender) (string, *dbus.Err
 // its holder wants, and anyone may take a delay lock, so who and why
 // were a way to park up to a bus message's worth of memory per lock in
 // the daemon.
-func (m *manager) Inhibit(sender dbus.Sender, what, who, why, mode string) (dbus.UnixFD, *dbus.Error) {
+func (m *manager) Inhibit(sender dbus.Sender, msg dbus.Message, what, who, why, mode string) (dbus.UnixFD, *dbus.Error) {
 	for _, s := range []string{what, who, why, mode} {
 		if len(s) > inhibitStringMax {
 			return -1, dbus.NewError("org.freedesktop.DBus.Error.InvalidArgs",
 				[]any{fmt.Sprintf("Inhibit: argument longer than %d bytes", inhibitStringMax)})
 		}
 	}
-	if err := m.mayInhibit(sender, what, mode); err != nil {
-		return -1, err
+	// The arguments are checked before polkitd is asked, as systemd
+	// checks them: a class it has no action for must not pass for one
+	// that needs none.
+	if err := checkInhibitArgs(what, mode); err != nil {
+		return -1, dbus.NewError("org.freedesktop.DBus.Error.InvalidArgs", []any{err.Error()})
 	}
 	if mode == "delay" {
 		// As systemd: delay locks exist for shutdown and sleep only, and
@@ -937,6 +940,10 @@ func (m *manager) Inhibit(sender dbus.Sender, what, who, why, mode string) (dbus
 			return -1, dbus.NewError("org.freedesktop.login1.OperationInProgress",
 				[]any{"The operation inhibition has been requested for is already running"})
 		}
+	}
+	interactive := msg.Flags&dbus.FlagAllowInteractiveAuthorization != 0
+	if err := m.mayInhibit(sender, what, mode, interactive); err != nil {
+		return -1, err
 	}
 	var uid, pid uint32
 	if p, err := m.callerPID(string(sender)); err == nil {

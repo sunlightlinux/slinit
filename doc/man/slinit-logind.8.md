@@ -571,7 +571,8 @@ a *boot* there (a *type = internal* is enough), which a user's own
 :   Declares the actions the daemon asks polkit about, with systemd's ids
     and defaults: *org.freedesktop.login1.chvt* (since 4.3.0), and since
     4.5.0 *power-off*, *reboot*, *halt*, *suspend* and *hibernate*, each
-    with its *-multiple-sessions* and *-ignore-inhibit* form.
+    with its *-multiple-sessions* and *-ignore-inhibit* form, and since
+    4.15.0 the ten *inhibit-\** actions and *set-wall-message*.
 
 */usr/lib/udev/rules.d/70-slinit-uaccess.rules*, *71-slinit-seat.rules*,
 *73-slinit-seat-late.rules*
@@ -1275,8 +1276,17 @@ checked, and the D-Bus policy was the only barrier. The VT switches, and
 since 4.5.0 the power and sleep calls, ask polkitd as well.
 
 Root only
-:   *CreateSession* and *CreateSessionWithPIDFD*, *SetWallMessage*, and
-    writing the manager's properties.
+:   *CreateSession* and *CreateSessionWithPIDFD*, and writing the
+    manager's properties (*WallMessage* and *EnableWallMessages*; a
+    *WallMessage* longer than 4096 bytes or holding a control character
+    other than newline and tab is refused since 4.15.0, as systemd
+    refuses it).
+
+Root, or whom polkit allows (since 4.15.0; root only before)
+:   *SetWallMessage*, on *org.freedesktop.login1.set-wall-message*, whose
+    default is *auth_admin_keep*: without polkitd, root only. A call that
+    changes nothing succeeds without asking, and the message is checked
+    first as the property's is.
 
 Root, or whom polkit allows (since 4.6.0)
 :   *LockSessions* and *UnlockSessions* (polkit's
@@ -1286,7 +1296,22 @@ Root, or whom polkit allows (since 4.6.0)
     *set-user-linger* for another's. Without polkitd, root only.
 
 *Inhibit*, by the lock asked for (since 3.21.2; root only before)
-:   These are polkit's defaults for *org.freedesktop.login1.inhibit-\**.
+:   Root may take any lock. For anyone else polkitd is asked, since
+    4.15.0, about each class the lock names, on the action systemd-logind
+    asks about: *org.freedesktop.login1.inhibit-block-shutdown* or
+    *inhibit-delay-shutdown*, *inhibit-block-sleep* or
+    *inhibit-delay-sleep* (a *block-weak* lock is a *block* one here),
+    *inhibit-block-idle*, and *inhibit-handle-power-key* and the other
+    *handle-\** keys; a lock is refused if any of them is. An agent may
+    prompt when the call's header allows interactive authorization, and a
+    refusal it could have turned round otherwise answers
+    *org.freedesktop.DBus.Error.InteractiveAuthorizationRequired*.
+    Before 4.15.0 the defaults below were applied without asking, so a
+    site's rule for these actions had no effect.
+
+    When polkitd cannot be asked (not installed, not running, without the
+    policy file above, or no answer within 25 seconds, sd-bus's timeout
+    for any call), polkit's defaults decide, built in.
     A *delay* lock on *shutdown* or *sleep*, and a *block* lock on
     *idle*, are open to anyone: a delay lock only buys its holder the
     inhibit delay before the action goes ahead. A *block* lock on
@@ -1318,8 +1343,9 @@ Root, or whom polkit allows (since 4.5.0)
     refused override of a block lock
     *org.freedesktop.login1.BlockedByInhibitorLock*.
 
-    When polkitd cannot be asked (not installed, not running, or without
-    the policy file above), the daemon applies polkit's defaults itself,
+    When polkitd cannot be asked (not installed, not running, without
+    the policy file above, or, since 4.15.0, no answer within 25
+    seconds), the daemon applies polkit's defaults itself,
     as it did before 4.5.0: the user of the active local session may make
     every call but *Halt*, whoever else is logged in, unless a *block*
     inhibitor covers it. "Active local session" is judged on the session

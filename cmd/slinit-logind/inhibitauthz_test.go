@@ -43,22 +43,22 @@ func TestInhibitFollowsPolkitDefaults(t *testing.T) {
 	}
 	for _, c := range cases {
 		for _, s := range c.allowed {
-			if err := w.m.mayInhibit(s, c.what, c.mode); err != nil {
+			if err := w.m.mayInhibit(s, c.what, c.mode, false); err != nil {
 				t.Errorf("%s %s from %s: refused: %v", c.what, c.mode, s, err)
 			}
 		}
 		for _, s := range c.refused {
-			if !denied(w.m.mayInhibit(s, c.what, c.mode)) {
+			if !denied(w.m.mayInhibit(s, c.what, c.mode, false)) {
 				t.Errorf("%s %s from %s: allowed, want AccessDenied", c.what, c.mode, s)
 			}
 		}
 	}
-	if !denied(w.m.mayInhibit(":1.gone", "sleep", "delay")) {
+	if !denied(w.m.mayInhibit(":1.gone", "sleep", "delay", false)) {
 		t.Error("an unidentifiable caller must be refused")
 	}
 
 	// Through the D-Bus entry point, so a method that skips the rule fails.
-	fd, err := w.m.Inhibit(remote, "sleep", "screen locker", "lock first", "delay")
+	fd, err := w.m.Inhibit(remote, dbus.Message{}, "sleep", "screen locker", "lock first", "delay")
 	if err != nil {
 		t.Fatalf("Inhibit delay from a user: %v", err)
 	}
@@ -67,7 +67,7 @@ func TestInhibitFollowsPolkitDefaults(t *testing.T) {
 	// whatever reused the number two seconds later - the pipe of a
 	// later test's inhibitor, whose release then never came.
 	_ = fd
-	if _, err := w.m.Inhibit(remote, "shutdown", "x", "y", "block"); !denied(err) {
+	if _, err := w.m.Inhibit(remote, dbus.Message{}, "shutdown", "x", "y", "block"); !denied(err) {
 		t.Errorf("Inhibit block from a remote user: got %v, want AccessDenied", err)
 	}
 }
@@ -90,7 +90,7 @@ func TestInhibitorsAreCapped(t *testing.T) {
 
 	m := &manager{inhibitors: r}
 	fakeBus(t, map[dbus.Sender]uint32{":1.u": 1000})
-	if _, err := m.Inhibit(":1.u", "idle", "w", "y", "block"); err == nil || err.Name != "org.freedesktop.DBus.Error.LimitsExceeded" {
+	if _, err := m.Inhibit(":1.u", dbus.Message{}, "idle", "w", "y", "block"); err == nil || err.Name != "org.freedesktop.DBus.Error.LimitsExceeded" {
 		t.Errorf("Inhibit past the cap: got %v, want LimitsExceeded", err)
 	}
 }
@@ -107,7 +107,7 @@ func TestInhibitRefusesLongStrings(t *testing.T) {
 		{long, "who", "why", "delay"},
 		{"sleep", "who", "why", long},
 	} {
-		_, err := w.m.Inhibit(rootc, args[0], args[1], args[2], args[3])
+		_, err := w.m.Inhibit(rootc, dbus.Message{}, args[0], args[1], args[2], args[3])
 		if err == nil || err.Name != "org.freedesktop.DBus.Error.InvalidArgs" {
 			t.Errorf("Inhibit with a %d-byte argument: %v, want InvalidArgs", len(long), err)
 		}
@@ -115,7 +115,7 @@ func TestInhibitRefusesLongStrings(t *testing.T) {
 	if n := len(w.m.inhibitors.list()); n != 0 {
 		t.Errorf("%d locks taken", n)
 	}
-	if _, err := w.m.Inhibit(rootc, "sleep", strings.Repeat("x", inhibitStringMax), "why", "delay"); err != nil {
+	if _, err := w.m.Inhibit(rootc, dbus.Message{}, "sleep", strings.Repeat("x", inhibitStringMax), "why", "delay"); err != nil {
 		t.Errorf("Inhibit at the bound: %v", err)
 	}
 }

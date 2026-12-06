@@ -9,8 +9,10 @@
 package polkit
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/godbus/dbus/v5"
 )
@@ -21,6 +23,11 @@ const (
 	checkMethod    = authorityName + ".Authority.CheckAuthorization"
 	allowUserInter = 1 // CheckAuthorizationFlags.AllowUserInteraction
 )
+
+// DefaultTimeout bounds each question to polkitd: sd-bus's default for a
+// method call (BUS_DEFAULT_TIMEOUT), which is what systemd's daemons give
+// polkitd, an agent's password prompt included.
+const DefaultTimeout = 25 * time.Second
 
 // ErrAccessDenied is the D-Bus error a refused caller gets.
 func ErrAccessDenied(action string) *dbus.Error {
@@ -43,11 +50,14 @@ type Checker struct {
 	UID func(sender dbus.Sender) (uint32, error)
 	// Check asks polkitd; it returns (authorized, challenge, err).
 	Check func(sender dbus.Sender, action string, details map[string]string, interactive bool) (bool, bool, error)
+	// Timeout bounds Check's call to polkitd; past it the call fails, as
+	// when polkitd is not there.
+	Timeout time.Duration
 }
 
 // New returns a Checker that talks to the bus daemon and polkitd on conn.
 func New(conn *dbus.Conn) *Checker {
-	c := &Checker{Conn: conn}
+	c := &Checker{Conn: conn, Timeout: DefaultTimeout}
 	c.UID = c.busUID
 	c.Check = c.polkitCheck
 	return c
@@ -90,7 +100,8 @@ func (c *Checker) busUID(sender dbus.Sender) (uint32, error) {
 // polkitCheck calls CheckAuthorization for the subject "system-bus-name",
 // which polkitd resolves to the caller's process and session itself. The
 // call blocks while an agent prompts; godbus runs each method call in its
-// own goroutine, so the daemon keeps answering others meanwhile.
+// own goroutine, so the daemon keeps answering others meanwhile; the wait
+// is bounded by Timeout.
 func (c *Checker) polkitCheck(sender dbus.Sender, action string, details map[string]string, interactive bool) (bool, bool, error) {
 	if c.Conn == nil {
 		return false, false, errors.New("no bus connection")
@@ -111,8 +122,14 @@ func (c *Checker) polkitCheck(sender dbus.Sender, action string, details map[str
 		Challenge  bool
 		Details    map[string]string
 	}
+	timeout := c.Timeout
+	if timeout <= 0 {
+		timeout = DefaultTimeout
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
 	err := c.Conn.Object(authorityName, authorityPath).
-		Call(checkMethod, 0, subject, action, details, flags, "").Store(&result)
+		CallWithContext(ctx, checkMethod, 0, subject, action, details, flags, "").Store(&result)
 	if err != nil {
 		return false, false, err
 	}

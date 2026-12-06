@@ -3,6 +3,7 @@ package polkit
 import (
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/godbus/dbus/v5"
 	"github.com/sunlightlinux/slinit/internal/dbustest"
@@ -163,5 +164,45 @@ func TestNoPolkitdFailsClosed(t *testing.T) {
 	empty.UID, empty.Check = empty.busUID, empty.polkitCheck
 	if err := empty.Authorize(":1.0", "org.test.allowed", nil, false); err == nil {
 		t.Errorf("no bus connection at all was allowed")
+	}
+}
+
+// stuckPolkit is a polkitd that never answers until released.
+type stuckPolkit struct{ release chan struct{} }
+
+func (p *stuckPolkit) CheckAuthorization(subject pkSubject, action string, details map[string]string,
+	flags uint32, cancel string) (pkResult, *dbus.Error) {
+	<-p.release
+	return pkResult{Authorized: true, Details: map[string]string{}}, nil
+}
+
+// A polkitd that does not answer is given up on after Timeout, as
+// sd-bus gives up on any call after its default 25 s: the question was
+// asked on the caller's behalf, which waited without bound - a screen
+// locker taking its delay lock at login, say.
+func TestCheckIsBounded(t *testing.T) {
+	server, client := dbustest.Pair(t)
+	pk := &stuckPolkit{release: make(chan struct{})}
+	t.Cleanup(func() { close(pk.release) })
+	if err := server.Export(pk, authorityPath, authorityName+".Authority"); err != nil {
+		t.Fatal(err)
+	}
+	c := New(client)
+	if c.Timeout != DefaultTimeout || DefaultTimeout != 25*time.Second {
+		t.Errorf("Timeout %v, DefaultTimeout %v, want sd-bus's 25s", c.Timeout, DefaultTimeout)
+	}
+	c.Timeout = 50 * time.Millisecond
+	done := make(chan error, 1)
+	go func() {
+		_, _, err := c.Check(":1.10", "org.test.allowed", nil, false)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Error("a polkitd that never answered allowed the call")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("Check still waiting on polkitd after 10 s")
 	}
 }
