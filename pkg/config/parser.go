@@ -3631,8 +3631,14 @@ func applySetting(desc *ServiceDescription, setting, value string, op OperatorTy
 			// GLOB:NEW, as systemd's ImportCredential=GLOB:NEW: NEW
 			// replaces the name, or the part of it before a trailing *.
 			if glob == "" || !exCredGlobValid(glob) || !exCredNameValid(rename) {
-				return fmt.Errorf("import-credential: %q: want a credential name or a glob with one trailing * "+
-					"before the colon, and a credential name after it", pat)
+				// Such a value loaded before, as a pattern that could match
+				// only a file with a colon in its name: warned about and
+				// left out, not refused (STABILITY.md).
+				if OnIgnoredSetting != nil {
+					OnIgnoredSetting(desc.Name, setting, value, "want a credential name or a glob with one trailing * "+
+						"before the colon, and a credential name after it")
+				}
+				break
 			}
 		}
 		if op == OpEquals {

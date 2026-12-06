@@ -258,6 +258,11 @@ verified with `git tag -v`.
   now names a match `NEW` followed by what the glob matched past its fixed
   part, as systemd's `load_credential_glob` does; a renamed name that is
   no credential name is skipped, and the first of a name wins.
+  Compat: a pattern with a colon in it used to be matched whole, so it
+  could import only a file with a colon in its name, which systemd allows
+  no credential. Such a value now renames; one that is no rename
+  (`x?:y`, `a[b]:c`, a bad new name) is warned about and left out, as it
+  matched nothing before, and the service still loads.
 - **`start-on-path-make-directory` creates the watched directories, and
   the converter carries `MakeDirectory=` and `DirectoryMode=`.** A path
   unit's `MakeDirectory=` was reported as not carried and the directory

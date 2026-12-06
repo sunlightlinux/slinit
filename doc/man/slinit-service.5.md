@@ -4468,7 +4468,10 @@ mounted at `/run/credentials/<name>/`).
     makes every *my.original.xxx* available as *my.renamed.xxx*, the
     name replaced up to the trailing *\**. With a rename the pattern must
     be a credential name or a glob with one trailing *\**, as in systemd,
-    and *NEWNAME* a credential name; a load error otherwise. When two
+    and *NEWNAME* a credential name; a value that is not, such as
+    *a?b:c*, is warned about and left out, and the service loads. Before
+    4.15.0 a colon was part of the pattern, which could match only a
+    file with a colon in its name; one now reads as a rename. When two
     imports end up with the same name the first is kept.
 
 ## OTHER RUNNER-SIDE SETTINGS

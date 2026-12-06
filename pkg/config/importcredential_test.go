@@ -139,27 +139,34 @@ func TestImportCredentialsRename(t *testing.T) {
 
 func TestImportCredentialParse(t *testing.T) {
 	hdr := "type = process\ncommand = /bin/true\n"
+	// A value with a colon that is no rename loaded before, as a pattern
+	// that matched nothing (no credential name holds a colon in systemd),
+	// so it is warned about and left out, never a load error.
+	var ignored []string
+	old := OnIgnoredSetting
+	OnIgnoredSetting = func(svc, setting, value, reason string) { ignored = append(ignored, setting+"="+value) }
+	defer func() { OnIgnoredSetting = old }()
 	for _, tc := range []struct {
 		src  string
 		want []string
-		bad  bool
+		bad  bool // warned about and left out
 	}{
 		{"import-credential = a.*\n", []string{"a.*"}, false},
 		{"import-credential = a.*:b.\nimport-credential += c:d\n", []string{"a.*:b.", "c:d"}, false},
 		{"import-credential = a?c:b\n", nil, true},   // a rename takes a name or one trailing *
+		{"import-credential = a[b]:c\n", nil, true},  //
 		{"import-credential = a*b:c\n", nil, true},   //
 		{"import-credential = :b\n", nil, true},      // no glob
 		{"import-credential = a.*:b/c\n", nil, true}, // not a credential name
+		{"import-credential = a.*\nimport-credential += x?:y\n", []string{"a.*"}, true},
 	} {
+		ignored = nil
 		d, err := Parse(strings.NewReader(hdr+tc.src), "x", "x")
-		if tc.bad {
-			if err == nil {
-				t.Errorf("%q accepted", tc.src)
-			}
-			continue
-		}
 		if err != nil || !slices.Equal(d.ImportCredentials, tc.want) {
-			t.Errorf("%q: %v %q, want %q", tc.src, err, d.ImportCredentials, tc.want)
+			t.Errorf("%q: %v %q, want %q and no error", tc.src, err, d.ImportCredentials, tc.want)
+		}
+		if tc.bad != (len(ignored) > 0) {
+			t.Errorf("%q: warned %v, want %v", tc.src, ignored, tc.bad)
 		}
 	}
 }
