@@ -32,16 +32,22 @@ func TestJournalFollowKeepsEventsEmittedDuringBacklog(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// The server is now blocked writing the backlog to a client that has
-	// not read yet (no subscription exists: SubscriberCount is 0).
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) && e.SubscriberCount() != 0 {
+	// Wait for the server to take the request (it subscribes first), then
+	// give it time to fill the socket buffers and block in the backlog
+	// write: this client has not read yet. The pause must stay well under
+	// writeDeadline, after which the server gives the client up.
+	//
+	// This used to wait for SubscriberCount to be 0 and skip otherwise,
+	// which fitted the handler that subscribed after the backlog. With
+	// the fix the count is 1, so the test skipped on every run, and on a
+	// runner where the server subscribed before the first look it spun
+	// for 5s without reading, the server timed the write out, and the
+	// test failed with "unexpected EOF" (CI, 2026-12-06).
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && e.SubscriberCount() == 0 {
 		time.Sleep(time.Millisecond)
 	}
 	time.Sleep(200 * time.Millisecond)
-	if n := e.SubscriberCount(); n != 0 {
-		t.Skipf("server already subscribed (%d); backlog did not block", n)
-	}
 	if err := e.Emit(&journal.Event{Msg: "emitted-during-backlog", Unit: "cron", Prio: journal.PriorityInfo}); err != nil {
 		// no journald socket: expected, the buffer path succeeded
 		_ = err
