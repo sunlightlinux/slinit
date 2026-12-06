@@ -2790,7 +2790,7 @@ func runListInvocationsShortCircuit(opts options) error {
 	if len(opts.units) == 0 && len(opts.userUnitFilters) == 0 {
 		return errors.New("--list-invocations requires -u UNIT")
 	}
-	events, err := gatherEvents(opts)
+	events, err := gatherEvents(invocationScope(opts))
 	if err != nil {
 		return err
 	}
@@ -2835,13 +2835,26 @@ func runListInvocationsShortCircuit(opts options) error {
 	return nil
 }
 
+// invocationScope is opts without the filters that select lines
+// rather than the unit: journalctl finds an invocation (-I,
+// --list-invocations) from the unit and the boot alone, before the
+// matches, -p and -g are added (journal_acquire_invocation,
+// action_list_invocations). With them, -I _PID=1 picked the last
+// invocation that had a pid-1 line, not the last invocation.
+func invocationScope(opts options) options {
+	opts.matches = nil
+	opts.prioritySet = false
+	opts.grep = ""
+	return opts
+}
+
 // resolveLatestInvocation returns the SLINIT_INVOCATION_ID with the
 // highest observed timestamp for the units in opts. Used by -I to
 // pin the query to the latest invocation. Returns "" when no
 // invocations are recorded (caller decides whether that's a soft
 // no-op or an error).
 func resolveLatestInvocation(opts options) (string, error) {
-	events, err := gatherEvents(opts)
+	events, err := gatherEvents(invocationScope(opts))
 	if err != nil {
 		return "", err
 	}

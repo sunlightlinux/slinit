@@ -604,6 +604,14 @@ verified with `git tag -v`.
   with `InvalidArgs`, as systemd refuses it. Compat: a client passing an
   empty `what` now gets an error instead of a useless descriptor.
 
+- **`slinit-journalctl -I` and `--list-invocations` chose the invocation
+  among the lines `-p` and `-g` kept.** `-u X -I -p err` showed the last
+  invocation that logged an error rather than X's last invocation, and
+  `--list-invocations -p err` left out those that logged none. journalctl
+  finds the invocation from the unit and the boot alone, before any other
+  filter; so does slinit-journalctl now, and the same holds for its new
+  field matches. `-t`, `-T`, `-S`/`-U` and `-k` still narrow that search.
+
 ### Tests
 - **The container suite runs under rootless Podman on a SELinux host**
   (AlmaLinux 10, Podman 6.1: 35 of 36, `17-memory-limit` skipped). It
