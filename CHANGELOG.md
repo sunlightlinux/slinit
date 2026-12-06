@@ -148,6 +148,20 @@ verified with `git tag -v`.
   changing without notice, so a client had to poll them. `LidClosed`
   keeps that annotation, since with no lid action nothing watches the
   lid; while the watcher runs it reports what the lid switch said.
+- **`capability-bounding-set = none`: an empty bounding set.** There was
+  no way to say it: `none` was an unknown capability and an empty value
+  is the directive left out, which drops nothing. So a systemd unit with
+  an empty `CapabilityBoundingSet=` (systemd: drop every capability) was
+  refused, rather than run with every capability — 9 of the 328 units
+  on an AlmaLinux 10 host, among them `chrony-wait`, `systemd-localed`,
+  `upower` and five `sssd-*` responders. The converter now writes
+  `capability-bounding-set = none` and the unit loads. The empty set
+  reaches `slinit-runner` as a flag of its own, `--bounding-set-empty`,
+  never as an empty keep-list, so a missing flag cannot drop everything
+  and an empty list cannot keep everything; the runner refuses it
+  beside `--bounding-cap`. An ambient capability outside the set fails
+  the start, as it already did for a keep-list that left it out, and as
+  under systemd.
 
 ### Fixed
 

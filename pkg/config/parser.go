@@ -578,6 +578,11 @@ type ServiceDescription struct {
 	CapabilityBoundingSet string // positive list kept in CapBnd; others PR_CAPBSET_DROP'd
 	Securebits            string // space-separated securebits flag names
 
+	// CapabilityBoundingNone is capability-bounding-set = none: every
+	// capability is dropped. Kept apart from an empty
+	// CapabilityBoundingSet, which is the directive left out.
+	CapabilityBoundingNone bool
+
 	// UTMP/WTMP
 	InittabID   string // inittab-id for utmpx
 	InittabLine string // inittab-line for utmpx
@@ -4037,10 +4042,21 @@ func applySetting(desc *ServiceDescription, setting, value string, op OperatorTy
 		// other cap is dropped via PR_CAPBSET_DROP in slinit-runner
 		// before exec. systemd-style `~` drop prefix is not supported
 		// in this first cut — narrow to what's named, full stop.
+		// "none", alone, is the empty set; += onto it adds to the empty
+		// set. It cannot be added to a list, nor share a value with a
+		// name: either would say "keep these" and "keep nothing" at once.
+		if strings.EqualFold(strings.TrimSpace(value), "none") {
+			if op == OpPlusEqual && desc.CapabilityBoundingSet != "" {
+				return fmt.Errorf("capability-bounding-set: none cannot be added to a list of capabilities")
+			}
+			desc.CapabilityBoundingSet, desc.CapabilityBoundingNone = "", true
+			break
+		}
 		if _, err := process.ParseCapabilities(value); err != nil {
 			return err
 		}
 		desc.CapabilityBoundingSet = appendWords(desc.CapabilityBoundingSet, value, op)
+		desc.CapabilityBoundingNone = false
 
 	case "securebits":
 		if _, err := process.ParseSecurebits(value); err != nil {

@@ -369,9 +369,10 @@ merge into `run-as = user:group`. Hardening directives slinit
 implements under the same vocabulary (`PrivateTmp`, `ProtectSystem`,
 `ProtectHome`, `ProtectKernel*`, `SystemCallFilter`, `ReadOnlyPaths`,
 `PrivateNetwork`, `CapabilityBoundingSet`, …) are translated
-directly; the rest (`PrivateUsers`, …) are reported, and confinement
-slinit cannot express (`PrivateDevices=yes`, an empty
-`CapabilityBoundingSet=`) refuses the unit. Dependency names lose their
+directly (an empty `CapabilityBoundingSet=` is `capability-bounding-set
+= none` since 4.15.0); the rest (`PrivateUsers`, …) are reported, and
+confinement slinit cannot express (a `RestrictAddressFamilies=~` naming
+a family slinit does not know) refuses the unit. Dependency names lose their
 `.service` or `.socket` suffix (a socket stands for the service it
 activates, and a unit's own socket is dropped); references to any other
 unit type — `.target`, `.mount`, `.device`, `.path`, `.timer` — are

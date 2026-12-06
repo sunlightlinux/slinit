@@ -517,6 +517,9 @@ func RenderShow(s Service) string {
 		}
 		sort.Strings(names)
 		p("CapabilityBoundingSet", strings.Join(names, " "))
+	} else if sr.boundingNone {
+		// The empty set, shown as systemd shows it.
+		p("CapabilityBoundingSet", "")
 	}
 	if sr.securebits != 0 {
 		p("SecureBits", fmt.Sprintf("%#x", sr.securebits))

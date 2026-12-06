@@ -1177,7 +1177,7 @@ func runnerSecurityFeatures(p ExecParams) []string {
 	if p.SMACKProcessLabel != "" {
 		missing = append(missing, "SMACK label")
 	}
-	if len(p.BoundingCaps) > 0 {
+	if len(p.BoundingCaps) > 0 || p.BoundingCapsNone {
 		missing = append(missing, "capability bounding set")
 	}
 	if p.NoNewPrivs {
@@ -1285,7 +1285,7 @@ func needsRunnerWrap(p ExecParams) bool {
 		p.SMACKProcessLabel != "" ||
 		p.DebugStop || p.MemoryTHP != "" || p.KeyringMode != "" ||
 		sandboxActive(p) || seccompActive(p) || hardeningActive(p) ||
-		len(p.BoundingCaps) > 0 || p.NoNewPrivs || p.Securebits != 0 ||
+		len(p.BoundingCaps) > 0 || p.BoundingCapsNone || p.NoNewPrivs || p.Securebits != 0 ||
 		bucketBActive(p) || (p.MountAPIVFS && p.Chroot != "") || p.PrivatePIDs
 }
 
@@ -1553,6 +1553,11 @@ func wrapWithRunner(p ExecParams) []string {
 	// change, which is the gate for PR_CAPBSET_DROP).
 	for _, c := range p.BoundingCaps {
 		args = append(args, "--bounding-cap="+strconv.FormatUint(uint64(c), 10))
+	}
+	// The empty set has a flag of its own: no --bounding-cap means
+	// "leave the bounding set alone" to the runner.
+	if p.BoundingCapsNone {
+		args = append(args, "--bounding-set-empty")
 	}
 	// no-new-privs: parent-side applyNoNewPrivs is a stub (prctl can't
 	// target a peer task — attrs.go:345). Defer to the runner, which sets

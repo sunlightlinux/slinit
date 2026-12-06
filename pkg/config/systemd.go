@@ -649,8 +649,7 @@ func finishSystemdUnit(cfg *SystemdConfig) []SystemdWarning {
 		case allCaps:
 			// No limit, as systemd leaves the set alone.
 		case 0:
-			cfg.errs = append(cfg.errs, "CapabilityBoundingSet= leaves no capability, and slinit's capability-bounding-set "+
-				"cannot express an empty set; the service would keep every capability")
+			cfg.mapped = append(cfg.mapped, kvPair{"capability-bounding-set", "none"})
 		default:
 			cfg.mapped = append(cfg.mapped, kvPair{"capability-bounding-set", capNames(cfg.capBounding.mask)})
 		}

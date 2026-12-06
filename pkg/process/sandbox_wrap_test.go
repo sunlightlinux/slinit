@@ -284,3 +284,30 @@ func TestNetnsRunnerArgs(t *testing.T) {
 		t.Errorf("IPC with a mount namespace: %s", args)
 	}
 }
+
+// An empty bounding set (capability-bounding-set = none) is its own
+// runner flag. With no --bounding-cap the runner leaves the bounding set
+// alone, so the empty set could not be passed as an empty keep-list;
+// and it is confinement, so it wraps and fails closed without a runner.
+func TestBoundingSetEmptyRunnerArgs(t *testing.T) {
+	p := ExecParams{Command: []string{"/bin/true"}, RunnerPath: "/sbin/slinit-runner", BoundingCapsNone: true}
+	if !needsRunnerWrap(p) {
+		t.Fatal("an empty bounding set does not wrap the service in the runner")
+	}
+	args := strings.Join(wrapWithRunner(p), " ")
+	if !strings.Contains(args, "--bounding-set-empty") || strings.Contains(args, "--bounding-cap") {
+		t.Errorf("empty bounding set: %s", args)
+	}
+	if got := strings.Join(runnerSecurityFeatures(p), ","); !strings.Contains(got, "capability bounding set") {
+		t.Errorf("runnerSecurityFeatures = %q; want the bounding set named", got)
+	}
+	p.BoundingCapsNone = false
+	if args := strings.Join(wrapWithRunner(p), " "); strings.Contains(args, "--bounding") {
+		t.Errorf("no bounding set: %s", args)
+	}
+	p.BoundingCapsNone = true
+	p.FullyPrivileged()
+	if p.BoundingCapsNone {
+		t.Error("a + command keeps the empty bounding set")
+	}
+}

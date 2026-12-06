@@ -218,6 +218,8 @@ func run() error {
 	var boundingCaps stringList
 	fs.Var(&boundingCaps, "bounding-cap",
 		"capability number to retain in CapBnd; every other cap is PR_CAPBSET_DROP'd (repeatable)")
+	boundingEmpty := fs.Bool("bounding-set-empty", false,
+		"drop every capability from CapBnd (capability-bounding-set = none); not with --bounding-cap")
 	noNewPrivs := fs.Bool("no-new-privs", false,
 		"set PR_SET_NO_NEW_PRIVS before exec; mirrors dinit's options=no-new-privs (run-child-proc.cc:470)")
 	securebits := fs.Int("securebits", -1,
@@ -236,6 +238,10 @@ func run() error {
 		"override argv[0] presented to the exec'd target; default is args[0]")
 	if err := fs.Parse(os.Args[1:]); err != nil {
 		return err
+	}
+	// "Keep nothing" and "keep these" at once: refuse rather than pick.
+	if *boundingEmpty && len(boundingCaps) > 0 {
+		return fmt.Errorf("--bounding-set-empty and --bounding-cap contradict each other")
 	}
 	// Start gate: slinit sets nice, rlimits, affinity, scheduling, ioprio
 	// and oom_score_adj on this process from outside, after the fork.
@@ -454,7 +460,7 @@ func run() error {
 		}
 	}
 
-	if len(boundingCaps) > 0 {
+	if len(boundingCaps) > 0 || *boundingEmpty {
 		if err := narrowBoundingSet(boundingCaps); err != nil {
 			return err
 		}

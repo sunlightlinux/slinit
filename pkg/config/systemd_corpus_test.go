@@ -19,11 +19,7 @@ var unitPlaceholder = regexp.MustCompile(`\{\{[A-Z_]+\}\}|@[A-Za-z_]+@`)
 // with the text the refusal must hold. Refusing is fail-closed: the
 // unit asks for confinement slinit cannot express, and loading it
 // would run it with more privilege than it asks for.
-var knownRefusedUnits = map[string]string{
-	// CapabilityBoundingSet= (empty): slinit's capability-bounding-set
-	// cannot express an empty set.
-	"systemd-localed.service": "CapabilityBoundingSet= leaves no capability",
-}
+var knownRefusedUnits = map[string]string{}
 
 // unitCorpusRoots are the systemd unit trees the corpus test reads:
 // $SLINIT_UNIT_CORPUS, a colon-separated list, or else the units of the

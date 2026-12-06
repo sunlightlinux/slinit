@@ -280,18 +280,31 @@ func TestSystemdAddressFamiliesFold(t *testing.T) {
 	}
 }
 
-// Confinement slinit cannot express refuses the unit instead of running
-// it less confined than written: an empty CapabilityBoundingSet= kept
-// every capability. PrivateDevices=yes is private-devices (since 4.1).
+// An empty CapabilityBoundingSet= (systemd: drop every capability) used to
+// refuse the unit, since slinit's capability-bounding-set had no way to
+// say "none"; it is capability-bounding-set = none now. A later
+// assignment after the empty one adds to the empty set, as in systemd.
+// PrivateDevices=yes is private-devices (since 4.1).
 func TestSystemdUnexpressibleConfinementRefused(t *testing.T) {
-	for _, line := range []string{"CapabilityBoundingSet=", "CapabilityBoundingSet=~CAP_CHOWN\nCapabilityBoundingSet="} {
+	for line, want := range map[string]string{
+		"CapabilityBoundingSet=":                                   "capability-bounding-set = none\n",
+		"CapabilityBoundingSet=~CAP_CHOWN\nCapabilityBoundingSet=": "capability-bounding-set = none\n",
+		"CapabilityBoundingSet=\nCapabilityBoundingSet=CAP_KILL":   "capability-bounding-set = cap_kill\n",
+	} {
 		path := filepath.Join(t.TempDir(), "u.service")
 		os.WriteFile(path, []byte("[Service]\nExecStart=/bin/true\n"+line+"\n"), 0o644)
-		if _, _, err := ConvertSystemdUnit(path); err == nil {
-			t.Errorf("%q converted; want an error", line)
+		cfg, _, err := ConvertSystemdUnit(path)
+		if err != nil {
+			t.Errorf("%q: %v", line, err)
+			continue
 		}
-		if _, err := SystemdUnitToServiceDescription(path, "u"); err == nil {
-			t.Errorf("%q loaded; want an error", line)
+		var buf bytes.Buffer
+		EmitSlinitFile(&buf, cfg)
+		if !strings.Contains(buf.String(), want) {
+			t.Errorf("%q: no %q in\n%s", line, strings.TrimSpace(want), buf.String())
+		}
+		if _, err := SystemdUnitToServiceDescription(path, "u"); err != nil {
+			t.Errorf("%q: does not load: %v", line, err)
 		}
 	}
 	if desc, warns := convertWarns(t, "[Service]\nExecStart=/bin/true\nPrivateDevices=yes\n"); desc == nil {

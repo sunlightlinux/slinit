@@ -2945,6 +2945,16 @@ mlockall       = current+future
     Systemd-style `~` drop prefix is not supported; the list is
     interpreted positively (only the listed caps survive).
 
+    *none*, as the whole value, is the empty set: every capability
+    is dropped, as systemd's empty **CapabilityBoundingSet=** does.
+    **+=** after *none* adds to the empty set (only what it names is
+    kept); *none* cannot be added to a list, nor share a value with a
+    capability name — both are load errors. An empty value is not the
+    empty set: it is the directive left out, and nothing is dropped.
+    An ambient capability (**capabilities**) outside the bounding set,
+    empty or not, fails the start: the kernel refuses to raise it, as
+    under systemd. (since 4.15.0)
+
 **securebits**=*bits*
 :   Comma- or space-separated securebit names (*noroot*,
     *no-setuid-fixup*, *keep-caps*, *no-cap-ambient-raise*,

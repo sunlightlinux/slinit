@@ -2660,6 +2660,7 @@ func applyToService(svc service.Service, desc *ServiceDescription, scope *Manage
 	}
 	rec.SetAmbientCaps(ambient)
 	rec.SetBoundingCaps(bounding)
+	rec.SetBoundingCapsNone(desc.CapabilityBoundingNone)
 	var bits uint32
 	if desc.Securebits != "" {
 		bits, _ = process.ParseSecurebits(desc.Securebits)

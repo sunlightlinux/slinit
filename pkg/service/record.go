@@ -445,6 +445,7 @@ type ServiceRecord struct {
 	rlimits      []process.Rlimit
 	ambientCaps  []uintptr
 	boundingCaps []uintptr // positive keep-list for CapBnd; nil = inherit
+	boundingNone bool      // capability-bounding-set = none: drop every cap
 	securebits   uint32
 	cpuAffinity  []uint
 	umask        *uint32 // file-creation mask for the service process (nil = inherit slinit's)
@@ -2690,6 +2691,7 @@ func (sr *ServiceRecord) SetRlimits(rl []process.Rlimit)              { sr.rlimi
 func (sr *ServiceRecord) AddRlimit(rl process.Rlimit)                 { sr.rlimits = append(sr.rlimits, rl) }
 func (sr *ServiceRecord) SetAmbientCaps(caps []uintptr)               { sr.ambientCaps = caps }
 func (sr *ServiceRecord) SetBoundingCaps(caps []uintptr)              { sr.boundingCaps = caps }
+func (sr *ServiceRecord) SetBoundingCapsNone(none bool)               { sr.boundingNone = none }
 func (sr *ServiceRecord) SetSecurebits(bits uint32)                   { sr.securebits = bits }
 func (sr *ServiceRecord) SetCPUAffinity(cpus []uint)                  { sr.cpuAffinity = cpus }
 func (sr *ServiceRecord) SetUmask(m *uint32)                          { sr.umask = m }
@@ -3388,6 +3390,7 @@ func (sr *ServiceRecord) ApplyProcessAttrs(params *process.ExecParams) {
 	params.Rlimits = sr.rlimits
 	params.AmbientCaps = sr.ambientCaps
 	params.BoundingCaps = sr.boundingCaps
+	params.BoundingCapsNone = sr.boundingNone
 	// The manager's bits are a floor: a service adds to them and cannot
 	// clear them, as with systemd's manager SecureBits=.
 	params.Securebits = sr.securebits | sr.services.ManagerSecurebits()

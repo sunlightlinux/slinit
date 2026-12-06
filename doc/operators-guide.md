@@ -177,10 +177,10 @@ the notes. The common ones:
   a `%` specifier other than `%%`, `%n`, `%N`, `%p`, `%i`, `%t`, `%S`,
   `%C`, `%L`, `%E` and `%v`, which are expanded; in a user instance
   `%h`, `%s`, `%u`, `%U`, `%g`, `%G` and `%D` are expanded too).
-- **An empty `CapabilityBoundingSet=`** cannot be expressed either, and
-  refuses the unit: it would run with every capability. Remove the
-  line, or write a native description, if that is acceptable.
-  (`PrivateDevices=yes` is slinit's `private-devices` since 4.1.)
+- **An empty `CapabilityBoundingSet=`** is `capability-bounding-set =
+  none` since 4.15.0: every capability is dropped, as in systemd.
+  Before, it refused the unit. (`PrivateDevices=yes` is slinit's
+  `private-devices` since 4.1.)
 
 How the relations between units carry over:
 

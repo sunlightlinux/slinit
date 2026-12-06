@@ -11,7 +11,7 @@ import (
 // sandbox, the protect-* / restrict-* hardening, personality, seccomp.
 var fullyPrivilegedDrops = map[string]bool{
 	"RunAsUID": true, "RunAsGID": true, "SupplementaryGIDs": true,
-	"NoNewPrivs": true, "AmbientCaps": true, "BoundingCaps": true, "Securebits": true,
+	"NoNewPrivs": true, "AmbientCaps": true, "BoundingCaps": true, "BoundingCapsNone": true, "Securebits": true,
 	"AppArmorProfile": true, "SELinuxContext": true, "SMACKProcessLabel": true,
 	"Cloneflags": true, "UidMappings": true, "GidMappings": true, "PrivatePIDs": true,
 	"PrivateTmp": true, "PrivateDevices": true, "ProtectSystem": true, "ProtectHome": true,

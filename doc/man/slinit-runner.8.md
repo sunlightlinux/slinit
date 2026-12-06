@@ -415,6 +415,12 @@ on UID change otherwise.
     **\--bounding-cap** is passed the runner switches to positive-list
     mode — only the listed caps survive.
 
+**\--bounding-set-empty**
+:   Drop every capability from **CapBnd** (*capability-bounding-set =
+    none*). Without it and without **\--bounding-cap** the bounding set
+    is left alone; with **\--bounding-cap** as well the runner refuses
+    to start the service. (since 4.15.0)
+
 ### Prctl
 
 **\--no-new-privs**

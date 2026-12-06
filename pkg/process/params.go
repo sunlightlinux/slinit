@@ -287,6 +287,12 @@ type ExecParams struct {
 	// set" (no narrowing).
 	BoundingCaps []uintptr
 
+	// BoundingCapsNone empties the child's CapBnd: every cap is dropped
+	// (capability-bounding-set = none). It is a field of its own so the
+	// empty set is never an empty BoundingCaps, which means "inherit";
+	// BoundingCaps is empty when it is set.
+	BoundingCapsNone bool
+
 	// Securebits is a bitmask of securebits flags, set by slinit-runner
 	// via prctl(PR_SET_SECUREBITS) in its own task just before exec.
 	Securebits uint32
@@ -613,6 +619,7 @@ func (p *ExecParams) FullyPrivileged() {
 	p.RunAsUID, p.RunAsGID, p.SupplementaryGIDs = 0, 0, nil
 	p.NoNewPrivs = false
 	p.AmbientCaps, p.BoundingCaps, p.Securebits = nil, nil, 0
+	p.BoundingCapsNone = false
 	p.AppArmorProfile, p.SELinuxContext, p.SMACKProcessLabel = "", "", ""
 	p.Cloneflags, p.UidMappings, p.GidMappings = 0, nil, nil
 	p.PrivatePIDs = false

@@ -53,7 +53,8 @@ warning) and, since 4.0.3,
 **ReadOnlyPaths**, **ReadWritePaths**, **InaccessiblePaths**,
 **BindReadOnlyPaths**, **TemporaryFileSystem**, **ProtectProc**,
 **ProcSubset**, **PrivateNetwork** (→ **namespace-net**; its loopback
-interface stays down), **CapabilityBoundingSet** (with **~**) and
+interface stays down), **CapabilityBoundingSet** (with **~**; empty,
+it is *none*, which drops every capability, since 4.15.0) and
 **AmbientCapabilities** (→ **capabilities**). A path with the **-**
 prefix that does not exist when the unit is converted is left out, as
 systemd would ignore it. What these cannot express is left out with a
@@ -63,9 +64,10 @@ file system.
 
 Confinement slinit cannot express makes the conversion fail, and a unit
 loaded directly fail to load, rather than run less confined than the
-unit says: a **CapabilityBoundingSet** that keeps no capability at all,
-and a **RestrictAddressFamilies=~** naming a
-family the converter does not know.
+unit says: a **RestrictAddressFamilies=~** naming a
+family the converter does not know. (Before 4.15.0 a
+**CapabilityBoundingSet** that keeps no capability at all was refused
+too; it is *capability-bounding-set = none* now.)
 
 **Restart** keeps its meaning where slinit has it (**always** →
 **yes**, **on-success** → **on-success**; **on-failure**,

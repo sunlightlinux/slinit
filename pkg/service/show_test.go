@@ -370,6 +370,23 @@ func TestRenderShowDelegateYesWithoutControllers(t *testing.T) {
 	wantKV(t, kv, map[string]string{"Delegate": "yes"})
 }
 
+// capability-bounding-set = none shows as systemd shows an empty set: the
+// key with no value. Without the directive the key is not there.
+func TestRenderShowEmptyBoundingSet(t *testing.T) {
+	set, _ := newTestSet()
+	s := NewInternalService(set, "b")
+	s.Record().boundingNone = true
+	_, kv := showKV(t, s)
+	if v, ok := kv["CapabilityBoundingSet"]; !ok || v != "" {
+		t.Errorf("CapabilityBoundingSet = %q (present %v); want present and empty", v, ok)
+	}
+	s.Record().boundingNone = false
+	_, kv = showKV(t, s)
+	if v, ok := kv["CapabilityBoundingSet"]; ok {
+		t.Errorf("without the directive: CapabilityBoundingSet=%q shown", v)
+	}
+}
+
 func TestRenderShowRuntimeDirectoryPreserve(t *testing.T) {
 	for v, want := range map[int]string{0: "no", 1: "yes", 2: "restart"} {
 		set, _ := newTestSet()
