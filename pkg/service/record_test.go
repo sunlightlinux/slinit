@@ -1,6 +1,7 @@
 package service
 
 import (
+	"fmt"
 	"strings"
 	"sync"
 	"syscall"
@@ -850,5 +851,36 @@ func TestStartOnPathSetterGetter(t *testing.T) {
 	rec.SetStartOnPaths(nil)
 	if len(rec.StartOnPaths()) != 0 {
 		t.Errorf("SetStartOnPaths(nil) did not clear")
+	}
+}
+
+// The capability and namespace-restriction settings reach the child's
+// ExecParams. Dropping one of these copies loses confinement silently:
+// the runner never hears of it (a lost RestrictNamespacesAllow is
+// stricter, but a lost BoundingCapsNone or BoundingCaps is not).
+func TestApplyProcessAttrsCapsAndNamespaces(t *testing.T) {
+	set, _ := newTestSet()
+	svc := NewInternalService(set, "caps-svc")
+	sr := svc.Record()
+	sr.ambientCaps = []uintptr{12}
+	sr.boundingCaps = []uintptr{10, 12}
+	sr.hardening.RestrictNamespaces = true
+	sr.hardening.RestrictNamespacesAllow = syscall.CLONE_NEWNET
+
+	params := &process.ExecParams{}
+	sr.ApplyProcessAttrs(params)
+	if fmt.Sprint(params.AmbientCaps) != "[12]" || fmt.Sprint(params.BoundingCaps) != "[10 12]" {
+		t.Errorf("AmbientCaps %v BoundingCaps %v; want [12] [10 12]", params.AmbientCaps, params.BoundingCaps)
+	}
+	if !params.RestrictNamespaces || params.RestrictNamespacesAllow != syscall.CLONE_NEWNET {
+		t.Errorf("RestrictNamespaces %v allow %#x; want true %#x", params.RestrictNamespaces, params.RestrictNamespacesAllow, syscall.CLONE_NEWNET)
+	}
+
+	sr.boundingCaps = nil
+	sr.boundingNone = true
+	params = &process.ExecParams{}
+	sr.ApplyProcessAttrs(params)
+	if !params.BoundingCapsNone {
+		t.Error("capability-bounding-set = none did not reach ExecParams.BoundingCapsNone")
 	}
 }
