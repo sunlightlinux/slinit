@@ -57,6 +57,13 @@ type sleepCaller struct {
 	rootCheck bool
 }
 
+// busy reports a sleep or a shutdown under way.
+func (m *manager) busy() bool {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.sleeping || m.preparingForShutdown
+}
+
 // sleep runs the handshake for one sleep operation.
 //
 // One at a time: a request made while another sleep is in flight is

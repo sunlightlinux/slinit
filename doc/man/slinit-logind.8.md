@@ -877,8 +877,12 @@ with it.
     the holdoff ends; one closed while docked, when the machine is
     undocked; one held back by a *handle-lid-switch* lock or a *block*
     lock, when the lock goes. *lock* and *secure-attention-key* act on the
-    closing event only, and what keeps a re-check from acting is logged
-    only with **--debug**.
+    closing event only. A re-check reads the switch itself before it acts,
+    so an opening still queued when the machine wakes is not mistaken for
+    a lid that stays shut, and it opens no input device: the dock switch
+    is followed on the devices the watcher holds. What keeps a re-check
+    from acting is logged only with **--debug**; a sleep or shutdown it
+    starts that fails is logged, once for the same failure in a row.
 
 **HandleSecureAttentionKey**=
 :   What Ctrl+Alt+Shift+Esc does, the Secure Attention Key (since 4.6.0,

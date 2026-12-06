@@ -171,9 +171,13 @@ func readAttr(path string) string {
 // sign — without the second signal a laptop on a desk suspended the
 // moment its monitor blanked on an idle timer.
 func dockedOrExternalDisplays() bool {
-	if switchDocked() {
-		return true
-	}
+	return switchDocked() || displaysDocked()
+}
+
+// displaysDocked is dockedOrExternalDisplays without the dock switch,
+// which the button watcher follows from its own devices: sysfs only, no
+// input device opened.
+func displaysDocked() bool {
 	active, attached := externalDisplays()
 	return active > 0 || attached > 0 && externalKeyboard()
 }

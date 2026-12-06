@@ -199,7 +199,12 @@ verified with `git tag -v`.
   closed, as in systemd-logind: when the holdoff ends, when the machine
   is undocked, when the lock goes, and when the lid read closed at
   start-up. `lock` and `secure-attention-key` still act on the closing
-  event only. The holdoff now also follows a sleep asked for over D-Bus,
+  event only. A re-check reads the lid switch before acting, so a wake
+  by opening the lid, whose event is still queued, does not suspend the
+  machine again with `HoldoffTimeoutSec=0`; it opens no input device
+  (the dock switch is followed on the watcher's own devices); and a
+  sleep it starts that fails is logged, once for the same failure in a
+  row. The holdoff now also follows a sleep asked for over D-Bus,
   not only one the lid or a key started, so the re-check does not send a
   machine woken with its lid shut straight back to sleep. The defaults
   are unchanged: every lid action is `ignore` until logind.conf sets one.
