@@ -1208,7 +1208,7 @@ error. Repeat the line for several targets.
     the window (from 3.14.0 through 4.0.4 each failure was counted twice,
     so *N* allowed only *N*/2 restarts, rounded up).
 
-**start-limit-action**=*none*|*reboot*|*poweroff*|*halt*|*exit*
+**start-limit-action**=*none*|*reboot*|*poweroff*|*halt*|*exit*|*soft-reboot*|*kexec*
 :   System-level action when the restart limit is exhausted. *none*
     (default) leaves the service *failed* without touching the rest
     of the system; the other values route through the same shutdown
@@ -1381,12 +1381,12 @@ system-level transition depending on whether the stop was a failure
 or a clean finish. Operator-issued stops (**slinitctl stop**) never
 trigger either action.
 
-**failure-action**=*none*|*reboot*|*poweroff*|*halt*|*exit*
+**failure-action**=*none*|*reboot*|*poweroff*|*halt*|*exit*|*soft-reboot*|*kexec*
 :   Action when the service ends in a failure state: start failed,
     process exited non-zero / on a non-administrative signal, the
     restart limit was exhausted, or a start-time timeout fired.
 
-**success-action**=*none*|*reboot*|*poweroff*|*halt*|*exit*
+**success-action**=*none*|*reboot*|*poweroff*|*halt*|*exit*|*soft-reboot*|*kexec*
 :   Action when the service finishes cleanly: the process exited 0
     after reaching *started*, and no auto-restart is configured.
     Mostly useful for oneshot scripted services that drive a state
@@ -1402,6 +1402,16 @@ to pass on (a command that could not be run), a success leaves slinit's
 own (in a container, the boot service's) and a failure gives 255, never
 0. When several exit actions fire, the last status stands, as in
 systemd.
+
+*soft-reboot* and *kexec* (since 4.15.0) ask for the shutdown
+**slinitctl shutdown** *softreboot* and *kexec* ask for, through the
+same path as *reboot*: the services are stopped in order, then slinit
+starts itself again on the running kernel, or the kernel loaded with
+**kexec -l** is booted (a plain reboot when none is loaded, as for the
+verb). These and the other values are the orderly forms; systemd's
+*-force* and *-immediate* variants, which skip stopping the services,
+are not values of slinit's, and **slinit-systemd-convert**(8) writes
+the orderly one for them, with a note.
 
 **failure-action-exit-status**=*N* (since 4.6.0)
 :   systemd's **FailureActionExitStatus=**: the exit status (0..255)

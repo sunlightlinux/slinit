@@ -21,6 +21,13 @@ func TestParseSystemAction(t *testing.T) {
 		{"poweroff", ActionPoweroff, true},
 		{"halt", ActionHalt, true},
 		{"exit", ActionExit, true},
+		{"soft-reboot", ActionSoftReboot, true},
+		{"kexec", ActionKexec, true},
+		// systemd's -force forms are the converter's to map, as
+		// reboot-force always was: none is a native value.
+		{"reboot-force", ActionNone, false},
+		{"soft-reboot-force", ActionNone, false},
+		{"kexec-force", ActionNone, false},
 		{"REBOOT", ActionNone, false}, // case sensitive
 		{"bogus", ActionNone, false},
 	}
@@ -46,10 +53,42 @@ func TestAsShutdownType(t *testing.T) {
 		{ActionReboot, ShutdownReboot},
 		{ActionPoweroff, ShutdownPoweroff},
 		{ActionHalt, ShutdownHalt},
+		// What `slinitctl shutdown softreboot` and `slinitctl shutdown
+		// kexec` ask the daemon for.
+		{ActionSoftReboot, ShutdownSoftReboot},
+		{ActionKexec, ShutdownKexec},
 	}
 	for _, c := range cases {
 		if got := c.in.AsShutdownType(); got != c.want {
 			t.Errorf("%v: got %v want %v", c.in, got, c.want)
+		}
+		// The value show prints is the one the parser takes.
+		if back, err := ParseSystemAction(c.in.String()); err != nil || back != c.in {
+			t.Errorf("%v: String %q parses as %v %v", c.in, c.in.String(), back, err)
+		}
+	}
+}
+
+// success-action = soft-reboot / kexec reach the daemon's action hook
+// as those actions when the service ends on its own with status 0, the
+// same seam reboot and poweroff go through; nothing is shut down here.
+func TestOnSystemActionSoftRebootAndKexec(t *testing.T) {
+	for _, act := range []SystemAction{ActionSoftReboot, ActionKexec} {
+		set, _ := newTestSet()
+		calls := make(chan SystemAction, 1)
+		set.OnSystemAction = func(a SystemAction, _ string, _ int) { calls <- a }
+		svc := NewProcessService(set, "svc")
+		svc.SetCommand([]string{"/bin/true"})
+		set.AddService(svc)
+		svc.Record().SetSuccessAction(act)
+		set.StartService(svc)
+		select {
+		case got := <-calls:
+			if got != act || got.AsShutdownType() == ShutdownNone {
+				t.Errorf("success-action %v fired %v (shutdown %v)", act, got, got.AsShutdownType())
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("success-action %v never fired", act)
 		}
 	}
 }

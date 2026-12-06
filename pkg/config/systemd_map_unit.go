@@ -1059,18 +1059,16 @@ func sdStartLimitBurst(v string) (string, []SystemdWarning, error) {
 
 // sdEmergencyAction maps systemd's emergency actions onto slinit's
 // system actions. slinit has one way to reach each end state, the
-// orderly one; soft-reboot and kexec it does not offer as an action.
+// orderly one.
 func sdEmergencyAction(v string) (string, []SystemdWarning, error) {
 	switch v {
-	case "none", "reboot", "poweroff", "halt", "exit":
+	case "none", "reboot", "poweroff", "halt", "exit", "soft-reboot", "kexec":
 		return v, nil, nil
 	case "reboot-force", "reboot-immediate", "poweroff-force", "poweroff-immediate",
-		"halt-force", "halt-immediate", "exit-force":
-		base := v[:strings.IndexByte(v, '-')]
+		"halt-force", "halt-immediate", "exit-force", "soft-reboot-force", "kexec-force":
+		base := strings.TrimSuffix(strings.TrimSuffix(v, "-force"), "-immediate")
 		return base, []SystemdWarning{{"NOTE", fmt.Sprintf(
 			"%s mapped to %s: slinit stops the services first, which systemd's %s skips", v, base, v)}}, nil
-	case "soft-reboot", "soft-reboot-force", "kexec", "kexec-force":
-		return "", nil, fmt.Errorf("slinit has no %s action", strings.TrimSuffix(v, "-force"))
 	}
 	return "", nil, fmt.Errorf("%q is not an action systemd knows", v)
 }

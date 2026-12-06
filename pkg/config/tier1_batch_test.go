@@ -78,6 +78,8 @@ func TestParseStartLimitAction(t *testing.T) {
 		{"reboot", service.ActionReboot},
 		{"poweroff", service.ActionPoweroff},
 		{"halt", service.ActionHalt},
+		{"soft-reboot", service.ActionSoftReboot},
+		{"kexec", service.ActionKexec},
 	} {
 		desc, err := parseServiceContent(`
 type = process

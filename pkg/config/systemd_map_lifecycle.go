@@ -585,12 +585,10 @@ func lcStatusList(key string, withSignals, skipZero bool) func(string) (string, 
 }
 
 // lcAction converts systemd's emergency actions to slinit's system
-// actions. slinit's shutdown is always the orderly one, and has no
-// soft-reboot or kexec as an action: those become a full reboot, the
-// action the unit asks for or a heavier one, never a lighter one.
+// actions. slinit's shutdown is always the orderly one.
 func lcAction(v string) (string, []SystemdWarning, error) {
 	switch v {
-	case "none", "reboot", "poweroff", "halt":
+	case "none", "reboot", "poweroff", "halt", "soft-reboot", "kexec":
 		return v, nil, nil
 	case "exit":
 		return v, []SystemdWarning{{"NOTE", "action exit: systemd on a host (not in a container) powers off instead; " +
@@ -599,15 +597,12 @@ func lcAction(v string) (string, []SystemdWarning, error) {
 	base, note := "", ""
 	switch v {
 	case "reboot-force", "reboot-immediate", "poweroff-force", "poweroff-immediate",
-		"halt-force", "halt-immediate", "exit-force":
-		base = v[:strings.IndexByte(v, '-')]
+		"halt-force", "halt-immediate", "exit-force", "soft-reboot-force", "kexec-force":
+		base = strings.TrimSuffix(strings.TrimSuffix(v, "-force"), "-immediate")
 		note = "slinit stops the services in order first"
 		if base == "exit" {
 			note += "; systemd on a host powers off instead, and slinit as PID 1 ignores exit"
 		}
-	case "soft-reboot", "soft-reboot-force", "kexec", "kexec-force":
-		base = "reboot"
-		note = "slinit has no " + strings.TrimSuffix(v, "-force") + " action, so the machine reboots"
 	default:
 		return "", nil, fmt.Errorf("%q is no emergency action", v)
 	}

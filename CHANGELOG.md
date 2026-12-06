@@ -280,6 +280,19 @@ verified with `git tag -v`.
   `socket-listen` starting `netlink:`, `special:` or `special-rw:` was a
   relative Unix socket path before, which nothing is known to have used.
   `slinitctl list-sockets` names the kinds Netlink and Special.
+- **`soft-reboot` and `kexec` as `failure-action`, `success-action`,
+  `start-limit-action` and `job-timeout-action` values** (since 4.15.0).
+  They ask for what `slinitctl shutdown softreboot` and `slinitctl
+  shutdown kexec` ask for, through the same path the `reboot` action
+  takes, so a soft-reboot keeps its snapshot of service intents and a
+  kexec with no kernel loaded reboots, as the verbs do. The converter
+  used to warn that slinit had no such action and drop `SuccessAction=`
+  (systemd-soft-reboot.service, systemd-kexec.service) and
+  `FailureAction=`/`StartLimitAction=`/`JobTimeoutAction=`, or, in the
+  `[Service]` section, write a full reboot; it now writes the action, and
+  `soft-reboot-force` and `kexec-force` become the orderly action with
+  the note `reboot-force` always had, since slinit's actions all stop the
+  services first. No existing value changes meaning.
 
 - **`slinit-inhibit --list --json=pretty|short|off`**, as
   `systemd-inhibit --json`: the locks as a JSON array keyed by the column

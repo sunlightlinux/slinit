@@ -187,9 +187,14 @@ func TestSystemdLifecycleMappings(t *testing.T) {
 				return lcEq("FailureAction", d.FailureAction, service.ActionPoweroff)
 			}},
 		{name: "forced action", unit: "FailureAction=reboot-force", want: []string{"failure-action = reboot"}, warn: []string{"NOTE", "reboot-force"}},
-		{name: "kexec", unit: "StartLimitAction=kexec", want: []string{"start-limit-action = reboot"}, warn: []string{"NOTE", "kexec"},
+		{name: "kexec", unit: "StartLimitAction=kexec", want: []string{"start-limit-action = kexec"},
 			check: func(d *ServiceDescription) error {
-				return lcEq("StartLimitAction", d.StartLimitAction, service.ActionReboot)
+				return lcEq("StartLimitAction", d.StartLimitAction, service.ActionKexec)
+			}},
+		{name: "soft-reboot-force", unit: "FailureAction=soft-reboot-force", want: []string{"failure-action = soft-reboot"},
+			warn: []string{"NOTE", "soft-reboot-force", "stops the services in order first"},
+			check: func(d *ServiceDescription) error {
+				return lcEq("FailureAction", d.FailureAction, service.ActionSoftReboot)
 			}},
 		{name: "exit-force", unit: "StartLimitAction=exit-force", want: []string{"start-limit-action = exit"}},
 		{name: "action bad", unit: "FailureAction=", none: []string{"failure-action"}, warn: []string{"WARN", "FailureAction"}},

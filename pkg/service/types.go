@@ -246,11 +246,13 @@ func (r StoppedReason) DidFinish() bool {
 type SystemAction uint8
 
 const (
-	ActionNone     SystemAction = iota // Default: no system-level action
-	ActionReboot                       // Initiate system reboot
-	ActionPoweroff                     // Initiate system poweroff
-	ActionHalt                         // Halt the system without powering down
-	ActionExit                         // Terminate slinit (user/container mode only)
+	ActionNone       SystemAction = iota // Default: no system-level action
+	ActionReboot                         // Initiate system reboot
+	ActionPoweroff                       // Initiate system poweroff
+	ActionHalt                           // Halt the system without powering down
+	ActionExit                           // Terminate slinit (user/container mode only)
+	ActionSoftReboot                     // Soft-reboot: restart slinit, not the kernel
+	ActionKexec                          // Reboot through kexec
 )
 
 // String returns the kebab-case form accepted by the parser.
@@ -266,6 +268,10 @@ func (a SystemAction) String() string {
 		return "halt"
 	case ActionExit:
 		return "exit"
+	case ActionSoftReboot:
+		return "soft-reboot"
+	case ActionKexec:
+		return "kexec"
 	default:
 		return fmt.Sprintf("SystemAction(%d)", a)
 	}
@@ -285,8 +291,12 @@ func ParseSystemAction(s string) (SystemAction, error) {
 		return ActionHalt, nil
 	case "exit":
 		return ActionExit, nil
+	case "soft-reboot":
+		return ActionSoftReboot, nil
+	case "kexec":
+		return ActionKexec, nil
 	}
-	return ActionNone, fmt.Errorf("unknown system action %q (use none/reboot/poweroff/halt/exit)", s)
+	return ActionNone, fmt.Errorf("unknown system action %q (use none/reboot/poweroff/halt/exit/soft-reboot/kexec)", s)
 }
 
 // AsShutdownType maps a SystemAction to the shutdown.ShutdownType the
@@ -300,6 +310,10 @@ func (a SystemAction) AsShutdownType() ShutdownType {
 		return ShutdownPoweroff
 	case ActionHalt:
 		return ShutdownHalt
+	case ActionSoftReboot:
+		return ShutdownSoftReboot
+	case ActionKexec:
+		return ShutdownKexec
 	}
 	return ShutdownNone
 }
