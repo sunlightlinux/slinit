@@ -250,6 +250,10 @@ func run() error {
 	if *boundingEmpty && len(boundingCaps) > 0 {
 		return fmt.Errorf("--bounding-set-empty and --bounding-cap contradict each other")
 	}
+	if len(boundingCaps) > 0 || *boundingEmpty {
+		// Before any sandbox, chroot or filter: none can change it then.
+		primeLastCap()
+	}
 	// Start gate: slinit sets nice, rlimits, affinity, scheduling, ioprio
 	// and oom_score_adj on this process from outside, after the fork.
 	// Wait until it has (it closes the pipe's other end), so neither
@@ -462,7 +466,7 @@ func run() error {
 
 	// Bounding-set narrowing. Must happen BEFORE the setresuid drop:
 	// PR_CAPBSET_DROP needs CAP_SETPCAP, which the kernel strips at the
-	// UID change. Iterate 0..cap_last_cap (the kernel rejects out-of-range
+	// UID change. Iterate 0..lastCap() (the kernel rejects out-of-range
 	// numbers anyway) and drop any cap not on the keep list.
 	// chroot: slinit leaves it to the runner, since a chroot at fork
 	// would have made the kernel look this binary up inside the jail.
@@ -470,9 +474,6 @@ func run() error {
 	// before the bounding-set narrowing and the credential drop, which
 	// would take CAP_SYS_CHROOT away.
 	if *chrootDir != "" {
-		// Everything read from /proc or /sys after this point would come
-		// from the jail; read what is needed now.
-		primeLastCap()
 		if err := unix.Chroot(*chrootDir); err != nil {
 			return fmt.Errorf("chroot %s: %w", *chrootDir, err)
 		}

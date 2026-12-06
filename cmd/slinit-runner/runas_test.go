@@ -4,47 +4,69 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+
+	"golang.org/x/sys/unix"
 )
 
-// narrowBoundingSet dropped capabilities 0..40 whatever the kernel had, so
-// one a newer kernel adds would stay in the bounding set of a service
-// whose capability-bounding-set leaves it out.
-func TestLastCapFollowsKernel(t *testing.T) {
-	saved := capLastCapFile
-	defer func() { capLastCapFile = saved }()
+// fakeCapbset answers PR_CAPBSET_READ as a kernel whose last capability
+// is last would, counting the calls.
+func fakeCapbset(t *testing.T, last uintptr) *int {
+	t.Helper()
+	saved, savedVal, savedSet := capbsetRead, lastCapPrimed, lastCapIsPrimed
+	t.Cleanup(func() { capbsetRead, lastCapPrimed, lastCapIsPrimed = saved, savedVal, savedSet })
+	calls := new(int)
+	capbsetRead = func(n uintptr) error {
+		*calls++
+		if n > last {
+			return unix.EINVAL
+		}
+		return nil
+	}
+	lastCapIsPrimed = false
+	return calls
+}
 
-	capLastCapFile = filepath.Join(t.TempDir(), "cap_last_cap")
-	if err := os.WriteFile(capLastCapFile, []byte("45\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if got := lastCap(); got != 45 {
-		t.Errorf("lastCap() = %d with cap_last_cap 45; want 45", got)
-	}
-	capLastCapFile = filepath.Join(t.TempDir(), "missing")
-	if got := lastCap(); got != 40 {
-		t.Errorf("lastCap() = %d without cap_last_cap; want the fallback 40", got)
+// The last capability came from /proc/sys/kernel/cap_last_cap, with 40
+// when it could not be read — and narrowBoundingSet runs after
+// proc-subset=pid or a chroot may have hidden it, so a capability a
+// newer kernel adds stayed in the bounding set. It is asked of the
+// kernel with PR_CAPBSET_READ instead, which needs no /proc.
+func TestLastCapFromCapbsetRead(t *testing.T) {
+	for _, last := range []uintptr{45, 37} {
+		fakeCapbset(t, last)
+		if got := lastCap(); got != last {
+			t.Errorf("lastCap() = %d on a kernel whose last capability is %d", got, last)
+		}
 	}
 }
 
-// The runner reads cap_last_cap before it enters a chroot: read after,
-// a jail the service can write decides it, and a planted 0 left the
-// bounding set unnarrowed.
-func TestLastCapPrimedBeforeChroot(t *testing.T) {
-	saved, savedVal, savedSet := capLastCapFile, lastCapPrimed, lastCapIsPrimed
-	defer func() { capLastCapFile, lastCapPrimed, lastCapIsPrimed = saved, savedVal, savedSet }()
-	capLastCapFile = filepath.Join(t.TempDir(), "cap_last_cap")
-	if err := os.WriteFile(capLastCapFile, []byte("41\n"), 0o644); err != nil {
+// Asked once, then kept: nothing later in the runner (a chroot, a
+// seccomp filter) can change the answer.
+func TestLastCapProbedOnce(t *testing.T) {
+	calls := fakeCapbset(t, 41)
+	lastCap()
+	n := *calls
+	capbsetRead = func(uintptr) error { return unix.EINVAL }
+	if got := lastCap(); got != 41 || *calls != n {
+		t.Errorf("second lastCap() = %d after %d more probes; want the kept 41 and none", got, *calls-n)
+	}
+}
+
+// On this host the probe agrees with what /proc reports.
+func TestLastCapAgreesWithProc(t *testing.T) {
+	b, err := os.ReadFile("/proc/sys/kernel/cap_last_cap")
+	if err != nil {
+		t.Skip("cap_last_cap not readable")
+	}
+	want, err := strconv.ParseUint(strings.TrimSpace(string(b)), 10, 8)
+	if err != nil {
 		t.Fatal(err)
 	}
-	primeLastCap()
-	// What a jail would plant after the chroot.
-	if err := os.WriteFile(capLastCapFile, []byte("0\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if got := lastCap(); got != 41 {
-		t.Errorf("lastCap = %d after a later change, want the primed 41", got)
+	if got := probeLastCap(); uint64(got) != want {
+		t.Errorf("PR_CAPBSET_READ probe = %d; /proc says %d", got, want)
 	}
 }
 

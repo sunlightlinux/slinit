@@ -2,9 +2,7 @@ package main
 
 import (
 	"fmt"
-	"os"
 	"strconv"
-	"strings"
 	"syscall"
 	"unsafe"
 
@@ -29,9 +27,8 @@ type capUserData struct {
 }
 
 // narrowBoundingSet drops every capability from the calling thread's
-// CapBnd that isn't on the keep list. The kernel reports the highest
-// supported cap via /proc/sys/kernel/cap_last_cap; reading that file
-// is cheap and avoids hardcoding cap-table size as new caps land.
+// CapBnd that isn't on the keep list, up to the highest capability the
+// kernel knows (lastCap), so one a newer kernel adds is dropped too.
 func narrowBoundingSet(keepRaw []string) error {
 	keep := make(map[uintptr]bool, len(keepRaw))
 	for _, k := range keepRaw {
@@ -56,43 +53,52 @@ func narrowBoundingSet(keepRaw []string) error {
 	return nil
 }
 
-// capLastCapFile is where the kernel reports its highest capability.
-var capLastCapFile = "/proc/sys/kernel/cap_last_cap"
-
-// lastCap is the highest capability the kernel knows. Where /proc cannot
-// tell, 40 (CAP_CHECKPOINT_RESTORE, the last as of Linux 5.9) is used: a
-// fixed bound left any capability a newer kernel adds in the bounding set.
-// lastCapPrimed holds lastCap's value once primeLastCap has read it.
-// The runner reads it before entering a chroot: read afterwards, the
-// path resolves inside the jail, and a jail the service can write could
-// plant a cap_last_cap of 0 so the bounding set is never narrowed.
+// lastCap is the highest capability the kernel knows, asked of the
+// kernel itself: PR_CAPBSET_READ answers EINVAL past the last one. It
+// used to come from /proc/sys/kernel/cap_last_cap with 40 when that was
+// unreadable, and narrowBoundingSet runs after proc-subset=pid or a
+// chroot may have hidden it, leaving a capability a newer kernel adds in
+// the bounding set. The prctl needs no /proc and cannot be answered from
+// a jail. The answer is kept once found (primeLastCap runs it early),
+// so nothing later in the runner changes it.
 var (
+	capbsetRead = func(n uintptr) error {
+		_, err := unix.PrctlRetInt(unix.PR_CAPBSET_READ, n, 0, 0, 0)
+		return err
+	}
 	lastCapPrimed   uintptr
 	lastCapIsPrimed bool
 )
 
+// capProbeCeiling bounds the probe: capabilities are a 64-bit mask.
+const capProbeCeiling = 63
+
 func primeLastCap() {
-	lastCapPrimed = readLastCap()
-	lastCapIsPrimed = true
+	if !lastCapIsPrimed {
+		lastCapPrimed = probeLastCap()
+		lastCapIsPrimed = true
+	}
 }
 
 func lastCap() uintptr {
-	if lastCapIsPrimed {
-		return lastCapPrimed
-	}
-	return readLastCap()
+	primeLastCap()
+	return lastCapPrimed
 }
 
-func readLastCap() uintptr {
-	b, err := os.ReadFile(capLastCapFile)
-	if err != nil {
-		return 40
+// probeLastCap returns the highest n PR_CAPBSET_READ accepts. A kernel
+// that answers nothing (or something other than EINVAL) gets the
+// ceiling: narrowBoundingSet ignores EINVAL, so dropping too far is
+// harmless and dropping too little is not.
+func probeLastCap() uintptr {
+	for n := uintptr(0); n <= capProbeCeiling; n++ {
+		if err := capbsetRead(n); err != nil {
+			if err == unix.EINVAL && n > 0 {
+				return n - 1
+			}
+			return capProbeCeiling
+		}
 	}
-	n, err := strconv.ParseUint(strings.TrimSpace(string(b)), 10, 8)
-	if err != nil {
-		return 40
-	}
-	return uintptr(n)
+	return capProbeCeiling
 }
 
 // capRaiseInheritable adds capNum to the calling thread's Inheritable

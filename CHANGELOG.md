@@ -218,6 +218,13 @@ verified with `git tag -v`.
   leaves out host root the runner may not remount; it then checks that
   the kernel already made every mount a slave and the namespace stays
   slave, and fails the start if a mount is still shared.
+- **The bounding set is narrowed to the kernel's last capability even
+  where `/proc` is hidden.** `slinit-runner` read that number from
+  `/proc/sys/kernel/cap_last_cap` and took 40 when it could not, which
+  after `proc-subset = pid` left any capability past 40 of a newer
+  kernel in the bounding set of a service whose
+  `capability-bounding-set` leaves it out. It asks the kernel with
+  `PR_CAPBSET_READ` instead, once, before any sandbox.
 
 ### Fixed
 
