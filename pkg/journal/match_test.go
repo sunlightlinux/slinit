@@ -57,7 +57,8 @@ func TestFieldMatchAlgebra(t *testing.T) {
 		{"plus ORs groups", []string{"_TRANSPORT=kernel", "+", "_PID=200"}, nil, "cron ran|oops"},
 		{"plus with AND inside each group", []string{"_COMM=sshd", "PRIORITY=3", "+", "_TRANSPORT=stdout"}, nil, "cron ran|sshd failed"},
 		{"unit field as export names it", []string{"_SLINIT_UNIT=sshd.service"}, nil, "sshd up|sshd failed"},
-		{"verbose aliases", []string{"UNIT=cron.service", "TRANSPORT=stdout"}, nil, "cron ran"},
+		{"verbose names are not export's: nothing", []string{"UNIT=cron.service"}, nil, ""},
+		{"TRANSPORT is not _TRANSPORT", []string{"TRANSPORT=stdout"}, nil, ""},
 		{"exe", []string{"_EXE=/usr/sbin/sshd"}, nil, "sshd up|sshd failed"},
 		{"freeform field", []string{"SLINIT_EVENT=failed"}, nil, "sshd failed"},
 		{"freeform shadowing a core name: either value", []string{"PRIORITY=custom"}, nil, "sshd failed"},
@@ -213,6 +214,44 @@ func TestExportFieldsAndMatchesAgree(t *testing.T) {
 		})
 		if n == 0 {
 			t.Errorf("event %q: export accessor yielded nothing", e.Msg)
+		}
+	}
+}
+
+// A match selects an entry exactly when -o export prints that
+// FIELD=VALUE line for it, in both directions, for the names the
+// journal computes and for a sender's freeform fields that reuse them:
+// export prints both a computed PRIORITY and a sender's PRIORITY, so a
+// match finds either; it prints no UNIT, TRANSPORT or TS_NSEC of its
+// own (verbose does), so those match only a sender's field of that
+// name. _SLINIT_UNIT and the other _ fields are the trusted forms.
+func TestMatchIffExportPrintsLine(t *testing.T) {
+	events := []*Event{
+		{Ts: 5e9, Mts: 6e9, Msg: "m", Prio: PriorityError, Unit: "u.service", Transport: TransportStdout, Pid: 7,
+			Fields: map[string]string{"PRIORITY": "9", "UNIT": "fake.service", "TRANSPORT": "kernel"}},
+		{Ts: 5e9, Mts: 6e9, Msg: "m", Prio: PriorityInfo, Unit: "u.service", Transport: TransportStdout},
+	}
+	candidates := []string{
+		"PRIORITY=3", "PRIORITY=9", "PRIORITY=6", "MESSAGE=m",
+		"UNIT=u.service", "UNIT=fake.service", "_SLINIT_UNIT=u.service", "_SLINIT_UNIT=fake.service",
+		"TRANSPORT=stdout", "TRANSPORT=kernel", "_TRANSPORT=stdout", "_TRANSPORT=kernel",
+		"TS_NSEC=5000000000", "MTS_NSEC=6000000000", "_PID=7",
+	}
+	for i, e := range events {
+		printed := map[string]bool{}
+		e.EachExportField(func(name, value string) {
+			if value != "" {
+				printed[name+"="+value] = true
+			}
+		})
+		for _, c := range candidates {
+			f := QueryFilter{MinPriority: -1, Matches: [][]string{{c}}}
+			if err := f.CompileMatches(); err != nil {
+				t.Fatal(err)
+			}
+			if got := f.Match(e); got != printed[c] {
+				t.Errorf("event %d: match %s = %v, export prints it: %v", i, c, got, printed[c])
+			}
 		}
 	}
 }

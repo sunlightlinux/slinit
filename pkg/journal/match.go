@@ -52,24 +52,17 @@ var exportFields = []coreField{
 	{"_MACHINE_ID", func(e *Event) string { return e.MachineID }},
 }
 
-// verboseOnlyFields are the names `-o verbose` (and `--fields`) use
-// where export has another, with the value verbose prints. Verbose's
-// PRIORITY is the level's name; a match takes export's number, as
-// journalctl's PRIORITY= does.
-var verboseOnlyFields = []coreField{
-	{"TS_NSEC", func(e *Event) string { return strconv.FormatInt(e.Ts, 10) }},
-	{"MTS_NSEC", func(e *Event) string { return strconv.FormatInt(e.Mts, 10) }},
-	{"TRANSPORT", func(e *Event) string { return string(e.Transport) }},
-	{"UNIT", func(e *Event) string { return e.Unit }},
-}
-
-// coreFieldByName indexes both tables for matching.
+// coreFieldByName indexes exportFields for matching. The names only
+// -o verbose and --fields use (UNIT, TRANSPORT, TS_NSEC, MTS_NSEC) are
+// not in it: export does not print them, so they match only a sender's
+// field of that name, as export shows it. A sender may also send a
+// PRIORITY, MESSAGE or SYSLOG_IDENTIFIER field of its own; export
+// prints it beside the computed one, and a match finds either. The
+// trusted forms are the _ fields (_SLINIT_UNIT, _TRANSPORT, ...), which
+// no sender can set.
 var coreFieldByName = func() map[string]func(*Event) string {
-	m := make(map[string]func(*Event) string, len(exportFields)+len(verboseOnlyFields))
+	m := make(map[string]func(*Event) string, len(exportFields))
 	for _, f := range exportFields {
-		m[f.name] = f.value
-	}
-	for _, f := range verboseOnlyFields {
 		m[f.name] = f.value
 	}
 	return m

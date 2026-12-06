@@ -78,8 +78,13 @@ The fields and their values are those **-o export** prints: **PRIORITY**
 **_UID**, **_GID**, **_COMM**, **_EXE**, **_CMDLINE**, **_HOSTNAME**,
 **_BOOT_ID**, **_MACHINE_ID**, and the entry's own fields
 (**SLINIT_EVENT**, **SLINIT_INVOCATION_ID**, ...). The names
-**-o verbose** and **--fields** use instead, **UNIT**, **TRANSPORT**,
-**TS_NSEC** and **MTS_NSEC**, match too, with the value verbose prints. A
+**-o verbose** and **--fields** use instead of export's, **UNIT**,
+**TRANSPORT**, **TS_NSEC** and **MTS_NSEC**, are not export's: they
+match only a field of that name an entry's sender set, which export
+prints. Only the fields starting with **_** are the journal's own word;
+a sender may set any other, a **PRIORITY** or **MESSAGE** beside the
+computed one included, and a match finds either. For an entry's unit,
+**_SLINIT_UNIT=** or **-u** is the trusted form, not **UNIT=**. A
 value is compared whole, byte for byte. A field the entry does not have
 matches nothing, so neither does a field slinit does not record, such
 as **_SYSTEMD_UNIT** or **_SYSTEMD_SESSION**; and as export omits a
