@@ -180,9 +180,9 @@ func (r *inhibitRegistry) unlinkLocked(id uint32) {
 }
 
 // load reloads the locks a previous daemon left, as systemd's
-// manager_enumerate_inhibitors and inhibitor_load: each FIFO is reopened
-// on both sides and the write side closed again, and a lock whose
-// holder has since let go — no writer left — is dropped now rather than
+// manager_enumerate_inhibitors and inhibitor_load: each FIFO's read end
+// is reopened, and a lock whose holder has since let go — no writer
+// left — is dropped now rather than
 // counted until something notices. At most limit() locks are loaded.
 // Everything that is not a lock that could be loaded is removed. It
 // returns how many were loaded.
@@ -310,11 +310,10 @@ func (r *inhibitRegistry) loadOneLocked(id uint32) (*inhibitor, error) {
 		unix.Close(rfd)
 		return nil, errors.New("its FIFO is not a FIFO of ours, mode 0600")
 	}
-	// Open and close a writer, as systemd's inhibitor_load does: the
-	// hangup is reported only after a writer has come since the reader.
-	if wfd, err := unix.Openat(r.dirfd, inhibitFIFOName(id), unix.O_WRONLY|unix.O_NONBLOCK|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0); err == nil {
-		unix.Close(wfd)
-	}
+	// systemd's inhibitor_load opens and closes a writer here too. On
+	// Linux that only matters when no writer held the FIFO as the reader
+	// opened (fifo_open then withholds the hangup until one comes), and
+	// that case is a lock already released, which fifoWriterGone drops.
 	if fifoWriterGone(rfd) {
 		unix.Close(rfd)
 		return nil, nil
