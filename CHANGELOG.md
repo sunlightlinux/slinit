@@ -81,6 +81,12 @@ verified with `git tag -v`.
   `config.SystemdTimespan`), not a second one, and exit 2 with the
   parser's message on an expression it refuses. No daemon needed.
 
+- **`slinitctl status -n/--lines N`**: how many log lines status shows
+  (10 before, still the default; 0 for none, which also skips asking for
+  them). A process, bgprocess or scripted service that keeps no log
+  status can read now has a `Log:` line saying so, as catlog does,
+  instead of nothing: no protocol change, it is catlog's existing NAK.
+
 ### Changed
 
 - **An option a slinitctl command does not take is a usage error.**

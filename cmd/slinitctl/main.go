@@ -462,7 +462,11 @@ doneFlags:
 		// invocation — same shape as `status5 -l`.
 		// With no service, the system's overview, as systemctl status;
 		// with several, each in turn, a blank line apart.
-		statusLong, statusArgs := extractLongFlag(cmdArgs)
+		statusLines, statusArgs, lerr := parseLinesFlag(cmdArgs)
+		if err = lerr; err != nil {
+			break
+		}
+		statusLong, statusArgs := extractLongFlag(statusArgs)
 		var mode string
 		if mode, statusArgs, err = parseJSONFlag(statusArgs); err != nil {
 			break
@@ -480,11 +484,11 @@ doneFlags:
 			if i > 0 {
 				fmt.Println()
 			}
-			st := cmdStatus
+			st := cmdStatusN
 			if sockPath == control.ReadOnlySocketPath(defaultSystemSocket) {
-				st = func(conn net.Conn, name string, _ bool) error { return cmdStatusReadOnly(conn, name, os.Stdout) }
+				st = func(conn net.Conn, name string, _ bool, _ int) error { return cmdStatusReadOnly(conn, name, os.Stdout) }
 			}
-			if e := st(conn, name, statusLong); e != nil && err == nil {
+			if e := st(conn, name, statusLong, statusLines); e != nil && err == nil {
 				err = e
 			}
 		}
@@ -1212,7 +1216,8 @@ var commands = map[string]cmdArity{
 	"unload": svcArg, "getallenv": svcArg, "reset-env": svcArg,
 	"unpin": svcArg, "enable": svcArg, "disable": svcArg,
 	"query-name": svcArg, "list-actions": svcArg,
-	"status": {max: -1, opts: append(slices.Clone(longOpts), jsonOpts...)}, "status5": longArg,
+	"status": {max: -1, opts: append(append(slices.Clone(longOpts), jsonOpts...),
+		cmdOpt{names: "-n, --lines", arg: "N", help: "Show the last N log lines (default 10, 0 for none)"})}, "status5": longArg,
 	"show": {min: 1, max: -1, usage: "Service name required", opts: append([]cmdOpt{
 		{names: "-p, --property", arg: "NAME[,NAME...]", help: "Only these keys"},
 		{names: "-P", arg: "NAME", help: "Only the value of this key"},
@@ -2920,6 +2925,42 @@ func extractLongFlag(args []string) (bool, []string) {
 }
 
 func cmdStatus(conn net.Conn, name string, long bool) error {
+	return cmdStatusN(conn, name, long, defaultStatusLines)
+}
+
+// defaultStatusLines is how many log lines status shows without -n.
+const defaultStatusLines = 10
+
+// parseLinesFlag takes status's -n/--lines N out of args.
+func parseLinesFlag(args []string) (n int, rest []string, err error) {
+	n = defaultStatusLines
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		var v string
+		switch {
+		case a == "-n" || a == "--lines":
+			if i+1 >= len(args) {
+				return 0, nil, usagef("status: %s requires a number of lines", a)
+			}
+			i++
+			v = args[i]
+		case strings.HasPrefix(a, "--lines="):
+			v = a[len("--lines="):]
+		case strings.HasPrefix(a, "-n") && len(a) > 2:
+			v = a[2:]
+		default:
+			rest = append(rest, a)
+			continue
+		}
+		if n, err = strconv.Atoi(v); err != nil || n < 0 {
+			return 0, nil, usagef("status: -n/--lines takes a number of lines, 0 or more, not %q", v)
+		}
+	}
+	return n, rest, nil
+}
+
+// cmdStatusN is status of one service, with the last lines log lines.
+func cmdStatusN(conn net.Conn, name string, long bool, lines int) error {
 	v, err := gatherStatus(conn, name)
 	if err != nil {
 		return err
@@ -2932,8 +2973,14 @@ func cmdStatus(conn net.Conn, name string, long bool) error {
 	if v.PID != 0 {
 		printProcesses(os.Stdout, v.PID, v.show.value("ControlGroup"), "/sys/fs/cgroup", "/proc")
 	}
-	if !printRecentJournal(name, 10) {
-		printBufferedLog(conn, v.handle, 10)
+	// The log: the journal's, else the buffer catlog prints. A service
+	// that keeps neither, and runs a process that has output to keep,
+	// says so in a line, rather than leaving the operator to wonder
+	// whether it printed nothing.
+	if lines > 0 && !printRecentJournal(name, lines) {
+		if !printBufferedLog(conn, v.handle, lines) && canBeSkipped(v.svcType) {
+			fmt.Println("  Log:     none kept for status to show (log-type = buffer, or file with logfile = /path, keeps one)")
+		}
 	}
 
 	// -l/--long: append every configured field as a Details: block,
@@ -2985,6 +3032,7 @@ type statusView struct {
 	SkipReason        string         `json:"skip_reason,omitempty"`
 
 	// For the text renderer and the extras.
+	svcType   service.ServiceType
 	state     service.ServiceState
 	sinceText string
 	handle    uint32
@@ -3067,7 +3115,7 @@ func gatherStatus(conn net.Conn, name string) (statusView, error) {
 	v.State = activeWord(status.State, haveS6 && control.StatusShowsFailure(s6.ServiceStatusInfo5))
 	v.SlinitState = strings.ToLower(formatState(status.State))
 	v.Target = formatTarget(status.TargetState)
-	v.Type = status.SvcType.String()
+	v.Type, v.svcType = status.SvcType.String(), status.SvcType
 	stamps := show.keys("StartRequestTimestamp", "ActiveEnterTimestamp", "InactiveEnterTimestamp")
 	v.sinceText = sinceText(status.State, stamps, time.Now())
 	if t, err := time.Parse(time.RFC3339, stamps[sinceKey(status.State)]); err == nil {

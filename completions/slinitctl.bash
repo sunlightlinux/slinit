@@ -43,7 +43,7 @@ _slinitctl_command_flags() {
         soft-reboot) echo "-c --cancel --status --fast --superfast -i --interactive -k --warn -m --message --firmware-setup --boot-loader-menu= --boot-loader-entry= --reboot-argument=" ;;
         softreboot) echo "-c --cancel --status --fast --superfast -i --interactive -k --warn -m --message --firmware-setup --boot-loader-menu= --boot-loader-entry= --reboot-argument=" ;;
         start) echo "--no-wait --pin -f --force --ignore-unstarted -q --quiet --no-block" ;;
-        status) echo "-l --long --full --json -j" ;;
+        status) echo "-l --long --full --json -j -n --lines" ;;
         status5) echo "-l --long --full" ;;
         stop) echo "--no-wait --pin -f --force --ignore-unstarted -q --quiet --no-block" ;;
         suspend) echo "-i --ignore-inhibitors --no-coordination --using=" ;;

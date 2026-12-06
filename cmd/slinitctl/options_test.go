@@ -22,8 +22,8 @@ func TestCheckOptions(t *testing.T) {
 		rest []string // the arguments passed on, when fine (nil: unchanged)
 		tail []string // the operands after --
 	}{
-		{"status", []string{"-n", "5", "web"}, "-n", nil, nil},
-		{"status", []string{"--lines=5", "web"}, "--lines=5", nil, nil},
+		{"status", []string{"-x", "5", "web"}, "-x", nil, nil},
+		{"status", []string{"--since=5", "web"}, "--since=5", nil, nil},
 		{"list", []string{"--yaml"}, "--yaml", nil, nil},
 		{"is-enabled", []string{"-d", "/x", "web"}, "-d", nil, nil},
 		{"is-started", []string{"--pin", "web"}, "--pin", nil, nil},
@@ -270,7 +270,7 @@ func TestUnknownOptionExitStatus(t *testing.T) {
 		stdout string
 		stderr string
 	}{
-		{[]string{"-p", sock, "status", "-n", "5", "web"}, 2, "", "status: unknown option -n"},
+		{[]string{"-p", sock, "status", "-x", "5", "web"}, 2, "", "status: unknown option -x"},
 		{[]string{"-p", sock, "list", "--yaml"}, 2, "", "list: unknown option --yaml"},
 		{[]string{"-p", sock, "is-enabled", "-d", "/x", "web"}, 2, "", "is-enabled: unknown option -d"},
 		{[]string{"-p", sock, "kill", "--kill-whom=main", "web"}, 2, "", "kill: unknown option --kill-whom=main"},

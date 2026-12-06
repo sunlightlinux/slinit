@@ -290,6 +290,7 @@ complete -c slinitctl -n "__fish_seen_subcommand_from start" -l no-block -d 'Do 
 complete -c slinitctl -n "__fish_seen_subcommand_from status" -s l -l long -l full -d 'Add every configured field, as show prints them'
 complete -c slinitctl -n "__fish_seen_subcommand_from status" -l json -r -d 'Print JSON: pretty, short or off'
 complete -c slinitctl -n "__fish_seen_subcommand_from status" -s j -d '--json=pretty on a terminal, short otherwise'
+complete -c slinitctl -n "__fish_seen_subcommand_from status" -s n -l lines -r -d 'Show the last N log lines (default 10, 0 for none)'
 complete -c slinitctl -n "__fish_seen_subcommand_from status5" -s l -l long -l full -d 'Add every configured field, as show prints them'
 complete -c slinitctl -n "__fish_seen_subcommand_from stop" -l no-wait -d 'Do not wait for the outcome'
 complete -c slinitctl -n "__fish_seen_subcommand_from stop" -l pin -d 'Pin the service in the state reached'

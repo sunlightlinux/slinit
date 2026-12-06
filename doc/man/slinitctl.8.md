@@ -455,7 +455,7 @@ the service's process group, systemctl's *\--kill-whom=all*;
     belongs to no service is an error (exit 1), after the names of the
     others.
 
-**status** [**-l** | **\--long** | **\--full**] [**\--json**=*MODE* | **-j**] [*service*...]
+**status** [**-l** | **\--long** | **\--full**] [**\--json**=*MODE* | **-j**] [**-n** *N*] [*service*...]
 :   With no *service*, the system's overview, as **systemctl status**
     begins: the state **is-system-running** answers, the services that
     make it *degraded*, how many services are loaded and started, and
@@ -516,6 +516,13 @@ the service's process group, systemctl's *\--kill-whom=all*;
     its **log-type = buffer** output (**catlog** prints it all), with
     control characters shown as *?* so an escape sequence in a
     service's output does not act on the terminal.
+
+    **-n** *N* / **\--lines**=*N* (since 4.15.0) shows the last *N* of
+    those lines instead of 10; **-n 0** shows none, and asks for none. A
+    process, bgprocess or scripted service that keeps no log status can
+    read (no journal lines, and no **log-type = buffer** or **file**)
+    has a *Log:* line saying so, as **catlog** does, rather than
+    nothing (since 4.15.0).
 
 **show** [**-l**] [**-p** *NAME*[,*NAME*]] [**\--value**] [**-P** *NAME*] *service*
 :   Dump the service's full configuration and live state as

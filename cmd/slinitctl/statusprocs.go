@@ -135,24 +135,30 @@ func statPPid(path string) (int, bool) {
 
 // printBufferedLog prints the last n lines of the service's buffered
 // output (log-type = buffer, what catlog prints) when the journal had
-// nothing to show: status used to show no output at all then.
-func printBufferedLog(conn net.Conn, handle uint32, n int) {
+// nothing to show: status used to show no output at all then. It
+// reports whether the service keeps such a log (catlog's NAK is no),
+// whether or not there was anything in it yet.
+func printBufferedLog(conn net.Conn, handle uint32, n int) bool {
 	if err := control.WritePacket(conn, control.CmdCatLog, control.EncodeCatLogRequest(handle, false)); err != nil {
-		return
+		return true
 	}
 	rply, payload, err := readReply(conn)
-	if err != nil || rply != control.RplySvcLog {
-		return
+	if err != nil {
+		return true
+	}
+	if rply != control.RplySvcLog {
+		return rply != control.RplyNAK
 	}
 	_, data, err := control.DecodeSvcLog(payload)
 	if err != nil || len(data) == 0 {
-		return
+		return true
 	}
 	lines := lastLines(data, n)
 	fmt.Printf("\n  Log (last %d of the buffered output; slinitctl catlog for all):\n", len(lines))
 	for _, l := range lines {
 		fmt.Printf("    %s\n", printable(l))
 	}
+	return true
 }
 
 // printable replaces control characters (an escape sequence in a
