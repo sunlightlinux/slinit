@@ -103,3 +103,25 @@ func TestUserJournalRunsJournalctl(t *testing.T) {
 		t.Errorf("no slinit-journalctl, printed %q", got)
 	}
 }
+
+// A query that does not finish (a wedged control socket) is given up
+// after userJournalTimeout: no lines, and user-status returns.
+func TestUserJournalBounded(t *testing.T) {
+	dir := t.TempDir()
+	// The child keeps stdout open after the shell is killed.
+	if err := os.WriteFile(filepath.Join(dir, "slinit-journalctl"), []byte("#!/bin/sh\necho early\nsleep 30\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+":/usr/bin:/bin")
+	old := userJournalTimeout
+	userJournalTimeout = 200 * time.Millisecond
+	t.Cleanup(func() { userJournalTimeout = old })
+	start := time.Now()
+	got := userJournal(1000, 0, 3)
+	if d := time.Since(start); d > 5*time.Second {
+		t.Errorf("userJournal took %v", d)
+	}
+	if len(got) != 0 {
+		t.Errorf("a timed-out query printed %q", got)
+	}
+}

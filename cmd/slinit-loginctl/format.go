@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -293,6 +294,10 @@ func userStatus(w io.Writer, b login1, u string, lines int) error {
 // a service's. Nothing when it is not installed or the query fails: the
 // system journal is served to root only, and the status above is the
 // answer either way.
+// userJournalTimeout bounds the query. loginctl did not use the control
+// socket before -n; a wedged PID 1 must not hang it now.
+var userJournalTimeout = 3 * time.Second
+
 var userJournal = func(uid uint32, since uint64, n int) []byte {
 	bin, err := exec.LookPath("slinit-journalctl")
 	if err != nil {
@@ -303,7 +308,13 @@ var userJournal = func(uid uint32, since uint64, n int) []byte {
 		args = append(args, "--since", time.UnixMicro(int64(since)).UTC().Format(time.RFC3339))
 	}
 	args = append(args, "_UID="+strconv.FormatUint(uint64(uid), 10))
-	out, err := exec.Command(bin, args...).Output()
+	ctx, cancel := context.WithTimeout(context.Background(), userJournalTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, bin, args...)
+	// Killed, it may leave a child holding its stdout open; stop
+	// waiting for that too.
+	cmd.WaitDelay = 100 * time.Millisecond
+	out, err := cmd.Output()
 	if err != nil {
 		return nil
 	}
