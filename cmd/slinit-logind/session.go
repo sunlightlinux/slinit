@@ -78,6 +78,9 @@ type SessionRecord struct {
 	// made: the process, where LeaderPID is only its number, which a
 	// reaped leader frees. 0 where pidfds are not on pidfs.
 	LeaderPIDFDID uint64 `json:"leader_pidfd_id,omitempty"`
+	// Audit is the leader's kernel audit session when the session was
+	// made (audit.go), 0 for none.
+	Audit uint32 `json:"audit,omitempty"`
 }
 
 // leaderPIDFDID is the pidfd inode of rec's leader: the one recorded at
@@ -606,6 +609,7 @@ func (m *manager) createSession(req sessionRequest) (SessionRecord, *dbus.Error)
 
 		ExtraDeviceAccess: req.ExtraDeviceAccess,
 		LeaderPIDFDID:     pidfdID(pid),
+		Audit:             auditSessionOf(pid),
 	}
 	if !limits.empty() {
 		if limits.RuntimeMaxUSec != nil {
@@ -1091,6 +1095,10 @@ func writeCompatSessionFile(rec SessionRecord) error {
 	// reads a missing one as -ENODATA and 0 as -ERANGE.
 	if rec.LeaderPID != 0 {
 		fmt.Fprintf(&b, "LEADER=%d\n", rec.LeaderPID)
+	}
+	// AUDIT= only for a valid one, as systemd's session_save().
+	if rec.Audit != 0 {
+		fmt.Fprintf(&b, "AUDIT=%d\n", rec.Audit)
 	}
 	// Space-separated, as systemd's session_save() writes it and
 	// sd_session_get_extra_device_access() splits it.

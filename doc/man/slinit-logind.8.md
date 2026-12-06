@@ -1150,6 +1150,18 @@ emits it while the button watcher runs, that is with a lid action
 configured, and then reports what the lid switch said; otherwise it
 reads */proc/acpi* and is annotated as changing without notice.
 
+A session's *Audit* is its leader's kernel audit session, read from
+*/proc/LEADER/sessionid* when the session is made, as systemd reads it
+(since 4.15.0; it was always 0 before); 0 when the leader is in none
+(the kernel's 4294967295), when the file cannot be read or is not a
+plain number, and inside a container, whose audit session would be the
+host's. The */run/systemd/sessions* record carries it as *AUDIT=* and
+the Varlink *runtime* as *Audit*, both left out for 0. systemd sends
+4294967295 on D-Bus for none; 0 is kept here, as before, and is no
+valid audit session either. Session ids stay *c<N>*: systemd names a
+session after its audit session where there is one, but the stale-scope
+reaper here removes only cgroups named as this daemon names them.
+
 Sessions, users and seats
 :   *CreateSession*, *CreateSessionWithPIDFD*, *ReleaseSession*, *ActivateSession*,
     *ActivateSessionOnSeat*, *LockSession*, *UnlockSession*,
@@ -1527,9 +1539,8 @@ the limits are:
     (*org.varlink.service.ExpectedMore* otherwise): every reply but the
     last carries *continues*, and an empty list is a single empty reply.
     *ListInhibitors* takes no parameters and always needs *more*.
-    Never sent, as this daemon does not have them: a session's *Audit*,
-    a user's *Service*; a session's *State* is *active* or *online*;
-    a seat's *CanTTY* and *CanGraphical* are as on D-Bus (**What a seat
+    Never sent, as this daemon does not have it: a user's *Service*; a
+    session's *State* is *active* or *online*; a seat's *CanTTY* and *CanGraphical* are as on D-Bus (**What a seat
     can do**); and
     *ListUsers* by *PID* finds the user through the process's session,
     or, for a process in none, by its own uid when that user is logged

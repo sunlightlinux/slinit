@@ -18,10 +18,9 @@
 //
 // Where this differs from systemd-logind:
 //
-//   - Audit is never sent (no audit session ID is kept), nor a user's
-//     Service (no per-user service manager unit name), and a session's
-//     State is "active" or "online", never "closing": a session is gone
-//     once released.
+//   - A user's Service is never sent (no per-user service manager
+//     unit name), and a session's State is "active" or "online", never
+//     "closing": a session is gone once released.
 //   - ListUsers by PID finds the user through the process's session;
 //     systemd reads the owner of its cgroup, so a process of the user's
 //     outside every session (its service manager) is found there and
@@ -73,6 +72,7 @@ type vlSessionContext struct {
 type vlSessionRuntime struct {
 	ID            string       `json:"Id"`
 	Scope         string       `json:"Scope,omitempty"`
+	Audit         *uint32      `json:"Audit,omitempty"`
 	Timestamp     *vlTimestamp `json:"Timestamp,omitempty"`
 	State         string       `json:"State"`
 	Active        bool         `json:"Active"`
@@ -262,6 +262,7 @@ func (x *vlListCtx) session(rec SessionRecord) vlSession {
 		Runtime: vlSessionRuntime{
 			ID:            rec.ID,
 			Scope:         rec.Scope,
+			Audit:         auditOrNil(rec.Audit),
 			Timestamp:     createdStamp(rec.CreatedAt),
 			State:         sessionState(rec),
 			Active:        sessionIsActive(rec),

@@ -215,7 +215,7 @@ func sessionPropValues(rec SessionRecord) map[string]any {
 		"ExtraDeviceAccess":      append([]string{}, rec.ExtraDeviceAccess...),
 		"Service":                rec.Service,
 		"Leader":                 rec.LeaderPID,
-		"Audit":                  uint32(0),
+		"Audit":                  rec.Audit,
 		"Type":                   rec.Type,
 		"Class":                  rec.Class,
 		"Active":                 sessionIsActive(rec),

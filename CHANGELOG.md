@@ -267,6 +267,15 @@ verified with `git tag -v`.
   there. The flag is spelled as in slinit-loginctl and the other tools.
   **`slinit-loginctl list`** is elogind's shorthand for `list-sessions`.
 
+- **A session's `Audit` is its leader's kernel audit session** on
+  D-Bus, as `AUDIT=` in `/run/systemd/sessions/ID` and as `Audit` in the
+  Varlink runtime; it was always 0. Read once from
+  `/proc/LEADER/sessionid` at creation, as systemd does; 0 for none
+  (4294967295), for anything but a plain number, and inside a
+  container. Session ids stay `c<N>`. Compat: readers of `Session.Audit`
+  and of `AUDIT=` now see the real id; none is still 0 on D-Bus, where
+  systemd sends 4294967295.
+
 ### Changed
 
 - **`slinit-loginctl -n N` with N above 0, and `-o/--output`, are
