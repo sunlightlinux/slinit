@@ -93,6 +93,14 @@ verified with `git tag -v`.
   PrivateMounts= and KeyringMode= by default; slinit does not).
   `analyze verify` points to slinit-check and exits 2.
 
+- **slinit-check reports every bad line of a description**, not only
+  the first: `restart = maybe` and `stop-timeout = abc` in one file were
+  one ERROR and "1 error(s) issued", and the second showed up only once
+  the first was fixed. Each is its own ERROR with its line, includes and
+  conf.d overlays too. The daemon's loader still stops at the first,
+  with the same message; the loader collects the rest only for
+  slinit-check (`DirLoader.ReportAllParseErrors`).
+
 - **`slinitctl status -n/--lines N`**: how many log lines status shows
   (10 before, still the default; 0 for none, which also skips asking for
   them). A process, bgprocess or scripted service that keeps no log

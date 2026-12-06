@@ -934,6 +934,21 @@ type ServiceDescription struct {
 
 	// includes counts the @include files read, against maxIncludes.
 	includes int
+
+	// lineErrs, when set, collects the error of each bad line instead
+	// of parsing stopping at the first (slinit-check, through
+	// DirLoader.ReportAllParseErrors).
+	lineErrs *[]error
+}
+
+// lineError is the error a bad line ends the parse with, or nil, the
+// error collected, when every error is wanted.
+func (desc *ServiceDescription) lineError(err error) error {
+	if desc.lineErrs == nil {
+		return err
+	}
+	*desc.lineErrs = append(*desc.lineErrs, err)
+	return nil
 }
 
 // OpenFileSpec captures one open-file directive's parsed form.
@@ -1088,7 +1103,9 @@ func parseImpl(r io.Reader, name string, fileName string, desc *ServiceDescripti
 		// Handle @include and @include-opt directives
 		if strings.HasPrefix(trimmed, "@") {
 			if err := handleInclude(trimmed, name, fileName, lineNum, desc, depth, serviceArg); err != nil {
-				return nil, err
+				if err = desc.lineError(err); err != nil {
+					return nil, err
+				}
 			}
 			continue
 		}
@@ -1147,22 +1164,28 @@ func parseImpl(r io.Reader, name string, fileName string, desc *ServiceDescripti
 		// Parse setting
 		setting, value, op, err := parseLine(trimmed)
 		if err != nil {
-			return nil, &ParseError{
+			if err := desc.lineError(&ParseError{
 				ServiceName: name,
 				FileName:    fileName,
 				Line:        lineNum,
 				Message:     err.Error(),
+			}); err != nil {
+				return nil, err
 			}
+			continue
 		}
 
 		if !IsKnownSetting(setting) {
-			return nil, &ParseError{
+			if err := desc.lineError(&ParseError{
 				ServiceName: name,
 				FileName:    fileName,
 				Line:        lineNum,
 				Setting:     setting,
 				Message:     "unknown setting",
+			}); err != nil {
+				return nil, err
 			}
+			continue
 		}
 
 		op = AssignOperator(setting, op)
@@ -1171,22 +1194,27 @@ func parseImpl(r io.Reader, name string, fileName string, desc *ServiceDescripti
 			if KnownSettings[setting]&OpColon != 0 {
 				expectedOp = ":"
 			}
-			return nil, &ParseError{
+			if err := desc.lineError(&ParseError{
 				ServiceName: name,
 				FileName:    fileName,
 				Line:        lineNum,
 				Setting:     setting,
 				Message:     fmt.Sprintf("invalid operator, expected '%s'", expectedOp),
+			}); err != nil {
+				return nil, err
 			}
+			continue
 		}
 
 		if err := applySetting(desc, setting, value, op, serviceArg); err != nil {
-			return nil, &ParseError{
+			if err := desc.lineError(&ParseError{
 				ServiceName: name,
 				FileName:    fileName,
 				Line:        lineNum,
 				Setting:     setting,
 				Message:     err.Error(),
+			}); err != nil {
+				return nil, err
 			}
 		}
 	}

@@ -1,8 +1,10 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/sunlightlinux/slinit/pkg/config"
@@ -31,5 +33,36 @@ func TestCheckLoaderFindsSystemdUnits(t *testing.T) {
 	set := service.NewServiceSet(logging.New(logging.LevelError))
 	if _, err := newCheckLoader(set, []string{native}, false).LoadService("app"); err != nil {
 		t.Fatalf("app depends on a systemd unit PID 1 would load: %v", err)
+	}
+}
+
+// A description with two bad lines got one ERROR and "1 error(s)":
+// fixing restart revealed stop-timeout on the next run. Every bad line
+// is one error now.
+func TestCheckReportsEveryParseError(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "bad"),
+		[]byte("type = process\ncommand = /bin/true\nrestart = maybe\nstop-timeout = abc\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	set := service.NewServiceSet(logging.New(logging.LevelError))
+	_, err := newCheckLoader(set, []string{dir}, false).LoadService("bad")
+	errs := loadErrors(err)
+	if len(errs) != 2 || !strings.Contains(errs[0].Error(), "restart") || !strings.Contains(errs[1].Error(), "stop-timeout") {
+		t.Errorf("errors %q", errs)
+	}
+	// Through a dependency, each keeps the load's context.
+	if err := os.WriteFile(filepath.Join(dir, "top"), []byte("type = internal\ndepends-on: bad\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	set = service.NewServiceSet(logging.New(logging.LevelError))
+	_, err = newCheckLoader(set, []string{dir}, false).LoadService("top")
+	errs = loadErrors(err)
+	if len(errs) != 2 || !strings.HasPrefix(errs[1].Error(), "loading dependency 'bad' for service 'top': ") ||
+		!strings.Contains(errs[1].Error(), "stop-timeout") {
+		t.Errorf("through a dependency: %q", errs)
+	}
+	if errs := loadErrors(errors.New("one")); len(errs) != 1 {
+		t.Errorf("a single error: %q", errs)
 	}
 }

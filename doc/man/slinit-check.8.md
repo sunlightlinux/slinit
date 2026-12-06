@@ -157,6 +157,15 @@ enum, negative duration, non-absolute path where absolute is
 required, invalid D-Bus well-known name, etc.) is also an ERROR
 per the parser's own contract.
 
+Every bad line is reported, each as its own ERROR with its file and
+line, in the description, its **@include** files, conf.d overlays and
+**.override** (since 4.15.0; before, only the first, and fixing it
+revealed the next). The daemon still refuses a description at its
+first bad line, with the same message. A file that cannot be read, an
+unterminated **script** block or an over-long line still ends the
+check of that file. A description with errors is not checked further,
+so one bad value does not also show up as the findings it would cause.
+
 Non-fatal findings are emitted as **WARNING**; fatal findings are
 emitted as **ERROR**.
 

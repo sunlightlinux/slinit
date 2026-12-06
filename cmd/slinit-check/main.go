@@ -13,6 +13,7 @@ package main
 
 import (
 	"encoding/binary"
+	goerrors "errors"
 	"fmt"
 	"net"
 	"os"
@@ -167,8 +168,10 @@ func main() {
 
 		svc, err := loader.LoadService(name)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "  ERROR: %v\n", err)
-			errors++
+			for _, e := range loadErrors(err) {
+				fmt.Fprintf(os.Stderr, "  ERROR: %v\n", e)
+				errors++
+			}
 			continue
 		}
 		_ = svc
@@ -392,7 +395,30 @@ func newCheckLoader(set *service.ServiceSet, dirs []string, userMode bool) *conf
 	loader := config.NewDirLoader(set, dirs)
 	loader.EnableDefaultFallbackDirs(config.CurrentManagerScope(userMode))
 	set.SetLoader(loader)
+	// Every bad line of a description, not only the first: one run
+	// lists what to fix.
+	loader.ReportAllParseErrors()
 	return loader
+}
+
+// loadErrors is each error a failed load reported: the bad lines of a
+// description one by one, each with the context the load put before
+// them ("loading dependency 'db' for service 'web': "), or the error
+// itself.
+func loadErrors(err error) []error {
+	var joined interface {
+		error
+		Unwrap() []error
+	}
+	if !goerrors.As(err, &joined) {
+		return []error{err}
+	}
+	prefix := strings.TrimSuffix(err.Error(), joined.Error())
+	var errs []error
+	for _, e := range joined.Unwrap() {
+		errs = append(errs, fmt.Errorf("%s%w", prefix, e))
+	}
+	return errs
 }
 
 // checkNamedRefs warns about each part-of, conflicts, on-failure and

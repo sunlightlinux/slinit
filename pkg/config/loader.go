@@ -147,7 +147,15 @@ type DirLoader struct {
 	platformSys platform.Type // detected (or overridden) platform for keyword filtering
 	vttyDir     string        // vtty attach socket dir; see SetVTTYDir
 	mu          sync.Mutex    // serialises loading + curDepth mutation
+	allErrs     bool          // see ReportAllParseErrors
 }
+
+// ReportAllParseErrors makes a description that does not parse fail
+// with the error of every bad line in it, its includes and overlays,
+// joined (errors.Join), rather than with the first; slinit-check uses
+// it to report them all at once. Nothing is installed for it either
+// way. The daemon does not call it.
+func (dl *DirLoader) ReportAllParseErrors() { dl.allErrs = true }
 
 // SetVTTYDir sets where services with `vtty = yes` create their attach
 // socket. slinit passes service.VTTYSocketDir for its mode; unset means
@@ -1837,24 +1845,30 @@ func (dl *DirLoader) findAndParse(name string) (*ServiceDescription, string, err
 				}
 			}
 
-			var desc *ServiceDescription
-			if serviceArg != nil {
-				desc, err = ParseWithArg(f, name, path, *serviceArg)
-			} else {
-				desc, err = Parse(f, name, path)
+			// Parse and ParseWithArg, with every bad line collected
+			// when the loader reports them all.
+			desc := NewServiceDescription(name)
+			desc.mainFile = path
+			var lineErrs []error
+			if dl.allErrs {
+				desc.lineErrs = &lineErrs
 			}
+			_, err = parseImpl(f, name, path, desc, 0, serviceArg)
 			f.Close()
+			if err == nil {
+				// Apply conf.d overlays (if any) on top of the primary description.
+				err = dl.applyOverlays(desc, name, baseName, serviceArg)
+			}
+			if err == nil {
+				// Apply a sibling <service>.override file last, so the
+				// upstart-style same-directory override has the final say.
+				err = dl.applySiblingOverride(desc, name, path, serviceArg)
+			}
+			desc.lineErrs = nil
+			if len(lineErrs) > 0 {
+				return nil, "", errors.Join(append(lineErrs, err)...)
+			}
 			if err != nil {
-				return nil, "", err
-			}
-
-			// Apply conf.d overlays (if any) on top of the primary description.
-			if err := dl.applyOverlays(desc, name, baseName, serviceArg); err != nil {
-				return nil, "", err
-			}
-			// Apply a sibling <service>.override file last, so the
-			// upstart-style same-directory override has the final say.
-			if err := dl.applySiblingOverride(desc, name, path, serviceArg); err != nil {
 				return nil, "", err
 			}
 			return desc, path, nil
