@@ -41,6 +41,7 @@ import (
 	"github.com/sunlightlinux/slinit/pkg/journalbin"
 	"github.com/sunlightlinux/slinit/pkg/journald"
 	"github.com/sunlightlinux/slinit/pkg/machine"
+	"golang.org/x/sys/unix"
 )
 
 const (
@@ -1013,19 +1014,11 @@ func pathMatches(path string) ([]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("couldn't canonicalize path %q: %w", path, err)
 	}
-	st, err := os.Stat(p)
+	pathRaceHook(p)
+	interp, err := readExecutable(p)
 	if err != nil {
-		return nil, fmt.Errorf("couldn't canonicalize path %q: %w", path, err)
+		return nil, err
 	}
-	mode := st.Mode()
-	switch {
-	case mode.IsRegular() && mode.Perm()&0o111 != 0:
-	case mode&os.ModeDevice != 0:
-		return nil, fmt.Errorf("%s is a device node: slinit's journal records no kernel device (_KERNEL_DEVICE=), so it cannot be matched", p)
-	default:
-		return nil, fmt.Errorf("file is neither a device node nor executable: %s", p)
-	}
-	interp := shebangInterpreter(p)
 	if interp == "" {
 		return []string{"_EXE=" + p}, nil
 	}
@@ -1040,26 +1033,56 @@ func pathMatches(path string) ([]string, error) {
 	return terms, nil
 }
 
-// shebangInterpreter returns the interpreter a "#!" first line names,
-// or "" when the file does not start with one.
-func shebangInterpreter(path string) string {
-	f, err := os.Open(path)
+// pathRaceHook runs between resolving a path match and opening it;
+// tests swap the file there.
+var pathRaceHook = func(string) {}
+
+// readExecutable checks that the resolved path p is an executable
+// regular file and returns the interpreter its "#!" line names ("" for
+// none). One descriptor serves the check and the read: stat-then-open
+// by name let the file change between the two (a FIFO blocked root's
+// open; a device opened has side effects). An O_PATH descriptor is
+// checked without opening the file; only a regular file is then
+// opened, through that same descriptor, non-blocking. A symlink in its
+// place is not followed.
+func readExecutable(p string) (string, error) {
+	fd, err := syscall.Open(p, unix.O_PATH|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
 	if err != nil {
-		return ""
+		return "", fmt.Errorf("couldn't open path %q: %w", p, err)
 	}
+	defer syscall.Close(fd)
+	var st syscall.Stat_t
+	if err := syscall.Fstat(fd, &st); err != nil {
+		return "", fmt.Errorf("couldn't stat path %q: %w", p, err)
+	}
+	switch st.Mode & syscall.S_IFMT {
+	case syscall.S_IFREG:
+		if st.Mode&0o111 == 0 {
+			return "", fmt.Errorf("file is neither a device node nor executable: %s", p)
+		}
+	case syscall.S_IFCHR, syscall.S_IFBLK:
+		return "", fmt.Errorf("%s is a device node: slinit's journal records no kernel device (_KERNEL_DEVICE=), so it cannot be matched", p)
+	default:
+		return "", fmt.Errorf("file is neither a device node nor executable: %s", p)
+	}
+	rfd, err := syscall.Open("/proc/self/fd/"+strconv.Itoa(fd), syscall.O_RDONLY|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		return "", fmt.Errorf("couldn't read %s: %w", p, err)
+	}
+	f := os.NewFile(uintptr(rfd), p)
 	defer f.Close()
 	buf := make([]byte, 4096)
 	n, _ := io.ReadFull(f, buf)
 	line, _, _ := strings.Cut(string(buf[:n]), "\n")
 	rest, ok := strings.CutPrefix(line, "#!")
 	if !ok {
-		return ""
+		return "", nil
 	}
 	fields := strings.Fields(rest)
 	if len(fields) == 0 {
-		return ""
+		return "", nil
 	}
-	return fields[0]
+	return fields[0], nil
 }
 
 // splitCSVFields tokenizes a comma-separated field list into a slice
