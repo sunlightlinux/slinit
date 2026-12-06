@@ -298,10 +298,12 @@ verified with `git tag -v`.
   next time of any, as systemd does. `start-on-active-sec` starts it once,
   that long after the service was loaded, not again on a reload;
   `start-on-unit-inactive-sec` starts it that long after it last stopped,
-  again and again (a scripted job stays *started* once its command has
-  run, which is active, so it counts from a stop and never fires while
-  the job is up), at least a second as `start-on-unit-active-sec`
-  is. `slinit-systemd-convert` and the loader's `.timer` reading carry
+  again and again (a scripted job counts from when its command last
+  finished, as every other timer runs a finished job again; a process
+  from its stop), at least a second as `start-on-unit-active-sec`
+  is. A timer on a `RemainAfterExit=yes` oneshot is warned about, since
+  slinit runs a finished job again at every elapse and systemd does not
+  start a unit still active. `slinit-systemd-convert` and the loader's `.timer` reading carry
   all three, and `slinitctl list-timers` and `show` list them. One
   `OnCalendar=` slinit cannot read is now left out alone, where all were.
 

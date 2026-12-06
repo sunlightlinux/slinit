@@ -107,6 +107,20 @@ func TestListTimersSeveralAndNewBases(t *testing.T) {
 		r.expr != "once, 5m0s after it was armed; every 1h0m0s after stop" {
 		t.Errorf("bases: %v %v %q", ok, r.next, r.expr)
 	}
+	// A scripted job that has finished stays STARTED and is armed from
+	// when its command finished (ActiveEnterTimestamp); a stop after
+	// that is a later base still.
+	r, ok = timerRowFrom("job", "Type=scripted\nState=STARTED\nOnUnitInactiveSec=1h0m0s\nActiveEnterTimestamp="+
+		now.Add(-20*time.Minute).Format(time.RFC3339)+"\nInactiveEnterTimestamp="+
+		now.Add(-50*time.Minute).Format(time.RFC3339)+"\n", now, now)
+	if !ok || !r.next.Equal(now.Add(40*time.Minute)) {
+		t.Errorf("a finished scripted job: next %v, want %v", r.next, now.Add(40*time.Minute))
+	}
+	r, _ = timerRowFrom("job", "Type=scripted\nState=STARTING\nOnUnitInactiveSec=1h0m0s\nActiveEnterTimestamp="+
+		now.Add(-20*time.Minute).Format(time.RFC3339)+"\n", now, now)
+	if !r.next.IsZero() {
+		t.Errorf("a scripted job still running its command: next %v, want none", r.next)
+	}
 	// Nothing is armed while the service is up (its last stop is only
 	// the last, and no longer counts): no time, not a stale one.
 	for _, state := range []string{"STARTED", "STARTING", "STOPPING"} {

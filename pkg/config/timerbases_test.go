@@ -36,3 +36,41 @@ func TestStartOnCalendarListAndNewBases(t *testing.T) {
 		}
 	}
 }
+
+// Under systemd a timer never starts a unit that is still active, so a
+// RemainAfterExit=yes oneshot is run once per activation; slinit runs a
+// scripted job again at every elapse, whatever base. That combination,
+// and only it, is warned about.
+func TestSystemdTimerRemainAfterExitWarns(t *testing.T) {
+	const timer = "[Timer]\nOnUnitInactiveSec=1h\n"
+	for _, tc := range []struct {
+		name, svc string
+		warn      bool
+	}{
+		{"oneshot, remain", "[Service]\nType=oneshot\nRemainAfterExit=yes\nExecStart=/bin/true\n", true},
+		{"remain before the type", "[Service]\nRemainAfterExit=true\nExecStart=/bin/true\nType=oneshot\n", true},
+		{"oneshot, no remain", "[Service]\nType=oneshot\nExecStart=/bin/true\n", false},
+		{"oneshot, remain=no", "[Service]\nType=oneshot\nRemainAfterExit=no\nExecStart=/bin/true\n", false},
+		{"remain reset", "[Service]\nType=oneshot\nRemainAfterExit=yes\nRemainAfterExit=no\nExecStart=/bin/true\n", false},
+		{"simple, remain", "[Service]\nRemainAfterExit=yes\nExecStart=/bin/sleep 1\n", false},
+	} {
+		dir := t.TempDir()
+		writeUnit(t, dir, "foo.timer", timer)
+		_, warns := sockConvert(t, dir, tc.svc)
+		got := false
+		for _, w := range warns {
+			got = got || w.Level == "WARN" && strings.Contains(w.Msg, "does not start a unit that is still active")
+		}
+		if got != tc.warn {
+			t.Errorf("%s: warned %v, want %v: %v", tc.name, got, tc.warn, warns)
+		}
+	}
+	// No timer, no warning.
+	dir := t.TempDir()
+	_, warns := sockConvert(t, dir, "[Service]\nType=oneshot\nRemainAfterExit=yes\nExecStart=/bin/true\n")
+	for _, w := range warns {
+		if w.Level == "WARN" && strings.Contains(w.Msg, "timer") {
+			t.Errorf("a timer warning with no timer: %v", w)
+		}
+	}
+}

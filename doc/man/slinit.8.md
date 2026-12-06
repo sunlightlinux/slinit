@@ -653,7 +653,11 @@ of all of them counting); **Persistent=** is
 **OnBootSec=** and **OnStartupSec=** are **start-on-boot-sec**,
 **OnUnitActiveSec=** is **start-on-unit-active-sec**; since 4.15.0
 **OnActiveSec=** is **start-on-active-sec** and **OnUnitInactiveSec=**
-**start-on-unit-inactive-sec**. The calendar is
+**start-on-unit-inactive-sec**. A timer on a **Type=oneshot** service
+with **RemainAfterExit=yes** is warned about: systemd does not start a
+unit that is still active, so the service runs once per activation,
+where slinit's scripted service stays started and every timer setting
+runs it again at each elapse. The calendar is
 armed again when the wall clock is set or the time zone changes (since
 4.14.0), as systemd's is. Since 4.14.0 **OnClockChange=** and
 **OnTimezoneChange=**, which start the service on those events, are

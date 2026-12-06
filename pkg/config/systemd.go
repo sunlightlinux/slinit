@@ -71,6 +71,10 @@ type SystemdConfig struct {
 	// (permissionsStartOnly), since it covers Exec*= lines above it.
 	permStartOnly bool
 
+	// remainAfterExit: RemainAfterExit=yes, the last one winning; a
+	// timer unit's reading warns about it.
+	remainAfterExit bool
+
 	svcType      string // process | bgprocess | scripted
 	unitType     string // Type= as systemd names it, once it is one systemd knows
 	command      string

@@ -746,11 +746,12 @@ func lcRebootArgument(cfg *SystemdConfig, key, val string) []SystemdWarning {
 // Type=oneshot's mapping, does anyway; a process or bgprocess service
 // stops when its process exits, and slinit has nothing to keep it
 // started. Type= may come later in the unit, so the note says both.
-func lcRemainAfterExit(_ *SystemdConfig, key, val string) []SystemdWarning {
+func lcRemainAfterExit(cfg *SystemdConfig, key, val string) []SystemdWarning {
 	b, err := lcParseBool(strings.TrimSpace(trimQuotes(val)))
 	if err != nil {
 		return []SystemdWarning{{"WARN", fmt.Sprintf("[Service] %s=%s ignored: %v", key, val, err)}}
 	}
+	cfg.remainAfterExit = b // for a timer unit's warning, read after the service
 	if !b {
 		return nil
 	}

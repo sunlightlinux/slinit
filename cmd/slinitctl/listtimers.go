@@ -120,7 +120,7 @@ func timerRowFrom(name, body string, now, boot time.Time) (timerRow, bool) {
 	var bootSec, activeSec, onActiveSec, inactiveSec, offset, fixed time.Duration
 	var onClock, onZone bool
 	var started, stopped time.Time
-	var state string
+	var state, typ string
 	var exprs []string
 	for _, line := range strings.Split(body, "\n") {
 		k, v, _ := strings.Cut(line, "=")
@@ -150,6 +150,8 @@ func timerRowFrom(name, body string, now, boot time.Time) (timerRow, bool) {
 			inactiveSec, _ = time.ParseDuration(v)
 		case "State":
 			state = v
+		case "Type":
+			typ = v
 		case "ActiveEnterTimestamp":
 			started, _ = time.Parse(time.RFC3339, v)
 		case "InactiveEnterTimestamp":
@@ -201,11 +203,22 @@ func timerRowFrom(name, body string, now, boot time.Time) (timerRow, bool) {
 	}
 	if inactiveSec > 0 {
 		what = append(what, "every "+inactiveSec.String()+" after stop")
-		// Only a stopped service is counted from its stop: one that is
-		// up has nothing armed, and its last stop is not the one that
-		// counts.
-		if !stopped.IsZero() && state == "STOPPED" {
-			earliest(stopped.Add(inactiveSec))
+		// A stopped service counts from its stop. A scripted job that has
+		// finished stays STARTED and counts from the later of that and
+		// its stop, as the starter does; any other service that is up has
+		// nothing armed, and its last stop is not the one that counts.
+		base := time.Time{}
+		switch {
+		case state == "STOPPED":
+			base = stopped
+		case state == "STARTED" && typ == "scripted":
+			base = started
+			if stopped.After(base) {
+				base = stopped
+			}
+		}
+		if !base.IsZero() {
+			earliest(base.Add(inactiveSec))
 		}
 	}
 	if onClock {

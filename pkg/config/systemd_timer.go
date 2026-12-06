@@ -223,6 +223,12 @@ func applySystemdTimer(cfg *SystemdConfig, unitDirs []string) []SystemdWarning {
 			cfg.setMapped("start-on-calendar-fixed-random-delay", "yes")
 		}
 	}
+	if cfg.remainAfterExit && cfg.svcType == "scripted" {
+		warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf(
+			"%s: RemainAfterExit=yes with a timer: systemd does not start a unit that is still active, so it runs once per "+
+				"activation; slinit's scripted service stays started after its command and every timer setting runs it again "+
+				"at each elapse (a stop in between is not needed)", name)})
+	}
 	return append(warns, finishTriggerUnit(cfg, tu, "at "+strings.Join(what, ", "))...)
 }
 

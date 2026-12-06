@@ -215,9 +215,11 @@ type monoConf struct {
 	fixed               bool          // start-on-calendar-fixed-random-delay
 	started             time.Time
 	// inactiveSince is when the service went inactive, zero if it has
-	// not or is not now: it is STOPPED, and this is its stop. A scripted
-	// job that has run stays STARTED, which is active, as systemd's
-	// RemainAfterExit=yes unit is.
+	// not or is not now: it is STOPPED (its last stop), or a scripted job
+	// whose command has finished (the later of that, which is when it
+	// reached STARTED, and the last stop). slinit's timers all treat a
+	// finished scripted job as systemd treats an inactive oneshot, and
+	// run it again.
 	inactiveSince time.Time
 	// running: started and not a scripted job, which a timer cannot
 	// start again; its start-on-unit-active-sec waits for the stop, as
@@ -232,8 +234,14 @@ func (m *MonoStarter) conf(svc Service) monoConf {
 	_, scripted := svc.(*ScriptedService)
 	running := r.state.Load() == StateStarted && !scripted
 	var inactiveSince time.Time
-	if r.state.Load() == StateStopped {
+	switch st := r.state.Load(); {
+	case st == StateStopped:
 		inactiveSince = r.stoppedTime
+	case st == StateStarted && scripted:
+		inactiveSince = r.stoppedTime
+		if r.startedTime.After(inactiveSince) {
+			inactiveSince = r.startedTime
+		}
 	}
 	return monoConf{boot: r.startOnBootSec, active: r.startOnUnitActiveSec, delay: r.startOnCalendarDelay,
 		onActive: r.startOnActiveSec, inactive: r.startOnUnitInactiveSec, fixed: r.startOnCalendarFixedDelay,

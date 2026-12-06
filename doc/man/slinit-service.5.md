@@ -3501,12 +3501,15 @@ a second service naming a path another one watched got no watch).
 :   Start the service *duration* after it last stopped, again and
     again; the last start this timer made counts too, so a service that
     fails to stay up is not started in a loop shorter than *duration*.
-    A **scripted** job stays *started* once its command has run, which
-    is active, as a systemd unit with **RemainAfterExit=yes** is: the
-    time counts from a stop only, so a job that is never stopped is not
-    run again by this setting (**start-on-unit-active-sec** and
-    **start-on-calendar** run a finished job again). A service that is
-    running, or has not stopped yet, is waited for. At least one second, as for
+    For a **scripted** job the time counts from when its command last
+    finished: the job stays *started* then, and is run again *duration*
+    after each run, as every other timer setting runs a finished job again
+    (a systemd oneshot without **RemainAfterExit=** goes inactive when its
+    command ends, and its timer starts it again). For a **process** or
+    **bgprocess** service it counts from the stop only: nothing fires
+    while it runs, however long, and it is started *duration* after it
+    stops. A service that has not stopped yet, or whose command is still
+    running, is waited for. At least one second, as for
     **start-on-unit-active-sec**. systemd's **OnUnitInactiveSec=**.
     **start-on-calendar-randomized-delay** applies to it too.
 

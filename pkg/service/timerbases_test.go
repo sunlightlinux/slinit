@@ -1,6 +1,9 @@
 package service
 
 import (
+	"os"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -135,32 +138,68 @@ func TestMonoUnitInactiveAfterStop(t *testing.T) {
 	}
 }
 
-// A scripted job stays STARTED once its command has run, which is a
-// service that is active (systemd's RemainAfterExit=yes): it is not
-// inactive, so start-on-unit-inactive-sec does not run it again while it
-// stays up, however long. Once it is stopped the interval counts from
-// that stop, as systemd's timer counts from inactive_enter.
-func TestMonoUnitInactiveWaitsForAScriptedJobToStop(t *testing.T) {
+// A scripted job stays STARTED once its command has finished, and every
+// slinit timer base treats that as a systemd oneshot that went inactive
+// (start-on-calendar and start-on-unit-active-sec run a STARTED job
+// again; see TestCalendarStarterRerunsAScriptedJob and
+// TestMonoUnitActiveSecRepeats). start-on-unit-inactive-sec is
+// consistent with them: for a scripted job it counts from when the
+// command last finished, and runs it again after each run, the gap
+// measured from the end of the one before.
+func TestMonoUnitInactiveRerunsAScriptedJob(t *testing.T) {
 	set, logger := newTestSet()
-	s, runs := monoJob(t, set, "inact-job")
-	s.Record().SetStartOnUnitInactiveSec(300 * time.Millisecond)
+	runs := t.TempDir() + "/runs"
+	s := NewScriptedService(set, "inact-job")
+	s.SetStartCommand([]string{"/bin/sh", "-c", "date +%s%N >> " + runs + "; sleep 0.3"})
+	set.AddService(s)
+	const gap = 700 * time.Millisecond
+	s.Record().SetStartOnUnitInactiveSec(gap)
 	m := NewMonoStarter(set, logger)
 	defer m.Close()
 	defer set.StopService(s)
 	m.Add(s)
 	set.StartService(s)
-	waitRuns(t, runs, 1, 3*time.Second)
-	waitState(t, s, StateStarted, 3*time.Second)
-	time.Sleep(1200 * time.Millisecond)
-	if n := runs(); n != 1 {
-		t.Fatalf("ran %d times while the service stayed started, want once", n)
+	var stamps []int64
+	deadline := time.Now().Add(8 * time.Second)
+	for len(stamps) < 3 && time.Now().Before(deadline) {
+		time.Sleep(50 * time.Millisecond)
+		b, _ := os.ReadFile(runs)
+		stamps = stamps[:0]
+		for _, l := range strings.Fields(string(b)) {
+			n, _ := strconv.ParseInt(l, 10, 64)
+			stamps = append(stamps, n)
+		}
 	}
-	stopped := time.Now()
-	set.StopService(s)
-	waitState(t, s, StateStopped, 3*time.Second)
-	waitRuns(t, runs, 2, 3*time.Second)
-	if d := time.Since(stopped); d < 300*time.Millisecond {
-		t.Errorf("run again %v after the stop, want at least 300ms", d)
+	if len(stamps) < 3 {
+		t.Fatalf("ran %d times, want three", len(stamps))
+	}
+	// A run starts at least the command's 0.3s plus the gap after the
+	// one before began: the gap counts from its end.
+	for i := 1; i < 3; i++ {
+		if d := time.Duration(stamps[i] - stamps[i-1]); d < 300*time.Millisecond+gap-50*time.Millisecond {
+			t.Errorf("run %d began %v after the one before, want at least 0.3s + %v", i+1, d, gap)
+		}
+	}
+}
+
+// A process service that is up has not gone inactive: nothing fires
+// while it runs, however long, and the interval counts from its stop
+// (TestMonoUnitInactiveAfterStop).
+func TestMonoUnitInactiveNotWhileAProcessRuns(t *testing.T) {
+	set, logger := newTestSet()
+	s := sleeper(set, "inact-up")
+	s.Record().SetStartOnUnitInactiveSec(200 * time.Millisecond)
+	m := NewMonoStarter(set, logger)
+	defer m.Close()
+	defer set.StopService(s)
+	m.Add(s)
+	set.StartService(s)
+	waitState(t, s, StateStarted, 3*time.Second)
+	time.Sleep(900 * time.Millisecond)
+	got := make(chan int)
+	m.do(func() { got <- m.fires })
+	if n := <-got; n != 0 {
+		t.Errorf("%d elapses while the process ran", n)
 	}
 }
 
