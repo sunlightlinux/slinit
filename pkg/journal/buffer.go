@@ -187,6 +187,13 @@ type QueryFilter struct {
 	// pass). Compared against Event.BootID exactly; the caller is
 	// responsible for normalising hex case if needed.
 	BootID string
+
+	// Matches are journalctl's FIELD=VALUE arguments, as groups of
+	// "FIELD=VALUE" terms that "+" separated (see match.go). Empty
+	// means no field match.
+	Matches [][]string
+	// matchGroups is Matches prepared by CompileMatches.
+	matchGroups []matchGroup
 }
 
 // hasMinPriority is a sentinel test that distinguishes "priority
@@ -275,6 +282,15 @@ func (q QueryFilter) Match(e *Event) bool {
 	if q.BootID != "" && e.BootID != q.BootID {
 		return false
 	}
+	if len(q.Matches) > 0 {
+		groups := q.matchGroups
+		if groups == nil {
+			groups = compileGroups(q.Matches)
+		}
+		if !matchAny(groups, e) {
+			return false
+		}
+	}
 	return true
 }
 
@@ -349,7 +365,8 @@ func (q QueryFilter) isEmpty() bool {
 		q.GrepPattern == "" &&
 		q.InvocationID == "" &&
 		q.Namespace == "" &&
-		q.BootID == ""
+		q.BootID == "" &&
+		len(q.Matches) == 0
 }
 
 // Query returns events from the buffer matching filter, in chronological

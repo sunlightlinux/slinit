@@ -15,7 +15,7 @@ Brief description of the changes.
 - [ ] Race check clean (`go test -race ./pkg/service/... ./pkg/control/...`)
 - [ ] Functional tests pass (`./tests/functional/run-tests.sh` — 383 QEMU cases; skip if no local qemu)
 - [ ] Acceptance tests pass against a VM (`./tests/acceptance/ssh/run.sh` — 218 SSH cases; skip if no live target)
-- [ ] Fuzz targets exercised for touched parsers (`go test -fuzz=Fuzz... -fuzztime=30s ./tests/fuzz/`, or the package that holds the target — 28 live beside their code)
+- [ ] Fuzz targets exercised for touched parsers (`go test -fuzz=Fuzz... -fuzztime=30s ./tests/fuzz/`, or the package that holds the target — 29 live beside their code)
 - [ ] New tests added for new functionality (unit + at least one of functional/acceptance for user-facing changes)
 
 ## Checklist

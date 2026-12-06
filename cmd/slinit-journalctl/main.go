@@ -227,6 +227,11 @@ type options struct {
 	listInvocations  bool   // --list-invocations — list invocations for --unit
 	machineTarget    string // -M --machine=CONTAINER — accepted for parity, WARN-and-skip
 
+	// matchArgs are the positional FIELD=VALUE, "+" and path
+	// arguments; matches, the groups they make (see pkg/journal/match.go).
+	matchArgs []string
+	matches   [][]string
+
 	showHelp    bool
 	showVersion bool
 }
@@ -936,11 +941,108 @@ func parseArgs(args []string) (options, error) {
 			opts.machineTarget = strings.TrimPrefix(a, "--machine=")
 			args = args[1:]
 
+		case a == "+" || !strings.HasPrefix(a, "-"):
+			// journalctl's matches: FIELD=VALUE, "+", or a path.
+			opts.matchArgs = append(opts.matchArgs, a)
+			args = args[1:]
+
 		default:
 			return opts, fmt.Errorf("unknown argument %q (try -h)", a)
 		}
 	}
+	if len(opts.matchArgs) > 0 {
+		m, err := parseMatches(opts)
+		if err != nil {
+			return opts, err
+		}
+		opts.matches = m
+	}
 	return opts, nil
+}
+
+// parseMatches turns the positional arguments into match groups, an
+// absolute path into journalctl's matches for that file first.
+func parseMatches(opts options) ([][]string, error) {
+	terms := make([]string, 0, len(opts.matchArgs))
+	for _, a := range opts.matchArgs {
+		if !filepath.IsAbs(a) {
+			terms = append(terms, a)
+			continue
+		}
+		// The file is looked up here, not in the root or image
+		// being read, as journalctl refuses to.
+		if opts.root != "" || opts.image != "" || opts.machineTarget != "" {
+			return nil, fmt.Errorf("a path match (%s) is not supported with --root, --image or -M", a)
+		}
+		pt, err := pathMatches(a)
+		if err != nil {
+			return nil, err
+		}
+		terms = append(terms, pt...)
+	}
+	return journal.ParseMatchArgs(terms)
+}
+
+// commLen is the kernel's TASK_COMM_LEN less its NUL: the longest _COMM.
+const commLen = 15
+
+// pathMatches is journalctl's add_matches_for_path: an executable gives
+// _EXE= of its resolved path; a script gives _COMM= of its name, and
+// _EXE= of its interpreter unless that is a symlink. journalctl gives a
+// device node _KERNEL_DEVICE= matches; slinit's journal records no
+// device, so one is refused rather than matching nothing.
+func pathMatches(path string) ([]string, error) {
+	p, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return nil, fmt.Errorf("couldn't canonicalize path %q: %w", path, err)
+	}
+	st, err := os.Stat(p)
+	if err != nil {
+		return nil, fmt.Errorf("couldn't canonicalize path %q: %w", path, err)
+	}
+	mode := st.Mode()
+	switch {
+	case mode.IsRegular() && mode.Perm()&0o111 != 0:
+	case mode&os.ModeDevice != 0:
+		return nil, fmt.Errorf("%s is a device node: slinit's journal records no kernel device (_KERNEL_DEVICE=), so it cannot be matched", p)
+	default:
+		return nil, fmt.Errorf("file is neither a device node nor executable: %s", p)
+	}
+	interp := shebangInterpreter(p)
+	if interp == "" {
+		return []string{"_EXE=" + p}, nil
+	}
+	comm := filepath.Base(p)
+	if len(comm) > commLen {
+		comm = comm[:commLen]
+	}
+	terms := []string{"_COMM=" + comm}
+	if fi, err := os.Lstat(interp); err == nil && fi.Mode()&os.ModeSymlink == 0 {
+		terms = append(terms, "_EXE="+interp)
+	}
+	return terms, nil
+}
+
+// shebangInterpreter returns the interpreter a "#!" first line names,
+// or "" when the file does not start with one.
+func shebangInterpreter(path string) string {
+	f, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	buf := make([]byte, 4096)
+	n, _ := io.ReadFull(f, buf)
+	line, _, _ := strings.Cut(string(buf[:n]), "\n")
+	rest, ok := strings.CutPrefix(line, "#!")
+	if !ok {
+		return ""
+	}
+	fields := strings.Fields(rest)
+	if len(fields) == 0 {
+		return ""
+	}
+	return fields[0]
 }
 
 // splitCSVFields tokenizes a comma-separated field list into a slice
@@ -1554,7 +1656,7 @@ func runFieldValues(conn net.Conn, opts options, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	return emitDistinctFieldValues(out, events, opts.fieldName)
+	return emitDistinctFieldValues(out, clientSideFilter(events, req), opts.fieldName)
 }
 
 // runFieldValuesFromFile is the --file counterpart of runFieldValues.
@@ -3623,6 +3725,11 @@ func runFollow(conn net.Conn, opts options) error {
 	}
 	ro := buildRenderOpts(opts)
 	out := os.Stdout
+	// A daemon older than 4.15.0 ignores the matches and sends every
+	// entry; they are applied here as well. Its backlog was cut to -n
+	// before them, so it can be shorter than -n.
+	matches := journal.QueryFilter{MinPriority: -1, Matches: req.Matches}
+	_ = matches.CompileMatches() // checked by parseArgs
 	for {
 		typ, body, err := control.ReadPacket(conn)
 		if err != nil {
@@ -3642,6 +3749,9 @@ func runFollow(conn net.Conn, opts options) error {
 				if evt.Ts == pos.ts && evt.BootID == pos.boot {
 					continue
 				}
+			}
+			if !matches.Match(evt) {
+				continue
 			}
 			if err := render(out, opts.format, evt, ro); err != nil {
 				return fmt.Errorf("render: %w", err)
@@ -3696,6 +3806,9 @@ func buildRequest(opts options) control.JournalQueryRequest {
 		// equals them. resolveBootSpec has already rewritten -N
 		// forms to concrete hex before this call.
 		BootID: bootIDForFilter(opts.bootID),
+		// FIELD=VALUE matches. A daemon older than 4.15.0 ignores
+		// them: wireLimitFor and clientSideFilter cover that.
+		Matches: opts.matches,
 	}
 	if opts.prioritySet {
 		req.MinPriority = int(opts.priority)
@@ -3718,7 +3831,8 @@ func buildRequest(opts options) control.JournalQueryRequest {
 // authoritative.
 func wireLimitFor(opts options) int {
 	if len(opts.identifiers) > 0 || len(opts.excludeIdentifiers) > 0 ||
-		opts.grep != "" || opts.invocation != "" || opts.namespace != "" {
+		opts.grep != "" || opts.invocation != "" || opts.namespace != "" ||
+		len(opts.matches) > 0 {
 		return 0
 	}
 	return opts.limit
@@ -3750,11 +3864,13 @@ func shouldGrepInsensitive(opts options) bool {
 // and the pkg/journal Match function is trivial.
 func clientSideFilter(events []*journal.Event, req control.JournalQueryRequest) []*journal.Event {
 	if len(req.Identifiers) == 0 && len(req.ExcludeIdentifiers) == 0 &&
-		req.GrepPattern == "" && req.InvocationID == "" && req.Namespace == "" {
+		req.GrepPattern == "" && req.InvocationID == "" && req.Namespace == "" &&
+		len(req.Matches) == 0 {
 		return events
 	}
 	filter := req.ToFilter()
-	_ = filter.CompileGrep() // validated by the daemon; on error Match compiles per event and matches nothing
+	_ = filter.CompileGrep()    // validated by the daemon; on error Match compiles per event and matches nothing
+	_ = filter.CompileMatches() // checked by parseArgs
 	kept := events[:0]
 	for _, e := range events {
 		if filter.Match(e) {
@@ -4191,32 +4307,20 @@ func renderExport(out io.Writer, e *journal.Event, ro renderOpts) error {
 	// Timestamps + core.
 	fmt.Fprintf(out, "__REALTIME_TIMESTAMP=%d\n", e.Ts/1000) // us
 	fmt.Fprintf(out, "__MONOTONIC_TIMESTAMP=%d\n", e.Mts/1000)
-	writeExportFieldFiltered(out, ro, "PRIORITY", strconv.Itoa(int(e.Prio)))
-	writeExportFieldFiltered(out, ro, "MESSAGE", ro.truncateMsg(e.Msg))
-	writeExportFieldFiltered(out, ro, "SYSLOG_IDENTIFIER", e.SyslogIdentifier)
-	writeExportFieldFiltered(out, ro, "_TRANSPORT", string(e.Transport))
-	writeExportFieldFiltered(out, ro, "_SLINIT_UNIT", e.Unit)
-	if e.Pid > 0 {
-		writeExportFieldFiltered(out, ro, "_PID", strconv.Itoa(e.Pid))
-	}
-	if e.Uid > 0 {
-		writeExportFieldFiltered(out, ro, "_UID", strconv.Itoa(e.Uid))
-	}
-	if e.Gid > 0 {
-		writeExportFieldFiltered(out, ro, "_GID", strconv.Itoa(e.Gid))
-	}
-	writeExportFieldFiltered(out, ro, "_COMM", e.Comm)
-	writeExportFieldFiltered(out, ro, "_EXE", e.Exe)
-	writeExportFieldFiltered(out, ro, "_CMDLINE", e.Cmdline)
-	if !ro.noHostname {
-		writeExportFieldFiltered(out, ro, "_HOSTNAME", e.Hostname)
-	}
-	writeExportFieldFiltered(out, ro, "_BOOT_ID", e.BootID)
-	writeExportFieldFiltered(out, ro, "_MACHINE_ID", e.MachineID)
-	// Freeform fields in stable (sorted) order — matches renderVerbose.
-	for _, k := range sortedKeys(e.Fields) {
-		writeExportFieldFiltered(out, ro, k, e.Fields[k])
-	}
+	// The fields come from the accessor FIELD=VALUE matches use, so
+	// what export prints is what a match finds. Freeform fields last,
+	// sorted, as renderVerbose prints them.
+	e.EachExportField(func(name, value string) {
+		switch name {
+		case "MESSAGE":
+			value = ro.truncateMsg(value)
+		case "_HOSTNAME":
+			if ro.noHostname {
+				return
+			}
+		}
+		writeExportFieldFiltered(out, ro, name, value)
+	})
 	_, err := fmt.Fprintln(out) // blank line between events
 	return err
 }
@@ -4410,9 +4514,17 @@ func sortedKeys(m map[string]string) []string {
 // printHelp writes the flag reference. Kept in one place so `-h`,
 // `--help`, and any generated man page share the same source.
 func printHelp(out io.Writer) {
-	fmt.Fprint(out, `Usage: slinit-journalctl [flags]
+	fmt.Fprint(out, `Usage: slinit-journalctl [flags] [MATCHES...]
 
 Query the slinit journal ring buffer via the control socket.
+
+Matches:
+  FIELD=VALUE                 Keep entries whose FIELD is VALUE, as -o export
+                              prints it (_PID=1234, _UID=1000, _COMM=sshd,
+                              PRIORITY=3, _TRANSPORT=kernel). Different
+                              fields AND, the same field ORs
+  +                           Between matches: either side (OR)
+  /PATH                       An executable: _EXE=PATH; a script: _COMM=NAME
 
 Flags:
   -n, --lines=N               Show only the last N matching events (0 = all)

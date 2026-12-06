@@ -92,6 +92,7 @@ column](#reading-the-state-column).
 | `systemctl list-dependencies [--reverse] X` | `slinitctl list-dependencies [--reverse] X` | the same tree and state marks; `--depth N`; `slinitctl graph` for DOT output of everything |
 | `systemctl mask X` / `unmask X` | `slinitctl mask X` / `unmask X` | a `/dev/null` link in `/etc/slinit.d`, as systemd's; it shadows a description further down the search path (or `manual = yes` **+** `refuse-manual-start = yes` inside a description you own) |
 | `journalctl -u X` | `slinit-journalctl -u X` | the package also symlinks it as `journalctl` |
+| `journalctl _PID=N _COMM=X + _UID=U` | the same | `FIELD=VALUE` matches as journalctl's, on the fields `-o export` prints; `_SYSTEMD_UNIT=` and `_SYSTEMD_SESSION=` are not recorded, so they match nothing (`-u X` selects a unit) |
 | `systemd-analyze` | `slinitctl boot-time` | |
 | `systemd-analyze plot` | `slinitctl analyze plot` | SVG timeline on stdout; redirect it to a file |
 | `systemd-analyze security` | `slinitctl analyze security` | from the files on disk; same checks and levels, see slinitctl(8) for where scores differ |

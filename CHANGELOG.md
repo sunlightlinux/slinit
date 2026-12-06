@@ -276,6 +276,25 @@ verified with `git tag -v`.
   and of `AUDIT=` now see the real id; none is still 0 on D-Bus, where
   systemd sends 4294967295.
 
+- **`slinit-journalctl FIELD=VALUE`** (since 4.15.0): journalctl's
+  matches. `_PID=1234`, `_UID=1000`, `_COMM=sshd`, `PRIORITY=3`,
+  `_TRANSPORT=kernel`, `SYSLOG_IDENTIFIER=x` or any field an entry carries;
+  matches on different fields AND, on the same field OR, a `+` between
+  them ORs the groups, and all of it ANDs with `-u`, `-p`, `-g`, `-S` and
+  the other filters. An absolute path to an executable matches its
+  `_EXE=`, to a script its `_COMM=` and its interpreter's `_EXE=`; a
+  device node is refused, as the journal records no `_KERNEL_DEVICE=`.
+  The field names and values are those `-o export` prints, from the same
+  accessor (`PRIORITY=3`, not `err`), so a match finds what `grep` finds
+  in export; a field the journal does not record (`_SYSTEMD_UNIT`,
+  `_SYSTEMD_SESSION`) matches nothing, as in journalctl, and a malformed
+  match is a usage error. They used to be refused as unknown arguments.
+  The live query carries them to PID 1 under a new `matches` key of its
+  JSON request, bounded there (256 terms, the journal's own name and
+  value lengths); an older PID 1 ignores the key, so with matches the
+  client asks for every entry, filters again and keeps the last `-n`
+  itself. `--file`, `--directory`, `-F` and `-f` apply them too.
+
 ### Changed
 - **An option a slinitctl command does not take is a usage error.**
   After the command, an argument that starts with `-` and is not one of

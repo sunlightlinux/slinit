@@ -6,7 +6,7 @@ slinit-journalctl - query the slinit journal
 
 # SYNOPSIS
 
-**slinit-journalctl** [*flags*]
+**slinit-journalctl** [*flags*] [*MATCHES*...]
 
 # DESCRIPTION
 
@@ -46,6 +46,51 @@ the live path — slinit itself owns the ring buffer that
 **slinit-journalctl** reads. The daemon exists to persist events
 past reboot / rotation / vacuum; it is not on the critical path for
 live queries.
+
+# MATCHES
+
+Arguments that are not options are matches, as in **journalctl**(1)
+(since 4.15.0):
+
+*FIELD*\ **=**\ *VALUE*
+:   Keep entries whose *FIELD* is *VALUE*. Matches on different fields
+    must all hold; several on the same field are alternatives:
+    **_PID=1 _PID=2 _COMM=sshd** is (_PID 1 or 2) and _COMM sshd.
+
+**+**
+:   Between matches: an entry passes if it passes the matches on
+    either side. **_TRANSPORT=kernel + _UID=1000**.
+
+*/PATH*
+:   An absolute path to an executable adds **_EXE=**\ *PATH*, the
+    symlinks resolved; to a script (**#!**), **_COMM=**\ *NAME* (its
+    first 15 bytes, as the kernel keeps them) and **_EXE=** of its
+    interpreter unless that is a symlink. A device node is refused:
+    slinit's journal records no **_KERNEL_DEVICE=**. Not with
+    **--root**, **--image** or **-M**.
+
+The fields and their values are those **-o export** prints: **PRIORITY**
+(the number, **PRIORITY=3**, not **err**), **MESSAGE**,
+**SYSLOG_IDENTIFIER**, **_TRANSPORT**, **_SLINIT_UNIT**, **_PID**,
+**_UID**, **_GID**, **_COMM**, **_EXE**, **_CMDLINE**, **_HOSTNAME**,
+**_BOOT_ID**, **_MACHINE_ID**, and the entry's own fields
+(**SLINIT_EVENT**, **SLINIT_INVOCATION_ID**, ...). The names
+**-o verbose** and **--fields** use instead, **UNIT**, **TRANSPORT**,
+**TS_NSEC** and **MTS_NSEC**, match too, with the value verbose prints. A
+value is compared whole, byte for byte. A field the entry does not have
+matches nothing, so neither does a field slinit does not record, such
+as **_SYSTEMD_UNIT** or **_SYSTEMD_SESSION**; and as export omits a
+**_PID**, **_UID** or **_GID** of 0, **_UID=0** matches nothing either.
+A match that is not *FIELD*\ **=**\ *VALUE* with *FIELD* made of
+**A**-**Z**, **0**-**9** and **_** and not starting with **__**, or a
+**+** with no match on one side, is a usage error (exit 2).
+
+The matches combine with every option filter (**-u**, **-p**, **-g**,
+**-S**, **-b**, ...) by AND, the **+** groups included:
+**-p err _COMM=a + _COMM=b** is errors from a or from b. They apply to
+the live, **--file** and **--directory** paths alike, and to **-F**
+and **-f**. At most 256 matches; a field name of at most 128 bytes, a
+value of at most 256 KiB; the server refuses a request beyond those.
 
 # OPTIONS
 
@@ -430,6 +475,20 @@ Live queries go:
 Follow mode substitutes **CmdJournalSubscribe** (opcode 61) for the
 query, then reads streamed frames until the client disconnects.
 
+The request is a JSON object; matches travel as its **matches** key
+(since 4.15.0). An older slinit ignores the key and answers as if there
+were none, so the client applies the matches again to what it gets. For
+the same reason, with matches the client asks for every entry and keeps
+the last **-n** itself rather than letting the server cut first: from a
+4.15.0 server that costs the transfer of every matching entry in the
+ring instead of *N*; from an older one, of the whole ring. Under
+**-f** an older server still cuts the backlog to **-n** before the
+client's matches, so it can show fewer than *N* lines.
+
+Only root and PID 1's own user are served journal queries on the
+control socket; the read-only socket serves none. Matches narrow what
+such a caller gets and are evaluated after that check.
+
 # EXIT STATUS
 
 **0**
@@ -461,6 +520,12 @@ Errors + higher, current boot, JSON:
 Previous boot's kernel messages:
 
     slinit-journalctl -b -1 -k
+
+Entries from one process, or from either of two programs:
+
+    slinit-journalctl _PID=1234
+    slinit-journalctl _COMM=sshd + _COMM=sudo
+    slinit-journalctl /usr/sbin/sshd -p warning
 
 Filtered live tail with grep + tag:
 

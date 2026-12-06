@@ -195,6 +195,11 @@ slinit-journalctl -u sshd -p err -f
 # Regex on MESSAGE; case-insensitive since pattern is all-lowercase
 slinit-journalctl -g "connection reset"
 
+# Field matches, as journalctl's: different fields AND, same field OR, + ORs groups
+slinit-journalctl _UID=1000 _COMM=bash
+slinit-journalctl _TRANSPORT=kernel + PRIORITY=3
+slinit-journalctl /usr/sbin/sshd              # _EXE= of the binary
+
 # Filter by identifier + boot; show one row per invocation
 slinit-journalctl -t sshd --this-boot
 slinit-journalctl -u nginx --list-invocations

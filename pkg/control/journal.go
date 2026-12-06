@@ -57,6 +57,14 @@ type JournalQueryRequest struct {
 	Namespace string `json:"namespace,omitempty"`
 	BootID    string `json:"boot_id,omitempty"`
 
+	// Matches are journalctl's FIELD=VALUE arguments (since 4.15.0):
+	// groups of "FIELD=VALUE" terms, the groups ORed, as "+" separates
+	// them on the command line (see pkg/journal/match.go). A server
+	// older than 4.15.0 does not know the key and ignores it, so a
+	// client that sends matches filters the reply again itself and does
+	// not let the server cut it to Limit first.
+	Matches [][]string `json:"matches,omitempty"`
+
 	// Limit caps the number of matching events returned. Zero or
 	// negative means "no cap"; positive limits keep the most recent N.
 	Limit int `json:"limit,omitempty"`
@@ -80,6 +88,7 @@ func (req JournalQueryRequest) ToFilter() journal.QueryFilter {
 		InvocationID:       req.InvocationID,
 		Namespace:          req.Namespace,
 		BootID:             req.BootID,
+		Matches:            req.Matches,
 	}
 	if req.PrioritySet {
 		f.MinPriority = journal.Priority(req.MinPriority)
@@ -154,6 +163,9 @@ func (c *Connection) handleJournalQuery(payload []byte) error {
 	if err := filter.CompileGrep(); err != nil {
 		return c.writePacket(RplyJournalErr, []byte(fmt.Sprintf("journal: bad grep pattern: %v", err)))
 	}
+	if err := filter.CompileMatches(); err != nil {
+		return c.writePacket(RplyJournalErr, []byte(fmt.Sprintf("journal: bad match: %v", err)))
+	}
 	events, _ := buf.Query(filter, req.Limit)
 	for _, evt := range events {
 		data, ok := journalEntryPayload(evt)
@@ -191,6 +203,9 @@ func (c *Connection) handleJournalSubscribe(payload []byte) error {
 	filter := req.ToFilter()
 	if err := filter.CompileGrep(); err != nil {
 		return c.writePacket(RplyJournalErr, []byte(fmt.Sprintf("journal: bad grep pattern: %v", err)))
+	}
+	if err := filter.CompileMatches(); err != nil {
+		return c.writePacket(RplyJournalErr, []byte(fmt.Sprintf("journal: bad match: %v", err)))
 	}
 
 	// Clear the read deadline set by (*Connection).serve. The
