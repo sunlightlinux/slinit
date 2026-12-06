@@ -803,6 +803,57 @@ the service's process group, systemctl's *\--kill-whom=all*;
       (*90*, *1h 30s*, *250ms*), and prints it in microseconds, in
       systemd's units, and in the seconds slinit's own settings
       (**start-timeout** and the like) are written in. Needs no daemon.
+    - *security* [*service*...] [**\--json** *MODE*|**-j**]
+      [**\--threshold** *N*] (since 4.15.0) — how exposed a service
+      is, from the hardening settings in its description on disk, as
+      `systemd-analyze security` does. Needs no daemon: the description
+      is found as **is-enabled** finds it (**-d** *DIR*, else the
+      instance's directories, then its systemd unit and init.d
+      fallbacks), with its conf.d overlays applied; a systemd unit is
+      scored as slinit converts it. With no *service*, one line for every
+      service in the directories searched, by name: SERVICE, EXPOSURE,
+      LEVEL; a service of **type** *internal* or *triggered* runs no
+      process of its own and is left out. With *service*s, each one's
+      checks: a mark (✓ or ✗; **+** or **-** when the locale is not
+      UTF-8; none for a check that does not apply), CHECK (systemd's
+      name for it), SETTING (the slinit settings that satisfy it),
+      DESCRIPTION, and EXPOSURE, the check's share of the total; then
+      `→ Overall exposure level for NAME: X.Y LEVEL`.
+
+      The checks, their weights and the arithmetic are systemd's (81
+      checks; exposure 0.0 to 10.0), and so are the levels: 0.0
+      PERFECT, below 1.0 SAFE, below 5.0 OK, below 7.5 MEDIUM, below 9.0
+      EXPOSED, below 10.0 UNSAFE, 10.0 DANGEROUS. A check is credited
+      only for what slinit enforces; a systemd check slinit has no
+      setting for stays in the table, scored exposed. Where the numbers
+      stop being comparable: systemd 257 credits **PrivateMounts=** to
+      every unit that does not turn it off and **KeyringMode=** to every
+      system service by default; slinit credits them only for
+      **namespace-mount** and **keyring-mode** = *private*, so the same
+      unit typically scores 0.3 to 0.6 higher here. slinit credits
+      **NoNewPrivileges=** and **SystemCallArchitectures=** where its
+      seccomp and hardening settings imply them, which systemd does
+      not. systemd leaves **PrivateTmp=**, **ProtectHome=**,
+      **ProtectSystem=** and **RootDirectory=** out of a unit with
+      *DefaultDependencies=no*; slinit has no such notion and scores
+      them. **PrivateDevices=** implies a closed device policy in
+      systemd and not in slinit. A unit the converter refuses (an empty
+      *CapabilityBoundingSet=*, for one) is an error, not a score.
+      **umask** is scored as written, 022 when unset; a daemon started
+      with **\--umask** changes it for the services it runs.
+
+      **\--json** prints one array, one object per service: *name*,
+      *path*, *exposure* (a number: 9.8), *level*, and when services are
+      named, *checks*: *id*, *settings*, *description*, *ok*, *weight*,
+      *badness*, *range*, *exposure*; *ok*, *badness* and *exposure*
+      are left out of a check that does not apply. **\--threshold** *N*
+      is systemd's: tenths, 0 to 100 (default 100); a service whose
+      exposure is above it is named on stderr and the exit status is 1.
+      A service that cannot be found or read is also a failure (1); the
+      others are still shown.
+    - *verify* — prints a pointer to **slinit-check**(8), the offline
+      checker, and exits 2: its checks live in that program and are
+      not callable from slinitctl.
 
     An expression or span the parser refuses ends the command with its
     message and exit status 2.

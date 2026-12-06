@@ -292,6 +292,18 @@ doneFlags:
 		os.Exit(cmdListUnitFiles(os.Stdout, maskSearchDirs))
 	}
 
+	// analyze security reads the descriptions on disk, as is-enabled
+	// does; analyze verify is slinit-check's, whose checks live in its
+	// main and are not callable from here.
+	if command == "analyze" && len(cmdArgs) > 0 {
+		switch cmdArgs[0] {
+		case "security":
+			os.Exit(cmdAnalyzeSecurity(os.Stdout, os.Stderr, cmdArgs[1:], newAnalyzeLoader(maskSearchDirs, catUserScope)))
+		case "verify":
+			usageFatal("analyze verify: run slinit-check NAME... (-d DIR to search another directory), the offline checker")
+		}
+	}
+
 	if command == "mask" || command == "unmask" {
 		for _, a := range cmdArgs {
 			if a == "--now" {
@@ -919,7 +931,11 @@ Commands:
   analyze calendar EXPR... | analyze timespan SPAN...
                            Check a start-on-calendar expression (normalized,
                            next elapses) or a time span, without a daemon
-  log-level [LEVEL]        Print or set the daemon's log level (debug, info,
+  analyze security [NAME...]
+                           How exposed a service is, from its hardening
+                           settings on disk, as systemd-analyze security
+  analyze verify           Points to slinit-check, the offline checker
+  log-level [LEVEL]       Print or set the daemon's log level (debug, info,
                            notice, warn, error)
   catlog [--clear] <svc>   Show buffered service output
   cat <svc>                Show the service's files: description, overrides,
@@ -1201,7 +1217,7 @@ var commands = map[string]cmdArity{
 	"log-level":      {max: 1, usage: "Usage: slinitctl log-level [debug|info|notice|warn|error]"},
 	"active-profile": noArgs, "list-profiles": noArgs, "getallenv-global": noArgs,
 	"service-dirs": noArgs, "query-load-mech": noArgs, "load-mech": noArgs,
-	"list5": noArgs, "list-timers": noArgs, "list-sockets": noArgs, "list-paths": noArgs, "graph": noArgs, "analyze": {max: -1, opts: analyzeCalOpts}, "boot-time": noArgs,
+	"list5": noArgs, "list-timers": noArgs, "list-sockets": noArgs, "list-paths": noArgs, "graph": noArgs, "analyze": {max: -1, opts: slices.Concat(analyzeCalOpts, analyzeSecOpts)}, "boot-time": noArgs,
 
 	"start": lifecycleArg, "wake": lifecycleArg, "stop": lifecycleArg, "release": lifecycleArg,
 	"restart": lifecycleArg, "is-started": scriptSvcArg, "is-failed": scriptSvcArg,
@@ -5705,7 +5721,7 @@ func cmdAnalyze(conn net.Conn, args []string) error {
 	}
 	for _, a := range args {
 		if isOption(a) {
-			return usagef("analyze %s: %s is for analyze calendar", sub, a)
+			return usagef("analyze %s: %s is for analyze %s", sub, a, analyzeOptOwner(a))
 		}
 	}
 	switch sub {
@@ -5723,7 +5739,7 @@ func cmdAnalyze(conn net.Conn, args []string) error {
 		return cmdAnalyzePlot(conn)
 	default:
 		return usagef("analyze: unknown subcommand %q (want: time, blame, "+
-			"critical-chain, dot, plot, calendar, timespan)", sub)
+			"critical-chain, dot, plot, calendar, timespan, security, verify)", sub)
 	}
 }
 

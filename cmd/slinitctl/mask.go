@@ -136,6 +136,26 @@ func daemonSearchDirs(flagDir string, system bool) []string {
 // winning, with its state as is-enabled tells it — enabled, disabled or
 // masked ("bad" for one that does not parse). No daemon is needed.
 func cmdListUnitFiles(w io.Writer, dirs []string) int {
+	names := descriptionNames(dirs)
+	tw := []string{}
+	width := len("SERVICE")
+	for _, n := range names {
+		width = max(width, len(n))
+	}
+	for _, n := range names {
+		state := unitFileState(dirs, n)
+		tw = append(tw, fmt.Sprintf("%-*s  %s", width, n, state))
+	}
+	fmt.Fprintf(w, "%-*s  %s\n", width, "SERVICE", "STATE")
+	for _, l := range tw {
+		fmt.Fprintln(w, l)
+	}
+	fmt.Fprintf(w, "\n%d service files listed.\n", len(names))
+	return 0
+}
+
+// descriptionNames are the service names dirs hold, each once, sorted.
+func descriptionNames(dirs []string) []string {
 	seen := map[string]bool{}
 	var names []string
 	for _, d := range dirs {
@@ -155,21 +175,7 @@ func cmdListUnitFiles(w io.Writer, dirs []string) int {
 		}
 	}
 	sort.Strings(names)
-	tw := []string{}
-	width := len("SERVICE")
-	for _, n := range names {
-		width = max(width, len(n))
-	}
-	for _, n := range names {
-		state := unitFileState(dirs, n)
-		tw = append(tw, fmt.Sprintf("%-*s  %s", width, n, state))
-	}
-	fmt.Fprintf(w, "%-*s  %s\n", width, "SERVICE", "STATE")
-	for _, l := range tw {
-		fmt.Fprintln(w, l)
-	}
-	fmt.Fprintf(w, "\n%d service files listed.\n", len(names))
-	return 0
+	return names
 }
 
 // isDescriptionName leaves out what sits in a service directory without

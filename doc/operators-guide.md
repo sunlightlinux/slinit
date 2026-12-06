@@ -94,6 +94,8 @@ column](#reading-the-state-column).
 | `journalctl -u X` | `slinit-journalctl -u X` | the package also symlinks it as `journalctl` |
 | `systemd-analyze` | `slinitctl boot-time` | |
 | `systemd-analyze plot` | `slinitctl analyze plot` | SVG timeline on stdout; redirect it to a file |
+| `systemd-analyze security` | `slinitctl analyze security` | from the files on disk; same checks and levels, see slinitctl(8) for where scores differ |
+| `systemd-analyze verify` | `slinit-check` | |
 | `systemctl poweroff` / `reboot` | `slinitctl poweroff` / `reboot` | or `slinitctl shutdown <type>` |
 | `systemctl set-property --runtime X MemoryMax=1G` | `slinitctl set-property X MemoryMax=1G` | runtime only, for a service with a slice or cgroup; put it in the description to keep it |
 | `systemd-run -p MemoryMax=1G --unit=x CMD` | `slinitctl run -p MemoryMax=1G --unit=x -- CMD` | systemd's property names are mapped; slinit's own keys work too; `--working-directory`, `--same-dir`, `--uid`/`--gid` |

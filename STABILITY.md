@@ -139,7 +139,8 @@ and `:`), their accepted values, and what they do.
   release — except under [Exceptions](#exceptions).
 - `slinitctl show`'s `Key=Value` output: keys are not removed or
   renamed; new keys may appear. Parse it by key, not by line number.
-- `slinitctl list --json` and `status --json` (since 4.15.0): keys are
+- `slinitctl list --json`, `status --json` and `analyze security
+  --json` (since 4.15.0): keys are
   not removed or renamed, and keep their meaning; new keys may appear,
   and a key with no value is left out. Parse by key.
 - The same applies to the companion tools with a man page in

@@ -299,6 +299,24 @@ func (dl *DirLoader) loadServiceLocked(name string) (service.Service, error) {
 	return svc, err
 }
 
+// Description is the description LoadService would install for name —
+// a native file with its overlays, an init.d script or a systemd unit,
+// checked as a load checks it — read without loading the service or
+// anything it names. For tools that judge settings offline (slinitctl
+// analyze security).
+func (dl *DirLoader) Description(name string) (*ServiceDescription, string, error) {
+	dl.mu.Lock()
+	defer dl.mu.Unlock()
+	desc, path, err := dl.findAndParse(name)
+	if err != nil {
+		return nil, "", err
+	}
+	if err := dl.validateDesc(name, desc); err != nil {
+		return nil, "", err
+	}
+	return desc, path, nil
+}
+
 // maxAliasHops bounds one chain of systemd alias redirects.
 const maxAliasHops = 16
 

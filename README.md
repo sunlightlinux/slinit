@@ -291,6 +291,7 @@ slinitctl attach myservice                # the service's virtual TTY, Ctrl+] de
 slinitctl shutdown poweroff|reboot|halt|kexec|soft-reboot
 slinitctl shutdown reboot +5             # or HH:MM; `shutdown -c` cancels
 slinitctl analyze                         # boot timing; `analyze plot` draws an SVG
+slinitctl analyze security sshd           # exposure score, as systemd-analyze security
 slinitctl log-level debug                 # PID 1's log level, changed without a reboot
 slinitctl boot-time
 ```

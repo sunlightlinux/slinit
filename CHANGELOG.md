@@ -81,6 +81,18 @@ verified with `git tag -v`.
   `config.SystemdTimespan`), not a second one, and exit 2 with the
   parser's message on an expression it refuses. No daemon needed.
 
+- **`slinitctl analyze security [NAME...]`**, as `systemd-analyze
+  security`, from the descriptions on disk (native or systemd unit, with
+  conf.d overlays; no daemon): systemd's 81 checks, weights, arithmetic
+  and levels, each mapped to the slinit settings that satisfy it and
+  credited only for what slinit enforces, so a score reads like
+  systemd's. With no name, one line per service; `--json`, and
+  `--threshold N` (systemd's tenths) to fail a build on an exposed
+  service. The scoring is a pure package, `pkg/secscore`. slinitctl(8)
+  says where the numbers stop being comparable (systemd 257 credits
+  PrivateMounts= and KeyringMode= by default; slinit does not).
+  `analyze verify` points to slinit-check and exits 2.
+
 - **`slinitctl status -n/--lines N`**: how many log lines status shows
   (10 before, still the default; 0 for none, which also skips asking for
   them). A process, bgprocess or scripted service that keeps no log

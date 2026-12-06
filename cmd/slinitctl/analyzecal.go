@@ -33,6 +33,9 @@ func runOfflineAnalyze(w io.Writer, args []string, now time.Time) error {
 	for i := 0; i < len(rest); i++ {
 		a := rest[i]
 		name, val, hasVal := strings.Cut(a, "=")
+		if analyzeOptOwner(name) == "security" {
+			return usagef("analyze %s: %s is for analyze security", sub, name)
+		}
 		if name != "--iterations" && name != "--base-time" {
 			operands = append(operands, a)
 			continue

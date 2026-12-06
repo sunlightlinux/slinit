@@ -170,6 +170,8 @@ func TestScriptingContract(t *testing.T) {
 		{"slinitctl", []string{"shutdown", "bogus"}, 2, "", "unknown shutdown type"},
 		{"slinitctl", []string{"reboot", "bogus"}, 2, "", "invalid time"},
 		{"slinitctl", []string{"analyze", "bogus"}, 2, "", "unknown subcommand"},
+		{"slinitctl", []string{"analyze", "verify", "up"}, 2, "", "slinit-check"},
+		{"slinitctl", []string{"analyze", "security", "--threshold=x"}, 2, "", "--threshold"},
 		{"slinitctl", []string{"--help"}, 0, "Usage:", ""},
 		{"slinitctl", []string{"--version"}, 0, "slinitctl version", ""},
 
