@@ -49,6 +49,11 @@ These are choices, each explained where the setting is documented.
   box. Turning that on would change what the hardware does on upgrade;
   GNOME and KDE handle the keys themselves when logind says `ignore`. Set
   `HandlePowerKey=`, `HandleLidSwitch=`, `IdleAction=` to opt in.
+- **`SleepOperation=` defaults to `suspend`** (since 4.15.0), not
+  systemd's `suspend-then-hibernate suspend hibernate`: `Sleep` always
+  suspended before, and a machine able to hibernate would otherwise
+  start hibernating after `HibernateDelaySec=` on upgrade. Set it to
+  systemd's list to get systemd's choice.
 - **`RemoveIPC=` defaults to `no`.** On slinit a user's instance can
   outlive the session without lingering; removing its shared memory at
   logout would break it. `KillUserProcesses=` defaults to `no` as well.

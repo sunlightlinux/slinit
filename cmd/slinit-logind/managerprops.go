@@ -200,8 +200,16 @@ var managerPropSpec = []managerProp{
 			return infinity
 		}},
 
+	// SleepOperation=, as systemd reports it: what the "sleep" action
+	// and Manager.Sleep may pick, in the order they try them.
 	{Name: "SleepOperation", Sig: "as", Emit: "const",
-		Get: func(m *manager) any { return sleepOperations() }},
+		Get: func(m *manager) any {
+			out := []string{}
+			for _, a := range m.buttonCfg().sleepOperations() {
+				out = append(out, string(a))
+			}
+			return out
+		}},
 
 	// Hardware key + lid handling. These report what the watcher is
 	// configured to do (buttonconf.go), which until it existed was
@@ -434,23 +442,3 @@ func lidClosed() bool {
 // desktop or VM with no battery reads as on AC, and so does a laptop
 // charging over USB-C, where the mains-only check said "battery".
 func onExternalPower() bool { return power.OnAC("") }
-
-// sleepOperations lists the sleep verbs Manager.Sleep will accept, in
-// preference order. Derived from what the kernel advertises in
-// /sys/power/state rather than from config: the Sleep() implementation
-// writes that file directly, so anything the kernel won't take is an
-// operation we genuinely can't perform.
-//
-// "suspend-then-hibernate" and "hybrid-sleep" are deliberately absent —
-// both need a timer or an image-then-suspend sequence that our
-// single-write implementation doesn't do.
-func sleepOperations() []string {
-	out := []string{}
-	if canSleep("mem") == "yes" {
-		out = append(out, "suspend")
-	}
-	if canSleep("disk") == "yes" {
-		out = append(out, "hibernate")
-	}
-	return out
-}

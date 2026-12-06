@@ -637,7 +637,7 @@ func (w *buttonWatcher) act(action buttonAction, inhibitClass, what string, igno
 	// means it woke up. Re-arm the holdoff so a lid switch that still
 	// reads closed does not send it straight back.
 	switch action {
-	case actionSuspend, actionHibernate, actionHybridSleep, actionSuspendThenHibernate:
+	case actionSuspend, actionHibernate, actionHybridSleep, actionSuspendThenHibernate, actionSleep:
 		w.armHoldoff()
 	}
 }

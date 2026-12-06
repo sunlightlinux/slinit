@@ -501,6 +501,7 @@ func TestCanPowerOffAnswersLikeSystemd(t *testing.T) {
 // SD_LOGIND_INTERACTIVE. polkitd refuses here, so nothing is carried out.
 func TestEveryPowerMethodPassesInteractive(t *testing.T) {
 	w := newPowerWorld(t, 2)
+	fixedCapability(t, "yes") // Sleep picks its operation first
 	w.session(SessionRecord{ID: "c2", UserID: 1000, SeatID: "seat0", VTNr: 2, Class: "user"})
 	a := w.caller(":1.a", 1000, 10, "c2")
 	f := w.polkitd(func(string) (bool, bool, error) { return false, false, nil })

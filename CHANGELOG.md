@@ -118,6 +118,24 @@ verified with `git tag -v`.
   which took no options ignored (`list`, `reload-all`, `start-all`,
   `service-dirs`, `list-profiles` and the like). Drop the option, or
   for `--user` put it before the command.
+- **slinit-logind: `SleepOperation=` and the `sleep`, `kexec` and
+  `soft-reboot` handler actions** (systemd 256's). `SleepOperation=` in
+  logind.conf lists the sleeps the `sleep` action and `Manager.Sleep`
+  may perform; they are tried in systemd's fixed order
+  (suspend-then-hibernate, hybrid-sleep, suspend, hibernate) and the
+  first that sleep.conf allows and the machine supports is performed, as
+  that method, its authorization included. `Sleep` always suspended
+  before, whatever was configured. The default is `suspend`, not
+  systemd's `suspend-then-hibernate suspend hibernate`, so `Sleep` does
+  what it did. `HandleLidSwitch=` and the other handlers accept `sleep`,
+  `kexec` and `soft-reboot`, which they reported as unknown and treated
+  as `ignore`; `factory-reset` still is. Compat: the `SleepOperation`
+  property reports the configured list, as systemd's does, where it
+  listed what `/sys/power/state` offered (`suspend hibernate` on most
+  machines, `suspend` now by default); `Sleep` on a machine that cannot
+  suspend is `SleepVerbNotSupported` before authorization, as in
+  systemd.
+
 - **slinit-logind: `KEY_POWER2` is a power key**, handled by
   `HandlePowerKey=` and `HandlePowerKeyLongPress=` as in systemd-logind.
   It did nothing before.

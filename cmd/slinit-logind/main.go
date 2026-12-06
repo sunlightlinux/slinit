@@ -800,16 +800,27 @@ func (m *manager) SuspendThenHibernateWithFlags(sender dbus.Sender, msg dbus.Mes
 	return m.sleepFlags(sender, sleepVerb{method: "SuspendThenHibernate", state: sthState}, withHeader(msg, flags))
 }
 
-// Sleep is the systemd 253+ dispatcher — the client asks the daemon
-// to pick the best sleep operation given the hardware. We proxy to
-// Suspend as the safest default, through the same handshake: it was
-// writing sysfs directly, which made it a third door past the
-// inhibitors and the PrepareForSleep announcement.
+// Sleep is the systemd 256 dispatcher: the daemon picks the sleep, the
+// first operation SleepOperation= allows that the machine supports
+// (selectSleep), and performs it as that method, authorization
+// included, as systemd's method_do_shutdown_or_sleep does. It always
+// suspended before, whatever the configuration.
 func (m *manager) Sleep(sender dbus.Sender, msg dbus.Message, flags uint64) *dbus.Error {
-	return m.sleepFlags(sender, m.suspendVerb("Sleep"), withHeader(msg, flags))
+	v, derr := m.selectSleep()
+	if derr != nil {
+		return derr
+	}
+	return m.sleepFlags(sender, v, withHeader(msg, flags))
 }
+
+// CanSleep is "na" when no configured operation is supported, else the
+// answer for the one Sleep would perform.
 func (m *manager) CanSleep(sender dbus.Sender) (string, *dbus.Error) {
-	return m.canAnswer(sender, m.sleepCapability("Sleep"), "Sleep"), nil
+	v, derr := m.selectSleep()
+	if derr != nil {
+		return "na", nil
+	}
+	return m.canAnswer(sender, "yes", v.method), nil
 }
 
 // Reload re-reads logind.conf and sleep.conf (reload.go). It answered

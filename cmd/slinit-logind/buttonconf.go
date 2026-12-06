@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -42,6 +43,9 @@ const (
 	// actionSecureAttentionKey emits SecureAttentionKey (systemd 257):
 	// a display manager listening for it brings up its login screen.
 	actionSecureAttentionKey buttonAction = "secure-attention-key"
+	actionSleep              buttonAction = "sleep"
+	actionKexec              buttonAction = "kexec"
+	actionSoftReboot         buttonAction = "soft-reboot"
 )
 
 // knownActions is the set accepted from the config file. An unknown
@@ -53,7 +57,22 @@ var knownActions = map[buttonAction]struct{}{
 	actionIgnore: {}, actionPoweroff: {}, actionReboot: {}, actionHalt: {},
 	actionSuspend: {}, actionHibernate: {}, actionHybridSleep: {},
 	actionSuspendThenHibernate: {}, actionLock: {}, actionSecureAttentionKey: {},
+	actionSleep: {}, actionKexec: {}, actionSoftReboot: {},
 }
+
+// sleepActionOrder is the order the "sleep" action tries the operations
+// SleepOperation= allows, systemd's: the ones without a delay first,
+// hybrid-sleep before suspend since it implies one, hibernation last.
+var sleepActionOrder = []buttonAction{
+	actionSuspendThenHibernate, actionHybridSleep, actionSuspend, actionHibernate,
+}
+
+// defaultSleepOperation is what SleepOperation= is unset. systemd's is
+// "suspend-then-hibernate suspend hibernate"; here it is suspend alone,
+// which is what Manager.Sleep always did, so that a machine able to
+// hibernate does not start hibernating after HibernateDelaySec= on
+// upgrade with nothing having asked for it.
+var defaultSleepOperation = []buttonAction{actionSuspend}
 
 // buttonConfig holds the handler settings. Zero value is every handler
 // off, which is what a machine with no config file gets — the behaviour
@@ -83,6 +102,10 @@ type buttonConfig struct {
 	LidSwitchExternalPower buttonAction
 	SecureAttentionKey     buttonAction // HandleSecureAttentionKey= (Ctrl+Alt+Shift+Esc)
 	LidSwitchDocked        buttonAction
+
+	// SleepOperation is SleepOperation=: the sleeps the "sleep" action
+	// may pick, in sleepActionOrder; nil is defaultSleepOperation.
+	SleepOperation []buttonAction
 
 	// HoldoffTimeout suppresses lid events for this long after start-up
 	// and after each wake. Without it a machine whose lid switch reports
@@ -267,6 +290,8 @@ func (c *buttonConfig) parseFile(text, path string) {
 			c.LidSwitchDocked = c.action(value, key, where)
 		case "HandleSecureAttentionKey":
 			c.SecureAttentionKey = c.action(value, key, where)
+		case "SleepOperation":
+			c.SleepOperation = c.sleepOperation(value, key, where)
 		case "HoldoffTimeoutSec":
 			c.HoldoffTimeout = c.seconds(value, key, where, c.HoldoffTimeout)
 		case "InhibitDelayMaxSec":
@@ -356,6 +381,38 @@ func (c *buttonConfig) action(value, key, where string) buttonAction {
 	return a
 }
 
+// sleepOperation reads SleepOperation=, as systemd's
+// config_parse_handle_action_sleep: a list of sleep operations, each
+// assignment replacing the last; a word that is not one is reported and
+// skipped, and a list with none left (or empty) is the default.
+func (c *buttonConfig) sleepOperation(value, key, where string) []buttonAction {
+	set := map[buttonAction]bool{}
+	for _, w := range strings.Fields(value) {
+		a := buttonAction(strings.ToLower(strings.Trim(w, `"'`)))
+		if !slices.Contains(sleepActionOrder, a) {
+			c.Warnings = append(c.Warnings, fmt.Sprintf(
+				"%s: %s: %q is not a sleep operation; ignored", where, key, w))
+			continue
+		}
+		set[a] = true
+	}
+	var out []buttonAction
+	for _, a := range sleepActionOrder {
+		if set[a] {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// sleepOperations is SleepOperation= in force.
+func (c buttonConfig) sleepOperations() []buttonAction {
+	if len(c.SleepOperation) == 0 {
+		return defaultSleepOperation
+	}
+	return c.SleepOperation
+}
+
 // seconds accepts a bare number of seconds, systemd's shorthand for this
 // family of keys, and also a Go duration so "500ms" is not a parse
 // error for someone who tries it.
@@ -443,10 +500,6 @@ func (m *manager) doAction(action buttonAction) *dbus.Error {
 // on sleep (a key or lid set to *IgnoreInhibited=yes). Delay locks are
 // waited out either way.
 func (m *manager) doActionOpts(action buttonAction, ignoreBlock bool) *dbus.Error {
-	sleep := func(v sleepVerb) *dbus.Error {
-		v.ignoreBlock = ignoreBlock
-		return m.sleep(v)
-	}
 	switch action {
 	case actionLock:
 		return m.lockAllSessions(true)
@@ -456,18 +509,56 @@ func (m *manager) doActionOpts(action buttonAction, ignoreBlock bool) *dbus.Erro
 		return m.shutdown("reboot")
 	case actionHalt:
 		return m.shutdown("halt")
-	case actionSuspend:
-		return sleep(m.suspendVerb("Suspend"))
-	case actionHibernate:
-		return sleep(sleepVerb{method: "Hibernate", state: "disk"})
-	case actionHybridSleep:
-		return sleep(sleepVerb{method: "HybridSleep", state: "hybrid"})
-	case actionSuspendThenHibernate:
-		return sleep(sleepVerb{method: "SuspendThenHibernate", state: sthState})
+	case actionKexec:
+		return m.shutdown("kexec")
+	case actionSoftReboot:
+		return m.shutdown("soft-reboot")
+	case actionSleep:
+		v, derr := m.selectSleep()
+		if derr != nil {
+			return derr
+		}
+		v.ignoreBlock = ignoreBlock
+		return m.sleep(v)
+	case actionSuspend, actionHibernate, actionHybridSleep, actionSuspendThenHibernate:
+		v := m.sleepVerbFor(action)
+		v.ignoreBlock = ignoreBlock
+		return m.sleep(v)
 	case actionSecureAttentionKey:
 		m.emitSecureAttentionKey("seat0")
 	}
 	return nil
+}
+
+// sleepVerbFor is the sleep a sleep action performs.
+func (m *manager) sleepVerbFor(a buttonAction) sleepVerb {
+	switch a {
+	case actionHibernate:
+		return sleepVerb{method: "Hibernate", state: "disk"}
+	case actionHybridSleep:
+		return sleepVerb{method: "HybridSleep", state: "hybrid"}
+	case actionSuspendThenHibernate:
+		return sleepVerb{method: "SuspendThenHibernate", state: sthState}
+	}
+	return m.suspendVerb("Suspend")
+}
+
+// selectSleep is systemd's handle_action_sleep_select: the first of the
+// operations SleepOperation= allows, in sleepActionOrder, that sleep.conf
+// allows and the machine supports. The "sleep" action and Manager.Sleep
+// perform it.
+func (m *manager) selectSleep() (sleepVerb, *dbus.Error) {
+	ops := m.buttonCfg().sleepOperations()
+	for _, a := range sleepActionOrder {
+		if !slices.Contains(ops, a) {
+			continue
+		}
+		if v := m.sleepVerbFor(a); m.sleepCapability(v.method) == "yes" {
+			return v, nil
+		}
+	}
+	return sleepVerb{}, dbus.NewError("org.freedesktop.login1.SleepVerbNotSupported",
+		[]any{"None of the configured sleep operations are supported"})
 }
 
 // sakHook, when set, sees each SecureAttentionKey emission (tests).
@@ -490,9 +581,9 @@ func (m *manager) emitSecureAttentionKey(seat string) {
 // actionInhibitClass is the block-lock class an action is held back by.
 func actionInhibitClass(a buttonAction) string {
 	switch a {
-	case actionPoweroff, actionReboot, actionHalt:
+	case actionPoweroff, actionReboot, actionHalt, actionKexec, actionSoftReboot:
 		return "shutdown"
-	case actionSuspend, actionHibernate, actionHybridSleep, actionSuspendThenHibernate:
+	case actionSuspend, actionHibernate, actionHybridSleep, actionSuspendThenHibernate, actionSleep:
 		return "sleep"
 	}
 	return ""

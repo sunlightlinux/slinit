@@ -103,6 +103,9 @@ func TestAuthorizeRootAndGoodUser(t *testing.T) {
 // succeed in reaching the action; none of these runs the action itself.
 func TestMethodsRefuseOtherUsers(t *testing.T) {
 	m := usersBus(t)
+	// Sleep picks its operation before it authorizes, as systemd's: a
+	// host that cannot suspend would answer SleepVerbNotSupported.
+	fixedCapability(t, "yes")
 	so := &sessionObject{m: m, id: "c1"}
 	uo := &userObject{m: m, uid: 1000}
 	seat := &seatObject{m: m, id: "seat0"}

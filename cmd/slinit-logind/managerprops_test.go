@@ -238,24 +238,6 @@ func TestRuntimeDirectorySize(t *testing.T) {
 	}
 }
 
-// TestSleepOperations guards the ordering contract: Manager.Sleep picks
-// the first entry, and it writes "mem", so "suspend" must never trail
-// "hibernate".
-func TestSleepOperations(t *testing.T) {
-	ops := sleepOperations()
-	for i, op := range ops {
-		switch op {
-		case "suspend":
-			if i != 0 {
-				t.Errorf("suspend at index %d, want 0 (%v)", i, ops)
-			}
-		case "hibernate":
-		default:
-			t.Errorf("unexpected sleep operation %q — Manager.Sleep only writes /sys/power/state", op)
-		}
-	}
-}
-
 // NCurrentInhibitors counted files under the state directory's
 // inhibitors/, which nothing writes — the locks live in memory — so it
 // was always 0.

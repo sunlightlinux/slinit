@@ -920,10 +920,31 @@ with it.
     the release before running its short action, so a hold that powers
     off does not first suspend.
 
-    Accepted actions: *ignore*, *poweroff*, *reboot*, *halt*, *suspend*,
-    *hibernate*, *hybrid-sleep*, *suspend-then-hibernate*, *lock*. An
-    unknown action is reported and treated as *ignore* — a typo that
+    Accepted actions: *ignore*, *poweroff*, *reboot*, *halt*, *kexec*,
+    *soft-reboot*, *suspend*, *hibernate*, *hybrid-sleep*,
+    *suspend-then-hibernate*, *sleep*, *lock* (*kexec*, *soft-reboot* and
+    *sleep* since 4.15.0, as in systemd; *sleep* performs what
+    **SleepOperation**= picks). An unknown action, *factory-reset*
+    included, is reported and treated as *ignore* — a typo that
     silently became *poweroff* is the worst available outcome.
+
+**SleepOperation**=
+:   The sleeps the *sleep* action and the *Sleep* method may perform
+    (since 4.15.0, systemd 256's): a list of *suspend*, *hibernate*,
+    *hybrid-sleep* and *suspend-then-hibernate*. They are tried in
+    systemd's fixed order — *suspend-then-hibernate*, *hybrid-sleep*,
+    *suspend*, *hibernate* — whatever the order written, and the first
+    that **sleep.conf** allows and the machine supports is performed, as
+    that method: its own authorization and polkit action. None supported
+    is *SleepVerbNotSupported*, and *CanSleep* answers *na*. A word that
+    is not one of the four is reported and skipped; an empty list is the
+    default. A later assignment replaces an earlier one. The default is
+    *suspend*, **not** systemd's *suspend-then-hibernate suspend
+    hibernate*: *Sleep* always suspended before, and a machine able to
+    hibernate would otherwise start hibernating after
+    **HibernateDelaySec**= on upgrade with nothing asking for it. The
+    *SleepOperation* property reports the list in force, in that order
+    (before 4.15.0 it listed what */sys/power/state* offered).
 
 **HoldoffTimeoutSec**=
 :   How long the lid is left alone after start-up and after each
