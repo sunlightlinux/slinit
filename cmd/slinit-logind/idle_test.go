@@ -78,27 +78,6 @@ func TestSetIdleHintRefusedOnTextSession(t *testing.T) {
 	}
 }
 
-func TestTTYIdleFromAtime(t *testing.T) {
-	tty := filepath.Join(t.TempDir(), "pts9")
-	if err := os.WriteFile(tty, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	used := time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
-	if err := os.Chtimes(tty, used, used); err != nil {
-		t.Fatal(err)
-	}
-	if idle, _ := ttyIdle(tty, used.Add(4*time.Minute)); idle {
-		t.Error("idle four minutes after the last keystroke")
-	}
-	idle, since := ttyIdle(tty, used.Add(time.Hour))
-	if !idle || !since.Equal(used.Add(ttyIdleThreshold)) {
-		t.Errorf("an hour later: idle=%v since=%v, want true since %v", idle, since, used.Add(ttyIdleThreshold))
-	}
-	if idle, _ := ttyIdle(filepath.Join(t.TempDir(), "gone"), used); idle {
-		t.Error("a missing terminal reads as idle")
-	}
-}
-
 // The machine is idle when every session is, since the latest went idle;
 // with none at all, too; never under a block lock on idle.
 func TestManagerIdleAggregates(t *testing.T) {

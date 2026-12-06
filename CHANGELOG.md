@@ -465,6 +465,29 @@ verified with `git tag -v`.
   the five old names must match the errno names; nothing in Sunlight
   did.
 
+- **A text session's `IdleHint` went stale.** The session, user and seat
+  idle properties were the values the `IdleAction` loop last stored, so
+  without `IdleAction=` or `StopIdleSessionSec=` configured a text
+  console read not idle for good. They are now computed on every read,
+  as systemd-logind's getters compute them (`session_get_idle_hint`),
+  for `self`/`auto` too: one `lstat` of the terminal per text session.
+  The rule is systemd's current one, not the fixed five minutes slinit
+  had copied from older releases: a `tty` session (or one with no type,
+  a terminal and no display, which systemd types `tty`) is idle once its
+  terminal has gone the shorter of `IdleActionSec=` (default 30 min) and
+  `StopIdleSessionSec=` unused, never with both off; `IdleSinceHint` is
+  the terminal's access time; a session opened without a terminal (an
+  ssh login) is read from its leader's controlling terminal, once the
+  leader is checked to be the same process; the terminal must be under
+  `/dev` and a link there is not followed; sessions of other types and
+  classes are never idle; and a user, seat or the machine that is not
+  idle reports the earliest busy session's time, the machine with no
+  session the daemon's start. Compat: a text console now reads idle
+  after `IdleActionSec` rather than five minutes, so `IdleAction=` and
+  `StopIdleSessionSec=` fire that much sooner than before (they waited
+  for five minutes plus their own time); an ssh session can now be idle,
+  and is ended by `StopIdleSessionSec=` as under systemd.
+
 ### Tests
 
 - **The container suite runs under rootless Podman on a SELinux host**

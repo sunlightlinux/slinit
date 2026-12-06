@@ -236,6 +236,11 @@ func (p *aliasProps) values(sender dbus.Sender) (map[string]dbus.Variant, *dbus.
 			}
 		}
 	}
+	now := idleNow()
+	idle, since := p.a.m.sessionIdle(rec, now)
+	for name, v := range idlePropValues(idle, since, now) {
+		out[name] = dbus.MakeVariant(v)
+	}
 	return out, nil
 }
 

@@ -67,11 +67,24 @@ type propsWrapper struct {
 	// owner's to set, as SetIdleHint and SetLockedHint are.
 	session string
 	m       *manager
+	// idle computes the object's idleness, read on every Get as
+	// systemd's property getters do (idle.go).
+	idle func(now time.Time) (bool, time.Time)
+}
+
+// idleProp reports whether name is one of the idle properties.
+func idleProp(name string) bool {
+	return name == "IdleHint" || name == "IdleSinceHint" || name == "IdleSinceHintMonotonic"
 }
 
 func (p *propsWrapper) Get(iface, property string) (dbus.Variant, *dbus.Error) {
 	if iface == "" {
 		iface = p.primary
+	}
+	if p.idle != nil && iface == p.primary && idleProp(property) {
+		now := idleNow()
+		idle, since := p.idle(now)
+		return dbus.MakeVariant(idlePropValues(idle, since, now)[property]), nil
 	}
 	return p.props.Get(iface, property)
 }
@@ -80,7 +93,16 @@ func (p *propsWrapper) GetAll(iface string) (map[string]dbus.Variant, *dbus.Erro
 	if iface == "" {
 		iface = p.primary
 	}
-	return p.props.GetAll(iface)
+	all, err := p.props.GetAll(iface)
+	if err != nil || p.idle == nil || iface != p.primary {
+		return all, err
+	}
+	now := idleNow()
+	idle, since := p.idle(now)
+	for name, v := range idlePropValues(idle, since, now) {
+		all[name] = dbus.MakeVariant(v)
+	}
+	return all, nil
 }
 
 func (p *propsWrapper) Set(sender dbus.Sender, iface, property string, newVal dbus.Variant) *dbus.Error {
@@ -111,8 +133,8 @@ func (p *propsWrapper) Set(sender dbus.Sender, iface, property string, newVal db
 // right after each register* helper.
 //
 // session names the session the object belongs to, "" for a user or seat.
-func (m *manager) exportPropsWrapper(path dbus.ObjectPath, props *busProps, primary, session string) {
-	w := &propsWrapper{props: props, primary: primary, session: session, m: m}
+func (m *manager) exportPropsWrapper(path dbus.ObjectPath, props *busProps, primary, session string, idle func(time.Time) (bool, time.Time)) {
+	w := &propsWrapper{props: props, primary: primary, session: session, m: m, idle: idle}
 	_ = m.conn.Export(w, path, "org.freedesktop.DBus.Properties")
 }
 
@@ -304,7 +326,9 @@ func (m *manager) registerSessionObject(rec SessionRecord) {
 	m.rememberSessionProps(rec.ID, props)
 	// Override the default Properties handler so loginctl's empty-
 	// interface GetAll succeeds.
-	m.exportPropsWrapper(path, props, sessionIface, rec.ID)
+	m.exportPropsWrapper(path, props, sessionIface, rec.ID, func(now time.Time) (bool, time.Time) {
+		return m.sessionIdleNow(rec.ID, now)
+	})
 	// Method handlers on the object itself.
 	_ = m.conn.Export(so, path, sessionIface)
 
@@ -386,7 +410,10 @@ func (m *manager) registerUserObject(rec UserRecord) {
 	}
 	m.userProps[rec.UID] = props
 	m.mu.Unlock()
-	m.exportPropsWrapper(path, props, userIface, "")
+	uid := rec.UID
+	m.exportPropsWrapper(path, props, userIface, "", func(now time.Time) (bool, time.Time) {
+		return m.aggregateIdle(sessionsWhere(func(r SessionRecord) bool { return r.UserID == uid }), now)
+	})
 	_ = m.conn.Export(uo, path, userIface)
 
 	node := &introspect.Node{
@@ -489,7 +516,9 @@ func (m *manager) ensureSeat(id string) {
 	}
 	m.seatProps[id] = props
 	m.mu.Unlock()
-	m.exportPropsWrapper(path, props, seatIface, "")
+	m.exportPropsWrapper(path, props, seatIface, "", func(now time.Time) (bool, time.Time) {
+		return m.aggregateIdle(sessionsWhere(func(r SessionRecord) bool { return r.SeatID == id }), now)
+	})
 	_ = m.conn.Export(so, path, seatIface)
 	// A GPU udev has not probed yet makes the seat graphical later.
 	go m.watchSeatGraphical(id, nil)

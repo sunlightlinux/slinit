@@ -193,6 +193,9 @@ type manager struct {
 	// lastIdle what the Manager last announced (idle.go). Guarded by mu.
 	idle     map[string]idleState
 	lastIdle idleProps
+	// idleBase is when the daemon started: the machine's idleness is
+	// counted from there, as systemd counts it from its init_ts.
+	idleBase time.Time
 
 	// sleepCfg is sleep.conf, read once at start (sleepconf.go); nil
 	// is the defaults, so a manager built in a test sleeps as before.
@@ -1188,7 +1191,7 @@ func main() {
 	}
 	defer conn.Close()
 
-	m := &manager{conn: conn, debug: *debug, inhibitors: newInhibitRegistry(), polkit: polkit.New(conn)}
+	m := &manager{conn: conn, debug: *debug, inhibitors: newInhibitRegistry(), polkit: polkit.New(conn), idleBase: idleNow()}
 	m.watchInhibitors()
 
 	// Button/lid configuration is read before anything is exported, so

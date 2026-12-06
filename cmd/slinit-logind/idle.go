@@ -1,9 +1,12 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/godbus/dbus/v5"
@@ -18,7 +21,7 @@ import (
 // every IdleHint read false and IdleAction could not exist. A text
 // session cannot report anything, so its idleness is read the way
 // systemd-logind reads it (session_get_idle_hint): from when its terminal
-// was last used, its atime, with a five-minute threshold.
+// was last used, its atime, on every read of the property.
 //
 // The aggregates are systemd's (manager_get_idle_hint and friends): a
 // user, a seat or the whole machine is idle when every one of its
@@ -26,8 +29,14 @@ import (
 // machine is also idle with no session at all — which is what lets a
 // headless box suspend — and never while a block lock on "idle" is held.
 
-// ttyIdleThreshold is systemd's IDLE_THRESHOLD_USEC.
-const ttyIdleThreshold = 5 * time.Minute
+// ttyDevDir is where a session's terminal must be, and ttyLstat and
+// ttyStat read it: variables for the tests.
+var (
+	ttyDevDir = "/dev"
+	ttyLstat  = unix.Lstat
+	ttyStat   = unix.Stat
+	procDir   = "/proc"
+)
 
 // idleState is one graphical session's hint and when it last changed.
 type idleState struct {
@@ -102,11 +111,19 @@ func (m *manager) forgetIdle(id string) {
 	m.mu.Unlock()
 }
 
-// sessionIdle is one session's idleness: the stored hint for a graphical
-// session (not idle until it says so), its terminal's atime for a text
-// one. A session with neither is never idle; claiming otherwise would
-// let IdleAction suspend under someone it knows nothing about.
+// sessionIdle is one session's idleness, systemd's
+// session_get_idle_hint: nothing for a class nobody sits in front of; the
+// stored hint for a graphical session (not idle until it says so); for a
+// tty session, its terminal's atime — the one it was opened on, else its
+// leader's controlling terminal — and idle once the shorter of
+// IdleActionSec and StopIdleSessionSec has passed since (never, with
+// neither). "Since" is then the atime itself, idle or not. Any other
+// session is never idle; claiming otherwise would let IdleAction suspend
+// under someone it knows nothing about.
 func (m *manager) sessionIdle(rec SessionRecord, now time.Time) (bool, time.Time) {
+	if !classCanIdle(rec.Class) {
+		return false, time.Time{}
+	}
 	if graphicalSession(rec) {
 		m.mu.RLock()
 		st, ok := m.idle[rec.ID]
@@ -116,7 +133,31 @@ func (m *manager) sessionIdle(rec SessionRecord, now time.Time) (bool, time.Time
 		}
 		return st.idle, st.since
 	}
-	return ttyIdle(rec.TTY, now)
+	if !ttySession(rec) {
+		return false, time.Time{}
+	}
+	atime, ok := ttyAtime(rec.TTY)
+	if !ok && rec.TTY == "" {
+		atime, ok = leaderTTYAtime(rec)
+	}
+	if !ok {
+		return false, time.Time{}
+	}
+	cfg := m.buttonCfg()
+	after := cfg.IdleActionSec
+	if cfg.StopIdleSession > 0 && (after == 0 || cfg.StopIdleSession < after) {
+		after = cfg.StopIdleSession
+	}
+	if after == 0 {
+		return false, atime
+	}
+	return !now.Before(atime.Add(after)), atime
+}
+
+// ttySession reports whether a session's type is tty, as systemd sets it
+// at creation for a session with no type, a terminal and no display.
+func ttySession(rec SessionRecord) bool {
+	return rec.Type == "tty" || (rec.Type == "" && rec.TTY != "" && rec.Display == "")
 }
 
 // classCanIdle is systemd's SESSION_CLASS_CAN_IDLE: a session someone
@@ -141,54 +182,134 @@ func classCanLock(class string) bool {
 	return false
 }
 
-// ttyIdle reads a terminal's idleness from its atime, which the kernel
-// moves on every read, i.e. every keystroke. The "since" of an idle
-// terminal is when the threshold passed, as in systemd.
-func ttyIdle(tty string, now time.Time) (bool, time.Time) {
+// ttyAtime is when a session's terminal was last used: its atime, which
+// the kernel moves on every read, i.e. every keystroke (get_tty_atime).
+// A name is under /dev, and a path must stay there; the node itself is
+// read, not what a link there points to. One lstat.
+func ttyAtime(tty string) (time.Time, bool) {
 	if tty == "" {
-		return false, time.Time{}
+		return time.Time{}, false
 	}
-	path := tty
+	path := filepath.Clean(tty)
 	if !filepath.IsAbs(path) {
-		path = filepath.Join("/dev", tty)
+		path = filepath.Join(ttyDevDir, path)
+	}
+	if !strings.HasPrefix(path, ttyDevDir+"/") {
+		return time.Time{}, false
 	}
 	var st unix.Stat_t
-	if unix.Stat(path, &st) != nil {
-		return false, time.Time{}
+	if ttyLstat(path, &st) != nil {
+		return time.Time{}, false
 	}
-	idleAt := time.Unix(st.Atim.Unix()).Add(ttyIdleThreshold)
-	if now.Before(idleAt) {
-		return false, idleAt.Add(-ttyIdleThreshold)
-	}
-	return true, idleAt
+	return time.Unix(st.Atim.Unix()), true
 }
 
-// aggregateIdle is idle when every session in recs is, since the latest
-// of them went idle. No session at all is idle since the zero time.
+// leaderTTYAtime is the atime of the session leader's controlling
+// terminal, for a tty session opened without naming one (an ssh login),
+// as systemd's get_process_ctty_atime. The terminal is found from
+// /proc/PID/stat's tty_nr and looked up as /dev/char/MAJOR:MINOR, or as
+// /dev/pts/MINOR for a pseudo-terminal, which has no /dev/char link; the
+// node must be that very device. A leader that is gone has no terminal:
+// its number may be another process's by now.
+func leaderTTYAtime(rec SessionRecord) (time.Time, bool) {
+	if rec.LeaderPID == 0 || (rec.LeaderPIDFDID != 0 && rec.leaderPIDFDID() == 0) {
+		return time.Time{}, false
+	}
+	b, err := os.ReadFile(filepath.Join(procDir, strconv.FormatUint(uint64(rec.LeaderPID), 10), "stat"))
+	if err != nil {
+		return time.Time{}, false
+	}
+	// "pid (comm) state ppid pgrp session tty_nr ...": comm may hold
+	// anything, so the fields are counted after its last ')'.
+	i := bytes.LastIndexByte(b, ')')
+	if i < 0 {
+		return time.Time{}, false
+	}
+	f := strings.Fields(string(b[i+1:]))
+	if len(f) < 5 {
+		return time.Time{}, false
+	}
+	nr, err := strconv.ParseUint(f[4], 10, 32)
+	if err != nil || nr == 0 {
+		return time.Time{}, false
+	}
+	major, minor := uint32((nr>>8)&0xfff), uint32((nr&0xff)|((nr>>12)&0xfff00))
+	dev := unix.Mkdev(major, minor)
+	var st unix.Stat_t
+	if ttyStat(fmt.Sprintf("%s/char/%d:%d", ttyDevDir, major, minor), &st) != nil ||
+		st.Mode&unix.S_IFMT != unix.S_IFCHR || st.Rdev != dev {
+		if ttyLstat(fmt.Sprintf("%s/pts/%d", ttyDevDir, minor), &st) != nil ||
+			st.Mode&unix.S_IFMT != unix.S_IFCHR || st.Rdev != dev {
+			return time.Time{}, false
+		}
+	}
+	return time.Unix(st.Atim.Unix()), true
+}
+
+// aggregateIdle is systemd's user_get_idle_hint and seat_get_idle_hint:
+// idle when every session in recs that can be idle is, since the latest
+// of them went idle; otherwise not, since the earliest "since" of those
+// that are not. No session at all is idle since the zero time.
 func (m *manager) aggregateIdle(recs []SessionRecord, now time.Time) (bool, time.Time) {
-	idle, since := true, time.Time{}
+	return m.aggregateIdleFrom(true, time.Time{}, recs, now)
+}
+
+func (m *manager) aggregateIdleFrom(idle bool, since time.Time, recs []SessionRecord, now time.Time) (bool, time.Time) {
 	for _, r := range recs {
 		if !classCanIdle(r.Class) {
 			continue
 		}
 		ih, ts := m.sessionIdle(r, now)
-		if !ih {
-			return false, ts
-		}
-		if ts.After(since) {
+		switch {
+		case !ih && !idle:
+			if ts.Before(since) {
+				since = ts
+			}
+		case !ih:
+			idle, since = false, ts
+		case idle && ts.After(since):
 			since = ts
 		}
 	}
 	return idle, since
 }
 
-// managerIdle is the machine's idleness: every session's, unless a block
-// lock on "idle" is held.
+// managerIdle is the machine's idleness, manager_get_idle_hint: every
+// session's, counted from when the daemon started, and never while a
+// block lock on "idle" is held.
 func (m *manager) managerIdle(now time.Time) (bool, time.Time) {
-	if m.inhibitors != nil && m.inhibitors.blockedBy("idle") != nil {
+	blocked := m.inhibitors != nil && m.inhibitors.blockedBy("idle") != nil
+	return m.aggregateIdleFrom(!blocked, m.idleBase, loadSessionRecords(), now)
+}
+
+// sessionIdleNow is sessionIdle for a session by id, from its record: its
+// type, class and terminal may have changed since it was registered. A
+// session with no record is not idle.
+func (m *manager) sessionIdleNow(id string, now time.Time) (bool, time.Time) {
+	var rec SessionRecord
+	if !validSessionID(id) || !readJSON(sessionFile(id), &rec) {
 		return false, time.Time{}
 	}
-	return m.aggregateIdle(loadSessionRecords(), now)
+	return m.sessionIdle(rec, now)
+}
+
+// sessionsWhere is the session records keep picks.
+func sessionsWhere(keep func(SessionRecord) bool) []SessionRecord {
+	var out []SessionRecord
+	for _, r := range loadSessionRecords() {
+		if keep(r) {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// idlePropValues are IdleHint, IdleSinceHint and IdleSinceHintMonotonic
+// for a session, user or seat, computed now: a text session's idleness moves
+// with nothing to signal it, so a stored value would go stale.
+func idlePropValues(idle bool, since, now time.Time) map[string]any {
+	real, mono := idleUSec(since, now)
+	return map[string]any{"IdleHint": idle, "IdleSinceHint": real, "IdleSinceHintMonotonic": mono}
 }
 
 // idleUSec turns a "since" into the IdleSinceHint and

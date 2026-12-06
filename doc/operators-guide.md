@@ -499,8 +499,8 @@ IdleActionSec=20min
 
 "Nobody uses it" means every session that someone sits in front of is
 idle: a desktop says so itself (GNOME, KDE and `xss-lock` report idleness
-to logind), and a text console is idle five minutes after its last
-keystroke. A machine with nobody logged in counts as idle too. A video
+to logind), and a text console is idle `IdleActionSec` after its last
+keystroke (or `StopIdleSessionSec`, if that is shorter). A machine with nobody logged in counts as idle too. A video
 player or a presentation tool holding a `block` lock on `idle` keeps it
 from counting at all, and the action runs once per idle period, so a
 laptop that wakes up still idle gets another full `IdleActionSec` first.

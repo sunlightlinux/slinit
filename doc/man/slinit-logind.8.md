@@ -96,19 +96,31 @@ and dropped and every one of them read false.
   starts touching the machine. It is not idle until it first says so.
   The call is refused with *org.freedesktop.DBus.Error.NotSupported* on
   any other session, as in systemd.
-- A text session is idle once its terminal has gone five minutes
-  without a keystroke, read from the terminal's access time, as
-  systemd-logind reads it.
-- A user or a seat is idle when all of its sessions are, since the
-  latest of them went idle; background and manager sessions, which
-  nobody sits in front of, are left out, as in systemd. The manager is
-  too, and also with no session at all — but never while a *block* lock on *idle* is held.
+- A text session (type *tty*, or no type with a terminal and no
+  display) is idle once its terminal has gone the shorter of
+  **IdleActionSec** and **StopIdleSessionSec** without a keystroke, and
+  never if both are 0/*infinity*, read from the terminal's access time
+  as systemd-logind reads it: the terminal the session was opened on,
+  which must be under */dev*, or else, for a session opened without one
+  (an ssh login), its leader's controlling terminal. Its *IdleSinceHint*
+  is that access time, idle or not. Until 4.15.0 the wait was a fixed
+  five minutes and *IdleSinceHint* five minutes after the access time.
+- Sessions of other types, and background and manager sessions, which
+  nobody sits in front of, are never idle.
+- A user or a seat is idle when all of its sessions that can be are,
+  since the latest of them went idle, and otherwise not idle since the
+  earliest of the others, as in systemd. The manager is too, also with
+  no session at all, counted from when the daemon started — but never
+  while a *block* lock on *idle* is held.
 
-*IdleSinceHint* is when the state last changed, so repeating a hint does
-not move it. The session, user and seat properties emit
-*PropertiesChanged* when they move; a text session's are brought up to
-date by the **IdleAction** loop, so without one they are read on demand
-only from the manager.
+A graphical session's *IdleSinceHint* is when the hint last changed, so
+repeating a hint does not move it. The properties are computed each time
+they are read (since 4.15.0; before, a text session's were brought up to
+date only by the **IdleAction** loop, and read false without one): one
+*lstat*(2) per text session, plus a read of the leader's
+*/proc/PID/stat* for one opened without a terminal. They emit
+*PropertiesChanged* when a graphical session's hint moves; a terminal
+going idle signals nothing, as in systemd.
 
 ## Changing a session after it opened
 
