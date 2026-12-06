@@ -107,7 +107,7 @@ func (s *ScriptedService) reloadSpec(post bool) (reloadSpec, bool) {
 	params := process.ExecParams{
 		Command:           cmd,
 		WorkingDir:        s.workingDir,
-		Env:               s.Record().BuildEnvWithFile(s.envFile),
+		Env:               s.Record().BuildEnvWithFile(s.envFiles...),
 		RunAsUID:          s.effectiveRunAsUID(),
 		RunAsGID:          s.effectiveRunAsGID(),
 		SupplementaryGIDs: s.supplementaryGIDs,

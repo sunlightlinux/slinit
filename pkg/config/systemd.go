@@ -80,7 +80,7 @@ type SystemdConfig struct {
 	postStart    string
 	runAs        string
 	supGroups    []string // SupplementaryGroups=
-	envFile      string
+	envFiles     []string
 	stopSignal   string // from ExecStop=kill -s SIG $MAINPID, if terminating
 	stopLine     string // that ExecStop= value, for the note
 	workingDir   string
@@ -1004,15 +1004,15 @@ func applyServiceKey(cfg *SystemdConfig, key, val string, preN, postN *int) []Sy
 	case "RootDirectory":
 		cfg.chroot = val
 	case "EnvironmentFile":
-		// Systemd tolerates a leading "-" for optional; drop it.
-		// systemd reads every file listed, later ones overriding; slinit
-		// reads one env-file. An empty value resets the list.
-		f := strings.TrimPrefix(val, "-")
-		if cfg.envFile != "" && f != "" {
-			warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf(
-				"multiple EnvironmentFile= — slinit reads one env-file, keeping the last (dropped: %q); merge them by hand", cfg.envFile)})
+		// systemd reads every file listed, later ones overriding; so does
+		// env-file (a first `=` and `+=` for the rest), and one it cannot
+		// read is skipped, as a leading "-" asks of systemd; drop it.
+		// An empty value resets the list.
+		if f := strings.TrimPrefix(val, "-"); f != "" {
+			cfg.envFiles = append(cfg.envFiles, f)
+		} else {
+			cfg.envFiles = nil
 		}
-		cfg.envFile = f
 	case "Environment":
 		// slinit's environment (since 4.1): the same KEY=VALUE words,
 		// quoted for slinit's word splitting; an empty assignment resets
@@ -2499,8 +2499,12 @@ func EmitSlinitFile(w io.Writer, c *SystemdConfig) {
 	if len(c.supGroups) > 0 {
 		fmt.Fprintf(w, "supplementary-groups = %s\n", strings.Join(c.supGroups, " "))
 	}
-	if c.envFile != "" {
-		fmt.Fprintf(w, "env-file = %s\n", c.envFile)
+	for i, f := range c.envFiles {
+		op := "="
+		if i > 0 {
+			op = "+="
+		}
+		fmt.Fprintf(w, "env-file %s %s\n", op, f)
 	}
 	if c.workingDir != "" {
 		fmt.Fprintf(w, "working-dir = %s\n", c.workingDir)

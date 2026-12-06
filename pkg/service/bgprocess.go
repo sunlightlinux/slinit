@@ -38,7 +38,7 @@ type BGProcessService struct {
 	stopCommand   []string
 	reloadCommand []string // reload.go
 	workingDir    string
-	envFile       string
+	envFiles      []string
 
 	// reloadPostCommand: reload-post-command (reload.go).
 	reloadPostCommand []string
@@ -232,7 +232,7 @@ func (s *BGProcessService) SetStopCommand(cmd []string) { s.stopCommand = cmd }
 // SetReloadCommand sets the command slinitctl reload-signal runs.
 func (s *BGProcessService) SetReloadCommand(cmd []string) { s.reloadCommand = cmd }
 func (s *BGProcessService) SetWorkingDir(dir string)      { s.workingDir = dir }
-func (s *BGProcessService) SetEnvFile(path string)        { s.envFile = path }
+func (s *BGProcessService) SetEnvFile(paths ...string)    { s.envFiles = paths }
 func (s *BGProcessService) SetPIDFile(path string)        { s.pidFile = path }
 func (s *BGProcessService) GetPIDFile() string            { return s.pidFile }
 func (s *BGProcessService) SetFollowPID(path string)      { s.followPID = path }
@@ -395,7 +395,7 @@ func (s *BGProcessService) GetExitStatus() ExitStatus { return s.exitStatus }
 
 // buildEnv merges env-file variables and runtime extraEnv into a pre-allocated slice.
 func (s *BGProcessService) buildEnv() []string {
-	return s.Record().BuildEnvWithFile(s.envFile)
+	return s.Record().BuildEnvWithFile(s.envFiles...)
 }
 
 // BringUp launches the background process command.

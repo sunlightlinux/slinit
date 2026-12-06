@@ -53,8 +53,8 @@ WantedBy=multi-user.target
 	if cfg.workingDir != "/var/lib/example" {
 		t.Errorf("workingDir = %q", cfg.workingDir)
 	}
-	if cfg.envFile != "/etc/default/example" {
-		t.Errorf("envFile = %q — the leading `-` (optional marker) should be stripped", cfg.envFile)
+	if len(cfg.envFiles) != 1 || cfg.envFiles[0] != "/etc/default/example" {
+		t.Errorf("envFiles = %q — the leading `-` (optional marker) should be stripped", cfg.envFiles)
 	}
 	if cfg.pidFile != "/run/example.pid" {
 		t.Errorf("pidFile = %q", cfg.pidFile)
@@ -293,7 +293,7 @@ func TestEmitSlinitFile(t *testing.T) {
 		stopCommand:  "/usr/bin/example --stop",
 		preStart:     "/usr/bin/prep",
 		runAs:        "nobody:nogroup",
-		envFile:      "/etc/default/example",
+		envFiles:     []string{"/etc/default/example"},
 		workingDir:   "/var/lib/example",
 		pidFile:      "/run/example.pid",
 		termSignal:   "SIGTERM",

@@ -245,6 +245,16 @@ verified with `git tag -v`.
   kernel in the bounding set of a service whose
   `capability-bounding-set` leaves it out. It asks the kernel with
   `PR_CAPBSET_READ` instead, once, before any sandbox.
+- **`env-file` can name several files, and the converter carries every
+  `EnvironmentFile=`.** A service read one env-file, and a second
+  `env-file` line replaced the first. `env-file +=` now adds a file after
+  the ones named so far; they are read in order, a later one overriding
+  an earlier, and one that cannot be read is logged and skipped, as the
+  only file always was. `env-file =` still replaces, so no existing file
+  changes meaning. `slinit-systemd-convert` kept the last `EnvironmentFile=`
+  of a unit and warned about the others (rpcbind lists three); it now
+  writes `env-file =` and `env-file +=` lines, in the unit's order, and the
+  warning is gone. `slinit-check` tests every file.
 
 ### Fixed
 

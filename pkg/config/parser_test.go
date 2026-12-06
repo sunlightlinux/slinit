@@ -958,8 +958,8 @@ env-file = ${SLINIT_APP_DIR}/env
 	if desc.SocketPath != "/opt/myapp/run/app.sock" {
 		t.Errorf("SocketPath: got %q, want %q", desc.SocketPath, "/opt/myapp/run/app.sock")
 	}
-	if desc.EnvFile != "/opt/myapp/env" {
-		t.Errorf("EnvFile: got %q, want %q", desc.EnvFile, "/opt/myapp/env")
+	if len(desc.EnvFiles) != 1 || desc.EnvFiles[0] != "/opt/myapp/env" {
+		t.Errorf("EnvFiles: got %q, want %q", desc.EnvFiles, "/opt/myapp/env")
 	}
 }
 

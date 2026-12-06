@@ -73,3 +73,30 @@ func TestCarryFilterState(t *testing.T) {
 		t.Error("the new record does not detach the filter the old one attached")
 	}
 }
+
+// Several env-files are read in order, a later one overriding an
+// earlier; one that cannot be read is skipped, the rest still apply.
+func TestEnvFilesInOrder(t *testing.T) {
+	set, _ := newTestSet()
+	dir := t.TempDir()
+	out := filepath.Join(dir, "out")
+	a := filepath.Join(dir, "a")
+	b := filepath.Join(dir, "b")
+	os.WriteFile(a, []byte("X=from-a\nY=only-a\n"), 0o644)
+	os.WriteFile(b, []byte("X=from-b\nZ=only-b\n"), 0o644)
+	s := NewProcessService(set, "multi")
+	s.SetCommand([]string{"/bin/sh", "-c", `echo "$X|$Y|$Z" > ` + out + `; exec sleep 60`})
+	s.SetEnvFile(a, filepath.Join(dir, "missing"), b)
+	set.AddService(s)
+	set.StartService(s)
+	defer set.StopService(s)
+	deadline := time.Now().Add(3 * time.Second)
+	var got []byte
+	for len(got) == 0 && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+		got, _ = os.ReadFile(out)
+	}
+	if g := strings.TrimSpace(string(got)); g != "from-b|only-a|only-b" {
+		t.Errorf("service saw %q, want from-b|only-a|only-b", g)
+	}
+}

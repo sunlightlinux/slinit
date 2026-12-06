@@ -165,9 +165,10 @@ setting, from **Environment**, and its **env-file**), with the same
 rules: **$VAR** split into words, **${VAR}** one argument; **exec**
 keeps the program the service's process. Before, slinit expanded them
 when the file was loaded, from its own environment, and one the
-env-file set came out empty. slinit reads
-a single **env-file**: of several **EnvironmentFile** lines the last is
-kept, with a warning. slinit gives **$MAINPID** to the reload commands
+env-file set came out empty. Every
+**EnvironmentFile** line becomes an **env-file** line (the first **=**, the
+rest **+=**), read in order as systemd reads them; a file that cannot be
+read is skipped whether or not it was marked **-**. slinit gives **$MAINPID** to the reload commands
 only (an **ExecReload** of the form **kill -HUP $MAINPID** becomes
 **reload-signal**, any other a **reload-command** that reads it), not
 to a **stop-command**: an **ExecStop** of

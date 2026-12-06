@@ -574,7 +574,11 @@ service's **run-as** user.
 
 **env-file**=*path*
 :   Read additional *KEY*=*VALUE* assignments from *path* before
-    exec. Same syntax as **slinit**(8)'s **\--env-file**.
+    exec. Same syntax as **slinit**(8)'s **\--env-file**. **+=** (since
+    4.15.0) adds a file after the ones named so far: the files are read in
+    order, a later one overriding an earlier, as systemd reads its
+    **EnvironmentFile=** lines; **=** replaces the list. A file that cannot
+    be read is logged and skipped, and the others still apply.
 
 **env-dir**=*directory*
 :   Read environment from `envdir`-style directory (one variable per

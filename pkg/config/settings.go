@@ -72,7 +72,7 @@ var KnownSettings = map[string]OperatorType{
 	"working-dir": OpEquals,
 
 	// Environment
-	"env-file": OpEquals,
+	"env-file": OpEquals | OpPlusEqual,
 	// KEY=VALUE words, quoted as a command's; += adds, = replaces.
 	"environment": OpEquals | OpPlusEqual,
 

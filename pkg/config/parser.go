@@ -101,8 +101,8 @@ type ServiceDescription struct {
 	Privileged           service.PrivilegedHooks
 	WorkingDir           string
 	Environment          []string // environment: KEY=VALUE, before the env-file
-	EnvFile              string
-	EnvDir               string // runit-style: directory with one file per env var
+	EnvFiles             []string // env-file: read in order, a later one overriding an earlier
+	EnvDir               string   // runit-style: directory with one file per env var
 	// EnvGenerator: executable path invoked at start-time; its stdout
 	// is parsed as KEY=VALUE lines and merged into the service env.
 	// systemd EnvironmentGenerator sibling.
@@ -1733,7 +1733,13 @@ func applySetting(desc *ServiceDescription, setting, value string, op OperatorTy
 	case "working-dir":
 		desc.WorkingDir = expandEnvVars(value, serviceArg)
 	case "env-file":
-		desc.EnvFile = expandEnvVars(value, serviceArg)
+		// = replaces the list, as it always did when there was one file;
+		// += adds one file after the ones named so far.
+		if op == OpPlusEqual {
+			desc.EnvFiles = append(desc.EnvFiles, expandEnvVars(value, serviceArg))
+		} else {
+			desc.EnvFiles = []string{expandEnvVars(value, serviceArg)}
+		}
 	case "env-dir":
 		desc.EnvDir = expandEnvVars(value, serviceArg)
 	case "env-generator":

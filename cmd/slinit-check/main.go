@@ -241,10 +241,10 @@ func main() {
 		}
 
 		// Check env-file
-		if desc.EnvFile != "" {
-			if _, err := os.Stat(desc.EnvFile); err != nil {
+		for _, ef := range desc.EnvFiles {
+			if _, err := os.Stat(ef); err != nil {
 				fmt.Fprintf(os.Stderr, "  WARNING [%s]: env-file %q: %v\n",
-					name, desc.EnvFile, err)
+					name, ef, err)
 				warnings++
 			}
 		}

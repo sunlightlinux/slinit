@@ -2476,17 +2476,29 @@ func (sr *ServiceRecord) InlineEnv() []string { return sr.inlineEnv }
 
 // BuildEnvWithFile returns global env + env-file vars + per-service extraEnv
 // with a single pre-allocated slice. Used by ProcessService and BGProcessService.
-func (sr *ServiceRecord) BuildEnvWithFile(envFile string) []string {
+// The files are read in order, a later one overriding an earlier; one that
+// cannot be read is logged and skipped, as the only file always was.
+func (sr *ServiceRecord) BuildEnvWithFile(envFiles ...string) []string {
 	globalEnv := sr.services.GlobalEnv()
 	extra := sr.BuildEnvSlice()
 
 	var fileEnv map[string]string
-	if envFile != "" {
-		var err error
-		fileEnv, err = process.ReadEnvFile(envFile)
+	for _, envFile := range envFiles {
+		if envFile == "" {
+			continue
+		}
+		m, err := process.ReadEnvFile(envFile)
 		if err != nil {
 			sr.services.logger.Error("Service '%s': failed to read env-file '%s': %v",
 				sr.serviceName, envFile, err)
+			continue
+		}
+		if fileEnv == nil {
+			fileEnv = m
+			continue
+		}
+		for k, v := range m {
+			fileEnv[k] = v
 		}
 	}
 

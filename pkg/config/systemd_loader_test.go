@@ -479,8 +479,6 @@ ExecStart=/usr/bin/second
 //     as term-signal it overrode KillSignal=, leaving the daemon running
 //     until stop-timeout and SIGKILL — dropped with a warning instead.
 //     Any other use drops the stop-command.
-//   - A second EnvironmentFile= replaced the first silently; slinit
-//     reads one. Warned.
 func TestSystemdExecSubstitutions(t *testing.T) {
 	root := t.TempDir()
 	units := filepath.Join(root, "systemd")
@@ -547,7 +545,7 @@ ExecStop=/usr/bin/wctl stop ${MAINPID}
 	if len(w.StopCommand) != 0 {
 		t.Errorf("stop-command = %q, want it dropped: it has no PID to act on", w.StopCommand)
 	}
-	for _, want := range []string{"/etc/a", "w: ExecStop", "v: ExecStop", "u: ExecStop"} {
+	for _, want := range []string{"w: ExecStop", "v: ExecStop", "u: ExecStop"} {
 		found := false
 		for _, g := range got {
 			found = found || (strings.HasPrefix(g, "WARN") && strings.Contains(g, want))

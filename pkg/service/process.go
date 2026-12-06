@@ -79,7 +79,7 @@ type ProcessService struct {
 	preStopHook        []string            // runs before SIGTERM in BringDown
 	controlCommands    map[string][]string // signal name → custom command
 	workingDir         string
-	envFile            string
+	envFiles           []string
 	envDir             string // directory with one file per env var
 	// envGenerator: path to an executable that emits `KEY=VALUE\n` lines
 	// on stdout at service-start time. Merged after env-file and env-dir
@@ -586,8 +586,9 @@ func (s *ProcessService) VTTYSockDir() string { return s.vttySockDir }
 // SetWorkingDir sets the working directory.
 func (s *ProcessService) SetWorkingDir(dir string) { s.workingDir = dir }
 
-// SetEnvFile sets the environment file path.
-func (s *ProcessService) SetEnvFile(path string) { s.envFile = path }
+// SetEnvFile sets the environment files, read in order: a later one
+// overrides an earlier.
+func (s *ProcessService) SetEnvFile(paths ...string) { s.envFiles = paths }
 
 // SetEnvGenerator points at an executable that emits KEY=VALUE lines
 // on stdout at start-time. Empty disables. A non-zero exit fails the
@@ -3044,7 +3045,7 @@ func (s *ProcessService) buildEnv() []string {
 // buildEnvCtx is buildEnv with an env-generator run that ctx can end
 // early.
 func (s *ProcessService) buildEnvCtx(ctx context.Context) []string {
-	env := s.Record().BuildEnvWithFile(s.envFile)
+	env := s.Record().BuildEnvWithFile(s.envFiles...)
 
 	// Merge env-dir variables (runit-style: one file per variable)
 	if s.envDir != "" {

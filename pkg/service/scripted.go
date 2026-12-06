@@ -19,7 +19,7 @@ type ScriptedService struct {
 	startCommand []string
 	stopCommand  []string
 	workingDir   string
-	envFile      string // read at each run, as for a process service
+	envFiles     []string // read at each run, as for a process service
 	// reloadCommand: reload-command, run while started (reload.go);
 	// reloadPostCommand: reload-post-command, after a reload succeeded.
 	reloadCommand     []string
@@ -151,8 +151,8 @@ func (s *ScriptedService) SetReloadCommand(cmd []string) { s.reloadCommand = cmd
 // SetReloadPostCommand sets reload-post-command (ExecReloadPost=).
 func (s *ScriptedService) SetReloadPostCommand(cmd []string) { s.reloadPostCommand = cmd }
 
-// SetEnvFile sets the env-file the commands' environment is read from.
-func (s *ScriptedService) SetEnvFile(path string) { s.envFile = path }
+// SetEnvFile sets the env-files the commands' environment is read from.
+func (s *ScriptedService) SetEnvFile(paths ...string) { s.envFiles = paths }
 
 func (s *ScriptedService) SetWorkingDir(dir string) { s.workingDir = dir }
 
@@ -383,7 +383,7 @@ func (s *ScriptedService) BringUp() bool {
 	params := process.ExecParams{
 		Command:           s.startCommand,
 		WorkingDir:        s.workingDir,
-		Env:               s.Record().BuildEnvWithFile(s.envFile),
+		Env:               s.Record().BuildEnvWithFile(s.envFiles...),
 		RunAsUID:          s.effectiveRunAsUID(),
 		RunAsGID:          s.effectiveRunAsGID(),
 		SupplementaryGIDs: s.supplementaryGIDs,
@@ -456,7 +456,7 @@ func (s *ScriptedService) BringDown() {
 	params := process.ExecParams{
 		Command:           s.stopCommand,
 		WorkingDir:        s.workingDir,
-		Env:               s.Record().BuildEnvWithFile(s.envFile),
+		Env:               s.Record().BuildEnvWithFile(s.envFiles...),
 		RunAsUID:          s.effectiveRunAsUID(),
 		RunAsGID:          s.effectiveRunAsGID(),
 		SupplementaryGIDs: s.supplementaryGIDs,
