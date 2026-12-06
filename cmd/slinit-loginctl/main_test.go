@@ -327,9 +327,6 @@ func TestParseArgsCapitalP(t *testing.T) {
 			t.Errorf("%v: value=%v property=%v", argv, o.value, o.property)
 		}
 	}
-	if _, err := parseArgs([]string{"user-status", "-n", "20"}); err != nil {
-		t.Errorf("-n 20: %v", err)
-	}
 	if _, err := parseArgs([]string{"user-status", "--lines=x"}); err == nil {
 		t.Error("--lines=x accepted")
 	}
@@ -483,4 +480,44 @@ func (r *refusingBus) Call(p dbus.ObjectPath, iface, method string, args ...any)
 		return nil, dbus.Error{Name: "org.freedesktop.DBus.Error.AccessDenied", Body: []any{"Access denied"}}
 	}
 	return r.fakeBus.Call(p, iface, method, args...)
+}
+
+// "list" is elogind's loginctl shorthand for list-sessions.
+func TestListAlias(t *testing.T) {
+	b := newFakeBus()
+	if got, want := run(t, b, "list"), run(t, b, "list-sessions"); got != want {
+		t.Errorf("list:\n%s\nlist-sessions:\n%s", got, want)
+	}
+	o, err := parseArgs([]string{"list", "x"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := dispatch(io.Discard, b, o); err == nil {
+		t.Error("list x accepted")
+	}
+}
+
+// -n/--lines and -o/--output pick loginctl's journal excerpt in the
+// status commands. slinit-journalctl cannot select the entries of a
+// session, user or seat, so there is none: a count above 0 or an output
+// mode is refused, saying so, rather than ignored. -n 0, no excerpt, is
+// what is shown anyway.
+func TestJournalOptionsRefused(t *testing.T) {
+	for _, argv := range [][]string{
+		{"user-status", "-n", "20"}, {"session-status", "--lines=5"}, {"-n5", "seat-status"},
+		{"session-status", "-o", "short"}, {"user-status", "--output=json"}, {"-ocat", "user-status"},
+	} {
+		_, err := parseArgs(argv)
+		if err == nil || !strings.Contains(err.Error(), "not supported") {
+			t.Errorf("%v: %v, want a not-supported error", argv, err)
+		}
+	}
+	if _, err := parseArgs([]string{"user-status", "-n", "0"}); err != nil {
+		t.Errorf("-n 0: %v", err)
+	}
+	for _, argv := range [][]string{{"user-status", "--lines=x"}, {"user-status", "-o"}} {
+		if _, err := parseArgs(argv); err == nil || strings.Contains(err.Error(), "not supported") {
+			t.Errorf("%v: %v, want a usage error", argv, err)
+		}
+	}
 }

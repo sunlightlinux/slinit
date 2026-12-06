@@ -34,9 +34,10 @@ command on the seat of the caller's session, or *seat0*.
 
 ## Sessions
 
-**list-sessions**
+**list-sessions**, **list**
 :   One line per session: id, uid, user, seat, leader process, class,
-    terminal, and whether it is idle. The default command.
+    terminal, and whether it is idle. The default command. **list** is
+    elogind's shorthand for it (since 4.15.0).
 
 **session-status** [*ID*...]
 :   A readable summary of each session, followed by the processes in
@@ -143,8 +144,18 @@ polkit, for a user, allows overriding it).
 :   The same as **--value --property**=*NAME* (since 4.6.0).
 
 **-n**, **--lines**=*N*
-:   Accepted for loginctl's sake (since 4.6.0): the status commands show
-    no journal excerpt, so there is nothing to limit.
+:   Only **0** is accepted. loginctl shows the last *N* journal entries
+    of the session or user in **session-status** and **user-status**;
+    here the status commands show none, as **slinit-journalctl** cannot
+    select a session's, user's or seat's entries, so a count above 0 is
+    refused as not supported (since 4.15.0; from 4.6.0 any count was
+    accepted and ignored). **-n 0** asks for no excerpt, which is what is
+    shown.
+
+**-o**, **--output**=*MODE*
+:   Refused as not supported (since 4.15.0; before, an unknown option):
+    it picks the format of the journal excerpt, which is not shown (see
+    **--lines**).
 
 **-a**, **--all**
 :   With a **show-** command, also print empty properties and those with

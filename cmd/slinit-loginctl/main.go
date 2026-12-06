@@ -8,7 +8,7 @@
 //
 // Commands:
 //
-//	list-sessions | list-users | list-seats
+//	list[-sessions] | list-users | list-seats
 //	session-status [ID...] | show-session [ID...]
 //	activate [ID] | lock-session [ID...] | unlock-session [ID...]
 //	lock-sessions | unlock-sessions
@@ -135,15 +135,26 @@ func parseArgs(argv []string) (options, error) {
 			continue
 		}
 		if v, ok, err := flagValue(argv, &i, a, "--lines", "-n"); ok {
-			// The status verbs show no journal excerpt here, so the count
-			// is checked and has nothing to limit.
+			// loginctl's journal excerpt in the status verbs. There is
+			// none here: slinit-journalctl cannot select the entries of
+			// a session, user or seat. 0, no excerpt, is what is shown.
 			if err != nil {
 				return opts, err
 			}
-			if n, err := strconv.Atoi(v); err != nil || n < 0 {
+			n, err := strconv.Atoi(v)
+			if err != nil || n < 0 {
 				return opts, fmt.Errorf("--lines must be a non-negative integer, not %q", v)
 			}
+			if n > 0 {
+				return opts, errors.New(journalUnsupported("--lines"))
+			}
 			continue
+		}
+		if _, ok, err := flagValue(argv, &i, a, "--output", "-o"); ok {
+			if err != nil {
+				return opts, err
+			}
+			return opts, errors.New(journalUnsupported("--output"))
 		}
 		matched := false
 		for _, f := range []struct {
@@ -263,6 +274,13 @@ func parseArgs(argv []string) (options, error) {
 	return opts, nil
 }
 
+// journalUnsupported words the refusal of an option that shapes
+// loginctl's journal excerpt, which the status verbs here do not show.
+func journalUnsupported(flag string) string {
+	return flag + " is not supported: the status commands show no journal excerpt, " +
+		"as slinit-journalctl cannot select a session's, user's or seat's entries"
+}
+
 // parseSignal accepts a number, SIGTERM or TERM.
 func parseSignal(s string) (unix.Signal, error) {
 	if n, err := strconv.Atoi(s); err == nil && n > 0 && n < 65 {
@@ -284,7 +302,7 @@ func printHelp(w io.Writer) {
 Send control commands to or query the login manager (slinit-logind).
 
 Session commands:
-  list-sessions            List sessions
+  list[-sessions]          List sessions (default command)
   session-status [ID...]   Show session status
   show-session [ID...]     Show properties of sessions or the manager
   activate [ID]            Activate a session
@@ -332,6 +350,7 @@ Options:
      --value               When showing properties, only print the value
   -P NAME                  Equivalent to --value --property=NAME
   -a --all                 Show all properties, including empty ones
+  -n --lines=N             Only 0: the status commands show no journal
      --kill-whom=WHOM      Whom to send signal to (leader or all)
   -s --signal=SIGNAL       Which signal to send
   -i --ignore-inhibitors   Override block inhibitor locks (polkit permitting)
@@ -371,7 +390,8 @@ func dispatch(w io.Writer, b login1, o options) error {
 		return power(w, b, o)
 	}
 	switch o.cmd {
-	case "list-sessions":
+	case "list-sessions", "list":
+		// "list" is elogind's shorthand.
 		if err := none(); err != nil {
 			return err
 		}

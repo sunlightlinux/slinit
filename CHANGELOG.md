@@ -265,8 +265,17 @@ verified with `git tag -v`.
   `systemd-inhibit --json`: the locks as a JSON array keyed by the column
   names, uid and pid as numbers, no legend; no locks print nothing, as
   there. The flag is spelled as in slinit-loginctl and the other tools.
+  **`slinit-loginctl list`** is elogind's shorthand for `list-sessions`.
 
 ### Changed
+
+- **`slinit-loginctl -n N` with N above 0, and `-o/--output`, are
+  refused as not supported.** They pick loginctl's journal excerpt in
+  `session-status` and `user-status`, which is not shown here:
+  slinit-journalctl cannot select a session's, user's or seat's
+  entries. `-n` was accepted and ignored since 4.6.0, `-o` was an
+  unknown option. Compat: a script passing `-n 20` now exits 2 with
+  `--lines is not supported: …`; `-n 0` is still accepted.
 
 - **An option a slinitctl command does not take is a usage error.**
   After the command, an argument that starts with `-` and is not one of
