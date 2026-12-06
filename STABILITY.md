@@ -139,6 +139,9 @@ and `:`), their accepted values, and what they do.
   release — except under [Exceptions](#exceptions).
 - `slinitctl show`'s `Key=Value` output: keys are not removed or
   renamed; new keys may appear. Parse it by key, not by line number.
+- `slinitctl list --json` and `status --json` (since 4.15.0): keys are
+  not removed or renamed, and keep their meaning; new keys may appear,
+  and a key with no value is left out. Parse by key.
 - The same applies to the companion tools with a man page in
   `doc/man/`, for their documented flags and exit statuses.
 
@@ -241,8 +244,8 @@ clients.
   release.
 - **Human-readable output**: the wording of `slinitctl status`, `list`
   and similar, log and journal messages, `--help` text, colours and
-  alignment. Scripts should use exit statuses, `slinitctl show`, or the
-  control protocol.
+  alignment. Scripts should use exit statuses, `slinitctl show`,
+  `list --json` and `status --json`, or the control protocol.
 - **Timing and performance**, beyond not regressing without reason.
 - **Private runtime state**, such as `/run/slinit-logind/*.json` and the
   internals of the control socket's directory.

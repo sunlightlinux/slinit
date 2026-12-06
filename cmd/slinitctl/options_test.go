@@ -24,7 +24,7 @@ func TestCheckOptions(t *testing.T) {
 	}{
 		{"status", []string{"-n", "5", "web"}, "-n", nil, nil},
 		{"status", []string{"--lines=5", "web"}, "--lines=5", nil, nil},
-		{"list", []string{"--json"}, "--json", nil, nil},
+		{"list", []string{"--yaml"}, "--yaml", nil, nil},
 		{"is-enabled", []string{"-d", "/x", "web"}, "-d", nil, nil},
 		{"is-started", []string{"--pin", "web"}, "--pin", nil, nil},
 		{"signal", []string{"-9", "web"}, "-9", nil, nil},
@@ -271,7 +271,7 @@ func TestUnknownOptionExitStatus(t *testing.T) {
 		stderr string
 	}{
 		{[]string{"-p", sock, "status", "-n", "5", "web"}, 2, "", "status: unknown option -n"},
-		{[]string{"-p", sock, "list", "--json"}, 2, "", "list: unknown option --json"},
+		{[]string{"-p", sock, "list", "--yaml"}, 2, "", "list: unknown option --yaml"},
 		{[]string{"-p", sock, "is-enabled", "-d", "/x", "web"}, 2, "", "is-enabled: unknown option -d"},
 		{[]string{"-p", sock, "kill", "--kill-whom=main", "web"}, 2, "", "kill: unknown option --kill-whom=main"},
 		{[]string{"-p", sock, "status", "--help"}, 0, "Usage: slinitctl status", ""},

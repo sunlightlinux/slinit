@@ -61,6 +61,18 @@ verified with `git tag -v`.
   dependents and status queries the protocol already has: one round
   trip more for a service nothing depends on.
 
+- **`slinitctl list --json` and `status --json`**, so a script need not
+  parse the aligned text, which STABILITY.md tells it not to rely on.
+  `--json=pretty|short|off` and `-j`, spelled as in slinit-loginctl and
+  slinit-hostnamectl; one JSON array per invocation, an object per
+  service with lower-case keys, `state` in is-active's words
+  (`active`, `failed`, ...), `since` in RFC 3339 UTC, and a key with no
+  value left out rather than `null`. status's text and JSON are made
+  from the same fields, so they cannot disagree. STABILITY.md now
+  promises the keys as it does `show`'s. `show` keeps its `Key=Value`
+  output: its keys are systemd's CamelCase, and a second, lower-case
+  spelling of them was not made.
+
 ### Changed
 
 - **An option a slinitctl command does not take is a usage error.**

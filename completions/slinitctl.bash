@@ -24,9 +24,9 @@ _slinitctl_command_flags() {
         is-started) echo "-q --quiet --no-block" ;;
         is-system-running) echo "--wait -q --quiet --no-block" ;;
         kexec) echo "-c --cancel --status --fast --superfast -i --interactive -k --warn -m --message --firmware-setup --boot-loader-menu= --boot-loader-entry= --reboot-argument=" ;;
-        list) echo "--failed" ;;
+        list) echo "--failed --json -j" ;;
         list-dependencies) echo "-r --reverse --depth --level" ;;
-        ls) echo "--failed" ;;
+        ls) echo "--failed --json -j" ;;
         mask) echo "--now" ;;
         poweroff) echo "-c --cancel --status --fast --superfast -i --interactive -k --warn -m --message --firmware-setup --boot-loader-menu= --boot-loader-entry= --reboot-argument=" ;;
         reboot) echo "-c --cancel --status --fast --superfast -i --interactive -k --warn -m --message --firmware-setup --boot-loader-menu= --boot-loader-entry= --reboot-argument=" ;;
@@ -42,7 +42,7 @@ _slinitctl_command_flags() {
         soft-reboot) echo "-c --cancel --status --fast --superfast -i --interactive -k --warn -m --message --firmware-setup --boot-loader-menu= --boot-loader-entry= --reboot-argument=" ;;
         softreboot) echo "-c --cancel --status --fast --superfast -i --interactive -k --warn -m --message --firmware-setup --boot-loader-menu= --boot-loader-entry= --reboot-argument=" ;;
         start) echo "--no-wait --pin -f --force --ignore-unstarted -q --quiet --no-block" ;;
-        status) echo "-l --long --full" ;;
+        status) echo "-l --long --full --json -j" ;;
         status5) echo "-l --long --full" ;;
         stop) echo "--no-wait --pin -f --force --ignore-unstarted -q --quiet --no-block" ;;
         suspend) echo "-i --ignore-inhibitors --no-coordination --using=" ;;

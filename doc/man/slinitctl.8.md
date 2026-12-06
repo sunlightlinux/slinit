@@ -385,11 +385,28 @@ the service's process group, systemctl's *\--kill-whom=all*;
 
 ### Status & queries
 
-**list** (alias **ls**) [**\--failed**]
+**list** (alias **ls**) [**\--failed**] [**\--json**=*MODE* | **-j**]
 :   List all loaded services and their state (started / stopped /
     starting / stopping / failed). **\--failed** lists only the services
     that show a failure, each with its stop reason (since 4.6.0), as
     **systemctl \--failed** does.
+
+    **\--json**=*MODE* (or **\--json** *MODE*) prints one JSON array
+    instead, one object per service (since 4.15.0): *MODE* is *pretty*,
+    *short* (one line) or *off*; **-j** is *pretty* on a terminal and
+    *short* otherwise, as in **slinit-loginctl**(1) and
+    **slinit-hostnamectl**(1). With **\--failed**, only the failed ones.
+    The keys, in lower case: *name*; *state*, the word **is-active**
+    prints (*active*, *inactive*, *failed*, *activating*,
+    *deactivating*); *slinit_state* (*started*, *stopped*, *starting*,
+    *stopping*); *target* (*start* or *stop*); *type*; *pid*, while it
+    has one; *marked_active* (*true* for the **[ ]** of the text,
+    *false* for **{ }**); *has_console*; *stop_reason*, for a stopped
+    service that did not stop normally (the name **\--failed** prints).
+    A key with no value is left out, never *null*. Keys are not removed
+    or renamed; new ones may appear (see **STABILITY.md**).
+
+    **list \--json** is the form for scripts; the text is for people.
 
 **list-timers** (since 4.1.0)
 :   The loaded services with **start-on-calendar**, by the time each
@@ -438,7 +455,7 @@ the service's process group, systemctl's *\--kill-whom=all*;
     belongs to no service is an error (exit 1), after the names of the
     others.
 
-**status** [**-l** | **\--long** | **\--full**] [*service*...]
+**status** [**-l** | **\--long** | **\--full**] [**\--json**=*MODE* | **-j**] [*service*...]
 :   With no *service*, the system's overview, as **systemctl status**
     begins: the state **is-system-running** answers, the services that
     make it *degraded*, how many services are loaded and started, and
@@ -458,6 +475,22 @@ the service's process group, systemctl's *\--kill-whom=all*;
     runs again or after it failed (since 4.14.0; **show** has them as
     *ManagedOOMKills=*, *ManagedOOMLastKillTimestamp=* and
     *ManagedOOMLastKillReason=*).
+
+    **\--json**=*MODE* or **-j** (as for **list**) prints a JSON array
+    with an object per *service* named, made from what the text is made
+    from (since 4.15.0): *name*, *file* and *file_modified*,
+    *description*, *author*, *version*, *usage*, *state*,
+    *slinit_state*, *target* and *type* as **list \--json** has them,
+    *since* (RFC 3339, UTC, to the second, the timestamp **show** has),
+    *stop_reason* and *reason* (the *Reason:* line), *pid*,
+    *status_text*, *status_errno*, *status_bus_error*, *oom_kills*,
+    *oom_last_kill*, *oom_last_kill_reason*, *exit_status*,
+    *bundle_members* (objects with *name* and *slinit_state*), *skipped*
+    and *skip_reason*. Absent keys are left out, never *null*. The
+    services that exist are printed even when another does not, and the
+    exit status is then 1. It needs at least one *service*, and is not
+    combined with **-l** (**show** prints every field), nor answered over
+    the read-only socket. The process list and log lines are text only.
 
     *Since:* is when the service entered its state, and how long ago:
     started, stopped, or asked to start while it is starting (since

@@ -392,9 +392,16 @@ doneFlags:
 
 	switch command {
 	case "list", "ls":
-		if slices.Contains(cmdArgs, "--failed") {
+		var mode string
+		if mode, cmdArgs, err = parseJSONFlag(cmdArgs); err != nil {
+			break
+		}
+		switch {
+		case mode != "":
+			err = cmdListJSON(os.Stdout, conn, mode, slices.Contains(cmdArgs, "--failed"))
+		case slices.Contains(cmdArgs, "--failed"):
 			err = cmdListFailed(conn)
-		} else {
+		default:
 			err = cmdList(conn)
 		}
 	case "is-system-running":
@@ -446,6 +453,15 @@ doneFlags:
 		// With no service, the system's overview, as systemctl status;
 		// with several, each in turn, a blank line apart.
 		statusLong, statusArgs := extractLongFlag(cmdArgs)
+		var mode string
+		if mode, statusArgs, err = parseJSONFlag(statusArgs); err != nil {
+			break
+		}
+		if mode != "" {
+			err = cmdStatusJSON(os.Stdout, conn, statusArgs, mode, statusLong,
+				sockPath == control.ReadOnlySocketPath(defaultSystemSocket))
+			break
+		}
 		if len(statusArgs) == 0 {
 			err = cmdStatusOverview(conn, os.Stdout)
 			break
@@ -1007,7 +1023,7 @@ var (
 )
 
 // listArgs is list's: only --failed.
-var listArgs = cmdArity{max: -1, opts: []cmdOpt{{names: "--failed", help: "Only the services that failed"}}}
+var listArgs = cmdArity{max: -1, opts: append([]cmdOpt{{names: "--failed", help: "Only the services that failed"}}, jsonOpts...)}
 
 // maskOpts: mask --now is refused with a word on what to do instead.
 var maskOpts = []cmdOpt{{names: "--now", help: "Not supported: stop the service with slinitctl stop"}}
@@ -1183,7 +1199,7 @@ var commands = map[string]cmdArity{
 	"unload": svcArg, "getallenv": svcArg, "reset-env": svcArg,
 	"unpin": svcArg, "enable": svcArg, "disable": svcArg,
 	"query-name": svcArg, "list-actions": svcArg,
-	"status": {max: -1, opts: longOpts}, "status5": longArg,
+	"status": {max: -1, opts: append(slices.Clone(longOpts), jsonOpts...)}, "status5": longArg,
 	"show": {min: 1, max: -1, usage: "Service name required", opts: append([]cmdOpt{
 		{names: "-p, --property", arg: "NAME[,NAME...]", help: "Only these keys"},
 		{names: "-P", arg: "NAME", help: "Only the value of this key"},
@@ -2121,19 +2137,25 @@ func stopReasonWords(s control.ServiceStatusInfo5) string {
 	return stopReasonStr(s.StopReason)
 }
 
+// sinceKey is show's timestamp of when a service entered state: ""
+// for stopping, which has none.
+func sinceKey(state service.ServiceState) string {
+	switch state {
+	case service.StateStarted:
+		return "ActiveEnterTimestamp"
+	case service.StateStopped:
+		return "InactiveEnterTimestamp"
+	case service.StateStarting:
+		return "StartRequestTimestamp"
+	}
+	return ""
+}
+
 // sinceText is since when the service has been in state, from the
 // timestamps show carries, and how long ago: "" when there is none for
 // the state (a service never stopped, or stopping).
 func sinceText(state service.ServiceState, keys map[string]string, now time.Time) string {
-	key := ""
-	switch state {
-	case service.StateStarted:
-		key = "ActiveEnterTimestamp"
-	case service.StateStopped:
-		key = "InactiveEnterTimestamp"
-	case service.StateStarting:
-		key = "StartRequestTimestamp"
-	}
+	key := sinceKey(state)
 	t, err := time.Parse(time.RFC3339, keys[key])
 	if key == "" || err != nil {
 		return ""
@@ -2885,27 +2907,122 @@ func extractLongFlag(args []string) (bool, []string) {
 }
 
 func cmdStatus(conn net.Conn, name string, long bool) error {
-	handle, err := loadServiceHandle(conn, name)
+	v, err := gatherStatus(conn, name)
 	if err != nil {
 		return err
 	}
+	printStatusText(os.Stdout, v)
+
+	// systemctl-style extras: cgroup tree + recent journal. Both are
+	// best-effort — no error is fatal because status still worked, and
+	// the state/PID lines above are the authoritative wire truth.
+	if v.PID != 0 {
+		printProcesses(os.Stdout, v.PID, v.show.value("ControlGroup"), "/sys/fs/cgroup", "/proc")
+	}
+	if !printRecentJournal(name, 10) {
+		printBufferedLog(conn, v.handle, 10)
+	}
+
+	// -l/--long: append every configured field as a Details: block,
+	// mirroring status5's -l behaviour so the two commands stay
+	// symmetric. Uses the same CmdServiceShow wire as `slinitctl show`.
+	if long {
+		if body, ok := v.show.get(); ok {
+			fmt.Println()
+			fmt.Println("  Details:")
+			for _, line := range strings.Split(strings.TrimRight(body, "\n"), "\n") {
+				fmt.Printf("    %s\n", line)
+			}
+		}
+	}
+	return nil
+}
+
+// statusView is what status says of a service: the text renderer
+// (printStatusText) and status --json read the same fields. The JSON
+// names are an interface (STABILITY.md): not removed or renamed.
+type statusView struct {
+	Name         string `json:"name"`
+	File         string `json:"file,omitempty"`
+	FileModified *bool  `json:"file_modified,omitempty"` // with file only
+	Description  string `json:"description,omitempty"`
+	Author       string `json:"author,omitempty"`
+	Version      string `json:"version,omitempty"`
+	Usage        string `json:"usage,omitempty"`
+	// State is is-active's word: active, inactive, failed, activating
+	// or deactivating; SlinitState slinit's own (started, stopped, ...).
+	State       string `json:"state"`
+	SlinitState string `json:"slinit_state"`
+	Target      string `json:"target"`
+	Type        string `json:"type"`
+	Since       string `json:"since,omitempty"` // RFC 3339, UTC
+	StopReason  string `json:"stop_reason,omitempty"`
+	Reason      string `json:"reason,omitempty"`
+	PID         int    `json:"pid,omitempty"`
+	// What the daemon said with sd_notify, and the managed-oom kills.
+	StatusText        string         `json:"status_text,omitempty"`
+	StatusErrno       int            `json:"status_errno,omitempty"`
+	StatusBusError    string         `json:"status_bus_error,omitempty"`
+	OOMKills          uint64         `json:"oom_kills,omitempty"`
+	OOMLastKill       string         `json:"oom_last_kill,omitempty"`
+	OOMLastKillReason string         `json:"oom_last_kill_reason,omitempty"`
+	ExitStatus        int            `json:"exit_status,omitempty"`
+	BundleMembers     []bundleMember `json:"bundle_members,omitempty"`
+	Skipped           bool           `json:"skipped"`
+	SkipReason        string         `json:"skip_reason,omitempty"`
+
+	// For the text renderer and the extras.
+	state     service.ServiceState
+	sinceText string
+	handle    uint32
+	show      *lazyShow
+}
+
+type bundleMember struct {
+	Name  string `json:"name"`
+	State string `json:"slinit_state"` // as the text prints it, "?" unknown
+}
+
+// activeWord is is-active's word for a state.
+func activeWord(state service.ServiceState, failed bool) string {
+	switch state {
+	case service.StateStarted:
+		return "active"
+	case service.StateStarting:
+		return "activating"
+	case service.StateStopping:
+		return "deactivating"
+	}
+	if failed {
+		return "failed"
+	}
+	return "inactive"
+}
+
+// gatherStatus asks the daemon what status prints of name.
+func gatherStatus(conn net.Conn, name string) (statusView, error) {
+	var v statusView
+	handle, err := loadServiceHandle(conn, name)
+	if err != nil {
+		return v, err
+	}
 
 	if err := control.WritePacket(conn, control.CmdServiceStatus, control.EncodeHandle(handle)); err != nil {
-		return err
+		return v, err
 	}
 
 	rply, payload, err := readReply(conn)
 	if err != nil {
-		return err
+		return v, err
 	}
 
 	if rply != control.RplyServiceStatus {
-		return fmt.Errorf("unexpected reply: %d", rply)
+		return v, fmt.Errorf("unexpected reply: %d", rply)
 	}
 
 	status, err := control.DecodeServiceStatus(payload)
 	if err != nil {
-		return err
+		return v, err
 	}
 	// The show body, asked for once and only when a line below needs it:
 	// status is timed (perf case 900). Since: needs it for every service
@@ -2914,52 +3031,42 @@ func cmdStatus(conn net.Conn, name string, long bool) error {
 	// 1581/1429/1399us (three runs of 200, interleaved with the old
 	// binary, private instance, 4.15.0 development), inside the spread.
 	show := &lazyShow{conn: conn, handle: handle}
+	v.Name, v.handle, v.show, v.state = name, handle, show, status.State
 
 	// Fetch the v6 status separately: its load-time mod stamp renders
 	// "(modified since loaded)" without giving up the PID/Type/Exit
 	// columns that only ride the v1 status wire (dinit-parity a94ef73),
 	// and its stop reason says why a stopped service stopped.
 	s6, haveS6 := queryStatus6(conn, handle)
-	loadModTime := s6.LoadModTime
 
-	fmt.Printf("Service: %s\n", name)
 	// Show the description file path + modification marker, dinit-parity
 	// e099aa4 + a94ef73. Skip on error so init.d/synthesized services
 	// don't print a bogus "File:" line.
-	if sdfPath, modified, ok := resolveServiceDescFile(conn, name, loadModTime); ok {
-		if modified {
-			fmt.Printf("  File:    %s (modified since loaded)\n", sdfPath)
-		} else {
-			fmt.Printf("  File:    %s\n", sdfPath)
-		}
+	if sdfPath, modified, ok := resolveServiceDescFile(conn, name, s6.LoadModTime); ok {
+		v.File, v.FileModified = sdfPath, &modified
 	}
-	if desc, err := fetchDescription(conn, handle); err == nil && desc != "" {
-		fmt.Printf("  Description: %s\n", desc)
+	if desc, err := fetchDescription(conn, handle); err == nil {
+		v.Description = desc
 	}
 	if author, version, usage, err := fetchMetadata(conn, handle); err == nil {
-		if author != "" {
-			fmt.Printf("  Author:  %s\n", author)
-		}
-		if version != "" {
-			fmt.Printf("  Version: %s\n", version)
-		}
-		if usage != "" {
-			fmt.Printf("  Usage:   %s\n", usage)
-		}
+		v.Author, v.Version, v.Usage = author, version, usage
 	}
-	fmt.Printf("  State:   %s\n", paint(stateColor(status.State), formatState(status.State)))
-	fmt.Printf("  Target:  %s\n", formatTarget(status.TargetState))
-	fmt.Printf("  Type:    %s\n", status.SvcType)
-	if since := sinceText(status.State, show.keys("StartRequestTimestamp", "ActiveEnterTimestamp", "InactiveEnterTimestamp"), time.Now()); since != "" {
-		fmt.Printf("  Since:   %s\n", since)
+	v.State = activeWord(status.State, haveS6 && control.StatusShowsFailure(s6.ServiceStatusInfo5))
+	v.SlinitState = strings.ToLower(formatState(status.State))
+	v.Target = formatTarget(status.TargetState)
+	v.Type = status.SvcType.String()
+	stamps := show.keys("StartRequestTimestamp", "ActiveEnterTimestamp", "InactiveEnterTimestamp")
+	v.sinceText = sinceText(status.State, stamps, time.Now())
+	if t, err := time.Parse(time.RFC3339, stamps[sinceKey(status.State)]); err == nil {
+		v.Since = t.UTC().Format(time.RFC3339)
 	}
 	if haveS6 && status.State == service.StateStopped {
 		if why := stopReasonWords(s6.ServiceStatusInfo5); why != "" {
-			fmt.Printf("  Reason:  %s\n", why)
+			v.Reason, v.StopReason = why, stopReasonStr(s6.StopReason)
 		}
 	}
 	if status.Flags&control.StatusFlagHasPID != 0 {
-		fmt.Printf("  PID:     %d\n", status.PID)
+		v.PID = int(status.PID)
 	}
 	// What the daemon said of itself with sd_notify (STATUS=, ERRNO=), as
 	// systemctl status prints it: while it runs, and after it failed,
@@ -2969,40 +3076,34 @@ func cmdStatus(conn net.Conn, name string, long bool) error {
 		(status.State == service.StateStopped && (status.Flags&control.StatusFlagStartFailed != 0 || status.ExitStatus != 0)) {
 		keys := show.keys("StatusText", "StatusErrno", "StatusBusError",
 			"ManagedOOMKills", "ManagedOOMLastKillTimestamp", "ManagedOOMLastKillReason")
-		if st := keys["StatusText"]; st != "" {
-			fmt.Printf("  Status:  %q\n", st)
-		}
+		v.StatusText = keys["StatusText"]
 		if e, err := strconv.Atoi(keys["StatusErrno"]); err == nil && e > 0 {
-			fmt.Printf("  Error:   %d (%s)\n", e, syscall.Errno(e).Error())
+			v.StatusErrno = e
 		}
-		if b := keys["StatusBusError"]; b != "" {
-			fmt.Printf("  Error:   %s\n", b)
-		}
+		v.StatusBusError = keys["StatusBusError"]
 		// The managed-oom monitor's kills, as systemctl status prints
 		// systemd-oomd's: the last one, and how many there were.
 		if n, err := strconv.ParseUint(keys["ManagedOOMKills"], 10, 64); err == nil && n > 0 {
-			fmt.Printf("  OOM:     killed by the managed-oom monitor at %s: %s (%d time(s) since loaded)\n",
-				keys["ManagedOOMLastKillTimestamp"], keys["ManagedOOMLastKillReason"], n)
+			v.OOMKills, v.OOMLastKill, v.OOMLastKillReason = n, keys["ManagedOOMLastKillTimestamp"], keys["ManagedOOMLastKillReason"]
 		}
 	}
 	// -1 is the wire's "no exit status": running, killed by a signal,
 	// or never run (the Reason line says which).
 	if status.ExitStatus > 0 {
-		fmt.Printf("  Exit:    %d\n", status.ExitStatus)
+		v.ExitStatus = int(status.ExitStatus)
 	}
 
 	// Bundle rendering: when the service is an s6-rc-style bundle the
 	// members list is non-empty, so we fetch each member's state and
 	// print a small tabular section. Non-bundle services get an empty
 	// list back and this block is silent.
-	if members, err := fetchBundleMembers(conn, handle); err == nil && len(members) > 0 {
-		fmt.Println("  Bundle members:")
+	if members, err := fetchBundleMembers(conn, handle); err == nil {
 		for _, m := range members {
 			memberState := "?"
 			if s, err := getServiceStatus(conn, m); err == nil {
 				memberState = formatState(s.State)
 			}
-			fmt.Printf("    - %s (%s)\n", m, memberState)
+			v.BundleMembers = append(v.BundleMembers, bundleMember{m, memberState})
 		}
 	}
 
@@ -3036,38 +3137,74 @@ func cmdStatus(conn net.Conn, name string, long bool) error {
 	if canBeSkipped(status.SvcType) &&
 		status.State == service.StateStarted &&
 		status.Flags&control.StatusFlagHasPID == 0 {
-		if skipped, reason := show.value("StartSkipped") == "yes", show.value("StartSkipReason"); skipped {
-			if reason != "" {
-				fmt.Printf("  Skipped: yes (%s)\n", reason)
-			} else {
-				fmt.Printf("  Skipped: yes\n")
-			}
+		v.Skipped, v.SkipReason = show.value("StartSkipped") == "yes", show.value("StartSkipReason")
+	}
+	return v, nil
+}
+
+// printStatusText is status's text, from what gatherStatus found.
+func printStatusText(w io.Writer, v statusView) {
+	fmt.Fprintf(w, "Service: %s\n", v.Name)
+	if v.File != "" {
+		if *v.FileModified {
+			fmt.Fprintf(w, "  File:    %s (modified since loaded)\n", v.File)
+		} else {
+			fmt.Fprintf(w, "  File:    %s\n", v.File)
 		}
 	}
-
-	// systemctl-style extras: cgroup tree + recent journal. Both are
-	// best-effort — no error is fatal because status still worked, and
-	// the state/PID lines above are the authoritative wire truth.
-	if status.Flags&control.StatusFlagHasPID != 0 {
-		printProcesses(os.Stdout, int(status.PID), show.value("ControlGroup"), "/sys/fs/cgroup", "/proc")
+	if v.Description != "" {
+		fmt.Fprintf(w, "  Description: %s\n", v.Description)
 	}
-	if !printRecentJournal(name, 10) {
-		printBufferedLog(conn, handle, 10)
+	if v.Author != "" {
+		fmt.Fprintf(w, "  Author:  %s\n", v.Author)
 	}
-
-	// -l/--long: append every configured field as a Details: block,
-	// mirroring status5's -l behaviour so the two commands stay
-	// symmetric. Uses the same CmdServiceShow wire as `slinitctl show`.
-	if long {
-		if body, ok := show.get(); ok {
-			fmt.Println()
-			fmt.Println("  Details:")
-			for _, line := range strings.Split(strings.TrimRight(body, "\n"), "\n") {
-				fmt.Printf("    %s\n", line)
-			}
+	if v.Version != "" {
+		fmt.Fprintf(w, "  Version: %s\n", v.Version)
+	}
+	if v.Usage != "" {
+		fmt.Fprintf(w, "  Usage:   %s\n", v.Usage)
+	}
+	fmt.Fprintf(w, "  State:   %s\n", paint(stateColor(v.state), formatState(v.state)))
+	fmt.Fprintf(w, "  Target:  %s\n", v.Target)
+	fmt.Fprintf(w, "  Type:    %s\n", v.Type)
+	if v.sinceText != "" {
+		fmt.Fprintf(w, "  Since:   %s\n", v.sinceText)
+	}
+	if v.Reason != "" {
+		fmt.Fprintf(w, "  Reason:  %s\n", v.Reason)
+	}
+	if v.PID != 0 {
+		fmt.Fprintf(w, "  PID:     %d\n", v.PID)
+	}
+	if v.StatusText != "" {
+		fmt.Fprintf(w, "  Status:  %q\n", v.StatusText)
+	}
+	if v.StatusErrno > 0 {
+		fmt.Fprintf(w, "  Error:   %d (%s)\n", v.StatusErrno, syscall.Errno(v.StatusErrno).Error())
+	}
+	if v.StatusBusError != "" {
+		fmt.Fprintf(w, "  Error:   %s\n", v.StatusBusError)
+	}
+	if v.OOMKills > 0 {
+		fmt.Fprintf(w, "  OOM:     killed by the managed-oom monitor at %s: %s (%d time(s) since loaded)\n",
+			v.OOMLastKill, v.OOMLastKillReason, v.OOMKills)
+	}
+	if v.ExitStatus > 0 {
+		fmt.Fprintf(w, "  Exit:    %d\n", v.ExitStatus)
+	}
+	if len(v.BundleMembers) > 0 {
+		fmt.Fprintln(w, "  Bundle members:")
+		for _, m := range v.BundleMembers {
+			fmt.Fprintf(w, "    - %s (%s)\n", m.Name, m.State)
 		}
 	}
-	return nil
+	if v.Skipped {
+		if v.SkipReason != "" {
+			fmt.Fprintf(w, "  Skipped: yes (%s)\n", v.SkipReason)
+		} else {
+			fmt.Fprintf(w, "  Skipped: yes\n")
+		}
+	}
 }
 
 // printRecentJournal shells out to slinit-journalctl to render the
