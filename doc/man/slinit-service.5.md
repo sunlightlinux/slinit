@@ -3508,6 +3508,17 @@ a second service naming a path another one watched got no watch).
     **start-on-unit-active-sec**. systemd's **OnUnitInactiveSec=**.
     **start-on-calendar-randomized-delay** applies to it too.
 
+    The timer and the service are one object, so a plain
+    **slinitctl stop** is followed by the next start *duration* later,
+    as a stop of a systemd service is by its timer's; this holds for
+    **start-on-unit-active-sec** as well. To make a stop stick, use
+    **slinitctl stop --pin**, which refuses the timer's start until
+    **slinitctl unpin** (held in memory, so a restart of slinit ends
+    it); or a *name*.down file beside the service file, read when the
+    service is loaded, which the timer's start respects and only an
+    explicit **start** lifts; or **slinitctl unload** the service, which
+    disarms the timer until the service is loaded again.
+
 **start-on-calendar-randomized-delay**=*duration* (since 4.1.0)
 :   Start the service up to *duration* (a Go duration: *30m*, *1h30m*)
     later than each time **start-on-calendar** names, a fresh random
