@@ -187,28 +187,43 @@ doneFlags:
 	// An argument that looks like an option and is not one of the
 	// command's was taken as a service name, or ignored; --help after
 	// the verb is the verb's help.
-	cmdArgs, wantHelp, optErr := checkOptions(command, args[0], cmdArgs)
-	if wantHelp {
+	va, optErr := checkOptions(command, args[0], cmdArgs)
+	if va.help {
 		printCommandHelp(os.Stdout, command)
 		os.Exit(0)
 	}
 	if optErr != nil {
 		usageFatal("%v", optErr)
 	}
-	if msg := arityError(command, cmdArgs); msg != "" {
+	if t := tailConflict(command, va.tail); t != "" {
+		usageFatal("%s: %s after -- would still be read as %s's option, not as a name", args[0], t, args[0])
+	}
+	// --system after the command, by systemctl habit: nothing to do when
+	// the instance spoken to is the system one, or may be (a socket
+	// named by -p or the environment); misleading when it is a user's.
+	if va.system && (userMode || !systemMode && os.Getuid() != 0 && socketPath == "" &&
+		os.Getenv("DINIT_SOCKET_PATH") == "" && os.Getenv("SLINIT_SOCKET_PATH") == "") {
+		usageFatal("%s: --system after the command chooses nothing, and this slinitctl speaks to the user instance; put --system before the command", args[0])
+	}
+	cmdArgs = va.args
+	if msg := arityErrorN(command, cmdArgs, len(va.tail)); msg != "" {
 		usageFatal("%s", msg)
 	}
 	// systemctl's query verbs are mostly spelled with their flags after
 	// the verb: `is-active --quiet sshd`. Taken as the service name, the
-	// flag made the script conclude sshd was down.
-	if scriptVerbs[command] {
+	// flag made the script conclude sshd was down. The lifecycle verbs
+	// take them too, as systemctl's start and stop do (--no-block is
+	// --no-wait).
+	if scriptVerbs[command] || lifecycleVerbs[command] {
 		var q, nb bool
 		cmdArgs, q, nb = stripScriptFlags(cmdArgs)
 		quietMode = quietMode || q
 		noWait = noWait || nb
-		// --no-block is systemctl's "do not wait", which silences
-		// nothing there; only --quiet does.
-		quiet = quietMode
+		if scriptVerbs[command] {
+			// --no-block is systemctl's "do not wait", which silences
+			// nothing there; only --quiet does.
+			quiet = quietMode
+		}
 	}
 	if lifecycleVerbs[command] {
 		var nw, pin, force, ign bool
@@ -218,6 +233,8 @@ doneFlags:
 		forceFlag = forceFlag || force
 		ignoreUnst = ignoreUnst || ign
 	}
+	// The operands after "--", which no flag stripping saw.
+	cmdArgs = append(cmdArgs, va.tail...)
 
 	// Commands that don't need a daemon connection
 	if command == "platform" {
@@ -965,8 +982,12 @@ var (
 	scriptNoArgs = cmdArity{max: -1, opts: scriptOpts}
 
 	// lifecycleArg is start/stop/restart/wake/release: one or more
-	// services, with the lifecycle flags also accepted after the verb.
-	lifecycleArg = cmdArity{min: 1, max: -1, usage: "Service name required", opts: lifecycleOpts}
+	// services, with the lifecycle flags also accepted after the verb,
+	// and systemctl's -q and --no-block.
+	lifecycleArg = cmdArity{min: 1, max: -1, usage: "Service name required", opts: append(slices.Clone(lifecycleOpts), scriptOpts...)}
+	// restartArg is the systemctl verbs that restart: theirs, and
+	// restart's --no-wait, --pin and --force.
+	restartArg = cmdArity{min: 1, max: -1, usage: "Service name required", opts: append(slices.Clone(scriptOpts), lifecycleOpts[:3]...)}
 
 	longOpts = []cmdOpt{{names: "-l, --long, --full", help: "Add every configured field, as show prints them"}}
 
@@ -1023,14 +1044,18 @@ var lifecycleOpts = []cmdOpt{
 	{names: "--ignore-unstarted", help: "Exit 0 when the service is already stopped"},
 }
 
-// lifecycleVerbs are the commands stripLifecycleFlags applies to.
+// lifecycleVerbs are the commands stripLifecycleFlags applies to: the
+// lifecycle verbs, and the systemctl verbs that restart, which take
+// --no-wait, --pin and --force as restart does.
 var lifecycleVerbs = map[string]bool{
 	"start": true, "stop": true, "restart": true, "wake": true, "release": true,
+	"try-restart": true, "condrestart": true,
+	"reload-or-restart": true, "try-reload-or-restart": true,
 }
 
 // stripLifecycleFlags removes lifecycleOpts from a lifecycle verb's
-// arguments and reports which were given. Service names never start with
-// '-', so nothing that could be a name is taken.
+// arguments and reports which were given. It sees only the arguments
+// before "--": a name after it that looks like a flag stays a name.
 func stripLifecycleFlags(args []string) (rest []string, noWait, pin, force, ignoreUnstarted bool) {
 	for _, a := range args {
 		switch a {
@@ -1147,8 +1172,8 @@ var commands = map[string]cmdArity{
 
 	"start": lifecycleArg, "wake": lifecycleArg, "stop": lifecycleArg, "release": lifecycleArg,
 	"restart": lifecycleArg, "is-started": scriptSvcArg, "is-failed": scriptSvcArg,
-	"try-restart": scriptSvcArg, "condrestart": scriptSvcArg,
-	"reload-or-restart": scriptSvcArg, "try-reload-or-restart": scriptSvcArg,
+	"try-restart": restartArg, "condrestart": restartArg,
+	"reload-or-restart": restartArg, "try-reload-or-restart": restartArg,
 	"set-environment":    {min: 1, max: -1, usage: "Usage: slinitctl set-environment KEY=VALUE..."},
 	"import-environment": {max: -1},
 	"unset-environment":  {min: 1, max: -1, usage: "Usage: slinitctl unset-environment KEY..."}, "is-active": scriptSvcArg, "is-enabled": scriptSvcArg,
@@ -1216,6 +1241,11 @@ var commands = map[string]cmdArity{
 // positional arguments for command, or "" if the count is fine.
 // command must be in commands.
 func arityError(command string, args []string) string {
+	return arityErrorN(command, args, 0)
+}
+
+// arityErrorN is arityError with extra operands given after "--".
+func arityErrorN(command string, args []string, extra int) string {
 	a := commands[command]
 	if command == "signal" && len(args) > 0 && (args[0] == "-l" || args[0] == "--list") {
 		return "" // signal --list takes nothing else
@@ -1223,7 +1253,7 @@ func arityError(command string, args []string) string {
 	if command == "reset-failed" && slices.Contains(args, "--all") {
 		return "" // --all stands for the services
 	}
-	n := 0
+	n := extra
 	for i := 0; i < len(args); i++ {
 		known, valueNext := false, false
 		for _, o := range a.opts {

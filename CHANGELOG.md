@@ -74,9 +74,22 @@ verified with `git tag -v`.
   -- -odd`); a lone `-` (`activate-profile -`) is an argument as before.
   Every option the commands took keeps working where it worked,
   including the lifecycle flags after `start`/`stop`/`restart`/`wake`/
-  `release` and `-q`/`--no-block` after the systemctl verbs. **Compat:**
-  a script that passed an option slinitctl ignored now fails with
-  exit 2; drop the option.
+  `release` and `-q`/`--no-block` after the systemctl verbs, which the
+  lifecycle verbs now take too (`start -q x`, `stop --no-block x` were
+  refused as service names), as the restarting systemctl verbs take
+  `--no-wait`, `--pin` and `--force`. After `--` nothing is taken for a
+  flag: `stop -- --pin` stops a service called `--pin`.
+  systemctl's options that only shape its output are accepted and do
+  nothing: `--no-pager`, `--no-legend`, `--plain`, `--no-ask-password`,
+  `-l`/`--full` where the command has no such option, `-a`/`--all` after
+  the listing commands, and `--system` unless the instance is a user's.
+  **Compat:** these used to exit 0 and exit 2 now, because they choose
+  what systemctl acts on and slinitctl cannot honour them: `list`
+  (`list-units`) with `--type=`, `--state=` (the message points at
+  `list --failed`) or `--user`, and any other option that a command
+  which took no options ignored (`list`, `reload-all`, `start-all`,
+  `service-dirs`, `list-profiles` and the like). Drop the option, or
+  for `--user` put it before the command.
 
 ### Fixed
 

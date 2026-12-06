@@ -15,7 +15,7 @@ _slinitctl_command_flags() {
     case "$1" in
         catlog) echo "--clear" ;;
         clean) echo "--what" ;;
-        condrestart) echo "-q --quiet --no-block" ;;
+        condrestart) echo "-q --quiet --no-block --no-wait --pin -f --force" ;;
         edit) echo "--overlay --drop-in --full" ;;
         halt) echo "-c --cancel --status --fast --superfast -i --interactive -k --warn -m --message --firmware-setup --boot-loader-menu= --boot-loader-entry= --reboot-argument=" ;;
         is-active) echo "-q --quiet --no-block" ;;
@@ -30,10 +30,10 @@ _slinitctl_command_flags() {
         mask) echo "--now" ;;
         poweroff) echo "-c --cancel --status --fast --superfast -i --interactive -k --warn -m --message --firmware-setup --boot-loader-menu= --boot-loader-entry= --reboot-argument=" ;;
         reboot) echo "-c --cancel --status --fast --superfast -i --interactive -k --warn -m --message --firmware-setup --boot-loader-menu= --boot-loader-entry= --reboot-argument=" ;;
-        release) echo "--no-wait --pin -f --force --ignore-unstarted" ;;
-        reload-or-restart) echo "-q --quiet --no-block" ;;
+        release) echo "--no-wait --pin -f --force --ignore-unstarted -q --quiet --no-block" ;;
+        reload-or-restart) echo "-q --quiet --no-block --no-wait --pin -f --force" ;;
         reset-failed) echo "--all" ;;
-        restart) echo "--no-wait --pin -f --force --ignore-unstarted" ;;
+        restart) echo "--no-wait --pin -f --force --ignore-unstarted -q --quiet --no-block" ;;
         run) echo "--unit --description --type --wait --collect --slice --nice --setenv --run-as --uid --gid --working-directory -d --same-dir --on-active --on-calendar -p --property" ;;
         set-property) echo "--runtime" ;;
         show) echo "-p --property -P --value -l --long --full" ;;
@@ -41,15 +41,15 @@ _slinitctl_command_flags() {
         signal) echo "-l --list" ;;
         soft-reboot) echo "-c --cancel --status --fast --superfast -i --interactive -k --warn -m --message --firmware-setup --boot-loader-menu= --boot-loader-entry= --reboot-argument=" ;;
         softreboot) echo "-c --cancel --status --fast --superfast -i --interactive -k --warn -m --message --firmware-setup --boot-loader-menu= --boot-loader-entry= --reboot-argument=" ;;
-        start) echo "--no-wait --pin -f --force --ignore-unstarted" ;;
+        start) echo "--no-wait --pin -f --force --ignore-unstarted -q --quiet --no-block" ;;
         status) echo "-l --long --full" ;;
         status5) echo "-l --long --full" ;;
-        stop) echo "--no-wait --pin -f --force --ignore-unstarted" ;;
+        stop) echo "--no-wait --pin -f --force --ignore-unstarted -q --quiet --no-block" ;;
         suspend) echo "-i --ignore-inhibitors --no-coordination --using=" ;;
-        try-reload-or-restart) echo "-q --quiet --no-block" ;;
-        try-restart) echo "-q --quiet --no-block" ;;
+        try-reload-or-restart) echo "-q --quiet --no-block --no-wait --pin -f --force" ;;
+        try-restart) echo "-q --quiet --no-block --no-wait --pin -f --force" ;;
         unmask) echo "--now" ;;
-        wake) echo "--no-wait --pin -f --force --ignore-unstarted" ;;
+        wake) echo "--no-wait --pin -f --force --ignore-unstarted -q --quiet --no-block" ;;
     esac
     echo "--help"
 }

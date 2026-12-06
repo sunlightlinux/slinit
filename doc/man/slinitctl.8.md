@@ -52,8 +52,34 @@ and the option, reported before the daemon is contacted (since 4.15.0;
 before, it was taken as a service name, as in `status -n 5 web`, or
 ignored, as in `list --json`). **\--** ends the command's options: what
 follows it is an argument even when it starts with **-** (a service
-name may, as in dinit). A lone **-** is an argument, not an option.
+name may, as in dinit), and no flag is taken from it: `stop -- --pin`
+stops a service called *\--pin*. A command whose own options are read
+from all its arguments refuses a name after **\--** spelled as one of
+them (`status -- -l`). A lone **-** is an argument, not an option.
 **run**'s options also end at its command, whose own options follow.
+
+systemctl's options that only shape its output are accepted after any
+command but **run**, and do nothing (since 4.15.0): **\--no-pager**,
+**\--no-legend**, **\--plain**, **\--no-ask-password**, **-l** and
+**\--full** (where the command has no option of that name), **-a** and
+**\--all** after the listing commands (**list**, **list-timers**,
+**list-sockets**, **list-paths**, **list-unit-files**, **list5**), which
+show every loaded service or file already, and **\--system** when the
+instance spoken to is, or may be, the system one (a socket named by
+**-p** or the environment); after the command it chooses nothing, so
+with **-u**, or as a user without **-s**, it is refused. *command*
+**\--help** lists them. Options that choose what systemctl acts on
+stay usage errors, with a word on what to type: **\--type**,
+**\--state** (`list --failed` lists the failed services), **\--user**
+(before the command), **\--no-block** where slinitctl has
+**\--no-wait** instead.
+
+The commands that start or stop (**start**, **stop**, **restart**,
+**wake**, **release**) also take **-q**/**\--quiet** and
+**\--no-block** (**\--no-wait**) after the command, and the systemctl
+verbs that restart (**try-restart**, **condrestart**,
+**reload-or-restart**, **try-reload-or-restart**) also take
+**\--no-wait**, **\--pin** and **\--force**/**-f** (since 4.15.0).
 
 *command* **\--help**, *command* **-h**
 :   Print the command's synopsis, what it does and its own options, and

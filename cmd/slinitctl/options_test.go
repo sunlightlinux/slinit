@@ -20,55 +20,86 @@ func TestCheckOptions(t *testing.T) {
 		args []string
 		bad  string   // the option reported, "" when the call is fine
 		rest []string // the arguments passed on, when fine (nil: unchanged)
+		tail []string // the operands after --
 	}{
-		{"status", []string{"-n", "5", "web"}, "-n", nil},
-		{"status", []string{"--lines=5", "web"}, "--lines=5", nil},
-		{"list", []string{"--json"}, "--json", nil},
-		{"is-enabled", []string{"-d", "/x", "web"}, "-d", nil},
-		{"try-restart", []string{"--pin", "web"}, "--pin", nil},
-		{"signal", []string{"-9", "web"}, "-9", nil},
+		{"status", []string{"-n", "5", "web"}, "-n", nil, nil},
+		{"status", []string{"--lines=5", "web"}, "--lines=5", nil, nil},
+		{"list", []string{"--json"}, "--json", nil, nil},
+		{"is-enabled", []string{"-d", "/x", "web"}, "-d", nil, nil},
+		{"is-started", []string{"--pin", "web"}, "--pin", nil, nil},
+		{"signal", []string{"-9", "web"}, "-9", nil, nil},
 
-		{"list", []string{"--failed"}, "", nil},
-		{"status", []string{"-l", "web"}, "", nil},
-		{"start", []string{"--no-wait", "a", "--pin", "-f", "--ignore-unstarted"}, "", nil},
-		{"is-active", []string{"--quiet", "a"}, "", nil},
-		{"is-system-running", []string{"--wait", "-q"}, "", nil},
-		{"show", []string{"-p", "State", "-PMainPID", "--property=Type", "--value", "a"}, "", nil},
-		{"show", []string{"-p", "-weird", "a"}, "", nil}, // a value, not an option
-		{"clean", []string{"--what", "state", "--what=cache", "a"}, "", nil},
-		{"list-dependencies", []string{"--reverse", "--depth", "2", "-r", "--level=1", "a"}, "", nil},
-		{"shutdown", []string{"reboot", "+5", "-m", "-- back soon", "--fast"}, "", nil},
-		{"reboot", []string{"--boot-loader-entry=x", "--firmware-setup", "--reboot-argument=y", "--boot-loader-menu=5"}, "", nil},
-		{"suspend", []string{"--no-coordination", "--using=/bin/true", "-i", "mem"}, "", nil},
-		{"run", []string{"--unit=x", "-p", "a=b", "--nice", "-5", "sleep", "--bogus"}, "", nil},
-		{"run", []string{"--", "sleep", "-x"}, "", nil},
-		{"activate-profile", []string{"-"}, "", nil},
-		{"signal", []string{"-l"}, "", nil},
-		{"catlog", []string{"--clear", "a"}, "", nil},
-		{"edit", []string{"--overlay", "a"}, "", nil},
-		{"mask", []string{"--now", "a"}, "", nil}, // refused later, with its own message
-		{"reset-failed", []string{"--all"}, "", nil},
-		{"set-property", []string{"--runtime", "a", "MemoryMax=1G"}, "", nil},
+		{"list", []string{"--failed"}, "", nil, nil},
+		{"status", []string{"-l", "web"}, "", nil, nil},
+		{"start", []string{"--no-wait", "a", "--pin", "-f", "--ignore-unstarted"}, "", nil, nil},
+		{"is-active", []string{"--quiet", "a"}, "", nil, nil},
+		{"is-system-running", []string{"--wait", "-q"}, "", nil, nil},
+		{"show", []string{"-p", "State", "-PMainPID", "--property=Type", "--value", "a"}, "", nil, nil},
+		{"show", []string{"-p", "-weird", "a"}, "", nil, nil}, // a value, not an option
+		{"clean", []string{"--what", "state", "--what=cache", "a"}, "", nil, nil},
+		{"list-dependencies", []string{"--reverse", "--depth", "2", "-r", "--level=1", "a"}, "", nil, nil},
+		{"shutdown", []string{"reboot", "+5", "-m", "-- back soon", "--fast"}, "", nil, nil},
+		{"reboot", []string{"--boot-loader-entry=x", "--firmware-setup", "--reboot-argument=y", "--boot-loader-menu=5"}, "", nil, nil},
+		{"suspend", []string{"--no-coordination", "--using=/bin/true", "-i", "mem"}, "", nil, nil},
+		{"run", []string{"--unit=x", "-p", "a=b", "--nice", "-5", "sleep", "--bogus"}, "", nil, nil},
+		{"run", []string{"--", "sleep", "-x"}, "", nil, nil},
+		{"activate-profile", []string{"-"}, "", nil, nil},
+		{"signal", []string{"-l"}, "", nil, nil},
+		{"catlog", []string{"--clear", "a"}, "", nil, nil},
+		{"edit", []string{"--overlay", "a"}, "", nil, nil},
+		{"mask", []string{"--now", "a"}, "", nil, nil}, // refused later, with its own message
+		{"reset-failed", []string{"--all"}, "", nil, nil},
+		{"set-property", []string{"--runtime", "a", "MemoryMax=1G"}, "", nil, nil},
+
+		// systemctl's -q and --no-block on every verb that starts or
+		// stops, and restart's flags on the systemctl verbs that restart.
+		{"start", []string{"-q", "--no-block", "a"}, "", nil, nil},
+		{"stop", []string{"--quiet", "a"}, "", nil, nil},
+		{"try-restart", []string{"--pin", "--no-wait", "-f", "a"}, "", nil, nil},
+		{"try-restart", []string{"--ignore-unstarted", "a"}, "--ignore-unstarted", nil, nil},
+
+		// systemctl's presentation options: accepted, taken out.
+		{"list", []string{"--no-pager", "--no-legend", "--plain", "-a", "--all", "--full", "-l"}, "", []string{}, nil},
+		{"reload-all", []string{"--system", "--no-ask-password"}, "", []string{}, nil},
+		{"start", []string{"--no-pager", "a"}, "", []string{"a"}, nil},
+		{"status", []string{"--no-pager", "-l", "a"}, "", []string{"-l", "a"}, nil}, // -l is status's own
+		{"edit", []string{"--full", "a"}, "", nil, nil},                             // --full is edit's own
+		{"reset-failed", []string{"--all"}, "", nil, nil},                           // --all is its own
+		{"signal", []string{"-l"}, "", nil, nil},
+		{"status", []string{"-a", "a"}, "-a", nil, nil},                  // --all is for the lists only
+		{"list-dependencies", []string{"--all", "a"}, "--all", nil, nil}, // systemctl's means more
+		{"run", []string{"--no-pager", "sh"}, "--no-pager", nil, nil},    // systemd-run's options
+
+		// What changes what systemctl selects stays refused.
+		{"list", []string{"--type=service"}, "--type=service", nil, nil},
+		{"list", []string{"--state=failed"}, "--state=failed", nil, nil},
+		{"list", []string{"--user"}, "--user", nil, nil},
+		{"enable", []string{"--no-block", "a"}, "--no-block", nil, nil},
 
 		// -- ends the options and is not passed on, except to run, whose
-		// own parser takes it as the start of the command.
-		{"stop", []string{"--", "-odd"}, "", []string{"-odd"}},
-		{"stop", []string{"--pin", "--", "-odd"}, "", []string{"--pin", "-odd"}},
-		{"run", []string{"--wait", "--", "sh"}, "", []string{"--wait", "--", "sh"}},
-		{"run", []string{"--bogus", "sh"}, "--bogus", nil},
+		// own parser takes it as the start of the command; what follows
+		// is operands, kept apart so no flag stripping sees them.
+		{"stop", []string{"--", "-odd"}, "", []string{}, []string{"-odd"}},
+		{"stop", []string{"--pin", "--", "--pin"}, "", []string{"--pin"}, []string{"--pin"}},
+		{"run", []string{"--wait", "--", "sh"}, "", []string{"--wait", "--", "sh"}, nil},
+		{"run", []string{"--bogus", "sh"}, "--bogus", nil, nil},
 	} {
-		rest, help, err := checkOptions(c.verb, c.verb, c.args)
-		if help {
+		v, err := checkOptions(c.verb, c.verb, c.args)
+		if v.help {
 			t.Errorf("%s %q: asked for help", c.verb, c.args)
 			continue
 		}
 		if c.bad == "" {
+			want := c.rest
+			if want == nil {
+				want = c.args
+			}
 			if err != nil {
 				t.Errorf("%s %q: %v", c.verb, c.args, err)
-			} else if want := c.rest; want != nil && !slices.Equal(rest, want) {
-				t.Errorf("%s %q: passed on %q, want %q", c.verb, c.args, rest, want)
-			} else if want == nil && !slices.Equal(rest, c.args) {
-				t.Errorf("%s %q: passed on %q, want them unchanged", c.verb, c.args, rest)
+			} else if !slices.Equal(v.args, want) && !(len(v.args) == 0 && len(want) == 0) {
+				t.Errorf("%s %q: passed on %q, want %q", c.verb, c.args, v.args, want)
+			} else if !slices.Equal(v.tail, c.tail) {
+				t.Errorf("%s %q: operands after -- %q, want %q", c.verb, c.args, v.tail, c.tail)
 			}
 			continue
 		}
@@ -79,6 +110,49 @@ func TestCheckOptions(t *testing.T) {
 		if !strings.Contains(err.Error(), c.verb+": unknown option "+c.bad) {
 			t.Errorf("%s %q: %q does not name the verb and %s", c.verb, c.args, err, c.bad)
 		}
+	}
+}
+
+// A refusal a systemctl user meets says what slinitctl spells instead.
+func TestOptionHints(t *testing.T) {
+	for _, c := range []struct {
+		verb string
+		args []string
+		hint string
+	}{
+		{"list", []string{"--state=failed"}, "list --failed"},
+		{"list-units", []string{"--type=service"}, "leave it out"},
+		{"enable", []string{"--no-block", "a"}, "--no-wait"},
+		{"list", []string{"--user"}, "before the command"},
+	} {
+		cmd, args := systemctlAlias(c.verb, c.args)
+		_, err := checkOptions(cmd, c.verb, args)
+		if err == nil || !strings.Contains(err.Error(), c.hint) {
+			t.Errorf("%s %q: %v, want a hint with %q", c.verb, c.args, err, c.hint)
+		}
+	}
+}
+
+// After --, a name that looks like a flag is a name: stop -- --pin
+// stops a service called --pin and pins nothing; a verb whose own
+// parser would still read it as its option refuses it.
+func TestTailIsNotStripped(t *testing.T) {
+	v, err := checkOptions("stop", "stop", []string{"--", "--pin"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rest, _, pin, _, _ := stripLifecycleFlags(v.args)
+	if pin || len(rest) != 0 || !slices.Equal(v.tail, []string{"--pin"}) {
+		t.Errorf("stop -- --pin: pin=%v rest=%q tail=%q", pin, rest, v.tail)
+	}
+	if msg := arityErrorN("stop", v.args, len(v.tail)); msg != "" {
+		t.Errorf("stop -- --pin: %s", msg)
+	}
+	if c := tailConflict("stop", v.tail); c != "" {
+		t.Errorf("stop: conflict %q", c)
+	}
+	if c := tailConflict("status", []string{"-l"}); c != "-l" {
+		t.Errorf("status -- -l: conflict %q, want -l", c)
 	}
 }
 
@@ -97,8 +171,8 @@ func TestCheckOptionsHelp(t *testing.T) {
 		{"stop", []string{"--", "--help"}, false},
 		{"shutdown", []string{"-m", "-h"}, false},
 	} {
-		_, help, _ := checkOptions(c.verb, c.verb, c.args)
-		if help != c.help {
+		v, _ := checkOptions(c.verb, c.verb, c.args)
+		if help := v.help; help != c.help {
 			t.Errorf("%s %q: help = %v, want %v", c.verb, c.args, help, c.help)
 		}
 	}
@@ -128,6 +202,27 @@ func TestEveryCommandHasHelp(t *testing.T) {
 				if !strings.Contains(out, n) {
 					t.Errorf("%s --help does not list %s", verb, n)
 				}
+			}
+		}
+	}
+}
+
+// The no-ops are listed, on one line, and never offered as completions.
+func TestNoOpsInHelpNotInCompletions(t *testing.T) {
+	var buf bytes.Buffer
+	printCommandHelp(&buf, "list")
+	if !strings.Contains(buf.String(), "Accepted for systemctl compatibility, no effect: --no-pager") {
+		t.Errorf("list --help:\n%s", buf.String())
+	}
+	buf.Reset()
+	printCommandHelp(&buf, "status")
+	if strings.Contains(buf.String(), "no effect: --no-pager, --no-legend, --plain, --no-ask-password, -l") {
+		t.Errorf("status --help lists its own -l as a no-op:\n%s", buf.String())
+	}
+	for _, sh := range []string{"bash", "zsh", "fish"} {
+		for _, n := range []string{"no-pager", "no-legend", "no-ask-password"} {
+			if strings.Contains(completionScript(sh), n) {
+				t.Errorf("%s completion offers %s", sh, n)
 			}
 		}
 	}
@@ -182,6 +277,12 @@ func TestUnknownOptionExitStatus(t *testing.T) {
 		{[]string{"-p", sock, "status", "--help"}, 0, "Usage: slinitctl status", ""},
 		{[]string{"-p", sock, "list-dependencies", "-h"}, 0, "--reverse", ""},
 		{[]string{"-p", sock, "stop", "--", "-odd"}, 1, "", "Failed to connect"},
+		{[]string{"-p", sock, "list", "--no-pager", "-a"}, 1, "", "Failed to connect"},
+		// --system after the command: fine for a socket that may be the
+		// system's, refused for the user instance -u chose.
+		{[]string{"-p", sock, "daemon-reload", "--system"}, 1, "", "Failed to connect"},
+		{[]string{"-u", "-p", sock, "daemon-reload", "--system"}, 2, "", "put --system before the command"},
+		{[]string{"-p", sock, "status", "--", "-l"}, 2, "", "would still be read as status's option"},
 	} {
 		var stdout, stderr bytes.Buffer
 		cmd := exec.Command(bin, c.args...)

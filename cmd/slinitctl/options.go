@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -55,30 +56,116 @@ func (o cmdOpt) synopsis() string {
 // (activate-profile - clears the profile).
 func isOption(a string) bool { return len(a) > 1 && a[0] == '-' }
 
+// verbArgs is a command's arguments once checkOptions has read them.
+type verbArgs struct {
+	// args are the arguments before "--", the systemctl no-ops taken
+	// out. For run, which reads "--" itself, all of them, "--" kept.
+	args []string
+	// tail are the arguments after "--": operands, whatever they look
+	// like, which no flag stripping may see.
+	tail []string
+	help bool // --help or -h: print the command's help
+	// system: --system was given after the command, accepted when the
+	// instance spoken to is the system one (main decides).
+	system bool
+}
+
+// systemctlNoOps are systemctl options that only shape its output, or
+// ask for what slinit does anyway. Typed by habit after any command,
+// they are accepted and do nothing, unless the command has an option of
+// the same spelling, which wins. They are listed in VERB --help on one
+// line and not offered by the completions.
+var systemctlNoOps = []cmdOpt{
+	{names: "--no-pager", help: "slinitctl never pages"},
+	{names: "--no-legend", help: "accepted"},
+	{names: "--plain", help: "accepted"},
+	{names: "--no-ask-password", help: "slinitctl never asks for one"},
+	{names: "-l, --full", help: "slinitctl does not shorten lines"},
+	{names: "-a, --all", help: "the list shows every loaded service already"},
+	{names: "--system", help: "when the instance spoken to is the system one"},
+}
+
+// allListVerbs are the commands whose listing already shows what
+// systemctl's -a/--all adds (inactive units): every one loaded, or
+// every file. Elsewhere --all means something else, or nothing.
+var allListVerbs = map[string]bool{
+	"list": true, "ls": true, "list5": true, "list-timers": true,
+	"list-sockets": true, "list-paths": true, "list-unit-files": true,
+}
+
+// noOpsFor are the systemctl no-ops command accepts: none for run,
+// whose options are systemd-run's, and none that the command has as an
+// option of its own (status -l, signal -l, edit --full, reset-failed
+// --all).
+func noOpsFor(command string) []cmdOpt {
+	if command == "run" {
+		return nil
+	}
+	var out []cmdOpt
+	for _, o := range systemctlNoOps {
+		if o.names == "-a, --all" && !allListVerbs[command] {
+			continue
+		}
+		var names []string
+		for _, n := range o.spellings() {
+			if !slices.ContainsFunc(commands[command].opts, func(c cmdOpt) bool { return slices.Contains(c.spellings(), n) }) {
+				names = append(names, n)
+			}
+		}
+		if len(names) > 0 {
+			o.names = strings.Join(names, ", ")
+			out = append(out, o)
+		}
+	}
+	return out
+}
+
+// optionHint is said after an option slinitctl refuses where a script
+// written for systemctl meets it: what to type instead.
+func optionHint(command, opt string) string {
+	name, _, _ := strings.Cut(opt, "=")
+	switch {
+	case name == "--state" && (command == "list" || command == "ls"):
+		return "; for the failed services, slinitctl list --failed"
+	case name == "--type" || name == "-t":
+		return "; every slinit unit is a service: leave it out"
+	case name == "--no-block":
+		return "; slinitctl's is --no-wait, before the command"
+	case name == "--user":
+		return "; it chooses the instance: put it before the command"
+	}
+	return ""
+}
+
 // checkOptions walks a command's arguments before anything is sent to
 // the daemon. An argument that looks like an option and is not one the
 // command takes is a usage error naming typed (the verb as typed, so a
 // systemctl alias is named as such); --help, and -h, ask for the
-// command's help. "--" ends the options: the arguments after it are
-// operands even when they start with '-'. It is dropped from what is
-// passed on, except for run, which reads it itself; run's options also
+// command's help. "--" ends the options: what follows is operands even
+// when they start with '-'. run reads "--" itself, and its options also
 // end at its command, whose own options they are.
 //
 // Service names may start with '-' (config.ValidateServiceName allows
 // it, as dinit's does); such a name is reached after "--".
-func checkOptions(command, typed string, args []string) (rest []string, help bool, err error) {
+func checkOptions(command, typed string, args []string) (verbArgs, error) {
 	a := commands[command]
+	noOps := noOpsFor(command)
+	var v verbArgs
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		if arg == "--" {
 			if command == "run" {
-				return args, false, nil
+				v.args = append(v.args, args[i:]...)
+				return v, nil
 			}
-			return append(args[:i:i], args[i+1:]...), false, nil
+			v.tail = append([]string{}, args[i+1:]...)
+			return v, nil
 		}
 		if !isOption(arg) {
+			v.args = append(v.args, arg)
 			if command == "run" {
-				break
+				v.args = append(v.args, args[i+1:]...)
+				return v, nil
 			}
 			continue
 		}
@@ -88,17 +175,49 @@ func checkOptions(command, typed string, args []string) (rest []string, help boo
 				break
 			}
 		}
+		noOp := false
+		for _, o := range noOps {
+			if ok, _ := o.matches(arg); ok {
+				noOp = true
+			}
+		}
 		switch {
 		case known && valueNext:
-			i++
+			v.args = append(v.args, arg)
+			if i+1 < len(args) {
+				i++
+				v.args = append(v.args, args[i])
+			}
 		case known:
+			v.args = append(v.args, arg)
+		case noOp:
+			v.system = v.system || arg == "--system"
 		case arg == "--help" || arg == "-h":
-			return nil, true, nil
+			return verbArgs{help: true}, nil
 		default:
-			return nil, false, fmt.Errorf("%s: unknown option %s (see slinitctl %s --help)", typed, arg, typed)
+			return verbArgs{}, fmt.Errorf("%s: unknown option %s%s (see slinitctl %s --help)",
+				typed, arg, optionHint(command, arg), typed)
 		}
 	}
-	return args, false, nil
+	return v, nil
+}
+
+// tailConflict is an operand after "--" that command's own parser,
+// which reads all its arguments, would still take for its option: ""
+// when there is none. The lifecycle and systemctl verbs' flags are set
+// aside before "--" only, so they have none.
+func tailConflict(command string, tail []string) string {
+	if lifecycleVerbs[command] || scriptVerbs[command] {
+		return ""
+	}
+	for _, t := range tail {
+		for _, o := range commands[command].opts {
+			if ok, _ := o.matches(t); ok {
+				return t
+			}
+		}
+	}
+	return ""
 }
 
 // usageEntry is one line of --help's command list: a synopsis and what
@@ -215,6 +334,13 @@ func printCommandHelp(w io.Writer, verb string) {
 	if opts := commands[verb].opts; len(opts) > 0 {
 		fmt.Fprintln(w, "\nOptions:")
 		printOpts(w, opts)
+	}
+	if noOps := noOpsFor(verb); len(noOps) > 0 {
+		var names []string
+		for _, o := range noOps {
+			names = append(names, o.spellings()...)
+		}
+		fmt.Fprintf(w, "\nAccepted for systemctl compatibility, no effect: %s\n", strings.Join(names, ", "))
 	}
 	fmt.Fprintln(w, "\nThe global options are listed by slinitctl --help.")
 }
