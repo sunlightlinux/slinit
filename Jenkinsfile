@@ -55,7 +55,7 @@ pipeline {
                 // What the tests inherit from the agent, for the log:
                 // the processors, the limit on processes and threads of
                 // the user, and the signals ignored and blocked.
-                sh 'nproc && ulimit -u && ulimit -Hu && grep -E "^Sig(Ign|Blk)" /proc/self/status'
+                sh 'nproc && grep "^Max processes" /proc/self/limits && grep -E "^Sig(Ign|Blk)" /proc/self/status'
             }
         }
 
