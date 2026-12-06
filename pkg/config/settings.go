@@ -91,6 +91,7 @@ var KnownSettings = map[string]OperatorType{
 	"no-boot-marker":             OpEquals,
 	"normal-exit":                OpEquals | OpPlusEqual,
 	"restart-force-exit-status":  OpEquals | OpPlusEqual,
+	"success-exit-status":        OpEquals | OpPlusEqual,
 	"stop-timeout":               OpEquals,
 	"start-delay":                OpEquals,
 	"start-when-idle":            OpEquals,

@@ -84,16 +84,22 @@ func TestSystemdLifecycleMappings(t *testing.T) {
 			}},
 		{name: "prevent keeps 0", unit: "RestartPreventExitStatus=0", want: []string{"normal-exit = 0"}},
 		{name: "success", unit: "SuccessExitStatus=0 143 INVALIDARGUMENT TERM",
-			want: []string{"normal-exit = 143 2 SIGTERM"}, warn: []string{"NOTE", "SuccessExitStatus=", "restart = yes"}},
-		{name: "success 0 only", unit: "SuccessExitStatus=SUCCESS", none: []string{"normal-exit"}},
+			want: []string{"success-exit-status = 143 2 SIGTERM"}, none: []string{"normal-exit"},
+			check: func(d *ServiceDescription) error {
+				if !slices.Equal(d.SuccessExitCodes, []int{143, 2}) || !slices.Equal(d.SuccessExitSignals, []syscall.Signal{syscall.SIGTERM}) {
+					return fmt.Errorf("success-exit-status = %v %v", d.SuccessExitCodes, d.SuccessExitSignals)
+				}
+				return nil
+			}},
+		{name: "success 0 only", unit: "SuccessExitStatus=SUCCESS", none: []string{"normal-exit", "success-exit-status"}},
 		{name: "success reset", unit: "SuccessExitStatus=1\nSuccessExitStatus=\nSuccessExitStatus=2",
-			want: []string{"normal-exit = 2"}},
-		{name: "success and prevent accumulate", unit: "SuccessExitStatus=1\nRestartPreventExitStatus=5",
-			want: []string{"normal-exit = 5 1"}},
+			want: []string{"success-exit-status = 2"}},
+		{name: "success and prevent kept apart", unit: "SuccessExitStatus=1\nRestartPreventExitStatus=5",
+			want: []string{"normal-exit = 5", "success-exit-status = 1"}},
 		{name: "bad words dropped, rest kept", unit: "SuccessExitStatus=3 BOGUS 300 sigterm",
-			want: []string{"normal-exit = 3"}, warn: []string{"WARN", "BOGUS", "left out"}},
+			want: []string{"success-exit-status = 3"}, warn: []string{"WARN", "BOGUS", "left out"}},
 		{name: "realtime signal", unit: "SuccessExitStatus=RTMIN+2",
-			none: []string{"normal-exit"}, warn: []string{"WARN", "realtime"}},
+			none: []string{"normal-exit", "success-exit-status"}, warn: []string{"WARN", "realtime", "success-exit-status cannot name"}},
 		{name: "force", unit: "RestartForceExitStatus=7 SIGHUP",
 			want: []string{"restart-force-exit-status = 7"}, warn: []string{"WARN", "SIGHUP", "exit codes only"},
 			check: func(d *ServiceDescription) error {
@@ -360,41 +366,38 @@ func TestSystemdLifecycleTables(t *testing.T) {
 	}
 }
 
-// The two exit status lists are kept apart: an empty assignment of one
-// left the other's values out of normal-exit.
+// The two exit status lists are kept apart, each in its own setting: an
+// empty assignment of one resets that one only.
 func TestSystemdExitListsOrder(t *testing.T) {
 	sdOrders(t, "RestartPreventExitStatus=42\nRestartPreventExitStatus=", "SuccessExitStatus=143", func(t *testing.T, r sdOrderResult) {
-		sdWant(t, r, "normal-exit", "143")
-		sdWarn(t, r, "NOTE", "SuccessExitStatus=143")
+		sdWant(t, r, "success-exit-status", "143")
+		if got := exLines(r.out, "normal-exit"); len(got) != 0 {
+			t.Errorf("%s: normal-exit = %q after its reset", r.how, got)
+		}
 	})
 	sdOrders(t, "SuccessExitStatus=143\nSuccessExitStatus=", "RestartPreventExitStatus=42", func(t *testing.T, r sdOrderResult) {
 		sdWant(t, r, "normal-exit", "42")
-		if exHas(r.warns, "NOTE", "SuccessExitStatus=") || exHas(r.warns, "WARN", "SuccessExitStatus=") {
-			t.Errorf("%s: a note for a reset SuccessExitStatus=: %v", r.how, r.warns)
+		if got := exLines(r.out, "success-exit-status"); len(got) != 0 {
+			t.Errorf("%s: success-exit-status = %q after its reset", r.how, got)
 		}
 	})
 	sdOrders(t, "SuccessExitStatus=143 SIGTERM", "RestartPreventExitStatus=143 7", func(t *testing.T, r sdOrderResult) {
-		if got := exLines(r.out, "normal-exit"); len(got) != 1 || len(strings.Fields(got[0])) != 3 {
-			t.Errorf("%s: normal-exit = %q, want 7, 143 and SIGTERM once each", r.how, got)
-		}
+		sdWant(t, r, "normal-exit", "143 7")
+		sdWant(t, r, "success-exit-status", "143 SIGTERM")
 	})
 }
 
-// SuccessExitStatus= beside an action or a restart that sees the exit
-// as a failure is a WARN, wherever the other line is.
-func TestSystemdSuccessExitStatusWarns(t *testing.T) {
-	sdOrders(t, "SuccessExitStatus=143", "FailureAction=reboot", func(t *testing.T, r sdOrderResult) {
-		sdWarn(t, r, "WARN", "SuccessExitStatus=143", "failure-action = reboot")
-	})
-	sdOrders(t, "SuccessExitStatus=143", "Restart=always", func(t *testing.T, r sdOrderResult) {
-		sdWarn(t, r, "WARN", "SuccessExitStatus=143", "restart = yes")
-	})
-	sdOrders(t, "SuccessExitStatus=143", "Restart=on-failure", func(t *testing.T, r sdOrderResult) {
-		sdWarn(t, r, "NOTE", "SuccessExitStatus=143")
-		if exHas(r.warns, "WARN", "SuccessExitStatus=") {
-			t.Errorf("%s: WARN for on-failure: %v", r.how, r.warns)
-		}
-	})
+// SuccessExitStatus= is carried whole now: no note says it falls short,
+// beside an action or a restart setting or not.
+func TestSystemdSuccessExitStatusCarried(t *testing.T) {
+	for _, other := range []string{"FailureAction=reboot", "Restart=always", "Restart=on-failure", "SuccessAction=poweroff"} {
+		sdOrders(t, "SuccessExitStatus=143", other, func(t *testing.T, r sdOrderResult) {
+			sdWant(t, r, "success-exit-status", "143")
+			if exHas(r.warns, "NOTE", "SuccessExitStatus=") || exHas(r.warns, "WARN", "SuccessExitStatus=") {
+				t.Errorf("%s: SuccessExitStatus= still reported short: %v", r.how, r.warns)
+			}
+		})
+	}
 }
 
 // RuntimeMaxSec= is ignored on a oneshot in systemd, wherever Type= is;

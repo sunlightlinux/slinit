@@ -132,6 +132,7 @@ var provenanceTable = []Feature{
 	{Name: "restart-delay-step", Kind: KindDirective, Source: SourceSystemd, Category: CatLifecycle, Notes: "linear backoff: the delay grows by this much per consecutive restart, up to restart-delay-cap"},
 	{Name: "restart-randomized-delay", Kind: KindDirective, Source: SourceSystemd, Category: CatLifecycle, Notes: "systemd RestartRandomizedDelaySec"},
 	{Name: "restart-force-exit-status", Kind: KindDirective, Source: SourceSystemd, Category: CatLifecycle, Notes: "systemd RestartForceExitStatus analog"},
+	{Name: "success-exit-status", Kind: KindDirective, Source: SourceSystemd, Category: CatLifecycle, Notes: "systemd SuccessExitStatus analog: listed exits count as clean"},
 	{Name: "restart-mode", Kind: KindDirective, Source: SourceSystemd, Category: CatLifecycle},
 	{Name: "restart-kill-signal", Kind: KindDirective, Source: SourceDinit, Category: CatLifecycle},
 	{Name: "normal-exit", Kind: KindDirective, Source: SourceUpstart, Category: CatLifecycle, Notes: "exit codes considered clean (no restart)"},

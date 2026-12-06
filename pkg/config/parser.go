@@ -215,7 +215,12 @@ type ServiceDescription struct {
 	// a code in both wins the force interpretation.
 	RestartForceExitCodes []int
 	NormalExitSignals     []syscall.Signal
-	Flags                 service.ServiceFlags
+	// success-exit-status (systemd SuccessExitStatus=): exit codes and
+	// signals that count as a clean exit, as exit code 0 does.
+	SuccessExitCodes   []int
+	SuccessExitSignals []syscall.Signal
+
+	Flags service.ServiceFlags
 
 	// failure-conditions: when a stop after starting counts as failed.
 	FailureConditions service.FailureConditions
@@ -2317,6 +2322,20 @@ func applySetting(desc *ServiceDescription, setting, value string, op OperatorTy
 		} else { // OpPlusEqual
 			desc.NormalExitCodes = append(desc.NormalExitCodes, codes...)
 			desc.NormalExitSignals = append(desc.NormalExitSignals, sigs...)
+		}
+	case "success-exit-status":
+		// normal-exit's grammar: bare numbers are exit codes, signals
+		// are named.
+		codes, sigs, err := parseNormalExit(value)
+		if err != nil {
+			return fmt.Errorf("success-exit-status: %w", err)
+		}
+		if op == OpEquals {
+			desc.SuccessExitCodes = codes
+			desc.SuccessExitSignals = sigs
+		} else {
+			desc.SuccessExitCodes = append(desc.SuccessExitCodes, codes...)
+			desc.SuccessExitSignals = append(desc.SuccessExitSignals, sigs...)
 		}
 	case "restart-force-exit-status":
 		// Same numeric grammar as normal-exit but signal-name tokens

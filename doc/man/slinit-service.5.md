@@ -950,7 +950,8 @@ error. Repeat the line for several targets.
     a job killed by SIGTERM has not finished its work, and a vanished
     process — a **bgprocess** daemon seen to be gone without a status —
     carries no exit code at all and so ends the cycle rather than
-    looping on an unknown.
+    looping on an unknown. A code or signal **success-exit-status**
+    lists counts as exit code 0 here too (since 4.15.0).
 
     **normal-exit** still shadows every mode, and
     **restart-force-exit-status** still overrides all of them.
@@ -1031,6 +1032,46 @@ error. Repeat the line for several targets.
     declares as success. With **restart**=*yes* there are no
     built-in suppressions, so **normal-exit** is the only way to
     tell slinit "this exit is OK".
+
+    **normal-exit** only keeps the service from being restarted: the
+    exit is still a failure for **failure-action**, **on-failure**,
+    a scripted start and **slinitctl is-failed**. For an exit that is
+    a success everywhere, use **success-exit-status**.
+
+**success-exit-status**=*STATUS*|*SIGNAL*... (since 4.15.0)
+:   Exit codes and signals that count as a clean exit, as exit code 0
+    does — systemd's *SuccessExitStatus=*. Same grammar as
+    **normal-exit**: decimal exit codes 0–255 and named signals, **+=**
+    extends the list, an empty value clears it. Exit code 0 is always
+    clean.
+
+    A listed exit is clean wherever slinit asks: **restart** =
+    *on-failure* does not restart after it, *on-success* does (a listed
+    signal included), *yes* restarts as after any exit;
+    **failure-action** and **on-failure** do not fire, **success-action**
+    and **on-success** do; **chain-to** follows it; **slinitctl
+    is-failed** says no (the status shown is still the real one, *exit
+    code 143*); **file-descriptor-store-preserve** = *on-success* keeps
+    the store. A **scripted** service's **command** that ends with a
+    listed status has started, and a **bgprocess** launcher has
+    launched its daemon.
+
+    As in systemd, the list covers the commands that run beside the
+    main process as well: **pre-start-command** (a listed status does
+    not fail the start), **post-start-command**, **stop-command**,
+    **finish-command** and **reload-command**. A command its timeout
+    ended has failed whatever signal ended it. Not covered:
+    **exec-condition**, whose exit codes have their own meaning
+    (1–254 skip the start, 255 fails it), **pre-stop-hook**,
+    **control-command-**\*, **ready-check-command** and health checks.
+    **smooth-recovery** never asked whether an exit was clean, and
+    still does not.
+
+    It is not **normal-exit**, which keeps the service from restarting
+    and nothing else; a status may be in both. **restart-force-exit-status**
+    still forces a restart after a code it lists.
+
+        success-exit-status = 143 SIGTERM   # a JVM stopped by TERM
 
 **stop-timeout**=*duration*
 :   How long to wait between **term-signal** and SIGKILL. Default *10*

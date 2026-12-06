@@ -2224,6 +2224,7 @@ func (s *ProcessService) bringUpCheckedLocked() bool {
 	if len(s.preStartCommand) > 0 || s.envGenerator != "" {
 		argv := s.preStartCommand
 		cred := s.hookCredential(s.privHooks.PreStart)
+		success := s.SuccessExit()
 		s.startStateHookLocked(hookPreStart,
 			func(ctx context.Context) func() error {
 				return func() error {
@@ -2231,7 +2232,7 @@ func (s *ProcessService) bringUpCheckedLocked() bool {
 					if len(argv) == 0 || ctx.Err() != nil {
 						return ctx.Err()
 					}
-					return s.runHookCommandCtx(ctx, argv, "pre-start-command", cred)
+					return s.runHookCommandCtx(ctx, argv, "pre-start-command", cred, success)
 				}
 			},
 			s.preStartDoneLocked)
@@ -2335,6 +2336,7 @@ func (s *ProcessService) launchPostStartCommand() {
 	// reload may replace the command while this run is under way.
 	argv := s.postStartCommand
 	cred := s.hookCredential(s.privHooks.PostStart)
+	success := s.SuccessExit()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	s.postStartMu.Lock()
@@ -2343,7 +2345,7 @@ func (s *ProcessService) launchPostStartCommand() {
 	go func() {
 		defer close(done)
 		defer cancel()
-		err := s.runHookCommandCtx(ctx, argv, "post-start-command", cred)
+		err := s.runHookCommandCtx(ctx, argv, "post-start-command", cred, success)
 		switch {
 		case err == nil:
 		case ctx.Err() != nil:
@@ -2373,18 +2375,22 @@ func (s *ProcessService) cancelPostStart(wait bool) {
 
 // runHookCommand executes a one-shot hook (pre-start-command,
 // post-start-command) using the same working-dir / env / timeout as
-// finish-command. Synchronous; returns the exec.Cmd error.
+// finish-command. Synchronous; returns the exec.Cmd error, or nil for an
+// exit success-exit-status lists: systemd's applies to ExecStartPre= and
+// ExecStartPost= as to the main process.
 //
 // cred is hookCredential's: the service's run-as user and groups, as
 // systemd runs ExecStartPre= and ExecStartPost= as User=, or nil for
 // root (a "+" command, or no run-as). Until 4.0.3 both hooks always ran
 // as root.
 func (s *ProcessService) runHookCommand(cmd []string, label string, cred *syscall.Credential) error {
-	return s.runHookCommandCtx(context.Background(), cmd, label, cred)
+	return s.runHookCommandCtx(context.Background(), cmd, label, cred, s.SuccessExit())
 }
 
-// runHookCommandCtx is runHookCommand ended early by parent.
-func (s *ProcessService) runHookCommandCtx(parent context.Context, cmd []string, label string, cred *syscall.Credential) error {
+// runHookCommandCtx is runHookCommand ended early by parent. success is
+// the service's success-exit-status, read by the caller under queueMu.
+func (s *ProcessService) runHookCommandCtx(parent context.Context, cmd []string, label string,
+	cred *syscall.Credential, success SuccessExitStatus) error {
 	if len(cmd) == 0 {
 		return nil
 	}
@@ -2396,7 +2402,12 @@ func (s *ProcessService) runHookCommandCtx(parent context.Context, cmd []string,
 	c.Dir = s.workingDir
 	c.Env = s.hookCmdEnv()
 	s.services.logger.Info("Service '%s': running %s", s.serviceName, label)
-	return annotateHookTimeout(process.RunAdhoc(c), ctx, timeout)
+	err := annotateHookTimeout(process.RunAdhoc(c), ctx, timeout)
+	if err != nil && success.CleanRun(ctx, err) {
+		s.services.logger.Info("Service '%s': %s: %v (success-exit-status)", s.serviceName, label, err)
+		return nil
+	}
+	return err
 }
 
 // effectiveHookTimeout returns the configured hook-timeout, or the
@@ -2705,9 +2716,11 @@ func (s *ProcessService) execStopCommand() bool {
 		}
 
 		var exit process.ChildExit
+		timedOut := false
 		select {
 		case exit = <-exitCh:
 		case <-timeoutCh:
+			timedOut = true
 			s.services.queueMu.Lock()
 			pid := s.stopPID
 			s.services.queueMu.Unlock()
@@ -2728,6 +2741,7 @@ func (s *ProcessService) execStopCommand() bool {
 		mainGone := s.mainGoneDuringStop
 		mainPID := s.pid
 		mainTarget := s.mainTarget()
+		success := s.SuccessExit()
 		if mainGone {
 			// The main process already exited while this command was
 			// running, so its exit could not complete the stop. Do it
@@ -2740,7 +2754,9 @@ func (s *ProcessService) execStopCommand() bool {
 		}
 		s.services.queueMu.Unlock()
 
-		if exit.Exited() && exit.Status.ExitStatus() == 0 {
+		// success-exit-status covers the stop-command, as systemd's
+		// covers ExecStop=; one the stop-timeout killed failed.
+		if !timedOut && success.CleanChild(exit) {
 			s.services.logger.Info("Service '%s': stop-command completed successfully",
 				s.serviceName)
 		} else {
@@ -4229,8 +4245,17 @@ func (s *ProcessService) dispatchAfterExitLocked(state ServiceState, exit proces
 	case StateStarted:
 		// Unexpected termination. Only log non-clean exits (match dinit
 		// did_exit_clean semantics): a clean exit (code 0) from a
-		// restart=true service is normal turnover, not an error.
-		if exit.Exited() {
+		// restart=true service is normal turnover, not an error. Nor is
+		// one success-exit-status lists, which is noted instead.
+		if s.isCleanChildExit(exit) {
+			if exit.Exited() && exit.Status.ExitStatus() != 0 {
+				s.services.logger.Info("Service '%s': process exited with code %d (success-exit-status)",
+					s.serviceName, exit.Status.ExitStatus())
+			} else if exit.Signaled() {
+				s.services.logger.Info("Service '%s': process killed by %s (success-exit-status)",
+					s.serviceName, signalName(exit.Status.Signal()))
+			}
+		} else if exit.Exited() {
 			if code := exit.Status.ExitStatus(); code != 0 {
 				s.services.logger.Error("Service '%s': process exited with code %d",
 					s.serviceName, code)
@@ -4246,7 +4271,7 @@ func (s *ProcessService) dispatchAfterExitLocked(state ServiceState, exit proces
 		if s.socketOnDemand {
 			// On-demand: the process ending is not the service ending.
 			// Its sockets stay open; the next client launches it again.
-			s.demandLastClean = exit.Exited() && exit.Status.ExitStatus() == 0
+			s.demandLastClean = s.isCleanChildExit(exit)
 			s.rearmOnDemandLocked()
 			s.services.processQueuesLocked()
 			return
@@ -4643,12 +4668,14 @@ func (s *ProcessService) prepareFinishCommand(parent context.Context, exit proce
 	if !s.privHooks.Finish {
 		s.applyRunAs(cmd)
 	}
+	// systemd's SuccessExitStatus= covers ExecStopPost= too.
+	success := s.SuccessExit()
 
 	return func() error {
 		defer cancel()
 		s.services.logger.Info("Service '%s': running finish-command", s.serviceName)
 		err := annotateHookTimeout(process.RunAdhoc(cmd), ctx, timeout)
-		if err != nil && !isECHILDErr(err) {
+		if err != nil && !isECHILDErr(err) && !success.CleanRun(ctx, err) {
 			// RunAdhoc registers the child with the exit router, so the
 			// PID-1 reaper claiming the zombie first no longer turns a
 			// clean run into "waitid: no child processes". The ECHILD

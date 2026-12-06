@@ -442,6 +442,7 @@ var BuiltinDirectives = []string{
 	"stopsig",
 	"success-action",
 	"success-action-exit-status",
+	"success-exit-status",
 	"supplementary-groups",
 	"survive-final-kill-signal",
 	"syslog-identifier",

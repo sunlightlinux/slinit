@@ -49,6 +49,22 @@ type testSvc struct {
 	// expiry, so a scenario decides what arrives before it.
 	delayRestart bool
 	restartArmed bool
+	// exit is the status its process left, for a scenario that plays a
+	// process end (endProcess); empty, as the record's own, otherwise.
+	exit ExitStatus
+}
+
+func (s *testSvc) GetExitStatus() ExitStatus { return s.exit }
+
+// endProcess plays a started service's process ending by itself with
+// es: what ProcessService's handleTerminationLocked does with it.
+func (s *testSvc) endProcess(es ExitStatus) {
+	s.exit = es
+	s.services.ClearOperatorStop()
+	s.stopReason = ReasonTerminated
+	s.forceStop = true
+	s.doStop(false)
+	s.services.ProcessQueues()
 }
 
 func newTestSvc(t *testing.T, set *ServiceSet, name string) *testSvc {

@@ -159,6 +159,9 @@ type ServiceRecord struct {
 	// (default) preserves the historical cascade.
 	restartMode       RestartMode
 	normalExitSignals []syscall.Signal
+	// success-exit-status: exit codes and signals that count as a clean
+	// exit, as exit code 0 does, wherever slinit asks (IsCleanExit).
+	successExit SuccessExitStatus
 
 	// failure-conditions: when a stop after starting counts as failed.
 	failureConditions FailureConditions
@@ -1608,8 +1611,7 @@ func (sr *ServiceRecord) stoppedAs() int {
 	// surfaced (signal/non-zero exit/timeout) — anything other than a
 	// clean operator-issued stop or a clean post-run finish.
 	exitStatus := sr.self.GetExitStatus()
-	cleanFinish := sr.stopReason == ReasonTerminated &&
-		exitStatus.Exited() && exitStatus.ExitCode() == 0
+	cleanFinish := sr.stopReason == ReasonTerminated && sr.IsCleanExit(exitStatus)
 	if sr.startFailed ||
 		sr.stopReason == ReasonFailed ||
 		sr.stopReason == ReasonExecFailed ||
@@ -1646,8 +1648,13 @@ func (sr *ServiceRecord) processEndIsFailure(es ExitStatus, legacy bool) bool {
 
 // restartableFailure is the process-fails reading that restart =
 // on-failure has always used: a non-zero exit, a signal other than the
-// administrative ones (matching dinit), or a vanished bgprocess daemon.
-func restartableFailure(es ExitStatus) bool {
+// administrative ones (matching dinit), or a vanished bgprocess daemon —
+// and never a clean exit (IsCleanExit), which a status listed in
+// success-exit-status is.
+func (sr *ServiceRecord) restartableFailure(es ExitStatus) bool {
+	if sr.IsCleanExit(es) {
+		return false
+	}
 	if es.Signaled() {
 		switch es.Signal() {
 		case syscall.SIGHUP, syscall.SIGINT, syscall.SIGUSR1, syscall.SIGUSR2, syscall.SIGTERM:
@@ -1676,7 +1683,7 @@ func (sr *ServiceRecord) stopIsFailure() bool {
 		return true
 	case ReasonTerminated:
 		es := sr.self.GetExitStatus()
-		return sr.processEndIsFailure(es, restartableFailure(es))
+		return sr.processEndIsFailure(es, sr.restartableFailure(es))
 	}
 	return sr.startFailed
 }
@@ -1696,8 +1703,7 @@ func (sr *ServiceRecord) IsFailed() bool {
 		return true
 	case ReasonTerminated:
 		es := sr.self.GetExitStatus()
-		clean := es.Exited() && es.ExitCode() == 0
-		return sr.processEndIsFailure(es, !clean)
+		return sr.processEndIsFailure(es, !sr.IsCleanExit(es))
 	}
 	return false
 }
@@ -2038,6 +2044,31 @@ func (sr *ServiceRecord) IsNormalExit(es ExitStatus) bool {
 	}
 	return false
 }
+
+// SetSuccessExitStatus records success-exit-status.
+func (sr *ServiceRecord) SetSuccessExitStatus(codes []int, sigs []syscall.Signal) {
+	sr.successExit = SuccessExitStatus{Codes: codes, Signals: sigs}
+}
+
+// SuccessExit returns the success-exit-status lists. A caller that judges
+// an exit off queueMu takes this under the lock and uses its Clean: a
+// reload replaces the lists, it does not change them in place.
+func (sr *ServiceRecord) SuccessExit() SuccessExitStatus { return sr.successExit }
+
+// IsCleanExit reports whether es is a clean exit: exit code 0, or a code
+// or signal success-exit-status lists. Every "did it exit cleanly?" the
+// state machine asks — of the main process and of the commands that
+// stand in for systemd's control processes — goes through it (or through
+// SuccessExit().Clean), as systemd's is_clean_exit takes SuccessExitStatus=
+// for both. With the lists empty it is exactly Exited() && ExitCode() == 0.
+func (sr *ServiceRecord) IsCleanExit(es ExitStatus) bool { return sr.successExit.Clean(es) }
+
+// isCleanChildExit is IsCleanExit for a reaped child: a launch that
+// failed, or a process whose status is unknown, never exited cleanly.
+func (sr *ServiceRecord) isCleanChildExit(exit process.ChildExit) bool {
+	return sr.successExit.CleanChild(exit)
+}
+
 func (sr *ServiceRecord) SetChainTo(name string)   { sr.chainTo = name }
 func (sr *ServiceRecord) SetPartOf(names []string) { sr.partOf = names }
 func (sr *ServiceRecord) PartOf() []string         { return sr.partOf }
@@ -4782,7 +4813,7 @@ func (sr *ServiceRecord) Stopped() {
 			case "on-success":
 				es := sr.self.GetExitStatus()
 				keep = sr.stopReason == ReasonNormal ||
-					(sr.stopReason == ReasonTerminated && es.Exited() && es.ExitCode() == 0)
+					(sr.stopReason == ReasonTerminated && sr.IsCleanExit(es))
 			}
 		}
 		if !keep {
@@ -4910,8 +4941,7 @@ func (sr *ServiceRecord) Stopped() {
 		// Chain to next service if applicable
 		if sr.chainTo != "" && !sr.services.IsShuttingDown() {
 			shouldChain := sr.Flags.AlwaysChain ||
-				(sr.stopReason.DidFinish() && sr.self.GetExitStatus().Exited() &&
-					sr.self.GetExitStatus().ExitCode() == 0 && !willRestart)
+				(sr.stopReason.DidFinish() && sr.IsCleanExit(sr.self.GetExitStatus()) && !willRestart)
 			if shouldChain {
 				chainSvc, err := sr.services.LoadService(sr.chainTo)
 				if err != nil {
@@ -5124,7 +5154,7 @@ func (sr *ServiceRecord) doStop(withRestart bool) {
 				sr.inAutoRestart = forRestart
 				sr.depRestartDenied = false
 			} else if sr.stopReason == ReasonFailed ||
-				(!normal && sr.processEndIsFailure(exitStatus, restartableFailure(exitStatus))) {
+				(!normal && sr.processEndIsFailure(exitStatus, sr.restartableFailure(exitStatus))) {
 				wantedRestart = true
 				forRestart = sr.checkRestartOnce()
 				sr.inAutoRestart = forRestart
@@ -5140,7 +5170,9 @@ func (sr *ServiceRecord) doStop(withRestart bool) {
 				// work. And Vanished carries no status at all: a daemon
 				// that disappeared cannot be said to have succeeded, so
 				// the cycle ends rather than looping on an unknown.
-				if exitStatus.Exited() && exitStatus.ExitCode() == 0 {
+				// A status success-exit-status lists is a clean exit
+				// too, a signal included: the operator said so.
+				if sr.IsCleanExit(exitStatus) {
 					wantedRestart = true
 					forRestart = sr.checkRestartOnce()
 					sr.inAutoRestart = forRestart

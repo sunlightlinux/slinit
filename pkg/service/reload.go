@@ -168,6 +168,8 @@ func (ss *ServiceSet) runReloadHook(svc Service, post bool) (hasPID bool, err er
 		params.FullyPrivileged()
 	}
 	params.ReuseCredentials = true // the running service's, left in place
+	// systemd's SuccessExitStatus= covers ExecReload= too.
+	success := svc.Record().SuccessExit()
 	pid, exitCh, err := process.StartProcess(params)
 	ss.queueMu.Unlock()
 	if err != nil {
@@ -186,7 +188,7 @@ func (ss *ServiceSet) runReloadHook(svc Service, post bool) (hasPID bool, err er
 		if exit.ExecErr != nil {
 			return true, fmt.Errorf("%s: %w", what, exit.ExecErr)
 		}
-		if !exit.Status.Exited() || exit.Status.ExitStatus() != 0 {
+		if !success.CleanChild(exit) {
 			if exit.Status.Signaled() {
 				return true, fmt.Errorf("%s killed by %v", what, exit.Status.Signal())
 			}

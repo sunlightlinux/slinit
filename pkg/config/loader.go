@@ -2623,6 +2623,7 @@ func applyToService(svc service.Service, desc *ServiceDescription, scope *Manage
 	rec.SetRestartForceExitCodes(desc.RestartForceExitCodes)
 	rec.SetRestartMode(desc.RestartMode)
 	rec.SetNormalExitSignals(desc.NormalExitSignals)
+	rec.SetSuccessExitStatus(desc.SuccessExitCodes, desc.SuccessExitSignals)
 	rec.SetFlags(desc.Flags)
 	rec.SetTermSignal(desc.TermSignal)
 	rec.SetSendSIGHUP(desc.SendSIGHUP)

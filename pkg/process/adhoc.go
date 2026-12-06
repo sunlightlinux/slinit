@@ -80,6 +80,26 @@ func ExitCodeOf(err error) (code int, ok bool) {
 	return 0, false
 }
 
+// WaitStatusOf is ExitCodeOf with the whole wait status, so a caller can
+// tell a signal from an exit: the exit code of either error is -1 for a
+// signal, and which one is lost. ok is false, as there, when err carries
+// no status.
+func WaitStatusOf(err error) (ws syscall.WaitStatus, ok bool) {
+	if err == nil {
+		return 0, true
+	}
+	var ee *exec.ExitError
+	if errors.As(err, &ee) {
+		ws, ok = ee.Sys().(syscall.WaitStatus)
+		return ws, ok
+	}
+	var ae *adhocExitError
+	if errors.As(err, &ae) {
+		return ae.status, true
+	}
+	return 0, false
+}
+
 // RunAdhoc is cmd.Run() for a command run inside the daemon: it starts
 // the command, registers the child with the exit router so PID 1's
 // reaper cannot silently take it, and waits.

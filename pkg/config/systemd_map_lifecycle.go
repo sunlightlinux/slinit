@@ -20,9 +20,8 @@ import (
 // means are gaps.
 //
 // Some directives only have a meaning together with another one the
-// unit may set before or after it, in a drop-in as well: the two exit
-// status lists share normal-exit, RuntimeMaxSec= and BusName= depend
-// on Type=. Their rules record what the lines say
+// unit may set before or after it, in a drop-in as well: RuntimeMaxSec=
+// and BusName= depend on Type=. Their rules record what the lines say
 // in lcState, and lcFinish decides once the whole unit is read, so the
 // order of the lines does not change the result. The rest say what
 // holds in every case (RemainAfterExit=), or are gaps (TimeoutAbortSec=).
@@ -31,10 +30,10 @@ import (
 
 // lcState is what the lifecycle rules saw, for lcFinish.
 type lcState struct {
-	// The two lists systemd keeps apart and slinit folds into
-	// normal-exit: an empty assignment of one resets that one only.
+	// RestartPreventExitStatus= (normal-exit) and SuccessExitStatus=
+	// (success-exit-status), as converted so far: an empty assignment
+	// resets the one it is for.
 	prevent, success []string
-	successRaw       []string // the SuccessExitStatus= values, for the note
 
 	runtimeMax    string // runtime-max-sec, "" for no limit
 	runtimeMaxRaw string
@@ -56,11 +55,10 @@ func sdRegisterLifecycle() {
 	// signals that keep the service from being restarted, under every
 	// restart= setting. That is RestartPreventExitStatus= exactly.
 	registerService("RestartPreventExitStatus", sdRule{custom: lcExitList})
-	// SuccessExitStatus= says the exit is a success. slinit has no such
-	// list; normal-exit gives the part restart = on-failure sees, which
-	// is what most units list these for (SuccessExitStatus=143 on a JVM).
-	// Exit 0 is left out: a success in systemd already, as normal-exit
-	// it would stop restart = yes from restarting a clean exit.
+	// SuccessExitStatus= says the exit is a success, and so does
+	// slinit's success-exit-status, everywhere: restart, failure-action
+	// and success-action, a scripted start, is-failed. Exit 0 is left
+	// out, a success in both already.
 	registerService("SuccessExitStatus", sdRule{custom: lcExitList})
 	// slinit's list takes exit codes only. 0 is kept: it forces a restart
 	// after a clean exit in both (IsForceRestartExit takes it).
@@ -171,12 +169,11 @@ func lcExitList(cfg *SystemdConfig, key, val string) []SystemdWarning {
 	v := strings.TrimSpace(trimQuotes(val))
 	if key == "SuccessExitStatus" {
 		if v == "" {
-			st.success, st.successRaw = nil, nil
+			st.success = nil
 			return nil
 		}
 		out, warns, _ := lcStatusList(key, true, true)(v)
 		st.success = append(st.success, strings.Fields(out)...)
-		st.successRaw = append(st.successRaw, v)
 		return warns
 	}
 	if v == "" {
@@ -214,25 +211,28 @@ func lcFinish(cfg *SystemdConfig) []SystemdWarning {
 	st := lcStateOf(cfg)
 	var warns []SystemdWarning
 
-	// normal-exit: both lists, each status once.
-	var normal []string
-	seen := map[string]bool{}
-	for _, w := range append(slices.Clone(st.prevent), st.success...) {
-		if !seen[w] {
-			seen[w] = true
-			normal = append(normal, w)
+	// Each list to its own setting, each status once.
+	for _, l := range []struct {
+		key   string
+		words []string
+	}{{"normal-exit", st.prevent}, {"success-exit-status", st.success}} {
+		var list []string
+		seen := map[string]bool{}
+		for _, w := range l.words {
+			if !seen[w] {
+				seen[w] = true
+				list = append(list, w)
+			}
 		}
-	}
-	if len(normal) > 0 {
-		v := strings.Join(normal, " ")
-		if err := validateSlinitSetting("normal-exit", v); err != nil {
-			warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("normal-exit = %s ignored: %v", v, err)})
+		if len(list) == 0 {
+			continue
+		}
+		v := strings.Join(list, " ")
+		if err := validateSlinitSetting(l.key, v); err != nil {
+			warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("%s = %s ignored: %v", l.key, v, err)})
 		} else {
-			cfg.setMapped("normal-exit", v)
+			cfg.setMapped(l.key, v)
 		}
-	}
-	if len(st.success) > 0 {
-		warns = append(warns, lcSuccessWarning(cfg, strings.Join(st.successRaw, " ")))
 	}
 
 	// RestartForceExitStatus=0 on a oneshot: both restart it after every
@@ -248,32 +248,6 @@ func lcFinish(cfg *SystemdConfig) []SystemdWarning {
 	warns = append(warns, lcFinishRestartSteps(cfg, st)...)
 	warns = append(warns, lcFinishOneshotRestart(cfg)...)
 	return warns
-}
-
-// lcSuccessWarning says how normal-exit falls short of SuccessExitStatus=.
-// It is a WARN where the difference changes what happens: slinit still
-// counts the exit a failure, so a failure-action fires on it and a
-// success-action does not; and normal-exit keeps restart = yes and
-// on-success from restarting the service, which systemd does on a
-// success.
-func lcSuccessWarning(cfg *SystemdConfig, raw string) SystemdWarning {
-	var why []string
-	if a, ok := cfg.hasMapped("failure-action"); ok && a != "none" {
-		why = append(why, "failure-action = "+a+" fires on these exits, where systemd counts them a success")
-	}
-	if a, ok := cfg.hasMapped("success-action"); ok && a != "none" {
-		why = append(why, "success-action = "+a+" does not fire on these exits")
-	}
-	if cfg.restart == "yes" || cfg.restart == "on-success" {
-		why = append(why, "restart = "+cfg.restart+" does not restart the service after these exits, where systemd does")
-	}
-	if len(why) > 0 {
-		return SystemdWarning{"WARN", "SuccessExitStatus=" + raw + " → normal-exit, which only keeps slinit from restarting " +
-			"the service on these; the exit still counts as a failure: " + strings.Join(why, "; ")}
-	}
-	return SystemdWarning{"NOTE", "SuccessExitStatus=" + raw + " → normal-exit, which only keeps slinit from " +
-		"restarting the service on these: unlike systemd it does so under restart = yes and on-success as well, " +
-		"and the exit still counts as a failure, for failure-action and for a oneshot's start"}
 }
 
 // lcFinishOneshotRestart: systemd refuses Restart=always and
@@ -589,8 +563,12 @@ func lcStatusList(key string, withSignals, skipZero bool) func(string) (string, 
 			case !withSignals:
 				drop(w, "is a signal, and slinit's list takes exit codes only")
 			case !strings.HasPrefix(sig, "SIG"):
-				// A bare number in normal-exit is an exit code.
-				drop(w, "is a realtime signal, which normal-exit cannot name")
+				// A bare number in the list is an exit code.
+				target := "normal-exit"
+				if key == "SuccessExitStatus" {
+					target = "success-exit-status"
+				}
+				drop(w, "is a realtime signal, which "+target+" cannot name")
 			default:
 				out = append(out, sig)
 			}

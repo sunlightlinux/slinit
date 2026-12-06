@@ -99,3 +99,28 @@ func TestIsFailedFalseAfterRequestedStop(t *testing.T) {
 		}
 	}
 }
+
+// success-exit-status reaches is-failed through the flip bit alone: the
+// status on the wire stays the real one (exit 3), and a client reading it
+// would call it a failure, so the daemon says otherwise. No protocol
+// change: the bit was there for failure-conditions already.
+func TestIsFailedVerdictSuccessExitStatus(t *testing.T) {
+	set := service.NewServiceSet(&flagTestLogger{})
+	svc := service.NewProcessService(set, "p")
+	svc.SetCommand([]string{"/bin/sh", "-c", "sleep 0.1; exit 3"})
+	svc.Record().SetSuccessExitStatus([]int{3}, nil)
+	set.AddService(svc)
+	set.StartService(svc)
+	waitStopped(t, svc)
+
+	st := statusOf(t, svc)
+	if st.SiStatus != 3 {
+		t.Errorf("status on the wire %d, want the real exit code 3", st.SiStatus)
+	}
+	if st.Flags&StatusFlagFailedFlip == 0 {
+		t.Errorf("no flip bit (flags 0x%02x)", st.Flags)
+	}
+	if StatusShowsFailure(st) {
+		t.Error("is-failed says failed after a listed exit")
+	}
+}

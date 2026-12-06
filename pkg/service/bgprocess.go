@@ -730,9 +730,11 @@ func (s *BGProcessService) execStopCommand() bool {
 		}
 
 		var exit process.ChildExit
+		timedOut := false
 		select {
 		case exit = <-exitCh:
 		case <-timeoutCh:
+			timedOut = true
 			s.services.logger.Error(
 				"Service '%s': stop-command exceeded stop-timeout, killing (pid %d)",
 				s.serviceName, pid)
@@ -745,6 +747,7 @@ func (s *BGProcessService) execStopCommand() bool {
 		if s.stopPID == pid {
 			s.stopPID = 0
 		}
+		success := s.SuccessExit()
 		daemonGone := s.daemonGoneDuringStop
 		if daemonGone {
 			// The daemon died while this command ran, so its death
@@ -764,7 +767,9 @@ func (s *BGProcessService) execStopCommand() bool {
 			s.state.Load() == StateStopping
 		s.services.queueMu.Unlock()
 
-		if exit.Exited() && exit.Status.ExitStatus() == 0 {
+		// success-exit-status covers the stop-command (ExecStop=); one
+		// the stop-timeout killed failed.
+		if !timedOut && success.CleanChild(exit) {
 			s.services.logger.Info("Service '%s': stop-command completed successfully",
 				s.serviceName)
 			// Stop-command succeeded — now send term signal to daemon process
@@ -940,8 +945,11 @@ func (s *BGProcessService) handleLauncherExit(exit process.ChildExit) {
 	// do the killing without it.
 	s.services.queueMu.Lock()
 	flags := s.Flags
+	// A launcher exit success-exit-status lists is a clean one: systemd
+	// judges Type=forking's ExecStart= by it.
+	clean := s.isCleanChildExit(exit)
 	s.services.queueMu.Unlock()
-	if !flags.SignalProcessOnly && !exit.ExitedClean() {
+	if !flags.SignalProcessOnly && !clean {
 		process.KillProcessGroup(exit.PID)
 	}
 
@@ -974,7 +982,7 @@ func (s *BGProcessService) handleLauncherExit(exit process.ChildExit) {
 		// launcher's status, the start has already been settled.
 		s.cancelTimer()
 		s.stopIssued = false
-		if exit.ExitedClean() {
+		if clean {
 			// It may have forked the daemon before giving up. Look for
 			// it as a start would, and adopt it only to bring it down.
 			if s.pidFile != "" {
@@ -1016,7 +1024,7 @@ func (s *BGProcessService) handleLauncherExit(exit process.ChildExit) {
 		return
 	}
 
-	if !exit.ExitedClean() {
+	if !clean {
 		exitCode := -1
 		if exit.Exited() {
 			exitCode = exit.Status.ExitStatus()

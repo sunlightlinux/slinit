@@ -638,7 +638,9 @@ func (s *ScriptedService) handleStartExit(exit process.ChildExit) {
 		return
 	}
 
-	if exit.ExitedClean() {
+	// A status success-exit-status lists is a success, as in systemd,
+	// where a Type=oneshot's ExecStart= is the main process it judges.
+	if s.isCleanChildExit(exit) {
 		// Start command succeeded — but if a timeout already fired,
 		// the service should still be treated as failed.
 		if s.startTimedOut {
@@ -678,7 +680,7 @@ func (s *ScriptedService) endInterruptedStart(exit process.ChildExit) {
 	switch {
 	case exit.ExecErr != nil:
 		s.Stopped()
-	case exit.Exited() && exit.Status.ExitStatus() != 0:
+	case exit.Exited() && !s.isCleanChildExit(exit):
 		s.services.logger.Info("Service '%s': start cancelled; exit code %d",
 			s.serviceName, exit.Status.ExitStatus())
 		s.Stopped()
@@ -717,7 +719,7 @@ func (s *ScriptedService) handleStopExit(exit process.ChildExit) {
 	s.cancelTimer()
 	s.recordExit(exit)
 
-	if !exit.ExitedClean() {
+	if !s.isCleanChildExit(exit) {
 		// Decode the raw wait(2) status word into the operator-visible
 		// form. Without this the log line reads "status: 1280" instead
 		// of "exit code 5" (1280 = 5<<8, i.e. exit_status=5 signal=0),

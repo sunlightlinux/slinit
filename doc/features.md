@@ -523,6 +523,7 @@ a `slinit` row with a TODO note as "unclassified", not as "invented here".
 | `stop-propagated-from` | systemd | dependency | systemd StopPropagatedFrom= |
 | `stop-when-unneeded` | systemd | lifecycle | StopWhenUnneeded= |
 | `success-action-exit-status` | systemd | lifecycle | systemd SuccessActionExitStatus= |
+| `success-exit-status` | systemd | lifecycle | systemd SuccessExitStatus analog: listed exits count as clean |
 | `syslog-identifier` | systemd | logging | identifier of the service's journal lines (SyslogIdentifier=) |
 | `syslog-level` | systemd | logging | default priority of the service's journal lines (SyslogLevel=) |
 | `syslog-level-prefix` | systemd | logging | read a <N> kernel-style priority prefix off each line (SyslogLevelPrefix=) |
