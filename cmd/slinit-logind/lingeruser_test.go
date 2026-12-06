@@ -4,12 +4,15 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+	"unsafe"
 
 	"github.com/godbus/dbus/v5"
+	"golang.org/x/sys/unix"
 )
 
 // userSignals records the UserNew and UserRemoved signals a manager
@@ -280,5 +283,70 @@ func TestUserStateRules(t *testing.T) {
 		if got := userState(c.recs, 1000, c.lingers); got != c.want {
 			t.Errorf("%v lingers=%v: %s, want %s", c.recs, c.lingers, got, c.want)
 		}
+	}
+}
+
+// compatUserWrites counts the records written into /run/systemd/users
+// while fn runs: every write is a rename into the directory.
+func compatUserWrites(t *testing.T, fn func()) int {
+	t.Helper()
+	dir := filepath.Join(compatRoot, "users")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	fd, err := unix.InotifyInit1(unix.IN_CLOEXEC | unix.IN_NONBLOCK)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Close(fd)
+	if _, err := unix.InotifyAddWatch(fd, dir, unix.IN_MOVED_TO|unix.IN_Q_OVERFLOW); err != nil {
+		t.Fatal(err)
+	}
+	fn()
+	n := 0
+	buf := make([]byte, 64*1024)
+	for {
+		r, err := unix.Read(fd, buf)
+		if err != nil || r <= 0 {
+			return n
+		}
+		for off := 0; off+unix.SizeofInotifyEvent <= r; {
+			ev := (*unix.InotifyEvent)(unsafe.Pointer(&buf[off]))
+			if ev.Mask&unix.IN_Q_OVERFLOW != 0 {
+				t.Fatal("inotify queue overflowed")
+			}
+			n++
+			off += unix.SizeofInotifyEvent + int(ev.Len)
+		}
+	}
+}
+
+// Start-up adds every lingering user, before the bus name is taken. It
+// refreshed every record once per user, each refresh rewriting the
+// record of every user without a session: writes grew with the square
+// of the lingering users (800 took 21 s). They grow with their number.
+func TestLingeringStartupIsLinear(t *testing.T) {
+	writes := func(n int) int {
+		m, _, _ := lingerUserWorld(t, 0)
+		origLookup := lookupLingerUID
+		t.Cleanup(func() { lookupLingerUID = origLookup })
+		uids := map[string]uint32{}
+		for i := 0; i < n; i++ {
+			name := "u" + strconv.Itoa(i)
+			uids[name] = uint32(2000 + i)
+			linger(t, name)
+		}
+		lookupLingerUID = func(name string) (uint32, bool) { u, ok := uids[name]; return u, ok }
+		got := compatUserWrites(t, m.startLingeringUserManagers)
+		if us := listUIDs(t, m); len(us) != n {
+			t.Fatalf("%d lingering users, %d listed", n, len(us))
+		}
+		m.userMgrs.inflight.Wait()
+		return got
+	}
+	small, big := writes(10), writes(40)
+	t.Logf("record writes: 10 users %d, 40 users %d", small, big)
+	if big > 6*small {
+		t.Errorf("record writes: 10 users %d, 40 users %d: not linear", small, big)
 	}
 }

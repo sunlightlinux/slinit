@@ -288,10 +288,29 @@ func (m *manager) userManagerLastSessionGone(uid uint32, name string) {
 // the tests.
 var userRuntimeRoot = "/run/user"
 
+// lookupLingerUID is a lingering user's uid by name; a variable for the
+// tests.
+var lookupLingerUID = func(name string) (uint32, bool) {
+	u, err := user.Lookup(name)
+	if err != nil {
+		return 0, false
+	}
+	uid, err := strconv.ParseUint(u.Uid, 10, 32)
+	return uint32(uid), err == nil
+}
+
 // startLingeringUserManagers starts the managers of the users who
 // linger, as systemd-logind does at startup, with the runtime directory
-// their sessions would have made.
+// their sessions would have made. Every user is added first and the
+// records refreshed once: a refresh rewrites every sessionless user's
+// record, so one per user made start-up quadratic in them, before the
+// bus name was taken.
 func (m *manager) startLingeringUserManagers() {
+	type lingerer struct {
+		uid  uint32
+		name string
+	}
+	var users []lingerer
 	seen := map[string]bool{}
 	for _, d := range lingerDirs {
 		ents, _ := os.ReadDir(d)
@@ -301,41 +320,51 @@ func (m *manager) startLingeringUserManagers() {
 				continue
 			}
 			seen[name] = true
-			u, err := user.Lookup(name)
-			if err != nil {
+			uid, ok := lookupLingerUID(name)
+			if !ok {
 				continue
 			}
-			uid64, err := strconv.ParseUint(u.Uid, 10, 32)
-			if err != nil {
-				continue
-			}
-			m.startLingerUserManager(uint32(uid64), name)
+			users = append(users, lingerer{uid, name})
 		}
+	}
+	sessionMu.Lock()
+	for _, u := range users {
+		m.addLingerUserLocked(u.uid, u.name)
 	}
 	// A user left from before a restart with neither a session nor
 	// linger (closing when the daemon stopped) is closing again, for a
 	// full UserStopDelaySec: the time already spent is not known.
-	sessionMu.Lock()
-	defer sessionMu.Unlock()
 	for _, u := range loadUserRecords() {
 		if !userHasOtherSessionsLocked(u.UID, "") && !userLingers(u.Name) {
 			m.userLastSessionGoneLocked(u.UID, u.Name)
 		}
 	}
 	m.refreshActiveLocked()
+	sessionMu.Unlock()
+	for _, u := range users {
+		m.startUserManager(u.uid, u.name)
+	}
 }
 
 // startLingerUserManager starts the manager of a user who lingers, with
 // the runtime directory their first session would have made (systemd's
-// user_start makes it the same way, through user-runtime-dir@).
+// user_start makes it the same way, through user-runtime-dir@): for one
+// user, on enable-linger.
 func (m *manager) startLingerUserManager(uid uint32, name string) {
-	_ = os.MkdirAll(userRuntimeRoot, 0o755)
-	runtime := filepath.Join(userRuntimeRoot, strconv.FormatUint(uint64(uid), 10))
-	rtSize, rtInodes := m.runtimeDirLimits()
 	sessionMu.Lock()
-	makeRuntimeDir(runtime, uid, !fileExists(userFile(uid)), rtSize, rtInodes)
-	m.ensureLingerUserLocked(uid, name, runtime)
+	m.addLingerUserLocked(uid, name)
 	m.refreshActiveLocked()
 	sessionMu.Unlock()
 	m.startUserManager(uid, name)
+}
+
+// addLingerUserLocked makes a lingering user's runtime directory and
+// adds the user; the caller refreshes the records. Called with
+// sessionMu held.
+func (m *manager) addLingerUserLocked(uid uint32, name string) {
+	_ = os.MkdirAll(userRuntimeRoot, 0o755)
+	runtime := filepath.Join(userRuntimeRoot, strconv.FormatUint(uint64(uid), 10))
+	rtSize, rtInodes := m.runtimeDirLimits()
+	makeRuntimeDir(runtime, uid, !fileExists(userFile(uid)), rtSize, rtInodes)
+	m.ensureLingerUserLocked(uid, name, runtime)
 }
