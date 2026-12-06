@@ -31,7 +31,8 @@ restart = no
 EOF
 
 "$RUNTIME" rm -f "$N" >/dev/null 2>&1
-"$RUNTIME" run -d --name "$N" -p "127.0.0.1:$PORT:9099" \
+# shellcheck disable=SC2086
+"$RUNTIME" run -d --name "$N" $CT_RUNOPTS -p "127.0.0.1:$PORT:9099" \
     -v "$SVC:/etc/slinit.d:ro" "$IMAGE" \
     /sbin/slinit -o --metrics-listen :9099 >/dev/null
 ct_wait_ready $N 15

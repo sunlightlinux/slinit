@@ -50,7 +50,8 @@ options = runs-on-console
 EOF
 
 "$RUNTIME" rm -f "$N" >/dev/null 2>&1
-"$RUNTIME" run -d --name "$N" -p "127.0.0.1:$PORT:80" \
+# shellcheck disable=SC2086
+"$RUNTIME" run -d --name "$N" $CT_RUNOPTS -p "127.0.0.1:$PORT:80" \
     -v "$SVC:/etc/slinit.d:ro" "$IMG" /sbin/slinit -o >/dev/null
 check $? "container started"
 

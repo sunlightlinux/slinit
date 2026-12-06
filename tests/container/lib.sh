@@ -22,6 +22,22 @@ CT_DIR="${CT_DIR:-$(cd "$(dirname "$0")" && pwd)}"
 REPO_DIR="$(cd "$CT_DIR/../.." && pwd)"
 BUILD_DIR="$CT_DIR/_build"
 
+# CT_RUNOPTS goes on every `$RUNTIME run` of the suite (ct_start, and the
+# cases that call the runtime themselves).
+#
+# On a host with SELinux enforcing, the container's process (container_t)
+# may not read the service directories the cases bind-mount from $TMPDIR
+# (user_tmp_t): slinit got EACCES on /etc/slinit.d/boot, exited 1, and
+# all but a handful of checks failed describing slinit rather than the
+# host (AlmaLinux 10, rootless Podman 6.1). The cases are about PID 1,
+# not about the LSM, and mount results directories and single files as
+# well, so labelling is switched off for these containers rather than
+# every mount relabelled.
+CT_RUNOPTS="${CT_RUNOPTS:-}"
+if [ "$(cat /sys/fs/selinux/enforce 2>/dev/null)" = "1" ]; then
+    CT_RUNOPTS="$CT_RUNOPTS --security-opt label=disable"
+fi
+
 _TESTS_RUN=0
 _TESTS_FAILED=0
 
@@ -85,7 +101,7 @@ ct_start() {
     [ $# -gt 0 ] && [ "$1" = "--" ] && shift
     "$RUNTIME" rm -f "$_name" >/dev/null 2>&1
     # shellcheck disable=SC2086
-    "$RUNTIME" run -d --name "$_name" -v "$_svc:/etc/slinit.d:ro" $_rargs \
+    "$RUNTIME" run -d --name "$_name" $CT_RUNOPTS -v "$_svc:/etc/slinit.d:ro" $_rargs \
         "$IMAGE" /sbin/slinit -o "$@" >/dev/null
 }
 
@@ -124,6 +140,13 @@ ct_exit_code() { "$RUNTIME" inspect -f '{{.State.ExitCode}}' "$1"; }
 # first differs between runtimes and versions.
 runtime_can_limit_memory() {
     "$RUNTIME" run --rm --memory=64m "$BASE_IMAGE" true >/dev/null 2>&1
+}
+
+# containers_have_swap — is there swap for a capped container to use?
+# /proc/swaps is the host's (or the Docker VM's), read from inside a
+# container so that it is the kernel the containers run on.
+containers_have_swap() {
+    "$RUNTIME" run --rm "$BASE_IMAGE" sh -c '[ "$(wc -l < /proc/swaps)" -gt 1 ]' >/dev/null 2>&1
 }
 
 # ct_stop_ms NAME [TIMEOUT] — `stop` the container, print how long it took

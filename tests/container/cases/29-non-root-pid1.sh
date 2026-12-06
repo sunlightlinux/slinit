@@ -34,7 +34,10 @@ ct_start $N "$SVC" --user 1000:1000 -- -p /tmp/ctl.sock
 ready $N
 check $? "boot reached STARTED, seen over the -p control socket"
 
-u=$("$RUNTIME" exec $N ps -o user,args | awk '/while/ && !/awk/ {print $1; exit}')
+# The numeric owner of /proc/PID, not `ps -o user`: rootless Podman adds
+# the host user's passwd entry to the container, and ps then prints its
+# name ("almalinu") for the same uid 1000.
+u=$("$RUNTIME" exec $N sh -c 'stat -c %u /proc/$(ps -o pid,args | awk "/while/ && !/awk/ {print \$1; exit}")')
 [ "$u" = "1000" ]
 check $? "the workload runs as uid 1000 (got '$u')"
 

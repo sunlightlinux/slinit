@@ -24,6 +24,31 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+### Fixed
+
+- **slinit died at start as PID 1 of a rootless container whose cgroup
+  is hidden, under a small pids limit.** When no pids cgroup can be read
+  outside PID 1 of a machine, the start-up thread reserve is meant to be
+  8 threads. A finite `RLIMIT_NPROC` was counted as a limit that had
+  been read, so root of a rootless container (an ordinary uid, to which
+  the rlimit applies) kept the full GOMAXPROCS+16: under `podman run
+  --pids-limit 25 --tmpfs /sys/fs/cgroup` on 6 CPUs slinit stopped
+  before its first service with `failed to create new OS thread (have
+  27 already; errno=11)`, exit 2. The rlimit still caps the reserve, but
+  no longer stands in for the pids cgroup. Docker's root is exempt from
+  the rlimit and was not affected.
+
+### Tests
+
+- **The container suite runs under rootless Podman on a SELinux host**
+  (AlmaLinux 10, Podman 6.1: 35 of 36, `17-memory-limit` skipped). It
+  switches SELinux labelling off for its containers where SELinux is
+  enforcing, since `container_t` may not read service directories
+  bind-mounted from `/tmp`; `17-memory-limit` skips, with the reason,
+  on a host without swap, where the kernel OOM-kills slinit itself;
+  `29-non-root-pid1` reads the numeric uid instead of the name `ps`
+  prints; `31-console-service` accepts the pty `/dev/console` links to.
+
 ## [4.14.1] — 2026-12-05
 
 **Fixes only: about forty bugs from one pass over the tree, the worst

@@ -29,7 +29,11 @@ the working tree on every run unless `KEEP_IMAGE=1`.
 
 `CONTAINER_RUNTIME=podman` selects Podman, and both runtimes are
 exercised: 34/34 under Docker (2026-11-27), 22/23 under rootless Podman 6.0 (before cases 24-34 existed), where
-`17-memory-limit` skips itself. Rootless is the more searching of the two,
+`17-memory-limit` skips itself, and 35/36 under rootless Podman 6.1 on
+AlmaLinux 10 with SELinux enforcing (2026-12-06), where it skips for
+want of swap. On a SELinux host the suite runs its containers with
+`--security-opt label=disable`: they bind-mount service directories
+from `$TMPDIR`, which a confined container may not read. Rootless is the more searching of the two,
 because the container's root is a mapped uid with no real CAP_SYS_ADMIN.
 
 That one skip is the runtime's limit, not slinit's: applying `--memory`
