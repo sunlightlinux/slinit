@@ -412,15 +412,13 @@ func takeDevice(id string, major, minor uint32) (dbus.UnixFD, bool, *dbus.Error)
 		devices[id] = sd
 	}
 	key := devKey{major, minor}
-	if existing, ok := sd.files[key]; ok {
-		// Re-take of a device we already hold: hand back the same
-		// open file rather than opening a second master-holding fd.
-		fd, err := replyFD(existing)
-		if err != nil {
-			return 0, false, dbus.NewError("org.freedesktop.login1.Error.DeviceOpenFailed",
-				[]any{path + ": " + err.Error()})
-		}
-		return fd, sd.paused[key], nil
+	if _, ok := sd.files[key]; ok {
+		// A device the session already holds is refused, as systemd
+		// refuses it: ReleaseDevice is not counted, so a second copy
+		// handed out here would be released by the first ReleaseDevice.
+		// A caller that wants two descriptors dup()s its own.
+		return 0, false, dbus.NewError("org.freedesktop.login1.DeviceIsTaken",
+			[]any{"Device already taken"})
 	}
 
 	f, err := openDevice(path)

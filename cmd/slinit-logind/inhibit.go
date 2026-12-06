@@ -159,6 +159,19 @@ type inhibitRegistry struct {
 	// dirfd is the store the locks are persisted in (inhibitstore.go),
 	// -1 when there is none and locks are pipes held in memory.
 	dirfd int
+	// onChange, when set, hears of each lock taken or let go, with its
+	// mode (watchInhibitors).
+	onChange func(mode string)
+}
+
+// changed tells onChange that a lock of mode came or went.
+func (r *inhibitRegistry) changed(mode string) {
+	r.mu.Lock()
+	f := r.onChange
+	r.mu.Unlock()
+	if f != nil {
+		f(mode)
+	}
 }
 
 func newInhibitRegistry() *inhibitRegistry {
@@ -208,7 +221,14 @@ func (r *inhibitRegistry) add(what, who, why, mode string, uid, pid uint32) (*os
 	if err := checkInhibitArgs(what, mode); err != nil {
 		return nil, nil, err
 	}
+	clientEnd, in, err := r.addChecked(what, who, why, mode, uid, pid)
+	if err == nil {
+		r.changed(mode)
+	}
+	return clientEnd, in, err
+}
 
+func (r *inhibitRegistry) addChecked(what, who, why, mode string, uid, pid uint32) (*os.File, *inhibitor, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if limit := r.limitLocked(); uint64(len(r.m)) >= limit {
@@ -281,7 +301,31 @@ func (r *inhibitRegistry) remove(id uint32) {
 	r.mu.Unlock()
 	if in != nil {
 		_ = in.ourEnd.Close()
+		r.changed(in.Mode)
 	}
+}
+
+// watchInhibitors emits PropertiesChanged for BlockInhibited,
+// BlockWeakInhibited or DelayInhibited, with NCurrentInhibitors, as a
+// lock is taken or let go, as systemd's bus_manager_send_inhibited_change
+// does (it names BlockInhibited for a block-weak lock too; the property
+// that changed is the one named here). They were declared as changing
+// without notice, so a desktop showing "suspend is inhibited" had to
+// poll for it.
+func (m *manager) watchInhibitors() {
+	m.inhibitors.mu.Lock()
+	m.inhibitors.onChange = func(mode string) {
+		if m.conn == nil {
+			return
+		}
+		name := map[string]string{"block": "BlockInhibited", "block-weak": "BlockWeakInhibited", "delay": "DelayInhibited"}[mode]
+		_ = m.emit(dbus.ObjectPath(objPath), "org.freedesktop.DBus.Properties.PropertiesChanged", iface,
+			map[string]dbus.Variant{
+				name:                 dbus.MakeVariant(m.inhibitors.inhibitedClasses(mode)),
+				"NCurrentInhibitors": dbus.MakeVariant(uint64(len(m.inhibitors.list()))),
+			}, []string{})
+	}
+	m.inhibitors.mu.Unlock()
 }
 
 // list returns the current locks, ordered by id so output is stable.

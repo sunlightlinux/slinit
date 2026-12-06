@@ -118,6 +118,18 @@ verified with `git tag -v`.
   which took no options ignored (`list`, `reload-all`, `start-all`,
   `service-dirs`, `list-profiles` and the like). Drop the option, or
   for `--user` put it before the command.
+- **slinit-logind: `KEY_POWER2` is a power key**, handled by
+  `HandlePowerKey=` and `HandlePowerKeyLongPress=` as in systemd-logind.
+  It did nothing before.
+
+- **slinit-logind: inhibitor and lid properties emit
+  `PropertiesChanged`.** `BlockInhibited`, `BlockWeakInhibited`,
+  `DelayInhibited` and `NCurrentInhibitors` are signalled as a lock is
+  taken or let go, and `LidClosed` as the lid moves while the button
+  watcher runs (a lid action is configured). They were declared as
+  changing without notice, so a client had to poll them. `LidClosed`
+  keeps that annotation, since with no lid action nothing watches the
+  lid; while the watcher runs it reports what the lid switch said.
 
 ### Fixed
 
@@ -186,6 +198,15 @@ verified with `git tag -v`.
   unknown no longer counts. Locks on `shutdown`, `sleep` and `idle` are
   unchanged. Compat: with a handler configured, a key or lid that a
   background session's lock used to swallow is acted on.
+
+- **`TakeDevice` on a device the session already held handed out a
+  second descriptor.** systemd-logind refuses it with
+  `org.freedesktop.login1.DeviceIsTaken`, because `ReleaseDevice` is not
+  counted: the first release closed the device under the second copy.
+  slinit-logind now refuses it the same way. Compat: a compositor that
+  took the same device twice now gets `DeviceIsTaken` the second time,
+  as it would under systemd or elogind, and should `dup()` its first
+  descriptor instead.
 
 ### Tests
 

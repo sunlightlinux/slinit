@@ -8,6 +8,7 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/godbus/dbus/v5"
 	"golang.org/x/sys/unix"
 )
 
@@ -52,6 +53,7 @@ const (
 	swDOCK = 0x05
 
 	keyPower   = 116
+	keyPower2  = 0x164 // KEY_POWER2: a second power key, handled as the first
 	keySleep   = 142
 	keySuspend = 205
 	keyRestart = 0x198 // KEY_RESTART: the reboot key
@@ -98,6 +100,8 @@ type buttonWatcher struct {
 	// read when the devices are opened. While it is set the lid action
 	// is checked again (recheckLid). Guarded by mu.
 	lidShut bool
+	// lidKnown says a lid has reported its state at all. Guarded by mu.
+	lidKnown bool
 
 	// pressed holds the long-press timer of each key held down that has
 	// a long-press action; nil once that action has run. Guarded by mu.
@@ -322,8 +326,8 @@ func (w *buttonWatcher) handle(typ, code uint16, value int32) {
 			// being used, so clear the holdoff.
 			w.mu.Lock()
 			w.holdoffUntil = time.Time{}
-			w.lidShut = false
 			w.mu.Unlock()
+			w.noteLidState(false)
 			return
 		}
 		w.noteLidState(true)
@@ -414,7 +418,7 @@ type keyBinding struct {
 
 func (w *buttonWatcher) keyFor(code uint16) (keyBinding, bool) {
 	switch code {
-	case keyPower:
+	case keyPower, keyPower2:
 		return keyBinding{w.cfg.PowerKey, w.cfg.PowerKeyLongPress, "handle-power-key", "power key", w.cfg.PowerKeyIgnoreInhibited}, true
 	case keySleep:
 		return keyBinding{w.cfg.SuspendKey, w.cfg.SuspendKeyLongPress, "handle-suspend-key", "sleep key", w.cfg.SuspendKeyIgnoreInhibited}, true
@@ -518,11 +522,24 @@ func (w *buttonWatcher) lidClosed(edge bool) {
 	w.act(action, "handle-lid-switch", what, w.cfg.LidSwitchIgnoreInhibited, edge)
 }
 
-// noteLidState records the lid's state as a device reports it.
+// noteLidState records the lid's state as a device reports it, and
+// announces a change on LidClosed, as systemd does.
 func (w *buttonWatcher) noteLidState(closed bool) {
 	w.mu.Lock()
-	w.lidShut = closed
+	changed := !w.lidKnown || w.lidShut != closed
+	w.lidShut, w.lidKnown = closed, true
 	w.mu.Unlock()
+	if changed && w.m != nil && w.m.conn != nil {
+		_ = w.m.emit(dbus.ObjectPath(objPath), "org.freedesktop.DBus.Properties.PropertiesChanged", iface,
+			map[string]dbus.Variant{"LidClosed": dbus.MakeVariant(closed)}, []string{})
+	}
+}
+
+// lidState is the lid's state, and whether any lid has reported one.
+func (w *buttonWatcher) lidState() (closed, known bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.lidShut, w.lidKnown
 }
 
 // recheckLid is systemd's button_recheck: while the lid stays closed its
@@ -667,7 +684,8 @@ func (w *buttonWatcher) interesting(f *os.File) bool {
 	if w.lidConfigured() && hasEventCode(f, evSW, swLID) {
 		return true
 	}
-	if (w.cfg.PowerKey != actionIgnore || w.cfg.PowerKeyLongPress != actionIgnore) && hasEventCode(f, evKey, keyPower) {
+	if (w.cfg.PowerKey != actionIgnore || w.cfg.PowerKeyLongPress != actionIgnore) &&
+		(hasEventCode(f, evKey, keyPower) || hasEventCode(f, evKey, keyPower2)) {
 		return true
 	}
 	if (w.cfg.SuspendKey != actionIgnore || w.cfg.SuspendKeyLongPress != actionIgnore) && hasEventCode(f, evKey, keySleep) {

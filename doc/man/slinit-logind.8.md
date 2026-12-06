@@ -256,6 +256,10 @@ of the *drm* subsystem named *card\**, *input* named *event\** and
 device is refused with *NoSuchDevice*, and a seatless session with
 *AccessDenied*. Before, any character or block device resolved, so a
 session's owner could be handed */dev/mem* or a disk open read/write.
+A device the session already holds is refused with *DeviceIsTaken*, as
+systemd refuses it: *ReleaseDevice* is not counted, so a caller that
+wants a second descriptor duplicates its own (since 4.15.0; before, a
+duplicate of the held one was handed out).
 
 While a session on a VT has a controller, the daemon holds that VT for
 it, as systemd-logind does (since 4.0.2): *VT_PROCESS* mode, graphics
@@ -889,7 +893,8 @@ with it.
 **HandlePowerKey**=, **HandleSuspendKey**=, **HandleHibernateKey**=,
 **HandleRebootKey**=
 :   What to do when the corresponding key is pressed (the reboot key,
-    *KEY_RESTART*, since 4.6.0). The action runs on key-down, or on
+    *KEY_RESTART*, since 4.6.0; *KEY_POWER2* is a power key too, as in
+    systemd, since 4.15.0). The action runs on key-down, or on
     release when the key has a long-press action.
 
 **PowerKeyIgnoreInhibited**=, **SuspendKeyIgnoreInhibited**=,
@@ -1077,6 +1082,13 @@ announced with *PrepareForShutdown*.
 
 Bus name *org.freedesktop.login1*, object */org/freedesktop/login1*,
 interface *org.freedesktop.login1.Manager*.
+
+*BlockInhibited*, *BlockWeakInhibited*, *DelayInhibited* and
+*NCurrentInhibitors* emit *PropertiesChanged* as a lock is taken or let
+go (since 4.15.0; they changed without notice before). *LidClosed*
+emits it while the button watcher runs, that is with a lid action
+configured, and then reports what the lid switch said; otherwise it
+reads */proc/acpi* and is annotated as changing without notice.
 
 Sessions, users and seats
 :   *CreateSession*, *CreateSessionWithPIDFD*, *ReleaseSession*, *ActivateSession*,

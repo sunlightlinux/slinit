@@ -1175,6 +1175,7 @@ func main() {
 	defer conn.Close()
 
 	m := &manager{conn: conn, debug: *debug, inhibitors: newInhibitRegistry(), polkit: polkit.New(conn)}
+	m.watchInhibitors()
 
 	// Button/lid configuration is read before anything is exported, so
 	// the Handle* properties answer with the real settings from the very

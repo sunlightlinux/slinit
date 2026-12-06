@@ -174,13 +174,13 @@ var managerPropSpec = []managerProp{
 	// Inhibitor aggregation, computed from the live registry. Clients
 	// parse these as colon-separated "what" lists, and an empty string
 	// means no lock of that mode is held.
-	{Name: "BlockInhibited", Sig: "s", Emit: "false",
+	{Name: "BlockInhibited", Sig: "s", Emit: "true",
 		Get: func(m *manager) any { return m.inhibitors.inhibitedClasses("block") }},
 	// block-weak (systemd 257): a block that its holder's own user, and
 	// root unless it asks for the check, may go past.
-	{Name: "BlockWeakInhibited", Sig: "s", Emit: "false",
+	{Name: "BlockWeakInhibited", Sig: "s", Emit: "true",
 		Get: func(m *manager) any { return m.inhibitors.inhibitedClasses("block-weak") }},
-	{Name: "DelayInhibited", Sig: "s", Emit: "false",
+	{Name: "DelayInhibited", Sig: "s", Emit: "true",
 		Get: func(m *manager) any { return m.inhibitors.inhibitedClasses("delay") }},
 	// How long a sleep waits for delay locks to clear. This used to be
 	// 0 because there was no handshake to wait for; it now bounds the
@@ -266,8 +266,18 @@ var managerPropSpec = []managerProp{
 	// Chassis state, read live: docked (docked.go), lid, AC.
 	{Name: "Docked", Sig: "b", Emit: "false",
 		Get: func(m *manager) any { return dockedOrExternalDisplays() }},
+	// What the button watcher saw when it runs (it emits the changes),
+	// /proc/acpi otherwise; "false" since with no lid handler configured
+	// nothing watches the lid to emit them.
 	{Name: "LidClosed", Sig: "b", Emit: "false",
-		Get: func(m *manager) any { return lidClosed() }},
+		Get: func(m *manager) any {
+			if w := m.lidWatcher.Load(); w != nil {
+				if closed, known := w.lidState(); known {
+					return closed
+				}
+			}
+			return lidClosed()
+		}},
 	{Name: "OnExternalPower", Sig: "b", Emit: "false",
 		Get: func(m *manager) any { return onExternalPower() }},
 
@@ -290,7 +300,7 @@ var managerPropSpec = []managerProp{
 	{Name: "InhibitorsMax", Sig: "t", Emit: "const",
 		Get: func(m *manager) any { return m.inhibitors.limit() }},
 	// The registry's count (inhibit.go).
-	{Name: "NCurrentInhibitors", Sig: "t", Emit: "false",
+	{Name: "NCurrentInhibitors", Sig: "t", Emit: "true",
 		Get: func(m *manager) any { return uint64(len(m.inhibitors.list())) }},
 	{Name: "SessionsMax", Sig: "t", Emit: "const",
 		Get: func(m *manager) any { return m.buttonCfg().SessionsMax }},
