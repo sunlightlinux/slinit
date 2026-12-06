@@ -9,6 +9,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/sunlightlinux/slinit/pkg/seccomp"
 	"golang.org/x/sys/unix"
 )
 
@@ -278,7 +279,15 @@ func RenderShow(s Service) string {
 	pb("ProtectHostname", sr.hardening.ProtectHostname)
 	pb("LockPersonality", sr.hardening.LockPersonality)
 	pb("RestrictRealtime", sr.hardening.RestrictRealtime)
-	pb("RestrictNamespaces", sr.hardening.RestrictNamespaces)
+	// As systemd prints it: yes (no type allowed), no, or the types allowed.
+	switch {
+	case !sr.hardening.RestrictNamespaces:
+		p("RestrictNamespaces", "no")
+	case sr.hardening.RestrictNamespacesAllow&seccomp.NamespaceFlagsAll == 0:
+		p("RestrictNamespaces", "yes")
+	default:
+		p("RestrictNamespaces", seccomp.NamespaceTypeNames(sr.hardening.RestrictNamespacesAllow))
+	}
 	pb("RestrictSUIDSGID", sr.hardening.RestrictSUIDSGID)
 	pb("RestrictFileSystems", sr.hardening.RestrictFileSystems)
 	pb("MemoryDenyWriteExecute", sr.hardening.MemoryDenyWriteExecute)

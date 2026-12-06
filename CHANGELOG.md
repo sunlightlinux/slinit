@@ -177,7 +177,10 @@ verified with `git tag -v`.
   lost value makes the filter stricter, never laxer. `restrict-namespaces
   = yes` now refuses `setns` whatever its nstype, as systemd does, where
   it refused only a namespace flag or 0 (anything else the kernel
-  rejects with EINVAL anyway).
+  rejects with EINVAL anyway). `slinitctl show` prints
+  `RestrictNamespaces=` as systemd does: `no`, `yes` when no type is
+  allowed, or the allowed types (`cgroup net`); the key is unchanged,
+  its value for a list is the new form.
 - **`namespace-net` brings the namespace's loopback up.** A new network
   namespace starts with `lo` down, and slinit left it so: a service with
   `namespace-net` (`PrivateNetwork=yes`) could not reach itself on

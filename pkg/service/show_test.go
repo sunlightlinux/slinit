@@ -387,6 +387,30 @@ func TestRenderShowEmptyBoundingSet(t *testing.T) {
 	}
 }
 
+// RestrictNamespaces shows as systemd shows it (bus-print-properties.c):
+// no, yes when no type is allowed, or the allowed types in systemd's
+// order. A list used to show as yes, which reads as "every type refused".
+func TestRenderShowRestrictNamespaces(t *testing.T) {
+	for _, c := range []struct {
+		on    bool
+		allow uint32
+		want  string
+	}{
+		{false, 0, "no"},
+		{true, 0, "yes"},
+		{true, unix.CLONE_NEWNET | unix.CLONE_NEWCGROUP, "cgroup net"},
+	} {
+		set, _ := newTestSet()
+		s := NewInternalService(set, "rn")
+		s.Record().hardening.RestrictNamespaces = c.on
+		s.Record().hardening.RestrictNamespacesAllow = c.allow
+		_, kv := showKV(t, s)
+		if kv["RestrictNamespaces"] != c.want {
+			t.Errorf("on %v allow %#x: RestrictNamespaces=%q; want %q", c.on, c.allow, kv["RestrictNamespaces"], c.want)
+		}
+	}
+}
+
 func TestRenderShowRuntimeDirectoryPreserve(t *testing.T) {
 	for v, want := range map[int]string{0: "no", 1: "yes", 2: "restart"} {
 		set, _ := newTestSet()
