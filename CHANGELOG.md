@@ -25,7 +25,6 @@ verified with `git tag -v`.
 ## [Unreleased]
 
 ### Added
-
 - **Shell completions for the companion tools** (since 4.15.0): bash, zsh
   and fish files in `completions/` for `slinit-journalctl`,
   `slinit-loginctl`, `slinit-inhibit`, `slinit-check`, `slinit-hostnamectl`,
@@ -261,6 +260,7 @@ verified with `git tag -v`.
   have used; it now reads as the form, and `unix:` with a path is a load
   error that says to use `@name` or a plain path. `slinit-check` still
   checks the directory of a path holding a colon.
+
 - **`slinit-inhibit --list --json=pretty|short|off`**, as
   `systemd-inhibit --json`: the locks as a JSON array keyed by the column
   names, uid and pid as numbers, no legend; no locks print nothing, as
@@ -277,7 +277,6 @@ verified with `git tag -v`.
   systemd sends 4294967295.
 
 ### Changed
-
 - **An option a slinitctl command does not take is a usage error.**
   After the command, an argument that starts with `-` and is not one of
   its options was taken as a service name (`status -x web` printed
@@ -340,7 +339,6 @@ verified with `git tag -v`.
   lid; while the watcher runs it reports what the lid switch said.
 
 ### Security
-
 - **A service's mounts no longer reach the host through
   `namespace-mount`.** The mount namespace was a bare `CLONE_NEWNS`:
   every mount kept the propagation it had on the host, so where `/` is
@@ -371,82 +369,6 @@ verified with `git tag -v`.
   kernel in the bounding set of a service whose
   `capability-bounding-set` leaves it out. It asks the kernel with
   `PR_CAPBSET_READ` instead, once, before any sandbox.
-
-- **slinit-logind asks polkitd about `Inhibit` and `SetWallMessage`.**
-  `Inhibit` applied polkit's defaults for
-  `org.freedesktop.login1.inhibit-*` itself and never asked polkitd, so
-  a site's rule for those actions (no `handle-power-key` lock for a
-  kiosk user, say) had no effect; `SetWallMessage` was root's alone,
-  where systemd-logind asks `org.freedesktop.login1.set-wall-message`.
-  Both now ask polkitd as systemd does: `Inhibit` once for each class
-  the lock names (`inhibit-block-*` for `block` and `block-weak`,
-  `inhibit-delay-*`, `inhibit-block-idle`, `inhibit-handle-*`), after
-  checking its arguments, and refuses the lock if any is refused;
-  `SetWallMessage` only for a call that changes something. Root is not
-  asked. Interaction is allowed when the call's header allows it. When
-  polkitd cannot be asked, the built-in defaults decide as before:
-  anyone for a delay lock or an idle block, a local session's user for
-  the others, root for the wall message. The shipped policy file now
-  declares the ten `inhibit-*` actions and `set-wall-message`, with
-  systemd's defaults. A wall message, set either way, may no longer hold
-  a control character other than newline and tab (it is written to every
-  terminal) and keeps its 4096-byte limit, as systemd checks it.
-  Every question to polkitd is now bounded at 25 seconds, sd-bus's
-  timeout for a call, for slinit-logind, slinit-timedated,
-  slinit-hostnamed and slinit-localed alike: a polkitd that stopped
-  answering held each caller indefinitely (a screen locker taking its
-  delay lock at login, among them). Past the bound slinit-logind's
-  built-in defaults decide and the other three refuse, as when polkitd
-  is not there. Compat: with polkitd running and a rule that refuses an
-  inhibit action, a lock it used to grant is refused; a user whom a rule
-  grants `set-wall-message` may now set the message; a wall message with
-  an escape or other control character is refused with `InvalidArgs`.
-
-- **slinit-logind asks polkitd about `Inhibit` and `SetWallMessage`.**
-  `Inhibit` applied polkit's defaults for
-  `org.freedesktop.login1.inhibit-*` itself and never asked polkitd, so
-  a site's rule for those actions (no `handle-power-key` lock for a
-  kiosk user, say) had no effect; `SetWallMessage` was root's alone,
-  where systemd-logind asks `org.freedesktop.login1.set-wall-message`.
-  Both now ask polkitd as systemd does: `Inhibit` once for each class
-  the lock names (`inhibit-block-*` for `block` and `block-weak`,
-  `inhibit-delay-*`, `inhibit-block-idle`, `inhibit-handle-*`), after
-  checking its arguments, and refuses the lock if any is refused;
-  `SetWallMessage` only for a call that changes something. Root is not
-  asked. Interaction is allowed when the call's header allows it. When
-  polkitd is not on the bus, the built-in defaults decide as before:
-  anyone for a delay lock or an idle block, a local session's user for
-  the others, root for the wall message. The shipped policy file now
-  declares the ten `inhibit-*` actions and `set-wall-message`, with
-  systemd's defaults. A wall message, set either way, may no longer hold
-  a control character other than newline and tab (it is written to every
-  terminal) and keeps its 4096-byte limit, as systemd checks it.
-  Every question to polkitd is now bounded at 25 seconds, sd-bus's
-  timeout for a call, for slinit-logind, slinit-timedated,
-  slinit-hostnamed and slinit-localed alike: a polkitd that stopped
-  answering held each caller indefinitely (a screen locker taking its
-  delay lock at login, among them). Past the bound the call is refused,
-  as is any other failure of polkitd's. Compat: with polkitd running and a rule that refuses an
-  inhibit action, a lock it used to grant is refused; a user whom a rule
-  grants `set-wall-message` may now set the message; a wall message with
-  an escape or other control character is refused with `InvalidArgs`.
-
-- **slinit-logind fell back to its built-in rule whenever polkitd
-  failed, not only when it was absent.** The power and sleep calls,
-  `ScheduleShutdown` and `CancelScheduledShutdown` (since 4.5.0), and
-  the boot-loader and firmware-setup calls applied polkit's defaults
-  themselves after any error from polkitd: a user of the active local
-  session whom a site rule answers `auth_admin` could leave the
-  password prompt unanswered (or run an agent that never answers) until
-  the call failed, and was then let through. systemd's
-  `bus_verify_polkit_async` falls back only when polkitd is not there
-  (`ServiceUnknown`, `NameHasNoOwner`), and refuses on anything else; so
-  do these calls now, `Inhibit` and `SetWallMessage` with them, and the
-  `Can*` answers say `no` for a call that would be refused. Compat: with
-  polkitd running, a call polkitd fails on is refused with
-  `AccessDenied`, among them one for an action polkitd does not know
-  (the shipped policy file not installed), which the built-in rule used
-  to decide.
 
 - **slinit-logind asks polkitd about `Inhibit` and `SetWallMessage`.**
   `Inhibit` applied polkit's defaults for
@@ -495,7 +417,6 @@ verified with `git tag -v`.
   to decide.
 
 ### Fixed
-
 - **`slinitctl is-enabled` named one directory of the several it
   searched.** For a service it found nowhere it said `service 'web' not
   found in /usr/local/lib/slinit.d/user`, the last directory only, which
@@ -653,7 +574,6 @@ verified with `git tag -v`.
   empty `what` now gets an error instead of a useless descriptor.
 
 ### Tests
-
 - **The container suite runs under rootless Podman on a SELinux host**
   (AlmaLinux 10, Podman 6.1: 35 of 36, `17-memory-limit` skipped). It
   switches SELinux labelling off for its containers where SELinux is
