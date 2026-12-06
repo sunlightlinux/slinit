@@ -489,12 +489,14 @@ query, then reads streamed frames until the client disconnects.
 The request is a JSON object; matches travel as its **matches** key
 (since 4.15.0). An older slinit ignores the key and answers as if there
 were none, so the client applies the matches again to what it gets. For
-the same reason, with matches the client asks for every entry and keeps
-the last **-n** itself rather than letting the server cut first: from a
-4.15.0 server that costs the transfer of every matching entry in the
-ring instead of *N*; from an older one, of the whole ring. Under
-**-f** an older server still cuts the backlog to **-n** before the
-client's matches, so it can show fewer than *N* lines.
+the same reason, with matches the client sends **limit** 0, so that an
+older server cuts nothing before the client's filter, and keeps the last
+**-n** itself; it also sends **match_limit** *N*, which a 4.15.0 server
+honours by sending only the newest *N* entries that pass every filter,
+and an older one ignores, sending the whole ring. Under **-f** the
+server applies **-n** after the matches as well, so the backlog is the
+last *N* matching entries; only an older server, which cuts it to **-n**
+before the client's matches, can show fewer.
 
 Only root and PID 1's own user are served journal queries on the
 control socket; the read-only socket serves none. Matches narrow what

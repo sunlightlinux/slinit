@@ -292,8 +292,9 @@ verified with `git tag -v`.
   The live query carries them to PID 1 under a new `matches` key of its
   JSON request, bounded there (256 terms, the journal's own name and
   value lengths); an older PID 1 ignores the key, so with matches the
-  client asks for every entry, filters again and keeps the last `-n`
-  itself. `--file`, `--directory`, `-F` and `-f` apply them too.
+  client sends `limit` 0, filters again and keeps the last `-n` itself,
+  and sends the `-n` as `match_limit` too, which a 4.15.0 PID 1 applies
+  after the matches, so only N entries cross the socket. `--file`, `--directory`, `-F` and `-f` apply them too.
 
 - **`slinit-loginctl user-status -n N`** (since 4.15.0) ends with the
   user's last N journal lines, as loginctl's does; `-n` used to be accepted

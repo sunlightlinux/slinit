@@ -209,3 +209,28 @@ func TestJournalQueryMatchesUnauthorizedPeer(t *testing.T) {
 		<-done
 	}
 }
+
+// match_limit (since 4.15.0) is a limit only a 4.15 server knows: a
+// client with matches sends limit 0 for older servers and match_limit
+// for this one, which cuts to the newest N after every filter.
+func TestJournalQueryMatchLimit(t *testing.T) {
+	buf := setJournalGlobalForTest(t, 32)
+	pushMatchEvents(buf)
+	server, sockPath := setupTestServer(t)
+	defer server.Stop()
+	for _, tc := range []struct {
+		req  JournalQueryRequest
+		want string
+	}{
+		{JournalQueryRequest{Matches: [][]string{{"_PID=8"}}, MatchLimit: 2}, "m2,m3"},
+		{JournalQueryRequest{Matches: [][]string{{"_PID=7"}}, MatchLimit: 5}, "m0,m4"},
+		{JournalQueryRequest{MatchLimit: 1}, "m4"},
+		// limit, when set, is the old meaning and wins.
+		{JournalQueryRequest{Limit: 3, MatchLimit: 1}, "m2,m3,m4"},
+	} {
+		got, term, errp := queryMsgs(t, sockPath, tc.req)
+		if term != RplyJournalDone || got != tc.want {
+			t.Errorf("%+v: %q (%d %s), want %q", tc.req, got, term, errp, tc.want)
+		}
+	}
+}

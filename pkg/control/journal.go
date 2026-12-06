@@ -65,9 +65,28 @@ type JournalQueryRequest struct {
 	// not let the server cut it to Limit first.
 	Matches [][]string `json:"matches,omitempty"`
 
+	// MatchLimit is Limit for a server that knows it (since 4.15.0).
+	// A client that re-filters the reply (matches an older server
+	// ignores) sends Limit 0, so an older server cuts nothing before
+	// the client's filter, and MatchLimit N, so this one sends only the
+	// newest N that pass every filter. Limit, when set, wins.
+	MatchLimit int `json:"match_limit,omitempty"`
+
 	// Limit caps the number of matching events returned. Zero or
 	// negative means "no cap"; positive limits keep the most recent N.
 	Limit int `json:"limit,omitempty"`
+}
+
+// EffectiveLimit is the cut the server applies after the filter:
+// Limit, or else MatchLimit; 0 for none.
+func (req JournalQueryRequest) EffectiveLimit() int {
+	if req.Limit > 0 {
+		return req.Limit
+	}
+	if req.MatchLimit > 0 {
+		return req.MatchLimit
+	}
+	return 0
 }
 
 // ToFilter converts the wire request into the journal package's own
@@ -166,7 +185,7 @@ func (c *Connection) handleJournalQuery(payload []byte) error {
 	if err := filter.CompileMatches(); err != nil {
 		return c.writePacket(RplyJournalErr, []byte(fmt.Sprintf("journal: bad match: %v", err)))
 	}
-	events, _ := buf.Query(filter, req.Limit)
+	events, _ := buf.Query(filter, req.EffectiveLimit())
 	for _, evt := range events {
 		data, ok := journalEntryPayload(evt)
 		if !ok {
@@ -245,7 +264,7 @@ func (c *Connection) handleJournalSubscribe(payload []byte) error {
 	// (systemd prints last N then follows). Only if a buffer exists.
 	var sent map[*journal.Event]struct{}
 	if buf := journal.GlobalBuffer(); buf != nil {
-		past, _ := buf.Query(filter, req.Limit)
+		past, _ := buf.Query(filter, req.EffectiveLimit())
 		sent = make(map[*journal.Event]struct{}, len(past))
 		for _, evt := range past {
 			sent[evt] = struct{}{}

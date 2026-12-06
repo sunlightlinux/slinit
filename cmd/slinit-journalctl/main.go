@@ -3575,6 +3575,12 @@ func runOneShot(conn net.Conn, opts options) error {
 		// could have cut it off and kept one the operator has not
 		// seen in its place.
 		req.Limit = 0
+	} else if req.Limit == 0 && opts.limit > 0 {
+		// The client re-filters (wireLimitFor) and tails below; a
+		// 4.15 server can still cut to -n after its own filtering,
+		// which is the same set, and send N entries instead of every
+		// match. An older one ignores the key.
+		req.MatchLimit = opts.limit
 	}
 
 	payload, err := json.Marshal(req)
