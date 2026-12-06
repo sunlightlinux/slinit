@@ -49,6 +49,11 @@ verified with `git tag -v`.
   `29-non-root-pid1` reads the numeric uid instead of the name `ps`
   prints; `31-console-service` accepts the pty `/dev/console` links to.
 
+- **CI runs the container suite**, under Docker and rootless Podman, on
+  every push and pull request (`container` job in `tests.yml`). Until
+  now only its soak loop ran, nightly; the cases themselves, the one
+  that caught the fix above included, were checked by no workflow.
+
 ## [4.14.1] — 2026-12-05
 
 **Fixes only: about forty bugs from one pass over the tree, the worst

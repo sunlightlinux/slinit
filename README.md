@@ -394,9 +394,9 @@ ACCEPTANCE_HOST=... ACCEPTANCE_PORT=... ACCEPTANCE_USER=root \
 57 fuzz targets in all: 29 under `tests/fuzz`, the rest beside the code
 they exercise, so `./tests/fuzz` alone does not reach them —
 `grep -rl '^func Fuzz' --include='*_test.go' .` finds every one. CI runs
-the unit, functional, fuzz and performance suites plus a nightly
-container soak; the SSH, container and k8s tiers run downstream against
-real targets.
+the unit, functional, fuzz, performance and container suites (the last
+under Docker and rootless Podman) plus a nightly container soak; the SSH
+and k8s tiers run downstream against real targets.
 
 A functional run reports passes, skips and failures separately: around
 one case in ten skips for want of cgroup v2, `chrt`, a machine-id, a TPM

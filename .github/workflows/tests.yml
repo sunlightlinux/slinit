@@ -1,5 +1,5 @@
-# Unit (with -race) + functional (QEMU) + perf + fuzz suites, on every
-# push and pull request.
+# Unit (with -race) + functional (QEMU) + perf + fuzz + container suites,
+# on every push and pull request.
 #
 # Why this exists: until this workflow, nothing ran the test suites in
 # CI. The SLSA workflow builds release binaries, and tarball-verify ran
@@ -13,9 +13,14 @@
 # suite at all, so a push could break all 2600-odd tests and CI would
 # stay green.
 #
-# What is deliberately NOT here: the acceptance (SSH), container (Docker)
-# and k8s (kind) tiers. Those need a live target — a VM or a real PC — and
-# are run downstream rather than pretended at in a runner.
+# What is deliberately NOT here: the acceptance (SSH) and k8s (kind)
+# tiers. Those need a live target — a VM or a real PC — and are run
+# downstream rather than pretended at in a runner.
+#
+# The container tier was on that list until 2026-12-06, with only its
+# soak loop run nightly (soak.yml). A fix to the start-up thread reserve
+# and four changes to the cases themselves were then pushed with nothing
+# here that would run any of them; the `container` job is that check.
 #
 # No KVM is required. tests/functional/run-tests.sh checks for a writable
 # /dev/kvm and falls back to `-cpu qemu64`, which is software emulation
@@ -360,6 +365,70 @@ jobs:
         # deadlocks rather than failing, and a hung test that burns the
         # whole runner budget tells you much less than a stack dump.
         run: go test -race -count=1 -timeout 10m ./...
+
+  # tests/container/run.sh: slinit as PID 1 of a real container. A
+  # runner has what the suite needs (a container runtime and Go), unlike
+  # the acceptance tier, and the nightly soak has shown both runtimes
+  # work here.
+  container:
+    runs-on: ubuntu-latest
+    strategy:
+      # Both runtimes, because they are not the same test (see soak.yml):
+      # under rootless Podman the container's root is a mapped uid, to
+      # which RLIMIT_NPROC applies and which has no real CAP_SYS_ADMIN.
+      # Case 26 failed only there. One leg failing must not cancel the
+      # other: which runtimes broke is the result.
+      fail-fast: false
+      matrix:
+        runtime: [docker, podman]
+    name: container (${{ matrix.runtime }})
+    # The suite takes about three minutes; a container that hangs must
+    # not hold the runner for the six-hour default.
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: Ensure ${{ matrix.runtime }}
+        run: |
+          if ! command -v ${{ matrix.runtime }} >/dev/null; then
+            echo "${{ matrix.runtime }} not preinstalled — installing"
+            sudo apt-get update
+            sudo apt-get install -y ${{ matrix.runtime }}
+          fi
+
+      - name: Report the runtime
+        # Printed, not asserted: what a failure below has to be read
+        # against (runtime version, rootless or not, swap for case 17).
+        run: |
+          ${{ matrix.runtime }} version | head -5
+          ${{ matrix.runtime }} info --format '{{.Host.Security.Rootless}}' 2>/dev/null \
+            | sed 's/^/rootless: /' || true
+          nproc
+          free -m | awk '/Mem:/{print "RAM " $2 " MB"} /Swap:/{print "swap " $2 " MB"}'
+
+      - name: Container suite
+        env:
+          CONTAINER_RUNTIME: ${{ matrix.runtime }}
+        run: |
+          set +e
+          ./tests/container/run.sh 2>&1 | tee /tmp/container.log
+          rc=${PIPESTATUS[0]}
+          set -e
+          # The result line and every skip with its reason go in the job
+          # summary: a skipped case is not a pass, and nobody opens the
+          # log of a green job to find one.
+          {
+            echo "## Container suite — ${{ matrix.runtime }}"
+            echo
+            echo '```'
+            sed -n '/^Results:/,$p' /tmp/container.log
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "${rc}"
 
   fuzz:
     runs-on: ubuntu-latest
