@@ -384,8 +384,15 @@ func TestSystemdCredentials(t *testing.T) {
 				}
 			}},
 		{name: "a glob systemd refuses", body: "ImportCredential=a*b\n", warn: []string{"WARN", "not a valid credential"}},
-		{name: "a rename", body: "ImportCredential=a.*:b\n",
-			lines: map[string][]string{"import-credential": nil}, warn: []string{"WARN", "rename"}},
+		{name: "a rename", body: "ImportCredential=a.*:b.\nImportCredential=c:d\n",
+			lines: map[string][]string{"import-credential": {"a.*:b."}},
+			desc: func(t *testing.T, d *ServiceDescription) {
+				if !reflect.DeepEqual(d.ImportCredentials, []string{"a.*:b.", "c:d"}) {
+					t.Errorf("ImportCredentials = %q", d.ImportCredentials)
+				}
+			}},
+		{name: "a rename to no credential name", body: "ImportCredential=a.*:b/c\n", warn: []string{"WARN", "not a valid credential"}},
+		{name: "a rename of a glob that is not a name or a trailing *", body: "ImportCredential=a?b:c\n", warn: []string{"WARN", "not a valid credential"}},
 		{name: "every pattern is kept", body: "ImportCredential=a.*\nImportCredential=b.*\nImportCredential=a.*\n",
 			lines: map[string][]string{"import-credential": {"a.*"}},
 			desc: func(t *testing.T, d *ServiceDescription) {

@@ -1251,8 +1251,9 @@ func exFinishCreds(cfg *SystemdConfig, st *exState) []SystemdWarning {
 
 // mapImportCredential: ImportCredential=GLOB → import-credential. Both
 // search the credentials the manager received and the plain credential
-// stores; systemd also the .encrypted ones. A ":NEWNAME" rename has no
-// slinit form. Every pattern is kept (exFinishCreds writes them).
+// stores; systemd also the .encrypted ones. A ":NEWNAME" rename is
+// import-credential's own GLOB:NEWNAME (since 4.15.0). Every pattern is
+// kept (exFinishCreds writes them).
 func mapImportCredential(cfg *SystemdConfig, key, val string) []SystemdWarning {
 	st := exStateOf(cfg)
 	v := strings.TrimSpace(val)
@@ -1272,9 +1273,14 @@ func mapImportCredential(cfg *SystemdConfig, key, val string) []SystemdWarning {
 		return append(warns, exIgnored(key, val, fmt.Errorf("%q holds a backslash, which slinit's glob reads as an escape", glob)))
 	}
 	if rest != "" {
-		return append(warns, exWarn(key, val, "dropped: slinit's import-credential cannot rename what it imports"))
+		// Not specifier-expanded, as in systemd (load-fragment.c).
+		if !exCredNameValid(rest) {
+			return append(warns, exIgnored(key, val, fmt.Errorf("%q is not a valid credential name", rest)))
+		}
+		glob = literalDollars(glob) + ":" + literalDollars(rest)
+	} else {
+		glob = literalDollars(glob)
 	}
-	glob = literalDollars(glob)
 	if err := validateSlinitSetting("import-credential", glob); err != nil {
 		return append(warns, exIgnored(key, val, err))
 	}

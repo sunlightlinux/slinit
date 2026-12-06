@@ -3,6 +3,8 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/sunlightlinux/slinit/pkg/process"
@@ -84,5 +86,80 @@ func TestImportCredentialsOverrideAndNoGlobs(t *testing.T) {
 	explicit := []process.CredentialSource{{Name: "a", Value: "1"}}
 	if got := importCredentials(explicit, nil); len(got) != 1 || got[0].Name != "a" {
 		t.Errorf("no import-credential: %+v", got)
+	}
+}
+
+// import-credential = GLOB:NEW renames what it imports as systemd's
+// ImportCredential=GLOB:NEW does: a name becomes NEW, and a glob with a
+// trailing * has the part before the * replaced by NEW. The first of a
+// name, after renaming, is kept.
+func TestImportCredentialsRename(t *testing.T) {
+	root := t.TempDir()
+	etc := filepath.Join(root, "etc")
+	saved := process.CredentialStores
+	process.CredentialStores = []string{etc}
+	t.Cleanup(func() { process.CredentialStores = saved })
+	t.Setenv("SYSTEM_CREDSTORE", "")
+	t.Setenv("CREDENTIALS_DIRECTORY", "")
+	a1 := writeCred(t, etc, "tty.console.agetty.autologin")
+	a2 := writeCred(t, etc, "tty.console.agetty.noclear")
+	writeCred(t, etc, "tty.console.login.x")
+	one := writeCred(t, etc, "my.original.cred")
+
+	got := importCredentials(nil, []string{"tty.console.agetty.*:agetty.", "my.original.cred:my.renamed.cred", "tty.console.login.*"})
+	byName := map[string]string{}
+	for _, c := range got {
+		byName[c.Name] = c.Path
+	}
+	want := map[string]string{
+		"agetty.autologin": a1, "agetty.noclear": a2, "my.renamed.cred": one,
+		"tty.console.login.x": filepath.Join(etc, "tty.console.login.x"),
+	}
+	if len(byName) != len(want) {
+		t.Errorf("credentials %v, want %v", byName, want)
+	}
+	for n, p := range want {
+		if byName[n] != p {
+			t.Errorf("%s = %q, want %q (all: %v)", n, byName[n], p, byName)
+		}
+	}
+	// Two renamed to one name: the first is kept.
+	writeCred(t, etc, "p.one")
+	writeCred(t, etc, "q.one")
+	got = importCredentials(nil, []string{"p.*:x.", "q.*:x."})
+	if len(got) != 1 || got[0].Name != "x.one" || filepath.Base(got[0].Path) != "p.one" {
+		t.Errorf("a name taken twice after renaming: %+v", got)
+	}
+	// A renamed name that is no credential name is skipped.
+	got = importCredentials(nil, []string{"p.*:a/"})
+	if len(got) != 0 {
+		t.Errorf("an invalid credential name imported: %+v", got)
+	}
+}
+
+func TestImportCredentialParse(t *testing.T) {
+	hdr := "type = process\ncommand = /bin/true\n"
+	for _, tc := range []struct {
+		src  string
+		want []string
+		bad  bool
+	}{
+		{"import-credential = a.*\n", []string{"a.*"}, false},
+		{"import-credential = a.*:b.\nimport-credential += c:d\n", []string{"a.*:b.", "c:d"}, false},
+		{"import-credential = a?c:b\n", nil, true},   // a rename takes a name or one trailing *
+		{"import-credential = a*b:c\n", nil, true},   //
+		{"import-credential = :b\n", nil, true},      // no glob
+		{"import-credential = a.*:b/c\n", nil, true}, // not a credential name
+	} {
+		d, err := Parse(strings.NewReader(hdr+tc.src), "x", "x")
+		if tc.bad {
+			if err == nil {
+				t.Errorf("%q accepted", tc.src)
+			}
+			continue
+		}
+		if err != nil || !slices.Equal(d.ImportCredentials, tc.want) {
+			t.Errorf("%q: %v %q, want %q", tc.src, err, d.ImportCredentials, tc.want)
+		}
 	}
 }

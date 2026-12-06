@@ -3623,6 +3623,14 @@ func applySetting(desc *ServiceDescription, setting, value string, op OperatorTy
 		if pat == "" {
 			return fmt.Errorf("import-credential: empty pattern")
 		}
+		if glob, rename, renamed := strings.Cut(pat, ":"); renamed {
+			// GLOB:NEW, as systemd's ImportCredential=GLOB:NEW: NEW
+			// replaces the name, or the part of it before a trailing *.
+			if glob == "" || !exCredGlobValid(glob) || !exCredNameValid(rename) {
+				return fmt.Errorf("import-credential: %q: want a credential name or a glob with one trailing * "+
+					"before the colon, and a credential name after it", pat)
+			}
+		}
 		if op == OpEquals {
 			desc.ImportCredentials = []string{pat}
 		} else {

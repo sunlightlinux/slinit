@@ -4420,7 +4420,7 @@ mounted at `/run/credentials/<name>/`).
 :   Write the literal *VALUE* as *NAME*. No shell escape
     interpretation — use **load-credential** for binary data.
 
-**import-credential**=*GLOB*
+**import-credential**=*GLOB*[:*NEWNAME*]
 :   Glob pattern matched in slinit's own `$CREDENTIALS_DIRECTORY`,
     then in the credential stores */etc/credstore*,
     */run/credstore*, */usr/local/lib/credstore* and
@@ -4435,6 +4435,15 @@ mounted at `/run/credentials/<name>/`).
     when the service is loaded; reload it to pick up new credstore
     files. Before 3.7.0 only */etc/credstore* was searched.
 
+    A *:NEWNAME* after the pattern (since 4.15.0) renames what it
+    imports, as systemd's **ImportCredential=**GLOB:NEWNAME does:
+    *import-credential = my.original.cred:my.renamed.cred* makes that one
+    credential available as *my.renamed.cred*, and *my.original.\*:my.renamed.*
+    makes every *my.original.xxx* available as *my.renamed.xxx*, the
+    name replaced up to the trailing *\**. With a rename the pattern must
+    be a credential name or a glob with one trailing *\**, as in systemd,
+    and *NEWNAME* a credential name; a load error otherwise. When two
+    imports end up with the same name the first is kept.
 
 ## OTHER RUNNER-SIDE SETTINGS
 

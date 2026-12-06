@@ -3433,7 +3433,10 @@ func dbusReadyCheckCommand(name, scope string) []string {
 // over it (as root), or failed the start (non-root, the 0400 file). The
 // .encrypted stores are not searched, since slinit cannot decrypt.
 // Best-effort, as in systemd: a glob matching nothing, or a bad one,
-// adds nothing.
+// adds nothing. A pattern GLOB:NEW names its matches NEW with the
+// part of the name the glob matched up to a trailing * replaced, as
+// systemd's rename does (exec-credential.c, load_credential_glob); a
+// renamed name that is not a credential name is skipped.
 func importCredentials(explicit []process.CredentialSource, globs []string) []process.CredentialSource {
 	if len(globs) == 0 {
 		return explicit
@@ -3449,6 +3452,7 @@ func importCredentials(explicit []process.CredentialSource, globs []string) []pr
 	}
 	dirs = append(dirs, process.CredentialStoreDirs()...)
 	for _, pat := range globs {
+		pat, rename, renamed := strings.Cut(pat, ":")
 		for _, dir := range dirs {
 			matches, err := filepath.Glob(filepath.Join(dir, pat))
 			if err != nil {
@@ -3456,6 +3460,18 @@ func importCredentials(explicit []process.CredentialSource, globs []string) []pr
 			}
 			for _, m := range matches {
 				name := filepath.Base(m)
+				if renamed {
+					// What the glob matched past its fixed part, which
+					// is all of it but a trailing *.
+					fixed := len(strings.TrimSuffix(pat, "*"))
+					if len(name) < fixed {
+						continue
+					}
+					name = rename + name[fixed:]
+					if !exCredNameValid(name) {
+						continue
+					}
+				}
 				if taken[name] {
 					continue
 				}

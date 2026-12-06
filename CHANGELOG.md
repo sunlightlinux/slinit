@@ -245,6 +245,13 @@ verified with `git tag -v`.
   kernel in the bounding set of a service whose
   `capability-bounding-set` leaves it out. It asks the kernel with
   `PR_CAPBSET_READ` instead, once, before any sandbox.
+- **`import-credential` renames what it imports, and the converter
+  carries `ImportCredential=GLOB:NEWNAME`.** A pattern could only import
+  credentials under the names they had, so a unit renaming them
+  (console-getty) was converted without the rename and warned. `GLOB:NEW`
+  now names a match `NEW` followed by what the glob matched past its fixed
+  part, as systemd's `load_credential_glob` does; a renamed name that is
+  no credential name is skipped, and the first of a name wins.
 - **`env-file` can name several files, and the converter carries every
   `EnvironmentFile=`.** A service read one env-file, and a second
   `env-file` line replaced the first. `env-file +=` now adds a file after
