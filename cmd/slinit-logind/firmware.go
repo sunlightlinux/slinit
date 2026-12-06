@@ -143,8 +143,9 @@ var actionActiveMay = map[string]bool{
 }
 
 // authorizeAction decides a call guarded by one polkit action: root
-// always; anyone else as polkitd says; and without polkitd, the action's
-// default applied here, as authorizePower falls back to mayPower.
+// always; anyone else as polkitd says; and without polkitd on the bus,
+// the action's default applied here, as authorizePower falls back to
+// mayPower. Any other failure of polkitd's refuses.
 func (m *manager) authorizeAction(sender dbus.Sender, action, what string) *dbus.Error {
 	return m.authorizeActionInteractive(sender, action, what, false)
 }
@@ -170,7 +171,11 @@ func (m *manager) authorizeActionInteractive(sender dbus.Sender, action, what st
 			}
 			return errAccessDenied("%s: access denied", what)
 		}
-		m.dbgf("%s: polkitd not asked (%v), built-in rule decides", what, err)
+		if !polkit.Absent(err) {
+			m.dbgf("%s: refused uid %d, polkitd failed (%v)", what, uid, err)
+			return errAccessDenied("%s: access denied, polkitd did not answer", what)
+		}
+		m.dbgf("%s: polkitd not there (%v), built-in rule decides", what, err)
 	}
 	if !actionActiveMay[action] {
 		return errAccessDenied("%s: access denied", what)
@@ -192,13 +197,16 @@ func (m *manager) canAction(sender dbus.Sender, action string) string {
 		return "yes"
 	}
 	if m.polkit != nil {
-		if ok, challenge, err := m.polkit.Check(sender, action, nil, false); err == nil {
-			switch {
-			case ok:
-				return "yes"
-			case challenge:
-				return "challenge"
-			}
+		ok, challenge, err := m.polkit.Check(sender, action, nil, false)
+		switch {
+		case err != nil && !polkit.Absent(err):
+			return "no" // the call would be refused
+		case err != nil:
+		case ok:
+			return "yes"
+		case challenge:
+			return "challenge"
+		default:
 			return "no"
 		}
 	}

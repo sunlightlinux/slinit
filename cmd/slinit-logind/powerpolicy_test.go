@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -425,7 +426,7 @@ func TestPowerWithoutPolkitdFallsBack(t *testing.T) {
 	desk := w.caller(":1.desk", 1000, 10, "c2")
 	ssh := w.caller(":1.ssh", 1001, 77, "c7")
 	w.polkitd(func(string) (bool, bool, error) {
-		return false, false, errors.New("org.freedesktop.DBus.Error.ServiceUnknown")
+		return false, false, dbus.Error{Name: "org.freedesktop.DBus.Error.ServiceUnknown"}
 	})
 	if err := w.m.authorizePower(desk, "poweroff", false, false); err != nil {
 		t.Errorf("active local user without polkitd: %v", err)
@@ -438,6 +439,36 @@ func TestPowerWithoutPolkitdFallsBack(t *testing.T) {
 	}
 	if got, _ := w.m.CanPowerOff(ssh); got != "no" {
 		t.Errorf("CanPowerOff (ssh) without polkitd = %q, want no", got)
+	}
+}
+
+// polkitd there but not answering — a prompt left to the timeout, an
+// error of its own — refuses: only its absence lets the built-in rule
+// decide, as in systemd. Otherwise an active local user whom a site rule
+// asks for a password gets the operation by ignoring the prompt.
+func TestPowerPolkitdFailureRefuses(t *testing.T) {
+	for _, perr := range []error{context.DeadlineExceeded, dbus.Error{Name: "org.freedesktop.DBus.Error.NoReply"}, errors.New("boom")} {
+		w := newPowerWorld(t, 2)
+		fixedCapability(t, "yes")
+		w.session(SessionRecord{ID: "c2", UserID: 1000, SeatID: "seat0", VTNr: 2, Class: "user"})
+		desk := w.caller(":1.desk", 1000, 10, "c2")
+		w.polkitd(func(string) (bool, bool, error) { return false, false, perr })
+		if err := w.m.authorizePower(desk, "poweroff", false, true); !denied(err) {
+			t.Errorf("%v: PowerOff %v, want AccessDenied", perr, err)
+		}
+		if err := w.m.authorizeCancel(desk, "poweroff"); !denied(err) {
+			t.Errorf("%v: CancelScheduledShutdown %v, want AccessDenied", perr, err)
+		}
+		if err := w.m.authorizeActionInteractive(desk, "org.freedesktop.login1.set-reboot-to-firmware-setup", "SetRebootToFirmwareSetup", true); !denied(err) {
+			t.Errorf("%v: firmware setup %v, want AccessDenied", perr, err)
+		}
+		// Can* says so, rather than "yes" for a call that is refused.
+		if got, _ := w.m.CanPowerOff(desk); got != "no" {
+			t.Errorf("%v: CanPowerOff %q, want no", perr, got)
+		}
+		if got, _ := w.m.CanRebootToFirmwareSetup(desk); got != "no" && got != "na" {
+			t.Errorf("%v: CanRebootToFirmwareSetup %q, want no", perr, got)
+		}
 	}
 }
 

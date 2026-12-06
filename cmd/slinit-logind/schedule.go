@@ -254,7 +254,7 @@ func validWallMessage(s string) *dbus.Error {
 // systemd's method_set_wall_message does: the message is checked, a call
 // that changes nothing succeeds without asking, and otherwise polkit's
 // set-wall-message decides (with interaction if the header allows it),
-// root without asking, and root alone when polkitd cannot be asked. The
+// root without asking, and root alone when polkitd is not there. The
 // message is what a ScheduleShutdown made here hands PID 1 to append to
 // its broadcasts.
 func (m *manager) SetWallMessage(sender dbus.Sender, msg dbus.Message, message string, enable bool) *dbus.Error {

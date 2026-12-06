@@ -1,6 +1,9 @@
 package polkit
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -204,5 +207,33 @@ func TestCheckIsBounded(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("Check still waiting on polkitd after 10 s")
+	}
+}
+
+// Absent is systemd's bus_error_is_unknown_service, and no bus at all:
+// only these let a caller's built-in rule decide.
+func TestAbsent(t *testing.T) {
+	for _, c := range []struct {
+		err  error
+		want bool
+	}{
+		{dbus.Error{Name: "org.freedesktop.DBus.Error.ServiceUnknown"}, true},
+		{&dbus.Error{Name: "org.freedesktop.DBus.Error.NameHasNoOwner"}, true},
+		{dbus.Error{Name: "org.freedesktop.systemd1.NoSuchUnit"}, true},
+		{fmt.Errorf("wrapped: %w", dbus.Error{Name: "org.freedesktop.DBus.Error.ServiceUnknown"}), true},
+		{ErrNoBus, true},
+		{dbus.Error{Name: "org.freedesktop.DBus.Error.NoReply"}, false},
+		{dbus.Error{Name: "org.freedesktop.DBus.Error.TimedOut"}, false},
+		{dbus.Error{Name: "org.freedesktop.PolicyKit1.Error.Failed"}, false},
+		{context.DeadlineExceeded, false},
+		{errors.New("org.freedesktop.DBus.Error.ServiceUnknown"), false},
+		{nil, false},
+	} {
+		if got := Absent(c.err); got != c.want {
+			t.Errorf("Absent(%v) = %v, want %v", c.err, got, c.want)
+		}
+	}
+	if _, _, err := (&Checker{}).polkitCheck(":1.x", "a", nil, false); !Absent(err) {
+		t.Errorf("no connection: %v, want absent", err)
 	}
 }

@@ -154,6 +154,10 @@ func (m *manager) authorizeCancel(sender dbus.Sender, what string) *dbus.Error {
 	rule, ok := powerRules[what]
 	if err == nil && uid != 0 && m.polkit != nil && ok {
 		granted, challenge, perr := m.polkit.Check(sender, rule.action, nil, false)
+		if perr != nil && !polkit.Absent(perr) {
+			m.dbgf("%s: refused, polkitd failed (%v)", what, perr)
+			return errAccessDenied("%s: access denied, polkitd did not answer", what)
+		}
 		if perr == nil {
 			if granted {
 				return nil
@@ -335,10 +339,11 @@ func (m *manager) powerQuestions(uid uint32, rule powerRule) (multiple, blocked 
 // as before. Anyone else is polkitd's to decide, on the actions systemd
 // asks about, so that a rule an administrator writes (no reboot for these
 // users, or suspend without asking) applies here as it does under
-// systemd-logind. When polkitd cannot be asked — not installed, not
-// running, or without these actions — the decision is mayPower's, which
-// is polkit's default rule built in, so a machine without polkit keeps
-// its power menu.
+// systemd-logind. When polkitd is not on the bus (polkit.Absent) the
+// decision is mayPower's, which is polkit's default rule built in, so a
+// machine without polkit keeps its power menu; any other failure of
+// polkitd's refuses, as systemd's bus_verify_polkit_async does, or a
+// prompt left to time out would grant what the rule asks a password for.
 //
 // A block lock refuses the operation outright, for root too, unless the
 // caller set SD_LOGIND_SKIP_INHIBITORS (skipInhibit): then root may go
@@ -382,7 +387,11 @@ func (m *manager) authorizePowerWith(sender dbus.Sender, what string, interactiv
 	for _, action := range asks {
 		ok, challenge, err := m.polkit.Check(sender, action, nil, interactive)
 		if err != nil {
-			m.dbgf("%s: polkitd not asked (%v), built-in rule decides", what, err)
+			if !polkit.Absent(err) {
+				m.dbgf("%s: refused, polkitd failed on %s (%v)", what, action, err)
+				return errAccessDenied("%s: access denied, polkitd did not answer", what)
+			}
+			m.dbgf("%s: polkitd not there (%v), built-in rule decides", what, err)
 			return m.mayPower(sender, what)
 		}
 		if ok {
@@ -441,13 +450,21 @@ func (m *manager) powerAnswer(sender dbus.Sender, uid uint32, what string) (stri
 	if !found {
 		return "", false
 	}
+	// polkitd not there: the built-in rule answers (ok false). Any other
+	// failure is a refusal, as the call itself would be.
+	failed := func(err error) (string, bool) {
+		if polkit.Absent(err) {
+			return "", false
+		}
+		return "no", true
+	}
 	test := func(action string) (bool, bool, error) {
 		return m.polkit.Check(sender, action, nil, false)
 	}
 	multiple, blocked := m.powerQuestions(uid, rule)
 	ok, challenge, err := test(rule.action)
 	if err != nil {
-		return "", false
+		return failed(err)
 	}
 	result := "no"
 	if ok {
@@ -458,7 +475,7 @@ func (m *manager) powerAnswer(sender dbus.Sender, uid uint32, what string) (stri
 	if multiple {
 		ok, challenge, err = test(rule.action + "-multiple-sessions")
 		if err != nil {
-			return "", false
+			return failed(err)
 		}
 		if !ok {
 			if !challenge {
@@ -471,7 +488,7 @@ func (m *manager) powerAnswer(sender dbus.Sender, uid uint32, what string) (stri
 	if blocked {
 		ok, challenge, err = test(rule.action + "-ignore-inhibit")
 		if err != nil {
-			return "", false
+			return failed(err)
 		}
 		if !ok {
 			switch {
@@ -591,9 +608,9 @@ var inhibitActions = map[string]bool{
 // root may take any lock; anyone else needs, for each class in what, the
 // polkit action inhibitAction names, asked of polkitd with interaction
 // if the call's header allows it, so that a site's rule for
-// org.freedesktop.login1.inhibit-* applies. When polkitd cannot be asked
-// (absent, or no answer within the Checker's bound) the action's
-// default decides, built in:
+// org.freedesktop.login1.inhibit-* applies. When polkitd is not on the
+// bus (polkit.Absent) the action's default decides, built in; any other
+// failure, the Checker's timeout among them, refuses:
 //
 //   - a delay lock on shutdown or sleep, and a block on idle, are
 //     allow_any = yes: anyone may take one. A delay lock only buys the
@@ -639,7 +656,11 @@ func (m *manager) mayInhibit(sender dbus.Sender, what, mode string, interactive 
 				}
 				return errAccessDenied("Inhibit: access denied")
 			}
-			m.dbgf("Inhibit: polkitd not asked about %s (%v), built-in rule decides", action, perr)
+			if !polkit.Absent(perr) {
+				m.dbgf("Inhibit %s/%s: refused uid %d, polkitd failed on %s (%v)", what, mode, uid, action, perr)
+				return errAccessDenied("Inhibit: access denied, polkitd did not answer")
+			}
+			m.dbgf("Inhibit: polkitd not there (%v), built-in rule decides on %s", perr, action)
 		}
 		if anyMay {
 			continue

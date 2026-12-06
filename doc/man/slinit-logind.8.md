@@ -1338,9 +1338,12 @@ Root, or whom polkit allows (since 4.6.0)
     Before 4.15.0 the defaults below were applied without asking, so a
     site's rule for these actions had no effect.
 
-    When polkitd cannot be asked (not installed, not running, without the
-    policy file above, or no answer within 25 seconds, sd-bus's timeout
-    for any call), polkit's defaults decide, built in.
+    When polkitd is not on the bus (not installed, not running),
+    polkit's defaults decide, built in. Any other failure — an error from
+    polkitd, among them an action it does not know (the policy file
+    above not installed), or no answer within 25 seconds, sd-bus's
+    timeout for any call — refuses the lock, as systemd does (since
+    4.15.0).
     A *delay* lock on *shutdown* or *sleep*, and a *block* lock on
     *idle*, are open to anyone: a delay lock only buys its holder the
     inhibit delay before the action goes ahead. A *block* lock on
@@ -1372,9 +1375,13 @@ Root, or whom polkit allows (since 4.5.0)
     refused override of a block lock
     *org.freedesktop.login1.BlockedByInhibitorLock*.
 
-    When polkitd cannot be asked (not installed, not running, without
-    the policy file above, or, since 4.15.0, no answer within 25
-    seconds), the daemon applies polkit's defaults itself,
+    When polkitd is not on the bus (not installed, not running), the
+    daemon applies polkit's defaults itself. Since 4.15.0 any other
+    failure — an error from polkitd, among them an action it does not
+    know (the policy file above not installed), or no answer within 25
+    seconds — refuses the call and makes the *Can\** answer *no*, as
+    systemd's polkit check does; before, those fell back too. Without
+    polkitd the daemon decides
     as it did before 4.5.0: the user of the active local session may make
     every call but *Halt*, whoever else is logged in, unless a *block*
     inhibitor covers it. "Active local session" is judged on the session

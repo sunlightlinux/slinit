@@ -50,8 +50,8 @@ type Checker struct {
 	UID func(sender dbus.Sender) (uint32, error)
 	// Check asks polkitd; it returns (authorized, challenge, err).
 	Check func(sender dbus.Sender, action string, details map[string]string, interactive bool) (bool, bool, error)
-	// Timeout bounds Check's call to polkitd; past it the call fails, as
-	// when polkitd is not there.
+	// Timeout bounds Check's call to polkitd; past it the call fails
+	// with an error that is not Absent: a refusal.
 	Timeout time.Duration
 }
 
@@ -88,9 +88,43 @@ func (c *Checker) Authorize(sender dbus.Sender, action string, details map[strin
 	return ErrAccessDenied(action)
 }
 
+// ErrNoBus is Check's and UID's error without a bus connection.
+var ErrNoBus = errors.New("no bus connection")
+
+// Absent says whether err from Check means polkitd is not there: no bus,
+// or the bus's answer that nobody owns or can activate its name, as
+// systemd's bus_error_is_unknown_service. Only then may a caller fall
+// back to a built-in rule; any other failure — polkitd's own error, no
+// reply, the Timeout — is to be taken as a refusal, as systemd's
+// bus_verify_polkit_async does.
+func Absent(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, ErrNoBus) {
+		return true
+	}
+	var name string
+	var e dbus.Error
+	var pe *dbus.Error
+	switch {
+	case errors.As(err, &pe) && pe != nil:
+		name = pe.Name
+	case errors.As(err, &e):
+		name = e.Name
+	}
+	switch name {
+	case "org.freedesktop.DBus.Error.ServiceUnknown",
+		"org.freedesktop.DBus.Error.NameHasNoOwner",
+		"org.freedesktop.systemd1.NoSuchUnit":
+		return true
+	}
+	return false
+}
+
 func (c *Checker) busUID(sender dbus.Sender) (uint32, error) {
 	if c.Conn == nil {
-		return 0, errors.New("no bus connection")
+		return 0, ErrNoBus
 	}
 	var uid uint32
 	err := c.Conn.BusObject().Call("org.freedesktop.DBus.GetConnectionUnixUser", 0, string(sender)).Store(&uid)
@@ -104,7 +138,7 @@ func (c *Checker) busUID(sender dbus.Sender) (uint32, error) {
 // is bounded by Timeout.
 func (c *Checker) polkitCheck(sender dbus.Sender, action string, details map[string]string, interactive bool) (bool, bool, error) {
 	if c.Conn == nil {
-		return false, false, errors.New("no bus connection")
+		return false, false, ErrNoBus
 	}
 	subject := struct {
 		Kind    string

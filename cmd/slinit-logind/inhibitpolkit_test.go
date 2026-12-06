@@ -72,12 +72,20 @@ func TestInhibitAndWallMessageAuthorizationMatrix(t *testing.T) {
 		absent     bool
 		ok, chall  bool
 		err        error
-		decidedBy  string // "polkit" or "default"
+		decidedBy  string // "polkit", "default" or "refused"
 		wantDenied string // when polkit decides and refuses: the error name
 	}{
 		{name: "no polkitd", absent: true, decidedBy: "default"},
-		{name: "polkitd unreachable", err: fmt.Errorf("org.freedesktop.DBus.Error.ServiceUnknown"), decidedBy: "default"},
-		{name: "polkitd timed out", err: context.DeadlineExceeded, decidedBy: "default"},
+		// Only polkitd's absence lets the built-in defaults decide, as
+		// systemd's bus_verify_polkit_async (bus_error_is_unknown_service);
+		// any other failure — a prompt left for the 25 s timeout above
+		// all — refuses.
+		{name: "polkitd not on the bus", err: dbus.Error{Name: "org.freedesktop.DBus.Error.ServiceUnknown"}, decidedBy: "default"},
+		{name: "polkitd name has no owner", err: &dbus.Error{Name: "org.freedesktop.DBus.Error.NameHasNoOwner"}, decidedBy: "default"},
+		{name: "polkitd timed out", err: context.DeadlineExceeded, decidedBy: "refused"},
+		{name: "polkitd no reply", err: dbus.Error{Name: "org.freedesktop.DBus.Error.NoReply"}, decidedBy: "refused"},
+		{name: "polkitd failed", err: dbus.Error{Name: "org.freedesktop.PolicyKit1.Error.Failed"}, decidedBy: "refused"},
+		{name: "a plain error naming ServiceUnknown", err: fmt.Errorf("org.freedesktop.DBus.Error.ServiceUnknown"), decidedBy: "refused"},
 		{name: "polkitd yes", ok: true, decidedBy: "polkit"},
 		{name: "polkitd no", decidedBy: "polkit", wantDenied: "org.freedesktop.DBus.Error.AccessDenied"},
 		{name: "polkitd challenge", chall: true, decidedBy: "polkit", wantDenied: "org.freedesktop.DBus.Error.InteractiveAuthorizationRequired"},
@@ -126,6 +134,8 @@ func TestInhibitAndWallMessageAuthorizationMatrix(t *testing.T) {
 						if pk.chall && interactive {
 							want = "org.freedesktop.DBus.Error.AccessDenied"
 						}
+					case pk.decidedBy == "refused":
+						want = "org.freedesktop.DBus.Error.AccessDenied"
 					case c.def == defAny:
 						want = ""
 					case c.def == defLocal && cl.local:
