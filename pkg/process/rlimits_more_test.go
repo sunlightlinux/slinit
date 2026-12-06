@@ -2,6 +2,7 @@ package process
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -12,9 +13,27 @@ import (
 // The rlimits added in 4.1 (nproc, rttime, nice, ...) go the same way
 // as the old five: set from outside behind the start gate, before the
 // service's own code runs.
+//
+// Through the runner, because the start gate is the runner's: started
+// without one, the child reads its limits while slinit is still about
+// to set them. On a developer's machine slinit won that race every
+// time; on the Sunlight build machine the child did, and read the
+// limits it was born with.
 func TestMoreRlimitsReachTheService(t *testing.T) {
-	out := filepath.Join(t.TempDir(), "limits")
+	gobin, err := exec.LookPath("go")
+	if err != nil {
+		t.Skip("go toolchain not in PATH")
+	}
+	dir := t.TempDir()
+	runner := filepath.Join(dir, "slinit-runner")
+	build := exec.Command(gobin, "build", "-o", runner, "../../cmd/slinit-runner")
+	build.Env = append(os.Environ(), "CGO_ENABLED=0")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build runner: %v\n%s", err, out)
+	}
+	out := filepath.Join(dir, "limits")
 	_, ch, err := StartProcess(ExecParams{
+		RunnerPath: runner,
 		Rlimits: []Rlimit{
 			{Resource: unix.RLIMIT_NPROC, Soft: 4000, Hard: 4001},
 			{Resource: unix.RLIMIT_RTTIME, Soft: 500000, Hard: 500000},
