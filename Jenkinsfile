@@ -34,6 +34,34 @@ def ntfy(String what, String priority, String tags) {
     }
 }
 
+// What bounds the processes and threads of a run, for the log: the
+// pids controller of the agent's cgroup and of every cgroup above it
+// (pids.events counts the forks it refused), the kernel's own ceilings,
+// and what the agent's user is running. The run on 8e7d15b6 had fork fail
+// with EAGAIN in pkg/process under a process limit of 128043, and
+// nothing in its log says what refused it. It never fails a run.
+def limitsReport(String when) {
+    withEnv(["REPORT_WHEN=${when}"]) {
+        sh label: "limits ${when}", script: '''
+            set +ex
+            cg=$(sed -n "s/^0:://p" /proc/self/cgroup)
+            echo "== limits $REPORT_WHEN: cgroup $cg"
+            d=/sys/fs/cgroup$cg
+            while :; do
+                for f in pids.max pids.current pids.peak pids.events; do
+                    if [ -r "$d/$f" ]; then echo "$d/$f:" $(cat "$d/$f"); fi
+                done
+                if [ "$d" = /sys/fs/cgroup ] || [ -z "$d" ]; then break; fi
+                d=${d%/*}
+            done
+            echo "threads-max $(cat /proc/sys/kernel/threads-max), pid_max $(cat /proc/sys/kernel/pid_max)"
+            echo "tasks of $(id -un): $(ps -L -u "$(id -u)" -o lwp= 2>/dev/null | wc -l), by command:"
+            ps -L -u "$(id -u)" -o comm= 2>/dev/null | sort | uniq -c | sort -rn | head -n 15
+            true
+        '''
+    }
+}
+
 pipeline {
     // Either build machine: the tests touch nothing of the slpkgs trees.
     agent { label 'sunlight || sunlight2' }
@@ -56,6 +84,7 @@ pipeline {
                 // the processors, the limit on processes and threads of
                 // the user, and the signals ignored and blocked.
                 sh 'nproc && grep "^Max processes" /proc/self/limits && grep -E "^Sig(Ign|Blk)" /proc/self/status'
+                script { limitsReport('before the tests') }
             }
         }
 
@@ -82,6 +111,17 @@ pipeline {
                 // SIGKILL, a launcher test that hangs to the timeout).
                 // A shell cannot put the signal back either; env can.
                 sh 'env --default-signal=HUP go test -race -count=1 -timeout 10m ./...'
+            }
+            post {
+                always {
+                    script { limitsReport('after the tests') }
+                }
+                // The two tests of pkg/process that failed on 8e7d15b6, by
+                // themselves: whether they need the load of the whole
+                // suite to fail. For the log only.
+                failure {
+                    sh 'env --default-signal=HUP go test -race -count=1 -v -run "TestMoreRlimitsReachTheService|TestRunningChildrenDoNotHoldThreads" ./pkg/process || true'
+                }
             }
         }
     }
