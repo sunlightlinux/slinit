@@ -39,12 +39,25 @@ service name are refused; use the **-global** forms.
 
 Global options go before the command. Parsing stops at the first word
 that is not one of them, and that word is the command; anything after it
-is the command's own arguments, so a global option placed there is taken
-as a service name or rejected. The lifecycle flags are the exception:
+is the command's own arguments, so a global option placed there is
+rejected. The lifecycle flags are the exception:
 **start**, **stop**, **restart**, **wake** and **release** also take
 **\--no-wait**, **\--pin**, **\--force**/**-f** and
 **\--ignore-unstarted** after the command, so `slinitctl stop --force db`
 is `slinitctl --force stop db` (see *Service lifecycle*).
+
+After the command, an argument that starts with **-** and is not one of
+that command's options is a usage error (exit 2) that names the command
+and the option, reported before the daemon is contacted (since 4.15.0;
+before, it was taken as a service name, as in `status -n 5 web`, or
+ignored, as in `list --json`). **\--** ends the command's options: what
+follows it is an argument even when it starts with **-** (a service
+name may, as in dinit). A lone **-** is an argument, not an option.
+**run**'s options also end at its command, whose own options follow.
+
+*command* **\--help**, *command* **-h**
+:   Print the command's synopsis, what it does and its own options, and
+    exit 0 (since 4.15.0). The shell completions offer the same options.
 
 **-p** *path*, **\--socket-path** *path*, **\--socket-path=***path*
 :   Path to the slinit control socket. Without it, *$DINIT_SOCKET_PATH*
@@ -1233,7 +1246,8 @@ the service's process group, systemctl's *\--kill-whom=all*;
 **2**
 :   Usage error: an unknown command or global option value, a missing
     or malformed argument (no service name, an unknown signal,
-    dependency type or shutdown kind, *KEY* without *=VALUE*, …), or no
+    dependency type or shutdown kind, *KEY* without *=VALUE*, …), an
+    option the command does not take (since 4.15.0), or no
     command at all (the usage text is printed). **is-newer-than** and
     **is-older-than** also exit 2 when a path cannot be examined for a
     reason other than not existing.
@@ -1245,8 +1259,9 @@ the service's process group, systemctl's *\--kill-whom=all*;
     file, or the service it is enabled from (**boot** or its
     **enable-via**), cannot be read.
 
-An unknown command, a bad global option and a wrong number of arguments
-to a command are reported without contacting the daemon. The argument
+An unknown command, a bad global option, an option the command does
+not take and a wrong number of arguments to a command are reported
+without contacting the daemon. The argument
 values themselves (a signal name, a dependency type, a shutdown kind,
 *KEY=VALUE*, …) are checked once it is connected, so with no daemon
 running a command with the right count but a bad value fails with the

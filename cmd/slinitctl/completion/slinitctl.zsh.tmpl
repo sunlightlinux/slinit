@@ -29,20 +29,7 @@ _slinitctl() {
     )
 
     global_opts=(
-        '(-p --socket-path)'{-p,--socket-path}'[Control socket path]:path:_files'
-        '(-s --system)'{-s,--system}'[Connect to system service manager]'
-        '(-u --user)'{-u,--user}'[Connect to user service manager]'
-        '--no-wait[Do not wait for command completion]'
-        '--pin[Pin service in started/stopped state]'
-        '(-f --force)'{-f,--force}'[Force stop even with dependents]'
-        '--ignore-unstarted[Exit 0 if service already stopped]'
-        '(-o --offline)'{-o,--offline}'[Offline mode for enable/disable]'
-        '(-d --services-dir)'{-d,--services-dir}'[Service directory]:dir:_directories'
-        '--from[Source service for enable/disable]:service:_slinitctl_services'
-        '--use-passed-cfd[Use fd from SLINIT_CS_FD]'
-        '(-q --quiet)'{-q,--quiet}'[Suppress informational output]'
-        '(-h --help)'{-h,--help}'[Show help]'
-        '--version[Show version]'
+@@ZSH_GLOBAL_OPTS@@
     )
 
     shutdown_types=(
@@ -78,6 +65,15 @@ _slinitctl() {
             _describe 'command' commands
             ;;
         args)
+            if [[ $PREFIX == -* ]]; then
+                local -a opts
+                case ${words[1]} in
+@@ZSH_COMMAND_FLAGS@@
+                esac
+                opts+=('--help:Show the command help')
+                _describe 'option' opts
+                return
+            fi
             case ${words[1]} in
                 @@SVCCMDS_BAR@@)
                     _slinitctl_services

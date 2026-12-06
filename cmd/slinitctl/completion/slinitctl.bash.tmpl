@@ -7,7 +7,15 @@ _slinitctl_commands() {
 }
 
 _slinitctl_global_flags() {
-    echo "--socket-path -p --system -s --user -u --no-wait --pin --force -f --ignore-unstarted --offline -o --services-dir -d --from --use-passed-cfd --quiet -q --help -h --version"
+    echo "@@GLOBAL_FLAGS@@"
+}
+
+# A command's own options, completed after it.
+_slinitctl_command_flags() {
+    case "$1" in
+@@BASH_COMMAND_FLAGS@@
+    esac
+    echo "--help"
 }
 
 _slinitctl_shutdown_types() {
@@ -53,7 +61,7 @@ _slinitctl() {
     local i
     for ((i=1; i < COMP_CWORD; i++)); do
         case "${COMP_WORDS[i]}" in
-            --socket-path|-p|--services-dir|-d|--from)
+            @@GLOBAL_VALUE_FLAGS_BAR@@)
                 ((i++))  # skip argument
                 ;;
             -*)
@@ -88,6 +96,11 @@ _slinitctl() {
         else
             COMPREPLY=( $(compgen -W "$(_slinitctl_commands)" -- "$cur") )
         fi
+        return 0
+    fi
+
+    if [[ "$cur" == -* ]]; then
+        COMPREPLY=( $(compgen -W "$(_slinitctl_command_flags "$cmd")" -- "$cur") )
         return 0
     fi
 

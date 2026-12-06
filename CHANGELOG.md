@@ -24,6 +24,36 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+### Added
+
+- **`slinitctl COMMAND --help`** (and `-h`) prints the command's
+  synopsis, what it does and its own options, and exits 0. It used to
+  look for a service called `--help` and exit 1. The options come from
+  the command table the completions are made from, so the bash, zsh and
+  fish completions now offer each command's options after it (only
+  `signal`'s `-l` was offered before), the global `-w`/`--wait` and
+  `--dinit-compat`, and a service name after `reset-failed` and
+  `rusage`. `slinitctl --help` lists `--dinit-compat` and `analyze`,
+  which it left out.
+
+### Changed
+
+- **An option a slinitctl command does not take is a usage error.**
+  After the command, an argument that starts with `-` and is not one of
+  its options was taken as a service name (`status -n 5 web` printed
+  web's status, then `service '-n' not found`, exit 1; `status
+  --lines=5 web` ended in `unexpected reply: 52`), or ignored (`list
+  --json` printed the plain list and exited 0). It now stops before the
+  daemon is asked anything, with `slinitctl: status: unknown option -n
+  (see slinitctl status --help)` and exit 2. `--` ends the options, so a
+  service whose name starts with `-` is still reachable (`slinitctl stop
+  -- -odd`); a lone `-` (`activate-profile -`) is an argument as before.
+  Every option the commands took keeps working where it worked,
+  including the lifecycle flags after `start`/`stop`/`restart`/`wake`/
+  `release` and `-q`/`--no-block` after the systemctl verbs. **Compat:**
+  a script that passed an option slinitctl ignored now fails with
+  exit 2; drop the option.
+
 ### Fixed
 
 - **slinit died at start as PID 1 of a rootless container whose cgroup

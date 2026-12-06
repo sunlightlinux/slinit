@@ -7,7 +7,51 @@ _slinitctl_commands() {
 }
 
 _slinitctl_global_flags() {
-    echo "--socket-path -p --system -s --user -u --no-wait --pin --force -f --ignore-unstarted --offline -o --services-dir -d --from --use-passed-cfd --quiet -q --help -h --version"
+    echo "-p --socket-path -s --system -u --user --no-wait -w --wait --pin -f --force --ignore-unstarted -o --offline -d --services-dir --from --use-passed-cfd --dinit-compat -q --quiet -h --help --version"
+}
+
+# A command's own options, completed after it.
+_slinitctl_command_flags() {
+    case "$1" in
+        catlog) echo "--clear" ;;
+        clean) echo "--what" ;;
+        condrestart) echo "-q --quiet --no-block" ;;
+        edit) echo "--overlay --drop-in --full" ;;
+        halt) echo "-c --cancel --status --fast --superfast -i --interactive -k --warn -m --message --firmware-setup --boot-loader-menu= --boot-loader-entry= --reboot-argument=" ;;
+        is-active) echo "-q --quiet --no-block" ;;
+        is-enabled) echo "-q --quiet --no-block" ;;
+        is-failed) echo "-q --quiet --no-block" ;;
+        is-started) echo "-q --quiet --no-block" ;;
+        is-system-running) echo "--wait -q --quiet --no-block" ;;
+        kexec) echo "-c --cancel --status --fast --superfast -i --interactive -k --warn -m --message --firmware-setup --boot-loader-menu= --boot-loader-entry= --reboot-argument=" ;;
+        list) echo "--failed" ;;
+        list-dependencies) echo "-r --reverse --depth --level" ;;
+        ls) echo "--failed" ;;
+        mask) echo "--now" ;;
+        poweroff) echo "-c --cancel --status --fast --superfast -i --interactive -k --warn -m --message --firmware-setup --boot-loader-menu= --boot-loader-entry= --reboot-argument=" ;;
+        reboot) echo "-c --cancel --status --fast --superfast -i --interactive -k --warn -m --message --firmware-setup --boot-loader-menu= --boot-loader-entry= --reboot-argument=" ;;
+        release) echo "--no-wait --pin -f --force --ignore-unstarted" ;;
+        reload-or-restart) echo "-q --quiet --no-block" ;;
+        reset-failed) echo "--all" ;;
+        restart) echo "--no-wait --pin -f --force --ignore-unstarted" ;;
+        run) echo "--unit --description --type --wait --collect --slice --nice --setenv --run-as --uid --gid --working-directory -d --same-dir --on-active --on-calendar -p --property" ;;
+        set-property) echo "--runtime" ;;
+        show) echo "-p --property -P --value -l --long --full" ;;
+        shutdown) echo "-c --cancel --status --fast --superfast -i --interactive -k --warn -m --message --firmware-setup --boot-loader-menu= --boot-loader-entry= --reboot-argument=" ;;
+        signal) echo "-l --list" ;;
+        soft-reboot) echo "-c --cancel --status --fast --superfast -i --interactive -k --warn -m --message --firmware-setup --boot-loader-menu= --boot-loader-entry= --reboot-argument=" ;;
+        softreboot) echo "-c --cancel --status --fast --superfast -i --interactive -k --warn -m --message --firmware-setup --boot-loader-menu= --boot-loader-entry= --reboot-argument=" ;;
+        start) echo "--no-wait --pin -f --force --ignore-unstarted" ;;
+        status) echo "-l --long --full" ;;
+        status5) echo "-l --long --full" ;;
+        stop) echo "--no-wait --pin -f --force --ignore-unstarted" ;;
+        suspend) echo "-i --ignore-inhibitors --no-coordination --using=" ;;
+        try-reload-or-restart) echo "-q --quiet --no-block" ;;
+        try-restart) echo "-q --quiet --no-block" ;;
+        unmask) echo "--now" ;;
+        wake) echo "--no-wait --pin -f --force --ignore-unstarted" ;;
+    esac
+    echo "--help"
 }
 
 _slinitctl_shutdown_types() {
@@ -53,7 +97,7 @@ _slinitctl() {
     local i
     for ((i=1; i < COMP_CWORD; i++)); do
         case "${COMP_WORDS[i]}" in
-            --socket-path|-p|--services-dir|-d|--from)
+            -p|--socket-path|-w|--wait|-d|--services-dir|--from)
                 ((i++))  # skip argument
                 ;;
             -*)
@@ -91,9 +135,14 @@ _slinitctl() {
         return 0
     fi
 
+    if [[ "$cur" == -* ]]; then
+        COMPREPLY=( $(compgen -W "$(_slinitctl_command_flags "$cmd")" -- "$cur") )
+        return 0
+    fi
+
     # Subcommand-specific completions
     case "$cmd" in
-        attach|cat|catlog|clean|condrestart|cont|continue|dependents|disable|edit|enable|force-reload|freeze|getallenv|is-active|is-enabled|is-failed|is-started|kill|list-actions|list-dependencies|mask|once|pause|query-name|release|reload|reload-or-restart|reload-signal|reset-env|restart|revert|set-property|show|start|status|status5|stop|thaw|trigger|try-reload-or-restart|try-restart|unload|unmask|unpin|untrigger|wake)
+        attach|cat|catlog|clean|condrestart|cont|continue|dependents|disable|edit|enable|force-reload|freeze|getallenv|is-active|is-enabled|is-failed|is-started|kill|list-actions|list-dependencies|mask|once|pause|query-name|release|reload|reload-or-restart|reload-signal|reset-env|reset-failed|restart|revert|rusage|set-property|show|start|status|status5|stop|thaw|trigger|try-reload-or-restart|try-restart|unload|unmask|unpin|untrigger|wake)
             COMPREPLY=( $(compgen -W "$(_slinitctl_services)" -- "$cur") )
             ;;
         shutdown)

@@ -29,7 +29,7 @@ _slinitctl() {
         'activate-profile:Switch the active profile (- clears the filter)'
         'active-profile:Print the active profile'
         'add-dep:Add runtime dependency'
-        'analyze:analyze'
+        'analyze:Boot analysis, as systemd-analyze\: times, the chain a service waited on, a DOT graph or an SVG plot'
         'attach:Attach to service virtual terminal'
         'boot-time:Show boot timing analysis'
         'cat:Show the services files\: description, overrides, drop-ins, and what a systemd unit reads as'
@@ -60,7 +60,7 @@ _slinitctl() {
         'is-older-than:is-older-than'
         'is-started:Exit 0 if started, 1 otherwise'
         'is-system-running:starting|running|degraded|stopping; exit 0 if running'
-        'kexec:kexec'
+        'kexec:Shortcut for "shutdown <that kind>", taking the same time argument and flags'
         'kill:kill'
         'list:List all loaded services, or only the failed ones'
         'list-actions:List available extra-command actions'
@@ -79,10 +79,10 @@ _slinitctl() {
         'once:Start service but dont restart on exit'
         'pause:Pause (SIGSTOP) a running service'
         'platform:Detect and display virtualization/container platform'
-        'poweroff:poweroff'
+        'poweroff:Shortcut for "shutdown <that kind>", taking the same time argument and flags'
         'query-load-mech:query-load-mech'
         'query-name:Query the canonical name of a service handle'
-        'reboot:| --reboot-argument=ARG Where the next boot goes, asked of login1 first'
+        'reboot:Shortcut for "shutdown <that kind>", taking the same time argument and flags'
         'release:Remove active mark (stop if unrequired)'
         'reload:Reload service configuration from disk'
         'reload-all:Reload every loaded service from disk (skips transitional)'
@@ -105,7 +105,7 @@ _slinitctl() {
         'shutdown:Shutdown\: type=halt|poweroff|reboot|kexec|softreboot time=+N (min)|HH\:MM, or now to kill services instead of waiting out their stop-timeouts'
         'signal:Send signal to service process (-l to list)'
         'soft-reboot:soft-reboot'
-        'softreboot:softreboot'
+        'softreboot:Shortcut for "shutdown <that kind>", taking the same time argument and flags'
         'start:Start services (marks active)'
         'start-all:Start every service not already STARTED (skips transitional, manual=yes, refuse-manual-start, stop-pinned)'
         'status:Show detailed service status; with none, the systems overview'
@@ -134,15 +134,17 @@ _slinitctl() {
         '(-s --system)'{-s,--system}'[Connect to system service manager]'
         '(-u --user)'{-u,--user}'[Connect to user service manager]'
         '--no-wait[Do not wait for command completion]'
-        '--pin[Pin service in started/stopped state]'
-        '(-f --force)'{-f,--force}'[Force stop even with dependents]'
-        '--ignore-unstarted[Exit 0 if service already stopped]'
-        '(-o --offline)'{-o,--offline}'[Offline mode for enable/disable]'
-        '(-d --services-dir)'{-d,--services-dir}'[Service directory]:dir:_directories'
+        '(-w --wait)'{-w,--wait}'[Fail after SEC seconds if the daemon does not reply (0 = no cap)]:sec: '
+        '--pin[Pin service in started/stopped state (start/stop)]'
+        '(-f --force)'{-f,--force}'[Force stop even with dependents (stop/restart)]'
+        '--ignore-unstarted[Exit 0 if service already stopped (stop/restart)]'
+        '(-o --offline)'{-o,--offline}'[Offline mode (enable/disable without daemon)]'
+        '(-d --services-dir)'{-d,--services-dir}'[Service directory (offline mode)]:dir:_directories'
         '--from[Source service for enable/disable]:service:_slinitctl_services'
-        '--use-passed-cfd[Use fd from SLINIT_CS_FD]'
+        '--use-passed-cfd[Use fd from SLINIT_CS_FD env var]'
+        '--dinit-compat[disable over the dinit protocol (for a dinit daemon)]'
         '(-q --quiet)'{-q,--quiet}'[Suppress informational output]'
-        '(-h --help)'{-h,--help}'[Show help]'
+        '(-h --help)'{-h,--help}'[Show this help (COMMAND --help for a command)]'
         '--version[Show version]'
     )
 
@@ -179,8 +181,53 @@ _slinitctl() {
             _describe 'command' commands
             ;;
         args)
+            if [[ $PREFIX == -* ]]; then
+                local -a opts
+                case ${words[1]} in
+                catlog) opts=('--clear:Empty the buffer after showing it') ;;
+                clean) opts=('--what:What to remove (runtime, state, cache, logs, configuration, fdstore, all)') ;;
+                condrestart) opts=('-q:Print nothing; the exit status answers' '--quiet:Print nothing; the exit status answers' '--no-block:Do not wait for the outcome (systemctls --no-wait)') ;;
+                edit) opts=('--overlay:Edit an /etc/slinit.conf.d overlay' '--drop-in:Edit an /etc/slinit.conf.d overlay' '--full:Edit the description itself (the default)') ;;
+                halt) opts=('-c:Cancel a scheduled shutdown' '--cancel:Cancel a scheduled shutdown' '--status:Show the pending shutdown' '--fast:No teardown at all\: sync and the syscall' '--superfast:The syscall alone, no sync (unwritten data is lost)' '-i:Ask for the host name first' '--interactive:Ask for the host name first' '-k:Only send the wall message; schedule nothing' '--warn:Only send the wall message; schedule nothing' '-m:The wall message' '--message:The wall message' '--firmware-setup:Reboot into the firmwares setup' '--boot-loader-menu=:Show the boot loader menu for SEC seconds' '--boot-loader-entry=:Boot entry NAME next (help lists them)' '--reboot-argument=:Pass ARG to the reboot syscall') ;;
+                is-active) opts=('-q:Print nothing; the exit status answers' '--quiet:Print nothing; the exit status answers' '--no-block:Do not wait for the outcome (systemctls --no-wait)') ;;
+                is-enabled) opts=('-q:Print nothing; the exit status answers' '--quiet:Print nothing; the exit status answers' '--no-block:Do not wait for the outcome (systemctls --no-wait)') ;;
+                is-failed) opts=('-q:Print nothing; the exit status answers' '--quiet:Print nothing; the exit status answers' '--no-block:Do not wait for the outcome (systemctls --no-wait)') ;;
+                is-started) opts=('-q:Print nothing; the exit status answers' '--quiet:Print nothing; the exit status answers' '--no-block:Do not wait for the outcome (systemctls --no-wait)') ;;
+                is-system-running) opts=('--wait:Wait until the system is up or failed' '-q:Print nothing; the exit status answers' '--quiet:Print nothing; the exit status answers' '--no-block:Do not wait for the outcome (systemctls --no-wait)') ;;
+                kexec) opts=('-c:Cancel a scheduled shutdown' '--cancel:Cancel a scheduled shutdown' '--status:Show the pending shutdown' '--fast:No teardown at all\: sync and the syscall' '--superfast:The syscall alone, no sync (unwritten data is lost)' '-i:Ask for the host name first' '--interactive:Ask for the host name first' '-k:Only send the wall message; schedule nothing' '--warn:Only send the wall message; schedule nothing' '-m:The wall message' '--message:The wall message' '--firmware-setup:Reboot into the firmwares setup' '--boot-loader-menu=:Show the boot loader menu for SEC seconds' '--boot-loader-entry=:Boot entry NAME next (help lists them)' '--reboot-argument=:Pass ARG to the reboot syscall') ;;
+                list) opts=('--failed:Only the services that failed') ;;
+                list-dependencies) opts=('-r:What needs the service, not what it needs' '--reverse:What needs the service, not what it needs' '--depth:Stop N levels down (0\: no limit)' '--level:Stop N levels down (0\: no limit)') ;;
+                ls) opts=('--failed:Only the services that failed') ;;
+                mask) opts=('--now:Not supported\: stop the service with slinitctl stop') ;;
+                poweroff) opts=('-c:Cancel a scheduled shutdown' '--cancel:Cancel a scheduled shutdown' '--status:Show the pending shutdown' '--fast:No teardown at all\: sync and the syscall' '--superfast:The syscall alone, no sync (unwritten data is lost)' '-i:Ask for the host name first' '--interactive:Ask for the host name first' '-k:Only send the wall message; schedule nothing' '--warn:Only send the wall message; schedule nothing' '-m:The wall message' '--message:The wall message' '--firmware-setup:Reboot into the firmwares setup' '--boot-loader-menu=:Show the boot loader menu for SEC seconds' '--boot-loader-entry=:Boot entry NAME next (help lists them)' '--reboot-argument=:Pass ARG to the reboot syscall') ;;
+                reboot) opts=('-c:Cancel a scheduled shutdown' '--cancel:Cancel a scheduled shutdown' '--status:Show the pending shutdown' '--fast:No teardown at all\: sync and the syscall' '--superfast:The syscall alone, no sync (unwritten data is lost)' '-i:Ask for the host name first' '--interactive:Ask for the host name first' '-k:Only send the wall message; schedule nothing' '--warn:Only send the wall message; schedule nothing' '-m:The wall message' '--message:The wall message' '--firmware-setup:Reboot into the firmwares setup' '--boot-loader-menu=:Show the boot loader menu for SEC seconds' '--boot-loader-entry=:Boot entry NAME next (help lists them)' '--reboot-argument=:Pass ARG to the reboot syscall') ;;
+                release) opts=('--no-wait:Do not wait for the outcome' '--pin:Pin the service in the state reached' '-f:Stop even when other services depend on it' '--force:Stop even when other services depend on it' '--ignore-unstarted:Exit 0 when the service is already stopped') ;;
+                reload-or-restart) opts=('-q:Print nothing; the exit status answers' '--quiet:Print nothing; the exit status answers' '--no-block:Do not wait for the outcome (systemctls --no-wait)') ;;
+                reset-failed) opts=('--all:Every loaded service') ;;
+                restart) opts=('--no-wait:Do not wait for the outcome' '--pin:Pin the service in the state reached' '-f:Stop even when other services depend on it' '--force:Stop even when other services depend on it' '--ignore-unstarted:Exit 0 when the service is already stopped') ;;
+                run) opts=('--unit:The transient services name' '--description:Its description' '--type:process (the default) or scripted' '--wait:Wait until it has started (scripted\: finished)' '--collect:Wait until it stops, then unload it' '--slice:Run it in this cgroup slice' '--nice:Its nice value' '--setenv:Set an environment variable (repeatable)' '--run-as:Run as this user' '--uid:systemd-runs spelling of --run-as' '--gid:Run with this group' '--working-directory:Run in DIR' '-d:Run in the current directory' '--same-dir:Run in the current directory' '--on-active:Start it after DURATION' '--on-calendar:Start it at the times SPEC names' '-p:Any service setting (repeatable)' '--property:Any service setting (repeatable)') ;;
+                set-property) opts=('--runtime:Accepted for systemctl; every change is until the next restart') ;;
+                show) opts=('-p:Only these keys' '--property:Only these keys' '-P:Only the value of this key' '--value:Only the values, without Key=' '-l:Add every configured field, as show prints them' '--long:Add every configured field, as show prints them' '--full:Add every configured field, as show prints them') ;;
+                shutdown) opts=('-c:Cancel a scheduled shutdown' '--cancel:Cancel a scheduled shutdown' '--status:Show the pending shutdown' '--fast:No teardown at all\: sync and the syscall' '--superfast:The syscall alone, no sync (unwritten data is lost)' '-i:Ask for the host name first' '--interactive:Ask for the host name first' '-k:Only send the wall message; schedule nothing' '--warn:Only send the wall message; schedule nothing' '-m:The wall message' '--message:The wall message' '--firmware-setup:Reboot into the firmwares setup' '--boot-loader-menu=:Show the boot loader menu for SEC seconds' '--boot-loader-entry=:Boot entry NAME next (help lists them)' '--reboot-argument=:Pass ARG to the reboot syscall') ;;
+                signal) opts=('-l:List the signal names' '--list:List the signal names') ;;
+                soft-reboot) opts=('-c:Cancel a scheduled shutdown' '--cancel:Cancel a scheduled shutdown' '--status:Show the pending shutdown' '--fast:No teardown at all\: sync and the syscall' '--superfast:The syscall alone, no sync (unwritten data is lost)' '-i:Ask for the host name first' '--interactive:Ask for the host name first' '-k:Only send the wall message; schedule nothing' '--warn:Only send the wall message; schedule nothing' '-m:The wall message' '--message:The wall message' '--firmware-setup:Reboot into the firmwares setup' '--boot-loader-menu=:Show the boot loader menu for SEC seconds' '--boot-loader-entry=:Boot entry NAME next (help lists them)' '--reboot-argument=:Pass ARG to the reboot syscall') ;;
+                softreboot) opts=('-c:Cancel a scheduled shutdown' '--cancel:Cancel a scheduled shutdown' '--status:Show the pending shutdown' '--fast:No teardown at all\: sync and the syscall' '--superfast:The syscall alone, no sync (unwritten data is lost)' '-i:Ask for the host name first' '--interactive:Ask for the host name first' '-k:Only send the wall message; schedule nothing' '--warn:Only send the wall message; schedule nothing' '-m:The wall message' '--message:The wall message' '--firmware-setup:Reboot into the firmwares setup' '--boot-loader-menu=:Show the boot loader menu for SEC seconds' '--boot-loader-entry=:Boot entry NAME next (help lists them)' '--reboot-argument=:Pass ARG to the reboot syscall') ;;
+                start) opts=('--no-wait:Do not wait for the outcome' '--pin:Pin the service in the state reached' '-f:Stop even when other services depend on it' '--force:Stop even when other services depend on it' '--ignore-unstarted:Exit 0 when the service is already stopped') ;;
+                status) opts=('-l:Add every configured field, as show prints them' '--long:Add every configured field, as show prints them' '--full:Add every configured field, as show prints them') ;;
+                status5) opts=('-l:Add every configured field, as show prints them' '--long:Add every configured field, as show prints them' '--full:Add every configured field, as show prints them') ;;
+                stop) opts=('--no-wait:Do not wait for the outcome' '--pin:Pin the service in the state reached' '-f:Stop even when other services depend on it' '--force:Stop even when other services depend on it' '--ignore-unstarted:Exit 0 when the service is already stopped') ;;
+                suspend) opts=('-i:Sleep even when a program inhibits it' '--ignore-inhibitors:Sleep even when a program inhibits it' '--no-coordination:Ask PID 1 directly, not slinit-logind' '--using=:Run PROGRAM instead of the kernel write (repeatable)') ;;
+                try-reload-or-restart) opts=('-q:Print nothing; the exit status answers' '--quiet:Print nothing; the exit status answers' '--no-block:Do not wait for the outcome (systemctls --no-wait)') ;;
+                try-restart) opts=('-q:Print nothing; the exit status answers' '--quiet:Print nothing; the exit status answers' '--no-block:Do not wait for the outcome (systemctls --no-wait)') ;;
+                unmask) opts=('--now:Not supported\: stop the service with slinitctl stop') ;;
+                wake) opts=('--no-wait:Do not wait for the outcome' '--pin:Pin the service in the state reached' '-f:Stop even when other services depend on it' '--force:Stop even when other services depend on it' '--ignore-unstarted:Exit 0 when the service is already stopped') ;;
+                esac
+                opts+=('--help:Show the command help')
+                _describe 'option' opts
+                return
+            fi
             case ${words[1]} in
-                attach|cat|catlog|clean|condrestart|cont|continue|dependents|disable|edit|enable|force-reload|freeze|getallenv|is-active|is-enabled|is-failed|is-started|kill|list-actions|list-dependencies|mask|once|pause|query-name|release|reload|reload-or-restart|reload-signal|reset-env|restart|revert|set-property|show|start|status|status5|stop|thaw|trigger|try-reload-or-restart|try-restart|unload|unmask|unpin|untrigger|wake)
+                attach|cat|catlog|clean|condrestart|cont|continue|dependents|disable|edit|enable|force-reload|freeze|getallenv|is-active|is-enabled|is-failed|is-started|kill|list-actions|list-dependencies|mask|once|pause|query-name|release|reload|reload-or-restart|reload-signal|reset-env|reset-failed|restart|revert|rusage|set-property|show|start|status|status5|stop|thaw|trigger|try-reload-or-restart|try-restart|unload|unmask|unpin|untrigger|wake)
                     _slinitctl_services
                     ;;
                 shutdown)

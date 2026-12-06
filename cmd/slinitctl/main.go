@@ -184,6 +184,17 @@ doneFlags:
 	if _, ok := commands[command]; !ok {
 		usageFatal("Unknown command: %s", command)
 	}
+	// An argument that looks like an option and is not one of the
+	// command's was taken as a service name, or ignored; --help after
+	// the verb is the verb's help.
+	cmdArgs, wantHelp, optErr := checkOptions(command, args[0], cmdArgs)
+	if wantHelp {
+		printCommandHelp(os.Stdout, command)
+		os.Exit(0)
+	}
+	if optErr != nil {
+		usageFatal("%v", optErr)
+	}
 	if msg := arityError(command, cmdArgs); msg != "" {
 		usageFatal("%s", msg)
 	}
@@ -744,28 +755,31 @@ func readOnlyRefusal(err error, command string) error {
 		command, control.ReadOnlySocketPath(defaultSystemSocket))
 }
 
+// globalOpts are the options given before the command, as --help and
+// the completion scripts list them; main's loop parses them.
+var globalOpts = []cmdOpt{
+	{names: "-p, --socket-path", arg: "PATH", help: "Control socket path"},
+	{names: "-s, --system", help: "Connect to system service manager"},
+	{names: "-u, --user", help: "Connect to user service manager"},
+	{names: "--no-wait", help: "Do not wait for command completion"},
+	{names: "-w, --wait", arg: "SEC", help: "Fail after SEC seconds if the daemon does not reply (0 = no cap)"},
+	{names: "--pin", help: "Pin service in started/stopped state (start/stop)"},
+	{names: "-f, --force", help: "Force stop even with dependents (stop/restart)"},
+	{names: "--ignore-unstarted", help: "Exit 0 if service already stopped (stop/restart)"},
+	{names: "-o, --offline", help: "Offline mode (enable/disable without daemon)"},
+	{names: "-d, --services-dir", arg: "DIR", help: "Service directory (offline mode)"},
+	{names: "--from", arg: "SERVICE", help: "Source service for enable/disable"},
+	{names: "--use-passed-cfd", help: "Use fd from SLINIT_CS_FD env var"},
+	{names: "--dinit-compat", help: "disable over the dinit protocol (for a dinit daemon)"},
+	{names: "-q, --quiet", help: "Suppress informational output"},
+	{names: "-h, --help", help: "Show this help (COMMAND --help for a command)"},
+	{names: "--version", help: "Show version"},
+}
+
 func printUsage(w io.Writer) {
-	fmt.Fprintf(w, `Usage: slinitctl [options] <command> [args...]
-
-Options:
-  --socket-path, -p PATH   Control socket path
-  --system, -s             Connect to system service manager
-  --user, -u               Connect to user service manager
-  --no-wait                Do not wait for command completion
-  -w, --wait SEC           Fail after SEC seconds if the daemon does not
-                           reply (0 = no cap; server-side timeouts still
-                           apply). Mirrors sv -w SEC.
-  --pin                    Pin service in started/stopped state (start/stop)
-  --force, -f              Force stop even with dependents (stop/restart)
-  --ignore-unstarted       Exit 0 if service already stopped (stop/restart)
-  --offline, -o            Offline mode (enable/disable without daemon)
-  --services-dir, -d DIR   Service directory (offline mode)
-  --from <service>         Source service for enable/disable
-  --use-passed-cfd         Use fd from SLINIT_CS_FD env var
-  --quiet, -q              Suppress informational output
-  --help, -h               Show this help
-  --version                Show version
-
+	fmt.Fprint(w, "Usage: slinitctl [options] <command> [args...]\n\nOptions:\n")
+	printOpts(w, globalOpts)
+	fmt.Fprintf(w, `
 Commands:
   list [--failed]          List all loaded services, or only the failed ones
   list-timers              Loaded services started on a calendar, by next run
@@ -852,6 +866,9 @@ Commands:
   reload-signal <service>  Send service's configured reload-signal to its process
   unload <service>         Unload a stopped service from memory
   boot-time                Show boot timing analysis
+  analyze [time|blame|critical-chain [<svc>]|dot|plot]
+                           Boot analysis, as systemd-analyze: times, the chain
+                           a service waited on, a DOT graph or an SVG plot
   log-level [LEVEL]        Print or set the daemon's log level (debug, info,
                            notice, warn, error)
   catlog [--clear] <svc>   Show buffered service output
@@ -928,39 +945,90 @@ func usagef(format string, args ...interface{}) error {
 type cmdArity struct {
 	min, max int
 	usage    string   // printed when the count is wrong
-	flags    []string // the command's own flags, not counted
+	opts     []cmdOpt // the command's own options, not counted
 }
 
 var (
 	noArgs  = cmdArity{max: -1}
 	svcArg  = cmdArity{min: 1, max: -1, usage: "Service name required"}
-	longArg = cmdArity{min: 1, max: -1, usage: "Service name required",
-		flags: []string{"-l", "--long", "--full"}}
-	shutdownArgs = cmdArity{max: -1} // kind, time and wall message are all optional
+	longArg = cmdArity{min: 1, max: -1, usage: "Service name required", opts: longOpts}
+	// kind, time and wall message are all optional
+	shutdownArgs = cmdArity{max: -1, opts: shutdownOpts}
 
 	// The systemctl-compatible verbs take -q/--quiet and --no-block after
 	// the verb as well (stripScriptFlags).
-	scriptFlags  = []string{"-q", "--quiet", "--no-block"}
-	scriptSvcArg = cmdArity{min: 1, max: -1, usage: "Service name required", flags: scriptFlags}
-	scriptNoArgs = cmdArity{max: -1, flags: scriptFlags}
+	scriptOpts = []cmdOpt{
+		{names: "-q, --quiet", help: "Print nothing; the exit status answers"},
+		{names: "--no-block", help: "Do not wait for the outcome (systemctl's --no-wait)"},
+	}
+	scriptSvcArg = cmdArity{min: 1, max: -1, usage: "Service name required", opts: scriptOpts}
+	scriptNoArgs = cmdArity{max: -1, opts: scriptOpts}
 
 	// lifecycleArg is start/stop/restart/wake/release: one or more
 	// services, with the lifecycle flags also accepted after the verb.
-	lifecycleArg = cmdArity{min: 1, max: -1, usage: "Service name required", flags: lifecycleFlags}
+	lifecycleArg = cmdArity{min: 1, max: -1, usage: "Service name required", opts: lifecycleOpts}
+
+	longOpts = []cmdOpt{{names: "-l, --long, --full", help: "Add every configured field, as show prints them"}}
+
+	shutdownOpts = []cmdOpt{
+		{names: "-c, --cancel", help: "Cancel a scheduled shutdown"},
+		{names: "--status", help: "Show the pending shutdown"},
+		{names: "--fast", help: "No teardown at all: sync and the syscall"},
+		{names: "--superfast", help: "The syscall alone, no sync (unwritten data is lost)"},
+		{names: "-i, --interactive", help: "Ask for the host name first"},
+		{names: "-k, --warn", help: "Only send the wall message; schedule nothing"},
+		{names: "-m, --message", arg: "MSG", help: "The wall message"},
+		{names: "--firmware-setup", help: "Reboot into the firmware's setup"},
+		{names: "--boot-loader-menu", arg: "=SEC", help: "Show the boot loader menu for SEC seconds"},
+		{names: "--boot-loader-entry", arg: "=NAME", help: "Boot entry NAME next (help lists them)"},
+		{names: "--reboot-argument", arg: "=ARG", help: "Pass ARG to the reboot syscall"},
+	}
 )
 
-// lifecycleFlags are the global flags that only matter to the lifecycle
+// listArgs is list's: only --failed.
+var listArgs = cmdArity{max: -1, opts: []cmdOpt{{names: "--failed", help: "Only the services that failed"}}}
+
+// maskOpts: mask --now is refused with a word on what to do instead.
+var maskOpts = []cmdOpt{{names: "--now", help: "Not supported: stop the service with slinitctl stop"}}
+
+// runOpts are run's options, given before the command; what follows the
+// command is the command's.
+var runOpts = []cmdOpt{
+	{names: "--unit", arg: "NAME", help: "The transient service's name"},
+	{names: "--description", arg: "TEXT", help: "Its description"},
+	{names: "--type", arg: "TYPE", help: "process (the default) or scripted"},
+	{names: "--wait", help: "Wait until it has started (scripted: finished)"},
+	{names: "--collect", help: "Wait until it stops, then unload it"},
+	{names: "--slice", arg: "SLICE", help: "Run it in this cgroup slice"},
+	{names: "--nice", arg: "N", help: "Its nice value"},
+	{names: "--setenv", arg: "KEY=VALUE", help: "Set an environment variable (repeatable)"},
+	{names: "--run-as", arg: "USER[:GROUP]", help: "Run as this user"},
+	{names: "--uid", arg: "USER", help: "systemd-run's spelling of --run-as"},
+	{names: "--gid", arg: "GROUP", help: "Run with this group"},
+	{names: "--working-directory", arg: "DIR", help: "Run in DIR"},
+	{names: "-d, --same-dir", help: "Run in the current directory"},
+	{names: "--on-active", arg: "DURATION", help: "Start it after DURATION"},
+	{names: "--on-calendar", arg: "SPEC", help: "Start it at the times SPEC names"},
+	{names: "-p, --property", arg: "KEY=VALUE", help: "Any service setting (repeatable)"},
+}
+
+// lifecycleOpts are the global flags that only matter to the lifecycle
 // verbs. Given after the verb (`slinitctl start --no-wait foo`, as
 // systemctl takes its flags anywhere) they used to be taken as the
 // service name; stripLifecycleFlags sets them aside instead.
-var lifecycleFlags = []string{"--no-wait", "--pin", "--force", "-f", "--ignore-unstarted"}
+var lifecycleOpts = []cmdOpt{
+	{names: "--no-wait", help: "Do not wait for the outcome"},
+	{names: "--pin", help: "Pin the service in the state reached"},
+	{names: "-f, --force", help: "Stop even when other services depend on it"},
+	{names: "--ignore-unstarted", help: "Exit 0 when the service is already stopped"},
+}
 
 // lifecycleVerbs are the commands stripLifecycleFlags applies to.
 var lifecycleVerbs = map[string]bool{
 	"start": true, "stop": true, "restart": true, "wake": true, "release": true,
 }
 
-// stripLifecycleFlags removes lifecycleFlags from a lifecycle verb's
+// stripLifecycleFlags removes lifecycleOpts from a lifecycle verb's
 // arguments and reports which were given. Service names never start with
 // '-', so nothing that could be a name is taken.
 func stripLifecycleFlags(args []string) (rest []string, noWait, pin, force, ignoreUnstarted bool) {
@@ -1065,11 +1133,13 @@ var commands = map[string]cmdArity{
 	"completion":    noArgs,
 	"is-newer-than": {min: 2, max: 2, usage: "Usage: slinitctl is-newer-than <file-a> <file-b>"},
 	"rusage":        {min: 1, max: 1, usage: "Usage: slinitctl rusage self|children|<service>"},
-	"clean":         {min: 1, max: -1, usage: "Usage: slinitctl clean [--what=KIND[,KIND...]] <service>..."},
+	"clean": {min: 1, max: -1, usage: "Usage: slinitctl clean [--what=KIND[,KIND...]] <service>...",
+		opts: []cmdOpt{{names: "--what", arg: "KIND", help: "What to remove (runtime, state, cache, logs, configuration, fdstore, all)"}}},
 	"is-older-than": {min: 2, max: 2, usage: "Usage: slinitctl is-older-than <file-a> <file-b>"},
 
-	"list": noArgs, "ls": noArgs, "is-system-running": scriptNoArgs, "whoami": noArgs,
-	"reload-all": noArgs, "start-all": noArgs,
+	"list": listArgs, "ls": listArgs, "whoami": noArgs,
+	"is-system-running": {max: -1, opts: append([]cmdOpt{{names: "--wait", help: "Wait until the system is up or failed"}}, scriptOpts...)},
+	"reload-all":        noArgs, "start-all": noArgs,
 	"log-level":      {max: 1, usage: "Usage: slinitctl log-level [debug|info|notice|warn|error]"},
 	"active-profile": noArgs, "list-profiles": noArgs, "getallenv-global": noArgs,
 	"service-dirs": noArgs, "query-load-mech": noArgs, "load-mech": noArgs,
@@ -1088,24 +1158,39 @@ var commands = map[string]cmdArity{
 	"unload": svcArg, "getallenv": svcArg, "reset-env": svcArg,
 	"unpin": svcArg, "enable": svcArg, "disable": svcArg,
 	"query-name": svcArg, "list-actions": svcArg,
-	"status": {max: -1, flags: []string{"-l", "--long", "--full"}}, "status5": longArg, "show": longArg,
+	"status": {max: -1, opts: longOpts}, "status5": longArg,
+	"show": {min: 1, max: -1, usage: "Service name required", opts: append([]cmdOpt{
+		{names: "-p, --property", arg: "NAME[,NAME...]", help: "Only these keys"},
+		{names: "-P", arg: "NAME", help: "Only the value of this key"},
+		{names: "--value", help: "Only the values, without Key="},
+	}, longOpts...)},
 
 	"shutdown": shutdownArgs, "halt": shutdownArgs, "poweroff": shutdownArgs,
 	"reboot": shutdownArgs, "kexec": shutdownArgs, "softreboot": shutdownArgs,
 	"soft-reboot": shutdownArgs,
 
-	"run":              {min: 1, max: -1, usage: "Error: run: no command given (expected: slinitctl run [flags] -- CMD [ARGS...])"},
-	"reset-failed":     {min: 1, max: -1, usage: "Error: reset-failed: expected a service name or --all"},
+	"run": {min: 1, max: -1, usage: "Error: run: no command given (expected: slinitctl run [flags] -- CMD [ARGS...])", opts: runOpts},
+	"reset-failed": {min: 1, max: -1, usage: "Error: reset-failed: expected a service name or --all",
+		opts: []cmdOpt{{names: "--all", help: "Every loaded service"}}},
 	"activate-profile": {min: 1, max: -1, usage: "Error: usage: activate-profile <name> (or '-' to deactivate)"},
 	"switch-root":      {min: 1, max: 2, usage: "Error: usage: slinitctl switch-root NEWROOT [INIT]"},
 	"switch_root":      {min: 1, max: 2, usage: "Error: usage: slinitctl switch-root NEWROOT [INIT]"},
 	"suspend": {max: 1, usage: "Error: usage: slinitctl suspend [--no-coordination [--using=PROGRAM]...] [-i] [STATE]",
-		flags: []string{"--no-coordination", "-i", "--ignore-inhibitors", "--using="}},
-	"edit":            {min: 1, max: 1, usage: "Error: usage: slinitctl edit [--overlay] NAME", flags: []string{"--overlay", "--drop-in", "--full"}},
-	"revert":          {min: 1, max: 1, usage: "Error: usage: slinitctl revert NAME"},
-	"cat":             {min: 1, max: 1, usage: "Error: usage: slinitctl cat NAME"},
-	"signal":          {min: 2, max: -1, usage: "Usage: slinitctl signal [-l|--list] <signal> <service>"},
-	"catlog":          {min: 1, max: -1, usage: "Usage: slinitctl catlog [--clear] <service>", flags: []string{"--clear"}},
+		opts: []cmdOpt{
+			{names: "-i, --ignore-inhibitors", help: "Sleep even when a program inhibits it"},
+			{names: "--no-coordination", help: "Ask PID 1 directly, not slinit-logind"},
+			{names: "--using", arg: "=PROGRAM", help: "Run PROGRAM instead of the kernel write (repeatable)"},
+		}},
+	"edit": {min: 1, max: 1, usage: "Error: usage: slinitctl edit [--overlay] NAME", opts: []cmdOpt{
+		{names: "--overlay, --drop-in", help: "Edit an /etc/slinit.conf.d overlay"},
+		{names: "--full", help: "Edit the description itself (the default)"},
+	}},
+	"revert": {min: 1, max: 1, usage: "Error: usage: slinitctl revert NAME"},
+	"cat":    {min: 1, max: 1, usage: "Error: usage: slinitctl cat NAME"},
+	"signal": {min: 2, max: -1, usage: "Usage: slinitctl signal [-l|--list] <signal> <service>",
+		opts: []cmdOpt{{names: "-l, --list", help: "List the signal names"}}},
+	"catlog": {min: 1, max: -1, usage: "Usage: slinitctl catlog [--clear] <service>",
+		opts: []cmdOpt{{names: "--clear", help: "Empty the buffer after showing it"}}},
 	"setenv":          {min: 2, max: -1, usage: "Usage: slinitctl setenv <service> KEY=VALUE"},
 	"unsetenv":        {min: 2, max: -1, usage: "Usage: slinitctl unsetenv <service> KEY"},
 	"setenv-global":   {min: 1, max: -1, usage: "Usage: slinitctl setenv-global KEY=VALUE"},
@@ -1116,11 +1201,15 @@ var commands = map[string]cmdArity{
 	"attach":          {min: 1, max: -1, usage: "Usage: slinitctl attach <service>"},
 	"action":          {min: 2, max: -1, usage: "Usage: slinitctl action <service> <action-name>"},
 
-	"list-dependencies": {min: 1, max: -1, usage: "Usage: slinitctl list-dependencies [--reverse] [--depth N] <service>"},
-	"set-property":      {min: 2, max: -1, usage: "Usage: slinitctl set-property [--runtime] <service> PROPERTY=VALUE..."},
-	"mask":              {min: 1, max: -1, usage: "Usage: slinitctl mask <service>..."},
-	"list-unit-files":   {max: 0, usage: "Usage: slinitctl list-unit-files"},
-	"unmask":            {min: 1, max: -1, usage: "Usage: slinitctl unmask <service>..."},
+	"list-dependencies": {min: 1, max: -1, usage: "Usage: slinitctl list-dependencies [--reverse] [--depth N] <service>", opts: []cmdOpt{
+		{names: "-r, --reverse", help: "What needs the service, not what it needs"},
+		{names: "--depth, --level", arg: "N", help: "Stop N levels down (0: no limit)"},
+	}},
+	"set-property": {min: 2, max: -1, usage: "Usage: slinitctl set-property [--runtime] <service> PROPERTY=VALUE...",
+		opts: []cmdOpt{{names: "--runtime", help: "Accepted for systemctl; every change is until the next restart"}}},
+	"mask":            {min: 1, max: -1, usage: "Usage: slinitctl mask <service>...", opts: maskOpts},
+	"list-unit-files": {max: 0, usage: "Usage: slinitctl list-unit-files"},
+	"unmask":          {min: 1, max: -1, usage: "Usage: slinitctl unmask <service>...", opts: maskOpts},
 }
 
 // arityError returns the usage message if args has the wrong number of
@@ -1131,12 +1220,21 @@ func arityError(command string, args []string) string {
 	if command == "signal" && len(args) > 0 && (args[0] == "-l" || args[0] == "--list") {
 		return "" // signal --list takes nothing else
 	}
+	if command == "reset-failed" && slices.Contains(args, "--all") {
+		return "" // --all stands for the services
+	}
 	n := 0
-	for _, arg := range args {
-		// A flag ending in "=" takes its value in the same argument.
-		if !slices.ContainsFunc(a.flags, func(f string) bool {
-			return f == arg || (strings.HasSuffix(f, "=") && strings.HasPrefix(arg, f))
-		}) {
+	for i := 0; i < len(args); i++ {
+		known, valueNext := false, false
+		for _, o := range a.opts {
+			if known, valueNext = o.matches(args[i]); known {
+				break
+			}
+		}
+		switch {
+		case known && valueNext:
+			i++ // the option's value is not an operand either
+		case !known:
 			n++
 		}
 	}

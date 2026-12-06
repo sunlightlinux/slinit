@@ -1,10 +1,7 @@
 package main
 
 import (
-	"bufio"
-	"bytes"
 	"embed"
-	"regexp"
 	"sort"
 	"strings"
 )
@@ -61,6 +58,7 @@ func serviceArgCommands() []string {
 		"status": true, "list-dependencies": true, "set-property": true,
 		"mask": true, "unmask": true,
 		"attach": true, "catlog": true, "dependents": true,
+		"reset-failed": true, "rusage": true,
 	}
 	// Completed by their own cases: a service is not every argument.
 	special := map[string]bool{"setenv": true, "unsetenv": true, "signal": true, "add-dep": true, "rm-dep": true}
@@ -82,48 +80,81 @@ func serviceArgCommands() []string {
 	return out
 }
 
-var usageCommandLine = regexp.MustCompile(`^  ([a-z][a-z0-9-]*)\b(.*)$`)
-
-// commandDescriptions reads each command's description from --help: the
-// text after its usage on the line, with its continuation lines.
+// commandDescriptions is each command's description from --help (its
+// first line that has one).
 func commandDescriptions() map[string]string {
-	var buf bytes.Buffer
-	printUsage(&buf)
 	desc := map[string]string{}
-	inCommands := false
-	cur := "" // the command whose description continuation lines extend
-	sc := bufio.NewScanner(&buf)
-	for sc.Scan() {
-		line := sc.Text()
-		if strings.HasPrefix(line, "Commands:") {
-			inCommands = true
-			continue
-		}
-		if !inCommands {
-			continue
-		}
-		if m := usageCommandLine.FindStringSubmatch(line); m != nil {
-			cur = ""
-			if _, seen := desc[m[1]]; seen {
-				continue // a second usage line of the same command
+	for c, es := range usageEntries() {
+		for _, e := range es {
+			if e.desc != "" {
+				desc[c] = e.desc
+				break
 			}
-			cur = m[1]
-			// The description follows the usage after a run of spaces.
-			if i := strings.Index(m[2], "  "); i >= 0 {
-				desc[cur] = strings.TrimSpace(m[2][i:])
-			} else {
-				desc[cur] = ""
-			}
-			continue
 		}
-		// A deeper-indented line continues the description.
-		if cur != "" && strings.HasPrefix(line, "    ") {
-			desc[cur] = strings.TrimSpace(desc[cur] + " " + strings.TrimSpace(line))
-			continue
-		}
-		cur = ""
 	}
 	return desc
+}
+
+// zshQuote makes s safe inside a zsh single-quoted 'name:description':
+// a further colon is escaped for _describe, a quote cannot appear.
+func zshQuote(s string) string {
+	return strings.NewReplacer("'", "", ":", `\:`).Replace(s)
+}
+
+// optWords are an option's spellings as typed, "--using=" for one that
+// takes its value only joined.
+func optWords(o cmdOpt) []string {
+	var w []string
+	for _, n := range o.spellings() {
+		if strings.HasPrefix(o.arg, "=") {
+			n += "="
+		}
+		w = append(w, n)
+	}
+	return w
+}
+
+// fishOpt is an option's -s/-l switches for fish's complete.
+func fishOpt(o cmdOpt) string {
+	var b strings.Builder
+	for _, n := range o.spellings() {
+		if strings.HasPrefix(n, "--") {
+			b.WriteString(" -l " + n[2:])
+		} else {
+			b.WriteString(" -s " + n[1:])
+		}
+	}
+	switch {
+	case o.arg == "PATH" || o.arg == "DIR":
+		b.WriteString(" -rF")
+	case o.arg == "SERVICE":
+		b.WriteString(" -rfa '(__slinitctl_services)'")
+	case o.arg != "":
+		b.WriteString(" -r")
+	}
+	return b.String() + " -d '" + strings.ReplaceAll(o.help, "'", "") + "'"
+}
+
+// zshGlobalOpt is a global option as an _arguments spec.
+func zshGlobalOpt(o cmdOpt) string {
+	names := o.spellings()
+	help := strings.NewReplacer("'", "", "[", "(", "]", ")").Replace(o.help)
+	spec := "'" + names[0] + "[" + help + "]"
+	if len(names) > 1 {
+		spec = "'(" + strings.Join(names, " ") + ")'{" + strings.Join(names, ",") + "}'[" + help + "]"
+	}
+	switch o.arg {
+	case "":
+	case "PATH":
+		spec += ":path:_files"
+	case "DIR":
+		spec += ":dir:_directories"
+	case "SERVICE":
+		spec += ":service:_slinitctl_services"
+	default:
+		spec += ":" + strings.ToLower(o.arg) + ": "
+	}
+	return spec + "'"
 }
 
 // expandCompletion fills a completion script's lists.
@@ -132,6 +163,33 @@ func expandCompletion(script string) string {
 	svc := serviceArgCommands()
 	desc := commandDescriptions()
 	var zsh, fish strings.Builder
+	var globals, globalValue, zshGlobals, fishGlobals []string
+	for _, o := range globalOpts {
+		globals = append(globals, o.spellings()...)
+		if o.arg != "" {
+			globalValue = append(globalValue, o.spellings()...)
+		}
+		zshGlobals = append(zshGlobals, "        "+zshGlobalOpt(o)+"\n")
+		fishGlobals = append(fishGlobals, `complete -c slinitctl -n "not __fish_seen_subcommand_from $commands"`+fishOpt(o)+"\n")
+	}
+	// Each command's own options, completed after it.
+	var bashOpts, zshOpts, fishOpts strings.Builder
+	for _, c := range cmds {
+		opts := commands[c].opts
+		if len(opts) == 0 {
+			continue
+		}
+		var words, zd []string
+		for _, o := range opts {
+			for _, w := range optWords(o) {
+				words = append(words, w)
+				zd = append(zd, "'"+zshQuote(w)+":"+zshQuote(o.help)+"'")
+			}
+			fishOpts.WriteString(`complete -c slinitctl -n "__fish_seen_subcommand_from ` + c + `"` + fishOpt(o) + "\n")
+		}
+		bashOpts.WriteString("        " + c + `) echo "` + strings.Join(words, " ") + `" ;;` + "\n")
+		zshOpts.WriteString("                " + c + ") opts=(" + strings.Join(zd, " ") + ") ;;\n")
+	}
 	for _, c := range cmds {
 		d := desc[c]
 		if d == "" {
@@ -150,5 +208,12 @@ func expandCompletion(script string) string {
 		"@@SVCCMDS_SP@@", strings.Join(svc, " "),
 		"@@ZSH_COMMANDS@@\n", zsh.String(),
 		"@@FISH_COMMANDS@@\n", fish.String(),
+		"@@GLOBAL_FLAGS@@", strings.Join(globals, " "),
+		"@@GLOBAL_VALUE_FLAGS_BAR@@", strings.Join(globalValue, "|"),
+		"@@ZSH_GLOBAL_OPTS@@\n", strings.Join(zshGlobals, ""),
+		"@@FISH_GLOBAL_OPTS@@\n", strings.Join(fishGlobals, ""),
+		"@@BASH_COMMAND_FLAGS@@\n", bashOpts.String(),
+		"@@ZSH_COMMAND_FLAGS@@\n", zshOpts.String(),
+		"@@FISH_COMMAND_FLAGS@@\n", fishOpts.String(),
 	).Replace(script)
 }
