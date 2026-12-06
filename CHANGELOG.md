@@ -280,7 +280,15 @@ verified with `git tag -v`.
   `reload-command` too. `normal-exit` keeps its meaning — it only keeps a
   service from restarting — and `slinit-systemd-convert` now maps
   `SuccessExitStatus=` here instead of folding it into `normal-exit` with
-  a note that the exit still counted as a failure.
+  a note that the exit still counted as a failure. `slinitctl show`
+  prints the lists as `SuccessExitCodes=` and `SuccessExitSignals=`.
+  Compat: a systemd unit loaded directly (not converted first) with
+  `SuccessExitStatus=` changes on upgrade, since the line now means what
+  it means under systemd: after a listed exit, `Restart=always` or
+  `on-success` restarts the service where it did not, `failure-action`
+  no longer fires and `success-action` does, `OnFailure=` units are not
+  started and `OnSuccess=` units are, and `is-failed` says no. A
+  converted file keeps its `normal-exit` line and is unchanged.
 
 ### Changed
 
@@ -406,7 +414,12 @@ verified with `git tag -v`.
   `type = process` only. Compat: a service with `kill-mode = process`
   whose stop relied on the group getting the signal — a shell script
   that starts its workers in the background — leaves them running now;
-  remove the line to get the old behaviour back. One with `kill-mode =
+  remove the line to get the old behaviour back. That includes systemd
+  units loaded directly with `KillMode=process` (sshd, docker,
+  containerd and the like): a child still in the main process's group —
+  one forked without `setsid` — now survives a stop, and is no longer
+  sent the final kill, as under systemd (children that started their
+  own session, as sshd's sessions do, were never reached). One with `kill-mode =
   mixed` whose children ended on the stop signal now end at the main
   process's exit, by `SIGKILL`, and with `timeout-stop-failure-mode =
   abort` they no longer get `SIGABRT` (no core dump from each worker);

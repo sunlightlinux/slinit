@@ -1080,7 +1080,9 @@ error. Repeat the line for several targets.
 
     It is not **normal-exit**, which keeps the service from restarting
     and nothing else; a status may be in both. **restart-force-exit-status**
-    still forces a restart after a code it lists.
+    still forces a restart after a code it lists. **slinitctl show**
+    prints the lists as *SuccessExitCodes=* and *SuccessExitSignals=*,
+    beside *NormalExitCodes=*.
 
         success-exit-status = 143 SIGTERM   # a JVM stopped by TERM
 

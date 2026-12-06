@@ -247,3 +247,18 @@ func TestSuccessExitUnsetKeepsFailure(t *testing.T) {
 		t.Error("exit 3 without success-exit-status is no longer a failure")
 	}
 }
+
+// show prints the list beside NormalExitCodes and RestartForceExitCodes,
+// in their format, and only when set.
+func TestShowSuccessExitStatus(t *testing.T) {
+	set, _ := newTestSet()
+	svc := NewProcessService(set, "sx-show")
+	_, kv := showKV(t, svc)
+	wantAbsent(t, kv, "SuccessExitCodes", "SuccessExitSignals")
+	svc.Record().SetSuccessExitStatus([]int{3, 143}, []syscall.Signal{syscall.SIGTERM, syscall.SIGUSR1})
+	_, kv = showKV(t, svc)
+	wantKV(t, kv, map[string]string{
+		"SuccessExitCodes":   "3 143",
+		"SuccessExitSignals": "SIGTERM SIGUSR1",
+	})
+}

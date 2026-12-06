@@ -48,3 +48,25 @@ func TestSuccessExitStatusParseAndLoad(t *testing.T) {
 		t.Errorf("loaded record does not take the list: %+v", rec.SuccessExit())
 	}
 }
+
+// A bad value names the directive being parsed, once; normal-exit's own
+// messages are unchanged.
+func TestSuccessExitStatusErrorNamesDirective(t *testing.T) {
+	for _, c := range []struct{ key, value, want string }{
+		{"success-exit-status", "300", "success-exit-status: exit code 300 out of range [0,255]"},
+		{"normal-exit", "300", "normal-exit: exit code 300 out of range [0,255]"},
+		{"restart-force-exit-status", "300", "restart-force-exit-status: normal-exit: exit code 300 out of range [0,255]"},
+	} {
+		_, err := Parse(strings.NewReader(c.key+" = "+c.value+"\n"), "t", "t")
+		if err == nil {
+			t.Errorf("%s = %s: no error", c.key, c.value)
+			continue
+		}
+		if !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s = %s: %q, want it to contain %q", c.key, c.value, err, c.want)
+		}
+		if c.key == "success-exit-status" && strings.Contains(err.Error(), "normal-exit") {
+			t.Errorf("%s = %s: %q names normal-exit", c.key, c.value, err)
+		}
+	}
+}

@@ -118,6 +118,16 @@ func RenderShow(s Service) string {
 	if len(sr.restartForceExitCodes) > 0 {
 		p("RestartForceExitCodes", intListStr(sr.restartForceExitCodes))
 	}
+	if len(sr.successExit.Codes) > 0 {
+		p("SuccessExitCodes", intListStr(sr.successExit.Codes))
+	}
+	if len(sr.successExit.Signals) > 0 {
+		names := make([]string, len(sr.successExit.Signals))
+		for i, sig := range sr.successExit.Signals {
+			names[i] = sigName(sig)
+		}
+		p("SuccessExitSignals", strings.Join(names, " "))
+	}
 	if sr.jobTimeout > 0 {
 		p("JobTimeoutUSec", strconv.FormatInt(sr.jobTimeout.Microseconds(), 10))
 	}

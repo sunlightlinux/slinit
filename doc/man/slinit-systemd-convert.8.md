@@ -262,7 +262,7 @@ either mapped onto its slinit counterpart, with its value translated
 (**MemoryMax=512M** is **cgroup-memory-max = 536870912**,
 **CPUQuota=50%** is **cgroup-cpu-max = 50000 100000**,
 **RestartPreventExitStatus=TEMPFAIL** is **normal-exit = 75**,
-**SuccessExitStatus=143** **success-exit-status = 143** (since 4.15.0;
+**SuccessExitStatus=143** is **success-exit-status = 143** (since 4.15.0;
 before, it was folded into **normal-exit**, with a note that the exit
 still counted as a failure), the
 **Condition\*** and **Assert\*** keys become slinit's **condition-\***

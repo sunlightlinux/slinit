@@ -2326,9 +2326,9 @@ func applySetting(desc *ServiceDescription, setting, value string, op OperatorTy
 	case "success-exit-status":
 		// normal-exit's grammar: bare numbers are exit codes, signals
 		// are named.
-		codes, sigs, err := parseNormalExit(value)
+		codes, sigs, err := parseExitStatusList("success-exit-status", value)
 		if err != nil {
-			return fmt.Errorf("success-exit-status: %w", err)
+			return err
 		}
 		if op == OpEquals {
 			desc.SuccessExitCodes = codes
@@ -5187,6 +5187,12 @@ func parseSignal(value string) (syscall.Signal, error) {
 // An empty value clears the lists (useful for `normal-exit =` to
 // reset, mirroring how empty `command =` resets argv).
 func parseNormalExit(value string) ([]int, []syscall.Signal, error) {
+	return parseExitStatusList("normal-exit", value)
+}
+
+// parseExitStatusList is normal-exit's grammar, shared with
+// success-exit-status; directive names the setting in its errors.
+func parseExitStatusList(directive, value string) ([]int, []syscall.Signal, error) {
 	tokens := strings.Fields(value)
 	if len(tokens) == 0 {
 		return nil, nil, nil
@@ -5201,14 +5207,14 @@ func parseNormalExit(value string) ([]int, []syscall.Signal, error) {
 		// number-vs-signal ambiguity.
 		if n, err := strconv.Atoi(tok); err == nil {
 			if n < 0 || n > 255 {
-				return nil, nil, fmt.Errorf("normal-exit: exit code %d out of range [0,255]", n)
+				return nil, nil, fmt.Errorf("%s: exit code %d out of range [0,255]", directive, n)
 			}
 			codes = append(codes, n)
 			continue
 		}
 		sig, err := parseSignal(tok)
 		if err != nil {
-			return nil, nil, fmt.Errorf("normal-exit: %w", err)
+			return nil, nil, fmt.Errorf("%s: %w", directive, err)
 		}
 		sigs = append(sigs, sig)
 	}
