@@ -136,6 +136,9 @@ func TestChecks(t *testing.T) {
 		// The bounding set, and what other settings take out of it.
 		{"capability-bounding-set = cap_net_bind_service\n", false, "CapabilityBoundingSet=~CAP_SYS_ADMIN", 0},
 		{"capability-bounding-set = cap_net_bind_service\n", false, "CapabilityBoundingSet=~CAP_NET_(BIND_SERVICE|BROADCAST|RAW)", 1},
+		// none is the empty set: nothing is left to score.
+		{"capability-bounding-set = none\n", false, "CapabilityBoundingSet=~CAP_SYS_ADMIN", 0},
+		{"capability-bounding-set = none\n", false, "CapabilityBoundingSet=~CAP_NET_(BIND_SERVICE|BROADCAST|RAW)", 0},
 		{"", false, "CapabilityBoundingSet=~CAP_MKNOD", 1},
 		{"private-devices = yes\n", false, "CapabilityBoundingSet=~CAP_MKNOD", 0},
 		{"private-devices = yes\n", false, "CapabilityBoundingSet=~CAP_SYS_RAWIO", 0},
@@ -189,6 +192,11 @@ func TestChecks(t *testing.T) {
 		{"", false, "RestrictNamespaces=~user", 1},
 		{"restrict-namespaces = yes\n", false, "RestrictNamespaces=~user", 0},
 		{"restrict-namespaces = yes\n", false, "RestrictNamespaces=~uts", 0},
+		// A list allows the types it names and refuses the rest.
+		{"restrict-namespaces = net\n", false, "RestrictNamespaces=~user", 0},
+		{"restrict-namespaces = net\n", false, "RestrictNamespaces=~net", 1},
+		{"restrict-namespaces = ~net\n", false, "RestrictNamespaces=~net", 0},
+		{"restrict-namespaces = ~net\n", false, "RestrictNamespaces=~user", 1},
 		// IP address filter.
 		{"", false, "IPAddressDeny=", 10},
 		{"ip-address-deny = any\n", false, "IPAddressDeny=", 0},

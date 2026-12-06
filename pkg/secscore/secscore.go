@@ -145,6 +145,9 @@ func newFacts(d *config.ServiceDescription, userScope bool) *facts {
 			f.bounding |= 1 << c
 		}
 	}
+	if d.CapabilityBoundingNone {
+		f.bounding = 0 // capability-bounding-set = none
+	}
 	// What slinit-runner takes out of the bounding set with them, as
 	// systemd's unit_patch_contexts does.
 	drop := func(on bool, caps ...uintptr) {
@@ -194,7 +197,8 @@ func (f *facts) runsPrivileged() bool {
 
 // nsRestricted says the service cannot create namespaces of the type.
 func (f *facts) nsRestricted(cloneFlag uintptr) bool {
-	return f.d.RestrictNamespaces
+	// A list form allows the types in RestrictNamespacesAllow.
+	return f.d.RestrictNamespaces && f.d.RestrictNamespacesAllow&uint32(cloneFlag) == 0
 }
 
 // afAllowed says restrict-address-families leaves the service a family
