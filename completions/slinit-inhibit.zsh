@@ -10,6 +10,7 @@ _comp_slinit_inhibit() {
     opts=(
         '-h:Show this help'
         '--help:Show this help'
+        '--json=:Print --list as JSON\: pretty, short or off'
         '--list:List the active inhibitor locks'
         '--mode=:block, block-weak or delay (default block)'
         '--no-legend:Do not print the header and footer of --list'

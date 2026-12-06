@@ -9,7 +9,7 @@ _comp_slinit_inhibit() {
     cur="${COMP_WORDS[COMP_CWORD]}"
     prev="${COMP_WORDS[COMP_CWORD-1]}"
     if [[ "$cur" == -* ]]; then
-        COMPREPLY=( $(compgen -W "-h --help --list --mode= --no-legend --signal= --version --what= --who= --why=" -- "$cur") )
+        COMPREPLY=( $(compgen -W "-h --help --json= --list --mode= --no-legend --signal= --version --what= --who= --why=" -- "$cur") )
         if [[ ${#COMPREPLY[@]} -eq 1 && "${COMPREPLY[0]}" == *= ]]; then
             compopt -o nospace 2>/dev/null
         fi

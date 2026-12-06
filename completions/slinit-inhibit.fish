@@ -5,6 +5,7 @@
 
 for __c in slinit-inhibit
     complete -c $__c -s h -l help -d 'Show this help'
+    complete -c $__c -l json -d 'Print --list as JSON: pretty, short or off'
     complete -c $__c -l list -d 'List the active inhibitor locks'
     complete -c $__c -l mode -d 'block, block-weak or delay (default block)'
     complete -c $__c -l no-legend -d 'Do not print the header and footer of --list'

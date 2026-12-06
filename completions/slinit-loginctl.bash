@@ -17,7 +17,7 @@ _comp_slinit_loginctl() {
     cur="${COMP_WORDS[COMP_CWORD]}"
     prev="${COMP_WORDS[COMP_CWORD-1]}"
     if [[ "$cur" == -* ]]; then
-        COMPREPLY=( $(compgen -W "-P -a --all --boot-loader-entry= --boot-loader-menu= --check-inhibitors= --dry-run --firmware-setup -h --help -i --ignore-inhibitors -j --json= --kill-whom= --no-ask-password --no-legend --no-wall -p --property= --reboot-argument= -s --signal= --value --version --when=" -- "$cur") )
+        COMPREPLY=( $(compgen -W "-P -a --all --boot-loader-entry= --boot-loader-menu= --check-inhibitors= --dry-run --firmware-setup -h --help -i --ignore-inhibitors -j --json= --kill-whom= -n --lines= --no-ask-password --no-legend --no-wall -p --property= --reboot-argument= -s --signal= --value --version --when=" -- "$cur") )
         if [[ ${#COMPREPLY[@]} -eq 1 && "${COMPREPLY[0]}" == *= ]]; then
             compopt -o nospace 2>/dev/null
         fi
@@ -25,12 +25,12 @@ _comp_slinit_loginctl() {
     fi
     verb=
     for ((i=1; i < COMP_CWORD; i++)); do
-        case " activate daemon-reload disable-linger enable-linger halt hibernate hybrid-sleep kexec kill-session kill-user list-seats list-sessions list-users lock-session lock-sessions poweroff reboot seat-status session-status show-seat show-session show-user sleep suspend suspend-then-hibernate terminate-seat terminate-session terminate-user unlock-session unlock-sessions user-status " in
+        case " activate daemon-reload disable-linger enable-linger halt hibernate hybrid-sleep kexec kill-session kill-user list-seats list-users lock-session lock-sessions poweroff reboot seat-status session-status show-seat show-session show-user sleep suspend suspend-then-hibernate terminate-seat terminate-session terminate-user unlock-session unlock-sessions user-status " in
             *" ${COMP_WORDS[i]} "*) verb="${COMP_WORDS[i]}"; break ;;
         esac
     done
     if [ -z "$verb" ]; then
-        COMPREPLY=( $(compgen -W "activate daemon-reload disable-linger enable-linger halt hibernate hybrid-sleep kexec kill-session kill-user list-seats list-sessions list-users lock-session lock-sessions poweroff reboot seat-status session-status show-seat show-session show-user sleep suspend suspend-then-hibernate terminate-seat terminate-session terminate-user unlock-session unlock-sessions user-status" -- "$cur") )
+        COMPREPLY=( $(compgen -W "activate daemon-reload disable-linger enable-linger halt hibernate hybrid-sleep kexec kill-session kill-user list-seats list-users lock-session lock-sessions poweroff reboot seat-status session-status show-seat show-session show-user sleep suspend suspend-then-hibernate terminate-seat terminate-session terminate-user unlock-session unlock-sessions user-status" -- "$cur") )
         return 0
     fi
     case "$verb" in

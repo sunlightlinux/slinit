@@ -33,6 +33,8 @@ _comp_slinit_loginctl() {
         '-j:Same as --json=pretty on a terminal, --json=short otherwise'
         '--json=:List as JSON\: pretty, short or off'
         '--kill-whom=:Whom to send signal to (leader or all)'
+        '-n:Accepted; the status commands show no journal'
+        '--lines=:Accepted; the status commands show no journal'
         '--no-ask-password:Do not let polkit ask for a password'
         '--no-legend:Do not show the headers and footers'
         '--no-wall:Do not send a wall message'
@@ -57,7 +59,6 @@ _comp_slinit_loginctl() {
         'kill-session:Send signal to processes of a session'
         'kill-user:Send signal to processes of a user'
         'list-seats:List seats'
-        'list-sessions:List sessions'
         'list-users:List users'
         'lock-session:Screen lock one or more sessions'
         'lock-sessions:Screen lock all current sessions'
@@ -78,7 +79,7 @@ _comp_slinit_loginctl() {
         'unlock-sessions:Screen unlock all current sessions'
         'user-status:Show user status'
     )
-    verbnames=( activate daemon-reload disable-linger enable-linger halt hibernate hybrid-sleep kexec kill-session kill-user list-seats list-sessions list-users lock-session lock-sessions poweroff reboot seat-status session-status show-seat show-session show-user sleep suspend suspend-then-hibernate terminate-seat terminate-session terminate-user unlock-session unlock-sessions user-status )
+    verbnames=( activate daemon-reload disable-linger enable-linger halt hibernate hybrid-sleep kexec kill-session kill-user list-seats list-users lock-session lock-sessions poweroff reboot seat-status session-status show-seat show-session show-user sleep suspend suspend-then-hibernate terminate-seat terminate-session terminate-user unlock-session unlock-sessions user-status )
     if [[ $PREFIX == -* ]]; then
         _describe -t options option opts
         return
