@@ -295,6 +295,18 @@ verified with `git tag -v`.
   client asks for every entry, filters again and keeps the last `-n`
   itself. `--file`, `--directory`, `-F` and `-f` apply them too.
 
+- **`slinit-loginctl user-status -n N`** (since 4.15.0) ends with the
+  user's last N journal lines, as loginctl's does; `-n` used to be accepted
+  and ignored. They are the system journal's lines whose `_UID` is the
+  user's, since the user logged in (`slinit-journalctl --system -n N
+  --since LOGIN _UID=UID`): slinit's journal records no slice, unit or
+  session per entry, so loginctl's selection by the user's slice is not
+  available, and `session-status -n` still shows none, as `seat-status`
+  does in loginctl. Without `-n` nothing changes: loginctl shows 10 lines
+  by default, slinit-loginctl none, so a script reading today's output
+  does not get extra lines. Root's own lines cannot be selected (a uid of 0
+  is not recorded), and only root may query the system journal.
+
 ### Changed
 - **An option a slinitctl command does not take is a usage error.**
   After the command, an argument that starts with `-` and is not one of

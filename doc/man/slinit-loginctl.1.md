@@ -73,7 +73,8 @@ command on the seat of the caller's session, or *seat0*.
 
 **user-status** [*USER*...]
 :   A readable summary of each user, their sessions starred where one is
-    the user's graphical session.
+    the user's graphical session. With **-n** *N*, it ends with the user's last *N*
+    journal lines (see **-n** below).
 
 **show-user** [*USER*...]
 :   The user's properties, or with no *USER* the login manager's.
@@ -144,17 +145,36 @@ polkit, for a user, allows overriding it).
 :   The same as **--value --property**=*NAME* (since 4.6.0).
 
 **-n**, **--lines**=*N*
-:   Accepted for loginctl compatibility (since 4.6.0), and has no
-    effect. loginctl shows the last *N* journal entries of the session
-    or user in **session-status** and **user-status**; the status
-    commands here show no journal excerpt, as **slinit-journalctl**
-    cannot select a session's, user's or seat's entries. *N* must be a
-    non-negative integer.
+:   Accepted since 4.6.0. Since 4.15.0, **user-status** ends with the
+    user's last *N* journal lines, after a blank line, as loginctl's
+    does; **-n 0** shows none. Unlike loginctl, which shows 10 lines when
+    **-n** is not given, none are shown then, so the output is what it was
+    before 4.15.0 unless **-n** asks for lines. *N* must be a non-negative
+    integer.
+
+    loginctl selects the lines of the user's slice. slinit's journal
+    records no slice, unit or session for an entry (no **_SYSTEMD_UNIT**,
+    **_SYSTEMD_SESSION** or cgroup), only the sending process's **_UID**,
+    so these are the lines whose **_UID** is the user's, since the user
+    logged in: **slinit-journalctl -n** *N* **--since** *LOGIN*
+    **_UID=**\ *UID*. That takes in a system service running as the user
+    and leaves out a root process in their session. A uid of 0 is not
+    recorded, so root's **user-status** shows none. The lines come from
+    the system journal through **slinit-journalctl**(8), which only root
+    may query: for anyone else, without it installed, and when the query
+    takes longer than 3 seconds, none are shown, and the output is what
+    it is without **-n**.
+
+    **session-status** and **seat-status** accept **-n** and ignore it,
+    with the same output and exit status as without it: the journal
+    cannot tell one of a user's sessions from another, and loginctl's
+    **seat-status** shows no journal.
 
 **-o**, **--output**=*MODE*
 :   Refused as not supported (since 4.15.0; before, an unknown option,
     with the same exit status): it picks the format of the journal
-    excerpt, which is not shown (see **--lines**).
+    excerpt, which **user-status -n** shows in the short format only and
+    the other status commands do not show (see **--lines**).
 
 **-a**, **--all**
 :   With a **show-** command, also print empty properties and those with

@@ -287,3 +287,17 @@ func TestExportLinesAreMatches(t *testing.T) {
 		t.Errorf("export printed %d fields, want 16:\n%s", n, out.String())
 	}
 }
+
+// slinit-loginctl user-status -n runs this tool with this argv (see
+// userJournal in cmd/slinit-loginctl); it has to parse.
+func TestLoginctlUserStatusArgv(t *testing.T) {
+	since := time.UnixMicro(1795899165000000).UTC().Format(time.RFC3339)
+	opts, err := parseArgs([]string{"--system", "-q", "--no-pager", "-o", "short", "-n", "3", "--since", since, "_UID=1000"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !opts.systemMode || opts.limit != 3 || opts.since != 1795899165000000000 ||
+		!reflect.DeepEqual(opts.matches, [][]string{{"_UID=1000"}}) {
+		t.Errorf("parsed %+v", opts)
+	}
+}

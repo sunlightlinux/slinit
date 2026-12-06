@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"sort"
@@ -249,7 +250,7 @@ func sessionStatus(w io.Writer, b login1, id string) error {
 	return nil
 }
 
-func userStatus(w io.Writer, b login1, u string) error {
+func userStatus(w io.Writer, b login1, u string, lines int) error {
 	uid, err := resolveUID(u)
 	if err != nil {
 		return err
@@ -272,7 +273,41 @@ func userStatus(w io.Writer, b login1, u string) error {
 	linger, _ := props["Linger"].Value().(bool)
 	bl.f("Linger", yesNo(linger))
 	bl.print(w)
+	// loginctl shows the journal of the user's slice. slinit's journal
+	// records no slice or session, only the sender's _UID, so these are
+	// the lines of the user's processes since they logged in. A uid of 0
+	// is not recorded, so root's would be nobody's: none are shown.
+	if lines > 0 && uid != 0 {
+		ts, _ := props["Timestamp"].Value().(uint64)
+		if out := userJournal(uid, ts, lines); len(out) > 0 {
+			fmt.Fprintln(w)
+			w.Write(out)
+		}
+	}
 	return nil
+}
+
+// userJournal returns the last n journal lines of uid since the
+// realtime instant since (microseconds; 0 for no bound), from
+// the system journal through slinit-journalctl, as slinitctl status gets
+// a service's. Nothing when it is not installed or the query fails: the
+// system journal is served to root only, and the status above is the
+// answer either way.
+var userJournal = func(uid uint32, since uint64, n int) []byte {
+	bin, err := exec.LookPath("slinit-journalctl")
+	if err != nil {
+		return nil
+	}
+	args := []string{"--system", "-q", "--no-pager", "-o", "short", "-n", strconv.Itoa(n)}
+	if since != 0 {
+		args = append(args, "--since", time.UnixMicro(int64(since)).UTC().Format(time.RFC3339))
+	}
+	args = append(args, "_UID="+strconv.FormatUint(uint64(uid), 10))
+	out, err := exec.Command(bin, args...).Output()
+	if err != nil {
+		return nil
+	}
+	return out
 }
 
 func seatStatus(w io.Writer, b login1, name string) error {

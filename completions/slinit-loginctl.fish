@@ -31,7 +31,7 @@ for __c in slinit-loginctl loginctl
     complete -c $__c -s j -d 'Same as --json=pretty on a terminal, --json=short otherwise'
     complete -c $__c -l json -d 'List as JSON: pretty, short or off'
     complete -c $__c -l kill-whom -d 'Whom to send signal to (leader or all)'
-    complete -c $__c -s n -l lines -d 'Accepted; the status commands show no journal'
+    complete -c $__c -s n -l lines -d 'user-status: end with the users last N journal lines'
     complete -c $__c -l no-ask-password -d 'Do not let polkit ask for a password'
     complete -c $__c -l no-legend -d 'Do not show the headers and footers'
     complete -c $__c -l no-wall -d 'Do not send a wall message'

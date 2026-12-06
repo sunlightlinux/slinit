@@ -51,6 +51,7 @@ type options struct {
 	property []string
 	signal   unix.Signal
 	killWhom string
+	lines    int // -n: journal lines user-status ends with; 0, the default, none
 
 	help          bool
 	showVersion   bool
@@ -135,17 +136,20 @@ func parseArgs(argv []string) (options, error) {
 			continue
 		}
 		if v, ok, err := flagValue(argv, &i, a, "--lines", "-n"); ok {
-			// loginctl's journal excerpt in the status verbs. There is
-			// none here: slinit-journalctl cannot select the entries of
-			// a session, user or seat. The count is checked and accepted
-			// (STABILITY.md: it exited 0 since 4.6.0), with nothing to
-			// limit.
+			// loginctl's journal excerpt in the status verbs: user-status
+			// ends with this many of the user's journal lines (selected
+			// by _UID). session-status and seat-status show none, and
+			// the count is checked and accepted there (STABILITY.md: it
+			// exited 0 since 4.6.0): the journal records no session, and
+			// loginctl's seat-status has no excerpt.
 			if err != nil {
 				return opts, err
 			}
-			if n, err := strconv.Atoi(v); err != nil || n < 0 {
+			n, err := strconv.Atoi(v)
+			if err != nil || n < 0 {
 				return opts, fmt.Errorf("--lines must be a non-negative integer, not %q", v)
 			}
+			opts.lines = n
 			continue
 		}
 		if _, ok, err := flagValue(argv, &i, a, "--output", "-o"); ok {
@@ -273,10 +277,11 @@ func parseArgs(argv []string) (options, error) {
 }
 
 // journalUnsupported words the refusal of -o/--output, which shapes
-// loginctl's journal excerpt, which the status verbs here do not show.
+// loginctl's journal excerpt: here only user-status -n shows one, in
+// the short format.
 func journalUnsupported(flag string) string {
-	return flag + " is not supported: the status commands show no journal excerpt, " +
-		"as slinit-journalctl cannot select a session's, user's or seat's entries"
+	return flag + " is not supported: user-status -n shows its journal lines in the short format only, " +
+		"and session-status and seat-status show none, as slinit's journal cannot select a session's or seat's entries"
 }
 
 // parseSignal accepts a number, SIGTERM or TERM.
@@ -348,7 +353,7 @@ Options:
      --value               When showing properties, only print the value
   -P NAME                  Equivalent to --value --property=NAME
   -a --all                 Show all properties, including empty ones
-  -n --lines=N             Accepted; the status commands show no journal
+  -n --lines=N             user-status: end with the user's last N journal lines
      --kill-whom=WHOM      Whom to send signal to (leader or all)
   -s --signal=SIGNAL       Which signal to send
   -i --ignore-inhibitors   Override block inhibitor locks (polkit permitting)
@@ -458,7 +463,7 @@ func dispatch(w io.Writer, b login1, o options) error {
 		return nil
 
 	case "user-status":
-		return eachOf(w, orSelf(), func(u string) error { return userStatus(w, b, u) })
+		return eachOf(w, orSelf(), func(u string) error { return userStatus(w, b, u, o.lines) })
 	case "show-user":
 		if len(o.args) == 0 {
 			return showObject(w, b, login1Path, managerIface, o)
