@@ -276,8 +276,8 @@ warning, as systemd drops an invalid assignment, except for a
 directive that confines the service, where the unit is refused rather
 than run less confined than it asks. Where slinit's setting behaves
 differently from systemd's in a way that matters (**RuntimeMaxSec=**
-does not mark the service failed, **KillMode=process** still signals
-the process group, an **AppArmorProfile=** with **-** fails the start
+does not mark the service failed, **KillMode=none** still ends in the
+final kill, an **AppArmorProfile=** with **-** fails the start
 where systemd would run unconfined, a cgroup setting needs a
 **slice=**), the mapping carries a note saying so. The **ManagedOOM\***
 keys of systemd-oomd become slinit's **managed-oom-\*** (since 4.14.0),

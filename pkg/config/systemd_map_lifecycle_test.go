@@ -113,7 +113,7 @@ func TestSystemdLifecycleMappings(t *testing.T) {
 		{name: "kill-mode", unit: "KillMode=control-group", want: []string{"kill-mode = control-group"},
 			check: func(d *ServiceDescription) error { return lcEq("KillMode", d.KillMode, service.KillModeControlGroup) }},
 		{name: "kill-mode process", unit: "KillMode=process", want: []string{"kill-mode = process"},
-			warn: []string{"NOTE", "process group"}},
+			check: func(d *ServiceDescription) error { return lcEq("KillMode", d.KillMode, service.KillModeProcess) }},
 		{name: "kill-mode none", unit: "KillMode=none", want: []string{"kill-mode = none"},
 			warn: []string{"NOTE", "final-kill-signal"}},
 		{name: "kill-mode bad", unit: "KillMode=all", none: []string{"kill-mode"}, warn: []string{"WARN", "KillMode=all ignored"}},
@@ -685,5 +685,23 @@ func TestSystemdExecStartIgnoreFailureProcess(t *testing.T) {
 	_, warns, desc := lcConvert(t, "ExecStart=\nExecStart=-/sbin/agetty tty1\nRestart=on-failure")
 	if !lcWarned(warns, "NOTE", "failure-conditions = none") || desc.FailureConditions.Primary != service.FailNever {
 		t.Errorf("failure-conditions %+v warns %v", desc.FailureConditions, warns)
+	}
+}
+
+// KillMode=process is carried whole on a process service (since 4.15.0
+// kill-mode = process signals the main process alone); on another type
+// slinit does not act on kill-mode, and says so, wherever Type= is.
+func TestSystemdKillModeNotes(t *testing.T) {
+	_, warns, _ := lcConvert(t, "KillMode=process")
+	if lcWarned(warns, "NOTE", "KillMode=") {
+		t.Errorf("a note for KillMode=process on a process service: %v", warns)
+	}
+	sdOrders(t, "KillMode=mixed", "Type=oneshot", func(t *testing.T, r sdOrderResult) {
+		sdWant(t, r, "kill-mode", "mixed")
+		sdWarn(t, r, "NOTE", "KillMode=mixed", "type = process only", "scripted")
+	})
+	_, warns, _ = lcConvert(t, "KillMode=none")
+	if !lcWarned(warns, "NOTE", "KillMode=none", "final-kill-signal") {
+		t.Errorf("KillMode=none lost its note: %v", warns)
 	}
 }

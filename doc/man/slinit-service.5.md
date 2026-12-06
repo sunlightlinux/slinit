@@ -483,8 +483,9 @@ what tells you the oldest slinit your configuration will run on. See
 
 **send-sighup**=*yes*|*no* (since 4.1.0)
 :   Send *SIGHUP* right after the stop signal, to the same processes
-    (the main process, its process group unless **signal-process-only**,
-    and the cgroup with **kill-mode** = *control-group*), so a shell or
+    (the main process, its process group unless **signal-process-only**
+    or **kill-mode** = *process* or *mixed*, and the cgroup with
+    **kill-mode** = *control-group*), so a shell or
     another process that only ends on a hangup goes at once rather than
     at **stop-timeout**. Not when the stop signal is *SIGHUP* itself,
     nor for the escalation's *SIGKILL*, nor when a **control-command**
@@ -1286,17 +1287,31 @@ error. Repeat the line for several targets.
     (vs a plain stop). Falls back to **term-signal** when unset.
 
 **kill-mode**=*process*|*control-group*|*mixed*|*none*
-:   Which processes get signalled on stop.
+:   Which processes get signalled on stop. **type** = *process* only;
+    other types are stopped as without it.
 
-    - *process* (default, matches slinit's historical behaviour):
-      signal only the main pid.
+    - Not set (the default, slinit's historical behaviour): the stop
+      signal goes to the main process and its process group (the main
+      process alone with **signal-process-only**), the final kill to
+      the group, and what is left of the group is killed when the main
+      process exits (not with **signal-process-only**). *slinitctl
+      show* reports it as *KillMode=process*.
+    - *process*: the main process alone, at the stop signal, any
+      *SIGHUP* and *SIGCONT* with it, and the final kill; the rest of
+      its group is left running when it exits — systemd's
+      *KillMode=process*. Until 4.15.0 it did what the default does.
     - *control-group*: signal every process in the cgroup +
-      escalation. Equivalent to *options=kill-all-on-stop*.
-    - *mixed*: primary signal to the main pid, final-signal to the
-      whole cgroup at escalation.
+      escalation, as *options=kill-all-on-stop* does; unlike that
+      option, the cgroup is not swept when the main process exits by
+      itself.
+    - *mixed*: primary signal to the main pid alone (since 4.15.0;
+      before, to its process group too), final-signal to the whole
+      cgroup at escalation. What is left of the process group is
+      killed when the main process exits, as without **kill-mode**.
     - *none*: skip the primary signal entirely. The service is
       expected to notice the stop request through some other
-      channel; the stop-timeout still fires to escalate.
+      channel; the stop-timeout still fires to escalate (systemd's
+      *KillMode=none* sends nothing at all, the final kill included).
 
 **final-kill-signal**=*SIGNAL*
 :   Signal used at the final escalation stage (default *SIGKILL*).

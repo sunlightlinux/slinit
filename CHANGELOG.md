@@ -387,6 +387,26 @@ verified with `git tag -v`.
   keeps that annotation, since with no lid action nothing watches the
   lid; while the watcher runs it reports what the lid switch said.
 
+- **`kill-mode = process` signals the main process alone, and `mixed`
+  sends the stop signal to it alone**, as `slinit-service(5)` said they
+  did and as systemd's `KillMode=` does (`unit_kill_context`). `process`
+  was slinit's default under another name: the stop signal, the final
+  kill and a sweep after the main process exited all reached its process
+  group. Written out, it now reaches the main process alone, at every
+  step, and leaves the rest of the group running; `mixed` sends the stop
+  signal (and `SIGHUP`, `SIGCONT`, a start's interrupt and timeout,
+  `SIGABRT`) to the main process alone and keeps its final kill to the
+  group and the cgroup. A service without `kill-mode` is unchanged, and
+  `slinitctl show` still says `KillMode=process` for it.
+  `slinit-systemd-convert` drops its note that `KillMode=process` signals
+  the group, and notes instead that slinit acts on `kill-mode` for
+  `type = process` only. Compat: a service with `kill-mode = process`
+  whose stop relied on the group getting the signal — a shell script
+  that starts its workers in the background — leaves them running now;
+  remove the line to get the old behaviour back. One with `kill-mode =
+  mixed` whose children ended on the stop signal now end at the main
+  process's exit, by `SIGKILL`.
+
 ### Security
 
 - **A service's mounts no longer reach the host through

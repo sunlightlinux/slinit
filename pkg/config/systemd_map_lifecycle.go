@@ -243,6 +243,13 @@ func lcFinish(cfg *SystemdConfig) []SystemdWarning {
 			"it is started again after every run that succeeds, in slinit as in systemd"})
 	}
 
+	// kill-mode is acted on by process services alone.
+	if v, ok := cfg.hasMapped("kill-mode"); ok && cfg.svcType != "process" {
+		warns = append(warns, SystemdWarning{"NOTE", "KillMode=" + v + " → kill-mode = " + v +
+			", which slinit acts on for type = process only; this " + cfg.svcType +
+			" service is stopped as without it"})
+	}
+
 	warns = append(warns, lcFinishRuntimeMax(cfg, st)...)
 	warns = append(warns, lcFinishBusName(cfg, st)...)
 	warns = append(warns, lcFinishRestartSteps(cfg, st)...)
@@ -609,12 +616,8 @@ func lcAction(v string) (string, []SystemdWarning, error) {
 
 func lcKillMode(v string) (string, []SystemdWarning, error) {
 	switch v {
-	case "control-group", "mixed":
+	case "control-group", "mixed", "process":
 		return v, nil, nil
-	case "process":
-		return v, []SystemdWarning{{"NOTE", "KillMode=process → kill-mode = process; slinit signals the main " +
-			"process's process group, not the main process alone (options = signal-process-only does that), " +
-			"and its final-kill-signal always reaches the group"}}, nil
 	case "none":
 		return v, []SystemdWarning{{"NOTE", "KillMode=none → kill-mode = none; unlike systemd, slinit still sends " +
 			"final-kill-signal when the stop timeout passes"}}, nil

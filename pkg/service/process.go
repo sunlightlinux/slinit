@@ -676,6 +676,32 @@ func (s *ProcessService) killsToGroup() bool {
 	return false
 }
 
+// signalsMainOnly reports whether the stop's signals short of the final
+// kill — the stop signal, SIGHUP after it, SIGCONT, a start's interrupt
+// and timeout, SIGABRT — go to the main process alone rather than to its
+// process group too: signal-process-only, and kill-mode = process or
+// mixed, for which systemd's unit_kill_context signals the main process
+// alone (the cgroup for mixed only at the final kill). Caller holds
+// queueMu.
+func (s *ProcessService) signalsMainOnly() bool {
+	if s.Flags.SignalProcessOnly {
+		return true
+	}
+	switch s.Record().KillMode() {
+	case KillModeProcess, KillModeMixed:
+		return true
+	}
+	return false
+}
+
+// finalKillMainOnly reports whether the final kill goes to the main
+// process alone: kill-mode = process. Every other mode, and
+// signal-process-only, has the final kill reach the group, as it always
+// did. Caller holds queueMu.
+func (s *ProcessService) finalKillMainOnly() bool {
+	return s.Record().KillMode() == KillModeProcess
+}
+
 // stopTimeoutSignal picks the signal delivered when the stop-timeout
 // expires. Mirrors systemd's TimeoutStopFailureMode=:
 //   - terminate (default): SIGKILL (or SIGABRT-then-KILL if
@@ -1303,7 +1329,7 @@ func (s *ProcessService) watchdogActLocked() {
 		if s.pid > 0 {
 			s.services.logger.Error("Service '%s': watchdog expired, sending %s to process %d",
 				s.serviceName, signalName(sig), s.pid)
-			s.signalMain(sig, s.Flags.SignalProcessOnly)
+			s.signalMain(sig, s.signalsMainOnly())
 		}
 		return
 	}
@@ -2576,7 +2602,7 @@ func (s *ProcessService) issueStopLocked() {
 	s.services.logger.Info("Service '%s': sending %s to process %d",
 		s.serviceName, signalName(sig), s.pid)
 
-	err := s.signalMain(sig, s.Flags.SignalProcessOnly)
+	err := s.signalMain(sig, s.signalsMainOnly())
 	if err != nil {
 		s.logStopSignalFailure(err)
 	}
@@ -2615,7 +2641,7 @@ func (s *ProcessService) sendHangupLocked(sig syscall.Signal) {
 	if !s.Record().sendSIGHUP || sig == syscall.SIGHUP {
 		return
 	}
-	if err := s.signalMain(syscall.SIGHUP, s.Flags.SignalProcessOnly); err != nil &&
+	if err := s.signalMain(syscall.SIGHUP, s.signalsMainOnly()); err != nil &&
 		!errors.Is(err, syscall.ESRCH) {
 		s.services.logger.Error("Service '%s': SIGHUP after the stop signal failed: %v", s.serviceName, err)
 	}
@@ -2636,7 +2662,7 @@ func (s *ProcessService) resumeForStop() {
 		return
 	}
 	s.paused = false
-	if err := s.signalMain(syscall.SIGCONT, s.Flags.SignalProcessOnly); err != nil &&
+	if err := s.signalMain(syscall.SIGCONT, s.signalsMainOnly()); err != nil &&
 		!errors.Is(err, syscall.ESRCH) {
 		s.services.logger.Error("Service '%s': SIGCONT on stop failed: %v", s.serviceName, err)
 	}
@@ -2741,6 +2767,7 @@ func (s *ProcessService) execStopCommand() bool {
 		mainGone := s.mainGoneDuringStop
 		mainPID := s.pid
 		mainTarget := s.mainTarget()
+		mainOnly := s.signalsMainOnly()
 		success := s.SuccessExit()
 		if mainGone {
 			// The main process already exited while this command was
@@ -2780,7 +2807,7 @@ func (s *ProcessService) execStopCommand() bool {
 			}
 			s.services.logger.Info("Service '%s': sending %s to the main process (pid %d)",
 				s.serviceName, signalName(sig), mainPID)
-			_ = mainTarget.signal(sig, s.Flags.SignalProcessOnly)
+			_ = mainTarget.signal(sig, mainOnly)
 		}
 	}()
 
@@ -2830,7 +2857,7 @@ func (s *ProcessService) InterruptStart() bool {
 	if s.pid > 0 {
 		s.services.logger.Info("Service '%s': interrupting start (SIGINT to %d)",
 			s.serviceName, s.pid)
-		s.signalMain(syscall.SIGINT, s.Flags.SignalProcessOnly)
+		s.signalMain(syscall.SIGINT, s.signalsMainOnly())
 		// Can't immediately transition; need to wait for process to die
 		s.stopInterruptedStart()
 		return false
@@ -4001,6 +4028,9 @@ func (s *ProcessService) handleChildExit(exit process.ChildExit) {
 	// read them there, then do the killing without it.
 	s.services.queueMu.Lock()
 	flags := s.Flags
+	// kill-mode = process leaves what the main process left behind
+	// running, as systemd's KillMode=process does.
+	killMode := s.Record().KillMode()
 	inittabID, inittabLine := s.inittabID, s.inittabLine
 	// An adopted main process (MAINPID=): its group is swept member by
 	// member instead (adoptedExitSweep).
@@ -4017,7 +4047,7 @@ func (s *ProcessService) handleChildExit(exit process.ChildExit) {
 	s.stopWatchdogWatcherLocked()
 	s.services.queueMu.Unlock()
 
-	if !flags.SignalProcessOnly {
+	if !flags.SignalProcessOnly && killMode != KillModeProcess {
 		if adopted {
 			for _, g := range sweep {
 				process.KillGroupMembers(g.id, g.session)
@@ -4470,7 +4500,7 @@ func (s *ProcessService) handleTimerExpired(timer *time.Timer) {
 			sig, label := s.startTimeoutSignal()
 			s.services.logger.Error("Service '%s': start timeout exceeded, sending %s",
 				s.serviceName, label)
-			s.signalMain(sig, s.Flags.SignalProcessOnly)
+			s.signalMain(sig, s.signalsMainOnly())
 			if s.onDemandListening() {
 				// The service stays up; the exit re-arms the sockets.
 				return
@@ -4492,7 +4522,12 @@ func (s *ProcessService) handleTimerExpired(timer *time.Timer) {
 			if s.pid > 0 {
 				s.services.logger.Error("Service '%s': stop timeout exceeded, sending %s",
 					s.serviceName, label)
-				s.signalMain(sig, s.Flags.SignalProcessOnly)
+				// abort is short of the final kill, kill is the final kill.
+				mainOnly := s.signalsMainOnly()
+				if s.Record().TimeoutStopFailureMode() == TimeoutFailureKill {
+					mainOnly = s.Flags.SignalProcessOnly || s.finalKillMainOnly()
+				}
+				s.signalMain(sig, mainOnly)
 			}
 			if s.killsToGroup() {
 				s.killCgroupTree(sig)
@@ -4512,7 +4547,7 @@ func (s *ProcessService) handleTimerExpired(timer *time.Timer) {
 		if s.timeoutAbortSec > 0 && s.pid > 0 {
 			s.services.logger.Error("Service '%s': stop timeout exceeded, sending SIGABRT (timeout-abort-sec=%v)",
 				s.serviceName, s.timeoutAbortSec)
-			s.signalMain(syscall.SIGABRT, s.Flags.SignalProcessOnly)
+			s.signalMain(syscall.SIGABRT, s.signalsMainOnly())
 			s.armTimer(s.timeoutAbortSec, timerAbortTimeout)
 			return
 		}
@@ -4528,7 +4563,7 @@ func (s *ProcessService) handleTimerExpired(timer *time.Timer) {
 		if s.pid > 0 {
 			s.services.logger.Error("Service '%s': stop timeout exceeded, sending %s",
 				s.serviceName, signalName(finalSig))
-			s.signalMain(finalSig, false) // Always kill group
+			s.signalMain(finalSig, s.finalKillMainOnly()) // the group, but for kill-mode = process
 		}
 		// Kill entire cgroup tree on final-signal escalation, per
 		// kill-mode + kill-all-on-stop option.
@@ -4555,7 +4590,7 @@ func (s *ProcessService) handleTimerExpired(timer *time.Timer) {
 		if s.pid > 0 {
 			s.services.logger.Error("Service '%s': abort timeout exceeded, sending %s",
 				s.serviceName, signalName(finalSig))
-			s.signalMain(finalSig, false)
+			s.signalMain(finalSig, s.finalKillMainOnly())
 		}
 		if s.killsToGroup() {
 			s.killCgroupTree(finalSig)

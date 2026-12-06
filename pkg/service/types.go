@@ -714,21 +714,25 @@ func ParseNotifyAccess(s string) (NotifyAccess, error) {
 }
 
 // KillMode picks which processes get signalled on stop. Mirrors
-// systemd's KillMode= directive. slinit already covered the main
-// distinctions via the kill-all-on-stop option flag; this enum
-// surfaces them under the systemd-familiar spelling and adds the
-// "none" mode (rare — used by services that manage their own
-// lifecycle after receiving SIGTERM).
+// systemd's KillMode= directive (unit_kill_context, src/core/unit.c).
+// slinit already covered the main distinctions via the kill-all-on-stop
+// option flag; this enum surfaces them under the systemd-familiar
+// spelling and adds the "none" mode (rare — used by services that manage
+// their own lifecycle after receiving SIGTERM).
 type KillMode uint8
 
 const (
-	// KillModeProcess is the zero value and slinit's historical
-	// default: signal only the main pid. Putting this first is
-	// load-bearing — every service without an explicit kill-mode=
-	// directive lands here, so a zero-value KillMode MUST reproduce
-	// the pre-Bucket-C behaviour. (Regression caught by acceptance
-	// test 59-options-kill-all-on-stop's negative-control probe.)
-	KillModeProcess KillMode = iota
+	// KillModeDefault is the zero value: no kill-mode set, slinit's
+	// historical behaviour. The stop signal and the final kill go to
+	// the main process and its process group (the group unless
+	// signal-process-only, the final kill to the group always), the
+	// group is swept when the main process exits, and the cgroup only
+	// with kill-all-on-stop. Putting this first is load-bearing — every
+	// service without an explicit kill-mode= directive lands here, so
+	// the zero value MUST reproduce that behaviour. (Regression caught
+	// by acceptance test 59-options-kill-all-on-stop's negative-control
+	// probe.) It renders as "process", as it always did in show.
+	KillModeDefault KillMode = iota
 	// KillModeControlGroup: SIGTERM to every process in the cgroup +
 	// SIGKILL escalation. Equivalent to options=kill-all-on-stop.
 	KillModeControlGroup
@@ -740,6 +744,12 @@ const (
 	// the stop request through some other channel (control-command,
 	// custom signal handler, etc). Rarely useful.
 	KillModeNone
+	// KillModeProcess: kill-mode = process as written — the main
+	// process alone, at the stop signal and at the final kill, and the
+	// rest of its group left running when it exits, as systemd's
+	// KillMode=process does. Until 4.15.0 it was the default's
+	// behaviour.
+	KillModeProcess
 )
 
 func (m KillMode) String() string {
@@ -754,10 +764,12 @@ func (m KillMode) String() string {
 	return "process"
 }
 
-// ParseKillMode decodes the config value.
+// ParseKillMode decodes the config value. An empty one is no kill-mode.
 func ParseKillMode(s string) (KillMode, error) {
 	switch s {
-	case "", "process":
+	case "":
+		return KillModeDefault, nil
+	case "process":
 		return KillModeProcess, nil
 	case "control-group":
 		return KillModeControlGroup, nil
