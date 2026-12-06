@@ -509,8 +509,11 @@ a *boot* there (a *type = internal* is enough), which a user's own
 */run/slinit-logind/sessions/*<id>*.json*
 :   One record per session; a superset of what the wire exposes.
 
-*/run/slinit-logind/users/*<uid>*.json*, */run/slinit-logind/seats/*,
 */run/slinit-logind/inhibitors/*
+:   The inhibitor locks, a FIFO and a state file each, mode 0700 (see
+    **Inhibitors**).
+
+*/run/slinit-logind/users/*<uid>*.json*, */run/slinit-logind/seats/*
 :   The rest of the daemon's own state. Private: the layout is not a
     stable interface, and nothing outside slinit-logind should parse
     it.
@@ -776,6 +779,17 @@ classes weak locks cover. A locker takes a delay lock, locks the screen when it
 sees *PrepareForSleep(true)*, then closes the descriptor to say it is
 done — which is why closure is detected per sleep rather than per
 session.
+
+The descriptor is the write end of a FIFO in
+*/run/slinit-logind/inhibitors/*, as systemd hands out; the daemon
+holds the read end and a state file beside it. A lock therefore
+survives a restart of slinit-logind (since 4.15.0; before, a restart
+dropped every lock): the new daemon reloads each one, drops those whose
+holder let go meanwhile, loads no more than **InhibitorsMax**=, and
+removes whatever else is in the directory. The directory is used only
+when it is a real directory owned by root that neither group nor others
+may write; otherwise nothing in it is read, a message says so, and
+locks are held in memory as before.
 
 Enforcement covers sleep, shutdown and the key handlers below: a *delay*
 lock on *shutdown* holds back a power-off, reboot or halt asked of this

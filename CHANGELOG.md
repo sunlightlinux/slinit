@@ -144,6 +144,23 @@ verified with `git tag -v`.
   no longer stands in for the pids cgroup. Docker's root is exempt from
   the rlimit and was not affected.
 
+- **slinit-logind dropped every inhibitor lock when it restarted.** The
+  locks were pipes held in the daemon's memory, so the restart the
+  supervisor makes after a crash left no lock held, a screen locker's
+  delay lock included: the next suspend did not wait for the lock
+  screen, and the locker had no way to know it should take its lock
+  again. Each lock is now a FIFO and a state file in
+  `/run/slinit-logind/inhibitors`, as in systemd-logind: the client holds
+  the write end, and a restarted daemon reloads the locks whose holder
+  still has it, drops the others, loads at most `InhibitorsMax=`, and
+  removes anything else in the directory. The directory is created 0700
+  (one left 0755 by an older version is tightened) and is trusted only
+  if it is a real directory owned by root that group and others cannot
+  write; otherwise nothing in it is read, a message says so, and the
+  locks are kept in memory as before. Compat: the descriptor `Inhibit`
+  returns is the write end of a FIFO rather than of a pipe; both are
+  `S_IFIFO`, and closing it releases the lock as before.
+
 ### Tests
 
 - **The container suite runs under rootless Podman on a SELinux host**

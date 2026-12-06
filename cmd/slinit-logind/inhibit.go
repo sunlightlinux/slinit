@@ -156,10 +156,13 @@ type inhibitRegistry struct {
 	m    map[uint32]*inhibitor
 	// max is InhibitorsMax= as configured; limit() is what holds.
 	max uint64
+	// dirfd is the store the locks are persisted in (inhibitstore.go),
+	// -1 when there is none and locks are pipes held in memory.
+	dirfd int
 }
 
 func newInhibitRegistry() *inhibitRegistry {
-	return &inhibitRegistry{m: map[uint32]*inhibitor{}, max: defaultInhibitorsMax}
+	return &inhibitRegistry{m: map[uint32]*inhibitor{}, max: defaultInhibitorsMax, dirfd: -1}
 }
 
 // setMax applies InhibitorsMax=. Lowering it below the locks held keeps
@@ -182,41 +185,63 @@ func (r *inhibitRegistry) limitLocked() uint64 {
 	return min(r.max, inhibitorsFDCap)
 }
 
-// add registers a lock and returns the client's end of its pipe, which
-// the caller owns: Inhibit hands a replyFD of it back over D-Bus and
-// closes it.
-func (r *inhibitRegistry) add(what, who, why, mode string, uid, pid uint32) (*os.File, *inhibitor, error) {
+// checkInhibitArgs refuses a class or mode systemd does not define.
+func checkInhibitArgs(what, mode string) error {
 	for _, tok := range strings.Split(what, ":") {
 		if tok == "" {
 			continue
 		}
 		if _, ok := inhibitWhats[tok]; !ok {
-			return nil, nil, fmt.Errorf("unknown inhibitor class %q", tok)
+			return fmt.Errorf("unknown inhibitor class %q", tok)
 		}
 	}
 	if mode != "block" && mode != "block-weak" && mode != "delay" {
-		return nil, nil, fmt.Errorf("mode must be block, block-weak or delay, got %q", mode)
+		return fmt.Errorf("mode must be block, block-weak or delay, got %q", mode)
 	}
+	return nil
+}
 
-	ourEnd, clientEnd, err := os.Pipe()
-	if err != nil {
+// add registers a lock and returns the client's end of its FIFO (of a
+// pipe, with no store), which the caller owns: Inhibit hands a replyFD
+// of it back over D-Bus and closes it.
+func (r *inhibitRegistry) add(what, who, why, mode string, uid, pid uint32) (*os.File, *inhibitor, error) {
+	if err := checkInhibitArgs(what, mode); err != nil {
 		return nil, nil, err
 	}
 
 	r.mu.Lock()
+	defer r.mu.Unlock()
 	if limit := r.limitLocked(); uint64(len(r.m)) >= limit {
-		r.mu.Unlock()
-		ourEnd.Close()
-		clientEnd.Close()
 		return nil, nil, tooManyInhibitors{limit}
 	}
+	// An id no lock holds, reloaded ones included (systemd's loop over
+	// inhibit_counter).
 	r.next++
+	for r.next == 0 || r.m[r.next] != nil {
+		r.next++
+	}
 	in := &inhibitor{
 		ID: r.next, What: what, Who: who, Why: why, Mode: mode,
-		UID: uid, PID: pid, PIDFDID: pidfdID(pid), Since: time.Now(), ourEnd: ourEnd,
+		UID: uid, PID: pid, PIDFDID: pidfdID(pid), Since: time.Now(),
+	}
+	var clientEnd *os.File
+	var err error
+	if r.dirfd >= 0 {
+		in.ourEnd, clientEnd, err = r.openFIFOLocked(in.ID)
+	} else {
+		in.ourEnd, clientEnd, err = os.Pipe()
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	if r.dirfd >= 0 {
+		// As systemd's inhibitor_save: a lock whose state could not be
+		// written still holds, it just will not survive a restart.
+		if err := r.saveLocked(in); err != nil {
+			fmt.Fprintf(os.Stderr, "slinit-logind: inhibitor %d will not survive a restart: %v\n", in.ID, err)
+		}
 	}
 	r.m[in.ID] = in
-	r.mu.Unlock()
 
 	// Watch for the client letting go.
 	go r.waitRelease(in)
@@ -236,6 +261,9 @@ func (r *inhibitRegistry) waitRelease(in *inhibitor) {
 	buf := make([]byte, 64)
 	for {
 		if _, err := in.ourEnd.Read(buf); err != nil {
+			if errors.Is(err, os.ErrClosed) {
+				return // closed by remove, or by a test's crash
+			}
 			break // io.EOF once every write end is closed
 		}
 		// Data, not a release. Keep waiting.
@@ -247,6 +275,9 @@ func (r *inhibitRegistry) remove(id uint32) {
 	r.mu.Lock()
 	in := r.m[id]
 	delete(r.m, id)
+	if in != nil {
+		r.unlinkLocked(id)
+	}
 	r.mu.Unlock()
 	if in != nil {
 		_ = in.ourEnd.Close()

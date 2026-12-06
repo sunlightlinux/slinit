@@ -289,7 +289,7 @@ var managerPropSpec = []managerProp{
 	// below the configured value (capInhibitorsToFDs).
 	{Name: "InhibitorsMax", Sig: "t", Emit: "const",
 		Get: func(m *manager) any { return m.inhibitors.limit() }},
-	// The locks are held in memory (inhibit.go), not as state files.
+	// The registry's count (inhibit.go).
 	{Name: "NCurrentInhibitors", Sig: "t", Emit: "false",
 		Get: func(m *manager) any { return uint64(len(m.inhibitors.list())) }},
 	{Name: "SessionsMax", Sig: "t", Emit: "const",

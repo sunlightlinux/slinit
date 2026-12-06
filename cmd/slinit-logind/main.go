@@ -105,9 +105,9 @@ type Seat struct {
 }
 
 // Inhibitor is the wire shape ListInhibitors returns. The live locks
-// are held in memory by inhibitRegistry (inhibit.go), keyed to the
-// descriptor the client holds — not read from a file, because a lock
-// has to die with the process that took it.
+// are held by inhibitRegistry (inhibit.go), keyed to the descriptor the
+// client holds, and kept in /run/slinit-logind/inhibitors so that they
+// outlive a restart of the daemon but not their holder (inhibitstore.go).
 type Inhibitor struct {
 	What string
 	Who  string
@@ -1125,7 +1125,7 @@ func main() {
 
 	// Ensure state dirs exist so PAM's later create-session writes
 	// don't have to race on mkdir.
-	for _, d := range []string{"sessions", "users", "seats", "inhibitors"} {
+	for _, d := range []string{"sessions", "users", "seats"} {
 		if err := os.MkdirAll(filepath.Join(stateRoot, d), 0755); err != nil {
 			fmt.Fprintf(os.Stderr, "slinit-logind: mkdir %s: %v\n", d, err)
 			os.Exit(1)
@@ -1178,6 +1178,14 @@ func main() {
 	m.buttons = loadButtonConfig()
 	m.enableWallMessages = m.buttons.WallMessages
 	m.inhibitors.setMax(m.buttons.InhibitorsMax)
+	// The locks a previous instance handed out (inhibitstore.go), loaded
+	// before anyone can ask whether something is inhibited. An untrusted
+	// store is left alone and locks live in memory only.
+	if err := m.inhibitors.openStore(filepath.Join(stateRoot, "inhibitors")); err != nil {
+		fmt.Fprintf(os.Stderr, "slinit-logind: inhibitor locks will not survive a restart: %v\n", err)
+	} else if n := m.inhibitors.load(); n > 0 {
+		fmt.Fprintf(os.Stderr, "slinit-logind: reloaded %d inhibitor lock(s)\n", n)
+	}
 	sc := loadSleepConfig()
 	m.sleepCfg = &sc
 	m.logConfigLoad(m.buttons, sc)
