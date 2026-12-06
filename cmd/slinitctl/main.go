@@ -1656,8 +1656,11 @@ func offlineDesc(svcDir, name string) (*config.ServiceDescription, string, error
 		}
 		return desc, path, nil
 	}
-	return nil, "", fmt.Errorf("service '%s' not found in %s", name, svcDir)
+	return nil, "", fmt.Errorf("service '%s' %w in %s", name, errServiceNotFound, svcDir)
 }
+
+// errServiceNotFound is offlineDesc's "no description of that name".
+var errServiceNotFound = errors.New("not found")
 
 // validateEnableName checks a name offline enable or disable will turn
 // into a path: a valid service name, with no ".." element anywhere in it
@@ -1771,13 +1774,18 @@ func cmdIsEnabled(dirs []string, from, name string) int {
 		}
 	}
 	var lastErr error
+	var searched []string // the directories with no such description
 	for _, d := range dirs {
 		if maskedName(d, name) != "" {
 			say("masked") // as systemctl, exit 1
 			return 1
 		}
 		if _, _, err := offlineDesc(d, name); err != nil {
-			lastErr = err
+			if errors.Is(err, errServiceNotFound) {
+				searched = append(searched, d)
+			} else {
+				lastErr = err
+			}
 			// A file that is there but does not parse is still the
 			// service the daemon would pick: report it, do not fall
 			// through to a copy further down the list.
@@ -1822,6 +1830,12 @@ func cmdIsEnabled(dirs []string, from, name string) int {
 		}
 		say("disabled")
 		return 1
+	}
+	if lastErr == nil {
+		// Every directory, not the last one only; and they are the
+		// ones on disk, which -p does not change.
+		lastErr = fmt.Errorf("service '%s' not found in %s (is-enabled reads these directories, not the daemon; -d DIR names another)",
+			name, strings.Join(searched, ", "))
 	}
 	fmt.Fprintf(os.Stderr, "slinitctl: is-enabled %s: %v\n", name, lastErr)
 	return 4

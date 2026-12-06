@@ -555,7 +555,11 @@ the service's process group, systemctl's *\--kill-whom=all*;
     the ones the system daemon loads, */etc/slinit.d*, */run/slinit.d*,
     */usr/local/lib/slinit.d*, */lib/slinit.d*, in that order, or the
     user's) and never contacts the daemon, so it works before slinit
-    runs, in a chroot or an image build.
+    runs, in a chroot or an image build. **-p** does not change where it
+    looks: for a daemon started with **-d**, give the same **-d** (the
+    daemon's own list is what **service-dirs** prints). A service found
+    in none of them is reported with every directory searched (since
+    4.15.0; only the last one was named before).
 
 **is-system-running** [**\--wait**]
 :   Print the system's state in one word, as **systemctl
@@ -606,7 +610,9 @@ the service's process group, systemctl's *\--kill-whom=all*;
 :   The service descriptions the daemon's search path holds, the first
     copy of a name winning, each with its state as **is-enabled** tells
     it: *enabled*, *disabled*, *masked*, or *bad* for one that does not
-    parse (since 4.6.0). Needs no daemon. **list-units** is **list**.
+    parse (since 4.6.0). Needs no daemon, and reads the directories as
+    **is-enabled** does: **-d**, else the default ones, whatever **-p**
+    names. **list-units** is **list**.
 
 **mask** *service*..., **unmask** *service*...
 :   Refuse every start of a service — by hand, as a dependency, at boot —

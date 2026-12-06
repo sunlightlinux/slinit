@@ -69,6 +69,17 @@ verified with `git tag -v`.
 
 ### Fixed
 
+- **`slinitctl is-enabled` named one directory of the several it
+  searched.** For a service it found nowhere it said `service 'web' not
+  found in /usr/local/lib/slinit.d/user`, the last directory only, which
+  read as though that was the only one it looked in, and, run with `-p`
+  against a daemon started with `-d`, as though it had asked that
+  daemon. It names every directory now, and says that it reads them
+  rather than the daemon and that `-d DIR` names another. Where it
+  looks is unchanged: is-enabled and list-unit-files read the
+  directories on disk (`-d`, else the defaults), never the daemon, so
+  they work with none running.
+
 - **slinit died at start as PID 1 of a rootless container whose cgroup
   is hidden, under a small pids limit.** When no pids cgroup can be read
   outside PID 1 of a machine, the start-up thread reserve is meant to be
