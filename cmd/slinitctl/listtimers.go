@@ -120,6 +120,7 @@ func timerRowFrom(name, body string, now, boot time.Time) (timerRow, bool) {
 	var bootSec, activeSec, onActiveSec, inactiveSec, offset, fixed time.Duration
 	var onClock, onZone bool
 	var started, stopped time.Time
+	var state string
 	var exprs []string
 	for _, line := range strings.Split(body, "\n") {
 		k, v, _ := strings.Cut(line, "=")
@@ -147,6 +148,8 @@ func timerRowFrom(name, body string, now, boot time.Time) (timerRow, bool) {
 			onActiveSec, _ = time.ParseDuration(v)
 		case "OnUnitInactiveSec":
 			inactiveSec, _ = time.ParseDuration(v)
+		case "State":
+			state = v
 		case "ActiveEnterTimestamp":
 			started, _ = time.Parse(time.RFC3339, v)
 		case "InactiveEnterTimestamp":
@@ -198,7 +201,10 @@ func timerRowFrom(name, body string, now, boot time.Time) (timerRow, bool) {
 	}
 	if inactiveSec > 0 {
 		what = append(what, "every "+inactiveSec.String()+" after stop")
-		if !stopped.IsZero() {
+		// Only a stopped service is counted from its stop: one that is
+		// up has nothing armed, and its last stop is not the one that
+		// counts.
+		if !stopped.IsZero() && state == "STOPPED" {
 			earliest(stopped.Add(inactiveSec))
 		}
 	}

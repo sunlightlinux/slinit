@@ -101,10 +101,19 @@ func TestListTimersSeveralAndNewBases(t *testing.T) {
 	if !ok || !r.next.Equal(time.Date(2026, 12, 7, 15, 0, 0, 0, time.UTC)) || r.expr != "*-*-* 15:00:00 UTC; *-*-* 03:00:00 UTC" {
 		t.Errorf("several: %v %v %q", ok, r.next, r.expr)
 	}
-	r, ok = timerRowFrom("inactive", "OnActiveSec=5m0s\nOnUnitInactiveSec=1h0m0s\nInactiveEnterTimestamp="+
+	r, ok = timerRowFrom("inactive", "State=STOPPED\nOnActiveSec=5m0s\nOnUnitInactiveSec=1h0m0s\nInactiveEnterTimestamp="+
 		now.Add(-20*time.Minute).Format(time.RFC3339)+"\n", now, now)
 	if !ok || !r.next.Equal(now.Add(40*time.Minute)) ||
 		r.expr != "once, 5m0s after it was armed; every 1h0m0s after stop" {
 		t.Errorf("bases: %v %v %q", ok, r.next, r.expr)
+	}
+	// Nothing is armed while the service is up (its last stop is only
+	// the last, and no longer counts): no time, not a stale one.
+	for _, state := range []string{"STARTED", "STARTING", "STOPPING"} {
+		r, ok = timerRowFrom("up", "State="+state+"\nOnUnitInactiveSec=1h0m0s\nInactiveEnterTimestamp="+
+			now.Add(-20*time.Minute).Format(time.RFC3339)+"\n", now, now)
+		if !ok || !r.next.IsZero() {
+			t.Errorf("%s: next %v, want none", state, r.next)
+		}
 	}
 }
