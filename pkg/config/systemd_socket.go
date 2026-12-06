@@ -227,6 +227,14 @@ func SystemdAcceptTemplate(dirs []string, name string) (string, bool) {
 	return tmpl, accept
 }
 
+// SocketAccept reports whether the converted service has socket-accept:
+// a template read for its socket's Accept=yes has it only when that
+// socket has a listener slinit can open.
+func (cfg *SystemdConfig) SocketAccept() bool {
+	v, ok := cfg.hasMapped("socket-accept")
+	return ok && v == "yes"
+}
+
 // firstUnitEntry returns the first name in dirs that exists at all, a
 // symlink to /dev/null included, or "".
 func firstUnitEntry(name string, dirs []string) string {

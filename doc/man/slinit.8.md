@@ -746,7 +746,10 @@ connection on its standard input, output and error, and the socket's
 **socket-max-connections** and **socket-max-connections-per-source**
 (since 4.14.0) (*cups-lpd*,
 *polkit-agent-helper*, *xvnc* are such pairs). A template whose socket
-has no listener slinit can open is not loaded.
+has no listener slinit can open is not loaded. systemd also hands each
+instance its connection as descriptor 3 (*LISTEN_FDS=1*), which slinit
+does not, so a template without **StandardInput=socket** is warned
+about (since 4.15.0): its program may look for the connection there.
 
 A unit's **Wants=** becomes **waits-for:**, and **After=** and
 **Before=** become **after:** and **before:**, which order two services

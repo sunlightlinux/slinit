@@ -22,6 +22,26 @@ and **target** units, they are not converted: a mount maps to
 **slinit-mount**(8) and a target to a **type = internal** aggregate,
 by hand.
 
+The one exception (since 4.15.0) is a socket with **Accept=yes**, for
+which systemd starts an instance of the template *foo@.service* per
+connection. Given *foo@.service* or *foo.socket* (or both), when
+*foo.socket* has **Accept=yes** and the template is in the unit
+directories, beside the input or among the inputs, the pair is
+converted to the service *foo*: the template's command with
+**socket-accept** = *yes*, run once per connection by
+**slinit-inetd**(8) with the connection on its standard input, output
+and error, on the socket's listeners, with **MaxConnections** and
+**MaxConnectionsPerSource** as **socket-max-connections** and
+**socket-max-connections-per-source**. This is the pair systemd runs for
+*sshd.socket* and *sshd@.service* (**sshd -i**). systemd also hands each
+instance its connection as descriptor 3 (*LISTEN_FDS=1*); slinit does
+not, so a template without **StandardInput=socket**, which reads it
+there, is warned about. When *foo.service* is converted in the same run
+it keeps the name *foo*, as it does when **slinit**(8) loads units, and
+keeps its warning that the socket is not read for it; the template is
+then reported and not written. A template with no **Accept=yes** socket
+is still refused (instantiate it first).
+
 The unit is read as systemd reads it: a line ending in an unescaped
 backslash continues on the next, and a comment line (first non-blank
 character **#** or **;**) is skipped even inside such a continuation,

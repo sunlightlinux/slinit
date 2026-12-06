@@ -162,3 +162,33 @@ func TestSocketListenNetlinkSpecialLoad(t *testing.T) {
 		}
 	}
 }
+
+// An Accept=yes instance gets its connection as fd 3 (LISTEN_FDS=1) from
+// systemd, and on stdin and stdout too only with StandardInput=socket;
+// slinit-inetd puts it on stdin, stdout and stderr only. A template
+// that does not read it from stdin is warned about.
+func TestSystemdAcceptTemplateStdin(t *testing.T) {
+	dir := t.TempDir()
+	writeUnit(t, dir, "v.socket", "[Socket]\nListenStream=/run/v\nAccept=yes\n")
+	for body, warn := range map[string]bool{
+		"[Service]\nExecStart=/bin/v\n":                        true,
+		"[Service]\nExecStart=/bin/v\nStandardInput=socket\n":  false,
+		"[Service]\nExecStart=/bin/v\nStandardInput=null\n":    true,
+		"[Service]\nExecStart=/bin/v\nStandardOutput=socket\n": true,
+	} {
+		tmpl := writeUnit(t, dir, "v@.service", body)
+		_, warns, err := ConvertSystemdAcceptUnitIn(tmpl, "v", []string{dir})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := false
+		for _, w := range warns {
+			if w.Level == "WARN" && strings.Contains(w.Msg, "fd 3") {
+				got = true
+			}
+		}
+		if got != warn {
+			t.Errorf("%q: warned %v, want %v: %v", body, got, warn, warns)
+		}
+	}
+}

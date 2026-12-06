@@ -5,7 +5,9 @@
 // .mount / .swap / .target units have their own semantics that
 // need slinit-native equivalents (path activation directives,
 // cron= for timers, boot service graph for targets) rather than
-// mechanical translation. Warn and skip if pointed at one of those.
+// mechanical translation. Warn and skip if pointed at one of those,
+// but for an Accept=yes foo.socket and its template foo@.service,
+// which are converted together to the service foo (acceptPair).
 //
 // Every directive systemd defines for a .service unit is either mapped,
 // or reported with what to do instead (pkg/config's directive registry,
@@ -32,6 +34,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/sunlightlinux/slinit/internal/atomicfile"
@@ -72,6 +75,9 @@ Usage:
 Only .service units are supported. Timer/socket/path/mount/target
 units are systemd-specific abstractions that map onto different
 slinit facilities (directives, boot graph) — convert those by hand.
+The exception is a foo.socket with Accept=yes and its template
+foo@.service: either converts the pair to the service foo
+(socket-accept).
 
 Flags:
 `)
@@ -97,6 +103,20 @@ Flags:
 	}
 
 	scope := config.CurrentManagerScope(userUnits)
+	// The names the plain .service inputs are written as, and the
+	// directory of every input, for the Accept=yes pairs (acceptPair).
+	plain := map[string]bool{}
+	inputDirs := map[string]string{}
+	for _, in := range inputs {
+		base := strings.TrimSuffix(filepath.Base(in), ".in")
+		if strings.HasSuffix(base, ".service") && !strings.Contains(base, "@") {
+			plain[strings.TrimSuffix(base, ".service")] = true
+		}
+		if abs, err := filepath.Abs(in); err == nil {
+			inputDirs[base] = filepath.Dir(abs)
+		}
+	}
+	pairsDone := map[string]bool{}
 	var hadErrors bool
 	for _, in := range inputs {
 		var dirs []string
@@ -106,16 +126,40 @@ Flags:
 		if !userUnits && isUserUnitPath(in) {
 			fmt.Fprintf(os.Stderr, "[WARN] %s: a user unit converted for the system instance; pass --user to convert it for slinit -u\n", in)
 		}
-		cfg, warns, err := config.ConvertSystemdUnitFor(scope, in, dirs)
+		// Strip .service (and .in) suffix from output name — slinit
+		// svcs use bare names (`nginx`, not `nginx.service`).
+		name := strings.TrimSuffix(filepath.Base(in), ".in")
+		name = strings.TrimSuffix(name, ".service")
+		var (
+			cfg   *config.SystemdConfig
+			warns []config.SystemdWarning
+			err   error
+		)
+		if tmpl, x, ok := acceptPair(in, dirs, inputDirs); ok {
+			switch {
+			case plain[x]:
+				// X.service is what X loads as, in systemd and in
+				// slinit's loader; it keeps the name.
+				err = fmt.Errorf("%s.socket has Accept=yes, which pairs it with %s, but %s.service is converted as %s too; convert the pair on its own",
+					x, filepath.Base(tmpl), x, x)
+			case pairsDone[x]:
+				continue // the template and its socket were both given
+			default:
+				pairsDone[x] = true
+				name = x
+				cfg, warns, err = config.ConvertSystemdAcceptUnitFor(scope, tmpl, x, dirs)
+				if err == nil && !cfg.SocketAccept() {
+					err = fmt.Errorf("%s.socket has no listener slinit can open, so %s is not converted from it", x, filepath.Base(tmpl))
+				}
+			}
+		} else {
+			cfg, warns, err = config.ConvertSystemdUnitFor(scope, in, dirs)
+		}
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "slinit-systemd-convert: %s: %v\n", in, err)
 			hadErrors = true
 			continue
 		}
-		// Strip .service (and .in) suffix from output name — slinit
-		// svcs use bare names (`nginx`, not `nginx.service`).
-		name := strings.TrimSuffix(filepath.Base(in), ".in")
-		name = strings.TrimSuffix(name, ".service")
 
 		var buf bytes.Buffer
 		config.EmitSlinitFile(&buf, cfg)
@@ -146,6 +190,44 @@ Flags:
 	if hadErrors {
 		os.Exit(1)
 	}
+}
+
+// acceptPair reports whether in is X@.service or X.socket of a pair
+// systemd runs as one service: X.socket with Accept=yes, which starts an
+// instance of the template X@.service per connection. That is slinit's
+// socket-accept, and the pair converts to the service X: the template's
+// command on the socket's listeners. The pair is looked for as systemd
+// looks for units, in dirs, then beside in and beside the other half when
+// that was given too. tmpl is the template to convert: in itself when it
+// is the template.
+func acceptPair(in string, dirs []string, inputDirs map[string]string) (tmpl, x string, ok bool) {
+	base := strings.TrimSuffix(filepath.Base(in), ".in")
+	other := ""
+	switch {
+	case strings.HasSuffix(base, "@.service"):
+		x = strings.TrimSuffix(base, "@.service")
+		other = x + ".socket"
+	case strings.HasSuffix(base, ".socket"):
+		x = strings.TrimSuffix(base, ".socket")
+		other = x + "@.service"
+	}
+	if x == "" || strings.Contains(x, "@") {
+		return "", "", false
+	}
+	search := append([]string(nil), dirs...)
+	for _, d := range []string{inputDirs[base], inputDirs[other]} {
+		if d != "" && !slices.Contains(search, d) {
+			search = append(search, d)
+		}
+	}
+	tmpl, accept := config.SystemdAcceptTemplate(search, x)
+	if !accept {
+		return "", "", false
+	}
+	if strings.HasSuffix(base, "@.service") {
+		tmpl = in
+	}
+	return tmpl, x, true
 }
 
 // multiFlag collects a repeatable string flag.

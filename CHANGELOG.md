@@ -293,6 +293,21 @@ verified with `git tag -v`.
   `soft-reboot-force` and `kexec-force` become the orderly action with
   the note `reboot-force` always had, since slinit's actions all stop the
   services first. No existing value changes meaning.
+- **`slinit-systemd-convert` converts an `Accept=yes` socket with its
+  template** (since 4.15.0). Given `foo@.service` or `foo.socket` (or
+  both) where `foo.socket` has `Accept=yes` and the template is in the
+  unit directories, beside it or among the inputs, it writes the service
+  `foo` the loader already made of that pair: the template's command
+  under `socket-accept` on the socket's listeners, with
+  `MaxConnections=`/`MaxConnectionsPerSource=`. A template used to be
+  refused ("instantiate first") and a socket ("only .service"), so
+  `sshd.socket` + `sshd@.service` (`sshd -i` on stdin and stdout) could
+  not be converted at all. Where `foo.service` is converted in the same
+  run it keeps the name, and its warning, and the template is reported
+  instead of written over it. A template without
+  `StandardInput=socket` is now warned about, here and when the loader
+  reads the pair: systemd also passes the connection as fd 3
+  (`LISTEN_FDS=1`), and `slinit-inetd` only on stdio.
 
 - **`slinit-inhibit --list --json=pretty|short|off`**, as
   `systemd-inhibit --json`: the locks as a JSON array keyed by the column
