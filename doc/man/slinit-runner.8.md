@@ -191,7 +191,11 @@ and **\--syscall-filter** carries **system-call-filter**).
     systemd's **PrivateMounts=** does with **MountFlags=** unset. Done
     first, before any other mount. slinit passes it whenever the
     service has a mount namespace (**namespace-mount**, or one implied
-    by the sandbox and hardening settings), never without one.
+    by the sandbox and hardening settings), never without one. Without
+    *CAP_SYS_ADMIN* over the namespace the remount is refused; the runner
+    then goes on only if */proc/self/mountinfo* shows no mount still
+    shared (the kernel makes them slaves for a new user namespace), and
+    the namespace stays slave.
 
 **\--loopback-up** (since 4.15.0)
 :   The runner was cloned into a network namespace of its own: bring

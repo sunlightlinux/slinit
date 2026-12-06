@@ -2383,7 +2383,10 @@ kernel stacks filters and takes the most restrictive result.
     the service makes reaches the host, the host's later mounts still
     reach the service, and the service's own reach the namespaces it
     creates. The sandbox and **protect-\*** settings then make it
-    private. Since 4.15.0; before, the namespace kept the host's
+    private. With a **namespace-user** whose map leaves out host root,
+    the runner cannot remount: the kernel has already made every mount
+    a slave, which the runner checks in */proc/self/mountinfo* (the start
+    fails if one is still shared), and the namespace stays slave. Since 4.15.0; before, the namespace kept the host's
     propagation, and where */* is shared (a host systemd booted, many
     containers) the service's mounts appeared on the host. The runner is
     needed: without it a service with **namespace-mount** fails to start.

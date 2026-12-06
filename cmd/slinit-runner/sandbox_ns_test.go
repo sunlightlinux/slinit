@@ -515,3 +515,61 @@ mkdir "$BASE/with" "$BASE/without"`, false) {
 		t.Error("with --private-mounts the service's mount reached the parent namespace")
 	}
 }
+
+// A mount still in a shared peer group is one the service's mounts can
+// propagate through; master:N alone (a slave) is not, whatever else.
+func TestStillSharedMount(t *testing.T) {
+	for _, c := range []struct {
+		name, table, want string
+	}{
+		{"all slave", "22 1 8:2 / / rw master:1 - ext4 /dev/sda2 rw\n23 22 0:5 / /proc rw master:2 - proc proc rw\n", ""},
+		{"private", "22 1 8:2 / / rw - ext4 /dev/sda2 rw\n", ""},
+		{"shared", "22 1 8:2 / / rw master:1 - ext4 /dev/sda2 rw\n23 22 0:5 / /proc rw shared:4 - proc proc rw\n", "/proc"},
+		{"shared and slave", "22 1 8:2 / / rw shared:7 master:1 - ext4 /dev/sda2 rw\n", "/"},
+		{"after the dash", "22 1 0:9 / / rw - tmpfs shared:9 rw\n", ""},
+		{"escaped space", `22 1 0:9 / /a\040b rw shared:3 - tmpfs t rw` + "\n", `/a\040b`},
+	} {
+		got, err := stillSharedMount(strings.NewReader(c.table))
+		if err != nil || got != c.want {
+			t.Errorf("%s: %q, %v; want %q", c.name, got, err, c.want)
+		}
+	}
+	if _, err := stillSharedMount(strings.NewReader("")); err == nil {
+		t.Error("an empty mount table read as all slave; want an error")
+	}
+}
+
+// namespace-mount with a user namespace that does not map host root
+// (namespace-uid-map = 0:100000:65536): the runner has no CAP_SYS_ADMIN
+// over its mount namespace and the slave remount is refused, which made
+// the start fail where it used to start. The kernel already made every
+// mount a slave when it created the mount namespace with the user
+// namespace, so nothing can reach the host: the runner checks that in
+// mountinfo and goes on. A mount still shared fails the start.
+func TestPrivateMountsWithoutCapSysAdmin(t *testing.T) {
+	runner := buildRunner(t)
+	for _, tool := range []string{"unshare", "setpriv"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skipf("%s not available", tool)
+		}
+	}
+	if exec.Command("unshare", "--user", "--map-user=1000", "--map-group=1000", "--mount", "--propagation", "unchanged", "true").Run() != nil {
+		t.Skip("unshare --user --mount without root mapping not permitted here")
+	}
+	out, err := exec.Command("unshare", "--user", "--map-user="+strconv.Itoa(os.Getuid()), "--map-group="+strconv.Itoa(os.Getgid()),
+		"--mount", "--propagation", "unchanged", runner, "--private-mounts", "--", "/bin/sh", "-c", "echo started").CombinedOutput()
+	if err != nil || !strings.Contains(string(out), "started") {
+		t.Errorf("all mounts slave, no CAP_SYS_ADMIN: %v\n%s", err, out)
+	}
+
+	// Still shared, and no capability to change it: refused.
+	if exec.Command("unshare", "--user", "--map-root-user", "--map-auto", "true").Run() != nil {
+		t.Skip("unshare --map-auto not permitted here")
+	}
+	out, err = exec.Command("unshare", "--user", "--map-root-user", "--map-auto", "--mount", "sh", "-c",
+		`mount --make-rshared / && exec setpriv --reuid=1 --regid=1 --clear-groups "$0" --private-mounts -- /bin/sh -c "echo started"`,
+		runner).CombinedOutput()
+	if err == nil || strings.Contains(string(out), "started") || !strings.Contains(string(out), "still shared") {
+		t.Errorf("a shared mount, no CAP_SYS_ADMIN: %v\n%s; want the start refused naming the shared mount", err, out)
+	}
+}

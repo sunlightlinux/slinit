@@ -211,7 +211,10 @@ verified with `git tag -v`.
   start (it is confinement, as the sandbox is). On a host slinit booted
   `/` is not shared and nothing reached the host before either; the
   one difference there is that mounts the service makes now reach the
-  mount namespaces it creates itself.
+  mount namespaces it creates itself. With a `namespace-user` whose map
+  leaves out host root the runner may not remount; it then checks that
+  the kernel already made every mount a slave and the namespace stays
+  slave, and fails the start if a mount is still shared.
 
 ### Fixed
 

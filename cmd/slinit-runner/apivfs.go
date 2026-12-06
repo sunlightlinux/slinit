@@ -1,8 +1,12 @@
 package main
 
 import (
+	"bufio"
 	"errors"
 	"fmt"
+	"io"
+	"os"
+	"strings"
 
 	"golang.org/x/sys/unix"
 )
@@ -89,14 +93,71 @@ func mountAt(root int, jail string, m apiVFSMount) error {
 // shared again, the propagation systemd ends with when MountFlags= is
 // not set: mounts still come in from the host, and the namespace's own
 // reach the namespaces the service creates, never the host's.
+//
+// Without CAP_SYS_ADMIN over the namespace — a namespace-user whose map
+// leaves out host root — the remount is refused with EPERM. The kernel
+// has then already made every shared mount a slave, as it does for a
+// mount namespace created with a new user namespace; that is checked in
+// mountinfo rather than assumed, and the start fails if a mount is still
+// shared or the table cannot be read. The namespace stays slave in that
+// case: making it shared again needs the capability that is missing.
 func applyPrivateMounts() error {
 	if err := unix.Mount("", "/", "", unix.MS_SLAVE|unix.MS_REC, ""); err != nil {
-		return fmt.Errorf("namespace-mount: make / slave: %w", err)
+		if err != unix.EPERM {
+			return fmt.Errorf("namespace-mount: make / slave: %w", err)
+		}
+		f, oerr := os.Open("/proc/self/mountinfo")
+		if oerr != nil {
+			return fmt.Errorf("namespace-mount: make / slave: %w, and cannot check the mounts: %v", err, oerr)
+		}
+		defer f.Close()
+		shared, rerr := stillSharedMount(f)
+		if rerr != nil {
+			return fmt.Errorf("namespace-mount: make / slave: %w, and cannot check the mounts: %v", err, rerr)
+		}
+		if shared != "" {
+			return fmt.Errorf("namespace-mount: make / slave: %w, and %s is still shared with the host", err, shared)
+		}
+		return nil
 	}
 	if err := unix.Mount("", "/", "", unix.MS_SHARED|unix.MS_REC, ""); err != nil {
 		return fmt.Errorf("namespace-mount: make / shared in the namespace: %w", err)
 	}
 	return nil
+}
+
+// stillSharedMount reads a mountinfo table and returns the mount point
+// (as mountinfo escapes it) of the first mount still in a shared peer
+// group — "shared:N" among its optional fields, with or without a
+// "master:M" — or "" when there is none. An empty table is an error: it
+// cannot say that nothing is shared.
+func stillSharedMount(r io.Reader) (string, error) {
+	sc := bufio.NewScanner(r)
+	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	n := 0
+	for sc.Scan() {
+		// id parent major:minor root mountpoint options [optional...] - fstype ...
+		fields := strings.Fields(sc.Text())
+		if len(fields) < 7 {
+			continue
+		}
+		n++
+		for _, opt := range fields[6:] {
+			if opt == "-" {
+				break
+			}
+			if strings.HasPrefix(opt, "shared:") {
+				return fields[4], nil
+			}
+		}
+	}
+	if err := sc.Err(); err != nil {
+		return "", err
+	}
+	if n == 0 {
+		return "", fmt.Errorf("no mounts in mountinfo")
+	}
+	return "", nil
 }
 
 // mountPrivateProc mounts a procfs on /proc in a mount namespace of the
