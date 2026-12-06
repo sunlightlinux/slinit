@@ -52,6 +52,10 @@ pipeline {
         stage('Toolchain') {
             steps {
                 sh 'go version && gcc --version | head -n 1 && uname -r'
+                // What the tests inherit from the agent, for the log:
+                // the processors, the limit on processes and threads of
+                // the user, and the signals ignored and blocked.
+                sh 'nproc && ulimit -u && ulimit -Hu && grep -E "^Sig(Ign|Blk)" /proc/self/status'
             }
         }
 
@@ -69,8 +73,15 @@ pipeline {
 
         stage('Unit tests with the race detector') {
             steps {
-                // The same line as the unit job of tests.yml.
-                sh 'go test -race -count=1 -timeout 10m ./...'
+                // The same line as the unit job of tests.yml, behind
+                // env: Jenkins runs a sh step under nohup, so SIGHUP
+                // is ignored in it and in every child, and a shell
+                // cannot trap a signal that was ignored when it
+                // started. The fixtures that trap HUP then never see
+                // one (0 hangups counted, a stop that waits for its
+                // SIGKILL, a launcher test that hangs to the timeout).
+                // A shell cannot put the signal back either; env can.
+                sh 'env --default-signal=HUP go test -race -count=1 -timeout 10m ./...'
             }
         }
     }
