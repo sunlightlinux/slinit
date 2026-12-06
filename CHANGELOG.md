@@ -47,7 +47,8 @@ verified with `git tag -v`.
   or never run), is no longer printed; a non-zero exit status still is.
   The reason and timestamps were already on the control protocol (the
   v6 status and `show`); status costs one more round trip for a service
-  it asked no `show` keys of before.
+  it asked no `show` keys of before, 18 to 81 microseconds of a 1.4 ms
+  median in three runs of 200, within the run-to-run spread.
 
 - **`slinitctl stop` names the services it stopped with the one asked
   for.** `stop db` took down web, which depends on db, and printed only

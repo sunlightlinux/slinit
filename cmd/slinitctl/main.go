@@ -2909,7 +2909,10 @@ func cmdStatus(conn net.Conn, name string, long bool) error {
 	}
 	// The show body, asked for once and only when a line below needs it:
 	// status is timed (perf case 900). Since: needs it for every service
-	// that has a timestamp, one round trip (about 0.1ms on ceres).
+	// that has a timestamp: for an internal service, which asked for none
+	// before, the median of `status boot` went from 1500/1399/1381us to
+	// 1581/1429/1399us (three runs of 200, interleaved with the old
+	// binary, private instance, 4.15.0 development), inside the spread.
 	show := &lazyShow{conn: conn, handle: handle}
 
 	// Fetch the v6 status separately: its load-time mod stamp renders
