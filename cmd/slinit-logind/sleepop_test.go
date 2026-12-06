@@ -162,3 +162,24 @@ func TestKexecAndSoftRebootActions(t *testing.T) {
 		})
 	}
 }
+
+// A user's Sleep is authorized as the operation it performs: with
+// SleepOperation=hibernate, polkit is asked about hibernate, not
+// suspend, as systemd's method_do_shutdown_or_sleep asks about the
+// selected action.
+func TestUserSleepAuthorizedAsTheSelectedOperation(t *testing.T) {
+	w := newPowerWorld(t, 2)
+	w.session(SessionRecord{ID: "c2", UserID: 1000, SeatID: "seat0", VTNr: 2, Class: "user"})
+	a := w.caller(":1.a", 1000, 10, "c2")
+	c := defaultButtonConfig()
+	c.parse("[Login]\nSleepOperation=hibernate\n", "l.conf")
+	w.m.buttons = c
+	sleepProbe(t, "mem", "disk")
+	f := w.polkitd(func(string) (bool, bool, error) { return false, false, nil })
+	if err := w.m.Sleep(a, dbus.Message{}, 0); !denied(err) {
+		t.Fatalf("Sleep: %v, want the refusal polkit gave", err)
+	}
+	if len(f.asked) != 1 || f.asked[0] != "org.freedesktop.login1.hibernate" {
+		t.Errorf("polkit asked %v, want org.freedesktop.login1.hibernate", f.asked)
+	}
+}
