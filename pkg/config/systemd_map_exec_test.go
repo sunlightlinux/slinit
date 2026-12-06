@@ -492,10 +492,24 @@ func TestSystemdExecStopPost(t *testing.T) {
 					t.Error("not privileged")
 				}
 			}},
-		{name: "one finish-command", body: "ExecStopPost=/bin/true\nExecStopPost=/bin/false\n",
-			warn: []string{"WARN", "keeping the first"},
+		{name: "several run in turn", body: "ExecStopPost=/bin/true\nExecStopPost=/bin/false\n",
+			warn: []string{"NOTE", "2 ExecStopPost= lines run in turn"},
 			desc: func(t *testing.T, d *ServiceDescription) {
-				if last := d.FinishCommand[len(d.FinishCommand)-1]; last != "/bin/true" {
+				if len(d.FinishCommand) < 3 || d.FinishCommand[0] != "/bin/sh" || d.FinishCommand[1] != "-c" ||
+					!strings.Contains(d.FinishCommand[2], "/bin/true") || !strings.Contains(d.FinishCommand[2], "/bin/false") {
+					t.Errorf("FinishCommand = %q", d.FinishCommand)
+				}
+			}},
+		{name: "several with and without +", body: "ExecStopPost=/bin/true\nExecStopPost=+/bin/false\n",
+			warn: []string{"WARN", "with and without"},
+			desc: func(t *testing.T, d *ServiceDescription) {
+				if last := d.FinishCommand[len(d.FinishCommand)-1]; last != "/bin/true" || d.Privileged.Finish {
+					t.Errorf("kept %q priv %v", d.FinishCommand, d.Privileged.Finish)
+				}
+			}},
+		{name: "reset between", body: "ExecStopPost=/bin/true\nExecStopPost=\nExecStopPost=/bin/false\n",
+			desc: func(t *testing.T, d *ServiceDescription) {
+				if last := d.FinishCommand[len(d.FinishCommand)-1]; last != "/bin/false" {
 					t.Errorf("kept %q", d.FinishCommand)
 				}
 			}},
@@ -520,6 +534,37 @@ func TestSystemdExecStopPostDropsSlinitArgs(t *testing.T) {
 	}
 	if want := "a  b||a$b|"; string(out) != want {
 		t.Errorf("finish-command printed %q, want %q (argv %q)", out, want, argv)
+	}
+}
+
+// Several ExecStopPost= lines run in turn from the one finish-command, in
+// order, each only if the one before succeeded unless it has "-", as
+// systemd runs them, and without the exit code and signal number slinit
+// appends.
+func TestSystemdExecStopPostSeveralRun(t *testing.T) {
+	if _, err := os.Stat("/bin/sh"); err != nil {
+		t.Skip("no /bin/sh")
+	}
+	out := filepath.Join(t.TempDir(), "out")
+	run := func(body string) string {
+		os.Remove(out)
+		_, _, d := exConvert(t, strings.ReplaceAll(body, "OUT", out))
+		argv := append(append([]string(nil), d.FinishCommand...), "0", "15")
+		exec.Command(argv[0], argv[1:]...).Run()
+		b, _ := os.ReadFile(out)
+		return string(b)
+	}
+	if got := run("ExecStopPost=/bin/sh -c 'echo one >> OUT'\nExecStopPost=/bin/sh -c 'echo two >> OUT'\nExecStopPost=/bin/sh -c 'echo three >> OUT'\n"); got != "one\ntwo\nthree\n" {
+		t.Errorf("ran %q, want the three in order", got)
+	}
+	if got := run("ExecStopPost=/bin/sh -c 'echo one >> OUT; exit 1'\nExecStopPost=/bin/sh -c 'echo two >> OUT'\n"); got != "one\n" {
+		t.Errorf("ran %q, want the second skipped after a failure", got)
+	}
+	if got := run("ExecStopPost=-/bin/sh -c 'echo one >> OUT; exit 1'\nExecStopPost=/bin/sh -c 'echo two >> OUT'\n"); got != "one\ntwo\n" {
+		t.Errorf("ran %q, want the second to run after a failure with -", got)
+	}
+	if got := run("ExecStopPost=/bin/sh -c 'echo \"$#\" >> OUT' x\nExecStopPost=/bin/sh -c 'echo two >> OUT'\n"); got != "0\ntwo\n" {
+		t.Errorf("ran %q, want the program given none of the exit code and signal number", got)
 	}
 }
 

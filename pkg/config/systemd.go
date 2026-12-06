@@ -106,6 +106,9 @@ type SystemdConfig struct {
 	// Every ExecStartPre= / ExecStartPost= line, for foldStartHooks, and
 	// every ExecStart=, for a oneshot's (finishOneshotExecStart).
 	preStartAll, postStartAll, commandAll []foldCmd
+	// Every ExecStopPost= line, folded into the one finish-command
+	// (exFinishStopPost).
+	stopPostAll []foldCmd
 
 	// TimeoutStartSec= / TimeoutSec=; startTimeoutSet records that the
 	// unit gave one, which a oneshot's default depends on.

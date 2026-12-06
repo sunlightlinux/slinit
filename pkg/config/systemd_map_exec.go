@@ -1411,11 +1411,13 @@ func exFinishArgv(argv []string) []string {
 
 // mapExecStopPost: ExecStopPost= → finish-command, which slinit runs
 // after each exit of the main process, before a restart, as systemd runs
-// ExecStopPost=. slinit takes one finish-command; a later line is
-// dropped, as for ExecStartPre=.
+// ExecStopPost=. slinit takes one finish-command: the first line is it,
+// and several are folded into one shell that runs them in turn
+// (exFinishStopPost), as for ExecStartPre=.
 func mapExecStopPost(cfg *SystemdConfig, key, val string) []SystemdWarning {
 	if strings.TrimSpace(val) == "" {
 		cfg.dropMapped("finish-command")
+		cfg.stopPostAll = nil
 		return nil
 	}
 	cmds, warns, err := parseExecLine(cfg, key, val)
@@ -1434,12 +1436,12 @@ func mapExecStopPost(cfg *SystemdConfig, key, val string) []SystemdWarning {
 			warns = append(warns, exWarn(key, val, "an argument holds a newline, which a slinit command setting cannot — command dropped"))
 			continue
 		}
-		if prev, ok := exMapped(cfg, "finish-command"); ok {
-			warns = append(warns, exWarn(key, val, fmt.Sprintf(
-				"slinit takes one finish-command, keeping the first, %q (dropped: %q)", prev, value)))
-			continue
-		}
 		priv := c.fullPriv || c.noSetuid
+		cfg.stopPostAll = append(cfg.stopPostAll, foldCmd{argv: c.cmd.argv, ignore: c.ignoreFailure, priv: priv,
+			value: value, argv0: c.cmd.hasArgv0, shellSet: refsShellSet(c.refs)})
+		if _, ok := exMapped(cfg, "finish-command"); ok {
+			continue // folded with the first once the unit is read
+		}
 		value = privPrefix(priv) + value
 		if err := validateSlinitSetting("finish-command", value); err != nil {
 			warns = append(warns, exIgnored(key, val, err))
@@ -1470,6 +1472,20 @@ func mapExecStopPost(cfg *SystemdConfig, key, val string) []SystemdWarning {
 // exFinishStopPost: slinit runs a finish-command for type = process
 // only. Type= may come after ExecStopPost=, so this is decided here.
 func exFinishStopPost(cfg *SystemdConfig) []SystemdWarning {
+	if _, ok := cfg.hasMapped("finish-command"); ok && cfg.svcType == "process" && len(cfg.stopPostAll) > 1 {
+		// Several lines run in turn from one shell, which gets the exit
+		// code and signal number slinit appends as its own $0 and $1
+		// and passes them to no program.
+		var folded string
+		var priv bool
+		warns := foldStartHooks("ExecStopPost", "finish-command", cfg.stopPostAll, &folded, &priv)
+		if folded != "" {
+			if v := privPrefix(priv) + folded; validateSlinitSetting("finish-command", v) == nil {
+				cfg.setMapped("finish-command", v)
+			}
+		}
+		return warns
+	}
 	if _, ok := cfg.hasMapped("finish-command"); !ok || cfg.svcType == "process" {
 		return nil
 	}

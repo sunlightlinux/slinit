@@ -245,6 +245,12 @@ verified with `git tag -v`.
   kernel in the bounding set of a service whose
   `capability-bounding-set` leaves it out. It asks the kernel with
   `PR_CAPBSET_READ` instead, once, before any sandbox.
+- **The converter folds several `ExecStopPost=` lines into the one
+  `finish-command`.** Only the first line was kept, the rest dropped with
+  a warning (nfs-server). They now run in turn from one shell, each only
+  if the one before succeeded unless it has `-`, as the `ExecStartPre=`
+  lines are folded.
+
 - **`import-credential` renames what it imports, and the converter
   carries `ImportCredential=GLOB:NEWNAME`.** A pattern could only import
   credentials under the names they had, so a unit renaming them
