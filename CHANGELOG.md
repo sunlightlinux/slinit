@@ -91,12 +91,13 @@ verified with `git tag -v`.
 
 - **An option a slinitctl command does not take is a usage error.**
   After the command, an argument that starts with `-` and is not one of
-  its options was taken as a service name (`status -n 5 web` printed
-  web's status, then `service '-n' not found`, exit 1; `status
-  --lines=5 web` ended in `unexpected reply: 52`), or ignored (`list
-  --json` printed the plain list and exited 0). It now stops before the
-  daemon is asked anything, with `slinitctl: status: unknown option -n
-  (see slinitctl status --help)` and exit 2. `--` ends the options, so a
+  its options was taken as a service name (`status -x web` printed
+  web's status, then `service '-x' not found`, exit 1; `status
+  --lines=5 web`, before status took `--lines`, ended in `unexpected
+  reply: 52`), or ignored (`list --yaml` printed the plain list and
+  exited 0). It now stops before the daemon is asked anything, with
+  `slinitctl: status: unknown option -x (see slinitctl status --help)`
+  and exit 2. `--` ends the options, so a
   service whose name starts with `-` is still reachable (`slinitctl stop
   -- -odd`); a lone `-` (`activate-profile -`) is an argument as before.
   Every option the commands took keeps working where it worked,

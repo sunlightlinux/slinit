@@ -49,8 +49,8 @@ is `slinitctl --force stop db` (see *Service lifecycle*).
 After the command, an argument that starts with **-** and is not one of
 that command's options is a usage error (exit 2) that names the command
 and the option, reported before the daemon is contacted (since 4.15.0;
-before, it was taken as a service name, as in `status -n 5 web`, or
-ignored, as in `list --json`). **\--** ends the command's options: what
+before, it was taken as a service name, as in `status -x web`, or
+ignored, as in `list --yaml`). **\--** ends the command's options: what
 follows it is an argument even when it starts with **-** (a service
 name may, as in dinit), and no flag is taken from it: `stop -- --pin`
 stops a service called *\--pin*. A command whose own options are read
