@@ -136,8 +136,10 @@ func (m *manager) sessionIdle(rec SessionRecord, now time.Time) (bool, time.Time
 	if !ttySession(rec) {
 		return false, time.Time{}
 	}
+	// The session's terminal, else (none named, or it cannot be read)
+	// the leader's controlling one, as systemd's session_get_idle_hint.
 	atime, ok := ttyAtime(rec.TTY)
-	if !ok && rec.TTY == "" {
+	if !ok {
 		atime, ok = leaderTTYAtime(rec)
 	}
 	if !ok {
@@ -205,7 +207,8 @@ func ttyAtime(tty string) (time.Time, bool) {
 }
 
 // leaderTTYAtime is the atime of the session leader's controlling
-// terminal, for a tty session opened without naming one (an ssh login),
+// terminal, for a tty session opened without naming one (an ssh login)
+// or whose terminal cannot be read,
 // as systemd's get_process_ctty_atime. The terminal is found from
 // /proc/PID/stat's tty_nr and looked up as /dev/char/MAJOR:MINOR, or as
 // /dev/pts/MINOR for a pseudo-terminal, which has no /dev/char link; the

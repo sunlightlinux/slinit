@@ -644,7 +644,7 @@ func hasPrefix(s, prefix string) bool {
 
 // Power methods proxy to slinit-shutdown, once authorizePower allows the
 // caller; interactive lets polkit's agent prompt. Errors are surfaced as
-// org.freedesktop.login1.Error.OperationInProgress so clients get a
+// org.freedesktop.login1.OperationInProgress, systemd's name, so clients get a
 // standard failure code. The power and lid keys reach the same actions
 // through m.shutdown and m.sleep directly, so they are not affected.
 func (m *manager) shutdownAs(sender dbus.Sender, verb string, interactive bool) *dbus.Error {

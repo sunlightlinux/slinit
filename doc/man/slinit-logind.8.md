@@ -102,7 +102,8 @@ and dropped and every one of them read false.
   never if both are 0/*infinity*, read from the terminal's access time
   as systemd-logind reads it: the terminal the session was opened on,
   which must be under */dev*, or else, for a session opened without one
-  (an ssh login), its leader's controlling terminal. Its *IdleSinceHint*
+  (an ssh login) or whose terminal cannot be read, its leader's
+  controlling terminal. Its *IdleSinceHint*
   is that access time, idle or not. Until 4.15.0 the wait was a fixed
   five minutes and *IdleSinceHint* five minutes after the access time.
 - Sessions of other types, and background and manager sessions, which

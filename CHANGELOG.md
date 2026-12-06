@@ -613,7 +613,8 @@ verified with `git tag -v`.
   terminal has gone the shorter of `IdleActionSec=` (default 30 min) and
   `StopIdleSessionSec=` unused, never with both off; `IdleSinceHint` is
   the terminal's access time; a session opened without a terminal (an
-  ssh login) is read from its leader's controlling terminal, once the
+  ssh login), or whose terminal cannot be read, is read from its
+  leader's controlling terminal, once the
   leader is checked to be the same process; the terminal must be under
   `/dev` and a link there is not followed; sessions of other types and
   classes are never idle; and a user, seat or the machine that is not

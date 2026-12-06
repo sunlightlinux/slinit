@@ -271,3 +271,60 @@ func TestIdleAggregateTimestamps(t *testing.T) {
 		t.Errorf("block lock: idle=%v since=%v, want false since start-up %v", idle, since, start)
 	}
 }
+
+// leaderCttyWorld is TestTTYIdleFromLeaderCtty's /proc: leader 4242 on
+// pts/5, last used at the clock's time, which it returns.
+func leaderCttyWorld(t *testing.T) (time.Time, uint32) {
+	t.Helper()
+	now, _ := ttyWorld(t)
+	used := *now
+	proc := t.TempDir()
+	origProc, origL, origS := procDir, ttyLstat, ttyStat
+	procDir = proc
+	t.Cleanup(func() { procDir, ttyLstat, ttyStat = origProc, origL, origS })
+	const pid = 4242
+	if err := os.MkdirAll(filepath.Join(proc, strconv.Itoa(pid)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	stat := strconv.Itoa(pid) + " (a) S 1 4242 4242 " + strconv.Itoa(136<<8|5) + " 4242 0 0 0\n"
+	if err := os.WriteFile(filepath.Join(proc, strconv.Itoa(pid), "stat"), []byte(stat), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fake := func(path string, st *unix.Stat_t) error {
+		if path != filepath.Join(ttyDevDir, "pts", "5") {
+			return unix.ENOENT
+		}
+		*st = unix.Stat_t{Mode: unix.S_IFCHR | 0o620, Rdev: unix.Mkdev(136, 5), Atim: unix.NsecToTimespec(used.UnixNano())}
+		return nil
+	}
+	ttyLstat, ttyStat = fake, fake
+	return used, pid
+}
+
+// A session whose TTY cannot be read falls back to its leader's
+// controlling terminal too, as systemd's session_get_idle_hint does for
+// any tty session (not only one with no TTY).
+func TestTTYIdleFallsBackWhenTTYUnreadable(t *testing.T) {
+	used, pid := leaderCttyWorld(t)
+	m := &manager{inhibitors: newInhibitRegistry()}
+	rec := SessionRecord{ID: "c1", UserID: 1000, Type: "tty", TTY: "pts/9", LeaderPID: pid}
+	if idle, since := m.sessionIdle(rec, used.Add(31*time.Minute)); !idle || !since.Equal(used) {
+		t.Errorf("TTY gone: idle=%v since=%v, want true since %v from the leader's terminal", idle, since, used)
+	}
+}
+
+// A leader recorded by its pidfd that is gone is not asked: its number
+// may be another process's, whose terminal says nothing of the session.
+func TestTTYIdleLeaderGoneNotRead(t *testing.T) {
+	used, pid := leaderCttyWorld(t)
+	m := &manager{inhibitors: newInhibitRegistry()}
+	// 4242 in the fake /proc, but the process recorded at creation (this
+	// pidfd inode) is not the one holding the number now.
+	rec := SessionRecord{ID: "c1", UserID: 1000, Type: "tty", LeaderPID: pid, LeaderPIDFDID: 1<<62 + 7}
+	if rec.leaderPIDFDID() != 0 {
+		t.Skip("pid 4242 is this pidfd inode on this host")
+	}
+	if idle, _ := m.sessionIdle(rec, used.Add(31*time.Minute)); idle {
+		t.Error("read the terminal of a process that is not the recorded leader")
+	}
+}
