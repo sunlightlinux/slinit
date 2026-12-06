@@ -611,8 +611,9 @@ func TestVarlinkctlList(t *testing.T) {
 		}
 	}
 	out, err = exec.Command("varlinkctl", "call", path, "io.systemd.Login.ListSessions", "{}").CombinedOutput()
-	// varlinkctl names org.varlink.service.ExpectedMore in words.
-	if err == nil || !strings.Contains(string(out), "'more' flag") {
+	// varlinkctl names org.varlink.service.ExpectedMore in words; systemd
+	// 257's prints the error's name.
+	if err == nil || !(strings.Contains(string(out), "'more' flag") || strings.Contains(string(out), "ExpectedMore")) {
 		t.Errorf("without --more: %v\n%s", err, out)
 	}
 	out, err = exec.Command("varlinkctl", "call", path, "io.systemd.Login.ListSessions", `{"Id":"c2"}`).CombinedOutput()
