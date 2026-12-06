@@ -1624,6 +1624,13 @@ func main() {
 			calStarter.Remove(svc.Name())
 			monoStarter.Remove(svc.Name())
 		}
+		prevRemoved := serviceSet.OnServiceRemoved
+		serviceSet.OnServiceRemoved = func(svc service.Service) {
+			if prevRemoved != nil {
+				prevRemoved(svc)
+			}
+			monoStarter.Forget(svc.Name())
+		}
 		prevReplaced := serviceSet.OnServiceReplaced
 		serviceSet.OnServiceReplaced = func(oldSvc, newSvc service.Service) {
 			if prevReplaced != nil {

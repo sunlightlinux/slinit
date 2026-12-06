@@ -149,3 +149,42 @@ func TestMonoUnitInactiveRerunsAScriptedJob(t *testing.T) {
 	set.StartService(s)
 	waitRuns(t, runs, 3, 5*time.Second)
 }
+
+// start-on-active-sec fires once per load of a name: it outlives a
+// reload (Remove and Add), but not an unload (Forget, which the set's
+// OnServiceRemoved calls), so the same name loaded again counts again.
+func TestMonoActiveSecCountsAgainAfterAnUnload(t *testing.T) {
+	set, logger := newTestSet()
+	s, runs := monoJob(t, set, "act-unload")
+	s.Record().SetStartOnActiveSec(300 * time.Millisecond)
+	m := NewMonoStarter(set, logger)
+	defer m.Close()
+	defer set.StopService(s)
+	m.Add(s)
+	waitRuns(t, runs, 1, 3*time.Second)
+	set.StopService(s)
+	waitState(t, s, StateStopped, 3*time.Second)
+	m.Remove("act-unload") // a reload
+	m.Add(s)
+	time.Sleep(700 * time.Millisecond)
+	if n := runs(); n != 1 {
+		t.Fatalf("ran %d times across a reload, want once", n)
+	}
+	m.Remove("act-unload") // an unload ...
+	m.Forget("act-unload")
+	m.Add(s) // ... and a later load of the name
+	waitRuns(t, runs, 2, 3*time.Second)
+}
+
+// The hook the starter is wired to fires from UnloadService only, not
+// from a reload.
+func TestOnServiceRemovedFiresOnUnload(t *testing.T) {
+	set, _ := newTestSet()
+	s := sleeper(set, "gone")
+	var got []string
+	set.OnServiceRemoved = func(svc Service) { got = append(got, svc.Name()) }
+	set.UnloadService(s)
+	if len(got) != 1 || got[0] != "gone" {
+		t.Errorf("OnServiceRemoved called for %q", got)
+	}
+}

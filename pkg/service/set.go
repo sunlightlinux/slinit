@@ -157,6 +157,11 @@ type ServiceSet struct {
 	OnServiceLoaded   func(svc Service)
 	OnServiceUnloaded func(svc Service)
 	OnServiceReplaced func(oldSvc, newSvc Service)
+	// OnServiceRemoved fires from UnloadService only, after
+	// OnServiceUnloaded: not from a reload, which unloads and loads the
+	// same name, so what a monotonic timer keeps across a reload can be
+	// dropped for a name that is gone.
+	OnServiceRemoved func(svc Service)
 	// OnServiceTimersChanged: a reload changed only the service's timers
 	// (start-on-calendar*, start-on-boot-sec, start-on-unit-active-sec),
 	// not its path or mount watch, which unload + load would re-arm and
@@ -533,6 +538,9 @@ func (ss *ServiceSet) unloadService(svc Service, allowed func() bool) bool {
 
 	if ss.OnServiceUnloaded != nil {
 		ss.OnServiceUnloaded(svc)
+	}
+	if ss.OnServiceRemoved != nil {
+		ss.OnServiceRemoved(svc)
 	}
 	return true
 }

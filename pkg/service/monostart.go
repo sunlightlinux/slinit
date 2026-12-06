@@ -182,6 +182,17 @@ func (m *MonoStarter) Remove(name string) {
 	})
 }
 
+// Forget drops what outlives a reload (Remove keeps it) once the
+// service is really unloaded, so that the same name loaded again
+// counts start-on-active-sec from its own load.
+func (m *MonoStarter) Forget(name string) {
+	m.do(func() {
+		delete(m.armedAt, name)
+		delete(m.activeDone, name)
+		delete(m.lastFire, name)
+	})
+}
+
 // ServiceEvent re-arms on a start, which moves
 // start-on-unit-active-sec on, and on a stop, after which a service
 // that ran is due again.
