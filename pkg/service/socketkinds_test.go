@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -202,6 +203,98 @@ func TestSocketFIFO(t *testing.T) {
 	svc = kindSvc(t, "fifo-link", 0, "fifo:"+link)
 	if err := svc.openSocket(); err == nil {
 		t.Error("a symlink to a FIFO was followed")
+		svc.closeSocket()
+	}
+}
+
+// An existing FIFO is used only if slinit could have left it: the owner
+// and mode a new one would have, as systemd's fifo_address_create checks.
+// One a user pre-created, or made of another mode, is refused and left
+// as it is, and a FIFO slinit made is used again at the next start, with
+// or without socket-permissions.
+func TestSocketFIFOExisting(t *testing.T) {
+	old := unix.Umask(0o022)
+	defer unix.Umask(old)
+	mode := func(p string) os.FileMode { st, _ := os.Lstat(p); return st.Mode().Perm() }
+
+	// Left by a stop, used again, with and without socket-permissions.
+	for _, perms := range []int{0, 0o660} {
+		path := filepath.Join(t.TempDir(), "f")
+		svc := kindSvc(t, "fifo-restart", perms, "fifo:"+path)
+		for i := 0; i < 3; i++ {
+			if err := svc.openSocket(); err != nil {
+				t.Fatalf("perms %o, start %d: %v", perms, i, err)
+			}
+			svc.closeSocket()
+		}
+	}
+
+	// A FIFO of another mode is refused and its mode kept.
+	path := filepath.Join(t.TempDir(), "f")
+	unix.Mkfifo(path, 0o600)
+	os.Chmod(path, 0o666)
+	svc := kindSvc(t, "fifo-mode", 0o640, "fifo:"+path)
+	if err := svc.openSocket(); err == nil || !strings.Contains(err.Error(), path) || !strings.Contains(err.Error(), "exists") {
+		t.Errorf("a FIFO of mode 0666 where 0640 is wanted: %v", err)
+		svc.closeSocket()
+	}
+	if m := mode(path); m != 0o666 {
+		t.Errorf("a refused FIFO's mode became %o", m)
+	}
+	// The default mode is 0666 less the umask, so 0666 is wrong and 0644 right.
+	svc = kindSvc(t, "fifo-default", 0, "fifo:"+path)
+	if err := svc.openSocket(); err == nil {
+		t.Error("a 0666 FIFO taken where the default is 0644")
+		svc.closeSocket()
+	}
+	os.Chmod(path, 0o644)
+	if err := svc.openSocket(); err != nil {
+		t.Errorf("a FIFO of the default mode: %v", err)
+	} else {
+		svc.closeSocket()
+	}
+
+	// Another owner: only root can make one, as a test.
+	if os.Geteuid() == 0 {
+		other := filepath.Join(t.TempDir(), "f")
+		unix.Mkfifo(other, 0o644)
+		os.Chown(other, 4242, 4242)
+		svc = kindSvc(t, "fifo-owner", 0, "fifo:"+other)
+		if err := svc.openSocket(); err == nil {
+			t.Error("a FIFO of another owner was used")
+			svc.closeSocket()
+		}
+		st, _ := os.Lstat(other)
+		if u := st.Sys().(*syscall.Stat_t).Uid; u != 4242 {
+			t.Errorf("a refused FIFO was chowned to %d", u)
+		}
+		// With socket-uid, the FIFO slinit chowned is its own at a restart.
+		mine := filepath.Join(t.TempDir(), "f")
+		svc = kindSvc(t, "fifo-uid", 0, "fifo:"+mine)
+		svc.Record().SetSocketDetails("fifo:"+mine, 0, 4242, 4242)
+		for i := 0; i < 2; i++ {
+			if err := svc.openSocket(); err != nil {
+				t.Fatalf("socket-uid, start %d: %v", i, err)
+			}
+			svc.closeSocket()
+		}
+		if st, _ := os.Lstat(mine); st.Sys().(*syscall.Stat_t).Uid != 4242 {
+			t.Error("socket-uid was not applied to a new FIFO")
+		}
+	} else {
+		t.Log("not root: the owner cases are skipped")
+	}
+
+	// A FIFO that is not ours by owner, as far as a user can tell: one made
+	// with socket-uid naming somebody else is refused when that is not who
+	// owns it.
+	mine := filepath.Join(t.TempDir(), "f")
+	unix.Mkfifo(mine, 0o644)
+	os.Chmod(mine, 0o644)
+	svc = kindSvc(t, "fifo-wrong-uid", 0, "fifo:"+mine)
+	svc.Record().SetSocketDetails("fifo:"+mine, 0, os.Geteuid()+1, -1)
+	if err := svc.openSocket(); err == nil {
+		t.Error("a FIFO of another owner than socket-uid was used")
 		svc.closeSocket()
 	}
 }

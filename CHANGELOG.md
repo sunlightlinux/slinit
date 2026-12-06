@@ -312,6 +312,12 @@ verified with `git tag -v`.
   A FIFO is made with the socket mode, opened read-write and non-blocking
   without following a symlink and refused unless it is a FIFO, as
   systemd's `fifo_address_create` does, and kept when the service stops.
+  A FIFO already there is used only if it has the owner and mode a new
+  one would have (the process's own uid and gid, or `socket-uid` and
+  `socket-gid`), as that function checks, so one pre-created in a
+  directory a user can write is refused, not chowned; it is the one
+  difference that systemd would refuse its own FIFO at a restart under
+  `SocketUser=`.
   An abstract socket has no mode or owner, which the manual page says;
   `socket-accept` refuses `unixgram:` and `fifo:`, as it did `udp:`.
   `ListenNetlink=` and `ListenSpecial=` are still left out.

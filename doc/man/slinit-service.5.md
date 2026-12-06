@@ -3115,9 +3115,18 @@ mlockall       = current+future
     - **fifo:**path: a FIFO, made with **socket-permissions** (*0666*, less
       the umask, without it) if it is not there, opened read-write and
       non-blocking without following a symlink, as systemd's
-      **ListenFIFO=** does, and refused unless it is a FIFO. An existing
-      FIFO is reused, and left in place when the service stops.
-      **socket-uid** and **socket-gid** apply to it; the socket options
+      **ListenFIFO=** does, and refused unless it is a FIFO. A FIFO
+      that is already there is used only if it has the owner and mode a
+      new one would have (the process's own uid and gid, or
+      **socket-uid** and **socket-gid** where set, and the mode above),
+      as systemd checks; any other is refused with an error naming
+      what differs, and is not chmod'ed or chown'ed, so a user cannot
+      put a FIFO of their own where the service listens. The FIFO is left
+      in place when the service stops and found right again at the next
+      start. (systemd, which checks against its own uid, refuses its own
+      FIFO after a stop when **SocketUser=** is set, unless
+      **RemoveOnStop=** is.) **socket-uid** and **socket-gid** are
+      applied to a FIFO this start made; the socket options
       (**socket-pass-credentials** and the rest) do not.
 
     A socket in a path gets **socket-permissions**, **socket-uid** and

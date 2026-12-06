@@ -5,6 +5,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"golang.org/x/sys/unix"
@@ -150,20 +151,44 @@ func (s *ProcessService) openUnixSocket(network, addr string) (*os.File, error) 
 // made with the socket mode when it is not there, opened O_RDWR (so it
 // has a writer and never reads end-of-file while no client is there) and
 // O_NONBLOCK, without following a symlink, and refused unless it is a
-// FIFO. The mode and owner socket-permissions, socket-uid and socket-gid
-// name go through the descriptor, so a path swapped for something else
-// after the open is not touched. An existing FIFO is kept, and so is this
-// one when the service stops, as systemd keeps it without RemoveOnStop=.
+// FIFO. A FIFO that was already there is used only if it is one slinit
+// could have left itself, as systemd checks (socket.c, EEXIST): owned by
+// who would own a new one and of the mode a new one has. Anything else,
+// such as one a user made in a directory they can write to, is refused
+// and neither its mode nor its owner is touched. Only a FIFO made by
+// this call gets socket-permissions, socket-uid and socket-gid, through
+// the descriptor. It is left in place when the service stops, as systemd
+// leaves it without RemoveOnStop=.
+//
+// The owner a new FIFO has is socket-uid and socket-gid where set, and
+// the slinit process's own otherwise, so a FIFO left at a stop is
+// accepted at the next start. systemd checks against its own uid and
+// gid only and, with SocketUser= set, refuses its own FIFO at a restart
+// unless RemoveOnStop=yes; slinit does not, and the owner it accepts is
+// one an administrator named in the service.
 func (s *ProcessService) openFIFO(path string) (*os.File, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return nil, fmt.Errorf("fifo directory: %w", err)
 	}
-	mode := uint32(0o666) // systemd's default SocketMode=, which socket-permissions replaces
+	// systemd's default SocketMode=, which socket-permissions replaces;
+	// a new FIFO's mode goes through the umask unless it is named.
+	wantMode := uint32(0o666) &^ processUmask()
 	if s.socketPerms != 0 {
-		mode = uint32(s.socketPerms)
+		wantMode = uint32(s.socketPerms)
 	}
-	if err := unix.Mkfifo(path, mode); err != nil && err != unix.EEXIST {
-		return nil, fmt.Errorf("mkfifo: %w", err)
+	wantUID, wantGID := uint32(unix.Geteuid()), uint32(unix.Getegid())
+	if s.socketUID >= 0 {
+		wantUID = uint32(s.socketUID)
+	}
+	if s.socketGID >= 0 {
+		wantGID = uint32(s.socketGID)
+	}
+	created := true
+	if err := unix.Mkfifo(path, wantMode); err != nil {
+		if err != unix.EEXIST {
+			return nil, fmt.Errorf("mkfifo: %w", err)
+		}
+		created = false
 	}
 	fd, err := unix.Open(path, unix.O_RDWR|unix.O_NOCTTY|unix.O_NONBLOCK|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
@@ -179,17 +204,41 @@ func (s *ProcessService) openFIFO(path string) (*os.File, error) {
 		f.Close()
 		return nil, fmt.Errorf("file exists and is not a FIFO: %s", path)
 	}
-	if s.socketPerms != 0 {
-		if err := unix.Fchmod(fd, uint32(s.socketPerms)); err != nil {
-			f.Close()
-			return nil, fmt.Errorf("chmod fifo: %w", err)
+	if created {
+		if s.socketPerms != 0 {
+			if err := unix.Fchmod(fd, wantMode); err != nil {
+				f.Close()
+				return nil, fmt.Errorf("chmod fifo: %w", err)
+			}
 		}
+		if s.socketUID >= 0 || s.socketGID >= 0 {
+			if err := unix.Fchown(fd, s.socketUID, s.socketGID); err != nil {
+				f.Close()
+				return nil, fmt.Errorf("chown fifo: %w", err)
+			}
+		}
+		return f, nil
 	}
-	if s.socketUID >= 0 || s.socketGID >= 0 {
-		if err := unix.Fchown(fd, s.socketUID, s.socketGID); err != nil {
-			f.Close()
-			return nil, fmt.Errorf("chown fifo: %w", err)
-		}
+	if st.Uid != wantUID || st.Gid != wantGID || st.Mode&0o7777 != wantMode {
+		f.Close()
+		return nil, fmt.Errorf("fifo %s exists: file exists (owner %d:%d mode %04o, want %d:%d mode %04o)",
+			path, st.Uid, st.Gid, st.Mode&0o7777, wantUID, wantGID, wantMode)
 	}
 	return f, nil
+}
+
+// processUmask reads the process's umask without changing it, which
+// unix.Umask can only do by setting it for a moment while other goroutines
+// create files.
+func processUmask() uint32 {
+	if b, err := os.ReadFile("/proc/self/status"); err == nil {
+		for _, l := range strings.Split(string(b), "\n") {
+			if v, ok := strings.CutPrefix(l, "Umask:"); ok {
+				if m, err := strconv.ParseUint(strings.TrimSpace(v), 8, 32); err == nil {
+					return uint32(m)
+				}
+			}
+		}
+	}
+	return 0o022
 }
