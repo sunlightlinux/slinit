@@ -94,6 +94,12 @@ func socketKind(listen string) string {
 		return "Stream (TCP)"
 	case strings.HasPrefix(listen, "udp"):
 		return "Datagram (UDP)"
+	case strings.HasPrefix(listen, "unixgram:"):
+		return "Datagram (Unix)"
+	case strings.HasPrefix(listen, "unixpacket:"):
+		return "SequentialPacket (Unix)"
+	case strings.HasPrefix(listen, "fifo:"):
+		return "FIFO"
 	default:
 		return "Stream (Unix)"
 	}

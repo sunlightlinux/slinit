@@ -270,7 +270,7 @@ func main() {
 		}
 
 		// Check socket path directory
-		if desc.SocketPath != "" {
+		if desc.SocketPath != "" && !strings.Contains(desc.SocketPath, ":") { // not tcp:, unixgram:, fifo: ...
 			dir := filepath.Dir(desc.SocketPath)
 			if _, err := os.Stat(dir); err != nil {
 				fmt.Fprintf(os.Stderr, "  WARNING [%s]: socket-listen directory %q: %v\n",

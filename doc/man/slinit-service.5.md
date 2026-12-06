@@ -3101,6 +3101,33 @@ mlockall       = current+future
     repeat; **sd_listen_fds**(3) checks it when set). Use `+=` for
     multiple sockets, which yields *LISTEN_FDS=N* in declaration order.
 
+    Four more forms open the other kinds of socket systemd's
+    **ListenStream=@**, **ListenDatagram=**, **ListenSequentialPacket=**
+    and **ListenFIFO=** do (since 4.15.0); a *path* alone stays a Unix
+    stream socket:
+
+    - **unix:@**name: an abstract Unix stream socket.
+    - **unixgram:**path or **unixgram:@**name: a Unix datagram socket, by
+      path or abstract.
+    - **unixpacket:**path or **unixpacket:@**name: a Unix sequenced-packet
+      socket (**SOCK_SEQPACKET**), which listens and accepts like a stream
+      socket.
+    - **fifo:**path: a FIFO, made with **socket-permissions** (*0666*, less
+      the umask, without it) if it is not there, opened read-write and
+      non-blocking without following a symlink, as systemd's
+      **ListenFIFO=** does, and refused unless it is a FIFO. An existing
+      FIFO is reused, and left in place when the service stops.
+      **socket-uid** and **socket-gid** apply to it; the socket options
+      (**socket-pass-credentials** and the rest) do not.
+
+    A socket in a path gets **socket-permissions**, **socket-uid** and
+    **socket-gid** like a stream socket, and its file is removed when the
+    service stops. **An abstract socket lives in no file system, so it has
+    no mode or owner and no file to remove:** those directives do not apply
+    to it, and any process in the network namespace may connect, as with
+    systemd's. The name after the *@* is at most 107 bytes. *unixgram:* and
+    *fifo:* cannot be used with **socket-accept**.
+
 **socket-fdname**=*name* (since 4.14.0)
 :   Name the listening sockets in **LISTEN_FDNAMES**, which
     **sd_listen_fds_with_names**(3) reads, so a service passed several
@@ -3228,9 +3255,10 @@ mlockall       = current+future
     program would accept once itself, or read a listening socket as
     though it were a connection, and look healthy either way.
 
-    **Requires a stream socket-listen.** A *udp:* listener has no accept
-    call, so the combination is a load error instead of a directive that
-    could never fire.
+    **Requires a stream or sequenced-packet socket-listen.** A *udp:* or
+    *unixgram:* listener or a *fifo:* has no accept call, so the
+    combination is a load error instead of a directive that could never
+    fire.
 
     Combines with the security directives in the expected order:
     **slinit-runner**(8) wraps the helper, so seccomp filters, the
@@ -4406,6 +4434,7 @@ mounted at `/run/credentials/<name>/`).
     sets per systemd's best-effort semantics. The glob is expanded
     when the service is loaded; reload it to pick up new credstore
     files. Before 3.7.0 only */etc/credstore* was searched.
+
 
 ## OTHER RUNNER-SIDE SETTINGS
 

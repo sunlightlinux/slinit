@@ -272,6 +272,24 @@ verified with `git tag -v`.
   all three, and `slinitctl list-timers` and `show` list them. One
   `OnCalendar=` slinit cannot read is now left out alone, where all were.
 
+- **`socket-listen` opens abstract, datagram and sequenced-packet Unix
+  sockets and FIFOs, and the converter carries them.** A path was a Unix
+  stream socket and nothing else, so a socket unit's
+  `ListenStream=@name` (rpcbind, mariadb, multipathd, iscsid on a stock
+  host), `ListenDatagram=/path` (systemd-journald),
+  `ListenSequentialPacket=` (udevd) and `ListenFIFO=` (dm-event,
+  cloud-init, initctl) were left out with a warning, and the daemon was
+  started without the socket it expects as `LISTEN_FDS`. Four forms are
+  added, a path alone meaning what it always did: `unix:@name`,
+  `unixgram:` and `unixpacket:` with a path or `@name`, and `fifo:path`.
+  A FIFO is made with the socket mode, opened read-write and non-blocking
+  without following a symlink and refused unless it is a FIFO, as
+  systemd's `fifo_address_create` does, and kept when the service stops.
+  An abstract socket has no mode or owner, which the manual page says;
+  `socket-accept` refuses `unixgram:` and `fifo:`, as it did `udp:`.
+  `ListenNetlink=` and `ListenSpecial=` are still left out.
+  `slinitctl list-sockets` names the new kinds.
+
 ### Fixed
 
 - **`slinitctl is-enabled` named one directory of the several it

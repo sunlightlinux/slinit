@@ -122,9 +122,13 @@ func TestSystemdSocketEdges(t *testing.T) {
 		{name: "drop-in adds", socket: "[Socket]\nListenStream=/run/a\n", dropin: "[Socket]\nListenStream=/run/b\n", svc: sockSvc,
 			listens: []string{"/run/a", "/run/b"}},
 		{name: "unix datagram", socket: "[Socket]\nListenDatagram=/run/d\nListenStream=/run/s\n", svc: sockSvc,
-			listens: []string{"/run/s"}, warn: "no Unix datagram"},
-		{name: "abstract", socket: "[Socket]\nListenStream=@foo\n", svc: sockSvc, warn: "abstract"},
-		{name: "fifo", socket: "[Socket]\nListenFIFO=/run/f\n", svc: sockSvc, warn: "only stream and datagram"},
+			listens: []string{"unixgram:/run/d", "/run/s"}},
+		{name: "abstract", socket: "[Socket]\nListenStream=@foo\n", svc: sockSvc, listens: []string{"unix:@foo"}},
+		{name: "fifo", socket: "[Socket]\nListenFIFO=/run/f\n", svc: sockSvc, listens: []string{"fifo:/run/f"}},
+		{name: "netlink", socket: "[Socket]\nListenNetlink=route 0\nListenStream=/run/s\n", svc: sockSvc,
+			listens: []string{"/run/s"}, warn: "ListenNetlink=route 0 left out"},
+		{name: "special", socket: "[Socket]\nListenSpecial=/dev/rfkill\nListenStream=/run/s\n", svc: sockSvc,
+			listens: []string{"/run/s"}, warn: "ListenSpecial=/dev/rfkill left out"},
 		{name: "accept", socket: "[Socket]\nListenStream=22\nAccept=yes\n", svc: sockSvc, warn: "Accept=yes"},
 		{name: "for another service", socket: "[Socket]\nListenStream=/run/a\nService=bar.service\n", svc: sockSvc,
 			warn: "is for bar.service"},
@@ -205,7 +209,7 @@ func TestSystemdSocketDefaultMode(t *testing.T) {
 func TestSystemdAcceptWithoutListenerIsNotLoaded(t *testing.T) {
 	root := t.TempDir()
 	units := filepath.Join(root, "units")
-	writeUnit(t, units, "cd.socket", "[Socket]\nListenSequentialPacket=/run/cd\nAccept=yes\n")
+	writeUnit(t, units, "cd.socket", "[Socket]\nListenNetlink=route 0\nAccept=yes\n")
 	writeUnit(t, units, "cd@.service", "[Service]\nExecStart=/bin/cd\n")
 	_, dl, _ := cycleLoader(t, root)
 	if _, _, err := dl.findAndParse("cd"); err == nil || !strings.Contains(err.Error(), "no listener") {

@@ -383,7 +383,7 @@ func readSystemdSocket(cfg *SystemdConfig, path, name string, unitDirs []string)
 			}
 			key, val := m[1], strings.TrimSpace(trimQuotes(strings.TrimSpace(m[2])))
 			switch key {
-			case "ListenStream", "ListenDatagram":
+			case "ListenStream", "ListenDatagram", "ListenSequentialPacket", "ListenFIFO":
 				if val == "" {
 					s.listens = nil // an empty assignment resets the list
 					continue
@@ -398,9 +398,8 @@ func readSystemdSocket(cfg *SystemdConfig, path, name string, unitDirs []string)
 					continue
 				}
 				s.listens = append(s.listens, l)
-			case "ListenSequentialPacket", "ListenFIFO", "ListenSpecial", "ListenNetlink",
-				"ListenMessageQueue", "ListenUSBFunction":
-				warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("%s: %s=%s left out: slinit opens only stream and datagram sockets", name, key, val)})
+			case "ListenSpecial", "ListenNetlink", "ListenMessageQueue", "ListenUSBFunction":
+				warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("%s: %s=%s left out: slinit opens only stream, datagram and sequenced-packet sockets and FIFOs", name, key, val)})
 			case "Accept":
 				accept = truthy(val)
 			case "Service":
@@ -541,19 +540,39 @@ func readSystemdSocket(cfg *SystemdConfig, path, name string, unitDirs []string)
 }
 
 // sdListenSpec turns a systemd socket address into a socket-listen
-// value: an absolute path is a Unix stream socket; a port, or host and
-// port, is tcp: or udp: (a port alone listens on every address, as
-// systemd's does).
+// value: an absolute path is a Unix stream socket, @name an abstract one
+// (unix:@name); ListenDatagram= and ListenSequentialPacket= of a path or
+// @name are unixgram: and unixpacket:, ListenFIFO= of a path fifo:; a
+// port, or host and port, is tcp: or udp: (a port alone listens on every
+// address, as systemd's does).
 func sdListenSpec(key, val string) (string, error) {
 	stream := key == "ListenStream"
-	switch {
-	case strings.HasPrefix(val, "/"):
-		if !stream {
-			return "", fmt.Errorf("slinit opens no Unix datagram sockets")
+	var network string
+	switch key {
+	case "ListenFIFO":
+		if !strings.HasPrefix(val, "/") {
+			return "", fmt.Errorf("not an absolute path")
 		}
+		return "fifo:" + val, nil
+	case "ListenStream":
+		network = "unix"
+	case "ListenDatagram":
+		network = "unixgram"
+	case "ListenSequentialPacket":
+		network = "unixpacket"
+	}
+	unixAddr := strings.HasPrefix(val, "/") || strings.HasPrefix(val, "@")
+	switch {
+	case unixAddr && key == "ListenStream" && strings.HasPrefix(val, "/"):
 		return val, nil
-	case strings.HasPrefix(val, "@"):
-		return "", fmt.Errorf("slinit opens no abstract Unix sockets")
+	case unixAddr:
+		spec := network + ":" + val
+		if err := service.CheckSocketListen(spec); err != nil {
+			return "", err
+		}
+		return spec, nil
+	case key == "ListenSequentialPacket":
+		return "", fmt.Errorf("slinit opens only Unix sequenced-packet sockets (a path or @name)")
 	case strings.HasPrefix(val, "vsock:"):
 		return "", fmt.Errorf("slinit opens no AF_VSOCK sockets")
 	case strings.Contains(val, "%"):

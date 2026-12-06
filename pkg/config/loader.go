@@ -1679,6 +1679,14 @@ func (dl *DirLoader) validateDesc(name string, desc *ServiceDescription) error {
 		}
 	}
 
+	// Validate: the Unix forms of socket-listen (unix:@name, unixgram:,
+	// unixpacket:, fifo:) are well formed.
+	for _, p := range desc.SocketPaths {
+		if err := service.CheckSocketListen(p); err != nil {
+			return &ServiceLoadError{ServiceName: name, Message: fmt.Sprintf("socket-listen %q: %v", p, err)}
+		}
+	}
+
 	// Validate: a multicast membership can only be added to a datagram
 	// socket, so the directive needs a udp listener to act on. launchd
 	// leaves the mismatched cases "undefined"; refusing is better here
@@ -1721,6 +1729,14 @@ func (dl *DirLoader) validateDesc(name string, desc *ServiceDescription) error {
 					Message: "socket-accept cannot be used with a udp: socket-listen " +
 						"(a datagram socket has no accept; drop socket-accept and let " +
 						"the service read the socket it is passed)",
+				}
+			}
+			if service.SocketListenNoAccept(p) {
+				return &ServiceLoadError{
+					ServiceName: name,
+					Message: fmt.Sprintf("socket-accept cannot be used with the socket-listen %q "+
+						"(a datagram socket or a FIFO has no accept; drop socket-accept and let "+
+						"the service read what it is passed)", p),
 				}
 			}
 		}

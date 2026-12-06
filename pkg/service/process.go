@@ -9,7 +9,6 @@ import (
 	"net"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -1661,7 +1660,9 @@ func (s *ProcessService) openSocket() error {
 			s.closeSocket()
 			return fmt.Errorf("socket-listen[%d] %q: %w", i, path, err)
 		}
-		s.applySocketOptions(fd, path)
+		if !strings.HasPrefix(path, "fifo:") { // socket options are for sockets
+			s.applySocketOptions(fd, path)
+		}
 		if i == 0 {
 			s.socketFD = fd
 		} else {
@@ -1726,7 +1727,9 @@ func (s *ProcessService) reusePortConfig() *net.ListenConfig {
 // the socket type:
 //   - "tcp:host:port" or "tcp4:host:port" or "tcp6:host:port" → TCP
 //   - "udp:host:port" or "udp4:host:port" or "udp6:host:port" → UDP
-//   - anything else → Unix domain socket
+//   - "unix:@name", "unixgram:PATH", "unixpacket:PATH", "fifo:PATH" → see
+//     socketlisten.go
+//   - anything else → Unix domain socket (stream) at that path
 //
 // socket-reuseport applies to the tcp/udp forms only. On a Unix socket the
 // option is accepted by the kernel and does nothing, so applying it there
@@ -1788,54 +1791,16 @@ func (s *ProcessService) openOneSocket(path string) (*os.File, error) {
 		return fd, nil
 	}
 
-	// Unix domain socket. Its directory is created as systemd creates
-	// it (DirectoryMode=0755): a socket under /run/<daemon>/ is commonly
-	// listened on before the daemon has ever run to make the directory.
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return nil, fmt.Errorf("socket directory: %w", err)
+	// A FIFO, an abstract or a non-stream Unix socket (socketlisten.go).
+	if rest, ok := strings.CutPrefix(path, "fifo:"); ok {
+		return s.openFIFO(rest)
 	}
-	info, err := os.Stat(path)
-	if err == nil {
-		if info.Mode()&os.ModeSocket == 0 {
-			return nil, fmt.Errorf("file exists and is not a socket: %s", path)
-		}
-	} else if !os.IsNotExist(err) {
-		return nil, fmt.Errorf("stat: %w", err)
+	if network, addr, ok := unixListen(path); ok {
+		return s.openUnixSocket(network, addr)
 	}
 
-	os.Remove(path) // remove stale socket
-
-	addr := &net.UnixAddr{Name: path, Net: "unix"}
-	unixListener, err := net.ListenUnix("unix", addr)
-	if err != nil {
-		return nil, fmt.Errorf("unix listen: %w", err)
-	}
-	unixListener.SetUnlinkOnClose(false)
-	s.recordSocketFile(path)
-
-	fd, err := unixListener.File()
-	if err != nil {
-		unixListener.Close()
-		return nil, fmt.Errorf("unix fd: %w", err)
-	}
-	unixListener.Close()
-
-	// Set permissions/ownership on Unix socket
-	if s.socketPerms != 0 || s.socketUID >= 0 || s.socketGID >= 0 {
-		uid, gid := s.socketUID, s.socketGID
-		if uid < 0 {
-			uid = -1
-		}
-		if gid < 0 {
-			gid = -1
-		}
-		if err := setSocketFileAttrs(path, s.socketPerms, uid, gid); err != nil {
-			fd.Close()
-			return nil, err
-		}
-	}
-
-	return fd, nil
+	// Unix stream socket at a path.
+	return s.openUnixSocket("unix", path)
 }
 
 // setSocketFileAttrs applies socket-permissions and socket-uid/gid to the

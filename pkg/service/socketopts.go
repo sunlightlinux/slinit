@@ -33,7 +33,7 @@ type SocketOptions struct {
 	// 0 leaves the kernel's default.
 	ReceiveBuffer int64
 	SendBuffer    int64
-	// Backlog is the listen(2) backlog of stream listeners; 0 leaves
+	// Backlog is the listen(2) backlog of stream and seqpacket listeners; 0 leaves
 	// the default, the kernel's somaxconn (systemd's SOMAXCONN, which
 	// the kernel caps at somaxconn too).
 	Backlog int
@@ -132,7 +132,7 @@ func (o *SocketOptions) apply(fd int) []socketOptionError {
 		// backlog, on TCP and Unix stream sockets alike; Go's listener
 		// has already listened with somaxconn. A datagram socket has
 		// no backlog, and is left alone rather than reported.
-		if typ, err := unix.GetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_TYPE); err == nil && typ == unix.SOCK_STREAM {
+		if typ, err := unix.GetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_TYPE); err == nil && (typ == unix.SOCK_STREAM || typ == unix.SOCK_SEQPACKET) {
 			if err := unix.Listen(fd, o.Backlog); err != nil {
 				errs = append(errs, socketOptionError{"backlog", err})
 			}

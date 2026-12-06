@@ -27,3 +27,16 @@ func TestSocketRowsFrom(t *testing.T) {
 		t.Errorf("table:\n%s", out)
 	}
 }
+
+// The Unix kinds of socket-listen have a type of their own.
+func TestSocketKindUnixForms(t *testing.T) {
+	for in, want := range map[string]string{
+		"/run/a": "Stream (Unix)", "unix:@a": "Stream (Unix)", "unixgram:/run/d": "Datagram (Unix)",
+		"unixgram:@d": "Datagram (Unix)", "unixpacket:/run/p": "SequentialPacket (Unix)", "fifo:/run/f": "FIFO",
+		"tcp:[::]:80": "Stream (TCP)", "udp:[::]:53": "Datagram (UDP)",
+	} {
+		if got := socketKind(in); got != want {
+			t.Errorf("socketKind(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
