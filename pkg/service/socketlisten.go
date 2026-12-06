@@ -2,6 +2,7 @@ package service
 
 import (
 	"fmt"
+	"math"
 	"net"
 	"os"
 	"path/filepath"
@@ -30,6 +31,81 @@ import (
 // the leading NUL takes one.
 const maxAbstractName = 107
 
+// Two more forms are systemd's ListenNetlink= and ListenSpecial=:
+//
+//	netlink:FAMILY [GROUP]  a raw netlink socket of FAMILY (systemd's name
+//	                        for it, or its number) bound to the multicast
+//	                        GROUP bitmask (0 when left out)
+//	special:PATH            a regular file or character device, opened
+//	                        read-only; special-rw: opens it read-write,
+//	                        as Writable=yes does
+//
+// Neither is a socket that accepts, and a special file is not a socket
+// at all: the socket options are not applied to it.
+
+// netlinkFamilies is systemd's netlink_family_table
+// (src/basic/socket-util.c); a family it does not name may be given by
+// number, as netlink_family_from_string takes it.
+var netlinkFamilies = map[string]int{
+	"route":          unix.NETLINK_ROUTE,
+	"firewall":       unix.NETLINK_FIREWALL,
+	"inet-diag":      unix.NETLINK_INET_DIAG,
+	"nflog":          unix.NETLINK_NFLOG,
+	"xfrm":           unix.NETLINK_XFRM,
+	"selinux":        unix.NETLINK_SELINUX,
+	"iscsi":          unix.NETLINK_ISCSI,
+	"audit":          unix.NETLINK_AUDIT,
+	"fib-lookup":     unix.NETLINK_FIB_LOOKUP,
+	"connector":      unix.NETLINK_CONNECTOR,
+	"netfilter":      unix.NETLINK_NETFILTER,
+	"ip6-fw":         unix.NETLINK_IP6_FW,
+	"dnrtmsg":        unix.NETLINK_DNRTMSG,
+	"kobject-uevent": unix.NETLINK_KOBJECT_UEVENT,
+	"generic":        unix.NETLINK_GENERIC,
+	"scsitransport":  unix.NETLINK_SCSITRANSPORT,
+	"ecryptfs":       unix.NETLINK_ECRYPTFS,
+	"rdma":           unix.NETLINK_RDMA,
+}
+
+// parseNetlinkListen reads the FAMILY [GROUP] of a netlink: value as
+// systemd's socket_address_parse_netlink does: a family name or a number
+// up to INT_MAX, then an optional group, a 32-bit number, and nothing
+// after it.
+func parseNetlinkListen(v string) (proto int, groups uint32, err error) {
+	f := strings.Fields(v)
+	if len(f) == 0 || len(f) > 2 {
+		return 0, 0, fmt.Errorf("netlink: takes a family and an optional multicast group (netlink:kobject-uevent 1)")
+	}
+	proto, ok := netlinkFamilies[f[0]]
+	if !ok {
+		n, err := strconv.ParseUint(f[0], 10, 31)
+		if err != nil {
+			return 0, 0, fmt.Errorf("netlink: unknown family %q", f[0])
+		}
+		proto = int(n)
+	}
+	if len(f) == 2 {
+		g, err := strconv.ParseUint(f[1], 10, 32)
+		if err != nil {
+			return 0, 0, fmt.Errorf("netlink: group %q is not a number from 0 to %d", f[1], uint32(math.MaxUint32))
+		}
+		groups = uint32(g)
+	}
+	return proto, groups, nil
+}
+
+// specialListen splits a special: or special-rw: value into its path and
+// whether it is opened read-write.
+func specialListen(v string) (path string, writable, ok bool) {
+	if rest, found := strings.CutPrefix(v, "special-rw:"); found {
+		return rest, true, true
+	}
+	if rest, found := strings.CutPrefix(v, "special:"); found {
+		return rest, false, true
+	}
+	return "", false, false
+}
+
 // unixListen splits a socket-listen value of the unix:, unixgram: and
 // unixpacket: forms into Go's network name and the address.
 func unixListen(v string) (network, addr string, ok bool) {
@@ -44,6 +120,16 @@ func unixListen(v string) (network, addr string, ok bool) {
 // CheckSocketListen reports why a socket-listen value of one of the
 // forms above cannot be used; any other value is not its business.
 func CheckSocketListen(v string) error {
+	if rest, ok := strings.CutPrefix(v, "netlink:"); ok {
+		_, _, err := parseNetlinkListen(rest)
+		return err
+	}
+	if path, _, ok := specialListen(v); ok {
+		if !filepath.IsAbs(path) {
+			return fmt.Errorf("%s needs an absolute path", v[:strings.IndexByte(v, ':')+1])
+		}
+		return nil
+	}
 	if rest, ok := strings.CutPrefix(v, "fifo:"); ok {
 		if rest == "" {
 			return fmt.Errorf("fifo: needs a path")
@@ -67,11 +153,14 @@ func CheckSocketListen(v string) error {
 }
 
 // SocketListenNoAccept reports whether a socket-listen value is a socket
-// that cannot accept connections (a datagram socket, a FIFO), which
-// socket-accept needs.
+// that cannot accept connections (a datagram or netlink socket, a FIFO,
+// a special file), which socket-accept needs.
 func SocketListenNoAccept(v string) bool {
 	if strings.HasPrefix(v, "udp:") || strings.HasPrefix(v, "udp4:") || strings.HasPrefix(v, "udp6:") ||
-		strings.HasPrefix(v, "fifo:") {
+		strings.HasPrefix(v, "fifo:") || strings.HasPrefix(v, "netlink:") {
+		return true
+	}
+	if _, _, ok := specialListen(v); ok {
 		return true
 	}
 	network, _, ok := unixListen(v)
@@ -223,6 +312,62 @@ func (s *ProcessService) openFIFO(path string) (*os.File, error) {
 		f.Close()
 		return nil, fmt.Errorf("fifo %s exists: file exists (owner %d:%d mode %04o, want %d:%d mode %04o)",
 			path, st.Uid, st.Gid, st.Mode&0o7777, wantUID, wantGID, wantMode)
+	}
+	return f, nil
+}
+
+// openNetlink opens a raw netlink socket as systemd's
+// socket_address_listen does for ListenNetlink=: non-blocking and
+// close-on-exec in slinit, SO_REUSEADDR, bound to the multicast groups
+// (the kernel picks the port id). There is nothing to listen on.
+func openNetlink(spec string) (*os.File, error) {
+	proto, groups, err := parseNetlinkListen(spec)
+	if err != nil {
+		return nil, err
+	}
+	fd, err := unix.Socket(unix.AF_NETLINK, unix.SOCK_RAW|unix.SOCK_NONBLOCK|unix.SOCK_CLOEXEC, proto)
+	if err != nil {
+		return nil, fmt.Errorf("netlink socket: %w", err)
+	}
+	if err := unix.SetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_REUSEADDR, 1); err != nil {
+		unix.Close(fd)
+		return nil, fmt.Errorf("netlink SO_REUSEADDR: %w", err)
+	}
+	if err := unix.Bind(fd, &unix.SockaddrNetlink{Family: unix.AF_NETLINK, Groups: groups}); err != nil {
+		unix.Close(fd)
+		return nil, fmt.Errorf("netlink bind: %w", err)
+	}
+	return os.NewFile(uintptr(fd), "netlink:"+spec), nil
+}
+
+// openSpecial opens the file at path as systemd's special_address_create
+// does for ListenSpecial=: read-only, or read-write when writable
+// (Writable=yes), O_NOCTTY|O_NONBLOCK, never following a symlink in the
+// last component, and refused unless the descriptor it got is a regular
+// file or a character device (a /proc, /sys or /dev file). The check is
+// on the open descriptor, so what is checked is what is passed. Nothing
+// is created, and nothing is removed when the service stops.
+func openSpecial(path string, writable bool) (*os.File, error) {
+	if !filepath.IsAbs(path) {
+		return nil, fmt.Errorf("special file %q: not an absolute path", path)
+	}
+	mode := unix.O_RDONLY
+	if writable {
+		mode = unix.O_RDWR
+	}
+	fd, err := unix.Open(path, mode|unix.O_NOCTTY|unix.O_NONBLOCK|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, fmt.Errorf("open special file: %w", err)
+	}
+	f := os.NewFile(uintptr(fd), path)
+	var st unix.Stat_t
+	if err := unix.Fstat(fd, &st); err != nil {
+		f.Close()
+		return nil, fmt.Errorf("special file %s: %w", path, err)
+	}
+	if t := st.Mode & unix.S_IFMT; t != unix.S_IFREG && t != unix.S_IFCHR {
+		f.Close()
+		return nil, fmt.Errorf("special file %s is not a regular file or a character device", path)
 	}
 	return f, nil
 }

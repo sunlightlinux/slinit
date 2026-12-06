@@ -245,6 +245,9 @@ and **MaxConnectionsPerSource** (with **Accept=yes**)
 and an **ExecStartPost=systemctl \--user set-environment** *VAR*=*VALUE*
 (**dbus.socket**'s) **socket-set-environment**; specifiers in
 **Listen\*** values are expanded, and **%n** is the socket unit's name.
+Since 4.15.0 **ListenNetlink** becomes a *netlink:* **socket-listen**
+and **ListenSpecial** a *special:* one, *special-rw:* when the unit
+has **Writable=yes**.
 Of the timer unit, **FixedRandomDelay**, **RandomizedOffsetSec**,
 **OnClockChange** and **OnTimezoneChange** become
 **start-on-calendar-fixed-random-delay**,

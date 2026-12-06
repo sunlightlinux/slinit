@@ -34,6 +34,7 @@ func TestSocketKindUnixForms(t *testing.T) {
 		"/run/a": "Stream (Unix)", "unix:@a": "Stream (Unix)", "unixgram:/run/d": "Datagram (Unix)",
 		"unixgram:@d": "Datagram (Unix)", "unixpacket:/run/p": "SequentialPacket (Unix)", "fifo:/run/f": "FIFO",
 		"tcp:[::]:80": "Stream (TCP)", "udp:[::]:53": "Datagram (UDP)",
+		"netlink:kobject-uevent 1": "Netlink", "special:/dev/rfkill": "Special", "special-rw:/dev/rfkill": "Special",
 	} {
 		if got := socketKind(in); got != want {
 			t.Errorf("socketKind(%q) = %q, want %q", in, got, want)

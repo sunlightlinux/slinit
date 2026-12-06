@@ -710,8 +710,10 @@ drop-ins, from the unit's directory or the unit directories. Its
 (a path is a Unix stream socket, a port or *host*:*port* is *tcp:* or
 *udp:*, a port alone on every address; since 4.15.0 an abstract
 **ListenStream=@**name is *unix:@name*, **ListenDatagram=** of a path or
-*@name* is *unixgram:*, **ListenSequentialPacket=** is *unixpacket:* and
-**ListenFIFO=** is *fifo:*), **SocketMode=**,
+*@name* is *unixgram:*, **ListenSequentialPacket=** is *unixpacket:*,
+**ListenFIFO=** is *fifo:*, **ListenNetlink=** is *netlink:* and
+**ListenSpecial=** is *special:*, or *special-rw:* with **Writable=yes**),
+**SocketMode=**,
 **SocketUser=** and **SocketGroup=** become **socket-permissions**,
 **socket-uid** and **socket-gid**, **ReusePort=** becomes
 **socket-reuseport**, and the unit's name, or its
@@ -730,8 +732,8 @@ in the manager's environment when the sockets open (since 4.14.0);
 any other **ExecStartPost=** of a socket unit is reported. It starts with the service
 rather than on the first connection; **socket-activation** =
 *on-demand* in an override gives the lazy start. Listeners slinit
-cannot open (netlink, special files, message queues, ...) are left out
-with a warning. Without **SocketMode=** a Unix socket gets systemd's
+cannot open (message queues, USB FunctionFS) are left out with a
+warning. Without **SocketMode=** a Unix socket gets systemd's
 default, *0666*, not **socket-permissions**' *0600*. slinit also
 creates the directory of a Unix socket, as systemd does.
 

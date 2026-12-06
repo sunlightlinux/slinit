@@ -344,7 +344,7 @@ var sdSocketIgnored = map[string]bool{
 	"IPTOS": true, "IPTTL": true, "Mark": true, "TriggerLimitIntervalSec": true,
 	"TriggerLimitBurst": true, "PollLimitIntervalSec": true, "PollLimitBurst": true,
 	"DeferAcceptSec": true, "DeferTrigger": true, "DeferTriggerMaxSec": true,
-	"TimeoutSec": true, "Timestamping": true, "Writable": true, "FlushPending": true,
+	"TimeoutSec": true, "Timestamping": true, "FlushPending": true,
 	"PipeSize": true, "MessageQueueMaxMessages": true, "MessageQueueMessageSize": true,
 	"FreeBind": true, "Transparent": true, "Broadcast": true,
 }
@@ -361,7 +361,7 @@ func readSystemdSocket(cfg *SystemdConfig, path, name string, unitDirs []string)
 	cfg.specUnit = name
 	defer func() { cfg.specUnit = prevSpec }()
 	var warns []SystemdWarning
-	accept := false
+	accept, writable := false, false
 	for _, f := range files {
 		b, err := os.ReadFile(f)
 		if err != nil {
@@ -383,7 +383,7 @@ func readSystemdSocket(cfg *SystemdConfig, path, name string, unitDirs []string)
 			}
 			key, val := m[1], strings.TrimSpace(trimQuotes(strings.TrimSpace(m[2])))
 			switch key {
-			case "ListenStream", "ListenDatagram", "ListenSequentialPacket", "ListenFIFO":
+			case "ListenStream", "ListenDatagram", "ListenSequentialPacket", "ListenFIFO", "ListenNetlink", "ListenSpecial":
 				if val == "" {
 					s.listens = nil // an empty assignment resets the list
 					continue
@@ -398,8 +398,12 @@ func readSystemdSocket(cfg *SystemdConfig, path, name string, unitDirs []string)
 					continue
 				}
 				s.listens = append(s.listens, l)
-			case "ListenSpecial", "ListenNetlink", "ListenMessageQueue", "ListenUSBFunction":
-				warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("%s: %s=%s left out: slinit opens only stream, datagram and sequenced-packet sockets and FIFOs", name, key, val)})
+			case "ListenMessageQueue", "ListenUSBFunction":
+				warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("%s: %s=%s left out: slinit opens only stream, datagram, sequenced-packet and netlink sockets, FIFOs and special files", name, key, val)})
+			case "Writable":
+				// Read-write for this unit's ListenSpecial=, wherever
+				// in the unit it is set (applied below).
+				writable = truthy(val)
 			case "Accept":
 				accept = truthy(val)
 			case "Service":
@@ -530,7 +534,22 @@ func readSystemdSocket(cfg *SystemdConfig, path, name string, unitDirs []string)
 		return nil, append(warns, SystemdWarning{"WARN", fmt.Sprintf("%s has no Accept=yes, so it is not for the template %s@.service", name, cfg.svcName)})
 	}
 	if accept {
+		// systemd refuses the unit (socket_verify): a netlink socket
+		// or a special file cannot be handed per connection, and
+		// socket-accept refuses them too.
+		for _, l := range s.listens {
+			if strings.HasPrefix(l, "netlink:") || strings.HasPrefix(l, "special:") {
+				return nil, append(warns, SystemdWarning{"WARN", fmt.Sprintf("%s has Accept=yes and the listener %s, which does not accept; systemd refuses the unit, and it is not read", name, l)})
+			}
+		}
 		s.opts.accept = true
+	}
+	if writable {
+		for i, l := range s.listens {
+			if rest, ok := strings.CutPrefix(l, "special:"); ok {
+				s.listens[i] = "special-rw:" + rest
+			}
+		}
 	}
 	if len(s.listens) == 0 {
 		return nil, warns
@@ -542,13 +561,26 @@ func readSystemdSocket(cfg *SystemdConfig, path, name string, unitDirs []string)
 // sdListenSpec turns a systemd socket address into a socket-listen
 // value: an absolute path is a Unix stream socket, @name an abstract one
 // (unix:@name); ListenDatagram= and ListenSequentialPacket= of a path or
-// @name are unixgram: and unixpacket:, ListenFIFO= of a path fifo:; a
+// @name are unixgram: and unixpacket:, ListenFIFO= of a path fifo:,
+// ListenNetlink= netlink: and ListenSpecial= special:; a
 // port, or host and port, is tcp: or udp: (a port alone listens on every
 // address, as systemd's does).
 func sdListenSpec(key, val string) (string, error) {
 	stream := key == "ListenStream"
 	var network string
 	switch key {
+	case "ListenNetlink", "ListenSpecial":
+		// ListenNetlink= is FAMILY [GROUP], as netlink: takes it;
+		// ListenSpecial= an absolute path (special-rw: once Writable=
+		// is known).
+		spec := "netlink:" + val
+		if key == "ListenSpecial" {
+			spec = "special:" + val
+		}
+		if err := service.CheckSocketListen(spec); err != nil {
+			return "", err
+		}
+		return spec, nil
 	case "ListenFIFO":
 		if !strings.HasPrefix(val, "/") {
 			return "", fmt.Errorf("not an absolute path")

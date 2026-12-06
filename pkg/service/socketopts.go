@@ -23,7 +23,8 @@ type SocketOptions struct {
 	FDNames []string
 
 	// PassCredentials, PassSecurity and PassPacketInfo turn on
-	// SO_PASSCRED, SO_PASSSEC and IP_PKTINFO / IPV6_RECVPKTINFO.
+	// SO_PASSCRED, SO_PASSSEC and IP_PKTINFO / IPV6_RECVPKTINFO /
+	// NETLINK_PKTINFO.
 	PassCredentials bool
 	PassSecurity    bool
 	PassPacketInfo  bool
@@ -113,6 +114,8 @@ func (o *SocketOptions) apply(fd int) []socketOptionError {
 			set("IP_PKTINFO", unix.IPPROTO_IP, unix.IP_PKTINFO, 1)
 		case family == unix.AF_INET6:
 			set("IPV6_RECVPKTINFO", unix.IPPROTO_IPV6, unix.IPV6_RECVPKTINFO, 1)
+		case family == unix.AF_NETLINK:
+			set("NETLINK_PKTINFO", unix.SOL_NETLINK, unix.NETLINK_PKTINFO, 1)
 		default:
 			errs = append(errs, socketOptionError{"packet info", unix.EAFNOSUPPORT})
 		}

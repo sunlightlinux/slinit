@@ -3208,13 +3208,43 @@ mlockall       = current+future
       applied to a FIFO this start made; the socket options
       (**socket-pass-credentials** and the rest) do not.
 
+    Two more open what systemd's **ListenNetlink=** and **ListenSpecial=**
+    do (since 4.15.0):
+
+    - **netlink:**family [*group*]: a raw netlink socket (**SOCK_RAW**)
+      of *family*, bound to the multicast *group* bitmask (*0* when left
+      out), e.g. *netlink:kobject-uevent 1* for the kernel's uevents.
+      *family* is one of systemd's names (*route*, *firewall*,
+      *inet-diag*, *nflog*, *xfrm*, *selinux*, *iscsi*, *audit*,
+      *fib-lookup*, *connector*, *netfilter*, *ip6-fw*, *dnrtmsg*,
+      *kobject-uevent*, *generic*, *scsitransport*, *ecryptfs*, *rdma*)
+      or a number; *group* is a decimal number. The socket options apply
+      to it as in systemd (**socket-pass-packet-info** as
+      **NETLINK_PKTINFO**; **socket-backlog** has nothing to do).
+    - **special:**path: a regular file or a character device (a file in
+      */proc*, */sys* or */dev*), opened read-only, non-blocking and
+      without following a symlink in the last component, and refused
+      unless the descriptor opened is one of those two kinds, as
+      systemd's **ListenSpecial=** is. **special-rw:**path opens it
+      read-write, as **Writable=yes** does. *path* must be absolute.
+      Nothing is created or removed, and **socket-permissions**,
+      **socket-uid**, **socket-gid** and the socket options do not apply.
+
+    With **socket-activation** = *on-demand*, a netlink socket or a
+    special file launches the service when it becomes readable, and is
+    not watched while the process runs, as systemd stops watching while
+    the service runs: a regular file, which is always readable, starts
+    the service once, and again only after the process has exited,
+    within the launch limit described under **socket-activation**.
+
     A socket in a path gets **socket-permissions**, **socket-uid** and
     **socket-gid** like a stream socket, and its file is removed when the
     service stops. **An abstract socket lives in no file system, so it has
     no mode or owner and no file to remove:** those directives do not apply
     to it, and any process in the network namespace may connect, as with
-    systemd's. The name after the *@* is at most 107 bytes. *unixgram:* and
-    *fifo:* cannot be used with **socket-accept**.
+    systemd's. The name after the *@* is at most 107 bytes. *unixgram:*,
+    *fifo:*, *netlink:* and *special:* cannot be used with
+    **socket-accept**.
 
 **socket-fdname**=*name* (since 4.14.0)
 :   Name the listening sockets in **LISTEN_FDNAMES**, which
@@ -3250,7 +3280,8 @@ mlockall       = current+future
 **socket-pass-packet-info**=*yes*|*no* (since 4.14.0)
 :   Set **IP_PKTINFO** on IPv4 listeners and **IPV6_RECVPKTINFO** on
     IPv6 ones, so a datagram service learns the address and interface
-    each packet arrived on: systemd's **PassPacketInfo=**. A Unix
+    each packet arrived on: systemd's **PassPacketInfo=**; on a
+    *netlink:* listener **NETLINK_PKTINFO** (since 4.15.0). A Unix
     listener has no packet information; the option is skipped there.
     Default *no*.
 
@@ -3343,8 +3374,9 @@ mlockall       = current+future
     program would accept once itself, or read a listening socket as
     though it were a connection, and look healthy either way.
 
-    **Requires a stream or sequenced-packet socket-listen.** A *udp:* or
-    *unixgram:* listener or a *fifo:* has no accept call, so the
+    **Requires a stream or sequenced-packet socket-listen.** A *udp:*,
+    *unixgram:* or *netlink:* listener, a *fifo:* or a *special:* file
+    has no accept call, so the
     combination is a load error instead of a directive that could never
     fire.
 

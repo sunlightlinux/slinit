@@ -1701,7 +1701,7 @@ func (s *ProcessService) openSocket() error {
 			s.closeSocket()
 			return fmt.Errorf("socket-listen[%d] %q: %w", i, path, err)
 		}
-		if !strings.HasPrefix(path, "fifo:") { // socket options are for sockets
+		if _, _, special := specialListen(path); !special && !strings.HasPrefix(path, "fifo:") { // socket options are for sockets
 			s.applySocketOptions(fd, path)
 		}
 		if i == 0 {
@@ -1768,7 +1768,8 @@ func (s *ProcessService) reusePortConfig() *net.ListenConfig {
 // the socket type:
 //   - "tcp:host:port" or "tcp4:host:port" or "tcp6:host:port" → TCP
 //   - "udp:host:port" or "udp4:host:port" or "udp6:host:port" → UDP
-//   - "unix:@name", "unixgram:PATH", "unixpacket:PATH", "fifo:PATH" → see
+//   - "unix:@name", "unixgram:PATH", "unixpacket:PATH", "fifo:PATH",
+//     "netlink:FAMILY [GROUP]", "special:PATH", "special-rw:PATH" → see
 //     socketlisten.go
 //   - anything else → Unix domain socket (stream) at that path
 //
@@ -1832,9 +1833,16 @@ func (s *ProcessService) openOneSocket(path string) (*os.File, error) {
 		return fd, nil
 	}
 
-	// A FIFO, an abstract or a non-stream Unix socket (socketlisten.go).
+	// A FIFO, a netlink socket, a special file, an abstract or a
+	// non-stream Unix socket (socketlisten.go).
 	if rest, ok := strings.CutPrefix(path, "fifo:"); ok {
 		return s.openFIFO(rest)
+	}
+	if rest, ok := strings.CutPrefix(path, "netlink:"); ok {
+		return openNetlink(rest)
+	}
+	if p, writable, ok := specialListen(path); ok {
+		return openSpecial(p, writable)
 	}
 	if network, addr, ok := unixListen(path); ok {
 		return s.openUnixSocket(network, addr)

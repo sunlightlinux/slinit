@@ -252,7 +252,7 @@ verified with `git tag -v`.
   `SocketUser=`.
   An abstract socket has no mode or owner, which the manual page says;
   `socket-accept` refuses `unixgram:` and `fifo:`, as it did `udp:`.
-  `ListenNetlink=` and `ListenSpecial=` are still left out.
+  `ListenNetlink=` and `ListenSpecial=` are carried too (next entry).
   `slinitctl list-sockets` names the new kinds. Compat: a `socket-listen`
   value starting `unix:`, `unixgram:`, `unixpacket:` or `fifo:` was a
   relative path before, bound relative to slinit's working directory
@@ -260,6 +260,26 @@ verified with `git tag -v`.
   have used; it now reads as the form, and `unix:` with a path is a load
   error that says to use `@name` or a plain path. `slinit-check` still
   checks the directory of a path holding a colon.
+- **`socket-listen` opens netlink sockets and special files, and the
+  converter carries them** (since 4.15.0). `ListenNetlink=` (udevd's
+  `kobject-uevent 1`) and `ListenSpecial=` (systemd-rfkill's
+  `/dev/rfkill`) were left out with a warning, so the daemon was started
+  without the descriptor it expects as `LISTEN_FDS`. `netlink:FAMILY
+  [GROUP]` opens a raw netlink socket of one of systemd's family names
+  (or a number) bound to the multicast group, with `SO_REUSEADDR` and the
+  socket options as systemd applies them (`socket-pass-packet-info` is
+  `NETLINK_PKTINFO` there). `special:PATH` opens a regular file or
+  character device read-only, `special-rw:PATH` read-write (what
+  `Writable=yes` asks), non-blocking and without following a symlink in
+  the last component, refused unless the descriptor opened is one of the
+  two kinds, as systemd's `special_address_create` checks; a relative
+  path is a load error. Neither accepts, so `socket-accept` refuses them.
+  Under `socket-activation = on-demand` a regular file, always readable,
+  launches the process once and is not watched while it runs, as systemd
+  stops watching a socket while its service runs. Compat: a
+  `socket-listen` starting `netlink:`, `special:` or `special-rw:` was a
+  relative Unix socket path before, which nothing is known to have used.
+  `slinitctl list-sockets` names the kinds Netlink and Special.
 
 - **`slinit-inhibit --list --json=pretty|short|off`**, as
   `systemd-inhibit --json`: the locks as a JSON array keyed by the column

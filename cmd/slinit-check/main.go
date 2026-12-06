@@ -392,10 +392,11 @@ func main() {
 // the user's specifiers and *-directory roots.
 // socketDirToCheck is the directory of a socket-listen value that names a
 // file, and whether there is one: a path, or the path of a unixgram:,
-// unixpacket: or fifo: form. A tcp:, udp: or abstract (@name) value has
-// none, and a path that merely holds a colon is still a path.
+// unixpacket:, fifo:, special: or special-rw: form. A tcp:, udp:,
+// netlink: or abstract (@name) value has none, and a path that merely
+// holds a colon is still a path.
 func socketDirToCheck(spec string) (string, bool) {
-	for _, p := range []string{"unixgram:", "unixpacket:", "fifo:"} {
+	for _, p := range []string{"unixgram:", "unixpacket:", "fifo:", "special:", "special-rw:"} {
 		if rest, ok := strings.CutPrefix(spec, p); ok {
 			spec = rest
 			if strings.HasPrefix(spec, "@") {
@@ -407,7 +408,7 @@ func socketDirToCheck(spec string) (string, bool) {
 			return filepath.Dir(spec), true
 		}
 	}
-	for _, p := range []string{"tcp:", "tcp4:", "tcp6:", "udp:", "udp4:", "udp6:", "unix:"} {
+	for _, p := range []string{"tcp:", "tcp4:", "tcp6:", "udp:", "udp4:", "udp6:", "unix:", "netlink:"} {
 		if strings.HasPrefix(spec, p) {
 			return "", false
 		}

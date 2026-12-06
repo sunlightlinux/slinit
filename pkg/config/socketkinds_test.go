@@ -83,3 +83,82 @@ func TestSocketListenFormsLoad(t *testing.T) {
 		}
 	}
 }
+
+// ListenNetlink= and ListenSpecial= are carried as netlink: and special:
+// (special-rw: with Writable=yes, which may come after the listener and
+// is the unit's own), with the socket options that apply to them.
+func TestSystemdSocketNetlinkSpecial(t *testing.T) {
+	dir := t.TempDir()
+	writeUnit(t, dir, "foo.socket", "[Socket]\nListenNetlink=kobject-uevent 1\nListenSpecial=/dev/rfkill\nReceiveBuffer=128M\nPassCredentials=yes\nWritable=yes\n")
+	writeUnit(t, dir, "other.socket", "[Socket]\nListenSpecial=/dev/other\nListenNetlink=15\n")
+	desc, warns := sockConvert(t, dir, "[Service]\nExecStart=/usr/bin/foo\nSockets=foo.socket other.socket\n")
+	want := []string{"netlink:kobject-uevent 1", "special-rw:/dev/rfkill", "special:/dev/other", "netlink:15"}
+	if !slices.Equal(desc.SocketPaths, want) {
+		t.Errorf("socket-listen %q, want %q", desc.SocketPaths, want)
+	}
+	o := desc.SocketOpts
+	if !o.PassCredentials || o.ReceiveBuffer != 128<<20 {
+		t.Errorf("socket options %+v, want PassCredentials and a 128M receive buffer", o)
+	}
+	for _, w := range warns {
+		if strings.Contains(w.Msg, "left out") || strings.Contains(w.Msg, "Writable") {
+			t.Errorf("warned: %s", w.Msg)
+		}
+	}
+
+	// What systemd would refuse is left out with a warning, the rest kept.
+	dir = t.TempDir()
+	writeUnit(t, dir, "foo.socket", "[Socket]\nListenNetlink=bogus\nListenNetlink=route 1 2\nListenSpecial=dev/x\n"+
+		"ListenNetlink=audit -1\nListenSpecial=/dev/ok\n")
+	desc, warns = sockConvert(t, dir, sockSvc)
+	if !slices.Equal(desc.SocketPaths, []string{"special:/dev/ok"}) {
+		t.Errorf("socket-listen %q, want only special:/dev/ok", desc.SocketPaths)
+	}
+	for _, w := range []string{"ListenNetlink=bogus left out", "ListenNetlink=route 1 2 left out", "ListenSpecial=dev/x left out",
+		"ListenNetlink=audit -1 left out"} {
+		if !sockWarned(warns, w) {
+			t.Errorf("no warning containing %q: %v", w, warns)
+		}
+	}
+
+	// Accept=yes with either is a unit systemd refuses: not read.
+	dir = t.TempDir()
+	writeUnit(t, dir, "foo.socket", "[Socket]\nListenStream=/run/s\nListenSpecial=/dev/x\nAccept=yes\n")
+	tmpl := writeUnit(t, dir, "foo@.service", sockSvc)
+	cfg, warns, err := ConvertSystemdAcceptUnitIn(tmpl, "foo", []string{dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf strings.Builder
+	EmitSlinitFile(&buf, cfg)
+	if strings.Contains(buf.String(), "socket-") || !sockWarned(warns, "special:/dev/x, which does not accept") {
+		t.Errorf("Accept=yes with a special file was read:\n%s\n%v", buf.String(), warns)
+	}
+}
+
+// The loader checks the netlink: and special: forms and refuses
+// socket-accept with them: neither accepts a connection.
+func TestSocketListenNetlinkSpecialLoad(t *testing.T) {
+	hdr := "type = process\ncommand = /bin/true\n"
+	for _, tc := range []struct {
+		src, errs string
+	}{
+		{"socket-listen = netlink:kobject-uevent 1\nsocket-listen += special:/dev/rfkill\nsocket-listen += special-rw:/dev/rfkill\n", ""},
+		{"socket-listen = netlink:nosuch\n", "netlink"},
+		{"socket-listen = netlink:route x\n", "group"},
+		{"socket-listen = special:dev/rfkill\n", "absolute"},
+		{"socket-listen = netlink:route\nsocket-accept = yes\n", "socket-accept cannot be used"},
+		{"socket-listen = special:/dev/rfkill\nsocket-accept = yes\n", "socket-accept cannot be used"},
+	} {
+		dir := t.TempDir()
+		writeServiceFile(t, dir, "k", hdr+tc.src)
+		dl := NewDirLoader(service.NewServiceSet(&testReloadLogger{}), []string{dir})
+		_, err := dl.LoadService("k")
+		switch {
+		case tc.errs == "" && err != nil:
+			t.Errorf("%q: %v", tc.src, err)
+		case tc.errs != "" && (err == nil || !strings.Contains(err.Error(), tc.errs)):
+			t.Errorf("%q: error %v, want one containing %q", tc.src, err, tc.errs)
+		}
+	}
+}

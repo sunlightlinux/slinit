@@ -100,6 +100,10 @@ func socketKind(listen string) string {
 		return "SequentialPacket (Unix)"
 	case strings.HasPrefix(listen, "fifo:"):
 		return "FIFO"
+	case strings.HasPrefix(listen, "netlink:"):
+		return "Netlink"
+	case strings.HasPrefix(listen, "special:"), strings.HasPrefix(listen, "special-rw:"):
+		return "Special"
 	default:
 		return "Stream (Unix)"
 	}
