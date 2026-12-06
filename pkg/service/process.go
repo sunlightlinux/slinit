@@ -1336,6 +1336,7 @@ func (s *ProcessService) watchdogActLocked() {
 
 	s.stopReason = ReasonTerminated
 	s.forceStop = true
+	s.markFailedBySlinit()
 
 	// systemd WatchdogSignal= — route through the standard stop path
 	// but with the operator-picked signal (default SIGABRT — that's
@@ -1374,6 +1375,7 @@ func (s *ProcessService) fireHealthCheckStop(pid int) {
 
 	s.stopReason = ReasonTerminated
 	s.forceStop = true
+	s.markFailedBySlinit()
 
 	withRestart := false
 	switch s.autoRestartThisRun() {
@@ -2716,6 +2718,7 @@ func (s *ProcessService) execStopCommand() bool {
 	}
 
 	s.stopPID = pid
+	s.stopCmdKilled = false
 	s.services.logger.Info("Service '%s': stop-command started (pid %d)", s.serviceName, pid)
 
 	// Monitor stop-command in a goroutine.
@@ -2749,6 +2752,7 @@ func (s *ProcessService) execStopCommand() bool {
 			timedOut = true
 			s.services.queueMu.Lock()
 			pid := s.stopPID
+			s.markFailedBySlinit()
 			s.services.queueMu.Unlock()
 			if pid > 0 {
 				s.services.logger.Error(
@@ -2764,6 +2768,9 @@ func (s *ProcessService) execStopCommand() bool {
 
 		s.services.queueMu.Lock()
 		s.stopPID = 0
+		// The stop-timeout escalation (handleTimerExpired) killed it.
+		killed := s.stopCmdKilled
+		s.stopCmdKilled = false
 		mainGone := s.mainGoneDuringStop
 		mainPID := s.pid
 		mainTarget := s.mainTarget()
@@ -2782,8 +2789,8 @@ func (s *ProcessService) execStopCommand() bool {
 		s.services.queueMu.Unlock()
 
 		// success-exit-status covers the stop-command, as systemd's
-		// covers ExecStop=; one the stop-timeout killed failed.
-		if !timedOut && success.CleanChild(exit) {
+		// covers ExecStop=; one a stop-timeout killed failed.
+		if !timedOut && !killed && success.CleanChild(exit) {
 			s.services.logger.Info("Service '%s': stop-command completed successfully",
 				s.serviceName)
 		} else {
@@ -4506,6 +4513,7 @@ func (s *ProcessService) handleTimerExpired(timer *time.Timer) {
 				return
 			}
 			s.stopReason = ReasonTimedOut
+			s.markFailedBySlinit()
 			// STOPPING, and wait for the process to go (dinit's
 			// start_timed_out).
 			s.stopInterruptedStart()
@@ -4514,6 +4522,10 @@ func (s *ProcessService) handleTimerExpired(timer *time.Timer) {
 		}
 
 	case timerStopTimeout:
+		// A stop that overran its timeout failed, as systemd's
+		// SERVICE_FAILURE_TIMEOUT: whatever the process or the
+		// stop-command does on the signal below, the run is not clean.
+		s.markFailedBySlinit()
 		// systemd TimeoutStopFailureMode= — if the operator picked
 		// abort or kill, honour that instead of the historical
 		// SIGABRT-then-SIGKILL cascade. Zero-value (terminate) falls
@@ -4574,6 +4586,7 @@ func (s *ProcessService) handleTimerExpired(timer *time.Timer) {
 		if s.stopPID > 0 {
 			s.services.logger.Error("Service '%s': killing stop-command (pid %d)",
 				s.serviceName, s.stopPID)
+			s.stopCmdKilled = true
 			process.SignalProcess(s.stopPID, syscall.SIGKILL, false)
 		}
 
@@ -4596,6 +4609,7 @@ func (s *ProcessService) handleTimerExpired(timer *time.Timer) {
 			s.killCgroupTree(finalSig)
 		}
 		if s.stopPID > 0 {
+			s.stopCmdKilled = true
 			process.SignalProcess(s.stopPID, syscall.SIGKILL, false)
 		}
 	}

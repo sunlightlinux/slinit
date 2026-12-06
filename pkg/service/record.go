@@ -162,6 +162,16 @@ type ServiceRecord struct {
 	// success-exit-status: exit codes and signals that count as a clean
 	// exit, as exit code 0 does, wherever slinit asks (IsCleanExit).
 	successExit SuccessExitStatus
+	// failedBySlinit: slinit itself judged this run failed and signalled
+	// the process for it (watchdog, health check, runtime-max-sec,
+	// managed-oom, a stop that overran its timeout). That verdict wins
+	// over the exit status, as systemd's result does: a clean exit never
+	// overwrites a failure result already set. Cleared at each start.
+	failedBySlinit bool
+	// stopCmdKilled: a stop-timeout escalation killed the stop-command
+	// (handleTimerExpired), so its exit is a failure whatever its status.
+	// Set and read under queueMu; cleared as each stop-command starts.
+	stopCmdKilled bool
 
 	// failure-conditions: when a stop after starting counts as failed.
 	failureConditions FailureConditions
@@ -1468,6 +1478,7 @@ func (sr *ServiceRecord) armRuntimeMaxTimer() {
 		}
 		rec.stopReason = ReasonTimedOut
 		rec.forceStop = true
+		rec.markFailedBySlinit()
 		rec.doStop(withRestart)
 		set.processQueuesLocked()
 	})
@@ -1560,6 +1571,7 @@ func (sr *ServiceRecord) armJobTimer(d time.Duration, what string) {
 		rec.jobTimeoutActed = fire
 		rec.stopReason = ReasonTimedOut
 		rec.startFailed = true
+		rec.markFailedBySlinit()
 		rec.UnrecoverableStop()
 		set.processQueuesLocked()
 		if fire {
@@ -1611,7 +1623,7 @@ func (sr *ServiceRecord) stoppedAs() int {
 	// surfaced (signal/non-zero exit/timeout) — anything other than a
 	// clean operator-issued stop or a clean post-run finish.
 	exitStatus := sr.self.GetExitStatus()
-	cleanFinish := sr.stopReason == ReasonTerminated && sr.IsCleanExit(exitStatus)
+	cleanFinish := sr.stopReason == ReasonTerminated && sr.cleanEnd(exitStatus)
 	if sr.startFailed ||
 		sr.stopReason == ReasonFailed ||
 		sr.stopReason == ReasonExecFailed ||
@@ -1652,6 +1664,9 @@ func (sr *ServiceRecord) processEndIsFailure(es ExitStatus, legacy bool) bool {
 // and never a clean exit (IsCleanExit), which a status listed in
 // success-exit-status is.
 func (sr *ServiceRecord) restartableFailure(es ExitStatus) bool {
+	if sr.failedBySlinit {
+		return true
+	}
 	if sr.IsCleanExit(es) {
 		return false
 	}
@@ -1703,7 +1718,7 @@ func (sr *ServiceRecord) IsFailed() bool {
 		return true
 	case ReasonTerminated:
 		es := sr.self.GetExitStatus()
-		return sr.processEndIsFailure(es, !sr.IsCleanExit(es))
+		return sr.processEndIsFailure(es, !sr.cleanEnd(es))
 	}
 	return false
 }
@@ -2069,6 +2084,17 @@ func (sr *ServiceRecord) isCleanChildExit(exit process.ChildExit) bool {
 	return sr.successExit.CleanChild(exit)
 }
 
+// cleanEnd is IsCleanExit for the end of the run: false once slinit
+// itself has judged the run failed (failedBySlinit), whatever the status
+// the process left in answer to the signal slinit sent it.
+func (sr *ServiceRecord) cleanEnd(es ExitStatus) bool {
+	return !sr.failedBySlinit && sr.IsCleanExit(es)
+}
+
+// markFailedBySlinit records slinit's own failure verdict on the run in
+// progress (failedBySlinit). Caller holds queueMu.
+func (sr *ServiceRecord) markFailedBySlinit() { sr.failedBySlinit = true }
+
 func (sr *ServiceRecord) SetChainTo(name string)   { sr.chainTo = name }
 func (sr *ServiceRecord) SetPartOf(names []string) { sr.partOf = names }
 func (sr *ServiceRecord) PartOf() []string         { return sr.partOf }
@@ -2405,6 +2431,7 @@ func (sr *ServiceRecord) GetFailureConditions() FailureConditions { return sr.fa
 // `systemctl reset-failed`. No-op on a service that isn't marked failed.
 func (sr *ServiceRecord) ResetFailed() {
 	sr.startFailed = false
+	sr.failedBySlinit = false
 	sr.backoffRestarts = 0
 	// IsFailed also reads the stop reason, which a failed start or a
 	// failing exit leaves at Failed/ExecFailed/TimedOut/Terminated.
@@ -4307,6 +4334,7 @@ func (sr *ServiceRecord) initiateStart() {
 	sr.stopRestartAsked = false
 	sr.stopUnexpected = false
 	sr.startFailed = false
+	sr.failedBySlinit = false
 	sr.startGen.Add(1)
 	// Clear the per-session Started()-emitted flag so the next
 	// successful start emits its own boot-console line.
@@ -4826,7 +4854,7 @@ func (sr *ServiceRecord) Stopped() {
 			case "on-success":
 				es := sr.self.GetExitStatus()
 				keep = sr.stopReason == ReasonNormal ||
-					(sr.stopReason == ReasonTerminated && sr.IsCleanExit(es))
+					(sr.stopReason == ReasonTerminated && sr.cleanEnd(es))
 			}
 		}
 		if !keep {
@@ -4954,7 +4982,7 @@ func (sr *ServiceRecord) Stopped() {
 		// Chain to next service if applicable
 		if sr.chainTo != "" && !sr.services.IsShuttingDown() {
 			shouldChain := sr.Flags.AlwaysChain ||
-				(sr.stopReason.DidFinish() && sr.IsCleanExit(sr.self.GetExitStatus()) && !willRestart)
+				(sr.stopReason.DidFinish() && sr.cleanEnd(sr.self.GetExitStatus()) && !willRestart)
 			if shouldChain {
 				chainSvc, err := sr.services.LoadService(sr.chainTo)
 				if err != nil {
@@ -5185,7 +5213,7 @@ func (sr *ServiceRecord) doStop(withRestart bool) {
 				// the cycle ends rather than looping on an unknown.
 				// A status success-exit-status lists is a clean exit
 				// too, a signal included: the operator said so.
-				if sr.IsCleanExit(exitStatus) {
+				if sr.cleanEnd(exitStatus) {
 					wantedRestart = true
 					forRestart = sr.checkRestartOnce()
 					sr.inAutoRestart = forRestart

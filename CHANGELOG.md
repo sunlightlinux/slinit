@@ -498,6 +498,30 @@ verified with `git tag -v`.
 
 ### Fixed
 
+- **A run slinit itself judged failed stays failed, whatever the process
+  exits with.** When the watchdog expired, a health check failed, the
+  managed-oom monitor killed the service, or a stop overran
+  `stop-timeout`, the verdict was still read from the exit status the
+  process left in answer to slinit's signal. A service that traps
+  `SIGTERM` and exits 0 (or with a status `success-exit-status` lists)
+  after `watchdog-signal = SIGTERM` or a failed health check was a clean
+  finish: `success-action` fired instead of `failure-action`,
+  `is-failed` said no, `chain-to` followed it, and `restart = on-failure`
+  did not bring it back (outside the watchdog's and health check's own
+  restart decision). The run now counts as failed, as
+  `slinit-service(5)` says ("stopped as having failed") and as systemd
+  keeps `SERVICE_FAILURE_WATCHDOG`, `_TIMEOUT` and `_OOM_KILL` once set;
+  the next start begins clean. A signal the operator sends
+  (`slinitctl signal`, `kill`) is not a verdict: the exit it causes is
+  judged as before. `runtime-max-sec`, a start timeout and
+  `job-timeout-sec` already counted as failures and still do. A
+  stop-command killed by the stop-timeout escalation is logged as failed
+  even when its signal is listed (it was only when its own timer killed
+  it). Compat: such a stop after a watchdog expiry or failed health check
+  that ended with `SIGTERM` now also counts as a failure for
+  `dependency-fails` dependents, where `SIGTERM` was taken as an
+  administrative stop.
+
 - **`slinitctl is-enabled` named one directory of the several it
   searched.** For a service it found nowhere it said `service 'web' not
   found in /usr/local/lib/slinit.d/user`, the last directory only, which

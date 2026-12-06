@@ -1057,6 +1057,16 @@ error. Repeat the line for several targets.
     listed status has started, and a **bgprocess** launcher has
     launched its daemon.
 
+    The list judges how the process ended, not why: a run slinit itself
+    ended as failed (**watchdog-timeout**, a failed health check,
+    **runtime-max-sec**, a start timeout, the managed-oom monitor, a
+    stop that overran **stop-timeout**) stays failed whatever the
+    process exits with in answer to slinit's signal, exit code 0
+    included, as systemd keeps the result it set. A stop-command a
+    stop-timeout killed has failed too. A signal sent with **slinitctl
+    signal** or **kill** is not slinit's verdict, and the exit it causes
+    is judged by the list.
+
     As in systemd, the list covers the commands that run beside the
     main process as well: **pre-start-command** (a listed status does
     not fail the start), **post-start-command**, **stop-command**,

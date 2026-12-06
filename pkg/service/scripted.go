@@ -481,6 +481,7 @@ func (s *ScriptedService) BringDown() {
 	}
 
 	s.stopPID = pid
+	s.stopCmdKilled = false
 	s.publishPID()
 	s.stopHandle = process.ProcessHandle{PID: pid, ExitCh: exitCh}
 
@@ -718,8 +719,10 @@ func (s *ScriptedService) handleStopExit(exit process.ChildExit) {
 	s.stopHandle.Clear()
 	s.cancelTimer()
 	s.recordExit(exit)
+	killed := s.stopCmdKilled
+	s.stopCmdKilled = false
 
-	if !s.isCleanChildExit(exit) {
+	if killed || !s.isCleanChildExit(exit) {
 		// Decode the raw wait(2) status word into the operator-visible
 		// form. Without this the log line reads "status: 1280" instead
 		// of "exit code 5" (1280 = 5<<8, i.e. exit_status=5 signal=0),
@@ -753,6 +756,7 @@ func (s *ScriptedService) handleTimerExpired(timer *time.Timer) {
 	case scriptedTimerStartTimeout:
 		s.stopReason = ReasonTimedOut
 		s.startTimedOut = true
+		s.markFailedBySlinit()
 		if s.startPID <= 0 {
 			s.failedToStart(false, true)
 			s.services.processQueuesLocked()
@@ -778,9 +782,11 @@ func (s *ScriptedService) handleTimerExpired(timer *time.Timer) {
 		s.services.processQueuesLocked()
 
 	case scriptedTimerStopTimeout:
+		s.markFailedBySlinit()
 		if s.stopPID > 0 {
 			s.services.logger.Error("Service '%s': stop command timeout, sending SIGKILL",
 				s.serviceName)
+			s.stopCmdKilled = true
 			process.SignalProcess(s.stopPID, 9, false) // SIGKILL
 		} else if s.startPID > 0 {
 			// Still the start command: an interrupted start it ignored.

@@ -702,6 +702,7 @@ func (s *BGProcessService) execStopCommand() bool {
 	}
 
 	s.stopPID = pid
+	s.stopCmdKilled = false
 	s.services.logger.Info("Service '%s': stop-command started (pid %d)", s.serviceName, pid)
 
 	// The daemon this stop is for. When the stop-command finishes, only
@@ -735,6 +736,9 @@ func (s *BGProcessService) execStopCommand() bool {
 		case exit = <-exitCh:
 		case <-timeoutCh:
 			timedOut = true
+			s.services.queueMu.Lock()
+			s.markFailedBySlinit()
+			s.services.queueMu.Unlock()
 			s.services.logger.Error(
 				"Service '%s': stop-command exceeded stop-timeout, killing (pid %d)",
 				s.serviceName, pid)
@@ -744,8 +748,12 @@ func (s *BGProcessService) execStopCommand() bool {
 		process.KillProcessGroup(exit.PID)
 
 		s.services.queueMu.Lock()
+		killed := false
 		if s.stopPID == pid {
 			s.stopPID = 0
+			// The stop-timeout escalation killed it.
+			killed = s.stopCmdKilled
+			s.stopCmdKilled = false
 		}
 		success := s.SuccessExit()
 		daemonGone := s.daemonGoneDuringStop
@@ -769,7 +777,7 @@ func (s *BGProcessService) execStopCommand() bool {
 
 		// success-exit-status covers the stop-command (ExecStop=); one
 		// the stop-timeout killed failed.
-		if !timedOut && success.CleanChild(exit) {
+		if !timedOut && !killed && success.CleanChild(exit) {
 			s.services.logger.Info("Service '%s': stop-command completed successfully",
 				s.serviceName)
 			// Stop-command succeeded — now send term signal to daemon process
@@ -1777,12 +1785,16 @@ func (s *BGProcessService) handleTimerExpired(timer *time.Timer) {
 				s.serviceName)
 			process.SignalProcess(pid, syscall.SIGINT, false)
 			s.stopReason = ReasonTimedOut
+			s.markFailedBySlinit()
 			s.stopInterruptedStart()
 			s.failedToStart(false, false)
 			s.services.processQueuesLocked()
 		}
 
 	case bgTimerStopTimeout:
+		// A stop that overran its timeout failed (systemd's
+		// SERVICE_FAILURE_TIMEOUT), whatever the daemon does on SIGKILL.
+		s.markFailedBySlinit()
 		pid := s.daemonPID
 		if pid <= 0 {
 			// Still the launcher: an interrupted start it ignored.
@@ -1808,6 +1820,7 @@ func (s *BGProcessService) handleTimerExpired(timer *time.Timer) {
 		if s.stopPID > 0 {
 			s.services.logger.Error("Service '%s': killing stop-command (pid %d)",
 				s.serviceName, s.stopPID)
+			s.stopCmdKilled = true
 			process.SignalProcess(s.stopPID, syscall.SIGKILL, false)
 		}
 	}
