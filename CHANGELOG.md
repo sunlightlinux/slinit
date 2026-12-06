@@ -408,7 +408,11 @@ verified with `git tag -v`.
   which reached the whole cgroup under `mixed`, goes to the main process
   alone too (`kill-all-on-stop` and `control-group` still send it to the
   cgroup). A service without `kill-mode` is unchanged, and
-  `slinitctl show` still says `KillMode=process` for it.
+  `slinitctl show` still says `KillMode=process` for it. With either
+  value and a cgroup of the service's own, a start that finds processes
+  still in it warns, `left-over process PID (COMM) in control group while
+  starting`, five at most, as systemd's `unit_warn_leftover_processes`
+  does; nothing is killed.
   `slinit-systemd-convert` drops its note that `KillMode=process` signals
   the group, and notes instead that slinit acts on `kill-mode` for
   `type = process` only. Compat: a service with `kill-mode = process`

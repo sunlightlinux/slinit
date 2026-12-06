@@ -1327,6 +1327,12 @@ error. Repeat the line for several targets.
       channel; the stop-timeout still fires to escalate (systemd's
       *KillMode=none* sends nothing at all, the final kill included).
 
+    With *process* or *mixed* and a cgroup of the service's own
+    (**cgroup** or **slice**), a start that finds processes still in it
+    logs a warning for each, *left-over process PID (COMM) in control
+    group while starting*, five at most and then a count, as systemd
+    does (since 4.15.0). Nothing is killed; the start goes on.
+
 **final-kill-signal**=*SIGNAL*
 :   Signal used at the final escalation stage (default *SIGKILL*).
 
