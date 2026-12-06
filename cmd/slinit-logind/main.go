@@ -933,17 +933,21 @@ func (m *manager) Inhibit(sender dbus.Sender, msg dbus.Message, what, who, why, 
 					[]any{"Delay inhibitors only supported for shutdown and sleep"})
 			}
 		}
-		m.mu.RLock()
-		busy := m.preparingForShutdown || m.sleeping
-		m.mu.RUnlock()
-		if busy {
-			return -1, dbus.NewError("org.freedesktop.login1.OperationInProgress",
-				[]any{"The operation inhibition has been requested for is already running"})
+		if err := m.inhibitDelayBusy(); err != nil {
+			return -1, err
 		}
 	}
 	interactive := msg.Flags&dbus.FlagAllowInteractiveAuthorization != 0
 	if err := m.mayInhibit(sender, what, mode, interactive); err != nil {
 		return -1, err
+	}
+	// polkitd may have taken its time (up to its 25 s bound): the
+	// operation may have begun meanwhile. systemd re-runs method_inhibit
+	// from the top on polkit's reply, so checks again too.
+	if mode == "delay" {
+		if err := m.inhibitDelayBusy(); err != nil {
+			return -1, err
+		}
 	}
 	var uid, pid uint32
 	if p, err := m.callerPID(string(sender)); err == nil {
@@ -975,6 +979,19 @@ func (m *manager) Inhibit(sender dbus.Sender, msg dbus.Message, what, who, why, 
 			in.ID, in.What, in.Mode, in.Who, in.Why, in.UID, in.PID)
 	}
 	return fd, nil
+}
+
+// inhibitDelayBusy refuses a delay lock while shutdown or sleep, what
+// it would delay, is already under way, as systemd does.
+func (m *manager) inhibitDelayBusy() *dbus.Error {
+	m.mu.RLock()
+	busy := m.preparingForShutdown || m.sleeping
+	m.mu.RUnlock()
+	if busy {
+		return dbus.NewError("org.freedesktop.login1.OperationInProgress",
+			[]any{"The operation inhibition has been requested for is already running"})
+	}
+	return nil
 }
 
 // buttonCfg returns the button configuration for the property getters.

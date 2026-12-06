@@ -300,3 +300,37 @@ func TestInhibitWithoutClassRefused(t *testing.T) {
 		t.Errorf("polkitd asked %v", f.asked)
 	}
 }
+
+// A delay lock is not taken while shutdown or sleep is under way, and
+// polkitd may take up to 25 s to answer: the check is made again once it
+// has, as systemd re-runs method_inhibit from the top on polkit's reply.
+func TestInhibitDelayRecheckedAfterPolkit(t *testing.T) {
+	for _, state := range []string{"shutdown", "sleep"} {
+		w := newPowerWorld(t, 2)
+		w.session(SessionRecord{ID: "c2", UserID: 1000, SeatID: "seat0", VTNr: 2, TTY: "tty2"})
+		desk := w.caller(":1.desk", 1000, 4242, "c2")
+		asking, answer := make(chan struct{}), make(chan struct{})
+		w.polkitd(func(string) (bool, bool, error) {
+			close(asking)
+			<-answer
+			return true, false, nil
+		})
+		done := make(chan *dbus.Error)
+		go func() {
+			_, err := w.m.Inhibit(desk, dbus.Message{}, state, "w", "y", "delay")
+			done <- err
+		}()
+		<-asking
+		w.m.mu.Lock()
+		if state == "shutdown" {
+			w.m.preparingForShutdown = true
+		} else {
+			w.m.sleeping = true
+		}
+		w.m.mu.Unlock()
+		close(answer)
+		if err := <-done; err == nil || err.Name != "org.freedesktop.login1.OperationInProgress" {
+			t.Errorf("%s began while polkitd was asked: %v, want OperationInProgress", state, err)
+		}
+	}
+}
