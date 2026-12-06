@@ -57,6 +57,9 @@ Arguments that are not options are matches, as in **journalctl**(1)
     must all hold; several on the same field are alternatives:
     **_PID=1 _PID=2 _COMM=sshd** is (_PID 1 or 2) and _COMM sshd.
 
+**--**
+:   Ends the options: every argument after it is a match.
+
 **+**
 :   Between matches: an entry passes if it passes the matches on
     either side. **_TRANSPORT=kernel + _UID=1000**.
@@ -98,7 +101,8 @@ value of at most 256 KiB; the server refuses a request beyond those.
 
 **-n**, **--lines=**\ *N*
 :   Show only the last *N* matching events. **0**, the default, shows
-    all of them.
+    all of them. Without *N* (at the end, or followed by a match), 10,
+    as journalctl (since 4.15.0).
 
 **--no-tail**
 :   Accepted for parity; every match is already shown unless **-n**
@@ -164,7 +168,9 @@ value of at most 256 KiB; the server refuses a request beyond those.
     **--file**, **--directory** or **--image**, the empty argument and
     **0** are the newest boot in the files and **-N** counts back from
     it. **+N** (systemd's count forward from the oldest boot) is
-    refused.
+    refused. A match after **-b** is not taken as its *ID*
+    (since 4.15.0): **-b _PID=1** is the current boot and a match, as in
+    journalctl.
 
 **--this-boot**
 :   The same as **-b 0**: the current boot on the live path, the

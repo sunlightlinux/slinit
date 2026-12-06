@@ -257,8 +257,12 @@ func parseArgs(args []string) (options, error) {
 			return opts, nil
 
 		case a == "-n" || a == "--lines":
-			if len(args) < 2 {
-				return opts, fmt.Errorf("%s requires an argument", a)
+			// journalctl's -n takes the next word only when it is a
+			// count; with none, or with the matches next, it is 10.
+			if len(args) < 2 || startsMatches(args[1]) {
+				opts.limit = 10
+				args = args[1:]
+				break
 			}
 			n, err := strconv.Atoi(args[1])
 			if err != nil || n < 0 {
@@ -946,6 +950,11 @@ func parseArgs(args []string) (options, error) {
 			opts.matchArgs = append(opts.matchArgs, a)
 			args = args[1:]
 
+		case a == "--":
+			// The end of the options: the rest are matches.
+			opts.matchArgs = append(opts.matchArgs, args[1:]...)
+			args = nil
+
 		default:
 			return opts, fmt.Errorf("unknown argument %q (try -h)", a)
 		}
@@ -981,6 +990,14 @@ func parseMatches(opts options) ([][]string, error) {
 		terms = append(terms, pt...)
 	}
 	return journal.ParseMatchArgs(terms)
+}
+
+// startsMatches reports whether s is a match argument: FIELD=VALUE,
+// "+" or an absolute path. An option with an optional argument (-b,
+// -n) leaves such a word to the matches, as journalctl's peek does:
+// its parse_id_descriptor and parse_lines accept none of them.
+func startsMatches(s string) bool {
+	return s == "+" || filepath.IsAbs(s) || journal.IsMatchTerm(s)
 }
 
 // commLen is the kernel's TASK_COMM_LEN less its NUL: the longest _COMM.
@@ -3322,9 +3339,11 @@ func verifyBootID(conn net.Conn, want string) error {
 //   - anything that doesn't start with '-' (positive index or hex ID)
 //   - "-N" where N is all digits (relative boot index)
 //
-// Rejects other "-…" tokens which are always flags.
+// Rejects other "-…" tokens which are always flags, and a match
+// argument (startsMatches), which journalctl's parse_id_descriptor
+// never accepts: -b _PID=1 is the current boot and a match.
 func looksLikeBootSpec(s string) bool {
-	if s == "" {
+	if s == "" || startsMatches(s) {
 		return false
 	}
 	if !strings.HasPrefix(s, "-") {

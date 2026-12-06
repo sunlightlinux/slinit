@@ -190,6 +190,14 @@ func checkMatchTerm(term string) error {
 	return nil
 }
 
+// IsMatchTerm reports whether s has the form of a FIELD=VALUE match,
+// bounds aside: what a CLI peeking for an option's optional argument
+// must leave to the matches.
+func IsMatchTerm(s string) bool {
+	name, _, ok := strings.Cut(s, "=")
+	return ok && validMatchName(name)
+}
+
 func validMatchName(name string) bool {
 	if name == "" || strings.HasPrefix(name, "__") {
 		return false
