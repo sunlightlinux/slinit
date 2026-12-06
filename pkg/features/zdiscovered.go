@@ -412,6 +412,7 @@ var BuiltinDirectives = []string{
 	"start-on-mount",
 	"start-on-path-changed",
 	"start-on-path-exists",
+	"start-on-path-make-directory",
 	"start-on-path-modified",
 	"start-on-timezone-change",
 	"start-on-unit-active-sec",

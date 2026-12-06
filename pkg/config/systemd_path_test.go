@@ -23,6 +23,7 @@ func TestSystemdPathRead(t *testing.T) {
 		watch                   string
 		more                    []service.StartOnPathSpec // paths after the first
 		manual                  bool
+		mkdir                   uint32 // start-on-path-make-directory's mode, 0 for none
 		warn                    []string
 		noWarn                  []string
 	}{
@@ -47,11 +48,28 @@ func TestSystemdPathRead(t *testing.T) {
 			noWarn: []string{"not carried", "one path"},
 		},
 		{
-			name: "MakeDirectory names every path it would create",
-			path: "[Path]\nPathExists=/run/e\nDirectoryNotEmpty=/run/q\nPathChanged=/run/c\nMakeDirectory=yes\n",
+			name:    "MakeDirectory creates every path but a PathExists= one",
+			path:    "[Path]\nPathExists=/run/e\nDirectoryNotEmpty=/run/q\nPathChanged=/run/c\nMakeDirectory=yes\n",
+			trigger: 1, watch: "/run/e", manual: true, mkdir: 0o755,
+			more:   []service.StartOnPathSpec{{Path: "/run/q", Trigger: 4}, {Path: "/run/c", Trigger: 2}},
+			noWarn: []string{"MakeDirectory= not carried"},
+		},
+		{
+			name:    "MakeDirectory with only PathExists= creates nothing",
+			path:    "[Path]\nPathExists=/run/e\nMakeDirectory=yes\nDirectoryMode=0700\n",
 			trigger: 1, watch: "/run/e", manual: true,
-			more: []service.StartOnPathSpec{{Path: "/run/q", Trigger: 4}, {Path: "/run/c", Trigger: 2}},
-			warn: []string{"does not create /run/q, /run/c, and waits"},
+		},
+		{
+			name: "DirectoryMode without MakeDirectory", path: "[Path]\nPathChanged=/run/c\nDirectoryMode=0700\n",
+			trigger: 2, watch: "/run/c", manual: true,
+		},
+		{
+			name: "MakeDirectory=no after yes", path: "[Path]\nPathChanged=/run/c\nMakeDirectory=yes\nMakeDirectory=no\n",
+			trigger: 2, watch: "/run/c", manual: true,
+		},
+		{
+			name: "a DirectoryMode that is no mode", path: "[Path]\nPathChanged=/run/c\nMakeDirectory=yes\nDirectoryMode=rwx\n",
+			trigger: 2, watch: "/run/c", manual: true, mkdir: 0o755, warn: []string{"DirectoryMode=rwx is no octal mode"},
 		},
 		{
 			name:    "btrfsmaintenance-refresh: PathChanged",
@@ -65,8 +83,8 @@ func TestSystemdPathRead(t *testing.T) {
 		{
 			name:    "ask-password: DirectoryNotEmpty with MakeDirectory",
 			path:    "[Unit]\nDefaultDependencies=no\n[Path]\nDirectoryNotEmpty=/run/systemd/ask-password\nMakeDirectory=yes\nDirectoryMode=0700\n",
-			trigger: 4, watch: "/run/systemd/ask-password", manual: true,
-			warn: []string{"MakeDirectory= not carried"},
+			trigger: 4, watch: "/run/systemd/ask-password", manual: true, mkdir: 0o700,
+			noWarn: []string{"MakeDirectory= not carried"},
 		},
 		{
 			name: "specifier and an untidy path", path: "[Path]\nDirectoryNotEmpty=%t//foo/./spool/\n",
@@ -135,6 +153,9 @@ func TestSystemdPathRead(t *testing.T) {
 			if !slices.Equal(desc.StartOnPaths, want) || desc.ManualStart != tc.manual {
 				t.Errorf("paths %v manual %v, want %v %v (warns %v)",
 					desc.StartOnPaths, desc.ManualStart, want, tc.manual, warns)
+			}
+			if desc.StartOnPathMkdir != tc.mkdir {
+				t.Errorf("start-on-path-make-directory %o, want %o", desc.StartOnPathMkdir, tc.mkdir)
 			}
 			for _, w := range tc.warn {
 				if !sockWarned(warns, w) {

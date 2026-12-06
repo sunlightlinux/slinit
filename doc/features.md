@@ -321,6 +321,7 @@ a `slinit` row with a TODO note as "unclassified", not as "invented here".
 | `start-on-directory-not-empty` | slinit | service-config | TODO: annotate provenance (auto-placeholder from discover.go) |
 | `start-on-path-changed` | slinit | service-config | TODO: annotate provenance (auto-placeholder from discover.go) |
 | `start-on-path-exists` | slinit | service-config | TODO: annotate provenance (auto-placeholder from discover.go) |
+| `start-on-path-make-directory` | systemd | lifecycle | create the watched directories first, with a mode (a path unit's MakeDirectory= and DirectoryMode=) |
 | `start-on-path-modified` | slinit | service-config | TODO: annotate provenance (auto-placeholder from discover.go) |
 | `state-directory` | slinit | service-config | TODO: annotate provenance (auto-placeholder from discover.go) |
 | `state-directory-accounting` | slinit | service-config | TODO: annotate provenance (auto-placeholder from discover.go) |

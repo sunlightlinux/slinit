@@ -693,9 +693,10 @@ reported). Every path the unit names is carried, the first of each
 kind with **=** and the rest with **+=**, and any one starts the
 service (*ca-certificates.path* names four; until 4.14.0 only the first
 was kept). Where slinit differs, it says so when the unit loads:
-**MakeDirectory=** is not carried, so a directory a path unit would
-create needs a *tmpfiles.d* line (until it is there, the path is
-waited for, as systemd waits for a path that does not exist yet).
+**MakeDirectory=** and **DirectoryMode=** become
+**start-on-path-make-directory**, which creates every watched
+directory but a **PathExists=** one (since 4.15.0; until then a
+*tmpfiles.d* line was needed, and the path was waited for).
 **DirectoryNotEmpty=** counts hidden files, which systemd ignores.
 
 A service's socket unit is read with it, though (since 4.1.0):

@@ -1439,6 +1439,11 @@ func main() {
 				return
 			}
 			name := svc.Name()
+			if mode := svc.Record().StartOnPathMkdir(); mode != 0 {
+				for _, err := range pathwatch.MakeDirectories(specs, os.FileMode(mode)) {
+					logger.Warn("Service '%s': start-on-path-make-directory: %v", name, err)
+				}
+			}
 			reg, err := pathWatcher.Register(name, specs, func(spec pathwatch.Spec) {
 				// The whole body goes on a goroutine, not just the
 				// start. pathwatch calls fire() -> fn() synchronously,

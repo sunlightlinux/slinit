@@ -678,6 +678,7 @@ func (dl *DirLoader) updateInPlace(svc service.Service, desc *ServiceDescription
 // on arm, so only a change goes through unload + load.
 func watchChanged(svc service.Service, desc *ServiceDescription) bool {
 	return !slices.Equal(svc.Record().StartOnPaths(), desc.StartOnPaths) ||
+		svc.Record().StartOnPathMkdir() != desc.StartOnPathMkdir ||
 		svc.Record().StartOnMount() != desc.StartOnMount
 }
 
@@ -2650,6 +2651,7 @@ func applyToService(svc service.Service, desc *ServiceDescription, scope *Manage
 	rec.SetOOMScoreAdj(desc.OOMScoreAdj)
 	rec.SetUmask(desc.Umask)
 	rec.SetStartOnPaths(desc.StartOnPaths)
+	rec.SetStartOnPathMkdir(desc.StartOnPathMkdir)
 	rec.SetAppArmor(desc.AppArmorLoad, desc.AppArmorSwitch)
 	rec.SetDebug(desc.Debug)
 	if dirs := resolveServiceDirs(desc, scope); len(dirs) > 0 {

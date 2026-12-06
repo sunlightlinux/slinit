@@ -3624,6 +3624,19 @@ a second service naming a path another one watched got no watch).
     is replaced by a directory. Hidden files count, where systemd's
     **DirectoryNotEmpty=** ignores them.
 
+**start-on-path-make-directory**=**yes**|**no**|*mode* (since 4.15.0)
+:   Creates the directories the **start-on-path-changed**,
+    **start-on-path-modified** and **start-on-directory-not-empty**
+    paths name, with their missing parents, when the service loads and
+    before they are watched, as systemd's **MakeDirectory=** does for a
+    path unit. **yes** makes them with mode 0755, which is systemd's
+    default **DirectoryMode=**; an octal *mode* (up to 7777) is that
+    mode, less the umask; **no**, the default, makes none. A
+    **start-on-path-exists** path is never made, and a directory that is
+    there keeps its mode. A path that cannot be made is logged and the
+    others are still made. **slinitctl show** reports it as
+    *MakeDirectory* and *DirectoryMode*.
+
 ## HEALTH CHECKS
 
 **healthcheck-command**=*program* [*args*...]

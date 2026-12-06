@@ -521,6 +521,10 @@ type ServiceDescription struct {
 	// directive is a list: "=" replaces that directive's paths, "+="
 	// adds one; the four mix.
 	StartOnPaths []service.StartOnPathSpec
+	// StartOnPathMkdir: the mode start-on-path-make-directory creates
+	// the watched directories with (MakeDirectory=, DirectoryMode=); 0
+	// creates none.
+	StartOnPathMkdir uint32
 	NoNewPrivs         bool
 	IOPrio             string // "class:level" e.g. "be:4", "idle"
 	CgroupPath         string // run-in-cgroup path
@@ -3873,6 +3877,21 @@ func applySetting(desc *ServiceDescription, setting, value string, op OperatorTy
 			desc.StartOnPaths = kept
 		}
 		desc.StartOnPaths = append(desc.StartOnPaths, service.StartOnPathSpec{Path: value, Trigger: trigger})
+
+	case "start-on-path-make-directory":
+		// yes is systemd's default mode, 0755; no creates nothing; an
+		// octal mode is DirectoryMode=.
+		v := strings.TrimSpace(value)
+		if b, err := parseBool(v); err == nil {
+			desc.StartOnPathMkdir = 0
+			if b {
+				desc.StartOnPathMkdir = 0o755
+			}
+		} else if m, err := strconv.ParseUint(v, 8, 32); err == nil && m <= 0o7777 {
+			desc.StartOnPathMkdir = uint32(m)
+		} else {
+			return fmt.Errorf("start-on-path-make-directory: want yes, no or an octal mode up to 7777 (%q)", value)
+		}
 
 	case "ioprio":
 		// A value the loader cannot read is warned about and left out,

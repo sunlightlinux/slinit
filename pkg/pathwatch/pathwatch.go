@@ -76,6 +76,24 @@ type Spec struct {
 	Trigger Trigger
 }
 
+// MakeDirectories creates the paths of specs, parents included, with
+// mode (less the umask), as systemd's MakeDirectory= does for the paths
+// of a path unit before it watches them: every one but a TriggerExists
+// path, which systemd leaves alone. A path that cannot be made is
+// reported and the rest still are.
+func MakeDirectories(specs []Spec, mode os.FileMode) []error {
+	var errs []error
+	for _, s := range specs {
+		if s.Trigger == TriggerExists {
+			continue
+		}
+		if err := os.MkdirAll(s.Path, mode); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errs
+}
+
 // Logger is the minimum interface pathwatch needs.
 type Logger interface {
 	Info(format string, args ...interface{})

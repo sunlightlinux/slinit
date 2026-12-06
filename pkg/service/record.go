@@ -463,6 +463,8 @@ type ServiceRecord struct {
 	// this record only carries the config-time values so an external
 	// watcher can read them.
 	startOnPaths []StartOnPathSpec
+	// startOnPathMkdir: start-on-path-make-directory's mode, 0 for none.
+	startOnPathMkdir uint32
 
 	// AppArmor confinement. appArmorLoad is an absolute path to a
 	// profile parsed (apparmor_parser -r) before the service starts;
@@ -3259,6 +3261,13 @@ func (sr *ServiceRecord) SetStartOnPath(path string, trigger int) {
 func (sr *ServiceRecord) SetStartOnPaths(specs []StartOnPathSpec) {
 	sr.startOnPaths = append([]StartOnPathSpec(nil), specs...)
 }
+
+// SetStartOnPathMkdir records start-on-path-make-directory's mode (0 for
+// none).
+func (sr *ServiceRecord) SetStartOnPathMkdir(mode uint32) { sr.startOnPathMkdir = mode }
+
+// StartOnPathMkdir returns it.
+func (sr *ServiceRecord) StartOnPathMkdir() uint32 { return sr.startOnPathMkdir }
 
 // StartOnPaths returns a copy of the path-activation stanzas.
 func (sr *ServiceRecord) StartOnPaths() []StartOnPathSpec {

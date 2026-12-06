@@ -23,8 +23,9 @@ import (
 // service stops, so a PathExists= whose file is still there starts it
 // again, under the same trigger limit (2 s / 200, systemd's default).
 // What differs is reported where it applies, and documented in
-// slinit.8: slinit has no globs, does not create directories
-// (MakeDirectory=), and counts hidden files in DirectoryNotEmpty=. Every
+// slinit.8: slinit has no globs, and counts hidden files in
+// DirectoryNotEmpty=. MakeDirectory= and DirectoryMode= are
+// start-on-path-make-directory. Every
 // path the unit names is carried, any one starting the service, and a
 // path that does not exist yet is waited for, as systemd does
 // (pkg/pathwatch).
@@ -64,7 +65,7 @@ func applySystemdPath(cfg *SystemdConfig, unitDirs []string) []SystemdWarning {
 	}
 	name := tu.name
 	var specs []sdPathSpec
-	makeDir := false
+	makeDir, dirMode := false, uint32(0o755) // systemd's default DirectoryMode=
 	limitNote := ""
 	for _, kv := range tu.keys {
 		key, val := kv[0], kv[1]
@@ -98,8 +99,10 @@ func applySystemdPath(cfg *SystemdConfig, unitDirs []string) []SystemdWarning {
 		case "MakeDirectory":
 			makeDir = truthy(val)
 		case "DirectoryMode":
-			// Only meaningful with MakeDirectory=, which is reported.
-			if _, err := strconv.ParseUint(val, 8, 32); val != "" && err != nil {
+			// Only meaningful with MakeDirectory=.
+			if m, err := strconv.ParseUint(val, 8, 32); err == nil && m <= 0o7777 {
+				dirMode = uint32(m)
+			} else if val != "" {
 				warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("%s: DirectoryMode=%s is no octal mode; ignored", name, val)})
 			}
 		case "TriggerLimitIntervalSec":
@@ -127,7 +130,8 @@ func applySystemdPath(cfg *SystemdConfig, unitDirs []string) []SystemdWarning {
 	// which replaces whatever the service file set, the rest with "+=".
 	// systemd starts the service when any one meets its condition, and
 	// so does slinit.
-	var made, what []string
+	var what []string
+	creates := false
 	used := make(map[string]bool)
 	for _, s := range specs {
 		key := sdPathSpecs[s.key]
@@ -140,14 +144,10 @@ func applySystemdPath(cfg *SystemdConfig, unitDirs []string) []SystemdWarning {
 		}
 		what = append(what, s.key+"="+s.path)
 		// systemd's MakeDirectory= creates every path but a PathExists='s.
-		if makeDir && s.key != "PathExists" {
-			made = append(made, s.path)
-		}
+		creates = creates || s.key != "PathExists"
 	}
-	if len(made) > 0 {
-		warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf(
-			"%s: MakeDirectory= not carried: slinit does not create %s, and waits until it exists "+
-				"(a tmpfiles.d \"d\" line creates it at boot)", name, strings.Join(made, ", "))})
+	if makeDir && creates {
+		cfg.setMapped("start-on-path-make-directory", fmt.Sprintf("%04o", dirMode))
 	}
 	return append(warns, finishTriggerUnit(cfg, tu, "when "+strings.Join(what, " or "))...)
 }

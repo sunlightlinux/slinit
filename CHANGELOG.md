@@ -258,6 +258,20 @@ verified with `git tag -v`.
   now names a match `NEW` followed by what the glob matched past its fixed
   part, as systemd's `load_credential_glob` does; a renamed name that is
   no credential name is skipped, and the first of a name wins.
+- **`start-on-path-make-directory` creates the watched directories, and
+  the converter carries `MakeDirectory=` and `DirectoryMode=`.** A path
+  unit's `MakeDirectory=` was reported as not carried and the directory
+  had to come from a `tmpfiles.d` line (systemd-ask-password-*). Every
+  `start-on-path-changed`, `-modified` and `start-on-directory-not-empty`
+  path is now created, parents included, before it is watched, with the
+  mode (`yes` is 0755, as systemd's default); `start-on-path-exists`
+  paths are left alone, as in `path_spec_mkdir`.
+- **The converter folds several `ExecStopPost=` lines into the one
+  `finish-command`.** Only the first line was kept, the rest dropped with
+  a warning (nfs-server). They now run in turn from one shell, each only
+  if the one before succeeded unless it has `-`, as the `ExecStartPre=`
+  lines are folded.
+
 - **`env-file` can name several files, and the converter carries every
   `EnvironmentFile=`.** A service read one env-file, and a second
   `env-file` line replaced the first. `env-file +=` now adds a file after
