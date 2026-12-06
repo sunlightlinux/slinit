@@ -443,6 +443,28 @@ verified with `git tag -v`.
   as it would under systemd or elogind, and should `dup()` its first
   descriptor instead.
 
+- **slinit-logind's five errors of its own carry the names
+  systemd-logind's sd-bus sends.** systemd has no login1 error for these
+  failures and answers with the errno, which sd-bus names; slinit-logind
+  sent names of its own under `org.freedesktop.login1.Error.`, which an
+  sd-bus client such as libseat reads back with
+  `sd_bus_error_get_errno()` as `EIO` instead of the cause. Now, old →
+  new: `TakeDevice` on a device that is not a session's
+  `org.freedesktop.login1.Error.NoSuchDevice` → `System.Error.ENODEV`;
+  `org.freedesktop.login1.Error.DeviceOpenFailed` (the open or the DRM
+  master failed), `.Error.CgroupSetupFailed`, `.Error.SessionAllocFailed`
+  and `.Error.SessionPersistFailed` → the errno's name as sd-bus gives
+  it: `org.freedesktop.DBus.Error.AccessDenied` for `EACCES`/`EPERM`,
+  `FileNotFound` for `ENOENT`, `InvalidArgs`, `NoMemory`, `IOError` and
+  the others in sd-bus's table, `System.Error.<ERRNO>` for the rest, and
+  `org.freedesktop.DBus.Error.Failed` where there is no errno. The
+  Varlink `CreateSession` still answers a cgroup failure with
+  `io.systemd.Login.UnitAllocationFailed`. Every
+  `org.freedesktop.login1.*` error slinit-logind sends is now one of
+  systemd's, and a test checks it. Compat: a client that matched one of
+  the five old names must match the errno names; nothing in Sunlight
+  did.
+
 ### Tests
 
 - **The container suite runs under rootless Podman on a SELinux host**

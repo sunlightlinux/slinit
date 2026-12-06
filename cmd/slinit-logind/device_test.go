@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"syscall"
 	"testing"
+
+	"golang.org/x/sys/unix"
 )
 
 // resetDevices clears the package-global device table between cases.
@@ -146,7 +148,7 @@ func TestTakeDeviceRefusesNonSessionDevices(t *testing.T) {
 		}
 	}
 	if _, _, err := takeDevice("c1", 1, 3); err == nil {
-		t.Error("TakeDevice(1, 3) handed out /dev/null, want NoSuchDevice")
+		t.Error("TakeDevice(1, 3) handed out /dev/null, want ENODEV")
 	}
 }
 
@@ -289,5 +291,43 @@ func TestHidrawResumeReopens(t *testing.T) {
 	defer devicesMu.Unlock()
 	if !devices["c1"].paused[key] {
 		t.Error("the hidraw node is no longer paused")
+	}
+}
+
+// TakeDevice's failures carry the names sd-bus gives the errno
+// systemd-logind returns for them (bus-error.c errno_to_bus_error_const,
+// else System.Error.<ERRNO>), so an sd-bus client such as libseat reads
+// the errno back with sd_bus_error_get_errno instead of EIO.
+func TestTakeDeviceErrorNames(t *testing.T) {
+	resetDevices()
+	defer resetDevices()
+	if _, _, err := takeDevice("c1", 1, 3); err == nil || err.Name != "System.Error.ENODEV" {
+		t.Errorf("non-session device: %v, want System.Error.ENODEV", err)
+	}
+	// A session device whose node is missing: open fails with ENOENT.
+	fakeSysDev(t, 13, 99, "input", "event99", "input/slinit-test-missing-event99")
+	if _, _, err := takeDevice("c1", 13, 99); err == nil || err.Name != "org.freedesktop.DBus.Error.FileNotFound" {
+		t.Errorf("missing node: %v, want org.freedesktop.DBus.Error.FileNotFound", err)
+	}
+}
+
+func TestErrnoErrorNames(t *testing.T) {
+	for _, c := range []struct {
+		err  error
+		want string
+	}{
+		{unix.EACCES, "org.freedesktop.DBus.Error.AccessDenied"},
+		{unix.EPERM, "org.freedesktop.DBus.Error.AccessDenied"},
+		{&os.PathError{Op: "open", Path: "/x", Err: unix.ENOENT}, "org.freedesktop.DBus.Error.FileNotFound"},
+		{unix.EINVAL, "org.freedesktop.DBus.Error.InvalidArgs"},
+		{unix.ENOMEM, "org.freedesktop.DBus.Error.NoMemory"},
+		{unix.EIO, "org.freedesktop.DBus.Error.IOError"},
+		{unix.ENOSPC, "System.Error.ENOSPC"},
+		{unix.EROFS, "System.Error.EROFS"},
+		{fmt.Errorf("no errno here"), "org.freedesktop.DBus.Error.Failed"},
+	} {
+		if got := errnoError(c.err, "x"); got.Name != c.want {
+			t.Errorf("%v -> %s, want %s", c.err, got.Name, c.want)
+		}
 	}
 }

@@ -645,13 +645,17 @@ func TestInvalidArgsAllNamed(t *testing.T) {
 			t.Errorf("%v -> %s, want InvalidParameter", e.Body, v.Name)
 		}
 	}
-	for name, want := range map[string]string{
-		"org.freedesktop.login1.Error.CgroupSetupFailed":    "io.systemd.Login.UnitAllocationFailed",
-		"org.freedesktop.login1.Error.SessionPersistFailed": vlErrSystem,
-		"org.freedesktop.login1.NoSuchSeat":                 "io.systemd.Login.NoSuchSeat",
+	for _, c := range []struct {
+		err  *dbus.Error
+		want string
+	}{
+		{cgroupSetupError("session scope", unix.EACCES), "io.systemd.Login.UnitAllocationFailed"},
+		{cgroupSetupError("user slice", unix.ENOSPC), "io.systemd.Login.UnitAllocationFailed"},
+		{errnoError(unix.ENOSPC, "x"), vlErrSystem},
+		{dbus.NewError("org.freedesktop.login1.NoSuchSeat", []any{"x"}), "io.systemd.Login.NoSuchSeat"},
 	} {
-		if got := varlinkCreateError(dbus.NewError(name, []any{"x"})); got.Name != want {
-			t.Errorf("%s -> %s, want %s", name, got.Name, want)
+		if got := varlinkCreateError(c.err); got.Name != c.want {
+			t.Errorf("%s %v -> %s, want %s", c.err.Name, c.err.Body, got.Name, c.want)
 		}
 	}
 }

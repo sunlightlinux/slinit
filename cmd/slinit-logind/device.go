@@ -395,7 +395,8 @@ func dropAndClose(f *os.File) {
 func takeDevice(id string, major, minor uint32) (dbus.UnixFD, bool, *dbus.Error) {
 	path, err := devPathForMajorMinor(major, minor)
 	if err != nil {
-		return 0, false, dbus.NewError("org.freedesktop.login1.Error.NoSuchDevice",
+		// systemd's session_device_verify answers ENODEV.
+		return 0, false, dbus.NewError("System.Error.ENODEV",
 			[]any{fmt.Sprintf("%d:%d: %v", major, minor, err)})
 	}
 
@@ -423,14 +424,12 @@ func takeDevice(id string, major, minor uint32) (dbus.UnixFD, bool, *dbus.Error)
 
 	f, err := openDevice(path)
 	if err != nil {
-		return 0, false, dbus.NewError("org.freedesktop.login1.Error.DeviceOpenFailed",
-			[]any{path + ": " + err.Error()})
+		return 0, false, errnoError(err, path)
 	}
 	fd, err := replyFD(f)
 	if err != nil {
 		_ = f.Close()
-		return 0, false, dbus.NewError("org.freedesktop.login1.Error.DeviceOpenFailed",
-			[]any{path + ": " + err.Error()})
+		return 0, false, errnoError(err, path)
 	}
 
 	if !vtIsFront(sd.vtnr) {
@@ -450,8 +449,7 @@ func takeDevice(id string, major, minor uint32) (dbus.UnixFD, bool, *dbus.Error)
 		// open and is exactly the race elogind retries around.
 		if err := drmSetMaster(f.Fd()); err != nil {
 			_ = f.Close()
-			return 0, false, dbus.NewError("org.freedesktop.login1.Error.DeviceOpenFailed",
-				[]any{path + ": drm set-master: " + err.Error()})
+			return 0, false, errnoError(err, path+": drm set-master")
 		}
 	}
 

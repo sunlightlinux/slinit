@@ -262,17 +262,11 @@ var systemdLogin1Errors = map[string]bool{
 	"SleepVerbNotSupported": true,
 }
 
-// slinitLogin1Errors have no systemd counterpart (systemd answers those
-// cases with an errno); they live under .Error. so they read as ours.
-var slinitLogin1Errors = map[string]bool{
-	"CgroupSetupFailed": true, "DeviceOpenFailed": true, "NoSuchDevice": true,
-	"SessionAllocFailed": true, "SessionPersistFailed": true,
-}
-
 // TestErrorNames: every org.freedesktop.login1 error the daemon sends is
-// systemd's name, or one of slinit's own under .Error. Until 4.4.0 they
-// were all .Error.NoSuchSession and the like, which no client written
-// against systemd matches.
+// systemd's name. Until 4.4.0 they were all .Error.NoSuchSession and the
+// like, which no client written against systemd matches; until 4.15.0
+// five conditions systemd answers with an errno had names of slinit's
+// own under .Error., which sd-bus clients read back as EIO.
 func TestErrorNames(t *testing.T) {
 	files, _ := filepath.Glob("*.go")
 	re := regexp.MustCompile(`NewError\(\s*"org\.freedesktop\.login1\.([A-Za-z.]+)"`)
@@ -288,15 +282,6 @@ func TestErrorNames(t *testing.T) {
 		for _, m := range re.FindAllStringSubmatch(string(b), -1) {
 			seen++
 			name := m[1]
-			if own, ok := strings.CutPrefix(name, "Error."); ok {
-				if !slinitLogin1Errors[own] {
-					t.Errorf("%s: org.freedesktop.login1.%s: use systemd's name, or list it in slinitLogin1Errors", f, name)
-				}
-				if systemdLogin1Errors[own] {
-					t.Errorf("%s: org.freedesktop.login1.%s has a systemd name without .Error.", f, name)
-				}
-				continue
-			}
 			if !systemdLogin1Errors[name] {
 				t.Errorf("%s: org.freedesktop.login1.%s is not a systemd-logind error name", f, name)
 			}

@@ -253,8 +253,8 @@ restarts itself, was refused *DeviceIsTaken* every time after.
 *TakeDevice* hands out only what systemd-logind does: character devices
 of the *drm* subsystem named *card\**, *input* named *event\** and
 *hidraw*, and only to a session with a seat (since 4.0.3). Any other
-device is refused with *NoSuchDevice*, and a seatless session with
-*AccessDenied*. Before, any character or block device resolved, so a
+device is refused with *System.Error.ENODEV* (*NoSuchDevice* before
+4.15.0), and a seatless session with *AccessDenied*. Before, any character or block device resolved, so a
 session's owner could be handed */dev/mem* or a disk open read/write.
 A device the session already holds is refused with *DeviceIsTaken*, as
 systemd refuses it: *ReleaseDevice* is not counted, so a caller that

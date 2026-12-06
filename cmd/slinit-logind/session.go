@@ -399,8 +399,7 @@ func (m *manager) createSession(req sessionRequest) (SessionRecord, *dbus.Error)
 
 	id, err := nextSessionID()
 	if err != nil {
-		return SessionRecord{}, dbus.NewError("org.freedesktop.login1.Error.SessionAllocFailed",
-			[]interface{}{err.Error()})
+		return SessionRecord{}, errnoError(err, "session id")
 	}
 
 	// Session scope layout — Void's libelogind (bundled with the
@@ -421,12 +420,10 @@ func (m *manager) createSession(req sessionRequest) (SessionRecord, *dbus.Error)
 	runtimePath := fmt.Sprintf("/run/user/%d", uid)
 
 	if err := ensureCgroup(userSlice); err != nil {
-		return SessionRecord{}, dbus.NewError("org.freedesktop.login1.Error.CgroupSetupFailed",
-			[]interface{}{"user slice: " + err.Error()})
+		return SessionRecord{}, cgroupSetupError("user slice", err)
 	}
 	if err := ensureCgroup(sessionScope); err != nil {
-		return SessionRecord{}, dbus.NewError("org.freedesktop.login1.Error.CgroupSetupFailed",
-			[]interface{}{"session scope: " + err.Error()})
+		return SessionRecord{}, cgroupSetupError("session scope", err)
 	}
 	// The limits go in while the scope is still empty. One the kernel
 	// will not take is logged and the rest hold (applySessionLimits).
@@ -617,8 +614,7 @@ func (m *manager) createSession(req sessionRequest) (SessionRecord, *dbus.Error)
 		rec.Limits = &limits
 	}
 	if err := writeJSONAtomic(sessionFile(id), rec); err != nil {
-		return SessionRecord{}, dbus.NewError("org.freedesktop.login1.Error.SessionPersistFailed",
-			[]interface{}{err.Error()})
+		return SessionRecord{}, errnoError(err, "session record")
 	}
 
 	// Compat: libelogind/libsystemd clients (polkitd, PAM helpers,

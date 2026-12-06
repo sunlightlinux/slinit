@@ -430,6 +430,9 @@ func varlinkCreateError(e *dbus.Error) *varlinkError {
 	if len(e.Body) > 0 {
 		msg, _ = e.Body[0].(string)
 	}
+	if strings.HasPrefix(msg, cgroupSetupFailed) {
+		return vlError("io.systemd.Login.UnitAllocationFailed")
+	}
 	switch e.Name {
 	case "org.freedesktop.DBus.Error.InvalidArgs":
 		if name := invalidArgsParameter(msg); name != "" {
@@ -445,8 +448,6 @@ func varlinkCreateError(e *dbus.Error) *varlinkError {
 		return vlError("io.systemd.Login.NoSuchSeat")
 	case "org.freedesktop.DBus.Error.LimitsExceeded":
 		return vlError("io.systemd.Login.TooManySessions")
-	case "org.freedesktop.login1.Error.CgroupSetupFailed":
-		return vlError("io.systemd.Login.UnitAllocationFailed")
 	}
 	return vlSystemError(unix.EIO)
 }

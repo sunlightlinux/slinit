@@ -50,7 +50,7 @@ func (m *manager) updateSession(id string, edit func(*SessionRecord) *dbus.Error
 		return err
 	}
 	if err := writeJSONAtomic(sessionFile(id), rec); err != nil {
-		return dbus.NewError("org.freedesktop.login1.Error.SessionPersistFailed", []any{err.Error()})
+		return errnoError(err, "session record")
 	}
 	for name, v := range map[string]any{
 		"Type": rec.Type, "Class": rec.Class, "Display": rec.Display, "TTY": rec.TTY,
