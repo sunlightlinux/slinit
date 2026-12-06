@@ -117,14 +117,15 @@ func showBody(conn net.Conn, name string) (string, error) {
 // start-on-calendar.
 func timerRowFrom(name, body string, now, boot time.Time) (timerRow, bool) {
 	r := timerRow{name: name}
-	var bootSec, activeSec, offset, fixed time.Duration
+	var bootSec, activeSec, onActiveSec, inactiveSec, offset, fixed time.Duration
 	var onClock, onZone bool
-	var started time.Time
+	var started, stopped time.Time
+	var exprs []string
 	for _, line := range strings.Split(body, "\n") {
 		k, v, _ := strings.Cut(line, "=")
 		switch k {
 		case "OnCalendar":
-			r.expr = v
+			exprs = append(exprs, v) // one line per expression
 		case "OnCalendarPersistent":
 			r.persistent = v == "yes"
 		case "OnCalendarRandomizedDelay":
@@ -142,11 +143,18 @@ func timerRowFrom(name, body string, now, boot time.Time) (timerRow, bool) {
 			bootSec, _ = time.ParseDuration(v)
 		case "OnUnitActiveSec":
 			activeSec, _ = time.ParseDuration(v)
+		case "OnActiveSec":
+			onActiveSec, _ = time.ParseDuration(v)
+		case "OnUnitInactiveSec":
+			inactiveSec, _ = time.ParseDuration(v)
 		case "ActiveEnterTimestamp":
 			started, _ = time.Parse(time.RFC3339, v)
+		case "InactiveEnterTimestamp":
+			stopped, _ = time.Parse(time.RFC3339, v)
 		}
 	}
-	if r.expr == "" && bootSec == 0 && activeSec == 0 && !onClock && !onZone {
+	r.expr = strings.Join(exprs, "; ")
+	if r.expr == "" && bootSec == 0 && activeSec == 0 && onActiveSec == 0 && inactiveSec == 0 && !onClock && !onZone {
 		return r, false
 	}
 	if fixed > 0 {
@@ -158,7 +166,7 @@ func timerRowFrom(name, body string, now, boot time.Time) (timerRow, bool) {
 		if offset > 0 {
 			what[0] += " + " + offset.String()
 		}
-		if spec, err := service.ParseCalendar(r.expr); err == nil {
+		if spec, err := service.ParseCalendars(exprs[0], exprs[1:]...); err == nil {
 			// The first time named, moved by the offset, whose start
 			// (after the fixed delay) is still ahead.
 			if n := spec.NextAfter(now.Add(-fixed - offset)); !n.IsZero() {
@@ -185,6 +193,15 @@ func timerRowFrom(name, body string, now, boot time.Time) (timerRow, bool) {
 			earliest(started.Add(activeSec))
 		}
 	}
+	if onActiveSec > 0 {
+		what = append(what, "once, "+onActiveSec.String()+" after it was armed")
+	}
+	if inactiveSec > 0 {
+		what = append(what, "every "+inactiveSec.String()+" after stop")
+		if !stopped.IsZero() {
+			earliest(stopped.Add(inactiveSec))
+		}
+	}
 	if onClock {
 		what = append(what, "on clock change")
 	}
@@ -201,7 +218,7 @@ func timerRowFrom(name, body string, now, boot time.Time) (timerRow, bool) {
 func printTimers(w io.Writer, rows []timerRow, now time.Time) {
 	if len(rows) == 0 {
 		fmt.Fprintln(w, "No loaded service has a timer (start-on-calendar, start-on-boot-sec, start-on-unit-active-sec, "+
-			"start-on-clock-change, start-on-timezone-change).")
+			"start-on-active-sec, start-on-unit-inactive-sec, start-on-clock-change, start-on-timezone-change).")
 		return
 	}
 	// By next run; one with none (an expression past its last match) last.

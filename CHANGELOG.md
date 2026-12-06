@@ -256,6 +256,22 @@ verified with `git tag -v`.
   writes `env-file =` and `env-file +=` lines, in the unit's order, and the
   warning is gone. `slinit-check` tests every file.
 
+- **A timer's several `OnCalendar=` lines, `OnActiveSec=` and
+  `OnUnitInactiveSec=` are carried.** `start-on-calendar` took one
+  expression, so a `.timer` with several kept the first and warned about
+  the rest; `OnActiveSec=` and `OnUnitInactiveSec=` were reported and
+  left out, since slinit's timers counted only from the boot and from the
+  service's last start. `start-on-calendar +=` now adds an expression
+  (`=` still replaces them all), and the service starts at the earliest
+  next time of any, as systemd does. `start-on-active-sec` starts it once,
+  that long after the service was loaded, not again on a reload;
+  `start-on-unit-inactive-sec` starts it that long after it last stopped,
+  again and again (a scripted job that stays *started* counts from when
+  its command ran), at least a second as `start-on-unit-active-sec`
+  is. `slinit-systemd-convert` and the loader's `.timer` reading carry
+  all three, and `slinitctl list-timers` and `show` list them. One
+  `OnCalendar=` slinit cannot read is now left out alone, where all were.
+
 ### Fixed
 
 - **`slinitctl is-enabled` named one directory of the several it

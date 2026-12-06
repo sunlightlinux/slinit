@@ -1606,7 +1606,8 @@ func main() {
 			if svc.Record().StartOnCalendar() != nil || clock || zone {
 				calStarter.Add(svc)
 			}
-			if boot, active := svc.Record().StartOnMonotonic(); boot > 0 || active > 0 {
+			if boot, active := svc.Record().StartOnMonotonic(); boot > 0 || active > 0 ||
+				svc.Record().StartOnActiveSec() > 0 || svc.Record().StartOnUnitInactiveSec() > 0 {
 				monoStarter.Add(svc)
 			}
 		}

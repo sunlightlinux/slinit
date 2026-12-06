@@ -8,7 +8,7 @@ import (
 )
 
 // MonoStarter starts services at monotonic times, a .timer's
-// OnBootSec= and OnUnitActiveSec=:
+// OnBootSec=, OnUnitActiveSec=, OnActiveSec= and OnUnitInactiveSec=:
 //
 //   - start-on-boot-sec: once, that long after the kernel booted (at
 //     once if that is past when the service loads, as a timer started
@@ -17,7 +17,16 @@ import (
 //     started, again and again. The last start is the later of the
 //     service's own (an operator's counts: a start re-arms the timer)
 //     and the last one this timer made, so a run the timer started,
-//     still coming up, does not make it fire again at once.
+//     still coming up, does not make it fire again at once;
+//   - start-on-active-sec: once, that long after the timer was armed
+//     (the service loaded; a reload does not arm it again), as a
+//     timer's OnActiveSec= counts from its own activation;
+//   - start-on-unit-inactive-sec: that long after the service last
+//     stopped, again and again, with the last start of this timer
+//     counted as well. A scripted job stays STARTED once its command
+//     has run, which is it going inactive: its start is what is counted
+//     from. A service that has not stopped yet, or is running, is
+//     waited for.
 //
 // A start is timerFire's: a stopped service is started, a finished
 // scripted job run again. start-on-calendar-randomized-delay applies
@@ -45,12 +54,19 @@ type MonoStarter struct {
 	now      func() time.Time
 	bootTime time.Time
 	fires    int // elapses acted on, for tests
+
+	// armedAt is when start-on-active-sec was first armed for the
+	// service, and activeDone that it has fired: both outlive a reload,
+	// as bootDone does.
+	armedAt    map[string]time.Time
+	activeDone map[string]bool
 }
 
 // NewMonoStarter returns a running starter for the services of ss.
 func NewMonoStarter(ss *ServiceSet, logger ServiceLogger) *MonoStarter {
 	m := &MonoStarter{set: ss, logger: logger, wake: make(chan struct{}, 1), done: make(chan struct{}),
-		timers: map[string]*time.Timer{}, bootDone: map[string]bool{}, lastFire: map[string]time.Time{},
+		timers: map[string]*time.Timer{}, bootDone: map[string]bool{},
+		armedAt: map[string]time.Time{}, activeDone: map[string]bool{}, lastFire: map[string]time.Time{},
 		heard: map[Service]bool{}, now: time.Now, bootTime: kernelBootTime()}
 	go m.run()
 	return m
@@ -86,11 +102,7 @@ func (m *MonoStarter) Replace(oldSvc, newSvc Service) {
 			oldSvc.Record().RemoveListener(m)
 			delete(m.heard, oldSvc)
 		}
-		if _, active := m.read(newSvc); active > 0 && !m.heard[newSvc] {
-			m.heard[newSvc] = true
-			newSvc.Record().AddListener(m)
-		}
-		m.arm(newSvc.Name())
+		m.addLocked(newSvc)
 	})
 }
 
@@ -132,12 +144,23 @@ func (m *MonoStarter) run() {
 // with none only has an earlier timer removed.
 func (m *MonoStarter) Add(svc Service) {
 	m.do(func() {
-		if _, active := m.read(svc); active > 0 && !m.heard[svc] {
-			m.heard[svc] = true
-			svc.Record().AddListener(m)
-		}
-		m.arm(svc.Name())
+		m.addLocked(svc)
 	})
+}
+
+// addLocked is Add's work, on the goroutine: listen for the service's
+// starts and stops if a timer counts from them, note when
+// start-on-active-sec was first armed, and arm.
+func (m *MonoStarter) addLocked(svc Service) {
+	c := m.conf(svc)
+	if (c.active > 0 || c.inactive > 0) && !m.heard[svc] {
+		m.heard[svc] = true
+		svc.Record().AddListener(m)
+	}
+	if name := svc.Name(); c.onActive > 0 && m.armedAt[name].IsZero() {
+		m.armedAt[name] = m.now()
+	}
+	m.arm(svc.Name())
 }
 
 // Remove disarms name's timer (unloaded).
@@ -177,18 +200,17 @@ func (m *MonoStarter) Close() { close(m.done) }
 
 type monoConf struct {
 	boot, active, delay time.Duration
-	fixed               bool // start-on-calendar-fixed-random-delay
+	onActive, inactive  time.Duration // start-on-active-sec, start-on-unit-inactive-sec
+	fixed               bool          // start-on-calendar-fixed-random-delay
 	started             time.Time
+	// inactiveSince is when the service went inactive, zero if it has
+	// not or is not now: it is stopped (its last stop), or a scripted job
+	// whose command has run (the later of that and the last stop).
+	inactiveSince time.Time
 	// running: started and not a scripted job, which a timer cannot
 	// start again; its start-on-unit-active-sec waits for the stop, as
 	// systemd's timer waits while the unit it started is active.
 	running bool
-}
-
-// read is svc's settings and last start, under queueMu.
-func (m *MonoStarter) read(svc Service) (boot, active time.Duration) {
-	c := m.conf(svc)
-	return c.boot, c.active
 }
 
 func (m *MonoStarter) conf(svc Service) monoConf {
@@ -197,8 +219,19 @@ func (m *MonoStarter) conf(svc Service) monoConf {
 	r := svc.Record()
 	_, scripted := svc.(*ScriptedService)
 	running := r.state.Load() == StateStarted && !scripted
-	return monoConf{r.startOnBootSec, r.startOnUnitActiveSec, r.startOnCalendarDelay, r.startOnCalendarFixedDelay,
-		r.startedTime, running}
+	var inactiveSince time.Time
+	switch st := r.state.Load(); {
+	case st == StateStopped:
+		inactiveSince = r.stoppedTime
+	case st == StateStarted && scripted:
+		inactiveSince = r.stoppedTime
+		if r.startedTime.After(inactiveSince) {
+			inactiveSince = r.startedTime
+		}
+	}
+	return monoConf{boot: r.startOnBootSec, active: r.startOnUnitActiveSec, delay: r.startOnCalendarDelay,
+		onActive: r.startOnActiveSec, inactive: r.startOnUnitInactiveSec, fixed: r.startOnCalendarFixedDelay,
+		started: r.startedTime, running: running, inactiveSince: inactiveSince}
 }
 
 // target is the next time name's timers name, or zero.
@@ -212,16 +245,29 @@ func (m *MonoStarter) target(name string) (time.Time, monoConf) {
 	if c.boot > 0 && !m.bootDone[name] {
 		target = m.bootTime.Add(c.boot)
 	}
+	earliest := func(t time.Time) {
+		if target.IsZero() || t.Before(target) {
+			target = t
+		}
+	}
 	if c.active > 0 && !c.running {
 		base := c.started
 		if f := m.lastFire[name]; f.After(base) {
 			base = f
 		}
 		if !base.IsZero() {
-			if t := base.Add(c.active); target.IsZero() || t.Before(target) {
-				target = t
-			}
+			earliest(base.Add(c.active))
 		}
+	}
+	if at := m.armedAt[name]; c.onActive > 0 && !m.activeDone[name] && !at.IsZero() {
+		earliest(at.Add(c.onActive))
+	}
+	if c.inactive > 0 && !c.inactiveSince.IsZero() {
+		base := c.inactiveSince
+		if f := m.lastFire[name]; f.After(base) {
+			base = f
+		}
+		earliest(base.Add(c.inactive))
 	}
 	return target, c
 }
@@ -258,12 +304,16 @@ func (m *MonoStarter) fired(name string, t *time.Timer, target time.Time) {
 	if c.boot > 0 && !m.bootTime.Add(c.boot).After(now) {
 		m.bootDone[name] = true
 	}
+	if at := m.armedAt[name]; c.onActive > 0 && !at.IsZero() && !at.Add(c.onActive).After(now) {
+		m.activeDone[name] = true
+	}
 	m.lastFire[name] = now
 	m.fires++
 	m.arm(name)
 	if s := m.set.FindService(name, false); s != nil {
 		m.set.timerFire(s, "a monotonic timer", func(r *ServiceRecord) bool {
-			return r.startOnBootSec > 0 || r.startOnUnitActiveSec > 0
+			return r.startOnBootSec > 0 || r.startOnUnitActiveSec > 0 ||
+				r.startOnActiveSec > 0 || r.startOnUnitInactiveSec > 0
 		})
 	}
 }

@@ -301,6 +301,8 @@ type ServiceRecord struct {
 	// (calendarstart.go); nil for none.
 	startOnCalendar     *CalendarSpec
 	startOnCalendarExpr string
+	// startOnCalendarMore: the expressions after the first, as written.
+	startOnCalendarMore []string
 	// startOnCalendarPersistent: catch up a time missed while slinit
 	// was down (calendarstart.go).
 	startOnCalendarPersistent bool
@@ -319,6 +321,10 @@ type ServiceRecord struct {
 	// startOnBootSec / startOnUnitActiveSec: the monotonic timers
 	// (monostart.go), a .timer's OnBootSec= / OnUnitActiveSec=.
 	startOnBootSec, startOnUnitActiveSec time.Duration
+	// startOnActiveSec / startOnUnitInactiveSec: OnActiveSec= (from when
+	// the timer was armed) and OnUnitInactiveSec= (from the service's
+	// last stop).
+	startOnActiveSec, startOnUnitInactiveSec time.Duration
 	// rerunJob marks the stop of a scripted job the calendar runs
 	// again: not a restart, so its dependents, the services part of it
 	// and its prepared-by dependencies are left alone, and it is not
@@ -2045,18 +2051,28 @@ func (sr *ServiceRecord) SetOnFailure(names []string) { sr.onFailure = names }
 func (sr *ServiceRecord) SetOnSuccess(names []string) { sr.onSuccess = names }
 
 // SetStartOnCalendar sets the start-on-calendar expression (see
-// calendarstart.go); "" clears it.
-func (sr *ServiceRecord) SetStartOnCalendar(expr string) error {
+// calendarstart.go), and any more, of which the earliest next time
+// counts; "" clears it.
+func (sr *ServiceRecord) SetStartOnCalendar(expr string, more ...string) error {
 	if expr == "" {
-		sr.startOnCalendar, sr.startOnCalendarExpr = nil, ""
+		sr.startOnCalendar, sr.startOnCalendarExpr, sr.startOnCalendarMore = nil, "", nil
 		return nil
 	}
-	c, err := ParseCalendar(expr)
+	c, err := ParseCalendars(expr, more...)
 	if err != nil {
 		return err
 	}
 	sr.startOnCalendar, sr.startOnCalendarExpr = c, expr
+	sr.startOnCalendarMore = append([]string(nil), more...)
 	return nil
+}
+
+// StartOnCalendarExprs returns every expression as written, none for none.
+func (sr *ServiceRecord) StartOnCalendarExprs() []string {
+	if sr.startOnCalendarExpr == "" {
+		return nil
+	}
+	return append([]string{sr.startOnCalendarExpr}, sr.startOnCalendarMore...)
 }
 
 // StartOnCalendar returns the parsed expression, nil for none.
@@ -2122,6 +2138,18 @@ func (sr *ServiceRecord) SetStartOnMonotonic(boot, active time.Duration) {
 func (sr *ServiceRecord) StartOnMonotonic() (boot, active time.Duration) {
 	return sr.startOnBootSec, sr.startOnUnitActiveSec
 }
+
+// SetStartOnActiveSec sets start-on-active-sec.
+func (sr *ServiceRecord) SetStartOnActiveSec(d time.Duration) { sr.startOnActiveSec = d }
+
+// StartOnActiveSec reports start-on-active-sec.
+func (sr *ServiceRecord) StartOnActiveSec() time.Duration { return sr.startOnActiveSec }
+
+// SetStartOnUnitInactiveSec sets start-on-unit-inactive-sec.
+func (sr *ServiceRecord) SetStartOnUnitInactiveSec(d time.Duration) { sr.startOnUnitInactiveSec = d }
+
+// StartOnUnitInactiveSec reports start-on-unit-inactive-sec.
+func (sr *ServiceRecord) StartOnUnitInactiveSec() time.Duration { return sr.startOnUnitInactiveSec }
 
 // StartOnCalendarPersistent reports start-on-calendar-persistent.
 func (sr *ServiceRecord) StartOnCalendarPersistent() bool { return sr.startOnCalendarPersistent }

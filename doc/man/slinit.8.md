@@ -642,15 +642,18 @@ A service's timer unit is read with it too (since 4.1.0): *foo.timer*'s
 **OnCalendar=** becomes the service's **start-on-calendar**, with
 **manual** = *yes*, so that being loaded starts nothing and the
 calendar alone runs it (a oneshot finished since the last time is run
-again). One expression is kept; **Persistent=** is
+again). Every **OnCalendar=** is carried (since 4.15.0: the first as
+**start-on-calendar**, the rest added with **+=**, the earliest next time
+of all of them counting); **Persistent=** is
 **start-on-calendar-persistent**; the timer's **Condition\*=** and
 **Assert\*=** become the service's when only the calendar starts it
 (*fstrim.timer*'s *ConditionVirtualization=!container*); a service its
 **[Install]** has wanted by a target does not get **manual**.
 **RandomizedDelaySec=** is **start-on-calendar-randomized-delay**;
 **OnBootSec=** and **OnStartupSec=** are **start-on-boot-sec**,
-**OnUnitActiveSec=** is **start-on-unit-active-sec**; **OnActiveSec=**
-and **OnUnitInactiveSec=** are reported, not carried. The calendar is
+**OnUnitActiveSec=** is **start-on-unit-active-sec**; since 4.15.0
+**OnActiveSec=** is **start-on-active-sec** and **OnUnitInactiveSec=**
+**start-on-unit-inactive-sec**. The calendar is
 armed again when the wall clock is set or the time zone changes (since
 4.14.0), as systemd's is. Since 4.14.0 **OnClockChange=** and
 **OnTimezoneChange=**, which start the service on those events, are

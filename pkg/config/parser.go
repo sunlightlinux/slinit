@@ -409,6 +409,9 @@ type ServiceDescription struct {
 	// warning when one is not mounted (systemd WantsMountsFor=).
 	WantsMountsFor []string
 	StartOnCalendar string // start-on-calendar: a systemd OnCalendar= expression
+	// StartOnCalendarMore: the expressions `start-on-calendar +=` added
+	// to it; the earliest next time of all of them counts.
+	StartOnCalendarMore []string
 	// StartOnCalendarPersistent: catch up a time missed while down.
 	StartOnCalendarPersistent bool
 	// StartOnCalendarRandomizedDelay: each start up to this much later.
@@ -425,6 +428,10 @@ type ServiceDescription struct {
 	StartOnClockChange, StartOnTimezoneChange bool
 	// StartOnBootSec / StartOnUnitActiveSec: the monotonic timers.
 	StartOnBootSec, StartOnUnitActiveSec time.Duration
+	// StartOnActiveSec / StartOnUnitInactiveSec: from when the timer was
+	// armed, and from the service's last stop (OnActiveSec=,
+	// OnUnitInactiveSec=).
+	StartOnActiveSec, StartOnUnitInactiveSec time.Duration
 
 	// Socket activation
 	SocketPath  string   // primary socket path (first socket-listen)
@@ -3649,20 +3656,27 @@ func applySetting(desc *ServiceDescription, setting, value string, op OperatorTy
 			return fmt.Errorf("socket-reuseport: %w", err)
 		}
 		desc.SocketReusePort = b
-	case "start-on-boot-sec", "start-on-unit-active-sec":
+	case "start-on-boot-sec", "start-on-unit-active-sec", "start-on-active-sec", "start-on-unit-inactive-sec":
 		d, err := time.ParseDuration(strings.TrimSpace(value))
 		if err != nil || d < 0 {
 			return fmt.Errorf("%s: want a duration >= 0 (%q)", setting, value)
 		}
-		if setting == "start-on-boot-sec" {
+		switch setting {
+		case "start-on-boot-sec":
 			desc.StartOnBootSec = d
-		} else {
+		case "start-on-active-sec":
+			desc.StartOnActiveSec = d
+		default:
 			// Below a second it would start a job without pause, a
 			// failing one included: refused.
 			if d > 0 && d < time.Second {
-				return fmt.Errorf("start-on-unit-active-sec: %v is under a second", d)
+				return fmt.Errorf("%s: %v is under a second", setting, d)
 			}
-			desc.StartOnUnitActiveSec = d
+			if setting == "start-on-unit-active-sec" {
+				desc.StartOnUnitActiveSec = d
+			} else {
+				desc.StartOnUnitInactiveSec = d
+			}
 		}
 	case "start-on-calendar-randomized-delay":
 		d, err := time.ParseDuration(strings.TrimSpace(value))
@@ -3702,7 +3716,15 @@ func applySetting(desc *ServiceDescription, setting, value string, op OperatorTy
 				return fmt.Errorf("start-on-calendar: %w", err)
 			}
 		}
-		desc.StartOnCalendar = v
+		switch {
+		case op != OpPlusEqual:
+			desc.StartOnCalendar, desc.StartOnCalendarMore = v, nil
+		case v == "":
+		case desc.StartOnCalendar == "":
+			desc.StartOnCalendar = v
+		default:
+			desc.StartOnCalendarMore = append(desc.StartOnCalendarMore, v)
+		}
 	case "start-on-mount":
 		// Two forms: the launchd boolean, and a path — which is the one
 		// anybody actually wants, since "every mount on the system"

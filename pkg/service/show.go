@@ -624,12 +624,15 @@ func RenderShow(s Service) string {
 		p("StopPropagatedFrom", strings.Join(sr.stopFrom, " "))
 	}
 	if sr.startOnCalendarExpr != "" {
-		p("OnCalendar", sr.startOnCalendarExpr)
+		for _, e := range sr.StartOnCalendarExprs() {
+			p("OnCalendar", e)
+		}
 		if sr.startOnCalendarPersistent {
 			p("OnCalendarPersistent", "yes")
 		}
 	}
-	if sr.startOnCalendarDelay > 0 && (sr.startOnCalendarExpr != "" || sr.startOnBootSec > 0 || sr.startOnUnitActiveSec > 0) {
+	if sr.startOnCalendarDelay > 0 && (sr.startOnCalendarExpr != "" || sr.startOnBootSec > 0 || sr.startOnUnitActiveSec > 0 ||
+		sr.startOnActiveSec > 0 || sr.startOnUnitInactiveSec > 0) {
 		p("OnCalendarRandomizedDelay", sr.startOnCalendarDelay.String())
 		if sr.startOnCalendarFixedDelay {
 			// The delay itself, stable: list-timers shows the time.
@@ -655,6 +658,12 @@ func RenderShow(s Service) string {
 	}
 	if sr.startOnUnitActiveSec > 0 {
 		p("OnUnitActiveSec", sr.startOnUnitActiveSec.String())
+	}
+	if sr.startOnActiveSec > 0 {
+		p("OnActiveSec", sr.startOnActiveSec.String())
+	}
+	if sr.startOnUnitInactiveSec > 0 {
+		p("OnUnitInactiveSec", sr.startOnUnitInactiveSec.String())
 	}
 	if sr.socketPath != "" {
 		p("SocketPath", sr.socketPath)

@@ -19,8 +19,10 @@ import (
 // an enable) starts nothing and the calendar alone runs it, as the
 // timer alone runs a timer-activated unit; not when its [Install] has
 // it wanted by a target, as systemd then starts it at boot as well. What slinit's calendar does
-// not do (more than one OnCalendar=, the monotonic OnActiveSec= and
-// OnUnitInactiveSec=, WakeSystem=, RemainAfterElapse=no) is reported.
+// not do (WakeSystem=, RemainAfterElapse=no) is reported. Every
+// OnCalendar= is carried (start-on-calendar, then += for the rest), and
+// OnActiveSec= and OnUnitInactiveSec= are start-on-active-sec and
+// start-on-unit-inactive-sec.
 //
 // AccuracySec= is read and has nothing to carry: systemd may start the
 // service anywhere from the time named to AccuracySec= later, to
@@ -73,7 +75,7 @@ func applySystemdTimer(cfg *SystemdConfig, unitDirs []string) []SystemdWarning {
 	persistent := false
 	delay, offset := "", ""
 	fixed, onClock, onZone := false, false, false
-	var bootSec, activeSec time.Duration
+	var bootSec, activeSec, onActiveSec, inactiveSec time.Duration
 	span := func(key, val string) string {
 		if us, ok := sdTimespanUsec(val); ok && us > 0 {
 			return usecDuration(us).String()
@@ -88,10 +90,11 @@ func applySystemdTimer(cfg *SystemdConfig, unitDirs []string) []SystemdWarning {
 		case (key == "OnCalendar" || sdTimerMonotonic[key]) && val == "":
 			// An empty one resets the timer's list, calendar and
 			// monotonic times alike.
-			cals, bootSec, activeSec = nil, 0, 0
+			cals, bootSec, activeSec, onActiveSec, inactiveSec = nil, 0, 0, 0, 0
 		case key == "OnCalendar":
 			cals = append(cals, val)
-		case key == "OnBootSec" || key == "OnStartupSec" || key == "OnUnitActiveSec":
+		case key == "OnBootSec" || key == "OnStartupSec" || key == "OnUnitActiveSec" ||
+			key == "OnActiveSec" || key == "OnUnitInactiveSec":
 			// OnStartupSec= counts from the manager's start, which
 			// for PID 1 is the boot: start-on-boot-sec.
 			us, ok := sdTimespanUsec(val)
@@ -100,8 +103,13 @@ func applySystemdTimer(cfg *SystemdConfig, unitDirs []string) []SystemdWarning {
 				break
 			}
 			d := &bootSec
-			if key == "OnUnitActiveSec" {
+			switch key {
+			case "OnUnitActiveSec":
 				d = &activeSec
+			case "OnActiveSec":
+				d = &onActiveSec
+			case "OnUnitInactiveSec":
+				d = &inactiveSec
 			}
 			// Several: the earliest elapses first; slinit keeps one.
 			// 0 elapses at once: a millisecond for the boot time, as 0
@@ -109,7 +117,7 @@ func applySystemdTimer(cfg *SystemdConfig, unitDirs []string) []SystemdWarning {
 			// below a second would rerun a job without pause: a
 			// second at least.
 			v := max(usecDuration(us), time.Millisecond)
-			if key == "OnUnitActiveSec" {
+			if key == "OnUnitActiveSec" || key == "OnUnitInactiveSec" {
 				v = max(v, time.Second)
 			}
 			if *d == 0 || v < *d {
@@ -136,9 +144,6 @@ func applySystemdTimer(cfg *SystemdConfig, unitDirs []string) []SystemdWarning {
 			if strings.TrimSuffix(val, ".service") != cfg.svcName {
 				return []SystemdWarning{{"NOTE", fmt.Sprintf("%s starts %s, not this service: not read", name, val)}}
 			}
-		case sdTimerMonotonic[key]:
-			warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf(
-				"%s: %s=%s not carried: slinit's timers count from the boot and from the service's last start only", name, key, val)})
 		case sdTimerNotCarried[key]:
 			if sdTimerOffByDefault[key] && !truthy(val) {
 				break // off, as without it
@@ -157,28 +162,30 @@ func applySystemdTimer(cfg *SystemdConfig, unitDirs []string) []SystemdWarning {
 			warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("%s: [Timer] %s= is unknown; ignored", name, key)})
 		}
 	}
-	if len(cals) > 0 {
-		if _, err := service.ParseCalendar(cals[0]); err != nil {
+	// One slinit cannot read is left out, with the others kept.
+	readable := cals[:0:0]
+	for _, c := range cals {
+		if _, err := service.ParseCalendar(c); err != nil {
 			warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf(
-				"%s: OnCalendar=%s is no calendar expression slinit reads (%v) — not carried", name, cals[0], err)})
-			cals = nil
+				"%s: OnCalendar=%s is no calendar expression slinit reads (%v) — not carried", name, c, err)})
+			continue
 		}
+		readable = append(readable, c)
 	}
-	if len(cals) == 0 && bootSec == 0 && activeSec == 0 && !onClock && !onZone {
+	cals = readable
+	if len(cals) == 0 && bootSec == 0 && activeSec == 0 && onActiveSec == 0 && inactiveSec == 0 && !onClock && !onZone {
 		return warns
 	}
 	var what []string
 	if len(cals) > 0 {
-		if len(cals) > 1 {
-			warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf(
-				"%s: slinit's start-on-calendar takes one expression, so OnCalendar=%s is kept and %s not carried",
-				name, cals[0], strings.Join(cals[1:], ", "))})
-		}
 		cfg.setMapped("start-on-calendar", cals[0])
+		for _, c := range cals[1:] {
+			cfg.mapped = append(cfg.mapped, kvPair{"start-on-calendar+", c})
+		}
 		if persistent {
 			cfg.setMapped("start-on-calendar-persistent", "yes")
 		}
-		what = append(what, "OnCalendar="+cals[0])
+		what = append(what, "OnCalendar="+strings.Join(cals, ", OnCalendar="))
 		if offset != "" {
 			cfg.setMapped("start-on-calendar-randomized-offset", offset)
 		}
@@ -193,6 +200,14 @@ func applySystemdTimer(cfg *SystemdConfig, unitDirs []string) []SystemdWarning {
 	if activeSec > 0 {
 		cfg.setMapped("start-on-unit-active-sec", activeSec.String())
 		what = append(what, "start-on-unit-active-sec = "+activeSec.String())
+	}
+	if onActiveSec > 0 {
+		cfg.setMapped("start-on-active-sec", onActiveSec.String())
+		what = append(what, "start-on-active-sec = "+onActiveSec.String())
+	}
+	if inactiveSec > 0 {
+		cfg.setMapped("start-on-unit-inactive-sec", inactiveSec.String())
+		what = append(what, "start-on-unit-inactive-sec = "+inactiveSec.String())
 	}
 	if onClock {
 		cfg.setMapped("start-on-clock-change", "yes")

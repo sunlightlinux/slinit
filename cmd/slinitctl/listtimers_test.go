@@ -91,3 +91,20 @@ func TestRoughDuration(t *testing.T) {
 		}
 	}
 }
+
+// Several OnCalendar lines are one timer, next at the earliest of them;
+// OnActiveSec and OnUnitInactiveSec are listed, the second with its next
+// time from the last stop.
+func TestListTimersSeveralAndNewBases(t *testing.T) {
+	now := time.Date(2026, 12, 7, 4, 0, 0, 0, time.UTC)
+	r, ok := timerRowFrom("multi", "OnCalendar=*-*-* 15:00:00 UTC\nOnCalendar=*-*-* 03:00:00 UTC\n", now, now)
+	if !ok || !r.next.Equal(time.Date(2026, 12, 7, 15, 0, 0, 0, time.UTC)) || r.expr != "*-*-* 15:00:00 UTC; *-*-* 03:00:00 UTC" {
+		t.Errorf("several: %v %v %q", ok, r.next, r.expr)
+	}
+	r, ok = timerRowFrom("inactive", "OnActiveSec=5m0s\nOnUnitInactiveSec=1h0m0s\nInactiveEnterTimestamp="+
+		now.Add(-20*time.Minute).Format(time.RFC3339)+"\n", now, now)
+	if !ok || !r.next.Equal(now.Add(40*time.Minute)) ||
+		r.expr != "once, 5m0s after it was armed; every 1h0m0s after stop" {
+		t.Errorf("bases: %v %v %q", ok, r.next, r.expr)
+	}
+}

@@ -49,6 +49,27 @@ type CalendarSpec struct {
 	// zone of the instant NextAfter is asked about", which for a running
 	// daemon is local time.
 	loc *time.Location
+	// alt are the other expressions of a spec made by ParseCalendars:
+	// NextAfter is the earliest time of any of them.
+	alt []*CalendarSpec
+}
+
+// ParseCalendars decodes several OnCalendar expressions, which a timer
+// elapses for at the earliest next time of any of them. With one it is
+// ParseCalendar.
+func ParseCalendars(first string, more ...string) (*CalendarSpec, error) {
+	spec, err := ParseCalendar(first)
+	if err != nil {
+		return nil, err
+	}
+	for _, e := range more {
+		a, err := ParseCalendar(e)
+		if err != nil {
+			return nil, err
+		}
+		spec.alt = append(spec.alt, a)
+	}
+	return spec, nil
 }
 
 // ParseCalendar decodes a systemd-style OnCalendar expression.
@@ -132,6 +153,16 @@ const calendarSearchDays = 366 * 8
 // accept whatever the standard library normalised a nonexistent local
 // time into.
 func (c *CalendarSpec) NextAfter(after time.Time) time.Time {
+	next := c.nextAfter(after)
+	for _, a := range c.alt {
+		if n := a.nextAfter(after); !n.IsZero() && (next.IsZero() || n.Before(next)) {
+			next = n
+		}
+	}
+	return next
+}
+
+func (c *CalendarSpec) nextAfter(after time.Time) time.Time {
 	loc := c.loc
 	if loc == nil {
 		loc = after.Location()

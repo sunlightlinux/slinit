@@ -3407,7 +3407,10 @@ a second service naming a path another one watched got no watch).
     (**type** = *scripted*) or a process that exits when done. Pair it
     with **manual** = *yes* for a service only the calendar should start.
     A malformed expression is a load error; a reload that changes it
-    re-arms the timer. A **scripted** service that is *started* (its
+    re-arms the timer. **+=** (since 4.15.0) adds another expression: the
+    service starts at the earliest next time any of them names, as a
+    timer with several **OnCalendar=** lines elapses; **=** replaces them
+    all. A **scripted** service that is *started* (its
     command has run) is run again at each time — not counted as a
     restart, and not while a running service depends on it, as its
     stop would wait for that service or take it down.
@@ -3448,6 +3451,25 @@ a second service naming a path another one watched got no watch).
     (with **start-on-boot-sec**, the boot one). systemd's
     **OnUnitActiveSec=**. **start-on-calendar-randomized-delay** applies
     to both.
+
+**start-on-active-sec**=*duration* (since 4.15.0)
+:   Start the service once, *duration* after the timer was armed, which
+    is when the service is loaded (at boot for a service of the boot
+    graph), counted on the monotonic clock; not again on a reload. A
+    finished **scripted** job is run again, as for **start-on-calendar**.
+    systemd's **OnActiveSec=**, which counts from the activation of the
+    timer unit.
+
+**start-on-unit-inactive-sec**=*duration* (since 4.15.0)
+:   Start the service *duration* after it last stopped, again and
+    again; the last start this timer made counts too, so a service that
+    fails to stay up is not started in a loop shorter than *duration*.
+    A **scripted** job stays *started* once its command has run, which
+    is it going inactive: it is run again *duration* after that, and
+    *duration* after each run. A service that is running, or has not
+    stopped yet, is waited for. At least one second, as for
+    **start-on-unit-active-sec**. systemd's **OnUnitInactiveSec=**.
+    **start-on-calendar-randomized-delay** applies to it too.
 
 **start-on-calendar-randomized-delay**=*duration* (since 4.1.0)
 :   Start the service up to *duration* (a Go duration: *30m*, *1h30m*)

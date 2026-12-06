@@ -296,8 +296,7 @@ func TestSystemdTimerRead(t *testing.T) {
 	}{
 		{name: "daily", timer: "[Timer]\nOnCalendar=daily\nAccuracySec=1h\n", cal: "daily", manual: true},
 		{name: "drop-in resets and sets", timer: "[Timer]\nOnCalendar=daily\n", dropin: "[Timer]\nOnCalendar=\nOnCalendar=Mon 04:00\n", cal: "Mon 04:00", manual: true},
-		{name: "two expressions", timer: "[Timer]\nOnCalendar=daily\nOnCalendar=weekly\n", cal: "daily", manual: true, warn: "takes one expression"},
-		{name: "monotonic unsupported", timer: "[Timer]\nOnActiveSec=5min\n", warn: "count from the boot"},
+		{name: "two expressions", timer: "[Timer]\nOnCalendar=daily\nOnCalendar=weekly\n", cal: "daily", manual: true},
 		{name: "for another unit", timer: "[Timer]\nOnCalendar=daily\nUnit=other.service\n", warn: "not this service"},
 		{name: "bad expression", timer: "[Timer]\nOnCalendar=Funday\n", warn: "no calendar expression"},
 	} {
@@ -418,6 +417,52 @@ func TestSystemdTimerMonotonic(t *testing.T) {
 	desc, _ = sockConvert(t, dir, sockSvc)
 	if desc.StartOnCalendar != "" || desc.StartOnBootSec != 0 || desc.StartOnUnitActiveSec != 2*time.Hour {
 		t.Errorf("after the reset: calendar %q boot %v active %v", desc.StartOnCalendar, desc.StartOnBootSec, desc.StartOnUnitActiveSec)
+	}
+}
+
+// Several OnCalendar= lines are all carried: the first as start-on-calendar
+// and the rest added to it; the earliest next time of them counts.
+func TestSystemdTimerSeveralCalendars(t *testing.T) {
+	dir := t.TempDir()
+	writeUnit(t, dir, "foo.timer", "[Timer]\nOnCalendar=daily\nOnCalendar=Sat 09:00\nOnCalendar=*:0/15\n")
+	desc, warns := sockConvert(t, dir, sockSvc)
+	if desc.StartOnCalendar != "daily" || strings.Join(desc.StartOnCalendarMore, "|") != "Sat 09:00|*:0/15" || !desc.ManualStart {
+		t.Errorf("calendar %q more %q manual %v", desc.StartOnCalendar, desc.StartOnCalendarMore, desc.ManualStart)
+	}
+	if sockWarned(warns, "takes one expression") || sockWarned(warns, "not carried") {
+		t.Errorf("warned about a calendar carried whole: %v", warns)
+	}
+	// One that slinit cannot read is dropped with the rest kept.
+	dir = t.TempDir()
+	writeUnit(t, dir, "foo.timer", "[Timer]\nOnCalendar=daily\nOnCalendar=Funday\nOnCalendar=weekly\n")
+	desc, warns = sockConvert(t, dir, sockSvc)
+	if desc.StartOnCalendar != "daily" || strings.Join(desc.StartOnCalendarMore, "|") != "weekly" || !sockWarned(warns, "Funday") {
+		t.Errorf("calendar %q more %q warns %v", desc.StartOnCalendar, desc.StartOnCalendarMore, warns)
+	}
+}
+
+// OnActiveSec= (from when the timer was armed) and OnUnitInactiveSec=
+// (from the service's last stop) are carried, the earliest of several
+// each; an empty one resets them with the rest.
+func TestSystemdTimerActiveAndInactive(t *testing.T) {
+	dir := t.TempDir()
+	writeUnit(t, dir, "foo.timer", "[Timer]\nOnBootSec=10min\nOnActiveSec=1h\nOnActiveSec=5min\nOnUnitInactiveSec=1h\n")
+	desc, warns := sockConvert(t, dir, sockSvc)
+	if desc.StartOnActiveSec != 5*time.Minute || desc.StartOnUnitInactiveSec != time.Hour || desc.StartOnBootSec != 10*time.Minute ||
+		!desc.ManualStart {
+		t.Errorf("active %v inactive %v boot %v manual %v", desc.StartOnActiveSec, desc.StartOnUnitInactiveSec, desc.StartOnBootSec, desc.ManualStart)
+	}
+	if sockWarned(warns, "not carried") || sockWarned(warns, "count from the boot") {
+		t.Errorf("warned about what is carried: %v", warns)
+	}
+	if !sockWarned(warns, "start-on-active-sec = 5m0s") || !sockWarned(warns, "start-on-unit-inactive-sec = 1h0m0s") {
+		t.Errorf("the note does not name them: %v", warns)
+	}
+	dir = t.TempDir()
+	writeUnit(t, dir, "foo.timer", "[Timer]\nOnActiveSec=5min\nOnUnitInactiveSec=1h\nOnActiveSec=\n")
+	desc, _ = sockConvert(t, dir, sockSvc)
+	if desc.StartOnActiveSec != 0 || desc.StartOnUnitInactiveSec != 0 || desc.ManualStart {
+		t.Errorf("after the reset: active %v inactive %v manual %v", desc.StartOnActiveSec, desc.StartOnUnitInactiveSec, desc.ManualStart)
 	}
 }
 

@@ -499,6 +499,7 @@ a `slinit` row with a TODO note as "unclassified", not as "invented here".
 | `socket-send-buffer` | systemd | socket-activation | systemd SendBuffer= — SO_SNDBUF, SO_SNDBUFFORCE past wmem_max |
 | `socket-set-environment` | systemd | socket-activation | a .socket unit's ExecStartPost=systemctl set-environment, made when the sockets open |
 | `socket-symlinks` | systemd | socket-activation | systemd Symlinks= — symlinks to the Unix socket, never clobbering |
+| `start-on-active-sec` | systemd | lifecycle | start once that long after the timer was armed, the service loaded (a timer's OnActiveSec=) |
 | `start-on-boot-sec` | systemd | lifecycle | start once that long after the kernel booted (a timer's OnBootSec=) |
 | `start-on-calendar` | systemd | lifecycle | start the service at the times a calendar expression names (a timer's OnCalendar=) |
 | `start-on-calendar-fixed-random-delay` | systemd | lifecycle | the randomized delay the same every time and boot, from the machine ID and the name (a timer's FixedRandomDelay=) |
@@ -508,6 +509,7 @@ a `slinit` row with a TODO note as "unclassified", not as "invented here".
 | `start-on-clock-change` | systemd | lifecycle | start the service when the wall clock is set (a timer's OnClockChange=) |
 | `start-on-timezone-change` | systemd | lifecycle | start the service when the time zone changes (a timer's OnTimezoneChange=) |
 | `start-on-unit-active-sec` | systemd | lifecycle | start that long after the service last started, repeatedly (a timer's OnUnitActiveSec=) |
+| `start-on-unit-inactive-sec` | systemd | lifecycle | start that long after the service last stopped, repeatedly (a timer's OnUnitInactiveSec=) |
 | `start-when-idle` | systemd | lifecycle | systemd Type=idle: wait for the other services to finish starting, at most 5s |
 | `startup-allowed-cpus` | systemd | cgroup | systemd StartupAllowedCPUs= |
 | `startup-allowed-memory-nodes` | systemd | cgroup | systemd StartupAllowedMemoryNodes= |

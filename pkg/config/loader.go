@@ -681,10 +681,18 @@ func watchChanged(svc service.Service, desc *ServiceDescription) bool {
 		svc.Record().StartOnMount() != desc.StartOnMount
 }
 
+// calendarExprs is every start-on-calendar expression, none for none.
+func (d *ServiceDescription) calendarExprs() []string {
+	if d.StartOnCalendar == "" {
+		return nil
+	}
+	return append([]string{d.StartOnCalendar}, d.StartOnCalendarMore...)
+}
+
 // timersChanged reports whether desc changes svc's timers, which
 // OnServiceTimersChanged re-arms alone.
 func timersChanged(svc service.Service, desc *ServiceDescription) bool {
-	return svc.Record().StartOnCalendarExpr() != desc.StartOnCalendar ||
+	return !slices.Equal(svc.Record().StartOnCalendarExprs(), desc.calendarExprs()) ||
 		svc.Record().StartOnCalendarPersistent() != desc.StartOnCalendarPersistent ||
 		svc.Record().StartOnCalendarRandomizedDelay() != desc.StartOnCalendarRandomizedDelay ||
 		svc.Record().StartOnCalendarFixedRandomDelay() != desc.StartOnCalendarFixedRandomDelay ||
@@ -700,7 +708,9 @@ func clockTriggersChanged(svc service.Service, desc *ServiceDescription) bool {
 
 func monotonicChanged(svc service.Service, desc *ServiceDescription) bool {
 	boot, active := svc.Record().StartOnMonotonic()
-	return boot != desc.StartOnBootSec || active != desc.StartOnUnitActiveSec
+	return boot != desc.StartOnBootSec || active != desc.StartOnUnitActiveSec ||
+		svc.Record().StartOnActiveSec() != desc.StartOnActiveSec ||
+		svc.Record().StartOnUnitInactiveSec() != desc.StartOnUnitInactiveSec
 }
 
 // cronTarget is a service type that can carry a cron task.
@@ -2867,13 +2877,15 @@ func applyToService(svc service.Service, desc *ServiceDescription, scope *Manage
 	rec.SetStartOnMount(desc.StartOnMount)
 	rec.SetWantsMountsFor(desc.WantsMountsFor)
 	rec.SetInlineEnv(desc.Environment)
-	_ = rec.SetStartOnCalendar(desc.StartOnCalendar) // checked by the parser
+	_ = rec.SetStartOnCalendar(desc.StartOnCalendar, desc.StartOnCalendarMore...) // checked by the parser
 	rec.SetStartOnCalendarPersistent(desc.StartOnCalendarPersistent)
 	rec.SetStartOnCalendarRandomizedDelay(desc.StartOnCalendarRandomizedDelay)
 	rec.SetStartOnCalendarFixedRandomDelay(desc.StartOnCalendarFixedRandomDelay)
 	rec.SetStartOnCalendarRandomizedOffset(desc.StartOnCalendarRandomizedOffset)
 	rec.SetStartOnClockChange(desc.StartOnClockChange, desc.StartOnTimezoneChange)
 	rec.SetStartOnMonotonic(desc.StartOnBootSec, desc.StartOnUnitActiveSec)
+	rec.SetStartOnActiveSec(desc.StartOnActiveSec)
+	rec.SetStartOnUnitInactiveSec(desc.StartOnUnitInactiveSec)
 	rec.SetGuessMainPID(desc.GuessMainPID)
 	rec.SetSELinuxContext(desc.SELinuxContext)
 	rec.SetSMACKProcessLabel(desc.SMACKProcessLabel)
