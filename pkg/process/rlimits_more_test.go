@@ -39,7 +39,12 @@ func TestMoreRlimitsReachTheService(t *testing.T) {
 			{Resource: unix.RLIMIT_RTTIME, Soft: 500000, Hard: 500000},
 			{Resource: unix.RLIMIT_NICE, Soft: 0, Hard: 0},
 		},
-		Command: []string{"/bin/sh", "-c", "cat /proc/self/limits > " + out},
+		// exec, so that nothing is forked under the limit of 4000: it
+		// counts every process and thread of the user, and the suite
+		// run in parallel on a 16-processor machine has more than
+		// that. The shell could then not start cat, and the file was
+		// empty.
+		Command: []string{"/bin/sh", "-c", "exec cat /proc/self/limits > " + out},
 	})
 	if err != nil {
 		t.Fatalf("StartProcess: %v", err)
