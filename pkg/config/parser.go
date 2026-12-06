@@ -817,6 +817,7 @@ type ServiceDescription struct {
 	// pkg/seccomp/restrict_linux.go, installed by slinit-runner.
 	RestrictRealtime        bool
 	RestrictNamespaces      bool
+	RestrictNamespacesAllow uint32 // CLONE_NEW* types still allowed; 0 = none
 	RestrictSUIDSGID        bool
 	RestrictFileSystems     bool
 	RestrictAddressFamilies []string // AF_* tokens or numeric; empty when directive absent
@@ -3233,7 +3234,29 @@ func applySetting(desc *ServiceDescription, setting, value string, op OperatorTy
 			desc.LockPersonality = b
 		}
 
-	case "restrict-realtime", "restrict-namespaces", "restrict-suidsgid",
+	case "restrict-namespaces":
+		// A boolean, or systemd's list of namespace types to allow, or
+		// with ~ to refuse. Every type allowed restricts nothing.
+		v := strings.TrimSpace(value)
+		if b, err := parseBool(v); err == nil {
+			desc.RestrictNamespaces, desc.RestrictNamespacesAllow = b, 0
+			break
+		}
+		deny := strings.HasPrefix(v, "~")
+		flags, err := seccomp.ParseNamespaceTypes(strings.TrimPrefix(v, "~"))
+		if err != nil {
+			return fmt.Errorf("%s: %w", setting, err)
+		}
+		if deny {
+			flags = seccomp.NamespaceFlagsAll &^ flags
+		}
+		if flags == seccomp.NamespaceFlagsAll {
+			desc.RestrictNamespaces, desc.RestrictNamespacesAllow = false, 0
+		} else {
+			desc.RestrictNamespaces, desc.RestrictNamespacesAllow = true, flags
+		}
+
+	case "restrict-realtime", "restrict-suidsgid",
 		"restrict-file-systems", "memory-deny-write-execute":
 		b, err := parseBool(value)
 		if err != nil {
@@ -3242,8 +3265,6 @@ func applySetting(desc *ServiceDescription, setting, value string, op OperatorTy
 		switch setting {
 		case "restrict-realtime":
 			desc.RestrictRealtime = b
-		case "restrict-namespaces":
-			desc.RestrictNamespaces = b
 		case "restrict-suidsgid":
 			desc.RestrictSUIDSGID = b
 		case "restrict-file-systems":

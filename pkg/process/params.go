@@ -580,6 +580,7 @@ type ExecParams struct {
 	// prctl. Each maps to a --restrict-* flag on slinit-runner.
 	RestrictRealtime        bool
 	RestrictNamespaces      bool
+	RestrictNamespacesAllow uint32 // CLONE_NEW* types still allowed; 0 = none, so a lost value is stricter
 	RestrictSUIDSGID        bool
 	RestrictFileSystems     bool
 	RestrictAddressFamilies []string // AF_* names or numeric strings
@@ -636,6 +637,7 @@ func (p *ExecParams) FullyPrivileged() {
 	p.ProtectKernelTunables, p.ProtectKernelModules, p.ProtectKernelLogs = false, false, false
 	p.ProtectClock, p.ProtectControlGroups, p.ProtectHostname = false, false, false
 	p.LockPersonality, p.RestrictRealtime, p.RestrictNamespaces = false, false, false
+	p.RestrictNamespacesAllow = 0
 	p.RestrictSUIDSGID, p.RestrictFileSystems = false, false
 	p.RestrictAddressFamilies, p.RestrictAFEnabled = nil, false
 	p.MemoryDenyWriteExecute = false

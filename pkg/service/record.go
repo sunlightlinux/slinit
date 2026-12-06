@@ -2804,6 +2804,7 @@ type HardeningConfig struct {
 	// arg-inspection support.
 	RestrictRealtime        bool
 	RestrictNamespaces      bool
+	RestrictNamespacesAllow uint32 // CLONE_NEW* types still allowed; 0 = none
 	RestrictSUIDSGID        bool
 	RestrictFileSystems     bool
 	RestrictAddressFamilies []string
@@ -3475,6 +3476,7 @@ func (sr *ServiceRecord) ApplyProcessAttrs(params *process.ExecParams) {
 	params.LockPersonality = sr.hardening.LockPersonality
 	params.RestrictRealtime = sr.hardening.RestrictRealtime
 	params.RestrictNamespaces = sr.hardening.RestrictNamespaces
+	params.RestrictNamespacesAllow = sr.hardening.RestrictNamespacesAllow
 	params.RestrictSUIDSGID = sr.hardening.RestrictSUIDSGID
 	params.RestrictFileSystems = sr.hardening.RestrictFileSystems
 	params.RestrictAddressFamilies = sr.hardening.RestrictAddressFamilies

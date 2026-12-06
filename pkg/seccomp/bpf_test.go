@@ -171,7 +171,7 @@ func TestX32CallsAreKilled(t *testing.T) {
 		}
 		return prog
 	}
-	ns, err := CompileRestrictNamespaces()
+	ns, err := CompileRestrictNamespaces(0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -214,7 +214,7 @@ func TestSyscallMinusOneIsNotTakenForX32(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ns, err := CompileRestrictNamespaces()
+	ns, err := CompileRestrictNamespaces(0)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -2,6 +2,7 @@ package process
 
 import (
 	"reflect"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -337,6 +338,28 @@ func TestNamespaceMountRunnerArgs(t *testing.T) {
 	}
 	p.FullyPrivileged()
 	if args := strings.Join(wrapWithRunner(p), " "); strings.Contains(args, "--private-mounts") {
+		t.Errorf("a + command: %s", args)
+	}
+}
+
+// restrict-namespaces with types allowed passes them to the runner as a
+// mask beside --restrict-namespaces; with none allowed there is no mask,
+// which the runner reads as "none allowed".
+func TestRestrictNamespacesAllowRunnerArgs(t *testing.T) {
+	p := ExecParams{Command: []string{"/bin/true"}, RunnerPath: "/sbin/slinit-runner",
+		RestrictNamespaces: true, RestrictNamespacesAllow: syscall.CLONE_NEWNET}
+	args := strings.Join(wrapWithRunner(p), " ")
+	if !strings.Contains(args, "--restrict-namespaces ") ||
+		!strings.Contains(args, "--restrict-namespaces-allow="+strconv.Itoa(syscall.CLONE_NEWNET)) {
+		t.Errorf("allow net: %s", args)
+	}
+	p.RestrictNamespacesAllow = 0
+	if args := strings.Join(wrapWithRunner(p), " "); strings.Contains(args, "--restrict-namespaces-allow") {
+		t.Errorf("none allowed: %s", args)
+	}
+	p.RestrictNamespacesAllow = syscall.CLONE_NEWNET
+	p.FullyPrivileged()
+	if args := strings.Join(wrapWithRunner(p), " "); strings.Contains(args, "--restrict-namespaces") {
 		t.Errorf("a + command: %s", args)
 	}
 }

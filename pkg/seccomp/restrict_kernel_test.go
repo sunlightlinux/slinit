@@ -48,7 +48,7 @@ func init() {
 	}
 	switch c {
 	case "namespaces":
-		install(CompileRestrictNamespaces())
+		install(CompileRestrictNamespaces(0))
 		_, _, e := unix.Syscall(unix.SYS_CLONE3, 0, 0, 0)
 		want("clone3", e, unix.ENOSYS)
 		_, _, e = unix.Syscall(unix.SYS_UNSHARE, unix.CLONE_NEWUSER, 0, 0)
@@ -73,7 +73,7 @@ func init() {
 			}
 			fail("set-up mount: %v", err)
 		}
-		install(CompileRestrictNamespaces())
+		install(CompileRestrictNamespaces(0))
 		_, _, e := unix.Syscall(unix.SYS_UNSHARE, 0x00100000 /* UNSHARE_EMPTY_MNTNS */, 0, 0)
 		want("unshare(UNSHARE_EMPTY_MNTNS)", e, unix.EPERM)
 		for _, flags := range []uint{unix.OPEN_TREE_CLONE, 0x2 /* OPEN_TREE_NAMESPACE */} {
@@ -98,6 +98,19 @@ func init() {
 			fail("open_tree(OPEN_TREE_CLOEXEC): %v", err)
 		}
 		unix.Close(fd)
+	case "namespaces-allow-net":
+		// As root of a user namespace of its own, where unshare works
+		// until the filter refuses it: net is allowed, the rest not.
+		install(CompileRestrictNamespaces(unix.CLONE_NEWNET))
+		if err := unix.Unshare(unix.CLONE_NEWNET); err != nil {
+			fail("unshare(CLONE_NEWNET), allowed: %v", err)
+		}
+		_, _, e := unix.Syscall(unix.SYS_UNSHARE, unix.CLONE_NEWUTS, 0, 0)
+		want("unshare(CLONE_NEWUTS)", e, unix.EPERM)
+		_, _, e = unix.Syscall(unix.SYS_SETNS, 0, 0, 0)
+		want("setns(fd, 0)", e, unix.EPERM)
+		_, _, e = unix.Syscall(unix.SYS_CLONE3, 0, 0, 0)
+		want("clone3", e, unix.ENOSYS)
 	case "address-families":
 		install(CompileRestrictAddressFamilies([]int{unix.AF_UNIX}))
 		_, err := unix.Socket(unix.AF_INET, unix.SOCK_STREAM, 0)
@@ -216,6 +229,23 @@ func TestRestrictNamespacesMountOnKernel(t *testing.T) {
 	}, "SLINIT_TEST_DIR="+t.TempDir())
 }
 
+// An allowed type works on the kernel; the others are refused. Before,
+// a list of types could only become "refuse every type".
+func TestRestrictNamespacesAllowOnKernel(t *testing.T) {
+	attr := &syscall.SysProcAttr{
+		Cloneflags:  syscall.CLONE_NEWUSER,
+		UidMappings: []syscall.SysProcIDMap{{ContainerID: 0, HostID: os.Getuid(), Size: 1}},
+		GidMappings: []syscall.SysProcIDMap{{ContainerID: 0, HostID: os.Getgid(), Size: 1}},
+	}
+	// Probe the operation itself: unshare(CLONE_NEWNET) as root of a
+	// user namespace, without the filter.
+	probe := exec.Command("unshare", "--user", "--map-root-user", "unshare", "--net", "true")
+	if probe.Run() != nil {
+		t.Skip("unshare --net in a user namespace is not permitted here")
+	}
+	runRestrictChildAttr(t, "namespaces-allow-net", attr)
+}
+
 func TestRestrictAddressFamiliesOnKernel(t *testing.T) {
 	runRestrictChild(t, "address-families")
 }
@@ -249,7 +279,10 @@ func TestRestrictRuleNamesResolve(t *testing.T) {
 		t.Skip("names checked against the amd64 table")
 	}
 	var names []string
-	for _, rs := range [][]rule{realtimeRules, namespaceRules, suidSGIDRules, fileSystemRules} {
+	// CompileRestrictNamespaces builds its rules per call; these are
+	// the calls they name.
+	names = append(names, "clone3", "setns", "unshare", "clone", "open_tree", "open_tree_attr", "fsmount")
+	for _, rs := range [][]rule{realtimeRules, suidSGIDRules, fileSystemRules} {
 		for _, r := range rs {
 			names = append(names, r.syscall)
 		}

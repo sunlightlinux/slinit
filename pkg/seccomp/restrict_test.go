@@ -55,7 +55,7 @@ func TestCompileRestrictRealtime(t *testing.T) {
 }
 
 func TestCompileRestrictNamespaces(t *testing.T) {
-	prog, err := CompileRestrictNamespaces()
+	prog, err := CompileRestrictNamespaces(0)
 	if err != nil {
 		t.Fatal(err)
 	}

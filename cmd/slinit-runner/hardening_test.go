@@ -1,9 +1,13 @@
 package main
 
 import (
+	"os/exec"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/sunlightlinux/slinit/pkg/seccomp"
+	"golang.org/x/sys/unix"
 )
 
 // TestCollectDenyListSpotChecks verifies each active knob contributes
@@ -91,5 +95,33 @@ func TestDenyListNamesAreKnown(t *testing.T) {
 		if _, ok := seccomp.SyscallNumber(name); !ok {
 			t.Errorf("deny list names %q, which the syscall table does not know: the filter would skip it", name)
 		}
+	}
+}
+
+// --restrict-namespaces-allow reaches the filter: the allowed type can be
+// unshared, the others not. Without it every type is refused.
+func TestRunnerRestrictNamespacesAllow(t *testing.T) {
+	runner := buildRunner(t)
+	pre := asNamespaceRoot(t)
+	if exec.Command("unshare", "--user", "--map-root-user", "unshare", "--net", "--uts", "true").Run() != nil {
+		t.Skip("unshare --net --uts in a user namespace is not permitted here")
+	}
+	run := func(flags ...string) string {
+		argv := append(append(append([]string{}, pre...), runner), flags...)
+		argv = append(argv, "--", "/bin/sh", "-c",
+			"unshare --net true && echo net-ok; unshare --uts true && echo uts-ok; true")
+		out, err := exec.Command(argv[0], argv[1:]...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("runner %v: %v\n%s", flags, err, out)
+		}
+		return string(out)
+	}
+	out := run("--restrict-namespaces", "--restrict-namespaces-allow="+strconv.Itoa(unix.CLONE_NEWNET))
+	if !strings.Contains(out, "net-ok") || strings.Contains(out, "uts-ok") {
+		t.Errorf("allow net: %q; want net allowed, uts refused", out)
+	}
+	out = run("--restrict-namespaces")
+	if strings.Contains(out, "net-ok") || strings.Contains(out, "uts-ok") {
+		t.Errorf("none allowed: %q; want both refused", out)
 	}
 }

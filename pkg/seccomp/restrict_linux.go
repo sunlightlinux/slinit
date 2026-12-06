@@ -237,17 +237,6 @@ func CompileLockPersonality(current uint32) ([]unix.SockFilter, error) {
 	}})
 }
 
-// cloneNewMask is every CLONE_NEW* flag.
-const cloneNewMask = uint32(0 |
-	0x00000080 | // CLONE_NEWTIME
-	0x00020000 | // CLONE_NEWNS
-	0x02000000 | // CLONE_NEWCGROUP
-	0x04000000 | // CLONE_NEWUTS
-	0x08000000 | // CLONE_NEWIPC
-	0x10000000 | // CLONE_NEWUSER
-	0x20000000 | // CLONE_NEWPID
-	0x40000000) // CLONE_NEWNET
-
 // Flags that make a new mount namespace without CLONE_NEWNS.
 const (
 	unshareEmptyMntns = 0x00100000 // UNSHARE_EMPTY_MNTNS; CLONE_PARENT_SETTID to clone
@@ -255,32 +244,59 @@ const (
 	openTreeNamespace = 0x2        // OPEN_TREE_NAMESPACE: a regular one
 )
 
-// namespaceRules refuses creating or joining any namespace, as systemd's
-// RestrictNamespaces=yes does. clone3 passes its flags in a struct, so it
-// is refused with ENOSYS: glibc and others then fall back to clone, whose
-// flags are checked. setns with nstype 0 joins whatever namespace the fd
-// names, so it is refused too.
+// CompileRestrictNamespaces builds the restrict-namespaces filter: every
+// namespace type not in allow (CLONE_NEW* flags; 0 allows none) may not
+// be created or joined. It follows systemd's
+// seccomp_restrict_namespaces(retain) rule for rule:
 //
-// A mount namespace is also made by unshare(UNSHARE_EMPTY_MNTNS), by
-// open_tree and open_tree_attr with OPEN_TREE_CLONE or OPEN_TREE_NAMESPACE,
-// and by every fsmount; these are refused as systemd's
-// seccomp_add_mount_namespace_rules refuses them. A plain open_tree and
-// fspick only refer to existing mounts, and stay allowed.
-var namespaceRules = []rule{
-	{syscall: "clone3", action: errENOSYS},
-	{syscall: "unshare", conds: []cond{bitsSet(0, cloneNewMask)}, action: errEPERM},
-	{syscall: "clone", conds: []cond{bitsSet(0, cloneNewMask)}, action: errEPERM},
-	{syscall: "setns", conds: []cond{bitsSet(1, cloneNewMask)}, action: errEPERM},
-	{syscall: "setns", conds: []cond{equals(1, 0)}, action: errEPERM},
-	{syscall: "unshare", conds: []cond{bitsSet(0, unshareEmptyMntns)}, action: errEPERM},
-	{syscall: "open_tree", conds: []cond{bitsSet(2, openTreeClone|openTreeNamespace)}, action: errEPERM},
-	{syscall: "open_tree_attr", conds: []cond{bitsSet(2, openTreeClone|openTreeNamespace)}, action: errEPERM},
-	{syscall: "fsmount", action: errEPERM},
-}
-
-// CompileRestrictNamespaces builds the restrict-namespaces filter.
-func CompileRestrictNamespaces() ([]unix.SockFilter, error) {
-	return compileRules(namespaceRules, nil)
+//   - clone3 passes its flags in a struct the filter cannot read, so it is
+//     refused with ENOSYS whatever is allowed: glibc and others then fall
+//     back to clone, whose flags are checked.
+//   - With nothing allowed, setns is refused outright. Otherwise setns
+//     with nstype 0, which joins whatever type the fd names, is refused,
+//     comparing the low 32 bits as the kernel truncates nstype to an int.
+//   - For each type not allowed, unshare and clone with its flag are
+//     refused, and so is setns with it when something is allowed. clone
+//     takes its flags in the second argument on s390 and s390x.
+//   - Unless mnt is allowed, the other ways to a mount namespace are
+//     refused as seccomp_add_mount_namespace_rules refuses them:
+//     unshare(UNSHARE_EMPTY_MNTNS), open_tree and open_tree_attr with
+//     OPEN_TREE_CLONE or OPEN_TREE_NAMESPACE, and every fsmount. A plain
+//     open_tree and fspick only refer to existing mounts, and stay allowed.
+//
+// With every type allowed there is nothing to restrict and no filter to
+// build (systemd installs none); that is an error here, so a caller
+// cannot mistake it for a filter that refuses something.
+func CompileRestrictNamespaces(allow uint32) ([]unix.SockFilter, error) {
+	if allow&NamespaceFlagsAll == NamespaceFlagsAll {
+		return nil, fmt.Errorf("restrict-namespaces: every namespace type allowed, nothing to restrict")
+	}
+	rules := []rule{{syscall: "clone3", action: errENOSYS}}
+	if allow&NamespaceFlagsAll == 0 {
+		rules = append(rules, rule{syscall: "setns", action: errEPERM})
+	} else {
+		rules = append(rules, rule{syscall: "setns", conds: []cond{equals(1, 0)}, action: errEPERM})
+	}
+	cloneArg := cloneFlagsArg(NativeArch())
+	for _, t := range namespaceTypes {
+		if allow&t.flag != 0 {
+			continue
+		}
+		rules = append(rules,
+			rule{syscall: "unshare", conds: []cond{bitsSet(0, t.flag)}, action: errEPERM},
+			rule{syscall: "clone", conds: []cond{bitsSet(cloneArg, t.flag)}, action: errEPERM})
+		if allow&NamespaceFlagsAll != 0 {
+			rules = append(rules, rule{syscall: "setns", conds: []cond{bitsSet(1, t.flag)}, action: errEPERM})
+		}
+	}
+	if allow&0x00020000 == 0 { // CLONE_NEWNS
+		rules = append(rules,
+			rule{syscall: "unshare", conds: []cond{bitsSet(0, unshareEmptyMntns)}, action: errEPERM},
+			rule{syscall: "open_tree", conds: []cond{bitsSet(2, openTreeClone|openTreeNamespace)}, action: errEPERM},
+			rule{syscall: "open_tree_attr", conds: []cond{bitsSet(2, openTreeClone|openTreeNamespace)}, action: errEPERM},
+			rule{syscall: "fsmount", action: errEPERM})
+	}
+	return compileRules(rules, nil)
 }
 
 const (

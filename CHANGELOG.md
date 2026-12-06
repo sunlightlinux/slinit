@@ -162,6 +162,22 @@ verified with `git tag -v`.
   beside `--bounding-cap`. An ambient capability outside the set fails
   the start, as it already did for a keep-list that left it out, and as
   under systemd.
+- **`restrict-namespaces` takes a list of namespace types**, systemd's
+  `RestrictNamespaces=net ipc` (allowed) and `~user mnt` (refused).
+  It was yes or no, so the converter turned any list into `yes` with a
+  WARN ("stricter than the unit asks"), refusing even the type the unit
+  needs: on an AlmaLinux 10 host `rsyslog` and `systemd-sysupdate` allow
+  `net`, and `colord` refuses every type but `time`. The filter follows systemd's `seccomp_restrict_namespaces` rule
+  for rule: a type not allowed is refused to `unshare`, `clone` (its
+  second argument on s390) and `setns`; `setns` with nstype 0 is
+  refused; `clone3` is ENOSYS; unless `mnt` is allowed the other ways to
+  a mount namespace are refused. The converter folds a unit's lines as
+  systemd does, and no longer warns. The runner gets the allowed types
+  as `--restrict-namespaces-allow`; without it none is allowed, so a
+  lost value makes the filter stricter, never laxer. `restrict-namespaces
+  = yes` now refuses `setns` whatever its nstype, as systemd does, where
+  it refused only a namespace flag or 0 (anything else the kernel
+  rejects with EINVAL anyway).
 
 ### Security
 

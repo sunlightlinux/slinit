@@ -2285,15 +2285,27 @@ these hide or make read-only that do not exist are skipped.
     struct pointer the filter can't inspect. Equivalent to systemd's
     **RestrictRealtime=**.
 
-**restrict-namespaces**=*yes*|*no*
-:   Deny **unshare**(2) / **setns**(2) / **clone**(2) when the flags
-    include any *CLONE_NEW\** bit, and **setns**(2) with an *nstype*
-    of 0, which joins whatever namespace the descriptor names.
-    **clone3**(2) keeps its flags behind a user pointer, so it fails
-    with *ENOSYS*: glibc and others then fall back to **clone**(2),
-    which is checked, so threads still work. Equivalent to systemd's
-    **RestrictNamespaces=** (yes/no form; per-namespace allow-list
-    not shipped).
+**restrict-namespaces**=*yes*|*no*|*types*|~*types*
+:   Deny **unshare**(2) / **clone**(2) when the flags include any
+    *CLONE_NEW\** bit, and every **setns**(2). **clone3**(2) keeps its
+    flags behind a user pointer, so it fails with *ENOSYS*: glibc and
+    others then fall back to **clone**(2), which is checked, so threads
+    still work. Equivalent to systemd's **RestrictNamespaces=**.
+
+    A space-separated list of namespace types — *cgroup*, *ipc*, *net*,
+    *mnt*, *pid*, *user*, *uts*, *time* — allows those and refuses the
+    rest; with a leading **~** it refuses those and allows the rest
+    (since 4.15.0). The types allowed may be created and joined; for
+    the others **unshare**(2), **clone**(2) and **setns**(2) with their
+    flag fail with *EPERM*, as does **setns**(2) with an *nstype* of 0,
+    which joins whatever type the descriptor names. Unless *mnt* is
+    allowed, the other ways to a mount namespace are refused too:
+    **unshare**(2) with *UNSHARE_EMPTY_MNTNS*, **open_tree**(2) and
+    **open_tree_attr**(2) with *OPEN_TREE_CLONE* or
+    *OPEN_TREE_NAMESPACE*, and **fsmount**(2). Every type allowed is
+    the same as *no*; an unknown type is a load error. Unlike systemd,
+    one assignment replaces the last (systemd merges lists); the
+    converter merges a unit's lines as systemd does.
 
 **restrict-suidsgid**=*yes*|*no*
 :   Deny every call that would give a file or directory the *S_ISUID*

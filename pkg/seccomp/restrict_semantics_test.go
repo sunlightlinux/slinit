@@ -110,7 +110,7 @@ func TestRestrictAddressFamiliesAnswers(t *testing.T) {
 }
 
 func TestRestrictNamespacesAnswers(t *testing.T) {
-	prog, err := CompileRestrictNamespaces()
+	prog, err := CompileRestrictNamespaces(0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,7 +128,91 @@ func TestRestrictNamespacesAnswers(t *testing.T) {
 		// nstype 0 joins whatever namespace the fd names: refusing only
 		// the flagged forms left this open.
 		{"setns", []uint64{3, 0}, eperm},
+		// With no type allowed setns is refused whatever its nstype,
+		// as systemd refuses it outright.
+		{"setns", []uint64{3, 1}, eperm},
+		{"unshare", []uint64{unix.CLONE_NEWTIME}, eperm},
 	})
+}
+
+// restrict-namespaces with types allowed: systemd's
+// seccomp_restrict_namespaces(retain), call by call. Each type not
+// allowed refuses unshare, clone and setns with its flag; setns with
+// nstype 0 is refused, as it would join any type; clone3 is ENOSYS
+// whatever the list; the other ways to a mount namespace are refused
+// unless mnt is allowed. A list used to become "refuse every type".
+func TestRestrictNamespacesAllowAnswers(t *testing.T) {
+	prog, err := CompileRestrictNamespaces(unix.CLONE_NEWNET | unix.CLONE_NEWIPC)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkCalls(t, "restrict-namespaces net ipc", prog, []call{
+		{"clone3", []uint64{0, 88}, enosys},
+		{"unshare", []uint64{unix.CLONE_NEWNET}, allow},
+		{"unshare", []uint64{unix.CLONE_NEWNET | unix.CLONE_NEWIPC}, allow},
+		{"unshare", []uint64{unix.CLONE_NEWUSER}, eperm},
+		{"unshare", []uint64{unix.CLONE_NEWNET | unix.CLONE_NEWNS}, eperm},
+		{"unshare", []uint64{unix.CLONE_FILES}, allow},
+		{"clone", []uint64{unix.CLONE_NEWNET | uint64(unix.SIGCHLD), 0, 0, 0, 0}, allow},
+		{"clone", []uint64{unix.CLONE_NEWPID | uint64(unix.SIGCHLD), 0, 0, 0, 0}, eperm},
+		{"setns", []uint64{3, unix.CLONE_NEWNET}, allow},
+		{"setns", []uint64{3, unix.CLONE_NEWIPC}, allow},
+		{"setns", []uint64{3, unix.CLONE_NEWUSER}, eperm},
+		{"setns", []uint64{3, 0}, eperm},
+		// The kernel truncates nstype to an int: only the low 32 bits
+		// count, for 0 as for the flags.
+		{"setns", []uint64{3, 1 << 32}, eperm},
+		{"unshare", []uint64{0x00100000 /* UNSHARE_EMPTY_MNTNS */}, eperm},
+		{"open_tree", []uint64{3, 0, 1 /* OPEN_TREE_CLONE */}, eperm},
+		{"fsmount", []uint64{3, 0, 0}, eperm},
+	})
+
+	mnt, err := CompileRestrictNamespaces(unix.CLONE_NEWNS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkCalls(t, "restrict-namespaces mnt", mnt, []call{
+		{"unshare", []uint64{unix.CLONE_NEWNS}, allow},
+		{"unshare", []uint64{0x00100000 /* UNSHARE_EMPTY_MNTNS */}, allow},
+		{"open_tree", []uint64{3, 0, 1 /* OPEN_TREE_CLONE */}, allow},
+		{"fsmount", []uint64{3, 0, 0}, allow},
+		{"unshare", []uint64{unix.CLONE_NEWNET}, eperm},
+		{"clone3", []uint64{0, 88}, enosys},
+	})
+
+	// Every type allowed restricts nothing: there is no filter to build.
+	if _, err := CompileRestrictNamespaces(NamespaceFlagsAll); err == nil {
+		t.Error("every type allowed compiled a filter; want an error")
+	}
+}
+
+// clone takes its flags in the second argument on s390 and s390x, as
+// systemd's rule says; everywhere else in the first.
+func TestCloneFlagsArgument(t *testing.T) {
+	for arch, want := range map[string]int{"x86-64": 0, "arm64": 0, "s390x": 1, "s390": 1} {
+		if got := cloneFlagsArg(arch); got != want {
+			t.Errorf("cloneFlagsArg(%s) = %d, want %d", arch, got, want)
+		}
+	}
+}
+
+// The names systemd's RestrictNamespaces= takes, and nothing else.
+func TestParseNamespaceTypes(t *testing.T) {
+	got, err := ParseNamespaceTypes("net ipc mnt")
+	if err != nil || got != unix.CLONE_NEWNET|unix.CLONE_NEWIPC|unix.CLONE_NEWNS {
+		t.Errorf("net ipc mnt = %#x, %v", got, err)
+	}
+	if got, err := ParseNamespaceTypes("cgroup ipc net mnt pid user uts time"); err != nil || got != NamespaceFlagsAll {
+		t.Errorf("all = %#x, %v; want %#x", got, err, NamespaceFlagsAll)
+	}
+	for _, bad := range []string{"", "network", "mount", "NET", "~net"} {
+		if _, err := ParseNamespaceTypes(bad); err == nil {
+			t.Errorf("%q parsed", bad)
+		}
+	}
+	if s := NamespaceTypeNames(unix.CLONE_NEWNET | unix.CLONE_NEWCGROUP); s != "cgroup net" {
+		t.Errorf("names = %q", s)
+	}
 }
 
 func TestRestrictRealtimeAnswers(t *testing.T) {

@@ -1507,6 +1507,10 @@ func wrapWithRunner(p ExecParams) []string {
 	}
 	if p.RestrictNamespaces {
 		args = append(args, "--restrict-namespaces")
+		// No mask is "none allowed" to the runner.
+		if p.RestrictNamespacesAllow != 0 {
+			args = append(args, "--restrict-namespaces-allow="+strconv.FormatUint(uint64(p.RestrictNamespacesAllow), 10))
+		}
 	}
 	if p.RestrictSUIDSGID {
 		args = append(args, "--restrict-suidsgid")

@@ -2773,6 +2773,7 @@ func applyToService(svc service.Service, desc *ServiceDescription, scope *Manage
 		LockPersonality:         desc.LockPersonality,
 		RestrictRealtime:        desc.RestrictRealtime,
 		RestrictNamespaces:      desc.RestrictNamespaces,
+		RestrictNamespacesAllow: desc.RestrictNamespacesAllow,
 		RestrictSUIDSGID:        desc.RestrictSUIDSGID,
 		RestrictFileSystems:     desc.RestrictFileSystems,
 		RestrictAddressFamilies: desc.RestrictAddressFamilies,

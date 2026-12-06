@@ -23,7 +23,7 @@ var fullyPrivilegedDrops = map[string]bool{
 	"SeccompLogFilter": true, "IOUringFilter": true,
 	"ProtectKernelTunables": true, "ProtectKernelModules": true, "ProtectKernelLogs": true,
 	"ProtectClock": true, "ProtectControlGroups": true, "ProtectHostname": true,
-	"LockPersonality": true, "RestrictRealtime": true, "RestrictNamespaces": true,
+	"LockPersonality": true, "RestrictRealtime": true, "RestrictNamespaces": true, "RestrictNamespacesAllow": true,
 	"RestrictSUIDSGID": true, "RestrictFileSystems": true,
 	"RestrictAddressFamilies": true, "RestrictAFEnabled": true,
 	"MemoryDenyWriteExecute": true, "Personality": true,

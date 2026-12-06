@@ -3,6 +3,11 @@ package config
 import (
 	"strings"
 	"testing"
+
+	"github.com/sunlightlinux/slinit/pkg/process"
+	"github.com/sunlightlinux/slinit/pkg/seccomp"
+	"github.com/sunlightlinux/slinit/pkg/service"
+	"golang.org/x/sys/unix"
 )
 
 // TestParseBucketAHardening verifies every restrict-*/memory-deny-*
@@ -89,5 +94,53 @@ restrict-address-families += AF_INET6
 	if len(desc.RestrictAddressFamilies) != 3 {
 		t.Fatalf("want 3 families, got %d: %v",
 			len(desc.RestrictAddressFamilies), desc.RestrictAddressFamilies)
+	}
+}
+
+// restrict-namespaces takes systemd's list of namespace types to allow,
+// or with ~ to refuse; it took yes/no only, so a unit that needs one type
+// could only refuse them all. The allowed types reach the runner's
+// arguments as a mask: no mask is "none allowed", never "all".
+func TestParseRestrictNamespacesList(t *testing.T) {
+	for value, want := range map[string]struct {
+		on    bool
+		allow uint32
+	}{
+		"yes":                                   {true, 0},
+		"no":                                    {false, 0},
+		"net ipc":                               {true, unix.CLONE_NEWNET | unix.CLONE_NEWIPC},
+		"~user mnt":                             {true, seccomp.NamespaceFlagsAll &^ (unix.CLONE_NEWUSER | unix.CLONE_NEWNS)},
+		"cgroup ipc net mnt pid user uts time":  {false, 0}, // every type allowed restricts nothing
+		"~cgroup ipc net mnt pid user uts time": {true, 0},
+	} {
+		desc, err := Parse(strings.NewReader("type = process\ncommand = /bin/true\nrestrict-namespaces = "+value+"\n"), "svc", "f")
+		if err != nil {
+			t.Errorf("%q: %v", value, err)
+			continue
+		}
+		if desc.RestrictNamespaces != want.on || desc.RestrictNamespacesAllow != want.allow {
+			t.Errorf("%q: on %v allow %#x; want on %v allow %#x", value,
+				desc.RestrictNamespaces, desc.RestrictNamespacesAllow, want.on, want.allow)
+		}
+	}
+	for _, bad := range []string{"net bogus", "~", "network", "yes net"} {
+		if _, err := Parse(strings.NewReader("type = process\ncommand = /bin/true\nrestrict-namespaces = "+bad+"\n"), "svc", "f"); err == nil {
+			t.Errorf("%q parsed; want an error", bad)
+		}
+	}
+
+	dir := t.TempDir()
+	writeNSServiceFile(t, dir, "svc", "type = process\ncommand = /bin/true\nrestrict-namespaces = net\n")
+	ss := service.NewServiceSet(&testServiceLogger{})
+	loader := NewDirLoader(ss, []string{dir})
+	ss.SetLoader(loader)
+	svc, err := loader.LoadService("svc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var p process.ExecParams
+	svc.Record().ApplyProcessAttrs(&p)
+	if !p.RestrictNamespaces || p.RestrictNamespacesAllow != unix.CLONE_NEWNET {
+		t.Errorf("loaded: RestrictNamespaces %v, allow %#x", p.RestrictNamespaces, p.RestrictNamespacesAllow)
 	}
 }

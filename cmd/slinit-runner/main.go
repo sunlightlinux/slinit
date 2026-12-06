@@ -183,6 +183,8 @@ func run() error {
 	pPersonality := fs.Bool("lock-personality", false, "refuse personality(2) changes; querying is allowed")
 	rRealtime := fs.Bool("restrict-realtime", false, "block sched_setscheduler with SCHED_FIFO/RR/DEADLINE + sched_setattr")
 	rNamespaces := fs.Bool("restrict-namespaces", false, "block unshare/setns/clone with CLONE_NEW* + clone3 outright")
+	rNamespacesAllow := fs.Uint("restrict-namespaces-allow", 0,
+		"with --restrict-namespaces: CLONE_NEW* flags of the namespace types still allowed (0 = none)")
 	rSUIDSGID := fs.Bool("restrict-suidsgid", false, "block chmod/fchmod/fchmodat modes with SUID/SGID bits")
 	rFileSystems := fs.Bool("restrict-file-systems", false, "block mount/umount/fsopen/fsmount/move_mount/open_tree entirely")
 	mDenyWX := fs.Bool("memory-deny-write-execute", false, "prctl(PR_SET_MDWE, PR_MDWE_REFUSE_EXEC_GAIN)")
@@ -426,6 +428,7 @@ func run() error {
 		lockPersonality:         *pPersonality,
 		restrictRealtime:        *rRealtime,
 		restrictNamespaces:      *rNamespaces,
+		restrictNamespacesAllow: uint32(*rNamespacesAllow),
 		restrictSUIDSGID:        *rSUIDSGID,
 		restrictFileSystems:     *rFileSystems,
 		restrictAddressFamilies: afsParsed,

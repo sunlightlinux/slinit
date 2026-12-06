@@ -306,6 +306,11 @@ seccomp filter plus a small set of mount operations applied before
 :   Block **unshare**(2)/**setns**(2)/**clone**(2) with any *CLONE_NEW\**
     flag + blanket-deny **clone3**(2). Mirrors **RestrictNamespaces=**.
 
+**\--restrict-namespaces-allow**=*MASK* (since 4.15.0)
+:   With **\--restrict-namespaces**: the *CLONE_NEW\** flags of the
+    namespace types still allowed, as a decimal number. Without it,
+    or 0, no type is allowed.
+
 **\--restrict-suidsgid**
 :   Block **chmod**(2)/**fchmod**(2)/**fchmodat**(2) with *S_ISUID* or
     *S_ISGID* in the mode. Mirrors **RestrictSUIDSGID=**.

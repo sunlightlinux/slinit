@@ -217,8 +217,9 @@ IOUringFilter=~socket,connect
 
 // A deny-list of address families and a list of namespace types were
 // dropped with a warning, so the service ran with no restriction at all.
-// The deny-list becomes the allow-list of every other family, and the
-// namespace list refuses every type, which is stricter.
+// The deny-list becomes the allow-list of every other family; the
+// namespace list became "refuse every type" with a WARN, and is the list
+// since 4.15.0 (TestSystemdRestrictNamespacesList).
 func TestSystemdDenyListsAreKept(t *testing.T) {
 	desc, warns := convertWarns(t, `[Service]
 ExecStart=/bin/true
@@ -236,14 +237,74 @@ RestrictNamespaces=net ipc
 		t.Errorf("~AF_PACKET AF_NETLINK became %v; want every family but 16 and 17", desc.RestrictAddressFamilies)
 	}
 	if !desc.RestrictNamespaces {
-		t.Error("RestrictNamespaces=net ipc dropped; want restrict-namespaces = yes")
+		t.Error("RestrictNamespaces=net ipc dropped")
 	}
-	var warned bool
 	for _, w := range warns {
-		warned = warned || (w.Level == "WARN" && strings.Contains(w.Msg, "RestrictNamespaces"))
+		if strings.Contains(w.Msg, "RestrictNamespaces") {
+			t.Errorf("RestrictNamespaces=net ipc: %s %s", w.Level, w.Msg)
+		}
 	}
-	if !warned {
-		t.Error("RestrictNamespaces=<list> → yes must warn that it is stricter")
+}
+
+// RestrictNamespaces= with a list of types becomes restrict-namespaces
+// with that list, folded across its lines as systemd's
+// config_parse_namespace_flags folds them. It used to become "yes",
+// refusing every type, with a WARN: stricter than the unit, and enough to
+// break a service that needs the one type it lists.
+func TestSystemdRestrictNamespacesList(t *testing.T) {
+	for lines, want := range map[string]string{
+		"RestrictNamespaces=net ipc":                                    "restrict-namespaces = ipc net",
+		"RestrictNamespaces=~user mnt":                                  "restrict-namespaces = cgroup ipc net pid uts time",
+		"RestrictNamespaces=cgroup ipc\nRestrictNamespaces=cgroup net":  "restrict-namespaces = cgroup ipc net",
+		"RestrictNamespaces=cgroup ipc\nRestrictNamespaces=~cgroup net": "restrict-namespaces = ipc",
+		"RestrictNamespaces=yes":                                        "restrict-namespaces = yes",
+		"RestrictNamespaces=net\nRestrictNamespaces=yes":                "restrict-namespaces = yes",
+		"RestrictNamespaces=yes\nRestrictNamespaces=net":                "restrict-namespaces = net",
+		"RestrictNamespaces=net\nRestrictNamespaces=":                   "restrict-namespaces = no",
+		"RestrictNamespaces=no":                                         "restrict-namespaces = no",
+		"RestrictNamespaces=~":                                          "restrict-namespaces = no",
+		"RestrictNamespaces=cgroup ipc net mnt pid user uts time":       "restrict-namespaces = no",
+		"RestrictNamespaces=~net\nRestrictNamespaces=net":               "restrict-namespaces = no",
+	} {
+		path := filepath.Join(t.TempDir(), "u.service")
+		os.WriteFile(path, []byte("[Service]\nExecStart=/bin/true\n"+lines+"\n"), 0o644)
+		cfg, warns, err := ConvertSystemdUnit(path)
+		if err != nil {
+			t.Errorf("%q: %v", lines, err)
+			continue
+		}
+		var buf bytes.Buffer
+		EmitSlinitFile(&buf, cfg)
+		var got []string
+		for _, l := range strings.Split(buf.String(), "\n") {
+			if strings.HasPrefix(l, "restrict-namespaces") {
+				got = append(got, l)
+			}
+		}
+		if len(got) != 1 || got[0] != want {
+			t.Errorf("%q: %q; want %q", lines, got, want)
+		}
+		for _, w := range warns {
+			if strings.Contains(w.Msg, "RestrictNamespaces") {
+				t.Errorf("%q: %s %s", lines, w.Level, w.Msg)
+			}
+		}
+		if _, err := SystemdUnitToServiceDescription(path, "u"); err != nil {
+			t.Errorf("%q: does not load: %v", lines, err)
+		}
+	}
+	// A type systemd does not know: systemd ignores the line; slinit
+	// refuses every type, as it did with any list, and says so.
+	path := filepath.Join(t.TempDir(), "u.service")
+	os.WriteFile(path, []byte("[Service]\nExecStart=/bin/true\nRestrictNamespaces=net bogus\n"), 0o644)
+	cfg, warns, err := ConvertSystemdUnit(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	EmitSlinitFile(&buf, cfg)
+	if !strings.Contains(buf.String(), "restrict-namespaces = yes\n") || !strings.Contains(fmt.Sprint(warns), "bogus") {
+		t.Errorf("RestrictNamespaces=net bogus: %v\n%s", warns, buf.String())
 	}
 }
 

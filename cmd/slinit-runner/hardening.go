@@ -76,6 +76,7 @@ type hardeningSpec struct {
 	// per-directive BPF programs.
 	restrictRealtime        bool
 	restrictNamespaces      bool
+	restrictNamespacesAllow uint32 // CLONE_NEW* types still allowed; 0 = none
 	restrictSUIDSGID        bool
 	restrictFileSystems     bool
 	restrictAddressFamilies []int // empty when the directive is not set; explicit "no families" is len == 0 sentinel below
@@ -323,7 +324,9 @@ func applyHardening(h hardeningSpec) error {
 		}
 	}
 	if h.restrictNamespaces {
-		if err := installArg("restrict-namespaces", seccomp.CompileRestrictNamespaces); err != nil {
+		if err := installArg("restrict-namespaces", func() ([]unix.SockFilter, error) {
+			return seccomp.CompileRestrictNamespaces(h.restrictNamespacesAllow)
+		}); err != nil {
 			return err
 		}
 	}

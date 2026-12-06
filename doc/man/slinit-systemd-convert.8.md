@@ -47,8 +47,9 @@ or the other way round, the groups are expanded into one list of
 syscall names),
 **RestrictAddressFamilies** (a **~** deny-list becomes the allow-list
 of every other family, by number), **RestrictNamespaces** (a list of
-namespace types becomes **yes**, which refuses them all, with a
-warning), **ProtectHostname** (**private** becomes **yes**, with a
+namespace types, or **~** and a list, is carried as such, its lines
+merged as systemd merges them; before 4.15.0 it became **yes**, which
+refuses them all, with a warning), **ProtectHostname** (**private** becomes **yes**, with a
 warning) and, since 4.0.3,
 **ReadOnlyPaths**, **ReadWritePaths**, **InaccessiblePaths**,
 **BindReadOnlyPaths**, **TemporaryFileSystem**, **ProtectProc**,

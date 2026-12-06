@@ -125,6 +125,9 @@ type SystemdConfig struct {
 	capBounding capFold
 	capAmbient  capFold
 
+	// RestrictNamespaces=, folded across its assignments.
+	namespaces nsFold
+
 	// RestrictAddressFamilies=, folded across its assignments.
 	addrFamilies afFold
 
@@ -654,6 +657,9 @@ func finishSystemdUnit(cfg *SystemdConfig) []SystemdWarning {
 			cfg.mapped = append(cfg.mapped, kvPair{"capability-bounding-set", capNames(cfg.capBounding.mask)})
 		}
 	}
+	if n := cfg.namespaces; n.set {
+		cfg.mapped = append(cfg.mapped, kvPair{"restrict-namespaces", n.value()})
+	}
 	if f := cfg.addrFamilies; f.set {
 		if f.allow {
 			cfg.mapped = append(cfg.mapped, kvPair{"restrict-address-families", strings.Join(f.fams, " ")})
@@ -1158,21 +1164,9 @@ func applyServiceKey(cfg *SystemdConfig, key, val string, preN, postN *int) []Sy
 		// no|yes|read-only|tmpfs on both sides.
 		cfg.mapped = append(cfg.mapped, kvPair{"protect-home", strings.ToLower(trimQuotes(val))})
 	case "RestrictNamespaces":
-		// systemd also takes a list of namespace types to allow, or
-		// with ~ to refuse. slinit's restrict-namespaces refuses them
-		// all, which is the stricter reading of any list; leaving the
-		// list out ran the service with no restriction at all.
-		switch v := strings.ToLower(strings.TrimSpace(trimQuotes(val))); v {
-		case "yes", "no", "true", "false", "1", "0", "on", "off":
-			cfg.mapped = append(cfg.mapped, kvPair{"restrict-namespaces", boolWord(val)})
-		case "", "~":
-			// Empty resets; ~ with nothing refuses nothing.
-			cfg.mapped = append(cfg.mapped, kvPair{"restrict-namespaces", "no"})
-		default:
-			cfg.mapped = append(cfg.mapped, kvPair{"restrict-namespaces", "yes"})
-			warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("RestrictNamespaces=%s lists namespace types; "+
-				"slinit's restrict-namespaces refuses every type — set to yes, stricter than the unit asks", val)})
-		}
+		// A boolean, or a list of namespace types to allow, or with ~
+		// to refuse; lines fold, emitted once the whole unit is read.
+		warns = append(warns, cfg.namespaces.apply(val)...)
 	case "RestrictAddressFamilies":
 		// Same AF_* names. A ~ deny-list becomes the allow-list of
 		// every other family, once the whole unit is read.
@@ -2177,6 +2171,69 @@ func (c *capFold) apply(key, val string, initial uint64) []SystemdWarning {
 		c.mask |= parsed
 	}
 	return warns
+}
+
+// nsFold is RestrictNamespaces= as systemd's config_parse_namespace_flags
+// folds it: the namespace types still allowed, or initial (no line yet,
+// or an empty one reset it), which restricts nothing. A boolean replaces
+// what came before; the first list sets the allowed types (~: every
+// other type), a later one adds to them (~: takes away).
+type nsFold struct {
+	set, touched bool
+	allow        uint32
+}
+
+func (n *nsFold) apply(val string) []SystemdWarning {
+	n.set = true
+	v := strings.TrimSpace(trimQuotes(val))
+	if v == "" {
+		n.touched, n.allow = false, 0
+		return nil
+	}
+	if b, err := parseBool(v); err == nil {
+		n.touched, n.allow = true, 0
+		if !b {
+			n.allow = seccomp.NamespaceFlagsAll
+		}
+		return nil
+	}
+	rest, invert := strings.CutPrefix(v, "~")
+	var f uint32
+	if strings.TrimSpace(rest) != "" {
+		var err error
+		if f, err = seccomp.ParseNamespaceTypes(rest); err != nil {
+			// systemd ignores the line; any list used to refuse every
+			// type, and an unreadable one still does.
+			n.touched, n.allow = true, 0
+			return []SystemdWarning{{"WARN", fmt.Sprintf("RestrictNamespaces=%s: %v; every type is refused, "+
+				"where systemd would ignore the line", val, err)}}
+		}
+	}
+	switch {
+	case !n.touched && invert:
+		n.allow = seccomp.NamespaceFlagsAll &^ f
+	case !n.touched:
+		n.allow = f
+	case invert:
+		n.allow &^= f
+	default:
+		n.allow |= f
+	}
+	n.touched = true
+	return nil
+}
+
+// value is the restrict-namespaces value: no, yes (no type allowed), or
+// the allowed types.
+func (n nsFold) value() string {
+	switch a := n.allow & seccomp.NamespaceFlagsAll; {
+	case !n.touched || a == seccomp.NamespaceFlagsAll:
+		return "no"
+	case a == 0:
+		return "yes"
+	default:
+		return seccomp.NamespaceTypeNames(a)
+	}
 }
 
 // syscallLine is one SystemCallFilter= assignment.
