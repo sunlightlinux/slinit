@@ -80,6 +80,25 @@ func mountAt(root int, jail string, m apiVFSMount) error {
 	return nil
 }
 
+// applyPrivateMounts is namespace-mount, systemd's PrivateMounts=: the
+// runner was cloned into a mount namespace of its own (CLONE_NEWNS from
+// slinit, never set without it), whose mounts kept the propagation they
+// have in the host's. Where / is shared there, a mount the service made
+// appeared on the host. As systemd's setup_namespace does, / is made a
+// slave first, which cuts propagation towards the host for good, then
+// shared again, the propagation systemd ends with when MountFlags= is
+// not set: mounts still come in from the host, and the namespace's own
+// reach the namespaces the service creates, never the host's.
+func applyPrivateMounts() error {
+	if err := unix.Mount("", "/", "", unix.MS_SLAVE|unix.MS_REC, ""); err != nil {
+		return fmt.Errorf("namespace-mount: make / slave: %w", err)
+	}
+	if err := unix.Mount("", "/", "", unix.MS_SHARED|unix.MS_REC, ""); err != nil {
+		return fmt.Errorf("namespace-mount: make / shared in the namespace: %w", err)
+	}
+	return nil
+}
+
 // mountPrivateProc mounts a procfs on /proc in a mount namespace of the
 // runner's own: private-pids, systemd's PrivatePIDs=. The runner was
 // cloned into the service's PID namespace, so the new instance shows only

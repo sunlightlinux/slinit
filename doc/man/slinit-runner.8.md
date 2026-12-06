@@ -184,6 +184,15 @@ and **\--syscall-filter** carries **system-call-filter**).
     (a `+`-prefixed command, which lifts the sandbox), so no mount
     could stay private to it.
 
+**\--private-mounts** (since 4.15.0)
+:   The runner was cloned into a mount namespace of its own: make */*
+    a slave (**MS_SLAVE**|**MS_REC**), so nothing mounted in the
+    namespace reaches the host's, then shared again inside it, as
+    systemd's **PrivateMounts=** does with **MountFlags=** unset. Done
+    first, before any other mount. slinit passes it whenever the
+    service has a mount namespace (**namespace-mount**, or one implied
+    by the sandbox and hardening settings), never without one.
+
 **\--private-pids** (since 4.10.0)
 :   Mount a */proc* of the PID namespace the runner was cloned into,
     in a mount namespace of its own. slinit passes it for

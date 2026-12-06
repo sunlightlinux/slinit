@@ -163,6 +163,28 @@ verified with `git tag -v`.
   the start, as it already did for a keep-list that left it out, and as
   under systemd.
 
+### Security
+
+- **A service's mounts no longer reach the host through
+  `namespace-mount`.** The mount namespace was a bare `CLONE_NEWNS`:
+  every mount kept the propagation it had on the host, so where `/` is
+  shared — a host systemd booted, many containers — a mount the service
+  made appeared on the host, which is what a private mount namespace is
+  there to prevent. `slinit-runner` now makes `/` a slave first, then
+  shared again inside the namespace, as systemd's `PrivateMounts=`
+  does (`--private-mounts`), before anything else is mounted. The
+  converter's WARN for `PrivateMounts=` and `MountFlags=` on such a host
+  ("/ is a shared mount on this host and slinit does not make the
+  namespace slave") is gone; `MountFlags=slave` and `=private` get a
+  NOTE that the namespace ends shared inside.
+  **Compat:** a service that relied on its mounts showing up on the
+  host must drop `namespace-mount`. A service with a mount namespace
+  now goes through `slinit-runner`, and without the runner it fails to
+  start (it is confinement, as the sandbox is). On a host slinit booted
+  `/` is not shared and nothing reached the host before either; the
+  one difference there is that mounts the service makes now reach the
+  mount namespaces it creates itself.
+
 ### Fixed
 
 - **`slinitctl is-enabled` named one directory of the several it

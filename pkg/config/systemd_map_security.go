@@ -1,10 +1,8 @@
 package config
 
 import (
-	"bufio"
 	"fmt"
 	"github.com/sunlightlinux/slinit/pkg/process"
-	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -439,67 +437,24 @@ func secFinishNamespaces(cfg *SystemdConfig, s *secState) []SystemdWarning {
 		cfg.setMapped("namespace-mount", "yes")
 		warns = append(warns, secPropagation(s.mountFlags.key, s.mountFlags.val, s.want)...)
 	case s.mounts.on:
+		// PrivateMounts= with MountFlags= unset or shared: what
+		// namespace-mount does.
 		cfg.setMapped("namespace-mount", "yes")
-		warns = append(warns, secPropagation(s.mounts.key, s.mounts.val, "slave")...)
 	}
 	return warns
 }
 
 // secPropagation says how slinit's mount namespace differs from the
-// propagation the unit asked for. slinit's namespace-mount only clones:
-// every mount keeps the propagation it has on the host. slinit never
-// makes / shared, so on a host it booted the namespace is private: no
-// mount the service makes reaches the host (what slave and private
-// promise), but no mount the host makes later reaches the service
-// either, which slave would allow. Where / is shared (a host booted by
-// systemd, a container), the service's mounts propagate back to the
-// host, which is exactly what the directive exists to prevent.
+// propagation MountFlags= asked for. namespace-mount does what systemd
+// does without MountFlags=: / is made a slave, so no mount the service
+// makes reaches the host, then shared again inside the namespace. slave
+// and private ask for that last step to be left out (private also cuts
+// the host's later mounts off), which slinit has no setting for. The
+// sandbox and protect-* directives make the namespace private anyway.
 func secPropagation(key, val, want string) []SystemdWarning {
-	if secRootShared() {
-		return []SystemdWarning{{"WARN", fmt.Sprintf("%s=%s -> namespace-mount = yes; / is a shared mount on this host "+
-			"and slinit does not make the namespace %s, so mounts the service makes propagate back to the host", key, val, want)}}
-	}
-	if want == "private" {
-		return nil
-	}
-	return []SystemdWarning{{"NOTE", fmt.Sprintf("%s=%s -> namespace-mount = yes; the namespace is private rather than slave: "+
-		"mounts the host makes after the start do not reach the service", key, val)}}
-}
-
-// secRootShared reports whether / is a shared mount in this mount
-// namespace. Unreadable counts as shared: the warning is the safe answer.
-var secRootShared = func() bool {
-	f, err := os.Open("/proc/self/mountinfo")
-	if err != nil {
-		return true
-	}
-	defer f.Close()
-	return secRootSharedIn(f)
-}
-
-// secRootSharedIn reads a mountinfo table: the last mount on / is the
-// one in effect, and "shared:N" among its optional fields (between the
-// options and the "-") makes it shared. No mount on / counts as shared.
-func secRootSharedIn(r io.Reader) bool {
-	shared, found := false, false
-	sc := bufio.NewScanner(r)
-	for sc.Scan() {
-		// id parent major:minor root mountpoint options [optional...] - fstype ...
-		fields := strings.Fields(sc.Text())
-		if len(fields) < 7 || fields[4] != "/" {
-			continue
-		}
-		found, shared = true, false
-		for _, opt := range fields[6:] {
-			if opt == "-" {
-				break
-			}
-			if strings.HasPrefix(opt, "shared:") {
-				shared = true
-			}
-		}
-	}
-	return !found || shared
+	return []SystemdWarning{{"NOTE", fmt.Sprintf("%s=%s -> namespace-mount = yes; the namespace is a slave of the host's, "+
+		"shared rather than %s inside: the service's mounts do not reach the host, the host's reach the service "+
+		"(a sandbox or protect-* setting makes it private)", key, val, want)}}
 }
 
 // --- Paths ---

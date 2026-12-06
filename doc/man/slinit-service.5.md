@@ -2358,6 +2358,17 @@ kernel stacks filters and takes the most restrictive result.
     alone leaves the host's */proc* in place, so the service still sees
     every process there; **private-pids** does not.
 
+    In the mount namespace of **namespace-mount**, **slinit-runner**(8)
+    makes */* a slave before anything is mounted, then shared again
+    inside the namespace, as systemd's **PrivateMounts=** does: no mount
+    the service makes reaches the host, the host's later mounts still
+    reach the service, and the service's own reach the namespaces it
+    creates. The sandbox and **protect-\*** settings then make it
+    private. Since 4.15.0; before, the namespace kept the host's
+    propagation, and where */* is shared (a host systemd booted, many
+    containers) the service's mounts appeared on the host. The runner is
+    needed: without it a service with **namespace-mount** fails to start.
+
 **private-pids**=*yes*|*no* (since 4.10.0)
 :   Run the service in a PID namespace of its own, with a */proc* that
     lists only that namespace's processes: systemd's **PrivatePIDs=**.
@@ -3795,7 +3806,8 @@ binary, then on *PATH*, then in */usr/sbin*, */sbin* and
 */usr/local/sbin* — then **since 2.7.0**:
 
 * a service asking for any **confinement** (seccomp, hardening, sandbox,
-  LSM label, bounding caps, securebits, no-new-privs) **fails to start**, naming what
+  LSM label, bounding caps, securebits, no-new-privs, a mount namespace
+  since 4.15.0) **fails to start**, naming what
   is missing. A service whose configuration says it is confined and is not
   is a hole nobody sees; a service that does not start is an error somebody
   fixes.

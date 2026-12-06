@@ -228,6 +228,8 @@ func run() error {
 		"export LISTEN_PID=<own pid> before exec, for socket-activated services (sd_listen_fds)")
 	chrootDir := fs.String("chroot", "",
 		"enter this directory with chroot(2) after the sandbox and hardening setup, before the credential drop")
+	privateMounts := fs.Bool("private-mounts", false,
+		"the runner was cloned into a mount namespace of its own: make / a slave (MS_SLAVE|MS_REC), then shared, as systemd's PrivateMounts= does")
 	privatePIDs := fs.Bool("private-pids", false,
 		"mount a /proc of the PID namespace the runner was cloned into, in a mount namespace of its own")
 	mountAPIFS := fs.Bool("mount-api-vfs", false,
@@ -349,6 +351,13 @@ func run() error {
 	if *chrootDir != "" && (spec.active() || (*pkTun || *pCG || *pkLog || *pkMod || *pHost)) {
 		return fmt.Errorf("chroot cannot be combined with the filesystem sandbox or " +
 			"protect-kernel-*/protect-control-groups/protect-hostname: they would apply to the host, not the jail")
+	}
+	// Before anything is mounted: from here on no mount made in the
+	// service's namespace reaches the host's.
+	if *privateMounts {
+		if err := applyPrivateMounts(); err != nil {
+			return err
+		}
 	}
 	if *netnsJoin != "" {
 		if err := setnsNet(*netnsJoin); err != nil {

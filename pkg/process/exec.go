@@ -1168,6 +1168,9 @@ func runnerSecurityFeatures(p ExecParams) []string {
 	if sandboxActive(p) {
 		missing = append(missing, "sandbox (private-tmp/protect-system/...)")
 	}
+	if p.Cloneflags&syscall.CLONE_NEWNS != 0 {
+		missing = append(missing, "mount namespace kept from the host (namespace-mount)")
+	}
 	if p.AppArmorProfile != "" {
 		missing = append(missing, "AppArmor profile")
 	}
@@ -1286,7 +1289,8 @@ func needsRunnerWrap(p ExecParams) bool {
 		p.DebugStop || p.MemoryTHP != "" || p.KeyringMode != "" ||
 		sandboxActive(p) || seccompActive(p) || hardeningActive(p) ||
 		len(p.BoundingCaps) > 0 || p.BoundingCapsNone || p.NoNewPrivs || p.Securebits != 0 ||
-		bucketBActive(p) || (p.MountAPIVFS && p.Chroot != "") || p.PrivatePIDs
+		bucketBActive(p) || (p.MountAPIVFS && p.Chroot != "") || p.PrivatePIDs ||
+		p.Cloneflags&syscall.CLONE_NEWNS != 0
 }
 
 // bucketBActive reports whether any legacy-safe niche needs the
@@ -1376,6 +1380,13 @@ func wrapWithRunner(p ExecParams) []string {
 	}
 	if p.MemoryTHP != "" {
 		args = append(args, "--memory-thp="+p.MemoryTHP)
+	}
+	// A mount namespace of its own: the runner makes / a slave there
+	// before anything is mounted, so nothing mounted in it reaches the
+	// host (systemd's PrivateMounts=). Only with CLONE_NEWNS: without
+	// one the runner would remount the host's /.
+	if p.Cloneflags&syscall.CLONE_NEWNS != 0 {
+		args = append(args, "--private-mounts")
 	}
 	// Filesystem sandbox flags. These are applied inside the child's
 	// fresh mount namespace (CLONE_NEWNS, auto-implied by the loader) by

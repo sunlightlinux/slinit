@@ -72,13 +72,6 @@ func secWarned(warns []SystemdWarning, level string, parts ...string) bool {
 	return false
 }
 
-// secNotShared pretends / is a private mount, as on a host slinit booted.
-func secNotShared(t *testing.T, shared bool) {
-	old := secRootShared
-	secRootShared = func() bool { return shared }
-	t.Cleanup(func() { secRootShared = old })
-}
-
 type secCase struct {
 	name    string
 	service string
@@ -195,7 +188,6 @@ func TestSystemdSecLSM(t *testing.T) {
 }
 
 func TestSystemdSecNamespaces(t *testing.T) {
-	secNotShared(t, false)
 	runSecCases(t, []secCase{
 		{name: "ipc", service: "PrivateIPC=yes\n", want: []string{"namespace-ipc = yes"}, quiet: true},
 		{name: "ipc on", service: "PrivateIPC=on\n", want: []string{"namespace-ipc = yes"}},
@@ -205,11 +197,15 @@ func TestSystemdSecNamespaces(t *testing.T) {
 		{name: "ipc invalid", service: "PrivateIPC=maybe\n", refused: "PrivateIPC=maybe confines the service"},
 		{name: "pids", service: "PrivatePIDs=yes\n", want: []string{"private-pids = yes"}, absent: []string{"namespace-pid"}, quiet: true},
 		{name: "pids forking", service: "Type=forking\nPrivatePIDs=yes\n", refused: "not with Type=forking"},
-		{name: "mounts", service: "PrivateMounts=yes\n", want: []string{"namespace-mount = yes"}, note: "private rather than slave"},
+		// namespace-mount is what PrivateMounts= is (slave, then
+		// shared), wherever the converter runs.
+		{name: "mounts", service: "PrivateMounts=yes\n", want: []string{"namespace-mount = yes"}, quiet: true},
+		{name: "mounts 1", service: "PrivateMounts=1\n", want: []string{"namespace-mount = yes"}, quiet: true},
 		{name: "mounts no", service: "PrivateMounts=no\n", absent: []string{"namespace-mount"}, quiet: true},
 		// One saying no does not undo the other's namespace.
 		{name: "mountflags then no", service: "MountFlags=slave\nPrivateMounts=no\n", want: []string{"namespace-mount = yes"}},
-		{name: "mountflags private", service: "MountFlags=private\n", want: []string{"namespace-mount = yes"}, quiet: true},
+		{name: "mountflags private", service: "MountFlags=private\n", want: []string{"namespace-mount = yes"}, note: "shared rather than private"},
+		{name: "mountflags slave", service: "MountFlags=slave\n", want: []string{"namespace-mount = yes"}, note: "shared rather than slave"},
 		{name: "mountflags shared", service: "MountFlags=shared\n", absent: []string{"namespace-mount"}, quiet: true},
 		{name: "mountflags bogus", service: "MountFlags=rshared\n", refused: "MountFlags=rshared confines the service"},
 		// The other order, and the last assignment of each deciding.
@@ -236,14 +232,6 @@ func TestSystemdSecNamespaces(t *testing.T) {
 	if !d.NamespaceIPC || !d.PrivatePIDs || !d.NamespaceMount {
 		t.Errorf("loaded ipc=%v pids=%v mount=%v", d.NamespaceIPC, d.PrivatePIDs, d.NamespaceMount)
 	}
-
-	// Where / is shared, the namespace leaks the service's mounts to
-	// the host: a WARN, not a note.
-	secNotShared(t, true)
-	runSecCases(t, []secCase{
-		{name: "shared host", service: "MountFlags=private\n", want: []string{"namespace-mount = yes"}, warn: "propagate back to the host"},
-		{name: "shared host mounts", service: "PrivateMounts=1\n", warn: "propagate back to the host"},
-	})
 }
 
 func TestSystemdSecPaths(t *testing.T) {
@@ -474,28 +462,6 @@ func TestSystemdSecGaps(t *testing.T) {
 	}
 	if out, warns, err := secConvert(t, "Capabilities=cap_net_raw=eip\n"); err != nil || len(warns) > 0 || strings.Contains(out, "capabilities") {
 		t.Errorf("Capabilities=: err=%v warns=%+v\n%s", err, warns, out)
-	}
-}
-
-// The mountinfo probe reads the last mount on /, and its optional
-// fields only: a "shared:" after the "-" (here the source) does not
-// count.
-func TestSystemdSecRootSharedProbe(t *testing.T) {
-	for _, c := range []struct {
-		name, table string
-		want        bool
-	}{
-		{"systemd host", "22 1 8:2 / / rw,relatime shared:1 - ext4 /dev/sda2 rw\n", true},
-		{"slinit host", "22 1 8:2 / / rw,relatime - ext4 /dev/sda2 rw\n", false},
-		{"slave", "22 1 8:2 / / rw master:1 - ext4 /dev/sda2 rw\n", false},
-		{"overmounted", "22 1 8:2 / / rw shared:1 - ext4 /dev/sda2 rw\n30 22 0:5 / / rw - overlay o rw\n", false},
-		{"other mounts only", "23 22 0:5 / /proc rw shared:2 - proc proc rw\n22 1 8:2 / / rw - ext4 /dev/sda2 rw\n", false},
-		{"source after the dash", "22 1 0:9 / / rw - tmpfs shared:9 rw\n", false},
-		{"no root", "23 22 0:5 / /proc rw - proc proc rw\n", true},
-	} {
-		if got := secRootSharedIn(strings.NewReader(c.table)); got != c.want {
-			t.Errorf("%s: shared=%v, want %v", c.name, got, c.want)
-		}
 	}
 }
 

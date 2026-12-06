@@ -466,3 +466,52 @@ func TestProtectControlGroupsKeepsPressureWritable(t *testing.T) {
 	wantRO(t, cg+"/cgroup.procs", true)
 	wantRO(t, file, false)
 }
+
+// namespace-mount (systemd's PrivateMounts=): a mount the service makes
+// stays in its namespace. A plain namespace-mount did not involve the
+// runner, and every mount kept the propagation it had on the host, so
+// where / is shared (a host systemd booted, many containers) a mount
+// the service made appeared on the host. --private-mounts makes /
+// a slave first, as systemd's setup_namespace does.
+func TestPrivateMountsDoNotPropagateToParent(t *testing.T) {
+	if os.Getenv("SLINIT_TEST_MOUNTNS") == "" {
+		t.Setenv("SLINIT_TEST_RUNNER", buildRunner(t))
+	}
+	// The test's namespace stands for the host: / shared, as systemd
+	// leaves it.
+	if !inMountNS(t, `mount --make-rshared /
+mkdir "$BASE/with" "$BASE/without"`, false) {
+		return
+	}
+	runner, base := os.Getenv("SLINIT_TEST_RUNNER"), os.Getenv("BASE")
+	unshare, err := exec.LookPath("unshare")
+	if err != nil {
+		t.Skip("unshare not available")
+	}
+	// What slinit does for namespace-mount: the runner starts in a
+	// mount namespace cloned from the "host's", propagation unchanged.
+	mountIn := func(dir string, flags ...string) {
+		t.Helper()
+		argv := append([]string{"--mount", "--propagation", "unchanged", runner}, flags...)
+		argv = append(argv, "--", "/bin/sh", "-c", `mount -t tmpfs tmpfs "$0"`, dir)
+		if out, err := exec.Command(unshare, argv...).CombinedOutput(); err != nil {
+			t.Fatalf("runner %v: %v\n%s", flags, err, out)
+		}
+	}
+	isMount := func(dir string) bool {
+		var st, parent unix.Stat_t
+		if unix.Stat(dir, &st) != nil || unix.Stat(dir+"/..", &parent) != nil {
+			t.Fatalf("stat %s", dir)
+		}
+		return st.Dev != parent.Dev
+	}
+	// Without it the mount reaches the parent: the harness can fail.
+	mountIn(base + "/without")
+	if !isMount(base + "/without") {
+		t.Skip("a mount in a cloned namespace does not reach its parent here; nothing to test")
+	}
+	mountIn(base+"/with", "--private-mounts")
+	if isMount(base + "/with") {
+		t.Error("with --private-mounts the service's mount reached the parent namespace")
+	}
+}

@@ -311,3 +311,32 @@ func TestBoundingSetEmptyRunnerArgs(t *testing.T) {
 		t.Error("a + command keeps the empty bounding set")
 	}
 }
+
+// A mount namespace of the service's own goes through the runner, which
+// makes / a slave there (--private-mounts). A plain namespace-mount used
+// to be a bare CLONE_NEWNS, with the host's propagation: where / is
+// shared, the service's mounts reached the host. It is confinement, so
+// it fails closed without a runner; a "+" command, which has no
+// namespace, gets no flag (the runner would remount the host's /).
+func TestNamespaceMountRunnerArgs(t *testing.T) {
+	p := ExecParams{Command: []string{"/bin/true"}, RunnerPath: "/sbin/slinit-runner", Cloneflags: syscall.CLONE_NEWNS}
+	if !needsRunnerWrap(p) {
+		t.Fatal("namespace-mount alone does not wrap the service in the runner")
+	}
+	if args := strings.Join(wrapWithRunner(p), " "); !strings.Contains(args, "--private-mounts") {
+		t.Errorf("namespace-mount: %s", args)
+	}
+	if got := strings.Join(runnerSecurityFeatures(p), ","); !strings.Contains(got, "mount namespace") {
+		t.Errorf("runnerSecurityFeatures = %q; want the mount namespace named", got)
+	}
+	for _, flags := range []uintptr{0, syscall.CLONE_NEWNET, syscall.CLONE_NEWPID} {
+		q := ExecParams{Command: []string{"/bin/true"}, RunnerPath: "/sbin/slinit-runner", Cloneflags: flags, PrivateTmp: true}
+		if args := strings.Join(wrapWithRunner(q), " "); strings.Contains(args, "--private-mounts") {
+			t.Errorf("cloneflags %#x: --private-mounts without a mount namespace: %s", flags, args)
+		}
+	}
+	p.FullyPrivileged()
+	if args := strings.Join(wrapWithRunner(p), " "); strings.Contains(args, "--private-mounts") {
+		t.Errorf("a + command: %s", args)
+	}
+}
