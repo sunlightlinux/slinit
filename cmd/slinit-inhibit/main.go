@@ -14,6 +14,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -146,6 +147,7 @@ func (b systemBus) ListInhibitors() ([]inhibitor, error) {
 type options struct {
 	what, who, why, mode string
 	list, noLegend       bool
+	json                 string // --json: "", "pretty" or "short"
 	noAskPassword        bool
 	signal               syscall.Signal // --signal; 0 for none
 	command              []string
@@ -189,6 +191,13 @@ func run(args []string, stdout, stderr io.Writer, connect func() (login1, error)
 		if err != nil {
 			fmt.Fprintf(stderr, "slinit-inhibit: cannot list inhibitors: %s\n", oneLine(err))
 			return 1
+		}
+		if o.json != "" {
+			if err := printJSON(stdout, ins, o.json); err != nil {
+				fmt.Fprintf(stderr, "slinit-inhibit: %s\n", oneLine(err))
+				return 1
+			}
+			return 0
 		}
 		printList(stdout, ins, !o.noLegend)
 		return 0
@@ -245,7 +254,7 @@ func parseArgs(argv []string) (o options, help bool, err error) {
 		case "--no-ask-password":
 			o.noAskPassword = true
 			continue
-		case "--what", "--who", "--why", "--mode", "--signal":
+		case "--what", "--who", "--why", "--mode", "--signal", "--json":
 		default:
 			return o, false, fmt.Errorf("unknown option %q", a)
 		}
@@ -274,6 +283,16 @@ func parseArgs(argv []string) (o options, help bool, err error) {
 				return o, false, err
 			}
 			o.signal = sig
+		case "--json":
+			// As the other slinit tools and systemd's --json.
+			switch val {
+			case "pretty", "short":
+				o.json = val
+			case "off":
+				o.json = ""
+			default:
+				return o, false, fmt.Errorf("--json must be pretty, short or off, not %q", val)
+			}
 		}
 	}
 	o.command = argv[i:]
@@ -405,6 +424,41 @@ func printList(w io.Writer, ins []inhibitor, legend bool) {
 	}
 }
 
+// printJSON is systemd-inhibit --list --json's: one object per lock,
+// keyed by the column names, uid and pid as numbers, no legend; and, as
+// there, nothing at all for no locks.
+func printJSON(w io.Writer, ins []inhibitor, mode string) error {
+	if len(ins) == 0 {
+		return nil
+	}
+	type row struct {
+		Who  string `json:"who"`
+		UID  uint32 `json:"uid"`
+		User string `json:"user"`
+		PID  uint32 `json:"pid"`
+		Comm string `json:"comm"`
+		What string `json:"what"`
+		Why  string `json:"why"`
+		Mode string `json:"mode"`
+	}
+	rows := make([]row, 0, len(ins))
+	for _, in := range ins {
+		rows = append(rows, row{in.Who, in.UID, userName(in.UID), in.PID, comm(in.PID), in.What, in.Why, in.Mode})
+	}
+	var b []byte
+	var err error
+	if mode == "pretty" {
+		b, err = json.MarshalIndent(rows, "", "  ")
+	} else {
+		b, err = json.Marshal(rows)
+	}
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(w, "%s\n", b)
+	return err
+}
+
 func userName(uid uint32) string {
 	if u, err := user.LookupId(strconv.FormatUint(uint64(uid), 10)); err == nil {
 		return u.Username
@@ -443,6 +497,7 @@ Run COMMAND while holding an inhibitor lock, as systemd-inhibit.
                       delayed operation is about to happen
      --list           List the active inhibitor locks
      --no-legend      Do not print the header and footer of --list
+     --json=MODE      Print --list as JSON: pretty, short or off
   -h --help           Show this help
      --version        Show the version
 `)

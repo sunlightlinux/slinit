@@ -74,6 +74,14 @@ argument and every one after it are *COMMAND*.
 **--no-legend**
 :   Leave out the header and the count of **--list**.
 
+**--json=**_pretty_|_short_|_off_ (since 4.15.0)
+:   Print **--list** as a JSON array instead of a table, as
+    **systemd-inhibit --json** does: one object per lock, keyed by the
+    lower-cased column names (*who*, *uid*, *user*, *pid*, *comm*,
+    *what*, *why*, *mode*), *uid* and *pid* as numbers, without the
+    header and count. As there, no locks print nothing, not an empty
+    array. Without **--list** it has no effect.
+
 **--no-ask-password**
 :   Do not let polkit's agent ask for a password where taking the lock
     needs one; the call is refused instead. By default it may ask, as

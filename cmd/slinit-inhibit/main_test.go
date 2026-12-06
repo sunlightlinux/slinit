@@ -217,3 +217,47 @@ func TestFromLogind(t *testing.T) {
 		t.Error("a signal from another client accepted")
 	}
 }
+
+// --list --json=short|pretty prints the list as systemd-inhibit --json
+// does: an array of objects keyed by the column names, uid and pid as
+// numbers, no legend; an empty list prints nothing, as there. --json=off
+// is the table.
+func TestListJSON(t *testing.T) {
+	bus := &fakeBus{inhibits: []inhibitor{
+		{What: "sleep", Who: "GNOME Shell", Why: "Locking screen", Mode: "delay", UID: 4294967294, PID: 4294967294},
+	}}
+	var out bytes.Buffer
+	if code := run([]string{"--list", "--json=short"}, &out, io.Discard, connectTo(bus)); code != 0 {
+		t.Fatalf("exit %d", code)
+	}
+	want := `[{"who":"GNOME Shell","uid":4294967294,"user":"n/a","pid":4294967294,"comm":"n/a","what":"sleep","why":"Locking screen","mode":"delay"}]` + "\n"
+	if out.String() != want {
+		t.Fatalf("--json=short printed\n%s\nwant\n%s", out.String(), want)
+	}
+
+	out.Reset()
+	if code := run([]string{"--json", "pretty", "--list"}, &out, io.Discard, connectTo(bus)); code != 0 {
+		t.Fatalf("exit %d", code)
+	}
+	if !strings.HasPrefix(out.String(), "[\n  {\n    \"who\": \"GNOME Shell\",\n") || strings.Contains(out.String(), "listed") {
+		t.Fatalf("--json pretty printed %q", out.String())
+	}
+
+	out.Reset()
+	run([]string{"--list", "--json=short"}, &out, io.Discard, connectTo(&fakeBus{}))
+	if out.String() != "" {
+		t.Fatalf("empty list as JSON printed %q", out.String())
+	}
+
+	out.Reset()
+	run([]string{"--list", "--json=short", "--json=off"}, &out, io.Discard, connectTo(bus))
+	if !strings.HasPrefix(out.String(), "WHO ") {
+		t.Fatalf("--json=off printed %q", out.String())
+	}
+
+	for _, bad := range [][]string{{"--list", "--json=yaml"}, {"--list", "--json"}} {
+		if _, _, err := parseArgs(bad); err == nil {
+			t.Errorf("parseArgs(%q) accepted", bad)
+		}
+	}
+}
