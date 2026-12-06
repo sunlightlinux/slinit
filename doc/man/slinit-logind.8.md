@@ -1336,7 +1336,10 @@ Root, or whom polkit allows (since 4.6.0)
     refusal it could have turned round otherwise answers
     *org.freedesktop.DBus.Error.InteractiveAuthorizationRequired*.
     Before 4.15.0 the defaults below were applied without asking, so a
-    site's rule for these actions had no effect.
+    site's rule for these actions had no effect. A lock that names no
+    class (*what* empty, or only colons) is refused with
+    *org.freedesktop.DBus.Error.InvalidArgs*, as systemd refuses it
+    (since 4.15.0; it was granted to anyone before).
 
     When polkitd is not on the bus (not installed, not running),
     polkit's defaults decide, built in. Any other failure — an error from

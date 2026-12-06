@@ -207,7 +207,12 @@ func (r *inhibitRegistry) limitLocked() uint64 {
 }
 
 // checkInhibitArgs refuses a class or mode systemd does not define.
+//
+// A what naming no class ("", ":") is refused, as systemd's
+// inhibit_what_from_string <= 0: it would be a lock on nothing, granted
+// without a polkit question since there is no class to ask about.
 func checkInhibitArgs(what, mode string) error {
+	classes := 0
 	for _, tok := range strings.Split(what, ":") {
 		if tok == "" {
 			continue
@@ -215,6 +220,10 @@ func checkInhibitArgs(what, mode string) error {
 		if _, ok := inhibitWhats[tok]; !ok {
 			return fmt.Errorf("unknown inhibitor class %q", tok)
 		}
+		classes++
+	}
+	if classes == 0 {
+		return fmt.Errorf("Invalid what specification %q", what)
 	}
 	if mode != "block" && mode != "block-weak" && mode != "delay" {
 		return fmt.Errorf("mode must be block, block-weak or delay, got %q", mode)

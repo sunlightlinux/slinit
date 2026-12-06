@@ -272,3 +272,31 @@ func TestSetWallMessageRules(t *testing.T) {
 		t.Errorf("a change refused by polkit: %v", err)
 	}
 }
+
+// A lock that names no class is refused as systemd refuses it
+// (inhibit_what_from_string <= 0: InvalidArgs), whoever asks; it was
+// granted to anyone, as there was no class to ask polkitd about.
+func TestInhibitWithoutClassRefused(t *testing.T) {
+	w := newPowerWorld(t, 2)
+	w.session(SessionRecord{ID: "r1", UserID: 1002, Remote: true})
+	callers := []dbus.Sender{
+		w.caller(":1.ssh", 1002, 4444, "r1"),
+		w.caller(":1.daemon", 1003, 4545, ""),
+		w.caller(":1.root", 0, 1, ""),
+	}
+	f := w.polkitd(func(string) (bool, bool, error) { return true, false, nil })
+	for _, c := range callers {
+		for _, what := range []string{"", ":", "::"} {
+			for _, mode := range []string{"block", "delay"} {
+				// A granted lock's descriptor is replyFD's to close.
+				_, err := w.m.Inhibit(c, dbus.Message{}, what, "w", "y", mode)
+				if err == nil || err.Name != "org.freedesktop.DBus.Error.InvalidArgs" {
+					t.Errorf("%s: Inhibit(%q, %s) = %v, want InvalidArgs", c, what, mode, err)
+				}
+			}
+		}
+	}
+	if len(f.asked) != 0 {
+		t.Errorf("polkitd asked %v", f.asked)
+	}
+}
