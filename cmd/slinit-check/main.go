@@ -270,8 +270,7 @@ func main() {
 		}
 
 		// Check socket path directory
-		if desc.SocketPath != "" && !strings.Contains(desc.SocketPath, ":") { // not tcp:, unixgram:, fifo: ...
-			dir := filepath.Dir(desc.SocketPath)
+		if dir, ok := socketDirToCheck(desc.SocketPath); ok {
 			if _, err := os.Stat(dir); err != nil {
 				fmt.Fprintf(os.Stderr, "  WARNING [%s]: socket-listen directory %q: %v\n",
 					name, dir, err)
@@ -391,6 +390,34 @@ func main() {
 // daemon loads it. With --user it is the user instance's scope, as
 // slinit -u sets up: the user unit directories, no init.d scripts, and
 // the user's specifiers and *-directory roots.
+// socketDirToCheck is the directory of a socket-listen value that names a
+// file, and whether there is one: a path, or the path of a unixgram:,
+// unixpacket: or fifo: form. A tcp:, udp: or abstract (@name) value has
+// none, and a path that merely holds a colon is still a path.
+func socketDirToCheck(spec string) (string, bool) {
+	for _, p := range []string{"unixgram:", "unixpacket:", "fifo:"} {
+		if rest, ok := strings.CutPrefix(spec, p); ok {
+			spec = rest
+			if strings.HasPrefix(spec, "@") {
+				return "", false
+			}
+			if spec == "" {
+				return "", false
+			}
+			return filepath.Dir(spec), true
+		}
+	}
+	for _, p := range []string{"tcp:", "tcp4:", "tcp6:", "udp:", "udp4:", "udp6:", "unix:"} {
+		if strings.HasPrefix(spec, p) {
+			return "", false
+		}
+	}
+	if spec == "" {
+		return "", false
+	}
+	return filepath.Dir(spec), true
+}
+
 func newCheckLoader(set *service.ServiceSet, dirs []string, userMode bool) *config.DirLoader {
 	loader := config.NewDirLoader(set, dirs)
 	loader.EnableDefaultFallbackDirs(config.CurrentManagerScope(userMode))

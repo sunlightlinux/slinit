@@ -326,7 +326,13 @@ verified with `git tag -v`.
   An abstract socket has no mode or owner, which the manual page says;
   `socket-accept` refuses `unixgram:` and `fifo:`, as it did `udp:`.
   `ListenNetlink=` and `ListenSpecial=` are still left out.
-  `slinitctl list-sockets` names the new kinds.
+  `slinitctl list-sockets` names the new kinds. Compat: a `socket-listen`
+  value starting `unix:`, `unixgram:`, `unixpacket:` or `fifo:` was a
+  relative path before, bound relative to slinit's working directory
+  (`/` for an init) under a directory named so, which nothing is known to
+  have used; it now reads as the form, and `unix:` with a path is a load
+  error that says to use `@name` or a plain path. `slinit-check` still
+  checks the directory of a path holding a colon.
 
 ### Fixed
 
