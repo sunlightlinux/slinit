@@ -195,6 +195,11 @@ Their flags (**\--no-wait**, **\--pin**, **\--force**/**-f**,
     accepted the request: a script run by the service itself must, as it
     would otherwise wait for its own end.
 
+    The services stopped with it, those that were running and depended
+    on it directly or through another, follow the *Service 'db' stopped.*
+    line as *Also stopped: web, api* (since 4.15.0; not with
+    **\--no-wait** or **\--quiet**, and not from a dinit daemon).
+
 **release** *service*...
 :   Remove explicit activation from *service*. Stops it iff no other
     active service still requires it.

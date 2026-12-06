@@ -2636,6 +2636,14 @@ func cmdStop(conn net.Conn, name string, pin bool, force bool, ignoreUnstarted b
 		return err
 	}
 
+	// What depends on it and runs: a stop takes those down with it, and
+	// the ones that did are named after it. Not asked with --no-wait,
+	// which does not see the outcome, nor when nothing is printed.
+	var running []uint32
+	if !noWait && !quiet {
+		running = runningDependents(conn, handle)
+	}
+
 	payload := encodeStartStopFlags(handle, pin, force)
 	rply, err := sendStop(conn, handle, name, payload, force)
 	if err != nil {
@@ -2653,6 +2661,20 @@ func cmdStop(conn net.Conn, name string, pin bool, force bool, ignoreUnstarted b
 			}
 		}
 		info("Service '%s' stopped.\n", name)
+		// Dependents stop before what they depend on, so by now the
+		// ones taken down are stopped.
+		var also []string
+		for _, h := range running {
+			if st, err := statusOfHandle(conn, h); err == nil && st.State == service.StateStopped {
+				if n, err := handleName(conn, h); err == nil {
+					also = append(also, n)
+				}
+			}
+		}
+		if len(also) > 0 {
+			sort.Strings(also)
+			info("Also stopped: %s\n", strings.Join(also, ", "))
+		}
 	case control.RplyAlreadySS:
 		info("Service '%s' is already stopped.\n", name)
 	case control.RplyPinnedStarted:
@@ -2673,6 +2695,49 @@ func cmdStop(conn net.Conn, name string, pin bool, force bool, ignoreUnstarted b
 // dinitctl and the protocol are unchanged; it is slinitctl's --force
 // that means "pins and all". A pin carried down from a pinned dependent
 // is that dependent's and is not removed: the second refusal says so.
+// runningDependents are the services that depend on handle, directly
+// or through one another, by an edge of any kind, and are started or
+// starting. Best effort: what was found before a query failed (a dinit
+// daemon answers none).
+func runningDependents(conn net.Conn, handle uint32) []uint32 {
+	var out []uint32
+	seen := map[uint32]bool{handle: true}
+	for queue := []uint32{handle}; len(queue) > 0; queue = queue[1:] {
+		deps, err := queryAllDependents(conn, queue[0])
+		if err != nil {
+			return out
+		}
+		for _, d := range deps {
+			if seen[d] {
+				continue
+			}
+			seen[d] = true
+			st, err := statusOfHandle(conn, d)
+			if err != nil || (st.State != service.StateStarted && st.State != service.StateStarting) {
+				continue // a stopped one's dependents cannot be running on it
+			}
+			out = append(out, d)
+			queue = append(queue, d)
+		}
+	}
+	return out
+}
+
+// statusOfHandle is the v1 status of an already-loaded handle.
+func statusOfHandle(conn net.Conn, h uint32) (control.ServiceStatusInfo, error) {
+	if err := control.WritePacket(conn, control.CmdServiceStatus, control.EncodeHandle(h)); err != nil {
+		return control.ServiceStatusInfo{}, err
+	}
+	rply, payload, err := readReply(conn)
+	if err != nil {
+		return control.ServiceStatusInfo{}, err
+	}
+	if rply != control.RplyServiceStatus {
+		return control.ServiceStatusInfo{}, fmt.Errorf("unexpected reply: %d", rply)
+	}
+	return control.DecodeServiceStatus(payload)
+}
+
 func sendStop(conn net.Conn, handle uint32, name string, payload []byte, force bool) (uint8, error) {
 	if err := control.WritePacket(conn, control.CmdStopService, payload); err != nil {
 		return 0, err

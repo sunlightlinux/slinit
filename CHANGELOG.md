@@ -49,6 +49,17 @@ verified with `git tag -v`.
   v6 status and `show`); status costs one more round trip for a service
   it asked no `show` keys of before.
 
+- **`slinitctl stop` names the services it stopped with the one asked
+  for.** `stop db` took down web, which depends on db, and printed only
+  `Service 'db' stopped.`; web being down was found later. A line
+  `Also stopped: web` now follows, listing the services that were
+  running and depended on it directly or through another (a
+  `waits-for` dependent keeps running and is not listed). It is not
+  printed with `--no-wait`, which does not wait for the outcome, or
+  `--quiet`; the first line is unchanged. It is read with the
+  dependents and status queries the protocol already has: one round
+  trip more for a service nothing depends on.
+
 ### Changed
 
 - **An option a slinitctl command does not take is a usage error.**
