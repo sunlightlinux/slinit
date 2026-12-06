@@ -59,7 +59,16 @@ discards the binaries. Release builds also stamp the version, which
 `--version` otherwise reports as `dev`:
 `go build -ldflags "-X main.version=4.14.1" -o bin/ ./cmd/...`.
 Shell completions for `slinitctl` are in [completions/](completions), or
-printed by `slinitctl completion bash|zsh|fish`.
+printed by `slinitctl completion bash|zsh|fish`. The files there also cover
+the companion tools: `slinit-journalctl`, `slinit-loginctl`, `slinit-inhibit`,
+`slinit-check`, `slinit-hostnamectl`, `slinit-timedatectl`, `slinit-localectl`,
+`slinit-coredumpctl`, `slinit-delta`, `slinit-monitor`, `slinit-cgtop`,
+`slinit-machinectl`, `slinit-nspawn`, `slinit-supports`, the `slinit-*-convert`
+tools and `rc-service`, `rc-update`, `rc-status`; the ones installed under a
+systemd name (`journalctl`, `loginctl`, `hostnamectl`, `localectl`) complete
+under both. They are made from each tool's own `--help` or flags by
+`internal/completion`, and each tool's tests fail when a file is stale
+(`UPDATE_COMPLETIONS=1 go test ./cmd/TOOL` rewrites it).
 
 Three binaries matter most:
 

@@ -1,0 +1,88 @@
+# fish completion for slinit-journalctl, journalctl
+# Generated from the tool's own --help (internal/completion); do not edit.
+# Regenerate: UPDATE_COMPLETIONS=1 go test ./cmd/slinit-journalctl -run TestShippedCompletionsAreCurrent
+# Place in ~/.config/fish/completions/ or /usr/share/fish/vendor_completions.d/
+
+function __comp_slinit_journalctl_names
+    switch $argv[1]
+        case service
+            set -l ctl slinitctl
+            set -q SLINITCTL; and set ctl $SLINITCTL
+            timeout 2 $ctl list 2>/dev/null | string replace -r '^\[.*\] ' '' | string replace -r ' \(.*' ''
+    end
+end
+
+for __c in slinit-journalctl journalctl
+    complete -c $__c -s I -d 'Query only the latest invocation of -u UNIT'
+    complete -c $__c -l after-cursor -d 'Resume strictly after cursor (exclusive)'
+    complete -c $__c -s a -l all -d 'Show all field values without ellipsizing'
+    complete -c $__c -s b -l boot -d 'Restrict to a boot (empty or "0" = current, -N = N-th before it; full hex ID also accepted)'
+    complete -c $__c -l case-sensitive -d 'Override the case heuristic used by -g'
+    complete -c $__c -s x -l catalog -d 'Augment MESSAGE with catalog entry text'
+    complete -c $__c -s c -l cursor -d 'Resume at cursor (inclusive)'
+    complete -c $__c -l cursor-file -d 'Load cursor from FILE at start, persist updated cursor at end'
+    complete -c $__c -s D -l directory -d 'Iterate every *.jsonl / *.jsonl.gz / *.slj under DIR'
+    complete -c $__c -l disk-usage -d 'Print total bytes across on-disk journals'
+    complete -c $__c -s k -l dmesg -d 'Show only kernel (kmsg) events'
+    complete -c $__c -l dump-catalog -d 'Dump all catalog entries as text'
+    complete -c $__c -s T -l exclude-identifier -d 'Drop events with matching SYSLOG_IDENTIFIER (repeatable)'
+    complete -c $__c -l facility -d 'Parsed, accepted; slinit doesnt record facility yet (WARN emitted)'
+    complete -c $__c -s F -l field -d 'Print distinct values seen for NAME across events'
+    complete -c $__c -s N -l fields -d 'Print the list of known field names'
+    complete -c $__c -s i -l file -d 'Read a journal file (binary or JSONL; magic-detected; .gz auto-decompress)'
+    complete -c $__c -l flush -d 'Migrate volatile /run journal → persistent'
+    complete -c $__c -s f -l follow -d 'Stream new events as they arrive (Ctrl-C to stop)'
+    complete -c $__c -l force -d 'Allow --setup-keys to overwrite an existing'
+    complete -c $__c -l fss-key -d 'key file for --verify (default /etc/slinit/journal-key)'
+    complete -c $__c -s l -l full -d 'Show full fields (default)'
+    complete -c $__c -s g -l grep -d 'regex on MESSAGE; default case-insensitive if pattern is all-lowercase'
+    complete -c $__c -l header -d 'Print journal file / buffer header metadata'
+    complete -c $__c -s h -l help -d 'Show this help'
+    complete -c $__c -s t -l identifier -d 'Include events with matching SYSLOG_IDENTIFIER (repeatable)'
+    complete -c $__c -l image -d 'Attach the image via losetup(8), mount ro,'
+    complete -c $__c -l image-policy -d 'loose (default) | strict | full colon-'
+    complete -c $__c -l interval -d 'Epoch duration for --setup-keys (default 15m)'
+    complete -c $__c -l invocation -d 'Filter events by SLINIT_INVOCATION_ID'
+    complete -c $__c -s n -l lines -d 'Show only the last N matching events (0 = all)'
+    complete -c $__c -l list-boots -d 'List boot IDs the journal buffer covers and exit'
+    complete -c $__c -l list-catalog -d 'List every catalog MESSAGE_ID, sorted'
+    complete -c $__c -l list-invocations -d 'With -u UNIT: list every invocation seen,'
+    complete -c $__c -l list-namespaces -d 'List namespaces detected via'
+    complete -c $__c -s M -l machine -d 'Accepted for parity; slinit has no nspawn'
+    complete -c $__c -s m -l merge -d 'Accept for parity; no-op on single-source setups'
+    complete -c $__c -l namespace -d 'Filter events by their Namespace tag; when'
+    complete -c $__c -l no-full -d 'Ellipsize long fields (~256 chars)'
+    complete -c $__c -s W -l no-hostname -d 'Drop hostname column from short outputs'
+    complete -c $__c -l no-pager -d 'Accepted for parity; slinit never invokes a pager'
+    complete -c $__c -l no-tail -d 'Show all matches (inverse of default -n heuristic)'
+    complete -c $__c -l output-fields -d 'Restrict verbose/export/JSON to these field keys'
+    complete -c $__c -s o -l output -d 'Output format:'
+    complete -c $__c -s e -l pager-end -d 'Accepted for parity; no pager currently invoked'
+    complete -c $__c -l pid-file -d 'Override /run/slinit-journald.pid lookup path'
+    complete -c $__c -s p -l priority -d 'Keep only events at LVL or more urgent (0..7 or emerg..debug)'
+    complete -c $__c -s q -l quiet -d 'Suppress info messages (empty file etc.)'
+    complete -c $__c -l relinquish-var -d 'Close persistent sink, reopen at volatile —'
+    complete -c $__c -s r -l reverse -d 'Print newest first (ignored under -f)'
+    complete -c $__c -l root -d 'Prefix applied to filesystem paths (--directory, --disk-usage default)'
+    complete -c $__c -l rotate -d 'Force rotation via SIGUSR2 (daemon required)'
+    complete -c $__c -l setup-keys -d 'Mint a fresh sealing key; save to --fss-key'
+    complete -c $__c -l show-cursor -d 'Print "-- cursor: s=..;b=.." line after output'
+    complete -c $__c -s S -l since -d 'Keep only events at or after TIME'
+    complete -c $__c -l socket-path -d 'Override the control socket path'
+    complete -c $__c -l sync -d 'Force fsync via SIGUSR1 to daemon'
+    complete -c $__c -l synchronize-on-exit
+    complete -c $__c -l system -d 'Force system-mode socket (/run/slinit.socket)'
+    complete -c $__c -l this-boot -d 'Alias for --boot=0'
+    complete -c $__c -l truncate-newline -d 'Cut MESSAGE at the first newline'
+    complete -c $__c -s u -l unit -rfa '(__comp_slinit_journalctl_names service)' -d 'Filter by service unit (repeatable — OR-set)'
+    complete -c $__c -l update-catalog -d 'Rescan /usr/share/slinit-catalog + friends,'
+    complete -c $__c -l user -d 'Force user-mode socket ($XDG_RUNTIME_DIR/slinitctl)'
+    complete -c $__c -s U -l user-unit -d 'Filter by user-scope unit (also forces --user)'
+    complete -c $__c -l utc -d 'Render timestamps in UTC instead of local'
+    complete -c $__c -l vacuum-files -d 'Keep only the most recent N archived files'
+    complete -c $__c -l vacuum-size -d 'Prune rotated files until total on-disk ≤ SIZE'
+    complete -c $__c -l vacuum-time -d 'Drop files older than TIME (s/m/h/d/w/M/y)'
+    complete -c $__c -l verify -d 'Walk FSS TAG chain on --file (binary only); needs --fss-key'
+    complete -c $__c -l verify-key -d 'Inline verification token (alternative to'
+    complete -c $__c -l version -d 'Print version and exit'
+end

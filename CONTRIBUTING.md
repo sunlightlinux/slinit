@@ -121,10 +121,11 @@ go test ./...
   `ls pkg/` for the live list).
 - `internal/` - `util` (path and parsing utilities), `atomicfile`
   (whole-file writes into place), `safepath` (directory resolution for
-  privileged callers), and test helpers: `dbustest` (a private
+  privileged callers), `completion` (the shell completions of the
+  companion tools, made from their `--help`), and test helpers: `dbustest` (a private
   dbus-daemon), `iouringtest`, `nstest` (a test re-run as root of a user
   namespace), `reftree` (finds upstream source trees to check against)
-- `completions/` - Shell completions (bash, zsh, fish)
+- `completions/` - Shell completions (bash, zsh, fish): `slinitctl`'s from its command table, the other tools' from their `--help` (`internal/completion`; `UPDATE_COMPLETIONS=1 go test ./cmd/TOOL` regenerates)
 - `tests/functional/` - QEMU integration tests (383 cases)
 - `tests/acceptance/ssh/` - SSH-driven live-VM cases (218)
 - `tests/performance/` - performance harnesses (93 SSH + 5 QEMU harnesses + runtime microbenchmarks)

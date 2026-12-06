@@ -25,6 +25,26 @@ verified with `git tag -v`.
 ## [Unreleased]
 
 ### Added
+
+- **Shell completions for the companion tools** (since 4.15.0): bash, zsh
+  and fish files in `completions/` for `slinit-journalctl`,
+  `slinit-loginctl`, `slinit-inhibit`, `slinit-check`, `slinit-hostnamectl`,
+  `slinit-timedatectl`, `slinit-localectl`, `slinit-coredumpctl`,
+  `slinit-delta`, `slinit-monitor`, `slinit-cgtop`, `slinit-machinectl`,
+  `slinit-nspawn`, `slinit-supports`, the four `*-convert` tools and
+  `slinit-systemd-convert`, `rc-service`, `rc-update` and `rc-status`.
+  They complete verbs and options, service names (`rc-service`,
+  `rc-update add`/`del`, `slinit-check`, `slinit-journalctl -u`) from
+  `slinitctl list`, and session, user and seat ids for `slinit-loginctl`
+  from its own `list-*` verbs, each bounded to two seconds and silent when
+  the daemon is not there. `journalctl`, `loginctl`, `hostnamectl` and
+  `localectl`, the names the docs say they are installed under, are
+  registered too. The files are made from each tool's `--help` text (or,
+  for the Go `flag` programs, the flags its source registers) by
+  `internal/completion`, and each tool's test fails when a file is not what
+  that produces: run `UPDATE_COMPLETIONS=1 go test ./cmd/TOOL` after adding
+  an option or a verb.
+
 - **`slinitctl COMMAND --help`** (and `-h`) prints the command's
   synopsis, what it does and its own options, and exits 0. It used to
   look for a service called `--help` and exit 1. The options come from
@@ -243,6 +263,7 @@ verified with `git tag -v`.
   checks the directory of a path holding a colon.
 
 ### Changed
+
 - **An option a slinitctl command does not take is a usage error.**
   After the command, an argument that starts with `-` and is not one of
   its options was taken as a service name (`status -x web` printed
@@ -305,6 +326,7 @@ verified with `git tag -v`.
   lid; while the watcher runs it reports what the lid switch said.
 
 ### Security
+
 - **A service's mounts no longer reach the host through
   `namespace-mount`.** The mount namespace was a bare `CLONE_NEWNS`:
   every mount kept the propagation it had on the host, so where `/` is
@@ -337,6 +359,7 @@ verified with `git tag -v`.
   `PR_CAPBSET_READ` instead, once, before any sandbox.
 
 ### Fixed
+
 - **`slinitctl is-enabled` named one directory of the several it
   searched.** For a service it found nowhere it said `service 'web' not
   found in /usr/local/lib/slinit.d/user`, the last directory only, which
@@ -421,6 +444,7 @@ verified with `git tag -v`.
   descriptor instead.
 
 ### Tests
+
 - **The container suite runs under rootless Podman on a SELinux host**
   (AlmaLinux 10, Podman 6.1: 35 of 36, `17-memory-limit` skipped). It
   switches SELinux labelling off for its containers where SELinux is
