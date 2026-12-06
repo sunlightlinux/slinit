@@ -135,6 +135,10 @@ type inhibitor struct {
 	// Since is when the lock was taken (Varlink ListInhibitors).
 	Since time.Time
 
+	// stateSize is the size of its state file, 0 when it has none
+	// (inhibitStoreBudgetPerUID). Guarded by the registry's mu.
+	stateSize int
+
 	// ourEnd is the read end of the pipe. The client holds the write
 	// end; when it closes, poll reports POLLHUP here.
 	ourEnd *os.File
@@ -159,6 +163,10 @@ type inhibitRegistry struct {
 	// dirfd is the store the locks are persisted in (inhibitstore.go),
 	// -1 when there is none and locks are pipes held in memory.
 	dirfd int
+	// stored is each uid's saved state in bytes, and overBudget the uids
+	// told they reached inhibitStoreBudgetPerUID (inhibitstore.go).
+	stored     map[uint32]int
+	overBudget map[uint32]bool
 	// onChange, when set, hears of each lock taken or let go, with its
 	// mode (watchInhibitors).
 	onChange func(mode string)
@@ -244,9 +252,18 @@ func (r *inhibitRegistry) addChecked(what, who, why, mode string, uid, pid uint3
 		ID: r.next, What: what, Who: who, Why: why, Mode: mode,
 		UID: uid, PID: pid, PIDFDID: pidfdID(pid), Since: time.Now(),
 	}
+	// Persisted when there is a store and the state fits its user's
+	// budget; otherwise a pipe held in memory.
+	var data []byte
+	persist := false
+	if r.dirfd >= 0 {
+		var err error
+		data, err = encodeState(in)
+		persist = err == nil && r.fitsBudgetLocked(uid, len(data))
+	}
 	var clientEnd *os.File
 	var err error
-	if r.dirfd >= 0 {
+	if persist {
 		in.ourEnd, clientEnd, err = r.openFIFOLocked(in.ID)
 	} else {
 		in.ourEnd, clientEnd, err = os.Pipe()
@@ -254,11 +271,13 @@ func (r *inhibitRegistry) addChecked(what, who, why, mode string, uid, pid uint3
 	if err != nil {
 		return nil, nil, err
 	}
-	if r.dirfd >= 0 {
+	if persist {
 		// As systemd's inhibitor_save: a lock whose state could not be
 		// written still holds, it just will not survive a restart.
-		if err := r.saveLocked(in); err != nil {
+		if err := r.saveLocked(in, data); err != nil {
 			fmt.Fprintf(os.Stderr, "slinit-logind: inhibitor %d will not survive a restart: %v\n", in.ID, err)
+		} else {
+			r.chargeLocked(in, len(data))
 		}
 	}
 	r.m[in.ID] = in
@@ -297,6 +316,12 @@ func (r *inhibitRegistry) remove(id uint32) {
 	delete(r.m, id)
 	if in != nil {
 		r.unlinkLocked(id)
+		if in.stateSize > 0 {
+			r.stored[in.UID] -= in.stateSize
+			if r.stored[in.UID] <= 0 {
+				delete(r.stored, in.UID)
+			}
+		}
 	}
 	r.mu.Unlock()
 	if in != nil {

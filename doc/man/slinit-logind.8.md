@@ -793,7 +793,12 @@ holder let go meanwhile, loads no more than **InhibitorsMax**=, and
 removes whatever else is in the directory. The directory is used only
 when it is a real directory owned by root that neither group nor others
 may write; otherwise nothing in it is read, a message says so, and
-locks are held in memory as before.
+locks are held in memory as before. Each user's locks may keep at most
+1 MiB of state there (*/run* is memory, and *who* and *why* may be
+4096 bytes each); a lock past that is still granted, held in memory
+only, and does not survive a restart — said once each time a user
+reaches it. The budget is per user, so one user's locks cannot keep
+another's screen locker from surviving a restart.
 
 Enforcement covers sleep, shutdown and the key handlers below: a *delay*
 lock on *shutdown* holds back a power-off, reboot or halt asked of this

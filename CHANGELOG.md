@@ -187,7 +187,10 @@ verified with `git tag -v`.
   (one left 0755 by an older version is tightened) and is trusted only
   if it is a real directory owned by root that group and others cannot
   write; otherwise nothing in it is read, a message says so, and the
-  locks are kept in memory as before. Compat: the descriptor `Inhibit`
+  locks are kept in memory as before. Each uid's locks may keep at most
+  1 MiB of state there, since `/run` is memory and anyone may take a
+  lock; past that a lock still holds but is kept in memory only, and
+  one user cannot use up another's share. Compat: the descriptor `Inhibit`
   returns is the write end of a FIFO rather than of a pipe; both are
   `S_IFIFO`, and closing it releases the lock as before.
 

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -41,6 +42,17 @@ var inhibitStoreOwner = os.Geteuid
 // inhibitStringMax bytes each, which JSON's \u00XX escapes can grow
 // sixfold; anything larger was not written by this daemon.
 const inhibitStateMax = 64 << 10
+
+// inhibitStoreBudgetPerUID bounds the state one uid's locks may keep
+// in the store. /run is a tmpfs, and anyone may take a lock: who and
+// why are up to inhibitStringMax bytes each, which escaping grows to
+// about 49 KB a lock, so InhibitorsMax= of them would be 400 MB of
+// memory. A lock past its user's budget is still granted, and held in
+// memory only, as every lock was before the store; it does not survive
+// a restart. Per uid, so that one user filling theirs cannot keep
+// another's screen locker from being persisted. 1 MiB is some
+// thousands of ordinary locks. A variable for the tests.
+var inhibitStoreBudgetPerUID = 1 << 20
 
 // inhibitorState is the state file, <id>.json. Private runtime state
 // (STABILITY.md): read back only by the next slinit-logind.
@@ -139,16 +151,50 @@ func (r *inhibitRegistry) openFIFOLocked(id uint32) (ourEnd, clientEnd *os.File,
 	return os.NewFile(uintptr(rfd), name), os.NewFile(uintptr(wfd), name), nil
 }
 
-// saveLocked writes lock in's state file: a temporary file renamed over
-// the name, so a reader never sees half of one.
-func (r *inhibitRegistry) saveLocked(in *inhibitor) error {
-	data, err := json.Marshal(inhibitorState{
+// encodeState is lock in's state file. HTML escaping is off: nothing
+// but load reads the file, and it would only grow <, > and & sixfold.
+func encodeState(in *inhibitor) ([]byte, error) {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	err := enc.Encode(inhibitorState{
 		ID: in.ID, What: in.What, Who: in.Who, Why: in.Why, Mode: in.Mode,
 		UID: in.UID, PID: in.PID, PIDFDID: in.PIDFDID, SinceUSec: in.Since.UnixMicro(),
 	})
-	if err != nil {
-		return err
+	return b.Bytes(), err
+}
+
+// fitsBudgetLocked reports whether size more bytes of uid's state stay
+// within inhibitStoreBudgetPerUID, and logs once each time a uid
+// reaches it.
+func (r *inhibitRegistry) fitsBudgetLocked(uid uint32, size int) bool {
+	if r.stored[uid]+size <= inhibitStoreBudgetPerUID {
+		delete(r.overBudget, uid)
+		return true
 	}
+	if !r.overBudget[uid] {
+		if r.overBudget == nil {
+			r.overBudget = map[uint32]bool{}
+		}
+		r.overBudget[uid] = true
+		fmt.Fprintf(os.Stderr, "slinit-logind: uid %d's inhibitor locks have reached %d bytes of saved state; "+
+			"further ones hold but will not survive a restart\n", uid, inhibitStoreBudgetPerUID)
+	}
+	return false
+}
+
+// chargeLocked counts a saved state file against its uid.
+func (r *inhibitRegistry) chargeLocked(in *inhibitor, size int) {
+	if r.stored == nil {
+		r.stored = map[uint32]int{}
+	}
+	in.stateSize = size
+	r.stored[in.UID] += size
+}
+
+// saveLocked writes lock in's state file, data: a temporary file
+// renamed over the name, so a reader never sees half of one.
+func (r *inhibitRegistry) saveLocked(in *inhibitor, data []byte) error {
 	tmp := ".#" + inhibitStateName(in.ID)
 	_ = unix.Unlinkat(r.dirfd, tmp, 0)
 	fd, err := unix.Openat(r.dirfd, tmp, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o600)
@@ -182,10 +228,10 @@ func (r *inhibitRegistry) unlinkLocked(id uint32) {
 // load reloads the locks a previous daemon left, as systemd's
 // manager_enumerate_inhibitors and inhibitor_load: each FIFO's read end
 // is reopened, and a lock whose holder has since let go — no writer
-// left — is dropped now rather than
-// counted until something notices. At most limit() locks are loaded.
-// Everything that is not a lock that could be loaded is removed. It
-// returns how many were loaded.
+// left — is dropped now rather than counted until something notices.
+// At most limit() locks are loaded, each counted against its user's
+// budget. Everything that is not a lock that could be loaded is
+// removed. It returns how many were loaded.
 func (r *inhibitRegistry) load() int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -233,7 +279,7 @@ func (r *inhibitRegistry) load() int {
 			r.unlinkLocked(id)
 			continue
 		}
-		in, err := r.loadOneLocked(id)
+		in, size, err := r.loadOneLocked(id)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "slinit-logind: inhibitor %d not reloaded: %v\n", id, err)
 			r.unlinkLocked(id)
@@ -244,6 +290,7 @@ func (r *inhibitRegistry) load() int {
 			continue
 		}
 		r.m[id] = in
+		r.chargeLocked(in, size)
 		go r.waitRelease(in)
 		loaded++
 	}
@@ -253,47 +300,47 @@ func (r *inhibitRegistry) load() int {
 	return loaded
 }
 
-// loadOneLocked reads lock id back. A nil lock with no error is one
-// whose holder has let go.
-func (r *inhibitRegistry) loadOneLocked(id uint32) (*inhibitor, error) {
+// loadOneLocked reads lock id back, with its state file's size. A nil
+// lock with no error is one whose holder has let go.
+func (r *inhibitRegistry) loadOneLocked(id uint32) (*inhibitor, int, error) {
 	owner := uint32(inhibitStoreOwner())
 	jfd, err := unix.Openat(r.dirfd, inhibitStateName(id), unix.O_RDONLY|unix.O_NONBLOCK|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	jf := os.NewFile(uintptr(jfd), inhibitStateName(id))
 	defer jf.Close()
 	var st unix.Stat_t
 	if err := unix.Fstat(jfd, &st); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	if st.Mode&unix.S_IFMT != unix.S_IFREG || st.Uid != owner {
-		return nil, errors.New("state is not a regular file of ours")
+		return nil, 0, errors.New("state is not a regular file of ours")
 	}
 	if st.Size > inhibitStateMax {
-		return nil, fmt.Errorf("state file is %d bytes, more than %d", st.Size, inhibitStateMax)
+		return nil, 0, fmt.Errorf("state file is %d bytes, more than %d", st.Size, inhibitStateMax)
 	}
 	data, err := io.ReadAll(io.LimitReader(jf, inhibitStateMax+1))
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	if len(data) > inhibitStateMax {
-		return nil, errors.New("state file grew past its limit")
+		return nil, 0, errors.New("state file grew past its limit")
 	}
 	var s inhibitorState
 	if err := json.Unmarshal(data, &s); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	if s.ID != id {
-		return nil, fmt.Errorf("state says id %d", s.ID)
+		return nil, 0, fmt.Errorf("state says id %d", s.ID)
 	}
 	for _, v := range []string{s.What, s.Who, s.Why, s.Mode} {
 		if len(v) > inhibitStringMax {
-			return nil, errors.New("a string is longer than an Inhibit call allows")
+			return nil, 0, errors.New("a string is longer than an Inhibit call allows")
 		}
 	}
 	if err := checkInhibitArgs(s.What, s.Mode); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	// A pid that has been reused names someone else: forget it, as
 	// systemd does when the pidfd id no longer matches.
@@ -303,12 +350,12 @@ func (r *inhibitRegistry) loadOneLocked(id uint32) (*inhibitor, error) {
 
 	rfd, err := unix.Openat(r.dirfd, inhibitFIFOName(id), unix.O_RDONLY|unix.O_NONBLOCK|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
-		return nil, fmt.Errorf("reopening its FIFO: %w", err)
+		return nil, 0, fmt.Errorf("reopening its FIFO: %w", err)
 	}
 	if err := unix.Fstat(rfd, &st); err != nil || st.Mode&unix.S_IFMT != unix.S_IFIFO ||
 		st.Uid != owner || st.Mode&0o077 != 0 {
 		unix.Close(rfd)
-		return nil, errors.New("its FIFO is not a FIFO of ours, mode 0600")
+		return nil, 0, errors.New("its FIFO is not a FIFO of ours, mode 0600")
 	}
 	// systemd's inhibitor_load opens and closes a writer here too. On
 	// Linux that only matters when no writer held the FIFO as the reader
@@ -316,13 +363,13 @@ func (r *inhibitRegistry) loadOneLocked(id uint32) (*inhibitor, error) {
 	// that case is a lock already released, which fifoWriterGone drops.
 	if fifoWriterGone(rfd) {
 		unix.Close(rfd)
-		return nil, nil
+		return nil, 0, nil
 	}
 	return &inhibitor{
 		ID: id, What: s.What, Who: s.Who, Why: s.Why, Mode: s.Mode,
 		UID: s.UID, PID: s.PID, PIDFDID: s.PIDFDID, Since: time.UnixMicro(s.SinceUSec),
 		ourEnd: os.NewFile(uintptr(rfd), inhibitFIFOName(id)),
-	}, nil
+	}, len(data), nil
 }
 
 // fifoWriterGone reports whether no writer holds the FIFO whose
