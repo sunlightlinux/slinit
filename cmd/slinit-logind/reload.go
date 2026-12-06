@@ -67,6 +67,7 @@ func (m *manager) startWatchers() {
 	defer m.watchMu.Unlock()
 	cfg := m.buttonCfg()
 	m.watcher = newButtonWatcher(m, cfg)
+	m.lidWatcher.Store(m.watcher)
 	m.watcher.Start()
 	if cfg.IdleAction != actionIgnore || cfg.StopIdleSession > 0 {
 		m.idleStop = make(chan struct{})
@@ -79,6 +80,7 @@ func (m *manager) stopWatchers() {
 	m.watchMu.Lock()
 	defer m.watchMu.Unlock()
 	if m.watcher != nil {
+		m.lidWatcher.Store(nil)
 		m.watcher.Stop()
 		m.watcher = nil
 	}

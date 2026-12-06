@@ -161,6 +161,21 @@ verified with `git tag -v`.
   returns is the write end of a FIFO rather than of a pipe; both are
   `S_IFIFO`, and closing it releases the lock as before.
 
+- **slinit-logind acted on the lid only as it closed.** A lid closed
+  inside the holdoff window (`HoldoffTimeoutSec=`, 30 s after start-up
+  and after each resume), while docked, or while a lock held the action
+  back was never acted on, and a laptop shut in those moments stayed
+  awake with its lid closed. The lid is now checked again while it stays
+  closed, as in systemd-logind: when the holdoff ends, when the machine
+  is undocked, when the lock goes, and when the lid read closed at
+  start-up. `lock` and `secure-attention-key` still act on the closing
+  event only. The holdoff now also follows a sleep asked for over D-Bus,
+  not only one the lid or a key started, so the re-check does not send a
+  machine woken with its lid shut straight back to sleep. The defaults
+  are unchanged: every lid action is `ignore` until logind.conf sets one.
+  Compat: with `HandleLidSwitch=` set, a lid closed during the holdoff
+  now acts when the holdoff ends.
+
 ### Tests
 
 - **The container suite runs under rootless Podman on a SELinux host**

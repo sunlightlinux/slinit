@@ -94,6 +94,11 @@ type buttonWatcher struct {
 	// operator experiences as a laptop that will not wake up.
 	holdoffUntil time.Time
 
+	// lidShut is the lid's state, from its events and from the switch
+	// read when the devices are opened. While it is set the lid action
+	// is checked again (recheckLid). Guarded by mu.
+	lidShut bool
+
 	// pressed holds the long-press timer of each key held down that has
 	// a long-press action; nil once that action has run. Guarded by mu.
 	pressed map[uint16]*time.Timer
@@ -198,11 +203,22 @@ func (w *buttonWatcher) run() {
 		}
 	}()
 
+	var lastRecheck time.Time
 	for {
 		select {
 		case <-w.stop:
 			return
 		default:
+		}
+
+		// systemd re-checks a closed lid after every event its loop
+		// handles; here at most once a second (the loop wakes at least
+		// that often), since deciding "docked" reads sysfs and opens
+		// the input devices, and a keyboard watched for its power key
+		// can wake the loop at typing speed.
+		if time.Since(lastRecheck) >= time.Second {
+			lastRecheck = time.Now()
+			w.recheckLid()
 		}
 
 		if time.Since(lastScan) >= rescanEvery {
@@ -306,10 +322,12 @@ func (w *buttonWatcher) handle(typ, code uint16, value int32) {
 			// being used, so clear the holdoff.
 			w.mu.Lock()
 			w.holdoffUntil = time.Time{}
+			w.lidShut = false
 			w.mu.Unlock()
 			return
 		}
-		w.lidClosed()
+		w.noteLidState(true)
+		w.lidClosed(true)
 	case evKey:
 		k, ok := w.keyFor(code)
 		if !ok {
@@ -380,7 +398,7 @@ func (w *buttonWatcher) secureAttentionKey(dev int, code uint16, value int32) bo
 		return true
 	}
 	if m := w.mods[dev]; code == keyEsc && value == 1 && m&modShift != 0 && m&modCtrl != 0 && m&modAlt != 0 {
-		w.act(w.cfg.SecureAttentionKey, "", "secure attention key", true)
+		w.act(w.cfg.SecureAttentionKey, "", "secure attention key", true, true)
 		return true
 	}
 	return code == keyEsc
@@ -420,7 +438,7 @@ func (w *buttonWatcher) keyDown(code uint16, k keyBinding) {
 	// No long action, or the same one as the short (systemd skips the
 	// timer then too): act now.
 	if k.long == actionIgnore || k.long == k.short {
-		w.act(k.short, k.inhibitClass, k.name, k.ignoreInhibited)
+		w.act(k.short, k.inhibitClass, k.name, k.ignoreInhibited, true)
 		return
 	}
 	w.mu.Lock()
@@ -439,7 +457,7 @@ func (w *buttonWatcher) keyDown(code uint16, k keyBinding) {
 		}
 		w.mu.Unlock()
 		if held && !w.stopped() {
-			w.act(k.long, k.inhibitClass, k.name+" (long press)", k.ignoreInhibited)
+			w.act(k.long, k.inhibitClass, k.name+" (long press)", k.ignoreInhibited, true)
 		}
 	})
 	w.pressed[code] = t
@@ -464,7 +482,7 @@ func (w *buttonWatcher) keyUp(code uint16, k keyBinding) {
 	}
 	delete(w.pressed, code)
 	w.mu.Unlock()
-	w.act(k.short, k.inhibitClass, k.name, k.ignoreInhibited)
+	w.act(k.short, k.inhibitClass, k.name, k.ignoreInhibited, true)
 }
 
 // forgetPresses drops every key held down without acting on it: the
@@ -482,16 +500,46 @@ func (w *buttonWatcher) forgetPresses() {
 	}
 }
 
-// lidClosed resolves which lid setting applies and acts on it.
-func (w *buttonWatcher) lidClosed() {
+// lidClosed resolves which lid setting applies and acts on it. edge is
+// the closing event itself; otherwise this is a re-check of a lid that
+// stays closed (recheckLid).
+func (w *buttonWatcher) lidClosed(edge bool) {
 	if w.inHoldoff() {
-		if w.m != nil && w.m.debug {
-			fmt.Fprintf(os.Stderr, "slinit-logind: lid closed inside the holdoff window; ignoring\n")
+		if edge && w.m != nil && w.m.debug {
+			fmt.Fprintf(os.Stderr, "slinit-logind: lid closed inside the holdoff window; acting when it ends\n")
 		}
 		return
 	}
 	action := w.cfg.lidAction(dockedOrExternalDisplays(), onExternalPower())
-	w.act(action, "handle-lid-switch", "lid close", w.cfg.LidSwitchIgnoreInhibited)
+	what := "lid close"
+	if !edge {
+		what = "lid closed (re-check)"
+	}
+	w.act(action, "handle-lid-switch", what, w.cfg.LidSwitchIgnoreInhibited, edge)
+}
+
+// noteLidState records the lid's state as a device reports it.
+func (w *buttonWatcher) noteLidState(closed bool) {
+	w.mu.Lock()
+	w.lidShut = closed
+	w.mu.Unlock()
+}
+
+// recheckLid is systemd's button_recheck: while the lid stays closed its
+// action is checked again, so a close that came inside the holdoff
+// window, while a lock held it back, or while docked is acted on once
+// that has passed — after the holdoff that follows start-up and every
+// resume, when the lock goes, when a display or dock goes. Only the
+// closing event ran it before, and a laptop shut inside the holdoff
+// stayed awake with its lid closed. Actions that make sense only on the
+// event (lock, secure-attention-key) are not repeated (act).
+func (w *buttonWatcher) recheckLid() {
+	w.mu.Lock()
+	shut := w.lidShut
+	w.mu.Unlock()
+	if shut && w.lidConfigured() {
+		w.lidClosed(false)
+	}
 }
 
 // switchDocked reports whether any input device says the machine is
@@ -521,20 +569,40 @@ func switchDocked() bool {
 // counts unless the key's *IgnoreInhibited= says otherwise — by default
 // it does for the keys and not for the lid, since closing the lid is the
 // user saying "sleep now" over whatever a video player asked for.
-func (w *buttonWatcher) act(action buttonAction, inhibitClass, what string, ignoreInhibited bool) {
+//
+// edge is false for a re-check of a lid that stays closed, as systemd's
+// is_edge: lock and secure-attention-key are not repeated, and what
+// holds the action back is not logged each time (only with --debug).
+func (w *buttonWatcher) act(action buttonAction, inhibitClass, what string, ignoreInhibited, edge bool) {
 	if action == actionIgnore {
 		return
 	}
+	if !edge && (action == actionLock || action == actionSecureAttentionKey) {
+		return
+	}
+	if !edge && w.m != nil {
+		// A sleep or shutdown already under way: systemd's re-check
+		// stops at its delayed_action the same way, quietly.
+		w.m.mu.RLock()
+		busy := w.m.sleeping || w.m.preparingForShutdown
+		w.m.mu.RUnlock()
+		if busy {
+			return
+		}
+	}
+	logf := func(format string, a ...any) {
+		if edge || (w.m != nil && w.m.debug) {
+			fmt.Fprintf(os.Stderr, "slinit-logind: "+format+"\n", a...)
+		}
+	}
 	if w.m != nil && w.m.inhibitors != nil {
 		if in := w.m.inhibitors.blockedBy(inhibitClass); in != nil {
-			fmt.Fprintf(os.Stderr, "slinit-logind: %s ignored — %s inhibited by %q: %s\n",
-				what, inhibitClass, in.Who, in.Why)
+			logf("%s ignored — %s inhibited by %q: %s", what, inhibitClass, in.Who, in.Why)
 			return
 		}
 		if high := actionInhibitClass(action); high != "" && !ignoreInhibited {
 			if in := w.m.inhibitors.blockedBy(high); in != nil {
-				fmt.Fprintf(os.Stderr, "slinit-logind: %s ignored — %s inhibited by %q: %s\n",
-					what, high, in.Who, in.Why)
+				logf("%s ignored — %s inhibited by %q: %s", what, high, in.Who, in.Why)
 				return
 			}
 		}
@@ -544,7 +612,7 @@ func (w *buttonWatcher) act(action buttonAction, inhibitClass, what string, igno
 
 	err := w.m.doActionOpts(action, ignoreInhibited)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "slinit-logind: %s action %s failed: %v\n", what, action, err)
+		logf("%s action %s failed: %v", what, action, err)
 	}
 
 	// Anything that put the machine to sleep has now returned, which
@@ -563,16 +631,29 @@ func (w *buttonWatcher) act(action buttonAction, inhibitClass, what string, igno
 func (w *buttonWatcher) openInterestingDevices() []*os.File {
 	paths, _ := filepath.Glob("/dev/input/event*")
 	var out []*os.File
+	lid, sawLid := false, false
 	for _, p := range paths {
 		f, err := os.OpenFile(p, os.O_RDONLY|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 		if err != nil {
 			continue
 		}
 		if w.interesting(f) {
+			// The lid's state now, as systemd's button_check_switches
+			// reads it when a device is opened: a lid already closed at
+			// start-up is acted on after the holdoff (recheckLid).
+			if w.lidConfigured() && hasEventCode(f, evSW, swLID) {
+				if closed, ok := switchState(f, swLID); ok {
+					sawLid = true
+					lid = lid || closed
+				}
+			}
 			out = append(out, f)
 			continue
 		}
 		_ = f.Close()
+	}
+	if sawLid {
+		w.noteLidState(lid)
 	}
 	return out
 }

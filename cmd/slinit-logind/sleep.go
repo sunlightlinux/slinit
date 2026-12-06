@@ -127,6 +127,14 @@ func (m *manager) sleep(v sleepVerb) *dbus.Error {
 		err = m.sleepViaInit(v.state, v.uid())
 	}
 
+	// The machine is awake again: the lid is left alone for the
+	// holdoff, whoever asked for the sleep (systemd arms it for every
+	// action it runs), or a lid that reads closed would put it straight
+	// back to sleep (button_linux.go's recheckLid).
+	if w := m.lidWatcher.Load(); w != nil {
+		w.armHoldoff()
+	}
+
 	// Always announced, even when the request failed, so a locker that
 	// locked on the way in is not left believing a sleep is still
 	// pending.

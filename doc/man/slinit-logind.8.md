@@ -866,6 +866,16 @@ with it.
     battery and mains — but an explicit *ignore* there is a decision and
     is honoured.
 
+    While the lid stays closed its action is checked again, about once
+    a second, as systemd does (since 4.15.0; only the closing event
+    counted before): a lid closed during the holdoff after start-up or a
+    resume, or that read closed when the daemon started, is acted on when
+    the holdoff ends; one closed while docked, when the machine is
+    undocked; one held back by a *handle-lid-switch* lock or a *block*
+    lock, when the lock goes. *lock* and *secure-attention-key* act on the
+    closing event only, and what keeps a re-check from acting is logged
+    only with **--debug**.
+
 **HandleSecureAttentionKey**=
 :   What Ctrl+Alt+Shift+Esc does, the Secure Attention Key (since 4.6.0,
     as systemd 257). *secure-attention-key* emits the manager's
@@ -907,8 +917,9 @@ with it.
     silently became *poweroff* is the worst available outcome.
 
 **HoldoffTimeoutSec**=
-:   How long lid events are suppressed after start-up and after each
-    wake. Default 30. This is not politeness: a lid switch that still
+:   How long the lid is left alone after start-up and after each
+    wake, whoever asked for the sleep (before 4.15.0, only after a sleep
+    the lid or a key started). Default 30. This is not politeness: a lid switch that still
     reads *closed* as the machine resumes would suspend it again at once,
     which an operator experiences as a laptop that will not wake up.
     Opening the lid clears the window early.

@@ -46,6 +46,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -211,6 +212,11 @@ type manager struct {
 	watcher  *buttonWatcher
 	idleStop chan struct{}
 	reloadMu sync.Mutex // one reloadConfig at a time
+
+	// lidWatcher is watcher, readable without watchMu: a sleep re-arms
+	// its holdoff from inside the watcher's own action, while a reload
+	// may hold watchMu waiting for that action to return.
+	lidWatcher atomic.Pointer[buttonWatcher]
 
 	// buttons is the lid/power-key configuration, read at start and on
 	// a reload.
