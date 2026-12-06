@@ -54,7 +54,7 @@ warning) and, since 4.0.3,
 **ReadOnlyPaths**, **ReadWritePaths**, **InaccessiblePaths**,
 **BindReadOnlyPaths**, **TemporaryFileSystem**, **ProtectProc**,
 **ProcSubset**, **PrivateNetwork** (→ **namespace-net**; its loopback
-interface stays down), **CapabilityBoundingSet** (with **~**; empty,
+interface is brought up, as systemd does, since 4.15.0), **CapabilityBoundingSet** (with **~**; empty,
 it is *none*, which drops every capability, since 4.15.0) and
 **AmbientCapabilities** (→ **capabilities**). A path with the **-**
 prefix that does not exist when the unit is converted is left out, as

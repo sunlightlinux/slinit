@@ -53,4 +53,23 @@ else
     echo "FAIL: ipc ns identical: $_svc_ipc"
 fi
 
+# lo is up in the service's network namespace, as systemd brings it up
+# for PrivateNetwork= (since 4.15.0; it was left down). /proc/PID/net is
+# the service's namespace, and its fib_trie lists 127.0.0.1 only once lo
+# is up: it is empty while lo is down. Without a PID the path would be
+# /proc//net, PID 1's namespace, whose lo is up: hence the -n.
+_svc_fib=$(cat "/proc/$_pid/net/fib_trie" 2>/dev/null)
+
+_TESTS_RUN=$((_TESTS_RUN + 1))
+case "$_svc_fib" in
+    *127.0.0.1*) _lo_up=yes ;;
+    *) _lo_up=no ;;
+esac
+if [ -n "$_pid" ] && [ "$_lo_up" = yes ]; then
+    echo "OK: lo is up in the service's net ns"
+else
+    _TESTS_FAILED=$((_TESTS_FAILED + 1))
+    echo "FAIL: lo is not up in the service's net ns — pid='$_pid' fib_trie='$_svc_fib'"
+fi
+
 test_summary

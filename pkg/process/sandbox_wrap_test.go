@@ -363,3 +363,31 @@ func TestRestrictNamespacesAllowRunnerArgs(t *testing.T) {
 		t.Errorf("a + command: %s", args)
 	}
 }
+
+// A network namespace of the service's own goes through the runner,
+// which brings its lo up (--loopback-up), as systemd's loopback_setup
+// does; it was left down. Joining one (network-namespace-path) does not:
+// systemd brings lo up only in a namespace it creates. A failure to
+// bring it up is not confinement (systemd ignores it), so it does not
+// fail the start without a runner.
+func TestNamespaceNetRunnerArgs(t *testing.T) {
+	p := ExecParams{Command: []string{"/bin/true"}, RunnerPath: "/sbin/slinit-runner", Cloneflags: syscall.CLONE_NEWNET}
+	if !needsRunnerWrap(p) {
+		t.Fatal("namespace-net alone does not wrap the service in the runner")
+	}
+	if args := strings.Join(wrapWithRunner(p), " "); !strings.Contains(args, "--loopback-up") {
+		t.Errorf("namespace-net: %s", args)
+	}
+	if got := runnerSecurityFeatures(p); len(got) != 0 {
+		t.Errorf("runnerSecurityFeatures = %q; bringing lo up is not confinement", got)
+	}
+	q := ExecParams{Command: []string{"/bin/true"}, RunnerPath: "/sbin/slinit-runner",
+		NetworkNamespacePath: "/run/netns/vpn", Cloneflags: syscall.CLONE_NEWNS}
+	if args := strings.Join(wrapWithRunner(q), " "); strings.Contains(args, "--loopback-up") {
+		t.Errorf("joined network namespace: %s", args)
+	}
+	p.FullyPrivileged()
+	if args := strings.Join(wrapWithRunner(p), " "); strings.Contains(args, "--loopback-up") {
+		t.Errorf("a + command: %s", args)
+	}
+}

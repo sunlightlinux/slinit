@@ -189,7 +189,7 @@ func StartProcess(params ExecParams) (int, <-chan ChildExit, error) {
 					"binary, or in /sbin)", strings.Join(missing, ", "))
 		}
 		msg := "slinit-runner not found — mlockall/NUMA/THP/debug " +
-			"options and LISTEN_PID were skipped; the service starts without them " +
+			"options, LISTEN_PID and a private network's loopback were skipped; the service starts without them " +
 			"(a socket-activated daemon will not find its sockets)"
 		if params.Warn != nil {
 			params.Warn(msg)
@@ -1290,7 +1290,7 @@ func needsRunnerWrap(p ExecParams) bool {
 		sandboxActive(p) || seccompActive(p) || hardeningActive(p) ||
 		len(p.BoundingCaps) > 0 || p.BoundingCapsNone || p.NoNewPrivs || p.Securebits != 0 ||
 		bucketBActive(p) || (p.MountAPIVFS && p.Chroot != "") || p.PrivatePIDs ||
-		p.Cloneflags&syscall.CLONE_NEWNS != 0
+		p.Cloneflags&(syscall.CLONE_NEWNS|syscall.CLONE_NEWNET) != 0
 }
 
 // bucketBActive reports whether any legacy-safe niche needs the
@@ -1387,6 +1387,11 @@ func wrapWithRunner(p ExecParams) []string {
 	// one the runner would remount the host's /.
 	if p.Cloneflags&syscall.CLONE_NEWNS != 0 {
 		args = append(args, "--private-mounts")
+	}
+	// A network namespace of its own has lo down; the runner brings it
+	// up, as systemd's loopback_setup does for PrivateNetwork=.
+	if p.Cloneflags&syscall.CLONE_NEWNET != 0 {
+		args = append(args, "--loopback-up")
 	}
 	// Filesystem sandbox flags. These are applied inside the child's
 	// fresh mount namespace (CLONE_NEWNS, auto-implied by the loader) by

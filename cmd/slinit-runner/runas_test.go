@@ -154,3 +154,36 @@ func TestRunnerAmbientOutsideEmptyBoundingSetFails(t *testing.T) {
 		}
 	}
 }
+
+// --loopback-up: in a network namespace of the service's own, lo is up
+// with its addresses, as systemd's loopback_setup leaves it. It was left
+// down, so a service could not reach itself on 127.0.0.1.
+func TestRunnerLoopbackUp(t *testing.T) {
+	runner := buildRunner(t)
+	if _, err := exec.LookPath("ip"); err != nil {
+		t.Skip("no ip(8) to read the interface with")
+	}
+	pre := []string{"unshare", "--net"}
+	if os.Geteuid() != 0 {
+		pre = []string{"unshare", "--user", "--map-root-user", "--net"}
+	}
+	if exec.Command(pre[0], append(pre[1:], "true")...).Run() != nil {
+		t.Skipf("%v not permitted here", pre)
+	}
+	lo := func(flags ...string) string {
+		argv := append(append(append([]string{}, pre...), runner), flags...)
+		argv = append(argv, "--", "/bin/sh", "-c", "ip -o link show lo; ip -o addr show lo")
+		out, err := exec.Command(argv[0], argv[1:]...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("runner %v: %v\n%s", flags, err, out)
+		}
+		return string(out)
+	}
+	if out := lo(); strings.Contains(out, ",UP") {
+		t.Skipf("lo is up in a new network namespace without the runner: %s", out)
+	}
+	out := lo("--loopback-up")
+	if !strings.Contains(out, "<LOOPBACK,UP") || !strings.Contains(out, "127.0.0.1/8") {
+		t.Errorf("--loopback-up: lo is %q; want up with 127.0.0.1/8", out)
+	}
+}

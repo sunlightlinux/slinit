@@ -193,6 +193,13 @@ and **\--syscall-filter** carries **system-call-filter**).
     service has a mount namespace (**namespace-mount**, or one implied
     by the sandbox and hardening settings), never without one.
 
+**\--loopback-up** (since 4.15.0)
+:   The runner was cloned into a network namespace of its own: bring
+    its *lo* up (**SIOCSIFFLAGS**), as systemd's **loopback_setup**
+    does for **PrivateNetwork=**. A failure is printed and the service
+    starts anyway, as under systemd. slinit passes it for
+    **namespace-net**, never for a joined namespace.
+
 **\--private-pids** (since 4.10.0)
 :   Mount a */proc* of the PID namespace the runner was cloned into,
     in a mount namespace of its own. slinit passes it for

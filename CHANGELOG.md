@@ -178,6 +178,18 @@ verified with `git tag -v`.
   = yes` now refuses `setns` whatever its nstype, as systemd does, where
   it refused only a namespace flag or 0 (anything else the kernel
   rejects with EINVAL anyway).
+- **`namespace-net` brings the namespace's loopback up.** A new network
+  namespace starts with `lo` down, and slinit left it so: a service with
+  `namespace-net` (`PrivateNetwork=yes`) could not reach itself on
+  127.0.0.1 or ::1, where under systemd it can. `slinit-runner` now
+  brings `lo` up (`--loopback-up`) before the credential drop and the
+  seccomp filters; like systemd's `loopback_setup` it logs a failure
+  and starts the service anyway. A joined namespace
+  (`network-namespace-path`) is left as it is, as systemd leaves it.
+  The converter's NOTE ("unlike systemd, slinit leaves the namespace's
+  loopback interface down") is gone. A service with `namespace-net` now
+  goes through the runner; without one it starts with `lo` down and a
+  message on the console.
 
 ### Security
 

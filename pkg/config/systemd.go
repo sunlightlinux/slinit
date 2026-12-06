@@ -1146,8 +1146,8 @@ func applyServiceKey(cfg *SystemdConfig, key, val string, preN, postN *int) []Sy
 		}
 	case "PrivateNetwork":
 		if truthy(val) {
+			// slinit-runner brings lo up in it, as systemd does.
 			cfg.mapped = append(cfg.mapped, kvPair{"namespace-net", "yes"})
-			warns = append(warns, SystemdWarning{"NOTE", "PrivateNetwork=yes → namespace-net = yes; unlike systemd, slinit leaves the namespace's loopback interface down"})
 		}
 	// Hardening directives slinit implements as deliberate equivalents of
 	// systemd's, sharing the same value vocabulary — these translate

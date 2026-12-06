@@ -485,6 +485,11 @@ PrivateNetwork=yes
 		if w.Level == "WARN" {
 			t.Errorf("unexpected warning: %s", w.Msg)
 		}
+		// slinit-runner brings the namespace's lo up, as systemd does;
+		// the converter used to note that slinit left it down.
+		if strings.Contains(w.Msg, "PrivateNetwork") {
+			t.Errorf("PrivateNetwork=yes: %s %s", w.Level, w.Msg)
+		}
 	}
 }
 

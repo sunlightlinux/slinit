@@ -48,6 +48,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/sunlightlinux/slinit/pkg/network"
 	"github.com/sunlightlinux/slinit/pkg/seccomp"
 )
 
@@ -232,6 +233,8 @@ func run() error {
 		"enter this directory with chroot(2) after the sandbox and hardening setup, before the credential drop")
 	privateMounts := fs.Bool("private-mounts", false,
 		"the runner was cloned into a mount namespace of its own: make / a slave (MS_SLAVE|MS_REC), then shared, as systemd's PrivateMounts= does")
+	loopbackUp := fs.Bool("loopback-up", false,
+		"the runner was cloned into a network namespace of its own: bring its lo up, as systemd's PrivateNetwork= does; a failure is logged, not fatal")
 	privatePIDs := fs.Bool("private-pids", false,
 		"mount a /proc of the PID namespace the runner was cloned into, in a mount namespace of its own")
 	mountAPIFS := fs.Bool("mount-api-vfs", false,
@@ -359,6 +362,14 @@ func run() error {
 	if *privateMounts {
 		if err := applyPrivateMounts(); err != nil {
 			return err
+		}
+	}
+	// Before the credential drop (CAP_NET_ADMIN) and the seccomp filters
+	// (restrict-address-families could refuse the socket). systemd
+	// ignores a failure here, logging it (loopback_setup); so does this.
+	if *loopbackUp {
+		if err := network.BringUpLoopback(); err != nil {
+			fmt.Fprintf(os.Stderr, "slinit-runner: bringing lo up in the network namespace, continuing without: %v\n", err)
 		}
 	}
 	if *netnsJoin != "" {

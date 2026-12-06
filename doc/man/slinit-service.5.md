@@ -2370,6 +2370,13 @@ kernel stacks filters and takes the most restrictive result.
     alone leaves the host's */proc* in place, so the service still sees
     every process there; **private-pids** does not.
 
+    In the network namespace of **namespace-net**, **slinit-runner**(8)
+    brings the loopback interface *lo* up (with 127.0.0.1 and ::1), as
+    systemd does for **PrivateNetwork=**; a failure is logged and the
+    service starts, as under systemd. Joining a namespace
+    (**network-namespace-path**) leaves its *lo* as it is. Since 4.15.0;
+    before, *lo* stayed down and the service could not reach itself.
+
     In the mount namespace of **namespace-mount**, **slinit-runner**(8)
     makes */* a slave before anything is mounted, then shared again
     inside the namespace, as systemd's **PrivateMounts=** does: no mount
@@ -3825,7 +3832,8 @@ binary, then on *PATH*, then in */usr/sbin*, */sbin* and
   fixes.
 * the rest — **mlockall**, **numa-mempolicy**, **memory-thp**, **debug**,
   **coredump-filter**, **timer-slack-nsec**, **memory-ksm**,
-  **personality** and **ignore-sigpipe** — are **skipped with a message on the
+  **personality**, **ignore-sigpipe** and bringing up the loopback
+  interface of **namespace-net** — are **skipped with a message on the
   console**, and the service starts. Losing a performance knob is not worth
   refusing to boot over.
 

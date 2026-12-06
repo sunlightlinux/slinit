@@ -189,7 +189,7 @@ func TestSystemdWarningsReachTheHook(t *testing.T) {
 	units := filepath.Join(root, "systemd")
 	writeUnit(t, units, "probe.service", `[Service]
 ExecStart=/usr/bin/probe
-PrivateNetwork=yes
+StandardError=journal+console
 `)
 	var got []string
 	OnSystemdUnitWarning = func(svc, path, level, msg string) {
@@ -203,7 +203,7 @@ PrivateNetwork=yes
 		t.Fatal(err)
 	}
 	if len(got) == 0 {
-		t.Error("PrivateNetwork has no slinit equivalent and must be reported, not dropped silently")
+		t.Error("StandardError=journal+console has no slinit equivalent and must be reported, not dropped silently")
 	}
 }
 
