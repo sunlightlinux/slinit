@@ -76,12 +76,19 @@ type Spec struct {
 	Trigger Trigger
 }
 
-// MakeDirectories creates the paths of specs, parents included, with
-// mode (less the umask), as systemd's MakeDirectory= does for the paths
-// of a path unit before it watches them: every one but a TriggerExists
-// path, which systemd leaves alone. A path that cannot be made is
+// MakeDirectories creates the paths of specs, parents included, with the
+// Unix permission bits mode (less the umask), as systemd's MakeDirectory=
+// does for the paths of a path unit before it watches them (path.c
+// path_spec_mkdir, mkdir_p_label): every one but a TriggerExists path,
+// which systemd leaves alone. Every directory it makes, a parent as well,
+// has that mode, as in systemd, and as there the kernel keeps the sticky
+// bit and drops setuid and setgid on mkdir. A path that cannot be made is
 // reported and the rest still are.
-func MakeDirectories(specs []Spec, mode os.FileMode) []error {
+func MakeDirectories(specs []Spec, unixMode uint32) []error {
+	mode := os.FileMode(unixMode & 0o777)
+	if unixMode&0o1000 != 0 {
+		mode |= os.ModeSticky // Go has its own bits for these, not the Unix ones
+	}
 	var errs []error
 	for _, s := range specs {
 		if s.Trigger == TriggerExists {

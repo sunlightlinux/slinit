@@ -44,3 +44,35 @@ func TestMakeDirectories(t *testing.T) {
 		t.Errorf("an existing directory's mode changed to %o", st.Mode().Perm())
 	}
 }
+
+// The sticky bit of a mode is kept, as the kernel keeps it for systemd's
+// mkdir, the umask is applied, setuid and setgid are not set, and the
+// parents are made with the same mode.
+func TestMakeDirectoriesSpecialBits(t *testing.T) {
+	old := unix.Umask(0o022)
+	defer unix.Umask(old)
+	for _, tc := range []struct {
+		mode uint32
+		want os.FileMode
+	}{
+		{0o1777, 0o755 | os.ModeSticky},
+		{0o1770, 0o750 | os.ModeSticky},
+		{0o2775, 0o755},
+		{0o755, 0o755},
+	} {
+		root := t.TempDir()
+		leaf := filepath.Join(root, "p", "leaf")
+		if errs := MakeDirectories([]Spec{{Path: leaf, Trigger: TriggerChanged}}, tc.mode); len(errs) != 0 {
+			t.Fatal(errs)
+		}
+		for _, d := range []string{leaf, filepath.Dir(leaf)} {
+			st, err := os.Stat(d)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := st.Mode() & (os.ModePerm | os.ModeSticky | os.ModeSetgid | os.ModeSetuid); got != tc.want {
+				t.Errorf("mode %04o: %s is %v, want %v", tc.mode, d, got, tc.want)
+			}
+		}
+	}
+}

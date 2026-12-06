@@ -3640,7 +3640,11 @@ a second service naming a path another one watched got no watch).
     before they are watched, as systemd's **MakeDirectory=** does for a
     path unit. **yes** makes them with mode 0755, which is systemd's
     default **DirectoryMode=**; an octal *mode* (up to 7777) is that
-    mode, less the umask; **no**, the default, makes none. A
+    mode, less the umask, given to every directory made, a parent too, as
+    systemd does; the sticky bit is kept (*1777* makes *1755* under a
+    umask of 022), while setuid and setgid are not, since the kernel
+    ignores them in **mkdir**(2) as it does for systemd. **no**, the
+    default, makes none. A
     **start-on-path-exists** path is never made, and a directory that is
     there keeps its mode. A path that cannot be made is logged and the
     others are still made. **slinitctl show** reports it as

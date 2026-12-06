@@ -1440,7 +1440,7 @@ func main() {
 			}
 			name := svc.Name()
 			if mode := svc.Record().StartOnPathMkdir(); mode != 0 {
-				for _, err := range pathwatch.MakeDirectories(specs, os.FileMode(mode)) {
+				for _, err := range pathwatch.MakeDirectories(specs, mode) {
 					logger.Warn("Service '%s': start-on-path-make-directory: %v", name, err)
 				}
 			}
