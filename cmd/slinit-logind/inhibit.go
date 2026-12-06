@@ -305,6 +305,10 @@ func (r *inhibitRegistry) remove(id uint32) {
 	}
 }
 
+// inhibitEmitHook, when set, runs between computing the values and
+// queueing them (tests).
+var inhibitEmitHook func()
+
 // watchInhibitors emits PropertiesChanged for BlockInhibited,
 // BlockWeakInhibited or DelayInhibited, with NCurrentInhibitors, as a
 // lock is taken or let go, as systemd's bus_manager_send_inhibited_change
@@ -318,12 +322,21 @@ func (m *manager) watchInhibitors() {
 		if m.conn == nil {
 			return
 		}
+		// The values are read and queued under one lock, as busProps
+		// does for the other objects: two changes racing must not end
+		// on the older value. The registry's own lock is not held.
+		m.inhibitEmitMu.Lock()
+		defer m.inhibitEmitMu.Unlock()
 		name := map[string]string{"block": "BlockInhibited", "block-weak": "BlockWeakInhibited", "delay": "DelayInhibited"}[mode]
+		changed := map[string]dbus.Variant{
+			name:                 dbus.MakeVariant(m.inhibitors.inhibitedClasses(mode)),
+			"NCurrentInhibitors": dbus.MakeVariant(uint64(len(m.inhibitors.list()))),
+		}
+		if inhibitEmitHook != nil {
+			inhibitEmitHook()
+		}
 		_ = m.emit(dbus.ObjectPath(objPath), "org.freedesktop.DBus.Properties.PropertiesChanged", iface,
-			map[string]dbus.Variant{
-				name:                 dbus.MakeVariant(m.inhibitors.inhibitedClasses(mode)),
-				"NCurrentInhibitors": dbus.MakeVariant(uint64(len(m.inhibitors.list()))),
-			}, []string{})
+			changed, []string{})
 	}
 	m.inhibitors.mu.Unlock()
 }

@@ -228,6 +228,9 @@ type manager struct {
 	// m.mu: a delay wait holds the registry for seconds while the
 	// manager keeps answering property reads.
 	inhibitors *inhibitRegistry
+	// inhibitEmitMu orders the inhibitor properties' PropertiesChanged
+	// (watchInhibitors).
+	inhibitEmitMu sync.Mutex
 
 	// polkit decides the VT switches the rules in mayChvt do not allow;
 	// nil refuses them.
