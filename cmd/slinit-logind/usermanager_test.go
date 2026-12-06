@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -17,6 +18,10 @@ import (
 // Nor schedule a stop that fires in the middle of another test: the
 // tests of the user manager set their own delay.
 func TestMain(m *testing.M) {
+	// The tests make directories the code under test then refuses when
+	// group or others can write to them, so their mode must not depend
+	// on the umask of whoever runs the suite: a Jenkins agent has 002.
+	syscall.Umask(0o022)
 	runSlinitctl = func(args ...string) error { return nil }
 	// Nor read the host's udev database or sysfs for a seat's GPU
 	// (seatcaps.go): seats are graphical unless a test says otherwise.

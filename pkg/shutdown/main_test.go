@@ -12,6 +12,10 @@ import (
 // through the mocks would otherwise run the scripts a systemd host has
 // installed there (mdadm.shutdown on this one).
 func TestMain(m *testing.M) {
+	// The tests make directories the code under test then refuses when
+	// group or others can write to them, so their mode must not depend
+	// on the umask of whoever runs the suite: a Jenkins agent has 002.
+	unix.Umask(0o022)
 	sleepHookDirs = nil
 	shutdownHookDirs = nil
 	// The tests' hook files are the test user's, not root's.

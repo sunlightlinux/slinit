@@ -141,6 +141,12 @@ func TestFindSessionByCgroupSelf(t *testing.T) {
 	if _, err := os.Stat("/proc/self/cgroup"); err != nil {
 		t.Skip("no /proc/self/cgroup")
 	}
+	// An empty state root: on a host where slinit-logind runs (a Sunlight
+	// build machine), the test runner is in a real session, and its
+	// record under /run/slinit-logind made this resolve to that id.
+	orig := stateRoot
+	stateRoot = t.TempDir()
+	t.Cleanup(func() { stateRoot = orig })
 	if got := findSessionByCgroup(uint32(os.Getpid())); got != "" {
 		t.Errorf("findSessionByCgroup(self) = %q, want \"\" on a host with no session records", got)
 	}

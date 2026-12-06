@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -29,6 +30,10 @@ var nsBins struct {
 }
 
 func TestMain(m *testing.M) {
+	// The tests make directories the code under test then refuses when
+	// group or others can write to them, so their mode must not depend
+	// on the umask of whoever runs the suite: a Jenkins agent has 002.
+	syscall.Umask(0o022)
 	code := m.Run()
 	if nsBins.dir != "" && os.Getenv("SLINIT_TEST_BINDIR") == "" {
 		os.RemoveAll(nsBins.dir)
