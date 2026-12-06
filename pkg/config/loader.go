@@ -1543,6 +1543,14 @@ func (dl *DirLoader) validateDesc(name string, desc *ServiceDescription) error {
 			fmt.Fprintf(os.Stderr, "slinit: service %q: pre-start-command/post-start-command "+
 				"are only supported for type = process; ignored for type = %s\n", name, desc.Type)
 		}
+		// finish-command too: it runs from the process service's exit
+		// handling and nowhere else, so on these types it never ran.
+		// Running it now would change what such a service does; it is
+		// reported instead, where slinit-check shows it as well.
+		if len(desc.FinishCommand) > 0 && OnIgnoredSetting != nil {
+			OnIgnoredSetting(name, "finish-command", strings.Join(desc.FinishCommand, " "),
+				fmt.Sprintf("it is run for type = process only, not type = %s", desc.Type))
+		}
 	}
 
 	// chroot is entered by slinit-runner after its filesystem sandbox and

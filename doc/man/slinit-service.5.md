@@ -264,7 +264,10 @@ what tells you the oldest slinit your configuration will run on. See
 **finish-command**=[**+**]*program* [*args*...]
 :   Runit-style: a program executed *after* **command** exits, before
     a possible restart. It runs as the service's **run-as** user, or as
-    root with the **+** prefix (since 4.0.3).
+    root with the **+** prefix (since 4.0.3). **type** = *process*
+    only: a *scripted* or *bgprocess* service never runs it, and loading
+    one that sets it logs a warning (since 4.15.0; before, nothing was
+    said), which **slinit-check** shows too.
 
     The exit is acted on — the service restarted, stopped or failed —
     only once it has finished, as systemd does with *ExecStopPost=*. It

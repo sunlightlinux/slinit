@@ -524,6 +524,13 @@ verified with `git tag -v`.
 
 ### Fixed
 
+- **`finish-command` on a scripted or bgprocess service was ignored
+  silently**; loading one now warns, `finish-command = ... ignored: it
+  is run for type = process only`, in the daemon's log and as a
+  `slinit-check` WARNING. It still does not run there: running it would
+  change what such a service does on upgrade. slinit-service(5) now
+  names the type limit.
+
 - **A run slinit itself judged failed stays failed, whatever the process
   exits with.** When the watchdog expired, a health check failed, the
   managed-oom monitor killed the service, or a stop overran
