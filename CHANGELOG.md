@@ -488,6 +488,26 @@ verified with `git tag -v`.
   for five minutes plus their own time); an ssh session can now be idle,
   and is ended by `StopIdleSessionSec=` as under systemd.
 
+- **A lingering user who was not logged in did not exist on
+  slinit-logind.** Their service manager ran, but there was no User
+  object, no `ListUsers` entry, no `/run/systemd/users/UID` record, so
+  `loginctl user-status` and `sd_uid_get_state()` said they were not
+  there; and every user was removed the moment their last session ended,
+  while their service manager ran on for `UserStopDelaySec=`. A user now
+  exists as in systemd-logind: from start-up and from `enable-linger`
+  for a lingering user (`UserNew`), past the last logout while they
+  linger, and otherwise until `UserStopDelaySec=` has run out (for good
+  with `infinity`), then removed with `UserRemoved`. `User.State` and
+  the record's `STATE=` follow systemd's `user_get_state`: `active`,
+  `online`, `lingering` with no session and linger, `closing` with no
+  session within the delay; sessions of the service manager's own
+  classes (`manager`, `manager-early`) no longer count. A user left
+  `closing` by a restart waits a full delay again. Who is killed at
+  logout, the user slice's removal and `RemoveIPC=` are unchanged.
+  Compat: `UserRemoved` comes `UserStopDelaySec=` (10 s) after the last
+  logout instead of at it, and not at all for a lingering user, and a
+  lingering user is listed while logged out.
+
 ### Security
 
 - **slinit-logind asks polkitd about `Inhibit` and `SetWallMessage`.**

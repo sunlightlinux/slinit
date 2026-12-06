@@ -745,21 +745,17 @@ func (m *manager) endSession(id string, stopped bool) *dbus.Error {
 	// to remove the user slice (again EBUSY tolerated) + unregister
 	// the per-User D-Bus object.
 	if !userHasOtherSessionsLocked(rec.UserID, id) {
-		_ = os.Remove(userFile(rec.UserID))
-		_ = os.Remove(compatUserFile(rec.UserID))
 		userSlice := fmt.Sprintf("/sys/fs/cgroup/user.slice/user-%d.slice", rec.UserID)
 		_ = os.Remove(userSlice)
-		if m.conn != nil {
-			m.unregisterUserObject(rec.UserID)
-		}
 		// The user's last session: their IPC goes too, if asked, unless
 		// they linger or are a system user (systemd's user_finalize).
 		if cfg.RemoveIPC && rec.UserID > systemUIDMax && !userLingers(rec.UserName) {
 			go m.removeIPCAfterLogout(rec.UserID)
 		}
-		// Their service manager stops after UserStopDelaySec, unless
-		// they linger (usermanager.go).
-		m.userManagerLastSessionGone(rec.UserID, rec.UserName)
+		// The user stays while they linger, and for UserStopDelaySec
+		// otherwise, "closing", as their service manager does
+		// (usermanager.go).
+		m.userLastSessionGoneLocked(rec.UserID, rec.UserName)
 	}
 	// Devices the session's compositor was handed: close our copies so
 	// DRM master goes back to the pool for the next session.
@@ -1206,11 +1202,7 @@ func rewriteCompatAggregates() {
 		var u strings.Builder
 		fmt.Fprintf(&u, "# This is private data. Do not parse.\n")
 		writeEnvAssignment(&u, "NAME", recs[0].UserName)
-		if len(activeIDs) > 0 {
-			fmt.Fprintf(&u, "STATE=active\n")
-		} else {
-			fmt.Fprintf(&u, "STATE=online\n")
-		}
+		fmt.Fprintf(&u, "STATE=%s\n", userState(recs, uid, userLingers(recs[0].UserName)))
 		fmt.Fprintf(&u, "STOPPING=no\n")
 		writeEnvAssignment(&u, "RUNTIME", recs[0].RuntimePath)
 		// When the user came online, as systemd's user_save() writes it:
@@ -1233,6 +1225,24 @@ func rewriteCompatAggregates() {
 		fmt.Fprintf(&u, "ACTIVE_SEATS=%s\n", strings.Join(seats, " "))
 		fmt.Fprintf(&u, "ONLINE_SEATS=%s\n", strings.Join(seats, " "))
 		_ = writeFileAtomic(compatUserFile(uid), []byte(u.String()), 0644)
+	}
+	// A user with no session who is still there — lingering, or closing
+	// within UserStopDelaySec — has a record too, as systemd's user_save
+	// writes it: no session lists, and REALTIME when the user appeared.
+	for _, ur := range loadUserRecords() {
+		if _, ok := byUID[ur.UID]; ok {
+			continue
+		}
+		var u strings.Builder
+		fmt.Fprintf(&u, "# This is private data. Do not parse.\n")
+		writeEnvAssignment(&u, "NAME", ur.Name)
+		fmt.Fprintf(&u, "STATE=%s\n", userState(nil, ur.UID, userLingers(ur.Name)))
+		fmt.Fprintf(&u, "STOPPING=no\n")
+		writeEnvAssignment(&u, "RUNTIME", ur.RuntimePath)
+		if t, err := time.Parse(time.RFC3339, ur.CreatedAt); err == nil {
+			fmt.Fprintf(&u, "REALTIME=%d\n", t.UnixMicro())
+		}
+		_ = writeFileAtomic(compatUserFile(ur.UID), []byte(u.String()), 0644)
 	}
 
 	// Every registered seat, not just the ones with sessions — a seat

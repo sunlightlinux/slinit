@@ -382,7 +382,7 @@ func (m *manager) userPropsSpec(rec UserRecord) map[string]map[string]*prop.Prop
 			"Service":                {Value: "", Emit: prop.EmitConst},
 			"Slice":                  {Value: rec.Slice, Emit: prop.EmitConst},
 			"Display":                {Value: userTupleSession(rec.UID), Emit: prop.EmitTrue},
-			"State":                  {Value: userState(loadSessionRecords(), rec.UID), Emit: prop.EmitTrue},
+			"State":                  {Value: userState(loadSessionRecords(), rec.UID, userLingers(rec.Name)), Emit: prop.EmitTrue},
 			"Sessions":               {Value: m.userSessions(rec.UID), Emit: prop.EmitTrue},
 			"IdleHint":               {Value: false, Emit: prop.EmitTrue},
 			"IdleSinceHint":          {Value: uint64(0), Emit: prop.EmitTrue},

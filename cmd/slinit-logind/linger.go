@@ -122,8 +122,9 @@ func (m *manager) SetUserLinger(sender dbus.Sender, uid uint32, b bool, interact
 	} else {
 		sessionMu.Lock()
 		if !userHasOtherSessionsLocked(uid, "") {
-			m.userManagerLastSessionGone(uid, name)
+			m.userLastSessionGoneLocked(uid, name)
 		}
+		m.refreshActiveLocked()
 		sessionMu.Unlock()
 	}
 	return nil

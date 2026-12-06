@@ -166,6 +166,10 @@ func (m *manager) refreshUserProps(recs []SessionRecord) {
 		users[uid] = p
 	}
 	m.mu.RUnlock()
+	names := map[uint32]string{}
+	for _, u := range loadUserRecords() {
+		names[u.UID] = u.Name
+	}
 
 	for uid, props := range users {
 		sessions := []SessionRef{}
@@ -182,20 +186,48 @@ func (m *manager) refreshUserProps(recs []SessionRecord) {
 		}
 		setPropIfChanged(props, userIface, "Sessions", sessions)
 		setPropIfChanged(props, userIface, "Display", display)
-		setPropIfChanged(props, userIface, "State", userState(recs, uid))
+		setPropIfChanged(props, userIface, "State", userState(recs, uid, userLingers(names[uid])))
+		setPropIfChanged(props, userIface, "Linger", userLingers(names[uid]))
 	}
 }
 
-// userState is User.State: "active" while one of the user's sessions is
-// in the foreground, "online" otherwise — the STATE the compat user
-// record carries.
-func userState(recs []SessionRecord, uid uint32) string {
+// userState is User.State, and the STATE the compat user record carries,
+// by systemd's user_get_state: "active" while one of the user's sessions
+// that pins the user is in the foreground, "online" while they have
+// such a session, "lingering" without one when they linger, and
+// "closing" otherwise — a user kept for UserStopDelaySec after their
+// last logout. systemd's "lingering" also needs the user's units to be
+// running; here the runtime directory they stand for is made with the
+// user (startLingerUserManager), so lingering is enough. "opening" is
+// never reported: a user is complete when it first appears.
+func userState(recs []SessionRecord, uid uint32, lingers bool) string {
+	pinned := false
 	for _, r := range recs {
-		if r.UserID == uid && sessionIsActive(r) {
+		if r.UserID != uid || !classPinsUser(r.Class) {
+			continue
+		}
+		if sessionIsActive(r) {
 			return "active"
 		}
+		pinned = true
 	}
-	return "online"
+	switch {
+	case pinned:
+		return "online"
+	case lingers:
+		return "lingering"
+	}
+	return "closing"
+}
+
+// classPinsUser is systemd's SESSION_CLASS_PIN_USER: every session but
+// the service manager's own keeps its user.
+func classPinsUser(class string) bool {
+	switch class {
+	case "manager", "manager-early", "none":
+		return false
+	}
+	return true
 }
 
 func setPropIfChanged(props *busProps, iface, name string, value any) {

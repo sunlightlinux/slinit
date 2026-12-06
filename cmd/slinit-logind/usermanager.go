@@ -169,14 +169,74 @@ func (m *manager) startUserManager(uid uint32, name string) {
 	}()
 }
 
+// userStopDelay is how long a user with no session is kept: the user's
+// record's stopDelayUSec over UserStopDelaySec=, as in systemd; negative
+// is infinity.
+func (m *manager) userStopDelay(uid uint32, name string) time.Duration {
+	return loadUserRecord(name, uid).stopDelay(m.buttonCfg().UserStopDelay)
+}
+
+// userLastSessionGoneLocked is what a user's last session ending, or
+// linger ending with no session, does to the user, as systemd's
+// user_may_gc decides: a lingering user stays; anyone else is kept,
+// "closing", for UserStopDelaySec — for good with infinity, not at all
+// with 0 — and then removed, their service manager stopped. Called with
+// sessionMu held.
+func (m *manager) userLastSessionGoneLocked(uid uint32, name string) {
+	if userLingers(name) {
+		return
+	}
+	if m.userStopDelay(uid, name) == 0 {
+		m.dropUserLocked(uid)
+	}
+	m.userManagerLastSessionGone(uid, name)
+}
+
+// dropUserLocked removes a user with no session left: the record, the
+// compat record and the D-Bus object, with UserRemoved. Called with
+// sessionMu held.
+func (m *manager) dropUserLocked(uid uint32) {
+	if !fileExists(userFile(uid)) {
+		return
+	}
+	_ = os.Remove(userFile(uid))
+	_ = os.Remove(compatUserFile(uid))
+	if m.conn != nil {
+		m.unregisterUserObject(uid)
+	}
+}
+
+// ensureLingerUserLocked adds a lingering user who has no record yet, as
+// systemd-logind adds every lingering user at startup and on
+// enable-linger: the record, the D-Bus object (UserNew) and, once the
+// caller refreshes, the compat record. Called with sessionMu held.
+func (m *manager) ensureLingerUserLocked(uid uint32, name, runtime string) {
+	if fileExists(userFile(uid)) {
+		return
+	}
+	rec := UserRecord{
+		UID:         uid,
+		Name:        name,
+		Slice:       fmt.Sprintf("/sys/fs/cgroup/user.slice/user-%d.slice", uid),
+		RuntimePath: runtime,
+		CreatedAt:   time.Now().UTC().Format(time.RFC3339),
+	}
+	if writeJSONAtomic(userFile(uid), rec) != nil {
+		return
+	}
+	if m.conn != nil {
+		m.registerUserObject(rec)
+	}
+}
+
 // userManagerLastSessionGone schedules the stop of the user's manager
 // for UserStopDelaySec from now, as systemd garbage-collects a user with
-// no session left; a lingering user keeps it, and "infinity" keeps it
-// for every user. When the delay runs out the user must still have no
-// session and not linger. Called with sessionMu held.
+// no session left, and with it the removal of the user; a lingering
+// user keeps both, and "infinity" keeps them for every user. When the
+// delay runs out the user must still have no session and not linger.
+// Called with sessionMu held.
 func (m *manager) userManagerLastSessionGone(uid uint32, name string) {
-	// The user's record's stopDelayUSec over UserStopDelaySec=, as in systemd.
-	delay := loadUserRecord(name, uid).stopDelay(m.buttonCfg().UserStopDelay)
+	delay := m.userStopDelay(uid, name)
 	if delay < 0 || userLingers(name) {
 		return
 	}
@@ -203,7 +263,13 @@ func (m *manager) userManagerLastSessionGone(uid uint32, name string) {
 		l := um.userLock(uid)
 		l.Lock()
 		defer l.Unlock()
-		if userStillPresent(uid, name) {
+		sessionMu.Lock()
+		gone := !userHasOtherSessionsLocked(uid, "") && !userLingers(name)
+		if gone {
+			m.dropUserLocked(uid)
+		}
+		sessionMu.Unlock()
+		if !gone {
 			return
 		}
 		if err := runSlinitctl("stop", userManagerService(uid)); err != nil {
@@ -246,6 +312,17 @@ func (m *manager) startLingeringUserManagers() {
 			m.startLingerUserManager(uint32(uid64), name)
 		}
 	}
+	// A user left from before a restart with neither a session nor
+	// linger (closing when the daemon stopped) is closing again, for a
+	// full UserStopDelaySec: the time already spent is not known.
+	sessionMu.Lock()
+	defer sessionMu.Unlock()
+	for _, u := range loadUserRecords() {
+		if !userHasOtherSessionsLocked(u.UID, "") && !userLingers(u.Name) {
+			m.userLastSessionGoneLocked(u.UID, u.Name)
+		}
+	}
+	m.refreshActiveLocked()
 }
 
 // startLingerUserManager starts the manager of a user who lingers, with
@@ -257,6 +334,8 @@ func (m *manager) startLingerUserManager(uid uint32, name string) {
 	rtSize, rtInodes := m.runtimeDirLimits()
 	sessionMu.Lock()
 	makeRuntimeDir(runtime, uid, !fileExists(userFile(uid)), rtSize, rtInodes)
+	m.ensureLingerUserLocked(uid, name, runtime)
+	m.refreshActiveLocked()
 	sessionMu.Unlock()
 	m.startUserManager(uid, name)
 }

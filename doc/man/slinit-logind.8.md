@@ -470,6 +470,23 @@ reports it. A lingering user's service manager, where the system has
 one, runs from boot and is not stopped at their last logout (see **User
 service manager**); lingering also exempts the user from **RemoveIPC**.
 
+Since 4.15.0 a user exists, as in systemd, for as long as they have a
+session, they linger, or **UserStopDelaySec** has not run out since their
+last session ended: a lingering user is added at start-up and on
+**loginctl enable-linger** (*UserNew*), and so appears in *ListUsers*,
+*GetUser*, **loginctl user-status** and */run/systemd/users/UID* whether
+logged in or not; anyone else stays after their last logout until the
+delay has passed, for good with *infinity*, and is then removed
+(*UserRemoved*). Before, a user was removed at their last logout and a
+lingering user who was not logged in did not exist. *State* is systemd's
+(*user_get_state*): *active* while one of the user's sessions is in the
+foreground, *online* while they have one, *lingering* when they have
+none and linger, *closing* when they have none and wait out the delay;
+the service manager's own sessions (classes *manager*, *manager-early*)
+do not count. Only the user's record changes with this: who is killed
+at logout, the user's slice and **RemoveIPC** still act at the last
+logout.
+
 The file descriptor *CreateSession* returns is a placeholder, as it is in
 systemd since v258: a session no longer ends when it is closed. Before
 3.16 it was the read end of a FIFO under */run/slinit-logind/sessions*,

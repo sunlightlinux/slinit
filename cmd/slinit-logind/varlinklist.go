@@ -303,7 +303,7 @@ func (x *vlListCtx) user(u UserRecord, recs []SessionRecord) vlUser {
 		},
 		Runtime: vlUserRuntime{
 			Display:       display,
-			State:         userState(mine, u.UID),
+			State:         userState(mine, u.UID, userLingers(name)),
 			Sessions:      ids,
 			Timestamp:     createdStamp(u.CreatedAt),
 			IdleHint:      idle,
