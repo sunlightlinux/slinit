@@ -9,6 +9,10 @@
 # its follow-up 58d2b19). Outside PID 1 of a machine, an unreadable
 # limit now gets a small fixed reserve and GOMAXPROCS cut to match.
 #
+# Under rootless Podman the container's root is an ordinary uid with a
+# finite RLIMIT_NPROC; that used to count as a limit that had been read,
+# and this case failed there with the same exit 2 until it did not.
+#
 # The cgroup is hidden by mounting an empty tmpfs over /sys/fs/cgroup.
 
 N=slinit-ct-cghidden-$$

@@ -25,8 +25,11 @@ ct_start $N "$SVC" -t
 ct_wait_ready $N 10
 check $? "with a tty: boot (and the console service) reached STARTED"
 t=$("$RUNTIME" exec $N cat /tmp/contty 2>/dev/null)
-[ "$t" = "/dev/console" ]
-check $? "with a tty: the service's terminal is /dev/console (got '$t')"
+# Podman 6.1 makes /dev/console a symlink to the pty (/dev/pts/0), and
+# tty prints the resolved name; Docker binds the pty over /dev/console.
+con=$("$RUNTIME" exec $N readlink -f /dev/console 2>/dev/null)
+[ -n "$t" ] && { [ "$t" = "/dev/console" ] || [ "$t" = "$con" ]; }
+check $? "with a tty: the service's terminal is /dev/console (got '$t', /dev/console is '$con')"
 ms=$(ct_stop_ms $N 10)
 ec=$(ct_exit_code $N)
 [ "$ec" = "0" ] && [ "$ms" -lt 5000 ]

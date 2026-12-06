@@ -31,11 +31,19 @@ import (
 //
 // Limits that cannot be read do not cap the reserve for PID 1 of a
 // machine, which runs this before /sys is mounted and has no task limit
-// to fit. Anywhere else, when nothing at all can be read (a container
+// to fit. Anywhere else, when no pids cgroup can be read (a container
 // whose cgroup is not visible), a small fixed reserve is made instead,
 // and GOMAXPROCS is left alone: most such cases (a root manager outside
 // PID 1 in a cgroup without the pids controller) have no limit at all.
 // A pids.max that reads "max" is a known absence of a limit.
+//
+// A finite RLIMIT_NPROC caps the reserve but says nothing about a pids
+// cgroup that is hidden. Counted as knowledge, it left root of a rootless
+// container (an ordinary uid, so the rlimit binds: 29989 on the host that
+// showed it) with the full GOMAXPROCS+16 under `podman run --pids-limit
+// 25 --tmpfs /sys/fs/cgroup`, and slinit died at start as in case 18
+// (tests/container case 26; Docker's root is exempt from the rlimit and
+// never took that path).
 
 // threadReserveUnknown is the reserve when no task limit can be read and
 // slinit is not PID 1 of a machine.
@@ -52,16 +60,16 @@ func sizeThreadReserve(procs int, machinePID1 bool) (reserve, newProcs int) {
 	if nprocOK {
 		used, usedOK = uidTasks(os.Getuid())
 	}
-	known := machinePID1 || pidsSeen || nprocOK
+	known := machinePID1 || pidsSeen
 	return capThreadReserve(want, procs, known, pidsMax, pidsCur, pidsOK, nproc, nprocOK, used, usedOK)
 }
 
 // capThreadReserve is sizeThreadReserve's arithmetic. pidsMax/pidsCur are
 // the pids cgroup limit with the least room left and its current count;
 // nproc is RLIMIT_NPROC when it binds this process, used the tasks the
-// uid already has (when they could be counted). known says whether
-// anything tells how many tasks there are: PID 1 of a machine, a pids
-// cgroup that could be read (if only to say "max"), a finite RLIMIT_NPROC.
+// uid already has (when they could be counted). known says whether the
+// pids cgroup's word on tasks is in hand: PID 1 of a machine (there is
+// none yet), or a pids cgroup that could be read (if only to say "max").
 func capThreadReserve(want, procs int, known bool, pidsMax, pidsCur int64, pidsOK bool, nproc uint64, nprocOK bool, used uint64, usedOK bool) (reserve, newProcs int) {
 	reserve = want
 	if pidsOK {
@@ -115,7 +123,7 @@ func capThreadReserve(want, procs int, known bool, pidsMax, pidsCur int64, pidsO
 			newProcs = p
 		}
 	}
-	// When nothing could be read the reserve is only kept small, for the
+	// When no pids cgroup could be read the reserve is only kept small, for the
 	// container whose limit is hidden: GOMAXPROCS stays, so slinit runs at
 	// full speed where nothing limits it (a root slinit outside PID 1 in
 	// a cgroup without the pids controller, a machine whose image left a

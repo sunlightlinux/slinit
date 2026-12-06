@@ -29,6 +29,8 @@ func TestCapThreadReserve(t *testing.T) {
 	}{
 		{"PID 1 of a machine, no limits readable", want, true, 0, 0, false, 0, false, 0, false, want, procs},
 		{"nothing readable (hidden cgroup, or a root manager with no pids controller)", want, false, 0, 0, false, 0, false, 0, false, threadReserveUnknown, procs},
+		{"rootless container, hidden cgroup, roomy RLIMIT_NPROC (podman --pids-limit 25 --tmpfs /sys/fs/cgroup)", want, false, 0, 0, false, 29989, true, 2, true, threadReserveUnknown, procs},
+		{"hidden cgroup, RLIMIT_NPROC tighter than the fixed reserve", want, false, 0, 0, false, 32, true, 0, false, 4, 2},
 		{"roomy pids cgroup", want, true, 4096, 10, true, 0, false, 0, false, want, procs},
 		{"docker --pids-limit 25", want, true, 25, 6, true, 0, false, 0, false, 4, 2},
 		{"pids cgroup already full", want, true, 25, 25, true, 0, false, 0, false, 0, 1},

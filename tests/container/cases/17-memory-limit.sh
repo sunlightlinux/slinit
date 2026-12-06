@@ -13,6 +13,14 @@
 runtime_can_limit_memory || skip_case \
     "$RUNTIME cannot apply --memory here (rootless with no memory controller delegated?) — the cap, not slinit, is what is missing"
 
+# The fill only ends by itself where the kernel can swap it out. With no
+# swap the tmpfs pages stay charged to the container after dd is killed,
+# and the OOM killer goes on to the largest task left, which is slinit:
+# exit 137 with slinit as the victim, not the cause (AlmaLinux 10 host
+# without swap, rootless Podman 6.1, under both cgroup managers).
+containers_have_swap || skip_case \
+    "no swap on the host: the /dev/shm fill cannot be swapped out, so the kernel OOM-kills the whole container, slinit included"
+
 N=slinit-ct-mem-$$
 SVC=$(new_svcdir)
 trap 'ct_rm $N; rm -rf "$SVC"' EXIT
