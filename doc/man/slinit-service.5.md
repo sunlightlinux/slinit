@@ -1316,7 +1316,9 @@ error. Repeat the line for several targets.
       itself.
     - *mixed*: primary signal to the main pid alone (since 4.15.0;
       before, to its process group too), final-signal to the whole
-      cgroup at escalation. What is left of the process group is
+      cgroup at escalation. **timeout-stop-failure-mode** = *abort*'s
+      *SIGABRT* goes to the main process alone too (since 4.15.0;
+      before, to the whole cgroup). What is left of the process group is
       killed when the main process exits, as without **kill-mode**.
     - *none*: skip the primary signal entirely. The service is
       expected to notice the stop request through some other

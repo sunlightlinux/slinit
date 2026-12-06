@@ -152,3 +152,35 @@ func TestKillModeMixedStopSignalMainOnly(t *testing.T) {
 		t.Error("the child got the stop signal: mixed sent it to the group")
 	}
 }
+
+// The cgroup gets a signal short of the final kill only where every
+// signal reaches it: kill-all-on-stop and kill-mode = control-group.
+// mixed reaches it with the final kill alone, as unit_kill_context
+// touches the cgroup for KILL_KILL only — so stop-failure-mode = abort's
+// SIGABRT goes to the main process, not to every worker.
+func TestKillsToGroupShortOfFinal(t *testing.T) {
+	set, _ := newTestSet()
+	for _, c := range []struct {
+		mode         KillMode
+		killAll      bool
+		final, short bool
+	}{
+		{KillModeDefault, false, false, false},
+		{KillModeProcess, false, false, false},
+		{KillModeNone, false, false, false},
+		{KillModeMixed, false, true, false},
+		{KillModeControlGroup, false, true, true},
+		{KillModeDefault, true, true, true},
+		{KillModeMixed, true, true, true},
+	} {
+		svc := NewProcessService(set, "ktg")
+		svc.Record().SetKillMode(c.mode)
+		svc.Flags.KillAllOnStop = c.killAll
+		if got := svc.cgroupGetsSignal(true); got != c.final {
+			t.Errorf("%v kill-all=%v: final kill reaches the cgroup = %v, want %v", c.mode, c.killAll, got, c.final)
+		}
+		if got := svc.cgroupGetsSignal(false); got != c.short {
+			t.Errorf("%v kill-all=%v: a signal short of the final kill reaches the cgroup = %v, want %v", c.mode, c.killAll, got, c.short)
+		}
+	}
+}

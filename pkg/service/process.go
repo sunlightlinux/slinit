@@ -676,6 +676,19 @@ func (s *ProcessService) killsToGroup() bool {
 	return false
 }
 
+// cgroupGetsSignal reports whether a stop-timeout signal goes to the
+// whole cgroup too. The final kill does wherever killsToGroup says; a
+// signal short of it (stop-failure-mode = abort's SIGABRT) only where
+// every signal does — kill-all-on-stop and kill-mode = control-group —
+// not for mixed, which systemd's unit_kill_context sends to the cgroup
+// for the final kill alone. Caller holds queueMu.
+func (s *ProcessService) cgroupGetsSignal(final bool) bool {
+	if final {
+		return s.killsToGroup()
+	}
+	return s.Flags.KillAllOnStop || s.Record().KillMode() == KillModeControlGroup
+}
+
 // signalsMainOnly reports whether the stop's signals short of the final
 // kill — the stop signal, SIGHUP after it, SIGCONT, a start's interrupt
 // and timeout, SIGABRT — go to the main process alone rather than to its
@@ -4531,17 +4544,18 @@ func (s *ProcessService) handleTimerExpired(timer *time.Timer) {
 		// SIGABRT-then-SIGKILL cascade. Zero-value (terminate) falls
 		// through to the legacy path.
 		if sig, label := s.stopTimeoutSignal(); sig != 0 {
+			final := s.Record().TimeoutStopFailureMode() == TimeoutFailureKill
 			if s.pid > 0 {
 				s.services.logger.Error("Service '%s': stop timeout exceeded, sending %s",
 					s.serviceName, label)
 				// abort is short of the final kill, kill is the final kill.
 				mainOnly := s.signalsMainOnly()
-				if s.Record().TimeoutStopFailureMode() == TimeoutFailureKill {
+				if final {
 					mainOnly = s.Flags.SignalProcessOnly || s.finalKillMainOnly()
 				}
 				s.signalMain(sig, mainOnly)
 			}
-			if s.killsToGroup() {
+			if s.cgroupGetsSignal(final) {
 				s.killCgroupTree(sig)
 			}
 			// For abort mode arm a follow-on timer so we still escalate

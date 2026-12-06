@@ -396,7 +396,10 @@ verified with `git tag -v`.
   step, and leaves the rest of the group running; `mixed` sends the stop
   signal (and `SIGHUP`, `SIGCONT`, a start's interrupt and timeout,
   `SIGABRT`) to the main process alone and keeps its final kill to the
-  group and the cgroup. A service without `kill-mode` is unchanged, and
+  group and the cgroup; `timeout-stop-failure-mode = abort`'s `SIGABRT`,
+  which reached the whole cgroup under `mixed`, goes to the main process
+  alone too (`kill-all-on-stop` and `control-group` still send it to the
+  cgroup). A service without `kill-mode` is unchanged, and
   `slinitctl show` still says `KillMode=process` for it.
   `slinit-systemd-convert` drops its note that `KillMode=process` signals
   the group, and notes instead that slinit acts on `kill-mode` for
@@ -405,7 +408,9 @@ verified with `git tag -v`.
   that starts its workers in the background — leaves them running now;
   remove the line to get the old behaviour back. One with `kill-mode =
   mixed` whose children ended on the stop signal now end at the main
-  process's exit, by `SIGKILL`.
+  process's exit, by `SIGKILL`, and with `timeout-stop-failure-mode =
+  abort` they no longer get `SIGABRT` (no core dump from each worker);
+  they get the final kill after `timeout-abort-sec`.
 
 - **`tty-vhangup` hangs the terminal up after the service too**, each
   time it stops, as systemd's `TTYVHangup=` does (it hangs `TTYPath=` up
