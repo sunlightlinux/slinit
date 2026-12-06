@@ -135,19 +135,33 @@ func TestMonoUnitInactiveAfterStop(t *testing.T) {
 	}
 }
 
-// For a scripted job, which stays STARTED once its command has run,
-// the command finishing is what it going inactive is: it runs again
-// that long after, again and again.
-func TestMonoUnitInactiveRerunsAScriptedJob(t *testing.T) {
+// A scripted job stays STARTED once its command has run, which is a
+// service that is active (systemd's RemainAfterExit=yes): it is not
+// inactive, so start-on-unit-inactive-sec does not run it again while it
+// stays up, however long. Once it is stopped the interval counts from
+// that stop, as systemd's timer counts from inactive_enter.
+func TestMonoUnitInactiveWaitsForAScriptedJobToStop(t *testing.T) {
 	set, logger := newTestSet()
 	s, runs := monoJob(t, set, "inact-job")
-	s.Record().SetStartOnUnitInactiveSec(500 * time.Millisecond)
+	s.Record().SetStartOnUnitInactiveSec(300 * time.Millisecond)
 	m := NewMonoStarter(set, logger)
 	defer m.Close()
 	defer set.StopService(s)
 	m.Add(s)
 	set.StartService(s)
-	waitRuns(t, runs, 3, 5*time.Second)
+	waitRuns(t, runs, 1, 3*time.Second)
+	waitState(t, s, StateStarted, 3*time.Second)
+	time.Sleep(1200 * time.Millisecond)
+	if n := runs(); n != 1 {
+		t.Fatalf("ran %d times while the service stayed started, want once", n)
+	}
+	stopped := time.Now()
+	set.StopService(s)
+	waitState(t, s, StateStopped, 3*time.Second)
+	waitRuns(t, runs, 2, 3*time.Second)
+	if d := time.Since(stopped); d < 300*time.Millisecond {
+		t.Errorf("run again %v after the stop, want at least 300ms", d)
+	}
 }
 
 // start-on-active-sec fires once per load of a name: it outlives a
