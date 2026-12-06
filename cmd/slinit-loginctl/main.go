@@ -137,16 +137,14 @@ func parseArgs(argv []string) (options, error) {
 		if v, ok, err := flagValue(argv, &i, a, "--lines", "-n"); ok {
 			// loginctl's journal excerpt in the status verbs. There is
 			// none here: slinit-journalctl cannot select the entries of
-			// a session, user or seat. 0, no excerpt, is what is shown.
+			// a session, user or seat. The count is checked and accepted
+			// (STABILITY.md: it exited 0 since 4.6.0), with nothing to
+			// limit.
 			if err != nil {
 				return opts, err
 			}
-			n, err := strconv.Atoi(v)
-			if err != nil || n < 0 {
+			if n, err := strconv.Atoi(v); err != nil || n < 0 {
 				return opts, fmt.Errorf("--lines must be a non-negative integer, not %q", v)
-			}
-			if n > 0 {
-				return opts, errors.New(journalUnsupported("--lines"))
 			}
 			continue
 		}
@@ -274,7 +272,7 @@ func parseArgs(argv []string) (options, error) {
 	return opts, nil
 }
 
-// journalUnsupported words the refusal of an option that shapes
+// journalUnsupported words the refusal of -o/--output, which shapes
 // loginctl's journal excerpt, which the status verbs here do not show.
 func journalUnsupported(flag string) string {
 	return flag + " is not supported: the status commands show no journal excerpt, " +
@@ -350,7 +348,7 @@ Options:
      --value               When showing properties, only print the value
   -P NAME                  Equivalent to --value --property=NAME
   -a --all                 Show all properties, including empty ones
-  -n --lines=N             Only 0: the status commands show no journal
+  -n --lines=N             Accepted; the status commands show no journal
      --kill-whom=WHOM      Whom to send signal to (leader or all)
   -s --signal=SIGNAL       Which signal to send
   -i --ignore-inhibitors   Override block inhibitor locks (polkit permitting)

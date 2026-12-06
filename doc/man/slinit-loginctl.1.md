@@ -144,18 +144,17 @@ polkit, for a user, allows overriding it).
 :   The same as **--value --property**=*NAME* (since 4.6.0).
 
 **-n**, **--lines**=*N*
-:   Only **0** is accepted. loginctl shows the last *N* journal entries
-    of the session or user in **session-status** and **user-status**;
-    here the status commands show none, as **slinit-journalctl** cannot
-    select a session's, user's or seat's entries, so a count above 0 is
-    refused as not supported (since 4.15.0; from 4.6.0 any count was
-    accepted and ignored). **-n 0** asks for no excerpt, which is what is
-    shown.
+:   Accepted for loginctl compatibility (since 4.6.0), and has no
+    effect. loginctl shows the last *N* journal entries of the session
+    or user in **session-status** and **user-status**; the status
+    commands here show no journal excerpt, as **slinit-journalctl**
+    cannot select a session's, user's or seat's entries. *N* must be a
+    non-negative integer.
 
 **-o**, **--output**=*MODE*
-:   Refused as not supported (since 4.15.0; before, an unknown option):
-    it picks the format of the journal excerpt, which is not shown (see
-    **--lines**).
+:   Refused as not supported (since 4.15.0; before, an unknown option,
+    with the same exit status): it picks the format of the journal
+    excerpt, which is not shown (see **--lines**).
 
 **-a**, **--all**
 :   With a **show-** command, also print empty properties and those with

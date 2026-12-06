@@ -327,6 +327,9 @@ func TestParseArgsCapitalP(t *testing.T) {
 			t.Errorf("%v: value=%v property=%v", argv, o.value, o.property)
 		}
 	}
+	if _, err := parseArgs([]string{"user-status", "-n", "20"}); err != nil {
+		t.Errorf("-n 20: %v", err)
+	}
 	if _, err := parseArgs([]string{"user-status", "--lines=x"}); err == nil {
 		t.Error("--lines=x accepted")
 	}
@@ -499,12 +502,16 @@ func TestListAlias(t *testing.T) {
 
 // -n/--lines and -o/--output pick loginctl's journal excerpt in the
 // status commands. slinit-journalctl cannot select the entries of a
-// session, user or seat, so there is none: a count above 0 or an output
-// mode is refused, saying so, rather than ignored. -n 0, no excerpt, is
-// what is shown anyway.
+// session, user or seat, so there is none. Any valid count stays
+// accepted, as it has been since 4.6.0 (STABILITY.md); an output mode,
+// an unknown option before, is refused saying why.
 func TestJournalOptionsRefused(t *testing.T) {
+	for _, argv := range [][]string{{"user-status", "-n", "20"}, {"session-status", "--lines=5"}, {"-n5", "seat-status"}} {
+		if _, err := parseArgs(argv); err != nil {
+			t.Errorf("%v: %v, want accepted", argv, err)
+		}
+	}
 	for _, argv := range [][]string{
-		{"user-status", "-n", "20"}, {"session-status", "--lines=5"}, {"-n5", "seat-status"},
 		{"session-status", "-o", "short"}, {"user-status", "--output=json"}, {"-ocat", "user-status"},
 	} {
 		_, err := parseArgs(argv)
