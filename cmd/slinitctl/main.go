@@ -2024,22 +2024,84 @@ func warnIfDescriptionChanged(conn net.Conn, handle uint32, name string) {
 	}
 }
 
-// queryLoadModTime asks the daemon for the mtime the service description
-// file had at load time (protocol v6). Returns 0 when the daemon predates
-// v6 or the query fails — callers treat 0 as "no stamp available".
-func queryLoadModTime(conn net.Conn, handle uint32) int64 {
+// queryStatus6 asks the daemon for the v6 status: the v5 fields (stop
+// reason, exec stage, si_code/si_status) and the mtime the service
+// description file had at load time. ok is false when the daemon
+// predates v6 or the query fails; its LoadModTime is then 0, which
+// callers treat as "no stamp available".
+func queryStatus6(conn net.Conn, handle uint32) (s6 control.ServiceStatusInfo6, ok bool) {
 	if err := control.WritePacket(conn, control.CmdServiceStatus6, control.EncodeHandle(handle)); err != nil {
-		return 0
+		return s6, false
 	}
 	rply, payload, err := readReply(conn)
 	if err != nil || rply != control.RplyServiceStatus {
-		return 0
+		return s6, false
 	}
-	s6, err := control.DecodeServiceStatus6(payload)
-	if err != nil {
-		return 0
+	s6, err = control.DecodeServiceStatus6(payload)
+	return s6, err == nil
+}
+
+// stopReasonWords says why a service stopped, from the v5 status: ""
+// for a normal stop. list --failed prints the reason's name; status
+// says it in words, with the errno or exit status behind it.
+func stopReasonWords(s control.ServiceStatusInfo5) string {
+	// How the process ended, when it ran: si_code says which of
+	// si_status's meanings applies.
+	ended := ""
+	switch s.SiCode {
+	case 1: // CLD_EXITED
+		ended = fmt.Sprintf(": exited with status %d", s.SiStatus)
+	case 2: // CLD_KILLED
+		ended = ": killed by " + signalNameByNum(s.SiStatus)
+	case 3: // CLD_DUMPED
+		ended = ": killed by " + signalNameByNum(s.SiStatus) + " (core dumped)"
 	}
-	return s6.LoadModTime
+	switch service.StoppedReason(s.StopReason) {
+	case service.ReasonNormal:
+		return ""
+	case service.ReasonExecFailed:
+		// The stage is in ExecStage and the errno in the SiCode field.
+		return fmt.Sprintf("could not be run: %s failed with %s (%s)",
+			execStageName(s.ExecStage), errnoName(s.SiCode), syscall.Errno(s.SiCode).Error())
+	case service.ReasonFailed:
+		return "failed to start" + ended
+	case service.ReasonTerminated:
+		return "exited after it had started" + ended
+	case service.ReasonTimedOut:
+		return "timed out while starting"
+	case service.ReasonDepFailed:
+		return "a dependency failed to start"
+	case service.ReasonDepRestart:
+		return "stopped because a dependency restarted"
+	}
+	return stopReasonStr(s.StopReason)
+}
+
+// sinceText is since when the service has been in state, from the
+// timestamps show carries, and how long ago: "" when there is none for
+// the state (a service never stopped, or stopping).
+func sinceText(state service.ServiceState, keys map[string]string, now time.Time) string {
+	key := ""
+	switch state {
+	case service.StateStarted:
+		key = "ActiveEnterTimestamp"
+	case service.StateStopped:
+		key = "InactiveEnterTimestamp"
+	case service.StateStarting:
+		key = "StartRequestTimestamp"
+	}
+	t, err := time.Parse(time.RFC3339, keys[key])
+	if key == "" || err != nil {
+		return ""
+	}
+	ago := now.Sub(t).Truncate(time.Second)
+	switch {
+	case ago < 0:
+		ago = 0
+	case ago >= time.Minute:
+		return fmt.Sprintf("%s (%s ago)", keys[key], formatUptime(ago))
+	}
+	return fmt.Sprintf("%s (%ds ago)", keys[key], int(ago.Seconds()))
 }
 
 // resolveServiceDescFile queries the daemon's configured service description
@@ -2737,13 +2799,16 @@ func cmdStatus(conn net.Conn, name string, long bool) error {
 		return err
 	}
 	// The show body, asked for once and only when a line below needs it:
-	// status is timed (perf case 900), and a milestone needs none.
+	// status is timed (perf case 900). Since: needs it for every service
+	// that has a timestamp, one round trip (about 0.1ms on ceres).
 	show := &lazyShow{conn: conn, handle: handle}
 
-	// Fetch load-time mod stamp separately so we can render
+	// Fetch the v6 status separately: its load-time mod stamp renders
 	// "(modified since loaded)" without giving up the PID/Type/Exit
-	// columns that only ride the v1 status wire. dinit-parity a94ef73.
-	loadModTime := queryLoadModTime(conn, handle)
+	// columns that only ride the v1 status wire (dinit-parity a94ef73),
+	// and its stop reason says why a stopped service stopped.
+	s6, haveS6 := queryStatus6(conn, handle)
+	loadModTime := s6.LoadModTime
 
 	fmt.Printf("Service: %s\n", name)
 	// Show the description file path + modification marker, dinit-parity
@@ -2773,6 +2838,14 @@ func cmdStatus(conn net.Conn, name string, long bool) error {
 	fmt.Printf("  State:   %s\n", paint(stateColor(status.State), formatState(status.State)))
 	fmt.Printf("  Target:  %s\n", formatTarget(status.TargetState))
 	fmt.Printf("  Type:    %s\n", status.SvcType)
+	if since := sinceText(status.State, show.keys("StartRequestTimestamp", "ActiveEnterTimestamp", "InactiveEnterTimestamp"), time.Now()); since != "" {
+		fmt.Printf("  Since:   %s\n", since)
+	}
+	if haveS6 && status.State == service.StateStopped {
+		if why := stopReasonWords(s6.ServiceStatusInfo5); why != "" {
+			fmt.Printf("  Reason:  %s\n", why)
+		}
+	}
 	if status.Flags&control.StatusFlagHasPID != 0 {
 		fmt.Printf("  PID:     %d\n", status.PID)
 	}
@@ -2800,7 +2873,9 @@ func cmdStatus(conn net.Conn, name string, long bool) error {
 				keys["ManagedOOMLastKillTimestamp"], keys["ManagedOOMLastKillReason"], n)
 		}
 	}
-	if status.ExitStatus != 0 {
+	// -1 is the wire's "no exit status": running, killed by a signal,
+	// or never run (the Reason line says which).
+	if status.ExitStatus > 0 {
 		fmt.Printf("  Exit:    %d\n", status.ExitStatus)
 	}
 

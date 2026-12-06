@@ -428,6 +428,19 @@ the service's process group, systemctl's *\--kill-whom=all*;
     *ManagedOOMKills=*, *ManagedOOMLastKillTimestamp=* and
     *ManagedOOMLastKillReason=*).
 
+    *Since:* is when the service entered its state, and how long ago:
+    started, stopped, or asked to start while it is starting (since
+    4.15.0; **show** has them as *ActiveEnterTimestamp=*,
+    *InactiveEnterTimestamp=* and *StartRequestTimestamp=*). A stopped
+    service that did not stop normally has a *Reason:* line saying why
+    in words: its command could not be run (with the stage and errno),
+    it failed to start or exited after it had started (with its exit
+    status or signal), it timed out, or a dependency failed or
+    restarted (since 4.15.0; **list \--failed** and **status5** print
+    the reason's name). *Exit:* is printed only for a non-zero exit
+    status; before 4.15.0 a service that never exited, or was killed by
+    a signal, printed *Exit: -1*.
+
     A running service's processes follow, as **systemctl status**
     lists its cgroup: with a cgroup of its own (**show**'s
     *ControlGroup*), every process in it, a daemon that double-forked

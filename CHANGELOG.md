@@ -36,6 +36,19 @@ verified with `git tag -v`.
   `rusage`. `slinitctl --help` lists `--dinit-compat` and `analyze`,
   which it left out.
 
+- **`slinitctl status` says why a stopped service stopped, and since
+  when.** `list --failed` showed `failer (exec-failed)`, but `status
+  failer` only State, Target, Type and `Exit: -1`. A service that did
+  not stop normally now has a line such as `Reason:  could not be run:
+  executing command failed with ENOENT (no such file or directory)` or
+  `Reason:  failed to start: exited with status 1`, and every service
+  a `Since:` line with the time it entered its state and how long ago.
+  `Exit: -1`, the wire's "no exit status" (running, killed by a signal,
+  or never run), is no longer printed; a non-zero exit status still is.
+  The reason and timestamps were already on the control protocol (the
+  v6 status and `show`); status costs one more round trip for a service
+  it asked no `show` keys of before.
+
 ### Changed
 
 - **An option a slinitctl command does not take is a usage error.**
