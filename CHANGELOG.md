@@ -417,7 +417,11 @@ verified with `git tag -v`.
   on the way to dead, `exec_context_revert_tty`); before, only before
   the service started. A process the service left holding the terminal
   loses it then rather than at the next start. Best-effort and silent,
-  as the first hangup is. `slinit-systemd-convert` no longer notes that
+  as the first hangup is; without `CAP_SYS_ADMIN` (a user instance),
+  which the hangup needs, the tty is not touched after the stop, so
+  closing a serial line with output pending cannot hold slinit up. It
+  is done before the service is marked stopped, so a restarted getty
+  is never hung up by it. `slinit-systemd-convert` no longer notes that
   slinit hangs up before only. Compat: something that kept the terminal
   open after the service stopped, and relied on still having it, gets a
   hangup; leave `tty-vhangup` out to keep it.

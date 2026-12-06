@@ -4758,8 +4758,11 @@ func (sr *ServiceRecord) Stopped() {
 	// tty-vhangup hangs the terminal up after the service as well as
 	// before it (setupTTY), as systemd does on the way to dead
 	// (exec_context_revert_tty): what the service left behind loses the
-	// tty. Best-effort and silent, as before the start: without
-	// CAP_SYS_TTY_CONFIG (a user instance) it fails every time.
+	// tty. Best-effort and silent, as before the start. Synchronous, so a
+	// restart's getty cannot open the tty before this hangup: HangupTTY
+	// never waits on the terminal (it skips the tty without
+	// CAP_SYS_ADMIN, as a user instance is, and closes it off the lock
+	// when the ioctl fails).
 	if sr.ttyVHangup && sr.ttyPath != "" {
 		_ = ttyHangup(sr.ttyPath)
 	}

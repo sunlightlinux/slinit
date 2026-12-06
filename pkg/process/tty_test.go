@@ -1,9 +1,11 @@
 package process
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 	"testing"
 
@@ -295,7 +297,46 @@ func TestHangupTTYHangsUpHolder(t *testing.T) {
 }
 
 func TestHangupTTYMissing(t *testing.T) {
+	old := hangupCapable
+	hangupCapable = func() bool { return true }
+	defer func() { hangupCapable = old }()
 	if err := HangupTTY(filepath.Join(t.TempDir(), "no-tty")); err == nil {
 		t.Error("no error for a tty that does not exist")
+	}
+}
+
+// Without CAP_SYS_ADMIN the ioctl cannot succeed, and HangupTTY does not
+// open the tty at all: the close of a serial line it would leave behind
+// could drain for closing_wait (30 s) under the caller's lock. It says
+// so, rather than fail on the open.
+func TestHangupTTYSkipsWithoutCapability(t *testing.T) {
+	old := hangupCapable
+	hangupCapable = func() bool { return false }
+	defer func() { hangupCapable = old }()
+	err := HangupTTY(filepath.Join(t.TempDir(), "no-tty"))
+	if !errors.Is(err, ErrHangupNotPermitted) {
+		t.Errorf("HangupTTY without the capability: %v, want ErrHangupNotPermitted (and no open)", err)
+	}
+}
+
+// The capability probe reads the effective set (capget). The oracle is
+// another source, /proc/self/status's CapEff, bit 21.
+func TestHangupCapableMatchesCapEff(t *testing.T) {
+	b, err := os.ReadFile("/proc/self/status")
+	if err != nil {
+		t.Skip(err)
+	}
+	want := false
+	for _, line := range strings.Split(string(b), "\n") {
+		if f := strings.Fields(line); len(f) == 2 && f[0] == "CapEff:" {
+			v, err := strconv.ParseUint(f[1], 16, 64)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want = v&(1<<21) != 0
+		}
+	}
+	if got := sysAdminEffective(); got != want {
+		t.Errorf("CAP_SYS_ADMIN effective = %v, CapEff says %v", got, want)
 	}
 }

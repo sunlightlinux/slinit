@@ -1,10 +1,12 @@
 package process
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"unsafe"
 
@@ -115,6 +117,25 @@ func setupTTY(p ExecParams) (*os.File, error) {
 	return fd, nil
 }
 
+// ErrHangupNotPermitted is HangupTTY's answer when slinit lacks
+// CAP_SYS_ADMIN, which TIOCVHANGUP needs: it did not try.
+var ErrHangupNotPermitted = errors.New("tty hangup needs CAP_SYS_ADMIN")
+
+// sysAdminEffective reports whether CAP_SYS_ADMIN is in this process's
+// effective set.
+func sysAdminEffective() bool {
+	hdr := unix.CapUserHeader{Version: unix.LINUX_CAPABILITY_VERSION_3}
+	var data [2]unix.CapUserData
+	if err := unix.Capget(&hdr, &data[0]); err != nil {
+		return false
+	}
+	return data[0].Effective&(1<<unix.CAP_SYS_ADMIN) != 0
+}
+
+// hangupCapable is asked once: the daemon's capabilities do not change
+// while it runs. A variable so tests can stand in for it.
+var hangupCapable = sync.OnceValue(sysAdminEffective)
+
 // HangupTTY hangs up the terminal at path (TIOCVHANGUP), as tty-vhangup
 // does before a service runs, for after it has stopped: systemd hangs
 // TTYPath= up on both sides (exec_context_tty_reset from
@@ -122,12 +143,24 @@ func setupTTY(p ExecParams) (*os.File, error) {
 // service left behind keeps the terminal. "@console" is resolved as
 // setupTTY resolves it.
 //
-// Opened O_NONBLOCK, unlike setupTTY's open: a serial line waiting for
-// carrier would otherwise hold its caller, which holds the scheduling
-// lock. Best-effort, as systemd's: an error (no such tty, no
-// CAP_SYS_TTY_CONFIG) is returned for the caller to note, and changes
-// nothing else.
+// Its caller holds the scheduling lock, so nothing here may wait on the
+// terminal:
+//   - Without CAP_SYS_ADMIN (a user instance) the ioctl cannot succeed,
+//     and the tty is not opened at all (ErrHangupNotPermitted): the last
+//     close of a serial line with output pending under stalled flow
+//     control drains for up to closing_wait, 30 s by default.
+//   - Opened O_NONBLOCK, unlike setupTTY's open: a serial line waiting
+//     for carrier would otherwise hold the caller.
+//   - After a hangup the close does not drain (the file is hung up). If
+//     the ioctl fails anyway, the close is left to a goroutine nobody
+//     waits for.
+//
+// Best-effort, as systemd's: an error is returned for the caller to
+// note, and changes nothing else.
 func HangupTTY(path string) error {
+	if !hangupCapable() {
+		return ErrHangupNotPermitted
+	}
 	if path == "@console" {
 		resolved, err := resolveConsolePath()
 		if err != nil {
@@ -139,8 +172,11 @@ func HangupTTY(path string) error {
 	if err != nil {
 		return err
 	}
-	defer fd.Close()
-	return unix.IoctlSetInt(int(fd.Fd()), unix.TIOCVHANGUP, 0)
+	if err := unix.IoctlSetInt(int(fd.Fd()), unix.TIOCVHANGUP, 0); err != nil {
+		go fd.Close()
+		return err
+	}
+	return fd.Close()
 }
 
 // vtDisallocate: for a virtual-terminal path like /dev/tty3, extract
