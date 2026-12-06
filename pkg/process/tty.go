@@ -115,6 +115,34 @@ func setupTTY(p ExecParams) (*os.File, error) {
 	return fd, nil
 }
 
+// HangupTTY hangs up the terminal at path (TIOCVHANGUP), as tty-vhangup
+// does before a service runs, for after it has stopped: systemd hangs
+// TTYPath= up on both sides (exec_context_tty_reset from
+// exec_context_revert_tty, when the service goes dead), so nothing the
+// service left behind keeps the terminal. "@console" is resolved as
+// setupTTY resolves it.
+//
+// Opened O_NONBLOCK, unlike setupTTY's open: a serial line waiting for
+// carrier would otherwise hold its caller, which holds the scheduling
+// lock. Best-effort, as systemd's: an error (no such tty, no
+// CAP_SYS_TTY_CONFIG) is returned for the caller to note, and changes
+// nothing else.
+func HangupTTY(path string) error {
+	if path == "@console" {
+		resolved, err := resolveConsolePath()
+		if err != nil {
+			return err
+		}
+		path = resolved
+	}
+	fd, err := os.OpenFile(path, os.O_RDWR|syscall.O_NOCTTY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return err
+	}
+	defer fd.Close()
+	return unix.IoctlSetInt(int(fd.Fd()), unix.TIOCVHANGUP, 0)
+}
+
 // vtDisallocate: for a virtual-terminal path like /dev/tty3, extract
 // N=3 and ioctl(/dev/tty0, VT_DISALLOCATE, N). No-op on non-VT paths
 // (serial, pty, generic tty). ioctl errors are ignored — the operator

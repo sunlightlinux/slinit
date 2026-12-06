@@ -882,3 +882,17 @@ func TestSystemdProcessOnlyOrder(t *testing.T) {
 		sdWarn(t, r, "WARN", "StandardError=append:/var/log/e", "type = process only")
 	})
 }
+
+// TTYVHangup= is carried both ways since 4.15.0: the note keeps only
+// what still differs, that slinit acts on tty-path alone.
+func TestSystemdTTYVHangupNote(t *testing.T) {
+	runExCases(t, []exCase{
+		{name: "vhangup", body: "TTYPath=/dev/tty3\nTTYVHangup=yes\n",
+			lines: map[string][]string{"tty-vhangup": {"yes"}},
+			warn:  []string{"NOTE", "TTYVHangup=yes", "slinit acts only on tty-path"}},
+	})
+	_, warns, _ := lcConvert(t, "TTYPath=/dev/tty3\nTTYVHangup=yes")
+	if lcWarned(warns, "NOTE", "before only") || lcWarned(warns, "NOTE", "TTYVHangup=yes: ;") {
+		t.Errorf("TTYVHangup= still reported as before-only: %v", warns)
+	}
+}

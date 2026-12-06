@@ -260,3 +260,42 @@ func TestSetupTTYVHangupHangsUpPriorHolder(t *testing.T) {
 		t.Errorf("service fd unusable after vhangup: %v", err)
 	}
 }
+
+// HangupTTY is the after-stop half of tty-vhangup: whoever still holds
+// the tty (what the service left behind) is hung up.
+func TestHangupTTYHangsUpHolder(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("TIOCVHANGUP needs CAP_SYS_ADMIN")
+	}
+	master, err := os.OpenFile("/dev/ptmx", os.O_RDWR|syscall.O_NOCTTY, 0)
+	if err != nil {
+		t.Skipf("no pty support: %v", err)
+	}
+	defer master.Close()
+	if err := unix.IoctlSetPointerInt(int(master.Fd()), unix.TIOCSPTLCK, 0); err != nil {
+		t.Fatal(err)
+	}
+	n, err := unix.IoctlGetInt(int(master.Fd()), unix.TIOCGPTN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	slave := "/dev/pts/" + strconv.Itoa(n)
+	left, err := os.OpenFile(slave, os.O_RDWR|syscall.O_NOCTTY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer left.Close()
+
+	if err := HangupTTY(slave); err != nil {
+		t.Fatalf("HangupTTY: %v", err)
+	}
+	if _, err := left.Write([]byte("x")); err == nil {
+		t.Error("the holder can still write: the tty was not hung up")
+	}
+}
+
+func TestHangupTTYMissing(t *testing.T) {
+	if err := HangupTTY(filepath.Join(t.TempDir(), "no-tty")); err == nil {
+		t.Error("no error for a tty that does not exist")
+	}
+}

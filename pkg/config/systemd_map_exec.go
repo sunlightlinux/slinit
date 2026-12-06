@@ -65,8 +65,8 @@ func sdRegisterExec() {
 	registerService("TTYPath", sdRule{custom: mapTTYPath})
 	registerService("TTYReset", sdRule{key: "tty-reset", conv: ttyBoolConv("TTYReset",
 		"systemd resets the terminal before and after the service runs; slinit before only")})
-	registerService("TTYVHangup", sdRule{key: "tty-vhangup", conv: ttyBoolConv("TTYVHangup",
-		"systemd hangs the terminal up before and after the service runs; slinit before only")})
+	// Hung up before and after the service runs in both (since 4.15.0).
+	registerService("TTYVHangup", sdRule{key: "tty-vhangup", conv: ttyBoolConv("TTYVHangup", "")})
 	registerService("TTYVTDisallocate", sdRule{key: "tty-vt-disallocate", conv: ttyBoolConv("TTYVTDisallocate",
 		"systemd deallocates the VT before and after the service runs, and clears a non-VT terminal with ANSI sequences; "+
 			"slinit deallocates a VT before only, and leaves other terminals alone")})
@@ -320,7 +320,11 @@ func ttyBoolConv(key, diff string) func(string) (string, []SystemdWarning, error
 		if b == "no" {
 			return b, nil, nil
 		}
-		return b, []SystemdWarning{exNote(key, v, diff+"; slinit acts only on tty-path (TTYPath=, or StandardInput=tty)")}, nil
+		const only = "slinit acts only on tty-path (TTYPath=, or StandardInput=tty)"
+		if diff == "" {
+			return b, []SystemdWarning{exNote(key, v, only)}, nil
+		}
+		return b, []SystemdWarning{exNote(key, v, diff+"; "+only)}, nil
 	}
 }
 

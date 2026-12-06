@@ -407,6 +407,16 @@ verified with `git tag -v`.
   mixed` whose children ended on the stop signal now end at the main
   process's exit, by `SIGKILL`.
 
+- **`tty-vhangup` hangs the terminal up after the service too**, each
+  time it stops, as systemd's `TTYVHangup=` does (it hangs `TTYPath=` up
+  on the way to dead, `exec_context_revert_tty`); before, only before
+  the service started. A process the service left holding the terminal
+  loses it then rather than at the next start. Best-effort and silent,
+  as the first hangup is. `slinit-systemd-convert` no longer notes that
+  slinit hangs up before only. Compat: something that kept the terminal
+  open after the service stopped, and relied on still having it, gets a
+  hangup; leave `tty-vhangup` out to keep it.
+
 ### Security
 
 - **A service's mounts no longer reach the host through

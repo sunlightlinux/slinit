@@ -4460,7 +4460,9 @@ are set — a getty configures a specific tty and doesn't want
 :   Hang up *tty-path* before the service gets it (**ioctl**(2)
     *TIOCVHANGUP*, as systemd's *TTYVHangup=*): every process still
     holding the terminal — a previous login session, say — loses it.
-    The tty is then reopened for the service. Best-effort: without
+    The tty is then reopened for the service. It is hung up again each
+    time the service stops (since 4.15.0), as systemd does, so what the
+    service left behind loses it too. Best-effort: without
     *CAP_SYS_ADMIN* the hangup is skipped and the service still gets
     its tty.
 

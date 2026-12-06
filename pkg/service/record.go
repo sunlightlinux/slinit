@@ -3173,6 +3173,10 @@ func (sr *ServiceRecord) SetTTYVHangup(b bool)          { sr.ttyVHangup = b }
 func (sr *ServiceRecord) SetTTYVTDisallocate(b bool)    { sr.ttyVTDisallocate = b }
 func (sr *ServiceRecord) SetTTYReset(b bool)            { sr.ttyReset = b }
 
+// ttyHangup hangs up a service's tty-path after it stops (Stopped); a
+// variable so a test can see the call without a terminal to hang up.
+var ttyHangup = process.HangupTTY
+
 // TTYPath returns the tty device path (empty = no TTY handling).
 func (sr *ServiceRecord) TTYPath() string { return sr.ttyPath }
 
@@ -4722,6 +4726,15 @@ func (sr *ServiceRecord) Stopped() {
 	// Failure is the normal case while anything is still inside, so it
 	// is deliberately silent at anything above Debug.
 	sr.removeOwnCgroup()
+
+	// tty-vhangup hangs the terminal up after the service as well as
+	// before it (setupTTY), as systemd does on the way to dead
+	// (exec_context_revert_tty): what the service left behind loses the
+	// tty. Best-effort and silent, as before the start: without
+	// CAP_SYS_TTY_CONFIG (a user instance) it fails every time.
+	if sr.ttyVHangup && sr.ttyPath != "" {
+		_ = ttyHangup(sr.ttyPath)
+	}
 
 	// Release the dynamic-user transient UID (no-op when disabled).
 	sr.releaseDynamicUID()
