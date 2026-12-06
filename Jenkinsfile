@@ -110,7 +110,37 @@ pipeline {
                 // one (0 hangups counted, a stop that waits for its
                 // SIGKILL, a launcher test that hangs to the timeout).
                 // A shell cannot put the signal back either; env can.
-                sh 'env --default-signal=HUP go test -race -count=1 -timeout 10m ./...'
+                //
+                // Around it, the peak of the tasks on the whole system
+                // (the last number of the fourth field of /proc/loadavg,
+                // threads included), read every 0.1 s. A pid is taken
+                // per thread and pid_max here is 32768: once they are
+                // all taken, fork and thread creation fail with EAGAIN
+                // whatever the user's limit is, which is what two runs
+                // had in pkg/process. Whether the suite gets there is
+                // what this measures. For the search only.
+                sh '''
+                    set +x
+                    peak=$(mktemp)
+                    echo 0 > "$peak"
+                    (
+                        max=0
+                        while :; do
+                            n=$(cut -d " " -f 4 /proc/loadavg)
+                            n=${n#*/}
+                            if [ "$n" -gt "$max" ]; then max=$n; echo "$max" > "$peak"; fi
+                            sleep 0.1
+                        done
+                    ) &
+                    sampler=$!
+                    rc=0
+                    echo "+ env --default-signal=HUP go test -race -count=1 -timeout 10m ./..."
+                    env --default-signal=HUP go test -race -count=1 -timeout 10m ./... || rc=$?
+                    kill "$sampler" 2>/dev/null
+                    echo "== tasks on the system during the tests: peak $(cat "$peak"), pid_max $(cat /proc/sys/kernel/pid_max)"
+                    rm -f "$peak"
+                    exit "$rc"
+                '''
             }
             post {
                 always {
