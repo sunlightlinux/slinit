@@ -133,6 +133,8 @@ complete -c slinitctl -n "not __fish_seen_subcommand_from $commands" -a untrigge
 complete -c slinitctl -n "not __fish_seen_subcommand_from $commands" -a wake -d 'Start without marking active'
 complete -c slinitctl -n "not __fish_seen_subcommand_from $commands" -a whoami -d 'The service each process belongs to (default: slinitctls own)'
 # Each command's own options
+complete -c slinitctl -n "__fish_seen_subcommand_from analyze" -l iterations -r -d 'calendar: show the next N elapses (default 1)'
+complete -c slinitctl -n "__fish_seen_subcommand_from analyze" -l base-time -r -d 'calendar: count from TIME, not from now'
 complete -c slinitctl -n "__fish_seen_subcommand_from catlog" -l clear -d 'Empty the buffer after showing it'
 complete -c slinitctl -n "__fish_seen_subcommand_from clean" -l what -r -d 'What to remove (runtime, state, cache, logs, configuration, fdstore, all)'
 complete -c slinitctl -n "__fish_seen_subcommand_from condrestart" -s q -l quiet -d 'Print nothing; the exit status answers'

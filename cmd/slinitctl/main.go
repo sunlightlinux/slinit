@@ -249,6 +249,16 @@ doneFlags:
 		cmdCompletion(shell)
 		return
 	}
+	if command == "analyze" && isOfflineAnalyze(cmdArgs) {
+		if err := runOfflineAnalyze(os.Stdout, cmdArgs, time.Now()); err != nil {
+			var ue usageError
+			if errors.As(err, &ue) {
+				usageFatal("%v", err)
+			}
+			fatal("Error: %v", err)
+		}
+		return
+	}
 	if command == "is-newer-than" || command == "is-older-than" {
 		if len(cmdArgs) != 2 {
 			usageFatal("Usage: slinitctl %s <file-a> <file-b>", command)
@@ -902,6 +912,9 @@ Commands:
   analyze [time|blame|critical-chain [<svc>]|dot|plot]
                            Boot analysis, as systemd-analyze: times, the chain
                            a service waited on, a DOT graph or an SVG plot
+  analyze calendar EXPR... | analyze timespan SPAN...
+                           Check a start-on-calendar expression (normalized,
+                           next elapses) or a time span, without a daemon
   log-level [LEVEL]        Print or set the daemon's log level (debug, info,
                            notice, warn, error)
   catlog [--clear] <svc>   Show buffered service output
@@ -1184,7 +1197,7 @@ var commands = map[string]cmdArity{
 	"log-level":      {max: 1, usage: "Usage: slinitctl log-level [debug|info|notice|warn|error]"},
 	"active-profile": noArgs, "list-profiles": noArgs, "getallenv-global": noArgs,
 	"service-dirs": noArgs, "query-load-mech": noArgs, "load-mech": noArgs,
-	"list5": noArgs, "list-timers": noArgs, "list-sockets": noArgs, "list-paths": noArgs, "graph": noArgs, "analyze": noArgs, "boot-time": noArgs,
+	"list5": noArgs, "list-timers": noArgs, "list-sockets": noArgs, "list-paths": noArgs, "graph": noArgs, "analyze": {max: -1, opts: analyzeCalOpts}, "boot-time": noArgs,
 
 	"start": lifecycleArg, "wake": lifecycleArg, "stop": lifecycleArg, "release": lifecycleArg,
 	"restart": lifecycleArg, "is-started": scriptSvcArg, "is-failed": scriptSvcArg,
@@ -5642,6 +5655,11 @@ func cmdAnalyze(conn net.Conn, args []string) error {
 	if len(args) > 0 {
 		sub = args[0]
 	}
+	for _, a := range args {
+		if isOption(a) {
+			return usagef("analyze %s: %s is for analyze calendar", sub, a)
+		}
+	}
 	switch sub {
 	case "", "time", "blame":
 		return cmdBootTime(conn)
@@ -5657,7 +5675,7 @@ func cmdAnalyze(conn net.Conn, args []string) error {
 		return cmdAnalyzePlot(conn)
 	default:
 		return usagef("analyze: unknown subcommand %q (want: time, blame, "+
-			"critical-chain, dot, plot)", sub)
+			"critical-chain, dot, plot, calendar, timespan)", sub)
 	}
 }
 

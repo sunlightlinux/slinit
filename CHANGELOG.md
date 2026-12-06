@@ -73,6 +73,14 @@ verified with `git tag -v`.
   output: its keys are systemd's CamelCase, and a second, lower-case
   spelling of them was not made.
 
+- **`slinitctl analyze calendar EXPR...` and `analyze timespan SPAN...`**,
+  as systemd-analyze's, so a start-on-calendar expression or a unit's
+  time span can be checked before it goes into a file: the normalized
+  form, the next elapses (`--iterations N`, `--base-time TIME`), how far
+  off. They use the parsers the daemon uses (`service.ParseCalendar`,
+  `config.SystemdTimespan`), not a second one, and exit 2 with the
+  parser's message on an expression it refuses. No daemon needed.
+
 ### Changed
 
 - **An option a slinitctl command does not take is a usage error.**

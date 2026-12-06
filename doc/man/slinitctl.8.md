@@ -780,6 +780,25 @@ the service's process group, systemctl's *\--kill-whom=all*;
       under **\--user**, where it is the machine's uptime. In those
       cases the number moves to the header and the timeline starts
       where slinit did.
+    - *calendar* *expression*... [**\--iterations** *N*]
+      [**\--base-time** *TIME*] (since 4.15.0) — checks a
+      **start-on-calendar** expression before it goes into a service
+      file, with the parser slinit reads that setting with, as
+      `systemd-analyze calendar` does: the normalized form (every field
+      written out, steps as the values they select), the next elapse in
+      local time and in UTC, and how far off it is. **\--iterations**
+      shows the next *N*; **\--base-time** counts from *TIME* (RFC 3339,
+      *YYYY-MM-DD*[ *HH:MM*[*:SS*]] in local time, or *@SECONDS*)
+      rather than from now. An expression that never elapses again says
+      *never*. Needs no daemon.
+    - *timespan* *span*... (since 4.15.0) — reads a time span as a
+      systemd unit's setting is read when slinit loads the unit
+      (*90*, *1h 30s*, *250ms*), and prints it in microseconds, in
+      systemd's units, and in the seconds slinit's own settings
+      (**start-timeout** and the like) are written in. Needs no daemon.
+
+    An expression or span the parser refuses ends the command with its
+    message and exit status 2.
 
     After a soft reboot the kernel figure is the one from the original
     boot, carried forward in the soft-reboot snapshot — the kernel did

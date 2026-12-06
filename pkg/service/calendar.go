@@ -675,3 +675,80 @@ func nextAllowed(slice []int, from, max int) (int, bool) {
 	}
 	return 0, false
 }
+
+// String is the spec in systemd's normalized form, every field written
+// out: "Mon..Fri *-*-* 09:00:00 UTC". It parses back to the same spec,
+// though not to the same text: steps come back as the values they
+// select.
+func (c *CalendarSpec) String() string {
+	var b strings.Builder
+	if c.weekdays != nil {
+		var runs []string
+		for i := 0; i < len(c.weekdays); {
+			j := i
+			for j+1 < len(c.weekdays) && c.weekdays[j+1] == c.weekdays[j]+1 {
+				j++
+			}
+			name := func(d time.Weekday) string { return d.String()[:3] }
+			switch {
+			case j-i >= 2:
+				runs = append(runs, name(c.weekdays[i])+".."+name(c.weekdays[j]))
+			default:
+				for k := i; k <= j; k++ {
+					runs = append(runs, name(c.weekdays[k]))
+				}
+			}
+			i = j + 1
+		}
+		b.WriteString(strings.Join(runs, ",") + " ")
+	}
+	months := make([]int, 0, len(c.months))
+	for _, m := range c.months {
+		months = append(months, int(m))
+	}
+	if c.months == nil {
+		months = nil
+	}
+	day := calendarField(c.days, 2)
+	if c.daysFromEnd != nil {
+		var items []string
+		if c.days != nil {
+			items = append(items, day)
+		}
+		// Counted from the end: written in calendar order, ~3 before ~1.
+		for i := len(c.daysFromEnd) - 1; i >= 0; i-- {
+			items = append(items, fmt.Sprintf("~%02d", c.daysFromEnd[i]))
+		}
+		day = strings.Join(items, ",")
+	}
+	fmt.Fprintf(&b, "%s-%s-%s %s:%s:%s", calendarField(c.years, 4), calendarField(months, 2), day,
+		calendarField(c.hours, 2), calendarField(c.minutes, 2), calendarField(c.seconds, 2))
+	if c.loc != nil {
+		b.WriteString(" " + c.loc.String())
+	}
+	return b.String()
+}
+
+// calendarField writes a sorted field: "*" for any, a run of three or
+// more as a..b, the rest as a list.
+func calendarField(vals []int, width int) string {
+	if vals == nil {
+		return "*"
+	}
+	var items []string
+	for i := 0; i < len(vals); {
+		j := i
+		for j+1 < len(vals) && vals[j+1] == vals[j]+1 {
+			j++
+		}
+		if j-i >= 2 {
+			items = append(items, fmt.Sprintf("%0*d..%0*d", width, vals[i], width, vals[j]))
+		} else {
+			for k := i; k <= j; k++ {
+				items = append(items, fmt.Sprintf("%0*d", width, vals[k]))
+			}
+		}
+		i = j + 1
+	}
+	return strings.Join(items, ",")
+}

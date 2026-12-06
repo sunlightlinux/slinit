@@ -184,6 +184,7 @@ _slinitctl() {
             if [[ $PREFIX == -* ]]; then
                 local -a opts
                 case ${words[1]} in
+                analyze) opts=('--iterations:calendar\: show the next N elapses (default 1)' '--base-time:calendar\: count from TIME, not from now') ;;
                 catlog) opts=('--clear:Empty the buffer after showing it') ;;
                 clean) opts=('--what:What to remove (runtime, state, cache, logs, configuration, fdstore, all)') ;;
                 condrestart) opts=('-q:Print nothing; the exit status answers' '--quiet:Print nothing; the exit status answers' '--no-block:Do not wait for the outcome (systemctls --no-wait)' '--no-wait:Do not wait for the outcome' '--pin:Pin the service in the state reached' '-f:Stop even when other services depend on it' '--force:Stop even when other services depend on it') ;;

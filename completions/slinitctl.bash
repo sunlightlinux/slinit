@@ -13,6 +13,7 @@ _slinitctl_global_flags() {
 # A command's own options, completed after it.
 _slinitctl_command_flags() {
     case "$1" in
+        analyze) echo "--iterations --base-time" ;;
         catlog) echo "--clear" ;;
         clean) echo "--what" ;;
         condrestart) echo "-q --quiet --no-block --no-wait --pin -f --force" ;;
