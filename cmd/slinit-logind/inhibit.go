@@ -308,6 +308,50 @@ func (r *inhibitRegistry) blockedBy(what string) *inhibitor {
 	return nil
 }
 
+// handleInhibitedBy is the block lock on a handle-* class that holds a
+// key or the lid back, or nil. As systemd's manager_is_inhibited with
+// MANAGER_IS_INHIBITED_IGNORE_INACTIVE, a lock counts only while its
+// holder is in the foreground session, or in no session at all: a
+// desktop that took handle-lid-switch to handle the lid itself stops
+// holding it back once another user has switched to their own session,
+// where it used to leave the lid handled by nobody. An empty class (the
+// Secure Attention Key, which no lock holds back) is never inhibited.
+func (m *manager) handleInhibitedBy(class string) *inhibitor {
+	if class == "" {
+		return nil
+	}
+	for _, in := range m.inhibitors.list() {
+		if (in.Mode == "block" || in.Mode == "block-weak") && in.blocks(class) && inhibitorHolderActive(in) {
+			return in
+		}
+	}
+	return nil
+}
+
+// inhibitorHolderActive is systemd's pidref_is_active_session for the
+// process that took the lock. Unknown (pid 0) is not active, as systemd
+// refuses an unset pid; a holder in no session is active on every seat;
+// a pid reused since names someone else, and the holder, gone, is in no
+// session.
+func inhibitorHolderActive(in *inhibitor) bool {
+	if in.PID == 0 {
+		return false
+	}
+	if in.PIDFDID != 0 && pidfdID(in.PID) != in.PIDFDID {
+		return true
+	}
+	if _, rec := findSessionByLeaderLocked(in.PID); rec != nil {
+		return sessionIsActive(*rec)
+	}
+	if id := findSessionByCgroup(in.PID); id != "" {
+		var rec SessionRecord
+		if readJSON(sessionFile(id), &rec) {
+			return sessionIsActive(rec)
+		}
+	}
+	return true
+}
+
 // blockedFor is the strongest block lock on what that applies to a call
 // from uid, as systemd 257's manager_is_inhibited with uid_to_ignore: a
 // block-weak lock its own user holds does not stop that user. strong

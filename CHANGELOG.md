@@ -176,6 +176,17 @@ verified with `git tag -v`.
   Compat: with `HandleLidSwitch=` set, a lid closed during the holdoff
   now acts when the holdoff ends.
 
+- **A `handle-*` lock held by a session in the background still held
+  the keys and the lid back.** A desktop takes `handle-lid-switch` or
+  `handle-power-key` to handle the key itself; once another user had
+  switched to their own session, the first desktop no longer saw the key
+  and slinit-logind did not act on it either, so nobody did. Such a lock
+  now counts only while its holder's session is in the foreground, or
+  its holder is in no session, as in systemd-logind; one whose taker is
+  unknown no longer counts. Locks on `shutdown`, `sleep` and `idle` are
+  unchanged. Compat: with a handler configured, a key or lid that a
+  background session's lock used to swallow is acted on.
+
 ### Tests
 
 - **The container suite runs under rootless Podman on a SELinux host**

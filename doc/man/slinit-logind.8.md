@@ -900,7 +900,11 @@ with it.
     the sleeps), as in systemd (since 4.6.0). Defaults: *no* for the keys,
     *yes* for the lid — closing it is the user asking for sleep over
     whatever a video player asked for. The key's own lock
-    (*handle-power-key*, *handle-lid-switch*, ...) always counts. Before
+    (*handle-power-key*, *handle-lid-switch*, ...) counts whatever this
+    key says, but only while the holder's session is in the foreground,
+    or the holder is in no session, as in systemd (since 4.15.0; a lock
+    from a session in the background held the key back too before, and a
+    lock whose taker is unknown counted). Before
     4.6.0 the keys ignored *shutdown* and *sleep* block locks, and the lid
     honoured *sleep* ones.
 

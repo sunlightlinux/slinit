@@ -564,7 +564,8 @@ func switchDocked() bool {
 // act runs one action, after checking nothing has inhibited it.
 //
 // Two kinds of lock count, as in systemd. The key's own (handle-power-key,
-// handle-lid-switch, ...) always does: whoever holds it handles the key
+// handle-lid-switch, ...) does whenever its holder's session is in the
+// foreground (handleInhibitedBy): whoever holds it handles the key
 // themselves. A block lock on what the action does (shutdown, sleep)
 // counts unless the key's *IgnoreInhibited= says otherwise — by default
 // it does for the keys and not for the lid, since closing the lid is the
@@ -596,7 +597,7 @@ func (w *buttonWatcher) act(action buttonAction, inhibitClass, what string, igno
 		}
 	}
 	if w.m != nil && w.m.inhibitors != nil {
-		if in := w.m.inhibitors.blockedBy(inhibitClass); in != nil {
+		if in := w.m.handleInhibitedBy(inhibitClass); in != nil {
 			logf("%s ignored — %s inhibited by %q: %s", what, inhibitClass, in.Who, in.Why)
 			return
 		}
