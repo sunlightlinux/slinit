@@ -936,3 +936,83 @@ func TestScenarioReleaseDuringRestartStopPhaseCancelsRestart(t *testing.T) {
 	wantCounts(t, s, 1, 1)
 	wantActive(t, set, 0)
 }
+
+// A dependency stopped for good while a dependent pinned started still
+// holds it, and the dependent started again (still STARTING, its stop
+// refused by the pin): doStart's STARTING branch takes the start back
+// and requires its dependencies again, but skipped one already held, so
+// the dependency, STOPPED and wanting to stay so, was never asked to
+// start again, and the dependent waited for it after every pin had
+// gone, until the shutdown (model check seed 217927). rewantHeld asks
+// for it again.
+//
+//	slinitctl stop db               db slow to stop
+//	slinitctl start --pin app       app -> db: db's stop cannot be taken back
+//	db stops, restart-delay armed   (it is wanted again)
+//	slinitctl stop --pin db         put off by app's pin
+//	restart-delay ends              not restarted; app told to stop, pinned
+//	slinitctl start --pin app       app wants db again
+//	slinitctl unpin db; unpin app   app STARTING for good
+func TestScenarioPinnedDependentRestartAfterHeldDependencyStopped(t *testing.T) {
+	set, _ := newTestSet()
+	sv := addTestSvcs(t, set, "db", "app")
+	db, app := sv[0], sv[1]
+	app.Record().AddDep(db, DepRegular)
+	db.delayRestart = true
+	set.StartService(db)
+	db.autoStop = false
+	set.StopService(db)
+	set.StartServiceUnlessShuttingDown(app, true)
+	wantState(t, db, StateStopping)
+	wantState(t, app, StateStarting)
+
+	stoppedNow(set, db)
+	if !db.restartArmed {
+		t.Fatalf("db not waiting out its restart-delay: %v", db.State())
+	}
+	set.StopService(db)
+	set.PinStopService(db)
+	db.fireRestartDelay()
+	set.StartServiceUnlessShuttingDown(app, true)
+	set.UnpinService(db)
+	set.UnpinService(app)
+	db.fireRestartDelay()
+
+	for _, s := range sv {
+		if st := s.State(); st == StateStarting || st == StateStopping {
+			t.Errorf("%s %v after every pin has gone (db %v toward %v)", s.Name(), st, db.State(), db.TargetState())
+		}
+	}
+}
+
+// A start that requires a dependency going down for good, but still
+// held by a dependent on its way down (a wake gave it the hold), must
+// start it again. Require started a dependency only when its count went
+// from 0 to 1, so app counted itself in and waited, and db stopped once
+// the other holder let go: app STARTING for good.
+//
+//	worker -> db, app -> db; worker slow to start
+//	slinitctl start worker; slinitctl stop worker   worker to stop once up
+//	slinitctl wake db                               hold for worker
+//	slinitctl stop --force db                       db waits for worker
+//	slinitctl start app                             app must get db back
+func TestScenarioRequireStartsDependencyHeldOnItsWayDown(t *testing.T) {
+	set, _ := newTestSet()
+	sv := addTestSvcs(t, set, "db", "worker", "app")
+	db, worker, app := sv[0], sv[1], sv[2]
+	worker.Record().AddDep(db, DepRegular)
+	app.Record().AddDep(db, DepRegular)
+	worker.autoStart = false
+	set.StartService(worker)
+	set.StopService(worker)
+	wantState(t, worker, StateStarting)
+	set.WakeService(db)
+	set.ForceStopService(db)
+	set.StartService(app)
+
+	worker.autoStart = true
+	startedNow(set, worker)
+	wantState(t, worker, StateStopped)
+	wantState(t, db, StateStarted)
+	wantState(t, app, StateStarted)
+}
