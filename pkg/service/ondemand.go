@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"os"
+	"strings"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -160,6 +161,22 @@ func (s *ProcessService) allowOnDemandTrigger(now time.Time) bool {
 	return true
 }
 
+// undrainedListener is the first of the service's netlink: and special:
+// listeners, "" when it has none. Only a process reads what they hold,
+// so one that exits without reading leaves them readable.
+func (s *ProcessService) undrainedListener() string {
+	paths := s.socketPaths
+	if len(paths) == 0 && s.socketPath != "" {
+		paths = []string{s.socketPath}
+	}
+	for _, p := range paths {
+		if _, _, special := specialListen(p); special || strings.HasPrefix(p, "netlink:") {
+			return p
+		}
+	}
+	return ""
+}
+
 // activateOnDemandLocked launches the process for the first client. The
 // steps BringUp defers for an on-demand service run here: pre-start
 // command, start-delay, fork/exec, post-start command. A failure goes
@@ -171,6 +188,16 @@ func (s *ProcessService) activateOnDemandLocked() {
 	}
 	now := time.Now()
 	if !s.allowOnDemandTrigger(now) {
+		if l := s.undrainedListener(); s.demandLastClean && l != "" {
+			// A netlink socket or a special file the process exits
+			// without reading stays readable, and holding launches
+			// back would only slow a loop that never ends; systemd
+			// fails the socket (trigger-limit-hit).
+			s.services.logger.Error("Service '%s': socket-listen %s still readable after %d launches in %v whose processes exited without reading it, stopping (trigger limit hit)",
+				s.serviceName, l, onDemandTriggerBurst, onDemandTriggerInterval)
+			s.handleTerminationLocked(ReasonFailed)
+			return
+		}
 		if s.demandLastClean {
 			// Held back, not failed: launch once the oldest launch
 			// leaves the window.

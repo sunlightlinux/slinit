@@ -276,7 +276,10 @@ verified with `git tag -v`.
   path is a load error. Neither accepts, so `socket-accept` refuses them.
   Under `socket-activation = on-demand` a regular file, always readable,
   launches the process once and is not watched while it runs, as systemd
-  stops watching a socket while its service runs. Compat: a
+  stops watching a socket while its service runs; when the launch limit is
+  reached with processes that exited 0 without reading it, the service
+  fails, as systemd's socket does (trigger-limit-hit), rather than being
+  launched 10 times a second for ever. Compat: a
   `socket-listen` starting `netlink:`, `special:` or `special-rw:` was a
   relative Unix socket path before, which nothing is known to have used.
   `slinitctl list-sockets` names the kinds Netlink and Special; `slinitctl

@@ -541,3 +541,34 @@ func TestOnDemandAlwaysReadableSpecialStartsOnce(t *testing.T) {
 		t.Error("the file is still watched while the process runs")
 	}
 }
+
+// A process that exits 0 without reading an always-readable special file
+// (or a netlink socket nobody drains) would be launched for ever: the
+// descriptor is readable again the moment the watcher re-arms. For these
+// two kinds the trigger limit fails the service, as systemd fails the
+// socket (trigger-limit-hit), where a stream or datagram socket's clean
+// launches are only held back.
+func TestOnDemandSpecialCleanExitHitsTriggerLimit(t *testing.T) {
+	dir := t.TempDir()
+	reg := filepath.Join(dir, "reg")
+	os.WriteFile(reg, []byte("always readable"), 0o644)
+	count := filepath.Join(dir, "launches")
+	set, _ := newTestSet()
+	svc := newOnDemand(t, set, "od-special-loop", "special:"+reg,
+		[]string{"/bin/sh", "-c", "echo x >> " + count + "; exit 0"})
+	defer set.StopService(svc)
+
+	set.StartService(svc)
+	if got := waitState(t, svc, StateStopped, 6*time.Second); got != StateStopped {
+		t.Fatalf("state = %v after 6s, want STOPPED (failed at the trigger limit)", got)
+	}
+	if r := svc.Record().StopReason(); r != ReasonFailed {
+		t.Errorf("stop reason %v, want failed", r)
+	}
+	b, _ := os.ReadFile(count)
+	time.Sleep(500 * time.Millisecond)
+	b2, _ := os.ReadFile(count)
+	if n := len(b) / 2; n < onDemandTriggerBurst || n > onDemandTriggerBurst+1 || len(b2) != len(b) {
+		t.Errorf("launched %d times (then %d), want %d and no more", n, len(b2)/2, onDemandTriggerBurst)
+	}
+}

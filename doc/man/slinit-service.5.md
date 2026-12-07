@@ -3247,8 +3247,13 @@ mlockall       = current+future
     special file launches the service when it becomes readable, and is
     not watched while the process runs, as systemd stops watching while
     the service runs: a regular file, which is always readable, starts
-    the service once, and again only after the process has exited,
-    within the launch limit described under **socket-activation**.
+    the service once, and again only after the process has exited. When
+    the launch limit described under **socket-activation** is reached
+    with processes that exited 0, the service fails, as systemd fails
+    the socket (*trigger-limit-hit*), and the log names the listener:
+    unlike a stream or datagram socket's client, which may be served by
+    a later launch, what such a process leaves unread stays readable,
+    and holding the launches back would repeat them for ever.
 
     A socket in a path gets **socket-permissions**, **socket-uid** and
     **socket-gid** like a stream socket, and its file is removed when the
