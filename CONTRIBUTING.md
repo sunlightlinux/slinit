@@ -58,7 +58,7 @@ go test ./...
 
 ### Testing
 
-- **Unit tests**: `go test ./...` (~5200 tests across 128 Go dirs, 985 _test.go files)
+- **Unit tests**: `go test ./...` (~5450 tests across 131 Go dirs, 1062 _test.go files)
 - **Functional tests**: `./tests/functional/run-tests.sh` (383 QEMU-based cases). `SLINIT_NO_KVM=1` forces software emulation, which is how CI runs them — reach for it when a case passes here and fails on the runner.
 - **Acceptance tests**: `./tests/acceptance/ssh/run.sh` (218 SSH-driven cases against a live VM)
 - **Performance harnesses**: `./tests/performance/ssh/run.sh` (93 SSH-driven perf cases) + `./tests/performance/demo/{cold-boot,minimal-boot,fork-exec-throughput,pid1-footprint,softreboot-cycle}.sh` (QEMU boot benchmarks) + `./tests/performance/runtime/` (Go microbenchmarks)
@@ -116,8 +116,8 @@ go test ./...
   `journalbin`, `journald`, `locale`, `logging`, `machine`, `metrics`,
   `mounts`, `mountwatch`, `network`, `pathwatch`, `persist`,
   `platform`, `polkit`, `power`, `process`, `recovery`, `rng`, `rusage`,
-  `seccomp`, `service`, `shutdown`, `snapshot`, `svcdirwatch`,
-  `switchroot`, `timedate`, `unitname`, `utmp`, `watchdog` (50 total; run
+  `seccomp`, `secscore`, `service`, `shutdown`, `snapshot`, `svcdirwatch`,
+  `switchroot`, `timedate`, `unitname`, `utmp`, `watchdog` (51 total; run
   `ls pkg/` for the live list).
 - `internal/` - `util` (path and parsing utilities), `atomicfile`
   (whole-file writes into place), `safepath` (directory resolution for
