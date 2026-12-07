@@ -1579,7 +1579,12 @@ apply OS-level changes:
     directory, so a service user cannot redirect root's writes, renames
     and removals with a link planted under a directory it can write;
     such a link fails the open as a missing directory would, with an
-    error naming it.
+    error naming it. A directory root owns inside a user's directory (one
+    slinit made under a **logs-directory**) is reached as before; one a
+    second non-root user owns inside the first's, or one reached through
+    a user's link, is refused. With fs.protected_hardlinks off, a file
+    with more than one hard link in a non-root user's directory is
+    refused.
 
 **stderr-logfile**=*path*
 :   (since 3.0.5) Send the service's stderr to *path* instead of

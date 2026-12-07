@@ -1,6 +1,7 @@
 package safepath
 
 import (
+	"fmt"
 	"os"
 
 	"golang.org/x/sys/unix"
@@ -14,23 +15,24 @@ import (
 // anything from fooling itself); PID 1 passes 0 and gets the rule as
 // stated in the package comment. A link the rule refuses makes the
 // operation fail with an error naming it; there is no fallback to the
-// path.
+// path. Unlike OpenParent, they also allow a plain descent into a
+// directory root or self owns from one another user owns (see chase).
 
 // OpenParentFor is OpenParent with self trusted as root is.
 func OpenParentFor(path string, self uint32) (int, string, error) {
-	return openParentFor(path, false, 0, self)
+	return openParentFor(path, false, 0, self, true)
 }
 
 // MkdirParentFor is MkdirParent with self trusted as root is.
 func MkdirParentFor(path string, perm, self uint32) (int, string, error) {
-	return openParentFor(path, true, perm, self)
+	return openParentFor(path, true, perm, self, true)
 }
 
 // MkdirAllFor is os.MkdirAll(dir, perm) under the rule: each missing
 // component is made with mkdirat relative to the one before it, and a
 // symlink the rule refuses fails the call.
 func MkdirAllFor(dir string, perm, self uint32) error {
-	fd, err := chase(dir, true, perm, self)
+	fd, err := chase(dir, true, perm, self, true)
 	if err != nil {
 		return err
 	}
@@ -53,6 +55,18 @@ func OpenFileFor(path string, flags int, perm, self uint32) (int, error) {
 	fd, err := unix.Openat(pfd, name, flags|unix.O_NOFOLLOW|unix.O_CLOEXEC, perm)
 	if err != nil {
 		return -1, &os.PathError{Op: "open", Path: path, Err: err}
+	}
+	// A hard link a user made in their own directory to a file they
+	// could not write would be appended to and fchown'ed; with
+	// fs.protected_hardlinks off nothing stops them making one. As
+	// checkpath and slinit-tmpfiles refuse it.
+	var dst, st unix.Stat_t
+	if unix.Fstat(pfd, &dst) == nil && dst.Uid != 0 && dst.Uid != self &&
+		unix.Fstat(fd, &st) == nil && st.Mode&unix.S_IFMT != unix.S_IFDIR && st.Nlink > 1 &&
+		!HardlinksProtected() {
+		unix.Close(fd)
+		return -1, &os.PathError{Op: "open", Path: path,
+			Err: fmt.Errorf("refusing a file with %d hard links in a directory owned by %d (fs.protected_hardlinks is off)", st.Nlink, dst.Uid)}
 	}
 	return fd, nil
 }
