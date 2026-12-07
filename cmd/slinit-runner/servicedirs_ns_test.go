@@ -1,0 +1,221 @@
+package main
+
+import (
+	"os"
+	"strings"
+	"testing"
+)
+
+// The fixture for the service-directory tests: /mnt is a tmpfs standing
+// in for /var, lib in it the base, with the service's own foo (and a
+// mount below it, as a host may have) and a sibling the service does
+// not own. /tmp is kept writable under strict, so the tests use /mnt.
+const serviceDirFixture = `mount -t tmpfs tmpfs /mnt
+mkdir -p /mnt/lib/foo/data /mnt/lib/foo/keys /mnt/lib/other /mnt/elsewhere/x
+mount -t tmpfs tmpfs /mnt/lib/foo/data
+mount -t tmpfs -o ro tmpfs /mnt/lib/foo/keys`
+
+func needMnt(t *testing.T) {
+	t.Helper()
+	if _, err := os.Stat("/mnt"); err != nil {
+		t.Skip("no /mnt to mount a fixture on")
+	}
+}
+
+func wantWritable(t *testing.T, dir string, ok bool) {
+	t.Helper()
+	err := os.WriteFile(dir+"/f", nil, 0o600)
+	if (err == nil) != ok {
+		t.Errorf("write in %s: %v; want writable = %v", dir, err, ok)
+	}
+}
+
+// protect-system = strict leaves a service directory writable, with
+// what is mounted below it as the host has it (a read-only mount stays
+// read-only, as in systemd, which binds it before making anything
+// read-only), and everything beside it read-only.
+func TestServiceDirUnderStrict(t *testing.T) {
+	needMnt(t)
+	if !inMountNS(t, serviceDirFixture, false) {
+		return
+	}
+	err := applySandbox(sandboxSpec{
+		protectSystem: "strict",
+		serviceDirs:   []serviceDir{{"/mnt/lib/foo", 1}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantWritable(t, "/mnt/lib/foo", true)
+	wantWritable(t, "/mnt/lib/foo/data", true)
+	wantRO(t, "/mnt/lib/foo/keys", true)
+	wantWritable(t, "/mnt/lib/other", false)
+	wantWritable(t, "/mnt/lib", false)
+}
+
+// The same under the locked mount flags of an unprivileged container.
+func TestServiceDirUnderStrictLocked(t *testing.T) {
+	needMnt(t)
+	if !inMountNS(t, serviceDirFixture, true) {
+		return
+	}
+	err := applySandbox(sandboxSpec{
+		protectSystem: "strict",
+		serviceDirs:   []serviceDir{{"/mnt/lib/foo", 1}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantWritable(t, "/mnt/lib/foo", true)
+	wantWritable(t, "/mnt/lib/other", false)
+}
+
+// A symlink in the service's own part of the path is refused, also
+// where its directory is root's: it may be a root service's own. One in
+// the base, which is the system's, is followed.
+func TestServiceDirSymlinkBelowBaseRefused(t *testing.T) {
+	needMnt(t)
+	if !inMountNS(t, serviceDirFixture+`
+ln -s /mnt/elsewhere /mnt/lib/foo/sub
+ln -s /mnt/lib /mnt/liblink`, false) {
+		return
+	}
+	for _, d := range []serviceDir{{"/mnt/lib/foo/sub/x", 2}, {"/mnt/lib/foo/sub", 2}} {
+		_, err := bindServiceDirs([]serviceDir{d})
+		if err == nil || !strings.Contains(err.Error(), "symbolic link") {
+			t.Errorf("%v: %v; want a symbolic link refused", d, err)
+		}
+	}
+	if _, err := bindServiceDirs([]serviceDir{{"/mnt/lib/missing", 1}}); err == nil {
+		t.Error("a missing service directory was not refused")
+	}
+	got, err := bindServiceDirs([]serviceDir{{"/mnt/liblink/foo", 1}})
+	if err != nil {
+		t.Fatalf("symlink in the base: %v", err)
+	}
+	if got[0].real != "/mnt/lib/foo" {
+		t.Errorf("resolved to %s", got[0].real)
+	}
+}
+
+// The bind is of the directory that was opened and checked, and lands
+// where that directory is: swapping the path for a symlink after the
+// check does not move the bind to the symlink's target.
+func TestServiceDirBoundByDescriptor(t *testing.T) {
+	needMnt(t)
+	if !inMountNS(t, serviceDirFixture, false) {
+		return
+	}
+	serviceDirOpened = func(serviceDir) {
+		if err := os.Rename("/mnt/lib/foo", "/mnt/lib/moved"); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink("/mnt/elsewhere", "/mnt/lib/foo"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	defer func() { serviceDirOpened = func(serviceDir) {} }()
+	if _, err := bindServiceDirs([]serviceDir{{"/mnt/lib/foo", 1}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mountTree("/mnt/elsewhere"); err == nil {
+		t.Error("the bind went to the symlink's target")
+	}
+	if _, err := mountTree("/mnt/lib/moved"); err != nil {
+		t.Errorf("the directory opened is no mount point: %v", err)
+	}
+}
+
+// An admin's read-only-paths and inaccessible-paths win over the
+// service directory as systemd lets them: one on the same path or below
+// it, or an inaccessible one above it; a read-only path above it leaves
+// the directory a writable hole, the deeper path winning.
+func TestServiceDirAdminPathsWin(t *testing.T) {
+	needMnt(t)
+	if !inMountNS(t, serviceDirFixture+`
+mkdir -p /mnt/lib/bar/sub /mnt/lib/baz /mnt/hid/den`, false) {
+		return
+	}
+	err := applySandbox(sandboxSpec{
+		protectSystem: "strict",
+		serviceDirs: []serviceDir{{"/mnt/lib/foo", 1}, {"/mnt/lib/bar", 1}, {"/mnt/lib/baz", 1},
+			{"/mnt/hid/den", 1}},
+		readOnlyPaths:     []string{"/mnt/lib", "/mnt/lib/bar/sub", "/mnt/lib/baz"},
+		inaccessiblePaths: []string{"/mnt/hid"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantWritable(t, "/mnt/lib/foo", true)
+	wantWritable(t, "/mnt/lib/bar", true)
+	wantWritable(t, "/mnt/lib/bar/sub", false)
+	wantWritable(t, "/mnt/lib/baz", false)
+	if _, err := os.Stat("/mnt/hid/den"); err == nil {
+		t.Error("/mnt/hid/den visible under inaccessible /mnt/hid")
+	}
+}
+
+// A mount above a service directory that hides it fails the start: the
+// service would run without the directory it was given.
+func TestServiceDirHiddenRefused(t *testing.T) {
+	needMnt(t)
+	if !inMountNS(t, serviceDirFixture, false) {
+		return
+	}
+	err := applySandbox(sandboxSpec{
+		protectSystem:       "strict",
+		serviceDirs:         []serviceDir{{"/mnt/lib/foo", 1}},
+		temporaryFilesystem: []string{"/mnt/lib"},
+	})
+	if err == nil || !strings.Contains(err.Error(), "/mnt/lib/foo") {
+		t.Fatalf("err = %v; want the hidden service directory refused", err)
+	}
+}
+
+// A bind on the service directory's own path is the admin's choice for
+// that path and is not refused.
+func TestServiceDirSamePathBindKept(t *testing.T) {
+	needMnt(t)
+	if !inMountNS(t, serviceDirFixture, false) {
+		return
+	}
+	err := applySandbox(sandboxSpec{
+		protectSystem: "strict",
+		serviceDirs:   []serviceDir{{"/mnt/lib/foo", 1}},
+		bindROPaths:   []string{"/mnt/elsewhere:/mnt/lib/foo"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat("/mnt/lib/foo/x"); err != nil {
+		t.Errorf("the bind on the same path is not what the service sees: %v", err)
+	}
+	wantWritable(t, "/mnt/lib/foo", false)
+}
+
+func TestParseServiceDirs(t *testing.T) {
+	got, err := parseServiceDirs([]string{"1:/var/lib/foo", "2:/var/lib/a:b/c"})
+	if err != nil || len(got) != 2 || got[1] != (serviceDir{"/var/lib/a:b/c", 2}) {
+		t.Fatalf("got %v, %v", got, err)
+	}
+	for _, bad := range []string{"/var/lib/foo", "0:/var/lib/foo", "x:/a", "1:rel", "4:/a/b"} {
+		if _, err := parseServiceDirs([]string{bad}); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+}
+
+// A service directory that cannot be bound fails the start rather than
+// leaving the service under protect-system without it.
+func TestServiceDirBindFailureRefused(t *testing.T) {
+	needMnt(t)
+	if !inMountNS(t, serviceDirFixture+`
+mkdir /mnt/lib/u
+mount -t tmpfs tmpfs /mnt/lib/u
+mount --make-unbindable /mnt/lib/u`, false) {
+		return
+	}
+	if _, err := bindServiceDirs([]serviceDir{{"/mnt/lib/u", 1}}); err == nil || !strings.Contains(err.Error(), "bind") {
+		t.Fatalf("err = %v; want the failed bind refused", err)
+	}
+}

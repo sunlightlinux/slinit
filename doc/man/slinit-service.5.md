@@ -1585,7 +1585,18 @@ before exec'ing the service. The host filesystem is untouched.
     */run*). Under any level the service's own **runtime-directory**,
     **state-directory**, **cache-directory** and **logs-directory** stay
     writable, as systemd keeps them; **configuration-directory** does
-    not. Every
+    not. **slinit-runner** makes each of them a mount point
+    of its own before anything is made read-only, opening it by
+    descriptor and following no symbolic link below its root (*/var/lib*
+    and the others; a link in the root itself, such as a */var/log* on
+    another disk, is followed): a link there fails the start, so a link the
+    service left in its own directory cannot make another path writable
+    at its next start. The mounts
+    below such a directory keep the host's flags; a **read-only-paths**
+    entry on the directory or below it, and an **inaccessible-paths**
+    entry on it or above it, still win, as in systemd; a
+    **temporary-filesystem** or **bind-paths** mount above it that hides
+    it fails the start. Every
     mount below a read-only path is remounted read-only too (until
     4.0.3, only the mount at the path was, so separate filesystems below
     it stayed writable). *no* (default) disables the remount.

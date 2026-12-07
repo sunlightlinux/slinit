@@ -105,7 +105,7 @@ mkdir /run/user/1000
 mount -t tmpfs tmpfs /run/user/1000`, false) {
 		return
 	}
-	if err := applyProtectHome("read-only"); err != nil {
+	if err := applyProtectHome("read-only", nil); err != nil {
 		t.Fatal(err)
 	}
 	for _, p := range []string{"/home", "/home/alice", "/run/user", "/run/user/1000"} {
