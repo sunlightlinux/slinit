@@ -162,6 +162,27 @@ func TestFnmatchCasefold(t *testing.T) {
 		{"ünïcode", "ÜNÏCODE", true},
 		{"?", "é", true},
 		{"a?", "a", false},
+		// Measured against glibc's fnmatch(FNM_CASEFOLD) in C.UTF-8:
+		{`a\`, `a\`, false}, // a trailing backslash matches nothing
+		{`\`, `\`, false},
+		{"[[:bogus:]]", "a", false}, // an unknown class fails the pattern
+		{"[[:bogus:]]*", "abc", false},
+		{"[[:bogus:]a]", "a", false},
+		{"[[:upper:]]", "a", false}, // classes see the rune unfolded
+		{"[[:upper:]]", "A", true},
+		{"[[:lower:]]", "A", false},
+		{"[[:lower:]]", "a", true},
+		{"[Z-a]", "_", false}, // range ends fold: z-a is empty
+		{"[Z-a]", "z", false},
+		{"[Z-a]", "Z", false},
+		{"[a-c]", "B", true},
+		{"[A-C]", "b", true},
+		{"[!a-c]", "B", false},
+		{"[ab", "[ab", true},
+		{"a[", "a[", true},
+		{"[a-]", "-", true},
+		{`[\]]`, "]", true},
+		{"[[:alpha:]]", "é", true},
 	} {
 		if got := fnmatchFold(c.pat, c.s); got != c.want {
 			t.Errorf("fnmatchFold(%q, %q) = %v", c.pat, c.s, got)

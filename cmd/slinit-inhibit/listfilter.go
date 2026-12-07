@@ -79,16 +79,31 @@ func splitWords(s string) []string {
 	return w
 }
 
-// fnmatchFold is fnmatch(pattern, s, FNM_CASEFOLD): '*' and '?' match
-// any character, '/' and a leading '.' included (no FNM_PATHNAME or
-// FNM_PERIOD); [...] with '!' or '^' negation, ranges and the POSIX
-// classes; a backslash quotes the next character; a '[' with no closing
-// ']' is a plain '['. Case is folded with Unicode's simple folding.
+// fnmatchFold is fnmatch(pattern, s, FNM_CASEFOLD) as glibc does it,
+// measured in C.UTF-8: '*' and '?' match any character, '/' and a
+// leading '.' included (no FNM_PATHNAME or FNM_PERIOD); [...] with '!'
+// or '^' negation, ranges and the POSIX classes; a backslash quotes the
+// next character; a '[' with no closing ']' is a plain '['. Case is
+// folded to lower case on both sides, range ends included (so [Z-a] is
+// z-a, empty), but a class tests the character as it is ([[:upper:]]
+// does not match "a"). A trailing backslash or an unknown class makes
+// the pattern match nothing.
 func fnmatchFold(pattern, s string) bool {
-	return matchRunes([]rune(pattern), []rune(s))
+	m, bad := matchRunes([]rune(pattern), []rune(s))
+	return m && !bad
 }
 
-func matchRunes(p, s []rune) bool {
+func matchRunes(p, s []rune) (matched, bad bool) {
+	if len(p) > 0 && p[len(p)-1] == '\\' {
+		// Trailing, unless it is itself quoted.
+		n := 0
+		for i := len(p) - 1; i >= 0 && p[i] == '\\'; i-- {
+			n++
+		}
+		if n%2 == 1 {
+			return false, true
+		}
+	}
 	// Backtracking over the last '*' only: linear enough for a lock's
 	// reason and a pattern from the command line.
 	pi, si := 0, 0
@@ -105,7 +120,11 @@ func matchRunes(p, s []rune) bool {
 				si++
 				continue
 			case '[':
-				if ok, n, valid := matchBracket(p[pi:], s[si]); valid {
+				ok, n, valid, badClass := matchBracket(p[pi:], s[si])
+				if badClass {
+					return false, true
+				}
+				if valid {
 					if ok {
 						pi += n
 						si++
@@ -117,16 +136,8 @@ func matchRunes(p, s []rune) bool {
 					continue
 				}
 			case '\\':
-				if pi+1 < len(p) {
-					if foldEq(p[pi+1], s[si]) {
-						pi += 2
-						si++
-						continue
-					}
-					break
-				}
-				if foldEq('\\', s[si]) {
-					pi++
+				if foldEq(p[pi+1], s[si]) {
+					pi += 2
 					si++
 					continue
 				}
@@ -139,7 +150,7 @@ func matchRunes(p, s []rune) bool {
 			}
 		}
 		if starP < 0 {
-			return false
+			return false, false
 		}
 		starS++
 		pi, si = starP+1, starS
@@ -147,23 +158,24 @@ func matchRunes(p, s []rune) bool {
 	for pi < len(p) && p[pi] == '*' {
 		pi++
 	}
-	return pi == len(p)
+	return pi == len(p), false
 }
 
 func foldEq(a, b rune) bool {
-	return a == b || unicode.ToLower(a) == unicode.ToLower(b) || unicode.ToUpper(a) == unicode.ToUpper(b)
+	return unicode.ToLower(a) == unicode.ToLower(b)
 }
 
 // matchBracket matches c against the bracket expression p starts with.
-// n is its length; valid is false when there is no closing ']'.
-func matchBracket(p []rune, c rune) (ok bool, n int, valid bool) {
+// n is its length; valid is false when there is no closing ']'; bad
+// reports an unknown class.
+func matchBracket(p []rune, c rune) (ok bool, n int, valid, bad bool) {
 	i := 1
 	neg := false
 	if i < len(p) && (p[i] == '!' || p[i] == '^') {
 		neg = true
 		i++
 	}
-	lc, uc := unicode.ToLower(c), unicode.ToUpper(c)
+	lc := unicode.ToLower(c)
 	matched := false
 	first := true
 	for i < len(p) {
@@ -171,7 +183,7 @@ func matchBracket(p []rune, c rune) (ok bool, n int, valid bool) {
 			if neg {
 				matched = !matched
 			}
-			return matched, i + 1, true
+			return matched, i + 1, true, false
 		}
 		first = false
 		if p[i] == '[' && i+1 < len(p) && p[i+1] == ':' {
@@ -183,7 +195,11 @@ func matchBracket(p []rune, c rune) (ok bool, n int, valid bool) {
 				}
 			}
 			if end >= 0 {
-				if inClass(string(p[i+2:end]), c) {
+				in, known := inClass(string(p[i+2:end]), c)
+				if !known {
+					return false, 0, false, true
+				}
+				if in {
 					matched = true
 				}
 				i = end + 2
@@ -205,39 +221,41 @@ func matchBracket(p []rune, c rune) (ok bool, n int, valid bool) {
 			}
 			i += 2
 		}
-		for _, x := range []rune{c, lc, uc} {
-			if lo <= x && x <= hi {
-				matched = true
-			}
+		if unicode.ToLower(lo) <= lc && lc <= unicode.ToLower(hi) {
+			matched = true
 		}
 	}
-	return false, 0, false
+	return false, 0, false, false
 }
 
-func inClass(name string, c rune) bool {
+// inClass tests c, unfolded, against a POSIX class; known is false for
+// a name that is not one.
+func inClass(name string, c rune) (in, known bool) {
 	switch name {
 	case "alpha":
-		return unicode.IsLetter(c)
+		return unicode.IsLetter(c), true
 	case "digit":
-		return c >= '0' && c <= '9'
+		return c >= '0' && c <= '9', true
 	case "alnum":
-		return unicode.IsLetter(c) || unicode.IsDigit(c)
-	case "upper", "lower":
-		return unicode.IsLetter(c) // case is folded
+		return unicode.IsLetter(c) || unicode.IsDigit(c), true
+	case "upper":
+		return unicode.IsUpper(c), true
+	case "lower":
+		return unicode.IsLower(c), true
 	case "space":
-		return unicode.IsSpace(c)
+		return unicode.IsSpace(c), true
 	case "blank":
-		return c == ' ' || c == '\t'
+		return c == ' ' || c == '\t', true
 	case "punct":
-		return unicode.IsPunct(c) || unicode.IsSymbol(c)
+		return unicode.IsPunct(c) || unicode.IsSymbol(c), true
 	case "xdigit":
-		return strings.ContainsRune("0123456789abcdefABCDEF", c)
+		return strings.ContainsRune("0123456789abcdefABCDEF", c), true
 	case "print":
-		return unicode.IsPrint(c)
+		return unicode.IsPrint(c), true
 	case "graph":
-		return unicode.IsGraphic(c) && !unicode.IsSpace(c)
+		return unicode.IsGraphic(c) && !unicode.IsSpace(c), true
 	case "cntrl":
-		return unicode.IsControl(c)
+		return unicode.IsControl(c), true
 	}
-	return false
+	return false, false
 }

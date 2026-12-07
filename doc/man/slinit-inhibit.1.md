@@ -77,7 +77,10 @@ argument and every one after it are *COMMAND*.
     every colon-separated word given (*sleep* does not match a
     *handle-sleep-key*, nor *shut* a *shutdown*); **--who** and
     **--mode** must be equal; **--why** is a shell pattern (*\**, *?*,
-    *[...]*) matched against the whole reason, case ignored. Only the
+    *[...]*) matched against the whole reason, case ignored, as glibc's
+    **fnmatch**(3) with *FNM_CASEFOLD* matches it (range ends fold too;
+    a class such as *[[:upper:]]* does not; a trailing backslash or an
+    unknown class matches nothing). Only the
     options given filter; their defaults for taking a lock do not. The
     count and **--json** cover the rows left. Since 4.15.0 the table
     writes control characters, tab and newline among them, and bytes
