@@ -260,69 +260,6 @@ verified with `git tag -v`.
   have used; it now reads as the form, and `unix:` with a path is a load
   error that says to use `@name` or a plain path. `slinit-check` still
   checks the directory of a path holding a colon.
-- **`socket-listen` opens netlink sockets and special files, and the
-  converter carries them** (since 4.15.0). `ListenNetlink=` (udevd's
-  `kobject-uevent 1`) and `ListenSpecial=` (systemd-rfkill's
-  `/dev/rfkill`) were left out with a warning, so the daemon was started
-  without the descriptor it expects as `LISTEN_FDS`. `netlink:FAMILY
-  [GROUP]` opens a raw netlink socket of one of systemd's family names
-  (or a number) bound to the multicast group, with `SO_REUSEADDR` and the
-  socket options as systemd applies them (`socket-pass-packet-info` is
-  `NETLINK_PKTINFO` there). `special:PATH` opens a regular file or
-  character device read-only, `special-rw:PATH` read-write (what
-  `Writable=yes` asks), non-blocking and without following a symlink in
-  the last component, refused unless the descriptor opened is one of the
-  two kinds, as systemd's `special_address_create` checks; a relative
-  path, or one with a `..` component, is a load error. The converter
-  simplifies `ListenSpecial=` and `ListenFIFO=` paths as systemd's
-  `path_simplify_and_warn` does and leaves out one with `..` with a
-  warning (a `ListenFIFO=/run/f/` was carried with its slash, and failed
-  to open); a native `fifo:` with `..` still loads, and `slinit-check`
-  warns about it. Neither accepts, so `socket-accept` refuses them.
-  Under `socket-activation = on-demand` a regular file, always readable,
-  launches the process once and is not watched while it runs, as systemd
-  stops watching a socket while its service runs; when the launch limit is
-  reached with processes that exited 0 without reading it, the service
-  fails, as systemd's socket does (trigger-limit-hit), rather than being
-  launched 10 times a second for ever. Compat: a
-  `socket-listen` starting `netlink:`, `special:` or `special-rw:` was a
-  relative Unix socket path before, which nothing is known to have used.
-  `slinitctl list-sockets` names the kinds Netlink and Special; `slinitctl
-  show` lists a netlink listener in `SocketPaths=` as
-  `netlink:FAMILY:GROUP`, one word like every other listener.
-- **`soft-reboot` and `kexec` as `failure-action`, `success-action`,
-  `start-limit-action` and `job-timeout-action` values** (since 4.15.0).
-  They ask for what `slinitctl shutdown softreboot` and `slinitctl
-  shutdown kexec` ask for, through the same path the `reboot` action
-  takes, so a soft-reboot keeps its snapshot of service intents and a
-  kexec with no kernel loaded reboots, as the verbs do. The converter
-  used to warn that slinit had no such action and drop `SuccessAction=`
-  (systemd-soft-reboot.service, systemd-kexec.service) and
-  `FailureAction=`/`StartLimitAction=`/`JobTimeoutAction=`, or, in the
-  `[Service]` section, write a full reboot; it now writes the action, and
-  `soft-reboot-force` and `kexec-force` become the orderly action with
-  the note `reboot-force` always had, since slinit's actions all stop the
-  services first. A user instance leaves the two out with a warning at
-  load, as systemd's user manager ignores every action but exit. No
-  existing value changes meaning.
-- **`slinit-systemd-convert` converts an `Accept=yes` socket with its
-  template** (since 4.15.0). Given `foo@.service` or `foo.socket` (or
-  both) where `foo.socket` has `Accept=yes` and the template is in the
-  unit directories, beside it or among the inputs, it writes the service
-  `foo` the loader already made of that pair: the template's command
-  under `socket-accept` on the socket's listeners, with
-  `MaxConnections=`/`MaxConnectionsPerSource=`. A template used to be
-  refused ("instantiate first") and a socket ("only .service"), so
-  `sshd.socket` + `sshd@.service` (`sshd -i` on stdin and stdout) could
-  not be converted at all. Where there is a `foo.service` (installed and
-  not masked, or converted in the same run) it is the service `foo`, as
-  in systemd and the loader: it keeps the name and its warning, and the
-  socket or template given is refused as before, with a note naming it,
-  rather than written over `foo`. A template without
-  `StandardInput=socket` is now warned about, here and when the loader
-  reads the pair: systemd also passes the connection as fd 3
-  (`LISTEN_FDS=1`), and `slinit-inetd` only on stdio.
-
 - **`slinit-inhibit --list --json=pretty|short|off`**, as
   `systemd-inhibit --json`: the locks as a JSON array keyed by the column
   names, uid and pid as numbers, no legend; no locks print nothing, as
@@ -393,6 +330,69 @@ verified with `git tag -v`.
   by default, slinit-loginctl none, so a script reading today's output
   does not get extra lines. Root's own lines cannot be selected (a uid of 0
   is not recorded), and only root may query the system journal.
+- **`socket-listen` opens netlink sockets and special files, and the
+  converter carries them** (since 4.15.0). `ListenNetlink=` (udevd's
+  `kobject-uevent 1`) and `ListenSpecial=` (systemd-rfkill's
+  `/dev/rfkill`) were left out with a warning, so the daemon was started
+  without the descriptor it expects as `LISTEN_FDS`. `netlink:FAMILY
+  [GROUP]` opens a raw netlink socket of one of systemd's family names
+  (or a number) bound to the multicast group, with `SO_REUSEADDR` and the
+  socket options as systemd applies them (`socket-pass-packet-info` is
+  `NETLINK_PKTINFO` there). `special:PATH` opens a regular file or
+  character device read-only, `special-rw:PATH` read-write (what
+  `Writable=yes` asks), non-blocking and without following a symlink in
+  the last component, refused unless the descriptor opened is one of the
+  two kinds, as systemd's `special_address_create` checks; a relative
+  path, or one with a `..` component, is a load error. The converter
+  simplifies `ListenSpecial=` and `ListenFIFO=` paths as systemd's
+  `path_simplify_and_warn` does and leaves out one with `..` with a
+  warning (a `ListenFIFO=/run/f/` was carried with its slash, and failed
+  to open); a native `fifo:` with `..` still loads, and `slinit-check`
+  warns about it. Neither accepts, so `socket-accept` refuses them.
+  Under `socket-activation = on-demand` a regular file, always readable,
+  launches the process once and is not watched while it runs, as systemd
+  stops watching a socket while its service runs; when the launch limit is
+  reached with processes that exited 0 without reading it, the service
+  fails, as systemd's socket does (trigger-limit-hit), rather than being
+  launched 10 times a second for ever. Compat: a
+  `socket-listen` starting `netlink:`, `special:` or `special-rw:` was a
+  relative Unix socket path before, which nothing is known to have used.
+  `slinitctl list-sockets` names the kinds Netlink and Special; `slinitctl
+  show` lists a netlink listener in `SocketPaths=` as
+  `netlink:FAMILY:GROUP`, one word like every other listener.
+- **`soft-reboot` and `kexec` as `failure-action`, `success-action`,
+  `start-limit-action` and `job-timeout-action` values** (since 4.15.0).
+  They ask for what `slinitctl shutdown softreboot` and `slinitctl
+  shutdown kexec` ask for, through the same path the `reboot` action
+  takes, so a soft-reboot keeps its snapshot of service intents and a
+  kexec with no kernel loaded reboots, as the verbs do. The converter
+  used to warn that slinit had no such action and drop `SuccessAction=`
+  (systemd-soft-reboot.service, systemd-kexec.service) and
+  `FailureAction=`/`StartLimitAction=`/`JobTimeoutAction=`, or, in the
+  `[Service]` section, write a full reboot; it now writes the action, and
+  `soft-reboot-force` and `kexec-force` become the orderly action with
+  the note `reboot-force` always had, since slinit's actions all stop the
+  services first. A user instance leaves the two out with a warning at
+  load, as systemd's user manager ignores every action but exit. No
+  existing value changes meaning.
+- **`slinit-systemd-convert` converts an `Accept=yes` socket with its
+  template** (since 4.15.0). Given `foo@.service` or `foo.socket` (or
+  both) where `foo.socket` has `Accept=yes` and the template is in the
+  unit directories, beside it or among the inputs, it writes the service
+  `foo` the loader already made of that pair: the template's command
+  under `socket-accept` on the socket's listeners, with
+  `MaxConnections=`/`MaxConnectionsPerSource=`. A template used to be
+  refused ("instantiate first") and a socket ("only .service"), so
+  `sshd.socket` + `sshd@.service` (`sshd -i` on stdin and stdout) could
+  not be converted at all. Where there is a `foo.service` (installed and
+  not masked, or converted in the same run) it is the service `foo`, as
+  in systemd and the loader: it keeps the name and its warning, and the
+  socket or template given is refused as before, with a note naming it,
+  rather than written over `foo`. A template without
+  `StandardInput=socket` is now warned about, here and when the loader
+  reads the pair: systemd also passes the connection as fd 3
+  (`LISTEN_FDS=1`), and `slinit-inetd` only on stdio.
+
 
 ### Changed
 - **An option a slinitctl command does not take is a usage error.**
