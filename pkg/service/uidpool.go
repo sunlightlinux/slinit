@@ -27,6 +27,10 @@ type UIDPool struct {
 	max   uint32
 	inUse map[uint32]string // uid → service name (for diagnostics)
 	last  map[string]uint32 // service name → the UID it held last
+	// reserved UIDs stay in inUse after their service stopped: its
+	// directories could not be closed, and the UID must not reach
+	// another service. Only the same name gets one back (Allocate).
+	reserved map[uint32]bool
 }
 
 // NewUIDPool creates an allocator covering [min, max] inclusive.
@@ -39,7 +43,7 @@ func NewUIDPool(min, max uint32) *UIDPool {
 	if max < min {
 		min, max = max, min
 	}
-	return &UIDPool{min: min, max: max, inUse: map[uint32]string{}, last: map[string]uint32{}}
+	return &UIDPool{min: min, max: max, inUse: map[uint32]string{}, last: map[string]uint32{}, reserved: map[uint32]bool{}}
 }
 
 // Allocate returns a free UID for owner, recording it as in use. It
@@ -63,6 +67,10 @@ func (p *UIDPool) Allocate(owner string) (uint32, error) {
 		p.inUse[uid] = owner
 		p.last[owner] = uid
 		return true
+	}
+	if uid, ok := p.last[owner]; ok && p.reserved[uid] && p.inUse[uid] == owner {
+		delete(p.reserved, uid)
+		return uid, nil
 	}
 	if uid, ok := p.last[owner]; ok && try(uid) {
 		return uid, nil
@@ -91,6 +99,29 @@ func (p *UIDPool) Release(uid uint32) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	delete(p.inUse, uid)
+	delete(p.reserved, uid)
+}
+
+// Reserve keeps uid allocated to its owner after the owner stopped: no
+// other service gets it, the owner's next Allocate does. Release ends
+// the reservation.
+func (p *UIDPool) Reserve(uid uint32) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if _, ok := p.inUse[uid]; ok {
+		p.reserved[uid] = true
+	}
+}
+
+// ReservedFor returns the UID reserved for owner, if any.
+func (p *UIDPool) ReservedFor(owner string) (uint32, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	uid, ok := p.last[owner]
+	if !ok || !p.reserved[uid] || p.inUse[uid] != owner {
+		return 0, false
+	}
+	return uid, true
 }
 
 // InUse reports whether the given UID is currently allocated.

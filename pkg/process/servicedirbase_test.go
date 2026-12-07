@@ -39,7 +39,7 @@ func belowBaseFixture(t *testing.T) (base, victim string) {
 func TestEnsureServiceDirRefusesSymlinkBelowBase(t *testing.T) {
 	base, victim := belowBaseFixture(t)
 	for _, name := range []string{"foo/sub/x", "foo/sub/newdir"} {
-		err := ensureServiceDirs([]ServiceDir{{Path: filepath.Join(base, name), Base: base, Mode: 0o777}}, 0, 0, false)
+		err := ensureServiceDirs([]ServiceDir{{Path: filepath.Join(base, name), Base: base, Mode: 0o777}}, 0, 0, nil)
 		if err == nil || !strings.Contains(err.Error(), "symbolic link") {
 			t.Errorf("%s: err = %v; want a symbolic-link refusal", name, err)
 		}
@@ -55,7 +55,7 @@ func TestEnsureServiceDirRefusesSymlinkBelowBase(t *testing.T) {
 	if err := os.Symlink(base, link); err != nil {
 		t.Fatal(err)
 	}
-	if err := ensureServiceDirs([]ServiceDir{{Path: filepath.Join(link, "foo", "y"), Base: link, Mode: 0o750}}, 0, 0, false); err != nil {
+	if err := ensureServiceDirs([]ServiceDir{{Path: filepath.Join(link, "foo", "y"), Base: link, Mode: 0o750}}, 0, 0, nil); err != nil {
 		t.Errorf("symlink in the base: %v", err)
 	}
 }
@@ -138,7 +138,7 @@ func adminLinkFixture(t *testing.T) (base, target string) {
 func TestServiceDirAdminLinkInBaseFollowed(t *testing.T) {
 	base, target := adminLinkFixture(t)
 	d := ServiceDir{Path: filepath.Join(base, "foo", "bar"), Base: base, Mode: 0o750}
-	if err := ensureServiceDirs([]ServiceDir{d}, 0, 0, false); err != nil {
+	if err := ensureServiceDirs([]ServiceDir{d}, 0, 0, nil); err != nil {
 		t.Fatalf("create through the admin link: %v", err)
 	}
 	if fi, err := os.Stat(filepath.Join(target, "bar")); err != nil || fi.Mode().Perm() != 0o750 {
@@ -166,7 +166,7 @@ func TestServiceDirAdminLinkInBaseFollowed(t *testing.T) {
 func TestServiceDirLinkInBaseRefused(t *testing.T) {
 	base, target := adminLinkFixture(t)
 	leaf := ServiceDir{Path: filepath.Join(base, "foo"), Base: base, Mode: 0o777}
-	if err := ensureServiceDirs([]ServiceDir{leaf}, 0, 0, false); err == nil || !strings.Contains(err.Error(), "symbolic link") {
+	if err := ensureServiceDirs([]ServiceDir{leaf}, 0, 0, nil); err == nil || !strings.Contains(err.Error(), "symbolic link") {
 		t.Errorf("leaf link: %v; want refused", err)
 	}
 	if fi, _ := os.Stat(target); fi.Mode().Perm() != 0o755 {
@@ -176,7 +176,7 @@ func TestServiceDirLinkInBaseRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	d := ServiceDir{Path: filepath.Join(base, "foo", "bar"), Base: base, Mode: 0o750}
-	if err := ensureServiceDirs([]ServiceDir{d}, 0, 0, false); err == nil || !strings.Contains(err.Error(), "symbolic link") {
+	if err := ensureServiceDirs([]ServiceDir{d}, 0, 0, nil); err == nil || !strings.Contains(err.Error(), "symbolic link") {
 		t.Errorf("link in a base others can write: %v; want refused", err)
 	}
 	if _, err := os.Stat(filepath.Join(target, "bar")); err == nil {

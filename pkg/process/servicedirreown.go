@@ -2,6 +2,7 @@ package process
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -32,13 +33,38 @@ func lockedForGID(st *unix.Stat_t, gid uint32) bool {
 	return st.Uid == 0 && st.Gid == gid && st.Mode&0o077 == 0
 }
 
-// reownTree re-owns everything below the directory open at fd to
-// uid:gid, and drops what an owner change must not carry over: the
+// UIDRange is the dynamic-user pool's inclusive UID range: a file owned
+// by a UID in it was left by a dynamic service, and is the service's to
+// take over when its directory is re-owned.
+type UIDRange struct{ Min, Max uint32 }
+
+func (r UIDRange) has(uid uint32) bool { return uid >= r.Min && uid <= r.Max }
+
+// maxReownDepth bounds how deep reownTree descends. Each level holds one
+// descriptor in PID 1; a tree deeper than this (far beyond what a
+// PATH_MAX-long path allows with ordinary names) fails the start rather
+// than run PID 1 out of descriptors.
+const maxReownDepth = 512
+
+// reownBatch is how many names reownTree reads from a directory at a
+// time, so one huge directory is not loaded into PID 1's memory whole.
+const reownBatch = 4096
+
+// reownTree re-owns what is below the directory open at fd to uid:gid,
+// and drops what an owner change must not carry over: the
 // setuid/setgid bits (systemd masks the mode with 01777 for a dynamic
 // user) and POSIX ACLs (an ACL naming the old UID would keep granting
-// it access). The directory itself is left to the caller, which
-// re-owns it last: a walk that fails leaves it with the old owner, and
-// the next start walks again.
+// it access). The directory itself is left to the caller, which closes
+// it (root:root 0700) before the walk and gives it its owner last: an
+// interrupted walk leaves it closed and unmarked, and the next start
+// walks again.
+//
+// Only an entry the service may take over is re-owned: one owned by
+// prev (the directory's owner before this start; 0 when unknown, as
+// after an interrupted walk), by uid already, or by a UID of the
+// dynamic pool. Anything else (a file of root's or of a login user,
+// renamed or hard-linked in) is left as it is, and directories are
+// still descended into whoever owns them. systemd re-owns everything.
 //
 // Nothing is followed. Every entry is pinned with O_PATH|O_NOFOLLOW
 // before it is looked at, a symlink is re-owned as a link, and a
@@ -46,49 +72,64 @@ func lockedForGID(st *unix.Stat_t, gid uint32) bool {
 // process still running as the old UID cannot redirect the walk out of
 // the tree. Mount points inside the tree are crossed, as systemd does:
 // only root mounts there, and a read-only one fails the start.
-//
-// A file with more than one link may be another's inode, hard-linked
-// in (fs.protected_hardlinks lets a user link a file it can read and
-// write, which includes a world-writable file of root's). Re-owning it
-// would hand that inode to the service; systemd does. Here it is
-// re-owned only when the directory's previous owner owned it (or it is
-// already uid's: a second link to a file this walk re-owned), and the
-// start fails otherwise.
-func reownTree(fd int, path string, uid, gid uint32) error {
-	var st unix.Stat_t
-	if err := unix.Fstat(fd, &st); err != nil {
+func reownTree(fd int, path string, prev, uid, gid uint32, pool UIDRange) error {
+	dfd, err := unix.Openat(fd, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
 		return fmt.Errorf("%s: %w", path, err)
 	}
-	prev := st.Uid
-	if prev == 0 {
-		prev = st.Gid // closed at stop: the GID is the UID it had
-	}
-	if err := reownEntries(fd, path, prev, uid, gid); err != nil {
+	w := reownWalk{prev: prev, uid: uid, gid: gid, pool: pool}
+	if err := w.dir(dfd, path, nil, 0); err != nil {
 		return err
 	}
 	return dropACLs(func(name string) error { return unix.Fremovexattr(fd, name) }, path)
 }
 
-func reownEntries(fd int, path string, prev, uid, gid uint32) error {
-	dfd, err := unix.Openat(fd, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
-	if err != nil {
-		return fmt.Errorf("%s: %w", path, err)
-	}
-	dir := os.NewFile(uintptr(dfd), path)
-	names, err := dir.Readdirnames(-1)
-	dir.Close()
-	if err != nil {
-		return fmt.Errorf("%s: %w", path, err)
-	}
-	for _, n := range names {
-		if err := reownEntry(fd, n, filepath.Join(path, n), prev, uid, gid); err != nil {
-			return err
-		}
-	}
-	return nil
+type reownWalk struct {
+	prev, uid, gid uint32
+	pool           UIDRange
 }
 
-func reownEntry(dirfd int, name, path string, prev, uid, gid uint32) error {
+// takes reports whether an entry owned by owner is the service's to
+// re-own.
+func (w *reownWalk) takes(owner uint32) bool {
+	return owner == w.uid || (w.prev != 0 && owner == w.prev) || w.pool.has(owner)
+}
+
+// dir re-owns the entries of the directory open at dfd (which it
+// closes), then, when st is not nil, the directory itself.
+func (w *reownWalk) dir(dfd int, path string, st *unix.Stat_t, depth int) error {
+	f := os.NewFile(uintptr(dfd), path)
+	defer f.Close()
+	fd := int(f.Fd())
+	for {
+		names, err := f.Readdirnames(reownBatch)
+		for _, n := range names {
+			if err := w.entry(fd, n, filepath.Join(path, n), depth+1); err != nil {
+				return err
+			}
+		}
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("%s: %w", path, err)
+		}
+	}
+	if st == nil || !w.takes(st.Uid) {
+		return nil
+	}
+	if err := unix.Fchown(fd, int(w.uid), int(w.gid)); err != nil {
+		return fmt.Errorf("%s: chown: %w", path, err)
+	}
+	if st.Mode&0o6000 != 0 {
+		if err := unix.Fchmod(fd, st.Mode&0o1777); err != nil {
+			return fmt.Errorf("%s: chmod: %w", path, err)
+		}
+	}
+	return dropACLs(func(n string) error { return unix.Fremovexattr(fd, n) }, path)
+}
+
+func (w *reownWalk) entry(dirfd int, name, path string, depth int) error {
 	pfd, err := unix.Openat(dirfd, name, unix.O_PATH|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err == unix.ENOENT {
 		return nil // removed since the directory was read
@@ -96,44 +137,34 @@ func reownEntry(dirfd int, name, path string, prev, uid, gid uint32) error {
 	if err != nil {
 		return fmt.Errorf("%s: %w", path, err)
 	}
-	defer unix.Close(pfd)
 	var st unix.Stat_t
 	if err := unix.Fstat(pfd, &st); err != nil {
+		unix.Close(pfd)
 		return fmt.Errorf("%s: %w", path, err)
 	}
-	switch st.Mode & unix.S_IFMT {
-	case unix.S_IFLNK:
-		// The link itself, as lchown(2) would: AT_EMPTY_PATH on an
-		// O_PATH|O_NOFOLLOW descriptor never reaches the target.
-		if err := unix.Fchownat(pfd, "", int(uid), int(gid), unix.AT_EMPTY_PATH); err != nil {
-			return fmt.Errorf("%s: chown: %w", path, err)
+	if st.Mode&unix.S_IFMT == unix.S_IFDIR {
+		if depth > maxReownDepth {
+			unix.Close(pfd)
+			return fmt.Errorf("%s: more than %d levels deep; not re-owned", path, maxReownDepth)
 		}
-		return nil
-	case unix.S_IFDIR:
 		dfd, err := unix.Openat(pfd, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+		unix.Close(pfd) // one descriptor per level: the directory's own
 		if err != nil {
 			return fmt.Errorf("%s: %w", path, err)
 		}
-		defer unix.Close(dfd)
-		if err := reownEntries(dfd, path, prev, uid, gid); err != nil {
-			return err
-		}
-		if err := unix.Fchown(dfd, int(uid), int(gid)); err != nil {
-			return fmt.Errorf("%s: chown: %w", path, err)
-		}
-		if st.Mode&0o6000 != 0 {
-			if err := unix.Fchmod(dfd, st.Mode&0o1777); err != nil {
-				return fmt.Errorf("%s: chmod: %w", path, err)
-			}
-		}
-		return dropACLs(func(n string) error { return unix.Fremovexattr(dfd, n) }, path)
+		return w.dir(dfd, path, &st, depth)
 	}
-	if st.Nlink > 1 && st.Uid != uid && (st.Uid == 0 || st.Uid != prev) {
-		return fmt.Errorf("%s: has %d links and is owned by uid %d, not by the directory's previous owner %d; "+
-			"refusing to hand a file linked in from elsewhere to the service", path, st.Nlink, st.Uid, prev)
+	defer unix.Close(pfd)
+	if !w.takes(st.Uid) {
+		return nil
 	}
-	if err := unix.Fchownat(pfd, "", int(uid), int(gid), unix.AT_EMPTY_PATH); err != nil {
+	// The link itself, as lchown(2) would: AT_EMPTY_PATH on an
+	// O_PATH|O_NOFOLLOW descriptor never reaches the target.
+	if err := unix.Fchownat(pfd, "", int(w.uid), int(w.gid), unix.AT_EMPTY_PATH); err != nil {
 		return fmt.Errorf("%s: chown: %w", path, err)
+	}
+	if st.Mode&unix.S_IFMT == unix.S_IFLNK {
+		return nil
 	}
 	// An O_PATH descriptor takes neither fchmod nor fremovexattr; its
 	// /proc/self/fd entry reaches the pinned inode, not a path a
@@ -168,11 +199,11 @@ func dropACLs(remove func(name string) error, path string) error {
 // keeps the paths and closes the directory itself instead. The start
 // that follows restores its mode and owner (ensureServiceDirs).
 //
-// The GID is kept as a marker when the directory is still uid:gid, the
-// identity this start gave it: a start under the same UID then knows
+// The GID is set as a marker when the directory is still uid's, as this
+// start left it (its group is not looked at: the service may chgrp it): a start under the same UID then knows
 // the contents are already its own and skips the walk. A directory
-// owned by anyone else loses the marker (root:root), and the next
-// start walks it. A directory that does not exist is no error, nor is
+// owned by anyone else gets no marker (root:root), and the next start
+// walks it. A directory that does not exist is no error, nor is
 // one that is no longer a dynamic service's own kind.
 func LockDynamicServiceDir(d ServiceDir, uid, gid uint32) error {
 	if !dynamicOwnsKind(d.Kind) {
@@ -191,7 +222,7 @@ func LockDynamicServiceDir(d ServiceDir, uid, gid uint32) error {
 		return fmt.Errorf("service directory %s: %w", d.Path, err)
 	}
 	keep := 0
-	if (st.Uid == uid && st.Gid == gid) || lockedForGID(&st, gid) {
+	if st.Uid == uid || lockedForGID(&st, gid) {
 		keep = int(gid) // a start that never reached its directories keeps the marker
 	}
 	// Root's first: from then on the old UID cannot chmod it back.
