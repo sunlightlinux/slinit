@@ -3960,7 +3960,15 @@ func (sr *ServiceRecord) Require() {
 		return
 	}
 	if sr.requiredBy == 1 || sr.desired.Load() == StateStopped {
-		if sr.state.Load() != StateStarting && sr.state.Load() != StateStarted {
+		st := sr.state.Load()
+		// STARTING with desired STOPPED: a release told it to stop once
+		// up (its start cannot be interrupted). This holder wants it up,
+		// so doStart takes the desired state back (and its dependencies,
+		// which that release may have let go); left alone, it stopped
+		// once up and took this new holder down with it. dinit's
+		// require() acts on STOPPED/STOPPING only.
+		if (st != StateStarting && st != StateStarted) ||
+			(st == StateStarting && sr.desired.Load() == StateStopped) {
 			sr.propStart = true
 			sr.services.AddPropQueue(sr.self)
 		}

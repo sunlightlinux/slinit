@@ -1142,6 +1142,15 @@ verified with `git tag -v`.
   started explicitly), and fails, as a restart does, if the dependency
   failed, is pinned stopped or marked down.
 
+- **`slinitctl start app` right after `slinitctl stop app` could leave
+  both app and its dependency stopped.** When the stop came while app
+  was still waiting for a dependency that was itself still starting,
+  the dependency, whose start cannot be interrupted, was told to stop
+  once up; the second start counted itself in without taking that
+  back, so the dependency stopped as soon as it came up and took app
+  down with it, and `slinitctl start app` reported "start of service
+  'app' was cancelled". The start now wants the dependency up again.
+
 ### Tests
 - **The container suite runs under rootless Podman on a SELinux host**
   (AlmaLinux 10, Podman 6.1: 35 of 36, `17-memory-limit` skipped). It

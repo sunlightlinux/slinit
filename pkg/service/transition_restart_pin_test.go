@@ -1300,3 +1300,44 @@ func TestScenarioReleaseDuringRestartStopPhaseCancelsRestart(t *testing.T) {
 	wantCounts(t, s, 1, 1)
 	wantActive(t, set, 0)
 }
+
+// A start that requires a dependency still STARTING but already told to
+// stop (its start cannot be interrupted) wants it up again. Before, Require
+// acted only on a STOPPED or STOPPING dependency: db kept desired STOPPED,
+// stopped itself once up, and took app with it: the second `slinitctl start
+// app` was lost, both ended STOPPED.
+//
+//	slinitctl start app       app -> db, db slow to start
+//	slinitctl stop app        app (waiting for db) stops; db to stop once up
+//	slinitctl start app       requires db again
+//	db comes up               must stay up; app starts
+func TestScenarioRequireRewantsStartingDependencyToldToStop(t *testing.T) {
+	set, _ := newTestSet()
+	sv := addTestSvcs(t, set, "db", "app")
+	db, app := sv[0], sv[1]
+	app.Record().AddDep(db, DepRegular)
+	db.autoStart = false
+	set.StartService(app)
+	wantState(t, db, StateStarting)
+	wantState(t, app, StateStarting)
+	set.StopService(app)
+	wantState(t, app, StateStopped)
+	wantState(t, db, StateStarting)
+	if db.TargetState() != StateStopped {
+		t.Fatalf("db target %v, want STOPPED", db.TargetState())
+	}
+	appEv := listen(app)
+	set.StartService(app)
+	if db.TargetState() != StateStarted {
+		t.Errorf("db target %v after app's start, want STARTED", db.TargetState())
+	}
+
+	startedNow(set, db)
+	wantState(t, db, StateStarted)
+	wantState(t, app, StateStarted)
+	wantCounts(t, db, 1, 0)
+	wantActive(t, set, 2)
+	if n := appEv.count(EventStarted); n != 1 {
+		t.Errorf("app Started events = %d, want 1", n)
+	}
+}
