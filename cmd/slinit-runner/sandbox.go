@@ -179,7 +179,16 @@ func applySandbox(s sandboxSpec) error {
 	// top. Before the read-only remount of a tmpfs, which may need the
 	// mount point made, and before the read-only binds that may go below
 	// it.
-	if err := rebindHiddenServiceDirs(own); err != nil {
+	var covers []string
+	for _, e := range s.temporaryFilesystem {
+		path, _, _ := strings.Cut(e, ":")
+		covers = append(covers, path)
+	}
+	for _, e := range s.bindPaths {
+		_, dst, _ := strings.Cut(e, ":")
+		covers = append(covers, dst)
+	}
+	if err := rebindHiddenServiceDirs(own, covers); err != nil {
 		return err
 	}
 	// A read-only bind above one of the service's own directories leaves

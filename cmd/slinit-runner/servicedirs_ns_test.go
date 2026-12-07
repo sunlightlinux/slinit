@@ -4,6 +4,8 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"golang.org/x/sys/unix"
 )
 
 // The fixture for the service-directory tests: /mnt is a tmpfs standing
@@ -376,5 +378,101 @@ chmod 0777 /mnt/lib`, false) {
 	}
 	if _, err := bindServiceDirs([]serviceDir{{"/mnt/lib/afoo/bar", 2}}); err == nil || !strings.Contains(err.Error(), "symbolic link") {
 		t.Errorf("%v; want refused", err)
+	}
+}
+
+// deletedServiceDir opens /mnt/lib/foo/sub as bindServiceDirs does,
+// then removes it, as the service's user could from outside the
+// namespace between the bind and the re-bind: the descriptor's path
+// reads back "/mnt/lib/foo/sub (deleted)".
+func deletedServiceDir(t *testing.T) []boundServiceDir {
+	t.Helper()
+	d := serviceDir{"/mnt/lib/foo/sub", 2}
+	fd, real, err := openBeneath(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var st unix.Stat_t
+	if err := unix.Fstat(fd, &st); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove("/mnt/lib/foo/sub"); err != nil {
+		t.Fatal(err)
+	}
+	return []boundServiceDir{{serviceDir: d, fd: fd, real: real, dev: st.Dev, ino: st.Ino}}
+}
+
+// A directory hidden by no covering mount is not bound again (before,
+// any directory not found was, at the path read back from /proc: a
+// directory literally named "sub (deleted)" was made); it is left to
+// the visibility check, which refuses the start.
+func TestServiceDirRebindOnlyUnderCoveringMount(t *testing.T) {
+	needMnt(t)
+	if !inMountNS(t, serviceDirFixture+`
+mkdir /mnt/lib/foo/sub`, false) {
+		return
+	}
+	own := deletedServiceDir(t)
+	_ = rebindHiddenServiceDirs(own, nil)
+	ents, _ := os.ReadDir("/mnt/lib/foo")
+	for _, e := range ents {
+		if strings.Contains(e.Name(), "deleted") || e.Name() == "sub" {
+			t.Errorf("made %q in /mnt/lib/foo", e.Name())
+		}
+	}
+	if err := checkServiceDirVisible(own[0], nil); err == nil {
+		t.Error("a deleted service directory was not refused")
+	}
+}
+
+// Under a covering mount the mount point comes from the configured path,
+// never from a path read back from /proc.
+func TestServiceDirRebindUsesConfiguredPath(t *testing.T) {
+	needMnt(t)
+	if !inMountNS(t, serviceDirFixture+`
+mkdir /mnt/lib/foo/sub`, false) {
+		return
+	}
+	own := deletedServiceDir(t)
+	own[0].real += " (deleted)" // as /proc reads it once it is gone
+	if err := unix.Mount("tmpfs", "/mnt/lib", "tmpfs", 0, ""); err != nil {
+		t.Fatal(err)
+	}
+	_ = rebindHiddenServiceDirs(own, []string{"/mnt/lib"})
+	ents, _ := os.ReadDir("/mnt/lib/foo")
+	for _, e := range ents {
+		if strings.Contains(e.Name(), "deleted") {
+			t.Errorf("made %q in /mnt/lib/foo", e.Name())
+		}
+	}
+	if _, err := os.Stat("/mnt/lib/foo/sub"); err != nil {
+		t.Errorf("no mount point at the configured path: %v", err)
+	}
+}
+
+// A temporary-filesystem or bind-paths mount on the service directory's
+// exact path is the admin's choice for it and wins: the directory is
+// not bound again on top of it.
+func TestServiceDirExactMountNotRebound(t *testing.T) {
+	needMnt(t)
+	if !inMountNS(t, serviceDirFixture+`
+mkdir -p /mnt/src /mnt/lib/bar
+echo data > /mnt/lib/foo/state
+echo data > /mnt/lib/bar/state`, false) {
+		return
+	}
+	err := applySandbox(sandboxSpec{
+		protectSystem:       "strict",
+		serviceDirs:         []serviceDir{{"/mnt/lib/foo", 1}, {"/mnt/lib/bar", 1}},
+		temporaryFilesystem: []string{"/mnt/lib/foo"},
+		bindPaths:           []string{"/mnt/src:/mnt/lib/bar"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{"/mnt/lib/foo/state", "/mnt/lib/bar/state"} {
+		if _, err := os.Stat(p); err == nil {
+			t.Errorf("%s visible: the service directory was bound over the admin's mount", p)
+		}
 	}
 }
