@@ -275,7 +275,11 @@ verified with `git tag -v`.
   (`/` for an init) under a directory named so, which nothing is known to
   have used; it now reads as the form, and `unix:` with a path is a load
   error that says to use `@name` or a plain path. `slinit-check` still
-  checks the directory of a path holding a colon.
+  checks the directory of a path holding a colon. `fifo:` takes an
+  absolute path only, as `special:` does: a relative one is a load error
+  rather than a FIFO in slinit's working directory (systemd ignores a
+  relative `ListenFIFO=`, and the converter leaves one out with a
+  warning).
 - **`slinit-inhibit --list --json=pretty|short|off`**, as
   `systemd-inhibit --json`: the locks as a JSON array keyed by the column
   names, uid and pid as numbers, no legend; no locks print nothing, as

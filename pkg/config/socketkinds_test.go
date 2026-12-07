@@ -65,6 +65,7 @@ func TestSocketListenFormsLoad(t *testing.T) {
 		{"socket-listen = unix:@a\nsocket-listen += unixgram:/run/d\nsocket-listen += unixpacket:@p\nsocket-listen += fifo:/run/f\n", ""},
 		{"socket-listen = unix:/run/x\n", "abstract name"},
 		{"socket-listen = fifo:\n", "needs a path"},
+		{"socket-listen = fifo:run/f\n", "fifo: needs an absolute path"},
 		{"socket-listen = unixgram:\n", "needs a path"},
 		{"socket-listen = unixpacket:/run/p\nsocket-accept = yes\n", ""},
 		{"socket-listen = unixgram:/run/d\nsocket-accept = yes\n", "socket-accept cannot be used"},

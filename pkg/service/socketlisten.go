@@ -217,6 +217,11 @@ func CheckSocketListen(v string) error {
 		if rest == "" {
 			return fmt.Errorf("fifo: needs a path")
 		}
+		// A relative path would be resolved against PID 1's working
+		// directory; systemd's ListenFIFO= ignores one.
+		if !filepath.IsAbs(rest) {
+			return fmt.Errorf("fifo: needs an absolute path")
+		}
 		return nil
 	}
 	network, addr, ok := unixListen(v)
