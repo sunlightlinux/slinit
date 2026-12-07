@@ -681,6 +681,13 @@ verified with `git tag -v`.
   to decide.
 
 ### Fixed
+- **Many handle-* locks from one process slowed the lid and power-key
+  handling.** For each such lock whose holder was in the background,
+  slinit-logind read every session record and `/proc/PID/cgroup`, once
+  a second while the lid stayed shut; a local user may hold thousands
+  of `handle-lid-switch` locks. Each holder is now looked up once per
+  check, still at check time, as systemd does.
+
 - **Every lingering user's manager was started at once at start-up.**
   slinit-logind ran one `slinitctl start user-manager@UID`, a process
   and a request to PID 1's control socket, per lingering user, all at

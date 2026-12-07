@@ -411,13 +411,36 @@ func (m *manager) handleInhibitedBy(class string) *inhibitor {
 	if class == "" {
 		return nil
 	}
+	// A holder is looked up when the check runs, as systemd does, but
+	// once per check: what decides is its pid and pidfd id, and every
+	// lookup reads each session record and /proc/PID/cgroup. Without
+	// this a user with thousands of handle-lid-switch locks (polkit
+	// lets an inactive local user take them) cost thousands of such
+	// lookups a second while the lid is shut.
+	type holder struct {
+		pid   uint32
+		pidfd uint64
+	}
+	inactive := map[holder]bool{}
 	for _, in := range m.inhibitors.list() {
-		if (in.Mode == "block" || in.Mode == "block-weak") && in.blocks(class) && inhibitorHolderActive(in) {
+		if (in.Mode != "block" && in.Mode != "block-weak") || !in.blocks(class) {
+			continue
+		}
+		h := holder{in.PID, in.PIDFDID}
+		if inactive[h] {
+			continue
+		}
+		if holderActive(in) {
 			return in
 		}
+		inactive[h] = true
 	}
 	return nil
 }
+
+// holderActive is inhibitorHolderActive; a variable so the tests can
+// count the holders resolved.
+var holderActive = inhibitorHolderActive
 
 // inhibitorHolderActive is systemd's pidref_is_active_session for the
 // process that took the lock. Unknown (pid 0) is not active, as systemd
