@@ -299,7 +299,7 @@ func TestRecordSocketFileAtRefusesElsewhere(t *testing.T) {
 	}
 	defer syscall.Close(dfd)
 	s := NewProcessService(NewServiceSet(&testLogger{}), "race")
-	if err := s.recordSocketFileAt(dfd, "x.sock", filepath.Join(a, "x.sock")); err == nil {
+	if err := s.recordSocketFileAt(dfd, "x.sock", filepath.Join(a, "x.sock"), -1); err == nil {
 		t.Error("recorded a socket missing from the resolved directory")
 	}
 	if len(s.socketFiles) != 0 {

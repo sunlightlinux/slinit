@@ -1427,6 +1427,10 @@ func (s *ProcessService) listenConfig() *net.ListenConfig {
 	}
 }
 
+// testHookBeforeBind, when set (tests only), runs between the resolution
+// of a socket path's directory and bind(2).
+var testHookBeforeBind func()
+
 // openOneSocket opens a single listening socket. The path format determines
 // the socket type:
 //   - "tcp:host:port" or "tcp4:host:port" or "tcp6:host:port" → TCP
@@ -1511,19 +1515,34 @@ func (s *ProcessService) openOneSocket(path string) (*os.File, error) {
 
 	// bind(2) has no *at form, so it binds at path as named (and
 	// getsockname, which sd_is_socket_unix compares, reports it);
-	// recordSocketFileAt then checks the socket is in the directory
-	// resolved here, which fails the start if a directory on the path
-	// was swapped for a link in between.
+	// recordSocketFileAt then checks the file there is the one the
+	// socket was bound to, which fails the start if a directory on the
+	// path was swapped for a link in between.
+	if testHookBeforeBind != nil {
+		testHookBeforeBind()
+	}
 	addr := &net.UnixAddr{Name: path, Net: "unix"}
 	unixListener, err := net.ListenUnix("unix", addr)
 	if err != nil {
 		return nil, fmt.Errorf("unix listen: %w", err)
 	}
 	unixListener.SetUnlinkOnClose(false)
-	if err := s.recordSocketFileAt(dfd, base, path); err != nil {
+	// The file at base in dfd must be the one the socket was bound to;
+	// it is then noted for removal at the stop.
+	rc, err := unixListener.SyscallConn()
+	if err == nil {
+		var rerr error
+		if err = rc.Control(func(sfd uintptr) {
+			rerr = s.recordSocketFileAt(dfd, base, path, int(sfd))
+		}); err == nil {
+			err = rerr
+		}
+	}
+	if err != nil {
 		unixListener.Close()
 		return nil, err
 	}
+	bound := s.socketFiles[len(s.socketFiles)-1]
 
 	fd, err := unixListener.File()
 	if err != nil {
@@ -1541,7 +1560,7 @@ func (s *ProcessService) openOneSocket(path string) (*os.File, error) {
 		if gid < 0 {
 			gid = -1
 		}
-		if err := setSocketFileAttrsAt(dfd, base, path, s.socketPerms, uid, gid); err != nil {
+		if err := setSocketFileAttrsAt(dfd, base, path, bound.dev, bound.ino, s.socketPerms, uid, gid); err != nil {
 			fd.Close()
 			return nil, err
 		}
@@ -1557,11 +1576,12 @@ func (s *ProcessService) openOneSocket(path string) (*os.File, error) {
 // path by then, and the socket's directory is often one the service user
 // can write (its runtime-directory). Replacing the socket with a symlink
 // in that window handed root's chmod/chown any file on the system. The
-// name is pinned with O_PATH|O_NOFOLLOW and checked to be a socket; mode
-// and owner then go through that descriptor. A socket cannot be opened
+// name is pinned with O_PATH|O_NOFOLLOW and checked to be the socket file
+// recordSocketFileAt identified (dev, ino); mode and owner then go
+// through that descriptor. A socket cannot be opened
 // for real, so the mode goes through fchmodat2(AT_EMPTY_PATH) where the
 // kernel has it (6.6+) and /proc/self/fd otherwise, as systemd does.
-func setSocketFileAttrsAt(dfd int, base, path string, perms, uid, gid int) error {
+func setSocketFileAttrsAt(dfd int, base, path string, dev, ino uint64, perms, uid, gid int) error {
 	pfd, err := unix.Openat(dfd, base, unix.O_PATH|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return fmt.Errorf("socket %s: %w", path, err)
@@ -1573,6 +1593,10 @@ func setSocketFileAttrsAt(dfd int, base, path string, perms, uid, gid int) error
 	}
 	if st.Mode&unix.S_IFMT != unix.S_IFSOCK {
 		return fmt.Errorf("socket %s: replaced by a non-socket after bind; "+
+			"refusing to chmod/chown it", path)
+	}
+	if uint64(st.Dev) != dev || uint64(st.Ino) != ino {
+		return fmt.Errorf("socket %s: replaced by another socket after bind; "+
 			"refusing to chmod/chown it", path)
 	}
 	if perms != 0 {
