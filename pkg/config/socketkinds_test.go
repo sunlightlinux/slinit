@@ -192,3 +192,21 @@ func TestSystemdAcceptTemplateStdin(t *testing.T) {
 		}
 	}
 }
+
+// ListenSpecial= and ListenFIFO= paths are simplified as systemd's
+// path_simplify_and_warn does (repeated and trailing slashes, "."), and
+// one with a ".." component is left out, as systemd ignores it.
+func TestSystemdSocketPathSimplified(t *testing.T) {
+	dir := t.TempDir()
+	writeUnit(t, dir, "foo.socket", "[Socket]\nListenSpecial=/dev//rfkill/\nListenSpecial=/dev/../etc/x\n"+
+		"ListenFIFO=/run/./foo//f/\nListenFIFO=/run/../tmp/f\n")
+	desc, warns := sockConvert(t, dir, sockSvc)
+	if want := []string{"special:/dev/rfkill", "fifo:/run/foo/f"}; !slices.Equal(desc.SocketPaths, want) {
+		t.Errorf("socket-listen %q, want %q", desc.SocketPaths, want)
+	}
+	for _, w := range []string{"ListenSpecial=/dev/../etc/x left out", "ListenFIFO=/run/../tmp/f left out"} {
+		if !sockWarned(warns, w) {
+			t.Errorf("no warning containing %q: %v", w, warns)
+		}
+	}
+}

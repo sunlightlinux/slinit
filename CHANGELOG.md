@@ -273,7 +273,12 @@ verified with `git tag -v`.
   `Writable=yes` asks), non-blocking and without following a symlink in
   the last component, refused unless the descriptor opened is one of the
   two kinds, as systemd's `special_address_create` checks; a relative
-  path is a load error. Neither accepts, so `socket-accept` refuses them.
+  path, or one with a `..` component, is a load error. The converter
+  simplifies `ListenSpecial=` and `ListenFIFO=` paths as systemd's
+  `path_simplify_and_warn` does and leaves out one with `..` with a
+  warning (a `ListenFIFO=/run/f/` was carried with its slash, and failed
+  to open); a native `fifo:` with `..` still loads, and `slinit-check`
+  warns about it. Neither accepts, so `socket-accept` refuses them.
   Under `socket-activation = on-demand` a regular file, always readable,
   launches the process once and is not watched while it runs, as systemd
   stops watching a socket while its service runs; when the launch limit is

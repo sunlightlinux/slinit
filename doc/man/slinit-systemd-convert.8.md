@@ -270,7 +270,10 @@ and an **ExecStartPost=systemctl \--user set-environment** *VAR*=*VALUE*
 **Listen\*** values are expanded, and **%n** is the socket unit's name.
 Since 4.15.0 **ListenNetlink** becomes a *netlink:* **socket-listen**
 and **ListenSpecial** a *special:* one, *special-rw:* when the unit
-has **Writable=yes**.
+has **Writable=yes**. The paths of **ListenSpecial** and
+**ListenFIFO** are simplified as systemd simplifies them (repeated and
+trailing slashes, *.*), and one with a *..* component, which systemd
+ignores, is left out with a warning.
 Of the timer unit, **FixedRandomDelay**, **RandomizedOffsetSec**,
 **OnClockChange** and **OnTimezoneChange** become
 **start-on-calendar-fixed-random-delay**,

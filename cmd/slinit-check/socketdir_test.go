@@ -29,3 +29,16 @@ func TestSocketDirToCheck(t *testing.T) {
 		}
 	}
 }
+
+// A fifo: path with a ".." component loads, as it did, and is warned
+// about; special: refuses one at load, so it never gets here.
+func TestSocketListenDotDot(t *testing.T) {
+	for spec, want := range map[string]bool{
+		"fifo:/run/../tmp/f": true, "fifo:/run/f": false, "fifo:/run/..f": false,
+		"/run/../a.sock": false, "special:/dev/x": false,
+	} {
+		if got := socketListenDotDot(spec); got != want {
+			t.Errorf("%q: %v, want %v", spec, got, want)
+		}
+	}
+}

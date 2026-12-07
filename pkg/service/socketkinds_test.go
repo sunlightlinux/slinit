@@ -345,6 +345,8 @@ func TestCheckSocketListen(t *testing.T) {
 		{"special:/dev/rfkill", false}, {"special-rw:/dev/rfkill", false},
 		{"special:", true}, {"special-rw:", true}, {"special:dev/rfkill", true},
 		{"netlink:kobject-uevent:1", true}, // show's spelling (ShowListen) is not an input
+		{"special:/dev/../etc/x", true}, {"special-rw:/dev/..", true}, {"special:/dev//rfkill/", false},
+		{"fifo:/run/../f", false}, // loaded before 4.15.0's special:; slinit-check warns
 	} {
 		if err := CheckSocketListen(tc.v); (err != nil) != tc.fail {
 			t.Errorf("%q: %v, fail want %v", tc.v, err, tc.fail)
@@ -463,6 +465,13 @@ func TestSocketSpecial(t *testing.T) {
 			t.Errorf("%s was opened", bad)
 			svc.closeSocket()
 		}
+	}
+	// Repeated and trailing slashes are simplified, as systemd does.
+	svc0 := kindSvc(t, "special-slash", 0, "special:"+dir+"//reg/")
+	if err := svc0.openSocket(); err != nil {
+		t.Errorf("a path with a trailing slash: %v", err)
+	} else {
+		svc0.closeSocket()
 	}
 	// A symlink before the last component is followed, as in systemd.
 	os.Symlink(dir, filepath.Join(dir, "dirlink"))

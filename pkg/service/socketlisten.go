@@ -6,6 +6,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -149,6 +150,30 @@ func ListenFromShow(w string) string {
 	return w
 }
 
+// SimplifyListenPath simplifies an absolute path as systemd's
+// path_simplify_and_warn does for ListenSpecial= and ListenFIFO=: repeated
+// and trailing slashes and "." components go. A ".." component is not
+// resolved (that would change which file a symlinked directory leads to)
+// and makes ok false, as systemd ignores such a path.
+func SimplifyListenPath(p string) (string, bool) {
+	var parts []string
+	for _, c := range strings.Split(p, "/") {
+		switch c {
+		case "", ".":
+		case "..":
+			return p, false
+		default:
+			parts = append(parts, c)
+		}
+	}
+	return "/" + strings.Join(parts, "/"), true
+}
+
+// PathHasDotDot reports whether a path has a ".." component.
+func PathHasDotDot(p string) bool {
+	return slices.Contains(strings.Split(p, "/"), "..")
+}
+
 // specialListen splits a special: or special-rw: value into its path and
 // whether it is opened read-write.
 func specialListen(v string) (path string, writable, ok bool) {
@@ -182,6 +207,9 @@ func CheckSocketListen(v string) error {
 	if path, _, ok := specialListen(v); ok {
 		if !filepath.IsAbs(path) {
 			return fmt.Errorf("%s needs an absolute path", v[:strings.IndexByte(v, ':')+1])
+		}
+		if PathHasDotDot(path) {
+			return fmt.Errorf("%s path has a \"..\" component, which systemd does not take either", v[:strings.IndexByte(v, ':')+1])
 		}
 		return nil
 	}
@@ -405,6 +433,10 @@ func openNetlink(spec string) (*os.File, error) {
 func openSpecial(path string, writable bool) (*os.File, error) {
 	if !filepath.IsAbs(path) {
 		return nil, fmt.Errorf("special file %q: not an absolute path", path)
+	}
+	path, ok := SimplifyListenPath(path)
+	if !ok {
+		return nil, fmt.Errorf("special file %q: a \"..\" component", path)
 	}
 	mode := unix.O_RDONLY
 	if writable {

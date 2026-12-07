@@ -269,6 +269,14 @@ func main() {
 			}
 		}
 
+		for _, p := range desc.SocketPaths {
+			if socketListenDotDot(p) {
+				fmt.Fprintf(os.Stderr, "  WARNING [%s]: socket-listen %q: a \"..\" component, which systemd's ListenFIFO= does not take\n",
+					name, p)
+				warnings++
+			}
+		}
+
 		// Check socket path directory
 		if dir, ok := socketDirToCheck(desc.SocketPath); ok {
 			if _, err := os.Stat(dir); err != nil {
@@ -395,6 +403,14 @@ func main() {
 // unixpacket:, fifo:, special: or special-rw: form. A tcp:, udp:,
 // netlink: or abstract (@name) value has none, and a path that merely
 // holds a colon is still a path.
+// socketListenDotDot reports a fifo: path with a ".." component: it
+// loads, as it always did, but systemd ignores such a ListenFIFO=, and
+// special: refuses one.
+func socketListenDotDot(spec string) bool {
+	rest, ok := strings.CutPrefix(spec, "fifo:")
+	return ok && service.PathHasDotDot(rest)
+}
+
 func socketDirToCheck(spec string) (string, bool) {
 	for _, p := range []string{"unixgram:", "unixpacket:", "fifo:", "special:", "special-rw:"} {
 		if rest, ok := strings.CutPrefix(spec, p); ok {

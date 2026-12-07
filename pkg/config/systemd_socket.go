@@ -580,20 +580,25 @@ func sdListenSpec(key, val string) (string, error) {
 	case "ListenNetlink", "ListenSpecial":
 		// ListenNetlink= is FAMILY [GROUP], as netlink: takes it;
 		// ListenSpecial= an absolute path (special-rw: once Writable=
-		// is known).
+		// is known), simplified as systemd's load-fragment does.
 		spec := "netlink:" + val
 		if key == "ListenSpecial" {
-			spec = "special:" + val
+			p, err := sdListenPath(val)
+			if err != nil {
+				return "", err
+			}
+			spec = "special:" + p
 		}
 		if err := service.CheckSocketListen(spec); err != nil {
 			return "", err
 		}
 		return spec, nil
 	case "ListenFIFO":
-		if !strings.HasPrefix(val, "/") {
-			return "", fmt.Errorf("not an absolute path")
+		p, err := sdListenPath(val)
+		if err != nil {
+			return "", err
 		}
-		return "fifo:" + val, nil
+		return "fifo:" + p, nil
 	case "ListenStream":
 		network = "unix"
 	case "ListenDatagram":
@@ -636,6 +641,20 @@ func sdListenSpec(key, val string) (string, error) {
 		return "", fmt.Errorf("not a path, port or host:port")
 	}
 	return proto + val, nil
+}
+
+// sdListenPath is a ListenSpecial= or ListenFIFO= path as systemd's
+// path_simplify_and_warn (PATH_CHECK_ABSOLUTE) leaves it: absolute,
+// simplified, and ignored when it has a ".." component.
+func sdListenPath(val string) (string, error) {
+	if !strings.HasPrefix(val, "/") {
+		return "", fmt.Errorf("not an absolute path")
+	}
+	p, ok := service.SimplifyListenPath(val)
+	if !ok {
+		return "", fmt.Errorf("the path has a \"..\" component, which systemd ignores")
+	}
+	return p, nil
 }
 
 // sdLookupID resolves SocketUser= / SocketGroup= to the number slinit's

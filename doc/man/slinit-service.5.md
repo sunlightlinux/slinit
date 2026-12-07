@@ -3241,7 +3241,10 @@ mlockall       = current+future
       without following a symlink in the last component, and refused
       unless the descriptor opened is one of those two kinds, as
       systemd's **ListenSpecial=** is. **special-rw:**path opens it
-      read-write, as **Writable=yes** does. *path* must be absolute.
+      read-write, as **Writable=yes** does. *path* must be absolute and
+      have no *..* component (a load error; systemd ignores such a
+      path); repeated and trailing slashes are dropped, as systemd
+      drops them.
       Nothing is created or removed, and **socket-permissions**,
       **socket-uid**, **socket-gid** and the socket options do not apply.
 
