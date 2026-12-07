@@ -961,6 +961,47 @@ func TestScenarioShutdownOfPinnedServiceWaitsForStoppingDependent(t *testing.T) 
 
 // --- wake and release during a restart ---
 
+// A wake must not attach a dependent on its way down: the stop half of
+// `slinitctl restart db` told app, whose start cannot be interrupted, to
+// stop once up; a wake of db then took a hold for app all the same. db,
+// stopped for good after, was still held by app, so when app was started
+// again it did not require db afresh, and waited for it, STOPPED, for
+// good. dinit's wake takes the hold too.
+//
+//	slinitctl start app       app -> db, app slow to start
+//	slinitctl restart db      db waits in STOPPING; app to stop once up
+//	slinitctl wake db         (nothing active wants db)
+//	slinitctl stop db
+//	app comes up, stops       held up: app STOPPING
+//	slinitctl start app       app restarts, and must start db
+func TestScenarioWakeIgnoresDependentOnItsWayDown(t *testing.T) {
+	set, _ := newTestSet()
+	sv := addTestSvcs(t, set, "db", "app")
+	db, app := sv[0], sv[1]
+	app.Record().AddDep(db, DepRegular)
+	app.autoStart, app.autoStop = false, false
+	set.StartService(app)
+	restartReq(set, db)
+	wantState(t, db, StateStopping)
+	if app.TargetState() != StateStopped {
+		t.Fatalf("app target %v, want STOPPED", app.TargetState())
+	}
+
+	if set.WakeService(db) {
+		t.Errorf("wake attached a dependent on its way down")
+	}
+	set.StopService(db)
+	startedNow(set, app)
+	wantState(t, app, StateStopping)
+	set.StartService(app)
+	app.autoStart, app.autoStop = true, true
+	stoppedNow(set, app)
+
+	wantState(t, db, StateStarted)
+	wantState(t, app, StateStarted)
+	wantActive(t, set, 2)
+}
+
 // dinit test_other5: a restart whose service is held only by a waits-for
 // dependent is called off when the dependent stops in its stop phase,
 // with a StartCancelled event, and no start follows. A wake afterwards
