@@ -1114,23 +1114,66 @@ func (sr *ServiceRecord) allocateDynamicUID() error {
 }
 
 // lockDynamicServiceDirs closes the directories a dynamic-user service
-// owns as it stops, so the next service the pool gives its UID to
-// cannot enter them (process.LockDynamicServiceDir). A directory
+// owns, as they stand for uid, so the next service the pool gives uid
+// to cannot enter them (process.LockDynamicServiceDir). A directory
 // another running service also names is left open: closing it would
-// cut that service off. A failure is logged; the stop goes on.
-func (sr *ServiceRecord) lockDynamicServiceDirs() {
-	if sr.dynamicUID == 0 {
-		return
-	}
+// cut that service off. It reports whether every directory was closed;
+// when one was not (left open, or the lock-down failed) the caller must
+// not give uid back to the pool.
+func (sr *ServiceRecord) lockDynamicServiceDirs(uid uint32) bool {
+	all := true
 	for _, d := range sr.serviceDirs {
 		if sr.serviceDirInUseElsewhere(d.Path) {
+			all = false
 			continue
 		}
-		if err := process.LockDynamicServiceDir(d, sr.dynamicUID, sr.dynamicUID); err != nil {
+		if err := process.LockDynamicServiceDir(d, uid, uid); err != nil {
 			sr.services.logger.Error("Service '%s': dynamic-user: closing %s at stop: %v",
 				sr.serviceName, d.Path, err)
+			all = false
 		}
 	}
+	return all
+}
+
+// stopDynamicUID closes the directories and gives the UID back to the
+// pool, or, when a directory could not be closed, keeps the UID
+// reserved for this service: given to another service it would own
+// what is in that directory. The service's next start gets it back,
+// and its next stop tries again. Called from Stopped().
+func (sr *ServiceRecord) stopDynamicUID() {
+	uid := sr.dynamicUID
+	if uid == 0 {
+		return
+	}
+	if sr.lockDynamicServiceDirs(uid) {
+		sr.releaseDynamicUID()
+		return
+	}
+	sr.services.UIDPool().Reserve(uid)
+	sr.dynamicUID = 0
+	sr.services.logger.Info("Service '%s': dynamic-user: UID %d stays reserved for it: "+
+		"a directory of it could not be closed", sr.serviceName, uid)
+}
+
+// unloadDynamicUID is the last chance, at unload, to give back a UID
+// kept reserved at stop: the directories are closed again and, if they
+// all close, the UID is released. If one still cannot be closed the
+// UID stays reserved under the service's name (a later load of the
+// same name gets it back) until slinit restarts: a UID that owns an
+// open directory is never handed to another service.
+func (sr *ServiceRecord) unloadDynamicUID() {
+	pool := sr.services.UIDPool()
+	uid, ok := pool.ReservedFor(sr.serviceName)
+	if !ok {
+		return
+	}
+	if sr.lockDynamicServiceDirs(uid) {
+		pool.Release(uid)
+		return
+	}
+	sr.services.logger.Error("Service '%s': dynamic-user: unloaded with a directory still open; "+
+		"UID %d stays reserved until slinit restarts", sr.serviceName, uid)
 }
 
 // serviceDirInUseElsewhere reports whether a service other than this
@@ -3587,6 +3630,9 @@ func (sr *ServiceRecord) ApplyProcessAttrs(params *process.ExecParams) {
 	}
 	params.ServiceDirs = sr.serviceDirs
 	params.DynamicUser = sr.dynamicUser && sr.dynamicUID != 0
+	if params.DynamicUser {
+		params.DynamicUIDMin, params.DynamicUIDMax = sr.services.UIDPool().Range()
+	}
 	params.ServiceName = sr.serviceName
 	params.Credentials = sr.credentials
 	params.AppArmorLoadProfile = sr.appArmorLoad
@@ -4931,11 +4977,10 @@ func (sr *ServiceRecord) Stopped() {
 		_ = ttyHangup(sr.ttyPath)
 	}
 
-	// Close the directories of a dynamic-user service before its UID
-	// goes back to the pool, then release the UID (no-op when
-	// disabled).
-	sr.lockDynamicServiceDirs()
-	sr.releaseDynamicUID()
+	// Close the directories of a dynamic-user service, then give its
+	// UID back to the pool, or keep it reserved when one could not be
+	// closed (no-op when disabled).
+	sr.stopDynamicUID()
 
 	// Tear down the $NOTIFY_SOCKET listener (no-op when disabled). The
 	// stored fds outlive the socket — a fresh listener is created on the

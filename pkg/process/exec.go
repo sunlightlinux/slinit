@@ -68,7 +68,11 @@ func StartProcess(params ExecParams) (int, <-chan ChildExit, error) {
 	// A failure aborts the start: a service that cannot get its
 	// StateDirectory must not run as if it had one.
 	if len(params.ServiceDirs) > 0 {
-		if err := ensureServiceDirs(params.ServiceDirs, params.RunAsUID, params.RunAsGID, params.DynamicUser); err != nil {
+		var pool *UIDRange
+		if params.DynamicUser {
+			pool = &UIDRange{Min: params.DynamicUIDMin, Max: params.DynamicUIDMax}
+		}
+		if err := ensureServiceDirs(params.ServiceDirs, params.RunAsUID, params.RunAsGID, pool); err != nil {
 			return 0, nil, &ExecError{Stage: StageDoExec, Err: err}
 		}
 	}
@@ -1027,12 +1031,12 @@ func KillProcessGroup(pgid int) {
 // run-as user when one is configured. Missing parents are created; an
 // existing directory is left in place but its mode/owner are corrected.
 //
-// For a dynamic-user service (dynamic) a directory the service owns
-// whose owner differs from uid:gid is re-owned with everything in it
+// For a dynamic-user service (pool, the dynamic UID range, not nil) a
+// directory the service owns whose owner differs from uid is re-owned with everything in it
 // (reownTree), unless the service's own stop closed it for this same
 // UID (LockDynamicServiceDir). A failure fails the start: a dynamic
 // service must not run on a tree another UID owns.
-func ensureServiceDirs(dirs []ServiceDir, uid, gid uint32, dynamic bool) error {
+func ensureServiceDirs(dirs []ServiceDir, uid, gid uint32, pool *UIDRange) error {
 	for _, d := range dirs {
 		fd, err := openServiceDir(d.Path, serviceDirStrictFrom(d), d.Mode)
 		if err != nil {
@@ -1046,11 +1050,24 @@ func ensureServiceDirs(dirs []ServiceDir, uid, gid uint32, dynamic bool) error {
 		// handing root's chmod/chown any file on the system.
 		// Before the chmod below, which would erase the 0700 of a
 		// directory closed at stop.
-		if dynamic && dynamicOwnsKind(d.Kind) && (uid != 0 || gid != 0) {
+		if pool != nil && dynamicOwnsKind(d.Kind) && (uid != 0 || gid != 0) {
 			var st unix.Stat_t
 			err := unix.Fstat(fd, &st)
-			if err == nil && (st.Uid != uid || st.Gid != gid) && !lockedForGID(&st, gid) {
-				err = reownTree(fd, d.Path, uid, gid)
+			// The owner decides, not the group: the service may
+			// chgrp its directory, and that alone must not force a
+			// walk at every start.
+			if err == nil && st.Uid != uid && !lockedForGID(&st, gid) {
+				// Closed for the walk (root:root 0700, no
+				// marker): the old UID makes no new lookup in it,
+				// and a walk that does not finish leaves it so,
+				// which the next start walks again.
+				err = unix.Fchown(fd, 0, 0)
+				if err == nil {
+					err = unix.Fchmod(fd, 0o700)
+				}
+				if err == nil {
+					err = reownTree(fd, d.Path, st.Uid, uid, gid, *pool)
+				}
 			}
 			if err != nil {
 				unix.Close(fd)

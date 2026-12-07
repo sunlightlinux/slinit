@@ -452,17 +452,34 @@ what tells you the oldest slinit your configuration will run on. See
     it runs as. At stop, before the UID goes back to the pool, each
     becomes *root*'s with mode 0700 (the service's GID kept, as a
     marker), so the next service the pool gives that UID to cannot
-    enter it; root can. At start the directory gets its mode and owner
-    back, and when it was owned by another UID (the service now runs
-    under a different one), everything in it is re-owned to the new
-    UID first: symbolic links as links, never followed; setuid/setgid
-    bits and POSIX ACLs dropped, as systemd does; mount points inside
-    crossed. A file with more than one link that the previous UID did
-    not own (one hard-linked in from elsewhere) is not re-owned, and the
-    start fails, as it does when any entry cannot be re-owned. A
-    directory another running service also names is not closed. The
+    enter it; root can. When one cannot be closed (another running
+    service names it too, or the change fails) the UID is not given
+    back: it stays reserved for the service, which gets it again at its
+    next start, and is released at a later stop or at unload once every
+    directory closes (an unloaded service whose directory still cannot
+    be closed keeps it reserved until slinit restarts).
+
+    At start, when a directory is owned by another UID (the service now
+    runs under a different one), it is first closed (*root*:*root*,
+    0700), then what in it is the service's (owned by the directory's
+    previous owner, by a UID of the pool, or already by the new UID) is
+    re-owned to the new UID, and the directory gets its mode and owner
+    last. Files of any other user (root's, a login user's) are left as
+    they are. Symbolic links are re-owned as links, never followed;
+    setuid/setgid bits and POSIX ACLs are dropped, as systemd does;
+    mount points inside are crossed. Any entry that cannot be re-owned,
+    or a tree more than 512 levels deep, fails the start, and the
+    directory stays closed, so the next start walks it again. Changing
+    only the directory's group does not cause a re-own. The
     **configuration-directory** is the administrator's and is left
     alone. (since 4.15.0)
+
+    Not covered: after a power loss or an unclean shutdown the
+    directories were never closed, and until their service starts again
+    another dynamic service may be given the UID that owns them
+    (systemd's */var/lib/private* covers this case; slinit does not);
+    the preference for a service's last UID is kept in memory and is
+    lost when slinit restarts or re-executes.
 
     Use for short-lived workers, sandboxed scripts, and anything
     that needs a non-zero UID but doesn't merit a permanent account.

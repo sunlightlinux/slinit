@@ -452,6 +452,9 @@ type ExecParams struct {
 	// dynamic-user pool: a service directory whose owner differs is
 	// then re-owned with its contents (ensureServiceDirs).
 	DynamicUser bool
+	// DynamicUIDMin/Max are the pool's range: files owned by a UID in
+	// it are taken over by the re-own, files of other UIDs are not.
+	DynamicUIDMin, DynamicUIDMax uint32
 
 	// Credentials are files exposed to the service via a fresh tmpfs at
 	// /run/credentials/<service>/, owned by RunAsUID/RunAsGID, files

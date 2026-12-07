@@ -681,22 +681,33 @@ verified with `git tag -v`.
   under another UID, could no longer read its own. Now, as systemd does
   (`path_chown_recursive` from `setup_exec_directory`; it keeps the
   directories under a root-only `/var/lib/private`): at stop each of
-  these directories becomes root's, 0700, before the UID is released;
-  at start, when the directory is owned by another UID, everything in
-  it is re-owned to the new one, by descriptor and without following a
-  symlink, dropping setuid/setgid bits and POSIX ACLs; a file
-  hard-linked in that the old UID did not own, or any entry that cannot
-  be re-owned, fails the start. The pool now prefers the UID a service
-  held last, then one hashed from its name, so the re-own is the
-  exception. Compat: for an existing dynamic-user service, the files in
-  those directories are re-owned to its UID at the first start that
-  finds them owned by another; while the service is stopped its
-  directories are `root:<its gid>` mode 0700, so another user or
-  service reading `/var/log/NAME` or `/var/lib/NAME` of a stopped
-  dynamic service (systemd never allowed it) is refused until it starts
-  again; a dynamic service now usually gets the same UID on every start
-  rather than the smallest free one. Static `run-as` services and the
-  configuration directory are unchanged.
+  these directories becomes root's, 0700, before the UID is released,
+  and when one cannot be closed (another running service names it, or
+  the change fails) the UID stays reserved for the service instead of
+  going back to the pool; at start, when the directory is owned by
+  another UID, it is closed for the walk, then what in it belongs to
+  the service (the previous owner's, a pool UID's) is re-owned to the
+  new UID, by descriptor and without following a symlink, dropping
+  setuid/setgid bits and POSIX ACLs, while files of other users are
+  left alone; an entry that cannot be re-owned, or a tree over 512
+  levels deep, fails the start and leaves the directory closed for the
+  next start to walk again. The pool now prefers the UID a service held
+  last, then one hashed from its name, so the re-own is the exception.
+  Not covered: after a power loss the directories were never closed,
+  and until their service starts again another dynamic service may be
+  given their UID (systemd's `/var/lib/private` covers this); the
+  last-held preference is lost when slinit restarts or re-executes.
+  Compat: for an existing dynamic-user service, the files in those
+  directories owned by its previous UID or by a pool UID are re-owned
+  to its UID at the first start that finds the directory owned by
+  another; while the service is stopped its directories are
+  `root:<its gid>` mode 0700, so another user or service reading
+  `/var/log/NAME` or `/var/lib/NAME` of a stopped dynamic service
+  (systemd never allowed it) is refused until it starts again; a
+  dynamic service sharing a directory with a running service keeps its
+  UID reserved across the stop; a dynamic service now usually gets the
+  same UID on every start rather than the smallest free one. Static
+  `run-as` services and the configuration directory are unchanged.
 - **Bash completion no longer runs what a name says.** The scripts in
   `completions/` (slinitctl's and the companion tools') passed service,
   session and user names through `compgen -W`, which expands each word:

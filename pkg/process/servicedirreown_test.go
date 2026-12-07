@@ -40,6 +40,10 @@ func inUserNS(t *testing.T) bool {
 	return false
 }
 
+// testPool stands for the dynamic-user range in these tests: 1000 and
+// 2000 are pool UIDs, 3000 is a stranger's.
+var testPool = &UIDRange{Min: 1000, Max: 2999}
+
 func ownerOf(t *testing.T, path string) (uint32, uint32, os.FileMode) {
 	t.Helper()
 	fi, err := os.Lstat(path)
@@ -109,7 +113,7 @@ func TestEnsureServiceDirsDynamicReownsTree(t *testing.T) {
 	const oldUID, newUID = 1000, 2000
 	base, dir, outside := stateTree(t, oldUID)
 	d := ServiceDir{Path: dir, Base: base, Mode: 0o755, Kind: "state"}
-	if err := ensureServiceDirs([]ServiceDir{d}, newUID, newUID, true); err != nil {
+	if err := ensureServiceDirs([]ServiceDir{d}, newUID, newUID, testPool); err != nil {
 		t.Fatal(err)
 	}
 	for _, f := range []string{"", "secret", "sub", "sub/deeper", "sub/deeper/secret", "suid", "sub/link"} {
@@ -142,18 +146,18 @@ func TestEnsureServiceDirsReownOnlyWhenDynamicAndDiffers(t *testing.T) {
 	}
 	const oldUID, newUID = 1000, 2000
 	for _, c := range []struct {
-		why     string
-		kind    string
-		dynamic bool
-		top     int // owner set on the top directory first; -1 keeps oldUID
-		want    uint32
+		why  string
+		kind string
+		pool *UIDRange
+		top  int // owner set on the top directory first; -1 keeps oldUID
+		want uint32
 	}{
-		{"static run-as", "state", false, -1, oldUID},
-		{"configuration directory", "configuration", true, -1, oldUID},
-		{"top already this UID's", "state", true, newUID, oldUID},
-		{"cache", "cache", true, -1, newUID},
-		{"logs", "logs", true, -1, newUID},
-		{"runtime", "runtime", true, -1, newUID},
+		{"static run-as", "state", nil, -1, oldUID},
+		{"configuration directory", "configuration", testPool, -1, oldUID},
+		{"top already this UID's", "state", testPool, newUID, oldUID},
+		{"cache", "cache", testPool, -1, newUID},
+		{"logs", "logs", testPool, -1, newUID},
+		{"runtime", "runtime", testPool, -1, newUID},
 	} {
 		base, dir, _ := stateTree(t, oldUID)
 		if c.top >= 0 {
@@ -162,7 +166,7 @@ func TestEnsureServiceDirsReownOnlyWhenDynamicAndDiffers(t *testing.T) {
 			}
 		}
 		d := ServiceDir{Path: dir, Base: base, Mode: 0o755, Kind: c.kind}
-		if err := ensureServiceDirs([]ServiceDir{d}, newUID, newUID, c.dynamic); err != nil {
+		if err := ensureServiceDirs([]ServiceDir{d}, newUID, newUID, c.pool); err != nil {
 			t.Fatalf("%s: %v", c.why, err)
 		}
 		if u, _, _ := ownerOf(t, filepath.Join(dir, "sub/deeper/secret")); u != c.want {
@@ -195,7 +199,7 @@ func TestEnsureServiceDirsLockedMarker(t *testing.T) {
 			t.Fatal(err)
 		}
 		d := ServiceDir{Path: dir, Base: base, Mode: 0o755, Kind: "state"}
-		if err := ensureServiceDirs([]ServiceDir{d}, newUID, newUID, true); err != nil {
+		if err := ensureServiceDirs([]ServiceDir{d}, newUID, newUID, testPool); err != nil {
 			t.Fatalf("%s: %v", c.why, err)
 		}
 		if u, _, _ := ownerOf(t, filepath.Join(dir, "secret")); u != c.want {
@@ -207,47 +211,161 @@ func TestEnsureServiceDirsLockedMarker(t *testing.T) {
 	}
 }
 
-// A file hard-linked into the tree that the directory's previous owner
-// did not own is someone else's inode: the start fails, the inode keeps
-// its owner, and the directory keeps the old one, so the next start
-// walks again.
-func TestEnsureServiceDirsRefusesForeignHardlink(t *testing.T) {
+// The walk takes over only what is the service's: files of the
+// directory's previous owner, of the new UID, or of a pool UID. A file
+// of root's hard-linked in, or a login user's file renamed in, is left
+// as it is (the start goes on); a directory of another user is still
+// descended into, and the pool files in it re-owned.
+func TestEnsureServiceDirsReownTakesOnlyServiceFiles(t *testing.T) {
 	if !inUserNS(t) {
 		return
 	}
-	const oldUID, newUID = 1000, 2000
+	const oldUID, newUID, stranger = 1000, 2000, 3000
 	base, dir, outside := stateTree(t, oldUID)
 	if err := os.Link(outside, filepath.Join(dir, "sub", "stolen")); err != nil {
 		t.Fatal(err)
 	}
+	theirs := filepath.Join(dir, "theirs")
+	if err := os.WriteFile(theirs, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	foreignDir := filepath.Join(dir, "foreign")
+	if err := os.Mkdir(foreignDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	inForeign := filepath.Join(foreignDir, "mine")
+	if err := os.WriteFile(inForeign, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for p, u := range map[string]int{theirs: stranger, foreignDir: stranger, inForeign: oldUID} {
+		if err := os.Chown(p, u, u); err != nil {
+			t.Fatal(err)
+		}
+	}
 	d := ServiceDir{Path: dir, Base: base, Mode: 0o755, Kind: "state"}
-	err := ensureServiceDirs([]ServiceDir{d}, newUID, newUID, true)
-	if err == nil || !strings.Contains(err.Error(), "links") {
-		t.Fatalf("err = %v; want a refusal of the hard link", err)
+	if err := ensureServiceDirs([]ServiceDir{d}, newUID, newUID, testPool); err != nil {
+		t.Fatal(err)
 	}
-	if u, _, _ := ownerOf(t, outside); u != 0 {
-		t.Errorf("hard-linked root file re-owned to %d", u)
+	for p, want := range map[string]uint32{outside: 0, theirs: stranger, foreignDir: stranger, inForeign: newUID, filepath.Join(dir, "secret"): newUID} {
+		if u, _, _ := ownerOf(t, p); u != want {
+			t.Errorf("%s owned by %d; want %d", p, u, want)
+		}
 	}
-	if u, _, _ := ownerOf(t, dir); u != oldUID {
-		t.Errorf("directory re-owned to %d after a failed walk; want %d kept", u, oldUID)
+}
+
+// After an interrupted walk the directory is root:root, the previous
+// owner unknown: multi-linked files of pool UIDs (rsync --link-dest,
+// git objects) are re-owned, not refused, so the service is not
+// locked out of every later start.
+func TestEnsureServiceDirsUnknownPrevTakesPoolHardlinks(t *testing.T) {
+	if !inUserNS(t) {
+		return
 	}
-	// The service's own file with two links is its own: re-owned.
-	base, dir, _ = stateTree(t, oldUID)
+	const oldUID, newUID = 1000, 2000
+	base, dir, _ := stateTree(t, oldUID)
 	if err := os.Link(filepath.Join(dir, "secret"), filepath.Join(dir, "sub", "again")); err != nil {
 		t.Fatal(err)
 	}
-	d = ServiceDir{Path: dir, Base: base, Mode: 0o755, Kind: "state"}
-	if err := ensureServiceDirs([]ServiceDir{d}, newUID, newUID, true); err != nil {
+	if err := os.Chown(dir, 0, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	d := ServiceDir{Path: dir, Base: base, Mode: 0o755, Kind: "state"}
+	if err := ensureServiceDirs([]ServiceDir{d}, newUID, newUID, testPool); err != nil {
 		t.Fatal(err)
 	}
 	if u, _, _ := ownerOf(t, filepath.Join(dir, "secret")); u != newUID {
-		t.Errorf("service's own multi-linked file owned by %d; want %d", u, newUID)
+		t.Errorf("multi-linked pool file owned by %d; want %d", u, newUID)
+	}
+}
+
+// The group does not decide: a service that chgrps its directory does
+// not force a walk at every start, and gets its group back.
+func TestEnsureServiceDirsChgrpDoesNotForceWalk(t *testing.T) {
+	if !inUserNS(t) {
+		return
+	}
+	const oldUID, newUID = 1000, 2000
+	base, dir, _ := stateTree(t, oldUID)
+	if err := os.Chown(dir, newUID, 3000); err != nil {
+		t.Fatal(err)
+	}
+	d := ServiceDir{Path: dir, Base: base, Mode: 0o755, Kind: "state"}
+	if err := ensureServiceDirs([]ServiceDir{d}, newUID, newUID, testPool); err != nil {
+		t.Fatal(err)
+	}
+	if u, _, _ := ownerOf(t, filepath.Join(dir, "secret")); u != oldUID {
+		t.Errorf("a chgrp of the top forced a walk (secret now %d)", u)
+	}
+	if u, g, _ := ownerOf(t, dir); u != newUID || g != newUID {
+		t.Errorf("directory %d:%d; want %d:%d", u, g, newUID, newUID)
+	}
+}
+
+// A directory of more than reownBatch entries is re-owned whole; a tree
+// deeper than maxReownDepth fails the start instead of running PID 1
+// out of descriptors, and one within it does not.
+func TestEnsureServiceDirsReownBatchesAndDepth(t *testing.T) {
+	if !inUserNS(t) {
+		return
+	}
+	const oldUID, newUID = 1000, 2000
+	base, dir, _ := stateTree(t, oldUID)
+	many := filepath.Join(dir, "many")
+	if err := os.Mkdir(many, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	n := reownBatch + 10
+	for i := 0; i < n; i++ {
+		p := filepath.Join(many, fmt.Sprint(i))
+		if err := os.WriteFile(p, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chown(p, oldUID, oldUID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d := ServiceDir{Path: dir, Base: base, Mode: 0o755, Kind: "state"}
+	if err := ensureServiceDirs([]ServiceDir{d}, newUID, newUID, testPool); err != nil {
+		t.Fatal(err)
+	}
+	left := 0
+	for i := 0; i < n; i++ {
+		if u, _, _ := ownerOf(t, filepath.Join(many, fmt.Sprint(i))); u != newUID {
+			left++
+		}
+	}
+	if left != 0 {
+		t.Errorf("%d of %d files in a large directory not re-owned", left, n)
+	}
+	for _, c := range []struct {
+		depth int
+		fail  bool
+	}{{maxReownDepth - 2, false}, {maxReownDepth + 5, true}} {
+		base, dir, _ := stateTree(t, oldUID)
+		deep := dir
+		for i := 0; i < c.depth; i++ {
+			deep = filepath.Join(deep, "d")
+		}
+		if err := os.MkdirAll(deep, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		d := ServiceDir{Path: dir, Base: base, Mode: 0o755, Kind: "state"}
+		err := ensureServiceDirs([]ServiceDir{d}, newUID, newUID, testPool)
+		if c.fail != (err != nil) {
+			t.Errorf("depth %d: err = %v; want failure %v", c.depth, err, c.fail)
+		}
+		if c.fail && err != nil && !strings.Contains(err.Error(), "levels deep") {
+			t.Errorf("depth %d: unclear error %v", c.depth, err)
+		}
 	}
 }
 
 // Fail-closed: an entry that cannot be re-owned (a read-only mount in
-// the tree) fails the start and leaves the directory with its old
-// owner.
+// the tree) fails the start, and leaves the directory closed and
+// unmarked, so the next start walks it all again.
 func TestEnsureServiceDirsReownFailureFailsStart(t *testing.T) {
 	if !inUserNS(t) {
 		return
@@ -272,11 +390,31 @@ func TestEnsureServiceDirsReownFailureFailsStart(t *testing.T) {
 		t.Skipf("remount ro: %v", err)
 	}
 	d := ServiceDir{Path: dir, Base: base, Mode: 0o755, Kind: "state"}
-	if err := ensureServiceDirs([]ServiceDir{d}, newUID, newUID, true); err == nil {
+	if err := ensureServiceDirs([]ServiceDir{d}, newUID, newUID, testPool); err == nil {
 		t.Fatal("start went on with a tree it could not re-own")
 	}
-	if u, _, _ := ownerOf(t, dir); u != oldUID {
-		t.Errorf("directory re-owned to %d after a failed walk; want %d kept", u, oldUID)
+	// Closed during the walk and left so: root:root 0700, not the stop
+	// marker, and the old UID cannot enter.
+	if u, g, m := ownerOf(t, dir); u != 0 || g != 0 || m.Perm() != 0o700 {
+		t.Errorf("directory %d:%d %v after a failed walk; want 0:0 0700", u, g, m.Perm())
+	}
+	if err := asUID(oldUID, "ls", dir); err == nil {
+		t.Error("the old UID can still enter the directory after a failed walk")
+	}
+	// The next start, the obstacle gone, walks the whole tree again.
+	if err := syscall.Unmount(ro, syscall.MNT_DETACH); err != nil {
+		t.Fatal(err)
+	}
+	if err := ensureServiceDirs([]ServiceDir{d}, newUID, newUID, testPool); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{"secret", "sub/deeper/secret", "sub/link"} {
+		if u, _, _ := ownerOf(t, filepath.Join(dir, f)); u != newUID {
+			t.Errorf("after the retry %s owned by %d; want %d", f, u, newUID)
+		}
+	}
+	if u, _, m := ownerOf(t, dir); u != newUID || m.Perm() != 0o755 {
+		t.Errorf("directory %d %v after the retry; want %d 0755", u, m.Perm(), newUID)
 	}
 }
 
@@ -297,7 +435,7 @@ func TestEnsureServiceDirsReownDropsACL(t *testing.T) {
 		t.Skipf("setfacl: %v %s", err, out)
 	}
 	d := ServiceDir{Path: dir, Base: base, Mode: 0o755, Kind: "state"}
-	if err := ensureServiceDirs([]ServiceDir{d}, newUID, newUID, true); err != nil {
+	if err := ensureServiceDirs([]ServiceDir{d}, newUID, newUID, testPool); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := syscall.Getxattr(secret, "system.posix_acl_access", make([]byte, 256)); err != syscall.ENODATA {
@@ -325,7 +463,7 @@ func TestDynamicServiceDirsTwoUIDs(t *testing.T) {
 	d := ServiceDir{Path: filepath.Join(base, "x"), Base: base, Mode: 0o755, Kind: "state"}
 	secret := filepath.Join(d.Path, "secret")
 	// X starts as U1 and writes its secret.
-	if err := ensureServiceDirs([]ServiceDir{d}, u1, u1, true); err != nil {
+	if err := ensureServiceDirs([]ServiceDir{d}, u1, u1, testPool); err != nil {
 		t.Fatal(err)
 	}
 	if err := asUID(u1, "sh", "-c", "echo s3cret > "+secret+" && chmod 600 "+secret); err != nil {
@@ -340,7 +478,7 @@ func TestDynamicServiceDirsTwoUIDs(t *testing.T) {
 		t.Errorf("a stranger holding the recycled UID %d read the stopped service's secret", u1)
 	}
 	// X starts again as U2.
-	if err := ensureServiceDirs([]ServiceDir{d}, u2, u2, true); err != nil {
+	if err := ensureServiceDirs([]ServiceDir{d}, u2, u2, testPool); err != nil {
 		t.Fatal(err)
 	}
 	if err := asUID(u2, "sh", "-c", "cat "+secret+" && echo more >> "+secret); err != nil {
@@ -406,5 +544,53 @@ func TestLockDynamicServiceDirMarkerOnlyForOwnTree(t *testing.T) {
 	}
 	if u, _, m := ownerOf(t, dir); u != 1000 || m.Perm() != 0o755 {
 		t.Errorf("configuration directory closed at stop: %d %v", u, m.Perm())
+	}
+}
+
+// The lock-down goes through descriptors, never the path: with the leaf
+// of a nested directory (foo/bar) swapped for a symlink, or replaced by
+// a plain file, the stop refuses and changes nothing.
+func TestLockDynamicServiceDirSwappedLeaf(t *testing.T) {
+	if !inUserNS(t) {
+		return
+	}
+	root := t.TempDir()
+	base := filepath.Join(root, "lib")
+	victim := filepath.Join(root, "victim")
+	for _, p := range []string{filepath.Join(base, "foo"), victim} {
+		if err := os.MkdirAll(p, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, p := range []string{filepath.Join(base, "foo"), victim} {
+		if err := os.Chown(p, 1000, 1000); err != nil {
+			t.Fatal(err)
+		}
+	}
+	bar := filepath.Join(base, "foo", "bar")
+	if err := os.Symlink(victim, bar); err != nil {
+		t.Fatal(err)
+	}
+	d := ServiceDir{Path: bar, Base: base, Mode: 0o755, Kind: "state"}
+	if err := LockDynamicServiceDir(d, 1000, 1000); err == nil {
+		t.Error("lock-down went through a symlinked leaf")
+	}
+	if u, g, m := ownerOf(t, victim); u != 1000 || g != 1000 || m.Perm() != 0o755 {
+		t.Errorf("symlink target %d:%d %v after the stop; want 1000:1000 0755 untouched", u, g, m.Perm())
+	}
+	if err := os.Remove(bar); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(bar, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chown(bar, 1000, 1000); err != nil {
+		t.Fatal(err)
+	}
+	if err := LockDynamicServiceDir(d, 1000, 1000); err == nil {
+		t.Error("lock-down went through a plain file in the directory's place")
+	}
+	if u, _, m := ownerOf(t, bar); u != 1000 || m.Perm() != 0o644 {
+		t.Errorf("plain file %d %v after the stop; want 1000 0644 untouched", u, m.Perm())
 	}
 }
