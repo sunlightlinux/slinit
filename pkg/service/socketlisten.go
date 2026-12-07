@@ -78,20 +78,54 @@ func parseNetlinkListen(v string) (proto int, groups uint32, err error) {
 	}
 	proto, ok := netlinkFamilies[f[0]]
 	if !ok {
-		n, err := strconv.ParseUint(f[0], 10, 31)
-		if err != nil {
+		n, ok := sdAtou(f[0])
+		if !ok || n > math.MaxInt32 {
 			return 0, 0, fmt.Errorf("netlink: unknown family %q", f[0])
 		}
 		proto = int(n)
 	}
 	if len(f) == 2 {
-		g, err := strconv.ParseUint(f[1], 10, 32)
-		if err != nil {
+		g, ok := sdAtou(f[1])
+		if !ok {
 			return 0, 0, fmt.Errorf("netlink: group %q is not a number from 0 to %d", f[1], uint32(math.MaxUint32))
 		}
-		groups = uint32(g)
+		groups = g
 	}
 	return proto, groups, nil
+}
+
+// sdAtou reads an unsigned number as systemd's safe_atou does
+// (src/basic/parse-util.c, base 0): a 0b or 0o prefix for binary or
+// octal (mangle_base), else what strtoul takes with base 0, an optional
+// sign and 0x hex, a leading 0 octal, or decimal; the whole of s, no
+// negative number but -0, and at most 32 bits.
+func sdAtou(s string) (uint32, bool) {
+	base := 0
+	switch {
+	case strings.HasPrefix(s, "0b"), strings.HasPrefix(s, "0B"):
+		base, s = 2, s[2:]
+	case strings.HasPrefix(s, "0o"), strings.HasPrefix(s, "0O"):
+		base, s = 8, s[2:]
+	}
+	neg := false
+	if s != "" && (s[0] == '+' || s[0] == '-') {
+		neg, s = s[0] == '-', s[1:]
+	}
+	if base == 0 {
+		switch {
+		case (strings.HasPrefix(s, "0x") || strings.HasPrefix(s, "0X")) && len(s) > 2 && strings.ContainsRune("0123456789abcdefABCDEF", rune(s[2])):
+			base, s = 16, s[2:]
+		case strings.HasPrefix(s, "0"):
+			base = 8
+		default:
+			base = 10
+		}
+	}
+	n, err := strconv.ParseUint(s, base, 32)
+	if err != nil || (neg && n != 0) {
+		return 0, false
+	}
+	return uint32(n), true
 }
 
 // ShowListen is a socket-listen value as show lists it in SocketPaths,

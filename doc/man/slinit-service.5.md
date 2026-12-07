@@ -3228,7 +3228,9 @@ mlockall       = current+future
       *inet-diag*, *nflog*, *xfrm*, *selinux*, *iscsi*, *audit*,
       *fib-lookup*, *connector*, *netfilter*, *ip6-fw*, *dnrtmsg*,
       *kobject-uevent*, *generic*, *scsitransport*, *ecryptfs*, *rdma*)
-      or a number; *group* is a decimal number. The socket options apply
+      or a number; *group*, and *family* by number, are read as systemd
+      reads them: decimal, *0x* hexadecimal, *0o* or a leading *0*
+      octal (*010* is 8), *0b* binary, an optional *+*, never negative. The socket options apply
       to it as in systemd (**socket-pass-packet-info** as
       **NETLINK_PKTINFO**; **socket-backlog** has nothing to do).
       **slinitctl show** lists it in *SocketPaths*, which separates the

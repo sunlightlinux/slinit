@@ -572,3 +572,44 @@ func TestOnDemandSpecialCleanExitHitsTriggerLimit(t *testing.T) {
 		t.Errorf("launched %d times (then %d), want %d and no more", n, len(b2)/2, onDemandTriggerBurst)
 	}
 }
+
+// The group and a family by number are read as systemd's safe_atou reads
+// them (strtoul with base 0 after mangle_base): decimal, 0x hex, a leading
+// 0 octal, 0o octal and 0b binary, an optional +, and no negative number.
+func TestParseNetlinkListenNumbers(t *testing.T) {
+	for _, tc := range []struct {
+		in     string
+		proto  int
+		groups uint32
+		ok     bool
+	}{
+		{"route 1", 0, 1, true},
+		{"route 010", 0, 8, true},
+		{"route 0x10", 0, 16, true},
+		{"route 0X1f", 0, 31, true},
+		{"route 0o17", 0, 15, true},
+		{"route 0b101", 0, 5, true},
+		{"route +1", 0, 1, true},
+		{"route -0", 0, 0, true},
+		{"route 0", 0, 0, true},
+		{"route 4294967295", 0, 4294967295, true},
+		{"0xf 1", 15, 1, true},
+		{"017", 15, 0, true},
+		{"2147483647", 2147483647, 0, true},
+		{"route -1", 0, 0, false},
+		{"route 4294967296", 0, 0, false},
+		{"route 0x", 0, 0, false},
+		{"route 08", 0, 0, false},
+		{"route 0b2", 0, 0, false},
+		{"route +-1", 0, 0, false},
+		{"route 1_0", 0, 0, false},
+		{"route +0b1", 0, 0, false},
+		{"2147483648", 0, 0, false},
+		{"-1", 0, 0, false},
+	} {
+		proto, groups, err := parseNetlinkListen(tc.in)
+		if (err == nil) != tc.ok || (tc.ok && (proto != tc.proto || groups != tc.groups)) {
+			t.Errorf("%q: %d %d %v, want %d %d ok=%v", tc.in, proto, groups, err, tc.proto, tc.groups, tc.ok)
+		}
+	}
+}
