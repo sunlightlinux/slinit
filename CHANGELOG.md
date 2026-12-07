@@ -724,10 +724,14 @@ verified with `git tag -v`.
   directory by path, slinit is stricter. Compat: under protect-system, a
   symlink below the base of a service directory fails the start
   (`slinit-runner: service directory /var/lib/foo/sub/x: sub is a
-  symbolic link, in the service's own part of the path`), and so does a
-  `temporary-filesystem` or `bind-paths` mount above a service directory
-  that hides it (it failed already where the path did not exist under
-  the mount; where it did, the service got that directory instead). A
+  symbolic link, in the service's own part of the path`). Under a
+  `temporary-filesystem` or `bind-paths` mount above a service
+  directory the directory is now bound again inside it, on a mount point
+  made there (for `bind-paths`, a directory created in its source), as
+  systemd does; before, the start failed where the path did not exist
+  under the mount, and where it did the service got that directory
+  instead. A `bind-read-only-paths` mount above it, from a tree without
+  it, now fails the start. A
   symlink in the base itself (`/var/log` on another disk) is followed as
   before; `read-only-paths` and `bind-read-only-paths` on or below the
   directory and `inaccessible-paths` on or above it win as before, and

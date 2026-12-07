@@ -2099,9 +2099,12 @@ before exec'ing the service. The host filesystem is untouched.
     below such a directory keep the host's flags; a **read-only-paths**
     or **bind-read-only-paths** entry on the directory or below it (not
     one above it: the deeper path wins), and an **inaccessible-paths**
-    entry on it or above it, still win, as in systemd; a
-    **temporary-filesystem** or **bind-paths** mount above it that hides
-    it fails the start. Every
+    entry on it or above it, still win, as in systemd. Under a
+    **temporary-filesystem** or **bind-paths** mount above it the
+    directory is bound again, as systemd does, on a mount point made in
+    that mount (in a **bind-paths** source, that is a directory created
+    on the host); a **bind-read-only-paths** mount above it from a tree
+    without it hides it and fails the start. Every
     mount below a read-only path is remounted read-only too (until
     4.0.3, only the mount at the path was, so separate filesystems below
     it stayed writable). *no* (default) disables the remount.

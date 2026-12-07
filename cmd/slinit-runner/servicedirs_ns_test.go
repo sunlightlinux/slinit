@@ -155,17 +155,73 @@ mkdir -p /mnt/lib/bar/sub /mnt/lib/baz /mnt/hid/den`, false) {
 	}
 }
 
-// A mount above a service directory that hides it fails the start: the
-// service would run without the directory it was given.
-func TestServiceDirHiddenRefused(t *testing.T) {
+// A temporary-filesystem or bind-paths mount above a service directory
+// hid it, and the start was refused (before 4.15.0 the bind found no
+// path, or the wrong directory). As systemd does, the directory is now
+// bound again inside what covers it, on a mount point made there; a
+// read-only temporary file system stays read-only around it, and an
+// inaccessible path above it still hides it.
+func TestServiceDirUnderTemporaryFilesystem(t *testing.T) {
 	needMnt(t)
-	if !inMountNS(t, serviceDirFixture, false) {
+	if !inMountNS(t, serviceDirFixture+`
+echo data > /mnt/lib/foo/state`, false) {
 		return
 	}
 	err := applySandbox(sandboxSpec{
 		protectSystem:       "strict",
-		serviceDirs:         []serviceDir{{"/mnt/lib/foo", 1}},
-		temporaryFilesystem: []string{"/mnt/lib"},
+		serviceDirs:         []serviceDir{{"/mnt/lib/foo", 1}, {"/mnt/elsewhere/x", 1}},
+		temporaryFilesystem: []string{"/mnt/lib:ro", "/mnt/elsewhere"},
+		inaccessiblePaths:   []string{"/mnt/elsewhere"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile("/mnt/lib/foo/state"); err != nil || string(b) != "data\n" {
+		t.Errorf("the service directory is not the one bound: %q %v", b, err)
+	}
+	wantWritable(t, "/mnt/lib/foo", true)
+	wantWritable(t, "/mnt/lib", false)
+	if _, err := os.Stat("/mnt/lib/other"); err == nil {
+		t.Error("/mnt/lib/other visible through the temporary file system")
+	}
+	if _, err := os.Stat("/mnt/elsewhere/x"); err == nil {
+		t.Error("/mnt/elsewhere/x visible under inaccessible /mnt/elsewhere")
+	}
+}
+
+func TestServiceDirUnderBindPath(t *testing.T) {
+	needMnt(t)
+	if !inMountNS(t, serviceDirFixture+`
+mkdir /mnt/src
+echo data > /mnt/lib/foo/state`, false) {
+		return
+	}
+	err := applySandbox(sandboxSpec{
+		protectSystem: "strict",
+		serviceDirs:   []serviceDir{{"/mnt/lib/foo", 1}},
+		bindPaths:     []string{"/mnt/src:/mnt/lib"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile("/mnt/lib/foo/state"); err != nil || string(b) != "data\n" {
+		t.Errorf("the service directory is not the one bound: %q %v", b, err)
+	}
+	wantWritable(t, "/mnt/lib/foo", true)
+}
+
+// A read-only bind above the directory, from a tree that lacks it,
+// leaves no place to bind it again: still refused.
+func TestServiceDirHiddenRefused(t *testing.T) {
+	needMnt(t)
+	if !inMountNS(t, serviceDirFixture+`
+mkdir /mnt/src`, false) {
+		return
+	}
+	err := applySandbox(sandboxSpec{
+		protectSystem: "strict",
+		serviceDirs:   []serviceDir{{"/mnt/lib/foo", 1}},
+		bindROPaths:   []string{"/mnt/src:/mnt/lib"},
 	})
 	if err == nil || !strings.Contains(err.Error(), "/mnt/lib/foo") {
 		t.Fatalf("err = %v; want the hidden service directory refused", err)
@@ -248,4 +304,26 @@ mkdir -p /mnt/lib/bar/sub /mnt/lib/baz`, false) {
 	wantWritable(t, "/mnt/lib/bar/sub", false)
 	wantWritable(t, "/mnt/lib/baz", false)
 	wantWritable(t, "/mnt/lib/other", false)
+}
+
+// A symlink where the mount point is to be made, in what covers the
+// directory, is not followed: the bind would land at its target.
+func TestServiceDirRebindRefusesSymlink(t *testing.T) {
+	needMnt(t)
+	if !inMountNS(t, serviceDirFixture+`
+mkdir /mnt/src
+ln -s /mnt/elsewhere /mnt/src/foo`, false) {
+		return
+	}
+	err := applySandbox(sandboxSpec{
+		protectSystem: "strict",
+		serviceDirs:   []serviceDir{{"/mnt/lib/foo", 1}},
+		bindPaths:     []string{"/mnt/src:/mnt/lib"},
+	})
+	if err == nil {
+		t.Fatal("the bind followed a symlink in the covering mount")
+	}
+	if _, err := mountTree("/mnt/elsewhere"); err == nil {
+		t.Error("the bind went to the symlink's target")
+	}
 }

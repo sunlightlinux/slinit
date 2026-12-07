@@ -174,6 +174,14 @@ func applySandbox(s sandboxSpec) error {
 			return err
 		}
 	}
+	// A temporary-filesystem or bind-paths mount above a service
+	// directory hides it: bind it again inside, as systemd mounts it on
+	// top. Before the read-only remount of a tmpfs, which may need the
+	// mount point made, and before the read-only binds that may go below
+	// it.
+	if err := rebindHiddenServiceDirs(own); err != nil {
+		return err
+	}
 	// A read-only bind above one of the service's own directories leaves
 	// it writable, the deeper path winning as in systemd; one on the
 	// directory itself or below it makes it (or that part) read-only.
@@ -254,9 +262,9 @@ func applySandbox(s sandboxSpec) error {
 		return err
 	}
 
-	// A mount made above one of the service's own directories (a
-	// temporary-filesystem on /var, a bind-path on /var/lib) hides it;
-	// the service would run without the directory it was given, or with
+	// A mount made above one of the service's own directories that
+	// still hides it (a bind-read-only-paths from a tree without it) would
+	// have the service run without the directory it was given, or with
 	// whatever is at that path in what covers it. Refused, as a bind that
 	// failed is. An inaccessible path above it is the admin's to set:
 	// it hides the directory on purpose, as systemd lets it.
