@@ -659,8 +659,15 @@ func (m *manager) mayInhibit(sender dbus.Sender, what, mode string, interactive 
 		}
 		action := inhibitAction(tok, mode)
 		anyMay, known := inhibitActions[action]
-		if !known || asked[action] {
-			continue // checkInhibitArgs refused an unknown class already
+		if !known {
+			// checkInhibitArgs refuses an unknown class first; a class
+			// it lets through without an action here is refused, not
+			// granted (TestInhibitClassesHaveActions keeps them aligned).
+			m.dbgf("Inhibit %s/%s: refused uid %d, no polkit action for %q", what, mode, uid, tok)
+			return errAccessDenied("Inhibit: access denied")
+		}
+		if asked[action] {
+			continue
 		}
 		asked[action] = true
 		if m.polkit != nil {

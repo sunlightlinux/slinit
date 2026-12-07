@@ -599,6 +599,10 @@ verified with `git tag -v`.
   hangup; leave `tty-vhangup` out to keep it.
 
 ### Security
+- **slinit-logind's Inhibit fails closed on a class without a polkit
+  action.** `mayInhibit` skipped such a class, which granted it; every
+  class Inhibit accepts has an action today, so nothing changes for a
+  caller, and a test keeps the two lists aligned.
 - **A service's mounts no longer reach the host through
   `namespace-mount`.** The mount namespace was a bare `CLONE_NEWNS`:
   every mount kept the propagation it had on the host, so where `/` is
