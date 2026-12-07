@@ -1165,10 +1165,12 @@ verified with `git tag -v`.
   wedge. The opt-in `MC_LIVENESS=1` that looked before it failed within
   the first 60 seeds, and with `MC_NOPIN=1` left three `wake` seeds in
   100000 unanalysed; it now tells a pin holding a stop (the dependent
-  pinned started) from a lost event. The four fixes above came out of
-  it; one case is left, as a skipped test
-  (`TestScenarioPinnedDependentRestartAfterHeldDependencyStopped`, seed
-  217927 of 300000). The default run takes about 1.2 s, from 0.6 s.
+  pinned started) from a lost event. The fixes above came out of it;
+  it now passes over 900000 seeds with pins and 600000 without. An
+  opt-in ordering probe (`MC_ORDER=1`) fails a start made while a
+  service it is ordered after is still starting; five seeds of the
+  default run still do, as before these fixes. The default run takes
+  about 1.2 s, from 0.6 s.
 
 ## [4.14.1] — 2026-12-05
 

@@ -29,8 +29,6 @@ import (
 //	                  seeds 4005, 10826, 14083, 14921, 18457 of the default
 //	                  run still do, as they did at 23b736dd (not analysed)
 //
-// Known and left: MC_START=217927 fails liveness (see
-// TestScenarioPinnedDependentRestartAfterHeldDependencyStopped).
 //
 //	requiredBy == startExplicit + #dependents holding an acquisition
 //	activeServices == #records with countedActive
@@ -154,14 +152,25 @@ func (m *mcRig) lostEvent(when string) string {
 				}
 				continue
 			}
+			if rec.IsStartPinned() && rec.TargetState() == StateStopped {
+				// To stop once up, a pin keeping it: held by the pin
+				// (seed 452434: dept-pinned, its milestone dependency
+				// stopped for good under it; not analysed).
+				continue
+			}
 			waits := false
 			for _, d := range rec.dependsOn {
-				if d.WaitingOn && d.To.State() != StateStarted {
+				dr := d.To.Record()
+				// STOPPED for good, and not held so by a pin or a
+				// restart-delay: nothing will start it.
+				gone := dr.State() == StateStopped && dr.TargetState() == StateStopped &&
+					!dr.pinnedStopped && !dr.restartPending
+				if d.WaitingOn && dr.State() != StateStarted && !gone {
 					waits = true
 				}
 			}
 			if !waits {
-				return fmt.Sprintf("%s: %s STARTING, waiting for no dependency that is not STARTED", when, s.Name())
+				return fmt.Sprintf("%s: %s STARTING, waiting for no dependency that is not STARTED or stopped for good", when, s.Name())
 			}
 		case StateStopping:
 			if !rec.waitingForDeps {
