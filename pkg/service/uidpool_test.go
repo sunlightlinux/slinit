@@ -190,3 +190,16 @@ func ownerFor(t *testing.T, h uint32) string {
 	t.Skip("no name hashing to the same UID")
 	return ""
 }
+
+// Root is never handed out, whatever range is asked for.
+func TestUIDPoolNeverRoot(t *testing.T) {
+	p := NewUIDPool(0, 3)
+	if min, _ := p.Range(); min == 0 {
+		t.Fatalf("range starts at 0")
+	}
+	for i := 0; i < 3; i++ {
+		if uid, err := p.Allocate(fmt.Sprint("s", i)); err != nil || uid == 0 {
+			t.Errorf("allocated %d (%v)", uid, err)
+		}
+	}
+}

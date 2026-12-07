@@ -594,3 +594,93 @@ func TestLockDynamicServiceDirSwappedLeaf(t *testing.T) {
 		t.Errorf("plain file %d %v after the stop; want 1000 0644 untouched", u, m.Perm())
 	}
 }
+
+// roObstacle mounts a read-only tmpfs holding a file of owner in dir,
+// so a walk over dir fails there; the returned func removes it.
+func roObstacle(t *testing.T, dir string, owner int) func() {
+	t.Helper()
+	ro := filepath.Join(dir, "ro")
+	if err := os.Mkdir(ro, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mount("tmpfs", ro, "tmpfs", 0, "mode=0755"); err != nil {
+		t.Skipf("tmpfs mount: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(ro, "f"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chown(filepath.Join(ro, "f"), owner, owner); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mount("", ro, "", syscall.MS_REMOUNT|syscall.MS_RDONLY, ""); err != nil {
+		t.Skipf("remount ro: %v", err)
+	}
+	return func() {
+		if err := syscall.Unmount(ro, syscall.MNT_DETACH); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// A static run-as service (uid 70, outside the pool) turned dynamic:
+// its first walk is interrupted. The next start must resume with uid
+// 70 as the previous owner, or 70's files stay 70's and the service
+// can never read its data. With the attribute recorded the directory
+// is closed during the walk; where the file system refuses it, the
+// directory keeps owner 70 until the walk ends. Either way the second
+// start completes the re-own.
+func TestEnsureServiceDirsResumesNonPoolPrev(t *testing.T) {
+	if !inUserNS(t) {
+		return
+	}
+	const static, newUID = 70, 2000
+	for _, c := range []struct {
+		why     string
+		xattr   string
+		wantTop uint32 // owner after the interrupted walk
+	}{
+		{"attribute recorded", "user.slinit.reown-prev", 0},
+		{"attribute refused", "trusted.slinit.reown-prev", static},
+	} {
+		saved := reownPrevXattr
+		reownPrevXattr = c.xattr
+		base, dir, _ := stateTree(t, static)
+		unmount := roObstacle(t, dir, static)
+		d := ServiceDir{Path: dir, Base: base, Mode: 0o755, Kind: "state"}
+		if err := ensureServiceDirs([]ServiceDir{d}, newUID, newUID, testPool); err == nil {
+			t.Fatalf("%s: walk over a read-only mount succeeded", c.why)
+		}
+		if u, _, _ := ownerOf(t, dir); u != c.wantTop {
+			t.Errorf("%s: directory owned by %d after the interrupted walk; want %d", c.why, u, c.wantTop)
+		}
+		unmount()
+		// A file of the old owner the interrupted walk had not reached
+		// yet (readdir order decides which; this one surely not).
+		late := filepath.Join(dir, "sub", "late")
+		if err := os.WriteFile(late, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chown(late, static, static); err != nil {
+			t.Fatal(err)
+		}
+		if err := ensureServiceDirs([]ServiceDir{d}, newUID, newUID, testPool); err != nil {
+			t.Fatalf("%s: second start: %v", c.why, err)
+		}
+		for _, f := range []string{"secret", "sub/deeper/secret", "sub/late"} {
+			if u, _, _ := ownerOf(t, filepath.Join(dir, f)); u != newUID {
+				t.Errorf("%s: %s owned by %d after the resumed walk; want %d", c.why, f, u, newUID)
+			}
+		}
+		if _, err := syscall.Getxattr(dir, c.xattr, make([]byte, 16)); err == nil {
+			t.Errorf("%s: %s left on the directory after the walk", c.why, c.xattr)
+		}
+		reownPrevXattr = saved
+	}
+}
+
+// Root is never a pool UID, whatever the range says.
+func TestUIDRangeNeverRoot(t *testing.T) {
+	if (UIDRange{Min: 0, Max: 10}).has(0) {
+		t.Error("UID 0 counted as a pool UID")
+	}
+}

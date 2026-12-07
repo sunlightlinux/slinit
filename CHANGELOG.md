@@ -705,9 +705,14 @@ verified with `git tag -v`.
   `/var/log/NAME` or `/var/lib/NAME` of a stopped dynamic service
   (systemd never allowed it) is refused until it starts again; a
   dynamic service sharing a directory with a running service keeps its
-  UID reserved across the stop; a dynamic service now usually gets the
-  same UID on every start rather than the smallest free one. Static
-  `run-as` services and the configuration directory are unchanged.
+  UID reserved across the stop, and an unloaded service whose directory
+  cannot be closed keeps its UID reserved until slinit restarts; a
+  dynamic service now usually gets the same UID on every start rather
+  than the smallest free one, which means that at the first start after
+  the upgrade an existing dynamic service gets a different,
+  name-derived UID, and each one re-owns its directories once then,
+  walking them in PID 1 before it starts. Static `run-as` services and
+  the configuration directory are unchanged.
 - **Bash completion no longer runs what a name says.** The scripts in
   `completions/` (slinitctl's and the companion tools') passed service,
   session and user names through `compgen -W`, which expands each word:

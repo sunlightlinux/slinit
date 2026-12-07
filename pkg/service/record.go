@@ -794,6 +794,11 @@ type ServiceRecord struct {
 	// to disambiguate).
 	dynamicUser bool
 	dynamicUID  uint32
+	// dynamicDirs are the service directories the current dynamic UID
+	// was given (ApplyProcessAttrs): what stop and unload close, even
+	// after a reload changed serviceDirs. Carried in the pool with a
+	// reserved UID.
+	dynamicDirs []process.ServiceDir
 
 	// run-as value that did not resolve at load; resolved at start.
 	runAsSpec string
@@ -1105,25 +1110,48 @@ func (sr *ServiceRecord) allocateDynamicUID() error {
 	if !sr.dynamicUser || sr.dynamicUID != 0 {
 		return nil
 	}
-	uid, err := sr.services.UIDPool().Allocate(sr.serviceName)
+	pool := sr.services.UIDPool()
+	reserved, dirs, wasReserved := pool.ReservedFor(sr.serviceName)
+	uid, err := pool.Allocate(sr.serviceName)
 	if err != nil {
 		return err
 	}
 	sr.dynamicUID = uid
+	sr.dynamicDirs = nil
+	if wasReserved && reserved == uid {
+		sr.dynamicDirs = dirs
+	}
 	return nil
 }
 
-// lockDynamicServiceDirs closes the directories a dynamic-user service
-// owns, as they stand for uid, so the next service the pool gives uid
-// to cannot enter them (process.LockDynamicServiceDir). A directory
-// another running service also names is left open: closing it would
-// cut that service off. It reports whether every directory was closed;
-// when one was not (left open, or the lock-down failed) the caller must
-// not give uid back to the pool.
-func (sr *ServiceRecord) lockDynamicServiceDirs(uid uint32) bool {
+// noteDynamicDirs adds dirs to the set the dynamic UID was given.
+func (sr *ServiceRecord) noteDynamicDirs(dirs []process.ServiceDir) {
+	for _, d := range dirs {
+		known := false
+		for _, k := range sr.dynamicDirs {
+			if k.Path == d.Path {
+				known = true
+				break
+			}
+		}
+		if !known {
+			sr.dynamicDirs = append(sr.dynamicDirs, d)
+		}
+	}
+}
+
+// lockDynamicServiceDirs closes dirs, the directories uid was given, so
+// the next service the pool gives uid to cannot enter them
+// (process.LockDynamicServiceDir). A directory another running service
+// also names is left open: closing it would cut that service off. So is
+// one this service still names after a reload turned dynamic-user off:
+// it is the static service's now. It reports whether every directory
+// was closed; when one was not (left open, or the lock-down failed) the
+// caller must not give uid back to the pool.
+func (sr *ServiceRecord) lockDynamicServiceDirs(uid uint32, dirs []process.ServiceDir) bool {
 	all := true
-	for _, d := range sr.serviceDirs {
-		if sr.serviceDirInUseElsewhere(d.Path) {
+	for _, d := range dirs {
+		if sr.serviceDirInUseElsewhere(d.Path) || (!sr.dynamicUser && sr.namesServiceDir(d.Path)) {
 			all = false
 			continue
 		}
@@ -1146,11 +1174,13 @@ func (sr *ServiceRecord) stopDynamicUID() {
 	if uid == 0 {
 		return
 	}
-	if sr.lockDynamicServiceDirs(uid) {
+	dirs := sr.dynamicDirs
+	sr.dynamicDirs = nil
+	if sr.lockDynamicServiceDirs(uid, dirs) {
 		sr.releaseDynamicUID()
 		return
 	}
-	sr.services.UIDPool().Reserve(uid)
+	sr.services.UIDPool().Reserve(uid, dirs)
 	sr.dynamicUID = 0
 	sr.services.logger.Info("Service '%s': dynamic-user: UID %d stays reserved for it: "+
 		"a directory of it could not be closed", sr.serviceName, uid)
@@ -1164,16 +1194,27 @@ func (sr *ServiceRecord) stopDynamicUID() {
 // open directory is never handed to another service.
 func (sr *ServiceRecord) unloadDynamicUID() {
 	pool := sr.services.UIDPool()
-	uid, ok := pool.ReservedFor(sr.serviceName)
+	uid, dirs, ok := pool.ReservedFor(sr.serviceName)
 	if !ok {
 		return
 	}
-	if sr.lockDynamicServiceDirs(uid) {
+	if sr.lockDynamicServiceDirs(uid, dirs) {
 		pool.Release(uid)
 		return
 	}
 	sr.services.logger.Error("Service '%s': dynamic-user: unloaded with a directory still open; "+
 		"UID %d stays reserved until slinit restarts", sr.serviceName, uid)
+}
+
+// namesServiceDir reports whether path is among this service's
+// configured directories.
+func (sr *ServiceRecord) namesServiceDir(path string) bool {
+	for _, d := range sr.serviceDirs {
+		if d.Path == path {
+			return true
+		}
+	}
+	return false
 }
 
 // serviceDirInUseElsewhere reports whether a service other than this
@@ -3632,6 +3673,7 @@ func (sr *ServiceRecord) ApplyProcessAttrs(params *process.ExecParams) {
 	params.DynamicUser = sr.dynamicUser && sr.dynamicUID != 0
 	if params.DynamicUser {
 		params.DynamicUIDMin, params.DynamicUIDMax = sr.services.UIDPool().Range()
+		sr.noteDynamicDirs(sr.serviceDirs)
 	}
 	params.ServiceName = sr.serviceName
 	params.Credentials = sr.credentials

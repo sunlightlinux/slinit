@@ -1057,17 +1057,7 @@ func ensureServiceDirs(dirs []ServiceDir, uid, gid uint32, pool *UIDRange) error
 			// chgrp its directory, and that alone must not force a
 			// walk at every start.
 			if err == nil && st.Uid != uid && !lockedForGID(&st, gid) {
-				// Closed for the walk (root:root 0700, no
-				// marker): the old UID makes no new lookup in it,
-				// and a walk that does not finish leaves it so,
-				// which the next start walks again.
-				err = unix.Fchown(fd, 0, 0)
-				if err == nil {
-					err = unix.Fchmod(fd, 0o700)
-				}
-				if err == nil {
-					err = reownTree(fd, d.Path, st.Uid, uid, gid, *pool)
-				}
+				err = reownServiceDir(fd, d.Path, &st, uid, gid, *pool)
 			}
 			if err != nil {
 				unix.Close(fd)

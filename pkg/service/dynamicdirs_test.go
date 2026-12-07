@@ -134,6 +134,7 @@ func TestDynamicUserUnloadReservedUID(t *testing.T) {
 			t.Fatal(err)
 		}
 		uid := rec.DynamicUID()
+		rec.ApplyProcessAttrs(&process.ExecParams{})
 		os.RemoveAll(shared.Path)
 		if err := os.Mkdir(shared.Path, 0o755); err != nil {
 			t.Fatal(err)
@@ -178,8 +179,135 @@ func TestDynamicUserFailedLockKeepsUID(t *testing.T) {
 		t.Fatal(err)
 	}
 	uid := rec.DynamicUID()
+	rec.ApplyProcessAttrs(&process.ExecParams{})
 	set.StopService(svc)
 	if !set.UIDPool().InUse(uid) {
 		t.Error("UID released although closing a directory failed")
+	}
+}
+
+// dynFixture loads "dyn" (dynamic-user, dirs) and "other" (running,
+// naming shared when non-empty), starts dyn as if its process got the
+// UID and its directories, and returns the UID.
+func dynFixture(t *testing.T, dirs []process.ServiceDir, shared string) (*ServiceSet, *InternalService, *InternalService, uint32) {
+	t.Helper()
+	set, _ := newTestSet()
+	other := NewInternalService(set, "other")
+	set.AddService(other)
+	if shared != "" {
+		other.Record().SetServiceDirs([]process.ServiceDir{{Path: shared, Mode: 0o755, Kind: "state"}}, 0)
+	}
+	set.StartService(other)
+	svc := NewInternalService(set, "dyn")
+	set.AddService(svc)
+	rec := svc.Record()
+	rec.SetDynamicUser(true)
+	rec.SetServiceDirs(dirs, 0)
+	set.StartService(svc)
+	set.queueMu.Lock()
+	err := rec.allocateDynamicUID()
+	set.queueMu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	uid := rec.DynamicUID()
+	rec.ApplyProcessAttrs(&process.ExecParams{})
+	for _, d := range dirs {
+		os.RemoveAll(d.Path)
+		if err := os.Mkdir(d.Path, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chown(d.Path, int(uid), int(uid)); err != nil {
+			t.Skipf("uid %d not mapped: %v", uid, err)
+		}
+	}
+	return set, svc, other, uid
+}
+
+func modeOwner(t *testing.T, path string) (uint32, os.FileMode) {
+	t.Helper()
+	fi, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return fi.Sys().(*syscall.Stat_t).Uid, fi.Mode().Perm()
+}
+
+// Scenario A: a reload while the service runs replaces its directories.
+// The stop closes the directory the UID was given, not only the ones
+// configured now.
+func TestDynamicUserReloadedDirsStillClosed(t *testing.T) {
+	if !inRootUserNS(t) {
+		return
+	}
+	base := t.TempDir()
+	old := process.ServiceDir{Path: filepath.Join(base, "old"), Base: base, Mode: 0o755, Kind: "state"}
+	set, svc, _, uid := dynFixture(t, []process.ServiceDir{old}, "")
+	svc.Record().SetServiceDirs([]process.ServiceDir{{Path: filepath.Join(base, "new"), Base: base, Mode: 0o755, Kind: "state"}}, 0)
+	set.StopService(svc)
+	if u, m := modeOwner(t, old.Path); u != 0 || m != 0o700 {
+		t.Errorf("directory the UID was given, dropped by a reload: %d %v after stop; want 0 0700", u, m)
+	}
+	if set.UIDPool().InUse(uid) {
+		t.Error("UID not released once its directory was closed")
+	}
+}
+
+// Scenario B: a UID kept reserved for a directory that could not be
+// closed; a reload (a new record of the same name) drops the directory.
+// The unload must still try that directory, and keep the UID while it
+// stays open.
+func TestDynamicUserReservedDirsSurviveRecordReplacement(t *testing.T) {
+	if !inRootUserNS(t) {
+		return
+	}
+	base := t.TempDir()
+	shared := process.ServiceDir{Path: filepath.Join(base, "shared"), Base: base, Mode: 0o755, Kind: "state"}
+	set, svc, other, uid := dynFixture(t, []process.ServiceDir{shared}, shared.Path)
+	set.StopService(svc)
+	if !set.UIDPool().InUse(uid) {
+		t.Fatal("UID not reserved")
+	}
+	set.RemoveService(svc)
+	fresh := NewInternalService(set, "dyn")
+	set.AddService(fresh)
+	fresh.Record().SetDynamicUser(true)
+	set.UnloadService(fresh)
+	if !set.UIDPool().InUse(uid) {
+		t.Error("reserved UID released at unload of the reloaded record while its directory is still open")
+	}
+	// Once the directory is free, the next unload of that name closes
+	// it and releases the UID.
+	set.StopService(other)
+	again := NewInternalService(set, "dyn")
+	set.AddService(again)
+	set.UnloadService(again)
+	if set.UIDPool().InUse(uid) {
+		t.Error("reserved UID not released once its directory could be closed")
+	}
+	if u, m := modeOwner(t, shared.Path); u != 0 || m != 0o700 {
+		t.Errorf("directory %d %v; want 0 0700", u, m)
+	}
+}
+
+// A reload that turns dynamic-user off while a UID is reserved: the
+// unload does not close the directory the now-static service names;
+// the UID stays reserved instead.
+func TestDynamicUserUnloadSparesStaticDirs(t *testing.T) {
+	if !inRootUserNS(t) {
+		return
+	}
+	base := t.TempDir()
+	shared := process.ServiceDir{Path: filepath.Join(base, "shared"), Base: base, Mode: 0o755, Kind: "state"}
+	set, svc, other, uid := dynFixture(t, []process.ServiceDir{shared}, shared.Path)
+	set.StopService(svc)
+	svc.Record().SetDynamicUser(false)
+	set.StopService(other)
+	set.UnloadService(svc)
+	if u, m := modeOwner(t, shared.Path); u != uid || m != 0o755 {
+		t.Errorf("static service's directory %d %v after unload; want %d 0755 untouched", u, m, uid)
+	}
+	if !set.UIDPool().InUse(uid) {
+		t.Error("UID released while a directory it owns was left open")
 	}
 }

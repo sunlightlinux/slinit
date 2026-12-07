@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"hash/fnv"
 	"sync"
+
+	"github.com/sunlightlinux/slinit/pkg/process"
 )
 
 // Default dynamic-user pool: systemd uses 61184..65519 (0xEF00..0xFFEF)
@@ -31,6 +33,9 @@ type UIDPool struct {
 	// directories could not be closed, and the UID must not reach
 	// another service. Only the same name gets one back (Allocate).
 	reserved map[uint32]bool
+	// reservedDirs are the directories a reserved UID was given, which
+	// its service's next stop or unload must still close.
+	reservedDirs map[uint32][]process.ServiceDir
 }
 
 // NewUIDPool creates an allocator covering [min, max] inclusive.
@@ -43,7 +48,13 @@ func NewUIDPool(min, max uint32) *UIDPool {
 	if max < min {
 		min, max = max, min
 	}
-	return &UIDPool{min: min, max: max, inUse: map[uint32]string{}, last: map[string]uint32{}, reserved: map[uint32]bool{}}
+	if min == 0 {
+		min = 1 // root is never a dynamic UID
+	}
+	if max < min {
+		max = min
+	}
+	return &UIDPool{min: min, max: max, inUse: map[uint32]string{}, last: map[string]uint32{}, reserved: map[uint32]bool{}, reservedDirs: map[uint32][]process.ServiceDir{}}
 }
 
 // Allocate returns a free UID for owner, recording it as in use. It
@@ -70,6 +81,7 @@ func (p *UIDPool) Allocate(owner string) (uint32, error) {
 	}
 	if uid, ok := p.last[owner]; ok && p.reserved[uid] && p.inUse[uid] == owner {
 		delete(p.reserved, uid)
+		delete(p.reservedDirs, uid)
 		return uid, nil
 	}
 	if uid, ok := p.last[owner]; ok && try(uid) {
@@ -100,28 +112,31 @@ func (p *UIDPool) Release(uid uint32) {
 	defer p.mu.Unlock()
 	delete(p.inUse, uid)
 	delete(p.reserved, uid)
+	delete(p.reservedDirs, uid)
 }
 
 // Reserve keeps uid allocated to its owner after the owner stopped: no
 // other service gets it, the owner's next Allocate does. Release ends
 // the reservation.
-func (p *UIDPool) Reserve(uid uint32) {
+func (p *UIDPool) Reserve(uid uint32, dirs []process.ServiceDir) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if _, ok := p.inUse[uid]; ok {
 		p.reserved[uid] = true
+		p.reservedDirs[uid] = append([]process.ServiceDir(nil), dirs...)
 	}
 }
 
-// ReservedFor returns the UID reserved for owner, if any.
-func (p *UIDPool) ReservedFor(owner string) (uint32, bool) {
+// ReservedFor returns the UID reserved for owner, if any, and the
+// directories it was given.
+func (p *UIDPool) ReservedFor(owner string) (uint32, []process.ServiceDir, bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	uid, ok := p.last[owner]
 	if !ok || !p.reserved[uid] || p.inUse[uid] != owner {
-		return 0, false
+		return 0, nil, false
 	}
-	return uid, true
+	return uid, append([]process.ServiceDir(nil), p.reservedDirs[uid]...), true
 }
 
 // InUse reports whether the given UID is currently allocated.

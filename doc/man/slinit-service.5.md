@@ -456,15 +456,24 @@ what tells you the oldest slinit your configuration will run on. See
     service names it too, or the change fails) the UID is not given
     back: it stays reserved for the service, which gets it again at its
     next start, and is released at a later stop or at unload once every
-    directory closes (an unloaded service whose directory still cannot
+    directory closes. The directories closed are the ones the UID was
+    given, even after a reload changed the service's list; one a reload
+    left to the service with dynamic-user turned off is not closed, and
+    keeps the UID reserved (an unloaded service whose directory still cannot
     be closed keeps it reserved until slinit restarts).
 
     At start, when a directory is owned by another UID (the service now
     runs under a different one), it is first closed (*root*:*root*,
-    0700), then what in it is the service's (owned by the directory's
-    previous owner, by a UID of the pool, or already by the new UID) is
-    re-owned to the new UID, and the directory gets its mode and owner
-    last. Files of any other user (root's, a login user's) are left as
+    0700), then what in it is the service's (owned by the UID that
+    owned the directory before this start, by a UID of the pool, or
+    already by the new UID) is re-owned to the new UID, and the
+    directory gets its mode and owner last. When that earlier owner is
+    not a pool UID (a **run-as** service turned dynamic), it is recorded
+    on the directory (extended attribute
+    *trusted.slinit.reown-prev*) for the duration, so a re-own that is
+    interrupted resumes with it; on a file system that refuses the
+    attribute, the directory keeps that owner, instead of being closed,
+    until the re-own ends. Files of any other user (root's, a login user's) are left as
     they are. Symbolic links are re-owned as links, never followed;
     setuid/setgid bits and POSIX ACLs are dropped, as systemd does;
     mount points inside are crossed. Any entry that cannot be re-owned,
