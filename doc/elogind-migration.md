@@ -21,6 +21,7 @@ and what behaves differently on purpose. The reference is
 | `libelogind.so` (`sd_login_*`) | works against the same `/run/systemd/{sessions,users,seats}` records | slpam's `libslinit-login` replaces it |
 | polkit rules for `org.freedesktop.login1.*` | apply | the policy file declares systemd's action ids and defaults, the ten `inhibit-*` ones and `set-wall-message` included (since 4.15.0: `Inhibit` and `SetWallMessage` ask polkitd now) |
 | — | `io.systemd.Login` over Varlink (since 4.11.0) | elogind has none; `pam_slinit.so` and systemd's `pam_systemd.so` register there first, without dbus-daemon in the path |
+| — | `io.systemd.Shutdown` and `io.systemd.service` over Varlink (since 4.15.0) | elogind has none; the shutdown methods are root's only, as polkitd is asked about bus names, not Varlink peers (systemd lets polkit decide for anyone) |
 
 Both daemons own the same bus name, so stop elogind before starting
 `slinit-logind` (`slinitctl start logind` with slinit-services), and keep

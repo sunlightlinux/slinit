@@ -25,6 +25,15 @@ verified with `git tag -v`.
 ## [Unreleased]
 
 ### Added
+- **slinit-logind serves `io.systemd.Shutdown` and `io.systemd.service`
+  over Varlink**, beside `io.systemd.Login`, on the same socket:
+  `PowerOff`, `Reboot`, `Halt`, `KExec` and `SoftReboot`, decided by the
+  function the D-Bus `*WithFlags` calls use (inhibitors, polkit actions,
+  polkitd failure), with systemd's `BlockedByInhibitor` (who, why) and
+  `AlreadyInProgress` errors; and `Ping` and `GetEnvironment` (root's).
+  The shutdown methods are root's only: polkitd is asked about bus
+  names, and a Varlink peer has none. `SetLogLevel`, `GetLogLevel` and
+  `Reload` answer `MethodNotImplemented`.
 - **Shell completions for the companion tools** (since 4.15.0): bash, zsh
   and fish files in `completions/` for `slinit-journalctl`,
   `slinit-loginctl`, `slinit-inhibit`, `slinit-check`, `slinit-hostnamectl`,

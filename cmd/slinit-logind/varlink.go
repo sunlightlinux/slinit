@@ -199,13 +199,14 @@ func vlError(name string) *varlinkError { return &varlinkError{Name: name} }
 
 // The standard errors.
 const (
-	vlErrInterfaceNotFound = "org.varlink.service.InterfaceNotFound"
-	vlErrMethodNotFound    = "org.varlink.service.MethodNotFound"
-	vlErrInvalidParameter  = "org.varlink.service.InvalidParameter"
-	vlErrPermissionDenied  = "org.varlink.service.PermissionDenied"
-	vlErrExpectedMore      = "org.varlink.service.ExpectedMore"
-	vlErrNotSupported      = "io.systemd.OperationNotSupported"
-	vlErrSystem            = "io.systemd.System"
+	vlErrInterfaceNotFound    = "org.varlink.service.InterfaceNotFound"
+	vlErrMethodNotFound       = "org.varlink.service.MethodNotFound"
+	vlErrInvalidParameter     = "org.varlink.service.InvalidParameter"
+	vlErrPermissionDenied     = "org.varlink.service.PermissionDenied"
+	vlErrExpectedMore         = "org.varlink.service.ExpectedMore"
+	vlErrMethodNotImplemented = "org.varlink.service.MethodNotImplemented"
+	vlErrNotSupported         = "io.systemd.OperationNotSupported"
+	vlErrSystem               = "io.systemd.System"
 )
 
 func vlInvalidParameter(name string) *varlinkError {
@@ -315,6 +316,16 @@ func newVarlinkServer(m *manager) *varlinkServer {
 		"org.varlink.service.GetInterfaceDescription": s.getInterfaceDescription,
 		"io.systemd.Login.CreateSession":              s.createSession,
 		"io.systemd.Login.ReleaseSession":             s.releaseSession,
+		"io.systemd.Shutdown.PowerOff":                s.shutdownMethod("poweroff"),
+		"io.systemd.Shutdown.Reboot":                  s.shutdownMethod("reboot"),
+		"io.systemd.Shutdown.Halt":                    s.shutdownMethod("halt"),
+		"io.systemd.Shutdown.KExec":                   s.shutdownMethod("kexec"),
+		"io.systemd.Shutdown.SoftReboot":              s.shutdownMethod("soft-reboot"),
+		"io.systemd.service.Ping":                     s.ping,
+		"io.systemd.service.GetEnvironment":           s.getEnvironment,
+		"io.systemd.service.SetLogLevel":              notImplemented("io.systemd.service.SetLogLevel"),
+		"io.systemd.service.GetLogLevel":              notImplemented("io.systemd.service.GetLogLevel"),
+		"io.systemd.service.Reload":                   notImplemented("io.systemd.service.Reload"),
 	}
 	s.streams = map[string]varlinkStreamMethod{
 		"io.systemd.Login.ListSessions":   s.listSessions,
@@ -1402,5 +1413,92 @@ error UnitAllocationFailed ()
 
 # The session leader process does not have a pidfd
 error NoSessionPIDFD ()
+`,
+	"io.systemd.Shutdown": `# APIs for shutting down or rebooting the system.
+interface io.systemd.Shutdown
+
+# Power off the system
+method PowerOff(
+	# Controls whether interactive authentication (via polkit) shall be allowed. If unspecified defaults to false.
+	allowInteractiveAuthentication: ?bool,
+	# Skip active inhibitors and force the operation
+	skipInhibitors: ?bool
+) -> ()
+
+# Reboot the system
+method Reboot(
+	# Controls whether interactive authentication (via polkit) shall be allowed. If unspecified defaults to false.
+	allowInteractiveAuthentication: ?bool,
+	# Skip active inhibitors and force the operation
+	skipInhibitors: ?bool
+) -> ()
+
+# Halt the system
+method Halt(
+	# Controls whether interactive authentication (via polkit) shall be allowed. If unspecified defaults to false.
+	allowInteractiveAuthentication: ?bool,
+	# Skip active inhibitors and force the operation
+	skipInhibitors: ?bool
+) -> ()
+
+# Reboot the system via kexec
+method KExec(
+	# Controls whether interactive authentication (via polkit) shall be allowed. If unspecified defaults to false.
+	allowInteractiveAuthentication: ?bool,
+	# Skip active inhibitors and force the operation
+	skipInhibitors: ?bool
+) -> ()
+
+# Reboot userspace only
+method SoftReboot(
+	# Controls whether interactive authentication (via polkit) shall be allowed. If unspecified defaults to false.
+	allowInteractiveAuthentication: ?bool,
+	# Skip active inhibitors and force the operation
+	skipInhibitors: ?bool
+) -> ()
+
+# Another shutdown or sleep operation is already in progress
+error AlreadyInProgress ()
+
+# Operation denied due to active block inhibitor
+error BlockedByInhibitor (
+	# Who is holding the inhibitor
+	who: ?string,
+	# Why the inhibitor is held
+	why: ?string
+)
+`,
+	"io.systemd.service": `# An interface to control basic properties of systemd services.
+interface io.systemd.service
+
+# Checks if the service is running.
+method Ping() -> ()
+
+# Reloads configuration files.
+method Reload(
+	# Controls whether interactive authentication (via polkit) shall be allowed. If unspecified defaults to false.
+	allowInteractiveAuthentication: ?bool
+) -> ()
+
+# Sets the maximum log level.
+method SetLogLevel(
+	# The maximum log level, using BSD syslog log level integers.
+	level: ?int
+) -> ()
+
+# Gets the maximum log level.
+method GetLogLevel() -> (
+	# The current maximum log level, using BSD syslog level integers.
+	level: int
+)
+
+# Get current environment block.
+method GetEnvironment() -> (
+	# Returns the current environment block, i.e. the contents of environ[].
+	environment: ?[]string
+)
+
+# Returned if the environment block is currently not in a valid state.
+error InconsistentEnvironment ()
 `,
 }

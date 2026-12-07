@@ -1565,10 +1565,33 @@ the limits are:
     or, for a process in none, by its own uid when that user is logged
     in, as D-Bus *GetUserByPID* does; systemd asks the cgroup's owner.
 
+*io.systemd.Shutdown.PowerOff*, *Reboot*, *Halt*, *KExec*, *SoftReboot*
+:   Since 4.15.0, as systemd's (**varlinkctl call
+    /run/systemd/io.systemd.Login io.systemd.Shutdown.PowerOff {}**),
+    with *skipInhibitors* and *allowInteractiveAuthentication*. They
+    are decided as **PowerOffWithFlags** and the rest are on D-Bus: the
+    same inhibitor checks, the same polkit actions, the same refusal
+    when polkitd fails. **Root only**, unlike systemd: systemd asks
+    polkitd about a Varlink peer as a process, and this daemon asks it
+    about bus names alone, so a peer that is not root gets
+    *org.varlink.service.PermissionDenied* rather than a decision
+    polkitd did not make. A block lock answers
+    *io.systemd.Shutdown.BlockedByInhibitor* with its *who* and *why*
+    (*skipInhibitors* passes over it, as *SD_LOGIND_SKIP_INHIBITORS*;
+    a *block-weak* lock does not stop root); a shutdown or sleep
+    already under way, *io.systemd.Shutdown.AlreadyInProgress*.
+
+*io.systemd.service.Ping*, *GetEnvironment*
+:   Since 4.15.0. *Ping* is anyone's; *GetEnvironment*, the daemon's
+    environment, root's alone, as systemd's. *SetLogLevel*,
+    *GetLogLevel* and *Reload* answer
+    *org.varlink.service.MethodNotImplemented*: the daemon has
+    **\-\-debug**, not a log level it can change.
+
 *org.varlink.service.GetInfo*, *GetInterfaceDescription*
 :   So **varlinkctl info** and **varlinkctl introspect** work. The
-    description lists what is implemented, which is all of systemd's
-    *io.systemd.Login*.
+    description lists *io.systemd.Login*, all of it implemented, and
+    since 4.15.0 *io.systemd.Shutdown* and *io.systemd.service*.
 
 Errors
 :   *org.varlink.service.InvalidParameter* naming the parameter (also for

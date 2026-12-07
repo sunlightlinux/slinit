@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"strings"
 	"time"
 
 	"github.com/godbus/dbus/v5"
@@ -70,7 +71,7 @@ func (m *manager) shutdown(verb string) *dbus.Error {
 	busy, _ := m.claimShutdown(kind)
 	if busy {
 		return dbus.NewError("org.freedesktop.login1.OperationInProgress",
-			[]any{"There's already a shutdown or sleep operation in progress, refusing requested " + verb + " operation."})
+			[]any{shutdownBusyText + verb + " operation."})
 	}
 
 	announced := m.announceShutdown(true, kind)
@@ -158,6 +159,19 @@ func (m *manager) preparingForShutdownNow() (bool, string) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	return m.preparingForShutdown, m.shutdownType
+}
+
+// shutdownBusyText starts the refusal of a shutdown while another
+// shutdown or a sleep is under way; Varlink tells it apart by it.
+const shutdownBusyText = "There's already a shutdown or sleep operation in progress, refusing requested "
+
+// isShutdownBusy reports whether err is that refusal.
+func isShutdownBusy(err *dbus.Error) bool {
+	if err == nil || err.Name != "org.freedesktop.login1.OperationInProgress" || len(err.Body) == 0 {
+		return false
+	}
+	msg, _ := err.Body[0].(string)
+	return strings.HasPrefix(msg, shutdownBusyText)
 }
 
 // shutdownBinary finds slinit-shutdown, or the override tests set.

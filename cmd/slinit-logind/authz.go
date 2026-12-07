@@ -32,7 +32,7 @@ const noGoodUser int64 = -1
 // senderUID resolves the uid behind a bus name. A variable so tests can stand
 // in for the bus daemon.
 var senderUID = func(m *manager, sender dbus.Sender) (uint32, error) {
-	return m.callerUID(string(sender))
+	return m.callerUIDOf(sender)
 }
 
 func errAccessDenied(format string, args ...any) *dbus.Error {
@@ -362,6 +362,15 @@ func (m *manager) authorizePowerWith(sender dbus.Sender, what string, interactiv
 	if what == "kexec" || what == "soft-reboot" {
 		what = "reboot" // polkit's reboot actions, as systemd's HANDLE_KEXEC/SOFT_REBOOT
 	}
+	if isVarlinkSender(sender) {
+		// polkitd is asked about bus names; it cannot be asked about a
+		// Varlink peer, and a name nobody owns reads as polkitd being
+		// absent, which would hand the decision to the built-in rule.
+		// So a Varlink caller is root or nobody (io.systemd.Shutdown).
+		if uid, err := senderUID(m, sender); err != nil || uid != 0 {
+			return errAccessDenied("%s: access denied, over Varlink to root only", what)
+		}
+	}
 	if err := m.checkBlockLocks(sender, what, skipInhibit, rootCheck); err != nil {
 		return err
 	}
@@ -418,6 +427,18 @@ func (m *manager) authorizePowerWith(sender dbus.Sender, what string, interactiv
 // the user holding it — for anyone else it is the polkit question (or
 // built-in rule) that follows, which lets root through.
 func (m *manager) checkBlockLocks(sender dbus.Sender, what string, skipInhibit, rootCheck bool) *dbus.Error {
+	in := m.blockingLock(sender, what, skipInhibit, rootCheck)
+	if in == nil {
+		return nil
+	}
+	m.dbgf("%s: refused, blocked by %q (no SD_LOGIND_SKIP_INHIBITORS)", what, in.Who)
+	return dbus.NewError("org.freedesktop.login1.BlockedByInhibitorLock",
+		[]any{fmt.Sprintf("Operation denied due to active block inhibitor (held by %s: %s)", in.Who, in.Why)})
+}
+
+// blockingLock is the block lock checkBlockLocks refuses the call for,
+// or nil.
+func (m *manager) blockingLock(sender dbus.Sender, what string, skipInhibit, rootCheck bool) *inhibitor {
 	if what == "kexec" || what == "soft-reboot" {
 		what = "reboot" // reboots to the inhibitors (ScheduleShutdown's types)
 	}
@@ -433,9 +454,7 @@ func (m *manager) checkBlockLocks(sender dbus.Sender, what string, skipInhibit, 
 	if in == nil || (!strong && !(uid == 0 && rootCheck)) {
 		return nil
 	}
-	m.dbgf("%s: refused, blocked by %q (no SD_LOGIND_SKIP_INHIBITORS)", what, in.Who)
-	return dbus.NewError("org.freedesktop.login1.BlockedByInhibitorLock",
-		[]any{fmt.Sprintf("Operation denied due to active block inhibitor (held by %s: %s)", in.Who, in.Why)})
+	return in
 }
 
 // powerAnswer is what CanPowerOff and the rest say for a caller polkitd
@@ -508,7 +527,7 @@ func (m *manager) powerAnswer(sender dbus.Sender, uid uint32, what string) (stri
 // bus daemon and for /proc.
 var (
 	senderPID = func(m *manager, sender dbus.Sender) (uint32, error) {
-		return m.callerPID(string(sender))
+		return m.callerPIDOf(sender)
 	}
 	sessionOfPID = func(pid uint32) string {
 		if id, _ := findSessionByLeaderLocked(pid); id != "" {

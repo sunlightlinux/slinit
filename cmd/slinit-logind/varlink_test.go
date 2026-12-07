@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"os"
@@ -173,7 +174,7 @@ func TestVarlinkIntrospection(t *testing.T) {
 		t.Fatalf("GetInfo: %v %v", p, e)
 	}
 	ifaces, _ := p["interfaces"].([]any)
-	if len(ifaces) != 2 || ifaces[0] != "io.systemd.Login" || ifaces[1] != "org.varlink.service" {
+	if fmt.Sprint(ifaces) != "[io.systemd.Login io.systemd.Shutdown io.systemd.service org.varlink.service]" {
 		t.Errorf("interfaces %v", ifaces)
 	}
 	if _, e := v.call("org.varlink.service.GetInfo", map[string]any{"x": 1}); e != vlErrInvalidParameter {
@@ -319,6 +320,12 @@ func TestVarlinkctlReadsServer(t *testing.T) {
 	out, err = exec.Command("varlinkctl", "introspect", path, "io.systemd.Login").CombinedOutput()
 	if err != nil || !strings.Contains(string(out), "ReleaseSession") {
 		t.Fatalf("varlinkctl introspect: %v\n%s", err, out)
+	}
+	for iface, method := range map[string]string{"io.systemd.Shutdown": "SoftReboot", "io.systemd.service": "GetEnvironment"} {
+		out, err = exec.Command("varlinkctl", "introspect", path, iface).CombinedOutput()
+		if err != nil || !strings.Contains(string(out), method) {
+			t.Errorf("varlinkctl introspect %s: %v\n%s", iface, err, out)
+		}
 	}
 	for name := range varlinkInterfaces {
 		f := filepath.Join(t.TempDir(), name+".idl")
