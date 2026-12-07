@@ -59,8 +59,10 @@ var (
 	varlinkMaxMessage = 64 << 10
 	// varlinkMaxMessageUser bounds a message from a peer that is not
 	// root. All it may call is GetInfo, GetInterfaceDescription,
-	// ReleaseSession and the List calls, each a few dozen bytes (a
-	// ListSessions with a PID object, the longest, about 150). The total connection cap
+	// ReleaseSession, the List calls and io.systemd.service.Ping (the
+	// io.systemd.Shutdown methods and GetEnvironment are root's), each
+	// a few dozen bytes (a ListSessions with a PID object, the longest,
+	// about 150). The total connection cap
 	// can be 4096 (RLIMIT_NOFILE below is in practice the hard limit),
 	// and 4096 half-sent 64 KiB messages held this daemon at 294 MB of
 	// heap for the 30 s timeout; at 4 KiB the same flood is bounded by
