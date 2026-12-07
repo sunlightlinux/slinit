@@ -279,7 +279,9 @@ verified with `git tag -v`.
   stops watching a socket while its service runs. Compat: a
   `socket-listen` starting `netlink:`, `special:` or `special-rw:` was a
   relative Unix socket path before, which nothing is known to have used.
-  `slinitctl list-sockets` names the kinds Netlink and Special.
+  `slinitctl list-sockets` names the kinds Netlink and Special; `slinitctl
+  show` lists a netlink listener in `SocketPaths=` as
+  `netlink:FAMILY:GROUP`, one word like every other listener.
 - **`soft-reboot` and `kexec` as `failure-action`, `success-action`,
   `start-limit-action` and `job-timeout-action` values** (since 4.15.0).
   They ask for what `slinitctl shutdown softreboot` and `slinitctl

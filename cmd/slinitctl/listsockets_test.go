@@ -41,3 +41,24 @@ func TestSocketKindUnixForms(t *testing.T) {
 		}
 	}
 }
+
+// A netlink listener's FAMILY GROUP holds a space; SocketPaths joins the
+// listeners with spaces. udevd's pair must still be two rows, the
+// netlink one shown as it is written.
+func TestSocketRowsNetlinkFromShow(t *testing.T) {
+	set := service.NewServiceSet(nil)
+	svc := service.NewProcessService(set, "udevd")
+	listens := []string{"unixpacket:/run/udev/control", "netlink:kobject-uevent 1"}
+	svc.Record().SetSocketDetails(listens[0], 0o600, -1, -1)
+	svc.Record().SetSocketPaths(listens)
+	body := service.RenderShow(svc)
+	for _, l := range strings.Split(body, "\n") {
+		if v, ok := strings.CutPrefix(l, "SocketPaths="); ok && len(strings.Fields(v)) != len(listens) {
+			t.Errorf("SocketPaths=%q splits into %d tokens, want %d", v, len(strings.Fields(v)), len(listens))
+		}
+	}
+	rows := socketRowsFrom("udevd", service.StateStarted, body)
+	if len(rows) != 2 || rows[1].listen != "netlink:kobject-uevent 1" || rows[1].kind != "Netlink" {
+		t.Errorf("rows %+v, want the control socket and netlink:kobject-uevent 1", rows)
+	}
+}

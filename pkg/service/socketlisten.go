@@ -94,6 +94,27 @@ func parseNetlinkListen(v string) (proto int, groups uint32, err error) {
 	return proto, groups, nil
 }
 
+// ShowListen is a socket-listen value as show lists it in SocketPaths,
+// which joins the listeners with spaces: a netlink listener's FAMILY
+// GROUP as FAMILY:GROUP, so each listener is one word. That spelling is
+// for show only: socket-listen does not take it (a family name has no
+// colon). Every other value is shown as written, as it always was.
+func ShowListen(v string) string {
+	if rest, ok := strings.CutPrefix(v, "netlink:"); ok {
+		return "netlink:" + strings.Join(strings.Fields(rest), ":")
+	}
+	return v
+}
+
+// ListenFromShow turns a SocketPaths word back into the socket-listen
+// value it shows (ShowListen).
+func ListenFromShow(w string) string {
+	if rest, ok := strings.CutPrefix(w, "netlink:"); ok {
+		return "netlink:" + strings.Replace(rest, ":", " ", 1)
+	}
+	return w
+}
+
 // specialListen splits a special: or special-rw: value into its path and
 // whether it is opened read-write.
 func specialListen(v string) (path string, writable, ok bool) {

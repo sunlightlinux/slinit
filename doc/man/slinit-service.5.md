@@ -3231,6 +3231,9 @@ mlockall       = current+future
       or a number; *group* is a decimal number. The socket options apply
       to it as in systemd (**socket-pass-packet-info** as
       **NETLINK_PKTINFO**; **socket-backlog** has nothing to do).
+      **slinitctl show** lists it in *SocketPaths*, which separates the
+      listeners with spaces, as *netlink:family:group*; that spelling
+      is not taken here.
     - **special:**path: a regular file or a character device (a file in
       */proc*, */sys* or */dev*), opened read-only, non-blocking and
       without following a symlink in the last component, and refused

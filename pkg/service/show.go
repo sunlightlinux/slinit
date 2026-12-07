@@ -683,7 +683,11 @@ func RenderShow(s Service) string {
 		p("SocketPath", sr.socketPath)
 	}
 	if len(sr.socketPaths) > 0 {
-		p("SocketPaths", strings.Join(sr.socketPaths, " "))
+		shown := make([]string, len(sr.socketPaths))
+		for i, l := range sr.socketPaths {
+			shown[i] = ShowListen(l)
+		}
+		p("SocketPaths", strings.Join(shown, " "))
 	}
 	if sr.socketProtocol != "" {
 		p("SocketProtocol", sr.socketProtocol)

@@ -344,6 +344,7 @@ func TestCheckSocketListen(t *testing.T) {
 		{"netlink:route -1", true}, {"netlink:route 4294967296", true}, {"netlink:2147483648", true},
 		{"special:/dev/rfkill", false}, {"special-rw:/dev/rfkill", false},
 		{"special:", true}, {"special-rw:", true}, {"special:dev/rfkill", true},
+		{"netlink:kobject-uevent:1", true}, // show's spelling (ShowListen) is not an input
 	} {
 		if err := CheckSocketListen(tc.v); (err != nil) != tc.fail {
 			t.Errorf("%q: %v, fail want %v", tc.v, err, tc.fail)

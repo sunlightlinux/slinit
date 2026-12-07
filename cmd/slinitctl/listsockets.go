@@ -74,7 +74,11 @@ func socketRowsFrom(name string, state service.ServiceState, body string) []sock
 		case "SocketPath":
 			single = v
 		case "SocketPaths":
-			paths = strings.Fields(v)
+			// One word per listener; a netlink one is shown as
+			// netlink:FAMILY:GROUP (service.ShowListen).
+			for _, w := range strings.Fields(v) {
+				paths = append(paths, service.ListenFromShow(w))
+			}
 		}
 	}
 	if len(paths) == 0 && single != "" {
