@@ -1,0 +1,61 @@
+package safepath
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	"golang.org/x/sys/unix"
+)
+
+// A user's absolute link in that user's directory: refused for root's
+// rule (self 0), followed for a caller running as that user (a user
+// instance), which gains nothing by following its own user's links.
+func TestOpenFileForSelf(t *testing.T) {
+	skipIfRoot(t)
+	base, target := t.TempDir(), t.TempDir()
+	if err := os.Symlink(target, filepath.Join(base, "sub")); err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(base, "sub", "f")
+	if fd, err := OpenFileFor(p, unix.O_WRONLY|unix.O_CREAT, 0o600, 0); err == nil {
+		unix.Close(fd)
+		t.Fatal("self 0 followed a user's absolute link")
+	}
+	if _, err := os.Lstat(filepath.Join(target, "f")); err == nil {
+		t.Fatal("created through the refused link")
+	}
+	fd, err := OpenFileFor(p, unix.O_WRONLY|unix.O_CREAT, 0o600, uint32(os.Geteuid()))
+	if err != nil {
+		t.Fatalf("self euid refused its own link: %v", err)
+	}
+	unix.Close(fd)
+}
+
+func TestOpenFileForLeafLink(t *testing.T) {
+	base := t.TempDir()
+	os.WriteFile(filepath.Join(base, "real"), nil, 0o600)
+	os.Symlink("real", filepath.Join(base, "leaf"))
+	if fd, err := OpenFileFor(filepath.Join(base, "leaf"), unix.O_RDONLY, 0, uint32(os.Geteuid())); err == nil {
+		unix.Close(fd)
+		t.Fatal("followed a leaf link")
+	}
+}
+
+func TestMkdirAllFor(t *testing.T) {
+	skipIfRoot(t)
+	base, target := t.TempDir(), t.TempDir()
+	if err := MkdirAllFor(filepath.Join(base, "a", "b"), 0o755, 0); err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Stat(filepath.Join(base, "a", "b")); err != nil || !fi.IsDir() {
+		t.Fatalf("not made: %v", err)
+	}
+	os.Symlink(target, filepath.Join(base, "l"))
+	if err := MkdirAllFor(filepath.Join(base, "l", "x"), 0o755, 0); err == nil {
+		t.Fatal("made a directory through a user's link")
+	}
+	if _, err := os.Lstat(filepath.Join(target, "x")); err == nil {
+		t.Fatal("directory made in the link's target")
+	}
+}

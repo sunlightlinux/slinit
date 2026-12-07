@@ -46,7 +46,7 @@ var HardlinksProtected = func() bool {
 
 // OpenDir opens dir as an O_PATH directory descriptor under the rule above.
 func OpenDir(dir string) (int, error) {
-	return chase(dir, false, 0)
+	return chase(dir, false, 0, 0)
 }
 
 // OpenParent opens path's parent directory as OpenDir does and returns it
@@ -62,6 +62,10 @@ func MkdirParent(path string, perm uint32) (int, string, error) {
 }
 
 func openParent(path string, create bool, perm uint32) (int, string, error) {
+	return openParentFor(path, create, perm, 0)
+}
+
+func openParentFor(path string, create bool, perm, self uint32) (int, string, error) {
 	// Clean first: for "/var/lib/xkb/" Base is "xkb" but Dir is
 	// "/var/lib/xkb", so the entry was created as /var/lib/xkb/xkb.
 	// tmpfiles.d lines with a trailing slash are common.
@@ -70,11 +74,11 @@ func openParent(path string, create bool, perm uint32) (int, string, error) {
 	if name == "/" || name == "." || name == ".." {
 		return -1, "", &os.PathError{Op: "open parent", Path: path, Err: unix.EINVAL}
 	}
-	fd, err := chase(filepath.Dir(path), create, perm)
+	fd, err := chase(filepath.Dir(path), create, perm, self)
 	return fd, name, err
 }
 
-func chase(path string, create bool, perm uint32) (int, error) {
+func chase(path string, create bool, perm, self uint32) (int, error) {
 	fail := func(err error) (int, error) {
 		return -1, &os.PathError{Op: "resolve", Path: path, Err: err}
 	}
@@ -115,7 +119,7 @@ func chase(path string, create bool, perm uint32) (int, error) {
 			unix.Close(fd)
 			return fail(err)
 		}
-		if unsafeTransition(cur.Uid, st.Uid) {
+		if unsafeTransition(cur.Uid, st.Uid, self) {
 			unix.Close(child)
 			unix.Close(fd)
 			return fail(fmt.Errorf("unsafe transition at %q (owner %d to %d)", comp, cur.Uid, st.Uid))
@@ -126,7 +130,7 @@ func chase(path string, create bool, perm uint32) (int, error) {
 			fd, cur = child, st
 		case unix.S_IFLNK:
 			unix.Close(child)
-			if st.Uid != 0 && st.Uid != cur.Uid {
+			if st.Uid != 0 && st.Uid != self && st.Uid != cur.Uid {
 				unix.Close(fd)
 				return fail(fmt.Errorf("refusing symlink %q owned by %d in a directory owned by %d", comp, st.Uid, cur.Uid))
 			}
@@ -149,7 +153,7 @@ func chase(path string, create bool, perm uint32) (int, error) {
 					unix.Close(fd)
 					return fail(err)
 				}
-				if unsafeTransition(st.Uid, root.Uid) {
+				if unsafeTransition(st.Uid, root.Uid, self) {
 					unix.Close(fd)
 					return fail(fmt.Errorf("unsafe transition: symlink %q owned by %d points to %q", comp, st.Uid, target))
 				}
@@ -169,8 +173,10 @@ func chase(path string, create bool, perm uint32) (int, error) {
 
 // unsafeTransition is systemd's uid_unsafe_transition: stepping from
 // something root owns is always fine, otherwise the owner must not change.
-func unsafeTransition(from, to uint32) bool {
-	return from != 0 && from != to
+// self is a second uid trusted as root is (see OpenParentFor); 0 when only
+// root is.
+func unsafeTransition(from, to, self uint32) bool {
+	return from != 0 && from != self && from != to
 }
 
 func readlinkat(dirfd int, name string) (string, error) {
