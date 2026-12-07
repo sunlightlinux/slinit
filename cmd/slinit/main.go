@@ -851,6 +851,18 @@ func main() {
 		if err := network.BringUpLoopback(); err != nil {
 			logger.Warn("loopback bring-up: %v (continuing)", err)
 		}
+		// A Unix datagram socket takes net.unix.max_dgram_qlen when it
+		// is created, and the kernel's 10 stalls every sender to
+		// /dev/log on a busy machine: raise it before any socket of
+		// ours or a service's is made, as systemd does. Not in a
+		// container, whose sysctl may be the host's to set.
+		if hostPID1 {
+			if old, raised, err := shutdown.RaiseUnixDgramQlen(shutdown.UnixDgramQlenPath); err != nil {
+				logger.Debug("net.unix.max_dgram_qlen: %v (left as it is)", err)
+			} else if raised {
+				logger.Debug("net.unix.max_dgram_qlen raised from %d to %d", old, shutdown.UnixDgramQlen)
+			}
+		}
 		// InitPID1's setupConsole Dup2s fd 1/2 to /dev/console, which
 		// breaks the catch-all redirect set up earlier. Re-attach so
 		// every subsequent log line goes through the pipe — this keeps

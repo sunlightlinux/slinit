@@ -5,9 +5,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 func TestReadPIDFileValid(t *testing.T) {
@@ -116,6 +119,27 @@ func TestReadPIDFileFIFODoesNotBlock(t *testing.T) {
 // else owns lets that someone pick the pid we signal as root. As in
 // Debian's start-stop-daemon (dpkg 1.19.3), such a pidfile is only
 // trusted with another criterion to cross-check the process.
+// A regular file on procfs is the kernel's interface, not a pid file:
+// it is refused before anything is read from it (reading /proc/kmsg
+// would take the messages). /proc/sys/kernel/pid_max holds a number,
+// so only the filesystem check can refuse it.
+func TestReadPIDFileRefusesKernelAPIFS(t *testing.T) {
+	const p = "/proc/sys/kernel/pid_max"
+	if _, err := os.Stat(p); err != nil {
+		t.Skipf("no %s: %v", p, err)
+	}
+	_, res, err := ReadPIDFile(p)
+	if res != PIDResultFailed || err == nil || !strings.Contains(err.Error(), "kernel API filesystem") {
+		t.Fatalf("ReadPIDFile(%s) = %v, %v; want a kernel API filesystem refusal", p, res, err)
+	}
+	for _, m := range []int64{unix.EXT4_SUPER_MAGIC, unix.TMPFS_MAGIC, unix.BTRFS_SUPER_MAGIC,
+		unix.XFS_SUPER_MAGIC, unix.OVERLAYFS_SUPER_MAGIC, unix.NFS_SUPER_MAGIC, unix.RAMFS_MAGIC} {
+		if kernelAPIFS(m) {
+			t.Errorf("kernelAPIFS(%#x) = true for a regular filesystem", m)
+		}
+	}
+}
+
 func TestPIDFileInsecure(t *testing.T) {
 	for _, tc := range []struct {
 		name                 string

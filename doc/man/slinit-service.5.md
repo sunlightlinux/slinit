@@ -1888,6 +1888,10 @@ see **slinit**(8) `\--catch-all-log` and `--no-catch-all`.
     start, as systemd refuses it for *PIDFile=*. The same applies to
     **follow-pid**.
 
+    The file must be a regular file, and not one on a kernel API
+    filesystem (*/proc*, */sys*, tracefs and the like; since 4.16.0),
+    as systemd requires: such a file is refused without being read.
+
 **follow-pid**=*path* (since 3.1.3)
 :   For **bgprocess**: supervise a process slinit did **not** start,
     whose PID is in *path*. slinit adopts whatever the file names and

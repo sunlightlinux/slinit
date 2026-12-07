@@ -914,6 +914,16 @@ returns, in the cgroup the container manager has put slinit in. A container star
 therefore still boots; give it room for the services as well as for
 slinit's few threads.
 
+**Datagram queue length.** As PID 1 of a machine (not in a container)
+slinit raises *net.unix.max_dgram_qlen* to 5540, systemd's value, when
+it is lower, before it creates */dev/log* and before any service runs
+(since 4.16.0). A Unix datagram socket takes the limit when it is
+created, and with the kernel's default of 10 every sender to a busy
+*/dev/log* or notify socket waits; a *sysctl.conf* line comes too late
+for sockets that already exist. A value already that high is left
+alone. A lower value set later with **sysctl**(8) applies to the
+sockets created after it.
+
 **Machine ID and hostname.** Every journal event carries the machine
 ID from */etc/machine-id*. An empty file, or one holding
 `uninitialized`, is treated as no ID at all, as systemd does, and one

@@ -56,6 +56,28 @@ func ReadPIDFileOwner(path string) (int, PIDResult, uint32, error) {
 	return pid, result, info.Owner, err
 }
 
+// kernelAPIFS reports a filesystem whose files are a kernel interface:
+// systemd's is_regular_fs says no for these (its basic, auxiliary and
+// privileged API groups, the security and anonymous ones, nsfs and
+// pidfs). tmpfs, which devtmpfs reports as, is a regular one there too.
+func kernelAPIFS(magic int64) bool {
+	switch magic {
+	case unix.PROC_SUPER_MAGIC, unix.SYSFS_MAGIC, unix.CGROUP_SUPER_MAGIC,
+		unix.CGROUP2_SUPER_MAGIC, unix.DEVPTS_SUPER_MAGIC,
+		unix.HUGETLBFS_MAGIC, unix.DEBUGFS_MAGIC, unix.TRACEFS_MAGIC,
+		unix.SECURITYFS_MAGIC, unix.SELINUX_MAGIC, unix.SMACK_MAGIC,
+		unix.BPF_FS_MAGIC, unix.PSTOREFS_MAGIC, unix.EFIVARFS_MAGIC,
+		unix.BINFMTFS_MAGIC, unix.BINDERFS_SUPER_MAGIC, unix.NSFS_MAGIC,
+		unix.ANON_INODE_FS_MAGIC, unix.PIPEFS_MAGIC, unix.SOCKFS_MAGIC,
+		0x19800202, // mqueue
+		0x62656570, // configfs
+		0x65735543, // fusectl
+		0x50494446: // pidfs
+		return true
+	}
+	return false
+}
+
 // PIDFileInfo describes the pid file ReadPIDFileInfo read.
 type PIDFileInfo struct {
 	// Owner is the uid owning the file read.
@@ -95,6 +117,16 @@ func ReadPIDFileInfo(path string) (int, PIDResult, PIDFileInfo, error) {
 	} else if st, ok := fi.Sys().(*syscall.Stat_t); ok {
 		info.Owner = st.Uid
 		info.Nlink = uint64(st.Nlink)
+	}
+	// A regular file on procfs, tracefs and the like is the kernel's
+	// interface, not a file a daemon wrote: reading /proc/kmsg takes the
+	// messages from whoever else reads it, trace_pipe likewise. systemd
+	// refuses them for PIDFile= (CHASE_MUST_BE_REGULAR_FS).
+	var sfs unix.Statfs_t
+	if err := unix.Fstatfs(int(f.Fd()), &sfs); err != nil {
+		return 0, PIDResultFailed, info, fmt.Errorf("reading PID file: %w", err)
+	} else if kernelAPIFS(int64(sfs.Type)) {
+		return 0, PIDResultFailed, info, fmt.Errorf("reading PID file %s: on a kernel API filesystem (type %#x), not a file a daemon wrote", path, int64(sfs.Type))
 	}
 	// Cap the read so a hostile/junk file can't drive an unbounded
 	// allocation. A real PID file is < 64 bytes; 4 KiB is generous.

@@ -24,6 +24,33 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+### Changed
+- **PID 1 raises `net.unix.max_dgram_qlen` to 5540** (since 4.16.0),
+  systemd's value since its `af6bbedbca`, when it is lower: on a
+  machine, not in a container, before `/dev/log` is created and before
+  any service runs. A Unix datagram socket takes the limit when it is
+  created, so a `sysctl.conf` line came too late for `/dev/log` and the
+  early services' sockets, which kept the kernel's 10: on a machine
+  with many processes logging at once every sender waited for PID 1 to
+  read. Compat: `sysctl net.unix.max_dgram_qlen` now reads 5540 on a
+  host slinit booted unless something sets it; a value already that
+  high is left alone, and a lower one set later (`sysctl.conf`) still
+  applies to the sockets created after it. A sender that relied on
+  blocking after ten queued datagrams blocks later.
+
+### Security
+- **A `pid-file` or `follow-pid` on a kernel API filesystem is
+  refused** (since 4.16.0), as systemd now refuses it for `PIDFile=`
+  (its `41e0b9f217`): a regular file on procfs, sysfs, tracefs,
+  debugfs, cgroupfs and the like is the kernel's interface, and
+  reading some of them has an effect (`/proc/kmsg` and `trace_pipe`
+  hand their content to one reader). It was already required to be a
+  regular file, opened without blocking, with no symlink followed in
+  the last component, so reaching such a file took a pid file of that
+  very name. Compat: a `pid-file` under `/proc` or `/sys` now fails
+  with `on a kernel API filesystem`; none is known, and a file on
+  tmpfs (`/run`, `/dev/shm`) or a disk is unchanged.
+
 ### Fixed
 - **slinit-openrc-convert dropped `command_args_background`.** These
   are the arguments that make a self-forking daemon fork

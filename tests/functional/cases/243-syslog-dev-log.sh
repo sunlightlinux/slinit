@@ -75,4 +75,10 @@ else
     echo "NOTE: su nobody unavailable; unprivileged check not run"
 fi
 
+# PID 1 raises the datagram queue length before it binds /dev/log: a
+# socket takes the limit when it is created, and the kernel's default is
+# 10. Nothing else in this image sets the sysctl.
+assert_eq "$(cat /proc/sys/net/unix/max_dgram_qlen)" "5540" \
+    "net.unix.max_dgram_qlen raised by PID 1"
+
 test_summary
