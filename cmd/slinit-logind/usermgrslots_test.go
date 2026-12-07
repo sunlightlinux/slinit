@@ -20,7 +20,7 @@ type blockingCtl struct {
 	releaseMu sync.Once
 }
 
-func newBlockingCtl(t *testing.T) *blockingCtl {
+func newBlockingCtl(t *testing.T, m *manager) *blockingCtl {
 	t.Helper()
 	c := &blockingCtl{release: make(chan struct{})}
 	orig := runSlinitctl
@@ -42,7 +42,9 @@ func newBlockingCtl(t *testing.T) *blockingCtl {
 		return nil
 	}
 	t.Cleanup(func() {
+		// The calls still blocked read runSlinitctl when they end.
 		c.open()
+		m.userMgrs.inflight.Wait()
 		runSlinitctl = orig
 	})
 	return c
@@ -76,7 +78,7 @@ func lingerers(t *testing.T, n int) {
 // control socket. At most lingerStartSlots run now, the rest wait.
 func TestLingerStartsBounded(t *testing.T) {
 	m, _, _ := lingerUserWorld(t, 0)
-	c := newBlockingCtl(t)
+	c := newBlockingCtl(t, m)
 	lingerers(t, 50)
 	m.startLingeringUserManagers()
 	waitUntil(t, 5*time.Second, "the first starts", func() bool { r, _, _ := c.snapshot(); return r >= lingerStartSlots })
@@ -96,7 +98,7 @@ func TestLingerStartsBounded(t *testing.T) {
 // still reach PID 1.
 func TestLoginStartAndStopNotBehindLingerStarts(t *testing.T) {
 	m, _, _ := lingerUserWorld(t, 0)
-	c := newBlockingCtl(t)
+	c := newBlockingCtl(t, m)
 	lingerers(t, 50)
 	m.startLingeringUserManagers()
 	waitUntil(t, 5*time.Second, "the slots to fill", func() bool { r, _, _ := c.snapshot(); return r >= lingerStartSlots })
@@ -133,7 +135,7 @@ func TestLoginStartAndStopNotBehindLingerStarts(t *testing.T) {
 // without making them: nothing is left blocked on the bound.
 func TestQueuedLingerStartsEndOnClose(t *testing.T) {
 	m, _, _ := lingerUserWorld(t, 0)
-	c := newBlockingCtl(t)
+	c := newBlockingCtl(t, m)
 	lingerers(t, 50)
 	m.startLingeringUserManagers()
 	waitUntil(t, 5*time.Second, "the slots to fill", func() bool { r, _, _ := c.snapshot(); return r >= lingerStartSlots })
