@@ -27,7 +27,9 @@ import (
 //	MC_ORDER=1        also fail a BringUp made while a dependency the
 //	                  service is ordered after is STARTING toward STARTED;
 //	                  seeds 4005, 10826, 14083, 14921, 18457 of the default
-//	                  run still do, as they did at 23b736dd (not analysed)
+//	                  run did until a stop put off by a start that cannot
+//	                  be interrupted kept the ordering waits (record.go
+//	                  startGoesOn); clean since over 1-300000 both modes
 //
 //
 //	requiredBy == startExplicit + #dependents holding an acquisition

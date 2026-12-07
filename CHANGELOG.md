@@ -1161,6 +1161,16 @@ verified with `git tag -v`.
   shutdown has begun, as an auto-restart, `upholds`, a calendar timer
   or `on-failure` already did not.
 
+- **A service ordered `after` another could be started while that one
+  was still starting.** A stop, a `slinitctl restart` or a forced stop
+  of a service whose start cannot be interrupted is put off until it
+  is up, but it let go at once of the services ordered after it
+  (`after`, `before`), which were brought up while it was still
+  STARTING; when the stop was a restart, or a start or `slinitctl wake`
+  took it back, the service then came up as usual with the order
+  already broken. They now wait for it to be up, or for the stop that
+  follows.
+
 ### Tests
 - **The container suite runs under rootless Podman on a SELinux host**
   (AlmaLinux 10, Podman 6.1: 35 of 36, `17-memory-limit` skipped). It

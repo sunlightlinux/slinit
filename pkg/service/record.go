@@ -5451,6 +5451,14 @@ func (sr *ServiceRecord) stopCheckDependents() bool {
 	return true
 }
 
+// startGoesOn reports whether a stop asked of this service now is put
+// off until its start completes: STARTING, past its waits, with a start
+// that cannot be interrupted (doStop's first return).
+func (sr *ServiceRecord) startGoesOn() bool {
+	return sr.state.Load() == StateStarting && !sr.waitingForDeps &&
+		!sr.waitingForConsole && !sr.waitingForStartSlot && !sr.self.CanInterruptStart()
+}
+
 func (sr *ServiceRecord) stopDependents(forRestart bool, restartDeps bool) bool {
 	allStopped := true
 
@@ -5540,7 +5548,16 @@ func (sr *ServiceRecord) stopDependents(forRestart bool, restartDeps bool) bool 
 				}
 			}
 		} else if !forRestart {
-			// Soft dependency: break the link
+			// Soft dependency: break the link. Not an ordering wait
+			// while this service's start goes on (doStop puts the stop
+			// off below): it is still coming up, and a start or wake
+			// may take the stop back, so what is ordered after it
+			// waits for its Started, or for the stop that follows it,
+			// which breaks the link then. An ordering edge holds
+			// nothing. dinit breaks it here too.
+			if dept.WaitingOn && dept.IsOnlyOrdering() && sr.startGoesOn() {
+				continue
+			}
 			if dept.WaitingOn {
 				dept.WaitingOn = false
 				dept.From.Record().dependencyStarted()

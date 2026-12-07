@@ -1341,3 +1341,40 @@ func TestScenarioRequireRewantsStartingDependencyToldToStop(t *testing.T) {
 		t.Errorf("app Started events = %d, want 1", n)
 	}
 }
+
+// A stop of a service whose start cannot be interrupted puts the stop
+// off: the service keeps starting. It broke the ordering links of its
+// dependents all the same (stopDependents runs before doStop knows the
+// start goes on), so a service ordered `after` it was brought up while
+// it was still STARTING; when the stop was the first half of a restart,
+// or a start or wake took it back, it came up afterwards toward STARTED
+// with the order already broken (model check MC_ORDER=1, seeds 4005,
+// 10826, 14083, 14921, 18457). dinit's do_stop breaks soft links first
+// too.
+//
+//	slinitctl start db        db slow to start, its start uninterruptible
+//	slinitctl start app       app `after = db`: waits for db
+//	slinitctl restart db      db keeps starting (the restart is one start)
+//	                          app must still wait for db
+func TestScenarioRestartOfStartingServiceKeepsOrderingWait(t *testing.T) {
+	set, _ := newTestSet()
+	sv := addTestSvcs(t, set, "db", "app")
+	db, app := sv[0], sv[1]
+	app.Record().AddDep(db, DepAfter)
+	db.autoStart = false
+	set.StartService(db)
+	set.StartService(app)
+	wantState(t, app, StateStarting)
+	wantCounts(t, app, 0, 0)
+
+	restartReq(set, db)
+	wantState(t, db, StateStarting)
+	wantState(t, app, StateStarting)
+	wantCounts(t, app, 0, 0)
+
+	startedNow(set, db)
+	wantState(t, db, StateStarted)
+	wantState(t, app, StateStarted)
+	wantCounts(t, app, 1, 0)
+	wantCounts(t, db, 1, 0)
+}
