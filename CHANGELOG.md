@@ -25,6 +25,10 @@ verified with `git tag -v`.
 ## [Unreleased]
 
 ### Added
+- **`slinit-inhibit --list` filters by `--what`, `--who`, `--why` and
+  `--mode`**, as `systemd-inhibit --list` does: every word of `--what`
+  in the lock's what, `--who` and `--mode` equal, `--why` a shell
+  pattern with case ignored; in the table and in `--json` alike.
 - **slinit-logind serves `io.systemd.Shutdown` and `io.systemd.service`
   over Varlink**, beside `io.systemd.Login`, on the same socket:
   `PowerOff`, `Reboot`, `Halt`, `KExec` and `SoftReboot`, decided by the
@@ -479,6 +483,11 @@ verified with `git tag -v`.
   time.
 
 ### Changed
+- **`slinit-inhibit --list` sorts its rows** by uid, then who, what and
+  why, as `systemd-inhibit` sorts them; it printed them in the order
+  logind sent them. The columns, the count, `--json`'s keys and the
+  exit status are unchanged; a script that relied on the line order
+  sees another one.
 - **An option a slinitctl command does not take is a usage error.**
   After the command, an argument that starts with `-` and is not one of
   its options was taken as a service name (`status -x web` printed

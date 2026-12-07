@@ -151,6 +151,9 @@ type options struct {
 	noAskPassword        bool
 	signal               syscall.Signal // --signal; 0 for none
 	command              []string
+	// filter is what --what, --who, --why and --mode given on the
+	// command line make of --list.
+	filter listFilter
 }
 
 func main() {
@@ -192,6 +195,7 @@ func run(args []string, stdout, stderr io.Writer, connect func() (login1, error)
 			fmt.Fprintf(stderr, "slinit-inhibit: cannot list inhibitors: %s\n", oneLine(err))
 			return 1
 		}
+		ins = filterAndSort(ins, o.filter)
 		if o.json != "" {
 			if err := printJSON(stdout, ins, o.json); err != nil {
 				fmt.Fprintf(stderr, "slinit-inhibit: %s\n", oneLine(err))
@@ -268,15 +272,19 @@ func parseArgs(argv []string) (o options, help bool, err error) {
 		switch name {
 		case "--what":
 			o.what = val
+			o.filter.what, o.filter.byWhat = splitWords(val), true
 		case "--who":
 			o.who = val
+			o.filter.who, o.filter.byWho = val, true
 		case "--why":
 			o.why = val
+			o.filter.why, o.filter.byWhy = val, true
 		case "--mode":
 			if val != "block" && val != "block-weak" && val != "delay" {
 				return o, false, fmt.Errorf("--mode must be block, block-weak or delay, got %q", val)
 			}
 			o.mode = val
+			o.filter.mode, o.filter.byMod = val, true
 		case "--signal":
 			sig, err := parseSignal(val)
 			if err != nil {
@@ -500,5 +508,8 @@ Run COMMAND while holding an inhibitor lock, as systemd-inhibit.
      --json=MODE      Print --list as JSON: pretty, short or off
   -h --help           Show this help
      --version        Show the version
+
+With --list, --what (locks with every word), --who and --mode (exact)
+and --why (a pattern, case ignored) filter the list.
 `)
 }

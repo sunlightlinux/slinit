@@ -69,7 +69,17 @@ argument and every one after it are *COMMAND*.
 
 **--list**
 :   List the locks held, with who holds them, as a table: *WHO*,
-    *UID*, *USER*, *PID*, *COMM*, *WHAT*, *WHY*, *MODE*.
+    *UID*, *USER*, *PID*, *COMM*, *WHAT*, *WHY*, *MODE*. Since 4.15.0
+    the rows are sorted by *UID*, then *WHO*, *WHAT* and *WHY*
+    (bytewise), as **systemd-inhibit --list** sorts them, and
+    **--what**, **--who**, **--why** and **--mode** given with it
+    filter the list as there: **--what** keeps a lock whose *WHAT* has
+    every colon-separated word given (*sleep* does not match a
+    *handle-sleep-key*, nor *shut* a *shutdown*); **--who** and
+    **--mode** must be equal; **--why** is a shell pattern (*\**, *?*,
+    *[...]*) matched against the whole reason, case ignored. Only the
+    options given filter; their defaults for taking a lock do not. The
+    count and **--json** cover the rows left.
 
 **--no-legend**
 :   Leave out the header and the count of **--list**.
