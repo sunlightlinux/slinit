@@ -614,6 +614,13 @@ verified with `git tag -v`.
   a tab (it would read the rest as a description) and zsh adds
   slinitctl's service names with `compadd` rather than `_describe`,
   which split them at a colon; neither ran a name before.
+- **The left-over process warning escapes the process's name.** A
+  process names itself (`PR_SET_NAME`), so the COMM in `left-over process
+  PID (COMM)` could carry an escape sequence, a carriage return or a
+  newline that PID 1 wrote as is to the console, the ring buffer and
+  syslog: a service could rewrite the console or forge a log line. Control
+  characters, newline included, are now written as `\xHH`; printable
+  text, UTF-8 included, is unchanged.
 - **`slinit-inhibit --list` escapes control characters** in its table
   (as `\xHH`, tab and newline included): a lock's who and why are the
   taker's, and an escape sequence in them acted on the terminal of

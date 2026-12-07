@@ -5,6 +5,8 @@ import (
 	"os"
 	"strconv"
 	"strings"
+
+	"github.com/sunlightlinux/slinit/internal/util"
 )
 
 // leftoverListMax bounds how many left-over processes a start names.
@@ -74,11 +76,14 @@ func leftoverPIDs(procs []byte) (pids []int, more int) {
 }
 
 // procComm is the process's command name, or "n/a" as systemd prints
-// for one it cannot read.
+// for one it cannot read. The process chose the name (PR_SET_NAME), so
+// control characters, newline included, are escaped as \xHH before it
+// reaches the console and the logs.
 func procComm(pid int) string {
 	b, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/comm")
 	if err != nil {
 		return "n/a"
 	}
-	return strings.TrimSpace(string(b))
+	comm := strings.TrimSpace(string(b))
+	return strings.ReplaceAll(util.EscapeControls(comm), "\n", `\x0a`)
 }
