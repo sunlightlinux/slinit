@@ -1115,12 +1115,19 @@ verified with `git tag -v`.
   now restarts app with db, or stops it if db is stopping for good.
 
 - **A service could stay STARTING, waiting for a `waits-for`
-  dependency it no longer asked for.** A start stopped while it waited
-  for one (its dependent failed, the dependency pinned stopped) left the
-  wait marked on the link; the next start, which does not take that
-  dependency again, still counted the mark as a wait, and nothing
-  cleared it. The service, and what needs it, stayed STARTING until the
-  shutdown.
+  dependency that was not coming.** A start stopped while it waited for
+  one that would not start (pinned stopped) left the wait marked on the
+  link. Started again in the same activation, which does not ask for
+  that dependency again, the service still counted the mark as a wait,
+  and nothing cleared it: it stayed STARTING, and what needs it, until
+  the shutdown.
+
+- **A restart did not wait for a service it is ordered `after` that was
+  still starting.** Since 4.0.3 a restart (an auto-restart, `slinitctl
+  restart`, a stop taken back) skipped every soft link the service did
+  not hold, and an ordering edge (`after`, `before`) is never held: the
+  service was brought up while the one it is ordered after was still
+  STARTING. A first start waited; a restart now waits too.
 
 - **`slinitctl wake` attached a dependent that was on its way down.**
   After `slinitctl restart db` told app, still starting, to stop once

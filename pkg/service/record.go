@@ -4401,10 +4401,15 @@ func (sr *ServiceRecord) startCheckDependencies() bool {
 		// back for us, so waiting on it would never end. That is a
 		// restart of the same activation (auto-restart, restart-delay,
 		// a cancelled stop); a new start requires the dependency again.
-		if !dep.IsHard() && !dep.HoldingAcq && !sr.propRequire {
+		// An ordering edge is never held, and not a link to break: it is
+		// waited on while its target is STARTING (above), restart or not.
+		if !dep.IsHard() && !dep.IsOnlyOrdering() && !dep.HoldingAcq && !sr.propRequire {
 			// Nor may a wait left from an earlier start, stopped while
-			// it waited, hold this one: nothing would clear it.
-			dep.WaitingOn = false
+			// it waited, hold this one: nothing would clear it. One on
+			// a dependency still STARTING is cleared by its Started.
+			if to.Record().state.Load() != StateStarting {
+				dep.WaitingOn = false
+			}
 			continue
 		}
 		if to.Record().state.Load() != StateStarted {

@@ -1002,6 +1002,38 @@ func TestScenarioRestartSkipsStaleSoftDependencyWait(t *testing.T) {
 	wantState(t, db, StateStopped)
 }
 
+// A restart of a service ordered after another (after:) waits for it
+// when it is STARTING, as a first start does. The restart's start
+// skipped every soft link it does not hold, and an ordering edge is
+// never held, so it was brought up while the service it is ordered
+// after was still starting.
+//
+//	app after: db
+//	slinitctl restart app   app slow to stop
+//	slinitctl start db      db slow to start
+//	app's stop ends         app waits for db, then starts
+func TestScenarioRestartWaitsForStartingOrderingTarget(t *testing.T) {
+	set, _ := newTestSet()
+	sv := addTestSvcs(t, set, "db", "app")
+	db, app := sv[0], sv[1]
+	app.Record().AddDep(db, DepAfter)
+	db.autoStart = false
+	set.StartService(app)
+	app.autoStop = false
+	restartReq(set, app)
+	wantState(t, app, StateStopping)
+	set.StartService(db)
+	wantState(t, db, StateStarting)
+
+	stoppedNow(set, app)
+	wantState(t, app, StateStarting)
+	wantCounts(t, app, 1, 1)
+
+	startedNow(set, db)
+	wantState(t, app, StateStarted)
+	wantCounts(t, app, 2, 1)
+}
+
 // Known and left (MC_LIVENESS, seed 217927 in 300000): a dependency
 // stopped for good while a dependent pinned started still holds it, and
 // the dependent started again (still STARTING, its stop refused by the

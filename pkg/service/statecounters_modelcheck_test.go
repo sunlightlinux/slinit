@@ -24,6 +24,10 @@ import (
 //	MC_SEED=N         replay one seed (TestModelCheckOneSeed), MC_VERBOSE=1
 //	MC_LIVENESS=0     the shutdown pass only
 //	MC_NOPIN=1        no --pin on start/stop
+//	MC_ORDER=1        also fail a BringUp made while a dependency the
+//	                  service is ordered after is STARTING toward STARTED;
+//	                  seeds 4005, 10826, 14083, 14921, 18457 of the default
+//	                  run still do, as they did at 23b736dd (not analysed)
 //
 // Known and left: MC_START=217927 fails liveness (see
 // TestScenarioPinnedDependentRestartAfterHeldDependencyStopped).
@@ -37,6 +41,23 @@ type mcSvc struct {
 }
 
 func (s *mcSvc) CheckRestart() bool { return !s.denyRestart }
+
+// mcOrderViolation records the first BringUp made while a dependency
+// the service is ordered after (before/after) is STARTING toward
+// STARTED: the ordering probe (MC_ORDER=1).
+var mcOrderViolation string
+
+func (s *mcSvc) BringUp() bool {
+	if mcOrderViolation == "" {
+		for _, d := range s.Record().dependsOn {
+			dr := d.To.Record()
+			if d.IsOnlyOrdering() && dr.State() == StateStarting && dr.TargetState() == StateStarted {
+				mcOrderViolation = fmt.Sprintf("%s brought up while %s, which it is ordered after (%v), is STARTING", s.Name(), d.To.Name(), d.DepType)
+			}
+		}
+	}
+	return s.testSvc.BringUp()
+}
 
 func newMCSvc(t *testing.T, set *ServiceSet, name string) *mcSvc {
 	s := &mcSvc{}
@@ -83,6 +104,9 @@ func newMCRig(t *testing.T, r *rand.Rand, n int) *mcRig {
 }
 
 func (m *mcRig) check(when string) string {
+	if mcOrder && mcOrderViolation != "" {
+		return when + ": " + mcOrderViolation
+	}
 	active := 0
 	for _, s := range m.svcs {
 		rec := s.Record()
@@ -395,6 +419,7 @@ func mcPasses() []bool {
 }
 
 var mcNoPin = os.Getenv("MC_NOPIN") != ""
+var mcOrder = os.Getenv("MC_ORDER") != ""
 
 func (m *mcRig) settle() string {
 	set := m.set
@@ -494,6 +519,7 @@ func replayMC(t *testing.T, n int, graphSeed int64, ops []mcOp) (string, *mcRig)
 		t = &testing.T{}
 	}
 	r := rand.New(rand.NewSource(graphSeed))
+	mcOrderViolation = ""
 	m := newMCRig(t, r, n)
 	if msg := m.check("initial"); msg != "" {
 		return msg, m
