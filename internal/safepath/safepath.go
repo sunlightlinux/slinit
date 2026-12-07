@@ -46,7 +46,7 @@ var HardlinksProtected = func() bool {
 
 // OpenDir opens dir as an O_PATH directory descriptor under the rule above.
 func OpenDir(dir string) (int, error) {
-	return chase(dir, false, 0, 0)
+	return chase(dir, false, 0, 0, false)
 }
 
 // OpenParent opens path's parent directory as OpenDir does and returns it
@@ -62,10 +62,10 @@ func MkdirParent(path string, perm uint32) (int, string, error) {
 }
 
 func openParent(path string, create bool, perm uint32) (int, string, error) {
-	return openParentFor(path, create, perm, 0)
+	return openParentFor(path, create, perm, 0, false)
 }
 
-func openParentFor(path string, create bool, perm, self uint32) (int, string, error) {
+func openParentFor(path string, create bool, perm, self uint32, descend bool) (int, string, error) {
 	// Clean first: for "/var/lib/xkb/" Base is "xkb" but Dir is
 	// "/var/lib/xkb", so the entry was created as /var/lib/xkb/xkb.
 	// tmpfiles.d lines with a trailing slash are common.
@@ -74,11 +74,22 @@ func openParentFor(path string, create bool, perm, self uint32) (int, string, er
 	if name == "/" || name == "." || name == ".." {
 		return -1, "", &os.PathError{Op: "open parent", Path: path, Err: unix.EINVAL}
 	}
-	fd, err := chase(filepath.Dir(path), create, perm, self)
+	fd, err := chase(filepath.Dir(path), create, perm, self, descend)
 	return fd, name, err
 }
 
-func chase(path string, create bool, perm, self uint32) (int, error) {
+// chase resolves path under the rule in the package comment. With
+// descend (the *For entry points), a plain descent may also step from a
+// directory any user owns into a directory root or self owns: the step
+// into a named component of the configured path, not "..", while no
+// symlink owned by a user other than root or self has been followed and
+// no ".." has been taken out of such a user's directory (tainted). A
+// directory root made inside a service user's directory (a socket's
+// directory under its state-directory), or a container root's directory
+// under one the namespace sees as the overflow uid, is then reached,
+// while a user's link or ".." that walks back into root's files is
+// still refused, as is a third user's directory inside a user's.
+func chase(path string, create bool, perm, self uint32, descend bool) (int, error) {
 	fail := func(err error) (int, error) {
 		return -1, &os.PathError{Op: "resolve", Path: path, Err: err}
 	}
@@ -97,11 +108,16 @@ func chase(path string, create bool, perm, self uint32) (int, error) {
 	}
 	todo := strings.Split(path, "/")
 	follows := 0
+	tainted := false
+	trusted := func(uid uint32) bool { return uid == 0 || uid == self }
 	for len(todo) > 0 {
 		comp := todo[0]
 		todo = todo[1:]
 		if comp == "" || comp == "." {
 			continue
+		}
+		if comp == ".." && !trusted(cur.Uid) {
+			tainted = true
 		}
 		child, err := unix.Openat(fd, comp, unix.O_PATH|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 		if err == unix.ENOENT && create && comp != ".." {
@@ -119,7 +135,9 @@ func chase(path string, create bool, perm, self uint32) (int, error) {
 			unix.Close(fd)
 			return fail(err)
 		}
-		if unsafeTransition(cur.Uid, st.Uid, self) {
+		plainDescent := descend && !tainted && comp != ".." &&
+			st.Mode&unix.S_IFMT == unix.S_IFDIR && trusted(st.Uid)
+		if unsafeTransition(cur.Uid, st.Uid, self) && !plainDescent {
 			unix.Close(child)
 			unix.Close(fd)
 			return fail(fmt.Errorf("unsafe transition at %q (owner %d to %d)", comp, cur.Uid, st.Uid))
@@ -133,6 +151,9 @@ func chase(path string, create bool, perm, self uint32) (int, error) {
 			if st.Uid != 0 && st.Uid != self && st.Uid != cur.Uid {
 				unix.Close(fd)
 				return fail(fmt.Errorf("refusing symlink %q owned by %d in a directory owned by %d", comp, st.Uid, cur.Uid))
+			}
+			if !trusted(st.Uid) {
+				tainted = true
 			}
 			if follows++; follows > maxFollow {
 				unix.Close(fd)

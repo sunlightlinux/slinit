@@ -59,3 +59,26 @@ func TestMkdirAllFor(t *testing.T) {
 		t.Fatal("directory made in the link's target")
 	}
 }
+
+// A file with a second hard link in a user's directory is refused when
+// fs.protected_hardlinks is off, and opened when it is on.
+func TestOpenFileForHardlink(t *testing.T) {
+	skipIfRoot(t)
+	old := HardlinksProtected
+	defer func() { HardlinksProtected = old }()
+	base := t.TempDir()
+	f := filepath.Join(base, "out.log")
+	os.WriteFile(f, nil, 0o600)
+	os.Link(f, filepath.Join(base, "other"))
+	HardlinksProtected = func() bool { return false }
+	if fd, err := OpenFileFor(f, unix.O_WRONLY|unix.O_APPEND, 0, 0); err == nil {
+		unix.Close(fd)
+		t.Error("opened a hard-linked file in a user's directory with protected_hardlinks off")
+	}
+	HardlinksProtected = func() bool { return true }
+	fd, err := OpenFileFor(f, unix.O_WRONLY|unix.O_APPEND, 0, 0)
+	if err != nil {
+		t.Fatalf("protected_hardlinks on: %v", err)
+	}
+	unix.Close(fd)
+}
