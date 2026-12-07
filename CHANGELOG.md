@@ -25,7 +25,6 @@ verified with `git tag -v`.
 ## [Unreleased]
 
 ### Added
-
 - **Shell completions for the companion tools** (since 4.15.0): bash, zsh
   and fish files in `completions/` for `slinit-journalctl`,
   `slinit-loginctl`, `slinit-inhibit`, `slinit-check`, `slinit-hostnamectl`,
@@ -267,6 +266,7 @@ verified with `git tag -v`.
   names, uid and pid as numbers, no legend; no locks print nothing, as
   there. The flag is spelled as in slinit-loginctl and the other tools.
   **`slinit-loginctl list`** is elogind's shorthand for `list-sessions`.
+
 - **`success-exit-status`** (since 4.15.0): exit codes and signals that
   count as a clean exit, as exit code 0 does — systemd's
   `SuccessExitStatus=`. A listed exit is clean wherever slinit asks:
@@ -289,8 +289,6 @@ verified with `git tag -v`.
   no longer fires and `success-action` does, `OnFailure=` units are not
   started and `OnSuccess=` units are, and `is-failed` says no. A
   converted file keeps its `normal-exit` line and is unchanged.
-
-### Changed
 
 - **A session's `Audit` is its leader's kernel audit session** on
   D-Bus, as `AUDIT=` in `/run/systemd/sessions/ID` and as `Audit` in the
@@ -334,6 +332,7 @@ verified with `git tag -v`.
   does not get extra lines. Root's own lines cannot be selected (a uid of 0
   is not recorded), and only root may query the system journal.
 
+### Changed
 - **An option a slinitctl command does not take is a usage error.**
   After the command, an argument that starts with `-` and is not one of
   its options was taken as a service name (`status -x web` printed
@@ -444,7 +443,6 @@ verified with `git tag -v`.
   hangup; leave `tty-vhangup` out to keep it.
 
 ### Security
-
 - **A service's mounts no longer reach the host through
   `namespace-mount`.** The mount namespace was a bare `CLONE_NEWNS`:
   every mount kept the propagation it had on the host, so where `/` is
@@ -523,7 +521,6 @@ verified with `git tag -v`.
   to decide.
 
 ### Fixed
-
 - **`finish-command` on a scripted or bgprocess service was ignored
   silently**; loading one now warns, `finish-command = ... ignored: it
   is run for type = process only`, in the daemon's log and as a
@@ -720,7 +717,6 @@ verified with `git tag -v`.
   field matches. `-t`, `-T`, `-S`/`-U` and `-k` still narrow that search.
 
 ### Tests
-
 - **The container suite runs under rootless Podman on a SELinux host**
   (AlmaLinux 10, Podman 6.1: 35 of 36, `17-memory-limit` skipped). It
   switches SELinux labelling off for its containers where SELinux is
