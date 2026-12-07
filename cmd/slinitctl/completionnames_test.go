@@ -14,6 +14,49 @@ import (
 // space, a glob, a command separator, a leading dash.
 var hostileNames = []string{"$(touch${IFS}PWNED1)", "`touch${IFS}PWNED2`", "$(touch PWNED3)", "a b", "*", ";reboot", "-x"}
 
+// quotedNames is each of hostileNames as a completion inserts it: as
+// bash's printf %q writes it.
+var quotedNames = map[string]string{
+	"$(touch${IFS}PWNED1)": `\$\(touch\$\{IFS\}PWNED1\)`,
+	"`touch${IFS}PWNED2`":  "\\`touch\\$\\{IFS\\}PWNED2\\`",
+	"$(touch PWNED3)":      `\$\(touch\ PWNED3\)`,
+	"a b":                  `a\ b`,
+	"*":                    `\*`,
+	";reboot":              `\;reboot`,
+	"-x":                   "-x",
+}
+
+// checkNameReply checks a completion of names: reply holds each of
+// names shell-quoted, and each entry, put on a command line as bash
+// inserts it, is its name as one word and runs nothing (bash, in dir).
+func checkNameReply(t testing.TB, dir string, reply, names []string) {
+	t.Helper()
+	var want []string
+	for _, n := range names {
+		want = append(want, quotedNames[n])
+	}
+	got := slices.Sorted(slices.Values(reply))
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Errorf("COMPREPLY %q, want %q", got, want)
+	}
+	for _, w := range reply {
+		out, err := exec.Command("bash", "--norc", "--noprofile", "-c",
+			`cd "$2" && eval "set -- cmd $1" && shift && printf '%s\0' "$@"`, "bash", w, dir).Output()
+		if err != nil {
+			t.Errorf("eval %q: %v", w, err)
+			continue
+		}
+		args := strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00")
+		if len(args) != 1 || !slices.Contains(names, args[0]) {
+			t.Errorf("the line with %q has the words %q, want one of %q", w, args, names)
+		}
+	}
+	if ents, _ := filepath.Glob(filepath.Join(dir, "PWNED*")); len(ents) > 0 {
+		t.Errorf("a name ran: %v", ents)
+	}
+}
+
 // bashComplete sources script in bash --norc, in dir, with env added,
 // sets COMP_WORDS to words with the cursor on the last one, calls fn and
 // returns COMPREPLY, one entry a line. It skips the test without bash.
@@ -50,7 +93,8 @@ for w in "${COMPREPLY[@]}"; do printf '%s\n' "$w"; done`
 // A service name slinitctl list prints is offered as it is and never
 // run: the bash script passed the list through compgen -W, which
 // expands each word, so a service named $(cmd) ran cmd as whoever
-// pressed Tab (root, completing against a user's own instance). The
+// pressed Tab (root, completing against a user's own instance), and the
+// name went onto the line unquoted. It is inserted shell-quoted now. The
 // socket path given with --socket-path reaches slinitctl as one word.
 //
 // Both copies are checked: completions/slinitctl.bash, and the script
@@ -69,6 +113,7 @@ func TestBashOffersServiceNamesAsTheyAre(t *testing.T) {
 		{[]string{"signal", "HUP", ""}, hostileNames, []string{"list"}},
 		{[]string{"add-dep", "a", "regular", "$("}, []string{"$(touch${IFS}PWNED1)", "$(touch PWNED3)"}, []string{"list"}},
 		{[]string{"stop", "*"}, []string{"*"}, []string{"list"}},
+		{[]string{"start", `a\ `}, []string{"a b"}, []string{"list"}},
 		{[]string{"shutdown", "re"}, []string{"reboot"}, nil},
 	}
 	for _, s := range []struct {
@@ -98,11 +143,15 @@ func TestBashOffersServiceNamesAsTheyAre(t *testing.T) {
 			if ents, _ := filepath.Glob(filepath.Join(dir, "PWNED*")); len(ents) > 0 {
 				t.Errorf("%s %q: completing ran a name: %v", s.name, words, ents)
 			}
-			slices.Sort(got)
-			want := slices.Clone(c.want)
-			slices.Sort(want)
-			if !slices.Equal(got, want) {
-				t.Errorf("%s %q: COMPREPLY %q, want %q", s.name, words, got, want)
+			if c.args != nil { // names, from slinitctl list
+				t.Run(s.name+" "+strings.Join(c.words, " "), func(t *testing.T) { checkNameReply(t, dir, got, c.want) })
+			} else {
+				slices.Sort(got)
+				want := slices.Clone(c.want)
+				slices.Sort(want)
+				if !slices.Equal(got, want) {
+					t.Errorf("%s %q: COMPREPLY %q, want %q", s.name, words, got, want)
+				}
 			}
 			wantArgs := c.args
 			if s.system && wantArgs != nil {

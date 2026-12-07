@@ -22,13 +22,17 @@ _slinitctl_signals() {
     echo "SIGHUP SIGINT SIGQUIT SIGKILL SIGUSR1 SIGUSR2 SIGTERM SIGCONT SIGSTOP SIGTSTP HUP INT QUIT KILL USR1 USR2 TERM CONT STOP TSTP 1 2 3 9 10 12 15 18 19 20"
 }
 
-# _slinitctl_lines adds each line of its input that begins with $cur: a
-# name is offered as it is. It does not pass a name through compgen -W,
-# which would expand it, so a service named $(cmd) cannot run cmd.
+# _slinitctl_lines adds each line of its input that begins with $cur, as
+# typed or shell-quoted, shell-quoted (printf %q), so the word inserted is
+# the name itself and running the line runs nothing in it. It does not
+# pass a name through compgen -W, which would expand it, so a service
+# named $(cmd) cannot run cmd at Tab either.
 _slinitctl_lines() {
-    local w
+    local w q
     while IFS= read -r w || [[ -n $w ]]; do
-        [[ -n $w && $w == "$cur"* ]] && COMPREPLY+=("$w")
+        [[ -n $w ]] || continue
+        printf -v q %q "$w"
+        [[ $w == "$cur"* || $q == "$cur"* ]] && COMPREPLY+=("$q")
     done
     return 0
 }

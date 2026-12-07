@@ -6150,7 +6150,7 @@ func cmdFileCompare(op, a, b string) {
 func cmdCompletion(shell string) {
 	switch shell {
 	case "bash":
-		fmt.Print(bashCompletion)
+		os.Stdout.WriteString(bashCompletion) // not fmt.Print: the script holds a %q
 	case "zsh":
 		printZshCompletion()
 	case "fish":
@@ -6167,13 +6167,17 @@ _slinitctl_commands() {
     echo "list ls start wake stop release restart status is-started is-failed is-newer-than is-older-than shutdown trigger untrigger signal pause continue cont once reload reload-all start-all reload-signal unload boot-time analyze catlog setenv unsetenv getallenv reset-env setenv-global unsetenv-global getallenv-global add-dep rm-dep unpin enable disable graph dependents query-name service-dirs load-mech list5 status5 attach platform completion"
 }
 
-# _slinitctl_lines adds each line of its input that begins with $cur: a
-# name is offered as it is. It does not pass a name through compgen -W,
-# which would expand it, so a service named $(cmd) cannot run cmd.
+# _slinitctl_lines adds each line of its input that begins with $cur, as
+# typed or shell-quoted, shell-quoted (printf %q), so the word inserted is
+# the name itself and running the line runs nothing in it. It does not
+# pass a name through compgen -W, which would expand it, so a service
+# named $(cmd) cannot run cmd at Tab either.
 _slinitctl_lines() {
-    local w
+    local w q
     while IFS= read -r w || [[ -n $w ]]; do
-        [[ -n $w && $w == "$cur"* ]] && COMPREPLY+=("$w")
+        [[ -n $w ]] || continue
+        printf -v q %q "$w"
+        [[ $w == "$cur"* || $q == "$cur"* ]] && COMPREPLY+=("$q")
     done
     return 0
 }
