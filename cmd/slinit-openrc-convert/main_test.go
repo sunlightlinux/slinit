@@ -369,6 +369,32 @@ func TestCommandBackgroundIsAForegroundDaemon(t *testing.T) {
 	}
 }
 
+// command_args_background makes a self-forking daemon fork:
+// start-stop-daemon passes it after command_args. It was dropped, so the
+// bgprocess the converter wrote stayed in the foreground and its start
+// timed out. A daemon slinit keeps in the foreground does not get it.
+func TestCommandArgsBackground(t *testing.T) {
+	for _, tc := range []struct {
+		name, vars, command string
+	}{
+		{"self-forking", "pidfile=/run/d.pid\n", "command = /usr/sbin/d -c x --daemon\n"},
+		{"no-pidfile", "", "command = /usr/sbin/d -c x --daemon\n"},
+		{"both-args", "command_args_foreground=-f\npidfile=/run/d.pid\n", "command = /usr/sbin/d -c x -f\n"},
+		{"supervise-daemon", "supervisor=supervise-daemon\n", "command = /usr/sbin/d -c x\n"},
+		{"command_background", "command_background=yes\npidfile=/run/d.pid\n", "command = /usr/sbin/d -c x\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			script := "#!/sbin/openrc-run\ncommand=/usr/sbin/d\ncommand_args=\"-c x\"\n" +
+				"command_args_background=--daemon\n" + tc.vars
+			cfg := &slinitConfig{svcType: "process", restart: "yes", scriptPath: "/etc/init.d/d"}
+			parseOpenrcScript(cfg, script, "/usr/sbin/openrc-run")
+			if _, out := loadConverted(t, cfg); !strings.Contains(out, tc.command) {
+				t.Errorf("want %q in:\n%s", tc.command, out)
+			}
+		})
+	}
+}
+
 // no_new_privs is an options member in slinit, not a setting of its
 // own: a converted file with `no-new-privs = yes` did not load.
 func TestNoNewPrivsLoads(t *testing.T) {

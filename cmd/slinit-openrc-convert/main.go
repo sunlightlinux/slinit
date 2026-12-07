@@ -238,11 +238,23 @@ var (
 		mappedVarAlt + `)\+?=|\$\{(` + mappedVarAlt + `):?=`)
 )
 
+// withBackgroundArgs appends command_args_background, the arguments
+// that make the daemon fork itself: start-stop-daemon passes them after
+// command_args when it does not background the daemon
+// (sh/start-stop-daemon.sh). A daemon slinit keeps in the foreground
+// does not get them.
+func withBackgroundArgs(command string, vars map[string]string) string {
+	if v := vars["command_args_background"]; v != "" && command != "" {
+		return command + " " + v
+	}
+	return command
+}
+
 // mappedVars are the script variables the converter turns into
 // directives. Their value has to be a literal known before the script
 // runs; anything else is left to openrc-run.
 var mappedVars = []string{
-	"command", "command_args", "command_args_foreground", "command_user",
+	"command", "command_args", "command_args_foreground", "command_args_background", "command_user",
 	"command_background", "supervisor", "directory", "chroot", "pidfile",
 	"stopsig", "umask", "respawn_delay", "respawn_max", "respawn_period",
 	"no_new_privs",
@@ -760,7 +772,9 @@ func parseOpenrcScript(cfg *slinitConfig, script, wrapper string) []warning {
 			}
 		case cfg.pidFile != "":
 			cfg.svcType = "bgprocess"
+			cfg.command = withBackgroundArgs(cfg.command, vars)
 		case cfg.command != "":
+			cfg.command = withBackgroundArgs(cfg.command, vars)
 			warns = append(warns, warning{"WARN", fmt.Sprintf(
 				"no command_background and no pidfile: start-stop-daemon expects %s to fork itself, "+
 					"which slinit cannot follow without a pid-file — make it run in the foreground, "+
