@@ -702,7 +702,10 @@ verified with `git tag -v`.
   is anyone's) that was hundreds of processes at boot. At most four of
   those starts run at once now. A login's own start and every stop
   take no slot, so a login is not queued behind them, and starts still
-  waiting when the daemon exits are not made.
+  waiting when the daemon exits are not made. A user has at most one
+  such start queued or running, so `set-self-linger yes` repeated does
+  not hold up the other users; a repeated call once it has returned
+  starts the manager again, as systemd's does.
 
 - **`finish-command` on a scripted or bgprocess service was ignored
   silently**; loading one now warns, `finish-command = ... ignored: it

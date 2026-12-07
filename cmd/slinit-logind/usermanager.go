@@ -108,6 +108,11 @@ type userManagers struct {
 	slots    chan struct{}
 	quit     chan struct{}
 	quitOnce sync.Once
+	// lingering holds the users with a lingering start queued or
+	// running: a repeated SetUserLinger(true) queues none beside it,
+	// so one user cannot fill the slots with starts waiting for their
+	// own lock.
+	lingering map[uint32]bool
 }
 
 // lingerStartSlots is how many lingering users' managers are being
@@ -187,11 +192,26 @@ func (m *manager) startUserManagerAs(uid uint32, name string, linger bool) {
 		}
 		delete(um.stops, uid)
 	}
+	if linger {
+		if um.lingering[uid] {
+			um.mu.Unlock()
+			return // the one queued or running starts it
+		}
+		if um.lingering == nil {
+			um.lingering = map[uint32]bool{}
+		}
+		um.lingering[uid] = true
+	}
 	um.inflight.Add(1)
 	um.mu.Unlock()
 	go func() {
 		defer um.inflight.Done()
 		if linger {
+			defer func() {
+				um.mu.Lock()
+				delete(um.lingering, uid)
+				um.mu.Unlock()
+			}()
 			// The slot before the user's lock: a login of this user
 			// must not wait for the slot behind this start.
 			slots, quit := um.queue()

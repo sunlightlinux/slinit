@@ -1,6 +1,7 @@
 package main
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -144,5 +145,40 @@ func TestQueuedLingerStartsEndOnClose(t *testing.T) {
 	m.userMgrs.inflight.Wait()
 	if _, _, calls := c.snapshot(); len(calls) != lingerStartSlots {
 		t.Errorf("%d starts made after close, want the %d already running", len(calls), lingerStartSlots)
+	}
+}
+
+// SetUserLinger(self, true) repeated queued a start per call; one
+// user's starts took every slot, each waiting for that user's lock, and
+// held up everyone else's. A user has at most one lingering start
+// queued or running now, so another user's start runs after at most
+// one of theirs.
+func TestRepeatedLingerStartsDoNotStarveOthers(t *testing.T) {
+	m, _, _ := lingerUserWorld(t, 0)
+	c := newBlockingCtl(t, m)
+	linger(t, "a")
+	linger(t, "b")
+	for i := 0; i < 100; i++ {
+		m.startLingerUserManager(2000, "a") // blocks in the fake
+	}
+	m.startLingerUserManager(1001, "b")
+	waitUntil(t, 5*time.Second, "b's start", func() bool {
+		_, _, calls := c.snapshot()
+		return slices.Contains(calls, "start user-manager@1001")
+	})
+	_, _, calls := c.snapshot()
+	if n := strings.Count(strings.Join(calls, "\n"), "start user-manager@2000"); n > 1 {
+		t.Errorf("%d starts of a's manager, want at most 1 in flight", n)
+	}
+	// Once a's start has returned, a repeated call starts it again (a
+	// manager that died is brought back, as systemd's user_start does).
+	c.open()
+	m.userMgrs.inflight.Wait()
+	_, _, prev := c.snapshot()
+	before := len(prev)
+	m.startLingerUserManager(2000, "a")
+	m.userMgrs.inflight.Wait()
+	if _, _, calls := c.snapshot(); len(calls) != before+1 || calls[len(calls)-1] != "start user-manager@2000" {
+		t.Errorf("a repeated call after the start returned: %v", calls[before:])
 	}
 }

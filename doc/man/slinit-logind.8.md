@@ -520,8 +520,11 @@ The lingering users' managers are started four at a time (since
 process and a request to PID 1, and with hundreds of lingering users all
 of them ran at once. A login's own start and every stop do not wait for
 them, so a user logging in while the lingering users' managers start
-waits at most for a call of their own user already under way. Starts
-still waiting when the daemon exits are not made.
+waits at most for a call of their own user already under way. A user
+has at most one such start queued or running: enabling linger again
+while one is starts nothing more, and once it has returned starts the
+manager again (one that died comes back), as in systemd. Starts still
+waiting when the daemon exits are not made.
 
 What *user-manager@UID* runs is the system's to provide, as the service
 file *user-manager* (a template's file is its base name, as in dinit;
