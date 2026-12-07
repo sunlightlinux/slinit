@@ -2,6 +2,7 @@ package service
 
 import (
 	"fmt"
+	"hash/fnv"
 	"sync"
 )
 
@@ -18,13 +19,14 @@ const (
 // systemd's design (dynamic users are an isolation feature, not a
 // stable identity).
 //
-// Allocation is deterministic for testing: the smallest free UID is
-// always returned first. Releasing a UID makes it available again.
+// Allocation is deterministic and prefers a stable UID per service
+// name (Allocate). Releasing a UID makes it available again.
 type UIDPool struct {
 	mu    sync.Mutex
 	min   uint32
 	max   uint32
 	inUse map[uint32]string // uid → service name (for diagnostics)
+	last  map[string]uint32 // service name → the UID it held last
 }
 
 // NewUIDPool creates an allocator covering [min, max] inclusive.
@@ -37,21 +39,50 @@ func NewUIDPool(min, max uint32) *UIDPool {
 	if max < min {
 		min, max = max, min
 	}
-	return &UIDPool{min: min, max: max, inUse: map[uint32]string{}}
+	return &UIDPool{min: min, max: max, inUse: map[uint32]string{}, last: map[string]uint32{}}
 }
 
-// Allocate returns the smallest free UID in the pool, recording it as
-// in use by `owner`. Returns an error when the pool is exhausted.
+// Allocate returns a free UID for owner, recording it as in use. It
+// prefers, in order, the UID owner held last in this pool, then the
+// one owner's name hashes to, then the smallest free one: a service
+// that gets the UID its directories are owned by needs no re-own of
+// their contents at start (process.ensureServiceDirs). systemd's
+// pick_uid (src/core/dynamic-user.c) does the same with the
+// directories' owner, the hashed name, then random probes. Returns an
+// error when the pool is exhausted.
 func (p *UIDPool) Allocate(owner string) (uint32, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	try := func(uid uint32) bool {
+		if uid < p.min || uid > p.max {
+			return false
+		}
+		if _, taken := p.inUse[uid]; taken {
+			return false
+		}
+		p.inUse[uid] = owner
+		p.last[owner] = uid
+		return true
+	}
+	if uid, ok := p.last[owner]; ok && try(uid) {
+		return uid, nil
+	}
+	if uid := hashedUID(owner, p.min, p.max); try(uid) {
+		return uid, nil
+	}
 	for uid := p.min; uid <= p.max; uid++ {
-		if _, taken := p.inUse[uid]; !taken {
-			p.inUse[uid] = owner
+		if try(uid) {
 			return uid, nil
 		}
 	}
 	return 0, fmt.Errorf("dynamic-user pool exhausted (%d..%d all in use)", p.min, p.max)
+}
+
+// hashedUID maps a service name into [min, max] (FNV-1a).
+func hashedUID(name string, min, max uint32) uint32 {
+	h := fnv.New32a()
+	h.Write([]byte(name))
+	return min + uint32(uint64(h.Sum32())%(uint64(max-min)+1))
 }
 
 // Release returns the UID to the pool. Safe to call on a UID that was

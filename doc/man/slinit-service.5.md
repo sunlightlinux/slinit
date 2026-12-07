@@ -443,6 +443,27 @@ what tells you the oldest slinit your configuration will run on. See
     dynamic-user is an isolation feature, not a stable identity.
     Conflicts with **run-as**: at runtime the dynamic UID wins.
 
+    A service gets the UID it held last in this pool when that UID is
+    free, else the one its name hashes to, else the smallest free one,
+    so the same service usually runs under the same UID.
+
+    The service's **runtime-directory**, **state-directory**,
+    **cache-directory** and **logs-directory** belong to whichever UID
+    it runs as. At stop, before the UID goes back to the pool, each
+    becomes *root*'s with mode 0700 (the service's GID kept, as a
+    marker), so the next service the pool gives that UID to cannot
+    enter it; root can. At start the directory gets its mode and owner
+    back, and when it was owned by another UID (the service now runs
+    under a different one), everything in it is re-owned to the new
+    UID first: symbolic links as links, never followed; setuid/setgid
+    bits and POSIX ACLs dropped, as systemd does; mount points inside
+    crossed. A file with more than one link that the previous UID did
+    not own (one hard-linked in from elsewhere) is not re-owned, and the
+    start fails, as it does when any entry cannot be re-owned. A
+    directory another running service also names is not closed. The
+    **configuration-directory** is the administrator's and is left
+    alone. (since 4.15.0)
+
     Use for short-lived workers, sandboxed scripts, and anything
     that needs a non-zero UID but doesn't merit a permanent account.
 

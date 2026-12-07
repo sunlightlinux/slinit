@@ -448,6 +448,11 @@ type ExecParams struct {
 	// entries (RuntimeDirectory) are removed when the service stops.
 	ServiceDirs []ServiceDir
 
+	// DynamicUser is set when RunAsUID/RunAsGID came from the
+	// dynamic-user pool: a service directory whose owner differs is
+	// then re-owned with its contents (ensureServiceDirs).
+	DynamicUser bool
+
 	// Credentials are files exposed to the service via a fresh tmpfs at
 	// /run/credentials/<service>/, owned by RunAsUID/RunAsGID, files
 	// mode 0400, tmpfs remounted ro after populate. ServiceName tells

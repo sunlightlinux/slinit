@@ -1113,6 +1113,43 @@ func (sr *ServiceRecord) allocateDynamicUID() error {
 	return nil
 }
 
+// lockDynamicServiceDirs closes the directories a dynamic-user service
+// owns as it stops, so the next service the pool gives its UID to
+// cannot enter them (process.LockDynamicServiceDir). A directory
+// another running service also names is left open: closing it would
+// cut that service off. A failure is logged; the stop goes on.
+func (sr *ServiceRecord) lockDynamicServiceDirs() {
+	if sr.dynamicUID == 0 {
+		return
+	}
+	for _, d := range sr.serviceDirs {
+		if sr.serviceDirInUseElsewhere(d.Path) {
+			continue
+		}
+		if err := process.LockDynamicServiceDir(d, sr.dynamicUID, sr.dynamicUID); err != nil {
+			sr.services.logger.Error("Service '%s': dynamic-user: closing %s at stop: %v",
+				sr.serviceName, d.Path, err)
+		}
+	}
+}
+
+// serviceDirInUseElsewhere reports whether a service other than this
+// one, not stopped, names path among its directories.
+func (sr *ServiceRecord) serviceDirInUseElsewhere(path string) bool {
+	for _, svc := range sr.services.ListServices() {
+		rec := svc.Record()
+		if rec == sr || svc.State() == StateStopped {
+			continue
+		}
+		for _, d := range rec.serviceDirs {
+			if d.Path == path {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // releaseDynamicUID returns the transient UID to the pool (no-op when
 // none was allocated). Called from Stopped().
 func (sr *ServiceRecord) releaseDynamicUID() {
@@ -3549,6 +3586,7 @@ func (sr *ServiceRecord) ApplyProcessAttrs(params *process.ExecParams) {
 		params.SchedResetOnFork = sr.schedResetOnFork
 	}
 	params.ServiceDirs = sr.serviceDirs
+	params.DynamicUser = sr.dynamicUser && sr.dynamicUID != 0
 	params.ServiceName = sr.serviceName
 	params.Credentials = sr.credentials
 	params.AppArmorLoadProfile = sr.appArmorLoad
@@ -4893,7 +4931,10 @@ func (sr *ServiceRecord) Stopped() {
 		_ = ttyHangup(sr.ttyPath)
 	}
 
-	// Release the dynamic-user transient UID (no-op when disabled).
+	// Close the directories of a dynamic-user service before its UID
+	// goes back to the pool, then release the UID (no-op when
+	// disabled).
+	sr.lockDynamicServiceDirs()
 	sr.releaseDynamicUID()
 
 	// Tear down the $NOTIFY_SOCKET listener (no-op when disabled). The

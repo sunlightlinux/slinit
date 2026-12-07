@@ -32,7 +32,7 @@ func TestServiceDirRefusesASymlink(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	err := ensureServiceDirs([]ServiceDir{{Path: link, Mode: 0o777}}, 0, 0)
+	err := ensureServiceDirs([]ServiceDir{{Path: link, Mode: 0o777}}, 0, 0, false)
 	if err == nil {
 		t.Error("ensureServiceDirs accepted a symlink as a service directory")
 	} else if !strings.Contains(err.Error(), "symbolic link") {
@@ -55,7 +55,7 @@ func TestServiceDirStillCreatesAndCorrects(t *testing.T) {
 	root := t.TempDir()
 
 	fresh := filepath.Join(root, "fresh", "nested")
-	if err := ensureServiceDirs([]ServiceDir{{Path: fresh, Mode: 0o750}}, 0, 0); err != nil {
+	if err := ensureServiceDirs([]ServiceDir{{Path: fresh, Mode: 0o750}}, 0, 0, false); err != nil {
 		t.Fatalf("creating a fresh nested directory: %v", err)
 	}
 	if fi, err := os.Lstat(fresh); err != nil {
@@ -71,7 +71,7 @@ func TestServiceDirStillCreatesAndCorrects(t *testing.T) {
 	if err := os.Mkdir(stale, 0o777); err != nil {
 		t.Fatal(err)
 	}
-	if err := ensureServiceDirs([]ServiceDir{{Path: stale, Mode: 0o700}}, 0, 0); err != nil {
+	if err := ensureServiceDirs([]ServiceDir{{Path: stale, Mode: 0o700}}, 0, 0, false); err != nil {
 		t.Fatalf("correcting an existing directory: %v", err)
 	}
 	if fi, err := os.Lstat(stale); err != nil {
@@ -118,7 +118,7 @@ func TestServiceDirRaceCannotRedirectChmod(t *testing.T) {
 	deadline := time.Now().Add(500 * time.Millisecond)
 	calls := 0
 	for ; time.Now().Before(deadline); calls++ {
-		_ = ensureServiceDirs([]ServiceDir{{Path: leaf, Mode: 0o777}}, 0, 0)
+		_ = ensureServiceDirs([]ServiceDir{{Path: leaf, Mode: 0o777}}, 0, 0, false)
 		if fi, _ := os.Stat(victim); fi.Mode().Perm() != 0o600 {
 			break
 		}
@@ -150,7 +150,7 @@ func TestServiceDirRefusesUntrustedIntermediateSymlink(t *testing.T) {
 	if err := os.Symlink(target, filepath.Join(root, "data")); err != nil {
 		t.Fatal(err)
 	}
-	err := ensureServiceDirs([]ServiceDir{{Path: filepath.Join(root, "data", "x"), Mode: 0o777}}, 0, 0)
+	err := ensureServiceDirs([]ServiceDir{{Path: filepath.Join(root, "data", "x"), Mode: 0o777}}, 0, 0, false)
 	if err == nil || !strings.Contains(err.Error(), "symbolic link") {
 		t.Errorf("want a symbolic-link refusal, got %v", err)
 	}
