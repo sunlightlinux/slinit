@@ -733,7 +733,14 @@ verified with `git tag -v`.
   resolved directory. *Compat:* a log-file path with a symlink owned by
   another non-root user, or an absolute symlink a non-root user owns in
   their own directory (for PID 1), now fails the open with an error
-  naming the link, as does a directory a second non-root user owns
+  naming the link and saying what to change, as does a symlink root
+  owns inside a non-root user's directory (an administrator's
+  `/var/lib/foo/logs -> /srv/foo-logs` with `/var/lib/foo` the
+  service user's): with fs.protected_hardlinks off that user can
+  hard-link any root-owned symlink into their directory, so its owner
+  proves nothing there. Point the directive at the link's target
+  (`/srv/foo-logs/...`), or make the link in a directory only root can
+  write. So does a directory a second non-root user owns
   inside the first's (bob's inside alice's), and, with
   fs.protected_hardlinks off, a log file with more than one hard link in
   a directory a non-root user owns or that is group- or other-writable
@@ -745,8 +752,13 @@ verified with `git tag -v`.
   user's (a socket directory under its `state-directory`; not one on a
   FUSE filesystem, whose daemon reports any owner it likes, so a
   directory there that says it is root's below a user's is refused), and a
-  container PID 1's paths under directories its user namespace shows as
-  the overflow uid work as before.
+  container PID 1's directories below ones its user namespace shows as
+  the overflow uid (65534, an unmapped root filesystem) work as before.
+  A symlink the overflow uid owns is not trusted, though: on such a root
+  filesystem `/var/run -> ../run` is refused on the way into the
+  container's own `/run` (`/var/run/foo.log` fails, `/run/foo.log`
+  opens), as the overflow uid also stands for every other unmapped
+  user; name the path without the link.
 - **A service's user can no longer have root replace another socket
   through a symlink.** For a `socket-listen` path (and `fifo:`,
   `unixgram:`, `unixpacket:` paths and `socket-symlinks` links) PID 1

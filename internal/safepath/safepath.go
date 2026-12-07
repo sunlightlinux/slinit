@@ -147,7 +147,8 @@ func chase(path string, create bool, perm, self uint32, descend bool) (int, erro
 		if unsafeTransition(cur.Uid, st.Uid, self) && !plainDescent() {
 			unix.Close(child)
 			unix.Close(fd)
-			return fail(fmt.Errorf("unsafe transition at %q (owner %d to %d)", comp, cur.Uid, st.Uid))
+			return fail(refusal(descend, st.Mode&unix.S_IFMT == unix.S_IFLNK,
+				"unsafe transition at %q (owner %d to %d)", comp, cur.Uid, st.Uid))
 		}
 		switch st.Mode & unix.S_IFMT {
 		case unix.S_IFDIR:
@@ -157,7 +158,8 @@ func chase(path string, create bool, perm, self uint32, descend bool) (int, erro
 			unix.Close(child)
 			if st.Uid != 0 && st.Uid != self && st.Uid != cur.Uid {
 				unix.Close(fd)
-				return fail(fmt.Errorf("refusing symlink %q owned by %d in a directory owned by %d", comp, st.Uid, cur.Uid))
+				return fail(refusal(descend, true,
+					"refusing symlink %q owned by %d in a directory owned by %d", comp, st.Uid, cur.Uid))
 			}
 			if !trusted(st.Uid) {
 				tainted = true
@@ -183,7 +185,8 @@ func chase(path string, create bool, perm, self uint32, descend bool) (int, erro
 				}
 				if unsafeTransition(st.Uid, root.Uid, self) {
 					unix.Close(fd)
-					return fail(fmt.Errorf("unsafe transition: symlink %q owned by %d points to %q", comp, st.Uid, target))
+					return fail(refusal(descend, true,
+						"unsafe transition: symlink %q owned by %d points to %q", comp, st.Uid, target))
 				}
 				cur = root
 			}
@@ -197,6 +200,28 @@ func chase(path string, create bool, perm, self uint32, descend bool) (int, erro
 		}
 	}
 	return fd, nil
+}
+
+// refusal is the error for a step chase refuses. For the *For entry
+// points (descend), whose paths an administrator wrote into a service's
+// configuration, it says what to change there.
+func refusal(descend, link bool, format string, a ...any) error {
+	err := fmt.Errorf(format, a...)
+	switch {
+	case !descend:
+		return err
+	case link:
+		// A link a user can write next to, even root's, is refused: with
+		// fs.protected_hardlinks off any root-owned link can be
+		// hard-linked into the user's directory, so its owner proves
+		// nothing there.
+		return fmt.Errorf("%w; name the link's target in the configuration, "+
+			"or keep the link in a directory only root can write", err)
+	default:
+		return fmt.Errorf("%w; a step out of a user's files into another owner's "+
+			"(another user's directory, one on FUSE, or root's after that user's link "+
+			"or \"..\") is refused: name a path that does not take it", err)
+	}
 }
 
 // onFUSE reports whether fd is on a FUSE filesystem, or cannot be told

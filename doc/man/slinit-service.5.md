@@ -1583,7 +1583,16 @@ apply OS-level changes:
     slinit made under a **logs-directory**) is reached as before; one a
     second non-root user owns inside the first's, one reached through
     a user's link, or one on a FUSE filesystem (whose daemon reports any
-    owner it likes), is refused. With fs.protected_hardlinks off, a file
+    owner it likes), is refused. So is a symbolic link root owns inside
+    a non-root user's directory (*/var/lib/foo/logs* ->
+    */srv/foo-logs* with */var/lib/foo* the service user's): with
+    fs.protected_hardlinks off that user can hard-link any root-owned
+    link there, so its owner proves nothing. Name the link's target in
+    *path*, or make the link in a directory only root can write. In a
+    user namespace, a link owned by the overflow uid (65534), such as
+    */var/run* -> *../run* on an unmapped root filesystem, is not
+    followed into a directory the namespace's root owns; name */run*
+    directly. With fs.protected_hardlinks off, a file
     with more than one hard link is refused in a directory a non-root
     user owns or that is group- or other-writable, whoever owns it
     (*root:foo 0770*, a sticky */tmp*); in one only root can write it

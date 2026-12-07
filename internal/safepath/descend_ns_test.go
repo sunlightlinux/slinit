@@ -125,3 +125,33 @@ func TestPlainDescentRefusedAfterDotDot(t *testing.T) {
 		t.Errorf("%s: descended after .. out of another user's directory", detour)
 	}
 }
+
+// Root's own link in another user's directory is refused (that user
+// could have hard-linked any root-owned link there), and the error tells
+// the operator what to change.
+func TestRootLinkInUserDirRefusedWithHint(t *testing.T) {
+	if !inRootOnlyNS(t) {
+		return
+	}
+	d := tempDirUnderTmp(t)
+	link := d + ".link"
+	if err := os.Symlink(d, link); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Remove(link) })
+	fd, _, err := OpenParentFor(filepath.Join(link, "f"), 0)
+	if err == nil {
+		unix.Close(fd)
+		t.Fatal("followed root's link in the overflow uid's /tmp")
+	}
+	if !strings.Contains(err.Error(), "name the link's target in the configuration") {
+		t.Errorf("no hint: %v", err)
+	}
+	// The strict rule (tmpfiles, checkpath) keeps its message.
+	if fd, err := OpenDir(link); err == nil {
+		unix.Close(fd)
+		t.Fatal("OpenDir followed it")
+	} else if strings.Contains(err.Error(), "configuration") {
+		t.Errorf("hint on the strict rule: %v", err)
+	}
+}
