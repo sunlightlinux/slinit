@@ -6167,6 +6167,17 @@ _slinitctl_commands() {
     echo "list ls start wake stop release restart status is-started is-failed is-newer-than is-older-than shutdown trigger untrigger signal pause continue cont once reload reload-all start-all reload-signal unload boot-time analyze catlog setenv unsetenv getallenv reset-env setenv-global unsetenv-global getallenv-global add-dep rm-dep unpin enable disable graph dependents query-name service-dirs load-mech list5 status5 attach platform completion"
 }
 
+# _slinitctl_lines adds each line of its input that begins with $cur: a
+# name is offered as it is. It does not pass a name through compgen -W,
+# which would expand it, so a service named $(cmd) cannot run cmd.
+_slinitctl_lines() {
+    local w
+    while IFS= read -r w || [[ -n $w ]]; do
+        [[ -n $w && $w == "$cur"* ]] && COMPREPLY+=("$w")
+    done
+    return 0
+}
+
 _slinitctl_services() {
     slinitctl --system list 2>/dev/null | sed 's/^\[.*\] //' | sed 's/ (.*//'
 }
@@ -6190,7 +6201,7 @@ _slinitctl() {
     case "$prev" in
         --socket-path|-p) COMPREPLY=( $(compgen -f -- "$cur") ); return 0 ;;
         --services-dir|-d) COMPREPLY=( $(compgen -d -- "$cur") ); return 0 ;;
-        --from) COMPREPLY=( $(compgen -W "$(_slinitctl_services)" -- "$cur") ); return 0 ;;
+        --from) _slinitctl_lines < <(_slinitctl_services); return 0 ;;
     esac
 
     if [ -z "$cmd" ]; then
@@ -6204,7 +6215,7 @@ _slinitctl() {
 
     case "$cmd" in
         start|stop|wake|release|restart|status|is-started|is-failed|trigger|untrigger|pause|continue|cont|once|reload|reload-signal|unload|unpin|enable|disable|query-name|getallenv|catlog|dependents|setenv|unsetenv|status5|attach)
-            COMPREPLY=( $(compgen -W "$(_slinitctl_services)" -- "$cur") ) ;;
+            _slinitctl_lines < <(_slinitctl_services) ;;
         shutdown)
             COMPREPLY=( $(compgen -W "halt poweroff reboot kexec softreboot" -- "$cur") ) ;;
         signal)
@@ -6215,7 +6226,7 @@ _slinitctl() {
             if [ "$args_after" -eq 0 ]; then
                 COMPREPLY=( $(compgen -W "SIGHUP SIGINT SIGQUIT SIGKILL SIGUSR1 SIGUSR2 SIGTERM SIGCONT SIGSTOP SIGTSTP --list -l" -- "$cur") )
             else
-                COMPREPLY=( $(compgen -W "$(_slinitctl_services)" -- "$cur") )
+                _slinitctl_lines < <(_slinitctl_services)
             fi ;;
         add-dep|rm-dep)
             local args_after=0
@@ -6223,7 +6234,7 @@ _slinitctl() {
                 case "${COMP_WORDS[i]}" in -*) ;; *) ((args_after++)) ;; esac
             done
             case "$args_after" in
-                0|2) COMPREPLY=( $(compgen -W "$(_slinitctl_services)" -- "$cur") ) ;;
+                0|2) _slinitctl_lines < <(_slinitctl_services) ;;
                 1) COMPREPLY=( $(compgen -W "regular waits-for milestone soft before after" -- "$cur") ) ;;
             esac ;;
         completion)
@@ -6247,7 +6258,8 @@ func printZshCompletion() {
 _slinitctl_services() {
     local -a services`)
 	fmt.Println("    services=( ${(f)\"$(slinitctl --system list 2>/dev/null | sed 's/^\\[.*\\] //' | sed 's/ (.*//')\"} )")
-	fmt.Println(`    _describe 'service' services
+	fmt.Println(`    # compadd, not _describe: a name is not a name:description spec.
+    _wanted services expl service compadd -a services
 }
 
 _slinitctl() {
@@ -6341,7 +6353,7 @@ func printFishCompletion() {
 # Usage: slinitctl completion fish | source
 
 function __slinitctl_services
-    slinitctl --system list 2>/dev/null | string replace -r '^\[.*\] ' '' | string replace -r ' \(.*' ''
+    slinitctl --system list 2>/dev/null | string replace -r '^\[.*\] ' '' | string replace -r ' \(.*' '' | string match -rv '\t'
 end
 
 set -l cmds list ls start wake stop release restart status is-started is-failed is-newer-than is-older-than shutdown trigger untrigger signal pause continue cont once reload reload-all start-all reload-signal unload boot-time analyze catlog setenv unsetenv getallenv reset-env setenv-global unsetenv-global getallenv-global add-dep rm-dep unpin enable disable graph dependents query-name service-dirs load-mech list5 status5 attach completion
