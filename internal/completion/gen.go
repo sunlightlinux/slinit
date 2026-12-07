@@ -186,12 +186,32 @@ func toolCmd(kind, tool string) string {
 	return "timeout 2 " + tool + " " + c
 }
 
+// bashWords is a fixed list for a bash script: each word single-quoted,
+// so the script hands it over as written.
+func bashWords(ws []string) string {
+	q := make([]string, len(ws))
+	for i, w := range ws {
+		q[i] = "'" + strings.ReplaceAll(w, "'", `'\''`) + "'"
+	}
+	return strings.Join(q, " ")
+}
+
+// The bash scripts do not pass words through compgen -W, which expands
+// each word of its list: a service, session or user name such as
+// $(cmd) or `cmd` would run as the user pressing Tab. Words are matched
+// against $cur as strings and added as they are; names are read a line
+// each, so a name with a space stays one candidate.
 func (r *resolved) bash() string {
 	var b strings.Builder
 	fn := r.fn()
 	fmt.Fprintf(&b, "# bash completion for %s\n# "+generated, strings.Join(r.names(), ", "), r.Name)
 	b.WriteString("# Source this file, or place it in the bash-completion directory.\n\n")
-	if kinds := r.kinds(); len(kinds) > 0 {
+	fmt.Fprintf(&b, "# %s_words adds those of its arguments that begin with $cur.\n%s_words() {\n    local w\n"+
+		"    for w in \"$@\"; do\n        [[ $w == \"$cur\"* ]] && COMPREPLY+=(\"$w\")\n    done\n    return 0\n}\n\n", fn, fn)
+	kinds := r.kinds()
+	if len(kinds) > 0 {
+		fmt.Fprintf(&b, "# %s_lines adds each line of its input that begins with $cur.\n%s_lines() {\n    local w\n"+
+			"    while IFS= read -r w || [[ -n $w ]]; do\n        [[ -n $w && $w == \"$cur\"* ]] && COMPREPLY+=(\"$w\")\n    done\n    return 0\n}\n\n", fn, fn)
 		fmt.Fprintf(&b, "%s_names() {\n    case \"$1\" in\n", fn)
 		for _, k := range kinds {
 			cmd := svcCmd
@@ -202,6 +222,7 @@ func (r *resolved) bash() string {
 		}
 		b.WriteString("    esac\n}\n\n")
 	}
+	names := func(k string) string { return fmt.Sprintf("%s_lines < <(%s_names %s)", fn, fn, k) }
 	var words []string
 	for _, o := range r.opts {
 		words = append(words, o.words()...)
@@ -213,15 +234,15 @@ func (r *resolved) bash() string {
 		switch k := r.kindOf(o); k {
 		case "":
 		case "file":
-			fmt.Fprintf(&arms, "        %s)\n            compopt -o filenames 2>/dev/null\n            COMPREPLY=( $(compgen -f -- \"$cur\") )\n            return 0 ;;\n", strings.Join(o.spellings(), "|"))
+			fmt.Fprintf(&arms, "        %s)\n            compopt -o filenames 2>/dev/null\n            mapfile -t COMPREPLY < <(compgen -f -- \"$cur\")\n            return 0 ;;\n", strings.Join(o.spellings(), "|"))
 		default:
-			fmt.Fprintf(&arms, "        %s)\n            COMPREPLY=( $(compgen -W \"$(%s_names %s)\" -- \"$cur\") )\n            return 0 ;;\n", strings.Join(o.spellings(), "|"), fn, k)
+			fmt.Fprintf(&arms, "        %s)\n            %s\n            return 0 ;;\n", strings.Join(o.spellings(), "|"), names(k))
 		}
 	}
 	if arms.Len() > 0 {
 		b.WriteString("    case \"$prev\" in\n" + arms.String() + "    esac\n")
 	}
-	fmt.Fprintf(&b, "    if [[ \"$cur\" == -* ]]; then\n        COMPREPLY=( $(compgen -W %q -- \"$cur\") )\n", strings.Join(words, " "))
+	fmt.Fprintf(&b, "    if [[ \"$cur\" == -* ]]; then\n        %s_words %s\n", fn, bashWords(words))
 	for _, w := range words {
 		if strings.HasSuffix(w, "=") { // a lone "--opt=" takes its value next to it
 			b.WriteString("        if [[ ${#COMPREPLY[@]} -eq 1 && \"${COMPREPLY[0]}\" == *= ]]; then\n            compopt -o nospace 2>/dev/null\n        fi\n")
@@ -232,14 +253,14 @@ func (r *resolved) bash() string {
 	verbs := strings.Join(r.verbNames(), " ")
 	switch {
 	case len(r.verbs) == 0 && r.Operand != "":
-		fmt.Fprintf(&b, "    COMPREPLY=( $(compgen -W \"$(%s_names %s)\" -- \"$cur\") )\n", fn, r.Operand)
+		fmt.Fprintf(&b, "    %s\n", names(r.Operand))
 	case len(r.verbs) > 0 && r.Operand != "":
 		fmt.Fprintf(&b, "    n=0\n    for ((i=1; i < COMP_CWORD; i++)); do\n        [[ \"${COMP_WORDS[i]}\" == -* ]] || n=$((n+1))\n    done\n"+
-			"    if [ \"$n\" -eq 0 ]; then\n        COMPREPLY=( $(compgen -W \"$(%s_names %s)\" -- \"$cur\") )\n"+
-			"    elif [ \"$n\" -eq 1 ]; then\n        COMPREPLY=( $(compgen -W %q -- \"$cur\") )\n    fi\n", fn, r.Operand, verbs)
+			"    if [ \"$n\" -eq 0 ]; then\n        %s\n"+
+			"    elif [ \"$n\" -eq 1 ]; then\n        %s_words %s\n    fi\n", names(r.Operand), fn, bashWords(r.verbNames()))
 	case len(r.verbs) > 0:
 		fmt.Fprintf(&b, "    verb=\n    for ((i=1; i < COMP_CWORD; i++)); do\n        case \" %s \" in\n            *\" ${COMP_WORDS[i]} \"*) verb=\"${COMP_WORDS[i]}\"; break ;;\n        esac\n    done\n", verbs)
-		fmt.Fprintf(&b, "    if [ -z \"$verb\" ]; then\n        COMPREPLY=( $(compgen -W %q -- \"$cur\") )\n        return 0\n    fi\n", verbs)
+		fmt.Fprintf(&b, "    if [ -z \"$verb\" ]; then\n        %s_words %s\n        return 0\n    fi\n", fn, bashWords(r.verbNames()))
 		for _, k := range r.kinds() {
 			var vs []string
 			for _, v := range r.verbNames() {
@@ -248,7 +269,7 @@ func (r *resolved) bash() string {
 				}
 			}
 			if len(vs) > 0 {
-				fmt.Fprintf(&b, "    case \"$verb\" in\n        %s)\n            COMPREPLY=( $(compgen -W \"$(%s_names %s)\" -- \"$cur\") ) ;;\n    esac\n", strings.Join(vs, "|"), fn, k)
+				fmt.Fprintf(&b, "    case \"$verb\" in\n        %s)\n            %s ;;\n    esac\n", strings.Join(vs, "|"), names(k))
 			}
 		}
 	}
@@ -348,7 +369,7 @@ func (r *resolved) fish() string {
 		for _, k := range kinds {
 			if k == "service" {
 				fmt.Fprintf(&b, "        case service\n            set -l ctl slinitctl\n            set -q SLINITCTL; and set ctl $SLINITCTL\n"+
-					"            timeout 2 $ctl list 2>/dev/null | string replace -r '^\\[.*\\] ' '' | string replace -r ' \\(.*' ''\n")
+					"            timeout 2 $ctl list 2>/dev/null | string replace -r '^\\[.*\\] ' '' | string replace -r ' \\(.*' '' | string match -rv '\\t'\n")
 				continue
 			}
 			fmt.Fprintf(&b, "        case %s\n            set -l tool (commandline -opc)[1]\n            %s\n", k, toolCmd(k, "$tool"))

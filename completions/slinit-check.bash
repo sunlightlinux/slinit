@@ -3,6 +3,24 @@
 # Regenerate: UPDATE_COMPLETIONS=1 go test ./cmd/slinit-check -run TestShippedCompletionsAreCurrent
 # Source this file, or place it in the bash-completion directory.
 
+# _comp_slinit_check_words adds those of its arguments that begin with $cur.
+_comp_slinit_check_words() {
+    local w
+    for w in "$@"; do
+        [[ $w == "$cur"* ]] && COMPREPLY+=("$w")
+    done
+    return 0
+}
+
+# _comp_slinit_check_lines adds each line of its input that begins with $cur.
+_comp_slinit_check_lines() {
+    local w
+    while IFS= read -r w || [[ -n $w ]]; do
+        [[ -n $w && $w == "$cur"* ]] && COMPREPLY+=("$w")
+    done
+    return 0
+}
+
 _comp_slinit_check_names() {
     case "$1" in
         service) timeout 2 "${SLINITCTL:-slinitctl}" list 2>/dev/null | sed 's/^\[.*\] //; s/ (.*//' ;;
@@ -17,22 +35,22 @@ _comp_slinit_check() {
     case "$prev" in
         -e|--env-file)
             compopt -o filenames 2>/dev/null
-            COMPREPLY=( $(compgen -f -- "$cur") )
+            mapfile -t COMPREPLY < <(compgen -f -- "$cur")
             return 0 ;;
         -d|--services-dir)
             compopt -o filenames 2>/dev/null
-            COMPREPLY=( $(compgen -f -- "$cur") )
+            mapfile -t COMPREPLY < <(compgen -f -- "$cur")
             return 0 ;;
         -p|--socket-path)
             compopt -o filenames 2>/dev/null
-            COMPREPLY=( $(compgen -f -- "$cur") )
+            mapfile -t COMPREPLY < <(compgen -f -- "$cur")
             return 0 ;;
     esac
     if [[ "$cur" == -* ]]; then
-        COMPREPLY=( $(compgen -W "-e --env-file -h --help -n --online -d --services-dir -p --socket-path -s --system -u --user" -- "$cur") )
+        _comp_slinit_check_words '-e' '--env-file' '-h' '--help' '-n' '--online' '-d' '--services-dir' '-p' '--socket-path' '-s' '--system' '-u' '--user'
         return 0
     fi
-    COMPREPLY=( $(compgen -W "$(_comp_slinit_check_names service)" -- "$cur") )
+    _comp_slinit_check_lines < <(_comp_slinit_check_names service)
 }
 
 complete -F _comp_slinit_check slinit-check

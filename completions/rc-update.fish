@@ -8,7 +8,7 @@ function __comp_rc_update_names
         case service
             set -l ctl slinitctl
             set -q SLINITCTL; and set ctl $SLINITCTL
-            timeout 2 $ctl list 2>/dev/null | string replace -r '^\[.*\] ' '' | string replace -r ' \(.*' ''
+            timeout 2 $ctl list 2>/dev/null | string replace -r '^\[.*\] ' '' | string replace -r ' \(.*' '' | string match -rv '\t'
     end
 end
 

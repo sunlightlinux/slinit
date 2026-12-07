@@ -70,24 +70,45 @@ _slinitctl_signals() {
     echo "SIGHUP SIGINT SIGQUIT SIGKILL SIGUSR1 SIGUSR2 SIGTERM SIGCONT SIGSTOP SIGTSTP HUP INT QUIT KILL USR1 USR2 TERM CONT STOP TSTP 1 2 3 9 10 12 15 18 19 20"
 }
 
+# _slinitctl_words adds the words of $1, a fixed list, that begin with
+# $cur. _slinitctl_lines adds each line of its input that does: a name
+# is offered as it is. Neither passes a word through compgen -W, which
+# would expand it, so a service named $(cmd) cannot run cmd.
+_slinitctl_words() {
+    local -a ws
+    local w
+    read -ra ws <<< "$1"
+    for w in "${ws[@]}"; do
+        [[ $w == "$cur"* ]] && COMPREPLY+=("$w")
+    done
+    return 0
+}
+
+_slinitctl_lines() {
+    local w
+    while IFS= read -r w || [[ -n $w ]]; do
+        [[ -n $w && $w == "$cur"* ]] && COMPREPLY+=("$w")
+    done
+    return 0
+}
+
 # List running services by querying slinitctl list.
 # Falls back to empty if the daemon is unreachable.
 _slinitctl_services() {
-    local sock_args=""
+    local -a sock_args=()
     local i
     for ((i=1; i < COMP_CWORD; i++)); do
         case "${COMP_WORDS[i]}" in
-            --system|-s) sock_args="--system" ;;
-            --user|-u)   sock_args="--user" ;;
+            --system|-s) sock_args=(--system) ;;
+            --user|-u)   sock_args=(--user) ;;
             --socket-path|-p)
                 if [ $((i+1)) -lt $COMP_CWORD ]; then
-                    sock_args="--socket-path ${COMP_WORDS[$((i+1))]}"
+                    sock_args=(--socket-path "${COMP_WORDS[i+1]}")
                 fi
                 ;;
         esac
     done
-    # shellcheck disable=SC2086
-    slinitctl $sock_args list 2>/dev/null | sed 's/^\[.*\] //' | sed 's/ (.*//'
+    slinitctl "${sock_args[@]}" list 2>/dev/null | sed 's/^\[.*\] //' | sed 's/ (.*//'
 }
 
 _slinitctl() {
@@ -116,15 +137,15 @@ _slinitctl() {
     # Complete flag arguments
     case "$prev" in
         --socket-path|-p)
-            COMPREPLY=( $(compgen -f -- "$cur") )
+            mapfile -t COMPREPLY < <(compgen -f -- "$cur")
             return 0
             ;;
         --services-dir|-d)
-            COMPREPLY=( $(compgen -d -- "$cur") )
+            mapfile -t COMPREPLY < <(compgen -d -- "$cur")
             return 0
             ;;
         --from)
-            COMPREPLY=( $(compgen -W "$(_slinitctl_services)" -- "$cur") )
+            _slinitctl_lines < <(_slinitctl_services)
             return 0
             ;;
     esac
@@ -132,25 +153,25 @@ _slinitctl() {
     # No subcommand yet — complete flags or commands
     if [ -z "$cmd" ]; then
         if [[ "$cur" == -* ]]; then
-            COMPREPLY=( $(compgen -W "$(_slinitctl_global_flags)" -- "$cur") )
+            _slinitctl_words "$(_slinitctl_global_flags)"
         else
-            COMPREPLY=( $(compgen -W "$(_slinitctl_commands)" -- "$cur") )
+            _slinitctl_words "$(_slinitctl_commands)"
         fi
         return 0
     fi
 
     if [[ "$cur" == -* ]]; then
-        COMPREPLY=( $(compgen -W "$(_slinitctl_command_flags "$cmd")" -- "$cur") )
+        _slinitctl_words "$(_slinitctl_command_flags "$cmd")"
         return 0
     fi
 
     # Subcommand-specific completions
     case "$cmd" in
         attach|cat|catlog|clean|condrestart|cont|continue|dependents|disable|edit|enable|force-reload|freeze|getallenv|is-active|is-enabled|is-failed|is-started|kill|list-actions|list-dependencies|mask|once|pause|query-name|release|reload|reload-or-restart|reload-signal|reset-env|reset-failed|restart|revert|rusage|set-property|show|start|status|status5|stop|thaw|trigger|try-reload-or-restart|try-restart|unload|unmask|unpin|untrigger|wake)
-            COMPREPLY=( $(compgen -W "$(_slinitctl_services)" -- "$cur") )
+            _slinitctl_lines < <(_slinitctl_services)
             ;;
         shutdown)
-            COMPREPLY=( $(compgen -W "$(_slinitctl_shutdown_types)" -- "$cur") )
+            _slinitctl_words "$(_slinitctl_shutdown_types)"
             ;;
         signal)
             # First arg after signal = signal name, second = service
@@ -163,12 +184,12 @@ _slinitctl() {
             done
             if [ "$args_after_cmd" -eq 0 ]; then
                 if [[ "$cur" == -* ]]; then
-                    COMPREPLY=( $(compgen -W "--list -l" -- "$cur") )
+                    _slinitctl_words "--list -l"
                 else
-                    COMPREPLY=( $(compgen -W "$(_slinitctl_signals)" -- "$cur") )
+                    _slinitctl_words "$(_slinitctl_signals)"
                 fi
             else
-                COMPREPLY=( $(compgen -W "$(_slinitctl_services)" -- "$cur") )
+                _slinitctl_lines < <(_slinitctl_services)
             fi
             ;;
         setenv|unsetenv)
@@ -181,7 +202,7 @@ _slinitctl() {
                 esac
             done
             if [ "$args_after_cmd" -eq 0 ]; then
-                COMPREPLY=( $(compgen -W "$(_slinitctl_services)" -- "$cur") )
+                _slinitctl_lines < <(_slinitctl_services)
             fi
             ;;
         add-dep|rm-dep)
@@ -194,9 +215,9 @@ _slinitctl() {
                 esac
             done
             case "$args_after_cmd" in
-                0) COMPREPLY=( $(compgen -W "$(_slinitctl_services)" -- "$cur") ) ;;
-                1) COMPREPLY=( $(compgen -W "$(_slinitctl_dep_types)" -- "$cur") ) ;;
-                2) COMPREPLY=( $(compgen -W "$(_slinitctl_services)" -- "$cur") ) ;;
+                0) _slinitctl_lines < <(_slinitctl_services) ;;
+                1) _slinitctl_words "$(_slinitctl_dep_types)" ;;
+                2) _slinitctl_lines < <(_slinitctl_services) ;;
             esac
             ;;
         list|ls|boot-time|analyze|service-dirs|load-mech|platform|\

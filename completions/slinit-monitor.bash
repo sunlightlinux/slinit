@@ -3,6 +3,15 @@
 # Regenerate: UPDATE_COMPLETIONS=1 go test ./cmd/slinit-monitor -run TestShippedCompletionsAreCurrent
 # Source this file, or place it in the bash-completion directory.
 
+# _comp_slinit_monitor_words adds those of its arguments that begin with $cur.
+_comp_slinit_monitor_words() {
+    local w
+    for w in "$@"; do
+        [[ $w == "$cur"* ]] && COMPREPLY+=("$w")
+    done
+    return 0
+}
+
 _comp_slinit_monitor() {
     local cur prev verb i n
     COMPREPLY=()
@@ -11,11 +20,11 @@ _comp_slinit_monitor() {
     case "$prev" in
         -p|--socket-path)
             compopt -o filenames 2>/dev/null
-            COMPREPLY=( $(compgen -f -- "$cur") )
+            mapfile -t COMPREPLY < <(compgen -f -- "$cur")
             return 0 ;;
     esac
     if [[ "$cur" == -* ]]; then
-        COMPREPLY=( $(compgen -W "-c --command -E --env -e --exit -h --help -i --initial -p --socket-path --str-failed --str-set --str-started --str-stopped --str-unset -s --system -u --user" -- "$cur") )
+        _comp_slinit_monitor_words '-c' '--command' '-E' '--env' '-e' '--exit' '-h' '--help' '-i' '--initial' '-p' '--socket-path' '--str-failed' '--str-set' '--str-started' '--str-stopped' '--str-unset' '-s' '--system' '-u' '--user'
         return 0
     fi
 }

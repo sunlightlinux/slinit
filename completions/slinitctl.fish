@@ -1,9 +1,10 @@
 # Fish completion for slinitctl
 # Place in ~/.config/fish/completions/ or /usr/share/fish/vendor_completions.d/
 
-# Helper: list services from running daemon
+# Helper: list services from running daemon. A name with a tab is left
+# out: fish would take what follows the tab as its description.
 function __slinitctl_services
-    slinitctl --system list 2>/dev/null | string replace -r '^\[.*\] ' '' | string replace -r ' \(.*' ''
+    slinitctl --system list 2>/dev/null | string replace -r '^\[.*\] ' '' | string replace -r ' \(.*' '' | string match -rv '\t'
 end
 
 # Subcommands

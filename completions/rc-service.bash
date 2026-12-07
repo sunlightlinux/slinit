@@ -3,6 +3,24 @@
 # Regenerate: UPDATE_COMPLETIONS=1 go test ./cmd/rc-service -run TestShippedCompletionsAreCurrent
 # Source this file, or place it in the bash-completion directory.
 
+# _comp_rc_service_words adds those of its arguments that begin with $cur.
+_comp_rc_service_words() {
+    local w
+    for w in "$@"; do
+        [[ $w == "$cur"* ]] && COMPREPLY+=("$w")
+    done
+    return 0
+}
+
+# _comp_rc_service_lines adds each line of its input that begins with $cur.
+_comp_rc_service_lines() {
+    local w
+    while IFS= read -r w || [[ -n $w ]]; do
+        [[ -n $w && $w == "$cur"* ]] && COMPREPLY+=("$w")
+    done
+    return 0
+}
+
 _comp_rc_service_names() {
     case "$1" in
         service) timeout 2 "${SLINITCTL:-slinitctl}" list 2>/dev/null | sed 's/^\[.*\] //; s/ (.*//' ;;
@@ -15,7 +33,7 @@ _comp_rc_service() {
     cur="${COMP_WORDS[COMP_CWORD]}"
     prev="${COMP_WORDS[COMP_CWORD-1]}"
     if [[ "$cur" == -* ]]; then
-        COMPREPLY=( $(compgen -W "-e --exists -l --list -r --resolve" -- "$cur") )
+        _comp_rc_service_words '-e' '--exists' '-l' '--list' '-r' '--resolve'
         return 0
     fi
     n=0
@@ -23,9 +41,9 @@ _comp_rc_service() {
         [[ "${COMP_WORDS[i]}" == -* ]] || n=$((n+1))
     done
     if [ "$n" -eq 0 ]; then
-        COMPREPLY=( $(compgen -W "$(_comp_rc_service_names service)" -- "$cur") )
+        _comp_rc_service_lines < <(_comp_rc_service_names service)
     elif [ "$n" -eq 1 ]; then
-        COMPREPLY=( $(compgen -W "continue pause reload restart start status stop zap" -- "$cur") )
+        _comp_rc_service_words 'continue' 'pause' 'reload' 'restart' 'start' 'status' 'stop' 'zap'
     fi
 }
 

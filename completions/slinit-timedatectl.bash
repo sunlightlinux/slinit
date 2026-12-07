@@ -3,13 +3,22 @@
 # Regenerate: UPDATE_COMPLETIONS=1 go test ./cmd/slinit-timedatectl -run TestShippedCompletionsAreCurrent
 # Source this file, or place it in the bash-completion directory.
 
+# _comp_slinit_timedatectl_words adds those of its arguments that begin with $cur.
+_comp_slinit_timedatectl_words() {
+    local w
+    for w in "$@"; do
+        [[ $w == "$cur"* ]] && COMPREPLY+=("$w")
+    done
+    return 0
+}
+
 _comp_slinit_timedatectl() {
     local cur prev verb i n
     COMPREPLY=()
     cur="${COMP_WORDS[COMP_CWORD]}"
     prev="${COMP_WORDS[COMP_CWORD-1]}"
     if [[ "$cur" == -* ]]; then
-        COMPREPLY=( $(compgen -W "--adjust-system-clock -h --help -j --json= --no-ask-password --no-pager --version" -- "$cur") )
+        _comp_slinit_timedatectl_words '--adjust-system-clock' '-h' '--help' '-j' '--json=' '--no-ask-password' '--no-pager' '--version'
         if [[ ${#COMPREPLY[@]} -eq 1 && "${COMPREPLY[0]}" == *= ]]; then
             compopt -o nospace 2>/dev/null
         fi
@@ -22,7 +31,7 @@ _comp_slinit_timedatectl() {
         esac
     done
     if [ -z "$verb" ]; then
-        COMPREPLY=( $(compgen -W "list-timezones set-local-rtc set-ntp set-time set-timezone show status" -- "$cur") )
+        _comp_slinit_timedatectl_words 'list-timezones' 'set-local-rtc' 'set-ntp' 'set-time' 'set-timezone' 'show' 'status'
         return 0
     fi
 }

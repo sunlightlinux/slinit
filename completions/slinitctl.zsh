@@ -18,7 +18,8 @@ _slinitctl_services() {
         esac
     done
     services=( ${(f)"$(slinitctl ${sock_args[@]} list 2>/dev/null | sed 's/^\[.*\] //' | sed 's/ (.*//')"} )
-    _describe 'service' services
+    # compadd, not _describe: a name is not a name:description spec.
+    _wanted services expl service compadd -a services
 }
 
 _slinitctl() {

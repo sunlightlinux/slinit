@@ -1,6 +1,8 @@
 package completion
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -87,5 +89,71 @@ func TestGenerateRefusesWhatIsNotThere(t *testing.T) {
 	if !strings.Contains(files["bash"], "complete -F _comp_tool tool t") || !strings.HasPrefix(files["zsh"], "#compdef tool t\n") ||
 		!strings.Contains(files["fish"], "for __c in tool t\n") {
 		t.Error("the alias is not registered in every shell")
+	}
+}
+
+// fakeLister writes a tool to dir that lists Hostile: as slinitctl list
+// does for "list", as loginctl's two columns otherwise (where a name
+// with a space cannot be one column, so is left out).
+func fakeLister(t *testing.T, dir string) string {
+	names := filepath.Join(dir, "names")
+	if err := os.WriteFile(names, []byte(strings.Join(Hostile, "\n")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	tool := filepath.Join(dir, "fake-tool")
+	script := "#!/bin/sh\nwhile IFS= read -r n; do\n  case \"$1\" in\n" +
+		"  list) printf '[{+}     ] %s (pid 1)\\n' \"$n\" ;;\n" +
+		"  *) case \"$n\" in *' '*) continue ;; esac; printf '%s %s\\n' \"$n\" \"$n\" ;;\n" +
+		"  esac\ndone < " + names + "\n"
+	if err := os.WriteFile(tool, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return tool
+}
+
+// A name the list commands print is offered as it is and never run:
+// compgen -W expanded every word of its list, so a service, session or
+// user named $(cmd) ran cmd as the user pressing Tab.
+func TestBashOffersNamesAsTheyAre(t *testing.T) {
+	var all, oneCol []string
+	for _, n := range Hostile {
+		all = append(all, n)
+		if !strings.Contains(n, " ") {
+			oneCol = append(oneCol, n)
+		}
+	}
+	operandHelp := "Usage: t [OPTIONS] SERVICE\n\nOptions:\n  -q, --quiet              Quiet\n"
+	for _, c := range []struct {
+		name  string
+		spec  Spec
+		words []string
+		want  []string
+	}{
+		{"verb argument", Spec{Name: "tool", Help: sampleHelp, VerbArgs: map[string]string{"kill-session": "session"}}, []string{"kill-session", ""}, oneCol},
+		{"option argument", Spec{Name: "tool", Help: sampleHelp, OptArgs: map[string]string{"-P": "user"}}, []string{"-P", ""}, oneCol},
+		{"operand before a verb", Spec{Name: "tool", Help: sampleHelp, Operand: "service"}, []string{""}, all},
+		{"operand", Spec{Name: "tool", Help: operandHelp, Operand: "service"}, []string{""}, all},
+		{"prefix is a string", Spec{Name: "tool", Help: operandHelp, Operand: "service"}, []string{"$("}, []string{"$(touch${IFS}PWNED1)", "$(touch PWNED3)"}},
+		{"a glob is a string", Spec{Name: "tool", Help: operandHelp, Operand: "service"}, []string{"*"}, []string{"*"}},
+		{"verbs", Spec{Name: "tool", Help: sampleHelp}, []string{"kill"}, []string{"kill-session"}},
+		{"options", Spec{Name: "tool", Help: sampleHelp}, []string{"--li"}, []string{"--lines=", "--list"}},
+	} {
+		dir := t.TempDir()
+		tool := fakeLister(t, dir)
+		files, err := Generate(c.spec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := BashComplete(t, files["bash"], "_comp_tool", dir, []string{"SLINITCTL=" + tool}, append([]string{tool}, c.words...)...)
+		ents, _ := filepath.Glob(filepath.Join(dir, "PWNED*"))
+		if len(ents) > 0 {
+			t.Errorf("%s: completing ran a name: %v", c.name, ents)
+		}
+		slices.Sort(got)
+		want := slices.Clone(c.want)
+		slices.Sort(want)
+		if !slices.Equal(got, want) {
+			t.Errorf("%s: COMPREPLY %q, want %q", c.name, got, want)
+		}
 	}
 }

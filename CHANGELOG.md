@@ -602,6 +602,18 @@ verified with `git tag -v`.
   hangup; leave `tty-vhangup` out to keep it.
 
 ### Security
+- **Bash completion no longer runs what a name says.** The scripts in
+  `completions/` (slinitctl's and the companion tools') passed service,
+  session and user names through `compgen -W`, which expands each word:
+  a service named `$(cmd)` or `` `cmd` `` (from a package, or a user's
+  own instance when root completes `slinitctl --user`), or an NSS user
+  name in loginctl, ran `cmd` as whoever pressed Tab. Names are now read
+  a line each and offered as they are, so one with a space is one
+  candidate and a glob is not expanded; the socket path given with
+  `--socket-path` reaches slinitctl as one word. fish drops a name with
+  a tab (it would read the rest as a description) and zsh adds
+  slinitctl's service names with `compadd` rather than `_describe`,
+  which split them at a colon; neither ran a name before.
 - **`slinit-inhibit --list` escapes control characters** in its table
   (as `\xHH`, tab and newline included): a lock's who and why are the
   taker's, and an escape sequence in them acted on the terminal of

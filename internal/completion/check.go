@@ -3,7 +3,9 @@ package completion
 import (
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -53,4 +55,42 @@ func CaptureStdout(f func()) string {
 	os.Stdout = old
 	w.Close()
 	return string(<-done)
+}
+
+// Hostile are names a list command may print that a completion must
+// offer as they are: shell syntax bash would expand or run, a space, a
+// glob, a command separator, a leading dash.
+var Hostile = []string{"$(touch${IFS}PWNED1)", "`touch${IFS}PWNED2`", "$(touch PWNED3)", "a b", "*", ";reboot", "-x"}
+
+// BashComplete sources script in bash --norc, in dir, with env added,
+// sets COMP_WORDS to words with the cursor on the last one, calls fn and
+// returns COMPREPLY, one entry a line. It skips the test without bash.
+func BashComplete(t testing.TB, script, fn, dir string, env []string, words ...string) []string {
+	t.Helper()
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("no bash")
+	}
+	file := filepath.Join(dir, "completion.bash")
+	if err := os.WriteFile(file, []byte(script), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	const driver = `source "$1" || exit 1; fn=$2; shift 2
+COMP_WORDS=("$@"); COMP_CWORD=$(( ${#COMP_WORDS[@]} - 1 ))
+"$fn"
+for w in "${COMPREPLY[@]}"; do printf '%s\n' "$w"; done`
+	cmd := exec.Command(bash, append([]string{"--norc", "--noprofile", "-c", driver, "bash", file, fn}, words...)...)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), env...)
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("bash %v: %v", words, err)
+	}
+	var reply []string
+	for _, l := range strings.Split(string(out), "\n") {
+		if l != "" {
+			reply = append(reply, l)
+		}
+	}
+	return reply
 }

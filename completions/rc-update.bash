@@ -3,6 +3,24 @@
 # Regenerate: UPDATE_COMPLETIONS=1 go test ./cmd/rc-update -run TestShippedCompletionsAreCurrent
 # Source this file, or place it in the bash-completion directory.
 
+# _comp_rc_update_words adds those of its arguments that begin with $cur.
+_comp_rc_update_words() {
+    local w
+    for w in "$@"; do
+        [[ $w == "$cur"* ]] && COMPREPLY+=("$w")
+    done
+    return 0
+}
+
+# _comp_rc_update_lines adds each line of its input that begins with $cur.
+_comp_rc_update_lines() {
+    local w
+    while IFS= read -r w || [[ -n $w ]]; do
+        [[ -n $w && $w == "$cur"* ]] && COMPREPLY+=("$w")
+    done
+    return 0
+}
+
 _comp_rc_update_names() {
     case "$1" in
         service) timeout 2 "${SLINITCTL:-slinitctl}" list 2>/dev/null | sed 's/^\[.*\] //; s/ (.*//' ;;
@@ -15,7 +33,7 @@ _comp_rc_update() {
     cur="${COMP_WORDS[COMP_CWORD]}"
     prev="${COMP_WORDS[COMP_CWORD-1]}"
     if [[ "$cur" == -* ]]; then
-        COMPREPLY=( $(compgen -W "" -- "$cur") )
+        _comp_rc_update_words 
         return 0
     fi
     verb=
@@ -25,12 +43,12 @@ _comp_rc_update() {
         esac
     done
     if [ -z "$verb" ]; then
-        COMPREPLY=( $(compgen -W "add del show update" -- "$cur") )
+        _comp_rc_update_words 'add' 'del' 'show' 'update'
         return 0
     fi
     case "$verb" in
         add|del)
-            COMPREPLY=( $(compgen -W "$(_comp_rc_update_names service)" -- "$cur") ) ;;
+            _comp_rc_update_lines < <(_comp_rc_update_names service) ;;
     esac
 }
 

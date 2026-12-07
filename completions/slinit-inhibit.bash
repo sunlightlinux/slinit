@@ -3,13 +3,22 @@
 # Regenerate: UPDATE_COMPLETIONS=1 go test ./cmd/slinit-inhibit -run TestShippedCompletionsAreCurrent
 # Source this file, or place it in the bash-completion directory.
 
+# _comp_slinit_inhibit_words adds those of its arguments that begin with $cur.
+_comp_slinit_inhibit_words() {
+    local w
+    for w in "$@"; do
+        [[ $w == "$cur"* ]] && COMPREPLY+=("$w")
+    done
+    return 0
+}
+
 _comp_slinit_inhibit() {
     local cur prev verb i n
     COMPREPLY=()
     cur="${COMP_WORDS[COMP_CWORD]}"
     prev="${COMP_WORDS[COMP_CWORD-1]}"
     if [[ "$cur" == -* ]]; then
-        COMPREPLY=( $(compgen -W "-h --help --json= --list --mode= --no-legend --signal= --version --what= --who= --why=" -- "$cur") )
+        _comp_slinit_inhibit_words '-h' '--help' '--json=' '--list' '--mode=' '--no-legend' '--signal=' '--version' '--what=' '--who=' '--why='
         if [[ ${#COMPREPLY[@]} -eq 1 && "${COMPREPLY[0]}" == *= ]]; then
             compopt -o nospace 2>/dev/null
         fi
