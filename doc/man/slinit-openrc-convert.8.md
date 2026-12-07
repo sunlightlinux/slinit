@@ -20,7 +20,7 @@ Script variables are mapped as follows:
 
 | OpenRC | slinit |
 |---|---|
-| **command**, plus **command_args** / **command_args_foreground** | **command** |
+| **command**, plus **command_args** / **command_args_foreground** / **command_args_background** | **command** |
 | **command_user** | **run-as** |
 | **directory** | **working-dir** |
 | **chroot** | **chroot** |
@@ -40,7 +40,9 @@ becomes **type = process** and **pidfile** is left out: slinit tracks
 the PID without one. The same holds when **command_args_foreground** is
 set (it is appended to **command**) or **supervisor=supervise-daemon**.
 Otherwise start-stop-daemon expects the daemon to fork itself: with a
-**pidfile** it becomes **type = bgprocess** with **pid-file**; without
+**pidfile** it becomes **type = bgprocess** with **pid-file**, and
+**command_args_background**, the arguments that make it fork, are
+appended to **command** as start-stop-daemon appends them; without
 one it stays **process** with a warning, as slinit cannot follow a
 daemon that forks without a pidfile.
 

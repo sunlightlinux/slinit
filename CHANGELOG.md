@@ -24,6 +24,19 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+### Fixed
+- **slinit-openrc-convert dropped `command_args_background`.** These
+  are the arguments that make a self-forking daemon fork
+  (`--daemon`), which start-stop-daemon passes after `command_args`. A
+  script with them and a `pidfile` became a `bgprocess` whose command
+  stayed in the foreground, so its start waited for a launcher that
+  never exited and timed out. They are now appended to `command` where
+  the daemon forks itself, and left out where slinit keeps it in the
+  foreground (`command_background=yes`, `command_args_foreground`,
+  `supervisor=supervise-daemon`). Compat: converting such a script
+  again writes a different `command`; a file already converted is
+  unchanged.
+
 ## [4.15.0] — 2026-12-07
 
 **systemd and elogind semantics, a stricter slinitctl, and a PID 1 that
