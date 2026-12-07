@@ -1469,9 +1469,16 @@ func main() {
 					if s == nil {
 						return
 					}
+					// Not once a shutdown has begun: the shutdown's
+					// own stop of the service re-arms the watch, which
+					// fires at once while the path is still there.
+					if !serviceSet.StartActivated(s) {
+						logger.Debug("Service '%s': path activation (%s on %s) ignored, shutting down",
+							name, spec.Trigger, spec.Path)
+						return
+					}
 					logger.Info("Service '%s': path activation fired (%s on %s)",
 						name, spec.Trigger, spec.Path)
-					serviceSet.StartService(s)
 				}()
 			})
 			if err != nil {
@@ -1561,9 +1568,13 @@ func main() {
 					if s == nil {
 						return
 					}
+					if !serviceSet.StartActivated(s) {
+						logger.Debug("Service '%s': mount activation (%s) ignored, shutting down",
+							name, mp)
+						return
+					}
 					logger.Info("Service '%s': mount activation fired (%s)",
 						name, mp)
-					serviceSet.StartService(s)
 				}()
 			}); err != nil {
 				logger.Warn("Service '%s': start-on-mount disabled: %v", name, err)

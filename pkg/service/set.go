@@ -590,6 +590,26 @@ func (ss *ServiceSet) StartServiceUnlessShuttingDown(svc Service, pin bool) bool
 	return true
 }
 
+// StartActivated is StartService for a start slinit makes on its own
+// (path activation, mount activation, cmd/slinit): once a shutdown has
+// begun it starts nothing and returns false, as auto-restart, upholds,
+// the calendar and on-failure do not start either. A start made after
+// StopAllServices is in nothing the shutdown stops: the service stayed
+// active, and the shutdown waited for it until the emergency timeout.
+// Path activation re-arms when its service stops, so the shutdown's own
+// stop fired it whenever the path was still there. Checked under the
+// same hold of queueMu as the start (see StartServiceUnlessShuttingDown).
+func (ss *ServiceSet) StartActivated(svc Service) bool {
+	ss.queueMu.Lock()
+	defer ss.queueMu.Unlock()
+	if ss.IsShuttingDown() {
+		return false
+	}
+	svc.Start()
+	ss.processQueuesLocked()
+	return true
+}
+
 // WakeService starts a service without marking it active (re-attaches to
 // active dependents). Returns false if no active dependents were found.
 func (ss *ServiceSet) WakeService(svc Service) bool {

@@ -1151,6 +1151,16 @@ verified with `git tag -v`.
   down with it, and `slinitctl start app` reported "start of service
   'app' was cancelled". The start now wants the dependency up again.
 
+- **A path- or mount-activated service could hold a shutdown until its
+  timeout.** `start-on-path` and `start-on-mount` started their service
+  whenever they fired, a shutdown or not, and a path watch fires again
+  when its service stops while the path is still there: the shutdown's
+  own stop of the service started it again, with its dependencies, and
+  nothing stopped them, so the shutdown waited out its emergency
+  timeout and the final kill took them. They start nothing once a
+  shutdown has begun, as an auto-restart, `upholds`, a calendar timer
+  or `on-failure` already did not.
+
 ### Tests
 - **The container suite runs under rootless Podman on a SELinux host**
   (AlmaLinux 10, Podman 6.1: 35 of 36, `17-memory-limit` skipped). It
