@@ -100,9 +100,22 @@ func applySandbox(s sandboxSpec) error {
 		return err
 	}
 
+	// A read-only tmpfs is mounted writable and made read-only after
+	// the binds, which may need to create their targets in it (systemd's
+	// own TemporaryFileSystem=/var:ro + BindReadOnlyPaths=/var/lib/x).
+	type roTmpfs struct {
+		path  string
+		flags uintptr
+	}
+	var roLater []roTmpfs
 	for _, entry := range s.temporaryFilesystem {
-		if err := mountTmpfsEntry(entry); err != nil {
+		flags, err := mountTmpfsEntry(entry)
+		if err != nil {
 			return err
+		}
+		if flags&unix.MS_RDONLY != 0 {
+			path, _, _ := strings.Cut(entry, ":")
+			roLater = append(roLater, roTmpfs{path, flags})
 		}
 	}
 
@@ -130,12 +143,25 @@ func applySandbox(s sandboxSpec) error {
 			return err
 		}
 	}
+	// A temporary-filesystem or bind-paths mount above a service
+	// directory hides it: bind it again inside, as systemd mounts it on
+	// top. Before the read-only remount of a tmpfs, which may need the
+	// mount point made, and before the read-only binds that may go below
+	// it.
+	if err := rebindHiddenServiceDirs(own); err != nil {
+		return err
+	}
 	// A read-only bind above one of the service's own directories leaves
 	// it writable, the deeper path winning as in systemd; one on the
 	// directory itself or below it makes it (or that part) read-only.
 	for _, entry := range s.bindROPaths {
 		if err := bindPathEntry(entry, true, ownBelow(entry, ownPaths)...); err != nil {
 			return err
+		}
+	}
+	for _, t := range roLater {
+		if err := unix.Mount("", t.path, "", unix.MS_REMOUNT|unix.MS_BIND|t.flags, ""); err != nil {
+			return fmt.Errorf("tmpfs %s read-only: %w", t.path, err)
 		}
 	}
 
@@ -184,9 +210,9 @@ func applySandbox(s sandboxSpec) error {
 		}
 	}
 
-	// A mount made above one of the service's own directories (a
-	// temporary-filesystem on /var, a bind-path on /var/lib) hides it;
-	// the service would run without the directory it was given, or with
+	// A mount made above one of the service's own directories that
+	// still hides it (a bind-read-only-paths from a tree without it) would
+	// have the service run without the directory it was given, or with
 	// whatever is at that path in what covers it. Refused, as a bind that
 	// failed is. An inaccessible path above it is the admin's to set:
 	// it hides the directory on purpose, as systemd lets it.
@@ -296,22 +322,23 @@ func applyProtectProc(hidepid, subset string) error {
 // have the form "path" or "path:options" where options is forwarded
 // verbatim to mount(2) (e.g. "size=64m,mode=0700"). Missing target dirs
 // are created so the operator does not have to script that on top.
-func mountTmpfsEntry(entry string) error {
+func mountTmpfsEntry(entry string) (uintptr, error) {
 	path, opts, _ := strings.Cut(entry, ":")
 	if path == "" {
-		return fmt.Errorf("tmpfs entry has no path: %q", entry)
+		return 0, fmt.Errorf("tmpfs entry has no path: %q", entry)
 	}
 	if err := os.MkdirAll(path, 0o755); err != nil && !os.IsExist(err) {
-		return fmt.Errorf("tmpfs mkdir %s: %w", path, err)
+		return 0, fmt.Errorf("tmpfs mkdir %s: %w", path, err)
 	}
 	// mode=0755 unless the entry says otherwise, as systemd prepends it
 	// (namespace.c, append_tmpfs_mounts): the kernel's default is 1777,
 	// which made any path named here writable by every user.
 	flags, data := tmpfsOptions("mode=0755," + opts)
-	if err := unix.Mount("tmpfs", path, "tmpfs", flags, data); err != nil {
-		return fmt.Errorf("tmpfs mount %s: %w", path, err)
+	// Read-only comes later (applySandbox), after the binds into it.
+	if err := unix.Mount("tmpfs", path, "tmpfs", flags&^unix.MS_RDONLY, data); err != nil {
+		return 0, fmt.Errorf("tmpfs mount %s: %w", path, err)
 	}
-	return nil
+	return flags, nil
 }
 
 // tmpfsMountFlags are the options that are mount flags, not tmpfs data;

@@ -126,6 +126,68 @@ func bindFDOntoItself(fd int) error {
 	return nil
 }
 
+// serviceDirVisible reports whether the path of d still leads to the
+// directory bound.
+func serviceDirVisible(d boundServiceDir) bool {
+	fd, _, err := openBeneath(d.serviceDir)
+	if err != nil {
+		return false
+	}
+	defer unix.Close(fd)
+	var st unix.Stat_t
+	return unix.Fstat(fd, &st) == nil && st.Dev == d.dev && st.Ino == d.ino
+}
+
+// rebindHiddenServiceDirs binds each service directory that a mount made
+// since hides (a temporary-filesystem or bind-paths mount above it) again
+// inside that mount, as systemd mounts the directory on top of them:
+// the directory is the one opened at the start (fd), and the mount point
+// is made by walking its resolved path from / one component at a time,
+// O_NOFOLLOW, creating what is missing, so nothing in what covers it
+// can redirect the bind.
+func rebindHiddenServiceDirs(own []boundServiceDir) error {
+	for _, d := range own {
+		if serviceDirVisible(d) {
+			continue
+		}
+		mp, err := makeMountPoint(d.real)
+		if err != nil {
+			return fmt.Errorf("service directory %s: hidden by a mount above it, and no mount point there: %w", d.path, err)
+		}
+		src := "/proc/self/fd/" + strconv.Itoa(d.fd)
+		dst := "/proc/self/fd/" + strconv.Itoa(mp)
+		err = unix.Mount(src, dst, "", unix.MS_BIND|unix.MS_REC, "")
+		unix.Close(mp)
+		if err != nil {
+			return fmt.Errorf("service directory %s: bind inside the mount above it: %w", d.path, err)
+		}
+	}
+	return nil
+}
+
+// makeMountPoint opens the directory at path, a resolved absolute path,
+// creating the components that are missing (0755), following no symlink.
+func makeMountPoint(path string) (int, error) {
+	fd, err := unix.Open("/", unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return -1, err
+	}
+	for _, c := range strings.Split(strings.Trim(path, "/"), "/") {
+		nfd, err := unix.Openat(fd, c, unix.O_PATH|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+		if err == unix.ENOENT {
+			if err = unix.Mkdirat(fd, c, 0o755); err == nil || err == unix.EEXIST {
+				nfd, err = unix.Openat(fd, c, unix.O_PATH|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+			}
+		}
+		unix.Close(fd)
+		if err != nil {
+			return -1, fmt.Errorf("%s: %w", c, err)
+		}
+		fd = nfd
+	}
+	return fd, nil
+}
+
 // checkServiceDirVisible reports a service directory that a later mount
 // above it hid: the path no longer leads to the directory bound. A
 // mount made on the very same path is not that; it is the admin's
