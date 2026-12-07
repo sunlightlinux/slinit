@@ -1,6 +1,9 @@
 package service
 
-import "testing"
+import (
+	"fmt"
+	"testing"
+)
 
 func TestUIDPoolDefaultsToSystemdRange(t *testing.T) {
 	p := NewUIDPool(0, 0)
@@ -10,28 +13,20 @@ func TestUIDPoolDefaultsToSystemdRange(t *testing.T) {
 	}
 }
 
+// Three services fill a three-UID pool with three distinct UIDs: a
+// name whose hashed UID is taken falls back to the smallest free one.
 func TestUIDPoolAllocateSequential(t *testing.T) {
 	p := NewUIDPool(100, 102)
-	a, err := p.Allocate("svc-a")
-	if err != nil {
-		t.Fatalf("alloc a: %v", err)
-	}
-	if a != 100 {
-		t.Errorf("a: got %d want 100", a)
-	}
-	b, err := p.Allocate("svc-b")
-	if err != nil {
-		t.Fatalf("alloc b: %v", err)
-	}
-	if b != 101 {
-		t.Errorf("b: got %d want 101", b)
-	}
-	c, err := p.Allocate("svc-c")
-	if err != nil {
-		t.Fatalf("alloc c: %v", err)
-	}
-	if c != 102 {
-		t.Errorf("c: got %d want 102", c)
+	seen := map[uint32]bool{}
+	for _, n := range []string{"svc-a", "svc-b", "svc-c"} {
+		uid, err := p.Allocate(n)
+		if err != nil {
+			t.Fatalf("alloc %s: %v", n, err)
+		}
+		if uid < 100 || uid > 102 || seen[uid] {
+			t.Errorf("%s: got %d; want a free UID in 100..102", n, uid)
+		}
+		seen[uid] = true
 	}
 }
 
@@ -144,4 +139,54 @@ func TestDynamicUserDisabledIsNoOp(t *testing.T) {
 	if svc.Record().DynamicUID() != 0 {
 		t.Error("dynamic-user=false should not allocate")
 	}
+}
+
+// A service gets the same UID whatever order the services start in, as
+// long as it is free: the one it had last in this pool, else one
+// derived from its name (systemd's pick_uid, src/core/dynamic-user.c,
+// reuses the directory owner, then hashes the name). Its state
+// directory then needs no re-own at start.
+func TestUIDPoolPrefersStableUIDPerName(t *testing.T) {
+	first := NewUIDPool(100, 199)
+	a1, _ := first.Allocate("svc-a")
+	second := NewUIDPool(100, 199)
+	for _, other := range []string{"svc-x", "svc-y", "svc-z"} {
+		if _, err := second.Allocate(other); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a2, _ := second.Allocate("svc-a")
+	if a1 != a2 {
+		t.Errorf("svc-a got %d alone and %d after three others; want the same UID", a1, a2)
+	}
+	// Last-held wins over the hash: svc-b's directory is owned by the
+	// UID it had, not by the one its name hashes to.
+	p := NewUIDPool(100, 199)
+	h := hashedUID("svc-b", 100, 199)
+	occ, err := p.Allocate(ownerFor(t, h))
+	if err != nil || occ != h {
+		t.Fatalf("occupant got %d (%v); want %d", occ, err, h)
+	}
+	b, _ := p.Allocate("svc-b")
+	if b == h {
+		t.Fatalf("svc-b got the taken hashed UID %d", h)
+	}
+	p.Release(b)
+	p.Release(occ)
+	if again, _ := p.Allocate("svc-b"); again != b {
+		t.Errorf("svc-b got %d after a stop; want its last UID %d back", again, b)
+	}
+}
+
+// ownerFor returns a name that is not svc-b, to occupy uid h.
+func ownerFor(t *testing.T, h uint32) string {
+	t.Helper()
+	for i := 0; i < 100000; i++ {
+		n := fmt.Sprintf("occupant-%d", i)
+		if n != "svc-b" && hashedUID(n, 100, 199) == h {
+			return n
+		}
+	}
+	t.Skip("no name hashing to the same UID")
+	return ""
 }

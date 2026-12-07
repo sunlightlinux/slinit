@@ -74,6 +74,10 @@ type ServiceDir struct {
 	Base     string
 	Mode     os.FileMode
 	Volatile bool
+	// Kind is the setting it came from: runtime, state, cache, logs or
+	// configuration. A dynamic-user service owns every kind but the
+	// last.
+	Kind string
 }
 
 // ExecParams holds the parameters for starting a child process.
@@ -354,6 +358,11 @@ type ExecParams struct {
 	// child starts, mirroring systemd's RuntimeDirectory= family. Volatile
 	// entries (RuntimeDirectory) are removed when the service stops.
 	ServiceDirs []ServiceDir
+
+	// DynamicUser is set when RunAsUID/RunAsGID came from the
+	// dynamic-user pool: a service directory whose owner differs is
+	// then re-owned with its contents (ensureServiceDirs).
+	DynamicUser bool
 
 	// Credentials are files exposed to the service via a fresh tmpfs at
 	// /run/credentials/<service>/, owned by RunAsUID/RunAsGID, files

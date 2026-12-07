@@ -12,7 +12,7 @@ import (
 func TestEnsureServiceDirsCreates(t *testing.T) {
 	base := t.TempDir()
 	p := filepath.Join(base, "var", "lib", "app")
-	if err := ensureServiceDirs([]ServiceDir{{Path: p, Mode: 0o750}}, 0, 0); err != nil {
+	if err := ensureServiceDirs([]ServiceDir{{Path: p, Mode: 0o750}}, 0, 0, false); err != nil {
 		t.Fatalf("ensureServiceDirs: %v", err)
 	}
 	fi, err := os.Stat(p)
@@ -35,7 +35,7 @@ func TestEnsureServiceDirsIdempotentAndFixesMode(t *testing.T) {
 	if err := os.MkdirAll(p, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := ensureServiceDirs([]ServiceDir{{Path: p, Mode: 0o755}}, 0, 0); err != nil {
+	if err := ensureServiceDirs([]ServiceDir{{Path: p, Mode: 0o755}}, 0, 0, false); err != nil {
 		t.Fatalf("ensureServiceDirs: %v", err)
 	}
 	fi, err := os.Stat(p)
@@ -55,7 +55,7 @@ func TestEnsureServiceDirsMultiple(t *testing.T) {
 	if err := ensureServiceDirs([]ServiceDir{
 		{Path: a, Mode: 0o755},
 		{Path: b, Mode: 0o755, Volatile: true},
-	}, 0, 0); err != nil {
+	}, 0, 0, false); err != nil {
 		t.Fatalf("ensureServiceDirs: %v", err)
 	}
 	for _, p := range []string{a, b} {
@@ -73,7 +73,7 @@ func TestEnsureServiceDirsParentsTraversable(t *testing.T) {
 	defer syscall.Umask(old)
 	base := t.TempDir()
 	leaf := filepath.Join(base, "myapp", "data")
-	if err := ensureServiceDirs([]ServiceDir{{Path: leaf, Mode: 0o700}}, 0, 0); err != nil {
+	if err := ensureServiceDirs([]ServiceDir{{Path: leaf, Mode: 0o700}}, 0, 0, false); err != nil {
 		t.Fatalf("ensureServiceDirs: %v", err)
 	}
 	fi, err := os.Stat(filepath.Join(base, "myapp"))
