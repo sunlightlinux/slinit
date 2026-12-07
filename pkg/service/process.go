@@ -1862,11 +1862,12 @@ func (s *ProcessService) openOneSocket(path string) (*os.File, error) {
 // path by then, and the socket's directory is often one the service user
 // can write (its runtime-directory). Replacing the socket with a symlink
 // in that window handed root's chmod/chown any file on the system. The
-// name is pinned with O_PATH|O_NOFOLLOW and checked to be a socket; mode
-// and owner then go through that descriptor. A socket cannot be opened
+// name is pinned with O_PATH|O_NOFOLLOW and checked to be the socket file
+// recordSocketFileAt identified (dev, ino); mode and owner then go
+// through that descriptor. A socket cannot be opened
 // for real, so the mode goes through fchmodat2(AT_EMPTY_PATH) where the
 // kernel has it (6.6+) and /proc/self/fd otherwise, as systemd does.
-func setSocketFileAttrsAt(dfd int, base, path string, perms, uid, gid int) error {
+func setSocketFileAttrsAt(dfd int, base, path string, dev, ino uint64, perms, uid, gid int) error {
 	pfd, err := unix.Openat(dfd, base, unix.O_PATH|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return fmt.Errorf("socket %s: %w", path, err)
@@ -1878,6 +1879,10 @@ func setSocketFileAttrsAt(dfd int, base, path string, perms, uid, gid int) error
 	}
 	if st.Mode&unix.S_IFMT != unix.S_IFSOCK {
 		return fmt.Errorf("socket %s: replaced by a non-socket after bind; "+
+			"refusing to chmod/chown it", path)
+	}
+	if uint64(st.Dev) != dev || uint64(st.Ino) != ino {
+		return fmt.Errorf("socket %s: replaced by another socket after bind; "+
 			"refusing to chmod/chown it", path)
 	}
 	if perms != 0 {

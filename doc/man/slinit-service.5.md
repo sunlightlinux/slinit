@@ -3286,7 +3286,14 @@ mlockall       = current+future
     than root (or a user instance's own user), or one pointing out of
     such a user's directory, so a service user cannot have root remove
     and replace a socket of the same name elsewhere; such a link fails
-    the start with an error naming it.
+    the start with an error naming it. After the bind, the start also
+    fails, the socket closed and nothing removed or given a mode or
+    owner, unless the file at *path* is the one the socket was bound to
+    (as the kernel's unix_diag reports it, or, without it, owned by
+    slinit's user) and has a single link: a directory on the path
+    replaced by a link during the bind. The socket then left in that
+    link's target is not removed, as reaching it means following the
+    link; remove it by hand.
 
     Four more forms open the other kinds of socket systemd's
     **ListenStream=@**, **ListenDatagram=**, **ListenSequentialPacket=**

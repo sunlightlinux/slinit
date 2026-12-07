@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"golang.org/x/sys/unix"
 
@@ -264,6 +265,10 @@ func SocketListenNoAccept(v string) bool {
 	return ok && network == "unixgram"
 }
 
+// testHookBeforeBind, when set (tests only), runs between the resolution
+// of a socket path's directory and bind(2).
+var testHookBeforeBind func()
+
 // openUnixSocket opens a Unix socket of the network (unix, unixgram or
 // unixpacket) at addr: a path, bound as a stream socket always was, or
 // an abstract @name.
@@ -302,12 +307,33 @@ func (s *ProcessService) openUnixSocket(network, addr string) (*os.File, error) 
 		unix.Unlinkat(dfd, base, 0) // remove stale socket
 		// bind(2) has no *at form, so it binds at addr as named (and
 		// getsockname, which sd_is_socket_unix compares, reports it);
-		// recordSocketFileAt then checks the socket is in the directory
-		// resolved here, which fails the start if a directory on the
-		// path was swapped for a link in between.
+		// recordSocketFileAt then checks the file there is the one the
+		// socket was bound to, which fails the start if a directory on
+		// the path was swapped for a link in between.
 	}
 
+	if testHookBeforeBind != nil && !abstract {
+		testHookBeforeBind()
+	}
 	ua := &net.UnixAddr{Name: addr, Net: network}
+	// record checks the file at base in dfd is the one the socket was
+	// bound to, and notes it for removal at the stop.
+	record := func(sc syscall.Conn) error {
+		if abstract {
+			return nil
+		}
+		rc, err := sc.SyscallConn()
+		if err != nil {
+			return err
+		}
+		var rerr error
+		if err := rc.Control(func(sfd uintptr) {
+			rerr = s.recordSocketFileAt(dfd, base, addr, int(sfd))
+		}); err != nil {
+			return err
+		}
+		return rerr
+	}
 	var fd *os.File
 	var err error
 	if network == "unixgram" {
@@ -315,11 +341,9 @@ func (s *ProcessService) openUnixSocket(network, addr string) (*os.File, error) 
 		if c, err = net.ListenUnixgram(network, ua); err != nil {
 			return nil, fmt.Errorf("%s listen: %w", network, err)
 		}
-		if !abstract {
-			if err := s.recordSocketFileAt(dfd, base, addr); err != nil {
-				c.Close()
-				return nil, err
-			}
+		if err := record(c); err != nil {
+			c.Close()
+			return nil, err
 		}
 		fd, err = c.File()
 		c.Close()
@@ -329,11 +353,9 @@ func (s *ProcessService) openUnixSocket(network, addr string) (*os.File, error) 
 			return nil, fmt.Errorf("%s listen: %w", network, err)
 		}
 		l.SetUnlinkOnClose(false)
-		if !abstract {
-			if err := s.recordSocketFileAt(dfd, base, addr); err != nil {
-				l.Close()
-				return nil, err
-			}
+		if err := record(l); err != nil {
+			l.Close()
+			return nil, err
 		}
 		fd, err = l.File()
 		l.Close()
@@ -351,7 +373,8 @@ func (s *ProcessService) openUnixSocket(network, addr string) (*os.File, error) 
 		if gid < 0 {
 			gid = -1
 		}
-		if err := setSocketFileAttrsAt(dfd, base, addr, s.socketPerms, uid, gid); err != nil {
+		f := s.socketFiles[len(s.socketFiles)-1]
+		if err := setSocketFileAttrsAt(dfd, base, addr, f.dev, f.ino, s.socketPerms, uid, gid); err != nil {
 			fd.Close()
 			return nil, err
 		}

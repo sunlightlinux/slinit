@@ -1,6 +1,7 @@
 package service
 
 import (
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -126,6 +127,52 @@ func TestPathRuleInUserNamespace(t *testing.T) {
 				continue
 			}
 			s.closeSocket()
+		}
+	}
+
+	// alice renames her socket directory away while PID 1 binds,
+	// leaving her link to root's directory in its place and her own
+	// socket of that name in the renamed one: refused with sock_diag and
+	// without it (the owner check), her socket neither chmod'ed nor
+	// chowned.
+	for _, diag := range []bool{true, false} {
+		sub := map[bool]string{true: "diag", false: "nodiag"}[diag]
+		run := dir(filepath.Join(top, "run", sub, "foo"), alice)
+		sockdir := dir(filepath.Join(run, "sock"), alice)
+		etc := dir(filepath.Join(top, "etc", sub), 0)
+		moved := filepath.Join(run, "sock2", "x.sock")
+		if !diag {
+			old := socketVFS
+			socketVFS = func(int) (uint32, uint32, error) { return 0, 0, syscall.ENOENT }
+			defer func() { socketVFS = old }()
+		}
+		testHookBeforeBind = func() {
+			os.Rename(sockdir, filepath.Join(run, "sock2"))
+			os.Symlink(etc, sockdir)
+			os.Lchown(sockdir, alice, alice)
+			l, err := net.Listen("unix", moved)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { l.Close() })
+			os.Lchown(moved, alice, alice)
+			os.Chmod(moved, 0o600)
+		}
+		s := NewProcessService(NewServiceSet(&fmtLogger{}), "swapped")
+		p := filepath.Join(sockdir, "x.sock")
+		s.Record().SetSocketDetails(p, 0o666, 0, 0)
+		s.Record().SetSocketPaths([]string{p})
+		err := s.openSocket()
+		testHookBeforeBind = nil
+		if err == nil {
+			s.closeSocket()
+			t.Errorf("swapped socket directory (sock_diag %v): start succeeded", diag)
+		}
+		var st syscall.Stat_t
+		if e := syscall.Lstat(moved, &st); e != nil {
+			t.Errorf("swapped socket directory (sock_diag %v): alice's socket removed: %v", diag, e)
+		} else if st.Uid != alice || st.Mode&0o777 != 0o600 {
+			t.Errorf("swapped socket directory (sock_diag %v): alice's socket now uid %d mode %o", diag, st.Uid, st.Mode&0o777)
 		}
 	}
 }

@@ -754,12 +754,23 @@ verified with `git tag -v`.
   `safepath` rule as log files, the stale socket removed with
   `unlinkat` and the mode and owner set relative to it; `bind(2)` still
   binds the path as named (so `getsockname` is unchanged), and the
-  start fails if the socket did not land in the resolved directory.
-  Accepted residual: a directory on the path swapped for a link between
-  the resolution and `bind(2)` leaves a stray root-owned socket in the
-  link's target and the start fails; nothing there is replaced, chmod'ed
-  or chown'ed. *Compat:* such a link on a socket path now fails the
-  start with an error naming it, as for `logfile`.
+  start fails unless the file of that name in the resolved directory is
+  the one the socket was bound to: the kernel names that file
+  (`NETLINK_SOCK_DIAG`'s unix_diag, by the socket's inode); on a kernel
+  without `CONFIG_UNIX_DIAG`, or where its device differs from `st_dev`
+  (btrfs subvolumes), the file must also be owned by slinit's euid;
+  either way it must have a single link. A socket of the same name the
+  service's user bound in a directory renamed from under PID 1 is thus
+  not taken for root's, and gets no mode or owner. On a refusal the
+  listening socket is closed and nothing is unlinked, chmod'ed or
+  chown'ed. Accepted residual: a directory on the path swapped for a
+  link between the resolution and `bind(2)` leaves a stray root-owned
+  socket in the link's target, which slinit cannot remove safely (it
+  would have to follow the user's link to reach it) and leaves for the
+  administrator; nothing already there is replaced. *Compat:* such a
+  link on a socket path now fails the start with an error naming it, as
+  for `logfile`; a socket file found with more than one hard link right
+  after the bind fails the start.
 - **`lock-file` and `special-rw:` no longer follow a service user's
   symlink.** PID 1 opened `lock-file` with `O_CREAT` and a `special:`
   / `special-rw:` path with `O_NOFOLLOW` on the last component only: a

@@ -2,6 +2,7 @@ package service
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 
 	"golang.org/x/sys/unix"
@@ -26,12 +27,15 @@ type socketFile struct {
 	dev, ino       uint64
 }
 
-// recordSocketFileAt notes the socket file just bound as base in the
-// directory open at dfd (named path). The socket must be there: bind(2)
-// goes by path, so a directory on the path swapped for a symlink between
-// the resolution and the bind put it elsewhere, and the start fails
-// rather than record (and at the stop remove) a file in the wrong place.
-func (s *ProcessService) recordSocketFileAt(dfd int, base, path string) error {
+// recordSocketFileAt notes the socket file the socket sfd was just bound
+// to as base in the directory open at dfd (named path). That file must be
+// there: bind(2) goes by path, so a directory on the path swapped for a
+// symlink between the resolution and the bind put it elsewhere, and the
+// start fails rather than record (and at the stop remove), or chmod and
+// chown, a file in the wrong place. It is identified as the file sfd is
+// bound to (checkBoundHere), not merely as a socket of that name, which
+// the user who swapped the directory can bind there themselves.
+func (s *ProcessService) recordSocketFileAt(dfd int, base, path string, sfd int) error {
 	abs, err := filepath.Abs(path)
 	if err != nil {
 		return err
@@ -41,6 +45,10 @@ func (s *ProcessService) recordSocketFileAt(dfd int, base, path string) error {
 		unix.Fstatat(dfd, base, &fst, unix.AT_SYMLINK_NOFOLLOW) != nil ||
 		fst.Mode&unix.S_IFMT != unix.S_IFSOCK {
 		return fmt.Errorf("socket %s: not bound in the directory resolved for it", path)
+	}
+	if err := checkBoundHere(sfd, &fst, uint32(os.Geteuid())); err != nil {
+		return fmt.Errorf("socket %s: not bound in the directory resolved for it "+
+			"(a directory on the path was replaced while it was bound): %v", path, err)
 	}
 	s.socketFiles = append(s.socketFiles, socketFile{
 		path:   abs,
