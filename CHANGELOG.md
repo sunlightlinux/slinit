@@ -524,7 +524,10 @@ verified with `git tag -v`.
   really delegates it, chowned to the `run-as` user (with none of its
   own, all of these did nothing). A delegation that cannot be made on
   such an added cgroup (a read-only cgroup file system) is warned about
-  and the service starts without it, as it did before; with a `Slice=`
+  and the service starts without it, as it did before, and is treated
+  as not delegated until its next start (guess-main-pid looks in the
+  cgroup itself, not a `DelegateSubgroup=` never made; `slinitctl show`
+  says `Delegate=no (skipped at start...)`); with a `Slice=`
   of the unit's own, or a native `slice`/`cgroup`, it fails the start
   as it always has. It is no longer in the `--cgroup-path` cgroup with
   the other services. Units without such directives are not moved. In

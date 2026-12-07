@@ -2077,6 +2077,7 @@ func (s *ProcessService) BringUp() bool {
 	// Dynamic-user: allocate a transient UID/GID from the pool. This
 	// must happen before any UID-dependent setup (ServiceDirs chown,
 	// credentials chown) so they all see the same effective identity.
+	s.Record().resetDelegateSkipped()
 	if err := s.Record().allocateDynamicUID(); err != nil {
 		s.services.logger.Error("Service '%s': dynamic-user: %v", s.serviceName, err)
 		return false

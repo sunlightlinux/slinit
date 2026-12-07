@@ -464,13 +464,19 @@ type ServiceRecord struct {
 	// cgroupImplied: slice was added by the systemd mapping, not asked
 	// for, so the cgroup it brings is best-effort (CgroupBestEffort).
 	cgroupImplied bool
-	rlimits       []process.Rlimit
-	ambientCaps   []uintptr
-	boundingCaps  []uintptr // positive keep-list for CapBnd; nil = inherit
-	boundingNone  bool      // capability-bounding-set = none: drop every cap
-	securebits    uint32
-	cpuAffinity   []uint
-	umask         *uint32 // file-creation mask for the service process (nil = inherit slinit's)
+	// delegateSkipped: the last start could not delegate the cgroup
+	// (best-effort, cgroupImplied) and went on without; reset at the
+	// next start. Set from the start, read by stop, show and guess-
+	// main-pid on other goroutines.
+	delegateSkipped atomic.Bool
+
+	rlimits      []process.Rlimit
+	ambientCaps  []uintptr
+	boundingCaps []uintptr // positive keep-list for CapBnd; nil = inherit
+	boundingNone bool      // capability-bounding-set = none: drop every cap
+	securebits   uint32
+	cpuAffinity  []uint
+	umask        *uint32 // file-creation mask for the service process (nil = inherit slinit's)
 
 	// Path-based activation: the start-on-path-* stanzas, in
 	// configuration order; any one meeting its condition starts the
@@ -3440,7 +3446,7 @@ func (sr *ServiceRecord) removeOwnCgroup() {
 		return
 	}
 	remove := removeCgroupFunc
-	if sr.delegate {
+	if sr.delegated() {
 		// The payload owned this subtree and may have left children in
 		// it. A plain rmdir of the parent fails with ENOTEMPTY forever
 		// after, so the directories accumulate one set per restart.
@@ -3500,6 +3506,7 @@ func (sr *ServiceRecord) ApplyProcessAttrs(params *process.ExecParams) {
 	// Only a cgroup of the service's own may be handed over.
 	params.Delegate = sr.delegate && sr.OwnCgroupPath() != ""
 	params.CgroupBestEffort = sr.cgroupImplied && sr.cgroupPath == ""
+	params.DelegationSkipped = func() { sr.delegateSkipped.Store(true) }
 	params.DelegateControllers = sr.delegateControllers
 	params.DelegateSubgroup = sr.delegateSubgroup
 	params.MountAPIVFS = sr.mountAPIVFS

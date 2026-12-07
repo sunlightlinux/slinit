@@ -25,12 +25,14 @@ func TestImpliedCgroupDelegationIsBestEffort(t *testing.T) {
 	defer os.Chmod(root, 0o755)
 	for _, implied := range []bool{true, false} {
 		var warned []string
+		skipped := false
 		_, ch, err := StartProcess(ExecParams{
-			Command:          []string{"/bin/true"},
-			CgroupPath:       filepath.Join(root, "system.slice", "svc"),
-			Delegate:         true,
-			CgroupBestEffort: implied,
-			Warn:             func(m string) { warned = append(warned, m) },
+			Command:           []string{"/bin/true"},
+			CgroupPath:        filepath.Join(root, "system.slice", "svc"),
+			Delegate:          true,
+			CgroupBestEffort:  implied,
+			Warn:              func(m string) { warned = append(warned, m) },
+			DelegationSkipped: func() { skipped = true },
 		})
 		if implied {
 			if err != nil {
@@ -42,6 +44,9 @@ func TestImpliedCgroupDelegationIsBestEffort(t *testing.T) {
 			}
 			if len(warned) == 0 {
 				t.Error("implied cgroup: the skipped delegation was not warned about")
+			}
+			if !skipped {
+				t.Error("implied cgroup: the service was not told the delegation was skipped")
 			}
 		} else if err == nil {
 			<-ch

@@ -424,6 +424,7 @@ func (s *BGProcessService) BringUp() bool {
 	}
 
 	// Dynamic-user allocation (#13).
+	s.Record().resetDelegateSkipped()
 	if err := s.Record().allocateDynamicUID(); err != nil {
 		s.services.logger.Error("Service '%s': dynamic-user: %v", s.serviceName, err)
 		return false

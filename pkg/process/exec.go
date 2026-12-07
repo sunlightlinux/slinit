@@ -710,6 +710,9 @@ func StartProcess(params ExecParams) (int, <-chan ChildExit, error) {
 				params.Warn(fmt.Sprintf("delegate cgroup %s: %v; started without the delegation", params.CgroupPath, err))
 			}
 			params.Delegate = false
+			if params.DelegationSkipped != nil {
+				params.DelegationSkipped()
+			}
 		}
 		// The main process in its delegate-subgroup, a control process
 		// in ".control" (SpawnCgroupPath): made after the delegation and

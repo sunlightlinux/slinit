@@ -198,7 +198,10 @@ func RenderShow(s Service) string {
 	if sr.cgroupPath != "" {
 		p("CgroupPath", sr.cgroupPath)
 	}
-	if sr.delegate {
+	if sr.delegate && !sr.delegated() {
+		p("Delegate", "no (skipped at start: the cgroup could not be delegated)")
+	}
+	if sr.delegated() {
 		if len(sr.delegateControllers) > 0 {
 			p("Delegate", strings.Join(sr.delegateControllers, " "))
 		} else {

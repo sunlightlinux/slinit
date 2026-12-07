@@ -53,11 +53,19 @@ func guessMainPIDFromCgroup(cgPath string) (int, error) {
 	return best, nil
 }
 
+// delegated reports whether the service's cgroup is delegated to it:
+// delegate is set and the last start did not have to skip it.
+func (sr *ServiceRecord) delegated() bool { return sr.delegate && !sr.delegateSkipped.Load() }
+
+// resetDelegateSkipped is called as a start begins: whether this one
+// can delegate is for its own DelegateCgroup to find out.
+func (sr *ServiceRecord) resetDelegateSkipped() { sr.delegateSkipped.Store(false) }
+
 // mainCgroupPath is the cgroup the main process was started in: the
 // service's own, or its delegate-subgroup inside it.
 func (sr *ServiceRecord) mainCgroupPath() string {
 	p := sr.OwnCgroupPath()
-	if p != "" && sr.delegate && sr.delegateSubgroup != "" {
+	if p != "" && sr.delegated() && sr.delegateSubgroup != "" {
 		return p + "/" + sr.delegateSubgroup
 	}
 	return p

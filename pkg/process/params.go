@@ -260,6 +260,9 @@ type ExecParams struct {
 	// asked for: a delegation that cannot be made is warned about and
 	// skipped, as such a unit had nothing delegated before it got one.
 	CgroupBestEffort bool
+	// DelegationSkipped, when set, is called when such a delegation was
+	// skipped, so the service stops treating its cgroup as delegated.
+	DelegationSkipped func()
 
 	// PrivatePIDs is private-pids (PrivatePIDs=): with CLONE_NEWPID in
 	// Cloneflags, the runner mounts a /proc of the new PID namespace, in

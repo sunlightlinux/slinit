@@ -297,6 +297,7 @@ func (s *ScriptedService) BringUp() bool {
 
 	// Dynamic-user allocation (#13). Mirrors ProcessService.BringUp:
 	// happens before any UID-dependent setup.
+	s.Record().resetDelegateSkipped()
 	if err := s.Record().allocateDynamicUID(); err != nil {
 		s.services.logger.Error("Service '%s': dynamic-user: %v", s.serviceName, err)
 		return false
