@@ -312,12 +312,14 @@ accepted. List-valued settings accept `+=` to append.
 | `runtime-max-sec` | Go duration | Hard cap on time spent *started*; the service is stopped when it is reached |
 | `pre-start-command` | [+]program [args…] | Runs before `command`, which waits for it; a non-zero exit fails the start. Runs as `run-as`; a leading `+` runs it as root (systemd `ExecStartPre=+`) |
 | `post-start-command` | [+]program [args…] | Runs right after the fork, before readiness is confirmed; asynchronous, result only logged. Runs as `run-as`, or as root with `+` |
-| `finish-command` | [+]program [args…] | Runs after the process exits, before any restart. Runs as `run-as`, or as root with `+` |
+| `finish-command` | [+]program [args…] | Runs after the process exits, before any restart. Runs as `run-as`, or as root with `+`. `type = process` only: a scripted or bgprocess service never runs it, and loading one that sets it warns |
+| `success-exit-status` | status or signal… | Exit codes and signals that count as a clean exit wherever slinit asks (restart, `failure-action`/`success-action`, `chain-to`, `is-failed`), as systemd's `SuccessExitStatus=`; `normal-exit` only keeps the service from restarting (since 4.15.0) |
+| `kill-mode` | `process` \| `control-group` \| `mixed` \| `none` | Which processes a stop signals; `process` and `mixed` send the stop signal to the main process alone — see [slinit-service(5)](man/slinit-service.5.md) for the final kill |
 | `pre-stop-hook` | [+]program [args…] | Runs before SIGTERM; receives the PID as an argument. Runs as `run-as`, or as root with `+` |
 | `control-command-SIG` | [+]program [args…] | Run in place of sending SIG — by `slinitctl signal`, a stop (`TERM`) or pause/continue (`STOP`/`CONT`), e.g. `control-command-HUP` |
 | `oom-policy` | `continue` \| `stop` \| `kill` | Reaction to a cgroup v2 OOM kill |
-| `failure-action` | `none` \| `reboot` \| `poweroff` \| `halt` \| `exit` | System action when the service fails permanently |
-| `success-action` | `none` \| `reboot` \| `poweroff` \| `halt` \| `exit` | System action when the service finishes cleanly |
+| `failure-action` | `none` \| `reboot` \| `poweroff` \| `halt` \| `exit` \| `soft-reboot` \| `kexec` | System action when the service fails permanently (`soft-reboot` and `kexec` since 4.15.0; `start-limit-action` and `job-timeout-action` take the same values) |
+| `success-action` | `none` \| `reboot` \| `poweroff` \| `halt` \| `exit` \| `soft-reboot` \| `kexec` | System action when the service finishes cleanly |
 | `reboot-argument` | string | Argument passed to the reboot system call |
 
 ### Readiness and activation
@@ -328,7 +330,7 @@ accepted. List-valued settings accept `+=` to append.
 | `ready-check-command` | program [args…] | Polled readiness check, an alternative to `ready-notification` |
 | `ready-check-interval` | Go duration | Polling interval for `ready-check-command` (default `1s`; the check also runs once immediately) |
 | `pid-file` | path | PID file written by a `bgprocess` daemon |
-| `socket-listen` | path \| `tcp:host:port` \| `udp:host:port` | Listening socket passed to the child via `LISTEN_FDS`; repeat or `+=` for several |
+| `socket-listen` | path \| `tcp:host:port` \| `udp:host:port` \| `unix:@name` \| `unixgram:`, `unixpacket:` path or `@name` \| `fifo:path` \| `netlink:FAMILY [GROUP]` \| `special:path` \| `special-rw:path` | Listening socket, FIFO or special file passed to the child via `LISTEN_FDS`; repeat or `+=` for several (every form after `udp:` since 4.15.0) |
 | `socket-activation` | `immediate` \| `on-demand` | `immediate` (default) launches the process when the service starts; `on-demand` opens the socket, marks the service started, and launches the process on the first client — and again after it exits |
 | `socket-reuseport` | bool | Set `SO_REUSEPORT` on `tcp:` / `udp:` listeners so several instances can share a port — see the [operator's guide](operators-guide.md#scaling-a-hot-port-across-workers) |
 | `socket-permissions` | octal | Mode of a Unix socket file |
@@ -340,7 +342,7 @@ accepted. List-valued settings accept `+=` to append.
 
 | Directive | Value | Description |
 |---|---|---|
-| `env-file` | path | `KEY=VALUE` file; supports the `!clear`, `!unset` and `!import` meta-commands |
+| `env-file` | path | `KEY=VALUE` file; supports the `!clear`, `!unset` and `!import` meta-commands. `+=` adds another file after the ones named, read in order, a later one overriding (since 4.15.0) |
 | `env-dir` | directory | runit-style environment directory, one file per variable |
 | `chroot` | path | `chroot(2)` into this directory before exec |
 | `new-session` | bool | Start the process in a new session (`setsid`) |
@@ -395,10 +397,12 @@ accepted. List-valued settings accept `+=` to append.
 | Directive | Value | Description |
 |---|---|---|
 | `capabilities` | cap,… | Ambient capabilities, e.g. `cap_net_bind_service` |
+| `capability-bounding-set` | cap… \| `none` | Capabilities the service may hold at all; `none` drops every one (since 4.15.0) |
 | `securebits` | bit… | Securebits flags, e.g. `noroot keep-caps`; set by `slinit-runner` before exec |
 | `dynamic-user` | bool | Allocate a transient UID/GID for each start; released when the service stops |
 | `load-credential` | `NAME:PATH` | Copy a file into `/run/credentials/<svc>/` |
 | `set-credential` | `NAME:VALUE` | Write an inline value as a credential |
+| `import-credential` | `GLOB[:NEWNAME]` | Import the host's credentials matching the glob, optionally renamed (since 4.15.0) |
 | `runtime-directory` | name… | Managed `/run/<name>`, owned by `run-as` |
 | `state-directory` | name… | Persistent `/var/lib/<name>`; also `cache-`, `logs-` and `configuration-directory` |
 
@@ -424,6 +428,8 @@ installed for any service that uses these directives.
 | `exec-paths` | path… | Executable again below a `no-exec-paths` entry; the deeper path wins |
 | `network-namespace-path` | path | Join an existing network namespace (`/run/netns/NAME`, `/proc/PID/ns/net`), with a matching `/sys` |
 | `ipc-namespace-path` | path | Join an existing IPC namespace |
+| `namespace-net` | bool | Own network namespace, with its loopback interface up (since 4.15.0) |
+| `namespace-mount` | bool | Own mount namespace; its mounts no longer propagate to the host (since 4.15.0) |
 
 A service that may run only programs under `/usr` (nothing it could
 write to — `/var`, `/tmp`, `/home` — is executable), kept to a VPN's
@@ -462,6 +468,7 @@ Also enforced by `slinit-runner`; every setting fails closed.
 | `protect-control-groups` | bool | Read-only `/sys/fs/cgroup` |
 | `protect-hostname` | bool | Block `sethostname`, `setdomainname`; read-only `/proc/sys/kernel/{host,domain}name` |
 | `lock-personality` | bool | Refuse changing the personality; querying it is allowed |
+| `restrict-namespaces` | `yes` \| `no` \| types \| `~`types | Refuse creating or joining namespaces; a list of types (`net ipc`) allows only those, `~user mnt` refuses only those (list form since 4.15.0) |
 
 ### Periodic tasks
 
@@ -475,6 +482,14 @@ Also enforced by `slinit-runner`; every setting fails closed.
 | `cron-randomized-delay` | Go duration | Upper bound of random jitter added to each run, interval and calendar modes alike |
 | `cron-fixed-random-delay` | bool | Derive the jitter once from the machine ID instead of per run (systemd `FixedRandomDelay=`) |
 | `cron-persistent` | bool | Catch-up run when a scheduled run was missed; the last-run time is kept on disk, so it survives a reboot |
+
+A timer that *starts the service itself*, a systemd `.timer` unit's
+counterpart, is `start-on-calendar` (`+=` adds another expression, since
+4.15.0), `start-on-active-sec` and `start-on-unit-inactive-sec` (both since
+4.15.0); a path unit's is `start-on-path-*`, with
+`start-on-path-make-directory` to create the watched directories. They are
+in [slinit-service(5)](man/slinit-service.5.md); `slinitctl analyze
+calendar` checks an expression.
 
 ## Service types
 

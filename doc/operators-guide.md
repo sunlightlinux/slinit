@@ -59,9 +59,9 @@ column](#reading-the-state-column).
 | systemd | slinit | Notes |
 |---|---|---|
 | `systemctl start X` | `slinitctl start X` | blocks until the service settles; `slinitctl --no-wait start X` (or `start --no-wait X`) returns immediately |
-| `systemctl stop X` | `slinitctl stop X` | blocks until it has stopped; `slinitctl --no-wait stop X` returns immediately; hard dependents stop too |
+| `systemctl stop X` | `slinitctl stop X` | blocks until it has stopped; `slinitctl --no-wait stop X` returns immediately; hard dependents stop too, and an `Also stopped: web` line names them |
 | `systemctl restart X` | `slinitctl restart X` | |
-| `systemctl status X` | `slinitctl status X` | the processes (the cgroup's, or the main process's tree without one), the last journal or buffered lines |
+| `systemctl status X` | `slinitctl status X` | the processes (the cgroup's, or the main process's tree without one), the last journal or buffered lines (`-n N` for another count, 0 for none), and for a service that stopped badly a `Reason:` line; `--json` for scripts |
 | `systemctl status` | `slinitctl status` | no service: the system's state, failed services, how many run, the boot's duration |
 | `systemctl edit X` / `edit --full X` | `slinitctl edit --overlay X` / `edit X` | the edit is parsed before it is installed; `--overlay` writes `/etc/slinit.conf.d/X` on top of the description. A systemd unit takes no overlay: put the change in `X.service.d/override.conf` |
 | `systemctl revert X` | `slinitctl revert X` | removes that overlay |
@@ -73,7 +73,7 @@ column](#reading-the-state-column).
 | `systemctl cat X` | `slinitctl cat X` | the file, its overrides and drop-ins, and for a systemd unit what it reads as |
 | `systemctl show X` | `slinitctl show X` | dumps effective config as `Key=Value`; `-p Key,Key`, `--value` and `-P Key` as systemctl's, for scripts |
 | `systemctl clean X` | `slinitctl clean X` | `--what=` as systemd's; the service must be stopped |
-| `systemctl list-units` | `slinitctl list` (`ls`, `list-units`) | a user's `slinitctl --system list` shows the system's services without PIDs |
+| `systemctl list-units` | `slinitctl list` (`ls`, `list-units`) | a user's `slinitctl --system list` shows the system's services without PIDs; `--json` for scripts |
 | `systemctl list-unit-files` | `slinitctl list-unit-files` | the descriptions on disk with enabled / disabled / masked |
 | `systemctl --failed` | `slinitctl list --failed` | each with its stop reason |
 | `systemctl is-active X…` | `slinitctl is-active X…` | prints systemctl's word per service (`active`, `activating`, `deactivating`, `failed`, `inactive`); exit 0 when one is active, 3 otherwise; `-q` prints nothing. `is-started` keeps slinit's own output |
@@ -95,7 +95,8 @@ column](#reading-the-state-column).
 | `journalctl _PID=N _COMM=X + _UID=U` | the same | `FIELD=VALUE` matches as journalctl's, on the fields `-o export` prints; `_SYSTEMD_UNIT=` and `_SYSTEMD_SESSION=` are not recorded, so they match nothing (`-u X` selects a unit) |
 | `systemd-analyze` | `slinitctl boot-time` | |
 | `systemd-analyze plot` | `slinitctl analyze plot` | SVG timeline on stdout; redirect it to a file |
-| `systemd-analyze security` | `slinitctl analyze security` | from the files on disk; same checks and levels, see slinitctl(8) for where scores differ |
+| `systemd-analyze security` | `slinitctl analyze security` | from the files on disk; same checks and levels, see slinitctl(8) for where scores differ; `--threshold N` fails on an exposed service |
+| `systemd-analyze calendar` / `timespan` | `slinitctl analyze calendar EXPR…` / `analyze timespan SPAN…` | the normalized form and the next elapses (`--iterations`, `--base-time`), with the parsers the daemon uses; no daemon needed |
 | `systemd-analyze verify` | `slinit-check` | |
 | `systemctl poweroff` / `reboot` | `slinitctl poweroff` / `reboot` | or `slinitctl shutdown <type>` |
 | `systemctl set-property --runtime X MemoryMax=1G` | `slinitctl set-property X MemoryMax=1G` | runtime only, for a service with a slice or cgroup; put it in the description to keep it |
@@ -104,7 +105,7 @@ column](#reading-the-state-column).
 | `systemctl soft-reboot` | `slinitctl softreboot` | |
 | `systemctl suspend` / `hibernate` / `hybrid-sleep` | the same | through slinit-logind when it runs, so inhibitors and `PrepareForSleep` apply; `-i` to ignore block inhibitors, as root needs for one held by someone else |
 | `loginctl poweroff` / `reboot` / `suspend` | `slinit-loginctl` the same | the `slinit-loginctl` package links it as `loginctl` (it conflicts with elogind's); `--check-inhibitors=`, `--when=+10m` schedules a poweroff or reboot through PID 1 |
-| `systemd-inhibit` | `slinit-inhibit` | `--mode=delay --signal` runs a job before sleep or shutdown, and lets go |
+| `systemd-inhibit` | `slinit-inhibit` | `--mode=delay --signal` runs a job before sleep or shutdown, and lets go; `--list --json` lists the locks for a script |
 | `coredumpctl list` / `info` / `dump` | `slinit-coredumpctl` the same | records written by `slinit-coredump`, the kernel's `core_pattern` helper |
 | `systemd-tmpfiles --create` / `systemd-sysusers` | `slinit-tmpfiles` / `slinit-sysusers` the same | they take systemd-tmpfiles' and systemd-sysusers' command lines, which package install scripts use (under those names, linked by the distribution); globs, ACLs, xattrs and file capabilities included; `--create`, `--remove`, `--clean` (age-based) and together |
 | `shutdown -r +10 "msg"` / `shutdown -c` | the same | a later time is scheduled, warned about on every terminal and refuses logins in its last five minutes; also `slinitctl shutdown reboot +10` |
@@ -184,6 +185,25 @@ the notes. The common ones:
   none` since 4.15.0: every capability is dropped, as in systemd.
   Before, it refused the unit. (`PrivateDevices=yes` is slinit's
   `private-devices` since 4.1.)
+- **`SuccessExitStatus=`** is `success-exit-status` since 4.15.0: a
+  listed exit counts as a clean one wherever slinit asks, so
+  `restart = on-failure` does not restart after it and `failure-action`
+  does not fire. A unit loaded directly with it now acts as under
+  systemd after such an exit (`Restart=on-success` restarts, `OnSuccess=`
+  units start); a file converted before the upgrade keeps its
+  `normal-exit` line and is unchanged.
+- **`ListenNetlink=`, `ListenSpecial=`, `ListenFIFO=`, abstract
+  (`@name`), datagram and sequenced-packet sockets** become
+  `socket-listen` forms since 4.15.0, so a daemon like udevd or rpcbind is
+  handed the descriptors it expects. Several `OnCalendar=` lines,
+  `OnActiveSec=` and `OnUnitInactiveSec=` of a timer, a path unit's
+  `MakeDirectory=`, and every `EnvironmentFile=` of a service are carried
+  too.
+- **`Accept=yes` socket: the connection is on stdin, not fd 3.** The
+  conversion (and the loader) warns when the template does not say
+  `StandardInput=socket`, since systemd also passes the connection as
+  descriptor 3 and slinit does not; `slinit-inetd` hands it to the
+  program on stdin and stdout only.
 
 How the relations between units carry over:
 
@@ -197,9 +217,9 @@ How the relations between units carry over:
 | `Conflicts=` | `conflicts:` | starting either stops the other |
 | `OnFailure=` | `on-failure:` | started when this one ends failed, no restart to come |
 | `Upholds=` | `upholds:` | the other is kept started while this one is up |
-| `foo.socket` | `socket-listen` | read with `foo.service`; `Accept=yes` with `foo@.service` is `socket-accept` |
-| `foo.timer` | `start-on-calendar` | read with `foo.service`; `OnCalendar=`, `Persistent=`; `manual = yes` unless `[Install]` wants it at boot |
-| `foo.path` | `start-on-path-*` | read with `foo.service`; every path, any one starts it; a missing path is waited for; `manual = yes` as for a timer |
+| `foo.socket` | `socket-listen` | read with `foo.service`; stream, datagram, sequenced-packet, abstract and netlink sockets, FIFOs and special files; `Accept=yes` with `foo@.service` is `socket-accept` |
+| `foo.timer` | `start-on-calendar` | read with `foo.service`; every `OnCalendar=` line, `OnActiveSec=` (`start-on-active-sec`), `OnUnitInactiveSec=` (`start-on-unit-inactive-sec`), `Persistent=`; `manual = yes` unless `[Install]` wants it at boot |
+| `foo.path` | `start-on-path-*` | read with `foo.service`; every path, any one starts it; a missing path is waited for, or made with `MakeDirectory=`; `manual = yes` as for a timer |
 
 `part-of`, `conflicts`, `on-failure` and `upholds` link by name and add
 no dependency: the other service need not be installed, and
@@ -210,10 +230,13 @@ cluster, `PrivateTmp`, `PrivateDevices`, `DeviceAllow`/`DevicePolicy`
 and `IPAddressAllow`/`IPAddressDeny` (the same eBPF filters on the
 service's cgroup, so the unit gets `slice = system.slice` if it named
 none), `ReadOnlyPaths` and the other sandbox paths,
-`ProtectProc`, `PrivateNetwork`, `CapabilityBoundingSet`,
+`ProtectProc`, `PrivateNetwork` (with the namespace's loopback up, as
+systemd does), `PrivateMounts`, `RestrictNamespaces` (a list of types
+too), `CapabilityBoundingSet`,
 `AmbientCapabilities`, `SystemCallFilter`, `RuntimeDirectory` and its
 siblings, `Nice`, `OOMScoreAdjust`, `User`/`Group`, `Environment`, `EnvironmentFile`,
-`PIDFile`, `Restart`, and the timeouts.
+`PIDFile`, `Restart`, `KillMode=` (`process` and `mixed` signal the main
+process alone, as systemd's do), and the timeouts.
 
 When a unit is loaded live rather than converted, those same notes go to
 the daemon log at warning level, so a dropped hardening directive is
@@ -366,7 +389,7 @@ that exactly, `slinitctl shutdown softreboot` re-runs the boot.
 ### A service will not start
 
 ```sh
-slinitctl status X          # State, Target, Exit code
+slinitctl status X          # State, Target, Reason, Since
 slinit-journalctl -u X      # what the daemon said
 slinit-check -d /etc/slinit.d X   # is the description even valid
 ```
@@ -374,7 +397,15 @@ slinit-check -d /etc/slinit.d X   # is the description even valid
 `Target:` is the field people miss. `Target: stop` means slinit does not
 want this service running — it will not restart it no matter what
 `restart =` says. `Target: start` with `State: STOPPED` means it tried and
-failed.
+failed. A service that did not stop normally has a `Reason:` line saying
+how (`could not be run: executing command failed with ENOENT ...`,
+`failed to start: exited with status 1`), and every service a `Since:`
+line with when it entered its state. `slinitctl list --failed` gives the
+same reasons for all failed services at once.
+
+An option a command does not take is refused before the daemon is asked
+(`slinitctl: status: unknown option -x (see slinitctl status --help)`,
+exit 2); `slinitctl COMMAND --help` lists the command's own.
 
 ### "service description not found" for a dependency
 
@@ -488,6 +519,17 @@ A laptop driving an external monitor counts as docked, as under systemd,
 so with the file above closing its lid does nothing:
 `HandleLidSwitchDocked=` (default `ignore`) applies instead.
 
+A lid that is closed while a lid action is held back is not forgotten: one
+closed inside the holdoff window (`HoldoffTimeoutSec=`, 30 s after
+start-up and after each resume), while docked, or while another program's
+`handle-lid-switch` lock was held is acted on when the holdoff ends, the
+dock is unplugged or the lock goes. The handlers (`HandleLidSwitch=`,
+`HandlePowerKey=` and the rest) also take `sleep`, `kexec` and
+`soft-reboot`; `sleep` performs the first of `SleepOperation=` that
+sleep.conf allows and the machine supports (the default is `suspend`).
+`KEY_POWER2` counts as a power key. A `handle-*` lock only holds a key or
+the lid back while its holder's session is in the foreground.
+
 ### The machine should suspend (or lock) when nobody uses it
 
 That is `IdleAction=` in the same file:
@@ -501,7 +543,10 @@ IdleActionSec=20min
 "Nobody uses it" means every session that someone sits in front of is
 idle: a desktop says so itself (GNOME, KDE and `xss-lock` report idleness
 to logind), and a text console is idle `IdleActionSec` after its last
-keystroke (or `StopIdleSessionSec`, if that is shorter). A machine with nobody logged in counts as idle too. A video
+keystroke (or `StopIdleSessionSec`, if that is shorter; an ssh login is
+judged by its leader's terminal the same way). Idle is worked out when it
+is asked, so `IdleHint` of a text console is not stale even with
+`IdleAction=` unset. A machine with nobody logged in counts as idle too. A video
 player or a presentation tool holding a `block` lock on `idle` keeps it
 from counting at all, and the action runs once per idle period, so a
 laptop that wakes up still idle gets another full `IdleActionSec` first.
@@ -563,7 +608,18 @@ crashed holding one must not keep a lid-shut laptop awake.
 
 A lock lasts until the file descriptor its holder was given is closed.
 There is no release command, so a stuck lock means a stuck process; kill
-it and the lock goes with it.
+it and the lock goes with it. The locks survive a restart of
+`slinit-logind` (they are FIFOs with state files in
+`/run/slinit-logind/inhibitors`, and a restarted daemon takes back those
+whose holder still has the descriptor), so a screen locker's delay lock
+is still honoured after the supervisor restarts the daemon.
+
+Taking a lock asks polkitd (`org.freedesktop.login1.inhibit-*`), as
+systemd-logind does, so a rule can refuse a user a `handle-power-key` lock;
+with no polkitd on the bus the built-in defaults decide, and when polkitd
+is there but fails or does not answer within 25 seconds the call is
+refused rather than let through. The same holds for the power, sleep and
+scheduled-shutdown calls.
 
 ### Boot got slower and I want to see where
 

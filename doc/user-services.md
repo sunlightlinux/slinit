@@ -13,7 +13,9 @@ Three ways, from most to least integrated:
 
 1. **slinit-logind starts it**, as systemd-logind starts `user@UID.service`:
    for the user's first session, stopped `UserStopDelaySec` after the
-   last, kept for a lingering user. It runs the system's `user-manager`
+   last, kept for a lingering user (who is a user to logind, listed by
+   `loginctl list-users` as `lingering`, even when logged out; since
+   4.15.0). It runs the system's `user-manager`
    service template as `user-manager@UID`. A template that gives the
    instance a delegated cgroup lets it make slices for its services, as
    systemd's user manager does:

@@ -138,13 +138,13 @@ summarises them by topic.
 |---|---|
 | **Service types** | `process`, `scripted`, `bgprocess`, `internal`, `triggered` |
 | **Dependencies** | 6 kinds — `depends-on`, `waits-for`, `depends-ms`, `before`, `after`, `prepared-by`; two-phase transitions; cycle and depth checks. Relations by name that add no dependency: `part-of`, `conflicts`, `on-failure`, `on-success`, `upholds`, reload and stop propagation |
-| **Lifecycle** | SIGTERM with per-service timeout then SIGKILL, restart policies with rate limiting and smooth recovery, `normal-exit` codes, pause/continue, pinning |
-| **Activation** | explicit, dependency-driven, socket activation (`LISTEN_FDS` with `LISTEN_FDNAMES`, Unix/TCP/UDP, `SO_REUSEPORT`, socket options and symlinks, `slinitctl list-sockets`), path activation via inotify, calendar and monotonic timers that follow wall-clock steps and time zone changes (`slinitctl list-timers`), on-demand (lazy) socket activation |
+| **Lifecycle** | SIGTERM with per-service timeout then SIGKILL, restart policies with rate limiting and smooth recovery, `normal-exit` and `success-exit-status` codes, pause/continue, pinning |
+| **Activation** | explicit, dependency-driven, socket activation (`LISTEN_FDS` with `LISTEN_FDNAMES`, Unix stream, datagram, sequenced-packet and abstract sockets, FIFOs, netlink, special files, TCP/UDP, `SO_REUSEPORT`, socket options and symlinks, `slinitctl list-sockets`), path activation via inotify, calendar and monotonic timers (several calendars per service, relative `start-on-active-sec` and `start-on-unit-inactive-sec`) that follow wall-clock steps and time zone changes (`slinitctl list-timers`), on-demand (lazy) socket activation |
 | **Readiness** | `pipefd`/`pipevar` protocol, `ready-check-command` polling, D-Bus name readiness, `sd_notify` (with `MAINPID=` and `NOTIFYACCESS=`, senders authenticated by pidfd) |
 | **Isolation & hardening** | filesystem sandbox (`private-tmp`, `private-devices`, `protect-system`, bind/read-only/inaccessible/no-exec paths), joining an existing network or IPC namespace, seccomp with systemd's syscall groups, the `restrict-*` and `protect-*` clusters, eBPF device and IP filters on the service's cgroup, AppArmor/SELinux/SMACK transitions, capabilities, securebits — all fail-closed |
 | **Resources** | cgroup v2 limits and weights (per-device io limits included, the device resolved at start), changed live with `slinitctl set-property`, slices and delegation, nice, ioprio, oom-score-adj, rlimits, CPU affinity, real-time scheduling per service (`sched-policy` fifo, rr or deadline, with `sched-priority`), PSI pressure watches, systemd-oomd's per-service kills on memory pressure or swap (`managed-oom-*`) |
 | **Logging** | in-memory buffers, files with rotation/filtering/processors, consumer pipes, catch-all early-boot logger, `/dev/log` served into the journal for syslog(3) clients, a full journal pipeline (`slinit-journalctl`: all 28 short and 70/72 long options of systemd v262's, FSS-sealed binary format, namespaces, message catalog) |
-| **Control** | binary protocol over a Unix socket, goroutine per connection, push notifications for state and environment changes, runtime env and dependency edits, Prometheus metrics endpoint |
+| **Control** | binary protocol over a Unix socket, goroutine per connection, push notifications for state and environment changes, runtime env and dependency edits, `--json` for `list` and `status`, Prometheus metrics endpoint |
 | **PID 1 duties** | console setup, Ctrl+Alt+Del, child subreaper and orphan reaping, four degrees of shutdown haste, soft-reboot, kexec, `switch-root`, hardware watchdog, UPS power events, boot-failure recovery with an interactive rescue prompt |
 
 systemd `.service` units load directly, with their drop-ins and their
@@ -301,6 +301,7 @@ slinitctl shutdown poweroff|reboot|halt|kexec|soft-reboot
 slinitctl shutdown reboot +5             # or HH:MM; `shutdown -c` cancels
 slinitctl analyze                         # boot timing; `analyze plot` draws an SVG
 slinitctl analyze security sshd           # exposure score, as systemd-analyze security
+slinitctl analyze calendar 'Mon..Fri 09:00'   # normalized form and next elapse; also `analyze timespan`
 slinitctl log-level debug                 # PID 1's log level, changed without a reboot
 slinitctl boot-time
 ```

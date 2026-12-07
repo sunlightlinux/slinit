@@ -19,7 +19,7 @@ and what behaves differently on purpose. The reference is
 | `/var/lib/elogind/linger/USER` | still honoured | new lingering goes to `/var/lib/systemd/linger`; `disable-linger` clears both |
 | `pam_elogind.so` | works | `pam_slinit.so` from slpam is the native module |
 | `libelogind.so` (`sd_login_*`) | works against the same `/run/systemd/{sessions,users,seats}` records | slpam's `libslinit-login` replaces it |
-| polkit rules for `org.freedesktop.login1.*` | apply | the policy file declares systemd's action ids and defaults |
+| polkit rules for `org.freedesktop.login1.*` | apply | the policy file declares systemd's action ids and defaults, the ten `inhibit-*` ones and `set-wall-message` included (since 4.15.0: `Inhibit` and `SetWallMessage` ask polkitd now) |
 | — | `io.systemd.Login` over Varlink (since 4.11.0) | elogind has none; `pam_slinit.so` and systemd's `pam_systemd.so` register there first, without dbus-daemon in the path |
 
 Both daemons own the same bus name, so stop elogind before starting
@@ -84,6 +84,35 @@ These are choices, each explained where the setting is documented.
   in systemd. elogind exempts lingering users, so a tmux or screen that
   survived logout there is ended here; exempt the user with
   `KillExcludeUsers=`, or `"killProcesses": false` in their record.
+- **A polkitd that fails refuses the call; only an absent one falls back
+  to the built-in rule** (since 4.15.0), as in systemd. With polkitd on
+  the bus, an error from it, or no answer in 25 seconds, is `AccessDenied`
+  for the power, sleep, scheduled-shutdown, boot-loader, `Inhibit` and
+  `SetWallMessage` calls, and `Can*` says `no`; before, the built-in rule
+  let a local active user through after any failure. A policy file that is
+  not installed makes polkitd fail on the unknown action, so install it.
+- **Inhibitor locks survive a restart of `slinit-logind`** (since 4.15.0):
+  each is a FIFO and a state file under `/run/slinit-logind/inhibitors`,
+  and a restarted daemon reloads the locks whose holder still has the
+  descriptor, up to `InhibitorsMax=`; before, a restart after a crash
+  dropped every lock, a screen locker's delay lock included.
+  `Inhibit` with no class in `what` is refused (`InvalidArgs`).
+- **A lingering user exists while logged out** (since 4.15.0), with a
+  `User` object, a `ListUsers` entry and a `/run/systemd/users/UID`
+  record in state `lingering`; any other user stays, `closing`, until
+  `UserStopDelaySec=` has run out and then gets `UserRemoved`, instead of
+  vanishing at the last logout. `sd_uid_get_state()` and `loginctl
+  user-status` therefore see them.
+- **Idle hints are computed when read** (since 4.15.0): a text session is
+  idle once its terminal was unused for the shorter of `IdleActionSec=`
+  (30 min by default) and `StopIdleSessionSec=`, never with both off, so
+  `IdleAction=` fires later than the five minutes older versions used; an
+  ssh session can now be idle.
+- **`TakeDevice` twice on one device is refused** with `DeviceIsTaken`,
+  as in systemd and elogind; a compositor that wants a second copy
+  `dup()`s the descriptor. The errors slinit-logind raises for a failed
+  device open, cgroup or session setup are the errno names sd-bus uses,
+  so libseat reads the cause instead of `EIO`.
 - **`SuspendByUsing=` and `HibernateByUsing=` take absolute paths**
   (since 4.14.0). elogind looks a bare name up in `PATH`; here a name
   that is not an absolute path is reported at load and left out, and

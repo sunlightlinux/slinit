@@ -1,14 +1,16 @@
 # slinit companion tools
 
 Besides the daemon (`slinit`) and its control CLI (`slinitctl`), slinit
-ships 59 tools: 58 Go binaries and `slinit-resource`, a shell OCF
-resource agent. `go build -o bin/ ./cmd/...` builds all 60 Go binaries
-(these 58, `slinit` and `slinitctl`) into `bin/`; `go build ./...` alone
+ships 60 tools: 59 Go binaries and `slinit-resource`, a shell OCF
+resource agent. `go build -o bin/ ./cmd/...` builds all 61 Go binaries
+(these 59, `slinit` and `slinitctl`) into `bin/`; `go build ./...` alone
 only compiles them.
 
 Each tool has a man page under [doc/man](man), which is the
 authoritative reference. This document is an overview: what each tool
-is for, followed by the invocations most worth knowing.
+is for, followed by the invocations most worth knowing. Bash, zsh and
+fish completions for many of them are in [completions/](../completions),
+made from each tool's `--help` (since 4.15.0).
 
 ## Tool index
 
@@ -66,6 +68,7 @@ is for, followed by the invocations most worth knowing.
 | `slinit-timedated` | *org.freedesktop.timedate1* on the system bus, for GNOME's Date & Time panel; polkit-authorized | [slinit-timedated(8)](man/slinit-timedated.8.md) |
 | `slinit-hostnamed` | *org.freedesktop.hostname1* on the system bus, for GNOME's About panel, NetworkManager and bluetoothd; polkit-authorized | [slinit-hostnamed(8)](man/slinit-hostnamed.8.md) |
 | `slinit-localed` | *org.freedesktop.locale1* on the system bus, for GNOME's Region panel and the login screen's keyboard; polkit-authorized | [slinit-localed(8)](man/slinit-localed.8.md) |
+| `slinit-systemd1-env` | The session bus's *org.freedesktop.systemd1* environment methods (`SetEnvironment` and the like) for a user instance, nothing else of that interface | [slinit-systemd1-env(8)](man/slinit-systemd1-env.8.md) |
 | `slinit-localectl` | Query and set the system locale and keyboard, without D-Bus | [slinit-localectl(1)](man/slinit-localectl.1.md) |
 | `slinit-loginctl` | systemd's `loginctl`: list and control sessions, users and seats through *org.freedesktop.login1* (`slinit-logind`) | [slinit-loginctl(1)](man/slinit-loginctl.1.md) |
 | `slinit-coredump` | Kernel `core_pattern` helper: records each crash and stores its core under `/var/lib/systemd/coredump`, as `systemd-coredump` | [slinit-coredump(8)](man/slinit-coredump.8.md) |
@@ -381,9 +384,16 @@ a family slinit does not know) refuses the unit. Dependency names lose their
 `.service` or `.socket` suffix (a socket stands for the service it
 activates, and a unit's own socket is dropped); references to any other
 unit type — `.target`, `.mount`, `.device`, `.path`, `.timer` — are
-dropped with a note. Timer /
-socket / path / mount / target unit files are rejected — those need
-slinit-native equivalents, not mechanical translation.
+dropped with a note. A service's own `.socket`, `.timer` and `.path`
+units are read beside it and become its `socket-listen`,
+`start-on-calendar` and `start-on-path-*` lines. Given on their own,
+timer, path, mount and target unit files are rejected, and so is a
+socket, with one exception: a `.socket` with `Accept=yes` and its
+`foo@.service` template, in the unit directories or among the inputs,
+convert together to the service `foo` with `socket-accept`, unless a
+`foo.service` exists (since 4.15.0). What a conversion still warns about is in
+[slinit-systemd-convert(8)](man/slinit-systemd-convert.8.md); `-verbose`
+adds the notes about mappings that did happen.
 
 ```bash
 # Single unit to stdout
