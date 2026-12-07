@@ -3748,12 +3748,7 @@ func (sr *ServiceRecord) Wake() bool {
 		}
 		from := dept.From
 		fromState := from.Record().state.Load()
-		// Not one on its way down, whose start only goes on because it
-		// cannot be interrupted (desired STOPPED): the hold taken here
-		// outlived its stop, and its next start waited for good on this
-		// service, held and stopped.
-		if (fromState == StateStarted || fromState == StateStarting) &&
-			from.Record().desired.Load() == StateStarted {
+		if fromState == StateStarted || fromState == StateStarting {
 			found = true
 			if !dept.HoldingAcq {
 				dept.HoldingAcq = true

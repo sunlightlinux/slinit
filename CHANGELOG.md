@@ -1141,14 +1141,6 @@ verified with `git tag -v`.
   again, as a first start does, and fails, as a first start does, if
   the dependency failed, is pinned stopped or marked down.
 
-- **`slinitctl wake` attached a dependent that was on its way down.**
-  After `slinitctl restart db` told app, still starting, to stop once
-  up, `slinitctl wake db` took a hold on db for app all the same, and
-  replied that it had. A later stop of db then left it stopped but held,
-  and when app was started again it waited for db for good — app
-  STARTING until the shutdown. A dependent whose own stop is pending is
-  no longer one a wake attaches to (dinit's wake has the same gap).
-
 ### Tests
 - **The container suite runs under rootless Podman on a SELinux host**
   (AlmaLinux 10, Podman 6.1: 35 of 36, `17-memory-limit` skipped). It

@@ -1139,20 +1139,21 @@ func TestScenarioRequireStartsDependencyHeldOnItsWayDown(t *testing.T) {
 	wantState(t, app, StateStarted)
 }
 
-// A wake must not attach a dependent on its way down: the stop half of
+// A wake that attaches a dependent on its way down: the stop half of
 // `slinitctl restart db` told app, whose start cannot be interrupted, to
-// stop once up; a wake of db then took a hold for app all the same. db,
-// stopped for good after, was still held by app, so when app was started
-// again it did not require db afresh, and waited for it, STOPPED, for
-// good. dinit's wake takes the hold too.
+// stop once up, and a wake of db took a hold for app all the same (as
+// dinit's does). db, stopped for good after, was still held by app, so
+// when app was started again it did not ask for db again, and waited
+// for it, STOPPED, for good. The start now asks again for a held hard
+// dependency gone down for good (rewantHeld).
 //
 //	slinitctl start app       app -> db, app slow to start
 //	slinitctl restart db      db waits in STOPPING; app to stop once up
-//	slinitctl wake db         (nothing active wants db)
+//	slinitctl wake db         takes a hold for app, replies "woken"
 //	slinitctl stop db
 //	app comes up, stops       held up: app STOPPING
 //	slinitctl start app       app restarts, and must start db
-func TestScenarioWakeIgnoresDependentOnItsWayDown(t *testing.T) {
+func TestScenarioStartAfterWakeOfStoppingDependencyStartsIt(t *testing.T) {
 	set, _ := newTestSet()
 	sv := addTestSvcs(t, set, "db", "app")
 	db, app := sv[0], sv[1]
@@ -1165,8 +1166,8 @@ func TestScenarioWakeIgnoresDependentOnItsWayDown(t *testing.T) {
 		t.Fatalf("app target %v, want STOPPED", app.TargetState())
 	}
 
-	if set.WakeService(db) {
-		t.Errorf("wake attached a dependent on its way down")
+	if !set.WakeService(db) {
+		t.Errorf("wake refused with a STARTING dependent")
 	}
 	set.StopService(db)
 	startedNow(set, app)
