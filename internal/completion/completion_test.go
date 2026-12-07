@@ -113,7 +113,8 @@ func fakeLister(t *testing.T, dir string) string {
 
 // A name the list commands print is offered as it is and never run:
 // compgen -W expanded every word of its list, so a service, session or
-// user named $(cmd) ran cmd as the user pressing Tab.
+// user named $(cmd) ran cmd as the user pressing Tab; and a name went
+// onto the command line unquoted, to run or split when the line ran.
 func TestBashOffersNamesAsTheyAre(t *testing.T) {
 	var all, oneCol []string
 	for _, n := range Hostile {
@@ -124,19 +125,21 @@ func TestBashOffersNamesAsTheyAre(t *testing.T) {
 	}
 	operandHelp := "Usage: t [OPTIONS] SERVICE\n\nOptions:\n  -q, --quiet              Quiet\n"
 	for _, c := range []struct {
-		name  string
-		spec  Spec
-		words []string
-		want  []string
+		name   string
+		spec   Spec
+		words  []string
+		want   []string
+		static bool // verbs or options, inserted as they are
 	}{
-		{"verb argument", Spec{Name: "tool", Help: sampleHelp, VerbArgs: map[string]string{"kill-session": "session"}}, []string{"kill-session", ""}, oneCol},
-		{"option argument", Spec{Name: "tool", Help: sampleHelp, OptArgs: map[string]string{"-P": "user"}}, []string{"-P", ""}, oneCol},
-		{"operand before a verb", Spec{Name: "tool", Help: sampleHelp, Operand: "service"}, []string{""}, all},
-		{"operand", Spec{Name: "tool", Help: operandHelp, Operand: "service"}, []string{""}, all},
-		{"prefix is a string", Spec{Name: "tool", Help: operandHelp, Operand: "service"}, []string{"$("}, []string{"$(touch${IFS}PWNED1)", "$(touch PWNED3)"}},
-		{"a glob is a string", Spec{Name: "tool", Help: operandHelp, Operand: "service"}, []string{"*"}, []string{"*"}},
-		{"verbs", Spec{Name: "tool", Help: sampleHelp}, []string{"kill"}, []string{"kill-session"}},
-		{"options", Spec{Name: "tool", Help: sampleHelp}, []string{"--li"}, []string{"--lines=", "--list"}},
+		{"verb argument", Spec{Name: "tool", Help: sampleHelp, VerbArgs: map[string]string{"kill-session": "session"}}, []string{"kill-session", ""}, oneCol, false},
+		{"option argument", Spec{Name: "tool", Help: sampleHelp, OptArgs: map[string]string{"-P": "user"}}, []string{"-P", ""}, oneCol, false},
+		{"operand before a verb", Spec{Name: "tool", Help: sampleHelp, Operand: "service"}, []string{""}, all, false},
+		{"operand", Spec{Name: "tool", Help: operandHelp, Operand: "service"}, []string{""}, all, false},
+		{"prefix is a string", Spec{Name: "tool", Help: operandHelp, Operand: "service"}, []string{"$("}, []string{"$(touch${IFS}PWNED1)", "$(touch PWNED3)"}, false},
+		{"a glob is a string", Spec{Name: "tool", Help: operandHelp, Operand: "service"}, []string{"*"}, []string{"*"}, false},
+		{"a quoted prefix", Spec{Name: "tool", Help: operandHelp, Operand: "service"}, []string{`a\ `}, []string{"a b"}, false},
+		{"verbs", Spec{Name: "tool", Help: sampleHelp}, []string{"kill"}, []string{"kill-session"}, true},
+		{"options", Spec{Name: "tool", Help: sampleHelp}, []string{"--li"}, []string{"--lines=", "--list"}, true},
 	} {
 		dir := t.TempDir()
 		tool := fakeLister(t, dir)
@@ -148,6 +151,10 @@ func TestBashOffersNamesAsTheyAre(t *testing.T) {
 		ents, _ := filepath.Glob(filepath.Join(dir, "PWNED*"))
 		if len(ents) > 0 {
 			t.Errorf("%s: completing ran a name: %v", c.name, ents)
+		}
+		if !c.static {
+			t.Run(c.name, func(t *testing.T) { CheckNameReply(t, dir, got, c.want) })
+			continue
 		}
 		slices.Sort(got)
 		want := slices.Clone(c.want)

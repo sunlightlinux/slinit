@@ -71,9 +71,11 @@ _slinitctl_signals() {
 }
 
 # _slinitctl_words adds the words of $1, a fixed list, that begin with
-# $cur. _slinitctl_lines adds each line of its input that does: a name
-# is offered as it is. Neither passes a word through compgen -W, which
-# would expand it, so a service named $(cmd) cannot run cmd.
+# $cur. _slinitctl_lines adds each line of its input that does, as
+# typed or shell-quoted, shell-quoted (printf %q), so the word inserted is
+# the name itself and running the line runs nothing in it. Neither passes
+# a word through compgen -W, which would expand it, so a service named
+# $(cmd) cannot run cmd at Tab either.
 _slinitctl_words() {
     local -a ws
     local w
@@ -85,9 +87,11 @@ _slinitctl_words() {
 }
 
 _slinitctl_lines() {
-    local w
+    local w q
     while IFS= read -r w || [[ -n $w ]]; do
-        [[ -n $w && $w == "$cur"* ]] && COMPREPLY+=("$w")
+        [[ -n $w ]] || continue
+        printf -v q %q "$w"
+        [[ $w == "$cur"* || $q == "$cur"* ]] && COMPREPLY+=("$q")
     done
     return 0
 }

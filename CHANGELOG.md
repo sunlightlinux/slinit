@@ -617,9 +617,12 @@ verified with `git tag -v`.
   session and user names through `compgen -W`, which expands each word:
   a service named `$(cmd)` or `` `cmd` `` (from a package, or a user's
   own instance when root completes `slinitctl --user`), or an NSS user
-  name in loginctl, ran `cmd` as whoever pressed Tab. Names are now read
-  a line each and offered as they are, so one with a space is one
-  candidate and a glob is not expanded; the socket path given with
+  name in loginctl, ran `cmd` as whoever pressed Tab, and the completed
+  name went onto the command line unquoted, to run or split when the
+  line did. Names are now read a line each, so one with a space is one
+  candidate and a glob is not expanded, and inserted shell-quoted
+  (`printf %q`; a prefix typed quoted matches too), so the word on the
+  line is the name; zsh and fish already quoted it. The socket path given with
   `--socket-path` reaches slinitctl as one word. fish drops a name with
   a tab (it would read the rest as a description) and zsh adds
   slinitctl's service names with `compadd` rather than `_describe`,

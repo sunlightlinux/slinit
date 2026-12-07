@@ -12,11 +12,14 @@ _comp_rc_service_words() {
     return 0
 }
 
-# _comp_rc_service_lines adds each line of its input that begins with $cur.
+# _comp_rc_service_lines adds each line of its input that begins with $cur, as typed
+# or shell-quoted, shell-quoted: what is inserted is the name itself.
 _comp_rc_service_lines() {
-    local w
+    local w q
     while IFS= read -r w || [[ -n $w ]]; do
-        [[ -n $w && $w == "$cur"* ]] && COMPREPLY+=("$w")
+        [[ -n $w ]] || continue
+        printf -v q %q "$w"
+        [[ $w == "$cur"* || $q == "$cur"* ]] && COMPREPLY+=("$q")
     done
     return 0
 }

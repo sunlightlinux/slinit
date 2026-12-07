@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -58,9 +59,52 @@ func CaptureStdout(f func()) string {
 }
 
 // Hostile are names a list command may print that a completion must
-// offer as they are: shell syntax bash would expand or run, a space, a
+// offer as names, never run or split: shell syntax bash would expand or run, a space, a
 // glob, a command separator, a leading dash.
 var Hostile = []string{"$(touch${IFS}PWNED1)", "`touch${IFS}PWNED2`", "$(touch PWNED3)", "a b", "*", ";reboot", "-x"}
+
+// Quoted is each of Hostile as a completion inserts it: as bash's
+// printf %q writes it.
+var Quoted = map[string]string{
+	"$(touch${IFS}PWNED1)": `\$\(touch\$\{IFS\}PWNED1\)`,
+	"`touch${IFS}PWNED2`":  "\\`touch\\$\\{IFS\\}PWNED2\\`",
+	"$(touch PWNED3)":      `\$\(touch\ PWNED3\)`,
+	"a b":                  `a\ b`,
+	"*":                    `\*`,
+	";reboot":              `\;reboot`,
+	"-x":                   "-x",
+}
+
+// CheckNameReply checks a completion of names: reply holds each of
+// names shell-quoted, and each entry, put on a command line as bash
+// inserts it, is its name as one word and runs nothing (bash, in dir).
+func CheckNameReply(t testing.TB, dir string, reply, names []string) {
+	t.Helper()
+	var want []string
+	for _, n := range names {
+		want = append(want, Quoted[n])
+	}
+	got := slices.Sorted(slices.Values(reply))
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Errorf("COMPREPLY %q, want %q", got, want)
+	}
+	for _, w := range reply {
+		out, err := exec.Command("bash", "--norc", "--noprofile", "-c",
+			`cd "$2" && eval "set -- cmd $1" && shift && printf '%s\0' "$@"`, "bash", w, dir).Output()
+		if err != nil {
+			t.Errorf("eval %q: %v", w, err)
+			continue
+		}
+		args := strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00")
+		if len(args) != 1 || !slices.Contains(names, args[0]) {
+			t.Errorf("the line with %q has the words %q, want one of %q", w, args, names)
+		}
+	}
+	if ents, _ := filepath.Glob(filepath.Join(dir, "PWNED*")); len(ents) > 0 {
+		t.Errorf("a name ran: %v", ents)
+	}
+}
 
 // BashComplete sources script in bash --norc, in dir, with env added,
 // sets COMP_WORDS to words with the cursor on the last one, calls fn and

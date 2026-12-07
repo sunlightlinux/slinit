@@ -199,8 +199,11 @@ func bashWords(ws []string) string {
 // The bash scripts do not pass words through compgen -W, which expands
 // each word of its list: a service, session or user name such as
 // $(cmd) or `cmd` would run as the user pressing Tab. Words are matched
-// against $cur as strings and added as they are; names are read a line
-// each, so a name with a space stays one candidate.
+// against $cur as strings; names are read a line each, so a name with
+// a space stays one candidate, and are added shell-quoted (printf %q),
+// so the word inserted on the command line is the name and nothing runs
+// when the line does. compopt -o filenames would quote too, but also
+// append a slash to a name that is a directory in the working directory.
 func (r *resolved) bash() string {
 	var b strings.Builder
 	fn := r.fn()
@@ -210,8 +213,10 @@ func (r *resolved) bash() string {
 		"    for w in \"$@\"; do\n        [[ $w == \"$cur\"* ]] && COMPREPLY+=(\"$w\")\n    done\n    return 0\n}\n\n", fn, fn)
 	kinds := r.kinds()
 	if len(kinds) > 0 {
-		fmt.Fprintf(&b, "# %s_lines adds each line of its input that begins with $cur.\n%s_lines() {\n    local w\n"+
-			"    while IFS= read -r w || [[ -n $w ]]; do\n        [[ -n $w && $w == \"$cur\"* ]] && COMPREPLY+=(\"$w\")\n    done\n    return 0\n}\n\n", fn, fn)
+		fmt.Fprintf(&b, "# %s_lines adds each line of its input that begins with $cur, as typed\n"+
+			"# or shell-quoted, shell-quoted: what is inserted is the name itself.\n%s_lines() {\n    local w q\n"+
+			"    while IFS= read -r w || [[ -n $w ]]; do\n        [[ -n $w ]] || continue\n        printf -v q %%q \"$w\"\n"+
+			"        [[ $w == \"$cur\"* || $q == \"$cur\"* ]] && COMPREPLY+=(\"$q\")\n    done\n    return 0\n}\n\n", fn, fn)
 		fmt.Fprintf(&b, "%s_names() {\n    case \"$1\" in\n", fn)
 		for _, k := range kinds {
 			cmd := svcCmd

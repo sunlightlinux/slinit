@@ -13,7 +13,8 @@ import (
 // A service name slinitctl list prints is offered as it is and never
 // run: the bash script passed the list through compgen -W, which
 // expands each word, so a service named $(cmd) ran cmd as whoever
-// pressed Tab (root, completing against a user's own instance). The
+// pressed Tab (root, completing against a user's own instance), and the
+// name went onto the line unquoted. It is inserted shell-quoted now. The
 // socket path given with --socket-path reaches slinitctl as one word.
 func TestBashOffersServiceNamesAsTheyAre(t *testing.T) {
 	for _, c := range []struct {
@@ -25,6 +26,7 @@ func TestBashOffersServiceNamesAsTheyAre(t *testing.T) {
 		{[]string{"add-dep", "a", "regular", "$("}, []string{"$(touch${IFS}PWNED1)", "$(touch PWNED3)"}, []string{"list"}},
 		{[]string{"--socket-path", "a b", "stop", "*"}, []string{"*"}, []string{"--socket-path", "a b", "list"}},
 		{[]string{"--user", "restart", "a"}, []string{"a b"}, []string{"--user", "list"}},
+		{[]string{"start", `a\ `}, []string{"a b"}, []string{"list"}},
 		{[]string{"shutdown", "re"}, []string{"reboot"}, nil},
 		{[]string{"reboot", "--fi"}, []string{"--firmware-setup"}, nil},
 	} {
@@ -44,11 +46,15 @@ func TestBashOffersServiceNamesAsTheyAre(t *testing.T) {
 		if ents, _ := filepath.Glob(filepath.Join(dir, "PWNED*")); len(ents) > 0 {
 			t.Errorf("%q: completing ran a name: %v", words, ents)
 		}
-		slices.Sort(got)
-		want := slices.Clone(c.want)
-		slices.Sort(want)
-		if !slices.Equal(got, want) {
-			t.Errorf("%q: COMPREPLY %q, want %q", words, got, want)
+		if c.args != nil { // names, from slinitctl list
+			t.Run(strings.Join(c.words, " "), func(t *testing.T) { completion.CheckNameReply(t, dir, got, c.want) })
+		} else {
+			slices.Sort(got)
+			want := slices.Clone(c.want)
+			slices.Sort(want)
+			if !slices.Equal(got, want) {
+				t.Errorf("%q: COMPREPLY %q, want %q", words, got, want)
+			}
 		}
 		b, _ := os.ReadFile(args)
 		var gotArgs []string
