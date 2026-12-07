@@ -2584,6 +2584,22 @@ func resolveServiceDirs(desc *ServiceDescription, scope *ManagerScope) []process
 	return out
 }
 
+// scopeAction is a system action as the instance can take it: a user
+// instance cannot soft-reboot or kexec the machine, so those (new in
+// 4.15.0) are left out there with a warning, as systemd's user manager
+// ignores every action but exit (emergency-action.c). reboot, poweroff
+// and halt are kept as they always were: a user instance ends on them.
+func scopeAction(scope *ManagerScope, name, setting string, a service.SystemAction) service.SystemAction {
+	if !scope.IsUser() || (a != service.ActionSoftReboot && a != service.ActionKexec) {
+		return a
+	}
+	if OnIgnoredSetting != nil {
+		OnIgnoredSetting(name, setting, a.String(), "a user instance cannot soft-reboot or kexec the machine; "+
+			"of the system actions only exit is for it, as in systemd's user manager")
+	}
+	return service.ActionNone
+}
+
 // applyToService applies parsed configuration to the service record.
 func applyToService(svc service.Service, desc *ServiceDescription, scope *ManagerScope) {
 	rec := svc.Record()
@@ -2593,17 +2609,17 @@ func applyToService(svc service.Service, desc *ServiceDescription, scope *Manage
 	rec.SetUsage(desc.Usage)
 	rec.SetRequiredPaths(desc.RequiredFiles, desc.RequiredDirs)
 	rec.SetPredicates(desc.Predicates)
-	rec.SetFailureAction(desc.FailureAction)
-	rec.SetSuccessAction(desc.SuccessAction)
+	rec.SetFailureAction(scopeAction(scope, desc.Name, "failure-action", desc.FailureAction))
+	rec.SetSuccessAction(scopeAction(scope, desc.Name, "success-action", desc.SuccessAction))
 	rec.SetActionExitStatus(true, desc.FailureActionExitStatus)
 	rec.SetActionExitStatus(false, desc.SuccessActionExitStatus)
-	rec.SetStartLimitAction(desc.StartLimitAction)
+	rec.SetStartLimitAction(scopeAction(scope, desc.Name, "start-limit-action", desc.StartLimitAction))
 	rec.SetRebootArgument(desc.RebootArgument)
 	rec.SetRuntimeMax(desc.RuntimeMaxSec)
 	rec.SetRuntimeMaxExtra(desc.RuntimeRandomizedExtra)
 	rec.SetJobTimeout(desc.JobTimeoutSec)
 	rec.SetJobRunningTimeout(desc.JobRunningTimeoutSec)
-	rec.SetJobTimeoutAction(desc.JobTimeoutAction, desc.JobTimeoutRebootArgument)
+	rec.SetJobTimeoutAction(scopeAction(scope, desc.Name, "job-timeout-action", desc.JobTimeoutAction), desc.JobTimeoutRebootArgument)
 	rec.SetOOMPolicy(desc.OOMPolicy)
 	rec.SetPSIMemoryWatch(desc.MemoryPressureWatch, desc.MemoryPressureThreshold)
 	rec.SetPSICPUWatch(desc.CPUPressureWatch, desc.CPUPressureThreshold)

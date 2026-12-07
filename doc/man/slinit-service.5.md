@@ -1408,7 +1408,10 @@ systemd.
 same path as *reboot*: the services are stopped in order, then slinit
 starts itself again on the running kernel, or the kernel loaded with
 **kexec -l** is booted (a plain reboot when none is loaded, as for the
-verb). These and the other values are the orderly forms; systemd's
+verb). A user instance (**slinit -u**) cannot do either: there they
+are left out with a warning when the service loads, as systemd's user
+manager ignores every action but *exit*. These and the other values
+are the orderly forms; systemd's
 *-force* and *-immediate* variants, which skip stopping the services,
 are not values of slinit's, and **slinit-systemd-convert**(8) writes
 the orderly one for them, with a note.

@@ -302,7 +302,9 @@ verified with `git tag -v`.
   `[Service]` section, write a full reboot; it now writes the action, and
   `soft-reboot-force` and `kexec-force` become the orderly action with
   the note `reboot-force` always had, since slinit's actions all stop the
-  services first. No existing value changes meaning.
+  services first. A user instance leaves the two out with a warning at
+  load, as systemd's user manager ignores every action but exit. No
+  existing value changes meaning.
 - **`slinit-systemd-convert` converts an `Accept=yes` socket with its
   template** (since 4.15.0). Given `foo@.service` or `foo.socket` (or
   both) where `foo.socket` has `Accept=yes` and the template is in the
