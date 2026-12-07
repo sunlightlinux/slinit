@@ -706,8 +706,9 @@ verified with `git tag -v`.
   that hides it (it failed already where the path did not exist under
   the mount; where it did, the service got that directory instead). A
   symlink in the base itself (`/var/log` on another disk) is followed as
-  before; `read-only-paths` on or below the directory and
-  `inaccessible-paths` on or above it win as before.
+  before; `read-only-paths` and `bind-read-only-paths` on or below the
+  directory and `inaccessible-paths` on or above it win as before, and
+  a read-only path or bind above it leaves it writable.
 - **`slinit-inhibit --list` escapes control characters** in its table
   (as `\xHH`, tab and newline included): a lock's who and why are the
   taker's, and an escape sequence in them acted on the terminal of

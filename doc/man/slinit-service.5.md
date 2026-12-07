@@ -2097,7 +2097,8 @@ before exec'ing the service. The host filesystem is untouched.
     used to be followed, so a link the service left in its own directory
     could make another path writable at its next start. The mounts
     below such a directory keep the host's flags; a **read-only-paths**
-    entry on the directory or below it, and an **inaccessible-paths**
+    or **bind-read-only-paths** entry on the directory or below it (not
+    one above it: the deeper path wins), and an **inaccessible-paths**
     entry on it or above it, still win, as in systemd; a
     **temporary-filesystem** or **bind-paths** mount above it that hides
     it fails the start. Every

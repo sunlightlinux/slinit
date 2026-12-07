@@ -174,8 +174,11 @@ func applySandbox(s sandboxSpec) error {
 			return err
 		}
 	}
+	// A read-only bind above one of the service's own directories leaves
+	// it writable, the deeper path winning as in systemd; one on the
+	// directory itself or below it makes it (or that part) read-only.
 	for _, entry := range s.bindROPaths {
-		if err := bindPathEntry(entry, true); err != nil {
+		if err := bindPathEntry(entry, true, ownBelow(entry, ownPaths)...); err != nil {
 			return err
 		}
 	}
@@ -423,7 +426,7 @@ func tmpfsOptions(opts string) (uintptr, string) {
 // --bind-ro-path. The parser has already canonicalised both sides; here
 // we only ensure dst exists (creating it as a directory if missing,
 // matching systemd's documented behaviour) and then do the bind.
-func bindPathEntry(entry string, ro bool) error {
+func bindPathEntry(entry string, ro bool, keep ...string) error {
 	src, dst, ok := strings.Cut(entry, ":")
 	if !ok {
 		return fmt.Errorf("bind entry missing ':' delimiter: %q", entry)
@@ -436,7 +439,24 @@ func bindPathEntry(entry string, ro bool) error {
 			return fmt.Errorf("bind mkdir %s: %w", dst, err)
 		}
 	}
-	return bindMount(src, dst, ro)
+	return bindMount(src, dst, ro, keep...)
+}
+
+// ownBelow lists the service's own directories strictly below the
+// destination of a "src:dst" bind entry, resolved as they are.
+func ownBelow(entry string, own []string) []string {
+	_, dst, _ := strings.Cut(entry, ":")
+	real, err := filepath.EvalSymlinks(dst)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, o := range own {
+		if o != real && underAny(o, []string{real}) {
+			out = append(out, o)
+		}
+	}
+	return out
 }
 
 // mountInaccessible over-mounts target with an empty restrictively-
