@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/sunlightlinux/slinit/internal/dirtrust"
 )
 
 // serviceDirStrictFrom is the index, among the components of d.Path,
@@ -48,6 +50,9 @@ func RemoveServiceDir(d ServiceDir) error {
 		nfd, err := unix.Openat(fd, c, flags, 0)
 		if err == unix.ENOENT {
 			return nil
+		}
+		if err != nil && i >= strictFrom && dirtrust.FollowBelowBase(fd, c, i, strictFrom, false) {
+			nfd, err = unix.Openat(fd, c, flags&^unix.O_NOFOLLOW, 0)
 		}
 		if err != nil {
 			var st unix.Stat_t

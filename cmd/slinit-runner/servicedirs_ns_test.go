@@ -80,7 +80,10 @@ ln -s /mnt/elsewhere /mnt/lib/foo/sub
 ln -s /mnt/lib /mnt/liblink`, false) {
 		return
 	}
-	for _, d := range []serviceDir{{"/mnt/lib/foo/sub/x", 2}, {"/mnt/lib/foo/sub", 2}} {
+	// Depth as PID 1 passes it: below the base /mnt/lib. sub is a link
+	// one level below a component of the service's own (foo), and the
+	// leaf of the second.
+	for _, d := range []serviceDir{{"/mnt/lib/foo/sub/x", 3}, {"/mnt/lib/foo/sub", 2}} {
 		_, err := bindServiceDirs([]serviceDir{d})
 		if err == nil || !strings.Contains(err.Error(), "symbolic link") {
 			t.Errorf("%v: %v; want a symbolic link refused", d, err)
@@ -325,5 +328,53 @@ ln -s /mnt/elsewhere /mnt/src/foo`, false) {
 	}
 	if _, err := mountTree("/mnt/elsewhere"); err == nil {
 		t.Error("the bind went to the symlink's target")
+	}
+}
+
+// An admin's link directly in the base (ln -s /data/foo /var/lib/foo),
+// for a directory that is not the leaf, is followed as systemd does:
+// the real directory in the link's target is bound writable under
+// strict. A link deeper down, or as the leaf, stays refused.
+func TestServiceDirAdminLinkInBase(t *testing.T) {
+	needMnt(t)
+	if !inMountNS(t, serviceDirFixture+`
+mkdir -p /mnt/data/foo/bar /mnt/data/foo/sub
+ln -s /mnt/data/foo /mnt/lib/afoo
+ln -s /mnt/elsewhere /mnt/data/foo/link`, false) {
+		return
+	}
+	got, err := bindServiceDirs([]serviceDir{{"/mnt/lib/afoo/bar", 2}})
+	if err != nil {
+		t.Fatalf("admin link in the base: %v", err)
+	}
+	if got[0].real != "/mnt/data/foo/bar" {
+		t.Errorf("resolved to %s", got[0].real)
+	}
+	for _, d := range []serviceDir{{"/mnt/lib/afoo", 1}, {"/mnt/lib/afoo/link/x", 3}} {
+		if _, err := bindServiceDirs([]serviceDir{d}); err == nil || !strings.Contains(err.Error(), "symbolic link") {
+			t.Errorf("%v: %v; want refused", d, err)
+		}
+	}
+	if err := applySandbox(sandboxSpec{
+		protectSystem: "strict",
+		serviceDirs:   []serviceDir{{"/mnt/lib/afoo/bar", 2}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	wantWritable(t, "/mnt/lib/afoo/bar", true)
+	wantWritable(t, "/mnt/data/foo", false)
+}
+
+// The same link in a base others can write is not the admin's: refused.
+func TestServiceDirLinkInUntrustedBaseRefused(t *testing.T) {
+	needMnt(t)
+	if !inMountNS(t, serviceDirFixture+`
+mkdir -p /mnt/data/foo/bar
+ln -s /mnt/data/foo /mnt/lib/afoo
+chmod 0777 /mnt/lib`, false) {
+		return
+	}
+	if _, err := bindServiceDirs([]serviceDir{{"/mnt/lib/afoo/bar", 2}}); err == nil || !strings.Contains(err.Error(), "symbolic link") {
+		t.Errorf("%v; want refused", err)
 	}
 }

@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/sunlightlinux/slinit/internal/dirtrust"
 )
 
 // bytesReader wraps a []byte as an io.Reader for stdin injection.
@@ -1102,7 +1104,11 @@ func openServiceDir(path string, strictFrom int, mode os.FileMode) (int, error) 
 		if err != nil {
 			var st unix.Stat_t
 			if unix.Fstatat(fd, c, &st, unix.AT_SYMLINK_NOFOLLOW) == nil && st.Mode&unix.S_IFMT == unix.S_IFLNK {
-				if last || i >= strictFrom || !onlyTrustedCanWrite(fd) {
+				follow := !last && i < strictFrom && onlyTrustedCanWrite(fd)
+				if i >= strictFrom {
+					follow = dirtrust.FollowBelowBase(fd, c, i, strictFrom, last)
+				}
+				if !follow {
 					unix.Close(fd)
 					return -1, fmt.Errorf("%s is a symbolic link; "+
 						"refusing to chmod/chown its target",
@@ -1124,16 +1130,7 @@ func openServiceDir(path string, strictFrom int, mode os.FileMode) (int, error) 
 // have entries created or replaced only by root or by this process's
 // own user — i.e. whether a symlink found in it was put there by one
 // of them.
-func onlyTrustedCanWrite(dirfd int) bool {
-	var st unix.Stat_t
-	if unix.Fstat(dirfd, &st) != nil {
-		return false
-	}
-	if st.Uid != 0 && st.Uid != uint32(os.Geteuid()) {
-		return false
-	}
-	return st.Mode&0o022 == 0
-}
+func onlyTrustedCanWrite(dirfd int) bool { return dirtrust.OnlyTrustedCanWrite(dirfd) }
 
 // loadAppArmorProfile parses and replaces an AppArmor profile by
 // running `apparmor_parser -r <path>`. The binary normally lives in

@@ -2093,7 +2093,11 @@ before exec'ing the service. The host filesystem is untouched.
     of its own before anything is made read-only, opening it by
     descriptor and following no symbolic link below its root (*/var/lib*
     and the others; a link in the root itself, such as a */var/log* on
-    another disk, is followed): a link there fails the start, where it
+    another disk, is followed), except one root made directly in the
+    root, for a directory that is not the leaf (*/var/lib/foo* ->
+    */data/foo* with **state-directory** = *foo/bar*), as systemd
+    follows it; PID 1 creates and removes them by the same rule: any
+    other link there fails the start, where it
     used to be followed, so a link the service left in its own directory
     could make another path writable at its next start. The mounts
     below such a directory keep the host's flags; a **read-only-paths**

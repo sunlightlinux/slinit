@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/sunlightlinux/slinit/internal/dirtrust"
 )
 
 // serviceDir is a --service-dir entry: one of the directories slinit
@@ -58,8 +60,13 @@ func openBeneath(d serviceDir) (int, string, error) {
 	if err != nil {
 		return -1, "", fmt.Errorf("service directory %s: open %s: %w", d.path, base, err)
 	}
-	for _, c := range comps[len(comps)-d.depth:] {
+	for i, c := range comps[len(comps)-d.depth:] {
 		nfd, err := unix.Openat(fd, c, unix.O_PATH|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+		if err != nil && dirtrust.FollowBelowBase(fd, c, i, 0, i == d.depth-1) {
+			// An admin's link directly in the base: followed, by
+			// descriptor, the rest of the walk below its target.
+			nfd, err = unix.Openat(fd, c, unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+		}
 		if err != nil {
 			var st unix.Stat_t
 			if unix.Fstatat(fd, c, &st, unix.AT_SYMLINK_NOFOLLOW) == nil && st.Mode&unix.S_IFMT == unix.S_IFLNK {

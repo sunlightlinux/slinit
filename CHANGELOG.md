@@ -697,8 +697,9 @@ verified with `git tag -v`.
   slinit-journalctl writes a message, also into a pipe or a file; their
   own line breaks, tabs and printable text, UTF-8 included, are
   unchanged. The converted file itself is written as is.
-- **PID 1 follows no symlink below the base of a service directory when
-  it creates, chmods, chowns or removes one.** Creating them followed a
+- **PID 1 follows no symlink below the base of a service directory,
+  except a root-made link directly in the base for a directory that is
+  not the leaf, when it creates, chmods, chowns or removes one.** Creating them followed a
   symlink in any directory only root could write, which a root service's
   own `/var/lib/foo` is, or a root-owned parent several services share:
   with `sub -> /var/cache/victim` there, `state-directory = foo/sub/x`
@@ -716,12 +717,17 @@ verified with `git tag -v`.
   `O_NOFOLLOW`, and removal walks the tree by descriptor
   (`unlinkat` relative to the opened parent), never crossing a symlink;
   a symlink inside the tree is removed as a link, as before. A symlink
-  in the base itself (`/var/log` on another disk) is still followed.
-  Compat: a service directory with a symlink below its base now fails
-  the start, and its removal fails with an error naming the link,
-  whoever owns the directory holding it.
+  in the base itself (`/var/log` on another disk) is still followed,
+  and so is one root made directly in the base, for a directory that is
+  not the leaf (`ln -s /data/foo /var/lib/foo` with `state-directory =
+  foo/bar`), as systemd follows it, provided only root can write the
+  base: the directory is then made, and removed, in the link's target.
+  Compat: any other symlink below the base of a service directory now
+  fails the start, and its removal fails with an error naming the link;
+  the leaf itself as a link stays refused, as since 3.10.0.
 - **slinit-runner follows no symlink in a service's own directory when
-  protect-system keeps it writable.** The runtime-, state-, cache- and
+  protect-system keeps it writable, except a root-made link directly in
+  the base for a directory that is not the leaf.** The runtime-, state-, cache- and
   logs-directory were passed to the runner as read-write paths and bound
   by path, so a symlink below the base was followed: PID 1 follows one
   in a directory only root can write, which a root service's own
@@ -735,8 +741,10 @@ verified with `git tag -v`.
   through its descriptor, before anything is made read-only, so
   protect-system and protect-home pass over it and the mounts below it
   keep the host's flags, as systemd binds them. Where systemd binds the
-  directory by path, slinit is stricter. Compat: under protect-system, a
-  symlink below the base of a service directory fails the start
+  directory by path, slinit is stricter. A root-made link directly in a
+  base only root can write, for a directory that is not the leaf, is
+  followed by the same rule as in PID 1. Compat: under protect-system,
+  any other symlink below the base of a service directory fails the start
   (`slinit-runner: service directory /var/lib/foo/sub/x: sub is a
   symbolic link, in the service's own part of the path`). Under a
   `temporary-filesystem` or `bind-paths` mount above a service
