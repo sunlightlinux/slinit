@@ -82,3 +82,40 @@ func TestOpenFileForHardlink(t *testing.T) {
 	}
 	unix.Close(fd)
 }
+
+// With fs.protected_hardlinks off, a hard-linked file is refused in any
+// directory a user other than root (or self) can write: their own, or
+// one root owns that is group- or other-writable (root:foo 0770, a
+// sticky 1777 like /tmp). In one only root can write (0755), an
+// administrator's own hard link opens. self = the test's euid stands
+// for root, so the test user's directories stand for root's.
+func TestOpenFileForHardlinkWritableDir(t *testing.T) {
+	old := HardlinksProtected
+	defer func() { HardlinksProtected = old }()
+	HardlinksProtected = func() bool { return false }
+	self := uint32(os.Geteuid())
+	for _, c := range []struct {
+		mode os.FileMode
+		ok   bool
+	}{{0o755, true}, {0o770, false}, {0o775, false}, {0o757, false}, {os.ModeSticky | 0o777, false}} {
+		dir := filepath.Join(t.TempDir(), "d")
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		f := filepath.Join(dir, "out.log")
+		os.WriteFile(f, nil, 0o600)
+		if err := os.Link(f, filepath.Join(t.TempDir(), "other")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(dir, c.mode); err != nil {
+			t.Fatal(err)
+		}
+		fd, err := OpenFileFor(f, unix.O_WRONLY|unix.O_APPEND, 0, self)
+		if err == nil {
+			unix.Close(fd)
+		}
+		if (err == nil) != c.ok {
+			t.Errorf("directory mode %v: err = %v, want ok = %v", c.mode, err, c.ok)
+		}
+	}
+}
