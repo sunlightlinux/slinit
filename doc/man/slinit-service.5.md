@@ -3898,7 +3898,10 @@ a second service naming a path another one watched got no watch).
     default, makes none. A
     **start-on-path-exists** path is never made, and a directory that is
     there keeps its mode. A path that cannot be made is logged and the
-    others are still made. **slinitctl show** reports it as
+    others are still made. A symbolic link on the path owned by a user
+    other than root (or a user instance's own user), or one pointing out
+    of such a user's directory, is not followed: that path is not made
+    and the failure is logged. **slinitctl show** reports it as
     *MakeDirectory* and *DirectoryMode*.
 
 ## HEALTH CHECKS

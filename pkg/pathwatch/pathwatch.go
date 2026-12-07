@@ -32,6 +32,8 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/sunlightlinux/slinit/internal/safepath"
 )
 
 // Trigger selects the filesystem condition that activates the service.
@@ -85,16 +87,16 @@ type Spec struct {
 // bit and drops setuid and setgid on mkdir. A path that cannot be made is
 // reported and the rest still are.
 func MakeDirectories(specs []Spec, unixMode uint32) []error {
-	mode := os.FileMode(unixMode & 0o777)
-	if unixMode&0o1000 != 0 {
-		mode |= os.ModeSticky // Go has its own bits for these, not the Unix ones
-	}
+	perm := unixMode & 0o1777 // mkdirat(2) takes the sticky bit as is
 	var errs []error
 	for _, s := range specs {
 		if s.Trigger == TriggerExists {
 			continue
 		}
-		if err := os.MkdirAll(s.Path, mode); err != nil {
+		// Made one component at a time under safepath's rule: a
+		// symlink a service's user planted on the path does not have
+		// root make directories in its target.
+		if err := safepath.MkdirAllFor(s.Path, perm, mkdirSelf()); err != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -1086,3 +1088,7 @@ func dirIsEmpty(dir string) (bool, error) {
 	}
 	return len(names) == 0, nil
 }
+
+// mkdirSelf is the uid, besides root, whose symlinks MakeDirectories
+// follows (safepath's rule): the process's own. Tests set it to 0.
+var mkdirSelf = func() uint32 { return uint32(os.Geteuid()) }

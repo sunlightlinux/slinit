@@ -215,7 +215,10 @@ verified with `git tag -v`.
   `start-on-path-changed`, `-modified` and `start-on-directory-not-empty`
   path is now created, parents included, before it is watched, with the
   mode (`yes` is 0755, as systemd's default); `start-on-path-exists`
-  paths are left alone, as in `path_spec_mkdir`.
+  paths are left alone, as in `path_spec_mkdir`. Directories are made
+  one component at a time under `internal/safepath`'s rule, so a
+  symlink a service's user planted on the path does not have root make
+  directories in its target.
 
 - **`env-file` can name several files, and the converter carries every
   `EnvironmentFile=`.** A service read one env-file, and a second
