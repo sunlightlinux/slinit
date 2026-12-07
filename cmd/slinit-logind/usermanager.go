@@ -201,6 +201,13 @@ func (m *manager) startUserManagerAs(uid uint32, name string, linger bool) {
 			case <-quit:
 				return
 			}
+			// select picks at random when both are ready: a slot freed
+			// after close must not start anything.
+			select {
+			case <-quit:
+				return
+			default:
+			}
 		}
 		l := um.userLock(uid)
 		l.Lock()
