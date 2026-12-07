@@ -38,12 +38,73 @@ func lockedForGID(st *unix.Stat_t, gid uint32) bool {
 // take over when its directory is re-owned.
 type UIDRange struct{ Min, Max uint32 }
 
-func (r UIDRange) has(uid uint32) bool { return uid >= r.Min && uid <= r.Max }
+// has never counts root: a range that reaches down to 0 does not make
+// root's files the service's.
+func (r UIDRange) has(uid uint32) bool { return uid != 0 && uid >= r.Min && uid <= r.Max }
+
+// reownPrevXattr records, on a directory closed for a walk, the owner
+// it had before: a walk that does not finish must be resumed with the
+// same previous owner, or the files of a non-pool one (a static run-as
+// service turned dynamic) would be left out for good. trusted.* only
+// root can set or read. A variable for the tests, which run in a user
+// namespace where trusted.* is refused.
+var reownPrevXattr = "trusted.slinit.reown-prev"
+
+// reownServiceDir re-owns the tree of the directory open at fd, whose
+// stat is st, for a start as uid:gid.
+//
+// The directory is closed for the walk (root:root 0700): the old UID
+// makes no new lookup in it, and a walk that does not finish leaves it
+// so, which is not the stop marker (root:<gid>), and the next start
+// walks again. Its previous owner goes with it: none to keep when it
+// was root or a pool UID (the pool rule takes their files anyway);
+// otherwise in reownPrevXattr, read back here when the walk resumes.
+// Where the file system takes no such attribute, the directory is not
+// closed but left with that owner until the walk ends, as systemd
+// does, so an interrupted walk resumes from the same owner; that owner
+// is an account the administrator gave the directory, not a recycled
+// UID.
+func reownServiceDir(fd int, path string, st *unix.Stat_t, uid, gid uint32, pool UIDRange) error {
+	prev := st.Uid
+	if prev == 0 {
+		buf := make([]byte, 16)
+		if n, err := unix.Fgetxattr(fd, reownPrevXattr, buf); err == nil {
+			if v, err := strconv.ParseUint(string(buf[:n]), 10, 32); err == nil {
+				prev = uint32(v)
+			}
+		}
+	}
+	keepPrev := prev != 0 && !pool.has(prev)
+	closeIt := true
+	if keepPrev && st.Uid != 0 {
+		if unix.Fsetxattr(fd, reownPrevXattr, []byte(strconv.FormatUint(uint64(prev), 10)), 0) != nil {
+			closeIt = false
+		}
+	}
+	if closeIt {
+		if err := unix.Fchown(fd, 0, 0); err != nil {
+			return fmt.Errorf("%s: chown: %w", path, err)
+		}
+		if err := unix.Fchmod(fd, 0o700); err != nil {
+			return fmt.Errorf("%s: chmod: %w", path, err)
+		}
+	}
+	if err := reownTree(fd, path, prev, uid, gid, pool); err != nil {
+		return err
+	}
+	if err := unix.Fremovexattr(fd, reownPrevXattr); err != nil && err != unix.ENODATA &&
+		err != unix.EOPNOTSUPP && err != unix.EPERM {
+		return fmt.Errorf("%s: remove %s: %w", path, reownPrevXattr, err)
+	}
+	return nil
+}
 
 // maxReownDepth bounds how deep reownTree descends. Each level holds one
-// descriptor in PID 1; a tree deeper than this (far beyond what a
-// PATH_MAX-long path allows with ordinary names) fails the start rather
-// than run PID 1 out of descriptors.
+// descriptor in PID 1, and a tree deeper than this fails the start
+// rather than run PID 1 out of descriptors. It is a bound on
+// descriptors, not on paths: with one-letter names 512 levels make a
+// path of about 1 KB, well within PATH_MAX, so a legitimate tree could
+// in principle reach it.
 const maxReownDepth = 512
 
 // reownBatch is how many names reownTree reads from a directory at a
@@ -145,7 +206,7 @@ func (w *reownWalk) entry(dirfd int, name, path string, depth int) error {
 	if st.Mode&unix.S_IFMT == unix.S_IFDIR {
 		if depth > maxReownDepth {
 			unix.Close(pfd)
-			return fmt.Errorf("%s: more than %d levels deep; not re-owned", path, maxReownDepth)
+			return fmt.Errorf("more than %d levels deep; not re-owned", maxReownDepth)
 		}
 		dfd, err := unix.Openat(pfd, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 		unix.Close(pfd) // one descriptor per level: the directory's own
