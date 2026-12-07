@@ -145,19 +145,27 @@ func serviceDirVisible(d boundServiceDir) bool {
 	return unix.Fstat(fd, &st) == nil && st.Dev == d.dev && st.Ino == d.ino
 }
 
-// rebindHiddenServiceDirs binds each service directory that a mount made
-// since hides (a temporary-filesystem or bind-paths mount above it) again
-// inside that mount, as systemd mounts the directory on top of them:
-// the directory is the one opened at the start (fd), and the mount point
-// is made by walking its resolved path from / one component at a time,
-// O_NOFOLLOW, creating what is missing, so nothing in what covers it
-// can redirect the bind.
-func rebindHiddenServiceDirs(own []boundServiceDir) error {
+// rebindHiddenServiceDirs binds each service directory that a covering
+// mount made since hides (covers: the temporary-filesystem and
+// bind-paths destinations; one strictly above it) again inside that
+// mount, as systemd mounts the directory on top of them. The directory
+// is the one opened at the start (fd); the mount point is the configured
+// path's part below the covering mount, walked from that mount's root
+// one component at a time, O_NOFOLLOW, creating what is missing, so
+// nothing in what covers it can redirect the bind. A directory hidden
+// otherwise (removed from outside since it was opened) is left to
+// checkServiceDirVisible, which refuses it; a mount on its exact path is
+// the admin's and wins.
+func rebindHiddenServiceDirs(own []boundServiceDir, covers []string) error {
 	for _, d := range own {
 		if serviceDirVisible(d) {
 			continue
 		}
-		mp, err := makeMountPoint(d.real)
+		root, rel, ok := coveringMount(d, covers)
+		if !ok {
+			continue
+		}
+		mp, err := makeMountPoint(root, rel)
 		if err != nil {
 			return fmt.Errorf("service directory %s: hidden by a mount above it, and no mount point there: %w", d.path, err)
 		}
@@ -172,14 +180,43 @@ func rebindHiddenServiceDirs(own []boundServiceDir) error {
 	return nil
 }
 
-// makeMountPoint opens the directory at path, a resolved absolute path,
-// creating the components that are missing (0755), following no symlink.
-func makeMountPoint(path string) (int, error) {
-	fd, err := unix.Open("/", unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+// coveringMount is the deepest of covers strictly above d, and d's path
+// below it: the configured path where it is under the cover as written,
+// else the path resolved at the start (a symlink in the base), never one
+// read back as " (deleted)".
+func coveringMount(d boundServiceDir, covers []string) (root, rel string, ok bool) {
+	for _, c := range covers {
+		c = filepath.Clean(c)
+		var r string
+		if under(d.path, c) {
+			r, _ = filepath.Rel(c, d.path)
+		} else if rc, err := filepath.EvalSymlinks(c); err == nil && under(d.real, rc) &&
+			!strings.HasSuffix(d.real, " (deleted)") {
+			r, _ = filepath.Rel(rc, d.real)
+		} else {
+			continue
+		}
+		if !ok || len(c) > len(root) {
+			root, rel, ok = c, r, true
+		}
+	}
+	return root, rel, ok
+}
+
+// under reports whether p is strictly below dir.
+func under(p, dir string) bool {
+	return dir != p && strings.HasPrefix(p, strings.TrimSuffix(dir, "/")+"/")
+}
+
+// makeMountPoint opens the directory rel below root (opened as given:
+// the covering mount's path, the admin's), creating the components that
+// are missing (0755), following no symlink below root.
+func makeMountPoint(root, rel string) (int, error) {
+	fd, err := unix.Open(root, unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return -1, err
 	}
-	for _, c := range strings.Split(strings.Trim(path, "/"), "/") {
+	for _, c := range strings.Split(rel, "/") {
 		nfd, err := unix.Openat(fd, c, unix.O_PATH|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 		if err == unix.ENOENT {
 			if err = unix.Mkdirat(fd, c, 0o755); err == nil || err == unix.EEXIST {
