@@ -1483,25 +1483,47 @@ func (s *ProcessService) openOneSocket(path string) (*os.File, error) {
 		return fd, nil
 	}
 
-	// Unix domain socket
-	info, err := os.Stat(path)
+	// Unix domain socket. Its directory is resolved, and the stale socket
+	// removed relative to it, under safepath's rule (as a log file's): a
+	// symlink the service's user planted on the path does not have root
+	// remove and replace a socket of the same name elsewhere (another
+	// daemon's).
+	dfd, base, err := safepath.OpenParentFor(path, pathSelf())
+	if err != nil {
+		return nil, fmt.Errorf("socket directory: %w", err)
+	}
+	defer unix.Close(dfd)
+	var st unix.Stat_t
+	err = unix.Fstatat(dfd, base, &st, unix.AT_SYMLINK_NOFOLLOW)
+	if err == nil && st.Mode&unix.S_IFMT == unix.S_IFLNK {
+		// A link at the name itself was replaced, as a stat through it
+		// found a socket; it is removed, not followed.
+		err = unix.Fstatat(dfd, base, &st, 0)
+	}
 	if err == nil {
-		if info.Mode()&os.ModeSocket == 0 {
+		if st.Mode&unix.S_IFMT != unix.S_IFSOCK {
 			return nil, fmt.Errorf("file exists and is not a socket: %s", path)
 		}
-	} else if !os.IsNotExist(err) {
-		return nil, fmt.Errorf("stat: %w", err)
+	} else if err != unix.ENOENT {
+		return nil, fmt.Errorf("stat: %w", &os.PathError{Op: "stat", Path: path, Err: err})
 	}
+	unix.Unlinkat(dfd, base, 0) // remove stale socket
 
-	os.Remove(path) // remove stale socket
-
+	// bind(2) has no *at form, so it binds at path as named (and
+	// getsockname, which sd_is_socket_unix compares, reports it);
+	// recordSocketFileAt then checks the socket is in the directory
+	// resolved here, which fails the start if a directory on the path
+	// was swapped for a link in between.
 	addr := &net.UnixAddr{Name: path, Net: "unix"}
 	unixListener, err := net.ListenUnix("unix", addr)
 	if err != nil {
 		return nil, fmt.Errorf("unix listen: %w", err)
 	}
 	unixListener.SetUnlinkOnClose(false)
-	s.recordSocketFile(path)
+	if err := s.recordSocketFileAt(dfd, base, path); err != nil {
+		unixListener.Close()
+		return nil, err
+	}
 
 	fd, err := unixListener.File()
 	if err != nil {
@@ -1519,7 +1541,7 @@ func (s *ProcessService) openOneSocket(path string) (*os.File, error) {
 		if gid < 0 {
 			gid = -1
 		}
-		if err := setSocketFileAttrs(path, s.socketPerms, uid, gid); err != nil {
+		if err := setSocketFileAttrsAt(dfd, base, path, s.socketPerms, uid, gid); err != nil {
 			fd.Close()
 			return nil, err
 		}
@@ -1528,8 +1550,8 @@ func (s *ProcessService) openOneSocket(path string) (*os.File, error) {
 	return fd, nil
 }
 
-// setSocketFileAttrs applies socket-permissions and socket-uid/gid to the
-// socket file just bound at path, without following a symlink.
+// setSocketFileAttrsAt applies socket-permissions and socket-uid/gid to the
+// socket file just bound as base in the directory open at dfd (path), without following a symlink.
 //
 // By path, a chmod/chown between bind and here followed whatever stood at
 // path by then, and the socket's directory is often one the service user
@@ -1539,8 +1561,8 @@ func (s *ProcessService) openOneSocket(path string) (*os.File, error) {
 // and owner then go through that descriptor. A socket cannot be opened
 // for real, so the mode goes through fchmodat2(AT_EMPTY_PATH) where the
 // kernel has it (6.6+) and /proc/self/fd otherwise, as systemd does.
-func setSocketFileAttrs(path string, perms, uid, gid int) error {
-	pfd, err := unix.Open(path, unix.O_PATH|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+func setSocketFileAttrsAt(dfd int, base, path string, perms, uid, gid int) error {
+	pfd, err := unix.Openat(dfd, base, unix.O_PATH|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return fmt.Errorf("socket %s: %w", path, err)
 	}
