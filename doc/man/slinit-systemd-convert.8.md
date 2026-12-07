@@ -84,7 +84,13 @@ prefix that does not exist when the unit is converted is left out, as
 systemd would ignore it. What these cannot express is left out with a
 warning: a **+** path (relative to **RootDirectory**), a specifier such
 as **%h**, a **norbind** bind and the **noexec** option of a temporary
-file system.
+file system. **DynamicUser=yes** becomes **dynamic-user** = *yes* with
+the sandbox systemd forces on such a service: **remove-ipc**,
+**restrict-suidsgid**, **no-new-privs**, **private-tmp**,
+**protect-home** = *read-only* unless the unit sets it, and, since
+4.15.0, **protect-system** = *strict*, which leaves the service's own
+runtime, state, cache and logs directories writable (before, it was
+left out with a warning).
 
 Confinement slinit cannot express makes the conversion fail, and a unit
 loaded directly fail to load, rather than run less confined than the

@@ -2603,6 +2603,7 @@ func resolveServiceDirs(desc *ServiceDescription, scope *ManagerScope) []process
 		for _, n := range names {
 			out = append(out, process.ServiceDir{
 				Path:     filepath.Join(base, n),
+				Base:     base,
 				Mode:     m,
 				Volatile: volatile,
 				Kind:     kind,

@@ -232,12 +232,14 @@ func TestWrapWithRunnerSandboxExpansion(t *testing.T) {
 }
 
 // Under protect-system the service's runtime, state, cache and logs
-// directories are punched writable; its configuration directory is not,
-// and without protect-system nothing is added.
+// directories are punched writable, as --service-dir with the number of
+// components below the base, where the runner follows no symlink; its
+// configuration directory is not, and without protect-system nothing is
+// added. Without a base only the leaf counts.
 func TestServiceDirsWritableUnderProtectSystem(t *testing.T) {
 	dirs := []ServiceDir{
-		{Path: "/run/svc", Kind: "runtime"}, {Path: "/var/lib/svc", Kind: "state"},
-		{Path: "/var/log/svc", Kind: "logs"}, {Path: "/etc/svc", Kind: "configuration"},
+		{Path: "/run/svc", Base: "/run", Kind: "runtime"}, {Path: "/var/lib/svc/data", Base: "/var/lib", Kind: "state"},
+		{Path: "/var/log/svc", Kind: "logs"}, {Path: "/etc/svc", Base: "/etc", Kind: "configuration"},
 	}
 	has := func(args []string, want string) bool {
 		for _, a := range args {
@@ -248,16 +250,23 @@ func TestServiceDirsWritableUnderProtectSystem(t *testing.T) {
 		return false
 	}
 	args := wrapWithRunner(ExecParams{Command: []string{"/x"}, RunnerPath: "/r", ProtectSystem: "strict", ServiceDirs: dirs})
-	for _, d := range dirs[:3] {
-		if !has(args, "--read-write-path="+d.Path) {
-			t.Errorf("%s not writable: %v", d.Path, args)
+	for _, want := range []string{"--service-dir=1:/run/svc", "--service-dir=2:/var/lib/svc/data", "--service-dir=1:/var/log/svc"} {
+		if !has(args, want) {
+			t.Errorf("no %s: %v", want, args)
 		}
 	}
-	if has(args, "--read-write-path=/etc/svc") {
-		t.Error("the configuration directory was made writable")
+	for _, a := range args {
+		if strings.Contains(a, "/etc/svc") {
+			t.Errorf("the configuration directory was made writable: %s", a)
+		}
+		if strings.HasPrefix(a, "--read-write-path=") {
+			t.Errorf("a service directory passed as a read-write path: %s", a)
+		}
 	}
-	if has(wrapWithRunner(ExecParams{Command: []string{"/x"}, RunnerPath: "/r", ServiceDirs: dirs}), "--read-write-path=/var/lib/svc") {
-		t.Error("a read-write path was added without protect-system")
+	for _, a := range wrapWithRunner(ExecParams{Command: []string{"/x"}, RunnerPath: "/r", ServiceDirs: dirs}) {
+		if strings.HasPrefix(a, "--service-dir") {
+			t.Errorf("%s added without protect-system", a)
+		}
 	}
 }
 

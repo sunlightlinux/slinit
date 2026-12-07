@@ -1,6 +1,7 @@
 package config
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -135,6 +136,10 @@ configuration-directory = cfg
 		}
 		if d.Mode != 0o755 {
 			t.Errorf("%s mode=%o want 0755", d.Path, d.Mode)
+		}
+		// The runner follows no symlink below the base.
+		if d.Base != filepath.Dir(d.Path) {
+			t.Errorf("%s base=%q", d.Path, d.Base)
 		}
 	}
 }

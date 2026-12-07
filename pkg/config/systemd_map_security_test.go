@@ -297,14 +297,22 @@ func TestSystemdSecDirectoryModes(t *testing.T) {
 }
 
 // DynamicUser= brings the sandbox systemd forces on such a service,
-// but for ProtectSystem=strict, which slinit cannot give without
-// breaking the service's own directories.
+// ProtectSystem=strict included: protect-system = strict leaves the
+// service's own directories writable, as systemd's does. It used to be
+// left out with a WARN saying it did not.
 func TestSystemdSecDynamicUser(t *testing.T) {
 	runSecCases(t, []secCase{
 		{name: "yes", service: "DynamicUser=yes\n",
 			want: []string{"dynamic-user = yes", "remove-ipc = yes", "restrict-suidsgid = yes", "private-tmp = yes",
-				"protect-home = read-only", "options = no-new-privs"},
-			absent: []string{"protect-system"}, warn: "ProtectSystem=strict"},
+				"protect-home = read-only", "options = no-new-privs", "protect-system = strict"},
+			note: "protect-system = strict"},
+		// Forced over a weaker level, before, after or in a drop-in,
+		// as unit_patch_contexts sets it whatever the unit says.
+		{name: "system forced", service: "ProtectSystem=full\nDynamicUser=yes\nProtectSystem=no\n",
+			dropin: "ProtectSystem=yes\n",
+			want:   []string{"protect-system = strict"}, absent: []string{"protect-system = full", "protect-system = yes"}},
+		{name: "with a state directory", service: "DynamicUser=yes\nStateDirectory=foo\n",
+			want: []string{"protect-system = strict", "state-directory = foo"}},
 		// Forced over what came before, as unit_patch_contexts does.
 		{name: "forced", service: "PrivateTmp=no\nRestrictSUIDSGID=no\nDynamicUser=yes\n",
 			want:   []string{"private-tmp = yes", "restrict-suidsgid = yes"},
@@ -314,7 +322,8 @@ func TestSystemdSecDynamicUser(t *testing.T) {
 			want: []string{"protect-home = tmpfs"}, absent: []string{"protect-home = read-only"}},
 		{name: "no", service: "DynamicUser=no\n", absent: []string{"dynamic-user", "remove-ipc"}, quiet: true},
 		{name: "chroot", service: "RootDirectory=/srv/jail\nDynamicUser=yes\n",
-			want: []string{"dynamic-user = yes"}, absent: []string{"private-tmp", "protect-home"}, warn: "cannot combine chroot"},
+			want: []string{"dynamic-user = yes"}, absent: []string{"private-tmp", "protect-home", "protect-system"},
+			warn: "cannot combine chroot"},
 		{name: "invalid", service: "DynamicUser=sometimes\n", refused: "DynamicUser=sometimes confines the service"},
 		{name: "remove-ipc kept", service: "DynamicUser=yes\nRemoveIPC=no\n", want: []string{"remove-ipc = yes"}},
 		// Forced over the lines after it too, and those of a drop-in:
@@ -346,8 +355,12 @@ func TestSystemdSecDynamicUser(t *testing.T) {
 		{name: "empty ignored", service: "DynamicUser=yes\nDynamicUser=\n", want: []string{"dynamic-user = yes"}},
 	})
 	d := secLoad(t, "DynamicUser=yes\nPrivateTmp=no\nNoNewPrivileges=no\nRestrictSUIDSGID=no\n")
-	if !d.DynamicUser || !d.RemoveIPC || !d.RestrictSUIDSGID || !d.PrivateTmp || !d.NoNewPrivs || d.ProtectHome != "read-only" {
+	if !d.DynamicUser || !d.RemoveIPC || !d.RestrictSUIDSGID || !d.PrivateTmp || !d.NoNewPrivs || d.ProtectHome != "read-only" ||
+		d.ProtectSystem != "strict" {
 		t.Errorf("loaded %+v", d)
+	}
+	if _, warns, _, _ := secConvertIn(t, "DynamicUser=yes\nStateDirectory=foo\n", ""); secWarned(warns, "WARN", "") {
+		t.Errorf("a WARN for DynamicUser=yes: %+v", warns)
 	}
 }
 

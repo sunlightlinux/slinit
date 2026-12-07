@@ -1337,6 +1337,18 @@ func sandboxActive(p ExecParams) bool {
 		len(p.TemporaryFileSystem) > 0
 }
 
+// serviceDirArg is a --service-dir value: the number of components of
+// the path that lie below its base, a colon, and the path. Without a
+// base (or one the path is not under) only the leaf counts as the
+// service's.
+func serviceDirArg(d ServiceDir) string {
+	depth := 1
+	if rel, err := filepath.Rel(d.Base, d.Path); d.Base != "" && err == nil && rel != "." && !strings.HasPrefix(rel, "..") {
+		depth = len(strings.Split(rel, "/"))
+	}
+	return strconv.Itoa(depth) + ":" + d.Path
+}
+
 // hasRlimit reports whether limits sets resource.
 func hasRlimit(limits []Rlimit, resource int) bool {
 	for _, rl := range limits {
@@ -1415,11 +1427,13 @@ func wrapWithRunner(p ExecParams) []string {
 	// as systemd keeps them: runtime, state, cache and logs, not
 	// configuration. Without this a state-directory under
 	// protect-system=strict was read-only, and a runtime-directory
-	// worked only because all of /run was left writable.
+	// worked only because all of /run was left writable. Not as
+	// read-write-paths: the part below the base is the service's own,
+	// where the runner must follow no symlink the service left there.
 	if p.ProtectSystem != "" {
 		for _, d := range p.ServiceDirs {
 			if d.Kind != "configuration" {
-				args = append(args, "--read-write-path="+d.Path)
+				args = append(args, "--service-dir="+serviceDirArg(d))
 			}
 		}
 	}

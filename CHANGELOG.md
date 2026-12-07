@@ -496,6 +496,23 @@ verified with `git tag -v`.
   time.
 
 ### Changed
+- **slinit-systemd-convert applies `protect-system = strict` for
+  `DynamicUser=yes`**, forced over the unit's own `ProtectSystem=` as
+  systemd's `unit_patch_contexts` forces it, with the rest of the
+  sandbox `DynamicUser=` implies (`remove-ipc`, `restrict-suidsgid`,
+  no-new-privs, `private-tmp`, `protect-home = read-only`), which it
+  already applied. It was left out with a WARN saying `protect-system =
+  strict` would leave the service no write access to its state-, cache-
+  and logs-directory; that has not been so since 4.6.0, which made them
+  writable under every level, so the WARN was wrong, and wrong twice
+  over for a unit that sets `ProtectSystem=strict` itself (chrony-wait,
+  cockpit), which got the line and the WARN. Not with `RootDirectory=`,
+  where slinit refuses the sandbox; the WARN there now names it.
+  Compat: a converted or directly loaded `DynamicUser=yes` unit now runs
+  with `/` read-only but for its own runtime, state, cache and logs
+  directories, its `ReadWritePaths=` and the API file systems, as under
+  systemd; one that wrote anywhere else its transient UID could (a
+  world-writable directory outside `/tmp`) now gets `EROFS` there.
 - **`slinit-inhibit --list` sorts its rows** by uid, then who, what and
   why, as `systemd-inhibit` sorts them; it printed them in the order
   logind sent them. The columns, the count, `--json`'s keys and the
@@ -643,6 +660,31 @@ verified with `git tag -v`.
   slinit-journalctl writes a message, also into a pipe or a file; their
   own line breaks, tabs and printable text, UTF-8 included, are
   unchanged. The converted file itself is written as is.
+- **slinit-runner follows no symlink in a service's own directory when
+  protect-system keeps it writable.** The runtime-, state-, cache- and
+  logs-directory were passed to the runner as read-write paths and bound
+  by path, so a symlink below the base was followed: PID 1 follows one
+  in a directory only root can write, which a root service's own
+  `/var/lib/foo` is, and with `state-directory = foo/sub/x` a `sub` the
+  service had pointed at `/etc` made `/etc/x` writable under
+  `protect-system = strict` at its next start (a non-root service's
+  link was already refused). A link swapped in between PID 1's check and
+  the runner's bind was followed for any user. The runner now gets them
+  as `--service-dir`, opens each component below the base
+  (`/var/lib`...) with `O_NOFOLLOW` and binds the directory onto itself
+  through its descriptor, before anything is made read-only, so
+  protect-system and protect-home pass over it and the mounts below it
+  keep the host's flags, as systemd binds them. Where systemd binds the
+  directory by path, slinit is stricter. Compat: under protect-system, a
+  symlink below the base of a service directory fails the start
+  (`slinit-runner: service directory /var/lib/foo/sub/x: sub is a
+  symbolic link, in the service's own part of the path`), and so does a
+  `temporary-filesystem` or `bind-paths` mount above a service directory
+  that hides it (it failed already where the path did not exist under
+  the mount; where it did, the service got that directory instead). A
+  symlink in the base itself (`/var/log` on another disk) is followed as
+  before; `read-only-paths` on or below the directory and
+  `inaccessible-paths` on or above it win as before.
 - **`slinit-inhibit --list` escapes control characters** in its table
   (as `\xHH`, tab and newline included): a lock's who and why are the
   taker's, and an escape sequence in them acted on the terminal of

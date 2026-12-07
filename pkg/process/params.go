@@ -67,7 +67,12 @@ func (e *ExecError) Error() string {
 // with its base (/run, /var/lib, /var/cache, /var/log, /etc). Volatile
 // marks a RuntimeDirectory, removed when the service stops.
 type ServiceDir struct {
-	Path     string
+	Path string
+	// Base is the directory the setting's names are relative to (/var/lib
+	// for a state-directory): what lies above it is the system's, what
+	// lies below it is the service's own, where slinit-runner follows no
+	// symlink.
+	Base     string
 	Mode     os.FileMode
 	Volatile bool
 	// Kind is the setting it came from: runtime, state, cache, logs or

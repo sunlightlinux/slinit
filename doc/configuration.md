@@ -414,7 +414,7 @@ installed for any service that uses these directives.
 | Directive | Value | Description |
 |---|---|---|
 | `private-tmp` | bool | Private tmpfs on `/tmp` and `/var/tmp` |
-| `protect-system` | `no` \| `yes` \| `full` \| `strict` | Mount `/usr`, `/boot`, `/efi` (and more at higher levels) read-only |
+| `protect-system` | `no` \| `yes` \| `full` \| `strict` | Mount `/usr`, `/boot`, `/efi` (and more at higher levels) read-only; the service's own runtime-, state-, cache- and logs-directory stay writable |
 | `protect-home` | `no` \| `yes` \| `read-only` \| `tmpfs` | Restrict `/home`, `/root`, `/run/user` |
 | `read-only-paths` | path… | Bind read-only |
 | `read-write-paths` | path… | Bind read-write; punches holes through `protect-system` |

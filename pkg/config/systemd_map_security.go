@@ -616,11 +616,8 @@ func secFinish(cfg *SystemdConfig) []SystemdWarning {
 // slinit's dynamic-user is the UID alone, so the rest is spelled out,
 // forced over whatever the unit's own lines say, before or after
 // DynamicUser=, as unit_patch_contexts runs after the whole unit is read.
-//
-// ProtectSystem=strict is not: slinit's protect-system = strict leaves
-// the service no write access to its own state-, cache- and
-// logs-directory, which systemd keeps writable, so it would break most
-// such services. Said with a WARN instead.
+// protect-system = strict keeps the service's own runtime-, state-,
+// cache- and logs-directory writable, as systemd does.
 func secFinishDynamicUser(cfg *SystemdConfig, s *secState) []SystemdWarning {
 	warns := s.dyn.settle(cfg)
 	if !s.dyn.on {
@@ -631,23 +628,23 @@ func secFinishDynamicUser(cfg *SystemdConfig, s *secState) []SystemdWarning {
 	secForce(cfg, "restrict-suidsgid", "yes")
 	cfg.noNewPrivs = true
 	warns = append(warns, SystemdWarning{"NOTE", "DynamicUser=yes -> dynamic-user = yes, with remove-ipc, restrict-suidsgid, " +
-		"no-new-privs, private-tmp and protect-home = read-only, as systemd implies. If User= names an existing " +
-		"user, systemd runs the service as that user; slinit still allocates a transient UID"})
+		"no-new-privs, private-tmp, protect-home = read-only and protect-system = strict, as systemd implies. If User= " +
+		"names an existing user, systemd runs the service as that user; slinit still allocates a transient UID"})
 	if strings.TrimSpace(cfg.chroot) != "" {
 		// slinit refuses a chroot together with the filesystem
 		// sandbox; the unit would not load at all. What the unit's
 		// own PrivateTmp= and ProtectHome= lines say is left alone.
 		return append(warns, SystemdWarning{"WARN", "DynamicUser=yes with RootDirectory=: slinit cannot combine chroot " +
-			"with private-tmp or protect-home, so the private /tmp and read-only /home systemd implies are not applied"})
+			"with private-tmp, protect-home or protect-system, so the private /tmp, read-only /home and read-only " +
+			"file system systemd implies are not applied"})
 	}
 	secForce(cfg, "private-tmp", "yes")
 	h, _ := secMappedValue(cfg, "protect-home")
 	if off, err := secBool(h); h == "" || (err == nil && !off) {
 		secForce(cfg, "protect-home", "read-only")
 	}
-	return append(warns, SystemdWarning{"WARN", "DynamicUser=yes implies ProtectSystem=strict in systemd; not applied, " +
-		"because slinit's protect-system = strict leaves the service no write access to its own state-, cache- and " +
-		"logs-directory. The service can write wherever its transient UID may"})
+	secForce(cfg, "protect-system", "strict")
+	return warns
 }
 
 // secRemoveIPC maps RemoveIPC=. systemd removes the user's IPC objects

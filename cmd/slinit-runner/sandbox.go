@@ -14,6 +14,7 @@ import (
 // filesystem-sandbox setup. Fields mirror their systemd counterparts;
 // see slinit-service(5) for user-facing semantics.
 type sandboxSpec struct {
+	serviceDirs         []serviceDir // --service-dir, with protect-system
 	privateTmp          bool
 	privateDevices      bool   // privatedev.go
 	protectSystem       string // "" | "yes" | "full" | "strict"
@@ -36,7 +37,7 @@ type sandboxSpec struct {
 // skip the (privileged, ns-clobbering) setup path entirely when nothing
 // was requested.
 func (s sandboxSpec) active() bool {
-	return s.privateTmp || s.privateDevices ||
+	return len(s.serviceDirs) > 0 || s.privateTmp || s.privateDevices ||
 		s.protectSystem != "" || len(s.readOnlyPaths) > 0 || len(s.readWritePaths) > 0 ||
 		s.protectHome != "" || len(s.inaccessiblePaths) > 0 ||
 		len(s.noExecPaths) > 0 || len(s.execPaths) > 0 || s.netnsPath != "" || s.ipcnsPath != "" ||
@@ -52,7 +53,8 @@ func (s sandboxSpec) active() bool {
 // so subsequent mount(2) calls don't leak back to the host.
 //
 // Order of operations (matters):
-//  1. Detach the namespace: rec MS_PRIVATE on /
+//  1. Detach the namespace: rec MS_PRIVATE on /, and make the service's
+//     own directories mount points while they still have the host's flags
 //  2. PrivateTmp — replace /tmp and /var/tmp with fresh tmpfs (so
 //     ProtectSystem doesn't have to special-case them)
 //  3. ProtectSystem — ro remount of system paths
@@ -65,6 +67,25 @@ func (s sandboxSpec) active() bool {
 func applySandbox(s sandboxSpec) error {
 	if err := unix.Mount("", "/", "", unix.MS_REC|unix.MS_PRIVATE, ""); err != nil {
 		return fmt.Errorf("make / private: %w", err)
+	}
+
+	// The service's own directories become mount points of their own
+	// before anything is made read-only, so that protect-system and
+	// protect-home pass over them and they keep the host's flags, the
+	// mounts below them included, as systemd binds them before it
+	// makes the rest read-only. Bound by descriptor, not by path.
+	own, err := bindServiceDirs(s.serviceDirs)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		for _, d := range own {
+			unix.Close(d.fd)
+		}
+	}()
+	var ownPaths []string
+	for _, d := range own {
+		ownPaths = append(ownPaths, d.real)
 	}
 
 	// The network namespace first: the /sys remount it needs is the
@@ -106,7 +127,7 @@ func applySandbox(s sandboxSpec) error {
 		}
 	}
 
-	if err := applyProtectHome(s.protectHome); err != nil {
+	if err := applyProtectHome(s.protectHome, ownPaths); err != nil {
 		return err
 	}
 
@@ -136,6 +157,7 @@ func applySandbox(s sandboxSpec) error {
 		path, _, _ := strings.Cut(entry, ":")
 		keep = append(keep, path)
 	}
+	keep = append(keep, ownPaths...)
 	if err := applyProtectSystem(s.protectSystem, keep); err != nil {
 		return err
 	}
@@ -194,6 +216,15 @@ func applySandbox(s sandboxSpec) error {
 				holes = append(holes, rw)
 			}
 		}
+		// The service's own directories as well; one on the same path
+		// stays read-only, as systemd lets the read-only entry win.
+		if real, err := filepath.EvalSymlinks(p); err == nil {
+			for _, o := range ownPaths {
+				if o != real && underAny(o, []string{real}) {
+					holes = append(holes, o)
+				}
+			}
+		}
 		if err := bindMount(p, p, true, holes...); err != nil {
 			return fmt.Errorf("read-only-path %q: %w", p, err)
 		}
@@ -220,6 +251,27 @@ func applySandbox(s sandboxSpec) error {
 		return err
 	}
 
+	// A mount made above one of the service's own directories (a
+	// temporary-filesystem on /var, a bind-path on /var/lib) hides it;
+	// the service would run without the directory it was given, or with
+	// whatever is at that path in what covers it. Refused, as a bind that
+	// failed is. An inaccessible path above it is the admin's to set:
+	// it hides the directory on purpose, as systemd lets it.
+	var exact []string
+	for _, e := range append(append([]string{}, s.bindPaths...), s.bindROPaths...) {
+		_, dst, _ := strings.Cut(e, ":")
+		exact = append(exact, dst)
+	}
+	for _, e := range s.temporaryFilesystem {
+		path, _, _ := strings.Cut(e, ":")
+		exact = append(exact, path)
+	}
+	for _, d := range own {
+		if err := checkServiceDirVisible(d, exact); err != nil {
+			return err
+		}
+	}
+
 	// Inaccessible paths come last so an earlier bind cannot
 	// accidentally unhide them.
 	for _, p := range s.inaccessiblePaths {
@@ -239,7 +291,7 @@ func applySandbox(s sandboxSpec) error {
 //
 // Paths that don't exist are silently skipped (minimal containers may
 // legitimately lack /root or /run/user).
-func applyProtectHome(mode string) error {
+func applyProtectHome(mode string, keep []string) error {
 	if mode == "" {
 		return nil
 	}
@@ -257,7 +309,7 @@ func applyProtectHome(mode string) error {
 				return fmt.Errorf("protect-home %s: %w", t, err)
 			}
 		case "read-only":
-			if err := remountRO(t); err != nil {
+			if err := remountROExcept(t, keep); err != nil {
 				return fmt.Errorf("protect-home %s: %w", t, err)
 			}
 		case "tmpfs":

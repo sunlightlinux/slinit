@@ -157,6 +157,10 @@ func run() error {
 		"add a read-only bind-mount as src:dst (repeatable)")
 	fs.Var(&tmpfsPaths, "tmpfs-path",
 		"mount a fresh tmpfs at path[:options] (repeatable)")
+	var serviceDirArgs stringList
+	fs.Var(&serviceDirArgs, "service-dir",
+		"DEPTH:PATH, a directory of the service's own that protect-system leaves writable; "+
+			"no symlink is followed in its last DEPTH components (repeatable)")
 	var syscallFilter, syscallArchs, syscallLog stringList
 	syscallAction := fs.String("syscall-action", "",
 		"seccomp default action for non-allowed syscalls (kill|log|trap|errno-name|errno-number)")
@@ -328,7 +332,12 @@ func run() error {
 	// syscalls unaffected by the mount setup). The runner already runs
 	// inside the fresh mount namespace created by the parent's
 	// CLONE_NEWNS, so the mount(2) calls below are confined to it.
+	serviceDirs, err := parseServiceDirs(serviceDirArgs)
+	if err != nil {
+		return err
+	}
 	spec := sandboxSpec{
+		serviceDirs:         serviceDirs,
 		privateTmp:          *privateTmp,
 		privateDevices:      *privateDevices,
 		protectSystem:       *protectSystem,
