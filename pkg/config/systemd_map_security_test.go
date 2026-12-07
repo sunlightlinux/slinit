@@ -529,3 +529,16 @@ func TestSystemdMountAPIVFS(t *testing.T) {
 		t.Errorf("MountAPIVFS=yes + PrivateDevices=: %v", err)
 	}
 }
+
+// StateDirectory=NAME:ALIAS asks systemd for a symlink beside the
+// directory; slinit makes a directory named "NAME:ALIAS". The mapping
+// keeps that (a loaded unit has its data there) and says so.
+func TestSystemdDirectoryAliasIsReported(t *testing.T) {
+	runSecCases(t, []secCase{
+		{name: "alias", service: "StateDirectory=foo:bar baz\n", want: []string{"state-directory = foo:bar baz"},
+			warn: "alias symlink"},
+		{name: "flags", service: "CacheDirectory=foo::ro\n", want: []string{"cache-directory = foo::ro"},
+			warn: "write CacheDirectory=foo"},
+		{name: "plain", service: "LogsDirectory=foo bar/baz\n", want: []string{"logs-directory = foo bar/baz"}, quiet: true},
+	})
+}

@@ -1248,6 +1248,18 @@ func applyServiceKey(cfg *SystemdConfig, key, val string, preN, postN *int) []Sy
 	// is a tmpfs, so without it the service starts into a directory
 	// that is not there.
 	case "RuntimeDirectory", "StateDirectory", "CacheDirectory", "LogsDirectory", "ConfigurationDirectory":
+		// NAME:ALIAS asks systemd for a symlink ALIAS to NAME beside the
+		// directory (NAME:ALIAS:ro and NAME::ro carry flags). slinit
+		// makes directories only and takes the token whole, so the
+		// directory is called "NAME:ALIAS". Said rather than changed:
+		// a unit already loaded this way keeps its data there.
+		for _, n := range strings.Fields(trimQuotes(val)) {
+			if name, _, found := strings.Cut(n, ":"); found {
+				warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("%s=%s: slinit makes one directory "+
+					"named %q, not systemd's directory %q with an alias symlink or flags; write %s=%s",
+					key, n, n, name, key, name)})
+			}
+		}
 		cfg.mapped = append(cfg.mapped, kvPair{systemdDirNames[key], trimQuotes(val)})
 	case "OOMScoreAdjust":
 		// oom-score-adj, not oom-score-adjust: the note this replaces

@@ -850,6 +850,14 @@ verified with `git tag -v`.
   to decide.
 
 ### Fixed
+- **`StateDirectory=NAME:ALIAS` made a directory called `NAME:ALIAS`,
+  silently.** systemd reads the colon form (also on the runtime, cache,
+  logs and configuration directories) as a directory `NAME` with a
+  symlink `ALIAS` to it, or with flags (`NAME::ro`). slinit takes the
+  token whole. `slinit-systemd-convert` and the loader of a `.service`
+  file now warn about each such name and say what to write. The
+  directory itself is unchanged, so a unit already running this way
+  keeps its data where it is.
 - **Many handle-* locks from one process slowed the lid and power-key
   handling.** For each such lock whose holder was in the background,
   slinit-logind read every session record and `/proc/PID/cgroup`, once
