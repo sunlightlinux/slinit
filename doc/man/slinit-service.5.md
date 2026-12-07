@@ -3583,6 +3583,11 @@ and the first stanza as *StartOnPath* and *StartOnPathTrigger*, as
 before. Activation is one-shot: after the trigger fires the watch is
 re-armed only when the service returns to **STOPPED**.
 
+Once a shutdown has begun, **start-on-path-\*** and **start-on-mount**
+start nothing (since 4.15.0; before, the shutdown's own stop of the
+service could fire the watch again and start it, with its
+dependencies).
+
 A path need not exist when the service loads (since 4.14.0; before,
 a missing path, or the missing parent of a **start-on-path-exists**
 path, disabled the watch for good). As systemd does, slinit watches the

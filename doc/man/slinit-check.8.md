@@ -119,6 +119,14 @@ not *reboot*; a **reload-post-command** with no **reload-command** or
 to *yes* on a service with no cgroup of its own, or one whose **cgroup**
 is the root or a *.slice* directory, where nothing is exported.
 
+Since 4.15.0 it also warns about a service with resource settings
+(**cgroup-memory-max** and the like) and no **slice**, whose values
+would land in the cgroup shared by every service without one, and about
+an abstract-socket **socket-listen** under a **socket-permissions** that
+would keep other users out (without write for others) or an owner
+setting, neither of which an abstract socket has. Control characters in a name or value it reports are
+shown escaped.
+
 **consumer-of** is validated against the producer's service file:
 
 - The producer must exist as a service description (otherwise the
