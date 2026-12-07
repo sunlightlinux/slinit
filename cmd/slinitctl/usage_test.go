@@ -109,7 +109,11 @@ func TestArityError(t *testing.T) {
 		{"suspend", []string{"--no-coordination", "mem"}, true},
 		{"suspend", []string{"mem", "disk"}, false},
 		{"completion", nil, true},
-		{"reset-failed", nil, false},
+		{"reset-failed", nil, true}, // every service, as systemctl (4.15.0)
+		{"reset-failed", []string{"a", "b"}, true},
+		{"list-unit-files", []string{"w*"}, true},
+		{"help", nil, true},
+		{"help", []string{"a", "b"}, false},
 		{"reset-failed", []string{"--all"}, true},
 		{"activate-profile", nil, false},
 		{"run", nil, false},

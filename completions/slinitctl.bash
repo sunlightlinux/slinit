@@ -3,7 +3,7 @@
 # Or source this file directly: source completions/slinitctl.bash
 
 _slinitctl_commands() {
-    echo "action activate-profile active-profile add-dep analyze attach boot-time cat catlog clean completion condrestart cont continue daemon-reload dependents disable edit enable force-reload freeze getallenv getallenv-global graph halt hibernate hybrid-sleep import-environment is-active is-enabled is-failed is-newer-than is-older-than is-started is-system-running kexec kill list list-actions list-dependencies list-paths list-profiles list-sockets list-timers list-unit-files list-units list5 load-mech log-level ls mask once pause platform poweroff query-load-mech query-name reboot release reload reload-all reload-or-restart reload-signal reset-env reset-failed restart revert rm-dep run rusage service-dirs set-environment set-property setenv setenv-global show show-environment shutdown signal soft-reboot softreboot start start-all status status5 stop suspend switch-root switch_root thaw trigger try-reload-or-restart try-restart unload unmask unpin unset-environment unsetenv unsetenv-global untrigger wake whoami"
+    echo "action activate-profile active-profile add-dep analyze attach boot-time cat catlog check clean completion condreload condrestart cont continue daemon-reload dependents disable edit enable force-reload freeze getallenv getallenv-global graph halt help hibernate hybrid-sleep import-environment is-active is-enabled is-failed is-newer-than is-older-than is-started is-system-running kexec kill list list-actions list-dependencies list-paths list-profiles list-sockets list-timers list-unit-files list-units list5 load-mech log-level ls mask once pause platform poweroff query-load-mech query-name reboot release reload reload-all reload-or-restart reload-or-try-restart reload-signal reset-env reset-failed restart revert rm-dep run rusage service-dirs set-environment set-property setenv setenv-global show show-environment shutdown signal soft-reboot softreboot start start-all status status5 stop suspend switch-root switch_root thaw trigger try-reload-or-restart try-restart unload unmask unpin unset-environment unsetenv unsetenv-global untrigger wake whoami"
 }
 
 _slinitctl_global_flags() {
@@ -17,7 +17,9 @@ _slinitctl_command_flags() {
         catlog) echo "--clear" ;;
         clean) echo "--what" ;;
         condrestart) echo "-q --quiet --no-block --no-wait --pin -f --force" ;;
+        disable) echo "--now" ;;
         edit) echo "--overlay --drop-in --full" ;;
+        enable) echo "--now" ;;
         halt) echo "-c --cancel --status --fast --superfast -i --interactive -k --warn -m --message --firmware-setup --boot-loader-menu= --boot-loader-entry= --reboot-argument=" ;;
         is-active) echo "-q --quiet --no-block" ;;
         is-enabled) echo "-q --quiet --no-block" ;;
@@ -25,9 +27,10 @@ _slinitctl_command_flags() {
         is-started) echo "-q --quiet --no-block" ;;
         is-system-running) echo "--wait -q --quiet --no-block" ;;
         kexec) echo "-c --cancel --status --fast --superfast -i --interactive -k --warn -m --message --firmware-setup --boot-loader-menu= --boot-loader-entry= --reboot-argument=" ;;
-        list) echo "--failed --json -j" ;;
+        list) echo "--failed -t --type --state --json -j" ;;
         list-dependencies) echo "-r --reverse --depth --level" ;;
-        ls) echo "--failed --json -j" ;;
+        list-unit-files) echo "-t --type --state --no-legend --legend" ;;
+        ls) echo "--failed -t --type --state --json -j" ;;
         mask) echo "--now" ;;
         poweroff) echo "-c --cancel --status --fast --superfast -i --interactive -k --warn -m --message --firmware-setup --boot-loader-menu= --boot-loader-entry= --reboot-argument=" ;;
         reboot) echo "-c --cancel --status --fast --superfast -i --interactive -k --warn -m --message --firmware-setup --boot-loader-menu= --boot-loader-entry= --reboot-argument=" ;;
@@ -35,7 +38,7 @@ _slinitctl_command_flags() {
         reload-or-restart) echo "-q --quiet --no-block --no-wait --pin -f --force" ;;
         reset-failed) echo "--all" ;;
         restart) echo "--no-wait --pin -f --force --ignore-unstarted -q --quiet --no-block" ;;
-        run) echo "--unit --description --type --wait --collect --slice --nice --setenv --run-as --uid --gid --working-directory -d --same-dir --on-active --on-calendar -p --property" ;;
+        run) echo "-u --unit --description --type --service-type -r --remain-after-exit --wait -G --collect -q --quiet --slice --nice -E --setenv --run-as --uid --gid --working-directory -d --same-dir --on-active --on-calendar -p --property" ;;
         set-property) echo "--runtime" ;;
         show) echo "-p --property -P --value -l --long --full" ;;
         shutdown) echo "-c --cancel --status --fast --superfast -i --interactive -k --warn -m --message --firmware-setup --boot-loader-menu= --boot-loader-entry= --reboot-argument=" ;;

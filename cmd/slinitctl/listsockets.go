@@ -24,8 +24,9 @@ type socketRow struct {
 // cmdListSockets lists the socket-listen listeners of the loaded
 // services: systemctl list-sockets, where the socket unit and the service
 // it activates are one slinit service. It reads them from show, so it
-// needs nothing the daemon does not already answer.
-func cmdListSockets(conn net.Conn) error {
+// needs nothing the daemon does not already answer. With patterns, only
+// the services whose name matches one (since 4.15.0).
+func cmdListSockets(conn net.Conn, patterns []string) error {
 	conn = bufferedConn{conn, bufio.NewReaderSize(conn, 64<<10)}
 	if err := control.WritePacket(conn, control.CmdListServices, nil); err != nil {
 		return err
@@ -50,6 +51,9 @@ func cmdListSockets(conn net.Conn) error {
 	}
 	var rows []socketRow
 	for _, e := range entries {
+		if !matchesPatterns(patterns, e.Name) {
+			continue
+		}
 		body, err := showBody(conn, e.Name)
 		if errors.Is(err, errNotLoaded) {
 			continue // unloaded meanwhile
@@ -58,6 +62,10 @@ func cmdListSockets(conn net.Conn) error {
 			return err
 		}
 		rows = append(rows, socketRowsFrom(e.Name, e.State, body)...)
+	}
+	if len(rows) == 0 && len(patterns) > 0 {
+		fmt.Printf("No loaded service matching %s has a socket-listen.\n", strings.Join(patterns, " "))
+		return nil
 	}
 	printSockets(os.Stdout, rows)
 	return nil

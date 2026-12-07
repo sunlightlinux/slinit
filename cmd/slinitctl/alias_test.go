@@ -9,15 +9,18 @@ import (
 // and every target is a known command.
 func TestSystemctlAlias(t *testing.T) {
 	for in, want := range map[string]string{
-		"daemon-reload":    "reload-all",
-		"show-environment": "getallenv-global",
-		"hibernate":        "suspend disk",
-		"hybrid-sleep":     "suspend hybrid",
-		"force-reload":     "try-reload-or-restart sshd",
-		"restart":          "restart sshd",
+		"daemon-reload":         "reload-all",
+		"show-environment":      "getallenv-global",
+		"hibernate":             "suspend disk",
+		"hybrid-sleep":          "suspend hybrid",
+		"force-reload":          "try-reload-or-restart sshd",
+		"condreload":            "try-reload-or-restart sshd",
+		"reload-or-try-restart": "try-reload-or-restart sshd",
+		"check":                 "is-active sshd",
+		"restart":               "restart sshd",
 	} {
 		var args []string
-		if in == "force-reload" || in == "restart" {
+		if in == "force-reload" || in == "restart" || in == "condreload" || in == "reload-or-try-restart" || in == "check" {
 			args = []string{"sshd"}
 		}
 		cmd, rest := systemctlAlias(in, args)
@@ -47,6 +50,10 @@ func TestKillArgs(t *testing.T) {
 		"--signal=USR1 sshd":          "USR1 sshd",
 		"-sKILL --kill-whom=all sshd": "KILL sshd",
 		"--kill-whom=main sshd":       "TERM --kill-whom=main sshd",
+		"--kill-whom all sshd":        "TERM sshd",
+		"--kill-who all -s HUP sshd":  "HUP sshd",
+		"--kill-whom main sshd":       "TERM --kill-whom=main sshd",
+		"--kill-whom control sshd":    "TERM --kill-whom=control sshd",
 	} {
 		if got := strings.Join(killArgs(strings.Fields(in)), " "); got != want {
 			t.Errorf("kill %s -> %q, want %q", in, got, want)

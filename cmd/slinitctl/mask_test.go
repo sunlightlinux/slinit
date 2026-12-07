@@ -57,7 +57,7 @@ func TestListUnitFiles(t *testing.T) {
 	maskSearchDirs = []string{etc, lib}
 	t.Cleanup(func() { maskSearchDirs = old })
 	var b strings.Builder
-	cmdListUnitFiles(&b, maskSearchDirs)
+	cmdListUnitFiles(&b, maskSearchDirs, listFilter{legend: true})
 	out := b.String()
 	state := map[string]string{}
 	for _, l := range strings.Split(out, "\n") {

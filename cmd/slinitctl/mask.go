@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -135,22 +136,36 @@ func daemonSearchDirs(flagDir string, system bool) []string {
 // descriptions: each name the daemon's search path holds, the first copy
 // winning, with its state as is-enabled tells it — enabled, disabled or
 // masked ("bad" for one that does not parse). No daemon is needed.
-func cmdListUnitFiles(w io.Writer, dirs []string) int {
-	names := descriptionNames(dirs)
-	tw := []string{}
-	width := len("SERVICE")
+// f selects by name pattern, -t and --state (over the STATE column), and
+// says whether the header and the count are printed (since 4.15.0).
+func cmdListUnitFiles(w io.Writer, dirs []string, f listFilter) int {
+	var names, states []string
+	for _, n := range descriptionNames(dirs) {
+		if f.noneOfType || !matchesPatterns(f.patterns, n) {
+			continue
+		}
+		state := unitFileState(dirs, n)
+		if len(f.states) > 0 && !slices.Contains(f.states, state) {
+			continue
+		}
+		names, states = append(names, n), append(states, state)
+	}
+	width := 0
+	if f.legend {
+		width = len("SERVICE")
+	}
 	for _, n := range names {
 		width = max(width, len(n))
 	}
-	for _, n := range names {
-		state := unitFileState(dirs, n)
-		tw = append(tw, fmt.Sprintf("%-*s  %s", width, n, state))
+	if f.legend {
+		fmt.Fprintf(w, "%-*s  %s\n", width, "SERVICE", "STATE")
 	}
-	fmt.Fprintf(w, "%-*s  %s\n", width, "SERVICE", "STATE")
-	for _, l := range tw {
-		fmt.Fprintln(w, l)
+	for i, n := range names {
+		fmt.Fprintf(w, "%-*s  %s\n", width, n, states[i])
 	}
-	fmt.Fprintf(w, "\n%d service files listed.\n", len(names))
+	if f.legend {
+		fmt.Fprintf(w, "\n%d service files listed.\n", len(names))
+	}
 	return 0
 }
 

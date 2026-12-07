@@ -68,11 +68,13 @@ show every loaded service or file already, and **\--system** when the
 instance spoken to is, or may be, the system one (a socket named by
 **-p** or the environment); after the command it chooses nothing, so
 with **-u**, or as a user without **-s**, it is refused. *command*
-**\--help** lists them. Options that choose what systemctl acts on
-stay usage errors, with a word on what to type: **\--type**,
-**\--state** (`list --failed` lists the failed services), **\--user**
-(before the command), **\--no-block** where slinitctl has
-**\--no-wait** instead.
+**\--help** lists them. **list-unit-files** has a **\--no-legend** of
+its own, which leaves out its header and count (since 4.15.0). Options
+that choose what systemctl acts on stay usage errors where slinitctl
+has no meaning for them, with a word on what to type: **\--type**
+(except after **list** and **list-unit-files**, which take it and
+**\--state** since 4.15.0), **\--user** (before the command),
+**\--no-block** where slinitctl has **\--no-wait** instead.
 
 The commands that start or stop (**start**, **stop**, **restart**,
 **wake**, **release**) also take **-q**/**\--quiet** and
@@ -144,7 +146,8 @@ verbs that restart (**try-restart**, **condrestart**,
 
 **-o**, **\--offline**
 :   For **enable** / **disable**: work directly on the service files
-    without talking to a daemon.
+    without talking to a daemon. Only the link is made or removed:
+    nothing is started or stopped, and **\--now** is refused.
 
 **-d** *dir*, **\--services-dir** *dir*, **\--services-dir=***dir*
 :   Service directory used by **\--offline** mode. Defaults to
@@ -270,13 +273,20 @@ systemctl's **daemon-reload**, **show-environment**, **hibernate**,
 **hybrid-sleep** and **kill** [**-s** *SIG*] *service* are taken as
 **reload-all**, **getallenv-global**, **suspend disk**, **suspend hybrid**
 and **signal** *SIG* *service* (SIGTERM by default; the signal reaches
-the service's process group, systemctl's *\--kill-whom=all*;
-*\--kill-whom=main* is refused) (since 4.6.0).
+the service's process group, systemctl's *\--kill-whom=all*, also
+spelled *\--kill-whom all* and *\--kill-who* since 4.15.0;
+*\--kill-whom=main* is refused, since only a service with **options =
+signal-process-only** is signalled in its main process alone, and so is
+*\--kill-whom=control*) (since 4.6.0). systemctl's **check** is
+**is-active**, and **condreload** and **reload-or-try-restart** are
+**try-reload-or-restart**, as systemctl maps them (since 4.15.0).
 
-**signal** [**-l** | **\--list**] *signal* *service*
+**signal** [**-l** | **\--list**] *signal* *service*...
 :   Send *signal* to the service's main process. *signal* may be a
     name (`HUP`, `TERM`, `USR1`, …) or a number. **-l** lists the
-    accepted signal names.
+    accepted signal names. Each *service* named is signalled (since
+    4.15.0; extra names used to be ignored), and the exit status is 1
+    if any of them could not be.
 
 **pause** *service*
 :   Send SIGSTOP to the service's process group (only the main process
@@ -320,10 +330,22 @@ the service's process group, systemctl's *\--kill-whom=all*;
 
     Flags:
 
-    - **\--unit** *NAME* — transient unit name (default
+    - **\--unit** *NAME*, **-u** *NAME* — transient unit name (default
       *run-\<rand-hex\>*).
     - **\--description** *STR*
     - **\--type** *process*|*scripted* (default *process*)
+    - **\--service-type** *TYPE* (since 4.15.0, as are **-u**, **-E**,
+      **-G**, **-q** and **-r**) — systemd-run's: *simple* and *exec*
+      are *process*, *oneshot* is *scripted*. *forking* is refused (a
+      **bgprocess** service needs a pid-file, which **run** does not
+      set up), and so are *notify*, *notify-reload*, *dbus* and *idle*.
+      Unlike a systemd *oneshot*, a scripted service stays started once
+      its command has finished.
+    - **-r**, **\--remain-after-exit** — with *oneshot* (*scripted*)
+      only, where it changes nothing: a scripted service stays started
+      after its command finishes. A *process* service stops when its
+      process does, so **-r** is refused for it.
+    - **-q**, **\--quiet** — print nothing but errors.
     - **\--slice** *NAME* — cgroup slice.
     - **\--nice** *N* — nice value (int).
     - **\--run-as** *USER*[:*GROUP*] — credential drop via
@@ -346,7 +368,7 @@ the service's process group, systemctl's *\--kill-whom=all*;
     - **\--uid** *USER*, **\--gid** *GROUP* — systemd-run's spelling of
       **\--run-as** *USER*[:*GROUP*]; **\--gid** needs **\--uid**, and
       giving **\--run-as** too is a usage error.
-    - **\--setenv** *VAR*=*VAL* — repeatable; written to a
+    - **\--setenv** *VAR*=*VAL*, **-E** *VAR*=*VAL* — repeatable; written to a
       companion *\<name\>.env* file and referenced via
       **env-file =**.
     - **-p**, **\--property** *KEY*=*VAL* — repeatable. A
@@ -359,12 +381,15 @@ the service's process group, systemctl's *\--kill-whom=all*;
       *system.slice* unless **\--slice** names another, as
       systemd-run does, since a limit needs a cgroup of its own.
     - **\--wait** — block until STARTED (or STOPPED for scripted).
-      60s cap.
-    - **\--collect** — block until STOPPED, then unload + remove
+      60s cap. Not systemd-run's **\--wait**, which waits for the
+      service to end and reports how it did.
+    - **\--collect**, **-G** — block until STOPPED, then unload + remove
       the transient description + .env sidecar. A scripted unit,
       which stays STARTED after its command has finished, is stopped
       at that point (since 4.0.3; before, it was waited for for ever).
-      No cap; Ctrl-C is the escape hatch.
+      No cap; Ctrl-C is the escape hatch. systemd-run's **\--collect**
+      only unloads the unit once it has stopped, even after a failure,
+      and does not wait.
 
     The directory is taken from what the daemon reports it searches
     (**service-dirs**), so the file always lands where the daemon will
@@ -385,11 +410,26 @@ the service's process group, systemctl's *\--kill-whom=all*;
 
 ### Status & queries
 
-**list** (alias **ls**) [**\--failed**] [**\--json**=*MODE* | **-j**]
+**list** (alias **ls**, **list-units**) [**\--failed**] [**\--state**=*STATE*[,...]] [**-t** *TYPE*[,...]] [**\--json**=*MODE* | **-j**] [*PATTERN*...]
 :   List all loaded services and their state (started / stopped /
     starting / stopping / failed). **\--failed** lists only the services
     that show a failure, each with its stop reason (since 4.6.0), as
     **systemctl \--failed** does.
+
+    As **systemctl list-units** (since 4.15.0): a *PATTERN* lists only
+    the services whose name it matches, a shell glob (*web\**,
+    *getty@tty?*; *NAME.service* matches *NAME*), several patterns
+    any of them. **\--state** lists only the services in one of the
+    states named, which are **show**'s *ActiveState*, *SubState* and
+    *LoadState* words (*active*, *inactive*, *failed*, *activating*,
+    *deactivating*; *running*, *exited*, *dead*, *start*, *stop*;
+    *loaded*); a word no service has lists nothing, as in systemctl.
+    With **\--state**, **\--failed** adds *failed* to the states and the
+    list keeps its usual form. **-t**/**\--type** *service* lists every
+    service, as every slinit unit is one; a list of only other systemd
+    unit types (*socket*, *timer*, ...) lists nothing, and exits 0; a
+    systemd load state is taken as **\--state**, as systemctl takes it;
+    any other word is a usage error. They apply to **\--json** too.
 
     **\--json**=*MODE* (or **\--json** *MODE*) prints one JSON array
     instead, one object per service (since 4.15.0): *MODE* is *pretty*,
@@ -408,7 +448,7 @@ the service's process group, systemctl's *\--kill-whom=all*;
 
     **list \--json** is the form for scripts; the text is for people.
 
-**list-timers** (since 4.1.0)
+**list-timers** [*PATTERN*...] (since 4.1.0)
 :   The loaded services with **start-on-calendar**, by the time each
     next runs: *NEXT*, *LEFT* (with "+ up to" a
     **start-on-calendar-randomized-delay**), *LAST* (the last calendar
@@ -422,9 +462,11 @@ the service's process group, systemctl's *\--kill-whom=all*;
     with **start-on-clock-change** or **start-on-timezone-change** is
     listed too, with no time of its own for those.
     **systemctl list-timers** for slinit's calendar activation. Human
-    oriented, like **status**.
+    oriented, like **status**. A *PATTERN* lists only the services whose
+    name matches it, as for **list** (since 4.15.0; patterns used to be
+    ignored), and so for **list-sockets** and **list-paths**.
 
-**list-sockets**
+**list-sockets** [*PATTERN*...]
 :   The **socket-listen** listeners of the loaded services (since
     4.14.0), one line
     each, by address: *LISTEN* (the path, or the **tcp:**/**udp:** form
@@ -434,7 +476,7 @@ the service's process group, systemctl's *\--kill-whom=all*;
     **show**'s *SocketPath*/*SocketPaths*, so a path with a space in it
     is listed in pieces. Human oriented, like **status**.
 
-**list-paths**
+**list-paths** [*PATTERN*...]
 :   The **start-on-path-\*** watches of the loaded services (since
     4.14.0), one line each, by path: *PATH*, the *CONDITION* that starts
     the service in systemd's names (*PathExists*, *PathChanged*,
@@ -524,13 +566,41 @@ the service's process group, systemctl's *\--kill-whom=all*;
     has a *Log:* line saying so, as **catlog** does, rather than
     nothing (since 4.15.0).
 
-**show** [**-l**] [**-p** *NAME*[,*NAME*]] [**\--value**] [**-P** *NAME*] *service*
+**show** [**-l**] [**-p** *NAME*[,*NAME*]] [**\--value**] [**-P** *NAME*] *service*...
 :   Dump the service's full configuration and live state as
     *Key=Value* lines, one per line, in the manner of **systemctl
     show**. Fields are grouped semantically — identity, state,
     timestamps, restart, kill, cgroup, security, dependencies, exec —
     rather than alphabetically, so a naked **show** reads top to
-    bottom like a unit dump. Unset optional fields are omitted.
+    bottom like a unit dump. Unset optional fields are omitted. With
+    several services, each is shown, a blank line between them, as
+    systemctl does (since 4.15.0; only the first used to be); the exit
+    status is 1 if any of them could not be.
+
+    The keys systemctl's scripts read come last (since 4.15.0), after
+    every key slinit had before, in systemd's vocabulary:
+    *NRestarts* (automatic restarts since slinit started), then
+    *ActiveState* — always the word **is-active** prints, from the same
+    function — and *SubState*: *running* (started, with a process),
+    *exited* (started, with none: a scripted service whose command
+    finished, an internal one), *start*, *stop*, *failed* or *dead*;
+    *LoadState*, always *loaded* (a masked service, or one that does not
+    parse, is never loaded); *Result*: *success*, or for a failed
+    service *exit-code*, *signal*, *core-dump* (how the process ended),
+    *timeout*, *resources* (its process could not be set up or run),
+    *dependency* (a service it needs failed; systemd's job-result word,
+    as its unit would stay inactive) or *protocol* (failed with no exit
+    status saying how, as under **failure-conditions**); a run that
+    slinit itself killed (watchdog, **runtime-max-sec**, managed-oom)
+    reads *signal*. *MainPID* (0 when no process runs), *ExecMainCode*
+    and *ExecMainStatus* (how the main process last ended: si_code 1
+    exited, 2 killed, 3 dumped, and the exit status or signal; 0 and 0
+    while one runs or when none ran), *UnitFileState* (the word
+    **is-enabled** prints, from the same directories, so **-d** chooses
+    them; left out when it has none) and *Names* (the service's name).
+    *NRestarts* comes from the daemon, so an older one does not print
+    it; the others from the status replies, which a dinit daemon does
+    not give.
 
     **-p**/**\--property** keeps the named keys, **\--value** prints
     the values alone and **-P** *NAME* is both, as **systemctl show** has
@@ -666,24 +736,33 @@ the service's process group, systemctl's *\--kill-whom=all*;
     by itself, so every service stopped on request was reported
     *FAILED*.
 
-**reset-failed** *service* | **\--all**
+**reset-failed** [*service*... | **\--all**]
 :   Clear the internal *start failed* mark, which **is-failed** and
     **status** report. The restart-limit counter is not touched. With
-    **\--all**, clears the mark on every loaded service; with no
-    argument at all it is a usage error. Mirrors
+    **\--all**, or with no argument at all (since 4.15.0; it used to be
+    a usage error), clears the mark on every loaded service, as
+    **systemctl reset-failed** does. Every *service* named is cleared
+    (since 4.15.0; extra names used to be ignored). Mirrors
     systemd's **reset-failed** subcommand.
 
 **dependents** *service*
 :   Print the services that have a dependency of any type on
     *service*.
 
-**list-unit-files**
+**list-unit-files** [**\--state**=*STATE*[,...]] [**-t** *TYPE*[,...]] [**\--no-legend** | **\--legend**=*BOOL*] [*PATTERN*...]
 :   The service descriptions the daemon's search path holds, the first
     copy of a name winning, each with its state as **is-enabled** tells
     it: *enabled*, *disabled*, *masked*, or *bad* for one that does not
     parse (since 4.6.0). Needs no daemon, and reads the directories as
     **is-enabled** does: **-d**, else the default ones, whatever **-p**
     names. **list-units** is **list**.
+
+    Since 4.15.0, as **systemctl list-unit-files**: a *PATTERN* lists
+    only the names it matches, as for **list**; **\--state** only the
+    files whose *STATE* is one of those named; **-t** as for **list**.
+    **\--no-legend**, or **\--legend**=*no*, leaves out the header line
+    and the count, so each line is a file (it used to be accepted and
+    change nothing); **\--legend**=*yes* keeps them.
 
 **mask** *service*..., **unmask** *service*...
 :   Refuse every start of a service — by hand, as a dependency, at boot —
@@ -928,8 +1007,14 @@ the service's process group, systemctl's *\--kill-whom=all*;
 
 ### Configuration & environment
 
-**reload** *service*
-:   Re-read *service*'s description from disk. Refused while the
+**reload** *service*...
+:   Re-read *service*'s description from disk. This is not
+    **systemctl reload**, which tells the running daemon to re-read its
+    own configuration: here the process is not told anything. That is
+    **reload-signal** (the service's **reload-signal** or
+    **reload-command**), or **reload-or-restart**, which restarts a
+    service with neither. Every *service* named is reloaded (since
+    4.15.0; extra names used to be ignored). Refused while the
     service is **STARTING** or **STOPPING**. A **STOPPED** service is
     replaced outright, type changes included. A **STARTED** service is
     updated in place — the running process is not touched, and a new
@@ -1027,8 +1112,8 @@ the service's process group, systemctl's *\--kill-whom=all*;
     above, which re-reads the slinit-side service description and
     does not touch the running process.
 
-**unload** *service*
-:   Drop *service* from the in-memory set. Only allowed when the
+**unload** *service*...
+:   Drop each *service* from the in-memory set (several since 4.15.0). Only allowed when the
     service is stopped and no loaded service depends on it other than
     through **before**/**after** ordering. A service whose log output
     another loaded service consumes (**consumer-of**) may be unloaded
@@ -1059,7 +1144,7 @@ the service's process group, systemctl's *\--kill-whom=all*;
 **rm-dep** *from* *kind* *to*, **rm-dep** *kind* *from* *to*
 :   Remove a dependency edge of *kind*. Both orders, as for **add-dep**.
 
-[**\--from** *src*] **enable** *service*
+[**\--from** *src*] **enable** [**\--now**] *service*...
 :   Add a **waits-for** edge from *src* (default: the service's
     **@meta enable-via**, else the boot service) to *service*, persist
     it as a symlink, and start *service* through that edge, if *src* is
@@ -1073,7 +1158,11 @@ the service's process group, systemctl's *\--kill-whom=all*;
     the service fails to start, the symlink staying in place; **\--no-wait**
     returns at once. It starts nothing when *src* is not up, or when the
     edge is already there, so a service enabled and then stopped on purpose
-    stays stopped; **start** starts it.
+    stays stopped; **start** starts it, and so does **\--now** (since
+    4.15.0, as **systemctl enable \--now**): a service the enable left
+    stopped is then started, as **start** would. Every *service* named is
+    enabled (since 4.15.0; extra names used to be ignored), online and
+    offline.
 
     With **\--offline**, nothing is started: the service files in *dir*
     are read to find the same directory, and the symlink is written
@@ -1087,8 +1176,10 @@ the service's process group, systemctl's *\--kill-whom=all*;
     and an offline **disable ../../file** used to delete *file* outside
     *dir*.
 
-[**\--from** *src*] **disable** *service*
-:   Inverse of **enable**: remove the edge and the symlink. That stops
+[**\--from** *src*] **disable** [**\--now**] *service*...
+:   Inverse of **enable**: remove the edge and the symlink. With
+    **\--now** (since 4.15.0), a service still up afterwards is then
+    stopped, as **stop** would. That stops
     *service* if the edge was all that held it. If it was also started
     explicitly with **start**, or something else requires it, it stays
     up, with a note, and **stop** is what stops it, along with whatever
@@ -1121,8 +1212,9 @@ the service's process group, systemctl's *\--kill-whom=all*;
     environment (handle 0): the values are inherited by every service
     rather than installed on a single one.
 
-**trigger** *service*
-:   Set the trigger on a *type = triggered* service. It does not start
+**trigger** *service*...
+:   Set the trigger on each *type = triggered* service named (several
+    since 4.15.0). It does not start
     the service: a triggered service that is started waits in
     **STARTING** until the trigger is set, and then reaches
     **STARTED**. Rejected for services of other types.
@@ -1382,6 +1474,13 @@ the service's process group, systemctl's *\--kill-whom=all*;
 **completion** [**bash** | **zsh** | **fish**]
 :   Print a shell completion script; the default is **bash**. Needs no
     running daemon.
+
+**help** [*command*] (since 4.15.0)
+:   Print the command list, as **\--help** does, or with *command* that
+    command's help, as *command* **\--help**. Needs no running daemon.
+    **systemctl help** *UNIT* shows a unit's documentation instead;
+    slinit services carry none (**cat** shows a service's files), so a
+    name that is not a command is a usage error.
 
 ## ENVIRONMENT
 

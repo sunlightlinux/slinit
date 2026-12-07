@@ -125,14 +125,16 @@ func noOpsFor(command string) []cmdOpt {
 func optionHint(command, opt string) string {
 	name, _, _ := strings.Cut(opt, "=")
 	switch {
-	case name == "--state" && (command == "list" || command == "ls"):
-		return "; for the failed services, slinitctl list --failed"
 	case name == "--type" || name == "-t":
 		return "; every slinit unit is a service: leave it out"
 	case name == "--no-block":
 		return "; slinitctl's is --no-wait, before the command"
 	case name == "--user":
 		return "; it chooses the instance: put it before the command"
+	case (name == "--kill-whom" || name == "--kill-who") && strings.HasSuffix(opt, "=control"):
+		return "; slinitctl signal cannot single out a control process"
+	case name == "--kill-whom" || name == "--kill-who":
+		return "; slinitctl signal reaches the service's whole process group (--kill-whom=all), or its main process alone for a service with options = signal-process-only"
 	}
 	return ""
 }

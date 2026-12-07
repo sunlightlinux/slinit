@@ -30,8 +30,8 @@ type timerRow struct {
 // loaded service with one, by the time it next runs. The next time is
 // reckoned here from the expression (a randomized delay comes on top);
 // the last start is known for a persistent one, whose record slinit
-// keeps.
-func cmdListTimers(conn net.Conn, now time.Time, user bool) error {
+// keeps. With patterns, only the services whose name matches one.
+func cmdListTimers(conn net.Conn, patterns []string, now time.Time, user bool) error {
 	if user {
 		// A user daemon keeps its records under the user's state
 		// directory, not the system's.
@@ -61,7 +61,9 @@ func cmdListTimers(conn net.Conn, now time.Time, user bool) error {
 		if err != nil {
 			return err
 		}
-		names = append(names, entry.Name)
+		if matchesPatterns(patterns, entry.Name) {
+			names = append(names, entry.Name)
+		}
 	}
 	var rows []timerRow
 	for _, name := range names {
@@ -75,6 +77,10 @@ func cmdListTimers(conn net.Conn, now time.Time, user bool) error {
 		if r, ok := timerRowFrom(name, body, now, service.KernelBootTime()); ok {
 			rows = append(rows, r)
 		}
+	}
+	if len(rows) == 0 && len(patterns) > 0 {
+		fmt.Printf("No loaded service matching %s has a timer.\n", strings.Join(patterns, " "))
+		return nil
 	}
 	printTimers(os.Stdout, rows, now)
 	return nil

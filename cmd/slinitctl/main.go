@@ -241,6 +241,19 @@ doneFlags:
 		cmdPlatform()
 		return
 	}
+	if command == "help" {
+		// systemctl help: here the command list, or a command's help.
+		if len(cmdArgs) == 0 {
+			printUsage(os.Stdout)
+			return
+		}
+		verb, _ := systemctlAlias(cmdArgs[0], nil)
+		if _, ok := commands[verb]; !ok {
+			usageFatal("help: %s is not a command (systemctl help NAME shows a unit's documentation; slinitctl cat NAME shows a service's files)", cmdArgs[0])
+		}
+		printCommandHelp(os.Stdout, verb)
+		return
+	}
 	if command == "completion" {
 		shell := "bash"
 		if len(cmdArgs) > 0 {
@@ -288,8 +301,19 @@ doneFlags:
 	}
 	isEnabledUnitDirs = func() []string { return config.CurrentManagerScope(catUserScope).ExistingUnitDirs() }
 
+	if command == "list" || command == "ls" {
+		// A -t naming no unit type is a usage error before any daemon
+		// is asked, as other usage errors are.
+		if _, err := parseListFilter(cmdArgs); err != nil {
+			usageFatal("%v", err)
+		}
+	}
 	if command == "list-unit-files" {
-		os.Exit(cmdListUnitFiles(os.Stdout, maskSearchDirs))
+		lf, err := parseListFilter(cmdArgs)
+		if err != nil {
+			usageFatal("%v", err)
+		}
+		os.Exit(cmdListUnitFiles(os.Stdout, maskSearchDirs, lf))
 	}
 
 	// analyze security reads the descriptions on disk, as is-enabled
@@ -349,19 +373,18 @@ doneFlags:
 	if offlineMode {
 		svcDir := offlineServicesDir(servicesDir, systemMode)
 		switch command {
-		case "enable":
-			if len(cmdArgs) < 1 {
-				usageFatal("Service name required")
+		case "enable", "disable":
+			// Only the link: there is no daemon to start or stop the
+			// service. Every name (since 4.15.0).
+			if slices.Contains(cmdArgs, "--now") {
+				usageFatal("%s --now needs the daemon: offline, %s only changes the waits-for.d link", command, command)
 			}
-			err := offlineEnable(svcDir, fromSvc, cmdArgs[0])
-			if err != nil {
-				fatal("Error: %v", err)
-			}
-		case "disable":
-			if len(cmdArgs) < 1 {
-				usageFatal("Service name required")
-			}
-			err := offlineDisable(svcDir, fromSvc, cmdArgs[0])
+			err := eachServiceArg(cmdArgs, func(name string) error {
+				if command == "enable" {
+					return offlineEnable(svcDir, fromSvc, name)
+				}
+				return offlineDisable(svcDir, fromSvc, name)
+			})
 			if err != nil {
 				fatal("Error: %v", err)
 			}
@@ -418,24 +441,36 @@ doneFlags:
 		if mode, cmdArgs, err = parseJSONFlag(cmdArgs); err != nil {
 			break
 		}
+		// PATTERN..., -t and --state, as systemctl list-units (since
+		// 4.15.0); --failed is --state=failed, in its own format when
+		// no --state is given.
+		var lf listFilter
+		if lf, err = parseListFilter(cmdArgs); err != nil {
+			break
+		}
+		if lf.failed && len(lf.states) > 0 {
+			lf.states = append(lf.states, "failed")
+		}
 		switch {
 		case mode != "":
-			err = cmdListJSON(os.Stdout, conn, mode, slices.Contains(cmdArgs, "--failed"))
-		case slices.Contains(cmdArgs, "--failed"):
-			err = cmdListFailed(conn)
+			err = cmdListJSON(os.Stdout, conn, mode, lf.failed && len(lf.states) == 0, lf)
+		case lf.failed && len(lf.states) == 0:
+			err = cmdListFailed(conn, lf)
+		case lf.active():
+			err = cmdListFiltered(conn, lf)
 		default:
 			err = cmdList(conn)
 		}
 	case "is-system-running":
 		err = cmdIsSystemRunning(conn, cmdArgs)
 	case "list-sockets":
-		err = cmdListSockets(conn)
+		err = cmdListSockets(conn, cmdArgs)
 	case "list-paths":
-		err = cmdListPaths(conn)
+		err = cmdListPaths(conn, cmdArgs)
 	case "whoami":
 		err = cmdWhoami(conn, cmdArgs)
 	case "list-timers":
-		err = cmdListTimers(conn, time.Now(), userMode || (!systemMode && os.Getuid() != 0))
+		err = cmdListTimers(conn, cmdArgs, time.Now(), userMode || (!systemMode && os.Getuid() != 0))
 	case "run":
 		err = cmdRun(conn, cmdArgs)
 	case "start":
@@ -513,7 +548,13 @@ doneFlags:
 			fmt.Fprintln(os.Stderr, "slinitctl: warning: `show` already renders every field; -l/--long is a no-op here")
 		}
 		filter, showArgs := parseShowArgs(showArgs)
-		err = requireServiceArg(showArgs, func(name string) error {
+		// Every name, a blank line between them, as systemctl show
+		// (since 4.15.0; only the first used to be shown).
+		n := 0
+		err = eachServiceArg(showArgs, func(name string) error {
+			if n++; n > 1 {
+				fmt.Println()
+			}
 			return cmdShow(conn, name, filter)
 		})
 	case "clean":
@@ -594,7 +635,8 @@ doneFlags:
 	case "cat":
 		err = cmdCat(conn, cmdArgs, os.Stdout)
 	case "trigger":
-		err = requireServiceArg(cmdArgs, func(name string) error {
+		// Every name (since 4.15.0; extra names used to be ignored).
+		err = eachServiceArg(cmdArgs, func(name string) error {
 			return cmdTrigger(conn, name)
 		})
 	case "untrigger":
@@ -607,12 +649,18 @@ doneFlags:
 			return
 		}
 		if len(cmdArgs) < 2 {
-			usageFatal("Usage: slinitctl signal [-l|--list] <signal> <service>")
+			usageFatal("Usage: slinitctl signal [-l|--list] <signal> <service>...")
 		}
-		if strings.HasPrefix(cmdArgs[1], "-") {
-			usageFatal("slinitctl signal/kill: %s is not supported: the signal reaches the service's whole process group (systemctl's --kill-whom=all)", cmdArgs[1])
+		for _, a := range cmdArgs[1:] {
+			if strings.HasPrefix(a, "-") {
+				usageFatal("slinitctl signal/kill: %s is not supported: the signal reaches the service's whole process group (systemctl's --kill-whom=all)", a)
+			}
 		}
-		err = cmdSignal(conn, cmdArgs[1], cmdArgs[0])
+		// Every service named (since 4.15.0; extra names used to be
+		// ignored).
+		err = eachServiceArg(cmdArgs[1:], func(name string) error {
+			return cmdSignal(conn, name, cmdArgs[0])
+		})
 	case "pause":
 		err = requireServiceArg(cmdArgs, func(name string) error {
 			return cmdPause(conn, name)
@@ -636,7 +684,8 @@ doneFlags:
 	case "boot-time", "analyze":
 		err = cmdAnalyze(conn, cmdArgs)
 	case "reload":
-		err = requireServiceArg(cmdArgs, func(name string) error {
+		// Every name (since 4.15.0; extra names used to be ignored).
+		err = eachServiceArg(cmdArgs, func(name string) error {
 			return cmdReload(conn, name)
 		})
 	case "reload-all":
@@ -666,7 +715,8 @@ doneFlags:
 			return cmdReloadSignal(conn, name, noWait)
 		})
 	case "unload":
-		err = requireServiceArg(cmdArgs, func(name string) error {
+		// Every name (since 4.15.0; extra names used to be ignored).
+		err = eachServiceArg(cmdArgs, func(name string) error {
 			return cmdUnload(conn, name)
 		})
 	case "catlog":
@@ -729,13 +779,24 @@ doneFlags:
 		err = requireServiceArg(cmdArgs, func(name string) error {
 			return cmdUnpin(conn, name)
 		})
-	case "enable":
-		err = requireServiceArg(cmdArgs, func(name string) error {
-			return cmdEnable(conn, name, fromSvc, noWait)
-		})
-	case "disable":
-		err = requireServiceArg(cmdArgs, func(name string) error {
-			return cmdDisable(conn, name, fromSvc, dinitCompat, noWait)
+	case "enable", "disable":
+		// Every name (since 4.15.0; extra names used to be ignored).
+		// --now, systemctl's: also start (stop) a service the enable
+		// (disable) left otherwise.
+		now := slices.Contains(cmdArgs, "--now")
+		enableNowFollows = now
+		cmdArgs = slices.DeleteFunc(cmdArgs, func(a string) bool { return a == "--now" })
+		err = eachServiceArg(cmdArgs, func(name string) error {
+			if command == "enable" {
+				if err := cmdEnable(conn, name, fromSvc, noWait); err != nil || !now {
+					return err
+				}
+				return enableNow(conn, name, true, noWait)
+			}
+			if err := cmdDisable(conn, name, fromSvc, dinitCompat, noWait); err != nil || !now {
+				return err
+			}
+			return enableNow(conn, name, false, noWait)
 		})
 	case "query-name":
 		err = requireServiceArg(cmdArgs, func(name string) error {
@@ -840,10 +901,13 @@ func printUsage(w io.Writer) {
 	printOpts(w, globalOpts)
 	fmt.Fprintf(w, `
 Commands:
-  list [--failed]          List all loaded services, or only the failed ones
-  list-timers              Loaded services started on a calendar, by next run
-  list-sockets             The socket-listen listeners of loaded services
-  list-paths               The start-on-path-* watches of loaded services
+  list [--failed] [--state=STATE] [-t TYPE] [PATTERN...]
+                           List the loaded services, or only the failed ones,
+                           those in a state or whose name matches a pattern
+  list-timers [PATTERN...] Loaded services started on a calendar, by next run
+  list-sockets [PATTERN...]
+                           The socket-listen listeners of loaded services
+  list-paths [PATTERN...]  The start-on-path-* watches of loaded services
   whoami [PID...]          The service each process belongs to (default: slinitctl's own)
   start <service>...       Start services (marks active)
   run [flags] -- CMD [ARGS...]
@@ -854,7 +918,8 @@ Commands:
   restart <service>...     Restart services (stop + start)
   status [<service>...]    Show detailed service status; with none, the system's
                            overview
-  show <service>           Dump every configured field as Key=Value (scripting)
+  show <service>...        Dump every configured field as Key=Value (scripting),
+                           and systemd's ActiveState, SubState, Result, ...
   clean [--what=KIND] <service>...
                            Remove a stopped service's directories and fd store
                            (KIND: runtime, state, cache, logs, configuration,
@@ -865,8 +930,9 @@ Commands:
   is-started <service>     Exit 0 if started, 1 otherwise
   is-active <service>...   systemctl's: active/inactive/failed/..., exit 0 if one is active, else 3
   is-failed <service>      Exit 0 if failed, 1 otherwise
-  reset-failed <service>|--all
-                           Clear the start-failed mark (all loaded services with --all)
+  reset-failed [<service>...|--all]
+                           Clear the start-failed mark (all loaded services with
+                           --all or no service)
   is-enabled <service>     Exit 0 if enabled to start at boot, 1 otherwise
   is-system-running [--wait]
                            starting|running|degraded|stopping; exit 0 if running
@@ -902,9 +968,10 @@ Commands:
                            the kernel write
   switch-root NEWROOT [INIT]
                            From an initramfs, hand PID 1 to the real root
-  trigger <service>        Trigger a triggered service
+  trigger <service>...     Trigger a triggered service
   untrigger <service>      Reset trigger state
-  signal [-l] <sig> <svc>  Send signal to service process (-l to list)
+  signal [-l] <sig> <svc>...
+                           Send signal to service process (-l to list)
   pause <service>          Pause (SIGSTOP) a running service
   continue <service>       Continue (SIGCONT) a paused service
   freeze <service>         Freeze the service's cgroup (cgroup v2 cgroup.freeze)
@@ -912,7 +979,9 @@ Commands:
   once <service>           Start service but don't restart on exit
   action <svc> <action>    Run a custom extra-command action
   list-actions <service>   List available extra-command actions
-  reload <service>         Reload service configuration from disk
+  reload <service>...      Re-read the description from disk; the process is
+                           not told (systemctl's reload is reload-signal, or
+                           reload-or-restart)
   edit [--overlay] <service>
                            Edit its description (or, with --overlay, an
                            /etc/slinit.conf.d overlay) in $VISUAL/$EDITOR;
@@ -923,7 +992,7 @@ Commands:
                            transitional, manual=yes, refuse-manual-start,
                            stop-pinned)
   reload-signal <service>  Send service's configured reload-signal to its process
-  unload <service>         Unload a stopped service from memory
+  unload <service>...      Unload a stopped service from memory
   boot-time                Show boot timing analysis
   analyze [time|blame|critical-chain [<svc>]|dot|plot]
                            Boot analysis, as systemd-analyze: times, the chain
@@ -954,13 +1023,18 @@ Commands:
                            Switch the active profile ('-' clears the filter)
   active-profile           Print the active profile
   list-profiles            List the profiles loaded services declare
-  enable <service>         Enable service (add waits-for to boot + start)
-  disable <service>        Disable service (remove waits-for from boot + stop)
+  enable [--now] <service>...
+                           Enable service (add waits-for to boot + start);
+                           -o enable only makes the link
+  disable [--now] <service>...
+                           Disable service (remove waits-for from boot + stop);
+                           -o disable only removes the link
   graph                    Export dependency graph in DOT format (Graphviz)
   dependents <service>     List services that depend on a service
   list-dependencies <service> [--reverse] [--depth N]
                            Tree of what a service needs (--reverse: what needs it)
-  list-unit-files          The service descriptions on disk and whether each is enabled
+  list-unit-files [--state=STATE] [--no-legend] [PATTERN...]
+                           The service descriptions on disk and whether each is enabled
   mask <service>...        Refuse every start of a service until unmasked (no daemon needed)
   unmask <service>...      Remove a mask
   set-property <service> PROP=VAL...
@@ -974,6 +1048,7 @@ Commands:
   platform                 Detect and display virtualization/container platform
   is-newer-than <a> <b>    Exit 0 if path a is newer than b (is-older-than: older)
   completion [shell]       Output shell completion script (bash|zsh|fish)
+  help [COMMAND]           This list, or COMMAND's options (as COMMAND --help)
 `)
 }
 
@@ -1055,8 +1130,32 @@ var (
 	}
 )
 
-// listArgs is list's: only --failed.
-var listArgs = cmdArity{max: -1, opts: append([]cmdOpt{{names: "--failed", help: "Only the services that failed"}}, jsonOpts...)}
+// listArgs is list's: --failed, systemctl's -t and --state (since
+// 4.15.0), and --json; the operands are patterns.
+var listArgs = cmdArity{max: -1, opts: append([]cmdOpt{
+	{names: "--failed", help: "Only the services that failed"},
+	typeOpt, stateOpt,
+}, jsonOpts...)}
+
+// typeOpt and stateOpt are systemctl's list filters.
+var (
+	typeOpt  = cmdOpt{names: "-t, --type", arg: "TYPE[,TYPE...]", help: "service lists every one, any other unit type none"}
+	stateOpt = cmdOpt{names: "--state", arg: "STATE[,STATE...]", help: "Only services in one of these states (as show's ActiveState, SubState, LoadState)"}
+)
+
+// listUnitFilesOpts are list-unit-files': its STATE column for --state.
+var listUnitFilesOpts = []cmdOpt{
+	typeOpt,
+	{names: "--state", arg: "STATE[,STATE...]", help: "Only the files in one of these states (enabled, disabled, masked, bad)"},
+	{names: "--no-legend", help: "Leave out the header and the count"},
+	{names: "--legend", arg: "BOOL", help: "Print the header and the count (yes, the default) or not"},
+}
+
+// enableArg is enable's and disable's: services, and systemctl's --now
+// (since 4.15.0).
+var enableArg = cmdArity{min: 1, max: -1, usage: "Service name required", opts: []cmdOpt{
+	{names: "--now", help: "Also start the service (disable: stop it) if it is not already"},
+}}
 
 // maskOpts: mask --now is refused with a word on what to do instead.
 var maskOpts = []cmdOpt{{names: "--now", help: "Not supported: stop the service with slinitctl stop"}}
@@ -1064,14 +1163,17 @@ var maskOpts = []cmdOpt{{names: "--now", help: "Not supported: stop the service 
 // runOpts are run's options, given before the command; what follows the
 // command is the command's.
 var runOpts = []cmdOpt{
-	{names: "--unit", arg: "NAME", help: "The transient service's name"},
+	{names: "-u, --unit", arg: "NAME", help: "The transient service's name"},
 	{names: "--description", arg: "TEXT", help: "Its description"},
 	{names: "--type", arg: "TYPE", help: "process (the default) or scripted"},
-	{names: "--wait", help: "Wait until it has started (scripted: finished)"},
-	{names: "--collect", help: "Wait until it stops, then unload it"},
+	{names: "--service-type", arg: "TYPE", help: "systemd-run's: simple and exec are process, oneshot is scripted"},
+	{names: "-r, --remain-after-exit", help: "With --service-type=oneshot (scripted): it stays started, as scripted always does"},
+	{names: "--wait", help: "Wait until it has started (scripted: finished); not systemd-run's wait for the end"},
+	{names: "-G, --collect", help: "Wait until it stops, then unload it; systemd-run's only unloads, without waiting"},
+	{names: "-q, --quiet", help: "Print nothing but errors"},
 	{names: "--slice", arg: "SLICE", help: "Run it in this cgroup slice"},
 	{names: "--nice", arg: "N", help: "Its nice value"},
-	{names: "--setenv", arg: "KEY=VALUE", help: "Set an environment variable (repeatable)"},
+	{names: "-E, --setenv", arg: "KEY=VALUE", help: "Set an environment variable (repeatable)"},
 	{names: "--run-as", arg: "USER[:GROUP]", help: "Run as this user"},
 	{names: "--uid", arg: "USER", help: "systemd-run's spelling of --run-as"},
 	{names: "--gid", arg: "GROUP", help: "Run with this group"},
@@ -1147,8 +1249,13 @@ func systemctlAlias(cmd string, args []string) (string, []string) {
 		return "suspend", append(args, "disk")
 	case "hybrid-sleep":
 		return "suspend", append(args, "hybrid")
-	case "force-reload":
+	case "force-reload", "condreload", "reload-or-try-restart":
+		// systemctl maps all three onto ReloadOrTryRestartUnit
+		// (systemctl-start-unit.c), as try-reload-or-restart.
 		return "try-reload-or-restart", args
+	case "check":
+		// systemctl's deprecated alias of is-active.
+		return "is-active", args
 	case "kill":
 		return "signal", killArgs(args)
 	}
@@ -1174,6 +1281,14 @@ func killArgs(args []string) []string {
 		case strings.HasPrefix(a, "-s") && len(a) > 2:
 			sig = a[2:]
 		case a == "--kill-whom=all" || a == "--kill-who=all":
+		case (a == "--kill-whom" || a == "--kill-who") && i+1 < len(args):
+			// The value as the next argument (since 4.15.0): all is
+			// what signal does; anything else is left, joined, for
+			// signal to refuse with its reason (optionHint).
+			if args[i+1] != "all" {
+				rest = append(rest, a+"="+args[i+1])
+			}
+			i++
 		default:
 			rest = append(rest, a)
 		}
@@ -1204,6 +1319,7 @@ func stripScriptFlags(args []string) (rest []string, quietFlag, noBlock bool) {
 // statements above.
 var commands = map[string]cmdArity{
 	"platform":      noArgs,
+	"help":          {max: 1, usage: "Usage: slinitctl help [COMMAND]"},
 	"completion":    noArgs,
 	"is-newer-than": {min: 2, max: 2, usage: "Usage: slinitctl is-newer-than <file-a> <file-b>"},
 	"rusage":        {min: 1, max: 1, usage: "Usage: slinitctl rusage self|children|<service>"},
@@ -1230,7 +1346,7 @@ var commands = map[string]cmdArity{
 	"continue": svcArg, "cont": svcArg, "freeze": svcArg, "thaw": svcArg,
 	"once": svcArg, "reload": svcArg, "reload-signal": svcArg,
 	"unload": svcArg, "getallenv": svcArg, "reset-env": svcArg,
-	"unpin": svcArg, "enable": svcArg, "disable": svcArg,
+	"unpin": svcArg, "enable": enableArg, "disable": enableArg,
 	"query-name": svcArg, "list-actions": svcArg,
 	"status": {max: -1, opts: append(append(slices.Clone(longOpts), jsonOpts...),
 		cmdOpt{names: "-n, --lines", arg: "N", help: "Show the last N log lines (default 10, 0 for none)"})}, "status5": longArg,
@@ -1245,7 +1361,7 @@ var commands = map[string]cmdArity{
 	"soft-reboot": shutdownArgs,
 
 	"run": {min: 1, max: -1, usage: "Error: run: no command given (expected: slinitctl run [flags] -- CMD [ARGS...])", opts: runOpts},
-	"reset-failed": {min: 1, max: -1, usage: "Error: reset-failed: expected a service name or --all",
+	"reset-failed": {max: -1,
 		opts: []cmdOpt{{names: "--all", help: "Every loaded service"}}},
 	"activate-profile": {min: 1, max: -1, usage: "Error: usage: activate-profile <name> (or '-' to deactivate)"},
 	"switch-root":      {min: 1, max: 2, usage: "Error: usage: slinitctl switch-root NEWROOT [INIT]"},
@@ -1283,7 +1399,7 @@ var commands = map[string]cmdArity{
 	"set-property": {min: 2, max: -1, usage: "Usage: slinitctl set-property [--runtime] <service> PROPERTY=VALUE...",
 		opts: []cmdOpt{{names: "--runtime", help: "Accepted for systemctl; every change is until the next restart"}}},
 	"mask":            {min: 1, max: -1, usage: "Usage: slinitctl mask <service>...", opts: maskOpts},
-	"list-unit-files": {max: 0, usage: "Usage: slinitctl list-unit-files"},
+	"list-unit-files": {max: -1, opts: listUnitFilesOpts},
 	"unmask":          {min: 1, max: -1, usage: "Usage: slinitctl unmask <service>...", opts: maskOpts},
 }
 
@@ -1339,18 +1455,29 @@ func requireServiceArg(args []string, fn func(string) error) error {
 }
 
 // eachServiceArg runs fn for every name, as systemctl's verbs act on all
-// the units they are given; the first error is returned once all ran.
+// the units they are given. Each error is said as it happens, the last
+// one returned for main to say, so a failure for one name is not hidden
+// by another's (since 4.15.0; only the first was said). A usage error
+// stops at once: it is the same for every name.
 func eachServiceArg(args []string, fn func(string) error) error {
 	if len(args) < 1 {
 		usageFatal("Service name required")
 	}
-	var first error
+	var last error
 	for _, name := range args {
-		if err := fn(name); err != nil && first == nil {
-			first = err
+		err := fn(name)
+		if err == nil {
+			continue
 		}
+		if errors.As(err, new(usageError)) {
+			return err
+		}
+		if last != nil {
+			fmt.Fprintf(os.Stderr, "slinitctl: Error: %v\n", last)
+		}
+		last = err
 	}
-	return first
+	return last
 }
 
 func resolveSocketPath(flagValue string, systemMode, userMode bool) string {
@@ -1848,17 +1975,25 @@ func offlineServicesDir(flagDir string, system bool) string {
 // dirs are searched in the daemon's order: the service is the first
 // file found, and the service it is enabled from likewise.
 func cmdIsEnabled(dirs []string, from, name string) int {
-	say := func(s string) {
-		if !quiet {
-			fmt.Println(s)
-		}
+	word, rc, err := isEnabledVerdict(dirs, from, name)
+	if word != "" && !quiet {
+		fmt.Println(word)
 	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "slinitctl: is-enabled %s: %v\n", name, err)
+	}
+	return rc
+}
+
+// isEnabledVerdict is is-enabled's answer for name: the word it prints
+// ("" when it prints none), its exit status, and the error it reports.
+// show's UnitFileState is the same word.
+func isEnabledVerdict(dirs []string, from, name string) (word string, rc int, err error) {
 	var lastErr error
 	var searched []string // the directories with no such description
 	for _, d := range dirs {
 		if maskedName(d, name) != "" {
-			say("masked") // as systemctl, exit 1
-			return 1
+			return "masked", 1, nil // as systemctl, exit 1
 		}
 		if _, _, err := offlineDesc(d, name); err != nil {
 			if errors.Is(err, errServiceNotFound) {
@@ -1870,22 +2005,18 @@ func cmdIsEnabled(dirs []string, from, name string) int {
 			// service the daemon would pick: report it, do not fall
 			// through to a copy further down the list.
 			if _, serr := os.Stat(filepath.Join(d, stripServiceArg(name))); serr == nil {
-				fmt.Fprintf(os.Stderr, "slinitctl: is-enabled %s: %v\n", name, err)
-				return 4
+				return "", 4, err
 			}
 			continue
 		}
 		link, _, err := offlineLinkPathIn(dirs, d, from, name)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "slinitctl: is-enabled %s: %v\n", name, err)
-			return 4
+			return "", 4, err
 		}
 		if _, err := os.Lstat(link); err == nil {
-			say("enabled")
-			return 0
+			return "enabled", 0, nil
 		}
-		say("disabled")
-		return 1
+		return "disabled", 1, nil
 	}
 	// No native description: a systemd unit the daemon would load for
 	// the name is enabled as a native one is, by the link enable makes
@@ -1895,21 +2026,17 @@ func cmdIsEnabled(dirs []string, from, name string) int {
 		found, masked = findSystemdUnit(name, isEnabledUnitDirs())
 	}
 	if masked {
-		say("masked") // as systemctl, exit 1
-		return 1
+		return "masked", 1, nil // as systemctl, exit 1
 	}
 	if found {
 		link, _, err := offlineLinkPathIn(dirs, "", from, name)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "slinitctl: is-enabled %s: %v\n", name, err)
-			return 4
+			return "", 4, err
 		}
 		if _, err := os.Lstat(link); err == nil {
-			say("enabled")
-			return 0
+			return "enabled", 0, nil
 		}
-		say("disabled")
-		return 1
+		return "disabled", 1, nil
 	}
 	if lastErr == nil {
 		// Every directory, not the last one only; and they are the
@@ -1917,8 +2044,7 @@ func cmdIsEnabled(dirs []string, from, name string) int {
 		lastErr = fmt.Errorf("service '%s' not found in %s (is-enabled reads these directories, not the daemon; -d DIR names another)",
 			name, strings.Join(searched, ", "))
 	}
-	fmt.Fprintf(os.Stderr, "slinitctl: is-enabled %s: %v\n", name, lastErr)
-	return 4
+	return "", 4, lastErr
 }
 
 // isEnabledUnitDirs is the systemd unit search path of the instance
@@ -3060,6 +3186,13 @@ type bundleMember struct {
 	State string `json:"slinit_state"` // as the text prints it, "?" unknown
 }
 
+// isActiveWord is is-active's word for a service in state: activeWord,
+// asking for the failure verdict only of a stopped service, the one
+// state where it changes the word.
+func isActiveWord(state service.ServiceState, failed func() bool) string {
+	return activeWord(state, state == service.StateStopped && failed())
+}
+
 // activeWord is is-active's word for a state.
 func activeWord(state service.ServiceState, failed bool) string {
 	switch state {
@@ -3491,6 +3624,27 @@ func cmdShow(conn net.Conn, name string, f showFilter) error {
 	if cg := resolveCgroupPath(conn, handle, body); cg != "" {
 		printCgroupAccounting(&out, cg)
 	}
+	// systemd's state keys (since 4.15.0), last so no line before them
+	// moves: from the status replies, with is-active's word mapping, so
+	// show and is-active cannot disagree. A daemon that does not answer
+	// the v5 status (dinit) gets none of them.
+	if f.wantsSystemdKeys() {
+		if st5, ok := queryStatus5(conn, handle); ok {
+			var pid int32
+			if st1, ok := queryStatus1(conn, handle); ok {
+				pid = st1.PID
+			}
+			id := name
+			for _, line := range strings.Split(body, "\n") {
+				if v, ok := strings.CutPrefix(line, "Id="); ok {
+					id = v
+					break
+				}
+			}
+			unitFile, _, _ := isEnabledVerdict(maskSearchDirs, "", id)
+			systemdShowLines(&out, id, st5, pid, unitFile)
+		}
+	}
 	fmt.Print(f.apply(out.String()))
 	return nil
 }
@@ -3775,17 +3929,12 @@ func cmdIsActive(conn net.Conn, names []string, quiet bool) int {
 	for _, name := range names {
 		word := "inactive"
 		if status, err := getServiceStatus(conn, name); err == nil {
-			switch status.State {
-			case service.StateStarted:
-				word, rc = "active", 0
-			case service.StateStarting:
-				word = "activating"
-			case service.StateStopping:
-				word = "deactivating"
-			default:
-				if failed, ferr := cmdIsFailedQuiet(conn, name); ferr == nil && failed {
-					word = "failed"
-				}
+			word = isActiveWord(status.State, func() bool {
+				failed, _ := cmdIsFailedQuiet(conn, name)
+				return failed
+			})
+			if word == "active" {
+				rc = 0
 			}
 		}
 		if !quiet {
@@ -4099,6 +4248,8 @@ func cmdRun(conn net.Conn, args []string) error {
 		onCalendar  string   // --on-calendar=SPEC — load now, start at those times
 		workDir     string   // --working-directory=DIR / --same-dir
 		uid, gid    string   // --uid / --gid, systemd-run's spelling of --run-as
+		serviceType string   // --service-type, systemd-run's Type=
+		remain      bool     // -r / --remain-after-exit
 	)
 	// Simple front-loaded flag parser. The `--` sentinel separates
 	// slinitctl's own flags from the command to execute; anything after
@@ -4118,7 +4269,7 @@ func cmdRun(conn net.Conn, args []string) error {
 			goto commandStart
 		case args[i] == "--wait":
 			waitStarted = true
-		case args[i] == "--collect":
+		case args[i] == "--collect" || args[i] == "-G":
 			// Wait for STOPPED then unload + remove the transient
 			// description file. Implies wait-for-STOPPED semantics
 			// (overrides --wait's STARTED-early-return for process
@@ -4127,8 +4278,10 @@ func cmdRun(conn net.Conn, args []string) error {
 			collect = true
 		case strings.HasPrefix(args[i], "--unit="):
 			unitName = strings.TrimPrefix(args[i], "--unit=")
-		case args[i] == "--unit":
-			v, err := takeVal("--unit")
+		case strings.HasPrefix(args[i], "-u") && len(args[i]) > 2:
+			unitName = args[i][2:] // -uNAME
+		case args[i] == "--unit" || args[i] == "-u":
+			v, err := takeVal(args[i])
 			if err != nil {
 				return err
 			}
@@ -4141,6 +4294,18 @@ func cmdRun(conn net.Conn, args []string) error {
 				return err
 			}
 			description = v
+		case args[i] == "-q" || args[i] == "--quiet":
+			quiet = true
+		case args[i] == "-r" || args[i] == "--remain-after-exit":
+			remain = true
+		case strings.HasPrefix(args[i], "--service-type="):
+			serviceType = strings.TrimPrefix(args[i], "--service-type=")
+		case args[i] == "--service-type":
+			v, err := takeVal("--service-type")
+			if err != nil {
+				return err
+			}
+			serviceType = v
 		case strings.HasPrefix(args[i], "--type="):
 			svcType = strings.TrimPrefix(args[i], "--type=")
 		case args[i] == "--type":
@@ -4170,8 +4335,10 @@ func cmdRun(conn net.Conn, args []string) error {
 			// (no unquoting) so the config parser handles shell-
 			// like escapes uniformly with file-based services.
 			setenvs = append(setenvs, strings.TrimPrefix(args[i], "--setenv="))
-		case args[i] == "--setenv":
-			v, err := takeVal("--setenv")
+		case strings.HasPrefix(args[i], "-E") && len(args[i]) > 2:
+			setenvs = append(setenvs, args[i][2:]) // -EKEY=VALUE
+		case args[i] == "--setenv" || args[i] == "-E":
+			v, err := takeVal(args[i])
 			if err != nil {
 				return err
 			}
@@ -4258,12 +4425,24 @@ commandStart:
 			return usagef("run: command arguments must not contain a newline or NUL")
 		}
 	}
+	if serviceType != "" {
+		t, err := runServiceType(serviceType)
+		if err != nil {
+			return err
+		}
+		svcType = t
+	}
 	switch svcType {
 	case "process", "scripted":
 		// Accepted types for a transient one-shot. bgprocess needs a
 		// pidfile which doesn't fit the "one shot from CLI" model.
 	default:
 		return usagef("run: --type must be process or scripted, got %q", svcType)
+	}
+	if remain && svcType != "scripted" {
+		// systemd-run -r keeps a simple service active after its process
+		// exits; a process service stops when it does.
+		return usagef("run: -r/--remain-after-exit needs --service-type=oneshot (scripted), which stays started after its command finishes")
 	}
 	if unitName == "" {
 		var randbuf [4]byte
@@ -4450,14 +4629,12 @@ commandStart:
 	}
 }
 
-// cmdResetFailedDispatch handles `slinitctl reset-failed [SVC | --all]`.
-// The empty-payload wire form is the --all flavour; the handle form
-// clears the flag on a single service.
+// cmdResetFailedDispatch handles `slinitctl reset-failed [SVC... | --all]`.
+// The empty-payload wire form is the --all flavour, which no name at all
+// also means, as for systemctl (since 4.15.0); the handle form clears
+// the flag on a single service, for every name given.
 func cmdResetFailedDispatch(conn net.Conn, args []string) error {
-	if len(args) == 0 {
-		return fmt.Errorf("reset-failed: expected a service name or --all")
-	}
-	if args[0] == "--all" {
+	if len(args) == 0 || slices.Contains(args, "--all") {
 		if err := control.WritePacket(conn, control.CmdResetFailed, nil); err != nil {
 			return err
 		}
@@ -4471,7 +4648,10 @@ func cmdResetFailedDispatch(conn net.Conn, args []string) error {
 		info("Reset failed state on all services.\n")
 		return nil
 	}
-	name := args[0]
+	return eachServiceArg(args, func(name string) error { return resetFailedOne(conn, name) })
+}
+
+func resetFailedOne(conn net.Conn, name string) error {
 	handle, err := loadServiceHandle(conn, name)
 	if err != nil {
 		return err
@@ -6861,7 +7041,9 @@ func awaitEnabled(conn net.Conn, handle uint32, name string, status []byte, noWa
 		if len(status) > 2 && status[2]&control.StatusFlagStartFailed != 0 {
 			return fmt.Errorf("service '%s' failed to start", name)
 		}
-		info("Note: service '%s' was not started; the service it is enabled from may not be running.\n", name)
+		if !enableNowFollows {
+			info("Note: service '%s' was not started; the service it is enabled from may not be running.\n", name)
+		}
 		return nil
 	default:
 		if err := awaitStartOutcome(conn, handle, name); err != nil {
@@ -6886,7 +7068,9 @@ func awaitDisabled(conn net.Conn, handle uint32, name string, status []byte, noW
 			return err
 		}
 	default:
-		info("Note: service '%s' is not stopping; it was started explicitly, or something else requires it. Use 'slinitctl stop' to stop it.\n", name)
+		if !enableNowFollows {
+			info("Note: service '%s' is not stopping; it was started explicitly, or something else requires it. Use 'slinitctl stop' to stop it.\n", name)
+		}
 		return nil
 	}
 	info("Service '%s' stopped.\n", name)

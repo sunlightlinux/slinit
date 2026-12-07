@@ -83,8 +83,9 @@ type listEntry struct {
 }
 
 // cmdListJSON is list --json (failedOnly: list --failed --json): an
-// array, empty when nothing is loaded or failed.
-func cmdListJSON(w io.Writer, conn net.Conn, mode string, failedOnly bool) error {
+// array, empty when nothing is loaded or failed; f selects as list's
+// PATTERN..., -t and --state do.
+func cmdListJSON(w io.Writer, conn net.Conn, mode string, failedOnly bool, f listFilter) error {
 	entries, err := listServiceEntries(conn)
 	if err != nil {
 		return err
@@ -102,7 +103,7 @@ func cmdListJSON(w io.Writer, conn net.Conn, mode string, failedOnly bool) error
 	for _, e := range entries {
 		st, have := status5[e.Name]
 		failed := have && control.StatusShowsFailure(st)
-		if failedOnly && !failed {
+		if failedOnly && !failed || len(f.states) > 0 && !have || !f.selects(e.Name, st) {
 			continue
 		}
 		le := listEntry{

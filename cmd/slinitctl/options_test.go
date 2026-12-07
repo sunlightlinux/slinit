@@ -70,9 +70,16 @@ func TestCheckOptions(t *testing.T) {
 		{"list-dependencies", []string{"--all", "a"}, "--all", nil, nil}, // systemctl's means more
 		{"run", []string{"--no-pager", "sh"}, "--no-pager", nil, nil},    // systemd-run's options
 
+		// systemctl's list filters are list's own since 4.15.0, and
+		// --no-legend is list-unit-files'.
+		{"list", []string{"--type=service"}, "", nil, nil},
+		{"list", []string{"-t", "service", "--state", "failed", "web*"}, "", nil, nil},
+		{"list-unit-files", []string{"--no-legend", "--legend", "no", "--state=enabled", "-tservice", "w*"}, "", nil, nil},
+		{"enable", []string{"--now", "a"}, "", nil, nil},
+		{"run", []string{"-u", "x", "-E", "A=1", "-G", "-q", "-r", "--service-type=oneshot", "true"}, "", nil, nil},
+		{"status", []string{"--state=failed"}, "--state=failed", nil, nil},
+
 		// What changes what systemctl selects stays refused.
-		{"list", []string{"--type=service"}, "--type=service", nil, nil},
-		{"list", []string{"--state=failed"}, "--state=failed", nil, nil},
 		{"list", []string{"--user"}, "--user", nil, nil},
 		{"enable", []string{"--no-block", "a"}, "--no-block", nil, nil},
 
@@ -120,8 +127,9 @@ func TestOptionHints(t *testing.T) {
 		args []string
 		hint string
 	}{
-		{"list", []string{"--state=failed"}, "list --failed"},
-		{"list-units", []string{"--type=service"}, "leave it out"},
+		{"status", []string{"--type=service"}, "leave it out"},
+		{"kill", []string{"--kill-whom=main", "a"}, "signal-process-only"},
+		{"kill", []string{"--kill-whom", "control", "a"}, "control process"},
 		{"enable", []string{"--no-block", "a"}, "--no-wait"},
 		{"list", []string{"--user"}, "before the command"},
 	} {
@@ -220,7 +228,8 @@ func TestNoOpsInHelpNotInCompletions(t *testing.T) {
 		t.Errorf("status --help lists its own -l as a no-op:\n%s", buf.String())
 	}
 	for _, sh := range []string{"bash", "zsh", "fish"} {
-		for _, n := range []string{"no-pager", "no-legend", "no-ask-password"} {
+		// --no-legend is list-unit-files' own option since 4.15.0.
+		for _, n := range []string{"no-pager", "no-ask-password"} {
 			if strings.Contains(completionScript(sh), n) {
 				t.Errorf("%s completion offers %s", sh, n)
 			}

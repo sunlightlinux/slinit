@@ -394,6 +394,71 @@ verified with `git tag -v`.
   (`LISTEN_FDS=1`), and `slinit-inetd` only on stdio.
 
 
+- **`slinitctl show` prints the keys systemctl's scripts read.**
+  `show -p ActiveState --value X` printed nothing and exited 0, so a
+  script ported from systemctl compared an empty string and went on. The
+  keys now come last, after every key show had, so no existing line
+  moves: `NRestarts` (from the daemon), then `ActiveState`, `SubState`,
+  `LoadState`, `Result`, `MainPID`, `ExecMainCode`, `ExecMainStatus`,
+  `UnitFileState` and `Names`, in systemd's vocabulary. `ActiveState` is
+  the word `is-active` prints, from the same function, so the two cannot
+  disagree; `SubState` is `running`, `exited`, `start`, `stop`, `failed`
+  or `dead` as systemd's service states map onto slinit's; `Result` is
+  `success`, `exit-code`, `signal`, `core-dump`, `timeout`, `resources`,
+  `dependency` or `protocol`; `UnitFileState` is `is-enabled`'s word. All
+  but `NRestarts` are worked out by slinitctl from the status replies the
+  protocol already has, so no protocol change; a `show -p` of slinit's own
+  keys asks nothing more than before. With several names, `show` shows
+  each, a blank line between them, as systemctl.
+
+- **systemctl's list filters.** `list` (`list-units`) takes PATTERN
+  operands (shell globs on the name; `NAME.service` matches `NAME`),
+  `--state=STATE[,...]` over the same `ActiveState`/`SubState`/`LoadState`
+  words, and `-t`/`--type`: `service` lists every service, other unit
+  types none (exit 0), a load state is a state, anything else a usage
+  error; they also apply to `--json`. `list-unit-files` takes PATTERN,
+  `--state=` over its STATE column, `-t`, and `--legend=BOOL`.
+  `list-timers`, `list-sockets` and `list-paths` take PATTERN. Compat:
+  4.14 accepted `list --state=`/`--type=` and every pattern and ignored
+  them, listing everything; they now select, and `list-unit-files`,
+  which refused them, takes them.
+
+- **systemctl's `enable --now` and `disable --now`**, refused before:
+  enable or disable, then start (stop) the service if it is not already
+  started (stopped). slinit's `enable` starts the service already when
+  the service it is enabled from is up and it was not enabled before;
+  `--now` also covers the other cases, as systemctl's does. Offline
+  (`-o`), `--now` is refused: there is no daemon to start anything.
+
+- **`slinitctl reset-failed` with no service** clears every service, as
+  systemctl's does (`--all`); it was a usage error.
+
+- **systemctl's `check`, `condreload`, `reload-or-try-restart` and
+  `help`.** `check` is `is-active`, the other two
+  `try-reload-or-restart`, as systemctl maps them; `help` prints the
+  command list, `help COMMAND` the command's help. `help NAME` is
+  systemctl's way to show a unit's documentation; a name that is not a
+  command is a usage error.
+
+- **systemd-run's short forms for `slinitctl run`**: `-u` (`--unit`),
+  `-E` (`--setenv`), `-G` (`--collect`), `-q`/`--quiet`, and
+  `--service-type=`: `simple` and `exec` are a process service, `oneshot`
+  a scripted one; `forking`, `notify`, `notify-reload`, `dbus` and `idle`
+  are refused with the reason. `-r`/`--remain-after-exit` is taken with
+  `oneshot` only, where a scripted service already stays started. `run
+  --help` and slinitctl(8) say where `--wait` and `--collect` differ from
+  systemd-run's.
+
+- **`slinitctl kill --kill-whom all`** and `--kill-who all`, the value
+  as its own argument; `main` and `control` are still refused, now
+  saying why (`signal` reaches the process group, or the main process
+  alone with `options = signal-process-only`).
+
+- **`reload --help` says what slinit's reload is**: it re-reads the
+  description, and tells the process nothing; systemctl's reload is
+  `reload-signal` (or `reload-or-restart`) here. Nothing changes at run
+  time.
+
 ### Changed
 - **An option a slinitctl command does not take is a usage error.**
   After the command, an argument that starts with `-` and is not one of
@@ -419,8 +484,9 @@ verified with `git tag -v`.
   the listing commands, and `--system` unless the instance is a user's.
   **Compat:** these used to exit 0 and exit 2 now, because they choose
   what systemctl acts on and slinitctl cannot honour them: `list`
-  (`list-units`) with `--type=`, `--state=` (the message points at
-  `list --failed`) or `--user`, and any other option that a command
+  (`list-units`) with `--user`, or a `--type=` naming no systemd unit
+  type (`--type=` and `--state=` themselves now filter the list, see
+  Added), and any other option that a command
   which took no options ignored (`list`, `reload-all`, `start-all`,
   `service-dirs`, `list-profiles` and the like). Drop the option, or
   for `--user` put it before the command.
@@ -777,6 +843,24 @@ verified with `git tag -v`.
   finds the invocation from the unit and the boot alone, before any other
   filter; so does slinit-journalctl now, and the same holds for its new
   field matches. `-t`, `-T`, `-S`/`-U` and `-k` still narrow that search.
+
+- **slinitctl verbs that used only the first service named act on every
+  one.** `enable`, `disable` (also with `-o`), `reload`, `unload`,
+  `trigger`, `signal`/`kill`, `reset-failed` and `show` took the first
+  name and ignored the rest without a word, exiting 0: `enable a b`
+  enabled only `a`. They now act on each, as `start` and `stop` do and as
+  systemctl does, and every per-name error is printed (`start` and the
+  other verbs that already took several names printed only the first).
+  Compat: when a name after the first cannot be acted on (not found,
+  refused), the command now exits 1 where it exited 0 — it had silently
+  done only part of what it was asked. With one name nothing changes.
+
+- **`slinitctl list-unit-files --no-legend` printed the header and the
+  count.** It was accepted as one of systemctl's no-ops; it now leaves
+  them out, as systemctl's does, and the columns are as wide as the
+  names. Compat: a script that skipped the first line and the last two
+  of `list-unit-files --no-legend` output now loses a service line;
+  without `--no-legend` the output is unchanged.
 
 ### Tests
 - **The container suite runs under rootless Podman on a SELinux host**

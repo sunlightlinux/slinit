@@ -1,6 +1,7 @@
 package service
 
 import (
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -91,6 +92,9 @@ func TestRenderShowUnsetServicePrintsOnlyAlwaysKeys(t *testing.T) {
 			// restart-delay has a non-zero default (200ms) for both.
 			want = append(append([]string(nil), showAlwaysKeys...), "RestartUSec")
 		}
+		// systemd's restart counter comes last (4.15.0), so no key
+		// before it moves.
+		want = append(slices.Clone(want), "NRestarts")
 		if strings.Join(keys, " ") != strings.Join(want, " ") {
 			t.Errorf("%s: keys\n got %v\nwant %v", s.Record().Name(), keys, want)
 		}
@@ -105,7 +109,12 @@ func TestRenderShowUnsetServicePrintsOnlyAlwaysKeys(t *testing.T) {
 			"DynamicUser":    "no",
 			"WaitingForDeps": "no",
 			"KillSignal":     "SIGTERM", // term-signal default
+			"NRestarts":      "0",
 		})
+		s.Record().restarts.Add(2)
+		if _, kv := showKV(t, s); kv["NRestarts"] != "2" {
+			t.Errorf("%s: NRestarts=%q after two restarts", s.Record().Name(), kv["NRestarts"])
+		}
 	}
 }
 

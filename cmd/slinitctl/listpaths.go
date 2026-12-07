@@ -33,8 +33,9 @@ var pathShowKeys = []struct{ key, condition string }{
 
 // cmdListPaths lists the start-on-path-* watches of the loaded services:
 // systemctl list-paths, where the .path unit and the service it starts
-// are one slinit service. Like list-sockets it reads them from show.
-func cmdListPaths(conn net.Conn) error {
+// are one slinit service. Like list-sockets it reads them from show,
+// and with patterns lists only the services whose name matches one.
+func cmdListPaths(conn net.Conn, patterns []string) error {
 	conn = bufferedConn{conn, bufio.NewReaderSize(conn, 64<<10)}
 	entries, err := listServiceEntries(conn)
 	if err != nil {
@@ -42,6 +43,9 @@ func cmdListPaths(conn net.Conn) error {
 	}
 	var rows []pathRow
 	for _, e := range entries {
+		if !matchesPatterns(patterns, e.Name) {
+			continue
+		}
 		body, err := showBody(conn, e.Name)
 		if errors.Is(err, errNotLoaded) {
 			continue // unloaded meanwhile
@@ -50,6 +54,10 @@ func cmdListPaths(conn net.Conn) error {
 			return err
 		}
 		rows = append(rows, pathRowsFrom(e.Name, e.State, body)...)
+	}
+	if len(rows) == 0 && len(patterns) > 0 {
+		fmt.Printf("No loaded service matching %s watches a path.\n", strings.Join(patterns, " "))
+		return nil
 	}
 	printPaths(os.Stdout, rows)
 	return nil

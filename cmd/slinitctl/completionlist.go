@@ -32,7 +32,8 @@ func completionScript(shell string) string {
 // systemctlAliasNames are the systemctl verbs systemctlAlias maps onto
 // a command; they are not in the command table. TestAliasNamesComplete
 // keeps the list in step with systemctlAlias.
-var systemctlAliasNames = []string{"daemon-reload", "list-units", "show-environment", "hibernate", "hybrid-sleep", "force-reload", "kill"}
+var systemctlAliasNames = []string{"daemon-reload", "list-units", "show-environment", "hibernate", "hybrid-sleep", "force-reload", "kill",
+	"check", "condreload", "reload-or-try-restart"}
 
 // completionCommands is every command and alias, sorted.
 func completionCommands() []string {

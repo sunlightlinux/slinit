@@ -24,14 +24,12 @@ _out=$(slinitctl --system reset-failed --all 2>&1)
 assert_contains "$_out" "Reset failed state on all services" "reset-failed --all confirmed"
 assert_eq "$(failed_rc rf-exit-svc)" "1" "exit 3: not failed after reset --all"
 
-# Missing argument must be an error, not a silent no-op.
-if slinitctl --system reset-failed >/dev/null 2>&1; then
-    _TESTS_RUN=$((_TESTS_RUN + 1))
-    _TESTS_FAILED=$((_TESTS_FAILED + 1))
-    echo "FAIL: reset-failed with no arg should error"
-else
-    _TESTS_RUN=$((_TESTS_RUN + 1))
-    echo "OK: reset-failed with no arg refused"
-fi
+# No argument resets every service, as systemctl reset-failed does
+# (4.15.0; it used to be a usage error).
+slinitctl --system start rf-exit-svc >/dev/null 2>&1
+assert_eq "$(failed_rc rf-exit-svc)" "0" "exit 3: failed again"
+_out=$(slinitctl --system reset-failed 2>&1)
+assert_contains "$_out" "Reset failed state on all services" "reset-failed with no service confirmed"
+assert_eq "$(failed_rc rf-exit-svc)" "1" "exit 3: not failed after reset-failed with no service"
 
 test_summary

@@ -48,7 +48,7 @@ func TestListAndStatusJSON(t *testing.T) {
 	}
 
 	var buf bytes.Buffer
-	if err := cmdListJSON(&buf, conn, "short", false); err != nil {
+	if err := cmdListJSON(&buf, conn, "short", false, listFilter{}); err != nil {
 		t.Fatal(err)
 	}
 	if bytes.Contains(buf.Bytes(), []byte("null")) || bytes.Count(buf.Bytes(), []byte("\n")) != 1 {
@@ -69,7 +69,7 @@ func TestListAndStatusJSON(t *testing.T) {
 		t.Errorf("failer: %v", e)
 	}
 	buf.Reset()
-	if err := cmdListJSON(&buf, conn, "short", true); err != nil {
+	if err := cmdListJSON(&buf, conn, "short", true, listFilter{}); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(buf.String(), `"failer"`) || strings.Contains(buf.String(), `"up"`) {

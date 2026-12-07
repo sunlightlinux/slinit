@@ -295,7 +295,7 @@ green shards. Run it yourself after touching anything in `lib/`.
 | 155 | condition-measured-uki | Predicate skips when the boot wasn't measured via UKI + TPM PCR 4/5/7; asserts on measured host |
 | 156 | refuse-manual-start-stop | `refuse-manual-start` blocks a direct `slinitctl start` once stopped; `refuse-manual-stop` blocks a direct stop while running; `--force` overrides the stop |
 | 157 | restart-randomized-delay | A failing service restarts with 0.1 s + random 0–0.4 s: every gap stays in range and the gaps vary (without the jitter they are all 0.1 s) |
-| 158 | reset-failed | `slinitctl reset-failed` (by name and `--all`) makes `is-failed` say no for a missing binary and for a non-zero scripted exit |
+| 158 | reset-failed | `slinitctl reset-failed` (by name, `--all`, and with no service, which is `--all` since 4.15.0) makes `is-failed` say no for a missing binary and for a non-zero scripted exit |
 | 159 | stop-when-unneeded | `stop-when-unneeded` stops a helper once its last dependent is gone |
 | 160 | freeze-thaw | `slinitctl freeze/thaw` toggles cgroup v2 `cgroup.freeze`; atomic vs SIGSTOP for whole subtree |
 | 161 | cron-accuracy-sec | Cron fires are coalesced into buckets of the configured accuracy for RTC wakeup batching |

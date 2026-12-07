@@ -831,6 +831,11 @@ func RenderShow(s Service) string {
 		showRestartDelay(p, ss.restartDelay, ss.restartSteps, ss.restartDelayCap)
 	}
 
+	// systemd's restart counter (since 4.15.0). Last, so no line before
+	// it moves; slinitctl appends ActiveState and the other systemd
+	// state keys after it, from the status replies.
+	p("NRestarts", strconv.FormatUint(sr.RestartCount(), 10))
+
 	return b.String()
 }
 

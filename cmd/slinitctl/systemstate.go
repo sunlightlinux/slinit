@@ -137,14 +137,15 @@ func cmdIsSystemRunning(conn net.Conn, args []string) error {
 }
 
 // cmdListFailed prints the services that show a failure, one per line,
-// and exits 0 whether or not there are any: `list --failed`.
-func cmdListFailed(conn net.Conn) error {
+// and exits 0 whether or not there are any: `list --failed`. f's
+// patterns and -t select among them.
+func cmdListFailed(conn net.Conn, f listFilter) error {
 	svcs, err := listServices5(conn)
 	if err != nil {
 		return err
 	}
 	for _, s := range svcs {
-		if control.StatusShowsFailure(s.Status) {
+		if control.StatusShowsFailure(s.Status) && f.selects(s.Name, s.Status) {
 			fmt.Printf("%s (%s)\n", paint(colorRed, s.Name), stopReasonStr(s.Status.StopReason))
 		}
 	}
