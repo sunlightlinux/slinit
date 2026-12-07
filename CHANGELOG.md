@@ -1094,6 +1094,16 @@ verified with `git tag -v`.
   of `list-unit-files --no-legend` output now loses a service line;
   without `--no-legend` the output is unchanged.
 
+- **A service waiting for a dependency pinned started, but released
+  while it was starting, stayed STARTING.** `slinitctl start --pin db`,
+  `slinitctl release db` while db was still starting, then a start of a
+  service that needs db, or is ordered `after` it: db came up and,
+  pinned, stayed up, but the dependent was never told, and stayed
+  STARTING — no start-timeout runs while a service waits for its
+  dependencies — and its `slinitctl start` with it, until db was
+  unpinned. It starts as soon as db is up now; the unpin still stops db
+  as before. dinit has the same gap.
+
 ### Tests
 - **The container suite runs under rootless Podman on a SELinux host**
   (AlmaLinux 10, Podman 6.1: 35 of 36, `17-memory-limit` skipped). It

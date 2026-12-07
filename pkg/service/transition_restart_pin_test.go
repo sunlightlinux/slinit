@@ -820,6 +820,47 @@ func TestScenarioStartAfterDeferredStopOfPinnedServiceWins(t *testing.T) {
 	wantActive(t, set, 0)
 }
 
+// A pinned service released while STARTING comes up wanting to stop, and
+// the pin puts the stop off: it is STARTED until the unpin. A dependent
+// that started meanwhile and waits for it must be told it has started —
+// Started returned after the refused stop without telling it, so the
+// dependent stayed STARTING for good, with no timer to end it (a
+// start-timeout is armed only once the dependent's own process runs),
+// and its client waited with it. dinit's started() has the same early
+// return. The unpin then does the stop it put off.
+//
+//	slinitctl start --pin db    db slow to start
+//	slinitctl release db        db still STARTING, to stop once up
+//	slinitctl start app         app -> db, app waits for db
+//	db comes up                 db STARTED (pinned): app must start
+func TestScenarioPinnedReleasedDependencyStartTellsWaitingDependent(t *testing.T) {
+	for _, dt := range []DependencyType{DepRegular, DepWaitsFor, DepMilestone, DepAfter} {
+		t.Run(dt.String(), func(t *testing.T) {
+			set, _ := newTestSet()
+			sv := addTestSvcs(t, set, "db", "app")
+			db, app := sv[0], sv[1]
+			app.Record().AddDep(db, dt)
+			db.autoStart = false
+			set.StartServiceUnlessShuttingDown(db, true)
+			set.ReleaseService(db)
+			set.StartService(app)
+			wantState(t, db, StateStarting)
+			wantState(t, app, StateStarting)
+
+			startedNow(set, db)
+			wantState(t, db, StateStarted)
+			wantState(t, app, StateStarted)
+
+			set.UnpinService(db)
+			for _, s := range sv {
+				if st := s.State(); st == StateStarting || st == StateStopping {
+					t.Errorf("%s %v after the unpin", s.Name(), st)
+				}
+			}
+		})
+	}
+}
+
 // The shutdown of a pinned service with a hard dependent whose stop is
 // held: the shutdown's unpin does not let the pinned service go down
 // under the dependent; it goes once the dependent has stopped.

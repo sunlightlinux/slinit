@@ -4664,6 +4664,14 @@ func (sr *ServiceRecord) Started() {
 
 	if sr.forceStop || sr.desired.Load() == StateStopped {
 		sr.doStop(false)
+		if !sr.IsStartPinned() {
+			return
+		}
+		// A start pin put the stop off (doStop) until the unpin: the
+		// service is up meanwhile, and a dependent waiting for it to
+		// start must hear so, or it waits for good (dinit returns here
+		// too).
+		sr.notifyWaitingDependents()
 		return
 	}
 	// A hard dependency that went down while this start could not be
@@ -4701,7 +4709,12 @@ func (sr *ServiceRecord) Started() {
 	// store through a final stop.
 	sr.restarting = false
 
-	// Notify dependents
+	sr.notifyWaitingDependents()
+}
+
+// notifyWaitingDependents tells the dependents waiting for this service
+// to start that it has.
+func (sr *ServiceRecord) notifyWaitingDependents() {
 	for _, dept := range sr.dependents {
 		if dept.WaitingOn {
 			dept.From.Record().dependencyStarted()
