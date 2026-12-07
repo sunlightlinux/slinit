@@ -242,3 +242,18 @@ func TestSystemdSocketOptionAcrossUnitsNoted(t *testing.T) {
 		}
 	}
 }
+
+// A FIFO without SocketMode= gets systemd's 0666, written out: slinit's
+// own default, for a FIFO as for a socket, is 0600, which would turn
+// away the clients that are not root a FIFO unit like dm-event's is for.
+func TestSystemdFIFOKeepsSystemdMode(t *testing.T) {
+	dir := t.TempDir()
+	writeUnit(t, dir, "foo.socket", "[Socket]\nListenFIFO=/run/foo.fifo\n")
+	desc, _ := sockConvert(t, dir, sockSvc)
+	if !slices.Equal(desc.SocketPaths, []string{"fifo:/run/foo.fifo"}) {
+		t.Fatalf("socket-listen %q", desc.SocketPaths)
+	}
+	if desc.SocketPerms != 0o666 || !desc.SocketPermsSet {
+		t.Errorf("socket-permissions %#o (set %v), want 0666 written out", desc.SocketPerms, desc.SocketPermsSet)
+	}
+}

@@ -3204,8 +3204,10 @@ mlockall       = current+future
     - **unixpacket:**path or **unixpacket:@**name: a Unix sequenced-packet
       socket (**SOCK_SEQPACKET**), which listens and accepts like a stream
       socket.
-    - **fifo:**path: a FIFO, made with **socket-permissions** (*0666*, less
-      the umask, without it) if it is not there, opened read-write and
+    - **fifo:**path: a FIFO, made with **socket-permissions** (*0600*
+      without it, as a socket in a path gets; **slinit-systemd-convert**
+      writes systemd's *0666* for a **ListenFIFO=** unit without
+      **SocketMode=**) if it is not there, opened read-write and
       non-blocking without following a symlink, as systemd's
       **ListenFIFO=** does, and refused unless it is a FIFO. A FIFO
       that is already there is used only if it has the owner and mode a
