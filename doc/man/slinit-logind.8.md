@@ -1583,6 +1583,13 @@ the limits are:
     (*skipInhibitors* passes over it, as *SD_LOGIND_SKIP_INHIBITORS*;
     a *block-weak* lock does not stop root); a shutdown or sleep
     already under way, *io.systemd.Shutdown.AlreadyInProgress*.
+    As systemd-logind-varlink.socket's *Symlinks=* does,
+    */run/systemd/io.systemd.Shutdown* is made a symlink to the socket,
+    so clients of that path reach the daemon; only where nothing else
+    is, or a symlink to the socket already is, and it is removed on exit
+    only if it still points there. The unit's other two links, in
+    */run/varlink/registry*, are not made: nothing in slinit manages
+    that directory.
 
 *io.systemd.service.Ping*, *GetEnvironment*
 :   Since 4.15.0. *Ping* is anyone's; *GetEnvironment*, the daemon's

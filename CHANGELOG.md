@@ -37,7 +37,10 @@ verified with `git tag -v`.
   `AlreadyInProgress` errors; and `Ping` and `GetEnvironment` (root's).
   The shutdown methods are root's only: polkitd is asked about bus
   names, and a Varlink peer has none. `SetLogLevel`, `GetLogLevel` and
-  `Reload` answer `MethodNotImplemented`.
+  `Reload` answer `MethodNotImplemented`. As systemd's socket unit does,
+  `/run/systemd/io.systemd.Shutdown` is a symlink to the socket (made
+  only where nothing else is, removed on exit only if still ours); its
+  `/run/varlink/registry` links are not made.
 - **Shell completions for the companion tools** (since 4.15.0): bash, zsh
   and fish files in `completions/` for `slinit-journalctl`,
   `slinit-loginctl`, `slinit-inhibit`, `slinit-check`, `slinit-hostnamectl`,

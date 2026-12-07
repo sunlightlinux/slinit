@@ -281,6 +281,10 @@ type varlinkServer struct {
 	// Logs a flood would repeat for every connection, at most one per
 	// varlinkLogInterval.
 	acceptLog, refuseLog rateLog
+
+	// aliases are the symlinks to the socket this server put in place
+	// (linkAliases), removed on close.
+	aliases []string
 }
 
 // varlinkLogInterval is how often a repeated complaint is logged.
@@ -344,6 +348,7 @@ func (m *manager) startVarlink() (*varlinkServer, error) {
 	if err := s.listen(varlinkSocketPath); err != nil {
 		return nil, err
 	}
+	s.linkAliases(varlinkSocketPath)
 	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()
@@ -452,6 +457,44 @@ func chmodSocket(path string, mode uint32) error {
 func (s *varlinkServer) close() {
 	if s != nil && s.l != nil {
 		s.l.Close()
+	}
+	if s != nil {
+		for _, a := range s.aliases {
+			if target, err := os.Readlink(a); err == nil && target == varlinkSocketPath {
+				_ = os.Remove(a)
+			}
+		}
+		s.aliases = nil
+	}
+}
+
+// varlinkAliases are the names systemd-logind-varlink.socket's Symlinks=
+// gives the socket in its own directory: io.systemd.Shutdown, so a
+// client of that interface finds the daemon at systemd's path. The
+// socket unit's other two, in /run/varlink/registry, are not made: no
+// part of slinit manages that directory.
+var varlinkAliases = []string{"io.systemd.Shutdown"}
+
+// linkAliases makes each alias a symlink to the socket, beside it, in
+// the directory checkSocketDir accepted (ours, written by no one else).
+// A symlink already pointing at the socket is taken over; anything else
+// there is left alone and logged. Not fatal: the socket itself serves.
+func (s *varlinkServer) linkAliases(sock string) {
+	for _, name := range varlinkAliases {
+		a := filepath.Join(filepath.Dir(sock), name)
+		if fi, err := os.Lstat(a); err == nil {
+			if target, rerr := os.Readlink(a); rerr != nil || fi.Mode().Type() != os.ModeSymlink || target != sock {
+				fmt.Fprintf(os.Stderr, "slinit-logind: varlink: %s exists and is not a symlink to %s; left alone\n", a, sock)
+				continue
+			}
+		} else if !errors.Is(err, os.ErrNotExist) {
+			fmt.Fprintf(os.Stderr, "slinit-logind: varlink: %s: %v\n", a, err)
+			continue
+		} else if err := os.Symlink(sock, a); err != nil {
+			fmt.Fprintf(os.Stderr, "slinit-logind: varlink: %s: %v\n", a, err)
+			continue
+		}
+		s.aliases = append(s.aliases, a)
 	}
 }
 
