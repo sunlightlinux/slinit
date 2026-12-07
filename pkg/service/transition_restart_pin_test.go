@@ -1016,3 +1016,31 @@ func TestScenarioRequireStartsDependencyHeldOnItsWayDown(t *testing.T) {
 	wantState(t, db, StateStarted)
 	wantState(t, app, StateStarted)
 }
+
+// The re-want of a held dependency leaves a `manual = yes` one alone, as
+// Require does: only an explicit start brings it up. The wake scenario
+// below with db manual: app's later start must wait for db, not start
+// it.
+func TestScenarioRewantLeavesManualDependencyStopped(t *testing.T) {
+	set, _ := newTestSet()
+	sv := addTestSvcs(t, set, "db", "app")
+	db, app := sv[0], sv[1]
+	app.Record().AddDep(db, DepRegular)
+	db.Record().SetManualStart(true)
+	set.StartService(db)
+	app.autoStart, app.autoStop = false, false
+	set.StartService(app)
+	restartReq(set, db)
+	if !set.WakeService(db) {
+		t.Fatalf("wake refused")
+	}
+	set.StopService(db)
+	startedNow(set, app)
+	set.StartService(app)
+	app.autoStart, app.autoStop = true, true
+	stoppedNow(set, app)
+
+	wantState(t, db, StateStopped)
+	wantState(t, app, StateStarting)
+	wantCounts(t, db, 1, 1)
+}
