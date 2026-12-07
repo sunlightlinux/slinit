@@ -1428,3 +1428,82 @@ func TestScenarioDeptPinnedStartingWithMilestoneStoppedForGood(t *testing.T) {
 	wantState(t, db, StateStopped)
 	wantState(t, mid, StateStopped)
 }
+
+// A stop asked of the dependency itself while it is STARTING (its start
+// cannot be interrupted) stands against a dependent's later start, as
+// it did before the re-want of a released dependency: only a desired
+// STOPPED its dependents' release left is taken back (releasedStop).
+// db comes up, stops, and the stop client hears Stopped (nothing
+// cancelled); app's start is cancelled. Same with --pin and --force,
+// with no stray event.
+//
+//	slinitctl start app       app -> db, db slow to start
+//	slinitctl stop db         (or stop --pin db, or stop --force db)
+//	slinitctl start app
+//	db comes up               and stops
+func TestScenarioAskedStopOfStartingDependencyStandsAgainstStart(t *testing.T) {
+	for _, mode := range []string{"stop", "stop --pin", "stop --force"} {
+		t.Run(mode, func(t *testing.T) {
+			set, _ := newTestSet()
+			sv := addTestSvcs(t, set, "db", "app")
+			db, app := sv[0], sv[1]
+			app.Record().AddDep(db, DepRegular)
+			db.autoStart = false
+			set.StartService(app)
+			dbEv, appEv := listen(db), listen(app)
+			switch mode {
+			case "stop":
+				set.StopService(db)
+			case "stop --pin":
+				set.StopService(db)
+				set.PinStopService(db)
+			case "stop --force":
+				set.ForceStopService(db)
+			}
+			wantState(t, db, StateStarting)
+			set.StartService(app)
+			if db.TargetState() != StateStopped {
+				t.Errorf("db target %v after app's start, want STOPPED (the stop stands)", db.TargetState())
+			}
+
+			startedNow(set, db)
+			wantState(t, db, StateStopped)
+			wantState(t, app, StateStopped)
+			wantCounts(t, db, 1, 1)
+			wantCounts(t, app, 0, 2)
+			wantActive(t, set, 0)
+			want := []ServiceEvent{EventStarted, EventStopped}
+			if len(dbEv.events) != len(want) || dbEv.events[0] != want[0] || dbEv.events[1] != want[1] {
+				t.Errorf("db events %v, want %v (the stop client hears Stopped)", dbEv.events, want)
+			}
+			if n := appEv.count(EventStartCancelled); n != 2 {
+				t.Errorf("app StartCancelled events = %d, want 2 (%v)", n, appEv.events)
+			}
+		})
+	}
+}
+
+// A stop propagated from the dependency's own dependency stands too:
+// lib stopped while db, which needs it, is STARTING; a new dependent's
+// start does not take db's stop back.
+func TestScenarioPropagatedStopOfStartingDependencyStands(t *testing.T) {
+	set, _ := newTestSet()
+	sv := addTestSvcs(t, set, "lib", "db", "app", "app2")
+	lib, db, app, app2 := sv[0], sv[1], sv[2], sv[3]
+	db.Record().AddDep(lib, DepRegular)
+	app.Record().AddDep(db, DepRegular)
+	app2.Record().AddDep(db, DepRegular)
+	db.autoStart = false
+	set.StartService(app)
+	set.StopService(lib)
+	wantState(t, db, StateStarting)
+	set.StartService(app2)
+	if db.TargetState() != StateStopped {
+		t.Errorf("db target %v after app2's start, want STOPPED", db.TargetState())
+	}
+	startedNow(set, db)
+	wantState(t, db, StateStopped)
+	wantState(t, lib, StateStopped)
+	wantCounts(t, db, 1, 1)
+	wantActive(t, set, 0)
+}

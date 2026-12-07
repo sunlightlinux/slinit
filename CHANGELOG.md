@@ -1149,7 +1149,10 @@ verified with `git tag -v`.
   once up; the second start counted itself in without taking that
   back, so the dependency stopped as soon as it came up and took app
   down with it, and `slinitctl start app` reported "start of service
-  'app' was cancelled". The start now wants the dependency up again.
+  'app' was cancelled". The start now wants up again a dependency its
+  dependents let go; a stop asked of the dependency itself (`slinitctl
+  stop`, with `--pin` or `--force` too, or a stop of what it needs)
+  still stands, as before.
 
 - **A path- or mount-activated service could hold a shutdown until its
   timeout.** `start-on-path` and `start-on-mount` started their service

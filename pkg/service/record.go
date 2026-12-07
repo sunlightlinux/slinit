@@ -221,6 +221,14 @@ type ServiceRecord struct {
 	propStop    bool
 	propPinDpt  bool
 
+	// releasedStop: desired is STOPPED because its last holder let it go
+	// (Release turned it from STARTED), not because a stop was asked of
+	// it (an operator's stop, a stop propagated from a dependency, a
+	// forced or part-of stop: wantStopped). Require takes back only the
+	// former on a service still STARTING; a stop that was asked for
+	// stands. Cleared when a start sets desired STARTED again.
+	releasedStop bool
+
 	// restarts counts supervisor-driven restarts of this service over
 	// the daemon's lifetime. Monotonic on purpose: the set's restart
 	// log is a one-hour window for the heartbeat's rate signal, which
@@ -1968,9 +1976,16 @@ func (sr *ServiceRecord) RefusesManualStart() bool         { return sr.refuseMan
 func (sr *ServiceRecord) RefusesManualStop() bool          { return sr.refuseManualStop }
 func (sr *ServiceRecord) StopsWhenUnneeded() bool          { return sr.stopWhenUnneeded }
 
+// wantStopped sets desired STOPPED for a stop asked of the service
+// (see releasedStop); Release sets it itself.
+func (sr *ServiceRecord) wantStopped() {
+	sr.releasedStop = false
+	sr.desired.Store(StateStopped)
+}
+
 // UnrecoverableStop forces the service to stop without possibility of restart.
 func (sr *ServiceRecord) UnrecoverableStop() {
-	sr.desired.Store(StateStopped)
+	sr.wantStopped()
 	sr.ForcedStop()
 }
 
@@ -3773,7 +3788,7 @@ func (sr *ServiceRecord) Stop(bringDown bool) {
 	}
 
 	if bringDown || sr.requiredBy == 0 {
-		sr.desired.Store(StateStopped)
+		sr.wantStopped()
 	}
 
 	if sr.IsStartPinned() {
@@ -3961,14 +3976,18 @@ func (sr *ServiceRecord) Require() {
 	}
 	if sr.requiredBy == 1 || sr.desired.Load() == StateStopped {
 		st := sr.state.Load()
-		// STARTING with desired STOPPED: a release told it to stop once
-		// up (its start cannot be interrupted). This holder wants it up,
-		// so doStart takes the desired state back (and its dependencies,
-		// which that release may have let go); left alone, it stopped
-		// once up and took this new holder down with it. dinit's
-		// require() acts on STOPPED/STOPPING only.
+		// STARTING with desired STOPPED only because its last holder
+		// let it go (releasedStop; its start cannot be interrupted, so
+		// it was to stop once up). This holder wants it up, so doStart
+		// takes the desired state back (and its dependencies, which
+		// that release may have let go); left alone, it stopped once up
+		// and took this new holder down with it. Not a stop that was
+		// asked for (an operator's stop, a stop from one of its own
+		// dependencies), nor a forced stop or a stop pin: those stand,
+		// as before. dinit's require() acts on STOPPED/STOPPING only.
 		if (st != StateStarting && st != StateStarted) ||
-			(st == StateStarting && sr.desired.Load() == StateStopped) {
+			(st == StateStarting && sr.desired.Load() == StateStopped &&
+				sr.releasedStop && !sr.forceStop && !sr.pinnedStopped) {
 			sr.propStart = true
 			sr.services.AddPropQueue(sr.self)
 		}
@@ -3983,6 +4002,9 @@ func (sr *ServiceRecord) Release(issueStop bool) {
 			if sr.desired.Load() == StateStarted && !sr.IsStartPinned() {
 				sr.notifyListeners(EventStartCancelled)
 			}
+		}
+		if sr.desired.Load() == StateStarted {
+			sr.releasedStop = true
 		}
 		sr.desired.Store(StateStopped)
 
@@ -4076,7 +4098,7 @@ func (sr *ServiceRecord) abandonPendingRestart() {
 	}
 	sr.restartPending = false
 	sr.self.CancelPendingRestart()
-	sr.desired.Store(StateStopped)
+	sr.wantStopped()
 	// The restart that was to restart the services part of this one is
 	// off, and this is the stop instead: it reaches them as any stop
 	// asked of this service does (part-of).
@@ -4273,6 +4295,7 @@ func (sr *ServiceRecord) doStart() {
 	wasDesired := sr.desired.Load()
 
 	sr.desired.Store(StateStarted)
+	sr.releasedStop = false
 
 	if sr.pinnedStopped {
 		if !wasActive {
@@ -4284,7 +4307,7 @@ func (sr *ServiceRecord) doStart() {
 	// 'down' marker prevents auto-start (e.g., as dependency)
 	// Explicit Start() clears markedDown before calling doStart()
 	if sr.markedDown {
-		sr.desired.Store(StateStopped)
+		sr.wantStopped()
 		return
 	}
 
@@ -4360,6 +4383,7 @@ func (sr *ServiceRecord) initiateStart() {
 	// it over. The state leaves STOPPED just below, which is also what
 	// makes a timer that still fires bow out harmlessly.
 	sr.restartPending = false
+	sr.releasedStop = false
 	sr.stopRestartAsked = false
 	sr.stopUnexpected = false
 	sr.startFailed = false
@@ -4775,7 +4799,7 @@ func (sr *ServiceRecord) followStoppingDependency() bool {
 			sr.doStop(true)
 		} else {
 			sr.stopReason = ReasonNormal
-			sr.desired.Store(StateStopped)
+			sr.wantStopped()
 			if sr.startExplicit {
 				sr.startExplicit = false
 				sr.Release(false)
@@ -4894,7 +4918,7 @@ func (sr *ServiceRecord) Stopped() {
 		// waited for good, and their hold kept this service counted
 		// active even once they let go of it, as a release reaching 0
 		// on a STOPPED service does not mark it inactive.
-		sr.desired.Store(StateStopped)
+		sr.wantStopped()
 		sr.cancelDependentsStart(true)
 	}
 	// restart-limit-count exhausted overrides willRestart: settle into
@@ -4902,7 +4926,7 @@ func (sr *ServiceRecord) Stopped() {
 	if sr.restartLimitExhausted {
 		willRestart = false
 		sr.startFailed = true
-		sr.desired.Store(StateStopped)
+		sr.wantStopped()
 		sr.restartLimitExhausted = false
 		sr.services.logger.Error(
 			"Service '%s': restart-limit-count exhausted, marking failed",
@@ -5180,7 +5204,7 @@ func (sr *ServiceRecord) failedToStart(depFailed bool, immediateStop bool) {
 	// Release start limiter slot or cancel waiting
 	sr.dropStartSlot()
 
-	sr.desired.Store(StateStopped)
+	sr.wantStopped()
 
 	if sr.waitingForConsole {
 		sr.services.UnqueueConsole(sr.self)
@@ -5425,7 +5449,7 @@ func (sr *ServiceRecord) dependentStopped() {
 		!sr.startExplicit &&
 		!sr.pinnedStarted &&
 		sr.stopCheckDependents() {
-		sr.desired.Store(StateStopped)
+		sr.wantStopped()
 		sr.propStop = true
 		sr.services.AddPropQueue(sr.self)
 	}
@@ -5532,7 +5556,7 @@ func (sr *ServiceRecord) stopDependents(forRestart bool, restartDeps bool) bool 
 			} else if dept.From.Record().state.Load() != StateStopped {
 				if sr.desired.Load() == StateStopped {
 					if depFrom.desired.Load() != StateStopped {
-						depFrom.desired.Store(StateStopped)
+						depFrom.wantStopped()
 						if depFrom.startExplicit {
 							depFrom.startExplicit = false
 							depFrom.Release(true)
