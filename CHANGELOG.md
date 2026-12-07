@@ -742,7 +742,9 @@ verified with `git tag -v`.
   can write still opens; checkpath and slinit-tmpfiles refuse every
   hard-linked file); root's links (`/var/run -> /run`), plain
   paths in sticky `/tmp`, a root-owned directory inside a service
-  user's (a socket directory under its `state-directory`), and a
+  user's (a socket directory under its `state-directory`; not one on a
+  FUSE filesystem, whose daemon reports any owner it likes, so a
+  directory there that says it is root's below a user's is refused), and a
   container PID 1's paths under directories its user namespace shows as
   the overflow uid work as before.
 - **A service's user can no longer have root replace another socket
