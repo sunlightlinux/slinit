@@ -203,6 +203,7 @@ type sdResState struct {
 	coredumpMask           uint64
 	coredumpSet            bool
 	cgroupNoted            bool
+	sliceImplied           bool // cgroupSlice added the slice
 }
 
 const (
@@ -284,6 +285,7 @@ func cgroupSlice(cfg *SystemdConfig) []SystemdWarning {
 		slice = "app.slice"
 	}
 	cfg.setMapped("slice", slice)
+	cfg.res.sliceImplied = true
 	return []SystemdWarning{{"NOTE", "slice = " + slice + ": the cgroup resource settings go on a cgroup of the " +
 		"service's own, which systemd gives every service under " + slice}}
 }

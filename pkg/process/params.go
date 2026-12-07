@@ -255,6 +255,11 @@ type ExecParams struct {
 	// See DelegateCgroup for the two kernel rules this has to respect.
 	Delegate            bool
 	DelegateControllers []string
+	// CgroupBestEffort marks a cgroup slinit gave the service on its own
+	// (a systemd unit's resource directives, without Slice=), not one it
+	// asked for: a delegation that cannot be made is warned about and
+	// skipped, as such a unit had nothing delegated before it got one.
+	CgroupBestEffort bool
 
 	// PrivatePIDs is private-pids (PrivatePIDs=): with CLONE_NEWPID in
 	// Cloneflags, the runner mounts a /proc of the new PID namespace, in

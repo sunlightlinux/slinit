@@ -112,3 +112,23 @@ func TestSystemdUnitResourceSettingGetsOwnCgroup(t *testing.T) {
 		t.Errorf("a unit without resource settings got slice %q", s)
 	}
 }
+
+// The cgroup slinit adds for a unit's resource settings is best-effort
+// at the start (a delegation it cannot make is skipped, not fatal); one
+// the unit asks for with Slice= is not.
+func TestImpliedSliceIsBestEffort(t *testing.T) {
+	for _, c := range []struct {
+		unit string
+		want bool
+	}{
+		{"[Service]\nExecStart=/bin/app\nMemoryMax=64M\nDelegate=yes\n", true},
+		{"[Service]\nExecStart=/bin/app\nMemoryMax=64M\nDelegate=yes\nSlice=system.slice\n", false},
+	} {
+		svc, _ := loadInSet(t, "/sys/fs/cgroup/slinit", map[string]string{"d.service": c.unit}, "d")
+		var p process.ExecParams
+		svc.Record().ApplyProcessAttrs(&p)
+		if p.CgroupBestEffort != c.want || !p.Delegate {
+			t.Errorf("%q: CgroupBestEffort=%v Delegate=%v; want %v, true", c.unit, p.CgroupBestEffort, p.Delegate, c.want)
+		}
+	}
+}

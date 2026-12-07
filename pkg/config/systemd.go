@@ -2760,6 +2760,9 @@ func systemdToDescription(cfg *SystemdConfig, warns []SystemdWarning, err error,
 	EmitSlinitFile(&buf, cfg)
 
 	desc, err := Parse(bytes.NewReader(buf.Bytes()), name, unitPath)
+	if err == nil && cfg.res != nil && cfg.res.sliceImplied {
+		desc.sliceImplied = true
+	}
 	if err != nil {
 		// The converter produced something slinit cannot load. That is a
 		// converter bug rather than operator error, so say so plainly and

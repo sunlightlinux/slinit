@@ -2728,6 +2728,7 @@ func applyToService(svc service.Service, desc *ServiceDescription, scope *Manage
 	// no diagnostic. EffectiveCgroupPath still prefers cgroupPath when
 	// both are set, so the precedence is unchanged.
 	rec.SetSlice(desc.Slice)
+	rec.SetCgroupImplied(desc.sliceImplied)
 	rec.SetDeviceFilter(desc.DevicePolicy, desc.DeviceAllow)
 	rec.SetIPFilter(desc.IPAddressAllow, desc.IPAddressDeny)
 	rec.SetBindFilter(desc.SocketBindAllow, desc.SocketBindDeny)

@@ -515,10 +515,19 @@ verified with `git tag -v`.
   now runs in `/sys/fs/cgroup/system.slice/<name>` (created at start;
   where the cgroup file system is not writable, as in many containers,
   the start goes on without it, as for any `slice`), so its limit
-  applies to it alone, `KillMode=control-group` and `slinitctl freeze`
-  now act on that cgroup (with none of its own they did not), and it
-  is no longer in the `--cgroup-path` cgroup
-  with the other services. Units without such directives are not moved.
+  applies to it alone, and everything that needs a cgroup of the
+  service's own now works for it: `KillMode=control-group` and
+  `slinitctl freeze` act on that cgroup, `KillMode=mixed` ends with a
+  SIGKILL to everything left in it, `OOMPolicy=` watches it for OOM
+  kills, `ExitType=cgroup` waits for it to empty, `MemoryPressureWatch=`
+  (and the CPU and IO ones) watch its pressure files, and `Delegate=yes`
+  really delegates it, chowned to the `run-as` user (with none of its
+  own, all of these did nothing). A delegation that cannot be made on
+  such an added cgroup (a read-only cgroup file system) is warned about
+  and the service starts without it, as it did before; with a `Slice=`
+  of the unit's own, or a native `slice`/`cgroup`, it fails the start
+  as it always has. It is no longer in the `--cgroup-path` cgroup with
+  the other services. Units without such directives are not moved.
 - **slinit-systemd-convert applies `protect-system = strict` for
   `DynamicUser=yes`**, forced over the unit's own `ProtectSystem=` as
   systemd's `unit_patch_contexts` forces it, with the rest of the

@@ -460,14 +460,17 @@ type ServiceRecord struct {
 	// /sys/fs/cgroup/<slice>/<svc-name>, letting a fleet of services
 	// share cumulative limits at the slice level. Explicit cgroupPath
 	// still wins for backward compatibility.
-	slice        string
-	rlimits      []process.Rlimit
-	ambientCaps  []uintptr
-	boundingCaps []uintptr // positive keep-list for CapBnd; nil = inherit
-	boundingNone bool      // capability-bounding-set = none: drop every cap
-	securebits   uint32
-	cpuAffinity  []uint
-	umask        *uint32 // file-creation mask for the service process (nil = inherit slinit's)
+	slice string
+	// cgroupImplied: slice was added by the systemd mapping, not asked
+	// for, so the cgroup it brings is best-effort (CgroupBestEffort).
+	cgroupImplied bool
+	rlimits       []process.Rlimit
+	ambientCaps   []uintptr
+	boundingCaps  []uintptr // positive keep-list for CapBnd; nil = inherit
+	boundingNone  bool      // capability-bounding-set = none: drop every cap
+	securebits    uint32
+	cpuAffinity   []uint
+	umask         *uint32 // file-creation mask for the service process (nil = inherit slinit's)
 
 	// Path-based activation: the start-on-path-* stanzas, in
 	// configuration order; any one meeting its condition starts the
@@ -2768,7 +2771,10 @@ func (sr *ServiceRecord) SetDeviceFilter(policy string, allow []string) {
 	sr.devicePolicy, sr.deviceAllow = policy, allow
 }
 func (sr *ServiceRecord) SetSlice(s string) { sr.slice = s }
-func (sr *ServiceRecord) Slice() string     { return sr.slice }
+
+// SetCgroupImplied marks the slice as one slinit added on its own.
+func (sr *ServiceRecord) SetCgroupImplied(b bool) { sr.cgroupImplied = b }
+func (sr *ServiceRecord) Slice() string           { return sr.slice }
 
 func (sr *ServiceRecord) SetDelegate(on bool, controllers []string) {
 	sr.delegate = on
@@ -3493,6 +3499,7 @@ func (sr *ServiceRecord) ApplyProcessAttrs(params *process.ExecParams) {
 	params.CgroupSettings = sr.cgroupSettings
 	// Only a cgroup of the service's own may be handed over.
 	params.Delegate = sr.delegate && sr.OwnCgroupPath() != ""
+	params.CgroupBestEffort = sr.cgroupImplied && sr.cgroupPath == ""
 	params.DelegateControllers = sr.delegateControllers
 	params.DelegateSubgroup = sr.delegateSubgroup
 	params.MountAPIVFS = sr.mountAPIVFS

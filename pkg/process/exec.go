@@ -696,10 +696,18 @@ func StartProcess(params ExecParams) (int, <-chan ChildExit, error) {
 			gid = int(params.RunAsGID)
 		}
 		if err := DelegateCgroup(params.CgroupPath, ctrls, uid, gid); err != nil {
-			// Not fatal, and said out loud: the service still starts, but
-			// a payload that expected to manage its own cgroups will fail
-			// in its own way later, and this is the line that explains it.
-			return 0, nil, fmt.Errorf("delegate cgroup %s: %w", params.CgroupPath, err)
+			// Fatal for a cgroup the service asked for (slice or cgroup):
+			// a payload that expects to manage its own cgroups must not
+			// start without them. A cgroup slinit gave a systemd unit on
+			// its own is best-effort: such a unit had nothing delegated
+			// before it got one, so it starts without, and says so.
+			if !params.CgroupBestEffort {
+				return 0, nil, fmt.Errorf("delegate cgroup %s: %w", params.CgroupPath, err)
+			}
+			if params.Warn != nil {
+				params.Warn(fmt.Sprintf("delegate cgroup %s: %v; started without the delegation", params.CgroupPath, err))
+			}
+			params.Delegate = false
 		}
 		// The main process in its delegate-subgroup, a control process
 		// in ".control" (SpawnCgroupPath): made after the delegation and
@@ -712,7 +720,7 @@ func StartProcess(params ExecParams) (int, <-chan ChildExit, error) {
 		// born in the subgroup, the payload would see only that, and
 		// could not manage the delegated cgroup it was given. systemd
 		// unshares in the service's cgroup and attaches after, too.
-		if sp := params.SpawnCgroupPath(); sp != params.CgroupPath {
+		if sp := params.SpawnCgroupPath(); params.Delegate && sp != params.CgroupPath {
 			if err := DelegateCgroup(sp, nil, uid, gid); err != nil {
 				return 0, nil, &ExecError{Stage: StageEnterCgroup, Err: fmt.Errorf("cgroup %s: %w", sp, err)}
 			}

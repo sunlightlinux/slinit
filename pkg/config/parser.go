@@ -163,6 +163,9 @@ type ServiceDescription struct {
 	// fromSystemd marks a description read from a systemd unit; the
 	// loader commits it to DirLoader.systemdLoaded when it installs it.
 	fromSystemd bool
+	// sliceImplied marks a slice the systemd mapping added on its own
+	// (resource directives without Slice=): the cgroup is best-effort.
+	sliceImplied bool
 
 	// Best-effort ordering: like Before/After but the loader treats a
 	// missing target as a silently-dropped hint, not a load failure.

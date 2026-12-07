@@ -322,7 +322,11 @@ so. A unit with resource-control directives (**MemoryMax=**,
 a cgroup value) and no **Slice=** gets **slice** = *system.slice*
 (*app.slice* with **-user**), the slice systemd puts it in, with a note
 (since 4.15.0; before, it got a warning and the values went to the
-daemon's shared **\--cgroup-path**, or nowhere). The **ManagedOOM\***
+daemon's shared **\--cgroup-path**, or nowhere). Loaded directly, such
+a unit's **Delegate=** on that added cgroup is best-effort: where the
+cgroup file system is read-only it is warned about and the service
+starts without it; in the converter's output the **slice** is written
+into the file, and is then the service's own, as any **slice** is. The **ManagedOOM\***
 keys of systemd-oomd become slinit's **managed-oom-\*** (since 4.14.0),
 which PID 1 acts on itself; a *kill* in a unit without **Slice=** (or
 the resource settings that bring one) is
