@@ -659,6 +659,15 @@ verified with `git tag -v`.
   to decide.
 
 ### Fixed
+- **Every lingering user's manager was started at once at start-up.**
+  slinit-logind ran one `slinitctl start user-manager@UID`, a process
+  and a request to PID 1's control socket, per lingering user, all at
+  the same moment; with hundreds of lingering users (`set-self-linger`
+  is anyone's) that was hundreds of processes at boot. At most four of
+  those starts run at once now. A login's own start and every stop
+  take no slot, so a login is not queued behind them, and starts still
+  waiting when the daemon exits are not made.
+
 - **`finish-command` on a scripted or bgprocess service was ignored
   silently**; loading one now warns, `finish-command = ... ignored: it
   is run for type = process only`, in the daemon's log and as a

@@ -102,6 +102,42 @@ type userManagers struct {
 	// inflight counts the starts under way and the stops scheduled, so
 	// they can be waited for (the tests do).
 	inflight sync.WaitGroup
+	// slots bounds the lingering users' starts in flight
+	// (lingerStartSlots); quit, closed by close, lets those still
+	// waiting for one go without starting anything.
+	slots    chan struct{}
+	quit     chan struct{}
+	quitOnce sync.Once
+}
+
+// lingerStartSlots is how many lingering users' managers are being
+// started at once. At start-up every lingering user's manager is
+// started, and each start is a slinitctl process and a connection to
+// PID 1's control socket; with hundreds of lingering users (set-self-
+// linger is anyone's) that was hundreds of processes at once, at boot.
+// A start with --no-wait is a fork, an exec and one request, a few
+// milliseconds: four overlap those without letting a burst take the
+// control socket or the process table. A login's start and every stop
+// do not take a slot, so a login never waits behind the lingering
+// users; at most behind its own user's call in flight (userLock).
+const lingerStartSlots = 4
+
+// queue returns the slots and quit channels, made on first use.
+func (um *userManagers) queue() (chan struct{}, chan struct{}) {
+	um.mu.Lock()
+	defer um.mu.Unlock()
+	if um.slots == nil {
+		um.slots = make(chan struct{}, lingerStartSlots)
+		um.quit = make(chan struct{})
+	}
+	return um.slots, um.quit
+}
+
+// close lets the starts still waiting for a slot end without starting,
+// as the daemon exits.
+func (um *userManagers) close() {
+	_, quit := um.queue()
+	um.quitOnce.Do(func() { close(quit) })
 }
 
 // userLock is the lock a user's calls to PID 1 are made under.
@@ -128,11 +164,21 @@ func userStillPresent(uid uint32, name string) bool {
 	return busy || userLingers(name)
 }
 
-// startUserManager starts the user's service manager, calling off a stop
-// that was waiting. It may be called with sessionMu held; the start
-// itself runs later, under the user's lock, and is dropped if by then
-// the user has neither a session nor linger.
+// startUserManager starts the user's service manager for a session,
+// calling off a stop that was waiting. It may be called with sessionMu
+// held; the start itself runs later, under the user's lock, and is
+// dropped if by then the user has neither a session nor linger.
 func (m *manager) startUserManager(uid uint32, name string) {
+	m.startUserManagerAs(uid, name, false)
+}
+
+// startLingerManager is startUserManager for a lingering user, without a
+// session: it waits for one of lingerStartSlots first.
+func (m *manager) startLingerManager(uid uint32, name string) {
+	m.startUserManagerAs(uid, name, true)
+}
+
+func (m *manager) startUserManagerAs(uid uint32, name string, linger bool) {
 	um := &m.userMgrs
 	um.mu.Lock()
 	if t := um.stops[uid]; t != nil {
@@ -145,6 +191,17 @@ func (m *manager) startUserManager(uid uint32, name string) {
 	um.mu.Unlock()
 	go func() {
 		defer um.inflight.Done()
+		if linger {
+			// The slot before the user's lock: a login of this user
+			// must not wait for the slot behind this start.
+			slots, quit := um.queue()
+			select {
+			case slots <- struct{}{}:
+				defer func() { <-slots }()
+			case <-quit:
+				return
+			}
+		}
 		l := um.userLock(uid)
 		l.Lock()
 		defer l.Unlock()
@@ -342,7 +399,7 @@ func (m *manager) startLingeringUserManagers() {
 	m.refreshActiveLocked()
 	sessionMu.Unlock()
 	for _, u := range users {
-		m.startUserManager(u.uid, u.name)
+		m.startLingerManager(u.uid, u.name)
 	}
 }
 
@@ -355,7 +412,7 @@ func (m *manager) startLingerUserManager(uid uint32, name string) {
 	m.addLingerUserLocked(uid, name)
 	m.refreshActiveLocked()
 	sessionMu.Unlock()
-	m.startUserManager(uid, name)
+	m.startLingerManager(uid, name)
 }
 
 // addLingerUserLocked makes a lingering user's runtime directory and

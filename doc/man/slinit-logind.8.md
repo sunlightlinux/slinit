@@ -515,6 +515,14 @@ and a stop cannot overtake each other. A stop still waiting when
 slinit-logind restarts is lost: the manager then stays until the user's
 next logout.
 
+The lingering users' managers are started four at a time (since
+4.15.0): at start-up each lingering user's start is a **slinitctl**
+process and a request to PID 1, and with hundreds of lingering users all
+of them ran at once. A login's own start and every stop do not wait for
+them, so a user logging in while the lingering users' managers start
+waits at most for a call of their own user already under way. Starts
+still waiting when the daemon exits are not made.
+
 What *user-manager@UID* runs is the system's to provide, as the service
 file *user-manager* (a template's file is its base name, as in dinit;
 *user* would collide with the *user* directories below). Without one

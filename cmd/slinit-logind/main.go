@@ -1349,6 +1349,9 @@ func main() {
 		}
 		break
 	}
+	// Starts of lingering users' managers still waiting for a slot are
+	// not made now.
+	m.userMgrs.close()
 	// Write what is still queued, a Lock or a PrepareForShutdown among
 	// it, before the connection closes; a bus that is not reading does
 	// not hold the exit up for long.
