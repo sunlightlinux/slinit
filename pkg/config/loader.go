@@ -1696,6 +1696,39 @@ func (dl *DirLoader) validateDesc(name string, desc *ServiceDescription) error {
 		}
 	}
 
+	// An abstract socket has no mode or owner, so socket-permissions,
+	// socket-uid and socket-gid do nothing for it, as under systemd,
+	// which says nothing. Said here when they would have kept other
+	// users out (a mode without write for others: connecting takes
+	// write), so that such a description hears that they do not. A
+	// mode that lets everyone in, such as the 0666 the converter writes
+	// for systemd's default SocketMode=, loses nothing and is not named.
+	if OnIgnoredSetting != nil && desc.SocketPerms&0o002 == 0 {
+		var abstract []string
+		for _, p := range desc.SocketPaths {
+			if service.SocketListenAbstract(p) {
+				abstract = append(abstract, p)
+			}
+		}
+		if len(abstract) > 0 {
+			why := "an abstract socket has no mode or owner: any local user in the network namespace can connect to it, or bind the name first"
+			if len(abstract) == len(desc.SocketPaths) {
+				why = "every socket-listen is abstract (" + strings.Join(abstract, ", ") + "), and " + why
+			} else {
+				why = "for " + strings.Join(abstract, ", ") + ", not the other socket-listen values: " + why
+			}
+			if desc.SocketPermsSet {
+				OnIgnoredSetting(name, "socket-permissions", fmt.Sprintf("%#o", desc.SocketPerms), why)
+			}
+			if desc.SocketUID >= 0 {
+				OnIgnoredSetting(name, "socket-uid", strconv.Itoa(desc.SocketUID), why)
+			}
+			if desc.SocketGID >= 0 {
+				OnIgnoredSetting(name, "socket-gid", strconv.Itoa(desc.SocketGID), why)
+			}
+		}
+	}
+
 	// Validate: a multicast membership can only be added to a datagram
 	// socket, so the directive needs a udp listener to act on. launchd
 	// leaves the mismatched cases "undefined"; refusing is better here

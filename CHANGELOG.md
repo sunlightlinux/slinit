@@ -266,7 +266,13 @@ verified with `git tag -v`.
   directory a user can write is refused, not chowned; it is the one
   difference that systemd would refuse its own FIFO at a restart under
   `SocketUser=`.
-  An abstract socket has no mode or owner, which the manual page says;
+  An abstract socket has no mode or owner, which the manual page says,
+  so `socket-permissions`, `socket-uid` and `socket-gid` do nothing for
+  it and any local user in the network namespace can connect (systemd
+  is the same, and silent): loading a service where one of them is set
+  and would have kept other users out warns, naming the abstract
+  listeners when there are others they apply to, and `slinit-check`
+  shows it; what is opened is unchanged.
   `socket-accept` refuses `unixgram:` and `fifo:`, as it did `udp:`.
   `ListenNetlink=` and `ListenSpecial=` are carried too (next entry).
   `slinitctl list-sockets` names the new kinds. Compat: a `socket-listen`

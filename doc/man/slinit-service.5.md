@@ -3268,7 +3268,11 @@ mlockall       = current+future
     service stops. **An abstract socket lives in no file system, so it has
     no mode or owner and no file to remove:** those directives do not apply
     to it, and any process in the network namespace may connect, as with
-    systemd's. The name after the *@* is at most 107 bytes. *unixgram:*,
+    systemd's. Where one of them is set and would have kept other users
+    out (a mode without write for others), loading the service warns,
+    naming the abstract listeners when there are others they apply to,
+    and **slinit-check** shows it; systemd says nothing. The name after
+    the *@* is at most 107 bytes. *unixgram:*,
     *fifo:*, *netlink:* and *special:* cannot be used with
     **socket-accept**.
 

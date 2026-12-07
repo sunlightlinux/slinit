@@ -240,6 +240,13 @@ func CheckSocketListen(v string) error {
 	return nil
 }
 
+// SocketListenAbstract reports whether a socket-listen value is an
+// abstract Unix socket (unix:@name, unixgram:@name, unixpacket:@name).
+func SocketListenAbstract(v string) bool {
+	_, addr, ok := unixListen(v)
+	return ok && strings.HasPrefix(addr, "@")
+}
+
 // SocketListenNoAccept reports whether a socket-listen value is a socket
 // that cannot accept connections (a datagram or netlink socket, a FIFO,
 // a special file), which socket-accept needs.

@@ -459,6 +459,7 @@ type ServiceDescription struct {
 	// match the listener's family.
 	SocketMulticastGroup string
 	SocketPerms          int
+	SocketPermsSet       bool // socket-permissions given, not the default
 	SocketUID            int
 	SocketGID            int
 	SocketActivation     string // "immediate" (default) or "on-demand"
@@ -2899,6 +2900,7 @@ func applySetting(desc *ServiceDescription, setting, value string, op OperatorTy
 			return fmt.Errorf("invalid socket permissions: %w", err)
 		}
 		desc.SocketPerms = int(perms)
+		desc.SocketPermsSet = true
 	case "socket-uid":
 		uid, err := strconv.Atoi(value)
 		if err != nil {
