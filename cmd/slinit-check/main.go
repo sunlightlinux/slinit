@@ -21,6 +21,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/sunlightlinux/slinit/internal/util"
 	"github.com/sunlightlinux/slinit/pkg/config"
 	"github.com/sunlightlinux/slinit/pkg/control"
 	"github.com/sunlightlinux/slinit/pkg/logging"
@@ -31,12 +32,22 @@ import (
 // version is set at build time with -ldflags "-X main.version=vX.Y.Z".
 var version = "dev"
 
+// stdout and stderr are where slinit-check prints. What it reports
+// quotes the files it checks, whose lines are their author's, so both
+// escape control characters (as slinit-journalctl does a message, even
+// into a pipe): a file checked before it is trusted cannot act on the
+// terminal of whoever checks it.
+var (
+	stdout = util.EscapeWriter{W: os.Stdout}
+	stderr = util.EscapeWriter{W: os.Stderr}
+)
+
 func main() {
 	// --version, alone: checked before anything else runs, so no other
 	// argument changes meaning. The value is stamped by the package
 	// build (-X main.version=...).
 	if len(os.Args) == 2 && os.Args[1] == "--version" {
-		fmt.Printf("slinit-check version %s\n", version)
+		fmt.Fprintf(stdout, "slinit-check version %s\n", version)
 		return
 	}
 	// STABILITY.md's deprecation rule: a deprecated directive keeps
@@ -54,7 +65,7 @@ func main() {
 			return
 		}
 		warned[svc+"\x00"+directive] = true
-		fmt.Fprintf(os.Stderr,
+		fmt.Fprintf(stderr,
 			"  WARNING [%s]: %s is deprecated since slinit %s (%s)\n",
 			svc, directive, since, replacedBy)
 	}
@@ -65,7 +76,7 @@ func main() {
 			return
 		}
 		warned[k] = true
-		fmt.Fprintf(os.Stderr, "  WARNING [%s]: %s = %s is ignored: %s\n", svc, setting, value, reason)
+		fmt.Fprintf(stderr, "  WARNING [%s]: %s = %s is ignored: %s\n", svc, setting, value, reason)
 	}
 
 	dirs := []string{}
@@ -144,7 +155,7 @@ func main() {
 	if envFile != "" {
 		envVars, err := readEnvFile(envFile)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "Warning: could not read env-file %q: %v\n", envFile, err)
+			fmt.Fprintf(stderr, "Warning: could not read env-file %q: %v\n", envFile, err)
 		} else {
 			for _, e := range envVars {
 				parts := strings.SplitN(e, "=", 2)
@@ -156,6 +167,7 @@ func main() {
 	}
 
 	logger := logging.New(logging.LevelInfo)
+	logger.SetOutput(stderr)
 	set := service.NewServiceSet(logger)
 	loader := newCheckLoader(set, dirs, userMode)
 
@@ -164,12 +176,12 @@ func main() {
 
 	// Phase 1: Load and parse each service (recursively with deps)
 	for _, name := range services {
-		fmt.Printf("Checking service: %s...\n", name)
+		fmt.Fprintf(stdout, "Checking service: %s...\n", name)
 
 		svc, err := loader.LoadService(name)
 		if err != nil {
 			for _, e := range loadErrors(err) {
-				fmt.Fprintf(os.Stderr, "  ERROR: %v\n", e)
+				fmt.Fprintf(stderr, "  ERROR: %v\n", e)
 				errors++
 			}
 			continue
@@ -178,7 +190,7 @@ func main() {
 	}
 
 	// Phase 2: Cycle detection via topological sort + DFS with pruning
-	fmt.Println("\nChecking for dependency cycles...")
+	fmt.Fprintln(stdout, "\nChecking for dependency cycles...")
 
 	allServices := set.ListServices()
 	cycleErrors := detectCycles(allServices)
@@ -193,7 +205,7 @@ func main() {
 	}
 
 	// Phase 4: Secondary checks on all loaded services
-	fmt.Println("\nPerforming secondary checks...")
+	fmt.Fprintln(stdout, "\nPerforming secondary checks...")
 	for _, svc := range allServices {
 		name := svc.Name()
 
@@ -216,7 +228,7 @@ func main() {
 			// follow-pid is the third case with nothing to exec: it
 			// adopts a process started elsewhere, so a missing command
 			// is the configuration working as intended, not an omission.
-			fmt.Fprintf(os.Stderr, "  WARNING [%s]: no command specified for %s service\n",
+			fmt.Fprintf(stderr, "  WARNING [%s]: no command specified for %s service\n",
 				name, desc.Type)
 			warnings++
 		}
@@ -230,11 +242,11 @@ func main() {
 		// Check working directory
 		if desc.WorkingDir != "" {
 			if info, err := os.Stat(desc.WorkingDir); err != nil {
-				fmt.Fprintf(os.Stderr, "  WARNING [%s]: working-dir %q: %v\n",
+				fmt.Fprintf(stderr, "  WARNING [%s]: working-dir %q: %v\n",
 					name, desc.WorkingDir, err)
 				warnings++
 			} else if !info.IsDir() {
-				fmt.Fprintf(os.Stderr, "  WARNING [%s]: working-dir %q is not a directory\n",
+				fmt.Fprintf(stderr, "  WARNING [%s]: working-dir %q is not a directory\n",
 					name, desc.WorkingDir)
 				warnings++
 			}
@@ -243,7 +255,7 @@ func main() {
 		// Check env-file
 		for _, ef := range desc.EnvFiles {
 			if _, err := os.Stat(ef); err != nil {
-				fmt.Fprintf(os.Stderr, "  WARNING [%s]: env-file %q: %v\n",
+				fmt.Fprintf(stderr, "  WARNING [%s]: env-file %q: %v\n",
 					name, ef, err)
 				warnings++
 			}
@@ -253,7 +265,7 @@ func main() {
 		if desc.PIDFile != "" {
 			dir := filepath.Dir(desc.PIDFile)
 			if _, err := os.Stat(dir); err != nil {
-				fmt.Fprintf(os.Stderr, "  WARNING [%s]: pid-file directory %q: %v\n",
+				fmt.Fprintf(stderr, "  WARNING [%s]: pid-file directory %q: %v\n",
 					name, dir, err)
 				warnings++
 			}
@@ -263,7 +275,7 @@ func main() {
 		if desc.LogType == service.LogToFile && desc.LogFile != "" {
 			dir := filepath.Dir(desc.LogFile)
 			if _, err := os.Stat(dir); err != nil {
-				fmt.Fprintf(os.Stderr, "  WARNING [%s]: logfile directory %q: %v\n",
+				fmt.Fprintf(stderr, "  WARNING [%s]: logfile directory %q: %v\n",
 					name, dir, err)
 				warnings++
 			}
@@ -271,7 +283,7 @@ func main() {
 
 		for _, p := range desc.SocketPaths {
 			if socketListenDotDot(p) {
-				fmt.Fprintf(os.Stderr, "  WARNING [%s]: socket-listen %q: a \"..\" component, which systemd's ListenFIFO= does not take\n",
+				fmt.Fprintf(stderr, "  WARNING [%s]: socket-listen %q: a \"..\" component, which systemd's ListenFIFO= does not take\n",
 					name, p)
 				warnings++
 			}
@@ -280,7 +292,7 @@ func main() {
 		// Check socket path directory
 		if dir, ok := socketDirToCheck(desc.SocketPath); ok {
 			if _, err := os.Stat(dir); err != nil {
-				fmt.Fprintf(os.Stderr, "  WARNING [%s]: socket-listen directory %q: %v\n",
+				fmt.Fprintf(stderr, "  WARNING [%s]: socket-listen directory %q: %v\n",
 					name, dir, err)
 				warnings++
 			}
@@ -301,7 +313,7 @@ func main() {
 		warnings += checkReloadPost(desc, name)
 		warnings += checkDelegateSubgroup(desc, name)
 		if desc.MountAPIVFS && desc.Chroot == "" {
-			fmt.Fprintf(os.Stderr, "  WARNING [%s]: mount-api-vfs does nothing without chroot\n", name)
+			fmt.Fprintf(stderr, "  WARNING [%s]: mount-api-vfs does nothing without chroot\n", name)
 			warnings++
 		}
 		warnings += checkPressureExport(desc, name)
@@ -311,11 +323,11 @@ func main() {
 		// Check chroot path
 		if desc.Chroot != "" {
 			if info, err := os.Stat(desc.Chroot); err != nil {
-				fmt.Fprintf(os.Stderr, "  WARNING [%s]: chroot %q: %v\n",
+				fmt.Fprintf(stderr, "  WARNING [%s]: chroot %q: %v\n",
 					name, desc.Chroot, err)
 				warnings++
 			} else if !info.IsDir() {
-				fmt.Fprintf(os.Stderr, "  WARNING [%s]: chroot %q is not a directory\n",
+				fmt.Fprintf(stderr, "  WARNING [%s]: chroot %q is not a directory\n",
 					name, desc.Chroot)
 				warnings++
 			}
@@ -325,7 +337,7 @@ func main() {
 		if desc.LockFile != "" {
 			dir := filepath.Dir(desc.LockFile)
 			if _, err := os.Stat(dir); err != nil {
-				fmt.Fprintf(os.Stderr, "  WARNING [%s]: lock-file directory %q: %v\n",
+				fmt.Fprintf(stderr, "  WARNING [%s]: lock-file directory %q: %v\n",
 					name, dir, err)
 				warnings++
 			}
@@ -334,11 +346,11 @@ func main() {
 		// Check env-dir
 		if desc.EnvDir != "" {
 			if info, err := os.Stat(desc.EnvDir); err != nil {
-				fmt.Fprintf(os.Stderr, "  WARNING [%s]: env-dir %q: %v\n",
+				fmt.Fprintf(stderr, "  WARNING [%s]: env-dir %q: %v\n",
 					name, desc.EnvDir, err)
 				warnings++
 			} else if !info.IsDir() {
-				fmt.Fprintf(os.Stderr, "  WARNING [%s]: env-dir %q is not a directory\n",
+				fmt.Fprintf(stderr, "  WARNING [%s]: env-dir %q is not a directory\n",
 					name, desc.EnvDir)
 				warnings++
 			}
@@ -360,10 +372,10 @@ func main() {
 		}
 	}
 
-	fmt.Println("\nSecondary checks complete.")
+	fmt.Fprintln(stdout, "\nSecondary checks complete.")
 
 	if errors == 0 && warnings == 0 {
-		fmt.Println("No problems found.")
+		fmt.Fprintln(stdout, "No problems found.")
 		os.Exit(0)
 	}
 
@@ -374,7 +386,7 @@ func main() {
 	if warnings > 0 {
 		parts = append(parts, fmt.Sprintf("%d warning(s)", warnings))
 	}
-	fmt.Printf("%s issued.\n", strings.Join(parts, " and "))
+	fmt.Fprintf(stdout, "%s issued.\n", strings.Join(parts, " and "))
 
 	if errors > 0 {
 		os.Exit(1)
@@ -493,7 +505,7 @@ func checkNamedRefs(loader *config.DirLoader, svcName string, desc *config.Servi
 	for _, r := range refs {
 		for _, n := range r.names {
 			if !loader.DescriptionExists(n) {
-				fmt.Fprintf(os.Stderr, "  WARNING [%s]: %s %q names no service here: it will do nothing (a typo?)\n",
+				fmt.Fprintf(stderr, "  WARNING [%s]: %s %q names no service here: it will do nothing (a typo?)\n",
 					svcName, r.key, n)
 				warns++
 			}
@@ -505,7 +517,7 @@ func checkNamedRefs(loader *config.DirLoader, svcName string, desc *config.Servi
 func checkConsumerOf(dirs []string, svcName, producerName string) (int, int) {
 	prodDesc, _ := findServiceDesc(dirs, producerName)
 	if prodDesc == nil {
-		fmt.Fprintf(os.Stderr,
+		fmt.Fprintf(stderr,
 			"  ERROR [%s]: consumer-of producer %q does not exist\n",
 			svcName, producerName)
 		return 1, 0
@@ -516,13 +528,13 @@ func checkConsumerOf(dirs []string, svcName, producerName string) (int, int) {
 	case service.TypeProcess, service.TypeBGProcess, service.TypeScripted:
 		// ok
 	default:
-		fmt.Fprintf(os.Stderr,
+		fmt.Fprintf(stderr,
 			"  ERROR [%s]: consumer-of producer %q must be process, bgprocess, or scripted (got %s)\n",
 			svcName, producerName, prodDesc.Type)
 		errs++
 	}
 	if prodDesc.LogType != service.LogToPipe {
-		fmt.Fprintf(os.Stderr,
+		fmt.Fprintf(stderr,
 			"  ERROR [%s]: consumer-of producer %q must declare log-type = pipe\n",
 			svcName, producerName)
 		errs++
@@ -534,7 +546,7 @@ func checkExecutable(path, svcName, setting, svcFile string) int {
 	warns := 0
 
 	if !filepath.IsAbs(path) {
-		fmt.Fprintf(os.Stderr, "  WARNING [%s] (%s): %s %q is not an absolute path\n",
+		fmt.Fprintf(stderr, "  WARNING [%s] (%s): %s %q is not an absolute path\n",
 			svcName, svcFile, setting, path)
 		warns++
 		return warns
@@ -542,21 +554,21 @@ func checkExecutable(path, svcName, setting, svcFile string) int {
 
 	info, err := os.Stat(path)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "  WARNING [%s] (%s): %s %q: %v\n",
+		fmt.Fprintf(stderr, "  WARNING [%s] (%s): %s %q: %v\n",
 			svcName, svcFile, setting, path, err)
 		warns++
 		return warns
 	}
 
 	if info.IsDir() {
-		fmt.Fprintf(os.Stderr, "  WARNING [%s] (%s): %s %q is a directory\n",
+		fmt.Fprintf(stderr, "  WARNING [%s] (%s): %s %q is a directory\n",
 			svcName, svcFile, setting, path)
 		warns++
 		return warns
 	}
 
 	if info.Mode()&0111 == 0 {
-		fmt.Fprintf(os.Stderr, "  WARNING [%s] (%s): %s %q is not executable\n",
+		fmt.Fprintf(stderr, "  WARNING [%s] (%s): %s %q is not executable\n",
 			svcName, svcFile, setting, path)
 		warns++
 	}
@@ -806,7 +818,7 @@ func detectCycles(services []service.Service) int {
 				top.index++
 			case visiting:
 				// Found a cycle — report it
-				fmt.Fprintf(os.Stderr, "  ERROR: dependency cycle detected:\n")
+				fmt.Fprintf(stderr, "  ERROR: dependency cycle detected:\n")
 				// Find cycle start in stack
 				cycleStart := -1
 				for i, f := range stack {
@@ -824,7 +836,7 @@ func detectCycles(services []service.Service) int {
 						} else {
 							nextName = depName
 						}
-						fmt.Fprintf(os.Stderr, "    %s -> %s\n", stack[i].svc.Name(), nextName)
+						fmt.Fprintf(stderr, "    %s -> %s\n", stack[i].svc.Name(), nextName)
 					}
 				}
 				return 1
@@ -896,7 +908,7 @@ func checkDepthLimits(services []service.Service) int {
 			inDegree[depName]--
 			if inDegree[depName] == 0 {
 				if newDepth > config.MaxDepDepth {
-					fmt.Fprintf(os.Stderr, "  ERROR: service '%s' exceeds maximum dependency depth (%d)\n",
+					fmt.Fprintf(stderr, "  ERROR: service '%s' exceeds maximum dependency depth (%d)\n",
 						depName, config.MaxDepDepth)
 					errors++
 				}
@@ -918,12 +930,12 @@ func checkRunAs(desc *config.ServiceDescription, name string) (int, int) {
 	}
 	user, group, _ := strings.Cut(desc.RunAs, ":")
 	if strings.TrimSpace(user) == "" || strings.Contains(group, ":") {
-		fmt.Fprintf(os.Stderr, "  ERROR [%s]: run-as %q is not user[:group] — the service cannot start "+
+		fmt.Fprintf(stderr, "  ERROR [%s]: run-as %q is not user[:group] — the service cannot start "+
 			"(more groups go in supplementary-groups)\n", name, desc.RunAs)
 		return 1, 0
 	}
 	if _, _, err := process.ResolveRunAs(desc.RunAs); err != nil {
-		fmt.Fprintf(os.Stderr, "  WARNING [%s]: %v — the service cannot start until it resolves\n", name, err)
+		fmt.Fprintf(stderr, "  WARNING [%s]: %v — the service cannot start until it resolves\n", name, err)
 		return 0, 1
 	}
 	return 0, 0
@@ -957,7 +969,7 @@ func checkStrictRun(desc *config.ServiceDescription, name string) int {
 			return 0
 		}
 	}
-	fmt.Fprintf(os.Stderr, "  WARNING [%s]: pid-file %s is under /run, which protect-system = strict "+
+	fmt.Fprintf(stderr, "  WARNING [%s]: pid-file %s is under /run, which protect-system = strict "+
 		"makes read-only: add a runtime-directory for it, or a read-write-paths entry\n", name, desc.PIDFile)
 	return 1
 }
@@ -969,7 +981,7 @@ func checkReloadNotify(desc *config.ServiceDescription, name string) int {
 	if !desc.ReloadNotify || desc.ReloadSignal != 0 || len(desc.ReloadCommand) > 0 {
 		return 0
 	}
-	fmt.Fprintf(os.Stderr, "  WARNING [%s]: reload-notify is set, but there is no reload-signal or "+
+	fmt.Fprintf(stderr, "  WARNING [%s]: reload-notify is set, but there is no reload-signal or "+
 		"reload-command to ask the service to reload\n", name)
 	return 1
 }
@@ -981,7 +993,7 @@ func checkDelegateSubgroup(desc *config.ServiceDescription, name string) int {
 	if desc.DelegateSubgroup == "" || desc.Delegate {
 		return 0
 	}
-	fmt.Fprintf(os.Stderr, "  WARNING [%s]: delegate-subgroup = %s does nothing without delegate\n",
+	fmt.Fprintf(stderr, "  WARNING [%s]: delegate-subgroup = %s does nothing without delegate\n",
 		name, desc.DelegateSubgroup)
 	return 1
 }
@@ -993,7 +1005,7 @@ func checkReloadPost(desc *config.ServiceDescription, name string) int {
 	if len(desc.ReloadPostCommand) == 0 || desc.ReloadSignal != 0 || len(desc.ReloadCommand) > 0 {
 		return 0
 	}
-	fmt.Fprintf(os.Stderr, "  WARNING [%s]: reload-post-command never runs: there is no reload-signal or "+
+	fmt.Fprintf(stderr, "  WARNING [%s]: reload-post-command never runs: there is no reload-signal or "+
 		"reload-command to reload the service with\n", name)
 	return 1
 }
@@ -1004,12 +1016,12 @@ func checkReloadPost(desc *config.ServiceDescription, name string) int {
 func checkJobTimeoutAction(desc *config.ServiceDescription, name string) int {
 	warns := 0
 	if desc.JobTimeoutAction != service.ActionNone && desc.JobTimeoutSec <= 0 && desc.JobRunningTimeoutSec <= 0 {
-		fmt.Fprintf(os.Stderr, "  WARNING [%s]: job-timeout-action = %s never fires: there is no job-timeout-sec "+
+		fmt.Fprintf(stderr, "  WARNING [%s]: job-timeout-action = %s never fires: there is no job-timeout-sec "+
 			"or job-running-timeout-sec\n", name, desc.JobTimeoutAction)
 		warns++
 	}
 	if desc.JobTimeoutRebootArgument != "" && desc.JobTimeoutAction != service.ActionReboot {
-		fmt.Fprintf(os.Stderr, "  WARNING [%s]: job-timeout-reboot-argument is set, but job-timeout-action is not reboot\n", name)
+		fmt.Fprintf(stderr, "  WARNING [%s]: job-timeout-reboot-argument is set, but job-timeout-action is not reboot\n", name)
 		warns++
 	}
 	return warns
@@ -1043,7 +1055,7 @@ func checkPressureExport(desc *config.ServiceDescription, name string) int {
 	default:
 		return 0
 	}
-	fmt.Fprintf(os.Stderr, "  WARNING [%s]: %s = yes exports nothing: %s\n", name, strings.Join(yes, ", "), why)
+	fmt.Fprintf(stderr, "  WARNING [%s]: %s = yes exports nothing: %s\n", name, strings.Join(yes, ", "), why)
 	return 1
 }
 
@@ -1057,47 +1069,47 @@ func checkNamespaceConfig(desc *config.ServiceDescription, name string) (int, in
 
 	// UID/GID maps without namespace-user is an error
 	if len(desc.NamespaceUidMap) > 0 && !desc.NamespaceUser {
-		fmt.Fprintf(os.Stderr, "  ERROR [%s]: namespace-uid-map set but namespace-user is not enabled\n", name)
+		fmt.Fprintf(stderr, "  ERROR [%s]: namespace-uid-map set but namespace-user is not enabled\n", name)
 		errors++
 	}
 	if len(desc.NamespaceGidMap) > 0 && !desc.NamespaceUser {
-		fmt.Fprintf(os.Stderr, "  ERROR [%s]: namespace-gid-map set but namespace-user is not enabled\n", name)
+		fmt.Fprintf(stderr, "  ERROR [%s]: namespace-gid-map set but namespace-user is not enabled\n", name)
 		errors++
 	}
 
 	// User namespace without explicit UID/GID maps — warn (will use default 1:1)
 	if desc.NamespaceUser && len(desc.NamespaceUidMap) == 0 {
-		fmt.Fprintf(os.Stderr, "  WARNING [%s]: namespace-user enabled without namespace-uid-map (default 1:1 mapping will be used)\n", name)
+		fmt.Fprintf(stderr, "  WARNING [%s]: namespace-user enabled without namespace-uid-map (default 1:1 mapping will be used)\n", name)
 		warnings++
 	}
 	if desc.NamespaceUser && len(desc.NamespaceGidMap) == 0 {
-		fmt.Fprintf(os.Stderr, "  WARNING [%s]: namespace-user enabled without namespace-gid-map (default 1:1 mapping will be used)\n", name)
+		fmt.Fprintf(stderr, "  WARNING [%s]: namespace-user enabled without namespace-gid-map (default 1:1 mapping will be used)\n", name)
 		warnings++
 	}
 
 	// PID namespace without mount namespace — warn (can't mount new /proc)
 	if desc.NamespacePID && !desc.NamespaceMount {
-		fmt.Fprintf(os.Stderr, "  WARNING [%s]: namespace-pid without namespace-mount — process won't have isolated /proc\n", name)
+		fmt.Fprintf(stderr, "  WARNING [%s]: namespace-pid without namespace-mount — process won't have isolated /proc\n", name)
 		warnings++
 	}
 
 	// Overlapping UID/GID ranges — check for overlaps within the map list
 	if len(desc.NamespaceUidMap) > 1 {
 		if overlap := findMappingOverlap(desc.NamespaceUidMap); overlap != "" {
-			fmt.Fprintf(os.Stderr, "  ERROR [%s]: namespace-uid-map: overlapping container ID ranges: %s\n", name, overlap)
+			fmt.Fprintf(stderr, "  ERROR [%s]: namespace-uid-map: overlapping container ID ranges: %s\n", name, overlap)
 			errors++
 		}
 	}
 	if len(desc.NamespaceGidMap) > 1 {
 		if overlap := findMappingOverlap(desc.NamespaceGidMap); overlap != "" {
-			fmt.Fprintf(os.Stderr, "  ERROR [%s]: namespace-gid-map: overlapping container ID ranges: %s\n", name, overlap)
+			fmt.Fprintf(stderr, "  ERROR [%s]: namespace-gid-map: overlapping container ID ranges: %s\n", name, overlap)
 			errors++
 		}
 	}
 
 	// Namespace flags on internal/triggered services make no sense
 	if hasAnyNS && (desc.Type == service.TypeInternal || desc.Type == service.TypeTriggered) {
-		fmt.Fprintf(os.Stderr, "  WARNING [%s]: namespace settings on %s service have no effect (no process is forked)\n",
+		fmt.Fprintf(stderr, "  WARNING [%s]: namespace settings on %s service have no effect (no process is forked)\n",
 			name, desc.Type)
 		warnings++
 	}
@@ -1124,6 +1136,6 @@ func findMappingOverlap(maps []config.IDMapping) string {
 }
 
 func fatal(format string, args ...interface{}) {
-	fmt.Fprintf(os.Stderr, "slinit-check: "+format+"\n", args...)
+	fmt.Fprintf(stderr, "slinit-check: "+format+"\n", args...)
 	os.Exit(2)
 }

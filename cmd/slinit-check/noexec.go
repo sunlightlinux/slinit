@@ -47,7 +47,7 @@ func checkNoExec(desc *config.ServiceDescription, name string) int {
 		}
 		seen[path] = true
 		if blockedByNoExec(resolve(path), noexec, exec) {
-			fmt.Fprintf(os.Stderr, "  WARNING [%s]: %s %s is under no-exec-paths with no exec-paths entry "+
+			fmt.Fprintf(stderr, "  WARNING [%s]: %s %s is under no-exec-paths with no exec-paths entry "+
 				"for it: the service cannot start (add its directory to exec-paths)\n", name, what, path)
 			warnings++
 			return
@@ -81,7 +81,7 @@ func checkNetnsSockets(desc *config.ServiceDescription, name string) int {
 	if desc.NetworkNamespacePath == "" || len(desc.SocketPaths) == 0 {
 		return 0
 	}
-	fmt.Fprintf(os.Stderr, "  WARNING [%s]: socket-listen sockets are opened in the host's network "+
+	fmt.Fprintf(stderr, "  WARNING [%s]: socket-listen sockets are opened in the host's network "+
 		"namespace, not the one network-namespace-path joins\n", name)
 	return 1
 }

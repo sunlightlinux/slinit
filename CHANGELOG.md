@@ -621,6 +621,15 @@ verified with `git tag -v`.
   syslog: a service could rewrite the console or forge a log line. Control
   characters, newline included, are now written as `\xHH`; printable
   text, UTF-8 included, is unchanged.
+- **slinit-check and slinit-systemd-convert escape what they quote.**
+  slinit-check reports every bad line of a file, line included, and the
+  converter's warnings and notes quote the unit's values: an escape
+  sequence or a carriage return in a file of doubtful origin acted on
+  the terminal of whoever checked or converted it, root's too. Both
+  tools now write their reports with control characters as `\xHH`, as
+  slinit-journalctl writes a message, also into a pipe or a file; their
+  own line breaks, tabs and printable text, UTF-8 included, are
+  unchanged. The converted file itself is written as is.
 - **`slinit-inhibit --list` escapes control characters** in its table
   (as `\xHH`, tab and newline included): a lock's who and why are the
   taker's, and an escape sequence in them acted on the terminal of

@@ -38,11 +38,19 @@ import (
 	"strings"
 
 	"github.com/sunlightlinux/slinit/internal/atomicfile"
+	"github.com/sunlightlinux/slinit/internal/util"
 	"github.com/sunlightlinux/slinit/pkg/config"
 )
 
 // version is set at build time with -ldflags "-X main.version=vX.Y.Z".
 var version = "dev"
+
+// stderr is where the warnings, notes and errors go. They quote the
+// unit's values, its author's, so control characters are escaped (as
+// slinit-journalctl does a message, even into a pipe): a unit converted
+// before it is trusted cannot act on the terminal. The converted file
+// on stdout is written as is.
+var stderr = util.EscapeWriter{W: os.Stderr}
 
 func main() {
 	// --version, alone: checked before anything else runs, so no other
@@ -92,12 +100,12 @@ Flags:
 
 	inputs := flag.Args()
 	if outputDir == "" && len(inputs) > 1 {
-		fmt.Fprintln(os.Stderr, "slinit-systemd-convert: multiple inputs require --output-dir")
+		fmt.Fprintln(stderr, "slinit-systemd-convert: multiple inputs require --output-dir")
 		os.Exit(1)
 	}
 	if outputDir != "" && !dryRun {
 		if err := os.MkdirAll(outputDir, 0o755); err != nil {
-			fmt.Fprintf(os.Stderr, "slinit-systemd-convert: create output dir: %v\n", err)
+			fmt.Fprintf(stderr, "slinit-systemd-convert: create output dir: %v\n", err)
 			os.Exit(1)
 		}
 	}
@@ -124,7 +132,7 @@ Flags:
 			dirs = dropinDirs(in, unitDirs, scope)
 		}
 		if !userUnits && isUserUnitPath(in) {
-			fmt.Fprintf(os.Stderr, "[WARN] %s: a user unit converted for the system instance; pass --user to convert it for slinit -u\n", in)
+			fmt.Fprintf(stderr, "[WARN] %s: a user unit converted for the system instance; pass --user to convert it for slinit -u\n", in)
 		}
 		// Strip .service (and .in) suffix from output name — slinit
 		// svcs use bare names (`nginx`, not `nginx.service`).
@@ -161,7 +169,7 @@ Flags:
 			cfg, warns, err = config.ConvertSystemdUnitFor(scope, in, dirs)
 		}
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "slinit-systemd-convert: %s: %v\n", in, err)
+			fmt.Fprintf(stderr, "slinit-systemd-convert: %s: %v\n", in, err)
 			hadErrors = true
 			continue
 		}
@@ -174,10 +182,10 @@ Flags:
 		} else {
 			outPath := filepath.Join(outputDir, name)
 			if dryRun {
-				fmt.Fprintf(os.Stderr, "--- would write %s ---\n", outPath)
-				os.Stderr.Write(buf.Bytes())
+				fmt.Fprintf(stderr, "--- would write %s ---\n", outPath)
+				stderr.Write(buf.Bytes())
 			} else if err := atomicfile.Write(outPath, buf.Bytes(), 0o644, true); err != nil {
-				fmt.Fprintf(os.Stderr, "slinit-systemd-convert: write %s: %v\n", outPath, err)
+				fmt.Fprintf(stderr, "slinit-systemd-convert: write %s: %v\n", outPath, err)
 				hadErrors = true
 				continue
 			}
@@ -188,7 +196,7 @@ Flags:
 		// warning: a plain conversion that lost something said nothing.
 		for _, w := range warns {
 			if w.Level == "WARN" || verbose {
-				fmt.Fprintf(os.Stderr, "[%s] %s: %s\n", w.Level, name, w.Msg)
+				fmt.Fprintf(stderr, "[%s] %s: %s\n", w.Level, name, w.Msg)
 			}
 		}
 	}
