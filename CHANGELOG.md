@@ -496,6 +496,29 @@ verified with `git tag -v`.
   time.
 
 ### Changed
+- **A systemd unit with resource-control directives gets a cgroup of
+  its own.** `MemoryMax=`, `CPUWeight=`, `TasksMax=`, `IOWeight=` and
+  the other directives that write a cgroup value, in a unit without
+  `Slice=`, now bring `slice = system.slice` (`app.slice` with
+  `slinit-systemd-convert -user`), where systemd puts such a service,
+  in the converter's output and in a unit loaded directly. Before, the
+  converter warned, and the values went to the daemon's shared
+  `--cgroup-path`, where a `MemoryMax=` meant for one service capped
+  every service without a cgroup of its own together, or, without
+  `--cgroup-path`, nowhere. A `ManagedOOM*=kill` beside them is now kept
+  on that cgroup rather than dropped. Native service files are
+  unchanged: a cgroup of their own would change more than the limit
+  (what a control-group kill, `slinitctl freeze` or `delegate` reaches),
+  so the loader and `slinit-check` now warn about a `cgroup-*` or
+  `startup-*` value in one with neither `slice` nor `cgroup`, saying
+  where it goes. Compat: a directly loaded unit with such a directive
+  now runs in `/sys/fs/cgroup/system.slice/<name>` (created at start;
+  where the cgroup file system is not writable, as in many containers,
+  the start goes on without it, as for any `slice`), so its limit
+  applies to it alone, `KillMode=control-group` and `slinitctl freeze`
+  now act on that cgroup (with none of its own they did not), and it
+  is no longer in the `--cgroup-path` cgroup
+  with the other services. Units without such directives are not moved.
 - **slinit-systemd-convert applies `protect-system = strict` for
   `DynamicUser=yes`**, forced over the unit's own `ProtectSystem=` as
   systemd's `unit_patch_contexts` forces it, with the rest of the

@@ -289,33 +289,64 @@ func TestSystemdResourceDescription(t *testing.T) {
 	}
 }
 
-// Without slice= or cgroup= the cgroup settings land in the daemon's
-// shared --cgroup-path or nowhere: one WARN per unit says so, and none
-// once the unit has a Slice=.
+// Without slice= or cgroup= the cgroup settings landed in the daemon's
+// shared --cgroup-path or nowhere, with a WARN saying so. A unit that
+// sets them now gets the slice systemd puts it in (system.slice; for a
+// user instance app.slice), with a NOTE, and none once the unit has a
+// Slice= of its own, wherever in the unit.
 func TestSystemdResourceNeedsOwnCgroup(t *testing.T) {
 	fixHost(t)
 	count := func(warns []SystemdWarning) int {
 		n := 0
 		for _, w := range warns {
 			if strings.Contains(w.Msg, "cgroup of the service's own") {
+				if w.Level != "NOTE" {
+					t.Errorf("%s: %s", w.Level, w.Msg)
+				}
 				n++
 			}
 		}
 		return n
 	}
-	if _, w := convertService(t, "MemoryMax=1G\nTasksMax=10\nCPUWeight=20\n"); count(w) != 1 {
-		t.Errorf("no Slice=: %d notes, want 1: %v", count(w), w)
+	has := func(lines []string, want string) bool {
+		for _, l := range lines {
+			if l == want {
+				return true
+			}
+		}
+		return false
 	}
-	if _, w := convertService(t, "Slice=system.slice\nMemoryMax=1G\n"); count(w) != 0 {
+	out, w := convertService(t, "MemoryMax=1G\nTasksMax=10\nCPUWeight=20\n")
+	if count(w) != 1 || !has(out, "slice = system.slice") {
+		t.Errorf("no Slice=: %d notes, want 1, and slice = system.slice: %v\n%s", count(w), w, strings.Join(out, "\n"))
+	}
+	if out, w := convertService(t, "Slice=system.slice\nMemoryMax=1G\n"); count(w) != 0 || !has(out, "slice = system.slice") {
 		t.Errorf("with Slice=: %d notes, want 0", count(w))
 	}
 	// Slice= after the settings (or in a drop-in) counts too: the check
 	// runs once the whole unit is read.
-	if _, w := convertService(t, "MemoryMax=1G\nSlice=system.slice\n"); count(w) != 0 {
-		t.Errorf("with a later Slice=: %d notes, want 0", count(w))
+	if out, w := convertService(t, "MemoryMax=1G\nSlice=apps.slice\n"); count(w) != 0 || has(out, "slice = system.slice") {
+		t.Errorf("with a later Slice=: %d notes, want 0\n%s", count(w), strings.Join(out, "\n"))
 	}
-	if _, w := convertService(t, "CPUAffinity=0\nIOSchedulingClass=idle\n"); count(w) != 0 {
+	if out, w := convertService(t, "CPUAffinity=0\nIOSchedulingClass=idle\n"); count(w) != 0 || has(out, "slice = system.slice") {
 		t.Errorf("process attributes need no cgroup, got %d notes", count(w))
+	}
+	// The managed-oom kill, which needs a cgroup of the service's own,
+	// is kept on the one the resource settings brought.
+	if out, _ := convertService(t, "MemoryMax=1G\nManagedOOMMemoryPressure=kill\n"); !has(out, "managed-oom-memory-pressure = kill") {
+		t.Errorf("managed-oom kill dropped beside the slice:\n%s", strings.Join(out, "\n"))
+	}
+
+	p := filepath.Join(t.TempDir(), "probe.service")
+	if err := os.WriteFile(p, []byte("[Service]\nExecStart=/bin/true\nMemoryMax=1G\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, _, err := ConvertSystemdUnitFor(testUserScope(t, nil), p, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := cfg.hasMapped("slice"); v != "app.slice" {
+		t.Errorf("user instance: slice = %q, want app.slice", v)
 	}
 }
 

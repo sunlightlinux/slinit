@@ -250,25 +250,27 @@ func resFailed(cfg *SystemdConfig, sd, val string, err error) []SystemdWarning {
 	return cfg.ruleFailed("Service", sd, val, sdRule{class: sdBehaviour}, err)
 }
 
-// cgroupNote warns, once per unit, that the cgroup settings only reach
-// a cgroup of the service's own when it has slice= or cgroup=. systemd
-// gives every service one (system.slice/<name>.service); a slinit
-// service without either is started in the daemon's --cgroup-path,
-// shared by every such service, where a memory.max meant for one caps
-// them all — or, with no --cgroup-path, nowhere, and the limit is lost.
-// A Slice= later in the unit makes this note moot; it cannot be taken
-// back, so it says so.
+// cgroupNote records that the unit sets a cgroup value. systemd gives
+// every service a cgroup of its own (system.slice/<name>.service, a user
+// unit app.slice/...); a slinit service without slice= or cgroup= is
+// started in the daemon's --cgroup-path, shared by every such service,
+// where a memory.max meant for one caps them all, or, with no
+// --cgroup-path, nowhere. cgroupSlice gives the unit its own.
 func cgroupNote(cfg *SystemdConfig, st *sdResState) []SystemdWarning {
 	// Only recorded here: whether the unit gives the service a cgroup of
 	// its own is known once the whole unit (Slice= may come later, or in
-	// a drop-in) has been read. finishSystemdUnit reports it.
+	// a drop-in) has been read. finishSystemdUnit decides it.
 	st.cgroupNoted = true
 	return nil
 }
 
-// cgroupWarning is the one warning for a unit that maps cgroup settings
-// without a cgroup of the service's own (slice= or cgroup=).
-func cgroupWarning(cfg *SystemdConfig) []SystemdWarning {
+// cgroupSlice gives a unit that maps cgroup settings and has no cgroup
+// of its own (slice= or cgroup=) the slice systemd puts it in:
+// system.slice, or app.slice for a user instance (unit_set_default_slice;
+// a template's instances go to system-<template>.slice there, here to
+// the same system.slice). It used to only warn, and the values went to
+// the shared cgroup or nowhere.
+func cgroupSlice(cfg *SystemdConfig) []SystemdWarning {
 	if cfg.res == nil || !cfg.res.cgroupNoted {
 		return nil
 	}
@@ -277,9 +279,13 @@ func cgroupWarning(cfg *SystemdConfig) []SystemdWarning {
 			return nil
 		}
 	}
-	return []SystemdWarning{{"WARN", "cgroup resource settings apply to a cgroup of the service's own only " +
-		"with slice= or cgroup= (systemd gives every service one); add `slice = system.slice` — " +
-		"otherwise slinit writes them to the daemon's --cgroup-path, shared by every service without its own, or nowhere"}}
+	slice := "system.slice"
+	if cfg.scope.IsUser() {
+		slice = "app.slice"
+	}
+	cfg.setMapped("slice", slice)
+	return []SystemdWarning{{"NOTE", "slice = " + slice + ": the cgroup resource settings go on a cgroup of the " +
+		"service's own, which systemd gives every service under " + slice}}
 }
 
 // setCgroupFile sets the cgroup-setting line for one cgroup file,

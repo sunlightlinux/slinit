@@ -1569,6 +1569,7 @@ func (dl *DirLoader) validateDesc(name string, desc *ServiceDescription) error {
 	if msg := dl.managedOOMCgroupProblem(name, desc); msg != "" {
 		return &ServiceLoadError{ServiceName: name, Message: msg}
 	}
+	dl.warnSharedCgroupSettings(name, desc)
 	if desc.Chroot != "" {
 		if opts := chrootMountConflicts(desc); len(opts) > 0 {
 			return &ServiceLoadError{
@@ -3606,6 +3607,36 @@ func (dl *DirLoader) cgroupFilterShared(name string, desc *ServiceDescription) s
 		}
 	}
 	return ""
+}
+
+// warnSharedCgroupSettings reports the cgroup values of a service with
+// no cgroup of its own (neither slice nor cgroup). Its values go to the
+// daemon's shared default cgroup (--cgroup-path), where a memory.max
+// meant for this service caps every service without a cgroup of its own
+// together, or, with none, nowhere. That stays as it was, as a cgroup of
+// its own would change more than the limit (what a control-group kill,
+// freeze or delegation reaches); this says so. A systemd unit with
+// resource settings is given slice = system.slice when it is read.
+func (dl *DirLoader) warnSharedCgroupSettings(name string, desc *ServiceDescription) {
+	if OnIgnoredSetting == nil || desc.Slice != "" || desc.CgroupPath != "" {
+		return
+	}
+	var where string
+	if shared := dl.set.DefaultCgroupPath(); shared != "" {
+		where = "it is written to the daemon's shared default cgroup " + shared + ", where it limits every " +
+			"service without a cgroup of its own together"
+	} else {
+		where = "without --cgroup-path there is no cgroup to write it to (with one, it goes on that shared " +
+			"cgroup and limits every service without a cgroup of its own together)"
+	}
+	for _, s := range desc.CgroupSettings {
+		OnIgnoredSetting(name, s.File, s.Value, "as this service's own limit: the service has no cgroup of its own "+
+			"(slice or cgroup); "+where+". Set slice = system.slice to give it one")
+	}
+	for _, s := range desc.StartupCgroups {
+		OnIgnoredSetting(name, "startup "+s.File, s.Value, "startup values go only on a cgroup of the service's own "+
+			"(slice or cgroup), which this service has none of. Set slice = system.slice to give it one")
+	}
 }
 
 // IsMaskFile reports a service description masked: a symlink to

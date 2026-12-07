@@ -2528,7 +2528,14 @@ kernel stacks filters and takes the most restrictive result.
     missing. A path outside it is not rejected at load: the start
     logs a warning and the service runs without the cgroup. When
     neither **cgroup** nor **slice** is set, the daemon's
-    **\--cgroup-path** is used.
+    **\--cgroup-path** is used. That cgroup is shared by every service
+    without one of its own, and so are the values written to it: a
+    **cgroup-memory-max** there caps all of them together, and without
+    **\--cgroup-path** it is written nowhere. Give a service with
+    resource settings a **slice** (`slice = system.slice`); since 4.15.0
+    the loader, and **slinit-check**, warn about one that has none. A
+    systemd unit loaded directly that sets resource-control directives
+    and no **Slice=** gets *system.slice*, as systemd gives it.
 
 **slice**=*name*
 :   Hierarchical parent, systemd-style. With no **cgroup** of its own the

@@ -635,7 +635,9 @@ func parseSystemdFile(cfg *SystemdConfig, content string, preStartCount, postSta
 // the settings that depend on Type=.
 func finishSystemdUnit(cfg *SystemdConfig) []SystemdWarning {
 	ensureSdRegistry()
-	var warns []SystemdWarning
+	// First: the finishers that need a cgroup of the service's own
+	// (device filters, managed-oom) see the one it gives.
+	warns := cgroupSlice(cfg)
 	for _, f := range sdFinishers {
 		warns = append(warns, f(cfg)...)
 	}
@@ -653,7 +655,6 @@ func finishSystemdUnit(cfg *SystemdConfig) []SystemdWarning {
 	}
 	warns = append(warns, foldStartHooks("ExecStartPre", "pre-start-command", cfg.preStartAll, &cfg.preStart, &cfg.preStartPriv)...)
 	warns = append(warns, foldStartHooks("ExecStartPost", "post-start-command", cfg.postStartAll, &cfg.postStart, &cfg.postStartPriv)...)
-	warns = append(warns, cgroupWarning(cfg)...)
 	if cfg.capBounding.set {
 		switch cfg.capBounding.mask {
 		case allCaps:
