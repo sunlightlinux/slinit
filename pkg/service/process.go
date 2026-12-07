@@ -1866,8 +1866,8 @@ func (s *ProcessService) openOneSocket(path string) (*os.File, error) {
 // and owner then go through that descriptor. A socket cannot be opened
 // for real, so the mode goes through fchmodat2(AT_EMPTY_PATH) where the
 // kernel has it (6.6+) and /proc/self/fd otherwise, as systemd does.
-func setSocketFileAttrs(path string, perms, uid, gid int) error {
-	pfd, err := unix.Open(path, unix.O_PATH|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+func setSocketFileAttrsAt(dfd int, base, path string, perms, uid, gid int) error {
+	pfd, err := unix.Openat(dfd, base, unix.O_PATH|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return fmt.Errorf("socket %s: %w", path, err)
 	}

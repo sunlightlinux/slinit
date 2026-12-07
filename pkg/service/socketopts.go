@@ -10,6 +10,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/sunlightlinux/slinit/internal/safepath"
 	"github.com/sunlightlinux/slinit/pkg/process"
 )
 
@@ -303,12 +304,9 @@ func createSocketSymlinks(target string, links []string) ([]socketLink, []error)
 	var made []socketLink
 	var errs []error
 	for _, l := range links {
-		dir, base := filepath.Split(l)
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			errs = append(errs, fmt.Errorf("%s: %w", l, err))
-			continue
-		}
-		dfd, err := openLinkDir(dir)
+		// The directory is resolved and made under safepath's rule, as
+		// a socket's is (openUnixSocket), and the link made relative to it.
+		dfd, base, err := safepath.MkdirParentFor(l, 0o755, pathSelf())
 		if err != nil {
 			errs = append(errs, fmt.Errorf("%s: directory: %w", l, err))
 			continue

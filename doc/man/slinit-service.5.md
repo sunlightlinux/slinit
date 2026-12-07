@@ -3272,6 +3272,13 @@ mlockall       = current+future
     service's pidfd inode id, which a pid namespace or a reused pid cannot
     repeat; **sd_listen_fds**(3) checks it when set). Use `+=` for
     multiple sockets, which yields *LISTEN_FDS=N* in declaration order.
+    (since 4.15.0) The directory of a socket or FIFO *path* (and of a
+    **socket-symlinks** link) is resolved, made, and a stale socket in
+    it removed without following a symbolic link owned by a user other
+    than root (or a user instance's own user), or one pointing out of
+    such a user's directory, so a service user cannot have root remove
+    and replace a socket of the same name elsewhere; such a link fails
+    the start with an error naming it.
 
     Four more forms open the other kinds of socket systemd's
     **ListenStream=@**, **ListenDatagram=**, **ListenSequentialPacket=**

@@ -1,6 +1,7 @@
 package service
 
 import (
+	"fmt"
 	"path/filepath"
 
 	"golang.org/x/sys/unix"
@@ -25,32 +26,28 @@ type socketFile struct {
 	dev, ino       uint64
 }
 
-// recordSocketFile notes the socket file just bound at path. When the
-// file cannot be pinned down (it vanished or was replaced at once), it
-// is not recorded, and so never removed: leaving a stale socket behind
-// is the safe failure, removing someone else's file is not.
-func (s *ProcessService) recordSocketFile(path string) {
+// recordSocketFileAt notes the socket file just bound as base in the
+// directory open at dfd (named path). The socket must be there: bind(2)
+// goes by path, so a directory on the path swapped for a symlink between
+// the resolution and the bind put it elsewhere, and the start fails
+// rather than record (and at the stop remove) a file in the wrong place.
+func (s *ProcessService) recordSocketFileAt(dfd int, base, path string) error {
 	abs, err := filepath.Abs(path)
 	if err != nil {
-		return
+		return err
 	}
-	dir, base := filepath.Split(abs)
-	dfd, err := openLinkDir(dir)
-	if err != nil {
-		return
-	}
-	defer unix.Close(dfd)
 	var dst, fst unix.Stat_t
 	if unix.Fstat(dfd, &dst) != nil ||
 		unix.Fstatat(dfd, base, &fst, unix.AT_SYMLINK_NOFOLLOW) != nil ||
 		fst.Mode&unix.S_IFMT != unix.S_IFSOCK {
-		return
+		return fmt.Errorf("socket %s: not bound in the directory resolved for it", path)
 	}
 	s.socketFiles = append(s.socketFiles, socketFile{
 		path:   abs,
 		dirDev: uint64(dst.Dev), dirIno: uint64(dst.Ino),
 		dev: uint64(fst.Dev), ino: uint64(fst.Ino),
 	})
+	return nil
 }
 
 // removeSocketFiles unlinks the socket files recordSocketFile noted,

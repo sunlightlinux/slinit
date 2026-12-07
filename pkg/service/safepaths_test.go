@@ -1,6 +1,7 @@
 package service
 
 import (
+	"net"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -220,5 +221,129 @@ func TestLogRotatorRotateNoLink(t *testing.T) {
 	ents, _ := os.ReadDir(base)
 	if len(ents) != 2 {
 		t.Errorf("got %d entries, want out.log and one rotated", len(ents))
+	}
+}
+
+func inode(t *testing.T, p string) uint64 {
+	t.Helper()
+	fi, err := os.Lstat(p)
+	if err != nil {
+		t.Fatalf("lstat %s: %v", p, err)
+	}
+	return fi.Sys().(*syscall.Stat_t).Ino
+}
+
+// A service user's link on a socket-listen path: PID 1 neither removes
+// the socket of that name in the link's target (another daemon's) nor
+// binds there.
+func TestSocketListenRefusesPlantedDirLink(t *testing.T) {
+	asRootAmongUserFiles(t)
+	base, victim := plantedLink(t)
+	other := filepath.Join(victim, "x.sock")
+	l, err := net.Listen("unix", other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	before := inode(t, other)
+	s := NewProcessService(NewServiceSet(&fmtLogger{}), "planted")
+	p := filepath.Join(base, "sub", "x.sock")
+	s.Record().SetSocketDetails(p, 0, -1, -1)
+	s.Record().SetSocketPaths([]string{p})
+	if err := s.openSocket(); err == nil {
+		s.closeSocket()
+		t.Error("socket-listen followed a service user's symlink")
+	}
+	if got := inode(t, other); got != before {
+		t.Fatal("another daemon's socket in the link's target was replaced")
+	}
+}
+
+// Without links the socket is bound at the path as named: getsockname
+// reports it (sd_is_socket_unix compares it).
+func TestSocketListenNoLinkKeepsSunPath(t *testing.T) {
+	asRootAmongUserFiles(t)
+	p := filepath.Join(t.TempDir(), "sub", "x.sock")
+	s := NewProcessService(NewServiceSet(&fmtLogger{}), "plain")
+	s.Record().SetSocketDetails(p, 0o600, -1, -1)
+	s.Record().SetSocketPaths([]string{p})
+	if err := s.openSocket(); err != nil {
+		t.Fatal(err)
+	}
+	defer s.closeSocket()
+	sa, err := syscall.Getsockname(int(s.socketFD.Fd()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ua, ok := sa.(*syscall.SockaddrUnix); !ok || ua.Name != p {
+		t.Errorf("bound at %#v, want %s", sa, p)
+	}
+	if fi, err := os.Lstat(p); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Errorf("socket file: %v %v", fi, err)
+	}
+}
+
+func TestFIFOListenRefusesPlantedDirLink(t *testing.T) {
+	asRootAmongUserFiles(t)
+	base, victim := plantedLink(t)
+	s := NewProcessService(NewServiceSet(&fmtLogger{}), "fifo")
+	s.Record().SetSocketDetails(filepath.Join(base, "sub", "x.fifo"), 0, -1, -1)
+	if f, err := s.openFIFO(filepath.Join(base, "sub", "x.fifo")); err == nil {
+		f.Close()
+		t.Error("openFIFO followed a service user's symlink")
+	}
+	if _, err := os.Lstat(filepath.Join(victim, "x.fifo")); err == nil {
+		t.Fatal("FIFO made in the link's target")
+	}
+}
+
+func TestFIFOListenNoLink(t *testing.T) {
+	asRootAmongUserFiles(t)
+	p := filepath.Join(t.TempDir(), "d", "x.fifo")
+	s := NewProcessService(NewServiceSet(&fmtLogger{}), "fifo")
+	s.Record().SetSocketDetails(p, 0, -1, -1)
+	f, err := s.openFIFO(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	if fi, err := os.Lstat(p); err != nil || fi.Mode()&os.ModeNamedPipe == 0 {
+		t.Fatalf("no FIFO at %s: %v", p, err)
+	}
+}
+
+func TestSocketSymlinkRefusesPlantedDirLink(t *testing.T) {
+	asRootAmongUserFiles(t)
+	base, victim := plantedLink(t)
+	made, errs := createSocketSymlinks("/run/x.sock", []string{filepath.Join(base, "sub", "l")})
+	if len(made) != 0 || len(errs) == 0 {
+		t.Error("socket-symlinks followed a service user's symlink")
+	}
+	if _, err := os.Lstat(filepath.Join(victim, "l")); err == nil {
+		t.Fatal("link made in the planted link's target")
+	}
+}
+
+// A socket that bind(2) put somewhere other than the resolved directory
+// (a directory on the path swapped for a link in between) fails the
+// start and is not recorded for removal.
+func TestRecordSocketFileAtRefusesElsewhere(t *testing.T) {
+	a, b := t.TempDir(), t.TempDir()
+	l, err := net.Listen("unix", filepath.Join(b, "x.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	dfd, err := syscall.Open(a, syscall.O_RDONLY|syscall.O_DIRECTORY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer syscall.Close(dfd)
+	s := NewProcessService(NewServiceSet(&fmtLogger{}), "race")
+	if err := s.recordSocketFileAt(dfd, "x.sock", filepath.Join(a, "x.sock")); err == nil {
+		t.Error("recorded a socket missing from the resolved directory")
+	}
+	if len(s.socketFiles) != 0 {
+		t.Error("recorded for removal")
 	}
 }

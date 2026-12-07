@@ -11,6 +11,8 @@ import (
 	"strings"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/sunlightlinux/slinit/internal/safepath"
 )
 
 // The Unix forms of socket-listen, beside a path (a Unix stream socket),
@@ -267,22 +269,42 @@ func SocketListenNoAccept(v string) bool {
 // an abstract @name.
 func (s *ProcessService) openUnixSocket(network, addr string) (*os.File, error) {
 	abstract := strings.HasPrefix(addr, "@")
+	dfd := -1
+	var base string
 	if !abstract {
 		// Its directory is created as systemd creates it
 		// (DirectoryMode=0755): a socket under /run/<daemon>/ is commonly
-		// listened on before the daemon has ever run to make the directory.
-		if err := os.MkdirAll(filepath.Dir(addr), 0o755); err != nil {
+		// listened on before the daemon has ever run to make the
+		// directory. It is resolved, made, and the stale socket removed
+		// relative to it, under safepath's rule: a symlink the service's
+		// user planted on the path does not have root remove and replace
+		// a socket of the same name elsewhere (another daemon's).
+		var err error
+		dfd, base, err = safepath.MkdirParentFor(addr, 0o755, pathSelf())
+		if err != nil {
 			return nil, fmt.Errorf("socket directory: %w", err)
 		}
-		info, err := os.Stat(addr)
+		defer unix.Close(dfd)
+		var st unix.Stat_t
+		err = unix.Fstatat(dfd, base, &st, unix.AT_SYMLINK_NOFOLLOW)
+		if err == nil && st.Mode&unix.S_IFMT == unix.S_IFLNK {
+			// A link at the name itself was replaced, as a stat
+			// through it found a socket; it is removed, not followed.
+			err = unix.Fstatat(dfd, base, &st, 0)
+		}
 		if err == nil {
-			if info.Mode()&os.ModeSocket == 0 {
+			if st.Mode&unix.S_IFMT != unix.S_IFSOCK {
 				return nil, fmt.Errorf("file exists and is not a socket: %s", addr)
 			}
-		} else if !os.IsNotExist(err) {
-			return nil, fmt.Errorf("stat: %w", err)
+		} else if err != unix.ENOENT {
+			return nil, fmt.Errorf("stat: %w", &os.PathError{Op: "stat", Path: addr, Err: err})
 		}
-		os.Remove(addr) // remove stale socket
+		unix.Unlinkat(dfd, base, 0) // remove stale socket
+		// bind(2) has no *at form, so it binds at addr as named (and
+		// getsockname, which sd_is_socket_unix compares, reports it);
+		// recordSocketFileAt then checks the socket is in the directory
+		// resolved here, which fails the start if a directory on the
+		// path was swapped for a link in between.
 	}
 
 	ua := &net.UnixAddr{Name: addr, Net: network}
@@ -294,7 +316,10 @@ func (s *ProcessService) openUnixSocket(network, addr string) (*os.File, error) 
 			return nil, fmt.Errorf("%s listen: %w", network, err)
 		}
 		if !abstract {
-			s.recordSocketFile(addr)
+			if err := s.recordSocketFileAt(dfd, base, addr); err != nil {
+				c.Close()
+				return nil, err
+			}
 		}
 		fd, err = c.File()
 		c.Close()
@@ -305,7 +330,10 @@ func (s *ProcessService) openUnixSocket(network, addr string) (*os.File, error) 
 		}
 		l.SetUnlinkOnClose(false)
 		if !abstract {
-			s.recordSocketFile(addr)
+			if err := s.recordSocketFileAt(dfd, base, addr); err != nil {
+				l.Close()
+				return nil, err
+			}
 		}
 		fd, err = l.File()
 		l.Close()
@@ -323,7 +351,7 @@ func (s *ProcessService) openUnixSocket(network, addr string) (*os.File, error) 
 		if gid < 0 {
 			gid = -1
 		}
-		if err := setSocketFileAttrs(addr, s.socketPerms, uid, gid); err != nil {
+		if err := setSocketFileAttrsAt(dfd, base, addr, s.socketPerms, uid, gid); err != nil {
 			fd.Close()
 			return nil, err
 		}
@@ -351,9 +379,13 @@ func (s *ProcessService) openUnixSocket(network, addr string) (*os.File, error) 
 // unless RemoveOnStop=yes; slinit does not, and the owner it accepts is
 // one an administrator named in the service.
 func (s *ProcessService) openFIFO(path string) (*os.File, error) {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	// Resolved and made, and the FIFO made and opened relative to its
+	// directory, under safepath's rule, as a socket's (openUnixSocket).
+	dfd, base, err := safepath.MkdirParentFor(path, 0o755, pathSelf())
+	if err != nil {
 		return nil, fmt.Errorf("fifo directory: %w", err)
 	}
+	defer unix.Close(dfd)
 	// systemd's default SocketMode=, which socket-permissions replaces;
 	// a new FIFO's mode goes through the umask unless it is named.
 	wantMode := uint32(0o666) &^ processUmask()
@@ -368,13 +400,13 @@ func (s *ProcessService) openFIFO(path string) (*os.File, error) {
 		wantGID = uint32(s.socketGID)
 	}
 	created := true
-	if err := unix.Mkfifo(path, wantMode); err != nil {
+	if err := unix.Mknodat(dfd, base, unix.S_IFIFO|wantMode, 0); err != nil {
 		if err != unix.EEXIST {
 			return nil, fmt.Errorf("mkfifo: %w", err)
 		}
 		created = false
 	}
-	fd, err := unix.Open(path, unix.O_RDWR|unix.O_NOCTTY|unix.O_NONBLOCK|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	fd, err := unix.Openat(dfd, base, unix.O_RDWR|unix.O_NOCTTY|unix.O_NONBLOCK|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return nil, fmt.Errorf("open fifo: %w", err)
 	}

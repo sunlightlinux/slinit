@@ -732,6 +732,22 @@ verified with `git tag -v`.
   their own directory (for PID 1), now fails the open with an error
   naming the link; root's links (`/var/run -> /run`) and plain paths in
   sticky `/tmp` work as before.
+- **A service's user can no longer have root replace another socket
+  through a symlink.** For a `socket-listen` path (and `fifo:`,
+  `unixgram:`, `unixpacket:` paths and `socket-symlinks` links) PID 1
+  ran `MkdirAll` on the directory, removed the old socket by path and
+  bound, chmod'ed and chown'ed by path. A `sub` symlink planted in a
+  directory the service's user can write let that user make root
+  delete a socket of the same name elsewhere (another daemon's, such
+  as `/run/dbus/system_bus_socket` for a matching name), bind its own
+  there, and set its mode and owner; a FIFO or link could be made in
+  any directory. The directory is now resolved and made under the same
+  `safepath` rule as log files, the stale socket removed with
+  `unlinkat` and the mode and owner set relative to it; `bind(2)` still
+  binds the path as named (so `getsockname` is unchanged), and the
+  start fails if the socket did not land in the resolved directory.
+  *Compat:* such a link on a socket path now fails the start with an
+  error naming it.
 - **Bash completion no longer runs what a name says.** The scripts in
   `completions/` (slinitctl's and the companion tools') passed service,
   session and user names through `compgen -W`, which expands each word:
