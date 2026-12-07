@@ -196,3 +196,7 @@ func ReadEnvDir(dirPath string) (map[string]string, error) {
 	}
 	return env, nil
 }
+
+// pathSelf is the uid, besides root, whose symlinks PID 1 follows on a
+// lock-file path (safepath's rule): its own euid. Tests set it to 0.
+var pathSelf = func() uint32 { return uint32(os.Geteuid()) }
