@@ -88,7 +88,8 @@ func openParentFor(path string, create bool, perm, self uint32, descend bool) (i
 // directory under its state-directory), or a container root's directory
 // under one the namespace sees as the overflow uid, is then reached,
 // while a user's link or ".." that walks back into root's files is
-// still refused, as is a third user's directory inside a user's.
+// still refused, as is a third user's directory inside a user's, or a
+// directory on FUSE (onFUSE).
 func chase(path string, create bool, perm, self uint32, descend bool) (int, error) {
 	fail := func(err error) (int, error) {
 		return -1, &os.PathError{Op: "resolve", Path: path, Err: err}
@@ -135,9 +136,12 @@ func chase(path string, create bool, perm, self uint32, descend bool) (int, erro
 			unix.Close(fd)
 			return fail(err)
 		}
-		plainDescent := descend && !tainted && comp != ".." &&
-			st.Mode&unix.S_IFMT == unix.S_IFDIR && trusted(st.Uid)
-		if unsafeTransition(cur.Uid, st.Uid, self) && !plainDescent {
+		// Only asked for an unsafe transition: onFUSE costs a syscall.
+		plainDescent := func() bool {
+			return descend && !tainted && comp != ".." &&
+				st.Mode&unix.S_IFMT == unix.S_IFDIR && trusted(st.Uid) && !onFUSE(child)
+		}
+		if unsafeTransition(cur.Uid, st.Uid, self) && !plainDescent() {
 			unix.Close(child)
 			unix.Close(fd)
 			return fail(fmt.Errorf("unsafe transition at %q (owner %d to %d)", comp, cur.Uid, st.Uid))
@@ -190,6 +194,18 @@ func chase(path string, create bool, perm, self uint32, descend bool) (int, erro
 		}
 	}
 	return fd, nil
+}
+
+// onFUSE reports whether fd is on a FUSE filesystem, or cannot be told
+// not to be. Its daemon reports whatever owner it likes, so a FUSE mount
+// a user made (with user_allow_other) can show a directory "owned by
+// root" below the user's own: such an owner proves nothing, and chase
+// grants no plain descent into it. A root-made tmpfs or disk mounted
+// below a user's directory reports the owner the kernel keeps, so a
+// different device alone is not refused. Tests replace it.
+var onFUSE = func(fd int) bool {
+	var sfs unix.Statfs_t
+	return unix.Fstatfs(fd, &sfs) != nil || sfs.Type == unix.FUSE_SUPER_MAGIC
 }
 
 // unsafeTransition is systemd's uid_unsafe_transition: stepping from
