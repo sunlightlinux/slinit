@@ -304,14 +304,23 @@ doneFlags:
 	if command == "list" || command == "ls" {
 		// A -t naming no unit type is a usage error before any daemon
 		// is asked, as other usage errors are.
-		if _, err := parseListFilter(cmdArgs); err != nil {
+		lf, err := parseListFilter(cmdArgs)
+		if err != nil {
 			usageFatal("%v", err)
+		}
+		if lf.helpTypes || lf.helpStates {
+			printListHelp(os.Stdout, lf, listStateWords)
+			os.Exit(0)
 		}
 	}
 	if command == "list-unit-files" {
 		lf, err := parseListFilter(cmdArgs)
 		if err != nil {
 			usageFatal("%v", err)
+		}
+		if lf.helpTypes || lf.helpStates {
+			printListHelp(os.Stdout, lf, unitFileStateWords)
+			os.Exit(0)
 		}
 		os.Exit(cmdListUnitFiles(os.Stdout, maskSearchDirs, lf))
 	}
@@ -379,12 +388,24 @@ doneFlags:
 			if slices.Contains(cmdArgs, "--now") {
 				usageFatal("%s --now needs the daemon: offline, %s only changes the waits-for.d link", command, command)
 			}
-			err := eachServiceArg(cmdArgs, func(name string) error {
-				if command == "enable" {
-					return offlineEnable(svcDir, fromSvc, name)
+			names := trailingNames(cmdArgs)
+			var err error
+			if command == "enable" {
+				// As systemctl: every name is checked before any link
+				// is made, so a typo enables nothing.
+				if err = checkEachServiceArg(names, func(name string) error {
+					_, _, err := offlineEnableCheck(svcDir, fromSvc, name)
+					return err
+				}); err == nil {
+					err = eachServiceArg(names, func(name string) error {
+						return offlineEnable(svcDir, fromSvc, name)
+					})
 				}
-				return offlineDisable(svcDir, fromSvc, name)
-			})
+			} else {
+				err = eachServiceArg(names, func(name string) error {
+					return offlineDisable(svcDir, fromSvc, name)
+				})
+			}
 			if err != nil {
 				fatal("Error: %v", err)
 			}
@@ -550,13 +571,7 @@ doneFlags:
 		filter, showArgs := parseShowArgs(showArgs)
 		// Every name, a blank line between them, as systemctl show
 		// (since 4.15.0; only the first used to be shown).
-		n := 0
-		err = eachServiceArg(showArgs, func(name string) error {
-			if n++; n > 1 {
-				fmt.Println()
-			}
-			return cmdShow(conn, name, filter)
-		})
+		err = showEach(os.Stdout, conn, trailingNames(showArgs), filter)
 	case "clean":
 		err = cmdClean(conn, cmdArgs, os.Stdout)
 	case "rusage":
@@ -636,7 +651,7 @@ doneFlags:
 		err = cmdCat(conn, cmdArgs, os.Stdout)
 	case "trigger":
 		// Every name (since 4.15.0; extra names used to be ignored).
-		err = eachServiceArg(cmdArgs, func(name string) error {
+		err = eachServiceArg(trailingNames(cmdArgs), func(name string) error {
 			return cmdTrigger(conn, name)
 		})
 	case "untrigger":
@@ -651,14 +666,13 @@ doneFlags:
 		if len(cmdArgs) < 2 {
 			usageFatal("Usage: slinitctl signal [-l|--list] <signal> <service>...")
 		}
-		for _, a := range cmdArgs[1:] {
-			if strings.HasPrefix(a, "-") {
-				usageFatal("slinitctl signal/kill: %s is not supported: the signal reaches the service's whole process group (systemctl's --kill-whom=all)", a)
-			}
+		if strings.HasPrefix(cmdArgs[1], "-") {
+			usageFatal("slinitctl signal/kill: %s is not supported: the signal reaches the service's whole process group (systemctl's --kill-whom=all)", cmdArgs[1])
 		}
 		// Every service named (since 4.15.0; extra names used to be
-		// ignored).
-		err = eachServiceArg(cmdArgs[1:], func(name string) error {
+		// ignored). Options after the first service were ignored with
+		// them, and still are: `signal CONT web -l` signals web.
+		err = eachServiceArg(trailingNames(cmdArgs[1:]), func(name string) error {
 			return cmdSignal(conn, name, cmdArgs[0])
 		})
 	case "pause":
@@ -685,7 +699,7 @@ doneFlags:
 		err = cmdAnalyze(conn, cmdArgs)
 	case "reload":
 		// Every name (since 4.15.0; extra names used to be ignored).
-		err = eachServiceArg(cmdArgs, func(name string) error {
+		err = eachServiceArg(trailingNames(cmdArgs), func(name string) error {
 			return cmdReload(conn, name)
 		})
 	case "reload-all":
@@ -716,7 +730,7 @@ doneFlags:
 		})
 	case "unload":
 		// Every name (since 4.15.0; extra names used to be ignored).
-		err = eachServiceArg(cmdArgs, func(name string) error {
+		err = eachServiceArg(trailingNames(cmdArgs), func(name string) error {
 			return cmdUnload(conn, name)
 		})
 	case "catlog":
@@ -786,18 +800,7 @@ doneFlags:
 		now := slices.Contains(cmdArgs, "--now")
 		enableNowFollows = now
 		cmdArgs = slices.DeleteFunc(cmdArgs, func(a string) bool { return a == "--now" })
-		err = eachServiceArg(cmdArgs, func(name string) error {
-			if command == "enable" {
-				if err := cmdEnable(conn, name, fromSvc, noWait); err != nil || !now {
-					return err
-				}
-				return enableNow(conn, name, true, noWait)
-			}
-			if err := cmdDisable(conn, name, fromSvc, dinitCompat, noWait); err != nil || !now {
-				return err
-			}
-			return enableNow(conn, name, false, noWait)
-		})
+		err = enableDisableEach(conn, command == "enable", trailingNames(cmdArgs), now, enableOpts{from: fromSvc, dinitCompat: dinitCompat, noWait: noWait})
 	case "query-name":
 		err = requireServiceArg(cmdArgs, func(name string) error {
 			return cmdQueryServiceName(conn, name)
@@ -904,7 +907,8 @@ Commands:
   list [--failed] [--state=STATE] [-t TYPE] [PATTERN...]
                            List the loaded services, or only the failed ones,
                            those in a state or whose name matches a pattern
-  list-timers [PATTERN...] Loaded services started on a calendar, by next run
+  list-timers [PATTERN...]
+                           Loaded services started on a calendar, by next run
   list-sockets [PATTERN...]
                            The socket-listen listeners of loaded services
   list-paths [PATTERN...]  The start-on-path-* watches of loaded services
@@ -1173,7 +1177,7 @@ var runOpts = []cmdOpt{
 	{names: "-q, --quiet", help: "Print nothing but errors"},
 	{names: "--slice", arg: "SLICE", help: "Run it in this cgroup slice"},
 	{names: "--nice", arg: "N", help: "Its nice value"},
-	{names: "-E, --setenv", arg: "KEY=VALUE", help: "Set an environment variable (repeatable)"},
+	{names: "-E, --setenv", arg: "KEY[=VALUE]", help: "Set an environment variable (repeatable); KEY alone: the caller's value"},
 	{names: "--run-as", arg: "USER[:GROUP]", help: "Run as this user"},
 	{names: "--uid", arg: "USER", help: "systemd-run's spelling of --run-as"},
 	{names: "--gid", arg: "GROUP", help: "Run with this group"},
@@ -1478,6 +1482,60 @@ func eachServiceArg(args []string, fn func(string) error) error {
 		last = err
 	}
 	return last
+}
+
+// checkEachServiceArg runs check for every name and reports each
+// failure as eachServiceArg does; nil when every name passed. With one
+// name it checks nothing: the verb itself finds and reports the same
+// error, as it always did.
+func checkEachServiceArg(names []string, check func(string) error) error {
+	if len(names) < 2 {
+		return nil
+	}
+	return eachServiceArg(names, check)
+}
+
+// runSetenv is systemd-run's --setenv NAME[=VALUE]: a NAME alone takes
+// the caller's value, the empty string when the caller has none, as
+// systemd's strv_env_replace_strdup_passthrough does (since 4.15.0; a
+// NAME alone used to be written to the env-file as it was, a line the
+// reader skips, so the service did not get the variable at all). What
+// is not a variable name is passed on unchanged, as it always was.
+func runSetenv(v string) string {
+	if strings.Contains(v, "=") || !envNameValid(v) {
+		return v
+	}
+	return v + "=" + os.Getenv(v)
+}
+
+// envNameValid: a name a shell could export.
+func envNameValid(n string) bool {
+	if n == "" || n[0] >= '0' && n[0] <= '9' {
+		return false
+	}
+	for _, c := range n {
+		if !(c == '_' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9') {
+			return false
+		}
+	}
+	return true
+}
+
+// trailingNames is args, the first a service, without the options after
+// it. Before 4.15.0 the verbs that now take every name read only the
+// first and ignored the rest, options included; an option there keeps
+// being ignored rather than turning a call that worked into an error.
+func trailingNames(args []string) []string {
+	if len(args) < 2 {
+		return args
+	}
+	names := []string{args[0]}
+	for _, a := range args[1:] {
+		if !strings.HasPrefix(a, "-") {
+			names = append(names, a)
+		}
+	}
+	return names
 }
 
 func resolveSocketPath(flagValue string, systemMode, userMode bool) string {
@@ -2140,11 +2198,7 @@ func cmdTryRestart(conn net.Conn, name string, pin, force, noWait bool) error {
 
 // offlineEnable creates a waits-for.d symlink (offline mode).
 func offlineEnable(svcDir, from, to string) error {
-	if p := maskedName(svcDir, to); p != "" {
-		// As systemctl: "Unit file is masked."
-		return fmt.Errorf("service '%s' is masked (%s); unmask it first", to, p)
-	}
-	link, from, err := offlineLinkPath(svcDir, from, to, true)
+	link, from, err := offlineEnableCheck(svcDir, from, to)
 	if err != nil {
 		return err
 	}
@@ -2164,6 +2218,17 @@ func offlineEnable(svcDir, from, to string) error {
 	}
 	info("Service '%s' enabled (from '%s').\n", to, from)
 	return nil
+}
+
+// offlineEnableCheck is what offlineEnable finds out before it changes
+// anything: the link to make, and the service it is made in, or why
+// there is none.
+func offlineEnableCheck(svcDir, from, to string) (link, fromName string, err error) {
+	if p := maskedName(svcDir, to); p != "" {
+		// As systemctl: "Unit file is masked."
+		return "", "", fmt.Errorf("service '%s' is masked (%s); unmask it first", to, p)
+	}
+	return offlineLinkPath(svcDir, from, to, true)
 }
 
 // offlineDisable removes a waits-for.d symlink (offline mode).
@@ -3597,19 +3662,47 @@ func (f showFilter) apply(body string) string {
 }
 
 func cmdShow(conn net.Conn, name string, f showFilter) error {
-	handle, err := loadServiceHandle(conn, name)
+	text, err := showText(conn, name, f)
 	if err != nil {
 		return err
 	}
-	if err := control.WritePacket(conn, control.CmdServiceShow, control.EncodeHandle(handle)); err != nil {
+	fmt.Print(text)
+	return nil
+}
+
+// showEach is show for every name, a blank line between two services
+// shown: none before the first, none for a name that could not be.
+func showEach(w io.Writer, conn net.Conn, names []string, f showFilter) error {
+	shown := false
+	return eachServiceArg(names, func(name string) error {
+		text, err := showText(conn, name, f)
+		if err != nil || text == "" {
+			return err
+		}
+		if shown {
+			fmt.Fprintln(w)
+		}
+		shown = true
+		_, err = io.WriteString(w, text)
 		return err
+	})
+}
+
+// showText is what show prints for one service.
+func showText(conn net.Conn, name string, f showFilter) (string, error) {
+	handle, err := loadServiceHandle(conn, name)
+	if err != nil {
+		return "", err
+	}
+	if err := control.WritePacket(conn, control.CmdServiceShow, control.EncodeHandle(handle)); err != nil {
+		return "", err
 	}
 	rply, payload, err := readReply(conn)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if rply != control.RplyServiceShow {
-		return fmt.Errorf("show: unexpected reply %d", rply)
+		return "", fmt.Errorf("show: unexpected reply %d", rply)
 	}
 	body := string(payload)
 	var out strings.Builder
@@ -3645,8 +3738,7 @@ func cmdShow(conn net.Conn, name string, f showFilter) error {
 			systemdShowLines(&out, id, st5, pid, unitFile)
 		}
 	}
-	fmt.Print(f.apply(out.String()))
-	return nil
+	return f.apply(out.String()), nil
 }
 
 // resolveCgroupPath returns the absolute /sys/fs/cgroup subpath the
@@ -4334,15 +4426,20 @@ func cmdRun(conn net.Conn, args []string) error {
 			// setenv=X=Y form; the payload is passed through as-is
 			// (no unquoting) so the config parser handles shell-
 			// like escapes uniformly with file-based services.
-			setenvs = append(setenvs, strings.TrimPrefix(args[i], "--setenv="))
+			setenvs = append(setenvs, runSetenv(strings.TrimPrefix(args[i], "--setenv=")))
 		case strings.HasPrefix(args[i], "-E") && len(args[i]) > 2:
-			setenvs = append(setenvs, args[i][2:]) // -EKEY=VALUE
+			setenvs = append(setenvs, runSetenv(args[i][2:])) // -EKEY=VALUE
 		case args[i] == "--setenv" || args[i] == "-E":
 			v, err := takeVal(args[i])
 			if err != nil {
 				return err
 			}
-			setenvs = append(setenvs, v)
+			if args[i-1] == "-E" && (v == "" || strings.HasPrefix(v, "-")) {
+				// -E is new: it does not take "--" or an option as
+				// the variable, which would swallow it.
+				return usagef("run: -E requires NAME[=VALUE], got %q", v)
+			}
+			setenvs = append(setenvs, runSetenv(v))
 		case strings.HasPrefix(args[i], "--run-as="):
 			runAs = strings.TrimPrefix(args[i], "--run-as=")
 		case args[i] == "--run-as":
@@ -4632,9 +4729,11 @@ commandStart:
 // cmdResetFailedDispatch handles `slinitctl reset-failed [SVC... | --all]`.
 // The empty-payload wire form is the --all flavour, which no name at all
 // also means, as for systemctl (since 4.15.0); the handle form clears
-// the flag on a single service, for every name given.
+// the flag on a single service, for every name given. --all means every
+// service where it always did, first; after a name it was ignored, and
+// still is: `reset-failed web --all` resets web.
 func cmdResetFailedDispatch(conn net.Conn, args []string) error {
-	if len(args) == 0 || slices.Contains(args, "--all") {
+	if len(args) == 0 || args[0] == "--all" {
 		if err := control.WritePacket(conn, control.CmdResetFailed, nil); err != nil {
 			return err
 		}
@@ -4648,7 +4747,7 @@ func cmdResetFailedDispatch(conn net.Conn, args []string) error {
 		info("Reset failed state on all services.\n")
 		return nil
 	}
-	return eachServiceArg(args, func(name string) error { return resetFailedOne(conn, name) })
+	return eachServiceArg(trailingNames(args), func(name string) error { return resetFailedOne(conn, name) })
 }
 
 func resetFailedOne(conn net.Conn, name string) error {

@@ -368,9 +368,11 @@ signal-process-only** is signalled in its main process alone, and so is
     - **\--uid** *USER*, **\--gid** *GROUP* — systemd-run's spelling of
       **\--run-as** *USER*[:*GROUP*]; **\--gid** needs **\--uid**, and
       giving **\--run-as** too is a usage error.
-    - **\--setenv** *VAR*=*VAL*, **-E** *VAR*=*VAL* — repeatable; written to a
+    - **\--setenv** *VAR*[=*VAL*], **-E** *VAR*[=*VAL*] — repeatable; written to a
       companion *\<name\>.env* file and referenced via
-      **env-file =**.
+      **env-file =**. A *VAR* with no *=VAL* takes the caller's value,
+      the empty string when the caller has none, as systemd-run's
+      (since 4.15.0).
     - **-p**, **\--property** *KEY*=*VAL* — repeatable. A
       kebab-case *KEY* is a slinit setting, passed through; a
       CamelCase one is a systemd [Service] property, as
@@ -430,6 +432,10 @@ signal-process-only** is signalled in its main process alone, and so is
     unit types (*socket*, *timer*, ...) lists nothing, and exits 0; a
     systemd load state is taken as **\--state**, as systemctl takes it;
     any other word is a usage error. They apply to **\--json** too.
+    **-t** *help* and **\--state**=*help* print the words each takes,
+    one per line, and exit 0, as systemctl's do (for
+    **list-unit-files**, its STATE words); **-t** or **\--state** with
+    no value is a usage error.
 
     **\--json**=*MODE* (or **\--json** *MODE*) prints one JSON array
     instead, one object per service (since 4.15.0): *MODE* is *pretty*,
@@ -588,11 +594,12 @@ signal-process-only** is signalled in its main process alone, and so is
     parse, is never loaded); *Result*: *success*, or for a failed
     service *exit-code*, *signal*, *core-dump* (how the process ended),
     *timeout*, *resources* (its process could not be set up or run),
-    *dependency* (a service it needs failed; systemd's job-result word,
-    as its unit would stay inactive) or *protocol* (failed with no exit
-    status saying how, as under **failure-conditions**); a run that
-    slinit itself killed (watchdog, **runtime-max-sec**, managed-oom)
-    reads *signal*. *MainPID* (0 when no process runs), *ExecMainCode*
+    *dependency* or *protocol* (failed with no exit status saying how,
+    as under **failure-conditions**). *dependency* is slinit's own value,
+    not one of systemd's service results: the service failed because a
+    service it needs did, where systemd would leave the unit inactive
+    with *Result=success* and give *dependency* only as its start job's
+    result. *MainPID* (0 when no process runs), *ExecMainCode*
     and *ExecMainStatus* (how the main process last ended: si_code 1
     exited, 2 killed, 3 dumped, and the exit status or signal; 0 and 0
     while one runs or when none ran), *UnitFileState* (the word
@@ -601,6 +608,18 @@ signal-process-only** is signalled in its main process alone, and so is
     *NRestarts* comes from the daemon, so an older one does not print
     it; the others from the status replies, which a dinit daemon does
     not give.
+
+    Known differences from systemd's values: a run that slinit itself
+    killed (watchdog, **runtime-max-sec**, managed-oom) reads
+    *Result=signal* where systemd says *watchdog* or *oom-kill*, and a
+    service stopped by its restart limit reads *exit-code* (or how its
+    last run ended) where systemd says *start-limit-hit*, as no flag
+    tells the client either. During a restart delay a service that
+    failed reads *ActiveState=failed* and *SubState=failed*, as
+    **is-active** says, where systemd says *activating* and
+    *auto-restart*. A service whose start was skipped for an unmet
+    condition reads *active* and *exited* where systemd says *inactive*
+    and *dead*.
 
     **-p**/**\--property** keeps the named keys, **\--value** prints
     the values alone and **-P** *NAME* is both, as **systemctl show** has

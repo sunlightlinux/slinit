@@ -49,6 +49,17 @@ func TestSystemctlCompatInvocations(t *testing.T) {
 		{[]string{"-d", dir, "list-unit-files", "--no-legend", "db"}, 0, "db  disabled\n", ""},
 		{[]string{"-d", dir, "list-unit-files", "--legend=no", "--state=enabled"}, 0, "", ""},
 		{[]string{"-d", dir, "list-unit-files", "-t", "socket"}, 0, "0 service files listed.", ""},
+		// help lists the words; no value is a usage error, as it was.
+		{[]string{"-p", sock, "list", "--state=help"}, 0, "running\n", ""},
+		{[]string{"-p", sock, "list-units", "-t", "help"}, 0, "service\nmount\n", ""},
+		{[]string{"-d", dir, "list-unit-files", "--state", "help"}, 0, "enabled\ndisabled\nmasked\nbad\n", ""},
+		{[]string{"-d", dir, "list-unit-files", "--type=help"}, 0, "timer\n", ""},
+		{[]string{"-p", sock, "list", "--state"}, 2, "", "requires an argument"},
+		{[]string{"-p", sock, "list", "-t"}, 2, "", "requires an argument"},
+		{[]string{"-d", dir, "list-unit-files", "--state"}, 2, "", "requires an argument"},
+		// An option after the first service is ignored, as it was.
+		{[]string{"-p", sock, "signal", "CONT", "web", "-l"}, 1, "", noDaemon},
+		{[]string{"-p", sock, "kill", "-s", "CONT", "web", "--list"}, 1, "", noDaemon},
 		// item 6: reset-failed with no name
 		{[]string{"-p", sock, "reset-failed"}, 1, "", noDaemon},
 		// item 7: aliases

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"path"
 	"slices"
 	"strings"
@@ -202,6 +203,32 @@ type listFilter struct {
 	noneOfType bool
 	failed     bool // --failed was given
 	legend     bool // header and footer (list-unit-files)
+	// helpTypes, helpStates: -t help or --state=help, as systemctl's,
+	// asks for the words those options take rather than a list.
+	helpTypes, helpStates bool
+}
+
+// listStateWords are the words list's --state selects by: the
+// ActiveState and SubState show prints, and the one LoadState.
+var listStateWords = []string{"active", "activating", "deactivating", "inactive", "failed",
+	"running", "exited", "start", "stop", "dead", "loaded"}
+
+// unitFileStateWords are list-unit-files' STATE column's words.
+var unitFileStateWords = []string{"enabled", "disabled", "masked", "bad"}
+
+// printListHelp prints the words -t help or --state=help asked for,
+// one per line, as systemctl does; stateWords are the verb's.
+func printListHelp(w io.Writer, f listFilter, stateWords []string) {
+	if f.helpTypes {
+		for _, t := range systemdUnitTypes {
+			fmt.Fprintln(w, t)
+		}
+	}
+	if f.helpStates {
+		for _, s := range stateWords {
+			fmt.Fprintln(w, s)
+		}
+	}
 }
 
 // active says whether the filter selects anything beyond list's default.
@@ -226,7 +253,10 @@ func parseListFilter(args []string) (listFilter, error) {
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		switch {
-		case (a == "-t" || a == "--type" || a == "--state") && i+1 < len(args):
+		case a == "-t" || a == "--type" || a == "--state":
+			if i+1 == len(args) {
+				return f, usagef("option %s requires an argument", a)
+			}
 			if a == "--state" {
 				addWords(&f.states, args[i+1])
 			} else {
@@ -264,6 +294,13 @@ func parseListFilter(args []string) (listFilter, error) {
 		default:
 			f.patterns = append(f.patterns, a)
 		}
+	}
+	if slices.Contains(f.states, "help") {
+		f.helpStates = true
+	}
+	if slices.Contains(types, "help") {
+		f.helpTypes = true
+		return f, nil
 	}
 	if len(types) > 0 {
 		service := false
@@ -330,6 +367,55 @@ func cmdListFiltered(conn net.Conn, f listFilter) error {
 // enableNowFollows: enable or disable was given --now, so its note that
 // the service was not started (stopped) is left out: enableNow sees to it.
 var enableNowFollows bool
+
+// enableOpts are the global options enable and disable pass on.
+type enableOpts struct {
+	from                string
+	dinitCompat, noWait bool
+}
+
+// enableDisableEach is enable and disable for every name, in
+// systemctl's order: enable resolves every name before it enables any
+// (a name that cannot be loaded enables nothing), then enables each;
+// with --now, the services enabled are started once all of them are.
+// disable goes on past a name it cannot disable, as systemctl's does,
+// and with --now stops the ones it disabled once all are. With one name
+// each is what it always was.
+func enableDisableEach(conn net.Conn, enable bool, names []string, now bool, o enableOpts) error {
+	if enable && !peerIsDinit {
+		if err := checkEachServiceArg(names, func(name string) error {
+			_, err := loadServiceHandle(conn, name)
+			return err
+		}); err != nil {
+			return err
+		}
+	}
+	var done []string
+	err := eachServiceArg(names, func(name string) error {
+		var err error
+		if enable {
+			err = cmdEnable(conn, name, o.from, o.noWait)
+		} else {
+			err = cmdDisable(conn, name, o.from, o.dinitCompat, o.noWait)
+		}
+		if err == nil {
+			done = append(done, name)
+		}
+		return err
+	})
+	if !now || len(done) == 0 {
+		return err
+	}
+	if nowErr := eachServiceArg(done, func(name string) error {
+		return enableNow(conn, name, enable, o.noWait)
+	}); nowErr != nil {
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "slinitctl: Error: %v\n", err)
+		}
+		err = nowErr
+	}
+	return err
+}
 
 // enableNow is enable --now's and disable --now's second half, as
 // systemctl's: start a service enable left stopped (it was enabled

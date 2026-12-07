@@ -416,12 +416,17 @@ verified with `git tag -v`.
   `--state=STATE[,...]` over the same `ActiveState`/`SubState`/`LoadState`
   words, and `-t`/`--type`: `service` lists every service, other unit
   types none (exit 0), a load state is a state, anything else a usage
-  error; they also apply to `--json`. `list-unit-files` takes PATTERN,
-  `--state=` over its STATE column, `-t`, and `--legend=BOOL`.
+  error; they also apply to `--json`. `-t help` and `--state=help` print
+  the words each takes, one per line, as systemctl's do; `-t` or
+  `--state` with no value is a usage error. `list-unit-files` takes
+  PATTERN, `--state=` over its STATE column, `-t`, and `--legend=BOOL`.
   `list-timers`, `list-sockets` and `list-paths` take PATTERN. Compat:
-  4.14 accepted `list --state=`/`--type=` and every pattern and ignored
-  them, listing everything; they now select, and `list-unit-files`,
-  which refused them, takes them.
+  `list --state=`/`--type=`, and every option of these on
+  `list-unit-files`, were refused (exit 2) and now filter. The patterns
+  were accepted and ignored: `list NAME`, a name where a pattern now is,
+  printed every service and now prints the ones that match, nothing
+  when none does (still exit 0); the same for `list-timers`,
+  `list-sockets` and `list-paths`.
 
 - **systemctl's `enable --now` and `disable --now`**, refused before:
   enable or disable, then start (stop) the service if it is not already
@@ -447,7 +452,12 @@ verified with `git tag -v`.
   are refused with the reason. `-r`/`--remain-after-exit` is taken with
   `oneshot` only, where a scripted service already stays started. `run
   --help` and slinitctl(8) say where `--wait` and `--collect` differ from
-  systemd-run's.
+  systemd-run's. `-E NAME` and `--setenv NAME`, a name with no `=`, pass
+  the caller's value of NAME, the empty string when the caller has none,
+  as systemd-run's do; `-E` does not take `--` or an option as the name.
+  Compat: `--setenv NAME` used to write a line the env-file reader
+  skips, so the service did not get NAME at all; it now gets the
+  caller's value, or NAME set to the empty string.
 
 - **`slinitctl kill --kill-whom all`** and `--kill-who all`, the value
   as its own argument; `main` and `control` are still refused, now
@@ -851,9 +861,21 @@ verified with `git tag -v`.
   enabled only `a`. They now act on each, as `start` and `stop` do and as
   systemctl does, and every per-name error is printed (`start` and the
   other verbs that already took several names printed only the first).
+  `enable` checks every name before it enables any, as systemctl does:
+  one that cannot be loaded enables nothing (`disable` goes on past a
+  name it cannot disable, as systemctl's does); with `--now`, the
+  services are started (stopped) once all are enabled (disabled). An
+  option after a name was ignored with it and still is: `signal CONT
+  web -l` signals web, `reset-failed web --all` resets web alone.
   Compat: when a name after the first cannot be acted on (not found,
   refused), the command now exits 1 where it exited 0 — it had silently
-  done only part of what it was asked. With one name nothing changes.
+  done only part of what it was asked. These went from exit 0 to 1, a
+  name after the first that cannot be had (`A nosuch`): `show A nosuch`,
+  `reload A nosuch`, `trigger A nosuch`, `signal SIG A nosuch` and `kill
+  [-s SIG] A nosuch`, `enable A nosuch` (online and `-o`, which now
+  enables nothing), `disable A nosuch` (online; `-o` says the name is
+  not enabled and still exits 0), `reset-failed A nosuch` and `unload A
+  nosuch`. With one name nothing changes.
 
 - **`slinitctl list-unit-files --no-legend` printed the header and the
   count.** It was accepted as one of systemctl's no-ops; it now leaves

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
-	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -281,21 +280,30 @@ func TestSystemdCompatAgainstDaemon(t *testing.T) {
 	quiet = true
 	t.Cleanup(func() { quiet = false })
 
-	out := captureStdout(t, func() {
-		n := 0
-		if err := eachServiceArg([]string{"web1", "web2"}, func(name string) error {
-			if n++; n > 1 {
-				os.Stdout.WriteString("\n")
-			}
-			return cmdShow(conn, name, showFilter{props: []string{"Id", "ActiveState", "SubState", "NRestarts", "MainPID"}})
-		}); err != nil {
-			t.Fatal(err)
+	keys := showFilter{props: []string{"Id", "ActiveState", "SubState", "NRestarts", "MainPID"}}
+	const web1 = "Id=web1\nNRestarts=0\nActiveState=active\nSubState=exited\nMainPID=0\n"
+	const web2 = "Id=web2\nNRestarts=0\nActiveState=inactive\nSubState=dead\nMainPID=0\n"
+	for _, c := range []struct {
+		names   []string
+		want    string
+		wantErr bool
+	}{
+		{[]string{"web1", "web2"}, web1 + "\n" + web2, false},
+		{[]string{"web1"}, web1, false},
+		// A blank line only between two services shown.
+		{[]string{"nosuch", "web1"}, web1, true},
+		{[]string{"web1", "nosuch"}, web1, true},
+		{[]string{"web1", "nosuch", "web2"}, web1 + "\n" + web2, true},
+	} {
+		var b bytes.Buffer
+		err := showEach(&b, conn, c.names, keys)
+		if b.String() != c.want || (err != nil) != c.wantErr {
+			t.Errorf("show %q: %v\n%q\nwant:\n%q", c.names, err, b.String(), c.want)
 		}
-	})
-	want := "Id=web1\nNRestarts=0\nActiveState=active\nSubState=exited\nMainPID=0\n\n" +
-		"Id=web2\nNRestarts=0\nActiveState=inactive\nSubState=dead\nMainPID=0\n"
-	if out != want {
-		t.Errorf("show web1 web2:\n%s\nwant:\n%s", out, want)
+	}
+	var vb bytes.Buffer
+	if err := showEach(&vb, conn, []string{"web1", "nosuch"}, showFilter{props: []string{"ActiveState"}, value: true}); err == nil || vb.String() != "active\n" {
+		t.Errorf("show -p ActiveState --value web1 nosuch: %q, %v", vb.String(), err)
 	}
 
 	// Every key after slinit's own: the old lines keep their places.
@@ -331,5 +339,69 @@ func TestSystemdCompatAgainstDaemon(t *testing.T) {
 	}
 	if err := cmdResetFailedDispatch(conn, []string{"web1", "nosuch"}); err == nil {
 		t.Error("reset-failed web1 nosuch: no error for nosuch")
+	}
+}
+
+// -t and --state need a value (they were refused before 4.15.0, so a
+// missing one stays a usage error); help asks for the words they take.
+func TestListFilterHelpAndMissingValue(t *testing.T) {
+	for _, args := range [][]string{{"--state"}, {"-t"}, {"--type"}, {"web*", "--state"}} {
+		if _, err := parseListFilter(args); !errors.As(err, new(usageError)) || !strings.Contains(err.Error(), "requires an argument") {
+			t.Errorf("%q: %v, want a usage error", args, err)
+		}
+	}
+	for _, c := range []struct {
+		args              []string
+		words             []string
+		types, states     bool
+		wantIn, wantNotIn string
+	}{
+		{[]string{"--state=help"}, listStateWords, false, true, "running\n", "socket"},
+		{[]string{"--state", "failed,help"}, unitFileStateWords, false, true, "masked\n", "socket"},
+		{[]string{"-t", "help"}, listStateWords, true, false, "service\nmount\n", "running"},
+		{[]string{"--type=help", "--state=help"}, listStateWords, true, true, "timer\n", ""},
+	} {
+		f, err := parseListFilter(c.args)
+		if err != nil || f.helpTypes != c.types || f.helpStates != c.states {
+			t.Errorf("%q: %+v, %v", c.args, f, err)
+			continue
+		}
+		var b bytes.Buffer
+		printListHelp(&b, f, c.words)
+		if !strings.Contains(b.String(), c.wantIn) || (c.wantNotIn != "" && strings.Contains(b.String(), c.wantNotIn)) {
+			t.Errorf("%q printed:\n%s", c.args, b.String())
+		}
+	}
+}
+
+// run -E NAME takes the caller's value, as systemd-run's does; the empty
+// string when the caller has none.
+func TestRunSetenvPassthrough(t *testing.T) {
+	t.Setenv("SLTEST_SET", "from caller")
+	t.Setenv("SLTEST_EMPTY", "")
+	for in, want := range map[string]string{
+		"A=1":          "A=1",
+		"A=":           "A=",
+		"SLTEST_SET":   "SLTEST_SET=from caller",
+		"SLTEST_EMPTY": "SLTEST_EMPTY=",
+		"SLTEST_UNSET": "SLTEST_UNSET=",
+		"--":           "--", // not a name: passed on as before
+		"1X":           "1X",
+	} {
+		if got := runSetenv(in); got != want {
+			t.Errorf("runSetenv(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// -E does not take "--" (or an option) as its variable: that would
+// swallow the end of run's options.
+func TestRunDashEDoesNotSwallowDashDash(t *testing.T) {
+	_, conn := editTestDaemon(t)
+	for _, args := range [][]string{{"-E", "--", "/bin/true"}, {"-E", "--wait", "--", "/bin/true"}} {
+		err := cmdRun(conn, args)
+		if !errors.As(err, new(usageError)) || !strings.Contains(err.Error(), "-E requires") {
+			t.Errorf("run %q: %v, want a usage error", args, err)
+		}
 	}
 }
