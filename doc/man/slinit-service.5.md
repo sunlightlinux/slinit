@@ -1596,7 +1596,9 @@ apply OS-level changes:
     with more than one hard link is refused in a directory a non-root
     user owns or that is group- or other-writable, whoever owns it
     (*root:foo 0770*, a sticky */tmp*); in one only root can write it
-    opens.
+    opens. So is a symbolic link of root's with more than one hard
+    link in a group- or other-writable directory, which that user
+    could have linked there from elsewhere.
 
 **stderr-logfile**=*path*
 :   (since 3.0.5) Send the service's stderr to *path* instead of
@@ -3301,8 +3303,10 @@ mlockall       = current+future
     the start with an error naming it. After the bind, the start also
     fails, the socket closed and nothing removed or given a mode or
     owner, unless the file at *path* is the one the socket was bound to
-    (as the kernel's unix_diag reports it, or, without it, owned by
-    slinit's user) and has a single link: a directory on the path
+    (as the kernel's unix_diag reports it; without it, or where its
+    device is not the file's, as on btrfs subvolumes and an overlay
+    over several filesystems, owned by slinit's user) and has a single
+    link: a directory on the path
     replaced by a link during the bind. The socket then left in that
     link's target is not removed, as reaching it means following the
     link; remove it by hand.

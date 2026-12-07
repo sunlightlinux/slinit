@@ -27,7 +27,10 @@ var socketVFS = unixSocketVFS
 // number. Any failure is returned as an error: a kernel without
 // CONFIG_UNIX_DIAG (ENOENT) or without sock_diag (EPROTONOSUPPORT), an
 // LSM denial. The request is answered while sendto runs, so the
-// non-blocking receive never waits.
+// non-blocking receive never waits. sendto itself can: where unix_diag
+// is a module not yet loaded, the kernel runs modprobe for it and waits
+// for that, once per load of the module (on every query where the
+// module is missing).
 func unixSocketVFS(sfd int) (dev, ino uint32, err error) {
 	var sst unix.Stat_t
 	if err := unix.Fstat(sfd, &sst); err != nil {

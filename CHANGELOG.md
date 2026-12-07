@@ -747,7 +747,11 @@ verified with `git tag -v`.
   (`root:foo 0770`, sticky `/tmp`), where that user could have linked
   it to a file they cannot write (a hard link in a directory only root
   can write still opens; checkpath and slinit-tmpfiles refuse every
-  hard-linked file); root's links (`/var/run -> /run`), plain
+  hard-linked file), and, likewise with it off, a symlink of root's
+  with more than one hard link in a group- or other-writable directory
+  (slinit-tmpfiles and checkpath refuse that one too), which that user
+  could have hard-linked there from elsewhere; root's links
+  (`/var/run -> /run`), plain
   paths in sticky `/tmp`, a root-owned directory inside a service
   user's (a socket directory under its `state-directory`; not one on a
   FUSE filesystem, whose daemon reports any owner it likes, so a
@@ -774,7 +778,8 @@ verified with `git tag -v`.
   binds the path as named (so `getsockname` is unchanged), and the
   start fails unless the file of that name in the resolved directory is
   the one the socket was bound to: the kernel names that file
-  (`NETLINK_SOCK_DIAG`'s unix_diag, by the socket's inode); on a kernel
+  (`NETLINK_SOCK_DIAG`'s unix_diag, by the socket's inode; where that
+  is a module, the first query of a boot waits for modprobe); on a kernel
   without `CONFIG_UNIX_DIAG`, or where its device differs from `st_dev`
   (btrfs subvolumes), the file must also be owned by slinit's euid;
   either way it must have a single link. A socket of the same name the
