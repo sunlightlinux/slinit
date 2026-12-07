@@ -3885,7 +3885,10 @@ func (sr *ServiceRecord) Unpin() {
 				// Note: caller is responsible for draining queues
 				// (e.g. StopAllServices calls processQueuesLocked,
 				// handleUnpinService calls ProcessQueues).
-			} else {
+			} else if !sr.services.IsShuttingDown() {
+				// Not in a shutdown: StopAllServices unpins a
+				// stops-last service only to pin it again, and its
+				// stop comes after the rest (releaseStopsLastLocked).
 				sr.followStoppingDependency()
 			}
 		} else {

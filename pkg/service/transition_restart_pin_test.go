@@ -899,6 +899,72 @@ func TestScenarioUnpinRestartsWithStoppingDependency(t *testing.T) {
 	wantActive(t, set, 2)
 }
 
+// The same through the other door that drops a start pin: the pin on a
+// dependent reaches app as a dependent pin, and its removal (the
+// dept-pin recompute in DoPropagation) must restart app with db too.
+//
+//	top -> app -> db, app slow to start
+//	slinitctl restart db; start --pin top; start app
+//	app comes up; slinitctl unpin top    all three STARTED
+func TestScenarioDeptUnpinRestartsWithStoppingDependency(t *testing.T) {
+	set, _ := newTestSet()
+	sv := addTestSvcs(t, set, "db", "app", "top")
+	db, app, top := sv[0], sv[1], sv[2]
+	app.Record().AddDep(db, DepRegular)
+	top.Record().AddDep(app, DepRegular)
+	app.autoStart = false
+	set.StartService(app)
+	restartReq(set, db)
+	wantState(t, db, StateStopping)
+	set.StartServiceUnlessShuttingDown(top, true)
+	set.StartService(app)
+	startedNow(set, app)
+	wantState(t, db, StateStopping)
+
+	app.autoStart = true
+	set.UnpinService(top)
+	for _, s := range sv {
+		wantState(t, s, StateStarted)
+	}
+	wantCounts(t, db, 2, 1)
+	wantCounts(t, app, 2, 1)
+}
+
+// A stops-last service is unpinned and pinned again by the shutdown
+// (StopAllServices): that unpin must not restart it with a dependency
+// stopping for it, which stopped it there and then, before the rest.
+//
+//	app (stops-last) -> db; other
+//	slinitctl start other; start app (slow); restart db;
+//	start --pin app; app comes up
+//	shutdown, other slow to stop        app still STARTED
+func TestScenarioShutdownKeepsStopsLastWithStoppingDependency(t *testing.T) {
+	set, _ := newTestSet()
+	sv := addTestSvcs(t, set, "db", "app", "other")
+	db, app, other := sv[0], sv[1], sv[2]
+	app.Record().AddDep(db, DepRegular)
+	app.Record().Flags.StopsLast = true
+	set.StartService(other)
+	app.autoStart = false
+	set.StartService(app)
+	restartReq(set, db)
+	set.StartServiceUnlessShuttingDown(app, true)
+	startedNow(set, app)
+	wantState(t, db, StateStopping)
+
+	other.autoStop = false
+	set.StopAllServices(ShutdownPoweroff)
+	wantState(t, other, StateStopping)
+	wantState(t, app, StateStarted)
+	wantCounts(t, app, 1, 0)
+
+	stoppedNow(set, other)
+	for _, s := range sv {
+		wantState(t, s, StateStopped)
+	}
+	wantActive(t, set, 0)
+}
+
 // A start that waited on a waits-for dependency, and was stopped while it
 // waited, left the wait marked on the link: the dependency, pinned
 // stopped, never started to clear it. Started again without it, the
