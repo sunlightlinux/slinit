@@ -219,3 +219,33 @@ mount --make-unbindable /mnt/lib/u`, false) {
 		t.Fatalf("err = %v; want the failed bind refused", err)
 	}
 }
+
+// A bind-read-only-paths entry above a service directory left the
+// directory read-only: the read-only bind copied the directory's own
+// mount along and remounted it read-only. In systemd the deeper path,
+// the directory, wins (namespace.c make_read_only's deny list). One on
+// the directory itself or below it still wins, as there.
+func TestServiceDirUnderBindReadOnlyAboveStrict(t *testing.T) { serviceDirUnderBindRO(t, "strict") }
+func TestServiceDirUnderBindReadOnlyAboveFull(t *testing.T)   { serviceDirUnderBindRO(t, "full") }
+func TestServiceDirUnderBindReadOnlyAboveYes(t *testing.T)    { serviceDirUnderBindRO(t, "yes") }
+
+func serviceDirUnderBindRO(t *testing.T, level string) {
+	needMnt(t)
+	if !inMountNS(t, serviceDirFixture+`
+mkdir -p /mnt/lib/bar/sub /mnt/lib/baz`, false) {
+		return
+	}
+	err := applySandbox(sandboxSpec{
+		protectSystem: level,
+		serviceDirs:   []serviceDir{{"/mnt/lib/foo", 1}, {"/mnt/lib/bar", 1}, {"/mnt/lib/baz", 1}},
+		bindROPaths:   []string{"/mnt/lib:/mnt/lib", "/mnt/lib/bar/sub:/mnt/lib/bar/sub", "/mnt/lib/baz:/mnt/lib/baz"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantWritable(t, "/mnt/lib/foo", true)
+	wantWritable(t, "/mnt/lib/bar", true)
+	wantWritable(t, "/mnt/lib/bar/sub", false)
+	wantWritable(t, "/mnt/lib/baz", false)
+	wantWritable(t, "/mnt/lib/other", false)
+}
