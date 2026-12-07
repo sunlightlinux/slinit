@@ -523,6 +523,9 @@ what tells you the oldest slinit your configuration will run on. See
 :   Acquire an exclusive flock on *path* before exec; fail if held.
     Useful for "only one instance ever" semantics. **type**=*process*
     only; on any other type it is ignored, with a warning at load.
+    (since 4.15.0) The file is opened as **logfile** is: never through a
+    symbolic link a user other than root (or a user instance's own
+    user) could have planted on *path*.
 
 **umask**=*octal*
 :   Initial umask for the service. Defaults to slinit's umask.
@@ -3333,7 +3336,9 @@ mlockall       = current+future
       without following a symlink in the last component, and refused
       unless the descriptor opened is one of those two kinds, as
       systemd's **ListenSpecial=** is. **special-rw:**path opens it
-      read-write, as **Writable=yes** does. *path* must be absolute and
+      read-write, as **Writable=yes** does; (since 4.15.0) not through
+      a symbolic link a user other than root could have planted on
+      *path*, as for **logfile**. *path* must be absolute and
       have no *..* component (a load error; systemd ignores such a
       path); repeated and trailing slashes are dropped, as systemd
       drops them.

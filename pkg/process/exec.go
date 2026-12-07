@@ -16,6 +16,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/sunlightlinux/slinit/internal/dirtrust"
+	"github.com/sunlightlinux/slinit/internal/safepath"
 )
 
 // bytesReader wraps a []byte as an io.Reader for stdin injection.
@@ -327,10 +328,13 @@ func StartProcess(params ExecParams) (int, <-chan ChildExit, error) {
 		// O_NONBLOCK: a FIFO at the path with no reader fails with
 		// ENXIO instead of blocking PID 1 in open(2). The fd is only
 		// ever flocked, so its mode does not matter.
-		lockFD, err = os.OpenFile(params.LockFile, os.O_CREATE|os.O_WRONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0600)
+		// Resolved by safepath: a symlink a service's user planted on
+		// the path does not have root create the file elsewhere.
+		lfd, err := safepath.OpenFileFor(params.LockFile, unix.O_CREAT|unix.O_WRONLY|unix.O_NONBLOCK, 0600, pathSelf())
 		if err != nil {
 			return 0, nil, &ExecError{Stage: StageDoExec, Err: fmt.Errorf("lock-file open: %w", err)}
 		}
+		lockFD = os.NewFile(uintptr(lfd), params.LockFile)
 		if err := syscall.Flock(int(lockFD.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 			lockFD.Close()
 			return 0, nil, &ExecError{Stage: StageDoExec, Err: fmt.Errorf("lock-file already locked: %s", params.LockFile)}

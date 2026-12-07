@@ -347,3 +347,21 @@ func TestRecordSocketFileAtRefusesElsewhere(t *testing.T) {
 		t.Error("recorded for removal")
 	}
 }
+
+// special-rw: through a service user's link would hand the service a
+// root-opened read-write descriptor to the link's target.
+func TestSpecialRefusesPlantedDirLink(t *testing.T) {
+	asRootAmongUserFiles(t)
+	base, victim := plantedLink(t)
+	os.WriteFile(filepath.Join(victim, "shadow"), nil, 0o600)
+	if f, err := openSpecial(filepath.Join(base, "sub", "shadow"), true); err == nil {
+		f.Close()
+		t.Fatal("special-rw followed a service user's symlink")
+	}
+	// /dev/null, through no user's link, still opens.
+	f, err := openSpecial("/dev/null", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+}

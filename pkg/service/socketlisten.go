@@ -486,7 +486,10 @@ func openSpecial(path string, writable bool) (*os.File, error) {
 	if writable {
 		mode = unix.O_RDWR
 	}
-	fd, err := unix.Open(path, mode|unix.O_NOCTTY|unix.O_NONBLOCK|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	// Resolved by safepath, as a socket's directory is: a symlink a
+	// service's user planted on the path does not get the service a
+	// descriptor root opened to the link's target.
+	fd, err := safepath.OpenFileFor(path, mode|unix.O_NOCTTY|unix.O_NONBLOCK, 0, pathSelf())
 	if err != nil {
 		return nil, fmt.Errorf("open special file: %w", err)
 	}

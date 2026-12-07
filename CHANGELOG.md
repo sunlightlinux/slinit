@@ -751,6 +751,14 @@ verified with `git tag -v`.
   start fails if the socket did not land in the resolved directory.
   *Compat:* such a link on a socket path now fails the start with an
   error naming it.
+- **`lock-file` and `special-rw:` no longer follow a service user's
+  symlink.** PID 1 opened `lock-file` with `O_CREAT` and a `special:`
+  / `special-rw:` path with `O_NOFOLLOW` on the last component only: a
+  `sub` symlink planted in a directory a service's user can write had
+  root create an empty file of the lock's name anywhere (`/etc/nologin`
+  for a lock named `nologin`), or handed the service a read-write
+  descriptor root opened to any file. Both are now opened through
+  `safepath` as log files are. *Compat:* as for `logfile`.
 - **Bash completion no longer runs what a name says.** The scripts in
   `completions/` (slinitctl's and the companion tools') passed service,
   session and user names through `compgen -W`, which expands each word:
