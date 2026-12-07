@@ -24,6 +24,88 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+## [4.15.0] — 2026-12-07
+
+**systemd and elogind semantics, a stricter slinitctl, and a PID 1 that
+a service's user cannot steer with a symlink.** The systemd side:
+`SuccessExitStatus=`, `KillMode=process` and `mixed` as systemd means
+them, an empty `CapabilityBoundingSet=`, `RestrictNamespaces=` with a
+list, abstract, datagram, sequenced-packet, netlink, FIFO and special
+listeners, several `EnvironmentFile=` and `OnCalendar=` lines,
+`OnActiveSec=` and `OnUnitInactiveSec=`, `MakeDirectory=`, soft-reboot
+and kexec actions, and an `Accept=yes` socket converted with its
+template. slinit-logind: inhibitor locks that survive a restart,
+lingering users, the lid checked again while it stays closed,
+`io.systemd.Shutdown` over Varlink, `SleepOperation=`, and polkitd
+asked about `Inhibit` and `SetWallMessage`. slinitctl: `COMMAND
+--help`, `--json` for `list` and `status`, the reason and time of a
+stop in `status`, `analyze security`, `calendar` and `timespan`,
+systemctl's `show` keys, list filters and `enable --now`;
+`slinit-journalctl FIELD=VALUE`; completions for 22 companion tools.
+Security: PID 1 opens log files, lock files, socket and FIFO paths and
+service directories one component at a time and follows no link a
+service's user could have planted; a dynamic-user service's files no
+longer pass to the next service given its UID; a service's mounts no
+longer reach the host through `namespace-mount`; slinit-logind refuses
+when polkitd fails rather than deciding itself; and bash completion no
+longer runs what a service name says. Eight state-machine faults, most of
+which left a service STARTING or STOPPING for good, are fixed; the
+model check's new liveness pass found them. The control protocol stays at version 7: no
+command or reply is added. What changes for an existing setup:
+
+- A systemd unit loaded directly (not converted first) now gets what
+  its lines mean under systemd: `SuccessExitStatus=` makes the listed
+  exits clean (restart, actions, `OnFailure=`, `is-failed`);
+  `KillMode=process` signals the main process alone and leaves the rest
+  of its group running; resource directives without `Slice=` put it in
+  `system.slice/<name>` rather than the shared `--cgroup-path` cgroup;
+  `DynamicUser=yes` brings `protect-system = strict`.
+- A native `kill-mode = process` or `mixed` line now does what
+  slinit-service(5) said: `process` no longer signals the group, and
+  `mixed` sends the stop signal to the main process alone. A service
+  without the line is unchanged.
+- A dynamic-user service gets a name-derived UID, usually the same at
+  every start; its state, cache, logs and runtime directories are
+  `root:<gid>` 0700 while it is stopped, and are re-owned in PID 1 at
+  the first start after the upgrade.
+- A `logfile`, `lock-file`, `socket-listen`, `fifo:` or `special:` path
+  through a symlink that a non-root user owns or could have placed
+  fails with an error naming the link and saying what to change; so
+  does any symlink below the base of a state, cache, logs or runtime
+  directory except one root made directly in the base. Root's links in
+  directories only root can write (`/var/run -> /run`) work as before.
+- `namespace-mount` no longer lets the service's mounts reach the host,
+  and such a service, like one with `namespace-net`, now needs
+  `slinit-runner`. `namespace-net` brings `lo` up.
+- A `socket-listen` value starting `unix:`, `unixgram:`, `unixpacket:`,
+  `fifo:`, `netlink:`, `special:` or `special-rw:`, and an
+  `import-credential` pattern with a colon, were a relative path and a
+  literal pattern; they now read as the new forms.
+- A run that slinit itself judged failed (watchdog, health check,
+  managed-oom, stop timeout) stays failed whatever the process then
+  exits with. `tty-vhangup` also hangs the terminal up after each stop.
+- slinitctl: an option a command does not take is a usage error (exit
+  2) instead of a service name or nothing; `enable`, `disable`,
+  `reload`, `unload`, `trigger`, `signal`, `reset-failed` and `show`
+  act on every name given and exit 1 when one fails; `list NAME`
+  filters; `list-unit-files --no-legend` drops the header and count;
+  `status` prints `Reason:` and `Since:` lines and no `Exit: -1`; `run
+  --setenv NAME` passes the caller's value.
+- slinit-logind: with polkitd running, a call polkitd fails on or
+  refuses is refused (also for an action it does not know, so install
+  the shipped policy file); a `handle-*` lock of a background session
+  no longer holds the keys and the lid back; a lid closed during the
+  holdoff acts when it ends; a text console reads idle after
+  `IdleActionSec=` rather than five minutes, and an ssh session can be
+  idle; `UserRemoved` comes `UserStopDelaySec=` after the last logout
+  and a lingering user stays listed; a second `TakeDevice` of a held
+  device is `DeviceIsTaken`; five errors carry sd-bus's names;
+  `Session.Audit` is the real audit session; the `SleepOperation`
+  property is the configured list; an empty `Inhibit` what and a wall
+  message with control characters are refused.
+- `slinit-inhibit --list` sorts its rows and escapes control
+  characters.
+
 ### Added
 - **`slinit-inhibit --list` filters by `--what`, `--who`, `--why` and
   `--mode`**, as `systemd-inhibit --list` does: every word of `--what`
