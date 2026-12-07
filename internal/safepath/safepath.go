@@ -117,6 +117,9 @@ func chase(path string, create bool, perm, self uint32, descend bool) (int, erro
 		if comp == "" || comp == "." {
 			continue
 		}
+		// ".." out of a user's directory leads where that user's renames
+		// put it: neither this step (an unsafe one is refused, as
+		// tainted denies the plain descent) nor any later one descends.
 		if comp == ".." && !trusted(cur.Uid) {
 			tainted = true
 		}
@@ -138,7 +141,7 @@ func chase(path string, create bool, perm, self uint32, descend bool) (int, erro
 		}
 		// Only asked for an unsafe transition: onFUSE costs a syscall.
 		plainDescent := func() bool {
-			return descend && !tainted && comp != ".." &&
+			return descend && !tainted &&
 				st.Mode&unix.S_IFMT == unix.S_IFDIR && trusted(st.Uid) && !onFUSE(child)
 		}
 		if unsafeTransition(cur.Uid, st.Uid, self) && !plainDescent() {

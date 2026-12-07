@@ -95,3 +95,33 @@ func TestOnFUSE(t *testing.T) {
 		t.Error("an fstatfs failure reported as not FUSE")
 	}
 }
+
+// ".." taken out of another user's directory taints the walk: no later
+// step descends from that user's directory into root's, though the same
+// path without the detour does. The *For entry points Clean the path,
+// so the ".." that reaches chase is a leading one of a relative path
+// (or one in a root-owned link's target); from /tmp, "../tmp/..." goes
+// up out of the overflow uid's /tmp.
+func TestPlainDescentRefusedAfterDotDot(t *testing.T) {
+	if !inRootOnlyNS(t) {
+		return
+	}
+	d := tempDirUnderTmp(t)
+	if err := os.Mkdir(filepath.Join(d, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	fd, _, err := OpenParentFor(filepath.Join(d, "sub", "f"), 0)
+	if err != nil {
+		t.Fatalf("without the detour: %v", err)
+	}
+	unix.Close(fd)
+	t.Chdir("/tmp")
+	detour := filepath.Join("..", d, "sub", "f")
+	if !strings.HasPrefix(detour, "../tmp/") {
+		t.Fatalf("detour %s", detour)
+	}
+	if fd, _, err := OpenParentFor(detour, 0); err == nil {
+		unix.Close(fd)
+		t.Errorf("%s: descended after .. out of another user's directory", detour)
+	}
+}
