@@ -1129,6 +1129,18 @@ verified with `git tag -v`.
   service was brought up while the one it is ordered after was still
   STARTING. A first start waited; a restart now waits too.
 
+- **A start could wait for good on a dependency stopped for good that
+  it, or another service on its way down, still held.** Two ways: a
+  service pinned started, told to stop with its dependency and started
+  again while it still could not stop (`slinitctl stop --pin db`, then
+  `slinitctl start --pin app` again); and a dependency still held by a
+  service on its way down (`slinitctl wake db` attaches such a one),
+  which a new start counted itself into without starting it, since a
+  dependency was started only when its first holder came. The start
+  stayed STARTING until the shutdown. It now asks for the dependency
+  again, as a first start does, and fails, as a first start does, if
+  the dependency failed, is pinned stopped or marked down.
+
 - **`slinitctl wake` attached a dependent that was on its way down.**
   After `slinitctl restart db` told app, still starting, to stop once
   up, `slinitctl wake db` took a hold on db for app all the same, and

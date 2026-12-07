@@ -3964,7 +3964,7 @@ func (sr *ServiceRecord) Require() {
 	if sr.manualStart && !sr.startExplicit {
 		return
 	}
-	if sr.requiredBy == 1 {
+	if sr.requiredBy == 1 || sr.desired.Load() == StateStopped {
 		if sr.state.Load() != StateStarting && sr.state.Load() != StateStarted {
 			sr.propStart = true
 			sr.services.AddPropQueue(sr.self)
@@ -4146,6 +4146,8 @@ func (sr *ServiceRecord) DoPropagation() {
 			if !dep.IsOnlyOrdering() && !dep.HoldingAcq {
 				dep.To.Record().Require()
 				dep.HoldingAcq = true
+			} else if dep.HoldingAcq && dep.IsHard() {
+				sr.rewantHeld(dep)
 			}
 		}
 		sr.propRequire = false
@@ -4416,6 +4418,9 @@ func (sr *ServiceRecord) startCheckDependencies() bool {
 			dep.WaitingOn = true
 			allStarted = false
 		}
+		if dep.IsHard() && dep.HoldingAcq && !sr.propRequire {
+			sr.rewantHeld(dep)
+		}
 		// A dependency STOPPING and waiting for its dependents may have
 		// been waiting for this one: STARTING and waiting for its
 		// dependencies now, this service counts as stopped to it
@@ -4478,6 +4483,34 @@ func (sr *ServiceRecord) startCheckDependencies() bool {
 	}
 
 	return allStarted
+}
+
+// rewantHeld asks again for a hard dependency this start holds but that
+// has been told to stop for good since the hold was taken (desired
+// STOPPED, STOPPING or STOPPED): its dependents were told to stop with
+// it, and this one is starting all the same — a start taken back
+// (doStart's STARTING branch), a restart of the same activation. The
+// hold is counted already, so nothing requires it again (Require is
+// for a hold not taken yet), and left alone it stayed down while this
+// start waited for it for good. It is started as a fresh Require would
+// start it, without a second count; one that gave up (its start
+// failed, pinned stopped, marked down) fails this start, as
+// startCheckDependencies does for a dependency not held.
+func (sr *ServiceRecord) rewantHeld(dep *ServiceDep) {
+	dr := dep.To.Record()
+	st := dr.state.Load()
+	if dr.desired.Load() != StateStopped || (st != StateStopped && st != StateStopping) {
+		return
+	}
+	if st == StateStopped && (dr.startFailed || dr.pinnedStopped || dr.markedDown) {
+		sr.services.logger.Error("Service '%s': its dependency '%s' has failed or is held down, not starting",
+			sr.serviceName, dr.serviceName)
+		sr.propFailure = true
+		sr.services.AddPropQueue(sr.self)
+		return
+	}
+	dr.propStart = true
+	sr.services.AddPropQueue(dep.To)
 }
 
 // checkDepsStarted reports whether no dependency is still waited on.
