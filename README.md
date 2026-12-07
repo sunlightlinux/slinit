@@ -5,7 +5,7 @@
 [![Go](https://img.shields.io/github/go-mod/go-version/sunlightlinux/slinit)](go.mod)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
-<sub>Part of **[Sunlight Linux](https://github.com/sunlightlinux)** · **slinit** · [slpam](https://github.com/sunlightlinux/slpam) · [slinstaller](https://github.com/sunlightlinux/slinstaller) · [slkernel](https://github.com/sunlightlinux/slkernel) · [slpkgs](https://github.com/sunlightlinux/slpkgs) · [sldocs](https://github.com/sunlightlinux/sldocs) · [slmanifests](https://github.com/sunlightlinux/slmanifests)</sub>
+<sub>Part of **[Sunlight Linux](https://github.com/sunlightlinux)** · **slinit** · [slpam](https://github.com/sunlightlinux/slpam) · [slinstaller](https://github.com/sunlightlinux/slinstaller) · [slkernel](https://github.com/sunlightlinux/slkernel) · [slpkgs](https://github.com/sunlightlinux/slpkgs) · [slxbps](https://github.com/sunlightlinux/slxbps) · [sldocs](https://github.com/sunlightlinux/sldocs) · [slmanifests](https://github.com/sunlightlinux/slmanifests)</sub>
 
 **A service manager and init system for Linux, written in Go.** Runs as
 PID 1 or as an unprivileged per-user service manager, with a
