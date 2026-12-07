@@ -29,6 +29,8 @@ import (
 
 	"github.com/godbus/dbus/v5"
 	"golang.org/x/sys/unix"
+
+	"github.com/sunlightlinux/slinit/internal/util"
 )
 
 var version = "dev"
@@ -424,12 +426,24 @@ func printList(w io.Writer, ins []inhibitor, legend bool) {
 	}
 	for _, in := range ins {
 		fmt.Fprintf(tw, "%s\t%d\t%s\t%d\t%s\t%s\t%s\t%s\n",
-			in.Who, in.UID, userName(in.UID), in.PID, comm(in.PID), in.What, in.Why, in.Mode)
+			cell(in.Who), in.UID, cell(userName(in.UID)), in.PID, cell(comm(in.PID)), cell(in.What), cell(in.Why), cell(in.Mode))
 	}
 	tw.Flush()
 	if legend {
 		fmt.Fprintf(w, "\n%d inhibitors listed.\n", len(ins))
 	}
+}
+
+// cell is a table cell from text the lock's taker chose (who, why; what
+// and mode are checked by logind, comm is the process's own): control
+// characters escaped, so a lock cannot act on the terminal of whoever
+// lists it, and tab and newline too, which would break the row.
+func cell(s string) string {
+	s = util.EscapeControls(s)
+	if strings.ContainsAny(s, "\t\n") {
+		s = strings.NewReplacer("\t", `\x09`, "\n", `\x0a`).Replace(s)
+	}
+	return s
 }
 
 // printJSON is systemd-inhibit --list --json's: one object per lock,

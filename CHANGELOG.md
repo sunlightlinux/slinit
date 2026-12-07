@@ -599,6 +599,13 @@ verified with `git tag -v`.
   hangup; leave `tty-vhangup` out to keep it.
 
 ### Security
+- **`slinit-inhibit --list` escapes control characters** in its table
+  (as `\xHH`, tab and newline included): a lock's who and why are the
+  taker's, and an escape sequence in them acted on the terminal of
+  whoever listed the locks, root's too, and outlived a logind restart
+  now that locks persist. logind still accepts them, as systemd-logind
+  does; `--json` is unchanged. The escaping is slinit-journalctl's,
+  moved to `internal/util` for both.
 - **slinit-logind's Inhibit fails closed on a class without a polkit
   action.** `mayInhibit` skipped such a class, which granted it; every
   class Inhibit accepts has an action today, so nothing changes for a

@@ -79,7 +79,12 @@ argument and every one after it are *COMMAND*.
     **--mode** must be equal; **--why** is a shell pattern (*\**, *?*,
     *[...]*) matched against the whole reason, case ignored. Only the
     options given filter; their defaults for taking a lock do not. The
-    count and **--json** cover the rows left.
+    count and **--json** cover the rows left. Since 4.15.0 the table
+    writes control characters, tab and newline among them, and bytes
+    that are not UTF-8 as *\\xHH*: *WHO* and *WHY* are whatever the
+    lock's taker sent, and are not to act on the terminal of whoever
+    lists the locks. **systemd-inhibit** prints them as they are;
+    **--json** escapes them as JSON does.
 
 **--no-legend**
 :   Leave out the header and the count of **--list**.

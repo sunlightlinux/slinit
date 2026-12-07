@@ -34,6 +34,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/sunlightlinux/slinit/internal/util"
 	"github.com/sunlightlinux/slinit/pkg/catalog"
 	"github.com/sunlightlinux/slinit/pkg/control"
 	"github.com/sunlightlinux/slinit/pkg/dissect"
@@ -4073,7 +4074,7 @@ func (ro renderOpts) truncateMsg(msg string) string {
 // terminal. A negative indent leaves newlines as they are (cat).
 func (ro renderOpts) displayMsg(msg string, indent int) string {
 	if !ro.all {
-		msg = escapeControls(msg)
+		msg = util.EscapeControls(msg)
 	}
 	if indent >= 0 && strings.Contains(msg, "\n") {
 		msg = strings.ReplaceAll(msg, "\n", "\n"+strings.Repeat(" ", indent))
@@ -4089,34 +4090,7 @@ func (ro renderOpts) displayField(s string) string {
 	if ro.all {
 		return s
 	}
-	return strings.ReplaceAll(escapeControls(s), "\n", `\x0a`)
-}
-
-// escapeControls is displayMsg's escaping. Plain ASCII text, the
-// common case, is returned as is.
-func escapeControls(s string) string {
-	plain := true
-	for i := 0; i < len(s) && plain; i++ {
-		c := s[i]
-		plain = (c >= 0x20 && c < 0x7f) || c == '\t' || c == '\n'
-	}
-	if plain {
-		return s
-	}
-	var b strings.Builder
-	for i := 0; i < len(s); {
-		r, size := utf8.DecodeRuneInString(s[i:])
-		if (r < 0x20 && r != '\t' && r != '\n') || (r >= 0x7f && r <= 0x9f) ||
-			(r == utf8.RuneError && size == 1) {
-			for _, c := range []byte(s[i : i+size]) {
-				fmt.Fprintf(&b, "\\x%02x", c)
-			}
-		} else {
-			b.WriteString(s[i : i+size])
-		}
-		i += size
-	}
-	return b.String()
+	return strings.ReplaceAll(util.EscapeControls(s), "\n", `\x0a`)
 }
 
 // render dispatches to the format-specific writer. Chosen over a

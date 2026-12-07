@@ -168,3 +168,34 @@ func TestFnmatchCasefold(t *testing.T) {
 		}
 	}
 }
+
+// Who and Why are the lock taker's: a user's lock must not paint
+// escape sequences on the terminal of whoever lists the locks. The
+// text table escapes them, a tab and a newline too (they would break
+// the row); --json is encoding/json's, escaped already.
+func TestListEscapesControls(t *testing.T) {
+	bus := &fakeBus{inhibits: []inhibitor{
+		{What: "sleep", Who: "evil\x1b]0;owned\x07", Why: "line\nbreak\ttab \x9b2J ünï", Mode: "block", UID: 1000, PID: 4294967295},
+	}}
+	var out bytes.Buffer
+	run([]string{"--list", "--no-legend"}, &out, io.Discard, connectTo(bus))
+	got := out.String()
+	for _, c := range []string{"\x1b", "\x07", "\x9b", "\t"} {
+		if strings.Contains(got, c) {
+			t.Errorf("raw %q in %q", c, got)
+		}
+	}
+	if strings.Count(got, "\n") != 1 {
+		t.Errorf("a newline in Why split the row: %q", got)
+	}
+	for _, want := range []string{`evil\x1b]0;owned\x07`, `line\x0abreak\x09tab \x9b2J ünï`} {
+		if !strings.Contains(got, want) {
+			t.Errorf("%q not in %q", want, got)
+		}
+	}
+	out.Reset()
+	run([]string{"--list", "--json=short"}, &out, io.Discard, connectTo(bus))
+	if !strings.Contains(out.String(), `"who":"evil\u001b]0;owned\u0007"`) {
+		t.Errorf("--json changed: %s", out.String())
+	}
+}
