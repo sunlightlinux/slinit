@@ -161,6 +161,21 @@ func chase(path string, create bool, perm, self uint32, descend bool) (int, erro
 				return fail(refusal(descend, true,
 					"refusing symlink %q owned by %d in a directory owned by %d", comp, st.Uid, cur.Uid))
 			}
+			// Root's link with a second name, in a directory others can
+			// write, may be a link from elsewhere that a user hard-linked
+			// here: with fs.protected_hardlinks off nothing stops them,
+			// and the new name keeps root as its owner. The rule is that
+			// narrow on purpose: a root link with one name is followed in
+			// such a directory (sticky /tmp, root:foo 0770) as before. A
+			// user who can write two non-sticky directories can still move
+			// root's link from one to the other with rename(2); keeping
+			// links out of directories others can write is the admin's.
+			if trusted(st.Uid) && st.Nlink > 1 && cur.Mode&0o022 != 0 && !HardlinksProtected() {
+				unix.Close(fd)
+				return fail(refusal(descend, true,
+					"refusing symlink %q with %d hard links in a directory others can write (fs.protected_hardlinks is off)",
+					comp, st.Nlink))
+			}
 			if !trusted(st.Uid) {
 				tainted = true
 			}

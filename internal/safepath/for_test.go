@@ -119,3 +119,64 @@ func TestOpenFileForHardlinkWritableDir(t *testing.T) {
 		}
 	}
 }
+
+// With fs.protected_hardlinks off, a user who can write a directory of
+// root's can give a link of root's from elsewhere a second name there,
+// and that name is still root's. Such a link (two names, in a group- or
+// other-writable directory) is not followed; in a directory only root
+// can write, or with one name, it is. self = the test's euid stands for
+// root.
+func TestHardlinkedSymlinkInWritableDir(t *testing.T) {
+	old := HardlinksProtected
+	defer func() { HardlinksProtected = old }()
+	self := uint32(os.Geteuid())
+	for _, c := range []struct {
+		mode      os.FileMode
+		hardlink  bool
+		protected bool
+		ok        bool
+	}{
+		{0o770, true, false, false},
+		{os.ModeSticky | 0o777, true, false, false},
+		{0o755, true, false, true},
+		{0o770, false, false, true},
+		{0o770, true, true, true},
+	} {
+		base := t.TempDir()
+		secret := filepath.Join(base, "secret")
+		shared := filepath.Join(base, "shared")
+		for _, d := range []string{secret, shared, filepath.Join(base, "etc")} {
+			if err := os.Mkdir(d, 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		orig := filepath.Join(base, "etc", "alt")
+		link := filepath.Join(shared, "logs")
+		if err := os.Symlink(secret, orig); err != nil {
+			t.Fatal(err)
+		}
+		if c.hardlink {
+			if err := os.Link(orig, link); err != nil {
+				t.Skipf("cannot hard-link a symlink here: %v", err)
+			}
+		} else if err := os.Symlink(secret, link); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(shared, c.mode); err != nil {
+			t.Fatal(err)
+		}
+		HardlinksProtected = func() bool { return c.protected }
+		fd, err := OpenFileFor(filepath.Join(link, "out.log"), unix.O_WRONLY|unix.O_CREAT, 0o600, self)
+		if err == nil {
+			unix.Close(fd)
+		}
+		if (err == nil) != c.ok {
+			t.Errorf("mode %v hardlink %v protected %v: err = %v, want ok = %v",
+				c.mode, c.hardlink, c.protected, err, c.ok)
+		}
+		if _, serr := os.Stat(filepath.Join(secret, "out.log")); (serr == nil) != c.ok {
+			t.Errorf("mode %v hardlink %v protected %v: file in the link's target: %v",
+				c.mode, c.hardlink, c.protected, serr)
+		}
+	}
+}

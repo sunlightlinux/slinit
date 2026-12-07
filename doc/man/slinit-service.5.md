@@ -1122,7 +1122,9 @@ apply OS-level changes:
     with more than one hard link is refused in a directory a non-root
     user owns or that is group- or other-writable, whoever owns it
     (*root:foo 0770*, a sticky */tmp*); in one only root can write it
-    opens.
+    opens. So is a symbolic link of root's with more than one hard
+    link in a group- or other-writable directory, which that user
+    could have linked there from elsewhere.
 
 **stderr-logfile**=*path*
 :   (since 3.0.5) Send the service's stderr to *path* instead of
