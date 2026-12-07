@@ -1145,6 +1145,20 @@ verified with `git tag -v`.
   now only its soak loop ran, nightly; the cases themselves, the one
   that caught the fix above included, were checked by no workflow.
 
+- **The state-machine model check also checks liveness**, on every
+  seed: after every held start and stop has completed, no service may
+  wait for an event that has already come (a dependency that is
+  STARTED, dependents that have all stopped), and once every pin is
+  taken away none may be left STARTING or STOPPING. Before, it looked
+  only after the shutdown, which stops whatever is left and so hid a
+  wedge. The opt-in `MC_LIVENESS=1` that looked before it failed within
+  the first 60 seeds, and with `MC_NOPIN=1` left three `wake` seeds in
+  100000 unanalysed; it now tells a pin holding a stop (the dependent
+  pinned started) from a lost event. The four fixes above came out of
+  it; one case is left, as a skipped test
+  (`TestScenarioPinnedDependentRestartAfterHeldDependencyStopped`, seed
+  217927 of 300000). The default run takes about 1.2 s, from 0.6 s.
+
 ## [4.14.1] — 2026-12-05
 
 **Fixes only: about forty bugs from one pass over the tree, the worst

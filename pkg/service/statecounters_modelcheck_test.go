@@ -14,11 +14,19 @@ import (
 // services, with the two counters checked after every step and the whole
 // set required to come to rest after StopAllServices. Failures are shrunk.
 //
+// Each seed runs twice: once straight to the shutdown, and once for
+// liveness, which first completes every held transition and then
+// requires that nothing waits for an event already gone (lostEvent) and,
+// once every pin is taken away, that nothing is left STARTING or
+// STOPPING — before the shutdown, which would otherwise hide a wedge.
+//
 //	MC_START=N        first seed (20000 seeds run)
 //	MC_SEED=N         replay one seed (TestModelCheckOneSeed), MC_VERBOSE=1
-//	MC_LIVENESS=1     also require no service left STARTING/STOPPING after
-//	                  every held transition completed, before the shutdown
+//	MC_LIVENESS=0     the shutdown pass only
 //	MC_NOPIN=1        no --pin on start/stop
+//
+// Known and left: MC_START=217927 fails liveness (see
+// TestScenarioPinnedDependentRestartAfterHeldDependencyStopped).
 //
 //	requiredBy == startExplicit + #dependents holding an acquisition
 //	activeServices == #records with countedActive
@@ -99,6 +107,49 @@ func (m *mcRig) check(when string) string {
 	}
 	if active != m.set.activeServices {
 		return fmt.Sprintf("%s: activeServices=%d, countedActive records=%d", when, m.set.activeServices, active)
+	}
+	return ""
+}
+
+// lostEvent reports a service in STARTING or STOPPING that nothing will
+// move on, pins or not, once every held transition has completed: the
+// event it waits for has already come and gone. A start waiting for its
+// dependencies must wait for one that is not STARTED (dependencyStarted
+// would have queued it), a stop waiting for its dependents for a hard
+// one not yet stopped (dependentStopped), and one not waiting must have
+// asked its process to move (BringUp, BringDown), whose completion the
+// quiesce delivers.
+func (m *mcRig) lostEvent(when string) string {
+	for _, s := range m.svcs {
+		rec := s.Record()
+		switch rec.State() {
+		case StateStarting:
+			if !rec.waitingForDeps {
+				if !s.upReqd {
+					return fmt.Sprintf("%s: %s STARTING, not waiting for dependencies, never brought up", when, s.Name())
+				}
+				continue
+			}
+			waits := false
+			for _, d := range rec.dependsOn {
+				if d.WaitingOn && d.To.State() != StateStarted {
+					waits = true
+				}
+			}
+			if !waits {
+				return fmt.Sprintf("%s: %s STARTING, waiting for no dependency that is not STARTED", when, s.Name())
+			}
+		case StateStopping:
+			if !rec.waitingForDeps {
+				if !s.downReqd {
+					return fmt.Sprintf("%s: %s STOPPING, not waiting for dependents, never brought down", when, s.Name())
+				}
+				continue
+			}
+			if rec.stopCheckDependents() {
+				return fmt.Sprintf("%s: %s STOPPING, waiting for dependents that have all stopped", when, s.Name())
+			}
+		}
 	}
 	return ""
 }
@@ -332,7 +383,17 @@ func (m *mcRig) quiesce() {
 	}
 }
 
-var mcLiveness = os.Getenv("MC_LIVENESS") != ""
+// mcLiveness selects the pass settle makes (see the header); the tests
+// set it, for each seed, after mcPasses.
+var mcLiveness bool
+
+func mcPasses() []bool {
+	if os.Getenv("MC_LIVENESS") == "0" {
+		return []bool{false}
+	}
+	return []bool{false, true}
+}
+
 var mcNoPin = os.Getenv("MC_NOPIN") != ""
 
 func (m *mcRig) settle() string {
@@ -342,9 +403,27 @@ func (m *mcRig) settle() string {
 		if msg := m.check("after quiesce"); msg != "" {
 			return msg
 		}
+		if msg := m.lostEvent("after quiesce"); msg != "" {
+			return msg
+		}
+		// A pin may hold a service in STARTING or STOPPING for as long
+		// as it is up (a dependency stopping waits for a dependent
+		// pinned started), so the pins go first, as `slinitctl unpin`
+		// takes them away (UnpinService), and then nothing may be left
+		// in between.
+		set.queueMu.Lock()
+		for _, s := range m.svcs {
+			s.Unpin()
+			set.processQueuesLocked()
+		}
+		set.queueMu.Unlock()
+		m.quiesce()
+		if msg := m.check("after unpin"); msg != "" {
+			return msg
+		}
 		for _, s := range m.svcs {
 			if st := s.State(); st == StateStarting || st == StateStopping {
-				return fmt.Sprintf("after quiesce (no shutdown): %s wedged in %v", s.Name(), st)
+				return fmt.Sprintf("after quiesce and unpin (no shutdown): %s wedged in %v", s.Name(), st)
 			}
 		}
 	}
@@ -436,17 +515,26 @@ func TestModelCheckOneSeed(t *testing.T) {
 	if err != nil {
 		t.Skip("MC_SEED not set")
 	}
-	msg, m := runModelCheck(t, seed, 40)
-	t.Logf("result: %q\n%s", msg, m.dump())
+	defer func() { mcLiveness = false }()
+	for _, live := range mcPasses() {
+		mcLiveness = live
+		msg, m := runModelCheck(t, seed, 40)
+		t.Logf("liveness=%v result: %q\n%s", live, msg, m.dump())
+	}
 }
 
 func TestModelCheckRecordCounters(t *testing.T) {
+	defer func() { mcLiveness = false }()
 	fails := 0
 	for seed := mcStartSeed(); seed <= mcStartSeed()+20000 && fails < 3; seed++ {
-		msg, m := runModelCheck(t, seed, 40)
-		if msg != "" {
-			fails++
-			t.Errorf("seed %d: %s\n%s", seed, msg, m.dump())
+		for _, live := range mcPasses() {
+			mcLiveness = live
+			msg, m := runModelCheck(t, seed, 40)
+			if msg != "" {
+				fails++
+				t.Errorf("seed %d (liveness=%v): %s\n%s", seed, live, msg, m.dump())
+				break
+			}
 		}
 	}
 }

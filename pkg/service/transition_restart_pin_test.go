@@ -936,6 +936,58 @@ func TestScenarioRestartSkipsStaleSoftDependencyWait(t *testing.T) {
 	wantState(t, db, StateStopped)
 }
 
+// Known and left (MC_LIVENESS, seed 217927 in 300000): a dependency
+// stopped for good while a dependent pinned started still holds it, and
+// the dependent started again (still STARTING, its stop refused by the
+// pin): the start is taken back by doStart's STARTING branch, whose
+// re-require (DoPropagation) skips a dependency already held — so the
+// dependency, STOPPED and wanting to stay so, is never asked to start
+// again, and the dependent waits for it after every pin has gone, until
+// the shutdown stops it. The cure — a start that finds a held hard
+// dependency gone down for good either requires it afresh or fails, as
+// startCheckDependencies does for one not held — changes how a
+// re-require propagates, and is left for a change of its own.
+//
+//	slinitctl stop db               db slow to stop
+//	slinitctl start --pin app       app -> db: db's stop cannot be taken back
+//	db stops, restart-delay armed   (it is wanted again)
+//	slinitctl stop --pin db         put off by app's pin
+//	restart-delay ends              not restarted; app told to stop, pinned
+//	slinitctl start --pin app       app wants db again
+//	slinitctl unpin db; unpin app   app STARTING for good
+func TestScenarioPinnedDependentRestartAfterHeldDependencyStopped(t *testing.T) {
+	t.Skip("known liveness gap, see the comment above (re-require of a held dependency)")
+	set, _ := newTestSet()
+	sv := addTestSvcs(t, set, "db", "app")
+	db, app := sv[0], sv[1]
+	app.Record().AddDep(db, DepRegular)
+	db.delayRestart = true
+	set.StartService(db)
+	db.autoStop = false
+	set.StopService(db)
+	set.StartServiceUnlessShuttingDown(app, true)
+	wantState(t, db, StateStopping)
+	wantState(t, app, StateStarting)
+
+	stoppedNow(set, db)
+	if !db.restartArmed {
+		t.Fatalf("db not waiting out its restart-delay: %v", db.State())
+	}
+	set.StopService(db)
+	set.PinStopService(db)
+	db.fireRestartDelay()
+	set.StartServiceUnlessShuttingDown(app, true)
+	set.UnpinService(db)
+	set.UnpinService(app)
+	db.fireRestartDelay()
+
+	for _, s := range sv {
+		if st := s.State(); st == StateStarting || st == StateStopping {
+			t.Errorf("%s %v after every pin has gone (db %v toward %v)", s.Name(), st, db.State(), db.TargetState())
+		}
+	}
+}
+
 // The shutdown of a pinned service with a hard dependent whose stop is
 // held: the shutdown's unpin does not let the pinned service go down
 // under the dependent; it goes once the dependent has stopped.
