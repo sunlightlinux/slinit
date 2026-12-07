@@ -135,13 +135,18 @@ Flags:
 			warns []config.SystemdWarning
 			err   error
 		)
-		if tmpl, x, ok := acceptPair(in, dirs, inputDirs); ok {
+		if tmpl, x, installed, ok := acceptPair(in, dirs, inputDirs); ok {
 			switch {
-			case plain[x]:
+			case plain[x] || installed:
 				// X.service is what X loads as, in systemd and in
-				// slinit's loader; it keeps the name.
-				err = fmt.Errorf("%s.socket has Accept=yes, which pairs it with %s, but %s.service is converted as %s too; convert the pair on its own",
-					x, filepath.Base(tmpl), x, x)
+				// slinit's loader; it keeps the name, and this half
+				// of the pair is refused as it always was.
+				_, _, err = config.ConvertSystemdUnitFor(scope, in, dirs)
+				if err == nil {
+					err = fmt.Errorf("not converted")
+				}
+				err = fmt.Errorf("%w (%s.service takes the name %s, as in systemd, so %s.socket's Accept=yes pair with %s is not converted)",
+					err, x, x, x, filepath.Base(tmpl))
 			case pairsDone[x]:
 				continue // the template and its socket were both given
 			default:
@@ -199,8 +204,9 @@ Flags:
 // command on the socket's listeners. The pair is looked for as systemd
 // looks for units, in dirs, then beside in and beside the other half when
 // that was given too. tmpl is the template to convert: in itself when it
-// is the template.
-func acceptPair(in string, dirs []string, inputDirs map[string]string) (tmpl, x string, ok bool) {
+// is the template. installed is whether an X.service, not masked, is
+// found by the same search: that is the service X, not the pair.
+func acceptPair(in string, dirs []string, inputDirs map[string]string) (tmpl, x string, installed, ok bool) {
 	base := strings.TrimSuffix(filepath.Base(in), ".in")
 	other := ""
 	switch {
@@ -212,7 +218,7 @@ func acceptPair(in string, dirs []string, inputDirs map[string]string) (tmpl, x 
 		other = x + "@.service"
 	}
 	if x == "" || strings.Contains(x, "@") {
-		return "", "", false
+		return "", "", false, false
 	}
 	search := append([]string(nil), dirs...)
 	for _, d := range []string{inputDirs[base], inputDirs[other]} {
@@ -222,12 +228,21 @@ func acceptPair(in string, dirs []string, inputDirs map[string]string) (tmpl, x 
 	}
 	tmpl, accept := config.SystemdAcceptTemplate(search, x)
 	if !accept {
-		return "", "", false
+		return "", "", false, false
 	}
 	if strings.HasSuffix(base, "@.service") {
 		tmpl = in
 	}
-	return tmpl, x, true
+	// The first X.service in priority order, as systemd takes it: a
+	// mask there hides any copy below it.
+	for _, d := range search {
+		p := filepath.Join(d, x+".service")
+		if _, err := os.Lstat(p); err == nil {
+			installed = !config.SystemdUnitMasked(p)
+			break
+		}
+	}
+	return tmpl, x, installed, true
 }
 
 // multiFlag collects a repeatable string flag.

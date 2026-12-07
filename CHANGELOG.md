@@ -304,9 +304,11 @@ verified with `git tag -v`.
   `MaxConnections=`/`MaxConnectionsPerSource=`. A template used to be
   refused ("instantiate first") and a socket ("only .service"), so
   `sshd.socket` + `sshd@.service` (`sshd -i` on stdin and stdout) could
-  not be converted at all. Where `foo.service` is converted in the same
-  run it keeps the name, and its warning, and the template is reported
-  instead of written over it. A template without
+  not be converted at all. Where there is a `foo.service` (installed and
+  not masked, or converted in the same run) it is the service `foo`, as
+  in systemd and the loader: it keeps the name and its warning, and the
+  socket or template given is refused as before, with a note naming it,
+  rather than written over `foo`. A template without
   `StandardInput=socket` is now warned about, here and when the loader
   reads the pair: systemd also passes the connection as fd 3
   (`LISTEN_FDS=1`), and `slinit-inetd` only on stdio.

@@ -91,8 +91,63 @@ func TestConvertAcceptPairBesideService(t *testing.T) {
 	if !strings.Contains(stderr, name+".socket has Accept=yes, which starts an instance of "+name+"@.service per connection") {
 		t.Errorf("the service lost its warning:\n%s", stderr)
 	}
-	if !strings.Contains(stderr, name+".service is converted as "+name+" too") {
-		t.Errorf("no word on the template left out:\n%s", stderr)
+	if !strings.Contains(stderr, "template unit") || !strings.Contains(stderr, name+".service") {
+		t.Errorf("the template's refusal is not the old one, naming %s.service:\n%s", name, stderr)
+	}
+}
+
+// An installed X.service is the service X, as in the loader and in
+// systemd, whether or not it is among the inputs: the pair given alone,
+// in either order with X.service, is refused as before 4.15.0 (a socket,
+// a template) and does not overwrite X. A masked X.service does not
+// count.
+func TestConvertAcceptPairInstalledService(t *testing.T) {
+	const name = "slconvacc"
+	setup := func(t *testing.T, masked bool) (string, string) {
+		dir := t.TempDir()
+		writeAcceptPair(t, dir, name)
+		svc := filepath.Join(dir, name+".service")
+		if masked {
+			os.Symlink("/dev/null", svc)
+		} else {
+			os.WriteFile(svc, []byte("[Service]\nExecStart=/usr/sbin/"+name+" -D\n"), 0o644)
+		}
+		return dir, svc
+	}
+	for _, half := range []string{name + ".socket", name + "@.service"} {
+		dir, _ := setup(t, false)
+		out := filepath.Join(dir, "out")
+		stderr, ok := runConverterRC(t, "--output-dir", out, filepath.Join(dir, half))
+		want := `unsupported unit type ".socket"`
+		if strings.HasSuffix(half, "@.service") {
+			want = "template unit"
+		}
+		if ok || !strings.Contains(stderr, want) || !strings.Contains(stderr, name+".service") {
+			t.Errorf("%s alone beside %s.service: ok=%v, want refused with %q naming %s.service:\n%s", half, name, ok, want, name, stderr)
+		}
+		if _, err := os.Stat(filepath.Join(out, name)); err == nil {
+			t.Errorf("%s alone wrote %s", half, name)
+		}
+	}
+	for _, order := range [][]string{{name + ".service", name + ".socket"}, {name + ".socket", name + ".service"}} {
+		dir, _ := setup(t, false)
+		out := filepath.Join(dir, "out")
+		args := []string{"--output-dir", out}
+		for _, in := range order {
+			args = append(args, filepath.Join(dir, in))
+		}
+		stderr, _ := runConverterRC(t, args...)
+		b, _ := os.ReadFile(filepath.Join(out, name))
+		if !strings.Contains(string(b), name+" -D") || strings.Contains(string(b), "socket-accept") {
+			t.Errorf("%v: %s is not %s.service's:\n%s\n%s", order, name, name, b, stderr)
+		}
+	}
+	dir, _ := setup(t, true)
+	out := filepath.Join(dir, "out")
+	stderr, ok := runConverterRC(t, "--output-dir", out, filepath.Join(dir, name+".socket"))
+	b, _ := os.ReadFile(filepath.Join(out, name))
+	if !ok || !strings.Contains(string(b), "socket-accept = yes") {
+		t.Errorf("a masked %s.service kept the pair out: ok=%v\n%s\n%s", name, ok, b, stderr)
 	}
 }
 

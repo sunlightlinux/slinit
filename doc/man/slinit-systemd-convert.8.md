@@ -36,10 +36,13 @@ and error, on the socket's listeners, with **MaxConnections** and
 *sshd.socket* and *sshd@.service* (**sshd -i**). systemd also hands each
 instance its connection as descriptor 3 (*LISTEN_FDS=1*); slinit does
 not, so a template without **StandardInput=socket**, which reads it
-there, is warned about. When *foo.service* is converted in the same run
-it keeps the name *foo*, as it does when **slinit**(8) loads units, and
-keeps its warning that the socket is not read for it; the template is
-then reported and not written. A template with no **Accept=yes** socket
+there, is warned about. When there is a *foo.service* (found where the
+pair is looked for, and not masked) or one is converted in the same
+run, it is the service *foo*, as in systemd and when **slinit**(8)
+loads units, and keeps its warning that the socket is not read for it;
+the socket and the template are then refused as they were before
+4.15.0, with a note naming *foo.service*, and nothing is written over
+*foo*. A template with no **Accept=yes** socket
 is still refused (instantiate it first).
 
 The unit is read as systemd reads it: a line ending in an unescaped
