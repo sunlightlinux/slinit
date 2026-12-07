@@ -112,3 +112,83 @@ func TestRemoveServiceDirRemovesTree(t *testing.T) {
 		t.Errorf("missing directory: %v", err)
 	}
 }
+
+// adminLinkFixture is a base holding foo, a link its owner (root on a
+// real system, here the test's user) made directly in it to a directory
+// elsewhere: ln -s /data/foo /var/lib/foo. systemd follows it, and
+// slinit did until 4.15.0's refusal of every link below the base.
+func adminLinkFixture(t *testing.T) (base, target string) {
+	t.Helper()
+	root := t.TempDir()
+	base, target = filepath.Join(root, "lib"), filepath.Join(root, "data", "foo")
+	for _, d := range []string{base, target} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(target, filepath.Join(base, "foo")); err != nil {
+		t.Fatal(err)
+	}
+	return base, target
+}
+
+// An admin's link directly in the base, for a directory that is not the
+// leaf, is followed when creating and when removing: the directory is
+// made, and removed, in the link's target; the link and the target stay.
+func TestServiceDirAdminLinkInBaseFollowed(t *testing.T) {
+	base, target := adminLinkFixture(t)
+	d := ServiceDir{Path: filepath.Join(base, "foo", "bar"), Base: base, Mode: 0o750}
+	if err := ensureServiceDirs([]ServiceDir{d}, 0, 0); err != nil {
+		t.Fatalf("create through the admin link: %v", err)
+	}
+	if fi, err := os.Stat(filepath.Join(target, "bar")); err != nil || fi.Mode().Perm() != 0o750 {
+		t.Fatalf("not created in the link's target: %v %v", fi, err)
+	}
+	if err := os.WriteFile(filepath.Join(target, "bar", "f"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := RemoveServiceDir(d); err != nil {
+		t.Fatalf("remove through the admin link: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(target, "bar")); !os.IsNotExist(err) {
+		t.Errorf("the directory in the link's target is still there: %v", err)
+	}
+	if fi, err := os.Lstat(filepath.Join(base, "foo")); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		t.Errorf("the admin link was removed: %v", err)
+	}
+	if _, err := os.Stat(target); err != nil {
+		t.Errorf("the link's target was removed: %v", err)
+	}
+}
+
+// What stays refused: the same link as the leaf (since 3.10.0), and a
+// link directly in a base others can write (not the admin's).
+func TestServiceDirLinkInBaseRefused(t *testing.T) {
+	base, target := adminLinkFixture(t)
+	leaf := ServiceDir{Path: filepath.Join(base, "foo"), Base: base, Mode: 0o777}
+	if err := ensureServiceDirs([]ServiceDir{leaf}, 0, 0); err == nil || !strings.Contains(err.Error(), "symbolic link") {
+		t.Errorf("leaf link: %v; want refused", err)
+	}
+	if fi, _ := os.Stat(target); fi.Mode().Perm() != 0o755 {
+		t.Errorf("leaf link: target re-moded to %v", fi.Mode().Perm())
+	}
+	if err := os.Chmod(base, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	d := ServiceDir{Path: filepath.Join(base, "foo", "bar"), Base: base, Mode: 0o750}
+	if err := ensureServiceDirs([]ServiceDir{d}, 0, 0); err == nil || !strings.Contains(err.Error(), "symbolic link") {
+		t.Errorf("link in a base others can write: %v; want refused", err)
+	}
+	if _, err := os.Stat(filepath.Join(target, "bar")); err == nil {
+		t.Error("created through a link in a base others can write")
+	}
+	if err := os.MkdirAll(filepath.Join(target, "bar"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := RemoveServiceDir(d); err == nil || !strings.Contains(err.Error(), "symbolic link") {
+		t.Errorf("remove through a link in a base others can write: %v; want refused", err)
+	}
+	if _, err := os.Stat(filepath.Join(target, "bar")); err != nil {
+		t.Errorf("removed through a link in a base others can write: %v", err)
+	}
+}

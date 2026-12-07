@@ -1444,6 +1444,17 @@ directory (parents included) before the service starts, sets its mode,
 and — when **run-as** is set — chowns it to that user/group. A creation
 failure fails the start.
 
+No symbolic link is followed below the directory's root (*/run*,
+*/var/lib* and the others; a link in the root itself, such as a
+*/var/log* on another disk, is followed), except one root made directly
+in the root, for a directory that is not the leaf (*/var/lib/foo* ->
+*/data/foo* with **state-directory** = *foo/bar*), as systemd follows
+it. Any other link there fails the start, and a **runtime-directory**
+behind one is not removed at stop; until 4.0.6 such a link was followed
+when only root could write its directory, so a link a service left in
+its own directory had slinit create, chown or remove a directory
+elsewhere.
+
 **runtime-directory**=*name*...
 :   Created under */run*. **Removed when the service stops** (subject
     to **runtime-directory-preserve**).
