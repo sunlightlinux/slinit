@@ -3880,6 +3880,8 @@ func (sr *ServiceRecord) Unpin() {
 				// Note: caller is responsible for draining queues
 				// (e.g. StopAllServices calls processQueuesLocked,
 				// handleUnpinService calls ProcessQueues).
+			} else {
+				sr.followStoppingDependency()
 			}
 		} else {
 			// Pinned while STOPPING (a `start --pin` that could not
@@ -4189,7 +4191,7 @@ func (sr *ServiceRecord) DoPropagation() {
 				if st := sr.state.Load(); (sr.desired.Load() == StateStopped || sr.forceStop) &&
 					(st == StateStarted || st == StateStarting) {
 					sr.doStop(false)
-				} else {
+				} else if !sr.followStoppingDependency() {
 					sr.settleUnpinnedStopped()
 				}
 			}
@@ -4674,12 +4676,34 @@ func (sr *ServiceRecord) Started() {
 		sr.notifyWaitingDependents()
 		return
 	}
-	// A hard dependency that went down while this start could not be
-	// interrupted, and is waiting in STOPPING for this dependent to stop:
-	// staying up would hold it there for good, and this service would run
-	// without it. Do what stopDependents would have done had this start
-	// been interruptible: restart with a dependency that is restarting,
-	// stop with one that is stopping for good.
+	if sr.followStoppingDependency() && !sr.IsStartPinned() {
+		return
+	}
+	// Staying up: a restart whose stop was put off by this start (the
+	// start cannot be interrupted) and whose start then came is over,
+	// this run being the fresh one. Left set, the flag made the next,
+	// unrelated stop uninterruptible (CanInterruptStop) and kept the fd
+	// store through a final stop.
+	sr.restarting = false
+
+	sr.notifyWaitingDependents()
+}
+
+// followStoppingDependency handles a hard dependency that went down
+// while this service's start could not be interrupted, and is waiting
+// in STOPPING for this dependent to stop: staying up would hold it
+// there for good, and this service would run without it. It does what
+// stopDependents would have done had the start been interruptible:
+// restart with a dependency that is restarting, stop with one that is
+// stopping for good. It reports whether it found one.
+//
+// A start pin puts the stop off (doStop), so the unpin calls this again
+// (Unpin, the dept-pin recompute in DoPropagation): forgotten there, the
+// dependency stayed STOPPING for good.
+func (sr *ServiceRecord) followStoppingDependency() bool {
+	if sr.state.Load() != StateStarted {
+		return false
+	}
 	for _, dep := range sr.dependsOn {
 		if !dep.IsHard() {
 			continue
@@ -4700,16 +4724,9 @@ func (sr *ServiceRecord) Started() {
 			}
 			sr.doStop(false)
 		}
-		return
+		return true
 	}
-	// Staying up: a restart whose stop was put off by this start (the
-	// start cannot be interrupted) and whose start then came is over,
-	// this run being the fresh one. Left set, the flag made the next,
-	// unrelated stop uninterruptible (CanInterruptStop) and kept the fd
-	// store through a final stop.
-	sr.restarting = false
-
-	sr.notifyWaitingDependents()
+	return false
 }
 
 // notifyWaitingDependents tells the dependents waiting for this service

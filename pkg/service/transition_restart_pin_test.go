@@ -861,6 +861,44 @@ func TestScenarioPinnedReleasedDependencyStartTellsWaitingDependent(t *testing.T
 	}
 }
 
+// A restart of a dependency while its dependent's start cannot be
+// interrupted, then `start --pin` of the dependent: the dependency waits
+// in STOPPING for the dependent, which comes up pinned. Started would
+// restart it with the dependency, but the pin puts that off — and the
+// unpin forgot it: the dependent stayed up without its dependency, and
+// the dependency stayed STOPPING for good (and the restart client with
+// it) until the shutdown. Once the pin is gone, the dependent restarts
+// with the dependency, as it would have unpinned.
+//
+//	slinitctl start app          app -> db, app slow to start
+//	slinitctl restart db         db waits in STOPPING for app
+//	slinitctl start --pin app    app comes up pinned; db still waits
+//	slinitctl unpin app          app restarts with db
+func TestScenarioUnpinRestartsWithStoppingDependency(t *testing.T) {
+	set, _ := newTestSet()
+	sv := addTestSvcs(t, set, "db", "app")
+	db, app := sv[0], sv[1]
+	app.Record().AddDep(db, DepRegular)
+	app.autoStart = false
+	set.StartService(app)
+	wantState(t, app, StateStarting)
+
+	restartReq(set, db)
+	wantState(t, db, StateStopping)
+	set.StartServiceUnlessShuttingDown(app, true)
+	startedNow(set, app)
+	wantState(t, app, StateStarted)
+	wantState(t, db, StateStopping)
+
+	app.autoStart = true
+	set.UnpinService(app)
+	wantState(t, db, StateStarted)
+	wantState(t, app, StateStarted)
+	wantCounts(t, db, 2, 1)
+	wantCounts(t, app, 2, 1)
+	wantActive(t, set, 2)
+}
+
 // The shutdown of a pinned service with a hard dependent whose stop is
 // held: the shutdown's unpin does not let the pinned service go down
 // under the dependent; it goes once the dependent has stopped.

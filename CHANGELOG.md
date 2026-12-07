@@ -1104,6 +1104,16 @@ verified with `git tag -v`.
   unpinned. It starts as soon as db is up now; the unpin still stops db
   as before. dinit has the same gap.
 
+- **`slinitctl unpin` left a restarting dependency STOPPING for
+  good.** A service still starting, its start not interruptible, while
+  a hard dependency restarted, then started with `--pin`
+  (`slinitctl restart db` while app was starting, then `slinitctl start
+  --pin app`): app came up, and db waited for it to stop, as the pin
+  wants. The unpin did not then restart app with db, so db stayed
+  STOPPING, its `slinitctl restart` client waited, and every other
+  service that needs db stayed STARTING, until the shutdown. The unpin
+  now restarts app with db, or stops it if db is stopping for good.
+
 ### Tests
 - **The container suite runs under rootless Podman on a SELinux host**
   (AlmaLinux 10, Podman 6.1: 35 of 36, `17-memory-limit` skipped). It
