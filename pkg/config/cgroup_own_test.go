@@ -132,3 +132,70 @@ func TestImpliedSliceIsBestEffort(t *testing.T) {
 		}
 	}
 }
+
+// loadInUserSet is loadInSet for a user instance whose slices go under
+// sliceRoot ("" = no delegated cgroup: slices off), collecting what the
+// loader reports through OnIgnoredSetting.
+func loadInUserSet(t *testing.T, sliceRoot string, files map[string]string, name string) (service.Service, []string) {
+	t.Helper()
+	dir := t.TempDir()
+	ss := service.NewServiceSet(sliceTestLogger{})
+	ss.SetSliceRoot(sliceRoot)
+	loader := NewDirLoader(ss, []string{dir})
+	loader.SetScope(&ManagerScope{User: true})
+	loader.SetSystemdDirs([]string{dir})
+	ss.SetLoader(loader)
+	for f, content := range files {
+		if err := os.WriteFile(filepath.Join(dir, f), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var got []string
+	old := OnIgnoredSetting
+	OnIgnoredSetting = func(svc, setting, value, reason string) {
+		got = append(got, svc+": "+setting+" = "+value+": "+reason)
+	}
+	defer func() { OnIgnoredSetting = old }()
+	svc, err := loader.LoadService(name)
+	if err != nil {
+		t.Fatalf("load %s: %v", name, err)
+	}
+	return svc, got
+}
+
+// In a user instance the slice to suggest is app.slice, where a user
+// unit's resource settings go, not system.slice.
+func TestUserInstanceResourceWarningSuggestsAppSlice(t *testing.T) {
+	_, got := loadInUserSet(t, "/sys/fs/cgroup/user.slice/u", map[string]string{
+		"capped": "type = process\ncommand = /bin/app\ncgroup-memory-max = 64M\n",
+	}, "capped")
+	if len(got) != 1 || !strings.Contains(got[0], "slice = app.slice") || strings.Contains(got[0], "system.slice") {
+		t.Errorf("warnings %q; want one suggesting slice = app.slice", got)
+	}
+}
+
+// A user instance without a delegated cgroup has nowhere to make a
+// slice: a unit there with resource settings (slice = app.slice added by
+// the mapping, or one the file sets) runs without a cgroup of its own,
+// and that was silent. It is said once at load, not once per setting,
+// and no slice is suggested as the fix.
+func TestUserInstanceWithoutDelegationSaysSliceHasNowhereToGo(t *testing.T) {
+	for _, c := range []struct{ file, content string }{
+		{"capped.service", "[Service]\nExecStart=/bin/app\nMemoryMax=64M\nCPUWeight=50\n"},
+		{"capped", "type = process\ncommand = /bin/app\ncgroup-memory-max = 64M\ncgroup-cpu-weight = 50\nslice = app.slice\n"},
+		{"capped", "type = process\ncommand = /bin/app\ncgroup-memory-max = 64M\ncgroup-cpu-weight = 50\n"},
+	} {
+		svc, got := loadInUserSet(t, "", map[string]string{c.file: c.content}, "capped")
+		if svc.Record().OwnCgroupPath() != "" {
+			t.Fatalf("%s: own cgroup %q with slices off", c.file, svc.Record().OwnCgroupPath())
+		}
+		if len(got) != 1 || !strings.Contains(got[0], "no delegated cgroup") || strings.Contains(got[0], "Set slice") {
+			t.Errorf("%s: warnings %q; want one saying the instance has no delegated cgroup", c.file, got)
+		}
+	}
+	// Without resource settings a slice there is not worth a word.
+	_, got := loadInUserSet(t, "", map[string]string{"plain": "type = process\ncommand = /bin/app\nslice = app.slice\n"}, "plain")
+	if len(got) != 0 {
+		t.Errorf("warned %q", got)
+	}
+}

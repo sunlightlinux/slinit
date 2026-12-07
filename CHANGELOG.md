@@ -527,7 +527,12 @@ verified with `git tag -v`.
   and the service starts without it, as it did before; with a `Slice=`
   of the unit's own, or a native `slice`/`cgroup`, it fails the start
   as it always has. It is no longer in the `--cgroup-path` cgroup with
-  the other services. Units without such directives are not moved.
+  the other services. Units without such directives are not moved. In
+  a user instance the warning suggests `slice = app.slice`; in one
+  without a delegated cgroup, where no slice can be made, a service with
+  resource values (its own `slice`, the one the mapping added, or none)
+  is reported once at load as having no cgroup of its own, instead of
+  falling back to the instance's cgroup in silence.
 - **slinit-systemd-convert applies `protect-system = strict` for
   `DynamicUser=yes`**, forced over the unit's own `ProtectSystem=` as
   systemd's `unit_patch_contexts` forces it, with the rest of the

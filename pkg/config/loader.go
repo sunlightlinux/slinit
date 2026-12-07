@@ -3619,7 +3619,7 @@ func (dl *DirLoader) cgroupFilterShared(name string, desc *ServiceDescription) s
 // freeze or delegation reaches); this says so. A systemd unit with
 // resource settings is given slice = system.slice when it is read.
 func (dl *DirLoader) warnSharedCgroupSettings(name string, desc *ServiceDescription) {
-	if OnIgnoredSetting == nil || desc.Slice != "" || desc.CgroupPath != "" {
+	if OnIgnoredSetting == nil || desc.CgroupPath != "" {
 		return
 	}
 	var where string
@@ -3630,13 +3630,41 @@ func (dl *DirLoader) warnSharedCgroupSettings(name string, desc *ServiceDescript
 		where = "without --cgroup-path there is no cgroup to write it to (with one, it goes on that shared " +
 			"cgroup and limits every service without a cgroup of its own together)"
 	}
+	if _, ok := dl.set.SliceRoot(); !ok {
+		// A user instance with no delegated cgroup: no slice can be made,
+		// whether the file names one or the systemd mapping added it, so
+		// no slice is the fix. Said once for the service, not per value.
+		if len(desc.CgroupSettings) == 0 && len(desc.StartupCgroups) == 0 {
+			return
+		}
+		setting, value := "slice", desc.Slice
+		if value == "" {
+			if len(desc.CgroupSettings) > 0 {
+				setting, value = desc.CgroupSettings[0].File, desc.CgroupSettings[0].Value
+			} else {
+				setting, value = "startup "+desc.StartupCgroups[0].File, desc.StartupCgroups[0].Value
+			}
+		}
+		OnIgnoredSetting(name, setting, value, "with its other cgroup values, as this service's own: this user "+
+			"instance has no delegated cgroup to make slices in, so the service has no cgroup of its own; "+
+			where+" (startup values go nowhere). Start the instance in a cgroup delegated to it (delegate = yes "+
+			"on the service that runs it) to give it one")
+		return
+	}
+	if desc.Slice != "" {
+		return
+	}
+	fix := "system.slice"
+	if dl.scope.IsUser() {
+		fix = "app.slice"
+	}
 	for _, s := range desc.CgroupSettings {
 		OnIgnoredSetting(name, s.File, s.Value, "as this service's own limit: the service has no cgroup of its own "+
-			"(slice or cgroup); "+where+". Set slice = system.slice to give it one")
+			"(slice or cgroup); "+where+". Set slice = "+fix+" to give it one")
 	}
 	for _, s := range desc.StartupCgroups {
 		OnIgnoredSetting(name, "startup "+s.File, s.Value, "startup values go only on a cgroup of the service's own "+
-			"(slice or cgroup), which this service has none of. Set slice = system.slice to give it one")
+			"(slice or cgroup), which this service has none of. Set slice = "+fix+" to give it one")
 	}
 }
 
