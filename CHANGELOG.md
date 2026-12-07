@@ -683,6 +683,29 @@ verified with `git tag -v`.
   slinit-journalctl writes a message, also into a pipe or a file; their
   own line breaks, tabs and printable text, UTF-8 included, are
   unchanged. The converted file itself is written as is.
+- **PID 1 follows no symlink below the base of a service directory when
+  it creates, chmods, chowns or removes one.** Creating them followed a
+  symlink in any directory only root could write, which a root service's
+  own `/var/lib/foo` is, or a root-owned parent several services share:
+  with `sub -> /var/cache/victim` there, `state-directory = foo/sub/x`
+  had PID 1 chmod an existing `victim/x` to the configured mode, create
+  directories at the target and chown them to the service's `run-as`
+  user, also for another service naming a path through the link. Only a
+  root service (confined by mounts, not by its user) or a root-owned
+  shared parent could plant such a link. Removing a runtime directory at
+  stop, and every directory `slinitctl clean` removes, went through
+  `os.RemoveAll(path)`, which follows a symlink in a parent: a non-root
+  `run-as` user with a nested runtime directory three levels deep
+  (`runtime-directory = foo foo/a/b`) could point `/run/foo/a` at `/etc`
+  and have PID 1 delete `/etc/b`, recursively, at the next stop. Below
+  the base (`/run`, `/var/lib`...) every component is now opened with
+  `O_NOFOLLOW`, and removal walks the tree by descriptor
+  (`unlinkat` relative to the opened parent), never crossing a symlink;
+  a symlink inside the tree is removed as a link, as before. A symlink
+  in the base itself (`/var/log` on another disk) is still followed.
+  Compat: a service directory with a symlink below its base now fails
+  the start, and its removal fails with an error naming the link,
+  whoever owns the directory holding it.
 - **slinit-runner follows no symlink in a service's own directory when
   protect-system keeps it writable.** The runtime-, state-, cache- and
   logs-directory were passed to the runner as read-write paths and bound

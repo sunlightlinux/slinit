@@ -3294,7 +3294,7 @@ func (sr *ServiceRecord) cleanupServiceDirs(willRestart bool) {
 		if sr.runtimeDirPreserve == 2 && willRestart {
 			continue // restart: keep across a restart
 		}
-		if err := os.RemoveAll(d.Path); err != nil {
+		if err := process.RemoveServiceDir(d); err != nil {
 			sr.services.logger.Error("Service '%s': runtime directory %s cleanup failed: %v",
 				sr.serviceName, d.Path, err)
 		}

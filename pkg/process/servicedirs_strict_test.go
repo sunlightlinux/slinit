@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 
@@ -126,11 +127,23 @@ func TestProtectSystemStrictServiceDirSymlinkBelowBase(t *testing.T) {
 		t.Fatal(err)
 	}
 	dirs := []ServiceDir{{Path: "/var/lib/foo/sub/x", Base: "/var/lib", Mode: 0o755, Kind: "state"}}
-	got := runStrict(t, runner, "strict", dirs, `echo x > /var/cache/victim/x/f && exit 0; exit 7`, nil)
-	if _, err := os.Stat("/var/cache/victim/x/f"); err == nil || got == 0 {
-		t.Fatalf("exit %d: the service wrote through the symlink below its base, outside its own directory", got)
+	// PID 1 refuses it first now (ensureServiceDirs); the runner's own
+	// refusal is the second line, for a link swapped in after that
+	// check (cmd/slinit-runner's TestServiceDirBoundByDescriptor).
+	_, ch, err := StartProcess(ExecParams{
+		RunnerPath: runner, ProtectSystem: "strict", ServiceDirs: dirs, Cloneflags: syscall.CLONE_NEWNS,
+		Command: []string{"/bin/sh", "-c", `echo x > /var/cache/victim/x/f`},
+	})
+	if err == nil {
+		<-ch
 	}
-	if got != 2 {
-		t.Errorf("exit %d; want the runner to refuse the start (2)", got)
+	if _, serr := os.Stat("/var/cache/victim/x/f"); serr == nil {
+		t.Fatal("the service wrote through the symlink below its base, outside its own directory")
+	}
+	if err == nil || !strings.Contains(err.Error(), "symbolic link") {
+		t.Errorf("err = %v; want the start refused for the symbolic link", err)
+	}
+	if _, serr := os.Stat("/var/cache/victim/x"); serr == nil {
+		t.Error("PID 1 created a directory at the link's target")
 	}
 }

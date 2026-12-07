@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
+
+	"github.com/sunlightlinux/slinit/pkg/process"
 )
 
 // CleanService removes the directories of a stopped service whose kind
@@ -32,7 +34,7 @@ func (ss *ServiceSet) CleanService(svc Service, kinds map[string]bool, fdstore b
 		if _, err := os.Lstat(d.Path); err != nil {
 			continue // nothing there
 		}
-		if err := os.RemoveAll(d.Path); err != nil {
+		if err := process.RemoveServiceDir(d); err != nil {
 			errs = append(errs, err)
 			continue
 		}

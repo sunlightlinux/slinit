@@ -1015,7 +1015,7 @@ func KillProcessGroup(pgid int) {
 // existing directory is left in place but its mode/owner are corrected.
 func ensureServiceDirs(dirs []ServiceDir, uid, gid uint32) error {
 	for _, d := range dirs {
-		fd, err := openServiceDir(d.Path, d.Mode)
+		fd, err := openServiceDir(d.Path, serviceDirStrictFrom(d), d.Mode)
 		if err != nil {
 			return fmt.Errorf("service directory %s: %w", d.Path, err)
 		}
@@ -1054,10 +1054,14 @@ func ensureServiceDirs(dirs []ServiceDir, uid, gid uint32) error {
 // a directory with a mode and an owner, and quietly not applying them
 // would leave the service running against permissions nobody chose.
 //
-// A symlink in an intermediate component is still followed when its
-// directory can only be written by root or by us (a /var/log that
-// points at another disk is legitimate); anywhere else it is refused.
-func openServiceDir(path string, mode os.FileMode) (int, error) {
+// A symlink in an intermediate component of the base (/var/lib and the
+// others) is still followed when its directory can only be written by
+// root or by us (a /var/log that points at another disk is legitimate);
+// below the base (components from strictFrom on), and anywhere else, it
+// is refused: a directory only root can write there may be a root
+// service's own, and a link it left in /var/lib/foo had PID 1 create,
+// chmod and chown directories at its target.
+func openServiceDir(path string, strictFrom int, mode os.FileMode) (int, error) {
 	start := "."
 	if filepath.IsAbs(path) {
 		start = "/"
@@ -1090,7 +1094,7 @@ func openServiceDir(path string, mode os.FileMode) (int, error) {
 		if err != nil {
 			var st unix.Stat_t
 			if unix.Fstatat(fd, c, &st, unix.AT_SYMLINK_NOFOLLOW) == nil && st.Mode&unix.S_IFMT == unix.S_IFLNK {
-				if last || !onlyTrustedCanWrite(fd) {
+				if last || i >= strictFrom || !onlyTrustedCanWrite(fd) {
 					unix.Close(fd)
 					return -1, fmt.Errorf("%s is a symbolic link; "+
 						"refusing to chmod/chown its target",
