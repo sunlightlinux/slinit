@@ -1378,3 +1378,53 @@ func TestScenarioRestartOfStartingServiceKeepsOrderingWait(t *testing.T) {
 	wantCounts(t, app, 1, 0)
 	wantCounts(t, db, 1, 0)
 }
+
+// Model seed 452434 (liveness, excused in lostEvent): a service held
+// STARTING by a dependent's start pin, told to stop, whose milestone
+// dependency then stops for good under it.
+//
+//	slinitctl stop --pin mid      mid -> db milestone, top -> mid regular
+//	slinitctl start --pin top     refused start (mid pinned stopped), but
+//	                              the pin stays: mid dependency-pinned
+//	slinitctl unpin mid
+//	slinitctl start mid           mid waits for db; db slow, uninterruptible
+//	slinitctl stop db             db goes on starting; mid told to stop,
+//	                              but its dependency pin puts the stop off
+//	db comes up, stops            mid: STARTING, desired STOPPED, waiting
+//	                              for a db that is STOPPED for good
+//
+// mid stays STARTING (and a `slinitctl start mid` client waiting for it
+// gets no answer) until top is unpinned (`slinitctl unpin top`, or the
+// shutdown's unpin), when doStop runs and mid stops; no count is wrong,
+// and the liveness pass after unpin is clean. Root cause: doStop returns
+// at once for a start-pinned service (record.go doStop, first lines), so
+// the propStop db's stop sent mid is dropped while mid is
+// dependency-pinned, and db's Stopped fails waiting dependents only when
+// it is pinned stopped or out of restarts (Stopped, the
+// cancelDependentsStart calls), not for a plain stop. dinit does the same
+// (do_stop returns on pinned_started; pin_start keeps the pin of a
+// refused start). The pin itself comes from a dependent that never
+// started: a `start --pin` whose start was refused keeps its pin
+// (StartServiceUnlessShuttingDown pins after the start whatever it did).
+// Not fixed: either change (fail mid's start under its pin, or not
+// propagate a pin from a STOPPED service) changes what a pin means.
+func TestScenarioDeptPinnedStartingWithMilestoneStoppedForGood(t *testing.T) {
+	t.Skip("seed 452434: held by the dependent's pin until it is unpinned; analysis above, not fixed")
+	set, _ := newTestSet()
+	sv := addTestSvcs(t, set, "db", "mid", "top")
+	db, mid, top := sv[0], sv[1], sv[2]
+	mid.Record().AddDep(db, DepMilestone)
+	top.Record().AddDep(mid, DepRegular)
+	db.autoStart = false
+	set.PinStopService(mid)
+	set.StartServiceUnlessShuttingDown(top, true)
+	wantState(t, top, StateStopped)
+	set.UnpinService(mid)
+	set.StartService(mid)
+	wantState(t, mid, StateStarting)
+	set.StopService(db)
+	wantState(t, db, StateStarting)
+	startedNow(set, db)
+	wantState(t, db, StateStopped)
+	wantState(t, mid, StateStopped)
+}

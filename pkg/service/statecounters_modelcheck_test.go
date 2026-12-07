@@ -157,7 +157,8 @@ func (m *mcRig) lostEvent(when string) string {
 			if rec.IsStartPinned() && rec.TargetState() == StateStopped {
 				// To stop once up, a pin keeping it: held by the pin
 				// (seed 452434: dept-pinned, its milestone dependency
-				// stopped for good under it; not analysed).
+				// stopped for good under it; analysed in
+				// TestScenarioDeptPinnedStartingWithMilestoneStoppedForGood).
 				continue
 			}
 			waits := false
