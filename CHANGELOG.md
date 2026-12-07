@@ -1114,6 +1114,14 @@ verified with `git tag -v`.
   service that needs db stayed STARTING, until the shutdown. The unpin
   now restarts app with db, or stops it if db is stopping for good.
 
+- **A service could stay STARTING, waiting for a `waits-for`
+  dependency it no longer asked for.** A start stopped while it waited
+  for one (its dependent failed, the dependency pinned stopped) left the
+  wait marked on the link; the next start, which does not take that
+  dependency again, still counted the mark as a wait, and nothing
+  cleared it. The service, and what needs it, stayed STARTING until the
+  shutdown.
+
 ### Tests
 - **The container suite runs under rootless Podman on a SELinux host**
   (AlmaLinux 10, Podman 6.1: 35 of 36, `17-memory-limit` skipped). It

@@ -899,6 +899,43 @@ func TestScenarioUnpinRestartsWithStoppingDependency(t *testing.T) {
 	wantActive(t, set, 2)
 }
 
+// A start that waited on a waits-for dependency, and was stopped while it
+// waited, left the wait marked on the link: the dependency, pinned
+// stopped, never started to clear it. Started again without it, the
+// service skips the link it no longer holds (startCheckDependencies) —
+// but the stale mark still counted as a wait, and the service stayed
+// STARTING for good, its dependents with it.
+//
+//	slinitctl stop --pin db    mid -> db (waits-for), app -> mid, top -> db, app
+//	slinitctl start top        fails on db; mid, app stopped while starting
+//	slinitctl start --pin app  mid starts again, without db
+func TestScenarioRestartSkipsStaleSoftDependencyWait(t *testing.T) {
+	set, _ := newTestSet()
+	sv := addTestSvcs(t, set, "db", "mid", "app", "top")
+	db, mid, app, top := sv[0], sv[1], sv[2], sv[3]
+	mid.Record().AddDep(db, DepWaitsFor)
+	app.Record().AddDep(mid, DepRegular)
+	top.Record().AddDep(db, DepRegular)
+	top.Record().AddDep(app, DepRegular)
+	mid.autoStart, mid.autoStop = false, false
+	app.autoStop = false
+	top.autoStart, top.autoStop = false, false
+	set.ForceStopService(db)
+	set.PinStopService(db)
+
+	set.StartService(top)
+	wantState(t, top, StateStopped)
+	set.StartServiceUnlessShuttingDown(app, true)
+
+	wantState(t, app, StateStopping)
+	mid.autoStart, mid.autoStop = true, true
+	app.autoStop = true
+	stoppedNow(set, app) // mid, waiting for app, then stops too
+	wantState(t, mid, StateStarted)
+	wantState(t, app, StateStarted)
+	wantState(t, db, StateStopped)
+}
+
 // The shutdown of a pinned service with a hard dependent whose stop is
 // held: the shutdown's unpin does not let the pinned service go down
 // under the dependent; it goes once the dependent has stopped.

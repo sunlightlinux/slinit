@@ -4394,6 +4394,9 @@ func (sr *ServiceRecord) startCheckDependencies() bool {
 		// restart of the same activation (auto-restart, restart-delay,
 		// a cancelled stop); a new start requires the dependency again.
 		if !dep.IsHard() && !dep.HoldingAcq && !sr.propRequire {
+			// Nor may a wait left from an earlier start, stopped while
+			// it waited, hold this one: nothing would clear it.
+			dep.WaitingOn = false
 			continue
 		}
 		if to.Record().state.Load() != StateStarted {
