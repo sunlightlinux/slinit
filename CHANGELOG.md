@@ -1138,8 +1138,9 @@ verified with `git tag -v`.
   which a new start counted itself into without starting it, since a
   dependency was started only when its first holder came. The start
   stayed STARTING until the shutdown. It now asks for the dependency
-  again, as a first start does, and fails, as a first start does, if
-  the dependency failed, is pinned stopped or marked down.
+  again, as a first start does (a `manual = yes` one only if it was
+  started explicitly), and fails, as a restart does, if the dependency
+  failed, is pinned stopped or marked down.
 
 ### Tests
 - **The container suite runs under rootless Podman on a SELinux host**

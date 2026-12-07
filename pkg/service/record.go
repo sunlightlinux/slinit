@@ -4488,13 +4488,19 @@ func (sr *ServiceRecord) startCheckDependencies() bool {
 // hold is counted already, so nothing requires it again (Require is
 // for a hold not taken yet), and left alone it stayed down while this
 // start waited for it for good. It is started as a fresh Require would
-// start it, without a second count; one that gave up (its start
-// failed, pinned stopped, marked down) fails this start, as
-// startCheckDependencies does for a dependency not held.
+// start it, without a second count, and left alone where Require leaves
+// it (`manual = yes`, not started explicitly). One that gave up (its
+// start failed, pinned stopped, marked down) fails this start, as
+// startCheckDependencies does for a dependency not held on a restart;
+// a fresh start retries a failed dependency instead, and waits for a
+// marked-down one.
 func (sr *ServiceRecord) rewantHeld(dep *ServiceDep) {
 	dr := dep.To.Record()
 	st := dr.state.Load()
 	if dr.desired.Load() != StateStopped || (st != StateStopped && st != StateStopping) {
+		return
+	}
+	if dr.manualStart && !dr.startExplicit {
 		return
 	}
 	if st == StateStopped && (dr.startFailed || dr.pinnedStopped || dr.markedDown) {
