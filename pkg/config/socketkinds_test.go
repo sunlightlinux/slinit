@@ -210,3 +210,34 @@ func TestSystemdSocketPathSimplified(t *testing.T) {
 		}
 	}
 }
+
+// slinit has one set of socket options per service, so an option one of
+// several socket units sets reaches the other units' listeners too
+// (udevd's kernel socket's ReceiveBuffer= on its control socket); a note
+// says so. Nothing is noted for one unit, or an option every unit sets.
+func TestSystemdSocketOptionAcrossUnitsNoted(t *testing.T) {
+	dir := t.TempDir()
+	writeUnit(t, dir, "ctl.socket", "[Socket]\nListenSequentialPacket=/run/udev/control\nPassCredentials=yes\n")
+	writeUnit(t, dir, "kern.socket", "[Socket]\nListenNetlink=kobject-uevent 1\nReceiveBuffer=128M\nPassCredentials=yes\n")
+	desc, warns := sockConvert(t, dir, "[Service]\nExecStart=/usr/bin/foo\nSockets=ctl.socket kern.socket\n")
+	if desc.SocketOpts.ReceiveBuffer != 128<<20 {
+		t.Errorf("receive buffer %d: the merge changed", desc.SocketOpts.ReceiveBuffer)
+	}
+	var notes []string
+	for _, w := range warns {
+		if w.Level == "NOTE" && strings.Contains(w.Msg, "every listener") {
+			notes = append(notes, w.Msg)
+		}
+	}
+	if len(notes) != 1 || !strings.Contains(notes[0], "kern.socket: ReceiveBuffer=") || !strings.Contains(notes[0], "ctl.socket") {
+		t.Errorf("notes %q, want one on kern.socket's ReceiveBuffer reaching ctl.socket", notes)
+	}
+	dir = t.TempDir()
+	writeUnit(t, dir, "foo.socket", "[Socket]\nListenStream=/run/a\nListenStream=/run/b\nReceiveBuffer=1M\n")
+	_, warns = sockConvert(t, dir, sockSvc)
+	for _, w := range warns {
+		if strings.Contains(w.Msg, "every listener") {
+			t.Errorf("noted for a single unit: %s", w.Msg)
+		}
+	}
+}

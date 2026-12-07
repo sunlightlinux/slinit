@@ -273,7 +273,10 @@ and **ListenSpecial** a *special:* one, *special-rw:* when the unit
 has **Writable=yes**. The paths of **ListenSpecial** and
 **ListenFIFO** are simplified as systemd simplifies them (repeated and
 trailing slashes, *.*), and one with a *..* component, which systemd
-ignores, is left out with a warning.
+ignores, is left out with a warning. slinit has one set of socket
+options per service, so an option one of a service's several socket
+units sets applies to the listeners of the others too; a note says so
+(since 4.15.0).
 Of the timer unit, **FixedRandomDelay**, **RandomizedOffsetSec**,
 **OnClockChange** and **OnTimezoneChange** become
 **start-on-calendar-fixed-random-delay**,

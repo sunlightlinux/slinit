@@ -66,6 +66,7 @@ func applySystemdSockets(cfg *SystemdConfig, unitDirs []string) []SystemdWarning
 	var warns []SystemdWarning
 	var listens, fdnames []string
 	var opts sdSocketOpts
+	var read []sdReadSocket // the units with listeners, for sdNoteSharedOpts
 	for _, name := range names {
 		path := findUnitFile(name, dirs)
 		if path == "" {
@@ -91,10 +92,12 @@ func applySystemdSockets(cfg *SystemdConfig, unitDirs []string) []SystemdWarning
 			fdnames = append(fdnames, fdname)
 		}
 		opts.merge(s.opts, name, &warns)
+		read = append(read, sdReadSocket{name, s.opts})
 	}
 	if len(listens) == 0 {
 		return warns
 	}
+	warns = append(warns, sdNoteSharedOpts(read)...)
 	for i, l := range listens {
 		key := "socket-listen"
 		if i > 0 {
@@ -170,6 +173,44 @@ func applySystemdSockets(cfg *SystemdConfig, unitDirs []string) []SystemdWarning
 		mapFDNames(cfg, fdnames)
 	}
 	return warns
+}
+
+// sdReadSocket is a socket unit read for the service and its settings.
+type sdReadSocket struct {
+	name string
+	opts sdSocketOpts
+}
+
+// sdNoteSharedOpts notes each per-listener option that one of several
+// socket units sets and another does not: slinit has one set of socket
+// options per service, so it reaches the other unit's listeners too
+// (systemd-udevd-kernel.socket's ReceiveBuffer= on the control socket).
+func sdNoteSharedOpts(units []sdReadSocket) []SystemdWarning {
+	if len(units) < 2 {
+		return nil
+	}
+	var notes []SystemdWarning
+	for _, key := range slices.Sorted(maps.Keys(sdSocketOptKeys)) {
+		k := sdSocketOptKeys[key]
+		var without []string
+		for _, u := range units {
+			if v := *k.field(&u.opts); v == "" || v == "no" { // "no" is what an unset one does
+				without = append(without, u.name)
+			}
+		}
+		if len(without) == 0 || len(without) == len(units) {
+			continue
+		}
+		for _, u := range units {
+			if v := *k.field(&u.opts); v != "" && v != "no" {
+				notes = append(notes, SystemdWarning{"NOTE", fmt.Sprintf(
+					"%s: %s=%s applies to every listener of the service, also those of %s, which do not set it: slinit has one set of socket options per service",
+					u.name, key, v, strings.Join(without, " "))})
+				break
+			}
+		}
+	}
+	return notes
 }
 
 // mapFDNames writes the listeners' names as socket-fdname: one value
