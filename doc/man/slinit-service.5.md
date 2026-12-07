@@ -1569,7 +1569,14 @@ apply OS-level changes:
 
 **logfile**=*path*
 :   Append the service's stdout/stderr to *path*. Implies
-    **log-type=file** when not set explicitly.
+    **log-type=file** when not set explicitly. (since 4.15.0) The file,
+    and its rotation, never go through a symbolic link at *path* itself
+    nor through one owned by a user other than root (or a user
+    instance's own user), or one pointing out of such a user's
+    directory, so a service user cannot redirect root's writes, renames
+    and removals with a link planted under a directory it can write;
+    such a link fails the open as a missing directory would, with an
+    error naming it.
 
 **stderr-logfile**=*path*
 :   (since 3.0.5) Send the service's stderr to *path* instead of

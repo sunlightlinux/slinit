@@ -713,6 +713,25 @@ verified with `git tag -v`.
   name-derived UID, and each one re-owns its directories once then,
   walking them in PID 1 before it starts. Static `run-as` services and
   the configuration directory are unchanged.
+- **A service's user can no longer steer root's log-file writes with a
+  symlink.** PID 1 opened `logfile` (and `stderr-logfile`,
+  `alert-file`) with `O_NOFOLLOW` on the last component only, and
+  rotation renamed and pruned by path. With `logfile =
+  /var/log/foo/sub/out.log` under a directory the service's `run-as`
+  user owns (`logs-directory = foo`, or an administrator's
+  `/home/alice/logs/...`), that user could make `sub` a symlink to
+  `/etc`: root then created `/etc/out.log` (chowned to `logfile-uid`),
+  and rotation renamed `/etc/out.log` and deleted `/etc/out.log.<stamp>`
+  files. The path is now resolved one component at a time under
+  `internal/safepath`'s rule (the one slinit-tmpfiles and checkpath
+  use): a link is followed only if root (or a user instance's own
+  user) owns it or it is its directory owner's and stays in that
+  owner's files; the file is opened, renamed and pruned relative to the
+  resolved directory. *Compat:* a log-file path with a symlink owned by
+  another non-root user, or an absolute symlink a non-root user owns in
+  their own directory (for PID 1), now fails the open with an error
+  naming the link; root's links (`/var/run -> /run`) and plain paths in
+  sticky `/tmp` work as before.
 - **Bash completion no longer runs what a name says.** The scripts in
   `completions/` (slinitctl's and the companion tools') passed service,
   session and user names through `compgen -W`, which expands each word:

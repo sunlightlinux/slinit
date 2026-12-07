@@ -18,6 +18,7 @@ import (
 	"golang.org/x/sys/unix"
 	"time"
 
+	"github.com/sunlightlinux/slinit/internal/safepath"
 	"github.com/sunlightlinux/slinit/pkg/process"
 )
 
@@ -527,18 +528,20 @@ func (s *ProcessService) SetReadyCheckCommand(cmd []string, interval time.Durati
 func (s *ProcessService) SetPreStopHook(cmd []string) { s.preStopHook = cmd }
 
 // openLogFile opens a service's log-file for appending, creating it with
-// perm, never through a symlink. O_NONBLOCK so a FIFO at the path with no
+// perm, never through a symlink at the leaf, nor through one in a
+// directory a user other than root (or a user instance's own user) owns:
+// the service's user could otherwise plant /var/log/foo/sub -> /etc and
+// have root create files there (safepath's rule). O_NONBLOCK so a FIFO at the path with no
 // reader fails the start with ENXIO instead of blocking PID 1 in open(2)
 // with the service set's lock held; the service gets the fd back in
 // blocking mode, as a plain open would have given it.
 func openLogFile(path string, perm os.FileMode) (*os.File, error) {
-	fd, err := unix.Open(path, unix.O_WRONLY|unix.O_CREAT|unix.O_APPEND|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, uint32(perm.Perm()))
-	if err == nil {
-		if err = unix.SetNonblock(fd, false); err != nil {
-			unix.Close(fd)
-		}
-	}
+	fd, err := safepath.OpenFileFor(path, unix.O_WRONLY|unix.O_CREAT|unix.O_APPEND|unix.O_NONBLOCK, uint32(perm.Perm()), pathSelf())
 	if err != nil {
+		return nil, err
+	}
+	if err = unix.SetNonblock(fd, false); err != nil {
+		unix.Close(fd)
 		return nil, &os.PathError{Op: "open", Path: path, Err: err}
 	}
 	return os.NewFile(uintptr(fd), path), nil

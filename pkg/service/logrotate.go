@@ -18,8 +18,10 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/sunlightlinux/slinit/internal/safepath"
 	"github.com/sunlightlinux/slinit/pkg/journal"
 	"github.com/sunlightlinux/slinit/pkg/process"
+	"golang.org/x/sys/unix"
 )
 
 // defaultReadBufferSize is the fallback read-chunk size used by
@@ -984,11 +986,8 @@ func (lr *LogRotator) writeAlertLocked(out []byte) {
 		return
 	}
 	if lr.alertFile == nil {
-		f, err := os.OpenFile(
-			lr.alertFilePath,
-			os.O_WRONLY|os.O_CREATE|os.O_APPEND|syscall.O_NOFOLLOW|syscall.O_NONBLOCK,
-			lr.filePerms,
-		)
+		f, err := openSafeFile(lr.alertFilePath,
+			unix.O_WRONLY|unix.O_CREAT|unix.O_APPEND|unix.O_NONBLOCK, lr.filePerms)
 		if err != nil {
 			lr.alertOpenFailed = true
 			if lr.logger != nil {
@@ -1031,7 +1030,7 @@ func (lr *LogRotator) writeAlertLocked(out []byte) {
 // calls under the service set's lock. The alert file is opened the same
 // way.
 func (lr *LogRotator) openFileLocked() error {
-	f, err := os.OpenFile(lr.filePath, os.O_WRONLY|os.O_CREATE|os.O_APPEND|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, lr.filePerms)
+	f, err := openSafeFile(lr.filePath, unix.O_WRONLY|unix.O_CREAT|unix.O_APPEND|unix.O_NONBLOCK, lr.filePerms)
 	if err != nil {
 		return err
 	}
@@ -1096,7 +1095,7 @@ func (lr *LogRotator) rotateLocked() {
 		lr.cleanOldFilesLocked(lr.maxFiles - 1)
 	}
 
-	if err := os.Rename(lr.filePath, rotatedName); err != nil {
+	if err := lr.renameRotatedLocked(rotatedName); err != nil {
 		if lr.logger != nil {
 			lr.logger.Error("Service '%s': logfile rotate rename failed: %v", lr.serviceName, err)
 		}
@@ -1121,13 +1120,11 @@ func (lr *LogRotator) rotateLocked() {
 // getting a flood of the same message on subsequent lines. Must be
 // called with mu held.
 func (lr *LogRotator) freeSpaceLocked() bool {
-	dir := filepath.Dir(lr.filePath)
-	base := filepath.Base(lr.filePath)
-
-	entries, err := os.ReadDir(dir)
+	dfd, base, entries, err := lr.openLogDir()
 	if err != nil {
 		return false
 	}
+	defer unix.Close(dfd)
 
 	var rotated []string
 	for _, e := range entries {
@@ -1151,8 +1148,7 @@ func (lr *LogRotator) freeSpaceLocked() bool {
 
 	removed := 0
 	for i := 0; i < toRemove; i++ {
-		path := filepath.Join(dir, rotated[i])
-		if err := os.Remove(path); err == nil {
+		if err := unix.Unlinkat(dfd, rotated[i], 0); err == nil {
 			removed++
 		}
 	}
@@ -1187,13 +1183,11 @@ func isRotatedName(name, base string) bool {
 // cleanOldFilesLocked removes the oldest rotated files until at most
 // keep remain. Must be called with mu held.
 func (lr *LogRotator) cleanOldFilesLocked(keep int) {
-	dir := filepath.Dir(lr.filePath)
-	base := filepath.Base(lr.filePath)
-
-	entries, err := os.ReadDir(dir)
+	dfd, base, entries, err := lr.openLogDir()
 	if err != nil {
 		return
 	}
+	defer unix.Close(dfd)
 
 	var rotated []string
 	for _, e := range entries {
@@ -1215,9 +1209,61 @@ func (lr *LogRotator) cleanOldFilesLocked(keep int) {
 	// Remove oldest files
 	toRemove := len(rotated) - keep
 	for i := 0; i < toRemove; i++ {
-		path := filepath.Join(dir, rotated[i])
-		os.Remove(path)
+		unix.Unlinkat(dfd, rotated[i], 0)
 	}
+}
+
+// openSafeFile is os.OpenFile for a path named in a service description,
+// opened as openLogFile opens a log-file: through no symlink at the leaf
+// and none a service's user could have planted on the way (safepath).
+func openSafeFile(path string, flags int, perm os.FileMode) (*os.File, error) {
+	fd, err := safepath.OpenFileFor(path, flags, uint32(perm.Perm()), pathSelf())
+	if err != nil {
+		return nil, err
+	}
+	return os.NewFile(uintptr(fd), path), nil
+}
+
+// openLogDir opens the log-file's directory as openSafeFile resolves it,
+// for the rotation to rename and remove in by name (renameat, unlinkat):
+// a service user who swaps a directory on the path for a symlink after
+// the open does not have root rename or delete files in its target. It
+// returns the descriptor, the log-file's base name and the directory's
+// entries.
+func (lr *LogRotator) openLogDir() (int, string, []os.DirEntry, error) {
+	pfd, base, err := safepath.OpenParentFor(lr.filePath, pathSelf())
+	if err != nil {
+		return -1, "", nil, err
+	}
+	// The O_PATH descriptor serves the *at calls; reading the entries
+	// needs one opened for reading, of the same directory.
+	rfd, err := unix.Openat(pfd, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		unix.Close(pfd)
+		return -1, "", nil, err
+	}
+	d := os.NewFile(uintptr(rfd), filepath.Dir(lr.filePath))
+	entries, err := d.ReadDir(-1)
+	d.Close()
+	if err != nil {
+		unix.Close(pfd)
+		return -1, "", nil, err
+	}
+	return pfd, base, entries, nil
+}
+
+// renameRotatedLocked renames the log-file to rotatedName (same
+// directory) relative to the directory openLogDir resolves.
+func (lr *LogRotator) renameRotatedLocked(rotatedName string) error {
+	pfd, base, err := safepath.OpenParentFor(lr.filePath, pathSelf())
+	if err != nil {
+		return err
+	}
+	defer unix.Close(pfd)
+	if err := unix.Renameat(pfd, base, pfd, filepath.Base(rotatedName)); err != nil {
+		return &os.LinkError{Op: "rename", Old: lr.filePath, New: rotatedName, Err: err}
+	}
+	return nil
 }
 
 // runProcessor runs the log processor command on a rotated file.
