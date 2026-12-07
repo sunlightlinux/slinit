@@ -281,7 +281,7 @@ func TestVarlinkServiceInterface(t *testing.T) {
 	orig := varlinkPeerPrivileged
 	varlinkPeerPrivileged = func(*varlinkPeer) bool { return false }
 	t.Cleanup(func() { varlinkPeerPrivileged = orig })
-	if _, e := v.call("io.systemd.service.GetEnvironment", nil); e != vlErrPermissionDenied && os.Getuid() != 0 {
+	if _, e := v.call("io.systemd.service.GetEnvironment", nil); e != vlErrPermissionDenied {
 		t.Errorf("GetEnvironment from a user: %q, want PermissionDenied", e)
 	}
 	if _, e := v.call("io.systemd.service.Ping", nil); e != "" {
@@ -306,5 +306,32 @@ func TestVarlinkShutdownIntrospection(t *testing.T) {
 		if e != "" || !strings.Contains(d["description"].(string), "interface "+name) {
 			t.Errorf("%s: %q %v", name, e, d)
 		}
+	}
+}
+
+// The handler refuses a peer that is not root itself, before the
+// decision function is reached: nothing asks who the caller is, and no
+// lock or polkit rule is consulted. (authorizePowerWith refuses such a
+// peer too; this pins the first gate, not the second.)
+func TestVarlinkShutdownGateBeforeDecision(t *testing.T) {
+	w := newPowerWorld(t, 2)
+	log := stubShutdown(t, 0)
+	orig := varlinkPeerPrivileged
+	varlinkPeerPrivileged = func(*varlinkPeer) bool { return false }
+	t.Cleanup(func() { varlinkPeerPrivileged = orig })
+	var asked []dbus.Sender
+	ou, op := senderUID, senderPID
+	senderUID = func(_ *manager, s dbus.Sender) (uint32, error) { asked = append(asked, s); return 0, nil }
+	senderPID = func(_ *manager, s dbus.Sender) (uint32, error) { asked = append(asked, s); return 1, nil }
+	t.Cleanup(func() { senderUID, senderPID = ou, op })
+	f := w.polkitd(func(string) (bool, bool, error) { return true, false, nil })
+	v := vlDial(t, vlServe(t, w.m))
+	for _, meth := range []string{"PowerOff", "Reboot", "Halt", "KExec", "SoftReboot"} {
+		if _, e := v.call("io.systemd.Shutdown."+meth, map[string]any{"skipInhibitors": true}); e != vlErrPermissionDenied {
+			t.Errorf("%s from a peer that is not root: %q", meth, e)
+		}
+	}
+	if len(asked) != 0 || len(f.asked) != 0 || readArgs(log) != "" {
+		t.Errorf("reached the decision: senders %v, polkit %v, shutdown %q", asked, f.asked, readArgs(log))
 	}
 }
