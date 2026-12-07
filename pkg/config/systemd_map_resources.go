@@ -286,8 +286,44 @@ func cgroupSlice(cfg *SystemdConfig) []SystemdWarning {
 	}
 	cfg.setMapped("slice", slice)
 	cfg.res.sliceImplied = true
-	return []SystemdWarning{{"NOTE", "slice = " + slice + ": the cgroup resource settings go on a cgroup of the " +
-		"service's own, which systemd gives every service under " + slice}}
+	return []SystemdWarning{{"NOTE", impliedSliceNote(slice)}}
+}
+
+func impliedSliceNote(slice string) string {
+	return "slice = " + slice + ": the cgroup resource settings go on a cgroup of the " +
+		"service's own, which systemd gives every service under " + slice
+}
+
+// dropImpliedSlice takes back what cgroupSlice added, for properties
+// mapped on their own (SystemdProperties), which make no unit: the
+// cgroup is the caller's (slinitctl run's --slice, set-property's
+// service). The note becomes the warning it was before 4.15.0, which
+// run leaves out when it has a slice.
+func dropImpliedSlice(cfg *SystemdConfig, warns []SystemdWarning) []SystemdWarning {
+	if cfg.res == nil || !cfg.res.sliceImplied {
+		return warns
+	}
+	var slice string
+	kept := cfg.mapped[:0]
+	for _, kv := range cfg.mapped {
+		if kv.key == "slice" {
+			slice = kv.value
+			continue
+		}
+		kept = append(kept, kv)
+	}
+	cfg.mapped = kept
+	cfg.res.sliceImplied = false
+	out := warns[:0]
+	for _, w := range warns {
+		if w.Level == "NOTE" && w.Msg == impliedSliceNote(slice) {
+			w = SystemdWarning{"WARN", "cgroup resource settings apply to a cgroup of the service's own only " +
+				"with slice= or cgroup= (systemd gives every service one); otherwise slinit writes them to the " +
+				"daemon's --cgroup-path, shared by every service without its own, or nowhere"}
+		}
+		out = append(out, w)
+	}
+	return out
 }
 
 // setCgroupFile sets the cgroup-setting line for one cgroup file,
