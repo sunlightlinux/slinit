@@ -736,7 +736,11 @@ verified with `git tag -v`.
   naming the link, as does a directory a second non-root user owns
   inside the first's (bob's inside alice's), and, with
   fs.protected_hardlinks off, a log file with more than one hard link in
-  a non-root user's directory; root's links (`/var/run -> /run`), plain
+  a directory a non-root user owns or that is group- or other-writable
+  (`root:foo 0770`, sticky `/tmp`), where that user could have linked
+  it to a file they cannot write (a hard link in a directory only root
+  can write still opens; checkpath and slinit-tmpfiles refuse every
+  hard-linked file); root's links (`/var/run -> /run`), plain
   paths in sticky `/tmp`, a root-owned directory inside a service
   user's (a socket directory under its `state-directory`), and a
   container PID 1's paths under directories its user namespace shows as

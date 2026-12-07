@@ -8,6 +8,8 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+
+	"github.com/sunlightlinux/slinit/internal/safepath"
 )
 
 // The path rule with two real users: the test re-runs itself as root of
@@ -129,6 +131,37 @@ func TestPathRuleInUserNamespace(t *testing.T) {
 			s.closeSocket()
 		}
 	}
+
+	// With fs.protected_hardlinks off, alice's hard link to root's
+	// file as out.log: refused in a directory she can write (her own,
+	// root:alice 0770, root's sticky 1777), opened in root's 0755,
+	// where only root could have made it.
+	func() {
+		old := safepath.HardlinksProtected
+		safepath.HardlinksProtected = func() bool { return false }
+		defer func() { safepath.HardlinksProtected = old }()
+		shadow := filepath.Join(dir(filepath.Join(top, "etc", "hl"), 0), "shadow")
+		os.WriteFile(shadow, nil, 0o600)
+		for _, c := range []struct {
+			name string
+			uid  int
+			mode os.FileMode
+			ok   bool
+		}{
+			{"alice 0755", alice, 0o755, false},
+			{"root:alice 0770", 0, 0o770, false},
+			{"root 1777", 0, os.ModeSticky | 0o777, false},
+			{"root 0755", 0, 0o755, true},
+		} {
+			d := dir(filepath.Join(top, "hl", strings.ReplaceAll(c.name, " ", "-")), c.uid)
+			os.Chown(d, c.uid, alice)
+			os.Chmod(d, c.mode)
+			if err := os.Link(shadow, filepath.Join(d, "out.log")); err != nil {
+				t.Fatal(err)
+			}
+			logOK("hard link in "+c.name, filepath.Join(d, "out.log"), c.ok)
+		}
+	}()
 
 	// alice renames her socket directory away while PID 1 binds,
 	// leaving her link to root's directory in its place and her own

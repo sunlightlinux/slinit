@@ -56,17 +56,24 @@ func OpenFileFor(path string, flags int, perm, self uint32) (int, error) {
 	if err != nil {
 		return -1, &os.PathError{Op: "open", Path: path, Err: err}
 	}
-	// A hard link a user made in their own directory to a file they
-	// could not write would be appended to and fchown'ed; with
-	// fs.protected_hardlinks off nothing stops them making one. As
-	// checkpath and slinit-tmpfiles refuse it.
+	// A hard link a user made, in a directory they can write, to a file
+	// they could not write would be appended to and fchown'ed; with
+	// fs.protected_hardlinks off nothing stops them making one. That is
+	// a directory another user owns, or one that is group- or
+	// other-writable whoever owns it (root:foo 0770, sticky /tmp; a
+	// POSIX ACL granting write shows in the group bits). checkpath and
+	// slinit-tmpfiles refuse every hard-linked file; here one in a
+	// directory only root (or self) can write, an administrator's own,
+	// keeps working.
 	var dst, st unix.Stat_t
-	if unix.Fstat(pfd, &dst) == nil && dst.Uid != 0 && dst.Uid != self &&
+	if unix.Fstat(pfd, &dst) == nil &&
+		(dst.Uid != 0 && dst.Uid != self || dst.Mode&0o022 != 0) &&
 		unix.Fstat(fd, &st) == nil && st.Mode&unix.S_IFMT != unix.S_IFDIR && st.Nlink > 1 &&
 		!HardlinksProtected() {
 		unix.Close(fd)
 		return -1, &os.PathError{Op: "open", Path: path,
-			Err: fmt.Errorf("refusing a file with %d hard links in a directory owned by %d (fs.protected_hardlinks is off)", st.Nlink, dst.Uid)}
+			Err: fmt.Errorf("refusing a file with %d hard links in a directory others can write "+
+				"(owner %d, mode %#o; fs.protected_hardlinks is off)", st.Nlink, dst.Uid, dst.Mode&0o7777)}
 	}
 	return fd, nil
 }
