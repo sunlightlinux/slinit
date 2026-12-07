@@ -445,6 +445,11 @@ func TestSocketSpecial(t *testing.T) {
 		if st.Mode&unix.S_IFMT != unix.S_IFREG && st.Mode&unix.S_IFMT != unix.S_IFCHR {
 			t.Errorf("%s: opened a %#o", tc.listen, st.Mode&unix.S_IFMT)
 		}
+		// Not a socket: no socket option is tried on it (it would
+		// fail with ENOTSOCK and be logged as an error).
+		if lg := svc.services.logger.(*testLogger); lg.hasError("socket option") {
+			t.Errorf("%s: socket options were set on a special file: %v", tc.listen, lg.errors)
+		}
 		svc.closeSocket()
 	}
 	if b, _ := os.ReadFile(reg); string(b) != "x" {
