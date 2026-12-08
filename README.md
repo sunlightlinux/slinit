@@ -13,7 +13,7 @@ dinit-compatible configuration format.
 
 | Project | Details |
 |---|---|
-| **Latest release** | v4.15.0; long-term support: v4.0.6 — see [CHANGELOG.md](CHANGELOG.md) |
+| **Latest release** | v4.16.0; long-term support: v4.0.6 — see [CHANGELOG.md](CHANGELOG.md) |
 | **Compatibility contract** | [STABILITY.md](STABILITY.md) — control protocol v7 (min-compat v1); 4.0 is the first long-term-support line, fixes only |
 | **Requires** | Go 1.25+ to build; Linux to run |
 | **License** | [Apache 2.0](LICENSE) |
@@ -57,7 +57,7 @@ make -C doc/man install            # the man pages, under /usr/local/share/man
 `go build ./...` on its own only compiles: given several packages, Go
 discards the binaries. Release builds also stamp the version, which
 `--version` otherwise reports as `dev`:
-`go build -ldflags "-X main.version=4.15.0" -o bin/ ./cmd/...`.
+`go build -ldflags "-X main.version=4.16.0" -o bin/ ./cmd/...`.
 Shell completions for `slinitctl` are in [completions/](completions), or
 printed by `slinitctl completion bash|zsh|fish`. The files there also cover
 the companion tools: `slinit-journalctl`, `slinit-loginctl`, `slinit-inhibit`,

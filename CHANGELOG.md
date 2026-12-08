@@ -24,6 +24,31 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+## [4.16.0] — 2026-12-08
+
+**A deeper datagram queue for `/dev/log`, no pid file read from a
+kernel API filesystem, and a converter fix.** Three changes from the
+week's upstream watch: PID 1 raises `net.unix.max_dgram_qlen` to 5540
+before `/dev/log` and the first services' sockets exist, as systemd
+does; a `pid-file` or `follow-pid` on procfs, sysfs, tracefs and the
+like is refused, as systemd now refuses such a `PIDFile=`; and
+slinit-openrc-convert keeps `command_args_background`, so a
+self-forking daemon converted with its pid file forks again. It is a
+minor rather than a patch because a setup could rely on the old queue
+length. The control protocol stays at version 7: no command, reply,
+directive or option is added. What changes for an existing setup:
+
+- On a machine slinit booted (not in a container) `net.unix.max_dgram_qlen`
+  reads 5540 rather than the kernel's 10 unless something sets it; a
+  value already that high is left alone, and a `sysctl.conf` line still
+  applies to the sockets created after it. A sender that relied on
+  blocking after ten queued datagrams blocks later.
+- A `pid-file` or `follow-pid` under `/proc`, `/sys` or another kernel
+  API filesystem fails with `on a kernel API filesystem`; one on tmpfs
+  or a disk is unchanged.
+- Converting an OpenRC script with `command_args_background` again
+  writes a different `command`; a file already converted is unchanged.
+
 ### Changed
 - **PID 1 raises `net.unix.max_dgram_qlen` to 5540** (since 4.16.0),
   systemd's value since its `af6bbedbca`, when it is lower: on a
