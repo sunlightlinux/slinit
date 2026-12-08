@@ -50,7 +50,12 @@ func TestEnsureServiceDirRefusesSymlinkBelowBase(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(victim, "newdir")); err == nil {
 		t.Error("a directory was created at the link's target")
 	}
-	// A symlink in the base itself, the system's, is still followed.
+	// A symlink in the base itself, the system's, is still followed;
+	// its directory is made 0755 as / is, whatever the umask (a
+	// group-writable one, as under umask 002, rightly refuses it).
+	if err := os.Chmod(filepath.Dir(base), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	link := filepath.Join(filepath.Dir(base), "liblink")
 	if err := os.Symlink(base, link); err != nil {
 		t.Fatal(err)

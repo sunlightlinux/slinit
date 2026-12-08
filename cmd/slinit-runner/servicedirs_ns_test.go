@@ -342,7 +342,8 @@ func TestServiceDirAdminLinkInBase(t *testing.T) {
 	if !inMountNS(t, serviceDirFixture+`
 mkdir -p /mnt/data/foo/bar /mnt/data/foo/sub
 ln -s /mnt/data/foo /mnt/lib/afoo
-ln -s /mnt/elsewhere /mnt/data/foo/link`, false) {
+ln -s /mnt/elsewhere /mnt/data/foo/link
+chmod 0755 /mnt/lib`, false) {
 		return
 	}
 	got, err := bindServiceDirs([]serviceDir{{"/mnt/lib/afoo/bar", 2}})
