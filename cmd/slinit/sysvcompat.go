@@ -139,8 +139,9 @@ func handleSysVCompat() bool {
 	}
 
 	// -f / --force: bypass the daemon and perform the shutdown directly
-	// — kill(-1), umount, sync, reboot syscall — instead of asking init
-	// to stop services one by one. Matches systemd's reboot -f (which
+	// — utmp/wtmp record, sync, reboot syscall; no service stopped, no
+	// kill(-1), no umount (see shutdown.ExecuteForce) — instead of asking
+	// init to stop services one by one. Matches systemd's reboot -f (which
 	// documents "does not contact the init system"). Without -f, we
 	// preserve the historical behaviour of sending a graceful shutdown
 	// request to the running slinit instance.
