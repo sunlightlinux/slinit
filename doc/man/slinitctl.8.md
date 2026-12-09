@@ -270,7 +270,7 @@ Their flags (**\--no-wait**, **\--pin**, **\--force**/**-f**,
     Silent on success.
 
 systemctl's **daemon-reload**, **show-environment**, **hibernate**,
-**hybrid-sleep** and **kill** [**-s** *SIG*] *service* are taken as
+**hybrid-sleep** and **kill** [**-s** *SIG* | **\--signal**=*SIG*] *service* are taken as
 **reload-all**, **getallenv-global**, **suspend disk**, **suspend hybrid**
 and **signal** *SIG* *service* (SIGTERM by default; the signal reaches
 the service's process group, systemctl's *\--kill-whom=all*, also

@@ -62,6 +62,17 @@ running instance to power off or reboot, and **1**–**5** or an
 OpenRC runlevel name asks it to start the matching *runlevel-*
 service; slinit then exits (SysV **telinit** compatibility).
 
+Run as **halt**, **poweroff** or **reboot** (a symlink to slinit; not
+as PID 1), slinit asks the running system instance for that shutdown
+and exits. **-p**/**-P** turn it into a power-off, **-r** into a
+reboot, and **-h** into a halt (not for **reboot**). **-f**/**\--force**
+does not contact the daemon: it writes the utmp/wtmp record, syncs and
+makes the system call, with no service stopped and no filesystem
+unmounted, as systemd's **reboot -f**; with it, **-n**/**\--no-sync**
+skips the sync and **-d**/**\--no-wtmp** the record.
+**-w**/**\--wtmp-only** writes the record and exits. **\--no-wall** is
+accepted, and other arguments are ignored.
+
 Service descriptions are read from one of several directories (see
 **FILES**), and only on demand: a service file is loaded the first time
 its service is referenced, and is cached until **slinitctl unload** or

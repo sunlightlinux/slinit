@@ -94,7 +94,8 @@ go test ./...
     `slinit-localectl`), `slinit-loginctl`, `slinit-coredump` /
     `slinit-coredumpctl`, `slinit-inhibit`, `slinit-detect-virt`,
     `slinit-cat`, `slinit-escape`, `slinit-delta`, `slinit-ac-power`,
-    `slinit-cgtop`
+    `slinit-cgtop`, `slinit-systemd1-env` (the session bus's
+    `systemd1` environment methods, for a user instance)
   - OpenRC shims and clones: `rc-service`, `rc-update`, `rc-status`,
     `slinit-start-stop-daemon`, `slinit-supervise-daemon`,
     `slinit-einfo`, `slinit-checkpath`, `slinit-fstabinfo`,
@@ -121,7 +122,8 @@ go test ./...
   `ls pkg/` for the live list).
 - `internal/` - `util` (path and parsing utilities), `atomicfile`
   (whole-file writes into place), `safepath` (directory resolution for
-  privileged callers), `completion` (the shell completions of the
+  privileged callers), `dirtrust` (which symlink on a service
+  directory's path PID 1 and slinit-runner follow), `completion` (the shell completions of the
   companion tools, made from their `--help`), and test helpers: `dbustest` (a private
   dbus-daemon), `iouringtest`, `nstest` (a test re-run as root of a user
   namespace), `reftree` (finds upstream source trees to check against)
@@ -129,7 +131,7 @@ go test ./...
 - `tests/functional/` - QEMU integration tests (383 cases)
 - `tests/acceptance/ssh/` - SSH-driven live-VM cases (218)
 - `tests/performance/` - performance harnesses (93 SSH + 5 QEMU harnesses + runtime microbenchmarks)
-- `tests/fuzz/` - Fuzz targets (29; 28 more beside the code)
+- `tests/fuzz/` - Fuzz targets (29; 29 more beside the code)
 - `tests/container/` - slinit as PID 1 under Docker or Podman (36 cases + soak loop)
 - `tests/k8s/` - the same image as a pod on a `kind` cluster (10 cases)
 - `tests/udev/` - the shipped udev rules under eudev (`eudev.sh`)

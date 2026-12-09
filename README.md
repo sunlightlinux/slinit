@@ -49,7 +49,7 @@ bus that desktop sessions call (`slinit-systemd1-env`).
 ## Install
 
 ```bash
-go build -o bin/ ./cmd/...         # the daemon, slinitctl and 58 companion tools, into bin/
+go build -o bin/ ./cmd/...         # the daemon, slinitctl and 59 companion tools, into bin/
 make -C lib/slinit-mlock install   # libslinit-mlock.so into /usr/lib/slinit, needed for `mlockall =`
 make -C doc/man install            # the man pages, under /usr/local/share/man
 ```
@@ -75,7 +75,7 @@ Three binaries matter most:
 | Binary | Role |
 |---|---|
 | `slinit` | The daemon — PID 1, system manager, or user manager |
-| `slinitctl` | The control CLI (around 90 verbs, aliases included) |
+| `slinitctl` | The control CLI (over 100 verbs, aliases included) |
 | `slinit-runner` | Post-fork exec wrapper; **required** by any service using LSM, seccomp or `restrict-*` (and, with `libslinit-mlock.so` from `lib/slinit-mlock`, by `mlockall`) |
 
 slinit looks for `slinit-runner` (and `slinit-inetd`) in its own
@@ -126,7 +126,7 @@ in these directories, in order:
 | Mode | Directories |
 |---|---|
 | System | `/etc/slinit.d`, `/run/slinit.d`, `/usr/local/lib/slinit.d`, `/lib/slinit.d` |
-| User | `$XDG_CONFIG_HOME/slinit.d` (or `~/.config/slinit.d`), `$XDG_RUNTIME_DIR/slinit.d`, `/etc/slinit.d/user`, `/usr/lib/slinit.d/user`, `/usr/local/lib/slinit.d/user` |
+| User | `$XDG_CONFIG_HOME/slinit.d` (when set), `~/.config/slinit.d`, `$XDG_RUNTIME_DIR/slinit.d`, `/etc/slinit.d/user`, `/usr/lib/slinit.d/user`, `/usr/local/lib/slinit.d/user` |
 
 The flags above are the common ones. [slinit(8)](doc/man/slinit.8.md)
 documents every one; [doc/configuration.md](doc/configuration.md)
@@ -160,7 +160,7 @@ not), and the runit, s6, OpenRC, finit, sysvinit, launchd and immortal
 feature sets are covered;
 [doc/features.md](doc/features.md) is the generated list of every name
 the parser and the control protocol accept — grouped by upstream where
-the provenance has been traced, which is about half of them so far.
+the provenance has been traced, which is about three in five so far.
 [doc/roadmap.md](doc/roadmap.md) tracks what is planned.
 
 ### Where each upstream shows up

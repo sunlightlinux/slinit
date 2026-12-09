@@ -163,7 +163,7 @@ Strong success criteria let you loop independently. Weak criteria
   restricted to list-valued settings.
 
 ### Key files (first places to look)
-- `pkg/service/record.go` — state machine (~5250 LOC; `ExecuteTransition`
+- `pkg/service/record.go` — state machine (~5900 LOC; `ExecuteTransition`
   is the entry point to the transition half).
 - `pkg/service/types.go` — all enum types. When adding a new state or
   flag, this is where it goes.
@@ -177,7 +177,7 @@ Strong success criteria let you loop independently. Weak criteria
 - `cmd/slinit/main.go` — PID 1 / container-mode entry point.
 - `cmd/slinit-runner/` — post-fork hardening execve wrapper (LSM, ambient
   caps, close-fds, restrict-*).
-- `cmd/slinitctl/main.go` — ~90 verbs (aliases included) + the global flags.
+- `cmd/slinitctl/main.go` — ~105 verbs (aliases included) + the global flags.
 
 ### Reference sources
 - **dinit** (C++): `../dinit/src/` — key files `service.{h,cc}`,

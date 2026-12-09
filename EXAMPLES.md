@@ -168,7 +168,7 @@ func (r *EnvFileReader) Read() (map[string]string, error) {
 
 **Problem:** the ask was one meta-command. Caching, observers, cycle
 detection, validators — nobody asked for any of it. slinit's actual
-`pkg/process/envfile.go` is under 200 lines and handles dinit's three
+`pkg/process/envfile.go` is about 200 lines and handles dinit's three
 meta-commands (`!clear`, `!unset`, `!import`) in one `switch`.
 
 **What should happen:**

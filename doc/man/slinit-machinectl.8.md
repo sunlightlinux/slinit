@@ -91,6 +91,9 @@ and shell one-liners.
 **\--version** (since 3.7.0)
 :   Print the version and exit. Recognised only as the sole argument.
 
+**-h**, **\--help**, **help**
+:   Print the usage text and exit 0.
+
 # ENVIRONMENT
 
 **SLINIT_MACHINES_DIR**

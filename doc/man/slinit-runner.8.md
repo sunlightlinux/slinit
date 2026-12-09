@@ -140,6 +140,21 @@ and **\--syscall-filter** carries **system-call-filter**).
 :   Keep *PATH* writable even when **\--protect-system**=full/strict
     would make it read-only. Repeatable.
 
+**\--service-dir**=*DEPTH*:*PATH* (since 4.15.0)
+:   One of the directories slinit made for the service
+    (**runtime-directory**, **state-directory**, **cache-directory**,
+    **logs-directory**), which **\--protect-system** leaves writable.
+    *DEPTH* counts the components of *PATH* below its base (`/var/lib`,
+    `/var/cache`, ...): those are the service's own, and the runner
+    opens each of them by descriptor without following a symlink, so a
+    link the service left there is not followed. Two links are: one on
+    the path of the base itself (`/var/run` -> `/run`), and an admin's
+    link made directly in the base for a directory that is not the
+    last component (`ln -s /data/foo /var/lib/foo` for
+    `/var/lib/foo/bar`), when only root (or slinit's own user) can
+    write the base and owns the link, as systemd follows it. slinit
+    passes the option; it is not meant to be given by hand. Repeatable.
+
 **\--inaccessible-path**=*PATH*
 :   Hide *PATH* behind an empty inaccessible mount. Repeatable.
 
