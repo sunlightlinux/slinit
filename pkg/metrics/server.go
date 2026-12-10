@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/sunlightlinux/slinit/pkg/service"
@@ -145,7 +147,7 @@ func handle(conn net.Conn, ss *service.ServiceSet, version string) error {
 		// and a half-written body with the wrong length is worse than
 		// a 500.
 		var body strings.Builder
-		if err := WriteStatus(&body, ss, version); err != nil {
+		if err := WriteStatus(&body, ss, version, peerMaySeePIDs(conn)); err != nil {
 			return respond(conn, "500 Internal Server Error", "text/plain", "status failed\n")
 		}
 		return respond(conn, "200 OK", "application/json; charset=utf-8", body.String())
@@ -155,6 +157,32 @@ func handle(conn net.Conn, ss *service.ServiceSet, version string) error {
 	default:
 		return respond(conn, "404 Not Found", "text/plain", "try /metrics or /status\n")
 	}
+}
+
+// peerMaySeePIDs is whether /status may give conn the services' PIDs:
+// only a unix peer the control socket would take, root or the
+// manager's own user. The metrics socket is 0666, for a scraper that is
+// not root, and a TCP peer may be anywhere; with /proc mounted
+// hidepid=2 a user cannot see other users' PIDs, and this endpoint
+// must not hand them out (the read-only control socket zeroes them for
+// the same reason).
+func peerMaySeePIDs(conn net.Conn) bool {
+	uc, ok := conn.(*net.UnixConn)
+	if !ok {
+		return false
+	}
+	raw, err := uc.SyscallConn()
+	if err != nil {
+		return false
+	}
+	var cred *syscall.Ucred
+	var gerr error
+	if raw.Control(func(fd uintptr) {
+		cred, gerr = syscall.GetsockoptUcred(int(fd), syscall.SOL_SOCKET, syscall.SO_PEERCRED)
+	}) != nil || gerr != nil || cred == nil {
+		return false
+	}
+	return cred.Uid == 0 || cred.Uid == uint32(os.Getuid())
 }
 
 func respond(w io.Writer, status, contentType, body string) error {

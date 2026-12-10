@@ -537,8 +537,12 @@ signal-process-only** is signalled in its main process alone, and so is
     and *skip_reason*. Absent keys are left out, never *null*. The
     services that exist are printed even when another does not, and the
     exit status is then 1. It needs at least one *service*, and is not
-    combined with **-l** (**show** prints every field), nor answered over
-    the read-only socket. The process list and log lines are text only.
+    combined with **-l** (**show** prints every field). Over the
+    read-only socket, for a user (since 4.17.0), it has only what that
+    socket gives: *name*, *description*, *state*, *slinit_state*,
+    *target*, *type*, *stop_reason* and *reason*; the other keys,
+    *skipped* among them, are left out. The process list and log lines
+    are text only.
 
     *Since:* is when the service entered its state, and how long ago:
     started, stopped, or asked to start while it is starting (since
@@ -976,9 +980,11 @@ signal-process-only** is signalled in its main process alone, and so is
     The same socket answers **\--system list**, **list \--failed**,
     **status** with no service, and **is-system-running** without
     **\--wait** for such a user (since 4.14.0): names, states and how
-    each service last stopped, no PIDs; a system manager older than
-    4.14.0 answers only the boot report there, and slinitctl says so
-    and suggests running it as root. Without **\--system** these
+    each service last stopped, no PIDs, and **list \--json** and
+    **status** *service* **\--json** from the same (since 4.17.0); a
+    system manager older than 4.14.0 answers only the boot report
+    there, and slinitctl says so and suggests running it as root.
+    Without **\--system** these
     still ask the user's own instance. **status** *service* (one or two
     services, since 4.14.0) is answered there too: a loaded service's
     state, target, how it last stopped and its description, no PID,

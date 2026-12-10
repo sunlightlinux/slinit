@@ -11,6 +11,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/sunlightlinux/slinit/pkg/control"
+	"github.com/sunlightlinux/slinit/pkg/service"
 )
 
 // jsonOpts are --json and -j, spelled as slinit-loginctl and
@@ -56,6 +57,25 @@ func parseJSONFlag(args []string) (mode string, rest []string, err error) {
 		}
 	}
 	return mode, rest, nil
+}
+
+// stripJSONFlag is args without --json/-j, as parseJSONFlag takes them
+// out, for deciding which socket a command goes to before it is parsed.
+func stripJSONFlag(args []string) ([]string, error) {
+	var rest []string
+	for i := 0; i < len(args); i++ {
+		switch a := args[i]; {
+		case a == "--json":
+			if i+1 >= len(args) {
+				return nil, usagef("--json requires an argument (pretty, short or off)")
+			}
+			i++
+		case a == "-j", strings.HasPrefix(a, "--json="):
+		default:
+			rest = append(rest, a)
+		}
+	}
+	return rest, nil
 }
 
 // writeJSON writes v as one JSON document.
@@ -138,13 +158,26 @@ func cmdStatusJSON(w io.Writer, conn net.Conn, names []string, mode string, long
 		return usagef("status --json: name the services (the overview has no JSON form)")
 	case long:
 		return usagef("status --json: -l has no JSON form; show prints every field")
-	case readOnly:
-		return usagef("status --json needs the manager's control socket, not its read-only one: run it as root")
+	}
+	gather := gatherStatus
+	if readOnly {
+		// The read-only socket's status has no type; its list does.
+		entries, err := listServiceEntries(conn)
+		if err != nil {
+			return err
+		}
+		types := map[string]service.ServiceType{}
+		for _, e := range entries {
+			types[e.Name] = e.SvcType
+		}
+		gather = func(conn net.Conn, name string) (statusView, error) {
+			return gatherStatusReadOnly(conn, name, types)
+		}
 	}
 	out := []statusView{}
 	var first error
 	for _, n := range names {
-		v, err := gatherStatus(conn, n)
+		v, err := gather(conn, n)
 		if err != nil {
 			if first == nil {
 				first = err

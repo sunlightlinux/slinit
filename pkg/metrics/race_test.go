@@ -39,7 +39,7 @@ func TestMetricsReadUnderGraphLock(t *testing.T) {
 		if err := Render(io.Discard, ss, "test"); err != nil {
 			t.Fatal(err)
 		}
-		BuildStatus(ss, "test", time.Now())
+		BuildStatus(ss, "test", time.Now(), true)
 	}
 	close(stop)
 	wg.Wait()

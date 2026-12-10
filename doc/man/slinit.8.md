@@ -500,7 +500,11 @@ long options may be written with one or two leading dashes.
     host: the metrics name every service and say when each last
     restarted, which is not information for the whole network. The
     socket is created 0666, since the scraper is not usually root, and
-    replaced if a previous instance left one behind.
+    replaced if a previous instance left one behind. So **/status**
+    gives the services' PIDs only to a peer on a unix socket that is
+    root or the manager's own user, as the control socket takes (since
+    4.17.0): with */proc* mounted *hidepid=2* a user is not meant to
+    see other users' PIDs. A peer over TCP never gets them.
 
     **/status** (since 3.0.7) serves the same state as JSON, for a
     script or a container with no **slinitctl** in it:
@@ -513,8 +517,8 @@ long options may be written with one or two leading dashes.
     returns the index page instead of what was asked for.
 
     The document carries the version, whether the boot target is up, the
-    per-state tally, and one entry per service: name, state, type, pid,
-    restart count, whether the last start failed, and how long it has
+    per-state tally, and one entry per service: name, state, type, pid
+    (for such a peer), restart count, whether the last start failed, and how long it has
     been up. `uptime_seconds` is absent rather than zero for a service
     that is not running, so a reader cannot mistake "not started" for
     "started just now". Services are sorted by name, so a diff between

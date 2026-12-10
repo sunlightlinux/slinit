@@ -49,6 +49,12 @@ case "$ct" in text/plain*) pass "Content-Type is the exposition format ($ct)" ;;
               *) fail "Content-Type is '$ct'" ;; esac
 
 scrape | grep -q "^slinit_build_info{version=" ; check $? "build info is reported"
+
+# /status over TCP names the services but gives no PID (since 4.17.0):
+# a TCP peer may be anywhere, and PIDs are for the manager's own user.
+st=$(curl -sS --max-time 5 "http://127.0.0.1:$PORT/status")
+echo "$st" | grep -q '"name": "worker"'; check $? "/status over TCP lists the worker"
+echo "$st" | grep -q '"pid"'; [ $? -ne 0 ]; check $? "/status over TCP gives no PID"
 [ "$(value slinit_boot_ready)" = "1" ]; check $? "boot_ready is 1 once the target is up"
 [ "$(value 'slinit_service_up{service="worker"}')" = "1" ]; check $? "worker reports up"
 [ "$(value 'slinit_services{state="started"}')" = "2" ]; check $? "both services counted as started"

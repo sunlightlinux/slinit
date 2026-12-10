@@ -1593,10 +1593,20 @@ func readOnlyBootSocket(command string, args []string, socketPath string, system
 		if !systemMode {
 			return "", false
 		}
+		if command != "is-system-running" {
+			// --json and -j (since 4.17.0): the JSON is made from the
+			// same replies as the text, so it asks nothing else.
+			rest, err := stripJSONFlag(args)
+			if err != nil {
+				return "", false
+			}
+			args = rest
+		}
 		if command == "status" {
 			// status NAME (since 4.14.0): find, state and description
 			// for each, three requests of the connection's eight after
 			// the handshake, so two names at most; -l needs show.
+			// --json adds one list, for the type: 1 + 1 + 2*3 = 8.
 			if len(args) > 2 {
 				return "", false
 			}
@@ -3235,7 +3245,7 @@ type statusView struct {
 	OOMLastKillReason string         `json:"oom_last_kill_reason,omitempty"`
 	ExitStatus        int            `json:"exit_status,omitempty"`
 	BundleMembers     []bundleMember `json:"bundle_members,omitempty"`
-	Skipped           bool           `json:"skipped"`
+	Skipped           *bool          `json:"skipped,omitempty"` // nil over the read-only socket: it cannot tell
 	SkipReason        string         `json:"skip_reason,omitempty"`
 
 	// For the text renderer and the extras.
@@ -3276,7 +3286,7 @@ func activeWord(state service.ServiceState, failed bool) string {
 
 // gatherStatus asks the daemon what status prints of name.
 func gatherStatus(conn net.Conn, name string) (statusView, error) {
-	var v statusView
+	v := statusView{Skipped: new(bool)}
 	handle, err := loadServiceHandle(conn, name)
 	if err != nil {
 		return v, err
@@ -3412,7 +3422,7 @@ func gatherStatus(conn net.Conn, name string) (statusView, error) {
 	if canBeSkipped(status.SvcType) &&
 		status.State == service.StateStarted &&
 		status.Flags&control.StatusFlagHasPID == 0 {
-		v.Skipped, v.SkipReason = show.value("StartSkipped") == "yes", show.value("StartSkipReason")
+		*v.Skipped, v.SkipReason = show.value("StartSkipped") == "yes", show.value("StartSkipReason")
 	}
 	return v, nil
 }
@@ -3473,7 +3483,7 @@ func printStatusText(w io.Writer, v statusView) {
 			fmt.Fprintf(w, "    - %s (%s)\n", m.Name, m.State)
 		}
 	}
-	if v.Skipped {
+	if v.Skipped != nil && *v.Skipped {
 		if v.SkipReason != "" {
 			fmt.Fprintf(w, "  Skipped: yes (%s)\n", v.SkipReason)
 		} else {
@@ -8400,35 +8410,10 @@ func loadReason(payload []byte) string {
 // systemctl status shows any user. No PID, command, file or log: those
 // stay with root.
 func cmdStatusReadOnly(conn net.Conn, name string, w io.Writer) error {
-	if err := control.WritePacket(conn, control.CmdFindService, control.EncodeServiceName(name)); err != nil {
-		return err
-	}
-	rply, payload, err := readReply(conn)
+	st, desc, err := readOnlyStatus(conn, name)
 	if err != nil {
 		return err
 	}
-	switch {
-	case rply == control.RplyNoService:
-		return fmt.Errorf("service '%s' is not loaded (a user sees the system's loaded services only)", name)
-	case rply != control.RplyServiceRecord || len(payload) < 6:
-		return fmt.Errorf("unexpected reply: %d", rply)
-	}
-	handle := binary.LittleEndian.Uint32(payload[1:5])
-	if err := control.WritePacket(conn, control.CmdServiceStatus5, control.EncodeHandle(handle)); err != nil {
-		return err
-	}
-	rply, payload, err = readReply(conn)
-	if err != nil {
-		return err
-	}
-	if rply != control.RplyServiceStatus {
-		return fmt.Errorf("unexpected reply: %d", rply)
-	}
-	st, err := control.DecodeServiceStatus5(payload)
-	if err != nil {
-		return err
-	}
-	desc, _ := fetchDescription(conn, handle)
 	fmt.Fprintf(w, "Service: %s\n", name)
 	if desc != "" {
 		fmt.Fprintf(w, "  Description: %s\n", printable(desc))
@@ -8443,4 +8428,66 @@ func cmdStatusReadOnly(conn net.Conn, name string, w io.Writer) error {
 	}
 	fmt.Fprintf(w, "  (as a user: no PID, command or log; run as root for those)\n")
 	return nil
+}
+
+// readOnlyStatus asks the read-only socket what it answers of a loaded
+// service: its v5 status and description, three requests.
+func readOnlyStatus(conn net.Conn, name string) (control.ServiceStatusInfo5, string, error) {
+	var st control.ServiceStatusInfo5
+	if err := control.WritePacket(conn, control.CmdFindService, control.EncodeServiceName(name)); err != nil {
+		return st, "", err
+	}
+	rply, payload, err := readReply(conn)
+	if err != nil {
+		return st, "", err
+	}
+	switch {
+	case rply == control.RplyNoService:
+		return st, "", fmt.Errorf("service '%s' is not loaded (a user sees the system's loaded services only)", name)
+	case rply != control.RplyServiceRecord || len(payload) < 6:
+		return st, "", fmt.Errorf("unexpected reply: %d", rply)
+	}
+	handle := binary.LittleEndian.Uint32(payload[1:5])
+	if err := control.WritePacket(conn, control.CmdServiceStatus5, control.EncodeHandle(handle)); err != nil {
+		return st, "", err
+	}
+	rply, payload, err = readReply(conn)
+	if err != nil {
+		return st, "", err
+	}
+	if rply != control.RplyServiceStatus {
+		return st, "", fmt.Errorf("unexpected reply: %d", rply)
+	}
+	if st, err = control.DecodeServiceStatus5(payload); err != nil {
+		return st, "", err
+	}
+	desc, _ := fetchDescription(conn, handle)
+	return st, desc, nil
+}
+
+// gatherStatusReadOnly is status --json's object as the read-only
+// socket answers it: what the text prints there, with the type from
+// the service list (types, by name). No PID, file, timestamps or
+// sd_notify text: those need the main socket.
+func gatherStatusReadOnly(conn net.Conn, name string, types map[string]service.ServiceType) (statusView, error) {
+	st, desc, err := readOnlyStatus(conn, name)
+	if err != nil {
+		return statusView{}, err
+	}
+	v := statusView{
+		Name:        name,
+		Description: desc,
+		State:       activeWord(st.State, control.StatusShowsFailure(st)),
+		SlinitState: strings.ToLower(formatState(st.State)),
+		Target:      formatTarget(st.TargetState),
+	}
+	if t, ok := types[name]; ok {
+		v.Type = t.String()
+	}
+	if st.State == service.StateStopped {
+		if why := stopReasonWords(st); why != "" {
+			v.Reason, v.StopReason = why, stopReasonStr(st.StopReason)
+		}
+	}
+	return v, nil
 }

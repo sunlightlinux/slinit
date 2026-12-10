@@ -48,6 +48,13 @@ func TestReadOnlyBootSocket(t *testing.T) {
 		{cmd: "status", args: []string{"a", "b", "c"}, sys: true},
 		{cmd: "status", args: []string{"-l", "boot"}, sys: true},
 		{cmd: "list", args: []string{"--bogus"}, sys: true},
+		// --json and -j (since 4.17.0), in each spelling.
+		{cmd: "list", args: []string{"--json=short"}, sys: true, want: ro, explicit: true},
+		{cmd: "list", args: []string{"--failed", "-j"}, sys: true, want: ro, explicit: true},
+		{cmd: "status", args: []string{"--json", "pretty", "a", "b"}, sys: true, want: ro, explicit: true},
+		{cmd: "status", args: []string{"-j", "a", "b", "c"}, sys: true},
+		{cmd: "status", args: []string{"--json=short", "-l", "a"}, sys: true},
+		{cmd: "status", args: []string{"--json"}, sys: true},
 		{cmd: "list", sys: true, usr: true},
 	} {
 		got, explicit := readOnlyBootSocket(c.cmd, c.args, c.sock, c.sys, c.usr)

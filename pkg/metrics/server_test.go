@@ -1,9 +1,12 @@
 package metrics
 
 import (
+	"context"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -230,5 +233,69 @@ func TestServeIdleConnectionsFreeTheirSlots(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		t.Errorf("status = %d, want 200", resp.StatusCode)
+	}
+}
+
+// /status gives a service's PID only to a peer that may see it: a unix
+// peer that is root or the manager's own user, as the control socket
+// takes. The unix socket is 0666 and a TCP peer may be anywhere, and
+// with /proc mounted hidepid=2 a user cannot see other users' PIDs.
+func TestStatusPIDsOnlyForTheManagersUser(t *testing.T) {
+	ss := testSet(t)
+	sleeper := service.NewProcessService(ss, "sleeper")
+	sleeper.SetCommand([]string{"/bin/sleep", "60"})
+	ss.AddService(sleeper)
+	ss.StartService(sleeper)
+	t.Cleanup(func() { ss.StopService(sleeper) })
+	for deadline := time.Now().Add(5 * time.Second); sleeper.PID() <= 0 && time.Now().Before(deadline); {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if sleeper.PID() <= 0 {
+		t.Fatal("sleeper did not start")
+	}
+
+	get := func(network, addr string) string {
+		t.Helper()
+		client := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{
+			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+				return (&net.Dialer{}).DialContext(ctx, network, addr)
+			},
+		}}
+		resp, err := client.Get("http://localhost/status")
+		if err != nil {
+			t.Fatalf("GET /status over %s: %v", network, err)
+		}
+		defer resp.Body.Close()
+		body, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(body)
+	}
+
+	tcp, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go Serve(tcp, ss, "test", nil)
+	t.Cleanup(func() { tcp.Close() })
+	if body := get("tcp", tcp.Addr().String()); strings.Contains(body, `"pid"`) || !strings.Contains(body, `"sleeper"`) {
+		t.Errorf("over TCP:\n%s", body)
+	}
+
+	sock := filepath.Join(t.TempDir(), "metrics.sock")
+	unixLn, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go Serve(unixLn, ss, "test", nil)
+	t.Cleanup(func() { unixLn.Close() })
+	want := fmt.Sprintf(`"pid": %d`, sleeper.PID())
+	if body := get("unix", sock); !strings.Contains(body, want) {
+		t.Errorf("over unix as the manager's own user: no %s in\n%s", want, body)
+	}
+
+	if doc := BuildStatus(ss, "test", time.Now(), false); doc.Services[0].PID != 0 {
+		t.Errorf("pids=false gave pid %d", doc.Services[0].PID)
 	}
 }

@@ -52,7 +52,7 @@ type StatusService struct {
 	Name      string `json:"name"`
 	State     string `json:"state"`
 	Type      string `json:"type"`
-	PID       int    `json:"pid,omitempty"`
+	PID       int    `json:"pid,omitempty"` // to a peer that may see it (peerMaySeePIDs)
 	Restarts  int    `json:"restarts"`
 	StartFail bool   `json:"start_failed,omitempty"`
 	// UptimeSeconds is how long the service has been STARTED, omitted
@@ -64,17 +64,18 @@ type StatusService struct {
 
 // BuildStatus reads the current state. Separated from the HTTP handler
 // so it can be tested without a socket, and so the document is one
-// function rather than scattered through response writing.
-func BuildStatus(ss *service.ServiceSet, version string, now time.Time) StatusDoc {
+// function rather than scattered through response writing. pids is
+// whether the reader may be given the services' PIDs.
+func BuildStatus(ss *service.ServiceSet, version string, now time.Time, pids bool) StatusDoc {
 	// Under the graph lock, as Render: the state machine writes the
 	// fields read here holding it.
 	var doc StatusDoc
-	ss.WithGraphLock(func() { doc = buildStatusLocked(ss, version, now) })
+	ss.WithGraphLock(func() { doc = buildStatusLocked(ss, version, now, pids) })
 	return doc
 }
 
 // buildStatusLocked is BuildStatus. Caller holds the graph lock.
-func buildStatusLocked(ss *service.ServiceSet, version string, now time.Time) StatusDoc {
+func buildStatusLocked(ss *service.ServiceSet, version string, now time.Time, pids bool) StatusDoc {
 	doc := StatusDoc{
 		Version:   version,
 		BootReady: !ss.BootReadyTime().IsZero(),
@@ -97,7 +98,7 @@ func buildStatusLocked(ss *service.ServiceSet, version string, now time.Time) St
 			Restarts:  int(rec.RestartCount()),
 			StartFail: rec.DidStartFail(),
 		}
-		if pid := svc.PID(); pid > 0 {
+		if pid := svc.PID(); pids && pid > 0 {
 			s.PID = pid
 		}
 		if svc.State() == service.StateStarted {
@@ -120,8 +121,8 @@ func buildStatusLocked(ss *service.ServiceSet, version string, now time.Time) St
 // WriteStatus renders the document as indented JSON. Indented because
 // the reader is as often a person with curl as a script with jq, and
 // jq does not care either way.
-func WriteStatus(w io.Writer, ss *service.ServiceSet, version string) error {
+func WriteStatus(w io.Writer, ss *service.ServiceSet, version string, pids bool) error {
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")
-	return enc.Encode(BuildStatus(ss, version, time.Now()))
+	return enc.Encode(BuildStatus(ss, version, time.Now(), pids))
 }

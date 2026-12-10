@@ -167,7 +167,9 @@ implementation detail.
   names follow the same rule as metric names: not removed or renamed
   within a major version, and a field keeps its type; new fields may
   appear. An optional field (`pid`, `start_failed`, `uptime_seconds`)
-  is omitted rather than zero when it does not apply.
+  is omitted rather than zero when it does not apply; `pid` is given
+  only to a unix-socket peer that is root or the manager's own user
+  (since 4.17.0).
 - The endpoint is off unless `--metrics-listen` is given. Turning it on
   is not a promise that the process serves anything else over HTTP; the
   only paths are `/metrics`, `/status` and `/`.

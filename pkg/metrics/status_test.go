@@ -22,7 +22,7 @@ func TestStatusDocumentReportsTheServices(t *testing.T) {
 	set.StartService(a)
 
 	var buf strings.Builder
-	if err := WriteStatus(&buf, set, "v9.9.9"); err != nil {
+	if err := WriteStatus(&buf, set, "v9.9.9", true); err != nil {
 		t.Fatalf("WriteStatus: %v", err)
 	}
 
@@ -61,7 +61,7 @@ func TestStatusUptimeOnlyForStartedServices(t *testing.T) {
 	set.AddService(svc)
 	set.StartService(svc)
 
-	doc := BuildStatus(set, "v1", time.Now().Add(90*time.Second))
+	doc := BuildStatus(set, "v1", time.Now().Add(90*time.Second), true)
 	if len(doc.Services) != 1 {
 		t.Fatalf("services = %d, want 1", len(doc.Services))
 	}
@@ -71,14 +71,14 @@ func TestStatusUptimeOnlyForStartedServices(t *testing.T) {
 	}
 
 	set.StopService(svc)
-	doc = BuildStatus(set, "v1", time.Now())
+	doc = BuildStatus(set, "v1", time.Now(), true)
 	if doc.Services[0].UptimeSeconds != 0 {
 		t.Errorf("a stopped service reported uptime_seconds = %d",
 			doc.Services[0].UptimeSeconds)
 	}
 	// And it must be absent from the JSON rather than present as 0.
 	var buf strings.Builder
-	if err := WriteStatus(&buf, set, "v1"); err != nil {
+	if err := WriteStatus(&buf, set, "v1", true); err != nil {
 		t.Fatalf("WriteStatus: %v", err)
 	}
 	if strings.Contains(buf.String(), "uptime_seconds") {
@@ -91,7 +91,7 @@ func TestStatusUptimeOnlyForStartedServices(t *testing.T) {
 func TestStatusOnAnEmptySet(t *testing.T) {
 	set := service.NewServiceSet(nopLogger{})
 	var buf strings.Builder
-	if err := WriteStatus(&buf, set, "v1"); err != nil {
+	if err := WriteStatus(&buf, set, "v1", true); err != nil {
 		t.Fatalf("WriteStatus: %v", err)
 	}
 	var doc StatusDoc

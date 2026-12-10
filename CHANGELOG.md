@@ -24,6 +24,32 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+### Added
+- **`list --json` and `status NAME --json` for a user** (since 4.17.0),
+  over the system manager's read-only socket, as the text forms of
+  the same commands already were (4.14.0). A script that is not root
+  read `--system list` as text, or was told to run as root. The JSON is
+  made from the replies that socket already gives, so it adds no
+  command to it: `list --json` (and `--failed`) has every key the root
+  form has except `pid`; `status --json` has *name*, *description*,
+  *state*, *slinit_state*, *target*, *type*, *stop_reason* and
+  *reason*, two services at most, as the text there. Keys the socket
+  cannot give are left out, `skipped` among them, rather than given a
+  value nobody checked. Compat: as root nothing changes.
+
+### Security
+- **`/status` on the metrics endpoint gives PIDs only to the manager's
+  own user** (since 4.17.0): a unix-socket peer that is root, or the
+  user a user instance runs as, which is who the control socket takes.
+  The socket `--metrics-listen=unix:` makes is 0666, for a scraper that
+  is not root, and a TCP peer may be anywhere, so any local user, or
+  anyone who could reach the port, read every service's PID: with
+  `/proc` mounted `hidepid=2` a user is not meant to see other users'
+  PIDs, and the read-only control socket zeroes them for that reason.
+  Compat: a scraper that is not root, or that reads over TCP, no
+  longer gets `pid`; the key was optional already (STABILITY.md), and
+  `/metrics` carries no PID.
+
 ## [4.16.0] — 2026-12-08
 
 **A deeper datagram queue for `/dev/log`, no pid file read from a

@@ -74,7 +74,7 @@ against the same PID 1 contract these cases pin.
 | 20-sighup-noop | SIGHUP is claimed but acted on by nobody |
 | 21-nginx-workload | nginx under slinit serving real HTTP through a published port, its access log visible in the container log, stopped on command |
 | 22-shutdown-haste | the four degrees of shutdown haste (plain, `now`, `--fast`, `--superfast`) against a service that ignores SIGTERM |
-| 23-metrics | the Prometheus endpoint scraped from outside the container; a service's restart counter moves after it is killed and does not reset |
+| 23-metrics | the Prometheus endpoint scraped from outside the container; a service's restart counter moves after it is killed and does not reset; `/status` over TCP gives no PIDs (since 4.17.0) |
 | 24-machine-id-variants | an empty, an `uninitialized` and a malformed `/etc/machine-id`: the container boots and survives service events; the first two do not even warn (v4.0.3 died at start, exit 111, on all three) |
 | 25-pid1-argv | slinit's own argv as PID 1: `--syslog-socket=` (empty) switches /dev/log off while the default serves it, and `-t NAME` picks the boot service (guards 67bb49c: without it the empty value was ignored) |
 | 26-pids-limit-cgroup-hidden | `--pids-limit 25` with an empty tmpfs over /sys/fs/cgroup, so slinit cannot read the limit: it boots on a small fixed thread reserve and stops cleanly (with only 0f1c71d, before 58d2b19, it died at start, exit 2) |
@@ -87,7 +87,7 @@ against the same PID 1 contract these cases pin.
 | 33-other-failure-loops | a bgprocess daemon crash-looping (boot `restart = yes`), a process with `smooth-recovery`, and a failed scripted setup step: each ends the container as a failure after the runs it is allowed (4, 4, 1) and the workload never starts after the failed setup (4.0.3 hung on the bgprocess loop after 3 runs) |
 | 34-no-wait-restart-keeps-dependency | eight `slinitctl --no-wait restart app` with app the only holder of dep: app and dep are STARTED after each (4.0.3: app waited in STARTING for a stopped dep at the first) |
 | 35-exit-action-status | `failure-action = exit` with `failure-action-exit-status = 42`, the same unset (the job's exit 3), and `success-action = exit` with status 5, beside a long-running workload: the container exits with 42, 3, 5; a job whose command does not exist exits 255, not success (4.5: exit refused as PID 1, the container ran on) |
-| 36-unprivileged-boot-time | `slinitctl boot-time` run as nobody asks over the read-only socket `/run/slinit-ro.socket` and gets the system's boot report with no PIDs; the main socket and every other command over the read-only one stay closed to it (before 4.12.0 it reached no system manager) |
+| 36-unprivileged-boot-time | `slinitctl boot-time` run as nobody asks over the read-only socket `/run/slinit-ro.socket` and gets the system's boot report with no PIDs; the main socket and every other command over the read-only one stay closed to it (before 4.12.0 it reached no system manager); `--system list --json` and `status --json` of two services answer there with no PIDs (since 4.17.0) |
 
 `soak.sh` runs the lifecycle over and over against a tree with a
 worker, an orphan generator and a SIGTERM-ignoring service. It rotates

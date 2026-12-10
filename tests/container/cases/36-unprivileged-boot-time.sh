@@ -9,7 +9,8 @@
 # PIDs; the main socket stays closed to them, and so does every other
 # command over the read-only one; --user still means the user's own
 # instance. Since 4.14.0 --system list, status (the overview) and
-# is-system-running are answered there too, without PIDs.
+# is-system-running are answered there too, without PIDs, and since
+# 4.17.0 list --json and status --json.
 
 N=slinit-ct-robt-$$
 SVC=$(new_svcdir)
@@ -74,6 +75,19 @@ out=$(asuser slinitctl --system status 2>&1)
 echo "$out" | grep -qi "running\|degraded\|starting"; check $? "--system status (overview) as nobody ($out)"
 out=$(asuser slinitctl --system is-system-running 2>/dev/null)
 [ -n "$out" ]; check $? "--system is-system-running as nobody answers ($out)"
+# Since 4.17.0: list --json and status --json of two services (the
+# read-only connection's eight requests, the handshake included).
+out=$(asuser slinitctl --system list --json=short 2>&1)
+rc=$?
+[ $rc -eq 0 ]; check $? "--system list --json as nobody exits 0 (rc $rc: $out)"
+echo "$out" | grep -q '"name":"worker","state":"active"'; check $? "list --json has the worker active ($out)"
+echo "$out" | grep -q '"pid"'; [ $? -ne 0 ]; check $? "list --json as nobody has no pid"
+out=$(asuser slinitctl --system status --json=short worker boot 2>&1)
+rc=$?
+[ $rc -eq 0 ]; check $? "--system status --json of two services as nobody exits 0 (rc $rc: $out)"
+echo "$out" | grep -q '"name":"worker".*"type":"process".*"name":"boot".*"type":"internal"'
+check $? "status --json has both, with their types ($out)"
+echo "$out" | grep -q '"pid"\|"skipped"'; [ $? -ne 0 ]; check $? "status --json as nobody has no pid and no skipped"
 # Without --system, a user's slinitctl still means the user's instance.
 asuser slinitctl list >/dev/null 2>&1
 [ $? -ne 0 ]; check $? "list without --system does not reach the system manager"
