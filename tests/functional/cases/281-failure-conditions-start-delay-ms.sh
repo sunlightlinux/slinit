@@ -107,12 +107,26 @@ wait_for_service test-rlim STARTED 10 || true
 # process can still be the runner here: under TCG, as in CI, ps showed
 # "/sbin/slinit-runner --rlimit-late=9:... -- /bin/sleep 2818" right after
 # STARTED. Wait for the exec instead of reading ps once.
+#
+# Up to 30s: on 2026-12-10 CI (shard 2, run 48499947867) failed here with
+# both limits empty, so no "/bin/sleep 2818" was seen in the 10s this
+# waited then, and the run was deleted before its console log could be
+# read; five TCG runs on admin1 found the process at the first or second
+# look. When it is not found, the FAIL line carries the service's state
+# and the processes, since only FAIL lines reach the CI log.
 _pid=
-for _i in 1 2 3 4 5 6 7 8 9 10; do
+_i=0
+while [ "$_i" -lt 30 ]; do
     _pid=$(ps -o pid,args 2>/dev/null | awk '$2 == "/bin/sleep" && $3 == "2818" {print $1; exit}')
     [ -n "$_pid" ] && break
+    _i=$((_i + 1))
     sleep 1
 done
+if [ -z "$_pid" ]; then
+    _st=$(timeout 5 slinitctl --system status5 test-rlim 2>&1 | awk '/State:|Stop-reason:|PID:/ {printf "%s %s; ", $1, $2}')
+    _ps=$(ps -o pid,stat,args 2>/dev/null | grep -E '2818|slinit-runner' | grep -v grep | tr -s ' ' | tr '\n' ';')
+    assert_eq "not found after 30s: $_st ps: $_ps" "found" "rlimit: /bin/sleep 2818 was exec'd"
+fi
 _lim=$(cat "/proc/$_pid/limits" 2>/dev/null)
 _ml=$(echo "$_lim" | awk '/^Max locked memory/ {print $4, $5}')
 _as=$(echo "$_lim" | awk '/^Max address space/ {print $4, $5}')
