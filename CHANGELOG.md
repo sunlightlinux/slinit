@@ -24,6 +24,24 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+## [4.17.0] — 2026-12-10
+
+**JSON for a user, and no PIDs from `/status` for anyone else.** A
+user who is not root gets `slinitctl --system list --json` and
+`status NAME --json` over the read-only socket, as the text forms
+already were, with what that socket gives and no PID; and the
+metrics endpoint's `/status` gives PIDs only to root or the manager's
+own user over a unix socket, the peers the control socket takes. It is
+a minor because `list --json` and `status --json` reach a user who was
+refused before. The control protocol stays at version 7: no command,
+reply, directive or option is added, and the read-only socket answers
+the same closed list. What changes for an existing setup:
+
+- A scraper of `/status` that is not root, or that reads over TCP, no
+  longer gets `pid`; `/metrics` is unchanged.
+- `slinitctl --system list --json` and `status --json` run by a user
+  print JSON where they printed a refusal; as root nothing changes.
+
 ### Added
 - **`list --json` and `status NAME --json` for a user** (since 4.17.0),
   over the system manager's read-only socket, as the text forms of
