@@ -39,6 +39,7 @@ func SystemdProperties(props []string) ([]string, []SystemdWarning, error) {
 			return nil, nil, nil, err
 		}
 		warns = dropImpliedSlice(cfg, warns)
+		warns = dropFilterSlice(cfg, warns)
 		var b bytes.Buffer
 		EmitSlinitFile(&b, cfg)
 		set := map[string]bool{}

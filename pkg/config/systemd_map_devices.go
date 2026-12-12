@@ -121,7 +121,8 @@ func mapSocketBind(cfg *SystemdConfig, key, val string) []SystemdWarning {
 }
 
 // finishDeviceFilter gives a unit with a device or IP filter a cgroup
-// of its own.
+// of its own: the slice systemd puts the unit in, as cgroupSlice does
+// for the resource settings (app.slice for a user instance).
 func finishDeviceFilter(cfg *SystemdConfig) []SystemdWarning {
 	any := false
 	for _, k := range []string{"device-allow", "ip-address-allow", "ip-address-deny", "socket-bind-allow", "socket-bind-deny"} {
@@ -141,9 +142,40 @@ func finishDeviceFilter(cfg *SystemdConfig) []SystemdWarning {
 	if _, ok := cfg.hasMapped("cgroup"); ok {
 		return nil
 	}
-	cfg.setMapped("slice", "system.slice")
-	return []SystemdWarning{{"NOTE", "slice = system.slice: the device, IP and bind filters go on a cgroup of the " +
-		"service's own, which systemd gives every service under system.slice"}}
+	slice := "system.slice"
+	if cfg.scope.IsUser() {
+		slice = "app.slice"
+	}
+	cfg.setMapped("slice", slice)
+	cfg.filterSlice = slice
+	return []SystemdWarning{{"NOTE", filterSliceNote(slice)}}
+}
+
+func filterSliceNote(slice string) string {
+	return "slice = " + slice + ": the device, IP and bind filters go on a cgroup of the " +
+		"service's own, which systemd gives every service under " + slice
+}
+
+// dropFilterSlice is dropImpliedSlice for the slice finishDeviceFilter
+// added: properties mapped on their own make no unit, and the cgroup is
+// the caller's. Left among the lines it followed, and so replaced,
+// slinitctl run's own --slice.
+func dropFilterSlice(cfg *SystemdConfig, warns []SystemdWarning) []SystemdWarning {
+	if cfg.filterSlice == "" {
+		return warns
+	}
+	slice := cfg.filterSlice
+	cfg.filterSlice = ""
+	cfg.dropMapped("slice")
+	out := warns[:0]
+	for _, w := range warns {
+		if w.Level == "NOTE" && w.Msg == filterSliceNote(slice) {
+			w = SystemdWarning{"WARN", "device, IP and bind filters are attached to a cgroup of the service's own: " +
+				"they need slice= or cgroup= (systemd gives every service one), and the service does not load without"}
+		}
+		out = append(out, w)
+	}
+	return out
 }
 
 // mapWantsMountsFor: WantsMountsFor=, the weak RequiresMountsFor=:

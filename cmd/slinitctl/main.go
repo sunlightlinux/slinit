@@ -4275,11 +4275,21 @@ func runProperties(properties []string, haveSlice bool, w io.Writer) ([]string, 
 	return append(native, lines...), nil
 }
 
-// hasCgroupLine reports a cgroup-* setting among run's properties.
+// hasCgroupLine reports a setting among run's properties that needs a
+// cgroup of the service's own: a cgroup-* setting, or a device, IP or
+// bind filter, which is attached to it (a service with one and no slice
+// or cgroup does not load).
 func hasCgroupLine(props []string) bool {
 	for _, p := range props {
-		k, _, _ := strings.Cut(p, "=")
-		if strings.HasPrefix(strings.TrimSpace(k), "cgroup-") {
+		k, v, _ := strings.Cut(p, "=")
+		k, v = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(k), "+")), strings.TrimSpace(v)
+		switch {
+		case strings.HasPrefix(k, "cgroup-"):
+			return true
+		case k == "device-allow", k == "ip-address-allow", k == "ip-address-deny",
+			k == "socket-bind-allow", k == "socket-bind-deny":
+			return true
+		case k == "device-policy" && v != "auto":
 			return true
 		}
 	}

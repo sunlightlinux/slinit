@@ -182,6 +182,11 @@ type SystemdConfig struct {
 	// res holds the systemd state of the resource-control directives that
 	// share slinit settings (systemd_map_resources.go).
 	res *sdResState
+	// filterSlice is the slice finishDeviceFilter added for a device,
+	// IP or bind filter, "" when it added none. It is not marked as the
+	// slice for resource settings is (res.sliceImplied, a delegation
+	// that may be skipped), and never was.
+	filterSlice string
 
 	// state is the per-unit state of the other mapping files, read by
 	// their finishers (sdState, registerFinisher).

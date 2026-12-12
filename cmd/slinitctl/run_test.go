@@ -214,3 +214,28 @@ func TestRunPropertiesUnknownAndSlice(t *testing.T) {
 		t.Error("a cgroup line found where there is none")
 	}
 }
+
+// A filter property (IPAddressDeny=, DevicePolicy=) needs a cgroup of
+// the service's own. The converter's own "slice = system.slice" came
+// back among the property lines, which buildRunBody writes after
+// --slice: the slice the operator asked for was replaced. Now the
+// lines carry no slice, and run gives the service system.slice only
+// when no --slice was given, as for a cgroup limit.
+func TestRunFilterPropertyKeepsOperatorSlice(t *testing.T) {
+	for _, p := range []string{"IPAddressDeny=any", "DevicePolicy=closed", "SocketBindDeny=any"} {
+		props, err := runProperties([]string{p}, true, io.Discard)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body := buildRunBody("process", "", []string{"/bin/true"}, "mine.slice", "", "", "", props)
+		if n := strings.Count(body, "slice ="); n != 1 || !strings.Contains(body, "slice = mine.slice\n") {
+			t.Errorf("%s with --slice mine.slice:\n%s", p, body)
+		}
+		if !hasCgroupLine(props) {
+			t.Errorf("%s: run would give the service no slice of its own: %q", p, props)
+		}
+	}
+	if hasCgroupLine([]string{"device-policy = auto"}) {
+		t.Error("device-policy = auto alone attaches no filter and needs no slice")
+	}
+}

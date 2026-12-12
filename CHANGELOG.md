@@ -413,6 +413,18 @@ in full under Security or Fixed):
   /dev/kmsg are the message's dictionary, which `dev_printk()` attaches
   to it, not log text; slinit stored each as a kernel message of its
   own. They are now skipped.
+- **A device, IP or bind filter replaced `slinitctl run`'s `--slice`,
+  and put a user unit in `system.slice`.** A unit with `IPAddressDeny=`,
+  `DeviceAllow=`, `SocketBindDeny=` and the like, and no `Slice=`, is
+  given a slice for the cgroup the filter is attached to. It was always
+  `system.slice`, also in a user instance, where the resource settings
+  get `app.slice`; now it is `app.slice` there. And for
+  `slinitctl run -p IPAddressDeny=any --slice mine.slice` that
+  `slice = system.slice` line came back among the property's own and
+  was written after the operator's, replacing it. The properties now
+  carry no slice: `run` uses `--slice`, or `system.slice` without one,
+  as for a cgroup limit (also for slinit's own `ip-address-deny` and
+  the like, which without a slice did not load).
 - **`slinitctl list-timers` showed no NEXT for a `start-on-active-sec`
   timer and no LAST for any monotonic timer.** The time such a timer
   was armed, and the last start the monotonic timers made, are known
