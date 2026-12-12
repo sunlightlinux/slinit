@@ -392,6 +392,16 @@ in full under Security or Fixed):
   /dev/kmsg are the message's dictionary, which `dev_printk()` attaches
   to it, not log text; slinit stored each as a kernel message of its
   own. They are now skipped.
+- **Stopping a paused service with `kill-mode = process` or `mixed`
+  continued its main process only.** `slinitctl pause` stops the whole
+  process group, and the stop's SIGCONT followed the stop signal to the
+  main process alone. Under `kill-mode = process` the group's other
+  processes, which that mode leaves running, were left stopped: the
+  kernel sent the orphaned group SIGHUP and a helper meant to outlive
+  the service died with it (with `new-session` it stayed stopped for
+  good). Under `mixed` a main process that ends its own children could
+  get no answer from them and the stop ran to `stop-timeout`. The stop
+  now continues what the pause stopped.
 - **The converter's notes on `StandardOutput=`/`StandardError=` set to
   `journal+console`, `syslog+console`, `kmsg` or `kmsg+console` said the
   output had no slinit destination,** though a process service's output

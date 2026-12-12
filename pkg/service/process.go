@@ -2692,13 +2692,18 @@ func (s *ProcessService) sendHangupLocked(sig syscall.Signal) {
 // = 0 nothing would; a stop-command cannot get an answer from it either.
 // systemd continues every process it sends a stop signal to for the same
 // reason (kill_and_sigcont). The pending signal is delivered as the
-// process wakes. Called with queueMu held.
+// process wakes. The SIGCONT goes to what pause stopped — the process
+// group unless signal-process-only — whatever the kill mode: kill-mode =
+// process and mixed narrow the stop signal to the main process, not the
+// undoing of slinit's own SIGSTOP, and a group member left stopped can
+// neither outlive the service (process) nor answer the main process
+// that ends it (mixed). Called with queueMu held.
 func (s *ProcessService) resumeForStop() {
 	if !s.paused {
 		return
 	}
 	s.paused = false
-	if err := s.signalMain(syscall.SIGCONT, s.signalsMainOnly()); err != nil &&
+	if err := s.signalMain(syscall.SIGCONT, s.Flags.SignalProcessOnly); err != nil &&
 		!errors.Is(err, syscall.ESRCH) {
 		s.services.logger.Error("Service '%s': SIGCONT on stop failed: %v", s.serviceName, err)
 	}
