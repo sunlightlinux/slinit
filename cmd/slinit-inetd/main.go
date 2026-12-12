@@ -33,6 +33,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -52,6 +53,15 @@ const listenFDsStart = 3
 // LISTEN_PID is the pid of the process reading them, and only the
 // child knows its pid; os/exec has no hook between fork and exec.
 const listenPIDExecArg = "--exec-with-listen-pid"
+
+// procSelfExe is how the helper runs itself again for listenPIDExecArg;
+// a variable so tests can take /proc away.
+var procSelfExe = "/proc/self/exe"
+
+// selfPath is the helper's own path, resolved once at start, for when
+// procSelfExe cannot be executed: a service with root-directory, or a
+// chroot or sandbox, has no /proc. Empty when it could not be resolved.
+var selfPath string
 
 // fdsMode says where a connection goes in the instance.
 type fdsMode string
@@ -83,6 +93,7 @@ func main() {
 	if len(os.Args) > 3 && os.Args[1] == listenPIDExecArg {
 		execWithListenPID(os.Args[2], os.Args[3:])
 	}
+	selfPath = resolveSelf(os.Executable, os.Args[0], exec.LookPath)
 	maxConc := flag.Int("max-concurrent", 64,
 		"maximum simultaneous connection handlers; further connections wait")
 	maxPerSource := flag.Int("max-per-source", 0,
@@ -350,8 +361,7 @@ func handle(conn net.Conn, h handler) error {
 		return err
 	}
 
-	cmd := exec.Command(argv[0], argv[1:]...)
-	cmd.Env = childEnv(os.Environ())
+	var cmd *exec.Cmd
 	if h.mode == fdsListen {
 		// The program is looked up here, as exec.Command does, so a
 		// missing one is reported as before; the child only execs it.
@@ -361,17 +371,28 @@ func handle(conn net.Conn, h handler) error {
 			conn.Close()
 			return fmt.Errorf("starting %s: %w", argv[0], err)
 		}
-		cmd = exec.Command("/proc/self/exe", append([]string{listenPIDExecArg, path}, argv...)...)
-		cmd.Env = append(childEnv(os.Environ()), "LISTEN_FDS=1", "LISTEN_FDNAMES="+h.fdname)
-		cmd.ExtraFiles = []*os.File{f} // fd 3
-		// The instance's stdio is the service's, as systemd gives an
-		// Accept=yes instance whose streams are not socket. Never the
-		// connection: an exec failure in the child is written to its
-		// stderr, which must not reach the remote peer.
-		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-	} else {
-		cmd.Stdin, cmd.Stdout, cmd.Stderr = f, f, f
+		cmd, err = startViaSelf(func(self string) *exec.Cmd {
+			c := exec.Command(self, append([]string{listenPIDExecArg, path}, argv...)...)
+			c.Env = append(childEnv(os.Environ()), "LISTEN_FDS=1", "LISTEN_FDNAMES="+h.fdname)
+			c.ExtraFiles = []*os.File{f} // fd 3
+			// The instance's stdio is the service's, as systemd gives
+			// an Accept=yes instance whose streams are not socket.
+			// Never the connection: an exec failure in the child is
+			// written to its stderr, which must not reach the peer.
+			c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stdout, os.Stderr
+			return c
+		})
+		// Our copies of the connection go now, as below.
+		f.Close()
+		conn.Close()
+		if err != nil {
+			return fmt.Errorf("starting %s: %w", argv[0], err)
+		}
+		return cmd.Wait()
 	}
+	cmd = exec.Command(argv[0], argv[1:]...)
+	cmd.Env = childEnv(os.Environ())
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = f, f, f
 	err = cmd.Start()
 	// The child gets the socket on its descriptors; both copies
 	// here are ours and go as soon as the child holds its own (classic
@@ -385,6 +406,49 @@ func handle(conn net.Conn, h handler) error {
 		return fmt.Errorf("starting %s: %w", argv[0], err)
 	}
 	return cmd.Wait()
+}
+
+// startViaSelf starts the command mk builds around the helper's own
+// binary: procSelfExe, or, when that cannot be executed, selfPath. The
+// error names the helper and each path tried.
+func startViaSelf(mk func(self string) *exec.Cmd) (*exec.Cmd, error) {
+	cmd := mk(procSelfExe)
+	err := cmd.Start()
+	if err == nil {
+		return cmd, nil
+	}
+	if selfPath == "" || selfPath == procSelfExe {
+		return nil, fmt.Errorf("slinit-inetd cannot run itself again to set LISTEN_PID "+
+			"(%s: %v; its own path is not known)", procSelfExe, err)
+	}
+	cmd = mk(selfPath)
+	if err2 := cmd.Start(); err2 != nil {
+		return nil, fmt.Errorf("slinit-inetd cannot run itself again to set LISTEN_PID "+
+			"(%s: %v; %s: %w)", procSelfExe, err, selfPath, err2)
+	}
+	return cmd, nil
+}
+
+// resolveSelf finds the helper's own binary without /proc being needed
+// later: executable (os.Executable, which reads /proc/self/exe now, at
+// start), else arg0 made absolute, or looked up in PATH when it has no
+// slash. "" when none of these works.
+func resolveSelf(executable func() (string, error), arg0 string, lookPath func(string) (string, error)) string {
+	if p, err := executable(); err == nil && filepath.IsAbs(p) {
+		return p
+	}
+	if !strings.Contains(arg0, "/") {
+		if p, err := lookPath(arg0); err == nil {
+			arg0 = p
+		} else {
+			return ""
+		}
+	}
+	p, err := filepath.Abs(arg0)
+	if err != nil {
+		return ""
+	}
+	return p
 }
 
 // execWithListenPID is the child's side of --fds=listen-fds:

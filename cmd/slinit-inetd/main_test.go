@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -661,6 +662,106 @@ func TestBadFDsMode(t *testing.T) {
 		}
 		if !strings.Contains(string(out), "--fds must be stdio or listen-fds") {
 			t.Errorf("--fds=%s: the error does not say what --fds takes: %q", mode, out)
+		}
+	}
+}
+
+// tcpPair returns both ends of a loopback TCP connection: the server's,
+// as accept returns it to handle, and the peer's.
+func tcpPair(t *testing.T) (server, peer net.Conn) {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Skipf("no loopback tcp: %v", err)
+	}
+	defer ln.Close()
+	peer, err = net.Dial("tcp", ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	server, err = ln.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { peer.Close(); server.Close() })
+	peer.SetReadDeadline(time.Now().Add(10 * time.Second))
+	return server, peer
+}
+
+// withSelf points the re-exec at proc and the fallback at self for the
+// test.
+func withSelf(t *testing.T, proc, self string) {
+	t.Helper()
+	oldProc, oldSelf := procSelfExe, selfPath
+	procSelfExe, selfPath = proc, self
+	t.Cleanup(func() { procSelfExe, selfPath = oldProc, oldSelf })
+}
+
+// TestListenFDsWithoutProc: under --fds=listen-fds the instance runs
+// the helper again to set LISTEN_PID. That went through /proc/self/exe
+// only, so with no /proc (a chroot, a root-directory, a sandbox) every
+// connection failed, and the error named the program. The helper's own
+// path, resolved at start, is the fallback.
+func TestListenFDsWithoutProc(t *testing.T) {
+	withSelf(t, filepath.Join(t.TempDir(), "no-proc", "self", "exe"), buildHelper(t))
+	server, peer := tcpPair(t)
+	h := handler{argv: []string{"/bin/sh", "-c", `[ "$LISTEN_PID" = "$$" ] && p=pid-ok; echo "$LISTEN_FDS $LISTEN_FDNAMES $p" >&3`},
+		mode: fdsListen, fdname: defaultFDName, quiet: true}
+	if err := handle(server, h); err != nil {
+		t.Fatalf("handle: %v", err)
+	}
+	got, err := io.ReadAll(peer)
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if string(got) != "1 connection pid-ok\n" {
+		t.Errorf("fd 3 said %q, want %q", got, "1 connection pid-ok\n")
+	}
+}
+
+// TestListenFDsNamesTheHelperWhenItCannotRunItself: when neither way
+// back to the helper works, the error says so, naming the helper and
+// both paths tried, rather than reading as if the program were missing.
+func TestListenFDsNamesTheHelperWhenItCannotRunItself(t *testing.T) {
+	dir := t.TempDir()
+	proc := filepath.Join(dir, "no-proc", "self", "exe")
+	for _, self := range []string{"", filepath.Join(dir, "gone", "slinit-inetd")} {
+		withSelf(t, proc, self)
+		server, peer := tcpPair(t)
+		err := handle(server, handler{argv: []string{"/bin/true"}, mode: fdsListen, fdname: defaultFDName, quiet: true})
+		if err == nil {
+			t.Fatalf("self %q: handle succeeded with no way to run the helper", self)
+		}
+		for _, want := range []string{"slinit-inetd", proc, self} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("self %q: the error does not name %q: %v", self, want, err)
+			}
+		}
+		if got, _ := io.ReadAll(peer); len(got) != 0 {
+			t.Errorf("self %q: the peer was sent %q", self, got)
+		}
+	}
+}
+
+func TestResolveSelf(t *testing.T) {
+	fail := func() (string, error) { return "", errors.New("no /proc") }
+	noPath := func(string) (string, error) { return "", errors.New("not found") }
+	cwd, _ := os.Getwd()
+	for _, tc := range []struct {
+		name       string
+		executable func() (string, error)
+		arg0       string
+		lookPath   func(string) (string, error)
+		want       string
+	}{
+		{"executable", func() (string, error) { return "/usr/sbin/slinit-inetd", nil }, "x", noPath, "/usr/sbin/slinit-inetd"},
+		{"absolute argv0", fail, "/sbin/slinit-inetd", noPath, "/sbin/slinit-inetd"},
+		{"relative argv0", fail, "./bin/slinit-inetd", noPath, filepath.Join(cwd, "bin/slinit-inetd")},
+		{"argv0 on PATH", fail, "slinit-inetd", func(string) (string, error) { return "/usr/bin/slinit-inetd", nil }, "/usr/bin/slinit-inetd"},
+		{"nothing", fail, "slinit-inetd", noPath, ""},
+	} {
+		if got := resolveSelf(tc.executable, tc.arg0, tc.lookPath); got != tc.want {
+			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
 		}
 	}
 }

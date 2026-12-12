@@ -91,7 +91,8 @@ path.
     connection on the standard streams instead, and passes no
     **LISTEN_FDS**, when one of them is **socket**: that is *stdio*.
     To set **LISTEN_PID**
-    the instance first runs the helper again (*/proc/self/exe*), which
+    the instance first runs the helper again (*/proc/self/exe*, or,
+    without */proc*, the helper's own path as found at start), which
     sets it to its own PID and execs *PROGRAM*, keeping that PID.
     **socket-accept-fds** in **slinit-service**(5) sets it for a
     service.
