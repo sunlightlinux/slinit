@@ -203,3 +203,122 @@ func TestApplyProcessAttrsListsOtherRunningServicesDirs(t *testing.T) {
 		t.Error("a stopped service keeps what its directories were")
 	}
 }
+
+// A dynamic-user service stopped, its directory closed and its UID
+// back in the pool; then dynamic-user is turned off (a reload while it
+// is stopped) and it starts again, or a service that is not
+// dynamic-user and names the same directory starts. The start opened
+// the directory with every file in it still the released UID's, which
+// the pool gives to the next dynamic-user service. The start is now
+// told the pool's range and takes the files over. While a
+// dynamic-user service that names the directory runs, its files are
+// left to it.
+func TestStaticStartTakesOverWhatADynamicServiceLeft(t *testing.T) {
+	if !inRootUserNS(t) {
+		return
+	}
+	const runAs = 65534
+	base := t.TempDir()
+	d := process.ServiceDir{Path: filepath.Join(base, "x"), Base: base, Mode: 0o755, Kind: "state"}
+	secret := filepath.Join(d.Path, "secret")
+	set, _ := newTestSet()
+
+	// The same service, dynamic-user turned off while it is stopped.
+	x, xUID := dirService(t, set, "x", true, 0, d)
+	fileOf(t, secret, xUID)
+	set.StopService(x)
+	if set.UIDPool().InUse(xUID) {
+		t.Fatalf("fixture: UID %d not released at stop", xUID)
+	}
+	if u, m := modeOwner(t, d.Path); u != 0 || m != 0o700 {
+		t.Fatalf("fixture: directory %d %v after the stop; want closed", u, m)
+	}
+	x.Record().SetDynamicUser(false)
+	set.StartService(x)
+	startDirsAs(t, set, x, runAs)
+	if u := uidOf(t, secret); u != runAs {
+		t.Errorf("after a start with dynamic-user off the secret is UID %d's (the pool's, released: %v); want the service's, %d",
+			u, !set.UIDPool().InUse(u), runAs)
+	}
+	if u, m := modeOwner(t, d.Path); u != runAs || m != 0o755 {
+		t.Errorf("directory %d %v; want %d 0755", u, m, runAs)
+	}
+	set.StopService(x)
+
+	// Another service, not dynamic-user (a root one: its start leaves
+	// the directory's owner as it is), naming a directory a running
+	// dynamic-user service owns: nothing in it changes hands.
+	d2 := process.ServiceDir{Path: filepath.Join(base, "y"), Base: base, Mode: 0o755, Kind: "state"}
+	secret = filepath.Join(d2.Path, "secret")
+	dyn, dynUID := dirService(t, set, "dyn", true, 0, d2)
+	fileOf(t, secret, dynUID)
+	static, _ := dirService(t, set, "static", false, 0, d2)
+	if u := uidOf(t, secret); u != dynUID {
+		t.Errorf("a running dynamic-user service's file passed to UID %d at the start of a service sharing its directory", u)
+	}
+	// The dynamic one stops while the other runs: the directory
+	// cannot be closed and its UID stays reserved for it. The files
+	// are still its own, and a later start of the other service,
+	// both stopped by then, leaves them to it.
+	set.StopService(dyn)
+	if !set.UIDPool().InUse(dynUID) {
+		t.Fatalf("fixture: UID %d released while a running service names its directory", dynUID)
+	}
+	set.StopService(static)
+	set.StartService(static)
+	startDirsAs(t, set, static, 0)
+	if u := uidOf(t, secret); u != dynUID {
+		t.Errorf("the file of a stopped service whose UID %d stays reserved passed to UID %d", dynUID, u)
+	}
+	// Its next stop, with nobody else on the directory, closes it and
+	// releases the UID; the next static start takes over.
+	set.StopService(static)
+	set.StartService(dyn)
+	if got := startDirsAs(t, set, dyn, 0); got != dynUID {
+		t.Fatalf("fixture: dyn restarted as %d; want its reserved %d", got, dynUID)
+	}
+	set.StopService(dyn)
+	if set.UIDPool().InUse(dynUID) {
+		t.Fatalf("fixture: UID %d not released once its directory closed", dynUID)
+	}
+	set.StartService(static)
+	startDirsAs(t, set, static, 0)
+	if u := uidOf(t, secret); u != 0 {
+		t.Errorf("with the dynamic-user service stopped and its UID released the secret is UID %d's after the static start; want root's", u)
+	}
+	if u, m := modeOwner(t, d2.Path); u != 0 || m != 0o755 {
+		t.Errorf("directory %d %v; want 0 0755", u, m)
+	}
+}
+
+// The pool's range goes with every start that has directories, and
+// with no other: process.EnsureServiceDirs looks into nothing without
+// it.
+func TestApplyProcessAttrsPoolRangeForStaticStarts(t *testing.T) {
+	base := t.TempDir()
+	set, _ := newTestSet()
+	withDirs, _ := dirService(t, set, "a", false, 0, process.ServiceDir{Path: filepath.Join(base, "a"), Base: base, Mode: 0o755, Kind: "state"})
+	none := NewInternalService(set, "none")
+	set.AddService(none)
+	min, max := set.UIDPool().Range()
+	var p process.ExecParams
+	withDirs.Record().ApplyProcessAttrs(&p)
+	if p.DynamicUser || p.DynamicUIDMin != min || p.DynamicUIDMax != max {
+		t.Errorf("static service with directories: DynamicUser %v, range %d..%d; want false, %d..%d",
+			p.DynamicUser, p.DynamicUIDMin, p.DynamicUIDMax, min, max)
+	}
+	p = process.ExecParams{}
+	none.Record().ApplyProcessAttrs(&p)
+	if p.DynamicUIDMin != 0 || p.DynamicUIDMax != 0 {
+		t.Errorf("service without directories carries the range %d..%d", p.DynamicUIDMin, p.DynamicUIDMax)
+	}
+	// A dynamic-user service that holds no UID is not a static one:
+	// no range, so nothing of its tree can pass to its static user.
+	withDirs.Record().SetDynamicUser(true)
+	p = process.ExecParams{}
+	withDirs.Record().ApplyProcessAttrs(&p)
+	if p.DynamicUser || p.DynamicUIDMin != 0 || p.DynamicUIDMax != 0 {
+		t.Errorf("dynamic-user service without a UID: DynamicUser %v, range %d..%d; want false and none",
+			p.DynamicUser, p.DynamicUIDMin, p.DynamicUIDMax)
+	}
+}
