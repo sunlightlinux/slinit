@@ -25,15 +25,21 @@ func (m *manager) callerSession(sender dbus.Sender, name string) (SessionRecord,
 }
 
 // callerUser is the user of the caller's session, as systemd's
-// get_sender_user takes the owner of the caller's cgroup: a process in no
-// session has none.
+// get_sender_user takes the owner of the caller's cgroup. A caller in no
+// session — a lingering user's service manager, which systemd still
+// finds by its user slice — is the user the bus daemon says it runs as,
+// if that user is logged in or lingers, as GetUserByPID(0) falls back to
+// the caller's uid. That is the caller's own uid, so nothing resolves to
+// a user the caller could not have named itself.
 func (m *manager) callerUser(sender dbus.Sender) (uint32, *dbus.Error) {
-	rec, ok := m.callerSession(sender, "self")
-	if !ok || !fileExists(userFile(rec.UserID)) {
-		return 0, dbus.NewError("org.freedesktop.login1.NoUserForPID",
-			[]any{"Caller does not belong to any logged in or lingering user"})
+	if rec, ok := m.callerSession(sender, "self"); ok && fileExists(userFile(rec.UserID)) {
+		return rec.UserID, nil
 	}
-	return rec.UserID, nil
+	if uid, err := senderUID(m, sender); err == nil && fileExists(userFile(uid)) {
+		return uid, nil
+	}
+	return 0, dbus.NewError("org.freedesktop.login1.NoUserForPID",
+		[]any{"Caller does not belong to any logged in or lingering user"})
 }
 
 // callerSeat is the seat of the caller's session ("self") or of the

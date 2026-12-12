@@ -224,3 +224,31 @@ func TestSelfLingerByUIDInvalid(t *testing.T) {
 		t.Error("a caller in no session lingered someone")
 	}
 }
+
+// A process in no session but of a user who is logged in elsewhere or
+// lingers (a lingering user's service manager, which systemd finds by
+// its cgroup) is that user's, by the uid the bus daemon vouches for, as
+// GetUserByPID(0) falls back to the caller's uid. A user with no record
+// is still nobody's.
+func TestUserSelfFallsBackToTheCallersUID(t *testing.T) {
+	m := aliasWorld(t)
+	fakeBus(t, map[dbus.Sender]uint32{alice: 1000, bob: 1001, root: 0, ":1.mgr": 1002})
+	if uid, err := m.callerUser(":1.mgr"); err != nil || uid != 1002 {
+		t.Errorf("user/self for uid 1002's manager, in no session: %d, %v; want 1002", uid, err)
+	}
+	if _, err := m.callerUser(bob); err == nil || err.Name != "org.freedesktop.login1.NoUserForPID" {
+		t.Errorf("user/self for bob, in no session and no user record: %v, want NoUserForPID", err)
+	}
+	if _, err := m.callerUser(ghost); err == nil {
+		t.Error("user/self for a caller the bus does not know resolved")
+	}
+	// A session still wins over the caller's uid: root inside alice's
+	// session is alice's, as systemd takes the session's owner.
+	m.callerSessionFn = func(s dbus.Sender, _ string) (SessionRecord, bool) {
+		var rec SessionRecord
+		return rec, s == root && readJSON(sessionFile("c1"), &rec)
+	}
+	if uid, err := m.callerUser(root); err != nil || uid != 1000 {
+		t.Errorf("user/self for root in alice's session: %d, %v; want 1000", uid, err)
+	}
+}

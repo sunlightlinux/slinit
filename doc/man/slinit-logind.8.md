@@ -1276,12 +1276,14 @@ session, and *seat/self* and *seat/auto* for the seat of the session
 *self* or *auto* names, as in systemd, whose **loginctl user-status**
 without an argument reads *user/self*. Each resolves on every call,
 answers the methods and properties of the object it stands for, with
-that object's checks, and emits no signals. A caller in no session gets
-*NoUserForPID* or *NoSessionForPID*, one whose session has no seat
-*NoSuchSeat*. *GetUser* with *UID_INVALID* (4294967295) returns the
-caller's user the same way. A process of a lingering user's service
-manager is in no session, so it has no *user/self* here, where systemd
-finds its user by its cgroup.
+that object's checks, and emits no signals. For a caller in no session
+*user/self* is the user the bus daemon says it runs as, if that user is
+logged in or lingers — a lingering user's service manager, which
+systemd finds by its cgroup — as *GetUserByPID(0)* falls back to the
+caller's uid; otherwise *NoUserForPID*. *seat/self* and *seat/auto*
+answer such a caller *NoSessionForPID*, and one whose session has no
+seat *NoSuchSeat*. *GetUser* and *SetUserLinger* with *UID_INVALID*
+(4294967295) take the caller's user the same way as *user/self*.
 
 The daemon answers *Introspect* on the manager path. That is not
 optional politeness: the XFCE session, gvfs and the portals probe it

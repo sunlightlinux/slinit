@@ -34,7 +34,9 @@ verified with `git tag -v`.
   properties and checks, as `session/self` and `session/auto` already
   did. `GetUser(4294967295)` (UID_INVALID) returns the caller's user,
   and so does `SetUserLinger`'s: systemd's `loginctl enable-linger`
-  with no user named sends it, and was refused *NoSuchUser*.
+  with no user named sends it, and was refused *NoSuchUser*. A caller
+  in no session, such as a lingering user's service manager, is the
+  user it runs as, when that user is logged in or lingers.
 
 ### Fixed
 - **slinit-logind: a kill call with no such signal answered success.**
