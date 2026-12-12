@@ -977,7 +977,27 @@ func parseArgs(args []string) (options, error) {
 		opts.matches = m
 	}
 	opts.matches = addFacilityMatches(opts.matches, opts.facility)
+	units := journal.QueryFilter{Units: wireUnits(opts)}
+	if err := units.CompileUnits(); err != nil {
+		return opts, fmt.Errorf("-u: %w", err)
+	}
 	return opts, nil
+}
+
+// wireUnits is the -u and --user-unit names as the request carries
+// them. A name with the ".service" suffix goes with its bare form too:
+// slinit names services without it, and a PID 1 older than 4.18.0
+// compares the names exactly.
+func wireUnits(opts options) []string {
+	var units []string
+	for _, u := range append(append([]string{}, opts.units...), opts.userUnitFilters...) {
+		units = append(units, u)
+		if base, ok := strings.CutSuffix(u, ".service"); ok && base != "" &&
+			!strings.ContainsAny(u, "*?[\\") {
+			units = append(units, base)
+		}
+	}
+	return units
 }
 
 // addFacilityMatches adds --facility to the matches the way journalctl
@@ -1986,6 +2006,9 @@ func loadFileEvents(opts options) ([]*journal.Event, error) {
 	if cerr := filter.CompileMatches(); cerr != nil {
 		return nil, cerr
 	}
+	if cerr := filter.CompileUnits(); cerr != nil {
+		return nil, cerr
+	}
 	var events []*journal.Event
 	for _, e := range all {
 		if filter.Match(e) {
@@ -2270,6 +2293,9 @@ func runFromFiles(files []string, opts options, out io.Writer) error {
 		return fmt.Errorf("--grep: %w", err)
 	}
 	if err := filter.CompileMatches(); err != nil {
+		return err
+	}
+	if err := filter.CompileUnits(); err != nil {
 		return err
 	}
 	tails := map[string]*entryTail{}
@@ -4023,10 +4049,7 @@ func buildRequest(opts options) control.JournalQueryRequest {
 	// operator is in user mode. Merging into Units keeps the wire
 	// filter simple; the client-side scope check already ensures we
 	// dialled the right socket.
-	units := opts.units
-	if len(opts.userUnitFilters) > 0 {
-		units = append(append([]string{}, units...), opts.userUnitFilters...)
-	}
+	units := wireUnits(opts)
 	// Limit handling: when the request carries client-side filters
 	// (Identifiers/ExcludeIdentifiers/GrepPattern) we deliberately
 	// send the server Limit=0 so it returns the full match set. The
@@ -4120,6 +4143,7 @@ func clientSideFilter(events []*journal.Event, req control.JournalQueryRequest) 
 	filter := req.ToFilter()
 	_ = filter.CompileGrep()    // validated by the daemon; on error Match compiles per event and matches nothing
 	_ = filter.CompileMatches() // checked by parseArgs
+	_ = filter.CompileUnits()   // checked by parseArgs
 	kept := events[:0]
 	for _, e := range events {
 		if filter.Match(e) {

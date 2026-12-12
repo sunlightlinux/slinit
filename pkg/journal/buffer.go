@@ -1,6 +1,7 @@
 package journal
 
 import (
+	"fmt"
 	"path"
 	"regexp"
 	"strings"
@@ -137,6 +138,8 @@ func (b *EventBuffer) Seq() uint64 {
 type QueryFilter struct {
 	// Units is the set of unit names to include. Empty means all.
 	Units []string
+	// units is Units prepared by CompileUnits.
+	units *unitSet
 	// MinPriority is the highest priority value to include (numerically
 	// higher is less urgent, so MinPriority=3 keeps emerg..err and drops
 	// warn..debug). -1 means no priority filter.
@@ -216,10 +219,14 @@ func (q QueryFilter) hasMinPriority() bool { return q.MinPriority >= 0 }
 func (q QueryFilter) Match(e *Event) bool {
 	if len(q.Units) > 0 {
 		ok := false
-		for _, u := range q.Units {
-			if unitMatches(u, e.Unit) {
-				ok = true
-				break
+		if q.units != nil {
+			ok = q.units.match(e.Unit)
+		} else {
+			for _, u := range q.Units {
+				if unitMatches(u, e.Unit) {
+					ok = true
+					break
+				}
 			}
 		}
 		if !ok {
@@ -357,6 +364,95 @@ func grepMatch(pattern string, insensitive bool, s string) bool {
 		return false
 	}
 	return re.MatchString(s)
+}
+
+// Bounds on the -u names of one query. journalctl has none; a request
+// comes over a socket PID 1 serves, and every name costs work per
+// buffered event. A unit name is at most 256 bytes in systemd.
+const (
+	MaxUnitNames   = 64
+	MaxUnitNameLen = 256
+)
+
+// maxUnitVerdicts bounds the units a compiled set remembers its verdict
+// on. The ring's units are its services' names, far fewer than this.
+const maxUnitVerdicts = 4096
+
+// unitSet is Units prepared by CompileUnits: the names (and the names
+// without ".service") to compare exactly, the glob patterns, and the
+// verdict on each unit already judged, so a pattern runs at most once
+// per distinct unit of a query rather than once per event.
+type unitSet struct {
+	exact map[string]bool
+	globs []string
+
+	mu       sync.Mutex
+	verdicts map[string]bool
+}
+
+func (s *unitSet) match(unit string) bool {
+	if unit == "" {
+		return false
+	}
+	if s.exact[unit] {
+		return true
+	}
+	if len(s.globs) == 0 {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if v, ok := s.verdicts[unit]; ok {
+		return v
+	}
+	v := false
+	for _, g := range s.globs {
+		if ok, _ := path.Match(g, unit); ok {
+			v = true
+			break
+		}
+	}
+	if len(s.verdicts) < maxUnitVerdicts {
+		s.verdicts[unit] = v
+	}
+	return v
+}
+
+// CompileUnits checks Units against MaxUnitNames and MaxUnitNameLen,
+// refuses a glob pattern that does not parse, and prepares the names
+// for Match. A filter left uncompiled still matches, judging each name
+// per event.
+func (q *QueryFilter) CompileUnits() error {
+	q.units = nil
+	if len(q.Units) == 0 {
+		return nil
+	}
+	if len(q.Units) > MaxUnitNames {
+		return fmt.Errorf("%d unit names (max %d)", len(q.Units), MaxUnitNames)
+	}
+	s := &unitSet{exact: make(map[string]bool), verdicts: make(map[string]bool)}
+	for _, u := range q.Units {
+		if len(u) > MaxUnitNameLen {
+			return fmt.Errorf("unit name of %d bytes (max %d)", len(u), MaxUnitNameLen)
+		}
+		base, svc := strings.CutSuffix(u, ".service")
+		if !strings.ContainsAny(u, "*?[\\") {
+			s.exact[u] = true
+			if svc {
+				s.exact[base] = true
+			}
+			continue
+		}
+		if _, err := path.Match(u, ""); err != nil {
+			return fmt.Errorf("bad unit pattern %q: %w", u, err)
+		}
+		s.globs = append(s.globs, u)
+		if svc {
+			s.globs = append(s.globs, base)
+		}
+	}
+	q.units = s
+	return nil
 }
 
 // unitMatches reports whether a unit name given to -u names unit, as

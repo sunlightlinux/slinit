@@ -43,7 +43,10 @@ verified with `git tag -v`.
   documents and most scripts use, now names the slinit service without
   it, and a glob pattern matches the services it covers; both matched
   nothing. Applied by the server (PID 1) and to `--file`/`--directory`
-  reads alike; a server older than this one still compares exactly.
+  reads alike. A name with the suffix is sent in both forms, so an
+  older server, which compares exactly, finds it too. At most 64 names
+  of at most 256 bytes, and a pattern that does not parse is refused;
+  each pattern runs at most once per distinct unit of a query.
 - **`slinit-journalctl -p err..warning`.** journalctl's priority range
   keeps the levels between the two named, both included; it was refused
   as an unknown priority. A server older than this one ignores the

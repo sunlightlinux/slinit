@@ -192,6 +192,9 @@ func (c *Connection) handleJournalQuery(payload []byte) error {
 	if err := filter.CompileMatches(); err != nil {
 		return c.writePacket(RplyJournalErr, []byte(fmt.Sprintf("journal: bad match: %v", err)))
 	}
+	if err := filter.CompileUnits(); err != nil {
+		return c.writePacket(RplyJournalErr, []byte(fmt.Sprintf("journal: bad unit: %v", err)))
+	}
 	events, _ := buf.Query(filter, req.EffectiveLimit())
 	for _, evt := range events {
 		data, ok := journalEntryPayload(evt)
@@ -232,6 +235,9 @@ func (c *Connection) handleJournalSubscribe(payload []byte) error {
 	}
 	if err := filter.CompileMatches(); err != nil {
 		return c.writePacket(RplyJournalErr, []byte(fmt.Sprintf("journal: bad match: %v", err)))
+	}
+	if err := filter.CompileUnits(); err != nil {
+		return c.writePacket(RplyJournalErr, []byte(fmt.Sprintf("journal: bad unit: %v", err)))
 	}
 
 	// Clear the read deadline set by (*Connection).serve. The
