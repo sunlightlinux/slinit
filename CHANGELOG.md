@@ -24,6 +24,51 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+### Added
+
+- **slinit's own messages are in the journal.** The journal held each
+  service's state changes and output, but nothing slinit itself said: a
+  warning, an error, the reason a start failed or was skipped went to
+  the console and, where one runs, to a syslog daemon. On a system with
+  neither a syslog daemon nor a visible console they were gone. Every
+  message at or above `--log-level` is now an entry with the identifier
+  `slinit`, its level as the priority and in `SLINIT_LOG_LEVEL`, so
+  `slinit-journalctl -t slinit -p warning` lists what PID 1 complained
+  about. The "Service 'x' started/stopped/failed" lines are left out:
+  the journal has a state event for each of those.
+
+### Fixed
+
+- **Close to half of the kernel lines in the journal were not messages.**
+  A `/dev/kmsg` record carries, under its message, the dictionary the
+  driver attached with `dev_printk()`: lines that start with a space,
+  `SUBSYSTEM=pci` and `DEVICE=+pci:0000:04:00.0`. The reader emitted
+  each as a message of its own, so `slinit-journalctl -k` showed
+  `kernel: SUBSYSTEM=pci` after every driver line (986 of the 2132
+  kernel lines of one laptop boot). They are now the fields
+  `KERNEL_SUBSYSTEM` and `KERNEL_DEVICE` of the message they belong to,
+  as systemd-journald's `_KERNEL_SUBSYSTEM` and `_KERNEL_DEVICE`, and a
+  record is emitted whole as soon as it is read.
+- **polkitd was still refused at every authorization check on some
+  systems.** The fix in 4.5.1 opened `GetUnitByPID` and `GetUnitByPIDFD`
+  in the systemd1 policy file and counted on the bus reading it after
+  the login1 file, whose blanket deny covers the stub as well (both
+  names are on one connection). dbus-daemon reads a policy directory in
+  no defined order; where it read the systemd1 file first, the deny came
+  last and the journal filled with "Rejected send message, 3 matched
+  rules" (84 in one login). The login1 file now repeats the two lookups
+  after its own deny, and a test runs a real dbus-daemon over the two
+  files in both orders.
+- **A service that a condition skipped looked started in the journal.**
+  Its state event read `service "qemu-ga": STARTED`, on bare metal, with
+  nothing running; only `status` and `show` gave the reason. The event
+  now reads `STARTED (skipped: ...)` and carries the reason in the field
+  `SLINIT_START_SKIPPED`.
+- **A captured line that ended in `\r\n` kept the `\r` in the journal**
+  (`sshd: Server listening on :: port 22.\x0d`; sshd -e writes to stderr
+  as to a terminal). The journal message drops it; a logfile keeps the
+  bytes the service wrote.
+
 ## [4.17.0] — 2026-12-10
 
 **JSON for a user, and no PIDs from `/status` for anyone else.** A

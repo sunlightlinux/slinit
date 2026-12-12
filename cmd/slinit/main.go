@@ -634,6 +634,10 @@ func main() {
 	journalEmitter := journal.NewEmitter(journalBuf, journal.SocketPath)
 	journal.SetGlobal(journalEmitter)
 	defer journalEmitter.Close()
+	// slinit's own messages go to the journal too, from here on (the few
+	// lines above this point are on the console only).
+	logger.SetJournal(journalLogSink(journalEmitter))
+	defer logger.SetJournal(nil)
 
 	// Kmsg reader — feeds /dev/kmsg lines into the journal with
 	// Transport=kernel. Optional (systems without CAP_SYSLOG or
@@ -975,7 +979,8 @@ func main() {
 	// machine's, not a user instance's. Started here, after InitPID1 has
 	// mounted /dev and after SetSyslog above has tried /dev/log for
 	// slinit's own main log: that attempt still finds no socket, so
-	// slinit's log does not start flowing back into the journal (the
+	// slinit's log does not flow back into the journal a second time
+	// (it gets there directly, through logger.SetJournal above; the
 	// reader drops its own pid as well). A syslog daemon already
 	// serving the path keeps it; one started later as a service takes
 	// the path over, as they all unlink it before binding.

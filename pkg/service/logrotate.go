@@ -800,6 +800,11 @@ func (lr *LogRotator) processLine(line []byte) {
 				journalMsg = matchLine[n:]
 			}
 		}
+		// A program that logs to stderr as to a terminal (sshd -e) ends
+		// its lines in "\r\n". The file keeps the bytes as written; the
+		// journal message does not carry the "\r", which every reader
+		// then showed as "\x0d" at the end of the line.
+		journalMsg = bytes.TrimRight(journalMsg, "\r")
 		emitLine, emitLevel, emitFields = true, lineLevel, lr.journalFields
 	}
 

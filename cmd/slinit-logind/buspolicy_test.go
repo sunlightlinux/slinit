@@ -41,6 +41,12 @@ type busPolicy struct {
 // owns the name, the default context starts from a deny, and every
 // login1 method it opens is one slinit-logind serves or one recorded in
 // notYetImplemented, so the list and the daemon cannot drift apart.
+//
+// Its deny also covers the systemd1 stub, which is on the same
+// connection, so the file must itself open, after the deny, the stub
+// methods the systemd1 file opens to everyone: the bus reads the two
+// files in no defined order, and when it read this one second polkitd's
+// GetUnitByPIDFD was refused at every authorization check.
 func TestBusPolicy(t *testing.T) {
 	b, err := os.ReadFile("../../data/dbus-1/system.d/org.freedesktop.login1.slinit-logind.conf")
 	if err != nil {
@@ -59,6 +65,7 @@ func TestBusPolicy(t *testing.T) {
 		"User":    reflect.TypeOf(&userObject{}),
 	}
 	var sawDefault bool
+	var stub []string
 	listed := map[string]bool{}
 	for _, p := range cfg.Policies {
 		for _, r := range p.Allow {
@@ -75,6 +82,13 @@ func TestBusPolicy(t *testing.T) {
 		}
 		for _, r := range p.Allow {
 			if r.Receive != "" {
+				continue
+			}
+			if r.Destination == systemd1BusName {
+				if r.Interface != systemd1Iface || r.Member == "" {
+					t.Errorf("rule opens more of the systemd1 stub than a Manager method: %+v", r)
+				}
+				stub = append(stub, r.Member)
 				continue
 			}
 			if r.Destination != "org.freedesktop.login1" {
@@ -114,6 +128,10 @@ func TestBusPolicy(t *testing.T) {
 	if !sawDefault {
 		t.Fatal("no default-context policy")
 	}
+	sort.Strings(stub)
+	if want := systemd1OpenMethods(t); !reflect.DeepEqual(stub, want) {
+		t.Errorf("after its deny the login1 policy opens systemd1 methods %v; the systemd1 policy opens %v", stub, want)
+	}
 	var stale []string
 	for k := range notYetImplemented {
 		if !listed[k] {
@@ -136,14 +154,12 @@ func TestBusPolicy(t *testing.T) {
 // It must hold no deny: slinit-logind owns login1 and systemd1 on one
 // connection, a send_destination rule matches every name that connection
 // owns, and a deny here once refused every login1 call on sl-demo1. Its
-// allows work only because the bus reads the login1 file, with its
-// blanket deny, first; the names must keep sorting that way.
+// allows override the login1 file's blanket deny only when the bus reads
+// this file second, which nothing guarantees, so the login1 file repeats
+// them (TestBusPolicy).
 func TestSystemd1BusPolicy(t *testing.T) {
 	const dest = "org.freedesktop.systemd1"
 	const file = "org.freedesktop.systemd1.slinit-logind.conf"
-	if login1 := "org.freedesktop.login1.slinit-logind.conf"; !(login1 < file) {
-		t.Errorf("%s must sort after %s, whose deny its allows override", file, login1)
-	}
 	b, err := os.ReadFile("../../data/dbus-1/system.d/" + file)
 	if err != nil {
 		t.Fatal(err)
@@ -219,6 +235,35 @@ func TestSystemd1BusPolicy(t *testing.T) {
 	if !reflect.DeepEqual(opened, blind) {
 		t.Errorf("default context opens %v; the stub's methods without a sender are %v", opened, blind)
 	}
+}
+
+// systemd1OpenMethods are the Manager methods the systemd1 policy opens
+// to everyone, sorted.
+func systemd1OpenMethods(t *testing.T) []string {
+	t.Helper()
+	b, err := os.ReadFile("../../data/dbus-1/system.d/org.freedesktop.systemd1.slinit-logind.conf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg struct {
+		Policies []busPolicy `xml:"policy"`
+	}
+	if err := xml.Unmarshal(b, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, p := range cfg.Policies {
+		if p.Context != "default" {
+			continue
+		}
+		for _, r := range p.Allow {
+			if r.Interface == systemd1Iface && r.Member != "" {
+				out = append(out, r.Member)
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 // TestPolkitPolicy: the shipped polkit policy declares exactly the

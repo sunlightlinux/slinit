@@ -8,8 +8,9 @@
 #
 #   * the service still reports State: STARTED, which is why asserting
 #     on the state found nothing;
-#   * and `slinit-journalctl -u <svc>` does not carry the "skipped"
-#     line either.
+#   * and `slinit-journalctl -u <svc>` did not carry the "skipped"
+#     line either when this case was written (the STARTED event has
+#     named a skip since the release after 4.17.0).
 #
 # What distinguishes them is whether the command ran. A marker file
 # answers that regardless of how skipping is reported, so that is what
