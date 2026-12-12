@@ -81,8 +81,10 @@ command on the seat of the caller's session, or *seat0*.
 
 **enable-linger** [*USER*...], **disable-linger** [*USER*...]
 :   Ask the login manager to keep the user's services after their last
-    logout. **slinit-logind** accepts the call from root and stores
-    nothing yet.
+    logout, or stop keeping them; without a *USER*, the caller's.
+    **slinit-logind** allows it to root, and to a user for themselves
+    where polkit allows *set-self-linger* (see **slinit-logind**(8),
+    **Linger**).
 
 **terminate-user** *USER*..., **kill-user** *USER*...
 :   End every session of the user, or signal all their processes.

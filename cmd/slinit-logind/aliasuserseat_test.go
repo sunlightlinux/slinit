@@ -10,6 +10,7 @@ import (
 	"github.com/godbus/dbus/v5"
 
 	"github.com/sunlightlinux/slinit/internal/dbustest"
+	"github.com/sunlightlinux/slinit/pkg/polkit"
 )
 
 // The user/self, seat/self and seat/auto paths answer every method the
@@ -159,5 +160,50 @@ func TestUserSelfOverTheBus(t *testing.T) {
 		Call("org.freedesktop.DBus.Properties.Get", 0, seatIface, "Id").Err
 	if e, ok := err.(dbus.Error); !ok || e.Name != "org.freedesktop.login1.NoSuchSeat" {
 		t.Errorf("seat/self with no seat object: %v, want NoSuchSeat", err)
+	}
+}
+
+// SetUserLinger with UID_INVALID is the caller's user, as in systemd:
+// `loginctl enable-linger` with no argument sends it. It answered
+// NoSuchUser, having asked polkit about someone else's linger. The
+// action is still decided by the caller's own uid.
+func TestSelfLingerByUIDInvalid(t *testing.T) {
+	w := newPowerWorld(t, 2)
+	prev := lingerDirs
+	lingerDirs = []string{t.TempDir()}
+	t.Cleanup(func() { lingerDirs = prev })
+	passwd := t.TempDir() + "/passwd"
+	if err := os.WriteFile(passwd, []byte("alice:x:1000:1000::/home/alice:/bin/sh\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	prevPW := passwdPath
+	passwdPath = passwd
+	t.Cleanup(func() { passwdPath = prevPW })
+	t.Cleanup(func() { w.m.userMgrs.inflight.Wait() })
+	alice := w.caller(":1.alice", 1000, 51, "")
+	if err := writeJSONAtomic(userFile(1000), UserRecord{UID: 1000, Name: "alice"}); err != nil {
+		t.Fatal(err)
+	}
+	origCS := callerSession
+	callerSession = func(_ *manager, s dbus.Sender, _ string) (SessionRecord, bool) {
+		return SessionRecord{ID: "c9", UserID: 1000}, s == alice
+	}
+	t.Cleanup(func() { callerSession = origCS })
+	asked := ""
+	w.m.polkit = &polkit.Checker{
+		UID: func(s dbus.Sender) (uint32, error) { return w.uid[s], nil },
+		Check: func(_ dbus.Sender, action string, _ map[string]string, _ bool) (bool, bool, error) {
+			asked = action
+			return action == setSelfLingerAction, false, nil
+		},
+	}
+	if err := w.m.SetUserLinger(alice, ^uint32(0), true, true); err != nil || asked != setSelfLingerAction {
+		t.Fatalf("enable-linger with no user: %v (asked %q)", err, asked)
+	}
+	if !userLingers("alice") {
+		t.Error("alice does not linger")
+	}
+	if err := w.m.SetUserLinger(":1.nobody", ^uint32(0), true, true); err == nil {
+		t.Error("a caller in no session lingered someone")
 	}
 }

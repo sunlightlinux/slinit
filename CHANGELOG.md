@@ -32,7 +32,9 @@ verified with `git tag -v`.
   stand for the user of the caller's session and the seat of the
   session `self` or `auto` names, with that object's methods,
   properties and checks, as `session/self` and `session/auto` already
-  did. `GetUser(4294967295)` (UID_INVALID) returns the caller's user.
+  did. `GetUser(4294967295)` (UID_INVALID) returns the caller's user,
+  and so does `SetUserLinger`'s: systemd's `loginctl enable-linger`
+  with no user named sends it, and was refused *NoSuchUser*.
 
 ### Fixed
 - **slinit-logind: a kill call with no such signal answered success.**

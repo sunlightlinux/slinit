@@ -80,6 +80,17 @@ func setLinger(name string, on bool) error {
 // (administrators). Without polkitd it stays root's alone, as systemd
 // without polkit has it (no good user).
 func (m *manager) SetUserLinger(sender dbus.Sender, uid uint32, b bool, interactive bool) *dbus.Error {
+	// UID_INVALID is the caller's user, which systemd's loginctl sends
+	// for enable-linger with no argument: the user of the caller's
+	// session (systemd: its owner uid). The action is still chosen by
+	// the caller's own uid below.
+	if uid == ^uint32(0) {
+		own, err := m.callerUser(sender)
+		if err != nil {
+			return err
+		}
+		uid = own
+	}
 	name := lookupUsername(uid)
 	known := !strings.HasPrefix(name, "uid=") && validUserName(name)
 	if !known {
