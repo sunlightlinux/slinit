@@ -273,6 +273,13 @@ verified with `git tag -v`.
   line that leaves the owner as it is keeps the bits, and a directory
   keeps them (its setgid bit is inheritance, not privilege).
 
+- **slinit-tmpfiles: F and f+ on an existing file change owner and mode
+  as z does.** They chowned first and then chmodded, so a 0660 file
+  under `F /x 0600 alice alice` was 0660 alice:alice in between, and
+  they chowned even to the owner the file had, which clears setuid and
+  file capabilities. They now change only what differs, the mode
+  narrowed first.
+
 ### Fixed
 
 - **The converter's notes on `StandardOutput=`/`StandardError=` set to

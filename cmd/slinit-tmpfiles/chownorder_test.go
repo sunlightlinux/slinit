@@ -185,3 +185,47 @@ func TestOwnerChangeDropsSetuidWithoutMode(t *testing.T) {
 		t.Errorf("directory: %o, want 2775 kept", st.Mode&0o7777)
 	}
 }
+
+// TestFileChownChmodNoWiderWindow: F (and f+) on an existing file set
+// the owner and mode itself, chown first: a 0660 0:1 file under
+// "F /x 0600 2 2" was 0660 2:2 between the calls. It now takes the same
+// narrowed path as z.
+func TestFileChownChmodNoWiderWindow(t *testing.T) {
+	if !nstest.AsRoot(t, nstest.Opts{IDs: true, Mount: true}) {
+		return
+	}
+	if !nstest.Inside() {
+		t.Skip("chroots, only inside a namespace of the test's own")
+	}
+	enterJail(t)
+	for _, line := range []string{"F /x 0600 2 2 -", "f+ /y 0600 2 2 -"} {
+		e, err := parseLine(line)
+		if err != nil {
+			t.Fatal(err)
+		}
+		os.WriteFile(e.path, []byte("old"), 0o660)
+		unix.Chmod(e.path, 0o660)
+		unix.Chown(e.path, 0, 1)
+		var during uint32
+		afterChownHook = func() {
+			var st unix.Stat_t
+			unix.Stat(e.path, &st)
+			during = st.Mode & 0o7777
+		}
+		err = apply(e)
+		afterChownHook = nil
+		if err != nil {
+			t.Fatalf("%s: %v", line, err)
+		}
+		var st unix.Stat_t
+		unix.Stat(e.path, &st)
+		if st.Mode&0o7777 != 0o600 || st.Uid != 2 || st.Gid != 2 || st.Size != 0 {
+			t.Errorf("%s: ended %o %d:%d size %d, want 600 2:2 empty", line, st.Mode&0o7777, st.Uid, st.Gid, st.Size)
+		}
+		if during == 0 {
+			t.Errorf("%s: the owner was not set through chownChmodNew", line)
+		} else if during&^0o600 != 0 {
+			t.Errorf("%s: mode %o right after the chown, want no more than 600", line, during)
+		}
+	}
+}

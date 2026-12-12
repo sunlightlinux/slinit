@@ -1101,21 +1101,18 @@ func applyFile(e entry, force bool) error {
 		}
 	}
 	// Owner and mode through the descriptor, not the path, which may
-	// name something else by now. The create mode above went through
-	// the umask and an F on an existing file kept its old mode, so set
-	// the mode explicitly — raw, after the chown (see applyDir and
-	// chownChmod).
-	if e.uid >= 0 || e.gid >= 0 {
-		if err := f.Chown(e.uid, e.gid); err != nil {
-			f.Close()
-			return err
-		}
+	// name something else by now, the way z sets them (chownChmodNew):
+	// only what differs, the mode narrowed first when the owner changes
+	// too. The create mode above went through the umask and an F on an
+	// existing file kept its old mode, so the mode is set explicitly,
+	// raw. The inode is stat'ed again after the write.
+	if err := unix.Fstat(int(f.Fd()), st); err != nil {
+		f.Close()
+		return err
 	}
-	if !e.keepMode {
-		if err := syscall.Fchmod(int(f.Fd()), e.mode); err != nil {
-			f.Close()
-			return err
-		}
+	if err := chownChmodNew(int(f.Fd()), st, e.path, e); err != nil {
+		f.Close()
+		return err
 	}
 	return f.Close()
 }
