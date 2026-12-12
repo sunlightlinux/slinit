@@ -271,7 +271,10 @@ the same word, as in **-ocat**, **-tsshd**, **-p3** or **-b-1**
       integer, the value, a newline (since 4.0.3)
 
 **--output-fields=**\ *A*,*B*,*C*
-:   Restrict verbose/export/JSON output to the named field keys.
+:   Restrict verbose/export/JSON output to the named field keys, named
+    as **-o export** prints them (**MESSAGE**, **_PID**, ...). The JSON
+    modes keep the timestamps and the boot ID whatever the list, as
+    journalctl's do.
 
 ## Display modifiers
 

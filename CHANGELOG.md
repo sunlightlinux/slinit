@@ -343,6 +343,11 @@ in full under Security or Fixed):
 
 ### Fixed
 
+- **`slinit-journalctl --output-fields` did not restrict the JSON
+  modes,** though its manual says it does: `-o json`, `json-pretty`,
+  `json-seq` and `json-sse` printed every field. They now print the
+  fields named, by their `-o export` names, besides the timestamps and
+  the boot ID, which journalctl's JSON keeps too.
 - **Every kernel message about a device was followed in the journal by
   entries such as `SUBSYSTEM=usb` and `DEVICE=c189:1`.** Those lines of
   /dev/kmsg are the message's dictionary, which `dev_printk()` attaches

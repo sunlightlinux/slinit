@@ -4192,13 +4192,13 @@ func render(out io.Writer, f outputFormat, e *journal.Event, ro renderOpts) erro
 	case fmtWithUnit:
 		return renderWithUnit(out, e, ro)
 	case fmtJSON:
-		return renderJSON(out, e)
+		return renderJSON(out, ro.jsonView(e))
 	case fmtJSONPretty:
-		return renderJSONPretty(out, e)
+		return renderJSONPretty(out, ro.jsonView(e))
 	case fmtJSONSSE:
-		return renderJSONSSE(out, e)
+		return renderJSONSSE(out, ro.jsonView(e))
 	case fmtJSONSeq:
-		return renderJSONSeq(out, e)
+		return renderJSONSeq(out, ro.jsonView(e))
 	case fmtVerbose:
 		return renderVerbose(out, e, ro)
 	case fmtExport:
@@ -4365,6 +4365,74 @@ func renderJSON(out io.Writer, e *journal.Event) error {
 	}
 	_, err = out.Write(append(data, '\n'))
 	return err
+}
+
+// jsonView is e as the JSON modes print it under --output-fields: only
+// the fields named, by the names -o export and -o verbose print them,
+// besides the timestamps and the boot ID, which journalctl's JSON keeps
+// whatever the list (__REALTIME_TIMESTAMP, __MONOTONIC_TIMESTAMP,
+// _BOOT_ID). Without the option it is e itself. e is not changed.
+func (ro renderOpts) jsonView(e *journal.Event) *journal.Event {
+	if ro.outputFields == nil {
+		return e
+	}
+	keep := func(names ...string) bool {
+		for _, n := range names {
+			if ro.outputFields[n] {
+				return true
+			}
+		}
+		return false
+	}
+	v := &journal.Event{Ts: e.Ts, Mts: e.Mts, BootID: e.BootID}
+	if keep("MESSAGE") {
+		v.Msg = e.Msg
+	}
+	if keep("PRIORITY") {
+		v.Prio = e.Prio
+	}
+	if keep("SYSLOG_IDENTIFIER") {
+		v.SyslogIdentifier = e.SyslogIdentifier
+	}
+	if keep("_TRANSPORT", "TRANSPORT") {
+		v.Transport = e.Transport
+	}
+	if keep("_SLINIT_UNIT", "UNIT") {
+		v.Unit = e.Unit
+	}
+	if keep("_PID") {
+		v.Pid = e.Pid
+	}
+	if keep("_UID") {
+		v.Uid = e.Uid
+	}
+	if keep("_GID") {
+		v.Gid = e.Gid
+	}
+	if keep("_COMM") {
+		v.Comm = e.Comm
+	}
+	if keep("_EXE") {
+		v.Exe = e.Exe
+	}
+	if keep("_CMDLINE") {
+		v.Cmdline = e.Cmdline
+	}
+	if keep("_HOSTNAME") {
+		v.Hostname = e.Hostname
+	}
+	if keep("_MACHINE_ID") {
+		v.MachineID = e.MachineID
+	}
+	for k, val := range e.Fields {
+		if ro.outputFields[k] {
+			if v.Fields == nil {
+				v.Fields = make(map[string]string)
+			}
+			v.Fields[k] = val
+		}
+	}
+	return v
 }
 
 // renderVerbose prints one field per line, prefixed with its name,
