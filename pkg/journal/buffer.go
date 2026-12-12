@@ -1,7 +1,9 @@
 package journal
 
 import (
+	"path"
 	"regexp"
+	"strings"
 	"sync"
 	"time"
 )
@@ -215,7 +217,7 @@ func (q QueryFilter) Match(e *Event) bool {
 	if len(q.Units) > 0 {
 		ok := false
 		for _, u := range q.Units {
-			if e.Unit == u {
+			if unitMatches(u, e.Unit) {
 				ok = true
 				break
 			}
@@ -355,6 +357,36 @@ func grepMatch(pattern string, insensitive bool, s string) bool {
 		return false
 	}
 	return re.MatchString(s)
+}
+
+// unitMatches reports whether a unit name given to -u names unit, as
+// journalctl reads it: the name itself, the name without its ".service"
+// suffix (slinit names a service without it, systemd's journalctl adds
+// it), or a glob pattern either way ("getty@*", "nginx*.service"). A
+// pattern that does not parse is a plain name. An entry without a unit
+// matches none.
+func unitMatches(name, unit string) bool {
+	if unit == "" {
+		return false
+	}
+	if name == unit {
+		return true
+	}
+	base, svc := strings.CutSuffix(name, ".service")
+	if svc && base == unit {
+		return true
+	}
+	if !strings.ContainsAny(name, "*?[") {
+		return false
+	}
+	if ok, err := path.Match(name, unit); err == nil && ok {
+		return true
+	}
+	if svc {
+		ok, err := path.Match(base, unit)
+		return err == nil && ok
+	}
+	return false
 }
 
 // isEmpty reports whether the filter is fully disabled — every

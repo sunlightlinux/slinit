@@ -119,7 +119,10 @@ the same word, as in **-ocat**, **-tsshd**, **-p3** or **-b-1**
     is given.
 
 **-u**, **--unit=**\ *NAME*
-:   Filter by service unit name. Repeatable — becomes an OR-set.
+:   Filter by service unit name. Repeatable — becomes an OR-set. As in
+    **journalctl**(1), *NAME* may carry the **.service** suffix, which
+    slinit's service names do not (**-u sshd.service** is **-u sshd**),
+    and may be a glob pattern (**-u 'getty@\*'**) (since 4.18.0).
 
 **-U**, **--user-unit=**\ *NAME*
 :   Filter by user-scope unit. Also forces **--user**.

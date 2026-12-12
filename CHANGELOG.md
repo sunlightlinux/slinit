@@ -26,6 +26,12 @@ verified with `git tag -v`.
 
 ### Added
 
+- **`slinit-journalctl -u sshd.service` and `-u 'getty@*'`.** A unit
+  name given with its `.service` suffix, the form systemd's journalctl
+  documents and most scripts use, now names the slinit service without
+  it, and a glob pattern matches the services it covers; both matched
+  nothing. Applied by the server (PID 1) and to `--file`/`--directory`
+  reads alike; a server older than this one still compares exactly.
 - **`slinit-journalctl -p err..warning`.** journalctl's priority range
   keeps the levels between the two named, both included; it was refused
   as an unknown priority. A server older than this one ignores the
