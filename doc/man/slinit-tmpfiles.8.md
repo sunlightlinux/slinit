@@ -106,9 +106,10 @@ Supported types:
     is left untouched.
 
 **w** *path* — — — — *arg*
-:   Write *arg* to *path*, replacing its contents (the file is created
-    with mode 0644 if missing) — typically used to poke a proc or
-    sysfs knob.
+:   Write *arg* to *path*, replacing its contents — typically used to
+    poke a proc or sysfs knob. A missing *path* is skipped, not created,
+    as with systemd (and since 4.18.0 also one below a missing
+    directory).
 
 **r** *path*, **R** *path*
 :   Remove *path*; **R** removes a directory recursively. A missing
@@ -116,7 +117,10 @@ Supported types:
 
 **z** *path* *mode* *uid* *gid*, **Z** *path* *mode* *uid* *gid*
 :   Set the mode and owner of an existing path; **Z** applies them
-    recursively to everything below a directory.
+    recursively to everything below a directory. A missing path, or one
+    below a missing directory, is not an error, as with systemd (since
+    4.18.0; before, *z /dev/kvm* failed the run on a machine without
+    one).
 
 **e** *path* *mode* *uid* *gid* (since 4.6.0)
 :   Set the mode and owner of an existing directory, as **z**; a missing

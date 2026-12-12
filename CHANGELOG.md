@@ -489,6 +489,16 @@ verified with `git tag -v`.
   touched. The home directory is never created, with or without the
   column.
 
+- **slinit-tmpfiles: z, Z and w on a path that is not there failed the
+  run.** systemd-tmpfiles runs these lines through its glob, where a
+  missing path (or one below a missing directory) matches nothing and
+  the line does nothing. slinit-tmpfiles reported each as a failure and
+  exited 1: on a stock AlmaLinux set of snippets, `z /dev/kvm`,
+  `z /dev/vfio/vfio`, `z /run/credstore`, `Z /run/log/journal/%m`,
+  `z /sys/devices/system/cpu/online` and the like on a machine without
+  them. They are now no-ops, as there; any other error still fails the
+  line.
+
 ## [4.17.0] — 2026-12-10
 
 **JSON for a user, and no PIDs from `/status` for anyone else.** A

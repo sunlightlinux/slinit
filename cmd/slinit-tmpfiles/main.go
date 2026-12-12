@@ -43,6 +43,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -1192,6 +1193,9 @@ func applyWrite(e entry) error {
 		return fmt.Errorf("w: missing value Argument")
 	}
 	pfd, name, err := safepath.OpenParent(e.path)
+	if missingPath(err) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
@@ -1225,6 +1229,16 @@ func applyWrite(e entry) error {
 		return err
 	}
 	return f.Close()
+}
+
+// missingPath reports an error resolving a line's parent that means the
+// path does not exist: a parent missing, or one that is not a directory.
+// systemd-tmpfiles runs w, e, z, Z and the other adjusting types through
+// glob_item, where such a path matches nothing and the line does nothing;
+// slinit-tmpfiles failed z /dev/kvm and Z /run/log/journal/%m on a
+// machine without them, and exited 1 at every boot.
+func missingPath(err error) bool {
+	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, unix.ENOTDIR)
 }
 
 func applyRemove(e entry, recursive bool) error {
@@ -1277,6 +1291,9 @@ func removeAt(dirfd int, name string, recursive bool) error {
 // skipped as a symlink. finit moved this work onto an fd in 9bfbdc6b.
 func applyChown(e entry, recursive bool) error {
 	pfd, name, err := safepath.OpenParent(e.path)
+	if missingPath(err) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
@@ -1289,6 +1306,9 @@ func applyChown(e entry, recursive bool) error {
 // first error is returned.
 func chownAt(dirfd int, name, path string, e entry, recursive bool) error {
 	fd, err := unix.Openat(dirfd, name, unix.O_PATH|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err == unix.ENOENT {
+		return nil // nothing there to adjust (or gone since the readdir)
+	}
 	if err != nil {
 		return &os.PathError{Op: "open", Path: path, Err: err}
 	}
