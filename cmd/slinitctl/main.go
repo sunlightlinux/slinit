@@ -3231,7 +3231,7 @@ type statusView struct {
 	State       string `json:"state"`
 	SlinitState string `json:"slinit_state"`
 	Target      string `json:"target"`
-	Type        string `json:"type"`
+	Type        string `json:"type,omitempty"`  // left out when the read-only socket cannot tell (asked by an alias)
 	Since       string `json:"since,omitempty"` // RFC 3339, UTC
 	StopReason  string `json:"stop_reason,omitempty"`
 	Reason      string `json:"reason,omitempty"`

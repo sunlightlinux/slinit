@@ -206,6 +206,12 @@ verified with `git tag -v`.
   service lost its files while it ran. A directory with a running
   service's directory inside it is now left open as well, and the UID
   stays reserved, as for a shared one.
+- **`slinitctl --system status ALIAS --json` gave a user `"type": ""`**
+  (since 4.17.0). A user's JSON takes the type from the read-only
+  socket's list, which gives a service under its own name, so a
+  service asked for by a `provides` alias had an empty type where
+  root's JSON has the real one. The key is now left out there, as the
+  other keys that socket cannot give are. As root nothing changes.
 
 ## [4.17.0] — 2026-12-10
 
