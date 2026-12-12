@@ -163,7 +163,7 @@ func Apply(spec Spec) (Result, error) {
 			f.Close()
 			res.Truncated = true
 		case TypeDir:
-			if err := emptyDirectory(spec.Path, inode); err != nil {
+			if err := emptyDirectory(spec.Path, fd); err != nil {
 				return res, err
 			}
 			res.Truncated = true
@@ -319,28 +319,14 @@ func createPath(dirfd int, name, path string, typ PathType, mode os.FileMode) er
 	return nil
 }
 
-// emptyDirectory removes everything inside the directory opened as inode
-// (a /proc/self/fd path), through an os.Root on it: nothing it removes
-// can be outside that directory, whatever happens to path meanwhile.
-func emptyDirectory(path, inode string) error {
-	root, err := os.OpenRoot(inode)
-	if err != nil {
-		return fmt.Errorf("checkpath: %s: open: %w", path, err)
-	}
-	defer root.Close()
-	dir, err := root.Open(".")
-	if err != nil {
-		return fmt.Errorf("checkpath: %s: open: %w", path, err)
-	}
-	entries, err := dir.ReadDir(-1)
-	dir.Close()
-	if err != nil {
-		return fmt.Errorf("checkpath: %s: read: %w", path, err)
-	}
-	for _, e := range entries {
-		if err := root.RemoveAll(e.Name()); err != nil {
-			return fmt.Errorf("checkpath: %s: remove %s: %w", path, e.Name(), err)
-		}
+// emptyDirectory removes everything inside the directory open as fd, by
+// descriptor: nothing it removes can be outside that directory, whatever
+// happens to path meanwhile, and a file system mounted below it is left,
+// as systemd's rm_rf leaves it (os.Root.RemoveAll, used before, emptied
+// it).
+func emptyDirectory(path string, fd int) error {
+	if err := safepath.RemoveContentsAt(fd, "."); err != nil {
+		return fmt.Errorf("checkpath: %s: empty: %w", path, err)
 	}
 	return nil
 }

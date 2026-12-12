@@ -50,7 +50,10 @@ and the change. This needs */proc* mounted (since 3.7.0).
 
 **-D**, **--directory-truncate**
 :   As **-d**, but also truncates the directory by removing every entry
-    inside it. Useful for rebuilding stale runtime state at boot.
+    inside it. Useful for rebuilding stale runtime state at boot. A file
+    system mounted below the directory is left with what is in it, as
+    **systemd-tmpfiles** leaves it (since 4.18.0; before, it was
+    emptied), and the directories above it stay, reported as not empty.
 
 **-f**, **--file**
 :   Ensure *PATH* is a regular file; create it if missing, with mode
