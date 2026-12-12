@@ -1187,25 +1187,18 @@ func applyDir(e entry, wipe bool) error {
 		return &os.PathError{Op: "open", Path: e.path, Err: err}
 	}
 	defer syscall.Close(fd)
+	var st unix.Stat_t
+	if err := unix.Fstat(fd, &st); err != nil {
+		return err
+	}
 	if !created {
-		var st unix.Stat_t
-		if err := unix.Fstat(fd, &st); err != nil {
-			return err
-		}
 		e = e.forExisting(st.Mode)
 	}
-	// The mode goes in raw: os.FileMode(e.mode) dropped 07000, which Go
-	// keeps as os.ModeSticky and friends, so a 1777 directory lost its
-	// sticky bit.
-	if e.uid >= 0 || e.gid >= 0 {
-		if err := syscall.Fchown(fd, e.uid, e.gid); err != nil {
-			return err
-		}
-	}
-	if e.keepMode {
-		return nil
-	}
-	return syscall.Fchmod(fd, e.mode)
+	// Owner and mode as for z: what differs only, through the mode the
+	// old and new share (chownChmodNew). The mode goes in raw:
+	// os.FileMode(e.mode) dropped 07000, which Go keeps as os.ModeSticky
+	// and friends, so a 1777 directory lost its sticky bit.
+	return chownChmodNew(fd, &st, e.path, e)
 }
 
 // afterWipeHook, when set, runs between D's wipe and its mkdir: tests

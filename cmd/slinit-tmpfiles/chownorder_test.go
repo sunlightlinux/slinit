@@ -87,3 +87,47 @@ func TestChownChmodNoWiderWindow(t *testing.T) {
 		t.Errorf("ended %o %d:%d, want 600 2:2", st.Mode&0o7777, st.Uid, st.Gid)
 	}
 }
+
+// TestDirChownChmodNoWiderWindow: the same window for d on an existing
+// directory: 0770 root:1 made "d 0700 2 2" was 0770 2:2 until the chmod,
+// so group 2 could create entries in it meanwhile.
+func TestDirChownChmodNoWiderWindow(t *testing.T) {
+	if !nstest.AsRoot(t, nstest.Opts{IDs: true, Mount: true}) {
+		return
+	}
+	if !nstest.Inside() {
+		t.Skip("chroots, only inside a namespace of the test's own")
+	}
+	enterJail(t)
+	p := "/dir"
+	os.Mkdir(p, 0o770)
+	unix.Chmod(p, 0o770)
+	if err := unix.Chown(p, 0, 1); err != nil {
+		t.Fatal(err)
+	}
+	var during uint32
+	afterChownHook = func() {
+		var st unix.Stat_t
+		unix.Stat(p, &st)
+		during = st.Mode & 0o7777
+	}
+	defer func() { afterChownHook = nil }()
+	e, err := parseLine("d " + p + " 0700 2 2 -")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := apply(e); err != nil {
+		t.Fatal(err)
+	}
+	var st unix.Stat_t
+	unix.Stat(p, &st)
+	if st.Mode&0o7777 != 0o700 || st.Uid != 2 || st.Gid != 2 {
+		t.Errorf("ended %o %d:%d, want 700 2:2", st.Mode&0o7777, st.Uid, st.Gid)
+	}
+	if during == 0 {
+		t.Fatal("the chown hook did not run")
+	}
+	if during&^(0o700&0o770) != 0 {
+		t.Errorf("mode %o right after the chown to 2:2, want no more than %o", during, 0o700&0o770)
+	}
+}

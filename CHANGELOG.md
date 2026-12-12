@@ -253,6 +253,12 @@ verified with `git tag -v`.
   share, and it is set again after a chown that cleared setuid or
   setgid.
 
+- **slinit-tmpfiles: d, D, v, q and Q change an existing directory's
+  owner and mode as z does.** They chowned first and then chmodded, so a
+  0770 directory made `d 0700 alice alice` was 0770 alice:alice in
+  between, open to group alice; they now go through the same narrowed
+  mode as z, and leave an owner that is already right alone.
+
 ### Fixed
 
 - **The converter's notes on `StandardOutput=`/`StandardError=` set to
