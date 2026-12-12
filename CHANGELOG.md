@@ -213,7 +213,10 @@ verified with `git tag -v`.
   an administrative signal, as no failure; `is-failed` and
   `failure-action` already called the same end failed. The timeout is
   now slinit's verdict on the run, as at a start, and `on-failure`
-  restarts the service.
+  restarts the service. Compat: a `bgprocess` with `smooth-recovery`
+  and `restart = on-failure` whose launcher always hangs in a
+  recovery is now started again, up to the restart limit, where it
+  used to stay down after the first timeout.
 - **The dynamic-user pool kept the name of every service it ever gave
   a UID** (since 4.15.0), to give the service the same UID again. An
   unload did not drop it, so each `dynamic-user` service started under
