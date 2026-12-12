@@ -2,6 +2,7 @@ package service
 
 import (
 	"net"
+	"os"
 	"path/filepath"
 	"syscall"
 	"testing"
@@ -70,7 +71,14 @@ func TestVerdictEndsWithBGRecoveryAndOnDemandLaunch(t *testing.T) {
 	}
 
 	t.Run("on-demand", func(t *testing.T) {
-		sock := filepath.Join(t.TempDir(), "od.sock")
+		// A short directory: t.TempDir() carries this test's long
+		// name, and a unix socket path has about 100 bytes.
+		dir, err := os.MkdirTemp("", "od")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer os.RemoveAll(dir)
+		sock := filepath.Join(dir, "s")
 		set, _ := newTestSet()
 		svc := newOnDemand(t, set, "od-verdict", sock, []string{"/bin/sleep", "60"})
 		defer stopAndWait(t, set, svc)
