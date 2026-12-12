@@ -481,3 +481,31 @@ func TestUserOverlayDir(t *testing.T) {
 		t.Errorf("from HOME: %q", got)
 	}
 }
+
+// systemd's user manager waits for a Type=dbus unit's BusName= on the
+// user's session bus. The conversion wrote bus-name alone, whose ready
+// check polls the system bus, so the service was never seen ready
+// there and its start timed out (27 such units on an AlmaLinux desktop:
+// xdg-desktop-portal, the GVfs monitors, at-spi ...).
+func TestUserScopeBusNameOnSessionBus(t *testing.T) {
+	dir := t.TempDir()
+	scope := testUserScope(t, nil)
+	p := writeUnit(t, dir, "bn.service", "[Service]\nType=dbus\nBusName=org.example.Bn\nExecStart=/usr/bin/bn\n")
+	desc, err := systemdUnitDescription(scope, p, "bn", []string{dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if desc.BusName != "org.example.Bn" || desc.BusNameScope != "session" {
+		t.Errorf("bus-name %q, bus-name-scope %q; want org.example.Bn on session", desc.BusName, desc.BusNameScope)
+	}
+	// The system instance keeps the system bus.
+	cfg, _, err := ConvertSystemdUnitIn(p, []string{dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	EmitSlinitFile(&buf, cfg)
+	if strings.Contains(buf.String(), "bus-name-scope") {
+		t.Errorf("system translation names a scope:\n%s", buf.String())
+	}
+}

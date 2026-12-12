@@ -415,8 +415,10 @@ suffix stripped.
     **%G**, **%D** the caller's home, shell, name, UID, group, GID and
     *$XDG_DATA_HOME*; **User=** and **Group=** naming the caller are
     left out and another user refuses the unit, as does
-    **DynamicUser=yes**; and a unit without **WorkingDirectory=** runs
-    in the home directory. The values are written into the output, so
+    **DynamicUser=yes**; a unit without **WorkingDirectory=** runs
+    in the home directory; and the **BusName=** of a **Type=dbus** unit
+    is waited for on the session bus (**bus-name-scope** = *session*,
+    since 4.18.0; before, on the system bus). The values are written into the output, so
     it is for the caller's own *~/.config/slinit.d*. Without **-user**,
     a unit from a *systemd/user* directory is converted for the system
     instance with a warning saying so.

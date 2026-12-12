@@ -109,6 +109,13 @@ verified with `git tag -v`.
   *InvalidArgs* ("Invalid virtual terminal") as systemd refuses them,
   VT 0 before the caller is checked.
 
+- **slinit-systemd-convert --user waited for a D-Bus name on the system
+  bus.** systemd's user manager counts a `Type=dbus` unit started once
+  its `BusName=` is on the user's session bus. The conversion wrote
+  `bus-name` alone, whose ready check asks the system bus, so such a
+  service (27 on an AlmaLinux desktop: xdg-desktop-portal, the GVfs
+  volume monitors, at-spi ...) was never seen ready and its start
+  timed out. `--user` now also writes `bus-name-scope = session`.
 - **A converted `ExecCondition=` read its variables from slinit's
   environment, not the service's.** systemd expands `$VAR` and `${VAR}`
   in `ExecCondition=` when it runs the command, from `Environment=` and

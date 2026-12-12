@@ -701,8 +701,14 @@ func lcFinishBusName(cfg *SystemdConfig, st *lcState) []SystemdWarning {
 			"until the name is on the bus, which systemd does for Type=dbus only"}}
 	}
 	cfg.setMapped("bus-name", st.busName)
+	bus := "system"
+	if cfg.scope.IsUser() {
+		// systemd's user manager watches the user's own bus.
+		bus = "session"
+		cfg.setMapped("bus-name-scope", "session")
+	}
 	return []SystemdWarning{{"NOTE", "BusName= → bus-name; slinit counts the service started once the name is on the " +
-		"system bus, polling with dbus-send (without dbus-send it does not wait)"}}
+		bus + " bus, polling with dbus-send (without dbus-send it does not wait)"}}
 }
 
 // lcRebootArgument maps RebootArgument=, whose specifiers systemd
