@@ -442,8 +442,15 @@ what tells you the oldest slinit your configuration will run on. See
     setuid/setgid bits and POSIX ACLs are dropped, as systemd does;
     mount points inside are crossed. Any entry that cannot be re-owned,
     or a tree more than 512 levels deep, fails the start, and the
-    directory stays closed, so the next start walks it again. Changing
+    directory stays closed, so the next start walks it again; a tree
+    that deep fails every start until the part the error names is
+    removed by hand. Changing
     only the directory's group does not cause a re-own. (since 4.0.7)
+    Each directory in the tree is given its new owner before it is
+    read, so a process still running as the earlier UID adds nothing
+    the re-own does not see, except in a subdirectory whose mode
+    already let group or other write (modes are kept): files it
+    creates there keep its UID.
 
     The **configuration-directory** is the administrator's and the
     service owns nothing in it. One that exists is left exactly as it

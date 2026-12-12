@@ -182,12 +182,55 @@ func (w *reownWalk) q(path string) string {
 	return path
 }
 
-// dir re-owns the entries of the directory open at dfd (which it
-// closes), then, when st is not nil, the directory itself.
+// take gives the entry behind the two closures its new owner, then its
+// mode and no ACL, in that order and with the mode read again after
+// the chown: until the chown the old owner can still chmod the entry,
+// and a mode worked out from an earlier stat is the old owner's to
+// change underneath. After it only root can.
+func (w *reownWalk) take(path string, isLink bool, chown func() error, stat func(*unix.Stat_t) error,
+	chmod func(uint32) error, rmxattr func(string) error) error {
+	if err := chown(); err != nil {
+		return fmt.Errorf("%s: chown: %w", w.q(path), err)
+	}
+	if isLink {
+		return nil
+	}
+	var st unix.Stat_t
+	if err := stat(&st); err != nil {
+		return fmt.Errorf("%s: %w", w.q(path), err)
+	}
+	if m, change := w.mode(st.Mode); change {
+		if err := chmod(m); err != nil {
+			return fmt.Errorf("%s: chmod: %w", w.q(path), err)
+		}
+	}
+	return dropACLs(rmxattr, w.q(path))
+}
+
+// dir re-owns the directory open at dfd (which it closes) when st, its
+// stat, is not nil, then its entries.
+//
+// The directory comes first. Taken after its entries had been read, it
+// stayed its old owner's for the whole walk below it, and a process of
+// that UID with its working directory there could add an entry the
+// walk never saw, or open the directory to everyone. Once it is the
+// new owner's the old one creates nothing in it, unless its mode lets
+// group or other write (the restore of a configuration directory takes
+// those bits away; a re-own keeps the mode the service gave it).
 func (w *reownWalk) dir(dfd int, path string, st *unix.Stat_t, depth int) error {
 	f := os.NewFile(uintptr(dfd), path)
 	defer f.Close()
 	fd := int(f.Fd())
+	if st != nil && w.takes(st.Uid) {
+		err := w.take(path, false,
+			func() error { return unix.Fchown(fd, int(w.uid), int(w.gid)) },
+			func(st *unix.Stat_t) error { return unix.Fstat(fd, st) },
+			func(m uint32) error { return unix.Fchmod(fd, m) },
+			func(n string) error { return unix.Fremovexattr(fd, n) })
+		if err != nil {
+			return err
+		}
+	}
 	for {
 		names, err := f.Readdirnames(reownBatch)
 		for _, n := range names {
@@ -196,24 +239,12 @@ func (w *reownWalk) dir(dfd int, path string, st *unix.Stat_t, depth int) error 
 			}
 		}
 		if err == io.EOF {
-			break
+			return nil
 		}
 		if err != nil {
 			return fmt.Errorf("%s: %w", w.q(path), err)
 		}
 	}
-	if st == nil || !w.takes(st.Uid) {
-		return nil
-	}
-	if err := unix.Fchown(fd, int(w.uid), int(w.gid)); err != nil {
-		return fmt.Errorf("%s: chown: %w", w.q(path), err)
-	}
-	if m, change := w.mode(st.Mode); change {
-		if err := unix.Fchmod(fd, m); err != nil {
-			return fmt.Errorf("%s: chmod: %w", w.q(path), err)
-		}
-	}
-	return dropACLs(func(n string) error { return unix.Fremovexattr(fd, n) }, w.q(path))
 }
 
 func (w *reownWalk) entry(dirfd int, name, path string, depth int) error {
@@ -232,7 +263,10 @@ func (w *reownWalk) entry(dirfd int, name, path string, depth int) error {
 	if st.Mode&unix.S_IFMT == unix.S_IFDIR {
 		if depth > maxReownDepth {
 			unix.Close(pfd)
-			return fmt.Errorf("more than %d levels deep; not re-owned", maxReownDepth)
+			// Quoted whatever the walk: the name is long, and whoever
+			// made the tree chose it.
+			return fmt.Errorf("%s is more than %d levels deep and no start can walk it: "+
+				"remove it, or move it out of the directory, by hand", strconv.Quote(path), maxReownDepth)
 		}
 		dfd, err := unix.Openat(pfd, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 		unix.Close(pfd) // one descriptor per level: the directory's own
@@ -245,24 +279,17 @@ func (w *reownWalk) entry(dirfd int, name, path string, depth int) error {
 	if !w.takes(st.Uid) {
 		return nil
 	}
-	// The link itself, as lchown(2) would: AT_EMPTY_PATH on an
-	// O_PATH|O_NOFOLLOW descriptor never reaches the target.
-	if err := unix.Fchownat(pfd, "", int(w.uid), int(w.gid), unix.AT_EMPTY_PATH); err != nil {
-		return fmt.Errorf("%s: chown: %w", w.q(path), err)
-	}
-	if st.Mode&unix.S_IFMT == unix.S_IFLNK {
-		return nil
-	}
 	// An O_PATH descriptor takes neither fchmod nor fremovexattr; its
 	// /proc/self/fd entry reaches the pinned inode, not a path a
 	// rename could change.
 	proc := "/proc/self/fd/" + strconv.Itoa(pfd)
-	if m, change := w.mode(st.Mode); change {
-		if err := unix.Fchmodat(unix.AT_FDCWD, proc, m, 0); err != nil {
-			return fmt.Errorf("%s: chmod: %w", w.q(path), err)
-		}
-	}
-	return dropACLs(func(n string) error { return unix.Removexattr(proc, n) }, w.q(path))
+	return w.take(path, st.Mode&unix.S_IFMT == unix.S_IFLNK,
+		// The link itself, as lchown(2) would: AT_EMPTY_PATH on an
+		// O_PATH|O_NOFOLLOW descriptor never reaches the target.
+		func() error { return unix.Fchownat(pfd, "", int(w.uid), int(w.gid), unix.AT_EMPTY_PATH) },
+		func(st *unix.Stat_t) error { return unix.Fstat(pfd, st) },
+		func(m uint32) error { return unix.Fchmodat(unix.AT_FDCWD, proc, m, 0) },
+		func(n string) error { return unix.Removexattr(proc, n) })
 }
 
 // dropACLs removes the POSIX ACLs through remove, as systemd's
