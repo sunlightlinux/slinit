@@ -597,6 +597,14 @@ verified with `git tag -v`.
   another distribution's fixed IDs. It now checks the ID first (in
   /etc/passwd or /etc/group and through NSS) and does as systemd does.
 
+- **slinit-tmpfiles, slinit-checkpath: owner and mode without /proc.**
+  d, D, v, q, Q, z, Z and checkpath's `-m`/`-o` set owner and mode
+  through `/proc/self/fd/N`, and failed in a chroot without /proc, where
+  image builds and package scripts run them. They now go to the
+  descriptor itself (`fchownat` and `fchmodat2` with `AT_EMPTY_PATH`,
+  or `fchmod`), as systemd-tmpfiles does, falling back to /proc only
+  where `fchmodat2` is missing (before Linux 6.6) or filtered.
+
 ## [4.17.0] — 2026-12-10
 
 **JSON for a user, and no PIDs from `/status` for anyone else.** A

@@ -148,7 +148,10 @@ func Apply(spec Spec) (Result, error) {
 	if changes && st.Mode&unix.S_IFMT == unix.S_IFREG && st.Nlink > 1 && !safepath.HardlinksProtected() {
 		return res, fmt.Errorf("checkpath: %s: refusing to change a hard-linked file while fs.protected_hardlinks is off", spec.Path)
 	}
-	// /proc/self/fd/N names the opened inode, whatever the path names now.
+	// Owner and mode go to the opened inode through its descriptor
+	// (safepath.Fchown, Fchmod), with no /proc needed. Truncating a file
+	// reopens it for writing through /proc/self/fd/N, which names that
+	// inode whatever the path names now.
 	inode := "/proc/self/fd/" + strconv.Itoa(fd)
 
 	// Truncation is only meaningful for files and directories.
@@ -191,12 +194,12 @@ func Apply(spec Spec) (Result, error) {
 			if spec.Mode != 0 && st.Mode&unix.S_IFMT != unix.S_IFLNK {
 				cur := st.Mode & 0o7777
 				if m := uint32(spec.Mode) & 0o7777 & cur; m != cur {
-					if err := unix.Chmod(inode, m); err != nil {
+					if err := safepath.Fchmod(fd, m); err != nil {
 						return res, fmt.Errorf("checkpath: %s: chmod: %w", spec.Path, err)
 					}
 				}
 			}
-			if err := os.Chown(inode, wantUID, wantGID); err != nil {
+			if err := safepath.Fchown(fd, wantUID, wantGID); err != nil {
 				return res, fmt.Errorf("checkpath: %s: chown: %w", spec.Path, err)
 			}
 			if afterChownHook != nil {
@@ -216,7 +219,7 @@ func Apply(spec Spec) (Result, error) {
 	if spec.Mode != 0 {
 		want := uint32(spec.Mode) & 0o7777
 		if st.Mode&0o7777 != want {
-			if err := unix.Chmod(inode, want); err != nil {
+			if err := safepath.Fchmod(fd, want); err != nil {
 				return res, fmt.Errorf("checkpath: %s: chmod: %w", spec.Path, err)
 			}
 			res.ChMod = true

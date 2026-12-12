@@ -94,3 +94,27 @@ func enterJail(t *testing.T) {
 	}
 	os.Chdir("/")
 }
+
+// TestOwnerAndModeWithoutProc: in a chroot without /proc (an image
+// build, a package script) -m and -o failed, as they went through
+// /proc/self/fd/N; they now go to the descriptor itself.
+func TestOwnerAndModeWithoutProc(t *testing.T) {
+	if !nstest.AsRoot(t, nstest.Opts{IDs: true, Mount: true}) {
+		return
+	}
+	if !nstest.Inside() {
+		t.Skip("chroots, only inside a namespace of the test's own")
+	}
+	if err := unix.Chroot(t.TempDir()); err != nil {
+		t.Fatalf("chroot: %v", err)
+	}
+	os.Chdir("/")
+	if _, err := Apply(Spec{Path: "/d", Type: TypeDir, Mode: 0o1777, Owner: Owner{5, 5}}); err != nil {
+		t.Errorf("Apply: %v", err)
+	}
+	var st unix.Stat_t
+	unix.Stat("/d", &st)
+	if st.Mode&0o7777 != 0o1777 || st.Uid != 5 || st.Gid != 5 {
+		t.Errorf("ended %o %d:%d, want 1777 5:5", st.Mode&0o7777, st.Uid, st.Gid)
+	}
+}

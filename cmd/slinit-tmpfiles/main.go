@@ -1425,7 +1425,8 @@ func chownAt(dirfd int, name, path string, e entry, recursive bool) error {
 
 // chownChmod gives the inode open as fd (O_PATH) e's owner, then e's
 // mode, skipping whichever e leaves alone. It goes through
-// /proc/self/fd/N, which names that inode whatever its path names now.
+// the descriptor (safepath.Fchown, safepath.Fchmod), so it is that inode
+// whatever its path names now, and no /proc is needed.
 // The order and what is skipped are chownChmodNew's. The mode goes in
 // raw (see applyDir).
 func chownChmod(fd int, st *unix.Stat_t, path string, e entry) error {
@@ -1438,7 +1439,6 @@ func chownChmodNew(fd int, st *unix.Stat_t, path string, e entry) error {
 	if err := checkHardlink(st, path); err != nil {
 		return err
 	}
-	inode := "/proc/self/fd/" + strconv.Itoa(fd)
 	// As systemd's fd_set_perms: chown only what differs, since chown(2)
 	// clears setuid, setgid and the file capabilities of a regular file
 	// even when the owner stays (a z naming the owner a setuid binary
@@ -1462,13 +1462,13 @@ func chownChmodNew(fd int, st *unix.Stat_t, path string, e entry) error {
 	isLink := st.Mode&unix.S_IFMT == unix.S_IFLNK
 	if doChown && doChmod && !isLink {
 		if m := mode & st.Mode & 0o7777; m != st.Mode&0o7777 {
-			if err := syscall.Chmod(inode, m); err != nil {
+			if err := safepath.Fchmod(fd, m); err != nil {
 				return fmt.Errorf("%s: chmod: %w", path, err)
 			}
 		}
 	}
 	if doChown {
-		if err := os.Chown(inode, uid, gid); err != nil {
+		if err := safepath.Fchown(fd, uid, gid); err != nil {
 			return fmt.Errorf("%s: chown: %w", path, err)
 		}
 		if afterChownHook != nil {
@@ -1477,7 +1477,7 @@ func chownChmodNew(fd int, st *unix.Stat_t, path string, e entry) error {
 	}
 	// The final mode, also after a chown that cleared setuid or setgid.
 	if (doChmod || doChown) && !isLink {
-		if err := syscall.Chmod(inode, mode); err != nil {
+		if err := safepath.Fchmod(fd, mode); err != nil {
 			return fmt.Errorf("%s: chmod: %w", path, err)
 		}
 	}
