@@ -71,9 +71,17 @@ socket-fdname = web
 	})
 	waitState(t, svc, service.StateStarted)
 
-	b, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", svc.PID()))
-	if err != nil {
-		t.Fatalf("supervised process: %v", err)
+	// The command line is empty while the exec is under way: STARTED can
+	// come before the kernel has put the new one in place.
+	var b []byte
+	for end := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		b, err = os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", svc.PID()))
+		if err != nil {
+			t.Fatalf("supervised process: %v", err)
+		}
+		if len(b) > 0 || time.Now().After(end) {
+			break
+		}
 	}
 	argv := strings.Split(strings.TrimSuffix(string(b), "\x00"), "\x00")
 	if want := []string{inetd, "--fds=listen-fds", "--", "/bin/sh", handler}; !slices.Equal(argv, want) {
