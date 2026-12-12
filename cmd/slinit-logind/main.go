@@ -938,14 +938,14 @@ func (m *manager) Inhibit(sender dbus.Sender, msg dbus.Message, what, who, why, 
 	}
 	if mode == "delay" {
 		// As systemd: delay locks exist for shutdown and sleep only, and
-		// none is taken while one of those is already under way.
+		// none is taken on the one already under way.
 		for _, w := range strings.Split(what, ":") {
 			if w != "" && w != "shutdown" && w != "sleep" {
 				return -1, dbus.NewError("org.freedesktop.DBus.Error.InvalidArgs",
 					[]any{"Delay inhibitors only supported for shutdown and sleep"})
 			}
 		}
-		if err := m.inhibitDelayBusy(); err != nil {
+		if err := m.inhibitDelayBusy(what); err != nil {
 			return -1, err
 		}
 	}
@@ -957,7 +957,7 @@ func (m *manager) Inhibit(sender dbus.Sender, msg dbus.Message, what, who, why, 
 	// operation may have begun meanwhile. systemd re-runs method_inhibit
 	// from the top on polkit's reply, so checks again too.
 	if mode == "delay" {
-		if err := m.inhibitDelayBusy(); err != nil {
+		if err := m.inhibitDelayBusy(what); err != nil {
 			return -1, err
 		}
 	}
@@ -998,11 +998,20 @@ func (m *manager) Inhibit(sender dbus.Sender, msg dbus.Message, what, who, why, 
 	return fd, nil
 }
 
-// inhibitDelayBusy refuses a delay lock while shutdown or sleep, what
-// it would delay, is already under way, as systemd does.
-func (m *manager) inhibitDelayBusy() *dbus.Error {
+// inhibitDelayBusy refuses a delay lock on what while the operation it
+// would delay is already under way, as systemd does (method_inhibit:
+// delayed_action->inhibit_what & w): a lock on shutdown during a
+// shutdown, one on sleep during a sleep. A lock on the other is taken;
+// it was refused too, so a program taking its shutdown lock while the
+// machine went to sleep or woke was told OperationInProgress.
+func (m *manager) inhibitDelayBusy(what string) *dbus.Error {
+	var shutdown, sleep bool
+	for _, w := range strings.Split(what, ":") {
+		shutdown = shutdown || w == "shutdown"
+		sleep = sleep || w == "sleep"
+	}
 	m.mu.RLock()
-	busy := m.preparingForShutdown || m.sleeping
+	busy := (m.preparingForShutdown && shutdown) || (m.sleeping && sleep)
 	m.mu.RUnlock()
 	if busy {
 		return dbus.NewError("org.freedesktop.login1.OperationInProgress",

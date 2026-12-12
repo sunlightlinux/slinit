@@ -30,7 +30,7 @@ func TestSleepIsOverWhenPrepareForSleepFalseIsWritten(t *testing.T) {
 		if name == iface+".PrepareForSleep" && reflect.DeepEqual(values, []any{false}) {
 			// What a locker's Inhibit("sleep", ..., "delay") and a
 			// second Suspend meet on receiving it.
-			atFalse = append(atFalse, m.inhibitDelayBusy())
+			atFalse = append(atFalse, m.inhibitDelayBusy("sleep"))
 			busyAtFalse = append(busyAtFalse, m.busy())
 			close(written)
 		}

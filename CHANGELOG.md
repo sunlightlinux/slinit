@@ -233,6 +233,11 @@ verified with `git tag -v`.
   service asked for by a `provides` alias had an empty type where
   root's JSON has the real one. The key is now left out there, as the
   other keys that socket cannot give are. As root nothing changes.
+- **slinit-logind: a delay lock is refused only for the operation under
+  way.** While a sleep was in progress `Inhibit` refused every delay
+  lock with *OperationInProgress*, one on `shutdown` included, and
+  during a shutdown one on `sleep`. As in systemd, only a lock on the
+  operation that is running is refused.
 - **slinit-logind: `SetTTY` wants the terminal open for reading and
   writing.** A descriptor opened read-only or write-only was accepted
   and named the session's TTY; systemd refuses it (*AccessDenied*), and
