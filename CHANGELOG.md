@@ -184,6 +184,18 @@ in full under Security or Fixed):
   over that journal showed an unprivileged user's lines as NS's. It is
   now cleared for senders other than root and the daemon's own user; a
   namespace daemon stamps its own namespace on them, as before.
+- **A `dynamic-user` UID is not given to another service while
+  processes of the last one still run under it.** The stop gave the UID
+  back to the pool whatever was left running: a process that had left
+  the service's process group, or that `kill-mode = process` spared,
+  kept the UID, and the next service the pool gave it to shared its
+  identity with that process (signals, ptrace, its files). While the
+  service's own cgroup holds a process at the stop, the UID now stays
+  reserved for the service; the pool takes it back at a later
+  allocation once that cgroup is empty, also when the service was
+  unloaded meanwhile. Nothing more is killed than before. A service
+  with no cgroup of its own (neither `cgroup` nor `slice`) cannot be
+  checked this way; slinit-service(5) lists it under "Not covered".
 - **The boot report on the read-only socket is built at most four times
   a second.** `/run/slinit-ro.socket` answers any local user, and its
   two list replies were already encoded once per 250 ms for all peers,

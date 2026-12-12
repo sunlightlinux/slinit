@@ -40,6 +40,14 @@ type UIDPool struct {
 	// reservedDirs are the directories a reserved UID was given, which
 	// its service's next stop or unload must still close.
 	reservedDirs map[uint32][]process.ServiceDir
+	// drain: UIDs reserved only because processes were left in their
+	// service's own cgroup at its stop, with that cgroup's path. They
+	// still run under the UID; once the cgroup is empty the UID goes
+	// back to the pool (releaseDrainedLocked, at the next Allocate).
+	drain map[uint32]string
+	// unloaded: the owner of a draining UID has been unloaded, and its
+	// name is forgotten with the UID.
+	unloaded map[uint32]bool
 }
 
 // NewUIDPool creates an allocator covering [min, max] inclusive.
@@ -58,7 +66,8 @@ func NewUIDPool(min, max uint32) *UIDPool {
 	if max < min {
 		max = min
 	}
-	return &UIDPool{min: min, max: max, inUse: map[uint32]string{}, last: map[string]uint32{}, reserved: map[uint32]bool{}, reservedDirs: map[uint32][]process.ServiceDir{}}
+	return &UIDPool{min: min, max: max, inUse: map[uint32]string{}, last: map[string]uint32{}, reserved: map[uint32]bool{}, reservedDirs: map[uint32][]process.ServiceDir{},
+		drain: map[uint32]string{}, unloaded: map[uint32]bool{}}
 }
 
 // Allocate returns a free UID for owner, recording it as in use. It
@@ -86,8 +95,11 @@ func (p *UIDPool) Allocate(owner string) (uint32, error) {
 	if uid, ok := p.last[owner]; ok && p.reserved[uid] && p.inUse[uid] == owner {
 		delete(p.reserved, uid)
 		delete(p.reservedDirs, uid)
+		delete(p.drain, uid)
+		delete(p.unloaded, uid)
 		return uid, nil
 	}
+	p.releaseDrainedLocked()
 	if uid, ok := p.last[owner]; ok && try(uid) {
 		return uid, nil
 	}
@@ -114,9 +126,56 @@ func hashedUID(name string, min, max uint32) uint32 {
 func (p *UIDPool) Release(uid uint32) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	p.releaseLocked(uid)
+}
+
+func (p *UIDPool) releaseLocked(uid uint32) {
 	delete(p.inUse, uid)
 	delete(p.reserved, uid)
 	delete(p.reservedDirs, uid)
+	delete(p.drain, uid)
+	delete(p.unloaded, uid)
+}
+
+// cgroupHasProcesses reports whether the cgroup at path, or one below
+// it, holds a process. A cgroup that is gone holds none.
+func cgroupHasProcesses(path string) bool {
+	populated, err := readCgroupPopulated(path)
+	return err == nil && populated
+}
+
+// ReserveUntilDrained keeps uid allocated to its owner, as Reserve
+// does, for as long as the cgroup at cgPath has processes: what a stop
+// left there still runs under uid. unloaded says the owner is being
+// unloaded, so its name goes with the UID.
+func (p *UIDPool) ReserveUntilDrained(uid uint32, cgPath string, unloaded bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if _, ok := p.inUse[uid]; !ok {
+		return
+	}
+	p.reserved[uid] = true
+	delete(p.reservedDirs, uid)
+	p.drain[uid] = cgPath
+	if unloaded {
+		p.unloaded[uid] = true
+	}
+}
+
+// releaseDrainedLocked gives back every UID held by ReserveUntilDrained
+// whose cgroup has emptied: one read of cgroup.events each, and there
+// are none but after a stop that left processes behind. Caller holds
+// p.mu.
+func (p *UIDPool) releaseDrainedLocked() {
+	for uid, path := range p.drain {
+		if cgroupHasProcesses(path) {
+			continue
+		}
+		if owner := p.inUse[uid]; p.unloaded[uid] && p.last[owner] == uid {
+			delete(p.last, owner)
+		}
+		p.releaseLocked(uid)
+	}
 }
 
 // Forget drops what the pool remembers of owner, the UID it held last,

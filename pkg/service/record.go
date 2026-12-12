@@ -1179,7 +1179,12 @@ func (sr *ServiceRecord) lockDynamicServiceDirs(uid uint32, dirs []process.Servi
 // pool, or, when a directory could not be closed, keeps the UID
 // reserved for this service: given to another service it would own
 // what is in that directory. The service's next start gets it back,
-// and its next stop tries again. Called from Stopped().
+// and its next stop tries again. The UID is also kept while the
+// service's own cgroup has processes — one that left the process group,
+// or that kill-mode = process spared, still runs under it, and the next
+// service given the UID would share its identity with that process;
+// such a UID goes back by itself once the cgroup is empty. Called from
+// Stopped().
 func (sr *ServiceRecord) stopDynamicUID() {
 	uid := sr.dynamicUID
 	if uid == 0 {
@@ -1188,6 +1193,13 @@ func (sr *ServiceRecord) stopDynamicUID() {
 	dirs := sr.dynamicDirs
 	sr.dynamicDirs = nil
 	if sr.lockDynamicServiceDirs(uid, dirs) {
+		if cg := sr.OwnCgroupPath(); cg != "" && cgroupHasProcesses(cg) {
+			sr.services.UIDPool().ReserveUntilDrained(uid, cg, false)
+			sr.dynamicUID = 0
+			sr.services.logger.Info("Service '%s': dynamic-user: UID %d stays reserved for it "+
+				"until its cgroup %s is empty", sr.serviceName, uid, cg)
+			return
+		}
 		sr.releaseDynamicUID()
 		return
 	}
@@ -1202,7 +1214,9 @@ func (sr *ServiceRecord) stopDynamicUID() {
 // all close, the UID is released. If one still cannot be closed the
 // UID stays reserved under the service's name (a later load of the
 // same name gets it back) until slinit restarts: a UID that owns an
-// open directory is never handed to another service.
+// open directory is never handed to another service. One kept for the
+// processes left in the service's cgroup stays with the pool, which
+// releases it once the cgroup is empty.
 func (sr *ServiceRecord) unloadDynamicUID() {
 	pool := sr.services.UIDPool()
 	uid, dirs, ok := pool.ReservedFor(sr.serviceName)
@@ -1211,6 +1225,13 @@ func (sr *ServiceRecord) unloadDynamicUID() {
 		return
 	}
 	if sr.lockDynamicServiceDirs(uid, dirs) {
+		if cg := sr.OwnCgroupPath(); cg != "" && cgroupHasProcesses(cg) {
+			// Processes of it still run under the UID: the pool
+			// takes it back, and forgets the name, once they are
+			// gone.
+			pool.ReserveUntilDrained(uid, cg, true)
+			return
+		}
 		pool.Release(uid)
 		pool.Forget(sr.serviceName)
 		return
