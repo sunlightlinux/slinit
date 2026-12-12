@@ -268,3 +268,27 @@ func TestUnsentDescriptorIsNulledThenClosed(t *testing.T) {
 	}
 	CloseUnsent(fd2) // no longer ours: must not close whatever has the number now
 }
+
+// A serial is free again once godbus retires it, which a reply from the
+// peer naming it does while our message with that serial still waits to
+// be written. It must not be given to a second message meanwhile: the
+// first of the two to be written would close the descriptors of both.
+func TestSerialOfAWaitingMessageIsNotReused(t *testing.T) {
+	c := &fdCloser{
+		used:    map[uint32]bool{0: true},
+		next:    1,
+		carried: map[uint32][]int{},
+		inbound: map[uint32]int{},
+	}
+	s := c.GetSerial()
+	c.carried[s] = []int{-1} // a message waiting with a descriptor
+	c.inbound[s]++           // the peer's reply naming it
+	c.RetireSerial(s)
+	c.next = s // the counter come round
+	if again := c.GetSerial(); again == s {
+		t.Fatalf("serial %d given out again while the message carrying descriptors under it waits", s)
+	}
+	if len(c.carried[s]) != 1 {
+		t.Errorf("the waiting message's descriptors were dropped: %v", c.carried)
+	}
+}

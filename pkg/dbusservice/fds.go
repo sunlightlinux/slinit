@@ -197,12 +197,15 @@ func closeFDs(fds []int) {
 	}
 }
 
-// GetSerial implements dbus.SerialGenerator, as godbus's own does.
+// GetSerial implements dbus.SerialGenerator, as godbus's own does,
+// but for a serial under which descriptors wait to be sent: the peer
+// can have had it retired (RetireSerial), and two messages under one
+// serial would have their descriptors closed by the first written.
 func (c *fdCloser) GetSerial() uint32 {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	n := c.next
-	for c.used[n] {
+	for c.used[n] || c.carried[n] != nil {
 		n++
 	}
 	c.used[n] = true
