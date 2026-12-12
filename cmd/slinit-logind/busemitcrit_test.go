@@ -237,6 +237,13 @@ func TestBusEmitterCloseFlushesCritical(t *testing.T) {
 func sleepTestManager(t *testing.T, s *sink, delay time.Duration) (*manager, string) {
 	t.Helper()
 	m := emitTestManager(t, s)
+	return m, sleepTestSetup(t, m, delay)
+}
+
+// sleepTestSetup gives m what a sleep needs: the inhibitors, the delay,
+// and a slinitctl that logs its arguments to the file named.
+func sleepTestSetup(t *testing.T, m *manager, delay time.Duration) string {
+	t.Helper()
 	m.inhibitors = newInhibitRegistry()
 	cfg := defaultButtonConfig()
 	cfg.InhibitDelayMax = delay
@@ -250,7 +257,7 @@ func sleepTestManager(t *testing.T, s *sink, delay time.Duration) (*manager, str
 	prev := slinitctlSuspendPath
 	slinitctlSuspendPath = bin
 	t.Cleanup(func() { slinitctlSuspendPath = prev })
-	return m, log
+	return log
 }
 
 // A suspend waits for PrepareForSleep(true) to be written before it asks

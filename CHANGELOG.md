@@ -108,6 +108,12 @@ verified with `git tag -v`.
   `org.freedesktop.DBus.Error.Failed`; they are now refused with
   *InvalidArgs* ("Invalid virtual terminal") as systemd refuses them,
   VT 0 before the caller is checked.
+- **slinit-logind: a delay lock retaken on `PrepareForSleep(false)` could
+  be refused.** The sleep was marked finished only after the signal had
+  been queued, so a screen locker that answered the signal at once by
+  taking its delay lock again could get *OperationInProgress*, and held
+  no lock for the next suspend. The operation now ends in the same step
+  as the signal is queued, as in systemd.
 
 - **`Restart=on-abnormal` and `Restart=on-abort` restarted a service
   after an exit code.** systemd restarts such a unit after an unclean

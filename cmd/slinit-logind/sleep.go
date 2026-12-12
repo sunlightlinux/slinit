@@ -144,10 +144,15 @@ func (m *manager) sleep(v sleepVerb) *dbus.Error {
 
 	// Always announced, even when the request failed, so a locker that
 	// locked on the way in is not left believing a sleep is still
-	// pending.
+	// pending. The announcement ends the operation too (announceSleep).
 	m.announceSleep(false)
+	sleepAnnouncedOver()
 	return err
 }
+
+// sleepAnnouncedOver runs once PrepareForSleep(false) is queued; a seam
+// for the tests.
+var sleepAnnouncedOver = func() {}
 
 // SendPrepareForSleep is elogind's: emit PrepareForSleep(active) for a
 // sleep performed by someone else, so screen lockers lock before it and
@@ -194,10 +199,21 @@ const announceFloor = 250 * time.Millisecond
 //
 // Both go on the lane that is never dropped (emitCritical), the property
 // right after the signal. The ticket says when they were written.
+//
+// PrepareForSleep(false) ends the operation: m.sleeping is cleared with
+// it, and the signal queued, under the lock a request reads the flag
+// under. A locker takes its delay lock again on that signal, and a
+// sleep still marked in progress would refuse it (inhibitDelayBusy);
+// cleared first and queued after, a second sleep could put its
+// PrepareForSleep(true) ahead of this false. systemd does both in one
+// turn of its loop (match_job_removed).
 func (m *manager) announceSleep(preparing bool) *sentTicket {
 	m.mu.Lock()
+	defer m.mu.Unlock()
 	m.preparingForSleep = preparing
-	m.mu.Unlock()
+	if !preparing {
+		m.sleeping = false
+	}
 
 	// Both emits are best-effort — a client that missed the signal
 	// still sees the property — so a daemon with no bus yet simply
