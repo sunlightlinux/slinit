@@ -1196,10 +1196,12 @@ func (sr *ServiceRecord) unloadDynamicUID() {
 	pool := sr.services.UIDPool()
 	uid, dirs, ok := pool.ReservedFor(sr.serviceName)
 	if !ok {
+		pool.Forget(sr.serviceName)
 		return
 	}
 	if sr.lockDynamicServiceDirs(uid, dirs) {
 		pool.Release(uid)
+		pool.Forget(sr.serviceName)
 		return
 	}
 	sr.services.logger.Error("Service '%s': dynamic-user: unloaded with a directory still open; "+

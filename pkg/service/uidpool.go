@@ -115,6 +115,20 @@ func (p *UIDPool) Release(uid uint32) {
 	delete(p.reservedDirs, uid)
 }
 
+// Forget drops what the pool remembers of owner, the UID it held last,
+// when owner is unloaded: a name that is gone must not stay in PID 1's
+// memory for good (transient and templated services each have their
+// own). Not while a UID is reserved for owner: the name is how the
+// reservation is found again. A later load of the same name gets the
+// UID its name hashes to, as a first start does.
+func (p *UIDPool) Forget(owner string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if uid, ok := p.last[owner]; ok && !(p.reserved[uid] && p.inUse[uid] == owner) {
+		delete(p.last, owner)
+	}
+}
+
 // Reserve keeps uid allocated to its owner after the owner stopped: no
 // other service gets it, the owner's next Allocate does. Release ends
 // the reservation.

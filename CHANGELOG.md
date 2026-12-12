@@ -192,6 +192,12 @@ verified with `git tag -v`.
   `success-action` should have. The verdict now ends with the run it
   was given for, also for a `bgprocess` recovery and an on-demand
   launch.
+- **The dynamic-user pool kept the name of every service it ever gave
+  a UID** (since 4.15.0), to give the service the same UID again. An
+  unload did not drop it, so each `dynamic-user` service started under
+  a new name, as transient and templated ones are, stayed in PID 1's
+  memory until slinit restarted. The name is dropped at unload, unless
+  a UID is still reserved for it.
 
 ## [4.17.0] — 2026-12-10
 
