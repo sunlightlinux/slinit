@@ -1418,6 +1418,11 @@ The user's own uid, or root
 :   *KillUser*, *TerminateUser*, and the user object's *Kill* and
     *Terminate*; since 4.6.0 also whom polkit allows on *manage*.
 
+A kill call naming a signal the kernel does not have (0, a negative
+number, or one past 64) is refused with *InvalidArgs* ("Invalid signal
+N"), as in systemd; it used to answer success having signalled
+nobody.
+
 polkit is asked these with systemd's details — *session*, *uid*,
 *username*, *seat* and *verb* (*lock*, *unlock*, *terminate*, *kill*,
 *enable*, *disable*) — and *seat* for *chvt*, so a site rule can tell the

@@ -1567,6 +1567,9 @@ func (m *manager) KillUser(sender dbus.Sender, uid uint32, sig int32) *dbus.Erro
 	if err := m.authorizeUserVerb(sender, uid, "kill", "KillUser"); err != nil {
 		return err
 	}
+	if err := checkSignal(sig); err != nil {
+		return err
+	}
 	files, _ := filepath.Glob(filepath.Join(stateRoot, "sessions", "*.json"))
 	for _, f := range files {
 		var rec SessionRecord
@@ -1580,10 +1583,25 @@ func (m *manager) KillUser(sender dbus.Sender, uid uint32, sig int32) *dbus.Erro
 // KillSession sends the given signal to every process in the session
 // cgroup, or just the leader if `who = "leader"`.
 func (m *manager) KillSession(sender dbus.Sender, id, who string, sig int32) *dbus.Error {
+	if err := checkSignal(sig); err != nil {
+		return err
+	}
 	if err := m.authorizeSessionVerb(sender, id, manageAction, "kill", "KillSession"); err != nil {
 		return err
 	}
 	return m.killSession(id, who, sig)
+}
+
+// checkSignal refuses a signal number the kernel does not have, as
+// systemd's SIGNAL_VALID: kill(2) would take 0 as a probe and fail any
+// other, and the call answer success having signalled nobody. The
+// session's kill checks it before the caller, the user's after, as there.
+func checkSignal(sig int32) *dbus.Error {
+	if sig <= 0 || sig >= 65 { // _NSIG
+		return dbus.NewError("org.freedesktop.DBus.Error.InvalidArgs",
+			[]any{fmt.Sprintf("Invalid signal %d", sig)})
+	}
+	return nil
 }
 
 func (m *manager) killSession(id, who string, sig int32) *dbus.Error {

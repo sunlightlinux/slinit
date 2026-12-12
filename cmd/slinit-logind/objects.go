@@ -864,6 +864,9 @@ func (u *userObject) Kill(sender dbus.Sender, sig int32) *dbus.Error {
 	if err := u.m.authorizeUserVerb(sender, u.uid, "kill", "Kill"); err != nil {
 		return err
 	}
+	if err := checkSignal(sig); err != nil {
+		return err
+	}
 	for _, ref := range u.m.userSessions(u.uid) {
 		_ = u.m.killSession(ref.ID, "all", sig)
 	}

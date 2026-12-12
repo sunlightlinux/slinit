@@ -24,6 +24,16 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+### Fixed
+- **slinit-logind: a kill call with no such signal answered success.**
+  *KillSession*, *KillUser* and the session and user objects' *Kill*
+  took signal 0, a negative number or one past 64 and returned
+  success, having signalled nobody (kill(2) takes 0 as a probe and
+  fails the others, unreported). They now answer
+  `org.freedesktop.DBus.Error.InvalidArgs` ("Invalid signal N"), as
+  systemd-logind does. Compat: a caller that used signal 0 as a
+  liveness check now gets an error.
+
 ## [4.17.0] — 2026-12-10
 
 **JSON for a user, and no PIDs from `/status` for anyone else.** A
