@@ -3299,6 +3299,10 @@ mlockall       = current+future
     service's pidfd inode id, which a pid namespace or a reused pid cannot
     repeat; **sd_listen_fds**(3) checks it when set). Use `+=` for
     multiple sockets, which yields *LISTEN_FDS=N* in declaration order.
+    A `=` replaces what came before it, and with an empty value clears
+    the list (a drop-in uses that to start it over); the first socket
+    named, by `=` or by `+=`, is the primary one, and an empty `+=`
+    adds nothing.
     (since 4.15.0) The directory of a socket or FIFO *path* (and of a
     **socket-symlinks** link) is resolved, made, and a stale socket in
     it removed without following a symbolic link owned by a user other
