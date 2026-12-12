@@ -26,6 +26,11 @@ func TestReadOnlySocketPath(t *testing.T) {
 
 func setupROServer(t *testing.T) (*Server, *service.ServiceSet, string) {
 	t.Helper()
+	return setupROServerB(t)
+}
+
+func setupROServerB(t testing.TB) (*Server, *service.ServiceSet, string) {
+	t.Helper()
 	dir := t.TempDir()
 	sock := filepath.Join(dir, "ctl.socket")
 	ss := service.NewServiceSet(&testLogger{})

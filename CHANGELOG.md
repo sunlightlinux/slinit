@@ -184,6 +184,15 @@ in full under Security or Fixed):
   over that journal showed an unprivileged user's lines as NS's. It is
   now cleared for senders other than root and the daemon's own user; a
   namespace daemon stamps its own namespace on them, as before.
+- **The boot report on the read-only socket is built at most four times
+  a second.** `/run/slinit-ro.socket` answers any local user, and its
+  two list replies were already encoded once per 250 ms for all peers,
+  but each boot-time request (`slinitctl analyze` as a user) walked
+  every service under PID 1's service lock: a user's four connections
+  asking in a loop got about 7300 such walks a second with 2000
+  services loaded, and a waiter for the lock waited 0.45 ms on average
+  (3.6 ms at worst). The report is now cached with the lists (the same
+  loop: 0.9 µs on average); the uptime in it may be up to 250 ms old.
 - **A dynamic-user service's `configuration-directory` was given to
   its UID, and stayed that UID's after the stop** (since 4.15.0). The
   directory is the administrator's: it is not re-owned with the

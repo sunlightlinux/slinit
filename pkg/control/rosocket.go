@@ -67,9 +67,9 @@ var roMaxPerUID = 4 // a variable for the tests
 // for each, as fast as the socket took them.
 const roMaxRequests = 8
 
-// roListTTL: an encoded list is reused for this long, by every peer, so
-// a flood of list requests costs one encode under the graph lock per
-// interval, not one per request.
+// roListTTL: an encoded list, or boot report, is reused for this long,
+// by every peer, so a flood of requests costs one encode under the graph
+// lock per interval, not one per request.
 const roListTTL = 250 * time.Millisecond
 
 var roConnLifetime = 5 * time.Second
@@ -249,7 +249,9 @@ func serveReadOnly(s *Server, conn net.Conn) {
 				return
 			}
 		case CmdBootTime:
-			if _, err := conn.Write(BootTimePackets(EncodeBootTime(readOnlyBootTime(s)))); err != nil {
+			if writeReadOnlyCached(conn, s, roKindBootTime, func() []byte {
+				return BootTimePackets(EncodeBootTime(readOnlyBootTime(s)))
+			}) != nil {
 				return
 			}
 		case CmdListServices:
@@ -330,23 +332,37 @@ func readOnlySvcInfo(svc service.Service) []byte {
 	return b
 }
 
-// roListCache keeps the two encoded lists for roListTTL.
+// roListCache keeps the two encoded lists and the boot report for
+// roListTTL.
 type roListCache struct {
 	mu  sync.Mutex
-	at  [2]time.Time
-	buf [2][]byte
+	at  [3]time.Time
+	buf [3][]byte
 }
+
+// roKindBootTime is the boot report's place in roListCache, after the
+// two lists'.
+const roKindBootTime = 2
 
 // writeReadOnlyList answers a list command as Connection.writeServiceList
 // does: the entries encoded under the graph lock, one RplySvcInfo each,
 // then RplyListDone, in one write. kind (0: CmdListServices, 1: v5)
 // selects the cached encoding, reused for roListTTL.
 func writeReadOnlyList(conn net.Conn, s *Server, kind int, encode func(service.Service) []byte) error {
+	return writeReadOnlyCached(conn, s, kind, func() []byte { return encodeReadOnlyList(s, encode) })
+}
+
+// writeReadOnlyCached writes the whole reply of kind: the one build made
+// less than roListTTL ago, or a new one. The boot report (a walk of
+// every service under the graph lock, as the lists are) was built for
+// each request until it was cached with them; its uptime is then up to
+// roListTTL old.
+func writeReadOnlyCached(conn net.Conn, s *Server, kind int, build func() []byte) error {
 	c := &s.roList
 	c.mu.Lock()
 	buf := c.buf[kind]
 	if buf == nil || time.Since(c.at[kind]) > roListTTL {
-		buf = encodeReadOnlyList(s, encode)
+		buf = build()
 		c.buf[kind], c.at[kind] = buf, time.Now()
 	}
 	c.mu.Unlock()
