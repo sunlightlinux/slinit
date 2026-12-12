@@ -36,7 +36,7 @@ _comp_slinit_journalctl() {
         '--dump-catalog:Dump all catalog entries as text'
         '-T:Drop events with matching SYSLOG_IDENTIFIER (repeatable)'
         '--exclude-identifier=:Drop events with matching SYSLOG_IDENTIFIER (repeatable)'
-        '--facility=:Keep entries of these syslog facilities (comma-separated)'
+        '--facility=:Keep entries of these syslog facilities (comma-separated;'
         '-F:Print distinct values seen for NAME across events'
         '--field=:Print distinct values seen for NAME across events'
         '-N:Print the list of known field names'

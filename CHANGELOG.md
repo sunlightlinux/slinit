@@ -37,7 +37,7 @@ verified with `git tag -v`.
   a kernel message's, as `SYSLOG_FACILITY=` (systemd-journald's field),
   and `--facility` keeps the entries of the facilities named. It was
   accepted with a warning and ignored. Entries recorded before have no
-  facility and match none.
+  facility and match none. `--facility=help` lists the names.
 - **`slinit-journalctl -u sshd.service` and `-u 'getty@*'`.** A unit
   name given with its `.service` suffix, the form systemd's journalctl
   documents and most scripts use, now names the slinit service without
@@ -132,6 +132,10 @@ verified with `git tag -v`.
 What existing setups may notice from the fixes below (each is described
 in full under Security or Fixed):
 
+- **Entries from /dev/log and kernel entries carry `SYSLOG_FACILITY=`.**
+  `slinit-journalctl -o json`, `-o verbose`, `-o export` and `-N` show
+  the new field on them (systemd-journald records it the same way), and
+  a `FIELD=VALUE` match can select on it; see `--facility` under Added.
 - **slinit-sysusers records `/` as the home of a new account with no
   home directory** (it was `/home/NAME`, which nobody created).
   Accounts that exist are not changed. Anything that looked up such an

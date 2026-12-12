@@ -26,7 +26,7 @@ for __c in slinit-journalctl journalctl
     complete -c $__c -s k -l dmesg -d 'Show only kernel (kmsg) events'
     complete -c $__c -l dump-catalog -d 'Dump all catalog entries as text'
     complete -c $__c -s T -l exclude-identifier -d 'Drop events with matching SYSLOG_IDENTIFIER (repeatable)'
-    complete -c $__c -l facility -d 'Keep entries of these syslog facilities (comma-separated)'
+    complete -c $__c -l facility -d 'Keep entries of these syslog facilities (comma-separated;'
     complete -c $__c -s F -l field -d 'Print distinct values seen for NAME across events'
     complete -c $__c -s N -l fields -d 'Print the list of known field names'
     complete -c $__c -s i -l file -d 'Read a journal file (binary or JSONL; magic-detected; .gz auto-decompress)'

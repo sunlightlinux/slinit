@@ -162,7 +162,7 @@ the same word, as in **-ocat**, **-tsshd**, **-p3** or **-b-1**
     **SYSLOG_FACILITY=**: messages to */dev/log* record their facility
     unless it is kern, kernel messages always do (since 4.18.0; before,
     the option was accepted and ignored with a warning).
-    A warning is emitted.
+    **--facility=help** lists the names and exits.
 
 **-k**, **--dmesg**
 :   Show only kernel (kmsg) events. slinit reads */dev/kmsg* directly

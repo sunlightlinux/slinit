@@ -96,6 +96,10 @@ func main() {
 		fmt.Fprintf(os.Stderr, "slinit-journalctl: %v\n", err)
 		os.Exit(2)
 	}
+	if opts.facilityHelp {
+		printFacilities(os.Stdout, opts.quiet)
+		return
+	}
 	if opts.showHelp {
 		printHelp(os.Stdout)
 		return
@@ -156,8 +160,9 @@ type options struct {
 	// Filtering.
 	identifiers        []string // -t IDENT — SYSLOG_IDENTIFIER include-set
 	excludeIdentifiers []string // -T IDENT — SYSLOG_IDENTIFIER exclude-set
-	facility           []int    // --facility=NAME|N — reserved; slinit doesn't record facility yet
+	facility           []int    // --facility=NAME|N — SYSLOG_FACILITY= matches (see addFacilityMatches)
 	facilitySet        bool     // sentinel: --facility was present
+	facilityHelp       bool     // --facility=help — list the names and exit
 	grep               string   // -g PATTERN — RE2 regex on MESSAGE
 	grepCaseSensitive  bool     // --case-sensitive[=BOOL] — override -g's default heuristic
 	grepCaseSet        bool     // sentinel: user explicitly passed --case-sensitive
@@ -567,6 +572,11 @@ func parseArgs(args []string) (options, error) {
 				return opts, errors.New("--facility requires an argument")
 			}
 			fs, err := parseFacilityList(args[1])
+			if errors.Is(err, errFacilityHelp) {
+				// journalctl lists the names and exits, there and then.
+				opts.facilityHelp = true
+				return opts, nil
+			}
 			if err != nil {
 				return opts, err
 			}
@@ -576,6 +586,11 @@ func parseArgs(args []string) (options, error) {
 
 		case strings.HasPrefix(a, "--facility="):
 			fs, err := parseFacilityList(strings.TrimPrefix(a, "--facility="))
+			if errors.Is(err, errFacilityHelp) {
+				// journalctl lists the names and exits, there and then.
+				opts.facilityHelp = true
+				return opts, nil
+			}
 			if err != nil {
 				return opts, err
 			}
@@ -1215,19 +1230,45 @@ var facilityNames = map[string]int{
 	"local4": 20, "local5": 21, "local6": 22, "local7": 23,
 }
 
+// errFacilityHelp is parseFacilityList's answer to "help".
+var errFacilityHelp = errors.New("help")
+
+// printFacilities is --facility=help: journalctl's list of facility
+// names, one per line, with the numbers that have none (12..15) as
+// numbers, after a heading unless quiet.
+func printFacilities(out io.Writer, quiet bool) {
+	if !quiet {
+		fmt.Fprintln(out, "Available facilities:")
+	}
+	names := make([]string, 24)
+	for name, n := range facilityNames {
+		switch name {
+		case "ntp", "security", "console", "solaris-cron":
+			continue // not systemd's names
+		}
+		names[n] = name
+	}
+	for i, name := range names {
+		if name == "" {
+			name = strconv.Itoa(i)
+		}
+		fmt.Fprintln(out, name)
+	}
+}
+
 // parseFacilityList accepts a comma-separated list of syslog facility
 // names or 0..23 numeric codes and returns the resolved numeric set.
-// Unknown names return an error identifying the offender. Slinit
-// events don't currently carry a facility field (only priority), so
-// the parsed list is stored for future use and surfaces a WARN at
-// query time — the flag is present so scripts written for systemd's
-// journalctl don't fail with "unknown argument".
+// Unknown names return an error identifying the offender. "help" in
+// the list is reported as help, which lists the names instead.
 func parseFacilityList(s string) ([]int, error) {
 	var out []int
 	for _, tok := range strings.Split(s, ",") {
 		tok = strings.TrimSpace(tok)
 		if tok == "" {
 			continue
+		}
+		if tok == "help" {
+			return nil, errFacilityHelp
 		}
 		if n, err := strconv.Atoi(tok); err == nil {
 			if n < 0 || n > 23 {
@@ -4856,7 +4897,8 @@ Flags:
   -U, --user-unit=NAME        Filter by user-scope unit (also forces --user)
   -t, --identifier=IDENT      Include events with matching SYSLOG_IDENTIFIER (repeatable)
   -T, --exclude-identifier=I  Drop events with matching SYSLOG_IDENTIFIER (repeatable)
-      --facility=NAME|N       Keep entries of these syslog facilities (comma-separated)
+      --facility=NAME|N       Keep entries of these syslog facilities (comma-separated;
+                              "help" lists the names)
   -g, --grep=PATTERN          RE2 regex on MESSAGE; default case-insensitive if pattern is all-lowercase
       --case-sensitive[=BOOL] Override the case heuristic used by -g
   -p, --priority=LVL          Keep only events at LVL or more urgent (0..7 or emerg..debug)
