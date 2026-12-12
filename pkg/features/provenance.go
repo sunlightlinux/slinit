@@ -266,7 +266,7 @@ var provenanceTable = []Feature{
 	{Name: "socket-symlinks", Kind: KindDirective, Source: SourceSystemd, Category: CatSocket, Notes: "systemd Symlinks= — symlinks to the Unix socket, never clobbering"},
 	{Name: "socket-max-connections", Kind: KindDirective, Source: SourceSystemd, Category: CatSocket, Notes: "systemd MaxConnections= — slinit-inetd --max-concurrent under socket-accept"},
 	{Name: "socket-max-connections-per-source", Kind: KindDirective, Source: SourceSystemd, Category: CatSocket, Notes: "systemd MaxConnectionsPerSource= — slinit-inetd --max-per-source under socket-accept"},
-	{Name: "socket-accept-fds", Kind: KindDirective, Source: SourceSystemd, Category: CatSocket, Notes: "systemd Accept=yes — the connection as fd 3 (LISTEN_FDS=1), on stdio, or both"},
+	{Name: "socket-accept-fds", Kind: KindDirective, Source: SourceSystemd, Category: CatSocket, Notes: "systemd Accept=yes — the connection as fd 3 (LISTEN_FDS=1) or on stdio"},
 	{Name: "job-timeout-action", Kind: KindDirective, Source: SourceSystemd, Category: CatLifecycle, Notes: "systemd JobTimeoutAction="},
 	{Name: "job-timeout-reboot-argument", Kind: KindDirective, Source: SourceSystemd, Category: CatLifecycle, Notes: "systemd JobTimeoutRebootArgument="},
 	{Name: "propagates-reload-to", Kind: KindDirective, Source: SourceSystemd, Category: CatDependency, Notes: "systemd PropagatesReloadTo= (reload-signal reaches it too)"},
