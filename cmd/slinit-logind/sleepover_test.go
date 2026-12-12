@@ -62,3 +62,45 @@ func TestSleepIsOverWhenPrepareForSleepFalseIsWritten(t *testing.T) {
 		t.Error("PreparingForSleep is still true after the sleep")
 	}
 }
+
+// The sleep that PrepareForSleep(false) lets in is not the first one's
+// to end. sleep() still cleared m.sleeping when it returned, after the
+// announcement had cleared it and let a Suspend sent on the signal
+// claim it: the second sleep then ran unmarked, a third was accepted
+// beside it, and delay locks were granted in the middle of it.
+func TestSleepReturningDoesNotEndTheNextSleep(t *testing.T) {
+	a, b := net.Pipe()
+	t.Cleanup(func() { a.Close(); b.Close() })
+	conn, err := dbus.NewConn(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := &manager{conn: conn}
+	e, _ := quietEmitter(t, func(dbus.ObjectPath, string, ...any) error { return nil }, 64)
+	m.emitOnce.Do(func() { m.emitter = e })
+	sleepTestSetup(t, m, 0)
+
+	// A second Suspend, sent on the signal, claims the operation
+	// before the first sleep() has returned.
+	prev := sleepAnnouncedOver
+	sleepAnnouncedOver = func() {
+		m.mu.Lock()
+		if m.sleeping {
+			t.Error("the first sleep is still marked in progress after its announcement")
+		}
+		m.sleeping = true
+		m.mu.Unlock()
+	}
+	t.Cleanup(func() { sleepAnnouncedOver = prev })
+
+	if err := m.sleep(sleepVerb{method: "Suspend", state: "mem"}); err != nil {
+		t.Fatal(err)
+	}
+	m.emitter.close()
+	if !m.busy() {
+		t.Error("the first sleep, returning, ended the second: no operation is marked in progress")
+	}
+	if derr := m.inhibitDelayBusy("sleep"); derr == nil {
+		t.Error("a delay lock on sleep is granted while the second sleep is under way")
+	}
+}

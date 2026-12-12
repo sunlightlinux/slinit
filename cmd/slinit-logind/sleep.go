@@ -108,10 +108,18 @@ func (m *manager) sleep(v sleepVerb) *dbus.Error {
 				"A shutdown or sleep operation is already in progress, refusing requested %s operation.",
 				v.method)})
 	}
+	// The operation ends with its announcement (announceSleep), on the
+	// one way out below. Not again on return: by then a sleep asked for
+	// on that announcement may hold the flag. Only a panic on the way,
+	// which a Varlink connection survives (varlinkServer.handle), ends
+	// it here, or no sleep or shutdown would be accepted again.
+	announced := false
 	defer func() {
-		m.mu.Lock()
-		m.sleeping = false
-		m.mu.Unlock()
+		if !announced {
+			m.mu.Lock()
+			m.sleeping = false
+			m.mu.Unlock()
+		}
 	}()
 
 	// InhibitDelayMaxSec, or inhibitDelayMax when logind.conf has none.
@@ -146,6 +154,7 @@ func (m *manager) sleep(v sleepVerb) *dbus.Error {
 	// locked on the way in is not left believing a sleep is still
 	// pending. The announcement ends the operation too (announceSleep).
 	m.announceSleep(false)
+	announced = true
 	sleepAnnouncedOver()
 	return err
 }
