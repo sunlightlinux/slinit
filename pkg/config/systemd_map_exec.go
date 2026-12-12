@@ -807,12 +807,20 @@ func exFinishStdio(cfg *SystemdConfig, st *exState) []SystemdWarning {
 	default:
 		warns = append(warns, exNote("StandardInput", in.raw, "has no slinit equivalent; the service's stdin is /dev/null"))
 	}
-	if cfg.acceptTmpl && in.kind != "socket" {
+	if cfg.acceptTmpl {
 		// systemd passes an Accept=yes instance its connection as fd 3
-		// (LISTEN_FDS=1) whatever its stdin; slinit-inetd only on stdio.
-		warns = append(warns, exWarn("StandardInput", in.raw, "systemd hands each Accept=yes instance its connection as fd 3 "+
-			"(LISTEN_FDS=1), and on stdin only with StandardInput=socket; slinit's socket-accept puts it on stdin, "+
-			"stdout and stderr only, so a program that reads fd 3 gets no connection"))
+		// (LISTEN_FDS=1) whatever its stdio, and on stdio as well where
+		// a stream is socket; so does slinit-inetd with
+		// socket-accept-fds.
+		fds := "listen-fds"
+		if in.kind == "socket" || out.kind == "socket" || errS.kind == "socket" {
+			fds = "both"
+			if in.kind != "socket" {
+				warns = append(warns, exNote("StandardInput", in.raw, "socket-accept-fds = both puts the connection on "+
+					"stdin too, where systemd gives the instance this stdin"))
+			}
+		}
+		cfg.acceptFDs = fds
 	}
 	if len(st.data) > 0 && in.kind != "data" {
 		// slinit refuses a service with both; systemd leaves the data

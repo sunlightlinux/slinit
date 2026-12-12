@@ -18,6 +18,10 @@
 // accept — inetd's `wait` mode, and what socket-listen has always done.
 // That remains the default. This helper is what `socket-accept = yes`
 // prepends to the command.
+//
+// --fds=listen-fds hands each instance its connection as fd 3 with
+// LISTEN_FDS=1 instead, as systemd hands an Accept=yes instance its
+// connection, and --fds=both does both (socket-accept-fds).
 package main
 
 import (
@@ -39,6 +43,32 @@ import (
 // at 3.
 const listenFDsStart = 3
 
+// listenPIDExecArg is the hidden first argument with which slinit-inetd
+// runs itself between fork and the program, under --fds=listen-fds or
+// both: it sets LISTEN_PID to its own pid, which exec keeps, and execs
+// the program. sd_listen_fds(3) ignores the descriptors unless
+// LISTEN_PID is the pid of the process reading them, and only the
+// child knows its pid; os/exec has no hook between fork and exec.
+const listenPIDExecArg = "--exec-with-listen-pid"
+
+// fdsMode says where a connection goes in the instance.
+type fdsMode string
+
+const (
+	// fdsStdio: on stdin, stdout and stderr (inetd nowait).
+	fdsStdio fdsMode = "stdio"
+	// fdsListen: as fd 3 with LISTEN_FDS=1, as systemd passes an
+	// Accept=yes instance its connection; stdio is slinit-inetd's own.
+	fdsListen fdsMode = "listen-fds"
+	// fdsBoth: on stdio and as fd 3 (systemd with StandardInput=socket).
+	fdsBoth fdsMode = "both"
+)
+
+// defaultFDName is what systemd names an Accept=yes connection in
+// LISTEN_FDNAMES when its socket unit sets no FileDescriptorName=
+// (socket_fdname in src/core/socket.c).
+const defaultFDName = "connection"
+
 // version is set at build time with -ldflags "-X main.version=vX.Y.Z".
 var version = "dev"
 
@@ -50,17 +80,23 @@ func main() {
 		fmt.Printf("slinit-inetd version %s\n", version)
 		return
 	}
+	if len(os.Args) > 3 && os.Args[1] == listenPIDExecArg {
+		execWithListenPID(os.Args[2], os.Args[3:])
+	}
 	maxConc := flag.Int("max-concurrent", 64,
 		"maximum simultaneous connection handlers; further connections wait")
 	maxPerSource := flag.Int("max-per-source", 0,
 		"maximum simultaneous connections from one remote IP; further ones are closed (0 = unlimited)")
 	quiet := flag.Bool("quiet", false, "do not log accepted connections")
+	fdsFlag := flag.String("fds", string(fdsStdio),
+		"where an instance gets its connection: stdio, listen-fds (fd 3, LISTEN_FDS=1, as systemd's Accept=yes) or both")
 	flag.Usage = func() {
 		fmt.Fprintf(os.Stderr,
 			"Usage: %s [options] -- program [args...]\n\n"+
 				"Accepts connections on the sockets slinit passed via LISTEN_FDS and\n"+
 				"runs one instance of program per connection, with the connected socket\n"+
-				"on stdin, stdout and stderr (inetd `nowait`).\n\nOptions:\n",
+				"on stdin, stdout and stderr (inetd `nowait`), or with --fds as fd 3 with\n"+
+				"LISTEN_FDS=1, as systemd passes an Accept=yes instance its connection.\n\nOptions:\n",
 			os.Args[0])
 		flag.PrintDefaults()
 	}
@@ -79,6 +115,16 @@ func main() {
 		fmt.Fprintln(os.Stderr, "slinit-inetd: --max-per-source must not be negative")
 		os.Exit(2)
 	}
+	mode := fdsMode(*fdsFlag)
+	switch mode {
+	case fdsStdio, fdsListen, fdsBoth:
+	default:
+		fmt.Fprintf(os.Stderr, "slinit-inetd: --fds must be stdio, listen-fds or both, not %q\n", *fdsFlag)
+		os.Exit(2)
+	}
+	// The listeners' names, in the order of their fds; an instance's
+	// connection takes the name of the listener it came from.
+	names := strings.Split(os.Getenv("LISTEN_FDNAMES"), ":")
 
 	listeners, err := inheritedListeners()
 	if err != nil {
@@ -100,11 +146,15 @@ func main() {
 	}
 
 	var wg sync.WaitGroup
-	for _, ln := range listeners {
+	for i, ln := range listeners {
+		h := handler{argv: argv, mode: mode, fdname: defaultFDName, quiet: *quiet}
+		if i < len(names) && names[i] != "" {
+			h.fdname = names[i]
+		}
 		wg.Add(1)
 		go func(ln net.Listener) {
 			defer wg.Done()
-			serve(ln, argv, sem, perSource, *quiet)
+			serve(ln, h, sem, perSource)
 		}(ln)
 	}
 	wg.Wait()
@@ -164,10 +214,21 @@ func inheritedListeners() ([]net.Listener, error) {
 	return out, nil
 }
 
-// serve accepts in a loop, running one instance of argv per connection.
-// A connection from a source already at its perSource limit is closed
-// at once; a nil perSource means no per-source limit.
-func serve(ln net.Listener, argv []string, sem chan struct{}, perSource *sourceLimiter, quiet bool) {
+// handler is how one listener's connections are served: the program,
+// where its instance gets the connection, and the connection's name in
+// LISTEN_FDNAMES when it gets it as fd 3.
+type handler struct {
+	argv   []string
+	mode   fdsMode
+	fdname string
+	quiet  bool
+}
+
+// serve accepts in a loop, running one instance of h.argv per
+// connection. A connection from a source already at its perSource
+// limit is closed at once; a nil perSource means no per-source limit.
+func serve(ln net.Listener, h handler, sem chan struct{}, perSource *sourceLimiter) {
+	quiet := h.quiet
 	var backoff time.Duration
 	for {
 		conn, err := ln.Accept()
@@ -207,7 +268,7 @@ func serve(ln net.Listener, argv []string, sem chan struct{}, perSource *sourceL
 		go func(conn net.Conn) {
 			defer func() { <-sem }()
 			defer perSource.release(src)
-			if err := handle(conn, argv, quiet); err != nil {
+			if err := handle(conn, h); err != nil {
 				fmt.Fprintf(os.Stderr, "slinit-inetd: %v\n", err)
 			}
 		}(conn)
@@ -271,13 +332,14 @@ func isResourceExhaustion(err error) bool {
 		errors.Is(err, syscall.ENOBUFS) || errors.Is(err, syscall.ENOMEM)
 }
 
-// handle runs one instance of argv with conn on stdin, stdout and
-// stderr, and waits for it so the child is reaped here rather than
-// becoming slinit's problem. It returns only once the child has exited,
-// so the caller's concurrency and per-source slots stay held for the
-// handler's whole lifetime.
-func handle(conn net.Conn, argv []string, quiet bool) error {
-	if !quiet {
+// handle runs one instance of h.argv with conn on stdin, stdout and
+// stderr, as fd 3, or both (h.mode), and waits for it so the child is
+// reaped here rather than becoming slinit's problem. It returns only
+// once the child has exited, so the caller's concurrency and per-source
+// slots stay held for the handler's whole lifetime.
+func handle(conn net.Conn, h handler) error {
+	argv := h.argv
+	if !h.quiet {
 		fmt.Fprintf(os.Stderr, "slinit-inetd: connection from %s on %s\n",
 			conn.RemoteAddr(), conn.LocalAddr())
 	}
@@ -290,9 +352,26 @@ func handle(conn net.Conn, argv []string, quiet bool) error {
 
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Env = childEnv(os.Environ())
-	cmd.Stdin = f
-	cmd.Stdout = f
-	cmd.Stderr = f
+	if h.mode != fdsStdio {
+		// The program is looked up here, as exec.Command does, so a
+		// missing one is reported as before; the child only execs it.
+		path, err := exec.LookPath(argv[0])
+		if err != nil {
+			f.Close()
+			conn.Close()
+			return fmt.Errorf("starting %s: %w", argv[0], err)
+		}
+		cmd = exec.Command("/proc/self/exe", append([]string{listenPIDExecArg, path}, argv...)...)
+		cmd.Env = append(childEnv(os.Environ()), "LISTEN_FDS=1", "LISTEN_FDNAMES="+h.fdname)
+		cmd.ExtraFiles = []*os.File{f} // fd 3
+	}
+	if h.mode == fdsListen {
+		// The instance's stdio is the service's, as systemd gives an
+		// Accept=yes instance whose StandardInput= is not socket.
+		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	} else {
+		cmd.Stdin, cmd.Stdout, cmd.Stderr = f, f, f
+	}
 	err = cmd.Start()
 	// The child gets the socket on all three descriptors; both copies
 	// here are ours and go as soon as the child holds its own (classic
@@ -306,6 +385,17 @@ func handle(conn net.Conn, argv []string, quiet bool) error {
 		return fmt.Errorf("starting %s: %w", argv[0], err)
 	}
 	return cmd.Wait()
+}
+
+// execWithListenPID is the child's side of --fds=listen-fds and both:
+// it runs between fork and the program, with the connection already on
+// fd 3, sets LISTEN_PID to its own pid and execs path with argv, so the
+// program keeps that pid. It does not return.
+func execWithListenPID(path string, argv []string) {
+	os.Setenv("LISTEN_PID", strconv.Itoa(os.Getpid()))
+	err := syscall.Exec(path, argv, os.Environ())
+	fmt.Fprintf(os.Stderr, "slinit-inetd: exec %s: %v\n", path, err)
+	os.Exit(127)
 }
 
 // childEnv is env without the socket-activation variables. They

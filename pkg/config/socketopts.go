@@ -123,6 +123,16 @@ func applySocketOption(desc *ServiceDescription, setting, value string, op Opera
 		} else {
 			o.MaxConnectionsPerSource = int(n)
 		}
+	case "socket-accept-fds":
+		// Where slinit-inetd puts each connection: on stdio (inetd
+		// nowait, the default), as fd 3 with LISTEN_FDS=1 (systemd's
+		// Accept=yes), or both (StandardInput=socket).
+		switch v := strings.TrimSpace(value); v {
+		case "stdio", "listen-fds", "both":
+			o.AcceptFDs = v
+		default:
+			return fmt.Errorf("socket-accept-fds: want stdio, listen-fds or both, not %q", value)
+		}
 	default:
 		return fmt.Errorf("unknown socket option %q", setting)
 	}
@@ -168,6 +178,9 @@ func validateSocketOptions(desc *ServiceDescription) error {
 		// slinit counts nothing: the cap could never apply.
 		return fmt.Errorf("socket-max-connections and socket-max-connections-per-source " +
 			"need socket-accept (a service handed its listener accepts for itself)")
+	}
+	if o.AcceptFDs != "" && !desc.SocketAccept {
+		return fmt.Errorf("socket-accept-fds needs socket-accept (without it the service gets its listeners, not connections)")
 	}
 	return nil
 }

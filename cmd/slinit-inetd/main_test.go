@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"net"
@@ -8,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -89,6 +91,13 @@ func buildHelper(t *testing.T) string {
 // socket the way slinit does, and returns the address to dial.
 func startHelper(t *testing.T, bin string, args ...string) (string, *exec.Cmd) {
 	t.Helper()
+	return startHelperOut(t, bin, nil, args...)
+}
+
+// startHelperOut is startHelper with the helper's stdout, which is the
+// service's, going to stdout.
+func startHelperOut(t *testing.T, bin string, stdout io.Writer, args ...string) (string, *exec.Cmd) {
+	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Skipf("no loopback tcp: %v", err)
@@ -103,6 +112,7 @@ func startHelper(t *testing.T, bin string, args ...string) (string, *exec.Cmd) {
 	cmd.ExtraFiles = []*os.File{lf} // becomes fd 3 in the child
 	cmd.Env = append(os.Environ(), "LISTEN_FDS=1")
 	cmd.Stderr = os.Stderr
+	cmd.Stdout = stdout
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("starting helper: %v", err)
 	}
@@ -272,7 +282,7 @@ func TestServeKeepsAcceptingAfterResourceErrors(t *testing.T) {
 		}}
 		done := make(chan struct{})
 		go func() {
-			serve(ln, []string{"/bin/true"}, make(chan struct{}, 1), nil, true)
+			serve(ln, handler{argv: []string{"/bin/true"}, mode: fdsStdio, quiet: true}, make(chan struct{}, 1), nil)
 			close(done)
 		}()
 		select {
@@ -490,5 +500,134 @@ func TestEndToEndSlotHeldUntilHandlerExits(t *testing.T) {
 	time.Sleep(2500 * time.Millisecond)
 	if got := readAll(); got != "hi\n" {
 		t.Errorf("after the first handler exited, read %q, want %q", got, "hi\n")
+	}
+}
+
+// dialHelper connects to the helper, retrying while it starts up.
+func dialHelper(t *testing.T, addr string) net.Conn {
+	t.Helper()
+	var conn net.Conn
+	var err error
+	for i := 0; i < 50; i++ {
+		conn, err = net.Dial("tcp", addr)
+		if err == nil {
+			t.Cleanup(func() { conn.Close() })
+			conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+			return conn
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatalf("dial: %v", err)
+	return nil
+}
+
+// syncBuffer is a bytes.Buffer the helper's stdout copier and the test
+// can use at once.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// TestEndToEndListenFDs: systemd hands an Accept=yes instance its
+// connection as fd 3 with LISTEN_FDS=1, LISTEN_PID its own pid and
+// LISTEN_FDNAMES "connection" (FileDescriptorName= if set), and with
+// StandardInput=null its stdio is not the connection. slinit-inetd put
+// the connection on stdio only, so a program that reads fd 3, as
+// sd_listen_fds(3) has it, got nothing.
+func TestEndToEndListenFDs(t *testing.T) {
+	bin := buildHelper(t)
+	for _, c := range []struct {
+		names string // the helper's LISTEN_FDNAMES, from socket-fdname
+		want  string
+	}{
+		{"", "connection"},
+		{"varlink", "varlink"},
+	} {
+		t.Run(c.want, func(t *testing.T) {
+			t.Setenv("LISTEN_FDNAMES", c.names)
+			out := &syncBuffer{}
+			addr, _ := startHelperOut(t, bin, out, "--quiet", "--fds=listen-fds", "--", "/bin/sh", "-c",
+				`[ "$LISTEN_PID" = "$$" ] && p=pid-ok; echo "$LISTEN_FDS $LISTEN_FDNAMES $p" >&3; echo on-stdout; read l <&3; echo "got $l" >&3`)
+			conn := dialHelper(t, addr)
+			buf := make([]byte, 128)
+			n, err := conn.Read(buf)
+			if err != nil {
+				t.Fatalf("read: %v", err)
+			}
+			if got, want := strings.TrimSpace(string(buf[:n])), "1 "+c.want+" pid-ok"; got != want {
+				t.Errorf("fd 3 said %q, want %q (LISTEN_FDS LISTEN_FDNAMES LISTEN_PID==$$)", got, want)
+			}
+			if _, err := conn.Write([]byte("ping\n")); err != nil {
+				t.Fatalf("write: %v", err)
+			}
+			n, err = io.ReadFull(conn, buf[:len("got ping\n")])
+			if err != nil {
+				t.Fatalf("read back: %v (%q)", err, buf[:n])
+			}
+			if got := string(buf[:n]); got != "got ping\n" {
+				t.Errorf("fd 3 answered %q, want %q", got, "got ping\n")
+			}
+			deadline := time.Now().Add(5 * time.Second)
+			for !strings.Contains(out.String(), "on-stdout") && time.Now().Before(deadline) {
+				time.Sleep(20 * time.Millisecond)
+			}
+			if !strings.Contains(out.String(), "on-stdout") {
+				t.Errorf("the instance's stdout did not reach the service's stdout: %q", out.String())
+			}
+		})
+	}
+}
+
+// TestEndToEndBothStdioAndFD3: with --fds=both the connection is on
+// stdio and fd 3, as systemd passes it with StandardInput=socket.
+func TestEndToEndBothStdioAndFD3(t *testing.T) {
+	bin := buildHelper(t)
+	addr, _ := startHelper(t, bin, "--quiet", "--fds=both", "--", "/bin/sh", "-c",
+		`echo "fd3 $LISTEN_FDS" >&3; echo stdout`)
+	conn := dialHelper(t, addr)
+	got, err := io.ReadAll(conn)
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if string(got) != "fd3 1\nstdout\n" {
+		t.Errorf("connection got %q, want both lines", got)
+	}
+}
+
+// TestEndToEndListenFDsMissingProgram: the program is looked up before
+// the fork, as without --fds, and an instance that cannot start leaves
+// the helper serving.
+func TestEndToEndListenFDsMissingProgram(t *testing.T) {
+	bin := buildHelper(t)
+	addr, cmd := startHelper(t, bin, "--quiet", "--fds=listen-fds", "--", "/nonexistent/prog")
+	conn := dialHelper(t, addr)
+	if n, _ := conn.Read(make([]byte, 1)); n != 0 {
+		t.Errorf("read %d bytes from a connection with no instance", n)
+	}
+	if cmd.ProcessState != nil {
+		t.Errorf("the helper exited: %v", cmd.ProcessState)
+	}
+}
+
+func TestBadFDsMode(t *testing.T) {
+	bin := buildHelper(t)
+	out, err := exec.Command(bin, "--fds=fd3", "--", "/bin/true").CombinedOutput()
+	if ee, ok := err.(*exec.ExitError); !ok || ee.ExitCode() != 2 {
+		t.Fatalf("--fds=fd3: %v, want exit 2", err)
+	}
+	if !strings.Contains(string(out), "--fds") {
+		t.Errorf("the error does not name --fds: %q", out)
 	}
 }

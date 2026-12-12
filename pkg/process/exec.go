@@ -1271,6 +1271,9 @@ func inetdArgs(p ExecParams) []string {
 	if p.SocketMaxPerSource > 0 {
 		args = append(args, "--max-per-source="+strconv.Itoa(p.SocketMaxPerSource))
 	}
+	if p.SocketAcceptFDs != "" && p.SocketAcceptFDs != "stdio" {
+		args = append(args, "--fds="+p.SocketAcceptFDs)
+	}
 	return append(args, "--")
 }
 

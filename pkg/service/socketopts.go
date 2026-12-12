@@ -48,6 +48,9 @@ type SocketOptions struct {
 	// remote address; 0 keeps its defaults (64, no per-source cap).
 	MaxConnections          int
 	MaxConnectionsPerSource int
+	// AcceptFDs is where slinit-inetd puts each connection under
+	// socket-accept: "stdio" (or empty), "listen-fds" or "both".
+	AcceptFDs string
 	// SetEnvironment are NAME=VALUE assignments made in the manager's
 	// environment (as slinitctl setenv-global) once the sockets are open
 	// (socket-set-environment): what a .socket unit's
@@ -69,6 +72,7 @@ func (o *SocketOptions) applySocketParams(params *process.ExecParams) {
 	params.SocketFDNames = o.FDNames
 	params.SocketMaxConnections = o.MaxConnections
 	params.SocketMaxPerSource = o.MaxConnectionsPerSource
+	params.SocketAcceptFDs = o.AcceptFDs
 }
 
 // socketOptionError is one option the kernel refused on one listener.
@@ -216,6 +220,9 @@ func (o *SocketOptions) show(p func(k, v string)) {
 	}
 	if o.MaxConnectionsPerSource > 0 {
 		p("MaxConnectionsPerSource", strconv.Itoa(o.MaxConnectionsPerSource))
+	}
+	if o.AcceptFDs != "" && o.AcceptFDs != "stdio" {
+		p("SocketAcceptFDs", o.AcceptFDs)
 	}
 	if len(o.SetEnvironment) > 0 {
 		p("SocketSetEnvironment", strings.Join(o.SetEnvironment, " "))

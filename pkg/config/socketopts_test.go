@@ -142,6 +142,39 @@ func TestSocketSymlinksParse(t *testing.T) {
 	}
 }
 
+// socket-accept-fds says where slinit-inetd puts each connection; it
+// reaches ExecParams through SocketOptions.AcceptFDs.
+func TestSocketAcceptFDsParse(t *testing.T) {
+	const accept = "socket-listen = tcp:127.0.0.1:0\nsocket-accept = yes\n"
+	for _, tc := range []struct {
+		name, body, want, err string
+	}{
+		{name: "unset", body: accept},
+		{name: "stdio", body: accept + "socket-accept-fds = stdio\n", want: "stdio"},
+		{name: "listen-fds", body: accept + "socket-accept-fds = listen-fds\n", want: "listen-fds"},
+		{name: "both", body: accept + "socket-accept-fds = both\n", want: "both"},
+		{name: "unknown refused", body: accept + "socket-accept-fds = fd3\n", err: "want stdio, listen-fds or both"},
+		{name: "without socket-accept", body: "socket-listen = tcp:127.0.0.1:0\nsocket-accept-fds = listen-fds\n",
+			err: "needs socket-accept"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, err := loadSockSvc(t, tc.body)
+			if tc.err != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.err) {
+					t.Fatalf("err = %v, want one containing %q", err, tc.err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := svc.Record().SocketOptions().AcceptFDs; got != tc.want {
+				t.Errorf("AcceptFDs = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestSocketMaxConnectionsParse(t *testing.T) {
 	const accept = "socket-listen = tcp:127.0.0.1:0\nsocket-accept = yes\n"
 	for _, tc := range []struct {

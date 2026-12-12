@@ -3544,6 +3544,20 @@ mlockall       = current+future
     Each instance's stderr is the client's socket, which is inetd
     behaviour and worth knowing before using this on a chatty program.
 
+**socket-accept-fds**=*stdio*|*listen-fds*|*both* (since 4.18.0)
+:   With **socket-accept**, where each instance gets its connection.
+    *stdio*, the default, is inetd's: on standard input, output and
+    error. *listen-fds* is systemd's for an **Accept=yes** instance: as
+    file descriptor 3, with **LISTEN_FDS**=1, **LISTEN_PID** the
+    instance's own PID and **LISTEN_FDNAMES** the listener's
+    **socket-fdname**, or *connection* without one, as
+    **sd_listen_fds**(3) reads them; the instance's standard input,
+    output and error are then the service's own, so its output goes
+    where the service's does. *both* puts the connection on standard
+    input, output and error and as file descriptor 3, as systemd does
+    with **StandardInput=socket**. **slinit-inetd**(8)'s **\--fds**.
+    Without **socket-accept** it is a load error.
+
 **socket-max-connections**=*N* (since 4.14.0)
 :   With **socket-accept**, the most connections served at once, all
     listeners together: **slinit-inetd**(8)'s **\--max-concurrent**,

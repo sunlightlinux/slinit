@@ -159,6 +159,7 @@ var KnownSettings = map[string]OperatorType{
 
 	"socket-max-connections":            OpEquals,
 	"socket-max-connections-per-source": OpEquals,
+	"socket-accept-fds":                 OpEquals,
 
 	// Chaining
 	"chain-to": OpEquals,

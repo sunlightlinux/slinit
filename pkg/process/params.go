@@ -389,6 +389,10 @@ type ExecParams struct {
 	// socket-max-connections-per-source); 0 keeps the helper's default.
 	SocketMaxConnections int
 	SocketMaxPerSource   int
+	// SocketAcceptFDs is slinit-inetd's --fds (socket-accept-fds):
+	// where an instance gets its connection, "listen-fds" or "both";
+	// empty or "stdio" keeps the helper's default, stdio.
+	SocketAcceptFDs string
 
 	// AppArmorLoadProfile, if non-empty, is an absolute path to an
 	// AppArmor profile loaded with `apparmor_parser -r` in the parent

@@ -146,4 +146,19 @@ func TestInetdArgs(t *testing.T) {
 			t.Errorf("caps %d/%d: %q, want %q", tc.total, tc.perSrc, got, tc.want)
 		}
 	}
+	// socket-accept-fds: stdio is the helper's default and not passed.
+	for fds, want := range map[string]string{
+		"":           "/sbin/slinit-inetd --",
+		"stdio":      "/sbin/slinit-inetd --",
+		"listen-fds": "/sbin/slinit-inetd --fds=listen-fds --",
+		"both":       "/sbin/slinit-inetd --max-concurrent=3 --fds=both --",
+	} {
+		p := ExecParams{InetdPath: "/sbin/slinit-inetd", SocketAcceptFDs: fds}
+		if fds == "both" {
+			p.SocketMaxConnections = 3
+		}
+		if got := strings.Join(inetdArgs(p), " "); got != want {
+			t.Errorf("socket-accept-fds %q: %q, want %q", fds, got, want)
+		}
+	}
 }

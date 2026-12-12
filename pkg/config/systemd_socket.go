@@ -64,7 +64,8 @@ func applySystemdSockets(cfg *SystemdConfig, unitDirs []string) []SystemdWarning
 	dirs := append(append([]string(nil), unitDirs...), filepath.Dir(cfg.unitPath))
 	names, explicit := sdSocketUnits(cfg)
 	var warns []SystemdWarning
-	var listens, fdnames []string
+	var listens, fdnames, acceptNames []string
+	named := false // a socket unit sets FileDescriptorName=
 	var opts sdSocketOpts
 	var read []sdReadSocket // the units with listeners, for sdNoteSharedOpts
 	for _, name := range names {
@@ -88,8 +89,16 @@ func applySystemdSockets(cfg *SystemdConfig, unitDirs []string) []SystemdWarning
 		if fdname == "" {
 			fdname = name
 		}
+		// An Accept=yes connection is called "connection" instead
+		// (socket_fdname in src/core/socket.c).
+		acceptName := s.fdname
+		if acceptName == "" {
+			acceptName = "connection"
+		}
+		named = named || s.fdname != ""
 		for range s.listens {
 			fdnames = append(fdnames, fdname)
+			acceptNames = append(acceptNames, acceptName)
 		}
 		opts.merge(s.opts, name, &warns)
 		read = append(read, sdReadSocket{name, s.opts})
@@ -158,6 +167,9 @@ func applySystemdSockets(cfg *SystemdConfig, unitDirs []string) []SystemdWarning
 	}
 	if opts.accept {
 		cfg.setMapped("socket-accept", "yes")
+		if cfg.acceptFDs != "" {
+			cfg.setMapped("socket-accept-fds", cfg.acceptFDs)
+		}
 		// The caps apply to slinit-inetd's accept loop; without
 		// Accept=yes they mean nothing to systemd either.
 		if opts.maxConn != "" {
@@ -166,10 +178,13 @@ func applySystemdSockets(cfg *SystemdConfig, unitDirs []string) []SystemdWarning
 		if opts.maxPerSource != "" && opts.maxPerSource != "0" {
 			cfg.setMapped("socket-max-connections-per-source", opts.maxPerSource)
 		}
+		// slinit-inetd names an instance's connection after its
+		// listener under socket-accept-fds, "connection" when it has
+		// no name, so only a FileDescriptorName= needs writing.
+		if named {
+			mapFDNames(cfg, acceptNames)
+		}
 	} else {
-		// With Accept=yes the listeners go to slinit-inetd, which
-		// hands each instance its connection on stdio and no
-		// LISTEN_FDNAMES, so the names would reach nobody.
 		mapFDNames(cfg, fdnames)
 	}
 	return warns

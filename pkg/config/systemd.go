@@ -171,6 +171,9 @@ type SystemdConfig struct {
 	// acceptTmpl: this is foo@.service read as service foo for
 	// foo.socket's Accept=yes (ConvertSystemdAcceptUnitIn).
 	acceptTmpl bool
+	// acceptFDs is the socket-accept-fds its stdio asks for, written
+	// with socket-accept once the socket unit is read.
+	acceptFDs string
 
 	// res holds the systemd state of the resource-control directives that
 	// share slinit settings (systemd_map_resources.go).

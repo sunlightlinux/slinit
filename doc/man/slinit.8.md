@@ -755,16 +755,17 @@ creates the directory of a Unix socket, as systemd does.
 A socket with **Accept=yes** is for a template, *foo@.service*, of
 which systemd starts an instance per connection. When there is no
 *foo.service*, the name *foo* loads that pair: the template's command
-with **socket-accept** = *yes*, run once per connection with the
-connection on its standard input, output and error, and the socket's
+with **socket-accept** = *yes*, run once per connection, and the socket's
 **MaxConnections=** and **MaxConnectionsPerSource=** as
 **socket-max-connections** and **socket-max-connections-per-source**
 (since 4.14.0) (*cups-lpd*,
 *polkit-agent-helper*, *xvnc* are such pairs). A template whose socket
-has no listener slinit can open is not loaded. systemd also hands each
-instance its connection as descriptor 3 (*LISTEN_FDS=1*), which slinit
-does not, so a template without **StandardInput=socket** is warned
-about (since 4.15.0): its program may look for the connection there.
+has no listener slinit can open is not loaded. As systemd does, each
+instance gets its connection as descriptor 3 (*LISTEN_FDS=1*), and on
+its standard streams as well where they are **socket**
+(**socket-accept-fds**, since 4.18.0; before, it was on the standard
+streams only, with a warning for a template without
+**StandardInput=socket**).
 
 A unit's **Wants=** becomes **waits-for:**, and **After=** and
 **Before=** become **after:** and **before:**, which order two services

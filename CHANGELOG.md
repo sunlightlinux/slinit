@@ -38,6 +38,24 @@ verified with `git tag -v`.
   with no user named sends it, and was refused *NoSuchUser*. A caller
   in no session, such as a lingering user's service manager, is the
   user it runs as, when that user is logged in or lingers.
+- **`socket-accept-fds`: an Accept=yes instance gets its connection as
+  fd 3, as systemd hands it.** systemd passes each instance of an
+  `Accept=yes` socket its connection as fd 3 with `LISTEN_FDS=1`,
+  `LISTEN_PID` and `LISTEN_FDNAMES` (`connection`, or the socket's
+  `FileDescriptorName=`), and on stdin and stdout only with
+  `StandardInput=socket`. `socket-accept` put it on stdio only, so the
+  ~40 templates that read it as fd 3 (systemd's varlink services such
+  as `systemd-creds@`, `systemd-pcrlock@`, `systemd-coredump@`,
+  cockpit's) got no connection; the converter warned. With
+  `socket-accept-fds = listen-fds` slinit-inetd (`--fds`) passes it as
+  fd 3, the instance keeping the service's stdio, and with `both` on
+  stdio and fd 3. `slinit-systemd-convert`, and the loader of an
+  Accept=yes pair, write `listen-fds`, or `both` where a stream of the
+  template is `socket`, and the socket's `FileDescriptorName=` as
+  `socket-fdname`. The default, `stdio`, is what `socket-accept` has
+  always done. Compat: converting an Accept=yes pair again adds the
+  line, also for an `sshd -i`-style template (`both`: its program
+  now also sees `LISTEN_FDS=1`, as under systemd).
 
 ### Fixed
 

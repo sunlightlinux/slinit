@@ -373,6 +373,7 @@ var BuiltinDirectives = []string{
 	"smack-process-label",
 	"smooth-recovery",
 	"socket-accept",
+	"socket-accept-fds",
 	"socket-activation",
 	"socket-backlog",
 	"socket-bind-allow",

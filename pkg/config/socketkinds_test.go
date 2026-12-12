@@ -1,6 +1,7 @@
 package config
 
 import (
+	"bytes"
 	"slices"
 	"strings"
 	"testing"
@@ -165,31 +166,46 @@ func TestSocketListenNetlinkSpecialLoad(t *testing.T) {
 }
 
 // An Accept=yes instance gets its connection as fd 3 (LISTEN_FDS=1) from
-// systemd, and on stdin and stdout too only with StandardInput=socket;
-// slinit-inetd puts it on stdin, stdout and stderr only. A template
-// that does not read it from stdin is warned about.
+// systemd, and on stdin and stdout too only with StandardInput=socket.
+// slinit-inetd put it on stdin, stdout and stderr only, with a warning
+// that a program reading fd 3 (the systemd varlink services, cockpit's)
+// got no connection; socket-accept-fds now says which.
 func TestSystemdAcceptTemplateStdin(t *testing.T) {
-	dir := t.TempDir()
-	writeUnit(t, dir, "v.socket", "[Socket]\nListenStream=/run/v\nAccept=yes\n")
-	for body, warn := range map[string]bool{
-		"[Service]\nExecStart=/bin/v\n":                        true,
-		"[Service]\nExecStart=/bin/v\nStandardInput=socket\n":  false,
-		"[Service]\nExecStart=/bin/v\nStandardInput=null\n":    true,
-		"[Service]\nExecStart=/bin/v\nStandardOutput=socket\n": true,
+	for _, tc := range []struct {
+		body, socket, fds string
+		fdnames           []string
+	}{
+		{body: "ExecStart=/bin/v\n", fds: "listen-fds"},
+		{body: "ExecStart=/bin/v\nStandardInput=socket\n", fds: "both"},
+		{body: "ExecStart=/bin/v\nStandardInput=null\n", fds: "listen-fds"},
+		{body: "ExecStart=/bin/v\nStandardOutput=socket\n", fds: "both"},
+		// The connection's name, as systemd's socket_fdname: "connection"
+		// unless FileDescriptorName= says otherwise.
+		{body: "ExecStart=/bin/v\n", socket: "FileDescriptorName=varlink\n", fds: "listen-fds", fdnames: []string{"varlink"}},
 	} {
-		tmpl := writeUnit(t, dir, "v@.service", body)
-		_, warns, err := ConvertSystemdAcceptUnitIn(tmpl, "v", []string{dir})
+		dir := t.TempDir()
+		writeUnit(t, dir, "v.socket", "[Socket]\nListenStream=/run/v\nAccept=yes\n"+tc.socket)
+		tmpl := writeUnit(t, dir, "v@.service", "[Service]\n"+tc.body)
+		cfg, warns, err := ConvertSystemdAcceptUnitIn(tmpl, "v", []string{dir})
 		if err != nil {
 			t.Fatal(err)
 		}
-		got := false
+		var buf bytes.Buffer
+		EmitSlinitFile(&buf, cfg)
+		desc, err := Parse(bytes.NewReader(buf.Bytes()), "v", tmpl)
+		if err != nil {
+			t.Fatalf("%q: %v\n%s", tc.body, err, buf.String())
+		}
+		if got := desc.SocketOpts.AcceptFDs; got != tc.fds {
+			t.Errorf("%q: socket-accept-fds = %q, want %q\n%s", tc.body, got, tc.fds, buf.String())
+		}
+		if !slices.Equal(desc.SocketOpts.FDNames, tc.fdnames) {
+			t.Errorf("%q %q: socket-fdname = %q, want %q", tc.body, tc.socket, desc.SocketOpts.FDNames, tc.fdnames)
+		}
 		for _, w := range warns {
 			if w.Level == "WARN" && strings.Contains(w.Msg, "fd 3") {
-				got = true
+				t.Errorf("%q: still warned: %v", tc.body, w)
 			}
-		}
-		if got != warn {
-			t.Errorf("%q: warned %v, want %v: %v", body, got, warn, warns)
 		}
 	}
 }
