@@ -78,6 +78,12 @@ func takeControl(id, controller string, force bool) *dbus.Error {
 	devicesMu.Lock()
 	defer devicesMu.Unlock()
 
+	// The controller asking again is told yes and keeps its devices, as
+	// systemd's session_set_controller returns early for it; a forced
+	// repeat used to close them under the running compositor.
+	if sd := devices[id]; sd != nil && sd.controlled && sd.controller == controller {
+		return nil
+	}
 	if sd := devices[id]; sd != nil && sd.controlled && !force {
 		return dbus.NewError("org.freedesktop.login1.DeviceIsTaken",
 			[]any{"session " + id + " already has a controller"})

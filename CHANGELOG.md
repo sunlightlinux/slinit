@@ -33,6 +33,13 @@ verified with `git tag -v`.
   `org.freedesktop.DBus.Error.InvalidArgs` ("Invalid signal N"), as
   systemd-logind does. Compat: a caller that used signal 0 as a
   liveness check now gets an error.
+- **slinit-logind: a compositor's second TakeControl took its devices
+  away.** The session's controller calling *TakeControl* again was
+  refused *DeviceIsTaken*, and with *force* it displaced itself: every
+  device it held was closed, DRM master dropped and its input revoked
+  under the running compositor. As in systemd, the controller asking
+  again is now told yes and keeps what it holds; another caller is
+  refused, or with *force* (root only) takes over, as before.
 
 ## [4.17.0] — 2026-12-10
 
