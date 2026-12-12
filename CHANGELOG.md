@@ -588,6 +588,15 @@ verified with `git tag -v`.
   snippet there was ignored. slinit-sysctl and slinit-binfmt already
   read their `/usr/local/lib` directory.
 
+- **slinit-sysusers: an ID someone else already had left the account
+  uncreated.** A u or g line's number is a suggestion in
+  systemd-sysusers: when another account has it, it says "Suggested user
+  ID 70 for avahi already used." and allocates one. slinit-sysusers
+  passed it to useradd or groupadd, which refused it as not unique, and
+  the account was never made, a likely case for a package written with
+  another distribution's fixed IDs. It now checks the ID first (in
+  /etc/passwd or /etc/group and through NSS) and does as systemd does.
+
 ## [4.17.0] — 2026-12-10
 
 **JSON for a user, and no PIDs from `/status` for anyone else.** A

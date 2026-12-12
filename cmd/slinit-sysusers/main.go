@@ -251,7 +251,7 @@ func runNamed(confs map[string]string, dryRun bool, stdout, stderr io.Writer) in
 			fmt.Fprintf(stdout, "would %s %s\n", e.kind, e.name)
 			continue
 		}
-		if err := apply(e); err != nil {
+		if err := apply(e, stderr); err != nil {
 			fmt.Fprintf(stderr, "slinit-sysusers: %s %s: %v\n", e.kind, e.name, err)
 			failed++
 			continue
@@ -595,12 +595,12 @@ func fileHasID(path, id string) bool {
 	return false
 }
 
-func apply(e entry) error {
+func apply(e entry, warn io.Writer) error {
 	switch e.kind {
 	case "u":
-		return applyUser(e)
+		return applyUser(e, warn)
 	case "g":
-		return applyGroup(e)
+		return applyGroup(e, warn)
 	case "m":
 		return applyMembership(e)
 	case "r":
@@ -614,9 +614,16 @@ func apply(e entry) error {
 	}
 }
 
-func applyUser(e entry) error {
+func applyUser(e entry, warn io.Writer) error {
 	if userExists(e.name) {
 		return nil
+	}
+	// The ID is a suggestion, as systemd-sysusers' uid_is_ok has it: one
+	// that is someone else's already is not used, and one is allocated.
+	// useradd --uid failed "not unique" and left the user uncreated.
+	if e.idOrGid != "" && idTaken(passwdFile, "passwd", e.idOrGid) {
+		fmt.Fprintf(warn, "slinit-sysusers: Suggested user ID %s for %s already used.\n", e.idOrGid, e.name)
+		e.idOrGid = ""
 	}
 	if _, err := lookPath("useradd"); err != nil {
 		return fmt.Errorf("useradd(8) not in PATH — shadow-utils required")
@@ -682,9 +689,15 @@ func simplifyPath(p string) string {
 	return out
 }
 
-func applyGroup(e entry) error {
+func applyGroup(e entry, warn io.Writer) error {
 	if groupExists(e.name) {
 		return nil
+	}
+	// As for a user (gid_is_ok): a GID already someone else's is not
+	// used, and one is allocated.
+	if e.idOrGid != "" && idTaken(groupFile, "group", e.idOrGid) {
+		fmt.Fprintf(warn, "slinit-sysusers: Suggested group ID %s for %s already used.\n", e.idOrGid, e.name)
+		e.idOrGid = ""
 	}
 	if _, err := lookPath("groupadd"); err != nil {
 		return fmt.Errorf("groupadd(8) not in PATH — shadow-utils required")
@@ -733,6 +746,15 @@ var nssLookup = func(db, name string) bool {
 		return false
 	}
 	return exec.Command(bin, db, name).Run() == nil
+}
+
+// idTaken reports whether a numeric ID is in use in db ("passwd" or
+// "group"): in its file, or through NSS (getent takes an ID too).
+func idTaken(file, db, id string) bool {
+	if _, err := strconv.ParseUint(id, 10, 32); err != nil {
+		return false // not a number: useradd judges it
+	}
+	return fileHasID(file, id) || nssLookup(db, id)
 }
 
 func userExists(name string) bool {

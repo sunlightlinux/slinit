@@ -52,7 +52,10 @@ Directives:
 
 **u** *name* *uid*[:*gid*] *"gecos"* *home* *shell*
 :   Create a system user (**useradd --system**). *uid* is a number, or
-    **-** to let **useradd** pick one (passed to **useradd --uid**).
+    **-** to let **useradd** pick one (passed to **useradd --uid**). As
+    with **systemd-sysusers**, a number another account already has is
+    a suggestion not taken: the tool says so and lets **useradd** pick
+    (since 4.18.0; before, the user was not created).
     With the *uid*:*gid* form, *gid* (a number or a group name) becomes
     the user's primary group (**useradd --gid**); that group must
     already exist or be declared by a **g** line (or be the group of
@@ -79,7 +82,8 @@ Directives:
 
 **g** *name* *gid*
 :   Create a system group. *gid* may be a specific number, **-**, or a
-    path whose GID is taken (since 4.6.0).
+    path whose GID is taken (since 4.6.0). A number another group
+    already has is not used, as for **u** (since 4.18.0).
 
 **m** *user* *group*
 :   Add *user* to supplementary group *group* (**gpasswd -a**).

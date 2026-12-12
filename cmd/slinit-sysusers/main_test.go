@@ -213,7 +213,11 @@ func (f *fakeShadow) run(bin string, args ...string) error {
 			}
 			f.appendLine(groupFile, name+":x:998:")
 		}
-		f.appendLine(passwdFile, name+":x:998:998::/:/sbin/nologin")
+		uid := opt("--uid")
+		if uid == "" {
+			uid = "998"
+		}
+		f.appendLine(passwdFile, name+":x:"+uid+":998::/:/sbin/nologin")
 	case "gpasswd":
 		if !f.has(passwdFile, args[1]) {
 			return fmt.Errorf("gpasswd: user '%s' does not exist", args[1])
@@ -607,5 +611,34 @@ func TestCredentialExtraLines(t *testing.T) {
 	runNamed(map[string]string{"a.conf": filepath.Join(dir, "a.conf")}, true, &out, &warn)
 	if got := out.String(); got != "would g fromfile\nwould g fromcred\n" {
 		t.Errorf("planned %q, want fromfile then fromcred (%s)", got, warn.String())
+	}
+}
+
+// TestSuggestedIDAlreadyUsed: a u or g line's numeric ID is a
+// suggestion. systemd-sysusers checks it (uid_is_ok, gid_is_ok) and,
+// when another account already has it, says so and allocates one;
+// useradd --uid and groupadd --gid failed "not unique" instead and the
+// account was never created. Packages written for one distribution
+// carry fixed IDs (avahi 70, tss 59) another may have given out.
+func TestSuggestedIDAlreadyUsed(t *testing.T) {
+	nssAccounts = map[string]bool{"group:59": true}
+	t.Cleanup(func() { nssAccounts = map[string]bool{} })
+	rc, cmds, stderr := runConfs(t, map[string]string{
+		"a.conf": "u first 70 'First'\nu avahi 70 'Avahi'\ng tss 59\ng free 60\nu root2 0\n",
+	})
+	checkCmds(t, rc, cmds, stderr,
+		"groupadd --system tss",
+		"groupadd --system --gid 60 free",
+		"useradd --system --uid 70 --comment First --home-dir / --no-create-home --shell /sbin/nologin first",
+		"useradd --system --comment Avahi --home-dir / --no-create-home --shell /sbin/nologin avahi",
+		"useradd --system --home-dir / --no-create-home --shell /sbin/nologin root2")
+	for _, want := range []string{
+		"Suggested group ID 59 for tss already used",
+		"Suggested user ID 70 for avahi already used",
+		"Suggested user ID 0 for root2 already used",
+	} {
+		if !strings.Contains(stderr, want) {
+			t.Errorf("stderr %q lacks %q", stderr, want)
+		}
 	}
 }
