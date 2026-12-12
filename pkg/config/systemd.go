@@ -113,6 +113,9 @@ type SystemdConfig struct {
 	// Every ExecStopPost= line, folded into the one finish-command
 	// (exFinishStopPost).
 	stopPostAll []foldCmd
+	// Every ExecStop= line but a kill of $MAINPID (the term-signal),
+	// folded into the one stop-command.
+	stopAll []foldCmd
 
 	// TimeoutStartSec= / TimeoutSec=; startTimeoutSet records that the
 	// unit gave one, which a oneshot's default depends on.
@@ -660,6 +663,7 @@ func finishSystemdUnit(cfg *SystemdConfig) []SystemdWarning {
 	}
 	warns = append(warns, foldStartHooks("ExecStartPre", "pre-start-command", cfg.preStartAll, &cfg.preStart, &cfg.preStartPriv)...)
 	warns = append(warns, foldStartHooks("ExecStartPost", "post-start-command", cfg.postStartAll, &cfg.postStart, &cfg.postStartPriv)...)
+	warns = append(warns, foldStartHooks("ExecStop", "stop-command", cfg.stopAll, &cfg.stopCommand, &cfg.stopPriv)...)
 	if cfg.capBounding.set {
 		switch cfg.capBounding.mask {
 		case allCaps:
@@ -1362,6 +1366,7 @@ func (cfg *SystemdConfig) applyExec(key, val string, preN, postN *int) []Systemd
 			cfg.commandAll = nil
 		case "ExecStop":
 			cfg.stopCommand, cfg.stopPriv, cfg.stopSignal, cfg.stopLine = "", false, "", ""
+			cfg.stopAll = nil
 		case "ExecStartPre":
 			cfg.preStart, cfg.preStartPriv, *preN = "", false, 0
 			cfg.preStartAll = nil
@@ -1441,11 +1446,18 @@ func (cfg *SystemdConfig) applyExec(key, val string, preN, postN *int) []Systemd
 				}
 				continue
 			}
-			if cfg.stopCommand != "" {
-				warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf(
-					"multiple ExecStop= — slinit takes one stop-command, keeping the last (dropped: %q)", cfg.stopCommand)})
+			if cfg.stopSignal != "" && len(cfg.stopAll) == 0 {
+				warns = append(warns, SystemdWarning{"NOTE", fmt.Sprintf(
+					"ExecStop=%s comes before ExecStop=%s: systemd sends it first, slinit sends its term-signal "+
+						"after the stop-command", cfg.stopLine, val)})
 			}
-			cfg.stopCommand, cfg.stopPriv = value, priv
+			// Several run in turn from one shell (foldStartHooks, once
+			// the unit is read), as systemd runs them.
+			cfg.stopAll = append(cfg.stopAll, foldCmd{argv: c.cmd.argv, ignore: c.ignoreFailure, priv: priv, value: value,
+				argv0: c.cmd.hasArgv0, shellSet: refsShellSet(c.refs)})
+			if len(cfg.stopAll) == 1 {
+				cfg.stopCommand, cfg.stopPriv = value, priv
+			}
 		case "ExecStartPre", "ExecStartPost":
 			n, cur, privp, setting := preN, &cfg.preStart, &cfg.preStartPriv, "pre-start-command"
 			if key == "ExecStartPost" {

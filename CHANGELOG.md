@@ -63,6 +63,16 @@ verified with `git tag -v`.
   held is still not noticed.)
 
 ### Fixed
+- **Several `ExecStop=` or `ExecReload=` lines: all but one were
+  dropped.** systemd runs them in turn, each only if the one before
+  succeeded unless it has `-`. slinit-systemd-convert kept the last
+  `ExecStop=` and the first `ExecReload=`, with a warning. They now
+  become one `stop-command` or `reload-command` running them in turn
+  from one shell, as several `ExecStartPre=`, `ExecStartPost=` and
+  `ExecStopPost=` lines already did; a last `kill -HUP $MAINPID` is
+  still the `reload-signal`, sent after the command, and a kill of
+  `$MAINPID` in `ExecStop=` still the `term-signal`. Compat:
+  converting such a unit again writes the folded command.
 
 - **slinit-logind: a kill call with no such signal answered success.**
   *KillSession*, *KillUser* and the session and user objects' *Kill*

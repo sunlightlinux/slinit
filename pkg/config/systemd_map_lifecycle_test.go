@@ -606,6 +606,55 @@ func TestSystemdExecStartPreFolded(t *testing.T) {
 	}
 }
 
+// Several ExecStop= lines run in turn from one stop-command, as systemd
+// runs them: a failure stops the rest unless the line has "-". slinit
+// kept the last only. A kill of $MAINPID stays the term-signal, which
+// slinit sends after the stop-command.
+func TestSystemdExecStopFolded(t *testing.T) {
+	run := func(t *testing.T, lines string) (string, error, []SystemdWarning, *ServiceDescription) {
+		t.Helper()
+		f := filepath.Join(t.TempDir(), "out")
+		_, warns, desc := lcConvert(t, strings.ReplaceAll(lines, "OUT", f))
+		if len(desc.StopCommand) == 0 {
+			t.Fatalf("no stop-command: %v", warns)
+		}
+		err := exec.Command(desc.StopCommand[0], desc.StopCommand[1:]...).Run()
+		b, _ := os.ReadFile(f)
+		return string(b), err, warns, desc
+	}
+	out, err, warns, _ := run(t, "ExecStop=/bin/sh -c 'echo a >> OUT'\nExecStop=-/bin/false\nExecStop=/bin/sh -c 'echo b >> OUT'")
+	if out != "a\nb\n" || err != nil || !lcWarned(warns, "NOTE", "3 ExecStop= lines run in turn") {
+		t.Errorf("folded: out %q err %v warns %v", out, err, warns)
+	}
+	if lcWarned(warns, "WARN", "multiple ExecStop") {
+		t.Errorf("still warned that lines were dropped: %v", warns)
+	}
+	out, err, _, _ = run(t, "ExecStop=/bin/sh -c 'echo a >> OUT'\nExecStop=/bin/false\nExecStop=/bin/sh -c 'echo b >> OUT'")
+	if out != "a\n" || err == nil {
+		t.Errorf("a failing step: out %q err %v, want the rest skipped and a failure", out, err)
+	}
+	// An empty ExecStop= resets the list.
+	out, _, _, _ = run(t, "ExecStop=/bin/sh -c 'echo a >> OUT'\nExecStop=\nExecStop=/bin/sh -c 'echo b >> OUT'")
+	if out != "b\n" {
+		t.Errorf("after a reset: out %q, want only the line after it", out)
+	}
+	// The kill of $MAINPID is still the term-signal; the rest is the
+	// stop-command, not folded with it.
+	_, warns, desc := lcConvert(t, "ExecStop=/bin/a\nExecStop=/bin/kill -s INT $MAINPID")
+	if strings.Join(desc.StopCommand, " ") != "/bin/a" || desc.TermSignal != syscall.SIGINT {
+		t.Errorf("command and kill: stop-command %q term-signal %v (%v)", desc.StopCommand, desc.TermSignal, warns)
+	}
+	// systemd sends it before the lines after it; slinit after them all.
+	_, warns, desc = lcConvert(t, "ExecStop=/bin/kill -s INT $MAINPID\nExecStop=/bin/a")
+	if strings.Join(desc.StopCommand, " ") != "/bin/a" || !lcWarned(warns, "NOTE", "after the stop-command") {
+		t.Errorf("kill first: stop-command %q, warns %v", desc.StopCommand, warns)
+	}
+	_, warns, _ = lcConvert(t, "ExecStop=/bin/a\nExecStop=+/bin/b")
+	if !lcWarned(warns, "WARN", "with and without") {
+		t.Errorf("mixed +: %v", warns)
+	}
+}
+
 // A oneshot's ExecStart= lines run in turn; a long-running service
 // keeps the last, with a warning, whatever the order of Type=.
 func TestSystemdOneshotExecStartsFolded(t *testing.T) {

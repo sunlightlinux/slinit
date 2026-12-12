@@ -44,6 +44,15 @@ type exState struct {
 	execReloadSignal              string // what ExecReload=kill -SIG $MAINPID sends
 	execReloadLine                string
 	execReloadWarns               []SystemdWarning
+	reloadAll                     []exReload // every ExecReload= command, in order
+}
+
+// exReload is one ExecReload= command: sig is the signal when it is a
+// kill of $MAINPID, which as the last command is the reload-signal.
+type exReload struct {
+	fc   foldCmd
+	sig  string
+	line string
 }
 
 func exStateOf(cfg *SystemdConfig) *exState {
@@ -1513,18 +1522,20 @@ func exFinishStopPost(cfg *SystemdConfig) []SystemdWarning {
 		"ExecStopPost= dropped: slinit runs a finish-command for type = process only; this %s service would not run it", cfg.svcType)}}
 }
 
-// mapExecReload: the ExecReload= that only signals the main process,
-// "kill -HUP $MAINPID", is slinit's reload-signal; any other command is
-// its reload-command (since 4.1), which runs in the service's context
-// as systemd runs ExecReload=. slinit runs one: a second command is
-// dropped with a warning. Its variables are expanded when it runs, from
-// the service's environment, where slinit puts $MAINPID too. The signal is settled with
-// ReloadSignal= in exFinishReload; an empty assignment drops what
-// ExecReload= said, and nothing else.
+// mapExecReload: ExecReload= → reload-command, which slinit runs in
+// the service's context as systemd runs ExecReload= (since 4.1), with
+// $MAINPID in its environment, so its variables are expanded when it
+// runs. A last command that only signals the main process,
+// "kill -HUP $MAINPID", is the reload-signal, which slinit sends after
+// the command; several commands run in turn from one shell, as systemd
+// runs them (exSettleReload). An empty assignment drops what
+// ExecReload= said, and nothing else; the signal is settled with
+// ReloadSignal= in exFinishReload.
 func mapExecReload(cfg *SystemdConfig, key, val string) []SystemdWarning {
 	st := exStateOf(cfg)
 	if strings.TrimSpace(val) == "" {
 		st.execReloadSignal, st.execReloadLine, st.execReloadWarns = "", "", nil
+		st.reloadAll = nil
 		cfg.dropMapped("reload-command")
 		return nil
 	}
@@ -1535,11 +1546,9 @@ func mapExecReload(cfg *SystemdConfig, key, val string) []SystemdWarning {
 	}
 	for _, c := range cmds {
 		mainpid := slices.Contains(c.refs, "$MAINPID") || slices.Contains(c.refs, "${MAINPID}")
+		var sig string
 		if mainpid {
-			if sig, ok := killMainPID(c.cmd.argv); ok {
-				st.execReloadSignal, st.execReloadLine = sig, val
-				continue
-			}
+			sig, _ = killMainPID(c.cmd.argv)
 		}
 		argv := c.cmd.argv
 		// A reload-command has $MAINPID in its environment, so its
@@ -1556,21 +1565,49 @@ func mapExecReload(cfg *SystemdConfig, key, val string) []SystemdWarning {
 			warns = append(warns, exWarn(key, val, "an argument holds a newline, which a slinit command setting cannot — command dropped"))
 			continue
 		}
-		if prev, ok := exMapped(cfg, "reload-command"); ok {
-			warns = append(warns, exWarn(key, val, fmt.Sprintf(
-				"slinit runs one reload-command, keeping the first, %q (dropped: %q)", prev, value)))
-			continue
-		}
-		value = privPrefix(c.fullPriv) + value
-		if err := validateSlinitSetting("reload-command", value); err != nil {
+		if err := validateSlinitSetting("reload-command", privPrefix(c.fullPriv)+value); err != nil {
 			warns = append(warns, exIgnored(key, val, err))
 			continue
 		}
-		warns = append(warns, warnExecVarsRT(key, c.refs, c.bad, rt)...)
-		cfg.setMapped("reload-command", value)
+		if sig == "" {
+			warns = append(warns, warnExecVarsRT(key, c.refs, c.bad, rt)...)
+		}
+		st.reloadAll = append(st.reloadAll, exReload{fc: foldCmd{argv: c.cmd.argv, ignore: c.ignoreFailure, priv: c.fullPriv,
+			value: value, argv0: c.cmd.hasArgv0, shellSet: refsShellSet(c.refs)}, sig: sig, line: val})
 	}
 	st.execReloadWarns = append(st.execReloadWarns, warns...)
 	return nil
+}
+
+// exSettleReload gives the ExecReload= commands to reload-command and
+// reload-signal: a last kill of $MAINPID is the signal, sent after the
+// command as systemd runs it last, and the rest is the command, several
+// of them run in turn from one shell, each only if the one before
+// succeeded unless it has "-", as systemd runs them.
+func exSettleReload(cfg *SystemdConfig, st *exState) []SystemdWarning {
+	all := st.reloadAll
+	if n := len(all); n > 0 && all[n-1].sig != "" {
+		st.execReloadSignal, st.execReloadLine = all[n-1].sig, all[n-1].line
+		all = all[:n-1]
+	}
+	if len(all) == 0 {
+		return nil
+	}
+	cur, priv := all[0].fc.value, all[0].fc.priv
+	var warns []SystemdWarning
+	if len(all) > 1 {
+		fcs := make([]foldCmd, len(all))
+		for i, r := range all {
+			fcs[i] = r.fc
+		}
+		warns = foldStartHooks("ExecReload", "reload-command", fcs, &cur, &priv)
+	}
+	v := privPrefix(priv) + cur
+	if err := validateSlinitSetting("reload-command", v); err != nil {
+		return append(warns, exIgnored("ExecReload", all[0].line, err))
+	}
+	cfg.setMapped("reload-command", v)
+	return warns
 }
 
 // mapExecReloadPost: ExecReloadPost= (systemd 259) is slinit's
@@ -1650,6 +1687,7 @@ func exSameSignal(a, b string) bool {
 // ReloadSignal='s, otherwise the one ExecReload= sends.
 func exFinishReload(cfg *SystemdConfig, st *exState) []SystemdWarning {
 	warns := slices.Clone(st.execReloadWarns)
+	warns = append(warns, exSettleReload(cfg, st)...)
 	if v, ok := exMapped(cfg, "reload-command"); ok && cfg.svcType != "process" && cfg.svcType != "bgprocess" &&
 		cfg.svcType != "scripted" {
 		cfg.dropMapped("reload-command")

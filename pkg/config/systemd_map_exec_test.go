@@ -586,8 +586,24 @@ func TestSystemdExecReload(t *testing.T) {
 					t.Errorf("ReloadCommand = %q", d.ReloadCommand)
 				}
 			}},
-		{name: "a second command is dropped", body: "ExecReload=/bin/a\nExecReload=/bin/b\n",
-			lines: map[string][]string{"reload-command": {"/bin/a"}}, warn: []string{"WARN", "keeping the first"}},
+		// systemd runs several in turn, each only if the one before
+		// succeeded unless it has "-"; slinit kept the first only.
+		{name: "several run in turn", body: "ExecReload=/bin/a\nExecReload=-/bin/b\n",
+			lines: map[string][]string{"reload-command": {`/bin/sh -c "set -f; '/bin/a' && { '/bin/b' || :; }"`}},
+			warn:  []string{"NOTE", "2 ExecReload= lines run in turn"}},
+		// A kill of $MAINPID that is not the last runs in the shell,
+		// which has MAINPID in its environment; the last one is the
+		// reload-signal, which slinit sends after the command.
+		{name: "a kill before a command", body: "ExecReload=/bin/kill -HUP $MAINPID\nExecReload=/bin/a\n",
+			lines: map[string][]string{"reload-signal": nil,
+				"reload-command": {`/bin/sh -c "set -f; '/bin/kill' '-HUP' $$MAINPID && '/bin/a'"`}}},
+		{name: "two commands and a signal", body: "ExecReload=/bin/a\nExecReload=/bin/b\nExecReload=/bin/kill -USR1 $MAINPID\n",
+			lines: map[string][]string{"reload-signal": {"USR1"},
+				"reload-command": {`/bin/sh -c "set -f; '/bin/a' && '/bin/b'"`}}},
+		{name: "reset between", body: "ExecReload=/bin/a\nExecReload=\nExecReload=/bin/b\n",
+			lines: map[string][]string{"reload-command": {"/bin/b"}}},
+		{name: "mixed + keeps the first", body: "ExecReload=/bin/a\nExecReload=+/bin/b\n",
+			lines: map[string][]string{"reload-command": {"/bin/a"}}, warn: []string{"WARN", "with and without"}},
 		{name: "+ is root", body: "ExecReload=+/bin/a\n",
 			lines: map[string][]string{"reload-command": {"+/bin/a"}},
 			desc: func(t *testing.T, d *ServiceDescription) {

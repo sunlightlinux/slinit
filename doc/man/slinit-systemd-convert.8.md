@@ -121,11 +121,14 @@ known: it is restarted after any end, an exit code included, and
 gets no **normal-exit** line). slinit runs one
 command per service, so of several **ExecStart** lines (a oneshot) only
 the last is kept, with a warning naming the ones dropped. Several
-**ExecStartPre** (or **ExecStartPost**) lines become one
-**pre-start-command** (**post-start-command**) running them in turn, as
-systemd does, each having to succeed unless it has the **-** prefix
-(since 4.1.0); lines that differ in **+** cannot share one command,
-and only the first is kept, with a warning.
+**ExecStartPre**, **ExecStartPost**, **ExecStop**, **ExecReload** or
+**ExecStopPost** lines become one **pre-start-command**,
+**post-start-command**, **stop-command**, **reload-command** or
+**finish-command** running them in turn, as systemd does, each having
+to succeed for the next to run unless it has the **-** prefix (before,
+only the last **ExecStop** and the first **ExecReload** were kept);
+lines that differ in **+** cannot share one command, and only the
+first is kept, with a warning.
 
 An **Exec** line is split into words as systemd splits it: single and
 double quotes group, **""** is an empty argument, the C escapes
@@ -133,8 +136,7 @@ double quotes group, **""** is an empty argument, the C escapes
 expanded in each word once it is unquoted, and each word is written
 back quoted so that slinit's parser yields the same argument. A lone
 **;** separates commands and **\\;** is a literal **;** argument; each
-command counts as one more line of its kind (only one **ExecStop** is
-kept, the last, with a warning). An argument holding a newline cannot
+command counts as one more line of its kind. An argument holding a newline cannot
 be written in a slinit file: that command is dropped with a warning.
 A line systemd refuses (unbalanced quotes after the path, an empty path) makes the
 conversion fail, unless its command has the **-** prefix.
@@ -226,8 +228,9 @@ expanded at load, with a warning). Every
 **EnvironmentFile** line becomes an **env-file** line (the first **=**, the
 rest **+=**), read in order as systemd reads them; a file that cannot be
 read is skipped whether or not it was marked **-**. slinit gives **$MAINPID** to the reload commands
-only (an **ExecReload** of the form **kill -HUP $MAINPID** becomes
-**reload-signal**, any other a **reload-command** that reads it), not
+only (a last **ExecReload** of the form **kill -HUP $MAINPID** becomes
+**reload-signal**, which slinit sends after the **reload-command**;
+any other is part of the **reload-command**, which reads it), not
 to a **stop-command**: an **ExecStop** of
 the form **kill** [**-s** *SIG*] **$MAINPID** becomes
 **term-signal =** *SIG* when *SIG* is **TERM**, **INT**, **QUIT**,
@@ -235,7 +238,8 @@ the form **kill** [**-s** *SIG*] **$MAINPID** becomes
 that way reloads the daemon rather than stopping it, and such an
 **ExecStop** is dropped with a warning), and any other **ExecStop**
 using it is dropped with a warning, leaving slinit to stop the service with its
-term-signal.
+term-signal. slinit sends the term-signal after the **stop-command**,
+so such a line before other **ExecStop** lines is noted.
 
 Dependencies: **Requires** and **BindsTo** become **depends-on**
 (which stops this service when the dependency stops, as **BindsTo**
