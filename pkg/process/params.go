@@ -459,6 +459,15 @@ type ExecParams struct {
 	// DynamicUIDMin/Max are the pool's range: files owned by a UID in
 	// it are taken over by the re-own, files of other UIDs are not.
 	DynamicUIDMin, DynamicUIDMax uint32
+	// OtherServiceDirs are the directories that other services, not
+	// stopped, name as theirs. A re-own of one of this service's
+	// directories does not enter one lying inside it (another service's
+	// app/data under this one's app): that tree stays its service's.
+	OtherServiceDirs []DirID
+	// ServiceDirOpened, when set, is told what each of ServiceDirs is
+	// once it is open, for the OtherServiceDirs of later starts. Called
+	// from StartProcess, before it returns.
+	ServiceDirOpened func(path string, id DirID)
 
 	// Credentials are files exposed to the service via a fresh tmpfs at
 	// /run/credentials/<service>/, owned by RunAsUID/RunAsGID, files

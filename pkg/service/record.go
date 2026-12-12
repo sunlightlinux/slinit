@@ -812,6 +812,11 @@ type ServiceRecord struct {
 	// after a reload changed serviceDirs. Carried in the pool with a
 	// reserved UID.
 	dynamicDirs []process.ServiceDir
+	// dirIDs is what each service directory was (device and inode)
+	// when this start opened it (noteServiceDirID): what the re-own of
+	// another service's directory must leave alone while this one is
+	// not stopped (otherServiceDirIDs). Dropped in Stopped().
+	dirIDs map[string]process.DirID
 
 	// run-as value that did not resolve at load; resolved at start.
 	runAsSpec string
@@ -1279,6 +1284,36 @@ func (sr *ServiceRecord) serviceDirInUseElsewhere(path string) bool {
 		}
 	}
 	return false
+}
+
+// noteServiceDirID records what the directory at path is, as the start
+// opened it (ExecParams.ServiceDirOpened).
+func (sr *ServiceRecord) noteServiceDirID(path string, id process.DirID) {
+	if sr.dirIDs == nil {
+		sr.dirIDs = make(map[string]process.DirID, len(sr.serviceDirs))
+	}
+	sr.dirIDs[path] = id
+}
+
+// otherServiceDirIDs lists the directories of the services other than
+// this one that are not stopped, as their starts opened them: the
+// counterpart, at start, of serviceDirInUseElsewhere at stop. A
+// directory is told by what it is, not by its path, so one renamed
+// inside another service's tree is still known. A service whose start
+// has not reached its directories yet has none listed; it takes its
+// own when it gets there.
+func (sr *ServiceRecord) otherServiceDirIDs() []process.DirID {
+	var ids []process.DirID
+	for _, svc := range sr.services.ListServices() {
+		rec := svc.Record()
+		if rec == sr || len(rec.dirIDs) == 0 || svc.State() == StateStopped {
+			continue
+		}
+		for _, id := range rec.dirIDs {
+			ids = append(ids, id)
+		}
+	}
+	return ids
 }
 
 // releaseDynamicUID returns the transient UID to the pool (no-op when
@@ -3738,6 +3773,10 @@ func (sr *ServiceRecord) ApplyProcessAttrs(params *process.ExecParams) {
 		params.SchedResetOnFork = sr.schedResetOnFork
 	}
 	params.ServiceDirs = sr.serviceDirs
+	if len(sr.serviceDirs) > 0 {
+		params.ServiceDirOpened = sr.noteServiceDirID
+		params.OtherServiceDirs = sr.otherServiceDirIDs()
+	}
 	params.DynamicUser = sr.dynamicUser && sr.dynamicUID != 0
 	if params.DynamicUser {
 		params.DynamicUIDMin, params.DynamicUIDMax = sr.services.UIDPool().Range()
@@ -5092,6 +5131,7 @@ func (sr *ServiceRecord) Stopped() {
 	// UID back to the pool, or keep it reserved when one could not be
 	// closed (no-op when disabled).
 	sr.stopDynamicUID()
+	sr.dirIDs = nil
 
 	// Tear down the $NOTIFY_SOCKET listener (no-op when disabled). The
 	// stored fds outlive the socket — a fresh listener is created on the

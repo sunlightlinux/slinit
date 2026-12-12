@@ -69,14 +69,8 @@ func StartProcess(params ExecParams) (int, <-chan ChildExit, error) {
 	// directories before the child starts, owned by the run-as user.
 	// A failure aborts the start: a service that cannot get its
 	// StateDirectory must not run as if it had one.
-	if len(params.ServiceDirs) > 0 {
-		var pool *UIDRange
-		if params.DynamicUser {
-			pool = &UIDRange{Min: params.DynamicUIDMin, Max: params.DynamicUIDMax}
-		}
-		if err := ensureServiceDirsWarn(params.ServiceDirs, params.RunAsUID, params.RunAsGID, pool, params.Warn); err != nil {
-			return 0, nil, &ExecError{Stage: StageDoExec, Err: err}
-		}
+	if err := EnsureServiceDirs(params); err != nil {
+		return 0, nil, &ExecError{Stage: StageDoExec, Err: err}
 	}
 
 	// Populate $CREDENTIALS_DIRECTORY from the configured sources.
@@ -1051,10 +1045,54 @@ func ensureServiceDirs(dirs []ServiceDir, uid, gid uint32, pool *UIDRange) error
 // ensureServiceDirsWarn is ensureServiceDirs with somewhere to say what
 // it had to put right (warn may be nil).
 func ensureServiceDirsWarn(dirs []ServiceDir, uid, gid uint32, pool *UIDRange, warn func(string)) error {
+	return ensureServiceDirsWith(dirs, serviceDirSetup{uid: uid, gid: gid, pool: pool, warn: warn})
+}
+
+// serviceDirSetup is what a start brings to its directories besides
+// their list.
+type serviceDirSetup struct {
+	uid, gid uint32
+	// pool is the dynamic-user range when uid came from it, else nil.
+	pool *UIDRange
+	// others are the directories other running services name: a re-own
+	// leaves them, and what is in them, alone.
+	others map[DirID]struct{}
+	// opened, when set, is told what each directory is.
+	opened func(path string, id DirID)
+	warn   func(string)
+}
+
+// EnsureServiceDirs prepares the directories of params for a start
+// (ensureServiceDirs); StartProcess calls it before the child exists.
+func EnsureServiceDirs(params ExecParams) error {
+	if len(params.ServiceDirs) == 0 {
+		return nil
+	}
+	s := serviceDirSetup{uid: params.RunAsUID, gid: params.RunAsGID, opened: params.ServiceDirOpened, warn: params.Warn}
+	if params.DynamicUser {
+		s.pool = &UIDRange{Min: params.DynamicUIDMin, Max: params.DynamicUIDMax}
+	}
+	if len(params.OtherServiceDirs) > 0 {
+		s.others = make(map[DirID]struct{}, len(params.OtherServiceDirs))
+		for _, id := range params.OtherServiceDirs {
+			s.others[id] = struct{}{}
+		}
+	}
+	return ensureServiceDirsWith(params.ServiceDirs, s)
+}
+
+func ensureServiceDirsWith(dirs []ServiceDir, s serviceDirSetup) error {
+	uid, gid, pool, warn := s.uid, s.gid, s.pool, s.warn
 	for _, d := range dirs {
 		fd, created, err := openServiceDirNew(d.Path, serviceDirStrictFrom(d), d.Mode)
 		if err != nil {
 			return fmt.Errorf("service directory %s: %w", d.Path, err)
+		}
+		if s.opened != nil {
+			var st unix.Stat_t
+			if unix.Fstat(fd, &st) == nil {
+				s.opened(d.Path, dirIDOf(&st))
+			}
 		}
 		if pool != nil && !dynamicOwnsKind(d.Kind) {
 			err := ensureDynamicConfigDir(fd, d, created, *pool, warn)
@@ -1079,7 +1117,7 @@ func ensureServiceDirsWarn(dirs []ServiceDir, uid, gid uint32, pool *UIDRange, w
 			// chgrp its directory, and that alone must not force a
 			// walk at every start.
 			if err == nil && st.Uid != uid && !lockedForGID(&st, gid) {
-				err = reownServiceDir(fd, d.Path, &st, uid, gid, *pool)
+				err = reownServiceDir(fd, d.Path, &st, uid, gid, *pool, s.others)
 			}
 			if err != nil {
 				unix.Close(fd)

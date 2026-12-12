@@ -538,6 +538,17 @@ what tells you the oldest slinit your configuration will run on. See
     already let group or other write (modes are kept): files it
     creates there keep its UID.
 
+    A directory inside the tree that another service names as its own
+    (**state-directory** = *app/data* under this service's *app*) is
+    not entered while that service is not stopped: it and everything
+    in it keep their owners, whichever UID that is, and the rest of
+    the tree is re-owned around it. It is recognized by its device and
+    inode as that service's start opened it, not by its path, so
+    moving it inside the tree does not bring it into the re-own. Once
+    that service has stopped it is walked like any other directory of
+    the tree. The same holds at stop: a directory is not closed while
+    another service that is not stopped names it or one inside it.
+
     The **configuration-directory** is the administrator's and the
     service owns nothing in it. One that exists is left exactly as it
     is found, owner, group and mode (**configuration-directory-mode**
@@ -597,7 +608,15 @@ what tells you the oldest slinit your configuration will run on. See
     (systemd's */var/lib/private* covers this case; slinit does not);
     the preference for a service's last UID is kept in memory and is
     lost when slinit restarts or re-executes, and when the service is
-    unloaded with no UID kept reserved for it.
+    unloaded with no UID kept reserved for it. A re-own leaves a
+    running service's directory inside the tree alone as a whole:
+    files an earlier UID of the outer service left in that directory
+    stay that UID's until a re-own of the outer tree made while the
+    inner service is stopped; and a service whose start has not
+    reached its directories yet (it is still waiting for a dependency)
+    is not known by them, so a re-own made meanwhile walks them, and
+    its own start takes them back. Do not give one service a directory
+    inside another's unless they are meant to share it.
 
     Use for short-lived workers, sandboxed scripts, and anything
     that needs a non-zero UID but doesn't merit a permanent account.
