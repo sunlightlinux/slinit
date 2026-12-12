@@ -528,6 +528,10 @@ func applyDir(e entry, wipe bool) error {
 // use it to plant a symlink in exactly that window.
 var afterWipeHook func()
 
+// afterChownHook, when set, runs right after chownChmodNew's chown: tests
+// look at the mode in that window.
+var afterChownHook func()
+
 func applyLink(e entry) error {
 	if e.arg == "" {
 		return fmt.Errorf("L: missing target Argument")
@@ -676,24 +680,54 @@ func chownAt(dirfd int, name, path string, e entry, recursive bool) error {
 // chownChmod gives the inode open as fd (O_PATH) e's owner, then e's
 // mode, skipping whichever e leaves alone. It goes through
 // /proc/self/fd/N, which names that inode whatever its path names now.
-// Owner before mode, and no chown at all for -1/-1: chown(2) clears
-// setuid/setgid on a regular file, even with -1/-1. The mode goes in raw
-// (see applyDir).
+// The order and what is skipped are chownChmodNew's. The mode goes in
+// raw (see applyDir).
 func chownChmod(fd int, st *unix.Stat_t, path string, e entry) error {
 	if err := checkHardlink(st, path); err != nil {
 		return err
 	}
 	inode := "/proc/self/fd/" + strconv.Itoa(fd)
-	if e.uid >= 0 || e.gid >= 0 {
-		if err := os.Chown(inode, e.uid, e.gid); err != nil {
-			return fmt.Errorf("%s: chown: %w", path, err)
+	// As systemd's fd_set_perms: chown only what differs, since chown(2)
+	// clears setuid, setgid and the file capabilities of a regular file
+	// even when the owner stays (a z naming the owner a setuid binary
+	// has used to strip the bit); and when both change, narrow the mode
+	// to the bits the old and the new one share first, so the file is
+	// never the new owner's with the old bits, or the old owner's with
+	// the new ones.
+	uid, gid := -1, -1
+	if e.uid >= 0 && uint32(e.uid) != st.Uid {
+		uid = e.uid
+	}
+	if e.gid >= 0 && uint32(e.gid) != st.Gid {
+		gid = e.gid
+	}
+	doChown := uid >= 0 || gid >= 0
+	mode := st.Mode & 0o7777
+	if !e.keepMode {
+		mode = e.mode & 0o7777
+	}
+	doChmod := mode != st.Mode&0o7777
+	isLink := st.Mode&unix.S_IFMT == unix.S_IFLNK
+	if doChown && doChmod && !isLink {
+		if m := mode & st.Mode & 0o7777; m != st.Mode&0o7777 {
+			if err := syscall.Chmod(inode, m); err != nil {
+				return fmt.Errorf("%s: chmod: %w", path, err)
+			}
 		}
 	}
-	if e.keepMode {
-		return nil
+	if doChown {
+		if err := os.Chown(inode, uid, gid); err != nil {
+			return fmt.Errorf("%s: chown: %w", path, err)
+		}
+		if afterChownHook != nil {
+			afterChownHook()
+		}
 	}
-	if err := syscall.Chmod(inode, e.mode); err != nil {
-		return fmt.Errorf("%s: chmod: %w", path, err)
+	// The final mode, also after a chown that cleared setuid or setgid.
+	if (doChmod || doChown) && !isLink {
+		if err := syscall.Chmod(inode, mode); err != nil {
+			return fmt.Errorf("%s: chmod: %w", path, err)
+		}
 	}
 	return nil
 }
