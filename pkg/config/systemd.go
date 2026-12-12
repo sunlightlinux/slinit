@@ -1795,9 +1795,13 @@ func warnExecVarsRT(key string, refs, bad []string, rt bool) []SystemdWarning {
 	if !rt {
 		return warnExecVars(key, refs, bad)
 	}
+	how := `run through /bin/sh -c "exec ..."`
+	if key == "ExecCondition" {
+		how = "written $$ for the exec-condition's shell"
+	}
 	warns := []SystemdWarning{{"NOTE", fmt.Sprintf(
-		"%s= uses %s — run through /bin/sh -c \"exec ...\" so they are expanded from the service's environment "+
-			"(environment, env-file) when it runs, as systemd expands them", key, strings.Join(refs, " "))}}
+		"%s= uses %s — %s so they are expanded from the service's environment "+
+			"(environment, env-file) when it runs, as systemd expands them", key, strings.Join(refs, " "), how)}}
 	return append(warns, warnExecVars(key, nil, bad)...)
 }
 

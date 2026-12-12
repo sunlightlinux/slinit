@@ -274,6 +274,20 @@ func TestSystemdLifecycleMappings(t *testing.T) {
 			want:  []string{"exec-condition = '/bin/echo' '$$x'"},
 			check: func(d *ServiceDescription) error { return lcEq("param", d.Predicates[0].Param, "'/bin/echo' '$x'") }},
 
+		// systemd expands a condition's variables from the unit's
+		// environment, EnvironmentFile= included, when it runs it
+		// (selinux-check-proper-disable.service); slinit expanded them
+		// at load from its own, so "$SELINUX" was empty.
+		{name: "condition variable", unit: "EnvironmentFile=/etc/x\nExecCondition=test \"$SEL\" = disabled",
+			want: []string{`exec-condition = set -f; 'test' $$SEL '=' 'disabled'`}, warn: []string{"NOTE", "environment, env-file"},
+			check: func(d *ServiceDescription) error {
+				return lcEq("param", d.Predicates[0].Param, `set -f; 'test' $SEL '=' 'disabled'`)
+			}},
+		{name: "condition braced variable", unit: "ExecCondition=/bin/test \"${A}x\" = y",
+			want: []string{`exec-condition = set -f; '/bin/test' "$${A}x" '=' 'y'`}},
+		{name: "condition dash variable", unit: "ExecCondition=-/bin/test $A",
+			want: []string{`exec-condition = set -f; '/bin/test' $$A || :`}},
+
 		// RemainAfterExit= and WatchdogSec=.
 		{name: "remain", unit: "RemainAfterExit=yes", warn: []string{"NOTE", "Type=oneshot"}},
 		{name: "remain bad", unit: "RemainAfterExit=perhaps", warn: []string{"WARN", "RemainAfterExit=perhaps ignored"}},

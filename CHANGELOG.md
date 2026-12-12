@@ -109,6 +109,18 @@ verified with `git tag -v`.
   *InvalidArgs* ("Invalid virtual terminal") as systemd refuses them,
   VT 0 before the caller is checked.
 
+- **A converted `ExecCondition=` read its variables from slinit's
+  environment, not the service's.** systemd expands `$VAR` and `${VAR}`
+  in `ExecCondition=` when it runs the command, from `Environment=` and
+  `EnvironmentFile=`; the converter left them for slinit to expand when
+  the file was loaded, with a warning, so
+  `ExecCondition=test "$SELINUX" = disabled` with
+  `EnvironmentFile=/etc/selinux/config`
+  (selinux-check-proper-disable.service) always tested an empty value.
+  The `exec-condition` shell command now gets them as `$$VAR`, and the
+  shell expands them from the service's environment, env-file
+  included, as `ExecStart=` has done since 4.1.0. Compat: converting
+  such a unit again writes a different `exec-condition`.
 - **slinit-systemd-convert kept specifiers literally in several
   directives.** systemd expands `%n`, `%N`, `%t`, `%S` and the rest in
   `Description=`, each word of `Environment=` and `LogExtraFields=`,

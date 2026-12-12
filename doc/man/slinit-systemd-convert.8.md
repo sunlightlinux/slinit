@@ -206,7 +206,10 @@ setting, from **Environment**, and its **env-file**), with the same
 rules: **$VAR** split into words, **${VAR}** one argument; **exec**
 keeps the program the service's process. Before, slinit expanded them
 when the file was loaded, from its own environment, and one the
-env-file set came out empty. Every
+env-file set came out empty. The same holds, since 4.18.0, for an
+**ExecCondition**, which becomes an **exec-condition** shell command
+with its variables written **$$** for that shell (before, they were
+expanded at load, with a warning). Every
 **EnvironmentFile** line becomes an **env-file** line (the first **=**, the
 rest **+=**), read in order as systemd reads them; a file that cannot be
 read is skipped whether or not it was marked **-**. slinit gives **$MAINPID** to the reload commands

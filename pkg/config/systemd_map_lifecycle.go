@@ -775,12 +775,30 @@ func lcExecCondition(cfg *SystemdConfig, key, val string) []SystemdWarning {
 	}
 	for _, c := range cmds {
 		argv := c.cmd.argv
-		if c.ignoreFailure {
+		// systemd expands the variables when it runs the command, from
+		// the unit's environment, EnvironmentFile= included; so does the
+		// shell an exec-condition runs in, given them as "$$" (the same
+		// words as ExecStart= through runtimeShellArgv).
+		rt := runtimeVars(c.refs)
+		var value string
+		ok := true
+		switch {
+		case rt:
+			value = "set -f; " + shellScript(argv)
+			if c.ignoreFailure {
+				value += " || :"
+			}
+			if strings.ContainsAny(value, "\n\r") {
+				ok = false
+			}
+			value = strings.ReplaceAll(value, "$", "$$")
+		case c.ignoreFailure:
 			// systemd counts any failure of a "-" command as success
 			// before it looks at the exit status, so the condition holds.
-			argv = ignoreFailureArgv(argv)
+			value, ok = lcShellCommand(ignoreFailureArgv(argv))
+		default:
+			value, ok = lcShellCommand(argv)
 		}
-		value, ok := lcShellCommand(argv)
 		if !ok {
 			warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf(
 				"%s=%s: an argument holds a newline, which an exec-condition cannot — condition dropped", key, val)})
@@ -794,7 +812,7 @@ func lcExecCondition(cfg *SystemdConfig, key, val string) []SystemdWarning {
 			continue
 		}
 		warns = append(warns, warnArgv0(key, c.cmd.argv0)...)
-		warns = append(warns, warnExecVars(key, c.refs, c.bad)...)
+		warns = append(warns, warnExecVarsRT(key, c.refs, c.bad, rt)...)
 		cfg.mapped = append(cfg.mapped, kvPair{"exec-condition", value})
 	}
 	return append(warns, SystemdWarning{"NOTE", "ExecCondition=" + val + " → exec-condition, run with /bin/sh -c for at " +

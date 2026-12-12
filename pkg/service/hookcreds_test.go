@@ -390,3 +390,30 @@ func TestExecConditionSharesTheStartEnv(t *testing.T) {
 		waitState(t, s, StateStopped, 5*time.Second)
 	}
 }
+
+// An exec-condition expands its variables when it runs, from the
+// service's environment, the env-file included: what systemd's
+// ExecCondition= sees, and what slinit-systemd-convert relies on when
+// it writes a condition's $VAR for the shell ("$$VAR").
+func TestExecConditionSeesEnvFile(t *testing.T) {
+	dir := t.TempDir()
+	envFile := filepath.Join(dir, "env")
+	if err := os.WriteFile(envFile, []byte("SLINIT_COND_PROBE=disabled\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for param, want := range map[string]PredicateOutcome{
+		`set -f; 'test' $SLINIT_COND_PROBE '=' 'disabled'`: PredOK,
+		`set -f; 'test' $SLINIT_COND_PROBE '=' 'enforcing'`: PredSkip,
+	} {
+		set, _ := newTestSet()
+		s := NewProcessService(set, "p")
+		s.SetEnvFile(envFile)
+		s.SetPredicates([]Predicate{{Kind: PredExecCondition, Param: param}})
+		set.queueMu.Lock()
+		outcome, why := s.CheckPredicates()
+		set.queueMu.Unlock()
+		if outcome != want {
+			t.Errorf("%s: %v (%s), want %v", param, outcome, why, want)
+		}
+	}
+}
