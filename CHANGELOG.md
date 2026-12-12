@@ -286,7 +286,11 @@ verified with `git tag -v`.
   process that had been a session's controller could read what the next
   user typed at the seat. The descriptor is now revoked first
   (`EVIOCREVOKE`, `HIDIOCREVOKE`), as systemd does; a DRM node loses
-  master, as before.
+  master, as before. A hidraw node is revoked only by a kernel that
+  has `HIDIOCREVOKE`; on one without it nothing changes for hidraw,
+  and the daemon logs that once. Devices handed out before a restart
+  of slinit-logind are not revoked either: it does not keep them
+  across one.
 
 - **slinit-logind: `TakeDevice` hands a device only to a session on the
   device's seat.** A session with any seat could take any input, hidraw

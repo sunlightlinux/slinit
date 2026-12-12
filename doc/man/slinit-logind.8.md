@@ -320,6 +320,18 @@ the controller is sent *PauseDevice* with the type *gone*. A device
 unplugged while a session holds it is not noticed: no *gone* is sent
 for it.
 
+Revoking a hidraw node takes a kernel that has *HIDIOCREVOKE*, which
+is much younger than the input one (*EVIOCREVOKE*). On a kernel
+without it the node stays usable by whoever held it, through a VT
+switch and after it is released; the daemon says so once in its log
+the first time it happens.
+
+The daemon does not keep the devices it has handed out across a
+restart of its own. After one, the descriptors already handed out are
+neither paused on a VT switch nor revoked when their session lets go
+of them or ends, and the session has no controller until its
+compositor calls *TakeControl* again.
+
 # SESSION LIFETIME
 
 A session ends when its leader process exits, which the daemon watches

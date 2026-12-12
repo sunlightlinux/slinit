@@ -1,9 +1,14 @@
 package main
 
 import (
+	"io"
 	"os"
+	"strings"
+	"sync"
 	"syscall"
 	"testing"
+
+	"golang.org/x/sys/unix"
 )
 
 // captureRevokes records the revoke ioctls issued, by descriptor.
@@ -11,7 +16,7 @@ func captureRevokes(t *testing.T) map[uintptr]uintptr {
 	t.Helper()
 	got := map[uintptr]uintptr{}
 	prev := revokeIoctl
-	revokeIoctl = func(fd, req uintptr) { got[fd] = req }
+	revokeIoctl = func(fd, req uintptr) error { got[fd] = req; return nil }
 	t.Cleanup(func() { revokeIoctl = prev })
 	return got
 }
@@ -72,5 +77,45 @@ func TestLettingGoOfAnInputDeviceRevokesIt(t *testing.T) {
 				t.Errorf("the hidraw node was let go of without HIDIOCREVOKE (ioctls: %v)", got)
 			}
 		})
+	}
+}
+
+// A kernel without HIDIOCREVOKE answers EINVAL and revokes nothing: the
+// hidraw node stays live in the hands of whoever held it. The result
+// was thrown away, so nothing said that what the manual promises was
+// not happening. It is logged, once for the daemon's run and not once
+// per device, as systemd warns once; a device that has gone (ENODEV)
+// is nothing to report.
+func TestRevokeFailureIsLoggedOnce(t *testing.T) {
+	resetDevices()
+	t.Cleanup(resetDevices)
+	evdevRevokeWarn, hidrawRevokeWarn = sync.Once{}, sync.Once{}
+	t.Cleanup(func() { evdevRevokeWarn, hidrawRevokeWarn = sync.Once{}, sync.Once{} })
+	prev := revokeIoctl
+	revokeIoctl = func(fd, req uintptr) error {
+		if req == hidiocRevoke {
+			return unix.EINVAL
+		}
+		return unix.ENODEV
+	}
+	t.Cleanup(func() { revokeIoctl = prev })
+	heldDevice(t, "c1", ":1.10", devKey{245, 0}, "/dev/hidraw-slinit-test0")
+	heldDevice(t, "c1", ":1.10", devKey{245, 1}, "/dev/hidraw-slinit-test1")
+	heldDevice(t, "c1", ":1.10", devKey{13, 64}, "/dev/input/event-slinit-test")
+
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	orig := os.Stderr
+	os.Stderr = w
+	releaseControl("c1")
+	os.Stderr = orig
+	w.Close()
+	out, _ := io.ReadAll(r)
+	r.Close()
+	lines := strings.Split(strings.TrimSuffix(string(out), "\n"), "\n")
+	if len(lines) != 1 || !strings.Contains(lines[0], "HIDIOCREVOKE") || !strings.Contains(lines[0], "not revoked") {
+		t.Errorf("two hidraw nodes the kernel would not revoke, and an input node that had gone, logged %d line(s), want one about HIDIOCREVOKE:\n%s", len(lines), out)
 	}
 }
