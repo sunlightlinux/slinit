@@ -105,7 +105,11 @@ too; it is *capability-bounding-set = none* now.)
 
 **Restart** keeps its meaning where slinit has it (**always** →
 **yes**, **on-success** → **on-success**; **on-failure**,
-**on-abnormal** and **on-abort** → **on-failure**). slinit runs one
+**on-abnormal** and **on-abort** → **on-failure**; since 4.18.0 these
+two also put every exit code, 1 to 255, in **normal-exit**, so that, as
+in systemd, an exit code does not restart the service while an unclean
+signal does; **on-abort** still restarts after a timeout, which
+systemd's does not). slinit runs one
 command per service, so of several **ExecStart** lines (a oneshot) only
 the last is kept, with a warning naming the ones dropped. Several
 **ExecStartPre** (or **ExecStartPost**) lines become one

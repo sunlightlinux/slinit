@@ -155,6 +155,23 @@ func TestSystemdLifecycleMappings(t *testing.T) {
 		{name: "oom case", unit: "OOMPolicy=Kill", none: []string{"oom-policy"}, warn: []string{"WARN", "OOMPolicy=Kill ignored"}},
 
 		// Restart and rate limit.
+		// systemd's on-abnormal and on-abort restart after an unclean
+		// signal (and on-abnormal after a timeout or the watchdog), never
+		// after an exit code; on-failure restarted after one too.
+		{name: "restart on-abnormal", unit: "Restart=on-abnormal\nRestartPreventExitStatus=SIGUSR1",
+			want: []string{"restart = on-failure"}, warn: []string{"NOTE", "Restart=on-abnormal", "normal-exit"},
+			check: func(d *ServiceDescription) error {
+				if len(d.NormalExitCodes) != 255 || d.NormalExitCodes[0] != 1 || d.NormalExitCodes[254] != 255 {
+					return fmt.Errorf("normal-exit codes = %v, want 1-255", d.NormalExitCodes)
+				}
+				return lcEq("normal-exit signals", fmt.Sprint(d.NormalExitSignals), "[user defined signal 1]")
+			}},
+		{name: "restart on-abort", unit: "Restart=on-abort",
+			want: []string{"restart = on-failure"}, warn: []string{"NOTE", "Restart=on-abort", "timed out"},
+			check: func(d *ServiceDescription) error { return lcEq("normal-exit codes", len(d.NormalExitCodes), 255) }},
+		{name: "restart on-abnormal then on-failure", unit: "Restart=on-abnormal\nRestart=on-failure",
+			check: func(d *ServiceDescription) error { return lcEq("normal-exit codes", len(d.NormalExitCodes), 0) }},
+		{name: "restart on-abnormal oneshot", unit: "Type=oneshot\nRestart=on-abnormal", none: []string{"normal-exit"}},
 		{name: "restart mode", unit: "RestartMode=direct", want: []string{"restart-mode = direct"},
 			check: func(d *ServiceDescription) error {
 				return lcEq("RestartMode", d.RestartMode, service.RestartModeDirect)

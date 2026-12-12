@@ -211,11 +211,35 @@ func lcFinish(cfg *SystemdConfig) []SystemdWarning {
 	st := lcStateOf(cfg)
 	var warns []SystemdWarning
 
+	// Restart=on-abnormal and on-abort restart after an unclean signal
+	// (on-abnormal after a timeout or the watchdog too), never after an
+	// exit code (service_shall_restart). Restart= maps them to
+	// on-failure, which restarts after a non-zero exit code as well;
+	// every exit code in normal-exit takes that back, and leaves the
+	// exit a failure, as it is to systemd. RestartForceExitStatus= still
+	// forces a restart, in both.
+	prevent := st.prevent
+	if r := cfg.restartRaw; cfg.svcType != "scripted" && (r == "on-abnormal" || r == "on-abort") {
+		prevent = slices.Clone(prevent)
+		for c := 1; c <= 255; c++ {
+			prevent = append(prevent, strconv.Itoa(c))
+		}
+		msg := "Restart=" + r + " → restart = on-failure with every exit code 1-255 in normal-exit: restarted after " +
+			"a signal that is not a clean one"
+		if r == "on-abnormal" {
+			msg += ", a timeout or the watchdog, as in systemd, and not after an exit code"
+		} else {
+			msg += ", and not after an exit code, as in systemd; unlike systemd's, also after it timed out or its " +
+				"watchdog fired"
+		}
+		warns = append(warns, SystemdWarning{"NOTE", msg})
+	}
+
 	// Each list to its own setting, each status once.
 	for _, l := range []struct {
 		key   string
 		words []string
-	}{{"normal-exit", st.prevent}, {"success-exit-status", st.success}} {
+	}{{"normal-exit", prevent}, {"success-exit-status", st.success}} {
 		var list []string
 		seen := map[string]bool{}
 		for _, w := range l.words {

@@ -109,6 +109,18 @@ verified with `git tag -v`.
   *InvalidArgs* ("Invalid virtual terminal") as systemd refuses them,
   VT 0 before the caller is checked.
 
+- **`Restart=on-abnormal` and `Restart=on-abort` restarted a service
+  after an exit code.** systemd restarts such a unit after an unclean
+  signal (on-abnormal also after a timeout or the watchdog), never
+  after an exit code; slinit-systemd-convert wrote both as
+  `restart = on-failure`, which restarts after a non-zero exit too, and
+  said nothing (mariadb, mysqld, ModemManager, xl2tpd and the IBus
+  session units use them).
+  The conversion now also lists every exit code, 1 to 255, in
+  `normal-exit`, which keeps the restart from happening and leaves the
+  exit a failure, as in systemd; a note says so, and that on-abort
+  still restarts after a timeout. Compat: converting such a unit again
+  writes the `normal-exit` line.
 - **slinit-systemd-convert --user waited for a D-Bus name on the system
   bus.** systemd's user manager counts a `Type=dbus` unit started once
   its `BusName=` is on the user's session bus. The conversion wrote
