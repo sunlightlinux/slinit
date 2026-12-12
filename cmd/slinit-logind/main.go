@@ -400,7 +400,7 @@ func (m *manager) GetSession(sender dbus.Sender, id string) (dbus.ObjectPath, *d
 	}
 	if !sessionExistsLocked(id) {
 		return "/", dbus.NewError("org.freedesktop.login1.NoSuchSession",
-			[]interface{}{id})
+			[]interface{}{fmt.Sprintf("No session '%s' known", id)})
 	}
 	return sessionPath(id), nil
 }
@@ -416,7 +416,7 @@ func (m *manager) GetUser(sender dbus.Sender, uid uint32) (dbus.ObjectPath, *dbu
 	}
 	if _, err := os.Stat(userFile(uid)); err != nil {
 		return "/", dbus.NewError("org.freedesktop.login1.NoSuchUser",
-			[]interface{}{uid})
+			[]interface{}{fmt.Sprintf("User ID %d is not logged in or lingering", uid)})
 	}
 	return userPath(uid), nil
 }
@@ -440,7 +440,7 @@ func (m *manager) GetSeat(sender dbus.Sender, id string) (dbus.ObjectPath, *dbus
 	}
 	if !validSeatName(id) || !fileExists(filepath.Join(stateRoot, "seats", id+".json")) {
 		return "/", dbus.NewError("org.freedesktop.login1.NoSuchSeat",
-			[]interface{}{id})
+			[]interface{}{fmt.Sprintf("No seat '%s' known", id)})
 	}
 	return seatPath(id), nil
 }
@@ -474,7 +474,7 @@ func (m *manager) GetSessionByPID(sender dbus.Sender, pid uint32) (dbus.ObjectPa
 		return sessionPath(id), nil
 	}
 	return "/", dbus.NewError("org.freedesktop.login1.NoSessionForPID",
-		[]interface{}{pid})
+		[]interface{}{fmt.Sprintf("PID %d does not belong to any known session", pid)})
 }
 
 // GetUserByPID resolves a PID → owning user's object path. XFCE
@@ -503,8 +503,8 @@ func (m *manager) GetUserByPID(sender dbus.Sender, pid uint32) (dbus.ObjectPath,
 			return userPath(uid), nil
 		}
 	}
-	return "/", dbus.NewError("org.freedesktop.login1.NoSessionForPID",
-		[]interface{}{pid})
+	return "/", dbus.NewError("org.freedesktop.login1.NoUserForPID",
+		[]interface{}{fmt.Sprintf("PID %d does not belong to any logged in user or lingering user", pid)})
 }
 
 // findSessionByCgroup extracts the session id from /proc/PID/cgroup.

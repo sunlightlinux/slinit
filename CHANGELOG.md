@@ -69,6 +69,14 @@ verified with `git tag -v`.
   and *TakeDevice* with *NotSupported*, and a greeter *SetLockedHint*,
   as systemd refuses the classes that have no idle hint, lock screen
   or devices; they were accepted.
+- **slinit-logind: GetUserByPID answered the wrong error, and the
+  lookups no message.** A PID of no logged-in user was
+  `org.freedesktop.login1.NoSessionForPID` from *GetUserByPID*; it is
+  `NoUserForPID`, as in systemd. *GetUser*, *GetSessionByPID*,
+  *GetSession* and *GetSeat* refused with the bare uid, pid or name as
+  the error's body — a number where D-Bus expects the message, so a
+  client printed none; they carry systemd's messages now ("No session
+  'c9' known", "PID N does not belong to any known session", ...).
 
 ## [4.17.0] — 2026-12-10
 
