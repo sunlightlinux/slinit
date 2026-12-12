@@ -402,7 +402,7 @@ func TestExecConditionSeesEnvFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	for param, want := range map[string]PredicateOutcome{
-		`set -f; 'test' $SLINIT_COND_PROBE '=' 'disabled'`: PredOK,
+		`set -f; 'test' $SLINIT_COND_PROBE '=' 'disabled'`:  PredOK,
 		`set -f; 'test' $SLINIT_COND_PROBE '=' 'enforcing'`: PredSkip,
 	} {
 		set, _ := newTestSet()
