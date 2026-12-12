@@ -102,6 +102,11 @@ value of at most 256 KiB; the server refuses a request beyond those.
 
 # OPTIONS
 
+Short options bundle, as **journalctl**(1)'s do: **-xeu** *UNIT* is
+**-x -e -u** *UNIT*, and an option's argument may follow its letter in
+the same word, as in **-ocat**, **-tsshd**, **-p3** or **-b-1**
+(since 4.18.0).
+
 ## Event selection
 
 **-n**, **--lines=**\ *N*

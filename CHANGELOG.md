@@ -26,6 +26,10 @@ verified with `git tag -v`.
 
 ### Added
 
+- **`slinit-journalctl -xeu UNIT`, `-fu UNIT`, `-ocat`.** Short options
+  now bundle as journalctl's do, and an option's argument may follow
+  its letter in the same word (`-tsshd`, `-p3`, `-b-1`); each such word
+  was refused as an unknown argument.
 - **slinit-logind: the user/self, seat/self and seat/auto objects.**
   systemd's convenience paths for the caller's own user and seat
   (org.freedesktop.login1(5)) answered UnknownObject; systemd's

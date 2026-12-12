@@ -958,6 +958,10 @@ func parseArgs(args []string) (options, error) {
 			args = nil
 
 		default:
+			if split, ok := splitShortOptions(a); ok {
+				args = append(split, args[1:]...)
+				break
+			}
 			return opts, fmt.Errorf("unknown argument %q (try -h)", a)
 		}
 	}
@@ -969,6 +973,47 @@ func parseArgs(args []string) (options, error) {
 		opts.matches = m
 	}
 	return opts, nil
+}
+
+// Short options by what follows their letter, as journalctl declares
+// them to getopt: nothing, an argument, or an optional one.
+const (
+	shortNoArg       = "aefhklmqrxINW"
+	shortArg         = "cgioptuDFMSTU"
+	shortOptionalArg = "bn"
+)
+
+// splitShortOptions splits a word of bundled short options the way
+// getopt reads it, "-xeu" into "-x" "-e" "-u" and "-ocat" into "-o"
+// "cat", so "journalctl -xeu UNIT" works. A letter that takes an
+// argument ends the bundle: the rest of the word is its argument, or
+// with none left it takes the next word. -b and -n keep the rest of the
+// word attached ("-b-1", "-n20"), which is how their cases read an
+// optional argument. It reports false unless every letter up to that
+// point is an option, so a word it cannot split is still refused.
+func splitShortOptions(a string) ([]string, bool) {
+	if len(a) < 3 || a[0] != '-' || a[1] == '-' {
+		return nil, false
+	}
+	var out []string
+	for i := 1; i < len(a); i++ {
+		c, rest := a[i:i+1], a[i+1:]
+		switch {
+		case strings.Contains(shortNoArg, c):
+			out = append(out, "-"+c)
+		case strings.Contains(shortArg, c):
+			out = append(out, "-"+c)
+			if rest != "" {
+				out = append(out, rest)
+			}
+			return out, true
+		case strings.Contains(shortOptionalArg, c):
+			return append(out, "-"+c+rest), true
+		default:
+			return nil, false
+		}
+	}
+	return out, true
 }
 
 // parseMatches turns the positional arguments into match groups, an
@@ -4558,6 +4603,8 @@ func printHelp(out io.Writer) {
 	fmt.Fprint(out, `Usage: slinit-journalctl [flags] [MATCHES...]
 
 Query the slinit journal ring buffer via the control socket.
+
+Short options bundle (-xeu UNIT) and take an attached argument (-ocat).
 
 Matches:
   FIELD=VALUE                 Keep entries whose FIELD is VALUE, as -o export
