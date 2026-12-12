@@ -224,6 +224,8 @@ var specifierKeys = map[string]bool{
 	"BindReadOnlyPaths": true, "TemporaryFileSystem": true,
 	"RuntimeDirectory": true, "StateDirectory": true, "CacheDirectory": true,
 	"LogsDirectory": true, "ConfigurationDirectory": true,
+	"Description": true, "SupplementaryGroups": true,
+	"RequiresMountsFor": true, "WantsMountsFor": true,
 }
 
 // expandSpecifiers expands the systemd specifiers in val that have one
@@ -991,6 +993,13 @@ func applyServiceKey(cfg *SystemdConfig, key, val string, preN, postN *int) []Sy
 	case "ExecStart", "ExecStop", "ExecStartPre", "ExecStartPost":
 		warns = append(warns, cfg.applyExec(key, val, preN, postN)...)
 	case "User":
+		// systemd expands their specifiers (unit_full_printf); a user
+		// instance's are expanded where userRunAs checks the names.
+		if !cfg.scope.IsUser() {
+			var w []SystemdWarning
+			val, w = expandSpecifiers(cfg, key, val)
+			warns = append(warns, w...)
+		}
 		// run-as is user[:group]; either key may come first.
 		if _, group, ok := strings.Cut(cfg.runAs, ":"); ok {
 			cfg.runAs = val + ":" + group
@@ -998,6 +1007,11 @@ func applyServiceKey(cfg *SystemdConfig, key, val string, preN, postN *int) []Sy
 			cfg.runAs = val
 		}
 	case "Group":
+		if !cfg.scope.IsUser() {
+			var w []SystemdWarning
+			val, w = expandSpecifiers(cfg, key, val)
+			warns = append(warns, w...)
+		}
 		user, _, _ := strings.Cut(cfg.runAs, ":")
 		cfg.runAs = user + ":" + val
 	case "SupplementaryGroups":
@@ -1482,6 +1496,10 @@ func mapEnvironment(cfg *SystemdConfig, key, val string) []SystemdWarning {
 			break
 		}
 		rest = r
+		// Each word's specifiers, once unquoted (unit_env_printf).
+		var sw []SystemdWarning
+		w, sw = expandSpecifiers(cfg, key, w)
+		warns = append(warns, sw...)
 		k, _, ok := strings.Cut(w, "=")
 		if !ok || !validEnvName(k) {
 			warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("%s: %q is not KEY=VALUE — ignored, as systemd ignores it", key, w)})

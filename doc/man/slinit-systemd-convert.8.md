@@ -122,6 +122,14 @@ be written in a slinit file: that command is dropped with a warning.
 A line systemd refuses (unbalanced quotes after the path, an empty path) makes the
 conversion fail, unless its command has the **-** prefix.
 
+Specifiers (**%n**, **%N**, **%p**, **%t**, **%S** ...) are expanded,
+as systemd expands them when it loads the unit, in the **Exec** lines,
+the paths, the **Listen\*** values, and, since 4.18.0, in
+**Description**, each word of **Environment** and **LogExtraFields**,
+**User**, **Group**, **SupplementaryGroups**, **RequiresMountsFor**
+and **WantsMountsFor** (before, these kept them literally, and a
+**\*MountsFor** path holding one was left out with a warning).
+
 The prefixes of an **Exec** command: **@** gives **command-argv0**
 (main command only); an argv[0] that a **command-argv0** line cannot
 carry as it is (empty, holding a control character such as a newline,

@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/sunlightlinux/slinit/pkg/service"
 )
 
 // The converter's own tests compare emitted text against expected
@@ -705,5 +707,59 @@ Group=wheel
 `)
 	if desc.RunAs != "root:wheel" {
 		t.Errorf("run-as = %q; want root:wheel", desc.RunAs)
+	}
+}
+
+// systemd expands specifiers in Description=, Environment=, User=,
+// Group=, SupplementaryGroups=, LogExtraFields= and the *MountsFor=
+// paths too (unit_full_printf, unit_env_printf, unit_path_printf in
+// src/core/load-fragment.c). They passed through literally: the
+// environment held "%n", run-as named a user "%N", and
+// RequiresMountsFor=%t/containers (podman-clean-transient.service) was
+// dropped as a path slinit "cannot express".
+func TestSystemdSpecifiersInUnitAndIdentity(t *testing.T) {
+	desc, warns := convertWarns(t, `[Unit]
+Description=Probe %n (%N), 100%%
+RequiresMountsFor=%t/containers
+WantsMountsFor=%S/%N
+[Service]
+ExecStart=/bin/true
+Environment=UNIT=%n "SOCK=%t/%N.sock" PCT=5%%
+User=%N
+Group=%p
+SupplementaryGroups=%N-extra
+LogExtraFields=FROM=%n
+`)
+	if desc.Description != "Probe probe.service (probe), 100%" {
+		t.Errorf("description = %q", desc.Description)
+	}
+	if got := strings.Join(desc.Environment, "|"); got != "UNIT=probe.service|SOCK=/run/probe.sock|PCT=5%" {
+		t.Errorf("environment = %q", got)
+	}
+	if desc.RunAs != "probe:probe" {
+		t.Errorf("run-as = %q; want probe:probe", desc.RunAs)
+	}
+	if got := strings.Join(desc.SupplementaryGroups, " "); got != "probe-extra" {
+		t.Errorf("supplementary-groups = %q", got)
+	}
+	if got := desc.LogExtraFields["FROM"]; got != "probe.service" {
+		t.Errorf("log-extra-fields FROM = %q", got)
+	}
+	if got := strings.Join(desc.WantsMountsFor, " "); got != "/var/lib/probe" {
+		t.Errorf("wants-mounts-for = %q", got)
+	}
+	var mounts []string
+	for _, p := range desc.Predicates {
+		if p.Kind == service.PredMountsFor {
+			mounts = append(mounts, p.Param)
+		}
+	}
+	if got := strings.Join(mounts, " "); got != "/run/containers" {
+		t.Errorf("assert-mounts-for = %q; want /run/containers", got)
+	}
+	for _, w := range warns {
+		if w.Level == "WARN" {
+			t.Errorf("unexpected WARN: %v", w)
+		}
 	}
 }

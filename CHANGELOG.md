@@ -25,6 +25,7 @@ verified with `git tag -v`.
 ## [Unreleased]
 
 ### Added
+
 - **slinit-logind: the user/self, seat/self and seat/auto objects.**
   systemd's convenience paths for the caller's own user and seat
   (org.freedesktop.login1(5)) answered UnknownObject; systemd's
@@ -39,6 +40,7 @@ verified with `git tag -v`.
   user it runs as, when that user is logged in or lingers.
 
 ### Fixed
+
 - **slinit-logind: a kill call with no such signal answered success.**
   *KillSession*, *KillUser* and the session and user objects' *Kill*
   took signal 0, a negative number or one past 64 and returned
@@ -88,6 +90,18 @@ verified with `git tag -v`.
   `org.freedesktop.DBus.Error.Failed`; they are now refused with
   *InvalidArgs* ("Invalid virtual terminal") as systemd refuses them,
   VT 0 before the caller is checked.
+
+- **slinit-systemd-convert kept specifiers literally in several
+  directives.** systemd expands `%n`, `%N`, `%t`, `%S` and the rest in
+  `Description=`, each word of `Environment=` and `LogExtraFields=`,
+  `User=`, `Group=`, `SupplementaryGroups=`, `RequiresMountsFor=` and
+  `WantsMountsFor=`. The conversion wrote `environment = UNIT=%n` and
+  `run-as = %N`, and dropped `RequiresMountsFor=%t/containers`
+  (podman-clean-transient.service) with a warning that slinit "cannot
+  express" it. They are now expanded as in the `Exec` lines and paths,
+  for the system and the `--user` instance; the loader of a `.service`
+  file reads them the same way. Compat: converting such a unit again
+  writes the expanded values.
 
 ## [4.17.0] — 2026-12-10
 

@@ -63,6 +63,10 @@ func mapLogExtraFields(cfg *SystemdConfig, key, val string) []SystemdWarning {
 			break
 		}
 		rest = r
+		// Each word's specifiers, once unquoted (unit_full_printf).
+		var sw []SystemdWarning
+		w, sw = expandSpecifiers(cfg, key, w)
+		warns = append(warns, sw...)
 		name, value, ok := strings.Cut(w, "=")
 		switch {
 		case !ok || !journal.IsValidFieldName(name) || strings.HasPrefix(name, "_"):
