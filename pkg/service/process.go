@@ -428,6 +428,10 @@ const (
 	// timerAbortTimeout: SIGABRT phase inserted between stop-timeout
 	// (SIGTERM) and the SIGKILL escalation. Wraps timeout-abort-sec.
 	timerAbortTimeout
+	// timerDemandKill: an on-demand service's process was told to go
+	// while the service stays up (start-timeout, watchdog, health
+	// check); the final kill follows if it has not.
+	timerDemandKill
 )
 
 // NewProcessService creates a new process service.
@@ -1346,7 +1350,7 @@ func (s *ProcessService) watchdogActLocked() {
 		if s.pid > 0 {
 			s.services.logger.Error("Service '%s': watchdog expired, sending %s to process %d",
 				s.serviceName, signalName(sig), s.pid)
-			s.signalMain(sig, s.signalsMainOnly())
+			s.endOnDemandProcessLocked(sig)
 		}
 		return
 	}
@@ -1371,6 +1375,20 @@ func (s *ProcessService) watchdogActLocked() {
 	s.services.processQueuesLocked()
 }
 
+// endOnDemandProcessLocked ends the process of an on-demand service that
+// itself stays up: sig now, and the final kill once stop-timeout has
+// passed, as for a stop. Without the timer a process that ignored sig
+// stayed for good, and the service could launch no other. A paused
+// process is continued, or sig would stay pending. Caller holds queueMu;
+// the service is STARTED with a process.
+func (s *ProcessService) endOnDemandProcessLocked(sig syscall.Signal) {
+	s.signalMain(sig, s.signalsMainOnly())
+	s.resumeForStop()
+	if s.stopTimeout > 0 && s.timerPurpose != timerDemandKill {
+		s.armTimer(s.stopTimeout, timerDemandKill)
+	}
+}
+
 // fireHealthCheckStop acts on a health check that reached its failure
 // threshold: the process is stopped as having failed, and the restart
 // policy decides what follows — the same path as a watchdog expiry. It
@@ -1389,6 +1407,17 @@ func (s *ProcessService) fireHealthCheckStop(pid int) {
 		return
 	}
 	s.services.logger.Error("Service '%s': unhealthy, stopping process %d", s.serviceName, pid)
+
+	// On-demand: the process is not the service, as for the watchdog.
+	// Its exit puts the service back to listening.
+	if s.onDemandListening() {
+		sig := s.termSignal
+		if sig == 0 {
+			sig = syscall.SIGTERM
+		}
+		s.endOnDemandProcessLocked(sig)
+		return
+	}
 
 	s.stopReason = ReasonTerminated
 	s.forceStop = true
@@ -4551,11 +4580,12 @@ func (s *ProcessService) handleTimerExpired(timer *time.Timer) {
 			sig, label := s.startTimeoutSignal()
 			s.services.logger.Error("Service '%s': start timeout exceeded, sending %s",
 				s.serviceName, label)
-			s.signalMain(sig, s.signalsMainOnly())
 			if s.onDemandListening() {
 				// The service stays up; the exit re-arms the sockets.
+				s.endOnDemandProcessLocked(sig)
 				return
 			}
+			s.signalMain(sig, s.signalsMainOnly())
 			s.stopReason = ReasonTimedOut
 			s.markFailedBySlinitAs("timeout")
 			// STOPPING, and wait for the process to go (dinit's
@@ -4633,6 +4663,20 @@ func (s *ProcessService) handleTimerExpired(timer *time.Timer) {
 				s.serviceName, s.stopPID)
 			s.stopCmdKilled = true
 			process.SignalProcess(s.stopPID, syscall.SIGKILL, false)
+		}
+
+	case timerDemandKill:
+		// An on-demand process told to go (endOnDemandProcessLocked)
+		// is still there. A stop begun since has its own timer.
+		if s.pid <= 0 || !s.onDemandListening() || s.Record().SurviveFinalKillSignal() {
+			return
+		}
+		finalSig := s.Record().FinalKillSignal()
+		s.services.logger.Error("Service '%s': process %d did not exit within %v, sending %s",
+			s.serviceName, s.pid, s.stopTimeout, signalName(finalSig))
+		s.signalMain(finalSig, s.finalKillMainOnly())
+		if s.killsToGroup() {
+			s.killCgroupTree(finalSig)
 		}
 
 	case timerAbortTimeout:

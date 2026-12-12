@@ -3755,7 +3755,11 @@ mlockall       = current+future
     client launches it anew; **restart** does not apply. With
     **watchdog-timeout**, a launched process that stops sending
     keepalives is sent **watchdog-signal** and, once it exits, the
-    service listens again the same way. **slinitctl
+    service listens again the same way; so does one that overruns
+    **start-timeout** (sent the start-timeout signal) or that
+    **healthcheck-command** finds unhealthy (sent **term-signal**).
+    A process still there **stop-timeout** later is sent
+    **final-kill-signal**. **slinitctl
     status** shows no PID while it is listening. Only stopping the
     service closes the sockets. A process that fails more than 20 times
     within 2 seconds — one that exits without accepting its client is

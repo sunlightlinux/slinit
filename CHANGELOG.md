@@ -392,6 +392,19 @@ in full under Security or Fixed):
   /dev/kmsg are the message's dictionary, which `dev_printk()` attaches
   to it, not log text; slinit stored each as a kernel message of its
   own. They are now skipped.
+- **An on-demand service's process that ignored the start-timeout or
+  watchdog signal stayed for good.** With `socket-activation =
+  on-demand` the service stays up and only the process is ended; it was
+  sent the one signal with no timer behind it, so a process that
+  ignored SIGINT (or `watchdog-signal`) kept running, never ready, and
+  no other could be launched. `final-kill-signal` now follows after
+  `stop-timeout`, as in a stop.
+- **An unhealthy on-demand process stopped the whole service.** A
+  `healthcheck-command` that reached its failure threshold stopped a
+  `socket-activation = on-demand` service and closed its sockets, where
+  a watchdog expiry ends just the process. It now does the same: the
+  process is sent `term-signal` (then `final-kill-signal`), and the
+  service listens for the next client.
 - **Stopping a paused service with `kill-mode = process` or `mixed`
   continued its main process only.** `slinitctl pause` stops the whole
   process group, and the stop's SIGCONT followed the stop signal to the
