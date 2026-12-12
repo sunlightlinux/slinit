@@ -229,26 +229,58 @@ func (o *SocketOptions) show(p func(k, v string)) {
 	}
 }
 
-// unixSocketPath is the service's Unix socket-listen path, the target
-// of socket-symlinks, or "" when it has none. Like closeSocket, it takes
-// any entry without a ':' for a path.
+// unixSocketPath is the target of socket-symlinks (SymlinkTargetOf),
+// or "" when there is none.
 func (s *ProcessService) unixSocketPath() string {
 	paths := s.socketPaths
 	if len(paths) == 0 && s.socketPath != "" {
 		paths = []string{s.socketPath}
 	}
+	p, _, _ := SymlinkTargetOf(paths)
+	if p == "" {
+		return ""
+	}
+	// A relative socket-listen is bound relative to slinit's working
+	// directory; a symlink holding it as written would resolve relative
+	// to its own directory instead.
+	if abs, err := filepath.Abs(p); err == nil {
+		return abs
+	}
+	return p
+}
+
+// SymlinkTargetOf is what a service's socket-symlinks point at, given
+// its socket-listen values, and how many nodes in the file system they
+// make (SymlinkTarget). With exactly one, that one, as systemd's
+// socket_find_symlink_target has it. With more, of which exactly one
+// is a Unix stream socket's bare path, that path and oldShape: such a
+// description loaded and linked to it when only bare paths counted,
+// and keeps doing so, though systemd refuses the unit (socket_verify).
+// "" otherwise.
+func SymlinkTargetOf(paths []string) (target string, nodes int, oldShape bool) {
+	var first, bare string
+	bares := 0
 	for _, p := range paths {
-		if p = SymlinkTarget(p); p != "" {
-			// A relative socket-listen is bound relative to slinit's
-			// working directory; a symlink holding it as written would
-			// resolve relative to its own directory instead.
-			if abs, err := filepath.Abs(p); err == nil {
-				return abs
+		t := SymlinkTarget(p)
+		if t == "" {
+			continue
+		}
+		if nodes++; nodes == 1 {
+			first = t
+		}
+		if !strings.Contains(p, ":") {
+			if bares++; bares == 1 {
+				bare = p
 			}
-			return p
 		}
 	}
-	return ""
+	switch {
+	case nodes == 1:
+		return first, nodes, false
+	case bares == 1:
+		return bare, nodes, true
+	}
+	return "", nodes, false
 }
 
 // SymlinkTarget is the node in the file system a socket-listen value

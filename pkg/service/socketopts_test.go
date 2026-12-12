@@ -272,6 +272,20 @@ func TestSocketSymlinkToFIFO(t *testing.T) {
 	}
 }
 
+// One Unix stream socket path beside other nodes (a FIFO first here):
+// the links point at the stream socket, as they did before the FIFO
+// counted, not at the first node.
+func TestSocketSymlinkOldShapeToStreamSocket(t *testing.T) {
+	dir := t.TempDir()
+	fifo := filepath.Join(dir, "f")
+	sock := filepath.Join(dir, "a.sock")
+	link := filepath.Join(dir, "link")
+	openWithOpts(t, SocketOptions{Symlinks: []string{link}}, "fifo:"+fifo, sock)
+	if got, err := os.Readlink(link); err != nil || got != sock {
+		t.Errorf("%s -> %q (%v), want %s", link, got, err, sock)
+	}
+}
+
 // A relative socket-listen is bound relative to slinit's working
 // directory, so its symlinks hold the absolute path, not the relative
 // one, which would resolve relative to the symlink's own directory.

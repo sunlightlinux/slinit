@@ -129,8 +129,19 @@ func TestSocketSymlinksParse(t *testing.T) {
 			want: []string{"/dev/initctl"}},
 		{name: "a datagram socket", body: "socket-listen = unixgram:/run/g\nsocket-symlinks = /run/x\n",
 			want: []string{"/run/x"}},
+		// Loaded before the FIFO and the other Unix sockets counted, and
+		// linked to the one stream socket: it still does (with a
+		// warning, TestSocketSymlinksOldShapeWarns), though systemd
+		// refuses such a unit.
 		{name: "a Unix socket and a FIFO", body: "socket-listen = /run/a.sock\nsocket-listen += fifo:/run/f\nsocket-symlinks = /run/x\n",
+			want: []string{"/run/x"}},
+		{name: "a Unix socket and a datagram socket", body: "socket-listen = unixgram:/run/g\nsocket-listen += /run/a.sock\n" +
+			"socket-symlinks = /run/x\n", want: []string{"/run/x"}},
+		// No stream socket path, or two: never loaded.
+		{name: "two FIFOs", body: "socket-listen = fifo:/run/f\nsocket-listen += fifo:/run/g\nsocket-symlinks = /run/x\n",
 			err: "not 2"},
+		{name: "two stream sockets and a FIFO", body: "socket-listen = /run/a.sock\nsocket-listen += /run/b.sock\n" +
+			"socket-listen += fifo:/run/f\nsocket-symlinks = /run/x\n", err: "not 3"},
 		{name: "an abstract socket is no node", body: "socket-listen = unix:@a\nsocket-symlinks = /run/x\n",
 			err: "not 0"},
 	} {
@@ -217,5 +228,33 @@ func TestSocketMaxConnectionsParse(t *testing.T) {
 				t.Errorf("caps %d/%d, want %d/%d", o.MaxConnections, o.MaxConnectionsPerSource, tc.total, tc.perSrc)
 			}
 		})
+	}
+}
+
+// The shape that loaded before every Unix socket and FIFO counted (one
+// Unix stream socket path beside other nodes) loads as it did, and
+// says that systemd refuses it, through the ignored-setting channel
+// slinit-check reports.
+func TestSocketSymlinksOldShapeWarns(t *testing.T) {
+	var got []string
+	old := OnIgnoredSetting
+	OnIgnoredSetting = func(svc, setting, value, reason string) {
+		got = append(got, setting+": "+value+": "+reason)
+	}
+	defer func() { OnIgnoredSetting = old }()
+	if _, err := loadSockSvc(t, "socket-listen = /run/a.sock\nsocket-listen += fifo:/run/f\nsocket-symlinks = /run/x\n"); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || !strings.HasPrefix(got[0], "socket-listen: fifo:/run/f: as a target of socket-symlinks") ||
+		!strings.Contains(got[0], "/run/a.sock") || !strings.Contains(got[0], "refuses") {
+		t.Errorf("warnings %q, want one that fifo:/run/f is no target, the links point at /run/a.sock, "+
+			"and systemd refuses this", got)
+	}
+	got = nil
+	if _, err := loadSockSvc(t, "socket-listen = fifo:/run/f\nsocket-symlinks = /run/x\n"); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 0 {
+		t.Errorf("one node, as systemd takes it: warned %q", got)
 	}
 }

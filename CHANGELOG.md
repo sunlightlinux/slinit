@@ -100,6 +100,9 @@ verified with `git tag -v`.
   `systemd-initctl.socket` (`/dev/initctl` to the FIFO `/run/initctl`)
   lost its symlink in conversion and a native `fifo:` service could not
   have one. Now any of them counts, and an abstract socket does not.
+  Compat: a service with one Unix stream socket path beside other Unix
+  sockets or FIFOs loaded and linked to that path; it still does, with
+  a warning (and from `slinit-check`) that systemd refuses such a unit.
 - **`Restart=on-watchdog` restarted a service after any failure.**
   systemd restarts such a unit only when its watchdog fired;
   slinit-systemd-convert wrote `restart = on-failure` and a note to map

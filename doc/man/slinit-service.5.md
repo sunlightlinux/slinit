@@ -3538,8 +3538,11 @@ mlockall       = current+future
     **unixpacket:** with a path) or a **fifo:**, as systemd's
     (*/dev/initctl* to the FIFO */run/initctl*); it may have inet,
     abstract and special ones besides. Any other number is a load
-    error, where systemd ignores the symlinks with a warning (before,
-    only a Unix stream socket's path counted).
+    error, as systemd refuses such a unit, with one exception kept from
+    when only a Unix stream socket's path counted: one such path beside
+    other Unix sockets or FIFOs loads, the symlinks point at it, and a
+    warning (also from **slinit-check**) says that systemd refuses
+    the unit.
 
     Nothing already at a symlink's name is replaced: **symlink**(2)
     never follows or overwrites it, so a file, a directory or a symlink

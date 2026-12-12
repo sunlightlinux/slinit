@@ -157,15 +157,27 @@ func validateSocketOptions(desc *ServiceDescription) error {
 		// The symlinks point at the service's one node in the file
 		// system, a Unix socket or a FIFO, so there has to be exactly
 		// one, as systemd's socket_find_symlink_target has it; systemd
-		// ignores them otherwise, which leaves a service its clients
-		// cannot find with nothing said at load time.
-		n := 0
-		for _, p := range desc.SocketPaths {
-			if service.SymlinkTarget(p) != "" {
-				n++
+		// refuses the unit otherwise (socket_verify). One Unix stream
+		// socket path beside other nodes loaded when only such paths
+		// counted, and links to that path as it did, with a warning.
+		target, n, oldShape := service.SymlinkTargetOf(desc.SocketPaths)
+		switch {
+		case oldShape:
+			// What is left out is the other nodes as link targets;
+			// the warning names them.
+			if OnIgnoredSetting != nil {
+				var others []string
+				for _, p := range desc.SocketPaths {
+					if service.SymlinkTarget(p) != "" && p != target {
+						others = append(others, p)
+					}
+				}
+				OnIgnoredSetting(desc.Name, "socket-listen", strings.Join(others, " "), fmt.Sprintf(
+					"as a target of socket-symlinks, which point at the Unix stream socket %s as before, "+
+						"one of %d Unix sockets and FIFOs; systemd refuses a unit whose Symlinks= has more "+
+						"than one node to point to, so keep one, or move the others to another service", target, n))
 			}
-		}
-		if n != 1 {
+		case target == "":
 			return fmt.Errorf("socket-symlinks needs exactly one Unix socket or FIFO socket-listen to point to, not %d", n)
 		}
 	}
