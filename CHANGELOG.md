@@ -228,6 +228,24 @@ verified with `git tag -v`.
   root's JSON has the real one. The key is now left out there, as the
   other keys that socket cannot give are. As root nothing changes.
 
+### Security
+
+- **slinit-logind: a reply held up by a stalled bus could carry another
+  file than the one meant.** `Inhibit` and `TakeDevice` answer with a
+  file descriptor, which the D-Bus library sends by number when the
+  reply is written; the daemon closed its copy two seconds after the
+  method returned, written or not. A reply waiting longer than that
+  behind a bus daemon that was not reading went out with the number the
+  kernel had meanwhile given to the next file opened, so a caller could
+  be handed another session's input device or DRM node, or another
+  client's inhibitor pipe. The descriptor now belongs to the reply: it
+  is closed when the reply has been written, has failed, or the
+  connection is gone, however long that takes, and a reply naming a
+  serial from the peer cannot close it early. A descriptor no reply
+  takes (a call sent with no reply expected) gives up its file after
+  30 s and its number after 60 s; an `Inhibit` sent that way holds no
+  lock.
+
 ## [4.17.0] — 2026-12-10
 
 **JSON for a user, and no PIDs from `/status` for anyone else.** A

@@ -986,6 +986,11 @@ func (m *manager) Inhibit(sender dbus.Sender, msg dbus.Message, what, who, why, 
 		return -1, dbus.NewError("org.freedesktop.DBus.Error.Failed",
 			[]interface{}{ferr.Error()})
 	}
+	if msg.Flags&dbus.FlagNoReplyExpected != 0 {
+		// No reply will carry it: the lock ends here, as with sd-bus,
+		// where the descriptor goes with the reply that is not sent.
+		dbusservice.CloseUnsent(int(fd))
+	}
 	if m.debug {
 		fmt.Fprintf(os.Stderr, "slinit-logind: inhibit %d %s mode=%s who=%q why=%q uid=%d pid=%d\n",
 			in.ID, in.What, in.Mode, in.Who, in.Why, in.UID, in.PID)

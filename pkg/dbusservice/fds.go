@@ -3,6 +3,8 @@ package dbusservice
 import (
 	"reflect"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"github.com/godbus/dbus/v5"
 	"golang.org/x/sys/unix"
@@ -29,11 +31,21 @@ import (
 //
 // A descriptor the message counts but its body does not name is closed
 // by nothing: godbus does not hand it over at all.
+//
+// The options also close the descriptors a daemon sends, those it has
+// named with CloseWhenSent, once the message carrying them is written.
 func CloseReceivedFDs() []dbus.ConnOption {
-	c := &fdCloser{pending: map[callKey]*pendingCall{}}
+	c := &fdCloser{
+		pending: map[callKey]*pendingCall{},
+		used:    map[uint32]bool{0: true},
+		next:    1,
+		carried: map[uint32][]int{},
+		inbound: map[uint32]int{},
+	}
 	return []dbus.ConnOption{
 		dbus.WithIncomingInterceptor(c.incoming),
 		dbus.WithOutgoingInterceptor(c.outgoing),
+		dbus.WithSerialGenerator(c),
 	}
 }
 
@@ -55,11 +67,27 @@ type pendingCall struct {
 type fdCloser struct {
 	mu      sync.Mutex
 	pending map[callKey]*pendingCall // every call awaiting its answer
+
+	// The connection's serials (it is its dbus.SerialGenerator), which
+	// is how it learns that a message has been written: see RetireSerial.
+	used    map[uint32]bool
+	next    uint32
+	carried map[uint32][]int // CloseWhenSent descriptors, by the serial of the message carrying them
+	inbound map[uint32]int   // RetireSerial calls due from the reader, by serial
 }
 
 // incoming runs on godbus's reader goroutine, before the message is
 // dispatched.
 func (c *fdCloser) incoming(msg *dbus.Message) {
+	if msg.Type == dbus.TypeMethodReply || msg.Type == dbus.TypeError {
+		// godbus retires the serial a reply names as soon as this
+		// returns, whether or not we ever used it: see RetireSerial.
+		if serial, ok := msg.Headers[dbus.FieldReplySerial].Value().(uint32); ok {
+			c.mu.Lock()
+			c.inbound[serial]++
+			c.mu.Unlock()
+		}
+	}
 	fds := collectFDs(reflect.ValueOf(msg.Body), nil)
 	if msg.Type == dbus.TypeMethodCall && msg.Flags&dbus.FlagNoReplyExpected == 0 {
 		sender, _ := msg.Headers[dbus.FieldSender].Value().(string)
@@ -91,8 +119,17 @@ func (c *fdCloser) incoming(msg *dbus.Message) {
 }
 
 // outgoing closes a call's descriptors once every call under its key has
-// been answered.
+// been answered, and notes which CloseWhenSent descriptors the message
+// carries.
 func (c *fdCloser) outgoing(msg *dbus.Message) {
+	if msg.Type != dbus.TypeMethodCall && unsent.n.Load() > 0 {
+		// A call's serial is retired by its reply, not by the send.
+		if fds := unsent.claim(collectFDs(reflect.ValueOf(msg.Body), nil)); len(fds) > 0 {
+			c.mu.Lock()
+			c.carried[msg.Serial()] = append(c.carried[msg.Serial()], fds...)
+			c.mu.Unlock()
+		}
+	}
 	if msg.Type != dbus.TypeMethodReply && msg.Type != dbus.TypeError {
 		return
 	}
@@ -156,6 +193,159 @@ func collectFDs(v reflect.Value, fds []int) []int {
 
 func closeFDs(fds []int) {
 	for _, fd := range fds {
+		_ = unix.Close(fd)
+	}
+}
+
+// GetSerial implements dbus.SerialGenerator, as godbus's own does.
+func (c *fdCloser) GetSerial() uint32 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	n := c.next
+	for c.used[n] {
+		n++
+	}
+	c.used[n] = true
+	c.next = n + 1
+	return n
+}
+
+// RetireSerial implements dbus.SerialGenerator. godbus calls it for a
+// reply, an error or a signal when the write has returned, sent or
+// failed, and when the connection was closed before it — the only word
+// it gives that a message is out — so the descriptors the message
+// carried are closed here.
+//
+// It also calls it, from the reader, with the serial any incoming reply
+// names, which a peer chooses. Such a call must not close what a message
+// still waiting to be written carries, so the reader's calls are counted
+// on the way in (incoming) and taken off here: of the calls for one
+// serial, as many as the reader owes are let pass, and the descriptors
+// go on the one after, by when the sender's own has been made too.
+func (c *fdCloser) RetireSerial(serial uint32) {
+	c.mu.Lock()
+	delete(c.used, serial)
+	if n := c.inbound[serial]; n > 0 {
+		if n == 1 {
+			delete(c.inbound, serial)
+		} else {
+			c.inbound[serial] = n - 1
+		}
+		c.mu.Unlock()
+		return
+	}
+	fds := c.carried[serial]
+	delete(c.carried, serial)
+	c.mu.Unlock()
+	closeFDs(fds)
+}
+
+// unsent holds the CloseWhenSent descriptors no message has picked up
+// yet. One table for every connection: a number names one descriptor,
+// whichever connection it leaves by.
+var unsent = unsentTable{m: map[int]*unsentFD{}}
+
+type unsentTable struct {
+	mu sync.Mutex
+	m  map[int]*unsentFD
+	n  atomic.Int64 // len(m), for outgoing to skip the walk when empty
+}
+
+type unsentFD struct {
+	timer  *time.Timer
+	nulled bool
+}
+
+// claim takes those of fds that are in the table out of it, for the
+// message that carries them. Nothing closes a descriptor but under mu
+// and while it is in the table, so a claimed one is the claimer's.
+func (t *unsentTable) claim(fds []int) []int {
+	if len(fds) == 0 {
+		return nil
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	var mine []int
+	for _, fd := range fds {
+		if u := t.m[fd]; u != nil {
+			u.timer.Stop()
+			t.drop(fd)
+			mine = append(mine, fd)
+		}
+	}
+	return mine
+}
+
+// expire is u's timer: first /dev/null in the descriptor's place, then
+// the close.
+func (t *unsentTable) expire(fd int, u *unsentFD, grace time.Duration) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.m[fd] != u {
+		return
+	}
+	if null := devNull(); !u.nulled && null >= 0 && unix.Dup3(null, fd, unix.O_CLOEXEC) == nil {
+		u.nulled = true
+		u.timer = time.AfterFunc(grace, func() { t.expire(fd, u, grace) })
+		return
+	}
+	t.drop(fd)
+	_ = unix.Close(fd)
+}
+
+// drop forgets fd; t.mu is held.
+func (t *unsentTable) drop(fd int) {
+	delete(t.m, fd)
+	t.n.Store(int64(len(t.m)))
+}
+
+var devNull = sync.OnceValue(func() int {
+	fd, err := unix.Open("/dev/null", unix.O_RDWR|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return -1
+	}
+	return fd
+})
+
+// CloseWhenSent makes fd, which the caller gives up, the property of
+// the message it is about to be sent in: a method's reply, or a signal,
+// on a connection made with CloseReceivedFDs. It is closed when that
+// message has been written, or has failed, or the connection is closed;
+// until then it stays open and stays the same file, however long the
+// write waits.
+//
+// godbus reads a dbus.UnixFD's number when it writes the message, which
+// is after the method has returned and can be long after: every write
+// takes its turn behind the one before, and a bus daemon that does not
+// read holds them all. A descriptor closed meanwhile has its number
+// given to the next file opened, and the message then carries that file
+// to the peer. Hence no closing by the clock.
+//
+// A descriptor no message picks up — the caller wanted no reply, the
+// method failed after all — would stay open for ever, so after grace it
+// is replaced by /dev/null, which lets go of the file while the number
+// stays taken, and after grace again it is closed. A message that picks
+// it up in between carries /dev/null; one that did so later than that
+// would carry whatever has the number by then, which takes a method
+// that has returned and whose reply godbus has still not begun to send
+// two graces later.
+func CloseWhenSent(fd int, grace time.Duration) {
+	u := &unsentFD{}
+	unsent.mu.Lock()
+	defer unsent.mu.Unlock()
+	unsent.m[fd] = u
+	unsent.n.Store(int64(len(unsent.m)))
+	u.timer = time.AfterFunc(grace, func() { unsent.expire(fd, u, grace) })
+}
+
+// CloseUnsent closes fd now if no message has picked it up, for a
+// method that fails after CloseWhenSent.
+func CloseUnsent(fd int) {
+	unsent.mu.Lock()
+	defer unsent.mu.Unlock()
+	if u := unsent.m[fd]; u != nil {
+		u.timer.Stop()
+		unsent.drop(fd)
 		_ = unix.Close(fd)
 	}
 }
