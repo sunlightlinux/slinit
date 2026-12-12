@@ -129,8 +129,17 @@ Since 4.6.0 a session can change what it is, by systemd's rules:
 *SetType* (one of *unspecified*, *tty*, *x11*, *wayland*, *mir*, *web*),
 *SetDisplay* (graphical sessions only) and *SetTTY* (which takes a
 descriptor of the terminal, not its name) are the session controller's —
-the bus name that called *TakeControl* — and *SetClass* only upgrades a
-*user-incomplete* session to *user*, and only for the session's owner.
+the bus name that called *TakeControl*; anyone else is refused
+*org.freedesktop.login1.NotInControl*, as in systemd (*AccessDenied*
+before) — and *SetClass* only upgrades a *user-incomplete* session to
+*user*, and only for the session's owner or root (root was refused
+before, which systemd does not do). *SetClass("user")* on a session
+already *user* succeeds with nothing to change; any other class, or a
+session of another class, is *InvalidArgs*. *SetType* is refused
+*NotSupported* to a background, manager or *none* session, as are
+*SetIdleHint* (also to a lock screen), *SetLockedHint* (also to a
+greeter or lock screen) and *TakeDevice*: the classes systemd gives no
+type, idle hint, lock or devices to.
 The usual case is a login on a text console that starts a Wayland
 compositor: the compositor takes control and calls *SetType("wayland")*,
 and from then on the session counts as graphical, for idleness among

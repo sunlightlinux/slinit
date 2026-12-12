@@ -766,6 +766,17 @@ func (s *sessionObject) SetLockedHint(sender dbus.Sender, locked bool) *dbus.Err
 	if err := s.m.authorizeSessionOwner(sender, s.id, "SetLockedHint"); err != nil {
 		return err
 	}
+	// SESSION_CLASS_CAN_LOCK, as systemd's session_set_locked_hint: a
+	// greeter, a lock screen or a background session has no lock of
+	// its own to report.
+	var rec SessionRecord
+	if !readJSON(sessionFile(s.id), &rec) {
+		return dbus.NewError("org.freedesktop.login1.NoSuchSession", []any{s.id})
+	}
+	if !classCanLock(rec.Class) {
+		return dbus.NewError("org.freedesktop.DBus.Error.NotSupported",
+			[]any{"Session does not support lock screen."})
+	}
 	s.m.setSessionProp(s.id, "LockedHint", locked)
 	return nil
 }
@@ -809,7 +820,15 @@ func (s *sessionObject) ReleaseControl(sender dbus.Sender) *dbus.Error {
 // DRM master is claimed on the way out — without it a compositor holds
 // a descriptor it cannot modeset through. See device.go.
 func (s *sessionObject) TakeDevice(sender dbus.Sender, major, minor uint32) (dbus.UnixFD, bool, *dbus.Error) {
-	if !isController(s.id, string(sender)) {
+	// SESSION_CLASS_CAN_TAKE_DEVICE, checked first as in systemd: a
+	// background or manager session has nobody at the seat to hand a
+	// display or keyboard to.
+	var rec SessionRecord
+	if readJSON(sessionFile(s.id), &rec) && !classCanTakeDevice(rec.Class) {
+		return -1, false, dbus.NewError("org.freedesktop.DBus.Error.NotSupported",
+			[]any{"Session class doesn't support taking device control."})
+	}
+	if !isControllerFn(s.id, string(sender)) {
 		s.m.dbgf("session %s: TakeDevice %d:%d from %s refused: not the controller", s.id, major, minor, sender)
 		return -1, false, errNotController()
 	}
@@ -817,7 +836,6 @@ func (s *sessionObject) TakeDevice(sender dbus.Sender, major, minor uint32) (dbu
 	// none of them: systemd refuses with EPERM, the device's seat not
 	// being the session's. A remote session's owner would otherwise
 	// take the console's keyboard and display.
-	var rec SessionRecord
 	if !readJSON(sessionFile(s.id), &rec) || rec.SeatID == "" {
 		s.m.dbgf("session %s: TakeDevice %d:%d from %s refused: session has no seat", s.id, major, minor, sender)
 		return -1, false, errAccessDenied("Session has no seat, it cannot take devices")

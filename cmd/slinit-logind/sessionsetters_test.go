@@ -78,7 +78,7 @@ func TestSetClass(t *testing.T) {
 	for _, c := range []struct {
 		sender dbus.Sender
 		class  string
-	}{{":1.bob", "user"}, {":1.root", "user"}, {":1.alice", "greeter"}} {
+	}{{":1.bob", "user"}, {":1.alice", "greeter"}} {
 		if err := so.SetClass(c.sender, c.class); err == nil {
 			t.Errorf("SetClass(%s) from %s allowed", c.class, c.sender)
 		}
@@ -89,8 +89,9 @@ func TestSetClass(t *testing.T) {
 	if r := readRec(t, "c1"); r.Class != "user" {
 		t.Errorf("class = %q", r.Class)
 	}
-	if err := so.SetClass(":1.alice", "user"); err == nil {
-		t.Error("a user session changed class again")
+	// Asked again, nothing to change: success, as systemd's shortcut.
+	if err := so.SetClass(":1.alice", "user"); err != nil {
+		t.Errorf("SetClass(user) on a user session: %v", err)
 	}
 }
 
@@ -206,4 +207,60 @@ func TestReleasingControlKeepsAnUnchangedType(t *testing.T) {
 	if r := readRec(t, "c1"); r.Type != "wayland" {
 		t.Errorf("type = %q, want wayland", r.Type)
 	}
+}
+
+// The setters answer what systemd's do (logind-session-dbus.c), so a
+// client that tells the errors apart reads them right: the controller's
+// calls refuse anyone else with NotInControl, not AccessDenied; SetClass
+// takes root too, answers a session already "user" with success, and
+// refuses a bad class with InvalidArgs; the hints and devices are
+// refused to a class that has none with NotSupported.
+func TestSetterErrorsAreSystemds(t *testing.T) {
+	m := setterWorld(t, SessionRecord{ID: "c1", UserID: 1000, Type: "x11", Class: "user", SeatID: "seat0"})
+	so := &sessionObject{m: m, id: "c1"}
+	want := func(what string, err *dbus.Error, name string) {
+		t.Helper()
+		if name == "" {
+			if err != nil {
+				t.Errorf("%s: %v, want success", what, err)
+			}
+			return
+		}
+		if err == nil || err.Name != name {
+			t.Errorf("%s: %v, want %s", what, err, name)
+		}
+	}
+	const (
+		notInControl = "org.freedesktop.login1.NotInControl"
+		invalid      = "org.freedesktop.DBus.Error.InvalidArgs"
+		notSupported = "org.freedesktop.DBus.Error.NotSupported"
+		denied       = "org.freedesktop.DBus.Error.AccessDenied"
+	)
+	want("SetType by the owner", so.SetType(":1.alice", "wayland"), notInControl)
+	want("SetDisplay by the owner", so.SetDisplay(":1.alice", ":1"), notInControl)
+	want("SetTTY by the owner", so.SetTTY(":1.alice", 0), notInControl)
+	want("SetClass(user) on a user session", so.SetClass(":1.alice", "user"), "")
+	want("SetClass(bogus)", so.SetClass(":1.alice", "bogus"), invalid)
+	want("SetClass(greeter)", so.SetClass(":1.alice", "greeter"), invalid)
+
+	putSession(t, SessionRecord{ID: "c1", UserID: 1000, Type: "x11", Class: "greeter", SeatID: "seat0"})
+	want("SetClass on a greeter", so.SetClass(":1.alice", "user"), invalid)
+
+	putSession(t, SessionRecord{ID: "c1", UserID: 1000, Class: "user-incomplete"})
+	want("SetClass by another user", so.SetClass(":1.bob", "user"), denied)
+	want("SetClass by root", so.SetClass(":1.root", "user"), "")
+	if r := readRec(t, "c1"); r.Class != "user" {
+		t.Errorf("class after root's SetClass = %q", r.Class)
+	}
+
+	putSession(t, SessionRecord{ID: "c1", UserID: 1000, Type: "x11", Class: "background", SeatID: "seat0"})
+	want("SetLockedHint on a background session", so.SetLockedHint(":1.alice", true), notSupported)
+	want("SetIdleHint on a background session", so.SetIdleHint(":1.alice", true), notSupported)
+	_, _, err := so.TakeDevice(":1.ctl", 226, 0)
+	want("TakeDevice on a background session", err, notSupported)
+	want("SetType on a background session", so.SetType(":1.ctl", "wayland"), notSupported)
+
+	putSession(t, SessionRecord{ID: "c1", UserID: 1000, Type: "x11", Class: "greeter", SeatID: "seat0"})
+	want("SetLockedHint on a greeter", so.SetLockedHint(":1.alice", true), notSupported)
+	want("SetIdleHint on a greeter", so.SetIdleHint(":1.alice", true), "")
 }

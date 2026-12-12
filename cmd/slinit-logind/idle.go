@@ -66,9 +66,10 @@ func graphicalSession(rec SessionRecord) bool {
 
 // SetIdleHint stores the hint for the session.
 //
-// Only a graphical session may set it, as in systemd (-ENOTTY there): a
-// text session's idleness is its terminal's, and a hint set over it would
-// either hide a busy shell or keep an abandoned one awake.
+// Only a graphical session of a class that can idle may set it, as in
+// systemd (-ENOTTY there): a text session's idleness is its terminal's,
+// and a hint set over it would either hide a busy shell or keep an
+// abandoned one awake; a background session has nobody to be idle.
 func (s *sessionObject) SetIdleHint(sender dbus.Sender, idle bool) *dbus.Error {
 	if err := s.m.authorizeSessionOwner(sender, s.id, "SetIdleHint"); err != nil {
 		return err
@@ -77,9 +78,9 @@ func (s *sessionObject) SetIdleHint(sender dbus.Sender, idle bool) *dbus.Error {
 	if !readJSON(sessionFile(s.id), &rec) {
 		return dbus.NewError("org.freedesktop.login1.NoSuchSession", []any{s.id})
 	}
-	if !graphicalSession(rec) {
+	if !graphicalSession(rec) || !classCanIdle(rec.Class) {
 		return dbus.NewError("org.freedesktop.DBus.Error.NotSupported",
-			[]any{"Idle hint control is not supported on non-graphical sessions."})
+			[]any{"Idle hint control is not supported on non-graphical and non-user sessions."})
 	}
 	s.m.setIdleHint(s.id, idle)
 	return nil

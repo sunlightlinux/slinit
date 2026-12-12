@@ -49,6 +49,16 @@ verified with `git tag -v`.
   console in use. As in systemd, releasing control (or the
   controller leaving the bus) now sets the type back to the one the
   session had before the first *SetType*.
+- **slinit-logind: the session setters answer as systemd's.**
+  *SetType*, *SetDisplay* and *SetTTY* refuse a caller that is not the
+  session's controller with `org.freedesktop.login1.NotInControl`
+  (*AccessDenied* before). *SetClass* now takes root as well as the
+  owner, answers success for a session already *user*, and refuses a
+  bad class with *InvalidArgs* (*NotSupported* before). A background,
+  manager or *none* session is refused *SetIdleHint*, *SetLockedHint*
+  and *TakeDevice* with *NotSupported*, and a greeter *SetLockedHint*,
+  as systemd refuses the classes that have no idle hint, lock screen
+  or devices; they were accepted.
 
 ## [4.17.0] — 2026-12-10
 

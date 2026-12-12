@@ -25,6 +25,17 @@ import (
 // are the session controller's to set, the one that called TakeControl;
 // Class is the owner's, and only from user-incomplete to user.
 
+// classCanTakeDevice is systemd's SESSION_CLASS_CAN_TAKE_DEVICE, which
+// is also SESSION_CLASS_CAN_CHANGE_TYPE: a session someone sits in
+// front of, or the greeter or lock screen shown to them.
+func classCanTakeDevice(class string) bool {
+	switch class {
+	case "", "user", "user-early", "user-light", "user-early-light", "greeter", "lock-screen":
+		return true
+	}
+	return false
+}
+
 // isControllerFn is isController, a variable for the tests.
 var isControllerFn = isController
 
@@ -62,8 +73,11 @@ func (m *manager) updateSession(id string, edit func(*SessionRecord) *dbus.Error
 	return nil
 }
 
+// errNotControllerTo is systemd's refusal of a setter to anyone but the
+// controller: NotInControl, as for the device calls.
 func errNotControllerTo(what string) *dbus.Error {
-	return errAccessDenied("You must be in control of this session to set %s", what)
+	return dbus.NewError("org.freedesktop.login1.NotInControl",
+		[]any{"You must be in control of this session to set " + what})
 }
 
 func (s *sessionObject) SetType(sender dbus.Sender, typ string) *dbus.Error {
@@ -77,9 +91,7 @@ func (s *sessionObject) SetType(sender dbus.Sender, typ string) *dbus.Error {
 	return s.m.updateSession(s.id, func(r *SessionRecord) *dbus.Error {
 		// SESSION_CLASS_CAN_CHANGE_TYPE: not a background or manager
 		// session, which nobody sits in front of.
-		switch r.Class {
-		case "", "user", "user-early", "user-light", "user-early-light", "greeter", "lock-screen":
-		default:
+		if !classCanTakeDevice(r.Class) {
 			return dbus.NewError("org.freedesktop.DBus.Error.NotSupported",
 				[]any{fmt.Sprintf("Session class '%s' does not support changing type", r.Class)})
 		}
@@ -106,36 +118,45 @@ func (m *manager) restoreType(id string) {
 }
 
 // SetClass upgrades a user-incomplete session to user, the one change
-// systemd allows, and only to the session's owner: root may not either,
-// in systemd, since the point is the user having completed the login.
+// systemd allows, and only to the session's owner or root (who used to be
+// refused here, as systemd does not). A session already "user" is
+// answered success, as there; anything else is InvalidArgs.
 //
 // The session now wants the user's service manager, which systemd's
 // session_set_class starts (usermanager.go).
 func (s *sessionObject) SetClass(sender dbus.Sender, class string) *dbus.Error {
+	invalid := func(msg string) *dbus.Error {
+		return dbus.NewError("org.freedesktop.DBus.Error.InvalidArgs", []any{msg})
+	}
+	if !sessionClasses[class] {
+		return invalid(fmt.Sprintf("Invalid session class '%s'", class))
+	}
 	if class != "user" {
-		return dbus.NewError("org.freedesktop.DBus.Error.NotSupported",
-			[]any{fmt.Sprintf("Class may only be set to 'user', not '%s'", class)})
+		return invalid("Class may only be set to 'user'")
 	}
 	uid, err := senderUID(s.m, sender)
 	if err != nil {
 		return errAccessDenied("SetClass: cannot identify the caller")
 	}
 	var rec SessionRecord
+	changed := false
 	if derr := s.m.updateSession(s.id, func(r *SessionRecord) *dbus.Error {
-		if uid != r.UserID {
-			return errAccessDenied("Only owner of session may change its class")
+		if r.Class == class {
+			return nil // no change, as systemd's shortcut
 		}
 		if r.Class != "user-incomplete" {
-			return dbus.NewError("org.freedesktop.DBus.Error.NotSupported",
-				[]any{fmt.Sprintf("Only sessions of class 'user-incomplete' may change class, this one is '%s'", r.Class)})
+			return invalid("Only sessions with class 'user-incomplete' may change class")
+		}
+		if uid != 0 && uid != r.UserID {
+			return errAccessDenied("Only owner of session may change its class")
 		}
 		r.Class = class
-		rec = *r
+		rec, changed = *r, true
 		return nil
 	}); derr != nil {
 		return derr
 	}
-	if wantsUserManager(rec.Class, rec.Type, rec.UserID) {
+	if changed && wantsUserManager(rec.Class, rec.Type, rec.UserID) {
 		s.m.startUserManager(rec.UserID, rec.UserName)
 	}
 	return nil
