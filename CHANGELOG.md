@@ -120,6 +120,24 @@ verified with `git tag -v`.
   is not looked into: check it for files a pool UID (61184 to 65519
   by default) still owns.
 
+- **A process of the previous UID could leave its own files in a
+  re-owned dynamic-user directory** (since 4.15.0). When a
+  `dynamic-user` service starts under another UID its state, cache,
+  logs and runtime directories are re-owned, entry by entry. A
+  subdirectory was given its new owner only after its entries had
+  been read, so for the whole walk below it it was still the old
+  UID's: a process left running as that UID, with its working
+  directory there, could open the subdirectory to everyone and add a
+  file of its own, setuid included, that the walk never saw and the
+  new service then found in its tree. And the mode of an entry was
+  decided from a stat taken before its chown, which its old owner
+  could change in between. Each directory is now taken before it is
+  read, and an entry's mode is read again after its chown. What is
+  left to such a process: in a subdirectory whose mode already let
+  group or other write (a re-own keeps the modes the service set) it
+  can still create files, which keep its UID; and it keeps writing
+  through descriptors it had open.
+
 ### Fixed
 - **The converter's notes on `StandardOutput=`/`StandardError=` set to
   `journal+console`, `syslog+console`, `kmsg` or `kmsg+console` said the
