@@ -70,7 +70,9 @@ verified with `git tag -v`.
   manager or *none* session is refused *SetIdleHint*, *SetLockedHint*
   and *TakeDevice* with *NotSupported*, and a greeter *SetLockedHint*,
   as systemd refuses the classes that have no idle hint, lock screen
-  or devices; they were accepted.
+  or devices; they were accepted. A write of the *LockedHint*
+  property goes through the same checks as *SetLockedHint*, as one
+  of *IdleHint* already went through *SetIdleHint*.
 - **slinit-logind: GetUserByPID answered the wrong error, and the
   lookups no message.** A PID of no logged-in user was
   `org.freedesktop.login1.NoSessionForPID` from *GetUserByPID*; it is

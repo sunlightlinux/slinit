@@ -113,14 +113,20 @@ func (p *propsWrapper) Set(sender dbus.Sender, iface, property string, newVal db
 		if err := p.m.authorizeSessionOwner(sender, p.session, "Set "+property); err != nil {
 			return err
 		}
-		// IdleHint has rules and aggregates of its own (idle.go); a
-		// property write is the method by another name.
-		if property == "IdleHint" {
+		// IdleHint has rules and aggregates of its own (idle.go), and
+		// LockedHint the class check of SetLockedHint; a property write
+		// is the method by another name. (systemd has both read-only;
+		// slinit has let them be written since before.)
+		if property == "IdleHint" || property == "LockedHint" {
 			b, ok := newVal.Value().(bool)
 			if !ok {
 				return prop.ErrInvalidArg
 			}
-			return (&sessionObject{m: p.m, id: p.session}).SetIdleHint(sender, b)
+			so := &sessionObject{m: p.m, id: p.session}
+			if property == "IdleHint" {
+				return so.SetIdleHint(sender, b)
+			}
+			return so.SetLockedHint(sender, b)
 		}
 	} else if err := p.m.authorize(sender, noGoodUser, "Set "+property); err != nil {
 		return err
