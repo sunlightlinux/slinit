@@ -161,6 +161,10 @@ func main() {
 		fmt.Printf("slinit-tmpfiles version %s\n", version)
 		return
 	}
+	// As systemd-tmpfiles: the missing parents of a line are made 0755
+	// whatever umask the caller has (each line's own inode gets its mode
+	// set explicitly).
+	syscall.Umask(0o022)
 	var dirsFlag string
 	flag.StringVar(&dirsFlag, "dirs", "",
 		"comma-separated tmpfiles.d directories, lowest precedence first (defaults to /usr/lib+/run+/etc/tmpfiles.d)")

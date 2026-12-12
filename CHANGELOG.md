@@ -510,6 +510,13 @@ verified with `git tag -v`.
   The parents are now created, through the same symlink-safe walk as
   for d.
 
+- **slinit-tmpfiles: missing parents took the caller's umask.** Run by
+  hand from a shell with umask 077, `d /var/lib/a/b 0755 svc svc` made
+  `/var/lib/a` 0700 and locked the service out of its own directory.
+  The tool now sets umask 0022 first, as systemd-tmpfiles does, so
+  parents are 0755 whoever runs it; each line's own inode gets its mode
+  set explicitly, as before.
+
 ## [4.17.0] — 2026-12-10
 
 **JSON for a user, and no PIDs from `/status` for anyone else.** A
