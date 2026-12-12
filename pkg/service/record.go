@@ -168,6 +168,11 @@ type ServiceRecord struct {
 	// over the exit status, as systemd's result does: a clean exit never
 	// overwrites a failure result already set. Cleared at each start.
 	failedBySlinit bool
+	// failedBySlinitResult is systemd's result word for that verdict
+	// ("timeout", "watchdog", "oom-kill"), the first one of the run, as
+	// systemd keeps its first failure; "" when systemd has no word for
+	// it (a health check). For $SERVICE_RESULT (serviceResultEnv).
+	failedBySlinitResult string
 	// stopCmdKilled: a stop-timeout escalation killed the stop-command
 	// (handleTimerExpired), so its exit is a failure whatever its status.
 	// Set and read under queueMu; cleared as each stop-command starts.
@@ -1620,7 +1625,7 @@ func (sr *ServiceRecord) armRuntimeMaxTimer() {
 		}
 		rec.stopReason = ReasonTimedOut
 		rec.forceStop = true
-		rec.markFailedBySlinit()
+		rec.markFailedBySlinitAs("timeout")
 		rec.doStop(withRestart)
 		set.processQueuesLocked()
 	})
@@ -1713,7 +1718,7 @@ func (sr *ServiceRecord) armJobTimer(d time.Duration, what string) {
 		rec.jobTimeoutActed = fire
 		rec.stopReason = ReasonTimedOut
 		rec.startFailed = true
-		rec.markFailedBySlinit()
+		rec.markFailedBySlinitAs("timeout")
 		rec.UnrecoverableStop()
 		set.processQueuesLocked()
 		if fire {
@@ -2252,6 +2257,15 @@ func (sr *ServiceRecord) markFailedBySlinit() { sr.failedBySlinit = true }
 // it. Caller holds queueMu.
 func (sr *ServiceRecord) newRunInPlace() { sr.failedBySlinit = false }
 
+// markFailedBySlinitAs is markFailedBySlinit with systemd's word for the
+// result, kept unless the run already has one. Caller holds queueMu.
+func (sr *ServiceRecord) markFailedBySlinitAs(result string) {
+	sr.failedBySlinit = true
+	if sr.failedBySlinitResult == "" {
+		sr.failedBySlinitResult = result
+	}
+}
+
 func (sr *ServiceRecord) SetChainTo(name string)   { sr.chainTo = name }
 func (sr *ServiceRecord) SetPartOf(names []string) { sr.partOf = names }
 func (sr *ServiceRecord) PartOf() []string         { return sr.partOf }
@@ -2589,6 +2603,7 @@ func (sr *ServiceRecord) GetFailureConditions() FailureConditions { return sr.fa
 func (sr *ServiceRecord) ResetFailed() {
 	sr.startFailed = false
 	sr.failedBySlinit = false
+	sr.failedBySlinitResult = ""
 	sr.backoffRestarts = 0
 	// IsFailed also reads the stop reason, which a failed start or a
 	// failing exit leaves at Failed/ExecFailed/TimedOut/Terminated.
@@ -4526,6 +4541,7 @@ func (sr *ServiceRecord) initiateStart() {
 	sr.stopUnexpected = false
 	sr.startFailed = false
 	sr.failedBySlinit = false
+	sr.failedBySlinitResult = ""
 	sr.startGen.Add(1)
 	// Clear the per-session Started()-emitted flag so the next
 	// successful start emits its own boot-console line.

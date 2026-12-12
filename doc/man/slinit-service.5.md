@@ -218,7 +218,10 @@ what tells you the oldest slinit your configuration will run on. See
     sending **term-signal** (the stop timeout still applies). It runs
     with the service's **run-as** user and its sandbox and hardening
     settings; with the **+** prefix (since 4.0.3; see **The + prefix** below)
-    it runs as root without them.
+    it runs as root without them. For **process** it gets
+    **SERVICE_RESULT** in its environment, as systemd's *ExecStop=*
+    does: see **finish-command**; the main process is still running
+    then, so not **EXIT_CODE** or **EXIT_STATUS**.
 
 **reload-command**=[**+**]*program* [*args*...] (since 4.1.0)
 :   What **slinitctl reload-signal** runs to have the running service
@@ -274,6 +277,20 @@ what tells you the oldest slinit your configuration will run on. See
     runs outside slinit's scheduling lock (since 4.0.3; before, every
     other service's starts and stops waited for it), and a stop that
     arrives while it runs waits for it too.
+
+    It gets the variables systemd gives *ExecStopPost=*, after the
+    service's own environment, which they override:
+    **SERVICE_RESULT** is *success*, *exit-code*, *signal* or
+    *core-dump* by how the process ended (a clean exit is exit code 0,
+    a status **success-exit-status** lists, or **SIGHUP**, **SIGINT**,
+    **SIGTERM** or **SIGPIPE**, systemd's clean signals for a daemon),
+    or slinit's own verdict on the run: *timeout* (a start, stop or
+    stop-command timeout, **runtime-max-sec**), *watchdog*, *oom-kill*
+    (the **managed-oom** monitor), or *protocol* for another verdict
+    (a health check) when the exit says nothing worse. **EXIT_CODE**
+    is *exited*, *killed* or *dumped*, and **EXIT_STATUS** the exit code
+    or the signal's name without *SIG* (*TERM*, *RTMIN+2*); both are
+    left unset for a process whose status slinit could not collect.
 
 **pre-start-command**=[**+**]*program* [*args*...]
 :   systemd-style *ExecStartPre=*: a program executed before the main

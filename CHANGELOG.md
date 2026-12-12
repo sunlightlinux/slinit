@@ -62,6 +62,20 @@ verified with `git tag -v`.
   when a forced `TakeControl` displaces it. (A device unplugged while
   held is still not noticed.)
 
+- **`$SERVICE_RESULT`, `$EXIT_CODE` and `$EXIT_STATUS` for
+  `finish-command` and `stop-command`.** systemd passes them to
+  `ExecStopPost=` and `ExecStop=`, and scripts written for it read
+  them (to tell a crash from a stop, or report how a daemon ended).
+  A `process` service's `finish-command` now gets all three, with
+  systemd's values: `SERVICE_RESULT` `success`, `exit-code`, `signal`,
+  `core-dump`, or slinit's own verdict as `timeout`, `watchdog`,
+  `oom-kill` or `protocol`; `EXIT_CODE` `exited`, `killed` or
+  `dumped`; `EXIT_STATUS` the code or the signal name. Its
+  `stop-command` gets `SERVICE_RESULT`. Compat: a service that sets
+  one of these names in its own environment sees slinit's value in
+  those two commands, as under systemd; the converter no longer notes
+  them as missing.
+
 ### Fixed
 - **Several `ExecStop=` or `ExecReload=` lines: all but one were
   dropped.** systemd runs them in turn, each only if the one before

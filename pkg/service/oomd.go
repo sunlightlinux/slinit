@@ -301,7 +301,7 @@ func (m *oomMonitor) kill(set *ServiceSet, e *oomEntry, now time.Time, why strin
 		e.killed = true
 		// systemd's SERVICE_FAILURE_OOM_KILL: the run failed, whatever
 		// the kill leaves as its exit status.
-		sr.markFailedBySlinit()
+		sr.markFailedBySlinitAs("oom-kill")
 		sr.managedOOMKills++
 		sr.managedOOMLast = now
 		sr.managedOOMLastDetail = why

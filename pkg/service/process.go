@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -1352,7 +1353,7 @@ func (s *ProcessService) watchdogActLocked() {
 
 	s.stopReason = ReasonTerminated
 	s.forceStop = true
-	s.markFailedBySlinit()
+	s.markFailedBySlinitAs("watchdog")
 
 	// systemd WatchdogSignal= — route through the standard stop path
 	// but with the operator-picked signal (default SIGABRT — that's
@@ -2726,9 +2727,12 @@ func (s *ServiceRecord) logStopSignalFailure(err error) {
 // the main process if it is still alive.
 func (s *ProcessService) execStopCommand() bool {
 	params := process.ExecParams{
-		Command:           s.stopCommand,
-		WorkingDir:        s.workingDir,
-		Env:               s.hookEnv(),
+		Command:    s.stopCommand,
+		WorkingDir: s.workingDir,
+		// systemd's ExecStop= gets the result so far; the main process
+		// is still running, so not how it ended.
+		Env: append(slices.Clip(s.hookEnv()),
+			serviceResultEnv(s.failedBySlinitResult, s.failedBySlinit, nil, s.successExit)...),
 		RunAsUID:          s.effectiveRunAsUID(),
 		RunAsGID:          s.effectiveRunAsGID(),
 		SupplementaryGIDs: s.supplementaryGIDs,
@@ -2785,7 +2789,7 @@ func (s *ProcessService) execStopCommand() bool {
 			timedOut = true
 			s.services.queueMu.Lock()
 			pid := s.stopPID
-			s.markFailedBySlinit()
+			s.markFailedBySlinitAs("timeout")
 			s.services.queueMu.Unlock()
 			if pid > 0 {
 				s.services.logger.Error(
@@ -4547,7 +4551,7 @@ func (s *ProcessService) handleTimerExpired(timer *time.Timer) {
 				return
 			}
 			s.stopReason = ReasonTimedOut
-			s.markFailedBySlinit()
+			s.markFailedBySlinitAs("timeout")
 			// STOPPING, and wait for the process to go (dinit's
 			// start_timed_out).
 			s.stopInterruptedStart()
@@ -4559,7 +4563,7 @@ func (s *ProcessService) handleTimerExpired(timer *time.Timer) {
 		// A stop that overran its timeout failed, as systemd's
 		// SERVICE_FAILURE_TIMEOUT: whatever the process or the
 		// stop-command does on the signal below, the run is not clean.
-		s.markFailedBySlinit()
+		s.markFailedBySlinitAs("timeout")
 		// systemd TimeoutStopFailureMode= — if the operator picked
 		// abort or kill, honour that instead of the historical
 		// SIGABRT-then-SIGKILL cascade. Zero-value (terminate) falls
@@ -4748,7 +4752,10 @@ func (s *ProcessService) prepareFinishCommand(parent context.Context, exit proce
 
 	cmd := newHookCmd(ctx, append([]string{s.finishCommand[0]}, args...))
 	cmd.Dir = s.workingDir
-	cmd.Env = s.hookCmdEnv()
+	// systemd's ExecStopPost= gets the result and how the main process
+	// ended; the variables go last, so they win over the service's own.
+	cmd.Env = append(slices.Clip(s.hookCmdEnv()),
+		serviceResultEnv(s.failedBySlinitResult, s.failedBySlinit, &exit, s.successExit)...)
 	if !s.privHooks.Finish {
 		s.applyRunAs(cmd)
 	}
