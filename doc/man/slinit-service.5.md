@@ -1212,11 +1212,19 @@ error. Repeat the line for several targets.
 
     The list judges how the process ended, not why: a run slinit itself
     ended as failed (**watchdog-timeout**, a failed health check,
-    **runtime-max-sec**, a start timeout, the managed-oom monitor, a
-    stop that overran **stop-timeout**) stays failed whatever the
+    **runtime-max-sec**, a start timeout, the managed-oom monitor)
+    stays failed whatever the
     process exits with in answer to slinit's signal, exit code 0
     included, as systemd keeps the result it set. A stop-command a
-    stop-timeout killed has failed too. A signal sent with **slinitctl
+    stop-timeout killed has failed too. A stop that overran
+    **stop-timeout** is such a verdict only for a run that was ending
+    by itself (the process had exited, or slinit was stopping it as
+    failed): then it stays failed too. A stop that was asked for
+    (**slinitctl stop**, a dependency's stop, shutdown) and overran is
+    not a failure of the service: **slinitctl is-failed** says no, and
+    **failure-action** and **on-failure** do not fire, where systemd
+    marks such a unit failed; only **SERVICE_RESULT** is *timeout* for
+    its **finish-command**. A signal sent with **slinitctl
     signal** or **kill** is not slinit's verdict, and the exit it causes
     is judged by the list.
 

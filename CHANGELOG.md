@@ -413,6 +413,14 @@ in full under Security or Fixed):
   /dev/kmsg are the message's dictionary, which `dev_printk()` attaches
   to it, not log text; slinit stored each as a kernel message of its
   own. They are now skipped.
+- **slinit-service(5) said a stop that overran `stop-timeout` "stays
+  failed"; for a stop that was asked for it does not, and never did.**
+  After `slinitctl stop`, a dependency's stop or shutdown, a service
+  that had to be killed at `stop-timeout` is stopped, not failed:
+  `is-failed` says no and `failure-action` and `on-failure` do not
+  fire (systemd marks such a unit failed). Only `$SERVICE_RESULT` is
+  `timeout` for its `finish-command`. The page now says so; the code is
+  unchanged, and a test holds the two together.
 - **`start-on-boot-sec` never fired again for a name that was unloaded
   and loaded again.** That it had fired was remembered across a reload,
   as meant, but also across `slinitctl unload`, and for good: the
