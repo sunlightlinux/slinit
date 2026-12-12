@@ -16,6 +16,10 @@ const (
 	dynamicUIDMax uint32 = 65519
 )
 
+// DynamicUIDRange is the default dynamic-user pool, inclusive: the
+// UIDs a file left by a dynamic-user service may carry.
+func DynamicUIDRange() (min, max uint32) { return dynamicUIDMin, dynamicUIDMax }
+
 // UIDPool is an in-memory allocator for dynamic-user UIDs. It is
 // per-ServiceSet — the pool does not survive a slinit restart, mirroring
 // systemd's design (dynamic users are an isolation feature, not a

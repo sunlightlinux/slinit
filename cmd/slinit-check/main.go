@@ -20,6 +20,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 
 	"github.com/sunlightlinux/slinit/internal/util"
 	"github.com/sunlightlinux/slinit/pkg/config"
@@ -246,6 +247,16 @@ func main() {
 		if len(desc.StopCommand) > 0 {
 			w := checkExecutable(desc.StopCommand[0], name, "stop-command", path)
 			warnings += w
+		}
+
+		// A configuration directory a dynamic-user pool UID owns.
+		for _, dir := range configDirsOfPool(config.ConfigurationDirectories(desc, config.CurrentManagerScope(userMode)), dirOwner) {
+			lo, hi := service.DynamicUIDRange()
+			fmt.Fprintf(stderr, "  WARNING [%s]: configuration-directory %q is owned by a UID of the dynamic-user pool (%d to %d), "+
+				"left by slinit 4.15 to 4.17: only a start of this service with dynamic-user = yes takes it back to root; "+
+				"otherwise chown it yourself and check what is in it (slinit-service(5), dynamic-user)\n",
+				name, dir, lo, hi)
+			warnings++
 		}
 
 		// Check working directory
@@ -1147,4 +1158,32 @@ func findMappingOverlap(maps []config.IDMapping) string {
 func fatal(format string, args ...interface{}) {
 	fmt.Fprintf(stderr, "slinit-check: "+format+"\n", args...)
 	os.Exit(2)
+}
+
+// dirOwner is the UID that owns the directory at path, not following a
+// link; false when there is none.
+func dirOwner(path string) (uint32, bool) {
+	fi, err := os.Lstat(path)
+	if err != nil || !fi.IsDir() {
+		return 0, false
+	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !ok {
+		return 0, false
+	}
+	return st.Uid, true
+}
+
+// configDirsOfPool are the directories among dirs that a UID of the
+// dynamic-user pool owns: left to it by a start of slinit 4.15 to 4.17,
+// and taken back only by a dynamic-user start of a service naming them.
+func configDirsOfPool(dirs []string, owner func(string) (uint32, bool)) []string {
+	lo, hi := service.DynamicUIDRange()
+	var out []string
+	for _, d := range dirs {
+		if uid, ok := owner(d); ok && uid >= lo && uid <= hi {
+			out = append(out, d)
+		}
+	}
+	return out
 }

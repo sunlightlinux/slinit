@@ -106,19 +106,42 @@ verified with `git tag -v`.
   lacks o+rx (0750, 0700) is no longer readable by it, and is warned
   about; give the mode o+rx, or prepare the directory yourself with
   the access you want (an existing directory's mode is no longer
-  changed to the configured one). A directory left to a pool UID by
-  4.15 to 4.17 is taken back to root at the service's first start:
-  the directory and every entry in it that a pool UID owns become
-  root:root, lose setuid/setgid, group and other write and their
-  POSIX ACLs (no link is followed; entries of root and of other
-  users are not touched), the directory keeps its mode less group
-  and other write, and the start logs one line naming it. If that
-  cannot be completed the start fails and the next start resumes
-  (the directory is marked with the extended attribute
-  `trusted.slinit.config-restore` and closed, root:root 0700,
-  meanwhile). A directory you already chowned back to root by hand
-  is not looked into: check it for files a pool UID (61184 to 65519
-  by default) still owns.
+  changed to the configured one). An existing directory that other
+  can write, or whose ACL lets a pool UID write, is your arrangement
+  and is left so: files a service creates there stay as they are.
+
+  A directory left to a pool UID by 4.15 to 4.17 is taken back to
+  root at the first start, with `dynamic-user = yes`, of a service
+  naming it: the directory and every entry in it that a pool UID
+  owns become root:root, lose setuid/setgid, group and other write
+  and their POSIX ACLs (no link is followed; entries of root and of
+  other users are not touched), the directory keeps its mode less
+  group and other write, and the start logs one line naming it. The
+  directory is root's and closed first, and each directory in it is
+  taken before it is read, so a process still running as the old UID
+  adds nothing meanwhile; what it can still do is write through
+  descriptors it already holds, and create files in a subdirectory
+  of another owner that other can write. If the restore cannot be
+  completed the start fails and the next start resumes: the
+  directory stays closed, root:root 0700 and marked with the
+  extended attribute `trusted.slinit.config-restore`, or, on a file
+  system without such attributes, root:root with mode 1000, in
+  which case it ends with `configuration-directory-mode` (less group
+  and other write) instead of the mode it had. A tree more than 512
+  levels deep fails every start until the part the error names is
+  removed by hand. If you repair such a directory by hand, remove
+  the mark (`setfattr -x trusted.slinit.config-restore DIR`, or
+  chmod it), else the next dynamic start takes it to root again.
+
+  Not restored: the directory of a service that is no longer
+  `dynamic-user`, was removed or is never started, and a directory
+  you already chowned back while pool UIDs still own files in it.
+  `slinit-check` warns about a `configuration-directory` a pool UID
+  owns; `find /etc/NAME -uid +61183 -uid -65520` lists what the pool
+  (61184 to 65519) owns in one. A directory you gave on purpose to
+  an account whose UID lies in that range is taken for a leftover
+  and restored; such an account should not exist beside
+  dynamic-user services.
 
 - **A process of the previous UID could leave its own files in a
   re-owned dynamic-user directory** (since 4.15.0). When a

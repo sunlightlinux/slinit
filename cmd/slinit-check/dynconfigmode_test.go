@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/sunlightlinux/slinit/pkg/service"
 )
 
 // slinit-check says, once, that a dynamic-user service cannot read a
@@ -33,5 +35,24 @@ func TestDynamicUserConfigDirectoryModeIsWarnedAbout(t *testing.T) {
 		if n := strings.Count(string(out), "WARNING [svc]: configuration-directory-mode"); n != want {
 			t.Errorf("mode %s: %d warning(s), want %d:\n%s", mode, n, want, out)
 		}
+	}
+}
+
+// A configuration directory that a UID of the dynamic-user pool owns
+// was left by slinit 4.15 to 4.17 and is reported: nothing takes it
+// back when its service is no longer dynamic-user, or is never started.
+func TestConfigDirsOfPool(t *testing.T) {
+	lo, hi := service.DynamicUIDRange()
+	owners := map[string]uint32{"/etc/root": 0, "/etc/lo": lo, "/etc/hi": hi, "/etc/below": lo - 1, "/etc/above": hi + 1}
+	got := configDirsOfPool([]string{"/etc/root", "/etc/lo", "/etc/missing", "/etc/hi", "/etc/below", "/etc/above"},
+		func(p string) (uint32, bool) { u, ok := owners[p]; return u, ok })
+	if strings.Join(got, " ") != "/etc/lo /etc/hi" {
+		t.Errorf("got %q, want the two a pool UID owns", got)
+	}
+	if u, ok := dirOwner(t.TempDir()); !ok || int(u) != os.Getuid() {
+		t.Errorf("dirOwner of a directory of mine: %d %v", u, ok)
+	}
+	if _, ok := dirOwner("/proc/self/exe"); ok {
+		t.Error("dirOwner took a link for a directory")
 	}
 }

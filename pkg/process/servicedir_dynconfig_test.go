@@ -98,9 +98,10 @@ func TestDynamicConfigDirExistingIsLeftAsFound(t *testing.T) {
 		{3000, 3001, 0o775 | os.ModeSetgid, 0o2775},
 		{0, 4, 0o750, 0o750},
 		{0, 0, 0o755, 0o755},
+		{0, 0, 0o700, 0o700},
 	} {
 		base := configBase(t)
-		d := ServiceDir{Path: filepath.Join(base, "x"), Base: base, Mode: 0o700, Kind: "configuration"}
+		d := ServiceDir{Path: filepath.Join(base, "x"), Base: base, Mode: 0o750, Kind: "configuration"}
 		if err := os.Mkdir(d.Path, 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -233,7 +234,7 @@ func newLegacyTree(t *testing.T, owner int) legacyTree {
 	base := configBase(t)
 	p := filepath.Join(base, "x")
 	l := legacyTree{
-		d:    ServiceDir{Path: p, Base: base, Mode: 0o700, Kind: "configuration"},
+		d:    ServiceDir{Path: p, Base: base, Mode: 0o750, Kind: "configuration"},
 		w666: filepath.Join(p, "w666"), dir777: filepath.Join(p, "dir777"),
 		inDir: filepath.Join(p, "dir777", "f"), suid: filepath.Join(p, "suid"),
 		link: filepath.Join(p, "link"), outside: filepath.Join(base, "outside"),
@@ -279,12 +280,14 @@ func poolOwned(t *testing.T, dir string) []string {
 	return left
 }
 
-func (l legacyTree) checkRestored(t *testing.T) {
+// checkRestored checks a complete restore; top is the mode the
+// directory itself must have ended with.
+func (l legacyTree) checkRestored(t *testing.T, top uint32) {
 	t.Helper()
 	if left := poolOwned(t, l.d.Path); len(left) != 0 {
 		t.Errorf("still owned by a pool UID after the restore: %v", left)
 	}
-	for p, want := range map[string]uint32{l.w666: 0o644, l.dir777: 0o1755, l.inDir: 0o640, l.suid: 0o755, l.d.Path: 0o755} {
+	for p, want := range map[string]uint32{l.w666: 0o644, l.dir777: 0o1755, l.inDir: 0o640, l.suid: 0o755, l.d.Path: top} {
 		u, g, _ := ownerOf(t, p)
 		if u != 0 || g != 0 || fullMode(t, p) != want {
 			t.Errorf("%s is %d:%d %04o; want 0:0 %04o", p, u, g, fullMode(t, p), want)
@@ -319,7 +322,7 @@ func TestDynamicConfigDirLegacyRestore(t *testing.T) {
 	if err := ensureServiceDirsWarn([]ServiceDir{l.d}, 2000, 2000, testPool, warn); err != nil {
 		t.Fatal(err)
 	}
-	l.checkRestored(t)
+	l.checkRestored(t, 0o755)
 	if hasXattr(l.d.Path, configRestoreXattr) {
 		t.Error("the restore mark is still on the directory after a complete restore")
 	}
@@ -341,10 +344,10 @@ func TestDynamicConfigDirLegacyRestore(t *testing.T) {
 }
 
 // A restore that does not finish fails the start, and the next start
-// walks again: a start never goes on with pool-owned entries left. With
-// the mark recorded the directory stays closed in between; where the
-// file system refuses the mark, it stays the pool UID's, which is what
-// the next start goes by.
+// walks again: a start never goes on with pool-owned entries left. The
+// directory is root's and closed in between, marked by the attribute
+// (which keeps its mode) or, where the file system refuses that, by
+// its own mode (and it ends with the configured mode).
 func TestDynamicConfigDirInterruptedRestoreResumes(t *testing.T) {
 	if !inUserNS(t) {
 		return
@@ -352,11 +355,12 @@ func TestDynamicConfigDirInterruptedRestoreResumes(t *testing.T) {
 	saved := configRestoreXattr
 	defer func() { configRestoreXattr = saved }()
 	for _, c := range []struct {
-		why, xattr string
-		marked     bool
+		why, xattr    string
+		marked        bool
+		closed, final uint32
 	}{
-		{"mark recorded", "user.slinit.config-restore", true},
-		{"mark refused", "trusted.slinit.config-restore", false},
+		{"mark recorded", "user.slinit.config-restore", true, 0o700, 0o755},
+		{"mark refused", "trusted.slinit.config-restore", false, configRestoreMode, 0o750},
 	} {
 		configRestoreXattr = c.xattr
 		l := newLegacyTree(t, 1000)
@@ -371,14 +375,17 @@ func TestDynamicConfigDirInterruptedRestoreResumes(t *testing.T) {
 		if err == nil {
 			t.Fatalf("%s: the start went on over a tree it could not walk", c.why)
 		}
-		u, g, m := ownerOf(t, l.d.Path)
-		if c.marked {
-			if u != 0 || g != 0 || m.Perm() != 0o700 || !hasXattr(l.d.Path, c.xattr) {
-				t.Errorf("%s: after the failed walk the directory is %d:%d %v, mark %v; want 0:0 0700 and marked",
-					c.why, u, g, m.Perm(), hasXattr(l.d.Path, c.xattr))
-			}
-		} else if u != 1000 {
-			t.Errorf("%s: after the failed walk the directory is UID %d's; want the pool UID kept, to walk again", c.why, u)
+		if !strings.Contains(err.Error(), "levels deep") || !strings.Contains(err.Error(), "by hand") ||
+			!strings.Contains(err.Error(), `/d/d/d`) {
+			t.Errorf("%s: the error does not name the path and what to do: %.200s", c.why, err)
+		}
+		u, g, _ := ownerOf(t, l.d.Path)
+		if u != 0 || g != 0 || fullMode(t, l.d.Path) != c.closed || hasXattr(l.d.Path, c.xattr) != c.marked {
+			t.Errorf("%s: after the failed walk the directory is %d:%d %04o, attribute %v; want 0:0 %04o, attribute %v",
+				c.why, u, g, fullMode(t, l.d.Path), hasXattr(l.d.Path, c.xattr), c.closed, c.marked)
+		}
+		if err := asOnly(1000, "ls", l.d.Path); err == nil {
+			t.Errorf("%s: the pool UID still gets into the directory after the failed walk", c.why)
 		}
 		// Failing again changes nothing.
 		if err := ensureServiceDirs([]ServiceDir{l.d}, 2000, 2000, testPool); err == nil {
@@ -395,9 +402,76 @@ func TestDynamicConfigDirInterruptedRestoreResumes(t *testing.T) {
 		if err := ensureServiceDirs([]ServiceDir{l.d}, 2000, 2000, testPool); err != nil {
 			t.Fatalf("%s: %v", c.why, err)
 		}
-		l.checkRestored(t)
+		l.checkRestored(t, c.final)
 		if hasXattr(l.d.Path, c.xattr) {
 			t.Errorf("%s: the mark is still there after the complete restore", c.why)
+		}
+	}
+}
+
+// A mark that cannot be read (here: longer than any mode) is a mark:
+// the directory, closed by the restore that set it, is not "left as
+// found" with what a pool UID owns in it.
+func TestDynamicConfigDirUnreadableMarkIsAMark(t *testing.T) {
+	if !inUserNS(t) {
+		return
+	}
+	saved := configRestoreXattr
+	defer func() { configRestoreXattr = saved }()
+	configRestoreXattr = "user.slinit.config-restore"
+	for _, v := range []string{strings.Repeat("7", 200), "not a mode"} {
+		l := newLegacyTree(t, 0)
+		if err := os.Chmod(l.d.Path, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := syscall.Setxattr(l.d.Path, configRestoreXattr, []byte(v), 0); err != nil {
+			t.Fatal(err)
+		}
+		if err := ensureServiceDirs([]ServiceDir{l.d}, 2000, 2000, testPool); err != nil {
+			t.Fatal(err)
+		}
+		l.checkRestored(t, 0o750) // the configured mode: the one it had is not known
+		if hasXattr(l.d.Path, configRestoreXattr) {
+			t.Errorf("mark %.12q: still there after the restore", v)
+		}
+	}
+}
+
+// ACLs on the directory and on a taken directory in it, default ones
+// included, would give a pool UID back what the restore takes away:
+// they go, after the chown, when the old owner can no longer set them.
+func TestDynamicConfigDirRestoreDropsACLs(t *testing.T) {
+	if !inUserNS(t) {
+		return
+	}
+	setfacl, err := exec.LookPath("setfacl")
+	if err != nil {
+		t.Skip("no setfacl")
+	}
+	saved := configRestoreXattr
+	defer func() { configRestoreXattr = saved }()
+	for _, x := range []string{"user.slinit.config-restore", "trusted.slinit.config-restore"} {
+		configRestoreXattr = x
+		l := newLegacyTree(t, 1000)
+		for _, p := range []string{l.d.Path, l.dir777} {
+			for _, a := range [][]string{{"-m", "u:1000:rwx"}, {"-d", "-m", "u:1000:rwx"}} {
+				if out, err := exec.Command(setfacl, append(a, p)...).CombinedOutput(); err != nil {
+					t.Skipf("setfacl: %v %s", err, out)
+				}
+			}
+		}
+		if err := ensureServiceDirs([]ServiceDir{l.d}, 2000, 2000, testPool); err != nil {
+			t.Fatal(err)
+		}
+		for _, p := range []string{l.d.Path, l.dir777} {
+			for _, n := range []string{"system.posix_acl_access", "system.posix_acl_default"} {
+				if hasXattr(p, n) {
+					t.Errorf("%s: %s still has %s after the restore", x, p, n)
+				}
+			}
+		}
+		if err := asOnly(1000, "sh", "-c", "echo evil > "+l.d.Path+"/new || echo evil > "+l.dir777+"/new"); err == nil {
+			t.Errorf("%s: the pool UID still writes into the restored directory", x)
 		}
 	}
 }
@@ -426,7 +500,7 @@ func TestDynamicConfigDirRootOwnedIsWalkedOnlyWhenMarked(t *testing.T) {
 	if err := ensureServiceDirs([]ServiceDir{l.d}, 2000, 2000, testPool); err != nil {
 		t.Fatal(err)
 	}
-	l.checkRestored(t)
+	l.checkRestored(t, 0o755)
 }
 
 // Control: a service that is not dynamic-user gets its configuration
