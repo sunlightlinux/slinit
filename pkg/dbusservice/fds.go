@@ -35,6 +35,7 @@ import (
 // The options also close the descriptors a daemon sends, those it has
 // named with CloseWhenSent, once the message carrying them is written.
 func CloseReceivedFDs() []dbus.ConnOption {
+	devNull() // now, while it can be had: see nullFD
 	c := &fdCloser{
 		pending: map[callKey]*pendingCall{},
 		used:    map[uint32]bool{0: true},
@@ -310,13 +311,34 @@ func (t *unsentTable) drop(fd int) {
 	t.n.Store(int64(len(t.m)))
 }
 
-var devNull = sync.OnceValue(func() int {
-	fd, err := unix.Open("/dev/null", unix.O_RDWR|unix.O_CLOEXEC, 0)
-	if err != nil {
-		return -1
+// nullFD is /dev/null, kept open to put in an unsent descriptor's
+// place. CloseReceivedFDs opens it, at a daemon's start, when the
+// descriptor table has room and the answer is not yet needed. A failure
+// is not kept: opened on first need and remembered, one failure — the
+// table full, which is when it matters — would have left every later
+// unsent descriptor to a plain close, its number free for another file.
+var nullFD = struct {
+	mu sync.Mutex
+	fd int
+}{fd: -1}
+
+// openDevNull opens /dev/null; a variable for the tests.
+var openDevNull = func() (int, error) {
+	return unix.Open("/dev/null", unix.O_RDWR|unix.O_CLOEXEC, 0)
+}
+
+// devNull returns nullFD, opening it if it is not open; -1 if it cannot
+// be opened now.
+func devNull() int {
+	nullFD.mu.Lock()
+	defer nullFD.mu.Unlock()
+	if nullFD.fd < 0 {
+		if fd, err := openDevNull(); err == nil {
+			nullFD.fd = fd
+		}
 	}
-	return fd
-})
+	return nullFD.fd
+}
 
 // CloseWhenSent makes fd, which the caller gives up, the property of
 // the message it is about to be sent in: a method's reply, or a signal,
