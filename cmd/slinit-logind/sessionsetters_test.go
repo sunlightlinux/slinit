@@ -319,8 +319,9 @@ func TestSetterErrorsAreSystemds(t *testing.T) {
 // dropped. Its SetType must not be undone by the restore owed to the
 // one that left: systemd drops and restores in one step. Here the new
 // controller takes control and sets its type in the window between the
-// drop and the restore (controlDropped); its SetType may have to wait
-// for the restore, so it runs aside and is given a moment to finish.
+// drop and the restore (controlDropped); both may have to wait for the
+// restore (TakeControl takes sessionMu, which the drop holds), so they
+// run aside and are given a moment to finish.
 func TestRestoreDoesNotUndoTheNextController(t *testing.T) {
 	for _, how := range []string{"ReleaseControl", "left the bus"} {
 		t.Run(how, func(t *testing.T) {
@@ -339,10 +340,12 @@ func TestRestoreDoesNotUndoTheNextController(t *testing.T) {
 			prev := controlDropped
 			controlDropped = func(string) {
 				controlDropped = func(string) {}
-				if err := so.TakeControl(":1.alice", false); err != nil {
-					t.Errorf("the next compositor's TakeControl: %v", err)
-				}
-				go func() { setDone <- so.SetType(":1.alice", "wayland") }()
+				go func() {
+					if err := so.TakeControl(":1.alice", false); err != nil {
+						t.Errorf("the next compositor's TakeControl: %v", err)
+					}
+					setDone <- so.SetType(":1.alice", "wayland")
+				}()
 				select {
 				case err := <-setDone:
 					setDone <- err

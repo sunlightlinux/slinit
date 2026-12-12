@@ -243,6 +243,11 @@ verified with `git tag -v`.
   lock with *OperationInProgress*, one on `shutdown` included, and
   during a shutdown one on `sleep`. As in systemd, only a lock on the
   operation that is running is refused.
+- **slinit-logind: `TakeControl` of a session that ends meanwhile.**
+  Control taken while the session was ending could be granted after the
+  session's control had been released, and stayed held, with the VT in
+  graphics mode and its keyboard off, until the caller left the bus.
+  It is now refused *NoSuchSession*.
 - **slinit-logind: `SetTTY` wants the terminal open for reading and
   writing.** A descriptor opened read-only or write-only was accepted
   and named the session's TTY; systemd refuses it (*AccessDenied*), and

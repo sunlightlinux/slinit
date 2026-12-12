@@ -812,12 +812,22 @@ func (s *sessionObject) TakeControl(sender dbus.Sender, force bool) *dbus.Error 
 		s.m.dbgf("session %s: TakeControl from %s refused: not the owner", s.id, sender)
 		return errAccessDenied("Only owner of session may take control")
 	}
+	// The session may have ended while the bus daemon was asked, and
+	// its control been released with it: control taken now would stay
+	// held, with the VT, for a session that is gone. Under sessionMu,
+	// which endSession holds, it is there or it is not.
+	sessionMu.Lock()
+	if !readJSON(sessionFile(s.id), &rec) {
+		sessionMu.Unlock()
+		return dbus.NewError("org.freedesktop.login1.NoSuchSession", []any{s.id})
+	}
 	gone, derr := takeControl(s.id, string(sender), force)
-	s.m.sendDevNotes(gone)
-	s.m.dbgf("session %s: TakeControl(force=%v) from %s: %v", s.id, force, sender, errText(derr))
 	if derr == nil && rec.SeatID != "" {
 		s.m.attachVT(s.id, string(sender), rec.VTNr, rec.UserID)
 	}
+	sessionMu.Unlock()
+	s.m.sendDevNotes(gone)
+	s.m.dbgf("session %s: TakeControl(force=%v) from %s: %v", s.id, force, sender, errText(derr))
 	return derr
 }
 
