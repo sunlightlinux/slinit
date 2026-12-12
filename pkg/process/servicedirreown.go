@@ -361,6 +361,14 @@ func DynamicOwnsDir(d ServiceDir) bool { return dynamicOwnsKind(d.Kind) }
 // root can set or read. A variable for the tests, as reownPrevXattr.
 var configRestoreXattr = "trusted.slinit.config-restore"
 
+// configRestoreMode is the mark where the file system takes no such
+// attribute: the directory root:root with this mode, the sticky bit
+// and no permission at all. Nothing else here leaves a directory so
+// (a closed one is 0700), only root can make one root:root, and it
+// cannot be a directory an administrator prepared for a service to
+// read, since nobody can enter it.
+const configRestoreMode = 0o1000
+
 // ensureDynamicConfigDir is ensureServiceDirs for the configuration
 // directory, open at fd, of a dynamic-user service. The directory is
 // the administrator's and the service owns nothing in it, ever: its UID
@@ -377,13 +385,14 @@ var configRestoreXattr = "trusted.slinit.config-restore"
 // chowned it to the dynamic UID. That one is taken back
 // (restoreConfigDir), and so is one whose restore did not finish.
 func ensureDynamicConfigDir(fd int, d ServiceDir, created bool, pool UIDRange, warn func(string)) error {
+	configured := uint32(d.Mode.Perm())
 	if created {
 		if os.Geteuid() == 0 {
 			if err := unix.Fchown(fd, 0, 0); err != nil {
 				return fmt.Errorf("chown: %w", err)
 			}
 		}
-		if err := unix.Fchmod(fd, uint32(d.Mode.Perm())&^0o022); err != nil {
+		if err := unix.Fchmod(fd, configured&^0o022); err != nil {
 			return fmt.Errorf("chmod: %w", err)
 		}
 		return nil
@@ -392,18 +401,30 @@ func ensureDynamicConfigDir(fd int, d ServiceDir, created bool, pool UIDRange, w
 	if err := unix.Fstat(fd, &st); err != nil {
 		return err
 	}
+	// The mode to end with: the one the directory has, or had when
+	// its restore began; the configured one where that is not known.
 	mode, pending := st.Mode&0o777, false
-	buf := make([]byte, 16)
-	if n, err := unix.Fgetxattr(fd, configRestoreXattr, buf); err == nil {
-		pending = true
+	buf := make([]byte, 64)
+	switch n, err := unix.Fgetxattr(fd, configRestoreXattr, buf); err {
+	case nil:
+		mode, pending = configured, true
 		if v, err := strconv.ParseUint(string(buf[:n]), 8, 32); err == nil {
 			mode = uint32(v) & 0o777
 		}
+	case unix.ENODATA, unix.EOPNOTSUPP, unix.EPERM:
+		if st.Uid == 0 && st.Gid == 0 && st.Mode&0o7777 == configRestoreMode {
+			mode, pending = configured, true
+		}
+	default:
+		// There is one and it cannot be read (too long, say): a
+		// restore began. Reading that as "no mark" would leave a
+		// closed, half-restored directory "as found".
+		mode, pending = configured, true
 	}
 	if !pending && !pool.has(st.Uid) {
 		return nil
 	}
-	return restoreConfigDir(fd, d.Path, mode, pending, pool, warn)
+	return restoreConfigDir(fd, d.Path, mode, configured, pool, warn)
 }
 
 // restoreConfigDir takes back to root a configuration directory a pool
@@ -414,26 +435,35 @@ func ensureDynamicConfigDir(fd int, d ServiceDir, created bool, pool UIDRange, w
 // of anyone else, root's included, are not touched, and nothing is
 // followed (reownWalk).
 //
+// A process may still run as the recycled UID, so the order matters.
 // The restore is marked on the directory before anything changes
 // (configRestoreXattr, with the directory's mode), then the directory
-// is closed (root:root 0700) so that a process still running as the
-// recycled UID adds nothing during the walk, and it gets its mode back,
-// less group and other write, last; the mark goes only after a
-// complete walk. A walk that fails fails the start and the next start
-// walks again. Where the file system takes no such attribute the
-// directory keeps its owner until the walk has ended, and that owner,
-// a pool UID, is what makes the next start walk again.
-func restoreConfigDir(fd int, path string, mode uint32, pending bool, pool UIDRange, warn func(string)) error {
-	if !pending {
-		pending = unix.Fsetxattr(fd, configRestoreXattr, []byte(strconv.FormatUint(uint64(mode), 8)), 0) == nil
+// is root's and closed (0700), its ACLs gone, so that such a process
+// gets in by no path; one already inside finds each directory taken
+// before the walk reads it (reownWalk.dir). The directory gets its
+// mode back, less group and other write, last, and the mark goes only
+// after a complete walk. A walk that fails fails the start and the next
+// start walks again.
+//
+// Where the file system takes no such attribute the directory is
+// closed all the same, with configRestoreMode as the mark. The mode it
+// had is then not kept: it ends with the configured one (configured),
+// less group and other write.
+func restoreConfigDir(fd int, path string, mode, configured uint32, pool UIDRange, warn func(string)) error {
+	closed := uint32(0o700)
+	marked := unix.Fsetxattr(fd, configRestoreXattr, []byte(strconv.FormatUint(uint64(mode), 8)), 0) == nil
+	if !marked {
+		closed, mode = configRestoreMode, configured
 	}
-	if pending {
-		if err := unix.Fchown(fd, 0, 0); err != nil {
-			return fmt.Errorf("chown: %w", err)
-		}
-		if err := unix.Fchmod(fd, 0o700); err != nil {
-			return fmt.Errorf("chmod: %w", err)
-		}
+	if err := unix.Fchown(fd, 0, 0); err != nil {
+		return fmt.Errorf("chown: %w", err)
+	}
+	if err := unix.Fchmod(fd, closed); err != nil {
+		return fmt.Errorf("chmod: %w", err)
+	}
+	// After the chown: until then its owner could set them again.
+	if err := dropACLs(func(n string) error { return unix.Fremovexattr(fd, n) }, path); err != nil {
+		return err
 	}
 	dfd, err := unix.Openat(fd, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 	if err != nil {
@@ -443,19 +473,12 @@ func restoreConfigDir(fd int, path string, mode uint32, pending bool, pool UIDRa
 	if err := w.dir(dfd, path, nil, 0); err != nil {
 		return fmt.Errorf("taking it back from the dynamic-user pool: %w", err)
 	}
-	if err := dropACLs(func(n string) error { return unix.Fremovexattr(fd, n) }, path); err != nil {
-		return err
-	}
-	if err := unix.Fchown(fd, 0, 0); err != nil {
-		return fmt.Errorf("chown: %w", err)
-	}
 	if err := unix.Fchmod(fd, mode&^0o022); err != nil {
 		return fmt.Errorf("chmod: %w", err)
 	}
-	if pending {
-		if err := unix.Fremovexattr(fd, configRestoreXattr); err != nil && err != unix.ENODATA {
-			return fmt.Errorf("remove %s: %w", configRestoreXattr, err)
-		}
+	if err := unix.Fremovexattr(fd, configRestoreXattr); err != nil && (marked || (err != unix.EOPNOTSUPP && err != unix.EPERM)) &&
+		err != unix.ENODATA {
+		return fmt.Errorf("remove %s: %w", configRestoreXattr, err)
 	}
 	if warn != nil {
 		warn(fmt.Sprintf("configuration directory %s was left to a UID of the dynamic-user pool by an earlier version: "+

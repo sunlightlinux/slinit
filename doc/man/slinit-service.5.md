@@ -465,22 +465,45 @@ what tells you the oldest slinit your configuration will run on. See
     o+rx a directory slinit creates is not readable by it, which
     slinit warns about at load and **slinit-check**(8) reports; give
     the mode o+rx, or prepare the directory yourself. It cannot write
-    there; **state-directory** is for what it writes. Versions up to
-    4.0.6 gave the directory to the dynamic UID. A directory still
-    owned by a UID of the pool is taken back at the next start: it and
+    there; **state-directory** is for what it writes. An existing
+    directory that other can write, or whose ACL lets a pool UID
+    write, is the administrator's arrangement and is left so: files a
+    service creates there stay as they are.
+
+    Versions up to 4.0.6 gave the directory to the dynamic UID. A
+    directory still owned by a UID of the pool is taken back at the
+    next start, with **dynamic-user**, of a service naming it: it and
     every entry in it that a pool UID owns become *root*:*root* and
     lose setuid/setgid, group and other write and POSIX ACLs (links
     are not followed, entries of other owners are not touched), the
     directory keeps its mode less group and other write, and one line
-    is logged. Meanwhile the directory is closed (*root*:*root*, 0700)
-    and marked (extended attribute *trusted.slinit.config-restore*);
-    on a file system that refuses the attribute it keeps its owner
-    until the end instead. A restore that cannot be completed fails
-    the start, and the next start resumes it.
+    is logged. The directory is made root's and closed first, and
+    each directory in it is taken before it is read, so a process
+    still running as the old UID adds nothing meanwhile. A restore
+    that cannot be completed fails the start, and the next start
+    resumes it: until then the directory stays closed, *root*:*root*
+    0700 and marked with the extended attribute
+    *trusted.slinit.config-restore*, or, on a file system that refuses
+    the attribute, *root*:*root* with mode 1000; in that second case
+    it ends with **configuration-directory-mode**, less group and
+    other write, not with the mode it had. A tree more than 512
+    levels deep fails every start until the part the error names is
+    removed by hand. After repairing such a directory by hand remove
+    the mark (`setfattr -x trusted.slinit.config-restore` *dir*, or
+    chmod it), else the next dynamic start takes it to root again. A
+    directory given on purpose to an account whose UID lies in the
+    pool's range is taken for such a leftover.
 
-    Not covered: a configuration directory that was chowned back to
-    root by hand after a version up to 4.0.6 is not looked into; check
-    the tree yourself for entries a pool UID still owns. A service
+    Not covered: a configuration directory that a version up to 4.0.6
+    gave to a pool UID is restored only by a **dynamic-user** start of
+    a service that names it. One whose service is no longer dynamic,
+    was removed or is never started stays a pool UID's, and one
+    that was chowned back to root by hand is not looked into: check
+    the tree yourself, `find /etc/`*name*` -uid +61183 -uid -65520`
+    lists what the pool's UIDs own. During a restore a process of the
+    old UID keeps writing through descriptors it already holds, and
+    can create files in a subdirectory of another owner that other
+    can write. A service
     with no cgroup of its own (neither
     **cgroup** nor **slice**) cannot be asked what it left running, so
     a process of it that left the process group keeps a UID the pool
