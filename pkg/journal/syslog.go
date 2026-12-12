@@ -329,9 +329,9 @@ func ParseSyslog(data []byte) *Event {
 	s := strings.TrimRight(string(data), " \t\r\n\x00")
 	s = strings.TrimLeft(s, " \t\r\n")
 
-	prio := PriorityInfo
+	pri := 1<<3 | int(PriorityInfo) // user.info, as syslog(3) means it
 	if p, rest, ok := parseSyslogPRI(s); ok {
-		prio, s = p, rest
+		pri, s = p, rest
 	}
 	s = skipSyslogTimestamp(s)
 	ident, s := parseSyslogIdent(s)
@@ -339,13 +339,38 @@ func ParseSyslog(data []byte) *Event {
 		return nil
 	}
 	s = truncateMsg(s, MaxMessageLen)
-	return &Event{Msg: s, Prio: prio, SyslogIdentifier: ident}
+	e := &Event{Msg: s, Prio: Priority(pri & 7), SyslogIdentifier: ident}
+	// systemd-journald records a facility other than kern.
+	if fac := pri >> 3; fac != 0 {
+		e.Fields = FacilityFields(fac)
+	}
+	return e
+}
+
+// facilityFields holds one read-only Fields map per facility a <PRI> of
+// up to three digits can name, so the events that carry one share it
+// rather than each allocating its own.
+var facilityFields = func() (m [1000 >> 3]map[string]string) {
+	for i := range m {
+		m[i] = map[string]string{"SYSLOG_FACILITY": strconv.Itoa(i)}
+	}
+	return m
+}()
+
+// FacilityFields is the Fields of an event from syslog facility fac,
+// SYSLOG_FACILITY=fac, as journalctl --facility matches it. The map is
+// shared: it must not be written to.
+func FacilityFields(fac int) map[string]string {
+	if fac < 0 || fac >= len(facilityFields) {
+		return map[string]string{"SYSLOG_FACILITY": strconv.Itoa(fac)}
+	}
+	return facilityFields[fac]
 }
 
 // parseSyslogPRI reads "<N>" with N of one to three digits, facility and
-// severity together, and returns the severity. Anything else is not a
-// priority prefix and is left in place.
-func parseSyslogPRI(s string) (Priority, string, bool) {
+// severity together, and returns N. Anything else is not a priority
+// prefix and is left in place.
+func parseSyslogPRI(s string) (int, string, bool) {
 	if len(s) < 3 || s[0] != '<' {
 		return 0, s, false
 	}
@@ -360,7 +385,7 @@ func parseSyslogPRI(s string) (Priority, string, bool) {
 		}
 		n = n*10 + int(c-'0')
 	}
-	return Priority(n & 7), s[end+1:], true
+	return n, s[end+1:], true
 }
 
 // skipSyslogTimestamp drops an RFC 3164 timestamp, "Mmm dd hh:mm:ss "

@@ -26,6 +26,12 @@ verified with `git tag -v`.
 
 ### Added
 
+- **`slinit-journalctl --facility=auth,authpriv`.** The journal now
+  records a /dev/log message's syslog facility, unless it is kern, and
+  a kernel message's, as `SYSLOG_FACILITY=` (systemd-journald's field),
+  and `--facility` keeps the entries of the facilities named. It was
+  accepted with a warning and ignored. Entries recorded before have no
+  facility and match none.
 - **`slinit-journalctl -u sshd.service` and `-u 'getty@*'`.** A unit
   name given with its `.service` suffix, the form systemd's journalctl
   documents and most scripts use, now names the slinit service without

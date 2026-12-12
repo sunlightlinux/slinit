@@ -154,8 +154,12 @@ the same word, as in **-ocat**, **-tsshd**, **-p3** or **-b-1**
 **-S**, **--since=**\ *TIME*, **--until=**\ *TIME*
 :   Restrict to a time range. See **TIME FORMATS** below.
 
-**--facility=**\ *NAME*\|\ *N*
-:   Accepted for parity; slinit does not currently record facility.
+**--facility=**\ *NAME*\|\ *N*\ [,...]
+:   Keep entries of the syslog facilities named (**kern**, **user**,
+    **auth**, **authpriv**, ... or **0**..**23**), as matches on
+    **SYSLOG_FACILITY=**: messages to */dev/log* record their facility
+    unless it is kern, kernel messages always do (since 4.18.0; before,
+    the option was accepted and ignored with a warning).
     A warning is emitted.
 
 **-k**, **--dmesg**

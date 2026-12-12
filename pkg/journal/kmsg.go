@@ -225,6 +225,10 @@ func parseKmsgLine(line string) *Event {
 		return nil
 	}
 	sev := Priority(pri64 & 0x7)
+	// The facility is kern for the kernel's own messages; a process
+	// that writes to /dev/kmsg gets user unless it names another.
+	// systemd-journald records it either way.
+	fac := int(pri64 >> 3)
 
 	// USEC = monotonic microseconds since boot. Not used to overwrite
 	// Ts (that's wall-clock) but could inform Mts if we care. For
@@ -238,5 +242,6 @@ func parseKmsgLine(line string) *Event {
 		Prio:      sev,
 		Transport: TransportKernel,
 		Unit:      "kernel",
+		Fields:    FacilityFields(fac),
 	}
 }

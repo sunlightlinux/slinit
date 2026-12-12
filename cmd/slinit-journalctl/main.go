@@ -157,7 +157,7 @@ type options struct {
 	identifiers        []string // -t IDENT — SYSLOG_IDENTIFIER include-set
 	excludeIdentifiers []string // -T IDENT — SYSLOG_IDENTIFIER exclude-set
 	facility           []int    // --facility=NAME|N — reserved; slinit doesn't record facility yet
-	facilitySet        bool     // sentinel: --facility was present (emits WARN)
+	facilitySet        bool     // sentinel: --facility was present
 	grep               string   // -g PATTERN — RE2 regex on MESSAGE
 	grepCaseSensitive  bool     // --case-sensitive[=BOOL] — override -g's default heuristic
 	grepCaseSet        bool     // sentinel: user explicitly passed --case-sensitive
@@ -976,7 +976,28 @@ func parseArgs(args []string) (options, error) {
 		}
 		opts.matches = m
 	}
+	opts.matches = addFacilityMatches(opts.matches, opts.facility)
 	return opts, nil
+}
+
+// addFacilityMatches adds --facility to the matches the way journalctl
+// does: SYSLOG_FACILITY= terms, which OR with each other and AND with
+// the other fields of every group.
+func addFacilityMatches(groups [][]string, facilities []int) [][]string {
+	if len(facilities) == 0 {
+		return groups
+	}
+	var terms []string
+	for _, f := range facilities {
+		terms = append(terms, "SYSLOG_FACILITY="+strconv.Itoa(f))
+	}
+	if len(groups) == 0 {
+		return [][]string{terms}
+	}
+	for i := range groups {
+		groups[i] = append(groups[i], terms...)
+	}
+	return groups
 }
 
 // Short options by what follows their letter, as journalctl declares
@@ -1498,12 +1519,6 @@ func resolveSocketPath(opts options) string {
 // The file path never dials a socket, so --file + --follow is rejected
 // (inotify-based file follow arrives with Phase 3 / 2h cursor work).
 func runQuery(opts options) error {
-	// Warn once about flags whose semantics don't map to slinit's
-	// journal model. The flag is still parsed so scripts don't break;
-	// the operator just learns not to rely on it.
-	if opts.facilitySet && !opts.quiet {
-		fmt.Fprintln(os.Stderr, "slinit-journalctl: --facility parsed but ignored (slinit events don't record a syslog facility yet)")
-	}
 	if opts.machineTarget != "" {
 		// -M CONTAINER routes the query into the container's own
 		// journal via pkg/machine's file registry. slinit does not
@@ -4724,7 +4739,7 @@ Flags:
   -U, --user-unit=NAME        Filter by user-scope unit (also forces --user)
   -t, --identifier=IDENT      Include events with matching SYSLOG_IDENTIFIER (repeatable)
   -T, --exclude-identifier=I  Drop events with matching SYSLOG_IDENTIFIER (repeatable)
-      --facility=NAME|N       Parsed, accepted; slinit doesn't record facility yet (WARN emitted)
+      --facility=NAME|N       Keep entries of these syslog facilities (comma-separated)
   -g, --grep=PATTERN          RE2 regex on MESSAGE; default case-insensitive if pattern is all-lowercase
       --case-sensitive[=BOOL] Override the case heuristic used by -g
   -p, --priority=LVL          Keep only events at LVL or more urgent (0..7 or emerg..debug)
