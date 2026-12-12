@@ -562,7 +562,8 @@ what tells you the oldest slinit your configuration will run on. See
     Not covered: a legacy configuration directory is restored only
     by a **dynamic-user** start of a service that names it. One whose
     service is no longer dynamic, was removed or is never started
-    stays a pool UID's (**slinit-check**(8) warns about it), and one
+    stays a pool UID's (**slinit-check**(8) warns about it, and about
+    a directory still marked by a restore that did not finish), and one
     that was chowned back to root by hand is not looked into: check
     the tree yourself, `find /etc/`*name*` -uid +61183 -uid -65520`
     lists what the pool's UIDs own. During a restore a process of the

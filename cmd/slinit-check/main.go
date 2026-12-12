@@ -249,13 +249,23 @@ func main() {
 			warnings += w
 		}
 
-		// A configuration directory a dynamic-user pool UID owns.
-		for _, dir := range configDirsOfPool(config.ConfigurationDirectories(desc, config.CurrentManagerScope(userMode)), dirOwner) {
+		// A configuration directory a UID of the dynamic-user range
+		// owns, or one whose restore did not finish.
+		cfgDirs := config.ConfigurationDirectories(desc, config.CurrentManagerScope(userMode))
+		for _, dir := range configDirsOfPool(cfgDirs, dirOwner) {
 			lo, hi := service.DynamicUIDRange()
-			fmt.Fprintf(stderr, "  WARNING [%s]: configuration-directory %q is owned by a UID of the dynamic-user pool (%d to %d), "+
-				"left by slinit 4.15 to 4.17: only a start of this service with dynamic-user = yes takes it back to root; "+
-				"otherwise chown it yourself and check what is in it (slinit-service(5), dynamic-user)\n",
+			fmt.Fprintf(stderr, "  WARNING [%s]: configuration-directory %q is owned by a UID in the dynamic-user range (%d-%d): "+
+				"if a dynamic-user service left it (slinit 4.15 to 4.17 gave it the directory), only a start of this service "+
+				"with dynamic-user = yes takes it back to root; otherwise chown it yourself and check what is in it "+
+				"(slinit-service(5), dynamic-user)\n",
 				name, dir, lo, hi)
+			warnings++
+		}
+		for _, dir := range configDirsPending(cfgDirs, process.ConfigDirRestorePending) {
+			fmt.Fprintf(stderr, "  WARNING [%s]: configuration-directory %q is marked as being taken back from the dynamic-user pool "+
+				"and is closed: a start of this service with dynamic-user = yes finishes that; after repairing it by hand "+
+				"remove the mark (slinit-service(5), dynamic-user)\n",
+				name, dir)
 			warnings++
 		}
 
@@ -1174,14 +1184,27 @@ func dirOwner(path string) (uint32, bool) {
 	return st.Uid, true
 }
 
-// configDirsOfPool are the directories among dirs that a UID of the
-// dynamic-user pool owns: left to it by a start of slinit 4.15 to 4.17,
-// and taken back only by a dynamic-user start of a service naming them.
+// configDirsOfPool are the directories among dirs that a UID in the
+// dynamic-user range owns: left to it by a start of slinit 4.15 to
+// 4.17 (and then taken back only by a dynamic-user start of a service
+// naming them), or an account's that happens to lie in the range.
 func configDirsOfPool(dirs []string, owner func(string) (uint32, bool)) []string {
 	lo, hi := service.DynamicUIDRange()
 	var out []string
 	for _, d := range dirs {
 		if uid, ok := owner(d); ok && uid >= lo && uid <= hi {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+// configDirsPending are the directories among dirs that carry the mark
+// of a restore that did not finish.
+func configDirsPending(dirs []string, pending func(string) bool) []string {
+	var out []string
+	for _, d := range dirs {
+		if pending(d) {
 			out = append(out, d)
 		}
 	}

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sunlightlinux/slinit/pkg/process"
 	"github.com/sunlightlinux/slinit/pkg/service"
 )
 
@@ -54,5 +55,30 @@ func TestConfigDirsOfPool(t *testing.T) {
 	}
 	if _, ok := dirOwner("/proc/self/exe"); ok {
 		t.Error("dirOwner took a link for a directory")
+	}
+}
+
+// A directory whose restore did not finish is reported too: by its
+// mode (root:root 1000) where slinit-check can see it.
+func TestConfigDirsPending(t *testing.T) {
+	got := configDirsPending([]string{"/a", "/b", "/c"}, func(p string) bool { return p == "/b" })
+	if strings.Join(got, " ") != "/b" {
+		t.Errorf("got %q, want /b", got)
+	}
+	if os.Getuid() != 0 {
+		return // the mark by mode is root:root
+	}
+	dir := filepath.Join(t.TempDir(), "x")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if process.ConfigDirRestorePending(dir) {
+		t.Error("a plain directory is taken for a pending restore")
+	}
+	if err := os.Chmod(dir, os.ModeSticky); err != nil {
+		t.Fatal(err)
+	}
+	if !process.ConfigDirRestorePending(dir) {
+		t.Error("root:root 1000 is not taken for a pending restore")
 	}
 }

@@ -137,7 +137,8 @@ verified with `git tag -v`.
   `dynamic-user`, was removed or is never started, and a directory
   you already chowned back while pool UIDs still own files in it.
   `slinit-check` warns about a `configuration-directory` a pool UID
-  owns; `find /etc/NAME -uid +61183 -uid -65520` lists what the pool
+  owns, and about one still marked by a restore that did not finish;
+  `find /etc/NAME -uid +61183 -uid -65520` lists what the pool
   (61184 to 65519) owns in one. A directory you gave on purpose to
   an account whose UID lies in that range is taken for a leftover
   and restored; such an account should not exist beside
