@@ -812,7 +812,8 @@ func (s *sessionObject) TakeControl(sender dbus.Sender, force bool) *dbus.Error 
 		s.m.dbgf("session %s: TakeControl from %s refused: not the owner", s.id, sender)
 		return errAccessDenied("Only owner of session may take control")
 	}
-	derr := takeControl(s.id, string(sender), force)
+	gone, derr := takeControl(s.id, string(sender), force)
+	s.m.sendDevNotes(gone)
 	s.m.dbgf("session %s: TakeControl(force=%v) from %s: %v", s.id, force, sender, errText(derr))
 	if derr == nil && rec.SeatID != "" {
 		s.m.attachVT(s.id, string(sender), rec.VTNr, rec.UserID)
@@ -868,15 +869,15 @@ func (s *sessionObject) ReleaseDevice(sender dbus.Sender, major, minor uint32) *
 	if !isController(s.id, string(sender)) {
 		return errNotController()
 	}
-	releaseDevice(s.id, major, minor)
+	s.m.sendDevNotes(releaseDevice(s.id, major, minor))
 	s.m.dbgf("session %s: ReleaseDevice %d:%d from %s", s.id, major, minor, sender)
 	return nil
 }
 
 // PauseDeviceComplete is the client's acknowledgement of a PauseDevice
-// signal. Only "force" pauses are sent (vtcontrol.go), which are done
-// before the signal goes out and wait for no one, so there is nothing to
-// complete; but the method has to exist or a compositor that acks
+// signal. Only "force" and "gone" are sent (vtcontrol.go, device.go),
+// which are done before the signal goes out and wait for no one, so
+// there is nothing to complete; but the method has to exist or a compositor that acks
 // unconditionally takes an UnknownMethod error mid-handover.
 func (s *sessionObject) PauseDeviceComplete(sender dbus.Sender, major, minor uint32) *dbus.Error {
 	if !isController(s.id, string(sender)) {

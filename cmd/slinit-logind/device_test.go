@@ -24,20 +24,20 @@ func TestTakeControlIsExclusive(t *testing.T) {
 	resetDevices()
 	defer resetDevices()
 
-	if err := takeControl("c1", ":1.ctl", false); err != nil {
+	if _, err := takeControl("c1", ":1.ctl", false); err != nil {
 		t.Fatalf("first TakeControl: %v", err)
 	}
-	if err := takeControl("c1", ":1.other", false); err == nil || err.Name != "org.freedesktop.login1.DeviceIsTaken" {
+	if _, err := takeControl("c1", ":1.other", false); err == nil || err.Name != "org.freedesktop.login1.DeviceIsTaken" {
 		t.Errorf("a second controller without force: %v, want DeviceIsTaken", err)
 	}
-	if err := takeControl("c1", ":1.other", true); err != nil {
+	if _, err := takeControl("c1", ":1.other", true); err != nil {
 		t.Errorf("TakeControl with force should displace the incumbent: %v", err)
 	}
 	if !isController("c1", ":1.other") || isController("c1", ":1.ctl") {
 		t.Error("the forced take did not hand control over")
 	}
 	// A different session is unaffected by c1's controller.
-	if err := takeControl("c2", ":1.ctl", false); err != nil {
+	if _, err := takeControl("c2", ":1.ctl", false); err != nil {
 		t.Errorf("TakeControl on a second session: %v", err)
 	}
 }
@@ -50,7 +50,7 @@ func TestTakeControlIsExclusive(t *testing.T) {
 func TestTakeControlAgainByTheController(t *testing.T) {
 	resetDevices()
 	defer resetDevices()
-	if err := takeControl("c1", ":1.ctl", false); err != nil {
+	if _, err := takeControl("c1", ":1.ctl", false); err != nil {
 		t.Fatal(err)
 	}
 	f, err := os.OpenFile("/dev/null", os.O_RDWR, 0)
@@ -61,7 +61,7 @@ func TestTakeControlAgainByTheController(t *testing.T) {
 	devices["c1"].files[devKey{1, 3}] = f
 	devicesMu.Unlock()
 	for _, force := range []bool{false, true} {
-		if err := takeControl("c1", ":1.ctl", force); err != nil {
+		if _, err := takeControl("c1", ":1.ctl", force); err != nil {
 			t.Errorf("TakeControl(force=%v) by the controller: %v", force, err)
 		}
 	}

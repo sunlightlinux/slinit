@@ -41,20 +41,20 @@ func TestControlFreedWhenControllerLeavesTheBus(t *testing.T) {
 	devicesMu.Unlock()
 	t.Cleanup(func() { devicesMu.Lock(); devices = map[string]*sessionDevices{}; devicesMu.Unlock() })
 
-	if err := takeControl("c13", ":1.77", false); err != nil {
+	if _, err := takeControl("c13", ":1.77", false); err != nil {
 		t.Fatal(err)
 	}
-	if err := takeControl("c13", ":1.78", false); err == nil || err.Name != "org.freedesktop.login1.DeviceIsTaken" {
+	if _, err := takeControl("c13", ":1.78", false); err == nil || err.Name != "org.freedesktop.login1.DeviceIsTaken" {
 		t.Fatalf("second compositor while the first lives: %v, want DeviceIsTaken", err)
 	}
-	if err := takeControl("c20", ":1.90", false); err != nil {
+	if _, err := takeControl("c20", ":1.90", false); err != nil {
 		t.Fatal(err)
 	}
 
 	if ids := dropController(":1.77"); len(ids) != 1 || ids[0] != "c13" {
 		t.Fatalf("dropController(:1.77) released %v, want [c13]", ids)
 	}
-	if err := takeControl("c13", ":1.78", false); err != nil {
+	if _, err := takeControl("c13", ":1.78", false); err != nil {
 		t.Errorf("after the first compositor left the bus, TakeControl: %v", err)
 	}
 	if !isController("c20", ":1.90") {

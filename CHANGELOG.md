@@ -56,6 +56,11 @@ verified with `git tag -v`.
   what `socket-accept` has always done, and what a template with a
   `socket` stream still gets. Compat: converting an Accept=yes pair
   without a `socket` stream again adds the line.
+- **slinit-logind: `PauseDevice` with the type `gone`.** As
+  systemd-logind, the controller is told when a device leaves its
+  session: on its own `ReleaseDevice`, and, for every device it held,
+  when a forced `TakeControl` displaces it. (A device unplugged while
+  held is still not noticed.)
 
 ### Fixed
 

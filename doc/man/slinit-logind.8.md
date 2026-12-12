@@ -308,6 +308,16 @@ with automatic switching, when control is released. Before this, a VT
 switch away from a Wayland session — a display manager's "Switch User"
 — could wait for good, and the session kept DRM master behind it.
 
+A device that leaves its session is stopped first, as in systemd: a DRM
+node loses master and an input or hidraw node is revoked, so the copy
+of the descriptor the controller keeps reads nothing more. That holds
+for *ReleaseDevice*, *ReleaseControl*, a controller that leaves the bus
+or is displaced by a forced *TakeControl*, and the end of the session.
+On *ReleaseDevice*, and for each device a displaced controller held,
+the controller is sent *PauseDevice* with the type *gone*. A device
+unplugged while a session holds it is not noticed: no *gone* is sent
+for it.
+
 # SESSION LIFETIME
 
 A session ends when its leader process exits, which the daemon watches

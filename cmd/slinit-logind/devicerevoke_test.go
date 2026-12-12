@@ -53,7 +53,7 @@ func TestLettingGoOfAnInputDeviceRevokesIt(t *testing.T) {
 		"ReleaseControl":        func() { releaseControl("c1") },
 		"the controller leaves": func() { dropController(":1.10") },
 		"a forced TakeControl": func() {
-			if err := takeControl("c1", ":1.99", true); err != nil {
+			if _, err := takeControl("c1", ":1.99", true); err != nil {
 				t.Fatal(err)
 			}
 		},

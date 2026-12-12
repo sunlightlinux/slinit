@@ -59,6 +59,10 @@ type devNote struct {
 	member              string // "PauseDevice" or "ResumeDevice"
 	key                 devKey
 	fd                  *os.File
+	// how is a PauseDevice's type: "" for "force", the session left
+	// the front and the device is paused; "gone", the device is the
+	// session's no longer.
+	how string
 }
 
 var (
@@ -74,7 +78,11 @@ var (
 // controller is the caller's bus name. The device calls are refused to
 // anyone else, as in systemd: a session's owner may run many processes, and
 // only the one that took control may ask for its devices.
-func takeControl(id, controller string, force bool) *dbus.Error {
+//
+// A displaced controller is owed PauseDevice "gone" for each device it
+// held, as systemd's session_set_controller sends
+// (session_release_controller with notify): the notes returned.
+func takeControl(id, controller string, force bool) ([]devNote, *dbus.Error) {
 	devicesMu.Lock()
 	defer devicesMu.Unlock()
 
@@ -82,19 +90,25 @@ func takeControl(id, controller string, force bool) *dbus.Error {
 	// systemd's session_set_controller returns early for it; a forced
 	// repeat used to close them under the running compositor.
 	if sd := devices[id]; sd != nil && sd.controlled && sd.controller == controller {
-		return nil
+		return nil, nil
 	}
 	if sd := devices[id]; sd != nil && sd.controlled && !force {
-		return dbus.NewError("org.freedesktop.login1.DeviceIsTaken",
+		return nil, dbus.NewError("org.freedesktop.login1.DeviceIsTaken",
 			[]any{"session " + id + " already has a controller"})
 	}
+	var notes []devNote
 	if sd := devices[id]; sd != nil {
 		// A forced take displaces the incumbent: its descriptors go
 		// with it, or it would keep DRM master behind the new owner.
+		if sd.controlled {
+			for key := range sd.files {
+				notes = append(notes, devNote{session: id, controller: sd.controller, member: "PauseDevice", key: key, how: "gone"})
+			}
+		}
 		closeSessionDevicesLocked(id)
 	}
 	devices[id] = &sessionDevices{controlled: true, controller: controller, files: map[devKey]*os.File{}}
-	return nil
+	return notes, nil
 }
 
 // isController reports whether sender holds control of session id.
@@ -365,9 +379,12 @@ func (m *manager) sendDevNote(n devNote) error {
 
 func devNoteMessage(n devNote) *dbus.Message {
 	var body []any
-	if n.member == "ResumeDevice" {
+	switch {
+	case n.member == "ResumeDevice":
 		body = []any{n.key.major, n.key.minor, dbus.UnixFD(n.fd.Fd())}
-	} else {
+	case n.how != "":
+		body = []any{n.key.major, n.key.minor, n.how}
+	default:
 		body = []any{n.key.major, n.key.minor, "force"}
 	}
 	return &dbus.Message{
@@ -473,21 +490,29 @@ func takeDevice(id string, major, minor uint32) (dbus.UnixFD, bool, *dbus.Error)
 }
 
 // releaseDevice closes our copy of one device, dropping DRM master with
-// it. The client keeps its own dup until it closes that itself.
-func releaseDevice(id string, major, minor uint32) {
+// it. The client keeps its own dup until it closes that itself. The
+// controller is owed PauseDevice "gone" for it, as systemd sends
+// whenever a device leaves a session that has one: the note returned.
+func releaseDevice(id string, major, minor uint32) []devNote {
 	devicesMu.Lock()
 	defer devicesMu.Unlock()
 
 	sd := devices[id]
 	if sd == nil {
-		return
+		return nil
 	}
 	key := devKey{major, minor}
-	if f, ok := sd.files[key]; ok {
-		dropAndClose(f)
-		delete(sd.files, key)
-		delete(sd.paused, key)
+	f, ok := sd.files[key]
+	if !ok {
+		return nil
 	}
+	dropAndClose(f)
+	delete(sd.files, key)
+	delete(sd.paused, key)
+	if !sd.controlled {
+		return nil
+	}
+	return []devNote{{session: id, controller: sd.controller, member: "PauseDevice", key: key, how: "gone"}}
 }
 
 // vanishedName returns the unique bus name a NameOwnerChanged signal

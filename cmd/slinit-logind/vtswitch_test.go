@@ -196,7 +196,7 @@ func TestAttachVTOnlyForTheController(t *testing.T) {
 	resetDevices()
 	t.Cleanup(resetDevices)
 	m := &manager{}
-	if err := takeControl("c1", ":1.10", false); err != nil {
+	if _, err := takeControl("c1", ":1.10", false); err != nil {
 		t.Fatal(err)
 	}
 	m.attachVT("c1", ":1.10", 4, 1000)
