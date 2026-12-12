@@ -26,6 +26,12 @@ verified with `git tag -v`.
 
 ### Added
 
+- **`slinit-journalctl --since "1 hour ago"`.** `--since` and `--until`
+  take the timestamps of systemd.time(7) that scripts use: `SPAN ago`,
+  `-SPAN` and `+SPAN` with any of its units and several of them
+  (`-1h30min`, `10 min ago`), `@EPOCH`, `HH:MM[:SS]` for today,
+  `YYYY-MM-DD HH:MM`, a `T` between date and time, a weekday before and
+  `UTC` after, and `tomorrow`. Each was refused with "could not parse".
 - **`slinit-journalctl --facility=auth,authpriv`.** The journal now
   records a /dev/log message's syslog facility, unless it is kern, and
   a kernel message's, as `SYSLOG_FACILITY=` (systemd-journald's field),

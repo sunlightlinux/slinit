@@ -481,15 +481,25 @@ the same word, as in **-ocat**, **-tsshd**, **-p3** or **-b-1**
 
 # TIME FORMATS
 
-**--since** and **--until** accept:
+**--since** and **--until** accept the timestamps of
+**systemd.time**(7) that scripts use (all but the first five and
+**-N**\ *UNIT* since 4.18.0):
 
 - **now** — current wall clock
-- **today** | **yesterday** — local midnight-based
+- **today** | **yesterday** | **tomorrow** — local midnight-based
 - *YYYY-MM-DD* — local midnight
-- *"YYYY-MM-DD HH:MM:SS"* — local wall time (quote to preserve the space)
+- *"YYYY-MM-DD HH:MM[:SS[.FRACTION]]"*, also with **T** for the space —
+  local wall time (quote to preserve the space); a weekday may come
+  first (*"Thu 2026-07-30 10:00"*) and **UTC** last
+- *HH:MM[:SS]* — that time today
 - **RFC 3339** — `2026-07-31T12:00:00Z` or with numeric offset
-- **-N**\ **s** / **-N**\ **m** / **-N**\ **h** / **-N**\ **d** —
-  *N* seconds / minutes / hours / days ago
+- **@**\ *SECONDS* — since the epoch, with an optional fraction
+- **-**\ *SPAN* or *"SPAN* **ago"** — that long before now; **+**\ *SPAN*
+  or *"SPAN* **left"** — after it. *SPAN* is one or more number and
+  unit pairs, as in **-1h30min**, *"1 hour ago"*, *"10 min ago"* or
+  **-1.5d**; the units are **us**, **ms**, **s**/**sec**,
+  **m**/**min**, **h**/**hour**, **d**/**day**, **w**/**week**,
+  **M**/**month** and **y**/**year**, and their plurals
 
 # WIRE PATH
 
