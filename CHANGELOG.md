@@ -259,6 +259,12 @@ verified with `git tag -v`.
   between, open to group alice; they now go through the same narrowed
   mode as z, and leave an owner that is already right alone.
 
+- **slinit-checkpath: changing owner and mode together opened a window
+  with the old mode.** The owner went first, so a 0660 file made
+  `-m 0600 -o alice:alice` was 0660 alice:alice until the chmod, open to
+  group alice. The mode is now first narrowed to the bits the old and
+  new modes share, as systemd-tmpfiles does.
+
 ### Fixed
 
 - **The converter's notes on `StandardOutput=`/`StandardError=` set to
