@@ -158,7 +158,8 @@ var (
 )
 
 // collectFDs appends every descriptor in v, at any depth, to fds; a
-// descriptor named twice is listed once.
+// descriptor named twice is listed once. It goes where godbus's encoder
+// goes: slices, arrays, maps, variants, pointers and a struct's fields.
 func collectFDs(v reflect.Value, fds []int) []int {
 	switch {
 	case !v.IsValid():
@@ -174,8 +175,15 @@ func collectFDs(v reflect.Value, fds []int) []int {
 		fds = collectFDs(reflect.ValueOf(v.Interface().(dbus.Variant).Value()), fds)
 	default:
 		switch v.Kind() {
-		case reflect.Interface:
+		case reflect.Interface, reflect.Ptr:
 			fds = collectFDs(v.Elem(), fds)
+		case reflect.Struct:
+			// The fields godbus encodes: exported, not tagged out.
+			for i := 0; i < v.NumField(); i++ {
+				if f := v.Type().Field(i); f.PkgPath == "" && f.Tag.Get("dbus") != "-" {
+					fds = collectFDs(v.Field(i), fds)
+				}
+			}
 		case reflect.Slice, reflect.Array:
 			for i := 0; i < v.Len(); i++ {
 				fds = collectFDs(v.Index(i), fds)
