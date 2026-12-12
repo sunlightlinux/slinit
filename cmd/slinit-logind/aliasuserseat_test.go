@@ -1,0 +1,163 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/godbus/dbus/v5"
+
+	"github.com/sunlightlinux/slinit/internal/dbustest"
+)
+
+// The user/self, seat/self and seat/auto paths answer every method the
+// objects they stand for do, with the same arguments.
+func TestUserSeatAliasesCarryEveryMethod(t *testing.T) {
+	for _, c := range []struct{ alias, real any }{
+		{&userAlias{}, &userObject{}},
+		{&seatAlias{}, &seatObject{}},
+	} {
+		alias, real := reflect.TypeOf(c.alias), reflect.TypeOf(c.real)
+		for i := 0; i < real.NumMethod(); i++ {
+			name := real.Method(i).Name
+			am, ok := alias.MethodByName(name)
+			if !ok {
+				t.Errorf("%v lacks %s", alias, name)
+				continue
+			}
+			rm := real.Method(i).Type
+			same := am.Type.NumIn() == rm.NumIn() && am.Type.NumOut() == rm.NumOut()
+			for j := 1; same && j < rm.NumIn(); j++ {
+				same = am.Type.In(j) == rm.In(j)
+			}
+			for j := 0; same && j < rm.NumOut(); j++ {
+				same = am.Type.Out(j) == rm.Out(j)
+			}
+			if !same {
+				t.Errorf("%v.%s: %v, the object's %v", alias, name, am.Type, rm)
+			}
+		}
+	}
+}
+
+// aliasWorld: alice (uid 1000) is in session c1 on seat0, bob's pid is
+// in no session, and carol (1002) in seatless session c2.
+func aliasWorld(t *testing.T) *manager {
+	t.Helper()
+	m := usersBus(t)
+	if err := writeJSONAtomic(sessionFile("c2"), SessionRecord{ID: "c2", UserID: 1002}); err != nil {
+		t.Fatal(err)
+	}
+	for _, uid := range []uint32{1000, 1002} {
+		if err := os.MkdirAll(filepath.Dir(userFile(uid)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := writeJSONAtomic(userFile(uid), UserRecord{UID: uid}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	orig := callerSession
+	callerSession = func(_ *manager, s dbus.Sender, name string) (SessionRecord, bool) {
+		var rec SessionRecord
+		switch s {
+		case alice:
+			return rec, readJSON(sessionFile("c1"), &rec)
+		case ":1.carol":
+			return rec, readJSON(sessionFile("c2"), &rec)
+		}
+		return rec, false
+	}
+	t.Cleanup(func() { callerSession = orig })
+	return m
+}
+
+func TestUserSelfResolvesTheCallersUser(t *testing.T) {
+	m := aliasWorld(t)
+	if uid, err := m.callerUser(alice); err != nil || uid != 1000 {
+		t.Errorf("user/self for alice: %d, %v; want 1000", uid, err)
+	}
+	if _, err := m.callerUser(bob); err == nil || err.Name != "org.freedesktop.login1.NoUserForPID" {
+		t.Errorf("user/self for a caller in no session: %v, want NoUserForPID", err)
+	}
+	// GetUser with UID_INVALID is the caller's user, as in systemd.
+	if p, err := m.GetUser(alice, ^uint32(0)); err != nil || p != userPath(1000) {
+		t.Errorf("GetUser(UID_INVALID) for alice: %v, %v", p, err)
+	}
+	if _, err := m.GetUser(bob, ^uint32(0)); err == nil || err.Name != "org.freedesktop.login1.NoUserForPID" {
+		t.Errorf("GetUser(UID_INVALID) for bob: %v, want NoUserForPID", err)
+	}
+	// The alias acts for the caller's user and with the caller's rights.
+	ua := &userAlias{m: m}
+	if err := ua.Kill(alice, 0); err == nil || err.Name != "org.freedesktop.DBus.Error.InvalidArgs" {
+		t.Errorf("user/self Kill(0): %v, want InvalidArgs from the user's Kill", err)
+	}
+	if err := ua.Terminate(bob); err == nil || err.Name != "org.freedesktop.login1.NoUserForPID" {
+		t.Errorf("user/self Terminate for bob: %v, want NoUserForPID", err)
+	}
+}
+
+func TestSeatSelfResolvesTheCallersSeat(t *testing.T) {
+	m := aliasWorld(t)
+	for _, name := range []string{"self", "auto"} {
+		if id, err := m.callerSeat(alice, name); err != nil || id != "seat0" {
+			t.Errorf("seat/%s for alice: %q, %v; want seat0", name, id, err)
+		}
+		if _, err := m.callerSeat(":1.carol", name); err == nil || err.Name != "org.freedesktop.login1.NoSuchSeat" {
+			t.Errorf("seat/%s for a seatless session: %v, want NoSuchSeat", name, err)
+		}
+		if _, err := m.callerSeat(bob, name); err == nil || err.Name != "org.freedesktop.login1.NoSessionForPID" {
+			t.Errorf("seat/%s for a caller in no session: %v, want NoSessionForPID", name, err)
+		}
+	}
+	// A method on the alias is the seat's, with its checks: bob may not
+	// switch VTs from outside any session, and is told so by the alias.
+	sa := &seatAlias{m: m, name: "self"}
+	if err := sa.SwitchTo(bob, 2); err == nil {
+		t.Error("seat/self SwitchTo from a caller in no session succeeded")
+	}
+}
+
+// Over a bus: user/self is served, answers the caller's user's
+// properties, and introspects as a User.
+func TestUserSelfOverTheBus(t *testing.T) {
+	aliasWorld(t)
+	server, client := dbustest.Pair(t)
+	m := &manager{conn: server, inhibitors: newInhibitRegistry()}
+	orig := callerSession
+	callerSession = func(*manager, dbus.Sender, string) (SessionRecord, bool) {
+		var rec SessionRecord
+		return rec, readJSON(sessionFile("c1"), &rec)
+	}
+	t.Cleanup(func() { callerSession = orig })
+	m.registerUserObject(UserRecord{UID: 1000, Name: "alice"})
+	m.registerUserSeatAliases()
+
+	obj := client.Object(busName, dbus.ObjectPath(objPath+"/user/self"))
+	var all map[string]dbus.Variant
+	if err := obj.Call("org.freedesktop.DBus.Properties.GetAll", 0, "").Store(&all); err != nil {
+		t.Fatal(err)
+	}
+	if all["UID"].Value() != uint32(1000) || all["Name"].Value() != "alice" {
+		t.Errorf("user/self: UID %v, Name %v", all["UID"], all["Name"])
+	}
+	if _, ok := all["IdleHint"]; !ok {
+		t.Error("user/self has no IdleHint")
+	}
+	var xml string
+	if err := obj.Call("org.freedesktop.DBus.Introspectable.Introspect", 0).Store(&xml); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`interface name="org.freedesktop.login1.User"`, `method name="Kill"`, `property name="Linger"`} {
+		if !strings.Contains(xml, want) {
+			t.Errorf("user/self introspection lacks %s", want)
+		}
+	}
+	// seat/self: no seat object exported here, so the seat is unknown.
+	err := client.Object(busName, dbus.ObjectPath(objPath+"/seat/self")).
+		Call("org.freedesktop.DBus.Properties.Get", 0, seatIface, "Id").Err
+	if e, ok := err.(dbus.Error); !ok || e.Name != "org.freedesktop.login1.NoSuchSeat" {
+		t.Errorf("seat/self with no seat object: %v, want NoSuchSeat", err)
+	}
+}

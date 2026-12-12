@@ -392,6 +392,20 @@ func (m *manager) userPropsSpec(rec UserRecord) map[string]map[string]*prop.Prop
 	}
 }
 
+// userIdle and seatIdle compute a user's and a seat's idleness from
+// their sessions', for their property wrappers.
+func (m *manager) userIdle(uid uint32) func(time.Time) (bool, time.Time) {
+	return func(now time.Time) (bool, time.Time) {
+		return m.aggregateIdle(sessionsWhere(func(r SessionRecord) bool { return r.UserID == uid }), now)
+	}
+}
+
+func (m *manager) seatIdle(id string) func(time.Time) (bool, time.Time) {
+	return func(now time.Time) (bool, time.Time) {
+		return m.aggregateIdle(sessionsWhere(func(r SessionRecord) bool { return r.SeatID == id }), now)
+	}
+}
+
 // registerUserObject exports the per-user D-Bus object.
 func (m *manager) registerUserObject(rec UserRecord) {
 	uo := &userObject{m: m, uid: rec.UID}
@@ -410,10 +424,7 @@ func (m *manager) registerUserObject(rec UserRecord) {
 	}
 	m.userProps[rec.UID] = props
 	m.mu.Unlock()
-	uid := rec.UID
-	m.exportPropsWrapper(path, props, userIface, "", func(now time.Time) (bool, time.Time) {
-		return m.aggregateIdle(sessionsWhere(func(r SessionRecord) bool { return r.UserID == uid }), now)
-	})
+	m.exportPropsWrapper(path, props, userIface, "", m.userIdle(rec.UID))
 	_ = m.conn.Export(uo, path, userIface)
 
 	node := &introspect.Node{
@@ -516,9 +527,7 @@ func (m *manager) ensureSeat(id string) {
 	}
 	m.seatProps[id] = props
 	m.mu.Unlock()
-	m.exportPropsWrapper(path, props, seatIface, "", func(now time.Time) (bool, time.Time) {
-		return m.aggregateIdle(sessionsWhere(func(r SessionRecord) bool { return r.SeatID == id }), now)
-	})
+	m.exportPropsWrapper(path, props, seatIface, "", m.seatIdle(id))
 	_ = m.conn.Export(so, path, seatIface)
 	// A GPU udev has not probed yet makes the seat graphical later.
 	go m.watchSeatGraphical(id, nil)

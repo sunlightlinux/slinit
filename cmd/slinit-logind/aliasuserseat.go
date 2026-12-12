@@ -1,0 +1,236 @@
+package main
+
+// The user/self, seat/self and seat/auto paths: systemd's convenience
+// objects for the caller's own user and seat (org.freedesktop.login1(5),
+// user_object_find and seat_object_find), as session/self and
+// session/auto are for its session (alias.go). systemd's loginctl reads
+// user/self for a bare user-status. As there, they resolve per call and
+// emit no signals; the caller's user is that of the caller's session.
+
+import (
+	"fmt"
+
+	"github.com/godbus/dbus/v5"
+	"github.com/godbus/dbus/v5/introspect"
+	"github.com/godbus/dbus/v5/prop"
+)
+
+// callerSession resolves "self" or "auto" for the caller; a variable so
+// the tests can stand in for the bus daemon and /proc.
+var callerSession = func(m *manager, sender dbus.Sender, name string) (SessionRecord, bool) {
+	return m.resolveAlias(sender, name)
+}
+
+// callerUser is the user of the caller's session, as systemd's
+// get_sender_user takes the owner of the caller's cgroup: a process in no
+// session has none.
+func (m *manager) callerUser(sender dbus.Sender) (uint32, *dbus.Error) {
+	rec, ok := callerSession(m, sender, "self")
+	if !ok || !fileExists(userFile(rec.UserID)) {
+		return 0, dbus.NewError("org.freedesktop.login1.NoUserForPID",
+			[]any{"Caller does not belong to any logged in or lingering user"})
+	}
+	return rec.UserID, nil
+}
+
+// callerSeat is the seat of the caller's session ("self") or of the
+// session "auto" picks, as systemd's manager_get_seat_from_creds.
+func (m *manager) callerSeat(sender dbus.Sender, name string) (string, *dbus.Error) {
+	rec, ok := callerSession(m, sender, name)
+	if !ok {
+		return "", dbus.NewError("org.freedesktop.login1.NoSessionForPID",
+			[]any{"Caller does not belong to any known session."})
+	}
+	if rec.SeatID == "" {
+		return "", dbus.NewError("org.freedesktop.login1.NoSuchSeat",
+			[]any{fmt.Sprintf("Session '%s' has no seat.", rec.ID)})
+	}
+	return rec.SeatID, nil
+}
+
+// userAlias serves /org/freedesktop/login1/user/self.
+type userAlias struct{ m *manager }
+
+func (a *userAlias) resolve(sender dbus.Sender) (*userObject, *dbus.Error) {
+	uid, err := a.m.callerUser(sender)
+	if err != nil {
+		return nil, err
+	}
+	return &userObject{m: a.m, uid: uid}, nil
+}
+
+func (a *userAlias) Terminate(sender dbus.Sender) *dbus.Error {
+	uo, err := a.resolve(sender)
+	if err != nil {
+		return err
+	}
+	return uo.Terminate(sender)
+}
+
+func (a *userAlias) Kill(sender dbus.Sender, sig int32) *dbus.Error {
+	uo, err := a.resolve(sender)
+	if err != nil {
+		return err
+	}
+	return uo.Kill(sender, sig)
+}
+
+// seatAlias serves /org/freedesktop/login1/seat/self and seat/auto.
+type seatAlias struct {
+	m    *manager
+	name string // "self" or "auto"
+}
+
+func (a *seatAlias) resolve(sender dbus.Sender) (*seatObject, *dbus.Error) {
+	id, err := a.m.callerSeat(sender, a.name)
+	if err != nil {
+		return nil, err
+	}
+	return &seatObject{m: a.m, id: id}, nil
+}
+
+func (a *seatAlias) ActivateSession(sender dbus.Sender, sessionID string) *dbus.Error {
+	so, err := a.resolve(sender)
+	if err != nil {
+		return err
+	}
+	return so.ActivateSession(sender, sessionID)
+}
+
+func (a *seatAlias) Terminate(sender dbus.Sender) *dbus.Error {
+	so, err := a.resolve(sender)
+	if err != nil {
+		return err
+	}
+	return so.Terminate(sender)
+}
+
+func (a *seatAlias) SwitchTo(sender dbus.Sender, vtnr uint32) *dbus.Error {
+	so, err := a.resolve(sender)
+	if err != nil {
+		return err
+	}
+	return so.SwitchTo(sender, vtnr)
+}
+
+func (a *seatAlias) SwitchToNext(sender dbus.Sender) *dbus.Error {
+	so, err := a.resolve(sender)
+	if err != nil {
+		return err
+	}
+	return so.SwitchToNext(sender)
+}
+
+func (a *seatAlias) SwitchToPrevious(sender dbus.Sender) *dbus.Error {
+	so, err := a.resolve(sender)
+	if err != nil {
+		return err
+	}
+	return so.SwitchToPrevious(sender)
+}
+
+// objAliasProps serves org.freedesktop.DBus.Properties on user/self and
+// the seat aliases: target finds the real object's property wrapper for
+// the caller, and the call goes to it, writes with their checks.
+type objAliasProps struct {
+	target func(sender dbus.Sender) (*propsWrapper, *dbus.Error)
+}
+
+func (p *objAliasProps) Get(sender dbus.Sender, ifaceName, name string) (dbus.Variant, *dbus.Error) {
+	w, err := p.target(sender)
+	if err != nil {
+		return dbus.Variant{}, err
+	}
+	return w.Get(ifaceName, name)
+}
+
+func (p *objAliasProps) GetAll(sender dbus.Sender, ifaceName string) (map[string]dbus.Variant, *dbus.Error) {
+	w, err := p.target(sender)
+	if err != nil {
+		return nil, err
+	}
+	return w.GetAll(ifaceName)
+}
+
+func (p *objAliasProps) Set(sender dbus.Sender, ifaceName, name string, v dbus.Variant) *dbus.Error {
+	w, err := p.target(sender)
+	if err != nil {
+		return err
+	}
+	return w.Set(sender, ifaceName, name, v)
+}
+
+// userPropsWrapper is the property view of the user's object, as
+// registerUserObject exports it.
+func (m *manager) userPropsWrapper(uid uint32) (*propsWrapper, *dbus.Error) {
+	m.mu.RLock()
+	props := m.userProps[uid]
+	m.mu.RUnlock()
+	if props == nil {
+		return nil, dbus.NewError("org.freedesktop.login1.NoSuchUser",
+			[]any{fmt.Sprintf("User ID %d is not logged in or lingering", uid)})
+	}
+	return &propsWrapper{props: props, primary: userIface, m: m, idle: m.userIdle(uid)}, nil
+}
+
+// seatPropsWrapper is the property view of the seat's object, as
+// ensureSeat exports it.
+func (m *manager) seatPropsWrapper(id string) (*propsWrapper, *dbus.Error) {
+	m.mu.RLock()
+	props := m.seatProps[id]
+	m.mu.RUnlock()
+	if props == nil {
+		return nil, dbus.NewError("org.freedesktop.login1.NoSuchSeat",
+			[]any{fmt.Sprintf("No seat '%s' known", id)})
+	}
+	return &propsWrapper{props: props, primary: seatIface, m: m, idle: m.seatIdle(id)}, nil
+}
+
+// aliasIntrospection is the Introspectable node of an alias path: the
+// methods of the object it stands for and its properties, read-only.
+func aliasIntrospection(path dbus.ObjectPath, ifaceName string, recv any, spec map[string]*prop.Prop) *introspect.Node {
+	props := make([]introspect.Property, 0, len(spec))
+	for name, p := range spec {
+		props = append(props, introspect.Property{
+			Name: name, Type: dbus.SignatureOf(p.Value).String(), Access: "read",
+		})
+	}
+	return &introspect.Node{
+		Name: string(path),
+		Interfaces: []introspect.Interface{
+			introspect.IntrospectData,
+			prop.IntrospectData,
+			{Name: ifaceName, Methods: introspect.Methods(recv), Properties: props},
+		},
+	}
+}
+
+// registerUserSeatAliases exports user/self, seat/self and seat/auto.
+// Called once at startup, beside registerSessionAliases.
+func (m *manager) registerUserSeatAliases() {
+	path := dbus.ObjectPath(objPath + "/user/self")
+	_ = m.conn.Export(&userAlias{m: m}, path, userIface)
+	_ = m.conn.Export(&objAliasProps{target: func(s dbus.Sender) (*propsWrapper, *dbus.Error) {
+		uid, err := m.callerUser(s)
+		if err != nil {
+			return nil, err
+		}
+		return m.userPropsWrapper(uid)
+	}}, path, "org.freedesktop.DBus.Properties")
+	_ = m.conn.Export(introspect.NewIntrospectable(aliasIntrospection(path, userIface, &userObject{m: m},
+		m.userPropsSpec(UserRecord{})[userIface])), path, "org.freedesktop.DBus.Introspectable")
+
+	for _, name := range []string{"self", "auto"} {
+		path := dbus.ObjectPath(objPath + "/seat/" + name)
+		_ = m.conn.Export(&seatAlias{m: m, name: name}, path, seatIface)
+		_ = m.conn.Export(&objAliasProps{target: func(s dbus.Sender) (*propsWrapper, *dbus.Error) {
+			id, err := m.callerSeat(s, name)
+			if err != nil {
+				return nil, err
+			}
+			return m.seatPropsWrapper(id)
+		}}, path, "org.freedesktop.DBus.Properties")
+		_ = m.conn.Export(introspect.NewIntrospectable(aliasIntrospection(path, seatIface, &seatObject{m: m},
+			m.seatPropsSpec("seat0")[seatIface])), path, "org.freedesktop.DBus.Introspectable")
+	}
+}

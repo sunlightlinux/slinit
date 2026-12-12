@@ -115,7 +115,7 @@ func TestLingeringUserExistsWithoutSession(t *testing.T) {
 	if got := listUIDs(t, m); !slices.Equal(got, []uint32{1000}) {
 		t.Fatalf("ListUsers %v, want the lingering user 1000", got)
 	}
-	if _, err := m.GetUser(1000); err != nil {
+	if _, err := m.GetUser("", 1000); err != nil {
 		t.Errorf("GetUser(1000): %v", err)
 	}
 	if s := userProp(t, h, 1000, "State"); s != "lingering" {
@@ -161,7 +161,7 @@ func TestLingeringUserExistsWithoutSession(t *testing.T) {
 	if got := listUIDs(t, m); len(got) != 0 {
 		t.Errorf("after disable-linger ListUsers %v, want none", got)
 	}
-	if _, err := m.GetUser(1000); err == nil {
+	if _, err := m.GetUser("", 1000); err == nil {
 		t.Error("GetUser found the user after disable-linger")
 	}
 	if s := compatUserState(t, 1000); s != "(no file)" {

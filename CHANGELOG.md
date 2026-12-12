@@ -24,6 +24,16 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+### Added
+- **slinit-logind: the user/self, seat/self and seat/auto objects.**
+  systemd's convenience paths for the caller's own user and seat
+  (org.freedesktop.login1(5)) answered UnknownObject; systemd's
+  `loginctl user-status` with no argument reads `user/self`. They now
+  stand for the user of the caller's session and the seat of the
+  session `self` or `auto` names, with that object's methods,
+  properties and checks, as `session/self` and `session/auto` already
+  did. `GetUser(4294967295)` (UID_INVALID) returns the caller's user.
+
 ### Fixed
 - **slinit-logind: a kill call with no such signal answered success.**
   *KillSession*, *KillUser* and the session and user objects' *Kill*

@@ -404,7 +404,16 @@ func (m *manager) GetSession(sender dbus.Sender, id string) (dbus.ObjectPath, *d
 	}
 	return sessionPath(id), nil
 }
-func (m *manager) GetUser(uid uint32) (dbus.ObjectPath, *dbus.Error) {
+func (m *manager) GetUser(sender dbus.Sender, uid uint32) (dbus.ObjectPath, *dbus.Error) {
+	// UID_INVALID is the caller's own user, as in systemd
+	// (manager_get_user_from_creds).
+	if uid == ^uint32(0) {
+		own, err := m.callerUser(sender)
+		if err != nil {
+			return "/", err
+		}
+		uid = own
+	}
 	if _, err := os.Stat(userFile(uid)); err != nil {
 		return "/", dbus.NewError("org.freedesktop.login1.NoSuchUser",
 			[]interface{}{uid})
@@ -1288,6 +1297,7 @@ func main() {
 	// The self/auto session paths. gnome-shell's greeter has no
 	// XDG_SESSION_ID and reaches for .../session/auto to find itself.
 	m.registerSessionAliases()
+	m.registerUserSeatAliases()
 
 	// io.systemd.Login over Varlink (varlink.go): pam_systemd and
 	// pam_slinit register sessions there first, with no bus daemon in

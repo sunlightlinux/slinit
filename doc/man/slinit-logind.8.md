@@ -1264,6 +1264,21 @@ Session cgroup layout (since 4.14.0)
     **CONFIGURATION**). A libelogind that reads it strips it from a
     process's cgroup before taking the session id.
 
+The caller's own objects:
+*/org/freedesktop/login1/session/self* and *session/auto* stand for
+the caller's session (*auto*: or else its user's display session),
+*/org/freedesktop/login1/user/self* for the user of the caller's
+session, and *seat/self* and *seat/auto* for the seat of the session
+*self* or *auto* names, as in systemd, whose **loginctl user-status**
+without an argument reads *user/self*. Each resolves on every call,
+answers the methods and properties of the object it stands for, with
+that object's checks, and emits no signals. A caller in no session gets
+*NoUserForPID* or *NoSessionForPID*, one whose session has no seat
+*NoSuchSeat*. *GetUser* with *UID_INVALID* (4294967295) returns the
+caller's user the same way. A process of a lingering user's service
+manager is in no session, so it has no *user/self* here, where systemd
+finds its user by its cgroup.
+
 The daemon answers *Introspect* on the manager path. That is not
 optional politeness: the XFCE session, gvfs and the portals probe it
 before calling anything, and treat a missing response as the daemon
