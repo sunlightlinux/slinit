@@ -1,7 +1,8 @@
 // slinit-tmpfiles applies systemd-tmpfiles.d(5) directives at boot.
-// Reads /usr/lib/tmpfiles.d/*.conf, /run/tmpfiles.d/*.conf, and
-// /etc/tmpfiles.d/*.conf; for the same file name /etc overrides /run
-// overrides /usr/lib (systemd precedence). Only a subset of the systemd directive set is
+// Reads /usr/lib/tmpfiles.d/*.conf, /usr/local/lib/tmpfiles.d/*.conf,
+// /run/tmpfiles.d/*.conf, and /etc/tmpfiles.d/*.conf; for the same file
+// name /etc overrides /run overrides /usr/local/lib overrides /usr/lib
+// (systemd precedence). Only a subset of the systemd directive set is
 // implemented — the ones actually used to bootstrap /run and /var
 // on real distros:
 //

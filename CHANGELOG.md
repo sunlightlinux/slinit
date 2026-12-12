@@ -98,6 +98,38 @@ verified with `git tag -v`.
   running either tool can be handed extra lines (`load-credential`,
   `import-credential`).
 
+### Changed
+
+What existing setups may notice from the fixes below (each is described
+in full under Security or Fixed):
+
+- **slinit-sysusers records `/` as the home of a new account with no
+  home directory** (it was `/home/NAME`, which nobody created).
+  Accounts that exist are not changed. Anything that looked up such an
+  account's home and expected `/home/NAME` gets `/`.
+- **slinit-sysusers applies the rest of a file with a bad line.** Before,
+  the whole file was dropped; now the bad line is reported and the
+  other accounts in it are created. The exit status is still 1.
+- **slinit-sysusers allocates an ID when the suggested one is taken**,
+  where the account used to fail; check the log for "Suggested user ID
+  ... already used".
+- **slinit-tmpfiles writes `f^`, `F^` and `w^` lines** when
+  `$CREDENTIALS_DIRECTORY` holds the named credential; they were always
+  skipped. A service running slinit-tmpfiles with credentials now gets
+  `/etc/motd.d`, `/etc/issue.d`, `/etc/hosts` and
+  `/root/.ssh/authorized_keys` written from systemd's `provision.conf`
+  when those credentials are passed.
+- **slinit-tmpfiles creates the missing parents of f, F and L lines**
+  (mode 0755), where the line used to fail; lines that failed every
+  boot now take effect.
+- **slinit-tmpfiles: a file given another owner by a z, Z, d-family, f
+  or F line that names no mode loses setuid and setgid**, and an owner
+  the file already has is no longer set again (which used to clear
+  those bits and file capabilities). To keep a setuid bit across an
+  owner change, name the mode on the line.
+- **The bare slinit-tmpfiles' R and D, and slinit-checkpath `-D`, leave
+  a file system mounted below the path**; they used to empty it.
+
 ### Security
 
 - **A dynamic-user service's `configuration-directory` was given to
