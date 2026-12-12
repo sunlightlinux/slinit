@@ -64,7 +64,7 @@ var reownPrevXattr = "trusted.slinit.reown-prev"
 // does, so an interrupted walk resumes from the same owner; that owner
 // is an account the administrator gave the directory, not a recycled
 // UID.
-func reownServiceDir(fd int, path string, st *unix.Stat_t, uid, gid uint32, pool UIDRange) error {
+func reownServiceDir(fd int, path string, st *unix.Stat_t, uid, gid uint32, pool UIDRange, skip map[DirID]struct{}) error {
 	prev := st.Uid
 	if prev == 0 {
 		buf := make([]byte, 16)
@@ -89,7 +89,7 @@ func reownServiceDir(fd int, path string, st *unix.Stat_t, uid, gid uint32, pool
 			return fmt.Errorf("%s: chmod: %w", path, err)
 		}
 	}
-	if err := reownTree(fd, path, prev, uid, gid, pool); err != nil {
+	if err := reownTree(fd, path, prev, uid, gid, pool, skip); err != nil {
 		return err
 	}
 	if err := unix.Fremovexattr(fd, reownPrevXattr); err != nil && err != unix.ENODATA &&
@@ -98,6 +98,12 @@ func reownServiceDir(fd int, path string, st *unix.Stat_t, uid, gid uint32, pool
 	}
 	return nil
 }
+
+// DirID names a directory by what it is, its device and inode, not by
+// a path: a rename does not change it.
+type DirID struct{ Dev, Ino uint64 }
+
+func dirIDOf(st *unix.Stat_t) DirID { return DirID{Dev: uint64(st.Dev), Ino: st.Ino} }
 
 // maxReownDepth bounds how deep reownTree descends. Each level holds one
 // descriptor in PID 1, and a tree deeper than this fails the start
@@ -133,12 +139,12 @@ const reownBatch = 4096
 // process still running as the old UID cannot redirect the walk out of
 // the tree. Mount points inside the tree are crossed, as systemd does:
 // only root mounts there, and a read-only one fails the start.
-func reownTree(fd int, path string, prev, uid, gid uint32, pool UIDRange) error {
+func reownTree(fd int, path string, prev, uid, gid uint32, pool UIDRange, skip map[DirID]struct{}) error {
 	dfd, err := unix.Openat(fd, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return fmt.Errorf("%s: %w", path, err)
 	}
-	w := reownWalk{prev: prev, uid: uid, gid: gid, pool: pool}
+	w := reownWalk{prev: prev, uid: uid, gid: gid, pool: pool, skip: skip}
 	if err := w.dir(dfd, path, nil, 0); err != nil {
 		return err
 	}
@@ -153,6 +159,9 @@ type reownWalk struct {
 	// write go with the setuid/setgid bits, and names are quoted in
 	// errors: a pool UID chose them.
 	restore bool
+	// skip: directories the walk does not enter and does not take,
+	// those other running services name (ExecParams.OtherServiceDirs).
+	skip map[DirID]struct{}
 }
 
 // takes reports whether an entry owned by owner is the service's to
@@ -261,6 +270,15 @@ func (w *reownWalk) entry(dirfd int, name, path string, depth int) error {
 		return fmt.Errorf("%s: %w", w.q(path), err)
 	}
 	if st.Mode&unix.S_IFMT == unix.S_IFDIR {
+		// Another running service's own directory, lying in this tree
+		// (state-directory = app/data under this service's app): it and
+		// what is in it are that service's, whatever UID owns them, and
+		// stay so. Known by what the descriptor is, not by its name: a
+		// rename inside the tree does not bring it into the walk.
+		if _, other := w.skip[dirIDOf(&st)]; other {
+			unix.Close(pfd)
+			return nil
+		}
 		if depth > maxReownDepth {
 			unix.Close(pfd)
 			// Quoted whatever the walk: the name is long, and whoever
