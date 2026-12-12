@@ -904,6 +904,12 @@ func (sr *ServiceRecord) noteDynamicDirs(dirs []process.ServiceDir) {
 func (sr *ServiceRecord) lockDynamicServiceDirs(uid uint32, dirs []process.ServiceDir) bool {
 	all := true
 	for _, d := range dirs {
+		// The configuration directory was never the UID's: there is
+		// nothing to close, whoever else names it, and it is no
+		// reason to keep the UID.
+		if !process.DynamicOwnsDir(d) {
+			continue
+		}
 		if sr.serviceDirInUseElsewhere(d.Path) || (!sr.dynamicUser && sr.namesServiceDir(d.Path)) {
 			all = false
 			continue
