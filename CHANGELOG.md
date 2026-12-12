@@ -543,6 +543,12 @@ verified with `git tag -v`.
   failed the line ("open parent /: invalid argument"). z and Z now
   open `/` itself.
 
+- **slinit-tmpfiles, slinit-sysusers: `/usr/local/lib/tmpfiles.d` and
+  `/usr/local/lib/sysusers.d` are read.** systemd reads them between
+  `/run` and `/usr/lib` in precedence; a locally built package's
+  snippet there was ignored. slinit-sysctl and slinit-binfmt already
+  read their `/usr/local/lib` directory.
+
 ## [4.17.0] — 2026-12-10
 
 **JSON for a user, and no PIDs from `/status` for anyone else.** A

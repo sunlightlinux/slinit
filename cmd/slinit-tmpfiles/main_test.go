@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -238,5 +239,16 @@ func TestApplyWriteUnescapesArgument(t *testing.T) {
 	}
 	if data, _ := os.ReadFile(path); string(data) != "on\n" {
 		t.Errorf("content = %q, want %q", data, "on\n")
+	}
+}
+
+// TestDefaultDirsAsSystemd: systemd's CONF_PATHS("tmpfiles.d") is /etc,
+// /run, /usr/local/lib, /usr/lib, highest precedence first.
+// /usr/local/lib/tmpfiles.d, where a locally built package puts its
+// snippet, was not read.
+func TestDefaultDirsAsSystemd(t *testing.T) {
+	want := []string{"/usr/lib/tmpfiles.d", "/usr/local/lib/tmpfiles.d", "/run/tmpfiles.d", "/etc/tmpfiles.d"}
+	if strings.Join(defaultDirs, " ") != strings.Join(want, " ") {
+		t.Errorf("defaultDirs = %v, want %v (lowest precedence first)", defaultDirs, want)
 	}
 }

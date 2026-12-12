@@ -14,9 +14,11 @@ slinit-tmpfiles - declarative /run and /var bootstrap
 line type (since 4.6.0; a subset before) — to create and
 adjust files, directories, symlinks, nodes, attributes and ACLs on
 volatile filesystems (*/run*, */tmp*) or persistent ones (*/var*). Reads config from */etc/tmpfiles.d/\*.conf*,
-*/run/tmpfiles.d/\*.conf* and */usr/lib/tmpfiles.d/\*.conf* by
+*/run/tmpfiles.d/\*.conf*, */usr/local/lib/tmpfiles.d/\*.conf* (since
+4.18.0) and */usr/lib/tmpfiles.d/\*.conf* by
 default. When the same basename exists in more than one directory,
-*/etc* overrides */run*, which overrides */usr/lib* (as in systemd).
+*/etc* overrides */run*, which overrides */usr/local/lib*, which
+overrides */usr/lib* (as in systemd).
 The surviving files from all directories are applied in alphabetical
 order of their basenames.
 
@@ -225,7 +227,7 @@ reported and not expanded.
     defaults, lowest precedence first: for the same basename, a later
     directory in *DIRS* overrides an earlier one. The default is
     equivalent to
-    **\--dirs=/usr/lib/tmpfiles.d,/run/tmpfiles.d,/etc/tmpfiles.d**.
+    **\--dirs=/usr/lib/tmpfiles.d,/usr/local/lib/tmpfiles.d,/run/tmpfiles.d,/etc/tmpfiles.d**.
 
 **\--dry-run**
 :   Print each entry as **would** *TYPE* *PATH* without executing

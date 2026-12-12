@@ -1,7 +1,8 @@
 // slinit-sysusers applies systemd-sysusers.d(5) directives at boot.
-// Reads /usr/lib/sysusers.d/*.conf, /run/sysusers.d/*.conf, and
-// /etc/sysusers.d/*.conf; for the same file name /etc overrides /run
-// overrides /usr/lib (systemd precedence).
+// Reads /usr/lib/sysusers.d/*.conf, /usr/local/lib/sysusers.d/*.conf,
+// /run/sysusers.d/*.conf, and /etc/sysusers.d/*.conf; for the same file
+// name /etc overrides /run overrides /usr/local/lib overrides /usr/lib
+// (systemd precedence).
 //
 // Implemented directives:
 //
@@ -39,6 +40,7 @@ import (
 // later directory overrides an earlier one (/etc > /run > /usr/lib).
 var defaultDirs = []string{
 	"/usr/lib/sysusers.d",
+	"/usr/local/lib/sysusers.d",
 	"/run/sysusers.d",
 	"/etc/sysusers.d",
 }
@@ -71,7 +73,7 @@ func main() {
 	}
 	var dirsFlag string
 	flag.StringVar(&dirsFlag, "dirs", "",
-		"comma-separated sysusers.d dirs, lowest precedence first (defaults to /usr/lib+/run+/etc/sysusers.d)")
+		"comma-separated sysusers.d dirs, lowest precedence first (defaults to /usr/lib+/usr/local/lib+/run+/etc/sysusers.d)")
 	dryRun := flag.Bool("dry-run", false, "print actions without executing them")
 	inline := flag.Bool("inline", false, "systemd-sysusers form: the arguments are configuration lines")
 	replace := flag.String("replace", "", "systemd-sysusers form: the given configuration stands in for this file")

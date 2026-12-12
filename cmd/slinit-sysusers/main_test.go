@@ -585,3 +585,13 @@ func TestUserAddArgsHome(t *testing.T) {
 		}
 	}
 }
+
+// TestDefaultDirsAsSystemd: systemd's CONF_PATHS("sysusers.d") is /etc,
+// /run, /usr/local/lib, /usr/lib, highest precedence first;
+// /usr/local/lib/sysusers.d was not read.
+func TestDefaultDirsAsSystemd(t *testing.T) {
+	want := []string{"/usr/lib/sysusers.d", "/usr/local/lib/sysusers.d", "/run/sysusers.d", "/etc/sysusers.d"}
+	if strings.Join(defaultDirs, " ") != strings.Join(want, " ") {
+		t.Errorf("defaultDirs = %v, want %v (lowest precedence first)", defaultDirs, want)
+	}
+}

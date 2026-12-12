@@ -13,9 +13,11 @@ slinit-sysusers - declarative user and group creation at boot
 **slinit-sysusers** applies **systemd-sysusers.d**(5) directives at
 boot to create system users, groups, and group memberships. Reads
 config from */etc/sysusers.d/\*.conf*, */run/sysusers.d/\*.conf*,
-and */usr/lib/sysusers.d/\*.conf* by default. When the same basename
+*/usr/local/lib/sysusers.d/\*.conf* (since 4.18.0) and
+*/usr/lib/sysusers.d/\*.conf* by default. When the same basename
 exists in more than one directory, */etc* overrides */run*, which
-overrides */usr/lib* (as in systemd). The surviving files from all
+overrides */usr/local/lib*, which overrides */usr/lib* (as in
+systemd). The surviving files from all
 directories are read in alphabetical order of their basenames.
 
 As with **systemd-sysusers**, every file is read before anything is
@@ -101,7 +103,7 @@ Missing fields at end-of-line are treated as **-**
     defaults, lowest precedence first: for the same basename, a later
     directory in *DIRS* overrides an earlier one. The default is
     equivalent to
-    **\--dirs=/usr/lib/sysusers.d,/run/sysusers.d,/etc/sysusers.d**.
+    **\--dirs=/usr/lib/sysusers.d,/usr/local/lib/sysusers.d,/run/sysusers.d,/etc/sysusers.d**.
     Useful for testing (**\--dirs=./test/fixtures**) or
     for staged rollout (**\--dirs=/etc/sysusers.d.new**).
 

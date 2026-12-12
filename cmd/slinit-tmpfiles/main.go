@@ -59,6 +59,7 @@ import (
 // later directory overrides an earlier one (/etc > /run > /usr/lib).
 var defaultDirs = []string{
 	"/usr/lib/tmpfiles.d",
+	"/usr/local/lib/tmpfiles.d",
 	"/run/tmpfiles.d",
 	"/etc/tmpfiles.d",
 }
@@ -169,7 +170,7 @@ func main() {
 	syscall.Umask(0o022)
 	var dirsFlag string
 	flag.StringVar(&dirsFlag, "dirs", "",
-		"comma-separated tmpfiles.d directories, lowest precedence first (defaults to /usr/lib+/run+/etc/tmpfiles.d)")
+		"comma-separated tmpfiles.d directories, lowest precedence first (defaults to /usr/lib+/usr/local/lib+/run+/etc/tmpfiles.d)")
 	dryRun := flag.Bool("dry-run", false, "print actions without applying them")
 	// systemd-tmpfiles' own form, for package scripts: --create [--boot]
 	// [CONFIG...]. In it, as there, a line marked ! applies only with
