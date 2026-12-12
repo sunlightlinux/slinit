@@ -77,6 +77,13 @@ verified with `git tag -v`.
   them as missing.
 
 ### Fixed
+- **The converter's notes on `StandardOutput=`/`StandardError=` set to
+  `journal+console`, `syslog+console`, `kmsg` or `kmsg+console` said the
+  output had no slinit destination,** though a process service's output
+  goes to the journal (`log-type = journal`). They now say what is lost:
+  the copy to the console, or the kernel log. And `RequiresMountsFor=`
+  whose every path was left out no longer notes an `assert-mounts-for`
+  that was not written.
 - **A path unit with `MakeDirectory=yes` and `DirectoryMode=0000`
   converted to `start-on-path-make-directory = 0000`,** which slinit
   reads as "make none", so the directories systemd makes were not made
