@@ -1296,6 +1296,15 @@ func removeAt(dirfd int, name string, recursive bool) error {
 // CVE-2017-18078 class). A swap now meets an O_NOFOLLOW open and is
 // skipped as a symlink. finit moved this work onto an fd in 9bfbdc6b.
 func applyChown(e entry, recursive bool) error {
+	if filepath.Clean(e.path) == "/" {
+		// "/" has no parent to resolve: systemd's root.conf is z / 555.
+		fd, err := unix.Open("/", unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+		if err != nil {
+			return &os.PathError{Op: "open", Path: "/", Err: err}
+		}
+		defer unix.Close(fd)
+		return chownAt(fd, ".", "/", e, recursive)
+	}
 	pfd, name, err := safepath.OpenParent(e.path)
 	if missingPath(err) {
 		return nil

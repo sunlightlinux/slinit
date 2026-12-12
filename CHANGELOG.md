@@ -517,6 +517,11 @@ verified with `git tag -v`.
   parents are 0755 whoever runs it; each line's own inode gets its mode
   set explicitly, as before.
 
+- **slinit-tmpfiles: `z /` failed.** systemd's own `root.conf` is
+  `z / 555 - - -`; slinit-tmpfiles looked for the parent of `/` and
+  failed the line ("open parent /: invalid argument"). z and Z now
+  open `/` itself.
+
 ## [4.17.0] — 2026-12-10
 
 **JSON for a user, and no PIDs from `/status` for anyone else.** A
