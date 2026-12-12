@@ -815,11 +815,15 @@ func (s *sessionObject) TakeControl(sender dbus.Sender, force bool) *dbus.Error 
 }
 
 func (s *sessionObject) ReleaseControl(sender dbus.Sender) *dbus.Error {
+	// As controllerLeft: the drop and the restore under sessionMu.
+	sessionMu.Lock()
+	defer sessionMu.Unlock()
 	if !isController(s.id, string(sender)) {
 		return errNotController()
 	}
 	releaseControl(s.id)
-	s.m.restoreType(s.id)
+	controlDropped(s.id)
+	s.m.restoreTypeLocked(s.id)
 	return nil
 }
 

@@ -4,6 +4,7 @@ import (
 	"os"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/godbus/dbus/v5"
 )
@@ -263,4 +264,64 @@ func TestSetterErrorsAreSystemds(t *testing.T) {
 	putSession(t, SessionRecord{ID: "c1", UserID: 1000, Type: "x11", Class: "greeter", SeatID: "seat0"})
 	want("SetLockedHint on a greeter", so.SetLockedHint(":1.alice", true), notSupported)
 	want("SetIdleHint on a greeter", so.SetIdleHint(":1.alice", true), "")
+}
+
+// The next compositor can take control the moment the last one's is
+// dropped. Its SetType must not be undone by the restore owed to the
+// one that left: systemd drops and restores in one step. Here the new
+// controller takes control and sets its type in the window between the
+// drop and the restore (controlDropped); its SetType may have to wait
+// for the restore, so it runs aside and is given a moment to finish.
+func TestRestoreDoesNotUndoTheNextController(t *testing.T) {
+	for _, how := range []string{"ReleaseControl", "left the bus"} {
+		t.Run(how, func(t *testing.T) {
+			m := setterWorld(t, SessionRecord{ID: "c1", UserID: 1000, Type: "tty", TTY: "tty2"})
+			isControllerFn = isController
+			resetDevices()
+			t.Cleanup(resetDevices)
+			so := &sessionObject{m: m, id: "c1"}
+			if err := so.TakeControl(":1.ctl", false); err != nil {
+				t.Fatal(err)
+			}
+			if err := so.SetType(":1.ctl", "wayland"); err != nil {
+				t.Fatal(err)
+			}
+			setDone := make(chan *dbus.Error, 1)
+			prev := controlDropped
+			controlDropped = func(string) {
+				controlDropped = func(string) {}
+				if err := so.TakeControl(":1.alice", false); err != nil {
+					t.Errorf("the next compositor's TakeControl: %v", err)
+				}
+				go func() { setDone <- so.SetType(":1.alice", "wayland") }()
+				select {
+				case err := <-setDone:
+					setDone <- err
+				case <-time.After(200 * time.Millisecond):
+				}
+			}
+			t.Cleanup(func() { controlDropped = prev })
+			if how == "ReleaseControl" {
+				if err := so.ReleaseControl(":1.ctl"); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				m.controllerLeft(":1.ctl")
+			}
+			if err := <-setDone; err != nil {
+				t.Fatalf("the next compositor's SetType: %v", err)
+			}
+			if r := readRec(t, "c1"); r.Type != "wayland" || !r.TypeChanged || r.OriginalType != "tty" {
+				t.Errorf("with the next compositor in control: type %q (changed %v, original %q), want wayland over tty",
+					r.Type, r.TypeChanged, r.OriginalType)
+			}
+			// And its own release still goes back to tty.
+			if err := so.ReleaseControl(":1.alice"); err != nil {
+				t.Fatal(err)
+			}
+			if r := readRec(t, "c1"); r.Type != "tty" {
+				t.Errorf("after the next compositor let go: %q, want tty", r.Type)
+			}
+		})
+	}
 }

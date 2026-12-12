@@ -517,11 +517,20 @@ func (m *manager) watchControllers() {
 	}
 }
 
+// controlDropped runs once a session's controller is gone and before its
+// type is restored; a seam for the tests of that window.
+var controlDropped = func(id string) {}
+
 // controllerLeft releases the control the bus name held, as
 // ReleaseControl would.
+// The drop and the type's restore happen under sessionMu together (the
+// lock order is sessionMu, then devicesMu, as in endSession).
 func (m *manager) controllerLeft(name string) {
+	sessionMu.Lock()
+	defer sessionMu.Unlock()
 	for _, id := range dropController(name) {
 		m.dbgf("session %s: controller %s left the bus, control released", id, name)
-		m.restoreType(id)
+		controlDropped(id)
+		m.restoreTypeLocked(id)
 	}
 }

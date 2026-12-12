@@ -53,6 +53,11 @@ func (m *manager) updateSession(id string, edit func(*SessionRecord) *dbus.Error
 	}
 	sessionMu.Lock()
 	defer sessionMu.Unlock()
+	return m.updateSessionLocked(id, edit)
+}
+
+// updateSessionLocked is updateSession with sessionMu held.
+func (m *manager) updateSessionLocked(id string, edit func(*SessionRecord) *dbus.Error) *dbus.Error {
 	var rec SessionRecord
 	if !readJSON(sessionFile(id), &rec) {
 		return dbus.NewError("org.freedesktop.login1.NoSuchSession", []any{id})
@@ -103,13 +108,17 @@ func (s *sessionObject) SetType(sender dbus.Sender, typ string) *dbus.Error {
 	})
 }
 
-// restoreType sets a session's type back to what it was before its
+// restoreTypeLocked sets a session's type back to what it was before its
 // controller changed it, once control is released, as systemd's
 // session_drop_controller does: a text login whose compositor has exited
 // is a text session again, idle by its terminal, not by the last hint
 // the compositor left. The record of a session gone meanwhile is left.
-func (m *manager) restoreType(id string) {
-	_ = m.updateSession(id, func(r *SessionRecord) *dbus.Error {
+//
+// sessionMu is held from before the controller is dropped until the
+// type is back (controllerLeft, ReleaseControl): a compositor taking control in
+// between can only set its type after the restore, never have it undone.
+func (m *manager) restoreTypeLocked(id string) {
+	_ = m.updateSessionLocked(id, func(r *SessionRecord) *dbus.Error {
 		if r.TypeChanged {
 			r.Type, r.OriginalType, r.TypeChanged = r.OriginalType, "", false
 		}
