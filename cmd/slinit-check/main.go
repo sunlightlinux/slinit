@@ -255,8 +255,9 @@ func main() {
 		for _, dir := range configDirsOfPool(cfgDirs, dirOwner) {
 			lo, hi := service.DynamicUIDRange()
 			fmt.Fprintf(stderr, "  WARNING [%s]: configuration-directory %q is owned by a UID in the dynamic-user range (%d-%d): "+
-				"if a dynamic-user service left it (slinit 4.15 to 4.17 gave it the directory), only a start of this service "+
-				"with dynamic-user = yes takes it back to root; otherwise chown it yourself and check what is in it "+
+				"if a dynamic-user service left it (slinit 4.15 to 4.17 gave it the directory), the next start of this service "+
+				"takes it back, with what a pool UID owns in it: to root with dynamic-user = yes, to the service's own user "+
+				"otherwise; a service never started again leaves it so: chown it yourself and check what is in it "+
 				"(slinit-service(5), dynamic-user)\n",
 				name, dir, lo, hi)
 			warnings++

@@ -1302,11 +1302,31 @@ func (sr *ServiceRecord) noteServiceDirID(path string, id process.DirID) {
 // inside another service's tree is still known. A service whose start
 // has not reached its directories yet has none listed; it takes its
 // own when it gets there.
+//
+// A stopped service whose dynamic UID stays reserved for it still owns
+// the directories that UID was given (stopDynamicUID could not close
+// them): they are listed too, as they are found now, so that a start
+// of a service sharing one does not take the files of a UID that is
+// not going to anyone else.
 func (sr *ServiceRecord) otherServiceDirIDs() []process.DirID {
 	var ids []process.DirID
+	pool := sr.services.UIDPool()
 	for _, svc := range sr.services.ListServices() {
 		rec := svc.Record()
-		if rec == sr || len(rec.dirIDs) == 0 || svc.State() == StateStopped {
+		if rec == sr {
+			continue
+		}
+		if svc.State() == StateStopped {
+			_, dirs, reserved := pool.ReservedFor(rec.serviceName)
+			if !reserved {
+				continue
+			}
+			for _, d := range dirs {
+				var st unix.Stat_t
+				if process.DynamicOwnsDir(d) && unix.Lstat(d.Path, &st) == nil && st.Mode&unix.S_IFMT == unix.S_IFDIR {
+					ids = append(ids, process.DirID{Dev: uint64(st.Dev), Ino: st.Ino})
+				}
+			}
 			continue
 		}
 		for _, id := range rec.dirIDs {
@@ -3773,11 +3793,18 @@ func (sr *ServiceRecord) ApplyProcessAttrs(params *process.ExecParams) {
 		params.SchedResetOnFork = sr.schedResetOnFork
 	}
 	params.ServiceDirs = sr.serviceDirs
+	params.DynamicUser = sr.dynamicUser && sr.dynamicUID != 0
 	if len(sr.serviceDirs) > 0 {
 		params.ServiceDirOpened = sr.noteServiceDirID
 		params.OtherServiceDirs = sr.otherServiceDirIDs()
+		// Also for the start of a service that is not dynamic-user:
+		// a directory a dynamic-user service left is known by the
+		// pool's range. Never for a dynamic-user service, whatever
+		// UID it holds: its files must not pass to its static user.
+		if !sr.dynamicUser {
+			params.DynamicUIDMin, params.DynamicUIDMax = sr.services.UIDPool().Range()
+		}
 	}
-	params.DynamicUser = sr.dynamicUser && sr.dynamicUID != 0
 	if params.DynamicUser {
 		params.DynamicUIDMin, params.DynamicUIDMax = sr.services.UIDPool().Range()
 		sr.noteDynamicDirs(sr.serviceDirs)

@@ -458,6 +458,10 @@ type ExecParams struct {
 	DynamicUser bool
 	// DynamicUIDMin/Max are the pool's range: files owned by a UID in
 	// it are taken over by the re-own, files of other UIDs are not.
+	// Given without DynamicUser as well: a service directory that a
+	// dynamic-user service left is then taken over for RunAsUID with
+	// what a pool UID owns in it (reownStaticServiceDir). Zero: the
+	// range is not known and no directory is looked into.
 	DynamicUIDMin, DynamicUIDMax uint32
 	// OtherServiceDirs are the directories that other services, not
 	// stopped, name as theirs. A re-own of one of this service's

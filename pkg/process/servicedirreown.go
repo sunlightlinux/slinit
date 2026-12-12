@@ -53,10 +53,10 @@ var reownPrevXattr = "trusted.slinit.reown-prev"
 // reownServiceDir re-owns the tree of the directory open at fd, whose
 // stat is st, for a start as uid:gid.
 //
-// The directory is closed for the walk (root:root 0700): the old UID
-// makes no new lookup in it, and a walk that does not finish leaves it
-// so, which is not the stop marker (root:<gid>), and the next start
-// walks again. Its previous owner goes with it: none to keep when it
+// The directory is closed for the walk (root:root, walkClosedMode): the
+// old UID makes no new lookup in it, and a walk that does not finish
+// leaves it so, which is not the stop marker (root:<gid>), and the next
+// start walks again, whether it is dynamic-user or not (leftByDynamic). Its previous owner goes with it: none to keep when it
 // was root or a pool UID (the pool rule takes their files anyway);
 // otherwise in reownPrevXattr, read back here when the walk resumes.
 // Where the file system takes no such attribute, the directory is not
@@ -82,11 +82,8 @@ func reownServiceDir(fd int, path string, st *unix.Stat_t, uid, gid uint32, pool
 		}
 	}
 	if closeIt {
-		if err := unix.Fchown(fd, 0, 0); err != nil {
-			return fmt.Errorf("%s: chown: %w", path, err)
-		}
-		if err := unix.Fchmod(fd, 0o700); err != nil {
-			return fmt.Errorf("%s: chmod: %w", path, err)
+		if err := closeForWalk(fd, path); err != nil {
+			return err
 		}
 	}
 	if err := reownTree(fd, path, prev, uid, gid, pool, skip); err != nil {
@@ -104,6 +101,101 @@ func reownServiceDir(fd int, path string, st *unix.Stat_t, uid, gid uint32, pool
 type DirID struct{ Dev, Ino uint64 }
 
 func dirIDOf(st *unix.Stat_t) DirID { return DirID{Dev: uint64(st.Dev), Ino: st.Ino} }
+
+// walkClosedMode is the mode of a directory closed for a walk, with
+// root:root as its owner: nobody but root enters it, and the sticky bit
+// tells it from a directory an administrator made root's and 0700, so
+// that any start naming it, with dynamic-user or without, knows a walk
+// began there and did not end (leftByDynamic). The start that completes
+// the walk sets the configured mode.
+const walkClosedMode = 0o1700
+
+// closeForWalk closes the directory open at fd for a walk: root:root,
+// walkClosedMode. The mode is the mark, so it comes first, as in
+// restoreConfigDir: stopped before the chown the directory is still its
+// earlier owner's, after it root's and marked, and either way the next
+// start walks. Its owner can undo the chmod until the chown; it is done
+// again after.
+func closeForWalk(fd int, path string) error {
+	if err := unix.Fchmod(fd, walkClosedMode); err != nil {
+		return fmt.Errorf("%s: chmod: %w", path, err)
+	}
+	if err := unix.Fchown(fd, 0, 0); err != nil {
+		return fmt.Errorf("%s: chown: %w", path, err)
+	}
+	if err := unix.Fchmod(fd, walkClosedMode); err != nil {
+		return fmt.Errorf("%s: chmod: %w", path, err)
+	}
+	return nil
+}
+
+// leftByDynamic reports whether st is a directory a dynamic-user
+// service left, as a start that is not dynamic-user (as uid:gid) finds
+// it: owned by a UID of the pool, closed at such a service's stop
+// (root's, a pool GID as the marker, LockDynamicServiceDir), or closed
+// for a walk that did not end (root:root, walkClosedMode). What is in
+// it may then be a pool UID's, and the pool hands that UID on. A
+// directory that is uid's already is not, even when the administrator
+// gave the account a UID in the pool's range, nor is one whose marker
+// would be the service's own group.
+func leftByDynamic(st *unix.Stat_t, uid, gid uint32, pool UIDRange) bool {
+	switch {
+	case st.Uid != 0:
+		return st.Uid != uid && pool.has(st.Uid)
+	case st.Gid == 0:
+		return st.Mode&0o7777 == walkClosedMode
+	default:
+		return st.Gid != gid && pool.has(st.Gid) && st.Mode&0o077 == 0
+	}
+}
+
+// reownStaticServiceDir takes the tree of the directory open at fd,
+// which a dynamic-user service left (leftByDynamic), for a start that
+// is not dynamic-user, as uid:gid (root's for a service without
+// run-as): every entry a UID of the pool owns gets that owner and
+// loses setuid/setgid and its POSIX ACLs, and group and other write as
+// well when the new owner is root. Entries of anyone else are left as
+// they are, nothing is followed, and the directories of other running
+// services (skip) are not entered (reownWalk).
+//
+// The directory is closed first (closeForWalk) and each directory in
+// it is taken before it is read, so a process still running as the
+// pool UID gets nothing in meanwhile; the caller gives the directory
+// its mode and owner last. A walk that fails fails the start, the
+// directory stays closed and marked, and the next start, of either
+// kind, walks again.
+func reownStaticServiceDir(fd int, path string, uid, gid uint32, pool UIDRange, skip map[DirID]struct{}) error {
+	// Before it is closed, as in restoreConfigDir.
+	dfd, err := unix.Openat(fd, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return fmt.Errorf("%s: %w", path, err)
+	}
+	walking := false
+	defer func() {
+		if !walking {
+			unix.Close(dfd)
+		}
+	}()
+	if err := closeForWalk(fd, path); err != nil {
+		return err
+	}
+	// After the chown: until then its owner could set them again.
+	if err := dropACLs(func(n string) error { return unix.Fremovexattr(fd, n) }, path); err != nil {
+		return err
+	}
+	w := reownWalk{uid: uid, gid: gid, pool: pool, restore: true, skip: skip}
+	walking = true // dir closes dfd
+	if err := w.dir(dfd, path, nil, 0); err != nil {
+		return err
+	}
+	// What an interrupted dynamic-user re-own recorded is of no use to
+	// a later one: the directory is this service's now.
+	if err := unix.Fremovexattr(fd, reownPrevXattr); err != nil && err != unix.ENODATA &&
+		err != unix.EOPNOTSUPP && err != unix.EPERM {
+		return fmt.Errorf("%s: remove %s: %w", path, reownPrevXattr, err)
+	}
+	return nil
+}
 
 // maxReownDepth bounds how deep reownTree descends. Each level holds one
 // descriptor in PID 1, and a tree deeper than this fails the start
@@ -154,10 +246,11 @@ func reownTree(fd int, path string, prev, uid, gid uint32, pool UIDRange, skip m
 type reownWalk struct {
 	prev, uid, gid uint32
 	pool           UIDRange
-	// restore: the walk of restoreConfigDir. Only what a pool UID
-	// owns is taken, for root (uid and gid are 0), group and other
-	// write go with the setuid/setgid bits, and names are quoted in
-	// errors: a pool UID chose them.
+	// restore: the walk of restoreConfigDir (for root, uid and gid
+	// are 0) and of reownStaticServiceDir (for the service's static
+	// uid:gid). Only what a pool UID owns is taken, group and other
+	// write go with the setuid/setgid bits when the new owner is
+	// root, and names are quoted in errors: a pool UID chose them.
 	restore bool
 	// skip: directories the walk does not enter and does not take,
 	// those other running services name (ExecParams.OtherServiceDirs).
@@ -177,7 +270,12 @@ func (w *reownWalk) takes(owner uint32) bool {
 // differs.
 func (w *reownWalk) mode(m uint32) (uint32, bool) {
 	if w.restore {
-		n := m & 0o7777 &^ 0o6022
+		n := m & 0o7777 &^ 0o6000
+		if w.uid == 0 {
+			// Root's file that anyone can write is worse than a
+			// pool UID's.
+			n &^= 0o022
+		}
 		return n, n != m&0o7777
 	}
 	return m & 0o1777, m&0o6000 != 0
@@ -334,8 +432,8 @@ func dropACLs(remove func(name string) error, path string) error {
 // The GID is set as a marker when the directory is still uid's, as this
 // start left it (its group is not looked at: the service may chgrp it): a start under the same UID then knows
 // the contents are already its own and skips the walk. A directory
-// owned by anyone else gets no marker (root:root), and the next start
-// walks it. A directory that does not exist is no error, nor is
+// owned by anyone else gets no marker (root:root, with walkClosedMode
+// in its place), and the next start walks it. A directory that does not exist is no error, nor is
 // one that is no longer a dynamic service's own kind.
 func LockDynamicServiceDir(d ServiceDir, uid, gid uint32) error {
 	if !dynamicOwnsKind(d.Kind) {
@@ -357,11 +455,19 @@ func LockDynamicServiceDir(d ServiceDir, uid, gid uint32) error {
 	if st.Uid == uid || lockedForGID(&st, gid) {
 		keep = int(gid) // a start that never reached its directories keeps the marker
 	}
+	// Without the marker the mode says who closed it (walkClosedMode):
+	// root:root 0700 alone could be a directory the administrator
+	// made, and a start that is not dynamic-user would take the
+	// contents for its own.
+	mode := uint32(0o700)
+	if keep == 0 {
+		mode = walkClosedMode
+	}
 	// Root's first: from then on the old UID cannot chmod it back.
 	if err := unix.Fchown(fd, 0, keep); err != nil {
 		return fmt.Errorf("service directory %s: chown: %w", d.Path, err)
 	}
-	if err := unix.Fchmod(fd, 0o700); err != nil {
+	if err := unix.Fchmod(fd, mode); err != nil {
 		return fmt.Errorf("service directory %s: chmod: %w", d.Path, err)
 	}
 	return nil

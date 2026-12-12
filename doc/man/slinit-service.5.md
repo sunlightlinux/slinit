@@ -489,8 +489,9 @@ what tells you the oldest slinit your configuration will run on. See
     **cache-directory** and **logs-directory** belong to whichever UID
     it runs as. At stop, before the UID goes back to the pool, each
     becomes *root*'s with mode 0700 (the service's GID kept, as a
-    marker), so the next service the pool gives that UID to cannot
-    enter it; root can. When one cannot be closed (another running
+    marker; a directory that was no longer the UID's becomes
+    *root*:*root* with mode 1700 instead), so the next service the
+    pool gives that UID to cannot enter it; root can. When one cannot be closed (another running
     service names it too, or the change fails) the UID is not given
     back: it stays reserved for the service, which gets it again at its
     next start, and is released at a later stop or at unload once every
@@ -514,7 +515,8 @@ what tells you the oldest slinit your configuration will run on. See
 
     At start, when a directory is owned by another UID (the service now
     runs under a different one), it is first closed (*root*:*root*,
-    0700), then what in it is the service's (owned by the UID that
+    mode 1700: the sticky bit tells a directory slinit closed from one
+    an administrator made root's and 0700), then what in it is the service's (owned by the UID that
     owned the directory before this start, by a UID of the pool, or
     already by the new UID) is re-owned to the new UID, and the
     directory gets its mode and owner last. When that earlier owner is
@@ -538,9 +540,39 @@ what tells you the oldest slinit your configuration will run on. See
     already let group or other write (modes are kept): files it
     creates there keep its UID.
 
+    A start without **dynamic-user** (the same service after the
+    option was turned off, or another service naming the directory)
+    takes over a directory a dynamic-user service left, of any of the
+    five kinds, **configuration-directory** included: one owned by a
+    UID of the pool, one closed at a stop (*root*'s, group in the
+    pool's range, no access for group and other), or one closed for a
+    re-own that did not end (*root*:*root*, mode 1700). The directory
+    is closed first, then every entry in it that a UID of the pool
+    owns is given to the service's user and group (**run-as**; *root*
+    without it) and loses setuid/setgid and its POSIX ACLs, and group
+    and other write too when the new owner is *root*; entries of any
+    other owner are left as they are, links are not followed, and each
+    directory is taken before it is read. The directory gets its
+    configured mode and the service's owner last (also for a *root*
+    service, whose directory is otherwise left with the owner it has),
+    and one line is logged. A take-over that cannot be completed fails
+    the start and leaves the directory closed, and the next start
+    resumes it. A directory owned by a pool UID that another service
+    names as well is not taken over while that service is not stopped,
+    or is stopped with its UID still reserved for it: its files are
+    that service's, and only the directory itself is given its mode
+    and owner, as before. A directory that shows none of those three
+    signs is never looked into: for it a start does what it always
+    did. What a take-over gave to a **run-as** user a later
+    **dynamic-user** start on the same directory re-owns again; what
+    it gave to *root* stays root's (a re-own never takes root's
+    files), so a dynamic-user service does not get back the files of
+    a directory that a root service took over. (since 4.18.0)
+
     A directory inside the tree that another service names as its own
     (**state-directory** = *app/data* under this service's *app*) is
-    not entered while that service is not stopped: it and everything
+    not entered while that service is not stopped (or is stopped with
+    its UID still reserved for that directory): it and everything
     in it keep their owners, whichever UID that is, and the rest of
     the tree is re-owned around it. It is recognized by its device and
     inode as that service's start opened it, not by its path, so
@@ -589,10 +621,12 @@ what tells you the oldest slinit your configuration will run on. See
     pool's range is taken for such a leftover.
 
     Not covered: a legacy configuration directory is restored only
-    by a **dynamic-user** start of a service that names it. One whose
-    service is no longer dynamic, was removed or is never started
+    by a start of a service that names it (to *root* with
+    **dynamic-user**, to the service's own user without). One whose
+    service was removed or is never started
     stays a pool UID's (**slinit-check**(8) warns about it, and about
-    a directory still marked by a restore that did not finish), and one
+    a directory still marked by a restore that did not finish; that
+    mark is acted on by a **dynamic-user** start only), and one
     that was chowned back to root by hand is not looked into: check
     the tree yourself, `find /etc/`*name*` -uid +61183 -uid -65520`
     lists what the pool's UIDs own. During a restore a process of the
@@ -608,7 +642,22 @@ what tells you the oldest slinit your configuration will run on. See
     (systemd's */var/lib/private* covers this case; slinit does not);
     the preference for a service's last UID is kept in memory and is
     lost when slinit restarts or re-executes, and when the service is
-    unloaded with no UID kept reserved for it. A re-own leaves a
+    unloaded with no UID kept reserved for it. A start without
+    **dynamic-user** goes by what the directory itself shows, so it
+    takes over nothing in these cases: a directory closed by 4.15.0 to
+    4.17.0 that was not the stopping UID's, or for a re-own that did
+    not end (*root*:*root* 0700, no mark; a **dynamic-user** start
+    does walk these); one that someone chowned or chmodded by hand after the
+    dynamic service left it; one whose owning account or group was
+    given, by the administrator, an ID in the pool's range and is the
+    service's own; and one shared by a dynamic-user service and a
+    service without it, which the other one's start already made its
+    own while the dynamic one ran (files the dynamic service wrote
+    there stay its UID's, that UID stays reserved while slinit runs,
+    and after a restart of slinit it is handed out again): do not
+    share a directory between the two kinds. For such a tree,
+    `find` *dir* `-uid +61183 -uid -65520` lists what the pool's UIDs
+    own. A re-own leaves a
     running service's directory inside the tree alone as a whole:
     files an earlier UID of the outer service left in that directory
     stay that UID's until a re-own of the outer tree made while the

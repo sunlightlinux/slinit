@@ -1038,6 +1038,10 @@ func KillProcessGroup(pgid int) {
 //
 // Its configuration directory is not the service's: see
 // ensureDynamicConfigDir.
+//
+// A start that is not dynamic-user and knows the pool's range
+// (serviceDirSetup.leftPool) takes over a directory a dynamic-user
+// service left, with what is in it: see reownStaticServiceDir.
 func ensureServiceDirs(dirs []ServiceDir, uid, gid uint32, pool *UIDRange) error {
 	return ensureServiceDirsWarn(dirs, uid, gid, pool, nil)
 }
@@ -1054,6 +1058,10 @@ type serviceDirSetup struct {
 	uid, gid uint32
 	// pool is the dynamic-user range when uid came from it, else nil.
 	pool *UIDRange
+	// leftPool is that range on a start that is not dynamic-user, when
+	// the caller knows it: a directory a dynamic-user service left is
+	// then taken over with what is in it (reownStaticServiceDir).
+	leftPool *UIDRange
 	// others are the directories other running services name: a re-own
 	// leaves them, and what is in them, alone.
 	others map[DirID]struct{}
@@ -1069,8 +1077,10 @@ func EnsureServiceDirs(params ExecParams) error {
 		return nil
 	}
 	s := serviceDirSetup{uid: params.RunAsUID, gid: params.RunAsGID, opened: params.ServiceDirOpened, warn: params.Warn}
-	if params.DynamicUser {
-		s.pool = &UIDRange{Min: params.DynamicUIDMin, Max: params.DynamicUIDMax}
+	if r := (UIDRange{Min: params.DynamicUIDMin, Max: params.DynamicUIDMax}); params.DynamicUser {
+		s.pool = &r
+	} else if r.Max != 0 {
+		s.leftPool = &r
 	}
 	if len(params.OtherServiceDirs) > 0 {
 		s.others = make(map[DirID]struct{}, len(params.OtherServiceDirs))
@@ -1088,11 +1098,10 @@ func ensureServiceDirsWith(dirs []ServiceDir, s serviceDirSetup) error {
 		if err != nil {
 			return fmt.Errorf("service directory %s: %w", d.Path, err)
 		}
-		if s.opened != nil {
-			var st unix.Stat_t
-			if unix.Fstat(fd, &st) == nil {
-				s.opened(d.Path, dirIDOf(&st))
-			}
+		var found unix.Stat_t
+		statErr := unix.Fstat(fd, &found)
+		if s.opened != nil && statErr == nil {
+			s.opened(d.Path, dirIDOf(&found))
 		}
 		if pool != nil && !dynamicOwnsKind(d.Kind) {
 			err := ensureDynamicConfigDir(fd, d, created, *pool, warn)
@@ -1124,12 +1133,46 @@ func ensureServiceDirsWith(dirs []ServiceDir, s serviceDirSetup) error {
 				return fmt.Errorf("service directory %s: re-own for dynamic user %d: %w", d.Path, uid, err)
 			}
 		}
+		// A start that is not dynamic-user, of a directory a
+		// dynamic-user service left: owned by a pool UID, or closed at
+		// that service's stop. Chmod and chown of the directory alone,
+		// below, opened it again with everything in it still the pool
+		// UID's, which the pool gives to the next dynamic-user service.
+		// Not one a pool UID owns while another running service names
+		// this very directory: the files are that service's (a closed
+		// one is nobody's). A directory that shows no such sign is not
+		// looked into.
+		taken := false
+		if pool == nil && s.leftPool != nil && !created && os.Geteuid() == 0 {
+			if statErr != nil {
+				unix.Close(fd)
+				return fmt.Errorf("service directory %s: %w", d.Path, statErr)
+			}
+			left := leftByDynamic(&found, uid, gid, *s.leftPool)
+			if left && found.Uid != 0 {
+				_, shared := s.others[dirIDOf(&found)]
+				left = !shared
+			}
+			if left {
+				if err := reownStaticServiceDir(fd, d.Path, uid, gid, *s.leftPool, s.others); err != nil {
+					unix.Close(fd)
+					return fmt.Errorf("service directory %s: taking over what a dynamic-user service left: %w", d.Path, err)
+				}
+				taken = true
+				if warn != nil {
+					warn(fmt.Sprintf("%s directory %s was left by a dynamic-user service: "+
+						"every entry in it that a UID of the dynamic-user pool owned is now %d:%d's", d.Kind, d.Path, uid, gid))
+				}
+			}
+		}
 		err = unix.Fchmod(fd, uint32(d.Mode.Perm()))
 		if err != nil {
 			unix.Close(fd)
 			return fmt.Errorf("service directory %s: chmod: %w", d.Path, err)
 		}
-		if uid != 0 || gid != 0 {
+		// A root service's directory keeps the owner it has, except
+		// one just taken over: that owner was root with a pool GID.
+		if uid != 0 || gid != 0 || taken {
 			if err := unix.Fchown(fd, int(uid), int(gid)); err != nil {
 				unix.Close(fd)
 				return fmt.Errorf("service directory %s: chown: %w", d.Path, err)
