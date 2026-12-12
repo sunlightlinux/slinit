@@ -5,6 +5,8 @@ import (
 	"encoding/binary"
 	"net"
 	"os"
+	"reflect"
+	"sort"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -290,5 +292,59 @@ func TestSerialOfAWaitingMessageIsNotReused(t *testing.T) {
 	}
 	if len(c.carried[s]) != 1 {
 		t.Errorf("the waiting message's descriptors were dropped: %v", c.carried)
+	}
+}
+
+// godbus sends a descriptor wherever the body holds one: in a struct's
+// exported fields and behind a pointer as well as in slices, maps and
+// variants. One the walk did not reach was never claimed by its
+// message, and fell to the grace.
+func TestCollectFDsReachesEveryPlaceGodbusEncodes(t *testing.T) {
+	type inner struct {
+		FD     dbus.UnixFD
+		Hidden dbus.UnixFD `dbus:"-"`
+		hidden dbus.UnixFD
+	}
+	type outer struct {
+		Name string
+		In   inner
+		Ptr  *dbus.UnixFD
+		Var  dbus.Variant
+	}
+	p := dbus.UnixFD(12)
+	body := []any{
+		dbus.UnixFD(10),
+		outer{In: inner{FD: 11, Hidden: 90, hidden: 91}, Ptr: &p, Var: dbus.MakeVariant(dbus.UnixFD(13))},
+		&inner{FD: 14},
+		[]inner{{FD: 15}},
+		map[string]dbus.Variant{"k": dbus.MakeVariant([]dbus.UnixFD{16})},
+		[2]dbus.UnixFD{17, 10},
+	}
+	got := collectFDs(reflect.ValueOf(body), nil)
+	sort.Ints(got)
+	want := []int{10, 11, 12, 13, 14, 15, 16, 17}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("collected %v, want %v", got, want)
+	}
+	if got := collectFDs(reflect.ValueOf([]any{(*inner)(nil), nil}), nil); len(got) != 0 {
+		t.Errorf("collected %v from nil pointers", got)
+	}
+	// And godbus does send exactly those.
+	msg := &dbus.Message{
+		Type: dbus.TypeSignal,
+		Headers: map[dbus.HeaderField]dbus.Variant{
+			dbus.FieldPath:      dbus.MakeVariant(dbus.ObjectPath("/p")),
+			dbus.FieldInterface: dbus.MakeVariant("a.b"),
+			dbus.FieldMember:    dbus.MakeVariant("S"),
+			dbus.FieldSignature: dbus.MakeVariant(dbus.SignatureOf(body...)),
+		},
+		Body: body,
+	}
+	n, err := msg.CountFds()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n != 9 { // 10 is named twice
+		t.Errorf("godbus counts %d descriptors in the body, the test expects 9", n)
 	}
 }
