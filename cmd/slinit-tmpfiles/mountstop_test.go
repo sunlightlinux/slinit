@@ -25,17 +25,7 @@ func TestBareRemoveStopsAtMounts(t *testing.T) {
 	if !nstest.Inside() {
 		t.Skip("mounts only inside a namespace of the test's own")
 	}
-	// The test's own root: outside it, / and /tmp belong to the host's
-	// root, nobody here, and safepath refuses the step from them.
-	jail := t.TempDir()
-	os.Mkdir(filepath.Join(jail, "proc"), 0o755)
-	if err := unix.Mount("/proc", filepath.Join(jail, "proc"), "", unix.MS_BIND|unix.MS_REC, ""); err != nil {
-		t.Fatalf("bind /proc: %v", err)
-	}
-	if err := unix.Chroot(jail); err != nil {
-		t.Fatalf("chroot: %v", err)
-	}
-	os.Chdir("/")
+	enterJail(t)
 	for i, kind := range []string{"R", "D"} {
 		root := filepath.Join("/", strconv.Itoa(i))
 		os.Mkdir(root, 0o755)
@@ -59,4 +49,23 @@ func TestBareRemoveStopsAtMounts(t *testing.T) {
 			t.Errorf("%s %s left junk beside the mount: %v (apply: %v)", kind, top, serr, err)
 		}
 	}
+}
+
+// enterJail chroots the namespace's test process into a directory of its
+// own, with /proc bound in: outside it, / and /tmp belong to the host's
+// root, nobody here, and safepath refuses the step from them. Only in
+// the re-run inside a user and mount namespace.
+func enterJail(t *testing.T) {
+	t.Helper()
+	jail := t.TempDir()
+	os.Mkdir(filepath.Join(jail, "proc"), 0o755)
+	if err := unix.Mount("/proc", filepath.Join(jail, "proc"), "", unix.MS_BIND|unix.MS_REC, ""); err != nil {
+		t.Fatalf("bind /proc: %v", err)
+	}
+	if err := unix.Chroot(jail); err != nil {
+		t.Fatalf("chroot: %v", err)
+	}
+	os.Chdir("/")
+	os.Mkdir("/tmp", 0o1777)
+	t.Setenv("TMPDIR", "/tmp")
 }

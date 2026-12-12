@@ -239,6 +239,20 @@ verified with `git tag -v`.
   slinit-tmpfiles' R and D do; the mount point and the directories
   above it stay, and the run reports them as not empty.
 
+- **slinit-tmpfiles: a z naming the owner a file already had stripped
+  its setuid bit and capabilities, and an owner change opened a window
+  with the old mode.** chown(2) clears a regular file's setuid and
+  setgid bits and its file capabilities even when the owner stays the
+  same; `z /usr/bin/helper - root root` chowned anyway and left the
+  binary without its setuid bit (and `z ... 0755 root root` without its
+  capabilities). And with both owner and mode to change, the owner went
+  first: a 0660 file made `z 0600 alice alice` was 0660 alice:alice
+  until the chmod, open to group alice, which could keep a descriptor.
+  As systemd's `fd_set_perms`, the owner is now changed only where it
+  differs, the mode is first narrowed to the bits the old and new modes
+  share, and it is set again after a chown that cleared setuid or
+  setgid.
+
 ### Fixed
 
 - **The converter's notes on `StandardOutput=`/`StandardError=` set to
