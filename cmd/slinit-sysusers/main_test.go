@@ -86,13 +86,13 @@ func TestParseLineUserUIDGID(t *testing.T) {
 func TestUserAddArgs(t *testing.T) {
 	e, _ := parseLine(`u httpd 400:web "Web" /var/www /bin/sh`)
 	got := strings.Join(userAddArgs(e, noGroups), " ")
-	want := "--system --uid 400 --gid web --comment Web --home-dir /var/www --shell /bin/sh httpd"
+	want := "--system --uid 400 --gid web --comment Web --home-dir /var/www --no-create-home --shell /bin/sh httpd"
 	if got != want {
 		t.Errorf("useradd args:\n got %q\nwant %q", got, want)
 	}
 	e, _ = parseLine(`u nobody -`)
 	got = strings.Join(userAddArgs(e, noGroups), " ")
-	want = "--system --no-create-home --shell /sbin/nologin nobody"
+	want = "--system --home-dir / --no-create-home --shell /sbin/nologin nobody"
 	if got != want {
 		t.Errorf("useradd args:\n got %q\nwant %q", got, want)
 	}
@@ -107,14 +107,14 @@ func TestUserAddArgsReusesExistingGroup(t *testing.T) {
 	exists := func(name string) bool { return name == "foo" }
 	e, _ := parseLine(`u foo -`)
 	got := strings.Join(userAddArgs(e, exists), " ")
-	want := "--system --gid foo --no-create-home --shell /sbin/nologin foo"
+	want := "--system --gid foo --home-dir / --no-create-home --shell /sbin/nologin foo"
 	if got != want {
 		t.Errorf("useradd args:\n got %q\nwant %q", got, want)
 	}
 	// An explicit group still wins.
 	e, _ = parseLine(`u foo 400:web`)
 	got = strings.Join(userAddArgs(e, exists), " ")
-	want = "--system --uid 400 --gid web --no-create-home --shell /sbin/nologin foo"
+	want = "--system --uid 400 --gid web --home-dir / --no-create-home --shell /sbin/nologin foo"
 	if got != want {
 		t.Errorf("useradd args:\n got %q\nwant %q", got, want)
 	}
@@ -280,7 +280,7 @@ func TestGroupInLaterFile(t *testing.T) {
 	})
 	checkCmds(t, rc, cmds, stderr,
 		"groupadd --system --gid 777 svcbar",
-		"useradd --system --gid svcbar --comment Foo daemon --no-create-home --shell /sbin/nologin svcfoo",
+		"useradd --system --gid svcbar --comment Foo daemon --home-dir / --no-create-home --shell /sbin/nologin svcfoo",
 		"gpasswd -a svcfoo svcbar")
 }
 
@@ -292,7 +292,7 @@ func TestGroupAfterSameNameUser(t *testing.T) {
 	})
 	checkCmds(t, rc, cmds, stderr,
 		"groupadd --system --gid 777 bar",
-		"useradd --system --gid bar --no-create-home --shell /sbin/nologin bar")
+		"useradd --system --gid bar --home-dir / --no-create-home --shell /sbin/nologin bar")
 }
 
 // TestMemberImplicit: an m line whose user and group nobody declares
@@ -303,7 +303,7 @@ func TestMemberImplicit(t *testing.T) {
 	})
 	checkCmds(t, rc, cmds, stderr,
 		"groupadd --system wheelx",
-		"useradd --system --no-create-home --shell /sbin/nologin alice",
+		"useradd --system --home-dir / --no-create-home --shell /sbin/nologin alice",
 		"gpasswd -a alice wheelx")
 }
 
@@ -314,8 +314,8 @@ func TestMemberOfUserGroup(t *testing.T) {
 		"x.conf": "m alice svc\nu svc -\nu alice -\n",
 	})
 	checkCmds(t, rc, cmds, stderr,
-		"useradd --system --no-create-home --shell /sbin/nologin svc",
-		"useradd --system --no-create-home --shell /sbin/nologin alice",
+		"useradd --system --home-dir / --no-create-home --shell /sbin/nologin svc",
+		"useradd --system --home-dir / --no-create-home --shell /sbin/nologin alice",
 		"gpasswd -a alice svc")
 }
 
@@ -326,8 +326,8 @@ func TestUserGroupOfLaterUser(t *testing.T) {
 		"x.conf": "u foo -:bar\nu bar -\n",
 	})
 	checkCmds(t, rc, cmds, stderr,
-		"useradd --system --no-create-home --shell /sbin/nologin bar",
-		"useradd --system --gid bar --no-create-home --shell /sbin/nologin foo")
+		"useradd --system --home-dir / --no-create-home --shell /sbin/nologin bar",
+		"useradd --system --gid bar --home-dir / --no-create-home --shell /sbin/nologin foo")
 }
 
 // TestDuplicateFirstWins: a second, different declaration of the same
@@ -340,7 +340,7 @@ func TestDuplicateFirstWins(t *testing.T) {
 	})
 	checkCmds(t, rc, cmds, stderr,
 		"groupadd --system --gid 100 grp",
-		"useradd --system --no-create-home --shell /sbin/nologin u1",
+		"useradd --system --home-dir / --no-create-home --shell /sbin/nologin u1",
 		"gpasswd -a u1 grp")
 	if n := strings.Count(stderr, "conflict with earlier configuration for group 'grp'"); n != 1 {
 		t.Errorf("want one conflict warning, got %d:\n%s", n, stderr)
@@ -561,5 +561,27 @@ func TestParseFileBadLineKeepsRest(t *testing.T) {
 	}
 	if rc != 1 || !strings.Contains(warn.String(), "x.conf:2:") {
 		t.Errorf("rc = %d, warning %q, want 1 and one naming line 2", rc, warn.String())
+	}
+}
+
+// TestUserAddArgsHome: sysusers.d(5) — a u line without a home directory
+// gets "/", and one with a home directory has it simplified
+// (path_simplify) and never created. useradd defaulted the first to
+// /home/NAME, a directory that does not exist, for nobody, tss, tcpdump
+// and the other home-less system accounts.
+func TestUserAddArgsHome(t *testing.T) {
+	for _, tc := range []struct{ in, want string }{
+		{`u tss 59 "TPM" -`, "--home-dir / --no-create-home"},
+		{`u sssd - "SSSD" /run/sssd/`, "--home-dir /run/sssd --no-create-home"},
+		{`u x - - //var/./lib//x/.`, "--home-dir /var/lib/x --no-create-home"},
+		{`u x - - /`, "--home-dir / --no-create-home"},
+	} {
+		e, err := parseLine(tc.in)
+		if err != nil {
+			t.Fatalf("parse %q: %v", tc.in, err)
+		}
+		if got := strings.Join(userAddArgs(e, noGroups), " "); !strings.Contains(got, tc.want) {
+			t.Errorf("%q: useradd %s, want %s in it", tc.in, got, tc.want)
+		}
 	}
 }

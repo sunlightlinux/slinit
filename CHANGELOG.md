@@ -480,6 +480,15 @@ verified with `git tag -v`.
   number and skipped, and the rest of the file applies; the exit
   status is still 1.
 
+- **slinit-sysusers: a user without a home directory got /home/NAME.**
+  sysusers.d(5) gives such an account `/` as its home; useradd recorded
+  `/home/NAME`, which does not exist, for nobody, tss, tcpdump,
+  systemd-coredump and the other home-less system users. They now get
+  `/`, and a given home is simplified as systemd does (`/run/sssd/` is
+  recorded as `/run/sssd`). Accounts that exist already are not
+  touched. The home directory is never created, with or without the
+  column.
+
 ## [4.17.0] — 2026-12-10
 
 **JSON for a user, and no PIDs from `/status` for anyone else.** A

@@ -54,8 +54,12 @@ Directives:
     another **u** line) anywhere in the configuration. Without *gid*,
     a group named *name* — existing or declared by a **g** line —
     becomes the primary group, as with **systemd-sysusers**;
-    otherwise **useradd** creates it. Without *home* no home directory is
-    created; without *shell* the shell is */sbin/nologin*. A *uid* that
+    otherwise **useradd** creates it. The home directory is only
+    recorded, never created (**useradd --no-create-home**); without
+    *home* it is */*, as with **systemd-sysusers** (before 4.18.0
+    **useradd** recorded */home/*name*), and a given *home* is
+    simplified (repeated slashes, *.* components and a trailing slash
+    removed). Without *shell* the shell is */sbin/nologin*. A *uid* that
     is a path takes the UID of that file when it is a free system UID
     (not 0, not above *SYS_UID_MAX* in */etc/login.defs*, 999 by
     default, not anyone's yet), and is allocated otherwise or when the

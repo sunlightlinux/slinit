@@ -627,11 +627,13 @@ func userAddArgs(e entry, groupExists func(string) bool) []string {
 	if e.gecos != "" {
 		args = append(args, "--comment", e.gecos)
 	}
+	// sysusers.d(5): the home directory is "/" when none is given (useradd
+	// made it /home/NAME), and it is only recorded, never created.
+	home := "/"
 	if e.home != "" {
-		args = append(args, "--home-dir", e.home)
-	} else {
-		args = append(args, "--no-create-home")
+		home = simplifyPath(e.home)
 	}
+	args = append(args, "--home-dir", home, "--no-create-home")
 	if e.shell != "" {
 		args = append(args, "--shell", e.shell)
 	} else {
@@ -644,6 +646,25 @@ func userAddArgs(e entry, groupExists func(string) bool) []string {
 	}
 	args = append(args, e.name)
 	return args
+}
+
+// simplifyPath is systemd's path_simplify: repeated slashes and "."
+// components go, and so does a trailing slash; ".." is kept.
+func simplifyPath(p string) string {
+	var parts []string
+	for _, c := range strings.Split(p, "/") {
+		if c != "" && c != "." {
+			parts = append(parts, c)
+		}
+	}
+	out := strings.Join(parts, "/")
+	if strings.HasPrefix(p, "/") {
+		return "/" + out
+	}
+	if out == "" {
+		return "."
+	}
+	return out
 }
 
 func applyGroup(e entry) error {
