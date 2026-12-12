@@ -1755,10 +1755,17 @@ func applySetting(desc *ServiceDescription, setting, value string, op OperatorTy
 	case "env-file":
 		// = replaces the list, as it always did when there was one file;
 		// += adds one file after the ones named so far.
-		if op == OpPlusEqual {
-			desc.EnvFiles = append(desc.EnvFiles, expandEnvVars(value, serviceArg))
-		} else {
-			desc.EnvFiles = []string{expandEnvVars(value, serviceArg)}
+		// An empty value names no file: "=" clears the list, as it
+		// cleared the one file before 4.15.0, and "+=" adds nothing.
+		file := expandEnvVars(value, serviceArg)
+		switch {
+		case op == OpPlusEqual && file != "":
+			desc.EnvFiles = append(desc.EnvFiles, file)
+		case op == OpPlusEqual:
+		case file == "":
+			desc.EnvFiles = nil
+		default:
+			desc.EnvFiles = []string{file}
 		}
 	case "env-dir":
 		desc.EnvDir = expandEnvVars(value, serviceArg)

@@ -166,6 +166,13 @@ verified with `git tag -v`.
   opens the listeners only when there is a primary one, and only `=`
   named it. The first `+=` now names it when no `=` has. Compat: such
   a service now gets its sockets; one that has a `=` line is unchanged.
+- **An empty `env-file =` named a file with no name** (since 4.15.0).
+  Until 4.14 it cleared the setting, which is how a later line or a
+  `conf.d` overlay takes an env-file away; with the list of 4.15.0 it
+  left one empty path, and `env-file +=` with no value added one, so
+  `slinit-check` warned `env-file "": stat : no such file or
+  directory`. An empty `=` clears the list again and an empty `+=`
+  adds nothing. The daemon already skipped the empty path.
 
 ## [4.17.0] — 2026-12-10
 
