@@ -87,6 +87,7 @@ type SystemdConfig struct {
 	envFiles     []string
 	stopSignal   string // from ExecStop=kill -s SIG $MAINPID, if terminating
 	stopLine     string // that ExecStop= value, for the note
+	stopNoted    bool   // a command after it has been noted
 	workingDir   string
 	chroot       string
 	pidFile      string
@@ -663,7 +664,14 @@ func finishSystemdUnit(cfg *SystemdConfig) []SystemdWarning {
 	}
 	warns = append(warns, foldStartHooks("ExecStartPre", "pre-start-command", cfg.preStartAll, &cfg.preStart, &cfg.preStartPriv)...)
 	warns = append(warns, foldStartHooks("ExecStartPost", "post-start-command", cfg.postStartAll, &cfg.postStart, &cfg.postStartPriv)...)
-	warns = append(warns, foldStartHooks("ExecStop", "stop-command", cfg.stopAll, &cfg.stopCommand, &cfg.stopPriv)...)
+	// A refused fold keeps the last ExecStop=, as one stop-command
+	// always has; the start hooks keep the first.
+	stopWarns, folded := foldHooks("ExecStop", "stop-command", cfg.stopAll, &cfg.stopCommand, &cfg.stopPriv, true)
+	warns = append(warns, stopWarns...)
+	if folded {
+		warns = append(warns, SystemdWarning{"NOTE", fmt.Sprintf("the %d ExecStop= lines share one stop-timeout, "+
+			"where systemd gives each its own TimeoutStopSec=", len(cfg.stopAll))})
+	}
 	if cfg.capBounding.set {
 		switch cfg.capBounding.mask {
 		case allCaps:
@@ -1366,6 +1374,7 @@ func (cfg *SystemdConfig) applyExec(key, val string, preN, postN *int) []Systemd
 			cfg.commandAll = nil
 		case "ExecStop":
 			cfg.stopCommand, cfg.stopPriv, cfg.stopSignal, cfg.stopLine = "", false, "", ""
+			cfg.stopNoted = false
 			cfg.stopAll = nil
 		case "ExecStartPre":
 			cfg.preStart, cfg.preStartPriv, *preN = "", false, 0
@@ -1439,14 +1448,17 @@ func (cfg *SystemdConfig) applyExec(key, val string, preN, postN *int) []Systemd
 			if slices.Contains(c.refs, "$MAINPID") || slices.Contains(c.refs, "${MAINPID}") {
 				if sig, ok := killMainPID(argv); ok {
 					// Decided once KillSignal=, which may follow, is known.
-					cfg.stopSignal, cfg.stopLine = sig, val
+					cfg.stopSignal, cfg.stopLine, cfg.stopNoted = sig, val, false
 				} else {
 					warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf(
 						"ExecStop=%s uses $MAINPID, which slinit does not provide — dropped; slinit stops the service with its term-signal", val)})
 				}
 				continue
 			}
-			if cfg.stopSignal != "" && len(cfg.stopAll) == 0 {
+			if cfg.stopSignal != "" && !cfg.stopNoted {
+				// A command after the kill, whether it is the first line
+				// or in the middle: systemd sends the signal before it.
+				cfg.stopNoted = true
 				warns = append(warns, SystemdWarning{"NOTE", fmt.Sprintf(
 					"ExecStop=%s comes before ExecStop=%s: systemd sends it first, slinit sends its term-signal "+
 						"after the stop-command", cfg.stopLine, val)})
@@ -1645,20 +1657,38 @@ type foldCmd struct {
 // lose every line but the first. Lines that differ in "+" cannot share
 // one command, and keep the first with a warning, as before.
 func foldStartHooks(key, setting string, all []foldCmd, cur *string, priv *bool) []SystemdWarning {
+	warns, _ := foldHooks(key, setting, all, cur, priv, false)
+	return warns
+}
+
+// foldHooks is foldStartHooks, keeping the last line instead of the
+// first when the lines cannot be folded if keepLast, and telling
+// whether they were folded.
+func foldHooks(key, setting string, all []foldCmd, cur *string, priv *bool, keepLast bool) ([]SystemdWarning, bool) {
 	if len(all) < 2 {
-		return nil
+		return nil, false
+	}
+	// keep sets the one line kept and says which, and lists the rest.
+	keep := func() (string, string) {
+		which, k, rest := "first", all[0], all[1:]
+		if keepLast {
+			which, k, rest = "last", all[len(all)-1], all[:len(all)-1]
+		}
+		*cur, *priv = k.value, k.priv
+		var dropped []string
+		for _, d := range rest {
+			dropped = append(dropped, d.value)
+		}
+		return which, strings.Join(dropped, "; ")
 	}
 	for _, c := range all {
 		if c.shellSet {
 			// The shell would read its own value, not the
 			// environment's; load-time expansion is one command's.
-			var dropped []string
-			for _, d := range all[1:] {
-				dropped = append(dropped, d.value)
-			}
+			which, dropped := keep()
 			return []SystemdWarning{{"WARN", fmt.Sprintf(
 				"multiple %s= — %q names a variable the shell sets itself, so they cannot run in turn from one "+
-					"shell; slinit takes one %s, keeping the first (dropped: %q)", key, c.value, setting, strings.Join(dropped, "; "))}}
+					"shell; slinit takes one %s, keeping the %s (dropped: %q)", key, c.value, setting, which, dropped)}}, false
 		}
 	}
 	var warns []SystemdWarning
@@ -1670,13 +1700,10 @@ func foldStartHooks(key, setting string, all []foldCmd, cur *string, priv *bool)
 	}
 	for _, c := range all[1:] {
 		if c.priv != all[0].priv {
-			var dropped []string
-			for _, d := range all[1:] {
-				dropped = append(dropped, d.value)
-			}
+			which, dropped := keep()
 			return []SystemdWarning{{"WARN", fmt.Sprintf(
-				"multiple %s= with and without \"+\" — slinit takes one %s, keeping the first (dropped: %q)",
-				key, setting, strings.Join(dropped, "; "))}}
+				"multiple %s= with and without \"+\" — slinit takes one %s, keeping the %s (dropped: %q)",
+				key, setting, which, dropped)}}, false
 		}
 	}
 	var script []string
@@ -1696,11 +1723,12 @@ func foldStartHooks(key, setting string, all []foldCmd, cur *string, priv *bool)
 	}
 	v, ok := slinitCommandValue([]string{"/bin/sh", "-c", strings.ReplaceAll("set -f; "+strings.Join(script, " && "), "$", "$$")})
 	if !ok {
-		return []SystemdWarning{{"WARN", fmt.Sprintf("multiple %s= — an argument holds a newline; keeping the first", key)}}
+		which, _ := keep()
+		return []SystemdWarning{{"WARN", fmt.Sprintf("multiple %s= — an argument holds a newline; keeping the %s", key, which)}}, false
 	}
 	*cur, *priv = v, all[0].priv
 	return append(warns, SystemdWarning{"NOTE", fmt.Sprintf("%d %s= lines run in turn from one %s (a shell), as systemd runs them",
-		len(all), key, setting)})
+		len(all), key, setting)}), true
 }
 
 // ignoreFailureArgv runs argv through a shell that turns any failure,

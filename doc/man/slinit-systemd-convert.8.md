@@ -131,8 +131,11 @@ the last is kept, with a warning naming the ones dropped. Several
 **finish-command** running them in turn, as systemd does, each having
 to succeed for the next to run unless it has the **-** prefix (before,
 only the last **ExecStop** and the first **ExecReload** were kept);
-lines that differ in **+** cannot share one command, and only the
-first is kept, with a warning.
+lines that differ in **+**, or that name a variable the shell sets
+itself (**$PPID**), cannot share one command, and only one is kept,
+with a warning: the last **ExecStop**, as before, and the first of the
+others. Folded **ExecStop** lines share one **stop-timeout**, where
+systemd gives each its own **TimeoutStopSec**; that is noted.
 
 An **Exec** line is split into words as systemd splits it: single and
 double quotes group, **""** is an empty argument, the C escapes
@@ -243,7 +246,7 @@ that way reloads the daemon rather than stopping it, and such an
 **ExecStop** is dropped with a warning), and any other **ExecStop**
 using it is dropped with a warning, leaving slinit to stop the service with its
 term-signal. slinit sends the term-signal after the **stop-command**,
-so such a line before other **ExecStop** lines is noted.
+so such a line with other **ExecStop** lines after it is noted.
 
 Dependencies: **Requires** and **BindsTo** become **depends-on**
 (which stops this service when the dependency stops, as **BindsTo**

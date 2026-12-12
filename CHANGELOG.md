@@ -121,8 +121,15 @@ verified with `git tag -v`.
   from one shell, as several `ExecStartPre=`, `ExecStartPost=` and
   `ExecStopPost=` lines already did; a last `kill -HUP $MAINPID` is
   still the `reload-signal`, sent after the command, and a kill of
-  `$MAINPID` in `ExecStop=` still the `term-signal`. Compat:
-  converting such a unit again writes the folded command.
+  `$MAINPID` in `ExecStop=` still the `term-signal` (sent after the
+  whole `stop-command`; a kill with a command after it is noted, as
+  systemd sends it first). One `stop-timeout` covers the folded
+  `ExecStop=` lines, where systemd gives each its own
+  `TimeoutStopSec=`; that is noted too. Lines that cannot share one
+  shell (`+` on some, or a variable the shell sets itself such as
+  `$PPID`) are not folded and, as before, the last `ExecStop=` and the
+  first `ExecReload=` are kept, with a warning. Compat: converting such
+  a unit again writes the folded command.
 
 - **slinit-logind: a kill call with no such signal answered success.**
   *KillSession*, *KillUser* and the session and user objects' *Kill*

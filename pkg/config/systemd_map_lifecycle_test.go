@@ -651,6 +651,11 @@ func TestSystemdExecStopFolded(t *testing.T) {
 	if lcWarned(warns, "WARN", "multiple ExecStop") {
 		t.Errorf("still warned that lines were dropped: %v", warns)
 	}
+	// systemd gives each line TimeoutStopSec=; slinit one stop-timeout
+	// for the whole fold.
+	if !lcWarned(warns, "NOTE", "one stop-timeout") {
+		t.Errorf("no note that one stop-timeout covers the fold: %v", warns)
+	}
 	out, err, _, _ = run(t, "ExecStop=/bin/sh -c 'echo a >> OUT'\nExecStop=/bin/false\nExecStop=/bin/sh -c 'echo b >> OUT'")
 	if out != "a\n" || err == nil {
 		t.Errorf("a failing step: out %q err %v, want the rest skipped and a failure", out, err)
@@ -666,14 +671,29 @@ func TestSystemdExecStopFolded(t *testing.T) {
 	if strings.Join(desc.StopCommand, " ") != "/bin/a" || desc.TermSignal != syscall.SIGINT {
 		t.Errorf("command and kill: stop-command %q term-signal %v (%v)", desc.StopCommand, desc.TermSignal, warns)
 	}
+	if lcWarned(warns, "NOTE", "after the stop-command") {
+		t.Errorf("a kill after every command keeps systemd's order, and was noted: %v", warns)
+	}
+	// In the middle: systemd sends it before /bin/b, slinit after.
+	_, warns, desc = lcConvert(t, "ExecStop=/bin/a\nExecStop=/bin/kill -s INT $MAINPID\nExecStop=/bin/b")
+	if desc.TermSignal != syscall.SIGINT || !lcWarned(warns, "NOTE", "comes before ExecStop=/bin/b", "after the stop-command") {
+		t.Errorf("kill in the middle: term-signal %v, warns %v", desc.TermSignal, warns)
+	}
 	// systemd sends it before the lines after it; slinit after them all.
 	_, warns, desc = lcConvert(t, "ExecStop=/bin/kill -s INT $MAINPID\nExecStop=/bin/a")
 	if strings.Join(desc.StopCommand, " ") != "/bin/a" || !lcWarned(warns, "NOTE", "after the stop-command") {
 		t.Errorf("kill first: stop-command %q, warns %v", desc.StopCommand, warns)
 	}
-	_, warns, _ = lcConvert(t, "ExecStop=/bin/a\nExecStop=+/bin/b")
-	if !lcWarned(warns, "WARN", "with and without") {
-		t.Errorf("mixed +: %v", warns)
+	// A fold refused keeps the last line, as a single stop-command
+	// always has.
+	_, warns, desc = lcConvert(t, "ExecStop=/bin/a\nExecStop=+/bin/b")
+	if !lcWarned(warns, "WARN", "with and without", "keeping the last") || strings.Join(desc.StopCommand, " ") != "/bin/b" ||
+		!desc.Privileged.Stop {
+		t.Errorf("mixed +: stop-command %q priv %v, warns %v", desc.StopCommand, desc.Privileged.Stop, warns)
+	}
+	_, warns, desc = lcConvert(t, "ExecStop=/bin/a $PPID\nExecStop=/bin/b")
+	if !lcWarned(warns, "WARN", "keeping the last") || strings.Join(desc.StopCommand, " ") != "/bin/b" {
+		t.Errorf("a shell variable: stop-command %q, warns %v", desc.StopCommand, warns)
 	}
 }
 
