@@ -131,3 +131,57 @@ func TestDirChownChmodNoWiderWindow(t *testing.T) {
 		t.Errorf("mode %o right after the chown to 2:2, want no more than %o", during, 0o700&0o770)
 	}
 }
+
+// TestOwnerChangeDropsSetuidWithoutMode: a deliberate difference from
+// systemd. When a line changes a file's owner and names no mode,
+// systemd sets the old mode again after the chown, so a setuid file
+// stays setuid under its new owner: "Z /var/lib/app - svc svc" over a
+// tree where another user dropped a 4755 shell made it setuid svc. The
+// setuid and setgid bits are dropped then (not on a directory); a line
+// that names the mode keeps what it names, and a line that leaves the
+// owner as it is keeps the bits (TestChownSameOwnerKeepsSetuid).
+func TestOwnerChangeDropsSetuidWithoutMode(t *testing.T) {
+	if !nstest.AsRoot(t, nstest.Opts{IDs: true, Mount: true}) {
+		return
+	}
+	if !nstest.Inside() {
+		t.Skip("chroots, only inside a namespace of the test's own")
+	}
+	enterJail(t)
+	for _, tc := range []struct {
+		line string
+		want uint32
+	}{
+		{"Z /a - 7 7 -", 0o755},
+		{"z /b 4755 7 7 -", 0o4755},
+		{"z /c - - 7 -", 0o755},
+	} {
+		e, err := parseLine(tc.line)
+		if err != nil {
+			t.Fatal(err)
+		}
+		os.WriteFile(e.path, nil, 0o755)
+		unix.Chown(e.path, 5, 5)
+		unix.Chmod(e.path, 0o6755&^0o2000|0o4000)
+		if err := apply(e); err != nil {
+			t.Fatalf("%s: %v", tc.line, err)
+		}
+		var st unix.Stat_t
+		unix.Stat(e.path, &st)
+		if st.Mode&0o7777 != tc.want || st.Gid != 7 {
+			t.Errorf("%s on a 4755 5:5 file: %o %d:%d, want %o, group 7", tc.line, st.Mode&0o7777, st.Uid, st.Gid, tc.want)
+		}
+	}
+	// A directory keeps its setgid bit (inheritance), owner change or not.
+	os.Mkdir("/dir", 0o755)
+	unix.Chmod("/dir", 0o2775)
+	e, _ := parseLine("z /dir - 7 7 -")
+	if err := apply(e); err != nil {
+		t.Fatal(err)
+	}
+	var st unix.Stat_t
+	unix.Stat("/dir", &st)
+	if st.Mode&0o7777 != 0o2775 {
+		t.Errorf("directory: %o, want 2775 kept", st.Mode&0o7777)
+	}
+}

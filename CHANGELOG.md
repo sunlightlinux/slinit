@@ -265,6 +265,14 @@ verified with `git tag -v`.
   group alice. The mode is now first narrowed to the bits the old and
   new modes share, as systemd-tmpfiles does.
 
+- **slinit-tmpfiles: a file given another owner by a line with no mode
+  loses setuid and setgid.** A deliberate difference from systemd,
+  which sets the old mode again after the chown: `Z /var/lib/app - svc
+  svc` over a tree where another user had left a 4755 shell would have
+  made it setuid svc. A line that names the mode gets what it names, a
+  line that leaves the owner as it is keeps the bits, and a directory
+  keeps them (its setgid bit is inheritance, not privilege).
+
 ### Fixed
 
 - **The converter's notes on `StandardOutput=`/`StandardError=` set to

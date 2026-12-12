@@ -104,13 +104,16 @@ Supported types:
 
 **d** *path* *mode* *uid* *gid* *age*
 :   Create the directory, and any missing parents, then set its mode
-    and owner (also when it already exists). If *path* is a symlink,
+    and owner (also when it already exists), changing only what differs,
+    as **z** does. If *path* is a symlink,
     the entry fails and the link's target is left alone.
 
 **D** *path* *mode* *uid* *gid* *age*
 :   Remove the directory and everything in it, then create it as
     **d** does. With **\--create** it is **d**; with **\--remove** only
-    what is in it is removed.
+    what is in it is removed. The removal stops at a mount point and at
+    a change of device, which are left with what is in them (since
+    4.18.0 also in the bare form; **\--remove** always did).
 
 **L** *path* — — — — *arg*
 :   Create *path* as a symlink pointing at *arg*, and its missing
@@ -123,8 +126,11 @@ Supported types:
     directory).
 
 **r** *path*, **R** *path*
-:   Remove *path*; **R** removes a directory recursively. A missing
-    path is not an error.
+:   Remove *path*; **R** removes a directory recursively, stopping at a
+    mount point or a change of device below it, which stays with what
+    is in it (and so do the directories above it; since 4.18.0 also in
+    the bare form, as **systemd-tmpfiles** does). A missing path is not
+    an error.
 
 **z** *path* *mode* *uid* *gid*, **Z** *path* *mode* *uid* *gid*
 :   Set the mode and owner of an existing path; **Z** applies them
@@ -132,6 +138,16 @@ Supported types:
     below a missing directory, is not an error, as with systemd (since
     4.18.0; before, *z /dev/kvm* failed the run on a machine without
     one).
+    Only what differs is changed (since 4.18.0): an owner or group the
+    inode already has is not set again, since chown(2) clears setuid,
+    setgid and file capabilities even then; and when both owner and mode
+    change, the mode is first narrowed to the bits the old and the new
+    mode share, so the inode is never the new owner's with the old,
+    wider bits. When the owner or group does change and the line names
+    no mode, a file other than a directory loses its setuid and setgid
+    bits: a deliberate difference from systemd, which sets them again,
+    so that *Z /var/lib/app - svc svc* cannot make a setuid file another
+    user left there setuid *svc*. A directory keeps them.
 
 **e** *path* *mode* *uid* *gid* (since 4.6.0)
 :   Set the mode and owner of an existing directory, as **z**; a missing
