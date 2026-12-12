@@ -169,6 +169,7 @@ func (m *MonoStarter) Remove(name string) {
 		if t := m.timers[name]; t != nil {
 			t.Stop()
 			delete(m.timers, name)
+			m.note(name, time.Time{})
 		}
 		// bootDone and lastFire stay (until Forget): a reload goes
 		// through Remove and Add, and a start-on-boot-sec that has fired does not fire
@@ -295,12 +296,30 @@ func (m *MonoStarter) arm(name string) {
 	}
 	target, c := m.target(name)
 	if target.IsZero() {
+		m.note(name, time.Time{})
 		return
 	}
-	wait := target.Add(timerJitter(name, c.delay, c.fixed)).Sub(m.now())
+	elapse := target.Add(timerJitter(name, c.delay, c.fixed))
+	m.note(name, elapse)
+	wait := elapse.Sub(m.now())
 	var t *time.Timer
 	t = time.AfterFunc(max(wait, 0), func() { m.do(func() { m.fired(name, t, target) }) })
 	m.timers[name] = t
+}
+
+// note writes on name's record when its armed timer elapses (zero: none
+// is armed) and the last start a monotonic timer made, for show and
+// slinitctl list-timers: the starter alone knows when
+// start-on-active-sec was armed and what it last fired.
+func (m *MonoStarter) note(name string, next time.Time) {
+	s := m.set.FindService(name, false)
+	if s == nil {
+		return
+	}
+	m.set.queueMu.Lock()
+	r := s.Record()
+	r.monoNextElapse, r.monoLastTrigger = next, m.lastFire[name]
+	m.set.queueMu.Unlock()
 }
 
 // fired is a timer's elapse, on the goroutine.

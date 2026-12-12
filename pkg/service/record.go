@@ -173,6 +173,12 @@ type ServiceRecord struct {
 	// systemd keeps its first failure; "" when systemd has no word for
 	// it (a health check). For $SERVICE_RESULT (serviceResultEnv).
 	failedBySlinitResult string
+	// monoNextElapse is when the monotonic timer the MonoStarter has
+	// armed for the service will elapse (its randomized delay in), zero
+	// with none armed, and monoLastTrigger the last start such a timer
+	// made: the starter's own state, noted here for show and
+	// list-timers. Under queueMu.
+	monoNextElapse, monoLastTrigger time.Time
 	// stopCmdKilled: a stop-timeout escalation killed the stop-command
 	// (handleTimerExpired), so its exit is a failure whatever its status.
 	// Set and read under queueMu; cleared as each stop-command starts.

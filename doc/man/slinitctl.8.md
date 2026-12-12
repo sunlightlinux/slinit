@@ -466,7 +466,14 @@ signal-process-only** is signalled in its main process alone, and so is
     offset) and, with **start-on-calendar-fixed-random-delay**, by that
     delay, both as slinit computed them (read from **show**); a service
     with **start-on-clock-change** or **start-on-timezone-change** is
-    listed too, with no time of its own for those.
+    listed too, with no time of its own for those. For the monotonic
+    timers (**start-on-boot-sec**, **start-on-unit-active-sec**,
+    **start-on-active-sec**, **start-on-unit-inactive-sec**) *NEXT* is
+    the time slinit has armed, its delay in, and *LAST* the last start
+    one of them made, both read from **show**
+    (*MonotonicNextElapseTimestamp*, *MonotonicLastTriggerTimestamp*);
+    a daemon that does not print them leaves **start-on-active-sec**
+    with no *NEXT* and the monotonic timers with no *LAST*.
     **systemctl list-timers** for slinit's calendar activation. Human
     oriented, like **status**. A *PATTERN* lists only the services whose
     name matches it, as for **list** (since 4.15.0; patterns used to be

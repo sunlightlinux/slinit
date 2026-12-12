@@ -682,6 +682,12 @@ func RenderShow(s Service) string {
 	if sr.startOnUnitInactiveSec > 0 {
 		p("OnUnitInactiveSec", sr.startOnUnitInactiveSec.String())
 	}
+	if !sr.monoNextElapse.IsZero() {
+		p("MonotonicNextElapseTimestamp", sr.monoNextElapse.Format(time.RFC3339))
+	}
+	if !sr.monoLastTrigger.IsZero() {
+		p("MonotonicLastTriggerTimestamp", sr.monoLastTrigger.Format(time.RFC3339))
+	}
 	if sr.socketPath != "" {
 		p("SocketPath", sr.socketPath)
 	}

@@ -131,3 +131,36 @@ func TestListTimersSeveralAndNewBases(t *testing.T) {
 		}
 	}
 }
+
+// start-on-active-sec counts from when the starter armed it, which only
+// the daemon knows, and so is the last start a monotonic timer made:
+// NEXT was "-" for a timer just armed and LAST "-" for any monotonic
+// timer that had run. The daemon's show now carries both.
+func TestListTimersDaemonMonotonicTimes(t *testing.T) {
+	now := time.Date(2026, 12, 7, 4, 0, 0, 0, time.UTC)
+	next, last := now.Add(3*time.Minute), now.Add(-2*time.Minute)
+	r, ok := timerRowFrom("once", "State=STOPPED\nOnActiveSec=5m0s\nMonotonicNextElapseTimestamp="+
+		next.Format(time.RFC3339)+"\n", now, now)
+	if !ok || !r.next.Equal(next) {
+		t.Errorf("a start-on-active-sec just armed: next %v, want %v", r.next, next)
+	}
+	r, ok = timerRowFrom("ran", "State=STOPPED\nOnActiveSec=5m0s\nMonotonicLastTriggerTimestamp="+
+		last.Format(time.RFC3339)+"\n", now, now)
+	if !ok || !r.last.Equal(last) || !r.next.IsZero() {
+		t.Errorf("a monotonic timer that ran: last %v, want %v; next %v, want none", r.last, last, r.next)
+	}
+	// The daemon's time stands for the monotonic bases (it counts its
+	// own last start, which the times in show do not have), and a
+	// calendar time before it still comes first.
+	r, _ = timerRowFrom("every", "State=STOPPED\nOnUnitInactiveSec=1h0m0s\nInactiveEnterTimestamp="+
+		now.Add(-50*time.Minute).Format(time.RFC3339)+"\nMonotonicNextElapseTimestamp="+
+		now.Add(58*time.Minute).Format(time.RFC3339)+"\n", now, now)
+	if !r.next.Equal(now.Add(58 * time.Minute)) {
+		t.Errorf("daemon's elapse not believed: next %v", r.next)
+	}
+	r, _ = timerRowFrom("both", "OnCalendar=*-*-* 04:01:00 UTC\nOnActiveSec=5m0s\nMonotonicNextElapseTimestamp="+
+		next.Format(time.RFC3339)+"\n", now, now)
+	if !r.next.Equal(now.Add(time.Minute)) {
+		t.Errorf("calendar before the monotonic elapse: next %v", r.next)
+	}
+}

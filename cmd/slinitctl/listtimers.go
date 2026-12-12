@@ -125,7 +125,7 @@ func timerRowFrom(name, body string, now, boot time.Time) (timerRow, bool) {
 	r := timerRow{name: name}
 	var bootSec, activeSec, onActiveSec, inactiveSec, offset, fixed time.Duration
 	var onClock, onZone bool
-	var started, stopped time.Time
+	var started, stopped, monoNext, monoLast time.Time
 	var state, typ string
 	var exprs []string
 	for _, line := range strings.Split(body, "\n") {
@@ -162,6 +162,10 @@ func timerRowFrom(name, body string, now, boot time.Time) (timerRow, bool) {
 			started, _ = time.Parse(time.RFC3339, v)
 		case "InactiveEnterTimestamp":
 			stopped, _ = time.Parse(time.RFC3339, v)
+		case "MonotonicNextElapseTimestamp":
+			monoNext, _ = time.Parse(time.RFC3339, v)
+		case "MonotonicLastTriggerTimestamp":
+			monoLast, _ = time.Parse(time.RFC3339, v)
 		}
 	}
 	r.expr = strings.Join(exprs, "; ")
@@ -188,11 +192,24 @@ func timerRowFrom(name, body string, now, boot time.Time) (timerRow, bool) {
 	// The monotonic times, as the starter reckons them: the boot one if
 	// still ahead, the interval after the last start (the starter also
 	// counts its own last start, which show does not have).
+	//
+	// A daemon that says when the timer it armed elapses
+	// (MonotonicNextElapseTimestamp) is believed instead:
+	// it alone knows when start-on-active-sec was armed and what the
+	// timers last started, and its time has the delay in.
 	earliest := func(t time.Time) {
+		if !monoNext.IsZero() {
+			return
+		}
 		t = t.Add(fixed)
 		if t.After(now) && (r.next.IsZero() || t.Before(r.next)) {
 			r.next = t
 		}
+	}
+	if !monoNext.IsZero() && (r.next.IsZero() || monoNext.Before(r.next)) {
+		// Shown also when it is due this second: the start is under way.
+		r.next = monoNext
+		r.delay = ""
 	}
 	if bootSec > 0 {
 		what = append(what, "boot+"+bootSec.String())
@@ -236,6 +253,9 @@ func timerRowFrom(name, body string, now, boot time.Time) (timerRow, bool) {
 	r.expr = strings.Join(what, "; ")
 	if r.persistent {
 		r.last, _ = service.ReadCalendarStamp(name)
+	}
+	if monoLast.After(r.last) {
+		r.last = monoLast
 	}
 	return r, true
 }

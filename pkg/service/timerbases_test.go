@@ -274,3 +274,43 @@ func TestMonoBootSecCountsAgainAfterAnUnload(t *testing.T) {
 	m.Add(s) // ... and a later load of the name
 	waitRuns(t, runs, 2, 3*time.Second)
 }
+
+// The starter notes on the record when the timer it armed elapses and
+// what it last started, and show prints both, for slinitctl
+// list-timers.
+func TestMonoStarterShowsNextElapseAndLastTrigger(t *testing.T) {
+	set, logger := newTestSet()
+	s, runs := monoJob(t, set, "act-shown")
+	s.Record().SetStartOnActiveSec(400 * time.Millisecond)
+	m := NewMonoStarter(set, logger)
+	defer m.Close()
+	defer set.StopService(s)
+	before := time.Now()
+	m.Add(s)
+	sync := make(chan struct{})
+	m.do(func() { sync <- struct{}{} })
+	<-sync
+	set.queueMu.Lock()
+	next, last := s.Record().monoNextElapse, s.Record().monoLastTrigger
+	body := RenderShow(s)
+	set.queueMu.Unlock()
+	if d := next.Sub(before); d < 300*time.Millisecond || d > time.Second || !last.IsZero() {
+		t.Fatalf("armed: next elapse in %v (want about 400ms), last trigger %v (want none)", d, last)
+	}
+	if !strings.Contains(body, "MonotonicNextElapseTimestamp=") || strings.Contains(body, "MonotonicLastTriggerTimestamp=") {
+		t.Errorf("show of an armed timer:\n%s", body)
+	}
+	waitRuns(t, runs, 1, 3*time.Second)
+	m.do(func() { sync <- struct{}{} })
+	<-sync
+	set.queueMu.Lock()
+	next, last = s.Record().monoNextElapse, s.Record().monoLastTrigger
+	body = RenderShow(s)
+	set.queueMu.Unlock()
+	if !next.IsZero() || last.Before(before) {
+		t.Errorf("fired: next elapse %v (want none), last trigger %v", next, last)
+	}
+	if strings.Contains(body, "MonotonicNextElapseTimestamp=") || !strings.Contains(body, "MonotonicLastTriggerTimestamp=") {
+		t.Errorf("show of a timer that fired:\n%s", body)
+	}
+}

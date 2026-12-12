@@ -413,6 +413,16 @@ in full under Security or Fixed):
   /dev/kmsg are the message's dictionary, which `dev_printk()` attaches
   to it, not log text; slinit stored each as a kernel message of its
   own. They are now skipped.
+- **`slinitctl list-timers` showed no NEXT for a `start-on-active-sec`
+  timer and no LAST for any monotonic timer.** The time such a timer
+  was armed, and the last start the monotonic timers made, are known
+  to slinit's starter only, and `list-timers` reckons from `show`. The
+  starter now notes both on the service, `show` prints them
+  (`MonotonicNextElapseTimestamp`, `MonotonicLastTriggerTimestamp`) and
+  `list-timers` uses them: NEXT is the time slinit armed, also for
+  `start-on-unit-active-sec` after a start the timer itself made, and
+  LAST the last such start. With an older daemon the listing is as
+  before.
 - **slinit-service(5) said a stop that overran `stop-timeout` "stays
   failed"; for a stop that was asked for it does not, and never did.**
   After `slinitctl stop`, a dependency's stop or shutdown, a service
