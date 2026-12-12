@@ -33,14 +33,17 @@ converted to the service *foo*: the template's command with
 **MaxConnectionsPerSource** as **socket-max-connections** and
 **socket-max-connections-per-source**. This is the pair systemd runs for
 *sshd.socket* and *sshd@.service* (**sshd -i**). systemd hands each
-instance its connection as descriptor 3 (*LISTEN_FDS=1*), and on its
-standard streams as well where they are **socket**; since 4.18.0 the
-pair gets **socket-accept-fds** = *listen-fds*, or *both* with a
-**socket** stream, and a **FileDescriptorName** becomes
-**socket-fdname** (before, the connection was on the standard streams
-only, and a template without **StandardInput=socket**, which reads it
-from descriptor 3, as systemd's varlink services do, was warned
-about). When there is a *foo.service* (found where the
+instance its connection as descriptor 3 (*LISTEN_FDS=1*), or, where
+one of its standard streams is **socket**, on its standard streams
+only, with no *LISTEN_FDS*. The pair gets **socket-accept-fds** =
+*listen-fds*, and a **FileDescriptorName** becomes **socket-fdname**,
+unless a stream is **socket**: then nothing is added, as slinit-inetd's
+default is the standard streams; a **StandardOutput** or
+**StandardError** of **socket** with another **StandardInput** is noted,
+as the connection is the instance's standard input too (before, the
+connection was always on the standard streams, and a template without
+a **socket** stream, which reads it from descriptor 3, as systemd's
+varlink services do, was warned about). When there is a *foo.service* (found where the
 pair is looked for, and not masked) or one is converted in the same
 run, it is the service *foo*, as in systemd and when **slinit**(8)
 loads units, and keeps its warning that the socket is not read for it;

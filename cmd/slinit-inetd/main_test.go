@@ -98,6 +98,13 @@ func startHelper(t *testing.T, bin string, args ...string) (string, *exec.Cmd) {
 // service's, going to stdout.
 func startHelperOut(t *testing.T, bin string, stdout io.Writer, args ...string) (string, *exec.Cmd) {
 	t.Helper()
+	return startHelperIO(t, bin, stdout, os.Stderr, args...)
+}
+
+// startHelperIO is startHelperOut with the helper's stderr going to
+// stderr.
+func startHelperIO(t *testing.T, bin string, stdout, stderr io.Writer, args ...string) (string, *exec.Cmd) {
+	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Skipf("no loopback tcp: %v", err)
@@ -111,7 +118,7 @@ func startHelperOut(t *testing.T, bin string, stdout io.Writer, args ...string) 
 	cmd := exec.Command(bin, args...)
 	cmd.ExtraFiles = []*os.File{lf} // becomes fd 3 in the child
 	cmd.Env = append(os.Environ(), "LISTEN_FDS=1")
-	cmd.Stderr = os.Stderr
+	cmd.Stderr = stderr
 	cmd.Stdout = stdout
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("starting helper: %v", err)
@@ -590,19 +597,39 @@ func TestEndToEndListenFDs(t *testing.T) {
 	}
 }
 
-// TestEndToEndBothStdioAndFD3: with --fds=both the connection is on
-// stdio and fd 3, as systemd passes it with StandardInput=socket.
-func TestEndToEndBothStdioAndFD3(t *testing.T) {
+// TestEndToEndListenFDsExecFailureStaysOffTheConnection: under
+// listen-fds the instance's stdio is the helper's own (the service's),
+// so when the program cannot be executed after the fork, the error goes
+// to the service's stderr and the peer only sees the connection close.
+// Under the old both mode that message was written to the remote peer.
+func TestEndToEndListenFDsExecFailureStaysOffTheConnection(t *testing.T) {
 	bin := buildHelper(t)
-	addr, _ := startHelper(t, bin, "--quiet", "--fds=both", "--", "/bin/sh", "-c",
-		`echo "fd3 $LISTEN_FDS" >&3; echo stdout`)
+	// Executable, so the lookup before the fork passes, but no format
+	// execve knows (no #!, not ELF): ENOEXEC in the child.
+	prog := filepath.Join(t.TempDir(), "not-a-program")
+	if err := os.WriteFile(prog, []byte("\x00\x01 not a program\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	stderr := &syncBuffer{}
+	stdout := &syncBuffer{}
+	addr, _ := startHelperIO(t, bin, stdout, stderr, "--quiet", "--fds=listen-fds", "--", prog)
 	conn := dialHelper(t, addr)
 	got, err := io.ReadAll(conn)
 	if err != nil {
 		t.Fatalf("read: %v", err)
 	}
-	if string(got) != "fd3 1\nstdout\n" {
-		t.Errorf("connection got %q, want both lines", got)
+	if len(got) != 0 {
+		t.Errorf("the peer was sent %q; an exec failure must not reach the connection", got)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for !strings.Contains(stderr.String(), "exec "+prog) && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if !strings.Contains(stderr.String(), "exec "+prog) {
+		t.Errorf("the service's stderr does not name the failed exec: %q", stderr.String())
+	}
+	if stdout.String() != "" {
+		t.Errorf("the service's stdout got %q", stdout.String())
 	}
 }
 
@@ -621,13 +648,19 @@ func TestEndToEndListenFDsMissingProgram(t *testing.T) {
 	}
 }
 
+// TestBadFDsMode: an unknown --fds is refused, and so is both, which
+// systemd never does: with a stream on the socket it passes no
+// LISTEN_FDS, and a handler that closes stdio and runs on would leave
+// the peer without EOF while fd 3 still held the connection.
 func TestBadFDsMode(t *testing.T) {
 	bin := buildHelper(t)
-	out, err := exec.Command(bin, "--fds=fd3", "--", "/bin/true").CombinedOutput()
-	if ee, ok := err.(*exec.ExitError); !ok || ee.ExitCode() != 2 {
-		t.Fatalf("--fds=fd3: %v, want exit 2", err)
-	}
-	if !strings.Contains(string(out), "--fds") {
-		t.Errorf("the error does not name --fds: %q", out)
+	for _, mode := range []string{"fd3", "both"} {
+		out, err := exec.Command(bin, "--fds="+mode, "--", "/bin/true").CombinedOutput()
+		if ee, ok := err.(*exec.ExitError); !ok || ee.ExitCode() != 2 {
+			t.Fatalf("--fds=%s: %v, want exit 2", mode, err)
+		}
+		if !strings.Contains(string(out), "--fds must be stdio or listen-fds") {
+			t.Errorf("--fds=%s: the error does not say what --fds takes: %q", mode, out)
+		}
 	}
 }

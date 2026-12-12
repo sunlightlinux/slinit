@@ -49,7 +49,7 @@ type SocketOptions struct {
 	MaxConnections          int
 	MaxConnectionsPerSource int
 	// AcceptFDs is where slinit-inetd puts each connection under
-	// socket-accept: "stdio" (or empty), "listen-fds" or "both".
+	// socket-accept: "stdio" (or empty) or "listen-fds".
 	AcceptFDs string
 	// SetEnvironment are NAME=VALUE assignments made in the manager's
 	// environment (as slinitctl setenv-global) once the sockets are open

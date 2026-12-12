@@ -390,7 +390,7 @@ type ExecParams struct {
 	SocketMaxConnections int
 	SocketMaxPerSource   int
 	// SocketAcceptFDs is slinit-inetd's --fds (socket-accept-fds):
-	// where an instance gets its connection, "listen-fds" or "both";
+	// where an instance gets its connection, "listen-fds";
 	// empty or "stdio" keeps the helper's default, stdio.
 	SocketAcceptFDs string
 

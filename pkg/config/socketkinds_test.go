@@ -166,22 +166,29 @@ func TestSocketListenNetlinkSpecialLoad(t *testing.T) {
 }
 
 // An Accept=yes instance gets its connection as fd 3 (LISTEN_FDS=1) from
-// systemd, and on stdin and stdout too only with StandardInput=socket.
-// slinit-inetd put it on stdin, stdout and stderr only, with a warning
-// that a program reading fd 3 (the systemd varlink services, cockpit's)
-// got no connection; socket-accept-fds now says which.
+// systemd, unless one of its streams is socket: then it gets it on
+// stdio ONLY and no LISTEN_FDS (exec-invoke.c sets n_socket_fds to 0;
+// systemd.exec(5), StandardInput=socket). slinit-inetd's default,
+// stdio, is that second case; listen-fds is the first.
 func TestSystemdAcceptTemplateStdin(t *testing.T) {
 	for _, tc := range []struct {
 		body, socket, fds string
 		fdnames           []string
+		note              string // a NOTE that must be there
 	}{
 		{body: "ExecStart=/bin/v\n", fds: "listen-fds"},
-		{body: "ExecStart=/bin/v\nStandardInput=socket\n", fds: "both"},
+		// sshd -i: stdio only, as before socket-accept-fds; with the
+		// connection also on fd 3 a handler that closes stdio and runs
+		// on never lets the peer see EOF.
+		{body: "ExecStart=/bin/v\nStandardInput=socket\n", fds: ""},
 		{body: "ExecStart=/bin/v\nStandardInput=null\n", fds: "listen-fds"},
-		{body: "ExecStart=/bin/v\nStandardOutput=socket\n", fds: "both"},
+		{body: "ExecStart=/bin/v\nStandardOutput=socket\n", fds: "", note: "stdin"},
+		{body: "ExecStart=/bin/v\nStandardError=socket\n", fds: "", note: "stdin"},
 		// The connection's name, as systemd's socket_fdname: "connection"
 		// unless FileDescriptorName= says otherwise.
 		{body: "ExecStart=/bin/v\n", socket: "FileDescriptorName=varlink\n", fds: "listen-fds", fdnames: []string{"varlink"}},
+		// On stdio the connection has no name to pass.
+		{body: "ExecStart=/bin/v\nStandardInput=socket\n", socket: "FileDescriptorName=varlink\n", fds: ""},
 	} {
 		dir := t.TempDir()
 		writeUnit(t, dir, "v.socket", "[Socket]\nListenStream=/run/v\nAccept=yes\n"+tc.socket)
@@ -202,10 +209,19 @@ func TestSystemdAcceptTemplateStdin(t *testing.T) {
 		if !slices.Equal(desc.SocketOpts.FDNames, tc.fdnames) {
 			t.Errorf("%q %q: socket-fdname = %q, want %q", tc.body, tc.socket, desc.SocketOpts.FDNames, tc.fdnames)
 		}
+		noted := false
 		for _, w := range warns {
 			if w.Level == "WARN" && strings.Contains(w.Msg, "fd 3") {
 				t.Errorf("%q: still warned: %v", tc.body, w)
 			}
+			if strings.Contains(w.Msg, "both") {
+				t.Errorf("%q: a message names the value both: %v", tc.body, w)
+			}
+			noted = noted || (tc.note != "" && w.Level == "NOTE" && strings.Contains(w.Msg, tc.note) &&
+				strings.Contains(w.Msg, "socket"))
+		}
+		if tc.note != "" && !noted {
+			t.Errorf("%q: no NOTE that the instance's stdin is the connection: %v", tc.body, warns)
 		}
 	}
 }

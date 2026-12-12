@@ -151,14 +151,14 @@ func TestInetdArgs(t *testing.T) {
 		"":           "/sbin/slinit-inetd --",
 		"stdio":      "/sbin/slinit-inetd --",
 		"listen-fds": "/sbin/slinit-inetd --fds=listen-fds --",
-		"both":       "/sbin/slinit-inetd --max-concurrent=3 --fds=both --",
 	} {
 		p := ExecParams{InetdPath: "/sbin/slinit-inetd", SocketAcceptFDs: fds}
-		if fds == "both" {
-			p.SocketMaxConnections = 3
-		}
 		if got := strings.Join(inetdArgs(p), " "); got != want {
 			t.Errorf("socket-accept-fds %q: %q, want %q", fds, got, want)
 		}
+	}
+	p := ExecParams{InetdPath: "/sbin/slinit-inetd", SocketMaxConnections: 3, SocketAcceptFDs: "listen-fds"}
+	if got, want := strings.Join(inetdArgs(p), " "), "/sbin/slinit-inetd --max-concurrent=3 --fds=listen-fds --"; got != want {
+		t.Errorf("caps with socket-accept-fds: %q, want %q", got, want)
 	}
 }

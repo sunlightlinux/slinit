@@ -21,7 +21,9 @@
 //
 // --fds=listen-fds hands each instance its connection as fd 3 with
 // LISTEN_FDS=1 instead, as systemd hands an Accept=yes instance its
-// connection, and --fds=both does both (socket-accept-fds).
+// connection (socket-accept-fds). There is no mode with both: systemd
+// puts the connection on stdio only, with no LISTEN_FDS, when a stream
+// is socket, which is what stdio is.
 package main
 
 import (
@@ -44,8 +46,8 @@ import (
 const listenFDsStart = 3
 
 // listenPIDExecArg is the hidden first argument with which slinit-inetd
-// runs itself between fork and the program, under --fds=listen-fds or
-// both: it sets LISTEN_PID to its own pid, which exec keeps, and execs
+// runs itself between fork and the program, under --fds=listen-fds:
+// it sets LISTEN_PID to its own pid, which exec keeps, and execs
 // the program. sd_listen_fds(3) ignores the descriptors unless
 // LISTEN_PID is the pid of the process reading them, and only the
 // child knows its pid; os/exec has no hook between fork and exec.
@@ -60,8 +62,6 @@ const (
 	// fdsListen: as fd 3 with LISTEN_FDS=1, as systemd passes an
 	// Accept=yes instance its connection; stdio is slinit-inetd's own.
 	fdsListen fdsMode = "listen-fds"
-	// fdsBoth: on stdio and as fd 3 (systemd with StandardInput=socket).
-	fdsBoth fdsMode = "both"
 )
 
 // defaultFDName is what systemd names an Accept=yes connection in
@@ -89,7 +89,7 @@ func main() {
 		"maximum simultaneous connections from one remote IP; further ones are closed (0 = unlimited)")
 	quiet := flag.Bool("quiet", false, "do not log accepted connections")
 	fdsFlag := flag.String("fds", string(fdsStdio),
-		"where an instance gets its connection: stdio, listen-fds (fd 3, LISTEN_FDS=1, as systemd's Accept=yes) or both")
+		"where an instance gets its connection: stdio, listen-fds (fd 3, LISTEN_FDS=1, as systemd's Accept=yes)")
 	flag.Usage = func() {
 		fmt.Fprintf(os.Stderr,
 			"Usage: %s [options] -- program [args...]\n\n"+
@@ -117,9 +117,9 @@ func main() {
 	}
 	mode := fdsMode(*fdsFlag)
 	switch mode {
-	case fdsStdio, fdsListen, fdsBoth:
+	case fdsStdio, fdsListen:
 	default:
-		fmt.Fprintf(os.Stderr, "slinit-inetd: --fds must be stdio, listen-fds or both, not %q\n", *fdsFlag)
+		fmt.Fprintf(os.Stderr, "slinit-inetd: --fds must be stdio or listen-fds, not %q\n", *fdsFlag)
 		os.Exit(2)
 	}
 	// The listeners' names, in the order of their fds; an instance's
@@ -333,7 +333,7 @@ func isResourceExhaustion(err error) bool {
 }
 
 // handle runs one instance of h.argv with conn on stdin, stdout and
-// stderr, as fd 3, or both (h.mode), and waits for it so the child is
+// stderr, or as fd 3 (h.mode), and waits for it so the child is
 // reaped here rather than becoming slinit's problem. It returns only
 // once the child has exited, so the caller's concurrency and per-source
 // slots stay held for the handler's whole lifetime.
@@ -352,7 +352,7 @@ func handle(conn net.Conn, h handler) error {
 
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Env = childEnv(os.Environ())
-	if h.mode != fdsStdio {
+	if h.mode == fdsListen {
 		// The program is looked up here, as exec.Command does, so a
 		// missing one is reported as before; the child only execs it.
 		path, err := exec.LookPath(argv[0])
@@ -364,16 +364,16 @@ func handle(conn net.Conn, h handler) error {
 		cmd = exec.Command("/proc/self/exe", append([]string{listenPIDExecArg, path}, argv...)...)
 		cmd.Env = append(childEnv(os.Environ()), "LISTEN_FDS=1", "LISTEN_FDNAMES="+h.fdname)
 		cmd.ExtraFiles = []*os.File{f} // fd 3
-	}
-	if h.mode == fdsListen {
 		// The instance's stdio is the service's, as systemd gives an
-		// Accept=yes instance whose StandardInput= is not socket.
+		// Accept=yes instance whose streams are not socket. Never the
+		// connection: an exec failure in the child is written to its
+		// stderr, which must not reach the remote peer.
 		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	} else {
 		cmd.Stdin, cmd.Stdout, cmd.Stderr = f, f, f
 	}
 	err = cmd.Start()
-	// The child gets the socket on all three descriptors; both copies
+	// The child gets the socket on its descriptors; both copies
 	// here are ours and go as soon as the child holds its own (classic
 	// inetd and launchproxy close right after fork). Held until Wait,
 	// a handler that closes its stdio but keeps running would leave
@@ -387,7 +387,7 @@ func handle(conn net.Conn, h handler) error {
 	return cmd.Wait()
 }
 
-// execWithListenPID is the child's side of --fds=listen-fds and both:
+// execWithListenPID is the child's side of --fds=listen-fds:
 // it runs between fork and the program, with the connection already on
 // fd 3, sets LISTEN_PID to its own pid and execs path with argv, so the
 // program keeps that pid. It does not return.

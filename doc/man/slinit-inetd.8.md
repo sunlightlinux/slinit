@@ -8,7 +8,7 @@ connection, with the connected socket on stdio (inetd `nowait`)
 ## SYNOPSIS
 
 **slinit-inetd** [**\--max-concurrent** *N*] [**\--max-per-source** *N*]
-[**\--fds** *stdio*|*listen-fds*|*both*] [**\--quiet**] **\--**
+[**\--fds** *stdio*|*listen-fds*] [**\--quiet**] **\--**
 *PROGRAM* [*ARGS*...]
 
 ## DESCRIPTION
@@ -78,7 +78,7 @@ path.
     not counted. **socket-max-connections-per-source** in
     **slinit-service**(5) sets it for a service.
 
-**\--fds** *stdio*|*listen-fds*|*both* (since 4.18.0)
+**\--fds** *stdio*|*listen-fds* (since 4.18.0)
 :   Where each instance of *PROGRAM* gets its connection. *stdio*, the
     default, is described above. *listen-fds* passes it as file
     descriptor 3 with **LISTEN_FDS**=1, **LISTEN_PID** the instance's
@@ -86,8 +86,11 @@ path.
     (the helper's own **LISTEN_FDNAMES** entry for that listener, or
     *connection*), which is how systemd passes an **Accept=yes**
     instance its connection; the instance's standard input, output and
-    error are then the helper's own, the service's. *both* does both,
-    as systemd does with **StandardInput=socket**. To set **LISTEN_PID**
+    error are then the helper's own, the service's, so nothing is
+    written to the connection but by *PROGRAM*. systemd puts the
+    connection on the standard streams instead, and passes no
+    **LISTEN_FDS**, when one of them is **socket**: that is *stdio*.
+    To set **LISTEN_PID**
     the instance first runs the helper again (*/proc/self/exe*), which
     sets it to its own PID and execs *PROGRAM*, keeping that PID.
     **socket-accept-fds** in **slinit-service**(5) sets it for a
@@ -116,7 +119,7 @@ path.
 None of **LISTEN_FDS**, **LISTEN_PID** or **LISTEN_FDNAMES** is passed
 on to *PROGRAM*: it gets a connected socket on its standard input,
 output and error, not the listeners they describe. With **\--fds**
-*listen-fds* or *both* they are set anew, for the connection on file
+*listen-fds* they are set anew, for the connection on file
 descriptor 3.
 
 ## EXIT STATUS

@@ -179,9 +179,10 @@ func applySystemdSockets(cfg *SystemdConfig, unitDirs []string) []SystemdWarning
 			cfg.setMapped("socket-max-connections-per-source", opts.maxPerSource)
 		}
 		// slinit-inetd names an instance's connection after its
-		// listener under socket-accept-fds, "connection" when it has
-		// no name, so only a FileDescriptorName= needs writing.
-		if named {
+		// listener under socket-accept-fds = listen-fds, "connection"
+		// when it has no name, so only a FileDescriptorName= needs
+		// writing; on stdio the connection has no name to pass.
+		if named && cfg.acceptFDs == "listen-fds" {
 			mapFDNames(cfg, acceptNames)
 		}
 	} else {

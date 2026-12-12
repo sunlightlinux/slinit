@@ -152,8 +152,10 @@ func TestSocketAcceptFDsParse(t *testing.T) {
 		{name: "unset", body: accept},
 		{name: "stdio", body: accept + "socket-accept-fds = stdio\n", want: "stdio"},
 		{name: "listen-fds", body: accept + "socket-accept-fds = listen-fds\n", want: "listen-fds"},
-		{name: "both", body: accept + "socket-accept-fds = both\n", want: "both"},
-		{name: "unknown refused", body: accept + "socket-accept-fds = fd3\n", err: "want stdio, listen-fds or both"},
+		// systemd never passes a connection both ways (StandardInput=
+		// socket passes no LISTEN_FDS), so there is no value for it.
+		{name: "both refused", body: accept + "socket-accept-fds = both\n", err: "want stdio or listen-fds"},
+		{name: "unknown refused", body: accept + "socket-accept-fds = fd3\n", err: "want stdio or listen-fds"},
 		{name: "without socket-accept", body: "socket-listen = tcp:127.0.0.1:0\nsocket-accept-fds = listen-fds\n",
 			err: "needs socket-accept"},
 	} {

@@ -125,13 +125,14 @@ func applySocketOption(desc *ServiceDescription, setting, value string, op Opera
 		}
 	case "socket-accept-fds":
 		// Where slinit-inetd puts each connection: on stdio (inetd
-		// nowait, the default), as fd 3 with LISTEN_FDS=1 (systemd's
-		// Accept=yes), or both (StandardInput=socket).
+		// nowait, the default, and systemd's Accept=yes with a stream
+		// on the socket, which then passes no LISTEN_FDS), or as fd 3
+		// with LISTEN_FDS=1 (systemd's Accept=yes otherwise).
 		switch v := strings.TrimSpace(value); v {
-		case "stdio", "listen-fds", "both":
+		case "stdio", "listen-fds":
 			o.AcceptFDs = v
 		default:
-			return fmt.Errorf("socket-accept-fds: want stdio, listen-fds or both, not %q", value)
+			return fmt.Errorf("socket-accept-fds: want stdio or listen-fds, not %q", value)
 		}
 	default:
 		return fmt.Errorf("unknown socket option %q", setting)

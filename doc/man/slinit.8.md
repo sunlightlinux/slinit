@@ -761,11 +761,11 @@ with **socket-accept** = *yes*, run once per connection, and the socket's
 (since 4.14.0) (*cups-lpd*,
 *polkit-agent-helper*, *xvnc* are such pairs). A template whose socket
 has no listener slinit can open is not loaded. As systemd does, each
-instance gets its connection as descriptor 3 (*LISTEN_FDS=1*), and on
-its standard streams as well where they are **socket**
-(**socket-accept-fds**, since 4.18.0; before, it was on the standard
-streams only, with a warning for a template without
-**StandardInput=socket**).
+instance gets its connection as descriptor 3 (*LISTEN_FDS=1*,
+**socket-accept-fds** = *listen-fds*), or, where one of its standard
+streams is **socket**, on its standard streams only, with no
+*LISTEN_FDS* (before, it was on the standard streams in both cases,
+with a warning for a template without a **socket** stream).
 
 A unit's **Wants=** becomes **waits-for:**, and **After=** and
 **Before=** become **after:** and **before:**, which order two services
