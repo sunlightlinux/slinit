@@ -242,6 +242,18 @@ func main() {
 	sort.Strings(names)
 
 	var applied, failed int
+	// The credential tmpfiles.extra is one more file, read after the
+	// others whatever their names, as systemd's read_credential_lines.
+	switch p, err := credentialPath("tmpfiles.extra"); {
+	case errors.Is(err, errNoCredential):
+	case err != nil:
+		fmt.Fprintf(os.Stderr, "slinit-tmpfiles: %v\n", err)
+		failed++
+	default:
+		const key = "\x00credential" // not a file name, so no clash
+		confs[key] = p
+		names = append(names, key)
+	}
 	var all []entry
 	for _, name := range names {
 		file := confs[name]
@@ -757,6 +769,21 @@ func readCredential(name string) (string, error) {
 			return "", fmt.Errorf("credential name %q is not valid", name)
 		}
 	}
+	p, err := credentialPath(name)
+	if err != nil {
+		return "", err
+	}
+	b, err := os.ReadFile(p)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", errNoCredential
+	}
+	return string(b), err
+}
+
+// credentialPath is where the credential name is, in
+// $CREDENTIALS_DIRECTORY (which must be an absolute, normalized path),
+// or errNoCredential when there is no such directory or file.
+func credentialPath(name string) (string, error) {
 	dir, ok := os.LookupEnv("CREDENTIALS_DIRECTORY")
 	if !ok {
 		return "", errNoCredential
@@ -764,11 +791,11 @@ func readCredential(name string) (string, error) {
 	if !filepath.IsAbs(dir) || filepath.Clean(dir) != dir {
 		return "", fmt.Errorf("$CREDENTIALS_DIRECTORY %q is not an absolute, normalized path", dir)
 	}
-	b, err := os.ReadFile(filepath.Join(dir, name))
-	if errors.Is(err, fs.ErrNotExist) {
+	p := filepath.Join(dir, name)
+	if _, err := os.Stat(p); errors.Is(err, fs.ErrNotExist) {
 		return "", errNoCredential
 	}
-	return string(b), err
+	return p, nil
 }
 
 // cunescape resolves the C-style escapes tmpfiles.d(5) allows in the

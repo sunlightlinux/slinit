@@ -18,7 +18,10 @@ config from */etc/sysusers.d/\*.conf*, */run/sysusers.d/\*.conf*,
 exists in more than one directory, */etc* overrides */run*, which
 overrides */usr/local/lib*, which overrides */usr/lib* (as in
 systemd). The surviving files from all
-directories are read in alphabetical order of their basenames.
+directories are read in alphabetical order of their basenames. When
+*$CREDENTIALS\_DIRECTORY* holds a credential named *sysusers.extra*,
+its lines are read after all of them, as **systemd-sysusers** reads it
+(since 4.18.0).
 
 As with **systemd-sysusers**, every file is read before anything is
 created; then all groups are created, then all users, then all

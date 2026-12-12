@@ -217,6 +217,19 @@ func runNamed(confs map[string]string, dryRun bool, stdout, stderr io.Writer) in
 	sort.Strings(names)
 
 	var applied, failed int
+	// The credential sysusers.extra is one more file, read after the
+	// others whatever their names, as systemd's read_credential_lines.
+	if dir, ok := os.LookupEnv("CREDENTIALS_DIRECTORY"); ok {
+		p := filepath.Join(dir, "sysusers.extra")
+		if !filepath.IsAbs(dir) || filepath.Clean(dir) != dir {
+			fmt.Fprintf(stderr, "slinit-sysusers: $CREDENTIALS_DIRECTORY %q is not an absolute, normalized path\n", dir)
+			failed++
+		} else if _, err := os.Stat(p); err == nil {
+			const key = "\x00credential" // not a file name, so no clash
+			confs[key] = p
+			names = append(names, key)
+		}
+	}
 	p := newPlan()
 	for _, name := range names {
 		file := confs[name]

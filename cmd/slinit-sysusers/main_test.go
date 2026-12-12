@@ -595,3 +595,17 @@ func TestDefaultDirsAsSystemd(t *testing.T) {
 		t.Errorf("defaultDirs = %v, want %v (lowest precedence first)", defaultDirs, want)
 	}
 }
+
+// TestCredentialExtraLines: systemd-sysusers reads the credential
+// sysusers.extra as one more configuration file, after the others.
+func TestCredentialExtraLines(t *testing.T) {
+	creds, dir := t.TempDir(), t.TempDir()
+	os.WriteFile(filepath.Join(creds, "sysusers.extra"), []byte("g fromcred -\n"), 0o600)
+	os.WriteFile(filepath.Join(dir, "a.conf"), []byte("g fromfile -\n"), 0o644)
+	t.Setenv("CREDENTIALS_DIRECTORY", creds)
+	var out, warn bytes.Buffer
+	runNamed(map[string]string{"a.conf": filepath.Join(dir, "a.conf")}, true, &out, &warn)
+	if got := out.String(); got != "would g fromfile\nwould g fromcred\n" {
+		t.Errorf("planned %q, want fromfile then fromcred (%s)", got, warn.String())
+	}
+}

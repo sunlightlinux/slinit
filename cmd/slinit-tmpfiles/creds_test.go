@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 )
@@ -60,5 +61,20 @@ func TestCredentialArgument(t *testing.T) {
 		if _, err := parseLine("f^ /x - - - - " + bad); err == nil {
 			t.Errorf("credential name %q accepted", bad)
 		}
+	}
+}
+
+// TestCredentialExtraLines: systemd-tmpfiles reads the credential
+// tmpfiles.extra as one more configuration file, after the others
+// (read_credential_lines), so lines can be passed to a system at boot.
+func TestCredentialExtraLines(t *testing.T) {
+	creds, dir, empty := t.TempDir(), t.TempDir(), t.TempDir()
+	made := filepath.Join(dir, "from-credential")
+	os.WriteFile(filepath.Join(creds, "tmpfiles.extra"), []byte("d "+made+" 0755 - -\n"), 0o600)
+	cmd := exec.Command(os.Args[0], "--dirs="+empty)
+	cmd.Env = append(os.Environ(), "SLINIT_TMPFILES_MAIN=1", "CREDENTIALS_DIRECTORY="+creds)
+	out, _ := cmd.CombinedOutput() // the chown to root fails when not root
+	if fi, err := os.Stat(made); err != nil || !fi.IsDir() {
+		t.Errorf("tmpfiles.extra's line was not applied: %v\n%s", err, out)
 	}
 }

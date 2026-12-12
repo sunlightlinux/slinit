@@ -91,6 +91,13 @@ verified with `git tag -v`.
   file name (`/`, `:`, `..`) fails the line. Every `^` line used to be
   skipped, and `~^` tried to decode the credential's name.
 
+- **slinit-tmpfiles, slinit-sysusers: the `tmpfiles.extra` and
+  `sysusers.extra` credentials.** When `$CREDENTIALS_DIRECTORY` holds a
+  credential of that name, its lines are read after every configuration
+  file, as systemd-tmpfiles and systemd-sysusers read them, so a service
+  running either tool can be handed extra lines (`load-credential`,
+  `import-credential`).
+
 ### Security
 
 - **A dynamic-user service's `configuration-directory` was given to

@@ -20,7 +20,10 @@ default. When the same basename exists in more than one directory,
 */etc* overrides */run*, which overrides */usr/local/lib*, which
 overrides */usr/lib* (as in systemd).
 The surviving files from all directories are applied in alphabetical
-order of their basenames.
+order of their basenames. When *$CREDENTIALS\_DIRECTORY* holds a
+credential named *tmpfiles.extra*, its lines are read after all of
+them, also with configuration files named on the command line, as
+**systemd-tmpfiles** reads it (since 4.18.0).
 
 Where **slinit-checkpath**(8) is a *repair* tool (fix permissions
 on an existing path), **slinit-tmpfiles** is a *creation* tool:
