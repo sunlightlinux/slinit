@@ -77,6 +77,9 @@ func removeChildren(dirfd int, name string, major, minor uint32, top bool) error
 		case isMountRoot(&sx) || sx.Dev_major != major || sx.Dev_minor != minor:
 			continue // rm_rf: "Stop at mount points"
 		default:
+			if beforeDescendHook != nil {
+				beforeDescendHook(n)
+			}
 			err = removeChildren(fd, n, major, minor, false)
 			if rerr := unix.Unlinkat(fd, n, unix.AT_REMOVEDIR); err == nil {
 				err = rerr
@@ -88,6 +91,11 @@ func removeChildren(dirfd int, name string, major, minor uint32, top bool) error
 	}
 	return first
 }
+
+// beforeDescendHook, when set, runs between the stat that found a
+// directory to descend into and its open: tests mount something there in
+// exactly that window.
+var beforeDescendHook func(name string)
 
 // isMountRoot reports a statx result that is the root of a mount; a
 // bind mount from the same file system included, which the device

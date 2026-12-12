@@ -229,3 +229,46 @@ func TestFileChownChmodNoWiderWindow(t *testing.T) {
 		}
 	}
 }
+
+// TestNoChownForTheOwnerThere: chownChmodNew chowns only what differs.
+// Counted through the hook that runs after each chown: a z, d or F
+// naming the owner an inode already has makes none (a chown there would
+// clear setuid, setgid and file capabilities), one naming another owner
+// makes one.
+func TestNoChownForTheOwnerThere(t *testing.T) {
+	if !nstest.AsRoot(t, nstest.Opts{IDs: true, Mount: true}) {
+		return
+	}
+	if !nstest.Inside() {
+		t.Skip("chroots, only inside a namespace of the test's own")
+	}
+	enterJail(t)
+	os.WriteFile("/f", nil, 0o644)
+	os.Mkdir("/d", 0o755)
+	os.WriteFile("/F", nil, 0o644)
+	unix.Chown("/F", 3, 3)
+	chowns := 0
+	afterChownHook = func() { chowns++ }
+	defer func() { afterChownHook = nil }()
+	for _, tc := range []struct {
+		line string
+		want int
+	}{
+		{"z /f 0600 0 0 -", 0},
+		{"d /d 0700 0 0 -", 0},
+		{"F /F 0600 3 3 -", 0},
+		{"z /f - 0 4 -", 1},
+	} {
+		chowns = 0
+		e, err := parseLine(tc.line)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := apply(e); err != nil {
+			t.Fatalf("%s: %v", tc.line, err)
+		}
+		if chowns != tc.want {
+			t.Errorf("%s: %d chowns, want %d", tc.line, chowns, tc.want)
+		}
+	}
+}
