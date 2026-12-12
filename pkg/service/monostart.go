@@ -170,8 +170,8 @@ func (m *MonoStarter) Remove(name string) {
 			t.Stop()
 			delete(m.timers, name)
 		}
-		// bootDone and lastFire stay: a reload goes through Remove and
-		// Add, and a start-on-boot-sec that has fired does not fire
+		// bootDone and lastFire stay (until Forget): a reload goes
+		// through Remove and Add, and a start-on-boot-sec that has fired does not fire
 		// again for it (systemd disables a past OnBootSec= on reload).
 		for svc := range m.heard {
 			if svc.Name() == name {
@@ -184,9 +184,11 @@ func (m *MonoStarter) Remove(name string) {
 
 // Forget drops what outlives a reload (Remove keeps it) once the
 // service is really unloaded, so that the same name loaded again
-// counts start-on-active-sec from its own load.
+// counts start-on-active-sec from its own load and has its
+// start-on-boot-sec again.
 func (m *MonoStarter) Forget(name string) {
 	m.do(func() {
+		delete(m.bootDone, name)
 		delete(m.armedAt, name)
 		delete(m.activeDone, name)
 		delete(m.lastFire, name)

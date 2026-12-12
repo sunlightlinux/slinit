@@ -392,6 +392,13 @@ in full under Security or Fixed):
   /dev/kmsg are the message's dictionary, which `dev_printk()` attaches
   to it, not log text; slinit stored each as a kernel message of its
   own. They are now skipped.
+- **`start-on-boot-sec` never fired again for a name that was unloaded
+  and loaded again.** That it had fired was remembered across a reload,
+  as meant, but also across `slinitctl unload`, and for good: the
+  service loaded again later did not get the start a service loaded
+  late gets ("at once if that is already past when the service
+  loads"), and PID 1 kept one entry for every such name ever unloaded.
+  An unload now forgets it, as it does for `start-on-active-sec`.
 - **An on-demand service's process that ignored the start-timeout or
   watchdog signal stayed for good.** With `socket-activation =
   on-demand` the service stays up and only the process is ended; it was

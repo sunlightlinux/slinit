@@ -241,3 +241,36 @@ func TestOnServiceRemovedFiresOnUnload(t *testing.T) {
 		t.Errorf("OnServiceRemoved called for %q", got)
 	}
 }
+
+// start-on-boot-sec is the same: "at once if that is already past when
+// the service loads, and not again on a reload". Forget left bootDone
+// behind, so a name unloaded and loaded again never had its boot timer
+// again (as systemd's timer unit, stopped and started late, elapses at
+// once), and the entry stayed for every name ever unloaded.
+func TestMonoBootSecCountsAgainAfterAnUnload(t *testing.T) {
+	set, logger := newTestSet()
+	s, runs := monoJob(t, set, "boot-unload")
+	s.Record().SetStartOnMonotonic(time.Millisecond, 0)
+	m := NewMonoStarter(set, logger)
+	defer m.Close()
+	defer set.StopService(s)
+	m.Add(s)
+	waitRuns(t, runs, 1, 3*time.Second)
+	set.StopService(s)
+	waitState(t, s, StateStopped, 3*time.Second)
+	m.Remove("boot-unload") // a reload
+	m.Add(s)
+	time.Sleep(500 * time.Millisecond)
+	if n := runs(); n != 1 {
+		t.Fatalf("ran %d times across a reload, want once", n)
+	}
+	m.Remove("boot-unload") // an unload ...
+	m.Forget("boot-unload")
+	left := make(chan int)
+	m.do(func() { left <- len(m.bootDone) })
+	if n := <-left; n != 0 {
+		t.Errorf("%d names left in bootDone after the unload", n)
+	}
+	m.Add(s) // ... and a later load of the name
+	waitRuns(t, runs, 2, 3*time.Second)
+}
