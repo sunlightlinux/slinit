@@ -157,9 +157,12 @@ func TestSystemdLifecycleMappings(t *testing.T) {
 		// Restart and rate limit.
 		// systemd's on-abnormal and on-abort restart after an unclean
 		// signal (and on-abnormal after a timeout or the watchdog), never
-		// after an exit code; on-failure restarted after one too.
+		// after an exit code; on-failure restarted after one too. The
+		// NOTE says where slinit still differs: its clean signals, the
+		// start timeout.
 		{name: "restart on-abnormal", unit: "Restart=on-abnormal\nRestartPreventExitStatus=SIGUSR1",
-			want: []string{"restart = on-failure"}, warn: []string{"NOTE", "Restart=on-abnormal", "normal-exit"},
+			want: []string{"restart = on-failure"}, warn: []string{"NOTE", "Restart=on-abnormal", "normal-exit",
+				"start timeout", "SIGPIPE", "SIGUSR1"},
 			check: func(d *ServiceDescription) error {
 				if len(d.NormalExitCodes) != 255 || d.NormalExitCodes[0] != 1 || d.NormalExitCodes[254] != 255 {
 					return fmt.Errorf("normal-exit codes = %v, want 1-255", d.NormalExitCodes)
@@ -167,11 +170,21 @@ func TestSystemdLifecycleMappings(t *testing.T) {
 				return lcEq("normal-exit signals", fmt.Sprint(d.NormalExitSignals), "[user defined signal 1]")
 			}},
 		{name: "restart on-abort", unit: "Restart=on-abort",
-			want: []string{"restart = on-failure"}, warn: []string{"NOTE", "Restart=on-abort", "timed out"},
+			want: []string{"restart = on-failure"}, warn: []string{"NOTE", "Restart=on-abort", "watchdog",
+				"runtime-max-sec", "SIGPIPE"},
 			check: func(d *ServiceDescription) error { return lcEq("normal-exit codes", len(d.NormalExitCodes), 255) }},
 		{name: "restart on-abnormal then on-failure", unit: "Restart=on-abnormal\nRestart=on-failure",
 			check: func(d *ServiceDescription) error { return lcEq("normal-exit codes", len(d.NormalExitCodes), 0) }},
 		{name: "restart on-abnormal oneshot", unit: "Type=oneshot\nRestart=on-abnormal", none: []string{"normal-exit"}},
+		// A Type=forking daemon is not slinit's child: how it ended is
+		// not known, so it comes back after an exit code as well, and
+		// normal-exit could not change that.
+		{name: "restart on-abnormal forking", unit: "Type=forking\nPIDFile=/run/d.pid\nRestart=on-abnormal",
+			want: []string{"restart = on-failure"}, none: []string{"normal-exit"},
+			warn: []string{"NOTE", "Restart=on-abnormal", "Type=forking", "exit code"}},
+		{name: "restart on-abort forking", unit: "Type=forking\nPIDFile=/run/d.pid\nRestart=on-abort",
+			want: []string{"restart = on-failure"}, none: []string{"normal-exit"},
+			warn: []string{"NOTE", "Restart=on-abort", "Type=forking", "exit code"}},
 		{name: "restart mode", unit: "RestartMode=direct", want: []string{"restart-mode = direct"},
 			check: func(d *ServiceDescription) error {
 				return lcEq("RestartMode", d.RestartMode, service.RestartModeDirect)

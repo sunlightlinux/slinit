@@ -1,6 +1,7 @@
 package service
 
 import (
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -44,5 +45,34 @@ func TestOnAbnormalMappingRestartAfterSignal(t *testing.T) {
 	}
 	if n := runCount(t, counter); n < 2 {
 		t.Errorf("ran %d time(s), want a restart after SIGSEGV", n)
+	}
+}
+
+// A Type=forking daemon (bgprocess) is not slinit's child, so when it
+// goes there is no exit status, only Vanished, which on-failure takes
+// for a failure: it is restarted after an exit code too, normal-exit or
+// not. The converter must not claim otherwise for Type=forking.
+func TestOnAbnormalMappingForkingRestartsAfterExitCode(t *testing.T) {
+	set, _ := newTestSet()
+	pidFile := filepath.Join(t.TempDir(), "daemon.pid")
+	svc := NewBGProcessService(set, "abn-forking")
+	// The daemon exits 3 a moment after the launcher has reported it.
+	svc.SetCommand([]string{"/bin/sh", "-c", "(sleep 0.3; exit 3) & echo $! > " + pidFile + "; exit 0"})
+	svc.SetPIDFile(pidFile)
+	svc.SetAutoRestart(RestartOnFailure)
+	svc.Record().SetNormalExitCodes(allExitCodes())
+	set.AddService(svc)
+	set.StartService(svc)
+	if got := waitForState(t, svc, StateStarted, 5*time.Second); got != StateStarted {
+		t.Fatalf("expected STARTED, got %v", got)
+	}
+	first := waitForDaemonPID(t, pidFile, 0, 5*time.Second)
+	if first == 0 {
+		t.Fatal("no daemon pid in the pidfile")
+	}
+	t.Cleanup(func() { stopBGTestService(t, set, svc, pidFile) })
+	if second := waitForDaemonPID(t, pidFile, first, 10*time.Second); second == 0 {
+		t.Errorf("the daemon that exited 3 was not restarted (state %v): normal-exit now reaches a "+
+			"Type=forking daemon, and the converter's note for it is wrong", svc.State())
 	}
 }

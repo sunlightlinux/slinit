@@ -217,20 +217,35 @@ func lcFinish(cfg *SystemdConfig) []SystemdWarning {
 	// on-failure, which restarts after a non-zero exit code as well;
 	// every exit code in normal-exit takes that back, and leaves the
 	// exit a failure, as it is to systemd. RestartForceExitStatus= still
-	// forces a restart, in both.
+	// forces a restart, in both. A Type=forking daemon is not slinit's
+	// child, so its end has no exit status (Vanished) and normal-exit
+	// cannot tell an exit code from a signal: nothing is added for it.
 	prevent := st.prevent
 	if r := cfg.restartRaw; cfg.svcType != "scripted" && (r == "on-abnormal" || r == "on-abort") {
-		prevent = slices.Clone(prevent)
-		for c := 1; c <= 255; c++ {
-			prevent = append(prevent, strconv.Itoa(c))
+		// slinit's clean signals (restartableFailure in pkg/service):
+		// HUP, INT, USR1, USR2, TERM; systemd's: HUP, INT, TERM, PIPE.
+		const signals = "SIGPIPE restarts it and SIGUSR1 or SIGUSR2 does not (slinit takes HUP, INT, TERM, USR1 " +
+			"and USR2 for clean ends, systemd HUP, INT, TERM and PIPE)"
+		var msg string
+		switch {
+		case cfg.svcType == "bgprocess":
+			msg = "Restart=" + r + " → restart = on-failure: a Type=forking daemon is not slinit's child, so how it " +
+				"ended is not known, and unlike systemd it is restarted after any end, an exit code included"
+		case r == "on-abnormal":
+			msg = "Restart=on-abnormal → restart = on-failure with every exit code 1-255 in normal-exit: as in " +
+				"systemd, not restarted after an exit code, and restarted after an unclean signal, the watchdog or " +
+				"runtime-max-sec; unlike systemd, not after a start timeout (slinit restarts only a service that " +
+				"had started), and " + signals
+		default:
+			msg = "Restart=on-abort → restart = on-failure with every exit code 1-255 in normal-exit: as in " +
+				"systemd, not restarted after an exit code or a start timeout, and restarted after an unclean " +
+				"signal; unlike systemd, also after the watchdog or runtime-max-sec, and " + signals
 		}
-		msg := "Restart=" + r + " → restart = on-failure with every exit code 1-255 in normal-exit: restarted after " +
-			"a signal that is not a clean one"
-		if r == "on-abnormal" {
-			msg += ", a timeout or the watchdog, as in systemd, and not after an exit code"
-		} else {
-			msg += ", and not after an exit code, as in systemd; unlike systemd's, also after it timed out or its " +
-				"watchdog fired"
+		if cfg.svcType != "bgprocess" {
+			prevent = slices.Clone(prevent)
+			for c := 1; c <= 255; c++ {
+				prevent = append(prevent, strconv.Itoa(c))
+			}
 		}
 		warns = append(warns, SystemdWarning{"NOTE", msg})
 	}

@@ -113,14 +113,20 @@ verified with `git tag -v`.
   after an exit code.** systemd restarts such a unit after an unclean
   signal (on-abnormal also after a timeout or the watchdog), never
   after an exit code; slinit-systemd-convert wrote both as
-  `restart = on-failure`, which restarts after a non-zero exit too, and
-  said nothing (mariadb, mysqld, ModemManager, xl2tpd and the IBus
-  session units use them).
+  `restart = on-failure`, which restarts a service that had started
+  after a non-zero exit too, and said nothing (mariadb, mysqld,
+  ModemManager, xl2tpd and the IBus session units use them; a start
+  that fails is not restarted under `on-failure` either way).
   The conversion now also lists every exit code, 1 to 255, in
   `normal-exit`, which keeps the restart from happening and leaves the
-  exit a failure, as in systemd; a note says so, and that on-abort
-  still restarts after a timeout. Compat: converting such a unit again
-  writes the `normal-exit` line.
+  exit a failure, as in systemd. A note says so, and where slinit
+  still differs: SIGUSR1 and SIGUSR2 are clean ends to it and SIGPIPE
+  not, the reverse of systemd; a start timeout is not restarted; under
+  on-abort the watchdog and `runtime-max-sec` restart too. A
+  `Type=forking` daemon's end has no exit status for slinit, so it gets
+  no `normal-exit` line and the note says it is restarted after any
+  end. Compat: converting such a unit again writes the `normal-exit`
+  line.
 - **slinit-systemd-convert --user waited for a D-Bus name on the system
   bus.** systemd's user manager counts a `Type=dbus` unit started once
   its `BusName=` is on the user's session bus. The conversion wrote
