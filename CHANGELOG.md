@@ -162,7 +162,51 @@ verified with `git tag -v`.
   can still create files, which keep its UID; and it keeps writing
   through descriptors it had open.
 
+- **slinit-logind: a reply held up by a stalled bus could carry another
+  file than the one meant.** `Inhibit` and `TakeDevice` answer with a
+  file descriptor, which the D-Bus library sends by number when the
+  reply is written; the daemon closed its copy two seconds after the
+  method returned, written or not. A reply waiting longer than that
+  behind a bus daemon that was not reading went out with the number the
+  kernel had meanwhile given to the next file opened, so a caller could
+  be handed another session's input device or DRM node, or another
+  client's inhibitor pipe. The descriptor now belongs to the reply: it
+  is closed when the reply has been written, has failed, or the
+  connection is gone, however long that takes, and a reply naming a
+  serial from the peer cannot close it early. A descriptor no reply
+  takes (a call sent with no reply expected) gives up its file after
+  30 s and its number after 60 s; an `Inhibit` sent that way holds no
+  lock.
+  At most 256 such descriptors wait for a bus that is not reading;
+  past that `TakeDevice` and `Inhibit` are refused *LimitsExceeded*
+  and take nothing.
+
+- **slinit-logind: an input device let go of is revoked.** The
+  compositor holds its own copy of every descriptor `TakeDevice` hands
+  it. When the device was released — `ReleaseDevice`, `ReleaseControl`,
+  the controller leaving the bus or being displaced by a forced
+  `TakeControl`, the session ending — the daemon closed its copy and
+  nothing more, so the former controller's copy of a keyboard or hidraw
+  node went on reading, and no VT switch paused it any longer: a
+  process that had been a session's controller could read what the next
+  user typed at the seat. The descriptor is now revoked first
+  (`EVIOCREVOKE`, `HIDIOCREVOKE`), as systemd does; a DRM node loses
+  master, as before. A hidraw node is revoked only by a kernel that
+  has `HIDIOCREVOKE`; on one without it nothing changes for hidraw,
+  and the daemon logs that once. Devices handed out before a restart
+  of slinit-logind are not revoked either: it does not keep them
+  across one.
+
+- **slinit-logind: `TakeDevice` hands a device only to a session on the
+  device's seat.** A session with any seat could take any input, hidraw
+  or DRM card node. A session placed on another seat than the device's
+  (udev's `ID_SEAT`, *seat0* when unset) is now refused *AccessDenied*,
+  as systemd refuses it: on a machine with a second seat, that seat's
+  compositor could take the first seat's keyboard, and with no VT of
+  its own was never paused out of it.
+
 ### Fixed
+
 - **The converter's notes on `StandardOutput=`/`StandardError=` set to
   `journal+console`, `syslog+console`, `kmsg` or `kmsg+console` said the
   output had no slinit destination,** though a process service's output
@@ -417,51 +461,6 @@ verified with `git tag -v`.
   `System.Error.EISDIR`. A descriptor that is no
   terminal is now refused with `System.Error.ENOTTY`, systemd's answer,
   where it was *InvalidArgs*.
-
-### Security
-
-- **slinit-logind: a reply held up by a stalled bus could carry another
-  file than the one meant.** `Inhibit` and `TakeDevice` answer with a
-  file descriptor, which the D-Bus library sends by number when the
-  reply is written; the daemon closed its copy two seconds after the
-  method returned, written or not. A reply waiting longer than that
-  behind a bus daemon that was not reading went out with the number the
-  kernel had meanwhile given to the next file opened, so a caller could
-  be handed another session's input device or DRM node, or another
-  client's inhibitor pipe. The descriptor now belongs to the reply: it
-  is closed when the reply has been written, has failed, or the
-  connection is gone, however long that takes, and a reply naming a
-  serial from the peer cannot close it early. A descriptor no reply
-  takes (a call sent with no reply expected) gives up its file after
-  30 s and its number after 60 s; an `Inhibit` sent that way holds no
-  lock.
-  At most 256 such descriptors wait for a bus that is not reading;
-  past that `TakeDevice` and `Inhibit` are refused *LimitsExceeded*
-  and take nothing.
-
-- **slinit-logind: an input device let go of is revoked.** The
-  compositor holds its own copy of every descriptor `TakeDevice` hands
-  it. When the device was released — `ReleaseDevice`, `ReleaseControl`,
-  the controller leaving the bus or being displaced by a forced
-  `TakeControl`, the session ending — the daemon closed its copy and
-  nothing more, so the former controller's copy of a keyboard or hidraw
-  node went on reading, and no VT switch paused it any longer: a
-  process that had been a session's controller could read what the next
-  user typed at the seat. The descriptor is now revoked first
-  (`EVIOCREVOKE`, `HIDIOCREVOKE`), as systemd does; a DRM node loses
-  master, as before. A hidraw node is revoked only by a kernel that
-  has `HIDIOCREVOKE`; on one without it nothing changes for hidraw,
-  and the daemon logs that once. Devices handed out before a restart
-  of slinit-logind are not revoked either: it does not keep them
-  across one.
-
-- **slinit-logind: `TakeDevice` hands a device only to a session on the
-  device's seat.** A session with any seat could take any input, hidraw
-  or DRM card node. A session placed on another seat than the device's
-  (udev's `ID_SEAT`, *seat0* when unset) is now refused *AccessDenied*,
-  as systemd refuses it: on a machine with a second seat, that seat's
-  compositor could take the first seat's keyboard, and with no VT of
-  its own was never paused out of it.
 
 ## [4.17.0] — 2026-12-10
 
