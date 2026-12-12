@@ -11,6 +11,8 @@ import (
 
 	"github.com/godbus/dbus/v5"
 	"golang.org/x/sys/unix"
+
+	"github.com/sunlightlinux/slinit/pkg/dbusservice"
 )
 
 // Inhibitor locks, the login1 half of making suspend safe.
@@ -45,35 +47,28 @@ var inhibitWhats = map[string]struct{}{
 // inhibitStringMax bounds each of Inhibit's strings.
 const inhibitStringMax = 4096
 
-// fdSendGrace is how long the descriptor in a method reply stays open
-// after the method returns (replyFD).
-//
-// godbus sends reply descriptors with syscall.UnixRights, taking the raw
-// numbers at send time and leaving ownership with us — sd-bus closes
-// them for you, godbus does not. So our copy has to be closed, or the
-// pipe never reaches EOF and the lock never releases, and there is no
-// callback that says "the reply has gone out". The reply is written
-// microseconds after the method returns; two seconds is generous.
-//
-// Closing too early would hand the client a descriptor that is already
-// at EOF, which releases the lock immediately — the behaviour this file
-// replaces, so the degenerate case is no worse than the status quo
-// rather than a hang. A variable for the tests.
-var fdSendGrace = 2 * time.Second
+// fdSendGrace is how long a replyFD descriptor that no reply has picked
+// up keeps its file: a call that wanted no reply, a method that failed
+// after taking one. A reply that has picked it up keeps it until it is
+// written, however long that takes (dbusservice.CloseWhenSent). A
+// variable for the tests.
+var fdSendGrace = 30 * time.Second
 
 // replyFD returns a descriptor for a method reply: a duplicate of f's,
-// closed after fdSendGrace. The reply goes out by number after the
-// method has returned, so handing it f's own would let whoever closes f
-// meanwhile — a ReleaseDevice, a controller leaving the bus — close it
-// first, and the kernel could give that number to another file, which
-// would then be what the client receives. The duplicate belongs to the
-// reply alone. Call it while f cannot be closed under you.
+// closed once the reply carrying it has been written. godbus sends a
+// reply's descriptors by number after the method has returned, and
+// leaves them open — sd-bus closes them for you, godbus does not — so
+// handing it f's own would let whoever closes f meanwhile — a
+// ReleaseDevice, a controller leaving the bus — close it first, and the
+// kernel could give that number to another file, which would then be
+// what the client receives. The duplicate belongs to the reply alone.
+// Call it while f cannot be closed under you.
 func replyFD(f *os.File) (dbus.UnixFD, error) {
 	fd, err := unix.FcntlInt(f.Fd(), unix.F_DUPFD_CLOEXEC, 0)
 	if err != nil {
 		return -1, err
 	}
-	time.AfterFunc(fdSendGrace, func() { _ = unix.Close(fd) })
+	dbusservice.CloseWhenSent(fd, fdSendGrace)
 	return dbus.UnixFD(fd), nil
 }
 

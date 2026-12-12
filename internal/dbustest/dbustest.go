@@ -136,6 +136,42 @@ func Pair(t *testing.T, opts ...dbus.ConnOption) (server, client *dbus.Conn) {
 	return server, client
 }
 
+// Peer returns a connection made with opts and the raw socket at its
+// other end, handshake done, for tests that play the bus by hand: one
+// that stops reading, so what the connection sends waits. Nothing reads
+// the socket but the test.
+func Peer(t *testing.T, opts ...dbus.ConnOption) (conn *dbus.Conn, peer *net.UnixConn) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "bus")
+	l, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	accepted := make(chan *net.UnixConn, 1)
+	go func() {
+		c, err := l.AcceptUnix()
+		if err == nil && saslServer(c) != nil {
+			c.Close()
+			c = nil
+		}
+		accepted <- c
+	}()
+	conn, err = dbus.Dial("unix:path="+path, opts...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { conn.Close() })
+	if err := conn.Auth(nil); err != nil {
+		t.Fatal(err)
+	}
+	if peer = <-accepted; peer == nil {
+		t.Fatal("dbustest: handshake failed")
+	}
+	t.Cleanup(func() { peer.Close() })
+	return conn, peer
+}
+
 // saslServer answers a godbus client's handshake. It reads a byte at a
 // time, so nothing after BEGIN is consumed here, descriptors included.
 func saslServer(c *net.UnixConn) error {

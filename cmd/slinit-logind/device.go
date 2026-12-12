@@ -423,24 +423,11 @@ func takeDevice(id string, major, minor uint32) (dbus.UnixFD, bool, *dbus.Error)
 		return 0, false, dbus.NewError("org.freedesktop.login1.Error.DeviceOpenFailed",
 			[]any{path + ": " + err.Error()})
 	}
-	fd, err := replyFD(f)
-	if err != nil {
-		_ = f.Close()
-		return 0, false, dbus.NewError("org.freedesktop.login1.Error.DeviceOpenFailed",
-			[]any{path + ": " + err.Error()})
-	}
 
-	if !vtIsFront(sd.vtnr) {
+	inactive := !vtIsFront(sd.vtnr)
+	if inactive {
 		pauseDevice(f)
-		if sd.paused == nil {
-			sd.paused = map[devKey]bool{}
-		}
-		sd.paused[key] = true
-		sd.files[key] = f
-		return fd, true, nil
-	}
-
-	if isDRMNode(path) {
+	} else if isDRMNode(path) {
 		// Claim master explicitly. The open above may already have
 		// been granted it implicitly (kernel gives master to the
 		// first opener), but that depends on who else has the node
@@ -451,9 +438,21 @@ func takeDevice(id string, major, minor uint32) (dbus.UnixFD, bool, *dbus.Error)
 				[]any{path + ": drm set-master: " + err.Error()})
 		}
 	}
-
+	// Last, so that no failure follows it: the reply owns it from here.
+	fd, err := replyFD(f)
+	if err != nil {
+		dropAndClose(f)
+		return 0, false, dbus.NewError("org.freedesktop.login1.Error.DeviceOpenFailed",
+			[]any{path + ": " + err.Error()})
+	}
+	if inactive {
+		if sd.paused == nil {
+			sd.paused = map[devKey]bool{}
+		}
+		sd.paused[key] = true
+	}
 	sd.files[key] = f
-	return fd, false, nil
+	return fd, inactive, nil
 }
 
 // releaseDevice closes our copy of one device, dropping DRM master with

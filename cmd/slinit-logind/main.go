@@ -685,7 +685,7 @@ func (m *manager) CanSuspendThenHibernate(sender dbus.Sender) (string, *dbus.Err
 // its holder wants, and anyone may take a delay lock, so who and why
 // were a way to park up to a bus message's worth of memory per lock in
 // the daemon.
-func (m *manager) Inhibit(sender dbus.Sender, what, who, why, mode string) (dbus.UnixFD, *dbus.Error) {
+func (m *manager) Inhibit(sender dbus.Sender, msg dbus.Message, what, who, why, mode string) (dbus.UnixFD, *dbus.Error) {
 	for _, s := range []string{what, who, why, mode} {
 		if len(s) > inhibitStringMax {
 			return -1, dbus.NewError("org.freedesktop.DBus.Error.InvalidArgs",
@@ -719,6 +719,11 @@ func (m *manager) Inhibit(sender dbus.Sender, what, who, why, mode string) (dbus
 	if ferr != nil {
 		return -1, dbus.NewError("org.freedesktop.DBus.Error.Failed",
 			[]interface{}{ferr.Error()})
+	}
+	if msg.Flags&dbus.FlagNoReplyExpected != 0 {
+		// No reply will carry it: the lock ends here, as with sd-bus,
+		// where the descriptor goes with the reply that is not sent.
+		dbusservice.CloseUnsent(int(fd))
 	}
 	if m.debug {
 		fmt.Fprintf(os.Stderr, "slinit-logind: inhibit %d %s mode=%s who=%q why=%q uid=%d pid=%d\n",
