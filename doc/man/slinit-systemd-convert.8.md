@@ -141,7 +141,7 @@ conversion fail, unless its command has the **-** prefix.
 
 Specifiers (**%n**, **%N**, **%p**, **%t**, **%S** ...) are expanded,
 as systemd expands them when it loads the unit, in the **Exec** lines,
-the paths, the **Listen\*** values, and, since 4.18.0, in
+the paths, the **Listen\*** values, and in
 **Description**, each word of **Environment** and **LogExtraFields**,
 **User**, **Group**, **SupplementaryGroups**, **RequiresMountsFor**
 and **WantsMountsFor** (before, these kept them literally, and a
@@ -219,7 +219,7 @@ setting, from **Environment**, and its **env-file**), with the same
 rules: **$VAR** split into words, **${VAR}** one argument; **exec**
 keeps the program the service's process. Before, slinit expanded them
 when the file was loaded, from its own environment, and one the
-env-file set came out empty. The same holds, since 4.18.0, for an
+env-file set came out empty. The same holds for an
 **ExecCondition**, which becomes an **exec-condition** shell command
 with its variables written **$$** for that shell (before, they were
 expanded at load, with a warning). Every
@@ -430,8 +430,8 @@ suffix stripped.
     left out and another user refuses the unit, as does
     **DynamicUser=yes**; a unit without **WorkingDirectory=** runs
     in the home directory; and the **BusName=** of a **Type=dbus** unit
-    is waited for on the session bus (**bus-name-scope** = *session*,
-    since 4.18.0; before, on the system bus). The values are written into the output, so
+    is waited for on the session bus (**bus-name-scope** = *session*;
+    before, on the system bus). The values are written into the output, so
     it is for the caller's own *~/.config/slinit.d*. Without **-user**,
     a unit from a *systemd/user* directory is converted for the system
     instance with a warning saying so.
