@@ -26,6 +26,10 @@ verified with `git tag -v`.
 
 ### Added
 
+- **`slinit-journalctl -p err..warning`.** journalctl's priority range
+  keeps the levels between the two named, both included; it was refused
+  as an unknown priority. A server older than this one ignores the
+  range's lower end, so the client filters the reply again.
 - **`slinit-journalctl -xeu UNIT`, `-fu UNIT`, `-ocat`.** Short options
   now bundle as journalctl's do, and an option's argument may follow
   its letter in the same word (`-tsshd`, `-p3`, `-b-1`); each such word

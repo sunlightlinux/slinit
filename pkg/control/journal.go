@@ -26,6 +26,12 @@ type JournalQueryRequest struct {
 	// = keep only emerg" from the default.
 	MinPriority int  `json:"min_priority,omitempty"`
 	PrioritySet bool `json:"prio_set,omitempty"`
+	// PriorityFrom is the lowest priority value kept, the FROM of
+	// journalctl's -p FROM..TO (since 4.18.0); 0 is no lower bound.
+	// A server older than that ignores the key, so a client that
+	// sends it filters the reply again and does not let the server
+	// cut it to Limit first.
+	PriorityFrom int `json:"prio_from,omitempty"`
 
 	// Since / Until bound the wall-clock time range (Unix nanoseconds).
 	// Zero means unbounded on that side.
@@ -111,6 +117,7 @@ func (req JournalQueryRequest) ToFilter() journal.QueryFilter {
 	}
 	if req.PrioritySet {
 		f.MinPriority = journal.Priority(req.MinPriority)
+		f.PriorityFrom = journal.Priority(req.PriorityFrom)
 	} else {
 		f.MinPriority = -1 // journal.QueryFilter's "disabled" sentinel
 	}

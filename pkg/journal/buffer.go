@@ -139,6 +139,10 @@ type QueryFilter struct {
 	// higher is less urgent, so MinPriority=3 keeps emerg..err and drops
 	// warn..debug). -1 means no priority filter.
 	MinPriority Priority
+	// PriorityFrom is the lowest priority value to include, so
+	// PriorityFrom=3 with MinPriority=4 keeps err and warn only
+	// (journalctl -p err..warning). 0 is no lower bound.
+	PriorityFrom Priority
 	// Since is the earliest wall-clock time to include (Unix nanos).
 	// Zero means no lower bound.
 	Since int64
@@ -221,6 +225,9 @@ func (q QueryFilter) Match(e *Event) bool {
 		}
 	}
 	if q.hasMinPriority() && e.Prio > q.MinPriority {
+		return false
+	}
+	if e.Prio < q.PriorityFrom {
 		return false
 	}
 	if q.Since > 0 && e.Ts < q.Since {
@@ -357,7 +364,7 @@ func grepMatch(pattern string, insensitive bool, s string) bool {
 // but still cheap.
 func (q QueryFilter) isEmpty() bool {
 	return len(q.Units) == 0 &&
-		!q.hasMinPriority() &&
+		!q.hasMinPriority() && q.PriorityFrom <= 0 &&
 		q.Since == 0 && q.Until == 0 &&
 		len(q.Transports) == 0 &&
 		len(q.Identifiers) == 0 &&

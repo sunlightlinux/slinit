@@ -141,10 +141,12 @@ the same word, as in **-ocat**, **-tsshd**, **-p3** or **-b-1**
 **--case-sensitive**[=*BOOL*]
 :   Override the case heuristic for **-g**.
 
-**-p**, **--priority=**\ *LVL*
+**-p**, **--priority=**\ *LVL*, **--priority=**\ *FROM*\ **..**\ *TO*
 :   Keep events at *LVL* or more urgent. Accepts **0..7** or
     **emerg**, **alert**, **crit**, **err**, **warning**, **notice**,
-    **info**, **debug**.
+    **info**, **debug**. A range *FROM*\ **..**\ *TO*, such as
+    **err..warning**, keeps the levels between the two, both included,
+    in either order (since 4.18.0).
 
 **-S**, **--since=**\ *TIME*, **--until=**\ *TIME*
 :   Restrict to a time range. See **TIME FORMATS** below.

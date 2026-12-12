@@ -229,6 +229,10 @@ type options struct {
 	listInvocations  bool   // --list-invocations — list invocations for --unit
 	machineTarget    string // -M --machine=CONTAINER — accepted for parity, WARN-and-skip
 
+	// priorityFrom is the most urgent priority kept: the FROM of
+	// -p FROM..TO; 0 (emerg) without a range.
+	priorityFrom journal.Priority
+
 	// matchArgs are the positional FIELD=VALUE, "+" and path
 	// arguments; matches, the groups they make (see pkg/journal/match.go).
 	matchArgs []string
@@ -343,20 +347,20 @@ func parseArgs(args []string) (options, error) {
 			if len(args) < 2 {
 				return opts, fmt.Errorf("%s requires an argument", a)
 			}
-			p, err := parsePriorityArg(args[1])
+			from, to, err := parsePriorityRange(args[1])
 			if err != nil {
 				return opts, err
 			}
-			opts.priority = p
+			opts.priorityFrom, opts.priority = from, to
 			opts.prioritySet = true
 			args = args[2:]
 
 		case strings.HasPrefix(a, "--priority="):
-			p, err := parsePriorityArg(strings.TrimPrefix(a, "--priority="))
+			from, to, err := parsePriorityRange(strings.TrimPrefix(a, "--priority="))
 			if err != nil {
 				return opts, err
 			}
-			opts.priority = p
+			opts.priorityFrom, opts.priority = from, to
 			opts.prioritySet = true
 			args = args[1:]
 
@@ -1310,6 +1314,27 @@ func parsePriorityArg(s string) (journal.Priority, error) {
 		return journal.Priority(n), nil
 	}
 	return journal.ParsePriorityName(s)
+}
+
+// parsePriorityRange reads -p: a priority, which keeps it and every
+// more urgent one, or journalctl's range FROM..TO, which keeps the
+// priorities between the two, whichever order they are given in.
+func parsePriorityRange(s string) (from, to journal.Priority, err error) {
+	a, b, isRange := strings.Cut(s, "..")
+	if !isRange {
+		to, err = parsePriorityArg(s)
+		return 0, to, err
+	}
+	if from, err = parsePriorityArg(a); err != nil {
+		return 0, 0, fmt.Errorf("priority range %q: %w", s, err)
+	}
+	if to, err = parsePriorityArg(b); err != nil {
+		return 0, 0, fmt.Errorf("priority range %q: %w", s, err)
+	}
+	if from > to {
+		from, to = to, from
+	}
+	return from, to, nil
 }
 
 // formatCursor encodes an event's position as `s=<ts_nsec>;b=<boot_id>`.
@@ -2919,6 +2944,7 @@ func runListInvocationsShortCircuit(opts options) error {
 func invocationScope(opts options) options {
 	opts.matches = nil
 	opts.prioritySet = false
+	opts.priorityFrom = 0
 	opts.grep = ""
 	return opts
 }
@@ -3841,7 +3867,8 @@ func runFollow(conn net.Conn, opts options) error {
 	// A daemon older than 4.15.0 ignores the matches and sends every
 	// entry; they are applied here as well. Its backlog was cut to -n
 	// before them, so it can be shorter than -n.
-	matches := journal.QueryFilter{MinPriority: -1, Matches: req.Matches}
+	matches := journal.QueryFilter{MinPriority: -1, Matches: req.Matches,
+		PriorityFrom: journal.Priority(req.PriorityFrom)}
 	_ = matches.CompileMatches() // checked by parseArgs
 	for {
 		typ, body, err := control.ReadPacket(conn)
@@ -3926,6 +3953,7 @@ func buildRequest(opts options) control.JournalQueryRequest {
 	if opts.prioritySet {
 		req.MinPriority = int(opts.priority)
 		req.PrioritySet = true
+		req.PriorityFrom = int(opts.priorityFrom)
 	}
 	if opts.kernelOnly {
 		// -k is shorthand for --transport=kernel; keeping it in the
@@ -3945,7 +3973,7 @@ func buildRequest(opts options) control.JournalQueryRequest {
 func wireLimitFor(opts options) int {
 	if len(opts.identifiers) > 0 || len(opts.excludeIdentifiers) > 0 ||
 		opts.grep != "" || opts.invocation != "" || opts.namespace != "" ||
-		len(opts.matches) > 0 {
+		len(opts.matches) > 0 || (opts.prioritySet && opts.priorityFrom > 0) {
 		return 0
 	}
 	return opts.limit
@@ -3978,7 +4006,7 @@ func shouldGrepInsensitive(opts options) bool {
 func clientSideFilter(events []*journal.Event, req control.JournalQueryRequest) []*journal.Event {
 	if len(req.Identifiers) == 0 && len(req.ExcludeIdentifiers) == 0 &&
 		req.GrepPattern == "" && req.InvocationID == "" && req.Namespace == "" &&
-		len(req.Matches) == 0 {
+		len(req.Matches) == 0 && req.PriorityFrom == 0 {
 		return events
 	}
 	filter := req.ToFilter()
@@ -4632,6 +4660,7 @@ Flags:
   -g, --grep=PATTERN          RE2 regex on MESSAGE; default case-insensitive if pattern is all-lowercase
       --case-sensitive[=BOOL] Override the case heuristic used by -g
   -p, --priority=LVL          Keep only events at LVL or more urgent (0..7 or emerg..debug)
+                              or, as FROM..TO, the levels between the two
   -S, --since=TIME            Keep only events at or after TIME
   -U, --until=TIME            Keep only events at or before TIME (also --user-unit above)
   -r, --reverse               Print newest first (ignored under -f)
