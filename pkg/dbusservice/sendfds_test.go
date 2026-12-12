@@ -348,3 +348,50 @@ func TestCollectFDsReachesEveryPlaceGodbusEncodes(t *testing.T) {
 		t.Errorf("godbus counts %d descriptors in the body, the test expects 9", n)
 	}
 }
+
+// /dev/null is opened when the connection's options are made, and a
+// failure to open it is not remembered: it was opened on first need,
+// once, so a daemon whose descriptor table was full at that moment
+// closed every unsent descriptor by the clock from then on, the number
+// free for the next file.
+func TestDevNullIsOpenedEarlyAndRetried(t *testing.T) {
+	nullFD.mu.Lock()
+	saved := nullFD.fd
+	nullFD.fd = -1
+	nullFD.mu.Unlock()
+	prev := openDevNull
+	calls, fail := 0, true
+	openDevNull = func() (int, error) {
+		calls++
+		if fail {
+			return -1, unix.EMFILE
+		}
+		return prev()
+	}
+	t.Cleanup(func() {
+		openDevNull = prev
+		nullFD.mu.Lock()
+		if nullFD.fd >= 0 && nullFD.fd != saved {
+			unix.Close(nullFD.fd)
+		}
+		nullFD.fd = saved
+		nullFD.mu.Unlock()
+	})
+
+	CloseReceivedFDs()
+	if calls != 1 {
+		t.Fatalf("/dev/null opened %d times when the options were made, want 1", calls)
+	}
+	if fd := devNull(); fd != -1 {
+		t.Fatalf("devNull() = %d with the open failing", fd)
+	}
+	fail = false
+	fd := devNull()
+	if fd < 0 {
+		t.Fatal("a failure to open /dev/null was remembered: it is not tried again")
+	}
+	before := calls
+	if again := devNull(); again != fd || calls != before {
+		t.Errorf("devNull() = %d after %d, with %d more opens: want the one descriptor kept", again, fd, calls-before)
+	}
+}
