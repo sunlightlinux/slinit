@@ -202,9 +202,21 @@ func (s *sessionObject) SetTTY(sender dbus.Sender, fd dbus.UnixFD) *dbus.Error {
 	if !isControllerFn(s.id, string(sender)) {
 		return errNotControllerTo("TTY")
 	}
+	// systemd's fd_vet_accmode(fd, O_RDWR): the caller holds the
+	// terminal open for reading and writing, as the session on it
+	// does. O_PATH proves no access at all.
+	flags, err := unix.FcntlInt(uintptr(fd), unix.F_GETFL, 0)
+	if err != nil {
+		return errnoError(err, "File descriptor")
+	}
+	if flags&unix.O_PATH != 0 {
+		return errnoError(unix.EBADFD, "File descriptor is O_PATH")
+	}
+	if flags&unix.O_ACCMODE != unix.O_RDWR {
+		return errnoError(unix.EACCES, "File descriptor is not open for reading and writing")
+	}
 	if _, err := unix.IoctlGetTermios(int(fd), unix.TCGETS); err != nil {
-		return dbus.NewError("org.freedesktop.DBus.Error.InvalidArgs",
-			[]any{"File descriptor is not a TTY"})
+		return errnoError(unix.ENOTTY, "File descriptor is not a TTY")
 	}
 	target, err := os.Readlink(fmt.Sprintf("/proc/self/fd/%d", fd))
 	if err != nil || !strings.HasPrefix(target, "/dev/") {

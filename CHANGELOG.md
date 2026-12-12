@@ -233,6 +233,12 @@ verified with `git tag -v`.
   service asked for by a `provides` alias had an empty type where
   root's JSON has the real one. The key is now left out there, as the
   other keys that socket cannot give are. As root nothing changes.
+- **slinit-logind: `SetTTY` wants the terminal open for reading and
+  writing.** A descriptor opened read-only or write-only was accepted
+  and named the session's TTY; systemd refuses it (*AccessDenied*), and
+  an `O_PATH` one with `System.Error.EBADFD`. A descriptor that is no
+  terminal is now refused with `System.Error.ENOTTY`, systemd's answer,
+  where it was *InvalidArgs*.
 
 ### Security
 

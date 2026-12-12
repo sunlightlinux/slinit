@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/godbus/dbus/v5"
+	"golang.org/x/sys/unix"
 )
 
 // The self/auto paths must answer every method a session object does:
@@ -139,6 +140,47 @@ func TestSetTTY(t *testing.T) {
 	// Named as systemd names it: the device path without /dev/.
 	if r := readRec(t, "c1"); r.TTY != "ptmx" {
 		t.Errorf("tty recorded as %q, want ptmx", r.TTY)
+	}
+}
+
+// systemd vets the descriptor before it names the terminal
+// (fd_vet_accmode(fd, O_RDWR) in method_set_tty): one not open for both
+// reading and writing is refused EACCES, so the caller has to hold the
+// terminal as a session on it would, not merely be able to open it one
+// way; an O_PATH one, which says nothing of access at all, EBADFD.
+func TestSetTTYWantsTheTerminalOpenReadWrite(t *testing.T) {
+	m := setterWorld(t, SessionRecord{ID: "c1", UserID: 1000, Type: "tty", TTY: "tty7"})
+	so := &sessionObject{m: m, id: "c1"}
+	for name, flags := range map[string]int{
+		"read-only":  os.O_RDONLY,
+		"write-only": os.O_WRONLY,
+		"O_PATH":     unix.O_PATH,
+	} {
+		fd, err := unix.Open("/dev/ptmx", flags|unix.O_CLOEXEC|unix.O_NOCTTY, 0)
+		if err != nil {
+			t.Skipf("no /dev/ptmx: %v", err)
+		}
+		derr := so.SetTTY(":1.ctl", dbus.UnixFD(fd))
+		unix.Close(fd)
+		want := "org.freedesktop.DBus.Error.AccessDenied"
+		if flags == unix.O_PATH {
+			want = "System.Error.EBADFD"
+		}
+		if derr == nil || derr.Name != want {
+			t.Errorf("%s descriptor: %v, want %s", name, derr, want)
+		}
+		if r := readRec(t, "c1"); r.TTY != "tty7" {
+			t.Errorf("%s descriptor: tty recorded as %q", name, r.TTY)
+		}
+	}
+	// Not a terminal: ENOTTY, as ttyname_r answers systemd.
+	f, err := os.CreateTemp(t.TempDir(), "notatty")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if derr := so.SetTTY(":1.ctl", dbus.UnixFD(f.Fd())); derr == nil || derr.Name != "System.Error.ENOTTY" {
+		t.Errorf("a regular file: %v, want System.Error.ENOTTY", derr)
 	}
 }
 
