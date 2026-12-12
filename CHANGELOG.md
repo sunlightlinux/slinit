@@ -473,6 +473,13 @@ verified with `git tag -v`.
   literally; an unterminated quote or a trailing backslash is an error
   for the line.
 
+- **slinit-sysusers: one bad line dropped its whole file.** A line that
+  did not parse (an unterminated quote, a lone type) failed the file,
+  and every account the file declared went uncreated. As in
+  systemd-sysusers, the line is now reported with its file and line
+  number and skipped, and the rest of the file applies; the exit
+  status is still 1.
+
 ## [4.17.0] — 2026-12-10
 
 **JSON for a user, and no PIDs from `/status` for anyone else.** A

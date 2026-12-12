@@ -218,7 +218,8 @@ func runNamed(confs map[string]string, dryRun bool, stdout, stderr io.Writer) in
 	p := newPlan()
 	for _, name := range names {
 		file := confs[name]
-		entries, err := parseFile(file)
+		entries, bad, err := parseFile(file, stderr)
+		failed += bad
 		if err != nil {
 			fmt.Fprintf(stderr, "slinit-sysusers: parse %s: %v\n", file, err)
 			failed++
@@ -373,13 +374,18 @@ func collect(dirs []string) map[string]string {
 	return out
 }
 
-func parseFile(path string) ([]entry, error) {
+// parseFile reads one configuration file. A line that does not parse is
+// reported to warn as FILE:LINE and counted in bad, and the rest of the
+// file still counts, as systemd-sysusers goes on past a bad line: the
+// whole file used to be dropped for one.
+func parseFile(path string, warn io.Writer) ([]entry, int, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer f.Close()
 	var out []entry
+	bad := 0
 	sc := bufio.NewScanner(f)
 	lineno := 0
 	for sc.Scan() {
@@ -390,12 +396,14 @@ func parseFile(path string) ([]entry, error) {
 		}
 		e, err := parseLine(line)
 		if err != nil {
-			return nil, fmt.Errorf("line %d: %w", lineno, err)
+			fmt.Fprintf(warn, "slinit-sysusers: %s:%d: %v, ignoring line\n", path, lineno, err)
+			bad++
+			continue
 		}
 		e.src = fmt.Sprintf("%s:%d", path, lineno)
 		out = append(out, e)
 	}
-	return out, sc.Err()
+	return out, bad, sc.Err()
 }
 
 func parseLine(line string) (entry, error) {

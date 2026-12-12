@@ -547,3 +547,19 @@ func TestParseLineQuotes(t *testing.T) {
 		}
 	}
 }
+
+// TestParseFileBadLineKeepsRest: systemd-sysusers logs a line it cannot
+// parse and goes on with the file; the whole file used to be dropped, so
+// one typo cost every account the file declared.
+func TestParseFileBadLineKeepsRest(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "x.conf")
+	os.WriteFile(path, []byte("g one -\nu bad - \"unterminated\nu two -\n"), 0o644)
+	var out, warn bytes.Buffer
+	rc := runNamed(map[string]string{"x.conf": path}, true, &out, &warn)
+	if got := out.String(); got != "would g one\nwould u two\n" {
+		t.Errorf("planned %q, want g one and u two", got)
+	}
+	if rc != 1 || !strings.Contains(warn.String(), "x.conf:2:") {
+		t.Errorf("rc = %d, warning %q, want 1 and one naming line 2", rc, warn.String())
+	}
+}
