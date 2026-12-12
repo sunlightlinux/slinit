@@ -715,7 +715,9 @@ was kept). Where slinit differs, it says so when the unit loads:
 **MakeDirectory=** and **DirectoryMode=** become
 **start-on-path-make-directory**, which creates every watched
 directory but a **PathExists=** one (since 4.15.0; until then a
-*tmpfiles.d* line was needed, and the path was waited for).
+*tmpfiles.d* line was needed, and the path was waited for), except
+with **DirectoryMode=0000**, which that setting reads as **no**: that
+is left out with a warning.
 **DirectoryNotEmpty=** counts hidden files, which systemd ignores.
 
 A service's socket unit is read with it, though (since 4.1.0):

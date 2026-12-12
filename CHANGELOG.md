@@ -77,6 +77,11 @@ verified with `git tag -v`.
   them as missing.
 
 ### Fixed
+- **A path unit with `MakeDirectory=yes` and `DirectoryMode=0000`
+  converted to `start-on-path-make-directory = 0000`,** which slinit
+  reads as "make none", so the directories systemd makes were not made
+  and nothing said so. It is now left out with a warning to make them
+  by hand.
 - **`socket-symlinks` to a FIFO, or to a datagram or sequenced-packet
   Unix socket, was refused.** systemd's `Symlinks=` points at the
   socket unit's one node in the file system, a Unix socket of any kind

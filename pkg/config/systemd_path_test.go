@@ -68,6 +68,13 @@ func TestSystemdPathRead(t *testing.T) {
 			trigger: 2, watch: "/run/c", manual: true,
 		},
 		{
+			// systemd makes them with mode 0000; slinit's
+			// start-on-path-make-directory = 0000 is "make none", so no
+			// line is written and the warning says so.
+			name: "DirectoryMode=0000", path: "[Path]\nPathChanged=/run/c\nMakeDirectory=yes\nDirectoryMode=0000\n",
+			trigger: 2, watch: "/run/c", manual: true, warn: []string{"DirectoryMode=0000", "not created"},
+		},
+		{
 			name: "a DirectoryMode that is no mode", path: "[Path]\nPathChanged=/run/c\nMakeDirectory=yes\nDirectoryMode=rwx\n",
 			trigger: 2, watch: "/run/c", manual: true, mkdir: 0o755, warn: []string{"DirectoryMode=rwx is no octal mode"},
 		},

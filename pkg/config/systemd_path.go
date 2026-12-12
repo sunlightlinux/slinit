@@ -146,7 +146,14 @@ func applySystemdPath(cfg *SystemdConfig, unitDirs []string) []SystemdWarning {
 		// systemd's MakeDirectory= creates every path but a PathExists='s.
 		creates = creates || s.key != "PathExists"
 	}
-	if makeDir && creates {
+	switch {
+	case makeDir && creates && dirMode == 0:
+		// slinit reads start-on-path-make-directory = 0000 as "make
+		// none" (a mode of 0 is no): written, it would say otherwise.
+		warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("%s: MakeDirectory=yes with DirectoryMode=0000 not carried: "+
+			"systemd makes the directories with mode 0000, and slinit's start-on-path-make-directory takes 0000 for "+
+			"no, so they are not created; make them by hand", name)})
+	case makeDir && creates:
 		cfg.setMapped("start-on-path-make-directory", fmt.Sprintf("%04o", dirMode))
 	}
 	return append(warns, finishTriggerUnit(cfg, tu, "when "+strings.Join(what, " or "))...)
