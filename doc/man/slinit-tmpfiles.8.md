@@ -85,6 +85,16 @@ Supported types:
 **z** *path* *mode* *uid* *gid*, **Z** *path* *mode* *uid* *gid*
 :   Set the mode and owner of an existing path; **Z** applies them
     recursively to everything below a directory.
+    Only what differs is changed (since 4.0.7): an owner or group the
+    inode already has is not set again, since chown(2) clears setuid,
+    setgid and file capabilities even then; and when both owner and mode
+    change, the mode is first narrowed to the bits the old and the new
+    mode share, so the inode is never the new owner's with the old,
+    wider bits. When the owner or group does change and the line names
+    no mode, a file other than a directory loses its setuid and setgid
+    bits: a deliberate difference from systemd, which sets them again,
+    so that *Z /var/lib/app - svc svc* cannot make a setuid file another
+    user left there setuid *svc*. A directory keeps them.
 
 Any other type is an error for that line.
 

@@ -701,6 +701,13 @@ func chownChmod(fd int, st *unix.Stat_t, path string, e entry) error {
 	mode := st.Mode & 0o7777
 	if !e.keepMode {
 		mode = e.mode & 0o7777
+	} else if doChown && st.Mode&unix.S_IFMT != unix.S_IFDIR {
+		// Deliberately unlike systemd, which sets the old mode again:
+		// a file given another owner by a line that names no mode loses
+		// setuid and setgid, as chown(2) leaves it. Otherwise
+		// "Z /var/lib/app - svc svc" over a tree where another user
+		// dropped a 4755 shell made it setuid svc.
+		mode &^= 0o6000
 	}
 	doChmod := mode != st.Mode&0o7777
 	isLink := st.Mode&unix.S_IFMT == unix.S_IFLNK
