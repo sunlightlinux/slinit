@@ -41,8 +41,12 @@ func (m *manager) callerUser(sender dbus.Sender) (uint32, *dbus.Error) {
 func (m *manager) callerSeat(sender dbus.Sender, name string) (string, *dbus.Error) {
 	rec, ok := m.callerSession(sender, name)
 	if !ok {
-		return "", dbus.NewError("org.freedesktop.login1.NoSessionForPID",
-			[]any{"Caller does not belong to any known session."})
+		// systemd's get_sender_session, which says more for "auto".
+		msg := "Caller does not belong to any known session."
+		if name == "auto" {
+			msg = "Caller does not belong to any known session and doesn't own any suitable session."
+		}
+		return "", dbus.NewError("org.freedesktop.login1.NoSessionForPID", []any{msg})
 	}
 	if rec.SeatID == "" {
 		return "", dbus.NewError("org.freedesktop.login1.NoSuchSeat",

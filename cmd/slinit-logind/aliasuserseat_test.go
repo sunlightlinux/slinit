@@ -113,8 +113,20 @@ func TestSeatSelfResolvesTheCallersSeat(t *testing.T) {
 	// A method on the alias is the seat's, with its checks: bob may not
 	// switch VTs from outside any session, and is told so by the alias.
 	sa := &seatAlias{m: m, name: "self"}
-	if err := sa.SwitchTo(bob, 2); err == nil {
-		t.Error("seat/self SwitchTo from a caller in no session succeeded")
+	if err := sa.SwitchTo(bob, 2); err == nil || err.Name != "org.freedesktop.login1.NoSessionForPID" {
+		t.Errorf("seat/self SwitchTo from a caller in no session: %v, want NoSessionForPID", err)
+	}
+	// alice resolves to seat0, but hers is not the seat's active local
+	// session (nothing here says it is in front) and there is no polkit:
+	// the seat's own check refuses her, so the alias did not skip it.
+	if err := sa.SwitchTo(alice, 2); err == nil || err.Name != "org.freedesktop.DBus.Error.AccessDenied" {
+		t.Errorf("seat/self SwitchTo from a user not in front: %v, want AccessDenied from the seat's check", err)
+	}
+	// "auto" says so in systemd's words.
+	_, err := m.callerSeat(bob, "auto")
+	if err == nil || len(err.Body) != 1 ||
+		err.Body[0] != "Caller does not belong to any known session and doesn't own any suitable session." {
+		t.Errorf("seat/auto for a caller in no session: %v", err)
 	}
 }
 
