@@ -527,3 +527,80 @@ func TestStaticConfigurationDirectoryIsStillChowned(t *testing.T) {
 		}
 	}
 }
+
+// A mark that cannot be read for any reason but its length (an LSM's
+// EACCES, EIO, a file system without attributes) is no reason to touch
+// a directory: one that is not a pool UID's and does not show the mark
+// by its mode is left as found, and the start goes on.
+func TestDynamicConfigDirFailedMarkReadLeavesTheDirectoryAlone(t *testing.T) {
+	if !inUserNS(t) {
+		return
+	}
+	savedGet, savedX := configRestoreGet, configRestoreXattr
+	defer func() { configRestoreGet, configRestoreXattr = savedGet, savedX }()
+	configRestoreXattr = "user.slinit.config-restore"
+	for _, errno := range []syscall.Errno{syscall.EACCES, syscall.EIO, syscall.ENOMEM, syscall.ESTALE, syscall.EOPNOTSUPP, syscall.EPERM, syscall.ENODATA} {
+		configRestoreGet = func(int, string, []byte) (int, error) { return -1, errno }
+		for _, c := range []struct {
+			uid, gid int
+			mode     os.FileMode
+		}{{0, 4, 0o750}, {0, 0, 0o700}, {3000, 3001, 0o775}} {
+			l := newLegacyTree(t, 0)
+			mustOwn(t, l.d.Path, c.uid, c.gid, c.mode)
+			if err := ensureServiceDirs([]ServiceDir{l.d}, 2000, 2000, testPool); err != nil {
+				t.Fatalf("%v: the start failed over a directory that needs nothing: %v", errno, err)
+			}
+			u, g, m := ownerOf(t, l.d.Path)
+			if int(u) != c.uid || int(g) != c.gid || m.Perm() != c.mode {
+				t.Errorf("%v: directory %d:%d %v became %d:%d %v", errno, c.uid, c.gid, c.mode, u, g, m.Perm())
+			}
+			if u, _, _ := ownerOf(t, l.w666); u != 1000 || hasXattr(l.d.Path, configRestoreXattr) {
+				t.Errorf("%v: the directory was walked or marked", errno)
+			}
+		}
+		// What the directory itself shows still counts: a pool UID's
+		// one, and one marked by its mode, are restored.
+		l := newLegacyTree(t, 1000)
+		if err := ensureServiceDirs([]ServiceDir{l.d}, 2000, 2000, testPool); err != nil {
+			t.Fatalf("%v: %v", errno, err)
+		}
+		l.checkRestored(t, 0o755)
+		l = newLegacyTree(t, 0)
+		if err := os.Chmod(l.d.Path, os.ModeSticky); err != nil {
+			t.Fatal(err)
+		}
+		if !ConfigDirRestorePending(l.d.Path) {
+			t.Errorf("ConfigDirRestorePending: false for a directory marked by its mode")
+		}
+		if err := ensureServiceDirs([]ServiceDir{l.d}, 2000, 2000, testPool); err != nil {
+			t.Fatalf("%v: %v", errno, err)
+		}
+		l.checkRestored(t, 0o750)
+		if ConfigDirRestorePending(l.d.Path) {
+			t.Errorf("ConfigDirRestorePending: true after a complete restore")
+		}
+	}
+}
+
+// Where no mark could be set there is none to remove: a failure of
+// that last step does not fail a complete restore.
+func TestDynamicConfigDirUnmarkedRestoreIgnoresTheRemove(t *testing.T) {
+	if !inUserNS(t) {
+		return
+	}
+	savedRm, savedX := configRestoreRemove, configRestoreXattr
+	defer func() { configRestoreRemove, configRestoreXattr = savedRm, savedX }()
+	configRestoreRemove = func(int, string) error { return syscall.EACCES }
+	configRestoreXattr = "trusted.slinit.config-restore" // refused here
+	l := newLegacyTree(t, 1000)
+	if err := ensureServiceDirs([]ServiceDir{l.d}, 2000, 2000, testPool); err != nil {
+		t.Fatalf("a complete restore failed at removing a mark it never set: %v", err)
+	}
+	l.checkRestored(t, 0o750)
+	// One that was set and cannot be removed does fail it.
+	configRestoreXattr = "user.slinit.config-restore"
+	l = newLegacyTree(t, 1000)
+	if err := ensureServiceDirs([]ServiceDir{l.d}, 2000, 2000, testPool); err == nil {
+		t.Error("a restore whose mark stays on the directory reported success")
+	}
+}
