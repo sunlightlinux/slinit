@@ -1220,7 +1220,9 @@ func (sr *ServiceRecord) namesServiceDir(path string) bool {
 }
 
 // serviceDirInUseElsewhere reports whether a service other than this
-// one, not stopped, names path among its directories.
+// one, not stopped, names path among its directories, or a directory
+// inside it (state-directory = app/data under another's app): closing
+// path would cut that one off as well.
 func (sr *ServiceRecord) serviceDirInUseElsewhere(path string) bool {
 	for _, svc := range sr.services.ListServices() {
 		rec := svc.Record()
@@ -1228,7 +1230,7 @@ func (sr *ServiceRecord) serviceDirInUseElsewhere(path string) bool {
 			continue
 		}
 		for _, d := range rec.serviceDirs {
-			if d.Path == path {
+			if d.Path == path || strings.HasPrefix(d.Path, path+"/") {
 				return true
 			}
 		}

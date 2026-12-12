@@ -198,6 +198,14 @@ verified with `git tag -v`.
   a new name, as transient and templated ones are, stayed in PID 1's
   memory until slinit restarted. The name is dropped at unload, unless
   a UID is still reserved for it.
+- **A dynamic-user service's stop closed a directory that held a
+  running service's directory** (since 4.15.0). The stop leaves open a
+  directory another running service names too, but compared whole
+  paths: with `state-directory = app` on the dynamic service and
+  `app/data` on another, `app` became root's and 0700 and the other
+  service lost its files while it ran. A directory with a running
+  service's directory inside it is now left open as well, and the UID
+  stays reserved, as for a shared one.
 
 ## [4.17.0] — 2026-12-10
 
