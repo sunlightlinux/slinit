@@ -90,15 +90,21 @@ func (s *sessionObject) SetType(sender dbus.Sender, typ string) *dbus.Error {
 		return dbus.NewError("org.freedesktop.DBus.Error.InvalidArgs",
 			[]any{fmt.Sprintf("Invalid session type '%s'", typ)})
 	}
+	// SESSION_CLASS_CAN_CHANGE_TYPE, before the caller, as systemd's
+	// method_set_type: not a background or manager session, which
+	// nobody sits in front of.
+	notSupported := dbus.NewError("org.freedesktop.DBus.Error.NotSupported",
+		[]any{"Session class doesn't support changing type."})
+	var rec SessionRecord
+	if readJSON(sessionFile(s.id), &rec) && !classCanTakeDevice(rec.Class) {
+		return notSupported
+	}
 	if !isControllerFn(s.id, string(sender)) {
 		return errNotControllerTo("type")
 	}
 	return s.m.updateSession(s.id, func(r *SessionRecord) *dbus.Error {
-		// SESSION_CLASS_CAN_CHANGE_TYPE: not a background or manager
-		// session, which nobody sits in front of.
-		if !classCanTakeDevice(r.Class) {
-			return dbus.NewError("org.freedesktop.DBus.Error.NotSupported",
-				[]any{fmt.Sprintf("Session class '%s' does not support changing type", r.Class)})
+		if !classCanTakeDevice(r.Class) { // the class read above may be stale
+			return notSupported
 		}
 		if !r.TypeChanged {
 			r.OriginalType, r.TypeChanged = r.Type, true

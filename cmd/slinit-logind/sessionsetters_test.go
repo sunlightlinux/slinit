@@ -260,6 +260,13 @@ func TestSetterErrorsAreSystemds(t *testing.T) {
 	_, _, err := so.TakeDevice(":1.ctl", 226, 0)
 	want("TakeDevice on a background session", err, notSupported)
 	want("SetType on a background session", so.SetType(":1.ctl", "wayland"), notSupported)
+	// The class first, as systemd: the owner, not in control, is told
+	// the class cannot change type, not that it lacks control.
+	err = so.SetType(":1.alice", "wayland")
+	want("SetType by a non-controller on a background session", err, notSupported)
+	if err != nil && (len(err.Body) != 1 || err.Body[0] != "Session class doesn't support changing type.") {
+		t.Errorf("SetType on a background session: message %v, want systemd's", err.Body)
+	}
 
 	putSession(t, SessionRecord{ID: "c1", UserID: 1000, Type: "x11", Class: "greeter", SeatID: "seat0"})
 	want("SetLockedHint on a greeter", so.SetLockedHint(":1.alice", true), notSupported)
