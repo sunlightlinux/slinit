@@ -477,7 +477,7 @@ func takeDevice(id string, major, minor uint32) (dbus.UnixFD, bool, *dbus.Error)
 	fd, err := replyFD(f)
 	if err != nil {
 		dropAndClose(f)
-		return 0, false, errnoError(err, path)
+		return 0, false, replyFDError(err, path)
 	}
 	if inactive {
 		if sd.paused == nil {

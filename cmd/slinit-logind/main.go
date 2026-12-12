@@ -983,8 +983,7 @@ func (m *manager) Inhibit(sender dbus.Sender, msg dbus.Message, what, who, why, 
 	fd, ferr := replyFD(clientEnd)
 	_ = clientEnd.Close()
 	if ferr != nil {
-		return -1, dbus.NewError("org.freedesktop.DBus.Error.Failed",
-			[]interface{}{ferr.Error()})
+		return -1, replyFDError(ferr, "Inhibit")
 	}
 	if msg.Flags&dbus.FlagNoReplyExpected != 0 {
 		// No reply will carry it: the lock ends here, as with sd-bus,

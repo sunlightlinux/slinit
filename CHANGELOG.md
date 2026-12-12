@@ -272,6 +272,9 @@ verified with `git tag -v`.
   takes (a call sent with no reply expected) gives up its file after
   30 s and its number after 60 s; an `Inhibit` sent that way holds no
   lock.
+  At most 256 such descriptors wait for a bus that is not reading;
+  past that `TakeDevice` and `Inhibit` are refused *LimitsExceeded*
+  and take nothing.
 
 - **slinit-logind: an input device let go of is revoked.** The
   compositor holds its own copy of every descriptor `TakeDevice` hands

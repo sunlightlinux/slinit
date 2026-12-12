@@ -26,6 +26,10 @@ func TestMain(m *testing.M) {
 	// Nor read the host's udev database or sysfs for a seat's GPU
 	// (seatcaps.go): seats are graphical unless a test says otherwise.
 	seatHasMasterDevice = func(string) bool { return true }
+	// No bus takes the tests' reply descriptors, so each waits out its
+	// grace, and a test that takes locks by the hundred would meet the
+	// bound on descriptors waiting to be sent.
+	replyFDMax = 0
 	shippedUserStopDelay = defaultUserStopDelay
 	defaultUserStopDelay = -1
 	// Nor touch the host's runtime directories (SetUserLinger makes one).
