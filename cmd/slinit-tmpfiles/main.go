@@ -597,23 +597,91 @@ func applyRemove(e entry, recursive bool) error {
 	return nil
 }
 
-// removeAt removes name from the directory dirfd: an R tree through an
-// os.Root on that directory, which removes a symlink and never what it
-// names, and an r entry with unlinkat, as os.Remove did by path.
+// removeAt removes name from the directory dirfd: an R tree with rmRf,
+// an r entry with unlinkat, as os.Remove did by path.
 func removeAt(dirfd int, name string, recursive bool) error {
 	if recursive {
-		root, err := os.OpenRoot("/proc/self/fd/" + strconv.Itoa(dirfd))
-		if err != nil {
-			return err
-		}
-		defer root.Close()
-		return root.RemoveAll(name)
+		return rmRf(dirfd, name)
 	}
 	err := unix.Unlinkat(dirfd, name, 0)
 	if err == unix.EISDIR {
 		err = unix.Unlinkat(dirfd, name, unix.AT_REMOVEDIR)
 	}
 	return err
+}
+
+// rmRf removes name in dirfd and everything below it, as systemd's
+// rm_rf: by descriptor, a symlink removed and never followed, and a
+// directory that is a mount point, or on another device than name,
+// left with all that is in it (the directories above it then stay too,
+// not empty). It used os.Root.RemoveAll, which goes into a mount below
+// the directory and empties the file system mounted there.
+func rmRf(dirfd int, name string) error {
+	var sx unix.Statx_t
+	if err := unix.Statx(dirfd, name, unix.AT_SYMLINK_NOFOLLOW|unix.AT_NO_AUTOMOUNT, unix.STATX_TYPE, &sx); err != nil {
+		return err
+	}
+	if sx.Mode&unix.S_IFMT != unix.S_IFDIR {
+		return unix.Unlinkat(dirfd, name, 0)
+	}
+	first := rmRfChildren(dirfd, name, sx.Dev_major, sx.Dev_minor, true)
+	if err := unix.Unlinkat(dirfd, name, unix.AT_REMOVEDIR); err != nil && first == nil {
+		first = err
+	}
+	return first
+}
+
+// rmRfChildren empties the directory name in dirfd, staying on the
+// device major:minor. Below the top, the directory opened is checked
+// again: one swapped in after the stat that is a mount point, or on
+// another device, is left.
+func rmRfChildren(dirfd int, name string, major, minor uint32, top bool) error {
+	fd, err := unix.Openat(dirfd, name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return err
+	}
+	f := os.NewFile(uintptr(fd), name)
+	defer f.Close()
+	var sx unix.Statx_t
+	if err := unix.Statx(fd, "", unix.AT_EMPTY_PATH, unix.STATX_TYPE, &sx); err != nil {
+		return err
+	}
+	if sx.Dev_major != major || sx.Dev_minor != minor || (!top && isMountRoot(&sx)) {
+		return nil
+	}
+	names, err := f.Readdirnames(-1)
+	if err != nil {
+		return err
+	}
+	var first error
+	for _, n := range names {
+		var sx unix.Statx_t
+		err := unix.Statx(fd, n, unix.AT_SYMLINK_NOFOLLOW|unix.AT_NO_AUTOMOUNT, unix.STATX_TYPE, &sx)
+		switch {
+		case err == unix.ENOENT:
+			continue
+		case err != nil:
+		case sx.Mode&unix.S_IFMT != unix.S_IFDIR:
+			err = unix.Unlinkat(fd, n, 0)
+		case isMountRoot(&sx) || sx.Dev_major != major || sx.Dev_minor != minor:
+			continue // "Stop at mount points"
+		default:
+			err = rmRfChildren(fd, n, major, minor, false)
+			if rerr := unix.Unlinkat(fd, n, unix.AT_REMOVEDIR); err == nil {
+				err = rerr
+			}
+		}
+		if err != nil && err != unix.ENOENT && first == nil {
+			first = err
+		}
+	}
+	return first
+}
+
+// isMountRoot reports whether a statx result says the file is the root
+// of a mount.
+func isMountRoot(sx *unix.Statx_t) bool {
+	return sx.Attributes_mask&unix.STATX_ATTR_MOUNT_ROOT != 0 && sx.Attributes&unix.STATX_ATTR_MOUNT_ROOT != 0
 }
 
 // applyChown implements z (this path) and Z (this path, recursively).
