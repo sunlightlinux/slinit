@@ -195,6 +195,13 @@ func TestSystemdLifecycleMappings(t *testing.T) {
 				}
 				return nil
 			}},
+		// systemd restarts after a status RestartForceExitStatus= lists
+		// whatever Restart= says. slinit's list takes no signal: with
+		// on-failure an ABRT end restarts all the same, with
+		// on-watchdog every signal is in normal-exit and it does not.
+		{name: "restart on-watchdog with a forced signal", unit: "Restart=on-watchdog\nRestartForceExitStatus=SIGABRT 3",
+			want: []string{"restart-force-exit-status = 3"},
+			warn: []string{"WARN", "RestartForceExitStatus=", "SIGABRT", "on-watchdog", "not restarted"}},
 		{name: "restart on-watchdog forking", unit: "Type=forking\nPIDFile=/run/d.pid\nRestart=on-watchdog",
 			want: []string{"restart = on-failure"}, none: []string{"normal-exit"},
 			warn: []string{"NOTE", "Restart=on-watchdog", "Type=forking", "exit code"}},
@@ -843,5 +850,18 @@ func TestSystemdKillModeNotes(t *testing.T) {
 	_, warns, _ = lcConvert(t, "KillMode=none")
 	if !lcWarned(warns, "NOTE", "KillMode=none", "final-kill-signal") {
 		t.Errorf("KillMode=none lost its note: %v", warns)
+	}
+}
+
+// An empty RestartForceExitStatus= resets the list, the signals it
+// named with it: nothing left to warn about under on-watchdog.
+func TestSystemdOnWatchdogForcedSignalReset(t *testing.T) {
+	_, warns, _ := lcConvert(t, "Restart=on-watchdog\nRestartForceExitStatus=SIGABRT\nRestartForceExitStatus=")
+	if lcWarned(warns, "WARN", "not restarted") {
+		t.Errorf("warned about a signal an empty assignment reset: %v", warns)
+	}
+	_, warns, _ = lcConvert(t, "Restart=on-failure\nRestartForceExitStatus=SIGABRT")
+	if lcWarned(warns, "WARN", "not restarted") {
+		t.Errorf("on-failure restarts after SIGABRT anyway, and was warned about: %v", warns)
 	}
 }

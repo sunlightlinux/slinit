@@ -42,6 +42,10 @@ type lcState struct {
 
 	// RestartSteps= and RestartMaxDelaySec=, as written.
 	restartSteps, restartMaxDelay string
+
+	// forceSignals: the signals RestartForceExitStatus= names, which
+	// restart-force-exit-status cannot hold.
+	forceSignals []string
 }
 
 func lcStateOf(cfg *SystemdConfig) *lcState {
@@ -62,8 +66,7 @@ func sdRegisterLifecycle() {
 	registerService("SuccessExitStatus", sdRule{custom: lcExitList})
 	// slinit's list takes exit codes only. 0 is kept: it forces a restart
 	// after a clean exit in both (IsForceRestartExit takes it).
-	registerService("RestartForceExitStatus", sdRule{key: "restart-force-exit-status", shape: sdList,
-		conv: lcStatusList("RestartForceExitStatus", false, false)})
+	registerService("RestartForceExitStatus", sdRule{custom: lcForceList})
 	registerService("RestartMode", sdRule{key: "restart-mode", conv: lcRestartMode})
 	registerService("RestartRandomizedDelaySec", sdRule{key: "restart-randomized-delay",
 		// systemd refuses infinity here and ignores the line (service_verify).
@@ -205,6 +208,29 @@ func lcRuntimeMaxRule(cfg *SystemdConfig, key, val string) []SystemdWarning {
 	return nil
 }
 
+// lcForceRule maps RestartForceExitStatus= to restart-force-exit-status.
+var lcForceRule = sdRule{key: "restart-force-exit-status", shape: sdList,
+	conv: lcStatusList("RestartForceExitStatus", false, false)}
+
+// lcForceList is lcForceRule, keeping the signals it leaves out for
+// lcFinish: under Restart=on-watchdog they matter more.
+func lcForceList(cfg *SystemdConfig, key, val string) []SystemdWarning {
+	st := lcStateOf(cfg)
+	v := strings.TrimSpace(trimQuotes(val))
+	if v == "" {
+		st.forceSignals = nil
+	}
+	for _, w := range strings.Fields(v) {
+		if _, named := lcExitStatusNames[w]; named || strings.Trim(w, "0123456789") == "" {
+			continue
+		}
+		if _, err := lcSignalFrom(w); err == nil {
+			st.forceSignals = append(st.forceSignals, w)
+		}
+	}
+	return cfg.applyRule("Service", key, val, lcForceRule)
+}
+
 // lcAllSignals is every standard signal by name, for normal-exit; the
 // realtime ones have no name there (a number is an exit code).
 var lcAllSignals = []string{"SIGHUP", "SIGINT", "SIGQUIT", "SIGILL", "SIGTRAP", "SIGABRT", "SIGBUS", "SIGFPE",
@@ -269,6 +295,12 @@ func lcFinish(cfg *SystemdConfig) []SystemdWarning {
 			}
 		}
 		warns = append(warns, SystemdWarning{"NOTE", msg})
+		if r == "on-watchdog" && cfg.svcType != "bgprocess" && len(st.forceSignals) > 0 {
+			warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf(
+				"RestartForceExitStatus= %s with Restart=on-watchdog: left out of restart-force-exit-status, "+
+					"which takes exit codes only, and every signal is in normal-exit, so a run that ends by it "+
+					"is not restarted, where systemd restarts it", strings.Join(st.forceSignals, " "))})
+		}
 	}
 
 	// Each list to its own setting, each status once.

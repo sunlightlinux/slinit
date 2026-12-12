@@ -110,7 +110,10 @@ verified with `git tag -v`.
   named signal in `normal-exit`, which leaves only the restart slinit
   decides when the watchdog fires (and, unlike systemd, when
   `runtime-max-sec` ends the run, or after a realtime signal); a note
-  says so. A `Type=forking` daemon gets no `normal-exit` line, as for
+  says so. A signal `RestartForceExitStatus=` names, which
+  `restart-force-exit-status` cannot hold, then no longer restarts the
+  service as an unclean end did under plain on-failure; a warning says
+  so. A `Type=forking` daemon gets no `normal-exit` line, as for
   on-abnormal. Compat: converting such a unit again writes the
   `normal-exit` line.
 - **Several `ExecStop=` or `ExecReload=` lines: all but one were
