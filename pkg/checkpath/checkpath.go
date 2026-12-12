@@ -183,8 +183,24 @@ func Apply(spec Spec) (Result, error) {
 			wantGID = curGID
 		}
 		if wantUID != curUID || wantGID != curGID {
+			// With the mode to change too, narrow it first to the bits
+			// the old and the new mode share, as systemd-tmpfiles'
+			// fd_set_perms does: otherwise the file is the new owner's
+			// with the old, wider bits until the chmod below, and the
+			// new group can open it and keep the descriptor.
+			if spec.Mode != 0 && st.Mode&unix.S_IFMT != unix.S_IFLNK {
+				cur := st.Mode & 0o7777
+				if m := uint32(spec.Mode) & 0o7777 & cur; m != cur {
+					if err := unix.Chmod(inode, m); err != nil {
+						return res, fmt.Errorf("checkpath: %s: chmod: %w", spec.Path, err)
+					}
+				}
+			}
 			if err := os.Chown(inode, wantUID, wantGID); err != nil {
 				return res, fmt.Errorf("checkpath: %s: chown: %w", spec.Path, err)
+			}
+			if afterChownHook != nil {
+				afterChownHook()
 			}
 			res.ChOwn = true
 			if err := unix.Fstat(fd, &st); err != nil {
@@ -213,6 +229,10 @@ func Apply(spec Spec) (Result, error) {
 // afterOpenHook, when set, runs right after the target is opened: tests
 // use it to swap the path in exactly the window this code must survive.
 var afterOpenHook func()
+
+// afterChownHook, when set, runs right after the chown: tests look at the
+// mode in that window.
+var afterChownHook func()
 
 // openNoFollow opens name in the directory dirfd without following it.
 func openNoFollow(dirfd int, name string) (int, error) {
