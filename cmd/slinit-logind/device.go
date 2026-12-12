@@ -18,6 +18,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -219,15 +220,44 @@ func pauseDevice(f *os.File) {
 	if isDRMNode(f.Name()) {
 		_ = drmDropMaster(f.Fd())
 	} else if req, ok := revokeRequest(f.Name()); ok {
-		revokeIoctl(f.Fd(), req)
+		revokeFailed(req, revokeIoctl(f.Fd(), req))
 	}
+}
+
+// revokeFailed says, once for the daemon's run and for each kind of
+// device, that a revoke did not happen, as systemd warns once: the
+// descriptor the session holds stays live. EINVAL is a kernel without
+// the ioctl (HIDIOCREVOKE is the younger of the two by years). A device
+// that has gone (ENODEV) has nothing left to revoke.
+func revokeFailed(req uintptr, err error) {
+	if err == nil || errors.Is(err, unix.ENODEV) {
+		return
+	}
+	once, name, kind := &evdevRevokeWarn, "EVIOCREVOKE", "input"
+	if req == hidiocRevoke {
+		once, name, kind = &hidrawRevokeWarn, "HIDIOCREVOKE", "hidraw"
+	}
+	once.Do(func() {
+		if errors.Is(err, unix.EINVAL) {
+			fmt.Fprintf(os.Stderr, "slinit-logind: the kernel has no %s: %s devices are not revoked when a session is paused or lets go of them, and stay readable by whoever held them\n", name, kind)
+			return
+		}
+		fmt.Fprintf(os.Stderr, "slinit-logind: %s failed, the %s device is not revoked and stays readable by whoever held it (further failures are not logged): %v\n", name, kind, err)
+	})
 }
 
 // revokeIoctl issues EVIOCREVOKE or HIDIOCREVOKE; a variable so the
 // tests can watch.
-var revokeIoctl = func(fd, req uintptr) {
-	_, _, _ = unix.Syscall(unix.SYS_IOCTL, fd, req, 0)
+var revokeIoctl = func(fd, req uintptr) error {
+	if _, _, errno := unix.Syscall(unix.SYS_IOCTL, fd, req, 0); errno != 0 {
+		return errno
+	}
+	return nil
 }
+
+// evdevRevokeWarn and hidrawRevokeWarn make a failed revoke one line
+// for the daemon's run.
+var evdevRevokeWarn, hidrawRevokeWarn sync.Once
 
 // pauseDevicesLocked pauses every device of the session not paused yet
 // and returns the PauseDevice signals owed. "force", as systemd sends on

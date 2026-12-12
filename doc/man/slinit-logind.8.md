@@ -125,6 +125,12 @@ with automatic switching, when control is released. Before this, a VT
 switch away from a Wayland session — a display manager's "Switch User"
 — could wait for good, and the session kept DRM master behind it.
 
+Revoking a hidraw node takes a kernel that has *HIDIOCREVOKE*, which
+is much younger than the input one (*EVIOCREVOKE*). On a kernel
+without it the node stays usable by whoever held it, through a VT
+switch and after it is released; the daemon says so once in its log
+the first time it happens.
+
 # SESSION LIFETIME
 
 A session ends when its leader process exits, which the daemon watches
