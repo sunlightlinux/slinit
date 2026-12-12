@@ -173,6 +173,15 @@ verified with `git tag -v`.
   `slinit-check` warned `env-file "": stat : no such file or
   directory`. An empty `=` clears the list again and an empty `+=`
   adds nothing. The daemon already skipped the empty path.
+- **An `Accept=yes` socket unit with a FIFO or a datagram listener
+  became a service that could not load.** systemd refuses such a
+  socket unit (`socket_verify`), and the converter said so for a
+  netlink socket or a special file only: for `ListenFIFO=` and
+  `ListenDatagram=` it wrote `socket-accept = yes` beside the
+  listener, which slinit then refused, telling the reader to drop a
+  `socket-accept` the unit does not have. Such a socket unit is now
+  left unread with the warning the other two had, *has Accept=yes and
+  the listener ..., which does not accept; systemd refuses the unit*.
 
 ## [4.17.0] — 2026-12-10
 

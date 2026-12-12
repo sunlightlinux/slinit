@@ -599,11 +599,12 @@ func readSystemdSocket(cfg *SystemdConfig, path, name string, unitDirs []string)
 		return nil, append(warns, SystemdWarning{"WARN", fmt.Sprintf("%s has no Accept=yes, so it is not for the template %s@.service", name, cfg.svcName)})
 	}
 	if accept {
-		// systemd refuses the unit (socket_verify): a netlink socket
-		// or a special file cannot be handed per connection, and
+		// systemd refuses the unit (socket_verify,
+		// have_non_accept_socket): a datagram or netlink socket, a
+		// FIFO or a special file cannot be handed per connection, and
 		// socket-accept refuses them too.
 		for _, l := range s.listens {
-			if strings.HasPrefix(l, "netlink:") || strings.HasPrefix(l, "special:") {
+			if service.SocketListenNoAccept(l) {
 				return nil, append(warns, SystemdWarning{"WARN", fmt.Sprintf("%s has Accept=yes and the listener %s, which does not accept; systemd refuses the unit, and it is not read", name, l)})
 			}
 		}
