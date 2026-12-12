@@ -1390,6 +1390,16 @@ func (dl *DirLoader) loadServiceImpl(name string, depth int) (service.Service, e
 // field rule. Load and reload both call it, so a reload cannot install a
 // description a fresh load would refuse.
 func (dl *DirLoader) validateDesc(name string, desc *ServiceDescription) error {
+	// A dynamic-user service owns nothing in its configuration
+	// directory and reads it as "other" (process.ensureServiceDirs):
+	// one slinit creates with a mode that lacks o+rx it cannot read.
+	// The mode is not widened for it; an existing directory is the
+	// administrator's arrangement and is not looked at here.
+	if desc.DynamicUser && len(desc.ConfigDirs) > 0 && desc.ConfigDirMode != nil &&
+		*desc.ConfigDirMode&0o005 != 0o005 && OnServiceWarning != nil {
+		OnServiceWarning(name, fmt.Sprintf("configuration-directory-mode = %04o: a dynamic user cannot read "+
+			"a directory created with it; give it o+rx or prepare the directory yourself", *desc.ConfigDirMode))
+	}
 	// reload-command needs a running main process to reload: a new
 	// setting, so refusing it elsewhere costs no config that loads today.
 	if len(desc.ReloadCommand) > 0 && desc.Type != service.TypeProcess && desc.Type != service.TypeBGProcess &&

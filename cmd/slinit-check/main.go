@@ -79,6 +79,15 @@ func main() {
 		fmt.Fprintf(stderr, "  WARNING [%s]: %s = %s is ignored: %s\n", svc, setting, value, reason)
 	}
 
+	config.OnServiceWarning = func(svc, msg string) {
+		k := svc + "\x00" + msg
+		if warned[k] {
+			return
+		}
+		warned[k] = true
+		fmt.Fprintf(stderr, "  WARNING [%s]: %s\n", svc, msg)
+	}
+
 	dirs := []string{}
 	services := []string{}
 	var envFile string

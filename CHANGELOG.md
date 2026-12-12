@@ -80,6 +80,46 @@ verified with `git tag -v`.
   those two commands, as under systemd; the converter no longer notes
   them as missing.
 
+### Security
+
+- **A dynamic-user service's `configuration-directory` was given to
+  its UID, and stayed that UID's after the stop** (since 4.15.0). The
+  directory is the administrator's: it is not re-owned with the
+  service and not closed when the service stops, as slinit-service(5)
+  says. But each start still chowned the directory itself to the
+  dynamic UID and set its mode, and that UID goes back to the pool at
+  the stop: the next `dynamic-user` service given it owned `/etc/NAME`
+  and could remove and replace the files in it, root's included. A
+  dynamic-user start now leaves an existing configuration directory
+  exactly as it finds it (owner, group and mode), as systemd leaves
+  an existing one, and one it creates is root's, with
+  `configuration-directory-mode` less group and other write. The
+  stop does nothing to it. `slinit` at load and `slinit-check` warn
+  about a dynamic-user service whose `configuration-directory-mode`
+  lacks o+rx. A service that is not dynamic-user is unchanged: its
+  directory is chowned to `run-as` with the mode as written.
+
+  Compat: a dynamic-user service no longer owns its configuration
+  directory and cannot create, remove or rewrite anything in it;
+  `state-directory` is the place for what it writes. It reads the
+  directory as any other user does: one created with a mode that
+  lacks o+rx (0750, 0700) is no longer readable by it, and is warned
+  about; give the mode o+rx, or prepare the directory yourself with
+  the access you want (an existing directory's mode is no longer
+  changed to the configured one). A directory left to a pool UID by
+  4.15 to 4.17 is taken back to root at the service's first start:
+  the directory and every entry in it that a pool UID owns become
+  root:root, lose setuid/setgid, group and other write and their
+  POSIX ACLs (no link is followed; entries of root and of other
+  users are not touched), the directory keeps its mode less group
+  and other write, and the start logs one line naming it. If that
+  cannot be completed the start fails and the next start resumes
+  (the directory is marked with the extended attribute
+  `trusted.slinit.config-restore` and closed, root:root 0700,
+  meanwhile). A directory you already chowned back to root by hand
+  is not looked into: check it for files a pool UID (61184 to 65519
+  by default) still owns.
+
 ### Fixed
 - **The converter's notes on `StandardOutput=`/`StandardError=` set to
   `journal+console`, `syslog+console`, `kmsg` or `kmsg+console` said the

@@ -1692,6 +1692,11 @@ var OnDeprecatedDirective func(service, directive, since, replacedBy string)
 // nil is silent.
 var OnIgnoredSetting func(service, setting, value, reason string)
 
+// OnServiceWarning is called for a description that loads and that
+// will not do what it seems to say. Wired like OnIgnoredSetting (daemon
+// log, slinit-check's WARNING channel); nil is silent.
+var OnServiceWarning func(service, message string)
+
 // deprecationLookup is features.Deprecation, indirected so a test can
 // supply a deprecated directive. Nothing in the shipped table is
 // deprecated yet, so without this the wiring below would have no way

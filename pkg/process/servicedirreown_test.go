@@ -153,7 +153,11 @@ func TestEnsureServiceDirsReownOnlyWhenDynamicAndDiffers(t *testing.T) {
 		want uint32
 	}{
 		{"static run-as", "state", nil, -1, oldUID},
-		{"configuration directory", "configuration", testPool, -1, oldUID},
+		// The administrator's: never the service's. One left to a
+		// pool UID is taken back with what pool UIDs own in it; one
+		// that is root's is not walked.
+		{"configuration directory left to a pool UID", "configuration", testPool, -1, 0},
+		{"configuration directory of root's", "configuration", testPool, 0, oldUID},
 		{"top already this UID's", "state", testPool, newUID, oldUID},
 		{"cache", "cache", testPool, -1, newUID},
 		{"logs", "logs", testPool, -1, newUID},
