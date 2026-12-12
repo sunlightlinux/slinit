@@ -108,7 +108,11 @@ too; it is *capability-bounding-set = none* now.)
 
 **Restart** keeps its meaning where slinit has it (**always** →
 **yes**, **on-success** → **on-success**; **on-failure**,
-**on-abnormal** and **on-abort** → **on-failure**; these two also put
+**on-abnormal**, **on-abort** and **on-watchdog** → **on-failure**;
+**on-watchdog** also puts every exit code and every named signal in
+**normal-exit**, so that, as in systemd, only the watchdog firing
+restarts the service, and, unlike systemd, **runtime-max-sec** and a
+realtime signal; **on-abnormal** and **on-abort** also put
 every exit code, 1 to 255, in **normal-exit**, so that, as in systemd,
 an exit code does not restart a service that had started while an
 unclean signal does. A note says where they still differ: slinit takes

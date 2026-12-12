@@ -1059,7 +1059,7 @@ func applyServiceKey(cfg *SystemdConfig, key, val string, preN, postN *int) []Sy
 		case "on-success":
 			cfg.restart = "on-success"
 		case "on-watchdog":
-			warns = append(warns, SystemdWarning{"NOTE", "Restart=on-watchdog — slinit uses watchdog directives; map manually"})
+			// Narrowed to the watchdog's own restart in lcFinish.
 			cfg.restart = "on-failure"
 		default:
 			cfg.restart = "on-failure"

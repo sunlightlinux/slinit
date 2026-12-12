@@ -2,6 +2,7 @@ package service
 
 import (
 	"path/filepath"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -74,5 +75,39 @@ func TestOnAbnormalMappingForkingRestartsAfterExitCode(t *testing.T) {
 	if second := waitForDaemonPID(t, pidFile, first, 10*time.Second); second == 0 {
 		t.Errorf("the daemon that exited 3 was not restarted (state %v): normal-exit now reaches a "+
 			"Type=forking daemon, and the converter's note for it is wrong", svc.State())
+	}
+}
+
+// Restart=on-watchdog: on-failure with every exit code and signal in
+// normal-exit. A crash, a signal included, is not restarted; the
+// watchdog's expiry is, as its restart is decided where it fires and
+// normal-exit does not gate it.
+func TestOnWatchdogMappingRestartsOnlyAfterTheWatchdog(t *testing.T) {
+	allSignals := []syscall.Signal{syscall.SIGSEGV, syscall.SIGABRT, syscall.SIGKILL, syscall.SIGTERM, syscall.SIGUSR1}
+	set, svc, counter := runCountingService(t, "wd-crash", "sleep 0.05; kill -SEGV $$", RestartOnFailure)
+	svc.Record().SetNormalExitCodes(allExitCodes())
+	svc.Record().SetNormalExitSignals(allSignals)
+	set.StartService(svc)
+	mustReachState(t, svc, StateStopped)
+	time.Sleep(300 * time.Millisecond)
+	if n := runCount(t, counter); n != 1 {
+		t.Errorf("a SIGSEGV crash ran it %d times, want 1: only the watchdog restarts", n)
+	}
+
+	// A real watchdog: armed once the process says it is ready.
+	set, svc, counter = runCountingService(t, "wd-fire", "echo r >&3; exec sleep 30", RestartOnFailure)
+	svc.SetReadyNotification(3, "")
+	svc.SetWatchdogTimeout(300 * time.Millisecond)
+	svc.SetStartTimeout(2 * time.Second)
+	svc.Record().SetNormalExitCodes(allExitCodes())
+	svc.Record().SetNormalExitSignals(allSignals)
+	set.StartService(svc)
+	defer set.StopService(svc)
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) && runCount(t, counter) < 2 {
+		time.Sleep(25 * time.Millisecond)
+	}
+	if n := runCount(t, counter); n < 2 {
+		t.Errorf("ran %d time(s), want a restart after the watchdog fired", n)
 	}
 }

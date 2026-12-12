@@ -176,6 +176,28 @@ func TestSystemdLifecycleMappings(t *testing.T) {
 		{name: "restart on-abnormal then on-failure", unit: "Restart=on-abnormal\nRestart=on-failure",
 			check: func(d *ServiceDescription) error { return lcEq("normal-exit codes", len(d.NormalExitCodes), 0) }},
 		{name: "restart on-abnormal oneshot", unit: "Type=oneshot\nRestart=on-abnormal", none: []string{"normal-exit"}},
+		// systemd's on-watchdog restarts after the watchdog only, never
+		// after an exit code or a signal; on-failure with every exit
+		// code and every signal slinit can name in normal-exit leaves the
+		// watchdog's own restart, which normal-exit does not gate. It
+		// was on-failure alone, which restarts after any failure.
+		{name: "restart on-watchdog", unit: "Restart=on-watchdog",
+			want: []string{"restart = on-failure"}, warn: []string{"NOTE", "Restart=on-watchdog", "watchdog",
+				"runtime-max-sec", "realtime"},
+			check: func(d *ServiceDescription) error {
+				if len(d.NormalExitCodes) != 255 {
+					return fmt.Errorf("normal-exit codes = %d, want 255", len(d.NormalExitCodes))
+				}
+				for _, sig := range []syscall.Signal{syscall.SIGSEGV, syscall.SIGABRT, syscall.SIGKILL, syscall.SIGTERM, syscall.SIGSYS} {
+					if !slices.Contains(d.NormalExitSignals, sig) {
+						return fmt.Errorf("normal-exit signals %v lack %v", d.NormalExitSignals, sig)
+					}
+				}
+				return nil
+			}},
+		{name: "restart on-watchdog forking", unit: "Type=forking\nPIDFile=/run/d.pid\nRestart=on-watchdog",
+			want: []string{"restart = on-failure"}, none: []string{"normal-exit"},
+			warn: []string{"NOTE", "Restart=on-watchdog", "Type=forking", "exit code"}},
 		// A Type=forking daemon is not slinit's child: how it ended is
 		// not known, so it comes back after an exit code as well, and
 		// normal-exit could not change that.

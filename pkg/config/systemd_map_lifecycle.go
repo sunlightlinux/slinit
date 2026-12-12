@@ -205,6 +205,13 @@ func lcRuntimeMaxRule(cfg *SystemdConfig, key, val string) []SystemdWarning {
 	return nil
 }
 
+// lcAllSignals is every standard signal by name, for normal-exit; the
+// realtime ones have no name there (a number is an exit code).
+var lcAllSignals = []string{"SIGHUP", "SIGINT", "SIGQUIT", "SIGILL", "SIGTRAP", "SIGABRT", "SIGBUS", "SIGFPE",
+	"SIGKILL", "SIGUSR1", "SIGSEGV", "SIGUSR2", "SIGPIPE", "SIGALRM", "SIGTERM", "SIGSTKFLT", "SIGCHLD", "SIGCONT",
+	"SIGSTOP", "SIGTSTP", "SIGTTIN", "SIGTTOU", "SIGURG", "SIGXCPU", "SIGXFSZ", "SIGVTALRM", "SIGPROF", "SIGWINCH",
+	"SIGIO", "SIGPWR", "SIGSYS"}
+
 // lcFinish settles the lifecycle mappings that depend on more than one
 // line of the unit.
 func lcFinish(cfg *SystemdConfig) []SystemdWarning {
@@ -221,7 +228,13 @@ func lcFinish(cfg *SystemdConfig) []SystemdWarning {
 	// child, so its end has no exit status (Vanished) and normal-exit
 	// cannot tell an exit code from a signal: nothing is added for it.
 	prevent := st.prevent
-	if r := cfg.restartRaw; cfg.svcType != "scripted" && (r == "on-abnormal" || r == "on-abort") {
+	//
+	// Restart=on-watchdog restarts after the watchdog only: every exit
+	// code and every signal slinit can name goes in normal-exit, which
+	// leaves the restart slinit decides where the watchdog fires (and
+	// where runtime-max-sec ends the run), which normal-exit does not
+	// gate.
+	if r := cfg.restartRaw; cfg.svcType != "scripted" && (r == "on-abnormal" || r == "on-abort" || r == "on-watchdog") {
 		// slinit's clean signals (restartableFailure in pkg/service):
 		// HUP, INT, USR1, USR2, TERM; systemd's: HUP, INT, TERM, PIPE.
 		const signals = "SIGPIPE restarts it and SIGUSR1 or SIGUSR2 does not (slinit takes HUP, INT, TERM, USR1 " +
@@ -231,6 +244,11 @@ func lcFinish(cfg *SystemdConfig) []SystemdWarning {
 		case cfg.svcType == "bgprocess":
 			msg = "Restart=" + r + " → restart = on-failure: a Type=forking daemon is not slinit's child, so how it " +
 				"ended is not known, and unlike systemd it is restarted after any end, an exit code included"
+		case r == "on-watchdog":
+			msg = "Restart=on-watchdog → restart = on-failure with every exit code 1-255 and every named signal in " +
+				"normal-exit: as in systemd, restarted after the watchdog fired and not after an exit code or a " +
+				"signal; unlike systemd, also after runtime-max-sec ended it, and after a realtime signal, which " +
+				"normal-exit cannot name"
 		case r == "on-abnormal":
 			msg = "Restart=on-abnormal → restart = on-failure with every exit code 1-255 in normal-exit: as in " +
 				"systemd, not restarted after an exit code, and restarted after an unclean signal, the watchdog or " +
@@ -245,6 +263,9 @@ func lcFinish(cfg *SystemdConfig) []SystemdWarning {
 			prevent = slices.Clone(prevent)
 			for c := 1; c <= 255; c++ {
 				prevent = append(prevent, strconv.Itoa(c))
+			}
+			if r == "on-watchdog" {
+				prevent = append(prevent, lcAllSignals...)
 			}
 		}
 		warns = append(warns, SystemdWarning{"NOTE", msg})

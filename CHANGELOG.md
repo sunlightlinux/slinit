@@ -77,6 +77,16 @@ verified with `git tag -v`.
   them as missing.
 
 ### Fixed
+- **`Restart=on-watchdog` restarted a service after any failure.**
+  systemd restarts such a unit only when its watchdog fired;
+  slinit-systemd-convert wrote `restart = on-failure` and a note to map
+  it by hand. The conversion now also lists every exit code and every
+  named signal in `normal-exit`, which leaves only the restart slinit
+  decides when the watchdog fires (and, unlike systemd, when
+  `runtime-max-sec` ends the run, or after a realtime signal); a note
+  says so. A `Type=forking` daemon gets no `normal-exit` line, as for
+  on-abnormal. Compat: converting such a unit again writes the
+  `normal-exit` line.
 - **Several `ExecStop=` or `ExecReload=` lines: all but one were
   dropped.** systemd runs them in turn, each only if the one before
   succeeded unless it has `-`. slinit-systemd-convert kept the last
