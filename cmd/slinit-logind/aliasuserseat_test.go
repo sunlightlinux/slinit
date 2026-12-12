@@ -192,8 +192,11 @@ func TestSelfLingerByUIDInvalid(t *testing.T) {
 	if err := writeJSONAtomic(userFile(1000), UserRecord{UID: 1000, Name: "alice"}); err != nil {
 		t.Fatal(err)
 	}
+	// bob (1001) runs a process inside alice's session, as su or sudo
+	// would leave one: her user is the session's, not his.
+	bob := w.caller(":1.bob", 1001, 52, "")
 	w.m.callerSessionFn = func(s dbus.Sender, _ string) (SessionRecord, bool) {
-		return SessionRecord{ID: "c9", UserID: 1000}, s == alice
+		return SessionRecord{ID: "c9", UserID: 1000}, s == alice || s == bob
 	}
 	asked := ""
 	w.m.polkit = &polkit.Checker{
@@ -202,6 +205,14 @@ func TestSelfLingerByUIDInvalid(t *testing.T) {
 			asked = action
 			return action == setSelfLingerAction, false, nil
 		},
+	}
+	// bob, from inside alice's session, lingers alice: that is someone
+	// else's linger, and polkit is asked set-user-linger, which it denies.
+	if err := w.m.SetUserLinger(bob, ^uint32(0), true, true); !denied(err) || asked != setUserLingerAction {
+		t.Errorf("bob in alice's session: %v (asked %q), want AccessDenied on set-user-linger", err, asked)
+	}
+	if userLingers("alice") {
+		t.Fatal("bob lingered alice")
 	}
 	if err := w.m.SetUserLinger(alice, ^uint32(0), true, true); err != nil || asked != setSelfLingerAction {
 		t.Fatalf("enable-linger with no user: %v (asked %q)", err, asked)
