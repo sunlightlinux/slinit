@@ -195,6 +195,14 @@ verified with `git tag -v`.
   `success-action` should have. The verdict now ends with the run it
   was given for, also for a `bgprocess` recovery and an on-demand
   launch.
+- **A `bgprocess` whose smooth recovery timed out was not restarted
+  by `restart = on-failure`.** When the recovery's launcher overran
+  `start-timeout`, slinit brought the service down with its own
+  SIGTERM and `on-failure` then read the launcher's status, death by
+  an administrative signal, as no failure; `is-failed` and
+  `failure-action` already called the same end failed. The timeout is
+  now slinit's verdict on the run, as at a start, and `on-failure`
+  restarts the service.
 - **The dynamic-user pool kept the name of every service it ever gave
   a UID** (since 4.15.0), to give the service the same UID again. An
   unload did not drop it, so each `dynamic-user` service started under

@@ -1781,6 +1781,11 @@ func (s *BGProcessService) handleTimerExpired(timer *time.Timer) {
 				// is STARTED, so the recovery failed, not a start.
 				s.services.logger.Error("Service '%s': start timeout exceeded during smooth recovery",
 					s.serviceName)
+				// slinit's verdict, as for a start that timed out:
+				// the launcher goes on slinit's own signal, and
+				// restart = on-failure must not read that status
+				// as an administrative stop.
+				s.markFailedBySlinit()
 				s.handleUnexpectedTerminationLocked()
 				return
 			}
