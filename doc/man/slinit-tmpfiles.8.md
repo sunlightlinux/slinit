@@ -85,7 +85,8 @@ Supported types:
 **f** *path* *mode* *uid* *gid* *age* *arg*
 :   Create a regular file if it does not exist, writing *arg* (if
     given) into it; if it exists, only set its mode and owner — its
-    content is left alone.
+    content is left alone. Missing parents are created with mode 0755,
+    as for **d** (since 4.18.0; so are those of **F** and **L**).
 
 **F** *path* *mode* *uid* *gid* *age* *arg*
 :   Create the file, or truncate it to zero length if it exists, write
@@ -102,8 +103,8 @@ Supported types:
     what is in it is removed.
 
 **L** *path* — — — — *arg*
-:   Create *path* as a symlink pointing at *arg*. An existing *path*
-    is left untouched.
+:   Create *path* as a symlink pointing at *arg*, and its missing
+    parents with mode 0755. An existing *path* is left untouched.
 
 **w** *path* — — — — *arg*
 :   Write *arg* to *path*, replacing its contents — typically used to

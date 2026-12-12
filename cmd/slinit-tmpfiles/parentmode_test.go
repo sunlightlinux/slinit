@@ -36,3 +36,40 @@ func TestDirParentsAreCreatedWith0755(t *testing.T) {
 		t.Errorf("leaf mode %o, want 0700", fi.Mode().Perm())
 	}
 }
+
+// f, F and L create their missing parents too (create_item's
+// mkdir_parents_item for every creating type). They failed "resolve
+// /run/cockpit: no such file or directory" instead, so cockpit's
+// f /run/cockpit/active.issue and L /run/cockpit/issue, gssproxy's
+// L /var/lib/gssproxy/default.sock and systemd's
+// L$ /etc/profile.d/70-systemd-shell-extra.sh were never made.
+func TestFileAndLinkCreateParents(t *testing.T) {
+	old := syscall.Umask(0o022)
+	defer syscall.Umask(old)
+	root := t.TempDir()
+	for _, line := range []string{
+		"f " + filepath.Join(root, "f", "x", "file") + " 0640 - - - hello",
+		"F " + filepath.Join(root, "F", "x", "file") + " 0640",
+		"L " + filepath.Join(root, "L", "x", "link") + " - - - - target",
+	} {
+		e, err := parseLine(line)
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.uid, e.gid = -1, -1 // not root here
+		if err := apply(e); err != nil {
+			t.Errorf("%s: %v", line, err)
+			continue
+		}
+		if _, err := os.Lstat(e.path); err != nil {
+			t.Errorf("%s: %v", line, err)
+		}
+		for _, p := range []string{filepath.Dir(e.path), filepath.Dir(filepath.Dir(e.path))} {
+			if fi, err := os.Stat(p); err != nil {
+				t.Errorf("%s: parent %s: %v", line, p, err)
+			} else if fi.Mode().Perm() != 0o755 {
+				t.Errorf("%s: parent %s mode %o, want 0755", line, p, fi.Mode().Perm())
+			}
+		}
+	}
+}

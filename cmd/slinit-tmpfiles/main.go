@@ -964,7 +964,8 @@ func applyOne(e entry) error {
 // created outside/new, z re-moded and r deleted outside/victim.
 
 func applyFile(e entry, force bool) error {
-	pfd, name, err := safepath.OpenParent(e.path)
+	// Missing parents get 0755, as for d (systemd's mkdir_parents_item).
+	pfd, name, err := safepath.MkdirParent(e.path, 0o755)
 	if err != nil {
 		return err
 	}
@@ -1147,7 +1148,8 @@ func applyLink(e entry) error {
 			return nil // L?: nothing to point at, nothing to do
 		}
 	}
-	pfd, name, err := safepath.OpenParent(e.path)
+	// Missing parents get 0755, as for d (systemd's mkdir_parents_item).
+	pfd, name, err := safepath.MkdirParent(e.path, 0o755)
 	if err != nil {
 		return err
 	}

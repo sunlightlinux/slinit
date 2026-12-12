@@ -499,6 +499,17 @@ verified with `git tag -v`.
   them. They are now no-ops, as there; any other error still fails the
   line.
 
+- **slinit-tmpfiles: f, F and L below a missing directory failed.**
+  systemd-tmpfiles creates the missing parents of every type that
+  creates something, with mode 0755; slinit-tmpfiles did so for d, D,
+  v, q, Q, C, p, c and b only, and failed the others ("resolve
+  /run/cockpit: no such file or directory"). On a stock AlmaLinux set
+  of snippets cockpit's `/run/cockpit/active.issue` and
+  `/run/cockpit/issue`, gssproxy's `/var/lib/gssproxy/default.sock` and
+  systemd's `/etc/profile.d/70-systemd-shell-extra.sh` were never made.
+  The parents are now created, through the same symlink-safe walk as
+  for d.
+
 ## [4.17.0] — 2026-12-10
 
 **JSON for a user, and no PIDs from `/status` for anyone else.** A
