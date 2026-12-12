@@ -164,8 +164,11 @@ verified with `git tag -v`.
   was checked (a bad listener was refused, `socket-fdname` accepted),
   and then started with no socket and no `LISTEN_FDS`: the loader
   opens the listeners only when there is a primary one, and only `=`
-  named it. The first `+=` now names it when no `=` has. Compat: such
-  a service now gets its sockets; one that has a `=` line is unchanged.
+  named it. The first `+=` now names it when no `=` has, and an empty
+  value names no socket: `socket-listen =` clears the list, so that
+  `+=` lines after it are opened too, and an empty `+=` adds nothing
+  (it added a listener with no address). Compat: such a service now
+  gets its sockets; one that has a `=` line with a value is unchanged.
 - **An empty `env-file =` named a file with no name** (since 4.15.0).
   Until 4.14 it cleared the setting, which is how a later line or a
   `conf.d` overlay takes an env-file away; with the list of 4.15.0 it

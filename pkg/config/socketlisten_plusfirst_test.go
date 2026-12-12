@@ -18,6 +18,12 @@ func TestSocketListenPlusEqualsFirstUse(t *testing.T) {
 		{"equals", "socket-listen = /run/zz-a.sock\n", "/run/zz-a.sock"},
 		{"plus-first", "socket-listen += /run/zz-a.sock\n", "/run/zz-a.sock"},
 		{"plus-twice", "socket-listen += /run/zz-a.sock\nsocket-listen += tcp:127.0.0.1:9\n", "/run/zz-a.sock tcp:127.0.0.1:9"},
+		// An empty value names no socket: "=" clears, "+=" adds nothing,
+		// and the primary socket is the first one named after it.
+		{"empty-then-plus", "socket-listen =\nsocket-listen += /run/zz-b.sock\n", "/run/zz-b.sock"},
+		{"reset-then-plus", "socket-listen = /run/zz-a.sock\nsocket-listen =\nsocket-listen += /run/zz-b.sock\n", "/run/zz-b.sock"},
+		{"empty-plus-then-plus", "socket-listen +=\nsocket-listen += /run/zz-b.sock\n", "/run/zz-b.sock"},
+		{"empty-plus-keeps", "socket-listen = /run/zz-a.sock\nsocket-listen +=\n", "/run/zz-a.sock"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()

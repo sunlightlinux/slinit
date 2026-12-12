@@ -2884,16 +2884,20 @@ func applySetting(desc *ServiceDescription, setting, value string, op OperatorTy
 
 	// Socket
 	case "socket-listen":
+		// An empty value names no socket, as for env-file: "=" clears
+		// the list and "+=" adds nothing. The primary socket, without
+		// which the loader opens no listener, is the first one named.
 		path := expandEnvVars(value, serviceArg)
-		if op == OpPlusEqual {
+		switch {
+		case op == OpPlusEqual && path != "":
 			desc.SocketPaths = append(desc.SocketPaths, path)
-			// With no "=" line before it the first "+=" is the
-			// primary socket: the loader opens the listeners only
-			// when there is one.
 			if desc.SocketPath == "" {
 				desc.SocketPath = desc.SocketPaths[0]
 			}
-		} else {
+		case op == OpPlusEqual:
+		case path == "":
+			desc.SocketPath, desc.SocketPaths = "", nil
+		default:
 			desc.SocketPath = path
 			// Reset paths when = is used (override)
 			desc.SocketPaths = []string{path}
