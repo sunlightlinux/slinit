@@ -205,6 +205,16 @@ verified with `git tag -v`.
   compositor could take the first seat's keyboard, and with no VT of
   its own was never paused out of it.
 
+- **slinit-tmpfiles: the bare form's R and D emptied file systems
+  mounted below them.** Without `--create`/`--remove`, an R line and a
+  D line's wipe removed the tree with Go's `RemoveAll`, which goes into
+  a mount point below the directory: a bind-mounted data directory (a
+  container volume below `/var/lib/containers/storage/tmp`, which
+  podman's snippet wipes with `D!`) lost its contents. They now stop
+  at a mount point and at a change of device, as systemd's `rm_rf` and
+  this tool's `--remove` pass do; the mount point and the directories
+  above it stay. `--remove` and `--clean` were not affected.
+
 ### Fixed
 
 - **The converter's notes on `StandardOutput=`/`StandardError=` set to
