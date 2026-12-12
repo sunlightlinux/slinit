@@ -251,7 +251,8 @@ verified with `git tag -v`.
 - **slinit-logind: `SetTTY` wants the terminal open for reading and
   writing.** A descriptor opened read-only or write-only was accepted
   and named the session's TTY; systemd refuses it (*AccessDenied*), and
-  an `O_PATH` one with `System.Error.EBADFD`. A descriptor that is no
+  an `O_PATH` one with `System.Error.EBADFD`, a directory with
+  `System.Error.EISDIR`. A descriptor that is no
   terminal is now refused with `System.Error.ENOTTY`, systemd's answer,
   where it was *InvalidArgs*.
 

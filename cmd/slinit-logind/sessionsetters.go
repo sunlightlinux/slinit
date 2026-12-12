@@ -209,6 +209,9 @@ func (s *sessionObject) SetTTY(sender dbus.Sender, fd dbus.UnixFD) *dbus.Error {
 	if err != nil {
 		return errnoError(err, "File descriptor")
 	}
+	if flags&unix.O_DIRECTORY != 0 && flags&unix.O_TMPFILE != unix.O_TMPFILE {
+		return errnoError(unix.EISDIR, "File descriptor")
+	}
 	if flags&unix.O_PATH != 0 {
 		return errnoError(unix.EBADFD, "File descriptor is O_PATH")
 	}

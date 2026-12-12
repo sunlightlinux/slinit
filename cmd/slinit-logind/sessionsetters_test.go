@@ -173,6 +173,16 @@ func TestSetTTYWantsTheTerminalOpenReadWrite(t *testing.T) {
 			t.Errorf("%s descriptor: tty recorded as %q", name, r.TTY)
 		}
 	}
+	// A directory: EISDIR, fd_vet_accmode's first answer.
+	dir, err := unix.Open(t.TempDir(), unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	derr := so.SetTTY(":1.ctl", dbus.UnixFD(dir))
+	unix.Close(dir)
+	if derr == nil || derr.Name != "System.Error.EISDIR" {
+		t.Errorf("a directory: %v, want System.Error.EISDIR", derr)
+	}
 	// Not a terminal: ENOTTY, as ttyname_r answers systemd.
 	f, err := os.CreateTemp(t.TempDir(), "notatty")
 	if err != nil {
