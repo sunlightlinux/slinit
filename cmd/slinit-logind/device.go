@@ -219,8 +219,14 @@ func pauseDevice(f *os.File) {
 	if isDRMNode(f.Name()) {
 		_ = drmDropMaster(f.Fd())
 	} else if req, ok := revokeRequest(f.Name()); ok {
-		_, _, _ = unix.Syscall(unix.SYS_IOCTL, f.Fd(), req, 0)
+		revokeIoctl(f.Fd(), req)
 	}
+}
+
+// revokeIoctl issues EVIOCREVOKE or HIDIOCREVOKE; a variable so the
+// tests can watch.
+var revokeIoctl = func(fd, req uintptr) {
+	_, _, _ = unix.Syscall(unix.SYS_IOCTL, fd, req, 0)
 }
 
 // pauseDevicesLocked pauses every device of the session not paused yet
@@ -356,10 +362,14 @@ func devNoteMessage(n devNote) *dbus.Message {
 	}
 }
 
-// dropAndClose releases DRM master (best effort — the fd may not be a
-// DRM node, in which case the ioctl fails harmlessly) and closes.
+// dropAndClose stops a device and closes our descriptor of it, as
+// systemd's session_device_free: a DRM node loses master, an input or
+// hidraw node is revoked. The controller has a copy of the descriptor,
+// and ours is the only handle on it: closed unrevoked, the copy would
+// go on reading the keyboard with nothing left to pause it, whoever
+// sat down at the seat next.
 func dropAndClose(f *os.File) {
-	_ = drmDropMaster(f.Fd())
+	pauseDevice(f)
 	_ = f.Close()
 }
 
