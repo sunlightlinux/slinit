@@ -81,6 +81,11 @@ type SessionRecord struct {
 	// Audit is the leader's kernel audit session when the session was
 	// made (audit.go), 0 for none.
 	Audit uint32 `json:"audit,omitempty"`
+	// OriginalType is the type the session had before a controller's
+	// SetType first changed it, and TypeChanged says it is set: the type
+	// to go back to when control is released (sessionsetters.go).
+	OriginalType string `json:"original_type,omitempty"`
+	TypeChanged  bool   `json:"type_changed,omitempty"`
 }
 
 // leaderPIDFDID is the pidfd inode of rec's leader: the one recorded at

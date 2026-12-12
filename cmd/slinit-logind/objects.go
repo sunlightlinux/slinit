@@ -799,6 +799,7 @@ func (s *sessionObject) ReleaseControl(sender dbus.Sender) *dbus.Error {
 		return errNotController()
 	}
 	releaseControl(s.id)
+	s.m.restoreType(s.id)
 	return nil
 }
 

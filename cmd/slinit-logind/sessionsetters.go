@@ -83,7 +83,24 @@ func (s *sessionObject) SetType(sender dbus.Sender, typ string) *dbus.Error {
 			return dbus.NewError("org.freedesktop.DBus.Error.NotSupported",
 				[]any{fmt.Sprintf("Session class '%s' does not support changing type", r.Class)})
 		}
+		if !r.TypeChanged {
+			r.OriginalType, r.TypeChanged = r.Type, true
+		}
 		r.Type = typ
+		return nil
+	})
+}
+
+// restoreType sets a session's type back to what it was before its
+// controller changed it, once control is released, as systemd's
+// session_drop_controller does: a text login whose compositor has exited
+// is a text session again, idle by its terminal, not by the last hint
+// the compositor left. The record of a session gone meanwhile is left.
+func (m *manager) restoreType(id string) {
+	_ = m.updateSession(id, func(r *SessionRecord) *dbus.Error {
+		if r.TypeChanged {
+			r.Type, r.OriginalType, r.TypeChanged = r.OriginalType, "", false
+		}
 		return nil
 	})
 }

@@ -139,3 +139,71 @@ func TestSetTTY(t *testing.T) {
 		t.Errorf("tty recorded as %q, want ptmx", r.TTY)
 	}
 }
+
+// A text login that starts a compositor is a tty session again once the
+// compositor lets go, whether it releases control or leaves the bus: in
+// systemd, session_drop_controller sets the type back to the one the
+// session was opened with. It stayed "wayland" here, and with it the
+// compositor's last idle hint, which an IdleAction then acted on while
+// the user typed at the console.
+func TestReleasingControlRestoresTheType(t *testing.T) {
+	for _, how := range []string{"ReleaseControl", "left the bus"} {
+		t.Run(how, func(t *testing.T) {
+			m := setterWorld(t, SessionRecord{ID: "c1", UserID: 1000, Type: "tty", TTY: "tty2"})
+			isControllerFn = isController
+			resetDevices()
+			t.Cleanup(resetDevices)
+			so := &sessionObject{m: m, id: "c1"}
+			if err := so.TakeControl(":1.ctl", false); err != nil {
+				t.Fatal(err)
+			}
+			if err := so.SetType(":1.ctl", "wayland"); err != nil {
+				t.Fatal(err)
+			}
+			if err := so.SetType(":1.ctl", "x11"); err != nil {
+				t.Fatal(err)
+			}
+			if how == "ReleaseControl" {
+				if err := so.ReleaseControl(":1.ctl"); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				m.controllerLeft(":1.ctl")
+			}
+			if r := readRec(t, "c1"); r.Type != "tty" {
+				t.Errorf("type after the controller let go = %q, want tty", r.Type)
+			}
+			// The next compositor starts from the original type again.
+			if err := so.TakeControl(":1.alice", false); err != nil {
+				t.Fatal(err)
+			}
+			if err := so.SetType(":1.alice", "wayland"); err != nil {
+				t.Fatal(err)
+			}
+			if err := so.ReleaseControl(":1.alice"); err != nil {
+				t.Fatal(err)
+			}
+			if r := readRec(t, "c1"); r.Type != "tty" {
+				t.Errorf("type after a second compositor = %q, want tty", r.Type)
+			}
+		})
+	}
+}
+
+// A session opened graphical and never re-typed keeps its type.
+func TestReleasingControlKeepsAnUnchangedType(t *testing.T) {
+	m := setterWorld(t, SessionRecord{ID: "c1", UserID: 1000, Type: "wayland", SeatID: "seat0"})
+	isControllerFn = isController
+	resetDevices()
+	t.Cleanup(resetDevices)
+	so := &sessionObject{m: m, id: "c1"}
+	if err := so.TakeControl(":1.ctl", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := so.ReleaseControl(":1.ctl"); err != nil {
+		t.Fatal(err)
+	}
+	if r := readRec(t, "c1"); r.Type != "wayland" {
+		t.Errorf("type = %q, want wayland", r.Type)
+	}
+}

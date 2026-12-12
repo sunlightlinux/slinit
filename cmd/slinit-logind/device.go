@@ -511,12 +511,17 @@ func (m *manager) watchControllers() {
 	ch := make(chan *dbus.Signal, 64)
 	m.conn.Signal(ch)
 	for sig := range ch {
-		name := vanishedName(sig)
-		if name == "" {
-			continue
+		if name := vanishedName(sig); name != "" {
+			m.controllerLeft(name)
 		}
-		for _, id := range dropController(name) {
-			m.dbgf("session %s: controller %s left the bus, control released", id, name)
-		}
+	}
+}
+
+// controllerLeft releases the control the bus name held, as
+// ReleaseControl would.
+func (m *manager) controllerLeft(name string) {
+	for _, id := range dropController(name) {
+		m.dbgf("session %s: controller %s left the bus, control released", id, name)
+		m.restoreType(id)
 	}
 }

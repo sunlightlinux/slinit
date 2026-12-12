@@ -136,6 +136,11 @@ compositor: the compositor takes control and calls *SetType("wayland")*,
 and from then on the session counts as graphical, for idleness among
 other things. The record, the compat file under */run/systemd/sessions*
 and the properties all follow.
+When the controller releases control, or leaves the bus, the session
+goes back to the type it had before the first *SetType*, as in systemd:
+a console login whose compositor has exited is a *tty* session again,
+idle by its terminal. It used to keep the compositor's type, and with
+it the compositor's last idle hint.
 
 ## Brightness
 

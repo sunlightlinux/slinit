@@ -40,6 +40,15 @@ verified with `git tag -v`.
   under the running compositor. As in systemd, the controller asking
   again is now told yes and keeps what it holds; another caller is
   refused, or with *force* (root only) takes over, as before.
+- **slinit-logind: a console login stayed "wayland" after its
+  compositor exited.** A compositor started from a text login calls
+  *SetType("wayland")*; when it released control or died, the session
+  kept that type, and with it the compositor's last *IdleHint*, so
+  the session's idleness no longer followed the terminal the user was
+  typing at — an *IdleAction* or *StopIdleSessionSec* could act on a
+  console in use. As in systemd, releasing control (or the
+  controller leaving the bus) now sets the type back to the one the
+  session had before the first *SetType*.
 
 ## [4.17.0] — 2026-12-10
 
