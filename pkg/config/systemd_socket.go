@@ -142,18 +142,18 @@ func applySystemdSockets(cfg *SystemdConfig, unitDirs []string) []SystemdWarning
 	}
 	if len(opts.symlinks) > 0 {
 		// slinit points the symlinks at the service's one Unix
-		// socket; systemd at the one of their own unit, and ignores
-		// them, with a warning, when that is not exactly one.
+		// socket or FIFO; systemd at the one of their own unit, and
+		// ignores them, with a warning, when that is not exactly one.
 		n := 0
 		for _, l := range listens {
-			if strings.HasPrefix(l, "/") {
+			if service.SymlinkTarget(l) != "" {
 				n++
 			}
 		}
 		if n == 1 {
 			cfg.setMapped("socket-symlinks", strings.Join(opts.symlinks, " "))
 		} else {
-			warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("Symlinks=%s left out: they need exactly one Unix socket among the service's listeners, not %d",
+			warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("Symlinks=%s left out: they need exactly one Unix socket or FIFO among the service's listeners, not %d",
 				strings.Join(opts.symlinks, " "), n)})
 		}
 	}

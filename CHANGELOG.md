@@ -77,6 +77,13 @@ verified with `git tag -v`.
   them as missing.
 
 ### Fixed
+- **`socket-symlinks` to a FIFO, or to a datagram or sequenced-packet
+  Unix socket, was refused.** systemd's `Symlinks=` points at the
+  socket unit's one node in the file system, a Unix socket of any kind
+  or a FIFO; slinit counted Unix stream sockets only, so
+  `systemd-initctl.socket` (`/dev/initctl` to the FIFO `/run/initctl`)
+  lost its symlink in conversion and a native `fifo:` service could not
+  have one. Now any of them counts, and an abstract socket does not.
 - **`Restart=on-watchdog` restarted a service after any failure.**
   systemd restarts such a unit only when its watchdog fired;
   slinit-systemd-convert wrote `restart = on-failure` and a note to map

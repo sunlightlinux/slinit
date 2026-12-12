@@ -260,6 +260,18 @@ func TestSocketSymlinks(t *testing.T) {
 	}
 }
 
+// socket-symlinks to a FIFO, as systemd-initctl.socket's /dev/initctl
+// points at /run/initctl: the link is made to the FIFO's path.
+func TestSocketSymlinkToFIFO(t *testing.T) {
+	dir := t.TempDir()
+	fifo := filepath.Join(dir, "initctl")
+	link := filepath.Join(dir, "dev", "initctl")
+	openWithOpts(t, SocketOptions{Symlinks: []string{link}}, "fifo:"+fifo)
+	if got, err := os.Readlink(link); err != nil || got != fifo {
+		t.Errorf("%s -> %q (%v), want %s", link, got, err, fifo)
+	}
+}
+
 // A relative socket-listen is bound relative to slinit's working
 // directory, so its symlinks hold the absolute path, not the relative
 // one, which would resolve relative to the symlink's own directory.

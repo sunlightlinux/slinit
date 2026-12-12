@@ -3518,9 +3518,13 @@ mlockall       = current+future
     the name a socket had before it moved (*/var/run/foo.sock* for
     */run/foo/foo.sock*). Space-separated absolute paths; `=` replaces the list (empty clears
     it), `+=` adds. Their directories are created as the socket's is.
-    The service needs exactly one Unix **socket-listen** for them to
-    point to (it may have inet ones besides); any other number is a
-    load error, where systemd ignores the symlinks with a warning.
+    The service needs exactly one **socket-listen** in the file system
+    for them to point to, a Unix socket (a path, **unixgram:** or
+    **unixpacket:** with a path) or a **fifo:**, as systemd's
+    (*/dev/initctl* to the FIFO */run/initctl*); it may have inet,
+    abstract and special ones besides. Any other number is a load
+    error, where systemd ignores the symlinks with a warning (before,
+    only a Unix stream socket's path counted).
 
     Nothing already at a symlink's name is replaced: **symlink**(2)
     never follows or overwrites it, so a file, a directory or a symlink

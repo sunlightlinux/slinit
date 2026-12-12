@@ -238,7 +238,7 @@ func (s *ProcessService) unixSocketPath() string {
 		paths = []string{s.socketPath}
 	}
 	for _, p := range paths {
-		if !strings.Contains(p, ":") {
+		if p = SymlinkTarget(p); p != "" {
 			// A relative socket-listen is bound relative to slinit's
 			// working directory; a symlink holding it as written would
 			// resolve relative to its own directory instead.
@@ -246,6 +246,27 @@ func (s *ProcessService) unixSocketPath() string {
 				return abs
 			}
 			return p
+		}
+	}
+	return ""
+}
+
+// SymlinkTarget is the node in the file system a socket-listen value
+// makes, which socket-symlinks point at: a bare path (a Unix stream
+// socket), unixgram:PATH, unixpacket:PATH or fifo:PATH, as systemd's
+// socket_find_symlink_target takes a Unix socket's path or a FIFO's.
+// "" for an abstract socket (@name) and for the network and special
+// forms, which have none.
+func SymlinkTarget(listen string) string {
+	if !strings.Contains(listen, ":") {
+		return listen
+	}
+	for _, pre := range []string{"unix:", "unixgram:", "unixpacket:", "fifo:"} {
+		if rest, ok := strings.CutPrefix(listen, pre); ok {
+			if strings.HasPrefix(rest, "@") {
+				return ""
+			}
+			return rest
 		}
 	}
 	return ""

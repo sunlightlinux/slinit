@@ -553,6 +553,14 @@ func TestSystemdSocketSymlinks(t *testing.T) {
 		t.Errorf("warnings: %v", warns)
 	}
 
+	// systemd-initctl.socket: the one node is a FIFO.
+	dir = t.TempDir()
+	writeUnit(t, dir, "foo.socket", "[Socket]\nListenFIFO=/run/initctl\nSymlinks=/dev/initctl\n")
+	desc, warns = sockConvert(t, dir, sockSvc)
+	if want := []string{"/dev/initctl"}; !slices.Equal(desc.SocketOpts.Symlinks, want) {
+		t.Errorf("symlinks to a FIFO: %q, want %q (%v)", desc.SocketOpts.Symlinks, want, warns)
+	}
+
 	dir = t.TempDir()
 	writeUnit(t, dir, "foo.socket", "[Socket]\nListenStream=80\nSymlinks=/run/x\n")
 	desc, warns = sockConvert(t, dir, sockSvc)

@@ -154,18 +154,19 @@ func validateSocketOptions(desc *ServiceDescription) error {
 		}
 	}
 	if len(o.Symlinks) > 0 {
-		// The symlinks point at the service's Unix socket, so there
-		// has to be exactly one; systemd ignores them otherwise, which
-		// leaves a service its clients cannot find with nothing said
-		// at load time.
+		// The symlinks point at the service's one node in the file
+		// system, a Unix socket or a FIFO, so there has to be exactly
+		// one, as systemd's socket_find_symlink_target has it; systemd
+		// ignores them otherwise, which leaves a service its clients
+		// cannot find with nothing said at load time.
 		n := 0
 		for _, p := range desc.SocketPaths {
-			if !strings.Contains(p, ":") {
+			if service.SymlinkTarget(p) != "" {
 				n++
 			}
 		}
 		if n != 1 {
-			return fmt.Errorf("socket-symlinks needs exactly one Unix socket-listen to point to, not %d", n)
+			return fmt.Errorf("socket-symlinks needs exactly one Unix socket or FIFO socket-listen to point to, not %d", n)
 		}
 	}
 	if len(o.SetEnvironment) > 0 && (len(desc.SocketPaths) == 0 || desc.SocketAccept) {

@@ -120,9 +120,19 @@ func TestSocketSymlinksParse(t *testing.T) {
 		{name: "beside an inet listener", body: "socket-listen = /run/a.sock\nsocket-listen += tcp:127.0.0.1:0\n" +
 			"socket-symlinks = /run/x\n", want: []string{"/run/x"}},
 		{name: "no Unix socket", body: "socket-listen = tcp:127.0.0.1:0\nsocket-symlinks = /run/x\n",
-			err: "exactly one Unix socket-listen to point to, not 0"},
+			err: "exactly one Unix socket or FIFO socket-listen to point to, not 0"},
 		{name: "two Unix sockets", body: "socket-listen = /run/a.sock\nsocket-listen += /run/b.sock\nsocket-symlinks = /run/x\n",
 			err: "not 2"},
+		// systemd's rule (socket_find_symlink_target): exactly one node
+		// in the file system, a Unix socket of any kind or a FIFO.
+		{name: "a FIFO", body: "socket-listen = fifo:/run/initctl\nsocket-symlinks = /dev/initctl\n",
+			want: []string{"/dev/initctl"}},
+		{name: "a datagram socket", body: "socket-listen = unixgram:/run/g\nsocket-symlinks = /run/x\n",
+			want: []string{"/run/x"}},
+		{name: "a Unix socket and a FIFO", body: "socket-listen = /run/a.sock\nsocket-listen += fifo:/run/f\nsocket-symlinks = /run/x\n",
+			err: "not 2"},
+		{name: "an abstract socket is no node", body: "socket-listen = unix:@a\nsocket-symlinks = /run/x\n",
+			err: "not 0"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			svc, err := loadSockSvc(t, tc.body)
