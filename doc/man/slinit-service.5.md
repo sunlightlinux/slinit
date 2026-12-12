@@ -414,6 +414,15 @@ what tells you the oldest slinit your configuration will run on. See
     keeps the UID reserved (an unloaded service whose directory still cannot
     be closed keeps it reserved until slinit restarts).
 
+    A process that outlives the service still runs under its UID: one
+    that left the service's process group, or that **kill-mode** =
+    *process* spared. While the service's own cgroup (**cgroup** or
+    **slice** set) holds any process at the stop, the UID is likewise
+    not given back; it stays reserved for the service and returns to
+    the pool by itself once that cgroup is empty, also after the
+    service was unloaded. **kill-all-on-stop** or **kill-mode** =
+    *control-group* ends such processes with the service.
+
     At start, when a directory is owned by another UID (the service now
     runs under a different one), it is first closed (*root*:*root*,
     0700), then what in it is the service's (owned by the UID that
@@ -435,7 +444,11 @@ what tells you the oldest slinit your configuration will run on. See
     **configuration-directory** is the administrator's and is left
     alone. (since 4.15.0)
 
-    Not covered: after a power loss or an unclean shutdown the
+    Not covered: a service with no cgroup of its own (neither
+    **cgroup** nor **slice**) cannot be asked what it left running, so
+    a process of it that left the process group keeps a UID the pool
+    may give to another service. After a power
+    loss or an unclean shutdown the
     directories were never closed, and until their service starts again
     another dynamic service may be given the UID that owns them
     (systemd's */var/lib/private* covers this case; slinit does not);
