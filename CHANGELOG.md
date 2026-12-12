@@ -413,6 +413,13 @@ in full under Security or Fixed):
   /dev/kmsg are the message's dictionary, which `dev_printk()` attaches
   to it, not log text; slinit stored each as a kernel message of its
   own. They are now skipped.
+- **A service paused while still starting could not be stopped short of
+  `stop-timeout`.** `slinitctl pause` on a service waiting for its
+  readiness, then a stop (or its `start-timeout`): the start's
+  interrupt signal stayed pending in the stopped process, because only
+  the stop of a started service sent SIGCONT. The stop ran to the
+  `stop-timeout` SIGKILL, and with `stop-timeout = 0` never ended. The
+  process is now continued here too.
 - **A device, IP or bind filter replaced `slinitctl run`'s `--slice`,
   and put a user unit in `system.slice`.** A unit with `IPAddressDeny=`,
   `DeviceAllow=`, `SocketBindDeny=` and the like, and no `Slice=`, is

@@ -140,3 +140,57 @@ func TestPausedGroupAnswersStopKillModeMixed(t *testing.T) {
 	}
 	t.Logf("stopped in %v", time.Since(begin))
 }
+
+// startPausedStarting starts a service that never signals readiness and
+// pauses its process while the service is STARTING.
+func startPausedStarting(t *testing.T, set *ServiceSet, name string, startTimeout, stopTimeout time.Duration) *ProcessService {
+	t.Helper()
+	svc := NewProcessService(set, name)
+	svc.SetCommand([]string{"/bin/sleep", "30"})
+	svc.SetReadyNotification(-1, "NOTIFY_FD")
+	svc.SetStartTimeout(startTimeout)
+	svc.SetStopTimeout(stopTimeout)
+	set.AddService(svc)
+	set.StartService(svc)
+	deadline := time.Now().Add(2 * time.Second)
+	for svc.PID() == 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	pid := svc.PID()
+	if pid == 0 || svc.State() != StateStarting {
+		t.Fatalf("pid %d, state %v; want a process, STARTING", pid, svc.State())
+	}
+	t.Cleanup(func() {
+		_ = syscall.Kill(-pid, syscall.SIGKILL)
+		waitForState(t, svc, StateStopped, 2*time.Second)
+	})
+	if !set.PauseService(svc) {
+		t.Fatal("Pause() on a starting service returned false")
+	}
+	waitProcStopped(t, pid)
+	return svc
+}
+
+// A service paused while still STARTING and then stopped was sent the
+// start's interrupt and no SIGCONT, unlike a STARTED one: the signal
+// stayed pending in the stopped process, and the stop waited for the
+// stop-timeout's SIGKILL, or with stop-timeout = 0 for good.
+func TestPausedStartingServiceStops(t *testing.T) {
+	for _, stopTimeout := range []time.Duration{10 * time.Second, 0} {
+		set, _ := newTestSet()
+		svc := startPausedStarting(t, set, "paused-starting", time.Minute, stopTimeout)
+		set.StopService(svc)
+		if got := waitForState(t, svc, StateStopped, 3*time.Second); got != StateStopped {
+			t.Fatalf("stop-timeout %v: paused STARTING service not stopped within 3s: state %v", stopTimeout, got)
+		}
+	}
+}
+
+// The same when it is the start-timeout that gives the start up.
+func TestPausedStartingServiceTimesOut(t *testing.T) {
+	set, _ := newTestSet()
+	svc := startPausedStarting(t, set, "paused-start-timeout", 300*time.Millisecond, 10*time.Second)
+	if got := waitForState(t, svc, StateStopped, 3*time.Second); got != StateStopped {
+		t.Fatalf("paused service past its start-timeout not stopped within 3s (stop-timeout 10s): state %v", got)
+	}
+}

@@ -2955,6 +2955,9 @@ func (s *ProcessService) InterruptStart() bool {
 // its exit was taken for a failed start: a cancelled start was reported
 // as a failure, a timed-out one three times.
 func (s *ProcessService) stopInterruptedStart() {
+	// A process paused while starting takes the signal only once it is
+	// continued, as in any stop.
+	s.resumeForStop()
 	if s.stopTimeout > 0 {
 		s.armTimer(s.stopTimeout, timerStopTimeout)
 	} else {
