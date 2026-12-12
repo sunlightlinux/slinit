@@ -25,15 +25,49 @@ func TestTakeControlIsExclusive(t *testing.T) {
 	if err := takeControl("c1", ":1.ctl", false); err != nil {
 		t.Fatalf("first TakeControl: %v", err)
 	}
-	if err := takeControl("c1", ":1.ctl", false); err == nil {
-		t.Error("second TakeControl without force should fail")
+	if err := takeControl("c1", ":1.other", false); err == nil {
+		t.Errorf("a second controller without force was let in")
 	}
-	if err := takeControl("c1", ":1.ctl", true); err != nil {
+	if err := takeControl("c1", ":1.other", true); err != nil {
 		t.Errorf("TakeControl with force should displace the incumbent: %v", err)
+	}
+	if !isController("c1", ":1.other") || isController("c1", ":1.ctl") {
+		t.Error("the forced take did not hand control over")
 	}
 	// A different session is unaffected by c1's controller.
 	if err := takeControl("c2", ":1.ctl", false); err != nil {
 		t.Errorf("TakeControl on a second session: %v", err)
+	}
+}
+
+// The controller asking again, forced or not, is told yes and keeps
+// what it holds, as systemd's session_set_controller returns early for
+// it. It was refused DeviceIsTaken, and a forced repeat closed its own
+// devices: DRM master dropped and input revoked under a running
+// compositor.
+func TestTakeControlAgainByTheController(t *testing.T) {
+	resetDevices()
+	defer resetDevices()
+	if err := takeControl("c1", ":1.ctl", false); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.OpenFile("/dev/null", os.O_RDWR, 0)
+	if err != nil {
+		t.Skipf("cannot open /dev/null: %v", err)
+	}
+	devicesMu.Lock()
+	devices["c1"].files[devKey{1, 3}] = f
+	devicesMu.Unlock()
+	for _, force := range []bool{false, true} {
+		if err := takeControl("c1", ":1.ctl", force); err != nil {
+			t.Errorf("TakeControl(force=%v) by the controller: %v", force, err)
+		}
+	}
+	if _, err := f.Stat(); err != nil {
+		t.Error("the controller's own TakeControl closed its device")
+	}
+	if !isController("c1", ":1.ctl") {
+		t.Error("the controller lost control")
 	}
 }
 

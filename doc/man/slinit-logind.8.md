@@ -98,7 +98,10 @@ A session's controller — the compositor that called *TakeControl* —
 loses control when its connection leaves the bus, with every device it
 was handed, so the next compositor can take the session (since 4.0.1).
 Before, a compositor that died kept its session taken, and KWin, which
-restarts itself, was refused *DeviceIsTaken* every time after.
+restarts itself, was refused *DeviceIsTaken* every time after. The
+controller calling *TakeControl* again, forced or not, is answered
+success and keeps its devices, as in systemd; it was refused
+*DeviceIsTaken*, and a forced repeat closed its own devices under it.
 
 *TakeDevice* hands out only what systemd-logind does: character devices
 of the *drm* subsystem named *card\**, *input* named *event\** and
