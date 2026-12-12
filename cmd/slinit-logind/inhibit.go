@@ -54,6 +54,18 @@ const inhibitStringMax = 4096
 // variable for the tests.
 var fdSendGrace = 30 * time.Second
 
+// replyFDMax is how many reply descriptors may be waiting to be sent.
+// On a bus that reads there are a handful at most: a compositor starting
+// up takes a few dozen devices, one call after another, and each reply
+// is out before the next call is read. Behind a bus daemon that has
+// stopped reading, a controller calling TakeDevice then ReleaseDevice
+// over and over would add a descriptor and a goroutine waiting to write
+// each time, up to the descriptor limit, at which the daemon starts no
+// session. 256 is several times what a healthy system needs and a
+// quarter of the lowest limit the daemon runs under (1024). A variable
+// for the tests, whose descriptors no bus takes.
+var replyFDMax = 256
+
 // replyFD returns a descriptor for a method reply: a duplicate of f's,
 // closed once the reply carrying it has been written. godbus sends a
 // reply's descriptors by number after the method has returned, and
@@ -63,13 +75,30 @@ var fdSendGrace = 30 * time.Second
 // kernel could give that number to another file, which would then be
 // what the client receives. The duplicate belongs to the reply alone.
 // Call it while f cannot be closed under you.
+//
+// It fails with dbusservice.ErrTooManyUnsent when replyFDMax replies'
+// descriptors already wait on a bus that is not reading; the call is
+// then refused (replyFDError) and takes nothing.
 func replyFD(f *os.File) (dbus.UnixFD, error) {
 	fd, err := unix.FcntlInt(f.Fd(), unix.F_DUPFD_CLOEXEC, 0)
 	if err != nil {
 		return -1, err
 	}
-	dbusservice.CloseWhenSent(fd, fdSendGrace)
+	if err := dbusservice.CloseWhenSent(fd, fdSendGrace, replyFDMax); err != nil {
+		_ = unix.Close(fd)
+		return -1, err
+	}
 	return dbus.UnixFD(fd), nil
+}
+
+// replyFDError is the refusal for a replyFD that failed for the bound,
+// and nil for any other failure, which each caller answers as it did.
+func replyFDError(err error) *dbus.Error {
+	if errors.Is(err, dbusservice.ErrTooManyUnsent) {
+		return dbus.NewError("org.freedesktop.DBus.Error.LimitsExceeded",
+			[]any{err.Error()})
+	}
+	return nil
 }
 
 // inhibitDelayMax caps how long a sleep waits for delay locks to clear.

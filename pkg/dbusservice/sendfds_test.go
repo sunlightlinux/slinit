@@ -30,7 +30,7 @@ func (g *fdGiver) Give() (dbus.UnixFD, *dbus.Error) {
 	if err != nil {
 		return -1, dbus.MakeFailedError(err)
 	}
-	CloseWhenSent(fd, g.grace)
+	CloseWhenSent(fd, g.grace, 0)
 	g.gave <- fd
 	return dbus.UnixFD(fd), nil
 }
@@ -236,7 +236,7 @@ func TestUnsentDescriptorIsNulledThenClosed(t *testing.T) {
 	pw.Close()
 	const grace = 300 * time.Millisecond
 	start := time.Now()
-	CloseWhenSent(fd, grace)
+	CloseWhenSent(fd, grace, 0)
 	eventually(t, "the pipe to end", func() bool { return pipeEnded(pr) })
 	if d := time.Since(start); d < grace {
 		t.Errorf("the descriptor let go of its file after %v, before the grace of %v", d, grace)
@@ -263,7 +263,7 @@ func TestUnsentDescriptorIsNulledThenClosed(t *testing.T) {
 		t.Fatal(err)
 	}
 	pw2.Close()
-	CloseWhenSent(fd2, time.Minute)
+	CloseWhenSent(fd2, time.Minute, 0)
 	CloseUnsent(fd2)
 	if !pipeEnded(pr2) {
 		t.Error("CloseUnsent left the descriptor open")
@@ -394,4 +394,73 @@ func TestDevNullIsOpenedEarlyAndRetried(t *testing.T) {
 	if again := devNull(); again != fd || calls != before {
 		t.Errorf("devNull() = %d after %d, with %d more opens: want the one descriptor kept", again, fd, calls-before)
 	}
+}
+
+// nullDup is a descriptor of /dev/null for a test to hand over.
+func nullDup(t *testing.T) int {
+	t.Helper()
+	fd, err := unix.Open("/dev/null", unix.O_RDWR|unix.O_CLOEXEC, 0)
+	if err != nil {
+		t.Skipf("no /dev/null: %v", err)
+	}
+	return fd
+}
+
+// Descriptors waiting to be sent are bounded: behind a bus that does
+// not read, a caller that keeps calling would otherwise add one per
+// call up to the daemon's descriptor limit. The one a stalled reply
+// carries counts, and its place is free again once the reply is out.
+func TestUnsentDescriptorsAreBounded(t *testing.T) {
+	const limit = 8
+	_, peer, _, st, _ := stalledGive(t, time.Minute)
+	base := unsent.open.Load()
+	if base != 1 {
+		t.Fatalf("%d descriptors counted with one reply waiting, want 1", base)
+	}
+	var held []int
+	t.Cleanup(func() {
+		for _, fd := range held {
+			CloseUnsent(fd)
+		}
+	})
+	for i := 1; i < limit; i++ {
+		fd := nullDup(t)
+		if err := CloseWhenSent(fd, time.Minute, limit); err != nil {
+			unix.Close(fd)
+			t.Fatalf("descriptor %d of %d refused: %v", i+1, limit, err)
+		}
+		held = append(held, fd)
+	}
+	over := nullDup(t)
+	defer unix.Close(over)
+	if err := CloseWhenSent(over, time.Minute, limit); err != ErrTooManyUnsent {
+		t.Fatalf("descriptor %d: %v, want ErrTooManyUnsent", limit+1, err)
+	}
+	var null unix.Stat_t
+	if err := unix.Stat("/dev/null", &null); err != nil {
+		t.Fatal(err)
+	}
+	if !isFile(over, &null) {
+		t.Error("the refused descriptor was closed: it is the caller's")
+	}
+	CloseUnsent(over) // not registered: must leave it alone
+	if !isFile(over, &null) {
+		t.Error("CloseUnsent closed a descriptor that was refused")
+	}
+
+	// The stalled reply goes out: its place is free.
+	got := receiveFD(t, peer)
+	if !isFile(got, st) {
+		t.Error("the reply carried another file")
+	}
+	unix.Close(got)
+	eventually(t, "the sent reply's place to be free", func() bool {
+		return unsent.open.Load() == int64(limit)-1
+	})
+	again := nullDup(t)
+	if err := CloseWhenSent(again, time.Minute, limit); err != nil {
+		unix.Close(again)
+		t.Fatalf("after the reply was sent: %v", err)
+	}
+	held = append(held, again)
 }

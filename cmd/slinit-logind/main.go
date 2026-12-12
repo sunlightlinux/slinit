@@ -717,6 +717,9 @@ func (m *manager) Inhibit(sender dbus.Sender, msg dbus.Message, what, who, why, 
 	fd, ferr := replyFD(clientEnd)
 	_ = clientEnd.Close()
 	if ferr != nil {
+		if e := replyFDError(ferr); e != nil {
+			return -1, e
+		}
 		return -1, dbus.NewError("org.freedesktop.DBus.Error.Failed",
 			[]interface{}{ferr.Error()})
 	}

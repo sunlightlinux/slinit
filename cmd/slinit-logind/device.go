@@ -472,6 +472,9 @@ func takeDevice(id string, major, minor uint32) (dbus.UnixFD, bool, *dbus.Error)
 	fd, err := replyFD(f)
 	if err != nil {
 		dropAndClose(f)
+		if e := replyFDError(err); e != nil {
+			return 0, false, e
+		}
 		return 0, false, dbus.NewError("org.freedesktop.login1.Error.DeviceOpenFailed",
 			[]any{path + ": " + err.Error()})
 	}

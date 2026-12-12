@@ -1,6 +1,7 @@
 package dbusservice
 
 import (
+	"errors"
 	"reflect"
 	"sync"
 	"sync/atomic"
@@ -250,6 +251,7 @@ func (c *fdCloser) RetireSerial(serial uint32) {
 	delete(c.carried, serial)
 	c.mu.Unlock()
 	closeFDs(fds)
+	unsent.open.Add(-int64(len(fds)))
 }
 
 // unsent holds the CloseWhenSent descriptors no message has picked up
@@ -260,7 +262,11 @@ var unsent = unsentTable{m: map[int]*unsentFD{}}
 type unsentTable struct {
 	mu sync.Mutex
 	m  map[int]*unsentFD
-	n  atomic.Int64 // len(m), for outgoing to skip the walk when empty
+	// open counts the CloseWhenSent descriptors not closed yet, those
+	// here and those a message has picked up and still carries. It
+	// grows under mu only (CloseWhenSent's limit).
+	open atomic.Int64
+	n    atomic.Int64 // len(m), for outgoing to skip the walk when empty
 }
 
 type unsentFD struct {
@@ -303,6 +309,7 @@ func (t *unsentTable) expire(fd int, u *unsentFD, grace time.Duration) {
 	}
 	t.drop(fd)
 	_ = unix.Close(fd)
+	t.open.Add(-1)
 }
 
 // drop forgets fd; t.mu is held.
@@ -362,14 +369,33 @@ func devNull() int {
 // would carry whatever has the number by then, which takes a method
 // that has returned and whose reply godbus has still not begun to send
 // two graces later.
-func CloseWhenSent(fd int, grace time.Duration) {
+//
+// With limit above 0, at most that many descriptors wait at a time, in
+// the whole process, counted and admitted in one step: past it
+// ErrTooManyUnsent is returned and fd is left with the caller, to close
+// and to refuse the call with. A reply is written within microseconds
+// of its method returning, so they pile up only behind a bus daemon
+// that has stopped reading, and there a caller that goes on calling
+// would add a descriptor and a waiting goroutine each time, up to the
+// daemon's descriptor limit.
+func CloseWhenSent(fd int, grace time.Duration, limit int) error {
 	u := &unsentFD{}
 	unsent.mu.Lock()
 	defer unsent.mu.Unlock()
+	if unsent.m[fd] == nil {
+		if limit > 0 && unsent.open.Load() >= int64(limit) {
+			return ErrTooManyUnsent
+		}
+		unsent.open.Add(1)
+	}
 	unsent.m[fd] = u
 	unsent.n.Store(int64(len(unsent.m)))
 	u.timer = time.AfterFunc(grace, func() { unsent.expire(fd, u, grace) })
+	return nil
 }
+
+// ErrTooManyUnsent is CloseWhenSent's refusal at its limit.
+var ErrTooManyUnsent = errors.New("too many file descriptors are waiting to be sent on the bus")
 
 // CloseUnsent closes fd now if no message has picked it up, for a
 // method that fails after CloseWhenSent.
@@ -380,5 +406,6 @@ func CloseUnsent(fd int) {
 		u.timer.Stop()
 		unsent.drop(fd)
 		_ = unix.Close(fd)
+		unsent.open.Add(-1)
 	}
 }
