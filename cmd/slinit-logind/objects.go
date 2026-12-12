@@ -860,6 +860,15 @@ func (s *sessionObject) TakeDevice(sender dbus.Sender, major, minor uint32) (dbu
 		s.m.dbgf("session %s: TakeDevice %d:%d from %s refused: session has no seat", s.id, major, minor, sender)
 		return -1, false, errAccessDenied("Session has no seat, it cannot take devices")
 	}
+	// And the device's seat has to be that one, as in systemd
+	// (session_device_verify, EPERM): udev's ID_SEAT for the node,
+	// seat0 when it names none, which is what decides the node's ACL
+	// too (uaccess.go). A session on another seat would otherwise take
+	// this seat's keyboard, and one without a VT is never paused.
+	if seat := readDeviceDB(fmt.Sprintf("c%d:%d", major, minor)).seat; seat != rec.SeatID {
+		s.m.dbgf("session %s: TakeDevice %d:%d from %s refused: the device is %s's, the session on %s", s.id, major, minor, sender, seat, rec.SeatID)
+		return -1, false, errAccessDenied("Device belongs to %s, not to the session's seat %s", seat, rec.SeatID)
+	}
 	fd, inactive, derr := takeDevice(s.id, major, minor)
 	s.m.dbgf("session %s: TakeDevice %d:%d from %s: %v", s.id, major, minor, sender, errText(derr))
 	return fd, inactive, derr

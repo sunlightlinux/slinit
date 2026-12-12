@@ -286,7 +286,9 @@ success and keeps its devices, as in systemd; it was refused
 of the *drm* subsystem named *card\**, *input* named *event\** and
 *hidraw*, and only to a session with a seat (since 4.0.3). Any other
 device is refused with *System.Error.ENODEV* (*NoSuchDevice* before
-4.15.0), and a seatless session with *AccessDenied*. Before, any character or block device resolved, so a
+4.15.0), and a seatless session with *AccessDenied*, as is a session
+on another seat than the device's (udev's *ID_SEAT*, *seat0* when
+unset). Before, any character or block device resolved, so a
 session's owner could be handed */dev/mem* or a disk open read/write.
 A device the session already holds is refused with *DeviceIsTaken*, as
 systemd refuses it: *ReleaseDevice* is not counted, so a caller that

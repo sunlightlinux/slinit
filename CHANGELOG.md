@@ -280,6 +280,14 @@ verified with `git tag -v`.
   (`EVIOCREVOKE`, `HIDIOCREVOKE`), as systemd does; a DRM node loses
   master, as before.
 
+- **slinit-logind: `TakeDevice` hands a device only to a session on the
+  device's seat.** A session with any seat could take any input, hidraw
+  or DRM card node. A session placed on another seat than the device's
+  (udev's `ID_SEAT`, *seat0* when unset) is now refused *AccessDenied*,
+  as systemd refuses it: on a machine with a second seat, that seat's
+  compositor could take the first seat's keyboard, and with no VT of
+  its own was never paused out of it.
+
 ## [4.17.0] — 2026-12-10
 
 **JSON for a user, and no PIDs from `/status` for anyone else.** A
