@@ -226,6 +226,12 @@ verified with `git tag -v`.
   this tool's `--remove` pass do; the mount point and the directories
   above it stay. `--remove` and `--clean` were not affected.
 
+- **slinit-checkpath: `-D` emptied file systems mounted below the
+  directory.** The truncation went through Go's `RemoveAll`, which goes
+  into a mount point below the path. It now stops there, as
+  slinit-tmpfiles' R and D do; the mount point and the directories
+  above it stay, and the run reports them as not empty.
+
 ### Fixed
 
 - **The converter's notes on `StandardOutput=`/`StandardError=` set to
