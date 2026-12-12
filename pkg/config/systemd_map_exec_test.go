@@ -276,7 +276,17 @@ func TestSystemdStdio(t *testing.T) {
 			lines: map[string][]string{"logfile": nil}},
 		{name: "relative file", body: "StandardOutput=append:log\n",
 			lines: map[string][]string{"logfile": nil}, warn: []string{"WARN", "not an absolute path"}},
-		{name: "kmsg", body: "StandardOutput=kmsg\n", warn: []string{"NOTE", "StandardOutput=kmsg", "no slinit equivalent"}},
+		// A process service's output goes to the journal whatever
+		// systemd's other destination is; the note says what is lost.
+		{name: "kmsg", body: "StandardOutput=kmsg\n", lines: map[string][]string{"log-type": {"journal"}},
+			warn: []string{"NOTE", "StandardOutput=kmsg", "to the journal", "kernel log"}},
+		{name: "journal+console", body: "StandardOutput=journal+console\n", lines: map[string][]string{"log-type": {"journal"}},
+			warn: []string{"NOTE", "StandardOutput=journal+console", "to the journal", "not also to the console"}},
+		{name: "journal+console stderr", body: "StandardError=journal+console\n", lines: map[string][]string{"log-type": {"journal"}},
+			warn: []string{"NOTE", "StandardError=journal+console", "to the journal", "not also to the console"}},
+		// A oneshot has no log-type = journal: its output is not kept.
+		{name: "kmsg for a oneshot", body: "Type=oneshot\nStandardOutput=kmsg\n", lines: map[string][]string{"log-type": nil},
+			warn: []string{"NOTE", "StandardOutput=kmsg", "no slinit equivalent"}},
 		{name: "stderr file for a oneshot", body: "Type=oneshot\nStandardError=append:/e\n",
 			warn: []string{"WARN", "type = process only"}},
 		{name: "stdin from a file", body: "StandardInput=file:/etc/hostname\n",

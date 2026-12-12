@@ -181,6 +181,18 @@ func TestSystemdRequiresMountsFor(t *testing.T) {
 	if strings.Join(got, "|") != "/var/lib/foo|/srv/x" {
 		t.Errorf("assert-mounts-for %q", got)
 	}
+	// A line whose every path is left out says so, and nothing about an
+	// assert-mounts-for it did not write.
+	p = writeUnit(t, t.TempDir(), "lc.service", "[Unit]\nRequiresMountsFor=relative/x\n[Service]\nExecStart=/usr/bin/lc\n")
+	_, warns, err := ConvertSystemdUnit(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range warns {
+		if strings.Contains(w.Msg, "→ assert-mounts-for") {
+			t.Errorf("noted an assert-mounts-for that was not written: %v", w)
+		}
+	}
 	p = writeUnit(t, t.TempDir(), "lc.service", "[Unit]\nRequiresMountsFor=/a\nRequiresMountsFor=\n[Service]\nExecStart=/usr/bin/lc\n")
 	desc, _ = SystemdUnitToServiceDescription(p, "lc")
 	if len(desc.Predicates) != 0 {

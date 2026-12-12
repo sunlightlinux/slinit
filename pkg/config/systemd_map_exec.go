@@ -696,11 +696,23 @@ func exOutputFile(cfg *SystemdConfig, key, v string) (path, diff string, warns [
 
 // exOutputGap answers the output types slinit has no destination for.
 // journal, the default, and inherit say nothing: the service's output
-// goes where any converted unit's goes.
-func exOutputGap(key, val, v string) ([]SystemdWarning, bool) {
+// goes where any converted unit's goes. toJournal says the output goes
+// to the journal (log-type = journal, a process service's default):
+// then the note says what of systemd's destination is lost, not that
+// the output is.
+func exOutputGap(key, val, v string, toJournal bool) ([]SystemdWarning, bool) {
 	switch {
 	case v == "journal" || v == "syslog" || v == "inherit":
 		return nil, true
+	case toJournal && (v == "journal+console" || v == "syslog+console"):
+		return []SystemdWarning{exNote(key, val, "goes to the journal (log-type = journal), but not also to the console")}, true
+	case toJournal && (v == "kmsg" || v == "kmsg+console"):
+		what := "the kernel log"
+		if v == "kmsg+console" {
+			what += " or the console"
+		}
+		return []SystemdWarning{exNote(key, val, "goes to the journal (log-type = journal): slinit does not write a "+
+			"service's output to "+what)}, true
 	case v == "kmsg" || v == "journal+console" || v == "kmsg+console" || v == "syslog+console":
 		return []SystemdWarning{exNote(key, val, "has no slinit equivalent: slinit sends a service's output to a logfile "+
 			"(StandardOutput=append:) or discards it")}, true
@@ -721,7 +733,7 @@ func exOutputStream(cfg *SystemdConfig, key, val string) (exStream, []SystemdWar
 	if isFile {
 		return exStream{set: true, kind: "file", path: p, diff: diff, raw: v}, warns, true
 	}
-	if _, isGap := exOutputGap(key, val, v); !isGap && v != "null" && v != "tty" {
+	if _, isGap := exOutputGap(key, val, v, false); !isGap && v != "null" && v != "tty" {
 		return exStream{}, []SystemdWarning{exIgnored(key, val, fmt.Errorf("%q is not a standard output type", v))}, false
 	}
 	return exStream{set: true, kind: v, raw: v}, nil, true
@@ -852,7 +864,10 @@ func exFinishStdio(cfg *SystemdConfig, st *exState) []SystemdWarning {
 		if out.kind == "socket" && cfg.acceptTmpl {
 			break // the connection, as socket-accept gives it
 		}
-		gap, _ := exOutputGap("StandardOutput", out.raw, out.kind)
+		// defaultToJournal gives a process service log-type = journal
+		// unless a tty takes its output.
+		toJournal := cfg.svcType == "process" && !in.isTTY() && errS.kind != "tty"
+		gap, _ := exOutputGap("StandardOutput", out.raw, out.kind, toJournal)
 		warns = append(warns, gap...)
 	}
 
@@ -879,7 +894,11 @@ func exFinishStdio(cfg *SystemdConfig, st *exState) []SystemdWarning {
 			}
 		case "tty":
 		default:
-			gap, _ := exOutputGap("StandardError", errS.raw, errS.kind)
+			// stderr goes with stdout, to the journal unless that is a
+			// logfile or a tty.
+			toJournal := cfg.svcType == "process" && !withLog && !in.isTTY() && out.kind != "tty" &&
+				out.kind != "null"
+			gap, _ := exOutputGap("StandardError", errS.raw, errS.kind, toJournal)
 			warns = append(warns, gap...)
 			if withLog {
 				warns = append(warns, exNote("StandardError", errS.raw, "slinit writes stderr to the logfile with stdout"))

@@ -196,16 +196,21 @@ func mapRequiresMountsFor(cfg *SystemdConfig, key, val string) []SystemdWarning 
 		return nil
 	}
 	var warns []SystemdWarning
+	kept := false
 	for _, w := range strings.Fields(v) {
 		p, ok, w2 := systemdPath(key, w, false)
 		warns = append(warns, w2...)
 		if !ok {
 			continue
 		}
+		kept = true
 		c := condDir{"assert-mounts-for", strings.ReplaceAll(p, "$", "$$")}
 		if !slices.Contains(cfg.conditions, c) {
 			cfg.conditions = append(cfg.conditions, c)
 		}
+	}
+	if !kept {
+		return warns // each path left out says why
 	}
 	return append(warns, SystemdWarning{"NOTE", key + "=" + v + " → assert-mounts-for: slinit mounts nothing for a " +
 		"service, so the start fails if a mount point /etc/fstab names on the way is not mounted by then"})
