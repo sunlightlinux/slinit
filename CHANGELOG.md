@@ -329,6 +329,11 @@ in full under Security or Fixed):
 
 ### Fixed
 
+- **Every kernel message about a device was followed in the journal by
+  entries such as `SUBSYSTEM=usb` and `DEVICE=c189:1`.** Those lines of
+  /dev/kmsg are the message's dictionary, which `dev_printk()` attaches
+  to it, not log text; slinit stored each as a kernel message of its
+  own. They are now skipped.
 - **The converter's notes on `StandardOutput=`/`StandardError=` set to
   `journal+console`, `syslog+console`, `kmsg` or `kmsg+console` said the
   output had no slinit destination,** though a process service's output

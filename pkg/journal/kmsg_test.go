@@ -48,20 +48,6 @@ func TestParseKmsgLine(t *testing.T) {
 			wantTr:  TransportKernel,
 		},
 		{
-			name:    "continuation line (starts with space)",
-			in:      " continuation payload",
-			wantMsg: "continuation payload",
-			wantPri: PriorityInfo,
-			wantTr:  TransportKernel,
-		},
-		{
-			name:    "continuation line (starts with tab)",
-			in:      "\tanother continuation",
-			wantMsg: "another continuation",
-			wantPri: PriorityInfo,
-			wantTr:  TransportKernel,
-		},
-		{
 			name:    "empty message OK",
 			in:      "6,1,1,-;",
 			wantMsg: "",
@@ -72,6 +58,8 @@ func TestParseKmsgLine(t *testing.T) {
 		{name: "no semicolon", in: "6,1,1,-no-body", wantNil: true},
 		{name: "empty line", in: "", wantNil: true},
 		{name: "too few header fields", in: "6,1;msg", wantNil: true},
+		{name: "dictionary line", in: " SUBSYSTEM=usb", wantNil: true},
+		{name: "dictionary line (tab)", in: "\tDEVICE=c189:1", wantNil: true},
 		{name: "non-numeric priority", in: "abc,1,1,-;msg", wantNil: true},
 	}
 
@@ -214,5 +202,51 @@ func TestKmsgReadErrorEPIPEIsRetried(t *testing.T) {
 		if kmsgRetryable(&os.PathError{Op: "read", Path: KmsgPath, Err: e}) {
 			t.Errorf("kmsgRetryable(%v) = true; Run would spin on it", e)
 		}
+	}
+}
+
+// A record of /dev/kmsg may be followed by its dictionary: lines that
+// start with a space and hold KEY=VALUE pairs (SUBSYSTEM=, DEVICE=),
+// which the kernel attaches to every dev_printk() message. They are not
+// message text (newlines in a message are escaped as \x0a, so a record
+// never continues on a second line); each became a kernel journal entry
+// of its own, "SUBSYSTEM=usb" and "DEVICE=c189:1" after every device
+// message.
+func TestKmsgReaderDictionaryIsNotAnEntry(t *testing.T) {
+	InitIDs("testhost")
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	buf := NewEventBuffer(16)
+	kr := &KmsgReader{
+		emitter: NewEmitter(buf, "/dev/null-nope"),
+		file:    r,
+		stop:    make(chan struct{}),
+		done:    make(chan struct{}),
+	}
+	go kr.Run(context.Background())
+	defer kr.Stop()
+	if _, err := io.WriteString(w,
+		"6,1001,5000000,-;usb 1-1: new high-speed USB device number 2\n"+
+			" SUBSYSTEM=usb\n"+
+			" DEVICE=c189:1\n"+
+			"6,1002,5000100,-;next message\n"); err != nil {
+		t.Fatal(err)
+	}
+	w.Close()
+	deadline := time.Now().Add(2 * time.Second)
+	for buf.Len() < 2 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	time.Sleep(50 * time.Millisecond) // anything else that was coming
+	evs, _ := buf.Snapshot()
+	var msgs []string
+	for _, e := range evs {
+		msgs = append(msgs, e.Msg)
+	}
+	want := []string{"usb 1-1: new high-speed USB device number 2", "next message"}
+	if len(msgs) != len(want) || msgs[0] != want[0] || msgs[1] != want[1] {
+		t.Fatalf("entries = %q, want %q", msgs, want)
 	}
 }

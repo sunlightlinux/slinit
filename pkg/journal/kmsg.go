@@ -28,7 +28,7 @@ const KmsgPath = "/dev/kmsg"
 // Line format per kernel documentation (Documentation/ABI/testing/dev-kmsg):
 //
 //	PRIORITY,SEQNUM,MICROSECONDS,FLAG[,KEY=VALUE...];MESSAGE
-//	 CONTINUATION LINE (starts with space)
+//	 KEY=VALUE (the record's dictionary; each line starts with a space)
 //
 // Where:
 //   - PRIORITY is the combined facility + severity (facility 0 = kern,
@@ -36,9 +36,9 @@ const KmsgPath = "/dev/kmsg"
 //   - SEQNUM is monotonic message index
 //   - MICROSECONDS is monotonic time since boot × 1000
 //   - FLAG is 'c' for a message continued to next line, '-' otherwise
-//   - The optional KEY=VALUE pairs (rare; e.g. SUBSYSTEM= / DEVICE=)
-//     are ignored for now — slinit-journalctl users rarely filter on
-//     these. Room to extend in v2.x.
+//   - The dictionary lines after the record (SUBSYSTEM= / DEVICE=, which
+//     dev_printk() attaches to every device message) are skipped; they
+//     are not message text.
 //   - MESSAGE is the free-form log text.
 type KmsgReader struct {
 	emitter *Emitter
@@ -189,20 +189,20 @@ func (r *KmsgReader) Stop() {
 	<-r.done
 }
 
-// parseKmsgLine turns one raw /dev/kmsg line into an Event. Continuation
-// lines (starting with space or tab) are treated as their own entries
-// for now — a follow-up can merge them with the previous entry's Msg
-// once we track scanner state across calls. Returns nil for lines
-// that fail to parse (silently dropped rather than emitting garbage).
+// parseKmsgLine turns one raw /dev/kmsg line into an Event. Returns nil
+// for lines that fail to parse (silently dropped rather than emitting
+// garbage) and for the dictionary lines that follow a record.
+//
+// A line that starts with a space is one KEY=VALUE pair of the record
+// before it (Documentation/ABI/testing/dev-kmsg). A record never goes on
+// over a second line: the kernel escapes a newline in a message as
+// \x0a. These lines used to become kernel entries of their own, so every
+// device message was followed by "SUBSYSTEM=usb" and "DEVICE=c189:1"
+// entries; systemd-journald stores them as fields of the record instead
+// (_KERNEL_SUBSYSTEM=, _KERNEL_DEVICE=).
 func parseKmsgLine(line string) *Event {
-	// Continuation lines start with whitespace — no header to parse.
 	if len(line) > 0 && (line[0] == ' ' || line[0] == '\t') {
-		return &Event{
-			Msg:       strings.TrimSpace(line),
-			Prio:      PriorityInfo,
-			Transport: TransportKernel,
-			Unit:      "kernel",
-		}
+		return nil
 	}
 
 	// Split header/message on the first ';'.
