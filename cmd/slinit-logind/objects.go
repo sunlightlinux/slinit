@@ -916,8 +916,18 @@ func (s *seatObject) Terminate(sender dbus.Sender) *dbus.Error {
 	return nil
 }
 func (s *seatObject) SwitchTo(sender dbus.Sender, vtnr uint32) *dbus.Error {
+	// systemd's method_switch_to refuses VT 0 before asking about the
+	// caller, and seat_switch_to one past the kernel's 63 with EINVAL,
+	// which is InvalidArgs on the bus.
+	invalid := dbus.NewError("org.freedesktop.DBus.Error.InvalidArgs", []any{"Invalid virtual terminal"})
+	if vtnr == 0 {
+		return invalid
+	}
 	if err := s.m.mayChvt(sender, s.id, "SwitchTo"); err != nil {
 		return err
+	}
+	if vtnr >= 64 {
+		return invalid
 	}
 	if err := activateVT(vtnr); err != nil {
 		return dbus.NewError("org.freedesktop.DBus.Error.Failed",

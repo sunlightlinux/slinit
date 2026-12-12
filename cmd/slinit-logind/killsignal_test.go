@@ -39,3 +39,20 @@ func TestKillRefusesInvalidSignals(t *testing.T) {
 		t.Errorf("KillUser(64): %v", err)
 	}
 }
+
+// Seat.SwitchTo refuses a VT that cannot exist with InvalidArgs, as
+// systemd's method_switch_to (0, before the caller is checked) and
+// seat_switch_to (64 and up): they went to VT_ACTIVATE and came back
+// Failed with the kernel's ENXIO. Neither reaches /dev/tty0.
+func TestSwitchToRefusesNoSuchVT(t *testing.T) {
+	m := usersBus(t)
+	seat := &seatObject{m: m, id: "seat0"}
+	for _, c := range []struct {
+		sender dbus.Sender
+		vt     uint32
+	}{{root, 0}, {bob, 0}, {root, 64}, {root, 1 << 31}} {
+		if err := seat.SwitchTo(c.sender, c.vt); err == nil || err.Name != "org.freedesktop.DBus.Error.InvalidArgs" {
+			t.Errorf("SwitchTo(%d) from %s: %v, want InvalidArgs", c.vt, c.sender, err)
+		}
+	}
+}

@@ -1476,7 +1476,10 @@ Root, the user of the seat's active local session, or whom polkit allows (since 
     polkitd as *org.freedesktop.login1.chvt*; without an answer the
     switch is refused. *SwitchToNext* and *SwitchToPrevious* step to the
     seat's next or previous session by VT number, wrapping round (since
-    4.6.0; they did nothing before).
+    4.6.0; they did nothing before). *SwitchTo* refuses VT 0, before
+    the caller is checked, and VT 64 and up with *InvalidArgs*
+    ("Invalid virtual terminal"), as systemd does; they came back
+    *Failed* with the kernel's error before.
 
 Anyone
 :   Every query.

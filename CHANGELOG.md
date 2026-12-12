@@ -79,6 +79,11 @@ verified with `git tag -v`.
   the error's body — a number where D-Bus expects the message, so a
   client printed none; they carry systemd's messages now ("No session
   'c9' known", "PID N does not belong to any known session", ...).
+- **slinit-logind: Seat.SwitchTo to a VT that cannot exist.** VT 0
+  and VT 64 and up went to the kernel and came back
+  `org.freedesktop.DBus.Error.Failed`; they are now refused with
+  *InvalidArgs* ("Invalid virtual terminal") as systemd refuses them,
+  VT 0 before the caller is checked.
 
 ## [4.17.0] — 2026-12-10
 
