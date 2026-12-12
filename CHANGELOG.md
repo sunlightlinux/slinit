@@ -462,6 +462,17 @@ verified with `git tag -v`.
   terminal is now refused with `System.Error.ENOTTY`, systemd's answer,
   where it was *InvalidArgs*.
 
+- **slinit-sysusers: a single-quoted GECOS split the line.** Only
+  double quotes were understood, so `u avahi 70 'Avahi mDNS/DNS-SD
+  Stack' /var/run/avahi-daemon` took `'Avahi` for the GECOS and
+  `mDNS/DNS-SD` for the home directory, and useradd refused the
+  account. Four stock packages (avahi, dbus-broker, mariadb,
+  NetworkManager-openconnect) quote theirs that way; none of those
+  accounts was created. Lines are now split as systemd-sysusers splits
+  them: single or double quotes, a backslash taking the next character
+  literally; an unterminated quote or a trailing backslash is an error
+  for the line.
+
 ## [4.17.0] — 2026-12-10
 
 **JSON for a user, and no PIDs from `/status` for anyone else.** A

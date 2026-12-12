@@ -399,7 +399,10 @@ func parseFile(path string) ([]entry, error) {
 }
 
 func parseLine(line string) (entry, error) {
-	fields := splitFields(line)
+	fields, err := splitFields(line)
+	if err != nil {
+		return entry{}, err
+	}
 	if len(fields) < 2 {
 		return entry{}, fmt.Errorf("need at least Type and Name, got %q", line)
 	}
@@ -451,27 +454,59 @@ func parseLine(line string) (entry, error) {
 	return e, nil
 }
 
-func splitFields(line string) []string {
+// splitFields splits a line into columns as systemd-sysusers does, with
+// extract_many_words(EXTRACT_UNQUOTE): words are separated by
+// whitespace, single or double quotes keep whitespace in one (a pair of quotes
+// alone is an empty word), and a backslash takes the next character
+// literally, inside quotes too. An unterminated quote or a trailing
+// backslash is an error, as there.
+func splitFields(line string) ([]string, error) {
 	var out []string
 	var buf strings.Builder
-	inQuote := false
+	inWord, backslash := false, false
+	var quote rune
 	for _, r := range line {
 		switch {
-		case r == '"':
-			inQuote = !inQuote
-		case (r == ' ' || r == '\t') && !inQuote:
-			if buf.Len() > 0 {
+		case backslash:
+			buf.WriteRune(r)
+			backslash = false
+		case quote != 0:
+			switch r {
+			case quote:
+				quote = 0
+			case '\\':
+				backslash = true
+			default:
+				buf.WriteRune(r)
+			}
+		case r == ' ' || r == '\t' || r == '\n' || r == '\r':
+			if inWord {
 				out = append(out, buf.String())
 				buf.Reset()
+				inWord = false
 			}
 		default:
-			buf.WriteRune(r)
+			inWord = true
+			switch r {
+			case '\'', '"':
+				quote = r
+			case '\\':
+				backslash = true
+			default:
+				buf.WriteRune(r)
+			}
 		}
 	}
-	if buf.Len() > 0 {
+	if quote != 0 {
+		return nil, fmt.Errorf("unterminated quote")
+	}
+	if backslash {
+		return nil, fmt.Errorf("trailing backslash")
+	}
+	if inWord {
 		out = append(out, buf.String())
 	}
-	return out
+	return out, nil
 }
 
 // idFromPath is the ID a path names, or "" to allocate one. As
@@ -582,7 +617,7 @@ func userAddArgs(e entry, groupExists func(string) bool) []string {
 		args = append(args, "--gid", e.name)
 	}
 	if e.gecos != "" {
-		args = append(args, "--comment", strings.Trim(e.gecos, `"`))
+		args = append(args, "--comment", e.gecos)
 	}
 	if e.home != "" {
 		args = append(args, "--home-dir", e.home)

@@ -85,7 +85,9 @@ Directives:
 Any other type is an error for that line.
 
 Comments start with **#**. Fields containing whitespace go in
-double quotes. Missing fields at end-of-line are treated as **-**
+single or double quotes, and a backslash takes the next character
+literally, as with **systemd-sysusers** (single quotes since 4.18.0).
+Missing fields at end-of-line are treated as **-**
 (default).
 
 # OPTIONS

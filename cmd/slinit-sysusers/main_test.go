@@ -514,3 +514,36 @@ func TestReplaceConf(t *testing.T) {
 		t.Errorf("the /etc override lost to the replacement: %v", got)
 	}
 }
+
+// TestParseLineQuotes: systemd-sysusers splits a line as
+// extract_many_words(EXTRACT_UNQUOTE) does — single quotes as well as
+// double, and a backslash taking the next character literally. Four
+// packages on a stock system (avahi, dbus-broker, mariadb,
+// NetworkManager-openconnect) single-quote the GECOS; each word of it
+// became a column, useradd refused "invalid home directory" and the
+// account was never created.
+func TestParseLineQuotes(t *testing.T) {
+	for _, tc := range []struct{ in, gecos, home, shell string }{
+		{`u avahi 70 'Avahi mDNS/DNS-SD Stack' /var/run/avahi-daemon -`, "Avahi mDNS/DNS-SD Stack", "/var/run/avahi-daemon", ""},
+		{`u dbus 81 'System Message Bus' - -`, "System Message Bus", "", ""},
+		{`u x - "it's \"quoted\"" /h /s`, `it's "quoted"`, "/h", "/s"},
+		{`u x - 'say "hi"' /h`, `say "hi"`, "/h", ""},
+		{`u x - two\ words /h`, "two words", "/h", ""},
+		{`u x - a"b c"d /h`, "ab cd", "/h", ""},
+	} {
+		e, err := parseLine(tc.in)
+		if err != nil {
+			t.Errorf("parse %q: %v", tc.in, err)
+			continue
+		}
+		if e.gecos != tc.gecos || e.home != tc.home || e.shell != tc.shell {
+			t.Errorf("parse %q: got gecos=%q home=%q shell=%q, want %q %q %q",
+				tc.in, e.gecos, e.home, e.shell, tc.gecos, tc.home, tc.shell)
+		}
+	}
+	for _, bad := range []string{`u x - "unterminated`, `u x - 'open /h`, `u x - trailing\`} {
+		if _, err := parseLine(bad); err == nil {
+			t.Errorf("parse %q: accepted, want an error as systemd-sysusers gives", bad)
+		}
+	}
+}
