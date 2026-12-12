@@ -1392,7 +1392,7 @@ func (s *ProcessService) fireHealthCheckStop(pid int) {
 
 	s.stopReason = ReasonTerminated
 	s.forceStop = true
-	s.markFailedBySlinit()
+	s.markFailedBySlinitAs("health-check")
 
 	withRestart := false
 	switch s.autoRestartThisRun() {
@@ -2732,7 +2732,8 @@ func (s *ProcessService) execStopCommand() bool {
 		// systemd's ExecStop= gets the result so far; the main process
 		// is still running, so not how it ended.
 		Env: append(slices.Clip(s.hookEnv()),
-			serviceResultEnv(s.failedBySlinitResult, s.failedBySlinit, nil, s.successExit)...),
+			serviceResultEnv(s.failedBySlinitResult, s.failedBySlinit, nil, s.successExit,
+				s.failureConditions.Primary)...),
 		RunAsUID:          s.effectiveRunAsUID(),
 		RunAsGID:          s.effectiveRunAsGID(),
 		SupplementaryGIDs: s.supplementaryGIDs,
@@ -4755,7 +4756,8 @@ func (s *ProcessService) prepareFinishCommand(parent context.Context, exit proce
 	// systemd's ExecStopPost= gets the result and how the main process
 	// ended; the variables go last, so they win over the service's own.
 	cmd.Env = append(slices.Clip(s.hookCmdEnv()),
-		serviceResultEnv(s.failedBySlinitResult, s.failedBySlinit, &exit, s.successExit)...)
+		serviceResultEnv(s.failedBySlinitResult, s.failedBySlinit, &exit, s.successExit,
+			s.failureConditions.Primary)...)
 	if !s.privHooks.Finish {
 		s.applyRunAs(cmd)
 	}

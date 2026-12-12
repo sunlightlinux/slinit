@@ -2254,8 +2254,11 @@ func (sr *ServiceRecord) markFailedBySlinit() { sr.failedBySlinit = true }
 // on-demand launch. The service never leaves STARTED there, so
 // initiateStart, which clears it for a start, does not run, and the
 // verdict on a run slinit killed would be applied to every run after
-// it. Caller holds queueMu.
-func (sr *ServiceRecord) newRunInPlace() { sr.failedBySlinit = false }
+// it, its word ($SERVICE_RESULT) with it. Caller holds queueMu.
+func (sr *ServiceRecord) newRunInPlace() {
+	sr.failedBySlinit = false
+	sr.failedBySlinitResult = ""
+}
 
 // markFailedBySlinitAs is markFailedBySlinit with systemd's word for the
 // result, kept unless the run already has one. Caller holds queueMu.

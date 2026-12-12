@@ -31,12 +31,17 @@ const (
 // else it comes from the exit as systemd's service_sigchld_event has it:
 // success for a clean exit (exit code 0, a status success-exit-status
 // lists, or one of a daemon's clean signals, HUP, INT, TERM and PIPE),
-// exit-code, signal or core-dump otherwise. A run slinit failed for a
-// reason systemd has no word for is never success. EXIT_CODE is exited,
+// exit-code, signal or core-dump otherwise. primary is the service's
+// failure-conditions, the reading slinit itself gives the end: with
+// none (a converted ExecStart=-) no end is a failure, and the result is
+// success, as systemd's EXEC_COMMAND_IGNORE_FAILURE makes it; with
+// process-stops every end is, exit 0 too, and the result is never
+// success. A run slinit failed is never success either. EXIT_CODE is exited,
 // killed or dumped and EXIT_STATUS the code or the signal's name
 // without SIG, set only when the main process ended with a status, as
 // systemd sets them only once it has one.
-func serviceResultEnv(verdict string, failed bool, exit *process.ChildExit, success SuccessExitStatus) []string {
+func serviceResultEnv(verdict string, failed bool, exit *process.ChildExit, success SuccessExitStatus,
+	primary FailurePrimary) []string {
 	var code, status string
 	if exit != nil && exit.ExecErr == nil && !exit.Vanished {
 		switch ws := exit.Status; {
@@ -51,24 +56,31 @@ func serviceResultEnv(verdict string, failed bool, exit *process.ChildExit, succ
 	}
 	result := verdict
 	if result == "" {
-		var clean bool
+		clean := code == ""
 		if code != "" {
 			es := ExitStatus{WaitStatus: exit.Status, HasStatus: true}
-			clean = success.Clean(es) || (code == "killed" && slices.Contains(
-				[]syscall.Signal{syscall.SIGHUP, syscall.SIGINT, syscall.SIGTERM, syscall.SIGPIPE}, es.Signal()))
+			switch primary {
+			case FailNever:
+				clean = true
+			case FailOnProcessStop:
+				clean = false
+			default:
+				clean = success.Clean(es) || (code == "killed" && slices.Contains(
+					[]syscall.Signal{syscall.SIGHUP, syscall.SIGINT, syscall.SIGTERM, syscall.SIGPIPE}, es.Signal()))
+			}
 		}
 		switch {
-		case code == "" && !failed, clean && !failed:
+		case clean && !failed:
 			result = "success"
 		case code == "killed":
 			result = "signal"
 		case code == "dumped":
 			result = "core-dump"
-		case code == "exited" && status != "0":
-			result = "exit-code"
 		default:
-			// Failed with no status that says how (or exit 0).
-			result = "protocol"
+			// An exit, or a run failed with no status that says how:
+			// systemd's word for a main process that failed to run is
+			// exit-code too.
+			result = "exit-code"
 		}
 	}
 	env := []string{"SERVICE_RESULT=" + result}

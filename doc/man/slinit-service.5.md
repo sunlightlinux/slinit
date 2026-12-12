@@ -284,10 +284,25 @@ what tells you the oldest slinit your configuration will run on. See
     *core-dump* by how the process ended (a clean exit is exit code 0,
     a status **success-exit-status** lists, or **SIGHUP**, **SIGINT**,
     **SIGTERM** or **SIGPIPE**, systemd's clean signals for a daemon),
-    or slinit's own verdict on the run: *timeout* (a start, stop or
-    stop-command timeout, **runtime-max-sec**), *watchdog*, *oom-kill*
-    (the **managed-oom** monitor), or *protocol* for another verdict
-    (a health check) when the exit says nothing worse. **EXIT_CODE**
+    read through **failure-conditions**: with *none* (what the converter
+    writes for *ExecStart=-*) every end is *success*, as systemd's "-"
+    makes it, and with *process-stops* none is. Or it is slinit's own
+    verdict on the run, which comes first:
+
+    *timeout*
+    :   a start, stop or stop-command timeout, or **runtime-max-sec**, as
+        in systemd; and **job-timeout-sec**, where systemd fails the job and
+        leaves the service's result alone, but slinit fails the run.
+
+    *watchdog*, *oom-kill*
+    :   the watchdog, the **managed-oom** monitor, as in systemd.
+
+    *health-check*
+    :   a **healthcheck-command** that failed **healthcheck-max-failures**
+        times in a row. It has no systemd counterpart.
+
+    The verdict belongs to one run: a smooth recovery or an on-demand
+    launch starts the next one without it. **EXIT_CODE**
     is *exited*, *killed* or *dumped*, and **EXIT_STATUS** the exit code
     or the signal's name without *SIG* (*TERM*, *RTMIN+2*); both are
     left unset for a process whose status slinit could not collect.

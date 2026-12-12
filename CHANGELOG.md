@@ -68,9 +68,13 @@ verified with `git tag -v`.
   them (to tell a crash from a stop, or report how a daemon ended).
   A `process` service's `finish-command` now gets all three, with
   systemd's values: `SERVICE_RESULT` `success`, `exit-code`, `signal`,
-  `core-dump`, or slinit's own verdict as `timeout`, `watchdog`,
-  `oom-kill` or `protocol`; `EXIT_CODE` `exited`, `killed` or
-  `dumped`; `EXIT_STATUS` the code or the signal name. Its
+  `core-dump` (read through `failure-conditions`, so a converted
+  `ExecStart=-` that exits 3 gets `success`, as under systemd), or
+  slinit's own verdict on that run as `timeout`, `watchdog`,
+  `oom-kill` or `health-check` (slinit's own word: systemd has no
+  health check); `EXIT_CODE` `exited`, `killed` or `dumped`;
+  `EXIT_STATUS` the code or the signal name. A smooth recovery or an
+  on-demand launch starts a run without the verdict on the one before. Its
   `stop-command` gets `SERVICE_RESULT`. Compat: a service that sets
   one of these names in its own environment sees slinit's value in
   those two commands, as under systemd; the converter no longer notes
