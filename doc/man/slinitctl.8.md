@@ -541,8 +541,9 @@ signal-process-only** is signalled in its main process alone, and so is
     read-only socket, for a user (since 4.17.0), it has only what that
     socket gives: *name*, *description*, *state*, *slinit_state*,
     *target*, *type*, *stop_reason* and *reason*; the other keys,
-    *skipped* among them, are left out. The process list and log lines
-    are text only.
+    *skipped* among them, are left out, and so is *type* when the
+    service is asked for by an alias (that socket does not tell it
+    then). The process list and log lines are text only.
 
     *Since:* is when the service entered its state, and how long ago:
     started, stopped, or asked to start while it is starting (since

@@ -200,7 +200,11 @@ verified with `git tag -v`.
   unload did not drop it, so each `dynamic-user` service started under
   a new name, as transient and templated ones are, stayed in PID 1's
   memory until slinit restarted. The name is dropped at unload, unless
-  a UID is still reserved for it.
+  a UID is still reserved for it. Compat: a service loaded again
+  after an unload is given the UID its name hashes to; one whose
+  first UID was another (that one was taken at the time) may so get
+  a different UID than before, and its directories are re-owned once
+  at that start.
 - **A dynamic-user service's stop closed a directory that held a
   running service's directory** (since 4.15.0). The stop leaves open a
   directory another running service names too, but compared whole

@@ -488,7 +488,8 @@ what tells you the oldest slinit your configuration will run on. See
     another dynamic service may be given the UID that owns them
     (systemd's */var/lib/private* covers this case; slinit does not);
     the preference for a service's last UID is kept in memory and is
-    lost when slinit restarts or re-executes.
+    lost when slinit restarts or re-executes, and when the service is
+    unloaded with no UID kept reserved for it.
 
     Use for short-lived workers, sandboxed scripts, and anything
     that needs a non-zero UID but doesn't merit a permanent account.
