@@ -63,7 +63,7 @@ func StartProcess(params ExecParams) (int, <-chan ChildExit, error) {
 		if params.DynamicUser {
 			pool = &UIDRange{Min: params.DynamicUIDMin, Max: params.DynamicUIDMax}
 		}
-		if err := ensureServiceDirs(params.ServiceDirs, params.RunAsUID, params.RunAsGID, pool); err != nil {
+		if err := ensureServiceDirsWarn(params.ServiceDirs, params.RunAsUID, params.RunAsGID, pool, params.Warn); err != nil {
 			return 0, nil, &ExecError{Stage: StageDoExec, Err: err}
 		}
 	}
@@ -969,11 +969,28 @@ func KillProcessGroup(pgid int) {
 // (reownTree), unless the service's own stop closed it for this same
 // UID (LockDynamicServiceDir). A failure fails the start: a dynamic
 // service must not run on a tree another UID owns.
+//
+// Its configuration directory is not the service's: see
+// ensureDynamicConfigDir.
 func ensureServiceDirs(dirs []ServiceDir, uid, gid uint32, pool *UIDRange) error {
+	return ensureServiceDirsWarn(dirs, uid, gid, pool, nil)
+}
+
+// ensureServiceDirsWarn is ensureServiceDirs with somewhere to say what
+// it had to put right (warn may be nil).
+func ensureServiceDirsWarn(dirs []ServiceDir, uid, gid uint32, pool *UIDRange, warn func(string)) error {
 	for _, d := range dirs {
-		fd, err := openServiceDir(d.Path, serviceDirStrictFrom(d), d.Mode)
+		fd, created, err := openServiceDirNew(d.Path, serviceDirStrictFrom(d), d.Mode)
 		if err != nil {
 			return fmt.Errorf("service directory %s: %w", d.Path, err)
+		}
+		if pool != nil && !dynamicOwnsKind(d.Kind) {
+			err := ensureDynamicConfigDir(fd, d, created, *pool, warn)
+			unix.Close(fd)
+			if err != nil {
+				return fmt.Errorf("service directory %s: %w", d.Path, err)
+			}
+			continue
 		}
 		// Mode and owner go through the descriptor, never the path.
 		// An Lstat-then-Chmod by path was what this used to do, and a
@@ -1034,13 +1051,21 @@ func ensureServiceDirs(dirs []ServiceDir, uid, gid uint32, pool *UIDRange) error
 // service's own, and a link it left in /var/lib/foo had PID 1 create,
 // chmod and chown directories at its target.
 func openServiceDir(path string, strictFrom int, mode os.FileMode) (int, error) {
+	fd, _, err := openServiceDirNew(path, strictFrom, mode)
+	return fd, err
+}
+
+// openServiceDirNew is openServiceDir, and reports whether it created
+// the leaf directory itself.
+func openServiceDirNew(path string, strictFrom int, mode os.FileMode) (int, bool, error) {
+	created := false
 	start := "."
 	if filepath.IsAbs(path) {
 		start = "/"
 	}
 	fd, err := unix.Open(start, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 	if err != nil {
-		return -1, err
+		return -1, false, err
 	}
 	comps := strings.Split(strings.Trim(filepath.Clean(path), "/"), "/")
 	for i, c := range comps {
@@ -1059,7 +1084,11 @@ func openServiceDir(path string, strictFrom int, mode os.FileMode) (int, error) 
 			if last {
 				perm = uint32(mode.Perm())
 			}
-			if err = unix.Mkdirat(fd, c, perm); err == nil || err == unix.EEXIST {
+			err = unix.Mkdirat(fd, c, perm)
+			if err == nil && last {
+				created = true
+			}
+			if err == nil || err == unix.EEXIST {
 				nfd, err = unix.Openat(fd, c, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 			}
 		}
@@ -1072,7 +1101,7 @@ func openServiceDir(path string, strictFrom int, mode os.FileMode) (int, error) 
 				}
 				if !follow {
 					unix.Close(fd)
-					return -1, fmt.Errorf("%s is a symbolic link; "+
+					return -1, false, fmt.Errorf("%s is a symbolic link; "+
 						"refusing to chmod/chown its target",
 						filepath.Join(append([]string{start}, comps[:i+1]...)...))
 				}
@@ -1081,11 +1110,11 @@ func openServiceDir(path string, strictFrom int, mode os.FileMode) (int, error) 
 		}
 		unix.Close(fd)
 		if err != nil {
-			return -1, err
+			return -1, false, err
 		}
 		fd = nfd
 	}
-	return fd, nil
+	return fd, created, nil
 }
 
 // onlyTrustedCanWrite reports whether the directory open at dirfd can

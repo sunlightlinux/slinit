@@ -554,6 +554,10 @@ func main() {
 			svc, directive, since, replacedBy)
 	}
 
+	config.OnServiceWarning = func(svc, msg string) {
+		logger.Warn("Service '%s': %s", svc, msg)
+	}
+
 	// A unit loaded directly has no terminal to print conversion notes
 	// to, unlike slinit-systemd-convert. Route them to the log so a
 	// directive with no slinit equivalent is something the operator can

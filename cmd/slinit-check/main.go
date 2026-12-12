@@ -57,6 +57,15 @@ func main() {
 			svc, directive, since, replacedBy)
 	}
 
+	config.OnServiceWarning = func(svc, msg string) {
+		k := svc + "\x00" + msg
+		if warned[k] {
+			return
+		}
+		warned[k] = true
+		fmt.Fprintf(os.Stderr, "  WARNING [%s]: %s\n", svc, msg)
+	}
+
 	dirs := []string{}
 	services := []string{}
 	var envFile string

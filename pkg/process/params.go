@@ -106,6 +106,12 @@ type ExecParams struct {
 	// environment as well.
 	InheritEnv func(name string) bool
 
+	// Warn, when set, receives what StartProcess has to say about a
+	// start that goes ahead (a configuration directory taken back from
+	// a UID of the dynamic-user pool), so it reaches slinit's log; nil
+	// is silent.
+	Warn func(msg string)
+
 	// RunAsUID/RunAsGID specify credentials to run as (0 means no change).
 	RunAsUID uint32
 	RunAsGID uint32

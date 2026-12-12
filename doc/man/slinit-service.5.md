@@ -440,11 +440,35 @@ what tells you the oldest slinit your configuration will run on. See
     mount points inside are crossed. Any entry that cannot be re-owned,
     or a tree more than 512 levels deep, fails the start, and the
     directory stays closed, so the next start walks it again. Changing
-    only the directory's group does not cause a re-own. The
-    **configuration-directory** is the administrator's and is left
-    alone. (since 4.15.0)
+    only the directory's group does not cause a re-own. (since 4.15.0)
 
-    Not covered: a service with no cgroup of its own (neither
+    The **configuration-directory** is the administrator's and the
+    service owns nothing in it. One that exists is left exactly as it
+    is found, owner, group and mode (**configuration-directory-mode**
+    is not applied to it), by the start and by the stop; one that is
+    missing is created for *root*:*root* with
+    **configuration-directory-mode** less group and other write. The
+    service reads it as any other user does: with a mode that lacks
+    o+rx a directory slinit creates is not readable by it, which
+    slinit warns about at load and **slinit-check**(8) reports; give
+    the mode o+rx, or prepare the directory yourself. It cannot write
+    there; **state-directory** is for what it writes. Versions up to
+    4.0.6 gave the directory to the dynamic UID. A directory still
+    owned by a UID of the pool is taken back at the next start: it and
+    every entry in it that a pool UID owns become *root*:*root* and
+    lose setuid/setgid, group and other write and POSIX ACLs (links
+    are not followed, entries of other owners are not touched), the
+    directory keeps its mode less group and other write, and one line
+    is logged. Meanwhile the directory is closed (*root*:*root*, 0700)
+    and marked (extended attribute *trusted.slinit.config-restore*);
+    on a file system that refuses the attribute it keeps its owner
+    until the end instead. A restore that cannot be completed fails
+    the start, and the next start resumes it.
+
+    Not covered: a configuration directory that was chowned back to
+    root by hand after a version up to 4.0.6 is not looked into; check
+    the tree yourself for entries a pool UID still owns. A service
+    with no cgroup of its own (neither
     **cgroup** nor **slice**) cannot be asked what it left running, so
     a process of it that left the process group keeps a UID the pool
     may give to another service. After a power
@@ -1564,7 +1588,8 @@ elsewhere.
 :   Created under */var/log*. Persistent.
 
 **configuration-directory**=*name*...
-:   Created under */etc*. Persistent.
+:   Created under */etc*. Persistent. For a **dynamic-user** service
+    it is never the service's: see **dynamic-user**.
 
 **runtime-directory-mode**=*octal*, **state-directory-mode**=*octal*, **cache-directory-mode**=*octal*, **logs-directory-mode**=*octal*, **configuration-directory-mode**=*octal*
 :   Mode for the corresponding directories (default *0755*).
