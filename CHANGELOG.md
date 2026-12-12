@@ -258,6 +258,18 @@ verified with `git tag -v`.
   30 s and its number after 60 s; an `Inhibit` sent that way holds no
   lock.
 
+- **slinit-logind: an input device let go of is revoked.** The
+  compositor holds its own copy of every descriptor `TakeDevice` hands
+  it. When the device was released — `ReleaseDevice`, `ReleaseControl`,
+  the controller leaving the bus or being displaced by a forced
+  `TakeControl`, the session ending — the daemon closed its copy and
+  nothing more, so the former controller's copy of a keyboard or hidraw
+  node went on reading, and no VT switch paused it any longer: a
+  process that had been a session's controller could read what the next
+  user typed at the seat. The descriptor is now revoked first
+  (`EVIOCREVOKE`, `HIDIOCREVOKE`), as systemd does; a DRM node loses
+  master, as before.
+
 ## [4.17.0] — 2026-12-10
 
 **JSON for a user, and no PIDs from `/status` for anyone else.** A
