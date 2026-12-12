@@ -59,8 +59,7 @@ func aliasWorld(t *testing.T) *manager {
 			t.Fatal(err)
 		}
 	}
-	orig := callerSession
-	callerSession = func(_ *manager, s dbus.Sender, name string) (SessionRecord, bool) {
+	m.callerSessionFn = func(s dbus.Sender, name string) (SessionRecord, bool) {
 		var rec SessionRecord
 		switch s {
 		case alice:
@@ -70,7 +69,6 @@ func aliasWorld(t *testing.T) *manager {
 		}
 		return rec, false
 	}
-	t.Cleanup(func() { callerSession = orig })
 	return m
 }
 
@@ -126,12 +124,10 @@ func TestUserSelfOverTheBus(t *testing.T) {
 	aliasWorld(t)
 	server, client := dbustest.Pair(t)
 	m := &manager{conn: server, inhibitors: newInhibitRegistry()}
-	orig := callerSession
-	callerSession = func(*manager, dbus.Sender, string) (SessionRecord, bool) {
+	m.callerSessionFn = func(dbus.Sender, string) (SessionRecord, bool) {
 		var rec SessionRecord
 		return rec, readJSON(sessionFile("c1"), &rec)
 	}
-	t.Cleanup(func() { callerSession = orig })
 	m.registerUserObject(UserRecord{UID: 1000, Name: "alice"})
 	m.registerUserSeatAliases()
 
@@ -184,11 +180,9 @@ func TestSelfLingerByUIDInvalid(t *testing.T) {
 	if err := writeJSONAtomic(userFile(1000), UserRecord{UID: 1000, Name: "alice"}); err != nil {
 		t.Fatal(err)
 	}
-	origCS := callerSession
-	callerSession = func(_ *manager, s dbus.Sender, _ string) (SessionRecord, bool) {
+	w.m.callerSessionFn = func(s dbus.Sender, _ string) (SessionRecord, bool) {
 		return SessionRecord{ID: "c9", UserID: 1000}, s == alice
 	}
-	t.Cleanup(func() { callerSession = origCS })
 	asked := ""
 	w.m.polkit = &polkit.Checker{
 		UID: func(s dbus.Sender) (uint32, error) { return w.uid[s], nil },

@@ -15,9 +15,12 @@ import (
 	"github.com/godbus/dbus/v5/prop"
 )
 
-// callerSession resolves "self" or "auto" for the caller; a variable so
-// the tests can stand in for the bus daemon and /proc.
-var callerSession = func(m *manager, sender dbus.Sender, name string) (SessionRecord, bool) {
+// callerSession resolves "self" or "auto" for the caller, through
+// m.callerSessionFn where a test stands in for the bus daemon and /proc.
+func (m *manager) callerSession(sender dbus.Sender, name string) (SessionRecord, bool) {
+	if m.callerSessionFn != nil {
+		return m.callerSessionFn(sender, name)
+	}
 	return m.resolveAlias(sender, name)
 }
 
@@ -25,7 +28,7 @@ var callerSession = func(m *manager, sender dbus.Sender, name string) (SessionRe
 // get_sender_user takes the owner of the caller's cgroup: a process in no
 // session has none.
 func (m *manager) callerUser(sender dbus.Sender) (uint32, *dbus.Error) {
-	rec, ok := callerSession(m, sender, "self")
+	rec, ok := m.callerSession(sender, "self")
 	if !ok || !fileExists(userFile(rec.UserID)) {
 		return 0, dbus.NewError("org.freedesktop.login1.NoUserForPID",
 			[]any{"Caller does not belong to any logged in or lingering user"})
@@ -36,7 +39,7 @@ func (m *manager) callerUser(sender dbus.Sender) (uint32, *dbus.Error) {
 // callerSeat is the seat of the caller's session ("self") or of the
 // session "auto" picks, as systemd's manager_get_seat_from_creds.
 func (m *manager) callerSeat(sender dbus.Sender, name string) (string, *dbus.Error) {
-	rec, ok := callerSession(m, sender, name)
+	rec, ok := m.callerSession(sender, name)
 	if !ok {
 		return "", dbus.NewError("org.freedesktop.login1.NoSessionForPID",
 			[]any{"Caller does not belong to any known session."})

@@ -244,6 +244,9 @@ type manager struct {
 	// trying to place in a cgroup is gone within a second of the
 	// failure, so the trace has to be written as it happens.
 	debug bool
+	// callerSessionFn stands in for resolveAlias in the tests of the
+	// user and seat aliases (aliasuserseat.go); nil in the daemon.
+	callerSessionFn func(sender dbus.Sender, name string) (SessionRecord, bool)
 }
 
 // dbgf logs one line to stderr when --debug is set. main() points
