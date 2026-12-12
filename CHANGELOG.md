@@ -80,6 +80,17 @@ verified with `git tag -v`.
   those two commands, as under systemd; the converter no longer notes
   them as missing.
 
+- **slinit-tmpfiles: `^`, a line's content from a credential.** `f^`,
+  `F^` and `w^` write the credential the argument names, read from
+  `$CREDENTIALS_DIRECTORY` as systemd-tmpfiles reads it, so a
+  slinit-tmpfiles service given credentials (`load-credential` and the
+  like) applies systemd's `provision.conf` (`/etc/motd.d`,
+  `/etc/issue.d`, `/etc/hosts`, `/root/.ssh/authorized_keys`). A
+  credential that was not passed skips the line, as before and as
+  there; `~^` Base64-decodes it; a credential name that is not a plain
+  file name (`/`, `:`, `..`) fails the line. Every `^` line used to be
+  skipped, and `~^` tried to decode the credential's name.
+
 ### Security
 
 - **A dynamic-user service's `configuration-directory` was given to

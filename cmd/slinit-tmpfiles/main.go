@@ -73,10 +73,12 @@ type entry struct {
 	// Type modifiers (tmpfiles.d(5)). boot is '!', applied always, as
 	// this tool runs at boot. allowFail is '-': a failure is reported but
 	// not counted. plus is '+' (f+ truncates, w+ appends, L+ replaces).
-	// cred is '^': the argument names a credential, which slinit-tmpfiles
-	// cannot read, so the line is skipped. ignoreMissing is '?' (L only):
+	// cred is '^': the argument names a credential, read from
+	// $CREDENTIALS_DIRECTORY; credMissing: it was not passed, and the
+	// line is skipped. ignoreMissing is '?' (L only):
 	// skip the line when the link's target does not exist.
 	boot, allowFail, plus, cred, ignoreMissing bool
+	credMissing                                bool
 	// keepMode: z/Z/e with no Mode — leave the mode as it is. uid and gid
 	// say the same with -1.
 	keepMode bool
@@ -690,11 +692,23 @@ func parseLine(line string) (entry, error) {
 		}
 		var arg string
 		var err error
-		if b64 {
+		if e.cred {
+			// As systemd's parse_line: the credential is read now, and
+			// one that was not passed skips the line.
+			arg, err = readCredential(e.arg)
+			if errors.Is(err, errNoCredential) {
+				e.credMissing, arg, err = true, "", nil
+			}
+			if err == nil && b64 && !e.credMissing {
+				var b []byte
+				b, err = base64.StdEncoding.DecodeString(strings.Join(strings.Fields(arg), ""))
+				arg = string(b)
+			}
+		} else if b64 {
 			var b []byte
 			b, err = base64.StdEncoding.DecodeString(strings.Join(strings.Fields(e.arg), ""))
 			arg = string(b)
-		} else if !e.cred {
+		} else {
 			arg, err = cunescape(e.arg)
 			if err == nil {
 				// Specifiers after the escapes, as systemd expands them
@@ -723,6 +737,37 @@ func parseLine(line string) (entry, error) {
 		e.arg = arg
 	}
 	return e, nil
+}
+
+// errNoCredential is a credential that was not passed: no
+// $CREDENTIALS_DIRECTORY, or no such file in it.
+var errNoCredential = errors.New("credential not passed")
+
+// readCredential is systemd's read_credential: the file name in
+// $CREDENTIALS_DIRECTORY (which must be an absolute, normalized path).
+// The name must be what credential_name_valid takes: a file name of
+// printable ASCII without ':', at most 255 bytes.
+func readCredential(name string) (string, error) {
+	if name == "" || name == "." || name == ".." || len(name) > 255 {
+		return "", fmt.Errorf("credential name %q is not valid", name)
+	}
+	for i := 0; i < len(name); i++ {
+		if c := name[i]; c < ' ' || c > '~' || c == '/' || c == ':' {
+			return "", fmt.Errorf("credential name %q is not valid", name)
+		}
+	}
+	dir, ok := os.LookupEnv("CREDENTIALS_DIRECTORY")
+	if !ok {
+		return "", errNoCredential
+	}
+	if !filepath.IsAbs(dir) || filepath.Clean(dir) != dir {
+		return "", fmt.Errorf("$CREDENTIALS_DIRECTORY %q is not an absolute, normalized path", dir)
+	}
+	b, err := os.ReadFile(filepath.Join(dir, name))
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", errNoCredential
+	}
+	return string(b), err
 }
 
 // cunescape resolves the C-style escapes tmpfiles.d(5) allows in the
@@ -850,8 +895,8 @@ func lookupPasswdField(file, name string, idx int) (int, error) {
 }
 
 func apply(e entry) error {
-	if e.cred {
-		return errSkipped{"credentials (^) are not available to slinit-tmpfiles"}
+	if e.credMissing {
+		return errSkipped{"credential not passed"}
 	}
 	if !isGlob(e.path) {
 		return applyOne(e)

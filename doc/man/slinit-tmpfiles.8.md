@@ -55,8 +55,13 @@ failure of the line without making the exit status 1; **+** makes **f**
 truncate (as **F**), **w** append, and **L** replace an existing file or
 symlink (never a directory); **~** Base64-decodes the argument of **f**,
 **F** and **w**; **!** (boot only) is applied, as this tool runs at boot;
-**=** and **$** are accepted and have no effect; **^** (a credential) is
-not available, and the line is skipped with a message; **L?** skips the
+**=** and **$** are accepted and have no effect; **^** makes the
+argument of **f**, **F** and **w** the name of a credential, whose
+content is written: the file of that name in *$CREDENTIALS\_DIRECTORY*,
+which slinit gives a service that loads credentials (since 4.18.0;
+before, every **^** line was skipped). A credential that was not passed,
+or no *$CREDENTIALS\_DIRECTORY*, skips the line with a message; **~^**
+Base64-decodes the credential; **L?** skips the
 link when its target does not exist. **-** covers the create pass, not
 **r** and **R**.
 
