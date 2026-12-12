@@ -158,6 +158,15 @@ verified with `git tag -v`.
   file reads them the same way. Compat: converting such a unit again
   writes the expanded values.
 
+- **`socket-listen +=` with no `socket-listen =` before it opened no
+  socket.** A description whose listeners were all written with `+=`,
+  as slinit-service(5) says to write several, loaded without a word,
+  was checked (a bad listener was refused, `socket-fdname` accepted),
+  and then started with no socket and no `LISTEN_FDS`: the loader
+  opens the listeners only when there is a primary one, and only `=`
+  named it. The first `+=` now names it when no `=` has. Compat: such
+  a service now gets its sockets; one that has a `=` line is unchanged.
+
 ## [4.17.0] — 2026-12-10
 
 **JSON for a user, and no PIDs from `/status` for anyone else.** A

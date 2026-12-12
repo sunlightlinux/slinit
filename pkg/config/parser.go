@@ -2880,6 +2880,12 @@ func applySetting(desc *ServiceDescription, setting, value string, op OperatorTy
 		path := expandEnvVars(value, serviceArg)
 		if op == OpPlusEqual {
 			desc.SocketPaths = append(desc.SocketPaths, path)
+			// With no "=" line before it the first "+=" is the
+			// primary socket: the loader opens the listeners only
+			// when there is one.
+			if desc.SocketPath == "" {
+				desc.SocketPath = desc.SocketPaths[0]
+			}
 		} else {
 			desc.SocketPath = path
 			// Reset paths when = is used (override)
