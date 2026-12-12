@@ -4488,6 +4488,7 @@ func (s *ProcessService) smoothRelaunchNowLocked() {
 		s.handleRecoveryFailureLocked()
 		return
 	}
+	s.newRunInPlace()
 	// The service stays STARTED, so Started (which registers it with the
 	// managed-oom monitor) does not run again: an entry the monitor marked
 	// killed would leave it unwatched until a full stop and start. Register

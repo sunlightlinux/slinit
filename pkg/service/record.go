@@ -2240,6 +2240,14 @@ func (sr *ServiceRecord) cleanEnd(es ExitStatus) bool {
 // progress (failedBySlinit). Caller holds queueMu.
 func (sr *ServiceRecord) markFailedBySlinit() { sr.failedBySlinit = true }
 
+// newRunInPlace clears the verdict on the run that ended when a new
+// process is launched without a start: a smooth recovery, or an
+// on-demand launch. The service never leaves STARTED there, so
+// initiateStart, which clears it for a start, does not run, and the
+// verdict on a run slinit killed would be applied to every run after
+// it. Caller holds queueMu.
+func (sr *ServiceRecord) newRunInPlace() { sr.failedBySlinit = false }
+
 func (sr *ServiceRecord) SetChainTo(name string)   { sr.chainTo = name }
 func (sr *ServiceRecord) SetPartOf(names []string) { sr.partOf = names }
 func (sr *ServiceRecord) PartOf() []string         { return sr.partOf }

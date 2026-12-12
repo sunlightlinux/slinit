@@ -1706,6 +1706,7 @@ func (s *BGProcessService) doSmoothRecovery() {
 			s.handleUnexpectedTerminationLocked()
 		} else {
 			s.doingSmoothRecov = false
+			s.newRunInPlace()
 		}
 	} else {
 		delay := effectiveDelay - elapsed
@@ -1738,6 +1739,7 @@ func (s *BGProcessService) fireSmoothRecoveryLocked(t *time.Timer) {
 		s.handleUnexpectedTerminationLocked()
 		return
 	}
+	s.newRunInPlace()
 	s.services.processQueuesLocked()
 }
 

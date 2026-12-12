@@ -272,6 +272,7 @@ func (s *ProcessService) launchOnDemandLocked() {
 			s.rearmOnDemandLocked()
 			return
 		}
+		s.newRunInPlace()
 		s.launchPostStartCommand()
 	}
 	if s.startDelay > 0 {

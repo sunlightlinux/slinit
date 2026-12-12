@@ -182,6 +182,16 @@ verified with `git tag -v`.
   `socket-accept` the unit does not have. Such a socket unit is now
   left unread with the warning the other two had, *has Accept=yes and
   the listener ..., which does not accept; systemd refuses the unit*.
+- **A `smooth-recovery` service the managed-oom monitor had killed
+  once failed for good** (since 4.15.0). slinit's own verdict on a run
+  it ended, which keeps that run failed whatever the process exits
+  with, was cleared only by a start. A smooth recovery launches the
+  next process without one, so the verdict stayed for every later
+  run: when the service at last ended by itself with exit code 0,
+  `slinitctl is-failed` said yes and `failure-action` fired where
+  `success-action` should have. The verdict now ends with the run it
+  was given for, also for a `bgprocess` recovery and an on-demand
+  launch.
 
 ## [4.17.0] — 2026-12-10
 
