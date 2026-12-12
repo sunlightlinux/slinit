@@ -345,6 +345,13 @@ verified with `git tag -v`.
   service lost its files while it ran. A directory with a running
   service's directory inside it is now left open as well, and the UID
   stays reserved, as for a shared one.
+- **A `configuration-directory` another running service names kept a
+  dynamic UID reserved** (since 4.15.0). The stop of a dynamic-user
+  service keeps its UID out of the pool while a directory of it
+  cannot be closed, and counted the configuration directory, which
+  the service does not own and the stop does not close: a running
+  service naming the same `/etc/NAME`, or a directory below it, held
+  the UID for nothing. It is no longer counted.
 - **`slinitctl --system status ALIAS --json` gave a user `"type": ""`**
   (since 4.17.0). A user's JSON takes the type from the read-only
   socket's list, which gives a service under its own name, so a
