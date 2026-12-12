@@ -34,6 +34,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"unicode/utf8"
 )
 
 // defaultDirs is in ascending precedence: for the same file name a
@@ -430,6 +431,11 @@ func parseLine(line string) (entry, error) {
 		return entry{}, fmt.Errorf("need at least Type and Name, got %q", line)
 	}
 	e := entry{kind: fields[0], name: fields[1]}
+	if e.name != "-" || e.kind != "r" {
+		if !validName(e.name) {
+			return entry{}, fmt.Errorf("'%s' is not a valid user or group name", e.name)
+		}
+	}
 	// "u!" is a u line for a fully locked account. It used to be an
 	// unknown type, so those users (bin, daemon, polkitd, ... on a
 	// typical system) were never created as declared.
@@ -449,6 +455,23 @@ func parseLine(line string) (entry, error) {
 			if e.idOrGid == "-" {
 				e.idOrGid = ""
 			}
+			if _, err := strconv.ParseUint(gid, 10, 32); err != nil && !validName(gid) {
+				return entry{}, fmt.Errorf("failed to parse GID: '%s'", gid)
+			}
+		}
+	}
+	if e.kind == "m" && !validName(e.idOrGid) {
+		return entry{}, fmt.Errorf("'%s' is not a valid user or group name", e.idOrGid)
+	}
+	if len(fields) > 3 && fields[3] != "-" && !validGECOS(fields[3]) {
+		return entry{}, fmt.Errorf("'%s' is not a valid GECOS field", fields[3])
+	}
+	if len(fields) > 4 && fields[4] != "-" && !validHome(simplifyPath(fields[4])) {
+		return entry{}, fmt.Errorf("'%s' is not a valid home directory field", fields[4])
+	}
+	if len(fields) > 5 && fields[5] != "-" {
+		if sh := simplifyPath(fields[5]); !validHome(sh) || sh == "/" || strings.HasSuffix(sh, "/..") {
+			return entry{}, fmt.Errorf("'%s' is not a valid login shell field", fields[5])
 		}
 	}
 	// An ID that is a path takes the owner of that file (u: its UID; g:
@@ -552,6 +575,14 @@ func idFromPath(e entry) string {
 	n := strconv.FormatUint(uint64(id), 10)
 	if fileHasID(file, n) || nssLookup(db, n) || claimedIDs[e.kind+n] {
 		return ""
+	}
+	// uid_is_ok's check_with_gid: a UID that is the GID of a group of
+	// another name is left free, so that the group named after the user
+	// can get the same number.
+	if e.kind == "u" {
+		if g := groupNameForGID(n); g != "" && g != e.name {
+			return ""
+		}
 	}
 	claimedIDs[e.kind+n] = true // a second line naming the same file allocates
 	return n
@@ -778,4 +809,85 @@ func fileHasName(path, name string) bool {
 		}
 	}
 	return false
+}
+
+// validName is systemd's valid_user_group_name in its strict form, the
+// one systemd-sysusers applies: a letter or "_" first, then letters,
+// digits, "_" and "-", at most 31 bytes (utmp's ut_user). No name can
+// start with "-", so none reaches useradd or groupadd as an option.
+func validName(n string) bool {
+	if n == "" || len(n) > 31 {
+		return false
+	}
+	for i, c := range []byte(n) {
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c == '_':
+		case i > 0 && (c >= '0' && c <= '9' || c == '-'):
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// hasControl reports a C0 control character or DEL, systemd's
+// string_has_cc, or invalid UTF-8.
+func hasControl(s string) bool {
+	if !utf8.ValidString(s) {
+		return true
+	}
+	for _, c := range []byte(s) {
+		if c < 0x20 || c == 0x7f {
+			return true
+		}
+	}
+	return false
+}
+
+// validGECOS is systemd's valid_gecos: no control character, no ":"
+// (the passwd field separator).
+func validGECOS(s string) bool {
+	return !hasControl(s) && !strings.Contains(s, ":")
+}
+
+// validHome is systemd's valid_home, for a path already simplified:
+// absolute, no ".." component, no control character, no ":".
+func validHome(p string) bool {
+	if !strings.HasPrefix(p, "/") || hasControl(p) || strings.Contains(p, ":") {
+		return false
+	}
+	for _, c := range strings.Split(p, "/") {
+		if c == ".." {
+			return false
+		}
+	}
+	return true
+}
+
+// groupNameForGID is the name of the group with GID gid, from the group
+// file or NSS, or "".
+func groupNameForGID(gid string) string {
+	if b, err := os.ReadFile(groupFile); err == nil {
+		for _, l := range strings.Split(string(b), "\n") {
+			if f := strings.Split(l, ":"); len(f) > 2 && f[2] == gid {
+				return f[0]
+			}
+		}
+	}
+	return nssGroupName(gid)
+}
+
+// nssGroupName asks NSS (getent) for the name of group gid; a variable
+// for the tests.
+var nssGroupName = func(gid string) string {
+	bin, err := exec.LookPath("getent")
+	if err != nil {
+		return ""
+	}
+	out, err := exec.Command(bin, "group", gid).Output()
+	if err != nil {
+		return ""
+	}
+	name, _, _ := strings.Cut(string(out), ":")
+	return name
 }

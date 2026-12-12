@@ -129,6 +129,10 @@ in full under Security or Fixed):
   owner change, name the mode on the line.
 - **The bare slinit-tmpfiles' R and D, and slinit-checkpath `-D`, leave
   a file system mounted below the path**; they used to empty it.
+- **slinit-sysusers refuses a line whose name, GECOS, home or shell
+  systemd-sysusers refuses** (a name with a dot or over 31 characters,
+  a GECOS with `:`, a relative home): such accounts are no longer
+  created; the line is reported and the file's other lines apply.
 
 ### Security
 
@@ -311,6 +315,17 @@ in full under Security or Fixed):
   they chowned even to the owner the file had, which clears setuid and
   file capabilities. They now change only what differs, the mode
   narrowed first.
+
+- **slinit-sysusers: names, GECOS, home and shell are checked as
+  systemd-sysusers checks them.** Nothing was: `u -D` ran
+  `useradd --system ... -D`, which useradd takes for its own option, a
+  name `a.b` or one of 40 characters went to useradd, a relative home
+  was recorded as written. A line with a name that is not a letter or
+  `_` followed by letters, digits, `_` and `-` (31 at most), a GECOS
+  with `:` or a control character, or a home or shell that is not an
+  absolute path without `..` is now reported and ignored, as there. A
+  UID read from a file is no longer taken when a group of another name
+  has that number as its GID (systemd's `check_with_gid`).
 
 ### Fixed
 

@@ -426,11 +426,15 @@ func TestIDFromPath(t *testing.T) {
 	f := filepath.Join(dir, "authd")
 	os.WriteFile(f, nil, 0o755)
 	me := strconv.Itoa(os.Getuid())
-	oldDefs, oldPw, oldNss := loginDefsPath, passwdFile, nssLookup
-	t.Cleanup(func() { loginDefsPath, passwdFile, nssLookup = oldDefs, oldPw, oldNss })
+	oldDefs, oldPw, oldGr, oldNss, oldNssGr := loginDefsPath, passwdFile, groupFile, nssLookup, nssGroupName
+	t.Cleanup(func() {
+		loginDefsPath, passwdFile, groupFile, nssLookup, nssGroupName = oldDefs, oldPw, oldGr, oldNss, oldNssGr
+	})
 	loginDefsPath = filepath.Join(dir, "login.defs")
 	passwdFile = filepath.Join(dir, "passwd")
+	groupFile = filepath.Join(dir, "group") // no group has the file's ID as GID
 	nssLookup = func(string, string) bool { return false }
+	nssGroupName = func(string) string { return "" }
 	os.WriteFile(loginDefsPath, []byte("SYS_UID_MAX 2000000000\n"), 0o644)
 	os.WriteFile(passwdFile, nil, 0o644)
 

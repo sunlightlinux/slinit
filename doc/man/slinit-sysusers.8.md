@@ -71,7 +71,9 @@ Directives:
     is a path takes the UID of that file when it is a free system UID
     (not 0, not above *SYS_UID_MAX* in */etc/login.defs*, 999 by
     default, not anyone's yet), and is allocated otherwise or when the
-    file is missing (since 4.6.0).
+    file is missing (since 4.6.0). Nor is it taken when a group of
+    another name has that number as its GID, so the user's own group
+    can have it (since 4.18.0, as **systemd-sysusers**).
 
 **u!** *name* ... (since 4.6.0)
 :   As **u**, for a fully locked account: the account also expires at
@@ -96,6 +98,15 @@ Directives:
 :   Accepted and ignored.
 
 Any other type is an error for that line.
+
+Fields are checked as **systemd-sysusers** checks them, and a line
+that fails is reported and ignored (since 4.18.0; before, it was passed
+to **useradd** as written, so a name such as *-D* became an option):
+a user or group name starts with a letter or *_*, goes on with
+letters, digits, *_* and *-*, and is at most 31 characters; a GECOS
+has no *:* and no control character; a home or shell is an absolute
+path without a *..* component, *:* or control character (a shell not
+ending in */..*).
 
 Comments start with **#**. Fields containing whitespace go in
 single or double quotes, and a backslash takes the next character
