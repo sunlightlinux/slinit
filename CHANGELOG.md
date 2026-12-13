@@ -464,8 +464,9 @@ in full under Security or Fixed):
   before.
 - **slinit-service(5) said a stop that overran `stop-timeout` "stays
   failed"; for a stop that was asked for it does not, and never did.**
-  After `slinitctl stop`, a dependency's stop or shutdown, a service
-  that had to be killed at `stop-timeout` is stopped, not failed:
+  After `slinitctl stop`, shutdown, or the stop or death of a
+  dependency, a service that had to be killed at `stop-timeout` is
+  stopped, not failed:
   `is-failed` says no and `failure-action` and `on-failure` do not
   fire (systemd marks such a unit failed). Only `$SERVICE_RESULT` is
   `timeout` for its `finish-command`. The page now says so; the code is

@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -56,5 +57,42 @@ func TestRequestedStopOverStopTimeoutIsNotAFailure(t *testing.T) {
 	}
 	if got := strings.TrimSpace(string(b)); got != "timeout" {
 		t.Errorf("$SERVICE_RESULT = %q for the finish-command, want timeout", got)
+	}
+}
+
+// The same for a dependent stopped because its hard dependency died: the
+// stop is on the dependency's account (ReasonNormal), and overrunning
+// stop-timeout does not make the dependent a failed service.
+func TestDependencyDeathStopOverStopTimeoutIsNotAFailure(t *testing.T) {
+	set, _ := newTestSet()
+	dep := NewProcessService(set, "dies")
+	dep.SetCommand([]string{"/bin/sleep", "60"})
+	set.AddService(dep)
+	svc := NewProcessService(set, "slow-dependent")
+	svc.SetCommand([]string{"/bin/sh", "-c", `trap "" TERM; while :; do sleep 1; done`})
+	svc.SetStopTimeout(200 * time.Millisecond)
+	svc.Record().AddDep(dep, DepRegular)
+	set.AddService(svc)
+
+	set.StartService(svc)
+	if got := waitForState(t, svc, StateStarted, 2*time.Second); got != StateStarted {
+		t.Fatalf("expected STARTED, got %v", got)
+	}
+	time.Sleep(100 * time.Millisecond) // let the shell set its trap
+	if err := syscall.Kill(dep.PID(), syscall.SIGKILL); err != nil {
+		t.Fatal(err)
+	}
+	if got := waitForState(t, svc, StateStopped, 5*time.Second); got != StateStopped {
+		t.Fatalf("dependent of a dead dependency: expected STOPPED, got %v", got)
+	}
+	set.queueMu.Lock()
+	rec := svc.Record()
+	reason, overran, failed, end := rec.stopReason, rec.failedBySlinitResult, rec.IsFailed(), rec.stoppedAs()
+	set.queueMu.Unlock()
+	if overran != "timeout" {
+		t.Fatalf("the stop did not overrun stop-timeout (verdict %q): the case is not the one meant", overran)
+	}
+	if reason != ReasonNormal || failed || end == endFailed {
+		t.Errorf("reason %v, IsFailed() %v, stoppedAs() %d; want ReasonNormal and no failure", reason, failed, end)
 	}
 }
