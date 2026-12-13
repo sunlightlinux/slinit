@@ -143,10 +143,26 @@ func sortMountsReverse(entries []mountEntry) {
 }
 
 // shouldSkipUnmount returns true for mount points that must remain
-// mounted during shutdown. Root stays — we remount it read-only as the
-// final step so journals don't need replay on the next boot.
+// mounted during shutdown, the ones systemd's shutdown keeps:
+//
+//   - / and /usr, which we run from. They are remounted read-only as the
+//     final step so journals don't need replay on the next boot. A busy
+//     /usr was detached lazily instead, never read-only.
+//   - /proc, /sys, /dev and /run, and what is mounted below the first
+//     three. Nothing in them needs writing back, and what follows the
+//     unmount pass still uses them: the final sync reads /proc/meminfo
+//     to tell a slow sync from a hung one.
 func shouldSkipUnmount(e mountEntry) bool {
-	return e.target == "/"
+	switch e.target {
+	case "/", "/usr", "/proc", "/sys", "/dev", "/run":
+		return true
+	}
+	for _, api := range []string{"/proc/", "/sys/", "/dev/"} {
+		if strings.HasPrefix(e.target, api) {
+			return true
+		}
+	}
+	return false
 }
 
 // inContainerFunc reports whether this PID 1 is a container's, started
@@ -156,9 +172,10 @@ func shouldSkipUnmount(e mountEntry) bool {
 var inContainerFunc = func() bool { return service.DetectContainer() != "" }
 
 // unmountAll reads /proc/mounts, sorts it deepest-first, and unmounts
-// every entry except root. Busy mounts fall back to MNT_DETACH; remaining
-// failures are remounted read-only. Finally root itself is remounted
-// read-only. Replaces the previous exec of /bin/umount -a -r.
+// every entry shouldSkipUnmount does not keep. Busy mounts fall back to
+// MNT_DETACH; remaining failures are remounted read-only. Finally /usr,
+// when it is a mount of its own, and root are remounted read-only.
+// Replaces the previous exec of /bin/umount -a -r.
 func unmountAll(logger *logging.Logger) {
 	logger.Info("Unmounting filesystems...")
 
@@ -173,32 +190,34 @@ func unmountAll(logger *logging.Logger) {
 
 	inContainer := inContainerFunc()
 
-	// The type of what is on top at /: the first met, in this order. A
-	// network filesystem is left as it is: there is no journal to keep
-	// clean, and the remount can wait on a server the stopped network no
-	// longer reaches (systemd skips it for the same reason).
-	rootType := ""
-	rootSeen := false
+	// The type of what is on top at / and /usr: the first met, in this
+	// order. A network filesystem is left as it is: there is no journal
+	// to keep clean, and the remount can wait on a server the stopped
+	// network no longer reaches (systemd skips it for the same reason).
+	finalType := map[string]string{}
 	for _, e := range entries {
 		if shouldSkipUnmount(e) {
-			if !rootSeen {
-				rootType, rootSeen = e.fstype, true
+			if _, seen := finalType[e.target]; !seen {
+				finalType[e.target] = e.fstype
 			}
 			continue
 		}
 		unmountBounded(e, logger)
 	}
 
-	// Final step: remount / read-only so a dirty shutdown doesn't force
-	// fsck on next boot. Not in a container: the remount is the
-	// superblock's, and a superblock shared with the host would go
-	// read-only for the host too. systemd's shutdown does not remount in
-	// a container either.
+	// Final step: remount /usr and / read-only so a dirty shutdown
+	// doesn't force fsck on next boot. Not in a container: the remount
+	// is the superblock's, and a superblock shared with the host would
+	// go read-only for the host too. systemd's shutdown does not remount
+	// in a container either.
 	if inContainer {
 		logger.Debug("In a container: / is not remounted read-only")
 		return
 	}
-	if !isNetworkFS(rootType) {
+	if fstype, mounted := finalType["/usr"]; mounted && !isNetworkFS(fstype) {
+		remountReadOnlyBounded("/usr", logger)
+	}
+	if !isNetworkFS(finalType["/"]) {
 		remountReadOnlyBounded("/", logger)
 	}
 }

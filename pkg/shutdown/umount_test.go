@@ -99,14 +99,64 @@ func TestSortMountsReverse(t *testing.T) {
 }
 
 func TestShouldSkipUnmount(t *testing.T) {
-	if !shouldSkipUnmount(mountEntry{target: "/"}) {
-		t.Error("/ should be skipped")
+	for _, p := range []string{"/", "/usr", "/proc", "/sys", "/dev", "/run",
+		"/dev/pts", "/dev/shm", "/sys/fs/cgroup", "/proc/sys/fs/binfmt_misc"} {
+		if !shouldSkipUnmount(mountEntry{target: p}) {
+			t.Errorf("%s should be skipped", p)
+		}
 	}
-	if shouldSkipUnmount(mountEntry{target: "/proc"}) {
-		t.Error("/proc should not be skipped")
+	for _, p := range []string{"/home/user", "/run/user/1000", "/run/media/u/stick",
+		"/usr/local", "/device", "/system", "/processes"} {
+		if shouldSkipUnmount(mountEntry{target: p}) {
+			t.Errorf("%s should not be skipped", p)
+		}
 	}
-	if shouldSkipUnmount(mountEntry{target: "/home/user"}) {
-		t.Error("/home/user should not be skipped")
+}
+
+// The unmount pass took /proc, /sys, /dev, /run and a separate /usr away
+// with everything else. What runs after it still needs them: the final
+// sync tells a slow sync from a hung one by /proc/meminfo, and PID 1
+// runs from /usr, which was detached in use and never read-only.
+func TestUnmountAllKeepsAPIFilesystemsAndUsr(t *testing.T) {
+	mountsPath := filepath.Join(t.TempDir(), "mounts")
+	content := `/dev/sda1 / ext4 rw 0 0
+proc /proc proc rw 0 0
+sysfs /sys sysfs rw 0 0
+devtmpfs /dev devtmpfs rw 0 0
+devpts /dev/pts devpts rw 0 0
+tmpfs /dev/shm tmpfs rw 0 0
+tmpfs /run tmpfs rw 0 0
+cgroup2 /sys/fs/cgroup cgroup2 rw 0 0
+tmpfs /run/user/1000 tmpfs rw 0 0
+/dev/sda3 /usr ext4 rw 0 0
+/dev/sda2 /home ext4 rw 0 0
+`
+	if err := os.WriteFile(mountsPath, []byte(content), 0644); err != nil {
+		t.Fatal(err)
+	}
+	origProc, origUmount, origMount := unmountProcPath, unmountFunc, mountFunc
+	t.Cleanup(func() { unmountProcPath, unmountFunc, mountFunc = origProc, origUmount, origMount })
+	unmountProcPath = mountsPath
+
+	var unmounted, readOnly []string
+	unmountFunc = func(target string, flags int) error {
+		unmounted = append(unmounted, target)
+		return nil
+	}
+	mountFunc = func(source, target, fstype string, flags uintptr, data string) error {
+		if flags&unix.MS_REMOUNT != 0 && flags&unix.MS_RDONLY != 0 {
+			readOnly = append(readOnly, target)
+		}
+		return nil
+	}
+
+	unmountAll(logging.New(logging.LevelError))
+
+	if want := []string{"/run/user/1000", "/home"}; !reflect.DeepEqual(unmounted, want) {
+		t.Errorf("unmounted %v, want %v", unmounted, want)
+	}
+	if want := []string{"/usr", "/"}; !reflect.DeepEqual(readOnly, want) {
+		t.Errorf("remounted read-only %v, want %v", readOnly, want)
 	}
 }
 

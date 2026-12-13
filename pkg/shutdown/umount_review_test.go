@@ -126,6 +126,22 @@ func TestUnmountAllDoesNotRemountANetworkRoot(t *testing.T) {
 	}
 }
 
+// The same for a /usr that is kept: each of the two is judged by its own
+// type.
+func TestUnmountAllDoesNotRemountANetworkUsr(t *testing.T) {
+	r := newUmountRig(t, "/dev/sda1 / ext4 rw 0 0\nsrv:/usr /usr nfs4 rw 0 0\n", nil)
+	unmountAll(logging.New(logging.LevelError))
+	if got, want := r.got(), []string{"ro:/"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("local /, NFS /usr: calls %v, want %v", got, want)
+	}
+
+	r = newUmountRig(t, "srv:/root / nfs4 rw 0 0\n/dev/sda3 /usr ext4 rw 0 0\n", nil)
+	unmountAll(logging.New(logging.LevelError))
+	if got, want := r.got(), []string{"ro:/usr"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("NFS /, local /usr: calls %v, want %v", got, want)
+	}
+}
+
 // Two mounts on one path: umount(path) acts on the later one, so it is
 // the later entry that must be taken first. Taken bottom-first, the NFS
 // on top was unmounted without MNT_FORCE and, busy, remounted read-only.
