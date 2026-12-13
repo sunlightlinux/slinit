@@ -199,8 +199,8 @@ in full under Security or Fixed):
   and the service directories failed without it before, the others did
   not need it. A service started where `/proc` is not mounted now
   fails with an error saying so.
-- **`inaccessible-paths = /` no longer loads**: it hid nothing (see
-  Security).
+- **`inaccessible-paths = /` no longer loads**, and a systemd unit with
+  `InaccessiblePaths=/` is refused: it hid nothing (see Security).
 - **A `temporary-filesystem` is mode 0755 and root's unless its options
   say otherwise**; it was 1777. A service with a `run-as` user that
   writes its tmpfs needs `temporary-filesystem = PATH:uid=N,gid=N,mode=0700`

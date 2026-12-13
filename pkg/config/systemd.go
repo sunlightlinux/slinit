@@ -1187,6 +1187,11 @@ func applyServiceKey(cfg *SystemdConfig, key, val string, preN, postN *int) []Sy
 		// read-only or read-write path fails the start.
 		paths, w := systemdPaths(key, val, key != "InaccessiblePaths")
 		warns = append(warns, w...)
+		if key == "InaccessiblePaths" {
+			// Nothing is hidden by an empty mount on "/": refused, as
+			// the native setting is.
+			paths = refuseRootMounts(cfg, key, val, paths, false)
+		}
 		cfg.setMappedList(slinitKey, val, paths)
 	case "NetworkNamespacePath", "IPCNamespacePath":
 		native := map[string]string{"NetworkNamespacePath": "network-namespace-path", "IPCNamespacePath": "ipc-namespace-path"}[key]

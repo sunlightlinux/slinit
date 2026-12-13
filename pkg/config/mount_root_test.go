@@ -50,11 +50,17 @@ func TestSystemdMountOnRootRefused(t *testing.T) {
 		"TemporaryFileSystem=/:ro\nBindReadOnlyPaths=/usr\n",
 		"BindPaths=/srv/data:/\n",
 		"BindReadOnlyPaths=/srv/data:/\n",
+		"InaccessiblePaths=/\n",
+		"InaccessiblePaths=/home -/\n",
 	} {
 		out, _, err := secConvert(t, body)
 		if err == nil || !strings.Contains(err.Error(), "root directory") {
 			t.Errorf("%q: err %v; want the unit refused, naming the root directory\n%s", body, err, out)
 		}
+	}
+	if out, _, err := secConvert(t, "InaccessiblePaths=/home\nReadOnlyPaths=/\n"); err != nil ||
+		!strings.Contains(out, "inaccessible-paths = /home") || !strings.Contains(out, "read-only-paths = /") {
+		t.Errorf("InaccessiblePaths=/home with ReadOnlyPaths=/: err %v\n%s", err, out)
 	}
 	out, _, err := secConvert(t, "TemporaryFileSystem=/var:ro\nBindReadOnlyPaths=/:/mnt/host\n")
 	if err != nil || !strings.Contains(out, "temporary-filesystem = /var:ro") || !strings.Contains(out, "/:/mnt/host") {
