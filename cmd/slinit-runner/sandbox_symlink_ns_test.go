@@ -832,6 +832,35 @@ func TestLinkRule(t *testing.T) {
 	}
 }
 
+// What cannot be told about a FUSE mount is not trusted.
+func TestFuseUntrusted(t *testing.T) {
+	const table = "42 22 0:37 / /var/lib rw - fuseblk /dev/sdb1 rw,user_id=0,group_id=0\n" +
+		"43 22 0:38 / /mnt rw - fuse.x x rw,user_id=1000,group_id=1000\n"
+	bad := errors.New("no")
+	for _, c := range []struct {
+		what                string
+		statfs, idErr, tErr error
+		id                  int
+		want                bool
+	}{
+		{"root's FUSE", nil, nil, nil, 42, false},
+		{"a user's FUSE", nil, nil, nil, 43, true},
+		{"statfs failed", bad, nil, nil, 42, true},
+		{"no mount id", nil, bad, nil, 42, true},
+		{"a mount id that is none", nil, nil, nil, -1, true},
+		{"no mount table", nil, nil, bad, 42, true},
+		{"a mount the table does not list", nil, nil, nil, 77, true},
+	} {
+		if got := fuseUntrusted(c.statfs, c.id, c.idErr, table, c.tErr); got != c.want {
+			t.Errorf("%s: untrusted = %v, want %v", c.what, got, c.want)
+		}
+	}
+	// A descriptor that cannot be asked at all.
+	if !untrustedFUSE(-1) {
+		t.Error("untrustedFUSE(-1) trusted")
+	}
+}
+
 // An owner outside the namespace's map is recognized by what
 // CAP_FOWNER does not reach. Without that capability nothing is
 // recognized: EPERM would then be the answer for a mapped owner too.
@@ -933,5 +962,108 @@ func TestOutsideOwner(t *testing.T) {
 	}
 	if hostOwned(root) || hostOwned(mapped) {
 		t.Error("without CAP_FOWNER a directory is still taken for an outside owner's")
+	}
+}
+
+// Only a path that is not there is skipped. A configured or fixed path
+// that cannot be looked at (EACCES, a name too long, no descriptors
+// left) fails the start: skipping it would start the service without
+// the protection the setting stands for.
+func TestUnreadablePathFailsTheStart(t *testing.T) {
+	base, inside := inTwoUserNS(t)
+	if !inside {
+		return
+	}
+	defer func() { walkOpenat = unix.Openat }()
+	for _, tc := range []struct {
+		name string
+		comp string
+		spec sandboxSpec
+	}{
+		{"inaccessible-paths", "etc", sandboxSpec{inaccessiblePaths: []string{base + "/etc"}}},
+		{"read-only-paths", "etc", sandboxSpec{readOnlyPaths: []string{base + "/etc"}}},
+		{"private-tmp", "tmp", sandboxSpec{privateTmp: true}},
+		{"protect-home=yes", "home", sandboxSpec{protectHome: "yes"}},
+		{"protect-home=read-only", "home", sandboxSpec{protectHome: "read-only"}},
+		{"protect-home=tmpfs", "home", sandboxSpec{protectHome: "tmpfs"}},
+		{"protect-system=yes", "usr", sandboxSpec{protectSystem: "yes"}},
+		{"protect-system=full", "etc", sandboxSpec{protectSystem: "full"}},
+	} {
+		for _, errno := range []unix.Errno{unix.EACCES, unix.ENAMETOOLONG, unix.EMFILE, unix.EIO} {
+			walkOpenat = func(dirfd int, name string, flags int, mode uint32) (int, error) {
+				if name == tc.comp {
+					return -1, errno
+				}
+				return unix.Openat(dirfd, name, flags, mode)
+			}
+			before := mountinfoText(t)
+			err := applySandbox(tc.spec)
+			walkOpenat = unix.Openat
+			if !errors.Is(err, errno) {
+				t.Errorf("%s with %v on %q: %v; want the start to fail with it", tc.name, errno, tc.comp, err)
+			}
+			if now := mountinfoText(t); now["/tmp"] != before["/tmp"] || now["/home"] != before["/home"] || now[base+"/etc"] != before[base+"/etc"] {
+				t.Fatalf("%s with %v: a mount was made", tc.name, errno)
+			}
+			resetMounts(t, base, before)
+		}
+	}
+	// The kernel's own answer for a name that is too long, with nothing
+	// injected, and the one error that does mean "skip".
+	long := base + "/" + strings.Repeat("n", 300)
+	for _, spec := range []sandboxSpec{
+		{inaccessiblePaths: []string{long}},
+		{inaccessiblePaths: []string{long + "/below"}},
+	} {
+		if err := applySandbox(spec); !errors.Is(err, unix.ENAMETOOLONG) {
+			t.Errorf("%+v: %v; want ENAMETOOLONG", spec.inaccessiblePaths, err)
+		}
+	}
+	before := mountinfoText(t)
+	if err := applySandbox(sandboxSpec{inaccessiblePaths: []string{base + "/nothing/here"}}); err != nil {
+		t.Errorf("a path that does not exist: %v; want it skipped", err)
+	}
+	resetMounts(t, base, before)
+}
+
+// All paths are judged before anything is done: a path refused later
+// in the configuration means no mount was made and no directory
+// created for the entries before it. (What a refused start created is
+// removed again, so only the calls tell.)
+func TestNothingIsMountedBeforeEveryPathIsChecked(t *testing.T) {
+	base, inside := inTwoUserNS(t)
+	if !inside {
+		return
+	}
+	userLink(t, base+"/etc", base+"/x/abs")
+	mounts := 0
+	mountSyscall = func(source, target, fstype string, flags uintptr, data string) error {
+		mounts++
+		return unix.Mount(source, target, fstype, flags, data)
+	}
+	defer func() { mountSyscall = unix.Mount }()
+	for _, spec := range []sandboxSpec{
+		{temporaryFilesystem: []string{base + "/data/t", base + "/x/abs"}},
+		{temporaryFilesystem: []string{base + "/data/t"}, inaccessiblePaths: []string{base + "/x/abs"}},
+		{bindPaths: []string{base + "/etc:" + base + "/data/b"}, readOnlyPaths: []string{base + "/x/abs"}},
+		{protectSystem: "strict", privateTmp: true, readWritePaths: []string{base + "/x/abs"}},
+	} {
+		mounts = 0
+		tracked := false
+		was := walkOpenat
+		walkOpenat = func(dirfd int, name string, flags int, mode uint32) (int, error) {
+			tracked = tracked || len(createdDirs) > 0
+			return was(dirfd, name, flags, mode)
+		}
+		before := mountinfoText(t)
+		err := applySandbox(spec)
+		walkOpenat = was
+		if !errors.Is(err, errLinkRefused) {
+			t.Errorf("%+v: %v; want the link refused", spec, err)
+		}
+		if mounts != 0 || tracked {
+			t.Errorf("%+v: %d mount(2) calls, directory created: %v, before the refusal; want none", spec, mounts, tracked)
+		}
+		resetMounts(t, base, before)
 	}
 }
