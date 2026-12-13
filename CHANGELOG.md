@@ -26,6 +26,15 @@ verified with `git tag -v`.
 
 ### Added
 
+- **slinit-check warns about a sandbox path the service's user can
+  redirect.** A `temporary-filesystem`, a bind source or destination,
+  or a `read-write-paths`, `read-only-paths`, `inaccessible-paths`,
+  `no-exec-paths` or `exec-paths` entry of a service with a `run-as`
+  user (or `dynamic-user`) that lies below one of the service's own
+  state-, cache-, logs- or runtime-directories, or below a directory
+  that user owns on the machine checked, gets a warning: the user can
+  put a symbolic link in such a path, and slinit-runner then refuses
+  the start (see Security).
 - **`slinit-coredumpctl --since "1 hour ago"`.** `--since` and
   `--until` read their time with slinit-journalctl's parser, so they
   take the same systemd.time(7) forms (`SPAN ago`, `@EPOCH`, `HH:MM`, a

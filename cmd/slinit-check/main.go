@@ -348,6 +348,7 @@ func main() {
 		}
 		warnings += checkPressureExport(desc, name)
 		warnings += checkNoExec(desc, name)
+		warnings += checkMountTargets(desc, name)
 		warnings += checkNetnsSockets(desc, name)
 
 		// Check chroot path

@@ -127,6 +127,17 @@ would keep other users out (without write for others) or an owner
 setting, neither of which an abstract socket has. Control characters in a name or value it reports are
 shown escaped.
 
+Since 4.18.0 it warns about a sandbox path
+(**temporary-filesystem**, **bind-paths**, **bind-read-only-paths**,
+**read-write-paths**, **read-only-paths**, **inaccessible-paths**,
+**no-exec-paths**, **exec-paths**) of a service with a **run-as** user
+or **dynamic-user** that lies below one of the service's own state-,
+cache-, logs- or runtime-directories, or below a directory that user
+owns on the machine checked: the user can put a symbolic link there,
+and **slinit-runner** then refuses the start (see
+**slinit-service**(5), FILESYSTEM SANDBOX). A bind or a tmpfs on */*
+is an error: the service does not load.
+
 **consumer-of** is validated against the producer's service file:
 
 - The producer must exist as a service description (otherwise the
