@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/sunlightlinux/slinit/pkg/logging"
+	"golang.org/x/sys/unix"
 )
 
 func TestUnescapeMount(t *testing.T) {
@@ -284,5 +285,66 @@ func TestSwapOffCallsEachDevice(t *testing.T) {
 	want := []string{"/dev/sda2", "/swapfile"}
 	if !reflect.DeepEqual(called, want) {
 		t.Errorf("swapoff calls = %v, want %v", called, want)
+	}
+}
+
+// One line of /proc/mounts past bufio.Scanner's 64 KiB limit (an overlay
+// with many lower layers) made the whole table unreadable: nothing was
+// unmounted and / was left read-write for the reboot.
+func TestUnmountAllSurvivesALongMountLine(t *testing.T) {
+	mountsPath := filepath.Join(t.TempDir(), "mounts")
+	long := "overlay /var/lib/c/merged overlay rw,lowerdir=" + strings.Repeat("/var/lib/c/overlay/l/ABCDEFGHIJKLMNOPQRSTUVWXYZ:", 2000) + "/x 0 0\n"
+	if len(long) <= 64*1024 {
+		t.Fatalf("test line is only %d bytes", len(long))
+	}
+	content := "/dev/sda1 / ext4 rw 0 0\n" + long + "/dev/sda2 /home ext4 rw 0 0\n"
+	if err := os.WriteFile(mountsPath, []byte(content), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	origProc, origUmount, origMount := unmountProcPath, unmountFunc, mountFunc
+	t.Cleanup(func() { unmountProcPath, unmountFunc, mountFunc = origProc, origUmount, origMount })
+	unmountProcPath = mountsPath
+
+	unmounted := map[string]bool{}
+	unmountFunc = func(target string, flags int) error {
+		unmounted[target] = true
+		return nil
+	}
+	rootRO := false
+	mountFunc = func(source, target, fstype string, flags uintptr, data string) error {
+		if target == "/" && flags&unix.MS_RDONLY != 0 {
+			rootRO = true
+		}
+		return nil
+	}
+
+	unmountAll(logging.New(logging.LevelError))
+
+	for _, want := range []string{"/home", "/var/lib/c/merged"} {
+		if !unmounted[want] {
+			t.Errorf("%s was not unmounted (unmounted: %v)", want, unmounted)
+		}
+	}
+	if !rootRO {
+		t.Error("/ was not remounted read-only")
+	}
+}
+
+// With no mount table to read (/proc gone), / is still remounted
+// read-only.
+func TestUnmountAllRemountsRootWithoutATable(t *testing.T) {
+	origProc, origUmount, origMount := unmountProcPath, unmountFunc, mountFunc
+	t.Cleanup(func() { unmountProcPath, unmountFunc, mountFunc = origProc, origUmount, origMount })
+	unmountProcPath = filepath.Join(t.TempDir(), "absent")
+	unmountFunc = func(string, int) error { return nil }
+	rootRO := false
+	mountFunc = func(source, target, fstype string, flags uintptr, data string) error {
+		rootRO = rootRO || (target == "/" && flags&unix.MS_RDONLY != 0)
+		return nil
+	}
+	unmountAll(logging.New(logging.LevelError))
+	if !rootRO {
+		t.Error("/ was not remounted read-only")
 	}
 }
