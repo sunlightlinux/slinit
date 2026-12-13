@@ -1523,3 +1523,48 @@ mount -t tmpfs rw "$BASE/top/keep/rw"`, false) {
 	}
 	check("mount by mount", want)
 }
+
+// Going by the table, a mount under another one is left alone on what
+// the table says, and the table had to read the same, all of it, four
+// times: a directory renamed anywhere else on the system while the
+// service started made every reading differ, and the start was
+// refused (11 of 300). Only the mounts on the way to the one that is
+// judged count: those it hangs on, and those at its path or at a
+// directory above it.
+func TestCoveredMountAndAnUnrelatedRename(t *testing.T) {
+	if !inMountNS(t, `mount -t tmpfs tmpfs "$BASE"
+mkdir -p "$BASE/top/h/vol" "$BASE/top/g" "$BASE/else/a/m" "$BASE/else/b"
+mount --bind "$BASE/top" "$BASE/top"
+mount -t tmpfs vol "$BASE/top/h/vol"
+mount -t tmpfs cover "$BASE/top/h"
+mount -t tmpfs m "$BASE/else/a/m"`, false) {
+		return
+	}
+	byTable(t)
+	base := os.Getenv("BASE")
+	top := base + "/top"
+	// Every other reading shows from, a mount point, as to.
+	from, to := "", ""
+	reads := 0
+	mountinfoRead = func(table string) string {
+		if reads++; reads%2 == 0 {
+			return strings.Replace(table, " "+from+" ", " "+to+" ", 1)
+		}
+		return table
+	}
+	defer func() { mountinfoRead = nil }()
+
+	from, to = base+"/else/a/m", base+"/else/b/m"
+	if err := remountTreeRO(top, nil); err != nil {
+		t.Errorf("with a mount elsewhere changing its path: %v", err)
+	}
+	// The mount that covers it is on the way: with that one changing
+	// its path nothing is known about what is under it.
+	if err := mountFD(-1, "", mustOpenPath(t, top), "", unix.MS_REMOUNT|unix.MS_BIND, ""); err != nil {
+		t.Fatal(err)
+	}
+	from, to = top+"/h", top+"/g"
+	if err := remountTreeRO(top, nil); err == nil {
+		t.Error("with the covering mount changing its path the mount under it was left alone and the remount ended well")
+	}
+}

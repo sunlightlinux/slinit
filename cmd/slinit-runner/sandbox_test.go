@@ -254,9 +254,33 @@ func TestTornMountTable(t *testing.T) {
 		if want := []int{30, 41, 42, 43, 50, 51}; !reflect.DeepEqual(ids, want) {
 			t.Errorf("%s: tree of /srv %v, want %v", name, ids, want)
 		}
-		if proven := proveUnreachable(torn, entries, []mountPoint{entries[2].mountPoint, entries[3].mountPoint}); len(proven) != 0 {
-			t.Errorf("%s: mounts %v found out of reach", name, proven)
+		// Nothing is known about the mounts the lines disagree on, nor
+		// about what hangs below them; the mount under the removed
+		// directory is another matter.
+		shaky := unsettledMounts(entries)
+		idx := indexMounts(entries)
+		for i, want := range map[int]bool{2: strings.HasPrefix(name, "two"), 3: true, 4: true, 6: false} {
+			if got := idx.onTheWay(shaky, entries[i].mountPoint); got != want {
+				t.Errorf("%s: mount %d has an unsettled mount on its way = %v, want %v", name, entries[i].id, got, want)
+			}
 		}
+	}
+	// A mount that changes its path between two readings is on the way
+	// to what is below either path, and to nothing else.
+	a := parseMountTable(whole)
+	b := parseMountTable(strings.ReplaceAll(whole, "/srv/u/b/c", "/srv/u/x/c"))
+	shaky := unsettledMounts(a, b, a, a)
+	idx := indexMounts(a)
+	for i, want := range map[int]bool{2: false, 3: true, 4: true, 5: false, 6: false} {
+		if got := idx.onTheWay(shaky, a[i].mountPoint); got != want {
+			t.Errorf("mount %d has a moved mount on its way = %v, want %v", a[i].id, got, want)
+		}
+	}
+	if !idx.onTheWay(unsettledMounts(a, a[:3]), a[4].mountPoint) {
+		t.Error("a mount missing from a reading is taken for settled")
+	}
+	if shaky := unsettledMounts(a, a, a, a); len(shaky) != 0 {
+		t.Errorf("four readings alike: %v unsettled", shaky)
 	}
 }
 
