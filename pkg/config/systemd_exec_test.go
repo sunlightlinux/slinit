@@ -464,8 +464,11 @@ func TestSystemdStartHooksSuccessExitStatus(t *testing.T) {
 		if len(d.PreStartCommand) > 0 || len(d.PostStartCommand) > 0 || len(d.Command) == 0 {
 			t.Fatalf("%q: pre %q command %q post %q", unit, d.PreStartCommand, d.Command, d.PostStartCommand)
 		}
+		// Standard output only: a shell may say on standard error that a
+		// step died of a signal ("User defined signal 1", dash on the CI
+		// runner does, the shell of the build host does not).
 		cmd := exec.Command(d.Command[0], d.Command[1:]...)
-		out, _ := cmd.CombinedOutput()
+		out, _ := cmd.Output()
 		return string(out), cmd.ProcessState.ExitCode()
 	}
 	for _, tc := range []struct {
