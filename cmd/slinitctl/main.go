@@ -2728,7 +2728,7 @@ func cmdStart(conn net.Conn, name string, pin bool, noWait bool) error {
 		return fmt.Errorf("system is shutting down")
 	case control.RplyNoService:
 		// A loaded service masked since (the daemon reads the mask).
-		return fmt.Errorf("service '%s' is masked (%s links to /dev/null; slinitctl unmask %s)", name, maskedIn(name), name)
+		return fmt.Errorf("service '%s' is masked (%s links to /dev/null; slinitctl unmask %s)", name, maskedIn(name), serviceName(maskSearchDirs, name))
 	default:
 		return fmt.Errorf("unexpected reply: %d", rply)
 	}

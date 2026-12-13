@@ -24,6 +24,29 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+### Changed
+
+- **`NAME.service` is the service `NAME`: one record, one name in
+  every list.** Compat, for a system that used the suffix name:
+  - A service started, enabled or named in a `waits-for:` as
+    `NAME.service` appears as `NAME` in `slinitctl list`, the log and
+    its cgroup path (`.../NAME`, no longer `.../NAME.service`); scripts
+    that match the
+    suffix name in that output need the bare name. Commands accept
+    both.
+  - Where a native description `NAME` and a systemd unit `NAME.service`
+    both exist, `NAME.service` used to load the unit; it now loads the
+    native description, as `NAME` always did. A `boot.d/NAME.service`
+    link on such a system starts the native service after the upgrade.
+    Remove the native description if the unit is the one wanted.
+  - `slinitctl mask NAME.service` used to mask only that name, and
+    `NAME` still started. A link `NAME.service -> /dev/null` in a
+    service directory now masks the service under both names: a service
+    that kept running because only its suffix name was masked is
+    refused at its next start. `slinitctl unmask NAME` removes it.
+  - A native description file really called `NAME.service`, or an
+    init.d script of that name, is unchanged: it is its own service.
+
 ### Fixed
 
 - **`slinitctl start sshd.service` and `slinitctl start sshd` ran the
@@ -35,7 +58,14 @@ verified with `git tag -v`.
   `is-active NAME.service` printed *inactive* for it while it ran. The
   loader now reads `NAME.service` as another name of the service
   `NAME`, as systemd takes both for one unit; a native description
-  whose file is really called `NAME.service` keeps its name.
+  whose file is really called `NAME.service` keeps its name. An
+  instance takes the suffix too (`tp@22.service` is `tp@22`), a second
+  suffix is not taken off, and `slinitctl status` prints the service's
+  own name. `mask`, `unmask`, `is-enabled` and offline `enable`/
+  `disable` take the name the same way, and a mask, an enable link or a
+  pin made under `NAME.service` counts for the service `NAME` and is
+  removed by `unmask`, `disable` and `unpin` under either name. See
+  Changed for what an installed system notices.
 
 ## [4.18.1] — 2026-12-13
 

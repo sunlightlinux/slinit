@@ -763,8 +763,19 @@ signal-process-only** is signalled in its main process alone, and so is
     loaded as a second service beside *NAME*, with its own copy of the
     daemon, and a native service did not answer to it.) A native
     description whose file really is called *NAME*.service keeps that
-    name. **is-enabled**, which reads the directories itself, takes the
-    name as the file has it.
+    name, and so does an init.d script: where a native *NAME* and such a
+    *NAME*.service both exist they are two services. A native *NAME*
+    beside a systemd unit *NAME*.service is the one service *NAME*, and
+    the native description is the one loaded, under either name. An
+    instance may carry the suffix (*getty@tty1*.service is
+    *getty@tty1*); a second suffix is not taken off
+    (*NAME*.service.service is not *NAME*). **status** prints the
+    service's own name. The commands that read the directories
+    themselves - **mask**, **unmask**, **is-enabled**, and **enable**
+    and **disable** with **-o** - take the name the same way. A mask,
+    an enable link or a pin made under *NAME*.service by an earlier
+    release is honoured for the service *NAME*, and **unmask**,
+    **disable** and **unpin** remove it under either name.
 
 **is-failed** *service*
 :   Exit 0 iff *service* failed: its last start failed, or it is
