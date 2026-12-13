@@ -556,3 +556,137 @@ func TestDirectoryThatCannotBeChangedIsNotGiven(t *testing.T) {
 		t.Errorf("a walk that began and failed told the caller %v; want the directory", given)
 	}
 }
+
+// A file with a hard link outside the tree is left because the walk
+// never meets all its links. It counted the names it met, and one link
+// met twice counts as two: a process of the old UID, still running,
+// with `mv a/L b/L; mv b/L a/L` in a loop between two directories it
+// can still write to (group or other may write there, so their change
+// of owner does not stop it) had the walk meet L in a and again in b,
+// and the file outside, another service's, went to the new owner
+// (1 walk in 30 for the reviewer). A link now counts only where it
+// cannot be moved from under the walk: in a directory that is root's
+// or the new owner's and that neither group nor other can write. Here
+// the move is made at the moment that always wins.
+func TestLinkMovedBetweenWritableDirectoriesIsNotCountedTwice(t *testing.T) {
+	if !inUserNS(t) {
+		return
+	}
+	defer func() { reownDirHook = nil }()
+	for _, c := range []struct {
+		name string
+		s    serviceDirSetup
+	}{
+		{"dynamic-user", serviceDirSetup{uid: 2000, gid: 2000, pool: testPool}},
+		{"run-as", serviceDirSetup{uid: 3000, gid: 3000, leftPool: testPool}},
+	} {
+		d, root := reviewDir(t)
+		victim := filepath.Join(root, "victim")
+		if err := os.WriteFile(victim, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		a, b := filepath.Join(d.Path, "a"), filepath.Join(d.Path, "b")
+		for _, p := range []string{a, b} {
+			if err := os.Mkdir(p, 0o777); err != nil {
+				t.Fatal(err)
+			}
+		}
+		chownTree(t, d.Path, 1000)
+		for _, p := range []string{a, b} {
+			if err := os.Chmod(p, 0o777); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.Chown(victim, 1500, 1500); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Link(victim, filepath.Join(a, "L")); err != nil {
+			t.Fatal(err)
+		}
+		// What the process of UID 1000 does, which either directory's
+		// mode lets it do whoever owns the directory by now: L is
+		// always in the directory the walk is about to read.
+		met := 0
+		reownDirHook = func(path string) {
+			if path != a && path != b {
+				return
+			}
+			met++
+			for _, from := range []string{a, b} {
+				if from != path {
+					os.Rename(filepath.Join(from, "L"), filepath.Join(path, "L"))
+				}
+			}
+		}
+		var said []string
+		c.s.warn = func(m string) { said = append(said, m) }
+		if err := ensureServiceDirsWith([]ServiceDir{d}, c.s); err != nil {
+			t.Fatalf("%s start: %v", c.name, err)
+		}
+		reownDirHook = nil
+		if met != 2 {
+			t.Fatalf("%s start: fixture: the walk read %d of the two directories", c.name, met)
+		}
+		if got := lstatOf(t, victim); got != "1500:1500 0600" {
+			t.Errorf("%s start: the file outside the tree, another service's, is now %s; want 1500:1500 0600", c.name, got)
+		}
+		if all := strings.Join(said, "\n"); !strings.Contains(all, "1 files in "+d.Path+" have a hard link") {
+			t.Errorf("%s start: no warning for the file left: %q", c.name, said)
+		}
+	}
+}
+
+// The walk remembers each file with more than one link until it has
+// met them all, in PID 1's memory: 200,000 files linked from outside
+// were 13.5 MB of it. The table is bounded; past the bound further
+// such files are left with their owner, and the warning says so.
+func TestLinkTableIsBounded(t *testing.T) {
+	if !inUserNS(t) {
+		return
+	}
+	defer func(n int) { maxWalkLinks = n }(maxWalkLinks)
+	maxWalkLinks = 4
+	d, root := reviewDir(t)
+	out := filepath.Join(root, "outside")
+	if err := os.Mkdir(out, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const files = 10
+	for i := 0; i < files; i++ {
+		f := filepath.Join(out, fmt.Sprintf("f%d", i))
+		if err := os.WriteFile(f, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Link(f, filepath.Join(d.Path, fmt.Sprintf("l%d", i))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	chownTree(t, out, 1500)
+	if err := os.Chown(d.Path, 1000, 1000); err != nil {
+		t.Fatal(err)
+	}
+	var notes walkNotes
+	var st unix.Stat_t
+	fd, err := unix.Open(d.Path, unix.O_RDONLY|unix.O_DIRECTORY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Close(fd)
+	if err := unix.Fstat(fd, &st); err != nil {
+		t.Fatal(err)
+	}
+	if err := reownServiceDir(fd, d.Path, &st, 2000, 2000, *testPool, nil, &notes, nil); err != nil {
+		t.Fatal(err)
+	}
+	if notes.linked != maxWalkLinks || notes.linkedMore != files-maxWalkLinks {
+		t.Errorf("the walk remembered %d files and left %d more; want %d and %d", notes.linked, notes.linkedMore, maxWalkLinks, files-maxWalkLinks)
+	}
+	for i := 0; i < files; i++ {
+		if got := lstatOf(t, filepath.Join(out, fmt.Sprintf("f%d", i))); got != "1500:1500 0600" {
+			t.Errorf("outside file f%d is now %s; want 1500:1500 0600", i, got)
+		}
+	}
+	if msg := linkedLeft(&notes, d.Path); !strings.Contains(msg, "6 more") {
+		t.Errorf("the warning does not tell of the files past the bound: %s", msg)
+	}
+}
