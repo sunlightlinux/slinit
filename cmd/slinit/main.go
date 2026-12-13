@@ -667,11 +667,7 @@ func main() {
 	})
 	// A shutdown finished from a fresh image takes fd 1 and 2 with it:
 	// put them back on the console first, as a soft reboot does.
-	shutdown.SetBeforeFreshImage(func() {
-		if cal != nil {
-			cal.Stop()
-		}
-	})
+	shutdown.SetBeforeFreshImage(func() { stopCatchAllForExec(cal) })
 	journalEmitter := journal.NewEmitter(journalBuf, journal.SocketPath)
 	journal.SetGlobal(journalEmitter)
 	defer journalEmitter.Close()
@@ -3712,6 +3708,16 @@ func exitFlushed(cal *logging.CatchAllLogger, code int) {
 	}
 	stopCatchAllBounded(cal)
 	os.Exit(code)
+}
+
+// stopCatchAllForExec is what runs before slinit executes a copy of
+// itself to finish a shutdown: fds 1 and 2 go back on the console.
+// Bounded: after the sweep nothing should hold the logger's pipe, but a
+// process the sweep could not end (stuck on a dead NFS mount) does, and
+// the shutdown must not wait for it. The descriptors are back on the
+// console at once; only the draining is given up.
+func stopCatchAllForExec(cal *logging.CatchAllLogger) {
+	stopCatchAllBounded(cal)
 }
 
 // stopCatchAllBounded stops the catch-all logger, which puts fds 1 and 2

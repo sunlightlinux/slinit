@@ -1376,7 +1376,10 @@ in full under Security or Fixed):
   a power-off powers off, a halt halts. When the exec of the copy
   fails, the hardware watchdog's descriptor is close-on-exec again
   before the hook and the `system-shutdown` scripts start, and no copy
-  is executed beside a crash path already on its way to the reboot.
+  is executed beside a crash path already on its way to the reboot. The
+  stop of the catch-all logger before the exec waits two seconds at
+  most: a process the sweep could not end that held slinit's standard
+  output kept the shutdown there for good.
 
 ## [4.17.4] — 2026-12-13
 
