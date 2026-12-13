@@ -1070,7 +1070,7 @@ func ensureServiceDirsWarn(dirs []ServiceDir, uid, gid uint32, pool *UIDRange, w
 			// chgrp its directory, and that alone must not force a
 			// walk at every start.
 			if err == nil && st.Uid != uid && !lockedForGID(&st, gid) {
-				err = reownServiceDir(fd, d.Path, &st, uid, gid, *pool)
+				err = reownServiceDir(fd, d.Path, &st, uid, gid, *pool, warn)
 			}
 			if err != nil {
 				unix.Close(fd)

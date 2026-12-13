@@ -64,7 +64,7 @@ var reownPrevXattr = "trusted.slinit.reown-prev"
 // does, so an interrupted walk resumes from the same owner; that owner
 // is an account the administrator gave the directory, not a recycled
 // UID.
-func reownServiceDir(fd int, path string, st *unix.Stat_t, uid, gid uint32, pool UIDRange) error {
+func reownServiceDir(fd int, path string, st *unix.Stat_t, uid, gid uint32, pool UIDRange, warn func(string)) error {
 	prev := st.Uid
 	if prev == 0 {
 		buf := make([]byte, 16)
@@ -89,8 +89,12 @@ func reownServiceDir(fd int, path string, st *unix.Stat_t, uid, gid uint32, pool
 			return fmt.Errorf("%s: chmod: %w", path, err)
 		}
 	}
-	if err := reownTree(fd, path, prev, uid, gid, pool); err != nil {
+	linked, err := reownTree(fd, path, prev, uid, gid, pool)
+	if err != nil {
 		return err
+	}
+	if linked > 0 && warn != nil {
+		warn(linkedLeft(linked, path))
 	}
 	if err := unix.Fremovexattr(fd, reownPrevXattr); err != nil && err != unix.ENODATA &&
 		err != unix.EOPNOTSUPP && err != unix.EPERM {
@@ -133,17 +137,23 @@ const reownBatch = 4096
 // process still running as the old UID cannot redirect the walk out of
 // the tree. Mount points inside the tree are crossed, as systemd does:
 // only root mounts there, and a read-only one fails the start.
-func reownTree(fd int, path string, prev, uid, gid uint32, pool UIDRange) error {
+//
+// linked is the number of files left with their owner for a hard link
+// the walk did not meet inside the tree (allLinksMet).
+func reownTree(fd int, path string, prev, uid, gid uint32, pool UIDRange) (linked int, err error) {
 	dfd, err := unix.Openat(fd, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 	if err != nil {
-		return fmt.Errorf("%s: %w", path, err)
+		return 0, fmt.Errorf("%s: %w", path, err)
 	}
 	w := reownWalk{prev: prev, uid: uid, gid: gid, pool: pool}
 	if err := w.dir(dfd, path, nil, 0); err != nil {
-		return err
+		return 0, err
 	}
-	return dropACLs(func(name string) error { return unix.Fremovexattr(fd, name) }, path)
+	return len(w.links), dropACLs(func(name string) error { return unix.Fremovexattr(fd, name) }, path)
 }
+
+// inodeID names a file by its device and inode.
+type inodeID struct{ dev, ino uint64 }
 
 type reownWalk struct {
 	prev, uid, gid uint32
@@ -153,6 +163,43 @@ type reownWalk struct {
 	// write go with the setuid/setgid bits, and names are quoted in
 	// errors: a pool UID chose them.
 	restore bool
+	// links counts, for each file with more than one link that the walk
+	// would take, the links to it met so far (allLinksMet). What is left
+	// in it when the walk has ended are the files it did not take.
+	links map[inodeID]uint64
+}
+
+// allLinksMet reports whether the walk has now met every link to the
+// file whose stat is st, this one included. A file with a link the walk
+// does not meet has a name outside the tree, and may be anyone's there:
+// a service could link another dynamic-user service's file into its
+// directory (fs.protected_hardlinks = 0, or a file it could read and
+// write), and a chown through the link here gave that file, wherever it
+// lies, to the next owner of the directory. Such a file is taken only
+// once the walk has seen as many links to it as it has; until then, and
+// for good when one lies outside, it keeps its owner.
+func (w *reownWalk) allLinksMet(st *unix.Stat_t) bool {
+	if st.Nlink <= 1 {
+		return true
+	}
+	if w.links == nil {
+		w.links = make(map[inodeID]uint64)
+	}
+	id := inodeID{dev: uint64(st.Dev), ino: st.Ino}
+	w.links[id]++
+	if w.links[id] < uint64(st.Nlink) {
+		return false
+	}
+	delete(w.links, id)
+	return true
+}
+
+// linkedLeft is the warning for n files in the directory at path left
+// with their owner for a hard link outside it.
+func linkedLeft(n int, path string) string {
+	return fmt.Sprintf("%d files in %s have a hard link that is not inside it and were left with the owner they have: "+
+		"through that link they may be another service's, or anyone's; list them with `find %s -xdev -type f -links +1` "+
+		"and remove the link that should not be", n, path, path)
 }
 
 // takes reports whether an entry owned by owner is the service's to
@@ -277,6 +324,10 @@ func (w *reownWalk) entry(dirfd int, name, path string, depth int) error {
 	}
 	defer unix.Close(pfd)
 	if !w.takes(st.Uid) {
+		return nil
+	}
+	// What is the new owner's already changes hands with nobody.
+	if st.Uid != w.uid && !w.allLinksMet(&st) {
 		return nil
 	}
 	// An O_PATH descriptor takes neither fchmod nor fremovexattr; its
@@ -501,6 +552,9 @@ func restoreConfigDir(fd int, path string, mode, configured uint32, pool UIDRang
 	walking = true // dir closes dfd
 	if err := w.dir(dfd, path, nil, 0); err != nil {
 		return fmt.Errorf("taking it back from the dynamic-user pool: %w", err)
+	}
+	if n := len(w.links); n > 0 && warn != nil {
+		warn(linkedLeft(n, path))
 	}
 	if err := unix.Fchmod(fd, mode&^0o022); err != nil {
 		return fmt.Errorf("chmod: %w", err)
