@@ -404,7 +404,11 @@ in full under Security or Fixed):
   unchanged meanwhile. After four attempts the start fails, naming the
   mount. A start under such renaming is therefore protected or
   refused, never open; a remount the kernel refuses fails the start as
-  before.
+  before. The mounts a pass does not reach are judged together, and a
+  verdict holds while the table lists the same mounts at the same
+  places, so the start time grows with the number of mounts and not
+  with its square (`protect-home = yes` over 300 mounts below `/home`
+  with `protect-system = strict`: 4 ms).
 - **`inaccessible-paths = /` is refused; it hid nothing.** The empty
   mode-0000 tmpfs was stacked on the root directory, where every
   absolute path passes under it: the service saw the whole tree as

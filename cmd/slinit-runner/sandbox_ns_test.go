@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -1022,4 +1023,226 @@ mount -t tmpfs sub "$BASE/top/sub"`, false) {
 			}
 		}
 	}
+}
+
+// The cost of remounting a tree must grow with the number of mounts in
+// it, not with its square. Each mount the path did not lead to was
+// proven out of reach by itself: the mount table read and parsed four
+// times and walked twice, the path followed from the root, and all of
+// it again in the next pass and for the next tree. protect-home = yes
+// hides every mount below /home, and protect-system = strict then met
+// each of them: with 300 mounts there a start took 333 ms, against 3 ms
+// before the remount went by mount id, and 3.8 s with 1,000 mounts under
+// an overmounted directory. The mounts a pass does not reach are now
+// judged together.
+//
+// A ratio, not a ceiling: four times the mounts may cost about four
+// times as much on any machine, and cost sixteen times as much before.
+func TestRemountTreeCostGrowsWithTheMounts(t *testing.T) {
+	if !inMountNS(t, `mount -t tmpfs tmpfs "$BASE"
+mkdir -p "$BASE/t/m1" "$BASE/t/m2"
+mount --bind "$BASE/t" "$BASE/t"`, false) {
+		return
+	}
+	tree := os.Getenv("BASE") + "/t"
+	// hide mounts n filesystems below dir and then one on dir itself.
+	const n = 100
+	for i := range 3 * n {
+		// Made now: the first remount leaves the tree read-only.
+		for _, d := range []string{"/m1/", "/m2/"} {
+			if err := os.Mkdir(tree+d+strconv.Itoa(i), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	hide := func(dir string, n int) {
+		for i := range n {
+			p := dir + "/" + strconv.Itoa(i)
+			if err := unix.Mount("vol", p, "tmpfs", 0, ""); err != nil {
+				t.Skipf("mount %d of %d: %v", i, n, err)
+			}
+		}
+		if err := unix.Mount("cover", dir, "tmpfs", 0, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cost := func() time.Duration {
+		best := time.Duration(0)
+		for range 5 {
+			unreachable = provenUnreachable{}
+			start := time.Now()
+			if err := remountTreeRO(tree, nil); err != nil {
+				t.Fatal(err)
+			}
+			if d := time.Since(start); best == 0 || d < best {
+				best = d
+			}
+		}
+		return best
+	}
+	hide(tree+"/m1", n)
+	small := cost()
+	if got := len(unreachable.ids); got != n {
+		t.Errorf("%d mounts found out of reach, want %d", got, n)
+	}
+	hide(tree+"/m2", 3*n)
+	large := cost()
+	if got := len(unreachable.ids); got != 4*n {
+		t.Errorf("%d mounts found out of reach, want %d", got, 4*n)
+	}
+	t.Logf("%d hidden mounts: %v, %d: %v", n, small, 4*n, large)
+	if large > 8*small {
+		t.Errorf("four times the hidden mounts cost %.1f times as much (%v, %v): quadratic", float64(large)/float64(small), small, large)
+	}
+	// Proven once, they are not proven again while the table lists the
+	// same mounts at the same places.
+	shape := unreachable.shape
+	if err := remountTreeRO(tree, nil); err != nil {
+		t.Fatal(err)
+	}
+	if unreachable.shape != shape || len(unreachable.ids) != 4*n {
+		t.Error("the verdicts were dropped with the table unchanged")
+	}
+	if err := unix.Mount("more", tree+"/m1", "tmpfs", 0, ""); err != nil {
+		t.Fatal(err)
+	}
+	table, err := readMountinfo()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if known := unreachable.under(mountShape(parseMountTable(table))); len(known) != 0 {
+		t.Errorf("%d verdicts kept for a table with another mount in it", len(known))
+	}
+}
+
+// A mount found out of reach is not looked at again while the mount
+// table lists the same mounts at the same places, and only that long:
+// once what covered it is gone, it is remounted like any other, also
+// when that happens in the middle of a pass that would have been the
+// last.
+func TestUnreachableVerdictEndsWithTheTable(t *testing.T) {
+	if !inMountNS(t, `mount -t tmpfs tmpfs "$BASE"
+mkdir -p "$BASE/t/h/vol" "$BASE/t/x" "$BASE/t/away"
+mount --bind "$BASE/t" "$BASE/t"
+mount -t tmpfs vol "$BASE/t/h/vol"
+mount -t tmpfs x "$BASE/t/x"`, false) {
+		return
+	}
+	tree := os.Getenv("BASE") + "/t"
+	fd, err := unix.Open(tree+"/h/vol", unix.O_PATH, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	vol, err := mountIDOf(fd)
+	unix.Close(fd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cover := func() {
+		t.Helper()
+		if err := unix.Mount("cover", tree+"/h", "tmpfs", 0, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	volRO := func() bool {
+		t.Helper()
+		_, opts := mountByID(t, vol)
+		return hasOpt(opts, "ro")
+	}
+
+	// A path that leads to another mount is not the mount listed, and
+	// that other mount is not remounted in its place.
+	reached, _, err := remountByID(mountPoint{id: vol, point: tree + "/x"}, unix.MS_RDONLY)
+	if reached || err != nil || mountFlags(t, tree+"/x")&unix.ST_RDONLY != 0 {
+		t.Fatalf("the mount on x remounted as another one: reached %v, err %v", reached, err)
+	}
+
+	cover()
+	if err := remountTreeRO(tree, nil); err != nil {
+		t.Fatal(err)
+	}
+	if volRO() || !unreachable.ids[vol] {
+		t.Fatalf("the covered mount: read-only %v, found out of reach %v", volRO(), unreachable.ids[vol])
+	}
+	if err := unix.Unmount(tree+"/h", 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := remountTreeRO(tree, nil); err != nil {
+		t.Fatal(err)
+	}
+	if !volRO() {
+		t.Error("uncovered, the mount was still taken for one out of reach and left writable")
+	}
+
+	// Moved away, the cover is the same mount with the same parent, at
+	// another place.
+	rw := func(paths ...string) {
+		t.Helper()
+		for _, p := range paths {
+			if err := mountFD(-1, "", mustOpenPath(t, tree+p), "", unix.MS_REMOUNT|unix.MS_BIND, ""); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	rw("/h/vol")
+	cover()
+	if err := remountTreeRO(tree, nil); err != nil {
+		t.Fatal(err)
+	}
+	if volRO() || !unreachable.ids[vol] {
+		t.Fatalf("the covered mount: read-only %v, found out of reach %v", volRO(), unreachable.ids[vol])
+	}
+	if err := unix.Mount(tree+"/h", tree+"/away", "", unix.MS_MOVE, ""); err != nil {
+		t.Skipf("move the cover: %v", err)
+	}
+	if err := remountTreeRO(tree, nil); err != nil {
+		t.Fatal(err)
+	}
+	if !volRO() {
+		t.Error("with the cover moved away, the mount was still taken for one out of reach and left writable")
+	}
+
+	// The same in the middle of a start. The first pass does not find
+	// the mount on x (its directory is not there, the once), so a
+	// second pass tries it again, with the covered mount already found
+	// out of reach in the first; the cover goes away during that try.
+	rw("/h/vol", "/x")
+	cover()
+	unreachable = provenUnreachable{}
+	opens := 0
+	walkOpenat = func(dirfd int, name string, flags int, mode uint32) (int, error) {
+		if name == "x" && flags&unix.O_DIRECTORY != 0 {
+			switch opens++; opens {
+			case 1:
+				return -1, unix.ENOENT
+			case 3:
+				if err := unix.Unmount(tree+"/h", 0); err != nil {
+					t.Errorf("unmount the cover: %v", err)
+				}
+			}
+		}
+		return unix.Openat(dirfd, name, flags, mode)
+	}
+	defer func() { walkOpenat = unix.Openat }()
+	if err := remountTreeRO(tree, nil); err != nil {
+		t.Fatal(err)
+	}
+	if opens < 3 {
+		t.Fatalf("the mount on x was tried %d times, want a second pass", opens)
+	}
+	if !volRO() {
+		t.Error("uncovered during the last pass, the mount was left writable and the start went on")
+	}
+}
+
+// mustOpenPath opens path O_PATH; the descriptor is left to the test's
+// end.
+func mustOpenPath(t *testing.T, path string) int {
+	t.Helper()
+	fd, err := unix.Open(path, unix.O_PATH|unix.O_NOFOLLOW, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { unix.Close(fd) })
+	return fd
 }
