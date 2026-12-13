@@ -290,3 +290,174 @@ func TestConfigRestoreLeavesAFileHardLinkedFromOutside(t *testing.T) {
 		t.Errorf("no warning about the file left: %q", said)
 	}
 }
+
+// A bind mount inside the tree, of a directory that lies elsewhere on
+// the same file system, and of a single file: the walks crossed both.
+// Read-write, the files of the mount's source, another dynamic-user
+// service's, were given to the starting service where they lie.
+// Read-only, a start that had to walk failed (EROFS) at every attempt,
+// and a take-over left the service directory closed, root:root 1700,
+// where before the take-overs existed the service simply started. No
+// walk crosses a mount point now: what is mounted there keeps its
+// owners, the rest of the tree is taken, and the start goes on.
+func TestWalksDoNotCrossAMountPoint(t *testing.T) {
+	if !inUserNS(t) {
+		return
+	}
+	for _, readOnly := range []bool{false, true} {
+		for _, c := range []struct {
+			name string
+			s    serviceDirSetup
+		}{
+			{"dynamic-user", serviceDirSetup{uid: 2000, gid: 2000, pool: testPool}},
+			{"run-as", serviceDirSetup{uid: 3000, gid: 3000, leftPool: testPool}},
+			{"root", serviceDirSetup{leftPool: testPool}},
+		} {
+			name := fmt.Sprintf("%s start, read-only %v", c.name, readOnly)
+			d, root := reviewDir(t)
+			src := filepath.Join(root, "elsewhere")
+			mnt := filepath.Join(d.Path, "mnt")
+			fileMnt := filepath.Join(d.Path, "file-mnt")
+			for _, p := range []string{src, mnt} {
+				if err := os.MkdirAll(p, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, f := range []string{filepath.Join(src, "theirs"), filepath.Join(root, "their-file"), fileMnt,
+				filepath.Join(d.Path, "a"), filepath.Join(d.Path, "z")} {
+				if err := os.WriteFile(f, nil, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			chownTree(t, d.Path, 1000)
+			chownTree(t, src, 1500)
+			if err := os.Chown(filepath.Join(root, "their-file"), 1500, 1500); err != nil {
+				t.Fatal(err)
+			}
+			if err := unix.Mount(src, mnt, "", unix.MS_BIND, ""); err != nil {
+				t.Skipf("bind mount: %v", err)
+			}
+			defer unix.Unmount(mnt, unix.MNT_DETACH)
+			if err := unix.Mount(filepath.Join(root, "their-file"), fileMnt, "", unix.MS_BIND, ""); err != nil {
+				t.Skipf("bind mount of a file: %v", err)
+			}
+			defer unix.Unmount(fileMnt, unix.MNT_DETACH)
+			if readOnly {
+				for _, m := range []string{mnt, fileMnt} {
+					if err := unix.Mount("", m, "", unix.MS_BIND|unix.MS_REMOUNT|unix.MS_RDONLY, ""); err != nil {
+						t.Skipf("remount read-only: %v", err)
+					}
+				}
+			}
+			var said []string
+			c.s.info = func(m string) { said = append(said, m) }
+			for i := 1; i <= 2; i++ {
+				if err := ensureServiceDirsWith([]ServiceDir{d}, c.s); err != nil {
+					t.Fatalf("%s, attempt %d: %v (service directory %s)", name, i, err, lstatOf(t, d.Path))
+				}
+			}
+			for _, f := range []string{mnt, filepath.Join(mnt, "theirs"), fileMnt, filepath.Join(src, "theirs"), filepath.Join(root, "their-file")} {
+				var st unix.Stat_t
+				if err := unix.Lstat(f, &st); err != nil {
+					t.Fatal(err)
+				}
+				if st.Uid != 1500 || st.Gid != 1500 {
+					t.Errorf("%s: %s, mounted from outside the tree, is now %d:%d's; want 1500:1500", name, f, st.Uid, st.Gid)
+				}
+			}
+			want := fmt.Sprintf("%d:%d 0600", c.s.uid, c.s.gid)
+			for _, f := range []string{"a", "z"} {
+				if got := lstatOf(t, filepath.Join(d.Path, f)); got != want {
+					t.Errorf("%s: %s is %s; want %s", name, f, got, want)
+				}
+			}
+			if got, want := lstatOf(t, d.Path), fmt.Sprintf("%d:%d 0755", c.s.uid, c.s.gid); got != want {
+				t.Errorf("%s: service directory %s; want %s", name, got, want)
+			}
+			if all := strings.Join(said, "\n"); !strings.Contains(all, "2 mount points inside it were not crossed") {
+				t.Errorf("%s: the start does not say what it left: %q", name, said)
+			}
+		}
+	}
+}
+
+// Where the kernel gives no mount id (before Linux 5.8) a mount point
+// is told by its device: another file system mounted inside the tree
+// is still not crossed.
+func TestWalksDoNotCrossAnotherFileSystemWithoutMountIDs(t *testing.T) {
+	if !inUserNS(t) {
+		return
+	}
+	walkMountIDs = false
+	defer func() { walkMountIDs = true }()
+	d, _ := reviewDir(t)
+	mnt := filepath.Join(d.Path, "mnt")
+	if err := os.Mkdir(mnt, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(d.Path, "a"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	chownTree(t, d.Path, 1000)
+	if err := unix.Mount("tmpfs", mnt, "tmpfs", 0, "mode=0755"); err != nil {
+		t.Skipf("tmpfs mount: %v", err)
+	}
+	defer unix.Unmount(mnt, unix.MNT_DETACH)
+	theirs := filepath.Join(mnt, "theirs")
+	if err := os.WriteFile(theirs, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	chownTree(t, mnt, 1500)
+	if err := ensureServiceDirsWith([]ServiceDir{d}, serviceDirSetup{uid: 2000, gid: 2000, pool: testPool}); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{mnt, theirs} {
+		if got := lstatOf(t, f); !strings.HasPrefix(got, "1500:1500 ") {
+			t.Errorf("%s, on another file system, is now %s; want 1500:1500", f, got)
+		}
+	}
+	if got := lstatOf(t, filepath.Join(d.Path, "a")); got != "2000:2000 0600" {
+		t.Errorf("a is %s; want 2000:2000 0600", got)
+	}
+}
+
+// statMount stands in for fstat in the walks: what it says of an entry
+// must be what fstat says, the device as fstat encodes it included
+// (other services' directories are known by device and inode).
+func TestStatMountAgreesWithFstat(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "f")
+	if err := os.WriteFile(file, nil, 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("f", filepath.Join(dir, "l")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(file, filepath.Join(dir, "f2")); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{dir, file, filepath.Join(dir, "l"), "/proc", "/dev/null"} {
+		fd, err := unix.Open(p, unix.O_PATH|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var want, got unix.Stat_t
+		if err := unix.Fstat(fd, &want); err != nil {
+			t.Fatal(err)
+		}
+		_, ok, err := statMount(fd, &got)
+		unix.Close(fd)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !ok {
+			t.Skip("no mount ids from this kernel")
+		}
+		if got.Dev != want.Dev || got.Ino != want.Ino || got.Mode != want.Mode || got.Uid != want.Uid ||
+			got.Gid != want.Gid || got.Nlink != want.Nlink {
+			t.Errorf("%s: statMount %d:%d mode %o owner %d:%d links %d; fstat %d:%d mode %o owner %d:%d links %d", p,
+				got.Dev, got.Ino, got.Mode, got.Uid, got.Gid, got.Nlink,
+				want.Dev, want.Ino, want.Mode, want.Uid, want.Gid, want.Nlink)
+		}
+	}
+}

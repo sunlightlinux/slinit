@@ -1115,6 +1115,10 @@ func (s *serviceDirSetup) tell(path string, n *walkNotes) {
 	if n.closedMore > 0 {
 		s.info(fmt.Sprintf("service directory %s: %d more closed directories inside it were not entered", path, n.closedMore))
 	}
+	if n.mounts > 0 {
+		s.info(fmt.Sprintf("service directory %s: %d mount points inside it were not crossed: what is mounted there keeps its owners",
+			path, n.mounts))
+	}
 	if n.others > 0 {
 		s.info(fmt.Sprintf("service directory %s: %d directories of other running services inside it were left as they are",
 			path, n.others))

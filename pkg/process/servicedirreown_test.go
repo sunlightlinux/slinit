@@ -367,8 +367,8 @@ func TestEnsureServiceDirsReownBatchesAndDepth(t *testing.T) {
 	}
 }
 
-// Fail-closed: an entry that cannot be re-owned (a read-only mount in
-// the tree) fails the start, and leaves the directory closed and
+// Fail-closed: a tree that cannot be re-owned (one too deep to walk)
+// fails the start, and leaves the directory closed and
 // unmarked, so the next start walks it all again.
 func TestEnsureServiceDirsReownFailureFailsStart(t *testing.T) {
 	if !inUserNS(t) {
@@ -376,23 +376,7 @@ func TestEnsureServiceDirsReownFailureFailsStart(t *testing.T) {
 	}
 	const oldUID, newUID = 1000, 2000
 	base, dir, _ := stateTree(t, oldUID)
-	ro := filepath.Join(dir, "ro")
-	if err := os.Mkdir(ro, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := syscall.Mount("tmpfs", ro, "tmpfs", 0, "mode=0755"); err != nil {
-		t.Skipf("tmpfs mount: %v", err)
-	}
-	defer syscall.Unmount(ro, syscall.MNT_DETACH)
-	if err := os.WriteFile(filepath.Join(ro, "f"), nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chown(filepath.Join(ro, "f"), oldUID, oldUID); err != nil {
-		t.Fatal(err)
-	}
-	if err := syscall.Mount("", ro, "", syscall.MS_REMOUNT|syscall.MS_RDONLY, ""); err != nil {
-		t.Skipf("remount ro: %v", err)
-	}
+	remove := walkObstacle(t, dir, oldUID)
 	d := ServiceDir{Path: dir, Base: base, Mode: 0o755, Kind: "state"}
 	if err := ensureServiceDirs([]ServiceDir{d}, newUID, newUID, testPool); err == nil {
 		t.Fatal("start went on with a tree it could not re-own")
@@ -406,9 +390,7 @@ func TestEnsureServiceDirsReownFailureFailsStart(t *testing.T) {
 		t.Error("the old UID can still enter the directory after a failed walk")
 	}
 	// The next start, the obstacle gone, walks the whole tree again.
-	if err := syscall.Unmount(ro, syscall.MNT_DETACH); err != nil {
-		t.Fatal(err)
-	}
+	remove()
 	if err := ensureServiceDirs([]ServiceDir{d}, newUID, newUID, testPool); err != nil {
 		t.Fatal(err)
 	}
@@ -599,28 +581,27 @@ func TestLockDynamicServiceDirSwappedLeaf(t *testing.T) {
 	}
 }
 
-// roObstacle mounts a read-only tmpfs holding a file of owner in dir,
-// so a walk over dir fails there; the returned func removes it.
-func roObstacle(t *testing.T, dir string, owner int) func() {
+// walkObstacle puts in dir a tree of owner's that no walk gets through
+// (deeper than maxReownDepth), so a walk over dir fails there; the
+// returned func removes it. It was a read-only mount until the walks
+// stopped crossing mount points.
+func walkObstacle(t *testing.T, dir string, owner int) func() {
 	t.Helper()
-	ro := filepath.Join(dir, "ro")
-	if err := os.Mkdir(ro, 0o755); err != nil {
+	deep := filepath.Join(dir, "ro")
+	if err := os.MkdirAll(deep+strings.Repeat("/d", maxReownDepth+2), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := syscall.Mount("tmpfs", ro, "tmpfs", 0, "mode=0755"); err != nil {
-		t.Skipf("tmpfs mount: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(ro, "f"), nil, 0o600); err != nil {
+	err := filepath.Walk(deep, func(p string, _ os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+		return os.Lchown(p, owner, owner)
+	})
+	if err != nil {
 		t.Fatal(err)
-	}
-	if err := os.Chown(filepath.Join(ro, "f"), owner, owner); err != nil {
-		t.Fatal(err)
-	}
-	if err := syscall.Mount("", ro, "", syscall.MS_REMOUNT|syscall.MS_RDONLY, ""); err != nil {
-		t.Skipf("remount ro: %v", err)
 	}
 	return func() {
-		if err := syscall.Unmount(ro, syscall.MNT_DETACH); err != nil {
+		if err := os.RemoveAll(deep); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -649,10 +630,10 @@ func TestEnsureServiceDirsResumesNonPoolPrev(t *testing.T) {
 		saved := reownPrevXattr
 		reownPrevXattr = c.xattr
 		base, dir, _ := stateTree(t, static)
-		unmount := roObstacle(t, dir, static)
+		unmount := walkObstacle(t, dir, static)
 		d := ServiceDir{Path: dir, Base: base, Mode: 0o755, Kind: "state"}
 		if err := ensureServiceDirs([]ServiceDir{d}, newUID, newUID, testPool); err == nil {
-			t.Fatalf("%s: walk over a read-only mount succeeded", c.why)
+			t.Fatalf("%s: walk over a tree too deep succeeded", c.why)
 		}
 		if u, _, _ := ownerOf(t, dir); u != c.wantTop {
 			t.Errorf("%s: directory owned by %d after the interrupted walk; want %d", c.why, u, c.wantTop)
