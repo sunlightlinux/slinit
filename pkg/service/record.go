@@ -1138,7 +1138,11 @@ func (sr *ServiceRecord) allocateDynamicUID() error {
 		return nil
 	}
 	pool := sr.services.UIDPool()
-	sr.services.releaseOrphanUIDs(nil)
+	// This service has opened none of its directories yet and uses
+	// nothing: one it names that an unloaded service's UID is still
+	// kept for is closed, and that UID given back, before its start
+	// gets there, instead of the start being refused for it.
+	sr.services.releaseOrphanUIDs(sr)
 	reserved, dirs, wasReserved := pool.ReservedFor(sr.serviceName)
 	uid, err := pool.Allocate(sr.serviceName)
 	if err != nil {

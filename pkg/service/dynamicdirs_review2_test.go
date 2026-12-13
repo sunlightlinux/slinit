@@ -427,3 +427,44 @@ func TestKeptUIDOfALoadedServiceWaitsForItsCgroupToo(t *testing.T) {
 		t.Errorf("UID %d still kept after the cgroup emptied (%s)", uid, poolCounts(set))
 	}
 }
+
+// A dynamic-user service that names the directory of an unloaded
+// service's kept UID, free by now, starts: the UID is given back and
+// the directory closed before the start reaches it. It was refused,
+// once: the release ran from the start's own allocation and counted the
+// starting service, which has opened nothing yet, as using the
+// directory.
+func TestStartOnAnOrphansDirectoryIsNotRefused(t *testing.T) {
+	if !inRootUserNS(t) {
+		return
+	}
+	cg, populated := fakeCgroup(t)
+	populated(true)
+	d := stateDir(t)
+	set, _ := newTestSet()
+	dyn := dynInternal(set, "dyn@0", cg, d)
+	set.StartService(dyn)
+	startDirsAs(t, set, dyn, 0)
+	set.StopService(dyn)
+	set.UnloadService(dyn)
+	static := NewInternalService(set, "static")
+	set.AddService(static)
+	static.Record().SetServiceDirs([]process.ServiceDir{d}, 0)
+	set.StartService(static)
+	startDirsAs(t, set, static, 65534)
+	populated(false)
+	// Stopped without the release that its stop would run.
+	static.Record().SetServiceDirs(nil, 0)
+	set.StopService(static)
+	if poolInUse(set) != 1 {
+		t.Fatalf("fixture: no orphan left: %s", poolCounts(set))
+	}
+	x := dirSleeper(set, "x", true, 0, d)
+	if st := startAndSettle(set, x); st != StateStarted {
+		t.Fatalf("the first start of a dynamic-user service on the directory: %v (%s, directory %s)", st, poolCounts(set), ownerMode(t, d.Path))
+	}
+	if n := poolInUse(set); n != 1 {
+		t.Errorf("%d UIDs in use with one service running; want 1 (%s)", n, poolCounts(set))
+	}
+	stopAndSettle(t, set, x)
+}
