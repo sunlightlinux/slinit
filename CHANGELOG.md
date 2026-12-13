@@ -253,6 +253,13 @@ in full under Security or Fixed):
   and so let a drop-in's typo switch a protection off; it is now ignored
   with a warning. systemd's short forms `y`, `n`, `t` and `f` are read
   as the booleans they are, in every directive.
+- **Service credentials are kept out of swap.** The tmpfs behind
+  `$CREDENTIALS_DIRECTORY` (`load-credential`, `set-credential`,
+  `import-credential`) was an ordinary one, whose pages the kernel may
+  write to the swap device, where a secret outlives the service and the
+  boot. It is now mounted `noswap`, as systemd mounts its own, where
+  tmpfs has the option (Linux 6.4); an older kernel, and a slinit inside
+  a user namespace, where tmpfs refuses it, get the tmpfs they had.
 - **Any local user could label its entries with any journal
   namespace.** slinit-journald took a sender's `namespace` as sent on
   its world-writable events socket, so `slinit-journalctl --namespace=NS`

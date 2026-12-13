@@ -74,9 +74,17 @@ func SetupCredentials(serviceName string, sources []CredentialSource, uid, gid u
 	if err := unmountAll(dir); err != nil && err != unix.EPERM {
 		return "", fmt.Errorf("credentials umount %s: %w", dir, err)
 	}
-	mountOpts := "size=1M,mode=0700"
-	if err := unix.Mount("tmpfs", dir, "tmpfs",
-		unix.MS_NOSUID|unix.MS_NODEV|unix.MS_NOEXEC, mountOpts); err != nil {
+	// noswap (tmpfs, Linux 6.4) keeps the secrets out of the swap device,
+	// where they would outlive the service and the boot; systemd asks for
+	// it first as well. EINVAL is a kernel without the option, or a user
+	// namespace, where tmpfs refuses it: the plain tmpfs then, as before.
+	mountOpts := "size=1M,mode=0700,noswap"
+	err := credentialsMount(dir, unix.MS_NOSUID|unix.MS_NODEV|unix.MS_NOEXEC, mountOpts)
+	if err == unix.EINVAL {
+		mountOpts = "size=1M,mode=0700"
+		err = credentialsMount(dir, unix.MS_NOSUID|unix.MS_NODEV|unix.MS_NOEXEC, mountOpts)
+	}
+	if err != nil {
 		return "", fmt.Errorf("credentials mount tmpfs %s: %w", dir, err)
 	}
 
@@ -127,13 +135,20 @@ func SetupCredentials(serviceName string, sources []CredentialSource, uid, gid u
 
 	// Lock down: remount read-only so the service cannot mutate its
 	// own credentials at runtime. Failure here is fatal: a writable
-	// credentials dir defeats the point.
-	if err := unix.Mount("", dir, "", unix.MS_REMOUNT|unix.MS_RDONLY|
+	// credentials dir defeats the point. With the options of the mount:
+	// tmpfs refuses a remount that leaves noswap out of a noswap mount.
+	if err := credentialsMount(dir, unix.MS_REMOUNT|unix.MS_RDONLY|
 		unix.MS_NOSUID|unix.MS_NODEV|unix.MS_NOEXEC, mountOpts); err != nil {
 		teardown()
 		return "", fmt.Errorf("credentials remount ro %s: %w", dir, err)
 	}
 	return dir, nil
+}
+
+// credentialsMount mounts, or with MS_REMOUNT reconfigures, the
+// credentials tmpfs at dir; a var so a test can see what is asked for.
+var credentialsMount = func(dir string, flags uintptr, data string) error {
+	return unix.Mount("tmpfs", dir, "tmpfs", flags, data)
 }
 
 // makeCredentialsDir creates dir under root. The root is 0755 like
