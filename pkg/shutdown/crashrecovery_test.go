@@ -435,11 +435,17 @@ func TestWriteConsoleNeverBlocks(t *testing.T) {
 		t.Skipf("open %s: %v", pts, err)
 	}
 	defer unix.Close(fd)
-	for chunk := make([]byte, 1024); ; {
+	// Full, and still full a moment later: the kernel moves what was
+	// written towards the reader in the background, which makes a
+	// little room again after the first refusal.
+	for chunk, refused := make([]byte, 1024), 0; refused < 10; {
 		if _, err := unix.Write(fd, chunk); err == unix.EAGAIN {
-			break // full
+			refused++
+			time.Sleep(20 * time.Millisecond)
 		} else if err != nil && err != unix.EINTR {
 			t.Skipf("filling the pty: %v", err)
+		} else {
+			refused = 0
 		}
 	}
 

@@ -255,13 +255,19 @@ SLINIT_PANIC_AT=service-timer exec "`+bin+`" -d "$D/sd" -p "$D/sock" --syslog-so
 	}
 	defer unix.Close(fd)
 	filled := 0
-	for chunk := bytes.Repeat([]byte("x"), 1024); ; {
+	// Full, and still full a moment later: the kernel moves what was
+	// written towards the reader in the background, which makes a
+	// little room again after the first refusal.
+	for chunk, refused := bytes.Repeat([]byte("x"), 1024), 0; refused < 10; {
 		n, err := unix.Write(fd, chunk)
 		if err == unix.EAGAIN {
-			break
+			refused++
+			time.Sleep(20 * time.Millisecond)
+			continue
 		} else if err != nil && err != unix.EINTR {
 			t.Fatalf("filling the console: %v", err)
 		}
+		refused = 0
 		if n > 0 {
 			filled += n
 		}

@@ -398,6 +398,8 @@ func writeConsole(msg string) {
 			return
 		}
 		unix.Poll([]unix.PollFd{{Fd: int32(fd), Events: unix.POLLOUT}}, int(left/time.Millisecond)+1)
+		// A terminal that reports room it then refuses: no spinning.
+		time.Sleep(5 * time.Millisecond)
 	}
 }
 
