@@ -2302,6 +2302,11 @@ table is read from */proc/self/mountinfo*). Without it the start fails
 hide */proc* (**inaccessible-paths** = */proc*, a
 **temporary-filesystem** or a bind on it): the runner keeps what it
 needs open from before, and the order of the entries does not matter.
+For each mount the runner steps into its */proc/self/fd* and back. If
+the directory it was started in cannot be entered again (root is
+refused in a user's FUSE mount), the service starts in */*, as it does
+when that directory is hidden by the sandbox, and a relative
+**working-dir** fails the start instead of being taken from */*.
 
 **private-devices**=*yes*|*no* (since 4.1.0)
 :   Give the service a */dev* of its own: a tmpfs (*nosuid*, *noexec*)
@@ -2437,7 +2442,11 @@ needs open from before, and the order of the entries does not matter.
     without it hides it and fails the start. Every
     mount below a read-only path is remounted read-only too (until
     4.0.3, only the mount at the path was, so separate filesystems below
-    it stayed writable). *no* (default) disables the remount.
+    it stayed writable). A mount root cannot get to is left as it is,
+    as on every earlier version: one below a FUSE file system that a
+    user mounted without *allow_other* lets only that user in, so it
+    stays writable for a service that runs as that user. *no* (default)
+    disables the remount.
 
 **read-only-paths**=*path*...
 :   Bind-mount each absolute path on top of itself and remount it
