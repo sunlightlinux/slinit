@@ -258,7 +258,7 @@ tmpfs /run tmpfs rw 0 0
 	}
 }
 
-func TestUnmountOneFallsBackToDetach(t *testing.T) {
+func TestUnmountOneRemountsABusyMountReadOnlyThenDetaches(t *testing.T) {
 	origUmount := unmountFunc
 	origMount := mountFunc
 	t.Cleanup(func() {
@@ -266,26 +266,31 @@ func TestUnmountOneFallsBackToDetach(t *testing.T) {
 		mountFunc = origMount
 	})
 
-	calls := 0
+	var calls []string
 	unmountFunc = func(target string, flags int) error {
-		calls++
-		if calls == 1 {
+		calls = append(calls, "umount:"+flagName(flags))
+		if flags != unix.MNT_DETACH {
 			return syscall.EBUSY
 		}
-		return nil // second call (MNT_DETACH) succeeds
+		return nil
 	}
 	mountFunc = func(source, target, fstype string, flags uintptr, data string) error {
-		t.Errorf("remount should not be called when detach succeeded")
+		if target != "/home" || flags != unix.MS_REMOUNT|unix.MS_RDONLY {
+			t.Errorf("mount(%q, %#x), want a read-only remount of /home", target, flags)
+		}
+		calls = append(calls, "remount-ro")
 		return nil
 	}
 
-	unmountOne(mountEntry{target: "/home"}, logging.New(logging.LevelDebug))
-	if calls != 2 {
-		t.Errorf("expected 2 unmount attempts, got %d", calls)
+	unmountOne(mountEntry{target: "/home", fstype: "ext4"}, logging.New(logging.LevelDebug))
+	if want := []string{"umount:none", "remount-ro", "umount:detach"}; !reflect.DeepEqual(calls, want) {
+		t.Errorf("calls %v, want %v", calls, want)
 	}
 }
 
-func TestUnmountOneRemountsReadOnlyOnTotalFailure(t *testing.T) {
+// A busy network file system is detached without the remount, which
+// could wait on its server.
+func TestUnmountOneDoesNotRemountANetworkFS(t *testing.T) {
 	origUmount := unmountFunc
 	origMount := mountFunc
 	t.Cleanup(func() {
@@ -293,16 +298,22 @@ func TestUnmountOneRemountsReadOnlyOnTotalFailure(t *testing.T) {
 		mountFunc = origMount
 	})
 
-	unmountFunc = func(target string, flags int) error { return syscall.EBUSY }
-	mounted := ""
+	var calls []string
+	unmountFunc = func(target string, flags int) error {
+		calls = append(calls, "umount:"+flagName(flags))
+		if flags != unix.MNT_DETACH {
+			return syscall.EBUSY
+		}
+		return nil
+	}
 	mountFunc = func(source, target, fstype string, flags uintptr, data string) error {
-		mounted = target
+		calls = append(calls, "remount-ro")
 		return nil
 	}
 
-	unmountOne(mountEntry{target: "/home"}, logging.New(logging.LevelDebug))
-	if mounted != "/home" {
-		t.Errorf("expected /home to be remounted ro, got %q", mounted)
+	unmountOne(mountEntry{target: "/mnt/nfs", fstype: "nfs4"}, logging.New(logging.LevelDebug))
+	if want := []string{"umount:force", "umount:detach"}; !reflect.DeepEqual(calls, want) {
+		t.Errorf("calls %v, want %v", calls, want)
 	}
 }
 

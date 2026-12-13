@@ -157,8 +157,8 @@ func shouldSkipUnmount(e mountEntry) bool {
 }
 
 // unmountAll reads /proc/mounts, sorts it deepest-first, and unmounts
-// every entry shouldSkipUnmount does not keep. Busy mounts fall back to
-// MNT_DETACH; remaining failures are remounted read-only. Finally /usr,
+// every entry shouldSkipUnmount does not keep. Busy mounts are remounted
+// read-only and detached with MNT_DETACH. Finally /usr,
 // when it is a mount of its own, and root are remounted read-only.
 // Replaces the previous exec of /bin/umount -a -r.
 func unmountAll(logger *logging.Logger) {
@@ -263,18 +263,25 @@ func unmountOne(e mountEntry, logger *logging.Logger) {
 		return
 	}
 
-	// Busy → lazy detach.
-	if err := unmountFunc(e.target, int(unix.MNT_DETACH)); err == nil {
-		logger.Debug("Lazy-unmounted %s", e.target)
-		return
+	// Busy. Read-only first, as systemd's shutdown remounts before it
+	// unmounts: the lazy detach below succeeds on a file system in use,
+	// which then stays mounted inside the kernel, read-write, for as
+	// long as its user lives - at this point until the reboot syscall.
+	// Not for a network file system: nothing of it is left dirty, and
+	// the remount can wait on a server that is gone.
+	if !isNetworkFS(e.fstype) {
+		if err := mountFunc("", e.target, "", unix.MS_REMOUNT|unix.MS_RDONLY, ""); err != nil {
+			logger.Debug("Remounting busy %s read-only: %v", e.target, err)
+		} else {
+			logger.Debug("Remounted busy %s read-only", e.target)
+		}
 	}
 
-	// Last resort: remount read-only so pending writes are flushed and
-	// the filesystem is safe to abandon.
-	if err := mountFunc("", e.target, "", unix.MS_REMOUNT|unix.MS_RDONLY, ""); err != nil {
+	// Lazy detach, so that it does not keep its parent busy in turn.
+	if err := unmountFunc(e.target, int(unix.MNT_DETACH)); err != nil {
 		logger.Debug("Failed to clean up %s: %v", e.target, err)
 	} else {
-		logger.Debug("Remounted %s read-only", e.target)
+		logger.Debug("Lazy-unmounted %s", e.target)
 	}
 }
 

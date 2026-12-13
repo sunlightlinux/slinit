@@ -147,3 +147,45 @@ func TestMountUnlessTypeDoesNotStack(t *testing.T) {
 		t.Errorf("proc on a plain directory, twice: %d mounts; want 1", got)
 	}
 }
+
+// A file system still in use at the unmount pass was detached lazily and
+// nothing more: detached, it stays mounted read-write inside the kernel
+// for as long as its user lives, which at that point is until the reboot
+// syscall, so it was never cleanly unmounted and never read-only either.
+// It is remounted read-only first.
+func TestBusyMountIsReadOnlyBeforeItIsDetached(t *testing.T) {
+	if !inPrivateNS(t) {
+		return
+	}
+	dir := t.TempDir()
+	if err := unix.Mount("none", dir, "tmpfs", 0, ""); err != nil {
+		t.Fatalf("mount tmpfs: %v", err)
+	}
+	t.Cleanup(func() { unix.Unmount(dir, unix.MNT_DETACH) })
+	if err := os.WriteFile(filepath.Join(dir, "f"), []byte("x"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	// What keeps it busy: a file open for reading, as a loop device's
+	// backing file or PID 1's own executable is.
+	f, err := os.Open(filepath.Join(dir, "f"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := unix.Unmount(dir, 0); err != unix.EBUSY {
+		t.Fatalf("plain unmount = %v, want EBUSY; the test proves nothing", err)
+	}
+
+	unmountOne(mountEntry{source: "none", target: dir, fstype: "tmpfs"}, logging.New(logging.LevelError))
+
+	if n := countMounts(t, dir); n != 0 {
+		t.Errorf("%s is still in the mount table (%d)", dir, n)
+	}
+	var st unix.Statfs_t
+	if err := unix.Fstatfs(int(f.Fd()), &st); err != nil {
+		t.Fatal(err)
+	}
+	if st.Flags&unix.ST_RDONLY == 0 {
+		t.Error("the detached file system is still read-write")
+	}
+}

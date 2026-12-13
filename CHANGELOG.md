@@ -418,6 +418,14 @@ in full under Security or Fixed):
 
 ### Fixed
 
+- **A file system still in use at shutdown went into the reboot
+  read-write.** The built-in unmount pass detached it lazily, which
+  succeeds at once but leaves it mounted inside the kernel for as long
+  as its user lives (a loop device's backing file, a file PID 1 itself
+  holds open); the read-only remount was only the fallback for a detach
+  that failed, which it practically never does. A busy file system is
+  now remounted read-only before it is detached, as systemd's shutdown
+  does; a network file system is only detached.
 - **The shutdown's own unmount pass took `/proc`, `/sys`, `/dev`, `/run`
   and a separate `/usr` away with everything else,** before the steps
   that need them. The scripts in `system-shutdown` directories ran
