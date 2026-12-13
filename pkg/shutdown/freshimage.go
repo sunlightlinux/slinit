@@ -1,0 +1,196 @@
+package shutdown
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"strconv"
+	"time"
+
+	"golang.org/x/sys/unix"
+
+	"github.com/sunlightlinux/slinit/pkg/logging"
+	"github.com/sunlightlinux/slinit/pkg/service"
+)
+
+// A package update replaces /usr/bin/slinit by renaming a new file over
+// it. The slinit that is running keeps the old file, now without a name,
+// until it exits, and PID 1 never exits. The kernel refuses to remount a
+// filesystem read-only while it holds a file that is unlinked and still
+// open (sb_prepare_remount_readonly, EBUSY), so the first shutdown after
+// every slinit update left the root filesystem writable: ext4 replayed
+// its journal at the next boot ("recovery required on readonly
+// filesystem"). A replaced libc that slinit still maps does the same.
+//
+// Only a new program image lets go of those files. So when slinit sees
+// it is such an image, it copies itself into memory and executes the
+// copy for the last part of the shutdown: the shutdown hook, swapoff,
+// the unmounts, the sync and the reboot call. It is its own copy, not
+// the file now on disk, which may be any version and need not know how
+// to take over a shutdown. systemd gets the same effect by executing
+// systemd-shutdown.
+
+// ResumeArg is the first argument of a slinit executed to finish a
+// shutdown; the second is the state. See Resume.
+const ResumeArg = "--resume-shutdown"
+
+// finalState is what the last part of the shutdown needs from the image
+// that started it.
+type finalState struct {
+	Type           service.ShutdownType `json:"type"`
+	Sync           bool                 `json:"sync"`
+	RebootDelay    time.Duration        `json:"reboot_delay,omitempty"`
+	WatchdogReboot bool                 `json:"watchdog_reboot,omitempty"`
+	WatchdogWait   time.Duration        `json:"watchdog_wait,omitempty"`
+	WatchdogFD     int                  `json:"watchdog_fd,omitempty"`
+	RebootArg      *string              `json:"reboot_arg,omitempty"`
+	ConsoleLevel   logging.Level        `json:"console_level"`
+}
+
+// beforeFreshImage runs right before the copy is executed. cmd/slinit
+// stops the catch-all logger in it, which puts fd 1 and 2 back on the
+// console: the pipe they were on loses its reader with this image.
+var beforeFreshImage func()
+
+// SetBeforeFreshImage installs the function run before slinit executes
+// a copy of itself to finish a shutdown.
+func SetBeforeFreshImage(fn func()) { beforeFreshImage = fn }
+
+var (
+	selfExePath  = "/proc/self/exe"
+	selfMapsPath = "/proc/self/maps"
+
+	staleImageFunc = staleImage
+	freshImageFunc = execFreshImage
+)
+
+// staleImage reports whether this process holds a file that has been
+// deleted: its own binary, or a library it maps.
+func staleImage() bool {
+	var st unix.Stat_t
+	if err := unix.Stat(selfExePath, &st); err == nil && st.Nlink == 0 {
+		return true
+	}
+	data, err := os.ReadFile(selfMapsPath)
+	return err == nil && mapsHoldDeletedFile(data)
+}
+
+// mapsHoldDeletedFile reports whether a /proc/PID/maps text has a
+// mapping of a deleted file on a filesystem. Memory files (memfd, SysV
+// and POSIX shared memory, /dev/zero) are "deleted" by construction and
+// hold nothing back.
+func mapsHoldDeletedFile(maps []byte) bool {
+	for _, line := range bytes.Split(maps, []byte("\n")) {
+		if !bytes.HasSuffix(line, []byte(" (deleted)")) {
+			continue
+		}
+		f := bytes.Fields(line)
+		if len(f) < 6 {
+			continue
+		}
+		path := f[5]
+		if path[0] != '/' || bytes.HasPrefix(path, []byte("/memfd:")) ||
+			bytes.HasPrefix(path, []byte("/dev/")) || bytes.HasPrefix(path, []byte("/SYSV")) {
+			continue
+		}
+		return true
+	}
+	return false
+}
+
+// execFreshImage copies the running binary into a memory file and
+// executes it with the state of the shutdown. It returns only when that
+// failed; the caller then finishes the shutdown itself.
+func execFreshImage(st finalState, logger *logging.Logger) error {
+	src, err := os.Open(selfExePath)
+	if err != nil {
+		return err
+	}
+	defer src.Close()
+	fd, err := unix.MemfdCreate("slinit-shutdown", unix.MFD_CLOEXEC)
+	if err != nil {
+		return fmt.Errorf("memfd_create: %w", err)
+	}
+	mem := os.NewFile(uintptr(fd), "slinit-shutdown")
+	defer mem.Close()
+	if _, err := io.Copy(mem, src); err != nil {
+		return fmt.Errorf("copying the binary: %w", err)
+	}
+
+	// The watchdog left armed for a reboot goes with us: closing it
+	// here would hand the guard to chance.
+	if heldWatchdog != nil {
+		wfd := int(heldWatchdog.Fd())
+		if _, err := unix.FcntlInt(uintptr(wfd), unix.F_SETFD, 0); err == nil {
+			st.WatchdogFD = wfd
+		}
+	}
+	arg, err := json.Marshal(st)
+	if err != nil {
+		return err
+	}
+	if beforeFreshImage != nil {
+		beforeFreshImage()
+	}
+	path := "/proc/self/fd/" + strconv.Itoa(fd)
+	return execFunc(path, []string{"slinit", ResumeArg, string(arg)}, os.Environ())
+}
+
+// errNotPID1 keeps a stray --resume-shutdown from rebooting a machine.
+var errNotPID1 = errors.New("only PID 1 resumes a shutdown")
+
+// Resume finishes the shutdown described by state, the argument that
+// followed ResumeArg. It does not return unless the state is unusable.
+func Resume(state string) error {
+	if getpidFunc() != 1 {
+		return errNotPID1
+	}
+	var st finalState
+	if err := json.Unmarshal([]byte(state), &st); err != nil {
+		return fmt.Errorf("shutdown state: %w", err)
+	}
+	if st.Type < service.ShutdownHalt || !st.ConsoleLevel.Valid() {
+		return fmt.Errorf("shutdown state: type %d, level %d", st.Type, st.ConsoleLevel)
+	}
+	holdShutdownSignals()
+	syncEnabled = st.Sync
+	rebootDelay = st.RebootDelay
+	watchdogRebootEnabled = st.WatchdogReboot
+	if st.WatchdogWait > 0 {
+		watchdogRebootTimeout = st.WatchdogWait
+	}
+	if st.WatchdogFD > 2 {
+		unix.CloseOnExec(st.WatchdogFD)
+		heldWatchdog = os.NewFile(uintptr(st.WatchdogFD), "watchdog")
+	}
+	rebootArgument.Store(st.RebootArg)
+
+	logger := logging.New(st.ConsoleLevel)
+	logger.Info("Shutdown continues in a fresh image: the running slinit or a library had been replaced on disk")
+	finishShutdown(st.Type, logger)
+	return nil // not reached: finishShutdown holds
+}
+
+// continueInFreshImage hands the rest of the shutdown to a copy of this
+// binary when this image holds deleted files. It returns when there is
+// no need, or when the exec failed.
+func continueInFreshImage(shutdownType service.ShutdownType, logger *logging.Logger) {
+	if getpidFunc() != 1 || !staleImageFunc() {
+		return
+	}
+	st := finalState{
+		Type:           shutdownType,
+		Sync:           syncEnabled,
+		RebootDelay:    rebootDelay,
+		WatchdogReboot: watchdogRebootEnabled,
+		WatchdogWait:   watchdogRebootTimeout,
+		RebootArg:      rebootArgument.Load(),
+		ConsoleLevel:   logger.Level(),
+	}
+	logger.Info("slinit or a library it uses was replaced on disk; finishing the shutdown from a copy in memory")
+	err := freshImageFunc(st, logger)
+	logger.Warn("Could not continue the shutdown in a fresh image: %v (a filesystem holding the replaced file cannot be remounted read-only)", err)
+}

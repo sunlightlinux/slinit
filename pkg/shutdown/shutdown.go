@@ -377,6 +377,19 @@ func Execute(shutdownType service.ShutdownType, logger *logging.Logger) {
 		sleepFunc(finalSleep)
 	}
 
+	// An image that holds deleted files (slinit or libc was updated)
+	// keeps their filesystem from going read-only; the rest runs from a
+	// fresh one then. See freshimage.go.
+	continueInFreshImage(shutdownType, logger)
+
+	finishShutdown(shutdownType, logger)
+}
+
+// finishShutdown is the last part of Execute: the shutdown hook, swapoff
+// and the unmounts, the sync and the reboot call. It needs nothing of
+// the image that ran the first part but what finalState carries, so a
+// fresh image can run it. It does not return.
+func finishShutdown(shutdownType service.ShutdownType, logger *logging.Logger) {
 	// Run shutdown hook; if it exits 0, it handled umount/swapoff itself
 	hookHandledCleanup := runHookFunc(shutdownType, logger)
 

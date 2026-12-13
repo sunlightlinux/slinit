@@ -117,6 +117,16 @@ func main() {
 		return
 	}
 
+	// A slinit executed by its own previous image to finish a shutdown
+	// (pkg/shutdown/freshimage.go). Resume returns only when the state
+	// is unusable or this is not PID 1; the flag parser below then
+	// rejects the argument like any it does not know.
+	if len(os.Args) == 3 && os.Args[1] == shutdown.ResumeArg {
+		if err := shutdown.Resume(os.Args[2]); err != nil {
+			fmt.Fprintf(os.Stderr, "slinit: %s: %v\n", shutdown.ResumeArg, err)
+		}
+	}
+
 	// Claim the shutdown signals before anything else runs.
 	//
 	// The kernel only discards a signal sent to PID 1 when PID 1 has no
@@ -630,6 +640,13 @@ func main() {
 	journalBuf := journal.NewEventBuffer(0)
 	shutdown.SetJournalTailPersister(func(logger *logging.Logger) {
 		persistJournalTail(journalBuf, logger)
+	})
+	// A shutdown finished from a fresh image takes fd 1 and 2 with it:
+	// put them back on the console first, as a soft reboot does.
+	shutdown.SetBeforeFreshImage(func() {
+		if cal != nil {
+			cal.Stop()
+		}
 	})
 	journalEmitter := journal.NewEmitter(journalBuf, journal.SocketPath)
 	journal.SetGlobal(journalEmitter)

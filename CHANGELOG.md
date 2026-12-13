@@ -24,6 +24,24 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+### Fixed
+
+- **The first shutdown after every slinit update left the root
+  filesystem writable.** A package update renames a new `slinit` over
+  the old one; the running PID 1 keeps the old file, unlinked, and the
+  kernel refuses to remount a filesystem read-only while it holds an
+  unlinked file that is still open. So the final `remount / ro` failed
+  with EBUSY, and ext4 replayed its journal at the next boot
+  ("recovery required on readonly filesystem"). An updated libc that
+  slinit still mapped did the same. When PID 1 sees at shutdown that
+  its binary or a mapped library has been deleted, it now copies
+  itself into memory and executes the copy for the last part: the
+  shutdown hook, swapoff, the unmounts, the sync and the reboot call.
+  The copy is the running version, not the one now on disk, so no two
+  versions have to agree on anything. If the exec fails the shutdown
+  goes on as before, and says so. A shutdown with nothing replaced is
+  unchanged.
+
 ## [4.17.3] — 2026-12-13
 
 **A filesystem left writable at shutdown is said aloud.** One change to
