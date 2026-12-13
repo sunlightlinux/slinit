@@ -234,7 +234,13 @@ in full under Security or Fixed):
   not mounted fails with an error saying so. A service whose own
   settings hide `/proc` (`inaccessible-paths = /proc`, a tmpfs or a
   bind on it) starts as before, whatever the order of its entries: the
-  runner opens what it needs before the first mount.
+  runner opens what it needs before the first mount. For each mount it
+  steps into its `/proc/self/fd` and back; when the directory it was
+  started in cannot be entered again (root is refused in a user's FUSE
+  mount) the service starts in `/`, as it does when the sandbox hides
+  that directory, a relative `--chdir` fails the start instead of
+  being resolved against `/`, and so does a start that could enter
+  neither.
 - **In a user namespace the system's links are followed, a volume's
   are not always.** There the host's root, and every other owner
   outside the namespace's id map, is shown as uid 65534. A link of

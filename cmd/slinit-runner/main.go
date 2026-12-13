@@ -534,8 +534,8 @@ func run() error {
 	// for a service slinit starts directly: a directory the user cannot
 	// enter fails the start instead of being entered as root.
 	if *chdirDir != "" {
-		if err := unix.Chdir(*chdirDir); err != nil {
-			return fmt.Errorf("chdir %s: %w", *chdirDir, err)
+		if err := enterServiceDir(*chdirDir); err != nil {
+			return err
 		}
 	}
 
