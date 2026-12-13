@@ -191,6 +191,16 @@ var (
 // syncBounded runs syncFunc, returning when it finishes or when it has
 // stopped making progress.
 func syncBounded(logger *logging.Logger) {
+	if syncUntilStalled() {
+		return
+	}
+	logger.Error("Syncing filesystems: no progress for %v, continuing without it",
+		time.Duration(syncStallChecks)*syncCheckInterval)
+}
+
+// syncUntilStalled is syncBounded without the log line, for the crash
+// path, which has no logger left to trust.
+func syncUntilStalled() bool {
 	done := make(chan struct{})
 	sync := syncFunc
 	go func() {
@@ -201,7 +211,7 @@ func syncBounded(logger *logging.Logger) {
 	for stalls := 0; stalls < syncStallChecks; {
 		select {
 		case <-done:
-			return
+			return true
 		case <-time.After(syncCheckInterval):
 		}
 		if cur, ok := pendingWritebackKB(); ok && cur < prev {
@@ -211,8 +221,7 @@ func syncBounded(logger *logging.Logger) {
 			stalls++
 		}
 	}
-	logger.Error("Syncing filesystems: no progress for %v, continuing without it",
-		time.Duration(syncStallChecks)*syncCheckInterval)
+	return false
 }
 
 // pendingWritebackKB sums Dirty, Writeback and NFS_Unstable from

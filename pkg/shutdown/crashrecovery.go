@@ -75,19 +75,23 @@ func CrashRecovery(isPID1, containerMode bool) {
 
 	// Kill every process except ourselves (PID 1).
 	// kill(-1, SIGKILL) sends to all processes except the caller.
-	syscall.Kill(-1, syscall.SIGKILL)
+	killFunc(-1, syscall.SIGKILL)
 
-	// Sync filesystems to minimize data loss.
-	syscall.Sync()
+	// Sync filesystems to minimize data loss, for as long as the sync
+	// gets anywhere: one that hangs (a server that is gone) must not
+	// keep a machine without an init from rebooting.
+	if !syncUntilStalled() {
+		writeConsole("slinit: sync is making no progress, rebooting without it\n")
+	}
 
 	// Force immediate reboot. This does not return.
-	err := syscall.Reboot(syscall.LINUX_REBOOT_CMD_RESTART)
+	err := rebootFunc(syscall.LINUX_REBOOT_CMD_RESTART)
 	if err != nil {
 		writeConsole(fmt.Sprintf("slinit: reboot syscall failed: %v\n", err))
 	}
 
 	// If reboot failed, halt instead.
-	syscall.Reboot(syscall.LINUX_REBOOT_CMD_HALT)
+	rebootFunc(syscall.LINUX_REBOOT_CMD_HALT)
 
 	// Absolute last resort: block forever (PID 1 must never exit).
 	select {}
