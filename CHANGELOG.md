@@ -162,6 +162,18 @@ in full under Security or Fixed):
   go of for its file system to be unmounted. Tools that read the last
   lines of a shutdown from that file no longer find them there. The
   same holds for a `--catch-all-log` moved off `/run`.
+- **A sandbox path that goes through a user's symbolic link fails the
+  start.** The paths of `temporary-filesystem`, `bind-paths`,
+  `bind-read-only-paths`, `read-write-paths`, `read-only-paths`,
+  `inaccessible-paths`, `no-exec-paths` and `exec-paths` follow root's
+  links in root's directories as before (`/var/run`, `/bin`), and a
+  user's link that stays within that user's own files. A user's link
+  with an absolute target or a `..` out of the user's directory, a
+  user's link in a directory of root's, and a step from one user's
+  directory into another user's are refused with an error naming the
+  component: write the link's target into the setting. The sandbox
+  needs `/proc` mounted (the read-only settings and the service
+  directories already did).
 - **A `temporary-filesystem` is mode 0755 and root's unless its options
   say otherwise**; it was 1777. A service with a `run-as` user that
   writes its tmpfs needs `temporary-filesystem = PATH:uid=N,gid=N,mode=0700`
@@ -219,6 +231,29 @@ in full under Security or Fixed):
 
 ### Security
 
+- **A service's user can no longer redirect the sandbox's mounts with
+  a symbolic link.** slinit-runner mounted, as root, on the paths as
+  written, and the kernel followed every link in them. With a mount
+  target below a directory the service's `run-as` user owns
+  (`temporary-filesystem = /var/lib/app/tmp`), that user could remove
+  the directory and put a link to `/etc` there: at the next start the
+  service found an empty tmpfs, mode 1777, where `/etc` is, and wrote
+  its own `/etc/passwd` and `/etc/ld.so.preload` for whatever
+  set-user-ID program it ran next. With `bind-paths` it was a directory
+  of the user's bound over `/etc`; with a deeper target
+  (`.../tmp/sub/deep`) root created the missing directories on the
+  host, below wherever the link led; `read-write-paths`,
+  `read-only-paths`, `inaccessible-paths`, `no-exec-paths` and
+  `exec-paths` acted on the link's target. Every such path is now
+  resolved one component at a time, by descriptor, under the rule
+  slinit-tmpfiles and the service directories use (systemd's
+  CHASE_SAFE with the owner check of `fs.protected_symlinks`), missing
+  directories are made with mkdirat in the directory before them, and
+  each mount and remount is made on the descriptor of what was found,
+  opened without following any link, so that a link put there between
+  the check and the mount is refused as well. A bind's source goes
+  through the same rule. See Changed for the links that are no longer
+  followed, and slinit-service(5), FILESYSTEM SANDBOX.
 - **A `temporary-filesystem` is no longer writable by every user.**
   The tmpfs was mounted with the kernel's default mode, 1777, so
   `temporary-filesystem = /var/lib/app` (or `/etc`, to hide it) gave

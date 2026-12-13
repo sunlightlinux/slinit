@@ -212,24 +212,7 @@ func under(p, dir string) bool {
 // the covering mount's path, the admin's), creating the components that
 // are missing (0755), following no symlink below root.
 func makeMountPoint(root, rel string) (int, error) {
-	fd, err := unix.Open(root, unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
-	if err != nil {
-		return -1, err
-	}
-	for _, c := range strings.Split(rel, "/") {
-		nfd, err := unix.Openat(fd, c, unix.O_PATH|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
-		if err == unix.ENOENT {
-			if err = unix.Mkdirat(fd, c, 0o755); err == nil || err == unix.EEXIST {
-				nfd, err = unix.Openat(fd, c, unix.O_PATH|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
-			}
-		}
-		unix.Close(fd)
-		if err != nil {
-			return -1, fmt.Errorf("%s: %w", c, err)
-		}
-		fd = nfd
-	}
-	return fd, nil
+	return walkNoFollow(root, rel, true, true)
 }
 
 // checkServiceDirVisible reports a service directory that a later mount

@@ -390,14 +390,15 @@ func collectDenyList(h hardeningSpec) []string {
 // is a no-op if it's already mounted but ensures the kernel will accept
 // the MS_REMOUNT flag below.
 func remountROIfMount(path string, keep ...string) error {
-	if _, err := os.Stat(path); err != nil {
-		if os.IsNotExist(err) {
-			return nil
-		}
-		return fmt.Errorf("stat %s: %w", path, err)
+	real, ok, err := resolveExisting(path)
+	if err != nil {
+		return fmt.Errorf("%s: %w", path, err)
 	}
-	if err := unix.Mount(path, path, "", unix.MS_BIND|unix.MS_REC, ""); err != nil {
+	if !ok {
+		return nil
+	}
+	if err := bindOn(real, real, unix.MS_BIND|unix.MS_REC); err != nil {
 		return fmt.Errorf("bind %s: %w", path, err)
 	}
-	return remountTreeRO(path, keep)
+	return remountTreeRO(real, keep)
 }
