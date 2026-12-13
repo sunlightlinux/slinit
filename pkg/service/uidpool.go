@@ -282,11 +282,26 @@ func (p *UIDPool) releaseDrainedLocked() {
 // unloaded with a directory of the UID still open: no stop or unload
 // of it will come to close the directory and give the UID back, so the
 // set does (ServiceSet.releaseOrphanUIDs).
-func (p *UIDPool) MarkUnloaded(uid uint32) {
+//
+// cgPath is the service's own cgroup, if it has one. A UID kept for a
+// directory was never asked about its cgroup (the stop found the
+// directory in use first), and the record that knows the path goes
+// with the unload: when the cgroup has processes, or cannot be read,
+// the UID is held for it as well, as HoldWhileCgroupPopulated holds
+// one, and Orphans does not list it until the cgroup is empty.
+func (p *UIDPool) MarkUnloaded(uid uint32, cgPath string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.reserved[uid] {
-		p.unloaded[uid] = true
+	if !p.reserved[uid] {
+		return
+	}
+	p.unloaded[uid] = true
+	if cgPath == "" {
+		return
+	}
+	if populated, err := cgroupProcesses(cgPath); populated {
+		p.drain[uid] = cgPath
+		p.noteUnreadableLocked(uid, err)
 	}
 }
 

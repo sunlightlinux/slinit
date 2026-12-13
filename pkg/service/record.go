@@ -1277,9 +1277,10 @@ func (sr *ServiceRecord) unloadDynamicUID() {
 	if sr.dynamicUser {
 		// Nothing of this service comes back to close the directory:
 		// the set does, once nothing else uses it (releaseOrphanUIDs).
-		pool.MarkUnloaded(uid)
+		pool.MarkUnloaded(uid, sr.OwnCgroupPath())
 		sr.services.logger.Error("Service '%s': dynamic-user: unloaded with a directory still open; "+
-			"UID %d stays reserved until the directory can be closed", sr.serviceName, uid)
+			"UID %d stays reserved until the directory can be closed and no process of the service is left",
+			sr.serviceName, uid)
 		return
 	}
 	sr.services.logger.Error("Service '%s': dynamic-user: unloaded with a directory still open; "+
