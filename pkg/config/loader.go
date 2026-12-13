@@ -742,7 +742,10 @@ func (dl *DirLoader) updateInPlace(svc service.Service, desc *ServiceDescription
 	svc.Record().SetSharedLoggerQueueSize(desc.SharedLoggerQueueSize)
 	svc.Record().SetProfiles(desc.Profiles)
 	svc.Record().SetBundleMembers(desc.BundleMembers)
-	recordModTime(svc, filePath)
+	// The file read may be another than at the load (a copy earlier in
+	// the path, a native description before the unit): its directory
+	// and path are the service's now.
+	recordSource(svc, desc, filePath)
 
 	if changed && dl.set.OnServiceLoaded != nil {
 		dl.set.OnServiceLoaded(svc)

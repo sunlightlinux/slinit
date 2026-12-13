@@ -347,3 +347,58 @@ func TestShowFragmentPathIsTheFileLoaded(t *testing.T) {
 		}
 	}
 }
+
+// A reload that reads the description from another file (a copy put in
+// an earlier directory, or a native description that now comes before
+// the systemd unit) records that file: show went on naming the one read
+// at the first load.
+func TestShowFragmentPathFollowsAReload(t *testing.T) {
+	root := t.TempDir()
+	lib := filepath.Join(root, "lib")
+	first := filepath.Join(root, "etc")
+	second := filepath.Join(root, "usr")
+	os.MkdirAll(first, 0o755)
+	writeUnit(t, lib, "uni.service", "[Service]\nExecStart=/bin/sleep 60\n")
+	writeUnit(t, second, "mv", "type = process\ncommand = /bin/sleep 1\n")
+
+	set := service.NewServiceSet(&testConsumerLogger{})
+	dl := NewDirLoader(set, []string{first, second})
+	dl.SetSystemdDirs([]string{lib})
+	set.SetLoader(dl)
+	fragment := func(svc service.Service) string {
+		for _, line := range strings.Split(service.RenderShow(svc), "\n") {
+			if v, ok := strings.CutPrefix(line, "FragmentPath="); ok {
+				return v
+			}
+		}
+		return ""
+	}
+	reload := func(name, want string) {
+		t.Helper()
+		svc, err := dl.LoadService(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if svc, err = dl.ReloadService(svc); err != nil {
+			t.Fatalf("reload %s: %v", name, err)
+		}
+		if got := fragment(svc); got != want {
+			t.Errorf("show %s after the reload: FragmentPath=%s, want %s", name, got, want)
+		}
+		if got := svc.Record().ServiceDir(); got != filepath.Dir(want) {
+			t.Errorf("%s after the reload: service directory %s, want %s", name, got, filepath.Dir(want))
+		}
+	}
+
+	reload("mv", filepath.Join(second, "mv"))
+	writeUnit(t, first, "mv", "type = process\ncommand = /bin/sleep 2\n") // same type: updated in place
+	reload("mv", filepath.Join(first, "mv"))
+	os.Remove(filepath.Join(first, "mv"))
+	reload("mv", filepath.Join(second, "mv"))
+	writeUnit(t, first, "mv", "type = internal\n") // another type: a new record
+	reload("mv", filepath.Join(first, "mv"))
+
+	reload("uni", filepath.Join(lib, "uni.service"))
+	writeUnit(t, first, "uni", "type = process\ncommand = /bin/sleep 5\n") // now before the unit
+	reload("uni", filepath.Join(first, "uni"))
+}

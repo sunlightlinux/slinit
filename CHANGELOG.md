@@ -113,7 +113,8 @@ verified with `git tag -v`.
   a service read from a systemd unit (`/usr/lib/systemd/system/sshd`,
   where the file is `sshd.service`) and for an instance of a template
   (`/etc/slinit.d/getty@tty1`, where the file is `getty`). It is now
-  the file the description was read from.
+  the file the description was read from, also after a reload that
+  reads it from another file.
 
 ## [4.18.1] — 2026-12-13
 
