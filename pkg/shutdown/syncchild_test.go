@@ -1,0 +1,174 @@
+package shutdown
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sync/atomic"
+	"syscall"
+	"testing"
+	"time"
+)
+
+// syncChildStandIn makes this test binary play the sync child when the
+// environment asks: no test syncs the host's file systems. Called first
+// thing by TestMain.
+func syncChildStandIn() {
+	switch os.Getenv("SLINIT_TEST_SYNC_CHILD") {
+	case "":
+		return
+	case "hang": // a sync that never returns: the server is gone
+		time.Sleep(time.Hour)
+	case "fail": // an image that does not know the argument
+		os.Exit(2)
+	case "helper":
+		// RunSyncHelper itself, with the sync replaced by a marker.
+		helperSync = func() { os.WriteFile(os.Getenv("SLINIT_TEST_SYNC_MARKER"), []byte("synced"), 0o644) }
+		RunSyncHelper([]string{"slinit", SyncHelperArg})
+		os.Exit(3) // not reached: the helper exits
+	}
+	os.Exit(0)
+}
+
+// standInChild points syncChildCmd at this binary in the given mode.
+func standInChild(t *testing.T, mode string) {
+	t.Helper()
+	orig := syncChildCmd
+	t.Cleanup(func() { syncChildCmd = orig })
+	syncChildCmd = func() *exec.Cmd {
+		cmd := exec.Command(os.Args[0])
+		cmd.Env = append(os.Environ(), "SLINIT_TEST_SYNC_CHILD="+mode)
+		return cmd
+	}
+}
+
+// flatMeminfo makes the progress check see a sync that gets nowhere, a
+// few milliseconds apart.
+func flatMeminfo(t *testing.T) {
+	t.Helper()
+	origInterval, origMeminfo := syncCheckInterval, meminfoPath
+	t.Cleanup(func() { syncCheckInterval, meminfoPath = origInterval, origMeminfo })
+	meminfoPath = filepath.Join(t.TempDir(), "meminfo")
+	os.WriteFile(meminfoPath, []byte("Dirty:  4096 kB\nWriteback:  12 kB\n"), 0o644)
+	syncCheckInterval = 20 * time.Millisecond
+}
+
+// A soft reboot synced with a bare sync(2) before its execve. With a
+// file system that cannot be written (a dead NFS or iSCSI server) the
+// sync never returned and neither did the soft reboot: PID 1 sat in the
+// system call, the machine neither up nor rebooting. Bounding it on a
+// thread, as the hard shutdown does, would not have helped: execve waits
+// for the process's other threads to end, and one inside sync(2) does
+// not. The sync runs in a child now, which is killed when it stalls.
+func TestSoftRebootExecsPastAHungSync(t *testing.T) {
+	origSync, origExec, origKill, origGetpid := syncFunc, execFunc, killFunc, getpidFunc
+	release := make(chan struct{})
+	t.Cleanup(func() {
+		close(release)
+		syncFunc, execFunc, killFunc, getpidFunc = origSync, origExec, origKill, origGetpid
+	})
+	flatMeminfo(t)
+	// A sync in this process hangs as the child's does.
+	syncFunc = func() { <-release }
+	standInChild(t, "hang")
+	execed := make(chan string, 1)
+	execFunc = func(path string, argv []string, env []string) error {
+		execed <- path
+		return nil
+	}
+
+	go SoftReboot(testLogger(), nil)
+
+	select {
+	case <-execed:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the soft reboot never reached execve: it is still waiting for sync")
+	}
+}
+
+// The child is killed when it stalls, so that it does not stay behind
+// for the life of the machine where it can be interrupted.
+func TestSyncInChildKillsAStalledChild(t *testing.T) {
+	flatMeminfo(t)
+	orig := syncChildCmd
+	t.Cleanup(func() { syncChildCmd = orig })
+	var cmd *exec.Cmd
+	syncChildCmd = func() *exec.Cmd {
+		cmd = exec.Command(os.Args[0])
+		cmd.Env = append(os.Environ(), "SLINIT_TEST_SYNC_CHILD=hang")
+		return cmd
+	}
+	start := time.Now()
+	if SyncInChild(testLogger()) {
+		t.Fatal("a sync that hangs reported as finished")
+	}
+	if d := time.Since(start); d > 5*time.Second {
+		t.Errorf("gave up after %v, want about 3 checks of 20ms", d)
+	}
+	pid := cmd.Process.Pid
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if err := syscall.Kill(pid, 0); err == syscall.ESRCH {
+			break // killed and reaped
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the stalled sync child (PID %d) was not killed and reaped", pid)
+		}
+	}
+}
+
+func TestSyncInChild(t *testing.T) {
+	origSync := syncFunc
+	t.Cleanup(func() { syncFunc = origSync })
+	var inProcess atomic.Int32
+	syncFunc = func() { inProcess.Add(1) }
+
+	// The child does it: nothing is synced in this process.
+	standInChild(t, "ok")
+	if !SyncInChild(testLogger()) {
+		t.Error("a child that exited 0 reported as not finished")
+	}
+	if n := inProcess.Load(); n != 0 {
+		t.Errorf("synced in-process %d times beside a child that succeeded", n)
+	}
+
+	// A child that fails did not sync (an older slinit at the path that
+	// takes the argument for a mistake): sync here.
+	standInChild(t, "fail")
+	if !SyncInChild(testLogger()) {
+		t.Error("the in-process sync after a failed child reported as not finished")
+	}
+	if n := inProcess.Load(); n != 1 {
+		t.Errorf("synced in-process %d times after a failed child, want 1", n)
+	}
+
+	// No child at all.
+	syncChildCmd = func() *exec.Cmd { return exec.Command(filepath.Join(t.TempDir(), "missing")) }
+	if !SyncInChild(testLogger()) {
+		t.Error("the in-process sync without a child reported as not finished")
+	}
+	if n := inProcess.Load(); n != 2 {
+		t.Errorf("synced in-process %d times without a child, want 2 in all", n)
+	}
+}
+
+// The child's side: the one argument makes it sync and exit 0; anything
+// else is not the helper's and returns to main.
+func TestRunSyncHelper(t *testing.T) {
+	for _, args := range [][]string{
+		{"slinit"},
+		{"slinit", "boot"},
+		{"slinit", SyncHelperArg, "boot"},
+		{"slinit", "-d", SyncHelperArg},
+	} {
+		RunSyncHelper(args) // exits the test binary if it takes them
+	}
+	marker := filepath.Join(t.TempDir(), "marker")
+	cmd := exec.Command(os.Args[0])
+	cmd.Env = append(os.Environ(), "SLINIT_TEST_SYNC_CHILD=helper", "SLINIT_TEST_SYNC_MARKER="+marker)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("helper: %v\n%s", err, out)
+	}
+	if b, _ := os.ReadFile(marker); string(b) != "synced" {
+		t.Errorf("the helper exited 0 without syncing")
+	}
+}

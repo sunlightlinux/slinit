@@ -767,6 +767,16 @@ in full under Security or Fixed):
   helper (`internal/crashguard`) that takes a panic to the crash
   path, and a test fails on one that does not. With
   `slinit.crash-shell` the shell is now offered for these panics too.
+- **A soft reboot, or a failed boot, could hang PID 1 for ever in
+  `sync`.** Both called sync(2) with no bound: with a file system
+  whose server is gone the call never returns, and the machine
+  neither soft-rebooted nor reached the recovery it was syncing for.
+  A bound on a thread, as the hard shutdown has, is not enough before
+  an execve, which waits for every other thread of the process. The
+  sync now runs in a child process (slinit run again with an internal
+  argument, as systemd's shutdown forks for it), watched for progress
+  like the shutdown's sync and killed when it stalls; where no child
+  can be started the sync runs in-process, bounded.
 - **slinit-seedrng could leave no seed for the next boot, or a short
   one marked creditable.** The new seed's directory entry was not
   synced, while the removal of the seed just used was: a power cut

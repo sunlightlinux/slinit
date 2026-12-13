@@ -108,6 +108,9 @@ func (s *stringSlice) Set(v string) error {
 }
 
 func main() {
+	// The child a bounded sync runs in: syncs and exits (never as PID 1).
+	shutdown.RunSyncHelper(os.Args)
+
 	bootStartTime := time.Now()
 
 	// SysV init compatibility: when invoked as halt/poweroff/reboot (via
@@ -2565,7 +2568,10 @@ func main() {
 
 		// Boot failure detected: all services stopped without shutdown
 		logger.Error("Boot failure detected")
-		syscall.Sync() // minimize data loss
+		// Minimize data loss; in a child, so that a sync that hangs
+		// neither keeps PID 1 from the recovery below nor holds up a
+		// later soft reboot.
+		shutdown.SyncInChild(logger)
 
 		if autoRecovery {
 			logger.Notice("Auto-recovery enabled, attempting to start 'recovery' service")

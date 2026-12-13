@@ -107,8 +107,10 @@ func SoftReboot(logger *logging.Logger, cal *logging.CatchAllLogger) error {
 	// just stopped, leaving their entries behind in the next generation.
 	flushQueuedUtmp(logger)
 
-	// Sync filesystems to flush any pending writes before re-exec.
-	syncFunc()
+	// Sync filesystems to flush any pending writes before re-exec. In a
+	// child process: a sync that hangs on a thread of this one would
+	// hang the exec below with it (see SyncInChild).
+	SyncInChild(logger)
 
 	// If a soft-reboot snapshot was written (by eventloop.OnPreShutdown),
 	// hand it to the new slinit binary via --restore-from-snapshot. This

@@ -3,6 +3,7 @@ package shutdown
 import (
 	"bytes"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sync"
 	"syscall"
@@ -17,6 +18,8 @@ import (
 // through the mocks would otherwise run the scripts a systemd host has
 // installed there (mdadm.shutdown on this one).
 func TestMain(m *testing.M) {
+	// This binary standing in for the sync child (syncchild_test.go).
+	syncChildStandIn()
 	// The tests make directories the code under test then refuses when
 	// group or others can write to them, so their mode must not depend
 	// on the umask of whoever runs the suite: a Jenkins agent has 002.
@@ -60,6 +63,9 @@ func isolateFromHost() {
 	// Signals, sync, reboot, exec.
 	killFunc = func(int, syscall.Signal) error { return syscall.EPERM }
 	syncFunc = func() {}
+	// No sync child: SyncInChild then syncs in-process, with syncFunc.
+	syncChildCmd = func() *exec.Cmd { return exec.Command(filepath.Join(tmp, "no-sync-child")) }
+	helperSync = func() {}
 	rebootFunc = func(int) error { return syscall.EPERM }
 	restart2Func = func(string) error { return syscall.EPERM }
 	execFunc = func(string, []string, []string) error { return syscall.EPERM }

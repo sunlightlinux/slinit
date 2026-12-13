@@ -294,6 +294,13 @@ func syncUntilStalled() bool {
 		sync()
 		close(done)
 	})
+	return awaitSync(done)
+}
+
+// awaitSync waits for a sync running elsewhere (a goroutine, a child
+// process) to close done, for as long as it makes progress. It reports
+// whether the sync finished.
+func awaitSync(done <-chan struct{}) bool {
 	prev := uint64(1<<64 - 1)
 	var blindSince time.Time
 	for stalls := 0; stalls < syncStallChecks; {
