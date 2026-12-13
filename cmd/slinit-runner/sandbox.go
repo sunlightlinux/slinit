@@ -65,10 +65,25 @@ func (s sandboxSpec) active() bool {
 // On any failure the sandbox fails closed: a half-applied sandbox is
 // indistinguishable from the host filesystem to the service, which is
 // exactly the surprise we must not produce.
-func applySandbox(s sandboxSpec) error {
+func applySandbox(s sandboxSpec) (err error) {
 	if err := requireProc(); err != nil {
 		return err
 	}
+	// Check first, create after: every configured path is resolved once
+	// before anything is made or mounted, so a link the rule refuses
+	// fails the start with nothing done. What a later failure leaves
+	// (a mount point made for one entry, when the next cannot be
+	// mounted) is removed again.
+	if err := s.checkPaths(); err != nil {
+		return err
+	}
+	defer func() {
+		if err != nil {
+			removeCreatedDirs()
+		} else {
+			forgetCreatedDirs()
+		}
+	}()
 	if err := unix.Mount("", "/", "", unix.MS_REC|unix.MS_PRIVATE, ""); err != nil {
 		return fmt.Errorf("make / private: %w", err)
 	}
@@ -345,6 +360,64 @@ func applySandbox(s sandboxSpec) error {
 	return nil
 }
 
+// checkPaths resolves every configured path of s without creating or
+// mounting anything, and returns the first refusal. A path that is
+// missing passes: its setting creates it, skips it or fails on it later.
+// So does one below the destination of a temporary-filesystem or a bind
+// of this service: it will be looked up in what is mounted there.
+func (s sandboxSpec) checkPaths() error {
+	var covers []string
+	for _, e := range s.temporaryFilesystem {
+		path, _, _ := strings.Cut(e, ":")
+		covers = append(covers, filepath.Clean(path))
+	}
+	for _, e := range append(append([]string{}, s.bindPaths...), s.bindROPaths...) {
+		if _, dst, ok := strings.Cut(e, ":"); ok {
+			covers = append(covers, filepath.Clean(dst))
+		}
+	}
+	check := func(setting, path string) error {
+		if path == "" {
+			return nil
+		}
+		for _, c := range covers {
+			if under(filepath.Clean(path), c) {
+				return nil
+			}
+		}
+		if _, _, err := resolveExisting(path); err != nil {
+			return fmt.Errorf("%s %s: %w", setting, path, err)
+		}
+		return nil
+	}
+	for _, e := range s.temporaryFilesystem {
+		path, _, _ := strings.Cut(e, ":")
+		if err := check("temporary-filesystem", path); err != nil {
+			return err
+		}
+	}
+	for _, e := range append(append([]string{}, s.bindPaths...), s.bindROPaths...) {
+		src, dst, _ := strings.Cut(e, ":")
+		if err := check("bind source", src); err != nil {
+			return err
+		}
+		if err := check("bind destination", dst); err != nil {
+			return err
+		}
+	}
+	for setting, paths := range map[string][]string{
+		"read-write-path": s.readWritePaths, "read-only-path": s.readOnlyPaths,
+		"inaccessible-path": s.inaccessiblePaths, "no-exec-path": s.noExecPaths, "exec-path": s.execPaths,
+	} {
+		for _, p := range paths {
+			if err := check(setting, p); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 // applyProtectHome hides /home, /root and /run/user according to mode:
 //   - "yes"       → over-mount with an empty inaccessible tmpfs
 //   - "read-only" → ro remount via bind
@@ -359,11 +432,10 @@ func applyProtectHome(mode string, keep []string) error {
 	}
 	targets := []string{"/home", "/root", "/run/user"}
 	for _, t := range targets {
-		if _, err := os.Stat(t); err != nil {
-			if os.IsNotExist(err) {
-				continue
-			}
-			return fmt.Errorf("protect-home stat %s: %w", t, err)
+		if _, ok, err := resolveExisting(t); err != nil {
+			return fmt.Errorf("protect-home %s: %w", t, err)
+		} else if !ok {
+			continue
 		}
 		switch mode {
 		case "yes":
@@ -815,14 +887,20 @@ func remountTreeRW(src, dst string, keep []string) error {
 // so /sys/kernel/debug/tracing below it cannot be reached). The service
 // cannot reach it either.
 func hiddenMount(err error) bool {
-	// ELOOP, ENOTDIR: what covers it has a link or a file in the mount
-	// point's place (openNoFollow follows none).
-	for _, e := range []unix.Errno{unix.ENOENT, unix.EINVAL, unix.EACCES, unix.ELOOP, unix.ENOTDIR} {
-		if errors.Is(err, e) {
-			return true
-		}
+	// The mount point could not be opened at its path: missing there,
+	// or what covers it has a link or a file in its place (openNoFollow
+	// follows no link), or a directory above it keeps root out. Only a
+	// failure of the walk counts, never one of mount(2) or of /proc.
+	var missing *missingError
+	if errors.As(err, &missing) {
+		return true
 	}
-	return false
+	var w *walkError
+	if errors.As(err, &w) {
+		return errors.Is(w.err, unix.EACCES) || errors.Is(w.err, unix.ELOOP) || errors.Is(w.err, unix.ENOTDIR)
+	}
+	// The path is there and is no mount point any more.
+	return err == unix.EINVAL
 }
 
 // mountPoint is one mount listed in /proc/self/mountinfo.

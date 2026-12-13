@@ -3,7 +3,6 @@ package safepath
 import (
 	"fmt"
 	"os"
-	"strings"
 
 	"golang.org/x/sys/unix"
 )
@@ -33,31 +32,12 @@ func MkdirParentFor(path string, perm, self uint32) (int, string, error) {
 // component is made with mkdirat relative to the one before it, and a
 // symlink the rule refuses fails the call.
 func MkdirAllFor(dir string, perm, self uint32) error {
-	fd, err := MkdirOpenFor(dir, perm, self)
+	fd, err := chase(dir, true, perm, self, true)
 	if err != nil {
 		return err
 	}
 	unix.Close(fd)
 	return nil
-}
-
-// MkdirOpenFor is MkdirAllFor that returns the directory, as an O_PATH
-// descriptor the caller owns: what was made, or found, is then used by
-// descriptor and not looked up by its path a second time.
-func MkdirOpenFor(dir string, perm, self uint32) (int, error) {
-	return chase(dir, true, perm, self, true, false)
-}
-
-// OpenFor opens path, a directory or anything else, as an O_PATH
-// descriptor under the rule, self trusted as root is, for a caller
-// that mounts on it or binds it: slinit-runner's sandbox, whose paths
-// an administrator names but whose components a service's user may
-// own. A link in the last component is followed as one in any other.
-func OpenFor(path string, self uint32) (int, error) {
-	if t := strings.TrimRight(path, "/"); t != "" {
-		path = t
-	}
-	return chase(path, false, 0, self, true, true)
 }
 
 // OpenFileFor opens path with open(2) flags and perm relative to its

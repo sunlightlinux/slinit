@@ -212,7 +212,8 @@ func under(p, dir string) bool {
 // the covering mount's path, the admin's), creating the components that
 // are missing (0755), following no symlink below root.
 func makeMountPoint(root, rel string) (int, error) {
-	return walkNoFollow(root, rel, true, true)
+	fd, _, err := walk(root, rel, walkOpts{mkdir: true, dir: true})
+	return fd, err
 }
 
 // checkServiceDirVisible reports a service directory that a later mount

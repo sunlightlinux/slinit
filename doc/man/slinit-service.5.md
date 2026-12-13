@@ -2239,28 +2239,51 @@ below to stop mistakes, not the service.
 **inaccessible-paths**, **no-exec-paths** and **exec-paths** are
 resolved by **slinit-runner**, as root, one component at a time, and
 each mount is made on the directory or file found, not on the path a
-second time. A symbolic link on the way is followed when root owns it
-and it lies in a directory of root's (*/var/run* -> */run*, */bin* ->
-*usr/bin*, a */srv/data* an administrator pointed at another disk). A
-link in a directory another user owns is followed only if that user
-owns the link too and it stays within that user's files: a relative
-link to something of the same owner, without *..* out of the
-directory. Any other link fails the start with an error naming it: a
-link a user made in a directory of root's (sticky */tmp*), a user's
-link with an absolute target or one that climbs out with *..*, a step
-from one user's directory into a file or a directory of a third
-user's. A directory root made inside a user's directory is entered (a
-**temporary-filesystem** below a **state-directory** is such a one
-after the first start). A destination that is missing is created, a
-directory for each component, by root, in the directory before it and
-never through a link refused here. Before 4.18.0 the kernel followed
-every link, so a service with a **run-as** user and a mount target
-below a directory of that user's could, by putting a link there,
-have its next start mount an empty tmpfs or a directory of its own
-over */etc* in its namespace, or create directories anywhere as root.
-Keep mount targets out of directories the service's user can write
-where you can; **slinit-check** warns about one that is not.
-*/proc* must be mounted where the service starts.
+second time. Three rules decide what a path may go through:
+
+1.  A component that is not a symbolic link is entered, or used as the
+    mount point, whoever owns it: a socket of root's in a directory of
+    the service's user, another user's entry in a shared directory, a
+    directory root made in a user's directory.
+2.  A symbolic link is followed only when root owns the link and root
+    owns the directory holding it, and that directory is not writable
+    by group or others unless it is sticky: */var/run* -> */run*,
+    */bin* -> *usr/bin*, a */srv/data* an administrator pointed at
+    another disk, a link root made in */tmp*. Every other link fails
+    the start, with an error naming the link and its directory: a
+    user's link in */tmp*, any link in a directory a user owns, root's
+    included, and a user's own relative link to a directory of their
+    own beside it. Write the path the link leads to into the setting.
+3.  On a FUSE file system that a user other than root mounted, and in
+    everything reached through it, no link is followed, whatever owner
+    it shows: the file system's daemon chooses the owners it reports.
+    A FUSE file system root mounted, and virtiofs, are treated as any
+    other.
+
+In a user namespace (an unprivileged container) the host's root, who
+owns */*, */var*, */proc* and */dev* there, is shown as the overflow
+uid (65534). Its directories count as root's for rule 2, and so do its
+links in such a directory when group and others cannot write it; a
+directory or a link of a user *nobody* the namespace itself maps does
+not.
+
+All paths are checked before anything is created or mounted, so a
+start refused for a link leaves nothing behind. A destination that is
+missing is then created, a directory for each component, by root (mode
+0755); when the start fails after that, the directories it made are
+removed again. Before 4.18.0 the kernel followed every link, so a
+service with a **run-as** user and a mount target below a directory of
+that user's could, by putting a link there, have its next start mount
+an empty tmpfs or a directory of its own over */etc* in its namespace,
+or create directories anywhere as root. The service's user can still
+make the start fail that way: keep mount targets out of directories
+the service's user can write where you can; **slinit-check** warns
+about one that is not.
+
+The settings of this section need */proc* mounted where the service
+starts (the mounts are made through */proc/self/fd*, and the mount
+table is read from */proc/self/mountinfo*). Without it the start fails
+(since 4.18.0); no setting is skipped.
 
 **private-devices**=*yes*|*no* (since 4.1.0)
 :   Give the service a */dev* of its own: a tmpfs (*nosuid*, *noexec*)

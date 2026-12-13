@@ -176,18 +176,29 @@ in full under Security or Fixed):
   `TemporaryFileSystem=/` or a `BindPaths=`/`BindReadOnlyPaths=`
   destination of `/` is refused: see Security. They did not give the
   service another root before either.
-- **A sandbox path that goes through a user's symbolic link fails the
-  start.** The paths of `temporary-filesystem`, `bind-paths`,
-  `bind-read-only-paths`, `read-write-paths`, `read-only-paths`,
-  `inaccessible-paths`, `no-exec-paths` and `exec-paths` follow root's
-  links in root's directories as before (`/var/run`, `/bin`), and a
-  user's link that stays within that user's own files. A user's link
-  with an absolute target or a `..` out of the user's directory, a
-  user's link in a directory of root's, and a step from one user's
-  directory into another user's are refused with an error naming the
-  component: write the link's target into the setting. The sandbox
-  needs `/proc` mounted (the read-only settings and the service
-  directories already did).
+- **A sandbox path follows only root's symbolic links.** In the paths
+  of `temporary-filesystem`, `bind-paths`, `bind-read-only-paths`,
+  `read-write-paths`, `read-only-paths`, `inaccessible-paths`,
+  `no-exec-paths` and `exec-paths` a link is followed when root owns
+  it and root owns the directory it lies in, and that directory is not
+  writable by group or others unless it is sticky (`/var/run`, `/bin`,
+  a link root made in `/tmp`). Every other link fails the start with
+  an error naming it, and that includes one that used to be harmless:
+  a user's own relative link inside their own directory
+  (`/home/app/data -> real`). Write the path the link leads to into
+  the setting. Nothing else about a path is checked: a file, a socket
+  or a directory is used whoever owns it. On a FUSE file system a user
+  mounted no link is followed at all. See slinit-service(5),
+  FILESYSTEM SANDBOX, "Where the paths may lie".
+- **Without `/proc` a service with a sandbox setting does not start.**
+  The filesystem settings (`private-tmp`, `private-devices`,
+  `protect-system`, `protect-home`, `temporary-filesystem`, the bind
+  and path settings, `protect-kernel-tunables`,
+  `protect-control-groups`) mount through `/proc/self/fd` and read the
+  mount table from `/proc`; `protect-system`, the read-only settings
+  and the service directories failed without it before, the others did
+  not need it. A service started where `/proc` is not mounted now
+  fails with an error saying so.
 - **A `temporary-filesystem` is mode 0755 and root's unless its options
   say otherwise**; it was 1777. A service with a `run-as` user that
   writes its tmpfs needs `temporary-filesystem = PATH:uid=N,gid=N,mode=0700`
@@ -305,15 +316,21 @@ in full under Security or Fixed):
   host, below wherever the link led; `read-write-paths`,
   `read-only-paths`, `inaccessible-paths`, `no-exec-paths` and
   `exec-paths` acted on the link's target. Every such path is now
-  resolved one component at a time, by descriptor, under the rule
-  slinit-tmpfiles and the service directories use (systemd's
-  CHASE_SAFE with the owner check of `fs.protected_symlinks`), missing
-  directories are made with mkdirat in the directory before them, and
-  each mount and remount is made on the descriptor of what was found,
-  opened without following any link, so that a link put there between
-  the check and the mount is refused as well. A bind's source goes
-  through the same rule. See Changed for the links that are no longer
-  followed, and slinit-service(5), FILESYSTEM SANDBOX.
+  resolved one component at a time, by descriptor: a symbolic link is
+  followed only when root owns it and the directory it lies in (not
+  writable by group or others, unless sticky), and never on a FUSE
+  file system a user mounted, where the owner shown is the daemon's
+  word (an ext4 image mounted with fuse2fs over the user's directory,
+  holding a "root-owned" link to `/etc`, put the tmpfs on `/etc`
+  again under a rule that trusted the owner). All paths are checked
+  before anything is created; missing directories are then made with
+  mkdirat in the directory before them, and removed again when the
+  start fails; each mount and remount is made on the descriptor of
+  what was found, opened without following any link, so that a link
+  put there between the check and the mount is refused as well. A
+  bind's source goes through the same rule. See Changed for the links
+  that are no longer followed, and slinit-service(5), FILESYSTEM
+  SANDBOX.
 - **A `temporary-filesystem` is no longer writable by every user.**
   The tmpfs was mounted with the kernel's default mode, 1777, so
   `temporary-filesystem = /var/lib/app` (or `/etc`, to hide it) gave

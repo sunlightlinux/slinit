@@ -17,10 +17,9 @@ import (
 // directory on this machine the user owns. slinit-runner resolves such
 // a path as root and refuses a link the user put in it (slinit-service
 // (5), "Where the paths may lie"), so the user can no longer redirect
-// the mount, but can still make the start fail, and a directory root
-// creates there for a missing target stays behind in the user's
-// directory. The check is static: it reads the configuration and the
-// owners of the directories that exist now.
+// the mount, but can still make the start fail. The check is static:
+// it reads the configuration and the owners of the directories that
+// exist now.
 func checkMountTargets(desc *config.ServiceDescription, name string) int {
 	user, _, _ := strings.Cut(desc.RunAs, ":")
 	user = strings.TrimSpace(user)

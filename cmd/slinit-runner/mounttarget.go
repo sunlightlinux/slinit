@@ -8,8 +8,6 @@ import (
 	"strings"
 
 	"golang.org/x/sys/unix"
-
-	"github.com/sunlightlinux/slinit/internal/safepath"
 )
 
 // The sandbox mounts on paths an administrator wrote into a service's
@@ -20,15 +18,28 @@ import (
 // over /etc, the service's own directory bound over it, a directory
 // created in it. So no mount here is made on a path as written.
 //
-// A configured path is resolved once, by resolvePath, under the rule of
-// internal/safepath (systemd's CHASE_SAFE with the owner check of
-// fs.protected_symlinks): one component at a time, by descriptor, a link
-// followed only when root owns it, or the owner of the directory holding
-// it does and it does not lead out of that owner's files. What comes
-// back is the path without links. Every mount is then made by
-// mountOn/bindOn, which open that path again without following any link
-// at all and hand mount(2) the descriptor: a component replaced since by
-// a link is refused, and one replaced by a directory is that user's own.
+// A configured path is resolved once, by resolvePath: one component at
+// a time, by descriptor, under this rule.
+//
+//	R1. A component that is not a link is entered, or used, whoever
+//	    owns it, as mount(2) given the path would.
+//	R2. A link is followed only when root owns the link and root owns
+//	    the directory holding it, and that directory is not writable by
+//	    group or others unless it is sticky (/tmp). Any other link
+//	    fails the start, with an error naming it.
+//	R3. On a FUSE file system a user other than root mounted, and from
+//	    there on, no link is followed: its daemon reports whatever
+//	    owner it likes.
+//
+// "Root" is uid 0 and, in a user namespace, the owner of a directory
+// the namespace has no mapping for, shown as the overflow uid: the
+// host's root, who owns /, /var and /proc in a container (hostOwned).
+//
+// What comes back is the path without links. Every mount is then made
+// by mountOn/bindOn, which open that path again without following any
+// link at all and hand mount(2) the descriptor (/proc/self/fd/N): a
+// component replaced since by a link is refused, and one replaced by a
+// directory is entered as R1 enters any.
 
 // procFD is the path mount(2) is given for an open descriptor.
 func procFD(fd int) string { return "/proc/self/fd/" + strconv.Itoa(fd) }
@@ -49,11 +60,342 @@ func requireProc() error {
 	return nil
 }
 
+// missingError is the one error that means "the configured path does
+// not exist": a component of it, or of a link followed on the way, was
+// not there (ENOENT from the lookup of that component and from nothing
+// else). Settings documented to skip a missing path skip on this and
+// on no other error. It wraps no errno.
+type missingError struct{ dir, comp string }
+
+func (e *missingError) Error() string {
+	return fmt.Sprintf("%q does not exist in %s", e.comp, e.dir)
+}
+
+// walkError is a failure to open a component of a path, as opposed to
+// a failure of the mount made on it.
+type walkError struct {
+	comp string
+	err  error
+}
+
+func (e *walkError) Error() string { return fmt.Sprintf("%s: %v", e.comp, e.err) }
+func (e *walkError) Unwrap() error { return e.err }
+
+// maxFollow bounds link expansions, as the kernel's 40 does.
+const maxFollow = 40
+
+// walkOpts says how walk treats what it meets.
+type walkOpts struct {
+	follow bool // follow links under R2 and R3; else none
+	mkdir  bool // make missing components, directories (0755)
+	track  bool // remember what mkdir made, for removeCreatedDirs
+	dir    bool // the last component must be a directory
+}
+
+const openDir = unix.O_PATH | unix.O_NOFOLLOW | unix.O_DIRECTORY | unix.O_CLOEXEC
+
+// walk opens rel below root (opened as given) one component at a time,
+// O_NOFOLLOW each, and returns an O_PATH descriptor with the path of
+// what it found, free of links. A directory is opened O_DIRECTORY and
+// never stat()ed: the root of a FUSE mount that lets only its owner in
+// (/run/user/UID/doc) refuses fstat to root, and must still be
+// remounted.
+func walk(root, rel string, o walkOpts) (int, string, error) {
+	fd, err := unix.Open(root, unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return -1, "", &walkError{root, err}
+	}
+	fail := func(comp string, err error) (int, string, error) {
+		unix.Close(fd)
+		return -1, "", &walkError{comp, err}
+	}
+	var real []string
+	if root != "/" {
+		real = strings.Split(strings.Trim(root, "/"), "/")
+	}
+	at := func() string { return "/" + strings.Join(real, "/") }
+	noLinks := !o.follow || untrustedFUSE(fd)
+	todo := strings.Split(rel, "/")
+	follows, retried := 0, false
+	for len(todo) > 0 {
+		c := todo[0]
+		todo = todo[1:]
+		if c == "" || c == "." {
+			continue
+		}
+		if c == ".." {
+			// Only a link's target brings one here: the parser takes no
+			// ".." in a configured path, and a link-free path has none.
+			if !o.follow {
+				return fail(c, unix.EINVAL)
+			}
+			nfd, err := unix.Openat(fd, "..", unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+			if err != nil {
+				return fail(c, err)
+			}
+			unix.Close(fd)
+			fd = nfd
+			if len(real) > 0 {
+				real = real[:len(real)-1]
+			}
+			noLinks = noLinks || untrustedFUSE(fd)
+			continue
+		}
+		nfd, err := unix.Openat(fd, c, openDir, 0)
+		if err == unix.ENOENT && o.mkdir {
+			switch err = unix.Mkdirat(fd, c, 0o755); {
+			case err == nil:
+				if o.track {
+					trackCreated(fd, c, strings.TrimSuffix(at(), "/")+"/"+c)
+				}
+				nfd, err = unix.Openat(fd, c, openDir, 0)
+			case err == unix.EEXIST && !retried:
+				// Made by someone else just now: look at it again.
+				retried = true
+				todo = append([]string{c}, todo...)
+				continue
+			}
+		}
+		switch err {
+		case nil:
+			unix.Close(fd)
+			fd = nfd
+			real = append(real, c)
+			noLinks = noLinks || untrustedFUSE(fd)
+			continue
+		case unix.ENOENT:
+			unix.Close(fd)
+			return -1, "", &missingError{at(), c}
+		case unix.ENOTDIR:
+			// A link, or something that is no directory: below.
+		default:
+			return fail(c, err)
+		}
+		nfd, err = unix.Openat(fd, c, unix.O_PATH|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+		if err != nil {
+			return fail(c, err)
+		}
+		var st unix.Stat_t
+		if err := unix.Fstat(nfd, &st); err != nil {
+			unix.Close(nfd)
+			return fail(c, err)
+		}
+		if st.Mode&unix.S_IFMT != unix.S_IFLNK {
+			if o.dir || len(todo) > 0 {
+				unix.Close(nfd)
+				return fail(c, unix.ENOTDIR)
+			}
+			unix.Close(fd)
+			return nfd, strings.TrimSuffix(at(), "/") + "/" + c, nil
+		}
+		unix.Close(nfd)
+		if !o.follow {
+			return fail(c, fmt.Errorf("%w: a symbolic link is there now, and is not followed", unix.ELOOP))
+		}
+		target, err := readlinkAt(fd, c)
+		if err != nil {
+			return fail(c, err)
+		}
+		if err := linkFollowed(fd, &st, noLinks); err != nil {
+			return fail(c, fmt.Errorf("symbolic link %q -> %q in %s is not followed: %w; "+
+				"name the path it leads to in the configuration", c, target, at(), err))
+		}
+		if follows++; follows > maxFollow {
+			return fail(c, unix.ELOOP)
+		}
+		if strings.HasPrefix(target, "/") {
+			unix.Close(fd)
+			if fd, err = unix.Open("/", unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0); err != nil {
+				return -1, "", &walkError{"/", err}
+			}
+			real = nil
+			noLinks = untrustedFUSE(fd)
+		}
+		todo = append(strings.Split(target, "/"), todo...)
+	}
+	return fd, at(), nil
+}
+
+// errLinkRefused marks a link R2 or R3 does not follow.
+var errLinkRefused = errors.New("link not followed")
+
+// linkFollowed is R2 and R3 for the link st in the directory dirfd: nil
+// when it may be followed.
+func linkFollowed(dirfd int, st *unix.Stat_t, noLinks bool) error {
+	refuse := func(format string, a ...any) error {
+		return fmt.Errorf("%w: "+format, append([]any{errLinkRefused}, a...)...)
+	}
+	if noLinks {
+		return refuse("it lies on, or past, a FUSE file system a user mounted, where an owner proves nothing")
+	}
+	var dir unix.Stat_t
+	if err := unix.Fstat(dirfd, &dir); err != nil {
+		return refuse("the directory holding it cannot be examined (%v)", err)
+	}
+	// Root's directory, or in a user namespace the host's root's. There
+	// the host's links show the overflow uid, and so would a link of
+	// the namespace's own nobody: they are followed only where nobody
+	// but the owner can make one, a sticky directory included.
+	host := dir.Uid != 0 && dir.Uid == overflowUID() && hostOwned(dirfd)
+	switch {
+	case dir.Uid != 0 && !host:
+		return refuse("the directory holding it is owned by uid %d, not by root", dir.Uid)
+	case dir.Mode&0o022 != 0 && dir.Mode&unix.S_ISVTX == 0:
+		return refuse("the directory holding it is writable by others (mode %04o) and not sticky", dir.Mode&0o7777)
+	case st.Uid != 0 && !(host && st.Uid == overflowUID() && dir.Mode&0o022 == 0):
+		return refuse("it is owned by uid %d, not by root", st.Uid)
+	}
+	return nil
+}
+
+// overflowUID is the uid the kernel shows for an owner it cannot map.
+var overflowUID = func() func() uint32 {
+	uid, done := uint32(65534), false
+	return func() uint32 {
+		if !done {
+			done = true
+			if b, err := os.ReadFile("/proc/sys/kernel/overflowuid"); err == nil {
+				if n, err := strconv.ParseUint(strings.TrimSpace(string(b)), 10, 32); err == nil {
+					uid = uint32(n)
+				}
+			}
+		}
+		return uid
+	}
+}()
+
+// hostOwned reports whether the directory open at dirfd, which shows
+// the overflow uid as its owner, belongs to a user outside this user
+// namespace's id mapping: in a container, the host's root, who owns /,
+// /var, /proc and /dev there. The uid alone does not tell: a namespace
+// that maps 0-65535 has a user nobody with the same number. The kernel
+// does: O_NOATIME is for a file's owner, or for CAP_FOWNER over it,
+// which the namespace's root has over every inode whose owner is
+// mapped and over no other (inode_owner_or_capable). EPERM is
+// therefore an owner from outside; it comes from the VFS, the same on
+// a read-only file system, on procfs and on a network one. Whoever
+// owns such a directory, no process of the namespace made a link in it
+// unless its mode lets others write, which linkFollowed rules out.
+//
+// It is false in the initial namespace, where every owner is mapped,
+// and for a runner without CAP_FOWNER, to whom EPERM proves nothing.
+// Tests replace it.
+var hostOwned = func(dirfd int) bool {
+	if !haveFowner() {
+		return false
+	}
+	fd, err := unix.Openat(dirfd, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_NOATIME|unix.O_CLOEXEC, 0)
+	if err == nil {
+		unix.Close(fd)
+	}
+	return err == unix.EPERM
+}
+
+// haveFowner reports whether the runner holds CAP_FOWNER, read once.
+var haveFowner = func() func() bool {
+	have, done := false, false
+	return func() bool {
+		if !done {
+			done = true
+			hdr := unix.CapUserHeader{Version: unix.LINUX_CAPABILITY_VERSION_3}
+			var data [2]unix.CapUserData
+			if unix.Capget(&hdr, &data[0]) == nil {
+				have = data[0].Effective&(1<<unix.CAP_FOWNER) != 0
+			}
+		}
+		return have
+	}
+}()
+
+// untrustedFUSE is R3 for the directory open at fd: whether it lies on
+// a FUSE file system mounted by a user other than root. statfs answers
+// without asking the daemon; the mount is then looked up by the mount
+// id fdinfo gives, which needs no stat of a directory its daemon may
+// refuse to root. What cannot be told is not trusted.
+func untrustedFUSE(fd int) bool {
+	var sfs unix.Statfs_t
+	if err := unix.Fstatfs(fd, &sfs); err != nil {
+		return true
+	}
+	if sfs.Type != unix.FUSE_SUPER_MAGIC {
+		return false
+	}
+	info, err := os.ReadFile("/proc/self/fdinfo/" + strconv.Itoa(fd))
+	if err != nil {
+		return true
+	}
+	id := -1
+	for _, line := range strings.Split(string(info), "\n") {
+		if v, ok := strings.CutPrefix(line, "mnt_id:"); ok {
+			if n, err := strconv.Atoi(strings.TrimSpace(v)); err == nil {
+				id = n
+			}
+		}
+	}
+	table, err := os.ReadFile("/proc/self/mountinfo")
+	if id < 0 || err != nil {
+		return true
+	}
+	return fuseMountUntrusted(string(table), id)
+}
+
+// fuseMountUntrusted reports, from the text of a mountinfo file,
+// whether the mount with that id is a FUSE file system a user other
+// than root mounted: type fuse, fuse.* or fuseblk with a user_id= that
+// is not 0. virtiofs, which shares FUSE's statfs magic, and a FUSE
+// mount of root's (a fuse-overlayfs or fuse2fs root) are trusted. A
+// mount that is not listed is not.
+func fuseMountUntrusted(mountinfo string, id int) bool {
+	want := strconv.Itoa(id)
+	for _, line := range strings.Split(mountinfo, "\n") {
+		f := strings.Fields(line)
+		if len(f) < 7 || f[0] != want {
+			continue
+		}
+		sep := -1
+		for i := 6; i < len(f); i++ {
+			if f[i] == "-" {
+				sep = i
+				break
+			}
+		}
+		if sep < 0 || sep+1 >= len(f) {
+			return true
+		}
+		fstype := f[sep+1]
+		if fstype != "fuse" && fstype != "fuseblk" && !strings.HasPrefix(fstype, "fuse.") {
+			return false
+		}
+		if sep+3 < len(f) {
+			for _, o := range strings.Split(f[sep+3], ",") {
+				if o == "user_id=0" {
+					return false
+				}
+			}
+		}
+		return true
+	}
+	return true
+}
+
+func readlinkAt(dirfd int, name string) (string, error) {
+	buf := make([]byte, unix.PathMax)
+	n, err := unix.Readlinkat(dirfd, name, buf)
+	if err != nil {
+		return "", err
+	}
+	if n == 0 || n >= len(buf) {
+		return "", unix.EINVAL
+	}
+	return string(buf[:n]), nil
+}
+
 // resolvePath returns the path of the object a configured path names,
-// free of symbolic links, resolved under the safepath rule. With mkdir
-// the directories missing on the way are made (0755), each by mkdirat in
-// the one before it. A path that does not exist is an error wrapping
-// ENOENT; a link the rule refuses is one naming the link.
+// free of symbolic links, resolved under the rule above. With mkdir the
+// directories missing on the way are made (0755), each by mkdirat in
+// the one before it, and remembered for removeCreatedDirs. A path that
+// does not exist is a *missingError; a link the rule refuses is an
+// error naming the link.
 func resolvePath(path string, mkdir bool) (string, error) {
 	if !strings.HasPrefix(path, "/") {
 		return "", fmt.Errorf("%q is not an absolute path", path)
@@ -61,40 +403,82 @@ func resolvePath(path string, mkdir bool) (string, error) {
 	if err := requireProc(); err != nil {
 		return "", err
 	}
-	// A plain lookup first, its result unused: it triggers an automount
-	// point on the way, which the O_PATH walk below passes without
-	// triggering (open(2)), finding nothing under it. It follows links,
-	// but looks up and nothing more.
+	// The walk passes an automount point without triggering it (O_PATH,
+	// open(2)) and finds nothing mounted there. A lookup through the
+	// path does trigger it: "path/." and not the path, since stat(2)
+	// does not trigger one on the last component either. Its result is
+	// not used; it follows links, but looks up and nothing more.
 	var st unix.Stat_t
-	_ = unix.Stat(path, &st)
-	self := uint32(os.Geteuid())
-	fd, err := safepath.OpenFor(path, self)
-	if mkdir && errors.Is(err, unix.ENOENT) {
-		fd, err = safepath.MkdirOpenFor(path, 0o755, self)
-	}
+	_ = unix.Stat(path+"/.", &st)
+	fd, real, err := walk("/", path, walkOpts{follow: true, mkdir: mkdir, track: mkdir})
 	if err != nil {
 		return "", err
 	}
-	defer unix.Close(fd)
-	real, err := os.Readlink(procFD(fd))
-	if err != nil {
-		// %v, not %w: this ENOENT is /proc's, not the path's.
-		return "", fmt.Errorf("%s: %v: %w", path, err, errNoProc)
-	}
-	if !strings.HasPrefix(real, "/") || strings.HasSuffix(real, " (deleted)") {
-		return "", fmt.Errorf("%s: resolves to %q, which is no path", path, real)
-	}
+	unix.Close(fd)
 	return real, nil
 }
 
-// resolveExisting is resolvePath for a path that may be missing: ok is
-// false, with no error, when it is.
+// resolveExisting is resolvePath for a path a setting skips when it is
+// missing: ok is false, with no error, for a *missingError and for
+// nothing else.
 func resolveExisting(path string) (real string, ok bool, err error) {
 	real, err = resolvePath(path, false)
-	if errors.Is(err, unix.ENOENT) {
+	var missing *missingError
+	if errors.As(err, &missing) {
 		return "", false, nil
 	}
 	return real, err == nil, err
+}
+
+// createdDir is a directory resolvePath made: its name in the directory
+// open at parent.
+type createdDir struct {
+	parent int
+	name   string
+	path   string
+}
+
+var createdDirs []createdDir
+
+func trackCreated(parent int, name, path string) {
+	fd, err := unix.FcntlInt(uintptr(parent), unix.F_DUPFD_CLOEXEC, 3)
+	if err != nil {
+		return
+	}
+	createdDirs = append(createdDirs, createdDir{fd, name, path})
+}
+
+// forgetCreatedDirs closes what trackCreated kept; the directories stay.
+func forgetCreatedDirs() {
+	for _, d := range createdDirs {
+		unix.Close(d.parent)
+	}
+	createdDirs = nil
+}
+
+// removeCreatedDirs removes the directories this start made for its
+// mount targets, deepest first, when the sandbox is then refused: a
+// start that fails leaves no directory of root's behind in a directory
+// of the service's user. Whatever this start mounted on one is detached
+// first (the namespace is the runner's own). Best effort: a directory
+// that got content, or that is gone, stays as it is.
+func removeCreatedDirs() {
+	for i := len(createdDirs) - 1; i >= 0; i-- {
+		d := createdDirs[i]
+		for range 8 {
+			fd, err := openNoFollow(d.path)
+			if err != nil {
+				break
+			}
+			err = unix.Unmount(procFD(fd), unix.MNT_DETACH)
+			unix.Close(fd)
+			if err != nil {
+				break
+			}
+		}
+		_ = unix.Unlinkat(d.parent, d.name, unix.AT_REMOVEDIR)
+	}
+	forgetCreatedDirs()
 }
 
 // openNoFollow opens the object at path, which must be free of symbolic
@@ -104,68 +488,10 @@ func resolveExisting(path string) (real string, ok bool, err error) {
 // resolved, and is refused (ELOOP).
 func openNoFollow(path string) (int, error) {
 	if !strings.HasPrefix(path, "/") {
-		return -1, &os.PathError{Op: "open", Path: path, Err: unix.EINVAL}
+		return -1, &walkError{path, unix.EINVAL}
 	}
-	return walkNoFollow("/", strings.Trim(path, "/"), false, false)
-}
-
-// walkNoFollow opens rel below root (opened as given) without following
-// a symbolic link in rel. With mkdir the components that are missing are
-// made (0755); with dir the last one must be a directory, as the ones
-// before it must.
-func walkNoFollow(root, rel string, mkdir, dir bool) (int, error) {
-	fd, err := unix.Open(root, unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
-	if err != nil {
-		return -1, &os.PathError{Op: "open", Path: root, Err: err}
-	}
-	var comps []string
-	for _, c := range strings.Split(rel, "/") {
-		if c != "" && c != "." {
-			comps = append(comps, c)
-		}
-	}
-	for i, c := range comps {
-		if c == ".." {
-			unix.Close(fd)
-			return -1, &os.PathError{Op: "open", Path: c, Err: unix.EINVAL}
-		}
-		flags := unix.O_PATH | unix.O_NOFOLLOW | unix.O_CLOEXEC
-		if dir || i < len(comps)-1 {
-			flags |= unix.O_DIRECTORY
-		}
-		nfd, err := unix.Openat(fd, c, flags, 0)
-		if err == unix.ENOENT && mkdir {
-			if err = unix.Mkdirat(fd, c, 0o755); err == nil || err == unix.EEXIST {
-				nfd, err = unix.Openat(fd, c, flags, 0)
-			}
-		}
-		if err == nil && flags&unix.O_DIRECTORY == 0 {
-			// O_PATH|O_NOFOLLOW opens a link itself.
-			var st unix.Stat_t
-			if err = unix.Fstat(nfd, &st); err == nil && st.Mode&unix.S_IFMT == unix.S_IFLNK {
-				err = unix.ELOOP
-			}
-			if err != nil {
-				unix.Close(nfd)
-			}
-		}
-		if err == unix.ENOTDIR {
-			// A link where a directory was: say so.
-			var st unix.Stat_t
-			if unix.Fstatat(fd, c, &st, unix.AT_SYMLINK_NOFOLLOW) == nil && st.Mode&unix.S_IFMT == unix.S_IFLNK {
-				err = unix.ELOOP
-			}
-		}
-		unix.Close(fd)
-		if err != nil {
-			if err == unix.ELOOP {
-				return -1, fmt.Errorf("%s: %w: a symbolic link is there now, and is not followed", c, err)
-			}
-			return -1, fmt.Errorf("%s: %w", c, err)
-		}
-		fd = nfd
-	}
-	return fd, nil
+	fd, _, err := walk("/", path, walkOpts{})
+	return fd, err
 }
 
 // mountOn is mount(2) with target, a path free of links, opened by
@@ -201,16 +527,20 @@ func bindOn(src, dst string, flags uintptr) error {
 	return unix.Mount(procFD(sfd), procFD(dfd), "", flags, "")
 }
 
-// isDirAt reports whether the link-free path names a directory.
+// isDirAt reports whether the link-free path names a directory, without
+// a stat of it.
 func isDirAt(path string) (bool, error) {
-	fd, err := openNoFollow(path)
-	if err != nil {
+	fd, _, err := walk("/", path, walkOpts{dir: true})
+	if err == nil {
+		unix.Close(fd)
+		return true, nil
+	}
+	if !errors.Is(err, unix.ENOTDIR) {
 		return false, err
 	}
-	defer unix.Close(fd)
-	var st unix.Stat_t
-	if err := unix.Fstat(fd, &st); err != nil {
+	if fd, err = openNoFollow(path); err != nil {
 		return false, err
 	}
-	return st.Mode&unix.S_IFMT == unix.S_IFDIR, nil
+	unix.Close(fd)
+	return false, nil
 }
