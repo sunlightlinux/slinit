@@ -139,3 +139,63 @@ func TestMaskOfADistinctSuffixService(t *testing.T) {
 		t.Errorf("is-enabled x3, masked as x3.service: %q", word)
 	}
 }
+
+// Where a real description ex.service exists, the enable link
+// boot.d/ex.service is that service's: is-enabled ex said enabled,
+// offline enable ex made no link, and offline disable ex removed the
+// other service's.
+func TestEnableLinkOfADistinctSuffixService(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "boot"), []byte("type = internal\nwaits-for.d = boot.d\n"), 0o644)
+	os.MkdirAll(filepath.Join(dir, "boot.d"), 0o755)
+	for _, n := range []string{"ex", "ex.service", "ey"} {
+		os.WriteFile(filepath.Join(dir, n), []byte("type = internal\n"), 0o644)
+	}
+	theirs := filepath.Join(dir, "boot.d", "ex.service")
+	own := filepath.Join(dir, "boot.d", "ex")
+	os.Symlink("../ex.service", theirs)
+	exists := func(p string) bool { _, err := os.Lstat(p); return err == nil }
+	dirs := []string{dir}
+
+	if word, rc, err := isEnabledVerdict(dirs, "", "ex"); word != "disabled" || rc != 1 {
+		t.Errorf("is-enabled ex: %q, %d (%v), want disabled, 1", word, rc, err)
+	}
+	if word, rc, err := isEnabledVerdict(dirs, "", "ex.service"); word != "enabled" || rc != 0 {
+		t.Errorf("is-enabled ex.service: %q, %d (%v), want enabled, 0", word, rc, err)
+	}
+	if err := offlineEnable(dir, "", "ex"); err != nil {
+		t.Fatal(err)
+	}
+	if !exists(own) {
+		t.Error("enable ex made no link boot.d/ex")
+	}
+	if err := offlineDisable(dir, "", "ex"); err != nil {
+		t.Fatal(err)
+	}
+	if exists(own) || !exists(theirs) {
+		t.Errorf("disable ex: link ex left %v, link ex.service (another service's) kept %v", exists(own), exists(theirs))
+	}
+	if err := offlineDisable(dir, "", "ex"); err != nil {
+		t.Fatal(err)
+	}
+	if !exists(theirs) {
+		t.Error("a second disable ex removed the link of ex.service")
+	}
+	if err := offlineDisable(dir, "", "ex.service"); err != nil || exists(theirs) {
+		t.Errorf("disable ex.service: %v, link left %v", err, exists(theirs))
+	}
+
+	// No such second service: the link ey.service enables ey, and
+	// disable ey removes it.
+	old := filepath.Join(dir, "boot.d", "ey.service")
+	os.Symlink("../ey.service", old)
+	if word, rc, _ := isEnabledVerdict(dirs, "", "ey"); word != "enabled" || rc != 0 {
+		t.Errorf("is-enabled ey, enabled by the link ey.service: %q, %d", word, rc)
+	}
+	if err := offlineEnable(dir, "", "ey"); err != nil || exists(filepath.Join(dir, "boot.d", "ey")) {
+		t.Errorf("enable ey, enabled as ey.service: %v, a second link made %v", err, exists(filepath.Join(dir, "boot.d", "ey")))
+	}
+	if err := offlineDisable(dir, "", "ey"); err != nil || exists(old) {
+		t.Errorf("disable ey: %v, link ey.service left %v", err, exists(old))
+	}
+}

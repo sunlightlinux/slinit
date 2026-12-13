@@ -2088,7 +2088,7 @@ func isEnabledVerdict(dirs []string, from, name string) (word string, rc int, er
 		if err != nil {
 			return "", 4, err
 		}
-		if enableLinkExists(link) {
+		if enableLinkExists(dirs, link, name) {
 			return "enabled", 0, nil
 		}
 		return "disabled", 1, nil
@@ -2108,7 +2108,7 @@ func isEnabledVerdict(dirs []string, from, name string) (word string, rc int, er
 		if err != nil {
 			return "", 4, err
 		}
-		if enableLinkExists(link) {
+		if enableLinkExists(dirs, link, name) {
 			return "enabled", 0, nil
 		}
 		return "disabled", 1, nil
@@ -2122,19 +2122,30 @@ func isEnabledVerdict(dirs []string, from, name string) (word string, rc int, er
 	return "", 4, lastErr
 }
 
-// enableLinkExists reports the waits-for.d link of a service there,
-// under its name or with ".service": a link made when NAME.service was
-// a name of its own enables the service all the same, for the loader
-// reads it as the service NAME.
-func enableLinkExists(link string) bool {
+// enableLinkExists reports the waits-for.d link of the service to
+// there, under its name or with ".service": a link made when
+// NAME.service was a name of its own enables the service all the same,
+// for the loader reads it as the service NAME.
+func enableLinkExists(dirs []string, link, to string) bool {
 	if _, err := os.Lstat(link); err == nil {
 		return true
 	}
-	if strings.HasSuffix(link, ".service") {
-		return false
+	if other := otherEnableLink(dirs, link, to); other != "" {
+		_, err := os.Lstat(other)
+		return err == nil
 	}
-	_, err := os.Lstat(link + ".service")
-	return err == nil
+	return false
+}
+
+// otherEnableLink is where the link of the service to, link, would be
+// under its other name, to.service. "" where a real description
+// to.service exists in dirs: that is a service of its own, and the link
+// of that name enables it, not to.
+func otherEnableLink(dirs []string, link, to string) string {
+	if strings.HasSuffix(to, ".service") || serviceName(dirs, to+".service") != to {
+		return ""
+	}
+	return link + ".service"
 }
 
 // isEnabledUnitDirs is the systemd unit search path of the instance
@@ -2238,7 +2249,7 @@ func offlineEnable(svcDir, from, to string) error {
 		return fmt.Errorf("creating waits-for.d: %w", err)
 	}
 	// Check if link already exists
-	if enableLinkExists(link) {
+	if enableLinkExists([]string{svcDir}, link, to) {
 		info("Service '%s' is already enabled (from '%s').\n", to, from)
 		return nil
 	}
@@ -2272,8 +2283,8 @@ func offlineDisable(svcDir, from, to string) error {
 	// And the link under the service's other name, if it was enabled
 	// when NAME.service was a name of its own.
 	other := false
-	if !strings.HasSuffix(link, ".service") {
-		if err := os.Remove(link + ".service"); err == nil {
+	if alt := otherEnableLink([]string{svcDir}, link, to); alt != "" {
+		if err := os.Remove(alt); err == nil {
 			other = true
 		} else if !os.IsNotExist(err) {
 			return fmt.Errorf("removing symlink: %w", err)
