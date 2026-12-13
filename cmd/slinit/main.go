@@ -1869,11 +1869,6 @@ func main() {
 	// exits ceremoniously via shutdown.Execute which doesn't return here.
 	if isPID1 && systemMode && kOpts.DebugShell {
 		crashguard.Go("slinit.main debug shell", func() {
-			// Wrap panics — a bug in the respawn loop (bad tty
-			// probe, syscall regression) would otherwise crash PID 1
-			// straight to kernel panic. Route through crash-shell /
-			// emergency-reboot instead.
-			defer shutdown.CrashRecovery(isPID1, containerMode)
 			runDebugShellRespawnLoop("/dev/tty9", logger, make(chan struct{}))
 		})
 	}
@@ -2436,13 +2431,6 @@ func main() {
 			logger.Warn("bootmode=%s: shell active on /dev/console (exit shell or `slinitctl shutdown` to reboot)", kOpts.Mode)
 			label := fmt.Sprintf("bootmode=%s", kOpts.Mode)
 			crashguard.Go("slinit.main rescue shell", func() {
-				// Wrap panics so a bug in runRescueShell (e.g. a
-				// termios syscall regression) reaches the crash-shell
-				// / emergency-reboot path instead of dumping to
-				// kernel panic. Go goroutine panics aren't caught by
-				// main's defer — every long-lived goroutine needs its
-				// own recover.
-				defer shutdown.CrashRecovery(isPID1, containerMode)
 				runRescueShell(label, logger)
 				// Through the gate: after a remain, this loop is
 				// no longer the one running.

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -59,8 +60,18 @@ func GoroutineCrashed(isPID1, containerMode bool, name string, value any, stack 
 	os.Exit(111)
 }
 
+// crashLatch is taken by the first crash. See crashed.
+var crashLatch atomic.Bool
+
 // crashed is the rest of the crash path, after the panic was recovered.
 func crashed(isPID1, containerMode bool, msg string) {
+	// Once. A panic on main and one on another goroutine, or two that
+	// internal/crashguard did not see as one, must not sweep, sync and
+	// reboot beside each other (nor open two crash shells): whoever
+	// comes second waits for the end with the first.
+	if !crashLatch.CompareAndSwap(false, true) {
+		select {}
+	}
 
 	if containerMode {
 		// Container mode: write to stderr and exit with failure code.

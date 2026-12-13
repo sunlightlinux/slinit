@@ -106,3 +106,8 @@ func isolateFromHost() {
 	powerHookPaths = nil
 	powerStatusPaths = nil
 }
+
+// resetCrashState lets one test process run the crash path again.
+func resetCrashState() {
+	crashLatch.Store(false)
+}

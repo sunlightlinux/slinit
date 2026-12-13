@@ -90,6 +90,8 @@ func TestWriteConsoleFallback(t *testing.T) {
 // rebooting - with the hardware watchdog still being fed by its own
 // goroutine. It is bounded as the regular shutdown's sync is.
 func TestCrashRecoveryRebootsPastAHungSync(t *testing.T) {
+	resetCrashState()
+	t.Cleanup(resetCrashState)
 	if opts, err := bootmode.ParseFromProc(); err == nil && opts.CrashShell {
 		t.Skip("slinit.crash-shell is on this machine's command line")
 	}
@@ -148,6 +150,8 @@ func TestCrashRecoveryRebootsPastAHungSync(t *testing.T) {
 // reboot, with the goroutine's name and stack on the console, since
 // nothing else will say where PID 1 died.
 func TestGoroutineCrashedTakesTheCrashPath(t *testing.T) {
+	resetCrashState()
+	t.Cleanup(resetCrashState)
 	if opts, err := bootmode.ParseFromProc(); err == nil && opts.CrashShell {
 		t.Skip("slinit.crash-shell is on this machine's command line")
 	}
@@ -201,4 +205,92 @@ func TestGoroutineCrashedTakesTheCrashPath(t *testing.T) {
 			t.Errorf("console lacks %q:\n%s", want, console)
 		}
 	}
+}
+
+// crashFakes puts fakes behind the crash path's seams, claims to be
+// PID 1 and returns counters of the sweeps and the reboot commands. The
+// fakes go in before the claim, as above.
+type crashFakes struct {
+	killed   atomic.Int32
+	rebooted chan int
+	hangSync chan struct{}
+}
+
+func fakeCrash(t *testing.T) *crashFakes {
+	t.Helper()
+	if opts, err := bootmode.ParseFromProc(); err == nil && opts.CrashShell {
+		t.Skip("slinit.crash-shell is on this machine's command line")
+	}
+	f := &crashFakes{rebooted: make(chan int, 8), hangSync: make(chan struct{})}
+	origKill, origSync, origReboot, origGetpid := killFunc, syncFunc, rebootFunc, getpidFunc
+	origInterval, origMeminfo := syncCheckInterval, meminfoPath
+	t.Cleanup(func() {
+		killFunc, syncFunc, rebootFunc, getpidFunc = origKill, origSync, origReboot, origGetpid
+		syncCheckInterval, meminfoPath = origInterval, origMeminfo
+		resetCrashState()
+	})
+	resetCrashState()
+	killFunc = func(pid int, sig syscall.Signal) error {
+		if pid == -1 && sig == syscall.SIGKILL {
+			f.killed.Add(1)
+		}
+		return nil
+	}
+	syncFunc = func() {}
+	rebootFunc = func(cmd int) error {
+		f.rebooted <- cmd
+		select {} // the machine is gone
+	}
+	testConsole.Lock()
+	testConsole.Reset()
+	testConsole.Unlock()
+	getpidFunc = func() int { return 1 }
+	return f
+}
+
+// finish lets a sync made to wait on hangSync go and waits for the crash
+// path to reach the reboot call, where the fake keeps it: a test must not
+// return, and its seams be put back, under a crash path still running.
+func (f *crashFakes) finish(t *testing.T) int {
+	t.Helper()
+	close(f.hangSync)
+	select {
+	case cmd := <-f.rebooted:
+		return cmd
+	case <-time.After(10 * time.Second):
+		t.Fatal("the crash path never reached the reboot syscall")
+	}
+	return 0
+}
+
+// Two panics at once, one on main and one on another goroutine, each
+// ran a crash path of its own: two sweeps, two syncs, two reboot calls,
+// and with slinit.crash-shell two shells on one console. main's
+// CrashRecovery did not take the latch internal/crashguard has for the
+// goroutines. The latch is the crash path's own now.
+func TestOnlyOneCrashPath(t *testing.T) {
+	f := fakeCrash(t)
+	inSync := make(chan struct{}, 4)
+	syncFunc = func() { inSync <- struct{}{}; <-f.hangSync }
+	meminfoPath = filepath.Join(t.TempDir(), "meminfo") // unreadable: the sync is waited for
+
+	go GoroutineCrashed(true, false, "a worker", "first", nil)
+	select {
+	case <-inSync:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the first crash never reached its sync")
+	}
+	go func() {
+		defer CrashRecovery(true, false)
+		panic("second, on main")
+	}()
+	select {
+	case <-inSync:
+		t.Error("a second crash path ran beside the first: it reached its own sync")
+	case <-time.After(300 * time.Millisecond):
+	}
+	if n := f.killed.Load(); n != 1 {
+		t.Errorf("kill(-1, SIGKILL) sent %d times, want 1", n)
+	}
+	f.finish(t)
 }
