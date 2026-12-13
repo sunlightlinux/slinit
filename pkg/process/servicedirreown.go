@@ -338,6 +338,14 @@ func (w *reownWalk) mode(m uint32) (uint32, bool) {
 			// Root's file that anyone can write is worse than a
 			// pool UID's.
 			n &^= 0o022
+			// A pool UID's own directory with mode 1700 would become
+			// root:root 1700, which is what a directory closed for a
+			// walk looks like (walkClosedMode), and no later walk
+			// would enter it. The sticky bit means nothing where
+			// nobody else can write, and goes.
+			if n == walkClosedMode {
+				n &^= unix.S_ISVTX
+			}
 		}
 		return n, n != m&0o7777
 	}
@@ -395,6 +403,18 @@ func (w *reownWalk) dir(dfd int, path string, st *unix.Stat_t, depth int) error 
 		w.leaves(st.Uid)
 	}
 	if st != nil && w.takes(st.Uid) {
+		// A directory that is about to be root's must not look closed
+		// (closedDir) at any moment: stopped between the chown and the
+		// chmod of take, one with the sticky bit and no access for
+		// group and other would be root:root 1700 with its entries not
+		// walked, and every later walk would leave it. The bit goes
+		// before the chown; take reads the mode again after it, when
+		// its owner can no longer set it back.
+		if m, _ := w.mode(st.Mode); w.restore && w.uid == 0 && st.Mode&unix.S_ISVTX != 0 && m&unix.S_ISVTX == 0 {
+			if err := unix.Fchmod(fd, st.Mode&0o7777&^unix.S_ISVTX); err != nil {
+				return fmt.Errorf("%s: chmod: %w", w.q(path), err)
+			}
+		}
 		err := w.take(path, false,
 			func() error { return unix.Fchown(fd, int(w.uid), int(w.gid)) },
 			func(st *unix.Stat_t) error { return unix.Fstat(fd, st) },
