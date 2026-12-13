@@ -78,7 +78,17 @@ func TestConvertedStartHooksE2E(t *testing.T) {
 			"\nExecStart=/bin/sh -c 'echo main >> "+filepath.Join(d, "fork")+"; sleep 1000 & echo $! > "+filepath.Join(d, "fork.pid")+"'"+
 			"\nExecStartPost="+logTo("post", "fork")+"\n"),
 		"bad": convertedUnit(t, "bad", "[Service]\nType=oneshot\nRemainAfterExit=yes\nExecStartPre=/bin/false\nExecStart="+logTo("main", "bad")+"\n"),
+		// SuccessExitStatus= applies to every step: the pre step's 7
+		// goes on, the command's 7 is a success and the post step runs.
+		"sx": convertedUnit(t, "sx", "[Service]\nType=oneshot\nRemainAfterExit=yes\nSuccessExitStatus=7\nExecStartPre=/bin/sh -c 'exit 7'"+
+			"\nExecStart=/bin/sh -c 'echo main >> "+filepath.Join(d, "sx")+"; exit 7'\nExecStartPost="+logTo("post", "sx")+"\n"),
 	})
+	if rc, _, stderr := ctl("start", "sx"); rc != 0 {
+		t.Errorf("start sx: exit %d: %s", rc, stderr)
+	}
+	if got, _ := os.ReadFile(filepath.Join(d, "sx")); string(got) != "main\npost\n" {
+		t.Errorf("sx ran %q, want main, post", got)
+	}
 	for _, name := range []string{"one", "fork"} {
 		if rc, _, stderr := ctl("start", name); rc != 0 {
 			t.Fatalf("start %s: exit %d: %s", name, rc, stderr)

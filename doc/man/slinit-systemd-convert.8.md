@@ -194,9 +194,25 @@ start, as in systemd. Until then they were written as
 **pre-start-command** and **post-start-command**, which slinit ignores
 on a **scripted** or **bgprocess** service, and never ran. The steps
 share the service's **start-timeout**, where systemd gives each its own
-**TimeoutStartSec=**. A hook with **+** or **!**, or one that uses
-**$MAINPID**, cannot run from the command and is dropped with a
-warning.
+**TimeoutStartSec=**. With **SuccessExitStatus=** the shell judges every
+step's exit status against the list, as systemd does for the hooks too:
+a step ending with a listed status is followed by the next, and a
+oneshot's command ends with the status of its last **ExecStart**. A
+signal in the list is recognised by the status 128+*n* the shell gives a
+process killed by it, which a program that exits with that very code
+shares.
+
+A hook step the command cannot run as the unit asks is dropped on its
+own, with a warning naming the line, and the other steps run: **+** or
+**!** in a unit with **User=**, **Group=** or **DynamicUser=** (the
+command runs as that user); **+** in a sandboxed unit (the command runs
+inside the sandbox); a line using **$MAINPID**, which slinit does not
+provide; a line naming a variable the shell sets itself (**$PWD**,
+**$PPID**, **$IFS**, ...), whose value there is not the unit's; an
+argument holding a newline. Where the unit sets no user and no sandbox,
+**+** and **!** change nothing and the step runs. The warning for a
+dropped **ExecStartPre** says that the service starts without that
+setup step.
 
 slinit runs **pre-start-command**, **post-start-command** and
 **stop-command** with the service's **run-as** user, group and

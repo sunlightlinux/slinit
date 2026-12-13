@@ -111,9 +111,9 @@ type SystemdConfig struct {
 	// Every ExecStartPre= / ExecStartPost= line, for foldStartHooks, and
 	// every ExecStart=, for a oneshot's (finishOneshotExecStart).
 	preStartAll, postStartAll, commandAll []foldCmd
-	// hooksInCommand: the start hooks of a oneshot or forking unit run
-	// from its command (foldHooksIntoCommand).
-	hooksInCommand bool
+	// hooksHandled: the start hooks of a oneshot or forking unit run
+	// from its command or were dropped (foldHooksIntoCommand).
+	hooksHandled bool
 	// Every ExecStopPost= line, folded into the one finish-command
 	// (exFinishStopPost).
 	stopPostAll []foldCmd
@@ -568,10 +568,19 @@ func parseSystemdUnit(cfg *SystemdConfig, content string, dropins ...string) []S
 		warns = append(warns, parseSystemdFile(cfg, file, &preStartCount, &postStartCount)...)
 	}
 	fin := finishSystemdUnit(cfg)
-	if cfg.hooksInCommand {
-		// Said of the post-start-command the line no longer is.
+	if cfg.hooksHandled {
+		// Said of the pre-start-command and post-start-command the
+		// lines no longer are: a "-" slinit only logs, a "+" written as
+		// slinit's, and variables expanded when the file is loaded (a
+		// step that names such a variable is dropped, with its own
+		// warning).
 		warns = slices.DeleteFunc(warns, func(w SystemdWarning) bool {
-			return strings.HasPrefix(w.Msg, "ExecStartPost=") && strings.Contains(w.Msg, "only logs a failing post-start-command")
+			if !strings.HasPrefix(w.Msg, "ExecStartPre=") && !strings.HasPrefix(w.Msg, "ExecStartPost=") {
+				return false
+			}
+			return strings.Contains(w.Msg, "only logs a failing post-start-command") ||
+				strings.Contains(w.Msg, "expands them when the file is loaded") ||
+				strings.Contains(w.Msg, `slinit's "+"`)
 		})
 	}
 	return append(warns, fin...)
@@ -678,7 +687,7 @@ func finishSystemdUnit(cfg *SystemdConfig) []SystemdWarning {
 		}
 	}
 	hookWarns, hooksInCommand, hooksDropped := cfg.foldHooksIntoCommand()
-	cfg.hooksInCommand = hooksInCommand
+	cfg.hooksHandled = hooksInCommand || hooksDropped
 	warns = append(warns, hookWarns...)
 	if !hooksInCommand && !hooksDropped {
 		warns = append(warns, foldStartHooks("ExecStartPre", "pre-start-command", cfg.preStartAll, &cfg.preStart, &cfg.preStartPriv)...)
@@ -1562,7 +1571,7 @@ func (cfg *SystemdConfig) applyExec(key, val string, preN, postN *int) []Systemd
 			if key == "ExecStartPost" {
 				all = &cfg.postStartAll
 			}
-			*all = append(*all, foldCmd{argv: c.cmd.argv, ignore: c.ignoreFailure, priv: priv, value: value, argv0: c.cmd.hasArgv0, shellSet: refsShellSet(c.refs)})
+			*all = append(*all, foldCmd{argv: c.cmd.argv, ignore: c.ignoreFailure, priv: priv, plus: c.fullPriv, value: value, argv0: c.cmd.hasArgv0, shellSet: refsShellSet(c.refs)})
 			*n++
 			if *n > 1 {
 				// Folded into one shell command once the unit is read
@@ -1727,6 +1736,7 @@ type foldCmd struct {
 	argv     []string // in slinit's $ syntax, as parseExecLine gives it
 	ignore   bool     // the "-" prefix
 	priv     bool     // slinit's "+"
+	plus     bool     // systemd's "+": no user and no sandbox either
 	argv0    bool     // the "@" prefix: argv[0] other than the path
 	shellSet bool     // it names a variable the shell sets itself (shSetVars)
 	value    string   // the line as one slinit command, for a warning
@@ -1824,64 +1834,207 @@ func foldHooks(key, setting string, all []foldCmd, cur *string, priv *bool, keep
 // (service_enter_start_post, after the oneshot's last ExecStart= or the
 // forking command's exit), so one shell running pre, start, post in turn
 // keeps systemd's order, and its rule that a failing step without "-"
-// fails the start. folded: the command now holds the hooks.
+// fails the start. folded: the command now holds the steps.
 //
-// What one shell cannot keep is left out with a warning rather than
-// written into settings slinit ignores (dropped): a hook with "+" beside
-// a command without, $MAINPID, and what foldHooks refuses.
+// Each step is judged as systemd judges it (is_clean_exit with the
+// unit's SuccessExitStatus=, which applies to the control processes
+// too): with a success list the shell compares every status with it
+// instead of chaining with &&, which stopped at ExecStartPre= exiting 7
+// under SuccessExitStatus=7 and reported the service started with its
+// ExecStart= never run. A oneshot's shell ends with the status of the
+// last ExecStart=, as systemd reports it.
+//
+// A hook step one shell cannot run as the unit asks is left out on its
+// own, with a warning naming it, and the others run: "+" or "!" where
+// the unit sets a user, "+" where it is sandboxed (the command runs as
+// that user, in that sandbox; without either the prefix changes
+// nothing and the step stays), $MAINPID, a variable the shell sets
+// itself, an argument with a newline. dropped: the hooks are dealt with
+// here and must not be written as settings slinit ignores.
 func (cfg *SystemdConfig) foldHooksIntoCommand() (warns []SystemdWarning, folded, dropped bool) {
 	if cfg.svcType != "scripted" && cfg.svcType != "bgprocess" {
 		return nil, false, false
 	}
+	success := cfg.successStatuses()
 	nHooks := len(cfg.preStartAll) + len(cfg.postStartAll)
-	if nHooks == 0 {
+	if nHooks == 0 && (cfg.svcType != "scripted" || len(cfg.commandAll) < 2 || len(success) == 0) {
+		// No hooks; several ExecStart= of a oneshot with no success
+		// list are folded by the caller, as they were.
 		return nil, false, false
 	}
-	drop := func(why string) ([]SystemdWarning, bool, bool) {
-		cfg.preStart, cfg.preStartPriv, cfg.postStart, cfg.postStartPriv = "", false, "", false
-		return []SystemdWarning{{"WARN", fmt.Sprintf("ExecStartPre=/ExecStartPost= dropped: slinit runs "+
-			"pre-start-command and post-start-command for type = process only, and %s, so this %s service's "+
-			"%d hook line(s) cannot run from its command either — run them from a script", why, cfg.svcType, nHooks)}}, false, true
-	}
-	if len(cfg.commandAll) == 0 {
-		return drop("the unit has no ExecStart=")
+	cfg.preStart, cfg.preStartPriv, cfg.postStart, cfg.postStartPriv = "", false, "", false
+	hasUser, sandboxed := cfg.runAs != "" || cfg.mappedOn("dynamic-user"), cfg.sandboxed()
+	unfit := func(c foldCmd, hook bool) string {
+		switch {
+		case hook && c.priv && hasUser:
+			return `it has "+" or "!" and the unit sets a user, as which the command would run it`
+		case hook && c.plus && sandboxed:
+			return `it has "+" and the unit is sandboxed; the command would run it inside the sandbox`
+		case strings.Contains(c.value, "MAINPID"):
+			return "it uses $MAINPID, which slinit does not provide"
+		case c.shellSet:
+			return "it names a variable the shell that runs the steps sets itself"
+		case slices.ContainsFunc(c.argv, func(w string) bool { return strings.ContainsAny(w, "\n\r") }):
+			return "an argument holds a newline"
+		}
+		return ""
 	}
 	starts := cfg.commandAll
-	if cfg.svcType == "bgprocess" {
+	if cfg.svcType == "bgprocess" && len(starts) > 1 {
 		// Only a oneshot may have several; the last is the one kept.
 		starts = starts[len(starts)-1:]
 	}
-	all := slices.Concat(cfg.preStartAll, starts, cfg.postStartAll)
-	for _, c := range all {
-		if c.priv {
-			return drop(`a line has "+" or "!", which the command does not take`)
-		}
-		if strings.Contains(c.value, "MAINPID") {
-			return drop("a line uses $MAINPID, which slinit does not provide")
+	type step struct {
+		c     foldCmd
+		key   string
+		start bool
+	}
+	var steps []step
+	var nPre, nPost int
+	startsFit := len(starts) > 0
+	for _, c := range starts {
+		startsFit = startsFit && unfit(c, false) == ""
+	}
+	addHooks := func(key string, all []foldCmd, n *int) {
+		for _, c := range all {
+			why := unfit(c, true)
+			if why == "" && !startsFit {
+				why = "the unit's ExecStart= cannot run from a shell (or there is none) for the step to run beside"
+			}
+			if why == "" {
+				steps = append(steps, step{c: c, key: key})
+				*n++
+				continue
+			}
+			msg := fmt.Sprintf("%s=%s dropped: slinit has no start hooks for type = %s, and the step cannot "+
+				"run from the command: %s", key, c.value, cfg.svcType, why)
+			if key == "ExecStartPre" {
+				msg += " — the service STARTS WITHOUT THIS SETUP STEP; run it from a script the command calls"
+			} else {
+				msg += " — the other steps run; run this one from a script if it matters"
+			}
+			warns = append(warns, SystemdWarning{"WARN", msg})
 		}
 	}
-	var command string
-	var priv bool
-	w, ok := foldHooks("ExecStartPre=/ExecStart=/ExecStartPost", "command", all, &command, &priv, false)
+	addHooks("ExecStartPre", cfg.preStartAll, &nPre)
+	if startsFit {
+		for _, c := range starts {
+			steps = append(steps, step{c: c, key: "ExecStart", start: true})
+		}
+	}
+	addHooks("ExecStartPost", cfg.postStartAll, &nPost)
+	if !startsFit || len(steps) < 2 {
+		// Nothing to fold: the command stays as it is.
+		return warns, false, true
+	}
+	for _, st := range steps {
+		if st.c.argv0 {
+			warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf(
+				"%s=%s: run in turn from one shell, the program gets its path as argv[0], not the name \"@\" gives", st.key, st.c.value)})
+		}
+	}
+	var script []string
+	for _, st := range steps {
+		words := make([]string, len(st.c.argv))
+		for i, w := range st.c.argv {
+			words[i] = shellWord(w)
+		}
+		run := strings.Join(words, " ")
+		switch {
+		case len(success) == 0 && st.c.ignore:
+			run = "{ " + run + " || :; }"
+		case len(success) == 0:
+		case st.start && st.c.ignore:
+			run += "; r=$?; if ok $r; then m=$r; else m=0; fi"
+		case st.start:
+			run += "; r=$?; ok $r || exit $r; m=$r"
+		case st.c.ignore:
+		default:
+			run += "; r=$?; ok $r || exit $r"
+		}
+		script = append(script, run)
+	}
+	text := "set -f; " + strings.Join(script, " && ")
+	if len(success) > 0 {
+		end := "exit $m"
+		if cfg.svcType == "bgprocess" {
+			// The launcher's status is not the service's.
+			end = "exit 0"
+		}
+		text = "set -f; ok() { case $1 in 0|" + strings.Join(success, "|") + ") return 0;; esac; return 1; }; m=0; " +
+			strings.Join(script, "; ") + "; " + end
+	}
+	command, ok := slinitCommandValue([]string{"/bin/sh", "-c", strings.ReplaceAll(text, "$", "$$")})
 	if !ok {
-		dw, _, _ := drop("the lines cannot share one shell")
-		return append(w[:max(len(w)-1, 0)], dw...), false, true
+		return append(warns, SystemdWarning{"WARN", "ExecStartPre=/ExecStartPost= dropped: the steps could not be " +
+			"written as one command — the service starts without them"}), false, true
 	}
-	warns = w[:len(w)-1] // the last is foldHooks' own note, replaced below
 	cfg.command, cfg.argv0 = command, ""
 	cfg.commandIgnoreFailure, cfg.commandArgv = false, nil
-	cfg.preStart, cfg.preStartPriv, cfg.postStart, cfg.postStartPriv = "", false, "", false
 	note := fmt.Sprintf("%d ExecStartPre= and %d ExecStartPost= line(s) run from the command, before and after the "+
 		"%d ExecStart= line(s), in one shell: slinit has no start hooks for type = %s; as in systemd a failing step "+
-		"without \"-\" fails the start", len(cfg.preStartAll), len(cfg.postStartAll), len(starts), cfg.svcType)
+		"without \"-\" fails the start", nPre, nPost, len(starts), cfg.svcType)
+	if len(success) > 0 {
+		note += "; each step's exit status is judged by SuccessExitStatus= as systemd judges it (a signal it names " +
+			"is seen as the status 128+n the shell gives, which a program exiting with that very code shares)"
+	}
 	if cfg.startTimeoutSet {
 		note += "; the steps share one start-timeout, where systemd gives each its own TimeoutStartSec="
 	}
-	if cfg.svcType == "bgprocess" && len(cfg.postStartAll) > 0 {
+	if cfg.svcType == "bgprocess" && nPost > 0 {
 		note += "; when an ExecStartPost= step fails, the daemon the command has started by then is left to " +
 			"slinit's handling of a failed bgprocess start, where systemd stops the unit"
 	}
 	return append(warns, SystemdWarning{"NOTE", note}), true, false
+}
+
+// successStatuses are the exit statuses SuccessExitStatus= adds to 0,
+// as a shell sees them: the codes, and 128+n for a signal.
+func (cfg *SystemdConfig) successStatuses() []string {
+	var out []string
+	for _, w := range lcStateOf(cfg).success {
+		if n, err := strconv.Atoi(w); err == nil {
+			w = strconv.Itoa(n)
+		} else if sig := unix.SignalNum(w); sig != 0 {
+			w = strconv.Itoa(128 + int(sig))
+		} else {
+			continue
+		}
+		if w != "0" && !slices.Contains(out, w) {
+			out = append(out, w)
+		}
+	}
+	return out
+}
+
+// mappedOn reports whether the unit set the slinit boolean key.
+func (cfg *SystemdConfig) mappedOn(key string) bool {
+	v, ok := cfg.hasMapped(key)
+	return ok && v != "no" && v != "false"
+}
+
+// sandboxed reports whether the unit confines its processes in a way
+// systemd's "+" prefix lifts: a root directory, namespaces, path and
+// device rules, capability and syscall limits.
+func (cfg *SystemdConfig) sandboxed() bool {
+	if cfg.chroot != "" || cfg.capBounding.set || cfg.namespaces.set || cfg.addrFamilies.set || len(cfg.syscallLines) > 0 {
+		return true
+	}
+	for _, kv := range cfg.mapped {
+		if kv.value == "no" || kv.value == "false" {
+			continue
+		}
+		for _, p := range []string{"protect-", "private-", "restrict-", "system-call-", "capabilit", "read-only-paths",
+			"read-write-paths", "inaccessible-paths", "no-exec-paths", "exec-paths", "bind-", "temporary-", "tmpfs",
+			"memory-deny-write-execute", "lock-personality", "device-", "ip-address-", "socket-bind-", "root-",
+			"mount-", "apparmor", "selinux", "smack", "securebits", "keyring-mode", "proc-subset", "network-namespace",
+			"ipc-namespace", "remove-ipc", "options"} {
+			if strings.HasPrefix(kv.key, p) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // warnPulledInBefore reports a unit that pulls another in and orders

@@ -612,9 +612,12 @@ in full under Security or Fixed):
   its accounting file, and a failing `ExecStartPre=` did not fail the
   start. The lines now run from the service's `command`, in one shell,
   before and after the `ExecStart=` lines in systemd's order, and a
-  failing step without `-` fails the start. A hook with `+` or `!`, or
-  one that uses `$MAINPID`, cannot run there and is dropped with a
-  warning instead of silently.
+  failing step without `-` fails the start; with `SuccessExitStatus=`
+  each step's status is judged against the list, as systemd judges it. A
+  step the command cannot run as the unit asks (`+` or `!` where the
+  unit sets a user, `+` where it is sandboxed, `$MAINPID`, a variable
+  the shell sets itself) is dropped on its own with a warning naming it,
+  and the other steps run.
 - **A converted unit lost `RefuseManualStart=` and `RefuseManualStop=`.**
   The systemd loader and `slinit-systemd-convert` skipped both as
   informational, so `slinitctl stop auditd` stopped a service whose unit

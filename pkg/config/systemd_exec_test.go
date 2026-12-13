@@ -5,7 +5,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -446,20 +445,121 @@ func TestSystemdStartHooksOfOneshotAndForking(t *testing.T) {
 	if len(d.PreStartCommand) == 0 || len(d.PostStartCommand) == 0 || strings.Join(d.Command, " ") != "/bin/echo main" {
 		t.Errorf("Type=simple: pre %q command %q post %q", d.PreStartCommand, d.Command, d.PostStartCommand)
 	}
-	// What one shell cannot run as the unit asks is dropped with a
-	// warning, not written where slinit ignores it.
-	for _, unit := range []string{
-		"[Service]\nType=oneshot\nUser=nobody\nExecStartPre=+/bin/echo pre\nExecStart=/bin/echo main\n",
-		"[Service]\nType=forking\nExecStart=/bin/echo main\nExecStartPost=/bin/echo $MAINPID\n",
-	} {
-		d, warns := convertWarns(t, unit)
-		if len(d.PreStartCommand) > 0 || len(d.PostStartCommand) > 0 || strings.Join(d.Command, " ") != "/bin/echo main" {
-			t.Errorf("%q: pre %q command %q post %q", unit, d.PreStartCommand, d.Command, d.PostStartCommand)
+	// A forking unit has one ExecStart=; of several the last is kept, as
+	// it is without hooks.
+	d = parseEmitted(t, "[Service]\nType=forking\nExecStartPre=/bin/echo pre\nExecStart=/bin/echo one\nExecStart=/bin/echo two\n")
+	if out, err := run(t, d); err != nil || out != "pre\ntwo\n" {
+		t.Errorf("forking with two ExecStart=: ran %q, %v; want pre, two", out, err)
+	}
+}
+
+// Each step is judged with SuccessExitStatus=, as systemd judges its
+// control processes: a chain of && stopped at an ExecStartPre= exiting 7
+// under SuccessExitStatus=7 and the service reported started (exit 7 is
+// a success) with its ExecStart= never run.
+func TestSystemdStartHooksSuccessExitStatus(t *testing.T) {
+	run := func(unit string) (string, int) {
+		t.Helper()
+		d := parseEmitted(t, unit)
+		if len(d.PreStartCommand) > 0 || len(d.PostStartCommand) > 0 || len(d.Command) == 0 {
+			t.Fatalf("%q: pre %q command %q post %q", unit, d.PreStartCommand, d.Command, d.PostStartCommand)
 		}
-		if !slices.ContainsFunc(warns, func(w SystemdWarning) bool {
-			return w.Level == "WARN" && strings.Contains(w.Msg, "ExecStartPre=/ExecStartPost= dropped")
-		}) {
-			t.Errorf("%q: no warning that the hook is dropped: %v", unit, warns)
+		cmd := exec.Command(d.Command[0], d.Command[1:]...)
+		out, _ := cmd.CombinedOutput()
+		return string(out), cmd.ProcessState.ExitCode()
+	}
+	for _, tc := range []struct {
+		name, lines, out string
+		code             int
+	}{
+		{"a pre step with a listed status goes on",
+			"SuccessExitStatus=7\nExecStartPre=/bin/sh -c 'exit 7'\nExecStart=/bin/echo main\nExecStartPost=/bin/echo post\n", "main\npost\n", 0},
+		{"the command's listed status runs the post steps and is the status reported",
+			"SuccessExitStatus=1\nExecStart=/bin/sh -c 'echo main; exit 1'\nExecStartPost=/bin/echo post\n", "main\npost\n", 1},
+		{"a status not listed fails there",
+			"SuccessExitStatus=7\nExecStartPre=/bin/sh -c 'exit 3'\nExecStart=/bin/echo main\n", "", 3},
+		{"a listed signal goes on",
+			"SuccessExitStatus=SIGUSR1\nExecStartPre=/bin/sh -c 'kill -USR1 $$$$'\nExecStart=/bin/echo main\n", "main\n", 0},
+		{"a signal not listed fails",
+			"SuccessExitStatus=7\nExecStartPre=/bin/sh -c 'kill -USR1 $$$$'\nExecStart=/bin/echo main\n", "", 128 + 10},
+		{"- ignores a status not listed, and the service has not failed",
+			"SuccessExitStatus=7\nExecStartPre=-/bin/false\nExecStart=-/bin/sh -c 'echo main; exit 9'\nExecStartPost=/bin/echo post\n", "main\npost\n", 0},
+		{"a failing post step fails the start",
+			"SuccessExitStatus=7\nExecStart=/bin/echo main\nExecStartPost=/bin/false\n", "main\n", 1},
+		{"several ExecStart= with no hooks",
+			"SuccessExitStatus=7\nExecStart=/bin/sh -c 'echo one; exit 7'\nExecStart=/bin/echo two\n", "one\ntwo\n", 0},
+	} {
+		if out, code := run("[Service]\nType=oneshot\n" + tc.lines); out != tc.out || code != tc.code {
+			t.Errorf("%s: ran %q, exit %d; want %q, exit %d", tc.name, out, code, tc.out, tc.code)
+		}
+	}
+	// A forking unit's launcher ends with 0 once every step passed: its
+	// status is not the service's.
+	if out, code := run("[Service]\nType=forking\nSuccessExitStatus=7\nExecStartPre=/bin/sh -c 'exit 7'\n" +
+		"ExecStart=/bin/sh -c 'echo main; exit 7'\nExecStartPost=/bin/echo post\n"); out != "main\npost\n" || code != 0 {
+		t.Errorf("forking: ran %q, exit %d", out, code)
+	}
+}
+
+// A step one shell cannot run as the unit asks is left out on its own,
+// with a warning naming it; the other steps run. A prefix that changes
+// nothing in this unit drops nothing.
+func TestSystemdStartHooksDroppedPerStep(t *testing.T) {
+	for _, tc := range []struct {
+		name, unit, out string
+		dropped         []string // each dropped line, as the warning names it
+		loud            bool     // a pre step: the warning says the service starts without it
+	}{
+		{"+ on a hook of a unit with User=",
+			"[Service]\nType=oneshot\nUser=nobody\nExecStartPre=+/bin/echo priv\nExecStartPre=/bin/echo pre\nExecStart=/bin/echo main\n",
+			"pre\nmain\n", []string{"ExecStartPre=/bin/echo priv dropped"}, true},
+		{"+ with no user and no sandbox means nothing",
+			"[Service]\nType=oneshot\nExecStartPre=+/bin/echo priv\nExecStart=/bin/echo main\nExecStartPost=!/bin/echo post\n",
+			"priv\nmain\npost\n", nil, false},
+		{"+ on a hook of a sandboxed unit",
+			"[Service]\nType=oneshot\nPrivateTmp=yes\nExecStartPre=+/bin/echo priv\nExecStart=/bin/echo main\nExecStartPost=/bin/echo post\n",
+			"main\npost\n", []string{"ExecStartPre=/bin/echo priv dropped"}, true},
+		{"! on a hook of a sandboxed unit with no user is the sandboxed root the command runs as",
+			"[Service]\nType=oneshot\nPrivateTmp=yes\nExecStartPre=!/bin/echo priv\nExecStart=/bin/echo main\n",
+			"priv\nmain\n", nil, false},
+		{"$MAINPID in a post step drops that step only",
+			"[Service]\nType=forking\nExecStartPre=/bin/echo pre\nExecStart=/bin/echo main\nExecStartPost=/bin/echo $MAINPID\nExecStartPost=/bin/echo post\n",
+			"pre\nmain\npost\n", []string{"ExecStartPost=/bin/echo $MAINPID dropped"}, false},
+		{"a variable the shell sets itself",
+			"[Service]\nType=oneshot\nExecStartPre=/bin/echo $PWD\nExecStartPre=/bin/echo pre\nExecStart=/bin/echo main\n",
+			"pre\nmain\n", []string{"ExecStartPre=/bin/echo $PWD dropped"}, true},
+		{"every hook dropped leaves the command alone",
+			"[Service]\nType=oneshot\nUser=nobody\nExecStartPre=+/bin/echo priv\nExecStart=/bin/echo main\n",
+			"main\n", []string{"ExecStartPre=/bin/echo priv dropped"}, true},
+	} {
+		d, warns := convertWarns(t, tc.unit)
+		if len(d.PreStartCommand) > 0 || len(d.PostStartCommand) > 0 || len(d.Command) == 0 {
+			t.Errorf("%s: pre %q command %q post %q", tc.name, d.PreStartCommand, d.Command, d.PostStartCommand)
+			continue
+		}
+		if out, err := exec.Command(d.Command[0], d.Command[1:]...).CombinedOutput(); err != nil || string(out) != tc.out {
+			t.Errorf("%s: ran %q, %v; want %q", tc.name, out, err, tc.out)
+		}
+		var got []string
+		for _, w := range warns {
+			if strings.Contains(w.Msg, "expands them when the file is loaded") || strings.Contains(w.Msg, `slinit's "+"`) {
+				t.Errorf("%s: a warning about a setting the line is not written as: %s", tc.name, w.Msg)
+			}
+			if w.Level == "WARN" && strings.Contains(w.Msg, " dropped") {
+				got = append(got, w.Msg)
+				if tc.loud != strings.Contains(w.Msg, "STARTS WITHOUT THIS SETUP STEP") {
+					t.Errorf("%s: loud = %v: %s", tc.name, !tc.loud, w.Msg)
+				}
+			}
+		}
+		if len(got) != len(tc.dropped) {
+			t.Errorf("%s: dropped %q, want %q", tc.name, got, tc.dropped)
+			continue
+		}
+		for i, want := range tc.dropped {
+			if !strings.HasPrefix(got[i], want) {
+				t.Errorf("%s: warning %q, want it to name %q", tc.name, got[i], want)
+			}
 		}
 	}
 }
