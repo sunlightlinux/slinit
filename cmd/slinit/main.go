@@ -473,6 +473,10 @@ func main() {
 			cal = nil
 		} else {
 			defer cal.Stop()
+			// A crash that ends in an exit (a container's) writes its
+			// message to fd 2, which is this logger's pipe until it
+			// is stopped: unread at the exit, the message was lost.
+			shutdown.CrashFlush = func() { stopCatchAllBounded(cal) }
 		}
 	}
 
@@ -3684,18 +3688,26 @@ func exitFlushed(cal *logging.CatchAllLogger, code int) {
 		case <-time.After(2 * time.Second):
 		}
 	}
-	if cal != nil {
-		done := make(chan struct{})
-		crashguard.Go("slinit.exitFlushed", func() {
-			cal.Stop()
-			close(done)
-		})
-		select {
-		case <-done:
-		case <-time.After(2 * time.Second):
-		}
-	}
+	stopCatchAllBounded(cal)
 	os.Exit(code)
+}
+
+// stopCatchAllBounded stops the catch-all logger, which puts fds 1 and 2
+// back on what they were and drains what was written to its pipe, and
+// waits two seconds for the draining at most.
+func stopCatchAllBounded(cal *logging.CatchAllLogger) {
+	if cal == nil {
+		return
+	}
+	done := make(chan struct{})
+	crashguard.Go("slinit.stopCatchAllBounded", func() {
+		cal.Stop()
+		close(done)
+	})
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+	}
 }
 
 // containerBootOutcome reports what the boot services did: the exit code

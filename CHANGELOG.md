@@ -791,6 +791,14 @@ in full under Security or Fixed):
   reboot otherwise. Nor are `restart = yes` services started again
   behind the crash path's back while it syncs: the service set is
   paused on entry and everything is killed once more before the end.
+- **A container whose slinit panicked exited with status 111 and
+  nothing in the runtime's log.** With the catch-all logger (the
+  default) the crash message was written into the logger's pipe and
+  the exit came before it was read; only with `-B` did it reach
+  standard error. The logger is now stopped first (two seconds at
+  most), which also brings out the lines written before the crash,
+  and the message, with the stack for a panic on a goroutine other
+  than main, goes to the standard error slinit was started with.
 - **A soft reboot, or a failed boot, could hang PID 1 for ever in
   `sync`.** Both called sync(2) with no bound: with a file system
   whose server is gone the call never returns, and the machine

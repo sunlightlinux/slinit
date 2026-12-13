@@ -279,3 +279,35 @@ SLINIT_PANIC_AT=service-timer exec "`+bin+`" -d "$D/sd" -p "$D/sock" --syslog-so
 	}
 	t.Logf("console full at %d bytes; reboot %v later (the timer fires within 4s)", filled, time.Since(start).Round(100*time.Millisecond))
 }
+
+// In a container the crash message goes to standard error and slinit
+// exits with status 111. With the catch-all logger (the default) fds 1
+// and 2 are its pipe, and the exit came before the pipe was drained: the
+// runtime's log got nothing at all about why the container was gone.
+func TestContainerCrashMessageReachesTheRuntime(t *testing.T) {
+	bin := panicSlinit(t)
+	dir := t.TempDir()
+	writeService(t, dir, "boot", "type = process\ncommand = /bin/sleep 100\n")
+	r := startNS(t, dir, `
+mount -t tmpfs none /run || exit 1
+SLINIT_PANIC_AT=service-monitor exec "`+bin+`" -o -d "$D/sd" -p "$D/sock" --syslog-socket ""`)
+	if !r.wait(20 * time.Second) {
+		t.Fatalf("the container did not exit\nstdout:\n%s\nstderr:\n%s", &r.stdout, &r.stderr)
+	}
+	if code := r.cmd.ProcessState.ExitCode(); code != 111 {
+		t.Errorf("exit status %d, want 111", code)
+	}
+	out := r.stdout.String() + r.stderr.String()
+	for _, want := range []string{
+		"slinit: FATAL PANIC in service.startProcess/monitorProcess: test point service-monitor",
+		"goroutine ",
+		"slinit: container init crashed, exiting",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the runtime's stdout and stderr lack %q", want)
+		}
+	}
+	if t.Failed() {
+		t.Logf("stdout (%d bytes):\n%s\nstderr (%d bytes):\n%s", r.stdout.Len(), &r.stdout, r.stderr.Len(), &r.stderr)
+	}
+}

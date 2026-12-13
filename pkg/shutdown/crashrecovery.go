@@ -88,6 +88,34 @@ func crashRebootCmd() int {
 	return syscall.LINUX_REBOOT_CMD_RESTART
 }
 
+// CrashFlush, when non-nil, is called before a crash that ends in an
+// exit writes its message: cmd/slinit stops the catch-all logger with
+// it, bounded, which puts fd 2 back on the standard error slinit was
+// started with and drains what was written before the crash. Without
+// that the message went into the logger's pipe and the exit came before
+// anything read it: a container gone with status 111 and not a byte in
+// the runtime's log.
+var CrashFlush func()
+
+// crashExit ends a crash where there is nothing to reboot: the message
+// on standard error, exit status 111.
+func crashExit(msg string) {
+	if CrashFlush != nil {
+		CrashFlush()
+	}
+	// fd 2 itself: os.Stderr is replaced when the logger stops.
+	for b := []byte(msg); len(b) > 0; {
+		n, err := syscall.Write(2, b)
+		if err != nil && err != syscall.EINTR {
+			break
+		}
+		if n > 0 {
+			b = b[n:]
+		}
+	}
+	os.Exit(111)
+}
+
 // crashLatch is taken by the first crash. See crashed.
 var crashLatch atomic.Bool
 
@@ -103,9 +131,7 @@ func crashed(isPID1, containerMode bool, msg string) {
 
 	if containerMode {
 		// Container mode: write to stderr and exit with failure code.
-		os.Stderr.WriteString(msg)
-		os.Stderr.WriteString("slinit: container init crashed, exiting\n")
-		os.Exit(111)
+		crashExit(msg + "slinit: container init crashed, exiting\n")
 	}
 
 	// The rest kills everything and reboots. Only PID 1 gets there,
@@ -116,8 +142,7 @@ func crashed(isPID1, containerMode bool, msg string) {
 
 	if !isPID1 {
 		// Non-PID1 system manager: just write to stderr and exit.
-		os.Stderr.WriteString(msg)
-		os.Exit(111)
+		crashExit(msg)
 	}
 
 	// PID 1 crash recovery: last-resort emergency reboot.
