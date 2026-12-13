@@ -103,3 +103,78 @@ func TestReservedForReturnsTheDirsOfACgroupHold(t *testing.T) {
 		t.Errorf("ReservedFor = %d %v %v; want %d with /var/lib/dyn", got, back, ok, uid)
 	}
 }
+
+// A UID held for its cgroup is kept for its directories instead once a
+// service without dynamic-user opens one of them (KeepForDir). Such a
+// UID was given back only by its own service's next stop or unload,
+// and a service that was unloaded already has neither: with templated
+// or transient services (dyn@i stops with a process left and is
+// unloaded, a run-as service starts on its directory, the process
+// exits, the run-as service stops) each cycle left one UID reserved
+// for good, 1,000 after 1,000 cycles. The same when the dynamic
+// service is unloaded while the other one still runs on its directory.
+// The UID of an unloaded service is now given back, its directories
+// closed as an unload closes them, once its cgroup is empty and no
+// service that is not stopped names them.
+func TestKeptUIDOfAnUnloadedServiceIsGivenBack(t *testing.T) {
+	if !inRootUserNS(t) {
+		return
+	}
+	for _, order := range []string{"unloaded before the other service starts", "unloaded while the other service runs"} {
+		set, _ := newTestSet()
+		pool := set.UIDPool()
+		before := poolInUse(set)
+		const cycles = 1000
+		var lastDir string
+		for i := 0; i < cycles; i++ {
+			cg, populated := fakeCgroup(t)
+			populated(true)
+			d := stateDir(t)
+			lastDir = d.Path
+			dyn := NewInternalService(set, fmt.Sprintf("dyn@%d", i))
+			set.AddService(dyn)
+			dyn.Record().SetDynamicUser(true)
+			dyn.Record().SetCgroupPath(cg)
+			dyn.Record().SetServiceDirs([]process.ServiceDir{d}, 0)
+			set.StartService(dyn)
+			uid := startDirsAs(t, set, dyn, 0)
+			set.StopService(dyn)
+			if order == "unloaded before the other service starts" {
+				set.UnloadService(dyn)
+			}
+			static := NewInternalService(set, "static")
+			set.AddService(static)
+			static.Record().SetServiceDirs([]process.ServiceDir{d}, 0)
+			set.StartService(static)
+			startDirsAs(t, set, static, 65534)
+			if order == "unloaded while the other service runs" {
+				set.UnloadService(dyn)
+			}
+			if !pool.InUse(uid) {
+				t.Fatalf("%s, cycle %d: UID %d given back while its files lie in a directory the other service has open: %s",
+					order, i, uid, poolCounts(set))
+			}
+			populated(false) // the process left behind exits
+			set.StopService(static)
+			set.UnloadService(static)
+			if i == 0 && pool.InUse(uid) {
+				t.Errorf("%s: UID %d still kept after the first cycle: %s; directory %s", order, uid, poolCounts(set), ownerMode(t, d.Path))
+			}
+		}
+		if n := poolInUse(set); n != before {
+			t.Errorf("%s: after %d cycles the pool has %d UIDs in use; want %d (%s)", order, cycles, n, before, poolCounts(set))
+		}
+		// The directory was closed when the UID went: nobody but root
+		// enters it, whoever is given the UID next.
+		if got := ownerMode(t, lastDir); got != "0:0 1700" {
+			t.Errorf("%s: directory %s once the UID was given back; want 0:0 1700, closed", order, got)
+		}
+		p := set.UIDPool()
+		p.mu.Lock()
+		names := len(p.last)
+		p.mu.Unlock()
+		if names != 0 {
+			t.Errorf("%s: the pool still remembers %d service names", order, names)
+		}
+	}
+}
