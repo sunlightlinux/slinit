@@ -2,6 +2,8 @@ package main
 
 import (
 	"fmt"
+	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sunlightlinux/slinit/pkg/control"
 	"golang.org/x/sys/unix"
 )
 
@@ -45,9 +48,10 @@ func panicSlinit(t *testing.T) string {
 
 // A panic on a goroutine other than main ended the Go runtime: PID 1
 // exited with status 2, which for an init is a kernel panic, and nothing
-// was synced on the way. The goroutine that reads one client's commands
-// now gives up that client only.
-func TestPID1SurvivesPanicInControlHandler(t *testing.T) {
+// was synced on the way. On the read-only socket, which anyone may
+// connect to and which changes nothing, the goroutine answering one
+// client now gives up that client only.
+func TestPID1SurvivesPanicInReadOnlyHandler(t *testing.T) {
 	bin := panicSlinit(t)
 	dir := t.TempDir()
 	writeService(t, dir, "boot", `
@@ -57,7 +61,7 @@ command = /bin/sleep 100
 	r := startNS(t, dir, `
 mount -t tmpfs none /run || exit 1
 : > "$D/console" && mount --bind "$D/console" /dev/console || exit 1
-SLINIT_PANIC_AT=control-catlog exec "`+bin+`" -d "$D/sd" -p "$D/sock" --syslog-socket "" --no-watchdog --log-file "$D/log" -B`)
+SLINIT_PANIC_AT=ro-list exec "`+bin+`" -d "$D/sd" -p "$D/sock" --syslog-socket "" --no-watchdog --log-file "$D/log" -B`)
 	sock := filepath.Join(dir, "sock")
 	ctl := filepath.Join(nsBinDir(t), "slinitctl")
 	readLog := func() string { b, _ := os.ReadFile(filepath.Join(dir, "log")); return string(b) }
@@ -72,25 +76,26 @@ SLINIT_PANIC_AT=control-catlog exec "`+bin+`" -d "$D/sd" -p "$D/sock" --syslog-s
 		t.Fatalf("boot never started\nlog:\n%s\nstderr:\n%s", readLog(), r.stderr.String())
 	}
 
-	// Each catlog panics in its handler; the client must see its
-	// connection end, not hang.
+	// Each list request panics in its handler; the client must see its
+	// connection end, not hang, and get no reply.
 	const tries = 6
 	for i := 0; i < tries; i++ {
-		c := exec.Command(ctl, "-p", sock, "catlog", "boot")
-		done := make(chan error, 1)
-		go func() { done <- c.Run() }()
-		select {
-		case err := <-done:
-			if err == nil {
-				t.Fatalf("catlog %d succeeded: the test point did not fire", i)
-			}
-		case <-time.After(10 * time.Second):
-			c.Process.Kill()
-			t.Fatalf("catlog %d: no answer and the connection was not closed\nlog:\n%s", i, readLog())
+		conn, err := net.DialTimeout("unix", sock+".ro", 5*time.Second)
+		if err != nil {
+			t.Fatalf("request %d: %v\nlog:\n%s", i, err, readLog())
 		}
+		conn.SetDeadline(time.Now().Add(10 * time.Second))
+		if err := control.WritePacket(conn, control.CmdListServices, nil); err != nil {
+			t.Fatalf("request %d: %v", i, err)
+		}
+		if n, err := conn.Read(make([]byte, 64)); err != io.EOF {
+			t.Fatalf("request %d: read %d bytes, %v; want the connection closed with no reply\nlog:\n%s",
+				i, n, err, readLog())
+		}
+		conn.Close()
 		if r.wait(0) {
 			console, _ := os.ReadFile(filepath.Join(dir, "console"))
-			t.Fatalf("PID 1 ended after a panic in a control handler: %v\nstderr:\n%s\nconsole:\n%s\nlog:\n%s",
+			t.Fatalf("PID 1 ended after a panic in a read-only handler: %v\nstderr:\n%s\nconsole:\n%s\nlog:\n%s",
 				r.cmd.ProcessState, r.stderr.String(), console, readLog())
 		}
 	}
@@ -100,10 +105,10 @@ SLINIT_PANIC_AT=control-catlog exec "`+bin+`" -d "$D/sd" -p "$D/sock" --syslog-s
 		t.Fatalf("slinitctl list after the panics: %v\n%s\nlog:\n%s", err, out, readLog())
 	}
 	log := readLog()
-	if n := strings.Count(log, "Recovered a panic in a control connection"); n != 3 {
+	if n := strings.Count(log, "Recovered a panic in a read-only control connection"); n != 3 {
 		t.Errorf("%d Error lines for %d panics, want 3 (the burst that is logged)\nlog:\n%s", n, tries, log)
 	}
-	if !strings.Contains(log, "handleCatLog") {
+	if !strings.Contains(log, "serveReadOnly") {
 		t.Errorf("no stack with the panicking handler in the log:\n%s", log)
 	}
 }
@@ -118,6 +123,9 @@ func TestPID1CrashPathOnGoroutinePanic(t *testing.T) {
 	for _, c := range []struct{ at, body, name string }{
 		{"service-monitor", "", "service.startProcess/monitorProcess"},
 		{"service-timer", "start-delay = 1\n", "service.startDelayTimer timer"},
+		// On the control socket a handler's panic is no different:
+		// its peer is root and its handlers change the service set.
+		{"control-catlog", "", "a control connection"},
 	} {
 		t.Run(c.at, func(t *testing.T) {
 			dir := t.TempDir()
@@ -159,6 +167,16 @@ func TestPID1CrashPathOnGoroutinePanic(t *testing.T) {
 mount -t tmpfs none /run || exit 1
 mount --bind "$(cat "$D/pts")" /dev/console || exit 1
 SLINIT_PANIC_AT=`+c.at+` exec "`+bin+`" -d "$D/sd" -p "$D/sock" --syslog-socket "" --no-watchdog --log-file "$D/log" -B`)
+			if c.at == "control-catlog" {
+				sock := filepath.Join(dir, "sock")
+				ctl := filepath.Join(nsBinDir(t), "slinitctl")
+				for deadline := time.Now().Add(15 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+					if exec.Command(ctl, "-p", sock, "is-started", "boot").Run() == nil {
+						break
+					}
+				}
+				exec.Command(ctl, "-p", sock, "catlog", "boot").Run()
+			}
 			if !r.wait(25 * time.Second) {
 				t.Fatalf("PID 1 still running; the test point did not fire or the crash path hangs")
 			}

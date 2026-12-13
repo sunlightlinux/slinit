@@ -21,17 +21,21 @@
 //     would have reported a process's exit. An init that is alive but no
 //     longer acts is worse than one that restarts the machine.
 //
-//   - Serving is for the part of a goroutine that reads one
-//     client's request and answers it. A request that panics the code
-//     parsing it must not be a way to reboot the machine, so the panic is
-//     recovered, logged with its stack (bounded and rate-limited, as the
-//     client can repeat it) and counted, and the caller closes that
-//     client's connection. That holds only while the panic stayed in the
-//     serving code. One that passed through any other package of this
-//     module did so inside the service set, with the locks of the state
-//     machine held and its data half updated; and one that left a lock of
-//     the serving code held blocks whoever takes it next. Either goes to
-//     the crash path, like every other goroutine.
+//   - Serving is for the part of a goroutine that reads one client's
+//     request and answers it, where the client may be anyone and the
+//     request changes nothing: the read-only control socket and the
+//     metrics endpoint. A request that panics the code parsing it must
+//     not be a way to reboot the machine, so the panic is recovered,
+//     logged with its stack (bounded and rate-limited, as the client can
+//     repeat it) and counted, and the caller closes that client's
+//     connection. That holds only while the panic stayed in the serving
+//     code. One that passed through any other package of this module did
+//     so inside the service set, with the locks of the state machine
+//     held and its data half updated; it goes to the crash path, like
+//     every other goroutine. The control socket is not served this way:
+//     its peer is root, and its handlers change the service set in
+//     several steps (a reload moves handles, then runs the queues), so a
+//     panic in one of them is a crash too.
 //
 // Without a handler (anything that is not PID 1: user instances, the
 // other binaries, tests) nothing is recovered and a panic ends the
@@ -97,7 +101,7 @@ func Recovered() uint64 { return recovered.Load() }
 // goes to it.
 func Go(name string, fn func()) {
 	go func() {
-		defer guard(name)
+		defer Guard(name)
 		fn()
 	}()
 }
@@ -125,13 +129,21 @@ func Go4[A, B, C, D any](name string, fn func(A, B, C, D), a A, b B, c C, d D) {
 // own, with the same guard.
 func AfterFunc(name string, d time.Duration, fn func()) *time.Timer {
 	return time.AfterFunc(d, func() {
-		defer guard(name)
+		defer Guard(name)
 		fn()
 	})
 }
 
-// guard is deferred by every goroutine started here.
-func guard(name string) {
+// Guard is deferred by every goroutine started here. Code of this module
+// that runs on a goroutine it did not start (a callback the standard
+// library calls on one of its own: exec.Cmd.Cancel, an io.Writer given
+// to os/exec) defers it itself, first thing:
+//
+//	cmd.Cancel = func() error {
+//		defer crashguard.Guard("hook cancel")
+//		...
+//	}
+func Guard(name string) {
 	h := handler.Load()
 	if h == nil {
 		return // not recovered: the panic ends the process, as before

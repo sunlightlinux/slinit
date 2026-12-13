@@ -959,14 +959,16 @@ as the sync makes progress, and the machine reboots. In a container
 the message and the stack go to standard error and slinit exits with
 status 111. Before this applied to the main goroutine only; a panic on
 any other one ended the process at once. The exception is the code
-that reads one client's request on the control socket, the read-only
-socket or the metrics endpoint: a panic there, in that code itself,
-closes that client's connection, is logged as an error with its stack
-(the first three a minute; the rest are counted, and all of them are
-in the **slinit_recovered_panics_total** metric) and slinit carries
-on. One that happens beneath it, inside the service manager, is a
-crash like any other. An slinit that is not PID 1 dies of a panic
-with the Go runtime's own report, as any program does.
+that answers one client on the read-only socket or the metrics
+endpoint, which anyone who can connect may talk to and which change
+nothing: a panic there, in that code itself, closes that client's
+connection, is logged as an error with its stack (the first three a
+minute; the rest are counted, and all of them are in the
+**slinit_recovered_panics_total** metric) and slinit carries on. One
+that happens beneath it, inside the service manager, is a crash like
+any other, and so is one in a command on the control socket. An slinit
+that is not PID 1 dies of a panic with the Go runtime's own report, as
+any program does.
 
 **Machine ID and hostname.** Every journal event carries the machine
 ID from */etc/machine-id*. An empty file, or one holding

@@ -159,16 +159,17 @@ verified with `git tag -v`.
 What existing setups may notice from the fixes below (each is described
 in full under Security or Fixed):
 
-- **A panic in the code that reads one client's request no longer
-  ends slinit as PID 1.** On the control socket, the read-only socket
-  and the metrics endpoint, a panic in the request handling itself
-  closes that client's connection, is logged at error level with its
-  stack (three a minute, the rest counted) and counted in the new
-  `slinit_recovered_panics_total` metric. Compat: such a panic used to
-  end PID 1 (a kernel panic, or the container's exit with status 2),
-  which was at least visible; watch the metric or the log for it now.
-  A panic beneath the handler, inside the service manager, or one that
-  left a lock of the handler held, still ends slinit, by the crash
+- **A panic while answering a request on the read-only socket or the
+  metrics endpoint no longer ends slinit as PID 1.** Both answer
+  anyone who can connect and change nothing; a panic in the request
+  handling itself closes that client's connection, is logged at error
+  level with its stack (three a minute, the rest counted) and counted
+  in the new `slinit_recovered_panics_total` metric. Compat: such a
+  panic used to end PID 1 (a kernel panic, or the container's exit
+  with status 2), which was at least visible; watch the metric or the
+  log for it now. A panic beneath the handler, inside the service
+  manager, still ends slinit, and so does any panic on the control
+  socket, whose handlers change the service set: both by the crash
   path below. An slinit that is not PID 1 dies of any panic as before.
 - **As PID 1, a panic on any goroutine takes the crash path** (console
   message with the goroutine's name and stack, the crash shell with

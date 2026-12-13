@@ -225,8 +225,11 @@ func (s *Server) roAcceptLoop(ln net.Listener, stopCh chan struct{}) {
 // serveReadOnly answers the read-only command set until the peer hangs
 // up, sends anything else, or the connection's lifetime runs out.
 func serveReadOnly(s *Server, conn net.Conn) {
-	// As for a control connection: a panic in this package's own code
-	// ends the connection (the caller closes it), not PID 1.
+	// Anyone may connect here and nothing on this socket changes
+	// anything: a panic in this package's own code while answering ends
+	// the connection (the caller closes it), not PID 1. Not so on the
+	// control socket, whose peer is root and whose handlers change the
+	// service set in several steps: a panic there is PID 1's crash.
 	defer crashguard.Serving("a read-only control connection", func() bool {
 		return lockFree(&s.mu) && lockFree(&s.roList.mu)
 	})()
@@ -261,6 +264,7 @@ func serveReadOnly(s *Server, conn net.Conn) {
 				return
 			}
 		case CmdListServices:
+			crashguard.TestPoint("ro-list")
 			if writeReadOnlyList(conn, s, 0, readOnlySvcInfo) != nil {
 				return
 			}

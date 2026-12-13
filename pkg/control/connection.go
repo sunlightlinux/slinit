@@ -384,13 +384,16 @@ func (c *Connection) serve() {
 	c.serveRequests()
 }
 
-// serveRequests reads and answers the client's commands until the
-// connection ends. A panic in the code of this package that parses a
-// request or builds its reply ends this connection, not PID 1; one from
-// inside the service set, or one that left a lock below held, is PID 1's
-// crash (see internal/crashguard for both).
+// serveRequests reads and carries out the client's commands until the
+// connection ends. A panic here is PID 1's crash, as on any goroutine:
+// the peer is root and a handler changes the service set in several
+// steps (a reload moves every connection's handles, then runs the
+// queues), so there is no carrying on from the middle of one. The guard
+// is deferred here, beneath close(): a handler that panicked holding
+// writeMu would otherwise stop the unwinding in close(), for ever, on
+// its way to the crash path.
 func (c *Connection) serveRequests() {
-	defer crashguard.Serving("a control connection", c.locksFree)()
+	defer crashguard.Guard("a control connection")
 
 	for {
 		select {
@@ -431,19 +434,6 @@ func (c *Connection) serveRequests() {
 			return
 		}
 	}
-}
-
-// locksFree reports whether the locks a command handler takes in this
-// package are free, after a handler panicked. Each is held for a few
-// statements, or for one write to the client (writeMu, bounded by
-// writeDeadline), by this connection's goroutine or by one delivering a
-// service event to it; so one that stays taken longer than that was held
-// by the handler when it panicked, without a deferred unlock. Nothing can be done for
-// such a connection: close() would block on the lock, and so would the
-// state machine the next time it had an event for this client.
-func (c *Connection) locksFree() bool {
-	return lockFree(&c.writeMu) && lockFree(&c.handlesMu) && lockFree(&c.restartMu) &&
-		lockFree(&c.server.mu) && lockFree(&c.server.scheduledMu)
 }
 
 // lockFree reports whether mu could be taken within lockFreeWait.
