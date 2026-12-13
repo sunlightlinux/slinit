@@ -24,6 +24,28 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+## [4.18.1] — 2026-12-13
+
+**The tests of the release pass where the release is verified.** No
+code of slinit changes: the binaries built from this tag behave as
+those of 4.18.0, and nothing changes for an existing setup. The control
+protocol stays at version 7.
+
+### Fixed
+
+- Four unit tests failed on the machine that verifies a release from
+  its tarball, and passed everywhere else; the tarball of 4.18.0
+  therefore does not pass its own verification. Two of them took the
+  machine's own state for slinit's: `TestPID1FdsAreCloseOnExec` counted
+  descriptors the test had inherited from its caller as PID 1's, and
+  `TestSystemdStartHooksSuccessExitStatus` read as the command's output
+  what the shell itself writes when a signal ends it. The other two
+  waited a fixed time for something slinit does at its own pace:
+  `TestSocketAcceptFDsThroughTheLoader` read the supervised process's
+  command line before its exec, and `TestVarlinkListWriteTimeout`
+  expected a write timeout to have passed before the reply was even
+  built.
+
 ## [4.18.0] — 2026-12-13
 
 **The sandbox holds against the service's own user, and a panic in PID
