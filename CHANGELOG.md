@@ -200,14 +200,35 @@ in full under Security or Fixed):
   mounted no link is followed at all. See slinit-service(5),
   FILESYSTEM SANDBOX, "Where the paths may lie".
 - **Without `/proc` a service with a sandbox setting does not start.**
-  The filesystem settings (`private-tmp`, `private-devices`,
-  `protect-system`, `protect-home`, `temporary-filesystem`, the bind
-  and path settings, `protect-kernel-tunables`,
-  `protect-control-groups`) mount through `/proc/self/fd` and read the
-  mount table from `/proc`; `protect-system`, the read-only settings
-  and the service directories failed without it before, the others did
-  not need it. A service started where `/proc` is not mounted now
-  fails with an error saying so.
+  Every setting the runner applies in the service's mount namespace
+  mounts through `/proc/self/fd` and reads the mount table from
+  `/proc/self/mountinfo`. `protect-system`, `read-only-paths`,
+  `read-write-paths`, `no-exec-paths`, `exec-paths`, `bind-paths`,
+  `bind-read-only-paths`, `protect-kernel-tunables`,
+  `protect-control-groups` and the service directories failed without
+  `/proc` before; `private-tmp`, `private-devices`, `protect-home`,
+  `temporary-filesystem`, `inaccessible-paths`, `protect-kernel-logs`,
+  `protect-kernel-modules`, `protect-hostname`, `protect-proc`,
+  `proc-subset`, `network-namespace-path` and `ipc-namespace-path` did
+  not need it and now do (`protect-clock` and the other settings that
+  mount nothing start as before). A service started where `/proc` is
+  not mounted fails with an error saying so. A service whose own
+  settings hide `/proc` (`inaccessible-paths = /proc`, a tmpfs or a
+  bind on it) starts as before, whatever the order of its entries: the
+  runner opens what it needs before the first mount.
+- **In a user namespace the system's links are followed, a volume's
+  are not always.** There the host's root, and every other owner
+  outside the namespace's id map, is shown as uid 65534. A link of
+  such an owner is followed in a directory of such an owner when
+  every directory from `/` down to it is root's or such an owner's
+  and none is writable by group or others (`/bin`, `/var/run`,
+  `/proc/self` in a container). A link in a volume of an outside user
+  that is mounted below a directory a user of the container owns, or
+  below the host's `/tmp`, fails the start: name the path it leads to.
+- **A link directly in a group-writable directory is not followed**,
+  root's link in a setgid `root:staff` mode 2775 `/usr/local`
+  included: the group's members can replace it. Name the path the
+  link leads to.
 - **`inaccessible-paths = /` no longer loads**, and a systemd unit with
   `InaccessiblePaths=/` is refused: it hid nothing (see Security).
 - **A `temporary-filesystem` is mode 0755 and root's unless its options

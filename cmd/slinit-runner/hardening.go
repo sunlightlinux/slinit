@@ -223,8 +223,9 @@ func applyHardening(h hardeningSpec) error {
 	}
 	if h.protectKernelLogs {
 		// /dev/kmsg is the only writable handle the operator-facing
-		// kmsg system has — bind /dev/null over it to neutralise it
-		// without depending on /proc to exist.
+		// kmsg system has: bind /dev/null over it to neutralise it.
+		// /proc/kmsg, the read side, is hidden below; that mount, like
+		// every one the runner makes by descriptor, needs /proc.
 		if _, err := os.Stat("/dev/kmsg"); err == nil {
 			if err := unix.Mount("/dev/null", "/dev/kmsg", "", unix.MS_BIND, ""); err != nil {
 				return fmt.Errorf("protect-kernel-logs bind /dev/null over /dev/kmsg: %w", err)
