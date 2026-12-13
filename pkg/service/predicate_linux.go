@@ -237,6 +237,10 @@ func detectVirtualization() string {
 	return ""
 }
 
+// DetectContainer names the container this process runs in, or "" where
+// none is found (the container probes of detectVirtualization).
+func DetectContainer() string { return detectContainer() }
+
 func detectContainer() string {
 	if v := os.Getenv("container"); v != "" {
 		return v

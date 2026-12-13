@@ -19,6 +19,8 @@ func TestMain(m *testing.M) {
 	}
 	syncChildCmd = func() *exec.Cmd { return exec.Command(filepath.Join(tmp, "no-sync-child")) }
 	helperSync = func() {}
+	// The host of the tests may itself be a container.
+	inContainerFunc = func() bool { return false }
 	code := m.Run()
 	os.RemoveAll(tmp)
 	os.Exit(code)
