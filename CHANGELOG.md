@@ -24,6 +24,16 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+## [4.20.0] — 2026-12-13
+
+**`slinit-journalctl` shows the whole current boot.** One change on top
+of 4.19.1: a query of the current boot that PID 1's ring of 4096 events
+cannot answer whole also reads the boot's older entries from the
+on-disk journal, so `-b 0` and `-k` start at the kernel's first line.
+It is a minor because what a query prints changes; no directive,
+option, command or reply is added, and the control protocol stays at
+version 7.
+
 ### Changed
 
 - **`slinit-journalctl` shows the whole current boot, not only its last
