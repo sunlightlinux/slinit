@@ -3,6 +3,8 @@ package service
 import (
 	"fmt"
 	"hash/fnv"
+	"sort"
+	"strings"
 	"sync"
 
 	"github.com/sunlightlinux/slinit/pkg/process"
@@ -44,6 +46,11 @@ type UIDPool struct {
 	// unloaded: the owner of a draining UID has been unloaded, and its
 	// name is forgotten with the UID.
 	unloaded map[uint32]bool
+	// unreadable: the cgroup of a draining UID could not be read, and
+	// that has been said (once for the UID, not at every Allocate).
+	unreadable map[uint32]bool
+	// warn reports it; nil says nothing (a pool with no set).
+	warn func(format string, args ...interface{})
 }
 
 // NewUIDPool creates an allocator covering [min, max] inclusive.
@@ -63,7 +70,7 @@ func NewUIDPool(min, max uint32) *UIDPool {
 		max = min
 	}
 	return &UIDPool{min: min, max: max, inUse: map[uint32]string{}, last: map[string]uint32{}, reserved: map[uint32]bool{}, reservedDirs: map[uint32][]process.ServiceDir{},
-		drain: map[uint32]string{}, unloaded: map[uint32]bool{}}
+		drain: map[uint32]string{}, unloaded: map[uint32]bool{}, unreadable: map[uint32]bool{}}
 }
 
 // Allocate returns a free UID for owner, recording it as in use. It
@@ -93,6 +100,7 @@ func (p *UIDPool) Allocate(owner string) (uint32, error) {
 		delete(p.reservedDirs, uid)
 		delete(p.drain, uid)
 		delete(p.unloaded, uid)
+		delete(p.unreadable, uid)
 		return uid, nil
 	}
 	p.releaseDrainedLocked()
@@ -107,7 +115,30 @@ func (p *UIDPool) Allocate(owner string) (uint32, error) {
 			return uid, nil
 		}
 	}
-	return 0, fmt.Errorf("dynamic-user pool exhausted (%d..%d all in use)", p.min, p.max)
+	return 0, fmt.Errorf("dynamic-user pool exhausted (%d..%d all in use%s)", p.min, p.max, p.drainingLocked())
+}
+
+// drainingLocked is the part of the exhaustion error that says how many
+// UIDs are held for a stopped service whose cgroup still has processes,
+// and names a few of the services: ending those processes frees the
+// UIDs. Caller holds p.mu.
+func (p *UIDPool) drainingLocked() string {
+	if len(p.drain) == 0 {
+		return ""
+	}
+	names := make([]string, 0, len(p.drain))
+	for uid := range p.drain {
+		names = append(names, p.inUse[uid])
+	}
+	sort.Strings(names)
+	const show = 3
+	more := ""
+	if len(names) > show {
+		more = fmt.Sprintf(" and %d more", len(names)-show)
+		names = names[:show]
+	}
+	return fmt.Sprintf("; %d held for stopped services whose cgroup still has processes: %s%s",
+		len(p.drain), strings.Join(names, ", "), more)
 }
 
 // hashedUID maps a service name into [min, max] (FNV-1a).
@@ -131,24 +162,23 @@ func (p *UIDPool) releaseLocked(uid uint32) {
 	delete(p.reservedDirs, uid)
 	delete(p.drain, uid)
 	delete(p.unloaded, uid)
+	delete(p.unreadable, uid)
 }
 
-// cgroupHasProcesses reports whether the cgroup at path, or one below
-// it, holds a process. A cgroup that is gone holds none.
-func cgroupHasProcesses(path string) bool {
-	populated, err := readCgroupPopulated(path)
-	return err == nil && populated
-}
-
-// ReserveUntilDrained keeps uid allocated to its owner, as Reserve
-// does, for as long as the cgroup at cgPath has processes: what a stop
-// left there still runs under uid. unloaded says the owner is being
-// unloaded, so its name goes with the UID.
-func (p *UIDPool) ReserveUntilDrained(uid uint32, cgPath string, unloaded bool) {
+// HoldWhileCgroupPopulated keeps uid allocated to its owner, as Reserve
+// does, when the cgroup at cgPath has processes, or cannot be read:
+// what a stop left there still runs under uid. It reports whether the
+// UID is held; when not, the caller releases it. unloaded says the
+// owner is being unloaded, so its name goes with the UID.
+func (p *UIDPool) HoldWhileCgroupPopulated(uid uint32, cgPath string, unloaded bool) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if _, ok := p.inUse[uid]; !ok {
-		return
+		return false
+	}
+	populated, err := cgroupProcesses(cgPath)
+	if !populated {
+		return false
 	}
 	p.reserved[uid] = true
 	delete(p.reservedDirs, uid)
@@ -156,15 +186,33 @@ func (p *UIDPool) ReserveUntilDrained(uid uint32, cgPath string, unloaded bool) 
 	if unloaded {
 		p.unloaded[uid] = true
 	}
+	p.noteUnreadableLocked(uid, err)
+	return true
 }
 
-// releaseDrainedLocked gives back every UID held by ReserveUntilDrained
-// whose cgroup has emptied: one read of cgroup.events each, and there
-// are none but after a stop that left processes behind. Caller holds
+// noteUnreadableLocked says, once for uid, that its cgroup could not be
+// read. Caller holds p.mu.
+func (p *UIDPool) noteUnreadableLocked(uid uint32, err error) {
+	if err == nil || p.unreadable[uid] {
+		return
+	}
+	p.unreadable[uid] = true
+	if p.warn != nil {
+		p.warn("Service '%s': dynamic-user: UID %d stays reserved: cgroup.events of its cgroup cannot be read (%v), "+
+			"so what still runs under the UID is not known", p.inUse[uid], uid, err)
+	}
+}
+
+// releaseDrainedLocked gives back every UID held by
+// HoldWhileCgroupPopulated whose cgroup has emptied or is gone: one read
+// of cgroup.events each, and there are none but after a stop that left
+// processes behind. A read that fails releases nothing. Caller holds
 // p.mu.
 func (p *UIDPool) releaseDrainedLocked() {
 	for uid, path := range p.drain {
-		if cgroupHasProcesses(path) {
+		populated, err := cgroupProcesses(path)
+		if populated {
+			p.noteUnreadableLocked(uid, err)
 			continue
 		}
 		if owner := p.inUse[uid]; p.unloaded[uid] && p.last[owner] == uid {

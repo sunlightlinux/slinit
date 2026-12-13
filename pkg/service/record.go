@@ -935,8 +935,7 @@ func (sr *ServiceRecord) stopDynamicUID() {
 	dirs := sr.dynamicDirs
 	sr.dynamicDirs = nil
 	if sr.lockDynamicServiceDirs(uid, dirs) {
-		if cg := sr.OwnCgroupPath(); cg != "" && cgroupHasProcesses(cg) {
-			sr.services.UIDPool().ReserveUntilDrained(uid, cg, false)
+		if cg := sr.OwnCgroupPath(); cg != "" && sr.services.UIDPool().HoldWhileCgroupPopulated(uid, cg, false) {
 			sr.dynamicUID = 0
 			sr.services.logger.Info("Service '%s': dynamic-user: UID %d stays reserved for it "+
 				"until its cgroup %s is empty", sr.serviceName, uid, cg)
@@ -967,11 +966,10 @@ func (sr *ServiceRecord) unloadDynamicUID() {
 		return
 	}
 	if sr.lockDynamicServiceDirs(uid, dirs) {
-		if cg := sr.OwnCgroupPath(); cg != "" && cgroupHasProcesses(cg) {
+		if cg := sr.OwnCgroupPath(); cg != "" && pool.HoldWhileCgroupPopulated(uid, cg, true) {
 			// Processes of it still run under the UID: the pool
 			// takes it back, and forgets the name, once they are
 			// gone.
-			pool.ReserveUntilDrained(uid, cg, true)
 			return
 		}
 		pool.Release(uid)

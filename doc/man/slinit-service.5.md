@@ -423,7 +423,10 @@ what tells you the oldest slinit your configuration will run on. See
     **slice** set) holds any process at the stop, the UID is likewise
     not given back; it stays reserved for the service and returns to
     the pool by itself once that cgroup is empty, also after the
-    service was unloaded. **kill-all-on-stop** or **kill-mode** =
+    service was unloaded. A cgroup that cannot be read (anything but
+    its being gone) keeps the UID held, and is logged once. When the
+    pool is exhausted the error counts the UIDs held this way and names
+    some of their services. **kill-all-on-stop** or **kill-mode** =
     *control-group* ends such processes with the service.
 
     At start, when a directory is owned by another UID (the service now
