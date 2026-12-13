@@ -1420,6 +1420,7 @@ func (ss *ServiceSet) GetStartLimiter() *StartLimiter { return ss.startLimiter }
 func (ss *ServiceSet) UIDPool() *UIDPool {
 	if ss.uidPool == nil {
 		ss.uidPool = NewUIDPool(0, 0)
+		ss.uidPool.warn = ss.logger.Error
 	}
 	return ss.uidPool
 }

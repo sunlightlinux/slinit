@@ -193,7 +193,11 @@ in full under Security or Fixed):
   service's own cgroup holds a process at the stop, the UID now stays
   reserved for the service; the pool takes it back at a later
   allocation once that cgroup is empty, also when the service was
-  unloaded meanwhile. Nothing more is killed than before. A service
+  unloaded meanwhile. A cgroup whose `cgroup.events` cannot be read
+  keeps the UID held (only one that is gone counts as empty), which is
+  logged once; and when the pool runs out, the error says how many UIDs
+  are held this way and names some of the services. Nothing more is
+  killed than before. A service
   with no cgroup of its own (neither `cgroup` nor `slice`) cannot be
   checked this way; slinit-service(5) lists it under "Not covered".
 - **The boot report on the read-only socket is built at most four times
