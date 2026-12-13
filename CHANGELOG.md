@@ -129,9 +129,15 @@ verified with `git tag -v`.
   inside the tree, the mount point included, with the owners it has,
   take the rest, and the start logs how many mount points it left. A
   mount is told by its mount id (statx, Linux 5.8), which also knows
-  a bind mount of the same file system; on an older kernel by the
-  device number, which does not, and which takes a btrfs subvolume
-  for a mount.
+  a bind mount of the same file system. Without one (an older kernel,
+  or a container whose seccomp filter denies statx) a directory with
+  another device number than the tree's is a mount point, and nothing
+  else is: a file is never left for its device, since on overlayfs
+  every file reports the device of its layer and not its directory's.
+  That fallback crosses a bind mount of the same file system and
+  takes a bind mount over a single file like any file, neither of
+  which a device number shows, and leaves a btrfs subvolume like a
+  mount point.
 
   Compat: a dynamic-user service that has a volume mounted inside
   its state-, cache- or logs-directory and relied on the start to
@@ -345,8 +351,13 @@ verified with `git tag -v`.
   before to everyone but root: open or remove it by hand. A service
   that names no
   directory, and every setup without nested directories, is
-  unchanged; a start of a service with directories now also lists the
-  other services' directories in memory (no file system access).
+  unchanged. A start that has to re-own or take over a directory now
+  also has the other services' directories listed: a look at every
+  loaded service, in memory, and for each UID the pool keeps for a
+  stopped service a read of its cgroup's `cgroup.events` and an
+  lstat of its directories. A start whose directories are its own
+  already, or that it creates, asks for no list and costs the same
+  whatever is loaded.
 
 - **A re-own gave away a file hard-linked into the directory from
   outside** (since 4.15.0). The walk chowned every file a pool UID
@@ -359,15 +370,27 @@ verified with `git tag -v`.
   root. A file with more than one link is now taken only when the
   walk has met all its links inside the tree; one with a link left
   over keeps its owner, and the start logs one warning with their
-  number and the `find` command that lists them. `slinit-check`
-  warns about `dynamic-user` on a machine where
-  `fs.protected_hardlinks` is 0.
+  number and the `find` command that lists them. A link counts only
+  where it cannot be moved while the walk goes on, in a directory
+  that is root's or the new owner's and that neither group nor other
+  can write: a process of the old UID that is still running could
+  otherwise carry one link from a directory already read to one not
+  read yet and have it counted twice. The walk remembers at most
+  65,536 such files at a time (a few MB in PID 1); past that, further
+  files with more than one link are left as well, and the warning
+  gives the number of links to them it met. `slinit-check` warns
+  about `dynamic-user` on a machine where `fs.protected_hardlinks`
+  is 0.
 
   Compat: a service that keeps hard links from its directory to
   files outside it finds those files not re-owned when it comes back
   under another UID (or after `dynamic-user` is turned off): they
   keep the UID they had, which the pool may give to another service.
   Keep both names inside the directory, or copy instead of linking.
+  A file whose links are all inside the directory is left too when
+  one of them lies in a subdirectory that group or other can write
+  (mode 0775, 0777, 1777): take that write bit away, or copy instead
+  of linking.
 
 - **The directory of a dynamic-user service with processes left
   behind was another service's to take.** A dynamic-user service
@@ -379,7 +402,15 @@ verified with `git tag -v`.
   take-over by a start without `dynamic-user` would have made them
   root's or the `run-as` user's. The directories of a UID held this
   way are now still its service's: a dynamic-user start naming one is
-  refused, and a start without `dynamic-user` leaves what is in it.
+  refused, and a start without `dynamic-user` leaves what is in it;
+  they stay so through a start of the first service that fails before
+  it reaches them (a failing `assert-*`, a `condition-*` skip). At
+  the stop of another dynamic-user service, a directory of such a UID
+  that lies inside that service's own (`state-directory = a/b` under
+  its `a`) now counts as in use, as a running service's does: `a` is
+  not closed over the processes still working in `a/b`, and that
+  service's UID is kept until a later stop or its unload can close
+  it.
 
   Compat: while processes of a stopped dynamic-user service remain
   in its cgroup, another dynamic-user service that names the same
@@ -389,7 +420,10 @@ verified with `git tag -v`.
   that directory starts, and opens it (mode and, with `run-as`,
   owner) with the first service's files left in it; the first
   service's UID is then kept for it until its next stop or unload
-  closes the directory, not released when the cgroup empties.
+  closes the directory, not released when the cgroup empties. When
+  the first service has been unloaded by then, slinit closes the
+  directory itself and gives the UID back once the cgroup is empty
+  and no service that is not stopped names the directory.
 
 ### Fixed
 
@@ -420,6 +454,16 @@ verified with `git tag -v`.
   (`/etc/slinit.d/getty@tty1`, where the file is `getty`). It is now
   the file the description was read from, also after a reload that
   reads it from another file.
+- **A dynamic-user service unloaded while its directory could not be
+  closed kept its UID until slinit restarted** (another service still
+  running on the directory; since 4.15.0). With templated or transient
+  services each such unload cost the pool one UID for good. The UID
+  is now given back once the directory can be closed: when the other
+  service stops or is unloaded, or at the next start of a
+  dynamic-user service, slinit closes the directory as the unload
+  would have and releases the UID. One whose directory still cannot
+  be closed then (the change fails) stays reserved and is tried
+  again at the next such moment.
 
 ## [4.18.1] — 2026-12-13
 
