@@ -1045,7 +1045,11 @@ mount -t tmpfs sub "$BASE/top/sub"`, false) {
 			"no-exec":    func() error { return remountTreeExec(top, false, nil) },
 			"read-write": func() error { return remountTreeRW(top, top, nil) },
 		} {
-			madeRO[top+"/sub"] = true // so that the writable pass reaches it
+			sub, err := mountIDOf(mustOpenPath(t, top+"/sub"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			madeRO[sub] = true // so that the writable pass reaches it
 			calls := 0
 			mountSyscall = func(source, target, fstype string, flags uintptr, data string) error {
 				if calls++; calls == failAt {

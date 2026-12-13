@@ -393,3 +393,38 @@ func TestInProcFDWorkingDirNotRestored(t *testing.T) {
 		t.Errorf("detour that ends in /proc/self/fd: err %v", err)
 	}
 }
+
+// Which mounts a read-write path turns back is told by the ids of the
+// mounts that were turned read-only, not by the paths they had in the
+// reading of the table made then: with a directory above them swapped
+// in between, the path recorded named the other mount, the one that
+// was read-only before the sandbox, and that one was turned writable
+// while the one meant stayed read-only.
+func TestCopiesOfMadeRO(t *testing.T) {
+	// /srv bound onto itself for a read-write path. 41 was writable
+	// and was listed at /srv/u/b/vol when it was turned read-only; 42
+	// was read-only all along. 51 and 52 are their copies.
+	const mi = `22 1 0:20 / / ro - ext4 /dev/sda1 rw
+30 22 0:30 / /srv ro - ext4 /dev/sdb1 rw
+41 30 0:41 / /srv/u/a/vol ro - tmpfs mine rw
+42 30 0:42 / /srv/u/b/vol ro - tmpfs theirs rw
+43 30 0:43 /sub /srv/u/c ro - tmpfs part rw
+50 30 0:30 / /srv ro - ext4 /dev/sdb1 rw
+51 50 0:41 / /srv/u/a/vol ro - tmpfs mine rw
+52 50 0:42 / /srv/u/b/vol ro - tmpfs theirs rw
+53 50 0:43 / /srv/u/c ro - tmpfs whole rw
+`
+	defer func(old map[int]bool) { madeRO = old }(madeRO)
+	madeRO = map[int]bool{41: true, 43: true}
+	got := copiesOfMadeRO(parseMountTable(mi), "/srv", "/srv")
+	// 53 is the same file system as 43 at the same place, and another
+	// directory of it.
+	if want := map[int]bool{41: true, 43: true, 51: true}; !reflect.DeepEqual(got, want) {
+		t.Errorf("turned back: %v, want %v", got, want)
+	}
+	// A bind elsewhere: as far below the one as below the other.
+	got = copiesOfMadeRO(parseMountTable(strings.ReplaceAll(mi, " /srv", " /mnt")+"60 22 0:41 / /dst/u/a/vol ro - tmpfs mine rw\n61 22 0:41 / /dst/u/b/vol ro - tmpfs mine rw\n"), "/mnt", "/dst")
+	if want := map[int]bool{60: true}; !reflect.DeepEqual(got, want) {
+		t.Errorf("turned back below /dst: %v, want %v", got, want)
+	}
+}

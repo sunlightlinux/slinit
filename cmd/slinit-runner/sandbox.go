@@ -820,10 +820,35 @@ func reenterWorkingDir() error {
 	return nil
 }
 
-// madeRO holds the mount points remountTreeRO turned read-only, so that
-// a writable bind made later turns back exactly those and leaves read-only
-// what was read-only before the sandbox.
-var madeRO = map[string]bool{}
+// madeRO holds the mounts remountTreeRO turned read-only, by mount id,
+// so that a writable bind made later turns back exactly their copies
+// and leaves read-only what was read-only before the sandbox. Not by
+// path: the path of a mount is the one it had in some reading of the
+// table, and a directory above it may have been renamed since.
+var madeRO = map[int]bool{}
+
+// copiesOfMadeRO returns, by id, the mounts at or below dst that are a
+// mount remountTreeRO turned read-only, or the copy of one that a
+// recursive bind of src onto dst brought along: the same file system
+// and root, as far below dst as the other is below src. A path the
+// table gives out of date makes a copy pass for none, and it stays
+// read-only.
+func copiesOfMadeRO(entries []mountEntry, src, dst string) map[int]bool {
+	type what struct{ dev, root, below string }
+	made := map[what]bool{}
+	for _, e := range entries {
+		if madeRO[e.id] && underAny(e.point, []string{src}) {
+			made[what{e.dev, e.root, strings.TrimPrefix(e.point, src)}] = true
+		}
+	}
+	out := map[int]bool{}
+	for _, e := range entries {
+		if underAny(e.point, []string{dst}) && made[what{e.dev, e.root, strings.TrimPrefix(e.point, dst)}] {
+			out[e.id] = true
+		}
+	}
+	return out
+}
 
 // remountTreeRO turns top read-only and with it every mount below top
 // that is not at or below keep. A remount acts on the one mount at the
@@ -841,7 +866,7 @@ func remountTreeRO(top string, keep []string) error {
 		done:  func(m mountPoint) bool { return m.ro },
 		made: func(m mountPoint) {
 			if !m.ro {
-				madeRO[m.point] = true
+				madeRO[m.id] = true
 			}
 		},
 		set: unix.MOUNT_ATTR_RDONLY,
@@ -861,12 +886,14 @@ func remountTreeRW(src, dst string, keep []string) error {
 			pinned = append(pinned, k)
 		}
 	}
+	var turned map[int]bool
 	return remountTree("remount-rw", dst, treeRemount{
+		table: func(entries []mountEntry) { turned = copiesOfMadeRO(entries, filepath.Clean(src), top) },
 		skip: func(i int, m mountPoint) bool {
 			if underAny(m.point, pinned) {
 				return true
 			}
-			return i > 0 && !madeRO[filepath.Join(src, strings.TrimPrefix(m.point, top))]
+			return i > 0 && !turned[m.id]
 		},
 		flags: func(m mountPoint) uintptr { return m.flags },
 		done:  func(m mountPoint) bool { return !m.ro },
@@ -885,6 +912,9 @@ type treeRemount struct {
 	done func(m mountPoint) bool
 	// made, when set, is called for each mount remounted.
 	made func(m mountPoint)
+	// table, when set, is given each reading of the mount table before
+	// skip is asked about its mounts.
+	table func(entries []mountEntry)
 	// set are the mount attributes (MOUNT_ATTR_*) the remount gives
 	// every mount, when that is all it does: read-only, no-exec. Such
 	// a remount is made for the whole tree in one call where the
@@ -968,6 +998,9 @@ func remountTreeAtOnce(what, top string, r treeRemount) (done bool, err error) {
 	tree := mountTreeEntries(entries, real, true)
 	if len(tree) == 0 || tree[0].fstype == "autofs" || heldDirCovered() {
 		return false, nil
+	}
+	if r.table != nil {
+		r.table(entries)
 	}
 	fd, err := openNoFollow(real)
 	if err != nil {
@@ -1171,6 +1204,9 @@ func remountTreeByTable(what, top string, r treeRemount) error {
 		if len(tree) == 0 {
 			return fmt.Errorf("%s: not a mount point", top)
 		}
+		if r.table != nil {
+			r.table(entries)
+		}
 		for i, m := range tree {
 			if r.skip(i, m) || (pass > 0 && r.done(m)) {
 				continue
@@ -1253,6 +1289,9 @@ func treeLeft(entries []mountEntry, real string, top int, r treeRemount) (left [
 	tree := mountTreeOf(entries, real)
 	if len(tree) == 0 || tree[0].id != top {
 		return nil, real
+	}
+	if r.table != nil {
+		r.table(entries)
 	}
 	for i, m := range tree {
 		if r.skip(i, m) || r.done(m) {
@@ -1659,6 +1698,9 @@ type mountEntry struct {
 	mountPoint
 	parent int
 	fstype string
+	// dev and root are the file system (major:minor) and the directory
+	// of it that is mounted: a bind has those of what it was made of.
+	dev, root string
 }
 
 // mountTree lists top, which must be a mount point, and the mounts below
@@ -1699,7 +1741,7 @@ func parseMountTable(mountinfo string) []mountEntry {
 		if err1 != nil || err2 != nil {
 			continue
 		}
-		e := mountEntry{parent: parent, fstype: f[sep+1]}
+		e := mountEntry{parent: parent, fstype: f[sep+1], dev: f[2], root: f[3]}
 		e.id, e.point = id, unescapeMountinfo(f[4])
 		e.ro, e.flags = parseMountOpts(f[5])
 		out = append(out, e)
