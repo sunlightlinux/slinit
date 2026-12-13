@@ -24,6 +24,18 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+## [4.17.3] — 2026-12-13
+
+**A filesystem left writable at shutdown is said aloud.** One change to
+what slinit logs in the last step of a shutdown. The control protocol
+stays at version 7; nothing is added. What changes for an existing
+setup:
+
+- A shutdown that cannot remount `/` read-only, or cannot unmount,
+  detach or remount another filesystem, prints a warning on the
+  console where it printed nothing at the default log level. A clean
+  shutdown prints nothing new.
+
 ### Changed
 
 - **A filesystem left writable at shutdown is a warning.** When the
