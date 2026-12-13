@@ -118,6 +118,278 @@ verified with `git tag -v`.
   connection and does not answer delays the command by a second, after
   which it goes on as with no daemon. Without `-d`, with `-o`, or with
   no socket, nothing waits.
+- **A re-own does not cross a mount point inside a service
+  directory.** The walk that re-owns a dynamic-user service's
+  directory crossed mount points, as systemd's does. With a bind
+  mount inside the directory that gave the mount's source, wherever
+  it lies, to the service (every entry there that a pool UID owned);
+  with a read-only one every start that had to walk failed. The
+  re-own, the take-over by a start without `dynamic-user` and the
+  restore of a configuration directory now leave what is mounted
+  inside the tree, the mount point included, with the owners it has,
+  take the rest, and the start logs how many mount points it left. A
+  mount is told by its mount id (statx, Linux 5.8), which also knows
+  a bind mount of the same file system; on an older kernel by the
+  device number, which does not, and which takes a btrfs subvolume
+  for a mount.
+
+  Compat: a dynamic-user service that has a volume mounted inside
+  its state-, cache- or logs-directory and relied on the start to
+  re-own what is on the volume no longer gets that: mount the volume
+  as the service directory itself (the top of the walk may be a mount
+  point, and is walked), or chown its contents once. A read-only
+  mount inside the directory no longer fails the start.
+
+- **What a walk of a service directory costs PID 1, measured.** A
+  re-own runs in slinit itself, under the lock that orders starts and
+  stops, before the service's process exists; that has been so for a
+  dynamic-user start since 4.15.0. This release adds three callers:
+  a start without `dynamic-user` whose directory a dynamic-user
+  service left, and the stop-command and reload-command of any
+  service with directories, which prepare them as the start does.
+  Measured on xfs with a warm cache: 43 to 48 ms for every 10,000
+  entries walked, and a start of an unrelated service requested
+  during the walk of a 100,000-entry tree waited 825 ms for it. No
+  service is started or stopped, and `start-timeout` does not run,
+  until the walk ends. A walk happens only when the directory's owner
+  is not the UID the service starts under, so not at an ordinary
+  restart; a directory with very many entries that changes hands
+  (two services using it in turn, `dynamic-user` turned on or off)
+  pays it each time. Nothing was redesigned here; the cost is stated
+  so that it can be planned for.
+
+- **The "dynamic-user pool exhausted" error also counts the UIDs
+  kept for a directory.** It named only the UIDs held for a cgroup
+  that still has processes; it now adds how many are kept for stopped
+  services with a directory that could not be closed, and names up to
+  three of them.
+
+### Security
+
+- **A start without `dynamic-user` reopened a directory a dynamic-user
+  service had left, with its files still a pool UID's** (since
+  4.15.0). The stop of a dynamic-user service closes its directories
+  (root's, 0700) before its UID goes back to the pool. A start that
+  is not dynamic-user, of the same service after `dynamic-user` was
+  turned off while it was stopped, or of another service naming the
+  directory, then chmodded and chowned the directory alone: every
+  file in it stayed the released UID's, and the next dynamic-user
+  service the pool gave that UID to read and rewrote them (shown with
+  a root service and with a `run-as` one). The same held for a
+  directory a pool UID still owned, a `configuration-directory` that
+  4.15 to 4.17 gave to a dynamic UID included. Such a start now takes
+  the directory over: it is closed first, every entry in it that a
+  UID of the pool owns becomes the service's (`run-as` user and
+  group, root without one) and loses setuid/setgid and POSIX ACLs,
+  and group and other write as well when the new owner is root;
+  entries of other owners are not touched, no link is followed, each
+  directory is taken before it is read, and another running service's
+  directory inside the tree is not entered. A directory taken for
+  root that would end root:root with mode 1700 loses the sticky bit
+  too: nothing the walk itself makes root's may look like a closed
+  directory, which no walk enters. The directory gets its
+  configured mode and owner last and the start logs one line. A
+  directory is recognized by what it shows: owned by a pool UID that
+  is not the service's own, or root's with a group in the pool's
+  range and no access for group and other (the stop's marker), or
+  root:root with mode 1700. That last one is new: a directory closed
+  for a re-own, and one closed at a stop that found it another UID's,
+  were root:root 0700, which nothing told from a directory an
+  administrator made; they are now closed with mode 1700, and the
+  stop, like the walks, sets the mode before the chown and again
+  after it, so an interruption between the two leaves a directory a
+  start still recognizes.
+  `slinit-check`'s warning about a pool-owned configuration directory
+  says that the next start takes it back.
+
+  Compat: a service without `dynamic-user` whose directory shows none
+  of those signs is treated exactly as before, and its directory is
+  not looked into (one fstat more per directory and start). For one
+  whose directory does: the entries a pool UID owned change owner
+  (and lose setuid/setgid, ACLs, and for a root service group and
+  other write); a root service's directory, which a start otherwise
+  leaves with the owner it has, becomes root:root; the start takes as
+  long as the tree is large, once; and a take-over that cannot be
+  completed (an entry that cannot be changed, a tree more than 512
+  levels deep) now fails the start, which leaves the directory closed
+  (root:root 1700) until a start completes it, where before the
+  service started on files it did not own; a tree that deep fails
+  every start, of either kind, until the part the error names is
+  removed by hand. A directory an
+  administrator gave on purpose to an account, or with a group, whose
+  ID lies in 61184-65519 is taken for such a leftover unless that
+  account or group is the service's own; entries that are the
+  service's own already are never touched, and `slinit-check` now
+  warns about a `run-as` that resolves into that range on a service
+  without `dynamic-user`. An interrupted take-over for a `run-as`
+  user followed by a `dynamic-user` start: the re-own takes what the
+  take-over had already handed over only where the file system takes
+  the `trusted.slinit.reown-prev` attribute. A directory owned by a pool
+  UID that another service also names is left as before while that
+  service is not stopped, or is stopped with its UID still reserved
+  (the files are that service's); so is a closed one whose UID the
+  pool still keeps for the service it was closed for. Where a
+  dynamic-user service and a
+  root service use the same directory in turn, the root service's
+  start, once the dynamic one's UID is released, makes the files
+  root's, and the dynamic service's next start does not get them
+  back (a re-own never takes root's files; with a `run-as` service
+  it does): before, they stayed the released UID's, which was the
+  hole. A directory slinit
+  closed is now mode 1700 rather than 0700 when it carries no GID
+  marker; nothing but root could enter it before or can now.
+  Also to know: the POSIX ACLs of the directory itself are dropped by
+  a take-over, with those of the entries taken. The walk runs in PID
+  1 before the service's process exists: `start-timeout` does not
+  bound it, and no other service is started or stopped until it
+  ends. A stop-command and a reload-command prepare the directories
+  as the start does, so a take-over, and its failure, can happen
+  there too, when the directory came to show a sign while the
+  service ran. A service whose own script chowns its directory back
+  to an ID in the pool's range gets a take-over at every start.
+  While an outer directory is walked it is closed, and a running
+  service whose directory lies inside it has no path to that
+  directory until the walk ends; after it, access depends on what
+  the outer directory's mode gives other users. What slinit knows of
+  other services' directories lives in its memory, as the pool does:
+  after a restart or re-execution of slinit (a soft-reboot) nothing
+  is listed until those services start again. A dynamic-user re-own
+  that leaves root's entries in place now logs one warning with
+  their number, which is what an operator sees when a root service
+  and a dynamic-user one used a directory in turn.
+  Not covered, and listed in slinit-service(5): directories closed
+  root:root 0700 by 4.15 to 4.17, directories changed by hand since,
+  and a directory shared by a dynamic-user service and one without.
+
+- **A second `dynamic-user` service naming the same directory took it
+  from the one that was running** (since 4.15.0). With the same
+  `state-directory` on two dynamic-user services, the start of the
+  second re-owned the whole tree to its UID while the first ran
+  (measured: the first one's file and directory went from UID 64437
+  to 63724), and the first took it back at its next start. Two UIDs
+  cannot both own a directory. A dynamic-user start whose directory
+  is owned by another UID and is also the directory of another
+  service that is not stopped (or is stopped with its UID still
+  reserved for that directory) now fails, with an error that names
+  the directory, and changes nothing in it. A refused start leaves
+  nothing behind: the directory has the owner and mode it had, the
+  stop that follows does not close it, the UID the start was given
+  goes back to the pool, and no UID stays reserved for a service that
+  did not run (5,000 refused names leave the pool as it was). A UID
+  that was kept for the service since an earlier run stays kept, for
+  the same directories. A stop-command or
+  reload-command of a running service is not refused: it runs with
+  the directory left as it is, and logs one line.
+
+  Compat: two dynamic-user services that name the same directory no
+  longer run at the same time: the second start fails. That
+  configuration used to "work" by taking the tree away from the
+  running service at each start of either. Give each service its own
+  directory; services that must share files can share a group on a
+  directory neither of them names. One after the other still works:
+  with the first stopped (its directory closed, its UID released) the
+  second starts and re-owns the tree. A dynamic-user service and a
+  `run-as` service on one directory (an application and a log shipper
+  on one `logs-directory`): the `run-as` service's start makes the
+  directory itself its own, as before, and from then on every start
+  of the dynamic service is refused while the other is not stopped
+  (it used to take the tree, the other's files included). That
+  includes a restart: when the application is restarted, or crashes
+  and `restart` brings it back, while the sidecar runs, the start is
+  refused and the application stays down until the sidecar is
+  stopped; then it starts, and takes the tree. Give each of the two
+  its own directory, or run both under one `run-as` user instead of
+  `dynamic-user`. With a sidecar that runs as root the directory
+  stays the application's and its restarts are not refused.
+
+- **A `dynamic-user` start re-owned a running service's directory that
+  lay inside its own.** With `state-directory = app` on a dynamic-user
+  service and `state-directory = app/data` on another service that was
+  running, a start of the first under a new UID re-owned the whole
+  tree of `app`, `app/data` and every file in it included: the running
+  service's files passed to another UID under it (measured: its files
+  went from the UID it ran as to the starting service's). The re-own
+  accepts any file a pool UID owns, and did not know what runs. A
+  start is now handed the directories of every other service that is
+  not stopped, as those services' own starts opened them (device and
+  inode, so a directory moved to another name inside the tree is
+  still known), and the re-own does not enter them: such a directory
+  and everything in it keep their owners, and the rest of the tree is
+  re-owned around it. This is the start's side of the rule the stop
+  already follows (a directory is not closed while a running service
+  names it or one inside it). A closed directory inside the tree is
+  not entered either: one a stopped dynamic-user service left (root's,
+  a pool GID as its marker, 0700) or one closed for a re-own that did
+  not end (root:root 1700). Before, the walk took the files in it and
+  left the marker on it, so the stopped service, started again under
+  the UID it had (the pool prefers that one), trusted the marker,
+  re-owned nothing and could not read its own files. Such a directory
+  now stays closed and whole until the start of the service that
+  names it; nobody but root reaches what is in it meanwhile, whoever
+  holds that UID by then. A start logs one line for each closed
+  directory it left (the first 8, then a count) and one with the
+  number of other services' directories it left.
+
+  Compat: only setups where one service's directory lies inside
+  another's, and the inner service runs while the outer one, with
+  `dynamic-user = yes`, starts under a UID other than the one that
+  owns the outer directory. The inner directory is then no longer
+  re-owned to the outer service, which reaches it only as far as its
+  mode lets other users in. Files an earlier UID of the outer service
+  left inside the inner directory stay that UID's until the inner
+  service's own start re-owns its directory (a dynamic-user one that
+  comes back under another UID), or a re-own of the outer tree finds
+  the inner service stopped and its directory not closed (an inner
+  service without `dynamic-user`). A closed directory inside a tree
+  that no loaded service names any more stays closed, as it was
+  before to everyone but root: open or remove it by hand. A service
+  that names no
+  directory, and every setup without nested directories, is
+  unchanged; a start of a service with directories now also lists the
+  other services' directories in memory (no file system access).
+
+- **A re-own gave away a file hard-linked into the directory from
+  outside** (since 4.15.0). The walk chowned every file a pool UID
+  owned through whatever name it had in the tree. A dynamic-user
+  service could hard-link another dynamic-user service's file into
+  its own directory (with `fs.protected_hardlinks = 0`, or a file it
+  could once read and write), and the next owner of the directory was
+  given that file where it lies: the next dynamic UID after a re-own
+  and, with the take-overs of this release, the `run-as` user or
+  root. A file with more than one link is now taken only when the
+  walk has met all its links inside the tree; one with a link left
+  over keeps its owner, and the start logs one warning with their
+  number and the `find` command that lists them. `slinit-check`
+  warns about `dynamic-user` on a machine where
+  `fs.protected_hardlinks` is 0.
+
+  Compat: a service that keeps hard links from its directory to
+  files outside it finds those files not re-owned when it comes back
+  under another UID (or after `dynamic-user` is turned off): they
+  keep the UID they had, which the pool may give to another service.
+  Keep both names inside the directory, or copy instead of linking.
+
+- **The directory of a dynamic-user service with processes left
+  behind was another service's to take.** A dynamic-user service
+  stopped with processes left in its cgroup keeps its UID until they
+  are gone (since 4.18.0); its directories are closed at the stop.
+  The pool forgot those directories, so a second dynamic-user service
+  naming one re-owned it while the first one's processes still ran
+  under the UID that owned the files (the re-own since 4.15.0), and a
+  take-over by a start without `dynamic-user` would have made them
+  root's or the `run-as` user's. The directories of a UID held this
+  way are now still its service's: a dynamic-user start naming one is
+  refused, and a start without `dynamic-user` leaves what is in it.
+
+  Compat: while processes of a stopped dynamic-user service remain
+  in its cgroup, another dynamic-user service that names the same
+  directory does not start; end the processes (`kill-all-on-stop`,
+  or `kill-mode = control-group` on the first service) or give the
+  second its own directory. A service without `dynamic-user` naming
+  that directory starts, and opens it (mode and, with `run-as`,
+  owner) with the first service's files left in it; the first
+  service's UID is then kept for it until its next stop or unload
+  closes the directory, not released when the cgroup empties.
 
 ### Fixed
 
