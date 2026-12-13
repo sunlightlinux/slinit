@@ -1467,8 +1467,9 @@ func (sr *ServiceRecord) noteServiceDirID(path string, id process.DirID) {
 // service sharing one does not take the files of a UID that is not
 // going to anyone else.
 //
-// held are those of them a stopped service holds through its kept UID
-// (ExecParams.HeldServiceDirs).
+// held are those of them a stopped service holds through its kept UID.
+// The start calls it (ExecParams.OtherServiceDirs) only when one of
+// its directories has to be walked or may be another's.
 func (sr *ServiceRecord) otherServiceDirIDs() (ids, held []process.DirID) {
 	for _, h := range sr.otherHeldDirs() {
 		if !h.hasID {
@@ -3942,7 +3943,12 @@ func (sr *ServiceRecord) ApplyProcessAttrs(params *process.ExecParams) {
 	params.DynamicUser = sr.dynamicUser && sr.dynamicUID != 0
 	if len(sr.serviceDirs) > 0 {
 		params.ServiceDirOpened = sr.noteServiceDirID
-		params.OtherServiceDirs, params.HeldServiceDirs = sr.otherServiceDirIDs()
+		// Not made here: every start with a directory would look at
+		// every loaded service (and at the cgroups and directories of
+		// the UIDs the pool keeps), 1 ms a start with 5,000 loaded,
+		// while a start whose directories are its own already needs
+		// no list at all.
+		params.OtherServiceDirs = sr.otherServiceDirIDs
 		params.ServiceDirLeftToOther = func(path string) { sr.services.UIDPool().KeepForDir(path, sr.serviceName) }
 		// Also for the start of a service that is not dynamic-user:
 		// a directory a dynamic-user service left is known by the

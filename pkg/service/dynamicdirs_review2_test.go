@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/sunlightlinux/slinit/pkg/process"
 )
@@ -228,5 +229,83 @@ func TestStopLeavesOpenAParentOfADirWithProcessesLeft(t *testing.T) {
 	}
 	if n := poolInUse(set); n != 0 {
 		t.Errorf("%d UIDs in use after the processes ended and the outer service was unloaded; want 0 (%s)", n, poolCounts(set))
+	}
+}
+
+// loadedWithDirs loads n started services, each with a directory of
+// its own that its start has opened, and returns the last.
+func loadedWithDirs(t *testing.T, n int) (*ServiceSet, *InternalService) {
+	t.Helper()
+	set, _ := newTestSet()
+	var last *InternalService
+	for i := 0; i < n; i++ {
+		svc := NewInternalService(set, fmt.Sprintf("svc%d", i))
+		set.AddService(svc)
+		p := fmt.Sprintf("/var/lib/svc%d", i)
+		svc.Record().SetServiceDirs([]process.ServiceDir{{Path: p, Base: "/var/lib", Mode: 0o755, Kind: "state"}}, 0)
+		set.StartService(svc)
+		svc.Record().noteServiceDirID(p, process.DirID{Dev: 1, Ino: uint64(i + 1)})
+		last = svc
+	}
+	return set, last
+}
+
+// What a start is handed for its directories must not cost a look at
+// every loaded service: it is made under the set's lock, by PID 1, for
+// each start. It did, since the list of the directories other services
+// hold was made for every start with a directory: 14 us with 100
+// services loaded, 138 us with 1,000, 0.96 ms with 5,000 (0.2 us
+// before), so 4.8 s added to a boot of 5,000 such services; and with a
+// UID held by the pool, a read of its cgroup.events and an lstat of
+// its directories each time. The start now gets a function, and calls
+// it only for a directory that has to be walked or may be another's.
+//
+// A ratio, not a ceiling: four times the services must not make one
+// start cost anything near four times as much.
+func TestStartCostDoesNotGrowWithLoadedServices(t *testing.T) {
+	cost := func(n int) time.Duration {
+		set, svc := loadedWithDirs(t, n)
+		best := time.Duration(1<<63 - 1)
+		for round := 0; round < 5; round++ {
+			const starts = 5000
+			set.queueMu.Lock()
+			t0 := time.Now()
+			for i := 0; i < starts; i++ {
+				var p process.ExecParams
+				svc.Record().ApplyProcessAttrs(&p)
+			}
+			d := time.Since(t0) / starts
+			set.queueMu.Unlock()
+			if d < best {
+				best = d
+			}
+		}
+		return best
+	}
+	const n = 500
+	small, large := cost(n), cost(4*n)
+	t.Logf("one start's parameters: %v with %d services loaded, %v with %d", small, n, large, 4*n)
+	if small <= 0 {
+		small = 1
+	}
+	if ratio := float64(large) / float64(small); ratio > 2 {
+		t.Errorf("a start costs %v with %d services loaded and %v with %d: %.1f times as much for 4 times the services; want it not to grow with them",
+			small, n, large, 4*n, ratio)
+	}
+}
+
+// And the list, when a start does ask for it, is the one it was.
+func TestOtherServiceDirsListIsMadeOnDemand(t *testing.T) {
+	set, svc := loadedWithDirs(t, 3)
+	var p process.ExecParams
+	set.queueMu.Lock()
+	svc.Record().ApplyProcessAttrs(&p)
+	set.queueMu.Unlock()
+	if p.OtherServiceDirs == nil {
+		t.Fatal("a start with a directory is handed no way to ask for the other services' directories")
+	}
+	ids, held := p.OtherServiceDirs()
+	if len(ids) != 2 || len(held) != 0 {
+		t.Errorf("OtherServiceDirs() = %v, %v; want the 2 other services' directories and none held", ids, held)
 	}
 }

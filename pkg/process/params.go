@@ -467,21 +467,25 @@ type ExecParams struct {
 	// what a pool UID owns in it (reownStaticServiceDir). Zero: the
 	// range is not known and no directory is looked into.
 	DynamicUIDMin, DynamicUIDMax uint32
-	// OtherServiceDirs are the directories that other services, not
-	// stopped, name as theirs. A re-own of one of this service's
-	// directories does not enter one lying inside it (another service's
-	// app/data under this one's app): that tree stays its service's.
-	OtherServiceDirs []DirID
+	// OtherServiceDirs, when set, lists the directories that other
+	// services hold: others all of them, held those among them that a
+	// stopped service holds through the dynamic UID the pool keeps for
+	// it. A re-own of one of this service's directories does not enter
+	// one of others lying inside it (another service's app/data under
+	// this one's app): that tree stays its service's. A start without
+	// DynamicUser takes over a closed directory whoever names it, but
+	// not one of held: the UID it was closed for still owns what is in
+	// it, and processes may still run under that UID.
+	//
+	// It is called at most once, and only when a directory of this
+	// start shows that it has to be walked or may be another's: making
+	// the list looks at every loaded service, and most starts need
+	// none.
+	OtherServiceDirs func() (others, held []DirID)
 	// ServiceDirOpened, when set, is told what each of ServiceDirs is
 	// once it is open, for the OtherServiceDirs of later starts. Called
 	// from StartProcess, before it returns.
 	ServiceDirOpened func(path string, id DirID)
-	// HeldServiceDirs are those of OtherServiceDirs that a stopped
-	// service holds through the dynamic UID the pool keeps for it. A
-	// start without DynamicUser takes over a closed directory whoever
-	// names it, but not one of these: the UID it was closed for still
-	// owns what is in it, and processes may still run under that UID.
-	HeldServiceDirs []DirID
 	// ServiceDirLeftToOther, when set, is told each directory a start
 	// without DynamicUser found to be another service's
 	// (OtherServiceDirs) and did not take over: it gets its mode and

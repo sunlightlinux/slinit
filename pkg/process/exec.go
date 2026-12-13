@@ -1064,12 +1064,14 @@ type serviceDirSetup struct {
 	leftPool *UIDRange
 	// others are the directories other running services name: a re-own
 	// leaves them, and what is in them, alone. Read through othersSet,
-	// which makes the set from otherIDs the first time a directory is
-	// about to be walked: most starts walk nothing.
+	// which asks othersOf for them the first time a directory is about
+	// to be walked or shows that it may be another's: most starts walk
+	// nothing, and the list costs a look at every loaded service.
 	others   map[DirID]struct{}
-	otherIDs []DirID
+	othersOf func() (others, held []DirID)
 	// heldIDs are those among them of stopped services whose UID the
-	// pool keeps (ExecParams.HeldServiceDirs).
+	// pool keeps (ExecParams.OtherServiceDirs), there once othersSet
+	// was called.
 	heldIDs []DirID
 	// control: the start of a stop-command or another auxiliary
 	// command of a service that is running.
@@ -1093,9 +1095,14 @@ type serviceDirSetup struct {
 
 // othersSet is the set of the other running services' directories.
 func (s *serviceDirSetup) othersSet() map[DirID]struct{} {
-	if s.others == nil && len(s.otherIDs) > 0 {
-		s.others = make(map[DirID]struct{}, len(s.otherIDs))
-		for _, id := range s.otherIDs {
+	if s.othersOf != nil {
+		ids, held := s.othersOf()
+		s.othersOf = nil
+		s.heldIDs = held
+		if len(ids) > 0 && s.others == nil {
+			s.others = make(map[DirID]struct{}, len(ids))
+		}
+		for _, id := range ids {
 			s.others[id] = struct{}{}
 		}
 	}
@@ -1139,7 +1146,7 @@ func EnsureServiceDirs(params ExecParams) error {
 		return nil
 	}
 	s := serviceDirSetup{uid: params.RunAsUID, gid: params.RunAsGID, opened: params.ServiceDirOpened, warn: params.Warn, info: params.Info,
-		otherIDs: params.OtherServiceDirs, heldIDs: params.HeldServiceDirs, control: params.ControlProcess,
+		othersOf: params.OtherServiceDirs, control: params.ControlProcess,
 		given: params.ServiceDirGiven, refused: params.ServiceDirRefused, leftToOther: params.ServiceDirLeftToOther}
 	if r := (UIDRange{Min: params.DynamicUIDMin, Max: params.DynamicUIDMax}); params.DynamicUser {
 		s.pool = &r
@@ -1184,7 +1191,14 @@ func ensureServiceDirsWith(dirs []ServiceDir, s serviceDirSetup) error {
 			// chgrp its directory, and that alone must not force a
 			// walk at every start.
 			walk := err == nil && st.Uid != uid && !lockedForGID(&st, gid)
-			if walk {
+			// One this start made is nobody else's and has nothing
+			// in it: it is given its owner like any other, without
+			// asking who else holds what. Made, and still as root's
+			// mkdir left it: a directory moved into its place since
+			// is neither root:root nor without the mark of a closed
+			// one.
+			fresh := created && err == nil && st.Uid == 0 && st.Gid == 0 && st.Mode&unix.S_ISVTX == 0
+			if walk && !fresh {
 				// Another service's directory as well, one that is
 				// not stopped (or stopped with its UID kept for this
 				// directory): the tree is that service's, and a walk
@@ -1225,7 +1239,11 @@ func ensureServiceDirsWith(dirs []ServiceDir, s serviceDirSetup) error {
 			}
 			if walk {
 				var notes walkNotes
-				err = reownServiceDir(fd, d.Path, &st, uid, gid, *pool, s.othersSet(), &notes)
+				var others map[DirID]struct{}
+				if !fresh {
+					others = s.othersSet()
+				}
+				err = reownServiceDir(fd, d.Path, &st, uid, gid, *pool, others, &notes)
 				s.tell(d.Path, &notes)
 			}
 			if err != nil {
@@ -1240,7 +1258,7 @@ func ensureServiceDirsWith(dirs []ServiceDir, s serviceDirSetup) error {
 		// UID's, which the pool gives to the next dynamic-user service.
 		// Not one a pool UID owns while another service holds this very
 		// directory (OtherServiceDirs), nor a closed one whose UID the
-		// pool still keeps (HeldServiceDirs): the files are that
+		// pool still keeps (held, there): the files are that
 		// service's. A directory that shows no such sign is not looked
 		// into.
 		taken := false

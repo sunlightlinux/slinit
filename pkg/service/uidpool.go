@@ -304,13 +304,19 @@ type orphanUID struct {
 func (p *UIDPool) Orphans() []orphanUID {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if len(p.unloaded) == 0 {
+	kept := false
+	for uid := range p.unloaded {
+		if kept = p.reserved[uid] && len(p.reservedDirs[uid]) > 0; kept {
+			break
+		}
+	}
+	if !kept {
 		return nil
 	}
 	p.releaseDrainedLocked()
 	var out []orphanUID
 	for uid := range p.unloaded {
-		if _, draining := p.drain[uid]; draining || !p.reserved[uid] {
+		if _, draining := p.drain[uid]; draining || !p.reserved[uid] || len(p.reservedDirs[uid]) == 0 {
 			continue
 		}
 		out = append(out, orphanUID{uid, append([]process.ServiceDir(nil), p.reservedDirs[uid]...)})
