@@ -251,6 +251,10 @@ in full under Security or Fixed):
   and an autofs mount; the one call that now remounts the tree
   includes them. Nothing can reach the first kind; a service directory
   under a `temporary-filesystem` or bind is bound again as before.
+  A mount below a `read-write-paths` entry that cannot be found again
+  to be made writable stays read-only, and `slinit-runner` now says so
+  on standard error, naming the mount; one that is under another mount
+  is not mentioned.
 - **In a user namespace the system's links are followed, a volume's
   are not always.** There the host's root, and every other owner
   outside the namespace's id map, is shown as uid 65534. A link of
