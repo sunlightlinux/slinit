@@ -144,6 +144,13 @@ directory of root's holding an entry of root's excepted): who can
 write that directory can rename the entry away or put another in its
 place, and **inaccessible-paths** skips a path that does not exist.
 
+Since 4.18.0 it warns about a **run-as** that resolves, on this host,
+to a UID or GID inside the dynamic-user range (61184-65519) on a
+service without **dynamic-user**: the pool may give the same ID to a
+dynamic-user service, and a directory such an ID owns is taken for one
+a dynamic-user service left. A **run-as** that does not resolve here
+is not checked for this.
+
 **consumer-of** is validated against the producer's service file:
 
 - The producer must exist as a service description (otherwise the

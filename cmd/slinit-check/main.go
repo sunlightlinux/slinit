@@ -967,11 +967,33 @@ func checkRunAs(desc *config.ServiceDescription, name string) (int, int) {
 			"(more groups go in supplementary-groups)\n", name, desc.RunAs)
 		return 1, 0
 	}
-	if _, _, err := process.ResolveRunAs(desc.RunAs); err != nil {
+	uid, gid, err := process.ResolveRunAs(desc.RunAs)
+	if err != nil {
 		fmt.Fprintf(stderr, "  WARNING [%s]: %v — the service cannot start until it resolves\n", name, err)
 		return 0, 1
 	}
-	return 0, 0
+	if desc.DynamicUser {
+		return 0, 0 // the dynamic UID wins at runtime
+	}
+	return 0, checkRunAsInPool(name, desc.RunAs, uid, gid)
+}
+
+// checkRunAsInPool warns about a run-as whose UID or GID lies in the
+// dynamic-user range: the pool hands those IDs to dynamic-user services,
+// which then own this service's files, and slinit takes a directory
+// owned by such an ID for one a dynamic-user service left. Returns the
+// number of warnings.
+func checkRunAsInPool(name, spec string, uid, gid uint32) int {
+	lo, hi := service.DynamicUIDRange()
+	in := func(id uint32) bool { return id >= lo && id <= hi }
+	if !in(uid) && !in(gid) {
+		return 0
+	}
+	fmt.Fprintf(stderr, "  WARNING [%s]: run-as %q resolves to %d:%d, inside the dynamic-user range (%d-%d): "+
+		"a dynamic-user service may be given the same ID, and a directory that ID owns is taken for one "+
+		"a dynamic-user service left; move the account out of the range (slinit-service(5), dynamic-user)\n",
+		name, spec, uid, gid, lo, hi)
+	return 1
 }
 
 // checkStrictRun warns about a pid-file the daemon cannot write: under

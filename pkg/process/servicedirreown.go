@@ -110,6 +110,11 @@ func dirIDOf(st *unix.Stat_t) DirID { return DirID{Dev: uint64(st.Dev), Ino: st.
 // the walk sets the configured mode.
 const walkClosedMode = 0o1700
 
+// closeChown is the chown that makes a directory root's when it is
+// closed (closeForWalk, LockDynamicServiceDir): a variable for the
+// tests, which stop there to see what an interruption leaves.
+var closeChown = unix.Fchown
+
 // closeForWalk closes the directory open at fd for a walk: root:root,
 // walkClosedMode. The mode is the mark, so it comes first, as in
 // restoreConfigDir: stopped before the chown the directory is still its
@@ -120,7 +125,7 @@ func closeForWalk(fd int, path string) error {
 	if err := unix.Fchmod(fd, walkClosedMode); err != nil {
 		return fmt.Errorf("%s: chmod: %w", path, err)
 	}
-	if err := unix.Fchown(fd, 0, 0); err != nil {
+	if err := closeChown(fd, 0, 0); err != nil {
 		return fmt.Errorf("%s: chown: %w", path, err)
 	}
 	if err := unix.Fchmod(fd, walkClosedMode); err != nil {
@@ -162,8 +167,10 @@ func leftByDynamic(st *unix.Stat_t, uid, gid uint32, pool UIDRange) bool {
 // it is taken before it is read, so a process still running as the
 // pool UID gets nothing in meanwhile; the caller gives the directory
 // its mode and owner last. A walk that fails fails the start, the
-// directory stays closed and marked, and the next start, of either
-// kind, walks again.
+// directory stays closed and marked, and the next start walks again:
+// one that is not dynamic-user completes the take-over, a dynamic-user
+// one re-owns the tree, with what this walk had already given to uid
+// where reownPrevXattr could be set.
 func reownStaticServiceDir(fd int, path string, uid, gid uint32, pool UIDRange, skip map[DirID]struct{}, notes *walkNotes) error {
 	// Before it is closed, as in restoreConfigDir.
 	dfd, err := unix.Openat(fd, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
@@ -176,6 +183,17 @@ func reownStaticServiceDir(fd int, path string, uid, gid uint32, pool UIDRange, 
 			unix.Close(dfd)
 		}
 	}()
+	// The new owner goes on the directory for the length of the walk,
+	// where a dynamic-user re-own keeps the previous one: interrupted,
+	// part of the tree is uid's already, and a dynamic-user start that
+	// comes next must take those entries too (it reads this as the
+	// owner to take from). Not needed for root, whose files no re-own
+	// takes, nor for a UID of the pool. Where the file system refuses
+	// the attribute that next dynamic-user start leaves uid's entries
+	// as they are; a start as uid completes the take-over either way.
+	if uid != 0 && !pool.has(uid) {
+		_ = unix.Fsetxattr(fd, reownPrevXattr, []byte(strconv.FormatUint(uint64(uid), 10)), 0)
+	}
 	if err := closeForWalk(fd, path); err != nil {
 		return err
 	}
@@ -188,8 +206,9 @@ func reownStaticServiceDir(fd int, path string, uid, gid uint32, pool UIDRange, 
 	if err := w.dir(dfd, path, nil, 0); err != nil {
 		return err
 	}
-	// What an interrupted dynamic-user re-own recorded is of no use to
-	// a later one: the directory is this service's now.
+	// The walk is complete: nothing is left for a later re-own to
+	// resume, from this owner or from the one an interrupted
+	// dynamic-user re-own recorded.
 	if err := unix.Fremovexattr(fd, reownPrevXattr); err != nil && err != unix.ENODATA &&
 		err != unix.EOPNOTSUPP && err != unix.EPERM {
 		return fmt.Errorf("%s: remove %s: %w", path, reownPrevXattr, err)
@@ -291,7 +310,10 @@ func (w *reownWalk) closedDir(st *unix.Stat_t) bool {
 // re-own.
 func (w *reownWalk) takes(owner uint32) bool {
 	if w.restore {
-		return w.pool.has(owner)
+		// Not what is the new owner's already: an account the
+		// administrator gave a UID in the pool's range keeps the
+		// modes and ACLs of its own files.
+		return w.pool.has(owner) && (w.uid == 0 || owner != w.uid)
 	}
 	return owner == w.uid || (w.prev != 0 && owner == w.prev) || w.pool.has(owner)
 }
@@ -518,8 +540,17 @@ func LockDynamicServiceDir(d ServiceDir, uid, gid uint32) error {
 	if keep == 0 {
 		mode = walkClosedMode
 	}
-	// Root's first: from then on the old UID cannot chmod it back.
-	if err := unix.Fchown(fd, 0, keep); err != nil {
+	// The mode first, as in closeForWalk: interrupted before the
+	// chown the directory is still a pool UID's, closed; after it,
+	// root's with the mode that says who closed it; a start of either
+	// kind knows both. Chown first left it root's with the mode it
+	// had, which nothing tells from a directory of root's own. Its
+	// owner can undo the chmod until the chown: done again after,
+	// when only root can.
+	if err := unix.Fchmod(fd, mode); err != nil {
+		return fmt.Errorf("service directory %s: chmod: %w", d.Path, err)
+	}
+	if err := closeChown(fd, 0, keep); err != nil {
 		return fmt.Errorf("service directory %s: chown: %w", d.Path, err)
 	}
 	if err := unix.Fchmod(fd, mode); err != nil {

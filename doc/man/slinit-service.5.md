@@ -555,9 +555,18 @@ what tells you the oldest slinit your configuration will run on. See
     directory is taken before it is read. The directory gets its
     configured mode and the service's owner last (also for a *root*
     service, whose directory is otherwise left with the owner it has),
-    and one line is logged. A take-over that cannot be completed fails
-    the start and leaves the directory closed, and the next start
-    resumes it. A directory owned by a pool UID that another service
+    and one line is logged. Entries that are the service's own already
+    are not touched, modes and ACLs included (a **run-as** account
+    whose UID lies in the pool's range; **slinit-check**(8) warns
+    about such an account). A take-over that cannot be completed fails
+    the start and leaves the directory closed, and the next start goes
+    on from there: one without **dynamic-user** completes the
+    take-over; one with it re-owns the tree, with the entries the
+    take-over had already given to the **run-as** user, whose UID is
+    kept on the directory for the length of the take-over (extended
+    attribute *trusted.slinit.reown-prev*). On a file system that
+    refuses the attribute such a dynamic-user start leaves those
+    entries the **run-as** user's. A directory owned by a pool UID that another service
     names as well is not taken over while that service is not stopped,
     or is stopped with its UID still reserved for it: its files are
     that service's, and only the directory itself is given its mode

@@ -279,3 +279,29 @@ func TestCheckRunAs(t *testing.T) {
 		}
 	}
 }
+
+// A run-as inside the dynamic-user range, on a service that is not
+// dynamic-user: the pool may hand the same ID to another service.
+func TestCheckRunAsInPool(t *testing.T) {
+	lo, hi := service.DynamicUIDRange()
+	for _, c := range []struct {
+		uid, gid uint32
+		wns      int
+	}{
+		{0, 0, 0},
+		{1000, 1000, 0},
+		{lo - 1, lo - 1, 0},
+		{lo, 100, 1},
+		{0, hi, 1},
+		{hi, hi, 1},
+		{hi + 1, hi + 1, 0},
+	} {
+		if w := checkRunAsInPool("test", "u:g", c.uid, c.gid); w != c.wns {
+			t.Errorf("run-as %d:%d: %d warnings; want %d", c.uid, c.gid, w, c.wns)
+		}
+	}
+	// The dynamic UID wins at runtime: nothing to say about run-as.
+	if e, w := checkRunAs(&config.ServiceDescription{RunAs: "root", DynamicUser: true}, "test"); e != 0 || w != 0 {
+		t.Errorf("dynamic-user service with run-as root: errors=%d warnings=%d; want none", e, w)
+	}
+}
