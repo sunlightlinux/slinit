@@ -291,8 +291,9 @@ func TestInProcFDWorkingDirNotRestored(t *testing.T) {
 	if err := os.Mkdir(start+"/sub", 0o755); err != nil {
 		t.Fatal(err)
 	}
+	openDot := openWorkingDir
 	restore := func() {
-		fchdir, chdirRoot, lostWorkingDir = unix.Fchdir, func() error { return unix.Chdir("/") }, nil
+		openWorkingDir, fchdir, chdirRoot, lostWorkingDir = openDot, unix.Fchdir, func() error { return unix.Chdir("/") }, nil
 		if err := os.Chdir(orig); err != nil {
 			t.Fatal(err)
 		}
@@ -344,6 +345,28 @@ func TestInProcFDWorkingDirNotRestored(t *testing.T) {
 	}
 	if wd, _ := os.Getwd(); wd != "/" {
 		t.Errorf("the relative --chdir was resolved, against /: now in %s", wd)
+	}
+	if err := enterServiceDir(start + "/sub"); err != nil {
+		t.Errorf("absolute --chdir: %v", err)
+	}
+
+	// The directory cannot even be opened (root in a user's FUSE mount
+	// without allow_other gets EACCES for "."): the same, and no start
+	// is refused for it. It was, for a while: with no --chdir and with
+	// an absolute one too.
+	restore()
+	if err := os.Chdir(start); err != nil {
+		t.Fatal(err)
+	}
+	openWorkingDir = func() (int, error) { return -1, unix.EACCES }
+	if err := detour(); err != nil {
+		t.Fatalf("detour from a directory that cannot be opened: %v", err)
+	}
+	if wd, _ := os.Getwd(); wd != "/" || lostWorkingDir == nil {
+		t.Errorf("working directory %s, loss recorded: %v; want / and recorded", wd, lostWorkingDir)
+	}
+	if err := enterServiceDir("sub"); err == nil {
+		t.Error("relative --chdir entered from a directory that could not be opened")
 	}
 	if err := enterServiceDir(start + "/sub"); err != nil {
 		t.Errorf("absolute --chdir: %v", err)

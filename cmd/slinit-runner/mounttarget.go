@@ -173,24 +173,28 @@ func fdPath(fd int) (string, error) {
 // which is where reenterWorkingDir puts a service whose directory
 // cannot be entered, and lostWorkingDir keeps the error: a relative
 // --chdir is not resolved against "/" in its place
-// (enterServiceDir). When not even "/" can be entered, or the
-// working directory cannot be held to begin with, the call fails,
+// (enterServiceDir). The same when the working directory cannot be
+// opened to begin with, which is what root gets in a directory of a
+// user's FUSE mount. When not even "/" can be entered the call fails,
 // and with it the start: the service is not left in /proc/self/fd.
 func inProcFD(f func() error) error {
 	h, err := procSelf()
 	if err != nil {
 		return err
 	}
-	back, err := unix.Open(".", unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
-	if err != nil {
-		return fmt.Errorf("hold the working directory: %v", err)
+	back, berr := openWorkingDir()
+	if berr == nil {
+		defer unix.Close(back)
 	}
-	defer unix.Close(back)
 	if err := fchdir(h.fd); err != nil {
 		return fmt.Errorf("enter /proc/self/fd: %w", err)
 	}
 	err = f()
-	if rerr := fchdir(back); rerr != nil {
+	rerr := berr
+	if rerr == nil {
+		rerr = fchdir(back)
+	}
+	if rerr != nil {
 		if cerr := chdirRoot(); cerr != nil {
 			return fmt.Errorf("the working directory cannot be entered again (%v), nor / (%v)", rerr, cerr)
 		}
@@ -205,9 +209,12 @@ func inProcFD(f func() error) error {
 // in is no longer its working directory (inProcFD), nil when it is.
 var lostWorkingDir error
 
-// fchdir and chdirRoot are fchdir(2) and chdir("/"); tests make them
-// fail.
+// openWorkingDir, fchdir and chdirRoot are open("."), fchdir(2) and
+// chdir("/"); tests make them fail.
 var (
+	openWorkingDir = func() (int, error) {
+		return unix.Open(".", unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	}
 	fchdir    = unix.Fchdir
 	chdirRoot = func() error { return unix.Chdir("/") }
 )
