@@ -186,6 +186,13 @@ var (
 	syncCheckInterval = 10 * time.Second
 	syncStallChecks   = 3
 	meminfoPath       = "/proc/meminfo"
+	// syncBlindTimeout is what a sync gets when /proc/meminfo cannot be
+	// read and progress cannot be told from a stall. Five minutes: long
+	// enough for a slow disk to take what a crash left dirty (minutes
+	// at USB-stick speeds), and half the ten the hardware watchdog is
+	// left armed for over a shutdown, so a sync that does hang is given
+	// up while there is still time to reboot in order.
+	syncBlindTimeout = 5 * time.Minute
 )
 
 // syncBounded runs syncFunc, returning when it finishes or when it has
@@ -217,13 +224,28 @@ func syncUntilStalled() bool {
 // whether the sync finished.
 func awaitSync(done <-chan struct{}) bool {
 	prev := uint64(1<<64 - 1)
+	var blindSince time.Time
 	for stalls := 0; stalls < syncStallChecks; {
 		select {
 		case <-done:
 			return true
 		case <-time.After(syncCheckInterval):
 		}
-		if cur, ok := pendingWritebackKB(); ok && cur < prev {
+		cur, ok := pendingWritebackKB()
+		if !ok {
+			// Nothing to tell progress by (the crash path can run
+			// with no /proc). Not a stall: the sync gets one flat
+			// allowance instead.
+			if blindSince.IsZero() {
+				blindSince = time.Now()
+			}
+			if time.Since(blindSince) >= syncBlindTimeout {
+				return false
+			}
+			continue
+		}
+		blindSince = time.Time{}
+		if cur < prev {
 			stalls = 0
 			prev = cur
 		} else {
