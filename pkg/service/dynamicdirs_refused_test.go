@@ -355,3 +355,54 @@ func TestRefusedRestartKeepsItsReservationAndTheDirectory(t *testing.T) {
 		t.Errorf("after the refused restart app's UID %d is not kept for the directory as before: %d %v %v", appUID, uid, dirs, ok)
 	}
 }
+
+// The stop does not count a stopped holder (closing cuts it off from
+// nothing), the start does. So a service whose own UID was kept for a
+// directory that a stopped service holds as well is refused at start,
+// and its stop would then find the directory free to close: what makes
+// the two agree is that the directory a start was refused for is never
+// closed by that start's stop. Two services do not come to hold one
+// directory this way through starts alone, since the second is
+// refused; the pool is given the second claim by hand here, as a
+// directory moved under another service's name would leave it.
+func TestRefusedStartWithAKeptUIDLeavesAHeldDirectory(t *testing.T) {
+	if !inRootUserNS(t) {
+		return
+	}
+	d := stateDir(t)
+	set, _ := newTestSet()
+	pool := set.UIDPool()
+
+	app := dirSleeper(set, "app", true, 0, d)
+	if st := startAndSettle(set, app); st != StateStarted {
+		t.Fatalf("app: %v", st)
+	}
+	appUID := app.Record().DynamicUID()
+	side := dirSleeper(set, "side", false, 0, d)
+	if st := startAndSettle(set, side); st != StateStarted {
+		t.Fatalf("side: %v", st)
+	}
+	stopAndSettle(t, set, app)
+	stopAndSettle(t, set, side)
+	held := fmt.Sprintf("%d:%d 0755", appUID, appUID)
+	if got := ownerMode(t, d.Path); got != held {
+		t.Fatalf("fixture: directory %s; want %s", got, held)
+	}
+
+	x := dirSleeper(set, "x", true, 0, d)
+	xUID, err := pool.Allocate("x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool.Reserve(xUID, []process.ServiceDir{d})
+
+	if st := startAndSettle(set, x); st != StateStopped {
+		t.Fatalf("x on the directory app's UID is kept for: %v; want refused", st)
+	}
+	if got := ownerMode(t, d.Path); got != held {
+		t.Errorf("after the refused start the directory is %s; want %s, unchanged", got, held)
+	}
+	if uid, dirs, ok := pool.ReservedFor("x"); !ok || uid != xUID || len(dirs) != 1 {
+		t.Errorf("x's UID %d is no longer kept for the directory as before the refused start: %d %v %v", xUID, uid, dirs, ok)
+	}
+}
