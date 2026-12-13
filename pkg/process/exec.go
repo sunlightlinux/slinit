@@ -1047,6 +1047,9 @@ type serviceDirSetup struct {
 	uid, gid uint32
 	// pool is the dynamic-user range when uid came from it, else nil.
 	pool *UIDRange
+	// uidBusy: processes may still run under uid
+	// (ExecParams.DynamicUIDBusy).
+	uidBusy bool
 	// leftPool is that range on a start that is not dynamic-user, when
 	// the caller knows it: a directory a dynamic-user service left is
 	// then taken over with what is in it (reownStaticServiceDir).
@@ -1142,7 +1145,7 @@ func EnsureServiceDirs(params ExecParams) error {
 		}
 	}
 	s := serviceDirSetup{uid: ids.uid, gid: ids.gid, opened: params.ServiceDirOpened, warn: params.Warn, info: params.Info,
-		othersOf: params.OtherServiceDirs, control: params.ControlProcess,
+		othersOf: params.OtherServiceDirs, uidBusy: params.DynamicUIDBusy, control: params.ControlProcess,
 		given: params.ServiceDirGiven, refused: params.ServiceDirRefused, leftToOther: params.ServiceDirLeftToOther}
 	if r := (UIDRange{Min: params.DynamicUIDMin, Max: params.DynamicUIDMax}); params.DynamicUser {
 		s.pool = &r
@@ -1246,7 +1249,7 @@ func ensureServiceDirsWith(dirs []ServiceDir, s serviceDirSetup) error {
 				if !fresh {
 					others = s.othersSet()
 				}
-				err = reownServiceDir(fd, d.Path, &st, uid, gid, *pool, others, &notes, given)
+				err = reownServiceDir(fd, d.Path, &st, uid, gid, *pool, others, &notes, given, s.uidBusy)
 				s.tell(d.Path, &notes)
 			}
 			if err != nil {

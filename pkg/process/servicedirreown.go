@@ -68,8 +68,9 @@ var reownPrevXattr = "trusted.slinit.reown-prev"
 // began, when set, is called once the first change to the directory has
 // been made, or is about to be where the directory is not closed: from
 // then on something of it may be uid's. A directory that cannot be
-// changed at all (a read-only file system) fails before it.
-func reownServiceDir(fd int, path string, st *unix.Stat_t, uid, gid uint32, pool UIDRange, skip map[DirID]struct{}, notes *walkNotes, began func()) error {
+// changed at all (a read-only file system) fails before it. uidBusy:
+// processes may still run under uid (reownWalk.uidBusy).
+func reownServiceDir(fd int, path string, st *unix.Stat_t, uid, gid uint32, pool UIDRange, skip map[DirID]struct{}, notes *walkNotes, began func(), uidBusy bool) error {
 	prev := st.Uid
 	if prev == 0 {
 		buf := make([]byte, 16)
@@ -101,7 +102,7 @@ func reownServiceDir(fd int, path string, st *unix.Stat_t, uid, gid uint32, pool
 		}
 	}
 	tell()
-	if err := reownTree(fd, path, prev, uid, gid, pool, skip, notes); err != nil {
+	if err := reownTree(fd, path, prev, uid, gid, pool, skip, notes, uidBusy); err != nil {
 		return err
 	}
 	if err := unix.Fremovexattr(fd, reownPrevXattr); err != nil && err != unix.ENODATA &&
@@ -274,12 +275,12 @@ const reownBatch = 4096
 // the tree. A mount point inside the tree is not crossed (otherMount):
 // what is mounted there is not the directory's, and systemd, which
 // crosses it, gives a bind mount's source to the service.
-func reownTree(fd int, path string, prev, uid, gid uint32, pool UIDRange, skip map[DirID]struct{}, notes *walkNotes) error {
+func reownTree(fd int, path string, prev, uid, gid uint32, pool UIDRange, skip map[DirID]struct{}, notes *walkNotes, uidBusy bool) error {
 	dfd, err := unix.Openat(fd, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return fmt.Errorf("%s: %w", path, err)
 	}
-	w := reownWalk{prev: prev, uid: uid, gid: gid, pool: pool, skip: skip, notes: notes}
+	w := reownWalk{prev: prev, uid: uid, gid: gid, pool: pool, skip: skip, notes: notes, uidBusy: uidBusy}
 	if err := w.dir(dfd, path, nil, 0); err != nil {
 		return err
 	}
@@ -306,6 +307,9 @@ type reownWalk struct {
 	// the links met to files it had no room left to remember.
 	links     map[DirID]uint64
 	linksMore int
+	// uidBusy: processes may still run under uid, so a directory that
+	// is uid's is not one a link cannot be moved from (linksCountIn).
+	uidBusy bool
 	// counts: links met in the directory being read count, as they
 	// cannot be moved from under the walk (dir).
 	counts bool
@@ -458,12 +462,22 @@ func (w *reownWalk) allLinksMet(st *unix.Stat_t) bool {
 // out of it nor put one in, and cannot change its mode back. Read from
 // the descriptor after the directory was taken, never from an earlier
 // stat.
+//
+// The new owner can, in a directory that is its own, if anything runs
+// under that UID. For a dynamic UID the pool knows the one case it can
+// know (uidBusy: the UID came back to its service with processes left
+// in the cgroup), and then only a directory that is root's counts. For
+// a take-over by a run-as account nothing tells whether that account
+// has a process in the tree: its directories count, and a process of
+// it that holds a link to a pool UID's file (fs.protected_hardlinks =
+// 0, or a file it could read and write) can still have that file given
+// to its own account.
 func (w *reownWalk) linksCountIn(fd int) bool {
 	var st unix.Stat_t
 	if unix.Fstat(fd, &st) != nil {
 		return false
 	}
-	return (st.Uid == 0 || st.Uid == w.uid) && st.Mode&0o022 == 0
+	return (st.Uid == 0 || (st.Uid == w.uid && !w.uidBusy)) && st.Mode&0o022 == 0
 }
 
 // finish is called when the walk has ended without an error: the files

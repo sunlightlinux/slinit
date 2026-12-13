@@ -675,7 +675,7 @@ func TestLinkTableIsBounded(t *testing.T) {
 	if err := unix.Fstat(fd, &st); err != nil {
 		t.Fatal(err)
 	}
-	if err := reownServiceDir(fd, d.Path, &st, 2000, 2000, *testPool, nil, &notes, nil); err != nil {
+	if err := reownServiceDir(fd, d.Path, &st, 2000, 2000, *testPool, nil, &notes, nil, false); err != nil {
 		t.Fatal(err)
 	}
 	if notes.linked != maxWalkLinks || notes.linkedMore != files-maxWalkLinks {
@@ -800,5 +800,85 @@ func TestWalkWithoutMountIDsReownsFilesOnOverlayfs(t *testing.T) {
 		unix.Unmount(inner, unix.MNT_DETACH)
 		unix.Unmount(merged, unix.MNT_DETACH)
 		unix.Unmount(tm, unix.MNT_DETACH)
+	}
+}
+
+// A link counts in a directory that is the new owner's already only
+// when no process runs under that UID: a dynamic-user service that got
+// its UID back while processes it left still run under it (the pool
+// says so, ExecParams.DynamicUIDBusy) has those processes in
+// directories they own, where they can move a link from under the
+// walk as the old UID could elsewhere (1 walk in 30 in the review).
+// Then only a directory that is root's counts.
+func TestLinkInTheNewOwnersDirectoryCountsOnlyWhenTheUIDIsIdle(t *testing.T) {
+	if !inUserNS(t) {
+		return
+	}
+	defer func() { reownDirHook = nil }()
+	for _, busy := range []bool{true, false} {
+		d, root := reviewDir(t)
+		victim := filepath.Join(root, "victim")
+		if err := os.WriteFile(victim, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		a, b := filepath.Join(d.Path, "a"), filepath.Join(d.Path, "b")
+		for _, p := range []string{a, b} {
+			if err := os.Mkdir(p, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// A file of the tree's own, another pool UID's, with both its
+		// links in those directories.
+		if err := os.WriteFile(filepath.Join(a, "own"), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Link(filepath.Join(a, "own"), filepath.Join(b, "own-too")); err != nil {
+			t.Fatal(err)
+		}
+		chownTree(t, d.Path, 2000)
+		for _, p := range []string{victim, filepath.Join(a, "own")} {
+			if err := os.Chown(p, 1500, 1500); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// The top is a stale pool UID's, so the start walks.
+		if err := os.Chown(d.Path, 1000, 1000); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Link(victim, filepath.Join(a, "L")); err != nil {
+			t.Fatal(err)
+		}
+		// What a process of UID 2000 does in its own directories.
+		if busy {
+			reownDirHook = func(path string) {
+				for _, from := range []string{a, b} {
+					if (path == a || path == b) && from != path {
+						os.Rename(filepath.Join(from, "L"), filepath.Join(path, "L"))
+					}
+				}
+			}
+		}
+		var said []string
+		s := serviceDirSetup{uid: 2000, gid: 2000, pool: testPool, uidBusy: busy, warn: func(m string) { said = append(said, m) }}
+		if err := ensureServiceDirsWith([]ServiceDir{d}, s); err != nil {
+			t.Fatal(err)
+		}
+		reownDirHook = nil
+		own := lstatOf(t, filepath.Join(a, "own"))
+		if busy {
+			if got := lstatOf(t, victim); got != "1500:1500 0600" {
+				t.Errorf("UID with processes left: the file outside the tree is now %s; want 1500:1500 0600", got)
+			}
+			if own != "1500:1500 0600" {
+				t.Errorf("UID with processes left: a file with links in its directories is %s; want it left, 1500:1500 0600", own)
+			}
+			if all := strings.Join(said, "\n"); !strings.Contains(all, "2 files in "+d.Path+" have a hard link") {
+				t.Errorf("UID with processes left: no warning for the two files left: %q", said)
+			}
+		} else if own != "2000:2000 0600" {
+			// Nothing runs under the UID: nobody moves anything, and
+			// a file with all its links inside is taken as before.
+			t.Errorf("idle UID: a file with both links inside is %s; want 2000:2000 0600", own)
+		}
 	}
 }
