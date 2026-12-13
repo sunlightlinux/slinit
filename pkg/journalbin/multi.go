@@ -2,6 +2,7 @@ package journalbin
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -68,6 +69,10 @@ func (m *MultiReader) Close() error {
 	return firstErr
 }
 
+// multiCachedReaders is how many files MultiReader.Iter reads through a
+// block cache at one time.
+const multiCachedReaders = 4
+
 // mergedEntry pairs an entry offset with its reader for merge-sort,
 // with the fields the sort compares stashed inline so it doesn't
 // re-read them per comparison.
@@ -105,13 +110,16 @@ func (m *MultiReader) Iter(fn func(*journal.Event) bool) error {
 		if err != nil {
 			return err
 		}
+		r.src = newBlockCache(r.f)
 		for _, off := range offs {
 			rt, mono, boot, err := r.entryKeyAt(off)
 			if err != nil {
+				r.src = r.f
 				return err
 			}
 			all = append(all, mergedEntry{realtime: rt, monotonic: mono, boot: boot, reader: r, offset: off})
 		}
+		r.src = r.f
 	}
 	// Each boot ranks by where it first appears in write order; all is
 	// in that order, file by file.
@@ -132,7 +140,25 @@ func (m *MultiReader) Iter(fn func(*journal.Event) bool) error {
 		return a.realtime < b.realtime
 	})
 
+	// A few readers at a time read through a block cache: the order is
+	// boot by boot and so nearly file by file, with a boot's files
+	// taking turns where their times overlap. A cache held for every
+	// file would be 8 MiB times the files of the directory.
+	var cached []*Reader // most recently taken up last
+	defer func() {
+		for _, r := range cached {
+			r.src = r.f
+		}
+	}()
 	for _, me := range all {
+		if me.reader.src == io.ReaderAt(me.reader.f) {
+			if len(cached) == multiCachedReaders {
+				cached[0].src = cached[0].f
+				cached = cached[1:]
+			}
+			me.reader.src = newBlockCache(me.reader.f)
+			cached = append(cached, me.reader)
+		}
 		evt, err := me.reader.ReadEntryAt(me.offset)
 		if err != nil {
 			return err

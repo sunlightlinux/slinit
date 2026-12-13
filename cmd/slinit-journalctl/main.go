@@ -2120,9 +2120,16 @@ func runFromDirectory(opts options) error {
 func runFromFiles(files []string, opts options, out io.Writer) error {
 	// each calls fn with every entry of every file and its place in
 	// that order, the tiebreak between entries the order puts level.
+	// skip, when set, names the files a pass can leave unread.
+	var skip map[string]bool
+	file := ""
 	each := func(fn func(seq int, e *journal.Event)) error {
 		seq := 0
 		for _, f := range files {
+			if skip[f] {
+				continue
+			}
+			file = f
 			err := iterJournalFile(f, func(e *journal.Event) bool {
 				fn(seq, e)
 				seq++
@@ -2157,10 +2164,16 @@ func runFromFiles(files []string, opts options, out io.Writer) error {
 	// skipSeq is the entry a --cursor-file run ended on: the first at
 	// the cursor's time in its boot (see cursorMode).
 	skipSeq := -1
+	// bootFiles is which files hold entries of which boot.
+	bootFiles := map[string]map[string]bool{}
 	if opts.bootSet || opts.bootID != "" || token != "" {
 		var at *journal.Event
 		err := each(func(seq int, e *journal.Event) {
 			aggregateBoot(byID, e)
+			if bootFiles[e.BootID] == nil {
+				bootFiles[e.BootID] = map[string]bool{}
+			}
+			bootFiles[e.BootID][file] = true
 			if mode == cursorResume && e.Ts == cursorTs && e.BootID == cursorBoot &&
 				(at == nil || earlier(e.Mts, e.Ts, at.Mts, at.Ts)) {
 				at, skipSeq = e, seq
@@ -2176,6 +2189,17 @@ func runFromFiles(files []string, opts options, out io.Writer) error {
 			return err
 		}
 		opts.bootID = id
+		// One boot is wanted and the pass above saw which files it is
+		// in: the pass below reads only those. Every file used to be
+		// read twice whichever boot was asked for, so -b -2 took as
+		// long as the whole journal is large. Not with a cursor, whose
+		// entry is found by its place among all the entries.
+		if token == "" {
+			skip = map[string]bool{}
+			for _, f := range files {
+				skip[f] = !bootFiles[id][f]
+			}
+		}
 	}
 	if token != "" {
 		if _, ok := byID[cursorBoot]; !ok {

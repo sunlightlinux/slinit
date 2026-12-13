@@ -20,7 +20,10 @@ import (
 // walks every object linearly, filters to ENTRY, and rebuilds the
 // journal.Event from item offsets → DATA payloads.
 type Reader struct {
-	f        *os.File
+	f *os.File
+	// src is where the object reads go: f, or a block cache over it
+	// while Iter or MultiReader.Iter runs.
+	src      io.ReaderAt
 	header   *Header
 	fileSize uint64
 
@@ -63,7 +66,7 @@ func OpenReader(path string) (*Reader, error) {
 		_ = f.Close()
 		return nil, fmt.Errorf("journalbin: stat %s: %w", path, err)
 	}
-	return &Reader{f: f, header: h, fileSize: uint64(st.Size())}, nil
+	return &Reader{f: f, src: f, header: h, fileSize: uint64(st.Size())}, nil
 }
 
 // checkBounds validates that a [off, off+size) window falls within
@@ -175,7 +178,7 @@ func (r *Reader) entryRealtimeAt(off uint64) (uint64, error) {
 // 8-byte seqnum in that order.
 func (r *Reader) entryKeyAt(off uint64) (realtime, monotonic uint64, boot [16]byte, err error) {
 	var buf [8 + 8 + 16]byte
-	if _, err := r.f.ReadAt(buf[:], int64(off)+int64(ObjectHeaderSize+8)); err != nil {
+	if _, err := r.src.ReadAt(buf[:], int64(off)+int64(ObjectHeaderSize+8)); err != nil {
 		return 0, 0, boot, fmt.Errorf("journalbin: read entry key at %d: %w", off, err)
 	}
 	copy(boot[:], buf[16:32])
@@ -206,7 +209,7 @@ func (r *Reader) ReadEntryAt(off uint64) (*journal.Event, error) {
 		return nil, err
 	}
 	var hdrBuf [ObjectHeaderSize]byte
-	if _, err := r.f.ReadAt(hdrBuf[:], int64(off)); err != nil {
+	if _, err := r.src.ReadAt(hdrBuf[:], int64(off)); err != nil {
 		return nil, fmt.Errorf("journalbin: read object header at %d: %w", off, err)
 	}
 	oh, err := DecodeObjectHeader(hdrBuf[:])
@@ -239,12 +242,13 @@ func (r *Reader) Iter(fn func(*journal.Event) bool) error {
 	}
 
 	r.shared, r.sharedLeft = map[uint64]string{}, fileSize
-	defer func() { r.shared = nil }()
+	r.src = newBlockCache(r.f)
+	defer func() { r.shared, r.src = nil, r.f }()
 
 	off := uint64(HeaderSize)
 	for off < fileSize {
 		hdrBuf := make([]byte, ObjectHeaderSize)
-		if _, err := r.f.ReadAt(hdrBuf, int64(off)); err != nil {
+		if _, err := r.src.ReadAt(hdrBuf, int64(off)); err != nil {
 			if err == io.EOF {
 				break
 			}
@@ -304,7 +308,7 @@ func (r *Reader) readEntryAt(off, size uint64) (*journal.Event, error) {
 		return nil, fmt.Errorf("journalbin: entry at %d size %d too small for fixed part", off, size)
 	}
 	body := make([]byte, size)
-	if _, err := r.f.ReadAt(body, int64(off)); err != nil {
+	if _, err := r.src.ReadAt(body, int64(off)); err != nil {
 		return nil, fmt.Errorf("journalbin: read entry at %d: %w", off, err)
 	}
 	// Skip common header, then fixed ENTRY fields.
@@ -408,7 +412,7 @@ func (r *Reader) readDataPayloadAt(off uint64) ([]byte, error) {
 		return nil, err
 	}
 	hdrBuf := make([]byte, ObjectHeaderSize)
-	if _, err := r.f.ReadAt(hdrBuf, int64(off)); err != nil {
+	if _, err := r.src.ReadAt(hdrBuf, int64(off)); err != nil {
 		return nil, fmt.Errorf("journalbin: read data header at %d: %w", off, err)
 	}
 	oh, err := DecodeObjectHeader(hdrBuf)
@@ -437,7 +441,7 @@ func (r *Reader) readDataPayloadAt(off uint64) ([]byte, error) {
 		return nil, nil
 	}
 	payload := make([]byte, payloadLen)
-	if _, err := r.f.ReadAt(payload, int64(off)+int64(dataFixed)); err != nil {
+	if _, err := r.src.ReadAt(payload, int64(off)+int64(dataFixed)); err != nil {
 		return nil, fmt.Errorf("journalbin: read data payload at %d: %w", off, err)
 	}
 	return payload, nil

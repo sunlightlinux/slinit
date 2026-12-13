@@ -750,6 +750,20 @@ in full under Security or Fixed):
 
 ### Fixed
 
+- **`slinit-journalctl -b -N` took seconds, and longer the larger the
+  whole journal was.** An older boot is read from the files in
+  `/var/log/slinit-journal`, and every one of them was read three
+  times whichever boot was asked for: once to number the boots, once
+  to find the boot again, once to print it. Each entry cost a `pread`
+  for its header, one for its body and two for each of its fields, so
+  more than half the time went to the kernel for reads of 16 to 100
+  bytes. The files are now read through a cache of 64 KiB blocks, and
+  the last pass reads only the files that hold the boot. On an 89 MB
+  journal of 18 boots `-b -2` went from 4.0 s to 0.65 s and
+  `--list-boots` from 1.2 s to 0.3 s, with the same output; the peak
+  memory of `-b -2` rose from 61 MB to 79 MB. The current boot, which
+  PID 1 answers from memory, is as fast as it was.
+
 - **A unit that pulls a service in and orders itself before it
   converted without a word to a file slinit refuses.** auditd has
   `Wants=audit-rules.service` and `Before=audit-rules.service`: systemd
