@@ -77,8 +77,10 @@ verified with `git tag -v`.
   - `slinitctl add-dep SVC waits-for NAME.service` records the
     dependency on `NAME`, and `rm-dep` takes either name.
   - A soft reboot from an earlier release that ran both `NAME` and
-    `NAME.service` restores the one service from the entry `NAME`; the
-    entry `NAME.service` is left out.
+    `NAME.service` restores the one service from the two entries
+    together: started or triggered if either was, pinned stopped if
+    either was, pinned started if either was and neither was pinned
+    stopped.
   - Unchanged: a native description file really called `NAME.service`,
     or an init.d script of that name, is its own service, with its own
     mask and enable link. An instance of a native template keeps its

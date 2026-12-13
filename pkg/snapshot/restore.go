@@ -57,26 +57,39 @@ func Restore(set *service.ServiceSet, snap *Snapshot, logger RestoreLogger) (int
 
 	// Two entries may reach one service: a release before 4.19.0 ran
 	// NAME.service beside NAME as a service of its own, and both names
-	// are the one service now. The entry under the service's own name
-	// decides, whichever the file has first; the other is left out.
-	// Applied both, the result depended on their order, which is the
-	// order of the writer's map.
-	own := make(map[service.Service]bool)
+	// are the one service now. Each entry is something the operator
+	// did, so neither is dropped: they are merged into the first, and
+	// the result does not depend on their order in the file, which is
+	// the order of the writer's map. Activated or triggered if either
+	// was; stop-pinned if either was, and then not start-pinned (the
+	// stop pin wins, as applyOne has it within one entry).
+	entries := make([]ServiceSnapshot, 0, len(snap.Services))
+	at := make(map[service.Service]int)
 	for _, entry := range snap.Services {
-		if svc := set.FindService(entry.Name, false); svc != nil && svc.Name() == entry.Name {
-			own[svc] = true
+		svc := set.FindService(entry.Name, false)
+		if svc == nil || entry.Name == "" {
+			entries = append(entries, entry)
+			continue
 		}
+		i, seen := at[svc]
+		if !seen {
+			at[svc] = len(entries)
+			entries = append(entries, entry)
+			continue
+		}
+		m := &entries[i]
+		if logger != nil {
+			logger.Info("snapshot: %q and %q are the one service %q — merging the two entries", m.Name, entry.Name, svc.Name())
+		}
+		m.Activated = m.Activated || entry.Activated
+		m.Triggered = m.Triggered || entry.Triggered
+		m.PinnedStop = m.PinnedStop || entry.PinnedStop
+		m.PinnedStart = (m.PinnedStart || entry.PinnedStart) && !m.PinnedStop
 	}
 
 	applied := 0
-	for _, entry := range snap.Services {
+	for _, entry := range entries {
 		if entry.Name == "" {
-			continue
-		}
-		if svc := set.FindService(entry.Name, false); svc != nil && svc.Name() != entry.Name && own[svc] {
-			if logger != nil {
-				logger.Info("snapshot: %q is the service %q, which has an entry of its own — skipping", entry.Name, svc.Name())
-			}
 			continue
 		}
 		if !applyOne(set, entry, logger) {
@@ -90,7 +103,7 @@ func Restore(set *service.ServiceSet, snap *Snapshot, logger RestoreLogger) (int
 
 	if logger != nil {
 		logger.Notice("snapshot restore: %d service intents (of %d), %d global env vars",
-			applied, len(snap.Services), envApplied)
+			applied, len(entries), envApplied)
 	}
 	return applied, nil
 }
