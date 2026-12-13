@@ -148,6 +148,8 @@ func main() {
 	if len(os.Args) == 3 && os.Args[1] == shutdown.ResumeArg {
 		resumeShutdown(os.Args[2])
 	}
+	// And this program is one that can be executed that way.
+	shutdown.AllowFreshImage()
 
 	// Whether our output is a terminal, decided here because the
 	// catch-all logger later points fd 1 at a pipe: asking afterwards

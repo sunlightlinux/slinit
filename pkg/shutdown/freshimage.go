@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"strconv"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -184,11 +185,21 @@ func Resume(state string) error {
 	return nil // not reached: finishShutdown holds
 }
 
+// freshImageAllowed is set by the program that knows ResumeArg.
+var freshImageAllowed atomic.Bool
+
+// AllowFreshImage lets Execute finish a shutdown from a copy of the
+// running binary. Only for a program whose main handles ResumeArg,
+// which is slinit: slinit-shutdown --system runs Execute too, can be
+// PID 1, and would execute itself with an argument it rejects - the
+// exit of PID 1.
+func AllowFreshImage() { freshImageAllowed.Store(true) }
+
 // continueInFreshImage hands the rest of the shutdown to a copy of this
 // binary when this image holds deleted files. It returns when there is
 // no need, or when the exec failed.
 func continueInFreshImage(shutdownType service.ShutdownType, logger *logging.Logger) {
-	if getpidFunc() != 1 || !staleImageFunc() {
+	if !freshImageAllowed.Load() || getpidFunc() != 1 || !staleImageFunc() {
 		return
 	}
 	// Not beside a crash path, which is on its own way to the reboot

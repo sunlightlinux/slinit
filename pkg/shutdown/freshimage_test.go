@@ -77,6 +77,30 @@ func freshImageHooks(t *testing.T, pid int, stale bool) {
 	})
 	getpidFunc = func() int { return pid }
 	staleImageFunc = func() bool { return stale }
+	allowFreshImage(t)
+}
+
+// allowFreshImage opts in as cmd/slinit does, for one test.
+func allowFreshImage(t *testing.T) {
+	t.Helper()
+	orig := freshImageAllowed.Load()
+	t.Cleanup(func() { freshImageAllowed.Store(orig) })
+	AllowFreshImage()
+}
+
+// Only a program that knows ResumeArg may execute itself with it. For
+// slinit-shutdown --system run as PID 1 the argument is an unknown
+// option: it would exit, and PID 1 with it.
+func TestNoFreshImageWithoutTheOptIn(t *testing.T) {
+	freshImageHooks(t, 1, true)
+	freshImageAllowed.Store(false)
+	freshImageFunc = func(finalState, *logging.Logger) error {
+		t.Error("a fresh image was executed by a program that did not ask for it")
+		return errors.New("not executed")
+	}
+	l := logging.New(logging.LevelError)
+	l.SetOutput(io.Discard)
+	continueInFreshImage(service.ShutdownReboot, l)
 }
 
 // The copy is executed with the state the last part needs, after the
@@ -278,6 +302,7 @@ func TestExecuteReleasesTheLogFileAfterTheFreshImage(t *testing.T) {
 	t.Cleanup(func() {
 		getpidFunc, staleImageFunc, freshImageFunc, releaseLogFile = origPid, origStale, origFresh, origRelease
 	})
+	allowFreshImage(t)
 	var order []string
 	runExecuteWithMocksHook(t, func() {
 		getpidFunc = func() int { return 1 }
