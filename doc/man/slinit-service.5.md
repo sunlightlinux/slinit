@@ -498,8 +498,12 @@ what tells you the oldest slinit your configuration will run on. See
     directory closes. The directories closed are the ones the UID was
     given, even after a reload changed the service's list; one a reload
     left to the service with dynamic-user turned off is not closed, and
-    keeps the UID reserved (an unloaded service whose directory still cannot
-    be closed keeps it reserved until slinit restarts).
+    keeps the UID reserved. An unloaded **dynamic-user** service whose
+    directory still cannot be closed keeps its UID reserved until the
+    directory can be: when the service that runs on it stops or is
+    unloaded, or at the next start of a dynamic-user service, slinit
+    closes it and gives the UID back (since 4.19.0; before, until
+    slinit restarted).
 
     A process that outlives the service still runs under its UID: one
     that left the service's process group, or that **kill-mode** =
@@ -519,7 +523,9 @@ what tells you the oldest slinit your configuration will run on. See
     **dynamic-user** leaves what is in it; since that start opens the
     directory, the UID is from then on kept for the directory, until
     the service's next stop or unload closes it, and no longer
-    returns by itself.
+    returns by itself; when the service has been unloaded, slinit
+    closes the directory and gives the UID back once the cgroup is
+    empty and no service that is not stopped names the directory.
 
     At start, when a directory is owned by another UID (the service now
     runs under a different one), it is first closed (*root*:*root*,
@@ -541,14 +547,29 @@ what tells you the oldest slinit your configuration will run on. See
     read-only mount failed the start): what is mounted there, the
     mount point included, keeps its owners, and one line gives their
     number. Mount the volume as the directory itself to have it
-    re-owned. A mount is known by its mount id (Linux 5.8); on an
-    older kernel by its device, which misses a bind mount of the same
-    file system and takes a btrfs subvolume for a mount. A file with
+    re-owned. A mount is known by its mount id (Linux 5.8). Without
+    one (an older kernel, or a seccomp filter around slinit that
+    denies **statx**(2)) a directory whose device differs from the
+    tree's is taken for a mount point and nothing else is; a file is
+    never left for its device, which on overlayfs is its layer's and
+    not its directory's. That fallback has limits: a bind mount of a
+    directory of the same file system is crossed and what is in it
+    re-owned, a bind mount over a single file is re-owned like any
+    file, and a btrfs subvolume inside the directory is left like a
+    mount point. A file with
     more than one hard link is re-owned only when all its links are
     inside the directory (since 4.19.0): one that has a name
     elsewhere may be another service's file linked in, keeps its
     owner, and one warning gives the number of such files
     (**slinit-check**(8) warns where *fs.protected_hardlinks* is 0).
+    A link counts only in a directory that is *root*'s or the new
+    owner's and that neither group nor other can write, where a
+    process still running under the earlier UID cannot move it while
+    the re-own goes on; a file with a link in a subdirectory of mode
+    0775 or 1777 is therefore left even when all its links are
+    inside. At most 65,536 such files are remembered at a time;
+    beyond that, further files with more than one link are left too,
+    and the warning counts the links to them.
     Any entry that cannot be re-owned,
     or a tree more than 512 levels deep, fails the start, and the
     directory stays closed, so the next start walks it again; a tree
@@ -607,6 +628,21 @@ what tells you the oldest slinit your configuration will run on. See
     files), so a dynamic-user service does not get back the files of
     a directory that a root service took over. (since 4.19.0)
 
+    One case needs a hand. A take-over for *root* removes the sticky
+    bit of a subdirectory with mode 1700 before it changes its owner,
+    so that it never looks closed; a process still running under the
+    pool UID can set the bit again in between. If slinit is killed, or
+    the machine loses power, at that moment, before the mode is read
+    again, that one subdirectory stays *root*:*root* with mode 1700
+    and what is in it a pool UID's. Nothing is disclosed (nobody but
+    *root* enters it), but every later re-own or take-over leaves it
+    as a closed directory, naming it in the log, and the data in it is
+    out of the service's reach. To recover, with the service stopped and no
+    process of the earlier UID left: give the subdirectory and what
+    is in it to the owner of the service directory
+    (`chown -hR OWNER:GROUP DIR`) and clear the bit (`chmod -t DIR`),
+    or remove it.
+
     A directory inside the tree that another service names as its own
     (**state-directory** = *app/data* under this service's *app*) is
     not entered while that service is not stopped (or is stopped with
@@ -626,7 +662,10 @@ what tells you the oldest slinit your configuration will run on. See
     one line for each such directory (the first 8, then their count),
     and one line with the number of other services' directories it
     left. The same holds at stop: a directory is not closed while
-    another service that is not stopped names it or one inside it.
+    another service that is not stopped names it or one inside it, or
+    while processes left in the cgroup of a stopped **dynamic-user**
+    service, whose UID is held for them, have that service's
+    directory there (since 4.19.0).
 
     A re-own and a take-over run in slinit itself, before the
     service's process exists: they last as long as the tree is large,
