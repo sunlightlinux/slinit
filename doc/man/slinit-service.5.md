@@ -724,6 +724,26 @@ other commands (**command**, **ready-check-command**,
 **env-generator**, **log-processor**) take no prefix and run as the
 service's **run-as** user.
 
+**What the sandbox covers.** Only **command**, **stop-command** and
+**reload-command** are started through **slinit-runner**(8), inside the
+service's sandbox. Every other command of the service
+(**pre-start-command**, **post-start-command**, **finish-command**,
+**pre-stop-hook**, **control-command-**\*, **exec-condition**,
+**ready-check-command**, **cron-command**, **health-check-command**,
+**unhealthy-command**, **env-generator**, **log-processor**) gets the
+**run-as** user and groups, the working directory and the environment,
+and nothing else: no mount namespace and none of the filesystem
+sandbox, no **no-new-privs**, no capability bounding set, ambient
+capabilities or **securebits**, no seccomp filter, none of the
+**protect-**\* and **restrict-**\* hardening, no LSM label, and the
+host's namespaces. Under **run-as** = *root* (or none) such a command
+is root without limits, whatever the service's own confinement, and
+under another user it may still run set-user-ID programs. systemd
+applies a unit's sandbox to every *Exec\*=* line, so a unit converted
+from systemd is less confined here in these commands than there.
+**slinitctl analyze security** scores the main command's confinement
+only.
+
 ## ENVIRONMENT
 
 **environment**=*KEY*=*VALUE* [*KEY*=*VALUE*...] (since 4.1.0)
@@ -2175,6 +2195,15 @@ systemd-style declarative filesystem isolation. Any stanza below implies
 a private mount namespace — slinit auto-OR's *CLONE_NEWNS* into the
 clone flags and **slinit-runner** sets up the requested mounts there
 before exec'ing the service. The host filesystem is untouched.
+
+The sandbox is made of mounts, and a process that may mount can undo
+them: a service that keeps **CAP_SYS_ADMIN** (one running as root
+without a **capability-bounding-set** that leaves it out) can remount a
+read-only path writable and unmount what hides a path, as it can under
+systemd. Against the service's own code the settings below hold only
+together with **run-as** a non-root user, a **capability-bounding-set**
+without *cap_sys_admin*, **restrict-file-systems** = *yes*, or a
+**system-call-filter** that refuses *@mount*.
 
 **private-devices**=*yes*|*no* (since 4.1.0)
 :   Give the service a */dev* of its own: a tmpfs (*nosuid*, *noexec*)
