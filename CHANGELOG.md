@@ -418,6 +418,17 @@ in full under Security or Fixed):
 
 ### Fixed
 
+- **The shutdown's own unmount pass took `/proc`, `/sys`, `/dev`, `/run`
+  and a separate `/usr` away with everything else,** before the steps
+  that need them. The scripts in `system-shutdown` directories ran
+  without `/proc`, `/sys` and device nodes (mdadm's reads `/proc/mdstat`)
+  and, on a machine with `/usr` on its own file system, could not be
+  started at all; the last sync could no longer read `/proc/meminfo`
+  and gave a slow disk 30 seconds whatever its progress; and a `/usr`
+  in use was detached lazily, never read-only. Those mount points now
+  stay, as they do under systemd, and `/usr` is remounted read-only
+  with `/`. Only the built-in pass changes; a `shutdown-hook` that
+  exits 0 still does its own unmounting.
 - **A shutdown unmounted nothing when one line of /proc/mounts was
   longer than 64 KiB** (an overlay with many lower layers): the table
   could not be read, so no file system was unmounted and `/` went into

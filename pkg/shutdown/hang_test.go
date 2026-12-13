@@ -3,7 +3,9 @@ package shutdown
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -141,5 +143,82 @@ func TestIsNetworkFS(t *testing.T) {
 		if got := isNetworkFS(fs); got != want {
 			t.Errorf("isNetworkFS(%q) = %v, want %v", fs, got, want)
 		}
+	}
+}
+
+// The last sync tells a slow disk from a dead one by /proc/meminfo, and
+// the unmount pass before it used to unmount /proc: every check then
+// counted as a stall, and a sync that was getting on was abandoned after
+// three of them, the reboot following with data unwritten.
+func TestExecuteWaitsForASlowSyncAfterUnmounting(t *testing.T) {
+	origGetpid, origKill, origSync, origReboot := getpidFunc, killFunc, syncFunc, rebootFunc
+	origHook, origLogout, origLogShut, origGrace := runHookFunc, logoutAllUsersFunc, logShutdownFunc, killGracePeriod
+	origInterval, origMeminfo := syncCheckInterval, meminfoPath
+	origProc, origSwaps, origUmount, origMount := unmountProcPath, swapsProcPath, unmountFunc, mountFunc
+	t.Cleanup(func() {
+		getpidFunc, killFunc, syncFunc, rebootFunc = origGetpid, origKill, origSync, origReboot
+		runHookFunc, logoutAllUsersFunc, logShutdownFunc, killGracePeriod = origHook, origLogout, origLogShut, origGrace
+		syncCheckInterval, meminfoPath = origInterval, origMeminfo
+		unmountProcPath, swapsProcPath, unmountFunc, mountFunc = origProc, origSwaps, origUmount, origMount
+	})
+
+	dir := t.TempDir()
+	meminfo := filepath.Join(dir, "meminfo")
+	writeDirty := func(kb int) {
+		tmp := meminfo + ".tmp"
+		os.WriteFile(tmp, []byte("Dirty:  "+strconv.Itoa(kb)+" kB\nWriteback:  0 kB\n"), 0o644)
+		os.Rename(tmp, meminfo)
+	}
+	writeDirty(1000)
+	meminfoPath = meminfo
+	syncCheckInterval = 40 * time.Millisecond
+
+	unmountProcPath = filepath.Join(dir, "mounts")
+	os.WriteFile(unmountProcPath, []byte("/dev/sda1 / ext4 rw 0 0\nproc /proc proc rw 0 0\n"), 0o644)
+	swapsProcPath = filepath.Join(dir, "swaps")
+	var procGone atomic.Bool
+	unmountFunc = func(target string, flags int) error {
+		if target == "/proc" {
+			// What unmounting /proc does to /proc/meminfo.
+			procGone.Store(true)
+			os.Remove(meminfo)
+		}
+		return nil
+	}
+	mountFunc = func(string, string, string, uintptr, string) error { return nil }
+
+	getpidFunc = func() int { return 1 }
+	killFunc = func(int, syscall.Signal) error { return syscall.ESRCH }
+	runHookFunc = func(service.ShutdownType, *logging.Logger) bool { return false }
+	logoutAllUsersFunc = func() int { return 0 }
+	logShutdownFunc = func() bool { return true }
+	killGracePeriod = 0
+
+	// A sync that takes eight intervals and writes steadily.
+	var synced atomic.Bool
+	syncFunc = func() {
+		for kb := 950; kb >= 150; kb -= 50 {
+			time.Sleep(syncCheckInterval / 2)
+			if !procGone.Load() {
+				writeDirty(kb)
+			}
+		}
+		synced.Store(true)
+	}
+
+	rebooted := make(chan bool, 1)
+	rebootFunc = func(int) error {
+		rebooted <- synced.Load()
+		select {} // keep Execute from reaching InfiniteHold
+	}
+	go Execute(service.ShutdownReboot, logging.New(logging.LevelError))
+
+	select {
+	case done := <-rebooted:
+		if !done {
+			t.Fatal("rebooted while the sync was still writing")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("Execute never reached the reboot syscall")
 	}
 }
