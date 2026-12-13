@@ -392,3 +392,137 @@ func TestStaticStartAgainstALiveHolder(t *testing.T) {
 		t.Errorf("the holder's directory ended UID %d's, mode %04o; want %d's, 0755 as it was", u, fullMode(t, sub), static)
 	}
 }
+
+// A take-over for a run-as user that does not finish, then a
+// dynamic-user start: part of the tree is the run-as user's already,
+// and the re-own takes entries of the directory's previous owner, a
+// pool UID, or its own. The take-over leaves its UID on the directory
+// for the length of the walk (reownPrevXattr), so the re-own takes
+// those entries too; the attribute is gone once either completes.
+func TestDynamicStartAfterAnInterruptedStaticTakeOver(t *testing.T) {
+	if !inUserNS(t) {
+		return
+	}
+	const pool, static, dynamic = 1000, 3000, 2000
+	saved := reownPrevXattr
+	reownPrevXattr = "user.slinit.reown-prev" // trusted.* is refused in a user namespace
+	defer func() { reownPrevXattr = saved }()
+
+	base, dir, _ := stateTree(t, pool)
+	d := ServiceDir{Path: dir, Base: base, Mode: 0o755, Kind: "state"}
+	if err := syscall.Setxattr(base, reownPrevXattr, []byte("0"), 0); err != nil {
+		t.Skipf("this file system takes no %s: %v", reownPrevXattr, err)
+	}
+	unmount := roObstacle(t, dir, pool)
+	if err := staticStart(d, static, static, nil); err == nil {
+		t.Fatal("a take-over across a read-only mount succeeded")
+	}
+	unmount()
+	if !hasXattr(dir, reownPrevXattr) {
+		t.Errorf("the interrupted take-over left no %s on the directory", reownPrevXattr)
+	}
+	// What the interrupted walk had reached (readdir order decides
+	// which entries; this one surely).
+	mustOwn(t, filepath.Join(dir, "secret"), static, static, 0o600)
+	if err := ensureServiceDirs([]ServiceDir{d}, dynamic, dynamic, testPool); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{"", "secret", "sub", "sub/deeper/secret"} {
+		if u, _, _ := ownerOf(t, filepath.Join(dir, f)); u != dynamic {
+			t.Errorf("%s is UID %d's after the dynamic-user start; want %d's", filepath.Join(dir, f), u, dynamic)
+		}
+	}
+	if left := ownedBy(t, dir, static); len(left) != 0 {
+		t.Errorf("entries the interrupted take-over gave to UID %d were left by the re-own: %v", static, left)
+	}
+	if hasXattr(dir, reownPrevXattr) {
+		t.Errorf("%s left on the directory after a complete re-own", reownPrevXattr)
+	}
+	// A take-over that completes leaves none either.
+	base, dir, _ = stateTree(t, pool)
+	d = ServiceDir{Path: dir, Base: base, Mode: 0o755, Kind: "state"}
+	if err := staticStart(d, static, static, nil); err != nil {
+		t.Fatal(err)
+	}
+	if hasXattr(dir, reownPrevXattr) {
+		t.Errorf("%s left on the directory after a complete take-over", reownPrevXattr)
+	}
+}
+
+// A run-as account whose UID lies in the pool's range takes over a
+// directory another pool UID left: the files that are its own already
+// keep their setuid/setgid bits, which the take-over drops from what
+// it takes.
+func TestStaticTakeOverLeavesTheServicesOwnFiles(t *testing.T) {
+	if !inUserNS(t) {
+		return
+	}
+	const left, own = 1000, 1500
+	base, dir, _ := stateTree(t, left)
+	mine := filepath.Join(dir, "mine")
+	mustWrite(t, mine)
+	mustOwn(t, mine, own, own, 0o755)
+	if err := syscall.Chmod(mine, 0o6755); err != nil {
+		t.Fatal(err)
+	}
+	mineDir := filepath.Join(dir, "minedir")
+	if err := os.Mkdir(mineDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mustOwn(t, mineDir, own, own, 0o755)
+	if err := syscall.Chmod(mineDir, 0o2775); err != nil {
+		t.Fatal(err)
+	}
+	d := ServiceDir{Path: dir, Base: base, Mode: 0o755, Kind: "state"}
+	if err := staticStart(d, own, own, nil); err != nil {
+		t.Fatal(err)
+	}
+	if m := fullMode(t, mine); m != 0o6755 {
+		t.Errorf("the service's own file is mode %04o after the take-over; want 6755 kept", m)
+	}
+	if m := fullMode(t, mineDir); m != 0o2775 {
+		t.Errorf("the service's own directory is mode %04o after the take-over; want 2775 kept", m)
+	}
+	if left := ownedBy(t, dir, left); len(left) != 0 {
+		t.Errorf("entries of the other pool UID left: %v", left)
+	}
+	if m := fullMode(t, filepath.Join(dir, "suid")); m&0o6000 != 0 {
+		t.Errorf("a file taken from the other pool UID kept mode %04o", m)
+	}
+}
+
+// Closing a directory sets the mode that marks it before the chown and
+// again after: stopped at the chown, it is already closed, and still
+// its earlier owner's, which every start recognizes. With the chown
+// first it was root's with the mode it had: nothing to go by.
+func TestClosingADirMarksItBeforeTheChown(t *testing.T) {
+	if !inUserNS(t) {
+		return
+	}
+	saved := closeChown
+	defer func() { closeChown = saved }()
+	closeChown = func(int, int, int) error { return syscall.EIO }
+	for _, c := range []struct {
+		why   string
+		owner int
+		close func(d ServiceDir) error
+		mode  uint32
+	}{
+		{"re-own for another dynamic UID", 1500, func(d ServiceDir) error {
+			return ensureServiceDirs([]ServiceDir{d}, 2000, 2000, testPool)
+		}, walkClosedMode},
+		{"take-over without dynamic-user", 1500, func(d ServiceDir) error { return staticStart(d, 3000, 3000, nil) }, walkClosedMode},
+		{"stop, the directory still the UID's", 1500, func(d ServiceDir) error { return LockDynamicServiceDir(d, 1500, 1500) }, 0o700},
+		{"stop, the directory another UID's", 3000, func(d ServiceDir) error { return LockDynamicServiceDir(d, 1500, 1500) }, walkClosedMode},
+	} {
+		base, dir, _ := stateTree(t, c.owner)
+		d := ServiceDir{Path: dir, Base: base, Mode: 0o755, Kind: "state"}
+		if err := c.close(d); err == nil {
+			t.Fatalf("%s: went on although the chown failed", c.why)
+		}
+		if u, _, _ := ownerOf(t, dir); int(u) != c.owner || fullMode(t, dir) != c.mode {
+			t.Errorf("%s: stopped at the chown the directory is UID %d's, mode %04o; want %d's still and %04o already",
+				c.why, u, fullMode(t, dir), c.owner, c.mode)
+		}
+	}
+}
