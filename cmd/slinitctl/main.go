@@ -2067,7 +2067,7 @@ func isEnabledVerdict(dirs []string, from, name string) (word string, rc int, er
 	var lastErr error
 	var searched []string // the directories with no such description
 	for _, d := range dirs {
-		if maskedName(d, name) != "" {
+		if maskedName(dirs, d, name) != "" {
 			return "masked", 1, nil // as systemctl, exit 1
 		}
 		if _, _, err := offlineDesc(d, name); err != nil {
@@ -2256,7 +2256,7 @@ func offlineEnable(svcDir, from, to string) error {
 // anything: the link to make, and the service it is made in, or why
 // there is none.
 func offlineEnableCheck(svcDir, from, to string) (link, fromName string, err error) {
-	if p := maskedName(svcDir, to); p != "" {
+	if p := maskedName([]string{svcDir}, svcDir, to); p != "" {
 		// As systemctl: "Unit file is masked."
 		return "", "", fmt.Errorf("service '%s' is masked (%s); unmask it first", to, p)
 	}

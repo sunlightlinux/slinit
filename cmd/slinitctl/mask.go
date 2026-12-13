@@ -39,15 +39,18 @@ func serviceName(dirs []string, name string) string {
 
 // otherMask is the mask of name written under its other name,
 // name.service, in dir: what `slinitctl mask foo.service` made before
-// it masked foo. "" when there is none.
-func otherMask(dir, name string) string {
+// it masked foo. "" when there is none, and when a real description
+// name.service exists in dirs, the search path: that is a service of
+// its own, and the mask is its mask.
+func otherMask(dirs []string, dir, name string) string {
 	if strings.HasSuffix(name, ".service") {
 		return ""
 	}
-	if p := filepath.Join(dir, name+".service"); config.IsMaskFile(p) {
-		return p
+	p := filepath.Join(dir, name+".service")
+	if !config.IsMaskFile(p) || serviceName(dirs, name+".service") != name {
+		return ""
 	}
-	return ""
+	return p
 }
 
 // cmdMask masks name in dir. A real description there is refused: in
@@ -59,9 +62,10 @@ func cmdMask(dir, name string) error {
 	}
 	// Under the service's own name, where the loader and every other
 	// command look: foo.service is the service foo.
-	name = serviceName(append([]string{dir}, maskSearchDirs...), name)
+	dirs := append([]string{dir}, maskSearchDirs...)
+	name = serviceName(dirs, name)
 	path := filepath.Join(dir, name)
-	if config.IsMaskFile(path) || otherMask(dir, name) != "" {
+	if config.IsMaskFile(path) || otherMask(dirs, dir, name) != "" {
 		info("Service '%s' is already masked.\n", name)
 		return nil
 	}
@@ -84,10 +88,11 @@ func cmdUnmask(dir, name string) error {
 	if err := checkMaskName(name); err != nil {
 		return err
 	}
-	name = serviceName(append([]string{dir}, maskSearchDirs...), name)
+	dirs := append([]string{dir}, maskSearchDirs...)
+	name = serviceName(dirs, name)
 	// The mask, under either name it may have been made.
 	removed := false
-	for _, path := range []string{filepath.Join(dir, name), otherMask(dir, name)} {
+	for _, path := range []string{filepath.Join(dir, name), otherMask(dirs, dir, name)} {
 		if path == "" || !config.IsMaskFile(path) {
 			continue
 		}
@@ -122,7 +127,7 @@ var maskSearchDirs []string
 func maskedIn(name string) string {
 	name = serviceName(maskSearchDirs, name)
 	for _, d := range maskSearchDirs {
-		if p := maskedName(d, name); p != "" {
+		if p := maskedName(maskSearchDirs, d, name); p != "" {
 			return p
 		}
 		for _, n := range []string{name, stripServiceArg(name)} {
@@ -135,11 +140,12 @@ func maskedIn(name string) string {
 }
 
 // maskedName is the mask for name in dir: the instance's own (tp@x), or
-// its template's (tp), as the loader looks the full name up first.
-func maskedName(dir, name string) string {
+// its template's (tp), as the loader looks the full name up first. dirs
+// is the search path dir is one of.
+func maskedName(dirs []string, dir, name string) string {
 	for _, n := range []string{name, stripServiceArg(name)} {
 		// The mask under the other name counts, as for the loader.
-		if p := otherMask(dir, n); p != "" {
+		if p := otherMask(dirs, dir, n); p != "" {
 			return p
 		}
 		p := filepath.Join(dir, n)
@@ -263,7 +269,7 @@ func isDescriptionName(n string) bool {
 // would report an error for every name.
 func unitFileState(dirs []string, n string) string {
 	for _, d := range dirs {
-		if maskedName(d, n) != "" {
+		if maskedName(dirs, d, n) != "" {
 			return "masked"
 		}
 		if _, err := os.Lstat(filepath.Join(d, n)); err != nil {

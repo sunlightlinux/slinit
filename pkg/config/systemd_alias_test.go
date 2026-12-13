@@ -233,3 +233,55 @@ func TestDirLoaderMaskByEitherName(t *testing.T) {
 		t.Error("nat is masked by nothing")
 	}
 }
+
+// A mask of the native service x1.service is that service's, not the
+// service x1's: where a real description x1.service exists in any
+// directory, x1 and x1.service are two services, and the link
+// x1.service -> /dev/null in an earlier directory masked both.
+func TestDirLoaderSuffixMaskOfADistinctService(t *testing.T) {
+	root := t.TempDir()
+	first := filepath.Join(root, "etc")
+	second := filepath.Join(root, "lib")
+	for _, n := range []string{"x1", "x1.service", "x2", "x2.service", "tp", "tp.service"} {
+		writeUnit(t, second, n, "type = process\ncommand = /bin/sleep 60\n")
+	}
+	os.MkdirAll(first, 0o755)
+	mask := func(name string) {
+		t.Helper()
+		if err := os.Symlink(os.DevNull, filepath.Join(first, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mask("x1.service")
+	mask("tp.service")
+
+	set := service.NewServiceSet(&testConsumerLogger{})
+	dl := NewDirLoader(set, []string{first, second})
+	set.SetLoader(dl)
+
+	for _, name := range []string{"x1", "tp", "tp@a"} {
+		if dl.MaskedOnDisk(name) {
+			t.Errorf("MaskedOnDisk(%s) = true: the mask is %s.service's, a service of its own", name, name)
+		}
+		if svc, err := dl.LoadService(name); err != nil || svc.Name() != name {
+			t.Errorf("%s: %v, %v; want it loaded", name, svc, err)
+		}
+	}
+	for _, name := range []string{"x1.service", "tp.service"} {
+		if !dl.MaskedOnDisk(name) {
+			t.Errorf("MaskedOnDisk(%s) = false", name)
+		}
+		if svc, err := dl.LoadService(name); !errors.Is(err, ErrServiceMasked) {
+			t.Errorf("%s: loaded %v, %v; want masked", name, svc, err)
+		}
+	}
+	// Loaded, then the other service is masked.
+	x2, err := dl.LoadService("x2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mask("x2.service")
+	if dl.MaskedOnDisk(x2.Name()) {
+		t.Error("x2, loaded, is masked by the mask of x2.service")
+	}
+}

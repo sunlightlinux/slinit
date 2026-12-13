@@ -367,6 +367,25 @@ func (dl *DirLoader) serviceSuffixTarget(name string) (string, bool) {
 	return base, true
 }
 
+// suffixMask is the mask of the service name made in dir under its
+// other name, the link name.service -> /dev/null, or "" when there is
+// none. Only where name.service is another name of the service: where a
+// real description of that name exists, in any directory, it is a
+// service of its own and the mask is that service's, not name's.
+func (dl *DirLoader) suffixMask(dir, name string) string {
+	if strings.HasSuffix(name, ".service") {
+		return ""
+	}
+	alt := filepath.Join(dir, name) + ".service"
+	if !IsMaskFile(alt) {
+		return ""
+	}
+	if target, ok := dl.serviceSuffixTarget(name + ".service"); !ok || target != name {
+		return ""
+	}
+	return alt
+}
+
 // ServiceSuffixTarget is serviceSuffixTarget, for the control server:
 // a name looked up without loading (find, the read-only socket) is
 // found under the service's own name.
@@ -1965,7 +1984,7 @@ func (dl *DirLoader) findAndParse(name string) (*ServiceDescription, string, err
 			// A mask made under the other name (`slinitctl mask
 			// foo.service`, as systemctl users type it, wrote the link
 			// foo.service) masks foo all the same.
-			if alt := path + ".service"; !strings.HasSuffix(sn, ".service") && IsMaskFile(alt) {
+			if alt := dl.suffixMask(dir, sn); alt != "" {
 				return nil, "", &ServiceLoadError{
 					ServiceName: name,
 					Message:     fmt.Sprintf("service is masked (%s links to /dev/null)", alt),
@@ -3800,7 +3819,7 @@ func (dl *DirLoader) maskedOnDisk(name string) bool {
 		for _, n := range names {
 			p := filepath.Join(dir, n)
 			// The mask under the other name, as in findAndParse.
-			if IsMaskFile(p) || (!strings.HasSuffix(n, ".service") && IsMaskFile(p+".service")) {
+			if IsMaskFile(p) || dl.suffixMask(dir, n) != "" {
 				return true
 			}
 			// What findAndParse would open (a dangling link it skips).

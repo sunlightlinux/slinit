@@ -77,3 +77,65 @@ func TestListUnitFiles(t *testing.T) {
 		t.Errorf("a non-description listed:\n%s", out)
 	}
 }
+
+// Where a real description x1.service exists, x1 and x1.service are two
+// services, and the mask of one is not the other's: is-enabled x1 said
+// masked, and unmask x1 removed the mask of x1.service.
+func TestMaskOfADistinctSuffixService(t *testing.T) {
+	etc, lib := t.TempDir(), t.TempDir()
+	os.WriteFile(filepath.Join(etc, "boot"), []byte("type = internal\nwaits-for.d = boot.d\n"), 0o644)
+	for _, n := range []string{"x1", "x1.service", "x2", "x2.service"} {
+		os.WriteFile(filepath.Join(lib, n), []byte("type = internal\n"), 0o644)
+	}
+	theirs := filepath.Join(etc, "x1.service")
+	if err := os.Symlink(os.DevNull, theirs); err != nil {
+		t.Fatal(err)
+	}
+	old := maskSearchDirs
+	maskSearchDirs = []string{etc, lib}
+	t.Cleanup(func() { maskSearchDirs = old })
+
+	if word, rc, err := isEnabledVerdict(maskSearchDirs, "", "x1"); word != "disabled" || rc != 1 {
+		t.Errorf("is-enabled x1: %q, %d (%v), want disabled, 1", word, rc, err)
+	}
+	if word, rc, _ := isEnabledVerdict(maskSearchDirs, "", "x1.service"); word != "masked" || rc != 1 {
+		t.Errorf("is-enabled x1.service: %q, %d, want masked, 1", word, rc)
+	}
+	if p := maskedIn("x1"); p != "" {
+		t.Errorf("maskedIn(x1) = %s, the mask of another service", p)
+	}
+	if p := maskedIn("x1.service"); p != theirs {
+		t.Errorf("maskedIn(x1.service) = %q, want %s", p, theirs)
+	}
+	if err := cmdUnmask(etc, "x1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(theirs); err != nil {
+		t.Errorf("unmask x1 removed the mask of x1.service: %v", err)
+	}
+	// And x1 can be masked beside it, under its own name.
+	if err := cmdMask(etc, "x1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(filepath.Join(etc, "x1")); err != nil {
+		t.Errorf("mask x1 made no link x1 (taken for masked already?): %v", err)
+	}
+	if err := cmdUnmask(etc, "x1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(theirs); err != nil {
+		t.Errorf("unmask x1 removed the mask of x1.service: %v", err)
+	}
+	if err := cmdUnmask(etc, "x1.service"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(theirs); err == nil {
+		t.Error("unmask x1.service left its mask")
+	}
+	// No such second service: the link NAME.service is NAME's mask.
+	os.WriteFile(filepath.Join(lib, "x3"), []byte("type = internal\n"), 0o644)
+	os.Symlink(os.DevNull, filepath.Join(etc, "x3.service"))
+	if word, _, _ := isEnabledVerdict(maskSearchDirs, "", "x3"); word != "masked" {
+		t.Errorf("is-enabled x3, masked as x3.service: %q", word)
+	}
+}
