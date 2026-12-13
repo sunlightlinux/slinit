@@ -439,6 +439,14 @@ in full under Security or Fixed):
 
 ### Fixed
 
+- **slinit-seedrng could leave no seed for the next boot, or a short
+  one marked creditable.** The new seed's directory entry was not
+  synced, while the removal of the seed just used was: a power cut
+  right after `slinit-seedrng` ran could keep the removal and lose the
+  new file. And a write that stored only part of the seed (a full file
+  system) went unnoticed, the partial file renamed to `seed.credit`.
+  The seed is now written in full or reported as failed, and the
+  directory is synced after it is in place.
 - **`slinit-mountinfo --netdev`/`--nonetdev` took any option containing
   the text `_netdev` for the option,** `x-foo_netdevice` or a
   `comment=` value included. The option is matched whole.
