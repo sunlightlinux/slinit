@@ -780,14 +780,20 @@ in full under Security or Fixed):
   while the hardware watchdog went on being fed: with a console that
   takes no more (a serial line with flow control and nobody
   listening) nothing was killed and nothing rebooted, for ever. Console
-  writes on that path are now non-blocking and given three seconds a
-  message, after which the console gets no more; a deadline of fifteen
-  seconds a step (armed again at each progress check of the sync, which
-  keeps its own bound) ends in the sweep and the reboot call whatever
-  the path is doing; and the watchdog's feeder stops on entry, the path
-  feeding the device itself at each step, so that a hang the deadline
-  cannot end is ended by the hardware. With `slinit.crash-shell` the
-  deadline is suspended and the watchdog fed while the shell runs.
+  writes on that path are now non-blocking and bounded: the line that
+  says what happened goes first and by itself, with one second like
+  every later line, the stack after it has three, and what does not
+  fit in its time is dropped without giving up on the lines that
+  follow. A deadline of fifteen seconds a step (armed again at each
+  progress check of the sync, which keeps its own bound) ends in the
+  sweep and the reboot call whatever the path is doing. The watchdog's
+  feeder stops on entry and the device is fed four times a second for
+  as long as that deadline has not passed, whatever
+  `--watchdog-timeout` is, and no longer: a hang the deadline cannot
+  end is ended by the hardware. With `slinit.crash-shell` the deadline
+  is suspended and the watchdog fed by the clock once the shell runs;
+  getting it started, the open of the console included, is under the
+  deadline like any other step.
 - **A crash of slinit during a poweroff or a halt rebooted the
   machine.** The crash path always ended in a reboot, also when the
   panic came while the services of a `poweroff` or `halt` were being

@@ -274,7 +274,7 @@ SLINIT_PANIC_AT=service-timer exec "`+bin+`" -d "$D/sd" -p "$D/sock" --syslog-so
 	}
 	start := time.Now()
 	// The panic comes up to 4s from now; the crash path then gives the
-	// console 3s and, at worst, a step 15s.
+	// console 1s a line and 3s for the stack and, at worst, a step 15s.
 	if !r.wait(40 * time.Second) {
 		log, _ := os.ReadFile(filepath.Join(dir, "log"))
 		t.Fatalf("PID 1 still up 40s after its console filled (%d bytes): the crash path is stuck\nlog:\n%s", filled, log)

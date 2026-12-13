@@ -957,11 +957,13 @@ stack of the goroutine that panicked go to */dev/console*, the crash
 shell is offered when **slinit.crash-shell** is on the kernel command
 line, every process is killed, the file systems are synced for as long
 as the sync makes progress, and the machine reboots. The path cannot
-be held up: its console writes do not block (a console that takes
-nothing for three seconds gets no more), each step has fifteen seconds
-before the reboot is forced, and the hardware watchdog is fed by the
-path as it advances, not by the clock, so a hang resets the machine;
-only the crash shell is waited for. In a container
+be held up: its console writes do not block (the line that says what
+happened is written first and has a second, as each later line has;
+the stack has three, and on a console too slow for it is cut short),
+each step has fifteen seconds before the reboot is forced, and the
+hardware watchdog is fed only for as long as that time has not run
+out, so a hang resets the machine; only the crash shell, once it has
+started, is waited for. In a container
 the message and the stack go to standard error and slinit exits with
 status 111, the catch-all logger having been stopped first so that the
 message is not lost in it. Before this applied to the main goroutine

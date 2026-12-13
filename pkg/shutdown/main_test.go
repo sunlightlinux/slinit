@@ -74,6 +74,10 @@ func isolateFromHost() {
 	// The hardware watchdog's feeder.
 	watchdogSuspend, watchdogResume, watchdogFeed = func() {}, func() {}, func() {}
 	watchdogDisarm = func() {}
+	// No crash shell, whatever this machine's command line says, and
+	// never the real one: it is started on /dev/console.
+	crashShellWanted = func() bool { return false }
+	startCrashShell = func() func() { return nil }
 
 	// Mounts and swap, and the tables they are read from.
 	unmountFunc = func(string, int) error { return syscall.EPERM }
@@ -116,6 +120,5 @@ func resetCrashState() {
 	crashLatch.Store(false)
 	endCrashDeadline()
 	curCrashDeadline.Store(nil)
-	consoleDead.Store(false)
 	shutdownNoted.Store(0)
 }
