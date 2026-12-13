@@ -24,6 +24,17 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+### Changed
+
+- **A filesystem left writable at shutdown is a warning.** When the
+  final remount of `/` read-only failed, or a mount could be neither
+  unmounted, detached nor remounted read-only, slinit said so at debug
+  level only, so a default boot gave no hint of why the next one
+  replayed a journal. Both are warnings now. They come after the
+  journal has been closed, so they are on the console; a boot with
+  `splash` or `slinit.quiet`, whose console shows errors only, does not
+  show them.
+
 ## [4.17.2] — 2026-12-13
 
 **`quiet splash` no longer empties the journal of slinit's messages.**

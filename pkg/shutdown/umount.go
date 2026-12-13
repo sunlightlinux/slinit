@@ -158,7 +158,10 @@ func unmountAll(logger *logging.Logger) {
 	// Final step: remount / read-only so a dirty shutdown doesn't force
 	// fsck on next boot.
 	if err := mountFunc("", "/", "", unix.MS_REMOUNT|unix.MS_RDONLY, ""); err != nil {
-		logger.Debug("remount / ro: %v", err)
+		// A warning, not a debug line: nothing else says the root
+		// filesystem goes down writable, and its journal replay or
+		// fsck at the next boot is then the only trace.
+		logger.Warn("Remounting / read-only failed: %v (the root filesystem is left writable)", err)
 	} else {
 		logger.Debug("Root filesystem remounted read-only")
 	}
@@ -237,7 +240,7 @@ func unmountOne(e mountEntry, logger *logging.Logger) {
 	// Last resort: remount read-only so pending writes are flushed and
 	// the filesystem is safe to abandon.
 	if err := mountFunc("", e.target, "", unix.MS_REMOUNT|unix.MS_RDONLY, ""); err != nil {
-		logger.Debug("Failed to clean up %s: %v", e.target, err)
+		logger.Warn("Could not unmount %s, and remounting it read-only failed: %v (left mounted writable)", e.target, err)
 	} else {
 		logger.Debug("Remounted %s read-only", e.target)
 	}
