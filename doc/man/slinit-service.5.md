@@ -576,9 +576,18 @@ what tells you the oldest slinit your configuration will run on. See
     in it keep their owners, whichever UID that is, and the rest of
     the tree is re-owned around it. It is recognized by its device and
     inode as that service's start opened it, not by its path, so
-    moving it inside the tree does not bring it into the re-own. Once
-    that service has stopped it is walked like any other directory of
-    the tree. The same holds at stop: a directory is not closed while
+    moving it inside the tree does not bring it into the re-own.
+    A closed directory inside the tree (a stopped dynamic-user
+    service's own, *root*'s with a group in the pool's range and no
+    access for group and other; or one closed for a re-own that did
+    not end, *root*:*root* mode 1700) is not entered either, by a
+    re-own or by a take-over: it stays closed, with everything in it,
+    until the start of the service that names it, which takes it over
+    whole. Nobody but root reaches what is in it meanwhile, whichever
+    service holds the UID it was closed for by then. The start logs
+    one line for each such directory (the first 8, then their count),
+    and one line with the number of other services' directories it
+    left. The same holds at stop: a directory is not closed while
     another service that is not stopped names it or one inside it.
 
     The **configuration-directory** is the administrator's and the
@@ -660,11 +669,16 @@ what tells you the oldest slinit your configuration will run on. See
     own. A re-own leaves a
     running service's directory inside the tree alone as a whole:
     files an earlier UID of the outer service left in that directory
-    stay that UID's until a re-own of the outer tree made while the
-    inner service is stopped; and a service whose start has not
+    stay that UID's until the inner service's own start re-owns its
+    directory, or a re-own of the outer tree finds the inner service
+    stopped and its directory not closed; and a service whose start has not
     reached its directories yet (it is still waiting for a dependency)
-    is not known by them, so a re-own made meanwhile walks them, and
-    its own start takes them back. Do not give one service a directory
+    is not known by them: a re-own made meanwhile walks its directory
+    unless that is closed, and its own start takes the directory back
+    (what the other service's user owns in it by then only when that
+    user is not root). A closed directory inside a tree that no
+    service names any more stays closed for good: open or remove it
+    by hand. Do not give one service a directory
     inside another's unless they are meant to share it.
 
     Use for short-lived workers, sandboxed scripts, and anything

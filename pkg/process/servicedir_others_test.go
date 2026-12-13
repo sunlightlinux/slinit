@@ -1,8 +1,10 @@
 package process
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 )
@@ -158,5 +160,116 @@ exit 0`)
 	}
 	if u, _, _ := ownerOf(t, sub); u != newUID || fullMode(t, sub) != 0o755 {
 		t.Errorf("the holder's directory ended UID %d's, mode %04o; want %d's, 0755", u, fullMode(t, sub), newUID)
+	}
+}
+
+// A walk does not enter a closed directory inside the tree. The inner
+// service's app/data was closed at its stop with the marker (root's,
+// GID 1000, 0700): the re-own of app for another UID took the files in
+// it and left the marker, so the inner service's next start under the
+// same UID, which the pool prefers, trusted the marker, walked nothing
+// and could not read its own files. The same for a take-over of app
+// by a start that is not dynamic-user, and for a directory closed for
+// a walk that did not end. Each is left whole to the start of the
+// service that names it, and the start says which it left.
+func TestReownDoesNotEnterAClosedDirInsideTheTree(t *testing.T) {
+	if !inUserNS(t) {
+		return
+	}
+	const inner, outerOld, outerNew, static = 1000, 1500, 2000, 3000
+	for _, c := range []struct {
+		why   string
+		start func(d ServiceDir, info func(string)) error
+		owner uint32
+	}{
+		{"dynamic-user re-own", func(d ServiceDir, info func(string)) error {
+			return ensureServiceDirsWith([]ServiceDir{d}, serviceDirSetup{uid: outerNew, gid: outerNew, pool: testPool, info: info})
+		}, outerNew},
+		{"take-over without dynamic-user", func(d ServiceDir, info func(string)) error {
+			return ensureServiceDirsWith([]ServiceDir{d}, serviceDirSetup{uid: static, gid: static, leftPool: testPool, info: info})
+		}, static},
+	} {
+		base, app, _ := stateTree(t, outerOld)
+		reachable(t, app)
+		// The inner service ran as 1000 in app/data and stopped.
+		data := ServiceDir{Path: filepath.Join(app, "data"), Base: base, Mode: 0o755, Kind: "state"}
+		if err := ensureServiceDirs([]ServiceDir{data}, inner, inner, testPool); err != nil {
+			t.Fatal(err)
+		}
+		f := filepath.Join(data.Path, "f")
+		if err := asUID(inner, "sh", "-c", "echo mine > "+f+" && chmod 600 "+f); err != nil {
+			t.Skipf("UID %d cannot reach its directory here: %v", inner, err)
+		}
+		if err := LockDynamicServiceDir(data, inner, inner); err != nil {
+			t.Fatal(err)
+		}
+		// A directory whose walk did not end, with a pool UID's file.
+		half := filepath.Join(app, "sub", "half")
+		if err := os.Mkdir(half, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		mustWrite(t, filepath.Join(half, "g"))
+		mustOwn(t, filepath.Join(half, "g"), inner, inner, 0o600)
+		mustOwn(t, half, 0, 0, 0o700)
+		if err := syscall.Chmod(half, walkClosedMode); err != nil {
+			t.Fatal(err)
+		}
+
+		var said []string
+		d := ServiceDir{Path: app, Base: base, Mode: 0o755, Kind: "state"}
+		if err := c.start(d, func(m string) { said = append(said, m) }); err != nil {
+			t.Fatalf("%s: %v", c.why, err)
+		}
+		if u, g, _ := ownerOf(t, data.Path); u != 0 || g != inner || fullMode(t, data.Path) != 0o700 {
+			t.Errorf("%s: the closed directory is %d:%d %04o; want 0:%d 0700, as its stop left it", c.why, u, g, fullMode(t, data.Path), inner)
+		}
+		if u, _, _ := ownerOf(t, f); u != inner {
+			t.Errorf("%s: a file in the stopped service's closed directory passed to UID %d", c.why, u)
+		}
+		if u, _, _ := ownerOf(t, filepath.Join(half, "g")); u != inner || fullMode(t, half) != walkClosedMode {
+			t.Errorf("%s: a directory closed for a walk was entered (file UID %d's, mode %04o)", c.why, u, fullMode(t, half))
+		}
+		for _, p := range []string{"", "secret", "sub", "sub/deeper/secret"} {
+			if u, _, _ := ownerOf(t, filepath.Join(app, p)); u != c.owner {
+				t.Errorf("%s: %s is UID %d's; want %d's", c.why, filepath.Join(app, p), u, c.owner)
+			}
+		}
+		if len(said) != 2 {
+			t.Errorf("%s: %d lines about what was left; want one for each closed directory: %q", c.why, len(said), said)
+		}
+		// The inner service starts again under the UID it had: the
+		// marker holds, and the files are its own.
+		if err := ensureServiceDirs([]ServiceDir{data}, inner, inner, testPool); err != nil {
+			t.Fatal(err)
+		}
+		if err := asUID(inner, "sh", "-c", "cat "+f+" >/dev/null && echo more >> "+f); err != nil {
+			t.Errorf("%s: the inner service, started again as UID %d, cannot use its own file: %v", c.why, inner, err)
+		}
+	}
+}
+
+// What a walk says about closed directories is bounded: the first
+// maxWalkNotes by name, then one line with the count of the rest.
+func TestReownClosedDirNotesAreBounded(t *testing.T) {
+	if !inUserNS(t) {
+		return
+	}
+	base, app, _ := stateTree(t, 1500)
+	for i := 0; i < maxWalkNotes+5; i++ {
+		c := filepath.Join(app, fmt.Sprintf("closed%02d", i))
+		if err := os.Mkdir(c, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		mustOwn(t, c, 0, 1000, 0o700)
+	}
+	var said []string
+	d := ServiceDir{Path: app, Base: base, Mode: 0o755, Kind: "state"}
+	err := ensureServiceDirsWith([]ServiceDir{d}, serviceDirSetup{uid: 2000, gid: 2000, pool: testPool,
+		info: func(m string) { said = append(said, m) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(said) != maxWalkNotes+1 || !strings.Contains(said[len(said)-1], "5 more closed directories") {
+		t.Errorf("%d lines, the last %q; want %d and one counting 5 more", len(said), said[len(said)-1], maxWalkNotes)
 	}
 }

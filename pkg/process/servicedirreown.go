@@ -64,7 +64,7 @@ var reownPrevXattr = "trusted.slinit.reown-prev"
 // does, so an interrupted walk resumes from the same owner; that owner
 // is an account the administrator gave the directory, not a recycled
 // UID.
-func reownServiceDir(fd int, path string, st *unix.Stat_t, uid, gid uint32, pool UIDRange, skip map[DirID]struct{}) error {
+func reownServiceDir(fd int, path string, st *unix.Stat_t, uid, gid uint32, pool UIDRange, skip map[DirID]struct{}, notes *walkNotes) error {
 	prev := st.Uid
 	if prev == 0 {
 		buf := make([]byte, 16)
@@ -86,7 +86,7 @@ func reownServiceDir(fd int, path string, st *unix.Stat_t, uid, gid uint32, pool
 			return err
 		}
 	}
-	if err := reownTree(fd, path, prev, uid, gid, pool, skip); err != nil {
+	if err := reownTree(fd, path, prev, uid, gid, pool, skip, notes); err != nil {
 		return err
 	}
 	if err := unix.Fremovexattr(fd, reownPrevXattr); err != nil && err != unix.ENODATA &&
@@ -164,7 +164,7 @@ func leftByDynamic(st *unix.Stat_t, uid, gid uint32, pool UIDRange) bool {
 // its mode and owner last. A walk that fails fails the start, the
 // directory stays closed and marked, and the next start, of either
 // kind, walks again.
-func reownStaticServiceDir(fd int, path string, uid, gid uint32, pool UIDRange, skip map[DirID]struct{}) error {
+func reownStaticServiceDir(fd int, path string, uid, gid uint32, pool UIDRange, skip map[DirID]struct{}, notes *walkNotes) error {
 	// Before it is closed, as in restoreConfigDir.
 	dfd, err := unix.Openat(fd, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 	if err != nil {
@@ -183,7 +183,7 @@ func reownStaticServiceDir(fd int, path string, uid, gid uint32, pool UIDRange, 
 	if err := dropACLs(func(n string) error { return unix.Fremovexattr(fd, n) }, path); err != nil {
 		return err
 	}
-	w := reownWalk{uid: uid, gid: gid, pool: pool, restore: true, skip: skip}
+	w := reownWalk{uid: uid, gid: gid, pool: pool, restore: true, skip: skip, notes: notes}
 	walking = true // dir closes dfd
 	if err := w.dir(dfd, path, nil, 0); err != nil {
 		return err
@@ -231,12 +231,12 @@ const reownBatch = 4096
 // process still running as the old UID cannot redirect the walk out of
 // the tree. Mount points inside the tree are crossed, as systemd does:
 // only root mounts there, and a read-only one fails the start.
-func reownTree(fd int, path string, prev, uid, gid uint32, pool UIDRange, skip map[DirID]struct{}) error {
+func reownTree(fd int, path string, prev, uid, gid uint32, pool UIDRange, skip map[DirID]struct{}, notes *walkNotes) error {
 	dfd, err := unix.Openat(fd, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return fmt.Errorf("%s: %w", path, err)
 	}
-	w := reownWalk{prev: prev, uid: uid, gid: gid, pool: pool, skip: skip}
+	w := reownWalk{prev: prev, uid: uid, gid: gid, pool: pool, skip: skip, notes: notes}
 	if err := w.dir(dfd, path, nil, 0); err != nil {
 		return err
 	}
@@ -255,6 +255,36 @@ type reownWalk struct {
 	// skip: directories the walk does not enter and does not take,
 	// those other running services name (ExecParams.OtherServiceDirs).
 	skip map[DirID]struct{}
+	// notes, when set, is told what the walk left alone.
+	notes *walkNotes
+}
+
+// maxWalkNotes bounds how many directories a walk names in what it
+// reports: a tree may hold any number of them.
+const maxWalkNotes = 8
+
+// walkNotes is what a walk left alone, for the start to log.
+type walkNotes struct {
+	// closed are the closed directories it did not enter, the first
+	// maxWalkNotes of them by path; closedMore counts the rest.
+	closed     []string
+	closedMore int
+	// others counts other running services' directories not entered.
+	others int
+}
+
+// closedDir reports whether st is a directory closed by slinit: at a
+// dynamic-user service's stop (root's, a pool GID as the marker, no
+// access for group and other) or for a walk (root:root,
+// walkClosedMode).
+func (w *reownWalk) closedDir(st *unix.Stat_t) bool {
+	if st.Uid != 0 {
+		return false
+	}
+	if st.Gid == 0 {
+		return st.Mode&0o7777 == walkClosedMode
+	}
+	return w.pool.has(st.Gid) && st.Mode&0o077 == 0
 }
 
 // takes reports whether an entry owned by owner is the service's to
@@ -375,6 +405,31 @@ func (w *reownWalk) entry(dirfd int, name, path string, depth int) error {
 		// rename inside the tree does not bring it into the walk.
 		if _, other := w.skip[dirIDOf(&st)]; other {
 			unix.Close(pfd)
+			if w.notes != nil {
+				w.notes.others++
+			}
+			return nil
+		}
+		// A closed directory inside the tree is not this walk's: a
+		// stopped dynamic-user service's own directory, whose marker
+		// says its contents are that service's UID's, or one whose
+		// walk did not end. Taking entries in it while leaving the
+		// marker on it had that service start again under the same
+		// UID, trust the marker, skip its walk and run on files
+		// another UID owned by then. The start of the service that
+		// names it deals with it, and takes it over whole. Leaving it
+		// is safe whoever holds the UID it was closed for by now:
+		// closed means nobody but root gets in, so what a pool UID
+		// owns in there is out of that UID's reach until then.
+		if w.closedDir(&st) {
+			unix.Close(pfd)
+			if n := w.notes; n != nil {
+				if len(n.closed) < maxWalkNotes {
+					n.closed = append(n.closed, path)
+				} else {
+					n.closedMore++
+				}
+			}
 			return nil
 		}
 		if depth > maxReownDepth {

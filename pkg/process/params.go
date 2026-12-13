@@ -111,6 +111,10 @@ type ExecParams struct {
 	// missing), so they reach the service's log; nil prints them on
 	// slinit's stderr, which a --log-file instance does not keep.
 	Warn func(msg string)
+	// Info, when set, receives what the start did that needs no
+	// attention but explains what an operator may find: a directory
+	// inside a service directory that a re-own left alone.
+	Info func(msg string)
 
 	// RunAsUID/RunAsGID specify credentials to run as (0 means no change).
 	RunAsUID uint32

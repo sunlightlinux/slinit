@@ -1068,6 +1068,27 @@ type serviceDirSetup struct {
 	// opened, when set, is told what each directory is.
 	opened func(path string, id DirID)
 	warn   func(string)
+	// info, when set, is told what a walk left alone.
+	info func(string)
+}
+
+// tell reports what the walk of the directory at path left alone.
+func (s *serviceDirSetup) tell(path string, n *walkNotes) {
+	if s.info == nil {
+		return
+	}
+	for _, c := range n.closed {
+		s.info(fmt.Sprintf("service directory %s: %s inside it is closed (a stopped dynamic-user service's, "+
+			"or one whose re-own did not end) and was not entered: the start of the service that names it takes it over",
+			path, strconv.Quote(c)))
+	}
+	if n.closedMore > 0 {
+		s.info(fmt.Sprintf("service directory %s: %d more closed directories inside it were not entered", path, n.closedMore))
+	}
+	if n.others > 0 {
+		s.info(fmt.Sprintf("service directory %s: %d directories of other running services inside it were left as they are",
+			path, n.others))
+	}
 }
 
 // EnsureServiceDirs prepares the directories of params for a start
@@ -1076,7 +1097,7 @@ func EnsureServiceDirs(params ExecParams) error {
 	if len(params.ServiceDirs) == 0 {
 		return nil
 	}
-	s := serviceDirSetup{uid: params.RunAsUID, gid: params.RunAsGID, opened: params.ServiceDirOpened, warn: params.Warn}
+	s := serviceDirSetup{uid: params.RunAsUID, gid: params.RunAsGID, opened: params.ServiceDirOpened, warn: params.Warn, info: params.Info}
 	if r := (UIDRange{Min: params.DynamicUIDMin, Max: params.DynamicUIDMax}); params.DynamicUser {
 		s.pool = &r
 	} else if r.Max != 0 {
@@ -1126,7 +1147,9 @@ func ensureServiceDirsWith(dirs []ServiceDir, s serviceDirSetup) error {
 			// chgrp its directory, and that alone must not force a
 			// walk at every start.
 			if err == nil && st.Uid != uid && !lockedForGID(&st, gid) {
-				err = reownServiceDir(fd, d.Path, &st, uid, gid, *pool, s.others)
+				var notes walkNotes
+				err = reownServiceDir(fd, d.Path, &st, uid, gid, *pool, s.others, &notes)
+				s.tell(d.Path, &notes)
 			}
 			if err != nil {
 				unix.Close(fd)
@@ -1154,7 +1177,10 @@ func ensureServiceDirsWith(dirs []ServiceDir, s serviceDirSetup) error {
 				left = !shared
 			}
 			if left {
-				if err := reownStaticServiceDir(fd, d.Path, uid, gid, *s.leftPool, s.others); err != nil {
+				var notes walkNotes
+				err := reownStaticServiceDir(fd, d.Path, uid, gid, *s.leftPool, s.others, &notes)
+				s.tell(d.Path, &notes)
+				if err != nil {
 					unix.Close(fd)
 					return fmt.Errorf("service directory %s: taking over what a dynamic-user service left: %w", d.Path, err)
 				}

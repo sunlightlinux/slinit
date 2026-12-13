@@ -88,8 +88,8 @@ func stalePoolUID(t *testing.T, set *ServiceSet) uint32 {
 // files of a running service changed owner under it. The walk now
 // leaves such a directory alone, and knows it by what it is, so a
 // rename inside the tree does not bring it back into the walk. Once
-// that service has stopped the directory is like any other in the
-// tree.
+// that service has stopped its directory is closed, and a closed
+// directory is not entered either: its service's next start takes it.
 func TestDynamicStartLeavesARunningServicesNestedDir(t *testing.T) {
 	if !inRootUserNS(t) {
 		return
@@ -143,19 +143,30 @@ func TestDynamicStartLeavesARunningServicesNestedDir(t *testing.T) {
 			continue
 		}
 
-		// inner stopped: its directory is closed and nobody's own any
-		// more. The next re-own of app takes what a pool UID owns in
-		// it, as in any other directory of the tree.
+		// inner stopped: its directory is closed, with the marker that
+		// says its contents are inner's UID's. A re-own of app does not
+		// go in: taking the files and leaving the marker had inner's
+		// next start, under the same UID, skip its walk and run on
+		// files outer owned.
 		set.StopService(inner)
 		set.StopService(outer)
 		if err := os.Chown(app.Path, int(stale), int(stale)); err != nil {
 			t.Fatal(err)
 		}
 		set.StartService(outer)
-		outerUID = startDirsAs(t, set, outer, 0)
-		if u := uidOf(t, filepath.Join(data.Path, "f")); u != outerUID {
-			t.Errorf("%s is UID %d's after a re-own with 'inner' stopped; want outer's, %d",
-				filepath.Join(data.Path, "f"), u, outerUID)
+		startDirsAs(t, set, outer, 0)
+		if u := uidOf(t, filepath.Join(data.Path, "f")); u != innerUID {
+			t.Errorf("%s in the stopped service's closed directory is UID %d's after a re-own of the tree around it; want %d's still",
+				filepath.Join(data.Path, "f"), u, innerUID)
+		}
+		set.StartService(inner)
+		if got := startDirsAs(t, set, inner, 0); got != innerUID {
+			t.Fatalf("fixture: inner restarted as %d; want %d", got, innerUID)
+		}
+		for _, p := range []string{data.Path, filepath.Join(data.Path, "f"), filepath.Join(data.Path, "sub", "g")} {
+			if u := uidOf(t, p); u != innerUID {
+				t.Errorf("%s is UID %d's after inner started again as %d", p, u, innerUID)
+			}
 		}
 	}
 }
