@@ -631,3 +631,63 @@ done`, false) {
 		})
 	}
 }
+
+// In a child (the test binary again): be the runner, with the arguments
+// in SLINIT_TEST_RUNNER_ARGS (separated by 0x1f).
+func TestRunnerHelper(t *testing.T) {
+	args := os.Getenv("SLINIT_TEST_RUNNER_ARGS")
+	if args == "" {
+		t.Skip("helper")
+	}
+	os.Args = append([]string{"slinit-runner"}, strings.Split(args, "\x1f")...)
+	if err := run(); err != nil {
+		os.Stderr.WriteString("slinit-runner: " + err.Error() + "\n")
+		os.Exit(2)
+	}
+	os.Exit(0)
+}
+
+// runRunner runs the runner's whole run() in a child with args, in the
+// caller's working directory and mount namespace.
+func runRunner(t *testing.T, args ...string) (string, error) {
+	t.Helper()
+	cmd := exec.Command(os.Args[0], "-test.run=^TestRunnerHelper$")
+	cmd.Env = append(os.Environ(), "SLINIT_TEST_RUNNER_ARGS="+strings.Join(args, "\x1f"))
+	out, err := cmd.CombinedOutput()
+	return string(out), err
+}
+
+// A service without working-dir inherits slinit's working directory (a
+// container's WORKDIR, when slinit is its PID 1). The sandbox mounts over
+// paths, and a working directory held from before them still named the
+// directory underneath: relative paths wrote into a read-only-paths tree
+// and read a directory that inaccessible-paths or protect-home had
+// hidden.
+func TestSandboxAppliesToInheritedWorkingDir(t *testing.T) {
+	if !inMountNS(t, `mount -t tmpfs tmpfs "$BASE"
+mkdir "$BASE/ro" "$BASE/hidden"
+echo secret > "$BASE/hidden/secret"`, false) {
+		return
+	}
+	base := os.Getenv("BASE")
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("no sh")
+	}
+
+	if err := os.Chdir(base + "/ro"); err != nil {
+		t.Fatal(err)
+	}
+	out, _ := runRunner(t, "--read-only-path="+base+"/ro", "--", sh, "-c", ": > ./written")
+	if _, err := os.Stat(base + "/ro/written"); err == nil {
+		t.Errorf("a relative path wrote into read-only-paths through the inherited working directory\n%s", out)
+	}
+
+	if err := os.Chdir(base + "/hidden"); err != nil {
+		t.Fatal(err)
+	}
+	out, _ = runRunner(t, "--inaccessible-path="+base+"/hidden", "--", sh, "-c", "cat ./secret")
+	if strings.Contains(out, "secret") && !strings.Contains(out, "No such file") {
+		t.Errorf("a relative path read below inaccessible-paths through the inherited working directory: %q", out)
+	}
+}

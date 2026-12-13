@@ -226,6 +226,18 @@ in full under Security or Fixed):
   bound onto itself; its mounts are made read-only in place.
   `protect-system = yes` and `full`, and a `read-only-paths` entry other
   than `/`, were not affected.
+- **The filesystem sandbox applies to an inherited working directory
+  too.** A service without `working-dir` starts in the directory slinit
+  runs in, which under a container's PID 1 is the image's `WORKDIR`. The
+  runner entered it before the sandbox mounted over paths, and a working
+  directory names a directory in one mount: with `read-only-paths`,
+  `protect-system` or `protect-home = read-only` on that directory or
+  above it, relative paths still wrote there, and with
+  `inaccessible-paths`, `protect-home = yes` or `private-tmp` they still
+  read what the mount had hidden. The runner now enters the directory
+  again by its path once the mounts are made, and `/` when the path
+  leads nowhere any more. A service with `working-dir` set was not
+  affected, nor one started by a slinit whose own directory is `/`.
 - **Any local user could label its entries with any journal
   namespace.** slinit-journald took a sender's `namespace` as sent on
   its world-writable events socket, so `slinit-journalctl --namespace=NS`

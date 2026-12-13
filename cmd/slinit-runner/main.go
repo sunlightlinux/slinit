@@ -462,6 +462,15 @@ func run() error {
 		return err
 	}
 
+	// Without --chdir the service keeps the working directory slinit had,
+	// and that was entered before the mounts above: see reenterWorkingDir.
+	if *chdirDir == "" && *chrootDir == "" &&
+		(spec.active() || *pkTun || *pCG || *pkLog || *pkMod || *pHost) {
+		if err := reenterWorkingDir(); err != nil {
+			return err
+		}
+	}
+
 	// Developer debug stop: all runner setup is done, so freeze here
 	// with SIGSTOP. The operator attaches a debugger to this PID and
 	// resumes it with SIGCONT, after which the profile transition and
