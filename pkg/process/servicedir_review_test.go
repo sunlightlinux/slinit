@@ -500,3 +500,59 @@ func TestOtherServiceDirsAreAskedForOnlyWhenADirectoryIsWalked(t *testing.T) {
 		t.Errorf("a start that re-owns two directories asked for the other services' %d times; want 1", asked)
 	}
 }
+
+// A directory that cannot be changed at all (a read-only file system)
+// fails the start before anything in it is the UID's. The caller was
+// told "given" all the same, before the first change was tried, and
+// kept the UID reserved for a service that never ran and a directory
+// it owns nothing in. It is told once the directory is closed for the
+// walk, the first change there is; a walk that fails later has told it.
+func TestDirectoryThatCannotBeChangedIsNotGiven(t *testing.T) {
+	if !inUserNS(t) {
+		return
+	}
+	base := t.TempDir()
+	if err := os.Chmod(base, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := unix.Mount("tmpfs", base, "tmpfs", 0, ""); err != nil {
+		t.Skipf("tmpfs: %v", err)
+	}
+	defer unix.Unmount(base, unix.MNT_DETACH)
+	d := ServiceDir{Path: filepath.Join(base, "x"), Base: base, Mode: 0o755, Kind: "state"}
+	if err := os.Mkdir(d.Path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// A stale UID of the pool owns it: the start has to walk.
+	if err := os.Chown(d.Path, 1500, 1500); err != nil {
+		t.Fatal(err)
+	}
+	var given []string
+	setup := serviceDirSetup{uid: 1000, gid: 1000, pool: testPool,
+		given: func(d ServiceDir) { given = append(given, d.Path) }}
+
+	if err := unix.Mount("", base, "", unix.MS_REMOUNT|unix.MS_RDONLY, ""); err != nil {
+		t.Skipf("remount read-only: %v", err)
+	}
+	if err := ensureServiceDirsWith([]ServiceDir{d}, setup); err == nil {
+		t.Fatal("a start on a read-only directory of another UID succeeded")
+	}
+	if got := lstatOf(t, d.Path); got != "1500:1500 0755" {
+		t.Fatalf("fixture: the read-only directory changed: %s", got)
+	}
+	if len(given) != 0 {
+		t.Errorf("the caller was told %v is the UID's; nothing of it changed", given)
+	}
+
+	// Writable again: told, and before the walk can fail.
+	if err := unix.Mount("", base, "", unix.MS_REMOUNT, ""); err != nil {
+		t.Fatal(err)
+	}
+	walkObstacle(t, d.Path, 1500)
+	if err := ensureServiceDirsWith([]ServiceDir{d}, setup); err == nil {
+		t.Fatal("fixture: the walk was not interrupted")
+	}
+	if len(given) != 1 {
+		t.Errorf("a walk that began and failed told the caller %v; want the directory", given)
+	}
+}
