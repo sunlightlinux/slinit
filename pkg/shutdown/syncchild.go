@@ -1,0 +1,95 @@
+package shutdown
+
+import (
+	"os"
+	"os/exec"
+	"syscall"
+	"time"
+
+	"github.com/sunlightlinux/slinit/pkg/logging"
+	"github.com/sunlightlinux/slinit/pkg/process"
+)
+
+// A sync that hangs (a dead NFS or iSCSI server) cannot be abandoned by
+// leaving it on a thread when what follows is execve: the kernel ends
+// every other thread of the process before the new image starts, and a
+// thread in an uninterruptible wait inside sync(2) does not end, so the
+// execve waits with it, for ever. reboot(2) waits for no thread, which is
+// why Execute and the crash path can leave their sync behind on one
+// (syncUntilStalled). Where slinit goes on to exec — the soft reboot —
+// or goes on living — a boot failure, which can lead to a soft reboot
+// later — the sync runs in a child process, as systemd's shutdown runs
+// it (sync_with_progress): a child that hangs is killed if it can be and
+// left behind if it cannot, and holds up nothing.
+//
+// Go cannot fork without exec, so the child is slinit itself, run again
+// with SyncHelperArg as its only argument: main calls RunSyncHelper
+// before anything else.
+
+// SyncHelperArg is the argument that makes slinit sync and exit.
+const SyncHelperArg = "--slinit-internal-sync"
+
+// RunSyncHelper is the child's side: when args (os.Args) ask for it, it
+// syncs and exits. Never as PID 1, whatever the command line says: a
+// PID 1 that exits is a kernel panic.
+func RunSyncHelper(args []string) {
+	if len(args) != 2 || args[1] != SyncHelperArg || os.Getpid() == 1 {
+		return
+	}
+	helperSync()
+	os.Exit(0)
+}
+
+// helperSync is what the child calls. A test replaces it.
+var helperSync = syscall.Sync
+
+// syncChildCmd makes the command of the sync child. A test replaces it.
+var syncChildCmd = func() *exec.Cmd {
+	// The running image, which knows the argument whatever a package
+	// update has since put at slinit's path; that path where /proc is
+	// not mounted. An image that does not know the argument exits
+	// non-zero, and the caller falls back.
+	exe := "/proc/self/exe"
+	if _, err := os.Stat(exe); err != nil {
+		exe = os.Args[0]
+	}
+	cmd := exec.Command(exe, SyncHelperArg)
+	cmd.Env = []string{}
+	return cmd
+}
+
+// SyncInChild syncs in a child process and waits for it while the sync
+// makes progress, as syncBounded does for a sync on a thread; a child
+// that stalls is killed. Where no child can be had (no executable to
+// run, no process to spare) the sync runs on a thread, bounded the same
+// way. It reports whether the sync finished.
+func SyncInChild(logger *logging.Logger) bool {
+	cmd := syncChildCmd()
+	process.PrepareAdhoc(cmd)
+	if err := cmd.Start(); err != nil {
+		logger.Debug("Syncing filesystems: no child process (%v), syncing in-process", err)
+		return syncBounded(logger)
+	}
+	pid := cmd.Process.Pid
+	done := make(chan struct{})
+	var werr error
+	go func() {
+		werr = process.WaitAdhoc(cmd)
+		close(done)
+	}()
+	if !awaitSync(done) {
+		logger.Error("Syncing filesystems: no progress for %v, killing the sync (PID %d) and continuing without it",
+			time.Duration(syncStallChecks)*syncCheckInterval, pid)
+		// It dies if its wait in the kernel can be interrupted, and is
+		// reaped then by the goroutine above, or after an exec by the
+		// next slinit, whose child it still is.
+		_ = cmd.Process.Kill()
+		return false
+	}
+	if werr != nil {
+		logger.Debug("Syncing filesystems: the child failed (%v), syncing in-process", werr)
+		return syncBounded(logger)
+	}
+	logger.Debug("Synced filesystems (child PID %d)", pid)
+	return true
+}

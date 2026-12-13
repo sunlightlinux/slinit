@@ -190,12 +190,14 @@ var (
 
 // syncBounded runs syncFunc, returning when it finishes or when it has
 // stopped making progress.
-func syncBounded(logger *logging.Logger) {
+// It reports whether the sync finished.
+func syncBounded(logger *logging.Logger) bool {
 	if syncUntilStalled() {
-		return
+		return true
 	}
 	logger.Error("Syncing filesystems: no progress for %v, continuing without it",
 		time.Duration(syncStallChecks)*syncCheckInterval)
+	return false
 }
 
 // syncUntilStalled is syncBounded without the log line, for the crash
@@ -207,6 +209,13 @@ func syncUntilStalled() bool {
 		sync()
 		close(done)
 	}()
+	return awaitSync(done)
+}
+
+// awaitSync waits for a sync running elsewhere (a goroutine, a child
+// process) to close done, for as long as it makes progress. It reports
+// whether the sync finished.
+func awaitSync(done <-chan struct{}) bool {
 	prev := uint64(1<<64 - 1)
 	for stalls := 0; stalls < syncStallChecks; {
 		select {
