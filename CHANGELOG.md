@@ -162,6 +162,10 @@ in full under Security or Fixed):
   go of for its file system to be unmounted. Tools that read the last
   lines of a shutdown from that file no longer find them there. The
   same holds for a `--catch-all-log` moved off `/run`.
+- **A `temporary-filesystem` is mode 0755 and root's unless its options
+  say otherwise**; it was 1777. A service with a `run-as` user that
+  writes its tmpfs needs `temporary-filesystem = PATH:uid=N,gid=N,mode=0700`
+  (numeric ids), or `PATH:mode=1777` for what it had.
 - **Entries from /dev/log and kernel entries carry `SYSLOG_FACILITY=`.**
   `slinit-journalctl -o json`, `-o verbose`, `-o export` and `-N` show
   the new field on them (systemd-journald records it the same way), and
@@ -215,6 +219,14 @@ in full under Security or Fixed):
 
 ### Security
 
+- **A `temporary-filesystem` is no longer writable by every user.**
+  The tmpfs was mounted with the kernel's default mode, 1777, so
+  `temporary-filesystem = /var/lib/app` (or `/etc`, to hide it) gave
+  every user in the service's mount namespace a directory to write
+  where the path had been root's. It is now mode 0755 unless the entry
+  names a `mode=`, as systemd prepends `mode=0755` to
+  `TemporaryFileSystem=`. See Changed for what a service that wrote
+  its tmpfs as another user must add.
 - **`protect-system = strict` and `read-only-paths = /` could be written
   around with a `..`.** The runner bound the root onto itself and made
   the tree under the service's root read-only. A path lookup starts at
