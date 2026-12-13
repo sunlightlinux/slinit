@@ -18,6 +18,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/sunlightlinux/slinit/internal/crashguard"
 	"github.com/sunlightlinux/slinit/internal/safepath"
 	"github.com/sunlightlinux/slinit/pkg/journal"
 	"github.com/sunlightlinux/slinit/pkg/process"
@@ -448,7 +449,7 @@ func (lr *LogRotator) StartReader() {
 
 	// Start time-based rotation timer
 	if lr.rotateInt > 0 {
-		lr.rotateTimer = time.AfterFunc(lr.rotateInt, func() {
+		lr.rotateTimer = crashguard.AfterFunc("service.StartReader timer", lr.rotateInt, func() {
 			lr.mu.Lock()
 			defer lr.mu.Unlock()
 			lr.timedRotateLocked()
@@ -458,7 +459,7 @@ func (lr *LogRotator) StartReader() {
 		})
 	}
 
-	go lr.readLoop(pipeR, doneCh)
+	crashguard.Go2("service.StartReader/readLoop", lr.readLoop, pipeR, doneCh)
 }
 
 // readLoop reads lines from pipeR, filters them, and writes to the logfile.
@@ -1104,7 +1105,7 @@ func (lr *LogRotator) rotateLocked() {
 
 	// Run log processor on rotated file
 	if len(lr.processor) > 0 {
-		go lr.runProcessor(rotatedName)
+		crashguard.Go1("service.rotateLocked/runProcessor", lr.runProcessor, rotatedName)
 	}
 
 	// Reopen current logfile

@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -137,5 +138,67 @@ func TestCrashRecoveryRebootsPastAHungSync(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("the crash path never reached the reboot syscall: it is still waiting for sync")
+	}
+}
+
+// A panic on a goroutine other than main never reached CrashRecovery,
+// which is deferred by main: the runtime ended the process there and
+// then. GoroutineCrashed is the crash path for those, given by
+// cmd/slinit to internal/crashguard: the same kill, bounded sync and
+// reboot, with the goroutine's name and stack on the console, since
+// nothing else will say where PID 1 died.
+func TestGoroutineCrashedTakesTheCrashPath(t *testing.T) {
+	if opts, err := bootmode.ParseFromProc(); err == nil && opts.CrashShell {
+		t.Skip("slinit.crash-shell is on this machine's command line")
+	}
+	origKill, origSync, origReboot, origGetpid := killFunc, syncFunc, rebootFunc, getpidFunc
+	t.Cleanup(func() {
+		killFunc, syncFunc, rebootFunc, getpidFunc = origKill, origSync, origReboot, origGetpid
+	})
+	// The fakes go in before the claim to be PID 1, as above.
+	var killed, synced atomic.Int32
+	killFunc = func(pid int, sig syscall.Signal) error {
+		if pid == -1 && sig == syscall.SIGKILL {
+			killed.Add(1)
+		}
+		return nil
+	}
+	syncFunc = func() { synced.Add(1) }
+	rebooted := make(chan int, 1)
+	rebootFunc = func(cmd int) error {
+		rebooted <- cmd
+		select {} // the machine is gone
+	}
+	testConsole.Lock()
+	testConsole.Reset()
+	testConsole.Unlock()
+
+	getpidFunc = func() int { return 1 }
+	go GoroutineCrashed(true, false, "service.startProcess/monitorProcess", "index out of range",
+		[]byte("goroutine 7 [running]:\nmain.somewhere()\n"))
+
+	select {
+	case cmd := <-rebooted:
+		if cmd != syscall.LINUX_REBOOT_CMD_RESTART {
+			t.Errorf("reboot command %#x, want RESTART", cmd)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the crash path never reached the reboot syscall")
+	}
+	if killed.Load() != 1 || synced.Load() != 1 {
+		t.Errorf("kill(-1, SIGKILL) %d times and sync %d times before the reboot, want 1 and 1",
+			killed.Load(), synced.Load())
+	}
+	testConsole.Lock()
+	console := testConsole.String()
+	testConsole.Unlock()
+	for _, want := range []string{
+		"slinit: FATAL PANIC in service.startProcess/monitorProcess: index out of range\n",
+		"goroutine 7 [running]:\nmain.somewhere()\n",
+		"slinit: PID 1 crashed",
+	} {
+		if !strings.Contains(console, want) {
+			t.Errorf("console lacks %q:\n%s", want, console)
+		}
 	}
 }

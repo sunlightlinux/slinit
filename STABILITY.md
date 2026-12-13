@@ -162,7 +162,8 @@ implementation detail.
   `slinit_boot_kernel_seconds`, `slinit_boot_userspace_seconds`,
   `slinit_services`, `slinit_service_up`, `slinit_service_failed`,
   `slinit_service_startup_seconds`, `slinit_service_restarts_total`,
-  `slinit_restarts_total`, `slinit_watchdog_restarts_total`.
+  `slinit_restarts_total`, `slinit_watchdog_restarts_total`,
+  `slinit_recovered_panics_total`.
 - `/status` (since 3.0.7) serves the same state as JSON. Its field
   names follow the same rule as metric names: not removed or renamed
   within a major version, and a field keeps its type; new fields may

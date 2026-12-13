@@ -10,6 +10,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/sunlightlinux/slinit/internal/crashguard"
 	"github.com/sunlightlinux/slinit/pkg/process"
 )
 
@@ -98,7 +99,7 @@ func startLoggerSupervisor(argv []string, svcName, label string, logger ServiceL
 		return nil, nil, err
 	}
 	ls.cmd = cmd
-	go ls.supervise()
+	crashguard.Go("service.startLoggerSupervisor/supervise", ls.supervise)
 	return w, ls, nil
 }
 
@@ -233,7 +234,7 @@ func (ls *loggerSupervisor) setCurrent(cmd *exec.Cmd) {
 		// Stop raced us; do not leave an unowned child behind, nor
 		// the pidfd only WaitAdhoc releases.
 		_ = cmd.Process.Kill()
-		go process.WaitAdhoc(cmd)
+		crashguard.Go("service.setCurrent/WaitAdhoc", func() { process.WaitAdhoc(cmd) })
 		return
 	}
 	ls.cmd = cmd
@@ -260,7 +261,7 @@ func (ls *loggerSupervisor) retire(grace time.Duration) {
 	ls.mu.Lock()
 	ls.retired = true
 	ls.mu.Unlock()
-	go func() {
+	crashguard.Go("service.retire", func() {
 		t := time.NewTimer(grace)
 		defer t.Stop()
 		select {
@@ -268,7 +269,7 @@ func (ls *loggerSupervisor) retire(grace time.Duration) {
 		case <-t.C:
 		}
 		ls.Stop()
-	}()
+	})
 }
 
 // drain reads and discards whatever the service writes, so a service

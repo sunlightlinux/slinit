@@ -34,6 +34,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/sunlightlinux/slinit/internal/crashguard"
 	"github.com/sunlightlinux/slinit/pkg/logging"
 	"github.com/sunlightlinux/slinit/pkg/process"
 	"golang.org/x/sys/unix"
@@ -152,7 +153,7 @@ func RunIfup(up bool, logger *logging.Logger) error {
 	}
 	// finit-parity: log each output line prefixed "network:" so
 	// operators can grep the log stream.
-	go pipeLines(r, logger)
+	crashguard.Go("network.RunIfup/pipeLines", func() { pipeLines(r, logger) })
 	logger.Info("network: running %s %v", tool, args)
 	if err := process.WaitAdhoc(cmd); err != nil {
 		if ctx.Err() == context.DeadlineExceeded {

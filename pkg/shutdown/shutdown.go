@@ -15,6 +15,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/sunlightlinux/slinit/internal/crashguard"
 	"github.com/sunlightlinux/slinit/pkg/logging"
 	"github.com/sunlightlinux/slinit/pkg/process"
 	"github.com/sunlightlinux/slinit/pkg/service"
@@ -144,11 +145,11 @@ func flushQueuedUtmp(logger *logging.Logger) {
 func writeShutdownRecords(logger *logging.Logger) {
 	done := make(chan int, 1)
 	logout, logShutdown := logoutAllUsersFunc, logShutdownFunc
-	go func() {
+	crashguard.Go("shutdown.writeShutdownRecords", func() {
 		n := logout()
 		logShutdown()
 		done <- n
-	}()
+	})
 	select {
 	case n := <-done:
 		if n > 0 {
@@ -289,10 +290,10 @@ func syncBounded(logger *logging.Logger) bool {
 func syncUntilStalled() bool {
 	done := make(chan struct{})
 	sync := syncFunc
-	go func() {
+	crashguard.Go("shutdown.syncUntilStalled", func() {
 		sync()
 		close(done)
-	}()
+	})
 	prev := uint64(1<<64 - 1)
 	var blindSince time.Time
 	for stalls := 0; stalls < syncStallChecks; {

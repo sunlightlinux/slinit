@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"syscall"
 
+	"github.com/sunlightlinux/slinit/internal/crashguard"
 	"github.com/sunlightlinux/slinit/pkg/process"
 )
 
@@ -47,19 +48,19 @@ func (s *ProcessService) prepareHookCmdLocked(cmd *exec.Cmd) {
 func (s *ProcessService) prepareHookCmd(ctx context.Context, cmd *exec.Cmd) bool {
 	mu := &s.services.queueMu
 	locked := make(chan struct{})
-	go func() {
+	crashguard.Go("service.prepareHookCmd", func() {
 		mu.RLock()
 		close(locked)
-	}()
+	})
 	select {
 	case <-locked:
 	case <-ctx.Done():
 		// The read lock is still taken once the holder lets go;
 		// give it back then. An RWMutex is not tied to a goroutine.
-		go func() {
+		crashguard.Go("service.prepareHookCmd", func() {
 			<-locked
 			mu.RUnlock()
-		}()
+		})
 		return false
 	}
 	defer mu.RUnlock()

@@ -5,6 +5,8 @@ import (
 	"os"
 	"sync"
 	"time"
+
+	"github.com/sunlightlinux/slinit/internal/crashguard"
 )
 
 const (
@@ -72,7 +74,7 @@ func (l *Late) Start(retry bool) {
 		return
 	}
 	l.hooks.Waiting(err)
-	go l.loop()
+	crashguard.Go("watchdog.Start/loop", l.loop)
 }
 
 func (l *Late) loop() {

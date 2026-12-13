@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/sunlightlinux/slinit/internal/crashguard"
 	"github.com/sunlightlinux/slinit/pkg/journal"
 	"github.com/sunlightlinux/slinit/pkg/process"
 )
@@ -51,7 +52,7 @@ func startCronOutput(cmd *exec.Cmd, name string) (*cronOutput, error) {
 	co := &cronOutput{r: r, w: w, done: make(chan struct{})}
 	cmd.Stdout = w
 	cmd.Stderr = w
-	go co.read(name)
+	crashguard.Go1("service.startCronOutput/read", co.read, name)
 	return co, nil
 }
 

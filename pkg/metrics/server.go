@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/sunlightlinux/slinit/internal/crashguard"
 	"github.com/sunlightlinux/slinit/pkg/service"
 )
 
@@ -47,13 +48,17 @@ func Serve(ln net.Listener, ss *service.ServiceSet, version string, logf func(st
 			conn.Close()
 			continue
 		}
-		go func() {
+		crashguard.Go("metrics.Serve", func() {
 			defer func() { <-slots }()
 			defer conn.Close()
+			// A scrape only reads; a panic in rendering it ends this
+			// connection, not PID 1 (one from inside the service set
+			// still does: see internal/crashguard).
+			defer crashguard.RecoverServing("a metrics connection", nil)
 			if err := handle(conn, ss, version); err != nil && logf != nil {
 				logf("metrics: %v", err)
 			}
-		}()
+		})
 	}
 }
 

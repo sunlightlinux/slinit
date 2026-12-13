@@ -4,6 +4,8 @@ import (
 	"errors"
 	"slices"
 	"syscall"
+
+	"github.com/sunlightlinux/slinit/internal/crashguard"
 )
 
 // ReloadOutcome is how a reload-signal (slinitctl reload-signal,
@@ -43,7 +45,7 @@ func (ss *ServiceSet) ReloadSignal(svc Service) (ReloadOutcome, error) {
 	out, err := ss.reloadSignalOne(svc)
 	if out == ReloadDone || out == ReloadFailed {
 		if targets := ss.reloadTargets(svc); len(targets) > 0 {
-			go ss.propagateReload(svc, ss.reloadSignalOne)
+			crashguard.Go2("service.ReloadSignal/propagateReload", ss.propagateReload, svc, ss.reloadSignalOne)
 		}
 	}
 	return out, err

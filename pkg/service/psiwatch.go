@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/sunlightlinux/slinit/internal/crashguard"
 )
 
 // PSI window is fixed at 2s (matches systemd's MemoryPressureThresholdSec
@@ -100,7 +102,7 @@ func (sr *ServiceRecord) armPSIWatcher() {
 	set := sr.services
 	name := sr.serviceName
 
-	go func() {
+	crashguard.Go("service.armPSIWatcher", func() {
 		defer func() {
 			for _, e := range entries {
 				unix.Close(e.fd)
@@ -154,7 +156,7 @@ func (sr *ServiceRecord) armPSIWatcher() {
 				set.queueMu.Unlock()
 			}
 		}
-	}()
+	})
 }
 
 // cancelPSIWatcher stops the watcher goroutine if armed. The goroutine

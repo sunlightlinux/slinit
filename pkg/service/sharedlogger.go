@@ -6,6 +6,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/sunlightlinux/slinit/internal/crashguard"
 )
 
 // defaultLossyQueueSize bounds the mux's per-instance channel when
@@ -99,7 +101,7 @@ func NewSharedLogMuxWithOptions(opts SharedLogMuxOptions) (*SharedLogMux, error)
 		}
 		m.queue = make(chan []byte, size)
 		m.writerDone = make(chan struct{})
-		go m.lossyWriter()
+		crashguard.Go("service.NewSharedLogMuxWithOptions/lossyWriter", m.lossyWriter)
 	}
 	return m, nil
 }
@@ -162,7 +164,7 @@ func (m *SharedLogMux) AddProducer(name string) (*os.File, error) {
 	}
 	m.producers[name] = p
 
-	go func() {
+	crashguard.Go("service.AddProducer", func() {
 		if prev != nil {
 			select {
 			case <-prev:
@@ -172,7 +174,7 @@ func (m *SharedLogMux) AddProducer(name string) (*os.File, error) {
 			}
 		}
 		m.readProducer(p)
-	}()
+	})
 
 	return w, nil
 }

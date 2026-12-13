@@ -159,6 +159,24 @@ verified with `git tag -v`.
 What existing setups may notice from the fixes below (each is described
 in full under Security or Fixed):
 
+- **A panic in the code that reads one client's request no longer
+  ends slinit as PID 1.** On the control socket, the read-only socket
+  and the metrics endpoint, a panic in the request handling itself
+  closes that client's connection, is logged at error level with its
+  stack (three a minute, the rest counted) and counted in the new
+  `slinit_recovered_panics_total` metric. Compat: such a panic used to
+  end PID 1 (a kernel panic, or the container's exit with status 2),
+  which was at least visible; watch the metric or the log for it now.
+  A panic beneath the handler, inside the service manager, or one that
+  left a lock of the handler held, still ends slinit, by the crash
+  path below. An slinit that is not PID 1 dies of any panic as before.
+- **As PID 1, a panic on any goroutine takes the crash path** (console
+  message with the goroutine's name and stack, the crash shell with
+  `slinit.crash-shell`, kill, bounded sync, reboot; in a container the
+  message on standard error and exit status 111). Compat: a container
+  whose slinit panicked on a goroutine other than main exited with
+  status 2 and the Go runtime's report; it now exits with 111, as it
+  always did for a panic of main.
 - **After the built-in unmount pass of a shutdown, `/proc`, `/sys`,
   `/dev`, `/run` and a separate `/usr` are still mounted** (`/usr`
   read-only); they used to be unmounted or detached. Compat: a script
@@ -738,6 +756,17 @@ in full under Security or Fixed):
   by hand is refused, one that comes through a dependency is not.
   `slinitctl --force stop` still stops such a service, and the
   conversion says so.
+- **A panic on any goroutine but main ended PID 1 with nothing
+  synced.** Only the main goroutine (and two shells) had the crash
+  recovery; a panic in a service monitor, a timer callback, a log
+  reader, a watcher or a control connection (well over a hundred
+  places) ended the Go runtime, PID 1 exited with status 2 and the
+  kernel panicked with "Attempted to kill init!", without the sync
+  and the reboot the crash path exists for. Every goroutine and timer
+  callback of the code linked into slinit now starts through one
+  helper (`internal/crashguard`) that takes a panic to the crash
+  path, and a test fails on one that does not. With
+  `slinit.crash-shell` the shell is now offered for these panics too.
 - **slinit-seedrng could leave no seed for the next boot, or a short
   one marked creditable.** The new seed's directory entry was not
   synced, while the removal of the seed just used was: a power cut

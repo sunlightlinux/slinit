@@ -1,6 +1,7 @@
 package shutdown
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"os/exec"
@@ -41,8 +42,25 @@ func CrashRecovery(isPID1, containerMode bool) {
 	if r == nil {
 		return
 	}
+	crashed(isPID1, containerMode, fmt.Sprintf("slinit: FATAL PANIC: %v\n", r))
+}
 
-	msg := fmt.Sprintf("slinit: FATAL PANIC: %v\n", r)
+// GoroutineCrashed is CrashRecovery for a panic on a goroutine other
+// than main, where a deferred call of main's sees nothing: the handler
+// cmd/slinit gives internal/crash as PID 1. name says which goroutine
+// and stack is where it panicked; both go where the panic message goes,
+// since after the reboot (or the container's exit) nothing else will
+// say. It does not return.
+func GoroutineCrashed(isPID1, containerMode bool, name string, value any, stack []byte) {
+	crashed(isPID1, containerMode,
+		fmt.Sprintf("slinit: FATAL PANIC in %s: %v\n%s\n", name, value, bytes.TrimRight(stack, "\n")))
+	// crashed returns nowhere as PID 1 or in a container; anything else
+	// has no handler installed. Should that change: never return.
+	os.Exit(111)
+}
+
+// crashed is the rest of the crash path, after the panic was recovered.
+func crashed(isPID1, containerMode bool, msg string) {
 
 	if containerMode {
 		// Container mode: write to stderr and exit with failure code.

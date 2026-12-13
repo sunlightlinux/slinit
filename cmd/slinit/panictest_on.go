@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sunlightlinux/slinit/internal/crashguard"
 	"github.com/sunlightlinux/slinit/pkg/logging"
-	"github.com/sunlightlinux/slinit/pkg/shutdown"
 )
 
 // maybeArmPanicTimer is the ACTIVE implementation, compiled only
@@ -42,22 +42,14 @@ func maybeArmPanicTimer(logger *logging.Logger) {
 			return
 		}
 		logger.Notice("panic-after: will PANIC in %ds (compiled with -tags paniconce)", sec)
-		go func() {
-			// A bare goroutine panic in Go crashes the whole process
-			// — main's defer shutdown.CrashRecovery only sees main's
-			// own stack. Wrap the test goroutine with its own defer
-			// so the panic actually flows through the crash-shell
-			// recovery path (proves the recovery UX works, not just
-			// that panic → kernel-panic works).
-			//
-			// PID 1 branch is what we want here: kill-all + reboot
-			// after operator exits the crash-shell. containerMode
-			// stays false because slinit demo boots as PID 1, not
-			// under Podman/Docker.
-			defer shutdown.CrashRecovery(true, false)
+		// On a goroutine of its own, as any timer is: main's deferred
+		// shutdown.CrashRecovery only sees main's own stack, and it is
+		// internal/crashguard that takes this panic to the same crash
+		// path (crash shell, sync, reboot) when slinit is PID 1.
+		crashguard.Go("slinit.maybeArmPanicTimer", func() {
 			time.Sleep(time.Duration(sec) * time.Second)
 			panic("panic-after: intentional test panic (slinit.panic-after)")
-		}()
+		})
 		return
 	}
 }

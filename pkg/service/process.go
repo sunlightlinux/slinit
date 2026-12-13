@@ -19,6 +19,7 @@ import (
 	"golang.org/x/sys/unix"
 	"time"
 
+	"github.com/sunlightlinux/slinit/internal/crashguard"
 	"github.com/sunlightlinux/slinit/internal/safepath"
 	"github.com/sunlightlinux/slinit/pkg/process"
 )
@@ -835,7 +836,7 @@ func (s *ProcessService) ScheduleRestartWithBackoff() bool {
 	if s.restartDelayTimer != nil {
 		s.restartDelayTimer.Stop()
 	}
-	s.restartDelayTimer = time.AfterFunc(remaining, s.fireDelayedInitiateStart)
+	s.restartDelayTimer = crashguard.AfterFunc("service.ScheduleRestartWithBackoff timer", remaining, s.fireDelayedInitiateStart)
 	return true
 }
 
@@ -1078,7 +1079,7 @@ func (s *ProcessService) SetHealthCheck(cmd []string, interval, delay time.Durat
 		// Not inline: the checker's Stop() waits for this goroutine
 		// and is called with queueMu held (BringDown), so taking the
 		// lock here would deadlock against it.
-		go s.fireHealthCheckStop(s.PID())
+		crashguard.Go1("service.SetHealthCheck/fireHealthCheckStop", s.fireHealthCheckStop, s.PID())
 	}
 	s.healthChecker = NewHealthChecker(s, cmd, interval, delay, maxFailures, unhealthyCmd,
 		s.services.logger, onFail)
@@ -1136,7 +1137,7 @@ func (s *ProcessService) startWatchdogWatcher() {
 		s.services.logger.Info("Service '%s': watchdog armed (timeout=%v)",
 			s.serviceName, d)
 	}
-	go s.watchdogLoop(pipe, timeout, stop, done)
+	crashguard.Go4("service.startWatchdogWatcher/watchdogLoop", s.watchdogLoop, pipe, timeout, stop, done)
 }
 
 // watchdogEOFGrace is how long a watcher that read EOF waits for the
@@ -2447,7 +2448,7 @@ func (s *ProcessService) launchPostStartCommand() {
 	s.postStartMu.Lock()
 	s.postStartCancel, s.postStartDone = cancel, done
 	s.postStartMu.Unlock()
-	go func() {
+	crashguard.Go("service.launchPostStartCommand", func() {
 		defer close(done)
 		defer cancel()
 		err := s.runHookCommandCtx(ctx, argv, "post-start-command", cred, success)
@@ -2460,7 +2461,7 @@ func (s *ProcessService) launchPostStartCommand() {
 			s.services.logger.Error("Service '%s': post-start-command failed: %v",
 				s.serviceName, err)
 		}
-	}()
+	})
 }
 
 // cancelPostStart ends a post-start-command still running, killing its
@@ -2818,7 +2819,7 @@ func (s *ProcessService) execStopCommand() bool {
 	// this goroutine used to write stopPID with no lock at all. The
 	// signal is sent outside the lock, since SignalProcess can block
 	// and nothing in the state machine should wait on it.
-	go func() {
+	crashguard.Go("service.execStopCommand", func() {
 		// The stop-command's own timeout. It cannot lean on the
 		// stop-timeout armed by the caller: processTimer is read only
 		// by monitorProcess, which returns when the main process exits,
@@ -2906,7 +2907,7 @@ func (s *ProcessService) execStopCommand() bool {
 				s.serviceName, signalName(sig), mainPID)
 			_ = mainTarget.signal(sig, mainOnly)
 		}
-	}()
+	})
 
 	return true
 }
@@ -3478,7 +3479,7 @@ func (s *ProcessService) startProcess() error {
 			} else {
 				outputPipe = pw
 				s.syslogForwarderOnly = fw
-				go s.forwardOnlyLoop(pr, fw)
+				crashguard.Go2("service.startProcess/forwardOnlyLoop", s.forwardOnlyLoop, pr, fw)
 			}
 		}
 	} else if s.logType == LogToCommand && len(s.outputLogger) > 0 {
@@ -3811,8 +3812,8 @@ func (s *ProcessService) startProcess() error {
 	// on the notification pipe and defer Started() until data arrives.
 	if s.readyPipeRead != nil {
 		s.readyCh = make(chan bool, 1)
-		go s.watchReadyPipe(s.readyPipeRead, s.readyCh)
-		go s.monitorProcess(exitCh)
+		crashguard.Go2("service.startProcess/watchReadyPipe", s.watchReadyPipe, s.readyPipeRead, s.readyCh)
+		crashguard.Go1("service.startProcess/monitorProcess", s.monitorProcess, exitCh)
 
 		// Arm start timeout while waiting for readiness
 		if s.startTimeout > 0 {
@@ -3821,14 +3822,14 @@ func (s *ProcessService) startProcess() error {
 	} else if len(s.readyCheckCommand) > 0 {
 		// Ready-check-command: poll external command until it succeeds
 		s.readyCh = make(chan bool, 1)
-		go s.watchReadyCheck(s.readyCh, s.doneCh, s.startTimeout)
-		go s.monitorProcess(exitCh)
+		crashguard.Go3("service.startProcess/watchReadyCheck", s.watchReadyCheck, s.readyCh, s.doneCh, s.startTimeout)
+		crashguard.Go1("service.startProcess/monitorProcess", s.monitorProcess, exitCh)
 
 		if s.startTimeout > 0 {
 			s.armTimer(s.startTimeout, timerStartTimeout)
 		}
 	} else {
-		go s.monitorProcess(exitCh)
+		crashguard.Go1("service.startProcess/monitorProcess", s.monitorProcess, exitCh)
 
 		// No readiness protocol - mark as started immediately
 		s.cancelTimer()
@@ -3914,6 +3915,7 @@ func (s *ProcessService) watchReadyPipe(pipe *os.File, ch chan bool) {
 // the service's. An adoption made while this runs reaches it through
 // timerUpdateCh, which wakes the select to look again.
 func (s *ProcessService) monitorProcess(exitCh <-chan process.ChildExit) {
+	crashguard.TestPoint("service-monitor")
 	launchCh := exitCh
 	var released *mainAdoption
 	for {
@@ -4093,14 +4095,14 @@ func (s *ProcessService) keepReadingReadyPipe() {
 		s.startWatchdogWatcher()
 		return
 	}
-	go func(pipe *os.File) {
+	crashguard.Go1("service.keepReadingReadyPipe", func(pipe *os.File) {
 		buf := make([]byte, 128)
 		for {
 			if _, err := pipe.Read(buf); err != nil {
 				return
 			}
 		}
-	}(s.readyPipeRead)
+	}, s.readyPipeRead)
 }
 
 // closeReadyPipe closes the read-end of the notification pipe if open,
@@ -4288,7 +4290,7 @@ func (s *ProcessService) dispatchExitLocked(exit process.ChildExit) {
 				s.services.logger.Info(
 					"Service '%s': main pid exited, waiting for cgroup drain (exit-type=cgroup)",
 					s.serviceName)
-				go s.waitCgroupThenDispatch(cgPath, state, exit)
+				crashguard.Go3("service.dispatchExitLocked/waitCgroupThenDispatch", s.waitCgroupThenDispatch, cgPath, state, exit)
 				return
 			}
 		}
@@ -4478,7 +4480,7 @@ func (s *ProcessService) doSmoothRecovery() {
 		// Need to delay restart
 		delay := effectiveDelay - elapsed
 		var t *time.Timer
-		t = time.AfterFunc(delay, func() {
+		t = crashguard.AfterFunc("service.doSmoothRecovery timer", delay, func() {
 			s.services.queueMu.Lock()
 			defer s.services.queueMu.Unlock()
 			s.fireSmoothRecoveryLocked(t)
@@ -4887,13 +4889,13 @@ func (s *ProcessService) watchReadyCheck(ch chan bool, done chan struct{}, start
 		ctx, cancel = context.WithTimeout(context.Background(), startTimeout)
 	}
 	defer cancel()
-	go func() {
+	crashguard.Go("service.watchReadyCheck", func() {
 		select {
 		case <-done:
 			cancel()
 		case <-ctx.Done():
 		}
-	}()
+	})
 
 	// Immediate first check. The doneCh race is handled by the loop
 	// below — if we return here on success, all good; if the command

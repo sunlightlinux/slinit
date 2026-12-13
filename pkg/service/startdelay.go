@@ -1,6 +1,10 @@
 package service
 
-import "time"
+import (
+	"time"
+
+	"github.com/sunlightlinux/slinit/internal/crashguard"
+)
 
 // A service that must not launch the instant its dependencies are up —
 // a daemon that needs a moment after a mount appears, a device that
@@ -45,7 +49,8 @@ func (s *ProcessService) startDelayTimer(launch func()) bool {
 		s.startDelayT.Stop()
 	}
 	var t *time.Timer
-	t = time.AfterFunc(s.startDelay, func() {
+	t = crashguard.AfterFunc("service.startDelayTimer timer", s.startDelay, func() {
+		crashguard.TestPoint("service-timer")
 		s.services.queueMu.Lock()
 		defer s.services.queueMu.Unlock()
 		// Only the armed timer is current. One that fired while queueMu

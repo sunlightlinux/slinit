@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/sunlightlinux/slinit/internal/crashguard"
 	"github.com/sunlightlinux/slinit/pkg/process"
 	"golang.org/x/sys/unix"
 )
@@ -1623,7 +1624,7 @@ func (sr *ServiceRecord) armRuntimeMaxTimer() {
 	set := sr.services
 	name := sr.serviceName
 	var t *time.Timer
-	t = time.AfterFunc(d, func() {
+	t = crashguard.AfterFunc("service.armRuntimeMaxTimer timer", d, func() {
 		set.queueMu.Lock()
 		defer set.queueMu.Unlock()
 		// Only the timer still armed is current: a callback that fired
@@ -1724,7 +1725,7 @@ func (sr *ServiceRecord) armJobTimer(d time.Duration, what string) {
 	set := sr.services
 	name := sr.serviceName
 	var t *time.Timer
-	t = time.AfterFunc(d, func() {
+	t = crashguard.AfterFunc("service.armJobTimer timer", d, func() {
 		set.queueMu.Lock()
 		defer set.queueMu.Unlock()
 		// A callback that fired while queueMu was held across a stop and
@@ -3341,7 +3342,7 @@ func (sr *ServiceRecord) finishReloadNotify() {
 		sr.reloadPostPending = true
 		return
 	}
-	go sr.services.reloadNotifyDone(sr.self)
+	crashguard.Go1("service.finishReloadNotify/reloadNotifyDone", sr.services.reloadNotifyDone, sr.self)
 }
 
 // beginReloadCommand and endReloadCommand bracket a reload-command run;
@@ -4770,7 +4771,7 @@ func (sr *ServiceRecord) allDepsStarted() {
 			sr.waitingForStartSlot = true
 			sr.startSlotCh = waitCh
 			// Wait for slot in a goroutine to avoid blocking the queue
-			go func() {
+			crashguard.Go("service.allDepsStarted", func() {
 				<-waitCh
 				sr.services.queueMu.Lock()
 				defer sr.services.queueMu.Unlock()
@@ -4791,7 +4792,7 @@ func (sr *ServiceRecord) allDepsStarted() {
 				}
 				sr.callBringUp()
 				sr.services.processQueuesLocked()
-			}()
+			})
 			return
 		}
 	}
@@ -4886,7 +4887,7 @@ func (sr *ServiceRecord) Started() {
 		sr.services.retuneStartupCgroups(false, sr.services.ListServices())
 		if cb := sr.services.OnBootReady; cb != nil {
 			// Off the lock: see the OnBootReady field.
-			go cb()
+			crashguard.Go("service.Started/cb", cb)
 		}
 	}
 
@@ -5018,7 +5019,7 @@ func (sr *ServiceRecord) Stopped() {
 		if hold := h.cronHold(); hold != nil {
 			sr.services.logger.Info("Service '%s': waiting for its cron-command to finish",
 				sr.serviceName)
-			go func() {
+			crashguard.Go("service.Stopped", func() {
 				<-hold
 				sr.services.queueMu.Lock()
 				defer sr.services.queueMu.Unlock()
@@ -5026,7 +5027,7 @@ func (sr *ServiceRecord) Stopped() {
 					sr.Stopped()
 				}
 				sr.services.processQueuesLocked()
-			}()
+			})
 			return
 		}
 	}

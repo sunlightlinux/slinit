@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/sunlightlinux/slinit/internal/crashguard"
 	"github.com/sunlightlinux/slinit/pkg/process"
 )
 
@@ -585,7 +586,7 @@ func (s *BGProcessService) BringUp() bool {
 	s.closeDoneCh()
 	s.doneCh = make(chan struct{})
 	s.timerUpdateCh = make(chan struct{}, 1)
-	go s.monitorLauncher(exitCh)
+	crashguard.Go1("service.BringUp/monitorLauncher", s.monitorLauncher, exitCh)
 
 	// Arm start timeout if configured
 	if s.startTimeout > 0 {
@@ -719,7 +720,7 @@ func (s *BGProcessService) execStopCommand() bool {
 	// Monitor the stop-command. It takes queueMu for the state it shares
 	// with the state machine (stopPID was written here with no lock), and
 	// signals outside it, as ProcessService.execStopCommand does.
-	go func() {
+	crashguard.Go("service.execStopCommand", func() {
 		// The stop-command's own timeout: the stop-timeout armed by
 		// BringDown is read only by monitorDaemon, which returns when
 		// the daemon dies — the usual first act of a stop-command — and
@@ -830,7 +831,7 @@ func (s *BGProcessService) execStopCommand() bool {
 				process.SignalDaemonGroup(target, sig, s.signalProcessOnly(target))
 			}
 		}
-	}()
+	})
 
 	return true
 }
@@ -1151,7 +1152,7 @@ func (s *BGProcessService) finishPIDDiscoveryLocked(pid int) {
 	s.services.processQueuesLocked()
 
 	// Start monitoring the daemon process
-	go s.monitorDaemon()
+	crashguard.Go("service.finishPIDDiscoveryLocked/monitorDaemon", s.monitorDaemon)
 }
 
 // failPIDDiscoveryLocked aborts the start when the daemon's PID cannot be
@@ -1386,7 +1387,7 @@ func (s *BGProcessService) pollForPIDFile(pidFile string, firstErr error) {
 		deadline = defaultStartTimeout
 	}
 
-	go func() {
+	crashguard.Go("service.pollForPIDFile", func() {
 		expiry := time.Now().Add(deadline)
 		ticker := time.NewTicker(pidFilePollInterval)
 		defer ticker.Stop()
@@ -1461,7 +1462,7 @@ func (s *BGProcessService) pollForPIDFile(pidFile string, firstErr error) {
 			s.services.queueMu.Unlock()
 			return
 		}
-	}()
+	})
 }
 
 // bringDownForkedDaemonLocked adopts the daemon an interrupted launcher
@@ -1470,7 +1471,7 @@ func (s *BGProcessService) pollForPIDFile(pidFile string, firstErr error) {
 func (s *BGProcessService) bringDownForkedDaemonLocked(pid int) {
 	s.daemonPID = pid
 	s.publishPID()
-	go s.monitorDaemon()
+	crashguard.Go("service.bringDownForkedDaemonLocked/monitorDaemon", s.monitorDaemon)
 	s.BringDown()
 	s.services.processQueuesLocked()
 }
@@ -1498,7 +1499,7 @@ func (s *BGProcessService) pollForForkedDaemon() {
 	}
 	pidFile := s.pidFile
 
-	go func() {
+	crashguard.Go("service.pollForForkedDaemon", func() {
 		ticker := time.NewTicker(pidFilePollInterval)
 		defer ticker.Stop()
 		for {
@@ -1526,7 +1527,7 @@ func (s *BGProcessService) pollForForkedDaemon() {
 			s.services.queueMu.Unlock()
 			return
 		}
-	}()
+	})
 }
 
 // monitorDaemon polls for daemon process existence.
@@ -1711,7 +1712,7 @@ func (s *BGProcessService) doSmoothRecovery() {
 	} else {
 		delay := effectiveDelay - elapsed
 		var t *time.Timer
-		t = time.AfterFunc(delay, func() {
+		t = crashguard.AfterFunc("service.doSmoothRecovery timer", delay, func() {
 			s.services.queueMu.Lock()
 			defer s.services.queueMu.Unlock()
 			s.fireSmoothRecoveryLocked(t)

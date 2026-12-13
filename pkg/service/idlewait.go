@@ -1,6 +1,10 @@
 package service
 
-import "time"
+import (
+	"time"
+
+	"github.com/sunlightlinux/slinit/internal/crashguard"
+)
 
 // start-when-idle is systemd's Type=idle: hold a service back until the
 // others have finished starting, so its output is not interleaved with
@@ -38,7 +42,7 @@ func (s *ProcessService) idleWaitTimer(launch func()) bool {
 	var arm func()
 	arm = func() {
 		var t *time.Timer
-		t = time.AfterFunc(idlePoll, func() {
+		t = crashguard.AfterFunc("service.idleWaitTimer timer", idlePoll, func() {
 			s.services.queueMu.Lock()
 			defer s.services.queueMu.Unlock()
 			if s.idleT != t {

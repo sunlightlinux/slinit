@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 
+	"github.com/sunlightlinux/slinit/internal/crashguard"
 	"github.com/sunlightlinux/slinit/pkg/process"
 )
 
@@ -154,7 +155,7 @@ func (s *ProcessService) startStateHookLocked(kind hookKind,
 	if s.services.finalKill.Load() {
 		cancel()
 	}
-	go func() {
+	crashguard.Go("service.startStateHookLocked", func() {
 		defer close(h.done)
 		err := run()
 		cancelled := ctx.Err() != nil
@@ -171,7 +172,7 @@ func (s *ProcessService) startStateHookLocked(kind hookKind,
 		}
 		s.afterStateHookLocked()
 		s.services.processQueuesLocked()
-	}()
+	})
 }
 
 // afterStateHookLocked is what follows every state hook's completion.

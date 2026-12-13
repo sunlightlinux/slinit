@@ -3,6 +3,8 @@ package service
 import (
 	"os"
 	"sync"
+
+	"github.com/sunlightlinux/slinit/internal/crashguard"
 )
 
 const defaultLogBufMax = 8192
@@ -76,7 +78,7 @@ func (lb *LogBuffer) StartReader() {
 	pipeR := lb.pipeR
 	doneCh := lb.doneCh
 	lb.mu.Unlock()
-	go lb.readLoop(pipeR, doneCh)
+	crashguard.Go2("service.StartReader/readLoop", lb.readLoop, pipeR, doneCh)
 }
 
 // readLoop reads from pipeR into buf, respecting bufMax.

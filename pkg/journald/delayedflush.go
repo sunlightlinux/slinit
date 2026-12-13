@@ -3,6 +3,8 @@ package journald
 import (
 	"sync"
 	"time"
+
+	"github.com/sunlightlinux/slinit/internal/crashguard"
 )
 
 // DefaultFlushDelay is the longest an event waits for an fsync. Counting events
@@ -35,7 +37,7 @@ func (d *DelayedFlush) Note() {
 		return
 	}
 	d.pending = true
-	d.timer = time.AfterFunc(d.delay, d.fire)
+	d.timer = crashguard.AfterFunc("journald.Note timer", d.delay, d.fire)
 }
 
 func (d *DelayedFlush) fire() {

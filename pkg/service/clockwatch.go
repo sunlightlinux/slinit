@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/sunlightlinux/slinit/internal/crashguard"
 )
 
 // Wall-clock steps and time zone changes.
@@ -142,7 +144,7 @@ func (w *ClockWatcher) SubscribeEvents(fn func(zone *time.Location, ev ClockEven
 func (w *ClockWatcher) Run() {
 	if w.steps != nil {
 		w.wg.Add(1)
-		go func() {
+		crashguard.Go("service.Run", func() {
 			defer w.wg.Done()
 			for {
 				stepped, err := w.steps.Wait()
@@ -156,11 +158,11 @@ func (w *ClockWatcher) Run() {
 				w.logger.Info("Wall clock was set; calendar timers re-armed")
 				w.dispatch(nil, ClockStepped)
 			}
-		}()
+		})
 	}
 	if w.zones != nil {
 		w.wg.Add(1)
-		go func() {
+		crashguard.Go("service.Run", func() {
 			defer w.wg.Done()
 			for {
 				changed, err := w.zones.Wait()
@@ -173,7 +175,7 @@ func (w *ClockWatcher) Run() {
 				}
 				w.zoneChanged()
 			}
-		}()
+		})
 	}
 }
 

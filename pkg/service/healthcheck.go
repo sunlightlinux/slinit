@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/sunlightlinux/slinit/internal/crashguard"
 	"github.com/sunlightlinux/slinit/pkg/process"
 )
 
@@ -72,7 +73,7 @@ func (hc *HealthChecker) Start() {
 	hc.failures = 0
 	hc.mu.Unlock()
 
-	go hc.loop(ctx, done)
+	crashguard.Go2("service.Start/loop", hc.loop, ctx, done)
 }
 
 // running reports whether the checker's loop is running.

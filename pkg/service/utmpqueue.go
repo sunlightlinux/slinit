@@ -3,6 +3,8 @@ package service
 import (
 	"sync"
 	"time"
+
+	"github.com/sunlightlinux/slinit/internal/crashguard"
 )
 
 // utmp/wtmp writes run on one goroutine, in the order they were asked
@@ -32,7 +34,7 @@ func (q *utmpQueue) push(job func()) {
 	q.running = true
 	q.mu.Unlock()
 	if start {
-		go q.run()
+		crashguard.Go("service.push/run", q.run)
 	}
 }
 

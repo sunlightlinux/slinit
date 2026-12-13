@@ -33,6 +33,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/sunlightlinux/slinit/internal/crashguard"
 	"github.com/sunlightlinux/slinit/pkg/journal"
 )
 
@@ -133,7 +134,7 @@ func (r *Receiver) Stats() (received, dropped uint64) {
 // stop the loop — one bad client cannot silence the daemon.
 func (r *Receiver) Run(ctx context.Context) {
 	r.wg.Add(1)
-	go r.readLoop(ctx)
+	crashguard.Go1("journald.Run/readLoop", r.readLoop, ctx)
 }
 
 // Stop signals the read loop to exit, closes the listener, removes

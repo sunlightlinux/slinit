@@ -31,6 +31,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/sunlightlinux/slinit/internal/crashguard"
 	"github.com/sunlightlinux/slinit/pkg/logging"
 )
 
@@ -67,10 +68,10 @@ func maybeStartPprof(logger *logging.Logger) {
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute,
 	}
-	go func() {
+	crashguard.Go("slinit.maybeStartPprof", func() {
 		if err := srv.Serve(l); err != nil {
 			logger.Warn("pprof: serve exited: %v", err)
 		}
-	}()
+	})
 	logger.Notice("pprof: listening on %s (built with -tags pprof)", pprofSockPath)
 }

@@ -22,6 +22,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/sunlightlinux/slinit/internal/crashguard"
 	"github.com/sunlightlinux/slinit/pkg/bootmode"
 	"github.com/sunlightlinux/slinit/pkg/config"
 	"github.com/sunlightlinux/slinit/pkg/control"
@@ -401,6 +402,16 @@ func main() {
 	// Safety net: if slinit panics, catch it and perform emergency cleanup.
 	// PID 1: kill all processes + force reboot. Container: exit(111).
 	defer shutdown.CrashRecovery(isPID1, containerMode)
+	// The same for every other goroutine and timer callback (they all
+	// start through internal/crashguard, which says which of them
+	// recover instead): without this a panic on any of them ends the
+	// process, and with it the machine, without a sync. Only as PID 1;
+	// anything else dies of a panic with its stack, as it always did.
+	if isPID1 {
+		crashguard.SetHandler(func(name string, value any, stack []byte) {
+			shutdown.GoroutineCrashed(isPID1, containerMode, name, value, stack)
+		}, nil)
+	}
 
 	// Catch-all logger: capture stdout/stderr through a pipe so that early
 	// boot messages, child process output, and panics are preserved to a
@@ -546,6 +557,7 @@ func main() {
 	}
 
 	logger := logging.New(consLevel)
+	crashguard.SetLogf(logger.Error)
 	logger.SetMainLevel(mainLogLevel)
 	logger.SetConsoleIsTTY(stdoutIsTTY)
 	logger.SetBootConsole(bootConsole, stdoutIsTTY && !noColor())
@@ -659,7 +671,7 @@ func main() {
 		}
 		if r, err := journal.NewKmsgReader(journalEmitter); err == nil {
 			kmsgReader = r
-			go r.Run(context.Background())
+			crashguard.Go1("slinit.main/Run", r.Run, context.Background())
 		}
 	}
 	startKmsg()
@@ -737,7 +749,7 @@ func main() {
 		// Sink is stderr so the dump reaches whatever the operator
 		// is watching (journalctl, /dev/console, tee to a file).
 		ringDumper = logging.NewRingDumper(ring, os.Stderr, ringBufInterval)
-		go ringDumper.Run()
+		crashguard.Go("slinit.main/Run", ringDumper.Run)
 		defer ringDumper.Stop()
 		logger.Info("stderr ring buffer active (%d bytes, dumping every %s)",
 			ring.Capacity(), ringBufInterval)
@@ -992,7 +1004,7 @@ func main() {
 	// the path over, as they all unlink it before binding.
 	if systemMode && syslogSocket != "" {
 		if sr, err := journal.NewSyslogReader(journalEmitter, syslogSocket); err == nil {
-			go sr.Run(context.Background())
+			crashguard.Go1("slinit.main/Run", sr.Run, context.Background())
 			defer sr.Stop()
 		} else if errors.Is(err, journal.ErrSyslogActive) {
 			logger.Info("%s already served by a syslog daemon; leaving it", syslogSocket)
@@ -1094,7 +1106,7 @@ func main() {
 	if heartbeatInterval > 0 {
 		heartbeat = service.NewHeartbeatReporter(serviceSet, logger,
 			heartbeatInterval, heartbeatWindow)
-		go heartbeat.Run()
+		crashguard.Go("slinit.main/Run", heartbeat.Run)
 		defer heartbeat.Stop()
 		logger.Info("heartbeat reporter active (interval=%s, window=%s)",
 			heartbeatInterval, heartbeatWindow)
@@ -1446,7 +1458,7 @@ func main() {
 	if pwErr != nil {
 		logger.Warn("Path activation disabled: %v", pwErr)
 	} else {
-		go pathWatcher.Run()
+		crashguard.Go("slinit.main/Run", pathWatcher.Run)
 		defer pathWatcher.Close()
 
 		// The rearm listener each loaded record carries, so the unloaded
@@ -1485,7 +1497,7 @@ func main() {
 				//   * dispatch(), on the inotify read loop. Anything
 				//     slow here stops events being read at all, so a
 				//     later trigger is simply never seen.
-				go func() {
+				crashguard.Go("slinit.main path activation start", func() {
 					// By name: a reload that changes the type replaces
 					// the record this watch was added for.
 					s := serviceSet.FindService(name, false)
@@ -1502,7 +1514,7 @@ func main() {
 					}
 					logger.Info("Service '%s': path activation fired (%s on %s)",
 						name, spec.Trigger, spec.Path)
-				}()
+				})
 			})
 			if err != nil {
 				logger.Warn("Service '%s': path activation disabled: %v", name, err)
@@ -1584,7 +1596,7 @@ func main() {
 				// mounted path, from inside OnServiceLoaded, which the
 				// loader calls holding the dependency-graph lock that
 				// StartService also takes.
-				go func() {
+				crashguard.Go("slinit.main mount activation start", func() {
 					// By name, as path activation does: a reload may
 					// have replaced the record.
 					s := serviceSet.FindService(name, false)
@@ -1598,7 +1610,7 @@ func main() {
 					}
 					logger.Info("Service '%s': mount activation fired (%s)",
 						name, mp)
-				}()
+				})
 			}); err != nil {
 				logger.Warn("Service '%s': start-on-mount disabled: %v", name, err)
 			}
@@ -1738,7 +1750,7 @@ func main() {
 					logger.Info("svcdirwatch: watching %s", d)
 				}
 			}
-			go sdw.Run()
+			crashguard.Go("slinit.main/Run", sdw.Run)
 			defer sdw.Close()
 		}
 	}
@@ -1853,14 +1865,14 @@ func main() {
 	// the lifetime of PID 1 — no cleanup needed on shutdown because slinit
 	// exits ceremoniously via shutdown.Execute which doesn't return here.
 	if isPID1 && systemMode && kOpts.DebugShell {
-		go func() {
+		crashguard.Go("slinit.main debug shell", func() {
 			// Wrap panics — a bug in the respawn loop (bad tty
 			// probe, syscall regression) would otherwise crash PID 1
 			// straight to kernel panic. Route through crash-shell /
 			// emergency-reboot instead.
 			defer shutdown.CrashRecovery(isPID1, containerMode)
 			runDebugShellRespawnLoop("/dev/tty9", logger, make(chan struct{}))
-		}()
+		})
 	}
 
 	// Confirm-spawn (systemd.confirm_spawn parity). Prompts on
@@ -2180,7 +2192,7 @@ func main() {
 			logger.Error("Metrics endpoint disabled: %v", err)
 		} else {
 			logger.Notice("Metrics on %s/metrics", metricsListen)
-			go metrics.Serve(ln, serviceSet, version, logger.Debug)
+			crashguard.Go4("slinit.main/Serve", metrics.Serve, ln, serviceSet, version, logger.Debug)
 			defer ln.Close()
 		}
 	}
@@ -2394,7 +2406,7 @@ func main() {
 				logger.Error("sentinel: disabled (%v)", err)
 			} else {
 				sw.InitialScan()
-				go sw.Run()
+				crashguard.Go("slinit.main/Run", sw.Run)
 				sentinelWatcher = sw
 				logger.Info("sentinel: watching %s", sentinelDir)
 			}
@@ -2420,7 +2432,7 @@ func main() {
 			// "slinit booting..." and a prompt, nothing else.
 			logger.Warn("bootmode=%s: shell active on /dev/console (exit shell or `slinitctl shutdown` to reboot)", kOpts.Mode)
 			label := fmt.Sprintf("bootmode=%s", kOpts.Mode)
-			go func() {
+			crashguard.Go("slinit.main rescue shell", func() {
 				// Wrap panics so a bug in runRescueShell (e.g. a
 				// termios syscall regression) reaches the crash-shell
 				// / emergency-reboot path instead of dumping to
@@ -2432,7 +2444,7 @@ func main() {
 				// Through the gate: after a remain, this loop is
 				// no longer the one running.
 				shutdownGate.Request(service.ShutdownReboot, 0)
-			}()
+			})
 		}
 
 		shutdownGate.HandOver(func(st service.ShutdownType, flags uint8) {
@@ -2669,7 +2681,7 @@ func debuggerForceFail(set *service.ServiceSet) func(name string) error {
 		if svc == nil {
 			return fmt.Errorf("service %q not loaded", name)
 		}
-		go set.ForceStopService(svc)
+		crashguard.Go1("slinit.debuggerForceFail/ForceStopService", set.ForceStopService, svc)
 		return nil
 	}
 }
@@ -2695,7 +2707,7 @@ func (l *debuggerStopOnStart) ServiceEvent(_ service.Service, event service.Serv
 	if event != service.EventStarted {
 		return
 	}
-	go l.once.Do(l.dbg.Stop)
+	crashguard.Go1("slinit.ServiceEvent/Do", l.once.Do, l.dbg.Stop)
 }
 
 // pathSpecs is the service's start-on-path-* configuration as
@@ -2729,7 +2741,7 @@ func (l *pathRearmListener) ServiceEvent(_ service.Service, event service.Servic
 		// froze every start and stop. Order does not matter: a stale
 		// Rearm at worst fires a start of a running service, a no-op.
 		// A path it cannot watch is logged and retried by pathwatch.
-		go l.reg.Rearm()
+		crashguard.Go("slinit.ServiceEvent/Rearm", l.reg.Rearm)
 	}
 }
 
@@ -3021,14 +3033,14 @@ func mountLocalFsBestEffort(logger *logging.Logger) {
 func rebootOnSignalWhileBlocked(logger *logging.Logger) func() {
 	ch := eventloop.SetupEarlySignals()
 	done := make(chan struct{})
-	go func() {
+	crashguard.Go("slinit.rebootOnSignalWhileBlocked", func() {
 		select {
 		case sig := <-ch:
 			logger.Notice("Received %v at recovery prompt, rebooting", sig)
 			shutdown.Execute(service.ShutdownReboot, logger)
 		case <-done:
 		}
-	}()
+	})
 	return func() {
 		signal.Stop(ch)
 		close(done)
@@ -3440,11 +3452,11 @@ func startWatchdog(isPID1, containerMode, noWatchdog bool,
 		Armed: func(f *watchdog.Feeder) {
 			logger.Notice("Hardware watchdog armed: device=%s timeout=%s interval=%s",
 				f.Device(), f.Timeout(), f.Interval())
-			go func() {
+			crashguard.Go("slinit.startWatchdog", func() {
 				if err := f.Run(context.Background()); err != nil {
 					logger.Error("Watchdog feeder stopped: %v", err)
 				}
-			}()
+			})
 		},
 		Unavailable: func(err error) {
 			// Most common cause is "no device" on bare-metal kernels without
@@ -3667,10 +3679,10 @@ func exitFlushed(cal *logging.CatchAllLogger, code int) {
 	}
 	if exitCtrlServer != nil {
 		done := make(chan struct{})
-		go func() {
+		crashguard.Go("slinit.exitFlushed", func() {
 			exitCtrlServer.Stop()
 			close(done)
-		}()
+		})
 		select {
 		case <-done:
 		case <-time.After(2 * time.Second):
@@ -3678,10 +3690,10 @@ func exitFlushed(cal *logging.CatchAllLogger, code int) {
 	}
 	if cal != nil {
 		done := make(chan struct{})
-		go func() {
+		crashguard.Go("slinit.exitFlushed", func() {
 			cal.Stop()
 			close(done)
-		}()
+		})
 		select {
 		case <-done:
 		case <-time.After(2 * time.Second):

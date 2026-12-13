@@ -8,6 +8,8 @@ import (
 	"os/exec"
 	"syscall"
 	"time"
+
+	"github.com/sunlightlinux/slinit/internal/crashguard"
 )
 
 // Ad-hoc command execution that survives PID 1's orphan reaper.
@@ -251,7 +253,7 @@ func waitAdhoc(cmd *exec.Cmd) error {
 		known bool // err (or its absence) reflects a real wait status
 	}
 	waitDone := make(chan result, 1)
-	go func() {
+	crashguard.Go("process.waitAdhoc", func() {
 		err := cmd.Wait()
 		var ee *exec.ExitError
 		switch {
@@ -278,7 +280,7 @@ func waitAdhoc(cmd *exec.Cmd) error {
 			// supervisor), which then signalled 1 instead.
 			waitDone <- result{err, false}
 		}
-	}()
+	})
 
 	res := <-waitDone
 	if res.known {

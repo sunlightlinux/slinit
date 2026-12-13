@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/sunlightlinux/slinit/internal/crashguard"
 	"github.com/sunlightlinux/slinit/pkg/logging"
 	"github.com/sunlightlinux/slinit/pkg/process"
 	"github.com/sunlightlinux/slinit/pkg/service"
@@ -344,7 +345,7 @@ func (el *EventLoop) checkInactive() bool {
 			now := time.Now()
 			if el.restartWaitUntil.IsZero() {
 				el.restartWaitUntil = now.Add(clientRestartWait)
-				time.AfterFunc(clientRestartWait, el.services.PokeInactive)
+				crashguard.AfterFunc("eventloop.checkInactive timer", clientRestartWait, el.services.PokeInactive)
 			}
 			if now.Before(el.restartWaitUntil) {
 				return false
@@ -615,7 +616,7 @@ func (el *EventLoop) startShutdownReporter() {
 	}
 	el.shutdownReporterStop = stop
 	el.mu.Unlock()
-	go func() {
+	crashguard.Go("eventloop.startShutdownReporter", func() {
 		ticker := time.NewTicker(10 * time.Second)
 		defer ticker.Stop()
 		for {
@@ -626,7 +627,7 @@ func (el *EventLoop) startShutdownReporter() {
 				return
 			}
 		}
-	}()
+	})
 }
 
 // stopShutdownReporter stops the periodic shutdown reporter.
@@ -654,7 +655,7 @@ func (el *EventLoop) isShuttingDown() bool {
 func (el *EventLoop) queuePowerHook() {
 	el.powerOnce.Do(func() {
 		el.powerPending = make(chan struct{}, 1)
-		go el.runPowerHooks(el.powerPending)
+		crashguard.Go1("eventloop.queuePowerHook/runPowerHooks", el.runPowerHooks, el.powerPending)
 	})
 	select {
 	case el.powerPending <- struct{}{}:
@@ -802,7 +803,7 @@ func (el *EventLoop) runPreShutdown(shutdownType service.ShutdownType) {
 		return
 	}
 	done := make(chan struct{})
-	go func() {
+	crashguard.Go("eventloop.runPreShutdown", func() {
 		defer close(done)
 		// A panic on its own goroutine would take PID 1 down
 		// mid-shutdown; the stop goes on without it instead.
@@ -812,7 +813,7 @@ func (el *EventLoop) runPreShutdown(shutdownType service.ShutdownType) {
 			}
 		}()
 		el.OnPreShutdown(shutdownType)
-	}()
+	})
 	limit := el.effectiveEmergencyTimeout()
 	t := time.NewTimer(limit)
 	defer t.Stop()
@@ -841,7 +842,7 @@ func (el *EventLoop) armEmergencyTimer() {
 	forceExitCh := el.forceExitCh
 	services := el.services
 	timeout := el.effectiveEmergencyTimeout()
-	el.emergencyTimer = time.AfterFunc(timeout, func() {
+	el.emergencyTimer = crashguard.AfterFunc("eventloop.armEmergencyTimer timer", timeout, func() {
 		blocking := formatBlockingServices(services.GetActiveServiceInfo())
 		logger.Error("Services did not stop within %v, forcing shutdown%s",
 			timeout, blocking)
@@ -873,7 +874,7 @@ func (el *EventLoop) resetEmergencyTimer(d time.Duration) {
 	logger := el.logger
 	forceExitCh := el.forceExitCh
 	services := el.services
-	el.emergencyTimer = time.AfterFunc(d, func() {
+	el.emergencyTimer = crashguard.AfterFunc("eventloop.resetEmergencyTimer timer", d, func() {
 		blocking := formatBlockingServices(services.GetActiveServiceInfo())
 		logger.Error("Escalated emergency timeout reached, forcing shutdown%s",
 			blocking)

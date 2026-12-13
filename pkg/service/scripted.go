@@ -6,6 +6,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/sunlightlinux/slinit/internal/crashguard"
 	"github.com/sunlightlinux/slinit/pkg/process"
 )
 
@@ -434,7 +435,7 @@ func (s *ScriptedService) BringUp() bool {
 	s.closeDoneCh()
 	s.doneCh = make(chan struct{})
 	s.timerUpdateCh = make(chan struct{}, 1)
-	go s.monitorStart(exitCh)
+	crashguard.Go1("service.BringUp/monitorStart", s.monitorStart, exitCh)
 
 	// Arm start timeout
 	if s.startTimeout > 0 {
@@ -490,7 +491,7 @@ func (s *ScriptedService) BringDown() {
 	s.closeDoneCh()
 	s.doneCh = make(chan struct{})
 	s.timerUpdateCh = make(chan struct{}, 1)
-	go s.monitorStop(exitCh)
+	crashguard.Go1("service.BringDown/monitorStop", s.monitorStop, exitCh)
 
 	// Arm stop timeout
 	if s.stopTimeout > 0 {

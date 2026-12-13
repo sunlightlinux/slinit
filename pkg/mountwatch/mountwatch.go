@@ -25,6 +25,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/sunlightlinux/slinit/internal/crashguard"
 )
 
 // mountInfoPath is the mount table this watcher follows.
@@ -120,7 +122,7 @@ func New(logger Logger) (*Watcher, error) {
 
 	// The loop is started here rather than by the caller so the file has
 	// exactly one owner. It costs nothing until a service registers.
-	go w.run()
+	crashguard.Go("mountwatch.New/run", w.run)
 	return w, nil
 }
 

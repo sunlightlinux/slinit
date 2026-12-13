@@ -7,6 +7,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/sunlightlinux/slinit/internal/crashguard"
 )
 
 // schedLock is queueMu plus a count of how many times it has been taken
@@ -98,7 +100,7 @@ func (ss *ServiceSet) WatchForStalls(dumpPath string) func() {
 // so a test can drive it in milliseconds.
 func (ss *ServiceSet) watchForStalls(probe, threshold time.Duration, report func(time.Duration)) func() {
 	done := make(chan struct{})
-	go func() {
+	crashguard.Go("service.watchForStalls", func() {
 		t := time.NewTicker(probe)
 		defer t.Stop()
 
@@ -156,7 +158,7 @@ func (ss *ServiceSet) watchForStalls(probe, threshold time.Duration, report func
 			reported = held
 			report(held)
 		}
-	}()
+	})
 	return func() { close(done) }
 }
 

@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/sunlightlinux/slinit/internal/crashguard"
 )
 
 const (
@@ -175,7 +177,7 @@ func StartCatchAll(logPath string) (*CatchAllLogger, error) {
 
 	// Start the reader goroutine.
 	cal.wg.Add(1)
-	go cal.drain()
+	crashguard.Go("logging.StartCatchAll/drain", cal.drain)
 
 	return cal, nil
 }
@@ -272,7 +274,7 @@ func (c *CatchAllLogger) startConsoleTee() {
 	c.consoleQ = make(chan []byte, catchAllConsoleQueueLines)
 	c.consoleWrote = make(chan struct{}, 1)
 	c.consoleDone = make(chan struct{})
-	go func() {
+	crashguard.Go("logging.startConsoleTee", func() {
 		defer close(c.consoleDone)
 		for b := range c.consoleQ {
 			c.console.Write(b)
@@ -283,7 +285,7 @@ func (c *CatchAllLogger) startConsoleTee() {
 			default:
 			}
 		}
-	}()
+	})
 }
 
 // toConsole queues one line for the console. When the queue is full it

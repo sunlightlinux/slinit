@@ -8,6 +8,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/sunlightlinux/slinit/internal/crashguard"
 	"github.com/sunlightlinux/slinit/pkg/process"
 )
 
@@ -54,7 +55,7 @@ func (sr *ServiceRecord) armOOMWatcher() {
 	// is non-fatal; we re-read on each tick.
 	baseline := readOOMCounters(eventsPath)
 
-	go func() {
+	crashguard.Go("service.armOOMWatcher", func() {
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
 		for {
@@ -94,7 +95,7 @@ func (sr *ServiceRecord) armOOMWatcher() {
 			set.queueMu.Unlock()
 			return
 		}
-	}()
+	})
 }
 
 // cancelOOMWatcher stops the watcher goroutine if armed.

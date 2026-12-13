@@ -16,6 +16,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/sunlightlinux/slinit/internal/crashguard"
 	"github.com/sunlightlinux/slinit/pkg/logging"
 	"github.com/sunlightlinux/slinit/pkg/process"
 )
@@ -647,10 +648,10 @@ func runHookDir(scripts, args []string, budget time.Duration, logger *logging.Lo
 	var wg sync.WaitGroup
 	for i, path := range scripts {
 		wg.Add(1)
-		go func() {
+		crashguard.Go("shutdown.runHookDir", func() {
 			defer wg.Done()
 			results[i] = runHookScript(path, args, budget, env...)
-		}()
+		})
 	}
 	wg.Wait()
 	for i, path := range scripts {

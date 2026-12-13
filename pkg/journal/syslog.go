@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/sunlightlinux/slinit/internal/crashguard"
 )
 
 // SyslogPath is where syslog(3), logger(1) and every other syslog
@@ -130,13 +132,13 @@ func NewSyslogReader(emitter *Emitter, path string) (*SyslogReader, error) {
 // Run reads messages until Stop is called or ctx is done.
 func (r *SyslogReader) Run(ctx context.Context) {
 	defer close(r.done)
-	go func() {
+	crashguard.Go("journal.Run", func() {
 		select {
 		case <-ctx.Done():
 			r.conn.Close()
 		case <-r.done:
 		}
-	}()
+	})
 
 	buf := make([]byte, syslogMaxDatagram)
 	oob := make([]byte, unix.CmsgSpace(unix.SizeofUcred))

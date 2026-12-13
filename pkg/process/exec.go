@@ -15,6 +15,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/sunlightlinux/slinit/internal/crashguard"
 	"github.com/sunlightlinux/slinit/internal/dirtrust"
 	"github.com/sunlightlinux/slinit/internal/safepath"
 )
@@ -839,7 +840,7 @@ func StartProcess(params ExecParams) (int, <-chan ChildExit, error) {
 	exitCh := make(chan ChildExit, 1)
 
 	// Goroutine that waits for the process to finish
-	go func() {
+	crashguard.Go("process.StartProcess", func() {
 		defer close(exitCh)
 		defer DefaultExitRouter.Unregister(pid)
 		// Release lock file when process exits
@@ -867,7 +868,7 @@ func StartProcess(params ExecParams) (int, <-chan ChildExit, error) {
 			known  bool
 		}
 		waitDone := make(chan waitResult, 1)
-		go func() {
+		crashguard.Go("process.StartProcess", func() {
 			if watch != nil {
 				status, known := watch.wait()
 				// The child is gone, so this returns once the output
@@ -906,7 +907,7 @@ func StartProcess(params ExecParams) (int, <-chan ChildExit, error) {
 				cmd.Process.Release()
 				waitDone <- waitResult{known: false}
 			}
-		}()
+		})
 
 		var status syscall.WaitStatus
 		select {
@@ -914,7 +915,7 @@ func StartProcess(params ExecParams) (int, <-chan ChildExit, error) {
 			// Orphan reaper got there first. Drain the cmd.Wait() goroutine
 			// in the background so it doesn't leak — Wait4 will eventually
 			// return ECHILD now that the child is reaped.
-			go func() { <-waitDone }()
+			crashguard.Go("process.StartProcess", func() { <-waitDone })
 		case res := <-waitDone:
 			if res.known {
 				// cmd.Wait() won the race and has the real status.
@@ -944,7 +945,7 @@ func StartProcess(params ExecParams) (int, <-chan ChildExit, error) {
 			PID:    pid,
 			Status: status,
 		}
-	}()
+	})
 
 	return pid, exitCh, nil
 }

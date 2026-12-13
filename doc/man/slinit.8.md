@@ -949,6 +949,25 @@ for sockets that already exist. A value already that high is left
 alone. A lower value set later with **sysctl**(8) applies to the
 sockets created after it.
 
+**A panic in slinit.** As PID 1, a panic anywhere in slinit ends in
+the crash path, not in an exit (which the kernel answers with
+"Attempted to kill init!" and nothing synced): the message and the
+stack of the goroutine that panicked go to */dev/console*, the crash
+shell is offered when **slinit.crash-shell** is on the kernel command
+line, every process is killed, the file systems are synced for as long
+as the sync makes progress, and the machine reboots. In a container
+the message and the stack go to standard error and slinit exits with
+status 111. Before this applied to the main goroutine only; a panic on
+any other one ended the process at once. The exception is the code
+that reads one client's request on the control socket, the read-only
+socket or the metrics endpoint: a panic there, in that code itself,
+closes that client's connection, is logged as an error with its stack
+(the first three a minute; the rest are counted, and all of them are
+in the **slinit_recovered_panics_total** metric) and slinit carries
+on. One that happens beneath it, inside the service manager, is a
+crash like any other. An slinit that is not PID 1 dies of a panic
+with the Go runtime's own report, as any program does.
+
 **Machine ID and hostname.** Every journal event carries the machine
 ID from */etc/machine-id*. An empty file, or one holding
 `uninitialized`, is treated as no ID at all, as systemd does, and one
@@ -1012,8 +1031,8 @@ Recognised **slinit.**-prefixed selectors:
 * **slinit.debug-shell** — arm a persistent sulogin on a secondary VT.
 * **slinit.confirm-spawn** — prompt before each service is brought up.
   A prompt left unanswered for 30 seconds starts the service.
-* **slinit.crash-shell** — drop to sulogin instead of exiting on PID-1
-  panic.
+* **slinit.crash-shell** — on a panic of PID 1, on any goroutine, drop
+  to sulogin on the console before the emergency reboot.
 * **slinit.debug** — verbose console logging: debug level, with the
   compact boot console replaced by the full timestamped log stream.
 * **slinit.quiet**, or the bare token **splash** — a quiet boot: no

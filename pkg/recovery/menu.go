@@ -27,6 +27,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/sunlightlinux/slinit/internal/crashguard"
 	"github.com/sunlightlinux/slinit/pkg/process"
 )
 
@@ -302,7 +303,7 @@ func readByte(r io.Reader, b *box, timeout time.Duration, verb string, interrupt
 		defer cr.cancelRead(exited)
 	}
 	defer close(done)
-	go func() {
+	crashguard.Go("recovery.readByte", func() {
 		defer close(exited)
 		br := bufio.NewReader(r)
 		for {
@@ -339,7 +340,7 @@ func readByte(r io.Reader, b *box, timeout time.Duration, verb string, interrupt
 			inputCh <- b
 			return
 		}
-	}()
+	})
 
 	// clearPrompt wipes the countdown text on the way out so any
 	// [OK] name line that fires next (via ResumeBootConsole or the

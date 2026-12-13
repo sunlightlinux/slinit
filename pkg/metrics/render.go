@@ -20,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sunlightlinux/slinit/internal/crashguard"
 	"github.com/sunlightlinux/slinit/pkg/service"
 )
 
@@ -126,6 +127,9 @@ func renderLocked(b *strings.Builder, ss *service.ServiceSet, version string) {
 		"Restarts caused by a service missing its watchdog deadline.")
 	fmt.Fprintf(b, "slinit_watchdog_restarts_total %d\n", ss.WatchdogMisses())
 
+	metric(b, "slinit_recovered_panics_total", "counter",
+		"Panics in the handling of one client's request that ended that connection instead of slinit.")
+	fmt.Fprintf(b, "slinit_recovered_panics_total %d\n", crashguard.Recovered())
 }
 
 // metric writes the HELP and TYPE lines a scraper reads before the

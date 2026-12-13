@@ -12,6 +12,7 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/sunlightlinux/slinit/internal/crashguard"
 	"github.com/sunlightlinux/slinit/pkg/logging"
 	"github.com/sunlightlinux/slinit/pkg/service"
 	"golang.org/x/sys/unix"
@@ -272,7 +273,7 @@ func unmountAll(logger *logging.Logger) {
 func remountReadOnlyBounded(target string, logger *logging.Logger) {
 	done := make(chan error, 1)
 	mount := mountFunc
-	go func() { done <- mount("", target, "", unix.MS_REMOUNT|unix.MS_RDONLY, "") }()
+	crashguard.Go("shutdown.remountReadOnlyBounded", func() { done <- mount("", target, "", unix.MS_REMOUNT|unix.MS_RDONLY, "") })
 	select {
 	case err := <-done:
 		if err != nil {
@@ -296,10 +297,10 @@ var umountTimeout = 90 * time.Second
 // stuck call is left behind.
 func unmountBounded(e mountEntry, logger *logging.Logger) {
 	done := make(chan struct{})
-	go func() {
+	crashguard.Go("shutdown.unmountBounded", func() {
 		unmountOne(e, logger)
 		close(done)
-	}()
+	})
 	select {
 	case <-done:
 		return
@@ -307,7 +308,7 @@ func unmountBounded(e mountEntry, logger *logging.Logger) {
 	}
 	logger.Error("Unmounting %s timed out after %v, detaching it", e.target, umountTimeout)
 	detached := make(chan error, 1)
-	go func() { detached <- unmountFunc(e.target, int(unix.MNT_DETACH)) }()
+	crashguard.Go("shutdown.unmountBounded", func() { detached <- unmountFunc(e.target, int(unix.MNT_DETACH)) })
 	select {
 	case err := <-detached:
 		if err != nil {

@@ -23,6 +23,8 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/sunlightlinux/slinit/internal/crashguard"
 )
 
 // Logger is the minimum interface svcdirwatch needs.
@@ -253,7 +255,7 @@ func (w *Watcher) scheduleLocked(dir, name string) {
 		p = &pending{wasKnown: was}
 		w.pending[k] = p
 	}
-	p.timer = time.AfterFunc(w.opts.DebounceInterval, func() {
+	p.timer = crashguard.AfterFunc("svcdirwatch.scheduleLocked timer", w.opts.DebounceInterval, func() {
 		w.fire(dir, name)
 	})
 }

@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/sunlightlinux/slinit/internal/crashguard"
 	"github.com/sunlightlinux/slinit/pkg/process"
 )
 
@@ -212,7 +213,7 @@ func (cr *CronRunner) Start() {
 	}
 	cr.stopCh = make(chan struct{})
 	cr.doneCh = make(chan struct{})
-	go cr.loop()
+	crashguard.Go("service.Start/loop", cr.loop)
 }
 
 // active reports whether the loop is running and has not been told to stop.
@@ -293,7 +294,7 @@ func (cr *CronRunner) loopExited() {
 	cr.startPending = false
 	cr.stopCh = make(chan struct{})
 	cr.doneCh = make(chan struct{})
-	go cr.loop()
+	crashguard.Go("service.loopExited/loop", cr.loop)
 }
 
 // loopInterval drives the "every N seconds" schedule.
@@ -658,7 +659,7 @@ func (cr *CronRunner) fireContext() (context.Context, context.CancelFunc) {
 		ctx, cancel = context.WithTimeout(context.Background(), cr.interval)
 	}
 	stopCh := cr.stopCh
-	go func() {
+	crashguard.Go("service.fireContext", func() {
 		select {
 		case <-stopCh:
 		case <-ctx.Done():
@@ -669,7 +670,7 @@ func (cr *CronRunner) fireContext() (context.Context, context.CancelFunc) {
 			cancel()
 		case <-ctx.Done():
 		}
-	}()
+	})
 	return ctx, cancel
 }
 
@@ -811,12 +812,12 @@ func (c *cronSlot) cronHold() <-chan struct{} {
 		return pending[0]
 	}
 	all := make(chan struct{})
-	go func() {
+	crashguard.Go("service.cronHold", func() {
 		for _, ch := range pending {
 			<-ch
 		}
 		close(all)
-	}()
+	})
 	return all
 }
 

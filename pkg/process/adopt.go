@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/sunlightlinux/slinit/internal/crashguard"
 )
 
 // Adopting a main process slinit did not fork.
@@ -131,7 +133,7 @@ func adoptProcess(router *ExitRouter, pid int, check func(pid int) error) (*Adop
 		released: make(chan struct{}),
 	}
 	a.noteIDs()
-	go a.watch()
+	crashguard.Go("process.adoptProcess/watch", a.watch)
 	return a, nil
 }
 

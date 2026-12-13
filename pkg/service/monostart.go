@@ -5,6 +5,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/sunlightlinux/slinit/internal/crashguard"
 )
 
 // MonoStarter starts services at monotonic times, a .timer's
@@ -68,7 +70,7 @@ func NewMonoStarter(ss *ServiceSet, logger ServiceLogger) *MonoStarter {
 		timers: map[string]*time.Timer{}, bootDone: map[string]bool{},
 		armedAt: map[string]time.Time{}, activeDone: map[string]bool{}, lastFire: map[string]time.Time{},
 		heard: map[Service]bool{}, now: time.Now, bootTime: kernelBootTime()}
-	go m.run()
+	crashguard.Go("service.NewMonoStarter/run", m.run)
 	return m
 }
 
@@ -301,7 +303,7 @@ func (m *MonoStarter) arm(name string) {
 	m.note(name, elapse)
 	wait := elapse.Sub(m.now())
 	var t *time.Timer
-	t = time.AfterFunc(max(wait, 0), func() { m.do(func() { m.fired(name, t, target) }) })
+	t = crashguard.AfterFunc("service.arm timer", max(wait, 0), func() { m.do(func() { m.fired(name, t, target) }) })
 	m.timers[name] = t
 }
 

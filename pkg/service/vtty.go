@@ -11,6 +11,8 @@ import (
 	"syscall"
 	"time"
 	"unsafe"
+
+	"github.com/sunlightlinux/slinit/internal/crashguard"
 )
 
 // PTY ioctl constants (Linux amd64/arm64).
@@ -154,8 +156,8 @@ func OpenVirtualTTY(serviceName string, scrollback int, sockDir string) (*Virtua
 		serviceName: serviceName,
 	}
 
-	go vt.acceptLoop()
-	go vt.readLoop()
+	crashguard.Go("service.OpenVirtualTTY/acceptLoop", vt.acceptLoop)
+	crashguard.Go("service.OpenVirtualTTY/readLoop", vt.readLoop)
 
 	return vt, slavePath, nil
 }
@@ -316,7 +318,7 @@ func (vt *VirtualTTY) readLoop() {
 	// run in 60 of the vtty tests under CPU load. (Fd() also took the
 	// file out of the poller, which is why Close had to flip O_NONBLOCK
 	// to unblock it.) Exits when Close interrupts the read, or on EIO.
-	go func() {
+	crashguard.Go("service.readLoop", func() {
 		defer close(dataCh)
 		send := func(r readResult) bool {
 			select {
@@ -346,7 +348,7 @@ func (vt *VirtualTTY) readLoop() {
 				return
 			}
 		}
-	}()
+	})
 
 	// Reusable client snapshot slice — avoids allocation per read
 	var clientsBuf []*vttyClient
@@ -440,7 +442,7 @@ func (vt *VirtualTTY) addClient(conn net.Conn) {
 	// started after the scrollback write, a client dropped before then
 	// had no forwarder to close it, and the wait never ended.
 	// (removeClient waited on it too, until that froze the pump.)
-	go vt.forwardInput(c)
+	crashguard.Go1("service.addClient/forwardInput", vt.forwardInput, c)
 	vt.clients[id] = c
 
 	// Send scrollback buffer

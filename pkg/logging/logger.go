@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"github.com/sunlightlinux/slinit/internal/crashguard"
 )
 
 // Level represents the logging level.
@@ -504,7 +506,7 @@ func startSyslogQueue(w *syslog.Writer) *syslogQueue {
 		quit: make(chan struct{}),
 		done: make(chan struct{}),
 	}
-	go sq.run()
+	crashguard.Go("logging.startSyslogQueue/run", sq.run)
 	return sq
 }
 

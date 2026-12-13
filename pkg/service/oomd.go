@@ -13,6 +13,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/sunlightlinux/slinit/internal/crashguard"
 )
 
 // oomMonitor is slinit's oomd-lite: systemd-oomd's per-unit ManagedOOM*
@@ -129,7 +131,7 @@ func (m *oomMonitor) register(set *ServiceSet, e *oomEntry) {
 	m.entries[e.rec] = e
 	if !m.running && !m.manual {
 		m.running = true
-		go m.loop(set)
+		crashguard.Go1("service.register/loop", m.loop, set)
 	}
 }
 

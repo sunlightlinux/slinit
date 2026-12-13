@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/sunlightlinux/slinit/internal/crashguard"
 )
 
 // notifySocketRoot is where slinit creates per-service Unix datagram
@@ -112,7 +114,7 @@ func (l *NotifySocketListener) Path() string { return l.path }
 // Start launches the reader goroutine. Safe to call once.
 func (l *NotifySocketListener) Start(handler NotifySocketHandler) {
 	l.wg.Add(1)
-	go l.readLoop(handler)
+	crashguard.Go1("process.Start/readLoop", l.readLoop, handler)
 }
 
 // Stop tells the reader goroutine to exit, closes the socket, removes

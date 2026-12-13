@@ -10,6 +10,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/sunlightlinux/slinit/internal/crashguard"
 	"github.com/sunlightlinux/slinit/pkg/logging"
 	"github.com/sunlightlinux/slinit/pkg/persist"
 	"github.com/sunlightlinux/slinit/pkg/service"
@@ -203,7 +204,7 @@ func (s *Server) Start(ctx context.Context) error {
 
 	s.wg.Add(1)
 	s.acceptWg.Add(1)
-	go s.acceptLoop(s.listener, s.stopAccept)
+	crashguard.Go2("control.Start/acceptLoop", s.acceptLoop, s.listener, s.stopAccept)
 
 	s.logger.Info("Control socket listening on %s", s.sockPath)
 
@@ -299,13 +300,13 @@ func (s *Server) acceptLoop(listener net.Listener, stopCh chan struct{}) {
 		s.mu.Unlock()
 
 		s.wg.Add(1)
-		go func() {
+		crashguard.Go("control.acceptLoop", func() {
 			defer s.wg.Done()
 			c.serve()
 			s.mu.Lock()
 			delete(s.conns, c)
 			s.mu.Unlock()
-		}()
+		})
 	}
 }
 
@@ -361,7 +362,7 @@ func (s *Server) Reopen() error {
 
 	s.acceptWg.Add(1)
 	s.wg.Add(1)
-	go s.acceptLoop(listener, stopCh)
+	crashguard.Go2("control.Reopen/acceptLoop", s.acceptLoop, listener, stopCh)
 
 	s.logger.Info("Control socket re-opened on %s", s.sockPath)
 	if s.ROSockPath != "" {
@@ -423,13 +424,13 @@ func (s *Server) HandlePassCSFD(conn net.Conn) {
 	s.mu.Unlock()
 
 	s.wg.Add(1)
-	go func() {
+	crashguard.Go("control.HandlePassCSFD", func() {
 		defer s.wg.Done()
 		c.serve()
 		s.mu.Lock()
 		delete(s.conns, c)
 		s.mu.Unlock()
-	}()
+	})
 }
 
 // NologinLead is how long before a scheduled shutdown new logins are
@@ -477,7 +478,7 @@ func (s *Server) ScheduleShutdown(st service.ShutdownType, delay time.Duration, 
 				remaining := r
 				stCap := st
 				msgCap := message
-				timer := time.AfterFunc(delay-r, func() {
+				timer := crashguard.AfterFunc("control.ScheduleShutdown timer", delay-r, func() {
 					s.WallReminderFunc(stCap, remaining, msgCap)
 				})
 				s.scheduledReminders = append(s.scheduledReminders, timer)
@@ -490,7 +491,7 @@ func (s *Server) ScheduleShutdown(st service.ShutdownType, delay time.Duration, 
 	// (Stop is too late once the callback has started) waits here for
 	// scheduledMu, and went on to shut down a cancelled shutdown.
 	var timer *time.Timer
-	timer = time.AfterFunc(delay, func() {
+	timer = crashguard.AfterFunc("control.ScheduleShutdown timer", delay, func() {
 		s.scheduledMu.Lock()
 		if s.scheduledTimer != timer {
 			s.scheduledMu.Unlock()
@@ -546,7 +547,7 @@ func (s *Server) armNologinLocked(st service.ShutdownType, delay time.Duration, 
 		s.writeNologinLocked(st, deadline, message)
 		return
 	}
-	s.nologinTimer = time.AfterFunc(delay-NologinLead, func() {
+	s.nologinTimer = crashguard.AfterFunc("control.armNologinLocked timer", delay-NologinLead, func() {
 		s.scheduledMu.Lock()
 		defer s.scheduledMu.Unlock()
 		// A timer that fired as it was being stopped must not act for

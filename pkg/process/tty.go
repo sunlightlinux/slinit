@@ -11,6 +11,8 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/sunlightlinux/slinit/internal/crashguard"
 )
 
 // consoleActivePath is the kernel's list of active console tty names,
@@ -173,7 +175,7 @@ func HangupTTY(path string) error {
 		return err
 	}
 	if err := unix.IoctlSetInt(int(fd.Fd()), unix.TIOCVHANGUP, 0); err != nil {
-		go fd.Close()
+		crashguard.Go("process.HangupTTY/Close", func() { fd.Close() })
 		return err
 	}
 	return fd.Close()

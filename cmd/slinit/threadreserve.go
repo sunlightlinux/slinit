@@ -3,6 +3,8 @@ package main
 import (
 	"runtime"
 	"sync"
+
+	"github.com/sunlightlinux/slinit/internal/crashguard"
 )
 
 // Threads for later, made while making them is still possible.
@@ -44,13 +46,13 @@ func reserveThreads(n int) {
 	for i := 0; i < n; i++ {
 		locked.Add(1)
 		done.Add(1)
-		go func() {
+		crashguard.Go("slinit.reserveThreads", func() {
 			defer done.Done()
 			runtime.LockOSThread()
 			locked.Done()
 			<-release
 			runtime.UnlockOSThread()
-		}()
+		})
 	}
 	locked.Wait()
 	close(release)

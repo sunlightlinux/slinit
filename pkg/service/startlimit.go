@@ -3,6 +3,8 @@ package service
 import (
 	"sync"
 	"time"
+
+	"github.com/sunlightlinux/slinit/internal/crashguard"
 )
 
 // StartLimiter controls how many services can be starting concurrently.
@@ -168,7 +170,7 @@ func (sl *StartLimiter) armSlowTimer() {
 	if sl.slowTimer != nil {
 		sl.slowTimer.Stop()
 	}
-	sl.slowTimer = time.AfterFunc(time.Until(oldest.Add(sl.slowThreshold)), func() {
+	sl.slowTimer = crashguard.AfterFunc("service.armSlowTimer timer", time.Until(oldest.Add(sl.slowThreshold)), func() {
 		sl.mu.Lock()
 		defer sl.mu.Unlock()
 		sl.wakeNext()

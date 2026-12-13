@@ -9,6 +9,8 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+
+	"github.com/sunlightlinux/slinit/internal/crashguard"
 )
 
 // ServiceLogger is the interface for logging service events.
@@ -1195,12 +1197,12 @@ func (ss *ServiceSet) KillActiveServices() {
 	// touches no package-level state at all, which keeps it independent
 	// of anything a test does to those variables after this returns.
 	grace := stopCommandGrace
-	go func() {
+	crashguard.Go("service.KillActiveServices", func() {
 		time.Sleep(grace)
 		for _, sc := range cleaning {
 			sc.killStopCommand(grace)
 		}
-	}()
+	})
 }
 
 // GetShutdownType returns the current shutdown type.
@@ -1649,7 +1651,7 @@ func (ss *ServiceSet) fireSystemAction(action SystemAction, rebootArg string, ex
 	}
 	ss.actionMu.Unlock()
 	if cb != nil {
-		go cb(action, rebootArg, exitStatus)
+		crashguard.Go3("service.fireSystemAction/cb", cb, action, rebootArg, exitStatus)
 	}
 }
 
@@ -1664,9 +1666,9 @@ func (ss *ServiceSet) SetOnSystemAction(cb func(action SystemAction, rebootArg s
 	if cb == nil || len(pending) == 0 {
 		return
 	}
-	go func() {
+	crashguard.Go("service.SetOnSystemAction", func() {
 		for _, a := range pending {
 			cb(a.action, a.rebootArg, a.exitStatus)
 		}
-	}()
+	})
 }

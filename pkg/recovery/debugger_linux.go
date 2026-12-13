@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/sunlightlinux/slinit/internal/crashguard"
 )
 
 // DebugAction is what the debug menu returns after operator input.
@@ -254,7 +256,7 @@ func (d *Debugger) Start() error {
 	// that has since been reused by something else.
 	fd := int(tty.Fd())
 	d.menuIn = &pollReader{fd: fd, cancelFd: cancelFd}
-	go d.run(fd, wakeFd)
+	crashguard.Go2("recovery.Start/run", d.run, fd, wakeFd)
 	if d.opts.Logger != nil {
 		d.opts.Logger.Info("Boot debugger active on %s (press Ctrl-B for menu)", d.opts.ConsolePath)
 	}
@@ -308,7 +310,7 @@ func (d *Debugger) StopOrDefer() {
 		return
 	}
 	if !d.menuMu.TryLock() {
-		go d.Stop()
+		crashguard.Go("recovery.StopOrDefer/Stop", d.Stop)
 		return
 	}
 	if !d.running.CompareAndSwap(true, false) {

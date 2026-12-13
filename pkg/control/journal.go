@@ -6,6 +6,7 @@ import (
 	"io"
 	"time"
 
+	"github.com/sunlightlinux/slinit/internal/crashguard"
 	"github.com/sunlightlinux/slinit/pkg/journal"
 )
 
@@ -302,10 +303,10 @@ func (c *Connection) handleJournalSubscribe(payload []byte) error {
 	// and closes done — the main select breaks the fan-out loop so
 	// this handler doesn't leak past its connection.
 	done := make(chan struct{})
-	go func() {
+	crashguard.Go("control.handleJournalSubscribe", func() {
 		_, _ = io.Copy(io.Discard, c.conn)
 		close(done)
-	}()
+	})
 
 	for {
 		select {

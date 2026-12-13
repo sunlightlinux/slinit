@@ -36,6 +36,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/sunlightlinux/slinit/internal/crashguard"
 	"github.com/sunlightlinux/slinit/pkg/logging"
 	"github.com/sunlightlinux/slinit/pkg/process"
 )
@@ -245,10 +246,10 @@ func startLogged(cmd *exec.Cmd, kind, point, path string, logger *logging.Logger
 		return nil, err
 	}
 	done := make(chan struct{})
-	go func() {
+	crashguard.Go("hooks.startLogged", func() {
 		defer close(done)
 		pipeLines(r, kind, point, path, logger)
-	}()
+	})
 	return done, nil
 }
 

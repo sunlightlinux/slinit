@@ -16,6 +16,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/sunlightlinux/slinit/internal/crashguard"
 	"github.com/sunlightlinux/slinit/pkg/config"
 	"github.com/sunlightlinux/slinit/pkg/logging"
 	"github.com/sunlightlinux/slinit/pkg/persist"
@@ -380,6 +381,16 @@ func (cr *countingReader) Read(p []byte) (int, error) {
 
 func (c *Connection) serve() {
 	defer c.close()
+	c.serveRequests()
+}
+
+// serveRequests reads and answers the client's commands until the
+// connection ends. A panic in the code of this package that parses a
+// request or builds its reply ends this connection, not PID 1; one from
+// inside the service set, or one that left a lock below held, is PID 1's
+// crash (see internal/crashguard for both).
+func (c *Connection) serveRequests() {
+	defer crashguard.RecoverServing("a control connection", c.locksFree)
 
 	for {
 		select {
@@ -421,6 +432,39 @@ func (c *Connection) serve() {
 		}
 	}
 }
+
+// locksFree reports whether the locks a command handler takes in this
+// package are free, after a handler panicked. Each is held for a few
+// statements, or for one write to the client (writeMu, bounded by
+// writeDeadline), by this connection's goroutine or by one delivering a
+// service event to it; so one that stays taken longer than that was held
+// by the handler when it panicked, without a deferred unlock. Nothing can be done for
+// such a connection: close() would block on the lock, and so would the
+// state machine the next time it had an event for this client.
+func (c *Connection) locksFree() bool {
+	return lockFree(&c.writeMu) && lockFree(&c.handlesMu) && lockFree(&c.restartMu) &&
+		lockFree(&c.server.mu) && lockFree(&c.server.scheduledMu)
+}
+
+// lockFree reports whether mu could be taken within lockFreeWait.
+func lockFree(mu interface {
+	TryLock() bool
+	Unlock()
+}) bool {
+	for deadline := time.Now().Add(writeDeadline + lockFreeWait); ; time.Sleep(time.Millisecond) {
+		if mu.TryLock() {
+			mu.Unlock()
+			return true
+		}
+		if time.Now().After(deadline) {
+			return false
+		}
+	}
+}
+
+// lockFreeWait is what a lock is given beyond a write's deadline: none
+// is kept across a call into the service set.
+var lockFreeWait = time.Second
 
 func (c *Connection) dispatch(cmd uint8, payload []byte) error {
 	// Defense-in-depth: even though the control socket is mode 0600, an
@@ -1631,6 +1675,7 @@ func bootTimeLocked(ss *service.ServiceSet) BootTimeInfo {
 }
 
 func (c *Connection) handleCatLog(payload []byte) error {
+	crashguard.TestPoint("control-catlog")
 	flags, handle, err := DecodeCatLogRequest(payload)
 	if err != nil {
 		return c.writePacket(RplyBadReq, nil)

@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/sunlightlinux/slinit/internal/crashguard"
 )
 
 // socket-activation = on-demand, systemd-style.
@@ -60,7 +62,7 @@ func (s *ProcessService) armOnDemand() error {
 	s.demandGen++
 	gen := s.demandGen
 
-	go s.watchOnDemand(fds, wake[0], gen)
+	crashguard.Go3("service.armOnDemand/watchOnDemand", s.watchOnDemand, fds, wake[0], gen)
 	return nil
 }
 
@@ -203,7 +205,7 @@ func (s *ProcessService) activateOnDemandLocked() {
 			// leaves the window.
 			wait := s.demandTriggers[0].Add(onDemandTriggerInterval).Sub(now)
 			gen := s.demandGen
-			time.AfterFunc(wait, func() {
+			crashguard.AfterFunc("service.activateOnDemandLocked timer", wait, func() {
 				s.services.queueMu.Lock()
 				defer s.services.queueMu.Unlock()
 				if s.demandGen != gen {
@@ -279,7 +281,7 @@ func (s *ProcessService) launchOnDemandLocked() {
 		s.services.logger.Info("Service '%s': waiting %v before start (start-delay)",
 			s.serviceName, s.startDelay)
 		gen := s.demandGen
-		s.startDelayT = time.AfterFunc(s.startDelay, func() {
+		s.startDelayT = crashguard.AfterFunc("service.launchOnDemandLocked timer", s.startDelay, func() {
 			s.services.queueMu.Lock()
 			defer s.services.queueMu.Unlock()
 			s.startDelayT = nil

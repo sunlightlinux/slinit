@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/sunlightlinux/slinit/internal/crashguard"
 	"github.com/sunlightlinux/slinit/pkg/config"
 	"github.com/sunlightlinux/slinit/pkg/service"
 )
@@ -111,7 +112,7 @@ func (s *Server) startReadOnly(stopCh chan struct{}) error {
 	}
 	s.wg.Add(1)
 	s.acceptWg.Add(1)
-	go s.roAcceptLoop(ln, stopCh)
+	crashguard.Go2("control.startReadOnly/roAcceptLoop", s.roAcceptLoop, ln, stopCh)
 	s.logger.Info("Read-only control socket listening on %s", path)
 	return nil
 }
@@ -204,7 +205,7 @@ func (s *Server) roAcceptLoop(ln net.Listener, stopCh chan struct{}) {
 		}
 		s.mu.Unlock()
 		s.wg.Add(1)
-		go func() {
+		crashguard.Go("control.roAcceptLoop", func() {
 			defer s.wg.Done()
 			defer func() { <-s.roSlots }()
 			serveReadOnly(s, conn)
@@ -217,13 +218,18 @@ func (s *Server) roAcceptLoop(ln net.Listener, stopCh chan struct{}) {
 			}
 			s.mu.Unlock()
 			conn.Close()
-		}()
+		})
 	}
 }
 
 // serveReadOnly answers the read-only command set until the peer hangs
 // up, sends anything else, or the connection's lifetime runs out.
 func serveReadOnly(s *Server, conn net.Conn) {
+	// As for a control connection: a panic in this package's own code
+	// ends the connection (the caller closes it), not PID 1.
+	defer crashguard.RecoverServing("a read-only control connection", func() bool {
+		return lockFree(&s.mu) && lockFree(&s.roList.mu)
+	})
 	_ = conn.SetDeadline(time.Now().Add(roConnLifetime))
 	// Handles of this connection's CmdFindService answers: few, since a
 	// connection makes at most roMaxRequests requests.

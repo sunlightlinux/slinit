@@ -7,6 +7,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/sunlightlinux/slinit/internal/crashguard"
 )
 
 // start-on-calendar: start the service at the times a systemd-style
@@ -175,7 +177,7 @@ func (c *CalendarStarter) Add(svc Service) {
 // nothing is caught up, as in systemd.
 func (c *CalendarStarter) armCatchUpLocked(name string, spec *CalendarSpec, tm calTiming) {
 	var t *time.Timer
-	t = time.AfterFunc(0, func() {
+	t = crashguard.AfterFunc("service.armCatchUpLocked timer", 0, func() {
 		c.mu.Lock()
 		if c.timers[name] != t {
 			c.mu.Unlock()
@@ -248,7 +250,7 @@ func (c *CalendarStarter) Remove(name string) {
 // then arms the calendar after it.
 func (c *CalendarStarter) armMissedLocked(name string, spec *CalendarSpec, tm calTiming, missed time.Time) {
 	var t *time.Timer
-	t = time.AfterFunc(0, func() {
+	t = crashguard.AfterFunc("service.armMissedLocked timer", 0, func() {
 		c.mu.Lock()
 		if c.timers[name] != t {
 			c.mu.Unlock()
@@ -329,7 +331,7 @@ func (c *CalendarStarter) armFromLocked(name string, spec *CalendarSpec, from, n
 	// next), as systemd reckons from the last trigger: a delay longer
 	// than the interval skips a time, there as here.
 	var t *time.Timer
-	t = time.AfterFunc(next.Add(tm.jitter(name)).Sub(now), func() {
+	t = crashguard.AfterFunc("service.armFromLocked timer", next.Add(tm.jitter(name)).Sub(now), func() {
 		c.mu.Lock()
 		if c.timers[name] != t {
 			c.mu.Unlock() // replaced or removed since
