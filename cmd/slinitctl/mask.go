@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -34,7 +35,8 @@ func serviceName(dirs []string, name string) string {
 	if tmpl := stripServiceArg(name); tmpl != name && tmpl != "" {
 		files = append(files, tmpl)
 	}
-	for _, d := range dirs {
+	// dirs, and the rest of the daemon's path where it told it.
+	for _, d := range append(dirs[:len(dirs):len(dirs)], daemonPathDirs...) {
 		for _, f := range files {
 			p := filepath.Join(d, f)
 			if _, err := os.Stat(p); err == nil && !config.IsMaskFile(p) {
@@ -43,6 +45,58 @@ func serviceName(dirs []string, name string) string {
 		}
 	}
 	return base
+}
+
+// searchPathWhole says the client knows the daemon's whole search path:
+// the default one, or the one the daemon told (learnSearchPath). It
+// does not when -d names one directory and no daemon that loads from it
+// answers. Then a real description NAME.service, or a native template,
+// may be in a directory it cannot see, and whether NAME.service is
+// another name of NAME is a guess. The guess is good enough to read by
+// (is-enabled, the hint in an error); a command that makes or removes a
+// link then acts on the name as typed, and on no link under the other
+// name: the link may be another service's.
+var searchPathWhole = true
+
+// daemonPathDirs is the daemon's search path, where -d named one
+// directory of it and the daemon told the rest (learnSearchPath).
+var daemonPathDirs []string
+
+// knownPath is the search path a command acting in dir knows: dir, the
+// path of this instance, and whether that is all of it.
+func knownPath(dir string) (dirs []string, whole bool) {
+	return append([]string{dir}, maskSearchDirs...), searchPathWhole
+}
+
+// learnSearchPath asks the daemon behind conn for its search path
+// (CmdQueryServiceDscDir), for a client given -d flagDir. The answer is
+// used only when flagDir is one of its directories: -d may as well name
+// a tree this daemon has nothing to do with (a chroot being built).
+func learnSearchPath(flagDir string, conn net.Conn) {
+	dirs, err := queryServiceDirs(conn)
+	if err != nil {
+		return
+	}
+	if !slices.ContainsFunc(dirs, func(d string) bool { return sameDir(d, flagDir) }) {
+		return
+	}
+	daemonPathDirs, searchPathWhole = dirs, true
+}
+
+// sameDir reports a and b the same directory, by name or through links.
+func sameDir(a, b string) bool {
+	if aa, err := filepath.Abs(a); err == nil {
+		a = aa
+	}
+	if bb, err := filepath.Abs(b); err == nil {
+		b = bb
+	}
+	if a == b {
+		return true
+	}
+	fa, erra := os.Stat(a)
+	fb, errb := os.Stat(b)
+	return erra == nil && errb == nil && os.SameFile(fa, fb)
 }
 
 // otherMask is the mask of name written under its other name,
@@ -69,11 +123,14 @@ func cmdMask(dir, name string) error {
 		return err
 	}
 	// Under the service's own name, where the loader and every other
-	// command look: foo.service is the service foo.
-	dirs := append([]string{dir}, maskSearchDirs...)
-	name = serviceName(dirs, name)
+	// command look: foo.service is the service foo. Under the name
+	// typed where that cannot be known (searchPathWhole).
+	dirs, whole := knownPath(dir)
+	if whole {
+		name = serviceName(dirs, name)
+	}
 	path := filepath.Join(dir, name)
-	if config.IsMaskFile(path) || otherMask(dirs, dir, name) != "" {
+	if config.IsMaskFile(path) || (whole && otherMask(dirs, dir, name) != "") {
 		info("Service '%s' is already masked.\n", name)
 		return nil
 	}
@@ -96,11 +153,15 @@ func cmdUnmask(dir, name string) error {
 	if err := checkMaskName(name); err != nil {
 		return err
 	}
-	dirs := append([]string{dir}, maskSearchDirs...)
-	name = serviceName(dirs, name)
+	dirs, whole := knownPath(dir)
+	other := ""
+	if whole {
+		name = serviceName(dirs, name)
+		other = otherMask(dirs, dir, name)
+	}
 	// The mask, under either name it may have been made.
 	removed := false
-	for _, path := range []string{filepath.Join(dir, name), otherMask(dirs, dir, name)} {
+	for _, path := range []string{filepath.Join(dir, name), other} {
 		if path == "" || !config.IsMaskFile(path) {
 			continue
 		}
@@ -110,6 +171,12 @@ func cmdUnmask(dir, name string) error {
 		removed = true
 	}
 	if !removed {
+		if p := filepath.Join(dir, name+".service"); !whole && config.IsMaskFile(p) {
+			// Not removed on a guess: it may be another service's.
+			info("Service '%s' is not masked (%s is the mask of %s.service; if no description of that name exists it masks %s too: slinitctl unmask %s.service removes it).\n",
+				name, p, name, name, name)
+			return nil
+		}
 		info("Service '%s' is not masked.\n", name)
 		return nil
 	}

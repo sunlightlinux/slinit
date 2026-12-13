@@ -301,6 +301,19 @@ doneFlags:
 	}
 	isEnabledUnitDirs = func() []string { return config.CurrentManagerScope(catUserScope).ExistingUnitDirs() }
 
+	if servicesDir != "" {
+		// One directory of the search path: the rest is the daemon's
+		// to tell, where one answers; offline it is not asked.
+		searchPathWhole = false
+		switch command {
+		case "mask", "unmask", "is-enabled", "list-unit-files":
+			// These read the directories and need no daemon.
+			if !offlineMode {
+				askSearchPath(servicesDir, resolveSocketPath(socketPath, systemMode, userMode))
+			}
+		}
+	}
+
 	if command == "list" || command == "ls" {
 		// A -t naming no unit type is a usage error before any daemon
 		// is asked, as other usage errors are.
@@ -394,7 +407,7 @@ doneFlags:
 				// As systemctl: every name is checked before any link
 				// is made, so a typo enables nothing.
 				for i := range names {
-					names[i] = serviceName([]string{svcDir}, names[i])
+					names[i] = offlineName(svcDir, names[i])
 				}
 				if err = checkEachServiceArg(names, func(name string) error {
 					_, _, err := offlineEnableCheck(svcDir, fromSvc, name)
@@ -406,7 +419,7 @@ doneFlags:
 				}
 			} else {
 				for i := range names {
-					names[i] = serviceName([]string{svcDir}, names[i])
+					names[i] = offlineName(svcDir, names[i])
 				}
 				err = eachServiceArg(names, func(name string) error {
 					return offlineDisable(svcDir, fromSvc, name)
@@ -455,6 +468,10 @@ doneFlags:
 	conn, err = versionHandshake(conn)
 	if err != nil {
 		fatal("%v", err)
+	}
+
+	if servicesDir != "" {
+		learnSearchPath(servicesDir, conn) // for the names in its messages
 	}
 
 	// Set package-level quiet flag. For the systemctl-compatible
@@ -2249,7 +2266,10 @@ func offlineEnable(svcDir, from, to string) error {
 		return fmt.Errorf("creating waits-for.d: %w", err)
 	}
 	// Check if link already exists
-	if enableLinkExists([]string{svcDir}, link, to) {
+	// The link under the other name counts where it is known to be
+	// this service's (searchPathWhole).
+	dirs, whole := knownPath(svcDir)
+	if _, err := os.Lstat(link); err == nil || (whole && enableLinkExists(dirs, link, to)) {
 		info("Service '%s' is already enabled (from '%s').\n", to, from)
 		return nil
 	}
@@ -2263,11 +2283,39 @@ func offlineEnable(svcDir, from, to string) error {
 	return nil
 }
 
+// askSearchPath is learnSearchPath for a command that otherwise needs
+// no daemon: it connects for the one question, and a daemon that is not
+// there, or does not answer in a second, leaves the path unknown.
+func askSearchPath(flagDir, sockPath string) {
+	conn, err := connectSocket(sockPath)
+	if err != nil {
+		return
+	}
+	defer conn.Close()
+	conn.SetDeadline(time.Now().Add(time.Second))
+	hc, err := versionHandshake(conn)
+	if err != nil {
+		return
+	}
+	learnSearchPath(flagDir, hc)
+}
+
+// offlineName is the name offline enable and disable act on for the
+// name typed: the service's own (foo for foo.service) where the whole
+// search path is known, else the name as typed (searchPathWhole).
+func offlineName(svcDir, name string) string {
+	if dirs, whole := knownPath(svcDir); whole {
+		return serviceName(dirs, name)
+	}
+	return name
+}
+
 // offlineEnableCheck is what offlineEnable finds out before it changes
 // anything: the link to make, and the service it is made in, or why
 // there is none.
 func offlineEnableCheck(svcDir, from, to string) (link, fromName string, err error) {
-	if p := maskedName([]string{svcDir}, svcDir, to); p != "" {
+	dirs, _ := knownPath(svcDir)
+	if p := maskedName(dirs, svcDir, to); p != "" {
 		// As systemctl: "Unit file is masked."
 		return "", "", fmt.Errorf("service '%s' is masked (%s); unmask it first", to, p)
 	}
@@ -2281,9 +2329,11 @@ func offlineDisable(svcDir, from, to string) error {
 		return err
 	}
 	// And the link under the service's other name, if it was enabled
-	// when NAME.service was a name of its own.
+	// when NAME.service was a name of its own; not where that link may
+	// be another service's (searchPathWhole).
 	other := false
-	if alt := otherEnableLink([]string{svcDir}, link, to); alt != "" {
+	dirs, whole := knownPath(svcDir)
+	if alt := otherEnableLink(dirs, link, to); whole && alt != "" {
 		if err := os.Remove(alt); err == nil {
 			other = true
 		} else if !os.IsNotExist(err) {
