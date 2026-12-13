@@ -882,3 +882,46 @@ func TestLinkInTheNewOwnersDirectoryCountsOnlyWhenTheUIDIsIdle(t *testing.T) {
 		}
 	}
 }
+
+// And the start hands the walk what it was told (DynamicUIDBusy).
+func TestEnsureServiceDirsPassesOnThatTheUIDIsBusy(t *testing.T) {
+	if !inUserNS(t) {
+		return
+	}
+	for _, busy := range []bool{true, false} {
+		d, _ := reviewDir(t)
+		a, b := filepath.Join(d.Path, "a"), filepath.Join(d.Path, "b")
+		for _, p := range []string{a, b} {
+			if err := os.Mkdir(p, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		own := filepath.Join(a, "own")
+		if err := os.WriteFile(own, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Link(own, filepath.Join(b, "own-too")); err != nil {
+			t.Fatal(err)
+		}
+		chownTree(t, d.Path, 2000)
+		if err := os.Chown(own, 1500, 1500); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chown(d.Path, 1000, 1000); err != nil {
+			t.Fatal(err)
+		}
+		err := EnsureServiceDirs(ExecParams{RunAsUID: 2000, RunAsGID: 2000, DynamicUser: true,
+			DynamicUIDMin: testPool.Min, DynamicUIDMax: testPool.Max, DynamicUIDBusy: busy,
+			ServiceDirs: []ServiceDir{d}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := "2000:2000 0600"
+		if busy {
+			want = "1500:1500 0600"
+		}
+		if got := lstatOf(t, own); got != want {
+			t.Errorf("DynamicUIDBusy %v: a file with both links in the UID's own directories is %s; want %s", busy, got, want)
+		}
+	}
+}
