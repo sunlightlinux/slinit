@@ -542,3 +542,55 @@ func TestSystemdDirectoryAliasIsReported(t *testing.T) {
 		{name: "plain", service: "LogsDirectory=foo bar/baz\n", want: []string{"logs-directory = foo bar/baz"}, quiet: true},
 	})
 }
+
+// PrivateTmp= and ProtectControlGroups= are enums in systemd, not
+// booleans: disconnected, private and strict were read as "not yes" and
+// written as "= no", so a unit asking for the stricter form ran with
+// none, without a word. An unparseable value, which systemd ignores
+// (the earlier setting stays), also came out as "= no" and switched off
+// what the unit had switched on.
+func TestSecurityEnumAndInvalidBooleans(t *testing.T) {
+	for _, v := range []string{"disconnected", "connected", "yes", "y", "T"} {
+		out, _, err := secConvert(t, "PrivateTmp="+v+"\n")
+		if err != nil || !strings.Contains(out, "private-tmp = yes") {
+			t.Errorf("PrivateTmp=%s: err %v, want private-tmp = yes:\n%s", v, err, out)
+		}
+	}
+
+	out, warns, err := secConvert(t, "ProtectControlGroups=strict\n")
+	if err != nil || !strings.Contains(out, "protect-control-groups = yes") {
+		t.Errorf("ProtectControlGroups=strict: err %v, want protect-control-groups = yes:\n%s", err, out)
+	}
+	if !secWarned(warns, "WARN", "ProtectControlGroups=strict") {
+		t.Errorf("ProtectControlGroups=strict: no warning that the cgroup namespace is missing: %v", warns)
+	}
+	out, warns, err = secConvert(t, "ProtectControlGroups=private\n")
+	if err != nil || strings.Contains(out, "protect-control-groups") {
+		t.Errorf("ProtectControlGroups=private: err %v, want no protect-control-groups line:\n%s", err, out)
+	}
+	if !secWarned(warns, "WARN", "ProtectControlGroups=private") {
+		t.Errorf("ProtectControlGroups=private dropped without a warning: %v", warns)
+	}
+
+	// systemd ignores a line it cannot parse; what was set stays set.
+	for _, key := range []string{"PrivateTmp", "ProtectControlGroups", "ProtectClock", "ProtectKernelTunables",
+		"ProtectKernelModules", "ProtectKernelLogs", "RestrictRealtime", "LockPersonality",
+		"MemoryDenyWriteExecute", "RestrictSUIDSGID"} {
+		for _, bad := range []string{"maybe", ""} {
+			out, warns, err, _ := secConvertIn(t, key+"=yes\n", key+"="+bad+"\n")
+			native := systemdHardeningNames[key]
+			if err != nil || !strings.Contains(out, native+" = yes") || strings.Contains(out, native+" = no") {
+				t.Errorf("%s=yes then %s=%q: err %v, want %s = yes kept:\n%s", key, key, bad, err, native, out)
+			}
+			if !secWarned(warns, "WARN", key+"="+bad) {
+				t.Errorf("%s=%q ignored without a warning: %v", key, bad, warns)
+			}
+		}
+	}
+
+	// A real "no" still switches it off.
+	out, _, _, _ = secConvertIn(t, "ProtectClock=yes\n", "ProtectClock=off\n")
+	if strings.LastIndex(out, "protect-clock = no") < strings.LastIndex(out, "protect-clock = yes") {
+		t.Errorf("ProtectClock=off in a drop-in did not switch it off:\n%s", out)
+	}
+}

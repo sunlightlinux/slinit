@@ -238,6 +238,21 @@ in full under Security or Fixed):
   again by its path once the mounts are made, and `/` when the path
   leads nowhere any more. A service with `working-dir` set was not
   affected, nor one started by a slinit whose own directory is `/`.
+- **A systemd unit's `PrivateTmp=disconnected` and
+  `ProtectControlGroups=strict` are no longer read as "no".** Both are
+  enums in systemd (`connected`/`disconnected`, `private`/`strict`), and
+  the converter, which also loads units for slinit directly, took
+  anything that was not a yes for a no: a unit asking for the stricter
+  form got `private-tmp = no` or `protect-control-groups = no`, with no
+  warning. `disconnected` and `connected` are now `private-tmp = yes`,
+  `strict` is `protect-control-groups = yes` with a warning that there
+  is no cgroup namespace behind it, and `private` is left out with one.
+  The same for a value systemd cannot parse (`ProtectClock=maybe`, an
+  empty one) in these and the other yes/no hardening switches: systemd
+  ignores the line and keeps the earlier setting, slinit wrote `= no`
+  and so let a drop-in's typo switch a protection off; it is now ignored
+  with a warning. systemd's short forms `y`, `n`, `t` and `f` are read
+  as the booleans they are, in every directive.
 - **Any local user could label its entries with any journal
   namespace.** slinit-journald took a sender's `namespace` as sent on
   its world-writable events socket, so `slinit-journalctl --namespace=NS`
