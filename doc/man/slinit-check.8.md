@@ -137,7 +137,12 @@ owns on the machine checked: the user can put a symbolic link there,
 and **slinit-runner** then refuses the start (see
 **slinit-service**(5), FILESYSTEM SANDBOX). A bind, a tmpfs or an
 **inaccessible-paths** entry on */* is an error: the service does not
-load.
+load. It also warns (since 4.18.0) about an **inaccessible-paths** or
+**read-only-paths** entry whose parent directory, on the machine
+checked, is not root's or is writable by group or others (a sticky
+directory of root's holding an entry of root's excepted): who can
+write that directory can rename the entry away or put another in its
+place, and **inaccessible-paths** skips a path that does not exist.
 
 **consumer-of** is validated against the producer's service file:
 

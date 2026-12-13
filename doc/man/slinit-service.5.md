@@ -2466,7 +2466,11 @@ needs open from before, and the order of the entries does not matter.
 :   Hide each absolute path behind an empty inaccessible mount (an
     empty tmpfs for directories, */dev/null* bind for files). The
     service cannot read or list the original content. Repeatable with
-    `+=`. A path that does not exist is skipped. */* is refused (since
+    `+=`. A path that does not exist is skipped, so the setting hides
+    only what a user other than root cannot move: whoever can write
+    the directory holding the path can rename the entry away before
+    the service starts, and nothing is hidden (**slinit-check** warns
+    about such a directory). */* is refused (since
     4.18.0): an empty mount on the root directory hides nothing, since
     every absolute path passes under it.
 

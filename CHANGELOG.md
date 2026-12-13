@@ -26,6 +26,15 @@ verified with `git tag -v`.
 
 ### Added
 
+- **slinit-check warns about a hidden or read-only path that someone
+  else can replace.** `inaccessible-paths` skips a path that does not
+  exist, and `read-only-paths` acts on whatever is at the path when
+  the service starts, so a user who can write the directory holding
+  the path decides what the setting covers (`mv private p2` before the
+  start, and nothing is hidden). An entry of either setting whose
+  parent directory is not root's, or is writable by group or others
+  (a sticky directory of root's holding an entry of root's excepted),
+  gets a warning, whatever user the service runs as.
 - **slinit-check warns about a sandbox path the service's user can
   redirect.** A `temporary-filesystem`, a bind source or destination,
   or a `read-write-paths`, `read-only-paths`, `inaccessible-paths`,

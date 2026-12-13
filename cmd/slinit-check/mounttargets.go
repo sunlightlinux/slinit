@@ -2,7 +2,9 @@ package main
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"golang.org/x/sys/unix"
@@ -112,4 +114,84 @@ func userOwnedAncestor(path string, uid uint32) string {
 		}
 	}
 	return ""
+}
+
+// checkHiddenPathParents warns about an inaccessible-paths or
+// read-only-paths entry whose parent directory someone other than root
+// can write. Both settings act on what is at the path when the service
+// starts, and inaccessible-paths skips a path that is not there: a
+// user who can rename the entry away, or put another in its place,
+// decides what is hidden or read-only, whatever user the service runs
+// as. The check reads the owner and mode of the directory as it is on
+// the machine checked.
+func checkHiddenPathParents(desc *config.ServiceDescription, name string) int {
+	warnings := 0
+	for _, set := range []struct {
+		setting string
+		paths   []string
+	}{
+		{"inaccessible-paths", desc.InaccessiblePaths},
+		{"read-only-paths", desc.ReadOnlyPaths},
+	} {
+		for _, p := range set.paths {
+			p = filepath.Clean(p)
+			why := writableParent(p)
+			if why == "" {
+				continue
+			}
+			fmt.Fprintf(stderr, "  WARNING [%s]: %s %s: the directory holding it, %s, is %s: who can write that "+
+				"directory can rename the entry away or put another in its place, and the setting then applies to "+
+				"what is there (inaccessible-paths skips a path that does not exist)\n",
+				name, set.setting, p, filepath.Dir(p), why)
+			warnings++
+		}
+	}
+	return warnings
+}
+
+// writableParent says why someone other than root can replace the entry
+// at path in its directory, "" when nobody can or the directory is not
+// there to look at: the directory is not root's, or group or others
+// can write it and it is not a sticky directory of root's holding an
+// entry of root's.
+func writableParent(path string) string {
+	if path == "/" {
+		return ""
+	}
+	var dir, st unix.Stat_t
+	if err := unix.Stat(filepath.Dir(path), &dir); err != nil {
+		return ""
+	}
+	if !rootsOwn(dir.Uid) {
+		return fmt.Sprintf("owned by uid %d", dir.Uid)
+	}
+	if dir.Mode&0o022 == 0 {
+		return ""
+	}
+	if dir.Mode&unix.S_ISVTX != 0 && unix.Lstat(path, &st) == nil && rootsOwn(st.Uid) {
+		return ""
+	}
+	return fmt.Sprintf("writable by group or others (mode %04o)", dir.Mode&0o7777)
+}
+
+// rootsOwn reports whether uid is root, or, when the check runs in a
+// user namespace, the overflow uid the host's root is shown as there
+// (a container's /etc is not a directory "of a user's"). A user nobody
+// that the namespace maps is taken for the host's root too: this is a
+// lint, and the runner decides for itself.
+func rootsOwn(uid uint32) bool {
+	if uid == 0 {
+		return true
+	}
+	m, err := os.ReadFile("/proc/self/uid_map")
+	if err != nil || strings.Join(strings.Fields(string(m)), " ") == "0 0 4294967295" {
+		return false
+	}
+	overflow := uint64(65534)
+	if b, err := os.ReadFile("/proc/sys/kernel/overflowuid"); err == nil {
+		if n, err := strconv.ParseUint(strings.TrimSpace(string(b)), 10, 32); err == nil {
+			overflow = n
+		}
+	}
+	return uint64(uid) == overflow
 }
