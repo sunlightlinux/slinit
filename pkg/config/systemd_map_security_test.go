@@ -594,3 +594,115 @@ func TestSecurityEnumAndInvalidBooleans(t *testing.T) {
 		t.Errorf("ProtectClock=off in a drop-in did not switch it off:\n%s", out)
 	}
 }
+
+// lastSetting is the value of the last "key = value" line for key, ""
+// when there is none: the one the loader keeps.
+func lastSetting(out, key string) string {
+	val := ""
+	for _, line := range strings.Split(out, "\n") {
+		if k, v, ok := strings.Cut(line, " = "); ok && strings.TrimSpace(k) == key {
+			val = strings.TrimSpace(v)
+		}
+	}
+	return val
+}
+
+// settingOrOption is lastSetting, with a member of options (no-new-privs
+// is one) reading as "yes".
+func settingOrOption(out, key string) string {
+	for _, o := range strings.Fields(lastSetting(out, "options")) {
+		if o == key {
+			return "yes"
+		}
+	}
+	return lastSetting(out, key)
+}
+
+// The booleans and boolean-taking enums the hardening group did not
+// cover. systemd ignores a line it cannot parse (config_parse_bool,
+// DEFINE_CONFIG_PARSE_ENUM): the earlier value stays. Enum names are
+// case-sensitive, booleans are not.
+func TestSecuritySiblingBooleansAndEnums(t *testing.T) {
+	kept := []struct{ key, set, native, want string }{
+		{"PrivateDevices", "yes", "private-devices", "yes"},
+		{"NoNewPrivileges", "yes", "no-new-privs", "yes"},
+		{"PrivateNetwork", "yes", "namespace-net", "yes"},
+		{"ProtectSystem", "strict", "protect-system", "strict"},
+		{"ProtectHome", "read-only", "protect-home", "read-only"},
+		{"PrivateTmp", "yes", "private-tmp", "yes"},
+		{"ProtectHostname", "yes", "protect-hostname", "yes"},
+	}
+	for _, c := range kept {
+		bads := []string{"maybe", ""}
+		switch c.key {
+		case "ProtectSystem":
+			bads = append(bads, "Strict", "FULL")
+		case "ProtectHome":
+			bads = append(bads, "Read-Only", "TMPFS")
+		case "PrivateTmp":
+			bads = append(bads, "Disconnected")
+		case "ProtectHostname":
+			// An empty ProtectHostname= resets it (config_parse_protect_hostname).
+			bads = []string{"maybe", "Private"}
+		}
+		for _, bad := range bads {
+			out, warns, err, _ := secConvertIn(t, c.key+"="+c.set+"\n", c.key+"="+bad+"\n")
+			if got := settingOrOption(out, c.native); err != nil || got != c.want {
+				t.Errorf("%s=%s then %s=%q: err %v, %s = %q, want %q kept\n%s",
+					c.key, c.set, c.key, bad, err, c.native, got, c.want, out)
+			}
+			if !secWarned(warns, "WARN", c.key+"="+bad) {
+				t.Errorf("%s=%q ignored without a warning: %v", c.key, bad, warns)
+			}
+		}
+	}
+
+	// Every spelling of a boolean, in any case.
+	for _, c := range []struct{ key, native string }{
+		{"ProtectSystem", "protect-system"}, {"ProtectHome", "protect-home"},
+		{"ProtectHostname", "protect-hostname"}, {"PrivateDevices", "private-devices"},
+		{"NoNewPrivileges", "no-new-privs"}, {"PrivateNetwork", "namespace-net"},
+	} {
+		for _, yes := range []string{"y", "T", "On", "TRUE", "1"} {
+			out, _, err := secConvert(t, c.key+"="+yes+"\n")
+			if got := settingOrOption(out, c.native); err != nil || got != "yes" {
+				t.Errorf("%s=%s: err %v, %s = %q, want yes\n%s", c.key, yes, err, c.native, got, out)
+			}
+		}
+		// A real no in a drop-in switches it off.
+		for _, no := range []string{"no", "N", "off", "0"} {
+			out, _, err, _ := secConvertIn(t, c.key+"=yes\n", c.key+"="+no+"\n")
+			if got := settingOrOption(out, c.native); err != nil || (got != "" && got != "no") {
+				t.Errorf("%s=yes then %s=%s: err %v, %s = %q, want it off\n%s", c.key, c.key, no, err, c.native, got, out)
+			}
+		}
+	}
+	if out, _, _, _ := secConvertIn(t, "ProtectHostname=yes\n", "ProtectHostname=\n"); lastSetting(out, "protect-hostname") == "yes" {
+		t.Errorf("an empty ProtectHostname= did not reset it:\n%s", out)
+	}
+}
+
+// A false value of a registry boolean takes an earlier yes away.
+func TestRegistryBooleanNoClearsEarlierYes(t *testing.T) {
+	for sd, native := range map[string]string{
+		"CPUSchedulingResetOnFork": "sched-reset-on-fork",
+		"StateDirectoryAccounting": "state-directory-accounting",
+		"MemoryKSM":                "memory-ksm",
+	} {
+		out, _, err := secConvert(t, sd+"=yes\n")
+		if err != nil || lastSetting(out, native) != "yes" {
+			t.Fatalf("%s=yes: err %v, want %s = yes\n%s", sd, err, native, out)
+		}
+		out, _, err, _ = secConvertIn(t, sd+"=yes\n", sd+"=no\n")
+		if got := lastSetting(out, native); err != nil || got == "yes" {
+			t.Errorf("%s=yes then =no: err %v, %s = %q, want it off\n%s", sd, err, native, got, out)
+		}
+		out, warns, err, _ := secConvertIn(t, sd+"=yes\n", sd+"=maybe\n")
+		if got := lastSetting(out, native); err != nil || got != "yes" {
+			t.Errorf("%s=yes then =maybe: err %v, %s = %q, want yes kept\n%s", sd, err, native, got, out)
+		}
+		if !secWarned(warns, "WARN", sd+"=maybe") {
+			t.Errorf("%s=maybe ignored without a warning: %v", sd, warns)
+		}
+	}
+}

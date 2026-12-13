@@ -589,7 +589,7 @@ func permissionsStartOnly(files []string) bool {
 			v := trimQuotes(strings.TrimSpace(m[2]))
 			if v == "" {
 				on = false
-			} else if b, err := secBool(v); err == nil {
+			} else if b, err := systemdBool(v); err == nil {
 				on = b
 			}
 		}
@@ -1110,7 +1110,13 @@ func applyServiceKey(cfg *SystemdConfig, key, val string, preN, postN *int) []Sy
 	case "PIDFile":
 		cfg.pidFile = val
 	case "NoNewPrivileges":
-		cfg.noNewPrivs = truthy(val)
+		// config_parse_bool: a value it cannot parse leaves the earlier
+		// one. Read as "no", an empty line in a drop-in took the flag off.
+		if on, err := systemdBool(trimQuotes(val)); err == nil {
+			cfg.noNewPrivs = on
+		} else {
+			warns = append(warns, systemdIgnored(key, val))
+		}
 	case "UMask":
 		// systemd takes up to 07777 (parse_mode); umask(2) keeps the
 		// 0777 bits, which is all slinit's umask accepts.
@@ -1187,9 +1193,15 @@ func applyServiceKey(cfg *SystemdConfig, key, val string, preN, postN *int) []Sy
 			warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("ProcSubset=%s not recognised — not applied", val)})
 		}
 	case "PrivateNetwork":
-		if truthy(val) {
+		switch on, err := systemdBool(trimQuotes(val)); {
+		case err != nil:
+			warns = append(warns, systemdIgnored(key, val))
+		case on:
 			// slinit-runner brings lo up in it, as systemd does.
-			cfg.mapped = append(cfg.mapped, kvPair{"namespace-net", "yes"})
+			cfg.setMapped("namespace-net", "yes")
+		default:
+			// A drop-in's "no" takes the namespace away again.
+			cfg.dropMapped("namespace-net")
 		}
 	// Hardening directives slinit implements as deliberate equivalents of
 	// systemd's, sharing the same value vocabulary — these translate
@@ -1203,33 +1215,47 @@ func applyServiceKey(cfg *SystemdConfig, key, val string, preN, postN *int) []Sy
 		// earlier setting staying: writing "= no" for it switched off what
 		// the unit had switched on.
 		native := systemdHardeningNames[key]
-		v := strings.ToLower(strings.TrimSpace(trimQuotes(val)))
-		switch on, ok := systemdBool(v); {
-		case ok && on:
-			cfg.mapped = append(cfg.mapped, kvPair{native, "yes"})
-		case ok:
-			cfg.mapped = append(cfg.mapped, kvPair{native, "no"})
-		case key == "PrivateTmp" && (v == "connected" || v == "disconnected"):
+		var names []string
+		switch key {
+		case "PrivateTmp":
+			names = []string{"connected", "disconnected"}
+		case "ProtectControlGroups":
+			names = []string{"private", "strict"}
+		}
+		switch v, ok := systemdEnumBool(val, names...); {
+		case !ok:
+			warns = append(warns, systemdIgnored(key, val))
+		case v == "yes" || v == "no":
+			cfg.mapped = append(cfg.mapped, kvPair{native, v})
+		case key == "PrivateTmp":
 			// slinit's private-tmp is a tmpfs of the service's own, which
 			// is what disconnected asks for; connected is systemd's yes.
 			cfg.mapped = append(cfg.mapped, kvPair{native, "yes"})
-		case key == "ProtectControlGroups" && v == "strict":
+		case v == "strict":
 			cfg.mapped = append(cfg.mapped, kvPair{native, "yes"})
 			warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("ProtectControlGroups=%s → protect-control-groups = yes; "+
 				"slinit mounts no cgroup file system of a cgroup namespace for the service, so it sees the host's tree, read-only", val)})
-		case key == "ProtectControlGroups" && v == "private":
+		default: // private
 			warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("ProtectControlGroups=%s has no slinit equivalent: "+
 				"slinit mounts no cgroup file system of a cgroup namespace for the service; it sees the host's tree, writable as far as "+
 				"its privileges go (protect-control-groups = yes makes it read-only)", val)})
-		default:
-			warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("%s=%s not recognised — ignored, as systemd ignores it", key, val)})
 		}
 	case "ProtectSystem":
-		// no|yes|full|strict on both sides.
-		cfg.mapped = append(cfg.mapped, kvPair{"protect-system", strings.ToLower(trimQuotes(val))})
+		// no|yes|full|strict on both sides, and any boolean on systemd's.
+		// An empty or unknown value is ignored there: copied through, an
+		// empty ProtectSystem= in a drop-in switched strict off.
+		if v, ok := systemdEnumBool(val, "full", "strict"); ok {
+			cfg.mapped = append(cfg.mapped, kvPair{"protect-system", v})
+		} else {
+			warns = append(warns, systemdIgnored(key, val))
+		}
 	case "ProtectHome":
-		// no|yes|read-only|tmpfs on both sides.
-		cfg.mapped = append(cfg.mapped, kvPair{"protect-home", strings.ToLower(trimQuotes(val))})
+		// no|yes|read-only|tmpfs on both sides; as ProtectSystem.
+		if v, ok := systemdEnumBool(val, "read-only", "tmpfs"); ok {
+			cfg.mapped = append(cfg.mapped, kvPair{"protect-home", v})
+		} else {
+			warns = append(warns, systemdIgnored(key, val))
+		}
 	case "RestrictNamespaces":
 		// A boolean, or a list of namespace types to allow, or with ~
 		// to refuse; lines fold, emitted once the whole unit is read.
@@ -1270,23 +1296,32 @@ func applyServiceKey(cfg *SystemdConfig, key, val string, preN, postN *int) []Sy
 		// makes the hostname sysctl files read-only, which is stricter:
 		// the service cannot change even a hostname of its own. Left
 		// out, the service could change the host's.
-		switch v := strings.ToLower(trimQuotes(val)); {
-		case v == "yes" || v == "no" || v == "true" || v == "false" || v == "1" || v == "0" || v == "on" || v == "off":
-			cfg.mapped = append(cfg.mapped, kvPair{"protect-hostname", boolWord(val)})
-		case v == "private" || strings.HasPrefix(v, "private:"):
+		// An empty value resets it; a name is case-sensitive and a
+		// private:NAME carries a hostname (config_parse_protect_hostname).
+		raw := strings.TrimSpace(trimQuotes(val))
+		name, host, hasHost := strings.Cut(raw, ":")
+		switch v, ok := systemdEnumBool(name, "private"); {
+		case raw == "":
+			cfg.mapped = append(cfg.mapped, kvPair{"protect-hostname", "no"})
+		case !ok || (hasHost && (v == "no" || host == "")):
+			warns = append(warns, systemdIgnored(key, val))
+		case v == "private" || hasHost:
 			cfg.mapped = append(cfg.mapped, kvPair{"protect-hostname", "yes"})
 			warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("ProtectHostname=%s → protect-hostname = yes; "+
 				"slinit has no private hostname, so the service cannot set one at all", val)})
 		default:
-			warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("ProtectHostname=%s — slinit's protect-hostname is yes/no only; set it by hand", val)})
+			cfg.mapped = append(cfg.mapped, kvPair{"protect-hostname", v})
 		}
 	case "PrivateDevices":
 		// slinit's private-devices builds the private /dev (since 4.1;
 		// before, the service saw every device of the host, with a
 		// warning). systemd's cgroup device filter has no counterpart.
-		if truthy(val) {
+		switch on, err := systemdBool(trimQuotes(val)); {
+		case err != nil:
+			warns = append(warns, systemdIgnored(key, val))
+		case on:
 			cfg.setMapped("private-devices", "yes")
-		} else {
+		default:
 			cfg.dropMapped("private-devices")
 		}
 	// No slinit equivalent. A WARN, not a NOTE, which the converter
@@ -2532,20 +2567,53 @@ func trimQuotes(s string) string {
 }
 
 func truthy(v string) bool {
-	on, ok := systemdBool(strings.ToLower(strings.TrimSpace(v)))
-	return ok && on
+	on, err := systemdBool(v)
+	return err == nil && on
 }
 
-// systemdBool is systemd's parse_boolean on a lower-cased value: ok is
-// false for anything that is neither a yes nor a no.
-func systemdBool(v string) (on, ok bool) {
-	switch v {
+// systemdBool is systemd's parse_boolean, the one copy of it here: the
+// six spellings of each value in any case (slinit's own parseBool knows
+// no y/n, t/f or on/off), blanks around them trimmed. Anything else,
+// the empty value included, is an error; what a directive does with
+// one is its parser's business in systemd (config_parse_bool ignores
+// the line) and the caller's here.
+func systemdBool(v string) (bool, error) {
+	switch strings.ToLower(strings.TrimSpace(v)) {
 	case "1", "yes", "y", "true", "t", "on":
-		return true, true
+		return true, nil
 	case "0", "no", "n", "false", "f", "off":
-		return false, true
+		return false, nil
 	}
-	return false, false
+	return false, fmt.Errorf("%q is not a boolean", v)
+}
+
+// systemdEnumBool reads the value of a directive that takes a boolean
+// or one of names (DEFINE_STRING_TABLE_LOOKUP_WITH_BOOLEAN): a boolean
+// in any case comes back as "yes" or "no", a name only as written, for
+// systemd compares those case-sensitively. ok is false for a value
+// systemd would log and ignore, the empty one included.
+func systemdEnumBool(v string, names ...string) (word string, ok bool) {
+	v = strings.TrimSpace(trimQuotes(v))
+	for _, n := range names {
+		if v == n {
+			return n, true
+		}
+	}
+	on, err := systemdBool(v)
+	switch {
+	case err != nil:
+		return "", false
+	case on:
+		return "yes", true
+	}
+	return "no", true
+}
+
+// systemdIgnored is the warning for a value systemd logs and ignores,
+// the directive's earlier value staying in force.
+func systemdIgnored(key, val string) SystemdWarning {
+	return SystemdWarning{"WARN", fmt.Sprintf("%s=%s not recognised — ignored, as systemd ignores it; "+
+		"an earlier %s= stays in force", key, val, key)}
 }
 
 // systemdRlimit translates a systemd Limit*= value into slinit's rlimit

@@ -360,22 +360,11 @@ func setOrDrop(cfg *SystemdConfig, key, value string) {
 
 // --- value grammars, as systemd parses them ---
 
-// sdParseBool is systemd's parse_boolean.
-func sdParseBool(v string) (bool, error) {
-	switch strings.ToLower(v) {
-	case "1", "yes", "y", "true", "t", "on":
-		return true, nil
-	case "0", "no", "n", "false", "f", "off":
-		return false, nil
-	}
-	return false, fmt.Errorf("%q is not a boolean", v)
-}
-
 // convBool maps a systemd boolean (config_parse_bool, which takes no
 // empty value) onto a slinit yes/no setting whose default is no, so no
 // emits nothing.
 func convBool(v string) (string, []SystemdWarning, error) {
-	b, err := sdParseBool(v)
+	b, err := systemdBool(v)
 	if err != nil || !b {
 		return "", nil, err
 	}
@@ -730,7 +719,7 @@ func renderMemory(cfg *SystemdConfig, st *sdResState) []SystemdWarning {
 // resZSwapWriteback: memory.zswap.writeback is 1 unless turned off, so
 // only "no" needs a line.
 func resZSwapWriteback(cfg *SystemdConfig, sd, val string) []SystemdWarning {
-	b, err := sdParseBool(strings.TrimSpace(trimQuotes(val)))
+	b, err := systemdBool(strings.TrimSpace(trimQuotes(val)))
 	if err != nil {
 		return resFailed(cfg, sd, val, err)
 	}

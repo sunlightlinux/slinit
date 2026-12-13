@@ -445,21 +445,10 @@ func lcFinishRuntimeMax(cfg *SystemdConfig, st *lcState) []SystemdWarning {
 var lcWatchdogGap = sdGap{why: "the service is not Type=notify, so it has no channel for WATCHDOG=1 keepalives; " +
 	"the service runs without a watchdog"}
 
-// lcParseBool is systemd's parse_boolean.
-func lcParseBool(v string) (bool, error) {
-	switch strings.ToLower(v) {
-	case "1", "yes", "y", "true", "t", "on":
-		return true, nil
-	case "0", "no", "n", "false", "f", "off":
-		return false, nil
-	}
-	return false, fmt.Errorf("%q is no boolean", v)
-}
-
 // lcBool turns a systemd boolean into slinit's, which knows no on/off,
 // y/n or t/f.
 func lcBool(v string) (string, []SystemdWarning, error) {
-	b, err := lcParseBool(v)
+	b, err := systemdBool(v)
 	if err != nil {
 		return "", nil, err
 	}
@@ -471,7 +460,7 @@ func lcBool(v string) (string, []SystemdWarning, error) {
 
 // lcSendSIGKILL: SendSIGKILL=no is survive-final-kill-signal = yes.
 func lcSendSIGKILL(v string) (string, []SystemdWarning, error) {
-	b, err := lcParseBool(v)
+	b, err := systemdBool(v)
 	if err != nil {
 		return "", nil, err
 	}
@@ -749,7 +738,7 @@ func lcFDStorePreserve(v string) (string, []SystemdWarning, error) {
 	case "on-success":
 		return v, nil, nil
 	}
-	b, err := lcParseBool(v)
+	b, err := systemdBool(v)
 	if err != nil {
 		return "", nil, fmt.Errorf("%q is none of no, yes, restart, on-success", v)
 	}
@@ -821,7 +810,7 @@ func lcRebootArgument(cfg *SystemdConfig, key, val string) []SystemdWarning {
 // stops when its process exits, and slinit has nothing to keep it
 // started. Type= may come later in the unit, so the note says both.
 func lcRemainAfterExit(cfg *SystemdConfig, key, val string) []SystemdWarning {
-	b, err := lcParseBool(strings.TrimSpace(trimQuotes(val)))
+	b, err := systemdBool(strings.TrimSpace(trimQuotes(val)))
 	if err != nil {
 		return []SystemdWarning{{"WARN", fmt.Sprintf("[Service] %s=%s ignored: %v", key, val, err)}}
 	}
@@ -926,7 +915,7 @@ func lcPermissionsStartOnly(cfg *SystemdConfig, key, val string) []SystemdWarnin
 	if v == "" {
 		return nil
 	}
-	on, err := secBool(v)
+	on, err := systemdBool(v)
 	if err != nil {
 		return []SystemdWarning{{"WARN", fmt.Sprintf("[Service] %s=%s ignored: %v", key, val, err)}}
 	}

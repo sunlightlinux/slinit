@@ -77,7 +77,10 @@ becomes **yes** and *private* is left out, each with a warning: slinit
 mounts no cgroup file system of a cgroup namespace; a value of one of
 these that is not a boolean systemd accepts is ignored with a warning,
 as systemd ignores it, where it used to be written
-as **no**), **SystemCallFilter** (several lines
+as **no**; the same holds for **ProtectSystem**, **ProtectHome**,
+**PrivateDevices**, **PrivateNetwork**, **NoNewPrivileges** and
+**ProtectHostname**, whose enum names are matched as written while a
+boolean may be spelt in any of systemd's ways), **SystemCallFilter** (several lines
 merge as in systemd; when an allow-list is followed by a **~** line,
 or the other way round, the groups are expanded into one list of
 syscall names),

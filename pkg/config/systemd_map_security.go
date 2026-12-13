@@ -129,18 +129,6 @@ func sdRegisterSecurity() {
 	sdServiceIgnored["Capabilities"] = "removed from systemd, which ignores it with a warning"
 }
 
-// secBool reads systemd's parse_boolean vocabulary, which is wider than
-// slinit's parseBool (no y/n/t/f/on/off there).
-func secBool(v string) (bool, error) {
-	switch strings.ToLower(strings.TrimSpace(v)) {
-	case "1", "yes", "y", "true", "t", "on":
-		return true, nil
-	case "0", "no", "n", "false", "f", "off":
-		return false, nil
-	}
-	return false, fmt.Errorf("%q is not a boolean", v)
-}
-
 // secValue is the value as the rules see it: quotes and blanks trimmed.
 func secValue(val string) string { return strings.TrimSpace(trimQuotes(val)) }
 
@@ -220,7 +208,7 @@ func secFlagLine(field func(*secState) *secFlag, emptyResets bool) func(*Systemd
 			}
 			return nil
 		}
-		on, err := secBool(v)
+		on, err := systemdBool(v)
 		if err != nil {
 			f.invalid = key + "=" + val
 			return nil
@@ -299,7 +287,7 @@ func secAppArmorActive() bool {
 	if err != nil {
 		return false
 	}
-	on, err := secBool(strings.TrimSpace(string(b)))
+	on, err := systemdBool(strings.TrimSpace(string(b)))
 	return err == nil && on
 }
 
@@ -546,7 +534,7 @@ func secPreserve(v string) (string, []SystemdWarning, error) {
 	if strings.ToLower(v) == "restart" {
 		return "restart", nil, nil
 	}
-	on, err := secBool(v)
+	on, err := systemdBool(v)
 	if err != nil {
 		return "", nil, fmt.Errorf("expected yes, no or restart")
 	}
@@ -640,7 +628,7 @@ func secFinishDynamicUser(cfg *SystemdConfig, s *secState) []SystemdWarning {
 	}
 	secForce(cfg, "private-tmp", "yes")
 	h, _ := secMappedValue(cfg, "protect-home")
-	if off, err := secBool(h); h == "" || (err == nil && !off) {
+	if off, err := systemdBool(h); h == "" || (err == nil && !off) {
 		secForce(cfg, "protect-home", "read-only")
 	}
 	secForce(cfg, "protect-system", "strict")
@@ -662,7 +650,7 @@ func secMountAPIVFS(cfg *SystemdConfig, key, val string) []SystemdWarning {
 		cfg.dropMapped("mount-api-vfs")
 		return nil
 	}
-	on, err := secBool(secValue(val))
+	on, err := systemdBool(secValue(val))
 	if err != nil {
 		return []SystemdWarning{{"WARN", fmt.Sprintf("[Service] %s=%s ignored: %v", key, val, err)}}
 	}
@@ -675,7 +663,7 @@ func secMountAPIVFS(cfg *SystemdConfig, key, val string) []SystemdWarning {
 }
 
 func secRemoveIPC(cfg *SystemdConfig, key, val string) []SystemdWarning {
-	on, err := secBool(secValue(val))
+	on, err := systemdBool(secValue(val))
 	if err != nil {
 		return []SystemdWarning{{"WARN", fmt.Sprintf("[Service] %s=%s ignored: %v", key, val, err)}}
 	}
@@ -772,7 +760,7 @@ func secKeyringMode(cfg *SystemdConfig, key, val string) []SystemdWarning {
 // to leave them out for a run-as user.
 func secLoginEnvironment(cfg *SystemdConfig, key, val string) []SystemdWarning {
 	v := secValue(val)
-	on, err := secBool(v)
+	on, err := systemdBool(v)
 	if v == "" || (err == nil && !on) {
 		if o, _ := secMappedValue(cfg, "load-options"); o == "export-passwd-vars" {
 			cfg.dropMapped("load-options")
@@ -792,7 +780,7 @@ func secLoginEnvironment(cfg *SystemdConfig, key, val string) []SystemdWarning {
 // pre-start, post-start and stop commands always run on the host's
 // filesystem, which is what RootDirectoryStartOnly=yes asks for.
 func secRootDirectoryStartOnly(cfg *SystemdConfig, key, val string) []SystemdWarning {
-	on, err := secBool(secValue(val))
+	on, err := systemdBool(secValue(val))
 	if err != nil {
 		return []SystemdWarning{{"WARN", fmt.Sprintf("[Service] %s=%s ignored: %v", key, val, err)}}
 	}

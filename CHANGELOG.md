@@ -238,6 +238,24 @@ in full under Security or Fixed):
   again by its path once the mounts are made, and `/` when the path
   leads nowhere any more. A service with `working-dir` set was not
   affected, nor one started by a slinit whose own directory is `/`.
+- **A drop-in's empty or misspelt `ProtectSystem=`, `ProtectHome=`,
+  `PrivateDevices=`, `NoNewPrivileges=` no longer switches the
+  protection off.** systemd logs a value it cannot parse, the empty one
+  included, and keeps the earlier setting. The converter, which also
+  loads units for slinit directly, copied `ProtectSystem=` and
+  `ProtectHome=` through as written (an empty one after `strict` left
+  the service unprotected, with no word) and took any `PrivateDevices=`
+  or `NoNewPrivileges=` that was not a yes for a no. Such a line is now
+  ignored with a warning, in these and in `PrivateNetwork=` and
+  `ProtectHostname=`. `ProtectSystem=y`, `ProtectHome=on` and the other
+  spellings of a boolean systemd takes are `yes`/`no` (they were
+  written out as `y` and refused at load); `ProtectHostname=y` is
+  `yes` (it was left out with a warning); `PrivateNetwork=no` in a
+  drop-in takes an earlier `namespace-net = yes` away, as
+  `PrivateDevices=no` did. The names of an enum (`strict`, `read-only`,
+  `disconnected`, `private`) are matched as written, as systemd matches
+  them: `PrivateTmp=Disconnected` or `ProtectSystem=FULL` is a value it
+  ignores, and is ignored here with the warning, where it was applied.
 - **A systemd unit's `PrivateTmp=disconnected` and
   `ProtectControlGroups=strict` are no longer read as "no".** Both are
   enums in systemd (`connected`/`disconnected`, `private`/`strict`), and

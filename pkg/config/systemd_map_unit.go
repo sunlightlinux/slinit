@@ -440,22 +440,11 @@ func (cfg *SystemdConfig) resetConditions(assert bool) {
 
 func sdOne(v string, negate bool) []sdPred { return []sdPred{{v, negate}} }
 
-// ucParseBool is systemd's parse_boolean.
-func ucParseBool(v string) (bool, bool) {
-	switch strings.ToLower(v) {
-	case "1", "yes", "y", "true", "t", "on":
-		return true, true
-	case "0", "no", "n", "false", "f", "off":
-		return false, true
-	}
-	return false, false
-}
-
 // sdCondBool: FirstBoot= and ACPower= take any systemd boolean; slinit's
 // checks take yes or no.
 func sdCondBool(v string, negate bool) ([]sdPred, []SystemdWarning, error) {
-	b, ok := ucParseBool(v)
-	if !ok {
+	b, err := systemdBool(v)
+	if err != nil {
 		return nil, nil, fmt.Errorf("%q is not a boolean", v)
 	}
 	return sdOne(boolWord(strconv.FormatBool(b)), negate), nil, nil
@@ -477,7 +466,7 @@ var sdVirtIDs = map[string]bool{
 }
 
 func sdCondVirtualization(v string, negate bool) ([]sdPred, []SystemdWarning, error) {
-	if b, ok := ucParseBool(v); ok {
+	if b, err := systemdBool(v); err == nil {
 		return sdOne(boolWord(strconv.FormatBool(b)), negate), nil, nil
 	}
 	if sdVirtIDs[v] {
