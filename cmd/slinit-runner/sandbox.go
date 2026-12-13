@@ -352,6 +352,11 @@ func applySandbox(s sandboxSpec) (err error) {
 	// Inaccessible paths come last so an earlier bind cannot
 	// accidentally unhide them.
 	for _, p := range s.inaccessiblePaths {
+		// On "/" the empty mount would be passed under by every absolute
+		// path: nothing would be hidden (errRootTarget).
+		if real, ok, err := resolveExisting(p); err == nil && ok && real == "/" {
+			return fmt.Errorf("inaccessible-path %q: %w", p, errRootTarget)
+		}
 		if err := mountInaccessible(p); err != nil {
 			return fmt.Errorf("inaccessible-path %q: %w", p, err)
 		}

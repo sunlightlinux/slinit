@@ -20,6 +20,8 @@ func TestMountOnRootRefusedAtLoad(t *testing.T) {
 		"temporary-filesystem = /:ro",
 		"temporary-filesystem = //:size=1m",
 		"temporary-filesystem = /.",
+		"inaccessible-paths = /",
+		"inaccessible-paths = /home //",
 	} {
 		_, err := parseServiceContent("type = process\ncommand = /bin/true\n"+line+"\n", "rootmount")
 		if err == nil || !strings.Contains(err.Error(), "root directory") {
@@ -33,6 +35,7 @@ func TestMountOnRootRefusedAtLoad(t *testing.T) {
 		"read-only-paths = /",
 		"read-write-paths = /",
 		"temporary-filesystem = /var:ro",
+		"inaccessible-paths = /home",
 	} {
 		if _, err := parseServiceContent("type = process\ncommand = /bin/true\n"+line+"\n", "rootmount"); err != nil {
 			t.Errorf("%s: %v; want it to load", line, err)

@@ -199,6 +199,8 @@ in full under Security or Fixed):
   and the service directories failed without it before, the others did
   not need it. A service started where `/proc` is not mounted now
   fails with an error saying so.
+- **`inaccessible-paths = /` no longer loads**: it hid nothing (see
+  Security).
 - **A `temporary-filesystem` is mode 0755 and root's unless its options
   say otherwise**; it was 1777. A service with a `run-as` user that
   writes its tmpfs needs `temporary-filesystem = PATH:uid=N,gid=N,mode=0700`
@@ -331,6 +333,12 @@ in full under Security or Fixed):
   bind's source goes through the same rule. See Changed for the links
   that are no longer followed, and slinit-service(5), FILESYSTEM
   SANDBOX.
+- **`inaccessible-paths = /` is refused; it hid nothing.** The empty
+  mode-0000 tmpfs was stacked on the root directory, where every
+  absolute path passes under it: the service saw the whole tree as
+  before, and the setting reported no error. It is now refused when
+  the service is loaded, as a bind or a tmpfs on `/` is, and by the
+  runner for a path that resolves to `/` through a link.
 - **A `temporary-filesystem` is no longer writable by every user.**
   The tmpfs was mounted with the kernel's default mode, 1777, so
   `temporary-filesystem = /var/lib/app` (or `/etc`, to hide it) gave

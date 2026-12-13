@@ -2448,7 +2448,9 @@ table is read from */proc/self/mountinfo*). Without it the start fails
 :   Hide each absolute path behind an empty inaccessible mount (an
     empty tmpfs for directories, */dev/null* bind for files). The
     service cannot read or list the original content. Repeatable with
-    `+=`.
+    `+=`. A path that does not exist is skipped. */* is refused (since
+    4.18.0): an empty mount on the root directory hides nothing, since
+    every absolute path passes under it.
 
 **no-exec-paths**=*path*...
 :   Nothing under each path may be executed: it is remounted *noexec* in

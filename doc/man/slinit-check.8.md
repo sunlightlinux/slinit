@@ -135,8 +135,9 @@ or **dynamic-user** that lies below one of the service's own state-,
 cache-, logs- or runtime-directories, or below a directory that user
 owns on the machine checked: the user can put a symbolic link there,
 and **slinit-runner** then refuses the start (see
-**slinit-service**(5), FILESYSTEM SANDBOX). A bind or a tmpfs on */*
-is an error: the service does not load.
+**slinit-service**(5), FILESYSTEM SANDBOX). A bind, a tmpfs or an
+**inaccessible-paths** entry on */* is an error: the service does not
+load.
 
 **consumer-of** is validated against the producer's service file:
 
