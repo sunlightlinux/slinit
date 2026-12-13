@@ -234,13 +234,16 @@ in full under Security or Fixed):
   not mounted fails with an error saying so. A service whose own
   settings hide `/proc` (`inaccessible-paths = /proc`, a tmpfs or a
   bind on it) starts as before, whatever the order of its entries: the
-  runner opens what it needs before the first mount. For each mount it
-  steps into its `/proc/self/fd` and back; when the directory it was
-  started in cannot be entered again (root is refused in a user's FUSE
-  mount) the service starts in `/`, as it does when the sandbox hides
-  that directory, a relative `--chdir` fails the start instead of
-  being resolved against `/`, and so does a start that could enter
-  neither.
+  runner opens what it needs before the first mount.
+- **A relative working directory is refused when the runner cannot
+  return to the directory it was started in.** For a mount the runner
+  steps into its `/proc/self/fd` and back. Where root cannot open or
+  enter the directory it came from (a directory of a user's FUSE mount
+  without `allow_other`), the service starts in `/`, as it does when
+  the sandbox hides that directory; a start without `--chdir` or with
+  an absolute one is as before. A relative `--chdir` was resolved
+  against `/` there (`../mnt/x` gave `/mnt/x`) and now fails the
+  start, as does a start that can enter neither directory.
 - **On Linux 5.12 and later a mount under another mount is made
   read-only or no-exec with the rest of its tree.** `protect-system`,
   `protect-home = read-only`, `read-only-paths` and `no-exec-paths`

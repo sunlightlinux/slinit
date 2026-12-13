@@ -2302,10 +2302,10 @@ table is read from */proc/self/mountinfo*). Without it the start fails
 hide */proc* (**inaccessible-paths** = */proc*, a
 **temporary-filesystem** or a bind on it): the runner keeps what it
 needs open from before, and the order of the entries does not matter.
-For each mount the runner steps into its */proc/self/fd* and back. If
-the directory it was started in cannot be entered again (root is
-refused in a user's FUSE mount), the service starts in */*, as it does
-when that directory is hidden by the sandbox, and a relative
+For a mount the runner steps into its */proc/self/fd* and back. If
+the directory it was started in cannot be opened or entered again (root
+is refused in a user's FUSE mount), the service starts in */*, as it
+does when that directory is hidden by the sandbox, and a relative
 **working-dir** fails the start instead of being taken from */*.
 
 **private-devices**=*yes*|*no* (since 4.1.0)
