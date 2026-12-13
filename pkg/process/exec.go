@@ -1249,8 +1249,12 @@ func ensureServiceDirsWith(dirs []ServiceDir, s serviceDirSetup) error {
 				}
 				taken = true
 				if warn != nil {
+					except := ""
+					if n := len(notes.closed) + notes.closedMore + notes.others; n > 0 {
+						except = fmt.Sprintf(", except in the %d directories inside it that were not entered", n)
+					}
 					warn(fmt.Sprintf("%s directory %s was left by a dynamic-user service: "+
-						"every entry in it that a UID of the dynamic-user pool owned is now %d:%d's", d.Kind, d.Path, uid, gid))
+						"every entry in it that a UID of the dynamic-user pool owned is now %d:%d's%s", d.Kind, d.Path, uid, gid, except))
 				}
 			}
 		}
