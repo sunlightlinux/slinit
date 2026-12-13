@@ -347,38 +347,43 @@ func main() {
 		fatal("epoll_ctl add timerfd: %v", err)
 	}
 
-	// Signal handling
+	// Signal handling. The loop sleeps in epoll_wait, and a signal does
+	// not end that: Go's handler runs on whichever thread the kernel
+	// picks, and only by chance the one waiting there. So each signal
+	// also makes sigFD readable, which does wake the loop.
+	sigFD, err := unix.Eventfd(0, unix.EFD_CLOEXEC|unix.EFD_NONBLOCK)
+	if err != nil {
+		fatal("eventfd: %v", err)
+	}
+	defer unix.Close(sigFD)
+	sigEvent := unix.EpollEvent{
+		Events: unix.EPOLLIN,
+		Fd:     int32(sigFD),
+	}
+	if err := unix.EpollCtl(epfd, unix.EPOLL_CTL_ADD, sigFD, &sigEvent); err != nil {
+		fatal("epoll_ctl add eventfd: %v", err)
+	}
+	notifyCh := make(chan os.Signal, 2)
+	signal.Notify(notifyCh, syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP)
 	sigCh := make(chan os.Signal, 2)
-	signal.Notify(sigCh, syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP)
+	go func() {
+		one := []byte{1, 0, 0, 0, 0, 0, 0, 0}
+		for sig := range notifyCh {
+			sigCh <- sig // queued before the wake-up, so the loop finds it
+			unix.Write(sigFD, one)
+		}
+	}()
 
 	// Main event loop
 	logger.Println("daemon ready, entering event loop")
 	buf := make([]byte, autofs.V5PacketSize)
-	events := make([]unix.EpollEvent, len(d.fdMap)+3)
+	const otherFDs = 4 // timer, ready, signal, and one to spare
+	events := make([]unix.EpollEvent, len(d.fdMap)+otherFDs)
 
 	running := true
 	for running {
 		n, err := unix.EpollWait(epfd, events, -1)
-		if err != nil {
-			if err == unix.EINTR {
-				// Check for signals
-				select {
-				case sig := <-sigCh:
-					if sig == syscall.SIGHUP {
-						d.reloadConfig()
-						// Resize events slice in case mount count changed
-						if cap(events) < len(d.fdMap)+3 {
-							events = make([]unix.EpollEvent, len(d.fdMap)+3)
-						}
-						continue
-					}
-					logger.Printf("signal %v received, shutting down", sig)
-					running = false
-					continue
-				default:
-					continue
-				}
-			}
+		if err != nil && err != unix.EINTR {
 			fatal("epoll_wait: %v", err)
 		}
 
@@ -399,6 +404,13 @@ func main() {
 				var ebuf [8]byte
 				unix.Read(readyFD, ebuf[:])
 				d.takeReady()
+				continue
+			}
+
+			if fd == sigFD {
+				// Signal(s) queued on sigCh — handled below
+				var ebuf [8]byte
+				unix.Read(sigFD, ebuf[:])
 				continue
 			}
 
@@ -433,19 +445,24 @@ func main() {
 			}
 		}
 
-		// Non-blocking signal check
-		select {
-		case sig := <-sigCh:
-			if sig == syscall.SIGHUP {
-				d.reloadConfig()
-			} else {
-				logger.Printf("signal %v received, shutting down", sig)
-				running = false
+		// Every signal queued so far: one wake-up may stand for several.
+	signals:
+		for running {
+			select {
+			case sig := <-sigCh:
+				if sig == syscall.SIGHUP {
+					d.reloadConfig()
+				} else {
+					logger.Printf("signal %v received, shutting down", sig)
+					running = false
+				}
+			default:
+				break signals
 			}
-		default:
 		}
-		if cap(events) < len(d.fdMap)+3 {
-			events = make([]unix.EpollEvent, len(d.fdMap)+3)
+		// Resize events slice in case mount count changed
+		if cap(events) < len(d.fdMap)+otherFDs {
+			events = make([]unix.EpollEvent, len(d.fdMap)+otherFDs)
 		}
 	}
 

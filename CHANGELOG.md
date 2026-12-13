@@ -418,6 +418,13 @@ in full under Security or Fixed):
 
 ### Fixed
 
+- **`slinit-mount` acted on SIGTERM, SIGINT and SIGHUP only at its next
+  expiry tick,** up to 60 seconds later by default: its loop waits in
+  `epoll_wait`, which a signal handled on another thread does not end.
+  Stopping the service ran into the stop timeout and SIGKILL, so the
+  autofs mount points were left mounted with no daemon behind them, and
+  a reload after `kill -HUP` came a minute late. Signals now wake the
+  loop.
 - **A file system still in use at shutdown went into the reboot
   read-write.** The built-in unmount pass detached it lazily, which
   succeeds at once but leaves it mounted inside the kernel for as long
