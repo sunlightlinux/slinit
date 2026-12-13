@@ -482,6 +482,10 @@ type ExecParams struct {
 	// anything of the directory changes. A directory the start is
 	// refused for, or leaves as it is, is not given.
 	ServiceDirGiven func(d ServiceDir)
+	// ServiceDirRefused, when set, is told the directory a DynamicUser
+	// start is refused for (another service's as well, under another
+	// UID): nothing of it was changed, and nothing of it must be.
+	ServiceDirRefused func(path string)
 
 	// Credentials are files exposed to the service via a fresh tmpfs at
 	// /run/credentials/<service>/, owned by RunAsUID/RunAsGID, files

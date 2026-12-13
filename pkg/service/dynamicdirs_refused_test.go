@@ -182,3 +182,176 @@ func TestUIDPoolExhaustedNamesDirectoryReservations(t *testing.T) {
 		t.Errorf("error names a running service: %s", msg)
 	}
 }
+
+// The sequence a review ran, step by step. w@1 runs on the directory;
+// w@2, naming the same one, is refused. The refused w@2 kept a UID for
+// the directory, so when w@1 had stopped, lost its UID to another
+// service and started again, it was itself refused for "another
+// service that keeps its UID reserved": w@2, which had never run. And
+// that refused start's own stop then closed the directory as if it had
+// been w@1's this time: root:<w@1's old GID> 0700 became root:root
+// 1700, the marker gone. A refused start now leaves no reservation and
+// touches nothing, so the owner starts again.
+func TestRefusedStartLeavesTheDirectoryToItsOwner(t *testing.T) {
+	if !inRootUserNS(t) {
+		return
+	}
+	d := stateDir(t)
+	set, _ := newTestSet()
+	pool := set.UIDPool()
+
+	w1 := dirSleeper(set, "w@1", true, 0, d)
+	if st := startAndSettle(set, w1); st != StateStarted {
+		t.Fatalf("w@1: %v", st)
+	}
+	uid1 := w1.Record().DynamicUID()
+	running := fmt.Sprintf("%d:%d 0755", uid1, uid1)
+	if got := ownerMode(t, d.Path); got != running {
+		t.Fatalf("w@1 running: directory %s; want %s", got, running)
+	}
+
+	w2 := dirSleeper(set, "w@2", true, 0, d)
+	if st := startAndSettle(set, w2); st != StateStopped {
+		t.Fatalf("w@2 on w@1's directory: %v; want refused", st)
+	}
+	if got := ownerMode(t, d.Path); got != running {
+		t.Errorf("w@2 refused: directory %s; want %s, unchanged", got, running)
+	}
+	if uid, _, ok := pool.ReservedFor("w@2"); ok {
+		t.Errorf("w@2 refused: UID %d kept reserved for it", uid)
+	}
+	if n := poolInUse(set); n != 1 {
+		t.Errorf("w@2 refused: %d UIDs in use; want 1 (w@1's)", n)
+	}
+
+	stopAndSettle(t, set, w1)
+	closed := fmt.Sprintf("0:%d 0700", uid1)
+	if got := ownerMode(t, d.Path); got != closed {
+		t.Fatalf("w@1 stopped: directory %s; want %s", got, closed)
+	}
+	if pool.InUse(uid1) {
+		t.Fatalf("w@1 stopped: UID %d not released", uid1)
+	}
+
+	// Another service takes the UID w@1 had.
+	pool.mu.Lock()
+	pool.last["thief"] = uid1
+	pool.mu.Unlock()
+	if got, err := pool.Allocate("thief"); err != nil || got != uid1 {
+		t.Fatalf("fixture: thief got %d, %v; want %d", got, err, uid1)
+	}
+
+	// w@1 again, under another UID: nobody else holds the directory.
+	if st := startAndSettle(set, w1); st != StateStarted {
+		t.Fatalf("w@1 started again with w@2 never having run: %v; directory %s", st, ownerMode(t, d.Path))
+	}
+	uid1b := w1.Record().DynamicUID()
+	if uid1b == uid1 || uid1b == 0 {
+		t.Fatalf("fixture: w@1 runs as %d again", uid1b)
+	}
+	if got, want := ownerMode(t, d.Path), fmt.Sprintf("%d:%d 0755", uid1b, uid1b); got != want {
+		t.Errorf("w@1 started again: directory %s; want %s", got, want)
+	}
+	stopAndSettle(t, set, w1)
+}
+
+// "A refused start changes nothing in the directory", where the other
+// service is stopped and holds the directory through its reserved UID
+// alone. The stop that follows the refused start asked a different
+// question (does a service that is not stopped name it?), got "no", and
+// closed the directory: the holder's open directory, <its UID> 0755,
+// became root:root 1700.
+func TestRefusedStartChangesNothingInAHeldDirectory(t *testing.T) {
+	if !inRootUserNS(t) {
+		return
+	}
+	d := stateDir(t)
+	set, _ := newTestSet()
+	pool := set.UIDPool()
+
+	app := dirSleeper(set, "app", true, 0, d)
+	if st := startAndSettle(set, app); st != StateStarted {
+		t.Fatalf("app: %v", st)
+	}
+	appUID := app.Record().DynamicUID()
+	side := dirSleeper(set, "side", false, 0, d) // a root service on the same directory
+	if st := startAndSettle(set, side); st != StateStarted {
+		t.Fatalf("side: %v", st)
+	}
+	stopAndSettle(t, set, app)
+	if _, _, ok := pool.ReservedFor("app"); !ok {
+		t.Fatal("fixture: app's UID not kept while side runs on its directory")
+	}
+	stopAndSettle(t, set, side)
+	held := fmt.Sprintf("%d:%d 0755", appUID, appUID)
+	if got := ownerMode(t, d.Path); got != held {
+		t.Fatalf("fixture: directory %s; want %s", got, held)
+	}
+	inUse := poolInUse(set)
+
+	x := dirSleeper(set, "x", true, 0, d)
+	if st := startAndSettle(set, x); st != StateStopped {
+		t.Fatalf("x on the directory app's UID is kept for: %v; want refused", st)
+	}
+	if got := ownerMode(t, d.Path); got != held {
+		t.Errorf("after the refused start the directory is %s; want %s, unchanged", got, held)
+	}
+	if n := poolInUse(set); n != inUse {
+		t.Errorf("after the refused start %d UIDs in use; want %d", n, inUse)
+	}
+	if uid, _, ok := pool.ReservedFor("app"); !ok || uid != appUID {
+		t.Errorf("app's UID %d no longer kept for it (%d, %v)", appUID, uid, ok)
+	}
+}
+
+// A refused restart of a service whose UID was kept for the directory
+// since its last run: the refusal and the stop that follows must agree
+// that the directory is another service's. They asked two questions
+// (the start: what did other services' starts open; the stop: what do
+// other services name now), and a running service that no longer names
+// the directory it opened (a reload) answered them differently: the
+// start was refused for the sidecar's directory, and the stop closed
+// it under the sidecar, root:root 1700, and released the UID with the
+// service's files still in it. The directory a start was refused for is
+// now left as it is, and the UID stays kept, as it was.
+func TestRefusedRestartKeepsItsReservationAndTheDirectory(t *testing.T) {
+	if !inRootUserNS(t) {
+		return
+	}
+	const sidecar = 65534
+	d := stateDir(t)
+	elsewhere := stateDir(t)
+	set, _ := newTestSet()
+	pool := set.UIDPool()
+
+	app := dirSleeper(set, "app", true, 0, d)
+	if st := startAndSettle(set, app); st != StateStarted {
+		t.Fatalf("app: %v", st)
+	}
+	appUID := app.Record().DynamicUID()
+	side := dirSleeper(set, "side", false, sidecar, d)
+	if st := startAndSettle(set, side); st != StateStarted {
+		t.Fatalf("side: %v", st)
+	}
+	defer stopAndSettle(t, set, side)
+	stopAndSettle(t, set, app)
+	if uid, _, ok := pool.ReservedFor("app"); !ok || uid != appUID {
+		t.Fatalf("fixture: app's UID %d not kept while side runs (%d, %v)", appUID, uid, ok)
+	}
+	sides := fmt.Sprintf("%d:%d 0755", sidecar, sidecar)
+	if got := ownerMode(t, d.Path); got != sides {
+		t.Fatalf("fixture: directory %s; want %s", got, sides)
+	}
+	// side, still running in the directory, is reloaded to name another.
+	side.Record().SetServiceDirs([]process.ServiceDir{elsewhere}, 0)
+
+	if st := startAndSettle(set, app); st != StateStopped {
+		t.Fatalf("app restarted while side runs in the directory: %v; want refused", st)
+	}
+	if got := ownerMode(t, d.Path); got != sides {
+		t.Errorf("after the refused restart the directory is %s; want %s, unchanged", got, sides)
+	}
+	if uid, dirs, ok := pool.ReservedFor("app"); !ok || uid != appUID || len(dirs) != 1 || dirs[0].Path != d.Path {
+		t.Errorf("after the refused restart app's UID %d is not kept for the directory as before: %d %v %v", appUID, uid, dirs, ok)
+	}
+}

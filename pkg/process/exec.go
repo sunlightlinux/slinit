@@ -1074,10 +1074,12 @@ type serviceDirSetup struct {
 	// opened, when set, is told what each directory is.
 	opened func(path string, id DirID)
 	// given, when set, is told each directory a dynamic-user start
-	// gives its UID, before anything of the directory changes
-	// (ExecParams.ServiceDirGiven).
-	given func(d ServiceDir)
-	warn  func(string)
+	// gives its UID, before anything of the directory changes; refused
+	// the one the start is refused for (ExecParams.ServiceDirGiven,
+	// ServiceDirRefused).
+	given   func(d ServiceDir)
+	refused func(path string)
+	warn    func(string)
 	// info, when set, is told what a walk left alone.
 	info func(string)
 }
@@ -1124,7 +1126,7 @@ func EnsureServiceDirs(params ExecParams) error {
 	}
 	s := serviceDirSetup{uid: params.RunAsUID, gid: params.RunAsGID, opened: params.ServiceDirOpened, warn: params.Warn, info: params.Info,
 		otherIDs: params.OtherServiceDirs, control: params.ControlProcess,
-		given: params.ServiceDirGiven}
+		given: params.ServiceDirGiven, refused: params.ServiceDirRefused}
 	if r := (UIDRange{Min: params.DynamicUIDMin, Max: params.DynamicUIDMax}); params.DynamicUser {
 		s.pool = &r
 	} else if r.Max != 0 {
@@ -1189,6 +1191,12 @@ func ensureServiceDirsWith(dirs []ServiceDir, s serviceDirSetup) error {
 								"left as it is for this command", d.Kind, d.Path, st.Uid))
 						}
 						continue
+					}
+					// Refused before anything of the directory is this
+					// start's: the caller hears of it, and its stop
+					// leaves the directory exactly as it is.
+					if s.refused != nil {
+						s.refused(d.Path)
 					}
 					return fmt.Errorf("service directory %s: it is owned by UID %d and is also a directory of another service "+
 						"that is running, or that keeps its UID reserved for it: two services under different UIDs cannot both own it; "+

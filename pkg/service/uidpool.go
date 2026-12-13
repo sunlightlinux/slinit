@@ -297,6 +297,22 @@ func (p *UIDPool) ReservedFor(owner string) (uint32, []process.ServiceDir, bool)
 	return uid, append([]process.ServiceDir(nil), p.reservedDirs[uid]...), true
 }
 
+// HeldDirs lists the directories of every UID the pool keeps for a
+// stopped or unloaded service other than except: the directories that
+// UID was given and that could not be closed. They are still that
+// service's (ServiceRecord.otherHeldDirs).
+func (p *UIDPool) HeldDirs(except string) []process.ServiceDir {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	var dirs []process.ServiceDir
+	for uid := range p.reserved {
+		if p.inUse[uid] != except {
+			dirs = append(dirs, p.reservedDirs[uid]...)
+		}
+	}
+	return dirs
+}
+
 // InUse reports whether the given UID is currently allocated.
 func (p *UIDPool) InUse(uid uint32) bool {
 	p.mu.Lock()

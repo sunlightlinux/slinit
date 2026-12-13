@@ -817,6 +817,10 @@ type ServiceRecord struct {
 	// another service's directory must leave alone while this one is
 	// not stopped (otherServiceDirIDs). Dropped in Stopped().
 	dirIDs map[string]process.DirID
+	// dirRefused is the directory this start was refused for (another
+	// service's as well, under another UID): its stop leaves it as it
+	// is. Dropped in Stopped().
+	dirRefused string
 
 	// run-as value that did not resolve at load; resolved at start.
 	runAsSpec string
@@ -1164,6 +1168,16 @@ func (sr *ServiceRecord) noteDynamicDir(d process.ServiceDir) {
 	sr.dynamicDirs = append(sr.dynamicDirs, d)
 }
 
+// noteServiceDirRefused records that this start was refused for the
+// directory at path (ExecParams.ServiceDirRefused). The directory is
+// not one of this service's while the refusal stands: it is not listed
+// to other starts, and the stop that follows does not close it, even
+// when the UID was kept for it since an earlier run.
+func (sr *ServiceRecord) noteServiceDirRefused(path string) {
+	delete(sr.dirIDs, path)
+	sr.dirRefused = path
+}
+
 // lockDynamicServiceDirs closes dirs, the directories uid was given, so
 // the next service the pool gives uid to cannot enter them
 // (process.LockDynamicServiceDir). A directory another running service
@@ -1172,7 +1186,13 @@ func (sr *ServiceRecord) noteDynamicDir(d process.ServiceDir) {
 // it is the static service's now. It reports whether every directory
 // was closed; when one was not (left open, or the lock-down failed) the
 // caller must not give uid back to the pool.
-func (sr *ServiceRecord) lockDynamicServiceDirs(uid uint32, dirs []process.ServiceDir) bool {
+//
+// refused is the directory the start now ending was refused for, if
+// any: it is another service's, the refusal said so, and what is asked
+// here must not answer otherwise and close it. It is among dirs only
+// when the UID was kept for it since an earlier run, and then it stays
+// kept, as it was.
+func (sr *ServiceRecord) lockDynamicServiceDirs(uid uint32, dirs []process.ServiceDir, refused string) bool {
 	all := true
 	for _, d := range dirs {
 		// The configuration directory was never the UID's: there is
@@ -1181,7 +1201,7 @@ func (sr *ServiceRecord) lockDynamicServiceDirs(uid uint32, dirs []process.Servi
 		if !process.DynamicOwnsDir(d) {
 			continue
 		}
-		if sr.serviceDirInUseElsewhere(d.Path) || (!sr.dynamicUser && sr.namesServiceDir(d.Path)) {
+		if d.Path == refused || sr.serviceDirInUseElsewhere(d.Path) || (!sr.dynamicUser && sr.namesServiceDir(d.Path)) {
 			all = false
 			continue
 		}
@@ -1211,7 +1231,7 @@ func (sr *ServiceRecord) stopDynamicUID() {
 	}
 	dirs := sr.dynamicDirs
 	sr.dynamicDirs = nil
-	if sr.lockDynamicServiceDirs(uid, dirs) {
+	if sr.lockDynamicServiceDirs(uid, dirs, sr.dirRefused) {
 		if cg := sr.OwnCgroupPath(); cg != "" && sr.services.UIDPool().HoldWhileCgroupPopulated(uid, cg, false) {
 			sr.dynamicUID = 0
 			sr.services.logger.Info("Service '%s': dynamic-user: UID %d stays reserved for it "+
@@ -1242,7 +1262,7 @@ func (sr *ServiceRecord) unloadDynamicUID() {
 		pool.Forget(sr.serviceName)
 		return
 	}
-	if sr.lockDynamicServiceDirs(uid, dirs) {
+	if sr.lockDynamicServiceDirs(uid, dirs, "") {
 		if cg := sr.OwnCgroupPath(); cg != "" && pool.HoldWhileCgroupPopulated(uid, cg, true) {
 			// Processes of it still run under the UID: the pool
 			// takes it back, and forgets the name, once they are
@@ -1268,20 +1288,80 @@ func (sr *ServiceRecord) namesServiceDir(path string) bool {
 	return false
 }
 
-// serviceDirInUseElsewhere reports whether a service other than this
-// one, not stopped, names path among its directories, or a directory
-// inside it (state-directory = app/data under another's app): closing
-// path would cut that one off as well.
-func (sr *ServiceRecord) serviceDirInUseElsewhere(path string) bool {
+// heldDir is a directory another service holds (otherHeldDirs).
+type heldDir struct {
+	path string
+	// id is what the directory is, when known (hasID): as that
+	// service's start opened it, or as it is found now for a stopped
+	// service.
+	id    process.DirID
+	hasID bool
+	// stopped: its service is stopped, and holds the directory only
+	// through the UID the pool keeps for it.
+	stopped bool
+}
+
+// otherHeldDirs lists the directories that services other than this one
+// hold. It is the one place that says which services those are, for the
+// start (otherServiceDirIDs: what a re-own leaves alone, what a
+// dynamic-user start is refused for) and for the stop
+// (serviceDirInUseElsewhere: what is not closed):
+//
+//   - a service that is not stopped holds the directories it names, and
+//     those its start opened (a reload may have changed what it names
+//     since);
+//   - a stopped service, or one unloaded, holds the directories its
+//     dynamic UID was given for as long as the pool keeps that UID for
+//     it (UIDPool.HeldDirs): the files in them are still that UID's,
+//     and it goes to nobody else.
+//
+// A directory is told by what it is where that is known, not by its
+// path, so one renamed inside another service's tree is still known. A
+// service whose start has not reached a directory yet has no id for it:
+// it takes its own when it gets there.
+func (sr *ServiceRecord) otherHeldDirs() []heldDir {
+	var held []heldDir
 	for _, svc := range sr.services.ListServices() {
 		rec := svc.Record()
 		if rec == sr || svc.State() == StateStopped {
 			continue
 		}
 		for _, d := range rec.serviceDirs {
-			if d.Path == path || strings.HasPrefix(d.Path, path+"/") {
-				return true
+			id, ok := rec.dirIDs[d.Path]
+			held = append(held, heldDir{path: d.Path, id: id, hasID: ok})
+		}
+		for path, id := range rec.dirIDs {
+			if !rec.namesServiceDir(path) {
+				held = append(held, heldDir{path: path, id: id, hasID: true})
 			}
+		}
+	}
+	for _, d := range sr.services.UIDPool().HeldDirs(sr.serviceName) {
+		if !process.DynamicOwnsDir(d) {
+			continue
+		}
+		h := heldDir{path: d.Path, stopped: true}
+		var st unix.Stat_t
+		if unix.Lstat(d.Path, &st) == nil && st.Mode&unix.S_IFMT == unix.S_IFDIR {
+			h.id, h.hasID = process.DirID{Dev: uint64(st.Dev), Ino: st.Ino}, true
+		}
+		held = append(held, h)
+	}
+	return held
+}
+
+// serviceDirInUseElsewhere reports whether another service holds path,
+// or a directory inside it (state-directory = app/data under another's
+// app), and is not stopped: closing path would cut that one off as
+// well. A stopped holder (otherHeldDirs) is cut off from nothing, and
+// its own stop closed what it could; counting it here would only keep
+// this service's UID out of the pool for a directory that can be
+// closed. The directory a start was refused for never gets here
+// (lockDynamicServiceDirs).
+func (sr *ServiceRecord) serviceDirInUseElsewhere(path string) bool {
+	for _, h := range sr.otherHeldDirs() {
+		if !h.stopped && (h.path == path || strings.HasPrefix(h.path, path+"/")) {
+			return true
 		}
 	}
 	return false
@@ -1296,42 +1376,17 @@ func (sr *ServiceRecord) noteServiceDirID(path string, id process.DirID) {
 	sr.dirIDs[path] = id
 }
 
-// otherServiceDirIDs lists the directories of the services other than
-// this one that are not stopped, as their starts opened them: the
-// counterpart, at start, of serviceDirInUseElsewhere at stop. A
-// directory is told by what it is, not by its path, so one renamed
-// inside another service's tree is still known. A service whose start
-// has not reached its directories yet has none listed; it takes its
-// own when it gets there.
-//
-// A stopped service whose dynamic UID stays reserved for it still owns
-// the directories that UID was given (stopDynamicUID could not close
-// them): they are listed too, as they are found now, so that a start
-// of a service sharing one does not take the files of a UID that is
-// not going to anyone else.
+// otherServiceDirIDs lists the directories other services hold
+// (otherHeldDirs), by what they are: the counterpart, at start, of
+// serviceDirInUseElsewhere at stop. Those of a stopped service whose
+// dynamic UID is kept for it are among them, so that a start of a
+// service sharing one does not take the files of a UID that is not
+// going to anyone else.
 func (sr *ServiceRecord) otherServiceDirIDs() []process.DirID {
 	var ids []process.DirID
-	pool := sr.services.UIDPool()
-	for _, svc := range sr.services.ListServices() {
-		rec := svc.Record()
-		if rec == sr {
-			continue
-		}
-		if svc.State() == StateStopped {
-			_, dirs, reserved := pool.ReservedFor(rec.serviceName)
-			if !reserved {
-				continue
-			}
-			for _, d := range dirs {
-				var st unix.Stat_t
-				if process.DynamicOwnsDir(d) && unix.Lstat(d.Path, &st) == nil && st.Mode&unix.S_IFMT == unix.S_IFDIR {
-					ids = append(ids, process.DirID{Dev: uint64(st.Dev), Ino: st.Ino})
-				}
-			}
-			continue
-		}
-		for _, id := range rec.dirIDs {
-			ids = append(ids, id)
+	for _, h := range sr.otherHeldDirs() {
+		if h.hasID {
+			ids = append(ids, h.id)
 		}
 	}
 	return ids
@@ -3809,6 +3864,7 @@ func (sr *ServiceRecord) ApplyProcessAttrs(params *process.ExecParams) {
 	if params.DynamicUser {
 		params.DynamicUIDMin, params.DynamicUIDMax = sr.services.UIDPool().Range()
 		params.ServiceDirGiven = sr.noteDynamicDir
+		params.ServiceDirRefused = sr.noteServiceDirRefused
 	}
 	params.ServiceName = sr.serviceName
 	params.Credentials = sr.credentials
@@ -5161,6 +5217,7 @@ func (sr *ServiceRecord) Stopped() {
 	// closed (no-op when disabled).
 	sr.stopDynamicUID()
 	sr.dirIDs = nil
+	sr.dirRefused = ""
 
 	// Tear down the $NOTIFY_SOCKET listener (no-op when disabled). The
 	// stored fds outlive the socket — a fresh listener is created on the
