@@ -477,3 +477,37 @@ echo data > /mnt/lib/bar/state`, false) {
 		}
 	}
 }
+
+// A service that hides /proc keeps its service directory: with
+// protect-system the directory is bound first and looked at again after
+// the other mounts, and that second look read the mount table by path,
+// so a tmpfs or a bind on /proc failed the start there ("open
+// /proc/self/mountinfo: no such file or directory").
+func TestServiceDirWithProcHiddenByTmpfs(t *testing.T) {
+	serviceDirWithProcHidden(t, sandboxSpec{temporaryFilesystem: []string{"/proc"}})
+}
+
+func TestServiceDirWithProcHiddenByBind(t *testing.T) {
+	serviceDirWithProcHidden(t, sandboxSpec{bindROPaths: []string{"/mnt/elsewhere:/proc"}})
+}
+
+func TestServiceDirWithProcInaccessible(t *testing.T) {
+	serviceDirWithProcHidden(t, sandboxSpec{inaccessiblePaths: []string{"/proc"}})
+}
+
+func serviceDirWithProcHidden(t *testing.T, s sandboxSpec) {
+	needMnt(t)
+	if !inMountNS(t, serviceDirFixture, false) {
+		return
+	}
+	s.protectSystem = "strict"
+	s.serviceDirs = []serviceDir{{"/mnt/lib/foo", 1}}
+	if err := applySandbox(s); err != nil {
+		t.Fatalf("the start is refused: %v", err)
+	}
+	if _, err := os.Stat("/proc/self/status"); err == nil {
+		t.Errorf("/proc is still the kernel's")
+	}
+	wantWritable(t, "/mnt/lib/foo", true)
+	wantWritable(t, "/mnt/lib/other", false)
+}

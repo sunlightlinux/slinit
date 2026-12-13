@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"strconv"
 	"strings"
@@ -40,9 +41,10 @@ import (
 // link at all and hand mount(2) the descriptor (/proc/self/fd/N): a
 // component replaced since by a link is refused, and one replaced by a
 // directory is entered as R1 enters any.
-
-// procFD is the path mount(2) is given for an open descriptor.
-func procFD(fd int) string { return "/proc/self/fd/" + strconv.Itoa(fd) }
+//
+// What the sandbox needs from /proc is opened once and held (heldProc):
+// a setting that hides /proc does not take the runner's way to its
+// descriptors with it.
 
 // errNoProc fails a start whose sandbox has no /proc to work with. It
 // wraps no errno: a missing /proc must never be taken for a missing
@@ -51,13 +53,176 @@ var errNoProc = errors.New("/proc is not mounted, and the sandbox needs it " +
 	"(mounts are made on /proc/self/fd/N, and the mount table is read there): " +
 	"the service is not started without the protection it asks for")
 
-// requireProc reports errNoProc when /proc/self/fd cannot be used.
-func requireProc() error {
-	var st unix.Stat_t
-	if err := unix.Stat("/proc/self/fd", &st); err != nil || st.Mode&unix.S_IFMT != unix.S_IFDIR {
-		return errNoProc
+// heldProc is what the sandbox takes from /proc, opened once before
+// the first mount and held: the service's settings may hide /proc
+// (inaccessible-paths = /proc, a tmpfs or a bind on it, on
+// /proc/self/fd or on a file there), and the mounts that follow still
+// need the runner's descriptors named to the kernel and the mount table
+// read. A descriptor keeps naming the directory or file it was opened
+// on, whatever is mounted over that later.
+type heldProc struct {
+	fd        int // /proc/self/fd
+	fdinfo    int // /proc/self/fdinfo
+	mountinfo int // /proc/self/mountinfo, read from the start each time
+}
+
+var procHeld *heldProc
+
+// procSelf returns procHeld, opening it at the first call: errNoProc
+// when what is at /proc/self is not a directory of a proc file system.
+func procSelf() (*heldProc, error) {
+	if procHeld != nil {
+		return procHeld, nil
 	}
-	return nil
+	self, err := unix.Open("/proc/self", unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, errNoProc
+	}
+	defer unix.Close(self)
+	var sfs unix.Statfs_t
+	if err := unix.Fstatfs(self, &sfs); err != nil || sfs.Type != unix.PROC_SUPER_MAGIC {
+		return nil, errNoProc
+	}
+	h := &heldProc{fd: -1, fdinfo: -1, mountinfo: -1}
+	fail := func() (*heldProc, error) {
+		for _, fd := range []int{h.fd, h.fdinfo, h.mountinfo} {
+			if fd >= 0 {
+				unix.Close(fd)
+			}
+		}
+		return nil, errNoProc
+	}
+	if h.fd, err = unix.Openat(self, "fd", unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0); err != nil {
+		return fail()
+	}
+	if h.fdinfo, err = unix.Openat(self, "fdinfo", unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0); err != nil {
+		return fail()
+	}
+	if h.mountinfo, err = unix.Openat(self, "mountinfo", unix.O_RDONLY|unix.O_CLOEXEC, 0); err != nil {
+		return fail()
+	}
+	procHeld = h
+	overflowUID() // read now, while /proc/sys is the kernel's
+	return h, nil
+}
+
+// requireProc reports errNoProc when the runner has no /proc/self.
+func requireProc() error {
+	_, err := procSelf()
+	return err
+}
+
+// readMountinfo is the runner's mount table, as it is now.
+func readMountinfo() (string, error) {
+	h, err := procSelf()
+	if err != nil {
+		return "", err
+	}
+	// A seek to the start makes the kernel list the mounts again.
+	if _, err := unix.Seek(h.mountinfo, 0, 0); err != nil {
+		return "", fmt.Errorf("/proc/self/mountinfo: %w", err)
+	}
+	var out []byte
+	buf := make([]byte, 64<<10)
+	for {
+		n, err := unix.Read(h.mountinfo, buf)
+		if err == unix.EINTR {
+			continue
+		}
+		if err != nil {
+			return "", fmt.Errorf("/proc/self/mountinfo: %w", err)
+		}
+		if n == 0 {
+			return string(out), nil
+		}
+		out = append(out, buf[:n]...)
+	}
+}
+
+// fdPath is the path the kernel gives for an open descriptor.
+func fdPath(fd int) (string, error) {
+	h, err := procSelf()
+	if err != nil {
+		return "", err
+	}
+	return readlinkAt(h.fd, strconv.Itoa(fd))
+}
+
+// inProcFD runs f with the held /proc/self/fd as the working
+// directory, so that f can name a descriptor to mount(2) and
+// umount2(2), which take paths only, as "N" whatever is mounted on
+// /proc by now. The working directory is put back before it returns.
+// The runner is one locked thread (main.go), so nothing else sees the
+// detour.
+func inProcFD(f func() error) error {
+	h, err := procSelf()
+	if err != nil {
+		return err
+	}
+	back, berr := unix.Open(".", unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err := unix.Fchdir(h.fd); err != nil {
+		if berr == nil {
+			unix.Close(back)
+		}
+		return fmt.Errorf("enter /proc/self/fd: %w", err)
+	}
+	err = f()
+	// A working directory that could not be opened is one that cannot
+	// be entered again either; reenterWorkingDir settles on "/" for it.
+	if berr != nil || unix.Fchdir(back) != nil {
+		_ = unix.Chdir("/")
+	}
+	if berr == nil {
+		unix.Close(back)
+	}
+	return err
+}
+
+// mountSyscall is mount(2); tests count and fail its calls.
+var mountSyscall = unix.Mount
+
+// mountFD is mount(2) on the object open at dst. source is passed as it
+// is, unless src is an open descriptor (>= 0), which is then the
+// source.
+func mountFD(src int, source string, dst int, fstype string, flags uintptr, data string) error {
+	return inProcFD(func() error {
+		if src >= 0 {
+			source = strconv.Itoa(src)
+		}
+		return mountSyscall(source, strconv.Itoa(dst), fstype, flags, data)
+	})
+}
+
+// mountIDOf is the id, as mountinfo lists it, of the mount the object
+// open at fd lies on, from fdinfo: no stat of an object whose file
+// system may refuse one to root.
+func mountIDOf(fd int) (int, error) {
+	h, err := procSelf()
+	if err != nil {
+		return -1, err
+	}
+	f, err := unix.Openat(h.fdinfo, strconv.Itoa(fd), unix.O_RDONLY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return -1, fmt.Errorf("/proc/self/fdinfo/%d: %w", fd, err)
+	}
+	file := os.NewFile(uintptr(f), "fdinfo")
+	defer file.Close()
+	info, err := io.ReadAll(file)
+	if err != nil {
+		return -1, err
+	}
+	return parseFdinfoMountID(string(info))
+}
+
+func parseFdinfoMountID(info string) (int, error) {
+	for _, line := range strings.Split(info, "\n") {
+		if v, ok := strings.CutPrefix(line, "mnt_id:"); ok {
+			if n, err := strconv.Atoi(strings.TrimSpace(v)); err == nil && n >= 0 {
+				return n, nil
+			}
+		}
+	}
+	return -1, errors.New("no mnt_id in fdinfo")
 }
 
 // missingError is the one error that means "the configured path does
@@ -314,29 +479,24 @@ var haveFowner = func() func() bool {
 // refuse to root. What cannot be told is not trusted.
 func untrustedFUSE(fd int) bool {
 	var sfs unix.Statfs_t
-	if err := unix.Fstatfs(fd, &sfs); err != nil {
-		return true
-	}
-	if sfs.Type != unix.FUSE_SUPER_MAGIC {
+	err := unix.Fstatfs(fd, &sfs)
+	if err == nil && sfs.Type != unix.FUSE_SUPER_MAGIC {
 		return false
 	}
-	info, err := os.ReadFile("/proc/self/fdinfo/" + strconv.Itoa(fd))
-	if err != nil {
+	id, iderr := mountIDOf(fd)
+	table, terr := readMountinfo()
+	return fuseUntrusted(err, id, iderr, table, terr)
+}
+
+// fuseUntrusted is untrustedFUSE's decision for a descriptor that is
+// on FUSE or could not be asked (statfsErr): untrusted, unless its
+// mount id and the mount table could be read and the table lists the
+// mount as root's.
+func fuseUntrusted(statfsErr error, id int, idErr error, mountinfo string, tableErr error) bool {
+	if statfsErr != nil || idErr != nil || tableErr != nil || id < 0 {
 		return true
 	}
-	id := -1
-	for _, line := range strings.Split(string(info), "\n") {
-		if v, ok := strings.CutPrefix(line, "mnt_id:"); ok {
-			if n, err := strconv.Atoi(strings.TrimSpace(v)); err == nil {
-				id = n
-			}
-		}
-	}
-	table, err := os.ReadFile("/proc/self/mountinfo")
-	if id < 0 || err != nil {
-		return true
-	}
-	return fuseMountUntrusted(string(table), id)
+	return fuseMountUntrusted(mountinfo, id)
 }
 
 // fuseMountUntrusted reports, from the text of a mountinfo file,
@@ -470,7 +630,7 @@ func removeCreatedDirs() {
 			if err != nil {
 				break
 			}
-			err = unix.Unmount(procFD(fd), unix.MNT_DETACH)
+			err = inProcFD(func() error { return unix.Unmount(strconv.Itoa(fd), unix.MNT_DETACH) })
 			unix.Close(fd)
 			if err != nil {
 				break
@@ -505,7 +665,7 @@ func mountOn(source, target, fstype string, flags uintptr, data string) error {
 		return err
 	}
 	defer unix.Close(fd)
-	return unix.Mount(source, procFD(fd), fstype, flags, data)
+	return mountFD(-1, source, fd, fstype, flags, data)
 }
 
 // bindOn binds src on dst with flags (MS_BIND, and MS_REC or not), both
@@ -524,7 +684,7 @@ func bindOn(src, dst string, flags uintptr) error {
 		return err
 	}
 	defer unix.Close(dfd)
-	return unix.Mount(procFD(sfd), procFD(dfd), "", flags, "")
+	return mountFD(sfd, "", dfd, "", flags, "")
 }
 
 // isDirAt reports whether the link-free path names a directory, without

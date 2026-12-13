@@ -2,7 +2,6 @@ package main
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -78,7 +77,7 @@ func openBeneath(d serviceDir) (int, string, error) {
 		unix.Close(fd)
 		fd = nfd
 	}
-	real, err := os.Readlink("/proc/self/fd/" + strconv.Itoa(fd))
+	real, err := fdPath(fd)
 	if err != nil {
 		unix.Close(fd)
 		return -1, "", fmt.Errorf("service directory %s: %w", d.path, err)
@@ -126,8 +125,7 @@ var serviceDirOpened = func(serviceDir) {}
 // bindFDOntoItself bind-mounts the directory open at fd onto itself,
 // recursively, through its /proc/self/fd link.
 func bindFDOntoItself(fd int) error {
-	p := "/proc/self/fd/" + strconv.Itoa(fd)
-	if err := unix.Mount(p, p, "", unix.MS_BIND|unix.MS_REC, ""); err != nil {
+	if err := mountFD(fd, "", fd, "", unix.MS_BIND|unix.MS_REC, ""); err != nil {
 		return fmt.Errorf("bind onto itself: %w", err)
 	}
 	return nil
@@ -169,9 +167,7 @@ func rebindHiddenServiceDirs(own []boundServiceDir, covers []string) error {
 		if err != nil {
 			return fmt.Errorf("service directory %s: hidden by a mount above it, and no mount point there: %w", d.path, err)
 		}
-		src := "/proc/self/fd/" + strconv.Itoa(d.fd)
-		dst := "/proc/self/fd/" + strconv.Itoa(mp)
-		err = unix.Mount(src, dst, "", unix.MS_BIND|unix.MS_REC, "")
+		err = mountFD(d.fd, "", mp, "", unix.MS_BIND|unix.MS_REC, "")
 		unix.Close(mp)
 		if err != nil {
 			return fmt.Errorf("service directory %s: bind inside the mount above it: %w", d.path, err)
