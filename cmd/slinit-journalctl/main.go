@@ -2118,6 +2118,30 @@ func runFromDirectory(opts options) error {
 // journal, and would have taken some 7.5 GB at the default 4 GiB
 // journal size.
 func runFromFiles(files []string, opts options, out io.Writer) error {
+	if opts.listBoots {
+		byID := map[string]*bootRange{}
+		for _, f := range files {
+			err := iterJournalFile(f, func(e *journal.Event) bool {
+				aggregateBoot(byID, e)
+				return true
+			})
+			if err != nil {
+				return fmt.Errorf("%s: %w", f, err)
+			}
+		}
+		printBoots(out, sortedBoots(byID))
+		return nil
+	}
+	events, err := selectFromFiles(files, opts)
+	if err != nil {
+		return err
+	}
+	return renderResult(out, opts, events)
+}
+
+// selectFromFiles is runFromFiles' selection: the entries of files that
+// the options ask for, in journal order, before -r.
+func selectFromFiles(files []string, opts options) ([]*journal.Event, error) {
 	// each calls fn with every entry of every file and its place in
 	// that order, the tiebreak between entries the order puts level.
 	// skip, when set, names the files a pass can leave unread.
@@ -2142,23 +2166,15 @@ func runFromFiles(files []string, opts options, out io.Writer) error {
 		return nil
 	}
 	byID := map[string]*bootRange{}
-	if opts.listBoots {
-		if err := each(func(_ int, e *journal.Event) { aggregateBoot(byID, e) }); err != nil {
-			return err
-		}
-		printBoots(out, sortedBoots(byID))
-		return nil
-	}
-
 	token, mode, err := resolveCursorInput(opts)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var cursorTs int64
 	var cursorBoot string
 	if token != "" {
 		if cursorTs, cursorBoot, err = parseCursor(token); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	// skipSeq is the entry a --cursor-file run ended on: the first at
@@ -2180,13 +2196,13 @@ func runFromFiles(files []string, opts options, out io.Writer) error {
 			}
 		})
 		if err != nil {
-			return err
+			return nil, err
 		}
 	}
 	if opts.bootSet || opts.bootID != "" {
 		id, err := bootFromSpec(opts.bootID, sortedBoots(byID))
 		if err != nil {
-			return err
+			return nil, err
 		}
 		opts.bootID = id
 		// One boot is wanted and the pass above saw which files it is
@@ -2203,19 +2219,19 @@ func runFromFiles(files []string, opts options, out io.Writer) error {
 	}
 	if token != "" {
 		if _, ok := byID[cursorBoot]; !ok {
-			return fmt.Errorf("cursor: boot %s is not in the journal files", cursorBoot)
+			return nil, fmt.Errorf("cursor: boot %s is not in the journal files", cursorBoot)
 		}
 	}
 
 	filter := buildRequest(opts).ToFilter()
 	if err := filter.CompileGrep(); err != nil {
-		return fmt.Errorf("--grep: %w", err)
+		return nil, fmt.Errorf("--grep: %w", err)
 	}
 	if err := filter.CompileMatches(); err != nil {
-		return err
+		return nil, err
 	}
 	if err := filter.CompileUnits(); err != nil {
-		return err
+		return nil, err
 	}
 	tails := map[string]*entryTail{}
 	var kept []seqEntry
@@ -2251,7 +2267,7 @@ func runFromFiles(files []string, opts options, out io.Writer) error {
 		}
 	})
 	if err != nil {
-		return err
+		return nil, err
 	}
 	for _, t := range tails {
 		kept = append(kept, *t...)
@@ -2270,7 +2286,7 @@ func runFromFiles(files []string, opts options, out io.Writer) error {
 	for i, k := range kept {
 		events[i] = k.e
 	}
-	return renderResult(out, opts, events)
+	return events, nil
 }
 
 // seqEntry is an entry and its place in the order the files were read.
@@ -3739,11 +3755,125 @@ func runOneShot(conn net.Conn, opts options) error {
 	if req.Limit == 0 && opts.limit > 0 && len(events) > opts.limit {
 		events = events[len(events)-opts.limit:]
 	}
+	// The ring alone answers -n when it holds N matches; otherwise
+	// the older part of the boot is on disk.
+	ringEnough := opts.limit > 0 && len(events) >= opts.limit
+	if !ringEnough && (opts.bootID == "" || opts.bootID == "0" || opts.bootID == readCurrentBootID()) {
+		disk, err := currentBootFromDisk(opts, currentBootDiskDirs(opts))
+		if err != nil && !opts.quiet {
+			fmt.Fprintf(os.Stderr, "slinit-journalctl: %v; showing the entries PID 1 still holds\n", err)
+		}
+		events = mergeBefore(disk, events)
+		if opts.limit > 0 && len(events) > opts.limit {
+			events = events[len(events)-opts.limit:]
+		}
+	}
 	if wantBoot != "" && len(events) > 0 && events[0].BootID != wantBoot {
 		return fmt.Errorf("cursor: boot changed (was %s, now %s); position is meaningless in the new boot",
 			wantBoot, events[0].BootID)
 	}
 	return renderResult(os.Stdout, opts, events)
+}
+
+// currentBootDiskDirs names the journal directories whose entries of
+// the current boot a query of the system journal adds to PID 1's ring:
+// the ring holds the last 4096 events, and on a desktop the start of
+// the boot is gone from it within minutes, while slinit-journald has
+// written all of it to disk. A query of another socket (a user
+// manager, --socket-path) or a namespace reads the ring alone.
+func currentBootDiskDirs(opts options) []string {
+	if opts.namespace != "" || resolveSocketPath(opts) != defaultSystemSocket {
+		return nil
+	}
+	return listBootsJournalDirs
+}
+
+// currentBootIDPath is where PID 1 keeps the boot ID; a variable for
+// the tests.
+var currentBootIDPath = journal.BootIDPath
+
+// readCurrentBootID is the boot ID PID 1 stamps on this boot's
+// entries, or "" when it cannot be read.
+func readCurrentBootID() string {
+	b, err := os.ReadFile(currentBootIDPath)
+	if err != nil {
+		return ""
+	}
+	id := strings.TrimSpace(string(b))
+	if len(id) != 32 || !isAllHex(id) {
+		return ""
+	}
+	return id
+}
+
+// currentBootFromDisk selects, from the journal files under dirs, the
+// current boot's entries that opts asks for. A directory that is
+// missing or cannot be read (a user without access to the system
+// journal) adds nothing.
+func currentBootFromDisk(opts options, dirs []string) ([]*journal.Event, error) {
+	id := readCurrentBootID()
+	if id == "" || len(dirs) == 0 {
+		return nil, nil
+	}
+	var files []string
+	for _, dir := range dirs {
+		if opts.root != "" {
+			dir = filepath.Join(opts.root, dir)
+		}
+		f, err := journalFilesUnder(dir)
+		if err != nil {
+			continue
+		}
+		for _, name := range f {
+			if fh, err := os.Open(name); err == nil {
+				fh.Close()
+				files = append(files, name)
+			}
+		}
+	}
+	if len(files) == 0 {
+		return nil, nil
+	}
+	opts.bootSet, opts.bootID = true, id
+	return selectFromFiles(files, opts)
+}
+
+// mergeBefore puts the entries of disk that ring does not hold in front
+// of ring, in journal order. The ring holds the newest entries of the
+// boot, and slinit-journald wrote what it saw of them to disk too: an
+// entry in both is the same entry, kept once.
+func mergeBefore(disk, ring []*journal.Event) []*journal.Event {
+	if len(disk) == 0 {
+		return ring
+	}
+	// The binary journal keeps times to the microsecond, the ring to
+	// the nanosecond: entries are compared at the microsecond, as
+	// slinit-journald compares its backlog with the disk.
+	type key struct {
+		ts, mts   int64
+		pid       int
+		unit, msg string
+	}
+	keyOf := func(e *journal.Event) key {
+		return key{e.Ts / 1000, e.Mts / 1000, e.Pid, e.Unit, e.Msg}
+	}
+	inRing := make(map[key]bool, len(ring))
+	for _, e := range ring {
+		inRing[keyOf(e)] = true
+	}
+	out := make([]*journal.Event, 0, len(disk)+len(ring))
+	i := 0
+	for _, e := range disk {
+		if inRing[keyOf(e)] {
+			continue
+		}
+		for i < len(ring) && earlier(ring[i].Mts, ring[i].Ts, e.Mts, e.Ts) {
+			out = append(out, ring[i])
+			i++
+		}
+		out = append(out, e)
+	}
+	return append(out, ring[i:]...)
 }
 
 // renderResult prints the selected events, reversed for -r, then the

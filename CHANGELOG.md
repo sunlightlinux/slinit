@@ -24,6 +24,21 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+### Changed
+
+- **`slinit-journalctl` shows the whole current boot, not only its last
+  4096 events.** A query of the current boot (no `-b`, `-b 0`, or this
+  boot's ID) read only PID 1's ring, so on a laptop up for half an hour
+  `-b 0` began at second 1717 and `-k` showed no line of the kernel's
+  boot, though slinit-journald had written all of it to disk. The
+  boot's older entries now come from `/var/log/slinit-journal` and
+  `/run/slinit-journal`, in front of the ring's, an entry in both
+  printed once. The disk is read only when the ring cannot answer:
+  `-n N` with N matches in the ring reads nothing more. Another socket,
+  `--namespace` and `--follow`'s backlog still read the ring alone; a
+  journal file that cannot be read is reported and the ring is shown.
+  Perf case 080's top label is now `JournalFetchN<count>_boot`.
+
 ## [4.19.1] — 2026-12-13
 
 **The monotonic time of journal entries is counted from an exact

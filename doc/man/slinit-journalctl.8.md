@@ -47,6 +47,16 @@ the live path — slinit itself owns the ring buffer that
 past reboot / rotation / vacuum; it is not on the critical path for
 live queries.
 
+The ring holds the newest 4096 events. A live query of the current
+boot (no **-b**, **-b 0** or this boot's ID) that the ring cannot
+answer whole — no **-n**, or fewer than *N* matches in the ring — also
+reads the boot's older entries from */var/log/slinit-journal* and
+*/run/slinit-journal*, so it starts at the boot's first entry, kernel
+lines included (since 4.20.0). An entry in both is printed once. A
+user who cannot read those directories, a query of another socket
+(**--socket-path**, **--user**) and **--namespace** read the ring
+alone; **--follow** prints its backlog from the ring.
+
 # MATCHES
 
 Arguments that are not options are matches, as in **journalctl**(1)

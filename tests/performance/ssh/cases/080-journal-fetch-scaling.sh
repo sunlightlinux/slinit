@@ -21,6 +21,11 @@
 # target: 4096 entries ~18-19 ms, 1987 entries 7.4 ms, 1801 entries
 # ~11 ms on a single sample. The figure tracks how full the ring is, so
 # comparing it across runs means comparing the N in its own label first.
+#
+# From 4.20.0 a query of the current boot that the ring cannot answer
+# whole also reads the boot's older entries from the on-disk journal, so
+# the top of the curve is the boot's length, ring plus disk, and its
+# label says so: JournalFetchN<count>_boot, where it was _ring_capped.
 _ring=$(slinit-journalctl -n 1000000 2>/dev/null | wc -l)
 
 for _n in 10 100 1000; do
@@ -28,4 +33,4 @@ for _n in 10 100 1000; do
 done
 
 # Ask for more than the ring can hold; report the count actually served.
-perf_run_iters "$ITERS" "JournalFetchN${_ring}_ring_capped" "slinit-journalctl -n 5000"
+perf_run_iters "$ITERS" "JournalFetchN${_ring}_boot" "slinit-journalctl -n 5000"
