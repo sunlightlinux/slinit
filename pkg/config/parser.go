@@ -1307,6 +1307,9 @@ func parseBindEntries(setting, value string, serviceArg *string) ([]string, erro
 				}
 			}
 		}
+		if filepath.Clean(dst) == "/" {
+			return nil, fmt.Errorf("%s: %q: %s", setting, entry, mountOnRootRefused)
+		}
 		out = append(out, filepath.Clean(src)+":"+filepath.Clean(dst))
 	}
 	if len(out) == 0 {
@@ -1334,6 +1337,9 @@ func parseTmpfsEntries(setting, value string, serviceArg *string) ([]string, err
 				return nil, fmt.Errorf("%s: '..' not allowed: %q", setting, entry)
 			}
 		}
+		if filepath.Clean(path) == "/" {
+			return nil, fmt.Errorf("%s: %q: %s", setting, entry, mountOnRootRefused)
+		}
 		out = append(out, entry)
 	}
 	if len(out) == 0 {
@@ -1341,6 +1347,16 @@ func parseTmpfsEntries(setting, value string, serviceArg *string) ([]string, err
 	}
 	return out, nil
 }
+
+// mountOnRootRefused is why a bind destination or a temporary-filesystem
+// of "/" does not load. slinit-runner mounts in place, without a pivot
+// into a root built aside: a mount on "/" is passed under by every
+// absolute path and reached through ".." (cmd/slinit-runner,
+// errRootTarget), which under protect-system = strict left a writable
+// copy of the root at "/..". systemd's TemporaryFileSystem=/ with
+// BindReadOnlyPaths= for what the service needs has no equivalent yet.
+const mountOnRootRefused = "a mount on the root directory is not supported " +
+	"(it would not replace the service's root; chroot gives a service another root)"
 
 // validateSeccompItems checks that every system-call-filter /
 // system-call-log entry is one of: a known syscall name on this arch,

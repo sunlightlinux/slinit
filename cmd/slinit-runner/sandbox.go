@@ -378,6 +378,9 @@ func mountTmpfsEntry(entry string) (string, uintptr, error) {
 	if err != nil {
 		return "", 0, fmt.Errorf("temporary-filesystem %s: %w", path, err)
 	}
+	if real == "/" {
+		return "", 0, fmt.Errorf("temporary-filesystem %s: %w", path, errRootTarget)
+	}
 	// mode=0755 unless the entry says otherwise, as systemd prepends it
 	// (namespace.c, append_tmpfs_mounts): the kernel's default is 1777,
 	// which made any path named here writable by every user.
@@ -388,6 +391,19 @@ func mountTmpfsEntry(entry string) (string, uintptr, error) {
 	}
 	return real, flags, nil
 }
+
+// errRootTarget refuses a bind or a tmpfs on the root directory. A path
+// lookup starts at the process's root without crossing a mount stacked
+// on it, but ".." into the root does cross it (see isRootDir): the
+// service would see the old tree at every absolute path and the new
+// mount through "/..", so such a mount neither replaces the root nor
+// stays out of the way, and under protect-system=strict it was a
+// writable way around it. Making it the service's root takes a pivot
+// into a tree built aside, as systemd does for TemporaryFileSystem=/,
+// which this sandbox does not do.
+var errRootTarget = errors.New("a mount on the root directory is not supported: " +
+	"it would not replace the root, and would be reachable through \"..\" only " +
+	"(chroot gives a service another root)")
 
 // tmpfsMountFlags are the options that are mount flags, not tmpfs data;
 // passed to tmpfs, which refuses them, they failed the mount (EINVAL).
@@ -456,6 +472,9 @@ func resolveBindEntry(entry string) (src, dst string, err error) {
 	}
 	if dst, err = resolvePath(cdst, true); err != nil {
 		return "", "", fmt.Errorf("bind destination %s: %w", cdst, err)
+	}
+	if dst == "/" {
+		return "", "", fmt.Errorf("bind destination %s: %w", cdst, errRootTarget)
 	}
 	return src, dst, nil
 }
