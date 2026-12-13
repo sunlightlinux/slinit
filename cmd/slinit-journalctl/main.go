@@ -4758,7 +4758,8 @@ Flags:
   -p, --priority=LVL          Keep only events at LVL or more urgent (0..7 or emerg..debug)
                               or, as FROM..TO, the levels between the two
   -S, --since=TIME            Keep only events at or after TIME
-  -U, --until=TIME            Keep only events at or before TIME (also --user-unit above)
+      --until=TIME            Keep only events at or before TIME (no short form:
+                              -U is --user-unit here)
   -r, --reverse               Print newest first (ignored under -f)
   -f, --follow                Stream new events as they arrive (Ctrl-C to stop)
   -k, --dmesg                 Show only kernel (kmsg) events

@@ -75,6 +75,7 @@ for __c in slinit-journalctl journalctl
     complete -c $__c -l this-boot -d 'Alias for --boot=0'
     complete -c $__c -l truncate-newline -d 'Cut MESSAGE at the first newline'
     complete -c $__c -s u -l unit -rfa '(__comp_slinit_journalctl_names service)' -d 'Filter by service unit (repeatable — OR-set)'
+    complete -c $__c -l until -d 'Keep only events at or before TIME (no short form:'
     complete -c $__c -l update-catalog -d 'Rescan /usr/share/slinit-catalog + friends,'
     complete -c $__c -l user -d 'Force user-mode socket ($XDG_RUNTIME_DIR/slinitctl)'
     complete -c $__c -s U -l user-unit -d 'Filter by user-scope unit (also forces --user)'

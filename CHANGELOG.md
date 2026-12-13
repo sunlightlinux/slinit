@@ -366,6 +366,11 @@ in full under Security or Fixed):
 
 ### Fixed
 
+- **`slinit-journalctl --help` listed `-U, --until=TIME`,** but `-U`
+  is `--user-unit` (and switches to `--user`); `--until` has no short
+  form. The help and the manual now say so, and the bash, zsh and fish
+  completions, built from the help, now offer `--until`, which they
+  lacked. What `-U` does is unchanged.
 - **`slinit-journalctl --output-fields` did not restrict the JSON
   modes,** though its manual says it does: `-o json`, `json-pretty`,
   `json-seq` and `json-sse` printed every field. They now print the

@@ -127,7 +127,9 @@ the same word, as in **-ocat**, **-tsshd**, **-p3** or **-b-1**
     refused.
 
 **-U**, **--user-unit=**\ *NAME*
-:   Filter by user-scope unit. Also forces **--user**.
+:   Filter by user-scope unit. Also forces **--user**. Note that in
+    **journalctl**(1) **-U** is **--until**; here **--until** has no
+    short form.
 
 **-t**, **--identifier=**\ *IDENT*
 :   Include events whose SYSLOG_IDENTIFIER matches. Repeatable. For a
@@ -154,7 +156,8 @@ the same word, as in **-ocat**, **-tsshd**, **-p3** or **-b-1**
     in either order (since 4.18.0).
 
 **-S**, **--since=**\ *TIME*, **--until=**\ *TIME*
-:   Restrict to a time range. See **TIME FORMATS** below.
+:   Restrict to a time range. See **TIME FORMATS** below. **--until**
+    has no short form (**-U** is **--user-unit**).
 
 **--facility=**\ *NAME*\|\ *N*\ [,...]
 :   Keep entries of the syslog facilities named (**kern**, **user**,

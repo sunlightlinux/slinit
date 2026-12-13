@@ -104,6 +104,7 @@ _comp_slinit_journalctl() {
         '--truncate-newline:Cut MESSAGE at the first newline'
         '-u:Filter by service unit (repeatable — OR-set)'
         '--unit=:Filter by service unit (repeatable — OR-set)'
+        '--until=:Keep only events at or before TIME (no short form\:'
         '--update-catalog:Rescan /usr/share/slinit-catalog + friends,'
         '--user:Force user-mode socket ($XDG_RUNTIME_DIR/slinitctl)'
         '-U:Filter by user-scope unit (also forces --user)'
