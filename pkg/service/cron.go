@@ -557,15 +557,48 @@ func (cr *CronRunner) loopCalendar() {
 // Uses the parent service's name, sanitised so a "/" in the name can't
 // escape the store directory.
 func (cr *CronRunner) persistPath() string {
-	name := strings.ReplaceAll(cr.svc.Name(), "/", "_")
-	return filepath.Join(cronPersistDir, name)
+	return cronStampPath(cr.svc.Name())
+}
+
+// cronStampPath is where cron-persistent keeps the last run of the
+// service name.
+func cronStampPath(name string) string {
+	return filepath.Join(cronPersistDir, strings.ReplaceAll(name, "/", "_"))
 }
 
 // readPersisted returns the parsed lastRun timestamp; the bool is false
 // on any error (missing file / unreadable / unparseable), matching the
 // "no previous run" case exactly.
 func (cr *CronRunner) readPersisted() (time.Time, bool) {
-	return readStamp(cr.persistPath())
+	return cr.svc.Record().services.readNameStamp(cronStampPath, cr.svc.Name())
+}
+
+// readNameStamp reads the stamp kept for the service name, at
+// pathOf(name). When there is none, the one kept under name.service is
+// the service's: a release before 4.19.0 ran a service started as
+// NAME.service as a service of that name, and its last run is recorded
+// there. Without it the first start after the upgrade found no record
+// and the run missed meanwhile was not caught up. The next run writes
+// the record under the service's name. Only where the loader takes
+// name.service for another name of name: a real description called
+// name.service is another service, and the record is its own.
+func (ss *ServiceSet) readNameStamp(pathOf func(string) string, name string) (time.Time, bool) {
+	if t, ok := readStamp(pathOf(name)); ok {
+		return t, true
+	}
+	if ss == nil {
+		return time.Time{}, false
+	}
+	l, ok := ss.GetLoader().(interface {
+		ServiceSuffixTarget(string) (string, bool)
+	})
+	if !ok {
+		return time.Time{}, false
+	}
+	if target, ok := l.ServiceSuffixTarget(name + ".service"); !ok || target != name {
+		return time.Time{}, false
+	}
+	return readStamp(pathOf(name + ".service"))
 }
 
 // writePersisted saves the lastRun timestamp atomically (writeStamp).

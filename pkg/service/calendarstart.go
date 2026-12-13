@@ -183,7 +183,7 @@ func (c *CalendarStarter) armCatchUpLocked(name string, spec *CalendarSpec, tm c
 			c.mu.Unlock()
 			return
 		}
-		last, ok := readStamp(calendarStampPath(name))
+		last, ok := c.set.readNameStamp(calendarStampPath, name)
 		missed := time.Time{}
 		if ok {
 			missed = calendarNextAfter(spec, last, tm.offsetFor(name))
