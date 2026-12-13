@@ -766,10 +766,13 @@ signal-process-only** is signalled in its main process alone, and so is
     name, and so does an init.d script: where a native *NAME* and such a
     *NAME*.service both exist they are two services. A native *NAME*
     beside a systemd unit *NAME*.service is the one service *NAME*, and
-    the native description is the one loaded, under either name. An
-    instance may carry the suffix (*getty@tty1*.service is
-    *getty@tty1*); a second suffix is not taken off
-    (*NAME*.service.service is not *NAME*). **status** prints the
+    the native description is the one loaded, under either name. The
+    argument of a native template is not touched: where a description
+    *tp* exists, *tp@x*.service is *tp* with the argument *x*.service,
+    as it always was, and another instance than *tp@x*. With no native
+    template of that name the instance is named as systemd names it
+    (*getty@tty1*.service is *getty@tty1*). A second suffix is not
+    taken off (*NAME*.service.service is not *NAME*). **status** prints the
     service's own name. The commands that read the directories
     themselves - **mask**, **unmask**, **is-enabled**, and **enable**
     and **disable** with **-o** - take the name the same way. A mask,

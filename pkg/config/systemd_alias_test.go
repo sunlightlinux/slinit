@@ -121,6 +121,7 @@ func TestDirLoaderServiceSuffixEdges(t *testing.T) {
 	writeUnit(t, lib, "sshd.service", "[Service]\nExecStart=/usr/sbin/sshd -D\n")
 	writeUnit(t, native, "nat", "type = process\ncommand = /bin/nat\n")
 	writeUnit(t, native, "tp", "type = process\ncommand = /bin/tp $1\n")
+	writeUnit(t, lib, "ut@.service", "[Service]\nExecStart=/bin/ut %i\n")
 	// A link named NAME.service is a description of that very name.
 	if err := os.Symlink("nat", filepath.Join(native, "lnk.service")); err != nil {
 		t.Fatal(err)
@@ -131,13 +132,30 @@ func TestDirLoaderServiceSuffixEdges(t *testing.T) {
 	dl.SetSystemdDirs([]string{lib})
 	set.SetLoader(dl)
 
+	// The argument of a native template is its own: tp@22.service is
+	// tp with the argument "22.service", as before NAME.service became
+	// a name of NAME, and not the instance tp@22.
 	a, err := dl.LoadService("tp@22.service")
 	if err != nil {
 		t.Fatalf("tp@22.service: %v", err)
 	}
 	b, err := dl.LoadService("tp@22")
-	if err != nil || a != b || a.Name() != "tp@22" {
-		t.Errorf("tp@22.service and tp@22: %q and %v (%v), want the one service tp@22", a.Name(), b, err)
+	if err != nil {
+		t.Fatalf("tp@22: %v", err)
+	}
+	if a == b || a.Name() != "tp@22.service" || b.Name() != "tp@22" {
+		t.Errorf("tp@22.service and tp@22: %q and %q, want two instances of the native template", a.Name(), b.Name())
+	}
+	if desc, _, err := dl.Description("tp@22.service"); err != nil || len(desc.Command) != 2 || desc.Command[1] != "22.service" {
+		t.Errorf("tp@22.service: command %v (%v), want the argument 22.service", desc, err)
+	}
+	if target, ok := dl.ServiceSuffixTarget("tp@22.service"); ok {
+		t.Errorf("ServiceSuffixTarget(tp@22.service) = %q, want none: tp is a native template", target)
+	}
+	// With no native template of the name, the instance is named as
+	// systemd names it (getty@tty1.service is getty@tty1).
+	if target, ok := dl.ServiceSuffixTarget("ut@22.service"); !ok || target != "ut@22" {
+		t.Errorf("ServiceSuffixTarget(ut@22.service) = %q, %v, want ut@22", target, ok)
 	}
 	for _, name := range []string{"nat.service.service", "sshd.service.service", "nat.SERVICE", "NAT.service"} {
 		if svc, err := dl.LoadService(name); err == nil {

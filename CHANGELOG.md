@@ -58,10 +58,10 @@ verified with `git tag -v`.
   `is-active NAME.service` printed *inactive* for it while it ran. The
   loader now reads `NAME.service` as another name of the service
   `NAME`, as systemd takes both for one unit; a native description
-  whose file is really called `NAME.service` keeps its name. An
-  instance takes the suffix too (`tp@22.service` is `tp@22`), a second
-  suffix is not taken off, and `slinitctl status` prints the service's
-  own name. `mask`, `unmask`, `is-enabled` and offline `enable`/
+  whose file is really called `NAME.service` keeps its name. The
+  argument of a native template is its own (`tp@x.service` is still
+  `tp` with the argument `x.service`), a second suffix is not taken
+  off, and `slinitctl status` prints the service's own name. `mask`, `unmask`, `is-enabled` and offline `enable`/
   `disable` take the name the same way, and a mask, an enable link or a
   pin made under `NAME.service` counts for the service `NAME` and is
   removed by `unmask`, `disable` and `unpin` under either name. See

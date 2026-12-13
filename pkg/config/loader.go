@@ -340,8 +340,12 @@ func (dl *DirLoader) Description(name string) (*ServiceDescription, string, erro
 // none for a name that is a description of its own - a file of exactly
 // that name in a service directory (a mask is not one), or an init.d
 // script - which keeps its name, as it always loaded; for a name with a
-// second suffix under it (nat.service.service is not nat); and for one
-// with nothing, or only a template's "@", before the suffix.
+// second suffix under it (nat.service.service is not nat); for one
+// with nothing, or only a template's "@", before the suffix; and for
+// an instance of a native template (tp@x.service where a description
+// tp exists), whose argument is then "x.service", suffix and all, as
+// it always was: taken off, no instance could be given an argument
+// that ends in ".service".
 func (dl *DirLoader) serviceSuffixTarget(name string) (string, bool) {
 	base, ok := strings.CutSuffix(name, ".service")
 	if !ok || base == "" || strings.HasSuffix(base, "@") || strings.HasSuffix(base, "/") ||
@@ -353,10 +357,19 @@ func (dl *DirLoader) serviceSuffixTarget(name string) (string, bool) {
 			return "", false // findAndParse refuses it by its own name
 		}
 	}
+	// The file of that very name; and for an instance, the native
+	// template it is an instance of, whose argument is its own:
+	// tp@x.service is tp with the argument "x.service".
+	files := []string{name}
+	if at := strings.IndexByte(name, '@'); at > 0 {
+		files = append(files, name[:at])
+	}
 	for _, dir := range dl.dirs {
-		p := filepath.Join(dir, name)
-		if _, err := os.Stat(p); err == nil && !IsMaskFile(p) {
-			return "", false
+		for _, f := range files {
+			p := filepath.Join(dir, f)
+			if _, err := os.Stat(p); err == nil && !IsMaskFile(p) {
+				return "", false
+			}
 		}
 	}
 	for _, dir := range dl.initDirs {
@@ -1965,9 +1978,8 @@ func (dl *DirLoader) findAndParse(name string) (*ServiceDescription, string, err
 	// another name of the service foo, loaded once. Read as a service of
 	// its own, `slinitctl start sshd.service` and a later `slinitctl
 	// start sshd` ran the daemon twice, and neither name showed the
-	// other's state. Decided before anything is searched for: the
-	// template search below would take "tp@22.service" for the instance
-	// "22.service" of tp.
+	// other's state. Decided before anything is searched for; an
+	// instance of a native template is not one (serviceSuffixTarget).
 	if target, ok := dl.serviceSuffixTarget(name); ok {
 		return nil, "", &systemdAliasError{name: name, target: target}
 	}

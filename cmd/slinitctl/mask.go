@@ -21,17 +21,25 @@ import (
 
 // serviceName is name as the loader takes it (its serviceSuffixTarget):
 // "foo.service" is the service foo unless a description in dirs has
-// exactly that name (a mask is not one). An init.d script of that very
+// exactly that name (a mask is not one), or it is an instance of a
+// native template there (tp@x.service: tp with the argument
+// "x.service"). An init.d script of that very
 // name, which the loader also lets keep it, is not looked for here.
 func serviceName(dirs []string, name string) string {
 	base, ok := strings.CutSuffix(name, ".service")
 	if !ok || base == "" || strings.HasSuffix(base, "@") || strings.HasSuffix(base, "/") || strings.HasSuffix(base, ".service") {
 		return name
 	}
+	files := []string{name}
+	if tmpl := stripServiceArg(name); tmpl != name && tmpl != "" {
+		files = append(files, tmpl)
+	}
 	for _, d := range dirs {
-		p := filepath.Join(d, name)
-		if _, err := os.Stat(p); err == nil && !config.IsMaskFile(p) {
-			return name
+		for _, f := range files {
+			p := filepath.Join(d, f)
+			if _, err := os.Stat(p); err == nil && !config.IsMaskFile(p) {
+				return name
+			}
 		}
 	}
 	return base

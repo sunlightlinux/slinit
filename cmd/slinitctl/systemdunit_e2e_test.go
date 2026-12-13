@@ -160,7 +160,7 @@ func TestServiceSuffixMasksLinksAndNamesE2E(t *testing.T) {
 	ctl0, sd := e2eDaemon(t, map[string]string{
 		"boot": "type = internal\nwaits-for.d = boot.d\n",
 		"ua":   sleeper, "uc": sleeper, "ue": sleeper, "nat": sleeper,
-		"tp":     "type = process\ncommand = /bin/sleep 10$1\n",
+		"tp":     "type = process\ncommand = /bin/sh -c \"exec sleep 1000 # $1\"\n",
 		"puller": "type = internal\nwaits-for: ua\n",
 	})
 	ctl := func(args ...string) (int, string, string) { return ctl0(append([]string{"-d", sd}, args...)...) }
@@ -244,15 +244,19 @@ func TestServiceSuffixMasksLinksAndNamesE2E(t *testing.T) {
 		t.Errorf("disable ue.service: exit %d (%s); link ue left %v", rc, stderr, exists("boot.d/ue"))
 	}
 
-	// An instance asked for with the suffix is the instance.
+	// The argument of a native template is its own: tp@22.service is
+	// the instance with the argument "22.service", beside tp@22.
 	for _, name := range []string{"tp@22.service", "tp@22"} {
 		if rc, _, stderr := ctl("start", name); rc != 0 {
 			t.Fatalf("start %s: exit %d: %s", name, rc, stderr)
 		}
 	}
 	_, list, _ := ctl("list")
-	if n := strings.Count(list, "tp@22"); n != 1 || strings.Contains(list, "tp@22.service") {
-		t.Errorf("tp@22 is listed %d times, want once and without the suffix:\n%s", n, list)
+	if n := strings.Count(list, "tp@22"); n != 2 || !strings.Contains(list, "tp@22.service") {
+		t.Errorf("tp@22 and tp@22.service are listed %d times, want the two instances:\n%s", n, list)
+	}
+	if rc, out, _ := ctl("is-active", "tp@22.service"); rc != 0 {
+		t.Errorf("tp@22.service, argument 22.service: %s (exit %d)", strings.TrimSpace(out), rc)
 	}
 
 	// A doubled suffix is no name of the service; what is not found is
