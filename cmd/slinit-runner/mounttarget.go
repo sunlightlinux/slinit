@@ -114,6 +114,11 @@ func requireProc() error {
 }
 
 // readMountinfo is the runner's mount table, as it is now.
+// mountinfoRead, when set, is given each reading of the mount table
+// and returns what the runner is to see of it: a test's stand-in for a
+// table read while directories are renamed.
+var mountinfoRead func(table string) string
+
 func readMountinfo() (string, error) {
 	h, err := procSelf()
 	if err != nil {
@@ -134,6 +139,9 @@ func readMountinfo() (string, error) {
 			return "", fmt.Errorf("/proc/self/mountinfo: %w", err)
 		}
 		if n == 0 {
+			if mountinfoRead != nil {
+				return mountinfoRead(string(out)), nil
+			}
 			return string(out), nil
 		}
 		out = append(out, buf[:n]...)

@@ -1758,7 +1758,16 @@ needs open from before, and the order of the entries does not matter.
     without it hides it and fails the start. Every
     mount below a read-only path is remounted read-only too (until
     4.0.3, only the mount at the path was, so separate filesystems below
-    it stayed writable). *no* (default) disables the remount.
+    it stayed writable). On Linux 5.12 and later the kernel remounts
+    the whole tree in one call, whatever the paths of its mounts are at
+    that moment, a mount under another mount included. On an older
+    kernel the mounts are remounted one by one through their paths; a
+    start in which one is not found at its path, because a directory
+    above it is being renamed, is refused, and a mount root cannot get
+    to is left as it is: one below a FUSE file system that a user
+    mounted without *allow_other* lets only that user in, so it stays
+    writable for a service that runs as that user. *no* (default)
+    disables the remount.
 
 **read-only-paths**=*path*...
 :   Bind-mount each absolute path on top of itself and remount it

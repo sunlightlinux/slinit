@@ -446,11 +446,27 @@ func TestRunnerHelper(t *testing.T) {
 		t.Skip("helper")
 	}
 	os.Args = append([]string{"slinit-runner"}, strings.Split(args, "\x1f")...)
+	if os.Getenv("SLINIT_TEST_NO_SETATTR") != "" {
+		mountSetattr = noMountSetattr
+	}
 	if err := run(); err != nil {
 		os.Stderr.WriteString("slinit-runner: " + err.Error() + "\n")
 		os.Exit(2)
 	}
 	os.Exit(0)
+}
+
+// noMountSetattr is mount_setattr(2) on a kernel before 5.12.
+func noMountSetattr(int, string, uint, *unix.MountAttr) error { return unix.ENOSYS }
+
+// byTable makes the tree remounts of the test, and of the runners it
+// starts, go by the mount table, as on a kernel without
+// mount_setattr(2).
+func byTable(t *testing.T) {
+	t.Helper()
+	mountSetattr = noMountSetattr
+	t.Setenv("SLINIT_TEST_NO_SETATTR", "1")
+	t.Cleanup(func() { mountSetattr = unix.MountSetattr })
 }
 
 // runRunner runs the runner's whole run() in a child with args, in the
@@ -719,9 +735,17 @@ mount -t tmpfs vol "$BASE/top/u/a/vol"`, false) {
 		name  string
 		apply func() error
 		opt   string
+		table bool
 	}{
-		{"read-only", func() error { return remountTreeRO(top, nil) }, "ro"},
+		// In one call for the tree: nothing to find, nothing refused.
+		{"read-only", func() error { return remountTreeRO(top, nil) }, "ro", false},
+		// By the table, as before 5.12: protected or refused.
+		{"read-only by the table", func() error { return remountTreeRO(top, nil) }, "ro", true},
 	} {
+		mountSetattr = unix.MountSetattr
+		if tc.table {
+			mountSetattr = noMountSetattr
+		}
 		protected, refused, open := 0, 0, 0
 		for range starts {
 			err := tc.apply()
@@ -750,6 +774,8 @@ mount -t tmpfs vol "$BASE/top/u/a/vol"`, false) {
 	}
 	stop.Store(true)
 	<-flipped
+	// The rest is about what the table way leaves alone.
+	byTable(t)
 
 	// Without the swapping every one goes through, and a submount that
 	// a later mount covers is skipped without failing the start.
@@ -803,6 +829,7 @@ mount -t tmpfs sub "$BASE/top/sub"`, false) {
 		return
 	}
 	top := os.Getenv("BASE") + "/top"
+	byTable(t)
 	defer func() { mountSyscall = unix.Mount }()
 	for _, failAt := range []int{1, 2} {
 		for name, apply := range map[string]func() error{
@@ -843,6 +870,7 @@ mkdir -p "$BASE/t/m1" "$BASE/t/m2"
 mount --bind "$BASE/t" "$BASE/t"`, false) {
 		return
 	}
+	byTable(t)
 	tree := os.Getenv("BASE") + "/t"
 	// hide mounts n filesystems below dir and then one on dir itself.
 	const n = 100
@@ -868,7 +896,6 @@ mount --bind "$BASE/t" "$BASE/t"`, false) {
 	cost := func() time.Duration {
 		best := time.Duration(0)
 		for range 5 {
-			unreachable = provenUnreachable{}
 			start := time.Now()
 			if err := remountTreeRO(tree, nil); err != nil {
 				t.Fatal(err)
@@ -881,44 +908,19 @@ mount --bind "$BASE/t" "$BASE/t"`, false) {
 	}
 	hide(tree+"/m1", n)
 	small := cost()
-	if got := len(unreachable.ids); got != n {
-		t.Errorf("%d mounts found out of reach, want %d", got, n)
-	}
 	hide(tree+"/m2", 3*n)
 	large := cost()
-	if got := len(unreachable.ids); got != 4*n {
-		t.Errorf("%d mounts found out of reach, want %d", got, 4*n)
-	}
 	t.Logf("%d hidden mounts: %v, %d: %v", n, small, 4*n, large)
 	if large > 8*small {
 		t.Errorf("four times the hidden mounts cost %.1f times as much (%v, %v): quadratic", float64(large)/float64(small), small, large)
 	}
-	// Proven once, they are not proven again while the table lists the
-	// same mounts at the same places.
-	shape := unreachable.shape
-	if err := remountTreeRO(tree, nil); err != nil {
-		t.Fatal(err)
-	}
-	if unreachable.shape != shape || len(unreachable.ids) != 4*n {
-		t.Error("the verdicts were dropped with the table unchanged")
-	}
-	if err := unix.Mount("more", tree+"/m1", "tmpfs", 0, ""); err != nil {
-		t.Fatal(err)
-	}
-	table, err := readMountinfo()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if known := unreachable.under(mountShape(parseMountTable(table))); len(known) != 0 {
-		t.Errorf("%d verdicts kept for a table with another mount in it", len(known))
-	}
 }
 
-// A mount found out of reach is not looked at again while the mount
-// table lists the same mounts at the same places, and only that long:
-// once what covered it is gone, it is remounted like any other, also
-// when that happens in the middle of a pass that would have been the
-// last.
+// Going by the table, a mount under another one is left as it is, and
+// only while it is under it: once what covered it is gone it is
+// remounted like any other, also when that happens in the middle of a
+// pass that would have been the last. In one call for the tree the
+// kernel remounts it with the rest.
 func TestUnreachableVerdictEndsWithTheTable(t *testing.T) {
 	if !inMountNS(t, `mount -t tmpfs tmpfs "$BASE"
 mkdir -p "$BASE/t/h/vol" "$BASE/t/x" "$BASE/t/away"
@@ -949,6 +951,24 @@ mount -t tmpfs x "$BASE/t/x"`, false) {
 		return hasOpt(opts, "ro")
 	}
 
+	// In one call: the mount under the cover too.
+	cover()
+	if err := remountTreeRO(tree, nil); err != nil {
+		t.Fatal(err)
+	}
+	if !volRO() && unix.MountSetattr(-1, "", 0, nil) != unix.ENOSYS {
+		t.Error("mount_setattr left the mount under the cover writable")
+	}
+	if err := unix.Unmount(tree+"/h", 0); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{"", "/h/vol", "/x"} {
+		if err := mountFD(-1, "", mustOpenPath(t, tree+p), "", unix.MS_REMOUNT|unix.MS_BIND, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	byTable(t)
+
 	// A path that leads to another mount is not the mount listed, and
 	// that other mount is not remounted in its place.
 	reached, _, err := remountByID(mountPoint{id: vol, point: tree + "/x"}, unix.MS_RDONLY)
@@ -960,8 +980,8 @@ mount -t tmpfs x "$BASE/t/x"`, false) {
 	if err := remountTreeRO(tree, nil); err != nil {
 		t.Fatal(err)
 	}
-	if volRO() || !unreachable.ids[vol] {
-		t.Fatalf("the covered mount: read-only %v, found out of reach %v", volRO(), unreachable.ids[vol])
+	if volRO() {
+		t.Fatal("the covered mount was remounted: through what path?")
 	}
 	if err := unix.Unmount(tree+"/h", 0); err != nil {
 		t.Fatal(err)
@@ -988,8 +1008,8 @@ mount -t tmpfs x "$BASE/t/x"`, false) {
 	if err := remountTreeRO(tree, nil); err != nil {
 		t.Fatal(err)
 	}
-	if volRO() || !unreachable.ids[vol] {
-		t.Fatalf("the covered mount: read-only %v, found out of reach %v", volRO(), unreachable.ids[vol])
+	if volRO() {
+		t.Fatal("the covered mount was remounted: through what path?")
 	}
 	if err := unix.Mount(tree+"/h", tree+"/away", "", unix.MS_MOVE, ""); err != nil {
 		t.Skipf("move the cover: %v", err)
@@ -1007,7 +1027,6 @@ mount -t tmpfs x "$BASE/t/x"`, false) {
 	// out of reach in the first; the cover goes away during that try.
 	rw("/h/vol", "/x")
 	cover()
-	unreachable = provenUnreachable{}
 	opens := 0
 	walkOpenat = func(dirfd int, name string, flags int, mode uint32) (int, error) {
 		if name == "x" && flags&unix.O_DIRECTORY != 0 {
@@ -1044,4 +1063,254 @@ func mustOpenPath(t *testing.T, path string) int {
 	}
 	t.Cleanup(func() { unix.Close(fd) })
 	return fd
+}
+
+// The swap again, with more than one mount in the directories swapped:
+// a mount on a/c and another on b/c, and two stacked on a/c with a
+// third on b/c. A table read while the directories change places can
+// name two mounts by one path, and of the mounts at one path only one
+// was remounted: the other stayed writable (83 of 300 starts under
+// protect-system = strict), and the start went on.
+func TestRemountTreeWhileMountsChangePlaces(t *testing.T) {
+	for _, shape := range []string{"two", "stacked"} {
+		t.Run(shape, func(t *testing.T) { swapShape(t, shape) })
+	}
+}
+
+func swapShape(t *testing.T, shape string) {
+	// The kernel hands the table out a page at a time, and what lies
+	// on different pages is read at different moments: the mounts in
+	// between put the ones that matter on different pages.
+	const fill = `for i in 0 1 2 3 4 5 6 7 8 9; do for j in 0 1 2 3 4 5; do
+mkdir -p "$BASE/fill/$1$i$j"; mount -t tmpfs fill "$BASE/fill/$1$i$j"; done; done`
+	setup := `mount -t tmpfs tmpfs "$BASE"
+mkdir -p "$BASE/top/u/a/c" "$BASE/top/u/b/c"
+mount --bind "$BASE/top" "$BASE/top"
+fill() {
+` + fill + `
+}
+`
+	if shape == "two" {
+		setup += `mount -t tmpfs ONE "$BASE/top/u/a/c"
+fill x
+mount -t tmpfs TWO "$BASE/top/u/b/c"`
+	} else {
+		setup += `mount -t tmpfs LOWER "$BASE/top/u/a/c"
+fill x
+mount -t tmpfs COVER "$BASE/top/u/a/c"
+fill y
+mount -t tmpfs TWIN "$BASE/top/u/b/c"`
+	}
+	if !inMountNS(t, setup, false) {
+		return
+	}
+	base := os.Getenv("BASE")
+	top, a, b := base+"/top", base+"/top/u/a", base+"/top/u/b"
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("no sh")
+	}
+	// What the service finds at the two paths must be read-only,
+	// whichever mount is at which path when it looks.
+	probe := `for i in 1 2 3; do for d in a b; do ( : > "$0/u/$d/c/x" ) 2>/dev/null && echo "WROTE $d/c"; done; done; echo started`
+	if err := unix.Renameat2(unix.AT_FDCWD, a, unix.AT_FDCWD, b, unix.RENAME_EXCHANGE); err != nil {
+		t.Skipf("renameat2(RENAME_EXCHANGE): %v", err)
+	}
+	var stop atomic.Bool
+	flipped := make(chan struct{})
+	go func() {
+		defer close(flipped)
+		for !stop.Load() {
+			unix.Renameat2(unix.AT_FDCWD, a, unix.AT_FDCWD, b, unix.RENAME_EXCHANGE)
+		}
+	}()
+	defer func() { stop.Store(true); <-flipped }()
+	// Each start is a runner in a mount namespace of its own, as slinit
+	// starts it; the renaming goes on in this one, as a user's does.
+	// Once with the tree remounted in one call, once by the table.
+	const starts = 150
+	for _, table := range []bool{false, true} {
+		if table {
+			byTable(t)
+		}
+		swapStarts(t, starts, table, sh, probe, top)
+	}
+}
+
+func swapStarts(t *testing.T, starts int, table bool, sh, probe, top string) {
+	protected, refused, open := 0, 0, 0
+	left := ""
+	for range starts {
+		out, err := runRunnerNS(t, "--read-only-path="+top, "--", sh, "-c", probe, top)
+		switch {
+		case err != nil && strings.Contains(out, "slinit-runner:"):
+			refused++
+		case err != nil || !strings.Contains(out, "started"):
+			t.Fatalf("%v\n%s", err, out)
+		case strings.Contains(out, "WROTE"):
+			open++
+			left = out
+		default:
+			protected++
+		}
+	}
+	t.Logf("by the table %v: %d starts, %d protected, %d refused", table, starts, protected, refused)
+	if open > 0 {
+		t.Errorf("by the table %v: %d of %d starts went on with a mount left writable that a path leads to, as in:\n%s", table, open, starts, left)
+	}
+	// By the table a mount under another one must be shown to be out
+	// of reach, which a table that changes all the time does not do:
+	// with two mounts stacked every start may be refused.
+	if protected == 0 && !table {
+		t.Errorf("no start got through in %d tries", starts)
+	}
+	if !table && refused > 0 && unix.MountSetattr(-1, "", 0, nil) != unix.ENOSYS {
+		t.Errorf("%d of %d starts refused, with the whole tree remounted in one call", refused, starts)
+	}
+}
+
+// The same without the luck of a race: every reading of the table
+// names the two mounts by one path, as one made during the swap does.
+// By the table the start is then refused, and goes through once the
+// table reads true; in one call the table's paths are not asked.
+func TestTornTableNeverEndsARemount(t *testing.T) {
+	if !inMountNS(t, `mount -t tmpfs tmpfs "$BASE"
+mkdir -p "$BASE/top/u/a/c" "$BASE/top/u/b/c"
+mount --bind "$BASE/top" "$BASE/top"
+mount -t tmpfs ONE "$BASE/top/u/a/c"
+mount -t tmpfs TWO "$BASE/top/u/b/c"`, false) {
+		return
+	}
+	top := os.Getenv("BASE") + "/top"
+	one, two := top+"/u/a/c", top+"/u/b/c"
+	torn := -1 // readings left that are torn; -1 for all
+	mountinfoRead = func(table string) string {
+		if torn == 0 {
+			return table
+		}
+		if torn > 0 {
+			torn--
+		}
+		return strings.Replace(table, " "+two+" ", " "+one+" ", 1)
+	}
+	defer func() { mountinfoRead = nil }()
+	ro := func(p string) bool { return mountFlags(t, p)&unix.ST_RDONLY != 0 }
+	rw := func() {
+		t.Helper()
+		for _, p := range []string{top, one, two} {
+			if err := mountFD(-1, "", mustOpenPath(t, p), "", unix.MS_REMOUNT|unix.MS_BIND, ""); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+
+	if unix.MountSetattr(-1, "", 0, nil) != unix.ENOSYS {
+		if err := remountTreeRO(top, nil); err != nil {
+			t.Fatalf("in one call: %v", err)
+		}
+		if !ro(one) || !ro(two) {
+			t.Errorf("in one call: read-only %v and %v, want both", ro(one), ro(two))
+		}
+		rw()
+	}
+
+	byTable(t)
+	err := remountTreeRO(top, nil)
+	if err == nil {
+		t.Errorf("by a table that names two mounts by one path the remount ended well: read-only %v and %v", ro(one), ro(two))
+	} else if !strings.Contains(err.Error(), "not found at its path") {
+		t.Errorf("refused with: %v", err)
+	}
+	rw()
+	torn = 3
+	if err := remountTreeRO(top, nil); err != nil {
+		t.Fatalf("once the table reads true: %v", err)
+	}
+	if !ro(one) || !ro(two) {
+		t.Errorf("once the table reads true: read-only %v and %v, want both", ro(one), ro(two))
+	}
+}
+
+// The one call for a tree knows no exceptions, and protect-system =
+// strict has some: what is at or below a read-write path stays as it
+// was, the mount that was writable and the one that was read-only.
+// They are put back by descriptor, a whole subtree at a time where
+// each mount on the border between the two kinds is found at its
+// path, and mount by mount where one is not (it is under another
+// mount here).
+func TestRemountAtOnceKeepsTheExceptions(t *testing.T) {
+	if !inMountNS(t, `mount -t tmpfs tmpfs "$BASE"
+mkdir -p "$BASE/top/keep" "$BASE/top/other"
+mount --bind "$BASE/top" "$BASE/top"
+mount -t tmpfs other "$BASE/top/other"
+mount -t tmpfs keep "$BASE/top/keep"
+mkdir "$BASE/top/keep/ro" "$BASE/top/keep/rw" "$BASE/top/keep/c"
+mount -t tmpfs ro "$BASE/top/keep/ro"
+mkdir "$BASE/top/keep/ro/below"
+mount -t tmpfs below "$BASE/top/keep/ro/below"
+mount -o remount,bind,ro "$BASE/top/keep/ro"
+mount -t tmpfs rw "$BASE/top/keep/rw"`, false) {
+		return
+	}
+	if unix.MountSetattr(-1, "", 0, nil) == unix.ENOSYS {
+		t.Skip("no mount_setattr(2) on this kernel")
+	}
+	top := os.Getenv("BASE") + "/top"
+	calls := 0
+	mountSetattr = func(fd int, path string, flags uint, attr *unix.MountAttr) error {
+		calls++
+		return unix.MountSetattr(fd, path, flags, attr)
+	}
+	defer func() { mountSetattr = unix.MountSetattr }()
+	check := func(when string, want map[string]bool) {
+		t.Helper()
+		for p, ro := range want {
+			id, err := mountIDOf(mustOpenPath(t, top+p))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, opts := mountByID(t, id); hasOpt(opts, "ro") != ro {
+				t.Errorf("%s: %s is %s, want read-only = %v", when, top+p, opts, ro)
+			}
+		}
+	}
+	want := map[string]bool{
+		"": true, "/other": true,
+		"/keep": false, "/keep/rw": false, "/keep/ro": true, "/keep/ro/below": false,
+	}
+	if err := remountTreeRO(top, []string{top + "/keep"}); err != nil {
+		t.Fatal(err)
+	}
+	if calls == 0 {
+		t.Fatal("the tree was not remounted in one call")
+	}
+	check("a subtree at a time", want)
+
+	// A read-only mount under another one, below the read-write path:
+	// it is to stay read-only where what it hangs on is writable, and
+	// no path leads to it.
+	for p := range want {
+		if err := mountFD(-1, "", mustOpenPath(t, top+p), "", unix.MS_REMOUNT|unix.MS_BIND|map[bool]uintptr{true: unix.MS_RDONLY}[p == "/keep/ro"], ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, src := range []string{"lower", "cover"} {
+		if err := unix.Mount(src, top+"/keep/c", "tmpfs", 0, ""); err != nil {
+			t.Fatal(err)
+		}
+		if src == "lower" {
+			if err := mountFD(-1, "", mustOpenPath(t, top+"/keep/c"), "", unix.MS_REMOUNT|unix.MS_BIND|unix.MS_RDONLY, ""); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	want["/keep/c"] = false
+	calls = 0
+	if err := remountTreeRO(top, []string{top + "/keep"}); err != nil {
+		t.Fatal(err)
+	}
+	if calls == 0 {
+		t.Fatal("the tree was not remounted in one call")
+	}
+	check("mount by mount", want)
 }
