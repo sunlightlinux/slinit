@@ -439,6 +439,13 @@ in full under Security or Fixed):
 
 ### Fixed
 
+- **An fstab line with a comment after its last field, or with only
+  three fields, was skipped** by `slinit-fstabinfo`, `slinit-mountinfo`
+  and `mounts-for`: `/dev/sda1 / ext4 defaults 0 1 # root` did not
+  exist for them. Both are entries for mount(8) (libmount ignores what
+  follows the sixth field and takes missing options as none) and are
+  read as such now. A line with a freq or pass that is not a number is
+  still skipped.
 - **A reboot parameter file with more than one line was handed to the
   kernel whole,** newlines included. `/run/systemd/reboot-param` is
   read as systemd reads it: the first line.

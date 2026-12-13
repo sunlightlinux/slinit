@@ -47,11 +47,12 @@ func (e Entry) Options() []string {
 }
 
 // Parse reads r line-by-line. Blank lines and lines starting with '#'
-// (after whitespace) are ignored; anything else must have 4 to 6
-// whitespace-separated fields. Missing freq/passno default to 0,
-// matching mount(8)'s behaviour.
+// (after whitespace) are ignored; anything else must have at least 3
+// whitespace-separated fields. Missing options are empty and missing
+// freq/passno default to 0, matching mount(8)'s behaviour; fields after
+// the sixth are ignored.
 //
-// A line that does not parse — the wrong number of fields, or a freq
+// A line that does not parse — fewer than three fields, or a freq
 // or passno that is not a number — is skipped, as util-linux skips it,
 // rather than failing the whole table: one typo in /etc/fstab must not
 // hide every other mount from the tools reading it. The skip is
@@ -71,14 +72,19 @@ func Parse(r io.Reader) ([]Entry, error) {
 			continue
 		}
 		fields := strings.Fields(trimmed)
-		if len(fields) < 4 || len(fields) > 6 {
+		// Three fields are an entry with no options, and what follows
+		// the sixth is ignored, a trailing "# comment" included: both
+		// as libmount reads the file.
+		if len(fields) < 3 {
 			continue
 		}
 		e := Entry{
 			Spec:    unescape(fields[0]),
 			File:    unescape(fields[1]),
 			VFSType: fields[2],
-			MntOps:  fields[3],
+		}
+		if len(fields) >= 4 {
+			e.MntOps = fields[3]
 		}
 		if len(fields) >= 5 {
 			n, err := strconv.Atoi(fields[4])
@@ -87,7 +93,7 @@ func Parse(r io.Reader) ([]Entry, error) {
 			}
 			e.Freq = n
 		}
-		if len(fields) == 6 {
+		if len(fields) >= 6 {
 			n, err := strconv.Atoi(fields[5])
 			if err != nil {
 				continue

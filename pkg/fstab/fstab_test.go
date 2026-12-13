@@ -1,8 +1,10 @@
 package fstab
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -152,5 +154,30 @@ func TestReadFile(t *testing.T) {
 	}
 	if len(entries) != 1 || entries[0].File != "/" {
 		t.Errorf("read: %+v", entries)
+	}
+}
+
+// What libmount accepts (measured with findmnt --fstab of util-linux
+// 2.40 on these lines): anything after the sixth field is ignored, a
+// trailing comment included, and a line with three fields is an entry
+// with no options. Both kinds of line were dropped.
+func TestParseTrailingFieldsAndThreeFields(t *testing.T) {
+	in := `/dev/a /a ext4 defaults 0 1 # the root
+/dev/b /b ext4 defaults 0 2 extra more
+/dev/f /f ext4
+/dev/g /g
+/dev/d /d ext4 defaults x 2
+`
+	entries, err := Parse(strings.NewReader(in))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, e := range entries {
+		got = append(got, fmt.Sprintf("%s %s %q %d %d", e.File, e.VFSType, e.MntOps, e.Freq, e.PassNo))
+	}
+	want := []string{`/a ext4 "defaults" 0 1`, `/b ext4 "defaults" 0 2`, `/f ext4 "" 0 0`}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("entries\n%v\nwant\n%v", got, want)
 	}
 }
