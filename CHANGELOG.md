@@ -439,6 +439,9 @@ in full under Security or Fixed):
 
 ### Fixed
 
+- **`slinit-mountinfo --netdev`/`--nonetdev` took any option containing
+  the text `_netdev` for the option,** `x-foo_netdevice` or a
+  `comment=` value included. The option is matched whole.
 - **An fstab line with a comment after its last field, or with only
   three fields, was skipped** by `slinit-fstabinfo`, `slinit-mountinfo`
   and `mounts-for`: `/dev/sda1 / ext4 defaults 0 1 # root` did not

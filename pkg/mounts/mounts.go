@@ -7,8 +7,6 @@
 package mounts
 
 import (
-	"strings"
-
 	"github.com/sunlightlinux/slinit/pkg/fstab"
 )
 
@@ -56,14 +54,18 @@ const (
 // LookupNetdev checks fstabEntries (already parsed via pkg/fstab) for
 // mntpath and reports whether it carries the _netdev mount option.
 // The polarity matches OpenRC's process_mount() so the filter logic
-// downstream is a straight port.
+// downstream is a straight port; the match itself is exact.
 func LookupNetdev(fstabEntries []fstab.Entry, mntpath string) NetdevStatus {
 	e := fstab.FindByFile(fstabEntries, mntpath)
 	if e == nil {
 		return NetdevUnknown
 	}
-	if strings.Contains(e.MntOps, "_netdev") {
-		return NetdevYes
+	// The option itself. OpenRC searches the string (strstr), which
+	// also finds it inside another option's name or value.
+	for _, o := range e.Options() {
+		if o == "_netdev" {
+			return NetdevYes
+		}
 	}
 	return NetdevNo
 }

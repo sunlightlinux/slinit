@@ -62,3 +62,21 @@ func TestReadAndIsMountedViaFixture(t *testing.T) {
 		t.Errorf("IsMounted(/nope) = true")
 	}
 }
+
+// _netdev is an option, matched whole: a substring search (OpenRC's
+// strstr) also took x-foo_netdevice and comment=no_netdev_here for it.
+func TestLookupNetdevMatchesTheOptionNotASubstring(t *testing.T) {
+	entries := []fstab.Entry{
+		{File: "/a", MntOps: "rw,x-foo_netdevice"},
+		{File: "/b", MntOps: "rw,comment=no_netdev_here"},
+		{File: "/c", MntOps: "rw, _netdev ,noatime"},
+		{File: "/d", MntOps: "_netdev"},
+	}
+	for path, want := range map[string]NetdevStatus{
+		"/a": NetdevNo, "/b": NetdevNo, "/c": NetdevYes, "/d": NetdevYes, "/e": NetdevUnknown,
+	} {
+		if got := LookupNetdev(entries, path); got != want {
+			t.Errorf("%s: %v, want %v", path, got, want)
+		}
+	}
+}
