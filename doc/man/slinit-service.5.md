@@ -502,8 +502,9 @@ what tells you the oldest slinit your configuration will run on. See
     directory still cannot be closed keeps its UID reserved until the
     directory can be: when the service that runs on it stops or is
     unloaded, or at the next start of a dynamic-user service, slinit
-    closes it and gives the UID back (since 4.19.0; before, until
-    slinit restarted).
+    closes it and gives the UID back, once no process is left in the
+    service's cgroup either (since 4.19.0; before, until slinit
+    restarted).
 
     A process that outlives the service still runs under its UID: one
     that left the service's process group, or that **kill-mode** =
@@ -567,7 +568,17 @@ what tells you the oldest slinit your configuration will run on. See
     process still running under the earlier UID cannot move it while
     the re-own goes on; a file with a link in a subdirectory of mode
     0775 or 1777 is therefore left even when all its links are
-    inside. At most 65,536 such files are remembered at a time;
+    inside. A directory that is the new UID's already counts only
+    when nothing runs under that UID: when the UID came back to the
+    service with processes left in its cgroup, only *root*'s
+    directories count. For a take-over by a **run-as** account (below)
+    slinit cannot tell whether the account has a process inside the
+    directory: where *fs.protected_hardlinks* is 0, or the account
+    could read and write the file, a running process of that account
+    holding a hard link to a pool UID's file outside the directory
+    can still have the file given to the account, by moving the link
+    between directories it owns while the take-over runs. At most
+    65,536 such files are remembered at a time;
     beyond that, further files with more than one link are left too,
     and the warning counts the links to them.
     Any entry that cannot be re-owned,
