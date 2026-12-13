@@ -47,10 +47,10 @@ func TestParseMountTree(t *testing.T) {
 `
 	got := parseMountTree(mi, "/srv")
 	want := []mountPoint{
-		{point: "/srv", flags: unix.MS_NOSUID | unix.MS_NODEV | unix.MS_NOEXEC | unix.MS_RELATIME},
-		{point: "/srv/a b", flags: unix.MS_NOATIME},
-		{point: "/srv/auto", ro: true, flags: unix.MS_NOSUID | unix.MS_STRICTATIME},
-		{point: "/srv/over", ro: true, flags: unix.MS_STRICTATIME},
+		{id: 30, point: "/srv", flags: unix.MS_NOSUID | unix.MS_NODEV | unix.MS_NOEXEC | unix.MS_RELATIME},
+		{id: 31, point: "/srv/a b", flags: unix.MS_NOATIME},
+		{id: 33, point: "/srv/auto", ro: true, flags: unix.MS_NOSUID | unix.MS_STRICTATIME},
+		{id: 35, point: "/srv/over", ro: true, flags: unix.MS_STRICTATIME},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("parseMountTree(/srv) =\n%+v\nwant\n%+v", got, want)
@@ -104,6 +104,84 @@ func TestTmpfsOptionsNegation(t *testing.T) {
 	} {
 		if flags, _ := tmpfsOptions(opts); flags != want|unix.MS_NOSUID|unix.MS_NODEV {
 			t.Errorf("tmpfsOptions(%q) = %#x, want %#x", opts, flags, want|unix.MS_NOSUID|unix.MS_NODEV)
+		}
+	}
+}
+
+// What the remount of a tree may leave alone: a mount another mount
+// lies in the way of. One that is merely not at its path, as while a
+// directory above it is being renamed, is not that.
+func TestMountShadowed(t *testing.T) {
+	const mi = `22 1 0:20 / / rw,relatime - ext4 /dev/sda1 rw
+30 22 0:30 / /srv rw,relatime - tmpfs tmpfs rw
+31 30 0:31 / /srv/u/a/vol rw,relatime - tmpfs vol rw
+32 22 0:32 / /home rw,relatime - ext4 /dev/sda2 rw
+33 32 0:33 / /home/u/vol rw,relatime - tmpfs vol rw
+34 32 0:34 / /home rw,relatime - tmpfs inaccessible rw
+35 30 0:35 / /srv/over rw,relatime - tmpfs a rw
+36 35 0:36 / /srv/over ro - tmpfs b rw
+37 30 0:37 / /srv/deep/er rw - tmpfs c rw
+38 37 0:38 / /srv/deep/er/sub rw - tmpfs d rw
+39 30 0:39 / /srv/deep rw - tmpfs e rw
+40 22 0:40 / /data/u rw - ext4 /dev/sdb1 rw
+41 40 0:41 / /data/u/b/vol rw - tmpfs vol rw
+42 22 0:42 /data /data rw - ext4 /dev/sda1 rw
+43 42 0:40 / /data/u rw - ext4 /dev/sdb1 rw
+44 43 0:41 / /data/u/b/vol rw - tmpfs vol rw
+`
+	entries := parseMountTable(mi)
+	for id, want := range map[int]bool{
+		22: false, // the root
+		30: false,
+		31: false, // nothing in its way: a path that misses it is a moved path
+		32: true,  // /home, under the tmpfs mounted on /home later
+		33: true,  // and what was mounted below it
+		34: false, // the tmpfs itself
+		35: true,  // a mount stacked on it
+		36: false,
+		37: true, // a later mount on a directory above it
+		38: true, // and with it what hangs below
+		39: false,
+		// /data bound onto itself with what was mounted below it: the
+		// originals are under the bind, the copies are what the paths
+		// lead to, the same paths.
+		40: true, 41: true,
+		42: false, 43: false, 44: false,
+		99: false, // not listed
+	} {
+		if got := mountShadowed(entries, id); got != want {
+			t.Errorf("mount %d: shadowed = %v, want %v", id, got, want)
+		}
+	}
+	if !mountListedAt(entries, 31, "/srv/u/a/vol") || mountListedAt(entries, 31, "/srv/u/b/vol") || mountListedAt(entries, 99, "/") {
+		t.Error("mountListedAt")
+	}
+	if anc := mountAncestors(entries, 38); !anc[37] || !anc[30] || !anc[22] || anc[39] || anc[38] || len(anc) != 4 {
+		t.Errorf("ancestors of 38: %v", anc)
+	}
+	for path, want := range map[string]int{
+		"/": 22, "/srv/u/a/vol/x": 31, "/home/u/vol": 34, "/srv/over": 36, "/srv/deep/er/sub": 39,
+		"/data/u/b/vol": 44, "/data/u/a/vol": 43, "/nowhere": 22,
+	} {
+		if got := mountAtPath(entries, path); got != want {
+			t.Errorf("mountAtPath(%s) = %d, want %d", path, got, want)
+		}
+	}
+	if got := mountAtPath(parseMountTable("5 4 0:1 / /a rw - tmpfs t rw\n"), "/a"); got != -1 {
+		t.Errorf("a table without a root: %d", got)
+	}
+	// A table that loops (it cannot, but it is text) ends.
+	mountAtPath(parseMountTable("1 2 0:1 / / rw - tmpfs t rw\n2 1 0:2 / / rw - tmpfs t rw\n3 9 0:3 / / rw - tmpfs t rw\n"), "/")
+	mountAncestors(parseMountTable("1 2 0:1 / /a rw - tmpfs t rw\n2 1 0:2 / /b rw - tmpfs t rw\n"), 1)
+}
+
+func TestParseFdinfoMountID(t *testing.T) {
+	if id, err := parseFdinfoMountID("pos:\t0\nflags:\t012000000\nmnt_id:\t431\nino:\t2\n"); err != nil || id != 431 {
+		t.Errorf("mnt_id: %d, %v", id, err)
+	}
+	for _, bad := range []string{"", "pos:\t0\n", "mnt_id:\tx\n", "mnt_id:\t-1\n"} {
+		if id, err := parseFdinfoMountID(bad); err == nil {
+			t.Errorf("%q: id %d, no error", bad, id)
 		}
 	}
 }

@@ -789,23 +789,16 @@ var madeRO = map[string]bool{}
 // them, so MS_RDONLY alone cleared nosuid, nodev and noexec, and where
 // they are locked (a user namespace below the mount's) failed with EPERM.
 func remountTreeRO(top string, keep []string) error {
-	tree, err := mountTree(top)
-	if err != nil {
-		return err
-	}
-	for i, m := range tree {
-		if i > 0 && underAny(m.point, keep) {
-			continue
-		}
-		err := mountOn("", m.point, "", unix.MS_REMOUNT|unix.MS_BIND|unix.MS_RDONLY|m.flags, "")
-		if err != nil && (i == 0 || !hiddenMount(err)) {
-			return fmt.Errorf("remount-ro %s: %w", m.point, err)
-		}
-		if err == nil && !m.ro {
-			madeRO[m.point] = true
-		}
-	}
-	return nil
+	return remountTree("remount-ro", top, treeRemount{
+		skip:  func(i int, m mountPoint) bool { return i > 0 && underAny(m.point, keep) },
+		flags: func(m mountPoint) uintptr { return unix.MS_RDONLY | m.flags },
+		done:  func(m mountPoint) bool { return m.ro },
+		made: func(m mountPoint) {
+			if !m.ro {
+				madeRO[m.point] = true
+			}
+		},
+	})
 }
 
 // remountTreeRW makes dst, a recursive bind of src, writable: dst itself,
@@ -814,63 +807,326 @@ func remountTreeRO(top string, keep []string) error {
 // read-only. The flags it had otherwise are kept, as remountTreeRO keeps
 // them.
 func remountTreeRW(src, dst string, keep []string) error {
-	tree, err := mountTree(dst)
-	if err != nil {
-		return err
-	}
-	realSrc := src
+	top := filepath.Clean(dst)
 	var pinned []string
 	for _, k := range keep {
-		if underAny(k, []string{tree[0].point}) {
+		if underAny(k, []string{top}) {
 			pinned = append(pinned, k)
 		}
 	}
-	for i, m := range tree {
-		if underAny(m.point, pinned) {
-			continue
-		}
-		if i > 0 && !madeRO[filepath.Join(realSrc, strings.TrimPrefix(m.point, tree[0].point))] {
-			continue
-		}
-		err := mountOn("", m.point, "", unix.MS_REMOUNT|unix.MS_BIND|m.flags, "")
-		if err != nil && (i == 0 || !hiddenMount(err)) {
-			return fmt.Errorf("remount-rw %s: %w", m.point, err)
-		}
-	}
-	return nil
+	return remountTree("remount-rw", dst, treeRemount{
+		skip: func(i int, m mountPoint) bool {
+			if underAny(m.point, pinned) {
+				return true
+			}
+			return i > 0 && !madeRO[filepath.Join(src, strings.TrimPrefix(m.point, top))]
+		},
+		flags: func(m mountPoint) uintptr { return m.flags },
+		done:  func(m mountPoint) bool { return !m.ro },
+	})
 }
 
-// hiddenMount reports a remount that failed because the mount point is
-// no longer reachable at its path: a later mount on a parent covers it
-// (ENOENT, or EINVAL for a path that is now no mount point), or a
-// directory above it does not let root in (EACCES: in a user namespace,
-// /sys/kernel/debug is mode 0700 and owned by a root that is not ours,
-// so /sys/kernel/debug/tracing below it cannot be reached). The service
-// cannot reach it either.
-func hiddenMount(err error) bool {
-	// The mount point could not be opened at its path: missing there,
-	// or what covers it has a link or a file in its place (openNoFollow
-	// follows no link), or a directory above it keeps root out. Only a
-	// failure of the walk counts, never one of mount(2) or of /proc.
-	var missing *missingError
-	if errors.As(err, &missing) {
-		return true
+// treeRemount says what remountTree does to the mounts of a tree.
+type treeRemount struct {
+	// skip leaves a mount as it is; i is 0 for the top of the tree.
+	skip func(i int, m mountPoint) bool
+	// flags are the per-mount flags to remount m with, MS_REMOUNT and
+	// MS_BIND aside.
+	flags func(m mountPoint) uintptr
+	// done reports, from the flags the mount table lists for m, that m
+	// is as wanted.
+	done func(m mountPoint) bool
+	// made, when set, is called for each mount remounted.
+	made func(m mountPoint)
+}
+
+// remountPasses bounds how often remountTree reads the mount table
+// again for mounts it could not reach.
+const remountPasses = 4
+
+// remountTree remounts top and the mounts below it, each by identity.
+// The mount table names mount points by path, and a path is what a
+// user who owns a directory above a mount point can change while the
+// service starts (renameat2 with RENAME_EXCHANGE swaps the directory
+// for another): remounted by path, the submount was then not found,
+// which was taken for "covered by a later mount" and skipped, and the
+// service started with the submount writable under protect-system =
+// strict. So a mount is remounted only through a descriptor that lies
+// on the very mount the table lists (the mount id of fdinfo), and one
+// that is not reached is skipped only on proof that nothing can reach
+// it (mountUnreachable). The table is then read again, and what is
+// neither as wanted nor unreachable is tried again; after
+// remountPasses the start fails, naming the mount.
+func remountTree(what, top string, r treeRemount) error {
+	real := filepath.Clean(top)
+	pending := ""
+	for pass := 0; pass < remountPasses; pass++ {
+		table, err := readMountinfo()
+		if err != nil {
+			return err
+		}
+		tree := parseMountTree(table, real)
+		if len(tree) == 0 || tree[0].point != real {
+			return fmt.Errorf("%s: not a mount point", top)
+		}
+		pending = ""
+		for i, m := range tree {
+			if r.skip(i, m) || (pass > 0 && r.done(m)) {
+				continue
+			}
+			reached, openErr, err := remountByID(m, r.flags(m))
+			if err != nil {
+				return fmt.Errorf("%s %s: %w", what, m.point, err)
+			}
+			if reached {
+				if r.made != nil {
+					r.made(m)
+				}
+				continue
+			}
+			if i > 0 && mountUnreachable(m, openErr) {
+				continue
+			}
+			pending = m.point
+		}
+		if pending == "" && pass > 0 {
+			return nil
+		}
 	}
-	var w *walkError
-	if errors.As(err, &w) {
-		return errors.Is(w.err, unix.EACCES) || errors.Is(w.err, unix.ELOOP) || errors.Is(w.err, unix.ENOTDIR)
+	if pending == "" {
+		return nil
 	}
-	// The path is there and is no mount point any more.
-	return err == unix.EINVAL
+	return fmt.Errorf("%s %s: the mount was not found at its path in %d attempts (a directory above it is being "+
+		"renamed while the service starts); the service is not started with it left as it is",
+		what, pending, remountPasses)
+}
+
+// remountByID remounts m with flags through a descriptor opened at its
+// path, when that descriptor lies on m itself. reached is false, with
+// no error, when the path does not lead to m now; openErr is then why
+// it could not be opened, if it could not. err is a failure of the
+// remount itself, which is never skipped.
+func remountByID(m mountPoint, flags uintptr) (reached bool, openErr, err error) {
+	fd, openErr := openNoFollow(m.point)
+	if openErr != nil {
+		if errors.Is(openErr, errNoProc) {
+			return false, nil, openErr
+		}
+		return false, openErr, nil
+	}
+	defer unix.Close(fd)
+	id, err := mountIDOf(fd)
+	if err != nil {
+		return false, nil, err
+	}
+	if id != m.id {
+		return false, nil, nil
+	}
+	if err := mountFD(-1, "", fd, "", unix.MS_REMOUNT|unix.MS_BIND|flags, ""); err != nil {
+		return false, nil, err
+	}
+	return true, nil, nil
+}
+
+// mountUnreachable reports that m, which its path did not lead to, can
+// be reached by nobody through that path, so that leaving it as it is
+// leaves nothing open. That takes all of:
+//
+//   - the table still lists m at that path;
+//   - by the table the path leads to another mount, one mounted later
+//     on it or on a directory above it (mountShadowed), and following
+//     the path as far as it goes does arrive on that mount; or the
+//     path ends with EACCES in a directory of a mount m hangs below
+//     (in a user namespace /sys/kernel/debug is mode 0700 and owned by
+//     a root that is not ours, so /sys/kernel/debug/tracing is out of
+//     reach; the service cannot get there either);
+//   - the table read the same before and after that, twice in a row
+//     each time: a table read while a directory is renamed can list
+//     two mounts by names they never had together.
+//
+// A path that merely leads elsewhere at the moment, as during a
+// rename, passes none of this, and the caller tries again.
+func mountUnreachable(m mountPoint, openErr error) bool {
+	before, ok := stableMountinfo()
+	if !ok {
+		return false
+	}
+	entries := parseMountTable(before)
+	if !mountListedAt(entries, m.id, m.point) {
+		return false
+	}
+	// The directory it is mounted on was removed, which the kernel
+	// marks with a suffix no file name can hold.
+	gone := strings.HasSuffix(m.point, "//deleted")
+	if !gone {
+		last, lastErr := deepestMount(m.point)
+		if last < 0 {
+			return false
+		}
+		var w *walkError
+		switch {
+		case mountShadowed(entries, m.id):
+			if last != mountAtPath(entries, m.point) {
+				return false
+			}
+		case errors.As(lastErr, &w) && errors.Is(w.err, unix.EACCES):
+			if !mountAncestors(entries, m.id)[last] {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	after, ok := stableMountinfo()
+	return ok && after == before
+}
+
+// stableMountinfo reads the mount table until two reads in a row give
+// the same text; ok is false when they never do.
+func stableMountinfo() (table string, ok bool) {
+	prev, err := readMountinfo()
+	if err != nil {
+		return "", false
+	}
+	for range 5 {
+		next, err := readMountinfo()
+		if err != nil {
+			return "", false
+		}
+		if next == prev {
+			return next, true
+		}
+		prev = next
+	}
+	return "", false
+}
+
+// deepestMount follows path, a mount point as the table lists it, as
+// far as it can be opened, and returns the id of the mount it arrives
+// on there (-1 when not even "/" can be asked) with the error that
+// stopped it, nil at the end of the path.
+func deepestMount(path string) (int, error) {
+	comps := strings.Split(strings.Trim(path, "/"), "/")
+	last := -1
+	for k := 0; k <= len(comps); k++ {
+		fd, err := openNoFollow("/" + strings.Join(comps[:k], "/"))
+		if err != nil {
+			return last, err
+		}
+		id, err := mountIDOf(fd)
+		unix.Close(fd)
+		if err != nil {
+			return -1, err
+		}
+		last = id
+	}
+	return last, nil
+}
+
+// mountListedAt reports whether the table lists mount id at point.
+func mountListedAt(entries []mountEntry, id int, point string) bool {
+	for _, e := range entries {
+		if e.id == id {
+			return e.point == point
+		}
+	}
+	return false
+}
+
+// mountAncestors is the set of mounts id hangs below: its parent, the
+// parent's parent, up to the root of the namespace.
+func mountAncestors(entries []mountEntry, id int) map[int]bool {
+	parent := map[int]int{}
+	for _, e := range entries {
+		parent[e.id] = e.parent
+	}
+	anc := map[int]bool{}
+	for p, ok := parent[id]; ok && !anc[p] && p != id; p, ok = parent[p] {
+		anc[p] = true
+	}
+	return anc
+}
+
+// mountShadowed reports whether the path of mount id leads, by the
+// table, to another mount: one mounted later on that path or on a
+// directory above it lies in the way. A path lookup crosses onto such
+// a mount at its mount point and stays on it, so it never arrives at
+// the directory id is mounted on.
+func mountShadowed(entries []mountEntry, id int) bool {
+	for _, e := range entries {
+		if e.id == id {
+			return mountAtPath(entries, e.point) != id
+		}
+	}
+	return false
+}
+
+// mountAtPath follows path through the table as a lookup follows it
+// through the mounts: from the root's mount, at each directory of the
+// path onto the mount whose parent is the mount arrived on and whose
+// mount point is that directory, and onto what is stacked on that. It
+// returns the id of the mount arrived at, -1 for a table without a
+// root. Mount points are compared as text: two mounts listed at one
+// path with different parents (a mount and its copy under a recursive
+// bind of a directory above) are told apart by the parent.
+func mountAtPath(entries []mountEntry, path string) int {
+	ids := map[int]bool{}
+	for _, e := range entries {
+		ids[e.id] = true
+	}
+	cur := -1
+	for _, e := range entries {
+		if e.point == "/" && (!ids[e.parent] || e.parent == e.id) {
+			cur = e.id
+		}
+	}
+	if cur < 0 {
+		return -1
+	}
+	// onto steps from cur onto the mounts at point, as deep as they are
+	// stacked; a later line wins among siblings.
+	onto := func(point string) {
+		for range entries {
+			next := -1
+			for _, e := range entries {
+				if e.parent == cur && e.id != cur && e.point == point {
+					next = e.id
+				}
+			}
+			if next < 0 {
+				return
+			}
+			cur = next
+		}
+	}
+	onto("/")
+	prefix := ""
+	for _, c := range strings.Split(strings.Trim(path, "/"), "/") {
+		if c == "" {
+			continue
+		}
+		prefix += "/" + c
+		onto(prefix)
+	}
+	return cur
 }
 
 // mountPoint is one mount listed in /proc/self/mountinfo.
 type mountPoint struct {
+	// id is the mount's id, the first field of its line.
+	id    int
 	point string
 	ro    bool
 	// flags are the per-mount flags a bind remount must repeat to keep
 	// them, MS_RDONLY aside.
 	flags uintptr
+}
+
+// mountEntry is a line of mountinfo.
+type mountEntry struct {
+	mountPoint
+	parent int
+	fstype string
 }
 
 // mountTree lists top, which must be a mount point, and the mounts below
@@ -891,14 +1147,9 @@ func mountTree(top string) ([]mountPoint, error) {
 	return tree, nil
 }
 
-// parseMountTree is mountTree on the text of a mountinfo file, top first.
-func parseMountTree(mountinfo, top string) []mountPoint {
-	type entry struct {
-		mountPoint
-		autofs bool
-	}
-	order := []string{top}
-	last := map[string]entry{}
+// parseMountTable reads the text of a mountinfo file, in its order.
+func parseMountTable(mountinfo string) []mountEntry {
+	var out []mountEntry
 	for _, line := range strings.Split(mountinfo, "\n") {
 		f := strings.Fields(line)
 		sep := -1
@@ -911,22 +1162,37 @@ func parseMountTree(mountinfo, top string) []mountPoint {
 		if sep < 0 || sep+1 >= len(f) {
 			continue
 		}
-		point := unescapeMountinfo(f[4])
-		if !underAny(point, []string{top}) {
+		id, err1 := strconv.Atoi(f[0])
+		parent, err2 := strconv.Atoi(f[1])
+		if err1 != nil || err2 != nil {
 			continue
 		}
-		if _, ok := last[point]; !ok && point != top {
-			order = append(order, point)
+		e := mountEntry{parent: parent, fstype: f[sep+1]}
+		e.id, e.point = id, unescapeMountinfo(f[4])
+		e.ro, e.flags = parseMountOpts(f[5])
+		out = append(out, e)
+	}
+	return out
+}
+
+// parseMountTree is mountTree on the text of a mountinfo file, top first.
+func parseMountTree(mountinfo, top string) []mountPoint {
+	order := []string{top}
+	last := map[string]mountEntry{}
+	for _, e := range parseMountTable(mountinfo) {
+		if !underAny(e.point, []string{top}) {
+			continue
+		}
+		if _, ok := last[e.point]; !ok && e.point != top {
+			order = append(order, e.point)
 		}
 		// A later line for the same path is a mount on top of the
 		// earlier one, which is the one a remount of the path reaches.
-		e := entry{mountPoint: mountPoint{point: point}, autofs: f[sep+1] == "autofs"}
-		e.ro, e.flags = parseMountOpts(f[5])
-		last[point] = e
+		last[e.point] = e
 	}
 	var out []mountPoint
 	for _, p := range order {
-		if e, ok := last[p]; ok && !e.autofs {
+		if e, ok := last[p]; ok && e.fstype != "autofs" {
 			out = append(out, e.mountPoint)
 		}
 	}
