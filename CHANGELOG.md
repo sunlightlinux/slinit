@@ -439,6 +439,9 @@ in full under Security or Fixed):
 
 ### Fixed
 
+- **A reboot parameter file with more than one line was handed to the
+  kernel whole,** newlines included. `/run/systemd/reboot-param` is
+  read as systemd reads it: the first line.
 - **The unmount pass of a shutdown could wait for ever in a read-only
   remount,** and treated stacked mounts and a cut-off mount table
   wrongly. The remounts of `/` and `/usr` had no time limit (a root on

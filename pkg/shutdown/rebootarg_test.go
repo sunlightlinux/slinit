@@ -90,3 +90,26 @@ func TestRebootParamFile(t *testing.T) {
 		t.Errorf("the service's argument was replaced by the file's: %q", got)
 	}
 }
+
+// systemd reads the parameter with read_one_line_file: the first line.
+// The whole file went to the kernel, further lines and their newlines
+// included.
+func TestRebootParamIsTheFirstLine(t *testing.T) {
+	prev := rebootParamPath
+	rebootParamPath = filepath.Join(t.TempDir(), "reboot-param")
+	t.Cleanup(func() { rebootParamPath = prev; SetRebootArgument("") })
+	for content, want := range map[string]string{
+		"recovery\nsecond line\n": "recovery",
+		"  bootloader \n":         "bootloader",
+		"\nnot-the-first\n":       "",
+	} {
+		SetRebootArgument("")
+		if err := os.WriteFile(rebootParamPath, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		loadRebootParam(service.ShutdownReboot)
+		if got := rebootArg(); got != want {
+			t.Errorf("%q: argument %q, want %q", content, got, want)
+		}
+	}
+}

@@ -842,7 +842,9 @@ func loadRebootParam(st service.ShutdownType) {
 	if rebootArg() != "" {
 		return
 	}
-	if arg := strings.TrimSpace(string(b)); arg != "" {
+	// The first line, as systemd reads it (read_one_line_file).
+	line, _, _ := strings.Cut(string(b), "\n")
+	if arg := strings.TrimSpace(line); arg != "" {
 		SetRebootArgument(arg)
 	}
 }
