@@ -1313,6 +1313,17 @@ mount -t tmpfs rw "$BASE/top/keep/rw"`, false) {
 		}
 	}
 	want["/keep/c"] = false
+	// And a writable one under another: it cannot be put back, nothing
+	// leads to it, and no warning is due.
+	if err := os.Mkdir(top+"/keep/c2", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, src := range []string{"lower2", "cover2"} {
+		if err := unix.Mount(src, top+"/keep/c2", "tmpfs", 0, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want["/keep/c2"] = false
 	calls = 0
 	if err := remountTreeRO(top, []string{top + "/keep"}); err != nil {
 		t.Fatal(err)
