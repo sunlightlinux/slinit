@@ -375,7 +375,17 @@ verified with `git tag -v`.
   that is root's or the new owner's and that neither group nor other
   can write: a process of the old UID that is still running could
   otherwise carry one link from a directory already read to one not
-  read yet and have it counted twice. The walk remembers at most
+  read yet and have it counted twice. A directory that is the new
+  dynamic UID's already counts only when nothing runs under that UID:
+  when the UID came back to its service with processes left in the
+  service's cgroup, only a directory that is root's does. One case
+  stays open, for the take-over by a `run-as` account: slinit cannot
+  tell whether that account has a process inside the tree, so with
+  `fs.protected_hardlinks = 0` (or a file the account could read and
+  write) a live process of the account that holds a hard link to a
+  pool UID's file outside the tree, in a directory the account owns,
+  can still have that file given to the account by moving the link
+  during the walk. The walk remembers at most
   65,536 such files at a time (a few MB in PID 1); past that, further
   files with more than one link are left as well, and the warning
   gives the number of links to them it met. `slinit-check` warns
@@ -458,12 +468,19 @@ verified with `git tag -v`.
   closed kept its UID until slinit restarted** (another service still
   running on the directory; since 4.15.0). With templated or transient
   services each such unload cost the pool one UID for good. The UID
-  is now given back once the directory can be closed: when the other
-  service stops or is unloaded, or at the next start of a
-  dynamic-user service, slinit closes the directory as the unload
-  would have and releases the UID. One whose directory still cannot
-  be closed then (the change fails) stays reserved and is tried
-  again at the next such moment.
+  is now given back once the directory can be closed and no process
+  of the service is left in its cgroup: when the other service stops
+  or is unloaded, or at the next start of a dynamic-user service,
+  slinit closes the directory as the unload would have and releases
+  the UID. One whose directory still cannot be closed then (the
+  change fails), or whose cgroup still has processes or cannot be
+  read, stays reserved and is tried again at the next such moment.
+- **A dynamic-user start on a directory that cannot be changed at all
+  kept its UID reserved** (a read-only file system, a directory owned
+  by another UID). The start failed with the directory
+  exactly as it was, and the UID stayed reserved for a service that
+  never ran, over a directory it owned nothing in. The UID is now
+  kept only once the re-own has made its first change.
 
 ## [4.18.1] — 2026-12-13
 
