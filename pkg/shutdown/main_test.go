@@ -10,8 +10,8 @@ import (
 
 // TestMain lets this binary stand in for the sync child
 // (syncchild_test.go) and gives every other test a child that cannot
-// start: SyncInChild then syncs in-process, through the syncFunc a test
-// has put in place, and no test syncs the host by way of a child.
+// start: SyncInChild then does not sync at all, and no test syncs the
+// host by way of a child.
 func TestMain(m *testing.M) {
 	syncChildStandIn()
 	tmp, err := os.MkdirTemp("", "slinit-shutdown-test")
