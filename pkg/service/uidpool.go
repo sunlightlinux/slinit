@@ -127,24 +127,38 @@ func (p *UIDPool) Allocate(owner string) (uint32, error) {
 // drainingLocked is the part of the exhaustion error that says how many
 // UIDs are held for a stopped service whose cgroup still has processes,
 // and names a few of the services: ending those processes frees the
-// UIDs. Caller holds p.mu.
+// UIDs. Then the same for the UIDs kept for a directory. Caller holds
+// p.mu.
 func (p *UIDPool) drainingLocked() string {
-	if len(p.drain) == 0 {
-		return ""
+	// The other reason a stopped service keeps a UID: a directory of
+	// it that could not be closed. Starting and stopping that service,
+	// or unloading it, once nothing else uses the directory frees it.
+	var draining, dirs []string
+	for uid := range p.reserved {
+		if _, ok := p.drain[uid]; ok {
+			draining = append(draining, p.inUse[uid])
+		} else {
+			dirs = append(dirs, p.inUse[uid])
+		}
 	}
-	names := make([]string, 0, len(p.drain))
-	for uid := range p.drain {
-		names = append(names, p.inUse[uid])
+	few := func(names []string) string {
+		sort.Strings(names)
+		const show = 3
+		more := ""
+		if len(names) > show {
+			more = fmt.Sprintf(" and %d more", len(names)-show)
+			names = names[:show]
+		}
+		return strings.Join(names, ", ") + more
 	}
-	sort.Strings(names)
-	const show = 3
-	more := ""
-	if len(names) > show {
-		more = fmt.Sprintf(" and %d more", len(names)-show)
-		names = names[:show]
+	msg := ""
+	if len(draining) > 0 {
+		msg += fmt.Sprintf("; %d held for stopped services whose cgroup still has processes: %s", len(draining), few(draining))
 	}
-	return fmt.Sprintf("; %d held for stopped services whose cgroup still has processes: %s%s",
-		len(p.drain), strings.Join(names, ", "), more)
+	if len(dirs) > 0 {
+		msg += fmt.Sprintf("; %d kept for stopped services with a directory that could not be closed: %s", len(dirs), few(dirs))
+	}
+	return msg
 }
 
 // hashedUID maps a service name into [min, max] (FNV-1a).

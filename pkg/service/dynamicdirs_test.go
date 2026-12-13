@@ -44,6 +44,7 @@ func TestDynamicUserStopClosesServiceDirs(t *testing.T) {
 	uid := rec.DynamicUID()
 	var params process.ExecParams
 	rec.ApplyProcessAttrs(&params)
+	giveDirs(&params)
 	if !params.DynamicUser {
 		t.Error("ExecParams.DynamicUser not set for a dynamic-user start")
 	}
@@ -134,7 +135,7 @@ func TestDynamicUserUnloadReservedUID(t *testing.T) {
 			t.Fatal(err)
 		}
 		uid := rec.DynamicUID()
-		rec.ApplyProcessAttrs(&process.ExecParams{})
+		applyAttrsGiven(rec)
 		os.RemoveAll(shared.Path)
 		if err := os.Mkdir(shared.Path, 0o755); err != nil {
 			t.Fatal(err)
@@ -179,7 +180,7 @@ func TestDynamicUserFailedLockKeepsUID(t *testing.T) {
 		t.Fatal(err)
 	}
 	uid := rec.DynamicUID()
-	rec.ApplyProcessAttrs(&process.ExecParams{})
+	applyAttrsGiven(rec)
 	set.StopService(svc)
 	if !set.UIDPool().InUse(uid) {
 		t.Error("UID released although closing a directory failed")
@@ -211,7 +212,7 @@ func dynFixture(t *testing.T, dirs []process.ServiceDir, shared string) (*Servic
 		t.Fatal(err)
 	}
 	uid := rec.DynamicUID()
-	rec.ApplyProcessAttrs(&process.ExecParams{})
+	applyAttrsGiven(rec)
 	for _, d := range dirs {
 		os.RemoveAll(d.Path)
 		if err := os.Mkdir(d.Path, 0o755); err != nil {
@@ -222,6 +223,26 @@ func dynFixture(t *testing.T, dirs []process.ServiceDir, shared string) (*Servic
 		}
 	}
 	return set, svc, other, uid
+}
+
+// giveDirs tells the record what a start tells it as it gets to each
+// directory (ExecParams.ServiceDirGiven): that the directory is the
+// dynamic UID's from now on. These fixtures make the directories by
+// hand where a start runs process.EnsureServiceDirs.
+func giveDirs(params *process.ExecParams) {
+	if params.ServiceDirGiven == nil {
+		return
+	}
+	for _, d := range params.ServiceDirs {
+		params.ServiceDirGiven(d)
+	}
+}
+
+// applyAttrsGiven is ApplyProcessAttrs followed by giveDirs.
+func applyAttrsGiven(rec *ServiceRecord) {
+	var params process.ExecParams
+	rec.ApplyProcessAttrs(&params)
+	giveDirs(&params)
 }
 
 func modeOwner(t *testing.T, path string) (uint32, os.FileMode) {

@@ -476,6 +476,12 @@ type ExecParams struct {
 	// once it is open, for the OtherServiceDirs of later starts. Called
 	// from StartProcess, before it returns.
 	ServiceDirOpened func(path string, id DirID)
+	// ServiceDirGiven, when set, is told each directory a DynamicUser
+	// start gives to RunAsUID (it is the UID's from then on, and must
+	// be closed before the UID goes to another service), before
+	// anything of the directory changes. A directory the start is
+	// refused for, or leaves as it is, is not given.
+	ServiceDirGiven func(d ServiceDir)
 
 	// Credentials are files exposed to the service via a fresh tmpfs at
 	// /run/credentials/<service>/, owned by RunAsUID/RunAsGID, files

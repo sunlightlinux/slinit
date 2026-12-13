@@ -1073,7 +1073,11 @@ type serviceDirSetup struct {
 	control bool
 	// opened, when set, is told what each directory is.
 	opened func(path string, id DirID)
-	warn   func(string)
+	// given, when set, is told each directory a dynamic-user start
+	// gives its UID, before anything of the directory changes
+	// (ExecParams.ServiceDirGiven).
+	given func(d ServiceDir)
+	warn  func(string)
 	// info, when set, is told what a walk left alone.
 	info func(string)
 }
@@ -1119,7 +1123,8 @@ func EnsureServiceDirs(params ExecParams) error {
 		return nil
 	}
 	s := serviceDirSetup{uid: params.RunAsUID, gid: params.RunAsGID, opened: params.ServiceDirOpened, warn: params.Warn, info: params.Info,
-		otherIDs: params.OtherServiceDirs, control: params.ControlProcess}
+		otherIDs: params.OtherServiceDirs, control: params.ControlProcess,
+		given: params.ServiceDirGiven}
 	if r := (UIDRange{Min: params.DynamicUIDMin, Max: params.DynamicUIDMax}); params.DynamicUser {
 		s.pool = &r
 	} else if r.Max != 0 {
@@ -1162,7 +1167,8 @@ func ensureServiceDirsWith(dirs []ServiceDir, s serviceDirSetup) error {
 			// The owner decides, not the group: the service may
 			// chgrp its directory, and that alone must not force a
 			// walk at every start.
-			if err == nil && st.Uid != uid && !lockedForGID(&st, gid) {
+			walk := err == nil && st.Uid != uid && !lockedForGID(&st, gid)
+			if walk {
 				// Another service's directory as well, one that is
 				// not stopped (or stopped with its UID kept for this
 				// directory): the tree is that service's, and a walk
@@ -1188,6 +1194,14 @@ func ensureServiceDirsWith(dirs []ServiceDir, s serviceDirSetup) error {
 						"that is running, or that keeps its UID reserved for it: two services under different UIDs cannot both own it; "+
 						"give each dynamic-user service a directory of its own, or stop the other one first", d.Path, st.Uid)
 				}
+			}
+			// From here the directory is the UID's: whatever comes of
+			// this start, the UID must not go back to the pool before
+			// the directory is closed.
+			if s.given != nil {
+				s.given(d)
+			}
+			if walk {
 				var notes walkNotes
 				err = reownServiceDir(fd, d.Path, &st, uid, gid, *pool, s.othersSet(), &notes)
 				s.tell(d.Path, &notes)

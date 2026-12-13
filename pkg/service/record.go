@@ -1147,20 +1147,21 @@ func (sr *ServiceRecord) allocateDynamicUID() error {
 	return nil
 }
 
-// noteDynamicDirs adds dirs to the set the dynamic UID was given.
-func (sr *ServiceRecord) noteDynamicDirs(dirs []process.ServiceDir) {
-	for _, d := range dirs {
-		known := false
-		for _, k := range sr.dynamicDirs {
-			if k.Path == d.Path {
-				known = true
-				break
-			}
-		}
-		if !known {
-			sr.dynamicDirs = append(sr.dynamicDirs, d)
+// noteDynamicDir adds d to the set the dynamic UID was given. The start
+// says so itself, as it gets to each directory
+// (ExecParams.ServiceDirGiven): a directory it was refused for, or
+// never reached, is not the UID's, and a UID with no directory goes
+// straight back to the pool at the stop. Listing every configured
+// directory before the start had a refused one keep a UID "for a
+// directory that could not be closed" without ever having run, one per
+// service name, until the pool was empty.
+func (sr *ServiceRecord) noteDynamicDir(d process.ServiceDir) {
+	for _, k := range sr.dynamicDirs {
+		if k.Path == d.Path {
+			return
 		}
 	}
+	sr.dynamicDirs = append(sr.dynamicDirs, d)
 }
 
 // lockDynamicServiceDirs closes dirs, the directories uid was given, so
@@ -3807,7 +3808,7 @@ func (sr *ServiceRecord) ApplyProcessAttrs(params *process.ExecParams) {
 	}
 	if params.DynamicUser {
 		params.DynamicUIDMin, params.DynamicUIDMax = sr.services.UIDPool().Range()
-		sr.noteDynamicDirs(sr.serviceDirs)
+		params.ServiceDirGiven = sr.noteDynamicDir
 	}
 	params.ServiceName = sr.serviceName
 	params.Credentials = sr.credentials
