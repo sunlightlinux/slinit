@@ -33,6 +33,22 @@ import (
 // procFD is the path mount(2) is given for an open descriptor.
 func procFD(fd int) string { return "/proc/self/fd/" + strconv.Itoa(fd) }
 
+// errNoProc fails a start whose sandbox has no /proc to work with. It
+// wraps no errno: a missing /proc must never be taken for a missing
+// path, which several settings skip.
+var errNoProc = errors.New("/proc is not mounted, and the sandbox needs it " +
+	"(mounts are made on /proc/self/fd/N, and the mount table is read there): " +
+	"the service is not started without the protection it asks for")
+
+// requireProc reports errNoProc when /proc/self/fd cannot be used.
+func requireProc() error {
+	var st unix.Stat_t
+	if err := unix.Stat("/proc/self/fd", &st); err != nil || st.Mode&unix.S_IFMT != unix.S_IFDIR {
+		return errNoProc
+	}
+	return nil
+}
+
 // resolvePath returns the path of the object a configured path names,
 // free of symbolic links, resolved under the safepath rule. With mkdir
 // the directories missing on the way are made (0755), each by mkdirat in
@@ -41,6 +57,9 @@ func procFD(fd int) string { return "/proc/self/fd/" + strconv.Itoa(fd) }
 func resolvePath(path string, mkdir bool) (string, error) {
 	if !strings.HasPrefix(path, "/") {
 		return "", fmt.Errorf("%q is not an absolute path", path)
+	}
+	if err := requireProc(); err != nil {
+		return "", err
 	}
 	// A plain lookup first, its result unused: it triggers an automount
 	// point on the way, which the O_PATH walk below passes without
@@ -59,7 +78,8 @@ func resolvePath(path string, mkdir bool) (string, error) {
 	defer unix.Close(fd)
 	real, err := os.Readlink(procFD(fd))
 	if err != nil {
-		return "", fmt.Errorf("%s: %w (the sandbox needs /proc)", path, err)
+		// %v, not %w: this ENOENT is /proc's, not the path's.
+		return "", fmt.Errorf("%s: %v: %w", path, err, errNoProc)
 	}
 	if !strings.HasPrefix(real, "/") || strings.HasSuffix(real, " (deleted)") {
 		return "", fmt.Errorf("%s: resolves to %q, which is no path", path, real)
@@ -151,6 +171,9 @@ func walkNoFollow(root, rel string, mkdir, dir bool) (int, error) {
 // mountOn is mount(2) with target, a path free of links, opened by
 // openNoFollow and named to the kernel by descriptor.
 func mountOn(source, target, fstype string, flags uintptr, data string) error {
+	if err := requireProc(); err != nil {
+		return err
+	}
 	fd, err := openNoFollow(target)
 	if err != nil {
 		return err
@@ -162,6 +185,9 @@ func mountOn(source, target, fstype string, flags uintptr, data string) error {
 // bindOn binds src on dst with flags (MS_BIND, and MS_REC or not), both
 // paths free of links and both named to the kernel by descriptor.
 func bindOn(src, dst string, flags uintptr) error {
+	if err := requireProc(); err != nil {
+		return err
+	}
 	sfd, err := openNoFollow(src)
 	if err != nil {
 		return err

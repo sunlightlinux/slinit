@@ -66,6 +66,9 @@ func (s sandboxSpec) active() bool {
 // indistinguishable from the host filesystem to the service, which is
 // exactly the surprise we must not produce.
 func applySandbox(s sandboxSpec) error {
+	if err := requireProc(); err != nil {
+		return err
+	}
 	if err := unix.Mount("", "/", "", unix.MS_REC|unix.MS_PRIVATE, ""); err != nil {
 		return fmt.Errorf("make / private: %w", err)
 	}
@@ -238,7 +241,11 @@ func applySandbox(s sandboxSpec) error {
 	var pinned []string
 	if s.protectHome == "read-only" {
 		for _, h := range []string{"/home", "/root", "/run/user"} {
-			if real, ok, _ := resolveExisting(h); ok {
+			real, ok, err := resolveExisting(h)
+			if err != nil {
+				return fmt.Errorf("protect-home %s: %w", h, err)
+			}
+			if ok {
 				pinned = append(pinned, real)
 			}
 		}
