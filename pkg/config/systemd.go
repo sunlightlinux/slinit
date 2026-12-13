@@ -804,7 +804,32 @@ func applyServiceKey(cfg *SystemdConfig, key, val string, preN, postN *int) []Sy
 		"ProtectControlGroups", "ProtectClock", "RestrictRealtime",
 		"LockPersonality", "MemoryDenyWriteExecute", "RestrictSUIDSGID",
 		"ProtectKernelLogs":
-		cfg.mapped = append(cfg.mapped, kvPair{systemdHardeningNames[key], boolWord(val)})
+		// A boolean; PrivateTmp= and ProtectControlGroups= are enums that
+		// also take one. A value systemd cannot parse it ignores, the
+		// earlier setting staying: writing "= no" for it switched off what
+		// the unit had switched on.
+		native := systemdHardeningNames[key]
+		v := strings.ToLower(strings.TrimSpace(trimQuotes(val)))
+		switch on, ok := systemdBool(v); {
+		case ok && on:
+			cfg.mapped = append(cfg.mapped, kvPair{native, "yes"})
+		case ok:
+			cfg.mapped = append(cfg.mapped, kvPair{native, "no"})
+		case key == "PrivateTmp" && (v == "connected" || v == "disconnected"):
+			// slinit's private-tmp is a tmpfs of the service's own, which
+			// is what disconnected asks for; connected is systemd's yes.
+			cfg.mapped = append(cfg.mapped, kvPair{native, "yes"})
+		case key == "ProtectControlGroups" && v == "strict":
+			cfg.mapped = append(cfg.mapped, kvPair{native, "yes"})
+			warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("ProtectControlGroups=%s → protect-control-groups = yes; "+
+				"slinit mounts no cgroup file system of a cgroup namespace for the service, so it sees the host's tree, read-only", val)})
+		case key == "ProtectControlGroups" && v == "private":
+			warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("ProtectControlGroups=%s has no slinit equivalent: "+
+				"slinit mounts no cgroup file system of a cgroup namespace for the service; it sees the host's tree, writable as far as "+
+				"its privileges go (protect-control-groups = yes makes it read-only)", val)})
+		default:
+			warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("%s=%s not recognised — ignored, as systemd ignores it", key, val)})
+		}
 	case "ProtectSystem":
 		// no|yes|full|strict on both sides.
 		cfg.mapped = append(cfg.mapped, kvPair{"protect-system", strings.ToLower(trimQuotes(val))})
@@ -1756,8 +1781,20 @@ func trimQuotes(s string) string {
 }
 
 func truthy(v string) bool {
-	v = strings.ToLower(strings.TrimSpace(v))
-	return v == "yes" || v == "true" || v == "1" || v == "on"
+	on, ok := systemdBool(strings.ToLower(strings.TrimSpace(v)))
+	return ok && on
+}
+
+// systemdBool is systemd's parse_boolean on a lower-cased value: ok is
+// false for anything that is neither a yes nor a no.
+func systemdBool(v string) (on, ok bool) {
+	switch v {
+	case "1", "yes", "y", "true", "t", "on":
+		return true, true
+	case "0", "no", "n", "false", "f", "off":
+		return false, true
+	}
+	return false, false
 }
 
 // systemdRlimit translates a systemd Limit*= value into slinit's rlimit

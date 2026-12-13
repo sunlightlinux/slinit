@@ -39,9 +39,15 @@ have a slinit counterpart, among them **Description**, **Type**
 **LimitNOFILE** / **LimitCORE** / **LimitDATA** / **LimitAS**, the
 service directories (**RuntimeDirectory** and its siblings),
 **Slice**, **Delegate**, the **Condition\*** keys slinit has,
-**NoNewPrivileges**, **PrivateTmp**, **ProtectSystem**,
+**NoNewPrivileges**, **PrivateTmp** (**disconnected** and
+**connected** become **yes**), **ProtectSystem**,
 **ProtectHome**, the **ProtectKernel\***, **ProtectClock** and
-**ProtectControlGroups** family, **SystemCallFilter** (several lines
+**ProtectControlGroups** family (**ProtectControlGroups**=*strict*
+becomes **yes** and *private* is left out, each with a warning: slinit
+mounts no cgroup file system of a cgroup namespace; a value of one of
+these that is not a boolean systemd accepts is ignored with a warning,
+as systemd ignores it, where it used to be written
+as **no**), **SystemCallFilter** (several lines
 merge as in systemd; when an allow-list is followed by a **~** line,
 or the other way round, the groups are expanded into one list of
 syscall names),
