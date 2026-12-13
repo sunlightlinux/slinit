@@ -168,3 +168,125 @@ func TestRootTakeOverTakesAStickyDirWithItsEntries(t *testing.T) {
 		t.Errorf("%d entries still a pool UID's after a take-over that returned nil", n)
 	}
 }
+
+// A hard link in the tree to a file that lies outside it: another
+// dynamic-user service's 0600 file, linked in by the service that had
+// the directory (fs.protected_hardlinks = 0, or a file it could once
+// read and write). The walk chowned through the link, and the other
+// service's file, where it lies, became the next owner's: the new
+// dynamic UID's, the run-as user's after a take-over, root's after a
+// root take-over. A file with more links than the walk meets inside
+// the tree is now left with its owner, and the start says how many
+// there were. One whose links are all inside is taken as before.
+func TestWalksLeaveAFileHardLinkedFromOutside(t *testing.T) {
+	if !inUserNS(t) {
+		return
+	}
+	for _, c := range []struct {
+		name string
+		s    serviceDirSetup
+	}{
+		{"dynamic-user", serviceDirSetup{uid: 2000, gid: 2000, pool: testPool}},
+		{"run-as", serviceDirSetup{uid: 3000, gid: 3000, leftPool: testPool}},
+		{"root", serviceDirSetup{leftPool: testPool}},
+	} {
+		d, root := reviewDir(t)
+		out := filepath.Join(root, "outside")
+		theirs := filepath.Join(out, "other-secret")
+		if err := os.MkdirAll(filepath.Join(d.Path, "sub"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(out, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		for _, f := range []string{theirs, filepath.Join(d.Path, "plain"), filepath.Join(d.Path, "twice")} {
+			if err := os.WriteFile(f, []byte("x"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		chownTree(t, d.Path, 1000)
+		// Another pool UID's file, linked into the tree twice; and a
+		// file of the tree's own with both its links inside.
+		if err := os.Chown(theirs, 1500, 1500); err != nil {
+			t.Fatal(err)
+		}
+		for _, l := range []string{"hl-other", "sub/hl-other-too"} {
+			if err := os.Link(theirs, filepath.Join(d.Path, l)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.Link(filepath.Join(d.Path, "twice"), filepath.Join(d.Path, "sub", "twice-too")); err != nil {
+			t.Fatal(err)
+		}
+		var said []string
+		c.s.warn = func(m string) { said = append(said, m) }
+		if err := ensureServiceDirsWith([]ServiceDir{d}, c.s); err != nil {
+			t.Fatalf("%s start: %v", c.name, err)
+		}
+		if got := lstatOf(t, theirs); got != "1500:1500 0600" {
+			t.Errorf("%s start: the file outside the tree, another service's, is now %s; want 1500:1500 0600", c.name, got)
+		}
+		want := fmt.Sprintf("%d:%d 0600", c.s.uid, c.s.gid)
+		for _, f := range []string{"plain", "twice", "sub/twice-too"} {
+			if got := lstatOf(t, filepath.Join(d.Path, f)); got != want {
+				t.Errorf("%s start: %s is %s; want %s", c.name, f, got, want)
+			}
+		}
+		n := 0
+		for _, m := range said {
+			if strings.Contains(m, "hard link") {
+				n++
+				if !strings.HasPrefix(m, "1 files in "+d.Path) {
+					t.Errorf("%s start: warning does not count the one file left: %s", c.name, m)
+				}
+			}
+		}
+		if n != 1 {
+			t.Errorf("%s start: %d warnings about hard links, want one: %q", c.name, n, said)
+		}
+	}
+}
+
+// The restore of a configuration directory is the same walk.
+func TestConfigRestoreLeavesAFileHardLinkedFromOutside(t *testing.T) {
+	if !inUserNS(t) {
+		return
+	}
+	root := t.TempDir()
+	if err := os.Chmod(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	base := filepath.Join(root, "etc")
+	d := ServiceDir{Path: filepath.Join(base, "x"), Base: base, Mode: 0o755, Kind: "configuration"}
+	theirs := filepath.Join(root, "other-secret")
+	if err := os.MkdirAll(d.Path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{theirs, filepath.Join(d.Path, "plain")} {
+		if err := os.WriteFile(f, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	chownTree(t, d.Path, 1000)
+	if err := os.Chown(theirs, 1500, 1500); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(theirs, filepath.Join(d.Path, "hl-other")); err != nil {
+		t.Fatal(err)
+	}
+	var said []string
+	err := ensureServiceDirsWith([]ServiceDir{d}, serviceDirSetup{uid: 2000, gid: 2000, pool: testPool,
+		warn: func(m string) { said = append(said, m) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := lstatOf(t, theirs); got != "1500:1500 0600" {
+		t.Errorf("the file outside the directory is now %s; want 1500:1500 0600", got)
+	}
+	if got := lstatOf(t, filepath.Join(d.Path, "plain")); got != "0:0 0600" {
+		t.Errorf("plain is %s; want 0:0 0600", got)
+	}
+	if !strings.Contains(strings.Join(said, "\n"), "1 files in "+d.Path+" have a hard link") {
+		t.Errorf("no warning about the file left: %q", said)
+	}
+}

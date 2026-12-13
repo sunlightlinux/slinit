@@ -1101,6 +1101,9 @@ func (s *serviceDirSetup) tell(path string, n *walkNotes) {
 		s.warn(fmt.Sprintf("%d entries owned by root left in place in %s: a re-own for a dynamic user never takes root's files, "+
 			"and the service cannot change them", n.rootLeft, path))
 	}
+	if n.linked > 0 && s.warn != nil {
+		s.warn(linkedLeft(n.linked, path))
+	}
 	if s.info == nil {
 		return
 	}

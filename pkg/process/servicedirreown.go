@@ -206,6 +206,7 @@ func reownStaticServiceDir(fd int, path string, uid, gid uint32, pool UIDRange, 
 	if err := w.dir(dfd, path, nil, 0); err != nil {
 		return err
 	}
+	w.finish()
 	// The walk is complete: nothing is left for a later re-own to
 	// resume, from this owner or from the one an interrupted
 	// dynamic-user re-own recorded.
@@ -259,6 +260,7 @@ func reownTree(fd int, path string, prev, uid, gid uint32, pool UIDRange, skip m
 	if err := w.dir(dfd, path, nil, 0); err != nil {
 		return err
 	}
+	w.finish()
 	return dropACLs(func(name string) error { return unix.Fremovexattr(fd, name) }, path)
 }
 
@@ -276,6 +278,9 @@ type reownWalk struct {
 	skip map[DirID]struct{}
 	// notes, when set, is told what the walk left alone.
 	notes *walkNotes
+	// links counts, for each file with more than one link that the walk
+	// would take, the links to it met so far (allLinksMet).
+	links map[DirID]uint64
 }
 
 // maxWalkNotes bounds how many directories a walk names in what it
@@ -294,12 +299,49 @@ type walkNotes struct {
 	// left in place: the service cannot change them, and nothing else
 	// tells the operator why (a root service used the directory).
 	rootLeft int
+	// linked counts the files left with their owner because they have
+	// a hard link the walk did not meet inside the tree.
+	linked int
 }
 
 // leaves notes an entry of owner's that the walk did not take.
 func (w *reownWalk) leaves(owner uint32) {
 	if owner == 0 && !w.restore && w.notes != nil {
 		w.notes.rootLeft++
+	}
+}
+
+// allLinksMet reports whether the walk has now met every link to the
+// file whose stat is st, this one included. A file with a link the walk
+// does not meet has a name outside the tree, and may be anyone's there:
+// a service could link another dynamic-user service's file into its
+// directory (fs.protected_hardlinks = 0, or a file it could read and
+// write), and a chown through the link here gave that file, wherever it
+// lies, to the next owner of the directory. Such a file is taken only
+// once the walk has seen as many links to it as it has; until then, and
+// for good when one lies outside, it keeps its owner (finish counts
+// them).
+func (w *reownWalk) allLinksMet(st *unix.Stat_t) bool {
+	if st.Nlink <= 1 {
+		return true
+	}
+	if w.links == nil {
+		w.links = make(map[DirID]uint64)
+	}
+	id := dirIDOf(st)
+	w.links[id]++
+	if w.links[id] < uint64(st.Nlink) {
+		return false
+	}
+	delete(w.links, id)
+	return true
+}
+
+// finish is called when the walk has ended without an error: the files
+// still counted have a link outside the tree and were left.
+func (w *reownWalk) finish() {
+	if w.notes != nil {
+		w.notes.linked += len(w.links)
 	}
 }
 
@@ -507,6 +549,10 @@ func (w *reownWalk) entry(dirfd int, name, path string, depth int) error {
 		w.leaves(st.Uid)
 		return nil
 	}
+	// What is the new owner's already changes hands with nobody.
+	if st.Uid != w.uid && !w.allLinksMet(&st) {
+		return nil
+	}
 	// An O_PATH descriptor takes neither fchmod nor fremovexattr; its
 	// /proc/self/fd entry reaches the pinned inode, not a path a
 	// rename could change.
@@ -518,6 +564,14 @@ func (w *reownWalk) entry(dirfd int, name, path string, depth int) error {
 		func(st *unix.Stat_t) error { return unix.Fstat(pfd, st) },
 		func(m uint32) error { return unix.Fchmodat(unix.AT_FDCWD, proc, m, 0) },
 		func(n string) error { return unix.Removexattr(proc, n) })
+}
+
+// linkedLeft is the warning for n files in the directory at path left
+// with their owner for a hard link outside it.
+func linkedLeft(n int, path string) string {
+	return fmt.Sprintf("%d files in %s have a hard link that is not inside it and were left with the owner they have: "+
+		"through that link they may be another service's, or anyone's; list them with `find %s -xdev -type f -links +1` "+
+		"and remove the link that should not be", n, path, path)
 }
 
 // dropACLs removes the POSIX ACLs through remove, as systemd's
@@ -742,10 +796,15 @@ func restoreConfigDir(fd int, path string, mode, configured uint32, pool UIDRang
 	if err := dropACLs(func(n string) error { return unix.Fremovexattr(fd, n) }, path); err != nil {
 		return err
 	}
-	w := reownWalk{pool: pool, restore: true}
+	var notes walkNotes
+	w := reownWalk{pool: pool, restore: true, notes: &notes}
 	walking = true // dir closes dfd
 	if err := w.dir(dfd, path, nil, 0); err != nil {
 		return fmt.Errorf("taking it back from the dynamic-user pool: %w", err)
+	}
+	w.finish()
+	if notes.linked > 0 && warn != nil {
+		warn(linkedLeft(notes.linked, path))
 	}
 	if err := unix.Fchmod(fd, mode&^0o022); err != nil {
 		return fmt.Errorf("chmod: %w", err)

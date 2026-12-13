@@ -270,6 +270,8 @@ func main() {
 			warnings++
 		}
 
+		warnings += checkProtectedHardlinks(desc, name)
+
 		// Check working directory
 		if desc.WorkingDir != "" {
 			if info, err := os.Stat(desc.WorkingDir); err != nil {
@@ -976,6 +978,32 @@ func checkRunAs(desc *config.ServiceDescription, name string) (int, int) {
 		return 0, 0 // the dynamic UID wins at runtime
 	}
 	return 0, checkRunAsInPool(name, desc.RunAs, uid, gid)
+}
+
+// protectedHardlinksPath is the fs.protected_hardlinks sysctl of the
+// machine checked; a variable for the tests.
+var protectedHardlinksPath = "/proc/sys/fs/protected_hardlinks"
+
+// checkProtectedHardlinks warns about a dynamic-user service on a
+// machine where fs.protected_hardlinks is 0: any user can then hard-link
+// a file it cannot read into a directory it owns, a dynamic-user
+// service into its state directory. slinit leaves a file with a link
+// outside the directory with the owner it has, but what the link is
+// for is the service's to say, and the files stay behind. A sysctl
+// that cannot be read says nothing. Returns the number of warnings.
+func checkProtectedHardlinks(desc *config.ServiceDescription, name string) int {
+	if !desc.DynamicUser {
+		return 0
+	}
+	b, err := os.ReadFile(protectedHardlinksPath)
+	if err != nil || strings.TrimSpace(string(b)) != "0" {
+		return 0
+	}
+	fmt.Fprintf(stderr, "  WARNING [%s]: dynamic-user = yes and fs.protected_hardlinks is 0 on this machine: "+
+		"the service can hard-link other users' files into its directories; slinit does not give such a file "+
+		"to the directory's next owner, but leaves it there and warns at each start that finds one. "+
+		"Set fs.protected_hardlinks = 1 (slinit-service(5), dynamic-user)\n", name)
+	return 1
 }
 
 // checkRunAsInPool warns about a run-as whose UID or GID lies in the

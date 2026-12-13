@@ -3,8 +3,10 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
+	"github.com/sunlightlinux/slinit/internal/util"
 	"github.com/sunlightlinux/slinit/pkg/config"
 	"github.com/sunlightlinux/slinit/pkg/service"
 )
@@ -303,5 +305,41 @@ func TestCheckRunAsInPool(t *testing.T) {
 	// The dynamic UID wins at runtime: nothing to say about run-as.
 	if e, w := checkRunAs(&config.ServiceDescription{RunAs: "root", DynamicUser: true}, "test"); e != 0 || w != 0 {
 		t.Errorf("dynamic-user service with run-as root: errors=%d warnings=%d; want none", e, w)
+	}
+}
+
+// dynamic-user on a machine with fs.protected_hardlinks = 0: the
+// service can link other users' files into its directories. One
+// warning; none with the sysctl on, unreadable, or without dynamic-user.
+func TestCheckProtectedHardlinks(t *testing.T) {
+	saved, savedErr := protectedHardlinksPath, stderr
+	defer func() { protectedHardlinksPath, stderr = saved, savedErr }()
+	sysctl := filepath.Join(t.TempDir(), "protected_hardlinks")
+	protectedHardlinksPath = sysctl
+	dyn := &config.ServiceDescription{DynamicUser: true}
+	for _, c := range []struct {
+		value string // "" leaves the file out
+		desc  *config.ServiceDescription
+		want  int
+	}{
+		{"0\n", dyn, 1},
+		{"1\n", dyn, 0},
+		{"", dyn, 0},
+		{"0\n", &config.ServiceDescription{}, 0},
+	} {
+		os.Remove(sysctl)
+		if c.value != "" {
+			if err := os.WriteFile(sysctl, []byte(c.value), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var out strings.Builder
+		stderr = util.EscapeWriter{W: &out}
+		if w := checkProtectedHardlinks(c.desc, "svc"); w != c.want {
+			t.Errorf("fs.protected_hardlinks %q, dynamic-user %v: %d warnings; want %d", c.value, c.desc.DynamicUser, w, c.want)
+		}
+		if said := strings.Contains(out.String(), "fs.protected_hardlinks is 0"); said != (c.want == 1) {
+			t.Errorf("fs.protected_hardlinks %q, dynamic-user %v: output %q", c.value, c.desc.DynamicUser, out.String())
+		}
 	}
 }
