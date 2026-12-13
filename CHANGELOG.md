@@ -35,11 +35,12 @@ verified with `git tag -v`.
     before the upgrade, over the directories slinit loads from:
     `find /etc/slinit.d /run/slinit.d /usr/local/lib/slinit.d
     /lib/slinit.d -maxdepth 1 -name '*.service' -lname /dev/null`
-    (`~/.config/slinit.d` for a user instance). Remove a link that was
-    not meant to keep `NAME` off, with `rm` before the upgrade or
-    `slinitctl unmask NAME` after it. A link whose name is also a real
-    description in another directory is the mask of that service, as it
-    was, and does not mask `NAME`.
+    (`~/.config/slinit.d` for a user instance). A link listed here is
+    a mask of `NAME` unless a file `NAME.service` exists in another
+    service directory: then it is the mask of that service, as it was,
+    and does not mask `NAME`. Remove a link that was not meant to keep
+    `NAME` off, with `rm` before the upgrade or `slinitctl unmask NAME`
+    after it.
   - A service started, enabled or named in a `waits-for:` as
     `NAME.service` appears as `NAME` in `slinitctl list`, `show`
     (`Id=`, `Names=`), the log and its cgroup path (`.../NAME`, no
@@ -50,7 +51,9 @@ verified with `git tag -v`.
     entries, its credentials directory (`/run/credentials/NAME`), its
     `NOTIFY_SOCKET` path and the name of its vtty socket lose the
     suffix. `slinit-journalctl -u NAME` also shows the entries an
-    earlier release recorded under `NAME.service`.
+    earlier release recorded under `NAME.service`; where a native
+    description really called `NAME.service` exists, a service of its
+    own, `-u NAME` shows that service's entries as well.
   - Where a native description `NAME` and a systemd unit `NAME.service`
     both exist, `NAME.service` used to load the unit; it now loads the
     native description, as `NAME` always did. A `boot.d/NAME.service`
@@ -81,6 +84,14 @@ verified with `git tag -v`.
     together: started or triggered if either was, pinned stopped if
     either was, pinned started if either was and neither was pinned
     stopped.
+  - With `-d DIR`, `slinitctl` knows one directory of the search path.
+    It asks the daemon for the rest, and where none that loads from
+    `DIR` answers, and always with `-o`, it cannot tell whether a
+    description `NAME.service` exists elsewhere: `mask`, `unmask`,
+    `enable` and `disable` then act on the name as typed, as they did,
+    while `is-enabled NAME` and the hint in an error read a link
+    `NAME.service` as the service's (`masked` or `enabled` where
+    `is-enabled` printed `disabled`).
   - Unchanged: a native description file really called `NAME.service`,
     or an init.d script of that name, is its own service, with its own
     mask and enable link. An instance of a native template keeps its

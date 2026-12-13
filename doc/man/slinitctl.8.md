@@ -782,7 +782,12 @@ signal-process-only** is signalled in its main process alone, and so is
     *NAME*.service to /dev/null in a service directory, which did
     nothing for *NAME* before 4.19.0, masks it. Where *NAME* and
     *NAME*.service are two services, each has its own mask, enable link
-    and pin. (Since 4.19.0.)
+    and pin. Which of the two it is depends on the whole search path.
+    Given **-d** *DIR*, **slinitctl** asks the daemon for its
+    directories; where none that loads from *DIR* answers, and always
+    with **-o**, **mask**, **unmask**, **enable** and **disable** change
+    only the link of the name as typed, and **is-enabled** reads a link
+    *NAME*.service as the service's. (Since 4.19.0.)
 
 **is-failed** *service*
 :   Exit 0 iff *service* failed: its last start failed, or it is
