@@ -121,6 +121,16 @@ func main() {
 		return
 	}
 
+	// A slinit executed by its own previous image to finish a shutdown
+	// (pkg/shutdown/freshimage.go). Resume returns only when the state
+	// is unusable or this is not PID 1; the flag parser below then
+	// rejects the argument like any it does not know.
+	if len(os.Args) == 3 && os.Args[1] == shutdown.ResumeArg {
+		if err := shutdown.Resume(os.Args[2]); err != nil {
+			fmt.Fprintf(os.Stderr, "slinit: %s: %v\n", shutdown.ResumeArg, err)
+		}
+	}
+
 	// Claim the shutdown signals before anything else runs.
 	//
 	// The kernel only discards a signal sent to PID 1 when PID 1 has no
@@ -654,9 +664,20 @@ func main() {
 	shutdown.SetJournalTailPersister(func(logger *logging.Logger) {
 		persistJournalTail(journalBuf, logger)
 	})
+	// A shutdown finished from a fresh image takes fd 1 and 2 with it:
+	// put them back on the console first, as a soft reboot does.
+	shutdown.SetBeforeFreshImage(func() {
+		if cal != nil {
+			cal.Stop()
+		}
+	})
 	journalEmitter := journal.NewEmitter(journalBuf, journal.SocketPath)
 	journal.SetGlobal(journalEmitter)
 	defer journalEmitter.Close()
+	// slinit's own messages go to the journal too, from here on (the few
+	// lines above this point are on the console only).
+	logger.SetJournal(journalLogSink(journalEmitter))
+	defer logger.SetJournal(nil)
 
 	// Kmsg reader — feeds /dev/kmsg lines into the journal with
 	// Transport=kernel. Optional (systems without CAP_SYSLOG or
@@ -967,8 +988,7 @@ func main() {
 			// --quiet / -q flag: cmdline wins even without a
 			// user-set flag. Skipped when slinit.debug is on so
 			// operators debugging boot get their verbose stream.
-			logger.SetBootConsole(false, false)
-			logger.SetLevel(logging.LevelError)
+			applyKernelQuiet(logger)
 		} else if kOpts.LogLevel != "" {
 			// slinit.log-level=<lvl> — systemd.log_level parity.
 			// Finer-grained than slinit.debug (which also flips off
@@ -1005,7 +1025,8 @@ func main() {
 	// machine's, not a user instance's. Started here, after InitPID1 has
 	// mounted /dev and after SetSyslog above has tried /dev/log for
 	// slinit's own main log: that attempt still finds no socket, so
-	// slinit's log does not start flowing back into the journal (the
+	// slinit's log does not flow back into the journal a second time
+	// (it gets there directly, through logger.SetJournal above; the
 	// reader drops its own pid as well). A syslog daemon already
 	// serving the path keeps it; one started later as a service takes
 	// the path over, as they all unlink it before binding.

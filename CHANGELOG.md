@@ -956,11 +956,6 @@ in full under Security or Fixed):
   `json-seq` and `json-sse` printed every field. They now print the
   fields named, by their `-o export` names, besides the timestamps and
   the boot ID, which journalctl's JSON keeps too.
-- **Every kernel message about a device was followed in the journal by
-  entries such as `SUBSYSTEM=usb` and `DEVICE=c189:1`.** Those lines of
-  /dev/kmsg are the message's dictionary, which `dev_printk()` attaches
-  to it, not log text; slinit stored each as a kernel message of its
-  own. They are now skipped.
 - **A service paused while still starting could not be stopped short of
   `stop-timeout`.** `slinitctl pause` on a service waiting for its
   readiness, then a stop (or its `start-timeout`): the start's
@@ -1358,6 +1353,153 @@ in full under Security or Fixed):
   descriptor itself (`fchownat` and `fchmodat2` with `AT_EMPTY_PATH`,
   or `fchmod`), as systemd-tmpfiles does, falling back to /proc only
   where `fchmodat2` is missing (before Linux 6.6) or filtered.
+
+## [4.17.4] — 2026-12-13
+
+**A shutdown after a slinit update leaves the root filesystem clean.**
+One fix in the last step of a shutdown. The control protocol stays at
+version 7; no command, reply, directive or option is added. What
+changes for an existing setup:
+
+- When slinit or a library it maps was replaced on disk since boot, PID
+  1 finishes the shutdown from a copy of itself in memory, so `/` can
+  be remounted read-only; ext4 no longer replays its journal at the
+  boot after an update. A shutdown with nothing replaced is unchanged.
+- The update that brings this version is still shut down by the old
+  PID 1, and so leaves `/` writable one last time.
+- PID 1 takes an argument of its own for this, `--resume-shutdown`;
+  nothing else should pass it.
+
+### Fixed
+
+- **The first shutdown after every slinit update left the root
+  filesystem writable.** A package update renames a new `slinit` over
+  the old one; the running PID 1 keeps the old file, unlinked, and the
+  kernel refuses to remount a filesystem read-only while it holds an
+  unlinked file that is still open. So the final `remount / ro` failed
+  with EBUSY, and ext4 replayed its journal at the next boot
+  ("recovery required on readonly filesystem"). An updated libc that
+  slinit still mapped did the same. When PID 1 sees at shutdown that
+  its binary or a mapped library has been deleted, it now copies
+  itself into memory and executes the copy for the last part: the
+  shutdown hook, swapoff, the unmounts, the sync and the reboot call.
+  The copy is the running version, not the one now on disk, so no two
+  versions have to agree on anything. If the exec fails the shutdown
+  goes on as before, and says so. A shutdown with nothing replaced is
+  unchanged.
+
+## [4.17.3] — 2026-12-13
+
+**A filesystem left writable at shutdown is said aloud.** One change to
+what slinit logs in the last step of a shutdown. The control protocol
+stays at version 7; nothing is added. What changes for an existing
+setup:
+
+- A shutdown that cannot remount `/` read-only, or cannot unmount,
+  detach or remount another filesystem, prints a warning on the
+  console where it printed nothing at the default log level. A clean
+  shutdown prints nothing new.
+
+### Changed
+
+- **A filesystem left writable at shutdown is a warning.** When the
+  final remount of `/` read-only failed, or a mount could be neither
+  unmounted, detached nor remounted read-only, slinit said so at debug
+  level only, so a default boot gave no hint of why the next one
+  replayed a journal. Both are warnings now. They come after the
+  journal has been closed, so they are on the console; a boot with
+  `splash` or `slinit.quiet`, whose console shows errors only, does not
+  show them.
+
+## [4.17.2] — 2026-12-13
+
+**`quiet splash` no longer empties the journal of slinit's messages.**
+One fix, found on the first laptop that booted 4.17.1. The control
+protocol stays at version 7; nothing is added. What changes for an
+existing setup:
+
+- A system booted with `splash` or `slinit.quiet` on the kernel command
+  line gets slinit's messages in the journal and in syslog from
+  `--log-level` up (info by default), where it got errors only. The
+  console is as quiet as before.
+
+### Fixed
+
+- **With `quiet splash` on the kernel command line the journal had one
+  message from slinit.** `splash` and `slinit.quiet` are meant to keep
+  slinit's text off the console, and the comment beside them says
+  warnings still reach the journal; but they lowered the main log to
+  errors as well as the console. A laptop booted that way showed
+  "slinit starting as PID 1" and nothing after it. They now set the
+  console's level only, as `--quiet` does, so the journal and syslog
+  keep what `--log-level` asks for.
+
+## [4.17.1] — 2026-12-13
+
+**What one laptop's journal showed.** Five things read off the journal
+of a single boot: four fixes, and slinit's own messages, which were
+missing from it. The control protocol stays at version 7; no command,
+reply, directive or option is added. What changes for an existing
+setup:
+
+- `slinit-journalctl` shows entries with the identifier `slinit`: what
+  PID 1 logged at or above `--log-level`. A reader that counts journal
+  entries sees more of them; `-u NAME` and `-k` are unaffected.
+- `slinit-journalctl -k` no longer prints `SUBSYSTEM=` and `DEVICE=`
+  lines as messages: about half as many kernel lines on a machine with
+  many devices, and the values are in `KERNEL_SUBSYSTEM` and
+  `KERNEL_DEVICE`.
+- The STARTED entry of a start that a condition skipped ends in
+  `(skipped: REASON)`; a script that matches the whole message needs
+  the suffix.
+- The login1 bus policy file changed: a system with polkitd stops
+  logging "Rejected send message" at each authorization check once
+  dbus has reloaded its configuration, or after a reboot.
+
+### Added
+
+- **slinit's own messages are in the journal** (since 4.17.1). The journal held each
+  service's state changes and output, but nothing slinit itself said: a
+  warning, an error, the reason a start failed or was skipped went to
+  the console and, where one runs, to a syslog daemon. On a system with
+  neither a syslog daemon nor a visible console they were gone. Every
+  message at or above `--log-level` is now an entry with the identifier
+  `slinit`, its level as the priority and in `SLINIT_LOG_LEVEL`, so
+  `slinit-journalctl -t slinit -p warning` lists what PID 1 complained
+  about. The "Service 'x' started/stopped/failed" lines are left out:
+  the journal has a state event for each of those.
+
+### Fixed
+
+- **Close to half of the kernel lines in the journal were not messages.**
+  A `/dev/kmsg` record carries, under its message, the dictionary the
+  driver attached with `dev_printk()`: lines that start with a space,
+  `SUBSYSTEM=pci` and `DEVICE=+pci:0000:04:00.0`. The reader emitted
+  each as a message of its own, so `slinit-journalctl -k` showed
+  `kernel: SUBSYSTEM=pci` after every driver line (986 of the 2132
+  kernel lines of one laptop boot). They are now the fields
+  `KERNEL_SUBSYSTEM` and `KERNEL_DEVICE` of the message they belong to,
+  as systemd-journald's `_KERNEL_SUBSYSTEM` and `_KERNEL_DEVICE`, and a
+  record is emitted whole as soon as it is read.
+- **polkitd was still refused at every authorization check on some
+  systems.** The fix in 4.5.1 opened `GetUnitByPID` and `GetUnitByPIDFD`
+  in the systemd1 policy file and counted on the bus reading it after
+  the login1 file, whose blanket deny covers the stub as well (both
+  names are on one connection). dbus-daemon reads a policy directory in
+  no defined order; where it read the systemd1 file first, the deny came
+  last and the journal filled with "Rejected send message, 3 matched
+  rules" (84 in one login). The login1 file now repeats the two lookups
+  after its own deny, and a test runs a real dbus-daemon over the two
+  files in both orders.
+- **A service that a condition skipped looked started in the journal.**
+  Its state event read `service "qemu-ga": STARTED`, on bare metal, with
+  nothing running; only `status` and `show` gave the reason. The event
+  now reads `STARTED (skipped: ...)` and carries the reason in the field
+  `SLINIT_START_SKIPPED`.
+- **A captured line that ended in `\r\n` kept the `\r` in the journal**
+  (`sshd: Server listening on :: port 22.\x0d`; sshd -e writes to stderr
+  as to a terminal). The journal message drops it; a logfile keeps the
+  bytes the service wrote.
 
 ## [4.17.0] — 2026-12-10
 

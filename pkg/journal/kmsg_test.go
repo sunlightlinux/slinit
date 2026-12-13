@@ -56,10 +56,10 @@ func TestParseKmsgLine(t *testing.T) {
 		},
 		// Failure cases — return nil.
 		{name: "no semicolon", in: "6,1,1,-no-body", wantNil: true},
+		{name: "dictionary line (space)", in: " SUBSYSTEM=pci", wantNil: true},
+		{name: "dictionary line (tab)", in: "\tDEVICE=+pci:0000:04:00.0", wantNil: true},
 		{name: "empty line", in: "", wantNil: true},
 		{name: "too few header fields", in: "6,1;msg", wantNil: true},
-		{name: "dictionary line", in: " SUBSYSTEM=usb", wantNil: true},
-		{name: "dictionary line (tab)", in: "\tDEVICE=c189:1", wantNil: true},
 		{name: "non-numeric priority", in: "abc,1,1,-;msg", wantNil: true},
 	}
 
@@ -205,6 +205,88 @@ func TestKmsgReadErrorEPIPEIsRetried(t *testing.T) {
 	}
 }
 
+// A /dev/kmsg record is a message and, under it, the dictionary the
+// driver attached: lines that start with a space. They used to be
+// emitted as messages of their own ("kernel: SUBSYSTEM=pci"), 986 of
+// the 2132 kernel lines of one laptop boot.
+func TestParseKmsgRecordsAttachesDictionary(t *testing.T) {
+	got := parseKmsgRecords("6,339,5140900,-;ccp 0000:04:00.2: tee enabled\n" +
+		" SUBSYSTEM=pci\n" +
+		" DEVICE=+pci:0000:04:00.2\n" +
+		" OTHER=dropped\n" +
+		"4,340,5140901,-;plain message\n" +
+		" not a pair")
+	if len(got) != 2 {
+		t.Fatalf("got %d events, want 2: %+v", len(got), got)
+	}
+	if got[0].Msg != "ccp 0000:04:00.2: tee enabled" {
+		t.Errorf("msg = %q", got[0].Msg)
+	}
+	want := map[string]string{"KERNEL_SUBSYSTEM": "pci", "KERNEL_DEVICE": "+pci:0000:04:00.2", "SYSLOG_FACILITY": "0"}
+	if len(got[0].Fields) != len(want) {
+		t.Errorf("fields = %v, want %v", got[0].Fields, want)
+	}
+	for k, v := range want {
+		if got[0].Fields[k] != v {
+			t.Errorf("field %s = %q, want %q", k, got[0].Fields[k], v)
+		}
+	}
+	// The facility is all a record without a dictionary carries, and
+	// the map it is in is every kern message's: the dictionary of the
+	// first record must not have gone into it.
+	if got[1].Msg != "plain message" || got[1].Prio != PriorityWarning ||
+		len(got[1].Fields) != 1 || got[1].Fields["SYSLOG_FACILITY"] != "0" {
+		t.Errorf("second event = %+v", got[1])
+	}
+	if shared := FacilityFields(0); len(shared) != 1 {
+		t.Errorf("the dictionary was written into the shared facility map: %v", shared)
+	}
+	for _, e := range got {
+		e.Now()
+		if err := e.Validate(); err != nil {
+			t.Errorf("event does not validate: %v", err)
+		}
+	}
+	// Dictionary lines with no record above them are not messages.
+	if got := parseKmsgRecords(" SUBSYSTEM=pci\n DEVICE=+pci:0000:00:14.0"); len(got) != 0 {
+		t.Errorf("orphan dictionary lines became %d events", len(got))
+	}
+}
+
+// The reader must emit a record as it arrives, dictionary and all, and
+// not wait for the next one: one read of /dev/kmsg is one record.
+func TestKmsgReaderEmitsRecordWithDictionary(t *testing.T) {
+	InitIDs("testhost")
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	buf := NewEventBuffer(16)
+	kr := &KmsgReader{
+		emitter: NewEmitter(buf, ""),
+		file:    r,
+		stop:    make(chan struct{}),
+		done:    make(chan struct{}),
+	}
+	go kr.Run(context.Background())
+	defer kr.Stop()
+	if _, err := w.WriteString("6,1,1,-;usb 1-3: new device\n SUBSYSTEM=usb\n DEVICE=c189:1\n"); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for buf.Len() == 0 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	evts, _ := buf.Snapshot()
+	if len(evts) != 1 {
+		t.Fatalf("got %d events, want 1: %+v", len(evts), evts)
+	}
+	if evts[0].Msg != "usb 1-3: new device" || evts[0].Fields["KERNEL_SUBSYSTEM"] != "usb" || evts[0].Fields["KERNEL_DEVICE"] != "c189:1" {
+		t.Errorf("event = %+v", evts[0])
+	}
+}
+
 // A record of /dev/kmsg may be followed by its dictionary: lines that
 // start with a space and hold KEY=VALUE pairs (SUBSYSTEM=, DEVICE=),
 // which the kernel attaches to every dev_printk() message. They are not
@@ -248,5 +330,12 @@ func TestKmsgReaderDictionaryIsNotAnEntry(t *testing.T) {
 	want := []string{"usb 1-1: new high-speed USB device number 2", "next message"}
 	if len(msgs) != len(want) || msgs[0] != want[0] || msgs[1] != want[1] {
 		t.Fatalf("entries = %q, want %q", msgs, want)
+	}
+	// The dictionary is the first record's fields, and only its.
+	if evs[0].Fields["KERNEL_SUBSYSTEM"] != "usb" || evs[0].Fields["KERNEL_DEVICE"] != "c189:1" {
+		t.Errorf("first entry's fields = %v, want the dictionary", evs[0].Fields)
+	}
+	if _, has := evs[1].Fields["KERNEL_SUBSYSTEM"]; has {
+		t.Errorf("second entry's fields = %v, want none of the first's dictionary", evs[1].Fields)
 	}
 }

@@ -223,6 +223,10 @@ type Logger struct {
 	// line the Logger emits. Used by the runsvdir-inspired periodic
 	// re-emitter to keep transient warnings visible.
 	ringBuf *RingBuffer
+
+	// journalFn, when set, receives every message at or above the main
+	// log level (see SetJournal).
+	journalFn atomic.Pointer[func(Level, string)]
 }
 
 // ANSI escape sequences for boot-console status markers.
@@ -246,6 +250,26 @@ func (l *Logger) SetRingBuffer(rb *RingBuffer) {
 	l.ringBuf = rb
 }
 
+// SetJournal makes f receive every message at or above the main log
+// level, whether or not the console or syslog take it; nil detaches it.
+// slinit points it at its journal, which until then held a service's
+// state changes and output but not one line of what slinit itself said
+// about them: a warning, an error or the reason a start failed was on
+// the console and nowhere else on a system without a syslog daemon.
+//
+// The service started/stopped/failed lines are not passed on: the
+// journal has a state event for each of them already.
+//
+// f runs on the logging goroutine, often with the scheduling lock held:
+// it must not block and must not log. Safe to call while others log.
+func (l *Logger) SetJournal(f func(level Level, msg string)) {
+	if f == nil {
+		l.journalFn.Store(nil)
+		return
+	}
+	l.journalFn.Store(&f)
+}
+
 // SetOutput redirects log output to the given writer.
 func (l *Logger) SetOutput(w io.Writer) {
 	l.output = w
@@ -265,6 +289,12 @@ func (l *Logger) SetConsoleDup(w io.Writer) {
 func (l *Logger) SetLevel(level Level) {
 	l.level.Store(level)
 	l.mainLevel.Store(level)
+}
+
+// SetConsoleLevel changes the console's minimum level and leaves the
+// main log's (syslog, journal) as it is. Safe while other goroutines log.
+func (l *Logger) SetConsoleLevel(level Level) {
+	l.level.Store(level)
 }
 
 // Level returns the console's minimum level.
@@ -597,13 +627,29 @@ func (sq *syslogQueue) stop() bool {
 }
 
 func (l *Logger) log(level Level, format string, args ...interface{}) {
+	l.logTo(level, l.journalFn.Load(), format, args...)
+}
+
+// logEvent is log for a service state line, which the journal has as a
+// state event of its own and so is not passed to it again.
+func (l *Logger) logEvent(level Level, format string, args ...interface{}) {
+	l.logTo(level, nil, format, args...)
+}
+
+func (l *Logger) logTo(level Level, journal *func(Level, string), format string, args ...interface{}) {
 	consoleOK := level >= l.level.Load()
-	syslogOK := l.syslogW != nil && level >= l.mainLevel.Load()
-	if !consoleOK && !syslogOK {
+	mainOK := level >= l.mainLevel.Load()
+	syslogOK := l.syslogW != nil && mainOK
+	journalOK := journal != nil && mainOK
+	if !consoleOK && !syslogOK && !journalOK {
 		return
 	}
 
 	msg := fmt.Sprintf(format, args...)
+
+	if journalOK {
+		(*journal)(level, msg)
+	}
 
 	if consoleOK {
 		timestamp := formatTimestamp(time.Now())
@@ -694,7 +740,7 @@ func (l *Logger) ServiceStarted(name string) {
 		l.mainLog(LevelInfo, "Service '%s' started", name)
 		return
 	}
-	l.log(LevelInfo, "Service '%s' started", name)
+	l.logEvent(LevelInfo, "Service '%s' started", name)
 }
 
 // ServiceStopped logs a service stop event. The boot console renders it as
@@ -711,7 +757,7 @@ func (l *Logger) ServiceStopped(name string) {
 		l.mainLog(LevelInfo, "Service '%s' stopped", name)
 		return
 	}
-	l.log(LevelInfo, "Service '%s' stopped", name)
+	l.logEvent(LevelInfo, "Service '%s' stopped", name)
 }
 
 // ServiceFailed logs a service failure event.
@@ -726,8 +772,8 @@ func (l *Logger) ServiceFailed(name string, depFailed bool) {
 		return
 	}
 	if depFailed {
-		l.log(LevelError, "Service '%s' failed to start (dependency failed)", name)
+		l.logEvent(LevelError, "Service '%s' failed to start (dependency failed)", name)
 	} else {
-		l.log(LevelError, "Service '%s' failed to start", name)
+		l.logEvent(LevelError, "Service '%s' failed to start", name)
 	}
 }

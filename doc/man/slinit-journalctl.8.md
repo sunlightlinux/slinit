@@ -77,7 +77,12 @@ The fields and their values are those **-o export** prints: **PRIORITY**
 **SYSLOG_IDENTIFIER**, **_TRANSPORT**, **_SLINIT_UNIT**, **_PID**,
 **_UID**, **_GID**, **_COMM**, **_EXE**, **_CMDLINE**, **_HOSTNAME**,
 **_BOOT_ID**, **_MACHINE_ID**, and the entry's own fields
-(**SLINIT_EVENT**, **SLINIT_INVOCATION_ID**, ...). The names
+(**SLINIT_EVENT**, **SLINIT_INVOCATION_ID**, ...). A kernel message a
+driver logged for a device carries **KERNEL_SUBSYSTEM** and
+**KERNEL_DEVICE**, what systemd-journald records as
+**_KERNEL_SUBSYSTEM** and **_KERNEL_DEVICE**
+(**KERNEL_SUBSYSTEM=pci**), and the STARTED event of a start that a
+condition skipped carries the reason in **SLINIT_START_SKIPPED**. The names
 **-o verbose** and **--fields** use instead of export's, **UNIT**,
 **TRANSPORT**, **TS_NSEC** and **MTS_NSEC**, are not export's: they
 match only a field of that name an entry's sender set, which export
@@ -136,7 +141,10 @@ the same word, as in **-ocat**, **-tsshd**, **-p3** or **-b-1**
     message sent to */dev/log* (see **\--syslog-socket** in
     **slinit**(8)) it is the word before the colon, as in
     `sudo[123]:`; that word is the sender's own claim, so check
-    *_uid* and *_exe* in **-o verbose** before trusting it.
+    *_uid* and *_exe* in **-o verbose** before trusting it. slinit's
+    own log messages carry **slinit**: **-t slinit -p warning** lists
+    what PID 1 warned about (their level is also in the field
+    **SLINIT_LOG_LEVEL**; since 4.17.1).
 
 **-T**, **--exclude-identifier=**\ *IDENT*
 :   Drop events whose SYSLOG_IDENTIFIER matches. Repeatable.

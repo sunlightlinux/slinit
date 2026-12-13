@@ -410,3 +410,62 @@ func TestUnmountAllRemountsRootWithoutATable(t *testing.T) {
 		t.Error("/ was not remounted read-only")
 	}
 }
+
+// A root that stays writable is said at warning level: at debug nobody
+// saw it, and the next boot's recovery was the only trace.
+func TestUnmountAllWarnsWhenRootRemountFails(t *testing.T) {
+	origUmount, origMount, origPath := unmountFunc, mountFunc, unmountProcPath
+	t.Cleanup(func() { unmountFunc, mountFunc, unmountProcPath = origUmount, origMount, origPath })
+
+	p := filepath.Join(t.TempDir(), "mounts")
+	if err := os.WriteFile(p, []byte("/dev/sda1 / ext4 rw 0 0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	unmountProcPath = p
+	unmountFunc = func(string, int) error { return nil }
+	mountFunc = func(_, target, _ string, _ uintptr, _ string) error { return syscall.EBUSY }
+
+	var out strings.Builder
+	l := logging.New(logging.LevelWarn)
+	l.SetOutput(&out)
+	unmountAll(l)
+	if got := out.String(); !strings.Contains(got, "WARN: Remounting / read-only failed: device or resource busy") {
+		t.Errorf("console at warn level got %q, want the remount failure", got)
+	}
+}
+
+func TestUnmountOneWarnsWhenNothingWorks(t *testing.T) {
+	origUmount, origMount := unmountFunc, mountFunc
+	t.Cleanup(func() { unmountFunc, mountFunc = origUmount, origMount })
+	unmountFunc = func(string, int) error { return syscall.EBUSY }
+	mountFunc = func(_, _, _ string, _ uintptr, _ string) error { return syscall.EBUSY }
+
+	var out strings.Builder
+	l := logging.New(logging.LevelWarn)
+	l.SetOutput(&out)
+	unmountOne(mountEntry{target: "/home"}, l)
+	if got := out.String(); !strings.Contains(got, "WARN: Could not unmount /home") {
+		t.Errorf("console at warn level got %q, want the failure for /home", got)
+	}
+}
+
+// Detached after a refused remount, it goes down writable all the same.
+func TestUnmountOneWarnsWhenDetachedWritable(t *testing.T) {
+	origUmount, origMount := unmountFunc, mountFunc
+	t.Cleanup(func() { unmountFunc, mountFunc = origUmount, origMount })
+	unmountFunc = func(_ string, flags int) error {
+		if flags&unix.MNT_DETACH != 0 {
+			return nil
+		}
+		return syscall.EBUSY
+	}
+	mountFunc = func(_, _, _ string, _ uintptr, _ string) error { return syscall.EBUSY }
+
+	var out strings.Builder
+	l := logging.New(logging.LevelWarn)
+	l.SetOutput(&out)
+	unmountOne(mountEntry{target: "/home"}, l)
+	if got := out.String(); !strings.Contains(got, "WARN: /home is in use and could not be remounted read-only (device or resource busy); detached read-write") {
+		t.Errorf("console at warn level got %q, want the refused remount of /home", got)
+	}
+}

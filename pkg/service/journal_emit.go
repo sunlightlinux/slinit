@@ -121,11 +121,20 @@ func (sr *ServiceRecord) emitJournalStateEvent(event ServiceEvent) {
 		}
 	}
 
+	msg := fmt.Sprintf("service %q: %s", sr.serviceName, event.String())
+	// A start that a condition skipped ends STARTED with nothing
+	// running. The journal said plain STARTED, so a guest agent looked
+	// started on bare metal; `status` and `show` already gave the reason.
+	if event == EventStarted && sr.startSkipReason != "" {
+		msg += " (skipped: " + sr.startSkipReason + ")"
+		fields["SLINIT_START_SKIPPED"] = sr.startSkipReason
+	}
+
 	journal.Emit(&journal.Event{
 		Unit:      sr.serviceName,
 		Prio:      prio,
 		Transport: journal.TransportDriver,
-		Msg:       fmt.Sprintf("service %q: %s", sr.serviceName, event.String()),
+		Msg:       msg,
 		Fields:    fields,
 	})
 }

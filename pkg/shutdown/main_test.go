@@ -69,6 +69,9 @@ func isolateFromHost() {
 	rebootFunc = func(int) error { return syscall.EPERM }
 	restart2Func = func(string) error { return syscall.EPERM }
 	execFunc = func(string, []string, []string) error { return syscall.EPERM }
+	// No test binary is a stale image, whatever replaced it on disk; the
+	// tests of the fresh image say so themselves (freshImageHooks).
+	staleImageFunc = func() bool { return false }
 	settimeofdayFunc = func(time.Time) error { return syscall.EPERM }
 
 	// The hardware watchdog's feeder.

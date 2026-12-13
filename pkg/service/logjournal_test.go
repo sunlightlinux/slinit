@@ -80,3 +80,86 @@ func TestLogTypeJournalWithLogfile(t *testing.T) {
 		}
 	}
 }
+
+// A program that logs to stderr as to a terminal ends its lines in
+// "\r\n" (sshd -e). The journal message loses the "\r", which showed as
+// "Server listening on :: port 22.\x0d"; the logfile keeps the bytes the
+// service wrote.
+func TestJournalLineDropsTrailingCR(t *testing.T) {
+	events := cronJournal(t)
+	set, _ := newTestSet()
+	logPath := filepath.Join(t.TempDir(), "out.log")
+	svc := NewProcessService(set, "jcr")
+	svc.SetCommand([]string{"/bin/sh", "-c", `printf 'listening\r\nmid\rdle\n'; exec sleep 5`})
+	svc.SetLogType(LogToJournal)
+	svc.SetLogFileDetails(logPath, 0o600, -1, -1)
+	set.AddService(svc)
+	set.StartService(svc)
+	defer func() {
+		set.StopService(svc)
+		waitForState(t, svc, StateStopped, 5*time.Second)
+	}()
+	got := journalMsgs(t, events, "jcr", 2)
+	if len(got) != 2 || got[0] != "listening" || got[1] != "mid\rdle" {
+		t.Fatalf("journal holds %q, want [listening mid\\rdle]", got)
+	}
+	const want = "listening\r\nmid\rdle\n"
+	for deadline := time.Now().Add(3 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		b, _ := os.ReadFile(logPath)
+		if string(b) == want {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("logfile holds %q, want %q", b, want)
+		}
+	}
+}
+
+// A start skipped by a condition says so in the journal, and a start
+// that ran does not.
+func TestJournalStartedEventNamesSkip(t *testing.T) {
+	events := cronJournal(t)
+	set, _ := newTestSet()
+
+	skipped := NewScriptedService(set, "jskip")
+	skipped.SetStartCommand([]string{"/bin/true"})
+	skipped.Record().SetPredicates([]Predicate{
+		{Kind: PredPathExists, Param: "/nonexistent/journal-skip-test"},
+	})
+	set.AddService(skipped)
+	set.StartService(skipped)
+	waitForState(t, skipped, StateStarted, 5*time.Second)
+
+	ran := NewInternalService(set, "jran")
+	set.AddService(ran)
+	set.StartService(ran)
+	waitForState(t, ran, StateStarted, 5*time.Second)
+
+	started := func(unit string) *journal.Event {
+		for _, e := range events(unit) {
+			if e.Fields["SLINIT_EVENT"] == EventStarted.String() {
+				return e
+			}
+		}
+		t.Fatalf("no started event for %s", unit)
+		return nil
+	}
+	e := started("jskip")
+	reason := skipped.Record().StartSkipReason()
+	if reason == "" {
+		t.Fatal("the skipped service kept no reason")
+	}
+	if want := `service "jskip": STARTED (skipped: ` + reason + `)`; e.Msg != want {
+		t.Errorf("msg = %q, want %q", e.Msg, want)
+	}
+	if e.Fields["SLINIT_START_SKIPPED"] != reason {
+		t.Errorf("SLINIT_START_SKIPPED = %q, want %q", e.Fields["SLINIT_START_SKIPPED"], reason)
+	}
+	e = started("jran")
+	if e.Msg != `service "jran": STARTED` {
+		t.Errorf("msg = %q", e.Msg)
+	}
+	if _, ok := e.Fields["SLINIT_START_SKIPPED"]; ok {
+		t.Error("a start that ran carries SLINIT_START_SKIPPED")
+	}
+}

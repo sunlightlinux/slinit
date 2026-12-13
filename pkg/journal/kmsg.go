@@ -2,6 +2,7 @@ package journal
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -28,7 +29,7 @@ const KmsgPath = "/dev/kmsg"
 // Line format per kernel documentation (Documentation/ABI/testing/dev-kmsg):
 //
 //	PRIORITY,SEQNUM,MICROSECONDS,FLAG[,KEY=VALUE...];MESSAGE
-//	 KEY=VALUE (the record's dictionary; each line starts with a space)
+//	 KEY=VALUE (starts with a space; zero or more lines)
 //
 // Where:
 //   - PRIORITY is the combined facility + severity (facility 0 = kern,
@@ -36,10 +37,15 @@ const KmsgPath = "/dev/kmsg"
 //   - SEQNUM is monotonic message index
 //   - MICROSECONDS is monotonic time since boot × 1000
 //   - FLAG is 'c' for a message continued to next line, '-' otherwise
-//   - The dictionary lines after the record (SUBSYSTEM= / DEVICE=, which
-//     dev_printk() attaches to every device message) are skipped; they
-//     are not message text.
+//   - The header's own KEY=VALUE pairs are not used.
 //   - MESSAGE is the free-form log text.
+//   - The lines after it that start with a space are the record's
+//     dictionary, what the driver attached with dev_printk():
+//     SUBSYSTEM=pci, DEVICE=+pci:0000:04:00.0. They belong to the
+//     message above them and become its KERNEL_SUBSYSTEM /
+//     KERNEL_DEVICE fields, as systemd-journald's _KERNEL_SUBSYSTEM /
+//     _KERNEL_DEVICE. They are not messages: emitted as such, they
+//     were close to half of the kernel lines of a laptop's boot.
 type KmsgReader struct {
 	emitter *Emitter
 	file    *os.File
@@ -92,8 +98,7 @@ func (r *KmsgReader) Run(ctx context.Context) {
 	// Use a scanner with generous buffer — kernel messages can be up
 	// to LOG_LINE_MAX (1024 by default) but with continuation lines
 	// might extend beyond.
-	scanner := bufio.NewScanner(r.file)
-	scanner.Buffer(make([]byte, 64*1024), 64*1024)
+	scanner := newKmsgScanner(r.file)
 
 	// We can't set a read deadline on /dev/kmsg cleanly (it's not a
 	// regular socket). Instead poll with a short timeout via
@@ -113,8 +118,7 @@ func (r *KmsgReader) Run(ctx context.Context) {
 		}
 
 		if scanner.Scan() {
-			line := scanner.Text()
-			if evt := parseKmsgLine(line); evt != nil {
+			for _, evt := range parseKmsgRecords(scanner.Text()) {
 				_ = r.emitter.Emit(evt)
 			}
 			continue
@@ -124,8 +128,7 @@ func (r *KmsgReader) Run(ctx context.Context) {
 			if kmsgRetryable(err) {
 				// Reset scanner state — bufio.Scanner won't resume
 				// after error unless we reconstitute it.
-				scanner = bufio.NewScanner(r.file)
-				scanner.Buffer(make([]byte, 64*1024), 64*1024)
+				scanner = newKmsgScanner(r.file)
 				select {
 				case <-ctx.Done():
 					return
@@ -152,8 +155,7 @@ func (r *KmsgReader) Run(ctx context.Context) {
 		case <-r.stop:
 			return
 		case <-pollTick.C:
-			scanner = bufio.NewScanner(r.file)
-			scanner.Buffer(make([]byte, 64*1024), 64*1024)
+			scanner = newKmsgScanner(r.file)
 		}
 	}
 }
@@ -189,17 +191,88 @@ func (r *KmsgReader) Stop() {
 	<-r.done
 }
 
-// parseKmsgLine turns one raw /dev/kmsg line into an Event. Returns nil
-// for lines that fail to parse (silently dropped rather than emitting
-// garbage) and for the dictionary lines that follow a record.
-//
-// A line that starts with a space is one KEY=VALUE pair of the record
-// before it (Documentation/ABI/testing/dev-kmsg). A record never goes on
-// over a second line: the kernel escapes a newline in a message as
-// \x0a. These lines used to become kernel entries of their own, so every
-// device message was followed by "SUBSYSTEM=usb" and "DEVICE=c189:1"
-// entries; systemd-journald stores them as fields of the record instead
-// (_KERNEL_SUBSYSTEM=, _KERNEL_DEVICE=).
+// newKmsgScanner returns a scanner whose tokens are whole chunks of
+// lines: everything read so far up to the last newline. One read of
+// /dev/kmsg returns one record, its dictionary lines included, so a
+// token is a record with the lines that belong to it. A line scanner
+// handed them over one at a time, and a message could only have been
+// joined to its dictionary by holding it back until the next record
+// arrived, which for the last message before a quiet spell is never.
+func newKmsgScanner(r io.Reader) *bufio.Scanner {
+	scanner := bufio.NewScanner(r)
+	scanner.Buffer(make([]byte, 64*1024), 64*1024)
+	scanner.Split(splitKmsgChunk)
+	return scanner
+}
+
+// splitKmsgChunk is the bufio.SplitFunc of newKmsgScanner.
+func splitKmsgChunk(data []byte, atEOF bool) (advance int, token []byte, err error) {
+	if i := bytes.LastIndexByte(data, '\n'); i >= 0 {
+		return i + 1, data[:i], nil
+	}
+	if atEOF && len(data) > 0 {
+		return len(data), data, nil
+	}
+	return 0, nil, nil
+}
+
+// kmsgDictFields maps the dictionary keys the kernel attaches to a
+// record to the field they are stored under. Other keys are dropped.
+var kmsgDictFields = map[string]string{
+	"SUBSYSTEM": "KERNEL_SUBSYSTEM",
+	"DEVICE":    "KERNEL_DEVICE",
+}
+
+// parseKmsgRecords turns a chunk of /dev/kmsg lines into events: one
+// per header line, with the dictionary lines under it (they start with
+// a space) as its fields. A dictionary line with no record above it,
+// or under one that did not parse, is dropped.
+func parseKmsgRecords(chunk string) []*Event {
+	var out []*Event
+	var cur *Event
+	own := false // cur.Fields is cur's own map, not a shared one
+	for len(chunk) > 0 {
+		line := chunk
+		if i := strings.IndexByte(chunk, '\n'); i >= 0 {
+			line, chunk = chunk[:i], chunk[i+1:]
+		} else {
+			chunk = ""
+		}
+		if line == "" {
+			continue
+		}
+		if line[0] != ' ' && line[0] != '\t' {
+			if cur = parseKmsgLine(line); cur != nil {
+				out = append(out, cur)
+			}
+			own = false
+			continue
+		}
+		if cur == nil {
+			continue
+		}
+		key, val, ok := strings.Cut(strings.TrimLeft(line, " \t"), "=")
+		name := kmsgDictFields[key]
+		if !ok || name == "" || len(val) > MaxFieldValueLen {
+			continue
+		}
+		if !own {
+			// parseKmsgLine's Fields are the shared map of the
+			// facility (FacilityFields): a copy takes the rest.
+			f := make(map[string]string, len(cur.Fields)+2)
+			for k, v := range cur.Fields {
+				f[k] = v
+			}
+			cur.Fields, own = f, true
+		}
+		cur.Fields[name] = val
+	}
+	return out
+}
+
+// parseKmsgLine turns the header line of a /dev/kmsg record into an
+// Event. Returns nil for a line that is not one: a dictionary line
+// (parseKmsgRecords attaches those) or one that fails to parse.
 func parseKmsgLine(line string) *Event {
 	if len(line) > 0 && (line[0] == ' ' || line[0] == '\t') {
 		return nil

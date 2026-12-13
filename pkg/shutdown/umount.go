@@ -277,12 +277,15 @@ func remountReadOnlyBounded(target string, logger *logging.Logger) {
 	select {
 	case err := <-done:
 		if err != nil {
-			logger.Debug("remount %s ro: %v", target, err)
+			// A warning, not a debug line: nothing else says the
+			// filesystem goes down writable, and its journal replay or
+			// fsck at the next boot is then the only trace.
+			logger.Warn("Remounting %s read-only failed: %v (the filesystem is left writable)", target, err)
 		} else {
 			logger.Debug("%s remounted read-only", target)
 		}
 	case <-time.After(umountTimeout):
-		logger.Error("Remounting %s read-only timed out after %v, going on without it", target, umountTimeout)
+		logger.Error("Remounting %s read-only timed out after %v, going on without it (the filesystem is left writable)", target, umountTimeout)
 	}
 }
 
@@ -359,20 +362,25 @@ func unmountOne(e mountEntry, logger *logging.Logger) {
 	// container: the remount is the superblock's, not this mount's, so a
 	// busy bind mount from the host would turn the host's file system
 	// read-only (systemd skips it there too).
+	var roErr error
 	if !isNetworkFS(e.fstype) && !inContainerFunc() {
-		if err := mountFunc("", e.target, "", unix.MS_REMOUNT|unix.MS_RDONLY, ""); err != nil {
-			// A file open for writing refuses the remount (EBUSY):
-			// say so where it is read, this one goes down writable.
-			logger.Warn("%s is in use and could not be remounted read-only (%v); detached read-write", e.target, err)
-		} else {
+		if roErr = mountFunc("", e.target, "", unix.MS_REMOUNT|unix.MS_RDONLY, ""); roErr == nil {
 			logger.Debug("Remounted busy %s read-only", e.target)
 		}
 	}
 
 	// Lazy detach, so that it does not keep its parent busy in turn.
-	if err := unmountFunc(e.target, int(unix.MNT_DETACH)); err != nil {
+	err = unmountFunc(e.target, int(unix.MNT_DETACH))
+	switch {
+	case roErr != nil && err != nil:
+		logger.Warn("Could not unmount %s, and remounting it read-only failed: %v (left mounted writable)", e.target, roErr)
+	case roErr != nil:
+		// A file open for writing refuses the remount (EBUSY): say so
+		// where it is read, this one goes down writable.
+		logger.Warn("%s is in use and could not be remounted read-only (%v); detached read-write", e.target, roErr)
+	case err != nil:
 		logger.Debug("Failed to clean up %s: %v", e.target, err)
-	} else {
+	default:
 		logger.Debug("Lazy-unmounted %s", e.target)
 	}
 }
