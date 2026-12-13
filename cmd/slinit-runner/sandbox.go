@@ -1397,25 +1397,54 @@ func parseMountTree(mountinfo, top string) []mountPoint {
 }
 
 // mountTreeOf lists, top first, the mounts at and below top that can be
-// remounted, one for each mount point.
+// remounted, one for each mount point: the one the path leads to by
+// the table, and where the path leads to none of them (all are under
+// another mount) the one on top of the others. Which mount is on top
+// is read from the parent ids, not from the order of the lines: the
+// table is in the order the mounts were made, and a mount moved onto a
+// newer one is listed before it.
 func mountTreeOf(entries []mountEntry, top string) []mountPoint {
 	order := []string{top}
-	last := map[string]mountEntry{}
+	at := map[string][]mountEntry{}
 	for _, e := range entries {
 		if !underAny(e.point, []string{top}) {
 			continue
 		}
-		if _, ok := last[e.point]; !ok && e.point != top {
+		if _, ok := at[e.point]; !ok && e.point != top {
 			order = append(order, e.point)
 		}
-		// A later line for the same path is a mount on top of the
-		// earlier one, which is the one a remount of the path reaches.
-		last[e.point] = e
+		at[e.point] = append(at[e.point], e)
 	}
+	var idx *mountIndex
 	var out []mountPoint
 	for _, p := range order {
-		if e, ok := last[p]; ok && e.fstype != "autofs" {
-			out = append(out, e.mountPoint)
+		here := at[p]
+		if len(here) == 0 {
+			continue
+		}
+		pick := here[0]
+		if len(here) > 1 {
+			if idx == nil {
+				idx = indexMounts(entries)
+			}
+			if e, ok := idx.byID[idx.atPath(p)]; ok && e.point == p {
+				pick = e
+			} else {
+				// None is where the path leads: the one no other of
+				// them is mounted on, the last listed of several.
+				under := map[int]bool{}
+				for _, e := range here {
+					under[e.parent] = true
+				}
+				for _, e := range here {
+					if !under[e.id] {
+						pick = e
+					}
+				}
+			}
+		}
+		if pick.fstype != "autofs" {
+			out = append(out, pick.mountPoint)
 		}
 	}
 	return out

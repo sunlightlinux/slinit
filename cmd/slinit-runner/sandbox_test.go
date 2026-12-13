@@ -188,3 +188,32 @@ func TestParseFdinfoMountID(t *testing.T) {
 		}
 	}
 }
+
+// Which of two mounts on one path is on top is read from the parent
+// ids. The table lists mounts in the order they were made, and a mount
+// moved onto a newer one is listed before it: "the later line is the
+// one on top" then names the mount underneath, which no path reaches.
+func TestMountTreeTopByParent(t *testing.T) {
+	const mi = `22 1 0:20 / / rw - ext4 /dev/sda1 rw
+30 50 0:30 / /srv ro - tmpfs moved-on-top rw
+31 30 0:31 / /srv/sub rw - tmpfs below-the-top rw
+50 22 0:50 / /srv rw - tmpfs newer-underneath rw
+51 50 0:51 / /srv/sub rw - tmpfs below-the-newer rw
+60 61 0:60 / /srv/deep/x rw - tmpfs moved-on-top rw
+61 30 0:61 / /srv/deep/x rw - tmpfs newer-underneath rw
+62 30 0:62 / /srv/deep rw - tmpfs cover rw
+`
+	var got []int
+	for _, m := range parseMountTree(mi, "/srv") {
+		got = append(got, m.id)
+	}
+	// /srv: 30 lies on 50. /srv/sub: the path leads to 31, on 30; 51
+	// is under 30. /srv/deep/x: both are under the cover, and 60 lies
+	// on 61.
+	if want := []int{30, 31, 60, 62}; !reflect.DeepEqual(got, want) {
+		t.Errorf("mounts of /srv: %v, want %v", got, want)
+	}
+	if got := parseMountTree(mi, "/srv/sub"); len(got) != 1 || got[0].id != 31 {
+		t.Errorf("mounts of /srv/sub: %v, want 31", got)
+	}
+}
