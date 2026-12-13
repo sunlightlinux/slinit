@@ -24,6 +24,16 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+### Fixed
+
+- **The monotonic time of journal entries could be off by a fraction
+  of a millisecond for the whole life of the process.** The base it is
+  counted from was the midpoint of two readings of the clock, taken
+  once; when the thread was taken off the CPU between the two, every
+  later entry carried half of that pause (240 microseconds on a loaded
+  machine, seen in a test). The base is now the closest of up to
+  sixteen pairs of readings.
+
 ## [4.19.0] — 2026-12-13
 
 **`NAME.service` is the service `NAME`, and a service directory stays

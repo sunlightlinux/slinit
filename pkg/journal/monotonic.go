@@ -42,10 +42,24 @@ func rawMonotonicNanos() int64 {
 // contexts) without touching the main event.go.
 func monotonicAt(t time.Time) int64 {
 	monoBase.once.Do(func() {
-		before := rawMonotonicNanos()
-		monoBase.t = time.Now()
-		after := rawMonotonicNanos()
-		monoBase.ns = before + (after-before)/2
+		// The base is right to within half the time between the two
+		// raw readings. A thread taken off the CPU between them makes
+		// that hundreds of microseconds, and every later Mts carries
+		// the error: read a few times and keep the closest pair.
+		best := int64(-1)
+		for i := 0; i < 16; i++ {
+			before := rawMonotonicNanos()
+			now := time.Now()
+			after := rawMonotonicNanos()
+			if gap := after - before; best < 0 || gap < best {
+				best = gap
+				monoBase.t = now
+				monoBase.ns = before + gap/2
+			}
+			if best < int64(2*time.Microsecond) {
+				break
+			}
+		}
 	})
 	return monoBase.ns + int64(t.Sub(monoBase.t))
 }
