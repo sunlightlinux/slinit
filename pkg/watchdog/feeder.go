@@ -213,6 +213,15 @@ func Feed() {
 	}
 }
 
+// Disarm closes the device last opened, as its Close does (the magic
+// close): for a crash path that ends in a halt, which an armed watchdog
+// would turn into a reset.
+func Disarm() {
+	if f := opened.Load(); f != nil {
+		_ = f.Close()
+	}
+}
+
 // setKernelTimeout asks the kernel to use the given timeout. The kernel
 // rounds to the nearest value its driver supports and writes the
 // effective value back through the int pointer; we accept whatever it

@@ -73,6 +73,7 @@ func isolateFromHost() {
 
 	// The hardware watchdog's feeder.
 	watchdogSuspend, watchdogResume, watchdogFeed = func() {}, func() {}, func() {}
+	watchdogDisarm = func() {}
 
 	// Mounts and swap, and the tables they are read from.
 	unmountFunc = func(string, int) error { return syscall.EPERM }
@@ -116,4 +117,5 @@ func resetCrashState() {
 	endCrashDeadline()
 	curCrashDeadline.Store(nil)
 	consoleDead.Store(false)
+	shutdownNoted.Store(0)
 }

@@ -12,6 +12,7 @@ import (
 	"github.com/sunlightlinux/slinit/internal/crashguard"
 	"github.com/sunlightlinux/slinit/pkg/bootmode"
 	"github.com/sunlightlinux/slinit/pkg/process"
+	"github.com/sunlightlinux/slinit/pkg/service"
 	"github.com/sunlightlinux/slinit/pkg/watchdog"
 	"golang.org/x/sys/unix"
 )
@@ -64,6 +65,29 @@ func GoroutineCrashed(isPID1, containerMode bool, name string, value any, stack 
 	os.Exit(111)
 }
 
+// shutdownNoted is the shutdown under way, as a service.ShutdownType.
+var shutdownNoted atomic.Int32
+
+// NoteShutdown records that a shutdown of type st has begun. A crash
+// from then on ends the way that shutdown would have: a machine being
+// powered off or halted must not come back up because slinit panicked
+// on the way down. Called when the services begin to stop, and by
+// Execute.
+func NoteShutdown(st service.ShutdownType) { shutdownNoted.Store(int32(st)) }
+
+// crashRebootCmd is how the crash path ends: the power-off or halt
+// already under way, else a reboot. Not a kexec and not a soft reboot,
+// which would be this slinit again.
+func crashRebootCmd() int {
+	switch service.ShutdownType(shutdownNoted.Load()) {
+	case service.ShutdownPoweroff:
+		return syscall.LINUX_REBOOT_CMD_POWER_OFF
+	case service.ShutdownHalt:
+		return syscall.LINUX_REBOOT_CMD_HALT
+	}
+	return syscall.LINUX_REBOOT_CMD_RESTART
+}
+
 // crashLatch is taken by the first crash. See crashed.
 var crashLatch atomic.Bool
 
@@ -106,7 +130,7 @@ func crashed(isPID1, containerMode bool, msg string) {
 	// the feeder stops and this path feeds the watchdog itself as it
 	// gets somewhere, and a deadline armed anew for each step ends in
 	// the reboot call whatever this goroutine is doing.
-	const rebootCmd = syscall.LINUX_REBOOT_CMD_RESTART
+	rebootCmd := crashRebootCmd()
 	watchdogSuspend()
 	// The monitors are still running and will see everything die in
 	// the sweep below: without this they start the `restart = yes`
@@ -136,7 +160,7 @@ func crashed(isPID1, containerMode bool, msg string) {
 		writeConsole("slinit: crash-shell exited; proceeding with emergency reboot\n")
 	}
 
-	writeConsole("slinit: PID 1 crashed — killing all processes and rebooting\n")
+	writeConsole(crashNotice(rebootCmd))
 
 	// Kill every process except ourselves (PID 1).
 	// kill(-1, SIGKILL) sends to all processes except the caller.
@@ -162,6 +186,7 @@ func crashed(isPID1, containerMode bool, msg string) {
 	// here: all it could do is make the same call.
 	watchdogFeed()
 	endCrashDeadline()
+	disarmForCrashEnd(rebootCmd)
 	err := rebootFunc(rebootCmd)
 	if err != nil {
 		writeConsole(fmt.Sprintf("slinit: reboot syscall failed: %v\n", err))
@@ -173,6 +198,17 @@ func crashed(isPID1, containerMode bool, msg string) {
 	// Absolute last resort: block forever (PID 1 must never exit).
 	// The watchdog stays unfed, and resets the machine if there is one.
 	select {}
+}
+
+// crashNotice is the line before the sweep.
+func crashNotice(cmd int) string {
+	switch cmd {
+	case syscall.LINUX_REBOOT_CMD_POWER_OFF:
+		return "slinit: PID 1 crashed during a poweroff — killing all processes and powering off\n"
+	case syscall.LINUX_REBOOT_CMD_HALT:
+		return "slinit: PID 1 crashed during a halt — killing all processes and halting\n"
+	}
+	return "slinit: PID 1 crashed — killing all processes and rebooting\n"
 }
 
 // The crash path's own bounds.
@@ -197,7 +233,18 @@ var (
 	watchdogSuspend = watchdog.SuspendFeeding
 	watchdogResume  = watchdog.ResumeFeeding
 	watchdogFeed    = watchdog.Feed
+	watchdogDisarm  = watchdog.Disarm
 )
+
+// disarmForCrashEnd disarms the hardware watchdog before a crash path
+// ends in a halt or a power-off, as a shutdown of that type does: armed,
+// it would reset the halted machine and bring it back up. Before a
+// reboot it stays armed, and resets the machine if the reboot hangs.
+func disarmForCrashEnd(cmd int) {
+	if cmd != syscall.LINUX_REBOOT_CMD_RESTART {
+		watchdogDisarm()
+	}
+}
 
 // crashStep begins a step of the crash path: the deadline is armed anew
 // and the watchdog fed.
@@ -254,6 +301,7 @@ func startCrashDeadline(cmd int) {
 				continue
 			}
 			killFunc(-1, syscall.SIGKILL)
+			disarmForCrashEnd(cmd)
 			rebootFunc(cmd)
 			rebootFunc(syscall.LINUX_REBOOT_CMD_HALT)
 			return

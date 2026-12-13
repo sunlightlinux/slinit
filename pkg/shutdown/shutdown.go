@@ -372,6 +372,7 @@ func pendingWritebackKB() (uint64, bool) {
 // This function should only be called when running as PID 1.
 // It does not return under normal circumstances.
 func Execute(shutdownType service.ShutdownType, logger *logging.Logger) {
+	NoteShutdown(shutdownType)
 	loadRebootParam(shutdownType)
 	// KillAllProcesses below will kill(-1, SIGKILL) every non-init process,
 	// including any shell that fork/exec'd us. When the session leader dies
@@ -573,6 +574,7 @@ func holdShutdownSignals() {
 // flow uses Execute instead, which stops services and unmounts before
 // the reboot syscall.
 func ExecuteForce(shutdownType service.ShutdownType, logger *logging.Logger) {
+	NoteShutdown(shutdownType)
 	loadRebootParam(shutdownType)
 	// Insurance against a session-leader SIGHUP if the caller ever ends
 	// up in a killed pgroup — cheap, harmless on PID 1.

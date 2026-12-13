@@ -2322,6 +2322,8 @@ func main() {
 		// slinit binary picks this up via --restore-from-snapshot
 		// (appended to argv inside SoftReboot below).
 		loop.OnPreShutdown = func(st service.ShutdownType) {
+			// A crash from here on ends the way this shutdown would.
+			shutdown.NoteShutdown(st)
 			// Snapshot first: the loop stops waiting for this callback
 			// after the emergency timeout, and a snapshot taken after
 			// that would record services half torn down.

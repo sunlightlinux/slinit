@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/sunlightlinux/slinit/pkg/bootmode"
+	"github.com/sunlightlinux/slinit/pkg/service"
 	"golang.org/x/sys/unix"
 )
 
@@ -493,4 +494,67 @@ func TestCrashPathPausesTheServicesAndSweepsTwice(t *testing.T) {
 	if got, want := strings.Join(events, " "), "pause=true sweep sync sweep"; got != want {
 		t.Errorf("crash path did %q, want %q", got, want)
 	}
+}
+
+// A panic late in a poweroff or a halt ended in a reboot: the crash path
+// knew one way out. A machine its operator powered off must not come
+// back up because slinit crashed on the way down; any other crash still
+// reboots.
+func TestCrashDuringShutdownEndsInThatShutdown(t *testing.T) {
+	for _, c := range []struct {
+		st   service.ShutdownType
+		want int
+	}{
+		{service.ShutdownNone, syscall.LINUX_REBOOT_CMD_RESTART},
+		{service.ShutdownReboot, syscall.LINUX_REBOOT_CMD_RESTART},
+		{service.ShutdownPoweroff, syscall.LINUX_REBOOT_CMD_POWER_OFF},
+		{service.ShutdownHalt, syscall.LINUX_REBOOT_CMD_HALT},
+		// No kexec from a crashed init, and no soft reboot into the
+		// same binary: a clean boot.
+		{service.ShutdownKexec, syscall.LINUX_REBOOT_CMD_RESTART},
+		{service.ShutdownSoftReboot, syscall.LINUX_REBOOT_CMD_RESTART},
+	} {
+		t.Run(c.st.String(), func(t *testing.T) {
+			f := fakeCrash(t)
+			origDisarm := watchdogDisarm
+			t.Cleanup(func() { NoteShutdown(service.ShutdownNone); watchdogDisarm = origDisarm })
+			var disarmed atomic.Int32
+			watchdogDisarm = func() { disarmed.Add(1) }
+			NoteShutdown(c.st)
+			go GoroutineCrashed(true, false, "a worker", "boom", nil)
+			if cmd := f.finish(t); cmd != c.want {
+				t.Errorf("crash during %v ended in reboot command %#x, want %#x", c.st, cmd, c.want)
+			}
+			// An armed watchdog resets a halted machine: it comes
+			// back up after all. Before a reboot it stays armed.
+			wantDisarm := int32(0)
+			if c.want != syscall.LINUX_REBOOT_CMD_RESTART {
+				wantDisarm = 1
+			}
+			if n := disarmed.Load(); n != wantDisarm {
+				t.Errorf("watchdog disarmed %d times before the end, want %d", n, wantDisarm)
+			}
+		})
+	}
+}
+
+// The deadline forces the same way out.
+func TestCrashDeadlineDuringPoweroffPowersOff(t *testing.T) {
+	f := fakeCrash(t)
+	shortCrashBounds(t, 50*time.Millisecond)
+	origSink := consoleSink
+	t.Cleanup(func() { consoleSink = origSink; NoteShutdown(service.ShutdownNone) })
+	entered := make(chan struct{}, 1)
+	consoleSink = func(string) { entered <- struct{}{}; select {} }
+	NoteShutdown(service.ShutdownPoweroff)
+	go GoroutineCrashed(true, false, "a worker", "boom", nil)
+	select {
+	case cmd := <-f.rebooted:
+		if cmd != syscall.LINUX_REBOOT_CMD_POWER_OFF {
+			t.Errorf("forced with reboot command %#x, want POWER_OFF", cmd)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the deadline did not fire")
+	}
+	<-entered
 }

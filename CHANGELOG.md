@@ -782,6 +782,15 @@ in full under Security or Fixed):
   feeding the device itself at each step, so that a hang the deadline
   cannot end is ended by the hardware. With `slinit.crash-shell` the
   deadline is suspended and the watchdog fed while the shell runs.
+- **A crash of slinit during a poweroff or a halt rebooted the
+  machine.** The crash path always ended in a reboot, also when the
+  panic came while the services of a `poweroff` or `halt` were being
+  stopped: the machine the operator had turned off came back up. It
+  now ends in the power-off or halt already under way (with the
+  hardware watchdog disarmed first, as that shutdown does), and in a
+  reboot otherwise. Nor are `restart = yes` services started again
+  behind the crash path's back while it syncs: the service set is
+  paused on entry and everything is killed once more before the end.
 - **A soft reboot, or a failed boot, could hang PID 1 for ever in
   `sync`.** Both called sync(2) with no bound: with a file system
   whose server is gone the call never returns, and the machine
