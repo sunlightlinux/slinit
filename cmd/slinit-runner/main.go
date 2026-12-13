@@ -465,7 +465,7 @@ func run() error {
 	// Without --chdir the service keeps the working directory slinit had,
 	// and that was entered before the mounts above: see reenterWorkingDir.
 	if *chdirDir == "" && *chrootDir == "" &&
-		(spec.active() || *pkTun || *pCG || *pkLog || *pkMod || *pHost) {
+		(spec.active() || *pkTun || *pCG || *pkLog || *pkMod || *pHost || *privatePIDs) {
 		if err := reenterWorkingDir(); err != nil {
 			return err
 		}
