@@ -1,11 +1,13 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"runtime"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"golang.org/x/sys/unix"
@@ -833,6 +835,171 @@ echo "STARTED proc=$p secret=$s data=$w"`
 		out, err := runRunnerNS(t, append(tc.args, "--", sh, "-c", probe, "sh", base)...)
 		if err != nil || !strings.Contains(out, "STARTED "+tc.want) {
 			t.Errorf("%s (%v): %v, want it started with %s\n%s", tc.name, tc.args, err, tc.want, out)
+		}
+	}
+}
+
+// mountByID returns the mount point and per-mount options the table
+// lists for a mount id now.
+func mountByID(t *testing.T, id int) (point, opts string) {
+	t.Helper()
+	data, err := os.ReadFile("/proc/self/mountinfo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		if f := strings.Fields(line); len(f) > 5 && f[0] == strconv.Itoa(id) {
+			return unescapeMountinfo(f[4]), f[5]
+		}
+	}
+	t.Fatalf("mount %d is gone", id)
+	return "", ""
+}
+
+func hasOpt(opts, o string) bool { return strings.Contains(","+opts+",", ","+o+",") }
+
+// A user who owns a directory above a mount point can swap that
+// directory for another while the service starts (renameat2 with
+// RENAME_EXCHANGE). The remounts went by the path the mount table
+// gave, did not find the mount there, took it for covered and skipped
+// it: the service started, and the submount stayed writable under
+// protect-system = strict and read-only-paths, executable under
+// no-exec-paths. Every remount of the tree must now either leave the
+// submount as asked or fail.
+func TestRemountTreeWhileADirectoryIsSwapped(t *testing.T) {
+	if !inMountNS(t, `mount -t tmpfs tmpfs "$BASE"
+mkdir -p "$BASE/top/u/a/vol" "$BASE/top/u/b/vol"
+mount --bind "$BASE/top" "$BASE/top"
+mount -t tmpfs vol "$BASE/top/u/a/vol"`, false) {
+		return
+	}
+	base := os.Getenv("BASE")
+	top, a, b := base+"/top", base+"/top/u/a", base+"/top/u/b"
+	fd, err := unix.Open(a+"/vol", unix.O_PATH, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	vol, err := mountIDOf(fd)
+	unix.Close(fd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := unix.Renameat2(unix.AT_FDCWD, a, unix.AT_FDCWD, b, unix.RENAME_EXCHANGE); err != nil {
+		t.Skipf("renameat2(RENAME_EXCHANGE): %v", err)
+	}
+	var stop atomic.Bool
+	flipped := make(chan struct{})
+	go func() {
+		defer close(flipped)
+		for !stop.Load() {
+			unix.Renameat2(unix.AT_FDCWD, a, unix.AT_FDCWD, b, unix.RENAME_EXCHANGE)
+		}
+	}()
+	// The submount is put back by its id, wherever its path is.
+	reset := func(flags uintptr) {
+		for range 1000 {
+			p, _ := mountByID(t, vol)
+			fd, err := unix.Open(p, unix.O_PATH|unix.O_NOFOLLOW, 0)
+			if err != nil {
+				continue
+			}
+			id, _ := mountIDOf(fd)
+			if id == vol && mountFD(-1, "", fd, "", unix.MS_REMOUNT|unix.MS_BIND|flags, "") == nil {
+				unix.Close(fd)
+				return
+			}
+			unix.Close(fd)
+		}
+		t.Fatal("cannot put the submount back")
+	}
+	const starts = 300
+	for _, tc := range []struct {
+		name  string
+		apply func() error
+		opt   string
+	}{
+		{"read-only", func() error { return remountTreeRO(top, nil) }, "ro"},
+		{"no-exec", func() error { return remountTreeExec(top, false, nil) }, "noexec"},
+	} {
+		protected, refused, open := 0, 0, 0
+		for range starts {
+			err := tc.apply()
+			_, opts := mountByID(t, vol)
+			switch {
+			case err != nil:
+				refused++
+			case hasOpt(opts, tc.opt):
+				protected++
+			default:
+				open++
+			}
+			reset(unix.MS_RELATIME)
+			// The top goes back too, for the next round.
+			if err := mountOn("", top, "", unix.MS_REMOUNT|unix.MS_BIND|unix.MS_RELATIME, ""); err != nil {
+				t.Fatal(err)
+			}
+		}
+		t.Logf("%s: %d starts, %d protected, %d refused", tc.name, starts, protected, refused)
+		if open > 0 {
+			t.Errorf("%s: %d of %d remounts returned no error and left the submount without %s", tc.name, open, starts, tc.opt)
+		}
+		if protected == 0 {
+			t.Errorf("%s: no remount got through in %d tries", tc.name, starts)
+		}
+	}
+	stop.Store(true)
+	<-flipped
+
+	// Without the swapping every one goes through, and a submount that
+	// a later mount covers is skipped without failing the start.
+	for range 20 {
+		if err := remountTreeRO(top, nil); err != nil {
+			t.Fatalf("with nothing moving: %v", err)
+		}
+		if _, opts := mountByID(t, vol); !hasOpt(opts, "ro") {
+			t.Fatalf("with nothing moving: the submount is %s", opts)
+		}
+		reset(unix.MS_RELATIME)
+	}
+	if err := unix.Mount("cover", top+"/u", "tmpfs", 0, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := remountTreeRO(top, nil); err != nil {
+		t.Errorf("with the submount covered: %v", err)
+	}
+	if _, opts := mountByID(t, vol); hasOpt(opts, "ro") {
+		t.Errorf("a covered submount was remounted (%s): through what path?", opts)
+	}
+}
+
+// A remount the kernel refuses fails the start, for the top of a tree
+// and for a mount below it: it is not one of the mounts nobody reaches.
+func TestRemountFailureFailsTheStart(t *testing.T) {
+	if !inMountNS(t, `mount -t tmpfs tmpfs "$BASE"
+mkdir -p "$BASE/top/sub"
+mount --bind "$BASE/top" "$BASE/top"
+mount -t tmpfs sub "$BASE/top/sub"`, false) {
+		return
+	}
+	top := os.Getenv("BASE") + "/top"
+	defer func() { mountSyscall = unix.Mount }()
+	for _, failAt := range []int{1, 2} {
+		for name, apply := range map[string]func() error{
+			"read-only":  func() error { return remountTreeRO(top, nil) },
+			"no-exec":    func() error { return remountTreeExec(top, false, nil) },
+			"read-write": func() error { return remountTreeRW(top, top, nil) },
+		} {
+			madeRO[top+"/sub"] = true // so that the writable pass reaches it
+			calls := 0
+			mountSyscall = func(source, target, fstype string, flags uintptr, data string) error {
+				if calls++; calls == failAt {
+					return unix.EPERM
+				}
+				return unix.Mount(source, target, fstype, flags, data)
+			}
+			if err := apply(); !errors.Is(err, unix.EPERM) {
+				t.Errorf("%s, remount %d refused by the kernel: %v; want the error", name, failAt, err)
+			}
 		}
 	}
 }

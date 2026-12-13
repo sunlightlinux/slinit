@@ -333,6 +333,29 @@ in full under Security or Fixed):
   bind's source goes through the same rule. See Changed for the links
   that are no longer followed, and slinit-service(5), FILESYSTEM
   SANDBOX.
+- **A mount below a read-only or no-exec tree could be left writable
+  by renaming a directory above it during the start.** `protect-system`,
+  `protect-home = read-only`, `read-only-paths`, `read-write-paths`,
+  `no-exec-paths` and `exec-paths` remount every mount below the path
+  they name, and found those mounts by the paths the mount table lists.
+  A user who owns a directory above such a mount point (a volume
+  mounted at `/srv/data/u/a/vol`, with `/srv/data/u` the user's) could
+  swap that directory for another while the service started
+  (`renameat2` with `RENAME_EXCHANGE`, in a loop): the runner did not
+  find the mount at its path, took it for one a later mount covers, and
+  skipped it. The service started, reported no error, and wrote to the
+  volume under `protect-system = strict`, or executed a file from it
+  under `no-exec-paths` (227 of 500 starts in the probe; none without
+  the renaming). Every release that has these settings is affected.
+  The runner now remounts a mount only through a descriptor that lies
+  on that very mount (the mount id of the descriptor against the
+  table's), reads the table again afterwards, and tries again what is
+  neither as asked nor provably out of reach: under another mount, by
+  the table and by where the path really leads, with the table
+  unchanged meanwhile. After four attempts the start fails, naming the
+  mount. A start under such renaming is therefore protected or
+  refused, never open; a remount the kernel refuses fails the start as
+  before.
 - **`inaccessible-paths = /` is refused; it hid nothing.** The empty
   mode-0000 tmpfs was stacked on the root directory, where every
   absolute path passes under it: the service saw the whole tree as
