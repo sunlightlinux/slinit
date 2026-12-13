@@ -1639,7 +1639,12 @@ before exec'ing the service. The host filesystem is untouched.
 :   Mount a fresh *tmpfs* at *path*; *options* (comma-separated) is
     forwarded to **mount**(2) verbatim, e.g. *size=64m,mode=0700*.
     Repeatable with `+=`. Equivalent to systemd's
-    **TemporaryFileSystem=**.
+    **TemporaryFileSystem=**. The tmpfs is owned by root with mode
+    0755 unless *options* says otherwise, as systemd's is (until
+    4.0.6 it had the kernel's default, 1777, writable by
+    every user): for a service with a **run-as** user that is to write
+    it, add *uid=NUMBER,gid=NUMBER,mode=0700* (tmpfs takes numeric ids),
+    or *mode=1777* for the old behaviour.
 
 ## SECCOMP FILTER (Linux)
 

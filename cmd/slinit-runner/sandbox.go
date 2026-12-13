@@ -249,7 +249,10 @@ func mountTmpfsEntry(entry string) error {
 	if err := os.MkdirAll(path, 0o755); err != nil && !os.IsExist(err) {
 		return fmt.Errorf("tmpfs mkdir %s: %w", path, err)
 	}
-	flags, data := tmpfsOptions(opts)
+	// mode=0755 unless the entry says otherwise, as systemd prepends it
+	// (namespace.c, append_tmpfs_mounts): the kernel's default is 1777,
+	// which made any path named here writable by every user.
+	flags, data := tmpfsOptions("mode=0755," + opts)
 	if err := unix.Mount("tmpfs", path, "tmpfs", flags, data); err != nil {
 		return fmt.Errorf("tmpfs mount %s: %w", path, err)
 	}
