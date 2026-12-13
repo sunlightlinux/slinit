@@ -468,3 +468,43 @@ func TestStartOnAnOrphansDirectoryIsNotRefused(t *testing.T) {
 	}
 	stopAndSettle(t, set, x)
 }
+
+// A walk counts a hard link met in a directory that is the new UID's
+// already only when nothing runs under that UID. The start says so:
+// a UID that came back from a hold whose cgroup still has processes is
+// not such a UID.
+func TestStartTellsWhenItsUIDHasProcessesLeft(t *testing.T) {
+	if !inRootUserNS(t) {
+		return
+	}
+	busy := func(svc *InternalService) bool {
+		set := svc.Record().services
+		set.queueMu.Lock()
+		defer set.queueMu.Unlock()
+		if err := svc.Record().allocateDynamicUID(); err != nil {
+			t.Fatal(err)
+		}
+		var p process.ExecParams
+		svc.Record().ApplyProcessAttrs(&p)
+		return p.DynamicUIDBusy
+	}
+	cg, populated := fakeCgroup(t)
+	populated(true)
+	set, _ := newTestSet()
+	dyn := dynInternal(set, "dyn", cg, stateDir(t))
+	set.StartService(dyn)
+	if busy(dyn) {
+		t.Error("a first start is told its UID has processes left")
+	}
+	set.StopService(dyn)
+	set.StartService(dyn)
+	if !busy(dyn) {
+		t.Error("a start that got its UID back with processes left in the cgroup is not told so")
+	}
+	set.StopService(dyn)
+	populated(false)
+	set.StartService(dyn)
+	if busy(dyn) {
+		t.Error("a start after the cgroup emptied is told its UID has processes left")
+	}
+}

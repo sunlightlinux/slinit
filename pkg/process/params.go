@@ -467,6 +467,12 @@ type ExecParams struct {
 	// what a pool UID owns in it (reownStaticServiceDir). Zero: the
 	// range is not known and no directory is looked into.
 	DynamicUIDMin, DynamicUIDMax uint32
+	// DynamicUIDBusy says, with DynamicUser, that processes may still
+	// run under the UID: it came back to its service from a hold whose
+	// cgroup still has some. A re-own then counts a hard link only in
+	// a directory that is root's, not in one the UID owns already,
+	// where such a process can move it (reownWalk.linksCountIn).
+	DynamicUIDBusy bool
 	// OtherServiceDirs, when set, lists the directories that other
 	// services hold: others all of them, held those among them that a
 	// stopped service holds through the dynamic UID the pool keeps for

@@ -812,6 +812,10 @@ type ServiceRecord struct {
 	// after a reload changed serviceDirs. Carried in the pool with a
 	// reserved UID.
 	dynamicDirs []process.ServiceDir
+	// dynamicUIDBusy: the UID came back to this service with processes
+	// still in its cgroup, which run under it
+	// (ExecParams.DynamicUIDBusy).
+	dynamicUIDBusy bool
 	// dirIDs is what each service directory was (device and inode)
 	// when this start opened it (noteServiceDirID): what the re-own of
 	// another service's directory must leave alone while this one is
@@ -1150,8 +1154,16 @@ func (sr *ServiceRecord) allocateDynamicUID() error {
 	}
 	sr.dynamicUID = uid
 	sr.dynamicDirs = nil
+	sr.dynamicUIDBusy = false
 	if wasReserved && reserved == uid {
 		sr.dynamicDirs = dirs
+		// The UID was kept for this service, for its cgroup or for a
+		// directory: what an earlier run left in the cgroup still
+		// runs under it. One read, and only on this path; a cgroup
+		// that cannot be read counts as populated.
+		if cg := sr.OwnCgroupPath(); cg != "" {
+			sr.dynamicUIDBusy, _ = cgroupProcesses(cg)
+		}
 	}
 	return nil
 }
@@ -3965,6 +3977,7 @@ func (sr *ServiceRecord) ApplyProcessAttrs(params *process.ExecParams) {
 	}
 	if params.DynamicUser {
 		params.DynamicUIDMin, params.DynamicUIDMax = sr.services.UIDPool().Range()
+		params.DynamicUIDBusy = sr.dynamicUIDBusy
 		params.ServiceDirGiven = sr.noteDynamicDir
 		params.ServiceDirRefused = sr.noteServiceDirRefused
 	}
