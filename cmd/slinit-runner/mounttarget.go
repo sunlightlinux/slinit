@@ -155,28 +155,67 @@ func fdPath(fd int) (string, error) {
 // /proc by now. The working directory is put back before it returns.
 // The runner is one locked thread (main.go), so nothing else sees the
 // detour.
+//
+// Putting it back can fail: fchdir(2) asks for search permission, and
+// root does not have it in a directory of a user's FUSE mount, nor,
+// in a user namespace, in a mode-0700 directory of a user who is not
+// mapped. (A directory the sandbox has just mounted over is not that
+// case: the descriptor still enters it, and reenterWorkingDir deals
+// with it afterwards, by path.) The working directory is then "/",
+// which is where reenterWorkingDir puts a service whose directory
+// cannot be entered, and lostWorkingDir keeps the error: a relative
+// --chdir is not resolved against "/" in its place
+// (enterServiceDir). When not even "/" can be entered, or the
+// working directory cannot be held to begin with, the call fails,
+// and with it the start: the service is not left in /proc/self/fd.
 func inProcFD(f func() error) error {
 	h, err := procSelf()
 	if err != nil {
 		return err
 	}
-	back, berr := unix.Open(".", unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
-	if err := unix.Fchdir(h.fd); err != nil {
-		if berr == nil {
-			unix.Close(back)
-		}
+	back, err := unix.Open(".", unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return fmt.Errorf("hold the working directory: %v", err)
+	}
+	defer unix.Close(back)
+	if err := fchdir(h.fd); err != nil {
 		return fmt.Errorf("enter /proc/self/fd: %w", err)
 	}
 	err = f()
-	// A working directory that could not be opened is one that cannot
-	// be entered again either; reenterWorkingDir settles on "/" for it.
-	if berr != nil || unix.Fchdir(back) != nil {
-		_ = unix.Chdir("/")
-	}
-	if berr == nil {
-		unix.Close(back)
+	if rerr := fchdir(back); rerr != nil {
+		if cerr := chdirRoot(); cerr != nil {
+			return fmt.Errorf("the working directory cannot be entered again (%v), nor / (%v)", rerr, cerr)
+		}
+		if lostWorkingDir == nil {
+			lostWorkingDir = rerr
+		}
 	}
 	return err
+}
+
+// lostWorkingDir is why the working directory the runner was started
+// in is no longer its working directory (inProcFD), nil when it is.
+var lostWorkingDir error
+
+// fchdir and chdirRoot are fchdir(2) and chdir("/"); tests make them
+// fail.
+var (
+	fchdir    = unix.Fchdir
+	chdirRoot = func() error { return unix.Chdir("/") }
+)
+
+// enterServiceDir enters the service's working directory (--chdir). A
+// relative one is relative to the directory the runner was started
+// in, and fails when that one was lost on the way.
+func enterServiceDir(dir string) error {
+	if !strings.HasPrefix(dir, "/") && lostWorkingDir != nil {
+		return fmt.Errorf("chdir %s: the working directory it is relative to could not be entered again after a mount: %v",
+			dir, lostWorkingDir)
+	}
+	if err := unix.Chdir(dir); err != nil {
+		return fmt.Errorf("chdir %s: %w", dir, err)
+	}
+	return nil
 }
 
 // mountSyscall is mount(2); tests count and fail its calls.

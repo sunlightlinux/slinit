@@ -1,7 +1,10 @@
 package main
 
 import (
+	"errors"
+	"os"
 	"reflect"
+	"strings"
 	"testing"
 
 	"golang.org/x/sys/unix"
@@ -215,5 +218,92 @@ func TestMountTreeTopByParent(t *testing.T) {
 	}
 	if got := parseMountTree(mi, "/srv/sub"); len(got) != 1 || got[0].id != 31 {
 		t.Errorf("mounts of /srv/sub: %v, want 31", got)
+	}
+}
+
+// mount(2) is given a descriptor by a detour through /proc/self/fd as
+// the working directory. When the directory the runner came from
+// cannot be entered again (root has no search permission in a user's
+// FUSE mount), the detour must not end anywhere unsaid: it ended in
+// "/" without a word, where a relative --chdir was then resolved, and
+// in /proc/self/fd when "/" could not be entered either.
+func TestInProcFDWorkingDirNotRestored(t *testing.T) {
+	if _, err := procSelf(); err != nil {
+		t.Skipf("no /proc: %v", err)
+	}
+	orig, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := t.TempDir()
+	if err := os.Mkdir(start+"/sub", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	restore := func() {
+		fchdir, chdirRoot, lostWorkingDir = unix.Fchdir, func() error { return unix.Chdir("/") }, nil
+		if err := os.Chdir(orig); err != nil {
+			t.Fatal(err)
+		}
+	}
+	defer restore()
+	// failBack makes the way back fail: the second fchdir of a detour.
+	failBack := func() {
+		calls := 0
+		fchdir = func(fd int) error {
+			if calls++; calls%2 == 0 {
+				return unix.EACCES
+			}
+			return unix.Fchdir(fd)
+		}
+	}
+	ran := false
+	detour := func() error { return inProcFD(func() error { ran = true; return nil }) }
+
+	// The ordinary detour comes back.
+	if err := os.Chdir(start); err != nil {
+		t.Fatal(err)
+	}
+	if err := detour(); err != nil || !ran || lostWorkingDir != nil {
+		t.Fatalf("detour: err %v, ran %v, lost %v", err, ran, lostWorkingDir)
+	}
+	if wd, _ := os.Getwd(); wd != start {
+		t.Fatalf("working directory %s after the detour, want %s", wd, start)
+	}
+	if err := enterServiceDir("sub"); err != nil {
+		t.Fatalf("relative --chdir: %v", err)
+	}
+
+	// No way back: "/", and said so.
+	if err := os.Chdir(start); err != nil {
+		t.Fatal(err)
+	}
+	failBack()
+	if err := detour(); err != nil {
+		t.Fatalf("detour without a way back: %v", err)
+	}
+	if wd, _ := os.Getwd(); wd != "/" {
+		t.Errorf("working directory %s, want /", wd)
+	}
+	if lostWorkingDir == nil {
+		t.Fatal("the lost working directory was not recorded")
+	}
+	if err := enterServiceDir("sub"); err == nil || !strings.Contains(err.Error(), "relative to") {
+		t.Errorf("relative --chdir after the working directory was lost: %v", err)
+	}
+	if wd, _ := os.Getwd(); wd != "/" {
+		t.Errorf("the relative --chdir was resolved, against /: now in %s", wd)
+	}
+	if err := enterServiceDir(start + "/sub"); err != nil {
+		t.Errorf("absolute --chdir: %v", err)
+	}
+
+	// Nor "/": the call fails, and what it wraps is no errno a caller
+	// could take for a missing path.
+	restore()
+	failBack()
+	chdirRoot = func() error { return unix.ENOENT }
+	err = detour()
+	if err == nil || errors.Is(err, unix.ENOENT) || errors.Is(err, unix.EACCES) {
+		t.Errorf("detour that ends in /proc/self/fd: err %v", err)
 	}
 }
