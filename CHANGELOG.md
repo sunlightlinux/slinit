@@ -27,25 +27,62 @@ verified with `git tag -v`.
 ### Changed
 
 - **`NAME.service` is the service `NAME`: one record, one name in
-  every list.** Compat, for a system that used the suffix name:
+  every list.** Compat, for a system that used the suffix name, the
+  change most likely to stop a service first:
+  - A link `NAME.service -> /dev/null` in a service directory did
+    nothing for the service `NAME`; it now masks it. A service that ran
+    is refused at its next start, or at the next boot. List such links
+    before the upgrade, over the directories slinit loads from:
+    `find /etc/slinit.d /run/slinit.d /usr/local/lib/slinit.d
+    /lib/slinit.d -maxdepth 1 -name '*.service' -lname /dev/null`
+    (`~/.config/slinit.d` for a user instance). Remove a link that was
+    not meant to keep `NAME` off, with `rm` before the upgrade or
+    `slinitctl unmask NAME` after it. A link whose name is also a real
+    description in another directory is the mask of that service, as it
+    was, and does not mask `NAME`.
   - A service started, enabled or named in a `waits-for:` as
-    `NAME.service` appears as `NAME` in `slinitctl list`, the log and
-    its cgroup path (`.../NAME`, no longer `.../NAME.service`); scripts
-    that match the
-    suffix name in that output need the bare name. Commands accept
-    both.
+    `NAME.service` appears as `NAME` in `slinitctl list`, `show`
+    (`Id=`, `Names=`), the log and its cgroup path (`.../NAME`, no
+    longer `.../NAME.service`). Scripts that match the suffix name in
+    that output need the bare name. Commands accept both.
+  - The service itself sees the bare name where it was started as
+    `NAME.service`: `SLINIT_SERVICENAME`, the unit of its journal
+    entries, its credentials directory (`/run/credentials/NAME`), its
+    `NOTIFY_SOCKET` path and the name of its vtty socket lose the
+    suffix. `slinit-journalctl -u NAME` also shows the entries an
+    earlier release recorded under `NAME.service`.
   - Where a native description `NAME` and a systemd unit `NAME.service`
     both exist, `NAME.service` used to load the unit; it now loads the
     native description, as `NAME` always did. A `boot.d/NAME.service`
     link on such a system starts the native service after the upgrade.
     Remove the native description if the unit is the one wanted.
-  - `slinitctl mask NAME.service` used to mask only that name, and
-    `NAME` still started. A link `NAME.service -> /dev/null` in a
-    service directory now masks the service under both names: a service
-    that kept running because only its suffix name was masked is
-    refused at its next start. `slinitctl unmask NAME` removes it.
-  - A native description file really called `NAME.service`, or an
-    init.d script of that name, is unchanged: it is its own service.
+  - `slinitctl mask NAME.service` writes the link `NAME`; it wrote
+    `NAME.service`, which masked only that name while `NAME` still
+    started. `slinitctl unmask` removes the mask under either name.
+  - A mask `NAME` now also refuses `slinitctl start NAME.service` for a
+    systemd unit. Before, the unit started under the suffix name.
+  - `slinitctl enable NAME.service` writes the link `boot.d/NAME ->
+    ../NAME`; it wrote `boot.d/NAME.service`. Offline (`-o`), where it
+    answered *not found* for a native service, it enables `NAME`.
+    `disable` removes the link under either name.
+  - `slinitctl is-enabled NAME` for a unit enabled by an earlier
+    release, through a link `boot.d/NAME.service`, prints `enabled` and
+    exits 0; it printed `disabled` and exited 1.
+  - `slinitctl is-enabled NAME` for a name that exists only as a mask
+    link `NAME.service` prints `masked` and exits 1; it said *not found*
+    and exited 4.
+  - A native `depends-on:`, `waits-for:` or `after:` that names
+    `NAME.service` for a native service `NAME` loads, and means `NAME`.
+    It was a load error (*not found*).
+  - `slinitctl add-dep SVC waits-for NAME.service` records the
+    dependency on `NAME`, and `rm-dep` takes either name.
+  - A soft reboot from an earlier release that ran both `NAME` and
+    `NAME.service` restores the one service from the entry `NAME`; the
+    entry `NAME.service` is left out.
+  - Unchanged: a native description file really called `NAME.service`,
+    or an init.d script of that name, is its own service, with its own
+    mask and enable link. An instance of a native template keeps its
+    argument: `tp@x.service` is `tp` with the argument `x.service`.
 
 ### Fixed
 
@@ -61,11 +98,15 @@ verified with `git tag -v`.
   whose file is really called `NAME.service` keeps its name. The
   argument of a native template is its own (`tp@x.service` is still
   `tp` with the argument `x.service`), a second suffix is not taken
-  off, and `slinitctl status` prints the service's own name. `mask`, `unmask`, `is-enabled` and offline `enable`/
-  `disable` take the name the same way, and a mask, an enable link or a
-  pin made under `NAME.service` counts for the service `NAME` and is
-  removed by `unmask`, `disable` and `unpin` under either name. See
-  Changed for what an installed system notices.
+  off, and `slinitctl status` prints the service's own name. `mask`,
+  `unmask`, `is-enabled` and offline `enable`/`disable` take the name
+  the same way, and a mask, an enable link or a pin made under
+  `NAME.service` counts for the service `NAME` and is removed by
+  `unmask`, `disable` and `unpin` under either name. The last run of a
+  `cron-persistent` or `start-on-calendar-persistent` service recorded
+  under `NAME.service` is read for `NAME`, so the run missed across the
+  upgrade is still caught up. See Changed for what an installed system
+  notices.
 - **`slinitctl show` printed a `FragmentPath=` that named no file** for
   a service read from a systemd unit (`/usr/lib/systemd/system/sshd`,
   where the file is `sshd.service`) and for an instance of a template

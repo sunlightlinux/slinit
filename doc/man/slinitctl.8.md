@@ -778,7 +778,11 @@ signal-process-only** is signalled in its main process alone, and so is
     and **disable** with **-o** - take the name the same way. A mask,
     an enable link or a pin made under *NAME*.service by an earlier
     release is honoured for the service *NAME*, and **unmask**,
-    **disable** and **unpin** remove it under either name.
+    **disable** and **unpin** remove it under either name. So a link
+    *NAME*.service to /dev/null in a service directory, which did
+    nothing for *NAME* before 4.19.0, masks it. Where *NAME* and
+    *NAME*.service are two services, each has its own mask, enable link
+    and pin. (Since 4.19.0.)
 
 **is-failed** *service*
 :   Exit 0 iff *service* failed: its last start failed, or it is
