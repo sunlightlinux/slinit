@@ -1677,12 +1677,27 @@ second time. Three rules decide what a path may go through:
     A FUSE file system root mounted, and virtiofs, are treated as any
     other.
 
-In a user namespace (an unprivileged container) the host's root, who
-owns */*, */var*, */proc* and */dev* there, is shown as the overflow
-uid (65534). Its directories count as root's for rule 2, and so do its
-links in such a directory when group and others cannot write it; a
-directory or a link of a user *nobody* the namespace itself maps does
-not.
+In a user namespace (an unprivileged container) the files of the
+host's root, who owns */*, */var*, */proc* and */dev* there, are shown
+as owned by the overflow uid (65534), as are those of every other
+owner outside the namespace's id map: a subordinate uid, the host's
+*nobody*, the owner of a volume bound into the container. The runner
+cannot tell these apart; it can tell them from a user *nobody* the
+namespace itself maps, who is a user like any other. For rule 2 a
+directory of an owner outside the map counts as root's when every
+directory from */* down to it is root's or such an owner's and none of
+them is writable by group or others; a link of that owner is then
+followed in it when group and others cannot write the directory
+itself, sticky or not. So the system's own links work in a container
+(*/bin*, */var/run*, */proc/self*), a volume of an outside user
+mounted below a directory that a user of the namespace owns does not
+qualify, and neither does anything below a sticky */tmp* of the
+host's.
+
+A link directly in a directory that a group can write is refused even
+when root owns both and the directory is setgid, as */usr/local* is on
+systems that give it to a *staff* group (mode 2775): the members of
+the group can replace the link.
 
 All paths are checked before anything is created or mounted, so a
 start refused for a link leaves nothing behind. A destination that is
@@ -1699,7 +1714,10 @@ the service's user can write where you can.
 The settings of this section need */proc* mounted where the service
 starts (the mounts are made through */proc/self/fd*, and the mount
 table is read from */proc/self/mountinfo*). Without it the start fails
-(since 4.0.7); no setting is skipped.
+(since 4.0.7); no setting is skipped. The service's own settings may
+hide */proc* (**inaccessible-paths** = */proc*, a
+**temporary-filesystem** or a bind on it): the runner keeps what it
+needs open from before, and the order of the entries does not matter.
 
 **private-tmp**=*yes*|*no*
 :   Replace */tmp* and */var/tmp* with a fresh per-service *tmpfs*. The

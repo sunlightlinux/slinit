@@ -770,6 +770,26 @@ mount -t tmpfs vol "$BASE/top/u/a/vol"`, false) {
 	if _, opts := mountByID(t, vol); hasOpt(opts, "ro") {
 		t.Errorf("a covered submount was remounted (%s): through what path?", opts)
 	}
+	// The same with the submount's path present in what covers it: the
+	// path leads to a directory of the cover, which is not the mount
+	// listed and is not remounted in its place.
+	if err := unix.Unmount(top+"/u", unix.MNT_DETACH); err != nil {
+		t.Fatal(err)
+	}
+	if err := unix.Mount("cover", top+"/u", "tmpfs", 0, ""); err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range []string{"/u/a/vol", "/u/b/vol"} {
+		if err := os.MkdirAll(top+d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := remountTreeRO(top, nil); err != nil {
+		t.Errorf("with the submount covered and its path there in the cover: %v", err)
+	}
+	if _, opts := mountByID(t, vol); hasOpt(opts, "ro") {
+		t.Errorf("a covered submount was remounted (%s)", opts)
+	}
 }
 
 // A remount the kernel refuses fails the start, for the top of a tree

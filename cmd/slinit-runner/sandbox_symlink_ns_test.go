@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -787,5 +788,150 @@ func TestHostRootsLinksInUserNamespace(t *testing.T) {
 	}
 	if got, err := resolvePath(d+"/rootslink", false); err == nil || !errors.Is(err, errLinkRefused) {
 		t.Errorf("root's link in the directory of uid %d: %q, %v; want it refused", ov, got, err)
+	}
+}
+
+// The rule for a link, case by case. "host" is a directory whose owner
+// is outside the user namespace's map, with the same above it.
+func TestLinkRule(t *testing.T) {
+	const user, nobody = 1000, 65534
+	for _, c := range []struct {
+		what            string
+		link, dir, mode uint32
+		host, noLinks   bool
+		followed        bool
+	}{
+		{"root's link in root's directory", 0, 0, 0o755, false, false, true},
+		{"root's link in sticky tmp", 0, 0, 0o1777, false, false, true},
+		{"a user's link in sticky tmp", user, 0, 0o1777, false, false, false},
+		{"a user's link in root's directory", user, 0, 0o755, false, false, false},
+		{"root's link in a user's directory", 0, user, 0o755, false, false, false},
+		{"a user's link in their own directory", user, user, 0o700, false, false, false},
+		{"root's link in a world-writable directory", 0, 0, 0o777, false, false, false},
+		{"root's link in a group-writable directory", 0, 0, 0o775, false, false, false},
+		{"root's link in a setgid group-writable directory (/usr/local, root:staff 2775)", 0, 0, 0o2775, false, false, false},
+		{"root's link on a user's FUSE", 0, 0, 0o755, false, true, false},
+		{"the host's link in the host's directory", nobody, nobody, 0o755, true, false, true},
+		{"the host's link in the host's read-only directory", nobody, nobody, 0o555, true, false, true},
+		{"nobody's link in the host's sticky tmp", nobody, nobody, 0o1777, true, false, false},
+		{"nobody's link in the host's group-writable directory", nobody, nobody, 0o775, true, false, false},
+		{"root's link in the host's directory", 0, nobody, 0o755, true, false, true},
+		{"root's link in the host's sticky tmp", 0, nobody, 0o1777, true, false, true},
+		{"a user's link in the host's directory", user, nobody, 0o755, true, false, false},
+		{"nobody's link in nobody's directory, nobody being mapped", nobody, nobody, 0o755, false, false, false},
+		{"root's link in a mapped nobody's directory", 0, nobody, 0o755, false, false, false},
+		{"the host's link on a user's FUSE", nobody, nobody, 0o755, true, true, false},
+	} {
+		err := linkRule(c.link, c.dir, c.mode, c.host, c.noLinks)
+		if (err == nil) != c.followed {
+			t.Errorf("%s: %v; followed should be %v", c.what, err, c.followed)
+		}
+		if err != nil && !errors.Is(err, errLinkRefused) {
+			t.Errorf("%s: %v is not errLinkRefused", c.what, err)
+		}
+	}
+}
+
+// An owner outside the namespace's map is recognized by what
+// CAP_FOWNER does not reach. Without that capability nothing is
+// recognized: EPERM would then be the answer for a mapped owner too.
+// And the outside owner counts only where the way down from "/" is
+// the host's or root's: the same directory bound below a directory of
+// a user's does not.
+func TestOutsideOwner(t *testing.T) {
+	base, inside := inTwoUserNS(t)
+	if !inside {
+		return
+	}
+	open := func(p string) int {
+		fd, err := unix.Open(p, unix.O_PATH|unix.O_DIRECTORY, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return fd
+	}
+	ov := overflowUID()
+	var st unix.Stat_t
+	if err := unix.Stat("/", &st); err != nil || st.Uid != ov {
+		t.Skipf("/ is not shown as the overflow uid here (%d, %v)", st.Uid, err)
+	}
+	nob := base + "/nobody"
+	if err := os.Mkdir(nob, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chown(nob, int(ov), int(ov)); err != nil {
+		t.Skipf("uid %d is not mapped in this namespace", ov)
+	}
+	root, mapped := open("/"), open(nob)
+	if !hostOwned(root) {
+		t.Error("/ is not recognized as an outside owner's")
+	}
+	// The shape of the initial namespace: CAP_FOWNER over a nobody that
+	// is a user like any other.
+	if hostOwned(mapped) {
+		t.Error("a directory of the namespace's own nobody is taken for an outside owner's")
+	}
+	if !hostChain([]int{root}) || hostChain([]int{root, mapped}) || hostChain([]int{root, open(base + "/x")}) {
+		t.Error("hostChain: want / alone to pass, and a mapped user's directory on the way to fail")
+	}
+	if tmp := open("/tmp"); unix.Fstat(tmp, &st) == nil && st.Mode&0o022 != 0 && hostChain([]int{root, tmp}) {
+		t.Error("hostChain passes a directory others can write")
+	}
+
+	// A directory of the host's with a link of the host's, reached
+	// below a directory a user of the namespace owns.
+	hostDir, link := "", ""
+	for _, c := range [][2]string{{"/var", "run"}, {"/var", "lock"}, {"/usr", "tmp"}} {
+		if unix.Lstat(c[0]+"/"+c[1], &st) == nil && st.Mode&unix.S_IFMT == unix.S_IFLNK && st.Uid == ov {
+			hostDir, link = c[0], c[1]
+			break
+		}
+	}
+	if hostDir == "" {
+		t.Skip("no link of the host's root to try")
+	}
+	if _, err := resolvePath(hostDir+"/"+link, false); errors.Is(err, errLinkRefused) {
+		t.Errorf("%s/%s where the host put it: %v", hostDir, link, err)
+	}
+	// $BASE is below /tmp, which others can write: for a way down that
+	// is root's all along, a tmpfs on /mnt.
+	if err := unix.Mount("tmpfs", "/mnt", "tmpfs", 0, "mode=0755"); err != nil {
+		t.Skipf("no /mnt to mount on: %v", err)
+	}
+	for _, d := range []string{base + "/x/vol", "/mnt/vol", "/mnt/u", "/mnt/u/vol"} {
+		if err := os.Mkdir(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Chown("/mnt/u", svcUID, svcUID); err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range []string{base + "/x/vol", "/mnt/vol", "/mnt/u/vol"} {
+		if err := unix.Mount(hostDir, d, "", unix.MS_BIND|unix.MS_REC, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, d := range []string{base + "/x/vol", "/mnt/u/vol"} {
+		if _, err := resolvePath(d+"/"+link, false); !errors.Is(err, errLinkRefused) {
+			t.Errorf("an outside owner's link below a user's directory (%s): %v; want it refused", d, err)
+		}
+	}
+	if _, err := resolvePath("/mnt/vol/"+link, false); errors.Is(err, errLinkRefused) {
+		t.Errorf("the same below root's directories: %v; want it followed", err)
+	}
+
+	// Last, since it cannot be undone: without CAP_FOWNER.
+	runtime.LockOSThread()
+	hdr := unix.CapUserHeader{Version: unix.LINUX_CAPABILITY_VERSION_3}
+	var data [2]unix.CapUserData
+	if err := unix.Capget(&hdr, &data[0]); err != nil {
+		t.Fatal(err)
+	}
+	data[0].Effective &^= 1 << unix.CAP_FOWNER
+	if err := unix.Capset(&hdr, &data[0]); err != nil {
+		t.Fatal(err)
+	}
+	if hostOwned(root) || hostOwned(mapped) {
+		t.Error("without CAP_FOWNER a directory is still taken for an outside owner's")
 	}
 }
