@@ -463,6 +463,9 @@ long options may be written with one or two leading dashes.
     that have no log target of their own. Default
     */run/slinit/catch-all.log*. Created the way **\--log-file** is: never
     through a dangling symlink.
+    Like **\--log-file**, a catch-all log on a file system other than
+    */run*'s is let go of before a shutdown unmounts, and gets no lines
+    after that; the console still does.
 
 **-B**, **\--no-catch-all**
 :   Disable the catch-all logger.

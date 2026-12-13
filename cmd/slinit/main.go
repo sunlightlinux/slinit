@@ -676,6 +676,8 @@ func main() {
 	// opened — there's critical bring-up to do and stderr is still a
 	// usable fallback. User-mode slinit bails out so the operator sees
 	// the bad path right away.
+	var mainLogFile *os.File
+	consoleDupOn := false
 	if logFile != "" {
 		lf, err := logging.OpenAppend(logFile, 0640)
 		if err != nil {
@@ -690,15 +692,7 @@ func main() {
 		} else {
 			defer lf.Close()
 			logger.SetOutput(lf)
-			// Held open through the shutdown, the log kept its file
-			// system busy: no unmount, no read-only remount (EBUSY for
-			// a file open for writing), a reboot with it in use. Put
-			// stderr on the log's descriptor instead of closing it:
-			// one atomic step, safe against a goroutine logging right
-			// now, and the lines that follow reach the console.
-			shutdown.SetLogFileReleaser(func() {
-				_ = unix.Dup3(2, int(lf.Fd()), unix.O_CLOEXEC)
-			})
+			mainLogFile = lf
 		}
 	} else if systemMode {
 		// In system mode without --log-file, use syslog as the main log
@@ -725,7 +719,11 @@ func main() {
 		} else {
 			defer cons.Close()
 			logger.SetConsoleDup(cons)
+			consoleDupOn = true
 		}
+	}
+	if mainLogFile != nil || cal != nil {
+		shutdown.SetLogFileReleaser(func() { releaseLogFiles(logger, mainLogFile, consoleDupOn, cal) })
 	}
 
 	// Stderr ring buffer (runsvdir rolling-buffer analogue). Captures

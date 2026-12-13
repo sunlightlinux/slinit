@@ -496,3 +496,34 @@ func renewStdio() {
 	os.Stdout = os.NewFile(1, "/dev/stdout")
 	os.Stderr = os.NewFile(2, "/dev/stderr")
 }
+
+// FileDev reports the device the log file is on, and whether there is a
+// log file at all.
+func (c *CatchAllLogger) FileDev() (uint64, bool) {
+	if c.logFile == nil {
+		return 0, false
+	}
+	var st unix.Stat_t
+	if err := unix.Fstat(int(c.logFile.Fd()), &st); err != nil {
+		return 0, false
+	}
+	return uint64(st.Dev), true
+}
+
+// ReleaseFile lets go of the log file, for the file system it is on to
+// be unmounted at shutdown: held open for writing it keeps that file
+// system busy and refuses its read-only remount. The console keeps
+// getting every line. /dev/null is put on the file's descriptor rather
+// than the file closed, one atomic step next to a drain goroutine that
+// may be writing at this moment.
+func (c *CatchAllLogger) ReleaseFile() error {
+	if c.logFile == nil {
+		return nil
+	}
+	null, err := unix.Open("/dev/null", unix.O_WRONLY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return err
+	}
+	defer unix.Close(null)
+	return unix.Dup3(null, int(c.logFile.Fd()), unix.O_CLOEXEC)
+}

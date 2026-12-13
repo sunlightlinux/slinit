@@ -160,7 +160,8 @@ in full under Security or Fixed):
   up to the reboot are logged to the console (and, with the catch-all
   logger running, to its log) instead of the file, which had to be let
   go of for its file system to be unmounted. Tools that read the last
-  lines of a shutdown from that file no longer find them there.
+  lines of a shutdown from that file no longer find them there. The
+  same holds for a `--catch-all-log` moved off `/run`.
 - **Entries from /dev/log and kernel entries carry `SYSLOG_FACILITY=`.**
   `slinit-journalctl -o json`, `-o verbose`, `-o export` and `-N` show
   the new field on them (systemd-journald records it the same way), and
@@ -458,7 +459,10 @@ in full under Security or Fixed):
   and for a shutdown hook's `umount -a -r` alike: with the log on `/`
   the root file system went into every reboot writable. The log is now
   let go of after the last process is killed, before the hook and the
-  unmounting; what the shutdown logs from there on goes to the console.
+  unmounting; what the shutdown logs from there on goes to the console
+  (once, also with `--console-dup`). A `--catch-all-log` on a file
+  system other than `/run`'s pinned that one the same way and is let go
+  of at the same point; in its default place it is kept to the end.
 - **After a panic in PID 1 the emergency path could wait for ever
   instead of rebooting.** It kills every process, syncs and reboots,
   and its sync had no bound: with a file system that cannot be written

@@ -412,7 +412,6 @@ func Execute(shutdownType service.ShutdownType, logger *logging.Logger) {
 	// unmounted and from going read-only, for the hook's `umount -a -r`
 	// as for our own pass.
 	if releaseLogFile != nil {
-		logger.Info("Closing the log file; the rest of the shutdown is logged to the console")
 		releaseLogFile()
 	}
 
