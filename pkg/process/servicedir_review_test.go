@@ -461,3 +461,42 @@ func TestStatMountAgreesWithFstat(t *testing.T) {
 		}
 	}
 }
+
+// The list of the directories other services hold costs its maker a
+// look at every loaded service, so a start asks for it only when it has
+// a use for it: not for a directory it creates, nor for one that is its
+// UID's already, which is every start but the first after the UID
+// changed; once, however many directories have to be walked.
+func TestOtherServiceDirsAreAskedForOnlyWhenADirectoryIsWalked(t *testing.T) {
+	if !inUserNS(t) {
+		return
+	}
+	base := t.TempDir()
+	dirs := []ServiceDir{
+		{Path: filepath.Join(base, "a"), Base: base, Mode: 0o755, Kind: "state"},
+		{Path: filepath.Join(base, "b"), Base: base, Mode: 0o755, Kind: "cache"},
+	}
+	asked := 0
+	setup := func(uid uint32) serviceDirSetup {
+		return serviceDirSetup{uid: uid, gid: uid, pool: testPool,
+			othersOf: func() ([]DirID, []DirID) { asked++; return nil, nil }}
+	}
+	if err := ensureServiceDirsWith(dirs, setup(1000)); err != nil {
+		t.Fatal(err)
+	}
+	if asked != 0 {
+		t.Errorf("a start that creates its directories asked for the other services' %d times; want 0", asked)
+	}
+	if err := ensureServiceDirsWith(dirs, setup(1000)); err != nil {
+		t.Fatal(err)
+	}
+	if asked != 0 {
+		t.Errorf("a start whose directories are its UID's already asked for the other services' %d times; want 0", asked)
+	}
+	if err := ensureServiceDirsWith(dirs, setup(1001)); err != nil {
+		t.Fatal(err)
+	}
+	if asked != 1 {
+		t.Errorf("a start that re-owns two directories asked for the other services' %d times; want 1", asked)
+	}
+}

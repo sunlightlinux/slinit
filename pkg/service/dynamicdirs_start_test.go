@@ -198,7 +198,11 @@ func TestApplyProcessAttrsListsOtherRunningServicesDirs(t *testing.T) {
 		set.queueMu.Lock()
 		svc.Record().ApplyProcessAttrs(&p)
 		set.queueMu.Unlock()
-		return p.OtherServiceDirs
+		if p.OtherServiceDirs == nil {
+			return nil
+		}
+		ids, _ := p.OtherServiceDirs()
+		return ids
 	}
 	if got := others(a); len(got) != 1 || got[0] != id("b") {
 		t.Errorf("a is handed %v; want b's directory %v only", got, id("b"))

@@ -295,7 +295,7 @@ func TestDynamicStartRefusesAnotherRunningServicesDir(t *testing.T) {
 	base, dir, _ := stateTree(t, running)
 	d := ServiceDir{Path: dir, Base: base, Mode: 0o750, Kind: "state"}
 	before := snapshot(t, dir)
-	setup := serviceDirSetup{uid: starting, gid: starting, pool: testPool, otherIDs: []DirID{idOf(t, dir)}}
+	setup := serviceDirSetup{uid: starting, gid: starting, pool: testPool, othersOf: func() ([]DirID, []DirID) { return []DirID{idOf(t, dir)}, nil }}
 	err := ensureServiceDirsWith([]ServiceDir{d}, setup)
 	if err == nil || !strings.Contains(err.Error(), dir) || !strings.Contains(err.Error(), "another service") {
 		t.Errorf("start on a running service's directory: %v; want a refusal naming %s", err, dir)
@@ -312,7 +312,7 @@ func TestDynamicStartRefusesAnotherRunningServicesDir(t *testing.T) {
 		t.Errorf("the stop-command's start changed the tree, or said %q; want it untouched and one line", said)
 	}
 	// Its own already: no walk, no conflict, whoever else names it.
-	setup = serviceDirSetup{uid: running, gid: running, pool: testPool, otherIDs: []DirID{idOf(t, dir)}}
+	setup = serviceDirSetup{uid: running, gid: running, pool: testPool, othersOf: func() ([]DirID, []DirID) { return []DirID{idOf(t, dir)}, nil }}
 	if err := ensureServiceDirsWith([]ServiceDir{d}, setup); err != nil {
 		t.Errorf("start on a shared directory that is this UID's already: %v", err)
 	}
