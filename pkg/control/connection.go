@@ -796,6 +796,15 @@ func (c *Connection) handleFindService(payload []byte) error {
 
 	svc := c.server.services.FindService(name, false)
 	if svc == nil {
+		// foo.service is the service foo. A load registers the name;
+		// a find loads nothing, and before any load of that name (or
+		// on the read-only socket, which never loads) the service is
+		// under its own.
+		if target, ok := c.suffixTarget(name); ok {
+			svc = c.server.services.FindService(target, false)
+		}
+	}
+	if svc == nil {
 		return c.writePacket(RplyNoService, nil)
 	}
 
@@ -1586,6 +1595,13 @@ func (c *Connection) handleUnpinService(payload []byte) error {
 	c.server.services.UnpinService(svc)
 	// Drop any persisted intent — unpin means the operator no longer
 	// wants slinit to re-apply pins on the next boot.
+	// A pin recorded under the service's other name, from when
+	// NAME.service was a service of its own, is this service's too.
+	if alt := c.otherName(svc); alt != "" {
+		if err := c.server.Pins.Clear(alt); err != nil {
+			fmt.Fprintf(os.Stderr, "slinit: %v\n", err)
+		}
+	}
 	if err := c.server.Pins.Clear(svc.Name()); err != nil {
 		fmt.Fprintf(os.Stderr, "slinit: %v\n", err)
 	}
@@ -1963,6 +1979,29 @@ func (c *Connection) handleReloadAll() error {
 }
 
 // maskedOnDisk reports svc's description masked on disk now.
+// suffixTarget is the loader's ServiceSuffixTarget: the service that
+// name, ending in ".service", is another name of.
+func (c *Connection) suffixTarget(name string) (string, bool) {
+	l, ok := c.server.services.GetLoader().(interface {
+		ServiceSuffixTarget(string) (string, bool)
+	})
+	if !ok {
+		return "", false
+	}
+	return l.ServiceSuffixTarget(name)
+}
+
+// otherName is svc's name with ".service", when the loader takes that
+// for this service: the name a link or a pin made before the two were
+// one service may be under. "" when there is none.
+func (c *Connection) otherName(svc service.Service) string {
+	alt := svc.Name() + ".service"
+	if target, ok := c.suffixTarget(alt); ok && target == svc.Name() {
+		return alt
+	}
+	return ""
+}
+
 func (c *Connection) maskedOnDisk(svc service.Service) bool {
 	m, ok := c.server.services.GetLoader().(interface{ MaskedOnDisk(string) bool })
 	return ok && m.MaskedOnDisk(svc.Name())
@@ -2269,7 +2308,7 @@ func (c *Connection) handleEnableService(payload []byte, v7 bool) error {
 	// retries it. A failure does not undo the runtime change; as in
 	// dinitctl, the service is enabled for now and the client is told
 	// the persistent enable failed.
-	persistErr := persistEnable(fromSvc, svc)
+	persistErr := persistEnable(fromSvc, svc, c.otherName(svc))
 	if persistErr != nil {
 		fmt.Fprintf(os.Stderr, "slinit: enable: persist waits-for.d link: %v\n", persistErr)
 	}
@@ -2358,7 +2397,7 @@ func (c *Connection) handleDisableService(payload []byte, v7 bool) error {
 	// than ENOENT are logged but not propagated — the in-memory dep is
 	// gone and the daemon's view is authoritative; the operator can
 	// inspect the log and clean up the on-disk artifact if needed.
-	if err := persistDisable(fromSvc, svc); err != nil {
+	if err := persistDisable(fromSvc, svc, c.otherName(svc)); err != nil {
 		fmt.Fprintf(os.Stderr, "slinit: disable: remove waits-for.d link: %v\n", err)
 	}
 
@@ -2407,7 +2446,7 @@ func enableDirFor(fromSvc service.Service) string {
 // has no recorded load directory (e.g. it was added programmatically
 // without loading from disk), the call is a no-op — there is no
 // on-disk service description to anchor the link.
-func persistEnable(fromSvc, toSvc service.Service) error {
+func persistEnable(fromSvc, toSvc service.Service, otherName string) error {
 	waitsDir := enableDirFor(fromSvc)
 	if waitsDir == "" {
 		return nil
@@ -2419,6 +2458,13 @@ func persistEnable(fromSvc, toSvc service.Service) error {
 	if _, err := os.Lstat(link); err == nil {
 		return nil // already present
 	}
+	// Enabled under its other name (a link NAME.service, made when that
+	// was a service of its own): one link is enough.
+	if otherName != "" {
+		if _, err := os.Lstat(filepath.Join(waitsDir, otherName)); err == nil {
+			return nil
+		}
+	}
 	target := filepath.Join("..", toSvc.Name())
 	return os.Symlink(target, link)
 }
@@ -2426,7 +2472,7 @@ func persistEnable(fromSvc, toSvc service.Service) error {
 // persistDisable removes the symlink created by persistEnable. ENOENT is
 // not an error: the disable still succeeded in memory and an absent link
 // is the desired end state.
-func persistDisable(fromSvc, toSvc service.Service) error {
+func persistDisable(fromSvc, toSvc service.Service, otherName string) error {
 	waitsDir := enableDirFor(fromSvc)
 	if waitsDir == "" {
 		return nil
@@ -2434,6 +2480,13 @@ func persistDisable(fromSvc, toSvc service.Service) error {
 	link := filepath.Join(waitsDir, toSvc.Name())
 	if err := os.Remove(link); err != nil && !os.IsNotExist(err) {
 		return err
+	}
+	// And the link under its other name: left there, NAME.service kept
+	// the service enabled at the next boot, and no disable removed it.
+	if otherName != "" {
+		if err := os.Remove(filepath.Join(waitsDir, otherName)); err != nil && !os.IsNotExist(err) {
+			return err
+		}
 	}
 	return nil
 }

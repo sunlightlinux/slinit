@@ -2226,22 +2226,7 @@ func main() {
 	// logged; a broken file for one service doesn't gate the whole
 	// restore.
 	if intents, err := pinStore.Load(); err == nil {
-		for name, intent := range intents {
-			svc := serviceSet.FindService(name, false)
-			if svc == nil {
-				logger.Info("Persist: skipping unknown service %s", name)
-				continue
-			}
-			switch intent {
-			case persist.IntentPinnedStarted:
-				serviceSet.StartService(svc)
-				serviceSet.PinStartService(svc)
-				logger.Info("Persist: replayed pinned-started on %s", name)
-			case persist.IntentPinnedStopped:
-				serviceSet.PinStopService(svc)
-				logger.Info("Persist: replayed pinned-stopped on %s", name)
-			}
-		}
+		replayPins(intents, serviceSet, loader.ServiceSuffixTarget, pinStore, logger)
 	} else {
 		logger.Warn("Persist: failed to load pin intents: %v", err)
 	}
@@ -3791,5 +3776,53 @@ func persistJournalTail(buf *journal.EventBuffer, logger *logging.Logger) {
 	}
 	if n > 0 {
 		logger.Info("Journal tail: wrote %d event(s) logged after the journal daemon stopped", n)
+	}
+}
+
+// pinKeeper is the part of the pin store replayPins rewrites.
+type pinKeeper interface {
+	Set(name, intent string) error
+	Clear(name string) error
+}
+
+// replayPins applies the pins recorded for loaded services. A pin
+// recorded under NAME.service, from when that was a service of its own,
+// is the service NAME's (suffixTarget says so): it is applied to it and
+// moved to its name, where unpin looks; under the old name it was
+// skipped as unknown, or came back at every boot after an unpin.
+func replayPins(intents map[string]string, set *service.ServiceSet, suffixTarget func(string) (string, bool),
+	store pinKeeper, logger *logging.Logger) {
+	for name, intent := range intents {
+		svc := set.FindService(name, false)
+		if target, ok := suffixTarget(name); ok {
+			if svc == nil {
+				svc = set.FindService(target, false)
+			}
+			if svc != nil && svc.Name() == target {
+				if _, both := intents[target]; !both {
+					if err := store.Set(target, intent); err != nil {
+						logger.Warn("Persist: %v", err)
+					}
+				} else {
+					intent = "" // the pin under the service's own name decides
+				}
+				if err := store.Clear(name); err != nil {
+					logger.Warn("Persist: %v", err)
+				}
+			}
+		}
+		if svc == nil {
+			logger.Info("Persist: skipping unknown service %s", name)
+			continue
+		}
+		switch intent {
+		case persist.IntentPinnedStarted:
+			set.StartService(svc)
+			set.PinStartService(svc)
+			logger.Info("Persist: replayed pinned-started on %s", svc.Name())
+		case persist.IntentPinnedStopped:
+			set.PinStopService(svc)
+			logger.Info("Persist: replayed pinned-stopped on %s", svc.Name())
+		}
 	}
 }
