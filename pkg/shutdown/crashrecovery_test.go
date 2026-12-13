@@ -92,18 +92,21 @@ func TestCrashRecoveryRebootsPastAHungSync(t *testing.T) {
 	if opts, err := bootmode.ParseFromProc(); err == nil && opts.CrashShell {
 		t.Skip("slinit.crash-shell is on this machine's command line")
 	}
-	origKill, origSync, origReboot := killFunc, syncFunc, rebootFunc
+	origKill, origSync, origReboot, origGetpid := killFunc, syncFunc, rebootFunc, getpidFunc
 	origInterval, origMeminfo := syncCheckInterval, meminfoPath
 	release := make(chan struct{})
 	t.Cleanup(func() {
 		close(release)
-		killFunc, syncFunc, rebootFunc = origKill, origSync, origReboot
+		killFunc, syncFunc, rebootFunc, getpidFunc = origKill, origSync, origReboot, origGetpid
 		syncCheckInterval, meminfoPath = origInterval, origMeminfo
 	})
 	meminfoPath = filepath.Join(t.TempDir(), "meminfo")
 	os.WriteFile(meminfoPath, []byte("Dirty:  4096 kB\nWriteback:  12 kB\n"), 0o644)
 	syncCheckInterval = 20 * time.Millisecond
 
+	// The fakes go in before the claim to be PID 1. Should one of them
+	// be lost, what is left is the package-wide fake of TestMain, and
+	// behind that a kill(-1) that the code refuses outside PID 1.
 	var killed atomic.Int32
 	killFunc = func(pid int, sig syscall.Signal) error {
 		if pid == -1 && sig == syscall.SIGKILL {
@@ -118,6 +121,7 @@ func TestCrashRecoveryRebootsPastAHungSync(t *testing.T) {
 		select {} // the machine is gone
 	}
 
+	getpidFunc = func() int { return 1 }
 	go func() {
 		defer CrashRecovery(true, false)
 		panic("test crash as PID 1")

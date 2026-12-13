@@ -209,6 +209,9 @@ func InitPID1(logger *logging.Logger) error {
 // stages /run per the configured RunMode so services can rely on a
 // writable tmpfs from the very first service invocation.
 func mountEarlyFS(logger *logging.Logger) {
+	if os.Getpid() != 1 {
+		return // mounts on /dev, /proc, /sys and /run are PID 1's to make
+	}
 	// Mount devtmpfs on the configured path. Empty path skips the
 	// mount entirely, matching s6-linux-init's --no-devtmpfs.
 	if devtmpfsPath != "" {
@@ -277,6 +280,9 @@ func mountEarlyFS(logger *logging.Logger) {
 // mountUnlessType mounts fstype on target unless a filesystem of that
 // type (by statfs magic) is mounted there already.
 func mountUnlessType(fstype, target string, magic int64, logger *logging.Logger) {
+	if os.Getpid() != 1 {
+		return
+	}
 	os.MkdirAll(target, 0555)
 	var st unix.Statfs_t
 	if unix.Statfs(target, &st) == nil && int64(st.Type) == magic {
@@ -316,6 +322,9 @@ func mountRunTmpfs(logger *logging.Logger) {
 // stageRunAt does mountRunTmpfs's work on runPath, so a test can point
 // it at a directory of its own.
 func stageRunAt(runPath string, mode RunMode, logger *logging.Logger) {
+	if os.Getpid() != 1 {
+		return
+	}
 	switch mode {
 	case RunModeKeep:
 		logger.Debug("Run mode: keep — leaving %s untouched", runPath)

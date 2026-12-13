@@ -26,7 +26,7 @@ func TestLogFileDoesNotKeepItsFilesystemBusyAtShutdown(t *testing.T) {
 	}
 	r := startNS(t, dir, `
 mount -t tmpfs none /run && mount -t tmpfs none "$D/var" || exit 1
-: > "$D/console" && mount --bind "$D/console" /dev/console
+: > "$D/console" && mount --bind "$D/console" /dev/console || exit 1
 exec "$B/slinit" -d "$D/sd" -p "$D/sock" --syslog-socket "" --no-watchdog --log-file "$D/var/slinit.log" --console-dup --log-level debug -B
 `)
 	sock := filepath.Join(dir, "sock")

@@ -1,8 +1,13 @@
 package shutdown
 
 import (
+	"bytes"
 	"os"
+	"path/filepath"
+	"sync"
+	"syscall"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -25,5 +30,72 @@ func TestMain(m *testing.M) {
 	// Temporary directories may be on a nosuid /tmp; the filesystem
 	// checks have tests of their own (realFsStat).
 	fsStat = func(string) (unix.Statfs_t, error) { return unix.Statfs_t{}, nil }
+	isolateFromHost()
 	os.Exit(m.Run())
+}
+
+// productionShutdownHookPaths is the list the package ships with, for
+// the test of that list.
+var productionShutdownHookPaths []string
+
+// testConsole collects what the crash path would have written to
+// /dev/console.
+var testConsole struct {
+	sync.Mutex
+	bytes.Buffer
+}
+
+// isolateFromHost points every seam and path that reaches the machine at
+// a fake, for the whole package: a test that forgets one of them, or a
+// mutation of the code under test, then meets the fake and not the host.
+// A test that needs the real thing (the namespace tests) sets it itself.
+// What the seams cannot cover is refused in the code for anything but
+// PID 1: kill(-1), mount, umount and swapoff.
+func isolateFromHost() {
+	tmp, err := os.MkdirTemp("", "slinit-shutdown-test")
+	if err != nil {
+		panic(err)
+	}
+
+	// Signals, sync, reboot, exec.
+	killFunc = func(int, syscall.Signal) error { return syscall.EPERM }
+	syncFunc = func() {}
+	rebootFunc = func(int) error { return syscall.EPERM }
+	restart2Func = func(string) error { return syscall.EPERM }
+	execFunc = func(string, []string, []string) error { return syscall.EPERM }
+	settimeofdayFunc = func(time.Time) error { return syscall.EPERM }
+
+	// Mounts and swap, and the tables they are read from.
+	unmountFunc = func(string, int) error { return syscall.EPERM }
+	mountFunc = func(string, string, string, uintptr, string) error { return syscall.EPERM }
+	swapoffFunc = func(string) error { return syscall.EPERM }
+	unmountProcPath = filepath.Join(tmp, "mounts")
+	swapsProcPath = filepath.Join(tmp, "swaps")
+
+	// utmp/wtmp, wall, the console.
+	logoutAllUsersFunc = func() int { return 0 }
+	logShutdownFunc = func() bool { return true }
+	wallEnabled = false
+	ttyListFunc = func() []string { return nil }
+	consoleSink = func(msg string) {
+		testConsole.Lock()
+		testConsole.WriteString(msg)
+		testConsole.Unlock()
+	}
+
+	// Files of the host.
+	clockTimestampPath = filepath.Join(tmp, "clock")
+	rebootParamPath = filepath.Join(tmp, "reboot-param")
+	containerResultsDir = filepath.Join(tmp, "container-results")
+	powerStatePath = filepath.Join(tmp, "power-state")
+	powerDiskPath = filepath.Join(tmp, "power-disk")
+	watchdogOpenFunc = func(string) (int, error) { return -1, syscall.ENOENT }
+	watchdogIoctlFunc = func(int, uintptr, uintptr) error { return syscall.ENOTTY }
+
+	// Hooks the host has installed.
+	productionShutdownHookPaths = shutdownHookPaths
+	shutdownHookPaths = nil
+	sleepHookPaths = nil
+	powerHookPaths = nil
+	powerStatusPaths = nil
 }

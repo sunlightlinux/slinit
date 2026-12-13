@@ -22,11 +22,16 @@ func fakeTTYs(t *testing.T, names ...string) map[string]string {
 	origDir := ttyDir
 	origList := ttyListFunc
 	origHost := hostnameFunc
+	origWall := wallEnabled
 	t.Cleanup(func() {
 		ttyDir = origDir
 		ttyListFunc = origList
 		hostnameFunc = origHost
+		wallEnabled = origWall
 	})
+	// Off for the package (TestMain); on here, where the terminals are
+	// files of the test's own.
+	wallEnabled = true
 
 	ttyDir = dir
 	ttyListFunc = func() []string { return names }
@@ -87,7 +92,6 @@ func TestWallDisabled(t *testing.T) {
 	paths := fakeTTYs(t, "tty1")
 
 	SetWallEnabled(false)
-	t.Cleanup(func() { SetWallEnabled(true) })
 
 	Wall("should not appear", nil)
 

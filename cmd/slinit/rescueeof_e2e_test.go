@@ -18,7 +18,7 @@ func TestRescueMenuDeadConsoleDoesNotLoop(t *testing.T) {
 		t.Fatal(err)
 	}
 	startNS(t, dir, `
-mount --bind /dev/null /dev/console && mount -t tmpfs none /run
+mount --bind /dev/null /dev/console && mount -t tmpfs none /run || exit 1
 exec "$B/slinit" -d "$D/sd" -p "$D/sock" --syslog-socket "" --no-watchdog --catch-all-log="$D/cal"`)
 	time.Sleep(2 * time.Second)
 	b, _ := os.ReadFile(filepath.Join(dir, "cal"))

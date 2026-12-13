@@ -20,7 +20,7 @@ command = /bin/sh -c "cat /run/secrets/db_password > `+dir+`/out 2>&1 || echo MI
 `)
 	r := startNS(t, dir, `
 mount -t tmpfs none /run && mkdir /run/secrets && echo s3cr3t > /run/secrets/db_password
-: > "$D/console" && mount --bind "$D/console" /dev/console
+: > "$D/console" && mount --bind "$D/console" /dev/console || exit 1
 exec "$B/slinit" -o -d "$D/sd" -p "$D/sock" --syslog-socket ""`)
 	if !r.wait(15 * time.Second) {
 		t.Fatalf("container did not exit after its boot service did\nstdout:\n%s\nstderr:\n%s", &r.stdout, &r.stderr)

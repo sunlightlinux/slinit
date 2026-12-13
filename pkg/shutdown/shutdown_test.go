@@ -317,13 +317,13 @@ func TestShutdownHookPathsIncludeDinitCompat(t *testing.T) {
 		"/etc/dinit/shutdown-hook",
 		"/lib/dinit/shutdown-hook",
 	}
-	if len(shutdownHookPaths) != len(want) {
-		t.Fatalf("shutdownHookPaths length = %d, want %d (paths: %v)",
-			len(shutdownHookPaths), len(want), shutdownHookPaths)
+	if len(productionShutdownHookPaths) != len(want) {
+		t.Fatalf("productionShutdownHookPaths length = %d, want %d (paths: %v)",
+			len(productionShutdownHookPaths), len(want), productionShutdownHookPaths)
 	}
 	for i, p := range want {
-		if shutdownHookPaths[i] != p {
-			t.Errorf("shutdownHookPaths[%d] = %q, want %q", i, shutdownHookPaths[i], p)
+		if productionShutdownHookPaths[i] != p {
+			t.Errorf("productionShutdownHookPaths[%d] = %q, want %q", i, productionShutdownHookPaths[i], p)
 		}
 	}
 }

@@ -17,10 +17,28 @@ import (
 func inPrivateNS(t *testing.T) bool {
 	t.Helper()
 	if os.Getenv("SLINIT_TEST_PRIVATENS") != "" {
+		// The variable alone proves nothing: set in the environment of
+		// a root shell it would let these tests mount and unmount on
+		// the host. unshare -pf made us PID 1 of the new PID namespace,
+		// and the mount namespace must not be the one the parent test
+		// process named.
+		if os.Getpid() != 1 {
+			t.Skip("SLINIT_TEST_PRIVATENS is set but this is not PID 1 of a namespace")
+		}
+		if ns, err := os.Readlink("/proc/self/ns/mnt"); err != nil || ns == os.Getenv("SLINIT_TEST_PARENT_MNTNS") {
+			t.Skipf("not in a mount namespace of our own (%q, %v)", ns, err)
+		}
 		if os.Geteuid() != 0 {
 			t.Skip("not root inside the namespace")
 		}
+		// The real calls, which TestMain replaced for the package and
+		// which act for PID 1 only.
+		unmountFunc, mountFunc = pid1Unmount, pid1Mount
 		return true
+	}
+	parentNS, err := os.Readlink("/proc/self/ns/mnt")
+	if err != nil {
+		t.Skipf("cannot name our mount namespace: %v", err)
 	}
 	if _, err := exec.LookPath("unshare"); err != nil {
 		t.Skip("unshare not available")
@@ -30,7 +48,7 @@ func inPrivateNS(t *testing.T) bool {
 	}
 	cmd := exec.Command("unshare", "-Urpfmn", "--mount-proc",
 		os.Args[0], "-test.run=^"+t.Name()+"$", "-test.v", "-test.count=1")
-	cmd.Env = append(os.Environ(), "SLINIT_TEST_PRIVATENS=1")
+	cmd.Env = append(os.Environ(), "SLINIT_TEST_PRIVATENS=1", "SLINIT_TEST_PARENT_MNTNS="+parentNS)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("in namespace: %v\n%s", err, out)

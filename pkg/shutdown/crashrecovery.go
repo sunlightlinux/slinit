@@ -51,6 +51,12 @@ func CrashRecovery(isPID1, containerMode bool) {
 		os.Exit(111)
 	}
 
+	// The rest kills everything and reboots. Only PID 1 gets there,
+	// whatever the caller passed.
+	if getpidFunc() != 1 {
+		isPID1 = false
+	}
+
 	if !isPID1 {
 		// Non-PID1 system manager: just write to stderr and exit.
 		os.Stderr.WriteString(msg)
@@ -97,9 +103,17 @@ func CrashRecovery(isPID1, containerMode bool) {
 	select {}
 }
 
+// consoleSink, when set, takes what writeConsole would put on
+// /dev/console. For tests.
+var consoleSink func(msg string)
+
 // writeConsole writes a message directly to /dev/console.
 // Errors are silently ignored — this is a last-resort path.
 func writeConsole(msg string) {
+	if consoleSink != nil {
+		consoleSink(msg)
+		return
+	}
 	f, err := os.OpenFile("/dev/console", os.O_WRONLY, 0)
 	if err != nil {
 		// Fall back to stderr
@@ -154,7 +168,7 @@ func spawnCrashShell() {
 	// the kernel actually deliver + reap before we grab the tty fd,
 	// preventing a race where /dev/console still shows the outgoing
 	// controlling-tty owner.
-	syscall.Kill(-1, syscall.SIGKILL)
+	killFunc(-1, syscall.SIGKILL)
 	time.Sleep(200 * time.Millisecond)
 
 	tty, err := os.OpenFile("/dev/console", os.O_RDWR, 0)

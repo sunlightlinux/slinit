@@ -228,7 +228,7 @@ var shutdownHookPaths = []string{
 
 // Mockable syscall functions for testing.
 var (
-	killFunc = syscall.Kill
+	killFunc = pid1Kill
 	// getpidFunc exists so the tests that legitimately exercise the
 	// kill(-1) sweep can claim to be PID 1, while every other test —
 	// and anything else that is not init — is refused by the guard in
@@ -241,6 +241,18 @@ var (
 	logoutAllUsersFunc = utmp.LogoutAllUsers
 	logShutdownFunc    = utmp.LogShutdown
 )
+
+// pid1Kill is kill(2), except that only PID 1 may signal "everything"
+// (pid -1). Every caller that sweeps is PID 1 and says so with a check of
+// its own (getpidFunc, which a test may fake); this one asks the kernel,
+// so that no test and no stray caller can reach the real sweep whatever
+// the seams point at.
+func pid1Kill(pid int, sig syscall.Signal) error {
+	if pid == -1 && os.Getpid() != 1 {
+		return syscall.EPERM
+	}
+	return syscall.Kill(pid, sig)
+}
 
 // Sync can hang for good: a dead NFS or CIFS server holds its dirty pages
 // for ever. These bound the wait the way systemd's shutdown does

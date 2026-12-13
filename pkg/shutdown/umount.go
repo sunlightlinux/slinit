@@ -30,10 +30,35 @@ var (
 
 // mockable syscalls for umount/swapoff tests.
 var (
-	unmountFunc = syscall.Unmount
-	mountFunc   = unix.Mount
-	swapoffFunc = swapoffSyscall
+	unmountFunc = pid1Unmount
+	mountFunc   = pid1Mount
+	swapoffFunc = pid1Swapoff
 )
+
+// The real calls behind the seams above refuse to act for anything but
+// PID 1 (of the machine or of a namespace): they take paths out of the
+// mount and swap tables, and nothing else has business unmounting what
+// is listed there.
+func pid1Unmount(target string, flags int) error {
+	if os.Getpid() != 1 {
+		return syscall.EPERM
+	}
+	return syscall.Unmount(target, flags)
+}
+
+func pid1Mount(source, target, fstype string, flags uintptr, data string) error {
+	if os.Getpid() != 1 {
+		return syscall.EPERM
+	}
+	return unix.Mount(source, target, fstype, flags, data)
+}
+
+func pid1Swapoff(path string) error {
+	if os.Getpid() != 1 {
+		return syscall.EPERM
+	}
+	return swapoffSyscall(path)
+}
 
 // swapoffSyscall invokes swapoff(2) directly. golang.org/x/sys/unix does
 // not wrap this syscall on Linux, so we call it through SYS_SWAPOFF.

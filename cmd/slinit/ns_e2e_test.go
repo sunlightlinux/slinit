@@ -101,6 +101,14 @@ type nsRun struct {
 // startNS starts script in a new namespace; extra become its fds 3 on.
 func startNS(t *testing.T, dir, script string, extra ...*os.File) *nsRun {
 	t.Helper()
+	// As real root the user namespace maps 0 to 0: slinit in it is root
+	// on the host's file systems, and what it writes as PID 1 (the clock
+	// file, wtmp, whatever a boot touches under /var and /etc) cannot
+	// all be covered from here. The mounts below cover what is known;
+	// root does not run these tests at all.
+	if os.Getuid() == 0 {
+		t.Skip("namespace tests run slinit as PID 1 with the host's file systems; not as real root")
+	}
 	bin := nsBinDir(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	r := &nsRun{cancel: cancel, done: make(chan struct{})}
@@ -114,7 +122,21 @@ func startNS(t *testing.T, dir, script string, extra ...*os.File) *nsRun {
 	if err := os.WriteFile(cmdline, nil, 0o644); err != nil {
 		t.Fatalf("empty cmdline: %v", err)
 	}
-	script = `mount --bind "$C" /proc/cmdline || exit 1` + "\n" + script
+	//
+	// A shutdown in the namespace runs the hooks it finds and writes its
+	// state files. Cover every such directory of the host that exists
+	// with an empty tmpfs first: no host hook is run, no host file is
+	// written. A test that wants a hook mounts its own /etc afterwards.
+	script = `mount --bind "$C" /proc/cmdline || exit 1
+for d in /etc/elogind/system-shutdown /etc/systemd/system-shutdown \
+	/usr/libexec/elogind/system-shutdown /usr/lib/elogind/system-shutdown \
+	/usr/lib/systemd/system-shutdown \
+	/etc/elogind/system-sleep /etc/systemd/system-sleep \
+	/usr/libexec/elogind/system-sleep /usr/lib/elogind/system-sleep \
+	/usr/lib/systemd/system-sleep \
+	/etc/slinit /lib/slinit /etc/dinit /lib/dinit /var/lib/slinit; do
+	if [ -d "$d" ]; then mount -t tmpfs none "$d" || exit 1; fi
+done` + "\n" + script
 	r.cmd = exec.CommandContext(ctx, "unshare", "-Urpfm", "--mount-proc", "--kill-child",
 		"sh", "-c", script, "sh")
 	r.cmd.Env = append(os.Environ(), "B="+bin, "D="+dir, "C="+cmdline)
