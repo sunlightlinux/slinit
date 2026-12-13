@@ -56,8 +56,8 @@ pinned shutdown helper.
 :   Soft-reboot — re-exec **slinit** in place with the same arguments,
     keeping the kernel running. Default when invoked as
     **slinit-soft-reboot**. Combined with **--system**, this performs
-    only the userspace teardown (kill-all + sync) and then exits, so
-    the parent slinit can re-exec itself.
+    only the userspace teardown (kill-all, when run as PID 1, and a
+    sync) and then exits, so the parent slinit can re-exec itself.
 
 **-k**
 :   Kexec into a previously loaded kernel (via **kexec_load**(2) /
@@ -99,8 +99,12 @@ pinned shutdown helper.
 
 **--system**
 :   Skip the daemon and perform the shutdown sequence directly:
-    kill every process, wait the kill-grace period, unmount and sync
-    filesystems, then issue the kernel reset for the chosen action.
+    disable swap, unmount and sync filesystems, then issue the kernel
+    reset for the chosen action. Every process is killed first (TERM,
+    the kill-grace period, KILL) only when **slinit-shutdown** itself
+    runs as PID 1; started from a shell it leaves the processes alone,
+    and a file system one of them keeps busy is remounted read-only and
+    detached.
     Meant for a system with no running slinit (a recovery shell, for
     example) — invoking it on a running system bypasses every
     dependency and timeout the daemon would otherwise honour and can

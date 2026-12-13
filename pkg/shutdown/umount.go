@@ -7,6 +7,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 	"unsafe"
@@ -40,27 +41,46 @@ var (
 // The real calls behind the seams above refuse to act for anything but
 // PID 1 (of the machine or of a namespace): they take paths out of the
 // mount and swap tables, and nothing else has business unmounting what
-// is listed there.
+// is listed there - except a program that was asked to do exactly that
+// and says so with AllowOutsidePID1.
 func pid1Unmount(target string, flags int) error {
-	if os.Getpid() != 1 {
+	if !mayActOnMounts() {
 		return syscall.EPERM
 	}
 	return syscall.Unmount(target, flags)
 }
 
 func pid1Mount(source, target, fstype string, flags uintptr, data string) error {
-	if os.Getpid() != 1 {
+	if !mayActOnMounts() {
 		return syscall.EPERM
 	}
 	return unix.Mount(source, target, fstype, flags, data)
 }
 
 func pid1Swapoff(path string) error {
-	if os.Getpid() != 1 {
+	if !mayActOnMounts() {
 		return syscall.EPERM
 	}
 	return swapoffSyscall(path)
 }
+
+var outsidePID1Allowed atomic.Bool
+
+func mayActOnMounts() bool {
+	return os.Getpid() == 1 || outsidePID1Allowed.Load()
+}
+
+// AllowOutsidePID1 lets the unmount pass of Execute (umount, read-only
+// remount, swapoff) act in a process that is not PID 1. Its one caller
+// is `slinit-shutdown --system`, the shutdown of a machine with no init
+// running, from the main function and on the administrator's word.
+// Nothing sets it by default, so a test binary, or any other program
+// linking this package, still cannot unmount the host by accident.
+//
+// The kill(-1) sweep is not covered: from a process that is not PID 1
+// it would take the caller's own session, and KillAllProcesses goes on
+// refusing it.
+func AllowOutsidePID1() { outsidePID1Allowed.Store(true) }
 
 // swapoffSyscall invokes swapoff(2) directly. golang.org/x/sys/unix does
 // not wrap this syscall on Linux, so we call it through SYS_SWAPOFF.

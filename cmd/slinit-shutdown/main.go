@@ -334,7 +334,8 @@ func printUsage(execName string) {
   -i, --interactive  prompt for the short hostname before proceeding
                      (anti-footgun for SSH sessions)
   --use-passed-cfd   use the socket fd from SLINIT_CS_FD env var
-  --system           full cleanup path: kill(-1), umount, sync, reboot
+  --system           full cleanup path: swapoff, umount, sync, reboot
+                     (kill(-1) first only when run as PID 1)
                      (used by init itself, not for normal user reboots)
   --grace=DURATION   override the SIGTERM→SIGKILL grace period
 `, execName)
@@ -366,6 +367,9 @@ func doSystemShutdown(shutdownType service.ShutdownType) {
 		os.Exit(0)
 	}
 
+	// --system is the request to unmount and swapoff from a process that
+	// is not PID 1; the package refuses those calls unless told.
+	shutdown.AllowOutsidePID1()
 	shutdown.Execute(shutdownType, logger)
 }
 
