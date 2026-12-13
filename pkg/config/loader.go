@@ -1971,6 +1971,18 @@ func (dl *DirLoader) findAndParse(name string) (*ServiceDescription, string, err
 		}
 	}
 
+	// "foo.service" is what an operator coming from systemctl types, and
+	// to systemd it is the unit foo, whichever name is used. No native
+	// description or init.d script has that very name (those were looked
+	// for above), so it is another name of the service foo, loaded once:
+	// read as a service of its own, `slinitctl start sshd.service` and a
+	// later `slinitctl start sshd` ran the daemon twice, and neither name
+	// showed the other's state. A native service foo answers to
+	// foo.service the same way.
+	if base, ok := strings.CutSuffix(name, ".service"); ok && base != "" {
+		return nil, "", &systemdAliasError{name: name, target: base}
+	}
+
 	// Fallback: search systemd unit directories for a .service unit.
 	// Last, so a native description or an init.d script always wins —
 	// a distro that ships both must not have slinit prefer the one the

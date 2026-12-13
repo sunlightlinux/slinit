@@ -65,8 +65,14 @@ func TestDirLoaderAcceptsExplicitServiceSuffix(t *testing.T) {
 	dl := NewDirLoader(service.NewServiceSet(&testConsumerLogger{}), []string{filepath.Join(root, "slinit.d")})
 	dl.SetSystemdDirs([]string{units})
 
-	if _, _, err := dl.findAndParse("probe.service"); err != nil {
+	// It is the service probe, not a second one (see
+	// TestDirLoaderServiceSuffixIsTheSameService).
+	svc, err := dl.LoadService("probe.service")
+	if err != nil {
 		t.Fatalf("probe.service should resolve: %v", err)
+	}
+	if svc.Name() != "probe" {
+		t.Errorf("probe.service loaded as %q, want probe", svc.Name())
 	}
 }
 

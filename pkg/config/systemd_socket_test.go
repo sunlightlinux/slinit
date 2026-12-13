@@ -238,8 +238,12 @@ func TestSystemdAcceptPairEdges(t *testing.T) {
 		return dl
 	}
 	_, etc, lib := setup(t)
-	if d, _, err := loader(etc, lib).findAndParse("lpd.service"); err != nil || !d.SocketAccept {
-		t.Errorf("lpd.service: %v", err)
+	if d, _, err := loader(etc, lib).findAndParse("lpd"); err != nil || !d.SocketAccept {
+		t.Errorf("lpd: %v", err)
+	}
+	// lpd.service is the same service (TestDirLoaderServiceSuffixIsTheSameService).
+	if svc, err := loader(etc, lib).LoadService("lpd.service"); err != nil || svc.Name() != "lpd" {
+		t.Errorf("lpd.service: %v, %v", svc, err)
 	}
 	for _, masked := range []string{"lpd@.service", "lpd.socket"} {
 		_, etc, lib := setup(t)

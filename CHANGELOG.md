@@ -24,6 +24,19 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+### Fixed
+
+- **`slinitctl start sshd.service` and `slinitctl start sshd` ran the
+  daemon twice.** A systemd unit asked for with its `.service` suffix
+  was loaded as a service of that name, beside the service `sshd` the
+  same unit loads as: two records, two processes, and
+  `slinitctl is-active sshd` said *inactive* while `sshd.service` ran. A
+  native service did not answer to `NAME.service` at all, and
+  `is-active NAME.service` printed *inactive* for it while it ran. The
+  loader now reads `NAME.service` as another name of the service
+  `NAME`, as systemd takes both for one unit; a native description
+  whose file is really called `NAME.service` keeps its name.
+
 ## [4.18.1] — 2026-12-13
 
 **The tests of the release pass where the release is verified.** No

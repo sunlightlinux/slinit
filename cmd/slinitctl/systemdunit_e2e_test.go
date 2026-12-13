@@ -116,3 +116,38 @@ func TestConvertedStartHooksE2E(t *testing.T) {
 		t.Errorf("bad ran its ExecStart= after a failed ExecStartPre=: %q", got)
 	}
 }
+
+// systemctl takes sshd and sshd.service as the one unit. `slinitctl
+// start NAME.service` loaded a second service of that name beside NAME,
+// with its own copy of the daemon, and is-active NAME.service answered
+// inactive for a running native service.
+func TestServiceSuffixNamesTheSameServiceE2E(t *testing.T) {
+	ctl, _ := e2eDaemon(t, map[string]string{
+		"boot": "type = internal\nwaits-for.d = boot.d\n",
+		"run1": "type = process\ncommand = /bin/sleep 1000\n",
+	})
+	if rc, _, stderr := ctl("start", "run1.service"); rc != 0 {
+		t.Fatalf("start run1.service: exit %d: %s", rc, stderr)
+	}
+	if rc, _, stderr := ctl("start", "run1"); rc != 0 {
+		t.Fatalf("start run1: exit %d: %s", rc, stderr)
+	}
+	for _, name := range []string{"run1", "run1.service"} {
+		if rc, out, _ := ctl("is-active", name); rc != 0 {
+			t.Errorf("is-active %s: %s (exit %d), want active", name, strings.TrimSpace(out), rc)
+		}
+	}
+	_, list, _ := ctl("list")
+	if n := strings.Count(list, "run1"); n != 1 {
+		t.Errorf("run1 is listed %d times, want once:\n%s", n, list)
+	}
+	if rc, _, stderr := ctl("stop", "run1.service"); rc != 0 {
+		t.Fatalf("stop run1.service: exit %d: %s", rc, stderr)
+	}
+	if rc, out, _ := ctl("is-active", "run1"); rc != 3 {
+		t.Errorf("is-active run1 after stop run1.service: %s (exit %d), want inactive (3)", strings.TrimSpace(out), rc)
+	}
+	if rc, _, _ := ctl("start", "nosuch.service"); rc == 0 {
+		t.Error("start nosuch.service: exit 0")
+	}
+}

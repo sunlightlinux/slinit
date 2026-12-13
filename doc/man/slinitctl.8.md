@@ -756,6 +756,16 @@ signal-process-only** is signalled in its main process alone, and so is
     **\--quiet**, **is-active**, **is-enabled** and
     **is-system-running** print nothing and answer by exit status alone.
 
+    A service may be named with systemd's **.service** suffix wherever
+    the daemon looks it up: *NAME*.service is the service *NAME*, native
+    or read from a systemd unit, as **systemctl** takes both names for
+    the one unit. (Until then *NAME*.service of a systemd unit was
+    loaded as a second service beside *NAME*, with its own copy of the
+    daemon, and a native service did not answer to it.) A native
+    description whose file really is called *NAME*.service keeps that
+    name. **is-enabled**, which reads the directories itself, takes the
+    name as the file has it.
+
 **is-failed** *service*
 :   Exit 0 iff *service* failed: its last start failed, or it is
     stopped for a failure — a dependency that failed, a timeout, a
