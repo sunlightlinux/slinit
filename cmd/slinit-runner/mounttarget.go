@@ -32,9 +32,10 @@ import (
 //	    there on, no link is followed: its daemon reports whatever
 //	    owner it likes.
 //
-// "Root" is uid 0 and, in a user namespace, the owner of a directory
-// the namespace has no mapping for, shown as the overflow uid: the
-// host's root, who owns /, /var and /proc in a container (hostOwned).
+// "Root" is uid 0 and, in a user namespace, an owner outside the
+// namespace's id map, shown as the overflow uid: the host's root, who
+// owns /, /var and /proc in a container (hostOwned), where every
+// directory from "/" down is such an owner's or root's (hostChain).
 //
 // What comes back is the path without links. Every mount is then made
 // by mountOn/bindOn, which open that path again without following any
@@ -270,8 +271,19 @@ func walk(root, rel string, o walkOpts) (int, string, error) {
 	if err != nil {
 		return -1, "", &walkError{root, err}
 	}
-	fail := func(comp string, err error) (int, string, error) {
+	// above holds the directories passed on the way to fd, the first
+	// one first, open: ".." steps back onto the last of them, and the
+	// rule for the host's links (hostChain) looks at each.
+	var above []int
+	closeAll := func() {
+		for _, d := range above {
+			unix.Close(d)
+		}
+		above = nil
 		unix.Close(fd)
+	}
+	fail := func(comp string, err error) (int, string, error) {
+		closeAll()
 		return -1, "", &walkError{comp, err}
 	}
 	var real []string
@@ -294,26 +306,21 @@ func walk(root, rel string, o walkOpts) (int, string, error) {
 			if !o.follow {
 				return fail(c, unix.EINVAL)
 			}
-			nfd, err := unix.Openat(fd, "..", unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
-			if err != nil {
-				return fail(c, err)
-			}
-			unix.Close(fd)
-			fd = nfd
-			if len(real) > 0 {
+			if n := len(above); n > 0 {
+				unix.Close(fd)
+				fd, above = above[n-1], above[:n-1]
 				real = real[:len(real)-1]
 			}
-			noLinks = noLinks || untrustedFUSE(fd)
 			continue
 		}
-		nfd, err := unix.Openat(fd, c, openDir, 0)
+		nfd, err := walkOpenat(fd, c, openDir, 0)
 		if err == unix.ENOENT && o.mkdir {
 			switch err = unix.Mkdirat(fd, c, 0o755); {
 			case err == nil:
 				if o.track {
 					trackCreated(fd, c, strings.TrimSuffix(at(), "/")+"/"+c)
 				}
-				nfd, err = unix.Openat(fd, c, openDir, 0)
+				nfd, err = walkOpenat(fd, c, openDir, 0)
 			case err == unix.EEXIST && !retried:
 				// Made by someone else just now: look at it again.
 				retried = true
@@ -323,20 +330,21 @@ func walk(root, rel string, o walkOpts) (int, string, error) {
 		}
 		switch err {
 		case nil:
-			unix.Close(fd)
+			above = append(above, fd)
 			fd = nfd
 			real = append(real, c)
 			noLinks = noLinks || untrustedFUSE(fd)
 			continue
 		case unix.ENOENT:
-			unix.Close(fd)
-			return -1, "", &missingError{at(), c}
+			dir := at()
+			closeAll()
+			return -1, "", &missingError{dir, c}
 		case unix.ENOTDIR:
 			// A link, or something that is no directory: below.
 		default:
 			return fail(c, err)
 		}
-		nfd, err = unix.Openat(fd, c, unix.O_PATH|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+		nfd, err = walkOpenat(fd, c, unix.O_PATH|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 		if err != nil {
 			return fail(c, err)
 		}
@@ -350,8 +358,9 @@ func walk(root, rel string, o walkOpts) (int, string, error) {
 				unix.Close(nfd)
 				return fail(c, unix.ENOTDIR)
 			}
-			unix.Close(fd)
-			return nfd, strings.TrimSuffix(at(), "/") + "/" + c, nil
+			path := strings.TrimSuffix(at(), "/") + "/" + c
+			closeAll()
+			return nfd, path, nil
 		}
 		unix.Close(nfd)
 		if !o.follow {
@@ -361,7 +370,7 @@ func walk(root, rel string, o walkOpts) (int, string, error) {
 		if err != nil {
 			return fail(c, err)
 		}
-		if err := linkFollowed(fd, &st, noLinks); err != nil {
+		if err := linkFollowed(fd, above, &st, noLinks); err != nil {
 			return fail(c, fmt.Errorf("symbolic link %q -> %q in %s is not followed: %w; "+
 				"name the path it leads to in the configuration", c, target, at(), err))
 		}
@@ -369,7 +378,7 @@ func walk(root, rel string, o walkOpts) (int, string, error) {
 			return fail(c, unix.ELOOP)
 		}
 		if strings.HasPrefix(target, "/") {
-			unix.Close(fd)
+			closeAll()
 			if fd, err = unix.Open("/", unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0); err != nil {
 				return -1, "", &walkError{"/", err}
 			}
@@ -378,39 +387,84 @@ func walk(root, rel string, o walkOpts) (int, string, error) {
 		}
 		todo = append(strings.Split(target, "/"), todo...)
 	}
+	for _, d := range above {
+		unix.Close(d)
+	}
 	return fd, at(), nil
 }
+
+// walkOpenat is openat(2) for a component of a path; tests make it
+// fail.
+var walkOpenat = unix.Openat
 
 // errLinkRefused marks a link R2 or R3 does not follow.
 var errLinkRefused = errors.New("link not followed")
 
-// linkFollowed is R2 and R3 for the link st in the directory dirfd: nil
-// when it may be followed.
-func linkFollowed(dirfd int, st *unix.Stat_t, noLinks bool) error {
-	refuse := func(format string, a ...any) error {
-		return fmt.Errorf("%w: "+format, append([]any{errLinkRefused}, a...)...)
-	}
+// linkFollowed is R2 and R3 for the link st in the directory dirfd,
+// reached through the directories above: nil when it may be followed.
+func linkFollowed(dirfd int, above []int, st *unix.Stat_t, noLinks bool) error {
 	if noLinks {
-		return refuse("it lies on, or past, a FUSE file system a user mounted, where an owner proves nothing")
+		return linkRule(0, 0, 0, false, true)
 	}
 	var dir unix.Stat_t
 	if err := unix.Fstat(dirfd, &dir); err != nil {
-		return refuse("the directory holding it cannot be examined (%v)", err)
+		return fmt.Errorf("%w: the directory holding it cannot be examined (%v)", errLinkRefused, err)
 	}
-	// Root's directory, or in a user namespace the host's root's. There
-	// the host's links show the overflow uid, and so would a link of
-	// the namespace's own nobody: they are followed only where nobody
-	// but the owner can make one, a sticky directory included.
-	host := dir.Uid != 0 && dir.Uid == overflowUID() && hostOwned(dirfd)
+	host := dir.Uid != 0 && dir.Uid == overflowUID() && hostOwned(dirfd) && hostChain(above)
+	return linkRule(st.Uid, dir.Uid, dir.Mode, host, false)
+}
+
+// linkRule is the decision of R2 and R3 for a link owned by linkUID in
+// a directory owned by dirUID with mode dirMode. host says that the
+// directory, shown as the overflow uid, belongs to an owner outside
+// this user namespace's map (hostOwned), as does every directory above
+// it or to root (hostChain); noLinks that the walk is on, or past, a
+// FUSE file system a user mounted.
+//
+// With host the directory counts as root's. The links of the same
+// outside owner show the overflow uid too, and so would a link of a
+// user nobody the namespace maps: they are followed only where nobody
+// but the directory's owner can make one, which a sticky directory
+// that others can write is not.
+func linkRule(linkUID, dirUID, dirMode uint32, host, noLinks bool) error {
+	refuse := func(format string, a ...any) error {
+		return fmt.Errorf("%w: "+format, append([]any{errLinkRefused}, a...)...)
+	}
 	switch {
-	case dir.Uid != 0 && !host:
-		return refuse("the directory holding it is owned by uid %d, not by root", dir.Uid)
-	case dir.Mode&0o022 != 0 && dir.Mode&unix.S_ISVTX == 0:
-		return refuse("the directory holding it is writable by others (mode %04o) and not sticky", dir.Mode&0o7777)
-	case st.Uid != 0 && !(host && st.Uid == overflowUID() && dir.Mode&0o022 == 0):
-		return refuse("it is owned by uid %d, not by root", st.Uid)
+	case noLinks:
+		return refuse("it lies on, or past, a FUSE file system a user mounted, where an owner proves nothing")
+	case dirUID != 0 && !host:
+		return refuse("the directory holding it is owned by uid %d, not by root", dirUID)
+	case dirMode&0o022 != 0 && dirMode&unix.S_ISVTX == 0:
+		return refuse("the directory holding it is writable by others (mode %04o) and not sticky", dirMode&0o7777)
+	case linkUID != 0 && !(host && linkUID == dirUID && dirMode&0o022 == 0):
+		return refuse("it is owned by uid %d, not by root", linkUID)
 	}
 	return nil
+}
+
+// hostChain reports whether every directory in dirs, the ones a path
+// passed on its way, is root's or an outside owner's (hostOwned) and
+// not writable by group or others. An outside owner need not be the
+// host's root: a subordinate uid, the host's nobody or the owner of a
+// volume bound into a container are shown the same way. Such an owner
+// counts only where the whole way down from "/" is the host's or
+// root's: a volume of an outside user mounted below a directory a
+// user of the namespace owns does not.
+func hostChain(dirs []int) bool {
+	for _, d := range dirs {
+		var st unix.Stat_t
+		if err := unix.Fstat(d, &st); err != nil {
+			return false
+		}
+		if st.Mode&0o022 != 0 {
+			return false
+		}
+		if st.Uid != 0 && !(st.Uid == overflowUID() && hostOwned(d)) {
+			return false
+		}
+	}
+	return true
 }
 
 // overflowUID is the uid the kernel shows for an owner it cannot map.
@@ -430,17 +484,18 @@ var overflowUID = func() func() uint32 {
 }()
 
 // hostOwned reports whether the directory open at dirfd, which shows
-// the overflow uid as its owner, belongs to a user outside this user
-// namespace's id mapping: in a container, the host's root, who owns /,
-// /var, /proc and /dev there. The uid alone does not tell: a namespace
-// that maps 0-65535 has a user nobody with the same number. The kernel
-// does: O_NOATIME is for a file's owner, or for CAP_FOWNER over it,
-// which the namespace's root has over every inode whose owner is
-// mapped and over no other (inode_owner_or_capable). EPERM is
-// therefore an owner from outside; it comes from the VFS, the same on
-// a read-only file system, on procfs and on a network one. Whoever
-// owns such a directory, no process of the namespace made a link in it
-// unless its mode lets others write, which linkFollowed rules out.
+// the overflow uid as its owner, belongs to an owner outside this user
+// namespace's id map: in a container, the host's root, who owns /,
+// /var, /proc and /dev there (or another user of the host's: see
+// hostChain). The uid alone does not tell: a namespace that maps
+// 0-65535 has a user nobody with the same number. The kernel does:
+// O_NOATIME is for a file's owner, or for CAP_FOWNER over it, which
+// the namespace's root has over every inode whose owner is mapped and
+// over no other (inode_owner_or_capable). EPERM is therefore an owner
+// from outside; it comes from the VFS, the same on a read-only file
+// system, on procfs and on a network one. No process of the namespace
+// can be that owner, so none made a link in such a directory unless
+// its mode lets others write, which linkRule rules out.
 //
 // It is false in the initial namespace, where every owner is mapped,
 // and for a runner without CAP_FOWNER, to whom EPERM proves nothing.
@@ -456,21 +511,15 @@ var hostOwned = func(dirfd int) bool {
 	return err == unix.EPERM
 }
 
-// haveFowner reports whether the runner holds CAP_FOWNER, read once.
-var haveFowner = func() func() bool {
-	have, done := false, false
-	return func() bool {
-		if !done {
-			done = true
-			hdr := unix.CapUserHeader{Version: unix.LINUX_CAPABILITY_VERSION_3}
-			var data [2]unix.CapUserData
-			if unix.Capget(&hdr, &data[0]) == nil {
-				have = data[0].Effective&(1<<unix.CAP_FOWNER) != 0
-			}
-		}
-		return have
+// haveFowner reports whether the calling thread holds CAP_FOWNER.
+func haveFowner() bool {
+	hdr := unix.CapUserHeader{Version: unix.LINUX_CAPABILITY_VERSION_3}
+	var data [2]unix.CapUserData
+	if unix.Capget(&hdr, &data[0]) != nil {
+		return false
 	}
-}()
+	return data[0].Effective&(1<<unix.CAP_FOWNER) != 0
+}
 
 // untrustedFUSE is R3 for the directory open at fd: whether it lies on
 // a FUSE file system mounted by a user other than root. statfs answers
@@ -563,13 +612,14 @@ func resolvePath(path string, mkdir bool) (string, error) {
 	if err := requireProc(); err != nil {
 		return "", err
 	}
-	// The walk passes an automount point without triggering it (O_PATH,
-	// open(2)) and finds nothing mounted there. A lookup through the
-	// path does trigger it: "path/." and not the path, since stat(2)
-	// does not trigger one on the last component either. Its result is
-	// not used; it follows links, but looks up and nothing more.
-	var st unix.Stat_t
-	_ = unix.Stat(path+"/.", &st)
+	// Nothing is looked up through the path before the rule has judged
+	// its components: a stat of the path would follow every link as
+	// root, a user's too, trigger an automount where such a link led
+	// and wait on a FUSE daemon of the user's. An automount point on
+	// the way is triggered by the walk itself: each directory is opened
+	// O_DIRECTORY, and the kernel mounts what is due there for a lookup
+	// that asks for a directory, O_PATH or not (LOOKUP_DIRECTORY in
+	// follow_automount), then carries on onto the new mount.
 	fd, real, err := walk("/", path, walkOpts{follow: true, mkdir: mkdir, track: mkdir})
 	if err != nil {
 		return "", err
