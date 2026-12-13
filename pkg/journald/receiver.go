@@ -339,12 +339,15 @@ func (r *Receiver) reportSuppressed(uid uint32, n int) {
 // with the receiver's own values: the trusted fields, its timestamps
 // (an mts in the future would land in the persisted marker and hide the
 // shutdown tail), the boot/machine IDs and hostname, the unit
-// (_SLINIT_UNIT, which -u matches), and client fields named like
-// trusted ones, which systemd's journald drops too.
+// (_SLINIT_UNIT, which -u matches), the namespace (which daemon's
+// journal an entry belongs to is the daemon's word, as systemd's
+// namespaces are its sockets), and client fields named like trusted
+// ones, which systemd's journald drops too.
 func stampUntrusted(evt *journal.Event) {
 	evt.StripTrusted()
 	evt.Transport = journal.TransportNative
 	evt.Unit = ""
+	evt.Namespace = ""
 	evt.Now()
 	evt.BootID, evt.MachineID, evt.Hostname = journal.CachedIDs()
 	for k := range evt.Fields {

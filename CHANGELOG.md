@@ -173,6 +173,12 @@ in full under Security or Fixed):
 
 ### Security
 
+- **Any local user could label its entries with any journal
+  namespace.** slinit-journald took a sender's `namespace` as sent on
+  its world-writable events socket, so `slinit-journalctl --namespace=NS`
+  over that journal showed an unprivileged user's lines as NS's. It is
+  now cleared for senders other than root and the daemon's own user; a
+  namespace daemon stamps its own namespace on them, as before.
 - **A dynamic-user service's `configuration-directory` was given to
   its UID, and stayed that UID's after the stop** (since 4.15.0). The
   directory is the administrator's: it is not re-owned with the
