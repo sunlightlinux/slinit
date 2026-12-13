@@ -1,13 +1,18 @@
 package shutdown
 
 import (
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // syncChildStandIn makes this test binary play the sync child when the
@@ -26,6 +31,22 @@ func syncChildStandIn() {
 		helperSync = func() { os.WriteFile(os.Getenv("SLINIT_TEST_SYNC_MARKER"), []byte("synced"), 0o644) }
 		RunSyncHelper([]string{"slinit", SyncHelperArg})
 		os.Exit(3) // not reached: the helper exits
+	case "fds":
+		// The helper, reporting what it has open in place of syncing.
+		helperSync = func() {
+			var lines []string
+			ents, _ := os.ReadDir("/proc/self/fd")
+			for _, e := range ents {
+				target, err := os.Readlink("/proc/self/fd/" + e.Name())
+				if err != nil {
+					continue // the descriptor ReadDir itself had
+				}
+				lines = append(lines, e.Name()+" "+target)
+			}
+			os.WriteFile(os.Getenv("SLINIT_TEST_SYNC_MARKER"), []byte(strings.Join(lines, "\n")), 0o644)
+		}
+		RunSyncHelper(os.Args)
+		os.Exit(3)
 	}
 	os.Exit(0)
 }
@@ -169,5 +190,85 @@ func TestRunSyncHelper(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(marker); string(b) != "synced" {
 		t.Errorf("the helper exited 0 without syncing")
+	}
+}
+
+// The sync child can hang for the life of the machine, and what it
+// inherited stays open as long. It is started with nothing: /dev/null
+// on 0 to 2 and none of what this process holds open.
+func TestSyncChildInheritsNoDescriptor(t *testing.T) {
+	dir := t.TempDir()
+	// What PID 1 has open when it syncs: files, pipes, listeners.
+	held, err := os.Create(filepath.Join(dir, "held"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Close()
+	pr, pw, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pr.Close()
+	defer pw.Close()
+	ln, err := net.Listen("unix", filepath.Join(dir, "sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+
+	// Whatever this test binary itself was started with and never
+	// marked close-on-exec is not the command's doing.
+	inherited := map[string]bool{}
+	ents, _ := os.ReadDir("/proc/self/fd")
+	for _, e := range ents {
+		fd, _ := strconv.Atoi(e.Name())
+		if flags, err := unix.FcntlInt(uintptr(fd), unix.F_GETFD, 0); err == nil && flags&unix.FD_CLOEXEC == 0 {
+			if target, err := os.Readlink("/proc/self/fd/" + e.Name()); err == nil {
+				inherited[target] = true
+			}
+		}
+	}
+
+	marker := filepath.Join(dir, "fds")
+	cmd := newSyncChildCmd(os.Args[0])
+	if len(cmd.Args) != 2 || cmd.Args[1] != SyncHelperArg {
+		t.Fatalf("the child's arguments are %q", cmd.Args)
+	}
+	if len(cmd.Env) != 0 {
+		t.Errorf("the child is given an environment: %q", cmd.Env)
+	}
+	cmd.Env = []string{"SLINIT_TEST_SYNC_CHILD=fds", "SLINIT_TEST_SYNC_MARKER=" + marker}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("helper: %v\n%s", err, out)
+	}
+	b, err := os.ReadFile(marker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := 0
+	for _, line := range strings.Split(string(b), "\n") {
+		f := strings.SplitN(line, " ", 2)
+		if len(f) != 2 {
+			continue
+		}
+		seen++
+		fd, target := f[0], f[1]
+		switch {
+		case fd == "0" || fd == "1" || fd == "2":
+			if fd == "0" && target != "/dev/null" {
+				t.Errorf("the child's standard input is %s, want /dev/null", target)
+			}
+		case strings.HasPrefix(target, "anon_inode:"),
+			strings.HasPrefix(target, "/sys/fs/cgroup/") && strings.HasSuffix(target, "/cpu.max"):
+			// The child's own runtime: its poller, and the CPU
+			// limit it keeps open to size GOMAXPROCS.
+		case inherited[target]:
+			t.Logf("fd %s (%s) comes from this test's own parent, not from the command", fd, target)
+		default:
+			t.Errorf("the sync child holds fd %s -> %s", fd, target)
+		}
+	}
+	if seen < 3 {
+		t.Fatalf("the helper reported %d descriptors:\n%s", seen, b)
 	}
 }

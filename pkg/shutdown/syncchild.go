@@ -54,8 +54,20 @@ var syncChildCmd = func() *exec.Cmd {
 	if _, err := os.Stat(exe); err != nil {
 		exe = os.Args[0]
 	}
+	return newSyncChildCmd(exe)
+}
+
+// newSyncChildCmd is the sync child's command: no environment, and no
+// descriptor of PID 1's. The child can hang for the life of the machine,
+// and what it held would stay open as long: a listening socket nobody
+// could bind again, the watchdog device. It gets /dev/null on 0 to 2 and
+// nothing else, which holds as long as everything PID 1 opens is
+// close-on-exec (TestPID1FdsAreCloseOnExec in cmd/slinit).
+func newSyncChildCmd(exe string) *exec.Cmd {
 	cmd := exec.Command(exe, SyncHelperArg)
 	cmd.Env = []string{}
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = nil, nil, nil
+	cmd.ExtraFiles = []*os.File{}
 	return cmd
 }
 
