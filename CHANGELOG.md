@@ -24,6 +24,22 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+## [4.17.4] — 2026-12-13
+
+**A shutdown after a slinit update leaves the root filesystem clean.**
+One fix in the last step of a shutdown. The control protocol stays at
+version 7; no command, reply, directive or option is added. What
+changes for an existing setup:
+
+- When slinit or a library it maps was replaced on disk since boot, PID
+  1 finishes the shutdown from a copy of itself in memory, so `/` can
+  be remounted read-only; ext4 no longer replays its journal at the
+  boot after an update. A shutdown with nothing replaced is unchanged.
+- The update that brings this version is still shut down by the old
+  PID 1, and so leaves `/` writable one last time.
+- PID 1 takes an argument of its own for this, `--resume-shutdown`;
+  nothing else should pass it.
+
 ### Fixed
 
 - **The first shutdown after every slinit update left the root
