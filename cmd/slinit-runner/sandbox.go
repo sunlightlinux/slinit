@@ -468,6 +468,26 @@ func isRootDir(path string) bool {
 	return err == nil && real == "/"
 }
 
+// reenterWorkingDir enters the working directory again, by its path. A
+// working directory is a reference to a directory in one mount, taken
+// before the sandbox mounted over paths: it kept naming what was there
+// before, so relative paths wrote into a tree read-only-paths or
+// protect-system had made read-only for every absolute path, and read a
+// directory that inaccessible-paths, protect-home or private-tmp had
+// hidden. A path that no longer leads anywhere becomes "/", where systemd
+// starts a service that has no WorkingDirectory=.
+func reenterWorkingDir() error {
+	if wd, err := unix.Getwd(); err == nil && strings.HasPrefix(wd, "/") {
+		if unix.Chdir(wd) == nil {
+			return nil
+		}
+	}
+	if err := unix.Chdir("/"); err != nil {
+		return fmt.Errorf("sandbox: chdir /: %w", err)
+	}
+	return nil
+}
+
 // madeRO holds the mount points remountTreeRO turned read-only, so that
 // a writable bind made later turns back exactly those and leaves read-only
 // what was read-only before the sandbox.

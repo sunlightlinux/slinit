@@ -303,7 +303,13 @@ what tells you the oldest slinit your configuration will run on. See
     signal is sent.
 
 **working-dir**=*path*
-:   Working directory for the service.
+:   Working directory for the service. Without it the service starts in
+    the directory slinit itself runs in: */* under PID 1 on a booted
+    system, a container's *WORKDIR* when slinit is the container's
+    PID 1. With a filesystem sandbox or a **protect-\*** setting that
+    mounts, that directory is entered again by its path once the mounts
+    are made, so it is the directory the sandbox shows there, and */*
+    when the path no longer leads anywhere.
 
 **run-as**=*user*[:*group*]
 :   Drop privileges to *user* (and optionally *group*) before exec.
