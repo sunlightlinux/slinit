@@ -292,7 +292,11 @@ signal-process-only** is signalled in its main process alone, and so is
 :   Send SIGSTOP to the service's process group (only the main process
     with **options = signal-process-only**), or run its
     **control-command-STOP** if it has one. The service remains in the
-    *running* state from slinit's point of view.
+    *running* state from slinit's point of view. Only a service that is
+    started or starting can be paused: one that is stopping is refused
+    (a stop continues a paused process as it begins, with every
+    **kill-mode**, and a pause after that would hold the stop until
+    **stop-timeout**).
 
 **continue** *service* (alias **cont**)
 :   Counterpart to **pause**: send SIGCONT.

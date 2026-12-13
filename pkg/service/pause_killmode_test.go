@@ -194,3 +194,70 @@ func TestPausedStartingServiceTimesOut(t *testing.T) {
 		t.Fatalf("paused service past its start-timeout not stopped within 3s (stop-timeout 10s): state %v", got)
 	}
 }
+
+// kill-mode = none sends no stop signal, and its branch of the stop
+// returned before the SIGCONT too: a paused service stayed in state T
+// until the stop-timeout's kill, and with stop-timeout = 0 was STOPPING
+// for good, though its process would have ended by itself.
+func TestPausedServiceStopsKillModeNone(t *testing.T) {
+	set, _ := newTestSet()
+	svc := NewProcessService(set, "paused-none")
+	svc.SetCommand([]string{"/bin/sleep", "1"})
+	svc.SetStopTimeout(0)
+	svc.Record().SetKillMode(KillModeNone)
+	set.AddService(svc)
+	set.StartService(svc)
+	if got := waitForState(t, svc, StateStarted, 2*time.Second); got != StateStarted {
+		t.Fatalf("expected STARTED, got %v", got)
+	}
+	pid := svc.PID()
+	t.Cleanup(func() {
+		_ = syscall.Kill(-pid, syscall.SIGKILL)
+		waitForState(t, svc, StateStopped, 2*time.Second)
+	})
+	if !set.PauseService(svc) {
+		t.Fatal("Pause() on a running service returned false")
+	}
+	waitProcStopped(t, pid)
+
+	set.StopService(svc)
+	if got := waitForState(t, svc, StateStopped, 4*time.Second); got != StateStopped {
+		t.Fatalf("paused kill-mode = none service still %v (process state %q): never continued", got, procState(pid))
+	}
+}
+
+// pause is for a service that is up or coming up. Accepted while the
+// service was STOPPING, it stopped the process after the stop's SIGCONT
+// had gone: the stop then waited for the stop-timeout's kill, and with
+// stop-timeout = 0 until someone sent `continue`.
+func TestPauseRefusedWhileStopping(t *testing.T) {
+	set, _ := newTestSet()
+	svc := NewProcessService(set, "pause-stopping")
+	svc.SetCommand([]string{"/bin/sh", "-c", `trap "" TERM; while :; do sleep 1; done`})
+	svc.SetStopTimeout(time.Second)
+	set.AddService(svc)
+	set.StartService(svc)
+	if got := waitForState(t, svc, StateStarted, 2*time.Second); got != StateStarted {
+		t.Fatalf("expected STARTED, got %v", got)
+	}
+	pid := svc.PID()
+	t.Cleanup(func() { _ = syscall.Kill(-pid, syscall.SIGKILL) })
+	time.Sleep(100 * time.Millisecond) // let the shell set its trap
+	set.StopService(svc)
+	if got := svc.State(); got != StateStopping {
+		t.Fatalf("state %v after the stop of a process ignoring SIGTERM, want STOPPING", got)
+	}
+	if set.PauseService(svc) {
+		t.Error("pause accepted for a service that is STOPPING")
+	}
+	if isPausedLocked(set, svc) {
+		t.Error("IsPaused() true after a refused pause")
+	}
+	if got := waitForState(t, svc, StateStopped, 4*time.Second); got != StateStopped {
+		t.Fatalf("expected STOPPED after stop-timeout, got %v", got)
+	}
+	// A stopped service has no process to pause, as before.
+	if set.PauseService(svc) {
+		t.Error("pause accepted for a stopped service")
+	}
+}

@@ -2629,6 +2629,10 @@ func (s *ProcessService) issueStopLocked() {
 	if s.Record().KillMode() == KillModeNone {
 		s.services.logger.Info("Service '%s': kill-mode=none, skipping primary signal",
 			s.serviceName)
+		// No signal, but a paused process is still continued: stopped,
+		// it can neither end by itself nor answer whatever else was to
+		// end it.
+		s.resumeForStop()
 		s.stopIssued = true
 		if s.stopTimeout > 0 {
 			s.armTimer(s.stopTimeout, timerStopTimeout)
@@ -5068,8 +5072,16 @@ func (s *ProcessService) signalWithControl(sig syscall.Signal) (run func(), hasP
 // pause suspends the service process with SIGSTOP, or returns
 // control-command-STOP for the caller to run. Called with queueMu held
 // (ServiceSet.PauseService), with the same split as signalWithControl.
+//
+// Only a service that is STARTED or STARTING is paused. A stop continues
+// a paused process once, as it begins (resumeForStop); a pause taken
+// while STOPPING came after that, and held the stop until its timeout's
+// kill, or with stop-timeout = 0 until a continue.
 func (s *ProcessService) pause() (run func(), ok bool) {
 	if s.pid <= 0 || s.paused {
+		return nil, false
+	}
+	if st := s.state.Load(); st != StateStarted && st != StateStarting {
 		return nil, false
 	}
 	if cmd, ok := s.controlCommands["STOP"]; ok && len(cmd) > 0 {

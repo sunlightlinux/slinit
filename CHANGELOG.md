@@ -175,6 +175,9 @@ in full under Security or Fixed):
   systemd-sysusers refuses** (a name with a dot or over 31 characters,
   a GECOS with `:`, a relative home): such accounts are no longer
   created; the line is reported and the file's other lines apply.
+- **`slinitctl pause` is refused for a service that is stopping**; it
+  was accepted and held the stop until `stop-timeout`. A service that
+  is started or starting is paused as before.
 
 ### Security
 
@@ -476,7 +479,12 @@ in full under Security or Fixed):
   the service died with it (with `new-session` it stayed stopped for
   good). Under `mixed` a main process that ends its own children could
   get no answer from them and the stop ran to `stop-timeout`. The stop
-  now continues what the pause stopped.
+  now continues what the pause stopped, with every `kill-mode`: with
+  `none`, which sends no stop signal, no SIGCONT was sent either, and a
+  paused service with `stop-timeout = 0` stayed stopping for good.
+  And `pause` is now refused while a service is stopping: taken after
+  the stop's SIGCONT, it held the stop until `stop-timeout`, or with
+  `stop-timeout = 0` until a `continue`.
 - **The converter's notes on `StandardOutput=`/`StandardError=` set to
   `journal+console`, `syslog+console`, `kmsg` or `kmsg+console` said the
   output had no slinit destination,** though a process service's output
