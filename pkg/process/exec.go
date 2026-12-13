@@ -1233,9 +1233,16 @@ func ensureServiceDirsWith(dirs []ServiceDir, s serviceDirSetup) error {
 			}
 			// From here the directory is the UID's: whatever comes of
 			// this start, the UID must not go back to the pool before
-			// the directory is closed.
-			if s.given != nil {
-				s.given(d)
+			// the directory is closed. A walk says so itself, once it
+			// has made its first change: one that can change nothing
+			// (a read-only file system) leaves no UID kept.
+			given := func() {
+				if s.given != nil {
+					s.given(d)
+				}
+			}
+			if !walk {
+				given()
 			}
 			if walk {
 				var notes walkNotes
@@ -1243,7 +1250,7 @@ func ensureServiceDirsWith(dirs []ServiceDir, s serviceDirSetup) error {
 				if !fresh {
 					others = s.othersSet()
 				}
-				err = reownServiceDir(fd, d.Path, &st, uid, gid, *pool, others, &notes)
+				err = reownServiceDir(fd, d.Path, &st, uid, gid, *pool, others, &notes, given)
 				s.tell(d.Path, &notes)
 			}
 			if err != nil {

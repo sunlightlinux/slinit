@@ -64,7 +64,12 @@ var reownPrevXattr = "trusted.slinit.reown-prev"
 // does, so an interrupted walk resumes from the same owner; that owner
 // is an account the administrator gave the directory, not a recycled
 // UID.
-func reownServiceDir(fd int, path string, st *unix.Stat_t, uid, gid uint32, pool UIDRange, skip map[DirID]struct{}, notes *walkNotes) error {
+//
+// began, when set, is called once the first change to the directory has
+// been made, or is about to be where the directory is not closed: from
+// then on something of it may be uid's. A directory that cannot be
+// changed at all (a read-only file system) fails before it.
+func reownServiceDir(fd int, path string, st *unix.Stat_t, uid, gid uint32, pool UIDRange, skip map[DirID]struct{}, notes *walkNotes, began func()) error {
 	prev := st.Uid
 	if prev == 0 {
 		buf := make([]byte, 16)
@@ -75,17 +80,27 @@ func reownServiceDir(fd int, path string, st *unix.Stat_t, uid, gid uint32, pool
 		}
 	}
 	keepPrev := prev != 0 && !pool.has(prev)
+	told := false
+	tell := func() {
+		if began != nil && !told {
+			began()
+		}
+		told = true
+	}
 	closeIt := true
 	if keepPrev && st.Uid != 0 {
 		if unix.Fsetxattr(fd, reownPrevXattr, []byte(strconv.FormatUint(uint64(prev), 10)), 0) != nil {
 			closeIt = false
+		} else {
+			tell()
 		}
 	}
 	if closeIt {
-		if err := closeForWalk(fd, path); err != nil {
+		if err := closeForWalkThen(fd, path, tell); err != nil {
 			return err
 		}
 	}
+	tell()
 	if err := reownTree(fd, path, prev, uid, gid, pool, skip, notes); err != nil {
 		return err
 	}
@@ -121,9 +136,16 @@ var closeChown = unix.Fchown
 // earlier owner's, after it root's and marked, and either way the next
 // start walks. Its owner can undo the chmod until the chown; it is done
 // again after.
-func closeForWalk(fd int, path string) error {
+func closeForWalk(fd int, path string) error { return closeForWalkThen(fd, path, nil) }
+
+// closeForWalkThen is closeForWalk, and calls changed as soon as the
+// first change to the directory has been made.
+func closeForWalkThen(fd int, path string, changed func()) error {
 	if err := unix.Fchmod(fd, walkClosedMode); err != nil {
 		return fmt.Errorf("%s: chmod: %w", path, err)
+	}
+	if changed != nil {
+		changed()
 	}
 	if err := closeChown(fd, 0, 0); err != nil {
 		return fmt.Errorf("%s: chown: %w", path, err)
