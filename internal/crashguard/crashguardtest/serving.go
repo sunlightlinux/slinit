@@ -17,7 +17,8 @@ import (
 // "runtime" in a run-time check of it, "sort" in a callback of this
 // package that the standard library calls, "other" under a call into
 // another package of the module, "deep" 200 frames down a recursion
-// there, "generic" under a generic function of it.
+// there, "generic" under a generic function of it, "buried" in this
+// package again, 300 of its own frames above the one call into another.
 func Serve(what string) (returned chan struct{}) {
 	returned = make(chan struct{})
 	go func() {
@@ -44,5 +45,18 @@ func handle(what string) {
 		other.Deep(200, func() { panic("deep under another package") })
 	case "generic":
 		other.Gen(1, func() { panic("under a generic function") })
+	case "buried":
+		other.Call(func() { own(300, func() { panic("far above another package") }) })
 	}
+}
+
+// own calls f at the bottom of n frames of this package.
+//
+//go:noinline
+func own(n int, f func()) int {
+	if n == 0 {
+		f()
+		return 0
+	}
+	return own(n-1, f) + 1
 }

@@ -122,7 +122,10 @@ func TestServingPanicInAnotherPackageCrashes(t *testing.T) {
 	// "deep": the stack walk read 128 frames, and a panic at the bottom
 	// of a longer recursion in the other package showed none of the
 	// serving code at all - and was recovered.
-	for what, frame := range map[string]string{"other": "other.Call", "deep": "other.Deep", "generic": "other.Gen"} {
+	// "buried": the other package's one frame lies under 300 of the
+	// serving package's own; a walk that stops at the innermost 128
+	// sees only those, and recovers.
+	for what, frame := range map[string]string{"other": "other.Call", "deep": "other.Deep", "generic": "other.Gen", "buried": "other.Call"} {
 		crashes, logs := install(t)
 		select {
 		case c := <-crashes:
