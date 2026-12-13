@@ -854,40 +854,84 @@ const remountPasses = 4
 // strict. So a mount is remounted only through a descriptor that lies
 // on the very mount the table lists (the mount id of fdinfo), and one
 // that is not reached is skipped only on proof that nothing can reach
-// it (mountUnreachable). The table is then read again, and what is
+// it (proveUnreachable). The table is then read again, and what is
 // neither as wanted nor unreachable is tried again; after
 // remountPasses the start fails, naming the mount.
+//
+// The mounts a pass did not reach are judged together, at the cost of
+// one more look at the table for all of them, and a verdict holds for
+// as long as the table lists the same mounts at the same places
+// (unreachable): protect-home = yes hides every mount below /home, and
+// protect-system = strict then meets each of them, in every pass and
+// again for every read-write-paths entry.
 func remountTree(what, top string, r treeRemount) error {
 	real := filepath.Clean(top)
 	pending := ""
+	// settled is the table a proof of the pass before ended on, read
+	// after everything that pass did: the next pass starts from it.
+	var settled []mountEntry
 	for pass := 0; pass < remountPasses; pass++ {
-		table, err := readMountinfo()
-		if err != nil {
-			return err
+		entries := settled
+		settled = nil
+		if entries == nil {
+			table, err := readMountinfo()
+			if err != nil {
+				return err
+			}
+			entries = parseMountTable(table)
 		}
-		tree := parseMountTree(table, real)
+		tree := mountTreeOf(entries, real)
 		if len(tree) == 0 || tree[0].point != real {
 			return fmt.Errorf("%s: not a mount point", top)
 		}
+		shape := mountShape(entries)
+		known := unreachable.under(shape)
+		var missed []missedMount
+		trusted, tried := "", false
 		pending = ""
 		for i, m := range tree {
 			if r.skip(i, m) || (pass > 0 && r.done(m)) {
 				continue
 			}
+			if i > 0 && known[m.id] {
+				trusted = m.point
+				continue
+			}
+			tried = true
 			reached, openErr, err := remountByID(m, r.flags(m))
 			if err != nil {
 				return fmt.Errorf("%s %s: %w", what, m.point, err)
 			}
-			if reached {
+			switch {
+			case reached:
 				if r.made != nil {
 					r.made(m)
 				}
-				continue
+			case i == 0:
+				pending = m.point
+			default:
+				missed = append(missed, missedMount{m, openErr})
 			}
-			if i > 0 && mountUnreachable(m, openErr) {
-				continue
+		}
+		if len(missed) > 0 {
+			var proven map[int]bool
+			proven, settled = proveUnreachable(missed)
+			for _, u := range missed {
+				if !proven[u.m.id] && pending == "" {
+					pending = u.m.point
+				}
 			}
-			pending = m.point
+		} else if trusted != "" && tried && pass > 0 {
+			// This pass may be the last, and it took time: the verdicts
+			// taken over were for a table of this shape, which it had
+			// when the pass began, and they stand if it has that shape
+			// still. (The first pass is never the last; the next one
+			// reads the table again.)
+			after, ok := stableMountinfo()
+			if !ok || mountShape(parseMountTable(after)) != shape {
+				unreachable.under("")
+				pending = trusted
+			}
 		}
 		if pending == "" && pass > 0 {
 			return nil
@@ -928,57 +972,125 @@ func remountByID(m mountPoint, flags uintptr) (reached bool, openErr, err error)
 	return true, nil, nil
 }
 
-// mountUnreachable reports that m, which its path did not lead to, can
-// be reached by nobody through that path, so that leaving it as it is
-// leaves nothing open. That takes all of:
+// missedMount is a mount of a tree that its path did not lead to, with
+// the error that kept the path from being opened, if one did.
+type missedMount struct {
+	m       mountPoint
+	openErr error
+}
+
+// unreachable holds the mounts proven out of reach, for as long as the
+// table lists the same mounts with the same parents at the same places
+// (shape): a later pass, or the remount of another tree, tries their
+// paths again but does not prove them again. A remount changes flags,
+// not the shape; a mount the sandbox makes, or a rename above a mount
+// point, changes it, and everything is proven anew.
+var unreachable provenUnreachable
+
+type provenUnreachable struct {
+	shape string
+	ids   map[int]bool
+}
+
+// under returns the mounts proven out of reach under a table of that
+// shape: none when the shape is another.
+func (p *provenUnreachable) under(shape string) map[int]bool {
+	if p.shape != shape {
+		p.shape, p.ids = shape, nil
+	}
+	return p.ids
+}
+
+func (p *provenUnreachable) add(shape string, ids map[int]bool) {
+	if p.shape != shape || p.ids == nil {
+		p.shape, p.ids = shape, map[int]bool{}
+	}
+	for id := range ids {
+		p.ids[id] = true
+	}
+}
+
+// mountShape is what a proof of proveUnreachable rests on: each mount's
+// id, parent and mount point, in the table's order.
+func mountShape(entries []mountEntry) string {
+	var b strings.Builder
+	for _, e := range entries {
+		b.WriteString(strconv.Itoa(e.id))
+		b.WriteByte(' ')
+		b.WriteString(strconv.Itoa(e.parent))
+		b.WriteByte(' ')
+		b.WriteString(e.point)
+		b.WriteByte('\n')
+	}
+	return b.String()
+}
+
+// proveUnreachable returns those of missed that can be reached by
+// nobody through their path, so that leaving them as they are leaves
+// nothing open. For a mount that takes all of:
 //
-//   - the table still lists m at that path;
+//   - the table still lists it at that path;
 //   - by the table the path leads to another mount, one mounted later
-//     on it or on a directory above it (mountShadowed), and following
-//     the path as far as it goes does arrive on that mount; or the
-//     path ends with EACCES in a directory of a mount m hangs below
-//     (in a user namespace /sys/kernel/debug is mode 0700 and owned by
-//     a root that is not ours, so /sys/kernel/debug/tracing is out of
-//     reach; the service cannot get there either);
+//     on it or on a directory above it (shadowed), and following the
+//     path as far as it goes does arrive on that mount; or the path
+//     ends with EACCES in a directory of a mount it hangs below (in a
+//     user namespace /sys/kernel/debug is mode 0700 and owned by a
+//     root that is not ours, so /sys/kernel/debug/tracing is out of
+//     reach; the service cannot get there either); or the directory it
+//     is mounted on was removed, which the kernel marks with a suffix
+//     no file name can hold;
 //   - the table read the same before and after that, twice in a row
 //     each time: a table read while a directory is renamed can list
 //     two mounts by names they never had together.
 //
 // A path that merely leads elsewhere at the moment, as during a
-// rename, passes none of this, and the caller tries again.
-func mountUnreachable(m mountPoint, openErr error) bool {
+// rename, passes none of this, and the caller tries again. The table
+// is read and indexed once for all of missed, and a directory on the
+// way to several of them is opened once. With the verdicts comes the
+// table they were reached on, nil when there is none.
+func proveUnreachable(missed []missedMount) (map[int]bool, []mountEntry) {
 	before, ok := stableMountinfo()
 	if !ok {
-		return false
+		return nil, nil
 	}
 	entries := parseMountTable(before)
-	if !mountListedAt(entries, m.id, m.point) {
-		return false
-	}
-	// The directory it is mounted on was removed, which the kernel
-	// marks with a suffix no file name can hold.
-	gone := strings.HasSuffix(m.point, "//deleted")
-	if !gone {
-		last, lastErr := deepestMount(m.point)
+	idx := indexMounts(entries)
+	reach := newDeepestWalker()
+	defer reach.close()
+	proven := map[int]bool{}
+	for _, u := range missed {
+		m := u.m
+		if !idx.listedAt(m.id, m.point) {
+			continue
+		}
+		if strings.HasSuffix(m.point, "//deleted") {
+			proven[m.id] = true
+			continue
+		}
+		last, lastErr := reach.deepest(m.point)
 		if last < 0 {
-			return false
+			continue
 		}
 		var w *walkError
 		switch {
-		case mountShadowed(entries, m.id):
-			if last != mountAtPath(entries, m.point) {
-				return false
-			}
+		case idx.atPath(m.point) != m.id:
+			proven[m.id] = last == idx.atPath(m.point)
 		case errors.As(lastErr, &w) && errors.Is(w.err, unix.EACCES):
-			if !mountAncestors(entries, m.id)[last] {
-				return false
-			}
-		default:
-			return false
+			proven[m.id] = idx.hangsBelow(m.id, last)
+		}
+		if !proven[m.id] {
+			delete(proven, m.id)
 		}
 	}
+	if len(proven) == 0 {
+		return nil, nil
+	}
 	after, ok := stableMountinfo()
-	return ok && after == before
+	if !ok || after != before {
+		return nil, nil
+	}
+	unreachable.add(mountShape(entries), proven)
+	return proven, entries
 }
 
 // stableMountinfo reads the mount table until two reads in a row give
@@ -1001,102 +1113,168 @@ func stableMountinfo() (table string, ok bool) {
 	return "", false
 }
 
-// deepestMount follows path, a mount point as the table lists it, as
-// far as it can be opened, and returns the id of the mount it arrives
-// on there (-1 when not even "/" can be asked) with the error that
-// stopped it, nil at the end of the path.
-func deepestMount(path string) (int, error) {
-	comps := strings.Split(strings.Trim(path, "/"), "/")
+// deepestWalker follows mount points, as the table lists them, as far
+// as each can be opened, and remembers every directory it has asked:
+// the mounts below one hidden directory share the way to it, and the
+// directory they lie in stays open from one to the next.
+type deepestWalker struct {
+	steps map[string]deepestStep
+	dir   string // the directory held open, "" for none
+	fd    int
+}
+
+type deepestStep struct {
+	id  int // the mount the directory lies on, -1 when it was not opened
+	err error
+}
+
+func newDeepestWalker() *deepestWalker {
+	return &deepestWalker{steps: map[string]deepestStep{}, fd: -1}
+}
+
+func (w *deepestWalker) close() {
+	if w.fd >= 0 {
+		unix.Close(w.fd)
+	}
+	w.dir, w.fd = "", -1
+}
+
+// deepest returns the id of the mount the path arrives on where it can
+// be followed no further (-1 when that cannot be told), with the error
+// that stopped it, nil at the end of the path.
+func (w *deepestWalker) deepest(path string) (int, error) {
 	last := -1
+	prefix := "/"
+	comps := strings.Split(strings.Trim(path, "/"), "/")
 	for k := 0; k <= len(comps); k++ {
-		fd, err := openNoFollow("/" + strings.Join(comps[:k], "/"))
-		if err != nil {
-			return last, err
+		parent := prefix
+		if k > 0 {
+			if comps[k-1] == "" {
+				continue
+			}
+			prefix = strings.TrimSuffix(prefix, "/") + "/" + comps[k-1]
 		}
-		id, err := mountIDOf(fd)
-		unix.Close(fd)
-		if err != nil {
-			return -1, err
+		step, ok := w.steps[prefix]
+		if !ok {
+			var fd int
+			var err error
+			if k == 0 {
+				fd, err = openNoFollow("/")
+			} else {
+				fd, err = w.openIn(parent, comps[k-1])
+			}
+			if errors.Is(err, errUnsettled) {
+				return -1, err
+			}
+			step = deepestStep{id: -1, err: err}
+			if err == nil {
+				step.id, err = mountIDOf(fd)
+				unix.Close(fd)
+				if err != nil {
+					// It is there and its mount cannot be told: no
+					// verdict rests on that.
+					return -1, err
+				}
+			}
+			w.steps[prefix] = step
 		}
-		last = id
+		if step.id < 0 {
+			return last, step.err
+		}
+		last = step.id
 	}
 	return last, nil
 }
 
-// mountListedAt reports whether the table lists mount id at point.
-func mountListedAt(entries []mountEntry, id int, point string) bool {
-	for _, e := range entries {
-		if e.id == id {
-			return e.point == point
+// errUnsettled is a directory that was opened a moment ago and cannot
+// be opened now.
+var errUnsettled = errors.New("the directory changed")
+
+// openIn opens name in the directory dir, which the walker has opened
+// before, the way walk opens a component of a path it follows no link
+// on: a directory, or what a mount on a file is mounted on.
+func (w *deepestWalker) openIn(dir, name string) (int, error) {
+	if w.dir != dir {
+		w.close()
+		fd, err := openNoFollow(dir)
+		if err != nil {
+			return -1, errUnsettled
+		}
+		w.dir, w.fd = dir, fd
+	}
+	fd, err := walkOpenat(w.fd, name, openDir, 0)
+	if err == unix.ENOTDIR {
+		fd, err = walkOpenat(w.fd, name, unix.O_PATH|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+		if err == nil {
+			var st unix.Stat_t
+			if serr := unix.Fstat(fd, &st); serr != nil || st.Mode&unix.S_IFMT == unix.S_IFLNK {
+				unix.Close(fd)
+				if serr == nil {
+					serr = unix.ELOOP
+				}
+				return -1, &walkError{name, serr}
+			}
 		}
 	}
-	return false
+	if err != nil {
+		return -1, &walkError{name, err}
+	}
+	return fd, nil
 }
 
-// mountAncestors is the set of mounts id hangs below: its parent, the
-// parent's parent, up to the root of the namespace.
-func mountAncestors(entries []mountEntry, id int) map[int]bool {
-	parent := map[int]int{}
-	for _, e := range entries {
-		parent[e.id] = e.parent
-	}
-	anc := map[int]bool{}
-	for p, ok := parent[id]; ok && !anc[p] && p != id; p, ok = parent[p] {
-		anc[p] = true
-	}
-	return anc
+// mountIndex is a mount table arranged for following paths through it.
+type mountIndex struct {
+	byID map[int]mountEntry
+	// child is the mount with that parent at that mount point; a later
+	// line wins among several, which only siblings on one directory are.
+	child map[mountChild]int
+	root  int
 }
 
-// mountShadowed reports whether the path of mount id leads, by the
-// table, to another mount: one mounted later on that path or on a
-// directory above it lies in the way. A path lookup crosses onto such
-// a mount at its mount point and stays on it, so it never arrives at
-// the directory id is mounted on.
-func mountShadowed(entries []mountEntry, id int) bool {
+type mountChild struct {
+	parent int
+	point  string
+}
+
+func indexMounts(entries []mountEntry) *mountIndex {
+	x := &mountIndex{byID: make(map[int]mountEntry, len(entries)), child: make(map[mountChild]int, len(entries)), root: -1}
 	for _, e := range entries {
-		if e.id == id {
-			return mountAtPath(entries, e.point) != id
+		x.byID[e.id] = e
+	}
+	for _, e := range entries {
+		if _, ok := x.byID[e.parent]; e.point == "/" && (!ok || e.parent == e.id) {
+			x.root = e.id
+			continue
+		}
+		if e.parent != e.id {
+			x.child[mountChild{e.parent, e.point}] = e.id
 		}
 	}
-	return false
+	return x
 }
 
-// mountAtPath follows path through the table as a lookup follows it
-// through the mounts: from the root's mount, at each directory of the
-// path onto the mount whose parent is the mount arrived on and whose
-// mount point is that directory, and onto what is stacked on that. It
+// atPath follows path through the table as a lookup follows it through
+// the mounts: from the root's mount, at each directory of the path
+// onto the mount whose parent is the mount arrived on and whose mount
+// point is that directory, and onto what is stacked on that. It
 // returns the id of the mount arrived at, -1 for a table without a
 // root. Mount points are compared as text: two mounts listed at one
 // path with different parents (a mount and its copy under a recursive
-// bind of a directory above) are told apart by the parent.
-func mountAtPath(entries []mountEntry, path string) int {
-	ids := map[int]bool{}
-	for _, e := range entries {
-		ids[e.id] = true
-	}
-	cur := -1
-	for _, e := range entries {
-		if e.point == "/" && (!ids[e.parent] || e.parent == e.id) {
-			cur = e.id
-		}
-	}
-	if cur < 0 {
+// bind of a directory above) are told apart by the parent, and so are
+// two stacked on one path, whichever the table lists first.
+func (x *mountIndex) atPath(path string) int {
+	if x.root < 0 {
 		return -1
 	}
-	// onto steps from cur onto the mounts at point, as deep as they are
-	// stacked; a later line wins among siblings.
+	cur, steps := x.root, 0
 	onto := func(point string) {
-		for range entries {
-			next := -1
-			for _, e := range entries {
-				if e.parent == cur && e.id != cur && e.point == point {
-					next = e.id
-				}
-			}
-			if next < 0 {
+		for steps <= len(x.byID) {
+			next, ok := x.child[mountChild{cur, point}]
+			if !ok {
 				return
 			}
 			cur = next
+			steps++
 		}
 	}
 	onto("/")
@@ -1109,6 +1287,44 @@ func mountAtPath(entries []mountEntry, path string) int {
 		onto(prefix)
 	}
 	return cur
+}
+
+// listedAt reports whether the table lists mount id at point.
+func (x *mountIndex) listedAt(id int, point string) bool {
+	e, ok := x.byID[id]
+	return ok && e.point == point
+}
+
+// hangsBelow reports whether mount id hangs below mount anc: anc is
+// its parent, the parent's parent, and so on up to the root.
+func (x *mountIndex) hangsBelow(id, anc int) bool {
+	e, ok := x.byID[id]
+	for steps := 0; ok && steps <= len(x.byID); steps++ {
+		if e.parent == e.id {
+			return false
+		}
+		if e.parent == anc {
+			return true
+		}
+		e, ok = x.byID[e.parent]
+	}
+	return false
+}
+
+// mountShadowed reports whether the path of mount id leads, by the
+// table, to another mount: one mounted later on that path or on a
+// directory above it lies in the way. A path lookup crosses onto such
+// a mount at its mount point and stays on it, so it never arrives at
+// the directory id is mounted on.
+func mountShadowed(entries []mountEntry, id int) bool {
+	x := indexMounts(entries)
+	e, ok := x.byID[id]
+	return ok && x.atPath(e.point) != id
+}
+
+// mountAtPath is mountIndex.atPath for a table used once.
+func mountAtPath(entries []mountEntry, path string) int {
+	return indexMounts(entries).atPath(path)
 }
 
 // mountPoint is one mount listed in /proc/self/mountinfo.
@@ -1177,9 +1393,15 @@ func parseMountTable(mountinfo string) []mountEntry {
 
 // parseMountTree is mountTree on the text of a mountinfo file, top first.
 func parseMountTree(mountinfo, top string) []mountPoint {
+	return mountTreeOf(parseMountTable(mountinfo), top)
+}
+
+// mountTreeOf lists, top first, the mounts at and below top that can be
+// remounted, one for each mount point.
+func mountTreeOf(entries []mountEntry, top string) []mountPoint {
 	order := []string{top}
 	last := map[string]mountEntry{}
-	for _, e := range parseMountTable(mountinfo) {
+	for _, e := range entries {
 		if !underAny(e.point, []string{top}) {
 			continue
 		}

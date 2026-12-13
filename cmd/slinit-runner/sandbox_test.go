@@ -153,11 +153,14 @@ func TestMountShadowed(t *testing.T) {
 			t.Errorf("mount %d: shadowed = %v, want %v", id, got, want)
 		}
 	}
-	if !mountListedAt(entries, 31, "/srv/u/a/vol") || mountListedAt(entries, 31, "/srv/u/b/vol") || mountListedAt(entries, 99, "/") {
-		t.Error("mountListedAt")
+	idx := indexMounts(entries)
+	if !idx.listedAt(31, "/srv/u/a/vol") || idx.listedAt(31, "/srv/u/b/vol") || idx.listedAt(99, "/") {
+		t.Error("listedAt")
 	}
-	if anc := mountAncestors(entries, 38); !anc[37] || !anc[30] || !anc[22] || anc[39] || anc[38] || len(anc) != 4 {
-		t.Errorf("ancestors of 38: %v", anc)
+	for anc, want := range map[int]bool{37: true, 30: true, 22: true, 1: true, 39: false, 38: false, 32: false} {
+		if got := idx.hangsBelow(38, anc); got != want {
+			t.Errorf("38 hangs below %d = %v, want %v", anc, got, want)
+		}
 	}
 	for path, want := range map[string]int{
 		"/": 22, "/srv/u/a/vol/x": 31, "/home/u/vol": 34, "/srv/over": 36, "/srv/deep/er/sub": 39,
@@ -172,7 +175,7 @@ func TestMountShadowed(t *testing.T) {
 	}
 	// A table that loops (it cannot, but it is text) ends.
 	mountAtPath(parseMountTable("1 2 0:1 / / rw - tmpfs t rw\n2 1 0:2 / / rw - tmpfs t rw\n3 9 0:3 / / rw - tmpfs t rw\n"), "/")
-	mountAncestors(parseMountTable("1 2 0:1 / /a rw - tmpfs t rw\n2 1 0:2 / /b rw - tmpfs t rw\n"), 1)
+	indexMounts(parseMountTable("1 2 0:1 / /a rw - tmpfs t rw\n2 1 0:2 / /b rw - tmpfs t rw\n")).hangsBelow(1, 7)
 }
 
 func TestParseFdinfoMountID(t *testing.T) {
