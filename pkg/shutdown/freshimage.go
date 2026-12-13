@@ -147,21 +147,41 @@ func execFreshImage(st finalState, logger *logging.Logger) error {
 	return execFunc(path, []string{"slinit", ResumeArg, string(arg)}, os.Environ())
 }
 
+// resumeErrOutput is where the fresh image logs when it has no state to
+// take a console level from; nil for the logger's default. For tests.
+var resumeErrOutput io.Writer
+
 // errNotPID1 keeps a stray --resume-shutdown from rebooting a machine.
 var errNotPID1 = errors.New("only PID 1 resumes a shutdown")
 
 // Resume finishes the shutdown described by state, the argument that
-// followed ResumeArg. It does not return unless the state is unusable.
+// followed ResumeArg. It returns only when this is not PID 1. As PID 1
+// with a state it cannot use it reboots.
 func Resume(state string) error {
 	if getpidFunc() != 1 {
 		return errNotPID1
 	}
 	var st finalState
-	if err := json.Unmarshal([]byte(state), &st); err != nil {
-		return fmt.Errorf("shutdown state: %w", err)
+	err := json.Unmarshal([]byte(state), &st)
+	if err != nil {
+		err = fmt.Errorf("shutdown state: %w", err)
+	} else if st.Type < service.ShutdownHalt || !st.ConsoleLevel.Valid() {
+		err = fmt.Errorf("shutdown state: type %d, level %d", st.Type, st.ConsoleLevel)
 	}
-	if st.Type < service.ShutdownHalt || !st.ConsoleLevel.Valid() {
-		return fmt.Errorf("shutdown state: type %d, level %d", st.Type, st.ConsoleLevel)
+	if err != nil {
+		// Nothing to go back to: what follows in main is a boot, and
+		// PID 1 got here out of a shutdown that has killed everything
+		// and may have unmounted half. The same last part, to a
+		// reboot, with the package's defaults.
+		holdShutdownSignals()
+		NoteShutdown(service.ShutdownReboot)
+		logger := logging.New(logging.LevelInfo)
+		if resumeErrOutput != nil {
+			logger.SetOutput(resumeErrOutput)
+		}
+		logger.Error("%s: %v; rebooting", ResumeArg, err)
+		finishShutdown(service.ShutdownReboot, logger)
+		return nil // not reached
 	}
 	holdShutdownSignals()
 	// A crash from here on ends in this shutdown (see NoteShutdown):

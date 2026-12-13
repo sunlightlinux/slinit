@@ -9,8 +9,7 @@ import (
 )
 
 // resumeShutdown is main for the image that finishes a shutdown: it
-// hands state to shutdown.Resume, which does not return when it can use
-// it.
+// hands state to shutdown.Resume. It does not return.
 //
 // The crash path goes in first, on main and on every other goroutine,
 // as main installs it for the image that boots; that place is never
@@ -29,4 +28,7 @@ func resumeShutdown(state string) {
 	if err := shutdown.Resume(state); err != nil {
 		fmt.Fprintf(os.Stderr, "slinit: %s: %v\n", shutdown.ResumeArg, err)
 	}
+	// Not PID 1 (as PID 1 Resume does not come back, whatever the
+	// state): a bad argument like any other.
+	os.Exit(2)
 }

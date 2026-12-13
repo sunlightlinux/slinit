@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -177,12 +178,62 @@ func TestResumeRefusesWhatItCannotUse(t *testing.T) {
 	if err := Resume(`{"type":4,"sync":true,"console_level":1}`); !errors.Is(err, errNotPID1) {
 		t.Errorf("outside PID 1: %v, want errNotPID1", err)
 	}
-	getpidFunc = func() int { return 1 }
-	for _, bad := range []string{"", "{", `{"type":0,"console_level":1}`, `{"type":4,"console_level":99}`} {
-		if err := Resume(bad); err == nil {
-			t.Errorf("Resume(%q) accepted", bad)
-		}
+	if err := Resume("{"); !errors.Is(err, errNotPID1) {
+		t.Errorf("outside PID 1, unusable state: %v, want errNotPID1", err)
 	}
+}
+
+// PID 1 with a state it cannot use has nothing to return to: what
+// follows in main is a boot, on top of a shutdown that has killed
+// everything and may have unmounted half. It reboots, by the same last
+// part of a shutdown.
+func TestResumeAsPID1RebootsOnAnUnusableState(t *testing.T) {
+	for _, bad := range []string{"", "{", `{"type":0,"console_level":1}`, `{"type":4,"console_level":99}`} {
+		t.Run(bad, func(t *testing.T) {
+			f := fakeCrash(t) // claims PID 1; its reboot fake reports and holds
+			resumeState(t, service.ShutdownReboot)
+			origOut := resumeErrOutput
+			t.Cleanup(func() { resumeErrOutput = origOut })
+			var out syncBuffer
+			resumeErrOutput = &out
+			returned := make(chan error, 1)
+			go func() { returned <- Resume(bad) }()
+			select {
+			case cmd := <-f.rebooted:
+				if cmd != syscall.LINUX_REBOOT_CMD_RESTART {
+					t.Errorf("ended in reboot command %#x, want RESTART", cmd)
+				}
+			case err := <-returned:
+				t.Fatalf("Resume returned (%v): main goes on into a boot", err)
+			case <-time.After(10 * time.Second):
+				t.Fatal("no reboot call")
+			}
+			if !strings.Contains(out.String(), "shutdown state") {
+				t.Errorf("the reason was not logged: %q", out.String())
+			}
+			if st := service.ShutdownType(shutdownNoted.Load()); st != service.ShutdownReboot {
+				t.Errorf("shutdown noted for the crash path: %v, want reboot", st)
+			}
+		})
+	}
+}
+
+// syncBuffer is a strings.Builder two goroutines may use.
+type syncBuffer struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuffer) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
 }
 
 // resumeState is the argument a fresh image gets for a shutdown of type

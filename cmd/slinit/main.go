@@ -141,10 +141,9 @@ func main() {
 	// A slinit executed by its own previous image to finish a shutdown
 	// (pkg/shutdown/freshimage.go). After the signals are claimed: this
 	// image is PID 1 for as long as the hook, the unmounts and the sync
-	// take, and a signal it has no handler for would end it. It comes
-	// back only when the state is unusable or this is not PID 1; the
-	// flag parser below then rejects the argument like any it does not
-	// know.
+	// take, and a signal it has no handler for would end it. It does
+	// not come back: PID 1 that cannot use the state reboots, and
+	// anything else exits as for any bad argument.
 	if len(os.Args) == 3 && os.Args[1] == shutdown.ResumeArg {
 		resumeShutdown(os.Args[2])
 	}

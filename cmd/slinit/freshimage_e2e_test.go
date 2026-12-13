@@ -204,3 +204,33 @@ func TestPanicInTheFreshImageEndsInTheShutdownUnderWay(t *testing.T) {
 		t.Logf("console:\n%s\nstderr:\n%s", console, r.stderr.String())
 	}
 }
+
+// PID 1 handed a state it cannot use went on into main: a normal boot
+// on top of whatever the shutdown had left. It reboots; anything that
+// is not PID 1 exits with the status of a bad argument.
+func TestResumeShutdownWithAnUnusableState(t *testing.T) {
+	bin := filepath.Join(nsBinDir(t), "slinit")
+	out, err := exec.Command(bin, "--resume-shutdown", "garbage").CombinedOutput()
+	if ee, ok := err.(*exec.ExitError); !ok || ee.ExitCode() != 2 {
+		t.Errorf("not PID 1: %v, want exit status 2\n%s", err, out)
+	}
+	if !strings.Contains(string(out), "only PID 1 resumes a shutdown") {
+		t.Errorf("not PID 1: output %q", out)
+	}
+
+	dir := t.TempDir()
+	r := startNS(t, dir, `
+mount -t tmpfs none /run || exit 1
+exec "$B/slinit" --resume-shutdown garbage`)
+	if !r.wait(20 * time.Second) {
+		t.Fatalf("PID 1 still up after 20s\nstdout:\n%s\nstderr:\n%s", r.stdout.String(), r.stderr.String())
+	}
+	// reboot(2) with RESTART ends a PID namespace's init with SIGHUP.
+	ws, _ := r.cmd.ProcessState.Sys().(syscall.WaitStatus)
+	if !ws.Signaled() || ws.Signal() != syscall.SIGHUP {
+		t.Errorf("namespace ended with %v, want SIGHUP (the reboot reached)", r.cmd.ProcessState)
+	}
+	if got := r.stdout.String() + r.stderr.String(); !strings.Contains(got, "--resume-shutdown: shutdown state:") || !strings.Contains(got, "rebooting") {
+		t.Errorf("the reason was not logged:\n%s", got)
+	}
+}

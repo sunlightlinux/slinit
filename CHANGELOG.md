@@ -1379,7 +1379,10 @@ in full under Security or Fixed):
   is executed beside a crash path already on its way to the reboot. The
   stop of the catch-all logger before the exec waits two seconds at
   most: a process the sweep could not end that held slinit's standard
-  output kept the shutdown there for good.
+  output kept the shutdown there for good. Compat: `slinit
+  --resume-shutdown` with a state it cannot read reboots when it is
+  PID 1, where it went on into a normal boot, and exits with status 2
+  otherwise.
 
 ## [4.17.4] — 2026-12-13
 
