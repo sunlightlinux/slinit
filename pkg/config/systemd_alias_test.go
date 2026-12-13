@@ -303,3 +303,47 @@ func TestDirLoaderSuffixMaskOfADistinctService(t *testing.T) {
 		t.Error("x2, loaded, is masked by the mask of x2.service")
 	}
 }
+
+// show's FragmentPath is the file the description was read from. It was
+// the directory joined with the service name: for a systemd unit, loaded
+// from NAME.service as the service NAME, and for an instance of a
+// template, a file that does not exist.
+func TestShowFragmentPathIsTheFileLoaded(t *testing.T) {
+	root := t.TempDir()
+	lib := filepath.Join(root, "lib")
+	native := filepath.Join(root, "slinit.d")
+	writeUnit(t, lib, "sshd.service", "[Service]\nExecStart=/usr/sbin/sshd -D\n")
+	writeUnit(t, native, "nat", "type = process\ncommand = /bin/nat\n")
+	writeUnit(t, native, "tp", "type = process\ncommand = /bin/tp $1\n")
+
+	set := service.NewServiceSet(&testConsumerLogger{})
+	dl := NewDirLoader(set, []string{native})
+	dl.SetSystemdDirs([]string{lib})
+	set.SetLoader(dl)
+
+	for name, want := range map[string]string{
+		"sshd.service": filepath.Join(lib, "sshd.service"),
+		"sshd":         filepath.Join(lib, "sshd.service"),
+		"nat":          filepath.Join(native, "nat"),
+		"nat.service":  filepath.Join(native, "nat"),
+		"tp@a":         filepath.Join(native, "tp"),
+	} {
+		svc, err := dl.LoadService(name)
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		got := ""
+		for _, line := range strings.Split(service.RenderShow(svc), "\n") {
+			if v, ok := strings.CutPrefix(line, "FragmentPath="); ok {
+				got = v
+			}
+		}
+		if got != want {
+			t.Errorf("show %s: FragmentPath=%s, want %s", name, got, want)
+		}
+		if _, err := os.Stat(got); err != nil {
+			t.Errorf("show %s: FragmentPath names no file: %v", name, err)
+		}
+	}
+}

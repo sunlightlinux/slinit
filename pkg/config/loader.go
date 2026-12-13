@@ -824,6 +824,7 @@ func applyCron(t cronTarget, desc *ServiceDescription) {
 // recordSource notes where a new service record came from.
 func recordSource(svc service.Service, desc *ServiceDescription, filePath string) {
 	svc.Record().SetServiceDir(filepath.Dir(filePath))
+	svc.Record().SetServiceFile(filePath)
 	svc.Record().SetWaitsForDirs(desc.WaitsForD)
 	recordModTime(svc, filePath)
 }

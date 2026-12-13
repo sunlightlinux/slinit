@@ -34,7 +34,9 @@ func RenderShow(s Service) string {
 	if sr.description != "" {
 		p("Description", sr.description)
 	}
-	if sr.serviceDir != "" {
+	if sr.serviceFile != "" {
+		p("FragmentPath", sr.serviceFile)
+	} else if sr.serviceDir != "" {
 		p("FragmentPath", filepath.Join(sr.serviceDir, sr.serviceName))
 	}
 	if sr.author != "" {

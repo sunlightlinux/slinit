@@ -110,6 +110,7 @@ type ServiceRecord struct {
 	self        Service // pointer back to the implementing Service
 	serviceName string
 	serviceDir  string // directory where service description was found
+	serviceFile string // the file it was read from ("" when not recorded)
 	// waitsForDirs are the `waits-for.d:` paths declared in the
 	// description (possibly zero). Kept on the record so
 	// persistEnable can write a symlink into the SAME directory
@@ -876,6 +877,11 @@ func NewServiceRecord(self Service, set *ServiceSet, name string, recordType Ser
 func (sr *ServiceRecord) Name() string             { return sr.serviceName }
 func (sr *ServiceRecord) ServiceDir() string       { return sr.serviceDir }
 func (sr *ServiceRecord) SetServiceDir(dir string) { sr.serviceDir = dir }
+
+// SetServiceFile records the file the description was read from, which
+// is not always the directory and the name: a systemd unit is in
+// NAME.service, an instance in its template's file.
+func (sr *ServiceRecord) SetServiceFile(path string) { sr.serviceFile = path }
 
 // WaitsForDirs returns the resolved `waits-for.d:` paths from the
 // service description (relative or absolute, in declaration order).

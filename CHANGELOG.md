@@ -66,6 +66,11 @@ verified with `git tag -v`.
   pin made under `NAME.service` counts for the service `NAME` and is
   removed by `unmask`, `disable` and `unpin` under either name. See
   Changed for what an installed system notices.
+- **`slinitctl show` printed a `FragmentPath=` that named no file** for
+  a service read from a systemd unit (`/usr/lib/systemd/system/sshd`,
+  where the file is `sshd.service`) and for an instance of a template
+  (`/etc/slinit.d/getty@tty1`, where the file is `getty`). It is now
+  the file the description was read from.
 
 ## [4.18.1] — 2026-12-13
 
