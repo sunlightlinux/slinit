@@ -19,6 +19,37 @@ import (
 // before any other copy and before a systemd unit of that name. No daemon
 // is needed, so a package script in a chroot can mask.
 
+// serviceName is name as the loader takes it (its serviceSuffixTarget):
+// "foo.service" is the service foo unless a description in dirs has
+// exactly that name (a mask is not one). An init.d script of that very
+// name, which the loader also lets keep it, is not looked for here.
+func serviceName(dirs []string, name string) string {
+	base, ok := strings.CutSuffix(name, ".service")
+	if !ok || base == "" || strings.HasSuffix(base, "@") || strings.HasSuffix(base, "/") || strings.HasSuffix(base, ".service") {
+		return name
+	}
+	for _, d := range dirs {
+		p := filepath.Join(d, name)
+		if _, err := os.Stat(p); err == nil && !config.IsMaskFile(p) {
+			return name
+		}
+	}
+	return base
+}
+
+// otherMask is the mask of name written under its other name,
+// name.service, in dir: what `slinitctl mask foo.service` made before
+// it masked foo. "" when there is none.
+func otherMask(dir, name string) string {
+	if strings.HasSuffix(name, ".service") {
+		return ""
+	}
+	if p := filepath.Join(dir, name+".service"); config.IsMaskFile(p) {
+		return p
+	}
+	return ""
+}
+
 // cmdMask masks name in dir. A real description there is refused: in
 // slinit that file is the service itself (systemd keeps the vendor unit
 // elsewhere and masks over it), and replacing it would lose it.
@@ -26,8 +57,11 @@ func cmdMask(dir, name string) error {
 	if err := checkMaskName(name); err != nil {
 		return err
 	}
+	// Under the service's own name, where the loader and every other
+	// command look: foo.service is the service foo.
+	name = serviceName(append([]string{dir}, maskSearchDirs...), name)
 	path := filepath.Join(dir, name)
-	if config.IsMaskFile(path) {
+	if config.IsMaskFile(path) || otherMask(dir, name) != "" {
 		info("Service '%s' is already masked.\n", name)
 		return nil
 	}
@@ -50,13 +84,21 @@ func cmdUnmask(dir, name string) error {
 	if err := checkMaskName(name); err != nil {
 		return err
 	}
-	path := filepath.Join(dir, name)
-	if !config.IsMaskFile(path) {
+	name = serviceName(append([]string{dir}, maskSearchDirs...), name)
+	// The mask, under either name it may have been made.
+	removed := false
+	for _, path := range []string{filepath.Join(dir, name), otherMask(dir, name)} {
+		if path == "" || !config.IsMaskFile(path) {
+			continue
+		}
+		if err := os.Remove(path); err != nil {
+			return fmt.Errorf("unmask %s: %w", name, err)
+		}
+		removed = true
+	}
+	if !removed {
 		info("Service '%s' is not masked.\n", name)
 		return nil
-	}
-	if err := os.Remove(path); err != nil {
-		return fmt.Errorf("unmask %s: %w", name, err)
 	}
 	info("Service '%s' unmasked.\n", name)
 	return nil
@@ -78,6 +120,7 @@ var maskSearchDirs []string
 // systemd unit does): the first directory of the search path holding
 // one, or "" when a real description comes first or there is none.
 func maskedIn(name string) string {
+	name = serviceName(maskSearchDirs, name)
 	for _, d := range maskSearchDirs {
 		if p := maskedName(d, name); p != "" {
 			return p
@@ -95,6 +138,10 @@ func maskedIn(name string) string {
 // its template's (tp), as the loader looks the full name up first.
 func maskedName(dir, name string) string {
 	for _, n := range []string{name, stripServiceArg(name)} {
+		// The mask under the other name counts, as for the loader.
+		if p := otherMask(dir, n); p != "" {
+			return p
+		}
 		p := filepath.Join(dir, n)
 		if config.IsMaskFile(p) {
 			return p

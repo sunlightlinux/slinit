@@ -151,3 +151,131 @@ func TestServiceSuffixNamesTheSameServiceE2E(t *testing.T) {
 		t.Error("start nosuch.service: exit 0")
 	}
 }
+
+// What review found around "NAME.service is the service NAME", against
+// a live slinit: masks under either name, links and pins made under the
+// suffix name, template instances, a doubled suffix, and the wording.
+func TestServiceSuffixMasksLinksAndNamesE2E(t *testing.T) {
+	const sleeper = "type = process\ncommand = /bin/sleep 1000\n"
+	ctl0, sd := e2eDaemon(t, map[string]string{
+		"boot": "type = internal\nwaits-for.d = boot.d\n",
+		"ua":   sleeper, "uc": sleeper, "ue": sleeper, "nat": sleeper,
+		"tp":     "type = process\ncommand = /bin/sleep 10$1\n",
+		"puller": "type = internal\nwaits-for: ua\n",
+	})
+	ctl := func(args ...string) (int, string, string) { return ctl0(append([]string{"-d", sd}, args...)...) }
+	exists := func(rel string) bool { _, err := os.Lstat(filepath.Join(sd, rel)); return err == nil }
+	link := func(target, rel string) {
+		t.Helper()
+		if err := os.Symlink(target, filepath.Join(sd, rel)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// mask and unmask take the service's name whichever is typed.
+	if rc, _, stderr := ctl("mask", "ghost.service"); rc != 0 || !exists("ghost") || exists("ghost.service") {
+		t.Errorf("mask ghost.service: exit %d (%s); link ghost %v, ghost.service %v", rc, stderr, exists("ghost"), exists("ghost.service"))
+	}
+	if rc, out, _ := ctl("is-enabled", "ghost.service"); rc != 1 || strings.TrimSpace(out) != "masked" {
+		t.Errorf("is-enabled ghost.service: %q (exit %d), want masked", out, rc)
+	}
+	if rc, _, stderr := ctl("unmask", "ghost.service"); rc != 0 || exists("ghost") {
+		t.Errorf("unmask ghost.service: exit %d (%s); link ghost still there %v", rc, stderr, exists("ghost"))
+	}
+	link(os.DevNull, "old.service") // a mask made before the change
+	if rc, _, stderr := ctl("unmask", "old"); rc != 0 || exists("old.service") {
+		t.Errorf("unmask old, masked as old.service: exit %d (%s); link still there %v", rc, stderr, exists("old.service"))
+	}
+	// A service whose description is here is not masked over under
+	// another name either.
+	if rc, _, _ := ctl("mask", "nat.service"); rc == 0 || exists("nat.service") {
+		t.Errorf("mask nat.service beside the description nat: exit %d, link nat.service made %v", rc, exists("nat.service"))
+	}
+
+	// A mask under the suffix name masks the service: not started by
+	// either name, nor pulled in.
+	link(os.DevNull, "ua.service")
+	for _, name := range []string{"ua", "ua.service"} {
+		rc, _, stderr := ctl("start", name)
+		if rc == 0 || !strings.Contains(stderr, "is masked") || strings.Contains(stderr, "depends on") {
+			t.Errorf("start %s, masked as ua.service: exit %d: %s", name, rc, stderr)
+		}
+	}
+	if rc, _, stderr := ctl("start", "puller"); rc != 0 {
+		t.Errorf("start puller: exit %d: %s", rc, stderr)
+	}
+	if rc, out, _ := ctl("is-active", "ua"); rc == 0 {
+		t.Errorf("ua, masked as ua.service, is %s after its puller started", strings.TrimSpace(out))
+	}
+	// Loaded and stopped, then masked under the other name.
+	for _, args := range [][]string{{"start", "uc.service"}, {"stop", "uc.service"}} {
+		if rc, _, stderr := ctl(args...); rc != 0 {
+			t.Fatalf("%v: exit %d: %s", args, rc, stderr)
+		}
+	}
+	link(os.DevNull, "uc.service")
+	for _, name := range []string{"uc.service", "uc"} {
+		if rc, _, stderr := ctl("start", name); rc == 0 {
+			t.Errorf("start %s after the mask: started (%s)", name, stderr)
+		}
+	}
+
+	// An enable link made under the suffix name: is-enabled sees it by
+	// either name, and disable by either name removes it.
+	link("../ue", "boot.d/ue.service")
+	for _, name := range []string{"ue", "ue.service"} {
+		if rc, out, _ := ctl("is-enabled", name); rc != 0 || strings.TrimSpace(out) != "enabled" {
+			t.Errorf("is-enabled %s with the link boot.d/ue.service: %q (exit %d)", name, strings.TrimSpace(out), rc)
+		}
+	}
+	if rc, _, stderr := ctl("enable", "ue"); rc != 0 || exists("boot.d/ue") {
+		t.Errorf("enable ue, enabled as ue.service: exit %d (%s); a second link made %v", rc, stderr, exists("boot.d/ue"))
+	}
+	if rc, _, stderr := ctl("disable", "ue"); rc != 0 || exists("boot.d/ue.service") || exists("boot.d/ue") {
+		t.Errorf("disable ue: exit %d (%s); links left: ue.service %v, ue %v", rc, stderr, exists("boot.d/ue.service"), exists("boot.d/ue"))
+	}
+	if rc, out, _ := ctl("is-enabled", "ue.service"); rc != 1 || strings.TrimSpace(out) != "disabled" {
+		t.Errorf("is-enabled ue.service after disable: %q (exit %d)", strings.TrimSpace(out), rc)
+	}
+	if rc, _, stderr := ctl("enable", "ue.service"); rc != 0 || !exists("boot.d/ue") || exists("boot.d/ue.service") {
+		t.Errorf("enable ue.service: exit %d (%s); link ue %v, ue.service %v", rc, stderr, exists("boot.d/ue"), exists("boot.d/ue.service"))
+	}
+	if rc, _, stderr := ctl("disable", "ue.service"); rc != 0 || exists("boot.d/ue") {
+		t.Errorf("disable ue.service: exit %d (%s); link ue left %v", rc, stderr, exists("boot.d/ue"))
+	}
+
+	// An instance asked for with the suffix is the instance.
+	for _, name := range []string{"tp@22.service", "tp@22"} {
+		if rc, _, stderr := ctl("start", name); rc != 0 {
+			t.Fatalf("start %s: exit %d: %s", name, rc, stderr)
+		}
+	}
+	_, list, _ := ctl("list")
+	if n := strings.Count(list, "tp@22"); n != 1 || strings.Contains(list, "tp@22.service") {
+		t.Errorf("tp@22 is listed %d times, want once and without the suffix:\n%s", n, list)
+	}
+
+	// A doubled suffix is no name of the service; what is not found is
+	// said to be not found, under the name asked for.
+	if rc, _, _ := ctl("start", "nat.service.service"); rc == 0 {
+		t.Error("start nat.service.service: exit 0")
+	}
+	if rc, out, _ := ctl("is-active", "nat"); rc == 0 {
+		t.Errorf("nat is %s after start nat.service.service", strings.TrimSpace(out))
+	}
+	if rc, _, stderr := ctl("start", "nosuch.service"); rc == 0 || !strings.Contains(stderr, "service 'nosuch.service' not found") {
+		t.Errorf("start nosuch.service: exit %d: %s", rc, stderr)
+	}
+
+	// status says which service it is; find (is-active, no load) knows
+	// the suffix name of a service loaded under its own.
+	if rc, _, stderr := ctl("start", "nat"); rc != 0 {
+		t.Fatalf("start nat: exit %d: %s", rc, stderr)
+	}
+	if rc, out, _ := ctl("is-active", "nat.service"); rc != 0 {
+		t.Errorf("is-active nat.service, loaded as nat: %s (exit %d)", strings.TrimSpace(out), rc)
+	}
+	if _, out, _ := ctl("status", "nat.service"); !strings.Contains(out, "Service: nat\n") {
+		t.Errorf("status nat.service does not name the service nat:\n%s", out)
+	}
+}

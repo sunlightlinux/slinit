@@ -393,6 +393,9 @@ doneFlags:
 			if command == "enable" {
 				// As systemctl: every name is checked before any link
 				// is made, so a typo enables nothing.
+				for i := range names {
+					names[i] = serviceName([]string{svcDir}, names[i])
+				}
 				if err = checkEachServiceArg(names, func(name string) error {
 					_, _, err := offlineEnableCheck(svcDir, fromSvc, name)
 					return err
@@ -402,6 +405,9 @@ doneFlags:
 					})
 				}
 			} else {
+				for i := range names {
+					names[i] = serviceName([]string{svcDir}, names[i])
+				}
 				err = eachServiceArg(names, func(name string) error {
 					return offlineDisable(svcDir, fromSvc, name)
 				})
@@ -2057,6 +2063,7 @@ func cmdIsEnabled(dirs []string, from, name string) int {
 // ("" when it prints none), its exit status, and the error it reports.
 // show's UnitFileState is the same word.
 func isEnabledVerdict(dirs []string, from, name string) (word string, rc int, err error) {
+	name = serviceName(dirs, name) // foo.service is the service foo
 	var lastErr error
 	var searched []string // the directories with no such description
 	for _, d := range dirs {
@@ -2081,7 +2088,7 @@ func isEnabledVerdict(dirs []string, from, name string) (word string, rc int, er
 		if err != nil {
 			return "", 4, err
 		}
-		if _, err := os.Lstat(link); err == nil {
+		if enableLinkExists(link) {
 			return "enabled", 0, nil
 		}
 		return "disabled", 1, nil
@@ -2101,7 +2108,7 @@ func isEnabledVerdict(dirs []string, from, name string) (word string, rc int, er
 		if err != nil {
 			return "", 4, err
 		}
-		if _, err := os.Lstat(link); err == nil {
+		if enableLinkExists(link) {
 			return "enabled", 0, nil
 		}
 		return "disabled", 1, nil
@@ -2113,6 +2120,21 @@ func isEnabledVerdict(dirs []string, from, name string) (word string, rc int, er
 			name, strings.Join(searched, ", "))
 	}
 	return "", 4, lastErr
+}
+
+// enableLinkExists reports the waits-for.d link of a service there,
+// under its name or with ".service": a link made when NAME.service was
+// a name of its own enables the service all the same, for the loader
+// reads it as the service NAME.
+func enableLinkExists(link string) bool {
+	if _, err := os.Lstat(link); err == nil {
+		return true
+	}
+	if strings.HasSuffix(link, ".service") {
+		return false
+	}
+	_, err := os.Lstat(link + ".service")
+	return err == nil
 }
 
 // isEnabledUnitDirs is the systemd unit search path of the instance
@@ -2216,7 +2238,7 @@ func offlineEnable(svcDir, from, to string) error {
 		return fmt.Errorf("creating waits-for.d: %w", err)
 	}
 	// Check if link already exists
-	if _, err := os.Lstat(link); err == nil {
+	if enableLinkExists(link) {
 		info("Service '%s' is already enabled (from '%s').\n", to, from)
 		return nil
 	}
@@ -2247,12 +2269,24 @@ func offlineDisable(svcDir, from, to string) error {
 	if err != nil {
 		return err
 	}
+	// And the link under the service's other name, if it was enabled
+	// when NAME.service was a name of its own.
+	other := false
+	if !strings.HasSuffix(link, ".service") {
+		if err := os.Remove(link + ".service"); err == nil {
+			other = true
+		} else if !os.IsNotExist(err) {
+			return fmt.Errorf("removing symlink: %w", err)
+		}
+	}
 	if err := os.Remove(link); err != nil {
-		if os.IsNotExist(err) {
+		if os.IsNotExist(err) && !other {
 			info("Service '%s' is not enabled (from '%s').\n", to, from)
 			return nil
 		}
-		return fmt.Errorf("removing symlink: %w", err)
+		if !os.IsNotExist(err) {
+			return fmt.Errorf("removing symlink: %w", err)
+		}
 	}
 	info("Service '%s' disabled (from '%s').\n", to, from)
 	return nil
@@ -2474,14 +2508,18 @@ func loadServiceHandle(conn net.Conn, name string) (uint32, error) {
 	case control.RplyNoService:
 		// A daemon since this release names a missing dependency in a
 		// trailing block; without one, the service itself was not found.
-		if dep, _, derr := control.DecodeServiceName(payload); derr == nil && dep != "" && dep != name {
+		// The service under its own name (foo for foo.service) is not
+		// something it depends on.
+		if dep, _, derr := control.DecodeServiceName(payload); derr == nil && dep != "" && dep != name &&
+			dep != serviceName(maskSearchDirs, name) {
 			if where := maskedIn(dep); where != "" {
 				return 0, fmt.Errorf("service '%s' could not be loaded: '%s', which it depends on, is masked (%s links to /dev/null)", name, dep, where)
 			}
 			return 0, fmt.Errorf("service '%s' could not be loaded: '%s', which it depends on, was not found", name, dep)
 		}
 		if where := maskedIn(name); where != "" {
-			return 0, fmt.Errorf("service '%s' is masked (%s links to /dev/null; slinitctl unmask %s)", name, where, name)
+			return 0, fmt.Errorf("service '%s' is masked (%s links to /dev/null; slinitctl unmask %s)", name, where,
+				serviceName(maskSearchDirs, name))
 		}
 		return 0, fmt.Errorf("service '%s' not found", name)
 	case control.RplyServiceDescErr:
@@ -3301,6 +3339,13 @@ func gatherStatus(conn net.Conn, name string) (statusView, error) {
 	handle, err := loadServiceHandle(conn, name)
 	if err != nil {
 		return v, err
+	}
+	// Asked for as foo.service, the service is foo: say which service
+	// this is the status of, under the name every list has it.
+	if strings.HasSuffix(name, ".service") {
+		if n := queryHandleName(conn, handle); n != "" {
+			name = n
+		}
 	}
 
 	if err := control.WritePacket(conn, control.CmdServiceStatus, control.EncodeHandle(handle)); err != nil {
