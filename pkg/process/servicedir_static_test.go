@@ -313,18 +313,18 @@ func TestStaticStartResumesAnInterruptedWalk(t *testing.T) {
 		close func(d ServiceDir) error // leaves the directory closed
 	}{
 		{"its own take-over, interrupted", func(d ServiceDir) error {
-			unmount := roObstacle(t, d.Path, pool)
+			unmount := walkObstacle(t, d.Path, pool)
 			defer unmount()
 			if err := staticStart(d, static, static, nil); err == nil {
-				return fmt.Errorf("a take-over across a read-only mount succeeded")
+				return fmt.Errorf("a take-over over a tree too deep succeeded")
 			}
 			return nil
 		}},
 		{"a dynamic-user re-own, interrupted", func(d ServiceDir) error {
-			unmount := roObstacle(t, d.Path, pool)
+			unmount := walkObstacle(t, d.Path, pool)
 			defer unmount()
 			if err := ensureServiceDirs([]ServiceDir{d}, 2000, 2000, testPool); err == nil {
-				return fmt.Errorf("a re-own across a read-only mount succeeded")
+				return fmt.Errorf("a re-own over a tree too deep succeeded")
 			}
 			return nil
 		}},
@@ -413,9 +413,9 @@ func TestDynamicStartAfterAnInterruptedStaticTakeOver(t *testing.T) {
 	if err := syscall.Setxattr(base, reownPrevXattr, []byte("0"), 0); err != nil {
 		t.Skipf("this file system takes no %s: %v", reownPrevXattr, err)
 	}
-	unmount := roObstacle(t, dir, pool)
+	unmount := walkObstacle(t, dir, pool)
 	if err := staticStart(d, static, static, nil); err == nil {
-		t.Fatal("a take-over across a read-only mount succeeded")
+		t.Fatal("a take-over over a tree too deep succeeded")
 	}
 	unmount()
 	if !hasXattr(dir, reownPrevXattr) {

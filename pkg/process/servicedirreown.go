@@ -249,8 +249,9 @@ const reownBatch = 4096
 // before it is looked at, a symlink is re-owned as a link, and a
 // directory is entered through the pinned descriptor, so a rename by a
 // process still running as the old UID cannot redirect the walk out of
-// the tree. Mount points inside the tree are crossed, as systemd does:
-// only root mounts there, and a read-only one fails the start.
+// the tree. A mount point inside the tree is not crossed (otherMount):
+// what is mounted there is not the directory's, and systemd, which
+// crosses it, gives a bind mount's source to the service.
 func reownTree(fd int, path string, prev, uid, gid uint32, pool UIDRange, skip map[DirID]struct{}, notes *walkNotes) error {
 	dfd, err := unix.Openat(fd, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 	if err != nil {
@@ -281,6 +282,12 @@ type reownWalk struct {
 	// links counts, for each file with more than one link that the walk
 	// would take, the links to it met so far (allLinksMet).
 	links map[DirID]uint64
+	// mnt is the mount the top directory lies on, when the kernel says
+	// (hasMnt), and dev its device: the walk stays on that mount
+	// (otherMount).
+	mnt    uint64
+	hasMnt bool
+	dev    uint64
 }
 
 // maxWalkNotes bounds how many directories a walk names in what it
@@ -302,6 +309,8 @@ type walkNotes struct {
 	// linked counts the files left with their owner because they have
 	// a hard link the walk did not meet inside the tree.
 	linked int
+	// mounts counts the mount points inside the tree not crossed.
+	mounts int
 }
 
 // leaves notes an entry of owner's that the walk did not take.
@@ -309,6 +318,46 @@ func (w *reownWalk) leaves(owner uint32) {
 	if owner == 0 && !w.restore && w.notes != nil {
 		w.notes.rootLeft++
 	}
+}
+
+// walkMountIDs is whether the walks ask the kernel for mount ids; a
+// variable for the tests of what is done where it has none to give.
+var walkMountIDs = true
+
+// statMount is fstat of the descriptor fd, O_PATH included, and where
+// the kernel says it (statx with STATX_MNT_ID, Linux 5.8) the id of the
+// mount it lies on: one call for each entry, as before.
+func statMount(fd int, st *unix.Stat_t) (mnt uint64, ok bool, err error) {
+	const basic = unix.STATX_TYPE | unix.STATX_MODE | unix.STATX_NLINK | unix.STATX_UID | unix.STATX_GID | unix.STATX_INO
+	var sx unix.Statx_t
+	if walkMountIDs && unix.Statx(fd, "", unix.AT_EMPTY_PATH|unix.AT_SYMLINK_NOFOLLOW, basic|unix.STATX_MNT_ID, &sx) == nil &&
+		sx.Mask&basic == basic && sx.Mask&unix.STATX_MNT_ID != 0 {
+		*st = unix.Stat_t{}
+		st.Dev = unix.Mkdev(sx.Dev_major, sx.Dev_minor)
+		st.Ino = sx.Ino
+		st.Mode = uint32(sx.Mode)
+		st.Uid, st.Gid = sx.Uid, sx.Gid
+		st.Nlink = uint64(sx.Nlink)
+		return sx.Mnt_id, true, nil
+	}
+	// No statx, none allowed (a seccomp filter of the container), or a
+	// kernel that knows no mount ids.
+	return 0, false, unix.Fstat(fd, st)
+}
+
+// otherMount reports whether an entry lies on another mount than the
+// top directory: a mount point inside the tree. The walk does not cross
+// it. What is mounted there is not the directory's: a bind mount of
+// another tree had its source, wherever that lies, given to the service
+// with the rest, and a read-only one failed every start that had to
+// walk. It is told by the mount id, which also knows a bind mount of
+// the same file system; without one (before Linux 5.8) by the device,
+// which misses those and takes a btrfs subvolume for a mount.
+func (w *reownWalk) otherMount(mnt uint64, ok bool, st *unix.Stat_t) bool {
+	if ok && w.hasMnt {
+		return mnt != w.mnt
+	}
+	return uint64(st.Dev) != w.dev
 }
 
 // allLinksMet reports whether the walk has now met every link to the
@@ -441,6 +490,15 @@ func (w *reownWalk) dir(dfd int, path string, st *unix.Stat_t, depth int) error 
 	f := os.NewFile(uintptr(dfd), path)
 	defer f.Close()
 	fd := int(f.Fd())
+	if st == nil {
+		// The top of the walk: the mount everything taken lies on.
+		var top unix.Stat_t
+		mnt, ok, err := statMount(fd, &top)
+		if err != nil {
+			return fmt.Errorf("%s: %w", w.q(path), err)
+		}
+		w.mnt, w.hasMnt, w.dev = mnt, ok, uint64(top.Dev)
+	}
 	if st != nil && !w.takes(st.Uid) {
 		w.leaves(st.Uid)
 	}
@@ -491,9 +549,17 @@ func (w *reownWalk) entry(dirfd int, name, path string, depth int) error {
 		return fmt.Errorf("%s: %w", w.q(path), err)
 	}
 	var st unix.Stat_t
-	if err := unix.Fstat(pfd, &st); err != nil {
+	mnt, hasMnt, err := statMount(pfd, &st)
+	if err != nil {
 		unix.Close(pfd)
 		return fmt.Errorf("%s: %w", w.q(path), err)
+	}
+	if w.otherMount(mnt, hasMnt, &st) {
+		unix.Close(pfd)
+		if w.notes != nil {
+			w.notes.mounts++
+		}
+		return nil
 	}
 	if st.Mode&unix.S_IFMT == unix.S_IFDIR {
 		// Another running service's own directory, lying in this tree
