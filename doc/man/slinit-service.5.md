@@ -720,29 +720,36 @@ arguments and keeps it, so a **+** there is an ordinary argument
 systemd's other prefixes (**-**, **@**, **:**, **!**, **|**) are not
 slinit syntax; **slinit-systemd-convert**(8) translates them. The
 other commands (**command**, **ready-check-command**,
-**cron-command**, **health-check-command**, **unhealthy-command**,
+**cron-command**, **healthcheck-command**, **unhealthy-command**,
 **env-generator**, **log-processor**) take no prefix and run as the
 service's **run-as** user.
 
-**What the sandbox covers.** Only **command**, **stop-command** and
-**reload-command** are started through **slinit-runner**(8), inside the
-service's sandbox. Every other command of the service
-(**pre-start-command**, **post-start-command**, **finish-command**,
-**pre-stop-hook**, **control-command-**\*, **exec-condition**,
-**ready-check-command**, **cron-command**, **health-check-command**,
-**unhealthy-command**, **env-generator**, **log-processor**) gets the
-**run-as** user and groups, the working directory and the environment,
-and nothing else: no mount namespace and none of the filesystem
-sandbox, no **no-new-privs**, no capability bounding set, ambient
-capabilities or **securebits**, no seccomp filter, none of the
-**protect-**\* and **restrict-**\* hardening, no LSM label, and the
-host's namespaces. Under **run-as** = *root* (or none) such a command
-is root without limits, whatever the service's own confinement, and
-under another user it may still run set-user-ID programs. systemd
-applies a unit's sandbox to every *Exec\*=* line, so a unit converted
-from systemd is less confined here in these commands than there.
-**slinitctl analyze security** scores the main command's confinement
-only.
+**What the sandbox covers.** **command**, **stop-command**,
+**reload-command** and **reload-post-command** are started through
+**slinit-runner**(8), inside the service's sandbox; with the **+**
+prefix a **stop-command**, **reload-command** or
+**reload-post-command** runs as root outside it, as said above. Every
+other command of the service (**pre-start-command**,
+**post-start-command**, **finish-command**, **pre-stop-hook**,
+**control-command-**\*, **exec-condition**, **ready-check-command**,
+**cron-command**, **healthcheck-command**, **unhealthy-command**,
+**env-generator**, **log-processor**) gets the **run-as** user and
+groups, the working directory and the environment, and nothing else:
+no mount namespace and none of the filesystem sandbox, no
+**no-new-privs**, no capability bounding set, ambient capabilities or
+**securebits**, no seccomp filter, none of the **protect-**\* and
+**restrict-**\* hardening, no LSM label, and the host's namespaces.
+Under **run-as** = *root* (or none) such a command is root without
+limits, whatever the service's own confinement, and under another user
+it may still run set-user-ID programs. An **extra-command** or
+**extra-started-command** gets not even **run-as**: slinit runs it
+itself, with its own credentials (root, under PID 1), working directory
+and environment, when asked to over its control socket, which only
+root can open (the read-only socket does not take the request).
+systemd applies a unit's sandbox to every *Exec\*=* line, so a unit
+converted from systemd is less confined here in these commands than
+there. **slinitctl analyze security** scores the main command's
+confinement only.
 
 ## ENVIRONMENT
 
@@ -2199,14 +2206,32 @@ a private mount namespace — slinit auto-OR's *CLONE_NEWNS* into the
 clone flags and **slinit-runner** sets up the requested mounts there
 before exec'ing the service. The host filesystem is untouched.
 
-The sandbox is made of mounts, and a process that may mount can undo
-them: a service that keeps **CAP_SYS_ADMIN** (one running as root
-without a **capability-bounding-set** that leaves it out) can remount a
-read-only path writable and unmount what hides a path, as it can under
-systemd. Against the service's own code the settings below hold only
-together with **run-as** a non-root user, a **capability-bounding-set**
-without *cap_sys_admin*, **restrict-file-systems** = *yes*, or a
-**system-call-filter** that refuses *@mount*.
+The sandbox is a set of mounts in a mount namespace, and it confines a
+service that runs as a user other than root. Against a service's own
+code it does not hold in these cases, each measured with
+**protect-system** = *strict*:
+
+* A process with **CAP_SYS_ADMIN** remounts a read-only path writable
+  and unmounts what hides a path, as it can under systemd. Not with
+  **restrict-file-systems** = *yes*, nor with a **system-call-filter**
+  that refuses *@mount*, nor without the capability.
+* A process with **CAP_SYS_PTRACE** opens */proc/1/root* (or that of
+  any process outside the sandbox) and writes the host's tree through
+  it, with no mount call: **restrict-file-systems** and a filter on
+  *@mount* do not stop it. Root with a
+  **capability-bounding-set** that leaves *cap_sys_ptrace* out was
+  refused there, and so was a non-root **run-as** user; the same user
+  given *cap_sys_ptrace* through **capabilities** was not. Without the
+  capability the kernel still lets a process into the root of another
+  process of its own user that holds no capability it lacks, so a
+  process of the service's user running outside the sandbox (one of
+  the commands listed under **What the sandbox covers**, for one) lends
+  it its view. With **private-pids** = *yes* the service's */proc* shows
+  no process but its own, and */proc/1/root* is its own root.
+
+So for a service running as root, set a **capability-bounding-set**
+without *cap_sys_admin* and *cap_sys_ptrace*, or expect the settings
+below to stop mistakes, not the service.
 
 **private-devices**=*yes*|*no* (since 4.1.0)
 :   Give the service a */dev* of its own: a tmpfs (*nosuid*, *noexec*)
