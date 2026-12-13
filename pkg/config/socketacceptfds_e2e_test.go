@@ -71,15 +71,16 @@ socket-fdname = web
 	})
 	waitState(t, svc, service.StateStarted)
 
-	// The command line is empty while the exec is under way: STARTED can
-	// come before the kernel has put the new one in place.
+	// STARTED can come before the exec: until then the child shows the
+	// command line of the test binary it was forked from (seen on the CI
+	// runner), and it is empty while the exec is under way.
 	var b []byte
 	for end := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
 		b, err = os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", svc.PID()))
 		if err != nil {
 			t.Fatalf("supervised process: %v", err)
 		}
-		if len(b) > 0 || time.Now().After(end) {
+		if strings.HasPrefix(string(b), inetd+"\x00") || time.Now().After(end) {
 			break
 		}
 	}

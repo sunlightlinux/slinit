@@ -575,6 +575,21 @@ func TestVarlinkListWriteTimeout(t *testing.T) {
 	if _, err := c.Write([]byte(`{"method":"io.systemd.Login.ListSessions","more":true}` + "\x00")); err != nil {
 		t.Fatal(err)
 	}
+	// The timeout runs from the server's first write that finds no room,
+	// not from the request: on a slow machine the list of 400 sessions
+	// was not built a second after it (the CI runner), the drain below
+	// then kept the server writing and nothing was cut. Wait for the
+	// first bytes to arrive, and only then for the timeout to pass.
+	for end := time.Now().Add(30 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		queued := 0
+		raw.Control(func(fd uintptr) { queued, _ = unix.IoctlGetInt(int(fd), unix.SIOCINQ) })
+		if queued > 0 {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatal("the server sent nothing in 30s")
+		}
+	}
 	time.Sleep(time.Second)
 	// Drain: the stream ends cut short, by EOF or a reset.
 	_ = c.SetReadDeadline(time.Now().Add(5 * time.Second))
