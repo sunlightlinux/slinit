@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"runtime"
@@ -1475,6 +1476,9 @@ mount -t tmpfs rw "$BASE/top/keep/rw"`, false) {
 		return unix.MountSetattr(fd, path, flags, attr)
 	}
 	defer func() { mountSetattr = unix.MountSetattr }()
+	var warned []string
+	warnf = func(format string, a ...any) { warned = append(warned, fmt.Sprintf(format, a...)) }
+	defer func() { warnf = warnToStderr }()
 	check := func(when string, want map[string]bool) {
 		t.Helper()
 		for p, ro := range want {
@@ -1526,6 +1530,38 @@ mount -t tmpfs rw "$BASE/top/keep/rw"`, false) {
 		t.Fatal("the tree was not remounted in one call")
 	}
 	check("mount by mount", want)
+	if len(warned) != 0 {
+		t.Errorf("warned with every mount that can be reached put back: %q", warned)
+	}
+
+	// A kept mount that is not found at its path stays read-only, and
+	// that is said: the service will find it so.
+	for p := range want {
+		if err := mountFD(-1, "", mustOpenPath(t, top+p), "", unix.MS_REMOUNT|unix.MS_BIND|map[bool]uintptr{true: unix.MS_RDONLY}[p == "/keep/ro"], ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rw, err := mountIDOf(mustOpenPath(t, top+"/keep/rw"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	walkOpenat = func(dirfd int, name string, flags int, mode uint32) (int, error) {
+		if name == "rw" {
+			return -1, unix.ENOENT
+		}
+		return unix.Openat(dirfd, name, flags, mode)
+	}
+	defer func() { walkOpenat = unix.Openat }()
+	if err := remountTreeRO(top, []string{top + "/keep"}); err != nil {
+		t.Fatal(err)
+	}
+	walkOpenat = unix.Openat
+	if _, opts := mountByID(t, rw); !hasOpt(opts, "ro") {
+		t.Errorf("the mount that was not found is %s, want read-only", opts)
+	}
+	if len(warned) != 1 || !strings.Contains(warned[0], top+"/keep/rw") {
+		t.Errorf("warnings: %q, want one that names %s/keep/rw", warned, top)
+	}
 }
 
 // Going by the table, a mount under another one is left alone on what

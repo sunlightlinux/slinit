@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -1128,8 +1129,53 @@ func remountTreeAtOnce(what, top string, r treeRemount) (done bool, err error) {
 		}
 		back = missed
 	}
+	warnLeftProtected(what, back)
 	return true, nil
 }
+
+// warnLeftProtected says, for each of the mounts that were to be left
+// as they were and could not be put back, that it stays protected,
+// unless nothing leads to it anyway (it is under another mount, or
+// root cannot get to it) or it is an autofs mount, which is not
+// opened: the service finds it read-only, or without exec, under a
+// path its settings leave writable.
+func warnLeftProtected(what string, back []mountEntry) {
+	var left []mountPoint
+	for _, m := range back {
+		if m.fstype != "autofs" {
+			left = append(left, m.mountPoint)
+		}
+	}
+	if len(left) == 0 {
+		return
+	}
+	table, err := readMountinfo()
+	if err != nil {
+		return
+	}
+	entries := parseMountTable(table)
+	now := make(map[int]string, len(entries))
+	for _, e := range entries {
+		now[e.id] = e.point
+	}
+	for i := range left {
+		if p, ok := now[left[i].id]; ok {
+			left[i].point = p
+		}
+	}
+	proven := proveUnreachable(entries, left)
+	for _, m := range left {
+		if !proven[m.id] {
+			warnf("slinit-runner: %s %s: the mount was not found at its path (a directory above it is being renamed?) "+
+				"and stays protected with the tree around it, though it was to be left as it was\n", what, m.point)
+		}
+	}
+}
+
+// warnf prints a warning; tests collect them.
+var warnf = warnToStderr
+
+func warnToStderr(format string, a ...any) { fmt.Fprintf(os.Stderr, format, a...) }
 
 // openMountByID opens the mount point of m when its path leads to m
 // itself, and returns -1 when it does not.
