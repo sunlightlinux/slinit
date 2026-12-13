@@ -16,8 +16,9 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// CrashPauseFn, when non-nil, is called by spawnCrashShell with `true`
-// before SIGHUP + sulogin drop, and left set — the reboot syscall
+// CrashPauseFn, when non-nil, is called with `true` on entry to the
+// crash path as PID 1 (and again by spawnCrashShell
+// before SIGHUP + sulogin drop), and left set — the reboot syscall
 // terminates the whole process, so unpausing after the shell exits
 // is moot. Wired by main.go to serviceSet.SetCrashPause so a
 // restart=yes tty svc cannot respawn its shell while sulogin holds
@@ -107,6 +108,12 @@ func crashed(isPID1, containerMode bool, msg string) {
 	// the reboot call whatever this goroutine is doing.
 	const rebootCmd = syscall.LINUX_REBOOT_CMD_RESTART
 	watchdogSuspend()
+	// The monitors are still running and will see everything die in
+	// the sweep below: without this they start the `restart = yes`
+	// services again while the sync is waited for.
+	if CrashPauseFn != nil {
+		CrashPauseFn(true)
+	}
 	startCrashDeadline(rebootCmd)
 	crashStep()
 
@@ -146,6 +153,10 @@ func crashed(isPID1, containerMode bool, msg string) {
 	}) {
 		writeConsole("slinit: sync is making no progress, rebooting without it\n")
 	}
+
+	// Once more: a start already under way when the set was paused
+	// got through, and so did whatever a dying process left behind.
+	killFunc(-1, syscall.SIGKILL)
 
 	// Force immediate reboot. This does not return. The deadline ends
 	// here: all it could do is make the same call.

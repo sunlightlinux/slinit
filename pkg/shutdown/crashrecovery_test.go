@@ -138,8 +138,8 @@ func TestCrashRecoveryRebootsPastAHungSync(t *testing.T) {
 		if cmd != syscall.LINUX_REBOOT_CMD_RESTART {
 			t.Errorf("reboot command %#x, want RESTART", cmd)
 		}
-		if killed.Load() != 1 {
-			t.Errorf("kill(-1, SIGKILL) sent %d times before the reboot, want 1", killed.Load())
+		if killed.Load() != 2 {
+			t.Errorf("kill(-1, SIGKILL) sent %d times before the reboot, want 2", killed.Load())
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("the crash path never reached the reboot syscall: it is still waiting for sync")
@@ -192,8 +192,8 @@ func TestGoroutineCrashedTakesTheCrashPath(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the crash path never reached the reboot syscall")
 	}
-	if killed.Load() != 1 || synced.Load() != 1 {
-		t.Errorf("kill(-1, SIGKILL) %d times and sync %d times before the reboot, want 1 and 1",
+	if killed.Load() != 2 || synced.Load() != 1 {
+		t.Errorf("kill(-1, SIGKILL) %d times and sync %d times before the reboot, want 2 and 1",
 			killed.Load(), synced.Load())
 	}
 	testConsole.Lock()
@@ -356,8 +356,8 @@ func TestCrashDeadlineLetsTheSyncRunItsCourse(t *testing.T) {
 		t.Fatal("the crash path never reached the reboot syscall")
 	}
 	time.Sleep(150 * time.Millisecond) // a deadline still running would fire by now
-	if n := f.killed.Load(); n != 1 {
-		t.Errorf("kill(-1, SIGKILL) sent %d times, want 1: the deadline fired during the sync or after the reboot call", n)
+	if n := f.killed.Load(); n != 2 {
+		t.Errorf("kill(-1, SIGKILL) sent %d times, want 2: the deadline fired during the sync or after the reboot call", n)
 	}
 	select {
 	case <-f.rebooted:
@@ -461,5 +461,36 @@ func TestWriteConsoleNeverBlocks(t *testing.T) {
 	}
 	if !consoleDead.Load() {
 		t.Error("the console was not given up after a write that did not fit")
+	}
+}
+
+// Without the crash shell nothing froze the service set: after the
+// sweep the monitors, still running, saw their services die and started
+// the `restart = yes` ones again, for as long as the sync was waited
+// for, and those then ran into the reboot. The set is paused on entry,
+// and whatever got through is swept once more right before the reboot.
+func TestCrashPathPausesTheServicesAndSweepsTwice(t *testing.T) {
+	f := fakeCrash(t)
+	origPause := CrashPauseFn
+	t.Cleanup(func() { CrashPauseFn = origPause })
+	var mu sync.Mutex
+	var events []string
+	note := func(e string) { mu.Lock(); events = append(events, e); mu.Unlock() }
+	CrashPauseFn = func(paused bool) { note(fmt.Sprintf("pause=%v", paused)) }
+	killFunc = func(pid int, sig syscall.Signal) error {
+		if pid == -1 && sig == syscall.SIGKILL {
+			note("sweep")
+		}
+		return nil
+	}
+	syncFunc = func() { note("sync") }
+
+	go GoroutineCrashed(true, false, "a worker", "boom", nil)
+	f.finish(t)
+
+	mu.Lock()
+	defer mu.Unlock()
+	if got, want := strings.Join(events, " "), "pause=true sweep sync sweep"; got != want {
+		t.Errorf("crash path did %q, want %q", got, want)
 	}
 }
