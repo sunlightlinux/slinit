@@ -241,6 +241,13 @@ in full under Security or Fixed):
   that directory, a relative `--chdir` fails the start instead of
   being resolved against `/`, and so does a start that could enter
   neither.
+- **On Linux 5.12 and later a mount under another mount is made
+  read-only or no-exec with the rest of its tree.** `protect-system`,
+  `protect-home = read-only`, `read-only-paths` and `no-exec-paths`
+  left a mount alone that no path leads to (one a later mount covers),
+  and an autofs mount; the one call that now remounts the tree
+  includes them. Nothing can reach the first kind; a service directory
+  under a `temporary-filesystem` or bind is bound again as before.
 - **In a user namespace the system's links are followed, a volume's
   are not always.** There the host's root, and every other owner
   outside the namespace's id map, is shown as uid 65534. A link of
@@ -402,19 +409,29 @@ in full under Security or Fixed):
   volume under `protect-system = strict`, or executed a file from it
   under `no-exec-paths` (227 of 500 starts in the probe; none without
   the renaming). Every release that has these settings is affected.
-  The runner now remounts a mount only through a descriptor that lies
-  on that very mount (the mount id of the descriptor against the
-  table's), reads the table again afterwards, and tries again what is
-  neither as asked nor provably out of reach: under another mount, by
-  the table and by where the path really leads, with the table
-  unchanged meanwhile. After four attempts the start fails, naming the
-  mount. A start under such renaming is therefore protected or
-  refused, never open; a remount the kernel refuses fails the start as
-  before. The mounts a pass does not reach are judged together, and a
-  verdict holds while the table lists the same mounts at the same
-  places, so the start time grows with the number of mounts and not
-  with its square (`protect-home = yes` over 300 mounts below `/home`
-  with `protect-system = strict`: 4 ms).
+  A table read during the swap can also name two mounts by one path
+  (a volume in each of the two directories): of two mounts at one
+  path only one was remounted, and 83 of 300 starts went on with the
+  other writable. On Linux 5.12 and later the runner now has the
+  kernel remount the whole tree in one call (`mount_setattr` with
+  `AT_RECURSIVE` on a descriptor of the top), which asks no path:
+  under the renaming every start is protected and none is refused
+  (2,000 starts over four layouts of mounts). What a read-write path
+  leaves as it was is put back afterwards by descriptor, each mount
+  checked against its id. On older kernels, and where a container's
+  system call filter refuses the call, the runner goes by the table as
+  before, with these differences: the mounts of the tree are told by
+  their parent ids and what each is like by the flags of its id,
+  which no rename changes; each is remounted only through a descriptor
+  that lies on that very mount; and the start goes on only when every
+  mount of the tree is as asked or out of reach (under another mount,
+  by a table that fits together and reads the same before and after,
+  and by where the path really leads). After four attempts the start
+  fails, naming a mount. There a start under such renaming is
+  protected or refused (with two mounts stacked on one path, nearly
+  always refused), and "out of reach" still rests on the table's
+  paths; no start was left open in 1,800. A remount the kernel refuses
+  fails the start as before.
 - **`inaccessible-paths = /` is refused; it hid nothing.** The empty
   mode-0000 tmpfs was stacked on the root directory, where every
   absolute path passes under it: the service saw the whole tree as

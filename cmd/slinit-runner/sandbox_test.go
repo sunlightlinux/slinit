@@ -144,9 +144,6 @@ func TestMountShadowed(t *testing.T) {
 		}
 	}
 	idx := indexMounts(entries)
-	if !idx.listedAt(31, "/srv/u/a/vol") || idx.listedAt(31, "/srv/u/b/vol") || idx.listedAt(99, "/") {
-		t.Error("listedAt")
-	}
 	for anc, want := range map[int]bool{37: true, 30: true, 22: true, 1: true, 39: false, 38: false, 32: false} {
 		if got := idx.hangsBelow(38, anc); got != want {
 			t.Errorf("38 hangs below %d = %v, want %v", anc, got, want)
@@ -193,18 +190,73 @@ func TestMountTreeTopByParent(t *testing.T) {
 61 30 0:61 / /srv/deep/x rw - tmpfs newer-underneath rw
 62 30 0:62 / /srv/deep rw - tmpfs cover rw
 `
-	var got []int
-	for _, m := range parseMountTree(mi, "/srv") {
-		got = append(got, m.id)
+	ids := func(tree []mountPoint) (out []int) {
+		for _, m := range tree {
+			out = append(out, m.id)
+		}
+		return out
 	}
-	// /srv: 30 lies on 50. /srv/sub: the path leads to 31, on 30; 51
-	// is under 30. /srv/deep/x: both are under the cover, and 60 lies
-	// on 61.
-	if want := []int{30, 31, 60, 62}; !reflect.DeepEqual(got, want) {
-		t.Errorf("mounts of /srv: %v, want %v", got, want)
+	// One for each path: /srv: 30 lies on 50. /srv/sub: the path leads
+	// to 31, on 30; 51 is under 30. /srv/deep/x: both are under the
+	// cover, and 60 lies on 61.
+	if got, want := ids(parseMountTree(mi, "/srv")), []int{30, 31, 60, 62}; !reflect.DeepEqual(got, want) {
+		t.Errorf("mounts by path below /srv: %v, want %v", got, want)
 	}
-	if got := parseMountTree(mi, "/srv/sub"); len(got) != 1 || got[0].id != 31 {
-		t.Errorf("mounts of /srv/sub: %v, want 31", got)
+	if got := ids(parseMountTree(mi, "/srv/sub")); !reflect.DeepEqual(got, []int{31}) {
+		t.Errorf("mounts by path below /srv/sub: %v, want 31", got)
+	}
+	// The tree to remount: the mount at the top and all that hangs
+	// below it, 61 under 60 and both under the cover included; 51
+	// hangs below 50, which is under the top.
+	entries := parseMountTable(mi)
+	if got, want := ids(mountTreeOf(entries, "/srv")), []int{30, 31, 60, 61, 62}; !reflect.DeepEqual(got, want) {
+		t.Errorf("tree of /srv: %v, want %v", got, want)
+	}
+	if got, want := ids(mountTreeOf(entries, "/")), []int{22, 30, 31, 50, 51, 60, 61, 62}; !reflect.DeepEqual(got, want) {
+		t.Errorf("tree of /: %v, want %v", got, want)
+	}
+	if got := mountTreeOf(entries, "/nowhere"); got != nil {
+		t.Errorf("tree of /nowhere: %v", got)
+	}
+}
+
+// A table read while two directories change places can name two
+// mounts by one path, each line true of another moment. Both are
+// mounts of the tree, and such a table proves nothing about what is
+// out of reach: one of the two was dropped as "the mount under the
+// other", and the start went on with it writable.
+func TestTornMountTable(t *testing.T) {
+	const whole = `22 1 0:20 / / rw - ext4 /dev/sda1 rw
+30 22 0:30 / /srv rw - ext4 /dev/sdb1 rw
+41 30 0:41 / /srv/u/a/c rw - tmpfs ONE rw
+42 30 0:42 / /srv/u/b/c rw - tmpfs TWO rw
+43 42 0:43 / /srv/u/b/c/sub rw - tmpfs below rw
+50 30 0:50 / /srv/gone//deleted rw - tmpfs gone rw
+51 50 0:51 / /srv/gone/sub rw - tmpfs below-gone rw
+`
+	if !tableConsistent(parseMountTable(whole)) {
+		t.Error("a table of one moment taken for torn")
+	}
+	for name, torn := range map[string]string{
+		// TWO read after the swap, ONE before it.
+		"two mounts of one parent at one path": strings.ReplaceAll(whole, "/srv/u/b/c", "/srv/u/a/c"),
+		// The mount below TWO read after the swap, TWO before it.
+		"a mount not below its parent": strings.Replace(whole, "/srv/u/b/c/sub", "/srv/u/a/c/sub", 1),
+	} {
+		entries := parseMountTable(torn)
+		if tableConsistent(entries) {
+			t.Errorf("%s: taken for a table of one moment", name)
+		}
+		var ids []int
+		for _, m := range mountTreeOf(entries, "/srv") {
+			ids = append(ids, m.id)
+		}
+		if want := []int{30, 41, 42, 43, 50, 51}; !reflect.DeepEqual(ids, want) {
+			t.Errorf("%s: tree of /srv %v, want %v", name, ids, want)
+		}
+		if proven := proveUnreachable(torn, entries, []mountPoint{entries[2].mountPoint, entries[3].mountPoint}); len(proven) != 0 {
+			t.Errorf("%s: mounts %v found out of reach", name, proven)
+		}
 	}
 }
 

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -96,7 +97,9 @@ func applySandbox(s sandboxSpec) (err error) {
 	if err != nil {
 		return err
 	}
+	heldDirs = own
 	defer func() {
+		heldDirs = nil
 		for _, d := range own {
 			unix.Close(d.fd)
 		}
@@ -841,6 +844,7 @@ func remountTreeRO(top string, keep []string) error {
 				madeRO[m.point] = true
 			}
 		},
+		set: unix.MOUNT_ATTR_RDONLY,
 	})
 }
 
@@ -881,41 +885,281 @@ type treeRemount struct {
 	done func(m mountPoint) bool
 	// made, when set, is called for each mount remounted.
 	made func(m mountPoint)
+	// set are the mount attributes (MOUNT_ATTR_*) the remount gives
+	// every mount, when that is all it does: read-only, no-exec. Such
+	// a remount is made for the whole tree in one call where the
+	// kernel has it (remountTreeAtOnce). The ones that take a
+	// protection away leave it zero.
+	set uint64
 }
 
-// remountPasses bounds how often remountTree reads the mount table
-// again for mounts it could not reach.
+// remountPasses bounds how often remountTreeByTable goes over a tree
+// for mounts it could not reach.
 const remountPasses = 4
 
-// remountTree remounts top and the mounts below it, each by identity.
-// The mount table names mount points by path, and a path is what a
-// user who owns a directory above a mount point can change while the
-// service starts (renameat2 with RENAME_EXCHANGE swaps the directory
-// for another): remounted by path, the submount was then not found,
-// which was taken for "covered by a later mount" and skipped, and the
-// service started with the submount writable under protect-system =
-// strict. So a mount is remounted only through a descriptor that lies
-// on the very mount the table lists (the mount id of fdinfo), and one
-// that is not reached is skipped only on proof that nothing can reach
-// it (proveUnreachable). The table is then read again, and what is
-// neither as wanted nor unreachable is tried again; after
-// remountPasses the start fails, naming the mount.
+// mountSetattr is mount_setattr(2); tests make it fail as a kernel
+// before 5.12 does.
+var mountSetattr = unix.MountSetattr
+
+// remountTree remounts top and every mount that hangs below it.
 //
-// The mounts a pass did not reach are judged together, at the cost of
-// one more look at the table for all of them, and a verdict holds for
-// as long as the table lists the same mounts at the same places
-// (unreachable): protect-home = yes hides every mount below /home, and
-// protect-system = strict then meets each of them, in every pass and
-// again for every read-write-paths entry.
+// Which mounts those are is a question for the kernel. The mount table
+// names mount points by path, and a path is what a user who owns a
+// directory above a mount point can change while the service starts
+// (renameat2 with RENAME_EXCHANGE swaps the directory for another).
+// The table is handed out a page at a time, so one reading of it can
+// name two mounts by one path, or a mount by a path it has left; and a
+// remount by path finds another mount there, or none. Every way of
+// going by the table had a start that went on with a mount left
+// writable under protect-system = strict: the mount not found was
+// taken for covered, and of two mounts at one path one was dropped.
+//
+// So a remount that only adds a protection (read-only, no-exec) is one
+// mount_setattr(2) with AT_RECURSIVE on a descriptor of top, where the
+// kernel has it (5.12): every mount below top gets the attribute, at
+// once and whatever its path is at the moment, including a mount under
+// another one and an autofs mount. The ones that take a protection
+// away for some of the mounts (read-write-paths, exec-paths), and the
+// kernels without the call, go by the table (remountTreeByTable): for
+// the first kind a mount that is not found keeps its protection.
 func remountTree(what, top string, r treeRemount) error {
+	if r.set != 0 {
+		if done, err := remountTreeAtOnce(what, top, r); done || err != nil {
+			return err
+		}
+	}
+	return remountTreeByTable(what, top, r)
+}
+
+// remountTreeAtOnce gives top and every mount below it the attributes
+// r.set in one call. done is false, with no error, when that cannot be
+// done here: the caller goes by the table, which also says what is
+// wrong with top if something is.
+//
+// The call knows no exceptions, and r.skip names some: the mounts at
+// or below a read-write path under protect-system = strict, which
+// stay as they were. They are put back afterwards, by descriptor, and
+// never by leaving the tree unprotected in between:
+//
+//   - Where the mounts to put back and the ones to protect border on
+//     each other (a mount that is to be different from the one it
+//     hangs on), a descriptor is taken of each such mount before the
+//     call, through its path and checked against its id. With all of
+//     them in hand, each gets its whole subtree set one way or the
+//     other, from the top down. A mount root cannot enter (a user's
+//     FUSE mount below a read-write path) then stays as it was with
+//     the mounts around it.
+//   - When one of them is not found at its path (it is under another
+//     mount, or its directory is being renamed), each mount that was
+//     without the attribute is given back that state by itself, when
+//     it is found at its path; one that is not found stays protected.
+//
+// A service directory under a temporary-filesystem or a bind is bound
+// again from a descriptor the runner holds, after this, and takes its
+// flags from a mount no path leads to: with one of those in the tree
+// the table is gone by, which leaves such a mount alone.
+func remountTreeAtOnce(what, top string, r treeRemount) (done bool, err error) {
 	real := filepath.Clean(top)
-	pending := ""
-	// settled is the table a proof of the pass before ended on, read
-	// after everything that pass did: the next pass starts from it.
-	var settled []mountEntry
+	table, err := readMountinfo()
+	if err != nil {
+		return false, err
+	}
+	entries := parseMountTable(table)
+	tree := mountTreeEntries(entries, real, true)
+	if len(tree) == 0 || tree[0].fstype == "autofs" || heldDirCovered() {
+		return false, nil
+	}
+	fd, err := openNoFollow(real)
+	if err != nil {
+		return false, nil
+	}
+	defer unix.Close(fd)
+	if id, err := mountIDOf(fd); err != nil || id != tree[0].id {
+		return false, nil
+	}
+	// What each mount was like is read by its id, which no rename
+	// changes: only the paths of a table can be out of date. protect
+	// says whether the mount is to have the attributes when all is
+	// done.
+	protect := make(map[int]bool, len(tree))
+	depth := make(map[int]int, len(tree))
+	var made, edges, back []mountEntry
+	for i, m := range tree {
+		protect[m.id] = r.done(m.mountPoint) || !r.skip(i, m.mountPoint)
+		switch {
+		case !protect[m.id]:
+			back = append(back, m)
+		case !r.done(m.mountPoint) && m.fstype != "autofs":
+			made = append(made, m)
+		}
+	}
+	parent := make(map[int]int, len(tree))
+	for _, m := range tree[1:] {
+		parent[m.id] = m.parent
+	}
+	for _, m := range tree[1:] {
+		// Every mount of the tree but the top hangs on one of the
+		// tree; a moved mount is listed before the one it hangs on.
+		for id, n := m.id, 0; id != tree[0].id && n <= len(tree); id, n = parent[id], n+1 {
+			depth[m.id]++
+		}
+		if protect[m.id] != protect[m.parent] {
+			edges = append(edges, m)
+		}
+	}
+	sort.SliceStable(edges, func(i, j int) bool { return depth[edges[i].id] < depth[edges[j].id] })
+	held := make([]int, 0, len(edges))
+	defer func() {
+		for _, h := range held {
+			unix.Close(h)
+		}
+	}()
+	whole := len(edges) <= 64
+	for _, m := range edges {
+		if !whole {
+			break
+		}
+		h := -1
+		if m.fstype != "autofs" {
+			h = openMountByID(m.mountPoint)
+		}
+		if h < 0 {
+			whole = false
+			break
+		}
+		held = append(held, h)
+	}
+	set := func(fd int, recursive, protect bool) error {
+		attr := unix.MountAttr{Attr_set: r.set}
+		if !protect {
+			attr = unix.MountAttr{Attr_clr: r.set}
+		}
+		flags := uint(unix.AT_EMPTY_PATH)
+		if recursive {
+			flags |= unix.AT_RECURSIVE
+		}
+		return mountSetattr(fd, "", flags, &attr)
+	}
+	if err := set(fd, true, true); err != nil {
+		// ENOSYS before 5.12, EPERM from a container's system call
+		// filter that does not know the call, and whatever else: the
+		// other way reports what it finds.
+		return false, nil
+	}
+	if r.made != nil {
+		for _, m := range made {
+			r.made(m.mountPoint)
+		}
+	}
+	if whole {
+		for i, m := range edges {
+			if err := set(held[i], true, protect[m.id]); err != nil {
+				return true, fmt.Errorf("%s %s: mount_setattr: %w", what, m.point, err)
+			}
+		}
+		return true, nil
+	}
+	// One by one. A mount that was not found is looked for once more,
+	// at the path a new reading of the table gives it.
+	for try := 0; try < 2 && len(back) > 0; try++ {
+		if try > 0 {
+			table, err := readMountinfo()
+			if err != nil {
+				return true, err
+			}
+			now := map[int]string{}
+			for _, e := range parseMountTable(table) {
+				now[e.id] = e.point
+			}
+			for i := range back {
+				if p, ok := now[back[i].id]; ok {
+					back[i].point = p
+				}
+			}
+		}
+		var missed []mountEntry
+		for _, m := range back {
+			h := -1
+			if m.fstype != "autofs" {
+				h = openMountByID(m.mountPoint)
+			}
+			if h < 0 {
+				missed = append(missed, m)
+				continue
+			}
+			err := set(h, false, false)
+			unix.Close(h)
+			if err != nil {
+				return true, fmt.Errorf("%s %s: mount_setattr: %w", what, m.point, err)
+			}
+		}
+		back = missed
+	}
+	return true, nil
+}
+
+// openMountByID opens the mount point of m when its path leads to m
+// itself, and returns -1 when it does not.
+func openMountByID(m mountPoint) int {
+	fd, err := openNoFollow(m.point)
+	if err != nil {
+		return -1
+	}
+	if id, err := mountIDOf(fd); err != nil || id != m.id {
+		unix.Close(fd)
+		return -1
+	}
+	return fd
+}
+
+// heldDirs are the service directories the runner holds a descriptor
+// of (bindServiceDirs).
+var heldDirs []boundServiceDir
+
+// heldDirCovered reports whether a service directory the runner holds
+// is under another mount: its path does not lead to the mount its
+// descriptor names to mount(2).
+func heldDirCovered() bool {
+	for _, d := range heldDirs {
+		h, err := procSelf()
+		if err != nil {
+			return true
+		}
+		// As mount(2) is given it: the link of the descriptor, which
+		// leads onto what is mounted on the directory.
+		fd, err := unix.Openat(h.fd, strconv.Itoa(d.fd), unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+		if err != nil {
+			return true
+		}
+		held, err := mountIDOf(fd)
+		unix.Close(fd)
+		if err != nil {
+			return true
+		}
+		if openMountByID(mountPoint{id: held, point: d.real}) < 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// remountTreeByTable remounts top and the mounts that hang below it,
+// each through a descriptor that lies on the very mount the table
+// lists (remountByID). It then looks at the tree again, and is done
+// only when a table that read the same twice in a row says that every
+// mount of the tree is as wanted, by the flags listed for its id, or
+// is out of reach by that same table (proveUnreachable). Otherwise it
+// tries again what is not as wanted, and after remountPasses the start
+// fails, naming a mount.
+//
+// The mounts of the tree are told by their parent ids (mountTreeOf),
+// not by their paths: a table read during a rename can show a mount
+// of the tree at a path outside it, or two at one path.
+func remountTreeByTable(what, top string, r treeRemount) error {
+	real := filepath.Clean(top)
+	pending := real
+	var entries []mountEntry
 	for pass := 0; pass < remountPasses; pass++ {
-		entries := settled
-		settled = nil
 		if entries == nil {
 			table, err := readMountinfo()
 			if err != nil {
@@ -924,68 +1168,88 @@ func remountTree(what, top string, r treeRemount) error {
 			entries = parseMountTable(table)
 		}
 		tree := mountTreeOf(entries, real)
-		if len(tree) == 0 || tree[0].point != real {
+		if len(tree) == 0 {
 			return fmt.Errorf("%s: not a mount point", top)
 		}
-		shape := mountShape(entries)
-		known := unreachable.under(shape)
-		var missed []missedMount
-		trusted, tried := "", false
-		pending = ""
 		for i, m := range tree {
 			if r.skip(i, m) || (pass > 0 && r.done(m)) {
 				continue
 			}
-			if i > 0 && known[m.id] {
-				trusted = m.point
-				continue
-			}
-			tried = true
-			reached, openErr, err := remountByID(m, r.flags(m))
+			reached, _, err := remountByID(m, r.flags(m))
 			if err != nil {
 				return fmt.Errorf("%s %s: %w", what, m.point, err)
 			}
-			switch {
-			case reached:
-				if r.made != nil {
-					r.made(m)
-				}
-			case i == 0:
-				pending = m.point
-			default:
-				missed = append(missed, missedMount{m, openErr})
+			if reached && r.made != nil {
+				r.made(m)
 			}
 		}
-		if len(missed) > 0 {
-			var proven map[int]bool
-			proven, settled = proveUnreachable(missed)
-			for _, u := range missed {
-				if !proven[u.m.id] && pending == "" {
-					pending = u.m.point
-				}
-			}
-		} else if trusted != "" && tried && pass > 0 {
-			// This pass may be the last, and it took time: the verdicts
-			// taken over were for a table of this shape, which it had
-			// when the pass began, and they stand if it has that shape
-			// still. (The first pass is never the last; the next one
-			// reads the table again.)
-			after, ok := stableMountinfo()
-			if !ok || mountShape(parseMountTable(after)) != shape {
-				unreachable.under("")
-				pending = trusted
-			}
-		}
-		if pending == "" && pass > 0 {
+		var ok bool
+		if entries, pending, ok = treeAsWanted(real, tree[0].id, r); ok {
 			return nil
 		}
-	}
-	if pending == "" {
-		return nil
 	}
 	return fmt.Errorf("%s %s: the mount was not found at its path in %d attempts (a directory above it is being "+
 		"renamed while the service starts); the service is not started with it left as it is",
 		what, pending, remountPasses)
+}
+
+// treeAsWanted reports whether every mount of the tree below the mount
+// with id top, at the path real, is as r wants it or out of reach. It
+// returns the table it looked at for the next pass and, when the
+// answer is no, the path of a mount that is neither.
+//
+// That every mount is as wanted is read from one reading of the table,
+// whatever is being renamed meanwhile: which mounts hang below top is
+// told by their parent ids and what each is like by its flags, and a
+// rename changes neither. Only for a mount that is left as it is
+// because nothing leads to it do the paths count, and for that the
+// table must read the same twice before and twice after
+// (proveUnreachable).
+func treeAsWanted(real string, top int, r treeRemount) (entries []mountEntry, pending string, ok bool) {
+	table, err := readMountinfo()
+	if err != nil {
+		return nil, real, false
+	}
+	entries = parseMountTable(table)
+	left, pending := treeLeft(entries, real, top, r)
+	if pending != "" || len(left) == 0 {
+		return entries, pending, pending == ""
+	}
+	table, stable := stableMountinfo()
+	if !stable {
+		return nil, left[0].point, false
+	}
+	entries = parseMountTable(table)
+	if left, pending = treeLeft(entries, real, top, r); pending != "" {
+		return entries, pending, false
+	}
+	proven := proveUnreachable(table, entries, left)
+	for _, m := range left {
+		if !proven[m.id] {
+			return entries, m.point, false
+		}
+	}
+	return entries, "", true
+}
+
+// treeLeft lists the mounts of the tree that are not as r wants them.
+// pending is set when top is one of them, or is not the mount at real
+// by this table: nothing can then be said for the tree.
+func treeLeft(entries []mountEntry, real string, top int, r treeRemount) (left []mountPoint, pending string) {
+	tree := mountTreeOf(entries, real)
+	if len(tree) == 0 || tree[0].id != top {
+		return nil, real
+	}
+	for i, m := range tree {
+		if r.skip(i, m) || r.done(m) {
+			continue
+		}
+		if i == 0 {
+			return nil, m.point
+		}
+		left = append(left, m)
+	}
+	return left, ""
 }
 
 // remountByID remounts m with flags through a descriptor opened at its
@@ -1015,64 +1279,13 @@ func remountByID(m mountPoint, flags uintptr) (reached bool, openErr, err error)
 	return true, nil, nil
 }
 
-// missedMount is a mount of a tree that its path did not lead to, with
-// the error that kept the path from being opened, if one did.
-type missedMount struct {
-	m       mountPoint
-	openErr error
-}
-
-// unreachable holds the mounts proven out of reach, for as long as the
-// table lists the same mounts with the same parents at the same places
-// (shape): a later pass, or the remount of another tree, tries their
-// paths again but does not prove them again. A remount changes flags,
-// not the shape; a mount the sandbox makes, or a rename above a mount
-// point, changes it, and everything is proven anew.
-var unreachable provenUnreachable
-
-type provenUnreachable struct {
-	shape string
-	ids   map[int]bool
-}
-
-// under returns the mounts proven out of reach under a table of that
-// shape: none when the shape is another.
-func (p *provenUnreachable) under(shape string) map[int]bool {
-	if p.shape != shape {
-		p.shape, p.ids = shape, nil
-	}
-	return p.ids
-}
-
-func (p *provenUnreachable) add(shape string, ids map[int]bool) {
-	if p.shape != shape || p.ids == nil {
-		p.shape, p.ids = shape, map[int]bool{}
-	}
-	for id := range ids {
-		p.ids[id] = true
-	}
-}
-
-// mountShape is what a proof of proveUnreachable rests on: each mount's
-// id, parent and mount point, in the table's order.
-func mountShape(entries []mountEntry) string {
-	var b strings.Builder
-	for _, e := range entries {
-		b.WriteString(strconv.Itoa(e.id))
-		b.WriteByte(' ')
-		b.WriteString(strconv.Itoa(e.parent))
-		b.WriteByte(' ')
-		b.WriteString(e.point)
-		b.WriteByte('\n')
-	}
-	return b.String()
-}
-
-// proveUnreachable returns those of missed that can be reached by
-// nobody through their path, so that leaving them as they are leaves
-// nothing open. For a mount that takes all of:
+// proveUnreachable returns those of left, mounts of the table (its
+// text and its entries), that can be reached by nobody through their
+// path, so that leaving them as they are leaves nothing open. For a
+// mount that takes all of:
 //
-//   - the table still lists it at that path;
+//   - the table is one that can have been true at one moment
+//     (tableConsistent);
 //   - by the table the path leads to another mount, one mounted later
 //     on it or on a directory above it (shadowed), and following the
 //     path as far as it goes does arrive on that mount; or the path
@@ -1082,30 +1295,28 @@ func mountShape(entries []mountEntry) string {
 //     reach; the service cannot get there either); or the directory it
 //     is mounted on was removed, which the kernel marks with a suffix
 //     no file name can hold;
-//   - the table read the same before and after that, twice in a row
-//     each time: a table read while a directory is renamed can list
-//     two mounts by names they never had together.
+//   - the table reads the same afterwards, twice in a row.
 //
 // A path that merely leads elsewhere at the moment, as during a
 // rename, passes none of this, and the caller tries again. The table
-// is read and indexed once for all of missed, and a directory on the
-// way to several of them is opened once. With the verdicts comes the
-// table they were reached on, nil when there is none.
-func proveUnreachable(missed []missedMount) (map[int]bool, []mountEntry) {
-	before, ok := stableMountinfo()
-	if !ok {
-		return nil, nil
+// is indexed once for all of left, and a directory on the way to
+// several of them is opened once.
+//
+// This is evidence, not proof: every line of the table is true of the
+// moment it was read at, and a table can be put together from several
+// moments that looks like one (it takes a mount whose directory can
+// be renamed into the place of the one that covers it, three renames
+// timed between two lines, four readings in a row). The kernels that
+// have mount_setattr(2) do not come here for a remount that protects.
+func proveUnreachable(table string, entries []mountEntry, left []mountPoint) map[int]bool {
+	if !tableConsistent(entries) {
+		return nil
 	}
-	entries := parseMountTable(before)
 	idx := indexMounts(entries)
 	reach := newDeepestWalker()
 	defer reach.close()
 	proven := map[int]bool{}
-	for _, u := range missed {
-		m := u.m
-		if !idx.listedAt(m.id, m.point) {
-			continue
-		}
+	for _, m := range left {
 		if strings.HasSuffix(m.point, "//deleted") {
 			proven[m.id] = true
 			continue
@@ -1115,25 +1326,53 @@ func proveUnreachable(missed []missedMount) (map[int]bool, []mountEntry) {
 			continue
 		}
 		var w *walkError
-		switch {
-		case idx.atPath(m.point) != m.id:
-			proven[m.id] = last == idx.atPath(m.point)
+		switch at := idx.atPath(m.point); {
+		case at != m.id:
+			if last == at {
+				proven[m.id] = true
+			}
 		case errors.As(lastErr, &w) && errors.Is(w.err, unix.EACCES):
-			proven[m.id] = idx.hangsBelow(m.id, last)
-		}
-		if !proven[m.id] {
-			delete(proven, m.id)
+			if idx.hangsBelow(m.id, last) {
+				proven[m.id] = true
+			}
 		}
 	}
 	if len(proven) == 0 {
-		return nil, nil
+		return nil
 	}
-	after, ok := stableMountinfo()
-	if !ok || after != before {
-		return nil, nil
+	if after, ok := stableMountinfo(); !ok || after != table {
+		return nil
 	}
-	unreachable.add(mountShape(entries), proven)
-	return proven, entries
+	return proven
+}
+
+// tableConsistent reports whether a mount table can be a picture of one
+// moment, as far as its paths tell: a mount lies at or below the mount
+// point of its parent, and no two mounts with one parent lie at one
+// path (a mount made on a path that has a mount is that one's child).
+// A table read while directories are renamed breaks these: its lines
+// are true of different moments.
+func tableConsistent(entries []mountEntry) bool {
+	points := make(map[int]string, len(entries))
+	for _, e := range entries {
+		points[e.id] = e.point
+	}
+	seen := make(map[mountChild]bool, len(entries))
+	for _, e := range entries {
+		above, ok := points[e.parent]
+		if !ok || e.parent == e.id {
+			continue
+		}
+		k := mountChild{e.parent, e.point}
+		if seen[k] {
+			return false
+		}
+		seen[k] = true
+		if !underAny(e.point, []string{strings.TrimSuffix(above, "//deleted")}) {
+			return false
+		}
+	}
+	return true
 }
 
 // stableMountinfo reads the mount table until two reads in a row give
@@ -1332,12 +1571,6 @@ func (x *mountIndex) atPath(path string) int {
 	return cur
 }
 
-// listedAt reports whether the table lists mount id at point.
-func (x *mountIndex) listedAt(id int, point string) bool {
-	e, ok := x.byID[id]
-	return ok && e.point == point
-}
-
 // hangsBelow reports whether mount id hangs below mount anc: anc is
 // its parent, the parent's parent, and so on up to the root.
 func (x *mountIndex) hangsBelow(id, anc int) bool {
@@ -1436,17 +1669,17 @@ func parseMountTable(mountinfo string) []mountEntry {
 
 // parseMountTree is mountTree on the text of a mountinfo file, top first.
 func parseMountTree(mountinfo, top string) []mountPoint {
-	return mountTreeOf(parseMountTable(mountinfo), top)
+	return mountsByPath(parseMountTable(mountinfo), top)
 }
 
-// mountTreeOf lists, top first, the mounts at and below top that can be
-// remounted, one for each mount point: the one the path leads to by
+// mountsByPath lists, top first, the mounts at and below the path top,
+// one for each mount point, an autofs mount left out: the one the path leads to by
 // the table, and where the path leads to none of them (all are under
 // another mount) the one on top of the others. Which mount is on top
 // is read from the parent ids, not from the order of the lines: the
 // table is in the order the mounts were made, and a mount moved onto a
 // newer one is listed before it.
-func mountTreeOf(entries []mountEntry, top string) []mountPoint {
+func mountsByPath(entries []mountEntry, top string) []mountPoint {
 	order := []string{top}
 	at := map[string][]mountEntry{}
 	for _, e := range entries {
@@ -1488,6 +1721,92 @@ func mountTreeOf(entries []mountEntry, top string) []mountPoint {
 		}
 		if pick.fstype != "autofs" {
 			out = append(out, pick.mountPoint)
+		}
+	}
+	return out
+}
+
+// mountTreeOf lists the mount at top and, in the table's order, every
+// mount that hangs below it: its children by parent id, theirs, and so
+// on. That is the tree the kernel keeps, and it does not depend on
+// what a path reads as at the moment; a mount whose path is below top
+// without hanging below it (one under the mount at top) is not part
+// of it, and nothing leads there. An autofs mount is left out (to
+// open it would trigger it), what is mounted on it is not.
+//
+// Of several mounts listed at top, the one at top is the one the path
+// leads to by the parent ids, and where it leads to none of them (all
+// are under another mount) the one none of the others is mounted on.
+// The order of the lines does not say it: the table is in the order
+// the mounts were made, and a mount moved onto a newer one is listed
+// before it. There is no tree when no mount is listed at top, or an
+// autofs mount is.
+func mountTreeOf(entries []mountEntry, top string) []mountPoint {
+	tree := mountTreeEntries(entries, top, false)
+	if len(tree) == 0 {
+		return nil
+	}
+	out := make([]mountPoint, len(tree))
+	for i, e := range tree {
+		out[i] = e.mountPoint
+	}
+	return out
+}
+
+// mountTreeEntries is mountTreeOf with the whole line of each mount,
+// and with the autofs mounts when autofs is set.
+func mountTreeEntries(entries []mountEntry, top string, autofs bool) []mountEntry {
+	var here []mountEntry
+	for _, e := range entries {
+		if e.point == top {
+			here = append(here, e)
+		}
+	}
+	if len(here) == 0 {
+		return nil
+	}
+	pick := here[0]
+	if len(here) > 1 {
+		idx := indexMounts(entries)
+		if e, ok := idx.byID[idx.atPath(top)]; ok && e.point == top {
+			pick = e
+		} else {
+			under := map[int]bool{}
+			for _, e := range here {
+				under[e.parent] = true
+			}
+			for _, e := range here {
+				if !under[e.id] {
+					pick = e
+				}
+			}
+		}
+	}
+	if pick.fstype == "autofs" && !autofs {
+		return nil
+	}
+	out := []mountEntry{pick}
+	// below[id] says whether the mount hangs below the one picked;
+	// a parent is listed before its children but for a moved mount,
+	// so the chain is followed for each.
+	parent := make(map[int]int, len(entries))
+	for _, e := range entries {
+		parent[e.id] = e.parent
+	}
+	below := map[int]bool{pick.id: true}
+	var hangs func(id, depth int) bool
+	hangs = func(id, depth int) bool {
+		if v, ok := below[id]; ok {
+			return v
+		}
+		p, ok := parent[id]
+		v := ok && p != id && depth < len(entries) && hangs(p, depth+1)
+		below[id] = v
+		return v
+	}
+	for _, e := range entries {
+		if e.id != pick.id && (autofs || e.fstype != "autofs") && hangs(e.id, 0) {
+			out = append(out, e)
 		}
 	}
 	return out
@@ -1652,7 +1971,12 @@ func execPathSetting(exec bool) string {
 // mount below it not at or below keep, repeating each mount's other
 // flags as remountTreeRO does, its read-only state included.
 func remountTreeExec(top string, exec bool, keep []string) error {
+	var set uint64
+	if !exec {
+		set = unix.MOUNT_ATTR_NOEXEC
+	}
 	return remountTree("remount", top, treeRemount{
+		set:  set,
 		skip: func(i int, m mountPoint) bool { return i > 0 && underAny(m.point, keep) },
 		flags: func(m mountPoint) uintptr {
 			flags := m.flags
