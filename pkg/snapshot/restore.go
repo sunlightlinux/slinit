@@ -55,9 +55,28 @@ func Restore(set *service.ServiceSet, snap *Snapshot, logger RestoreLogger) (int
 		envApplied++
 	}
 
+	// Two entries may reach one service: a release before 4.19.0 ran
+	// NAME.service beside NAME as a service of its own, and both names
+	// are the one service now. The entry under the service's own name
+	// decides, whichever the file has first; the other is left out.
+	// Applied both, the result depended on their order, which is the
+	// order of the writer's map.
+	own := make(map[service.Service]bool)
+	for _, entry := range snap.Services {
+		if svc := set.FindService(entry.Name, false); svc != nil && svc.Name() == entry.Name {
+			own[svc] = true
+		}
+	}
+
 	applied := 0
 	for _, entry := range snap.Services {
 		if entry.Name == "" {
+			continue
+		}
+		if svc := set.FindService(entry.Name, false); svc != nil && svc.Name() != entry.Name && own[svc] {
+			if logger != nil {
+				logger.Info("snapshot: %q is the service %q, which has an entry of its own — skipping", entry.Name, svc.Name())
+			}
 			continue
 		}
 		if !applyOne(set, entry, logger) {
