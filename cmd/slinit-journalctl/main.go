@@ -42,6 +42,7 @@ import (
 	"github.com/sunlightlinux/slinit/pkg/journalbin"
 	"github.com/sunlightlinux/slinit/pkg/journald"
 	"github.com/sunlightlinux/slinit/pkg/machine"
+	"github.com/sunlightlinux/slinit/pkg/sdtime"
 	"golang.org/x/sys/unix"
 )
 
@@ -256,6 +257,7 @@ func parseArgs(args []string) (options, error) {
 	opts := options{
 		format: fmtShort,
 	}
+	now := time.Now() // --since and --until are relative to one instant
 	for len(args) > 0 {
 		a := args[0]
 		switch {
@@ -373,7 +375,7 @@ func parseArgs(args []string) (options, error) {
 			if len(args) < 2 {
 				return opts, errors.New("--since requires an argument")
 			}
-			t, err := parseTimeArg(args[1], time.Now())
+			t, err := parseTimeArg(args[1], now)
 			if err != nil {
 				return opts, fmt.Errorf("--since: %w", err)
 			}
@@ -381,7 +383,7 @@ func parseArgs(args []string) (options, error) {
 			args = args[2:]
 
 		case strings.HasPrefix(a, "--since="):
-			t, err := parseTimeArg(strings.TrimPrefix(a, "--since="), time.Now())
+			t, err := parseTimeArg(strings.TrimPrefix(a, "--since="), now)
 			if err != nil {
 				return opts, fmt.Errorf("--since: %w", err)
 			}
@@ -392,7 +394,7 @@ func parseArgs(args []string) (options, error) {
 			if len(args) < 2 {
 				return opts, errors.New("--until requires an argument")
 			}
-			t, err := parseTimeArg(args[1], time.Now())
+			t, err := parseTimeArg(args[1], now)
 			if err != nil {
 				return opts, fmt.Errorf("--until: %w", err)
 			}
@@ -400,7 +402,7 @@ func parseArgs(args []string) (options, error) {
 			args = args[2:]
 
 		case strings.HasPrefix(a, "--until="):
-			t, err := parseTimeArg(strings.TrimPrefix(a, "--until="), time.Now())
+			t, err := parseTimeArg(strings.TrimPrefix(a, "--until="), now)
 			if err != nil {
 				return opts, fmt.Errorf("--until: %w", err)
 			}
@@ -1467,159 +1469,11 @@ func parseCursor(s string) (int64, string, error) {
 }
 
 // parseTimeArg reads a --since/--until timestamp, in the forms of
-// systemd.time(7) that journalctl scripts use:
-//   - "now", "today", "yesterday", "tomorrow" (midnight, local)
-//   - "@SECONDS[.FRACTION]" since the epoch
-//   - a span relative to now: "-SPAN" or "SPAN ago" before it, "+SPAN"
-//     or "SPAN left" after it, where SPAN is one or more NUMBER UNIT
-//     ("1h 30min", "1.5h", "10 min"; see parseTimeSpan)
-//   - "YYYY-MM-DD[ HH:MM[:SS[.FRACTION]]]" or with a "T" between, local
-//     time, optionally after a weekday ("Thu ") and before " UTC"
-//   - "HH:MM[:SS]" today
-//   - RFC3339 (2026-07-31T12:00:00Z or with a numeric offset)
-//
-// A span alone ("1h") is not a timestamp, as in systemd.
+// systemd.time(7) that systemd's parse_timestamp() takes (see
+// pkg/sdtime). now is read once per command line, so --since and
+// --until relative to it measure from the same instant.
 func parseTimeArg(s string, now time.Time) (time.Time, error) {
-	s = strings.TrimSpace(s)
-	if s == "" {
-		return time.Time{}, errors.New("empty time")
-	}
-	midnight := func(days int) time.Time {
-		d := now.AddDate(0, 0, days)
-		return time.Date(d.Year(), d.Month(), d.Day(), 0, 0, 0, 0, d.Location())
-	}
-	switch strings.ToLower(s) {
-	case "now":
-		return now, nil
-	case "today":
-		return midnight(0), nil
-	case "yesterday":
-		return midnight(-1), nil
-	case "tomorrow":
-		return midnight(1), nil
-	}
-	if epoch, ok := strings.CutPrefix(s, "@"); ok {
-		sec, frac, _ := strings.Cut(epoch, ".")
-		n, err := strconv.ParseInt(sec, 10, 64)
-		if err != nil || n < 0 || len(frac) > 9 || strings.Trim(frac, "0123456789") != "" {
-			return time.Time{}, fmt.Errorf("bad epoch time %q", s)
-		}
-		ns, _ := strconv.Atoi((frac + "000000000")[:9])
-		return time.Unix(n, int64(ns)), nil
-	}
-	relative := func(span string, sign time.Duration) (time.Time, error) {
-		d, err := parseTimeSpan(span)
-		if err != nil {
-			return time.Time{}, fmt.Errorf("bad relative time %q: %w", s, err)
-		}
-		return now.Add(sign * d), nil
-	}
-	if span, ok := strings.CutPrefix(s, "-"); ok {
-		return relative(span, -1)
-	}
-	if span, ok := strings.CutPrefix(s, "+"); ok {
-		return relative(span, 1)
-	}
-	if span, ok := strings.CutSuffix(s, " ago"); ok {
-		return relative(span, -1)
-	}
-	if span, ok := strings.CutSuffix(s, " left"); ok {
-		return relative(span, 1)
-	}
-	if t, err := time.Parse(time.RFC3339, s); err == nil {
-		return t, nil
-	}
-	loc := time.Local
-	abs := s
-	if w, rest, ok := strings.Cut(abs, " "); ok && isWeekday(w) {
-		abs = rest
-	}
-	if rest, ok := strings.CutSuffix(abs, " UTC"); ok {
-		abs, loc = rest, time.UTC
-	}
-	for _, layout := range []string{
-		"2006-01-02 15:04:05",
-		"2006-01-02 15:04",
-		"2006-01-02T15:04:05",
-		"2006-01-02T15:04",
-		"2006-01-02",
-	} {
-		if t, err := time.ParseInLocation(layout, abs, loc); err == nil {
-			return t, nil
-		}
-	}
-	for _, layout := range []string{"15:04:05", "15:04"} {
-		if t, err := time.ParseInLocation(layout, abs, loc); err == nil {
-			d := now.In(loc)
-			return time.Date(d.Year(), d.Month(), d.Day(),
-				t.Hour(), t.Minute(), t.Second(), t.Nanosecond(), loc), nil
-		}
-	}
-	return time.Time{}, fmt.Errorf("could not parse %q as time", s)
-}
-
-// isWeekday reports whether w names a day of the week, in the short or
-// long English form systemd accepts before a date.
-func isWeekday(w string) bool {
-	switch strings.ToLower(w) {
-	case "mon", "tue", "wed", "thu", "fri", "sat", "sun",
-		"monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday":
-		return true
-	}
-	return false
-}
-
-// timeSpanUnits are systemd.time(7)'s time span units; a month and a
-// year are its average ones.
-var timeSpanUnits = map[string]float64{
-	"us": 1e-6, "usec": 1e-6,
-	"ms": 1e-3, "msec": 1e-3,
-	"": 1, "s": 1, "sec": 1, "second": 1, "seconds": 1,
-	"m": 60, "min": 60, "minute": 60, "minutes": 60,
-	"h": 3600, "hr": 3600, "hour": 3600, "hours": 3600,
-	"d": 86400, "day": 86400, "days": 86400,
-	"w": 604800, "week": 604800, "weeks": 604800,
-	"M": 2629800, "month": 2629800, "months": 2629800,
-	"y": 31557600, "year": 31557600, "years": 31557600,
-}
-
-// parseTimeSpan reads a systemd time span: one or more NUMBER UNIT
-// pairs, with or without spaces between and inside them ("1h 30min",
-// "1h30min", "10 min", "1.5h"). A number without a unit is seconds.
-func parseTimeSpan(s string) (time.Duration, error) {
-	var total float64
-	rest := strings.TrimSpace(s)
-	if rest == "" {
-		return 0, errors.New("empty time span")
-	}
-	for rest != "" {
-		i := 0
-		for i < len(rest) && (rest[i] >= '0' && rest[i] <= '9' || rest[i] == '.') {
-			i++
-		}
-		n, err := strconv.ParseFloat(rest[:i], 64)
-		if err != nil {
-			return 0, fmt.Errorf("bad number in %q", s)
-		}
-		rest = strings.TrimLeft(rest[i:], " ")
-		j := 0
-		for j < len(rest) && (rest[j] >= 'a' && rest[j] <= 'z' || rest[j] >= 'A' && rest[j] <= 'Z') {
-			j++
-		}
-		mult, ok := timeSpanUnits[rest[:j]]
-		if !ok {
-			mult, ok = timeSpanUnits[strings.ToLower(rest[:j])]
-		}
-		if !ok {
-			return 0, fmt.Errorf("unknown time unit %q", rest[:j])
-		}
-		total += n * mult
-		rest = strings.TrimLeft(rest[j:], " ")
-	}
-	if total*1e9 >= math.MaxInt64 {
-		return 0, fmt.Errorf("time span %q is too large", s)
-	}
-	return time.Duration(total * 1e9), nil
+	return sdtime.Parse(strings.TrimSpace(s), now)
 }
 
 // parseFormat validates a -o value against validFormats. Returns the
@@ -5014,7 +4868,8 @@ Flags:
 
 Time formats for --since/--until (systemd.time(7)):
   now | today | yesterday | tomorrow
-  YYYY-MM-DD[ HH:MM[:SS]]      local time (also with T; "Thu " before, " UTC" after)
+  YYYY-MM-DD[ HH:MM[:SS]]      local time (also with T; a weekday before; after,
+                               a zone: Z, +02:00, UTC, EET, Europe/Bucharest)
   HH:MM[:SS]                   that time today
   RFC3339                      2026-07-31T12:00:00Z or with numeric offset
   @SECONDS                     since the epoch

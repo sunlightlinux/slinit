@@ -30,8 +30,12 @@ verified with `git tag -v`.
   take the timestamps of systemd.time(7) that scripts use: `SPAN ago`,
   `-SPAN` and `+SPAN` with any of its units and several of them
   (`-1h30min`, `10 min ago`), `@EPOCH`, `HH:MM[:SS]` for today,
-  `YYYY-MM-DD HH:MM`, a `T` between date and time, a weekday before and
-  `UTC` after, and `tomorrow`. Each was refused with "could not parse".
+  `YYYY-MM-DD HH:MM`, a `T` between date and time, unpadded fields, a
+  weekday before (checked against the date), a zone after (`UTC`,
+  `+02:00`, `EET`, `Europe/Bucharest`), and `tomorrow`. Each was
+  refused with "could not parse". A time past 2262-04-11, which wrapped
+  around, is refused, and `--since` and `--until` relative to now
+  measure from the same instant.
 - **`slinit-journalctl --facility=auth,authpriv`.** The journal now
   records a /dev/log message's syslog facility, unless it is kern, and
   a kernel message's, as `SYSLOG_FACILITY=` (systemd-journald's field),

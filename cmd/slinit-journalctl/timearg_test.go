@@ -61,3 +61,16 @@ func TestParseTimeArgSystemdForms(t *testing.T) {
 		}
 	}
 }
+
+// --since and --until are read against one "now": each read the clock
+// itself, so "--since -1h --until -1h" was an empty, inverted window by
+// the time between the two calls.
+func TestSinceUntilShareNow(t *testing.T) {
+	opts, err := parseArgs([]string{"--since", "-1h", "--until=-1h"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if opts.since != opts.until {
+		t.Errorf("since %d, until %d: two different nows", opts.since, opts.until)
+	}
+}

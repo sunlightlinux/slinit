@@ -484,24 +484,38 @@ the same word, as in **-ocat**, **-tsshd**, **-p3** or **-b-1**
 # TIME FORMATS
 
 **--since** and **--until** accept the timestamps of
-**systemd.time**(7) that scripts use (all but the first five and
-**-N**\ *UNIT* since 4.18.0):
+**systemd.time**(7), read as systemd's journalctl reads them. Before
+4.18.0 only **now**, **today**, **yesterday**, *YYYY-MM-DD*,
+*"YYYY-MM-DD HH:MM:SS"*, RFC 3339 and **-N**\ **s**/**m**/**h**/**d**
+were taken; every other form below is new in 4.18.0.
 
 - **now** — current wall clock
-- **today** | **yesterday** | **tomorrow** — local midnight-based
-- *YYYY-MM-DD* — local midnight
+- **today** | **yesterday** | **tomorrow** — local midnight
+- *YYYY-MM-DD* — local midnight; a two-digit year is 19*YY* or 20*YY*,
+  and the fields need no leading zeros (*2026-12-1*)
 - *"YYYY-MM-DD HH:MM[:SS[.FRACTION]]"*, also with **T** for the space —
-  local wall time (quote to preserve the space); a weekday may come
-  first (*"Thu 2026-07-30 10:00"*) and **UTC** last
-- *HH:MM[:SS]* — that time today
-- **RFC 3339** — `2026-07-31T12:00:00Z` or with numeric offset
+  local wall time (quote to preserve the space)
+- *HH:MM[:SS[.FRACTION]]* — that time today
+- *"Mon DD HH:MM:SS"* — as the short output prints it, this year
+- a weekday first (*"Sat 2026-12-12 10:00"*, *"Sun 09:00"*), which must
+  be the date's
+- a time zone last: **Z** or **+**\ *HH*\ **:**\ *MM* welded to the time
+  (RFC 3339), or after a space **UTC**, an offset (**+02**, **+0200**,
+  **+02:00**), the local zone's abbreviation (**EET**) or a zone name
+  (**Europe/Bucharest**); *"today UTC"* is midnight UTC. A zone name
+  that does not exist is refused.
 - **@**\ *SECONDS* — since the epoch, with an optional fraction
 - **-**\ *SPAN* or *"SPAN* **ago"** — that long before now; **+**\ *SPAN*
-  or *"SPAN* **left"** — after it. *SPAN* is one or more number and
-  unit pairs, as in **-1h30min**, *"1 hour ago"*, *"10 min ago"* or
-  **-1.5d**; the units are **us**, **ms**, **s**/**sec**,
-  **m**/**min**, **h**/**hour**, **d**/**day**, **w**/**week**,
-  **M**/**month** and **y**/**year**, and their plurals
+  or *"SPAN* **left"** — after it. *SPAN* is one or more numbers, each
+  with an optional fraction and unit, as in **-1h30min**,
+  *"1 hour ago"*, *"10 min ago"* or **-1.5d**; the units are
+  case-sensitive: **us**, **ms**/**msec**, **s**/**sec**/**second**,
+  **m**/**min**/**minute**, **h**/**hr**/**hour**, **d**/**day**,
+  **w**/**week**, **M**/**month**, **y**/**year**, and the plurals.
+
+A time before 1970 or after 2262-04-11 is refused (systemd goes on to
+the year 9999). **--since** and **--until** relative to now measure from
+the same instant.
 
 # WIRE PATH
 
