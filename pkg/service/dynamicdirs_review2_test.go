@@ -178,3 +178,55 @@ func TestKeptUIDOfAnUnloadedServiceIsGivenBack(t *testing.T) {
 		}
 	}
 }
+
+// The stop of a dynamic-user service does not close a directory while
+// another service's directory lies inside it and that service is not
+// stopped. A service stopped with processes left in its cgroup was not
+// counted: the stop of the outer service closed a/ over the a/b those
+// processes still work in, "cut off from nothing" as the comment had
+// it. Its directory counts as in use while its UID is held for them;
+// the outer service's UID stays kept meanwhile and goes back at its
+// next stop, or its unload, once they are gone.
+func TestStopLeavesOpenAParentOfADirWithProcessesLeft(t *testing.T) {
+	if !inRootUserNS(t) {
+		return
+	}
+	cg, populated := fakeCgroup(t)
+	populated(true)
+	outerDir := stateDir(t)
+	innerDir := process.ServiceDir{Path: filepath.Join(outerDir.Path, "b"), Base: outerDir.Base, Mode: 0o755, Kind: "state"}
+	set, _ := newTestSet()
+	pool := set.UIDPool()
+
+	outer, outerUID := dirService(t, set, "outer", true, 0, outerDir)
+	inner := NewInternalService(set, "inner")
+	set.AddService(inner)
+	inner.Record().SetDynamicUser(true)
+	inner.Record().SetCgroupPath(cg)
+	inner.Record().SetServiceDirs([]process.ServiceDir{innerDir}, 0)
+	set.StartService(inner)
+	innerUID := startDirsAs(t, set, inner, 0)
+	set.StopService(inner)
+	if !pool.InUse(innerUID) {
+		t.Fatalf("fixture: inner's UID %d released with processes left", innerUID)
+	}
+	open := ownerMode(t, outerDir.Path)
+
+	set.StopService(outer)
+	if got := ownerMode(t, outerDir.Path); got != open {
+		t.Errorf("the outer directory went from %s to %s at the outer service's stop, over a directory whose processes still run", open, got)
+	}
+	if !pool.InUse(outerUID) {
+		t.Errorf("the outer service's UID %d was given back with its directory left open", outerUID)
+	}
+	// The processes gone, the unload closes the directory and both
+	// UIDs are back.
+	populated(false)
+	set.UnloadService(outer)
+	if got, want := ownerMode(t, outerDir.Path), fmt.Sprintf("0:%d 0700", outerUID); got != want {
+		t.Errorf("outer directory %s after the unload; want %s", got, want)
+	}
+	if n := poolInUse(set); n != 0 {
+		t.Errorf("%d UIDs in use after the processes ended and the outer service was unloaded; want 0 (%s)", n, poolCounts(set))
+	}
+}

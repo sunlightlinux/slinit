@@ -396,6 +396,27 @@ func (p *UIDPool) HeldDirs(except string) []process.ServiceDir {
 	return dirs
 }
 
+// DrainingDirs lists the directories of the UIDs held for processes
+// left in the cgroup of a stopped or unloaded service other than
+// except: those processes still run there. A UID whose cgroup has
+// emptied is given back first. Nothing is read while no UID is held so.
+func (p *UIDPool) DrainingDirs(except string) []process.ServiceDir {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if len(p.drain) == 0 {
+		return nil
+	}
+	p.releaseDrainedLocked()
+	var dirs []process.ServiceDir
+	for uid := range p.drain {
+		if p.inUse[uid] != except {
+			dirs = append(dirs, p.drainDirs[uid]...)
+			dirs = append(dirs, p.reservedDirs[uid]...)
+		}
+	}
+	return dirs
+}
+
 // KeepForDir is told that a start of except left the directory at path
 // to the service that holds it, and opened it: a start without
 // dynamic-user gives the directory its mode and owner all the same. A

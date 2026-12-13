@@ -1286,11 +1286,26 @@ func (sr *ServiceRecord) unloadDynamicUID() {
 		"UID %d stays reserved until slinit restarts", sr.serviceName, uid)
 }
 
-// dirInUse reports whether a service that is not stopped, other than
-// except, names path or a directory inside it, or opened one there at
-// its start: closing path would cut that service off.
+// dirInUse reports whether closing the directory at path would cut
+// somebody off: a service that is not stopped, other than except, that
+// names path or a directory inside it, or opened one there at its
+// start; or the processes a stopped service left in its cgroup, whose
+// UID is held for them, when that service's directory is path or lies
+// inside it (state-directory = a/b under this a). A stopped service
+// that merely keeps its UID for a directory runs nothing, is cut off
+// from nothing, and is not counted: that would only keep another UID
+// out of the pool for a directory that can be closed.
 func (ss *ServiceSet) dirInUse(path string, except *ServiceRecord) bool {
 	in := func(p string) bool { return p == path || strings.HasPrefix(p, path+"/") }
+	exceptName := ""
+	if except != nil {
+		exceptName = except.serviceName
+	}
+	for _, d := range ss.UIDPool().DrainingDirs(exceptName) {
+		if in(d.Path) {
+			return true
+		}
+	}
 	for _, svc := range ss.ListServices() {
 		rec := svc.Record()
 		if rec == except || svc.State() == StateStopped {
@@ -1378,10 +1393,11 @@ type heldDir struct {
 }
 
 // otherHeldDirs lists the directories that services other than this one
-// hold. It is the one place that says which services those are, for the
-// start (otherServiceDirIDs: what a re-own leaves alone, what a
-// dynamic-user start is refused for) and for the stop
-// (serviceDirInUseElsewhere: what is not closed):
+// hold, for the start (otherServiceDirIDs: what a re-own leaves alone,
+// what a dynamic-user start is refused for). The stop asks a narrower
+// question, who would be cut off (ServiceSet.dirInUse), of the same
+// services: the directory a start was refused for is kept out of the
+// stop's hands by the record itself (dirRefused).
 //
 //   - a service that is not stopped holds the directories it names, and
 //     those its start opened (a reload may have changed what it names
@@ -1427,21 +1443,12 @@ func (sr *ServiceRecord) otherHeldDirs() []heldDir {
 	return held
 }
 
-// serviceDirInUseElsewhere reports whether another service holds path,
-// or a directory inside it (state-directory = app/data under another's
-// app), and is not stopped: closing path would cut that one off as
-// well. A stopped holder (otherHeldDirs) is cut off from nothing, and
-// its own stop closed what it could; counting it here would only keep
-// this service's UID out of the pool for a directory that can be
-// closed. The directory a start was refused for never gets here
+// serviceDirInUseElsewhere reports whether closing path at this
+// service's stop would cut another service off (ServiceSet.dirInUse).
+// The directory a start was refused for never gets here
 // (lockDynamicServiceDirs).
 func (sr *ServiceRecord) serviceDirInUseElsewhere(path string) bool {
-	for _, h := range sr.otherHeldDirs() {
-		if !h.stopped && (h.path == path || strings.HasPrefix(h.path, path+"/")) {
-			return true
-		}
-	}
-	return false
+	return sr.services.dirInUse(path, sr)
 }
 
 // noteServiceDirID records what the directory at path is, as the start
