@@ -1020,7 +1020,10 @@ trigger either action.
     the literal needs newlines or NULs).
 
     The directory is a fresh tmpfs (`size=1M`, `mode=0700`,
-    `MS_NOSUID|MS_NODEV|MS_NOEXEC`), each file is `mode 0400`
+    `MS_NOSUID|MS_NODEV|MS_NOEXEC`, and `noswap` where the kernel has
+    it for tmpfs, Linux 6.4, so the secrets are not written to the swap
+    device; on an older kernel, and under a slinit in a user namespace,
+    the tmpfs can be swapped out as any other), each file is `mode 0400`
     chowned to the **run-as** user, and the tmpfs is remounted
     read-only before exec. The mount is torn down when the service
     stops.

@@ -37,4 +37,13 @@ else
 fi
 assert_eq "$mt" "tmpfs" "credentials directory is a tmpfs"
 
+# noswap, where tmpfs has the option (Linux 6.4): the secrets are not
+# written to the swap device. Older kernels get the plain tmpfs.
+kmaj=$(uname -r | cut -d. -f1)
+kmin=$(uname -r | cut -d. -f2 | sed 's/[^0-9].*//')
+if [ "${kmaj:-0}" -gt 6 ] || { [ "${kmaj:-0}" -eq 6 ] && [ "${kmin:-0}" -ge 4 ]; }; then
+    grep -q 'noswap' /run/cred-probe/mount-line && ns=noswap || ns=swappable
+    assert_eq "$ns" "noswap" "credentials tmpfs is mounted noswap"
+fi
+
 test_summary
