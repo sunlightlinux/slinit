@@ -24,6 +24,18 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+## [4.17.2] — 2026-12-13
+
+**`quiet splash` no longer empties the journal of slinit's messages.**
+One fix, found on the first laptop that booted 4.17.1. The control
+protocol stays at version 7; nothing is added. What changes for an
+existing setup:
+
+- A system booted with `splash` or `slinit.quiet` on the kernel command
+  line gets slinit's messages in the journal and in syslog from
+  `--log-level` up (info by default), where it got errors only. The
+  console is as quiet as before.
+
 ### Fixed
 
 - **With `quiet splash` on the kernel command line the journal had one
