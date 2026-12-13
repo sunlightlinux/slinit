@@ -1068,11 +1068,18 @@ type serviceDirSetup struct {
 	// about to be walked: most starts walk nothing.
 	others   map[DirID]struct{}
 	otherIDs []DirID
+	// heldIDs are those among them of stopped services whose UID the
+	// pool keeps (ExecParams.HeldServiceDirs).
+	heldIDs []DirID
 	// control: the start of a stop-command or another auxiliary
 	// command of a service that is running.
 	control bool
 	// opened, when set, is told what each directory is.
 	opened func(path string, id DirID)
+	// leftToOther, when set, is told each directory a start without
+	// dynamic-user left to the service that holds it
+	// (ExecParams.ServiceDirLeftToOther).
+	leftToOther func(path string)
 	// given, when set, is told each directory a dynamic-user start
 	// gives its UID, before anything of the directory changes; refused
 	// the one the start is refused for (ExecParams.ServiceDirGiven,
@@ -1132,8 +1139,8 @@ func EnsureServiceDirs(params ExecParams) error {
 		return nil
 	}
 	s := serviceDirSetup{uid: params.RunAsUID, gid: params.RunAsGID, opened: params.ServiceDirOpened, warn: params.Warn, info: params.Info,
-		otherIDs: params.OtherServiceDirs, control: params.ControlProcess,
-		given: params.ServiceDirGiven, refused: params.ServiceDirRefused}
+		otherIDs: params.OtherServiceDirs, heldIDs: params.HeldServiceDirs, control: params.ControlProcess,
+		given: params.ServiceDirGiven, refused: params.ServiceDirRefused, leftToOther: params.ServiceDirLeftToOther}
 	if r := (UIDRange{Min: params.DynamicUIDMin, Max: params.DynamicUIDMax}); params.DynamicUser {
 		s.pool = &r
 	} else if r.Max != 0 {
@@ -1231,10 +1238,11 @@ func ensureServiceDirsWith(dirs []ServiceDir, s serviceDirSetup) error {
 		// that service's stop. Chmod and chown of the directory alone,
 		// below, opened it again with everything in it still the pool
 		// UID's, which the pool gives to the next dynamic-user service.
-		// Not one a pool UID owns while another running service names
-		// this very directory: the files are that service's (a closed
-		// one is nobody's). A directory that shows no such sign is not
-		// looked into.
+		// Not one a pool UID owns while another service holds this very
+		// directory (OtherServiceDirs), nor a closed one whose UID the
+		// pool still keeps (HeldServiceDirs): the files are that
+		// service's. A directory that shows no such sign is not looked
+		// into.
 		taken := false
 		if pool == nil && s.leftPool != nil && !created && os.Geteuid() == 0 {
 			if statErr != nil {
@@ -1242,9 +1250,27 @@ func ensureServiceDirsWith(dirs []ServiceDir, s serviceDirSetup) error {
 				return fmt.Errorf("service directory %s: %w", d.Path, statErr)
 			}
 			left := leftByDynamic(&found, uid, gid, *s.leftPool)
-			if left && found.Uid != 0 {
-				_, shared := s.othersSet()[dirIDOf(&found)]
-				left = !shared
+			if left {
+				id := dirIDOf(&found)
+				_, shared := s.othersSet()[id]
+				// A closed one is nobody's, whoever names it, unless
+				// the pool still keeps the UID it was closed for: the
+				// processes its service left may still run under it.
+				if shared && found.Uid == 0 {
+					shared = false
+					for _, h := range s.heldIDs {
+						if h == id {
+							shared = true
+							break
+						}
+					}
+				}
+				if shared {
+					left = false
+					if s.leftToOther != nil {
+						s.leftToOther(d.Path)
+					}
+				}
 			}
 			if left {
 				var notes walkNotes

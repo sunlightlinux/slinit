@@ -476,6 +476,18 @@ type ExecParams struct {
 	// once it is open, for the OtherServiceDirs of later starts. Called
 	// from StartProcess, before it returns.
 	ServiceDirOpened func(path string, id DirID)
+	// HeldServiceDirs are those of OtherServiceDirs that a stopped
+	// service holds through the dynamic UID the pool keeps for it. A
+	// start without DynamicUser takes over a closed directory whoever
+	// names it, but not one of these: the UID it was closed for still
+	// owns what is in it, and processes may still run under that UID.
+	HeldServiceDirs []DirID
+	// ServiceDirLeftToOther, when set, is told each directory a start
+	// without DynamicUser found to be another service's
+	// (OtherServiceDirs) and did not take over: it gets its mode and
+	// owner all the same, so it is open from then on with that
+	// service's files in it.
+	ServiceDirLeftToOther func(path string)
 	// ServiceDirGiven, when set, is told each directory a DynamicUser
 	// start gives to RunAsUID (it is the UID's from then on, and must
 	// be closed before the UID goes to another service), before

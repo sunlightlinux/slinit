@@ -162,7 +162,7 @@ func TestUIDPoolExhaustedNamesDirectoryReservations(t *testing.T) {
 		case "gamma":
 			cg, populated := fakeCgroup(t)
 			populated(true)
-			if !pool.HoldWhileCgroupPopulated(uid, cg, false) {
+			if !pool.HoldWhileCgroupPopulated(uid, cg, false, nil) {
 				t.Fatal("gamma: UID not held with its cgroup populated")
 			}
 		}

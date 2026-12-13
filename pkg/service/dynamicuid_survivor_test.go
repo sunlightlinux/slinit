@@ -267,7 +267,7 @@ func TestUIDPoolExhaustedNamesDrainingServices(t *testing.T) {
 			t.Fatal(err)
 		}
 		if name != "delta" { // delta is simply running
-			if !pool.HoldWhileCgroupPopulated(uid, cg, false) {
+			if !pool.HoldWhileCgroupPopulated(uid, cg, false, nil) {
 				t.Fatalf("%s: UID not held with its cgroup populated", name)
 			}
 		}
