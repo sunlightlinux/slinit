@@ -771,6 +771,7 @@ func finishSystemdUnit(cfg *SystemdConfig) []SystemdWarning {
 	}
 	warns = append(warns, applyStopSignal(cfg)...)
 	warns = append(warns, dropAliasRefs(cfg)...)
+	warns = append(warns, warnPulledInBefore(cfg)...)
 	defaultToJournal(cfg)
 	return warns
 }
@@ -1881,6 +1882,35 @@ func (cfg *SystemdConfig) foldHooksIntoCommand() (warns []SystemdWarning, folded
 			"slinit's handling of a failed bgprocess start, where systemd stops the unit"
 	}
 	return append(warns, SystemdWarning{"NOTE", note}), true, false
+}
+
+// warnPulledInBefore reports a unit that pulls another in and orders
+// itself before it (auditd: Wants=audit-rules.service with
+// Before=audit-rules.service). systemd starts both, this unit first.
+// slinit has no dependency that starts the other service without
+// waiting for it: waits-for: and depends-on: start it first, so with
+// before: on the same service the converted file is refused as a cycle,
+// and a unit loaded directly loses its before: to the cycle breaker and
+// starts in the opposite order. Neither said why.
+func warnPulledInBefore(cfg *SystemdConfig) []SystemdWarning {
+	var warns []SystemdWarning
+	for _, b := range cfg.before {
+		kind, key := "", ""
+		switch {
+		case slices.Contains(cfg.depends, b):
+			kind, key = "Requires=/BindsTo=", "depends-on:"
+		case slices.Contains(cfg.waitsFor, b):
+			kind, key = "Wants=", "waits-for:"
+		default:
+			continue
+		}
+		warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf(
+			"%s%s with Before=%s: systemd starts %s after this unit; slinit's %s starts it first, and with "+
+				"`before: %s` a service file is refused as a cyclic dependency, while a unit loaded directly "+
+				"drops the before: and starts %s first — keep one of the two lines, or start %s from elsewhere",
+			kind, b, b, b, key, b, b, b)})
+	}
+	return warns
 }
 
 // ignoreFailureArgv runs argv through a shell that turns any failure,

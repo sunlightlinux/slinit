@@ -576,6 +576,26 @@ in full under Security or Fixed):
 
 ### Fixed
 
+- **A unit that pulls a service in and orders itself before it
+  converted without a word to a file slinit refuses.** auditd has
+  `Wants=audit-rules.service` and `Before=audit-rules.service`: systemd
+  starts both, auditd first. slinit has no dependency that starts the
+  other service without waiting for it, so `waits-for:` with `before:`
+  on one service is refused as a cyclic dependency, and the same unit
+  loaded directly drops its `before:` and starts the two in the
+  opposite order. `slinit-systemd-convert` and the loader now warn
+  about each such pair (5 units of an AlmaLinux 10 install); what is
+  emitted is unchanged.
+- **`slinitctl start sshd.service` and `slinitctl start sshd` ran the
+  daemon twice.** A systemd unit asked for with its `.service` suffix
+  was loaded as a service of that name, beside the service `sshd` the
+  same unit loads as: two records, two processes, and
+  `slinitctl is-active sshd` said *inactive* while `sshd.service` ran. A
+  native service did not answer to `NAME.service` at all, and
+  `is-active NAME.service` printed *inactive* for it while it ran. The
+  loader now reads `NAME.service` as another name of the service
+  `NAME`, as systemd takes both for one unit; a native description
+  whose file is really called `NAME.service` keeps its name.
 - **A converted unit with `Delegate=yes` delegated nothing.** slinit
   delegates the cgroup of the service's own, and a service has one only
   with `slice =` or `cgroup =`; the converter wrote `delegate = yes`

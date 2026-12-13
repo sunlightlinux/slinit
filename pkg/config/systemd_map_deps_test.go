@@ -207,3 +207,32 @@ func TestSystemdRefuseManualMapping(t *testing.T) {
 		t.Errorf("no note about slinitctl --force stop: %v", warns)
 	}
 }
+
+// Wants=X with Before=X starts X after the unit in systemd. slinit
+// refuses the converted pair as a cycle and, loaded directly, starts X
+// first; the conversion said nothing.
+func TestSystemdPulledInBeforeIsWarned(t *testing.T) {
+	warned := func(unit string) bool {
+		_, warns := convertWarns(t, unit+"[Service]\nExecStart=/bin/true\n")
+		return slices.ContainsFunc(warns, func(w SystemdWarning) bool {
+			return w.Level == "WARN" && strings.Contains(w.Msg, "with Before=rules")
+		})
+	}
+	for _, unit := range []string{
+		"[Unit]\nWants=rules.service\nBefore=rules.service\n",
+		"[Unit]\nBefore=rules.service other.service\nRequires=rules.service\n",
+	} {
+		if !warned(unit) {
+			t.Errorf("%q: no warning", unit)
+		}
+	}
+	for _, unit := range []string{
+		"[Unit]\nWants=rules.service\nAfter=rules.service\n",
+		"[Unit]\nWants=rules.service\nBefore=other.service\n",
+		"[Unit]\nBefore=rules.service\n",
+	} {
+		if warned(unit) {
+			t.Errorf("%q: warned", unit)
+		}
+	}
+}
