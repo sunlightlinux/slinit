@@ -309,3 +309,121 @@ func TestOtherServiceDirsListIsMadeOnDemand(t *testing.T) {
 		t.Errorf("OtherServiceDirs() = %v, %v; want the 2 other services' directories and none held", ids, held)
 	}
 }
+
+// dynInternal loads a dynamic-user service with a cgroup and dirs.
+func dynInternal(set *ServiceSet, name, cg string, dirs ...process.ServiceDir) *InternalService {
+	dyn := NewInternalService(set, name)
+	set.AddService(dyn)
+	dyn.Record().SetDynamicUser(true)
+	if cg != "" {
+		dyn.Record().SetCgroupPath(cg)
+	}
+	dyn.Record().SetServiceDirs(dirs, 0)
+	return dyn
+}
+
+// The UID of an unloaded service kept for a directory is given back
+// once the directory can be closed, and only once no process of the
+// service is left. A service stopped while another ran on its
+// directory keeps its UID for the directory, and its cgroup was not
+// looked at then (the directory came first); unloaded so, its UID went
+// back the moment the other service stopped, with the processes it had
+// left in its cgroup still running under it: the next service given
+// the UID shared its identity with them. The cgroup is now noted at
+// the unload and the release waits for it to empty.
+func TestOrphanUIDIsKeptWhileItsCgroupHasProcesses(t *testing.T) {
+	if !inRootUserNS(t) {
+		return
+	}
+	cg, populated := fakeCgroup(t)
+	populated(true)
+	d := stateDir(t)
+	set, _ := newTestSet()
+	pool := set.UIDPool()
+	dyn := dynInternal(set, "dyn", cg, d)
+	set.StartService(dyn)
+	uid := startDirsAs(t, set, dyn, 0)
+	static := NewInternalService(set, "static")
+	set.AddService(static)
+	static.Record().SetServiceDirs([]process.ServiceDir{d}, 0)
+	set.StartService(static)
+	startDirsAs(t, set, static, 65534)
+
+	set.StopService(dyn) // the directory is in use: kept for it
+	set.UnloadService(dyn)
+	set.StopService(static)
+	if !pool.InUse(uid) {
+		t.Fatalf("UID %d went back to the pool while its service's cgroup still has processes (%s)", uid, poolCounts(set))
+	}
+	// Other services come and go: still kept.
+	o := dynInternal(set, "o", "", stateDir(t))
+	set.StartService(o)
+	startDirsAs(t, set, o, 0)
+	set.StopService(o)
+	set.UnloadService(o)
+	if !pool.InUse(uid) {
+		t.Fatalf("UID %d went back at another service's start or stop with the cgroup still populated (%s)", uid, poolCounts(set))
+	}
+	// The processes gone, the next such moment gives it back.
+	populated(false)
+	o = dynInternal(set, "o2", "", stateDir(t))
+	set.StartService(o)
+	startDirsAs(t, set, o, 0)
+	set.StopService(o)
+	set.UnloadService(o)
+	if n := poolInUse(set); n != 0 {
+		t.Errorf("%d UIDs in use once the cgroup emptied; want 0 (%s)", n, poolCounts(set))
+	}
+	if got := ownerMode(t, d.Path); got != "0:0 1700" {
+		t.Errorf("directory %s once the UID was given back; want it closed, 0:0 1700", got)
+	}
+}
+
+// The same question for a service that stays loaded: stopped with its
+// directory in use and processes left, its UID is kept for the
+// directory; when the directory can be closed later, at its unload,
+// the cgroup is asked and the UID is held for it.
+func TestKeptUIDOfALoadedServiceWaitsForItsCgroupToo(t *testing.T) {
+	if !inRootUserNS(t) {
+		return
+	}
+	cg, populated := fakeCgroup(t)
+	populated(true)
+	d := stateDir(t)
+	set, _ := newTestSet()
+	pool := set.UIDPool()
+	dyn := dynInternal(set, "dyn", cg, d)
+	set.StartService(dyn)
+	uid := startDirsAs(t, set, dyn, 0)
+	static := NewInternalService(set, "static")
+	set.AddService(static)
+	static.Record().SetServiceDirs([]process.ServiceDir{d}, 0)
+	set.StartService(static)
+	startDirsAs(t, set, static, 65534)
+	set.StopService(dyn)
+	set.StopService(static)
+	set.UnloadService(static)
+	// Nothing gives a loaded service's UID back but its own stop or
+	// unload.
+	o := dynInternal(set, "o", "", stateDir(t))
+	set.StartService(o)
+	startDirsAs(t, set, o, 0)
+	set.StopService(o)
+	set.UnloadService(o)
+	if !pool.InUse(uid) {
+		t.Fatalf("UID %d of a loaded service went back with its cgroup populated (%s)", uid, poolCounts(set))
+	}
+	set.UnloadService(dyn)
+	if !pool.InUse(uid) {
+		t.Fatalf("UID %d went back at the unload with the cgroup populated (%s)", uid, poolCounts(set))
+	}
+	populated(false)
+	if u, err := pool.Allocate("probe"); err != nil {
+		t.Fatal(err)
+	} else {
+		pool.Release(u)
+	}
+	if pool.InUse(uid) {
+		t.Errorf("UID %d still kept after the cgroup emptied (%s)", uid, poolCounts(set))
+	}
+}
