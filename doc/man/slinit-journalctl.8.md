@@ -127,7 +127,10 @@ the same word, as in **-ocat**, **-tsshd**, **-p3** or **-b-1**
 :   Filter by service unit name. Repeatable — becomes an OR-set. As in
     **journalctl**(1), *NAME* may carry the **.service** suffix, which
     slinit's service names do not (**-u sshd.service** is **-u sshd**),
-    and may be a glob pattern (**-u 'getty@\*'**) (since 4.18.0). At
+    and may be a glob pattern (**-u 'getty@\*'**) (since 4.18.0). A
+    name without the suffix also matches the entries recorded with it
+    (**-u sshd** shows what a release before 4.19.0 recorded for a
+    service started as *sshd.service*) (since 4.19.0). At
     most 64 names of at most 256 bytes; a pattern that does not parse is
     refused.
 

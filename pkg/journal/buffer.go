@@ -440,6 +440,8 @@ func (q *QueryFilter) CompileUnits() error {
 			s.exact[u] = true
 			if svc {
 				s.exact[base] = true
+			} else {
+				s.exact[u+".service"] = true
 			}
 			continue
 		}
@@ -449,6 +451,8 @@ func (q *QueryFilter) CompileUnits() error {
 		s.globs = append(s.globs, u)
 		if svc {
 			s.globs = append(s.globs, base)
+		} else {
+			s.globs = append(s.globs, u+".service")
 		}
 	}
 	q.units = s
@@ -458,7 +462,9 @@ func (q *QueryFilter) CompileUnits() error {
 // unitMatches reports whether a unit name given to -u names unit, as
 // journalctl reads it: the name itself, the name without its ".service"
 // suffix (slinit names a service without it, systemd's journalctl adds
-// it), or a glob pattern either way ("getty@*", "nginx*.service"). A
+// it), the name with the suffix (an entry of a release before 4.19.0,
+// where a service started as NAME.service was recorded under that
+// name), or a glob pattern either way ("getty@*", "nginx*.service"). A
 // pattern that does not parse is a plain name. An entry without a unit
 // matches none.
 func unitMatches(name, unit string) bool {
@@ -468,8 +474,13 @@ func unitMatches(name, unit string) bool {
 	if name == unit {
 		return true
 	}
-	base, svc := strings.CutSuffix(name, ".service")
-	if svc && base == unit {
+	// The other spelling of the name: without the suffix when it has
+	// it, with it when it has none.
+	other, svc := strings.CutSuffix(name, ".service")
+	if !svc {
+		other = name + ".service"
+	}
+	if other == unit {
 		return true
 	}
 	if !strings.ContainsAny(name, "*?[") {
@@ -478,11 +489,8 @@ func unitMatches(name, unit string) bool {
 	if ok, err := path.Match(name, unit); err == nil && ok {
 		return true
 	}
-	if svc {
-		ok, err := path.Match(base, unit)
-		return err == nil && ok
-	}
-	return false
+	ok, err := path.Match(other, unit)
+	return err == nil && ok
 }
 
 // isEmpty reports whether the filter is fully disabled — every

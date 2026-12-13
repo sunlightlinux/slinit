@@ -15,6 +15,13 @@ func TestQueryFilterUnitNames(t *testing.T) {
 		{"sshd", "sshd", true},
 		{"sshd.service", "sshd", true},
 		{"sshd.service", "sshd.service", true},
+		// An entry recorded under the suffix name, by a release in which
+		// NAME.service was a service of its own, is the service's.
+		{"sshd", "sshd.service", true},
+		{"ngin?", "nginx.service", true},
+		{"getty@tty?", "getty@tty1.service", true},
+		{"sshd", "sshd2.service", false},
+		{"sshd.service", "sshd.service.service", false},
 		{"sshd", "sshd2", false},
 		{"sshd.service", "sshd2", false},
 		{"ngin*", "nginx", true},
