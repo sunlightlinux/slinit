@@ -3,6 +3,7 @@ package rng
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -399,4 +400,91 @@ func TestCheckSeedDir_Owner(t *testing.T) {
 	if err := checkSeedDir(dfd, os.Geteuid()+1); !errors.Is(err, errInsecureSeedDir) {
 		t.Fatalf("foreign-owned dir accepted: err=%v", err)
 	}
+}
+
+// writeNewSeed took one write(2) for the whole seed and never looked at
+// the count, and it did not sync the directory: the old seed's removal
+// was on disk (that one is synced) while the new file's name was not,
+// so a power cut after "Saving ... seed for next boot" could leave no
+// seed at all. systemd syncs the file and its directory (fsync_full);
+// SeedRNG and systemd both write in a loop.
+func TestWriteNewSeedWritesAllOfItAndSyncsTheDirectory(t *testing.T) {
+	origW, origS := seedWriteHook, seedFsyncHook
+	t.Cleanup(func() { seedWriteHook, seedFsyncHook = origW, origS })
+
+	open := func(t *testing.T) (string, int) {
+		dir := t.TempDir()
+		dfd, err := unix.Open(dir, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { unix.Close(dfd) })
+		return dir, dfd
+	}
+	seed := make([]byte, 64)
+	for i := range seed {
+		seed[i] = byte(i + 1)
+	}
+
+	t.Run("short writes are continued", func(t *testing.T) {
+		dir, dfd := open(t)
+		seedFsyncHook = unix.Fsync
+		seedWriteHook = func(fd int, p []byte) (int, error) {
+			if len(p) > 10 {
+				p = p[:10]
+			}
+			return unix.Write(fd, p)
+		}
+		if err := writeNewSeed(dir, dfd, seed, true); err != nil {
+			t.Fatal(err)
+		}
+		got, err := os.ReadFile(filepath.Join(dir, creditableSeed))
+		if err != nil || string(got) != string(seed) {
+			t.Errorf("seed on disk: %d bytes (%v), want the %d given", len(got), err, len(seed))
+		}
+	})
+
+	t.Run("a write that takes nothing is an error", func(t *testing.T) {
+		dir, dfd := open(t)
+		seedFsyncHook = unix.Fsync
+		seedWriteHook = func(fd int, p []byte) (int, error) { return 0, nil }
+		if err := writeNewSeed(dir, dfd, seed, true); err == nil {
+			t.Error("no error for a seed that was not written")
+		}
+		if _, err := os.Stat(filepath.Join(dir, creditableSeed)); err == nil {
+			t.Error("an empty seed was made creditable")
+		}
+	})
+
+	for _, credit := range []bool{false, true} {
+		t.Run(fmt.Sprintf("directory synced, credit=%v", credit), func(t *testing.T) {
+			dir, dfd := open(t)
+			seedWriteHook = unix.Write
+			var synced []int
+			seedFsyncHook = func(fd int) error {
+				synced = append(synced, fd)
+				return unix.Fsync(fd)
+			}
+			if err := writeNewSeed(dir, dfd, seed, credit); err != nil {
+				t.Fatal(err)
+			}
+			if len(synced) == 0 || synced[len(synced)-1] != dfd {
+				t.Errorf("fsync calls %v: the last is not the directory (fd %d)", synced, dfd)
+			}
+		})
+	}
+
+	t.Run("a failed directory sync is reported", func(t *testing.T) {
+		dir, dfd := open(t)
+		seedWriteHook = unix.Write
+		seedFsyncHook = func(fd int) error {
+			if fd == dfd {
+				return unix.EIO
+			}
+			return unix.Fsync(fd)
+		}
+		if err := writeNewSeed(dir, dfd, seed, true); !errors.Is(err, unix.EIO) {
+			t.Errorf("error %v, want EIO from the directory sync", err)
+		}
+	})
 }

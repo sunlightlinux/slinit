@@ -33,6 +33,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -441,11 +442,23 @@ func writeNewSeed(dir string, dfd int, seed []byte, credit bool) error {
 	if err != nil {
 		return fmt.Errorf("open %s: %w", nonPath, err)
 	}
-	if _, err := unix.Write(fd, seed); err != nil {
-		unix.Close(fd)
-		return fmt.Errorf("write %s: %w", nonPath, err)
+	// write(2) may take less than it was given (a full disk takes what
+	// fits); a seed cut short must not be renamed to creditable.
+	for rest := seed; len(rest) > 0; {
+		n, err := seedWriteHook(fd, rest)
+		if err == unix.EINTR {
+			continue
+		}
+		if err == nil && n <= 0 {
+			err = io.ErrShortWrite
+		}
+		if err != nil {
+			unix.Close(fd)
+			return fmt.Errorf("write %s: %w", nonPath, err)
+		}
+		rest = rest[n:]
 	}
-	if err := unix.Fsync(fd); err != nil {
+	if err := seedFsyncHook(fd); err != nil {
 		unix.Close(fd)
 		return fmt.Errorf("fsync %s: %w", nonPath, err)
 	}
@@ -455,6 +468,14 @@ func writeNewSeed(dir string, dfd int, seed []byte, credit bool) error {
 		if err := unix.Renameat(dfd, nonCreditableSeed, dfd, creditableSeed); err != nil {
 			return fmt.Errorf("rename to %s: %w", creditableSeed, err)
 		}
+	}
+	// The name has to reach the disk as well. The removal of the seed
+	// just consumed is synced; without this a power cut could keep that
+	// removal and lose the new file's entry, and the next boot would
+	// find no seed. Synced after the rename, so a crash leaves the
+	// non-creditable name or the creditable one, never none.
+	if err := seedFsyncHook(dfd); err != nil {
+		return fmt.Errorf("fsync %s: %w", dir, err)
 	}
 	return nil
 }
@@ -483,3 +504,9 @@ func determineOptimalSeedLen(log func(string, ...any)) uint32 {
 	}
 	return bytesLen
 }
+
+// Seams for the tests of writeNewSeed.
+var (
+	seedWriteHook = unix.Write
+	seedFsyncHook = unix.Fsync
+)
