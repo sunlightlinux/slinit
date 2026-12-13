@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unsafe"
 
@@ -182,7 +183,34 @@ func Open(cfg Config) (*Feeder, error) {
 		return nil, fmt.Errorf("initial watchdog ping: %w", err)
 	}
 
+	opened.Store(f)
 	return f, nil
+}
+
+// The crash path of PID 1 takes the feeding over: from then on the
+// device is pinged when that path gets somewhere (Feed) and not by the
+// clock, so that a crash path that hangs is ended by the hardware, as a
+// kernel panic would have been. Run keeps running and pings again after
+// ResumeFeeding (the crash shell: an operator at a prompt is not a
+// hang).
+var (
+	feedingSuspended atomic.Bool
+	opened           atomic.Pointer[Feeder]
+)
+
+// SuspendFeeding stops the periodic pings of every Feeder's Run. The
+// device stays open and armed.
+func SuspendFeeding() { feedingSuspended.Store(true) }
+
+// ResumeFeeding undoes SuspendFeeding.
+func ResumeFeeding() { feedingSuspended.Store(false) }
+
+// Feed pings the device last opened, suspended or not. Nothing happens
+// without one, or after it was closed.
+func Feed() {
+	if f := opened.Load(); f != nil {
+		_ = f.Ping()
+	}
 }
 
 // setKernelTimeout asks the kernel to use the given timeout. The kernel
@@ -215,6 +243,9 @@ func (f *Feeder) Run(ctx context.Context) error {
 		case <-ctx.Done():
 			return nil
 		case <-t.C:
+			if feedingSuspended.Load() {
+				continue
+			}
 			if err := f.Ping(); err != nil {
 				// Don't treat a closed feeder as an error: Close is the
 				// expected way to stop Run, and there is a short window

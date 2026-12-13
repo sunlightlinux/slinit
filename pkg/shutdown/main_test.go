@@ -71,6 +71,9 @@ func isolateFromHost() {
 	execFunc = func(string, []string, []string) error { return syscall.EPERM }
 	settimeofdayFunc = func(time.Time) error { return syscall.EPERM }
 
+	// The hardware watchdog's feeder.
+	watchdogSuspend, watchdogResume, watchdogFeed = func() {}, func() {}, func() {}
+
 	// Mounts and swap, and the tables they are read from.
 	unmountFunc = func(string, int) error { return syscall.EPERM }
 	mountFunc = func(string, string, string, uintptr, string) error { return syscall.EPERM }
@@ -110,4 +113,7 @@ func isolateFromHost() {
 // resetCrashState lets one test process run the crash path again.
 func resetCrashState() {
 	crashLatch.Store(false)
+	endCrashDeadline()
+	curCrashDeadline.Store(nil)
+	consoleDead.Store(false)
 }

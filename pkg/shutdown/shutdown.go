@@ -287,23 +287,31 @@ func syncBounded(logger *logging.Logger) bool {
 
 // syncUntilStalled is syncBounded without the log line, for the crash
 // path, which has no logger left to trust.
-func syncUntilStalled() bool {
+func syncUntilStalled() bool { return syncUntilStalledStep(nil) }
+
+// syncUntilStalledStep is syncUntilStalled that calls step (if not nil)
+// before the wait and after each progress check.
+func syncUntilStalledStep(step func()) bool {
 	done := make(chan struct{})
 	sync := syncFunc
 	crashguard.Go("shutdown.syncUntilStalled", func() {
 		sync()
 		close(done)
 	})
-	return awaitSync(done)
+	return awaitSync(done, step)
 }
 
 // awaitSync waits for a sync running elsewhere (a goroutine, a child
 // process) to close done, for as long as it makes progress. It reports
-// whether the sync finished.
-func awaitSync(done <-chan struct{}) bool {
+// whether the sync finished. step, if not nil, is called before the
+// wait and after each check.
+func awaitSync(done <-chan struct{}, step func()) bool {
 	prev := uint64(1<<64 - 1)
 	var blindSince time.Time
 	for stalls := 0; stalls < syncStallChecks; {
+		if step != nil {
+			step()
+		}
 		select {
 		case <-done:
 			return true

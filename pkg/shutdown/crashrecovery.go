@@ -9,8 +9,11 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/sunlightlinux/slinit/internal/crashguard"
 	"github.com/sunlightlinux/slinit/pkg/bootmode"
 	"github.com/sunlightlinux/slinit/pkg/process"
+	"github.com/sunlightlinux/slinit/pkg/watchdog"
+	"golang.org/x/sys/unix"
 )
 
 // CrashPauseFn, when non-nil, is called by spawnCrashShell with `true`
@@ -93,6 +96,20 @@ func crashed(isPID1, containerMode bool, msg string) {
 	}
 
 	// PID 1 crash recovery: last-resort emergency reboot.
+	//
+	// Nothing below may hold it up for good. A kernel panic, which is
+	// what a panic of PID 1 was before there was a crash path, is ended
+	// by panic=N or the hardware watchdog; a crash path that hangs (a
+	// console that takes no more, a system call that does not return)
+	// with the watchdog still fed is a machine that is up and dead. So:
+	// the feeder stops and this path feeds the watchdog itself as it
+	// gets somewhere, and a deadline armed anew for each step ends in
+	// the reboot call whatever this goroutine is doing.
+	const rebootCmd = syscall.LINUX_REBOOT_CMD_RESTART
+	watchdogSuspend()
+	startCrashDeadline(rebootCmd)
+	crashStep()
+
 	// Write directly to /dev/console since stdout/stderr may be broken.
 	writeConsole(msg)
 
@@ -102,7 +119,13 @@ func crashed(isPID1, containerMode bool, msg string) {
 	// missing sulogin fall through to the emergency reboot path.
 	if opts, err := bootmode.ParseFromProc(); err == nil && opts.CrashShell {
 		writeConsole("slinit: crash-shell enabled — spawning shell on /dev/console (exit to reboot)\n")
+		// An operator at a prompt is not a hang: no deadline and a
+		// fed watchdog for as long as the shell runs.
+		armCrashDeadline(0)
+		watchdogResume()
 		spawnCrashShell()
+		watchdogSuspend()
+		crashStep()
 		writeConsole("slinit: crash-shell exited; proceeding with emergency reboot\n")
 	}
 
@@ -110,17 +133,25 @@ func crashed(isPID1, containerMode bool, msg string) {
 
 	// Kill every process except ourselves (PID 1).
 	// kill(-1, SIGKILL) sends to all processes except the caller.
+	crashStep()
 	killFunc(-1, syscall.SIGKILL)
 
 	// Sync filesystems to minimize data loss, for as long as the sync
 	// gets anywhere: one that hangs (a server that is gone) must not
-	// keep a machine without an init from rebooting.
-	if !syncUntilStalled() {
+	// keep a machine without an init from rebooting. The wait has its
+	// own bound; the deadline is for the wait itself getting stuck.
+	if !syncUntilStalledStep(func() {
+		armCrashDeadline(syncCheckInterval + crashStepTimeout)
+		watchdogFeed()
+	}) {
 		writeConsole("slinit: sync is making no progress, rebooting without it\n")
 	}
 
-	// Force immediate reboot. This does not return.
-	err := rebootFunc(syscall.LINUX_REBOOT_CMD_RESTART)
+	// Force immediate reboot. This does not return. The deadline ends
+	// here: all it could do is make the same call.
+	watchdogFeed()
+	endCrashDeadline()
+	err := rebootFunc(rebootCmd)
 	if err != nil {
 		writeConsole(fmt.Sprintf("slinit: reboot syscall failed: %v\n", err))
 	}
@@ -129,28 +160,161 @@ func crashed(isPID1, containerMode bool, msg string) {
 	rebootFunc(syscall.LINUX_REBOOT_CMD_HALT)
 
 	// Absolute last resort: block forever (PID 1 must never exit).
+	// The watchdog stays unfed, and resets the machine if there is one.
 	select {}
+}
+
+// The crash path's own bounds.
+var (
+	// crashStepTimeout is what one step of the crash path gets before
+	// the deadline reboots past it: the report on the console (bounded
+	// by consoleWriteTimeout itself), the sweep, the reboot call - a
+	// few system calls each, none of which waits for anything. The sync
+	// arms it again at each of its progress checks, syncCheckInterval
+	// apart, so it bounds one check, not the sync, which stops by its
+	// own rules (three checks without progress, or five minutes with no
+	// /proc/meminfo to tell by).
+	crashStepTimeout = 15 * time.Second
+	// crashDeadlineTick is how often the deadline is looked at.
+	crashDeadlineTick = 250 * time.Millisecond
+	// consoleWriteTimeout bounds one message to /dev/console. A stack
+	// is up to 8 KiB, which a 38400 baud serial console takes in two
+	// seconds; a console that takes nothing for this long gets no more.
+	consoleWriteTimeout = 3 * time.Second
+
+	// The watchdog feeder, for tests to watch.
+	watchdogSuspend = watchdog.SuspendFeeding
+	watchdogResume  = watchdog.ResumeFeeding
+	watchdogFeed    = watchdog.Feed
+)
+
+// crashStep begins a step of the crash path: the deadline is armed anew
+// and the watchdog fed.
+func crashStep() {
+	armCrashDeadline(crashStepTimeout)
+	watchdogFeed()
+}
+
+// crashDeadline is the deadline of one crash path: when it fires, in
+// Unix nanoseconds; 0 while suspended, -1 when over.
+type crashDeadline struct{ at atomic.Int64 }
+
+// curCrashDeadline is the crash path's, once it has started one.
+var curCrashDeadline atomic.Pointer[crashDeadline]
+
+// armCrashDeadline sets the deadline d from now; 0 suspends it.
+func armCrashDeadline(d time.Duration) {
+	c := curCrashDeadline.Load()
+	if c == nil {
+		return
+	}
+	if d == 0 {
+		c.at.Store(0)
+		return
+	}
+	c.at.Store(time.Now().Add(d).UnixNano())
+}
+
+// endCrashDeadline ends the deadline's goroutine.
+func endCrashDeadline() {
+	if c := curCrashDeadline.Load(); c != nil {
+		c.at.Store(-1)
+	}
+}
+
+// startCrashDeadline starts the goroutine that reboots with cmd when
+// the deadline passes: a sweep and the reboot call, nothing that can
+// wait. A bare go statement on purpose: this is the guard of the crash
+// path, and must not itself lead into it (the latch would park it).
+// Should it panic, the process ends, which for PID 1 is the kernel panic
+// the crash path stood in for.
+func startCrashDeadline(cmd int) {
+	c := &crashDeadline{}
+	curCrashDeadline.Store(c)
+	tick := crashDeadlineTick
+	go func() {
+		for {
+			time.Sleep(tick)
+			at := c.at.Load()
+			if at < 0 {
+				return
+			}
+			if at == 0 || time.Now().UnixNano() < at {
+				continue
+			}
+			killFunc(-1, syscall.SIGKILL)
+			rebootFunc(cmd)
+			rebootFunc(syscall.LINUX_REBOOT_CMD_HALT)
+			return
+		}
+	}()
 }
 
 // consoleSink, when set, takes what writeConsole would put on
 // /dev/console. For tests.
 var consoleSink func(msg string)
 
+// consolePath is the console of the crash path. A test replaces it.
+var consolePath = "/dev/console"
+
+// consoleDead is set when the console took nothing for
+// consoleWriteTimeout: the messages after that are not waited for.
+var consoleDead atomic.Bool
+
 // writeConsole writes a message directly to /dev/console.
 // Errors are silently ignored — this is a last-resort path.
+//
+// It never blocks: a serial console with flow control and nobody
+// listening, or a pty nobody reads, takes a few kilobytes and then no
+// more, and a blocking write there kept a crashed PID 1 from ever
+// rebooting. The console is opened O_NONBLOCK (and O_NOCTTY: PID 1 must
+// not acquire it), each message is given consoleWriteTimeout, and after
+// one that did not fit in that time the rest are dropped.
 func writeConsole(msg string) {
 	if consoleSink != nil {
 		consoleSink(msg)
 		return
 	}
-	f, err := os.OpenFile("/dev/console", os.O_WRONLY, 0)
-	if err != nil {
-		// Fall back to stderr
-		os.Stderr.WriteString(msg)
+	if consoleDead.Load() {
 		return
 	}
-	f.WriteString(msg)
-	f.Close()
+	fd, err := unix.Open(consolePath, unix.O_WRONLY|unix.O_NONBLOCK|unix.O_NOCTTY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		// Fall back to stderr, which may block as well: not waited for.
+		done := make(chan struct{})
+		crashguard.Go("shutdown.writeConsole stderr", func() {
+			os.Stderr.WriteString(msg)
+			close(done)
+		})
+		select {
+		case <-done:
+		case <-time.After(consoleWriteTimeout):
+			consoleDead.Store(true)
+		}
+		return
+	}
+	defer unix.Close(fd)
+	b := []byte(msg)
+	deadline := time.Now().Add(consoleWriteTimeout)
+	for len(b) > 0 {
+		n, err := unix.Write(fd, b)
+		if n > 0 {
+			b = b[n:]
+			continue
+		}
+		if err == unix.EINTR {
+			continue
+		}
+		if err != unix.EAGAIN {
+			return
+		}
+		left := time.Until(deadline)
+		if left <= 0 {
+			consoleDead.Store(true)
+			return
+		}
+		unix.Poll([]unix.PollFd{{Fd: int32(fd), Events: unix.POLLOUT}}, int(left/time.Millisecond)+1)
+	}
 }
 
 // spawnCrashShell forks sulogin (or /bin/sh) on /dev/console and blocks

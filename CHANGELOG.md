@@ -768,6 +768,20 @@ in full under Security or Fixed):
   helper (`internal/crashguard`) that takes a panic to the crash
   path, and a test fails on one that does not. With
   `slinit.crash-shell` the shell is now offered for these panics too.
+- **A crash path that hangs no longer leaves the machine up and
+  dead.** After a panic of PID 1 the crash path wrote to
+  `/dev/console` with blocking writes and had no bound of its own,
+  while the hardware watchdog went on being fed: with a console that
+  takes no more (a serial line with flow control and nobody
+  listening) nothing was killed and nothing rebooted, for ever. Console
+  writes on that path are now non-blocking and given three seconds a
+  message, after which the console gets no more; a deadline of fifteen
+  seconds a step (armed again at each progress check of the sync, which
+  keeps its own bound) ends in the sweep and the reboot call whatever
+  the path is doing; and the watchdog's feeder stops on entry, the path
+  feeding the device itself at each step, so that a hang the deadline
+  cannot end is ended by the hardware. With `slinit.crash-shell` the
+  deadline is suspended and the watchdog fed while the shell runs.
 - **A soft reboot, or a failed boot, could hang PID 1 for ever in
   `sync`.** Both called sync(2) with no bound: with a file system
   whose server is gone the call never returns, and the machine

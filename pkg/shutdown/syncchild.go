@@ -78,7 +78,7 @@ func SyncInChild(logger *logging.Logger) bool {
 		werr = process.WaitAdhoc(cmd)
 		close(done)
 	})
-	if !awaitSync(done) {
+	if !awaitSync(done, nil) {
 		logger.Error("Syncing filesystems: no progress for %v, killing the sync (PID %d) and continuing without it",
 			time.Duration(syncStallChecks)*syncCheckInterval, pid)
 		// It dies if its wait in the kernel can be interrupted, and is

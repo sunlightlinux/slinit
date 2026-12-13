@@ -19,6 +19,7 @@ import (
 var bareAllowed = map[string]string{
 	"internal/crashguard/crash.go: Go":        "the go statement every other one goes through",
 	"internal/crashguard/crash.go: AfterFunc": "the time.AfterFunc every other one goes through",
+	"pkg/shutdown/crashrecovery.go: startCrashDeadline": "the deadline of the crash path itself: a panic there must not lead back into the path it guards",
 }
 
 // A panic on a goroutine started by a bare go statement, or in the

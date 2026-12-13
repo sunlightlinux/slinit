@@ -279,3 +279,46 @@ func TestOpenAutoDiscoveryNoneFound(t *testing.T) {
 		t.Fatalf("Open with no devices present: %v, want ErrNoDevice", err)
 	}
 }
+
+// The crash path of PID 1 feeds the device itself, when it gets
+// somewhere: Run must stop pinging by the clock meanwhile, or a crash
+// path that hangs is kept alive for ever by the feeder beside it.
+func TestRunDoesNotFeedWhileSuspended(t *testing.T) {
+	f, path := newTestFeeder(t, 10*time.Millisecond)
+	defer f.Close()
+	opened.Store(f)
+	t.Cleanup(func() { ResumeFeeding(); opened.Store(nil) })
+	size := func() int64 {
+		st, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return st.Size()
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go f.Run(ctx)
+	time.Sleep(60 * time.Millisecond)
+	if size() == 0 {
+		t.Fatal("Run never pinged")
+	}
+
+	SuspendFeeding()
+	time.Sleep(30 * time.Millisecond) // a ping already under way
+	before := size()
+	time.Sleep(100 * time.Millisecond)
+	if n := size() - before; n != 0 {
+		t.Errorf("%d pings while suspended", n)
+	}
+	Feed()
+	if n := size() - before; n != 1 {
+		t.Errorf("Feed wrote %d pings while suspended, want 1", n)
+	}
+
+	ResumeFeeding()
+	time.Sleep(60 * time.Millisecond)
+	if size()-before < 2 {
+		t.Error("Run did not ping again after ResumeFeeding")
+	}
+}

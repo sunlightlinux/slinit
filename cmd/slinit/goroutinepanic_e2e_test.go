@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"net"
@@ -202,4 +203,79 @@ SLINIT_PANIC_AT=`+c.at+` exec "`+bin+`" -d "$D/sd" -p "$D/sock" --syslog-socket 
 			}
 		})
 	}
+}
+
+// The crash path wrote to /dev/console with blocking writes and had no
+// bound of its own: with a console that takes no more (a serial line
+// with flow control and nobody listening; here a pty that is full and
+// never read) a PID 1 that had panicked sat in its first message for
+// ever - no sweep, no reboot, and where a kernel panic would have been
+// ended by panic=N or the hardware watchdog, a machine up and dead.
+func TestPID1CrashPathRebootsWithAFullConsole(t *testing.T) {
+	bin := panicSlinit(t)
+	dir := t.TempDir()
+	writeService(t, dir, "boot", "type = process\ncommand = /bin/sleep 100\nstart-delay = 4\n")
+	ptm, err := os.OpenFile("/dev/ptmx", os.O_RDWR, 0)
+	if err != nil {
+		t.Skipf("no pty: %v", err)
+	}
+	defer ptm.Close() // held open, never read
+	if err := unix.IoctlSetPointerInt(int(ptm.Fd()), unix.TIOCSPTLCK, 0); err != nil {
+		t.Skipf("unlock pty: %v", err)
+	}
+	n, err := unix.IoctlGetInt(int(ptm.Fd()), unix.TIOCGPTN)
+	if err != nil {
+		t.Skipf("pty number: %v", err)
+	}
+	pts := fmt.Sprintf("/dev/pts/%d", n)
+	if err := os.WriteFile(filepath.Join(dir, "pts"), []byte(pts), 0644); err != nil {
+		t.Fatal(err)
+	}
+	r := startNS(t, dir, `
+mount -t tmpfs none /run || exit 1
+mount --bind "$(cat "$D/pts")" /dev/console || exit 1
+SLINIT_PANIC_AT=service-timer exec "`+bin+`" -d "$D/sd" -p "$D/sock" --syslog-socket "" --no-watchdog --log-file "$D/log" -B`)
+	// Let slinit boot and write what it wants, then fill the console
+	// before the start-delay timer panics.
+	sock := filepath.Join(dir, "sock")
+	ctl := filepath.Join(nsBinDir(t), "slinitctl")
+	up := false
+	for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		if exec.Command(ctl, "-p", sock, "list").Run() == nil {
+			up = true
+			break
+		}
+	}
+	if !up {
+		t.Fatalf("slinit not up within 3s, before the timer fires\nstderr:\n%s", r.stderr.String())
+	}
+	fd, err := unix.Open(pts, unix.O_WRONLY|unix.O_NONBLOCK|unix.O_NOCTTY, 0)
+	if err != nil {
+		t.Fatalf("open %s: %v", pts, err)
+	}
+	defer unix.Close(fd)
+	filled := 0
+	for chunk := bytes.Repeat([]byte("x"), 1024); ; {
+		n, err := unix.Write(fd, chunk)
+		if err == unix.EAGAIN {
+			break
+		} else if err != nil && err != unix.EINTR {
+			t.Fatalf("filling the console: %v", err)
+		}
+		if n > 0 {
+			filled += n
+		}
+	}
+	start := time.Now()
+	// The panic comes up to 4s from now; the crash path then gives the
+	// console 3s and, at worst, a step 15s.
+	if !r.wait(40 * time.Second) {
+		log, _ := os.ReadFile(filepath.Join(dir, "log"))
+		t.Fatalf("PID 1 still up 40s after its console filled (%d bytes): the crash path is stuck\nlog:\n%s", filled, log)
+	}
+	ws, _ := r.cmd.ProcessState.Sys().(syscall.WaitStatus)
+	if !ws.Signaled() || ws.Signal() != syscall.SIGHUP {
+		t.Errorf("namespace ended with %v, want SIGHUP (reboot(2) reached)", r.cmd.ProcessState)
+	}
+	t.Logf("console full at %d bytes; reboot %v later (the timer fires within 4s)", filled, time.Since(start).Round(100*time.Millisecond))
 }

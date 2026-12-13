@@ -1,16 +1,19 @@
 package shutdown
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
 
 	"github.com/sunlightlinux/slinit/pkg/bootmode"
+	"golang.org/x/sys/unix"
 )
 
 // TestCrashRecoveryNoPanic verifies that CrashRecovery is a no-op when
@@ -293,4 +296,170 @@ func TestOnlyOneCrashPath(t *testing.T) {
 		t.Errorf("kill(-1, SIGKILL) sent %d times, want 1", n)
 	}
 	f.finish(t)
+}
+
+// shortCrashBounds makes the crash path's bounds a few milliseconds.
+func shortCrashBounds(t *testing.T, step time.Duration) {
+	t.Helper()
+	origStep, origTick, origWrite := crashStepTimeout, crashDeadlineTick, consoleWriteTimeout
+	t.Cleanup(func() { crashStepTimeout, crashDeadlineTick, consoleWriteTimeout = origStep, origTick, origWrite })
+	crashStepTimeout, crashDeadlineTick, consoleWriteTimeout = step, 5*time.Millisecond, 50*time.Millisecond
+}
+
+// The crash path had no bound of its own: whatever blocked in it (the
+// console first of all) kept a PID 1 that had already given up from
+// rebooting, with the watchdog fed beside it. A deadline armed for each
+// step now ends in the sweep and the reboot call whatever the path
+// itself is doing.
+func TestCrashPathRebootsPastAStuckStep(t *testing.T) {
+	f := fakeCrash(t)
+	shortCrashBounds(t, 100*time.Millisecond)
+	origSink := consoleSink
+	t.Cleanup(func() { consoleSink = origSink })
+	// A console that takes no more. For good: the goroutine stuck here
+	// must not go on down the crash path under the tests that follow.
+	entered := make(chan struct{}, 1)
+	consoleSink = func(string) { entered <- struct{}{}; select {} }
+
+	go GoroutineCrashed(true, false, "a worker", "boom", nil)
+
+	select {
+	case cmd := <-f.rebooted:
+		if cmd != syscall.LINUX_REBOOT_CMD_RESTART {
+			t.Errorf("reboot command %#x, want RESTART", cmd)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the crash path never reached the reboot syscall: it is stuck in its first console write")
+	}
+	<-entered
+	if n := f.killed.Load(); n != 1 {
+		t.Errorf("kill(-1, SIGKILL) sent %d times before the forced reboot, want 1", n)
+	}
+}
+
+// The deadline bounds a step, not the sync: a sync that is waited for
+// longer than one step's allowance (it is given three checks without
+// progress) is not cut short, and nothing is swept or rebooted twice.
+func TestCrashDeadlineLetsTheSyncRunItsCourse(t *testing.T) {
+	f := fakeCrash(t)
+	shortCrashBounds(t, 60*time.Millisecond)
+	syncFunc = func() { <-f.hangSync }
+	meminfoPath = filepath.Join(t.TempDir(), "meminfo")
+	os.WriteFile(meminfoPath, []byte("Dirty:  4096 kB\nWriteback:  12 kB\n"), 0o644)
+	syncCheckInterval = 50 * time.Millisecond // three stalled checks: 150ms, more than a step
+
+	go GoroutineCrashed(true, false, "a worker", "boom", nil)
+
+	select {
+	case <-f.rebooted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the crash path never reached the reboot syscall")
+	}
+	time.Sleep(150 * time.Millisecond) // a deadline still running would fire by now
+	if n := f.killed.Load(); n != 1 {
+		t.Errorf("kill(-1, SIGKILL) sent %d times, want 1: the deadline fired during the sync or after the reboot call", n)
+	}
+	select {
+	case <-f.rebooted:
+		t.Error("reboot called a second time")
+	default:
+	}
+	testConsole.Lock()
+	console := testConsole.String()
+	testConsole.Unlock()
+	if !strings.Contains(console, "sync is making no progress") {
+		t.Errorf("the sync was not waited out by its own rules:\n%s", console)
+	}
+}
+
+// The hardware watchdog's feeder keeps a hung crash path alive for ever.
+// On entry the path stops it and feeds the device itself at each step,
+// so that a step that never ends is ended by the hardware.
+func TestCrashPathTakesOverTheWatchdog(t *testing.T) {
+	f := fakeCrash(t)
+	origSuspend, origResume, origFeed, origSink := watchdogSuspend, watchdogResume, watchdogFeed, consoleSink
+	t.Cleanup(func() {
+		watchdogSuspend, watchdogResume, watchdogFeed, consoleSink = origSuspend, origResume, origFeed, origSink
+	})
+	var mu sync.Mutex
+	var events []string
+	note := func(e string) func() {
+		return func() { mu.Lock(); events = append(events, e); mu.Unlock() }
+	}
+	watchdogSuspend, watchdogResume, watchdogFeed = note("suspend"), note("resume"), note("feed")
+	consoleSink = func(string) { note("console")() }
+
+	go GoroutineCrashed(true, false, "a worker", "boom", nil)
+	f.finish(t)
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(events) == 0 || events[0] != "suspend" {
+		t.Fatalf("the feeder was not stopped before anything else: %v", events)
+	}
+	feeds := 0
+	for _, e := range events {
+		switch e {
+		case "feed":
+			feeds++
+		case "resume":
+			t.Errorf("the feeder was started again without a crash shell: %v", events)
+		}
+	}
+	if feeds < 3 {
+		t.Errorf("the path fed the watchdog %d times, want once a step: %v", feeds, events)
+	}
+}
+
+// A console that takes no more (a serial line with flow control and
+// nobody listening; here a pty nobody reads) blocked the crash path's
+// first write for ever. The write is bounded, and after one that did not
+// fit the console gets no more.
+func TestWriteConsoleNeverBlocks(t *testing.T) {
+	ptm, err := os.OpenFile("/dev/ptmx", os.O_RDWR, 0)
+	if err != nil {
+		t.Skipf("no pty: %v", err)
+	}
+	defer ptm.Close()
+	if err := unix.IoctlSetPointerInt(int(ptm.Fd()), unix.TIOCSPTLCK, 0); err != nil {
+		t.Skipf("unlock pty: %v", err)
+	}
+	n, err := unix.IoctlGetInt(int(ptm.Fd()), unix.TIOCGPTN)
+	if err != nil {
+		t.Skipf("pty number: %v", err)
+	}
+	pts := fmt.Sprintf("/dev/pts/%d", n)
+	fd, err := unix.Open(pts, unix.O_WRONLY|unix.O_NONBLOCK|unix.O_NOCTTY, 0)
+	if err != nil {
+		t.Skipf("open %s: %v", pts, err)
+	}
+	defer unix.Close(fd)
+	for chunk := make([]byte, 1024); ; {
+		if _, err := unix.Write(fd, chunk); err == unix.EAGAIN {
+			break // full
+		} else if err != nil && err != unix.EINTR {
+			t.Skipf("filling the pty: %v", err)
+		}
+	}
+
+	origSink, origPath := consoleSink, consolePath
+	t.Cleanup(func() { consoleSink, consolePath = origSink, origPath; consoleDead.Store(false) })
+	shortCrashBounds(t, time.Second)
+	consoleSink, consolePath = nil, pts
+	consoleDead.Store(false)
+
+	done := make(chan struct{})
+	go func() {
+		writeConsole("slinit: FATAL PANIC: to a console that takes no more\n")
+		writeConsole("slinit: and a second line\n")
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("writeConsole is blocked on a full console")
+	}
+	if !consoleDead.Load() {
+		t.Error("the console was not given up after a write that did not fit")
+	}
 }
