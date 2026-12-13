@@ -372,3 +372,45 @@ func TestExecuteReleasesTheLogFileAfterTheFreshImage(t *testing.T) {
 		t.Errorf("order = %s, want exec,release,hook", got)
 	}
 }
+
+// The fresh image takes the handed-over watchdog back: held, so that
+// nothing closes it (a close can disarm it) and the reboot-watchdog step
+// finds the device, and close-on-exec again, for the hook.
+func TestResumeHoldsTheHandedOverWatchdog(t *testing.T) {
+	fakeCrash(t) // claims PID 1, fakes the calls that reach the machine
+	resumeState(t, service.ShutdownReboot)
+	origHeld, origHook := heldWatchdog, runHookFunc
+	t.Cleanup(func() { heldWatchdog, runHookFunc = origHeld, origHook })
+	tmp, err := os.CreateTemp(t.TempDir(), "watchdog")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tmp.Close()
+	fd, err := unix.Dup(int(tmp.Fd())) // inheritable, as after the exec
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, _ := json.Marshal(finalState{Type: service.ShutdownReboot, ConsoleLevel: logging.LevelError, WatchdogFD: fd})
+	inHook := make(chan struct{})
+	runHookFunc = func(service.ShutdownType, *logging.Logger) bool {
+		close(inHook)
+		select {}
+	}
+	go Resume(string(state))
+	select {
+	case <-inHook:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the resumed shutdown never reached the hook")
+	}
+	if heldWatchdog == nil {
+		unix.Close(fd)
+		t.Fatal("the watchdog descriptor is not held")
+	}
+	defer heldWatchdog.Close()
+	if got := int(heldWatchdog.Fd()); got != fd {
+		t.Errorf("held descriptor %d, want %d", got, fd)
+	}
+	if flags, err := unix.FcntlInt(uintptr(fd), unix.F_GETFD, 0); err != nil || flags&unix.FD_CLOEXEC == 0 {
+		t.Errorf("the watchdog descriptor is not close-on-exec in the fresh image (flags %#x, %v)", flags, err)
+	}
+}
