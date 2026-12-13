@@ -1076,8 +1076,8 @@ mount -t tmpfs sub "$BASE/top/sub"`, false) {
 // an overmounted directory. The mounts a pass does not reach are now
 // judged together.
 //
-// A ratio, not a ceiling: four times the mounts may cost about four
-// times as much on any machine, and cost sixteen times as much before.
+// A ratio, not a ceiling: nine times the mounts may cost about nine
+// times as much on any machine, and cost eighty-one times as much before.
 func TestRemountTreeCostGrowsWithTheMounts(t *testing.T) {
 	if !inMountNS(t, `mount -t tmpfs tmpfs "$BASE"
 mkdir -p "$BASE/t/m1" "$BASE/t/m2"
@@ -1088,7 +1088,7 @@ mount --bind "$BASE/t" "$BASE/t"`, false) {
 	tree := os.Getenv("BASE") + "/t"
 	// hide mounts n filesystems below dir and then one on dir itself.
 	const n = 100
-	for i := range 3 * n {
+	for i := range 8 * n {
 		// Made now: the first remount leaves the tree read-only.
 		for _, d := range []string{"/m1/", "/m2/"} {
 			if err := os.Mkdir(tree+d+strconv.Itoa(i), 0o755); err != nil {
@@ -1122,11 +1122,13 @@ mount --bind "$BASE/t" "$BASE/t"`, false) {
 	}
 	hide(tree+"/m1", n)
 	small := cost()
-	hide(tree+"/m2", 3*n)
+	hide(tree+"/m2", 8*n)
 	large := cost()
-	t.Logf("%d hidden mounts: %v, %d: %v", n, small, 4*n, large)
-	if large > 8*small {
-		t.Errorf("four times the hidden mounts cost %.1f times as much (%v, %v): quadratic", float64(large)/float64(small), small, large)
+	t.Logf("%d hidden mounts: %v, %d: %v", n, small, 9*n, large)
+	// Linear is 9 times, quadratic 81: the bound sits between them with
+	// room for a loaded machine, where 4n against a bound of 8 failed.
+	if large > 30*small {
+		t.Errorf("nine times the hidden mounts cost %.1f times as much (%v, %v): quadratic", float64(large)/float64(small), small, large)
 	}
 }
 
