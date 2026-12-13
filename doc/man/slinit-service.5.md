@@ -3782,7 +3782,10 @@ mlockall       = current+future
     **start-timeout** (sent the start-timeout signal) or that
     **healthcheck-command** finds unhealthy (sent **term-signal**).
     A process still there **stop-timeout** later is sent
-    **final-kill-signal**. **slinitctl
+    **final-kill-signal**. Each process ended as unhealthy counts
+    against **restart-limit-count** in **restart-limit-interval**, as
+    an automatic restart does; at the limit the service is stopped as
+    failed, its sockets closed, and is not restarted. **slinitctl
     status** shows no PID while it is listening. Only stopping the
     service closes the sockets. A process that fails more than 20 times
     within 2 seconds — one that exits without accepting its client is
@@ -4093,6 +4096,12 @@ a second service naming a path another one watched got no watch).
     **watchdog-timeout** expires: hard dependents stop with it, and the
     **restart** policy decides whether it comes back (and its
     dependents with it). After a restart, checking starts over.
+    With **socket-activation** = *on-demand* only the process is ended
+    and the service keeps listening, so a waiting or later client
+    launches a new one; each such ending counts against
+    **restart-limit-count**, and at the limit the service is stopped
+    as failed and not restarted (an unhealthy on-demand process used
+    to stop the service at once, under the **restart** policy).
     **type**=*process* only. The check runs with the service's
     **run-as** user and **supplementary-groups**, **working-dir** and
     environment, as **finish-command** does (until 4.0.3 it ran as

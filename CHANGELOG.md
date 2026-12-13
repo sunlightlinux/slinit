@@ -178,6 +178,19 @@ in full under Security or Fixed):
 - **`slinitctl pause` is refused for a service that is stopping**; it
   was accepted and held the stop until `stop-timeout`. A service that
   is started or starting is paused as before.
+- **An unhealthy process of a `socket-activation = on-demand` service
+  no longer stops the service at once.** A `healthcheck-command` that
+  reached `healthcheck-max-failures` stopped such a service and closed
+  its sockets, and `restart` decided what followed. Now only the
+  process is ended (`term-signal`, then `final-kill-signal` after
+  `stop-timeout`), as when its watchdog expires, and the service keeps
+  listening: a client that is waiting, or the next one, launches a new
+  process. Each process ended this way counts against
+  `restart-limit-count` within `restart-limit-interval`; at the limit
+  the service is stopped as failed, its sockets closed, with no restart
+  (`failure-action` and `on-failure` apply). A setup that relied on the
+  first unhealthy verdict taking the socket down gets that only at the
+  limit.
 
 ### Security
 
@@ -464,12 +477,6 @@ in full under Security or Fixed):
   ignored SIGINT (or `watchdog-signal`) kept running, never ready, and
   no other could be launched. `final-kill-signal` now follows after
   `stop-timeout`, as in a stop.
-- **An unhealthy on-demand process stopped the whole service.** A
-  `healthcheck-command` that reached its failure threshold stopped a
-  `socket-activation = on-demand` service and closed its sockets, where
-  a watchdog expiry ends just the process. It now does the same: the
-  process is sent `term-signal` (then `final-kill-signal`), and the
-  service listens for the next client.
 - **Stopping a paused service with `kill-mode = process` or `mixed`
   continued its main process only.** `slinitctl pause` stops the whole
   process group, and the stop's SIGCONT followed the stop signal to the

@@ -1409,14 +1409,26 @@ func (s *ProcessService) fireHealthCheckStop(pid int) {
 	s.services.logger.Error("Service '%s': unhealthy, stopping process %d", s.serviceName, pid)
 
 	// On-demand: the process is not the service, as for the watchdog.
-	// Its exit puts the service back to listening.
+	// Its exit puts the service back to listening, and a client still
+	// waiting has the next process launched at once: each such ending
+	// counts against the restart limit, as an automatic restart does,
+	// or a process that is unhealthy every time would be relaunched
+	// without end (the socket trigger limit sees only 20 launches in 2
+	// seconds). At the limit the service fails as any restart-limited
+	// service does, below, with no restart.
+	limited := false
 	if s.onDemandListening() {
-		sig := s.termSignal
-		if sig == 0 {
-			sig = syscall.SIGTERM
+		if s.CheckRestart() {
+			sig := s.termSignal
+			if sig == 0 {
+				sig = syscall.SIGTERM
+			}
+			s.endOnDemandProcessLocked(sig)
+			return
 		}
-		s.endOnDemandProcessLocked(sig)
-		return
+		limited = true
+		// Asked and denied: the stop does not ask again.
+		s.stopRestartAsked, s.stopRestartOK = true, false
 	}
 
 	s.stopReason = ReasonTerminated
@@ -1424,9 +1436,11 @@ func (s *ProcessService) fireHealthCheckStop(pid int) {
 	s.markFailedBySlinitAs("health-check")
 
 	withRestart := false
-	switch s.autoRestartThisRun() {
-	case RestartAlways, RestartOnFailure, RestartOnSuccess:
-		withRestart = s.checkRestartOnce()
+	if !limited {
+		switch s.autoRestartThisRun() {
+		case RestartAlways, RestartOnFailure, RestartOnSuccess:
+			withRestart = s.checkRestartOnce()
+		}
 	}
 
 	s.doStop(withRestart)

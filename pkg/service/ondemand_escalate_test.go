@@ -99,3 +99,44 @@ func TestOnDemandUnhealthyProcessKeepsListening(t *testing.T) {
 	pid := launchOnDemandFor(t, set, svc, sock)
 	waitOnDemandProcessGone(t, svc, pid, sock, "the health check")
 }
+
+// An on-demand process that is unhealthy every time, with a client
+// waiting, was ended and launched again without end when each round
+// took longer than the socket trigger limit looks at (20 launches in 2
+// seconds). Each such ending now counts against the service's restart
+// limit, and at the limit the service fails as any restart-limited
+// service does: stopped, sockets closed, a failure.
+func TestOnDemandUnhealthyProcessIsRestartLimited(t *testing.T) {
+	sock := filepath.Join(t.TempDir(), "od.sock")
+	set, _ := newTestSet()
+	svc := newOnDemand(t, set, "od-unhealthy-loop", sock, []string{"/bin/sleep", "60"})
+	// 300 ms a round: far slower than the trigger limit.
+	svc.SetHealthCheck([]string{"/bin/false"}, 50*time.Millisecond, 300*time.Millisecond, 1, nil)
+	svc.SetRestartLimits(time.Minute, 2)
+	defer stopAndWait(t, set, svc)
+
+	first := launchOnDemandFor(t, set, svc, sock)
+	seen := map[int]bool{first: true}
+	deadline := time.Now().Add(6 * time.Second)
+	for svc.State() != StateStopped && time.Now().Before(deadline) {
+		if pid := svc.PID(); pid > 0 {
+			seen[pid] = true
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if st := svc.State(); st != StateStopped {
+		t.Fatalf("state %v after %d unhealthy processes with restart-limit-count = 2: the service is still relaunching", st, len(seen))
+	}
+	if len(seen) != 3 {
+		t.Errorf("%d processes launched, want 3 (two endings allowed, the third fails the service)", len(seen))
+	}
+	if _, err := os.Stat(sock); err == nil {
+		t.Error("socket still there after the service failed")
+	}
+	set.queueMu.Lock()
+	failed, end := svc.Record().IsFailed(), svc.Record().stoppedAs()
+	set.queueMu.Unlock()
+	if !failed || end != endFailed {
+		t.Errorf("IsFailed() = %v, stoppedAs() = %d; want a failure (failure-action applies)", failed, end)
+	}
+}
