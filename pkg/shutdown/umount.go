@@ -60,28 +60,34 @@ func readMounts(path string) ([]mountEntry, error) {
 	return parseMounts(f)
 }
 
+// parseMounts has no line limit: an overlay with many lower layers makes
+// a line longer than bufio.Scanner takes, and a table that cannot be read
+// is a shutdown with nothing unmounted. On a read error it returns what
+// it parsed up to there along with the error.
 func parseMounts(r io.Reader) ([]mountEntry, error) {
 	var entries []mountEntry
-	scanner := bufio.NewScanner(r)
-	for scanner.Scan() {
-		fields := strings.Fields(scanner.Text())
-		if len(fields) < 3 {
-			continue
+	br := bufio.NewReader(r)
+	for {
+		line, err := br.ReadString('\n')
+		fields := strings.Fields(line)
+		if len(fields) >= 3 {
+			e := mountEntry{
+				source: unescapeMount(fields[0]),
+				target: unescapeMount(fields[1]),
+				fstype: fields[2],
+			}
+			if len(fields) >= 4 {
+				e.opts = fields[3]
+			}
+			entries = append(entries, e)
 		}
-		e := mountEntry{
-			source: unescapeMount(fields[0]),
-			target: unescapeMount(fields[1]),
-			fstype: fields[2],
+		if err == io.EOF {
+			return entries, nil
 		}
-		if len(fields) >= 4 {
-			e.opts = fields[3]
+		if err != nil {
+			return entries, err
 		}
-		entries = append(entries, e)
 	}
-	if err := scanner.Err(); err != nil {
-		return nil, err
-	}
-	return entries, nil
 }
 
 // unescapeMount decodes \NNN octal escapes used by the kernel when writing
@@ -140,10 +146,11 @@ func shouldSkipUnmount(e mountEntry) bool {
 func unmountAll(logger *logging.Logger) {
 	logger.Info("Unmounting filesystems...")
 
+	// Whatever was read is unmounted, and / is remounted read-only even
+	// when nothing was: an unreadable table must not leave it writable.
 	entries, err := readMounts(unmountProcPath)
 	if err != nil {
-		logger.Debug("Cannot read %s: %v", unmountProcPath, err)
-		return
+		logger.Error("Cannot read %s: %v", unmountProcPath, err)
 	}
 
 	sortMountsReverse(entries)

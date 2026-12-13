@@ -418,6 +418,11 @@ in full under Security or Fixed):
 
 ### Fixed
 
+- **A shutdown unmounted nothing when one line of /proc/mounts was
+  longer than 64 KiB** (an overlay with many lower layers): the table
+  could not be read, so no file system was unmounted and `/` went into
+  the reboot read-write. The table is now read without a line limit,
+  and when it cannot be read at all `/` is still remounted read-only.
 - **`slinit-journalctl --help` listed `-U, --until=TIME`,** but `-U`
   is `--user-unit` (and switches to `--user`); `--until` has no short
   form. The help and the manual now say so, and the bash, zsh and fish
