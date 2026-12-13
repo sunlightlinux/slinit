@@ -316,6 +316,16 @@ func (dl *DirLoader) Description(name string) (*ServiceDescription, string, erro
 	dl.mu.Lock()
 	defer dl.mu.Unlock()
 	desc, path, err := dl.findAndParse(name)
+	// Another name of the service (foo.service, or a systemd alias
+	// link): the description is the target's, as a load would find it.
+	for hops := 0; hops <= maxAliasHops; hops++ {
+		var alias *systemdAliasError
+		if !errors.As(err, &alias) {
+			break
+		}
+		name = alias.target
+		desc, path, err = dl.findAndParse(name)
+	}
 	if err != nil {
 		return nil, "", err
 	}
@@ -323,6 +333,45 @@ func (dl *DirLoader) Description(name string) (*ServiceDescription, string, erro
 		return nil, "", err
 	}
 	return desc, path, nil
+}
+
+// serviceSuffixTarget reports the service that name, ending in
+// ".service", is another name of: the name without the suffix. It is
+// none for a name that is a description of its own - a file of exactly
+// that name in a service directory (a mask is not one), or an init.d
+// script - which keeps its name, as it always loaded; for a name with a
+// second suffix under it (nat.service.service is not nat); and for one
+// with nothing, or only a template's "@", before the suffix.
+func (dl *DirLoader) serviceSuffixTarget(name string) (string, bool) {
+	base, ok := strings.CutSuffix(name, ".service")
+	if !ok || base == "" || strings.HasSuffix(base, "@") || strings.HasSuffix(base, "/") ||
+		strings.HasSuffix(base, ".service") {
+		return "", false
+	}
+	for _, elem := range strings.Split(name, "/") {
+		if elem == ".." {
+			return "", false // findAndParse refuses it by its own name
+		}
+	}
+	for _, dir := range dl.dirs {
+		p := filepath.Join(dir, name)
+		if _, err := os.Stat(p); err == nil && !IsMaskFile(p) {
+			return "", false
+		}
+	}
+	for _, dir := range dl.initDirs {
+		if IsInitDScript(filepath.Join(dir, name)) {
+			return "", false
+		}
+	}
+	return base, true
+}
+
+// ServiceSuffixTarget is serviceSuffixTarget, for the control server:
+// a name looked up without loading (find, the read-only socket) is
+// found under the service's own name.
+func (dl *DirLoader) ServiceSuffixTarget(name string) (string, bool) {
+	return dl.serviceSuffixTarget(name)
 }
 
 // maxAliasHops bounds one chain of systemd alias redirects.
@@ -1892,6 +1941,18 @@ func (dl *DirLoader) findAndParse(name string) (*ServiceDescription, string, err
 		serviceArg = &arg
 	}
 
+	// "foo.service" is what an operator coming from systemctl types, and
+	// to systemd it is the unit foo, whichever name is used: it is
+	// another name of the service foo, loaded once. Read as a service of
+	// its own, `slinitctl start sshd.service` and a later `slinitctl
+	// start sshd` ran the daemon twice, and neither name showed the
+	// other's state. Decided before anything is searched for: the
+	// template search below would take "tp@22.service" for the instance
+	// "22.service" of tp.
+	if target, ok := dl.serviceSuffixTarget(name); ok {
+		return nil, "", &systemdAliasError{name: name, target: target}
+	}
+
 	// Try full name first, then base name (for templates)
 	searchNames := []string{name}
 	if baseName != name {
@@ -1901,6 +1962,16 @@ func (dl *DirLoader) findAndParse(name string) (*ServiceDescription, string, err
 	for _, dir := range dl.dirs {
 		for _, sn := range searchNames {
 			path := filepath.Join(dir, sn)
+			// A mask made under the other name (`slinitctl mask
+			// foo.service`, as systemctl users type it, wrote the link
+			// foo.service) masks foo all the same.
+			if alt := path + ".service"; !strings.HasSuffix(sn, ".service") && IsMaskFile(alt) {
+				return nil, "", &ServiceLoadError{
+					ServiceName: name,
+					Message:     fmt.Sprintf("service is masked (%s links to /dev/null)", alt),
+					Err:         ErrServiceMasked,
+				}
+			}
 			f, err := openConfigFile(path)
 			if err != nil {
 				if os.IsNotExist(err) {
@@ -1969,18 +2040,6 @@ func (dl *DirLoader) findAndParse(name string) (*ServiceDescription, string, err
 				return desc, path, nil
 			}
 		}
-	}
-
-	// "foo.service" is what an operator coming from systemctl types, and
-	// to systemd it is the unit foo, whichever name is used. No native
-	// description or init.d script has that very name (those were looked
-	// for above), so it is another name of the service foo, loaded once:
-	// read as a service of its own, `slinitctl start sshd.service` and a
-	// later `slinitctl start sshd` ran the daemon twice, and neither name
-	// showed the other's state. A native service foo answers to
-	// foo.service the same way.
-	if base, ok := strings.CutSuffix(name, ".service"); ok && base != "" {
-		return nil, "", &systemdAliasError{name: name, target: base}
 	}
 
 	// Fallback: search systemd unit directories for a .service unit.
@@ -3729,6 +3788,10 @@ func (dl *DirLoader) maskedOnDisk(name string) bool {
 			return false // findAndParse refuses it; the load says so
 		}
 	}
+	// Another name of a service is masked as the service is.
+	if target, ok := dl.serviceSuffixTarget(name); ok {
+		name = target
+	}
 	names := []string{name}
 	if i := strings.IndexByte(name, '@'); i >= 0 {
 		names = append(names, name[:i])
@@ -3736,7 +3799,8 @@ func (dl *DirLoader) maskedOnDisk(name string) bool {
 	for _, dir := range dl.dirs {
 		for _, n := range names {
 			p := filepath.Join(dir, n)
-			if IsMaskFile(p) {
+			// The mask under the other name, as in findAndParse.
+			if IsMaskFile(p) || (!strings.HasSuffix(n, ".service") && IsMaskFile(p+".service")) {
 				return true
 			}
 			// What findAndParse would open (a dangling link it skips).

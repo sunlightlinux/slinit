@@ -108,3 +108,128 @@ func TestDirLoaderServiceSuffixIsTheSameService(t *testing.T) {
 		t.Errorf("%d services loaded, want 3 (sshd, web, odd.service)", n)
 	}
 }
+
+// The edges of "NAME.service is the service NAME" that review found:
+// an instance of a native template asked for with the suffix was the
+// instance "22.service", a second service; a second suffix resolved
+// (nat.service.service started nat); and Description, which reads a
+// description without loading, did not follow the name.
+func TestDirLoaderServiceSuffixEdges(t *testing.T) {
+	root := t.TempDir()
+	lib := filepath.Join(root, "lib")
+	native := filepath.Join(root, "slinit.d")
+	writeUnit(t, lib, "sshd.service", "[Service]\nExecStart=/usr/sbin/sshd -D\n")
+	writeUnit(t, native, "nat", "type = process\ncommand = /bin/nat\n")
+	writeUnit(t, native, "tp", "type = process\ncommand = /bin/tp $1\n")
+	// A link named NAME.service is a description of that very name.
+	if err := os.Symlink("nat", filepath.Join(native, "lnk.service")); err != nil {
+		t.Fatal(err)
+	}
+
+	set := service.NewServiceSet(&testConsumerLogger{})
+	dl := NewDirLoader(set, []string{native})
+	dl.SetSystemdDirs([]string{lib})
+	set.SetLoader(dl)
+
+	a, err := dl.LoadService("tp@22.service")
+	if err != nil {
+		t.Fatalf("tp@22.service: %v", err)
+	}
+	b, err := dl.LoadService("tp@22")
+	if err != nil || a != b || a.Name() != "tp@22" {
+		t.Errorf("tp@22.service and tp@22: %q and %v (%v), want the one service tp@22", a.Name(), b, err)
+	}
+	for _, name := range []string{"nat.service.service", "sshd.service.service", "nat.SERVICE", "NAT.service"} {
+		if svc, err := dl.LoadService(name); err == nil {
+			t.Errorf("%s loaded as %q, want not found", name, svc.Name())
+		} else if !errors.Is(err, ErrServiceNotFound) {
+			t.Errorf("%s: %v, want not found", name, err)
+		}
+	}
+	if set.FindService("nat", false) != nil {
+		t.Error("a name that is no service loaded nat")
+	}
+	if lnk, err := dl.LoadService("lnk.service"); err != nil || lnk.Name() != "lnk.service" {
+		t.Errorf("lnk.service, a file of that name: %v, %v", lnk, err)
+	}
+
+	for name, want := range map[string]string{"nat.service": "/bin/nat", "sshd.service": "/usr/sbin/sshd", "tp@7.service": "/bin/tp"} {
+		desc, _, err := dl.Description(name)
+		if err != nil {
+			t.Errorf("Description(%s): %v", name, err)
+			continue
+		}
+		if len(desc.Command) == 0 || desc.Command[0] != want {
+			t.Errorf("Description(%s): command %q, want %s", name, desc.Command, want)
+		}
+	}
+	if _, _, err := dl.Description("nosuch.service"); err == nil || !errors.Is(err, ErrServiceNotFound) {
+		t.Errorf("Description(nosuch.service): %v, want not found", err)
+	}
+	if target, ok := dl.ServiceSuffixTarget("nat.service"); !ok || target != "nat" {
+		t.Errorf("ServiceSuffixTarget(nat.service) = %q, %v", target, ok)
+	}
+	if target, ok := dl.ServiceSuffixTarget("lnk.service"); ok {
+		t.Errorf("ServiceSuffixTarget(lnk.service) = %q, want none: it is a description", target)
+	}
+}
+
+// A mask is honoured under either name, loaded or not: `slinitctl mask
+// ua.service` wrote the link ua.service, which masked that name only,
+// and `start ua`, or a service waiting for ua, started the masked
+// service.
+func TestDirLoaderMaskByEitherName(t *testing.T) {
+	root := t.TempDir()
+	lib := filepath.Join(root, "lib")
+	native := filepath.Join(root, "slinit.d")
+	for _, u := range []string{"ua", "ub", "uc"} {
+		writeUnit(t, lib, u+".service", "[Service]\nExecStart=/bin/sleep 60\n")
+	}
+	writeUnit(t, native, "nat", "type = process\ncommand = /bin/nat\n")
+	writeUnit(t, native, "puller", "type = internal\nwaits-for: ua\n")
+	mask := func(name string) {
+		t.Helper()
+		if err := os.Symlink(os.DevNull, filepath.Join(native, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set := service.NewServiceSet(&testConsumerLogger{})
+	dl := NewDirLoader(set, []string{native})
+	dl.SetSystemdDirs([]string{lib})
+	set.SetLoader(dl)
+
+	// Loaded first, masked after, under the other name.
+	uc, err := dl.LoadService("uc.service")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dl.MaskedOnDisk("uc") || dl.MaskedOnDisk("uc.service") {
+		t.Error("uc masked before any mask")
+	}
+	mask("uc.service")
+	if !dl.MaskedOnDisk(uc.Name()) || !dl.MaskedOnDisk("uc.service") {
+		t.Errorf("uc, masked as uc.service: MaskedOnDisk(uc) = %v, (uc.service) = %v", dl.MaskedOnDisk("uc"), dl.MaskedOnDisk("uc.service"))
+	}
+
+	mask("ua.service") // the systemctl habit
+	mask("ub")
+	for _, name := range []string{"ua", "ua.service", "ub", "ub.service"} {
+		if svc, err := dl.LoadService(name); !errors.Is(err, ErrServiceMasked) {
+			t.Errorf("%s: loaded %v, %v; want masked", name, svc, err)
+		}
+		if !dl.MaskedOnDisk(name) {
+			t.Errorf("MaskedOnDisk(%s) = false", name)
+		}
+	}
+	// A soft dependency on the masked service is left out, not started.
+	if _, err := dl.LoadService("puller"); err != nil {
+		t.Fatalf("puller: %v", err)
+	}
+	if set.FindService("ua", false) != nil {
+		t.Error("puller's waits-for loaded ua, masked as ua.service")
+	}
+	// A real description is not masked by a neighbour's name.
+	if dl.MaskedOnDisk("nat") || dl.MaskedOnDisk("nat.service") {
+		t.Error("nat is masked by nothing")
+	}
+}
