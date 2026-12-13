@@ -94,8 +94,15 @@ func TestConsistentOrderFromBothEndsIsKept(t *testing.T) {
 
 // One unit with Wants= and Before= on the same unit (wickedd and
 // wickedd-nanny): it waits for nanny and orders nanny after itself. The
-// before: goes; the unit loads rather than being refused.
+// before: goes; the unit loads rather than being refused. The conversion
+// drops it, with its own warning, so that a converted file is what the
+// loaded unit is; the cycle breaker has nothing left to drop and warn
+// about a second time.
 func TestWantsAndBeforeOnOneUnitLoads(t *testing.T) {
+	var unitWarns []string
+	origWarn := OnSystemdUnitWarning
+	OnSystemdUnitWarning = func(svc, _, level, msg string) { unitWarns = append(unitWarns, svc+" "+level+" "+msg) }
+	t.Cleanup(func() { OnSystemdUnitWarning = origWarn })
 	root := t.TempDir()
 	units := filepath.Join(root, "units")
 	writeUnit(t, units, "a.service", "[Unit]\nWants=b.service\nBefore=b.service\n[Service]\nExecStart=/bin/sleep 60\n")
@@ -105,8 +112,17 @@ func TestWantsAndBeforeOnOneUnitLoads(t *testing.T) {
 	if err != nil {
 		t.Fatalf("refused: %v", err)
 	}
-	if findStartCycle(a) != nil || len(*warned) != 1 || !strings.Contains((*warned)[0], "a's `before: b`") {
-		t.Fatalf("cycle left %v, warnings %q", findStartCycle(a) != nil, *warned)
+	if findStartCycle(a) != nil || len(*warned) != 0 {
+		t.Fatalf("cycle left %v, cycle warnings %q", findStartCycle(a) != nil, *warned)
+	}
+	if len(unitWarns) != 1 || !strings.Contains(unitWarns[0], "a WARN Wants=b with Before=b") ||
+		!strings.Contains(unitWarns[0], "the before: is dropped and b STARTS FIRST") {
+		t.Fatalf("unit warnings %q, want the one about Wants=b with Before=b", unitWarns)
+	}
+	for _, d := range a.Record().Dependencies() {
+		if d.To.Name() == "b" && d.DepType == service.DepBefore {
+			t.Errorf("before: b kept: %v", a.Record().Dependencies())
+		}
 	}
 	b := ss.FindService("b", false)
 	ss.StartService(a)

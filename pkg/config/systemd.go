@@ -2052,6 +2052,7 @@ func (cfg *SystemdConfig) sandboxed() bool {
 // starts in the opposite order. Neither said why.
 func warnPulledInBefore(cfg *SystemdConfig) []SystemdWarning {
 	var warns []SystemdWarning
+	kept := cfg.before[:0:0]
 	for _, b := range cfg.before {
 		kind, key := "", ""
 		switch {
@@ -2060,14 +2061,17 @@ func warnPulledInBefore(cfg *SystemdConfig) []SystemdWarning {
 		case slices.Contains(cfg.waitsFor, b):
 			kind, key = "Wants=", "waits-for:"
 		default:
+			kept = append(kept, b)
 			continue
 		}
 		warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf(
-			"%s%s with Before=%s: systemd starts %s after this unit; slinit's %s starts it first, and with "+
-				"`before: %s` a service file is refused as a cyclic dependency, while a unit loaded directly "+
-				"drops the before: and starts %s first — keep one of the two lines, or start %s from elsewhere",
-			kind, b, b, b, key, b, b, b)})
+			"%s%s with Before=%s: systemd starts %s after this unit; slinit's %s starts it first, and a "+
+				"service with `before: %s` as well is refused as a cyclic dependency, so the before: is "+
+				"dropped and %s STARTS FIRST, not after — if the order matters, start %s from elsewhere "+
+				"and keep only `before: %s`",
+			kind, b, b, b, key, b, b, b, b)})
 	}
+	cfg.before = kept
 	return warns
 }
 

@@ -213,7 +213,16 @@ func TestSystemdRefuseManualMapping(t *testing.T) {
 // first; the conversion said nothing.
 func TestSystemdPulledInBeforeIsWarned(t *testing.T) {
 	warned := func(unit string) bool {
-		_, warns := convertWarns(t, unit+"[Service]\nExecStart=/bin/true\n")
+		d, warns := convertWarns(t, unit+"[Service]\nExecStart=/bin/true\n")
+		// The file is the one a directly loaded unit ends as: the
+		// before: the loader would refuse as cyclic is not written,
+		// the pull-in and every other before: are.
+		if slices.Contains(d.Before, "rules") == (len(d.WaitsFor)+len(d.DependsOn) > 0) {
+			t.Errorf("%q: before %q waits-for %q depends-on %q", unit, d.Before, d.WaitsFor, d.DependsOn)
+		}
+		if strings.Contains(unit, "other") && !slices.Contains(d.Before, "other") {
+			t.Errorf("%q: before: other lost: %q", unit, d.Before)
+		}
 		return slices.ContainsFunc(warns, func(w SystemdWarning) bool {
 			return w.Level == "WARN" && strings.Contains(w.Msg, "with Before=rules")
 		})
