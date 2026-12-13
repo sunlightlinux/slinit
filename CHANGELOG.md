@@ -814,7 +814,9 @@ in full under Security or Fixed):
   sync now runs in a child process (slinit run again with an internal
   argument, as systemd's shutdown forks for it), watched for progress
   like the shutdown's sync and killed when it stalls; where no child
-  can be started the sync runs in-process, bounded.
+  can be started, or it fails, there is no sync at all (logged as an
+  error) rather than one inside PID 1, which could hang the same
+  execve.
 - **slinit-seedrng could leave no seed for the next boot, or a short
   one marked creditable.** The new seed's directory entry was not
   synced, while the removal of the seed just used was: a power cut

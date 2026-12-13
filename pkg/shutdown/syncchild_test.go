@@ -116,38 +116,37 @@ func TestSyncInChildKillsAStalledChild(t *testing.T) {
 	}
 }
 
-func TestSyncInChild(t *testing.T) {
+// Where the child could not be had, or failed, SyncInChild synced on a
+// thread of this process instead - the very thing the child exists to
+// avoid: a sync that hangs there hangs the execve of the soft reboot
+// that follows (now, or after a failed boot) for ever. Without a child
+// there is no sync, and the log says so.
+func TestSyncInChildNeverSyncsInProcess(t *testing.T) {
 	origSync := syncFunc
 	t.Cleanup(func() { syncFunc = origSync })
 	var inProcess atomic.Int32
 	syncFunc = func() { inProcess.Add(1) }
-
-	// The child does it: nothing is synced in this process.
+	// The child does it.
 	standInChild(t, "ok")
 	if !SyncInChild(testLogger()) {
 		t.Error("a child that exited 0 reported as not finished")
 	}
-	if n := inProcess.Load(); n != 0 {
-		t.Errorf("synced in-process %d times beside a child that succeeded", n)
-	}
 
-	// A child that fails did not sync (an older slinit at the path that
-	// takes the argument for a mistake): sync here.
+	// A child that fails did not sync (an older slinit at the path
+	// that takes the argument for a mistake).
 	standInChild(t, "fail")
-	if !SyncInChild(testLogger()) {
-		t.Error("the in-process sync after a failed child reported as not finished")
-	}
-	if n := inProcess.Load(); n != 1 {
-		t.Errorf("synced in-process %d times after a failed child, want 1", n)
+	if SyncInChild(testLogger()) {
+		t.Error("a failed child reported as a finished sync")
 	}
 
 	// No child at all.
 	syncChildCmd = func() *exec.Cmd { return exec.Command(filepath.Join(t.TempDir(), "missing")) }
-	if !SyncInChild(testLogger()) {
-		t.Error("the in-process sync without a child reported as not finished")
+	if SyncInChild(testLogger()) {
+		t.Error("no child reported as a finished sync")
 	}
-	if n := inProcess.Load(); n != 2 {
-		t.Errorf("synced in-process %d times without a child, want 2 in all", n)
+
+	if n := inProcess.Load(); n != 0 {
+		t.Errorf("synced in-process %d times: a sync that hangs there hangs the exec after it", n)
 	}
 }
 

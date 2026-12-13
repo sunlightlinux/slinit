@@ -49,7 +49,7 @@ var syncChildCmd = func() *exec.Cmd {
 	// The running image, which knows the argument whatever a package
 	// update has since put at slinit's path; that path where /proc is
 	// not mounted. An image that does not know the argument exits
-	// non-zero, and the caller falls back.
+	// non-zero.
 	exe := "/proc/self/exe"
 	if _, err := os.Stat(exe); err != nil {
 		exe = os.Args[0]
@@ -62,14 +62,20 @@ var syncChildCmd = func() *exec.Cmd {
 // SyncInChild syncs in a child process and waits for it while the sync
 // makes progress, as syncBounded does for a sync on a thread; a child
 // that stalls is killed. Where no child can be had (no executable to
-// run, no process to spare) the sync runs on a thread, bounded the same
-// way. It reports whether the sync finished.
+// run, no process to spare), or it fails, there is no sync, and the log
+// says so: never one on a thread of this process, which is what both
+// callers must not have. The soft reboot goes on to execve; a failed
+// boot goes on living (the recovery service, the menu's "restart the
+// boot") and can be soft-rebooted later, and a thread left in sync(2)
+// would hang that execve. Nothing is lost that a sync would have saved
+// from the kernel: neither caller is followed by a reset, and the page
+// cache is written out as ever. It reports whether the sync finished.
 func SyncInChild(logger *logging.Logger) bool {
 	cmd := syncChildCmd()
 	process.PrepareAdhoc(cmd)
 	if err := cmd.Start(); err != nil {
-		logger.Debug("Syncing filesystems: no child process (%v), syncing in-process", err)
-		return syncBounded(logger)
+		logger.Error("Syncing filesystems: no child process to sync in (%v), continuing without a sync", err)
+		return false
 	}
 	pid := cmd.Process.Pid
 	done := make(chan struct{})
@@ -88,8 +94,8 @@ func SyncInChild(logger *logging.Logger) bool {
 		return false
 	}
 	if werr != nil {
-		logger.Debug("Syncing filesystems: the child failed (%v), syncing in-process", werr)
-		return syncBounded(logger)
+		logger.Error("Syncing filesystems: the sync child (PID %d) failed (%v), continuing without a sync", pid, werr)
+		return false
 	}
 	logger.Debug("Synced filesystems (child PID %d)", pid)
 	return true

@@ -63,7 +63,7 @@ func isolateFromHost() {
 	// Signals, sync, reboot, exec.
 	killFunc = func(int, syscall.Signal) error { return syscall.EPERM }
 	syncFunc = func() {}
-	// No sync child: SyncInChild then syncs in-process, with syncFunc.
+	// No sync child: SyncInChild then does not sync at all.
 	syncChildCmd = func() *exec.Cmd { return exec.Command(filepath.Join(tmp, "no-sync-child")) }
 	helperSync = func() {}
 	rebootFunc = func(int) error { return syscall.EPERM }
