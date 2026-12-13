@@ -1,6 +1,8 @@
 package config
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -169,5 +171,39 @@ func TestSystemdDependencyMapping(t *testing.T) {
 				t.Errorf("unexpected warning about %s:\n%s", tc.notWarnFor, all)
 			}
 		})
+	}
+}
+
+// RefuseManualStart= and RefuseManualStop= were skipped as
+// informational: the converted auditd could be stopped by hand.
+func TestSystemdRefuseManualMapping(t *testing.T) {
+	for _, tc := range []struct {
+		unit        string
+		start, stop bool
+	}{
+		{"[Unit]\nRefuseManualStart=yes\n", true, false},
+		{"[Unit]\nRefuseManualStop=true\n", false, true},
+		{"[Unit]\nRefuseManualStart=1\nRefuseManualStop=on\n", true, true},
+		{"[Unit]\nRefuseManualStart=yes\nRefuseManualStart=no\n", false, false},
+		{"[Unit]\nRefuseManualStop=no\n", false, false},
+	} {
+		p := filepath.Join(t.TempDir(), "x.service")
+		if err := os.WriteFile(p, []byte(tc.unit+"[Service]\nExecStart=/bin/true\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		desc, err := SystemdUnitToServiceDescription(p, "x")
+		if err != nil {
+			t.Fatalf("%q: %v", tc.unit, err)
+		}
+		if desc.RefuseManualStart != tc.start || desc.RefuseManualStop != tc.stop {
+			t.Errorf("%q: refuse-manual-start=%v refuse-manual-stop=%v, want %v %v",
+				tc.unit, desc.RefuseManualStart, desc.RefuseManualStop, tc.start, tc.stop)
+		}
+	}
+	_, warns := convertWarns(t, "[Unit]\nRefuseManualStop=yes\n[Service]\nExecStart=/bin/true\n")
+	if !slices.ContainsFunc(warns, func(w SystemdWarning) bool {
+		return w.Level == "NOTE" && strings.Contains(w.Msg, "--force stop")
+	}) {
+		t.Errorf("no note about slinitctl --force stop: %v", warns)
 	}
 }

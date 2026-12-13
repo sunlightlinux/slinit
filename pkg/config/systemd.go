@@ -867,7 +867,7 @@ func applyUnitKey(cfg *SystemdConfig, key, val string) []SystemdWarning {
 		// file for a human to read, but never reached the service, so
 		// `slinitctl status` showed nothing.
 		cfg.description = trimQuotes(val)
-	case "Documentation", "DefaultDependencies", "IgnoreOnIsolate", "RefuseManualStart", "RefuseManualStop":
+	case "Documentation", "DefaultDependencies", "IgnoreOnIsolate":
 		// Informational or systemd-internal; skip silently.
 	case "After", "Before":
 		// Ordering only, as in systemd: after: and before: apply when both

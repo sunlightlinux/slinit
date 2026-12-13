@@ -576,6 +576,14 @@ in full under Security or Fixed):
 
 ### Fixed
 
+- **A converted unit lost `RefuseManualStart=` and `RefuseManualStop=`.**
+  The systemd loader and `slinit-systemd-convert` skipped both as
+  informational, so `slinitctl stop auditd` stopped a service whose unit
+  refuses it. They now map to `refuse-manual-start` and
+  `refuse-manual-stop`, which mean the same: a start or stop asked for
+  by hand is refused, one that comes through a dependency is not.
+  `slinitctl --force stop` still stops such a service, and the
+  conversion says so.
 - **slinit-seedrng could leave no seed for the next boot, or a short
   one marked creditable.** The new seed's directory entry was not
   synced, while the removal of the seed just used was: a power cut
