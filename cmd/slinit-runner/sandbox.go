@@ -1341,7 +1341,8 @@ func remountByID(m mountPoint, flags uintptr) (reached bool, openErr, err error)
 //
 //   - by the table the path leads to another mount, one mounted later
 //     on it or on a directory above it (shadowed), and following the
-//     path as far as it goes does arrive on that mount;
+//     path as far as it goes does arrive on that mount, or ends with
+//     EACCES in a mount that one hangs below;
 //   - the path ends with EACCES in a directory of a mount it hangs
 //     below (in a user namespace /sys/kernel/debug is mode 0700 and
 //     owned by a root that is not ours, so /sys/kernel/debug/tracing
@@ -1377,12 +1378,15 @@ func proveUnreachable(entries []mountEntry, left []mountPoint) map[int]bool {
 			continue
 		}
 		var w *walkError
+		denied := errors.As(lastErr, &w) && errors.Is(w.err, unix.EACCES)
 		switch at := idx.atPath(m.point); {
 		case at != m.id:
-			if last == at {
+			// The path arrives on the mount in the way, or is refused
+			// on the way to that mount.
+			if last == at || (denied && idx.hangsBelow(at, last)) {
 				proven[m.id] = true
 			}
-		case errors.As(lastErr, &w) && errors.Is(w.err, unix.EACCES):
+		case denied:
 			if idx.hangsBelow(m.id, last) {
 				proven[m.id] = true
 			}

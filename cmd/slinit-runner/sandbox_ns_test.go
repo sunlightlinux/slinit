@@ -1399,3 +1399,35 @@ mount -t tmpfs m "$BASE/else/a/m"`, false) {
 		t.Error("with the covering mount changing its path the mount under it was left alone and the remount ended well")
 	}
 }
+
+// Going by the table, with a directory root cannot enter on the way
+// (in a user namespace, /run/docker of the host): the mounts below it
+// are out of reach, the one the path leads to and also the one under
+// a bind of a directory above, which the path does not even lead to.
+// Since every mount of the tree counts, that second one failed the
+// start: its path could not be followed as far as the mount in its
+// way (read-write-paths = /run with no-exec-paths = / on such a host).
+func TestCoveredMountBehindADirectoryRootCannotEnter(t *testing.T) {
+	if !inMountNS(t, `mount -t tmpfs tmpfs "$BASE"
+mkdir -p "$BASE/top/r/d/m"
+mount --bind "$BASE/top" "$BASE/top"
+mount -t tmpfs m "$BASE/top/r/d/m"
+mount --rbind "$BASE/top/r" "$BASE/top/r"`, false) {
+		return
+	}
+	byTable(t)
+	top := os.Getenv("BASE") + "/top"
+	walkOpenat = func(dirfd int, name string, flags int, mode uint32) (int, error) {
+		if name == "d" {
+			return -1, unix.EACCES
+		}
+		return unix.Openat(dirfd, name, flags, mode)
+	}
+	defer func() { walkOpenat = unix.Openat }()
+	if err := remountTreeRO(top, nil); err != nil {
+		t.Errorf("with the mounts behind a directory that cannot be entered: %v", err)
+	}
+	if mountFlags(t, top+"/r")&unix.ST_RDONLY == 0 {
+		t.Error("the bind in front of them was not remounted")
+	}
+}
