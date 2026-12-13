@@ -121,16 +121,6 @@ func main() {
 		return
 	}
 
-	// A slinit executed by its own previous image to finish a shutdown
-	// (pkg/shutdown/freshimage.go). Resume returns only when the state
-	// is unusable or this is not PID 1; the flag parser below then
-	// rejects the argument like any it does not know.
-	if len(os.Args) == 3 && os.Args[1] == shutdown.ResumeArg {
-		if err := shutdown.Resume(os.Args[2]); err != nil {
-			fmt.Fprintf(os.Stderr, "slinit: %s: %v\n", shutdown.ResumeArg, err)
-		}
-	}
-
 	// Claim the shutdown signals before anything else runs.
 	//
 	// The kernel only discards a signal sent to PID 1 when PID 1 has no
@@ -147,6 +137,17 @@ func main() {
 	// this channel and are acted on as soon as it turns.
 	earlySignals := eventloop.SetupEarlySignals()
 	holdFatalSignals(os.Getpid() == 1)
+
+	// A slinit executed by its own previous image to finish a shutdown
+	// (pkg/shutdown/freshimage.go). After the signals are claimed: this
+	// image is PID 1 for as long as the hook, the unmounts and the sync
+	// take, and a signal it has no handler for would end it. It comes
+	// back only when the state is unusable or this is not PID 1; the
+	// flag parser below then rejects the argument like any it does not
+	// know.
+	if len(os.Args) == 3 && os.Args[1] == shutdown.ResumeArg {
+		resumeShutdown(os.Args[2])
+	}
 
 	// Whether our output is a terminal, decided here because the
 	// catch-all logger later points fd 1 at a pipe: asking afterwards

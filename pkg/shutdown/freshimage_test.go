@@ -7,8 +7,11 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/sunlightlinux/slinit/pkg/logging"
 	"github.com/sunlightlinux/slinit/pkg/service"
@@ -155,5 +158,141 @@ func TestResumeRefusesWhatItCannotUse(t *testing.T) {
 		if err := Resume(bad); err == nil {
 			t.Errorf("Resume(%q) accepted", bad)
 		}
+	}
+}
+
+// resumeState is the argument a fresh image gets for a shutdown of type
+// st, and puts back what Resume sets from it.
+func resumeState(t *testing.T, st service.ShutdownType) string {
+	t.Helper()
+	origSync, origDelay, origWd, origWait, origArg := syncEnabled, rebootDelay, watchdogRebootEnabled, watchdogRebootTimeout, rebootArgument.Load()
+	t.Cleanup(func() {
+		syncEnabled, rebootDelay, watchdogRebootEnabled, watchdogRebootTimeout = origSync, origDelay, origWd, origWait
+		rebootArgument.Store(origArg)
+	})
+	b, err := json.Marshal(finalState{Type: st, ConsoleLevel: logging.LevelError})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// The fresh image knows of no shutdown but the one its state names: a
+// panic in it has to end in that one. Without the type noted again the
+// crash path of a power-off rebooted the machine.
+func TestCrashInTheFreshImageEndsInTheShutdownItResumed(t *testing.T) {
+	for _, c := range []struct {
+		st   service.ShutdownType
+		want int
+	}{
+		{service.ShutdownPoweroff, syscall.LINUX_REBOOT_CMD_POWER_OFF},
+		{service.ShutdownHalt, syscall.LINUX_REBOOT_CMD_HALT},
+		{service.ShutdownReboot, syscall.LINUX_REBOOT_CMD_RESTART},
+	} {
+		t.Run(c.st.String(), func(t *testing.T) {
+			f := fakeCrash(t) // claims PID 1, and forgets any shutdown noted
+			state := resumeState(t, c.st)
+			origHook := runHookFunc
+			t.Cleanup(func() { runHookFunc = origHook })
+			runHookFunc = func(service.ShutdownType, *logging.Logger) bool { panic("in the fresh image") }
+			go func() {
+				defer CrashRecovery(true, false)
+				_ = Resume(state)
+			}()
+			if cmd := f.finish(t); cmd != c.want {
+				t.Errorf("crash in a resumed %v ended in reboot command %#x, want %#x", c.st, cmd, c.want)
+			}
+		})
+	}
+}
+
+// The watchdog's descriptor loses close-on-exec for the exec only: when
+// the exec fails this image goes on to run the shutdown hook and the
+// system-shutdown scripts, which must not inherit the device.
+func TestFailedFreshImageExecPutsCloseOnExecBack(t *testing.T) {
+	freshImageHooks(t, 1, true)
+	wd, err := os.CreateTemp(t.TempDir(), "watchdog")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer wd.Close()
+	origHeld := heldWatchdog
+	t.Cleanup(func() { heldWatchdog = origHeld })
+	heldWatchdog = wd
+	cloexec := func() bool {
+		flags, err := unix.FcntlInt(wd.Fd(), unix.F_GETFD, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return flags&unix.FD_CLOEXEC != 0
+	}
+	if !cloexec() {
+		t.Fatal("the stand-in device is not close-on-exec to begin with")
+	}
+	var passed int
+	execFunc = func(_ string, argv []string, _ []string) error {
+		if cloexec() {
+			t.Error("the watchdog is close-on-exec at the exec: the fresh image would not get it")
+		}
+		var st finalState
+		if err := json.Unmarshal([]byte(argv[2]), &st); err != nil {
+			t.Error(err)
+		}
+		passed = st.WatchdogFD
+		return errors.New("exec refused")
+	}
+	l := logging.New(logging.LevelError)
+	l.SetOutput(io.Discard)
+	continueInFreshImage(service.ShutdownReboot, l)
+	if passed != int(wd.Fd()) {
+		t.Errorf("the state named descriptor %d, the watchdog is %d", passed, wd.Fd())
+	}
+	if !cloexec() {
+		t.Error("after the failed exec the watchdog is inherited by every process this image starts")
+	}
+}
+
+// A crash path under way owns the end of the machine. An exec beside it
+// ends its goroutines, the deadline with them, and waits for a thread of
+// it that is inside sync(2) for as long as that sync hangs.
+func TestNoFreshImageWhileTheCrashPathRuns(t *testing.T) {
+	freshImageHooks(t, 1, true)
+	resetCrashState()
+	t.Cleanup(resetCrashState)
+	crashLatch.Store(true)
+	freshImageFunc = func(finalState, *logging.Logger) error {
+		t.Error("a fresh image was executed beside a crash path")
+		return errors.New("not executed")
+	}
+	l := logging.New(logging.LevelError)
+	l.SetOutput(io.Discard)
+	continueInFreshImage(service.ShutdownReboot, l)
+}
+
+// The log file is let go of after the fresh image was tried and before
+// the hook. Before the exec it would put the catch-all logger's pipe on
+// the log file's descriptor, and the stop of that logger for the exec
+// would wait for the pipe's end for ever.
+func TestExecuteReleasesTheLogFileAfterTheFreshImage(t *testing.T) {
+	origPid, origStale, origFresh, origRelease := getpidFunc, staleImageFunc, freshImageFunc, releaseLogFile
+	t.Cleanup(func() {
+		getpidFunc, staleImageFunc, freshImageFunc, releaseLogFile = origPid, origStale, origFresh, origRelease
+	})
+	var order []string
+	runExecuteWithMocksHook(t, func() {
+		getpidFunc = func() int { return 1 }
+		staleImageFunc = func() bool { return true }
+		freshImageFunc = func(finalState, *logging.Logger) error {
+			order = append(order, "exec")
+			return errors.New("exec refused")
+		}
+		releaseLogFile = func() { order = append(order, "release") }
+		runHookFunc = func(service.ShutdownType, *logging.Logger) bool {
+			order = append(order, "hook")
+			return true
+		}
+	})
+	if got := strings.Join(order, ","); got != "exec,release,hook" {
+		t.Errorf("order = %s, want exec,release,hook", got)
 	}
 }

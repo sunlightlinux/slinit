@@ -38,7 +38,10 @@ import (
 const ResumeArg = "--resume-shutdown"
 
 // finalState is what the last part of the shutdown needs from the image
-// that started it.
+// that started it. Everything else that part reads is the package's
+// default in a fresh image, or is found again there (the container
+// check, the kernel command line); what it must not lose is in here.
+// Type is also what a crash of the fresh image ends in.
 type finalState struct {
 	Type           service.ShutdownType `json:"type"`
 	Sync           bool                 `json:"sync"`
@@ -126,6 +129,10 @@ func execFreshImage(st finalState, logger *logging.Logger) error {
 		wfd := int(heldWatchdog.Fd())
 		if _, err := unix.FcntlInt(uintptr(wfd), unix.F_SETFD, 0); err == nil {
 			st.WatchdogFD = wfd
+			// For the exec only. When it fails, this image runs the
+			// shutdown hook and the system-shutdown scripts next,
+			// and they are not to inherit the device.
+			defer unix.CloseOnExec(wfd)
 		}
 	}
 	arg, err := json.Marshal(st)
@@ -156,6 +163,9 @@ func Resume(state string) error {
 		return fmt.Errorf("shutdown state: type %d, level %d", st.Type, st.ConsoleLevel)
 	}
 	holdShutdownSignals()
+	// A crash from here on ends in this shutdown (see NoteShutdown):
+	// what the first image noted went with it.
+	NoteShutdown(st.Type)
 	syncEnabled = st.Sync
 	rebootDelay = st.RebootDelay
 	watchdogRebootEnabled = st.WatchdogReboot
@@ -179,6 +189,12 @@ func Resume(state string) error {
 // no need, or when the exec failed.
 func continueInFreshImage(shutdownType service.ShutdownType, logger *logging.Logger) {
 	if getpidFunc() != 1 || !staleImageFunc() {
+		return
+	}
+	// Not beside a crash path, which is on its own way to the reboot
+	// call: the exec would end its deadline and wait for its sync, for
+	// good if that sync hangs.
+	if crashLatch.Load() {
 		return
 	}
 	st := finalState{

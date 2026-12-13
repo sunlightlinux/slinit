@@ -357,6 +357,16 @@ in full under Security or Fixed):
   the line is new in the log and in `slinit-systemd-convert`'s output
   (exit status unchanged). A converted file no longer has the `before:`
   that made the loader refuse it.
+- **The warning for a file system left writable at shutdown** (since
+  4.17.3) **covers a separate `/usr` and a remount that timed out.** The
+  final remount is `Remounting PATH read-only failed: ERROR (the
+  filesystem is left writable)` for `/usr` as for `/`; a busy file
+  system that refused the remount and was then detached reads `PATH is
+  in use and could not be remounted read-only (ERROR); detached
+  read-write`, and `Could not unmount PATH, and remounting it read-only
+  failed` is kept for one that could not be detached either. Compat: a
+  script that matched `(the root filesystem is left writable)` needs
+  the new text.
 
 ### Security
 
@@ -1353,6 +1363,20 @@ in full under Security or Fixed):
   descriptor itself (`fchownat` and `fchmodat2` with `AT_EMPTY_PATH`,
   or `fchmod`), as systemd-tmpfiles does, falling back to /proc only
   where `fchmodat2` is missing (before Linux 6.6) or filtered.
+- **A panic or a stray signal in the last part of a shutdown ended PID 1
+  when that part ran from a fresh image** (since 4.17.4, after slinit or
+  a library it maps was replaced on disk). The copy slinit executes to
+  finish such a shutdown left `main` before the crash path was
+  installed and before the signals were claimed, and knew nothing of
+  the shutdown under way: a panic in the hook's handling, the unmount
+  pass or the sync, or a `kill -QUIT 1` from a shutdown hook, was the
+  exit of PID 1, which is a kernel panic. The fresh image
+  now claims the same signals as the image that boots, takes the same
+  crash path, and a crash in it ends in the shutdown it was finishing:
+  a power-off powers off, a halt halts. When the exec of the copy
+  fails, the hardware watchdog's descriptor is close-on-exec again
+  before the hook and the `system-shutdown` scripts start, and no copy
+  is executed beside a crash path already on its way to the reboot.
 
 ## [4.17.4] — 2026-12-13
 

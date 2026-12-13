@@ -471,6 +471,8 @@ func Execute(shutdownType service.ShutdownType, logger *logging.Logger) {
 // the image that ran the first part but what finalState carries, so a
 // fresh image can run it. It does not return.
 func finishShutdown(shutdownType service.ShutdownType, logger *logging.Logger) {
+	crashguard.TestPoint("shutdown-finish")
+
 	// Run shutdown hook; if it exits 0, it handled umount/swapoff itself
 	hookHandledCleanup := runHookFunc(shutdownType, logger)
 
