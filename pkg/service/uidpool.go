@@ -298,7 +298,11 @@ func (p *UIDPool) Reserve(uid uint32, dirs []process.ServiceDir) {
 }
 
 // ReservedFor returns the UID reserved for owner, if any, and the
-// directories it was given.
+// directories it was given: those that could not be closed and those,
+// closed, of a UID held for its cgroup. The owner's next start gets
+// them all back with the UID (Allocate forgets them), so that a start
+// that fails before it reaches its directories, and the stop that
+// follows, still know them.
 func (p *UIDPool) ReservedFor(owner string) (uint32, []process.ServiceDir, bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -306,7 +310,8 @@ func (p *UIDPool) ReservedFor(owner string) (uint32, []process.ServiceDir, bool)
 	if !ok || !p.reserved[uid] || p.inUse[uid] != owner {
 		return 0, nil, false
 	}
-	return uid, append([]process.ServiceDir(nil), p.reservedDirs[uid]...), true
+	dirs := append([]process.ServiceDir(nil), p.reservedDirs[uid]...)
+	return uid, append(dirs, p.drainDirs[uid]...), true
 }
 
 // HeldDirs lists the directories of every UID the pool keeps for a
