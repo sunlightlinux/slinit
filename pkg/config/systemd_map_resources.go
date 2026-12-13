@@ -272,10 +272,44 @@ func cgroupNote(cfg *SystemdConfig, st *sdResState) []SystemdWarning {
 // the same system.slice). It used to only warn, and the values went to
 // the shared cgroup or nowhere.
 func cgroupSlice(cfg *SystemdConfig) []SystemdWarning {
-	// Delegate= too: slinit delegates the service's own cgroup, and
-	// without slice= or cgroup= there is none, so `delegate = yes` alone
-	// delegated nothing (the loader says so): docker and containerd
-	// converted to services that got no cgroup to manage.
+	if cfg.res == nil || !cfg.res.cgroupNoted {
+		return nil
+	}
+	for _, kv := range cfg.mapped {
+		if kv.key == "slice" || kv.key == "cgroup" {
+			return nil
+		}
+	}
+	slice := defaultSlice(cfg)
+	cfg.setMapped("slice", slice)
+	cfg.res.sliceImplied = true
+	return []SystemdWarning{{"NOTE", impliedSliceNote(slice)}}
+}
+
+// defaultSlice is the slice systemd puts a unit with no Slice= in.
+func defaultSlice(cfg *SystemdConfig) string {
+	if cfg.scope.IsUser() {
+		return "app.slice"
+	}
+	return "system.slice"
+}
+
+// delegateSlice gives a unit that delegates (Delegate=yes or a list of
+// controllers) and has no cgroup of its own the slice systemd puts it
+// in, for a unit loaded directly only. slinit delegates the service's
+// own cgroup, and without slice= or cgroup= there is none, so
+// `delegate = yes` alone delegated nothing (the loader says so): docker
+// and containerd got no cgroup to manage.
+//
+// Loaded directly, the slice is best-effort (sliceImplied): where the
+// cgroup cannot be made the service starts without it, as it did. A
+// service file has no way to say best-effort, and there a slice that
+// cannot be made fails a delegating service's start (a container
+// without a writable cgroup tree), so the converted file keeps
+// `delegate` alone and the note says what to add. It runs after the
+// other finishers: a slice a device, IP or bind filter needs is theirs,
+// and stays fatal.
+func delegateSlice(cfg *SystemdConfig) []SystemdWarning {
 	delegated := false
 	for _, kv := range cfg.mapped {
 		switch kv.key {
@@ -288,21 +322,19 @@ func cgroupSlice(cfg *SystemdConfig) []SystemdWarning {
 			delegated = err != nil || on
 		}
 	}
-	noted := cfg.res != nil && cfg.res.cgroupNoted
-	if !noted && !delegated {
+	if !delegated {
 		return nil
 	}
-	slice := "system.slice"
-	if cfg.scope.IsUser() {
-		slice = "app.slice"
-	}
-	cfg.setMapped("slice", slice)
+	cfg.delegateSlice = defaultSlice(cfg)
 	resState(cfg).sliceImplied = true
-	if !noted {
-		return []SystemdWarning{{"NOTE", "slice = " + slice + ": Delegate= delegates the cgroup of the service's own, " +
-			"which systemd gives every service under " + slice + "; slinit delegates nothing without slice= or cgroup="}}
-	}
-	return []SystemdWarning{{"NOTE", impliedSliceNote(slice)}}
+	return []SystemdWarning{{"NOTE", delegateSliceNote(cfg.delegateSlice)}}
+}
+
+func delegateSliceNote(slice string) string {
+	return "Delegate=: slinit delegates the cgroup of the service's own, which a service has only with slice= or " +
+		"cgroup=. Loaded directly, the unit gets slice = " + slice + " (where systemd puts it) when that cgroup can be " +
+		"made; a converted file keeps `delegate` alone, which delegates nothing: add `slice = " + slice +
+		"` where the cgroup tree is writable (a slice that cannot be made fails the start)"
 }
 
 func impliedSliceNote(slice string) string {
@@ -330,8 +362,13 @@ func dropImpliedSlice(cfg *SystemdConfig, warns []SystemdWarning) []SystemdWarni
 	}
 	cfg.mapped = kept
 	cfg.res.sliceImplied = false
+	delegate := cfg.delegateSlice
+	cfg.delegateSlice = ""
 	out := warns[:0]
 	for _, w := range warns {
+		if delegate != "" && w.Msg == delegateSliceNote(delegate) {
+			continue // about a unit; a property makes none
+		}
 		if w.Level == "NOTE" && w.Msg == impliedSliceNote(slice) {
 			w = SystemdWarning{"WARN", "cgroup resource settings apply to a cgroup of the service's own only " +
 				"with slice= or cgroup= (systemd gives every service one); otherwise slinit writes them to the " +

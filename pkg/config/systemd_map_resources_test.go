@@ -435,41 +435,70 @@ func TestSystemdResourceLoaderValidation(t *testing.T) {
 
 // Delegate=yes delegates the service's own cgroup, which every systemd
 // service has; slinit delegates nothing without slice= or cgroup=, and
-// the converted docker.service got `delegate = yes` alone.
+// docker.service got `delegate = yes` alone. Loaded directly the unit
+// gets systemd's slice, best-effort; a converted file cannot say
+// best-effort, and a slice that cannot be made fails a delegating
+// service's start, so the file keeps `delegate` alone and a note says
+// what to add.
 func TestSystemdDelegateGetsACgroup(t *testing.T) {
-	for _, tc := range []struct {
-		lines string
-		slice string
-	}{
-		{"Delegate=yes\n", "system.slice"},
-		{"Delegate=cpu memory\n", "system.slice"},
-		{"Delegate=yes\nSlice=machine.slice\n", "machine.slice"},
-		{"Delegate=no\n", ""},
-		{"Delegate=yes\nDelegate=no\n", ""},
-	} {
+	load := func(lines string) *ServiceDescription {
+		t.Helper()
 		p := filepath.Join(t.TempDir(), "x.service")
-		if err := os.WriteFile(p, []byte("[Service]\nExecStart=/bin/true\n"+tc.lines), 0o644); err != nil {
+		if err := os.WriteFile(p, []byte("[Service]\nExecStart=/bin/true\n"+lines), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		desc, err := SystemdUnitToServiceDescription(p, "x")
 		if err != nil {
-			t.Fatalf("%q: %v", tc.lines, err)
+			t.Fatalf("%q: %v", lines, err)
 		}
-		if desc.Slice != tc.slice {
-			t.Errorf("%q: slice = %q, want %q", tc.lines, desc.Slice, tc.slice)
+		return desc
+	}
+	for _, tc := range []struct {
+		lines             string
+		slice, fileSlice  string
+		bestEffort, noted bool
+	}{
+		{"Delegate=yes\n", "system.slice", "", true, true},
+		{"Delegate=cpu memory\n", "system.slice", "", true, true},
+		{"Delegate=yes\nSlice=machine.slice\n", "machine.slice", "machine.slice", false, false},
+		{"Delegate=no\n", "", "", false, false},
+		{"Delegate=yes\nDelegate=no\n", "", "", false, false},
+		// Resource settings imply the slice in a file too, as since 4.15.0.
+		{"Delegate=yes\nMemoryMax=1G\n", "system.slice", "system.slice", true, false},
+		// A filter's slice is the filter's: it must not be skipped
+		// (systemd-udevd: Delegate=pids with IPAddressDeny=any).
+		{"Delegate=pids\nIPAddressDeny=any\n", "system.slice", "system.slice", false, false},
+		{"IPAddressDeny=any\nDelegate=pids\n", "system.slice", "system.slice", false, false},
+		{"Delegate=yes\nDeviceAllow=/dev/null r\n", "system.slice", "system.slice", false, false},
+	} {
+		desc := load(tc.lines)
+		if desc.Slice != tc.slice || desc.sliceImplied != tc.bestEffort {
+			t.Errorf("%q loaded: slice = %q best-effort = %v, want %q %v", tc.lines, desc.Slice, desc.sliceImplied, tc.slice, tc.bestEffort)
 		}
-		if tc.slice == "system.slice" && !desc.sliceImplied {
-			t.Errorf("%q: the implied slice is not marked best-effort", tc.lines)
+		file, warns := convertWarns(t, "[Service]\nExecStart=/bin/true\n"+tc.lines)
+		if file.Slice != tc.fileSlice {
+			t.Errorf("%q converted: slice = %q, want %q", tc.lines, file.Slice, tc.fileSlice)
+		}
+		noted := slices.ContainsFunc(warns, func(w SystemdWarning) bool {
+			return strings.Contains(w.Msg, "add `slice = system.slice` where the cgroup tree is writable")
+		})
+		if noted != tc.noted {
+			t.Errorf("%q: advice to add the slice printed = %v, want %v: %v", tc.lines, noted, tc.noted, warns)
 		}
 	}
-	// A property mapped on its own makes no unit and no slice.
-	lines, _, err := SystemdProperties([]string{"Delegate=yes"})
+	// A property mapped on its own makes no unit, no slice and no advice.
+	lines, warns, err := SystemdProperties([]string{"Delegate=yes"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, l := range lines {
 		if strings.HasPrefix(l, "slice") {
 			t.Errorf("SystemdProperties(Delegate=yes) emits %q", l)
+		}
+	}
+	for _, w := range warns {
+		if strings.Contains(w.Msg, "Loaded directly") {
+			t.Errorf("SystemdProperties(Delegate=yes) notes %q", w.Msg)
 		}
 	}
 }

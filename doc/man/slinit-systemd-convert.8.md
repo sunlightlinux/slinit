@@ -406,7 +406,19 @@ daemon's shared **\--cgroup-path**, or nowhere). Loaded directly, such
 a unit's **Delegate=** on that added cgroup is best-effort: where the
 cgroup file system is read-only it is warned about and the service
 starts without it; in the converter's output the **slice** is written
-into the file, and is then the service's own, as any **slice** is. The **ManagedOOM\***
+into the file, and is then the service's own, as any **slice** is.
+
+A unit with **Delegate=** (*yes* or a list of controllers) and neither
+**Slice=** nor a resource setting has, in slinit, no cgroup to delegate:
+**delegate** acts on the service's own cgroup, which it has only with
+**slice** or **cgroup**. Loaded directly, such a unit gets the same
+**slice** = *system.slice*, best-effort in the same way. The converter's
+output keeps **delegate** alone, with a note: a service file cannot say
+best-effort, and a **slice** that cannot be made fails a delegating
+service's start, which it would in a container whose cgroup tree is not
+writable; add **slice = system.slice** to the file where it is. A
+**slice** brought by a device, IP or socket-bind filter is that
+filter's, never best-effort, with or without **Delegate=**. The **ManagedOOM\***
 keys of systemd-oomd become slinit's **managed-oom-\*** (since 4.14.0),
 which PID 1 acts on itself; a *kill* in a unit without **Slice=** (or
 the resource settings that bring one) is

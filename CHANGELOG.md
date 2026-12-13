@@ -596,14 +596,18 @@ in full under Security or Fixed):
   loader now reads `NAME.service` as another name of the service
   `NAME`, as systemd takes both for one unit; a native description
   whose file is really called `NAME.service` keeps its name.
-- **A converted unit with `Delegate=yes` delegated nothing.** slinit
+- **A systemd unit with `Delegate=yes` delegated nothing.** slinit
   delegates the cgroup of the service's own, and a service has one only
-  with `slice =` or `cgroup =`; the converter wrote `delegate = yes`
-  alone, so docker and containerd got no cgroup to manage (the loader
-  said "delegate = yes needs cgroup = or slice =" on stderr). Such a
-  unit now gets the slice systemd puts it in, `system.slice` (or
-  `app.slice` for a user unit), as a unit with resource settings
-  already did. `slinitctl set-property` and `run -p` are unchanged.
+  with `slice =` or `cgroup =`; the unit became `delegate = yes` alone,
+  so docker and containerd got no cgroup to manage (the loader said
+  "delegate = yes needs cgroup = or slice =" on stderr). A unit loaded
+  directly now gets the slice systemd puts it in, `system.slice` (or
+  `app.slice` for a user unit), best-effort as for a unit with resource
+  settings: where the cgroup cannot be made, the service starts without
+  it as before. `slinit-systemd-convert` writes the same file as before
+  and notes the `slice = system.slice` line to add: a file cannot say
+  best-effort, and there a slice that cannot be made fails the start.
+  `slinitctl set-property` and `run -p` are unchanged.
 - **A converted `Type=oneshot` or `Type=forking` unit never ran its
   `ExecStartPre=` and `ExecStartPost=`.** They were written as
   `pre-start-command` and `post-start-command`, which slinit runs for

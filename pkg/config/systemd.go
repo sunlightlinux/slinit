@@ -185,6 +185,10 @@ type SystemdConfig struct {
 	// res holds the systemd state of the resource-control directives that
 	// share slinit settings (systemd_map_resources.go).
 	res *sdResState
+	// delegateSlice is the slice a delegating unit with no cgroup of
+	// its own gets when it is loaded directly, "" otherwise; it is not
+	// written to a converted file (delegateSlice, the function).
+	delegateSlice string
 	// filterSlice is the slice finishDeviceFilter added for a device,
 	// IP or bind filter, "" when it added none. It is not marked as the
 	// slice for resource settings is (res.sliceImplied, a delegation
@@ -674,6 +678,7 @@ func finishSystemdUnit(cfg *SystemdConfig) []SystemdWarning {
 	for _, f := range sdFinishers {
 		warns = append(warns, f(cfg)...)
 	}
+	warns = append(warns, delegateSlice(cfg)...)
 	warns = append(warns, finishUserScope(cfg)...)
 	if d, ok := strings.CutPrefix(cfg.workingDir, "-"); ok && filepath.IsAbs(d) {
 		// "-": a missing directory is no error in systemd; slinit's
@@ -2956,6 +2961,16 @@ func systemdRlimit(val string, size bool) string {
 // --- Emitter ---
 
 func EmitSlinitFile(w io.Writer, c *SystemdConfig) {
+	emitSlinitFile(w, c, false)
+}
+
+// emitSlinitFile is EmitSlinitFile; loaded says the text is for a unit
+// loaded directly, which gets the best-effort slice of a delegating
+// unit (delegateSlice) that a file is not given.
+func emitSlinitFile(w io.Writer, c *SystemdConfig, loaded bool) {
+	if loaded && c.delegateSlice != "" {
+		defer fmt.Fprintf(w, "slice = %s\n", c.delegateSlice)
+	}
 	for _, cm := range c.comments {
 		fmt.Fprintf(w, "# %s\n", cm)
 	}
@@ -3235,7 +3250,7 @@ func systemdToDescription(cfg *SystemdConfig, warns []SystemdWarning, err error,
 	}
 
 	var buf bytes.Buffer
-	EmitSlinitFile(&buf, cfg)
+	emitSlinitFile(&buf, cfg, true)
 
 	desc, err := Parse(bytes.NewReader(buf.Bytes()), name, unitPath)
 	if err == nil && cfg.res != nil && cfg.res.sliceImplied {
