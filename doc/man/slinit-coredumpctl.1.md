@@ -76,9 +76,13 @@ Options may come before or after the command and the matches.
 :   Show only the most recent crash.
 
 **-S**, **--since** *TIME*
-:   Only crashes at or after *TIME*: *now*, *today*, *yesterday*, a
-    systemd time span after a minus (*-1h*, *-2d 3h*), *YYYY-MM-DD*
-    with an optional *HH:MM* or *HH:MM:SS*, or RFC 3339.
+:   Only crashes at or after *TIME*, in the forms of **systemd.time**(7)
+    that **slinit-journalctl**(8) **--since** takes (see its TIME
+    FORMATS): *now*, *today*, *yesterday*, *tomorrow*, *-1h*,
+    *"1 hour ago"*, *@EPOCH*, *YYYY-MM-DD* with an optional *HH:MM* or
+    *HH:MM:SS*, *HH:MM* for today, a weekday before and a zone after,
+    or RFC 3339 (all but the first three, *-SPAN*, the dates and RFC
+    3339 since 4.18.0).
 
 **-U**, **--until** *TIME*
 :   Only crashes at or before *TIME*, in the forms **--since** takes

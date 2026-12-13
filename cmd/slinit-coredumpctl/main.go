@@ -32,8 +32,8 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/sunlightlinux/slinit/pkg/config"
 	"github.com/sunlightlinux/slinit/pkg/coredump"
+	"github.com/sunlightlinux/slinit/pkg/sdtime"
 )
 
 var version = "dev"
@@ -132,15 +132,16 @@ func parseArgs(args []string) (options, []string, error) {
 		pos = append(pos, fs.Arg(0))
 		args = fs.Args()[1:]
 	}
+	start := now() // --since and --until are relative to one instant
 	if since != "" {
-		t, err := parseSince(since, now())
+		t, err := parseSince(since, start)
 		if err != nil {
-			return o, nil, err
+			return o, nil, fmt.Errorf("--since: %w", err)
 		}
 		o.since = t
 	}
 	if until != "" {
-		t, err := parseSince(until, now())
+		t, err := parseSince(until, start)
 		if err != nil {
 			return o, nil, fmt.Errorf("--until: %w", err)
 		}
@@ -659,28 +660,9 @@ func debug(r *coredump.Record, o options, stderr io.Writer) (int, error) {
 	return 0, nil
 }
 
-// parseSince reads --since: "now", "today", "yesterday", "-SPAN" with a
-// systemd time span ("-1h", "-2d 3h"), or a date with an optional time.
+// parseSince reads a --since or --until timestamp as journalctl reads
+// it: the forms of systemd.time(7) that systemd's parse_timestamp()
+// takes (see pkg/sdtime).
 func parseSince(s string, now time.Time) (time.Time, error) {
-	switch s {
-	case "now":
-		return now, nil
-	case "today", "yesterday":
-		d := now
-		if s == "yesterday" {
-			d = d.AddDate(0, 0, -1)
-		}
-		return time.Date(d.Year(), d.Month(), d.Day(), 0, 0, 0, 0, d.Location()), nil
-	}
-	if span, ok := strings.CutPrefix(s, "-"); ok {
-		if d, ok := config.SystemdTimespan(span); ok {
-			return now.Add(-d), nil
-		}
-	}
-	for _, layout := range []string{time.RFC3339, "2006-01-02 15:04:05", "2006-01-02 15:04", "2006-01-02"} {
-		if t, err := time.ParseInLocation(layout, s, now.Location()); err == nil {
-			return t, nil
-		}
-	}
-	return time.Time{}, fmt.Errorf("--since: cannot parse %q", s)
+	return sdtime.Parse(s, now)
 }

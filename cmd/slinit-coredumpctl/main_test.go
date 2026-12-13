@@ -105,6 +105,24 @@ func TestParseSince(t *testing.T) {
 	if _, err := parseSince("last tuesday", n); err == nil {
 		t.Error("garbage accepted")
 	}
+	// The forms journalctl takes (pkg/sdtime): they were refused.
+	for in, want := range map[string]time.Time{
+		"1 hour ago":       n.Add(-time.Hour),
+		"-1h30min":         n.Add(-90 * time.Minute),
+		"@1700000000":      time.Unix(1700000000, 0),
+		"10:15":            base.Add(15 * time.Minute),
+		"2026-11-29T10:15": base.Add(15 * time.Minute),
+	} {
+		got, err := parseSince(in, n)
+		if err != nil || !got.Equal(want) {
+			t.Errorf("parseSince(%q) = %v, %v; want %v", in, got, err, want)
+		}
+	}
+	for _, in := range []string{"Mon 2026-11-29", "-1H", "2300-01-01"} {
+		if _, err := parseSince(in, n); err == nil {
+			t.Errorf("parseSince(%q) accepted", in)
+		}
+	}
 }
 
 func TestFilterAndMatch(t *testing.T) {

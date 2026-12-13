@@ -26,6 +26,11 @@ verified with `git tag -v`.
 
 ### Added
 
+- **`slinit-coredumpctl --since "1 hour ago"`.** `--since` and
+  `--until` read their time with slinit-journalctl's parser, so they
+  take the same systemd.time(7) forms (`SPAN ago`, `@EPOCH`, `HH:MM`, a
+  weekday, a zone); `--since` and `--until` relative to now measure from
+  the same instant.
 - **`slinit-journalctl --since "1 hour ago"`.** `--since` and `--until`
   take the timestamps of systemd.time(7) that scripts use: `SPAN ago`,
   `-SPAN` and `+SPAN` with any of its units and several of them
