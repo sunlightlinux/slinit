@@ -450,13 +450,6 @@ in full under Security or Fixed):
   fire (systemd marks such a unit failed). Only `$SERVICE_RESULT` is
   `timeout` for its `finish-command`. The page now says so; the code is
   unchanged, and a test holds the two together.
-- **`start-on-boot-sec` never fired again for a name that was unloaded
-  and loaded again.** That it had fired was remembered across a reload,
-  as meant, but also across `slinitctl unload`, and for good: the
-  service loaded again later did not get the start a service loaded
-  late gets ("at once if that is already past when the service
-  loads"), and PID 1 kept one entry for every such name ever unloaded.
-  An unload now forgets it, as it does for `start-on-active-sec`.
 - **An on-demand service's process that ignored the start-timeout or
   watchdog signal stayed for good.** With `socket-activation =
   on-demand` the service stays up and only the process is ended; it was

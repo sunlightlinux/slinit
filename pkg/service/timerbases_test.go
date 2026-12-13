@@ -242,37 +242,54 @@ func TestOnServiceRemovedFiresOnUnload(t *testing.T) {
 	}
 }
 
-// start-on-boot-sec is the same: "at once if that is already past when
-// the service loads, and not again on a reload". Forget left bootDone
-// behind, so a name unloaded and loaded again never had its boot timer
-// again (as systemd's timer unit, stopped and started late, elapses at
-// once), and the entry stayed for every name ever unloaded.
-func TestMonoBootSecCountsAgainAfterAnUnload(t *testing.T) {
+// A start-on-boot-sec that has fired stays fired for the name, across an
+// unload too: a service the operator stopped must not start because its
+// name was loaded again. That is what `slinitctl unload` followed by
+// `status` does, what a service file moved away and back under
+// --watch-services-dir does, what loading another service that names it
+// (waits-for) does, and mask/unmask: each ends in an unload and a later
+// load, wired to the starter as cmd/slinit wires it. Forgetting the
+// fire at the unload (to drop the one map entry a name leaves) started
+// the stopped service at every such load.
+func TestUnloadDoesNotRearmStartOnBootSec(t *testing.T) {
 	set, logger := newTestSet()
-	s, runs := monoJob(t, set, "boot-unload")
-	s.Record().SetStartOnMonotonic(time.Millisecond, 0)
 	m := NewMonoStarter(set, logger)
 	defer m.Close()
-	defer set.StopService(s)
+	set.OnServiceUnloaded = func(svc Service) { m.Remove(svc.Name()) }
+	set.OnServiceRemoved = func(svc Service) { m.Forget(svc.Name()) }
+	settle := func() {
+		done := make(chan struct{})
+		m.do(func() { close(done) })
+		<-done
+	}
+
+	s, runs := monoJob(t, set, "late")
+	s.Record().SetStartOnMonotonic(time.Millisecond, 0)
 	m.Add(s)
 	waitRuns(t, runs, 1, 3*time.Second)
-	set.StopService(s)
-	waitState(t, s, StateStopped, 3*time.Second)
-	m.Remove("boot-unload") // a reload
-	m.Add(s)
-	time.Sleep(500 * time.Millisecond)
-	if n := runs(); n != 1 {
-		t.Fatalf("ran %d times across a reload, want once", n)
+	if got := waitState(t, s, StateStarted, 3*time.Second); got != StateStarted {
+		t.Fatalf("state %v after the boot timer, want STARTED", got)
 	}
-	m.Remove("boot-unload") // an unload ...
-	m.Forget("boot-unload")
-	left := make(chan int)
-	m.do(func() { left <- len(m.bootDone) })
-	if n := <-left; n != 0 {
-		t.Errorf("%d names left in bootDone after the unload", n)
+	for round := 1; round <= 3; round++ {
+		set.StopService(s)
+		if got := waitState(t, s, StateStopped, 3*time.Second); got != StateStopped {
+			t.Fatalf("round %d: state %v after the stop", round, got)
+		}
+		set.UnloadService(s)
+		if set.FindService("late", false) != nil {
+			t.Fatalf("round %d: still loaded after the unload", round)
+		}
+		settle()
+		// The name is loaded again: a new record, as the loader makes.
+		s, runs = monoJob(t, set, "late")
+		s.Record().SetStartOnMonotonic(time.Millisecond, 0)
+		m.Add(s)
+		settle()
+		time.Sleep(300 * time.Millisecond)
+		if n, st := runs(), s.State(); n != 0 || st != StateStopped {
+			t.Fatalf("round %d: the stopped service ran %d times and is %v after its name was loaded again", round, n, st)
+		}
 	}
-	m.Add(s) // ... and a later load of the name
-	waitRuns(t, runs, 2, 3*time.Second)
 }
 
 // The starter notes on the record when the timer it armed elapses and
