@@ -222,3 +222,48 @@ func TestExecuteWaitsForASlowSyncAfterUnmounting(t *testing.T) {
 		t.Fatal("Execute never reached the reboot syscall")
 	}
 }
+
+// The log file is let go of before the shutdown hook, whose own
+// `umount -a -r` needs it closed as much as the built-in pass does.
+func TestExecuteReleasesTheLogFileBeforeTheHook(t *testing.T) {
+	origGetpid, origKill, origSync, origReboot := getpidFunc, killFunc, syncFunc, rebootFunc
+	origHook, origLogout, origLogShut, origGrace := runHookFunc, logoutAllUsersFunc, logShutdownFunc, killGracePeriod
+	origRelease := releaseLogFile
+	t.Cleanup(func() {
+		getpidFunc, killFunc, syncFunc, rebootFunc = origGetpid, origKill, origSync, origReboot
+		runHookFunc, logoutAllUsersFunc, logShutdownFunc, killGracePeriod = origHook, origLogout, origLogShut, origGrace
+		releaseLogFile = origRelease
+	})
+	getpidFunc = func() int { return 1 }
+	killFunc = func(int, syscall.Signal) error { return syscall.ESRCH }
+	logoutAllUsersFunc = func() int { return 0 }
+	logShutdownFunc = func() bool { return true }
+	killGracePeriod = 0
+	syncFunc = func() {}
+
+	var mu sync.Mutex
+	var order []string
+	step := func(s string) {
+		mu.Lock()
+		order = append(order, s)
+		mu.Unlock()
+	}
+	SetLogFileReleaser(func() { step("release") })
+	runHookFunc = func(service.ShutdownType, *logging.Logger) bool { step("hook"); return true }
+	rebooted := make(chan struct{})
+	rebootFunc = func(int) error {
+		close(rebooted)
+		select {} // keep Execute from reaching InfiniteHold
+	}
+	go Execute(service.ShutdownPoweroff, logging.New(logging.LevelError))
+	select {
+	case <-rebooted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Execute never reached the reboot syscall")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(order) != 2 || order[0] != "release" || order[1] != "hook" {
+		t.Errorf("order %v, want [release hook]", order)
+	}
+}

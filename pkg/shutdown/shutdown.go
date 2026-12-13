@@ -102,6 +102,16 @@ var persistJournalTail func(logger *logging.Logger)
 // other process is gone, while the filesystems are still writable.
 func SetJournalTailPersister(fn func(logger *logging.Logger)) { persistJournalTail = fn }
 
+// releaseLogFile lets go of the file PID 1 logs to (--log-file), so the
+// file system it is on can be unmounted or remounted read-only. nil
+// when cmd/slinit has no such file.
+var releaseLogFile func()
+
+// SetLogFileReleaser installs the function Execute calls before the
+// shutdown hook and the unmount pass. What is logged after it has to go
+// somewhere that is not a file: the console.
+func SetLogFileReleaser(fn func()) { releaseLogFile = fn }
+
 // flushUtmp waits, at most the given time, for utmp writes the service
 // set still has queued (the clears of the services the shutdown just
 // stopped) and reports whether they finished. nil when cmd/slinit has
@@ -384,6 +394,14 @@ func Execute(shutdownType service.ShutdownType, logger *logging.Logger) {
 	if finalSleep > 0 {
 		logger.Info("Settle pause: sleeping %v before umount", finalSleep)
 		sleepFunc(finalSleep)
+	}
+
+	// A log file open for writing keeps its file system from being
+	// unmounted and from going read-only, for the hook's `umount -a -r`
+	// as for our own pass.
+	if releaseLogFile != nil {
+		logger.Info("Closing the log file; the rest of the shutdown is logged to the console")
+		releaseLogFile()
 	}
 
 	// Run shutdown hook; if it exits 0, it handled umount/swapoff itself

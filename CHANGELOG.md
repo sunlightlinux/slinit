@@ -418,6 +418,14 @@ in full under Security or Fixed):
 
 ### Fixed
 
+- **With `--log-file`, the file system holding PID 1's log was never
+  unmounted or made read-only at shutdown.** slinit kept the log open
+  for writing to the end, so the unmount found the file system busy and
+  the read-only remount was refused (`EBUSY`), for the built-in pass
+  and for a shutdown hook's `umount -a -r` alike: with the log on `/`
+  the root file system went into every reboot writable. The log is now
+  let go of after the last process is killed, before the hook and the
+  unmounting; what the shutdown logs from there on goes to the console.
 - **After a panic in PID 1 the emergency path could wait for ever
   instead of rebooting.** It kills every process, syncs and reboots,
   and its sync had no bound: with a file system that cannot be written

@@ -690,6 +690,15 @@ func main() {
 		} else {
 			defer lf.Close()
 			logger.SetOutput(lf)
+			// Held open through the shutdown, the log kept its file
+			// system busy: no unmount, no read-only remount (EBUSY for
+			// a file open for writing), a reboot with it in use. Put
+			// stderr on the log's descriptor instead of closing it:
+			// one atomic step, safe against a goroutine logging right
+			// now, and the lines that follow reach the console.
+			shutdown.SetLogFileReleaser(func() {
+				_ = unix.Dup3(2, int(lf.Fd()), unix.O_CLOEXEC)
+			})
 		}
 	} else if systemMode {
 		// In system mode without --log-file, use syslog as the main log

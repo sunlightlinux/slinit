@@ -448,6 +448,10 @@ long options may be written with one or two leading dashes.
     *ELOOP*, as systemd refuses it, so whoever can plant a symlink in the
     log's directory cannot choose where slinit creates a file. A symlink
     to an existing file is followed.
+    As PID 1, slinit lets go of the file once every process has been
+    killed, before the shutdown hook and the unmounting, so that the
+    file system holding it can be unmounted; the last lines of a
+    shutdown go to the console.
 
 **-1**, **\--console-dup**
 :   When **\--log-file** is set, also copy every log line to
