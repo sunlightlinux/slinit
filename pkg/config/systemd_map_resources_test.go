@@ -432,3 +432,44 @@ func TestSystemdResourceLoaderValidation(t *testing.T) {
 		}
 	}
 }
+
+// Delegate=yes delegates the service's own cgroup, which every systemd
+// service has; slinit delegates nothing without slice= or cgroup=, and
+// the converted docker.service got `delegate = yes` alone.
+func TestSystemdDelegateGetsACgroup(t *testing.T) {
+	for _, tc := range []struct {
+		lines string
+		slice string
+	}{
+		{"Delegate=yes\n", "system.slice"},
+		{"Delegate=cpu memory\n", "system.slice"},
+		{"Delegate=yes\nSlice=machine.slice\n", "machine.slice"},
+		{"Delegate=no\n", ""},
+		{"Delegate=yes\nDelegate=no\n", ""},
+	} {
+		p := filepath.Join(t.TempDir(), "x.service")
+		if err := os.WriteFile(p, []byte("[Service]\nExecStart=/bin/true\n"+tc.lines), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		desc, err := SystemdUnitToServiceDescription(p, "x")
+		if err != nil {
+			t.Fatalf("%q: %v", tc.lines, err)
+		}
+		if desc.Slice != tc.slice {
+			t.Errorf("%q: slice = %q, want %q", tc.lines, desc.Slice, tc.slice)
+		}
+		if tc.slice == "system.slice" && !desc.sliceImplied {
+			t.Errorf("%q: the implied slice is not marked best-effort", tc.lines)
+		}
+	}
+	// A property mapped on its own makes no unit and no slice.
+	lines, _, err := SystemdProperties([]string{"Delegate=yes"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, l := range lines {
+		if strings.HasPrefix(l, "slice") {
+			t.Errorf("SystemdProperties(Delegate=yes) emits %q", l)
+		}
+	}
+}

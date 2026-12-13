@@ -576,6 +576,14 @@ in full under Security or Fixed):
 
 ### Fixed
 
+- **A converted unit with `Delegate=yes` delegated nothing.** slinit
+  delegates the cgroup of the service's own, and a service has one only
+  with `slice =` or `cgroup =`; the converter wrote `delegate = yes`
+  alone, so docker and containerd got no cgroup to manage (the loader
+  said "delegate = yes needs cgroup = or slice =" on stderr). Such a
+  unit now gets the slice systemd puts it in, `system.slice` (or
+  `app.slice` for a user unit), as a unit with resource settings
+  already did. `slinitctl set-property` and `run -p` are unchanged.
 - **A converted `Type=oneshot` or `Type=forking` unit never ran its
   `ExecStartPre=` and `ExecStartPost=`.** They were written as
   `pre-start-command` and `post-start-command`, which slinit runs for

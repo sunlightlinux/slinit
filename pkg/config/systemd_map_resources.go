@@ -272,20 +272,36 @@ func cgroupNote(cfg *SystemdConfig, st *sdResState) []SystemdWarning {
 // the same system.slice). It used to only warn, and the values went to
 // the shared cgroup or nowhere.
 func cgroupSlice(cfg *SystemdConfig) []SystemdWarning {
-	if cfg.res == nil || !cfg.res.cgroupNoted {
-		return nil
-	}
+	// Delegate= too: slinit delegates the service's own cgroup, and
+	// without slice= or cgroup= there is none, so `delegate = yes` alone
+	// delegated nothing (the loader says so): docker and containerd
+	// converted to services that got no cgroup to manage.
+	delegated := false
 	for _, kv := range cfg.mapped {
-		if kv.key == "slice" || kv.key == "cgroup" {
+		switch kv.key {
+		case "slice", "cgroup":
 			return nil
+		case "delegate":
+			// The last line counts; anything but a false boolean
+			// delegates (yes, or a list of controllers).
+			on, err := systemdBool(kv.value)
+			delegated = err != nil || on
 		}
+	}
+	noted := cfg.res != nil && cfg.res.cgroupNoted
+	if !noted && !delegated {
+		return nil
 	}
 	slice := "system.slice"
 	if cfg.scope.IsUser() {
 		slice = "app.slice"
 	}
 	cfg.setMapped("slice", slice)
-	cfg.res.sliceImplied = true
+	resState(cfg).sliceImplied = true
+	if !noted {
+		return []SystemdWarning{{"NOTE", "slice = " + slice + ": Delegate= delegates the cgroup of the service's own, " +
+			"which systemd gives every service under " + slice + "; slinit delegates nothing without slice= or cgroup="}}
+	}
 	return []SystemdWarning{{"NOTE", impliedSliceNote(slice)}}
 }
 
