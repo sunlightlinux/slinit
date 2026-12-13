@@ -24,6 +24,49 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+## [4.19.0] — 2026-12-13
+
+**`NAME.service` is the service `NAME`, and a service directory stays
+with the service that holds it.** Two series on top of 4.18.1. A name
+with the systemd suffix, on the command line, in a dependency, a mask
+or an enable link, is the service without it: one record and one name
+in every list, unless a description really called `NAME.service`
+exists. The directories of a `dynamic-user` service are no longer
+re-owned under a running service, handed to a second dynamic-user
+service, reopened by a start without `dynamic-user` with the earlier
+UID's files inside, or given back to the pool while processes of the
+service are left; a re-own does not cross a mount point and leaves a
+file hard-linked from outside. It is a minor because of what changes
+for an existing setup; no directive, option, command or reply is added,
+and the control protocol stays at version 7. Every behaviour change is
+listed under Changed or Security with its Compat note. The ones most
+likely to be met first:
+
+- A link `NAME.service -> /dev/null` in a service directory did nothing
+  for the service `NAME`; it now masks it, and a service that ran is
+  refused at its next start or boot. List such links before the
+  upgrade: `find /etc/slinit.d /run/slinit.d /usr/local/lib/slinit.d
+  /lib/slinit.d -maxdepth 1 -name '*.service' -lname /dev/null`.
+- A service started or enabled as `NAME.service` appears as `NAME` in
+  `slinitctl list`, `show`, the log, its cgroup path, the journal and
+  `SLINIT_SERVICENAME`. Commands accept both names.
+- Where a native description `NAME` and a systemd unit `NAME.service`
+  both exist, `NAME.service` now loads the native one.
+- `slinitctl mask` and `enable` given `NAME.service` write the link
+  `NAME`; `unmask` and `disable` remove either.
+- A second `dynamic-user` service that names a directory another
+  service holds is refused at its start. A dynamic-user service and a
+  `run-as` sidecar on one directory: the dynamic one does not start, or
+  restart after a crash, while the sidecar runs. Give each its own
+  directory, or one `run-as` user for both.
+- A start without `dynamic-user` on a directory a dynamic-user service
+  left takes its files over for the new owner, and fails where it
+  cannot finish; it used to open the directory with the earlier UID's
+  files as they were.
+- A volume mounted inside a service directory is no longer re-owned at
+  start, and a file hard-linked from outside the directory is left
+  with its owner.
+
 ### Changed
 
 - **`NAME.service` is the service `NAME`: one record, one name in
