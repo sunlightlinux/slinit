@@ -204,9 +204,11 @@ shares.
 
 A hook step the command cannot run as the unit asks is dropped on its
 own, with a warning naming the line, and the other steps run: **+** or
-**!** in a unit with **User=**, **Group=** or **DynamicUser=** (the
-command runs as that user); **+** in a sandboxed unit (the command runs
-inside the sandbox); a line using **$MAINPID**, which slinit does not
+**!** in a unit with **User=**, **Group=**, **SupplementaryGroups=** or
+**DynamicUser=** (the command runs as that user); **+** in a unit with
+any setting that confines its process - the sandbox, namespaces,
+capabilities, **NoNewPrivileges=**, system-call filters, an LSM context
+(the command runs confined); a line using **$MAINPID**, which slinit does not
 provide; a line naming a variable the shell sets itself (**$PWD**,
 **$PPID**, **$IFS**, ...), whose value there is not the unit's; an
 argument holding a newline. Where the unit sets no user and no sandbox,

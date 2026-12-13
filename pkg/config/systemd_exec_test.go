@@ -528,6 +528,15 @@ func TestSystemdStartHooksDroppedPerStep(t *testing.T) {
 		{"a variable the shell sets itself",
 			"[Service]\nType=oneshot\nExecStartPre=/bin/echo $PWD\nExecStartPre=/bin/echo pre\nExecStart=/bin/echo main\n",
 			"pre\nmain\n", []string{"ExecStartPre=/bin/echo $PWD dropped"}, true},
+		{"+ on a hook of a unit with NoNewPrivileges=",
+			"[Service]\nType=oneshot\nNoNewPrivileges=yes\nExecStartPre=+/bin/echo priv\nExecStart=/bin/echo main\n",
+			"main\n", []string{"ExecStartPre=/bin/echo priv dropped"}, true},
+		{"+ on a hook of a unit with PrivateNetwork=",
+			"[Service]\nType=oneshot\nPrivateNetwork=yes\nExecStartPre=+/bin/echo priv\nExecStart=/bin/echo main\n",
+			"main\n", []string{"ExecStartPre=/bin/echo priv dropped"}, true},
+		{"+ on a hook of a unit with SupplementaryGroups=",
+			"[Service]\nType=oneshot\nSupplementaryGroups=nobody\nExecStartPre=+/bin/echo priv\nExecStart=/bin/echo main\n",
+			"main\n", []string{"ExecStartPre=/bin/echo priv dropped"}, true},
 		{"every hook dropped leaves the command alone",
 			"[Service]\nType=oneshot\nUser=nobody\nExecStartPre=+/bin/echo priv\nExecStart=/bin/echo main\n",
 			"main\n", []string{"ExecStartPre=/bin/echo priv dropped"}, true},
@@ -561,5 +570,28 @@ func TestSystemdStartHooksDroppedPerStep(t *testing.T) {
 				t.Errorf("%s: warning %q, want it to name %q", tc.name, got[i], want)
 			}
 		}
+	}
+}
+
+// A variable in a folded step is expanded when the service runs, from
+// the service's environment, as systemd expands it - not when the unit
+// is converted, from the converter's: $VAR is written as $$VAR, which
+// slinit's command leaves for the shell. $VAR splits into words and
+// ${VAR} is one word, as in systemd; a variable that is not set is no
+// argument.
+func TestSystemdStartHooksPassVariables(t *testing.T) {
+	t.Setenv("HOME", "/converter/home")
+	t.Setenv("OTHER", "converter")
+	d := parseEmitted(t, "[Service]\nType=oneshot\nEnvironment=HOME=/unit/home \"PATH=/unit/bin:/bin\" \"TWO=a b\"\n"+
+		"ExecStartPre=/bin/echo pre $HOME ${PATH} $OTHER\nExecStartPre=/usr/bin/printf [%s] $TWO ${TWO}\n"+
+		"ExecStart=/bin/echo main $HOME\nExecStartPost=/bin/echo post ${HOME}\n")
+	if len(d.PreStartCommand) > 0 || len(d.PostStartCommand) > 0 || len(d.Command) == 0 {
+		t.Fatalf("pre %q command %q post %q", d.PreStartCommand, d.Command, d.PostStartCommand)
+	}
+	cmd := exec.Command(d.Command[0], d.Command[1:]...)
+	cmd.Env = d.Environment // the service's, and nothing of this process
+	out, err := cmd.CombinedOutput()
+	if want := "pre /unit/home /unit/bin:/bin\n[a][b][a b]main /unit/home\npost /unit/home\n"; err != nil || string(out) != want {
+		t.Errorf("ran %q, %v; want %q (environment %q, command %q)", out, err, want, d.Environment, d.Command)
 	}
 }

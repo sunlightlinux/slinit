@@ -1868,7 +1868,8 @@ func (cfg *SystemdConfig) foldHooksIntoCommand() (warns []SystemdWarning, folded
 		return nil, false, false
 	}
 	cfg.preStart, cfg.preStartPriv, cfg.postStart, cfg.postStartPriv = "", false, "", false
-	hasUser, sandboxed := cfg.runAs != "" || cfg.mappedOn("dynamic-user"), cfg.sandboxed()
+	hasUser := cfg.runAs != "" || cfg.mappedOn("dynamic-user") || len(cfg.supGroups) > 0
+	sandboxed := cfg.sandboxed()
 	unfit := func(c foldCmd, hook bool) string {
 		switch {
 		case hook && c.priv && hasUser:
@@ -2022,25 +2023,45 @@ func (cfg *SystemdConfig) mappedOn(key string) bool {
 // systemd's "+" prefix lifts: a root directory, namespaces, path and
 // device rules, capability and syscall limits.
 func (cfg *SystemdConfig) sandboxed() bool {
-	if cfg.chroot != "" || cfg.capBounding.set || cfg.namespaces.set || cfg.addrFamilies.set || len(cfg.syscallLines) > 0 {
-		return true
-	}
-	for _, kv := range cfg.mapped {
-		if kv.value == "no" || kv.value == "false" {
+	// Read from the text a load reads, whichever field of cfg a setting
+	// is kept in until then (the mapped pairs, the options, the
+	// namespaces, the capability sets, ...).
+	var buf bytes.Buffer
+	EmitSlinitFile(&buf, cfg)
+	for _, line := range strings.Split(buf.String(), "\n") {
+		key, value, ok := strings.Cut(line, "=")
+		if !ok || strings.HasPrefix(line, "#") {
 			continue
 		}
-		for _, p := range []string{"protect-", "private-", "restrict-", "system-call-", "capabilit", "read-only-paths",
-			"read-write-paths", "inaccessible-paths", "no-exec-paths", "exec-paths", "bind-", "temporary-", "tmpfs",
-			"memory-deny-write-execute", "lock-personality", "device-", "ip-address-", "socket-bind-", "root-",
-			"mount-", "apparmor", "selinux", "smack", "securebits", "keyring-mode", "proc-subset", "network-namespace",
-			"ipc-namespace", "remove-ipc", "options"} {
-			if strings.HasPrefix(kv.key, p) {
+		key, value = strings.TrimSpace(key), strings.TrimSpace(value)
+		if value == "no" || value == "false" {
+			continue
+		}
+		if key == "options" {
+			if slices.Contains(strings.Fields(value), "no-new-privs") {
+				return true
+			}
+			continue
+		}
+		for _, p := range sandboxKeyPrefixes {
+			if strings.HasPrefix(key, p) {
 				return true
 			}
 		}
 	}
 	return false
 }
+
+// sandboxKeyPrefixes are the settings that confine the service's
+// process and that a "+" command is run without (what
+// process.ExecParams.FullyPrivileged clears), by the start of their
+// name. TestSandboxedCoversWhatPlusLifts walks every systemd directive
+// and fails for one that confines the process and is not seen here.
+var sandboxKeyPrefixes = []string{"protect-", "private-", "restrict-", "system-call-", "capabilit", "read-only-paths",
+	"read-write-paths", "inaccessible-paths", "no-exec-paths", "exec-paths", "bind-", "temporary-", "tmpfs",
+	"memory-deny-write-execute", "lock-personality", "personality", "device-", "ip-address-", "socket-bind-", "root-",
+	"chroot", "mount-", "namespace-", "apparmor", "selinux", "smack", "securebits", "keyring-mode", "proc-subset",
+	"network-namespace", "ipc-namespace", "remove-ipc", "io-uring-"}
 
 // warnPulledInBefore reports a unit that pulls another in and orders
 // itself before it (auditd: Wants=audit-rules.service with
