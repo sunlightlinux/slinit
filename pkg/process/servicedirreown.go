@@ -302,8 +302,13 @@ type reownWalk struct {
 	// notes, when set, is told what the walk left alone.
 	notes *walkNotes
 	// links counts, for each file with more than one link that the walk
-	// would take, the links to it met so far (allLinksMet).
-	links map[DirID]uint64
+	// would take, the links to it met so far (allLinksMet); linksMore
+	// the links met to files it had no room left to remember.
+	links     map[DirID]uint64
+	linksMore int
+	// counts: links met in the directory being read count, as they
+	// cannot be moved from under the walk (dir).
+	counts bool
 	// mnt is the mount the top directory lies on, when the kernel says
 	// (hasMnt), and dev its device: the walk stays on that mount
 	// (otherMount).
@@ -329,8 +334,11 @@ type walkNotes struct {
 	// tells the operator why (a root service used the directory).
 	rootLeft int
 	// linked counts the files left with their owner because they have
-	// a hard link the walk did not meet inside the tree.
-	linked int
+	// a hard link the walk did not meet inside the tree, or met where
+	// it does not count; linkedMore the links to further such files,
+	// met when the walk remembered maxWalkLinks of them already.
+	linked     int
+	linkedMore int
 	// mounts counts the mount points inside the tree not crossed.
 	mounts int
 }
@@ -382,6 +390,16 @@ func (w *reownWalk) otherMount(mnt uint64, ok bool, st *unix.Stat_t) bool {
 	return uint64(st.Dev) != w.dev
 }
 
+// maxWalkLinks bounds how many files with more than one link a walk
+// remembers at a time (16 bytes of key and a count each, in PID 1): a
+// directory may hold any number of files linked from outside, and a
+// service can make them. A variable for the tests.
+var maxWalkLinks = 65536
+
+// reownDirHook, when set, is called with the path of each directory a
+// walk is about to read: the tests change the tree there.
+var reownDirHook func(path string)
+
 // allLinksMet reports whether the walk has now met every link to the
 // file whose stat is st, this one included. A file with a link the walk
 // does not meet has a name outside the tree, and may be anyone's there:
@@ -392,27 +410,61 @@ func (w *reownWalk) otherMount(mnt uint64, ok bool, st *unix.Stat_t) bool {
 // once the walk has seen as many links to it as it has; until then, and
 // for good when one lies outside, it keeps its owner (finish counts
 // them).
+//
+// A link counts only where nobody can move it while the walk goes on
+// (w.counts, set by dir): one link carried from a directory already
+// read to one not read yet would be met twice and stand for two, and a
+// process of the old UID, still running, can do that wherever it can
+// still write. Met anywhere else, the file is remembered and left.
+//
+// No more than maxWalkLinks files are remembered at a time; a link to
+// one more is left without being counted, and so is that file.
 func (w *reownWalk) allLinksMet(st *unix.Stat_t) bool {
 	if st.Nlink <= 1 {
 		return true
 	}
+	id := dirIDOf(st)
+	n, known := w.links[id]
+	if !known && len(w.links) >= maxWalkLinks {
+		w.linksMore++
+		return false
+	}
 	if w.links == nil {
 		w.links = make(map[DirID]uint64)
 	}
-	id := dirIDOf(st)
-	w.links[id]++
-	if w.links[id] < uint64(st.Nlink) {
+	if w.counts {
+		n++
+	}
+	if n < uint64(st.Nlink) {
+		w.links[id] = n
 		return false
 	}
 	delete(w.links, id)
 	return true
 }
 
+// linksCountIn reports whether a link met in the directory open at fd
+// counts (allLinksMet): the directory is root's or the new owner's, the
+// walk having taken it or found it so, and neither group nor other can
+// write to it. Whoever owned it before can then neither take an entry
+// out of it nor put one in, and cannot change its mode back. Read from
+// the descriptor after the directory was taken, never from an earlier
+// stat.
+func (w *reownWalk) linksCountIn(fd int) bool {
+	var st unix.Stat_t
+	if unix.Fstat(fd, &st) != nil {
+		return false
+	}
+	return (st.Uid == 0 || st.Uid == w.uid) && st.Mode&0o022 == 0
+}
+
 // finish is called when the walk has ended without an error: the files
-// still counted have a link outside the tree and were left.
+// still counted have a link outside the tree, or one that did not
+// count, and were left.
 func (w *reownWalk) finish() {
 	if w.notes != nil {
 		w.notes.linked += len(w.links)
+		w.notes.linkedMore += w.linksMore
 	}
 }
 
@@ -546,9 +598,16 @@ func (w *reownWalk) dir(dfd int, path string, st *unix.Stat_t, depth int) error 
 			return err
 		}
 	}
+	if reownDirHook != nil {
+		reownDirHook(path)
+	}
+	counts := w.linksCountIn(fd)
 	for {
 		names, err := f.Readdirnames(reownBatch)
 		for _, n := range names {
+			// Set for each entry: a directory among them set it for
+			// its own.
+			w.counts = counts
 			if err := w.entry(fd, n, filepath.Join(path, n), depth+1); err != nil {
 				return err
 			}
@@ -654,12 +713,17 @@ func (w *reownWalk) entry(dirfd int, name, path string, depth int) error {
 		func(n string) error { return unix.Removexattr(proc, n) })
 }
 
-// linkedLeft is the warning for n files in the directory at path left
-// with their owner for a hard link outside it.
-func linkedLeft(n int, path string) string {
-	return fmt.Sprintf("%d files in %s have a hard link that is not inside it and were left with the owner they have: "+
-		"through that link they may be another service's, or anyone's; list them with `find %s -xdev -type f -links +1` "+
-		"and remove the link that should not be", n, path, path)
+// linkedLeft is the warning for the files in the directory at path
+// that n says were left with their owner for a hard link.
+func linkedLeft(n *walkNotes, path string) string {
+	more := ""
+	if n.linkedMore > 0 {
+		more = fmt.Sprintf(" (and %d more links to such files, met when %d files were being counted already, "+
+			"were left without being counted)", n.linkedMore, maxWalkLinks)
+	}
+	return fmt.Sprintf("%d files in %s have a hard link that is not inside it, or that lies in a directory group or other can write, "+
+		"and were left with the owner they have%s: through that link they may be another service's, or anyone's; "+
+		"list them with `find %s -xdev -type f -links +1` and remove the link that should not be", n.linked, path, more, path)
 }
 
 // dropACLs removes the POSIX ACLs through remove, as systemd's
@@ -891,8 +955,8 @@ func restoreConfigDir(fd int, path string, mode, configured uint32, pool UIDRang
 		return fmt.Errorf("taking it back from the dynamic-user pool: %w", err)
 	}
 	w.finish()
-	if notes.linked > 0 && warn != nil {
-		warn(linkedLeft(notes.linked, path))
+	if notes.linked+notes.linkedMore > 0 && warn != nil {
+		warn(linkedLeft(&notes, path))
 	}
 	if err := unix.Fchmod(fd, mode&^0o022); err != nil {
 		return fmt.Errorf("chmod: %w", err)
