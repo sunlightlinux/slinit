@@ -46,7 +46,7 @@ var HardlinksProtected = func() bool {
 
 // OpenDir opens dir as an O_PATH directory descriptor under the rule above.
 func OpenDir(dir string) (int, error) {
-	return chase(dir, false, 0, 0, false)
+	return chase(dir, false, 0, 0, false, false)
 }
 
 // OpenParent opens path's parent directory as OpenDir does and returns it
@@ -74,7 +74,7 @@ func openParentFor(path string, create bool, perm, self uint32, descend bool) (i
 	if name == "/" || name == "." || name == ".." {
 		return -1, "", &os.PathError{Op: "open parent", Path: path, Err: unix.EINVAL}
 	}
-	fd, err := chase(filepath.Dir(path), create, perm, self, descend)
+	fd, err := chase(filepath.Dir(path), create, perm, self, descend, false)
 	return fd, name, err
 }
 
@@ -90,7 +90,12 @@ func openParentFor(path string, create bool, perm, self uint32, descend bool) (i
 // while a user's link or ".." that walks back into root's files is
 // still refused, as is a third user's directory inside a user's, or a
 // directory on FUSE (onFUSE).
-func chase(path string, create bool, perm, self uint32, descend bool) (int, error) {
+//
+// With leaf the path's last component may be something other than a
+// directory (a file, a socket, a device node): the descriptor returned
+// is then that object's. Every step to it is checked as any other, and
+// a link in that place is followed under the same rule.
+func chase(path string, create bool, perm, self uint32, descend, leaf bool) (int, error) {
 	fail := func(err error) (int, error) {
 		return -1, &os.PathError{Op: "resolve", Path: path, Err: err}
 	}
@@ -209,6 +214,10 @@ func chase(path string, create bool, perm, self uint32, descend bool) (int, erro
 			// the link, which stays cur, as in systemd.
 			todo = append(strings.Split(target, "/"), todo...)
 		default:
+			if leaf && len(todo) == 0 {
+				unix.Close(fd)
+				return child, nil
+			}
 			unix.Close(child)
 			unix.Close(fd)
 			return fail(unix.ENOTDIR)

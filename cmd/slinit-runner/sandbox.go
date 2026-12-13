@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -87,6 +88,16 @@ func applySandbox(s sandboxSpec) error {
 	// specific overrides on top. The earlier MS_PRIVATE makes every
 	// subsequent mount(2) confined to this namespace.
 
+	// canon maps a configured path to the link-free path it resolved to
+	// (mounttarget.go), for the comparisons made further down.
+	canon := map[string]string{}
+	c := func(p string) string {
+		if r, ok := canon[p]; ok {
+			return r
+		}
+		return p
+	}
+
 	if s.privateTmp {
 		if err := mountPrivateTmpfs("/tmp"); err != nil {
 			return err
@@ -109,13 +120,14 @@ func applySandbox(s sandboxSpec) error {
 	}
 	var roLater []roTmpfs
 	for _, entry := range s.temporaryFilesystem {
-		flags, err := mountTmpfsEntry(entry)
+		path, _, _ := strings.Cut(entry, ":")
+		real, flags, err := mountTmpfsEntry(entry)
 		if err != nil {
 			return err
 		}
+		canon[path] = real
 		if flags&unix.MS_RDONLY != 0 {
-			path, _, _ := strings.Cut(entry, ":")
-			roLater = append(roLater, roTmpfs{path, flags})
+			roLater = append(roLater, roTmpfs{real, flags})
 		}
 	}
 
@@ -124,7 +136,7 @@ func applySandbox(s sandboxSpec) error {
 	var keep []string
 	for _, entry := range s.temporaryFilesystem {
 		path, _, _ := strings.Cut(entry, ":")
-		keep = append(keep, path)
+		keep = append(keep, c(path))
 	}
 	keep = append(keep, ownPaths...)
 	if err := applyProtectSystem(s.protectSystem, keep); err != nil {
@@ -139,7 +151,13 @@ func applySandbox(s sandboxSpec) error {
 	// from BindReadOnlyPaths or ReadOnlyPaths) can still re-flip the
 	// same dst to ro. systemd's order is the same.
 	for _, entry := range s.bindPaths {
-		if err := bindPathEntry(entry, false); err != nil {
+		src, dst, err := resolveBindEntry(entry)
+		if err != nil {
+			return err
+		}
+		_, conf, _ := strings.Cut(entry, ":")
+		canon[conf] = dst
+		if err := bindMount(src, dst, false); err != nil {
 			return err
 		}
 	}
@@ -151,11 +169,11 @@ func applySandbox(s sandboxSpec) error {
 	var covers []string
 	for _, e := range s.temporaryFilesystem {
 		path, _, _ := strings.Cut(e, ":")
-		covers = append(covers, path)
+		covers = append(covers, c(path))
 	}
 	for _, e := range s.bindPaths {
 		_, dst, _ := strings.Cut(e, ":")
-		covers = append(covers, dst)
+		covers = append(covers, c(dst))
 	}
 	if err := rebindHiddenServiceDirs(own, covers); err != nil {
 		return err
@@ -164,12 +182,18 @@ func applySandbox(s sandboxSpec) error {
 	// it writable, the deeper path winning as in systemd; one on the
 	// directory itself or below it makes it (or that part) read-only.
 	for _, entry := range s.bindROPaths {
-		if err := bindPathEntry(entry, true, ownBelow(entry, ownPaths)...); err != nil {
+		src, dst, err := resolveBindEntry(entry)
+		if err != nil {
+			return err
+		}
+		_, conf, _ := strings.Cut(entry, ":")
+		canon[conf] = dst
+		if err := bindMount(src, dst, true, ownBelow(dst, ownPaths)...); err != nil {
 			return err
 		}
 	}
 	for _, t := range roLater {
-		if err := unix.Mount("", t.path, "", unix.MS_REMOUNT|unix.MS_BIND|t.flags, ""); err != nil {
+		if err := mountOn("", t.path, "", unix.MS_REMOUNT|unix.MS_BIND|t.flags, ""); err != nil {
 			return fmt.Errorf("tmpfs %s read-only: %w", t.path, err)
 		}
 	}
@@ -182,14 +206,23 @@ func applySandbox(s sandboxSpec) error {
 	// under protect-home=read-only.
 	var pinned []string
 	if s.protectHome == "read-only" {
-		pinned = append(pinned, "/home", "/root", "/run/user")
+		for _, h := range []string{"/home", "/root", "/run/user"} {
+			if real, ok, _ := resolveExisting(h); ok {
+				pinned = append(pinned, real)
+			}
+		}
 	}
 	for _, entry := range s.bindROPaths {
 		_, dst, _ := strings.Cut(entry, ":")
-		pinned = append(pinned, dst)
+		pinned = append(pinned, c(dst))
 	}
 	for _, p := range s.readWritePaths {
-		if err := bindMount(p, p, false, pinned...); err != nil {
+		real, err := resolvePath(p, false)
+		if err != nil {
+			return fmt.Errorf("read-write-path %q: %w", p, err)
+		}
+		canon[p] = real
+		if err := bindMount(real, real, false, pinned...); err != nil {
 			return fmt.Errorf("read-write-path %q: %w", p, err)
 		}
 	}
@@ -199,22 +232,24 @@ func applySandbox(s sandboxSpec) error {
 	// covers the submounts its recursive bind brings along, the
 	// read-write binds made just above among them, so they are kept.
 	for _, p := range s.readOnlyPaths {
+		real, err := resolvePath(p, false)
+		if err != nil {
+			return fmt.Errorf("read-only-path %q: %w", p, err)
+		}
 		var holes []string
 		for _, rw := range s.readWritePaths {
-			if rw != p && underAny(rw, []string{p}) {
+			if rw := c(rw); rw != real && underAny(rw, []string{real}) {
 				holes = append(holes, rw)
 			}
 		}
 		// The service's own directories as well; one on the same path
 		// stays read-only, as systemd lets the read-only entry win.
-		if real, err := filepath.EvalSymlinks(p); err == nil {
-			for _, o := range ownPaths {
-				if o != real && underAny(o, []string{real}) {
-					holes = append(holes, o)
-				}
+		for _, o := range ownPaths {
+			if o != real && underAny(o, []string{real}) {
+				holes = append(holes, o)
 			}
 		}
-		if err := bindMount(p, p, true, holes...); err != nil {
+		if err := bindMount(real, real, true, holes...); err != nil {
 			return fmt.Errorf("read-only-path %q: %w", p, err)
 		}
 	}
@@ -228,11 +263,11 @@ func applySandbox(s sandboxSpec) error {
 	var exact []string
 	for _, e := range append(append([]string{}, s.bindPaths...), s.bindROPaths...) {
 		_, dst, _ := strings.Cut(e, ":")
-		exact = append(exact, dst)
+		exact = append(exact, dst, c(dst))
 	}
 	for _, e := range s.temporaryFilesystem {
 		path, _, _ := strings.Cut(e, ":")
-		exact = append(exact, path)
+		exact = append(exact, path, c(path))
 	}
 	for _, d := range own {
 		if err := checkServiceDirVisible(d, exact); err != nil {
@@ -285,8 +320,11 @@ func applyProtectHome(mode string, keep []string) error {
 			if t == "/root" {
 				mode = "mode=0700"
 			}
-			if err := unix.Mount("tmpfs", t, "tmpfs",
-				unix.MS_NOSUID|unix.MS_NODEV|unix.MS_RDONLY, mode); err != nil {
+			real, err := resolvePath(t, false)
+			if err == nil {
+				err = mountOn("tmpfs", real, "tmpfs", unix.MS_NOSUID|unix.MS_NODEV|unix.MS_RDONLY, mode)
+			}
+			if err != nil {
 				return fmt.Errorf("protect-home tmpfs %s: %w", t, err)
 			}
 		default:
@@ -331,23 +369,24 @@ func applyProtectProc(hidepid, subset string) error {
 // have the form "path" or "path:options" where options is forwarded
 // verbatim to mount(2) (e.g. "size=64m,mode=0700"). Missing target dirs
 // are created so the operator does not have to script that on top.
-func mountTmpfsEntry(entry string) (uintptr, error) {
+func mountTmpfsEntry(entry string) (string, uintptr, error) {
 	path, opts, _ := strings.Cut(entry, ":")
 	if path == "" {
-		return 0, fmt.Errorf("tmpfs entry has no path: %q", entry)
+		return "", 0, fmt.Errorf("tmpfs entry has no path: %q", entry)
 	}
-	if err := os.MkdirAll(path, 0o755); err != nil && !os.IsExist(err) {
-		return 0, fmt.Errorf("tmpfs mkdir %s: %w", path, err)
+	real, err := resolvePath(path, true)
+	if err != nil {
+		return "", 0, fmt.Errorf("temporary-filesystem %s: %w", path, err)
 	}
 	// mode=0755 unless the entry says otherwise, as systemd prepends it
 	// (namespace.c, append_tmpfs_mounts): the kernel's default is 1777,
 	// which made any path named here writable by every user.
 	flags, data := tmpfsOptions("mode=0755," + opts)
 	// Read-only comes later (applySandbox), after the binds into it.
-	if err := unix.Mount("tmpfs", path, "tmpfs", flags&^unix.MS_RDONLY, data); err != nil {
-		return 0, fmt.Errorf("tmpfs mount %s: %w", path, err)
+	if err := mountOn("tmpfs", real, "tmpfs", flags&^unix.MS_RDONLY, data); err != nil {
+		return "", 0, fmt.Errorf("tmpfs mount %s: %w", path, err)
 	}
-	return flags, nil
+	return real, flags, nil
 }
 
 // tmpfsMountFlags are the options that are mount flags, not tmpfs data;
@@ -399,34 +438,31 @@ func tmpfsOptions(opts string) (uintptr, string) {
 	return flags, strings.Join(data, ",")
 }
 
-// bindPathEntry processes one "src:dst" entry from --bind-path or
-// --bind-ro-path. The parser has already canonicalised both sides; here
-// we only ensure dst exists (creating it as a directory if missing,
-// matching systemd's documented behaviour) and then do the bind.
-func bindPathEntry(entry string, ro bool, keep ...string) error {
-	src, dst, ok := strings.Cut(entry, ":")
+// resolveBindEntry resolves the two sides of one "src:dst" entry of
+// --bind-path or --bind-ro-path (mounttarget.go): the source must
+// exist; the destination is created as a directory if missing,
+// matching systemd's documented behaviour, each component made in the
+// directory before it and never through a link the rule refuses. The
+// source goes through the same rule as the destination: a link the
+// service's user planted in it would bind a tree of the user's choosing
+// into the sandbox, past what inaccessible-paths and protect-home hide.
+func resolveBindEntry(entry string) (src, dst string, err error) {
+	csrc, cdst, ok := strings.Cut(entry, ":")
 	if !ok {
-		return fmt.Errorf("bind entry missing ':' delimiter: %q", entry)
+		return "", "", fmt.Errorf("bind entry missing ':' delimiter: %q", entry)
 	}
-	if _, err := os.Stat(dst); err != nil {
-		if !os.IsNotExist(err) {
-			return fmt.Errorf("bind stat %s: %w", dst, err)
-		}
-		if err := os.MkdirAll(dst, 0o755); err != nil {
-			return fmt.Errorf("bind mkdir %s: %w", dst, err)
-		}
+	if src, err = resolvePath(csrc, false); err != nil {
+		return "", "", fmt.Errorf("bind source %s: %w", csrc, err)
 	}
-	return bindMount(src, dst, ro, keep...)
+	if dst, err = resolvePath(cdst, true); err != nil {
+		return "", "", fmt.Errorf("bind destination %s: %w", cdst, err)
+	}
+	return src, dst, nil
 }
 
-// ownBelow lists the service's own directories strictly below the
-// destination of a "src:dst" bind entry, resolved as they are.
-func ownBelow(entry string, own []string) []string {
-	_, dst, _ := strings.Cut(entry, ":")
-	real, err := filepath.EvalSymlinks(dst)
-	if err != nil {
-		return nil
-	}
+// ownBelow lists the service's own directories strictly below real, the
+// resolved destination of a bind entry.
+func ownBelow(real string, own []string) []string {
 	var out []string
 	for _, o := range own {
 		if o != real && underAny(o, []string{real}) {
@@ -443,15 +479,19 @@ func ownBelow(entry string, own []string) []string {
 // identical from the service's point of view) since slinit has no such
 // helper directory and shipping one is unnecessary complexity.
 func mountInaccessible(target string) error {
-	st, err := os.Stat(target)
+	real, ok, err := resolveExisting(target)
 	if err != nil {
-		if os.IsNotExist(err) {
-			return nil
-		}
+		return fmt.Errorf("inaccessible %s: %w", target, err)
+	}
+	if !ok {
+		return nil
+	}
+	dir, err := isDirAt(real)
+	if err != nil {
 		return fmt.Errorf("inaccessible stat %s: %w", target, err)
 	}
-	if st.IsDir() {
-		if err := unix.Mount("tmpfs", target, "tmpfs",
+	if dir {
+		if err := mountOn("tmpfs", real, "tmpfs",
 			unix.MS_NOSUID|unix.MS_NODEV|unix.MS_RDONLY, "mode=0000"); err != nil {
 			return fmt.Errorf("inaccessible tmpfs %s: %w", target, err)
 		}
@@ -459,7 +499,7 @@ func mountInaccessible(target string) error {
 	}
 	// Non-directory: shadow it with /dev/null. The service then sees an
 	// empty unreadable file, which matches the systemd semantics.
-	if err := unix.Mount("/dev/null", target, "", unix.MS_BIND, ""); err != nil {
+	if err := mountOn("/dev/null", real, "", unix.MS_BIND, ""); err != nil {
 		return fmt.Errorf("inaccessible bind /dev/null over %s: %w", target, err)
 	}
 	return nil
@@ -471,15 +511,16 @@ func mountInaccessible(target string) error {
 // systemd's defaults; the size is left at the kernel's default
 // (half of RAM) for now.
 func mountPrivateTmpfs(target string) error {
-	if _, err := os.Stat(target); err != nil {
-		// target missing — nothing to shadow, treat as success.
-		// /var/tmp may be absent in minimal containers.
-		if os.IsNotExist(err) {
-			return nil
-		}
-		return fmt.Errorf("private-tmp stat %s: %w", target, err)
+	// target missing — nothing to shadow, treat as success.
+	// /var/tmp may be absent in minimal containers.
+	real, ok, err := resolveExisting(target)
+	if err != nil {
+		return fmt.Errorf("private-tmp %s: %w", target, err)
 	}
-	if err := unix.Mount("tmpfs", target, "tmpfs",
+	if !ok {
+		return nil
+	}
+	if err := mountOn("tmpfs", real, "tmpfs",
 		unix.MS_NOSUID|unix.MS_NODEV, "mode=1777"); err != nil {
 		return fmt.Errorf("private-tmp mount %s: %w", target, err)
 	}
@@ -547,18 +588,20 @@ func remountRO(path string) error {
 // remountROExcept is remountRO leaving the mounts at or below keep as
 // they are.
 func remountROExcept(path string, keep []string) error {
-	if _, err := os.Stat(path); err != nil {
-		if os.IsNotExist(err) {
-			return nil
-		}
-		return fmt.Errorf("protect-system stat %s: %w", path, err)
+	real, ok, err := resolveExisting(path)
+	if err != nil {
+		return fmt.Errorf("protect-system %s: %w", path, err)
 	}
+	if !ok {
+		return nil
+	}
+	path = real
 	// Bind first so we have something to remount, then flip ro. The
 	// bind silently succeeds for an already-mounted path; flipping ro
 	// is the operation we actually care about. Not for the root: see
 	// isRootDir.
 	if !isRootDir(path) {
-		if err := unix.Mount(path, path, "", unix.MS_BIND|unix.MS_REC, ""); err != nil {
+		if err := bindOn(path, path, unix.MS_BIND|unix.MS_REC); err != nil {
 			return fmt.Errorf("protect-system bind %s: %w", path, err)
 		}
 	}
@@ -577,9 +620,13 @@ func remountROExcept(path string, keep []string) error {
 // keep names mounts below dst that a read-only bind leaves as they are;
 // for a writable bind it names read-only mounts, at or below dst, that
 // stay read-only.
+//
+// src, dst and keep are paths free of symbolic links (resolvePath's),
+// as are the paths of every function below this one: none of them
+// follows a link, and each mount is made by descriptor.
 func bindMount(src, dst string, ro bool, keep ...string) error {
 	if !(isRootDir(src) && isRootDir(dst)) {
-		if err := unix.Mount(src, dst, "", unix.MS_BIND|unix.MS_REC, ""); err != nil {
+		if err := bindOn(src, dst, unix.MS_BIND|unix.MS_REC); err != nil {
 			return fmt.Errorf("bind %s -> %s: %w", src, dst, err)
 		}
 	}
@@ -602,8 +649,7 @@ func bindMount(src, dst string, ro bool, keep ...string) error {
 // earlier where it is not, in a chroot), so its flags are changed in
 // place.
 func isRootDir(path string) bool {
-	real, err := filepath.EvalSymlinks(path)
-	return err == nil && real == "/"
+	return filepath.Clean(path) == "/"
 }
 
 // reenterWorkingDir enters the working directory again, by its path. A
@@ -649,7 +695,7 @@ func remountTreeRO(top string, keep []string) error {
 		if i > 0 && underAny(m.point, keep) {
 			continue
 		}
-		err := unix.Mount("", m.point, "", unix.MS_REMOUNT|unix.MS_BIND|unix.MS_RDONLY|m.flags, "")
+		err := mountOn("", m.point, "", unix.MS_REMOUNT|unix.MS_BIND|unix.MS_RDONLY|m.flags, "")
 		if err != nil && (i == 0 || !hiddenMount(err)) {
 			return fmt.Errorf("remount-ro %s: %w", m.point, err)
 		}
@@ -670,14 +716,11 @@ func remountTreeRW(src, dst string, keep []string) error {
 	if err != nil {
 		return err
 	}
-	realSrc, err := filepath.EvalSymlinks(src)
-	if err != nil {
-		return err
-	}
+	realSrc := src
 	var pinned []string
 	for _, k := range keep {
-		if real, err := filepath.EvalSymlinks(k); err == nil && underAny(real, []string{tree[0].point}) {
-			pinned = append(pinned, real)
+		if underAny(k, []string{tree[0].point}) {
+			pinned = append(pinned, k)
 		}
 	}
 	for i, m := range tree {
@@ -687,7 +730,7 @@ func remountTreeRW(src, dst string, keep []string) error {
 		if i > 0 && !madeRO[filepath.Join(realSrc, strings.TrimPrefix(m.point, tree[0].point))] {
 			continue
 		}
-		err := unix.Mount("", m.point, "", unix.MS_REMOUNT|unix.MS_BIND|m.flags, "")
+		err := mountOn("", m.point, "", unix.MS_REMOUNT|unix.MS_BIND|m.flags, "")
 		if err != nil && (i == 0 || !hiddenMount(err)) {
 			return fmt.Errorf("remount-rw %s: %w", m.point, err)
 		}
@@ -703,7 +746,14 @@ func remountTreeRW(src, dst string, keep []string) error {
 // so /sys/kernel/debug/tracing below it cannot be reached). The service
 // cannot reach it either.
 func hiddenMount(err error) bool {
-	return err == unix.ENOENT || err == unix.EINVAL || err == unix.EACCES
+	// ELOOP, ENOTDIR: what covers it has a link or a file in the mount
+	// point's place (openNoFollow follows none).
+	for _, e := range []unix.Errno{unix.ENOENT, unix.EINVAL, unix.EACCES, unix.ELOOP, unix.ENOTDIR} {
+		if errors.Is(err, e) {
+			return true
+		}
+	}
+	return false
 }
 
 // mountPoint is one mount listed in /proc/self/mountinfo.
@@ -718,12 +768,10 @@ type mountPoint struct {
 // mountTree lists top, which must be a mount point, and the mounts below
 // it that can be remounted, the topmost one for each path. An autofs
 // mount is skipped: remounting it would trigger it, and the mount it
-// triggers is listed on its own.
+// triggers is listed on its own. top is a path free of symbolic links,
+// compared with mountinfo's as it is.
 func mountTree(top string) ([]mountPoint, error) {
-	real, err := filepath.EvalSymlinks(top)
-	if err != nil {
-		return nil, err
-	}
+	real := filepath.Clean(top)
 	data, err := os.ReadFile("/proc/self/mountinfo")
 	if err != nil {
 		return nil, err

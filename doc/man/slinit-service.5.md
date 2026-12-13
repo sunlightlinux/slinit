@@ -1650,6 +1650,35 @@ a private mount namespace — slinit auto-OR's *CLONE_NEWNS* into the
 clone flags and **slinit-runner** sets up the requested mounts there
 before exec'ing the service. The host filesystem is untouched.
 
+**Where the paths may lie** (since 4.0.7). The paths of
+**temporary-filesystem**, **bind-paths** and **bind-read-only-paths**
+(source and destination), **read-write-paths**, **read-only-paths** and
+**inaccessible-paths** are
+resolved by **slinit-runner**, as root, one component at a time, and
+each mount is made on the directory or file found, not on the path a
+second time. A symbolic link on the way is followed when root owns it
+and it lies in a directory of root's (*/var/run* -> */run*, */bin* ->
+*usr/bin*, a */srv/data* an administrator pointed at another disk). A
+link in a directory another user owns is followed only if that user
+owns the link too and it stays within that user's files: a relative
+link to something of the same owner, without *..* out of the
+directory. Any other link fails the start with an error naming it: a
+link a user made in a directory of root's (sticky */tmp*), a user's
+link with an absolute target or one that climbs out with *..*, a step
+from one user's directory into a file or a directory of a third
+user's. A directory root made inside a user's directory is entered (a
+**temporary-filesystem** below a **state-directory** is such a one
+after the first start). A destination that is missing is created, a
+directory for each component, by root, in the directory before it and
+never through a link refused here. Before 4.0.7 the kernel followed
+every link, so a service with a **run-as** user and a mount target
+below a directory of that user's could, by putting a link there,
+have its next start mount an empty tmpfs or a directory of its own
+over */etc* in its namespace, or create directories anywhere as root.
+Keep mount targets out of directories the service's user can write
+where you can.
+*/proc* must be mounted where the service starts.
+
 **private-tmp**=*yes*|*no*
 :   Replace */tmp* and */var/tmp* with a fresh per-service *tmpfs*. The
     service sees an empty *tmp*; the host sees nothing. Equivalent to
