@@ -242,6 +242,39 @@ in full under Security or Fixed):
   (`failure-action` and `on-failure` apply). A setup that relied on the
   first unhealthy verdict taking the socket down gets that only at the
   limit.
+- **A systemd `Type=oneshot` or `Type=forking` unit now runs its
+  `ExecStartPre=` and `ExecStartPost=` lines**, which slinit ignored for
+  these types, loaded directly or converted. Compat: a step that fails
+  now fails the start, as it does under systemd, where the service used
+  to start without it; a hook that calls a program this system lacks
+  ends with 127 and the start fails (man-db-restart-cache-update has
+  `ExecStartPost=/usr/bin/systemctl disable ...`). Put `-` before such
+  a line in a
+  drop-in (`ExecStartPre=` empty, then the line again), or remove the
+  line; a file converted earlier is unchanged until it is converted
+  again. The steps share the service's `start-timeout`. A step that
+  cannot run from the command is left out with a warning, as all of
+  them were before.
+- **`slinitctl stop` and `restart` are refused for a systemd unit with
+  `RefuseManualStop=yes`, and `slinitctl start` for one with
+  `RefuseManualStart=yes`**, loaded directly or converted again; the two
+  lines used to be skipped. Compat: `slinitctl --force stop NAME`
+  overrides the first; a unit that refuses a manual start is started
+  through a service that depends on it. A drop-in with
+  `RefuseManualStop=no` gives the old behaviour back.
+- **A systemd unit with `Delegate=` and no `Slice=`, loaded directly,
+  runs in a cgroup of its own under `system.slice`** (`app.slice` for a
+  user unit) where that cgroup can be made; it used to stay in the
+  cgroup of its parent. Compat: tools that looked for the service's
+  processes in PID 1's cgroup find them in
+  `system.slice/NAME`; where the cgroup tree is not writable nothing
+  changes. Converted files are not affected.
+- **Loading or converting a systemd unit that pulls a service in and is
+  ordered before it prints a warning** (`Wants=X` with `Before=X`).
+  Compat: the directly loaded unit behaves as before, X starts first;
+  the line is new in the log and in `slinit-systemd-convert`'s output
+  (exit status unchanged). A converted file no longer has the `before:`
+  that made the loader refuse it.
 
 ### Security
 
@@ -584,18 +617,15 @@ in full under Security or Fixed):
   on one service is refused as a cyclic dependency, and the same unit
   loaded directly drops its `before:` and starts the two in the
   opposite order. `slinit-systemd-convert` and the loader now warn
-  about each such pair (5 units of an AlmaLinux 10 install); what is
-  emitted is unchanged.
-- **`slinitctl start sshd.service` and `slinitctl start sshd` ran the
-  daemon twice.** A systemd unit asked for with its `.service` suffix
-  was loaded as a service of that name, beside the service `sshd` the
-  same unit loads as: two records, two processes, and
-  `slinitctl is-active sshd` said *inactive* while `sshd.service` ran. A
-  native service did not answer to `NAME.service` at all, and
-  `is-active NAME.service` printed *inactive* for it while it ran. The
-  loader now reads `NAME.service` as another name of the service
-  `NAME`, as systemd takes both for one unit; a native description
-  whose file is really called `NAME.service` keeps its name.
+  about each such pair (5 units of an AlmaLinux 10 install), and the
+  converter leaves the `before:` out, as the loader does, so that the
+  file it writes loads: the other service starts first, and the warning
+  says so.
+- **`slinitctl restart` of a stopped `refuse-manual-start` service said
+  "start failed: reply 114"**, and `slinitctl start 'run*'` said
+  "unexpected reply: 52". Both now say what was refused: the service
+  refuses a manual start; a pattern is not a service name for a command
+  that takes none. Nothing else changes: neither was done before.
 - **A systemd unit with `Delegate=yes` delegated nothing.** slinit
   delegates the cgroup of the service's own, and a service has one only
   with `slice =` or `cgroup =`; the unit became `delegate = yes` alone,
