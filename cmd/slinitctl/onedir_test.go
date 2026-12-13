@@ -1,9 +1,13 @@
 package main
 
 import (
+	"encoding/binary"
+	"net"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/sunlightlinux/slinit/pkg/control"
 )
 
 // oneDirFixture is a service directory as a client given -d DIR sees
@@ -92,5 +96,55 @@ func TestOfflineLooksAtTheWholePath(t *testing.T) {
 	}
 	if err := offlineEnable(sd, "", "r3"); err != nil || !exists("boot.d/r3") {
 		t.Errorf("enable r3: %v; link r3 made %v", err, exists("boot.d/r3"))
+	}
+}
+
+// With -d DIR the daemon is asked for its search path, and the answer
+// is used only when DIR is one of its directories: then a real
+// description in another of them is seen. A daemon that loads from
+// elsewhere says nothing about DIR (a tree being built in a chroot).
+func TestLearnSearchPathFromTheDaemon(t *testing.T) {
+	sd, exists := oneDirFixture(t)
+	lib := t.TempDir()
+	os.WriteFile(filepath.Join(lib, "r5.service"), []byte("type = internal\n"), 0o644)
+	answer := func(dirs ...string) net.Conn {
+		client, server := net.Pipe()
+		t.Cleanup(func() { client.Close(); server.Close() })
+		go func() {
+			if _, _, err := control.ReadPacket(server); err != nil {
+				return
+			}
+			buf := binary.LittleEndian.AppendUint16(nil, uint16(len(dirs)))
+			for _, d := range dirs {
+				buf = binary.LittleEndian.AppendUint16(buf, uint16(len(d)))
+				buf = append(buf, d...)
+			}
+			control.WritePacket(server, control.RplyServiceDscDir, buf)
+		}()
+		return client
+	}
+	oldDirs, oldWhole, oldDaemon := maskSearchDirs, searchPathWhole, daemonPathDirs
+	t.Cleanup(func() { maskSearchDirs, searchPathWhole, daemonPathDirs = oldDirs, oldWhole, oldDaemon })
+
+	maskSearchDirs, searchPathWhole, daemonPathDirs = []string{sd}, false, nil
+	learnSearchPath(sd, answer("/etc/slinit.d", "/lib/slinit.d"))
+	if searchPathWhole || daemonPathDirs != nil {
+		t.Fatalf("a daemon that does not load from %s was believed: whole %v, dirs %v", sd, searchPathWhole, daemonPathDirs)
+	}
+
+	learnSearchPath(sd, answer(sd, lib))
+	if !searchPathWhole {
+		t.Fatal("the daemon's path, which holds the directory given, was not taken")
+	}
+	// r5.service is a service of its own (described in lib): its link stays.
+	if err := offlineDisable(sd, "", offlineName(sd, "r5")); err != nil || !exists("boot.d/r5.service") {
+		t.Errorf("disable r5: %v; the link boot.d/r5.service kept: %v", err, exists("boot.d/r5.service"))
+	}
+	// r3.service is described nowhere: the link is r3's, and goes.
+	if err := offlineDisable(sd, "", offlineName(sd, "r3.service")); err != nil || exists("boot.d/r3.service") {
+		t.Errorf("disable r3.service: %v; the link boot.d/r3.service left: %v", err, exists("boot.d/r3.service"))
+	}
+	if word, _, _ := isEnabledVerdict([]string{sd}, "", "r5"); word != "disabled" {
+		t.Errorf("is-enabled r5, whose r5.service link is another service's: %q", word)
 	}
 }
