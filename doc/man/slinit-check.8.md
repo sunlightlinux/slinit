@@ -149,7 +149,12 @@ to a UID or GID inside the dynamic-user range (61184-65519) on a
 service without **dynamic-user**: the pool may give the same ID to a
 dynamic-user service, and a directory such an ID owns is taken for one
 a dynamic-user service left. A **run-as** that does not resolve here
-is not checked for this.
+is not checked for this. It also warns about **dynamic-user** when
+*fs.protected_hardlinks* is 0 on the machine checked: the service can
+then hard-link other users' files into its directories. slinit leaves
+a file with a link outside the directory to its owner when the
+directory changes hands, and warns at that start; the sysctl set to 1
+keeps such links from being made.
 
 **consumer-of** is validated against the producer's service file:
 

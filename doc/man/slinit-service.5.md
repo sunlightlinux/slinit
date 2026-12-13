@@ -510,8 +510,16 @@ what tells you the oldest slinit your configuration will run on. See
     service was unloaded. A cgroup that cannot be read (anything but
     its being gone) keeps the UID held, and is logged once. When the
     pool is exhausted the error counts the UIDs held this way and names
-    some of their services. **kill-all-on-stop** or **kill-mode** =
-    *control-group* ends such processes with the service.
+    some of their services, and likewise those kept for a directory
+    (since 4.19.0). **kill-all-on-stop** or **kill-mode** =
+    *control-group* ends such processes with the service. While a UID
+    is held this way the directories it was given, closed at the stop,
+    are still its service's (since 4.19.0): another **dynamic-user**
+    service naming one is refused at start, and a start without
+    **dynamic-user** leaves what is in it; since that start opens the
+    directory, the UID is from then on kept for the directory, until
+    the service's next stop or unload closes it, and no longer
+    returns by itself.
 
     At start, when a directory is owned by another UID (the service now
     runs under a different one), it is first closed (*root*:*root*,
@@ -527,8 +535,21 @@ what tells you the oldest slinit your configuration will run on. See
     attribute, the directory keeps that owner, instead of being closed,
     until the re-own ends. Files of any other user (root's, a login user's) are left as
     they are. Symbolic links are re-owned as links, never followed;
-    setuid/setgid bits and POSIX ACLs are dropped, as systemd does;
-    mount points inside are crossed. Any entry that cannot be re-owned,
+    setuid/setgid bits and POSIX ACLs are dropped, as systemd does.
+    A mount point inside the directory is not crossed (since 4.19.0;
+    before, what was mounted there was re-owned as well, and a
+    read-only mount failed the start): what is mounted there, the
+    mount point included, keeps its owners, and one line gives their
+    number. Mount the volume as the directory itself to have it
+    re-owned. A mount is known by its mount id (Linux 5.8); on an
+    older kernel by its device, which misses a bind mount of the same
+    file system and takes a btrfs subvolume for a mount. A file with
+    more than one hard link is re-owned only when all its links are
+    inside the directory (since 4.19.0): one that has a name
+    elsewhere may be another service's file linked in, keeps its
+    owner, and one warning gives the number of such files
+    (**slinit-check**(8) warns where *fs.protected_hardlinks* is 0).
+    Any entry that cannot be re-owned,
     or a tree more than 512 levels deep, fails the start, and the
     directory stays closed, so the next start walks it again; a tree
     that deep fails every start until the part the error names is
@@ -550,8 +571,12 @@ what tells you the oldest slinit your configuration will run on. See
     is closed first, then every entry in it that a UID of the pool
     owns is given to the service's user and group (**run-as**; *root*
     without it) and loses setuid/setgid and its POSIX ACLs, and group
-    and other write too when the new owner is *root*; entries of any
-    other owner are left as they are, links are not followed, and each
+    and other write too when the new owner is *root* (and the sticky
+    bit of a directory that would then be *root*:*root* with mode
+    1700, which is how a closed directory looks); entries of any
+    other owner are left as they are, links are not followed, mount
+    points are not crossed, a file with a hard link outside the
+    directory is left, and each
     directory is taken before it is read. The directory gets its
     configured mode and the service's owner last (also for a *root*
     service, whose directory is otherwise left with the owner it has),
@@ -560,7 +585,8 @@ what tells you the oldest slinit your configuration will run on. See
     whose UID lies in the pool's range; **slinit-check**(8) warns
     about such an account). A take-over that cannot be completed fails
     the start and leaves the directory closed, and the next start goes
-    on from there: one without **dynamic-user** completes the
+    on from there (a tree more than 512 levels deep fails that one
+    too, and every start until it is removed by hand): one without **dynamic-user** completes the
     take-over; one with it re-owns the tree, with the entries the
     take-over had already given to the **run-as** user, whose UID is
     kept on the directory for the length of the take-over (extended
@@ -570,7 +596,10 @@ what tells you the oldest slinit your configuration will run on. See
     names as well is not taken over while that service is not stopped,
     or is stopped with its UID still reserved for it: its files are
     that service's, and only the directory itself is given its mode
-    and owner, as before. A directory that shows none of those three
+    and owner, as before. The same holds for a closed directory whose
+    UID is still kept for the service it was closed for (a directory
+    that could not be closed beside it, or processes left in its
+    cgroup). A directory that shows none of those three
     signs is never looked into: for it a start does what it always
     did. What a take-over gave to a **run-as** user a later
     **dynamic-user** start on the same directory re-owns again; what
@@ -606,7 +635,11 @@ what tells you the oldest slinit your configuration will run on. See
     outcome on failure, when a stop-command or reload-command of the
     service is started, since those prepare the directories as the
     start does: a directory that came to show one of the signs while
-    the service ran is taken over then. The POSIX ACLs of the
+    the service ran is taken over then. Measured on xfs with a warm
+    cache, a walk takes 43 to 48 ms for every 10,000 entries, and a
+    start of another service requested during the walk of a
+    100,000-entry tree waited 825 ms. A walk happens only when the
+    directory is not the starting UID's already. The POSIX ACLs of the
     directory itself are dropped along with those of the entries
     taken. While a directory is being walked it is closed, so a
     running service whose own directory lies inside it has no path
@@ -627,7 +660,11 @@ what tells you the oldest slinit your configuration will run on. See
     by another UID and a second service names it too and is not
     stopped (or is stopped with its UID still reserved for it), the
     start fails with an error naming the directory, and nothing in it
-    changes. A stop-command or reload-command of a running service is
+    changes. A refused start leaves nothing behind: the directory
+    keeps its owner and mode, the stop that follows does not close
+    it, the UID goes back to the pool, and none stays reserved for a
+    service that did not run (one kept since an earlier run stays
+    kept). A stop-command or reload-command of a running service is
     not refused in that case; it runs with the directory left as it
     is, and one line is logged. A directory that is already the
     starting service's UID's, or that its own stop closed, is no
@@ -638,9 +675,14 @@ what tells you the oldest slinit your configuration will run on. See
     its owner (a root service leaves the owner). The dynamic service
     goes on through what it has open and through whatever the mode
     lets other users do; once the directory is the **run-as** user's
-    the dynamic service's next start is refused while the other one
-    is not stopped. Give each service a directory of its own.
-    (since 4.19.0)
+    every start of the dynamic service is refused while the other one
+    is not stopped, a restart included: an application with
+    **dynamic-user** that shares its **logs-directory** with a
+    **run-as** log shipper and is restarted, or crashes and is
+    restarted by **restart**, while the shipper runs stays down until
+    the shipper is stopped. Give each service a directory of its own,
+    or run both under one **run-as** user instead of
+    **dynamic-user**. (since 4.19.0)
 
     The **configuration-directory** is the administrator's and the
     service owns nothing in it. One that exists is left exactly as it
