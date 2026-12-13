@@ -436,26 +436,6 @@ func (c *Connection) serveRequests() {
 	}
 }
 
-// lockFree reports whether mu could be taken within lockFreeWait.
-func lockFree(mu interface {
-	TryLock() bool
-	Unlock()
-}) bool {
-	for deadline := time.Now().Add(writeDeadline + lockFreeWait); ; time.Sleep(time.Millisecond) {
-		if mu.TryLock() {
-			mu.Unlock()
-			return true
-		}
-		if time.Now().After(deadline) {
-			return false
-		}
-	}
-}
-
-// lockFreeWait is what a lock is given beyond a write's deadline: none
-// is kept across a call into the service set.
-var lockFreeWait = time.Second
-
 func (c *Connection) dispatch(cmd uint8, payload []byte) error {
 	// Defense-in-depth: even though the control socket is mode 0600, an
 	// unauthorized peer (different UID, kernel without SO_PEERCRED, or a

@@ -54,7 +54,7 @@ func Serve(ln net.Listener, ss *service.ServiceSet, version string, logf func(st
 			// A scrape only reads; a panic in rendering it ends this
 			// connection, not PID 1 (one from inside the service set
 			// still does: see internal/crashguard).
-			defer crashguard.Serving("a metrics connection", nil)()
+			defer crashguard.Serving("a metrics connection")()
 			if err := handle(conn, ss, version); err != nil && logf != nil {
 				logf("metrics: %v", err)
 			}

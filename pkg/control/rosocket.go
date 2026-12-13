@@ -230,9 +230,10 @@ func serveReadOnly(s *Server, conn net.Conn) {
 	// the connection (the caller closes it), not PID 1. Not so on the
 	// control socket, whose peer is root and whose handlers change the
 	// service set in several steps: a panic there is PID 1's crash.
-	defer crashguard.Serving("a read-only control connection", func() bool {
-		return lockFree(&s.mu) && lockFree(&s.roList.mu)
-	})()
+	// No lock taken while answering outlives a panic: the cache's is
+	// unlocked by a defer (roListCache.get), and s.mu is taken only by
+	// the accept loop, around this function.
+	defer crashguard.Serving("a read-only control connection")()
 	_ = conn.SetDeadline(time.Now().Add(roConnLifetime))
 	// Handles of this connection's CmdFindService answers: few, since a
 	// connection makes at most roMaxRequests requests.
@@ -368,16 +369,23 @@ func writeReadOnlyList(conn net.Conn, s *Server, kind int, encode func(service.S
 // each request until it was cached with them; its uptime is then up to
 // roListTTL old.
 func writeReadOnlyCached(conn net.Conn, s *Server, kind int, build func() []byte) error {
-	c := &s.roList
+	_, err := conn.Write(s.roList.get(kind, build))
+	return err
+}
+
+// get returns the cached reply of kind, built anew when it is older
+// than roListTTL. The unlock is deferred: a panic in build is recovered
+// by the connection it happened on (serveReadOnly), and the lock must
+// not stay behind with it.
+func (c *roListCache) get(kind int, build func() []byte) []byte {
 	c.mu.Lock()
+	defer c.mu.Unlock()
 	buf := c.buf[kind]
 	if buf == nil || time.Since(c.at[kind]) > roListTTL {
 		buf = build()
 		c.buf[kind], c.at[kind] = buf, time.Now()
 	}
-	c.mu.Unlock()
-	_, err := conn.Write(buf)
-	return err
+	return buf
 }
 
 // encodeReadOnlyList encodes the whole list reply.

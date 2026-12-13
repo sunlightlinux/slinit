@@ -101,7 +101,7 @@ func TestServingPanicIsRecovered(t *testing.T) {
 	for i, what := range []string{"own", "runtime", "sort"} {
 		crashes, logs := install(t)
 		select {
-		case <-crashguardtest.Serve(what, func() bool { return true }):
+		case <-crashguardtest.Serve(what):
 		case c := <-crashes:
 			t.Fatalf("%s: crash path for a panic in the serving code:\n%s", what, c.stack)
 		case <-time.After(5 * time.Second):
@@ -129,7 +129,7 @@ func TestServingPanicInAnotherPackageCrashes(t *testing.T) {
 			if !strings.Contains(c.name, frame) {
 				t.Errorf("%s: name %q does not say which frame", what, c.name)
 			}
-		case <-crashguardtest.Serve(what, func() bool { return true }):
+		case <-crashguardtest.Serve(what):
 			t.Errorf("%s: recovered a panic that passed through another package", what)
 		case <-time.After(5 * time.Second):
 			t.Fatalf("%s: neither", what)
@@ -141,27 +141,13 @@ func TestServingPanicInAnotherPackageCrashes(t *testing.T) {
 	}
 }
 
-func TestServingPanicWithALockLeftHeldCrashes(t *testing.T) {
-	crashes, _ := install(t)
-	select {
-	case c := <-crashes:
-		if !strings.Contains(c.name, "left a lock held") {
-			t.Errorf("name = %q", c.name)
-		}
-	case <-crashguardtest.Serve("own", func() bool { return false }):
-		t.Fatal("recovered with a lock left held")
-	case <-time.After(5 * time.Second):
-		t.Fatal("neither")
-	}
-}
-
 // A client can repeat a panicking request as fast as it connects.
 func TestRecoveredPanicsAreRateLimited(t *testing.T) {
 	_, logs := install(t)
 	clock := time.Unix(1000, 0)
 	SetNow(func() time.Time { return clock })
 	for i := 0; i < 50; i++ {
-		<-crashguardtest.Serve("own", nil)
+		<-crashguardtest.Serve("own")
 	}
 	if n := len(logs()); n != LogBurst {
 		t.Fatalf("%d lines for 50 panics, want %d", n, LogBurst)
@@ -170,7 +156,7 @@ func TestRecoveredPanicsAreRateLimited(t *testing.T) {
 		t.Errorf("Recovered() = %d, want 50: the count is not rate-limited", Recovered())
 	}
 	clock = clock.Add(LogWindow)
-	<-crashguardtest.Serve("own", nil)
+	<-crashguardtest.Serve("own")
 	l := logs()
 	if len(l) != LogBurst+2 {
 		t.Fatalf("%d lines after the window, want %d (one panic and the summary)", len(l), LogBurst+2)
@@ -204,7 +190,7 @@ func TestWithoutHandlerPanicsPropagate(t *testing.T) {
 		case "timer":
 			AfterFunc("timer", 0, func() { panic("unrecovered timer") })
 		case "serving":
-			crashguardtest.Serve("own", nil)
+			crashguardtest.Serve("own")
 		}
 		time.Sleep(10 * time.Second)
 		os.Exit(0)

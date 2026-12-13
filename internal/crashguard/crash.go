@@ -167,7 +167,7 @@ func crash(h Handler, name string, v any, st []byte) {
 // a defer statement, and what it returns is deferred:
 //
 //	func serveReadOnly(conn net.Conn) {
-//		defer crashguard.Serving("a read-only control connection", nil)()
+//		defer crashguard.Serving("a read-only control connection")()
 //		...
 //	}
 //
@@ -176,10 +176,14 @@ func crash(h Handler, name string, v any, st []byte) {
 //
 // A panic is recovered only if every function of this module on the
 // panicking goroutine's stack is in the package of the function that
-// called Serving, and sane (if not nil) then reports that the serving
-// code's own locks are free. Otherwise it goes to the handler. Without a
-// handler nothing is recovered.
-func Serving(name string, sane func() bool) func() {
+// called Serving. Otherwise it goes to the handler. Without a handler
+// nothing is recovered.
+//
+// The deferred unlocks of the serving code have run by then, so what it
+// locks while answering it must unlock by defer: a lock left held by a
+// recovered panic blocks every later client, and nothing here can tell
+// such a lock from one another goroutine is holding for a while.
+func Serving(name string) func() {
 	// Here, not in the deferred function: this runs in the function
 	// that serves, the deferred one under whatever panicked.
 	serving := ""
@@ -200,9 +204,6 @@ func Serving(name string, sane func() bool) func() {
 		st := stack()
 		if foreign := foreignFrame(serving); foreign != "" {
 			crash(*h, name+" (in "+foreign+")", v, st)
-		}
-		if sane != nil && !sane() {
-			crash(*h, name+" (left a lock held)", v, st)
 		}
 		recovered.Add(1)
 		logRecovered(name, v, st)

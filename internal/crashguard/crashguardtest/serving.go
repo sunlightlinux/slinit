@@ -18,17 +18,17 @@ import (
 // package that the standard library calls, "other" under a call into
 // another package of the module, "deep" 200 frames down a recursion
 // there, "generic" under a generic function of it.
-func Serve(what string, sane func() bool) (returned chan struct{}) {
+func Serve(what string) (returned chan struct{}) {
 	returned = make(chan struct{})
 	go func() {
-		handle(what, sane)
+		handle(what)
 		close(returned)
 	}()
 	return returned
 }
 
-func handle(what string, sane func() bool) {
-	defer crashguard.Serving("a test connection", sane)()
+func handle(what string) {
+	defer crashguard.Serving("a test connection")()
 	switch what {
 	case "own":
 		panic("own")
