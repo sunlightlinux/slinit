@@ -43,6 +43,14 @@ func TestConvertedRefuseManualE2E(t *testing.T) {
 	if rc, out, _ := ctl("is-active", "rs"); rc == 0 {
 		t.Errorf("rs is %s after a refused start", strings.TrimSpace(out))
 	}
+	// restart of the stopped service is refused in words, not "reply 114".
+	if rc, _, stderr := ctl("restart", "rs"); rc == 0 || !strings.Contains(stderr, "refuses manual start") {
+		t.Errorf("restart rs while stopped: exit %d: %s", rc, stderr)
+	}
+	// A pattern is no service name, and the error says so.
+	if rc, _, stderr := ctl("start", "r*"); rc == 0 || !strings.Contains(stderr, "takes no pattern") || strings.Contains(stderr, "unexpected reply") {
+		t.Errorf("start 'r*': exit %d: %s", rc, stderr)
+	}
 	if rc, _, stderr := ctl("start", "puller"); rc != 0 {
 		t.Fatalf("start puller: exit %d: %s", rc, stderr)
 	}

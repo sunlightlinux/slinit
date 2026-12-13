@@ -2490,6 +2490,13 @@ func loadServiceHandle(conn net.Conn, name string) (uint32, error) {
 		return 0, fmt.Errorf("service '%s' could not be loaded%s", name, loadReason(payload))
 	case control.RplyServiceLoadErr:
 		return 0, fmt.Errorf("service '%s' load error%s", name, loadReason(payload))
+	case control.RplyBadReq:
+		// The daemon refuses a name that is no service name. The usual
+		// one is a shell pattern, which systemctl would expand.
+		if strings.ContainsAny(name, "*?[") {
+			return 0, fmt.Errorf("'%s' is not a service name: this command takes no pattern (slinitctl list-units '%s' lists the services it matches)", name, name)
+		}
+		return 0, fmt.Errorf("'%s' is not a valid service name", name)
 	default:
 		return 0, fmt.Errorf("unexpected reply: %d", rply)
 	}
@@ -3117,6 +3124,10 @@ func cmdRestart(conn net.Conn, name string, pin bool, force bool, ignoreUnstarte
 		info("Service '%s' restarted.\n", name)
 	case control.RplyShuttingDown:
 		return fmt.Errorf("system is shutting down")
+	case control.RplyManualRefused:
+		return fmt.Errorf("service '%s' refuses manual start (refuse-manual-start = yes); it is stopped, and starts as a dependency of another service", name)
+	case control.RplyPinnedStopped:
+		return fmt.Errorf("service '%s' is pinned stopped", name)
 	default:
 		return fmt.Errorf("start failed: reply %d", rply)
 	}
