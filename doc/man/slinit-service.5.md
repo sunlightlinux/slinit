@@ -576,7 +576,7 @@ what tells you the oldest slinit your configuration will run on. See
     **dynamic-user** start on the same directory re-owns again; what
     it gave to *root* stays root's (a re-own never takes root's
     files), so a dynamic-user service does not get back the files of
-    a directory that a root service took over. (since 4.18.0)
+    a directory that a root service took over. (since 4.19.0)
 
     A directory inside the tree that another service names as its own
     (**state-directory** = *app/data* under this service's *app*) is
@@ -640,7 +640,7 @@ what tells you the oldest slinit your configuration will run on. See
     lets other users do; once the directory is the **run-as** user's
     the dynamic service's next start is refused while the other one
     is not stopped. Give each service a directory of its own.
-    (since 4.18.0)
+    (since 4.19.0)
 
     The **configuration-directory** is the administrator's and the
     service owns nothing in it. One that exists is left exactly as it
