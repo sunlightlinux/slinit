@@ -24,9 +24,31 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+## [4.17.1] — 2026-12-13
+
+**What one laptop's journal showed.** Five things read off the journal
+of a single boot: four fixes, and slinit's own messages, which were
+missing from it. The control protocol stays at version 7; no command,
+reply, directive or option is added. What changes for an existing
+setup:
+
+- `slinit-journalctl` shows entries with the identifier `slinit`: what
+  PID 1 logged at or above `--log-level`. A reader that counts journal
+  entries sees more of them; `-u NAME` and `-k` are unaffected.
+- `slinit-journalctl -k` no longer prints `SUBSYSTEM=` and `DEVICE=`
+  lines as messages: about half as many kernel lines on a machine with
+  many devices, and the values are in `KERNEL_SUBSYSTEM` and
+  `KERNEL_DEVICE`.
+- The STARTED entry of a start that a condition skipped ends in
+  `(skipped: REASON)`; a script that matches the whole message needs
+  the suffix.
+- The login1 bus policy file changed: a system with polkitd stops
+  logging "Rejected send message" at each authorization check once
+  dbus has reloaded its configuration, or after a reboot.
+
 ### Added
 
-- **slinit's own messages are in the journal.** The journal held each
+- **slinit's own messages are in the journal** (since 4.17.1). The journal held each
   service's state changes and output, but nothing slinit itself said: a
   warning, an error, the reason a start failed or was skipped went to
   the console and, where one runs, to a syslog daemon. On a system with

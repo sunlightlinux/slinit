@@ -132,7 +132,7 @@ value of at most 256 KiB; the server refuses a request beyond those.
     *_uid* and *_exe* in **-o verbose** before trusting it. slinit's
     own log messages carry **slinit**: **-t slinit -p warning** lists
     what PID 1 warned about (their level is also in the field
-    **SLINIT_LOG_LEVEL**).
+    **SLINIT_LOG_LEVEL**; since 4.17.1).
 
 **-T**, **--exclude-identifier=**\ *IDENT*
 :   Drop events whose SYSLOG_IDENTIFIER matches. Repeatable.

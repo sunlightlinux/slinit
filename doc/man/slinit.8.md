@@ -430,7 +430,8 @@ long options may be written with one or two leading dashes.
 :   Minimum level for the main log facility. One of *debug*, *info*,
     *notice*, *warn*, *error*. Default *info*. It is also the level
     from which slinit's own messages are entered in the journal, with
-    the identifier **slinit** (**slinit-journalctl -t slinit**).
+    the identifier **slinit** (**slinit-journalctl -t slinit**; since
+    4.17.1).
 
 **\--console-level** *level*
 :   Minimum level for the console. Defaults to **\--log-level**;
