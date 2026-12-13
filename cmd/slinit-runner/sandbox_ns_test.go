@@ -521,3 +521,55 @@ echo secret > "$BASE/hidden/below/secret"`, false) {
 		t.Errorf("working directory %q (err %v), want /\n%s", lines[len(lines)-1], err, out)
 	}
 }
+
+// Without /proc the sandbox cannot name a mount to the kernel
+// (/proc/self/fd/N) nor read the mount table. Every setting that mounts
+// must then fail the start. The missing /proc was read as "the path is
+// missing", which several settings skip: protect-system, private-tmp,
+// inaccessible-paths, protect-home and the protect-kernel settings were
+// silently not applied and the service started.
+func TestSandboxWithoutProcFailsTheStart(t *testing.T) {
+	if !inMountNS(t, `mount -t tmpfs tmpfs "$BASE"
+mkdir "$BASE/d" "$BASE/empty"
+echo x > "$BASE/d/f"
+mount -t tmpfs -o mode=755 tmpfs /proc`, false) {
+		return
+	}
+	base := os.Getenv("BASE")
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("no sh")
+	}
+	for _, args := range [][]string{
+		{"--protect-system=yes"},
+		{"--protect-system=full"},
+		{"--protect-system=strict"},
+		{"--private-tmp"},
+		{"--protect-home=yes"},
+		{"--protect-home=read-only"},
+		{"--protect-home=tmpfs"},
+		{"--inaccessible-path=" + base + "/d"},
+		{"--inaccessible-path=" + base + "/d/f"},
+		{"--read-only-path=" + base + "/d"},
+		{"--read-write-path=" + base + "/d"},
+		{"--tmpfs-path=" + base + "/d"},
+		{"--bind-path=" + base + "/d:" + base + "/empty"},
+		{"--bind-ro-path=" + base + "/d:" + base + "/empty"},
+		{"--protect-kernel-tunables"},
+		{"--protect-kernel-modules"},
+		{"--protect-kernel-logs"},
+		{"--protect-control-groups"},
+		{"--protect-hostname"},
+	} {
+		out, err := runRunner(t, append(args, "--", sh, "-c", "echo STARTED")...)
+		if err == nil || strings.Contains(out, "STARTED") {
+			t.Errorf("%v without /proc: the service started (%v)\n%s", args, err, out)
+		} else if !strings.Contains(out, "/proc") {
+			t.Errorf("%v without /proc: the refusal does not name /proc:\n%s", args, out)
+		}
+	}
+	// A setting that mounts nothing starts as before.
+	if out, err := runRunner(t, "--no-new-privs", "--", sh, "-c", "echo STARTED"); err != nil || !strings.Contains(out, "STARTED") {
+		t.Errorf("--no-new-privs without /proc: %v\n%s", err, out)
+	}
+}
