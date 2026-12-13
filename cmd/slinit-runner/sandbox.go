@@ -1160,8 +1160,10 @@ func remountTreeByTable(what, top string, r treeRemount) error {
 // told by their parent ids and what each is like by its flags, and a
 // rename changes neither. Only for a mount that is left as it is
 // because nothing leads to it do the paths count, and for that the
-// table must read the same twice before and twice after
-// (proveUnreachable).
+// table is read twice before and twice after (proveUnreachable): the
+// mounts on the way to it must be listed the same each time, and in
+// a way that can be true of one moment (unsettledMounts). What is
+// renamed elsewhere meanwhile does not matter.
 func treeAsWanted(real string, top int, r treeRemount) (entries []mountEntry, pending string, ok bool) {
 	table, err := readMountinfo()
 	if err != nil {
@@ -1172,17 +1174,29 @@ func treeAsWanted(real string, top int, r treeRemount) (entries []mountEntry, pe
 	if pending != "" || len(left) == 0 {
 		return entries, pending, pending == ""
 	}
-	table, stable := stableMountinfo()
-	if !stable {
+	// Two readings before and two after what is found out about the
+	// mounts left; the one the verdicts are made on is the second.
+	var tables [4][]mountEntry
+	read := func(i int) bool {
+		table, err := readMountinfo()
+		tables[i] = parseMountTable(table)
+		return err == nil
+	}
+	if !read(0) || !read(1) {
 		return nil, left[0].point, false
 	}
-	entries = parseMountTable(table)
+	entries = tables[1]
 	if left, pending = treeLeft(entries, real, top, r); pending != "" {
 		return entries, pending, false
 	}
-	proven := proveUnreachable(table, entries, left)
+	proven := proveUnreachable(entries, left)
+	if len(proven) > 0 && !(read(2) && read(3)) {
+		return nil, left[0].point, false
+	}
+	shaky := unsettledMounts(tables[:]...)
+	idx := indexMounts(entries)
 	for _, m := range left {
-		if !proven[m.id] {
+		if !proven[m.id] || idx.onTheWay(shaky, m) {
 			return entries, m.point, false
 		}
 	}
@@ -1236,39 +1250,34 @@ func remountByID(m mountPoint, flags uintptr) (reached bool, openErr, err error)
 	return true, nil, nil
 }
 
-// proveUnreachable returns those of left, mounts of the table (its
-// text and its entries), that can be reached by nobody through their
-// path, so that leaving them as they are leaves nothing open. For a
-// mount that takes all of:
+// proveUnreachable returns those of left, mounts of the table entries,
+// that can be reached by nobody through their path, so that leaving
+// them as they are leaves nothing open. For a mount that takes one of:
 //
-//   - the table is one that can have been true at one moment
-//     (tableConsistent);
 //   - by the table the path leads to another mount, one mounted later
 //     on it or on a directory above it (shadowed), and following the
-//     path as far as it goes does arrive on that mount; or the path
-//     ends with EACCES in a directory of a mount it hangs below (in a
-//     user namespace /sys/kernel/debug is mode 0700 and owned by a
-//     root that is not ours, so /sys/kernel/debug/tracing is out of
-//     reach; the service cannot get there either); or the directory it
-//     is mounted on was removed, which the kernel marks with a suffix
-//     no file name can hold;
-//   - the table reads the same afterwards, twice in a row.
+//     path as far as it goes does arrive on that mount;
+//   - the path ends with EACCES in a directory of a mount it hangs
+//     below (in a user namespace /sys/kernel/debug is mode 0700 and
+//     owned by a root that is not ours, so /sys/kernel/debug/tracing
+//     is out of reach; the service cannot get there either);
+//   - the directory it is mounted on was removed, which the kernel
+//     marks with a suffix no file name can hold.
 //
 // A path that merely leads elsewhere at the moment, as during a
 // rename, passes none of this, and the caller tries again. The table
 // is indexed once for all of left, and a directory on the way to
 // several of them is opened once.
 //
-// This is evidence, not proof: every line of the table is true of the
-// moment it was read at, and a table can be put together from several
-// moments that looks like one (it takes a mount whose directory can
-// be renamed into the place of the one that covers it, three renames
-// timed between two lines, four readings in a row). The kernels that
-// have mount_setattr(2) do not come here for a remount that protects.
-func proveUnreachable(table string, entries []mountEntry, left []mountPoint) map[int]bool {
-	if !tableConsistent(entries) {
-		return nil
-	}
+// The caller holds this against the readings before and after
+// (unsettledMounts). It is evidence, not proof: every line of a table
+// is true of the moment it was read at, and readings can be put
+// together from several moments that look like one and the same (it
+// takes a mount whose directory can be renamed into the place of the
+// one that covers it, three renames timed between two lines, four
+// readings in a row). The kernels that have mount_setattr(2) do not
+// come here for a remount that protects.
+func proveUnreachable(entries []mountEntry, left []mountPoint) map[int]bool {
 	idx := indexMounts(entries)
 	reach := newDeepestWalker()
 	defer reach.close()
@@ -1294,62 +1303,93 @@ func proveUnreachable(table string, entries []mountEntry, left []mountPoint) map
 			}
 		}
 	}
-	if len(proven) == 0 {
-		return nil
-	}
-	if after, ok := stableMountinfo(); !ok || after != table {
-		return nil
-	}
 	return proven
 }
 
-// tableConsistent reports whether a mount table can be a picture of one
-// moment, as far as its paths tell: a mount lies at or below the mount
-// point of its parent, and no two mounts with one parent lie at one
-// path (a mount made on a path that has a mount is that one's child).
-// A table read while directories are renamed breaks these: its lines
-// are true of different moments.
-func tableConsistent(entries []mountEntry) bool {
-	points := make(map[int]string, len(entries))
-	for _, e := range entries {
-		points[e.id] = e.point
-	}
-	seen := make(map[mountChild]bool, len(entries))
-	for _, e := range entries {
-		above, ok := points[e.parent]
-		if !ok || e.parent == e.id {
-			continue
-		}
-		k := mountChild{e.parent, e.point}
-		if seen[k] {
-			return false
-		}
-		seen[k] = true
-		if !underAny(e.point, []string{strings.TrimSuffix(above, "//deleted")}) {
-			return false
-		}
-	}
-	return true
+// unsettledMount is a mount the readings of the table do not agree on,
+// with every mount point they gave it.
+type unsettledMount struct {
+	id     int
+	points []string
 }
 
-// stableMountinfo reads the mount table until two reads in a row give
-// the same text; ok is false when they never do.
-func stableMountinfo() (table string, ok bool) {
-	prev, err := readMountinfo()
-	if err != nil {
-		return "", false
+// unsettledMounts lists the mounts that several readings of the mount
+// table do not list the same way (another parent, another mount point,
+// or not in each), and those a reading lists in a way that cannot be
+// true of one moment: a mount that is not at or below the mount point
+// of its parent, and two mounts of one parent at one path (a mount
+// made on a path that has a mount is that one's child). A table read
+// while directories are renamed does that: its lines are true of
+// different moments.
+func unsettledMounts(tables ...[]mountEntry) []unsettledMount {
+	type place struct {
+		parent int
+		point  string
 	}
-	for range 5 {
-		next, err := readMountinfo()
-		if err != nil {
-			return "", false
+	seen := map[int]map[place]int{}
+	var order []int
+	bad := map[int]bool{}
+	for _, entries := range tables {
+		points := make(map[int]string, len(entries))
+		for _, e := range entries {
+			points[e.id] = e.point
 		}
-		if next == prev {
-			return next, true
+		first := make(map[mountChild]int, len(entries))
+		for _, e := range entries {
+			if seen[e.id] == nil {
+				seen[e.id] = map[place]int{}
+				order = append(order, e.id)
+			}
+			seen[e.id][place{e.parent, e.point}]++
+			above, ok := points[e.parent]
+			if !ok || e.parent == e.id {
+				continue
+			}
+			k := mountChild{e.parent, e.point}
+			if other, dup := first[k]; dup {
+				bad[e.id], bad[other] = true, true
+			} else {
+				first[k] = e.id
+			}
+			if !underAny(e.point, []string{strings.TrimSuffix(above, "//deleted")}) {
+				bad[e.id], bad[e.parent] = true, true
+			}
 		}
-		prev = next
 	}
-	return "", false
+	var out []unsettledMount
+	for _, id := range order {
+		places := seen[id]
+		n := 0
+		for _, c := range places {
+			n += c
+		}
+		if len(places) == 1 && n == len(tables) && !bad[id] {
+			continue
+		}
+		u := unsettledMount{id: id}
+		for p := range places {
+			u.points = append(u.points, p.point)
+		}
+		out = append(out, u)
+	}
+	return out
+}
+
+// tableConsistent reports whether one reading of the mount table can
+// be a picture of one moment, as far as its paths tell.
+func tableConsistent(entries []mountEntry) bool { return len(unsettledMounts(entries)) == 0 }
+
+// onTheWay reports whether one of the unsettled mounts is on the way
+// to m: m itself, a mount m hangs below, or one listed at the path of
+// m or at a directory above it. Where the path of m leads, by the
+// table, depends on those and on no other.
+func (x *mountIndex) onTheWay(unsettled []unsettledMount, m mountPoint) bool {
+	for _, u := range unsettled {
+		if u.id == m.id || x.hangsBelow(m.id, u.id) || underAny(m.point, u.points) {
+			return true
+		}
+	}
+	return false
 }
 
 // deepestWalker follows mount points, as the table lists them, as far
