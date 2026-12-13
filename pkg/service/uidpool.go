@@ -264,11 +264,72 @@ func (p *UIDPool) releaseDrainedLocked() {
 			p.noteUnreadableLocked(uid, err)
 			continue
 		}
+		// Kept for its directories as well (KeepForDir): the cgroup
+		// is no longer a reason, the open directory still is.
+		if len(p.reservedDirs[uid]) > 0 {
+			delete(p.drain, uid)
+			delete(p.unreadable, uid)
+			continue
+		}
 		if owner := p.inUse[uid]; p.unloaded[uid] && p.last[owner] == uid {
 			delete(p.last, owner)
 		}
 		p.releaseLocked(uid)
 	}
+}
+
+// MarkUnloaded notes that the owner of the reserved uid has been
+// unloaded with a directory of the UID still open: no stop or unload
+// of it will come to close the directory and give the UID back, so the
+// set does (ServiceSet.releaseOrphanUIDs).
+func (p *UIDPool) MarkUnloaded(uid uint32) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.reserved[uid] {
+		p.unloaded[uid] = true
+	}
+}
+
+// orphanUID is a UID kept for the directories of a service that has
+// been unloaded.
+type orphanUID struct {
+	uid  uint32
+	dirs []process.ServiceDir
+}
+
+// Orphans lists the UIDs kept for the directories of unloaded services
+// whose cgroup, if they were held for one, has emptied: the UIDs that
+// can go back to the pool once those directories are closed. None, and
+// nothing read, unless a service was unloaded with a UID kept.
+func (p *UIDPool) Orphans() []orphanUID {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if len(p.unloaded) == 0 {
+		return nil
+	}
+	p.releaseDrainedLocked()
+	var out []orphanUID
+	for uid := range p.unloaded {
+		if _, draining := p.drain[uid]; draining || !p.reserved[uid] {
+			continue
+		}
+		out = append(out, orphanUID{uid, append([]process.ServiceDir(nil), p.reservedDirs[uid]...)})
+	}
+	return out
+}
+
+// ReleaseOrphan gives back a UID listed by Orphans, its directories
+// closed, and forgets its owner's name.
+func (p *UIDPool) ReleaseOrphan(uid uint32) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !p.unloaded[uid] {
+		return
+	}
+	if owner := p.inUse[uid]; p.last[owner] == uid {
+		delete(p.last, owner)
+	}
+	p.releaseLocked(uid)
 }
 
 // Forget drops what the pool remembers of owner, the UID it held last,
@@ -342,7 +403,9 @@ func (p *UIDPool) HeldDirs(except string) []process.ServiceDir {
 // in a directory that is no longer closed, and must not go back to the
 // pool when the cgroup empties: it is kept for its directories instead,
 // as Reserve keeps one, until its service's next stop or unload closes
-// them.
+// them. The cgroup is still watched, and a service that was unloaded
+// stays marked so: it has no stop or unload to come, and its UID goes
+// back through Orphans once the cgroup is empty.
 func (p *UIDPool) KeepForDir(path, except string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -353,10 +416,7 @@ func (p *UIDPool) KeepForDir(path, except string) {
 		for _, d := range p.drainDirs[uid] {
 			if d.Path == path {
 				p.reservedDirs[uid] = p.drainDirs[uid]
-				delete(p.drain, uid)
 				delete(p.drainDirs, uid)
-				delete(p.unloaded, uid)
-				delete(p.unreadable, uid)
 				break
 			}
 		}

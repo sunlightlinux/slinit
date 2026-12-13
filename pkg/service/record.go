@@ -1138,6 +1138,7 @@ func (sr *ServiceRecord) allocateDynamicUID() error {
 		return nil
 	}
 	pool := sr.services.UIDPool()
+	sr.services.releaseOrphanUIDs(nil)
 	reserved, dirs, wasReserved := pool.ReservedFor(sr.serviceName)
 	uid, err := pool.Allocate(sr.serviceName)
 	if err != nil {
@@ -1273,8 +1274,83 @@ func (sr *ServiceRecord) unloadDynamicUID() {
 		pool.Forget(sr.serviceName)
 		return
 	}
+	if sr.dynamicUser {
+		// Nothing of this service comes back to close the directory:
+		// the set does, once nothing else uses it (releaseOrphanUIDs).
+		pool.MarkUnloaded(uid)
+		sr.services.logger.Error("Service '%s': dynamic-user: unloaded with a directory still open; "+
+			"UID %d stays reserved until the directory can be closed", sr.serviceName, uid)
+		return
+	}
 	sr.services.logger.Error("Service '%s': dynamic-user: unloaded with a directory still open; "+
 		"UID %d stays reserved until slinit restarts", sr.serviceName, uid)
+}
+
+// dirInUse reports whether a service that is not stopped, other than
+// except, names path or a directory inside it, or opened one there at
+// its start: closing path would cut that service off.
+func (ss *ServiceSet) dirInUse(path string, except *ServiceRecord) bool {
+	in := func(p string) bool { return p == path || strings.HasPrefix(p, path+"/") }
+	for _, svc := range ss.ListServices() {
+		rec := svc.Record()
+		if rec == except || svc.State() == StateStopped {
+			continue
+		}
+		for _, d := range rec.serviceDirs {
+			if in(d.Path) {
+				return true
+			}
+		}
+		for p := range rec.dirIDs {
+			if in(p) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// releaseOrphanUIDs gives back the UIDs kept for the directories of
+// services that have been unloaded (UIDPool.Orphans): a UID held for
+// processes left in a cgroup whose directory a service without
+// dynamic-user then opened, or one whose service was unloaded while
+// another ran on its directory. Their own service has no stop or unload
+// to come, so each directory is closed here as an unload closes it,
+// once no service that is not stopped names it, and the UID is
+// released. One whose directory is still in use, or cannot be closed,
+// waits for the next call. stopping is the service whose stop or unload
+// is in progress, which no longer counts as using anything.
+//
+// Called where a directory may have become free (a service with
+// directories stopped or unloaded) and before a UID is allocated; it
+// costs nothing while the pool has no such UID.
+func (ss *ServiceSet) releaseOrphanUIDs(stopping *ServiceRecord) {
+	pool := ss.UIDPool()
+	for _, o := range pool.Orphans() {
+		closed := true
+		for _, d := range o.dirs {
+			if process.DynamicOwnsDir(d) && ss.dirInUse(d.Path, stopping) {
+				closed = false
+				break
+			}
+		}
+		if !closed {
+			continue
+		}
+		for _, d := range o.dirs {
+			if !process.DynamicOwnsDir(d) {
+				continue
+			}
+			if err := process.LockDynamicServiceDir(d, o.uid, o.uid); err != nil {
+				ss.logger.Error("dynamic-user: closing %s, left by an unloaded service: %v; UID %d stays reserved",
+					d.Path, err, o.uid)
+				closed = false
+			}
+		}
+		if closed {
+			pool.ReleaseOrphan(o.uid)
+		}
+	}
 }
 
 // namesServiceDir reports whether path is among this service's
@@ -5226,6 +5302,9 @@ func (sr *ServiceRecord) Stopped() {
 	sr.stopDynamicUID()
 	sr.dirIDs = nil
 	sr.dirRefused = ""
+	if len(sr.serviceDirs) > 0 {
+		sr.services.releaseOrphanUIDs(sr)
+	}
 
 	// Tear down the $NOTIFY_SOCKET listener (no-op when disabled). The
 	// stored fds outlive the socket — a fresh listener is created on the

@@ -522,6 +522,7 @@ func (ss *ServiceSet) unloadService(svc Service, allowed func() bool) bool {
 	}
 	rec.PrepareForUnload()
 	rec.unloadDynamicUID()
+	ss.releaseOrphanUIDs(rec)
 	rec.CloseOutputPipe()
 	if orphan != nil {
 		orphan.CloseOutputPipe()
