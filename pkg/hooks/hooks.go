@@ -180,6 +180,8 @@ func runOne(point, path string, logger *logging.Logger) error {
 	// its own left running is not touched.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error {
+		// Called by os/exec on its own goroutine: a panic here is PID 1's.
+		defer crashguard.Guard("hooks.runOne cancel")
 		if cmd.Process != nil {
 			// Negative pid = kill entire process group.
 			return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)

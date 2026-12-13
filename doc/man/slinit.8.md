@@ -949,7 +949,8 @@ for sockets that already exist. A value already that high is left
 alone. A lower value set later with **sysctl**(8) applies to the
 sockets created after it.
 
-**A panic in slinit.** As PID 1, a panic anywhere in slinit ends in
+**A panic in slinit.** As PID 1, a panic in slinit's own code, on
+whichever goroutine, ends in
 the crash path, not in an exit (which the kernel answers with
 "Attempted to kill init!" and nothing synced): the message and the
 stack of the goroutine that panicked go to */dev/console*, the crash
@@ -962,8 +963,14 @@ before the reboot is forced, and the hardware watchdog is fed by the
 path as it advances, not by the clock, so a hang resets the machine;
 only the crash shell is waited for. In a container
 the message and the stack go to standard error and slinit exits with
-status 111. Before this applied to the main goroutine only; a panic on
-any other one ended the process at once. The exception is the code
+status 111, the catch-all logger having been stopped first so that the
+message is not lost in it. Before this applied to the main goroutine
+only; a panic on any other one ended the process at once. What the Go
+runtime calls a fatal error is not a panic and cannot be caught: two
+goroutines writing one map at once, memory exhausted, a stack grown
+past its limit, a deadlock of all goroutines. Those still end the
+process at once, and for PID 1 that is the kernel panic. A crash while
+a **poweroff** or **halt** is under way ends in that, not in a reboot. The exception is the code
 that answers one client on the read-only socket or the metrics
 endpoint, which anyone who can connect may talk to and which change
 nothing: a panic there, in that code itself, closes that client's

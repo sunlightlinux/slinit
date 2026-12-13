@@ -4,6 +4,8 @@ import (
 	"os"
 	"os/exec"
 	"syscall"
+
+	"github.com/sunlightlinux/slinit/internal/crashguard"
 )
 
 // ownProcessGroup puts a hook or tool PID 1 runs in a process group of
@@ -27,6 +29,8 @@ func ownProcessGroup(cmd *exec.Cmd) {
 	cmd.SysProcAttr.Setpgid = true
 	if cmd.Cancel != nil { // set by exec.CommandContext
 		cmd.Cancel = func() error {
+			// Called by os/exec on its own goroutine: a panic here is PID 1's.
+			defer crashguard.Guard("shutdown.ownProcessGroup cancel")
 			err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 			if err == syscall.ESRCH {
 				return os.ErrProcessDone

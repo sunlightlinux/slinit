@@ -3289,6 +3289,8 @@ type cappedBuffer struct {
 }
 
 func (c *cappedBuffer) Write(p []byte) (int, error) {
+	// Called by os/exec's copying goroutine: a panic here is PID 1's.
+	defer crashguard.Guard("service.cappedBuffer.Write")
 	if room := c.max - c.buf.Len(); room < len(p) {
 		c.overflow = true
 		if room > 0 {

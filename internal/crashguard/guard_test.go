@@ -17,8 +17,8 @@ import (
 // linked into slinit that do not go through this package, each with the
 // reason. Keys are "<file relative to the module>: <enclosing function>".
 var bareAllowed = map[string]string{
-	"internal/crashguard/crash.go: Go":        "the go statement every other one goes through",
-	"internal/crashguard/crash.go: AfterFunc": "the time.AfterFunc every other one goes through",
+	"internal/crashguard/crash.go: Go":                  "the go statement every other one goes through",
+	"internal/crashguard/crash.go: AfterFunc":           "the time.AfterFunc every other one goes through",
 	"pkg/shutdown/crashrecovery.go: startCrashDeadline": "the deadline of the crash path itself: a panic there must not lead back into the path it guards",
 }
 
@@ -28,10 +28,16 @@ var bareAllowed = map[string]string{
 // sync. Every one in a package linked into slinit goes through Go, GoN
 // or AfterFunc, so that the crash path main installed takes it.
 //
-// Not covered, and not coverable from here: goroutines the standard
-// library starts for itself (os/signal's loop, os/exec's copying
-// goroutines and its Wait watchdog, the runtime's own). They run no code
-// of this module. slinit links no third-party package that starts
+// The standard library starts goroutines of its own (os/signal's loop,
+// os/exec's copying goroutines and its context watcher, the runtime's).
+// Two of them run code of this module, and the test knows both shapes:
+// the Cancel function of an exec.Cmd, and the Write method of a type of
+// this module given to a command as Stdout or Stderr. Each must begin
+// with `defer crashguard.Guard(name)`. The writer's type is read off
+// the syntax (`&T{...}` or a variable declared so); one that arrives
+// some other way is not seen.
+//
+// slinit links no third-party package that starts
 // goroutines: golang.org/x/sys/unix is its only dependency outside the
 // standard library, and the test fails should that change, so that the
 // newcomer is looked at.
@@ -72,8 +78,15 @@ func TestNoBareGoroutines(t *testing.T) {
 		}
 	}
 
-	var findings []string
+	var findings, callbacks []string
 	used := map[string]bool{}
+	type writeMethod struct {
+		file    string
+		line    int
+		guarded bool
+	}
+	writeMethods := map[string]writeMethod{} // "<dir>.<type>"
+	execWriters := map[string]string{}       // "<dir>.<type>": where it is given to a command
 	fset := token.NewFileSet()
 	for dir := range seen {
 		// Every file, whatever its build constraints: a file built
@@ -100,21 +113,35 @@ func TestNoBareGoroutines(t *testing.T) {
 					}
 				}
 			}
+			// Every declaration, not only functions: a function literal
+			// in a package-level var (`var hook = func() { go ... }`)
+			// is code like any other.
 			for _, d := range f.Decls {
-				fd, ok := d.(*ast.FuncDecl)
-				if !ok {
-					continue
+				where := "package level"
+				switch d := d.(type) {
+				case *ast.FuncDecl:
+					where = d.Name.Name
+					if d.Recv != nil && d.Name.Name == "Write" {
+						writeMethods[dir+"."+recvName(d)] = writeMethod{rel, fset.Position(d.Pos()).Line, guardedFirst(d.Body)}
+					}
+				case *ast.GenDecl:
+					for _, sp := range d.Specs {
+						if vs, ok := sp.(*ast.ValueSpec); ok && len(vs.Names) > 0 {
+							where = "var " + vs.Names[0].Name
+							break
+						}
+					}
 				}
 				report := func(pos token.Pos, what string) {
-					key := rel + ": " + fd.Name.Name
+					key := rel + ": " + where
 					if _, ok := bareAllowed[key]; ok {
 						used[key] = true
 						return
 					}
 					findings = append(findings, fmt.Sprintf("%s:%d: %s in %s",
-						rel, fset.Position(pos).Line, what, fd.Name.Name))
+						rel, fset.Position(pos).Line, what, where))
 				}
-				ast.Inspect(fd, func(n ast.Node) bool {
+				ast.Inspect(d, func(n ast.Node) bool {
 					switch n := n.(type) {
 					case *ast.GoStmt:
 						report(n.Pos(), "go statement")
@@ -125,11 +152,52 @@ func TestNoBareGoroutines(t *testing.T) {
 						if x, ok := n.X.(*ast.Ident); ok && x.Name == "context" && n.Sel.Name == "AfterFunc" {
 							report(n.Pos(), "context.AfterFunc")
 						}
+					case *ast.AssignStmt:
+						// Code of this module that the standard library
+						// runs on a goroutine of its own.
+						for i, lhs := range n.Lhs {
+							sel, ok := lhs.(*ast.SelectorExpr)
+							if !ok || i >= len(n.Rhs) {
+								continue
+							}
+							switch sel.Sel.Name {
+							case "Cancel": // exec.Cmd.Cancel: os/exec's watchCtx goroutine
+								if fl, ok := n.Rhs[i].(*ast.FuncLit); ok && !guardedFirst(fl.Body) {
+									callbacks = append(callbacks, fmt.Sprintf("%s:%d: the Cancel function of a command in %s",
+										rel, fset.Position(fl.Pos()).Line, where))
+								}
+							case "Stdout", "Stderr": // an io.Writer: os/exec's copying goroutine
+								if tn := localTypeOf(n.Rhs[i]); tn != "" {
+									execWriters[dir+"."+tn] = fmt.Sprintf("%s:%d", rel, fset.Position(n.Pos()).Line)
+								}
+							}
+						}
 					}
 					return true
 				})
 			}
 		}
+	}
+	for typ, at := range execWriters {
+		m, ok := writeMethods[typ]
+		if !ok {
+			continue // a type without a Write of its own (it embeds one)
+		}
+		used["exec writer "+typ] = true
+		if !m.guarded {
+			callbacks = append(callbacks, fmt.Sprintf("%s:%d: the Write method of %s, which %s gives to a command as its output",
+				m.file, m.line, typ, at))
+		}
+	}
+	for _, typ := range []string{"pkg/control.tailBuffer", "pkg/service.cappedBuffer"} {
+		if !used["exec writer "+typ] {
+			t.Errorf("%s is no longer found as a writer given to a command: the test has lost sight of that shape", typ)
+		}
+	}
+	sort.Strings(callbacks)
+	for _, c := range callbacks {
+		t.Errorf("%s: os/exec calls it on a goroutine of its own, where a panic ends PID 1 without the crash path; "+
+			"its first statement must be `defer crashguard.Guard(\"<name>\")`", c)
 	}
 	sort.Strings(findings)
 	for _, f := range findings {
@@ -144,4 +212,79 @@ func TestNoBareGoroutines(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(root, "go.mod")); err != nil {
 		t.Fatalf("not at the module root: %v", err)
 	}
+}
+
+// guardedFirst reports whether body's first statement is
+// `defer crashguard.Guard(...)`.
+func guardedFirst(body *ast.BlockStmt) bool {
+	if body == nil || len(body.List) == 0 {
+		return false
+	}
+	d, ok := body.List[0].(*ast.DeferStmt)
+	if !ok {
+		return false
+	}
+	sel, ok := d.Call.Fun.(*ast.SelectorExpr)
+	if !ok {
+		return false
+	}
+	x, ok := sel.X.(*ast.Ident)
+	return ok && x.Name == "crashguard" && sel.Sel.Name == "Guard"
+}
+
+// recvName is the name of a method's receiver type.
+func recvName(d *ast.FuncDecl) string {
+	if len(d.Recv.List) == 0 {
+		return ""
+	}
+	e := d.Recv.List[0].Type
+	if s, ok := e.(*ast.StarExpr); ok {
+		e = s.X
+	}
+	if id, ok := e.(*ast.Ident); ok {
+		return id.Name
+	}
+	return ""
+}
+
+// localTypeOf names the type of e when it can be read off the syntax
+// and is one of e's own package: `&T{...}`, `T{...}`, or a variable
+// declared from one of those or as `var v T`. Types of other packages
+// (bytes.Buffer, *os.File) and everything it cannot read give "".
+func localTypeOf(e ast.Expr) string {
+	if u, ok := e.(*ast.UnaryExpr); ok && u.Op == token.AND {
+		e = u.X
+	}
+	switch e := e.(type) {
+	case *ast.CompositeLit:
+		if id, ok := e.Type.(*ast.Ident); ok {
+			return id.Name
+		}
+	case *ast.Ident:
+		if e.Obj == nil {
+			return ""
+		}
+		switch decl := e.Obj.Decl.(type) {
+		case *ast.AssignStmt:
+			for i, lhs := range decl.Lhs {
+				if id, ok := lhs.(*ast.Ident); ok && id.Name == e.Name && i < len(decl.Rhs) {
+					if _, again := decl.Rhs[i].(*ast.Ident); !again {
+						return localTypeOf(decl.Rhs[i])
+					}
+				}
+			}
+		case *ast.ValueSpec:
+			if id, ok := decl.Type.(*ast.Ident); ok {
+				return id.Name
+			}
+			for i, name := range decl.Names {
+				if name.Name == e.Name && i < len(decl.Values) {
+					if _, again := decl.Values[i].(*ast.Ident); !again {
+						return localTypeOf(decl.Values[i])
+					}
+				}
+			}
+		}
+	}
+	return ""
 }

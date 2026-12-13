@@ -707,6 +707,8 @@ func (cr *CronRunner) executeCommand() error {
 	}
 	cmd.WaitDelay = cronStopGrace.Load()
 	cmd.Cancel = func() error {
+		// Called by os/exec on its own goroutine: a panic here is PID 1's.
+		defer crashguard.Guard("service.cron cancel")
 		err := syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
 		if err == syscall.ESRCH {
 			return os.ErrProcessDone

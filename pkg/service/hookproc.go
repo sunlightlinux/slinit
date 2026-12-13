@@ -5,6 +5,8 @@ import (
 	"os"
 	"os/exec"
 	"syscall"
+
+	"github.com/sunlightlinux/slinit/internal/crashguard"
 )
 
 // newHookCmd builds the exec.Cmd for a command slinit runs on a
@@ -37,6 +39,8 @@ func setHookProcessGroup(cmd *exec.Cmd) {
 	}
 	cmd.SysProcAttr.Setpgid = true
 	cmd.Cancel = func() error {
+		// Called by os/exec on its own goroutine: a panic here is PID 1's.
+		defer crashguard.Guard("service.hook cancel")
 		err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 		if err == syscall.ESRCH {
 			return os.ErrProcessDone

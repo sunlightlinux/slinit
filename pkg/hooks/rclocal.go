@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/sunlightlinux/slinit/internal/crashguard"
 	"github.com/sunlightlinux/slinit/pkg/logging"
 	"github.com/sunlightlinux/slinit/pkg/process"
 )
@@ -144,6 +145,8 @@ func runRcLocalScript(path string, logger *logging.Logger) error {
 	// Matches pkg/hooks/runOne.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error {
+		// Called by os/exec on its own goroutine: a panic here is PID 1's.
+		defer crashguard.Guard("hooks.runRcLocalScript cancel")
 		if cmd.Process != nil {
 			return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 		}

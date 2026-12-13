@@ -766,8 +766,14 @@ in full under Security or Fixed):
   and the reboot the crash path exists for. Every goroutine and timer
   callback of the code linked into slinit now starts through one
   helper (`internal/crashguard`) that takes a panic to the crash
-  path, and a test fails on one that does not. With
-  `slinit.crash-shell` the shell is now offered for these panics too.
+  path, and a test fails on one that does not; so do the callbacks
+  the standard library runs on goroutines of its own (the cancel
+  function of a hook's or a cron job's command, the writer that
+  collects a command's output). With `slinit.crash-shell` the shell is
+  now offered for these panics too. What the Go runtime calls a fatal
+  error (two goroutines writing one map, memory exhausted, a stack
+  past its limit) is not a panic, cannot be caught, and ends PID 1 as
+  before.
 - **A crash path that hangs no longer leaves the machine up and
   dead.** After a panic of PID 1 the crash path wrote to
   `/dev/console` with blocking writes and had no bound of its own,

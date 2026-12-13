@@ -2848,6 +2848,8 @@ type tailBuffer struct {
 }
 
 func (t *tailBuffer) Write(p []byte) (int, error) {
+	// Called by os/exec's copying goroutine: a panic here is PID 1's.
+	defer crashguard.Guard("control.tailBuffer.Write")
 	n := len(p)
 	if len(p) > t.max {
 		p = p[len(p)-t.max:]
