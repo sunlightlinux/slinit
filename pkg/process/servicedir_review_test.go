@@ -690,3 +690,115 @@ func TestLinkTableIsBounded(t *testing.T) {
 		t.Errorf("the warning does not tell of the files past the bound: %s", msg)
 	}
 }
+
+// Without mount ids (a kernel before 5.8, or a seccomp filter that
+// denies statx) the walks told a mount point by its device number, for
+// every entry. On overlayfs, the root file system of most containers,
+// a file reports the device of the layer it lies on, which is not the
+// directory's: every regular file of a service directory was skipped
+// as "another mount", nothing was re-owned, and the start succeeded
+// with all of it still the old UID's. Only a directory with another
+// device is a mount point there; a file is never left for its device.
+func TestWalkWithoutMountIDsReownsFilesOnOverlayfs(t *testing.T) {
+	if !inUserNS(t) {
+		return
+	}
+	for _, ids := range []bool{true, false} {
+		walkMountIDs = ids
+		defer func() { walkMountIDs = true }()
+		root := t.TempDir()
+		if err := os.Chmod(root, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		low := filepath.Join(root, "low")
+		if err := os.MkdirAll(filepath.Join(low, "svc", "sub"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		for _, f := range []string{"lowfile", "sub/lowfile"} {
+			if err := os.WriteFile(filepath.Join(low, "svc", f), nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		chownTree(t, filepath.Join(low, "svc"), 1000)
+		// The upper layer on a file system of its own, so that the
+		// files of the two layers and the merged directories report
+		// three devices.
+		tm := filepath.Join(root, "tm")
+		if err := os.Mkdir(tm, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := unix.Mount("tmpfs", tm, "tmpfs", 0, ""); err != nil {
+			t.Skipf("tmpfs: %v", err)
+		}
+		defer unix.Unmount(tm, unix.MNT_DETACH)
+		up, work, merged := filepath.Join(tm, "up"), filepath.Join(tm, "work"), filepath.Join(root, "merged")
+		for _, p := range []string{up, work, merged} {
+			if err := os.Mkdir(p, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var err error
+		for _, opt := range []string{"", ",userxattr"} {
+			if err = unix.Mount("overlay", merged, "overlay", 0, "lowerdir="+low+",upperdir="+up+",workdir="+work+opt); err == nil {
+				break
+			}
+		}
+		if err != nil {
+			t.Skipf("overlayfs cannot be mounted here: %v", err)
+		}
+		defer unix.Unmount(merged, unix.MNT_DETACH)
+		dir := filepath.Join(merged, "svc")
+		upfile := filepath.Join(dir, "upfile")
+		if err := os.WriteFile(upfile, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Lchown(upfile, 1000, 1000); err != nil {
+			t.Fatal(err)
+		}
+		var ds, fs unix.Stat_t
+		if unix.Lstat(dir, &ds) != nil || unix.Lstat(filepath.Join(dir, "lowfile"), &fs) != nil {
+			t.Fatal("fixture: stat")
+		}
+		if ds.Dev == fs.Dev {
+			t.Skip("this overlayfs gives a file its directory's device: nothing to tell apart")
+		}
+		// A real mount point inside is still not crossed.
+		inner := filepath.Join(dir, "mnt")
+		if err := os.Mkdir(inner, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Lchown(inner, 1000, 1000); err != nil {
+			t.Fatal(err)
+		}
+		if err := unix.Mount("tmpfs", inner, "tmpfs", 0, ""); err != nil {
+			t.Fatal(err)
+		}
+		defer unix.Unmount(inner, unix.MNT_DETACH)
+		if err := os.WriteFile(filepath.Join(inner, "f"), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		chownTree(t, inner, 1000)
+
+		var info []string
+		d := ServiceDir{Path: dir, Base: merged, Mode: 0o755, Kind: "state"}
+		err = ensureServiceDirsWith([]ServiceDir{d}, serviceDirSetup{uid: 2000, gid: 2000, pool: testPool,
+			info: func(m string) { info = append(info, m) }})
+		if err != nil {
+			t.Fatalf("mount ids %v: %v", ids, err)
+		}
+		for _, f := range []string{"lowfile", "upfile", "sub/lowfile"} {
+			if got := lstatOf(t, filepath.Join(dir, f)); got != "2000:2000 0644" {
+				t.Errorf("mount ids %v: %s on overlayfs is %s after the start; want 2000:2000 0644", ids, f, got)
+			}
+		}
+		if got := lstatOf(t, filepath.Join(inner, "f")); got != "1000:1000 0644" {
+			t.Errorf("mount ids %v: the file on the mount inside the directory is %s; want it left, 1000:1000 0644", ids, got)
+		}
+		if all := strings.Join(info, "\n"); !strings.Contains(all, "1 mount points inside it were not crossed") {
+			t.Errorf("mount ids %v: want one mount point reported, not crossed: %q", ids, info)
+		}
+		unix.Unmount(inner, unix.MNT_DETACH)
+		unix.Unmount(merged, unix.MNT_DETACH)
+		unix.Unmount(tm, unix.MNT_DETACH)
+	}
+}

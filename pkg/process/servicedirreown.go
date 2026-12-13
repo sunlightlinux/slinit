@@ -375,19 +375,27 @@ func statMount(fd int, st *unix.Stat_t) (mnt uint64, ok bool, err error) {
 	return 0, false, unix.Fstat(fd, st)
 }
 
-// otherMount reports whether an entry lies on another mount than the
-// top directory: a mount point inside the tree. The walk does not cross
-// it. What is mounted there is not the directory's: a bind mount of
-// another tree had its source, wherever that lies, given to the service
-// with the rest, and a read-only one failed every start that had to
-// walk. It is told by the mount id, which also knows a bind mount of
-// the same file system; without one (before Linux 5.8) by the device,
-// which misses those and takes a btrfs subvolume for a mount.
+// otherMount reports whether the entry whose stat is st, on mount mnt
+// when ok, lies on another mount than the top of the walk, and so is
+// not the walk's.
+//
+// By the mount id where the kernel gives one. Where it does not (before
+// Linux 5.8, or statx denied by a seccomp filter) by the device number,
+// and then only for a directory: a mount point is a directory with
+// another device than the tree's, while a file's device says nothing.
+// On overlayfs a file reports the device of the layer it lies on, not
+// the directory's, and a rule that left files by their device left
+// every file of a container's service directory with its old owner.
+// A file that is itself a mount point (a bind mount over a file) is
+// then not told apart and is taken as any other file; so is a mount of
+// the same file system (a bind mount of a directory of it), which no
+// device number shows. A btrfs subvolume inside the tree has a device
+// of its own and is left like a mount point.
 func (w *reownWalk) otherMount(mnt uint64, ok bool, st *unix.Stat_t) bool {
 	if ok && w.hasMnt {
 		return mnt != w.mnt
 	}
-	return uint64(st.Dev) != w.dev
+	return st.Mode&unix.S_IFMT == unix.S_IFDIR && uint64(st.Dev) != w.dev
 }
 
 // maxWalkLinks bounds how many files with more than one link a walk
