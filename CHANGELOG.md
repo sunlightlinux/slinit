@@ -24,6 +24,13 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+## [4.19.1] — 2026-12-13
+
+**The monotonic time of journal entries is counted from an exact
+base.** One fix on top of 4.19.0, in the journal only; nothing changes
+for an existing setup, and no directive, option, command or reply is
+added. The control protocol stays at version 7.
+
 ### Fixed
 
 - **The monotonic time of journal entries could be off by a fraction
