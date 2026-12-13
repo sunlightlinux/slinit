@@ -24,6 +24,17 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+### Fixed
+
+- **With `quiet splash` on the kernel command line the journal had one
+  message from slinit.** `splash` and `slinit.quiet` are meant to keep
+  slinit's text off the console, and the comment beside them says
+  warnings still reach the journal; but they lowered the main log to
+  errors as well as the console. A laptop booted that way showed
+  "slinit starting as PID 1" and nothing after it. They now set the
+  console's level only, as `--quiet` does, so the journal and syslog
+  keep what `--log-level` asks for.
+
 ## [4.17.1] — 2026-12-13
 
 **What one laptop's journal showed.** Five things read off the journal

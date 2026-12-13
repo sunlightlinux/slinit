@@ -35,6 +35,19 @@ func journalLogSink(e *journal.Emitter) func(logging.Level, string) {
 	}
 }
 
+// applyKernelQuiet is what `splash` or `slinit.quiet` on the kernel
+// command line does to the logger: no boot console, and errors only on
+// the console, so nothing is drawn over the splash. The main log keeps
+// its level, as with --quiet. It used to drop to errors too (SetLevel
+// sets both), which went unnoticed while the main log was syslog alone;
+// with slinit's messages in the journal it left a laptop booted with
+// `quiet splash` one entry from PID 1, "slinit starting", written
+// before the command line was read.
+func applyKernelQuiet(logger *logging.Logger) {
+	logger.SetBootConsole(false, false)
+	logger.SetConsoleLevel(logging.LevelError)
+}
+
 func journalLogPriority(level logging.Level) journal.Priority {
 	switch level {
 	case logging.LevelDebug:

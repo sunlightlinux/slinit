@@ -289,6 +289,12 @@ func (l *Logger) SetLevel(level Level) {
 	l.mainLevel.Store(level)
 }
 
+// SetConsoleLevel changes the console's minimum level and leaves the
+// main log's (syslog, journal) as it is. Safe while other goroutines log.
+func (l *Logger) SetConsoleLevel(level Level) {
+	l.level.Store(level)
+}
+
 // Level returns the console's minimum level.
 func (l *Logger) Level() Level { return l.level.Load() }
 

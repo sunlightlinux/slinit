@@ -941,8 +941,7 @@ func main() {
 			// --quiet / -q flag: cmdline wins even without a
 			// user-set flag. Skipped when slinit.debug is on so
 			// operators debugging boot get their verbose stream.
-			logger.SetBootConsole(false, false)
-			logger.SetLevel(logging.LevelError)
+			applyKernelQuiet(logger)
 		} else if kOpts.LogLevel != "" {
 			// slinit.log-level=<lvl> — systemd.log_level parity.
 			// Finer-grained than slinit.debug (which also flips off
