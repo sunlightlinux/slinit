@@ -2983,6 +2983,7 @@ func (sr *ServiceRecord) ApplyProcessAttrs(params *process.ExecParams) {
 	params.MemoryTHP = sr.memoryTHP
 	params.RunnerPath = sr.services.RunnerPath()
 	params.Warn = func(msg string) { sr.services.logger.Info("Service '%s': %s", sr.serviceName, msg) }
+	params.Info = func(msg string) { sr.services.logger.Info("Service '%s': %s", sr.serviceName, msg) }
 	params.InetdPath = sr.services.InetdPath()
 	params.SocketAccept = sr.socketAccept
 	params.Cloneflags = sr.cloneflags
