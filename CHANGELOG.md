@@ -469,7 +469,10 @@ in full under Security or Fixed):
   (a network server that is gone) the machine stayed up with no
   services and no init to speak of. The sync is now given up once it
   stops making progress, as the regular shutdown's is, and the reboot
-  follows.
+  follows. Where progress cannot be read (no `/proc/meminfo`), a
+  sync gets five minutes flat, in the crash path and in a shutdown,
+  where every check used to count as a stall and 30 seconds were all
+  it got.
 - **`slinit-mount` acted on SIGTERM, SIGINT and SIGHUP only at its next
   expiry tick,** up to 60 seconds later by default: its loop waits in
   `epoll_wait`, which a signal handled on another thread does not end.

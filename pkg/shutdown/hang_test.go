@@ -267,3 +267,34 @@ func TestExecuteReleasesTheLogFileBeforeTheHook(t *testing.T) {
 		t.Errorf("order %v, want [release hook]", order)
 	}
 }
+
+// With /proc/meminfo unreadable (the crash path may have no /proc) every
+// check counted as a stall, and a sync that was writing was given up
+// after three intervals. It gets a flat allowance instead - and a hung
+// one is still given up when that has run out.
+func TestSyncWithoutMeminfoGetsAFlatAllowance(t *testing.T) {
+	origSync, origInterval, origMeminfo, origBlind := syncFunc, syncCheckInterval, meminfoPath, syncBlindTimeout
+	release := make(chan struct{})
+	t.Cleanup(func() {
+		close(release)
+		syncFunc, syncCheckInterval, meminfoPath, syncBlindTimeout = origSync, origInterval, origMeminfo, origBlind
+	})
+	meminfoPath = filepath.Join(t.TempDir(), "absent")
+	syncCheckInterval = 20 * time.Millisecond
+
+	syncBlindTimeout = 10 * time.Second
+	syncFunc = func() { time.Sleep(10 * syncCheckInterval) } // slow, not hung
+	if !syncUntilStalled() {
+		t.Error("a sync that finished after ten intervals was given up")
+	}
+
+	syncBlindTimeout = 100 * time.Millisecond
+	syncFunc = func() { <-release } // hung
+	start := time.Now()
+	if syncUntilStalled() {
+		t.Error("a hung sync reported as finished")
+	}
+	if d := time.Since(start); d < syncBlindTimeout || d > 5*time.Second {
+		t.Errorf("gave up after %v, want about %v", d, syncBlindTimeout)
+	}
+}
