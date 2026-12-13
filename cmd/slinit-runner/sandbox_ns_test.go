@@ -772,3 +772,67 @@ mount -t tmpfs -o mode=755 tmpfs /proc`, false) {
 		t.Errorf("--no-new-privs without /proc: %v\n%s", err, out)
 	}
 }
+
+// runRunnerNS is runRunner in a mount namespace of the child's own, so
+// that a sandbox that is applied leaves the test's mounts alone.
+func runRunnerNS(t *testing.T, args ...string) (string, error) {
+	t.Helper()
+	unshare, err := exec.LookPath("unshare")
+	if err != nil {
+		t.Skip("unshare not available")
+	}
+	cmd := exec.Command(unshare, "--mount", "--propagation", "unchanged", os.Args[0], "-test.run=^TestRunnerHelper$")
+	cmd.Env = append(os.Environ(), "SLINIT_TEST_RUNNER_ARGS="+strings.Join(args, "\x1f"))
+	out, err := cmd.CombinedOutput()
+	return string(out), err
+}
+
+// A setting that hides /proc, or the runner's descriptors below it, is
+// the service's business: the mounts made after it must still be made.
+// The runner named its descriptors to mount(2) as /proc/self/fd/N and
+// read the mount table by path, so with inaccessible-paths = /proc
+// every later entry failed ("/proc is not mounted"), and in the other
+// order the same service started.
+func TestSandboxThatHidesProc(t *testing.T) {
+	if !inMountNS(t, `mount -t tmpfs tmpfs "$BASE"
+mkdir "$BASE/home" "$BASE/data" "$BASE/srv"
+echo secret > "$BASE/home/secret"
+echo x > "$BASE/srv/file"`, false) {
+		return
+	}
+	base := os.Getenv("BASE")
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("no sh")
+	}
+	home := base + "/home"
+	// What the service prints: whether /proc is still the kernel's,
+	// whether the secret can be read, whether data can be written.
+	probe := `p=visible; [ -e /proc/self/status ] || p=hidden
+s=readable; cat "$1/home/secret" >/dev/null 2>&1 || s=hidden
+w=writable; ( : > "$1/data/w" ) 2>/dev/null || w=read-only
+echo "STARTED proc=$p secret=$s data=$w"`
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"/proc, then a path", []string{"--inaccessible-path=/proc", "--inaccessible-path=" + home}, "proc=hidden secret=hidden data=writable"},
+		{"a path, then /proc", []string{"--inaccessible-path=" + home, "--inaccessible-path=/proc"}, "proc=hidden secret=hidden data=writable"},
+		{"/proc/self/fd, then a path", []string{"--inaccessible-path=/proc/self/fd", "--inaccessible-path=" + home}, "proc=visible secret=hidden data=writable"},
+		{"a path, then /proc/self/fd", []string{"--inaccessible-path=" + home, "--inaccessible-path=/proc/self/fd"}, "proc=visible secret=hidden data=writable"},
+		{"/proc, then read-only", []string{"--inaccessible-path=/proc", "--read-only-path=" + base + "/data", "--inaccessible-path=" + home}, "proc=hidden secret=hidden data=read-only"},
+		{"read-only, then /proc", []string{"--read-only-path=" + base + "/data", "--inaccessible-path=" + home, "--inaccessible-path=/proc"}, "proc=hidden secret=hidden data=read-only"},
+		{"a tmpfs on /proc, then read-only", []string{"--tmpfs-path=/proc", "--read-only-path=" + base + "/data", "--inaccessible-path=" + home}, "proc=hidden secret=hidden data=read-only"},
+		{"a bind on /proc, then read-only", []string{"--bind-ro-path=" + base + "/srv:/proc", "--read-only-path=" + base + "/data", "--inaccessible-path=" + home}, "proc=hidden secret=hidden data=read-only"},
+		{"a bind on /proc/self/fd", []string{"--bind-path=" + base + "/srv:/proc/self/fd", "--inaccessible-path=" + home, "--no-exec-path=" + base + "/data"}, "proc=visible secret=hidden data=writable"},
+		{"/proc and protect-kernel-modules", []string{"--inaccessible-path=/proc", "--protect-kernel-modules", "--inaccessible-path=" + home}, "proc=hidden secret=hidden data=writable"},
+		{"/proc and protect-kernel-tunables", []string{"--inaccessible-path=/proc", "--protect-kernel-tunables", "--protect-control-groups", "--protect-kernel-logs", "--protect-hostname", "--inaccessible-path=" + home}, "proc=hidden secret=hidden data=writable"},
+		{"/proc and protect-system=strict", []string{"--inaccessible-path=/proc", "--protect-system=strict", "--protect-home=read-only", "--private-tmp", "--inaccessible-path=" + home}, "proc=hidden secret=hidden data=read-only"},
+	} {
+		out, err := runRunnerNS(t, append(tc.args, "--", sh, "-c", probe, "sh", base)...)
+		if err != nil || !strings.Contains(out, "STARTED "+tc.want) {
+			t.Errorf("%s (%v): %v, want it started with %s\n%s", tc.name, tc.args, err, tc.want, out)
+		}
+	}
+}

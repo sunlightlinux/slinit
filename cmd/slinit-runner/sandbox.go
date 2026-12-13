@@ -3,7 +3,6 @@ package main
 import (
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -84,7 +83,7 @@ func applySandbox(s sandboxSpec) (err error) {
 			forgetCreatedDirs()
 		}
 	}()
-	if err := unix.Mount("", "/", "", unix.MS_REC|unix.MS_PRIVATE, ""); err != nil {
+	if err := mountSyscall("", "/", "", unix.MS_REC|unix.MS_PRIVATE, ""); err != nil {
 		return fmt.Errorf("make / private: %w", err)
 	}
 
@@ -924,11 +923,11 @@ type mountPoint struct {
 // compared with mountinfo's as it is.
 func mountTree(top string) ([]mountPoint, error) {
 	real := filepath.Clean(top)
-	data, err := os.ReadFile("/proc/self/mountinfo")
+	data, err := readMountinfo()
 	if err != nil {
 		return nil, err
 	}
-	tree := parseMountTree(string(data), real)
+	tree := parseMountTree(data, real)
 	if len(tree) == 0 || tree[0].point != real {
 		return nil, fmt.Errorf("%s: not a mount point", top)
 	}
