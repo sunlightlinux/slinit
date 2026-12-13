@@ -494,3 +494,30 @@ echo secret > "$BASE/hidden/secret"`, false) {
 		t.Errorf("a relative path read below inaccessible-paths through the inherited working directory: %q", out)
 	}
 }
+
+// When the inherited working directory's path leads nowhere inside the
+// sandbox (it lay below a directory that inaccessible-paths or
+// private-tmp replaced with an empty one), the service starts in "/",
+// not in the directory the sandbox hid.
+func TestInheritedWorkingDirFallsBackToRoot(t *testing.T) {
+	if !inMountNS(t, `mount -t tmpfs tmpfs "$BASE"
+mkdir -p "$BASE/hidden/below"
+echo secret > "$BASE/hidden/below/secret"`, false) {
+		return
+	}
+	base := os.Getenv("BASE")
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("no sh")
+	}
+	if err := os.Chdir(base + "/hidden/below"); err != nil {
+		t.Fatal(err)
+	}
+	out, err := runRunner(t, "--inaccessible-path="+base+"/hidden", "--", sh, "-c", "cat ./secret; /bin/pwd")
+	if strings.Contains(out, "secret\n") && !strings.Contains(out, "No such file") {
+		t.Errorf("the hidden directory is still the working directory: %q", out)
+	}
+	if lines := strings.Split(strings.TrimSpace(out), "\n"); lines[len(lines)-1] != "/" {
+		t.Errorf("working directory %q (err %v), want /\n%s", lines[len(lines)-1], err, out)
+	}
+}
