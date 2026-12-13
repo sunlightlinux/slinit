@@ -247,6 +247,17 @@ var (
 // stopped making progress.
 // It reports whether the sync finished.
 func syncBounded(logger *logging.Logger) bool {
+	if syncUntilStalled() {
+		return true
+	}
+	logger.Error("Syncing filesystems: no progress for %v, continuing without it",
+		time.Duration(syncStallChecks)*syncCheckInterval)
+	return false
+}
+
+// syncUntilStalled is syncBounded without the log line, for the crash
+// path, which has no logger left to trust.
+func syncUntilStalled() bool {
 	done := make(chan struct{})
 	sync := syncFunc
 	go func() {
@@ -267,8 +278,6 @@ func syncBounded(logger *logging.Logger) bool {
 			stalls++
 		}
 	}
-	logger.Error("Syncing filesystems: no progress for %v, continuing without it",
-		time.Duration(syncStallChecks)*syncCheckInterval)
 	return false
 }
 

@@ -3,7 +3,13 @@ package shutdown
 import (
 	"os"
 	"os/exec"
+	"path/filepath"
+	"sync/atomic"
+	"syscall"
 	"testing"
+	"time"
+
+	"github.com/sunlightlinux/slinit/pkg/bootmode"
 )
 
 // TestCrashRecoveryNoPanic verifies that CrashRecovery is a no-op when
@@ -74,4 +80,58 @@ func TestWriteConsoleFallback(t *testing.T) {
 	// On CI/test environments /dev/console may not exist —
 	// writeConsole should silently fall back to stderr.
 	writeConsole("test message\n")
+}
+
+// After a panic in PID 1 the crash path kills everything, syncs and
+// reboots. The sync was a bare sync(2): with a file system that cannot
+// be written (a dead NFS or iSCSI server) it never returned, and a
+// machine whose init had crashed sat there for ever instead of
+// rebooting - with the hardware watchdog still being fed by its own
+// goroutine. It is bounded as the regular shutdown's sync is.
+func TestCrashRecoveryRebootsPastAHungSync(t *testing.T) {
+	if opts, err := bootmode.ParseFromProc(); err == nil && opts.CrashShell {
+		t.Skip("slinit.crash-shell is on this machine's command line")
+	}
+	origKill, origSync, origReboot := killFunc, syncFunc, rebootFunc
+	origInterval, origMeminfo := syncCheckInterval, meminfoPath
+	release := make(chan struct{})
+	t.Cleanup(func() {
+		close(release)
+		killFunc, syncFunc, rebootFunc = origKill, origSync, origReboot
+		syncCheckInterval, meminfoPath = origInterval, origMeminfo
+	})
+	meminfoPath = filepath.Join(t.TempDir(), "meminfo")
+	os.WriteFile(meminfoPath, []byte("Dirty:  4096 kB\nWriteback:  12 kB\n"), 0o644)
+	syncCheckInterval = 20 * time.Millisecond
+
+	var killed atomic.Int32
+	killFunc = func(pid int, sig syscall.Signal) error {
+		if pid == -1 && sig == syscall.SIGKILL {
+			killed.Add(1)
+		}
+		return nil
+	}
+	syncFunc = func() { <-release } // the server is gone
+	rebooted := make(chan int, 1)
+	rebootFunc = func(cmd int) error {
+		rebooted <- cmd
+		select {} // the machine is gone
+	}
+
+	go func() {
+		defer CrashRecovery(true, false)
+		panic("test crash as PID 1")
+	}()
+
+	select {
+	case cmd := <-rebooted:
+		if cmd != syscall.LINUX_REBOOT_CMD_RESTART {
+			t.Errorf("reboot command %#x, want RESTART", cmd)
+		}
+		if killed.Load() != 1 {
+			t.Errorf("kill(-1, SIGKILL) sent %d times before the reboot, want 1", killed.Load())
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the crash path never reached the reboot syscall: it is still waiting for sync")
+	}
 }

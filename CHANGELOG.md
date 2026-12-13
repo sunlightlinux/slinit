@@ -418,6 +418,13 @@ in full under Security or Fixed):
 
 ### Fixed
 
+- **After a panic in PID 1 the emergency path could wait for ever
+  instead of rebooting.** It kills every process, syncs and reboots,
+  and its sync had no bound: with a file system that cannot be written
+  (a network server that is gone) the machine stayed up with no
+  services and no init to speak of. The sync is now given up once it
+  stops making progress, as the regular shutdown's is, and the reboot
+  follows.
 - **`slinit-mount` acted on SIGTERM, SIGINT and SIGHUP only at its next
   expiry tick,** up to 60 seconds later by default: its loop waits in
   `epoll_wait`, which a signal handled on another thread does not end.
