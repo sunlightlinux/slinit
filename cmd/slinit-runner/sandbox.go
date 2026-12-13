@@ -595,9 +595,12 @@ func remountROExcept(path string, keep []string) error {
 	}
 	// Bind first so we have something to remount, then flip ro. The
 	// bind silently succeeds for an already-mounted path; flipping ro
-	// is the operation we actually care about.
-	if err := unix.Mount(path, path, "", unix.MS_BIND|unix.MS_REC, ""); err != nil {
-		return fmt.Errorf("protect-system bind %s: %w", path, err)
+	// is the operation we actually care about. Not for the root: see
+	// isRootDir.
+	if !isRootDir(path) {
+		if err := unix.Mount(path, path, "", unix.MS_BIND|unix.MS_REC, ""); err != nil {
+			return fmt.Errorf("protect-system bind %s: %w", path, err)
+		}
 	}
 	if err := remountTreeRO(path, keep); err != nil {
 		return fmt.Errorf("protect-system %w", err)
@@ -615,8 +618,10 @@ func remountROExcept(path string, keep []string) error {
 // for a writable bind it names read-only mounts, at or below dst, that
 // stay read-only.
 func bindMount(src, dst string, ro bool, keep ...string) error {
-	if err := unix.Mount(src, dst, "", unix.MS_BIND|unix.MS_REC, ""); err != nil {
-		return fmt.Errorf("bind %s -> %s: %w", src, dst, err)
+	if !(isRootDir(src) && isRootDir(dst)) {
+		if err := unix.Mount(src, dst, "", unix.MS_BIND|unix.MS_REC, ""); err != nil {
+			return fmt.Errorf("bind %s -> %s: %w", src, dst, err)
+		}
 	}
 	if !ro {
 		// A bind inherits the flags of the mount it comes from, so under a
@@ -624,6 +629,21 @@ func bindMount(src, dst string, ro bool, keep ...string) error {
 		return remountTreeRW(src, dst, keep)
 	}
 	return remountTreeRO(dst, keep)
+}
+
+// isRootDir reports whether path names the root directory. The root is
+// never bound onto itself: a path lookup starts at the process's root
+// without crossing a mount stacked on it, but ".." into the root does
+// cross it. So after "mount --rbind / /" the plain paths led to the old
+// tree, which was then made read-only, and "/..", or "dir/.." for any
+// top-level dir, led to the copy on top, which stayed writable:
+// protect-system=strict and read-only-paths=/ were undone by writing
+// "/../etc/passwd". The root is a mount point already (the sandbox fails
+// earlier where it is not, in a chroot), so its flags are changed in
+// place.
+func isRootDir(path string) bool {
+	real, err := filepath.EvalSymlinks(path)
+	return err == nil && real == "/"
 }
 
 // madeRO holds the mount points remountTreeRO turned read-only, so that

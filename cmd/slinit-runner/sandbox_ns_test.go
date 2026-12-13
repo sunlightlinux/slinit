@@ -573,3 +573,61 @@ func TestPrivateMountsWithoutCapSysAdmin(t *testing.T) {
 		t.Errorf("a shared mount, no CAP_SYS_ADMIN: %v\n%s; want the start refused naming the shared mount", err, out)
 	}
 }
+
+// createErr opens path as given (no cleaning: the ".." must reach the
+// kernel) for creating, and returns the errno.
+func createErr(path string) error {
+	fd, err := unix.Open(path, unix.O_CREAT|unix.O_WRONLY, 0o600)
+	if err == nil {
+		unix.Close(fd)
+		unix.Unlink(path)
+	}
+	return err
+}
+
+// protect-system=strict and read-only-paths=/ bound the root onto itself
+// and made the tree below the process's root read-only. A ".." into the
+// root crosses onto the bound copy, which stayed writable, so
+// "/../etc/x" and "/usr/../etc/x" were written where "/etc/x" was
+// refused.
+func TestReadOnlyRootHoldsThroughDotDot(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		apply func() error
+	}{
+		{"protect-system=strict", func() error { return applyProtectSystem("strict", nil) }},
+		{"read-only-paths=/", func() error { return bindMount("/", "/", true) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// A directory outside /tmp, which strict leaves writable when
+			// it is a mount of its own.
+			if !inMountNS(t, `for d in /mnt /srv /opt /media; do
+	if [ -d $d ]; then mount -t tmpfs tmpfs $d; mkdir $d/slinit-dotdot; break; fi
+done`, false) {
+				return
+			}
+			top := ""
+			for _, d := range []string{"/mnt", "/srv", "/opt", "/media"} {
+				if _, err := os.Stat(d + "/slinit-dotdot"); err == nil {
+					top = d
+					break
+				}
+			}
+			if top == "" {
+				t.Skip("no top-level directory to mount a scratch tmpfs on")
+			}
+			if err := unix.Mount("", "/", "", unix.MS_REC|unix.MS_PRIVATE, ""); err != nil {
+				t.Fatal(err)
+			}
+			if err := tc.apply(); err != nil {
+				t.Fatal(err)
+			}
+			d := top + "/slinit-dotdot/x"
+			for _, p := range []string{d, "/.." + d, top + "/.." + d, top + "/slinit-dotdot/../.." + d} {
+				if err := createErr(p); err != unix.EROFS {
+					t.Errorf("create %s: %v; want EROFS", p, err)
+				}
+			}
+		})
+	}
+}

@@ -215,6 +215,17 @@ in full under Security or Fixed):
 
 ### Security
 
+- **`protect-system = strict` and `read-only-paths = /` could be written
+  around with a `..`.** The runner bound the root onto itself and made
+  the tree under the service's root read-only. A path lookup starts at
+  the process's root without crossing a mount stacked on it, but a `..`
+  that arrives at the root does cross it, onto the bound copy, and that
+  copy was left writable: `/etc/passwd` was refused with EROFS while
+  `/../etc/passwd` and `/usr/../etc/passwd` were opened for writing, by
+  the service's own user, with no capability. The root is no longer
+  bound onto itself; its mounts are made read-only in place.
+  `protect-system = yes` and `full`, and a `read-only-paths` entry other
+  than `/`, were not affected.
 - **Any local user could label its entries with any journal
   namespace.** slinit-journald took a sender's `namespace` as sent on
   its world-writable events socket, so `slinit-journalctl --namespace=NS`
