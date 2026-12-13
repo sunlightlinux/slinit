@@ -1091,6 +1091,10 @@ func (s *serviceDirSetup) othersSet() map[DirID]struct{} {
 
 // tell reports what the walk of the directory at path left alone.
 func (s *serviceDirSetup) tell(path string, n *walkNotes) {
+	if n.rootLeft > 0 && s.warn != nil {
+		s.warn(fmt.Sprintf("%d entries owned by root left in place in %s: a re-own for a dynamic user never takes root's files, "+
+			"and the service cannot change them", n.rootLeft, path))
+	}
 	if s.info == nil {
 		return
 	}

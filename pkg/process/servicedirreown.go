@@ -290,6 +290,17 @@ type walkNotes struct {
 	closedMore int
 	// others counts other running services' directories not entered.
 	others int
+	// rootLeft counts the entries root owns that a dynamic-user re-own
+	// left in place: the service cannot change them, and nothing else
+	// tells the operator why (a root service used the directory).
+	rootLeft int
+}
+
+// leaves notes an entry of owner's that the walk did not take.
+func (w *reownWalk) leaves(owner uint32) {
+	if owner == 0 && !w.restore && w.notes != nil {
+		w.notes.rootLeft++
+	}
 }
 
 // closedDir reports whether st is a directory closed by slinit: at a
@@ -380,6 +391,9 @@ func (w *reownWalk) dir(dfd int, path string, st *unix.Stat_t, depth int) error 
 	f := os.NewFile(uintptr(dfd), path)
 	defer f.Close()
 	fd := int(f.Fd())
+	if st != nil && !w.takes(st.Uid) {
+		w.leaves(st.Uid)
+	}
 	if st != nil && w.takes(st.Uid) {
 		err := w.take(path, false,
 			func() error { return unix.Fchown(fd, int(w.uid), int(w.gid)) },
@@ -470,6 +484,7 @@ func (w *reownWalk) entry(dirfd int, name, path string, depth int) error {
 	}
 	defer unix.Close(pfd)
 	if !w.takes(st.Uid) {
+		w.leaves(st.Uid)
 		return nil
 	}
 	// An O_PATH descriptor takes neither fchmod nor fremovexattr; its

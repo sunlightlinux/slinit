@@ -80,9 +80,14 @@ func TestEnsureServiceDirsReownLeavesOtherServicesDirs(t *testing.T) {
 	moved = filepath.Join(sub, "away")
 
 	d := ServiceDir{Path: dir, Base: base, Mode: 0o755, Kind: "state"}
-	err := ensureServiceDirsWith([]ServiceDir{d}, serviceDirSetup{uid: newUID, gid: newUID, pool: testPool, others: others})
+	var said []string
+	err := ensureServiceDirsWith([]ServiceDir{d}, serviceDirSetup{uid: newUID, gid: newUID, pool: testPool, others: others,
+		info: func(m string) { said = append(said, m) }})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if len(said) != 1 || !strings.Contains(said[0], "2 directories of other running services") {
+		t.Errorf("the start said %q; want one line for the two directories it left", said)
 	}
 	for _, o := range []string{plain, moved} {
 		for f, want := range map[string]uint32{"": otherUID, "f": otherUID, "d": otherUID, "d/g": otherUID, "olds": oldUID} {
@@ -323,5 +328,53 @@ func TestDynamicStartRefusesAnotherRunningServicesDir(t *testing.T) {
 	}
 	if left := ownedBy(t, dir, running); len(left) != 0 {
 		t.Errorf("a re-own with no other service on the directory left %v", left)
+	}
+}
+
+// A dynamic-user re-own leaves root's entries where they are, and the
+// service then cannot change them (a root service used the directory
+// in between). The start says so in one line, with their number;
+// nothing when there are none, and nothing from a take-over without
+// dynamic-user, which takes only what a pool UID owns anyway.
+func TestDynamicReownWarnsAboutRootOwnedEntries(t *testing.T) {
+	if !inUserNS(t) {
+		return
+	}
+	withRoots := func() (ServiceDir, string) {
+		base, dir, _ := stateTree(t, 1000)
+		mustWrite(t, filepath.Join(dir, "roots"))
+		if err := os.Mkdir(filepath.Join(dir, "sub", "rootdir"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		mustWrite(t, filepath.Join(dir, "sub", "rootdir", "inside"))
+		return ServiceDir{Path: dir, Base: base, Mode: 0o755, Kind: "state"}, dir
+	}
+	var said []string
+	warn := func(m string) { said = append(said, m) }
+	d, dir := withRoots()
+	if err := ensureServiceDirsWith([]ServiceDir{d}, serviceDirSetup{uid: 2000, gid: 2000, pool: testPool, warn: warn}); err != nil {
+		t.Fatal(err)
+	}
+	if len(said) != 1 || !strings.Contains(said[0], "3 entries owned by root left in place in "+dir) {
+		t.Errorf("after a re-own over three root-owned entries the start said %q; want one line counting 3 in %s", said, dir)
+	}
+	if u, _, _ := ownerOf(t, filepath.Join(dir, "roots")); u != 0 {
+		t.Errorf("root's file passed to UID %d", u)
+	}
+	said = nil
+	base, plain, _ := stateTree(t, 1000)
+	d = ServiceDir{Path: plain, Base: base, Mode: 0o755, Kind: "state"}
+	if err := ensureServiceDirsWith([]ServiceDir{d}, serviceDirSetup{uid: 2000, gid: 2000, pool: testPool, warn: warn}); err != nil {
+		t.Fatal(err)
+	}
+	if len(said) != 0 {
+		t.Errorf("a re-own of a tree without root's entries said %q", said)
+	}
+	d, _ = withRoots()
+	if err := ensureServiceDirsWith([]ServiceDir{d}, serviceDirSetup{uid: 3000, gid: 3000, leftPool: testPool, warn: warn}); err != nil {
+		t.Fatal(err)
+	}
+	if len(said) != 1 || strings.Contains(said[0], "owned by root") {
+		t.Errorf("a take-over without dynamic-user said %q; want its one line and nothing about root's entries", said)
 	}
 }

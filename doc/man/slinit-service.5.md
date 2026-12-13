@@ -599,6 +599,29 @@ what tells you the oldest slinit your configuration will run on. See
     left. The same holds at stop: a directory is not closed while
     another service that is not stopped names it or one inside it.
 
+    A re-own and a take-over run in slinit itself, before the
+    service's process exists: they last as long as the tree is large,
+    **start-timeout** does not bound them, and slinit starts and
+    stops no other service meanwhile. They also run, with the same
+    outcome on failure, when a stop-command or reload-command of the
+    service is started, since those prepare the directories as the
+    start does: a directory that came to show one of the signs while
+    the service ran is taken over then. The POSIX ACLs of the
+    directory itself are dropped along with those of the entries
+    taken. While a directory is being walked it is closed, so a
+    running service whose own directory lies inside it has no path
+    into that directory for the duration (what it has open keeps
+    working), and afterwards reaches it only as far as the outer
+    directory's configured mode lets other users through. A service
+    whose own script gives its directory back to an ID in the pool's
+    range gets a take-over at every start. A **dynamic-user** re-own
+    that leaves entries owned by *root* in the tree logs one warning
+    with their number: the service cannot change those (a service
+    running as root used the directory in between). What slinit
+    knows of other services' directories is in its memory, like the
+    pool: after it restarts or re-executes (a soft-reboot) the list
+    is empty until those services start again.
+
     One directory named by two services. Two **dynamic-user**
     services cannot both own a directory: when the directory is owned
     by another UID and a second service names it too and is not
