@@ -472,7 +472,7 @@ func secBindPaths(cfg *SystemdConfig, key, val string) []SystemdWarning {
 				"bind-paths has no optional form, so the start fails if it is gone by then, where systemd skips it", key, src)})
 		}
 	}
-	cfg.setMappedList("bind-paths", v, entries)
+	cfg.setMappedList("bind-paths", v, refuseRootMounts(cfg, key, val, entries, true))
 	return warns
 }
 

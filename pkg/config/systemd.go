@@ -1173,11 +1173,11 @@ func applyServiceKey(cfg *SystemdConfig, key, val string, preN, postN *int) []Sy
 	case "BindReadOnlyPaths":
 		entries, w := systemdBindPaths(key, val)
 		warns = append(warns, w...)
-		cfg.setMappedList("bind-read-only-paths", val, entries)
+		cfg.setMappedList("bind-read-only-paths", val, refuseRootMounts(cfg, key, val, entries, true))
 	case "TemporaryFileSystem":
 		entries, w := systemdTmpfs(key, val)
 		warns = append(warns, w...)
-		cfg.setMappedList("temporary-filesystem", val, entries)
+		cfg.setMappedList("temporary-filesystem", val, refuseRootMounts(cfg, key, val, entries, false))
 	case "ProtectProc":
 		switch v := strings.ToLower(trimQuotes(val)); v {
 		case "default", "noaccess", "invisible", "ptraceable":
@@ -2564,6 +2564,27 @@ func trimQuotes(s string) string {
 		}
 	}
 	return s
+}
+
+// refuseRootMounts refuses the unit for an entry that mounts on the
+// root directory (the destination of a bind, the path of a tmpfs) and
+// returns the others: slinit's sandbox has no equivalent of systemd's
+// TemporaryFileSystem=/ (mountOnRootRefused), and the unit asks for a
+// root it would not get.
+func refuseRootMounts(cfg *SystemdConfig, key, val string, entries []string, bind bool) []string {
+	kept := entries[:0:0]
+	for _, e := range entries {
+		target, _, _ := strings.Cut(e, ":")
+		if bind {
+			_, target, _ = strings.Cut(e, ":")
+		}
+		if filepath.Clean(target) == "/" {
+			secRefuse(cfg, key, val, fmt.Errorf("%s", mountOnRootRefused))
+			continue
+		}
+		kept = append(kept, e)
+	}
+	return kept
 }
 
 func truthy(v string) bool {

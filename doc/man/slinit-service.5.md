@@ -2479,7 +2479,17 @@ where you can; **slinit-check** warns about one that is not.
 **bind-paths**=*src*|*src*:*dst*...
 :   Bind-mount *src* onto *dst* (writable) inside the sandbox. If only
     *src* is given, *dst* defaults to *src*. The runner creates *dst*
-    if missing. Repeatable with `+=`.
+    if missing. Repeatable with `+=`. A *dst* of */* is refused (since
+    4.18.0), here and for **bind-read-only-paths** and
+    **temporary-filesystem**: the mount would not become the service's
+    root, which every absolute path keeps reaching underneath it, and
+    would be reachable through *..* only, where under
+    **protect-system** = *strict* it was a writable copy of the root.
+    The service does not load, and one whose path resolves to */*
+    through a link does not start. systemd's
+    *TemporaryFileSystem=/* with *BindReadOnlyPaths=* for what the
+    service needs has no equivalent; **chroot** gives a service
+    another root.
 
 **bind-read-only-paths**=*src*|*src*:*dst*...
 :   Like **bind-paths** but the resulting mount is read-only.

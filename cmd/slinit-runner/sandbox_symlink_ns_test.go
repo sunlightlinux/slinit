@@ -366,3 +366,40 @@ func TestMountRefusesLinkPlantedAfterResolution(t *testing.T) {
 		t.Errorf("%s/etc was made read-only through the link", base)
 	}
 }
+
+// A bind or a tmpfs on the root directory stacks a mount on the root
+// that every absolute path passes under and ".." reaches: under
+// protect-system=strict "bind-paths = /mnt:/" left "/.." writable. The
+// loader refuses the path "/"; the runner refuses what resolves to it.
+func TestMountOnRootIsRefused(t *testing.T) {
+	base, inside := inTwoUserNS(t)
+	if !inside {
+		return
+	}
+	if err := os.Symlink("/", base+"/rootlink"); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name string
+		spec sandboxSpec
+	}{
+		{"bind-paths", sandboxSpec{bindPaths: []string{base + "/data:/"}}},
+		{"bind-read-only-paths", sandboxSpec{bindROPaths: []string{base + "/data:/"}}},
+		{"bind-paths through root's link", sandboxSpec{bindPaths: []string{base + "/data:" + base + "/rootlink"}}},
+		{"temporary-filesystem", sandboxSpec{temporaryFilesystem: []string{"/"}}},
+		{"temporary-filesystem through root's link", sandboxSpec{temporaryFilesystem: []string{base + "/rootlink:ro"}}},
+		{"strict with a bind on the root", sandboxSpec{protectSystem: "strict", bindPaths: []string{base + "/data:/"}}},
+	} {
+		before := mountsAt(t, "/")
+		err := applySandbox(tc.spec)
+		if err == nil || !strings.Contains(err.Error(), "root directory") {
+			t.Errorf("%s: %v; want the start refused, naming the root directory", tc.name, err)
+		}
+		if after := mountsAt(t, "/"); after != before {
+			t.Errorf("%s: %d mount(s) on / where there were %d", tc.name, after, before)
+			for ; after > before; after-- {
+				unix.Unmount("/", unix.MNT_DETACH)
+			}
+		}
+	}
+}

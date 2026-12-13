@@ -162,6 +162,11 @@ in full under Security or Fixed):
   go of for its file system to be unmounted. Tools that read the last
   lines of a shutdown from that file no longer find them there. The
   same holds for a `--catch-all-log` moved off `/run`.
+- **`bind-paths = SRC:/`, `bind-read-only-paths = SRC:/` and
+  `temporary-filesystem = /` no longer load**, and a systemd unit with
+  `TemporaryFileSystem=/` or a `BindPaths=`/`BindReadOnlyPaths=`
+  destination of `/` is refused: see Security. They did not give the
+  service another root before either.
 - **A sandbox path that goes through a user's symbolic link fails the
   start.** The paths of `temporary-filesystem`, `bind-paths`,
   `bind-read-only-paths`, `read-write-paths`, `read-only-paths`,
@@ -231,6 +236,19 @@ in full under Security or Fixed):
 
 ### Security
 
+- **A bind or a tmpfs on `/` no longer undoes `protect-system =
+  strict`.** A mount made on the root directory does not replace the
+  root of a process that is already in it: absolute paths go on
+  reaching the old tree underneath, and `..` from the root, or from
+  any top-level directory, reaches the new mount. With
+  `protect-system = strict` and `bind-paths = /mnt:/` the service wrote
+  `/../a` and `/etc/../c` on a root the setting had made read-only at
+  `/a`. The runner mounts in place and cannot make such a mount the
+  root, so the three settings refuse `/` when the service is loaded
+  (slinit-check reports it, the unit converter refuses the unit), and
+  the runner refuses a destination that resolves to `/` through a
+  link. systemd's `TemporaryFileSystem=/` with `BindReadOnlyPaths=`
+  has no equivalent yet.
 - **A service's user can no longer redirect the sandbox's mounts with
   a symbolic link.** slinit-runner mounted, as root, on the paths as
   written, and the kernel followed every link in them. With a mount
