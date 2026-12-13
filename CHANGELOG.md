@@ -24,6 +24,53 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+## [4.18.0] — 2026-12-13
+
+**The sandbox holds against the service's own user, and a panic in PID
+1 ends in the crash path.** A feature and hardening release on top of
+4.17.4: the mounts of a service's sandbox can no longer be steered or
+escaped by the user the service runs as; a panic on any goroutine of
+PID 1 takes the crash path, which now has a deadline; the shutdown
+bounds its sync and its last remounts; slinit-journalctl takes more of
+journalctl's command line; slinit reads more of a systemd unit as
+systemd does. It is a minor because it adds a directive
+(`socket-accept-fds`), a metric (`slinit_recovered_panics_total`),
+command-line forms and slinit-logind objects. The control protocol
+stays at version 7: no command and no reply is added. PID 1 gains an
+argument for its own use, `--slinit-internal-sync`; nothing else
+should pass it. Every behaviour change is listed under Changed with
+its Compat note. What changes for an existing setup, the ones most
+likely to be met first:
+
+- A service with a sandbox setting needs `/proc` and fails its start
+  without it; it used to start without the protection.
+- A sandbox path is followed through root's symbolic links only. A
+  path that passes through a link the service's user owns, or a link
+  in a directory others can write, fails the start: name the path the
+  link leads to. `slinit-check` warns about such paths.
+- `temporary-filesystem = /`, a bind onto `/` and
+  `inaccessible-paths = /` no longer load, as a native file or as a
+  systemd unit.
+- A `temporary-filesystem` is mode 0755 and root's unless its options
+  say otherwise; it was 1777.
+- On Linux 5.12 and later `protect-system`, `read-only-paths` and
+  `no-exec-paths` also cover a mount that lies under another mount.
+- As PID 1 a panic on any goroutine, a command on the control socket
+  included, takes the crash path (sync, reboot, or the crash shell);
+  only the read-only socket and the metrics endpoint go on after one.
+  A crash during a poweroff or halt ends in that, not in a reboot.
+- A file system still in use at shutdown is remounted read-only before
+  it is detached, and PID 1's `--log-file` gets no lines once the
+  shutdown hook starts.
+- A systemd `Type=oneshot` or `Type=forking` unit now runs its
+  `ExecStartPre=` and `ExecStartPost=` lines, `RefuseManualStart=` and
+  `RefuseManualStop=` are honoured by `slinitctl`, and a unit with
+  `Delegate=` and no `Slice=` gets a cgroup of its own.
+- `slinitctl pause` is refused for a service that is stopping.
+- slinit-sysusers and slinit-tmpfiles follow systemd's on bad lines,
+  taken IDs, missing parents and setuid files given another owner;
+  see their entries under Changed.
+
 ### Added
 
 - **slinit-check warns about a hidden or read-only path that someone
