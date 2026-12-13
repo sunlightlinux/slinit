@@ -2751,6 +2751,13 @@ func applySetting(desc *ServiceDescription, setting, value string, op OperatorTy
 		if err != nil {
 			return err
 		}
+		for _, p := range paths {
+			// An empty mount on "/" hides nothing: every absolute path
+			// passes under it.
+			if p == "/" {
+				return fmt.Errorf("%s: %q: %s", setting, p, mountOnRootRefused)
+			}
+		}
 		desc.InaccessiblePaths = append(desc.InaccessiblePaths, paths...)
 
 	case "protect-proc":

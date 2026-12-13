@@ -447,6 +447,8 @@ func TestMountOnRootIsRefused(t *testing.T) {
 		{"bind-paths through root's link", sandboxSpec{bindPaths: []string{base + "/data:" + base + "/rootlink"}}},
 		{"temporary-filesystem", sandboxSpec{temporaryFilesystem: []string{"/"}}},
 		{"temporary-filesystem through root's link", sandboxSpec{temporaryFilesystem: []string{base + "/rootlink:ro"}}},
+		{"inaccessible-paths", sandboxSpec{inaccessiblePaths: []string{"/"}}},
+		{"inaccessible-paths through root's link", sandboxSpec{inaccessiblePaths: []string{base + "/rootlink"}}},
 		{"strict with a bind on the root", sandboxSpec{protectSystem: "strict", bindPaths: []string{base + "/data:/"}}},
 	} {
 		before := mountsAt(t, "/")
