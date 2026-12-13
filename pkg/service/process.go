@@ -2426,6 +2426,8 @@ func (s *ProcessService) execStopCommand() bool {
 		SupplementaryGIDs: s.supplementaryGIDs,
 	}
 	s.Record().ApplyProcessAttrs(&params)
+	// Beside the service's process.
+	params.ControlProcess = true
 	if s.privHooks.Stop {
 		params.FullyPrivileged()
 	}

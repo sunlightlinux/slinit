@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"syscall"
 	"testing"
@@ -271,5 +272,56 @@ func TestReownClosedDirNotesAreBounded(t *testing.T) {
 	}
 	if len(said) != maxWalkNotes+1 || !strings.Contains(said[len(said)-1], "5 more closed directories") {
 		t.Errorf("%d lines, the last %q; want %d and one counting 5 more", len(said), said[len(said)-1], maxWalkNotes)
+	}
+}
+
+// A dynamic-user start whose directory is another running service's
+// as well, under another UID, is refused: the re-own used to take the
+// whole tree from the running service, at each start of either. The
+// lazily made set comes from the list the service layer hands over. A
+// stop-command of a running service is not refused: it leaves the
+// directory as it is. A directory that is the starting UID's already,
+// or that its own stop closed, is no conflict.
+func TestDynamicStartRefusesAnotherRunningServicesDir(t *testing.T) {
+	if !inUserNS(t) {
+		return
+	}
+	const running, starting = 1500, 2000
+	base, dir, _ := stateTree(t, running)
+	d := ServiceDir{Path: dir, Base: base, Mode: 0o750, Kind: "state"}
+	before := snapshot(t, dir)
+	setup := serviceDirSetup{uid: starting, gid: starting, pool: testPool, otherIDs: []DirID{idOf(t, dir)}}
+	err := ensureServiceDirsWith([]ServiceDir{d}, setup)
+	if err == nil || !strings.Contains(err.Error(), dir) || !strings.Contains(err.Error(), "another service") {
+		t.Errorf("start on a running service's directory: %v; want a refusal naming %s", err, dir)
+	}
+	if after := snapshot(t, dir); !reflect.DeepEqual(before, after) {
+		t.Errorf("the refused start changed the running service's tree:\n before %v\n after  %v", before, after)
+	}
+	var said []string
+	setup.control, setup.warn = true, func(m string) { said = append(said, m) }
+	if err := ensureServiceDirsWith([]ServiceDir{d}, setup); err != nil {
+		t.Errorf("a stop-command on a directory another service has: %v; want it to go on", err)
+	}
+	if after := snapshot(t, dir); !reflect.DeepEqual(before, after) || len(said) != 1 {
+		t.Errorf("the stop-command's start changed the tree, or said %q; want it untouched and one line", said)
+	}
+	// Its own already: no walk, no conflict, whoever else names it.
+	setup = serviceDirSetup{uid: running, gid: running, pool: testPool, otherIDs: []DirID{idOf(t, dir)}}
+	if err := ensureServiceDirsWith([]ServiceDir{d}, setup); err != nil {
+		t.Errorf("start on a shared directory that is this UID's already: %v", err)
+	}
+	if err := LockDynamicServiceDir(d, running, running); err != nil {
+		t.Fatal(err)
+	}
+	if err := ensureServiceDirsWith([]ServiceDir{d}, setup); err != nil {
+		t.Errorf("start on a shared directory its own stop closed: %v", err)
+	}
+	// Nobody else on it: re-owned as ever.
+	if err := ensureServiceDirs([]ServiceDir{d}, starting, starting, testPool); err != nil {
+		t.Fatal(err)
+	}
+	if left := ownedBy(t, dir, running); len(left) != 0 {
+		t.Errorf("a re-own with no other service on the directory left %v", left)
 	}
 }

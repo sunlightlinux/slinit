@@ -400,6 +400,11 @@ type ExecParams struct {
 	// $CREDENTIALS_DIRECTORY env var; the caller does not pre-set it.
 	ServiceName string
 	Credentials []CredentialSource
+	// ControlProcess marks a command run beside the service's process
+	// (a stop-command). Its start is not refused for a directory that
+	// is another running service's as well, see ensureServiceDirsWith.
+	ControlProcess bool
+
 	// ReuseCredentials marks an auxiliary command (a stop-command) run
 	// beside the service's main process: when the credentials tmpfs is
 	// already mounted it is used as it is, neither remounted nor torn
