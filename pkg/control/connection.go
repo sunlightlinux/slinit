@@ -390,7 +390,7 @@ func (c *Connection) serve() {
 // inside the service set, or one that left a lock below held, is PID 1's
 // crash (see internal/crashguard for both).
 func (c *Connection) serveRequests() {
-	defer crashguard.RecoverServing("a control connection", c.locksFree)
+	defer crashguard.Serving("a control connection", c.locksFree)()
 
 	for {
 		select {

@@ -98,7 +98,7 @@ func TestOnlyOneCrash(t *testing.T) {
 }
 
 func TestServingPanicIsRecovered(t *testing.T) {
-	for i, what := range []string{"own", "runtime"} {
+	for i, what := range []string{"own", "runtime", "sort"} {
 		crashes, logs := install(t)
 		select {
 		case <-crashguardtest.Serve(what, func() bool { return true }):
@@ -119,19 +119,25 @@ func TestServingPanicIsRecovered(t *testing.T) {
 // Through another package of the module: its locks and data, not the
 // serving code's.
 func TestServingPanicInAnotherPackageCrashes(t *testing.T) {
-	crashes, logs := install(t)
-	select {
-	case c := <-crashes:
-		if !strings.Contains(c.name, "other.Call") {
-			t.Errorf("name %q does not say which frame", c.name)
+	// "deep": the stack walk read 128 frames, and a panic at the bottom
+	// of a longer recursion in the other package showed none of the
+	// serving code at all - and was recovered.
+	for what, frame := range map[string]string{"other": "other.Call", "deep": "other.Deep", "generic": "other.Gen"} {
+		crashes, logs := install(t)
+		select {
+		case c := <-crashes:
+			if !strings.Contains(c.name, frame) {
+				t.Errorf("%s: name %q does not say which frame", what, c.name)
+			}
+		case <-crashguardtest.Serve(what, func() bool { return true }):
+			t.Errorf("%s: recovered a panic that passed through another package", what)
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%s: neither", what)
 		}
-	case <-crashguardtest.Serve("other", func() bool { return true }):
-		t.Fatal("recovered a panic that passed through another package")
-	case <-time.After(5 * time.Second):
-		t.Fatal("neither")
-	}
-	if Recovered() != 0 || len(logs()) != 0 {
-		t.Errorf("counted or logged as recovered")
+		if Recovered() != 0 || len(logs()) != 0 {
+			t.Errorf("%s: counted or logged as recovered", what)
+		}
+		Reset()
 	}
 }
 

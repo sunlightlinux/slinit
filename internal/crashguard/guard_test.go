@@ -133,7 +133,7 @@ func TestNoBareGoroutines(t *testing.T) {
 	sort.Strings(findings)
 	for _, f := range findings {
 		t.Errorf("%s: a panic there would end PID 1 without the crash path; use crashguard.Go, GoN or AfterFunc "+
-			"(RecoverServing as well if it serves one client), or add it to bareAllowed with the reason", f)
+			"(Serving as well if it serves one client), or add it to bareAllowed with the reason", f)
 	}
 	for key := range bareAllowed {
 		if !used[key] {

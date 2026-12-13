@@ -227,9 +227,9 @@ func (s *Server) roAcceptLoop(ln net.Listener, stopCh chan struct{}) {
 func serveReadOnly(s *Server, conn net.Conn) {
 	// As for a control connection: a panic in this package's own code
 	// ends the connection (the caller closes it), not PID 1.
-	defer crashguard.RecoverServing("a read-only control connection", func() bool {
+	defer crashguard.Serving("a read-only control connection", func() bool {
 		return lockFree(&s.mu) && lockFree(&s.roList.mu)
-	})
+	})()
 	_ = conn.SetDeadline(time.Now().Add(roConnLifetime))
 	// Handles of this connection's CmdFindService answers: few, since a
 	// connection makes at most roMaxRequests requests.

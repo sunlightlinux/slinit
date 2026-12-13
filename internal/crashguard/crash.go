@@ -21,7 +21,7 @@
 //     would have reported a process's exit. An init that is alive but no
 //     longer acts is worse than one that restarts the machine.
 //
-//   - RecoverServing is for the part of a goroutine that reads one
+//   - Serving is for the part of a goroutine that reads one
 //     client's request and answers it. A request that panics the code
 //     parsing it must not be a way to reboot the machine, so the panic is
 //     recovered, logged with its stack (bounded and rate-limited, as the
@@ -90,7 +90,7 @@ func SetLogf(log func(format string, args ...any)) {
 	logf.Store(&log)
 }
 
-// Recovered returns how many panics RecoverServing has recovered.
+// Recovered returns how many panics Serving has recovered.
 func Recovered() uint64 { return recovered.Load() }
 
 // Go runs fn on a new goroutine. With a handler installed, a panic in fn
@@ -151,75 +151,78 @@ func crash(h Handler, name string, v any, st []byte) {
 	select {}
 }
 
-// RecoverServing is deferred around the handling of one client's
-// requests:
+// Serving guards the handling of one client's requests. It is called in
+// a defer statement, and what it returns is deferred:
 //
-//	func (c *conn) serveRequests() {
-//		defer crashguard.RecoverServing("control connection", c.locksFree)
+//	func serveReadOnly(conn net.Conn) {
+//		defer crashguard.Serving("a read-only control connection", nil)()
 //		...
 //	}
 //
 // After a recovered panic the deferring function returns normally, and
 // its caller closes the client's connection.
 //
-// A panic is recovered only if every frame of this module between the
-// panic and the deferring function is in the deferring function's own
-// package, and sane (if not nil) then reports that the serving code's own
-// locks are free. Otherwise it goes to the handler. Without a handler
-// nothing is recovered.
-func RecoverServing(name string, sane func() bool) {
-	h := handler.Load()
-	if h == nil {
-		return
+// A panic is recovered only if every function of this module on the
+// panicking goroutine's stack is in the package of the function that
+// called Serving, and sane (if not nil) then reports that the serving
+// code's own locks are free. Otherwise it goes to the handler. Without a
+// handler nothing is recovered.
+func Serving(name string, sane func() bool) func() {
+	// Here, not in the deferred function: this runs in the function
+	// that serves, the deferred one under whatever panicked.
+	serving := ""
+	if pc, _, _, ok := runtime.Caller(1); ok {
+		if f := runtime.FuncForPC(pc); f != nil {
+			serving = pkgOf(f.Name())
+		}
 	}
-	v := recover()
-	if v == nil {
-		return
+	return func() {
+		h := handler.Load()
+		if h == nil {
+			return
+		}
+		v := recover()
+		if v == nil {
+			return
+		}
+		st := stack()
+		if foreign := foreignFrame(serving); foreign != "" {
+			crash(*h, name+" (in "+foreign+")", v, st)
+		}
+		if sane != nil && !sane() {
+			crash(*h, name+" (left a lock held)", v, st)
+		}
+		recovered.Add(1)
+		logRecovered(name, v, st)
 	}
-	st := stack()
-	if foreign := foreignFrame(); foreign != "" {
-		crash(*h, name+" (in "+foreign+")", v, st)
-	}
-	if sane != nil && !sane() {
-		crash(*h, name+" (left a lock held)", v, st)
-	}
-	recovered.Add(1)
-	logRecovered(name, v, st)
 }
 
-// foreignFrame walks the panicking goroutine's stack from the panic to
-// the function that deferred RecoverServing, and returns the first
-// function of this module on the way that is not in that function's
-// package ("" for none). Standard library frames do not count: an index
-// out of range reported by the runtime, or a panic inside encoding/binary
-// called by the serving code, is the serving code's.
-func foreignFrame() string {
-	pc := make([]uintptr, 128)
-	// Skip runtime.Callers, foreignFrame and RecoverServing.
-	n := runtime.Callers(3, pc)
+// foreignFrame walks the whole stack of the panicking goroutine and
+// returns the first function of this module on it that is not in the
+// serving package ("" for none; the package unknown: whatever is first).
+// Standard library frames do not count: an index out of range reported by
+// the runtime, or a panic inside encoding/binary called by the serving
+// code, is the serving code's. The whole stack, however deep: a panic at
+// the bottom of a recursion in another package is the case the rule is
+// for, and what called the serving function counts as well.
+func foreignFrame(serving string) string {
+	pc := make([]uintptr, 256)
+	n := runtime.Callers(0, pc)
+	for n == len(pc) {
+		pc = make([]uintptr, 2*len(pc))
+		n = runtime.Callers(0, pc)
+	}
 	frames := runtime.CallersFrames(pc[:n])
-	var ours []string
 	for {
 		f, more := frames.Next()
-		if strings.HasPrefix(f.Function, module) && !strings.HasPrefix(f.Function, self) {
-			ours = append(ours, f.Function)
+		if strings.HasPrefix(f.Function, module) && !strings.HasPrefix(f.Function, self) &&
+			(serving == "" || pkgOf(f.Function) != serving) {
+			return f.Function
 		}
 		if !more {
-			break
+			return ""
 		}
 	}
-	if len(ours) == 0 {
-		return ""
-	}
-	// The outermost frame of the module is the deferring function, or
-	// what called it in the same package: serving code by definition.
-	serving := pkgOf(ours[len(ours)-1])
-	for _, fn := range ours {
-		if pkgOf(fn) != serving {
-			return fn
-		}
-	}
-	return ""
 }
 
 // pkgOf returns the import path of the package of a function name as the
