@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"io"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"syscall"
@@ -11,6 +12,7 @@ import (
 	"unsafe"
 
 	"github.com/sunlightlinux/slinit/pkg/logging"
+	"github.com/sunlightlinux/slinit/pkg/service"
 	"golang.org/x/sys/unix"
 )
 
@@ -88,14 +90,17 @@ func readMounts(path string) ([]mountEntry, error) {
 // parseMounts has no line limit: an overlay with many lower layers makes
 // a line longer than bufio.Scanner takes, and a table that cannot be read
 // is a shutdown with nothing unmounted. On a read error it returns what
-// it parsed up to there along with the error.
+// it parsed up to there along with the error. A line the read ended in
+// the middle of is not an entry: cut inside the type, "nfs4" would read
+// as some local "nf", and cut inside the path it names another place.
+// The kernel ends every line of the table with a newline.
 func parseMounts(r io.Reader) ([]mountEntry, error) {
 	var entries []mountEntry
 	br := bufio.NewReader(r)
 	for {
 		line, err := br.ReadString('\n')
 		fields := strings.Fields(line)
-		if len(fields) >= 3 {
+		if len(fields) >= 3 && strings.HasSuffix(line, "\n") {
 			e := mountEntry{
 				source: unescapeMount(fields[0]),
 				target: unescapeMount(fields[1]),
@@ -147,7 +152,12 @@ func unescapeMount(s string) string {
 
 // sortMountsReverse orders entries so that children unmount before their
 // parents. Deeper paths come first; ties are broken lexicographically.
+// Mounts stacked on one path keep the reverse of the table's order: the
+// later entry is the one on top, the one umount(path) acts on, and it
+// has to be met with its own type - an NFS mounted over a local file
+// system was unmounted by the rules for the local one underneath.
 func sortMountsReverse(entries []mountEntry) {
+	slices.Reverse(entries)
 	sort.SliceStable(entries, func(i, j int) bool {
 		li, lj := len(entries[i].target), len(entries[j].target)
 		if li != lj {
@@ -181,6 +191,10 @@ func shouldSkipUnmount(e mountEntry) bool {
 	return false
 }
 
+// inContainerFunc reports whether this PID 1 is a container's, started
+// without the container option (with it, Execute is not reached).
+var inContainerFunc = func() bool { return service.DetectContainer() != "" }
+
 // unmountAll reads /proc/mounts, sorts it deepest-first, and unmounts
 // every entry shouldSkipUnmount does not keep. Busy mounts are remounted
 // read-only and detached with MNT_DETACH. Finally /usr,
@@ -198,29 +212,56 @@ func unmountAll(logger *logging.Logger) {
 
 	sortMountsReverse(entries)
 
-	// A /usr on a network filesystem is left as it is: there is no
-	// journal to keep clean, and the remount can wait on a server the
-	// stopped network no longer reaches.
-	usrMounted := false
+	// The type of what is on top at / and /usr: the first met, in this
+	// order. A network filesystem is left as it is: there is no journal
+	// to keep clean, and the remount can wait on a server the stopped
+	// network no longer reaches (systemd skips it for the same reason).
+	finalType := map[string]string{}
 	for _, e := range entries {
 		if shouldSkipUnmount(e) {
-			usrMounted = usrMounted || (e.target == "/usr" && !isNetworkFS(e.fstype))
+			if _, seen := finalType[e.target]; !seen {
+				finalType[e.target] = e.fstype
+			}
 			continue
 		}
 		unmountBounded(e, logger)
 	}
 
 	// Final step: remount /usr and / read-only so a dirty shutdown
-	// doesn't force fsck on next boot.
-	if usrMounted {
-		if err := mountFunc("", "/usr", "", unix.MS_REMOUNT|unix.MS_RDONLY, ""); err != nil {
-			logger.Debug("remount /usr ro: %v", err)
-		}
+	// doesn't force fsck on next boot. Not in a container: the remount
+	// is the superblock's, and a superblock shared with the host would
+	// go read-only for the host too. systemd's shutdown does not remount
+	// in a container either.
+	if inContainerFunc() {
+		logger.Debug("In a container: / is not remounted read-only")
+		return
 	}
-	if err := mountFunc("", "/", "", unix.MS_REMOUNT|unix.MS_RDONLY, ""); err != nil {
-		logger.Debug("remount / ro: %v", err)
-	} else {
-		logger.Debug("Root filesystem remounted read-only")
+	if fstype, mounted := finalType["/usr"]; mounted && !isNetworkFS(fstype) {
+		remountReadOnlyBounded("/usr", logger)
+	}
+	if fstype := finalType["/"]; !isNetworkFS(fstype) {
+		remountReadOnlyBounded("/", logger)
+	}
+}
+
+// remountReadOnlyBounded remounts target read-only, waiting at most
+// umountTimeout: a file system on a device the stopped network carried
+// (iSCSI, nbd) blocks in mount(2) like any network file system, and this
+// is PID 1 on the last steps before the reboot syscall. Past the limit
+// the call is left behind and the shutdown goes on.
+func remountReadOnlyBounded(target string, logger *logging.Logger) {
+	done := make(chan error, 1)
+	mount := mountFunc
+	go func() { done <- mount("", target, "", unix.MS_REMOUNT|unix.MS_RDONLY, "") }()
+	select {
+	case err := <-done:
+		if err != nil {
+			logger.Debug("remount %s ro: %v", target, err)
+		} else {
+			logger.Debug("%s remounted read-only", target)
+		}
+	case <-time.After(umountTimeout):
+		logger.Error("Remounting %s read-only timed out after %v, going on without it", target, umountTimeout)
 	}
 }
 
@@ -293,10 +334,15 @@ func unmountOne(e mountEntry, logger *logging.Logger) {
 	// which then stays mounted inside the kernel, read-write, for as
 	// long as its user lives - at this point until the reboot syscall.
 	// Not for a network file system: nothing of it is left dirty, and
-	// the remount can wait on a server that is gone.
-	if !isNetworkFS(e.fstype) {
+	// the remount can wait on a server that is gone. And not in a
+	// container: the remount is the superblock's, not this mount's, so a
+	// busy bind mount from the host would turn the host's file system
+	// read-only (systemd skips it there too).
+	if !isNetworkFS(e.fstype) && !inContainerFunc() {
 		if err := mountFunc("", e.target, "", unix.MS_REMOUNT|unix.MS_RDONLY, ""); err != nil {
-			logger.Debug("Remounting busy %s read-only: %v", e.target, err)
+			// A file open for writing refuses the remount (EBUSY):
+			// say so where it is read, this one goes down writable.
+			logger.Warn("%s is in use and could not be remounted read-only (%v); detached read-write", e.target, err)
 		} else {
 			logger.Debug("Remounted busy %s read-only", e.target)
 		}

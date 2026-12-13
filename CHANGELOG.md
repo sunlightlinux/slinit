@@ -141,6 +141,26 @@ verified with `git tag -v`.
 What existing setups may notice from the fixes below (each is described
 in full under Security or Fixed):
 
+- **After the built-in unmount pass of a shutdown, `/proc`, `/sys`,
+  `/dev`, `/run` and a separate `/usr` are still mounted** (`/usr`
+  read-only); they used to be unmounted or detached. Compat: a script
+  in a `system-shutdown` directory now finds them, as it does under
+  systemd, and one that relied on their absence (or mounted its own
+  `/proc`) meets the ones already there. Nothing changes when a
+  `shutdown-hook` exits 0 and does the unmounting itself.
+- **A file system still in use at shutdown is remounted read-only
+  before it is detached.** Compat: the remount is the superblock's, so
+  every other mount of the same file system (a bind mount, another
+  btrfs subvolume) turns read-only with it, some steps before the
+  reboot; a `system-shutdown` script that wrote to such a file system
+  now gets `EROFS`. Not done for network file systems, and not in a
+  container.
+- **PID 1's `--log-file` stops receiving lines when the shutdown hook
+  starts.** Compat: the hook's output, the unmount pass and everything
+  up to the reboot are logged to the console (and, with the catch-all
+  logger running, to its log) instead of the file, which had to be let
+  go of for its file system to be unmounted. Tools that read the last
+  lines of a shutdown from that file no longer find them there.
 - **Entries from /dev/log and kernel entries carry `SYSLOG_FACILITY=`.**
   `slinit-journalctl -o json`, `-o verbose`, `-o export` and `-N` show
   the new field on them (systemd-journald records it the same way), and
@@ -418,6 +438,19 @@ in full under Security or Fixed):
 
 ### Fixed
 
+- **The unmount pass of a shutdown could wait for ever in a read-only
+  remount,** and treated stacked mounts and a cut-off mount table
+  wrongly. The remounts of `/` and `/usr` had no time limit (a root on
+  iSCSI or nbd with the network down) and are now given the 90 seconds
+  each unmount gets, after which the shutdown goes on; a `/` on a
+  network file system is not remounted, as `/usr` is not. Of two mounts
+  on one path the upper is now taken first, by its own type: an NFS
+  mounted over a local file system was unmounted without the forced
+  unmount that keeps a dead server from blocking. A mount table whose
+  read broke off in the middle of a line no longer yields an entry from
+  the partial line. In a container started without the container
+  option, nothing is remounted read-only: the remount would have made
+  the host's file system read-only through a bind mount.
 - **With `--log-file`, the file system holding PID 1's log was never
   unmounted or made read-only at shutdown.** slinit kept the log open
   for writing to the end, so the unmount found the file system busy and
@@ -447,7 +480,10 @@ in full under Security or Fixed):
   holds open); the read-only remount was only the fallback for a detach
   that failed, which it practically never does. A busy file system is
   now remounted read-only before it is detached, as systemd's shutdown
-  does; a network file system is only detached.
+  does; a network file system is only detached, and in a container no
+  remount is made at all. When the remount is refused, which it is
+  while a file on it is open for writing, the file system still goes
+  down read-write, and a warning naming it is logged.
 - **The shutdown's own unmount pass took `/proc`, `/sys`, `/dev`, `/run`
   and a separate `/usr` away with everything else,** before the steps
   that need them. The scripts in `system-shutdown` directories ran
