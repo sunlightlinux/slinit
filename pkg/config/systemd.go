@@ -111,6 +111,9 @@ type SystemdConfig struct {
 	// Every ExecStartPre= / ExecStartPost= line, for foldStartHooks, and
 	// every ExecStart=, for a oneshot's (finishOneshotExecStart).
 	preStartAll, postStartAll, commandAll []foldCmd
+	// hooksInCommand: the start hooks of a oneshot or forking unit run
+	// from its command (foldHooksIntoCommand).
+	hooksInCommand bool
 	// Every ExecStopPost= line, folded into the one finish-command
 	// (exFinishStopPost).
 	stopPostAll []foldCmd
@@ -564,7 +567,14 @@ func parseSystemdUnit(cfg *SystemdConfig, content string, dropins ...string) []S
 	for _, file := range files {
 		warns = append(warns, parseSystemdFile(cfg, file, &preStartCount, &postStartCount)...)
 	}
-	return append(warns, finishSystemdUnit(cfg)...)
+	fin := finishSystemdUnit(cfg)
+	if cfg.hooksInCommand {
+		// Said of the post-start-command the line no longer is.
+		warns = slices.DeleteFunc(warns, func(w SystemdWarning) bool {
+			return strings.HasPrefix(w.Msg, "ExecStartPost=") && strings.Contains(w.Msg, "only logs a failing post-start-command")
+		})
+	}
+	return append(warns, fin...)
 }
 
 // permissionsStartOnly reads PermissionsStartOnly= ahead of the other
@@ -667,8 +677,13 @@ func finishSystemdUnit(cfg *SystemdConfig) []SystemdWarning {
 			warns = append(warns, SystemdWarning{"NOTE", fmt.Sprintf("WorkingDirectory=-%s does not exist — left out, as systemd would ignore it", d)})
 		}
 	}
-	warns = append(warns, foldStartHooks("ExecStartPre", "pre-start-command", cfg.preStartAll, &cfg.preStart, &cfg.preStartPriv)...)
-	warns = append(warns, foldStartHooks("ExecStartPost", "post-start-command", cfg.postStartAll, &cfg.postStart, &cfg.postStartPriv)...)
+	hookWarns, hooksInCommand, hooksDropped := cfg.foldHooksIntoCommand()
+	cfg.hooksInCommand = hooksInCommand
+	warns = append(warns, hookWarns...)
+	if !hooksInCommand && !hooksDropped {
+		warns = append(warns, foldStartHooks("ExecStartPre", "pre-start-command", cfg.preStartAll, &cfg.preStart, &cfg.preStartPriv)...)
+		warns = append(warns, foldStartHooks("ExecStartPost", "post-start-command", cfg.postStartAll, &cfg.postStart, &cfg.postStartPriv)...)
+	}
 	// A refused fold keeps the last ExecStop=, as one stop-command
 	// always has; the start hooks keep the first.
 	stopWarns, folded := foldHooks("ExecStop", "stop-command", cfg.stopAll, &cfg.stopCommand, &cfg.stopPriv, true)
@@ -720,7 +735,9 @@ func finishSystemdUnit(cfg *SystemdConfig) []SystemdWarning {
 		// systemd; ":group" is a run-as slinit rejects.
 		cfg.runAs = "root" + cfg.runAs
 	}
-	if cfg.svcType == "scripted" && len(cfg.commandAll) > 1 {
+	if hooksInCommand {
+		// Folded with the hooks above.
+	} else if cfg.svcType == "scripted" && len(cfg.commandAll) > 1 {
 		// A oneshot runs each ExecStart= in turn, as its ExecStartPre=
 		// lines: one shell, the "-" handled per step.
 		var priv bool
@@ -1794,6 +1811,76 @@ func foldHooks(key, setting string, all []foldCmd, cur *string, priv *bool, keep
 	*cur, *priv = v, all[0].priv
 	return append(warns, SystemdWarning{"NOTE", fmt.Sprintf("%d %s= lines run in turn from one %s (a shell), as systemd runs them",
 		len(all), key, setting)}), true
+}
+
+// foldHooksIntoCommand runs the ExecStartPre= and ExecStartPost= lines
+// of a Type=oneshot or Type=forking unit from its command. slinit runs
+// pre-start-command and post-start-command for type = process only; on
+// a scripted or bgprocess service the loader ignores them, so nfs-server
+// started without its `exportfs -r` and the plymouth units without their
+// message. The command of both types is one that runs and ends, which is
+// when systemd runs the ExecStartPost= lines of such a unit
+// (service_enter_start_post, after the oneshot's last ExecStart= or the
+// forking command's exit), so one shell running pre, start, post in turn
+// keeps systemd's order, and its rule that a failing step without "-"
+// fails the start. folded: the command now holds the hooks.
+//
+// What one shell cannot keep is left out with a warning rather than
+// written into settings slinit ignores (dropped): a hook with "+" beside
+// a command without, $MAINPID, and what foldHooks refuses.
+func (cfg *SystemdConfig) foldHooksIntoCommand() (warns []SystemdWarning, folded, dropped bool) {
+	if cfg.svcType != "scripted" && cfg.svcType != "bgprocess" {
+		return nil, false, false
+	}
+	nHooks := len(cfg.preStartAll) + len(cfg.postStartAll)
+	if nHooks == 0 {
+		return nil, false, false
+	}
+	drop := func(why string) ([]SystemdWarning, bool, bool) {
+		cfg.preStart, cfg.preStartPriv, cfg.postStart, cfg.postStartPriv = "", false, "", false
+		return []SystemdWarning{{"WARN", fmt.Sprintf("ExecStartPre=/ExecStartPost= dropped: slinit runs "+
+			"pre-start-command and post-start-command for type = process only, and %s, so this %s service's "+
+			"%d hook line(s) cannot run from its command either — run them from a script", why, cfg.svcType, nHooks)}}, false, true
+	}
+	if len(cfg.commandAll) == 0 {
+		return drop("the unit has no ExecStart=")
+	}
+	starts := cfg.commandAll
+	if cfg.svcType == "bgprocess" {
+		// Only a oneshot may have several; the last is the one kept.
+		starts = starts[len(starts)-1:]
+	}
+	all := slices.Concat(cfg.preStartAll, starts, cfg.postStartAll)
+	for _, c := range all {
+		if c.priv {
+			return drop(`a line has "+" or "!", which the command does not take`)
+		}
+		if strings.Contains(c.value, "MAINPID") {
+			return drop("a line uses $MAINPID, which slinit does not provide")
+		}
+	}
+	var command string
+	var priv bool
+	w, ok := foldHooks("ExecStartPre=/ExecStart=/ExecStartPost", "command", all, &command, &priv, false)
+	if !ok {
+		dw, _, _ := drop("the lines cannot share one shell")
+		return append(w[:max(len(w)-1, 0)], dw...), false, true
+	}
+	warns = w[:len(w)-1] // the last is foldHooks' own note, replaced below
+	cfg.command, cfg.argv0 = command, ""
+	cfg.commandIgnoreFailure, cfg.commandArgv = false, nil
+	cfg.preStart, cfg.preStartPriv, cfg.postStart, cfg.postStartPriv = "", false, "", false
+	note := fmt.Sprintf("%d ExecStartPre= and %d ExecStartPost= line(s) run from the command, before and after the "+
+		"%d ExecStart= line(s), in one shell: slinit has no start hooks for type = %s; as in systemd a failing step "+
+		"without \"-\" fails the start", len(cfg.preStartAll), len(cfg.postStartAll), len(starts), cfg.svcType)
+	if cfg.startTimeoutSet {
+		note += "; the steps share one start-timeout, where systemd gives each its own TimeoutStartSec="
+	}
+	if cfg.svcType == "bgprocess" && len(cfg.postStartAll) > 0 {
+		note += "; when an ExecStartPost= step fails, the daemon the command has started by then is left to " +
+			"slinit's handling of a failed bgprocess start, where systemd stops the unit"
+	}
+	return append(warns, SystemdWarning{"NOTE", note}), true, false
 }
 
 // ignoreFailureArgv runs argv through a shell that turns any failure,

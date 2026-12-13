@@ -185,6 +185,19 @@ and **ExecStop** a failure already fails nothing in slinit. **-** on the
 **ExecStart** of a long-running service, and **+** and **!** wherever
 their meaning is lost, are reported as warnings.
 
+slinit has start hooks for **type = process** only. The **ExecStartPre**
+and **ExecStartPost** lines of a **Type=oneshot** or **Type=forking**
+unit therefore run from the service's **command**, one **/bin/sh -c**
+running them before and after the **ExecStart** line (every one of a
+oneshot's) in systemd's order; a failing step without **-** fails the
+start, as in systemd. Until then they were written as
+**pre-start-command** and **post-start-command**, which slinit ignores
+on a **scripted** or **bgprocess** service, and never ran. The steps
+share the service's **start-timeout**, where systemd gives each its own
+**TimeoutStartSec=**. A hook with **+** or **!**, or one that uses
+**$MAINPID**, cannot run from the command and is dropped with a
+warning.
+
 slinit runs **pre-start-command**, **post-start-command** and
 **stop-command** with the service's **run-as** user, group and
 **supplementary-groups**, as systemd runs **ExecStartPre**,

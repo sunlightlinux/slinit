@@ -576,6 +576,17 @@ in full under Security or Fixed):
 
 ### Fixed
 
+- **A converted `Type=oneshot` or `Type=forking` unit never ran its
+  `ExecStartPre=` and `ExecStartPost=`.** They were written as
+  `pre-start-command` and `post-start-command`, which slinit runs for
+  `type = process` only and ignores on a scripted or bgprocess service:
+  nfs-server started without its `exportfs -r`, psacct without creating
+  its accounting file, and a failing `ExecStartPre=` did not fail the
+  start. The lines now run from the service's `command`, in one shell,
+  before and after the `ExecStart=` lines in systemd's order, and a
+  failing step without `-` fails the start. A hook with `+` or `!`, or
+  one that uses `$MAINPID`, cannot run there and is dropped with a
+  warning instead of silently.
 - **A converted unit lost `RefuseManualStart=` and `RefuseManualStop=`.**
   The systemd loader and `slinit-systemd-convert` skipped both as
   informational, so `slinitctl stop auditd` stopped a service whose unit

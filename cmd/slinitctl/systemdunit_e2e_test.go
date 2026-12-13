@@ -59,3 +59,42 @@ func TestConvertedRefuseManualE2E(t *testing.T) {
 		t.Errorf("st is %s after a refused stop, want active", strings.TrimSpace(out))
 	}
 }
+
+// A Type=oneshot or Type=forking unit's ExecStartPre= and ExecStartPost=
+// run around its ExecStart=, and a failing ExecStartPre= fails the start
+// before the command runs (systemd.service(5)). slinit ignored the hooks
+// of both types.
+func TestConvertedStartHooksE2E(t *testing.T) {
+	d := t.TempDir()
+	logTo := func(word, file string) string {
+		return "/bin/sh -c 'echo " + word + " >> " + filepath.Join(d, file) + "'"
+	}
+	ctl, _ := e2eDaemon(t, map[string]string{
+		"boot": "type = internal\nwaits-for.d = boot.d\n",
+		"one": convertedUnit(t, "one", "[Service]\nType=oneshot\nRemainAfterExit=yes\nExecStartPre="+logTo("pre", "one")+
+			"\nExecStart="+logTo("main", "one")+"\nExecStartPost="+logTo("post", "one")+"\n"),
+		"fork": convertedUnit(t, "fork", "[Service]\nType=forking\nPIDFile="+filepath.Join(d, "fork.pid")+
+			"\nExecStartPre="+logTo("pre", "fork")+
+			"\nExecStart=/bin/sh -c 'echo main >> "+filepath.Join(d, "fork")+"; sleep 1000 & echo $! > "+filepath.Join(d, "fork.pid")+"'"+
+			"\nExecStartPost="+logTo("post", "fork")+"\n"),
+		"bad": convertedUnit(t, "bad", "[Service]\nType=oneshot\nRemainAfterExit=yes\nExecStartPre=/bin/false\nExecStart="+logTo("main", "bad")+"\n"),
+	})
+	for _, name := range []string{"one", "fork"} {
+		if rc, _, stderr := ctl("start", name); rc != 0 {
+			t.Fatalf("start %s: exit %d: %s", name, rc, stderr)
+		}
+		got, _ := os.ReadFile(filepath.Join(d, name))
+		if string(got) != "pre\nmain\npost\n" {
+			t.Errorf("%s ran %q, want pre, main, post", name, got)
+		}
+		if rc, out, _ := ctl("is-active", name); rc != 0 {
+			t.Errorf("%s is %s, want active", name, strings.TrimSpace(out))
+		}
+	}
+	if rc, _, _ := ctl("start", "bad"); rc == 0 {
+		t.Errorf("start bad: exit 0, want a failure from its ExecStartPre=")
+	}
+	if got, err := os.ReadFile(filepath.Join(d, "bad")); err == nil {
+		t.Errorf("bad ran its ExecStart= after a failed ExecStartPre=: %q", got)
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -261,17 +262,24 @@ func TestParseExecLineRefusals(t *testing.T) {
 // start. ":" let slinit expand what the unit asked to keep literal, and
 // "|" was left in the path, which then did not exist.
 func TestSystemdExecPrefixes(t *testing.T) {
+	// The start hooks are a process service's: on a oneshot they run
+	// from the command (TestSystemdStartHooksOfOneshotAndForking).
 	unit := `[Service]
-Type=oneshot
 User=nobody
 ExecStartPre=-/nonexistent/prog "a b"
-ExecStart=-/bin/sh -c "exit 3"
+ExecStart=/bin/true
 ExecStartPost=+/bin/true
 ExecStop=:/bin/echo $HOME ${X} $$
 `
+	oneshot := "[Service]\nType=oneshot\nExecStart=-/bin/sh -c \"exit 3\"\n"
 	direct, got := loadSystemdDirect(t, unit)
+	directOneshot, _ := loadSystemdDirect(t, oneshot)
 	for name, d := range map[string]*ServiceDescription{"converted": parseEmitted(t, unit), "direct": direct} {
-		for what, argv := range map[string][]string{"pre-start-command": d.PreStartCommand, "command": d.Command} {
+		command := parseEmitted(t, oneshot).Command
+		if name == "direct" {
+			command = directOneshot.Command
+		}
+		for what, argv := range map[string][]string{"pre-start-command": d.PreStartCommand, "command": command} {
 			if len(argv) == 0 {
 				t.Errorf("%s: %s missing", name, what)
 				continue
@@ -389,5 +397,69 @@ ExecStop=+/bin/stopper now
 	}
 	if len(d.StopCommand) != 0 || !warned {
 		t.Errorf("ExecStop=!+odd: stop-command %q, warned %v", d.StopCommand, warned)
+	}
+}
+
+// slinit runs pre-start-command and post-start-command for type =
+// process only; a Type=oneshot or Type=forking unit's ExecStartPre= and
+// ExecStartPost= were written into those settings and never ran. They
+// run from the command now, in systemd's order.
+func TestSystemdStartHooksOfOneshotAndForking(t *testing.T) {
+	run := func(t *testing.T, d *ServiceDescription) (string, error) {
+		t.Helper()
+		if len(d.PreStartCommand) > 0 || len(d.PostStartCommand) > 0 {
+			t.Errorf("start hooks slinit would ignore: pre %q post %q", d.PreStartCommand, d.PostStartCommand)
+		}
+		if len(d.Command) == 0 {
+			t.Fatal("no command")
+		}
+		out, err := exec.Command(d.Command[0], d.Command[1:]...).CombinedOutput()
+		return string(out), err
+	}
+	for _, typ := range []string{"oneshot", "forking"} {
+		unit := "[Service]\nType=" + typ + "\nExecStartPre=/bin/echo pre1\nExecStartPre=-/bin/false\n" +
+			"ExecStart=/bin/echo main\nExecStartPost=/bin/echo post 'a b'\n"
+		direct, _ := loadSystemdDirect(t, unit)
+		for name, d := range map[string]*ServiceDescription{"converted": parseEmitted(t, unit), "direct": direct} {
+			out, err := run(t, d)
+			if err != nil || out != "pre1\nmain\npost a b\n" {
+				t.Errorf("%s %s: ran %q, %v; want pre1, main, post a b", typ, name, out, err)
+			}
+		}
+		// A failing step without "-" fails the start and ends the run.
+		d := parseEmitted(t, "[Service]\nType="+typ+"\nExecStartPre=/bin/false\nExecStart=/bin/echo main\nExecStartPost=/bin/echo post\n")
+		if out, err := run(t, d); err == nil || out != "" {
+			t.Errorf("%s: failing ExecStartPre=: ran %q, %v; want a failure before the command", typ, out, err)
+		}
+		d = parseEmitted(t, "[Service]\nType="+typ+"\nExecStart=/bin/echo main\nExecStartPost=/bin/false\n")
+		if out, err := run(t, d); err == nil || out != "main\n" {
+			t.Errorf("%s: failing ExecStartPost=: ran %q, %v; want the command, then a failure", typ, out, err)
+		}
+	}
+	// Every ExecStart= of a oneshot runs between the hooks.
+	d := parseEmitted(t, "[Service]\nType=oneshot\nExecStartPre=/bin/echo pre\nExecStart=/bin/echo one\nExecStart=-/bin/false\nExecStart=/bin/echo two\n")
+	if out, err := run(t, d); err != nil || out != "pre\none\ntwo\n" {
+		t.Errorf("oneshot with three ExecStart=: ran %q, %v", out, err)
+	}
+	// A process service keeps its hooks.
+	d = parseEmitted(t, "[Service]\nExecStartPre=/bin/echo pre\nExecStart=/bin/echo main\nExecStartPost=/bin/echo post\n")
+	if len(d.PreStartCommand) == 0 || len(d.PostStartCommand) == 0 || strings.Join(d.Command, " ") != "/bin/echo main" {
+		t.Errorf("Type=simple: pre %q command %q post %q", d.PreStartCommand, d.Command, d.PostStartCommand)
+	}
+	// What one shell cannot run as the unit asks is dropped with a
+	// warning, not written where slinit ignores it.
+	for _, unit := range []string{
+		"[Service]\nType=oneshot\nUser=nobody\nExecStartPre=+/bin/echo pre\nExecStart=/bin/echo main\n",
+		"[Service]\nType=forking\nExecStart=/bin/echo main\nExecStartPost=/bin/echo $MAINPID\n",
+	} {
+		d, warns := convertWarns(t, unit)
+		if len(d.PreStartCommand) > 0 || len(d.PostStartCommand) > 0 || strings.Join(d.Command, " ") != "/bin/echo main" {
+			t.Errorf("%q: pre %q command %q post %q", unit, d.PreStartCommand, d.Command, d.PostStartCommand)
+		}
+		if !slices.ContainsFunc(warns, func(w SystemdWarning) bool {
+			return w.Level == "WARN" && strings.Contains(w.Msg, "ExecStartPre=/ExecStartPost= dropped")
+		}) {
+			t.Errorf("%q: no warning that the hook is dropped: %v", unit, warns)
+		}
 	}
 }
