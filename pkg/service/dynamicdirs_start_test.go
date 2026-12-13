@@ -333,3 +333,68 @@ func TestApplyProcessAttrsPoolRangeForStaticStarts(t *testing.T) {
 			p.DynamicUser, p.DynamicUIDMin, p.DynamicUIDMax)
 	}
 }
+
+// Two dynamic-user services naming the same directory: the second
+// one's start re-owned the whole tree from the first while it ran
+// ("r=64437 a=63724: file now 63724"). Two UIDs cannot both own it:
+// the start is refused and nothing of the running service's changes.
+// With the first one stopped (directory closed, UID released) the
+// second starts and takes the tree.
+func TestTwoDynamicUserServicesSharingOneDirectory(t *testing.T) {
+	if !inRootUserNS(t) {
+		return
+	}
+	base := t.TempDir()
+	d := process.ServiceDir{Path: filepath.Join(base, "x"), Base: base, Mode: 0o755, Kind: "state"}
+	f := filepath.Join(d.Path, "f")
+	set, _ := newTestSet()
+	r, rUID := dirService(t, set, "r", true, 0, d)
+	fileOf(t, f, rUID)
+
+	a := NewInternalService(set, "a")
+	set.AddService(a)
+	a.Record().SetDynamicUser(true)
+	a.Record().SetServiceDirs([]process.ServiceDir{d}, 0)
+	set.StartService(a)
+	start := func() (uint32, error) {
+		rec := a.Record()
+		set.queueMu.Lock()
+		err := rec.allocateDynamicUID()
+		var params process.ExecParams
+		rec.ApplyProcessAttrs(&params)
+		set.queueMu.Unlock()
+		if err != nil {
+			t.Fatal(err)
+		}
+		params.RunAsUID, params.RunAsGID = rec.DynamicUID(), rec.DynamicUID()
+		return rec.DynamicUID(), process.EnsureServiceDirs(params)
+	}
+	aUID, err := start()
+	if aUID == rUID {
+		t.Fatalf("fixture: the pool gave both services UID %d", aUID)
+	}
+	if err == nil {
+		t.Errorf("r=%d a=%d: the second service's start went on; file now UID %d's, directory %d's",
+			rUID, aUID, uidOf(t, f), uidOf(t, d.Path))
+	}
+	if u := uidOf(t, f); u != rUID {
+		t.Errorf("running r's file passed to UID %d", u)
+	}
+	if u := uidOf(t, d.Path); u != rUID {
+		t.Errorf("running r's directory passed to UID %d", u)
+	}
+	// r stopped: closed and released, and a's start takes the tree.
+	set.StopService(a)
+	set.StopService(r)
+	if set.UIDPool().InUse(rUID) {
+		t.Fatalf("fixture: r's UID %d not released", rUID)
+	}
+	set.StartService(a)
+	aUID, err = start()
+	if err != nil {
+		t.Fatalf("a's start with r stopped: %v", err)
+	}
+	if u := uidOf(t, f); u != aUID {
+		t.Errorf("with r stopped the file is UID %d's after a's start; want a's, %d", u, aUID)
+	}
+}

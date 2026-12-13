@@ -590,6 +590,26 @@ what tells you the oldest slinit your configuration will run on. See
     left. The same holds at stop: a directory is not closed while
     another service that is not stopped names it or one inside it.
 
+    One directory named by two services. Two **dynamic-user**
+    services cannot both own a directory: when the directory is owned
+    by another UID and a second service names it too and is not
+    stopped (or is stopped with its UID still reserved for it), the
+    start fails with an error naming the directory, and nothing in it
+    changes. A stop-command or reload-command of a running service is
+    not refused in that case; it runs with the directory left as it
+    is, and one line is logged. A directory that is already the
+    starting service's UID's, or that its own stop closed, is no
+    conflict. A service without **dynamic-user** that names the
+    directory of a running dynamic-user service starts: the files in
+    the directory stay the dynamic service's, and the directory itself
+    is given the configured mode and, with **run-as**, that user as
+    its owner (a root service leaves the owner). The dynamic service
+    goes on through what it has open and through whatever the mode
+    lets other users do; once the directory is the **run-as** user's
+    the dynamic service's next start is refused while the other one
+    is not stopped. Give each service a directory of its own.
+    (since 4.18.0)
+
     The **configuration-directory** is the administrator's and the
     service owns nothing in it. One that exists is left exactly as it
     is found, owner, group and mode (**configuration-directory-mode**

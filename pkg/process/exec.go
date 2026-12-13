@@ -1063,13 +1063,30 @@ type serviceDirSetup struct {
 	// then taken over with what is in it (reownStaticServiceDir).
 	leftPool *UIDRange
 	// others are the directories other running services name: a re-own
-	// leaves them, and what is in them, alone.
-	others map[DirID]struct{}
+	// leaves them, and what is in them, alone. Read through othersSet,
+	// which makes the set from otherIDs the first time a directory is
+	// about to be walked: most starts walk nothing.
+	others   map[DirID]struct{}
+	otherIDs []DirID
+	// control: the start of a stop-command or another auxiliary
+	// command of a service that is running.
+	control bool
 	// opened, when set, is told what each directory is.
 	opened func(path string, id DirID)
 	warn   func(string)
 	// info, when set, is told what a walk left alone.
 	info func(string)
+}
+
+// othersSet is the set of the other running services' directories.
+func (s *serviceDirSetup) othersSet() map[DirID]struct{} {
+	if s.others == nil && len(s.otherIDs) > 0 {
+		s.others = make(map[DirID]struct{}, len(s.otherIDs))
+		for _, id := range s.otherIDs {
+			s.others[id] = struct{}{}
+		}
+	}
+	return s.others
 }
 
 // tell reports what the walk of the directory at path left alone.
@@ -1097,17 +1114,12 @@ func EnsureServiceDirs(params ExecParams) error {
 	if len(params.ServiceDirs) == 0 {
 		return nil
 	}
-	s := serviceDirSetup{uid: params.RunAsUID, gid: params.RunAsGID, opened: params.ServiceDirOpened, warn: params.Warn, info: params.Info}
+	s := serviceDirSetup{uid: params.RunAsUID, gid: params.RunAsGID, opened: params.ServiceDirOpened, warn: params.Warn, info: params.Info,
+		otherIDs: params.OtherServiceDirs, control: params.ControlProcess}
 	if r := (UIDRange{Min: params.DynamicUIDMin, Max: params.DynamicUIDMax}); params.DynamicUser {
 		s.pool = &r
 	} else if r.Max != 0 {
 		s.leftPool = &r
-	}
-	if len(params.OtherServiceDirs) > 0 {
-		s.others = make(map[DirID]struct{}, len(params.OtherServiceDirs))
-		for _, id := range params.OtherServiceDirs {
-			s.others[id] = struct{}{}
-		}
 	}
 	return ensureServiceDirsWith(params.ServiceDirs, s)
 }
@@ -1147,8 +1159,33 @@ func ensureServiceDirsWith(dirs []ServiceDir, s serviceDirSetup) error {
 			// chgrp its directory, and that alone must not force a
 			// walk at every start.
 			if err == nil && st.Uid != uid && !lockedForGID(&st, gid) {
+				// Another service's directory as well, one that is
+				// not stopped (or stopped with its UID kept for this
+				// directory): the tree is that service's, and a walk
+				// here took it away under it, files and all, at each
+				// start of either. Two UIDs cannot both own it, so
+				// the start is refused. The two cannot hold the same
+				// UID (the pool gives one to one service), and a
+				// directory that is this UID's already never gets
+				// here.
+				if _, shared := s.othersSet()[dirIDOf(&st)]; shared {
+					unix.Close(fd)
+					if s.control {
+						// An auxiliary command of a running service
+						// must still run: the directory is left as
+						// it is, to whoever has it.
+						if warn != nil {
+							warn(fmt.Sprintf("%s directory %s is owned by UID %d and is another running service's as well: "+
+								"left as it is for this command", d.Kind, d.Path, st.Uid))
+						}
+						continue
+					}
+					return fmt.Errorf("service directory %s: it is owned by UID %d and is also a directory of another service "+
+						"that is running, or that keeps its UID reserved for it: two services under different UIDs cannot both own it; "+
+						"give each dynamic-user service a directory of its own, or stop the other one first", d.Path, st.Uid)
+				}
 				var notes walkNotes
-				err = reownServiceDir(fd, d.Path, &st, uid, gid, *pool, s.others, &notes)
+				err = reownServiceDir(fd, d.Path, &st, uid, gid, *pool, s.othersSet(), &notes)
 				s.tell(d.Path, &notes)
 			}
 			if err != nil {
@@ -1173,12 +1210,12 @@ func ensureServiceDirsWith(dirs []ServiceDir, s serviceDirSetup) error {
 			}
 			left := leftByDynamic(&found, uid, gid, *s.leftPool)
 			if left && found.Uid != 0 {
-				_, shared := s.others[dirIDOf(&found)]
+				_, shared := s.othersSet()[dirIDOf(&found)]
 				left = !shared
 			}
 			if left {
 				var notes walkNotes
-				err := reownStaticServiceDir(fd, d.Path, uid, gid, *s.leftPool, s.others, &notes)
+				err := reownStaticServiceDir(fd, d.Path, uid, gid, *s.leftPool, s.othersSet(), &notes)
 				s.tell(d.Path, &notes)
 				if err != nil {
 					unix.Close(fd)
