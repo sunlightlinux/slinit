@@ -96,6 +96,28 @@ verified with `git tag -v`.
     or an init.d script of that name, is its own service, with its own
     mask and enable link. An instance of a native template keeps its
     argument: `tp@x.service` is `tp` with the argument `x.service`.
+- **A reload that reads a service from another file moves the service
+  to that file's directory.** When a description of the same name was
+  placed earlier in the search path and the service reloaded, slinit
+  went on naming the directory it had first read it from. It now names
+  the directory of the file the reload read, which is the one the next
+  boot reads. Compat:
+  - `slinitctl enable X` through such a service (`boot`, say) writes
+    its link into `boot.d` beside the file now loaded, where it wrote
+    it beside the earlier one, which the next boot does not read.
+  - `disable X` removes the link from that directory only: a link made
+    before the reload stays in the previous `boot.d`, is not read while
+    the newer file exists, and enables `X` again if that file is
+    removed. Remove it by hand.
+  - `SLINIT_SERVICEDSCDIR` in the service's environment is the new
+    directory from its next start.
+  - A reload that is refused changes none of this.
+- **`slinitctl -d DIR` may wait up to one second for the daemon.**
+  `mask`, `unmask`, `is-enabled` and `list-unit-files` given `-d DIR`
+  ask a running daemon for its search path; one that accepts the
+  connection and does not answer delays the command by a second, after
+  which it goes on as with no daemon. Without `-d`, with `-o`, or with
+  no socket, nothing waits.
 
 ### Fixed
 
