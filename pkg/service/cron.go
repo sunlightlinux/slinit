@@ -574,38 +574,65 @@ func (cr *CronRunner) readPersisted() (time.Time, bool) {
 }
 
 // readNameStamp reads the stamp kept for the service name, at
-// pathOf(name). When there is none, the one kept under name.service is
-// the service's: a release before 4.19.0 ran a service started as
-// NAME.service as a service of that name, and its last run is recorded
-// there. Without it the first start after the upgrade found no record
-// and the run missed meanwhile was not caught up. The next run writes
-// the record under the service's name. Only where the loader takes
-// name.service for another name of name: a real description called
-// name.service is another service, and the record is its own.
+// pathOf(name), and the one kept under name.service, and returns the
+// newer. A release before 4.19.0 ran a service started as NAME.service
+// as a service of that name, and its last run is recorded there: read
+// under the service's name alone, the first start after the upgrade
+// found no record and the run missed meanwhile was not caught up; and
+// after a downgrade and a second upgrade the record under the service's
+// name is the older of the two. Only where the loader takes
+// name.service for another name of name (otherStampName).
 func (ss *ServiceSet) readNameStamp(pathOf func(string) string, name string) (time.Time, bool) {
-	if t, ok := readStamp(pathOf(name)); ok {
-		return t, true
+	t, ok := readStamp(pathOf(name))
+	if other := ss.otherStampName(name); other != "" {
+		if ot, ook := readStamp(pathOf(other)); ook && (!ok || ot.After(t)) {
+			return ot, true
+		}
 	}
+	return t, ok
+}
+
+// writeNameStamp writes the stamp of the service name, and removes the
+// one under name.service, which readNameStamp would otherwise go on
+// comparing with it.
+func (ss *ServiceSet) writeNameStamp(pathOf func(string) string, name string, t time.Time) error {
+	path, otherPath := pathOf(name), ""
+	if other := ss.otherStampName(name); other != "" {
+		otherPath = pathOf(other)
+	}
+	if err := writeStamp(path, t); err != nil {
+		return err
+	}
+	if otherPath != "" {
+		os.Remove(otherPath)
+	}
+	return nil
+}
+
+// otherStampName is name.service where the loader takes that for
+// another name of the service name, else "": a real description called
+// name.service is another service, and the stamp of that name its own.
+func (ss *ServiceSet) otherStampName(name string) string {
 	if ss == nil {
-		return time.Time{}, false
+		return ""
 	}
 	l, ok := ss.GetLoader().(interface {
 		ServiceSuffixTarget(string) (string, bool)
 	})
 	if !ok {
-		return time.Time{}, false
+		return ""
 	}
 	if target, ok := l.ServiceSuffixTarget(name + ".service"); !ok || target != name {
-		return time.Time{}, false
+		return ""
 	}
-	return readStamp(pathOf(name + ".service"))
+	return name + ".service"
 }
 
 // writePersisted saves the lastRun timestamp atomically (writeStamp).
 // Failures are logged but don't propagate — persistence is best-effort
 // by design.
 func (cr *CronRunner) writePersisted(t time.Time) {
-	if err := writeStamp(cr.persistPath(), t); err != nil {
+	if err := cr.svc.Record().services.writeNameStamp(cronStampPath, cr.svc.Name(), t); err != nil {
 		cr.logger.Error("Service '%s': cron persist: %v", cr.svc.Name(), err)
 	}
 }

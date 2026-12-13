@@ -223,7 +223,7 @@ func (c *CalendarStarter) stamp(s Service) {
 	if !persistent {
 		return
 	}
-	if err := writeStamp(calendarStampPath(s.Name()), c.now()); err != nil {
+	if err := c.set.writeNameStamp(calendarStampPath, s.Name(), c.now()); err != nil {
 		c.logger.Error("Service '%s': start-on-calendar-persistent: %v", s.Name(), err)
 	}
 }

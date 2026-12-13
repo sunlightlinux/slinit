@@ -46,11 +46,39 @@ func TestPersistentStampUnderTheSuffixName(t *testing.T) {
 		if ok != want || (ok && !got.Equal(before)) {
 			t.Errorf("cron record of %s, kept as %s.service: %v, %v; want found %v", name, name, got, ok, want)
 		}
-		// The service's own record, once written, is the one read.
+		// The service's own record, once written, is the one read, and
+		// the record under the other name is removed with it: left
+		// there, it would be read again as the newer one after a
+		// downgrade and an upgrade. Another service's record stays.
 		now := time.Now().Truncate(time.Second)
 		cr.writePersisted(now)
 		if got, ok := cr.readPersisted(); !ok || !got.Equal(now) {
 			t.Errorf("cron record of %s after its own run: %v, %v", name, got, ok)
+		}
+		if _, left := readStamp(cronStampPath(name + ".service")); left == want {
+			t.Errorf("after a run of %s the record %s.service is there: %v, want %v", name, name, left, !want)
+		}
+	}
+
+	// Both records, as after a downgrade that ran the service under the
+	// suffix name again: the newer is the last run, whichever name has
+	// it. The own-name one alone was read, a run behind.
+	mid := before.Add(24 * time.Hour)
+	for _, tc := range []struct {
+		name       string
+		own, other time.Time
+		want       time.Time
+	}{
+		{"dg1", before, mid, mid},
+		{"dg2", mid, before, mid},
+		{"two", before, mid, before}, // two.service is another service
+	} {
+		svc := NewInternalService(set, tc.name)
+		cr := &CronRunner{svc: svc, logger: logger}
+		writeStamp(cronStampPath(tc.name), tc.own)
+		writeStamp(cronStampPath(tc.name+".service"), tc.other)
+		if got, ok := cr.readPersisted(); !ok || !got.Equal(tc.want) {
+			t.Errorf("cron record of %s (own %v, under %s.service %v): %v, %v; want %v", tc.name, tc.own, tc.name, tc.other, got, ok, tc.want)
 		}
 	}
 
@@ -70,5 +98,8 @@ func TestPersistentStampUnderTheSuffixName(t *testing.T) {
 	time.Sleep(100 * time.Millisecond)
 	if last, ok := readStamp(calendarStampPath("cal")); !ok || time.Since(last) > time.Minute {
 		t.Errorf("the catch-up start was not recorded under the service's name: %v %v", last, ok)
+	}
+	if _, left := readStamp(calendarStampPath("cal.service")); left {
+		t.Error("the record under cal.service is still there after the start was recorded under cal")
 	}
 }
