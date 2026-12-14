@@ -45,7 +45,13 @@ func inTwoUserNS(t *testing.T) (base string, inside bool) {
 		t.Skip("unshare --map-auto --mount not permitted here (needs newuidmap and a range in /etc/subuid)")
 	}
 	base = t.TempDir()
+	// umask 022: $BASE stands in for the host's root, whose etc is 0755.
+	// Under the caller's umask (002 on the Jenkins agents) etc came out
+	// 0775, group-writable, and the link rule rightly refused to follow
+	// links in it, so the tests failed for the wrong reason. The re-run
+	// inherits it, so directories the tests make are 0755 too.
 	setup := `set -e
+umask 022
 mount -t tmpfs -o mode=755 tmpfs "$BASE"
 mkdir "$BASE/etc" "$BASE/x" "$BASE/data"
 echo root > "$BASE/etc/passwd"
