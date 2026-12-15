@@ -182,6 +182,22 @@ func asSubreaper(t *testing.T) {
 	t.Cleanup(func() { _ = unix.Prctl(unix.PR_SET_CHILD_SUBREAPER, 0, 0, 0, 0) })
 }
 
+// waitReparented waits until the launcher has exited and the daemon it
+// left is the test process's child, which asSubreaper makes it: only then
+// is the daemon's exit status the service's to collect. The launcher's
+// leader thread shows as a zombie (procAlive false) while its other
+// threads are still exiting, and until the last of them is gone the
+// daemon is still the launcher's child: a daemon that dies then is
+// reaped by nobody here, and its exit is reported as vanished.
+func waitReparented(t *testing.T, launcher, daemon int) {
+	t.Helper()
+	self := os.Getpid()
+	if !waitMP(t, 5*time.Second, func() bool { return !procAlive(launcher) && parentPID(daemon) == self }) {
+		t.Fatalf("daemon %d not re-parented to the test process %d: its parent is %d (launcher %d alive: %v)",
+			daemon, self, parentPID(daemon), launcher, procAlive(launcher))
+	}
+}
+
 func procAlive(pid int) bool {
 	if syscall.Kill(pid, 0) != nil {
 		return false
@@ -232,7 +248,7 @@ func TestMainPIDAdoptsForkedDaemon(t *testing.T) {
 	}
 	daemon := svc.PID()
 	// The launcher is gone; the service must not have taken that as its exit.
-	waitMP(t, 2*time.Second, func() bool { return !procAlive(launcher) })
+	waitReparented(t, launcher, daemon)
 	time.Sleep(300 * time.Millisecond)
 	if st, pid := svc.State(), svc.PID(); st != StateStarted || pid != daemon {
 		t.Fatalf("after the launcher exited: state %v pid %d, want STARTED tracking %d", st, pid, daemon)
@@ -336,7 +352,7 @@ func TestMainPIDStopSignalsDaemon(t *testing.T) {
 				t.Fatalf("not adopted: pid %d", svc.PID())
 			}
 			daemon := svc.PID()
-			waitMP(t, 2*time.Second, func() bool { return !procAlive(launcher) })
+			waitReparented(t, launcher, daemon)
 			set.StopService(svc)
 			if st := waitForState(t, svc, StateStopped, 5*time.Second); st != StateStopped {
 				t.Fatalf("state %v after stop, want STOPPED", st)
