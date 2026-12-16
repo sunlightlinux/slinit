@@ -68,6 +68,13 @@ that way; a *MATCH* is compared with the unescaped path.
     warns when the crash is another user's, and when the executable is
     now owned by neither root nor the crashing user.
 
+# MATCHES
+
+Besides a PID, a command name or an executable path, a match may be
+*FIELD*=*VALUE* of the record (for example **COREDUMP_UID=1000**). Values
+of one field are alternatives; different fields must all match (since
+4.21.0). PID, name and path matches remain alternatives among themselves.
+
 # OPTIONS
 
 Options may come before or after the command and the matches.
@@ -176,10 +183,3 @@ Debug the most recent crash:
 # AUTHORS
 
 Ionut Nechita and contributors. slinit is licensed under Apache 2.0.
-
-# MATCHES
-
-Besides a PID, a command name or an executable path, a match may be
-*FIELD*=*VALUE* of the record (for example **COREDUMP_UID=1000**). Values
-of one field are alternatives; different fields must all match (since
-4.21.0). PID, name and path matches remain alternatives among themselves.

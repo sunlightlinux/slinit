@@ -10,6 +10,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -186,7 +187,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 	o, pos, err := parseArgs(args)
 	if err != nil {
-		fmt.Fprintf(stderr, "slinit-coredumpctl: %v\n", err)
+		fmt.Fprintf(stderr, "slinit-coredumpctl: %s\n", clean(err.Error()))
 		return 1
 	}
 	verb := "list"
@@ -208,7 +209,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		entries, denied, err = load(stderr)
 	}
 	if err != nil {
-		fmt.Fprintf(stderr, "slinit-coredumpctl: %v\n", err)
+		fmt.Fprintf(stderr, "slinit-coredumpctl: %s\n", clean(err.Error()))
 		return 1
 	}
 	if denied > 0 && !o.quiet {
@@ -248,7 +249,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		switch {
 		case o.field != "":
 			if err := listField(stdout, entries, o.field); err != nil {
-				fmt.Fprintf(stderr, "slinit-coredumpctl: %v\n", err)
+				fmt.Fprintf(stderr, "slinit-coredumpctl: %s\n", clean(err.Error()))
 				return 1
 			}
 		case o.json != "":
@@ -265,13 +266,13 @@ func run(args []string, stdout, stderr io.Writer) int {
 		}
 	case "dump":
 		if err := dump(entries[0], o.output, stdout); err != nil {
-			fmt.Fprintf(stderr, "slinit-coredumpctl: %v\n", err)
+			fmt.Fprintf(stderr, "slinit-coredumpctl: %s\n", clean(err.Error()))
 			return 1
 		}
 	default:
 		code, err := debug(entries[0], o, stderr)
 		if err != nil {
-			fmt.Fprintf(stderr, "slinit-coredumpctl: %v\n", err)
+			fmt.Fprintf(stderr, "slinit-coredumpctl: %s\n", clean(err.Error()))
 		}
 		return code
 	}
@@ -314,9 +315,6 @@ func load(stderr io.Writer) ([]*coredump.Record, int, error) {
 	return out, denied, nil
 }
 
-// filter keeps the records between since and until (either zero for
-// unbounded) that match any of matches
-// (all of them when there are none).
 // loadFiles reads the named record files, oldest first. The cores are
 // looked for beside the records, so they must share a directory.
 func loadFiles(files []string) ([]*coredump.Record, error) {
@@ -360,13 +358,21 @@ func fieldMatch(m string) (field, value string, ok bool) {
 	return field, value, true
 }
 
+// recordFields is r by its journal field names. Numbers stay as they are
+// written (json.Number): as a float64 a PID of 1234567 is 1.234567e+06.
+func recordFields(r *coredump.Record) map[string]any {
+	b, _ := json.Marshal(r)
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.UseNumber()
+	var m map[string]any
+	_ = dec.Decode(&m)
+	return m
+}
+
 // recordField is the value of a journal-named field of r, as text, and
 // whether the record has it.
 func recordField(r *coredump.Record, field string) (string, bool) {
-	b, _ := json.Marshal(r)
-	var m map[string]any
-	_ = json.Unmarshal(b, &m)
-	v, ok := m[field]
+	v, ok := recordFields(r)[field]
 	if !ok {
 		return "", false
 	}
@@ -376,6 +382,8 @@ func recordField(r *coredump.Record, field string) (string, bool) {
 	return fmt.Sprint(v), true
 }
 
+// filter keeps the records between since and until (either zero for
+// unbounded) that match matches (all of them when there are none).
 func filter(in []*coredump.Record, matches []string, since, until time.Time) []*coredump.Record {
 	var out []*coredump.Record
 	for _, r := range in {
@@ -499,10 +507,7 @@ func listField(w io.Writer, rs []*coredump.Record, field string) error {
 	seen := map[string]bool{}
 	known := false
 	for _, r := range rs {
-		b, _ := json.Marshal(r)
-		var m map[string]any
-		_ = json.Unmarshal(b, &m)
-		v, ok := m[field]
+		v, ok := recordFields(r)[field]
 		if !ok {
 			continue
 		}

@@ -545,7 +545,30 @@ func TestFilesInTwoDirectories(t *testing.T) {
 	for _, d := range []string{a, b} {
 		os.WriteFile(filepath.Join(d, "r.json"), []byte("{}"), 0o600)
 	}
-	if _, err := loadFiles([]string{filepath.Join(a, "r.json"), filepath.Join(b, "r.json")}); err == nil {
-		t.Error("records of two directories were accepted")
+	if _, err := loadFiles([]string{filepath.Join(a, "r.json"), filepath.Join(b, "r.json")}); err == nil || !strings.Contains(err.Error(), "one directory") {
+		t.Errorf("records of two directories: %v", err)
+	}
+}
+
+// Numbers are matched and printed as written, whatever their size.
+func TestFieldLargeNumbers(t *testing.T) {
+	f := newFixture(t)
+	f.add(t, 1, 1234567, "alpha", "/usr/bin/alpha", nil)
+	for _, args := range [][]string{{"-F", "COREDUMP_PID"}, {"-F", "COREDUMP_PID", "list", "COREDUMP_PID=1234567"}} {
+		var out, errb bytes.Buffer
+		if code := run(args, &out, &errb); code != 0 || out.String() != "1234567\n" {
+			t.Errorf("%q: %d %q %q", args, code, out.String(), errb.String())
+		}
+	}
+}
+
+// A file name is printed with its control characters escaped.
+func TestFileErrorIsClean(t *testing.T) {
+	var out, errb bytes.Buffer
+	if code := run([]string{"--file", t.TempDir() + "/a\x1b[2Jb"}, &out, &errb); code != 1 {
+		t.Errorf("exit %d", code)
+	}
+	if msg := errb.String(); strings.Contains(msg, "\x1b") || !strings.Contains(msg, `\x1b[2J`) {
+		t.Errorf("message %q", msg)
 	}
 }
