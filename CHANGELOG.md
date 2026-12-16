@@ -169,9 +169,11 @@ verified with `git tag -v`.
   Before, `$` was accepted and did nothing; lines without it are
   unaffected, and so is every run without `--purge`.
 
-- `slinit-journalctl`: `-n all` and `-n +N` (the first N matches),
-  `-o short-delta` (short-monotonic plus the time since the previous
-  entry) and `--no-legend`, accepted for scripts written for journalctl.
+- `slinit-journalctl`: `-n all` and `-n +N` (the first N matches; `+0`
+  shows none), `-o short-delta` (short-monotonic plus the time since the
+  previous entry) and `--no-legend`, accepted for scripts written for
+  journalctl. `-n +N` with `--follow` or `--reverse` is refused, as
+  journalctl refuses it.
 
 - `slinit-coredumpctl`: `FIELD=VALUE` matches (`COREDUMP_UID=1000`) and
   `--file FILE` to read a given crash record.
@@ -305,6 +307,9 @@ verified with `git tag -v`.
 - `slinit-coredumpctl list` and `info` show a core that has a symlink in
   its place as `symlink`, and one that is no regular file as `error`.
   They said `present`, but `dump` and `debug` refuse to open it.
+
+- `slinit-coredumpctl -F` prints numbers from 1000000 up as they are. It
+  printed `1.234567e+06` for PID 1234567.
 
 ## [4.20.0] — 2026-12-13
 
