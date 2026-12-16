@@ -191,6 +191,22 @@ verified with `git tag -v`.
   The kernel answers so when a limit on namespaces is reached, too; a
   line now points at `/proc/sys/user/max_*_namespaces`.
 
+- **`PrivateUsers=` in a systemd unit is carried out.** It was a warning,
+  and the service ran in the host's user namespace; `yes`, `self` and
+  `identity` are now `private-users`, for a unit loaded directly and a
+  converted one. Such a service (`upower`, `irqbalance`) has what it has
+  under systemd: no capability over the host, and other users' files as
+  `nobody`'s. A unit that combines it with `ProtectProc=`, `ProcSubset=`
+  or another setting slinit cannot do inside the namespace keeps the
+  warning and runs as before. `PrivateUsers=no` in a drop-in turns it
+  off. Units that started with the warning and now do not: all of them
+  where the kernel gives no user namespace (`user.max_user_namespaces`
+  is 0, or a container forbids it), where systemd does not start them
+  either; and one with `ExecPaths=` on a `noexec` mount, `ReadWritePaths=`
+  on a read-only one, or a sandbox path in a directory closed to all but
+  a user who is not its own, since a mount the host made cannot be
+  changed from inside. The log names the path or the limit.
+
 ### Added
 
 - **slinit-logind: a device unplugged while a session holds it.** As
@@ -310,11 +326,6 @@ verified with `git tag -v`.
 - **`slinitctl is-failed -q` prints nothing.** It printed `FAILED` or the
   state, so a script that captured the output of `is-failed -q` saw text
   where systemctl gives none. The exit status is unchanged. Since 4.21.0.
-
-- **The converter's PrivateUsers= warning no longer says slinit has no
-  equivalent.** slinit has `namespace-user` with `namespace-uid-map` and
-  `namespace-gid-map`; the warning now names them and says the ids are
-  written by hand. The setting is still not carried. Since 4.21.0.
 
 - **A FIFO among a systemd unit's drop-ins no longer blocks PID 1.** The
   unit, its drop-ins, and those of its `.socket`, `.timer` and `.path`

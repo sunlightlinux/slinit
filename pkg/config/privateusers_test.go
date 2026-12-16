@@ -126,3 +126,47 @@ func TestPrivateUsersReachesTheProcess(t *testing.T) {
 		}
 	}
 }
+
+// PrivateUsers= becomes private-users, the last valid line winning, and
+// is left out with a warning, as it always was, where slinit cannot do
+// both: the unit must go on loading.
+func TestSystemdPrivateUsers(t *testing.T) {
+	for _, c := range []struct {
+		name, lines, want, warn string
+	}{
+		{"yes", "PrivateUsers=yes\n", "self", ""},
+		{"self", "PrivateUsers=self\n", "self", ""},
+		{"identity", "PrivateUsers=identity\n", "identity", ""},
+		{"no", "PrivateUsers=no\n", "", ""},
+		{"undone", "PrivateUsers=yes\nPrivateUsers=no\n", "", ""},
+		{"empty", "PrivateUsers=yes\nPrivateUsers=\n", "self", "PrivateUsers"},
+		{"full", "PrivateUsers=yes\nPrivateUsers=full\n", "", "PrivateUsers=full is not carried"},
+		{"upower", "ProtectSystem=strict\nProtectHome=yes\nPrivateUsers=yes\nCapabilityBoundingSet=\n", "self", ""},
+		{"protect-proc", "PrivateUsers=yes\nProtectProc=invisible\n", "", "not carried beside ProtectProc=invisible"},
+		{"protect-proc undone", "ProtectProc=invisible\nPrivateUsers=yes\nProtectProc=default\n", "self", ""},
+		{"proc-subset", "ProcSubset=pid\nPrivateUsers=identity\n", "", "not carried beside ProcSubset=pid"},
+		{"netns", "PrivateUsers=yes\nNetworkNamespacePath=/run/netns/x\n", "", "not carried beside NetworkNamespacePath="},
+		{"root directory", "PrivateUsers=yes\nRootDirectory=/srv/jail\n", "", "not carried beside RootDirectory="},
+		{"tmpfs owner", "PrivateUsers=yes\nTemporaryFileSystem=/a:mode=0700 /b:mode=0700,uid=81\n", "", "not carried beside TemporaryFileSystem="},
+		{"tmpfs of root", "PrivateUsers=yes\nTemporaryFileSystem=/a:uid=0,gid=0\n", "self", ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			d, warns := convertWarns(t, "[Service]\nExecStart=/bin/true\n"+c.lines)
+			if d.PrivateUsers != c.want {
+				t.Errorf("private-users = %q; want %q", d.PrivateUsers, c.want)
+			}
+			if why := privateUsersConflict(d); why != "" {
+				t.Errorf("the loader would refuse it: %s", why)
+			}
+			var got []string
+			for _, w := range warns {
+				if w.Level == "WARN" && strings.Contains(w.Msg, "PrivateUsers") {
+					got = append(got, w.Msg)
+				}
+			}
+			if joined := strings.Join(got, "\n"); (c.warn == "") != (joined == "") || !strings.Contains(joined, c.warn) {
+				t.Errorf("warnings %q; want %q", joined, c.warn)
+			}
+		})
+	}
+}

@@ -175,7 +175,10 @@ the notes. The common ones:
 - **`$VAR` in an `Exec` line** is expanded when the command runs, from
   the service's environment (`Environment=`, `EnvironmentFile=`), as
   systemd does: the command goes through `/bin/sh -c "exec ..."`.
-- **`PrivateUsers` and a few others** have no slinit equivalent and are
+- **`PrivateUsers`** is `private-users` since 4.21.0, except beside
+  `ProtectProc`, `ProcSubset` and a few more, where it is left out with a
+  warning, as it always was before.
+- **A few others** have no slinit equivalent and are
   reported as warnings so you know the hardening is not there; so are
   the forms of the sandbox directives slinit cannot express (a `+` path,
   a `%` specifier other than `%%`, `%n`, `%N`, `%p`, `%i`, `%t`, `%S`,

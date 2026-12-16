@@ -4,9 +4,11 @@ import (
 	"fmt"
 	"os"
 	"os/user"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/sunlightlinux/slinit/pkg/process"
 )
@@ -144,4 +146,46 @@ func privateUsersMaps(desc *ServiceDescription, userInstance, group bool, id uin
 		}
 	}
 	return slices.Contains(ids, id), true
+}
+
+// tmpfsOwner finds an owner other than root in temporary-filesystem
+// entries. Whether private-users maps it depends on the User=, which
+// need not exist where the unit is converted.
+var tmpfsOwner = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`[:,][ug]id=0*[1-9]`) })
+
+// finishPrivateUsers leaves PrivateUsers= out of a unit that also asks
+// for what slinit cannot do inside the user namespace, as it was before
+// private-users: the loader refuses the pair, and a unit that has always
+// loaded would no longer start. Of the two, PrivateUsers= goes, with a
+// warning: the others were there first. The settings are those of
+// privateUsersConflict that a unit can ask for.
+func finishPrivateUsers(cfg *SystemdConfig) []SystemdWarning {
+	if _, ok := cfg.hasMapped("private-users"); !ok {
+		return nil
+	}
+	why := ""
+	for _, c := range [][2]string{
+		{"protect-proc", "ProtectProc"}, {"proc-subset", "ProcSubset"},
+		{"network-namespace-path", "NetworkNamespacePath"}, {"ipc-namespace-path", "IPCNamespacePath"},
+		{"smack-process-label", "SmackProcessLabel"},
+	} {
+		if v, _ := secMappedValue(cfg, c[0]); v != "" && v != "default" && v != "all" {
+			why = c[1] + "=" + v
+			break
+		}
+	}
+	if v, ok := cfg.hasMapped("mount-api-vfs"); ok && v == "yes" && cfg.chroot != "" {
+		why = "RootDirectory= and the API file systems slinit mounts in it (MountAPIVFS=)"
+	}
+	for _, kv := range cfg.mapped {
+		if kv.key == "temporary-filesystem" && tmpfsOwner().MatchString(kv.value) {
+			why = "TemporaryFileSystem= with a uid= or gid= option"
+		}
+	}
+	if why == "" {
+		return nil
+	}
+	cfg.dropMapped("private-users")
+	return []SystemdWarning{{"WARN", fmt.Sprintf("PrivateUsers= is not carried beside %s, the service runs in the "+
+		"host's user namespace: slinit cannot set that up inside a private one, where systemd sets it up first", why)}}
 }

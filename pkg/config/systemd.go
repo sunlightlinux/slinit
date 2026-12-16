@@ -672,6 +672,7 @@ func finishSystemdUnit(cfg *SystemdConfig) []SystemdWarning {
 	}
 	warns = append(warns, delegateSlice(cfg)...)
 	warns = append(warns, finishUserScope(cfg)...)
+	warns = append(warns, finishPrivateUsers(cfg)...)
 	if d, ok := strings.CutPrefix(cfg.workingDir, "-"); ok && filepath.IsAbs(d) {
 		// "-": a missing directory is no error in systemd; slinit's
 		// working-dir has no such prefix, so it is left out when it is
@@ -1353,18 +1354,27 @@ func applyServiceKey(cfg *SystemdConfig, key, val string, preN, postN *int) []Sy
 		default:
 			cfg.dropMapped("private-devices")
 		}
-	// No slinit equivalent. A WARN, not a NOTE, which the converter
-	// hides without --verbose: the service runs with less confinement
-	// than the unit asks for.
 	case "PrivateUsers":
-		// Besides yes/no, it takes self, identity and full.
-		switch strings.ToLower(trimQuotes(val)) {
-		case "", "no", "false", "0", "off":
+		// private-users since 4.21; before, a warning. What it cannot be
+		// combined with is seen once the whole unit is read
+		// (finishPrivateUsers). An empty value is an error to systemd,
+		// which keeps the one before it.
+		switch v := strings.ToLower(trimQuotes(val)); v {
+		case "full", "managed":
+			cfg.dropMapped("private-users")
+			warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("PrivateUsers=%s is not carried, the service runs "+
+				"in the host's user namespace: private-users has only self and identity", val)})
+		case "self", "identity":
+			cfg.setMapped("private-users", v)
 		default:
-			warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("hardening %s=%s not carried: "+
-				"the service runs in the host's user namespace; slinit's namespace-user with "+
-				"namespace-uid-map and namespace-gid-map is the nearest, with the ids written "+
-				"by hand (systemd maps root and the service's user only)", key, val)})
+			switch on, err := systemdBool(v); {
+			case err != nil:
+				warns = append(warns, systemdIgnored(key, val))
+			case on:
+				cfg.setMapped("private-users", "self")
+			default:
+				cfg.dropMapped("private-users")
+			}
 		}
 	// Same directive, same value shape: a space-separated list of names
 	// created under /run, /var/lib and so on. Deferring these was not a

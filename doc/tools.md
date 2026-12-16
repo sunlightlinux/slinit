@@ -378,7 +378,7 @@ implements under the same vocabulary (`PrivateTmp`, `ProtectSystem`,
 `ProtectHome`, `ProtectKernel*`, `SystemCallFilter`, `ReadOnlyPaths`,
 `PrivateNetwork`, `CapabilityBoundingSet`, …) are translated
 directly (an empty `CapabilityBoundingSet=` is `capability-bounding-set
-= none` since 4.15.0); the rest (`PrivateUsers`, …) are reported, and
+= none` since 4.15.0); the rest are reported, and
 confinement slinit cannot express (a `RestrictAddressFamilies=~` naming
 a family slinit does not know) refuses the unit. Dependency names lose their
 `.service` or `.socket` suffix (a socket stands for the service it

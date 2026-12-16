@@ -428,7 +428,15 @@ dropped with a warning, as the monitor needs a cgroup of the service's
 own (see **slinit-service**(5), "Managed OOM kills"). **OOMRules=** has
 no equivalent.
 
-Not carried over, and reported: **PrivateUsers** and the directives
+**PrivateUsers=** *yes*, *self* and *identity* become **private-users**
+since 4.21.0; before, they were reported and left out. They still are
+beside what slinit cannot set up in such a namespace (**ProtectProc=**,
+**ProcSubset=**, **NetworkNamespacePath=**, **IPCNamespacePath=**,
+**SmackProcessLabel=**, a **TemporaryFileSystem=** with a *uid=* or
+*gid=* other than 0, **RootDirectory=** with its API file systems), and
+so are *full* and *managed*.
+
+Not carried over, and reported: the directives
 listed in the notes of a conversion. (**Environment** becomes
 **environment** and **PrivateDevices** **private-devices** since
 4.1.0.)
