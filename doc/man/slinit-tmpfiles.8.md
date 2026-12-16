@@ -99,7 +99,9 @@ create are not affected.
 
 A line that does not parse is reported and counted as a failure, and the
 rest of its file still applies (since 4.6.0; before, the whole file was
-skipped).
+skipped). **\--remove** and **\--clean** leave the path it names, where
+one can be told, with what is below it (since 4.21.0); **\--purge**
+removes nothing at all.
 
 For **f**, **F** and **w**, *ARG* may contain C-style escapes: **\\a**,
 **\\b**, **\\f**, **\\n**, **\\r**, **\\t**, **\\v**, **\\\\**,
@@ -359,6 +361,11 @@ reported and not expanded.
     expands to nothing (see CONFIG FORMAT), one with a *..* component,
     and */*. **-** does not
     excuse a failure here.
+
+    When a line of a named file does not parse or is skipped for a
+    machine or boot ID that does not exist yet, or a file cannot be read,
+    nothing is purged, no other pass runs and the exit status is 1: that
+    line may name what is to stay. systemd purges without it.
 
     Runs first, before **\--remove**, **\--clean** and **\--create**:
     with **\--create** what was purged is made anew. **\--dry-run**

@@ -272,14 +272,17 @@ func main() {
 		confs[key] = p
 		names = append(names, key)
 	}
-	var all []entry
+	var all, unused []entry
+	unread := failed > 0
 	for _, name := range names {
 		file := confs[name]
-		entries, bad, err := parseFile(file, os.Stderr)
+		entries, rest, bad, err := parseFile(file, os.Stderr)
 		failed += bad
+		unused = append(unused, rest...)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "slinit-tmpfiles: parse %s: %v\n", file, err)
 			failed++
+			unread = true
 			continue
 		}
 		for _, e := range entries {
@@ -289,7 +292,16 @@ func main() {
 			all = append(all, e)
 		}
 	}
-	keep := otherLines(all)
+	// Refused whole: the line that cannot be used may be the x that keeps
+	// something below a path another line purges. systemd purges without
+	// it. --remove and --clean go on, as they run at every boot over the
+	// files of every package, and one bad line must not stop them all;
+	// they leave the path of such a line, where it can be told.
+	if *purge && (unread || len(unused) > 0) {
+		fmt.Fprintln(os.Stderr, "slinit-tmpfiles: not purging, and nothing else done: a line or file could not be used, and it may name what is to stay")
+		os.Exit(1)
+	}
+	keep := otherLines(append(unused, all...))
 	dup := duplicateLines(all)
 	for _, p := range passes(*create, *remove, *clean, *purge) {
 		for _, i := range passOrder(all, p) {
@@ -525,6 +537,9 @@ func otherLines(all []entry) func(string) bool {
 	lit := map[string]bool{}
 	var globs []string
 	for _, e := range all {
+		if e.path == "" {
+			continue // unusedLine's, with no path to tell
+		}
 		if isGlob(e.path) {
 			// Simplified as systemd's path_simplify does every path:
 			// /tmp//foo* is /tmp/foo*.
@@ -603,11 +618,12 @@ func collect(dirs []string) map[string]string {
 // systemd-tmpfiles: dropping the whole file for one line left /run
 // half-made at boot. A line with a specifier that cannot be resolved yet
 // (%m before the machine ID exists, on a first boot) is skipped with a
-// message and not counted, as systemd skips it.
-func parseFile(path string, warn io.Writer) (out []entry, bad int, err error) {
+// message and not counted, as systemd skips it. Both kinds are in unused
+// too, as far as their path can be told (unusedLine).
+func parseFile(path string, warn io.Writer) (out, unused []entry, bad int, err error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, 0, err
+		return nil, nil, 0, err
 	}
 	defer f.Close()
 	sc := bufio.NewScanner(f)
@@ -619,6 +635,9 @@ func parseFile(path string, warn io.Writer) (out []entry, bad int, err error) {
 			continue
 		}
 		e, err := parseLine(line)
+		if err != nil {
+			unused = append(unused, unusedLine(line)...)
+		}
 		var unres errUnresolvable
 		switch {
 		case errors.As(err, &unres):
@@ -633,7 +652,38 @@ func parseFile(path string, warn io.Writer) (out []entry, bad int, err error) {
 			out = append(out, e)
 		}
 	}
-	return out, bad, sc.Err()
+	return out, unused, bad, sc.Err()
+}
+
+// unusedLine is what a line parseLine refuses may name, so that --remove
+// and --clean leave it: an x line with an unclosed quote still says what
+// its author wants kept. In a quote that is not closed it is both the
+// rest of the line and its first word. There is always an entry, with no
+// path when none can be told.
+func unusedLine(line string) []entry {
+	var rest string
+	if i := strings.IndexAny(line, " \t"); i >= 0 {
+		rest = strings.TrimLeft(line[i:], " \t")
+	}
+	word, _, _ := strings.Cut(strings.ReplaceAll(rest, "\t", " "), " ")
+	names := []string{word}
+	if rest != "" && (rest[0] == '"' || rest[0] == '\'') {
+		in, _, closed := strings.Cut(rest[1:], rest[:1])
+		names = []string{in}
+		if !closed {
+			names = append(names, word[1:])
+		}
+	}
+	var out []entry
+	for _, n := range names {
+		if p, err := expandSpecifiers(n); err == nil && filepath.IsAbs(p) {
+			out = append(out, entry{path: p})
+		}
+	}
+	if out == nil {
+		out = []entry{{}}
+	}
+	return out
 }
 
 // parseLine splits on whitespace, honouring '-' as "default/skip".

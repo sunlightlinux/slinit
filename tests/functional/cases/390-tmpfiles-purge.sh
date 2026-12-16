@@ -6,7 +6,8 @@
 #   nested d line; a nested line with a $ of its own goes first;
 # - so do a file with the sticky bit and a filesystem mounted inside;
 # - a line that conflicts with an earlier one for its path is ignored;
-# - a relative path fails its line, and without a file named nothing runs;
+# - a line that does not parse (a relative path, an unclosed quote)
+#   refuses the whole purge, and without a file named nothing runs;
 # - --dry-run removes nothing;
 # - --purge --create makes anew what it purged.
 
@@ -14,9 +15,9 @@ T=/tmp/390
 umount "$T/p/mnt" 2>/dev/null
 rm -rf "$T"
 mkdir -p "$T/conf" "$T/p/state/keep" "$T/p/state/sub" "$T/p/nested" "$T/p/mnt" \
-    "$T/all/deep/er" "$T/dup" "$T/plain" "$T/cwd/data" "$T/new"
+    "$T/all/deep/er" "$T/dup" "$T/plain" "$T/cwd/data" "$T/new" "$T/bad/keep"
 for f in p/state/keep/db p/state/sub/log p/nested/n p/junk p/sticky \
-    all/deep/er/f all/f dup/f plain/f cwd/data/f new/old; do
+    all/deep/er/f all/f dup/f plain/f cwd/data/f new/old bad/keep/f; do
     echo x > "$T/$f"
 done
 chmod 1644 "$T/p/sticky"
@@ -33,9 +34,10 @@ d $T/plain 0755 - - -
 CONF
 echo "d\$ $T/dup 0755 - - -" > "$T/conf/b.conf"
 echo "d\$ data 0755 - - -" > "$T/conf/rel.conf"
+printf '%s\n' "d\$ $T/bad" "x \"$T/bad/keep" > "$T/conf/bad.conf"
 echo "d\$ $T/new 0750 - - -" > "$T/conf/new.conf"
 
-_TESTS_RUN=$((_TESTS_RUN + 8))
+_TESTS_RUN=$((_TESTS_RUN + 9))
 
 before=$(cd "$T" && find . | sort)
 out=$(slinit-tmpfiles --purge --dry-run "$T/conf/a.conf" "$T/conf/b.conf" 2>&1); rc=$?
@@ -75,6 +77,13 @@ if [ $rc -eq 1 ] && [ -f "$T/cwd/data/f" ]; then
     echo "OK: a relative path fails its line"
 else
     echo "FAIL: relative path rc $rc: $out"; _TESTS_FAILED=$((_TESTS_FAILED + 1))
+fi
+
+out=$(slinit-tmpfiles --purge "$T/conf/bad.conf" 2>&1); rc=$?
+if [ $rc -eq 1 ] && [ -f "$T/bad/keep/f" ] && echo "$out" | grep -q "not purging"; then
+    echo "OK: a line that does not parse refuses the purge"
+else
+    echo "FAIL: bad line rc $rc: $out"; _TESTS_FAILED=$((_TESTS_FAILED + 1))
 fi
 
 out=$(slinit-tmpfiles --dirs="$T/conf" --purge 2>&1); rc=$?

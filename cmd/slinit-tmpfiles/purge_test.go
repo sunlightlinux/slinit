@@ -117,6 +117,21 @@ func TestPurge(t *testing.T) {
 		{name: "a C line with its source purges the copy",
 			tree: "copy src", conf: "C$ @/copy - - - - @/src\n",
 			left: "src"},
+		{name: "a bad line refuses the whole purge",
+			tree: "q/k/f r/f", conf: "d$ @/r\nd$ @/q\nx \"@/q/k\n",
+			left: "q q/k q/k/f r r/f", rc: 1, says: "not purging"},
+		{name: "a bad line in another named file too",
+			tree:  "q/k/f",
+			files: map[string]string{"a.conf": "d$ @/q\n", "b.conf": "x @/q/k 0x\n"},
+			args:  "--purge --create a.conf b.conf",
+			left:  "q q/k q/k/f", rc: 1, says: "not purging"},
+		{name: "a named file that is not there too",
+			tree: "q/f", conf: "d$ @/q\n", args: "--purge a.conf @/nosuch",
+			left: "q q/f", rc: 1, says: "not purging"},
+		{name: "a bad line in a file not named does not matter",
+			tree:  "q/f",
+			files: map[string]string{"a.conf": "d$ @/q\n", "b.conf": "x \"@/q\n"},
+			left:  ""},
 		{name: "a .. component is refused",
 			tree: "v/f v/w/", conf: "d$ @/v/w/..\n",
 			left: "v v/f v/w", rc: 1, says: "not purging"},
@@ -156,6 +171,31 @@ func TestPurge(t *testing.T) {
 				t.Errorf("the dry run names a path it would keep:\n%s", out)
 			}
 		})
+	}
+}
+
+// --remove and --clean go on past a line that does not parse, and leave
+// its path, as far as it can be told.
+func TestRemovalLeavesABadLinesPath(t *testing.T) {
+	const tree = "q/k/f q/k-2/f q/f"
+	for _, tc := range []struct{ bad, left string }{
+		{"x \"@/q/k", "q q/k q/k/f"},
+		{"x \"@/q/k - - -", "q q/k q/k/f"},
+		{"x '@/q/k", "q q/k q/k/f"},
+		{"x\t@/q/k\tmode", "q q/k q/k/f"},
+		{"x \"@/q/k-?\" mode", "q q/k-2 q/k-2/f"},
+		{"d @/q/k 0755 no-such-user", "q q/k q/k/f"},
+		{"x q/k", "q"},
+		{"x", "q"},
+	} {
+		for _, args := range []string{"--remove", "--clean"} {
+			root := t.TempDir()
+			mktree(t, root, strings.Fields(tree)...)
+			out, _ := runPurge(t, root, map[string]string{"a.conf": "D @/q - - - 0\n" + tc.bad + "\n"}, args)
+			if got := left(t, root); got != tc.left {
+				t.Errorf("%s with %q: left %q, want %q:\n%s", args, tc.bad, got, tc.left, out)
+			}
+		}
 	}
 }
 

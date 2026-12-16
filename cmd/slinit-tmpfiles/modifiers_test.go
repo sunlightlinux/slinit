@@ -207,9 +207,13 @@ func TestParseFileKeepsGoodLines(t *testing.T) {
 	conf := filepath.Join(dir, "t.conf")
 	os.WriteFile(conf, []byte("d /run/a\nd /var/log/journal/%m\nd? /bad\nd /run/b\n"), 0o644)
 	var warn strings.Builder
-	es, bad, err := parseFile(conf, &warn)
+	es, unused, bad, err := parseFile(conf, &warn)
 	if err != nil || len(es) != 2 || bad != 1 {
 		t.Fatalf("entries %d bad %d err %v; warnings:\n%s", len(es), bad, err, warn.String())
+	}
+	// Both refuse a purge; the second still names its path.
+	if len(unused) != 2 || unused[0].path != "" || unused[1].path != "/bad" {
+		t.Errorf("the lines not used: %+v", unused)
 	}
 	if !strings.Contains(warn.String(), "skipping the line") {
 		t.Errorf("no skip message for %%m: %s", warn.String())
@@ -530,7 +534,7 @@ func TestEmptyColumnWarns(t *testing.T) {
 	conf := filepath.Join(t.TempDir(), "a.conf")
 	os.WriteFile(conf, []byte("d /a \"\" 0 0\nd /b - 0 0\nf /c 0644 0 0 '' data\nw /d - - - - \"\" x\n"), 0o644)
 	var warn strings.Builder
-	es, bad, err := parseFile(conf, &warn)
+	es, _, bad, err := parseFile(conf, &warn)
 	if err != nil || bad != 0 || len(es) != 4 {
 		t.Fatalf("%d lines, %d bad, %v", len(es), bad, err)
 	}

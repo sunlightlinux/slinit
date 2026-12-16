@@ -156,11 +156,14 @@ verified with `git tag -v`.
   without a named configuration file. As in systemd, it runs before the
   other passes and leaves what another line names (`x` included), mount
   points, sticky files, live sockets, device nodes and locked files, and
-  ignores a line that conflicts with an earlier one for the same path. It
-  refuses a path in which a specifier expands to nothing, since
-  `/var/lib/%W` without a `VARIANT_ID` is all of `/var/lib`. Before, `$`
-  was accepted and did nothing; lines without it are unaffected, and so
-  is every run without `--purge`.
+  ignores a line that conflicts with an earlier one for the same path.
+  Unlike systemd, it purges nothing when a line of a named file cannot be
+  used (it does not parse, or names the machine ID before there is one)
+  or a file cannot be read: that line may be the `x` that keeps
+  something. It refuses a path in which a specifier expands to nothing,
+  since `/var/lib/%W` without a `VARIANT_ID` is all of `/var/lib`.
+  Before, `$` was accepted and did nothing; lines without it are
+  unaffected, and so is every run without `--purge`.
 
 - `slinit-journalctl`: `-n all` and `-n +N` (the first N matches),
   `-o short-delta` (short-monotonic plus the time since the previous
@@ -289,6 +292,11 @@ verified with `git tag -v`.
 - `slinit-tmpfiles --clean` skips a `C` line whose source does not exist,
   as systemd does and as `--create` and `--purge` do: what is at its path
   did not come from the line. Before, old files there were removed.
+
+- `slinit-tmpfiles --remove` and `--clean` leave the path of a line that
+  does not parse, as far as it can be told, and what is below it. The
+  other lines still apply, as before, so an `x` line with a typo no
+  longer lets a `D` or an Age above it remove what it was to keep.
 
 ## [4.20.0] — 2026-12-13
 
