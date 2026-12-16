@@ -687,32 +687,31 @@ func run() error {
 	}); err != nil {
 		return err
 	}
-	// rlimit-as and rlimit-data: set as the very last thing, once the
-	// filters are compiled, since the Go runtime cannot allocate new
-	// address space under them. Lowering a limit needs no privilege.
-	setLateRlimits := func() error {
-		for _, spec := range lateRlimits {
-			var res int
-			var soft, hard uint64
-			if _, err := fmt.Sscanf(spec, "%d:%d:%d", &res, &soft, &hard); err != nil {
-				return fmt.Errorf("--rlimit-late %q: %w", spec, err)
-			}
-			if err := unix.Setrlimit(res, &unix.Rlimit{Cur: soft, Max: hard}); err != nil {
-				return fmt.Errorf("setrlimit(%d, %d, %d): %w", res, soft, hard, err)
-			}
-		}
-		return nil
-	}
-	// Everything exec needs is built now: once setLateRlimits has
-	// lowered the address-space limit below what the Go runtime has
-	// already reserved, any further allocation may fail.
-	execEnv := os.Environ()
-	if err := installSeccomp(seccompSpec{
+	progs, err := compileSeccomp(seccompSpec{
 		filter:    syscallFilter,
 		archs:     syscallArchs,
 		errorAct:  *syscallAction,
 		logFilter: syscallLog,
-	}, setLateRlimits); err != nil {
+	})
+	if err != nil {
+		return err
+	}
+	execEnv := os.Environ()
+	// rlimit-as, rlimit-data and rlimit-nproc: the very last thing, as
+	// the Go runtime cannot live under them.
+	if len(lateRlimits) > 0 {
+		limits, err := parseLateRlimits(lateRlimits)
+		if err != nil {
+			return err
+		}
+		e, err := newLateExec(limits, progs, execPath, execArgv, execEnv)
+		if err != nil {
+			return err
+		}
+		e.do()
+		return fmt.Errorf("exec %s failed", execPath)
+	}
+	if err := installSeccomp(progs); err != nil {
 		return err
 	}
 	if err := syscall.Exec(execPath, execArgv, execEnv); err != nil {

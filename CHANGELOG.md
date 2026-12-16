@@ -358,6 +358,13 @@ verified with `git tag -v`.
 - **No plain file named `cgroup.subtree_control` is left** where the
   hierarchy is not cgroup v2.
 
+- **A service with `rlimit-as`, `rlimit-data` or `rlimit-nproc` starts
+  every time.** slinit-runner set these just before its exec, which then
+  still copied the arguments and the environment: the Go runtime died of
+  the limit ("runtime: out of memory") in a few starts in a thousand,
+  one in ten with a `system-call-filter`, two in three with a megabyte of
+  environment. Nothing is allocated after the limits now.
+
 ## [4.20.0] — 2026-12-13
 
 **`slinit-journalctl` shows the whole current boot.** One change on top
