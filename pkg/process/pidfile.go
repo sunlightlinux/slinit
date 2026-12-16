@@ -69,17 +69,25 @@ type PIDFileInfo struct {
 	NoSymlinks bool
 }
 
+// openat2 is a variable so a test can have it fail for want of a
+// descriptor.
+var openat2 = unix.Openat2
+
 // ReadPIDFileInfo is ReadPIDFile, also describing the file read (from an
 // Fstat of the open file, so it is the file read).
 func ReadPIDFileInfo(path string) (int, PIDResult, PIDFileInfo, error) {
 	var info PIDFileInfo
 	const flags = os.O_RDONLY | syscall.O_NOFOLLOW | syscall.O_NONBLOCK | syscall.O_CLOEXEC
 	var f *os.File
-	if fd, err := unix.Openat2(unix.AT_FDCWD, path, &unix.OpenHow{
+	if fd, err := openat2(unix.AT_FDCWD, path, &unix.OpenHow{
 		Flags: uint64(flags), Resolve: unix.RESOLVE_NO_SYMLINKS,
 	}); err == nil {
 		f = os.NewFile(uintptr(fd), path)
 		info.NoSymlinks = true
+	} else if IsShortage(err) {
+		// Not a symlink: opened below once a descriptor came free, the
+		// file would count as reached through one.
+		return 0, PIDResultFailed, info, fmt.Errorf("reading PID file: %w", err)
 	} else {
 		// ELOOP: a symlink on the way (or the kernel has no openat2).
 		var oerr error
