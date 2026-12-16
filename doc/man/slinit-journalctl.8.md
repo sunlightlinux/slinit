@@ -128,7 +128,9 @@ the same word, as in **-ocat**, **-tsshd**, **-p3** or **-b-1**
 :   Show only the last *N* matching events. **0**, the default, shows
     all of them. Without *N* (at the end, or followed by a match), 10,
     as journalctl (since 4.15.0). *N* may also be **all** (every match)
-    or **+**\ *N* (the first *N* matches, oldest first; since 4.21.0).
+    or **+**\ *N* (the first *N* matches, oldest first, and none for
+    **+0**; since 4.21.0). **+**\ *N* is refused with **--follow** and
+    **--reverse**, as in journalctl.
 
 **--no-legend**
 :   Accepted for parity (since 4.21.0); **--list-boots** prints no

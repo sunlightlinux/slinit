@@ -27,6 +27,12 @@ func TestLinesArgument(t *testing.T) {
 		{[]string{"-n", "++3"}, 0, 0, true},
 		{[]string{"-n", "+"}, 0, 0, true},
 		{[]string{"--lines=few"}, 0, 0, true},
+		{[]string{"-n", "+3", "-n"}, 10, 0, false},
+		{[]string{"-n", "+3", "-n", "all"}, 0, 0, false},
+		{[]string{"-n", "+3", "-f"}, 0, 0, true},
+		{[]string{"-r", "-n", "+3"}, 0, 0, true},
+		{[]string{"-f", "-n", "+0"}, 0, 0, true},
+		{[]string{"-f", "-n", "3"}, 3, 0, false},
 	} {
 		o, err := parseArgs(c.arg)
 		if c.bad {
@@ -46,12 +52,18 @@ func TestOldestLinesRendered(t *testing.T) {
 	for _, m := range []string{"a", "b", "c", "d"} {
 		evs = append(evs, &journal.Event{Msg: m, SyslogIdentifier: "x"})
 	}
-	var out bytes.Buffer
-	if err := renderResult(&out, options{format: fmtCat, oldest: 2}, evs); err != nil {
-		t.Fatal(err)
-	}
-	if out.String() != "a\nb\n" {
-		t.Errorf("got %q, want the first two", out.String())
+	for arg, want := range map[string]string{"+2": "a\nb\n", "+0": "", "+9": "a\nb\nc\nd\n", "all": "a\nb\nc\nd\n"} {
+		opts, err := parseArgs([]string{"-ocat", "-n", arg})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out bytes.Buffer
+		if err := renderResult(&out, opts, evs); err != nil {
+			t.Fatal(err)
+		}
+		if out.String() != want {
+			t.Errorf("-n %s: got %q, want %q", arg, out.String(), want)
+		}
 	}
 }
 
@@ -66,6 +78,7 @@ func TestShortDelta(t *testing.T) {
 		mk("A", 1_250_000_000, 11_000_000_000, "two"),
 		mk("B", 2_000_000_000, 20_000_000_000, "three"),
 		mk("B", 1_500_000_000, 20_000_000_001, "four"), // out of order: no negative delta
+		mk("A", 1_500_000_000, 10_000_000_000, "five"), // nor from the wall clock
 	} {
 		if err := render(&out, fmtShortDelta, e, ro); err != nil {
 			t.Fatal(err)
@@ -77,6 +90,7 @@ func TestShortDelta(t *testing.T) {
 		"[    1.250000 <    0.250000 >] ",
 		"[    2.000000 <    9.000000*>] ",
 		"[    1.500000 <    0.000000 >] ",
+		"[    1.500000 <    0.000000*>] ",
 	} {
 		if !strings.HasPrefix(lines[i], want) {
 			t.Errorf("line %d: %q, want prefix %q", i, lines[i], want)

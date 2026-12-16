@@ -123,7 +123,8 @@ func main() {
 // --list-boots) without renaming existing fields.
 type options struct {
 	limit       int
-	oldest      int // -n +N: the first N matches instead of the last
+	oldest      int  // -n +N: the first N matches instead of the last
+	oldestSet   bool // +0 is none of them, where limit 0 is all
 	format      outputFormat
 	socketPath  string
 	systemMode  bool
@@ -275,7 +276,7 @@ func parseArgs(args []string) (options, error) {
 			// journalctl's -n takes the next word only when it is a
 			// count; with none, or with the matches next, it is 10.
 			if len(args) < 2 || startsMatches(args[1]) {
-				opts.limit = 10
+				opts.limit, opts.oldest, opts.oldestSet = 10, 0, false
 				args = args[1:]
 				break
 			}
@@ -999,6 +1000,11 @@ func parseArgs(args []string) (options, error) {
 	if err := units.CompileUnits(); err != nil {
 		return opts, fmt.Errorf("-u: %w", err)
 	}
+	// As journalctl refuses them: the first N of a journal that goes on,
+	// or is read from its end, is not what either option shows.
+	if opts.oldestSet && (opts.reverse || opts.follow) {
+		return opts, errors.New("--lines=+N is unsupported when --reverse or --follow is specified")
+	}
 	return opts, nil
 }
 
@@ -1102,14 +1108,10 @@ func parseMatches(opts options) ([][]string, error) {
 	return journal.ParseMatchArgs(terms)
 }
 
-// startsMatches reports whether s is a match argument: FIELD=VALUE,
-// "+" or an absolute path. An option with an optional argument (-b,
-// -n) leaves such a word to the matches, as journalctl's peek does:
-// its parse_id_descriptor and parse_lines accept none of them.
 // setLines reads the value of -n as journalctl's parse_lines: a count
 // (the last N), "all" (no limit) or +N (the first N, oldest first).
 func (o *options) setLines(v string) error {
-	o.limit, o.oldest = 0, 0
+	o.limit, o.oldest, o.oldestSet = 0, 0, false
 	if v == "all" {
 		return nil
 	}
@@ -1119,13 +1121,17 @@ func (o *options) setLines(v string) error {
 		return fmt.Errorf("invalid count %q", v)
 	}
 	if first {
-		o.oldest = n
+		o.oldest, o.oldestSet = n, true
 	} else {
 		o.limit = n
 	}
 	return nil
 }
 
+// startsMatches reports whether s is a match argument: FIELD=VALUE,
+// "+" or an absolute path. An option with an optional argument (-b,
+// -n) leaves such a word to the matches, as journalctl's peek does:
+// its parse_id_descriptor and parse_lines accept none of them.
 func startsMatches(s string) bool {
 	return s == "+" || filepath.IsAbs(s) || journal.IsMatchTerm(s)
 }
@@ -3900,8 +3906,8 @@ func mergeBefore(disk, ring []*journal.Event) []*journal.Event {
 // renderResult prints the selected events, reversed for -r, then the
 // --show-cursor line and the --cursor-file update.
 func renderResult(out io.Writer, opts options, events []*journal.Event) error {
-	if opts.oldest > 0 && len(events) > opts.oldest {
-		events = events[:opts.oldest] // -n +N, before any --reverse
+	if opts.oldestSet && len(events) > opts.oldest {
+		events = events[:opts.oldest] // -n +N
 	}
 	if opts.reverse {
 		for i, j := 0, len(events)-1; i < j; i, j = i+1, j-1 {
@@ -4734,11 +4740,6 @@ func renderExport(out io.Writer, e *journal.Event, ro renderOpts) error {
 	return err
 }
 
-// renderShortMonotonic prints "[    S.uuuuuu] IDENT[PID]: MSG" — the
-// short format with a monotonic-clock timestamp instead of wall-clock.
-// Reads e.Mts (monotonic ns since boot), not e.Ts. Useful when the
-// wall clock is unreliable (VMs without RTC, containers with fake
-// time) but boot-relative ordering is meaningful.
 // renderShortDelta is short-monotonic with the time since the previous
 // entry after the stamp, as journalctl's short-delta: "<    0.000123 >".
 // The difference of the monotonic stamps is exact within one boot; across
@@ -4768,6 +4769,11 @@ func renderShortDelta(out io.Writer, e *journal.Event, ro renderOpts) error {
 	return renderShort(out, e, timeMonotonic, ro)
 }
 
+// renderShortMonotonic prints "[    S.uuuuuu] IDENT[PID]: MSG" — the
+// short format with a monotonic-clock timestamp instead of wall-clock.
+// Reads e.Mts (monotonic ns since boot), not e.Ts. Useful when the
+// wall clock is unreliable (VMs without RTC, containers with fake
+// time) but boot-relative ordering is meaningful.
 func renderShortMonotonic(out io.Writer, e *journal.Event, ro renderOpts) error {
 	// Reuse renderShort's identifier + bracket logic by constructing
 	// a fake event with e.Ts replaced by e.Mts. Cheaper than
