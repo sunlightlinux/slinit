@@ -127,7 +127,12 @@ the same word, as in **-ocat**, **-tsshd**, **-p3** or **-b-1**
 **-n**, **--lines=**\ *N*
 :   Show only the last *N* matching events. **0**, the default, shows
     all of them. Without *N* (at the end, or followed by a match), 10,
-    as journalctl (since 4.15.0).
+    as journalctl (since 4.15.0). *N* may also be **all** (every match)
+    or **+**\ *N* (the first *N* matches, oldest first; since 4.21.0).
+
+**--no-legend**
+:   Accepted for parity (since 4.21.0); **--list-boots** prints no
+    heading to drop.
 
 **--no-tail**
 :   Accepted for parity; every match is already shown unless **-n**
@@ -286,6 +291,9 @@ the same word, as in **-ocat**, **-tsshd**, **-p3** or **-b-1**
     - **short-precise** / **short-iso** / **short-iso-precise** /
       **short-full** — timestamp-flavour variants
     - **short-monotonic** — kernel monotonic clock
+    - **short-delta** — as short-monotonic, with the time since the
+      previous entry in `<  >`; a `*` marks a difference taken from the
+      wall clock because the entries are of different boots (since 4.21.0)
     - **short-unix** — Unix epoch
     - **cat** — just the message text
     - **with-unit** — short + explicit UNIT column

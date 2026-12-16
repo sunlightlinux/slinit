@@ -113,6 +113,10 @@ verified with `git tag -v`.
   nothing; lines without it are unaffected, and so is every run without
   `--purge`.
 
+- `slinit-journalctl`: `-n all` and `-n +N` (the first N matches),
+  `-o short-delta` (short-monotonic plus the time since the previous
+  entry) and `--no-legend`, accepted for scripts written for journalctl.
+
 ### Fixed
 
 - **`slinitctl` says what a refusal means.** A reply a command did not

@@ -70,6 +70,7 @@ const (
 	fmtShortFull       outputFormat = "short-full"
 	fmtShortMonotonic  outputFormat = "short-monotonic"
 	fmtShortUnix       outputFormat = "short-unix"
+	fmtShortDelta      outputFormat = "short-delta"
 	fmtCat             outputFormat = "cat"
 	fmtWithUnit        outputFormat = "with-unit"
 	fmtJSON            outputFormat = "json"
@@ -85,7 +86,7 @@ const (
 // can print a stable, human-friendly enumeration.
 var validFormats = []outputFormat{
 	fmtShort, fmtShortPrecise, fmtShortISO, fmtShortISOPrecise,
-	fmtShortFull, fmtShortMonotonic, fmtShortUnix,
+	fmtShortFull, fmtShortMonotonic, fmtShortDelta, fmtShortUnix,
 	fmtCat, fmtWithUnit,
 	fmtJSON, fmtJSONPretty, fmtJSONSSE, fmtJSONSeq,
 	fmtVerbose, fmtExport,
@@ -122,6 +123,7 @@ func main() {
 // --list-boots) without renaming existing fields.
 type options struct {
 	limit       int
+	oldest      int // -n +N: the first N matches instead of the last
 	format      outputFormat
 	socketPath  string
 	systemMode  bool
@@ -277,28 +279,22 @@ func parseArgs(args []string) (options, error) {
 				args = args[1:]
 				break
 			}
-			n, err := strconv.Atoi(args[1])
-			if err != nil || n < 0 {
-				return opts, fmt.Errorf("%s: invalid count %q", a, args[1])
+			if err := opts.setLines(args[1]); err != nil {
+				return opts, fmt.Errorf("%s: %w", a, err)
 			}
-			opts.limit = n
 			args = args[2:]
 
 		case strings.HasPrefix(a, "-n"):
 			// -n20 shorthand.
-			n, err := strconv.Atoi(strings.TrimPrefix(a, "-n"))
-			if err != nil || n < 0 {
-				return opts, fmt.Errorf("-n: invalid count %q", strings.TrimPrefix(a, "-n"))
+			if err := opts.setLines(strings.TrimPrefix(a, "-n")); err != nil {
+				return opts, fmt.Errorf("-n: %w", err)
 			}
-			opts.limit = n
 			args = args[1:]
 
 		case strings.HasPrefix(a, "--lines="):
-			n, err := strconv.Atoi(strings.TrimPrefix(a, "--lines="))
-			if err != nil || n < 0 {
-				return opts, fmt.Errorf("--lines: invalid count %q", strings.TrimPrefix(a, "--lines="))
+			if err := opts.setLines(strings.TrimPrefix(a, "--lines=")); err != nil {
+				return opts, fmt.Errorf("--lines: %w", err)
 			}
-			opts.limit = n
 			args = args[1:]
 
 		case a == "-o" || a == "--output":
@@ -434,6 +430,11 @@ func parseArgs(args []string) (options, error) {
 
 		case a == "--list-boots":
 			opts.listBoots = true
+			args = args[1:]
+
+		case a == "--no-legend":
+			// journalctl drops the table heading of --list-boots with it;
+			// slinit's list has none, so there is nothing to drop.
 			args = args[1:]
 
 		case a == "--boot" || a == "-b":
@@ -1105,6 +1106,26 @@ func parseMatches(opts options) ([][]string, error) {
 // "+" or an absolute path. An option with an optional argument (-b,
 // -n) leaves such a word to the matches, as journalctl's peek does:
 // its parse_id_descriptor and parse_lines accept none of them.
+// setLines reads the value of -n as journalctl's parse_lines: a count
+// (the last N), "all" (no limit) or +N (the first N, oldest first).
+func (o *options) setLines(v string) error {
+	o.limit, o.oldest = 0, 0
+	if v == "all" {
+		return nil
+	}
+	first := strings.HasPrefix(v, "+")
+	n, err := strconv.Atoi(strings.TrimPrefix(v, "+"))
+	if err != nil || n < 0 || strings.HasPrefix(strings.TrimPrefix(v, "+"), "+") {
+		return fmt.Errorf("invalid count %q", v)
+	}
+	if first {
+		o.oldest = n
+	} else {
+		o.limit = n
+	}
+	return nil
+}
+
 func startsMatches(s string) bool {
 	return s == "+" || filepath.IsAbs(s) || journal.IsMatchTerm(s)
 }
@@ -3879,6 +3900,9 @@ func mergeBefore(disk, ring []*journal.Event) []*journal.Event {
 // renderResult prints the selected events, reversed for -r, then the
 // --show-cursor line and the --cursor-file update.
 func renderResult(out io.Writer, opts options, events []*journal.Event) error {
+	if opts.oldest > 0 && len(events) > opts.oldest {
+		events = events[:opts.oldest] // -n +N, before any --reverse
+	}
 	if opts.reverse {
 		for i, j := 0, len(events)-1; i < j; i, j = i+1, j-1 {
 			events[i], events[j] = events[j], events[i]
@@ -4243,12 +4267,26 @@ type renderOpts struct {
 	all             bool             // -a/--all: print messages with control characters as logged
 	outputFields    map[string]bool  // nil = all fields; non-empty = keep only these
 	catalog         *catalog.Catalog // non-nil when -x/--catalog is on; augments short output
+	// delta is the previous entry short-delta compared with; shared by
+	// every copy of the options of one run.
+	delta *deltaState
+	// stamp, when set, replaces the timestamp renderShort formats.
+	stamp string
+}
+
+// deltaState is what short-delta remembers of the entry before.
+type deltaState struct {
+	have bool
+	mts  int64
+	ts   int64
+	boot string
 }
 
 // buildRenderOpts extracts the render-relevant subset of options. The
 // outputFields slice is turned into a set for O(1) membership tests.
 func buildRenderOpts(opts options) renderOpts {
 	ro := renderOpts{
+		delta:           &deltaState{},
 		utc:             opts.utc,
 		noHostname:      opts.noHostname,
 		truncateNewline: opts.truncateNewline,
@@ -4366,6 +4404,8 @@ func render(out io.Writer, f outputFormat, e *journal.Event, ro renderOpts) erro
 		// Monotonic clock reads e.Mts, not e.Ts. Route through a
 		// dedicated path that swaps the timestamp source.
 		return renderShortMonotonic(out, e, ro)
+	case fmtShortDelta:
+		return renderShortDelta(out, e, ro)
 	case fmtShortUnix:
 		return renderShort(out, e, timeUnix, ro)
 	case fmtCat:
@@ -4459,6 +4499,12 @@ func identOf(e *journal.Event) string {
 // omitted when Pid==0 so slinit-driver events don't carry a noisy
 // "[1]" suffix on every line.
 func renderShort(out io.Writer, e *journal.Event, tf timeFormat, ro renderOpts) error {
+	stamp := func(e *journal.Event) string {
+		if ro.stamp != "" {
+			return ro.stamp
+		}
+		return formatTime(e.Ts, tf, ro.utc)
+	}
 	// Bracket display priority:
 	//   1. SLINIT_TARGET_PID (subject service's live PID) — the
 	//      operator wants "hello[478]:" not "hello[1]:".
@@ -4481,13 +4527,13 @@ func renderShort(out io.Writer, e *journal.Event, tf timeFormat, ro renderOpts) 
 	}
 	var prefix string
 	if ro.noHostname {
-		prefix = fmt.Sprintf("%s %s%s: ", formatTime(e.Ts, tf, ro.utc), ro.displayField(identOf(e)), pidPart)
+		prefix = fmt.Sprintf("%s %s%s: ", stamp(e), ro.displayField(identOf(e)), pidPart)
 	} else {
 		host := e.Hostname
 		if host == "" {
 			host = "-"
 		}
-		prefix = fmt.Sprintf("%s %s %s%s: ", formatTime(e.Ts, tf, ro.utc), ro.displayField(host), ro.displayField(identOf(e)), pidPart)
+		prefix = fmt.Sprintf("%s %s %s%s: ", stamp(e), ro.displayField(host), ro.displayField(identOf(e)), pidPart)
 	}
 	msg := ro.displayMsg(ro.truncateMsg(e.Msg), utf8.RuneCountInString(prefix))
 	if _, err := fmt.Fprintf(out, "%s%s\n", prefix, msg); err != nil {
@@ -4693,6 +4739,35 @@ func renderExport(out io.Writer, e *journal.Event, ro renderOpts) error {
 // Reads e.Mts (monotonic ns since boot), not e.Ts. Useful when the
 // wall clock is unreliable (VMs without RTC, containers with fake
 // time) but boot-relative ordering is meaningful.
+// renderShortDelta is short-monotonic with the time since the previous
+// entry after the stamp, as journalctl's short-delta: "<    0.000123 >".
+// The difference of the monotonic stamps is exact within one boot; across
+// boots the wall clock's is shown, marked with a *. The first entry has
+// no delta, so its column is blank.
+func renderShortDelta(out io.Writer, e *journal.Event, ro renderOpts) error {
+	stamp := fmt.Sprintf("[%5d.%06d", e.Mts/int64(time.Second), e.Mts%int64(time.Second)/int64(time.Microsecond))
+	if d := ro.delta; d != nil {
+		switch {
+		case !d.have:
+			stamp += fmt.Sprintf("%16s", "")
+		default:
+			delta, mark := e.Mts-d.mts, " "
+			if e.BootID != d.boot {
+				delta, mark = e.Ts-d.ts, "*"
+			}
+			if delta < 0 {
+				delta = 0
+			}
+			stamp += fmt.Sprintf(" <%5d.%06d%s>", delta/int64(time.Second), delta%int64(time.Second)/int64(time.Microsecond), mark)
+		}
+		d.have, d.mts, d.ts, d.boot = true, e.Mts, e.Ts, e.BootID
+	} else {
+		stamp += fmt.Sprintf("%16s", "")
+	}
+	ro.stamp = stamp + "]"
+	return renderShort(out, e, timeMonotonic, ro)
+}
+
 func renderShortMonotonic(out io.Writer, e *journal.Event, ro renderOpts) error {
 	// Reuse renderShort's identifier + bracket logic by constructing
 	// a fake event with e.Ts replaced by e.Mts. Cheaper than
@@ -4892,11 +4967,12 @@ Matches:
   /PATH                       An executable: _EXE=PATH; a script: _COMM=NAME
 
 Flags:
-  -n, --lines=N               Show only the last N matching events (0 = all)
+  -n, --lines=N|all|+N        Show only the last N matching events (0 and all = all; +N = the first N)
+      --no-legend             Accepted for parity with --list-boots
       --no-tail               Show all matches (inverse of default -n heuristic)
   -o, --output=FMT            Output format:
                               short (default), short-precise, short-iso,
-                              short-iso-precise, short-full, short-monotonic,
+                              short-iso-precise, short-full, short-monotonic, short-delta,
                               short-unix, cat, with-unit,
                               json, json-pretty, json-sse, json-seq,
                               verbose, export
