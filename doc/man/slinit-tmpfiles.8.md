@@ -59,7 +59,9 @@ A *MODE* of **~***MODE* is masked by the existing inode's bits (a class
 of read, write or execute bits it has nowhere is dropped, and the
 setuid, setgid and sticky bits are kept only on a directory);
 **:***MODE*, **:***USER* and **:***GROUP* apply only to an inode this run
-creates (since 4.6.0).
+creates (since 4.6.0). A mode that gives the group less than others
+(**0705**), or an ACL that gives a user or group it names less, is
+applied with a warning (since 4.21.0).
 
 The type letter may be followed by modifiers (since 4.6.0; before, a
 line carrying one failed as an unsupported type): **-** reports a

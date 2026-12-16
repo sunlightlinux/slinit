@@ -251,6 +251,30 @@ func completeACL(es []aclEntry, mode uint32, recompute bool) []aclEntry {
 	return append(kept, aclEntry{tag: aclMask, perm: mask, id: aclNoID})
 }
 
+// negativeACL reports an ACL in which a named user, the owning group or a
+// named group gets less, after the mask, than everyone else (systemd's
+// acl_has_negative_permissions).
+func negativeACL(es []aclEntry) bool {
+	mask, other := uint16(7), uint16(0)
+	for _, e := range es {
+		switch e.tag {
+		case aclMask:
+			mask = e.perm
+		case aclOther:
+			other = e.perm
+		}
+	}
+	for _, e := range es {
+		switch e.tag {
+		case aclUser, aclGroupObj, aclGroup:
+			if other&^(e.perm&mask) != 0 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // applyACL is a (set the ACL) and A (and below a directory), with + to
 // modify the ACL there instead of replacing it. The file is opened
 // without following a symlink and the xattr written through
@@ -322,6 +346,13 @@ func aclAt(dirfd int, name, path string, spec aclSpec, modify, recursive bool) e
 		// calc_acl_mask_if_needed keeps one; it is computed only when
 		// named entries need one and there is none.
 		acl := completeACL(mergeACL(base, add), st.Mode, false)
+		if negativeACL(acl) {
+			kind := "access"
+			if attr == xattrACLDefault {
+				kind = "default"
+			}
+			warnf("%q: the %s ACL gives a user or group it names less than others (negative permissions)", path, kind)
+		}
 		if err := unix.Setxattr(inode, attr, encodeACL(acl), 0); err != nil {
 			if err == unix.EOPNOTSUPP || err == unix.ENOTSUP {
 				return errSkipped{fmt.Sprintf("%s: the file system has no ACLs", path)}

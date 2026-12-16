@@ -139,6 +139,11 @@ verified with `git tag -v`.
 - `slinit-coredumpctl`: `FIELD=VALUE` matches (`COREDUMP_UID=1000`) and
   `--file FILE` to read a given crash record.
 
+- `slinit-tmpfiles` warns when a line sets, or leaves on a path it
+  adjusts, a mode or ACL that gives the group or a named user or group
+  less than everyone else, as systemd does: whoever drops that group
+  gains access. Nothing fails because of it.
+
 ### Fixed
 
 - **`slinitctl` says what a refusal means.** A reply a command did not

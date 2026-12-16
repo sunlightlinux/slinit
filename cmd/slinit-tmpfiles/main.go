@@ -1540,6 +1540,17 @@ func chownChmod(fd int, st *unix.Stat_t, path string, e entry) error {
 	return chownChmodNew(fd, st, path, e.forExisting(st.Mode)) // what is there
 }
 
+// negativeMode reports a mode that denies the group what it gives others
+// (systemd's mode_has_negative_permissions): a way to keep a group out
+// that a process leaves behind by dropping the group. It is warned about
+// and applied.
+func negativeMode(mode uint32) bool { return mode&7&^(mode>>3&7) != 0 }
+
+// warnf prints a warning that fails nothing; a variable for the tests.
+var warnf = func(format string, a ...any) {
+	fmt.Fprintf(os.Stderr, "slinit-tmpfiles: warning: "+format+"\n", a...)
+}
+
 // chownChmodNew is chownChmod for an inode this run created, or with
 // forExisting already applied.
 func chownChmodNew(fd int, st *unix.Stat_t, path string, e entry) error {
@@ -1574,6 +1585,9 @@ func chownChmodNew(fd int, st *unix.Stat_t, path string, e entry) error {
 	}
 	doChmod := mode != st.Mode&0o7777
 	isLink := st.Mode&unix.S_IFMT == unix.S_IFLNK
+	if !isLink && (!e.keepMode || e.uid >= 0 || e.gid >= 0) && negativeMode(mode) {
+		warnf("%q: mode %04o gives the group less than others (negative permissions)", path, mode)
+	}
 	if doChown && doChmod && !isLink {
 		if m := mode & st.Mode & 0o7777; m != st.Mode&0o7777 {
 			if err := safepath.Fchmod(fd, m); err != nil {
