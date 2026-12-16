@@ -171,6 +171,55 @@ func TestTriggerUnitFIFODoesNotBlock(t *testing.T) {
 	}
 }
 
+// A dangling drop-in of a trigger unit is warned about, and the unit's
+// other settings still count.
+func TestTriggerUnitDanglingDropin(t *testing.T) {
+	render := func(cfg *SystemdConfig) string {
+		var b strings.Builder
+		EmitSlinitFile(&b, cfg)
+		return b.String()
+	}
+	for _, kind := range []struct{ suffix, body string }{
+		{".timer", "[Timer]\nOnCalendar=daily\n"},
+		{".path", "[Path]\nPathExists=/x\n"},
+		{".socket", "[Socket]\nListenStream=/run/x.sock\n"},
+	} {
+		t.Run(kind.suffix, func(t *testing.T) {
+			dir := t.TempDir()
+			unit := filepath.Join(dir, "svc.service")
+			writeFile(t, unit, "[Service]\nExecStart=/bin/true\n")
+			trigger := filepath.Join(dir, "svc"+kind.suffix)
+			writeFile(t, trigger, kind.body)
+			plain, _, err := ConvertSystemdUnitIn(unit, []string{dir})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Mkdir(trigger+".d", 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(filepath.Join(dir, "gone"), filepath.Join(trigger+".d", "10-gone.conf")); err != nil {
+				t.Fatal(err)
+			}
+			cfg, warns, err := ConvertSystemdUnitIn(unit, []string{dir})
+			if err != nil {
+				t.Fatal(err)
+			}
+			n := 0
+			for _, w := range warns {
+				if w.Level == "WARN" && strings.Contains(w.Msg, "10-gone.conf") {
+					n++
+				}
+			}
+			if n != 1 {
+				t.Errorf("%d warnings name the dangling drop-in, want 1: %v", n, warns)
+			}
+			if got, want := render(cfg), render(plain); got != want {
+				t.Errorf("the description changed:\n%s\nwant:\n%s", got, want)
+			}
+		})
+	}
+}
+
 // A drop-in whose target is gone is left out with a warning, as systemd
 // leaves it out; it used to refuse the whole unit. One that exists and
 // cannot be read as a file still refuses it.
