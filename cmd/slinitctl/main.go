@@ -4301,7 +4301,7 @@ func runExtraLines(runAs *string, uid, gid, workDir, onCalendar, onActive string
 		if !filepath.IsAbs(workDir) {
 			return nil, usagef("run: --working-directory must be an absolute path, got %q", workDir)
 		}
-		lines = append(lines, "working-dir = "+workDir)
+		lines = append(lines, "working-dir = "+runLiteralDollars(workDir))
 	}
 	if onCalendar != "" {
 		if onActive != "" {
@@ -4316,6 +4316,21 @@ func runExtraLines(runAs *string, uid, gid, workDir, onCalendar, onActive string
 		lines = append(lines, "start-on-calendar = "+onCalendar)
 	}
 	return lines, nil
+}
+
+// runRefuseLineBreaks refuses an option value that would not stay on the
+// one line of the description, or of the env-file, it is written to: what
+// came after a newline was read as a setting of its own, so a description
+// taken from elsewhere could give the service another user or command.
+func runRefuseLineBreaks(values map[string][]string) error {
+	for flag, vs := range values {
+		for _, v := range vs {
+			if strings.ContainsAny(v, "\n\r\x00") {
+				return usagef("run: %s must not contain a line break or NUL", flag)
+			}
+		}
+	}
+	return nil
 }
 
 func buildRunBody(svcType, description string, cmdParts []string, slice, niceVal, runAs, envFilePath string, properties []string) string {
@@ -4342,7 +4357,7 @@ func buildRunBody(svcType, description string, cmdParts []string, slice, niceVal
 		body.WriteString("run-as = " + runAs + "\n")
 	}
 	if envFilePath != "" {
-		body.WriteString("env-file = " + envFilePath + "\n")
+		body.WriteString("env-file = " + runLiteralDollars(envFilePath) + "\n")
 	}
 	// --property lines pass through as-is; the config parser
 	// validates on load so a bad KEY surfaces there rather than
@@ -4413,6 +4428,10 @@ func hasCgroupLine(props []string) bool {
 	}
 	return false
 }
+
+// runLiteralDollars is a path for a setting that expands $VAR when it is
+// read: --same-dir in /srv/a$b ran the command in /srv/a.
+func runLiteralDollars(p string) string { return strings.ReplaceAll(p, "$", "$$") }
 
 // runArgEscaper undoes what the command line's parse would do to a
 // token: $VAR expansion ($$ is a literal $) and backslash escapes.
@@ -4659,6 +4678,10 @@ commandStart:
 		if strings.ContainsAny(p, "\n\x00") {
 			return usagef("run: command arguments must not contain a newline or NUL")
 		}
+	}
+	if err := runRefuseLineBreaks(map[string][]string{"--unit": {unitName}, "--description": {description}, "--slice": {slice},
+		"--run-as": {runAs}, "--setenv": setenvs, "--property": properties}); err != nil {
+		return err
 	}
 	if serviceType != "" {
 		t, err := runServiceType(serviceType)

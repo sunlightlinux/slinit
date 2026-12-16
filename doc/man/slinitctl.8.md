@@ -408,7 +408,9 @@ signal-process-only** is signalled in its main process alone, and so is
     **$** or backslash in them is escaped in the description file,
     not expanded (since 4.0.3 — before, *'HOME=$HOME'* arrived
     expanded and *'a\\b'* as *ab*). An argument containing a newline
-    is refused, since the file cannot hold one.
+    is refused, since the file cannot hold one. So is an option value
+    with a line break (since 4.21.0): what followed it used to be read
+    as a setting, or a variable, of its own.
 
     The transient service is started without waiting; **\--wait**
     and **\--collect** then poll its state. A failed start removes

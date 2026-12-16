@@ -46,6 +46,13 @@ verified with `git tag -v`.
   of proportion on malformed input (GO-2026-7038), and slinit decodes
   JSON from local clients. Go 1.25 and 1.26 do not have that defect.
 
+- **`slinitctl run` refuses a line break in an option's value.** What
+  followed a newline in `--description`, `--slice`, `--run-as`, `-p` or
+  `--setenv` went to the transient description, or its env-file, as a
+  line of its own: a description taken from elsewhere could set the user
+  the command runs as. A command that relied on it (two settings in one
+  `-p`, two variables in one `--setenv`) gives one option for each.
+
 ### Fixed
 
 - **`slinitctl` says what a refusal means.** A reply a command did not
@@ -88,6 +95,10 @@ verified with `git tag -v`.
   systemd property ending in one, `-p 'SyslogIdentifier=a\'`, took the
   next property for its continuation line: that one was not set, and the
   value ended with its text.
+
+- **`slinitctl run --working-directory` and `--same-dir` take a `$` in
+  the path as it is.** It was expanded as a variable when the description
+  was read, and the command ran in another directory or did not start.
 
 ## [4.20.0] — 2026-12-13
 

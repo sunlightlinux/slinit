@@ -1,8 +1,12 @@
 package main
 
 import (
+	"net"
 	"slices"
+	"strings"
 	"testing"
+
+	"github.com/sunlightlinux/slinit/pkg/config"
 )
 
 // systemd-run's --uid/--gid, --working-directory and --on-calendar become
@@ -40,6 +44,50 @@ func TestRunExtraLines(t *testing.T) {
 		} else if _, ok := err.(usageError); !ok {
 			t.Errorf("%s: %v is not a usage error", name, err)
 		}
+	}
+}
+
+// A value with a line break would put settings of its own into the
+// description (or the env-file): refused before anything is written.
+func TestRunRefusesLineBreaks(t *testing.T) {
+	for _, args := range [][]string{
+		{"--description=x\nrun-as = root"},
+		{"--unit=x\ny"},
+		{"--slice=a.slice\nnice = -5"},
+		{"--run-as=nobody\ncgroup = /sys/fs/cgroup"},
+		{"--setenv=A=1\n!clear"},
+		{"-p", "nice=5\nrun-as = root"},
+		{"--description=x\ry"},
+	} {
+		conn, peer := net.Pipe()
+		conn.Close()
+		peer.Close()
+		err := cmdRun(conn, append(args, "--", "/bin/true"))
+		if _, ok := err.(usageError); !ok || !strings.Contains(err.Error(), "line break") {
+			t.Errorf("%q: %v, want a usage error about the line break", args, err)
+		}
+	}
+}
+
+// working-dir and env-file expand $VAR when they are read: the paths run
+// writes must come back as given.
+func TestRunPathsAreLiteral(t *testing.T) {
+	t.Setenv("b", "expanded")
+	runAs := ""
+	lines, err := runExtraLines(&runAs, "", "", "/srv/a$b/$$c", "", "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := buildRunBody("process", "", []string{"/bin/true"}, "", "", "", "/run/slinit.d/x$b.env", lines)
+	desc, err := config.Parse(strings.NewReader(body), "svc", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if desc.WorkingDir != "/srv/a$b/$$c" {
+		t.Errorf("working-dir %q", desc.WorkingDir)
+	}
+	if !slices.Contains(desc.EnvFiles, "/run/slinit.d/x$b.env") {
+		t.Errorf("env-file %q", desc.EnvFiles)
 	}
 }
 
