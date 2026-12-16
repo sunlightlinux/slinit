@@ -84,6 +84,11 @@ verified with `git tag -v`.
 - **A line over 1 MiB no longer cuts a systemd unit short.** What stood
   below it, `User=` included, was dropped without a word.
 
+- **`slinitctl run -p` and `set-property` keep a trailing backslash.** A
+  systemd property ending in one, `-p 'SyslogIdentifier=a\'`, took the
+  next property for its continuation line: that one was not set, and the
+  value ended with its text.
+
 ## [4.20.0] — 2026-12-13
 
 **`slinit-journalctl` shows the whole current boot.** One change on top

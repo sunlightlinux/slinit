@@ -41,3 +41,27 @@ func TestSystemdPropertiesBaselineKeys(t *testing.T) {
 		}
 	}
 }
+
+// A property ending in a backslash is a line of its own: it used to take
+// the next property for its continuation, which was then not set.
+func TestSystemdPropertiesTrailingBackslash(t *testing.T) {
+	for _, tc := range []struct{ val, want string }{
+		{`end\`, `end\`}, {`end\\`, `end\\`}, {`end\\\`, `end\\\`},
+	} {
+		lines, _, err := SystemdProperties([]string{"SyslogIdentifier=" + tc.val, "User=nobody"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Contains(lines, "run-as = nobody") {
+			t.Errorf("SyslogIdentifier=%s swallowed User=nobody: %q", tc.val, lines)
+		}
+		if !slices.Contains(lines, "syslog-identifier = "+tc.want) {
+			t.Errorf("SyslogIdentifier=%s: %q", tc.val, lines)
+		}
+		// The last one keeps its backslash as well.
+		if last, _, err := SystemdProperties([]string{"SyslogIdentifier=" + tc.val}); err != nil ||
+			!slices.Contains(last, "syslog-identifier = "+tc.want) {
+			t.Errorf("SyslogIdentifier=%s alone: %q, %v", tc.val, last, err)
+		}
+	}
+}

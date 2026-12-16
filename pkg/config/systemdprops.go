@@ -30,7 +30,10 @@ func SystemdProperties(props []string) ([]string, []SystemdWarning, error) {
 	defer os.RemoveAll(dir)
 	render := func(extra []string) (map[string]bool, []string, []SystemdWarning, error) {
 		path := filepath.Join(dir, "run.service")
-		unit := "[Service]\nExecStart=/bin/true\n" + strings.Join(extra, "\n") + "\n"
+		unit := "[Service]\nExecStart=/bin/true\n"
+		for _, p := range extra {
+			unit += endLine(p) + "\n"
+		}
 		if err := os.WriteFile(path, []byte(unit), 0o600); err != nil {
 			return nil, nil, nil, err
 		}
@@ -86,4 +89,19 @@ func SystemdProperties(props []string) ([]string, []SystemdWarning, error) {
 var baselineKeys = map[string][]string{
 	"Type": {"type"}, "Restart": {"restart"},
 	"StandardOutput": {"log-type"}, "StandardError": {"log-type"},
+}
+
+// endLine is a unit file line that the next one does not continue: a
+// line ending in an unescaped backslash takes the next one for its own
+// rest (joinSystemdLines), so a property such as Environment=DIR=C:\
+// swallowed the one after it, and its value went on with that one's
+// name. A blank after the backslash ends the line, and is stripped from
+// the value, which keeps its backslash (systemd's
+// unit_escape_line_continuations).
+func endLine(l string) string {
+	n := len(l) - len(strings.TrimRight(l, `\`))
+	if n%2 == 1 {
+		return l + " "
+	}
+	return l
 }
