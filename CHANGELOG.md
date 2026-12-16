@@ -495,6 +495,12 @@ verified with `git tag -v`.
   a daemon exiting late no longer removes the Varlink socket another one
   has made in its place.
 
+- **A control socket that cannot be reopened no longer ends PID 1.**
+  SIGUSR1 closes the control socket and binds it again. When the bind
+  failed (`/run` full, no free descriptor), the next SIGUSR1, or the
+  shutdown, closed the old socket's channel a second time and slinit
+  panicked. The next SIGUSR1 now tries again.
+
 ## [4.20.0] — 2026-12-13
 
 **`slinit-journalctl` shows the whole current boot.** One change on top
