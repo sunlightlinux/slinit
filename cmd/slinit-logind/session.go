@@ -775,7 +775,7 @@ func (m *manager) endSession(id string, stopped bool) *dbus.Error {
 	}
 	// Devices the session's compositor was handed: close our copies so
 	// DRM master goes back to the pool for the next session.
-	releaseControl(id)
+	endControl(id)
 	// The user and seat records list sessions, so removing one has to
 	// rewrite them — otherwise sd_uid_get_sessions() keeps handing out
 	// a session id whose files are already gone. Same for the seat's

@@ -229,6 +229,14 @@ verified with `git tag -v`.
 - **slinit-logind: `LockedHint` survives a restart of the daemon.** It
   read "no" behind a locked screen until the next lock.
 
+- **slinit-logind: a text login keeps its terminal after the compositor
+  started from it has exited.** Letting go of a session's VT gave
+  `/dev/ttyN` to root, also under a shell that went on there, and
+  whatever opens its terminal by name (tmux, gpg's pinentry) was refused
+  until the next login. It now goes back to the user when login(1) had
+  given it to them; the end of the session, and a display manager's VT,
+  still give it to root.
+
 ### Fixed
 
 - **slinit compiles on arm64 and riscv64.** `slinit`,

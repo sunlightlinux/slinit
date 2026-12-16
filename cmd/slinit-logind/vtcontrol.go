@@ -91,51 +91,72 @@ func openVT(vtnr uint32) (*os.File, error) {
 		os.O_RDWR|unix.O_NOCTTY|unix.O_CLOEXEC|unix.O_NONBLOCK, 0)
 }
 
-// prepareVT takes vtnr for a session owned by uid and returns the open
-// VT. On failure the VT is put back as it was found as far as it can be.
-func prepareVT(vtnr, uid uint32) (*os.File, error) {
+// chownVT gives a VT to a user; a variable for the tests, which are not
+// root.
+var chownVT = func(f *os.File, uid uint32) error { return f.Chown(int(uid), -1) }
+
+// vtIsLogins reports whether f is the terminal of rec's own text login:
+// opened as one, and given to its user by login(1).
+func vtIsLogins(f *os.File, rec SessionRecord) bool {
+	typ := rec.Type
+	if rec.TypeChanged {
+		typ = rec.OriginalType // a compositor was in control already
+	}
+	var st unix.Stat_t
+	return typ == "tty" && unix.Fstat(int(f.Fd()), &st) == nil && st.Uid == rec.UserID
+}
+
+// prepareVT takes the session's VT for its controller and returns it,
+// open, and the user it goes back to while the session goes on: the
+// session's for a text login's own terminal, else root. On failure the
+// VT is put back as it was found as far as it can be.
+func prepareVT(rec SessionRecord) (*os.File, uint32, error) {
+	vtnr, uid, back := rec.VTNr, rec.UserID, uint32(0)
 	f, err := openVT(vtnr)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
+	}
+	if vtIsLogins(f, rec) {
+		back = uid
 	}
 	step := func(what string, err error) error {
 		if err == nil {
 			return nil
 		}
-		restoreVT(f, vtnr)
+		restoreVT(f, vtnr, back)
 		return fmt.Errorf("%s: %w", what, err)
 	}
-	if err := step("chown", f.Chown(int(uid), -1)); err != nil {
-		return nil, err
+	if err := step("chown", chownVT(f, uid)); err != nil {
+		return nil, 0, err
 	}
 	if err := step("KDSKBMODE K_OFF", ioctlInt(f, kdSkbMode, kOff)); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	if err := step("KDSETMODE KD_GRAPHICS", ioctlInt(f, kdSetMode, kdGraphics)); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	// VT_AUTO does not work with KD_GRAPHICS: nothing would ever let
 	// the VT go. Hence VT_PROCESS, acknowledged in leaveVT.
 	if err := step("VT_SETMODE VT_PROCESS", setVTMode(f, vtProcess, vtRelSig, vtAcqSig)); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	return f, nil
+	return f, back, nil
 }
 
 // restoreVT puts a VT back in text mode with automatic switching, gives
-// it back to root, and closes f. A VT whose descriptor was hung up
+// it to uid, and closes f. A VT whose descriptor was hung up
 // answers EIO; it is retried through a fresh one, as systemd does.
-func restoreVT(f *os.File, vtnr uint32) {
-	if err := resetVT(f); errors.Is(err, unix.EIO) {
+func restoreVT(f *os.File, vtnr, uid uint32) {
+	if err := resetVT(f, uid); errors.Is(err, unix.EIO) {
 		if g, err := openVT(vtnr); err == nil {
-			_ = resetVT(g)
+			_ = resetVT(g, uid)
 			_ = g.Close()
 		}
 	}
 	_ = f.Close()
 }
 
-func resetVT(f *os.File) error {
+func resetVT(f *os.File, uid uint32) error {
 	err := ioctlInt(f, kdSetMode, kdText)
 	kb := uintptr(kXlate)
 	if b, rerr := os.ReadFile("/sys/module/vt/parameters/default_utf8"); rerr != nil || strings.TrimSpace(string(b)) != "0" {
@@ -143,7 +164,7 @@ func resetVT(f *os.File) error {
 	}
 	_ = ioctlInt(f, kdSkbMode, kb)
 	_ = setVTMode(f, vtAuto, 0, 0)
-	_ = f.Chown(0, -1)
+	_ = chownVT(f, uid)
 	_ = f.Chmod(0620)
 	return err
 }
@@ -219,7 +240,7 @@ func (m *manager) leaveVT() {
 		m.dbgf("release request for tty%d, which no session holds; releasing it", vt)
 		if f, err := openVT(vt); err == nil {
 			_ = ioctlInt(f, vtRelDisp, 1)
-			restoreVT(f, vt)
+			restoreVT(f, vt, 0)
 		}
 	}
 }

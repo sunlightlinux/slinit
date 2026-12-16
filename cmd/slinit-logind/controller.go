@@ -125,7 +125,7 @@ func (m *manager) adoptController(id, controller string, owner nameOwner, there 
 		return
 	}
 	if rec.SeatID != "" {
-		m.attachVT(id, controller, rec.VTNr, rec.UserID)
+		m.attachVT(controller, rec)
 	}
 	m.dbgf("session %s: %s is in control of it again", id, controller)
 }

@@ -201,8 +201,8 @@ func TestAttachVTOnlyForTheController(t *testing.T) {
 	if err := takeControl("c1", ":1.10", 0, false); err != nil {
 		t.Fatal(err)
 	}
-	m.attachVT("c1", ":1.10", 4, 1000)
-	m.attachVT("c1", ":1.99", 3, 1000)
+	m.attachVT(":1.10", SessionRecord{ID: "c1", VTNr: 4, UserID: 1000})
+	m.attachVT(":1.99", SessionRecord{ID: "c1", VTNr: 3, UserID: 1000})
 	devicesMu.Lock()
 	defer devicesMu.Unlock()
 	if devices["c1"].vtnr != 4 {

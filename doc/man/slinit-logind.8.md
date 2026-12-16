@@ -307,7 +307,11 @@ revoked input device reopened, and the controller sent *ResumeDevice*
 with the descriptor. Both signals go to the controller alone, never
 broadcast. A device taken while the session is in the background comes
 back paused, with *inactive* set. The VT is given back, in text mode
-with automatic switching, when control is released. Before this, a VT
+with automatic switching, when control is released. It goes back to
+root, or, when it is the terminal of the session's own text login and
+the login goes on, to its user (since 4.21.0; before, root had it, and
+tmux or a pinentry started from that shell could not open its
+terminal). Before 4.0.2, a VT
 switch away from a Wayland session — a display manager's "Switch User"
 — could wait for good, and the session kept DRM master behind it.
 

@@ -836,7 +836,7 @@ func (s *sessionObject) TakeControl(sender dbus.Sender, force bool) *dbus.Error 
 	}
 	derr := takeControl(s.id, string(sender), rec.VTNr, force)
 	if derr == nil && rec.SeatID != "" {
-		s.m.attachVT(s.id, string(sender), rec.VTNr, rec.UserID)
+		s.m.attachVT(string(sender), rec)
 	}
 	sessionMu.Unlock()
 	s.m.sendDevNotes()
