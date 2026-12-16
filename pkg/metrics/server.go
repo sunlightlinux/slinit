@@ -33,12 +33,25 @@ import (
 // connections and to spawn services.
 func Serve(ln net.Listener, ss *service.ServiceSet, version string, logf func(string, ...any)) {
 	slots := make(chan struct{}, maxConns)
+	var delay time.Duration
 	for {
 		conn, err := ln.Accept()
-		if err != nil {
-			// Closed listener is the ordinary way out.
-			return
+		if errors.Is(err, net.ErrClosed) {
+			return // the ordinary way out
 		}
+		if err != nil {
+			// Most likely EMFILE, which lasts until descriptors are
+			// freed: wait and accept again, as the control socket does.
+			// Returning here left the port bound and answered by nobody
+			// for the rest of the boot.
+			if delay == 0 && logf != nil {
+				logf("metrics: accept: %v; retrying", err)
+			}
+			delay = min(max(2*delay, 5*time.Millisecond), time.Second)
+			time.Sleep(delay)
+			continue
+		}
+		delay = 0
 		select {
 		case slots <- struct{}{}:
 		default:
