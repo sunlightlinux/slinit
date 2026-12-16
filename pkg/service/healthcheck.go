@@ -38,6 +38,10 @@ type HealthChecker struct {
 	doneCh chan struct{}
 }
 
+// runHealthCheck runs one check. A variable so a test can have it fail as
+// it does when slinit has no descriptor left.
+var runHealthCheck = process.RunAdhoc
+
 // NewHealthChecker creates a new health checker.
 func NewHealthChecker(svc Service, cmd []string, interval, delay time.Duration,
 	maxFailures int, unhealthyCmd []string, logger ServiceLogger, onFail func()) *HealthChecker {
@@ -167,9 +171,17 @@ func (hc *HealthChecker) checkOnce(ctx context.Context) bool {
 		}
 		return true // the lock was held for the whole interval: try again next tick
 	}
-	err := process.RunAdhoc(cmd)
+	err := runHealthCheck(cmd)
 	if ctx.Err() != nil {
 		return false // stopped: the check was cut short, not failed
+	}
+	if process.IsShortage(err) {
+		// Not run, for want of a descriptor or memory in slinit: that
+		// says nothing about the service. Counted as failures, a few
+		// such ticks stopped a healthy service, whose new start then
+		// failed for the same reason and left it down.
+		hc.logger.Info("Service '%s': health check could not be run: %v", hc.svc.Name(), err)
+		return true
 	}
 
 	if err == nil {

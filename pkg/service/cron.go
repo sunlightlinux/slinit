@@ -110,6 +110,10 @@ func (cr *CronRunner) Schedule(now time.Time) string {
 	return "calendar, next at " + cr.calendar.NextAfter(now).Format("2006-01-02 15:04:05")
 }
 
+// runCronCommand runs one cron command. A variable so a test can have it
+// fail as it does when slinit has no descriptor left.
+var runCronCommand = process.RunAdhocStarted
+
 // NewCronRunner creates a new CronRunner in interval mode.
 func NewCronRunner(svc Service, cmd []string, interval, delay time.Duration, onError string, logger ServiceLogger) *CronRunner {
 	if onError == "" {
@@ -701,7 +705,9 @@ func (cr *CronRunner) runOnce() bool {
 
 	if err != nil {
 		cr.logger.Error("cron-command for '%s' failed: %v", cr.svc.Name(), err)
-		if cr.onError == "stop" {
+		// A command that could not be run, for want of a descriptor or
+		// memory in slinit, has not failed: the next tick runs it.
+		if cr.onError == "stop" && !process.IsShortage(err) {
 			return false
 		}
 	}
@@ -786,7 +792,7 @@ func (cr *CronRunner) executeCommand() error {
 	// gates on-error=stop. RunAdhoc registers the child so the reaper
 	// hands the real status back instead.
 	pid := 0
-	err := process.RunAdhocStarted(cmd, func(p int) {
+	err := runCronCommand(cmd, func(p int) {
 		pid = p
 		if out != nil {
 			out.pid.Store(int64(p))

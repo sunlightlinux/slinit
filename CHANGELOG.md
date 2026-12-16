@@ -564,6 +564,13 @@ verified with `git tag -v`.
   read at the start was taken as zero, and a kill from an earlier run then
   stopped the new one (`oom-policy`).
 
+- **A health check slinit could not run no longer counts as failed.** With
+  no descriptor or memory left in slinit itself, a few such checks stopped
+  a healthy service, whose new start then failed for the same reason. The
+  check is now skipped, with a line in the log. `cron-on-error = stop`
+  likewise no longer ends a job whose command could not be run for that
+  reason.
+
 ## [4.20.0] — 2026-12-13
 
 **`slinit-journalctl` shows the whole current boot.** One change on top
