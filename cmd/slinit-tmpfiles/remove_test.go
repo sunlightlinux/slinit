@@ -12,10 +12,10 @@ import (
 // The passes systemd-tmpfiles runs for each command line, and what each
 // line does in them.
 func TestPassesAndForPass(t *testing.T) {
-	if got := passes(true, true, false); !reflect.DeepEqual(got, []pass{passRemove, passCreate}) {
+	if got := passes(true, true, false, false); !reflect.DeepEqual(got, []pass{passRemove, passCreate}) {
 		t.Fatalf("--create --remove: %v, want removal before creation", got)
 	}
-	if got := passes(false, false, false); !reflect.DeepEqual(got, []pass{passAll}) {
+	if got := passes(false, false, false, false); !reflect.DeepEqual(got, []pass{passAll}) {
 		t.Fatalf("bare: %v", got)
 	}
 	cases := []struct {

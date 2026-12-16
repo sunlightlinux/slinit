@@ -97,6 +97,12 @@ verified with `git tag -v`.
   announced its card,** instead of at the next one-second probe (ten
   seconds later than a minute after start-up). The probes stay.
 
+- `slinit-tmpfiles --purge CONFIG...`: removes what the lines marked with
+  the `$` modifier create (systemd-tmpfiles' purge). It refuses to run
+  without a named configuration file. Before, `$` was accepted and did
+  nothing; lines without it are unaffected, and so is every run without
+  `--purge`.
+
 ### Fixed
 
 - **`slinitctl` says what a refusal means.** A reply a command did not

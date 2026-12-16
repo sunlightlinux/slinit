@@ -61,7 +61,7 @@ func TestForPassClean(t *testing.T) {
 			t.Errorf("%s with an age: cleaned", k)
 		}
 	}
-	if got := passes(true, true, true); len(got) != 3 || got[0] != passRemove || got[1] != passClean || got[2] != passCreate {
+	if got := passes(true, true, true, false); len(got) != 3 || got[0] != passRemove || got[1] != passClean || got[2] != passCreate {
 		t.Errorf("passes: %v", got)
 	}
 }

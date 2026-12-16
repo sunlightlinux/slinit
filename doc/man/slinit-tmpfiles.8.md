@@ -60,7 +60,7 @@ failure of the line without making the exit status 1; **+** makes **f**
 truncate (as **F**), **w** append, and **L** replace an existing file or
 symlink (never a directory); **~** Base64-decodes the argument of **f**,
 **F** and **w**; **!** (boot only) is applied, as this tool runs at boot;
-**=** and **$** are accepted and have no effect; **^** makes the
+**$** marks the line for **\--purge** (unreleased); **=** is accepted and has no effect; **^** makes the
 argument of **f**, **F** and **w** the name of a credential, whose
 content is written: the file of that name in *$CREDENTIALS\_DIRECTORY*,
 which slinit gives a service that loads credentials (since 4.18.0;
@@ -313,6 +313,16 @@ reported and not expanded.
     shorter *AGE* cleans nothing. Runs after **\--remove** and before
     **\--create**. Not taken: **r** and **R** with an *AGE* (systemd
     258), whose paths are left. **-** does not excuse a failure here.
+
+**\--purge** [**\--boot**] *CONFIG*... (unreleased)
+:   Remove what the lines marked **$** create: the path of each **f**,
+    **F**, **d**, **D**, **v**, **q**, **Q**, **p**, **L**, **c**, **b**,
+    **C**, **w** or **e** line with a **$**, a directory with everything
+    in it (mount points inside are not entered). A **$** on any other
+    type is ignored. Other lines' paths below it go too. At least one
+    *CONFIG* must be named: with none the default directories would
+    purge every installed package's files, so it is refused (exit 2).
+    Runs last, after **\--remove**, **\--clean** and **\--create**.
 
 **-h**, **\--help**
 :   Print a usage summary and exit.

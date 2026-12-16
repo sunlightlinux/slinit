@@ -81,6 +81,11 @@ type entry struct {
 	// skip the line when the link's target does not exist.
 	boot, allowFail, plus, cred, ignoreMissing bool
 	credMissing                                bool
+
+	// purge is '$': --purge removes the path. purgePass marks a line in
+	// that pass.
+	purge, purgePass bool
+
 	// keepMode: z/Z/e with no Mode — leave the mode as it is. uid and gid
 	// say the same with -1.
 	keepMode bool
@@ -179,15 +184,22 @@ func main() {
 	create := flag.Bool("create", false, "systemd-tmpfiles form: create and adjust (lines marked ! only with --boot)")
 	boot := flag.Bool("boot", false, "with --create, also apply the lines marked !")
 	remove := flag.Bool("remove", false, "systemd-tmpfiles form: remove (r, R) and empty D directories (lines marked ! only with --boot)")
+	purge := flag.Bool("purge", false, "systemd-tmpfiles form: remove what the lines marked $ create; needs a configuration file named")
 	clean := flag.Bool("clean", false, "systemd-tmpfiles form: remove what is older than a line's Age below its directory")
 	var prefixes, excludes multiFlag
 	flag.Var(&prefixes, "prefix", "only paths under this prefix (repeatable)")
 	flag.Var(&excludes, "exclude-prefix", "skip paths under this prefix (repeatable)")
 	flag.Parse()
 	dryWalk = *dryRun
-	skipBoot := (*create || *remove || *clean) && !*boot
-	if *boot && !*create && !*remove && !*clean {
-		fmt.Fprintln(os.Stderr, "slinit-tmpfiles: --boot goes with --create, --remove or --clean")
+	skipBoot := (*create || *remove || *clean || *purge) && !*boot
+	if *boot && !*create && !*remove && !*clean && !*purge {
+		fmt.Fprintln(os.Stderr, "slinit-tmpfiles: --boot goes with --create, --remove, --clean or --purge")
+		os.Exit(2)
+	}
+	// Refused as systemd does, for safety: with the default directories
+	// the lines of every installed package would be purged.
+	if *purge && flag.NArg() == 0 {
+		fmt.Fprintln(os.Stderr, "slinit-tmpfiles: --purge needs a configuration file named, not the default directories")
 		os.Exit(2)
 	}
 	// Go's flag parsing stops at the first argument that is not an
@@ -274,7 +286,7 @@ func main() {
 	}
 	keep := otherLines(all)
 	dup := duplicateLines(all)
-	for _, p := range passes(*create, *remove, *clean) {
+	for _, p := range passes(*create, *remove, *clean, *purge) {
 		for i, e := range all {
 			e, ok := forPass(e, p)
 			if !ok {
@@ -307,6 +319,10 @@ func main() {
 					for _, m := range expandGlob(pat) {
 						fmt.Printf("would %s %s\n", e.kind, m)
 					}
+					continue
+				}
+				if e.purgePass {
+					fmt.Printf("would purge %s\n", e.path)
 					continue
 				}
 				fmt.Printf("would %s %s\n", e.kind, e.path)
@@ -347,6 +363,7 @@ const (
 	passRemove
 	passClean
 	passCreate
+	passPurge
 )
 
 // passes is the order the phases run in. With --create and --remove
@@ -357,7 +374,7 @@ const (
 //
 // --clean runs with --remove, in systemd's PHASE_REMOVE_AND_CLEAN: after
 // the removals, before any creation.
-func passes(create, remove, clean bool) []pass {
+func passes(create, remove, clean, purge bool) []pass {
 	var ps []pass
 	if remove {
 		ps = append(ps, passRemove)
@@ -367,6 +384,9 @@ func passes(create, remove, clean bool) []pass {
 	}
 	if create {
 		ps = append(ps, passCreate)
+	}
+	if purge {
+		ps = append(ps, passPurge) // last: what a line created is gone
 	}
 	if len(ps) == 0 {
 		return []pass{passAll}
@@ -381,6 +401,13 @@ func passes(create, remove, clean bool) []pass {
 func forPass(e entry, p pass) (entry, bool) {
 	removing := e.kind == "r" || e.kind == "R"
 	switch p {
+	case passPurge:
+		// systemd's needs_purge types: those that create something.
+		if !e.purge || !strings.Contains("fFdDvqQpLcbCwe", e.kind) {
+			return e, false
+		}
+		e.purgePass = true
+		return e, true
 	case passRemove:
 		if e.kind == "D" || e.kind == "R" {
 			e.removePass = true
@@ -612,9 +639,11 @@ func parseLine(line string) (entry, error) {
 			e.cred = true
 		case '?':
 			e.ignoreMissing = true
-		case '=', '$':
-			// '=' replaces a mismatching path type and '$' marks a line
-			// for --purge; neither is implemented, the line is applied.
+		case '$':
+			e.purge = true // --purge removes what the line creates
+		case '=':
+			// '=' replaces a mismatching path type; not implemented, the
+			// line is applied.
 		default:
 			return entry{}, fmt.Errorf("unknown type modifier %q in %q", m, typ)
 		}
@@ -964,6 +993,10 @@ func isSkip(err error) bool {
 }
 
 func applyOne(e entry) error {
+	if e.purgePass {
+		e.keep = nil // everything goes, also what another line names
+		return removeTree(e)
+	}
 	if e.cleanPass {
 		return cleanDir(e)
 	}
