@@ -50,6 +50,7 @@ verified with `git tag -v`.
   System (below 1000), greeter (60578-60705), dynamic (61184-65519),
   nobody, container (524288-1879048191) and foreign (2147352576-2147418111)
   UIDs get no grant either, as their owner changes over time.
+  A thread that has exited by the time its status is read is left out.
   Compatibility: for those processes `slinit-coredumpctl` as a normal
   user no longer lists or reads the core; root still does.
 

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -211,6 +212,16 @@ func readAt(dirfd int, name string, max int64, nofollow bool) ([]byte, error) {
 // writes the core with the credentials of the crashing thread, which may
 // differ from the main thread's. ok is false when the list could not be
 // read whole.
+//
+// A thread that is gone by the time its status is read is left out: one
+// already exiting when the process crashed may finish meanwhile, and that
+// is no reason to keep the core from its user. It is not the crashing
+// thread, which stays in the kernel's do_coredump while the dump lasts,
+// nor another live one, which the kernel parks until it ends
+// (coredump_task_exit). The dump may end early, by SIGKILL or because the
+// core fits the pipe; but the kernel clears CoreDumping before it lets
+// any of them go, so if that is still 1 after the list was read, none
+// went. Otherwise the list is refused.
 func readTasks(dirfd int) (list [][]byte, ok bool) {
 	fd, err := unix.Openat(dirfd, "task", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 	if err != nil {
@@ -222,22 +233,43 @@ func readTasks(dirfd int) (list [][]byte, ok bool) {
 	if err != nil || len(names) == 0 || len(names) > maxThreads {
 		return nil, false
 	}
+	gone := false
 	for _, n := range names {
 		if _, err := strconv.ParseUint(n, 10, 32); err != nil {
 			return nil, false
 		}
 		tfd, err := unix.Openat(fd, n, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
-		if err != nil {
-			return nil, false // a thread that exits mid-read: refuse rather than guess
+		var b []byte
+		if err == nil {
+			b, err = readAt(tfd, "status", maxStatus, true)
+			unix.Close(tfd)
 		}
-		b, err := readAt(tfd, "status", maxStatus, true)
-		unix.Close(tfd)
+		if errors.Is(err, unix.ENOENT) || errors.Is(err, unix.ESRCH) {
+			gone = true
+			continue
+		}
 		if err != nil {
 			return nil, false
 		}
 		list = append(list, b)
 	}
-	return list, true
+	if gone {
+		if st, err := readAt(dirfd, "status", maxStatus, true); err != nil || !coreDumping(st) {
+			return nil, false
+		}
+	}
+	return list, len(list) > 0
+}
+
+// coreDumping reports a status file that says the process is being
+// dumped (since Linux 4.15).
+func coreDumping(status []byte) bool {
+	for _, line := range strings.Split(string(status), "\n") {
+		if v, ok := strings.CutPrefix(line, "CoreDumping:"); ok {
+			return strings.TrimSpace(v) == "1"
+		}
+	}
+	return false
 }
 
 func readLinkAt(dirfd int, name string) string {

@@ -4,10 +4,11 @@ import (
 	"encoding/binary"
 	"os"
 	"path/filepath"
-
-	"golang.org/x/sys/unix"
+	"strconv"
 	"strings"
 	"testing"
+
+	"golang.org/x/sys/unix"
 )
 
 // auxv64 builds a 64-bit auxiliary vector from type/value pairs.
@@ -158,15 +159,22 @@ func TestUIDForSystemRanges(t *testing.T) {
 	}
 }
 
-// readTasks refuses what it cannot vouch for: no threads, a name that is
-// not a thread id, a thread with no status.
+// readTasks refuses what it cannot vouch for: no threads, too many, a
+// name that is not a thread id, a status it may not read. A thread that
+// is gone is left out, but only while the dump lasts.
 func TestReadTasks(t *testing.T) {
-	mk := func(names ...string) int {
+	// A name with a "-" has no status file, as a thread gone since the
+	// directory was listed.
+	mk := func(state string, names ...string) int {
 		d := t.TempDir()
 		os.MkdirAll(filepath.Join(d, "task"), 0o755)
+		os.WriteFile(filepath.Join(d, "status"), []byte(state+plainStatus), 0o444)
 		for _, n := range names {
+			n, gone := strings.CutPrefix(n, "-")
 			os.MkdirAll(filepath.Join(d, "task", n), 0o755)
-			os.WriteFile(filepath.Join(d, "task", n, "status"), []byte(plainStatus), 0o444)
+			if !gone {
+				os.WriteFile(filepath.Join(d, "task", n, "status"), []byte(plainStatus), 0o444)
+			}
 		}
 		fd, err := unix.Open(d, unix.O_RDONLY|unix.O_DIRECTORY, 0)
 		if err != nil {
@@ -175,13 +183,71 @@ func TestReadTasks(t *testing.T) {
 		t.Cleanup(func() { unix.Close(fd) })
 		return fd
 	}
-	if l, ok := readTasks(mk("10", "11")); !ok || len(l) != 2 {
-		t.Errorf("two threads: %d, %v", len(l), ok)
+	const dumping, over = "CoreDumping:\t1\n", "CoreDumping:\t0\n"
+	for _, tc := range []struct {
+		name  string
+		state string
+		tasks []string
+		n     int
+		ok    bool
+	}{
+		{"two threads", dumping, []string{"10", "11"}, 2, true},
+		{"the dump over, no thread gone", over, []string{"10", "11"}, 2, true},
+		{"no threads", dumping, nil, 0, false},
+		{"not a thread id", dumping, []string{"10", "x"}, 0, false},
+		{"one gone", dumping, []string{"10", "-11", "12"}, 2, true},
+		{"all gone", dumping, []string{"-10", "-11"}, 0, false},
+		{"one gone, the dump over", over, []string{"10", "-11"}, 0, false},
+		{"one gone, dump state unknown", "", []string{"10", "-11"}, 0, false},
+	} {
+		if l, ok := readTasks(mk(tc.state, tc.tasks...)); ok != tc.ok || len(l) != tc.n {
+			t.Errorf("%s: %d, %v, want %d, %v", tc.name, len(l), ok, tc.n, tc.ok)
+		}
 	}
-	if _, ok := readTasks(mk()); ok {
-		t.Error("no threads was accepted")
+	many := func(n int) []string {
+		var names []string
+		for i := range n {
+			names = append(names, strconv.Itoa(i+1))
+		}
+		return names
 	}
-	if _, ok := readTasks(mk("10", "x")); ok {
-		t.Error("a non-numeric thread name was accepted")
+	if l, ok := readTasks(mk(dumping, many(maxThreads)...)); !ok || len(l) != maxThreads {
+		t.Errorf("%d threads: %d, %v", maxThreads, len(l), ok)
+	}
+	if _, ok := readTasks(mk(dumping, many(maxThreads+1)...)); ok {
+		t.Error("more threads than are read were accepted")
+	}
+}
+
+// readProc compares the user namespaces and reads the threads.
+func TestReadProcNamespaceAndTasks(t *testing.T) {
+	root := t.TempDir()
+	old := procRoot
+	procRoot = root
+	t.Cleanup(func() { procRoot = old })
+	pid := filepath.Join(root, "42")
+	for _, d := range []string{"self/ns", "42/ns", "42/task/42", "42/task/43"} {
+		os.MkdirAll(filepath.Join(root, d), 0o755)
+	}
+	os.WriteFile(filepath.Join(pid, "status"), []byte(plainStatus), 0o444)
+	for _, n := range []string{"42", "43"} {
+		os.WriteFile(filepath.Join(pid, "task", n, "status"), []byte("Name:\tt"+n+"\n"+plainStatus), 0o444)
+	}
+	os.Symlink("user:[1]", filepath.Join(root, "self/ns/user"))
+	for link, want := range map[string]bool{"user:[1]": true, "user:[2]": false, "": false} {
+		os.Remove(filepath.Join(pid, "ns/user"))
+		if link != "" {
+			os.Symlink(link, filepath.Join(pid, "ns/user"))
+		}
+		p, _, err := readProc(crashArgs{PID: 42, PidFD: -1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p.SameUserNS != want {
+			t.Errorf("namespace %q: same %v, want %v", link, p.SameUserNS, want)
+		}
+		if !p.TasksOK || len(p.TaskStatus) != 2 {
+			t.Errorf("threads: %d, %v", len(p.TaskStatus), p.TasksOK)
+		}
 	}
 }

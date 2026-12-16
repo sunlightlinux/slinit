@@ -206,8 +206,25 @@ privileges at exec (setuid, setgid or file capabilities: *AT_SECURE* in
 its auxiliary vector), when any of its real, effective, saved or
 filesystem user or group IDs differ from the reported ones, when the
 metadata cannot be tied to the crashing process (no working **%F** and
-*kernel.core_pipe_limit* 0), or when any of that cannot be read. The
-core of such a process can hold another user's secrets, and so can its
+*kernel.core_pipe_limit* 0), or when any of that cannot be read.
+
+Since 4.21.0 there is also no access when:
+
+* any thread, not only the main one, has other IDs or holds a permitted
+  or effective capability: the kernel writes the core with the
+  credentials of the thread that crashed. A thread that has exited by
+  the time it is looked at does not count;
+* the user and group IDs the process was started with (*AT_UID*,
+  *AT_EUID*, *AT_GID* and *AT_EGID* in its auxiliary vector) are not the
+  ones it crashed with, as when a service started as root and dropped to
+  the user;
+* the process is in another user namespace than the helper, or has more
+  than 4096 threads;
+* the user ID is one whose owner changes over time: system (below 1000),
+  greeter (60578-60705), dynamic (61184-65519), nobody (65534),
+  container (524288-1879048191) or foreign (2147352576-2147418111).
+
+The core of such a process can hold another user's secrets, and so can its
 record, which gets the same access.
 
 # DIFFERENCES FROM SYSTEMD-COREDUMP
