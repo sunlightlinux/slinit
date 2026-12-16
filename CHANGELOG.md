@@ -118,6 +118,12 @@ verified with `git tag -v`.
   Compatibility: such a line now fails, and the exit status is 1; lines
   that only create are unaffected.
 
+- **A backslash in `import-credential` no longer escapes** in a name or a
+  glob with one trailing `*`. `foo\*` took the credential named `foo*`
+  and now takes every one starting with `foo\`; `net\-x` took `net-x`
+  and now takes `net\-x`. Write `net-x`. A pattern with `?`, `[`
+  or a `*` elsewhere still takes it as an escape.
+
 ### Added
 
 - **slinit-logind: a device unplugged while a session holds it.** As
