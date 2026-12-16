@@ -3646,7 +3646,7 @@ func importCredentials(explicit []process.CredentialSource, globs []string) []pr
 	for _, pat := range globs {
 		pat, rename, renamed := strings.Cut(pat, ":")
 		for _, dir := range dirs {
-			matches, err := filepath.Glob(filepath.Join(dir, pat))
+			matches, err := credentialMatches(dir, pat)
 			if err != nil {
 				break // the pattern is bad in every directory
 			}
@@ -3673,6 +3673,33 @@ func importCredentials(explicit []process.CredentialSource, globs []string) []pr
 		}
 	}
 	return creds
+}
+
+// credentialMatches lists the files of dir that pat names. A pattern as
+// systemd's ImportCredential= takes it, a name or one with a single * at
+// its end, is matched character by character: a backslash is part of the
+// name there (GLOB_NOESCAPE), and a path.Match escape here, so
+// a\b.* imported nothing. Any other pattern is a glob as before.
+func credentialMatches(dir, pat string) ([]string, error) {
+	if !exCredGlobValid(pat) {
+		return filepath.Glob(filepath.Join(dir, pat))
+	}
+	prefix, wild := strings.CutSuffix(pat, "*")
+	if !wild {
+		p := filepath.Join(dir, pat)
+		if _, err := os.Lstat(p); err != nil {
+			return nil, nil
+		}
+		return []string{p}, nil
+	}
+	entries, _ := os.ReadDir(dir)
+	var out []string
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), prefix) {
+			out = append(out, filepath.Join(dir, e.Name()))
+		}
+	}
+	return out, nil
 }
 
 // cgroupFilterProblem says why the device or IP filter of desc cannot

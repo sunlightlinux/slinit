@@ -257,6 +257,13 @@ verified with `git tag -v`.
   does a single-quoted word in the Age column that is not an Age, as in
   `f /etc/motd 0644 root root 'hello world'`, where the Age was left out.
 
+- **`import-credential` takes a backslash as part of the name.** A
+  credential such as `net\x2d.one` was matched by no pattern naming it,
+  since the backslash read as an escape, and the systemd loader left the
+  `ImportCredential=` line out. In a name, or a glob with one trailing
+  `*`, every character before the `*` is literal now, as in systemd. A
+  pattern with `?` or `[` is the glob it was.
+
 ## [4.20.0] — 2026-12-13
 
 **`slinit-journalctl` shows the whole current boot.** One change on top

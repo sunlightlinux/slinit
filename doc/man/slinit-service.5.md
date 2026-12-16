@@ -5298,7 +5298,9 @@ mounted at `/run/credentials/<name>/`).
     replaces the store list with one directory. Silent on empty match
     sets per systemd's best-effort semantics. The glob is expanded
     when the service is loaded; reload it to pick up new credstore
-    files. Before 3.7.0 only */etc/credstore* was searched.
+    files. Before 3.7.0 only */etc/credstore* was searched. In a name, or
+    a glob with one trailing *\**, a backslash is part of the name, as in
+    systemd (since 4.21.0); in any other glob it escapes what follows.
 
     A *:NEWNAME* after the pattern (since 4.15.0) renames what it
     imports, as systemd's **ImportCredential=**GLOB:NEWNAME does:

@@ -1316,9 +1316,6 @@ func mapImportCredential(cfg *SystemdConfig, key, val string) []SystemdWarning {
 	if !exCredGlobValid(glob) {
 		return append(warns, exIgnored(key, val, fmt.Errorf("%q is not a valid credential name or glob", glob)))
 	}
-	if strings.Contains(glob, `\`) {
-		return append(warns, exIgnored(key, val, fmt.Errorf("%q holds a backslash, which slinit's glob reads as an escape", glob)))
-	}
 	if rest != "" {
 		// Not specifier-expanded, as in systemd (load-fragment.c).
 		if !exCredNameValid(rest) {

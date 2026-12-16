@@ -137,6 +137,49 @@ func TestImportCredentialsRename(t *testing.T) {
 	}
 }
 
+// A backslash is part of a credential's name, as in systemd's
+// ImportCredential=; filepath.Glob took it for an escape and matched
+// nothing. A pattern only slinit has (a ? or a [ ]) stays a glob.
+func TestImportCredentialsBackslash(t *testing.T) {
+	etc := filepath.Join(t.TempDir(), "etc")
+	saved := process.CredentialStores
+	process.CredentialStores = []string{etc}
+	t.Cleanup(func() { process.CredentialStores = saved })
+	t.Setenv("SYSTEM_CREDSTORE", "")
+	t.Setenv("CREDENTIALS_DIRECTORY", "")
+	writeCred(t, etc, `net\x2d.one`)
+	writeCred(t, etc, "plain1")
+	for pat, want := range map[string]string{
+		`net\x2d.*`:     `net\x2d.one`,
+		`net\x2d.one`:   `net\x2d.one`,
+		`net\x2d.*:n.`:  "n.one",
+		`net\x2d.one:n`: "n",
+		"plain?":        "plain1",
+		"plai[n]1":      "plain1",
+		"plain":         "",
+	} {
+		got := importCredentials(nil, []string{pat})
+		switch {
+		case want == "" && len(got) != 0:
+			t.Errorf("%s imported %+v", pat, got)
+		case want != "" && (len(got) != 1 || got[0].Name != want):
+			t.Errorf("%s: %+v, want %s", pat, got, want)
+		}
+	}
+	// And the converter passes one on (systemd's ":" words read \\ as \).
+	unit := filepath.Join(t.TempDir(), "svc.service")
+	writeFile(t, unit, "[Service]\nExecStart=/bin/true\nImportCredential=net\\\\x2d.*\n")
+	cfg, warns, err := ConvertSystemdUnit(unit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var b strings.Builder
+	EmitSlinitFile(&b, cfg)
+	if !strings.Contains(b.String(), `net\x2d.*`) {
+		t.Errorf("not carried over: %v\n%s", warns, b.String())
+	}
+}
+
 func TestImportCredentialParse(t *testing.T) {
 	hdr := "type = process\ncommand = /bin/true\n"
 	// A value with a colon that is no rename loaded before, as a pattern
