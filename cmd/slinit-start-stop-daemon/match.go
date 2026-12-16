@@ -264,7 +264,10 @@ func isInterpreter(path string) bool {
 // (dpkg 1.19.3) on the open file. pidfileOnly says nothing else will
 // cross-check the process the file names.
 func readTrustedPIDFile(path string, pidfileOnly bool) (int, error) {
-	f, err := os.Open(path)
+	// O_NONBLOCK and the type check: the daemon may own the directory,
+	// and a FIFO it left at the path blocked --stop, and the shutdown
+	// waiting for it, until something opened the other end.
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return 0, err
 	}
@@ -272,6 +275,9 @@ func readTrustedPIDFile(path string, pidfileOnly bool) (int, error) {
 	var st syscall.Stat_t
 	if err := syscall.Fstat(int(f.Fd()), &st); err != nil {
 		return 0, err
+	}
+	if st.Mode&syscall.S_IFMT != syscall.S_IFREG {
+		return 0, fmt.Errorf("pidfile %s is not a regular file", path)
 	}
 	if why := process.PIDFileInsecure(&st, os.Getuid(), os.Getgid(), pidfileOnly); why != "" {
 		return 0, fmt.Errorf("%s pidfile %s is insecure", why, path)

@@ -270,6 +270,10 @@ verified with `git tag -v`.
   `*`, every character before the `*` is literal now, as in systemd. A
   pattern with `?` or `[` is the glob it was.
 
+- **`slinit-start-stop-daemon --stop` does not block on a FIFO** at the
+  `--pidfile` path, which the owner of the directory, often the daemon's
+  user, can leave there. Anything but a regular file is refused.
+
 ## [4.20.0] — 2026-12-13
 
 **`slinit-journalctl` shows the whole current boot.** One change on top

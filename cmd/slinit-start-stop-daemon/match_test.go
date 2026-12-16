@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -374,5 +375,31 @@ func TestExecSymlinkAppletNotMatchedByInode(t *testing.T) {
 	}
 	if processMatches(pid, MatchCriteria{Exec: applet, UID: -1}) {
 		t.Errorf("--exec %s (a symlink to the running binary) matched pid %d", applet, pid)
+	}
+}
+
+// A FIFO at the pidfile's path, which the owner of the directory can
+// leave there, is refused; opening it used to block --stop.
+func TestPidFileFIFODoesNotBlock(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "svc.pid")
+	if err := syscall.Mkfifo(path, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := FindMatchingPIDs(MatchCriteria{PidFile: path, UID: -1})
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err == nil || !strings.Contains(err.Error(), "not a regular file") {
+			t.Errorf("err %v, want not a regular file", err)
+		}
+	case <-time.After(5 * time.Second):
+		if f, err := os.OpenFile(path, os.O_RDWR, 0); err == nil {
+			f.Close()
+		}
+		<-done
+		t.Fatal("blocked on a FIFO")
 	}
 }
