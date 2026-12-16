@@ -447,3 +447,24 @@ func TestNodeKeepAndAttrsSkipSpecials(t *testing.T) {
 		t.Errorf("H over a tree with a socket and a FIFO: %v", err)
 	}
 }
+
+// Without CAP_CHOWN a copy cannot keep a foreign owner: the chown would
+// fail and stop the copy half-way, so the copy is the invoking user's,
+// unless the line names the owner.
+func TestCopyOwnerWithoutChown(t *testing.T) {
+	old := canChown
+	t.Cleanup(func() { canChown = old })
+	foreign := &unix.Stat_t{Uid: 12345, Gid: 54321}
+
+	canChown = func() bool { return true }
+	if u, g := copyOwner(foreign, entry{uid: -1, gid: -1}); u != 12345 || g != 54321 {
+		t.Errorf("with CAP_CHOWN: %d:%d, want the source's", u, g)
+	}
+	canChown = func() bool { return false }
+	if u, g := copyOwner(foreign, entry{uid: -1, gid: -1}); u != os.Geteuid() || g != os.Getegid() {
+		t.Errorf("without CAP_CHOWN: %d:%d, want the invoking user's", u, g)
+	}
+	if u, g := copyOwner(foreign, entry{uid: 7, gid: -1}); u != 7 || g != os.Getegid() {
+		t.Errorf("explicit user: %d:%d, want 7 and the invoking group", u, g)
+	}
+}

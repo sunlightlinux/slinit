@@ -320,17 +320,40 @@ func copyPerm(sst *unix.Stat_t, uid, gid int) uint32 {
 	return perm
 }
 
-// copyAt copies sname in sdirfd (lstat'ed as sst) to name in dirfd.
-// merging says name is an existing directory to copy into, which keeps
-// its own owner and mode.
-func copyAt(sdirfd int, sname string, sst *unix.Stat_t, dirfd int, name, path string, e entry, merging bool) error {
-	uid, gid := int(sst.Uid), int(sst.Gid)
+// canChown says whether this process may give files to other owners
+// (CAP_CHOWN effective); a variable so tests can run as any user.
+var canChown = func() bool {
+	hdr := unix.CapUserHeader{Version: unix.LINUX_CAPABILITY_VERSION_3}
+	var data [2]unix.CapUserData
+	if err := unix.Capget(&hdr, &data[0]); err != nil {
+		return os.Geteuid() == 0
+	}
+	return data[0].Effective&(1<<unix.CAP_CHOWN) != 0
+}
+
+// copyOwner is the owner a copy of st gets: the line's User and Group,
+// else the source's. Without CAP_CHOWN the source's owner cannot be kept
+// (the chown would fail and the copy stop half-way), so the copy is the
+// invoking user's, as systemd-tmpfiles does since v261.
+func copyOwner(st *unix.Stat_t, e entry) (uid, gid int) {
+	uid, gid = int(st.Uid), int(st.Gid)
+	if !canChown() {
+		uid, gid = os.Geteuid(), os.Getegid()
+	}
 	if e.uid >= 0 {
 		uid = e.uid
 	}
 	if e.gid >= 0 {
 		gid = e.gid
 	}
+	return uid, gid
+}
+
+// copyAt copies sname in sdirfd (lstat'ed as sst) to name in dirfd.
+// merging says name is an existing directory to copy into, which keeps
+// its own owner and mode.
+func copyAt(sdirfd int, sname string, sst *unix.Stat_t, dirfd int, name, path string, e entry, merging bool) error {
+	uid, gid := copyOwner(sst, e)
 	perm := copyPerm(sst, uid, gid)
 	switch sst.Mode & unix.S_IFMT {
 	case unix.S_IFREG:
@@ -350,13 +373,7 @@ func copyAt(sdirfd int, sname string, sst *unix.Stat_t, dirfd int, name, path st
 		if fst.Dev != sst.Dev || fst.Ino != sst.Ino {
 			return fmt.Errorf("%s changed while being copied", path)
 		}
-		uid, gid = int(fst.Uid), int(fst.Gid)
-		if e.uid >= 0 {
-			uid = e.uid
-		}
-		if e.gid >= 0 {
-			gid = e.gid
-		}
+		uid, gid = copyOwner(fst, e)
 		perm = copyPerm(fst, uid, gid)
 		fd, err := unix.Openat(dirfd, name, unix.O_CREAT|unix.O_EXCL|unix.O_WRONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o600)
 		if err == unix.EEXIST {

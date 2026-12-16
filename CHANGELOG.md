@@ -181,6 +181,11 @@ verified with `git tag -v`.
   kept the session taken,** and every compositor after it was refused
   `DeviceIsTaken` until the session ended.
 
+- `slinit-tmpfiles` `C` copies of foreign-owned files work without
+  CAP_CHOWN (for example `--user`): the copy is owned by the invoking
+  user unless the line names a user or group, instead of failing at the
+  chown with a half-written file. As root with CAP_CHOWN nothing changes.
+
 ## [4.20.0] — 2026-12-13
 
 **`slinit-journalctl` shows the whole current boot.** One change on top
