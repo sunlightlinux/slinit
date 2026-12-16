@@ -459,16 +459,22 @@ func corePath(r *coredump.Record) string {
 	return filepath.Join(storageDir, filepath.Base(r.Filename))
 }
 
-// coreState is the COREFILE column.
+// coreState is the COREFILE column. What openRegular refuses is not shown
+// as present: a link, where one was put in place of the core, is "symlink"
+// wherever it leads, and anything else but a regular file an "error".
 func coreState(r *coredump.Record) string {
 	p := corePath(r)
 	if p == "" {
 		return "none"
 	}
-	if _, err := os.Lstat(p); err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return "missing"
-		}
+	switch fi, err := os.Lstat(p); {
+	case errors.Is(err, fs.ErrNotExist):
+		return "missing"
+	case err != nil:
+		return "error"
+	case fi.Mode()&fs.ModeSymlink != 0:
+		return "symlink"
+	case !fi.Mode().IsRegular():
 		return "error"
 	}
 	if unix.Access(p, unix.R_OK) != nil {

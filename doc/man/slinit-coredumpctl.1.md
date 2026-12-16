@@ -39,7 +39,10 @@ that way; a *MATCH* is compared with the unescaped path.
     and *EXE*. The default command. *COREFILE* is *present*,
     *truncated* (stored, but cut at the size limit), *missing* (stored,
     then removed), *inaccessible* (stored, but not readable by the
-    caller), *none* (never stored) or *error*.
+    caller), *symlink* (since 4.21.0: a symbolic link is in its place,
+    which **dump** and **debug** do not follow), *none* (never
+    stored) or *error* (also, since 4.21.0, anything else but a regular
+    file).
 
 **info** [*MATCH*...]
 :   A readable summary of each crash: process, user, group, signal,

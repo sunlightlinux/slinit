@@ -298,6 +298,10 @@ verified with `git tag -v`.
   other lines still apply, as before, so an `x` line with a typo no
   longer lets a `D` or an Age above it remove what it was to keep.
 
+- `slinit-coredumpctl list` and `info` show a core that has a symlink in
+  its place as `symlink`, and one that is no regular file as `error`.
+  They said `present`, but `dump` and `debug` refuse to open it.
+
 ## [4.20.0] — 2026-12-13
 
 **`slinit-journalctl` shows the whole current boot.** One change on top

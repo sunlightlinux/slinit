@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -276,6 +277,43 @@ func TestPermissionDenied(t *testing.T) {
 	code, _, errs = runCtl("dump", "cat")
 	if code != 1 || !strings.Contains(errs, "permission denied") {
 		t.Fatalf("dump: %d %q", code, errs)
+	}
+}
+
+// The list does not call present what dump refuses to open.
+func TestListShowsWhatIsNotARegularCore(t *testing.T) {
+	f := newFixture(t)
+	for i, tc := range []struct {
+		put  func(p string) error
+		want string
+	}{
+		{func(p string) error { return os.Rename(p, p+".real") }, "missing"},
+		{func(p string) error {
+			os.Rename(p, p+".real")
+			return os.Symlink(p+".real", p)
+		}, "symlink"},
+		{func(p string) error {
+			os.Remove(p)
+			return os.Symlink(p+".gone", p)
+		}, "symlink"},
+		{func(p string) error {
+			os.Remove(p)
+			return os.Mkdir(p, 0o755)
+		}, "error"},
+		{func(string) error { return nil }, "present"},
+	} {
+		pid := 100 + i
+		r := f.add(t, i, pid, "cat", "/usr/bin/cat", []byte("core"))
+		if err := tc.put(filepath.Join(f.dir, filepath.Base(r.Filename))); err != nil {
+			t.Fatal(err)
+		}
+		if got := coreState(r); got != tc.want {
+			t.Errorf("state %q, want %q", got, tc.want)
+		}
+		code, _, errs := runCtl("dump", strconv.Itoa(pid))
+		if (code == 0) != (tc.want == "present") {
+			t.Errorf("%s: dump exits %d: %s", tc.want, code, errs)
+		}
 	}
 }
 
