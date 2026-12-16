@@ -468,3 +468,20 @@ func TestCopyOwnerWithoutChown(t *testing.T) {
 		t.Errorf("explicit user: %d:%d, want 7 and the invoking group", u, g)
 	}
 }
+
+// tmpfiles.d(5): the fields before the Argument may be quoted with '
+// or "; in the Argument a ' is an ordinary character.
+func TestSplitFieldsSingleQuotes(t *testing.T) {
+	for line, want := range map[string]string{
+		`d '/tmp/a b' 0755 - -`:           "d|/tmp/a b|0755|-|-",
+		`d "/tmp/a b" 0755 - -`:           "d|/tmp/a b|0755|-|-",
+		`d '/tmp/"x"' 0755`:               `d|/tmp/"x"|0755`,
+		`w /x - - - - it's`:               "w|/x|-|-|-|-|it's",
+		`w /x - - - - 'a' b`:              "w|/x|-|-|-|-|'a'|b",
+		`f '/a b' - - - - say "hi there"`: "f|/a b|-|-|-|-|say|hi there",
+	} {
+		if got := strings.Join(splitFields(line), "|"); got != want {
+			t.Errorf("%s: %q, want %q", line, got, want)
+		}
+	}
+}

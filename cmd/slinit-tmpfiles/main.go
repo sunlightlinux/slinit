@@ -889,18 +889,26 @@ func cunescape(s string) (string, error) {
 	return b.String(), nil
 }
 
-// splitFields is a whitespace splitter that respects double-quoted
-// spans so the Argument column can contain spaces (common in `w`
-// entries with a value).
+// splitFields is a whitespace splitter that respects quoted spans, so
+// the Argument column can contain spaces (common in `w` entries with a
+// value). Type to Age, the first six fields, may be quoted with ' as
+// well as ", as tmpfiles.d(5) has it ("d '/tmp/a b' 0755 - -"); the
+// quote that opened a span is the only one that closes it. From the
+// Argument on a ' stays an ordinary character, as it always did: a
+// line like "w /x - - - - it's" writes it's.
 func splitFields(line string) []string {
 	var out []string
 	var buf strings.Builder
-	inQuote := false
+	var quote rune // the open quote, 0 for none
 	for _, r := range line {
 		switch {
-		case r == '"':
-			inQuote = !inQuote
-		case (r == ' ' || r == '\t') && !inQuote:
+		case quote != 0 && r == quote:
+			quote = 0
+		case quote == 0 && r == '"':
+			quote = r
+		case quote == 0 && r == '\'' && len(out) < 6:
+			quote = r
+		case (r == ' ' || r == '\t') && quote == 0:
 			if buf.Len() > 0 {
 				out = append(out, buf.String())
 				buf.Reset()

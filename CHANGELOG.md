@@ -192,6 +192,12 @@ verified with `git tag -v`.
   user unless the line names a user or group, instead of failing at the
   chown with a half-written file. As root with CAP_CHOWN nothing changes.
 
+- `slinit-tmpfiles` takes single quotes (`'/tmp/a b'`) around the fields
+  from Type to Age, as tmpfiles.d(5) allows; before only double quotes
+  were understood and the quotes stayed in the path. In the Argument a
+  `'` is still an ordinary character. A path that held a literal `'` as
+  its first character now loses it; none is known.
+
 ## [4.20.0] — 2026-12-13
 
 **`slinit-journalctl` shows the whole current boot.** One change on top
