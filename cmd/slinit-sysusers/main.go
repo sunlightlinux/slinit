@@ -246,6 +246,13 @@ func runNamed(confs map[string]string, dryRun bool, stdout, stderr io.Writer) in
 		}
 	}
 	p.addImplicit()
+	idPool = idPool[:0]
+	for _, r := range p.ranges {
+		if rg, err := parseRange(r.arg); err == nil {
+			idPool = append(idPool, rg)
+		}
+	}
+	sort.Slice(idPool, func(i, j int) bool { return idPool[i].hi > idPool[j].hi })
 
 	for _, e := range p.ordered() {
 		if dryRun {
@@ -429,6 +436,40 @@ func parseLine(line string) (entry, error) {
 	}
 	if len(fields) < 2 {
 		return entry{}, fmt.Errorf("need at least Type and Name, got %q", line)
+	}
+	// Words after the sixth: the line is wrong (a GECOS with spaces
+	// that was not quoted shifts every column after it), and
+	// systemd-sysusers refuses it as "Trailing garbage".
+	if len(fields) > 6 {
+		return entry{}, fmt.Errorf("trailing garbage after the shell column: %q", strings.Join(fields[6:], " "))
+	}
+	for i := 1; i < len(fields); i++ {
+		// Name, ID, GECOS, home and shell, as systemd expands them.
+		if i == 1 && fields[1] == "-" {
+			continue
+		}
+		v, err := expandSpecifiers(fields[i])
+		if err != nil {
+			return entry{}, fmt.Errorf("failed to replace specifiers in '%s': %w", fields[i], err)
+		}
+		fields[i] = v
+	}
+	if strings.HasPrefix(fields[0], "r") {
+		if fields[0] != "r" {
+			return entry{}, fmt.Errorf("flag '!' not permitted on lines of type 'r'")
+		}
+		if fields[1] != "-" {
+			return entry{}, fmt.Errorf("lines of type 'r' don't take a name field")
+		}
+		if len(fields) < 3 || fields[2] == "-" {
+			return entry{}, fmt.Errorf("lines of type 'r' require an ID range in the third field")
+		}
+		if len(fields) > 3 {
+			return entry{}, fmt.Errorf("lines of type 'r' don't take a GECOS, home directory or login shell field")
+		}
+		if _, err := parseRange(fields[2]); err != nil {
+			return entry{}, fmt.Errorf("invalid UID range %s", fields[2])
+		}
 	}
 	e := entry{kind: fields[0], name: fields[1]}
 	if e.name != "-" || e.kind != "r" {
@@ -635,11 +676,7 @@ func apply(e entry, warn io.Writer) error {
 	case "m":
 		return applyMembership(e)
 	case "r":
-		// UID/GID range reservation is informational — real allocators
-		// (useradd -F, systemd-userdb) honour the range, but shadow-utils
-		// pick from FIRST/LAST_SYSTEM_UID in /etc/login.defs which the
-		// operator sets separately. No-op here.
-		return nil
+		return nil // the ranges are read once, into idPool, before anything is applied
 	default:
 		return fmt.Errorf("unsupported type %q", e.kind)
 	}
@@ -658,6 +695,25 @@ func applyUser(e entry, warn io.Writer) error {
 	}
 	if _, err := lookPath("useradd"); err != nil {
 		return fmt.Errorf("useradd(8) not in PATH — shadow-utils required")
+	}
+	if e.idOrGid == "" && len(idPool) > 0 {
+		// r lines name the pool automatic IDs come from. A user whose
+		// group does not exist yet gets a group of the same number, as
+		// systemd-sysusers makes them, so the number must be free as both.
+		both := e.gid == "" && !groupExists(e.name)
+		id, err := allocID("u", both)
+		if err != nil {
+			return err
+		}
+		e.idOrGid = id
+		if both {
+			if _, err := lookPath("groupadd"); err != nil {
+				return fmt.Errorf("groupadd(8) not in PATH — shadow-utils required")
+			}
+			if err := runCmd("groupadd", "--system", "--gid", id, e.name); err != nil {
+				return err
+			}
+		}
 	}
 	return runCmd("useradd", userAddArgs(e, groupExists)...)
 }
@@ -732,6 +788,13 @@ func applyGroup(e entry, warn io.Writer) error {
 	}
 	if _, err := lookPath("groupadd"); err != nil {
 		return fmt.Errorf("groupadd(8) not in PATH — shadow-utils required")
+	}
+	if e.idOrGid == "" && len(idPool) > 0 {
+		id, err := allocID("g", false)
+		if err != nil {
+			return err
+		}
+		e.idOrGid = id
 	}
 	args := []string{"--system"}
 	if e.idOrGid != "" {
@@ -890,4 +953,77 @@ var nssGroupName = func(gid string) string {
 	}
 	name, _, _ := strings.Cut(string(out), ":")
 	return name
+}
+
+// idRange is an inclusive range of IDs from an r line.
+type idRange struct{ lo, hi uint32 }
+
+// idPool is the pool of the r lines, empty when there are none: the IDs
+// are then left to useradd and groupadd, which take them from
+// SYS_UID_MIN..SYS_UID_MAX of login.defs.
+var idPool []idRange
+
+// parseRange reads "N" or "FROM-TO", decimal. 0, 65535 and 4294967295
+// are not IDs a range may hold at its ends: they mean root and "none".
+func parseRange(s string) (idRange, error) {
+	from, to, two := strings.Cut(s, "-")
+	lo, err := strconv.ParseUint(from, 10, 32)
+	if err != nil {
+		return idRange{}, err
+	}
+	hi := lo
+	if two {
+		if hi, err = strconv.ParseUint(to, 10, 32); err != nil {
+			return idRange{}, err
+		}
+	}
+	if lo > hi || hi == 0xFFFFFFFF || hi == 0xFFFF && lo == hi {
+		return idRange{}, fmt.Errorf("bad range %q", s)
+	}
+	return idRange{uint32(lo), uint32(hi)}, nil
+}
+
+// maxProbes bounds the accounts looked up through NSS for one ID.
+const maxProbes = 1024
+
+// allocID picks the highest free ID of the pool, as systemd-sysusers
+// searches downwards. kind is "u" or "g"; with both the ID must be free
+// as a UID and as a GID. Used IDs come from the files, a candidate is
+// then asked of NSS too.
+func allocID(kind string, both bool) (string, error) {
+	used := map[uint32]bool{}
+	collect := func(file string) {
+		b, _ := os.ReadFile(file)
+		for _, l := range strings.Split(string(b), "\n") {
+			if f := strings.Split(l, ":"); len(f) > 2 {
+				if n, err := strconv.ParseUint(f[2], 10, 32); err == nil {
+					used[uint32(n)] = true
+				}
+			}
+		}
+	}
+	if kind == "u" || both {
+		collect(passwdFile)
+	}
+	if kind == "g" || both {
+		collect(groupFile)
+	}
+	probes := 0
+	for _, r := range idPool {
+		for id := uint64(r.hi); id >= uint64(r.lo) && id > 0; id-- {
+			n := strconv.FormatUint(id, 10)
+			if id == 0xFFFF || used[uint32(id)] || claimedIDs["u"+n] && (kind == "u" || both) || claimedIDs["g"+n] && (kind == "g" || both) {
+				continue
+			}
+			if probes++; probes > maxProbes {
+				return "", fmt.Errorf("no free ID found in the r ranges after %d lookups", maxProbes)
+			}
+			if kind == "u" && nssLookup("passwd", n) || (kind == "g" || both) && nssLookup("group", n) {
+				continue
+			}
+			claimedIDs["u"+n], claimedIDs["g"+n] = kind == "u" || both, kind == "g" || both
+			return n, nil
+		}
+	}
+	return "", fmt.Errorf("no free ID in the r ranges")
 }

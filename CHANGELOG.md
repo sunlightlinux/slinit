@@ -80,6 +80,15 @@ verified with `git tag -v`.
   either key back to its default; an empty size was reported and
   ignored, and so was an empty count.
 
+- `slinit-sysusers`: `r` lines now define the pool automatic UIDs and
+  GIDs are taken from (before they were ignored), and a bad `r` line
+  fails. A line with a word after the shell column now fails as
+  systemd-sysusers' "Trailing garbage" (before the word was dropped,
+  which hid an unquoted GECOS shifting the columns). `%` specifiers in
+  the name, ID, GECOS, home and shell are expanded. Compatibility: a
+  file whose GECOS holds a literal `%` must write `%%`; a file with a
+  seventh word must drop it.
+
 ### Added
 
 - **slinit-logind: a device unplugged while a session holds it.** As
