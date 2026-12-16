@@ -36,6 +36,8 @@ import (
 // namespace's id map, shown as the overflow uid: the host's root, who
 // owns /, /var and /proc in a container (hostOwned), where every
 // directory from "/" down is such an owner's or root's (hostChain).
+// Not in a namespace slinit made for the service alone (ownUserNS):
+// there an owner outside the map can be any user of slinit's own.
 //
 // What comes back is the path without links. Every mount is then made
 // by mountOn/bindOn, which open that path again without following any
@@ -537,6 +539,16 @@ var overflowUID = func() func() uint32 {
 	}
 }()
 
+// ownUserNS (--user-namespace): the user namespace this process is in
+// was made by slinit for this service (namespace-user), and is not the
+// one slinit and the machine's users are in. Its map leaves out most or
+// all of those users, and the kernel shows each of them as it shows the
+// host's root in a container. What the runner concludes in a container
+// is wrong here: hostOwned took a local user for the host's root and
+// followed the links that user had planted, and proveUnreachable took
+// a directory root may not enter for one the service cannot.
+var ownUserNS bool
+
 // hostOwned reports whether the directory open at dirfd, which shows
 // the overflow uid as its owner, belongs to an owner outside this user
 // namespace's id map: in a container, the host's root, who owns /,
@@ -553,9 +565,11 @@ var overflowUID = func() func() uint32 {
 //
 // It is false in the initial namespace, where every owner is mapped,
 // and for a runner without CAP_FOWNER, to whom EPERM proves nothing.
+// It is false under ownUserNS too: the kernel tells an outside owner
+// there as well, but not which one.
 // Tests replace it.
 var hostOwned = func(dirfd int) bool {
-	if !haveFowner() {
+	if ownUserNS || !haveFowner() {
 		return false
 	}
 	fd, err := unix.Openat(dirfd, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_NOATIME|unix.O_CLOEXEC, 0)

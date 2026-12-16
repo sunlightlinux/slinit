@@ -1387,6 +1387,12 @@ func wrapWithRunner(p ExecParams) []string {
 	if p.MemoryTHP != "" {
 		args = append(args, "--memory-thp="+p.MemoryTHP)
 	}
+	// In a user namespace made for the service the runner must not take
+	// an owner the map leaves out for a container's host root: see
+	// ownUserNS there.
+	if p.Cloneflags&syscall.CLONE_NEWUSER != 0 {
+		args = append(args, "--user-namespace")
+	}
 	// Filesystem sandbox flags. These are applied inside the child's
 	// fresh mount namespace (CLONE_NEWNS, auto-implied by the loader) by
 	// slinit-runner before exec'ing the real service.

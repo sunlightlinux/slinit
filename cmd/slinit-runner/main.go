@@ -211,6 +211,8 @@ func run() error {
 		"export LISTEN_PID=<own pid> before exec, for socket-activated services (sd_listen_fds)")
 	chrootDir := fs.String("chroot", "",
 		"enter this directory with chroot(2) after the sandbox and hardening setup, before the credential drop")
+	userNamespace := fs.Bool("user-namespace", false,
+		"slinit cloned the runner into a user namespace made for the service: an owner its ID map leaves out may be any local user, and is not trusted as a container's host root is")
 	chdirDir := fs.String("chdir", "",
 		"the service's working directory, entered after the credential drop (inside the jail with --chroot)")
 	argv0 := fs.String("argv0", "",
@@ -218,6 +220,7 @@ func run() error {
 	if err := fs.Parse(os.Args[1:]); err != nil {
 		return err
 	}
+	ownUserNS = *userNamespace
 	// Start gate: slinit sets nice, rlimits, affinity, scheduling, ioprio
 	// and oom_score_adj on this process from outside, after the fork.
 	// Wait until it has (it closes the pipe's other end), so neither
