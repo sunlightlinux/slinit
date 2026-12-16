@@ -763,8 +763,11 @@ func vanishedName(sig *dbus.Signal) string {
 }
 
 // watchControllers releases a session's control when its controller
-// leaves the bus. It runs for the life of the daemon.
-func (m *manager) watchControllers() {
+// leaves the bus. It runs for the life of the daemon. ready is closed
+// once the controllers of before a restart are back (adoptControllers).
+func (m *manager) watchControllers(ready chan<- struct{}) {
+	adopted := sync.OnceFunc(func() { close(ready) })
+	defer adopted()
 	if err := m.conn.AddMatchSignal(
 		dbus.WithMatchObjectPath("/org/freedesktop/DBus"),
 		dbus.WithMatchInterface("org.freedesktop.DBus"),
@@ -777,6 +780,7 @@ func (m *manager) watchControllers() {
 	m.conn.Signal(ch)
 	// Those of before a restart, now that one leaving is heard.
 	m.adoptControllers()
+	adopted()
 	for sig := range ch {
 		if name := vanishedName(sig); name != "" {
 			m.controllerLeft(name)

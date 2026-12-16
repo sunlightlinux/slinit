@@ -23,6 +23,8 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
+	"os"
 	"time"
 
 	"github.com/godbus/dbus/v5"
@@ -103,6 +105,18 @@ func (m *manager) adoptControllers() {
 			continue
 		}
 		m.adoptController(rec.ID, rec.Controller, owner, err == nil)
+	}
+}
+
+// adoptWait bounds the start's wait for adoptControllers: no login may
+// wait long for a bus daemon that is slow to say who is who.
+const adoptWait = 3 * time.Second
+
+func waitAdopted(adopted <-chan struct{}, d time.Duration) {
+	select {
+	case <-adopted:
+	case <-time.After(d):
+		fmt.Fprintf(os.Stderr, "slinit-logind: the sessions' controllers are not known after %s; going on without waiting\n", d)
 	}
 }
 

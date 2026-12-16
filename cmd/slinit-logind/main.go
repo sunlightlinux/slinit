@@ -1306,7 +1306,8 @@ func main() {
 	// Session activity follows the foreground VT from here on. Started
 	// after ensureSeat so the first refresh has a seat to update.
 	go m.watchActiveVT()
-	go m.watchControllers()
+	adopted := make(chan struct{})
+	go m.watchControllers(adopted)
 	go m.watchUevents()
 	// The service managers of lingering users come up at boot, as
 	// systemd-logind starts them (usermanager.go).
@@ -1324,6 +1325,11 @@ func main() {
 	} else {
 		defer vl.close()
 	}
+
+	// A compositor in control from before a restart is again before the
+	// name is back, which is when it can call: its TakeDevice would be
+	// refused otherwise.
+	waitAdopted(adopted, adoptWait)
 
 	// Request the well-known bus name. RequestNameFlagReplaceExisting
 	// makes us take over from elogind on a running system without

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/godbus/dbus/v5"
 
@@ -74,6 +75,54 @@ func TestControllerSurvivesARestart(t *testing.T) {
 	if hasController("c1") {
 		t.Error("control came back after ReleaseControl")
 	}
+}
+
+// The daemon's start, against a real bus: control is back when ready is
+// closed, which is what the start waits for before it takes the name,
+// and it goes when the controller leaves the bus.
+func TestStartAdoptsBeforeReady(t *testing.T) {
+	addr := dbustest.PrivateBus(t)
+	dial := func() *dbus.Conn {
+		c, err := dbus.Connect(addr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { c.Close() })
+		return c
+	}
+	compositor, conn := dial(), dial()
+	me := pidfdID(uint32(os.Getpid()))
+	if me == 0 {
+		t.Skip("no pidfs on this kernel")
+	}
+	name := compositor.Names()[0]
+	m := setterWorld(t, SessionRecord{ID: "c1", UserID: uint32(os.Getuid()), Type: "tty", Controller: name, ControllerPIDFDID: me})
+	m.conn = conn
+	resetDevices()
+	t.Cleanup(resetDevices)
+	ready, done := make(chan struct{}), make(chan struct{})
+	go func() { m.watchControllers(ready); close(done) }()
+	// Before the fixtures go: closing the connection ends the watch.
+	defer func() { conn.Close(); <-done }()
+	select {
+	case <-ready:
+	case <-time.After(20 * time.Second):
+		t.Fatal("never ready")
+	}
+	if !isController("c1", name) {
+		t.Fatal("ready, and the compositor is not in control")
+	}
+	compositor.Close()
+	for end := time.Now().Add(20 * time.Second); hasController("c1"); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("control was kept for a compositor that left")
+		}
+	}
+}
+
+// A bus daemon that does not answer does not keep logins waiting.
+func TestWaitAdoptedIsBounded(t *testing.T) {
+	waitAdopted(make(chan struct{}), time.Millisecond)
 }
 
 // Control goes back only to the process that had it. Anyone else, or
