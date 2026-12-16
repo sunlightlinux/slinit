@@ -24,6 +24,28 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+### Security
+
+- **A false length in a D-Bus message no longer reserves memory for it.**
+  `github.com/godbus/dbus/v5` goes from 5.2.2 to 5.2.4. The old decoder
+  allocated what a string or an array said its length was before it read
+  the bytes, so a short message could make `slinit-logind`,
+  `slinit-hostnamed`, `slinit-localed` or `slinit-timedated` ask for
+  gigabytes; the new one grows as the data arrives and refuses an array
+  over the 64 MiB of the D-Bus specification. The bus daemon checks
+  lengths before it passes a message on, so this took a faulty or
+  hostile bus, not only a hostile client. A client started without
+  a system bus now says "system bus not found" instead of naming the
+  socket it could not open.
+
+### Changed
+
+- **The releases are built with Go 1.26.12** (`toolchain` in `go.mod`,
+  was 1.26.11). Whoever builds slinit with Go 1.27 should use 1.27.5 or
+  later: `encoding/json` of 1.27.0 to 1.27.4 spends memory and time out
+  of proportion on malformed input (GO-2026-7038), and slinit decodes
+  JSON from local clients. Go 1.25 and 1.26 do not have that defect.
+
 ## [4.20.0] — 2026-12-13
 
 **`slinit-journalctl` shows the whole current boot.** One change on top

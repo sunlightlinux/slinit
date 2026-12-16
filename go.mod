@@ -2,10 +2,10 @@ module github.com/sunlightlinux/slinit
 
 go 1.25.0
 
-toolchain go1.26.11
+toolchain go1.26.12
 
 require (
-	github.com/godbus/dbus/v5 v5.2.2
+	github.com/godbus/dbus/v5 v5.2.4
 	golang.org/x/sys v0.41.0
 )
 
