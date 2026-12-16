@@ -100,6 +100,11 @@ verified with `git tag -v`.
   the path as it is.** It was expanded as a variable when the description
   was read, and the command ran in another directory or did not start.
 
+- **A global variable or a service name that is not UTF-8 survives a soft
+  reboot.** The snapshot is JSON, which turned each such byte into
+  U+FFFD: a `setenv-global` value in Latin-1 came back changed, and an
+  instance with such an argument was not started again.
+
 ## [4.20.0] — 2026-12-13
 
 **`slinit-journalctl` shows the whole current boot.** One change on top

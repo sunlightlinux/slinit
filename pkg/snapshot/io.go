@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"unicode/utf8"
 )
 
 // DefaultPath is where snapshots live when no override is supplied.
@@ -38,6 +40,16 @@ func Read(path string) (*Snapshot, error) {
 			path, snap.Version, CurrentVersion)
 	}
 
+	for _, kv := range snap.GlobalEnvRaw {
+		snap.GlobalEnv = append(snap.GlobalEnv, string(kv))
+	}
+	snap.GlobalEnvRaw = nil
+	for i := range snap.Services {
+		if s := &snap.Services[i]; len(s.NameRaw) > 0 {
+			s.Name, s.NameRaw = string(s.NameRaw), nil
+		}
+	}
+
 	return &snap, nil
 }
 
@@ -55,7 +67,7 @@ func Write(path string, snap *Snapshot) error {
 		snap.Version = CurrentVersion
 	}
 
-	data, err := json.MarshalIndent(snap, "", "  ")
+	data, err := json.MarshalIndent(rawForm(snap), "", "  ")
 	if err != nil {
 		return fmt.Errorf("snapshot marshal: %w", err)
 	}
@@ -89,4 +101,25 @@ func Write(path string, snap *Snapshot) error {
 		return fmt.Errorf("snapshot rename %s: %w", path, err)
 	}
 	return nil
+}
+
+// rawForm is snap with what is not UTF-8 in the fields that keep it
+// (GlobalEnvRaw, NameRaw). snap itself is not changed.
+func rawForm(snap *Snapshot) *Snapshot {
+	out := *snap
+	out.GlobalEnv = nil
+	for _, kv := range snap.GlobalEnv {
+		if utf8.ValidString(kv) {
+			out.GlobalEnv = append(out.GlobalEnv, kv)
+		} else {
+			out.GlobalEnvRaw = append(out.GlobalEnvRaw, []byte(kv))
+		}
+	}
+	out.Services = slices.Clone(snap.Services)
+	for i := range out.Services {
+		if s := &out.Services[i]; !utf8.ValidString(s.Name) {
+			s.NameRaw = []byte(s.Name)
+		}
+	}
+	return &out
 }

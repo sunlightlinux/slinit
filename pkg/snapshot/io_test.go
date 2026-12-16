@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"sort"
 	"testing"
 )
 
@@ -157,5 +158,35 @@ func TestAdditiveSchemaMissingFieldsAreZero(t *testing.T) {
 	e := snap.Services[0]
 	if e.Activated || e.PinnedStart || e.PinnedStop || e.Triggered {
 		t.Errorf("expected all flags zero, got %#v", e)
+	}
+}
+
+// What is not UTF-8 survives the file: JSON turned each such byte into
+// U+FFFD, so a variable set with setenv-global in Latin-1 came back
+// changed after a soft reboot, and a template instance with such an
+// argument did not come back at all.
+func TestSnapshotKeepsNonUTF8(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "snap.json")
+	in := &Snapshot{
+		GlobalEnv: []string{"A=plain\nline", "B=caf\xe9", "C=\u00e9"},
+		Services:  []ServiceSnapshot{{Name: "t@a\xff", Activated: true}, {Name: "u", Activated: true}},
+	}
+	if err := Write(path, in); err != nil {
+		t.Fatal(err)
+	}
+	if in.GlobalEnv[1] != "B=caf\xe9" || len(in.GlobalEnvRaw) != 0 || in.Services[0].NameRaw != nil {
+		t.Errorf("Write changed its argument: %+v", in)
+	}
+	out, err := Read(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := append([]string(nil), out.GlobalEnv...)
+	sort.Strings(got)
+	if want := []string{"A=plain\nline", "B=caf\xe9", "C=\u00e9"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("GlobalEnv %q, want %q", got, want)
+	}
+	if out.Services[0].Name != "t@a\xff" || out.Services[1].Name != "u" {
+		t.Errorf("service names %q, %q", out.Services[0].Name, out.Services[1].Name)
 	}
 }

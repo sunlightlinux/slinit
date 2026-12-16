@@ -55,6 +55,12 @@ type Snapshot struct {
 	// format matches what slinit already passes around internally.
 	GlobalEnv []string `json:"global_env,omitempty"`
 
+	// GlobalEnvRaw holds, in base64, the entries that are not UTF-8. JSON
+	// has no other way to hold them: encoding/json writes U+FFFD for each
+	// bad byte, and the variable came back changed. Write moves them here
+	// and Read puts them back in GlobalEnv.
+	GlobalEnvRaw [][]byte `json:"global_env_raw,omitempty"`
+
 	// KernelBootNs is how long the kernel took to reach slinit on the
 	// *original* boot. A soft reboot does not touch the kernel, so the
 	// new generation cannot measure this: /proc/uptime by then says how
@@ -85,6 +91,11 @@ type ServiceSnapshot struct {
 	// Name matches the slinit service name. Required; entries with
 	// empty Name are dropped on restore with a warning.
 	Name string `json:"name"`
+
+	// NameRaw is Name in base64 when it is not UTF-8 (a template's
+	// argument may be any bytes); as for GlobalEnvRaw, only Write and
+	// Read deal with it.
+	NameRaw []byte `json:"name_raw,omitempty"`
 
 	// Activated mirrors ServiceRecord.IsMarkedActive() — the service
 	// was explicitly started by the operator (or by an upstream
