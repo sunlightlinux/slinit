@@ -483,6 +483,18 @@ verified with `git tag -v`.
   one back at the exec. When the runner had started before slinit set the
   service's limit on it, the service got the one from before.
 
+- **slinit-logind: stopping or restarting the daemon lost the logins in
+  progress.** It exited on `SIGTERM` with calls it had read still
+  unanswered, over Varlink and D-Bus alike, and such a login failed. The
+  calls it has read are now answered first, for at most a second, and
+  one waiting on the Varlink socket is left unread, so that its sender
+  gets `ECONNRESET` and can repeat it. A bus that had stopped reading
+  also held the exit up until the daemon was killed, in spite of the two
+  seconds its signals were given; a stop now takes two seconds at most
+  in all, and releases the bus name once its last signal is written. And
+  a daemon exiting late no longer removes the Varlink socket another one
+  has made in its place.
+
 ## [4.20.0] — 2026-12-13
 
 **`slinit-journalctl` shows the whole current boot.** One change on top

@@ -287,6 +287,16 @@ type varlinkServer struct {
 	// aliases are the symlinks to the socket this server put in place
 	// (linkAliases), removed on close.
 	aliases []string
+
+	// path is where the socket was bound, and sock what was there then;
+	// nil once close has been there.
+	path string
+	sock os.FileInfo
+
+	// open are the connections being served, stopping that no more is to
+	// be read from them (stop). Guarded by mu.
+	open     map[*net.UnixConn]struct{}
+	stopping bool
 }
 
 // varlinkLogInterval is how often a repeated complaint is logged.
@@ -315,7 +325,7 @@ func (r *rateLog) allow(now time.Time) (bool, int) {
 }
 
 func newVarlinkServer(m *manager) *varlinkServer {
-	s := &varlinkServer{m: m, conns: map[uint32]int{}}
+	s := &varlinkServer{m: m, conns: map[uint32]int{}, open: map[*net.UnixConn]struct{}{}}
 	s.maxConns, s.rootReserve = varlinkConnLimits(varlinkNofile())
 	s.methods = map[string]varlinkMethod{
 		"org.varlink.service.GetInfo":                 s.getInfo,
@@ -393,7 +403,13 @@ func (s *varlinkServer) listen(path string) error {
 		l.Close()
 		return err
 	}
-	s.l = l
+	fi, err := os.Lstat(path)
+	if err != nil {
+		l.Close()
+		return err
+	}
+	l.SetUnlinkOnClose(false) // close does, looking first
+	s.l, s.path, s.sock = l, path, fi
 	return nil
 }
 
@@ -454,19 +470,90 @@ func chmodSocket(path string, mode uint32) error {
 }
 
 // close stops accepting and removes the socket, so a PAM module started
-// while the daemon is down falls back to D-Bus at once. Connections in
-// progress finish on their own.
+// while the daemon is down falls back to D-Bus at once. A connection not
+// accepted yet is reset by that. Those in progress go on (stop).
 func (s *varlinkServer) close() {
-	if s != nil && s.l != nil {
-		s.l.Close()
+	if s == nil || s.l == nil {
+		return
 	}
-	if s != nil {
+	// The name is only removed while it is this server's socket: another
+	// daemon may have put its own there, taking this one for dead.
+	if fi, err := os.Lstat(s.path); err == nil && s.sock != nil && os.SameFile(fi, s.sock) {
+		_ = os.Remove(s.path)
 		for _, a := range s.aliases {
-			if target, err := os.Readlink(a); err == nil && target == varlinkSocketPath {
+			if target, err := os.Readlink(a); err == nil && target == s.path {
 				_ = os.Remove(a)
 			}
 		}
-		s.aliases = nil
+	}
+	s.sock, s.aliases = nil, nil
+	s.l.Close()
+}
+
+// varlinkStopWrite is how long a peer has, once the daemon stops, to take
+// a reply it is owed: one that does not read must not hold the stop.
+var varlinkStopWrite = 500 * time.Millisecond
+
+// stop closes the server for a daemon that is about to exit, and waits, at
+// most d, until every call that was read has its reply. It reports whether
+// they all have. A call that was read and not answered is lost: its sender
+// cannot know whether it was carried out, and pam_slinit fails the login.
+//
+// Nothing more is read. Where a call is waiting, closing the connection
+// over it has the kernel tell the sender ECONNRESET, not end of file, so
+// it knows that the call was not read and can make it again.
+func (s *varlinkServer) stop(d time.Duration) bool {
+	if s == nil || s.l == nil {
+		return true
+	}
+	s.close()
+	s.mu.Lock()
+	s.stopping = true
+	for c := range s.open {
+		s.armLocked(c)
+	}
+	s.mu.Unlock()
+	return within(d, s.wg.Wait)
+}
+
+// opened and closed keep the list of connections being served, whose
+// deadlines stop changes.
+func (s *varlinkServer) opened(c *net.UnixConn) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.open[c] = struct{}{}
+}
+
+func (s *varlinkServer) closed(c *net.UnixConn) {
+	s.mu.Lock()
+	delete(s.open, c)
+	s.mu.Unlock()
+	c.Close()
+}
+
+// armRead and armWrite set the deadline of a read or a write that begins
+// now; armLocked overrides them in a server that stops. A read deadline in
+// the past has Read return before it asks the kernel: what is in the
+// socket stays there, while a whole call already in the reader's buffer is
+// still served.
+func (s *varlinkServer) armRead(c *net.UnixConn) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_ = c.SetReadDeadline(time.Now().Add(varlinkMessageTimeout))
+	s.armLocked(c)
+}
+
+func (s *varlinkServer) armWrite(c *net.UnixConn) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_ = c.SetWriteDeadline(time.Now().Add(varlinkWriteTimeout))
+	s.armLocked(c)
+}
+
+func (s *varlinkServer) armLocked(c *net.UnixConn) {
+	if s.stopping {
+		_ = c.SetReadDeadline(time.Unix(1, 0))
+		_ = c.SetWriteDeadline(time.Now().Add(varlinkStopWrite))
 	}
 }
 
@@ -625,7 +712,8 @@ func peerCred(c *net.UnixConn) (*varlinkPeer, error) {
 // protocol or stalls. A panic in a method ends the connection, not the
 // daemon.
 func (s *varlinkServer) handle(c *net.UnixConn, peer *varlinkPeer) {
-	defer c.Close()
+	s.opened(c)
+	defer s.closed(c)
 	defer func() {
 		if r := recover(); r != nil {
 			fmt.Fprintf(os.Stderr, "slinit-logind: varlink: panic serving uid %d pid %d: %v\n%s",
@@ -644,7 +732,7 @@ func (s *varlinkServer) handle(c *net.UnixConn, peer *varlinkPeer) {
 	}
 	br := bufio.NewReaderSize(c, size)
 	for {
-		_ = c.SetReadDeadline(time.Now().Add(varlinkMessageTimeout))
+		s.armRead(c)
 		msg, err := readVarlinkMessage(br, limit)
 		if err != nil {
 			if !errors.Is(err, io.EOF) {
@@ -669,7 +757,7 @@ func (s *varlinkServer) handle(c *net.UnixConn, peer *varlinkPeer) {
 		// a stream slowly holds its own connection for at most
 		// varlinkWriteTimeout, and nothing else, since the replies
 		// were built before (varlinkStreamMethod).
-		_ = c.SetWriteDeadline(time.Now().Add(varlinkWriteTimeout))
+		s.armWrite(c)
 		err = writeFrames(c, out)
 		release()
 		if err != nil {

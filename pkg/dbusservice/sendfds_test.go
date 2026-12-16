@@ -69,9 +69,12 @@ func rawMessage(t *testing.T, msg *dbus.Message, serial uint32) []byte {
 // a write blocked under the send lock, and calls Give on it: the reply,
 // with its descriptor, waits. It returns the peer, the pipe the
 // descriptor is a copy of, and the descriptor's number.
-func stalledGive(t *testing.T, grace time.Duration) (conn *dbus.Conn, peer *net.UnixConn, pr *os.File, st *unix.Stat_t, number int) {
+func stalledGive(t *testing.T, grace time.Duration, opts ...dbus.ConnOption) (conn *dbus.Conn, peer *net.UnixConn, pr *os.File, st *unix.Stat_t, number int) {
 	t.Helper()
-	conn, peer = dbustest.Peer(t, CloseReceivedFDs()...)
+	if len(opts) == 0 {
+		opts = CloseReceivedFDs()
+	}
+	conn, peer = dbustest.Peer(t, opts...)
 	pr, pw, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)

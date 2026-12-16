@@ -1235,12 +1235,12 @@ func main() {
 	}
 	_ = os.Mkdir(filepath.Join(compatRoot, "inaccessible", "dir"), 0000)
 
-	conn, err := dbus.ConnectSystemBus(dbusservice.CloseReceivedFDs()...)
+	calls := answeredCalls()
+	conn, err := dbus.ConnectSystemBus(calls.CloseReceivedFDs()...)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "slinit-logind: connect system bus: %v\n", err)
 		os.Exit(1)
 	}
-	defer conn.Close()
 
 	m := &manager{conn: conn, debug: *debug, inhibitors: newInhibitRegistry(), polkit: polkit.New(conn), idleBase: idleNow()}
 	m.watchInhibitors()
@@ -1295,7 +1295,6 @@ func main() {
 	// no-op unless configured, so a machine with no logind.conf holds no
 	// input descriptors and polls nothing.
 	m.startWatchers()
-	defer m.stopWatchers()
 	// Session state lives in /run, so it outlives us. Drop whatever
 	// belongs to a leader that is already gone, and watch the leaders
 	// that are still alive.
@@ -1319,10 +1318,9 @@ func main() {
 	// io.systemd.Login over Varlink (varlink.go): pam_systemd and
 	// pam_slinit register sessions there first, with no bus daemon in
 	// the way. Not fatal: without it they fall back to D-Bus.
-	if vl, err := m.startVarlink(); err != nil {
+	vl, err := m.startVarlink()
+	if err != nil {
 		fmt.Fprintf(os.Stderr, "slinit-logind: varlink %s: %v\n", varlinkSocketPath, err)
-	} else {
-		defer vl.close()
 	}
 
 	// Request the well-known bus name.
@@ -1368,17 +1366,10 @@ func main() {
 			}
 		case <-conn.Context().Done():
 			fmt.Fprintln(os.Stderr, "slinit-logind: lost the system bus connection")
+			vl.stop(stopAnswers) // logins there do not need the bus
 			os.Exit(1)
 		}
 		break
 	}
-	// Starts of lingering users' managers still waiting for a slot are
-	// not made now.
-	m.userMgrs.close()
-	// Write what is still queued, a Lock or a PrepareForShutdown among
-	// it, before the connection closes; a bus that is not reading does
-	// not hold the exit up for long.
-	if !m.signals().closeWithin(2 * time.Second) {
-		fmt.Fprintln(os.Stderr, "slinit-logind: exiting with D-Bus signals not yet written")
-	}
+	m.stop(vl, calls)
 }

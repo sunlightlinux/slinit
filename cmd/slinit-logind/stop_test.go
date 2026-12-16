@@ -1,0 +1,470 @@
+package main
+
+import (
+	"bytes"
+	"encoding/binary"
+	"errors"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/godbus/dbus/v5"
+	"golang.org/x/sys/unix"
+
+	"github.com/sunlightlinux/slinit/internal/dbustest"
+)
+
+// stopServer is a server on a socket of the test's own, with a method
+// t.T.Wait that says it was reached and returns when released.
+type stopServer struct {
+	*varlinkServer
+	path             string
+	reached, release chan struct{}
+}
+
+func newStopServer(t *testing.T, m *manager) *stopServer {
+	t.Helper()
+	s := &stopServer{newVarlinkServer(m), filepath.Join(t.TempDir(), "v"), make(chan struct{}, 8), make(chan struct{})}
+	s.methods["t.T.Wait"] = func(*varlinkCall) (map[string]any, *varlinkError) {
+		s.reached <- struct{}{}
+		<-s.release
+		return map[string]any{"done": true}, nil
+	}
+	if err := s.listen(s.path); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.close)
+	return s
+}
+
+func (s *stopServer) start() {
+	s.wg.Add(1)
+	go func() { defer s.wg.Done(); s.serve() }()
+}
+
+// waitStopping returns once stop has closed the server to new calls.
+func (s *stopServer) waitStopping(t *testing.T) {
+	t.Helper()
+	waitUntil(t, 20*time.Second, "the server to stop reading", func() bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return s.stopping
+	})
+}
+
+const waitCall = `{"method":"t.T.Wait"}`
+
+// A call that was read is answered before the daemon exits, and one that
+// was not is refused in a way its sender can tell: ECONNRESET, where end
+// of file would say that its answer was lost.
+func TestStopAnswersWhatItHasRead(t *testing.T) {
+	prev := varlinkStopWrite
+	varlinkStopWrite = time.Nanosecond
+	t.Cleanup(func() { varlinkStopWrite = prev })
+	s := newStopServer(t, &manager{})
+	s.start()
+	v := vlDial(t, s.path)
+	v.send(waitCall)
+	<-s.reached
+	v.send(waitCall) // stays in the socket behind the first
+
+	stopped := make(chan bool, 1)
+	go func() { stopped <- s.stop(time.Minute) }()
+	s.waitStopping(t)
+	select {
+	case <-stopped:
+		t.Error("the stop did not wait for the call in progress")
+	case <-time.After(50 * time.Millisecond): // only a wrong one can be seen here
+	}
+	// The time to take an answer begins with the answer, not the stop.
+	s.mu.Lock()
+	varlinkStopWrite = time.Minute
+	s.mu.Unlock()
+	close(s.release)
+	if out, err := v.recv(); err != nil || out["parameters"].(map[string]any)["done"] != true {
+		t.Fatalf("answer %v, %v", out, err)
+	}
+	if _, err := v.recv(); !errors.Is(err, unix.ECONNRESET) {
+		t.Errorf("the call not read ended with %v, want ECONNRESET", err)
+	}
+	if !<-stopped {
+		t.Error("the stop says calls were left")
+	}
+	if len(s.reached) != 0 {
+		t.Error("a call was read and carried out after the stop began")
+	}
+	if _, err := net.Dial("unix", s.path); err == nil {
+		t.Error("the socket still takes connections")
+	}
+}
+
+// Waiting in the listen queue, or accepted just as the daemon stops: not
+// read either way.
+func TestStopResetsWhatItHasNotRead(t *testing.T) {
+	t.Run("in the queue", func(t *testing.T) {
+		s := newStopServer(t, &manager{})
+		v := vlDial(t, s.path) // nothing accepts
+		v.send(waitCall)
+		if !s.stop(time.Minute) {
+			t.Error("the stop waited for a connection nobody accepted")
+		}
+		if _, err := v.recv(); !errors.Is(err, unix.ECONNRESET) {
+			t.Errorf("%v, want ECONNRESET", err)
+		}
+	})
+	t.Run("accepted", func(t *testing.T) {
+		s := newStopServer(t, &manager{})
+		v := vlDial(t, s.path)
+		v.send(waitCall)
+		c, err := s.l.AcceptUnix()
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.stop(time.Minute)
+		close(s.release)
+		s.handle(c, &varlinkPeer{conn: c})
+		if _, err := v.recv(); !errors.Is(err, unix.ECONNRESET) {
+			t.Errorf("%v, want ECONNRESET", err)
+		}
+		if len(s.reached) != 0 {
+			t.Error("the call was carried out")
+		}
+	})
+}
+
+// A whole call that is in the reader's buffer behind the one in progress
+// has been read: it is answered too.
+func TestStopAnswersABufferedCall(t *testing.T) {
+	s := newStopServer(t, &manager{})
+	s.start()
+	v := vlDial(t, s.path)
+	v.send(waitCall + "\x00" + waitCall) // one write
+	<-s.reached
+	stopped := make(chan bool, 1)
+	go func() { stopped <- s.stop(time.Minute) }()
+	s.waitStopping(t)
+	close(s.release)
+	for range 2 {
+		if _, err := v.recv(); err != nil {
+			t.Fatalf("a call that was read has no answer: %v", err)
+		}
+	}
+	if _, err := v.recv(); err != io.EOF {
+		t.Errorf("then %v, want end of file", err)
+	}
+	if !<-stopped {
+		t.Error("the stop says calls were left")
+	}
+}
+
+// Nobody holds the stop for long: not an idle connection, not a client
+// that does not read, and not a call that does not end.
+func TestStopIsBounded(t *testing.T) {
+	prevW, prevS := varlinkWriteTimeout, varlinkStopWrite
+	varlinkWriteTimeout, varlinkStopWrite = time.Hour, 20*time.Millisecond
+	t.Cleanup(func() { varlinkWriteTimeout, varlinkStopWrite = prevW, prevS })
+	for _, deaf := range []string{"", `{"method":"t.T.Big"}`} {
+		s := newStopServer(t, &manager{})
+		s.methods["t.T.Big"] = func(*varlinkCall) (map[string]any, *varlinkError) {
+			return map[string]any{"x": strings.Repeat("x", 8<<20)}, nil
+		}
+		s.start()
+		v := vlDial(t, s.path)
+		if deaf != "" {
+			v.send(deaf)
+			waitUntil(t, 20*time.Second, "the write to begin", func() bool {
+				n, err := unixInq(v.c.(*net.UnixConn))
+				return err != nil || n > 0
+			})
+		} else {
+			v.call("org.varlink.service.GetInfo", nil) // it is being served
+		}
+		if !s.stop(20 * time.Second) {
+			t.Errorf("a client that sent %q held the stop", deaf)
+		}
+	}
+	s := newStopServer(t, &manager{})
+	s.start()
+	vlDial(t, s.path).send(waitCall)
+	<-s.reached
+	if s.stop(20 * time.Millisecond) {
+		t.Error("the stop says a call in progress was answered")
+	}
+	close(s.release)
+	s.wg.Wait()
+}
+
+// The socket another daemon has put in this one's place is its own.
+func TestCloseLeavesAnotherDaemonsSocket(t *testing.T) {
+	s := newStopServer(t, &manager{})
+	prev := varlinkSocketPath
+	varlinkSocketPath = s.path
+	t.Cleanup(func() { varlinkSocketPath = prev })
+	s.linkAliases(s.path)
+	alias := filepath.Join(filepath.Dir(s.path), varlinkAliases[0])
+	if err := os.Remove(s.path); err != nil {
+		t.Fatal(err)
+	}
+	other, err := net.Listen("unix", s.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	s.close()
+	for _, p := range []string{s.path, alias} {
+		if c, err := net.Dial("unix", p); err != nil {
+			t.Errorf("%s was taken from the other daemon: %v", filepath.Base(p), err)
+		} else {
+			c.Close()
+		}
+	}
+	// Its own goes, with the alias, and once only.
+	mine := newStopServer(t, &manager{})
+	mine.linkAliases(mine.path)
+	mine.close()
+	for _, p := range []string{mine.path, filepath.Join(filepath.Dir(mine.path), varlinkAliases[0])} {
+		if _, err := os.Lstat(p); !os.IsNotExist(err) {
+			t.Errorf("%s was left: %v", filepath.Base(p), err)
+		}
+	}
+	mine.close()
+}
+
+// The daemon's stop: calls over Varlink and D-Bus are answered, and the
+// signals they cause are sent.
+func TestDaemonStopInOrder(t *testing.T) {
+	prevT, prevA := stopTotal, stopAnswers
+	stopTotal, stopAnswers = 2*time.Minute, time.Minute
+	t.Cleanup(func() { stopTotal, stopAnswers = prevT, prevA })
+	out := &sink{}
+	m := emitTestManager(t, out)
+	m.conn.Close() // nobody there to answer the name's release
+	s := newStopServer(t, m)
+	s.start()
+	release, releaseBus := make(chan struct{}), make(chan struct{})
+	s.methods["t.T.Login"] = func(*varlinkCall) (map[string]any, *varlinkError) {
+		s.reached <- struct{}{}
+		<-release
+		m.emit("/o", "t.T.New")
+		return nil, nil
+	}
+	calls := answeredCalls()
+	server, client := dbustest.Pair(t, calls.CloseReceivedFDs()...)
+	if err := server.ExportMethodTable(map[string]any{"CreateSession": func() (string, *dbus.Error) {
+		s.reached <- struct{}{}
+		<-releaseBus
+		m.emit("/o", "t.T.NewToo")
+		return "c1", nil
+	}}, "/o", "t.T"); err != nil {
+		t.Fatal(err)
+	}
+	v := vlDial(t, s.path)
+	v.send(`{"method":"t.T.Login"}`)
+	call := client.Object("t.T", "/o").Go("t.T.CreateSession", 0, nil)
+	<-s.reached
+	<-s.reached
+	done := make(chan struct{})
+	go func() { m.stop(s.varlinkServer, calls); close(done) }()
+	s.waitStopping(t)
+	close(release)
+	if _, err := v.recv(); err != nil {
+		t.Errorf("the Varlink call has no answer: %v", err)
+	}
+	select {
+	case <-done:
+		t.Error("the stop did not wait for the D-Bus call")
+	case <-time.After(50 * time.Millisecond): // only a wrong one can be seen here
+	}
+	close(releaseBus)
+	<-done
+	if got := strings.Join(out.sent(), " "); !strings.Contains(got, "t.T.New ") || !strings.Contains(got, "t.T.NewToo ") {
+		t.Errorf("sent %q, want the signals of both calls", got)
+	}
+	if <-call.Done; call.Err != nil {
+		t.Errorf("the D-Bus call has no answer: %v", call.Err)
+	}
+}
+
+// A session made while the daemon stops is the next daemon's: in the
+// records, its leader watched, its socket at the same path.
+func TestSessionMadeDuringAStop(t *testing.T) {
+	if !inMountNS(t) {
+		return
+	}
+	m := nsLogind(t)
+	vl, err := m.startVarlink()
+	if err != nil {
+		t.Fatal(err)
+	}
+	reached, release := make(chan struct{}), make(chan struct{})
+	create := vl.methods["io.systemd.Login.CreateSession"]
+	vl.methods["io.systemd.Login.CreateSession"] = func(c *varlinkCall) (map[string]any, *varlinkError) {
+		close(reached)
+		<-release
+		return create(c)
+	}
+	v := vlDial(t, varlinkSocketPath)
+	v.send(`{"method":"io.systemd.Login.CreateSession","parameters":{"UID":0,"PID":{"pid":` + strconv.Itoa(int(nsLeader(t))) + `},"Service":"login","Type":"tty","Class":"user"}}`)
+	<-reached
+	stopped := make(chan bool, 1)
+	go func() { stopped <- vl.stop(time.Minute) }()
+	waitUntil(t, 20*time.Second, "the stop", func() bool { vl.mu.Lock(); defer vl.mu.Unlock(); return vl.stopping })
+	close(release)
+	out, err := v.recv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, _ := out["parameters"].(map[string]any)
+	id, _ := p["Id"].(string)
+	if !<-stopped || id == "" {
+		t.Fatalf("no session: %v", out)
+	}
+	m.stopLeaderWatch(id) // gone with the daemon
+
+	next := &manager{inhibitors: newInhibitRegistry()}
+	next.reapDeadSessions()
+	t.Cleanup(func() { next.stopLeaderWatch(id) })
+	if recs := loadSessionRecords(); len(recs) != 1 || recs[0].ID != id {
+		t.Errorf("the next daemon finds %+v, want %s", recs, id)
+	}
+	nvl, err := next.startVarlink()
+	if err != nil {
+		t.Fatal(err)
+	}
+	vl.close() // the old one's, deferred, comes late
+	if _, e := vlDial(t, varlinkSocketPath).call("org.varlink.service.GetInfo", nil); e != "" {
+		t.Errorf("the next daemon's socket: %s", e)
+	}
+	if !nvl.stop(time.Minute) {
+		t.Error("the next daemon does not stop")
+	}
+}
+
+// With everything stuck at once, a call on each side, the bus and the
+// connection's Close, the daemon is gone in time for pam_slinit, which
+// gives a process that dropped its call three seconds to let go of the
+// bus name.
+func TestStopIsOverInTime(t *testing.T) {
+	if stopTotal > 2*time.Second || stopAnswers+stopClose >= stopTotal {
+		t.Fatalf("a stop may take %v, %v of it for calls: want two seconds at most, with some for the signals", stopTotal, stopAnswers)
+	}
+	var took time.Duration
+	for range 3 { // a busy machine may be late once
+		if took = stuckStop(t); took < 2800*time.Millisecond {
+			return
+		}
+	}
+	t.Errorf("the stop took %v", took)
+}
+
+func stuckStop(t *testing.T) time.Duration {
+	calls := answeredCalls()
+	conn, peer := dbustest.Peer(t, calls.CloseReceivedFDs()...)
+	m := &manager{conn: conn}
+	s := newStopServer(t, m)
+	s.start()
+	vlDial(t, s.path).send(waitCall)
+	<-s.reached
+	if err := conn.ExportMethodTable(map[string]any{"CreateSession": func() *dbus.Error {
+		s.reached <- struct{}{}
+		<-s.release
+		return nil
+	}}, "/o", "t.T"); err != nil {
+		t.Fatal(err)
+	}
+	call := &dbus.Message{Type: dbus.TypeMethodCall, Headers: map[dbus.HeaderField]dbus.Variant{
+		dbus.FieldPath:      dbus.MakeVariant(dbus.ObjectPath("/o")),
+		dbus.FieldInterface: dbus.MakeVariant("t.T"),
+		dbus.FieldMember:    dbus.MakeVariant("CreateSession"),
+	}}
+	var raw bytes.Buffer
+	if err := call.EncodeTo(&raw, binary.LittleEndian); err != nil {
+		t.Fatal(err)
+	}
+	binary.LittleEndian.PutUint32(raw.Bytes()[8:], 7)
+	if _, err := peer.Write(raw.Bytes()); err != nil {
+		t.Fatal(err)
+	}
+	<-s.reached
+	big := strings.Repeat("x", 8<<20) // more than the socket takes
+	m.emit("/o", "t.T.S", big)
+	waitUntil(t, 20*time.Second, "the write to begin", func() bool {
+		n, err := unixInq(peer)
+		return err != nil || n > 0
+	})
+	begin := time.Now()
+	m.stop(s.varlinkServer, calls)
+	took := time.Since(begin)
+	close(s.release)
+	peer.Close()
+	s.wg.Wait()
+	m.signals().close()
+	return took
+}
+
+// The last signals still come from the name, for that is how a desktop
+// subscribes to them, and the name is free when the stop is over.
+func TestStopReleasesTheNameAfterTheSignals(t *testing.T) {
+	addr := dbustest.PrivateBus(t)
+	dial := func(o ...dbus.ConnOption) *dbus.Conn {
+		c, err := dbus.Connect(addr, o...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { c.Close() })
+		return c
+	}
+	calls := answeredCalls()
+	conn, client := dial(calls.CloseReceivedFDs()...), dial()
+	if _, err := conn.RequestName(busName, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.AddMatchSignal(dbus.WithMatchSender(busName)); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.AddMatchSignal(dbus.WithMatchSender("org.freedesktop.DBus"), dbus.WithMatchMember("NameOwnerChanged"), dbus.WithMatchArg(0, busName)); err != nil {
+		t.Fatal(err)
+	}
+	ch := make(chan *dbus.Signal, 16)
+	client.Signal(ch)
+	m := &manager{conn: conn}
+	s := newStopServer(t, m)
+	s.start()
+	// Kept open past the stop: what frees the name is the release.
+	m.watchMu.Lock()
+	m.emit("/o", "t.T.Last")
+	m.stop(s.varlinkServer, calls)
+	var got []string
+	for timeout := time.After(20 * time.Second); len(got) < 2; {
+		select {
+		case sig := <-ch:
+			got = append(got, sig.Name)
+		case <-timeout:
+			t.Fatalf("got %v, want the signal and then the release", got)
+		}
+	}
+	if got[0] != "t.T.Last" || got[1] != "org.freedesktop.DBus.NameOwnerChanged" {
+		t.Errorf("got %v, want the signal and then the release", got)
+	}
+	if !conn.Connected() {
+		t.Error("the connection was closed: the test shows nothing about the release")
+	}
+	m.watchMu.Unlock()
+}
+
+// unixInq is how much waits to be read from c.
+func unixInq(c *net.UnixConn) (n int, err error) {
+	raw, err := c.SyscallConn()
+	if err != nil {
+		return 0, err
+	}
+	if cerr := raw.Control(func(fd uintptr) { n, err = unix.IoctlGetInt(int(fd), unix.TIOCINQ) }); cerr != nil {
+		return 0, cerr
+	}
+	return n, err
+}

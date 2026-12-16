@@ -35,7 +35,9 @@ import (
 //
 // The options also close the descriptors a daemon sends, those it has
 // named with CloseWhenSent, once the message carrying them is written.
-func CloseReceivedFDs() []dbus.ConnOption {
+func CloseReceivedFDs() []dbus.ConnOption { return closeReceivedFDs(nil) }
+
+func closeReceivedFDs(calls *CallTracker) []dbus.ConnOption {
 	devNull() // now, while it can be had: see nullFD
 	c := &fdCloser{
 		pending: map[callKey]*pendingCall{},
@@ -43,6 +45,8 @@ func CloseReceivedFDs() []dbus.ConnOption {
 		next:    1,
 		carried: map[uint32][]int{},
 		inbound: map[uint32]int{},
+		calls:   calls,
+		answers: map[uint32]bool{},
 	}
 	return []dbus.ConnOption{
 		dbus.WithIncomingInterceptor(c.incoming),
@@ -64,6 +68,8 @@ type callKey struct {
 type pendingCall struct {
 	fds []int
 	n   int
+	// tracked is how many of them calls counts.
+	tracked int
 }
 
 type fdCloser struct {
@@ -76,6 +82,9 @@ type fdCloser struct {
 	next    uint32
 	carried map[uint32][]int // CloseWhenSent descriptors, by the serial of the message carrying them
 	inbound map[uint32]int   // RetireSerial calls due from the reader, by serial
+
+	calls   *CallTracker    // nil without one
+	answers map[uint32]bool // the serials of answers to calls it counts
 }
 
 // incoming runs on godbus's reader goroutine, before the message is
@@ -94,13 +103,18 @@ func (c *fdCloser) incoming(msg *dbus.Message) {
 	if msg.Type == dbus.TypeMethodCall && msg.Flags&dbus.FlagNoReplyExpected == 0 {
 		sender, _ := msg.Headers[dbus.FieldSender].Value().(string)
 		k := callKey{sender, msg.Serial()}
+		tracked := 0
+		if member, _ := msg.Headers[dbus.FieldMember].Value().(string); c.calls.add(member) {
+			tracked = 1
+		}
 		c.mu.Lock()
 		p := c.pending[k]
 		if p == nil {
-			c.pending[k] = &pendingCall{fds: fds, n: 1}
+			c.pending[k] = &pendingCall{fds: fds, n: 1, tracked: tracked}
 			c.mu.Unlock()
 			return
 		}
+		p.tracked += tracked
 		// A key already in flight: count the call, so the first one's
 		// descriptors outlive both answers, and refuse its own.
 		p.n++
@@ -145,6 +159,10 @@ func (c *fdCloser) outgoing(msg *dbus.Message) {
 		return
 	}
 	p.n--
+	if p.tracked > 0 {
+		p.tracked--
+		c.answers[msg.Serial()] = true
+	}
 	if p.n > 0 {
 		c.mu.Unlock()
 		return
@@ -215,7 +233,7 @@ func (c *fdCloser) GetSerial() uint32 {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	n := c.next
-	for c.used[n] || c.carried[n] != nil {
+	for c.used[n] || c.carried[n] != nil || c.answers[n] {
 		n++
 	}
 	c.used[n] = true
@@ -249,7 +267,12 @@ func (c *fdCloser) RetireSerial(serial uint32) {
 	}
 	fds := c.carried[serial]
 	delete(c.carried, serial)
+	answered := c.answers[serial]
+	delete(c.answers, serial)
 	c.mu.Unlock()
+	if answered {
+		c.calls.done()
+	}
 	closeFDs(fds)
 	unsent.open.Add(-int64(len(fds)))
 }

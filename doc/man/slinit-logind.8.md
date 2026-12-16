@@ -1410,7 +1410,18 @@ When the bus has not read it by
 then, the daemon logs "PrepareForSleep was not written to the bus within
 ...; proceeding" and goes on, as a delay lock held too long does not hold
 the machine up either. On *SIGTERM* the daemon writes what is still
-queued, for at most two seconds, before it closes its connection.
+queued before it closes its connection, if the bus reads it in time.
+
+Before that, since 4.21.0, it answers the calls it has read: every
+Varlink call, and *CreateSession*, *CreateSessionWithPIDFD* and
+*ReleaseSession* on the bus, for at most one second together, and a
+Varlink peer has half a second to take its answer. A session made then is
+in the records, and the next daemon finds it. The Varlink socket is closed
+first. A call sent there and not yet read gets *ECONNRESET*, so its sender
+knows that it was not carried out and can be made again; end of file means
+that it was read. Once the signals are written the bus name is released.
+All of it takes two seconds at most, and no time with no call in progress
+and a bus that reads.
 
 ## Who may call what
 
