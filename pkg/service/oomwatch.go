@@ -2,6 +2,8 @@ package service
 
 import (
 	"bufio"
+	"errors"
+	"io/fs"
 	"os"
 	"strconv"
 	"strings"
@@ -49,10 +51,12 @@ func (sr *ServiceRecord) armOOMWatcher() {
 	eventsPath := cgPath + "/memory.events"
 	interval := oomPollInterval
 
-	// Read the baseline so we only act on increments from now on.
-	// A read failure here (cgroup not yet populated, missing file)
-	// is non-fatal; we re-read on each tick.
-	baseline := readOOMCounters(eventsPath)
+	// Read the baseline so we only act on increments from now on. A
+	// missing file counts as zero: a cgroup not made yet has had no
+	// kill. Any other failure (EMFILE) leaves the count unknown, and
+	// the first read that succeeds is the baseline: taken as zero, a
+	// kill the cgroup saw in an earlier run stopped the new one.
+	baseline, baseErr := readOOMCounters(eventsPath)
 
 	go func() {
 		ticker := time.NewTicker(interval)
@@ -63,7 +67,14 @@ func (sr *ServiceRecord) armOOMWatcher() {
 				return
 			case <-ticker.C:
 			}
-			cur := readOOMCounters(eventsPath)
+			cur, err := readOOMCounters(eventsPath)
+			if err != nil {
+				continue
+			}
+			if baseErr != nil {
+				baseline, baseErr = cur, nil
+				continue
+			}
 			if cur.oomKill <= baseline.oomKill && cur.oomGroupKill <= baseline.oomGroupKill {
 				continue
 			}
@@ -108,12 +119,15 @@ type oomCounters struct {
 }
 
 // readOOMCounters parses the kernel-supplied key=value list in
-// memory.events. Returns zeroed counters when the file is missing or
-// malformed — the watcher treats that as "no event yet".
-func readOOMCounters(path string) oomCounters {
+// memory.events. Zeroed counters, and no error, when the file is
+// missing: no event yet.
+func readOOMCounters(path string) (oomCounters, error) {
 	f, err := os.Open(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return oomCounters{}, nil
+	}
 	if err != nil {
-		return oomCounters{}
+		return oomCounters{}, err
 	}
 	defer f.Close()
 	var out oomCounters
@@ -134,7 +148,7 @@ func readOOMCounters(path string) oomCounters {
 			out.oomGroupKill = v
 		}
 	}
-	return out
+	return out, scanner.Err()
 }
 
 // setOOMPollIntervalForTesting overrides the watcher's poll interval.

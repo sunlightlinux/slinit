@@ -63,16 +63,16 @@ func TestReadOOMCountersHappyPath(t *testing.T) {
 	dir := t.TempDir()
 	p := filepath.Join(dir, "memory.events")
 	writeMemoryEvents(t, p, 3, 1)
-	got := readOOMCounters(p)
+	got, _ := readOOMCounters(p)
 	if got.oomKill != 3 || got.oomGroupKill != 1 {
 		t.Errorf("got %+v want {3 1}", got)
 	}
 }
 
 func TestReadOOMCountersMissing(t *testing.T) {
-	got := readOOMCounters("/nonexistent/memory.events")
-	if got.oomKill != 0 || got.oomGroupKill != 0 {
-		t.Errorf("missing file should yield zeros, got %+v", got)
+	got, err := readOOMCounters("/nonexistent/memory.events")
+	if err != nil || got.oomKill != 0 || got.oomGroupKill != 0 {
+		t.Errorf("missing file should yield zeros, got %+v, %v", got, err)
 	}
 }
 
