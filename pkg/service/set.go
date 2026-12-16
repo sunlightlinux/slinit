@@ -271,6 +271,9 @@ type ServiceSet struct {
 	// with no cgroup it may write, whose services stay in its own.
 	sliceRoot string
 	slicesOff bool
+	// cgroupTop is the highest cgroup whose controllers this instance may
+	// hand down; "" when the hierarchy is another manager's.
+	cgroupTop string
 
 	// Default CPU affinity (from --cpu-affinity/-a)
 	defaultCPUAffinity []uint
@@ -1482,6 +1485,12 @@ func (ss *ServiceSet) DefaultCgroupPath() string     { return ss.defaultCgroupPa
 func (ss *ServiceSet) SetSliceRoot(p string) {
 	ss.sliceRoot, ss.slicesOff = p, p == ""
 }
+
+// SetCgroupTop sets the highest cgroup whose controllers this instance
+// enables for the cgroups below: the root for PID 1, its delegated cgroup
+// for a user instance. Unset, only the parent of a service's cgroup is
+// written: another manager owns what is above. Set once at start.
+func (ss *ServiceSet) SetCgroupTop(p string) { ss.cgroupTop = p }
 
 // SliceRoot is where a slice setting puts a service's cgroup; false when
 // slices are off.

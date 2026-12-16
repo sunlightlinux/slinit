@@ -647,7 +647,7 @@ func StartProcess(params ExecParams) (int, <-chan ChildExit, error) {
 	// fall back to the post-fork attach in applyPostForkAttrs.
 	var cgroupFD *os.File
 	if params.CgroupPath != "" {
-		if fd, err := PrepareCgroupForFD(params.CgroupPath, params.CgroupSettings); err == nil {
+		if fd, err := PrepareCgroupForFD(params.CgroupPath, params.CgroupSettings, params.cgroupLevels()); err == nil {
 			cgroupFD = fd
 			cmd.SysProcAttr.UseCgroupFD = true
 			cmd.SysProcAttr.CgroupFD = int(fd.Fd())
@@ -688,10 +688,8 @@ func StartProcess(params ExecParams) (int, <-chan ChildExit, error) {
 	if params.Delegate && params.CgroupPath != "" {
 		ctrls := params.DelegateControllers
 		if len(ctrls) == 0 {
-			// Everything the parent can pass down. Asking for what is not
-			// there would just fail per-controller, but resolving it here
-			// means `delegate = yes` reports what it actually granted.
-			ctrls = AvailableControllers(filepath.Dir(params.CgroupPath))
+			// Everything the levels above can pass down.
+			ctrls = params.cgroupLevels().offered(params.CgroupPath)
 		}
 		uid, gid := -1, -1
 		if params.RunAsUID != 0 {
@@ -700,7 +698,7 @@ func StartProcess(params ExecParams) (int, <-chan ChildExit, error) {
 		if params.RunAsGID != 0 {
 			gid = int(params.RunAsGID)
 		}
-		if err := DelegateCgroup(params.CgroupPath, ctrls, uid, gid); err != nil {
+		if err := DelegateCgroup(params.CgroupPath, ctrls, uid, gid, params.cgroupLevels()); err != nil {
 			// Fatal for a cgroup the service asked for (slice or cgroup):
 			// a payload that expects to manage its own cgroups must not
 			// start without them. A cgroup slinit gave a systemd unit on
@@ -729,7 +727,7 @@ func StartProcess(params ExecParams) (int, <-chan ChildExit, error) {
 		// could not manage the delegated cgroup it was given. systemd
 		// unshares in the service's cgroup and attaches after, too.
 		if sp := params.SpawnCgroupPath(); params.Delegate && sp != params.CgroupPath {
-			if err := DelegateCgroup(sp, nil, uid, gid); err != nil {
+			if err := DelegateCgroup(sp, nil, uid, gid, CgroupLevels{}); err != nil {
 				return 0, nil, &ExecError{Stage: StageEnterCgroup, Err: fmt.Errorf("cgroup %s: %w", sp, err)}
 			}
 			if !moveAfterFork(params) {
@@ -744,6 +742,15 @@ func StartProcess(params ExecParams) (int, <-chan ChildExit, error) {
 					cmd.SysProcAttr.CgroupFD = int(fd.Fd())
 				}
 			}
+		}
+	}
+
+	// A cgroup the child is about to enter may still hand controllers
+	// down from an earlier use; the kernel would refuse the entry.
+	if params.CgroupPath != "" {
+		releaseControllers(params.SpawnCgroupPath())
+		if moveAfterFork(params) {
+			releaseControllers(params.CgroupPath)
 		}
 	}
 
@@ -777,6 +784,11 @@ func StartProcess(params ExecParams) (int, <-chan ChildExit, error) {
 		syscall.Umask(prevUmask)
 	}
 	if err != nil {
+		if cgroupFD != nil && errors.Is(err, syscall.EBUSY) {
+			if why := innerProcessError(cgroupFD.Name(), err); why != nil {
+				return 0, nil, &ExecError{Stage: StageEnterCgroup, Err: why}
+			}
+		}
 		return 0, nil, &ExecError{Stage: StageDoExec, Err: err}
 	}
 	started = true

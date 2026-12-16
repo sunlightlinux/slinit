@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -3895,6 +3896,28 @@ func (sr *ServiceRecord) EffectiveCgroupPath() string {
 	return sr.services.DefaultCgroupPath()
 }
 
+// servicesRunIn reports whether processes of another loaded service, or of
+// the services without a cgroup of their own (the daemon's shared default
+// one), go directly into the cgroup dir. A cgroup cannot both hold
+// processes and hand controllers down, so a start of this service enables
+// none there: that service's own start would fail.
+func (sr *ServiceRecord) servicesRunIn(dir string) bool {
+	if d := sr.services.DefaultCgroupPath(); d != "" && filepath.Clean(d) == dir {
+		return true
+	}
+	for _, s := range sr.services.ListServices() {
+		switch s.Type() {
+		case TypeProcess, TypeBGProcess, TypeScripted:
+		default:
+			continue // runs nothing in a cgroup
+		}
+		if r := s.Record(); r != sr && filepath.Clean(r.EffectiveCgroupPath()) == dir {
+			return true
+		}
+	}
+	return false
+}
+
 // ApplyProcessAttrs fills ExecParams with process attributes from this record.
 func (sr *ServiceRecord) ApplyProcessAttrs(params *process.ExecParams) {
 	params.Nice = sr.nice
@@ -3926,6 +3949,9 @@ func (sr *ServiceRecord) ApplyProcessAttrs(params *process.ExecParams) {
 	sr.hadBindFilter = sr.hadBindFilter || bindOn
 	params.DetachBindFilter = !bindOn && sr.hadBindFilter && params.DeviceFilterOwnCgroup
 	params.CgroupSettings = sr.cgroupSettings
+	params.CgroupTop = sr.services.cgroupTop
+	params.CgroupInSlice = sr.cgroupPath == "" && sr.slice != ""
+	params.CgroupHeld = sr.servicesRunIn
 	// Only a cgroup of the service's own may be handed over.
 	params.Delegate = sr.delegate && sr.OwnCgroupPath() != ""
 	params.CgroupBestEffort = sr.cgroupImplied && sr.cgroupPath == ""

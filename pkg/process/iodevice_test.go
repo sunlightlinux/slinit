@@ -69,7 +69,7 @@ func TestApplyCgroupSettingsResolvesDevices(t *testing.T) {
 		{File: "io.max", Value: "rbps=1000000", Device: "8:16"},
 		{File: "io.weight", Value: "200", Device: "/nonexistent/disk"},
 		{File: "pids.max", Value: "10"},
-	})
+	}, CgroupLevels{})
 	if err == nil || !strings.Contains(err.Error(), "/nonexistent/disk") {
 		t.Errorf("unresolvable device not reported: %v", err)
 	}

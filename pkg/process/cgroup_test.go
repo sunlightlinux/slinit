@@ -27,7 +27,7 @@ func TestApplyCgroupSettingsWritesFiles(t *testing.T) {
 		{File: "cpu.weight", Value: "50"},
 	}
 
-	err := applyCgroupSettings(cgDir, settings)
+	err := applyCgroupSettings(cgDir, settings, CgroupLevels{})
 	if err != nil {
 		t.Fatalf("applyCgroupSettings: %v", err)
 	}
@@ -65,7 +65,7 @@ func TestApplyCgroupSettingsAutoCreateDir(t *testing.T) {
 		{File: "pids.max", Value: "42"},
 	}
 
-	err := applyCgroupSettings(cgDir, settings)
+	err := applyCgroupSettings(cgDir, settings, CgroupLevels{})
 	if err != nil {
 		t.Fatalf("applyCgroupSettings: %v", err)
 	}
@@ -121,6 +121,10 @@ func TestEnableSubtreeControllers(t *testing.T) {
 	if err := os.MkdirAll(child, 0755); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
+	subtreeCtl := filepath.Join(parent, "cgroup.subtree_control")
+	if err := os.WriteFile(subtreeCtl, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
 
 	settings := []CgroupSetting{
 		{File: "memory.max", Value: "1G"},
@@ -129,15 +133,13 @@ func TestEnableSubtreeControllers(t *testing.T) {
 		{File: "memory.high", Value: "800M"}, // duplicate controller: memory
 	}
 
-	enableSubtreeControllers(child, settings)
+	enableSubtreeControllers(child, settings, CgroupLevels{})
 
-	// The function writes "+controller" to parent's cgroup.subtree_control.
-	// On a tmpfs this just creates a file — we verify the last write per
-	// controller (or that the file was touched).
-	subtreeCtl := filepath.Join(parent, "cgroup.subtree_control")
-	_, err := os.Stat(subtreeCtl)
-	if err != nil {
-		t.Fatalf("subtree_control should have been written: %v", err)
+	// Each controller once; the writes land in a plain file one over
+	// the other, as each opens it anew.
+	b, err := os.ReadFile(subtreeCtl)
+	if err != nil || !strings.HasPrefix(string(b), "+cpu") {
+		t.Fatalf("parent's subtree_control = %q, %v, want +cpu first", b, err)
 	}
 }
 
@@ -147,12 +149,11 @@ func TestEnableSubtreeControllers(t *testing.T) {
 func TestControllersEnabledOnEveryLevel(t *testing.T) {
 	for name, enable := range map[string]func(cg string) error{
 		"settings": func(cg string) error {
-			return applyCgroupSettings(cg, []CgroupSetting{{File: "memory.max", Value: "1"}})
+			return applyCgroupSettings(cg, []CgroupSetting{{File: "memory.max", Value: "1"}}, CgroupLevels{Top: cgroupRoot})
 		},
-		"one setting": func(cg string) error {
-			return WriteCgroupSetting(cg, CgroupSetting{File: "memory.max", Value: "1"})
+		"delegate": func(cg string) error {
+			return DelegateCgroup(cg, []string{"memory"}, -1, -1, CgroupLevels{Top: cgroupRoot})
 		},
-		"delegate": func(cg string) error { return DelegateCgroup(cg, []string{"memory"}, -1, -1) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			root := t.TempDir()
@@ -391,7 +392,7 @@ func TestDelegateCgroupEnablesControllersOnTheParentNotItself(t *testing.T) {
 	// two would be asserting that tmpfs behaves like cgroupfs, which it
 	// does not. What the design claims — and what is worth pinning — is
 	// WHICH cgroup gets written, not how the kernel merges the writes.
-	if err := DelegateCgroup(svc, []string{"memory"}, -1, -1); err != nil {
+	if err := DelegateCgroup(svc, []string{"memory"}, -1, -1, CgroupLevels{}); err != nil {
 		t.Fatalf("DelegateCgroup: %v", err)
 	}
 

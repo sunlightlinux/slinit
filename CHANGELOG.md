@@ -338,8 +338,23 @@ verified with `git tag -v`.
   cgroup above has it too. A service in `system.slice/system-foo.slice`,
   or in any slice on a machine where nothing had enabled the controller
   in the root cgroup, ran without its limits, with a post-fork warning in
-  the log. Every level from the root down is enabled now, for
-  `delegate` and `slinitctl set-property` as well.
+  the log. Every slice from the root down to the parent is enabled now,
+  for `delegate` as well; `delegate = yes` there gave no controller at
+  all. A user instance stops at its own delegated cgroup; a system
+  instance that is not PID 1 still enables the parent alone.
+
+- **A service whose cgroup has another service's below it starts.** With
+  `cgroup = /sys/fs/cgroup/x/a` on one and a limited service in
+  `x/a/b`, starting the second first made the first fail with "device or
+  resource busy", also after the second had stopped: the kernel keeps
+  processes out of a cgroup that hands controllers down. slinit no longer
+  enables them in a cgroup a loaded service or `--cgroup-path` uses; the
+  service below runs without the limit and the log says why. Controllers
+  left in a cgroup where nothing runs are taken out before a start, and
+  a start that still cannot enter its cgroup says why.
+
+- **No plain file named `cgroup.subtree_control` is left** where the
+  hierarchy is not cgroup v2.
 
 ## [4.20.0] — 2026-12-13
 

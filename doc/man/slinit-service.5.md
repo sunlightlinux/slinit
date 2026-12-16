@@ -3132,6 +3132,12 @@ kernel stacks filters and takes the most restrictive result.
     systemd unit loaded directly that sets resource-control directives
     and no **Slice=** gets *system.slice*, as systemd gives it.
 
+    The kernel does not let a cgroup both hold processes and limit the
+    cgroups below it. So a service in a cgroup below another service's,
+    or below the **\--cgroup-path** one, runs without its limits, and the
+    log says so (since 4.21.0; before, the service above could no longer
+    start). Give each a cgroup beside the other, in a slice.
+
 **slice**=*name*
 :   Hierarchical parent, systemd-style. With no **cgroup** of its own the
     service runs in */sys/fs/cgroup/*\<slice\>*/*\<service\>, so a family
@@ -3154,8 +3160,10 @@ kernel stacks filters and takes the most restrictive result.
     offer and so changes meaning when the parent does.
 
     What slinit does: creates the cgroup, enables the named controllers in
-    the *cgroup.subtree_control* of every cgroup **above** it (only the
-    parent's before 4.21.0) so they are available inside
+    the **parent's** *cgroup.subtree_control*, and in those of the slices
+    above it up to the root (since 4.21.0; a user instance stops at its
+    own delegated cgroup, and a system instance that is not PID 1 writes
+    the parent's alone), so they are available inside
     the service's cgroup, and — when the service runs unprivileged
     (**run-as**) — chowns the cgroup directory, *cgroup.procs*,
     *cgroup.subtree_control* and *cgroup.threads* to that user. Nothing

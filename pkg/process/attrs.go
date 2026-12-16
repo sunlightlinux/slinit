@@ -5,7 +5,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -55,7 +54,7 @@ func applyPostForkAttrs(pid int, params ExecParams, inCgroup bool) []error {
 		// Apply cgroup settings (resource limits) BEFORE moving the process
 		// into the cgroup. This ensures limits are in effect from the start.
 		if len(params.CgroupSettings) > 0 {
-			if err := applyCgroupSettings(params.CgroupPath, params.CgroupSettings); err != nil {
+			if err := applyCgroupSettings(params.CgroupPath, params.CgroupSettings, params.cgroupLevels()); err != nil {
 				errs = append(errs, fmt.Errorf("cgroup-settings: %w", err))
 			}
 		}
@@ -226,7 +225,7 @@ func applyCgroup(pid int, cgroupPath string) error {
 //
 // Caller is responsible for closing the returned fd after Start.
 // Requires Linux ≥5.7 for CLONE_INTO_CGROUP at fork time.
-func PrepareCgroupForFD(cgroupPath string, settings []CgroupSetting) (*os.File, error) {
+func PrepareCgroupForFD(cgroupPath string, settings []CgroupSetting, levels CgroupLevels) (*os.File, error) {
 	if err := validateCgroupPath(cgroupPath); err != nil {
 		return nil, err
 	}
@@ -236,22 +235,23 @@ func PrepareCgroupForFD(cgroupPath string, settings []CgroupSetting) (*os.File, 
 	if len(settings) > 0 {
 		// Best-effort: settings write failures here are non-fatal because
 		// the post-fork path retries the same writes (idempotent).
-		_ = applyCgroupSettings(cgroupPath, settings)
+		_ = applyCgroupSettings(cgroupPath, settings, levels)
 	}
 	return os.Open(cgroupPath)
 }
 
 // ApplyCgroupSettings is applyCgroupSettings for callers outside the
-// package: slinit-logind writes a session's limits into its scope with it.
+// package: slinit-logind writes a session's limits into its scope with it,
+// below user.slice and user-UID.slice, which hold no processes.
 func ApplyCgroupSettings(cgroupPath string, settings []CgroupSetting) error {
-	return applyCgroupSettings(cgroupPath, settings)
+	return applyCgroupSettings(cgroupPath, settings, CgroupLevels{Top: cgroupRoot})
 }
 
 // applyCgroupSettings writes resource limit values to the cgroup directory.
 // It also enables the required controllers on the cgroups above
-// (enableControllers): writing "memory.max" needs "+memory" in the
+// (CgroupLevels): writing "memory.max" needs "+memory" in the
 // parent's cgroup.subtree_control.
-func applyCgroupSettings(cgroupPath string, settings []CgroupSetting) error {
+func applyCgroupSettings(cgroupPath string, settings []CgroupSetting, levels CgroupLevels) error {
 	if err := validateCgroupPath(cgroupPath); err != nil {
 		return err
 	}
@@ -267,7 +267,7 @@ func applyCgroupSettings(cgroupPath string, settings []CgroupSetting) error {
 
 	// Enable required controllers on the cgroups above. Extract controller names
 	// from the settings (the part before the dot in the filename).
-	enableSubtreeControllers(cgroupPath, settings)
+	enableSubtreeControllers(cgroupPath, settings, levels)
 
 	var lastErr error
 	for _, s := range settings {
@@ -284,7 +284,7 @@ func applyCgroupSettings(cgroupPath string, settings []CgroupSetting) error {
 			value = line
 		}
 		if err := os.WriteFile(path, []byte(value), 0200); err != nil {
-			lastErr = fmt.Errorf("write %s=%s: %w", s.File, value, err)
+			lastErr = fmt.Errorf("write %s=%s: %w%s", s.File, value, err, levels.whyNot(cgroupPath, s.File))
 		}
 		if s.File == "io.weight" && s.Device != "" {
 			writeBFQWeight(cgroupPath, value)
@@ -366,7 +366,7 @@ func ValidSubgroupName(n string) bool {
 //  1. A controller is only usable in a cgroup if the PARENT lists it in
 //     cgroup.subtree_control. Until then the child's cgroup.controllers is
 //     empty and writing to its subtree_control fails with ENOENT. So the
-//     controllers are enabled on every level above, which is what makes
+//     controllers are enabled on the levels above, which is what makes
 //     them available inside the delegated cgroup.
 //
 //  2. A cgroup that holds processes cannot have controllers enabled in its
@@ -387,7 +387,7 @@ func ValidSubgroupName(n string) bool {
 // permissions.
 //
 // uid/gid of -1 means the service runs as root and nothing is chowned.
-func DelegateCgroup(cgroupPath string, controllers []string, uid, gid int) error {
+func DelegateCgroup(cgroupPath string, controllers []string, uid, gid int, levels CgroupLevels) error {
 	if err := validateCgroupPath(cgroupPath); err != nil {
 		return err
 	}
@@ -403,7 +403,7 @@ func DelegateCgroup(cgroupPath string, controllers []string, uid, gid int) error
 			return err
 		}
 	}
-	enableControllers(cgroupPath, controllers)
+	levels.enable(cgroupPath, controllers)
 
 	if uid < 0 && gid < 0 {
 		return nil
@@ -485,50 +485,6 @@ func RemoveCgroupTree(path string) error {
 		}
 	}
 	return nil
-}
-
-// enableSubtreeControllers enables the controllers the settings need for
-// cgroupPath: "memory.max" needs the memory controller. Errors are
-// ignored: the writes that follow fail with a clear error if the
-// controller is not available.
-func enableSubtreeControllers(cgroupPath string, settings []CgroupSetting) {
-	var ctrls []string
-	for _, s := range settings {
-		if ctrl, _, ok := strings.Cut(s.File, "."); ok && ctrl != "" && ctrl != "cgroup" && !slices.Contains(ctrls, ctrl) {
-			ctrls = append(ctrls, ctrl)
-		}
-	}
-	enableControllers(cgroupPath, ctrls)
-}
-
-// enableControllers makes ctrls available in cgroupPath. The kernel takes
-// "+memory" in a cgroup's cgroup.subtree_control only when that cgroup
-// was given memory by its own parent, so every level is written, from the
-// root down to cgroupPath's parent. With the parent's alone, a service in
-// a nested slice (system.slice/system-foo.slice), or in any slice on a
-// machine where nothing had enabled the controller in the root, ran
-// without the limits it asks for. Best effort, one controller at a time:
-// a kernel without one, or a level slinit may not write (a container's, a
-// user instance's), leaves the others. Nothing is written when the cgroup
-// has them all.
-func enableControllers(cgroupPath string, ctrls []string) {
-	have := AvailableControllers(cgroupPath)
-	ctrls = slices.DeleteFunc(slices.Clone(ctrls), func(c string) bool { return slices.Contains(have, c) })
-	if len(ctrls) == 0 {
-		return
-	}
-	rel, err := filepath.Rel(cgroupRoot, cgroupPath)
-	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, "../") {
-		return
-	}
-	comps := strings.Split(rel, "/")
-	dir := cgroupRoot
-	for _, c := range comps {
-		for _, ctrl := range ctrls {
-			_ = os.WriteFile(dir+"/cgroup.subtree_control", []byte("+"+ctrl), 0200)
-		}
-		dir = filepath.Join(dir, c)
-	}
 }
 
 // KillCgroup sends a signal to every process in a cgroup v2 subtree.

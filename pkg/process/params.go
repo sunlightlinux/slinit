@@ -244,6 +244,11 @@ type ExecParams struct {
 	// e.g., {"memory.max", "536870912"} or {"pids.max", "100"}.
 	// The cgroup directory is created if it does not exist.
 	CgroupSettings []CgroupSetting
+	// CgroupTop, CgroupInSlice and CgroupHeld say which cgroups above
+	// CgroupPath may be told to hand controllers down: CgroupLevels.
+	CgroupTop     string
+	CgroupInSlice bool
+	CgroupHeld    func(dir string) bool
 
 	// Pressure are the PSI watches the service is told about through
 	// $MEMORY_PRESSURE_WATCH and the CPU and IO pairs (pressure.go).

@@ -1209,6 +1209,9 @@ func main() {
 		serviceSet.SetDefaultCgroupPath(cgroupPath)
 		logger.Info("Default cgroup path: %s", cgroupPath)
 	}
+	if isPID1 {
+		serviceSet.SetCgroupTop("/sys/fs/cgroup")
+	}
 	// A user instance makes its slices under its own cgroup, as
 	// systemd --user does under user@UID.service, when that cgroup was
 	// delegated to it; otherwise slice settings are ignored and its
@@ -1216,6 +1219,7 @@ func main() {
 	if userMode && !systemMode {
 		root, err := userSliceRoot("/proc/self/cgroup", "/sys/fs/cgroup", os.Getpid(), os.Getuid())
 		serviceSet.SetSliceRoot(root)
+		serviceSet.SetCgroupTop(root)
 		if err != nil {
 			logger.Info("No delegated cgroup (%v): slice settings are ignored, services run in this instance's cgroup", err)
 		} else {
