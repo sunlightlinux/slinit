@@ -523,6 +523,15 @@ verified with `git tag -v`.
   the logger panicked. The service now starts as before once a descriptor
   is free.
 
+- **An `output-logger` or `error-logger` that cannot be started is tried
+  again.** After five failed restarts slinit discarded the service's output
+  until the service was restarted, so a fork refused for a few seconds
+  (process limit, memory) cost it its log. It still discards the output, so
+  that the service does not block, but tries the logger every 30 seconds
+  and says so when it runs again. A logger stopped right after it was
+  started is also waited for: it stayed a zombie, and slinit kept a
+  descriptor for each.
+
 ## [4.20.0] — 2026-12-13
 
 **`slinit-journalctl` shows the whole current boot.** One change on top

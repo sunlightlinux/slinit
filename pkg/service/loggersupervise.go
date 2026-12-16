@@ -3,12 +3,13 @@ package service
 import (
 	"context"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"sync"
 	"syscall"
 	"time"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/sunlightlinux/slinit/internal/crashguard"
 	"github.com/sunlightlinux/slinit/pkg/process"
@@ -33,21 +34,28 @@ import (
 //     lines written while it was down are delivered rather than lost.
 //
 // The cost is that a pipe nobody drains eventually fills and the
-// service blocks writing to it. That is why giving up is a state and
-// not an error: after restartLimit consecutive failures the supervisor
-// drains the pipe itself, which keeps the service running — logs are
-// being dropped at that point, and it says so once, loudly.
+// service blocks writing to it. So after restartLimit consecutive
+// failures the supervisor drains the pipe itself, which keeps the
+// service running — logs are being dropped at that point, and it says
+// so once, loudly — and tries the logger again every loggerRetryInterval:
+// a fork refused for a few seconds (EAGAIN, ENOMEM) used to cost the
+// service its log until its next restart.
 const (
-	// Matches immortal's logger restart pause. Long enough that a
-	// logger failing on every exec cannot spin, short enough that the
-	// 64 KiB pipe buffer absorbs a busy service's output meanwhile.
-	loggerRestartDelay = time.Second
-
-	// Consecutive failures before the supervisor stops trying. A
-	// logger that cannot survive five attempts is misconfigured, not
-	// unlucky.
+	// Consecutive failures before the supervisor drains the pipe and
+	// tries only every loggerRetryInterval. A logger that cannot be
+	// started in five attempts is most likely misconfigured.
 	loggerRestartLimit = 5
 )
+
+// loggerRestartDelay is the pause before a logger that exited is started
+// again: immortal's. Long enough that one failing on every exec cannot
+// spin, short enough that the 64 KiB pipe buffer absorbs a busy service's
+// output meanwhile. Both are variables for tests.
+var loggerRestartDelay = time.Second
+
+// loggerRetryInterval is how long the supervisor discards the output
+// between two attempts once the limit was reached.
+var loggerRetryInterval = 30 * time.Second
 
 // loggerSupervisor keeps one logger command running for a service.
 type loggerSupervisor struct {
@@ -99,7 +107,7 @@ func startLoggerSupervisor(argv []string, svcName, label string, logger ServiceL
 		return nil, nil, err
 	}
 	ls.cmd = cmd
-	crashguard.Go("service.startLoggerSupervisor/supervise", ls.supervise)
+	crashguard.Go1("service.startLoggerSupervisor/supervise", ls.supervise, cmd)
 	return w, ls, nil
 }
 
@@ -121,14 +129,20 @@ func (ls *loggerSupervisor) spawn() (*exec.Cmd, error) {
 }
 
 // supervise waits for the current logger and restarts it when it exits
-// of its own accord. Returns once the supervisor is stopped or has given
-// up and fallen back to draining.
-func (ls *loggerSupervisor) supervise() {
+// of its own accord. Returns once the supervisor is stopped or the
+// service has closed its end of the pipe.
+//
+// cmd is the logger already running, handed over rather than looked up:
+// a Stop that came before this goroutine did (a service whose start
+// failed right after its logger's) had cleared ls.cmd, and the logger
+// was then never waited for. Its pidfd stayed open for good, one more
+// for every such start.
+func (ls *loggerSupervisor) supervise(cmd *exec.Cmd) {
 	defer close(ls.done)
 
 	failures := 0
 	for {
-		if cmd := ls.current(); cmd != nil {
+		if cmd != nil {
 			// RunAdhoc's sibling problem: PID 1's reaper can collect
 			// this child before Wait sees it. WaitAdhoc registers it
 			// with the exit router so the real status comes back
@@ -152,30 +166,41 @@ func (ls *loggerSupervisor) supervise() {
 				ls.svcName, ls.label, describeLoggerExit(waitErr))
 		}
 
-		time.Sleep(loggerRestartDelay)
+		if failures < loggerRestartLimit {
+			time.Sleep(loggerRestartDelay)
+		} else if !ls.drainFor(loggerRetryInterval) {
+			return
+		}
 		if ls.isStopped() {
 			return
 		}
 
 		next, err := ls.spawn()
 		if err == nil {
-			ls.setCurrent(next)
+			if failures >= loggerRestartLimit {
+				ls.logger.Info("Service '%s': %s is running again",
+					ls.svcName, ls.label)
+			}
+			if !ls.setCurrent(next) {
+				return
+			}
+			cmd = next
 			failures = 0
 			continue
 		}
-		ls.setCurrent(nil)
+		cmd = nil
 
 		failures++
-		if failures >= loggerRestartLimit {
+		switch {
+		case failures < loggerRestartLimit:
+			ls.logger.Error("Service '%s': %s restart failed (%v), attempt %d of %d",
+				ls.svcName, ls.label, err, failures, loggerRestartLimit)
+		case failures == loggerRestartLimit:
 			ls.logger.Error("Service '%s': %s could not be restarted after %d "+
 				"attempts (%v) — draining its output and DISCARDING it so the "+
-				"service does not block on a full pipe",
-				ls.svcName, ls.label, loggerRestartLimit, err)
-			ls.drain()
-			return
+				"service does not block on a full pipe; trying again every %v",
+				ls.svcName, ls.label, loggerRestartLimit, err, loggerRetryInterval)
 		}
-		ls.logger.Error("Service '%s': %s restart failed (%v), attempt %d of %d",
-			ls.svcName, ls.label, err, failures, loggerRestartLimit)
 	}
 }
 
@@ -220,24 +245,20 @@ func (ls *loggerSupervisor) forgetReaped(cmd *exec.Cmd) {
 	}
 }
 
-// current returns the running logger, or nil when none is.
-func (ls *loggerSupervisor) current() *exec.Cmd {
+// setCurrent records a logger just started. False when Stop came first:
+// the logger is then killed, and waited for here.
+func (ls *loggerSupervisor) setCurrent(cmd *exec.Cmd) bool {
 	ls.mu.Lock()
 	defer ls.mu.Unlock()
-	return ls.cmd
-}
-
-func (ls *loggerSupervisor) setCurrent(cmd *exec.Cmd) {
-	ls.mu.Lock()
-	defer ls.mu.Unlock()
-	if ls.stopped && cmd != nil && cmd.Process != nil {
+	if ls.stopped {
 		// Stop raced us; do not leave an unowned child behind, nor
 		// the pidfd only WaitAdhoc releases.
 		_ = cmd.Process.Kill()
 		crashguard.Go("service.setCurrent/WaitAdhoc", func() { process.WaitAdhoc(cmd) })
-		return
+		return false
 	}
 	ls.cmd = cmd
+	return true
 }
 
 // isStopped reports whether the supervisor must not restart the logger.
@@ -272,12 +293,39 @@ func (ls *loggerSupervisor) retire(grace time.Duration) {
 	})
 }
 
-// drain reads and discards whatever the service writes, so a service
-// whose logger is gone for good keeps running instead of blocking on a
-// full pipe. Returns when the write end closes (service gone) or the
-// supervisor is stopped (readEnd closed under it).
-func (ls *loggerSupervisor) drain() {
-	_, _ = io.Copy(io.Discard, ls.readEnd)
+// drainFor reads and discards whatever the service writes for d, so a
+// service whose logger cannot be started keeps running instead of
+// blocking on a full pipe. False when there is nothing more to wait for:
+// the write end closed (service gone) or the supervisor was stopped.
+//
+// It polls: the descriptor is in blocking mode since the first logger
+// was given it, so neither a deadline nor Close would end a read.
+func (ls *loggerSupervisor) drainFor(d time.Duration) bool {
+	rc, err := ls.readEnd.SyscallConn()
+	if err != nil {
+		return false
+	}
+	buf := make([]byte, 4096)
+	for end := time.Now().Add(d); ; {
+		left := time.Until(end)
+		if left <= 0 {
+			return true
+		}
+		if ls.isStopped() {
+			return false
+		}
+		n := 1
+		cerr := rc.Control(func(fd uintptr) {
+			fds := []unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}}
+			// A second at most, to notice a Stop.
+			if r, _ := unix.Poll(fds, int(min(left, time.Second).Milliseconds())+1); r > 0 {
+				n, _ = unix.Read(int(fd), buf)
+			}
+		})
+		if cerr != nil || n == 0 {
+			return false // closed by Stop, or the service's end is
+		}
+	}
 }
 
 // Stop kills the logger and releases the pipe read end. Idempotent.
@@ -299,7 +347,6 @@ func (ls *loggerSupervisor) Stop() {
 		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 		_ = cmd.Process.Kill()
 	}
-	// Closing the read end also unblocks a drain() in progress.
 	if ls.readEnd != nil {
 		_ = ls.readEnd.Close()
 	}
