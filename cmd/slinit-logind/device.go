@@ -18,14 +18,12 @@
 package main
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"os"
 	"slices"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/godbus/dbus/v5"
 	"golang.org/x/sys/unix"
@@ -761,28 +759,13 @@ func (m *manager) watchControllers() {
 	}
 	ch := make(chan *dbus.Signal, 64)
 	m.conn.Signal(ch)
+	// Those of before a restart, now that one leaving is heard.
+	m.adoptControllers()
 	for sig := range ch {
 		if name := vanishedName(sig); name != "" {
 			m.controllerLeft(name)
 		}
 	}
-}
-
-// busNameTimeout bounds the question busNameGone asks.
-const busNameTimeout = 10 * time.Second
-
-// busNameGone reports whether the bus daemon says that nobody has name
-// any more. No answer is not a yes. A variable for the tests.
-var busNameGone = func(m *manager, name string) bool {
-	if m.conn == nil {
-		return false
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), busNameTimeout)
-	defer cancel()
-	var has bool
-	err := m.conn.Object("org.freedesktop.DBus", "/org/freedesktop/DBus").
-		CallWithContext(ctx, "org.freedesktop.DBus.NameHasOwner", 0, name).Store(&has)
-	return err == nil && !has
 }
 
 // controlDropped runs once a session's controller is gone and before its

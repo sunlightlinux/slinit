@@ -125,6 +125,7 @@ func (s *sessionObject) SetType(sender dbus.Sender, typ string) *dbus.Error {
 // between can only set its type after the restore, never have it undone.
 func (m *manager) restoreTypeLocked(id string) {
 	_ = m.updateSessionLocked(id, func(r *SessionRecord) *dbus.Error {
+		r.Controller, r.ControllerPIDFDID = "", 0
 		if r.TypeChanged {
 			r.Type, r.OriginalType, r.TypeChanged = r.OriginalType, "", false
 		}

@@ -13,6 +13,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -229,7 +230,7 @@ func sessionPropValues(rec SessionRecord) map[string]any {
 		"IdleHint":               false,
 		"IdleSinceHint":          uint64(0),
 		"IdleSinceHintMonotonic": uint64(0),
-		"LockedHint":             false,
+		"LockedHint":             rec.LockedHint,
 		"CanIdle":                classCanIdle(rec.Class),
 		"CanLock":                classCanLock(rec.Class),
 		"TimestampMonotonic":     createdAtMonotonic(rec.CreatedAt),
@@ -781,16 +782,28 @@ func (s *sessionObject) SetLockedHint(sender dbus.Sender, locked bool) *dbus.Err
 	if err := s.m.authorizeSessionOwner(sender, s.id, "SetLockedHint"); err != nil {
 		return err
 	}
-	// SESSION_CLASS_CAN_LOCK, as systemd's session_set_locked_hint: a
-	// greeter, a lock screen or a background session has no lock of
-	// its own to report.
+	// Kept in the record: the owner reports it when it changes, so a
+	// daemon restarted behind a locked screen answered "no" until the
+	// next time.
+	sessionMu.Lock()
+	defer sessionMu.Unlock()
 	var rec SessionRecord
 	if !readJSON(sessionFile(s.id), &rec) {
 		return dbus.NewError("org.freedesktop.login1.NoSuchSession", []any{s.id})
 	}
+	// SESSION_CLASS_CAN_LOCK, as systemd's session_set_locked_hint: a
+	// greeter, a lock screen or a background session has no lock of
+	// its own to report.
 	if !classCanLock(rec.Class) {
 		return dbus.NewError("org.freedesktop.DBus.Error.NotSupported",
 			[]any{"Session does not support lock screen."})
+	}
+	if rec.LockedHint != locked {
+		rec.LockedHint = locked
+		if err := writeJSONAtomic(sessionFile(s.id), rec); err != nil {
+			// The running daemon still tells it.
+			s.m.dbgf("session %s: LockedHint will not survive a restart: %v", s.id, err)
+		}
 	}
 	s.m.setSessionProp(s.id, "LockedHint", locked)
 	return nil
@@ -831,9 +844,13 @@ func (s *sessionObject) TakeControl(sender dbus.Sender, force bool) *dbus.Error 
 	// leaving (controllerLeft found nothing of its to release), and would
 	// keep the session taken from every compositor after it. Asked now,
 	// either the signal finds the control or this does.
-	if derr == nil && busNameGone(s.m, string(sender)) {
-		s.m.controllerLeft(string(sender))
-		return errNotController()
+	if derr == nil {
+		owner, err := busNameOwner(s.m, string(sender))
+		if errors.Is(err, errNameGone) {
+			s.m.controllerLeft(string(sender))
+			return errNotController()
+		}
+		s.m.rememberController(s.id, string(sender), owner)
 	}
 	s.m.dbgf("session %s: TakeControl(force=%v) from %s: %v", s.id, force, sender, errText(derr))
 	return derr

@@ -337,11 +337,20 @@ without it the node stays usable by whoever held it, through a VT
 switch and after it is released; the daemon says so once in its log
 the first time it happens.
 
-The daemon does not keep the devices it has handed out across a
-restart of its own. After one, the descriptors already handed out are
-neither paused on a VT switch nor revoked when their session lets go
-of them or ends, and the session has no controller until its
-compositor calls *TakeControl* again.
+A controller keeps its control across a restart of the daemon (since
+4.21.0): the session's record names it, and the new daemon gives control
+back, with the VT, when the same process still has that name on the bus.
+The compositor can go on taking devices, a keyboard plugged in later
+among them, and need not call *TakeControl* again; if it does, the
+answer is success. It takes a kernel with pidfs (6.9) to recognise the
+process; on an older one, and before 4.21.0, the session has no
+controller until its compositor calls *TakeControl* again. A controller
+that went away while no daemon ran gives the session its type back, as
+when it leaves the bus.
+
+The devices already handed out are not kept: after a restart the
+compositor's descriptors of them still work, but they are neither paused
+on a VT switch nor revoked when their session lets go of them or ends.
 
 # SESSION LIFETIME
 

@@ -214,6 +214,21 @@ verified with `git tag -v`.
   with C escapes. The three names are no longer passed on from the
   service's own environment: they always describe the connection.
 
+- **slinit-logind: a compositor stays in control when the daemon is
+  restarted.** Control was lost with the daemon that had given it, and
+  compositors ask for it once, at their start: a keyboard plugged in
+  after a crash or an upgrade of slinit-logind was refused
+  `NotInControl` until the next login, and at the next VT switch the
+  kernel put the VT back in text mode, keyboard on, under the running
+  desktop. The session's record now names its controller, and a new
+  daemon gives control and the VT back to it if the same process (by its
+  pidfd id, so from Linux 6.9) still has the name on the bus. The
+  descriptors handed out before are still not paused or revoked after a
+  restart.
+
+- **slinit-logind: `LockedHint` survives a restart of the daemon.** It
+  read "no" behind a locked screen until the next lock.
+
 ### Fixed
 
 - **slinit compiles on arm64 and riscv64.** `slinit`,

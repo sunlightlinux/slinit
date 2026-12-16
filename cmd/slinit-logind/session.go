@@ -86,6 +86,13 @@ type SessionRecord struct {
 	// to go back to when control is released (sessionsetters.go).
 	OriginalType string `json:"original_type,omitempty"`
 	TypeChanged  bool   `json:"type_changed,omitempty"`
+	// Controller is the bus name in control of the session, and
+	// ControllerPIDFDID the process behind it (controller.go), for a
+	// restarted daemon to find again.
+	Controller        string `json:"controller,omitempty"`
+	ControllerPIDFDID uint64 `json:"controller_pidfd_id,omitempty"`
+	// LockedHint is what the session last reported (SetLockedHint).
+	LockedHint bool `json:"locked_hint,omitempty"`
 }
 
 // leaderPIDFDID is the pidfd inode of rec's leader: the one recorded at

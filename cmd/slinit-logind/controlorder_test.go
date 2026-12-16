@@ -249,10 +249,15 @@ func TestTakeControlByACallerThatLeft(t *testing.T) {
 	if err := writeJSONAtomic(sessionFile("c1"), SessionRecord{ID: "c1", UserID: 1000, SeatID: "seat0"}); err != nil {
 		t.Fatal(err)
 	}
-	prev := busNameGone
-	t.Cleanup(func() { busNameGone = prev })
+	prev := busNameOwner
+	t.Cleanup(func() { busNameOwner = prev })
 	gone := true
-	busNameGone = func(_ *manager, name string) bool { return gone && name == string(alice) }
+	busNameOwner = func(*manager, string) (nameOwner, error) {
+		if gone {
+			return nameOwner{}, errNameGone
+		}
+		return nameOwner{}, nil
+	}
 
 	so := &sessionObject{m: m, id: "c1"}
 	if err := so.TakeControl(dbus.Sender(alice), false); err == nil {
