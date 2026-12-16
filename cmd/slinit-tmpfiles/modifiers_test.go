@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sunlightlinux/slinit/internal/nstest"
 	"golang.org/x/sys/unix"
 )
 
@@ -520,5 +521,58 @@ func TestParseLineQuotes(t *testing.T) {
 	e, err = parseLine(`f '/t/a b' 0600 0 0 '1 d' data`)
 	if err != nil || e.path != "/t/a b" || e.age != "1 d" || e.arg != "data" {
 		t.Errorf("quoted path and age: %+v (%v)", e, err)
+	}
+}
+
+// The whole copy goes by that rule, files, directories and links alike.
+func TestCopyForeignWithoutChown(t *testing.T) {
+	if !nstest.AsRoot(t, nstest.Opts{IDs: true, Mount: true}) {
+		return
+	}
+	if !nstest.Inside() {
+		t.Skip("chroots, only inside a namespace of the test's own")
+	}
+	old := canChown
+	t.Cleanup(func() { canChown = old })
+	canChown = func() bool { return false }
+	// A root of its own: the host's /tmp is not root's in here.
+	if err := unix.Chroot(t.TempDir()); err != nil {
+		t.Fatalf("chroot: %v", err)
+	}
+	os.Chdir("/")
+	const src = "/src"
+	if err := os.MkdirAll(filepath.Join(src, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(src, "sub", "f"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("f", filepath.Join(src, "sub", "l")); err != nil {
+		t.Fatal(err)
+	}
+	paths := []string{"", "sub", "sub/f", "sub/l"}
+	for _, p := range paths {
+		if err := os.Lchown(filepath.Join(src, p), 1, 2); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		columns  string
+		uid, gid uint32
+	}{{"- - -", uint32(os.Geteuid()), uint32(os.Getegid())}, {"- 3 -", 3, uint32(os.Getegid())}} {
+		dst := "/dst" + tc.columns[2:3]
+		e, err := parseLine("C " + dst + " " + tc.columns + " - " + src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := apply(e); err != nil {
+			t.Fatal(err)
+		}
+		for _, p := range paths {
+			var st unix.Stat_t
+			if err := unix.Lstat(filepath.Join(dst, p), &st); err != nil || st.Uid != tc.uid || st.Gid != tc.gid {
+				t.Errorf("%q of %s: owner %d:%d (%v), want %d:%d", p, tc.columns, st.Uid, st.Gid, err, tc.uid, tc.gid)
+			}
+		}
 	}
 }
