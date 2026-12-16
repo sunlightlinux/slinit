@@ -1008,8 +1008,13 @@ func (s *BGProcessService) handleLauncherExit(exit process.ChildExit) {
 					return
 				}
 			} else if s.Record().GuessMainPID() {
-				if pid, err := guessMainPIDFromCgroup(s.mainCgroupPath()); err == nil {
+				pid, _, err := s.readMainPID("")
+				if err == nil {
 					s.bringDownForkedDaemonLocked(pid)
+					return
+				}
+				if process.IsShortage(err) {
+					s.pollForForkedDaemon()
 					return
 				}
 			}
@@ -1077,11 +1082,11 @@ func (s *BGProcessService) handleLauncherExit(exit process.ChildExit) {
 			return
 		}
 	} else if s.Record().GuessMainPID() {
-		pid, err = guessMainPIDFromCgroup(s.mainCgroupPath())
-		if err != nil {
-			result = process.PIDResultFailed
-		} else {
-			result = process.PIDResultOK
+		pid, result, err = s.readMainPID("")
+		if process.IsShortage(err) {
+			// The daemon is there; only the look at its cgroup failed.
+			s.pollForPIDFile("", err)
+			return
 		}
 	}
 	if result == process.PIDResultFailed {
@@ -1215,7 +1220,7 @@ func (s *BGProcessService) recoveredDaemonDiedLocked(pid int) {
 // service writing sshd's pid, or another service's, into its pid file,
 // or a symlink of its own steering slinit to a pid file of root's.
 func (s *BGProcessService) readPIDFile(path string) (int, process.PIDResult, error) {
-	pid, result, info, err := process.ReadPIDFileInfo(path)
+	pid, result, info, err := readPIDFileInfo(path)
 	if result != process.PIDResultOK {
 		return pid, result, err
 	}
@@ -1227,6 +1232,27 @@ func (s *BGProcessService) readPIDFile(path string) (int, process.PIDResult, err
 		return 0, process.PIDResultFailed, fmt.Errorf("pid file %s: %w", path, err)
 	}
 	return pid, result, nil
+}
+
+// Variables so a test can have them fail as they do when descriptors run
+// out.
+var (
+	readPIDFileInfo = process.ReadPIDFileInfo
+	guessMainPID    = guessMainPIDFromCgroup
+	procStartTime   = readProcStartTime
+)
+
+// readMainPID finds the daemon's pid: from pidFile, or, with none
+// (guess-main-pid), from the service's cgroup.
+func (s *BGProcessService) readMainPID(pidFile string) (int, process.PIDResult, error) {
+	if pidFile != "" {
+		return s.readPIDFile(pidFile)
+	}
+	pid, err := guessMainPID(s.mainCgroupPath())
+	if err != nil {
+		return 0, process.PIDResultFailed, err
+	}
+	return pid, process.PIDResultOK, nil
 }
 
 // pidFileManagerUID is the uid slinit runs as. A variable so tests can
@@ -1291,10 +1317,20 @@ func pidFileWritersMayName(owners []uint32, pid int, cgroup string) error {
 	if writers == 0 {
 		return nil
 	}
-	if cgroup != "" && pidInCgroup(pid, cgroup) {
-		return nil
+	if cgroup != "" {
+		in, err := pidCgroupIn(pid, cgroup)
+		if in {
+			return nil
+		}
+		if process.IsShortage(err) {
+			return err // not looked at, so not refused either
+		}
 	}
-	if ruid, suid, ok := procRealSavedUID(pid); ok && writers == 1 && (ruid == writer || suid == writer) {
+	ruid, suid, err := procRealSavedUID(pid)
+	if process.IsShortage(err) {
+		return err
+	}
+	if err == nil && writers == 1 && (ruid == writer || suid == writer) {
 		return nil
 	}
 	return fmt.Errorf("refusing PID %d: the file, or a directory above it, is "+
@@ -1304,10 +1340,10 @@ func pidFileWritersMayName(owners []uint32, pid int, cgroup string) error {
 
 // procRealSavedUID returns the real and saved uid of pid: the two the
 // kernel matches a signal's sender against.
-func procRealSavedUID(pid int) (ruid, suid uint32, ok bool) {
+func procRealSavedUID(pid int) (ruid, suid uint32, err error) {
 	data, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/status")
 	if err != nil {
-		return 0, 0, false
+		return 0, 0, err
 	}
 	for _, line := range strings.Split(string(data), "\n") {
 		f := strings.Fields(line)
@@ -1316,18 +1352,24 @@ func procRealSavedUID(pid int) (ruid, suid uint32, ok bool) {
 		}
 		r, err1 := strconv.ParseUint(f[1], 10, 32)
 		sv, err2 := strconv.ParseUint(f[3], 10, 32)
-		return uint32(r), uint32(sv), err1 == nil && err2 == nil
+		return uint32(r), uint32(sv), errors.Join(err1, err2)
 	}
-	return 0, 0, false
+	return 0, 0, fmt.Errorf("no Uid line for pid %d", pid)
 }
 
 // pidInCgroup reports whether pid is in cgroup (a /sys/fs/cgroup path)
 // or below it: a delegated service may have moved its daemon into a
 // child cgroup of its own.
 func pidInCgroup(pid int, cgroup string) bool {
+	in, _ := pidCgroupIn(pid, cgroup)
+	return in
+}
+
+// pidCgroupIn is pidInCgroup with the error of a read that failed.
+func pidCgroupIn(pid int, cgroup string) (bool, error) {
 	data, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/cgroup")
 	if err != nil {
-		return false
+		return false, err
 	}
 	for _, line := range strings.Split(string(data), "\n") {
 		rel, ok := strings.CutPrefix(line, "0::")
@@ -1336,22 +1378,26 @@ func pidInCgroup(pid int, cgroup string) bool {
 		}
 		p := filepath.Clean("/sys/fs/cgroup" + rel)
 		c := filepath.Clean(cgroup)
-		return p == c || strings.HasPrefix(p, c+"/")
+		return p == c || strings.HasPrefix(p, c+"/"), nil
 	}
-	return false
+	return false, nil
 }
 
 // pidFileStillComing reports whether a failed read looks like a daemon
 // that has not finished writing yet — the file is absent, or present and
-// empty. Anything else (unparseable content, a permission problem) is a
+// empty — or like a slinit too short of descriptors or memory to look:
+// the daemon is there, and giving up would leave it running with nothing
+// supervising it. Anything else (unparseable content, a permission problem) is a
 // real error: waiting on it would only delay the failure by the whole
 // start timeout, which is what a misconfigured service used to be spared.
 func pidFileStillComing(err error) bool {
-	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, process.ErrPIDFileEmpty)
+	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, process.ErrPIDFileEmpty) ||
+		process.IsShortage(err)
 }
 
 // pollForPIDFile waits for a forking daemon to write its pid file, then
-// finishes or fails the start.
+// finishes or fails the start. An empty pidFile is guess-main-pid's: the
+// cgroup could not be read for want of a descriptor, and is read again.
 //
 // It owns its own deadline rather than leaning on the start-timeout timer
 // already armed: that timer only acts when a PID is known
@@ -1403,7 +1449,7 @@ func (s *BGProcessService) pollForPIDFile(pidFile string, firstErr error) {
 				return
 			}
 
-			pid, result, err := s.readPIDFile(pidFile)
+			pid, result, err := s.readMainPID(pidFile)
 			if result == process.PIDResultFailed {
 				lastErr = err
 				if !pidFileStillComing(err) {
@@ -1507,7 +1553,7 @@ func (s *BGProcessService) pollForForkedDaemon() {
 			if s.state.Load() != StateStopping {
 				return
 			}
-			pid, result, err := s.readPIDFile(pidFile)
+			pid, result, err := s.readMainPID(pidFile)
 			pending := (result == process.PIDResultFailed && pidFileStillComing(err)) ||
 				(result == process.PIDResultTerminated && stalePID > 0 && pid == stalePID)
 			if pending && time.Now().Before(expiry) {
@@ -1541,7 +1587,7 @@ func (s *BGProcessService) monitorDaemon() {
 	}
 
 	// Record the process start time to detect PID recycling.
-	origStartTime := readProcStartTime(s.daemonPID)
+	origStartTime := procStartTime(s.daemonPID)
 
 	ticker := time.NewTicker(daemonPollInterval)
 	defer ticker.Stop()
@@ -1564,8 +1610,12 @@ func (s *BGProcessService) monitorDaemon() {
 			}
 			// Guard against PID recycling: if the start time changed,
 			// a different process now occupies this PID.
-			if origStartTime != "" {
-				curStartTime := readProcStartTime(s.daemonPID)
+			if origStartTime == "" {
+				// Not read when the watch began (no descriptor was
+				// free): from now on, at least.
+				origStartTime = procStartTime(s.daemonPID)
+			} else {
+				curStartTime := procStartTime(s.daemonPID)
 				if curStartTime != "" && curStartTime != origStartTime {
 					s.services.logger.Error("Service '%s': PID %d was recycled (start time changed), treating as terminated",
 						s.serviceName, s.daemonPID)

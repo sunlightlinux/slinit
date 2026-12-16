@@ -550,6 +550,13 @@ verified with `git tag -v`.
   of descriptors. A stopped service with both a `logfile` and an
   `output-logger` likewise kept the logger's pipe until its next start.
 
+- **A `bgprocess` daemon is no longer lost to a shortage of descriptors.**
+  When slinit could not open the pid file, `/proc` or, with
+  `guess-main-pid`, the service's cgroup, the start failed (or the stop
+  ended) and left the daemon running with nothing supervising it. slinit now
+  looks again until the start or stop timeout, as it does for a pid file
+  that is not written yet.
+
 ## [4.20.0] — 2026-12-13
 
 **`slinit-journalctl` shows the whole current boot.** One change on top
