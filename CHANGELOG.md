@@ -348,8 +348,10 @@ verified with `git tag -v`.
   `x/a/b`, starting the second first made the first fail with "device or
   resource busy", also after the second had stopped: the kernel keeps
   processes out of a cgroup that hands controllers down. slinit no longer
-  enables them in a cgroup a loaded service or `--cgroup-path` uses; the
-  service below runs without the limit and the log says why. Controllers
+  enables them in a cgroup a loaded service runs in, the service below
+  runs without the limit, and the log says why. That counts for the
+  `--cgroup-path` cgroup too when a loaded service has no cgroup of its
+  own; with none, limits below it apply as before. Controllers
   left in a cgroup where nothing runs are taken out before a start, and
   a start that still cannot enter its cgroup says why.
 

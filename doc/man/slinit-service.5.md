@@ -3133,10 +3133,14 @@ kernel stacks filters and takes the most restrictive result.
     and no **Slice=** gets *system.slice*, as systemd gives it.
 
     The kernel does not let a cgroup both hold processes and limit the
-    cgroups below it. So a service in a cgroup below another service's,
-    or below the **\--cgroup-path** one, runs without its limits, and the
-    log says so (since 4.21.0; before, the service above could no longer
-    start). Give each a cgroup beside the other, in a slice.
+    cgroups below it. So a service in a cgroup below another service's
+    runs without its limits, and the log says so (since 4.21.0; before,
+    the service above could no longer start). The same holds below the
+    **\--cgroup-path** cgroup when a loaded service has neither **cgroup**
+    nor **slice** and so runs in it; while there is none, and no process
+    in it, the limits below it apply. One loaded later cannot start while
+    a limited service runs below. Give each a cgroup beside the other, in
+    a slice.
 
 **slice**=*name*
 :   Hierarchical parent, systemd-style. With no **cgroup** of its own the

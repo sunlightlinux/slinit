@@ -3896,14 +3896,16 @@ func (sr *ServiceRecord) EffectiveCgroupPath() string {
 	return sr.services.DefaultCgroupPath()
 }
 
-// servicesRunIn reports whether processes of another loaded service, or of
-// the services without a cgroup of their own (the daemon's shared default
-// one), go directly into the cgroup dir. A cgroup cannot both hold
-// processes and hand controllers down, so a start of this service enables
-// none there: that service's own start would fail.
+// servicesRunIn reports whether processes of another loaded service go
+// directly into the cgroup dir, its own or the daemon's shared default one
+// (--cgroup-path), or a process is in the shared one now. A cgroup cannot
+// both hold processes and hand controllers down, so a start of this
+// service enables none there: that service's own start would fail.
 func (sr *ServiceRecord) servicesRunIn(dir string) bool {
-	if d := sr.services.DefaultCgroupPath(); d != "" && filepath.Clean(d) == dir {
-		return true
+	if dir == sr.sharedCgroup() {
+		if b, err := os.ReadFile(filepath.Join(dir, "cgroup.procs")); err == nil && len(b) > 0 {
+			return true
+		}
 	}
 	for _, s := range sr.services.ListServices() {
 		switch s.Type() {
@@ -3916,6 +3918,14 @@ func (sr *ServiceRecord) servicesRunIn(dir string) bool {
 		}
 	}
 	return false
+}
+
+// sharedCgroup is the daemon's default cgroup, cleaned; "" without one.
+func (sr *ServiceRecord) sharedCgroup() string {
+	if d := sr.services.DefaultCgroupPath(); d != "" {
+		return filepath.Clean(d)
+	}
+	return ""
 }
 
 // ApplyProcessAttrs fills ExecParams with process attributes from this record.
@@ -3952,6 +3962,7 @@ func (sr *ServiceRecord) ApplyProcessAttrs(params *process.ExecParams) {
 	params.CgroupTop = sr.services.cgroupTop
 	params.CgroupInSlice = sr.cgroupPath == "" && sr.slice != ""
 	params.CgroupHeld = sr.servicesRunIn
+	params.CgroupShared = sr.sharedCgroup()
 	// Only a cgroup of the service's own may be handed over.
 	params.Delegate = sr.delegate && sr.OwnCgroupPath() != ""
 	params.CgroupBestEffort = sr.cgroupImplied && sr.cgroupPath == ""

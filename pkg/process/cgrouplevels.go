@@ -34,10 +34,15 @@ type CgroupLevels struct {
 	InSlice bool
 	// Held reports a cgroup services run in. Nil: none.
 	Held func(dir string) bool
+	// Shared is the daemon's default cgroup. While no service is in it
+	// (Held) it is written as any parent is, but one may be loaded that
+	// is: nothing above it is written on its account, and it is not
+	// written for a cgroup further down.
+	Shared string
 }
 
 func (p *ExecParams) cgroupLevels() CgroupLevels {
-	return CgroupLevels{Top: p.CgroupTop, InSlice: p.CgroupInSlice, Held: p.CgroupHeld}
+	return CgroupLevels{Top: p.CgroupTop, InSlice: p.CgroupInSlice, Held: p.CgroupHeld, Shared: p.CgroupShared}
 }
 
 // above lists the levels to write for cgroupPath, the highest first.
@@ -55,9 +60,9 @@ func (l CgroupLevels) above(cgroupPath string) []string {
 	slice := func(d string) bool { return l.InSlice || strings.HasSuffix(d, ".slice") }
 	// A parent not known to be a slice may be the cgroup of a service not
 	// loaded yet. It gets no controller it would not have had.
-	for d != l.Top && slice(d) {
+	for d != l.Top && d != l.Shared && slice(d) {
 		d = filepath.Dir(d)
-		if held(d) || (d != l.Top && !slice(d)) {
+		if held(d) || d == l.Shared || (d != l.Top && !slice(d)) {
 			break
 		}
 		levels = append(levels, d)
