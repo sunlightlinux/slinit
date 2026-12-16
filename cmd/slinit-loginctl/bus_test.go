@@ -1,6 +1,9 @@
 package main
 
 import (
+	"io"
+	"net"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -28,8 +31,9 @@ func TestQuestionsToAHungDaemonEnd(t *testing.T) {
 	}
 	release := make(chan struct{})
 	hang := map[string]any{
-		"GetSession": func(string) (dbus.ObjectPath, *dbus.Error) { <-release; return "/", nil },
-		"Suspend":    func(bool) *dbus.Error { <-release; return nil },
+		"GetSession":   func(string) (dbus.ObjectPath, *dbus.Error) { <-release; return "/", nil },
+		"ListSessions": func() ([]string, *dbus.Error) { <-release; return nil, nil },
+		"Suspend":      func(bool) *dbus.Error { <-release; return nil },
 	}
 	if err := daemon.ExportMethodTable(hang, login1Path, managerIface); err != nil {
 		t.Fatal(err)
@@ -46,10 +50,11 @@ func TestQuestionsToAHungDaemonEnd(t *testing.T) {
 
 	slept := make(chan error, 1)
 	go func() { _, err := b.Call(login1Path, managerIface, "Suspend", false); slept <- err }()
-	asked := make(chan error, 2)
+	asked := make(chan error, 3)
 	go func() { _, err := b.Call(login1Path, managerIface, "GetSession", "auto"); asked <- err }()
 	go func() { _, err := b.GetAll(login1Path, managerIface); asked <- err }()
-	for range 2 {
+	go func() { asked <- dispatch(io.Discard, b, options{cmd: "list-sessions"}) }()
+	for range 3 {
 		select {
 		case err := <-asked:
 			if err == nil || !strings.Contains(err.Error(), "did not answer") {
@@ -67,5 +72,33 @@ func TestQuestionsToAHungDaemonEnd(t *testing.T) {
 	close(release)
 	if err := <-slept; err != nil {
 		t.Errorf("Suspend: %v", err)
+	}
+}
+
+// Nor does a bus daemon that takes the connection and says nothing.
+func TestConnectToAHungBusEnds(t *testing.T) {
+	dir, err := os.MkdirTemp("", "lc") // short enough for a socket's path
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	l, err := net.Listen("unix", dir+"/bus")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	t.Setenv("DBUS_SYSTEM_BUS_ADDRESS", "unix:path="+dir+"/bus")
+	prev := queryTimeout
+	queryTimeout = 20 * time.Millisecond
+	t.Cleanup(func() { queryTimeout = prev })
+	done := make(chan error, 1)
+	go func() { _, err := connect(); done <- err }()
+	select {
+	case err := <-done:
+		if err == nil || !strings.Contains(err.Error(), "did not answer") {
+			t.Errorf("error %v, want that the bus daemon did not answer", err)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("connecting to a hung bus daemon does not end")
 	}
 }

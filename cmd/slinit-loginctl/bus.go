@@ -33,11 +33,26 @@ type systemBus struct {
 }
 
 func connect() (*systemBus, error) {
-	conn, err := dbus.ConnectSystemBus()
-	if err != nil {
-		return nil, err
+	type result struct {
+		conn *dbus.Conn
+		err  error
 	}
-	return &systemBus{conn: conn}, nil
+	// godbus has no bound of its own for a bus daemon that takes the
+	// connection and says nothing. One given up on ends with the command.
+	done := make(chan result, 1)
+	go func() {
+		conn, err := dbus.ConnectSystemBus()
+		done <- result{conn, err}
+	}()
+	select {
+	case r := <-done:
+		if r.err != nil {
+			return nil, r.err
+		}
+		return &systemBus{conn: r.conn}, nil
+	case <-time.After(queryTimeout):
+		return nil, fmt.Errorf("the bus daemon did not answer within %v", queryTimeout)
+	}
 }
 
 // queryTimeout bounds a question to the login manager, as sd-bus bounds
@@ -45,11 +60,11 @@ func connect() (*systemBus, error) {
 // command and whatever script runs it. A variable for the tests.
 var queryTimeout = 25 * time.Second
 
-// queryCtx is the context of a call to method. Only questions (Get*) have
-// the bound: anything else may rightly take longer, waiting for a polkit
+// queryCtx is the context of a call to method. Only questions (Get*, List*)
+// have the bound: anything else may rightly take longer, waiting for a polkit
 // password or, for a sleep, until the machine is awake again.
 func queryCtx(method string) (context.Context, context.CancelFunc) {
-	if strings.HasPrefix(method, "Get") {
+	if strings.HasPrefix(method, "Get") || strings.HasPrefix(method, "List") {
 		return context.WithTimeout(context.Background(), queryTimeout)
 	}
 	return context.Background(), func() {}

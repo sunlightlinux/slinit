@@ -257,6 +257,11 @@ the other. Two differences: **show-** sorts the properties by name, and
 be reached, or a command is given the wrong arguments, 2 when the
 options cannot be parsed.
 
+A login manager, or a bus daemon, that does not answer a question within
+25 seconds is an error (since 4.21.0; before, the command waited without
+end). Actions are waited for: they may be asking for a password, and
+*suspend* returns when the machine is awake again.
+
 # SEE ALSO
 
 **slinit-logind**(8), **slinit-hostnamectl**(1),

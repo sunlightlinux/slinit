@@ -243,8 +243,8 @@ verified with `git tag -v`.
   read "no" behind a locked screen until the next lock.
 
 - **slinit-loginctl: a login manager that has hung no longer hangs the
-  command.** Its questions (listing, showing, looking up a session) give
-  up after 25 seconds with an error, as loginctl's do. Actions are still
+  command.** Its questions (listing, showing, looking up a session) and
+  its connection to the bus give up after 25 seconds with an error, as loginctl's do. Actions are still
   waited for: they may ask for a password, and a sleep returns on waking.
 
 - **slinit-logind: a stray release signal no longer resets a VT.** For a
