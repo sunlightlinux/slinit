@@ -98,6 +98,12 @@ verified with `git tag -v`.
   does. Compatibility: before, `d run/foo` worked relative to the
   directory the tool was started in, `/` at boot; write `/run/foo`.
 
+- `slinit-tmpfiles` reads an empty quoted column (`''` or `""`) as `-`.
+  Before, `''` was taken as text and `""` was dropped, so the columns
+  after it shifted: `f /x 0600 - - "" data` took `data` as the Age and
+  left the file empty. Compatibility: a line that relied on `""` being
+  dropped must drop it.
+
 ### Added
 
 - **slinit-logind: a device unplugged while a session holds it.** As
@@ -222,11 +228,15 @@ verified with `git tag -v`.
   user unless the line names a user or group, instead of failing at the
   chown with a half-written file. As root with CAP_CHOWN nothing changes.
 
-- `slinit-tmpfiles` takes single quotes (`'/tmp/a b'`) around the fields
-  from Type to Age, as tmpfiles.d(5) allows; before only double quotes
-  were understood and the quotes stayed in the path. In the Argument a
-  `'` is still an ordinary character. A path that held a literal `'` as
-  its first character now loses it; none is known.
+- `slinit-tmpfiles` takes single quotes (`'/tmp/a b'`) round a field from
+  Type to Age, as tmpfiles.d(5) allows; before only double quotes were
+  understood and a `'` stayed in the path. Only a `'` that begins the
+  field quotes it: `d /tmp/it's 0750` still makes `it's` (systemd refuses
+  the line), and in the Argument a `'` is an ordinary character as
+  before. A `'` or `"` that is opened before the Argument and never
+  closed now fails the line instead of swallowing the rest of it, and so
+  does a single-quoted word in the Age column that is not an Age, as in
+  `f /etc/motd 0644 root root 'hello world'`, where the Age was left out.
 
 ## [4.20.0] — 2026-12-13
 

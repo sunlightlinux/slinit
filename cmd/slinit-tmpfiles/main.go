@@ -632,9 +632,21 @@ func parseFile(path string, warn io.Writer) (out []entry, bad int, err error) {
 // parseLine splits on whitespace, honouring '-' as "default/skip".
 // Columns: Type Path Mode UID GID Age Argument
 func parseLine(line string) (entry, error) {
-	fields := splitFields(line)
+	fields, quotedAge, err := splitFields(line)
+	if err != nil {
+		return entry{}, err
+	}
 	if len(fields) < 2 {
 		return entry{}, fmt.Errorf("need at least Type and Path, got %q", line)
+	}
+	if fields[0] == "" {
+		return entry{}, fmt.Errorf("empty type in %q", line)
+	}
+	// An empty (quoted) column is as "-".
+	for i := 2; i < len(fields) && i < numColumns; i++ {
+		if fields[i] == "" {
+			fields[i] = "-"
+		}
 	}
 	e := entry{
 		mode: 0644,
@@ -737,6 +749,14 @@ func parseLine(line string) (entry, error) {
 	// one fails the line there, not in the passes that ignore it.
 	if len(fields) > 5 && fields[5] != "-" {
 		e.age = fields[5]
+		if quotedAge {
+			// Except one in single quotes: those were not understood
+			// before 4.21.0, and an argument such as 'hello world' put
+			// right after the Group must not vanish as an Age.
+			if _, err := parseAge(e.age, e.kind); err != nil {
+				return entry{}, err
+			}
+		}
 	}
 	if len(fields) > 6 {
 		e.arg = strings.Join(fields[6:], " ")
@@ -917,38 +937,59 @@ func cunescape(s string) (string, error) {
 	return b.String(), nil
 }
 
-// splitFields is a whitespace splitter that respects quoted spans, so
-// the Argument column can contain spaces (common in `w` entries with a
-// value). Type to Age, the first six fields, may be quoted with ' as
-// well as ", as tmpfiles.d(5) has it ("d '/tmp/a b' 0755 - -"); the
-// quote that opened a span is the only one that closes it. From the
-// Argument on a ' stays an ordinary character, as it always did: a
-// line like "w /x - - - - it's" writes it's.
-func splitFields(line string) []string {
-	var out []string
+// numColumns are the fields before the Argument: Type to Age.
+const numColumns = 6
+
+// splitFields is a whitespace splitter that respects double-quoted
+// spans, so the Argument column can contain spaces (common in `w`
+// entries with a value). A column before the Argument that begins with a
+// single quote is quoted by it too, as tmpfiles.d(5) has it ("d '/tmp/a
+// b' 0755 - -"); the quote that opened a span is the only one that
+// closes it. Anywhere else a ' is an ordinary character, as it always
+// was: "d /tmp/it's 0750" makes it's, and "w /x - - - - it's" writes it's
+// (systemd fails the first line).
+//
+// An empty quoted column is kept as an empty field, so the ones after it
+// do not shift. A quote opened in a column and never closed is an error:
+// it would swallow the rest of the line. quotedAge reports an Age that
+// was in single quotes.
+func splitFields(line string) (out []string, quotedAge bool, err error) {
 	var buf strings.Builder
 	var quote rune // the open quote, 0 for none
+	start := true  // at the beginning of a field
+	single := false
+	column := false // the open quote was opened in a column
+	end := func() {
+		// Empty fields in the Argument are dropped, as always.
+		if buf.Len() > 0 || !start && len(out) < numColumns {
+			if single && len(out) == numColumns-1 {
+				quotedAge = true
+			}
+			out = append(out, buf.String())
+		}
+		buf.Reset()
+		start, single = true, false
+	}
 	for _, r := range line {
 		switch {
 		case quote != 0 && r == quote:
 			quote = 0
-		case quote == 0 && r == '"':
-			quote = r
-		case quote == 0 && r == '\'' && len(out) < 6:
-			quote = r
+		case quote == 0 && (r == '"' || r == '\'' && len(out) < numColumns && (start || single)):
+			quote, column = r, len(out) < numColumns
+			single = single || r == '\''
+			start = false
 		case (r == ' ' || r == '\t') && quote == 0:
-			if buf.Len() > 0 {
-				out = append(out, buf.String())
-				buf.Reset()
-			}
+			end()
 		default:
 			buf.WriteRune(r)
+			start = false
 		}
 	}
-	if buf.Len() > 0 {
-		out = append(out, buf.String())
+	if quote != 0 && column {
+		return nil, false, fmt.Errorf("unterminated %c quote in %q", quote, line)
 	}
-	return out
+	end()
+	return out, quotedAge, nil
 }
 
 func lookupUID(s string) (int, error) {

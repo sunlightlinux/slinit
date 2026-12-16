@@ -36,7 +36,12 @@ Each line is one directive:
 
     TYPE  PATH  MODE  UID  GID  AGE  ARG
 
-Fields may be double-quoted to contain spaces. *PATH* must
+A field before *ARG* may be quoted with **"** or, when the quote is its
+first character, with **'** (since 4.21.0) to contain spaces; an empty
+quoted one is as **-** (since 4.21.0; before, it was dropped and the
+fields after it shifted). A quote opened there and not closed fails the
+line. In *ARG*, and inside an unquoted word (*/tmp/it's*), a **'** is an
+ordinary character; **systemd-tmpfiles** refuses such a word. *PATH* must
 be absolute (since 4.21.0; before, a relative one was taken from the
 working directory). Missing fields, or
 **-**, take the defaults on a path the line creates: mode **0755** for
@@ -48,7 +53,7 @@ always was for **z** and **Z**. *UID* and *GID* may be numbers or
 names; names are looked up in */etc/passwd* and */etc/group* directly,
 and an unknown name fails the line. *AGE* is
 read only by **\--clean** (see below), which is also the only pass a bad
-one fails.
+one fails, unless it is in single quotes: that fails the line at once.
 
 A *MODE* of **~***MODE* is masked by the existing inode's bits (a class
 of read, write or execute bits it has nowhere is dropped, and the

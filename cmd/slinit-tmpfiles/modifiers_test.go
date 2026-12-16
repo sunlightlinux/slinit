@@ -469,19 +469,56 @@ func TestCopyOwnerWithoutChown(t *testing.T) {
 	}
 }
 
-// tmpfiles.d(5): the fields before the Argument may be quoted with '
-// or "; in the Argument a ' is an ordinary character.
-func TestSplitFieldsSingleQuotes(t *testing.T) {
+// A column may be quoted with ' or "; an empty one is an empty column.
+// Where a ' was an ordinary character before 4.21.0 (inside a word, in
+// the Argument) it still is.
+func TestSplitFieldsQuotes(t *testing.T) {
 	for line, want := range map[string]string{
 		`d '/tmp/a b' 0755 - -`:           "d|/tmp/a b|0755|-|-",
 		`d "/tmp/a b" 0755 - -`:           "d|/tmp/a b|0755|-|-",
 		`d '/tmp/"x"' 0755`:               `d|/tmp/"x"|0755`,
+		`d '/tmp/a'b' c' 0755`:            "d|/tmp/ab c|0755",
+		`d /t/it's 0750 - -`:              "d|/t/it's|0750|-|-",
+		`d /t/'a' 0750`:                   "d|/t/'a'|0750",
 		`w /x - - - - it's`:               "w|/x|-|-|-|-|it's",
 		`w /x - - - - 'a' b`:              "w|/x|-|-|-|-|'a'|b",
 		`f '/a b' - - - - say "hi there"`: "f|/a b|-|-|-|-|say|hi there",
+		`w /x - - - - say "hi there`:      "w|/x|-|-|-|-|say|hi there",
+		`f /x 0600 - - '' data`:           "f|/x|0600|-|-||data",
+		`f /x '' "" '' "" data`:           "f|/x|||||data",
+		`w /x - - - - "" b`:               "w|/x|-|-|-|-|b",
 	} {
-		if got := strings.Join(splitFields(line), "|"); got != want {
-			t.Errorf("%s: %q, want %q", line, got, want)
+		f, _, err := splitFields(line)
+		if got := strings.Join(f, "|"); err != nil || got != want {
+			t.Errorf("%s: %q (%v), want %q", line, got, err, want)
 		}
+	}
+}
+
+// Quoting that cannot be what was meant fails the line instead of
+// shifting or swallowing what follows.
+func TestParseLineQuotes(t *testing.T) {
+	for _, line := range []string{
+		`d '/t/a 0750 - -`,
+		`d "/t/a 0750 - -`,
+		`d /t/5"disk 0750 - -`,
+		`f /t/a 0644 - - 'x data`,
+		`f /t/a 0644 0 0 'hello world'`, // the Age column left out
+		`'' /t/a`,
+		`d '' 0755`,
+		`d t/a 0755`,
+		`x t/*`,
+	} {
+		if e, err := parseLine(line); err == nil {
+			t.Errorf("%s: accepted as %+v", line, e)
+		}
+	}
+	e, err := parseLine(`f /t/a '' '' '' '' data`)
+	if err != nil || e.arg != "data" || !e.modeDefault || !e.uidDefault || !e.gidDefault || e.age != "" {
+		t.Errorf("empty columns: %+v (%v)", e, err)
+	}
+	e, err = parseLine(`f '/t/a b' 0600 0 0 '1 d' data`)
+	if err != nil || e.path != "/t/a b" || e.age != "1 d" || e.arg != "data" {
+		t.Errorf("quoted path and age: %+v (%v)", e, err)
 	}
 }
