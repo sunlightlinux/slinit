@@ -60,6 +60,10 @@ verified with `git tag -v`.
   the service stopped. The daemon now refuses the restart before the stop,
   as systemd does, and says nothing was stopped. Since 4.21.0.
 
+- **`slinitctl is-failed -q` prints nothing.** It printed `FAILED` or the
+  state, so a script that captured the output of `is-failed -q` saw text
+  where systemctl gives none. The exit status is unchanged. Since 4.21.0.
+
 ## [4.20.0] — 2026-12-13
 
 **`slinit-journalctl` shows the whole current boot.** One change on top

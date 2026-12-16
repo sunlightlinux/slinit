@@ -4170,7 +4170,8 @@ func cmdIsFailedQuiet(conn net.Conn, name string) (bool, error) {
 
 // cmdIsFailedOne prints is-failed's word for one service and reports it.
 func cmdIsFailedOne(conn net.Conn, name string) (bool, error) {
-	return isFailedVerdict(conn, name, true)
+	// --quiet prints nothing, as systemctl's: the exit status answers.
+	return isFailedVerdict(conn, name, !quiet)
 }
 
 func isFailedVerdict(conn net.Conn, name string, print bool) (bool, error) {

@@ -283,3 +283,28 @@ func TestServiceSuffixMasksLinksAndNamesE2E(t *testing.T) {
 		t.Errorf("status nat.service does not name the service nat:\n%s", out)
 	}
 }
+
+// is-failed --quiet prints nothing and the exit status answers, as
+// systemctl's; it printed FAILED or the state all the same.
+func TestIsFailedQuietPrintsNothingE2E(t *testing.T) {
+	ctl, _ := e2eDaemon(t, map[string]string{
+		"boot": "type = internal\nwaits-for.d = boot.d\n",
+		"ok":   "type = internal\n",
+		"bad":  "type = process\ncommand = /bin/false\nrestart = no\n",
+	})
+	for _, n := range []string{"ok", "bad"} {
+		if rc, _, stderr := ctl("start", n); rc != 0 {
+			t.Fatalf("start %s: exit %d: %s", n, rc, stderr)
+		}
+	}
+	for name, want := range map[string]int{"bad": 0, "ok": 1} {
+		for _, flag := range []string{"-q", "--quiet"} {
+			if rc, out, _ := ctl("is-failed", flag, name); out != "" || rc != want {
+				t.Errorf("is-failed %s %s: exit %d (want %d), printed %q", flag, name, rc, want, out)
+			}
+		}
+		if rc, out, _ := ctl("is-failed", name); out == "" || rc != want {
+			t.Errorf("is-failed %s: exit %d (want %d), printed %q: without -q it says the state", name, rc, want, out)
+		}
+	}
+}
