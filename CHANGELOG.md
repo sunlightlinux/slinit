@@ -53,6 +53,10 @@ verified with `git tag -v`.
   Compatibility: for those processes `slinit-coredumpctl` as a normal
   user no longer lists or reads the core; root still does.
 
+- `slinit-coredumpctl` opens a core without following a link and only as
+  a regular file, so `--file` on a directory a user can write cannot make
+  root read another file or block on a FIFO.
+
 ### Changed
 
 - **The releases are built with Go 1.26.12** (`toolchain` in `go.mod`,

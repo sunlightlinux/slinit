@@ -630,7 +630,10 @@ func openCore(r *coredump.Record) (io.Reader, io.Closer, error) {
 	if p == "" {
 		return nil, nil, fmt.Errorf("crash of PID %d has no stored core: %s", r.PID, clean(r.NotStored))
 	}
-	f, err := os.Open(p)
+	// Never through a link, and only a regular file: with --file the
+	// directory may be one a user can write, and a link planted there
+	// would have root read (and dump) any file, a FIFO would block it.
+	f, err := openRegular(p)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil, fmt.Errorf("core %s is missing (removed by vacuum or by hand)", p)
 	}
@@ -646,6 +649,24 @@ func openCore(r *coredump.Record) (io.Reader, io.Closer, error) {
 		return nil, nil, fmt.Errorf("%s: %w", p, err)
 	}
 	return zr, f, nil
+}
+
+// openRegular opens p for reading without following a link, and refuses
+// anything but a regular file.
+func openRegular(p string) (*os.File, error) {
+	fd, err := unix.Open(p, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_NOCTTY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		if errors.Is(err, unix.ELOOP) {
+			return nil, fmt.Errorf("%s is a symbolic link; refusing to follow it", p)
+		}
+		return nil, &fs.PathError{Op: "open", Path: p, Err: err}
+	}
+	var st unix.Stat_t
+	if err := unix.Fstat(fd, &st); err != nil || st.Mode&unix.S_IFMT != unix.S_IFREG {
+		unix.Close(fd)
+		return nil, fmt.Errorf("%s is not a regular file", p)
+	}
+	return os.NewFile(uintptr(fd), p), nil
 }
 
 func dump(r *coredump.Record, output string, stdout io.Writer) error {

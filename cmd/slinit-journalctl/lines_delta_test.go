@@ -65,6 +65,7 @@ func TestShortDelta(t *testing.T) {
 		mk("A", 1_000_000_000, 10_000_000_000, "one"),
 		mk("A", 1_250_000_000, 11_000_000_000, "two"),
 		mk("B", 2_000_000_000, 20_000_000_000, "three"),
+		mk("B", 1_500_000_000, 20_000_000_001, "four"), // out of order: no negative delta
 	} {
 		if err := render(&out, fmtShortDelta, e, ro); err != nil {
 			t.Fatal(err)
@@ -75,6 +76,7 @@ func TestShortDelta(t *testing.T) {
 		"[    1.000000                ] ",
 		"[    1.250000 <    0.250000 >] ",
 		"[    2.000000 <    9.000000*>] ",
+		"[    1.500000 <    0.000000 >] ",
 	} {
 		if !strings.HasPrefix(lines[i], want) {
 			t.Errorf("line %d: %q, want prefix %q", i, lines[i], want)

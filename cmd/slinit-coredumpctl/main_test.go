@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/sunlightlinux/slinit/pkg/coredump"
+	"golang.org/x/sys/unix"
 )
 
 // base is a fixed crash time; records are base + n minutes.
@@ -467,5 +468,84 @@ func TestFileOption(t *testing.T) {
 	}
 	if code := run([]string{"--file", f.dir, "list"}, &out, &errb); code == 0 {
 		t.Fatal("a directory was taken for a record")
+	}
+}
+
+// The core named by a record is read from the record's directory only,
+// as a regular file and never through a link, whatever the record says:
+// with --file that directory may belong to a user and root reads it.
+func TestCoreNeverThroughLinkOrFIFO(t *testing.T) {
+	f := newFixture(t)
+	secret := filepath.Join(t.TempDir(), "secret")
+	var gz bytes.Buffer
+	zw := gzip.NewWriter(&gz)
+	zw.Write([]byte("SECRET"))
+	zw.Close()
+	os.WriteFile(secret, gz.Bytes(), 0o600) // a valid core, so only the link stops it
+	good := f.add(t, 1, 100, "alpha", "/usr/bin/alpha", []byte("CORE"))
+	core := filepath.Join(f.dir, filepath.Base(good.Filename))
+
+	run1 := func() (int, string, string) {
+		names, _ := filepath.Glob(filepath.Join(f.dir, "core.alpha.*.json"))
+		var out, errb bytes.Buffer
+		code := run([]string{"--file", names[0], "dump"}, &out, &errb)
+		return code, out.String(), errb.String()
+	}
+	if code, out, _ := run1(); code != 0 || out != "CORE" {
+		t.Fatalf("plain core: %d %q", code, out)
+	}
+	// A symbolic link in place of the core.
+	os.Remove(core)
+	os.Symlink(secret, core)
+	if code, out, _ := run1(); code == 0 || strings.Contains(out, "SECRET") {
+		t.Errorf("a linked core was read: %d %q", code, out)
+	}
+	// A FIFO in its place must not block.
+	os.Remove(core)
+	if err := unix.Mkfifo(core, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, msg := run1(); code == 0 || !strings.Contains(msg, "not a regular file") {
+		t.Errorf("a FIFO was read as a core: %d %q", code, msg)
+	}
+	// A record naming the core with ../ is looked up by its base name
+	// beside the record, never above it.
+	os.Remove(core)
+	os.WriteFile(filepath.Join(filepath.Dir(f.dir), filepath.Base(good.Filename)), []byte("ABOVE"), 0o600)
+	names, _ := filepath.Glob(filepath.Join(f.dir, "core.alpha.*.json"))
+	rec, _ := coredump.ReadRecord(names[0])
+	rec.Filename = "../" + filepath.Base(good.Filename)
+	b, _ := json.Marshal(rec)
+	os.WriteFile(names[0], b, 0o640)
+	if code, out, _ := run1(); code == 0 || strings.Contains(out, "ABOVE") {
+		t.Errorf("a core above the record's directory was read: %d %q", code, out)
+	}
+	// A directory as the core: Filename ".." .
+	rec.Filename = ".."
+	b, _ = json.Marshal(rec)
+	os.WriteFile(names[0], b, 0o640)
+	if code, _, msg := run1(); code == 0 || !strings.Contains(msg, "not a regular file") {
+		t.Errorf("a directory was read as a core: %d %q", code, msg)
+	}
+}
+
+func TestFieldNameShape(t *testing.T) {
+	for _, m := range []string{"9A=b", "a=b", "A-B=c", "=x", "/p=q"} {
+		if _, _, ok := fieldMatch(m); ok {
+			t.Errorf("%q taken for a field match", m)
+		}
+	}
+	if f, v, ok := fieldMatch("COREDUMP_X9=a=b"); !ok || f != "COREDUMP_X9" || v != "a=b" {
+		t.Errorf("good field: %q %q %v", f, v, ok)
+	}
+}
+
+func TestFilesInTwoDirectories(t *testing.T) {
+	a, b := t.TempDir(), t.TempDir()
+	for _, d := range []string{a, b} {
+		os.WriteFile(filepath.Join(d, "r.json"), []byte("{}"), 0o600)
+	}
+	if _, err := loadFiles([]string{filepath.Join(a, "r.json"), filepath.Join(b, "r.json")}); err == nil {
+		t.Error("records of two directories were accepted")
 	}
 }
