@@ -142,6 +142,46 @@ func TestReopenAfterFailedStart(t *testing.T) {
 	}
 }
 
+// A Reopen that cannot bind (no room on /run, no descriptor) leaves the
+// server without a socket, and the next SIGUSR1 tries again: it panicked,
+// closing the old accept loop's channel a second time, as did Stop.
+func TestReopenThatCannotBind(t *testing.T) {
+	base := t.TempDir()
+	dir := filepath.Join(base, "run")
+	path := filepath.Join(dir, "slinit.socket")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	srv := NewServer(nil, path, logging.New(logging.LevelError))
+	if err := srv.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := srv.Reopen(); err == nil {
+			t.Fatal("Reopen succeeded with no directory to bind in")
+		}
+	}
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.Reopen(); err != nil {
+		t.Fatalf("Reopen once there is room: %v", err)
+	}
+	if !SocketActive(path) {
+		t.Error("the socket does not answer after Reopen")
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.Reopen(); err == nil {
+		t.Fatal("Reopen succeeded with no directory to bind in")
+	}
+	srv.Stop()
+}
+
 // pass-cs-fd hands a service a control connection whether or not the
 // socket file could be bound; with the bind failed, serving it took the
 // same nil context.

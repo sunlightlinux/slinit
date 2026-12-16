@@ -296,10 +296,14 @@ func (s *Server) removeConnection(c *Connection) {
 // SIGUSR1 to recover from situations where the socket was unavailable
 // (e.g. filesystem was read-only during early boot).
 func (s *Server) Reopen() error {
-	// Signal the old acceptLoop to stop
+	// Signal the old acceptLoop to stop. Cleared as Stop does: when the
+	// new socket cannot be bound below (a full /run, no free descriptor),
+	// the next SIGUSR1, or Stop at shutdown, closed the channel a second
+	// time, a panic in PID 1.
 	s.mu.Lock()
 	if s.stopAccept != nil {
 		close(s.stopAccept)
+		s.stopAccept = nil
 	}
 	s.mu.Unlock()
 
