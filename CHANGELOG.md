@@ -160,6 +160,17 @@ verified with `git tag -v`.
   (audio, `sched-policy`). Name the controllers (`delegate = memory
   pids`) to avoid it.
 
+- **slinit-logind: a text login keeps its terminal after the compositor
+  started from it has exited.** Letting go of a session's VT gave
+  `/dev/ttyN` to root, also under a shell that went on there, and
+  whatever opens its terminal by name (tmux, gpg's pinentry) was refused
+  until the next login. It now goes back to the user when login(1) had
+  given it to them. Compat: on such a console `/dev/ttyN` belongs to the
+  user, not to root, between the compositor's exit and the logout, as it
+  did before the compositor was started. The end of the session and a
+  display manager's VT still give it to root, and a terminal that belongs
+  to somebody else by then is left alone.
+
 ### Added
 
 - **slinit-logind: a device unplugged while a session holds it.** As
@@ -222,25 +233,23 @@ verified with `git tag -v`.
   kernel put the VT back in text mode, keyboard on, under the running
   desktop. The session's record now names its controller, and a new
   daemon gives control and the VT back to it if the same process (by its
-  pidfd id, so from Linux 6.9) still has the name on the bus. The
+  pidfd id, so from Linux 6.9) still has the name on the bus. A VT whose
+  mode the controller set itself, as X does, is left as it is, and that
+  of a controller that died meanwhile goes back to text mode. The
   descriptors handed out before are still not paused or revoked after a
   restart.
 
 - **slinit-logind: `LockedHint` survives a restart of the daemon.** It
   read "no" behind a locked screen until the next lock.
 
-- **slinit-logind: a text login keeps its terminal after the compositor
-  started from it has exited.** Letting go of a session's VT gave
-  `/dev/ttyN` to root, also under a shell that went on there, and
-  whatever opens its terminal by name (tmux, gpg's pinentry) was refused
-  until the next login. It now goes back to the user when login(1) had
-  given it to them; the end of the session, and a display manager's VT,
-  still give it to root.
-
 - **slinit-loginctl: a login manager that has hung no longer hangs the
   command.** Its questions (listing, showing, looking up a session) give
   up after 25 seconds with an error, as loginctl's do. Actions are still
   waited for: they may ask for a password, and a sleep returns on waking.
+
+- **slinit-logind: a stray release signal no longer resets a VT.** For a
+  VT no session holds, the daemon put it in text mode and gave it to root
+  even when the kernel was not waiting to leave it.
 
 ### Fixed
 

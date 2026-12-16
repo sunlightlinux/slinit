@@ -161,7 +161,7 @@ func TestLeaveVTPausesEverySessionOnIt(t *testing.T) {
 	for i, id := range []string{"c1", "c2"} {
 		heldBy(t, id, ":1.1", 3, devKey{226, uint32(i)})
 		devicesMu.Lock()
-		devices[id].vt = openNull(t)
+		devices[id].vt = heldVT{f: openNull(t)}
 		devicesMu.Unlock()
 	}
 	(&manager{}).leaveVT()
@@ -252,7 +252,7 @@ func TestTakeControlByACallerThatLeft(t *testing.T) {
 	prev := busNameOwner
 	t.Cleanup(func() { busNameOwner = prev })
 	gone := true
-	busNameOwner = func(*manager, string) (nameOwner, error) {
+	busNameOwner = func(*manager, string, time.Duration) (nameOwner, error) {
 		if gone {
 			return nameOwner{}, errNameGone
 		}

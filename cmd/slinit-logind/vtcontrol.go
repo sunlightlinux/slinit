@@ -41,6 +41,7 @@ const (
 	kXlate     = 0x01
 	kUnicode   = 0x03
 	kOff       = 0x04
+	vtGetMode  = 0x5601
 	vtSetMode  = 0x5602
 	vtRelDisp  = 0x5605
 	vtAuto     = 0x00
@@ -71,22 +72,33 @@ type vtModeArg struct {
 	frsig  int16
 }
 
-func ioctlInt(f *os.File, req, arg uintptr) error {
+// ioctlInt, setVTMode, getVTMode and openVT are variables for the tests,
+// which have no VT.
+var ioctlInt = func(f *os.File, req, arg uintptr) error {
 	if _, _, errno := unix.Syscall(unix.SYS_IOCTL, f.Fd(), req, arg); errno != 0 {
 		return errno
 	}
 	return nil
 }
 
-func setVTMode(f *os.File, mode int8, rel, acq syscall.Signal) error {
-	arg := vtModeArg{mode: mode, relsig: int16(rel), acqsig: int16(acq)}
-	if _, _, errno := unix.Syscall(unix.SYS_IOCTL, f.Fd(), vtSetMode, uintptr(unsafe.Pointer(&arg))); errno != 0 {
+func vtModeIoctl(f *os.File, req uintptr, arg *vtModeArg) error {
+	if _, _, errno := unix.Syscall(unix.SYS_IOCTL, f.Fd(), req, uintptr(unsafe.Pointer(arg))); errno != 0 {
 		return errno
 	}
 	return nil
 }
 
-func openVT(vtnr uint32) (*os.File, error) {
+var setVTMode = func(f *os.File, mode int8, rel, acq syscall.Signal) error {
+	return vtModeIoctl(f, vtSetMode, &vtModeArg{mode: mode, relsig: int16(rel), acqsig: int16(acq)})
+}
+
+var getVTMode = func(f *os.File) (vtModeArg, error) {
+	var arg vtModeArg
+	err := vtModeIoctl(f, vtGetMode, &arg)
+	return arg, err
+}
+
+var openVT = func(vtnr uint32) (*os.File, error) {
 	return os.OpenFile("/dev/tty"+strconv.FormatUint(uint64(vtnr), 10),
 		os.O_RDWR|unix.O_NOCTTY|unix.O_CLOEXEC|unix.O_NONBLOCK, 0)
 }
@@ -102,61 +114,149 @@ func vtIsLogins(f *os.File, rec SessionRecord) bool {
 	if rec.TypeChanged {
 		typ = rec.OriginalType // a compositor was in control already
 	}
-	var st unix.Stat_t
-	return typ == "tty" && unix.Fstat(int(f.Fd()), &st) == nil && st.Uid == rec.UserID
+	return typ == "tty" && vtOwnedBy(f, rec.UserID)
 }
 
-// prepareVT takes the session's VT for its controller and returns it,
-// open, and the user it goes back to while the session goes on: the
-// session's for a text login's own terminal, else root. On failure the
-// VT is put back as it was found as far as it can be.
-func prepareVT(rec SessionRecord) (*os.File, uint32, error) {
-	vtnr, uid, back := rec.VTNr, rec.UserID, uint32(0)
-	f, err := openVT(vtnr)
+// heldVT is a session's VT as held for its controller.
+type heldVT struct {
+	f *os.File
+	// uid is the user the VT was given to with it, and back the one it
+	// goes to when the controller lets go of it and the session goes
+	// on: the same for a text login's own terminal, else root.
+	uid, back uint32
+}
+
+// openSessionVT opens the session's VT without changing it.
+func openSessionVT(rec SessionRecord) (heldVT, error) {
+	f, err := openVT(rec.VTNr)
 	if err != nil {
-		return nil, 0, err
+		return heldVT{}, err
 	}
-	if vtIsLogins(f, rec) {
-		back = uid
+	vt := heldVT{f: f, uid: rec.UserID}
+	switch {
+	case rec.Controller != "":
+		// Taken before, so the owner it has now may be our doing.
+		vt.back = rec.VTBack
+	case vtIsLogins(f, rec):
+		vt.back = rec.UserID
 	}
+	return vt, nil
+}
+
+// retakeVT takes back the VT of a controller from before a restart of
+// this daemon. Only one that nobody answers for is set up again: still
+// waiting for the signal of the daemon that is gone, or put back to
+// automatic by the kernel since, which found it gone. Any other mode is
+// the controller's own: X sets its own release signal once it has
+// control, and replacing that would leave it reading the keyboard behind
+// the next session, its release signal sent to us. systemd never sets
+// the VT up again here, for that reason (session_load). The VT is held
+// all the same, as it was before the restart, to be put back when the
+// controller goes.
+func retakeVT(rec SessionRecord) (heldVT, error) {
+	vt, err := openSessionVT(rec)
+	if err != nil || !vtUnanswered(vt.f) {
+		return vt, err
+	}
+	return setupVT(vt, rec.VTNr)
+}
+
+// vtUnanswered reports whether the VT is in the mode a daemon that is gone
+// left, or the kernel after it. One whose mode cannot be read is not said
+// to be.
+func vtUnanswered(f *os.File) bool {
+	mode, err := getVTMode(f)
+	return err == nil && (mode.mode == vtAuto ||
+		mode.mode == vtProcess && mode.relsig == int16(vtRelSig))
+}
+
+// restoreLeftVT puts back the VT of a controller that went away while no
+// daemon ran: in graphics mode with its keyboard off, it would be a dead
+// screen to whoever comes to it. uid is who gets it. Nothing is changed
+// if another controls the session or holds the VT by now, or if the VT is
+// in a mode somebody else set.
+func restoreLeftVT(rec SessionRecord, uid uint32) {
+	if !vtHandling || rec.Controller == "" || rec.VTNr == 0 || rec.SeatID == "" {
+		return
+	}
+	devicesMu.Lock()
+	defer devicesMu.Unlock()
+	if devices[rec.ID] != nil || vtHolderLocked(rec.ID, rec.VTNr) != nil {
+		return
+	}
+	vt, err := openSessionVT(rec)
+	if err != nil {
+		return
+	}
+	if !vtUnanswered(vt.f) {
+		_ = vt.f.Close()
+		return
+	}
+	vt.back = uid
+	restoreVT(vt, rec.VTNr)
+}
+
+// prepareVT takes the session's VT for its controller. On failure the VT
+// is put back as it was found as far as it can be.
+func prepareVT(rec SessionRecord) (heldVT, error) {
+	vt, err := openSessionVT(rec)
+	if err != nil {
+		return vt, err
+	}
+	return setupVT(vt, rec.VTNr)
+}
+
+func setupVT(vt heldVT, vtnr uint32) (heldVT, error) {
+	f := vt.f
 	step := func(what string, err error) error {
 		if err == nil {
 			return nil
 		}
-		restoreVT(f, vtnr, back)
+		restoreVT(vt, vtnr)
 		return fmt.Errorf("%s: %w", what, err)
 	}
-	if err := step("chown", chownVT(f, uid)); err != nil {
-		return nil, 0, err
+	if err := step("chown", chownVT(f, vt.uid)); err != nil {
+		return heldVT{}, err
 	}
 	if err := step("KDSKBMODE K_OFF", ioctlInt(f, kdSkbMode, kOff)); err != nil {
-		return nil, 0, err
+		return heldVT{}, err
 	}
 	if err := step("KDSETMODE KD_GRAPHICS", ioctlInt(f, kdSetMode, kdGraphics)); err != nil {
-		return nil, 0, err
+		return heldVT{}, err
 	}
 	// VT_AUTO does not work with KD_GRAPHICS: nothing would ever let
 	// the VT go. Hence VT_PROCESS, acknowledged in leaveVT.
 	if err := step("VT_SETMODE VT_PROCESS", setVTMode(f, vtProcess, vtRelSig, vtAcqSig)); err != nil {
-		return nil, 0, err
+		return heldVT{}, err
 	}
-	return f, back, nil
+	return vt, nil
 }
 
 // restoreVT puts a VT back in text mode with automatic switching, gives
-// it to uid, and closes f. A VT whose descriptor was hung up
+// it to its next owner, and closes it. A VT whose descriptor was hung up
 // answers EIO; it is retried through a fresh one, as systemd does.
-func restoreVT(f *os.File, vtnr, uid uint32) {
-	if err := resetVT(f, uid); errors.Is(err, unix.EIO) {
+func restoreVT(vt heldVT, vtnr uint32) {
+	if err := resetVT(vt.f); errors.Is(err, unix.EIO) {
 		if g, err := openVT(vtnr); err == nil {
-			_ = resetVT(g, uid)
+			_ = resetVT(g)
 			_ = g.Close()
 		}
 	}
-	_ = f.Close()
+	// Not if it has passed to somebody else since: it is not ours to
+	// give then.
+	if vtOwnedBy(vt.f, vt.uid) {
+		_ = chownVT(vt.f, vt.back)
+		_ = vt.f.Chmod(0620)
+	}
+	_ = vt.f.Close()
 }
 
-func resetVT(f *os.File, uid uint32) error {
+func vtOwnedBy(f *os.File, uid uint32) bool {
+	var st unix.Stat_t
+	return unix.Fstat(int(f.Fd()), &st) == nil && st.Uid == uid
+}
+
+func resetVT(f *os.File) error {
 	err := ioctlInt(f, kdSetMode, kdText)
 	kb := uintptr(kXlate)
 	if b, rerr := os.ReadFile("/sys/module/vt/parameters/default_utf8"); rerr != nil || strings.TrimSpace(string(b)) != "0" {
@@ -164,8 +264,6 @@ func resetVT(f *os.File, uid uint32) error {
 	}
 	_ = ioctlInt(f, kdSkbMode, kb)
 	_ = setVTMode(f, vtAuto, 0, 0)
-	_ = chownVT(f, uid)
-	_ = f.Chmod(0620)
 	return err
 }
 
@@ -214,7 +312,7 @@ func (m *manager) leaveVT() {
 	// A greeter and the session started from it can share the VT.
 	var here []string
 	for id, sd := range devices {
-		if sd.vt != nil && sd.vtnr == vt {
+		if sd.vt.f != nil && sd.vtnr == vt {
 			here = append(here, id)
 		}
 	}
@@ -222,7 +320,7 @@ func (m *manager) leaveVT() {
 		queueDevNotesLocked(pauseDevicesLocked(id, devices[id]))
 	}
 	if len(here) > 0 {
-		if err := releaseVT(devices[here[0]].vt, vt); err != nil {
+		if err := releaseVT(devices[here[0]].vt.f, vt); err != nil {
 			// The switch is not happening; do not leave the
 			// session that stays in front without its devices.
 			m.dbgf("session %s: VT_RELDISP on tty%d: %v", here[0], vt, err)
@@ -239,8 +337,17 @@ func (m *manager) leaveVT() {
 	if len(here) == 0 {
 		m.dbgf("release request for tty%d, which no session holds; releasing it", vt)
 		if f, err := openVT(vt); err == nil {
-			_ = ioctlInt(f, vtRelDisp, 1)
-			restoreVT(f, vt, 0)
+			// Only if it was being left: otherwise the VT is
+			// somebody's who has it set up as they want it
+			// (systemd's vt_release returns here too).
+			if err := ioctlInt(f, vtRelDisp, 1); err != nil {
+				m.dbgf("VT_RELDISP on tty%d: %v; left as it is", vt, err)
+			} else {
+				_ = resetVT(f)
+				_ = chownVT(f, 0)
+				_ = f.Chmod(0620)
+			}
+			_ = f.Close()
 		}
 	}
 }

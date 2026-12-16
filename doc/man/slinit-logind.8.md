@@ -311,7 +311,7 @@ with automatic switching, when control is released. It goes back to
 root, or, when it is the terminal of the session's own text login and
 the login goes on, to its user (since 4.21.0; before, root had it, and
 tmux or a pinentry started from that shell could not open its
-terminal). Before 4.0.2, a VT
+terminal). One that belongs to somebody else by then is left to them. Before 4.0.2, a VT
 switch away from a Wayland session — a display manager's "Switch User"
 — could wait for good, and the session kept DRM master behind it.
 
@@ -350,11 +350,25 @@ answer is success. It takes a kernel with pidfs (6.9) to recognise the
 process; on an older one, and before 4.21.0, the session has no
 controller until its compositor calls *TakeControl* again. A controller
 that went away while no daemon ran gives the session its type back, as
-when it leaves the bus.
+when it leaves the bus, and its VT, if it is still as the daemon before
+left it, goes back to text mode. The daemon takes its bus name once the
+controllers are back, or after 3 seconds if the bus daemon is slow to
+say who they are; one that could not be asked about, twice, has to call
+*TakeControl* again.
+
+The VT is set up again only if nobody answers for it: its mode is the
+one the daemon before set, or the kernel has put it back to automatic
+since. A controller that has set its own, as an X server does to answer
+the release signal itself, keeps it.
 
 The devices already handed out are not kept: after a restart the
 compositor's descriptors of them still work, but they are neither paused
 on a VT switch nor revoked when their session lets go of them or ends.
+An X server stops using its own when it answers the release signal. A
+Wayland compositor is not told to, and one sent to the background goes
+on reading the keyboards it held, as after a restart of any earlier
+version; those it takes after the restart are paused and revoked as
+usual. Log out and in after restarting the daemon where that matters.
 
 # SESSION LIFETIME
 
@@ -1144,7 +1158,8 @@ with it.
     reported and the previous value kept. Default 10% of RAM.
     **RuntimeDirectoryInodesMax** is a base-1024 count (*64K*); *0* is
     tmpfs's "no limit". Its default is one inode per 4 KiB of
-    **RuntimeDirectorySize**, rounded up. An empty value puts either
+    **RuntimeDirectorySize**, rounded up (since 4.21.0; before, of the
+    default size, whatever was set). An empty value puts either
     back to its default. The properties of the same names report what is mounted. A
     change applies to runtime directories mounted after it: one already
     mounted keeps its size until reboot.

@@ -91,6 +91,10 @@ type SessionRecord struct {
 	// restarted daemon to find again.
 	Controller        string `json:"controller,omitempty"`
 	ControllerPIDFDID uint64 `json:"controller_pidfd_id,omitempty"`
+	// VTBack is the user the session's VT goes to when the controller
+	// lets go of it (heldVT.back). Asked of the VT after a restart, the
+	// answer would be whom this daemon gave it to for the controller.
+	VTBack uint32 `json:"vt_back,omitempty"`
 	// LockedHint is what the session last reported (SetLockedHint).
 	LockedHint bool `json:"locked_hint,omitempty"`
 }
@@ -775,6 +779,9 @@ func (m *manager) endSession(id string, stopped bool) *dbus.Error {
 	}
 	// Devices the session's compositor was handed: close our copies so
 	// DRM master goes back to the pool for the next session.
+	// The VT of a controller that went away with its session while no
+	// daemon ran is not held, and nobody else puts it back.
+	restoreLeftVT(rec, 0)
 	endControl(id)
 	// The user and seat records list sessions, so removing one has to
 	// rewrite them — otherwise sd_uid_get_sessions() keeps handing out

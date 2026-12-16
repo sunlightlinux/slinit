@@ -25,6 +25,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"sync"
 	"time"
 
 	"github.com/godbus/dbus/v5"
@@ -40,16 +41,22 @@ type nameOwner struct {
 // errNameGone says the bus daemon knows nobody by that name.
 var errNameGone = errors.New("the name is not on the bus")
 
-// busNameTimeout bounds the question busNameOwner asks.
-const busNameTimeout = 10 * time.Second
+// busNameTimeout bounds the question busNameOwner asks for a TakeControl,
+// and adoptAsk each of the two tries adoptControllers makes, which must be
+// over before adoptWait is.
+const (
+	busNameTimeout = 10 * time.Second
+	adoptAsk       = 1200 * time.Millisecond
+)
 
 // busNameOwner asks the bus daemon who has name. Any error but
-// errNameGone means that it is not known. A variable for the tests.
-var busNameOwner = func(m *manager, name string) (nameOwner, error) {
+// errNameGone means that it is not known, within timeout. A variable for
+// the tests.
+var busNameOwner = func(m *manager, name string, timeout time.Duration) (nameOwner, error) {
 	if m.conn == nil {
 		return nameOwner{}, errors.New("no bus connection")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), busNameTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	var creds map[string]dbus.Variant
 	err := m.conn.Object("org.freedesktop.DBus", "/org/freedesktop/DBus").
@@ -78,13 +85,16 @@ func (m *manager) rememberController(id, controller string, owner nameOwner) {
 	if !isController(id, controller) || !readJSON(sessionFile(id), &rec) {
 		return // displaced, or the session ended, meanwhile
 	}
+	var back uint32
 	if owner.pidfd == 0 {
 		controller = ""
+	} else {
+		back = vtGoesBackTo(id)
 	}
-	if rec.Controller == controller && rec.ControllerPIDFDID == owner.pidfd {
+	if rec.Controller == controller && rec.ControllerPIDFDID == owner.pidfd && rec.VTBack == back {
 		return
 	}
-	rec.Controller, rec.ControllerPIDFDID = controller, owner.pidfd
+	rec.Controller, rec.ControllerPIDFDID, rec.VTBack = controller, owner.pidfd, back
 	if err := writeJSONAtomic(sessionFile(id), rec); err != nil {
 		m.dbgf("session %s: its controller will not survive a restart: %v", id, err)
 	}
@@ -94,18 +104,29 @@ func (m *manager) rememberController(id, controller string, owner nameOwner) {
 // recorded. A session whose controller has gone gets its type back, as it
 // would have when the controller left. Called once, with the watch for
 // names leaving the bus in place, so that none can leave unseen.
+//
+// All are asked about at once, and again after one lost answer: the start
+// waits for this (waitAdopted), and one session must not cost another its
+// controller.
 func (m *manager) adoptControllers() {
+	var wg sync.WaitGroup
 	for _, rec := range loadSessionRecords() {
 		if rec.Controller == "" {
 			continue
 		}
-		owner, err := busNameOwner(m, rec.Controller)
-		if err != nil && !errors.Is(err, errNameGone) {
-			m.dbgf("session %s: cannot tell whether %s is still its controller: %v", rec.ID, rec.Controller, err)
-			continue
-		}
-		m.adoptController(rec.ID, rec.Controller, owner, err == nil)
+		wg.Go(func() {
+			owner, err := busNameOwner(m, rec.Controller, adoptAsk)
+			if err != nil && !errors.Is(err, errNameGone) {
+				owner, err = busNameOwner(m, rec.Controller, adoptAsk)
+			}
+			if err != nil && !errors.Is(err, errNameGone) {
+				fmt.Fprintf(os.Stderr, "slinit-logind: session %s: cannot tell whether %s is still its controller: %v\n", rec.ID, rec.Controller, err)
+				return
+			}
+			m.adoptController(rec.ID, rec.Controller, owner, err == nil)
+		})
 	}
+	wg.Wait()
 }
 
 // adoptWait bounds the start's wait for adoptControllers: no login may
@@ -132,6 +153,7 @@ func (m *manager) adoptController(id, controller string, owner nameOwner, there 
 	if !there || owner.pidfd == 0 || owner.pidfd != rec.ControllerPIDFDID ||
 		(owner.uid != 0 && owner.uid != rec.UserID) {
 		m.dbgf("session %s: its controller %s is gone", id, controller)
+		restoreLeftVT(rec, rec.VTBack)
 		m.restoreTypeLocked(id)
 		return
 	}
@@ -139,9 +161,42 @@ func (m *manager) adoptController(id, controller string, owner nameOwner, there 
 		return
 	}
 	if rec.SeatID != "" {
-		m.attachVT(controller, rec)
+		m.attachVT(controller, rec, retakeVT)
 	}
 	m.dbgf("session %s: %s is in control of it again", id, controller)
+}
+
+// requestName takes the daemon's bus name, once the controllers are back
+// or have been waited for long enough. A compositor in control from before
+// a restart is then in control before it can call: its TakeDevice would be
+// refused otherwise.
+func (m *manager) requestName(adopted <-chan struct{}) (dbus.RequestNameReply, error) {
+	waitAdopted(adopted, adoptWait)
+	// RequestNameFlagReplaceExisting makes us take over from elogind on a
+	// running system without requiring elogind to release the name first.
+	return m.conn.RequestName(busName,
+		dbus.NameFlagAllowReplacement|dbus.NameFlagReplaceExisting)
+}
+
+// startWatches starts what follows the world for the life of the daemon:
+// the foreground VT, the controllers on the bus, the devices. adopted is
+// closed once the controllers of before a restart are back.
+func (m *manager) startWatches() (adopted <-chan struct{}) {
+	ready := make(chan struct{})
+	m.watches.Go(m.watchActiveVT)
+	m.watches.Go(func() { m.watchControllers(ready) })
+	m.watches.Go(m.watchUevents)
+	return ready
+}
+
+// vtGoesBackTo is heldVT.back of the session's VT.
+func vtGoesBackTo(id string) uint32 {
+	devicesMu.Lock()
+	defer devicesMu.Unlock()
+	if sd := devices[id]; sd != nil {
+		return sd.vt.back
+	}
+	return 0
 }
 
 // hasController reports whether anyone controls the session.

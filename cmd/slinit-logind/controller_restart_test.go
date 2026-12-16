@@ -19,7 +19,7 @@ func forgetControl() { resetDevices() }
 func owners(t *testing.T, o map[string]nameOwner) {
 	t.Helper()
 	prev := busNameOwner
-	busNameOwner = func(_ *manager, name string) (nameOwner, error) {
+	busNameOwner = func(_ *manager, name string, _ time.Duration) (nameOwner, error) {
 		if w, ok := o[name]; ok {
 			return w, nil
 		}
@@ -159,7 +159,7 @@ func TestAdoptWithoutAnAnswer(t *testing.T) {
 	resetDevices()
 	t.Cleanup(resetDevices)
 	prev := busNameOwner
-	busNameOwner = func(*manager, string) (nameOwner, error) { return nameOwner{}, errors.New("timed out") }
+	busNameOwner = func(*manager, string, time.Duration) (nameOwner, error) { return nameOwner{}, errors.New("timed out") }
 	t.Cleanup(func() { busNameOwner = prev })
 	m.adoptControllers()
 	if hasController("c1") {
@@ -179,14 +179,14 @@ func TestBusNameOwner(t *testing.T) {
 	}
 	defer conn.Close()
 	m := &manager{conn: conn}
-	me, err := busNameOwner(m, conn.Names()[0])
+	me, err := busNameOwner(m, conn.Names()[0], busNameTimeout)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if want := (nameOwner{uint32(os.Getuid()), pidfdID(uint32(os.Getpid()))}); me != want {
 		t.Errorf("owner %+v, want %+v", me, want)
 	}
-	if _, err := busNameOwner(m, ":1.99999"); !errors.Is(err, errNameGone) {
+	if _, err := busNameOwner(m, ":1.99999", busNameTimeout); !errors.Is(err, errNameGone) {
 		t.Errorf("a name nobody has: %v, want errNameGone", err)
 	}
 }

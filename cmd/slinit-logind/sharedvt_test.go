@@ -29,8 +29,8 @@ func TestReleasingSharedVTLeavesItToTheOtherSession(t *testing.T) {
 	}
 	greeterVT, userVT := open(), open()
 	devicesMu.Lock()
-	devices["c9"] = &sessionDevices{controlled: true, controller: ":1.greeter", vtnr: 1, vt: greeterVT, files: map[devKey]*os.File{}}
-	devices["c10"] = &sessionDevices{controlled: true, controller: ":1.kwin", vtnr: 1, vt: userVT, files: map[devKey]*os.File{}}
+	devices["c9"] = &sessionDevices{controlled: true, controller: ":1.greeter", vtnr: 1, vt: heldVT{f: greeterVT, uid: uint32(os.Getuid())}, files: map[devKey]*os.File{}}
+	devices["c10"] = &sessionDevices{controlled: true, controller: ":1.kwin", vtnr: 1, vt: heldVT{f: userVT, uid: uint32(os.Getuid())}, files: map[devKey]*os.File{}}
 	devicesMu.Unlock()
 
 	releaseControl("c9") // the greeter's compositor exits

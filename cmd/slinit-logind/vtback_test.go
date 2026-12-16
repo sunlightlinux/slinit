@@ -36,12 +36,13 @@ func TestVTGoesBackToItsTextLogin(t *testing.T) {
 		{"the session ends", 1000, func() { endControl("c1") }, 0},
 		{"a display manager's VT", 0, func() { releaseControl("c1") }, 0},
 	} {
+		me := uint32(os.Getuid())
 		t.Run(c.name, func(t *testing.T) {
 			resetDevices()
 			t.Cleanup(resetDevices)
 			f, to := fakeTTY(t)
 			devicesMu.Lock()
-			devices["c1"] = &sessionDevices{controlled: true, controller: ":1.10", vtnr: 4, vt: f, vtuid: 1000, vtback: c.back, files: map[devKey]*os.File{}}
+			devices["c1"] = &sessionDevices{controlled: true, controller: ":1.10", vtnr: 4, vt: heldVT{f, me, c.back}, files: map[devKey]*os.File{}}
 			devicesMu.Unlock()
 			c.drop()
 			if len(*to) != 1 || (*to)[0] != c.want {
@@ -56,9 +57,10 @@ func TestEndedSessionsVTGoesToRoot(t *testing.T) {
 	m := setterWorld(t, SessionRecord{ID: "c1", UserID: 1000, Type: "tty", VTNr: 4})
 	resetDevices()
 	t.Cleanup(resetDevices)
+	me := uint32(os.Getuid())
 	f, to := fakeTTY(t)
 	devicesMu.Lock()
-	devices["c1"] = &sessionDevices{controlled: true, controller: ":1.10", vtnr: 4, vt: f, vtuid: 1000, vtback: 1000, files: map[devKey]*os.File{}}
+	devices["c1"] = &sessionDevices{controlled: true, controller: ":1.10", vtnr: 4, vt: heldVT{f, me, 1000}, files: map[devKey]*os.File{}}
 	devicesMu.Unlock()
 	if err := m.endSession("c1", false); err != nil {
 		t.Fatal(err)

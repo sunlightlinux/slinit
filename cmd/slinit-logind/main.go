@@ -128,6 +128,8 @@ type Inhibitor struct {
 // so a test using two separate manager instances against a synthetic
 // bus doesn't cross-talk on the exported paths.
 type manager struct {
+	watches sync.WaitGroup // startWatches' goroutines, for the tests to wait on
+
 	mu   sync.RWMutex
 	conn *dbus.Conn
 
@@ -1305,10 +1307,7 @@ func main() {
 	m.ensureSeat("seat0")
 	// Session activity follows the foreground VT from here on. Started
 	// after ensureSeat so the first refresh has a seat to update.
-	go m.watchActiveVT()
-	adopted := make(chan struct{})
-	go m.watchControllers(adopted)
-	go m.watchUevents()
+	adopted := m.startWatches()
 	// The service managers of lingering users come up at boot, as
 	// systemd-logind starts them (usermanager.go).
 	m.startLingeringUserManagers()
@@ -1326,17 +1325,8 @@ func main() {
 		defer vl.close()
 	}
 
-	// A compositor in control from before a restart is again before the
-	// name is back, which is when it can call: its TakeDevice would be
-	// refused otherwise.
-	waitAdopted(adopted, adoptWait)
-
-	// Request the well-known bus name. RequestNameFlagReplaceExisting
-	// makes us take over from elogind on a running system without
-	// requiring elogind to release the name first — Phase B rip-and-
-	// replace will remove elogind entirely.
-	reply, err := conn.RequestName(busName,
-		dbus.NameFlagAllowReplacement|dbus.NameFlagReplaceExisting)
+	// Request the well-known bus name.
+	reply, err := m.requestName(adopted)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "slinit-logind: request name: %v\n", err)
 		os.Exit(1)

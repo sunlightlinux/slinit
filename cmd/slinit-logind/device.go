@@ -50,12 +50,7 @@ type sessionDevices struct {
 	// vtnr is the session's VT, 0 for none; vt is that VT, open while
 	// this daemon holds it for the controller (vtcontrol.go).
 	vtnr uint32
-	vt   *os.File
-	// vtuid is the user the VT was given to with it.
-	vtuid uint32
-	// vtback is the user it goes back to when the controller lets go of
-	// it and the session goes on (prepareVT).
-	vtback uint32
+	vt   heldVT
 }
 
 // devNote is a PauseDevice or ResumeDevice signal owed to a controller.
@@ -173,7 +168,7 @@ func endControl(id string) {
 	devicesMu.Lock()
 	defer devicesMu.Unlock()
 	if sd := devices[id]; sd != nil {
-		sd.vtback = 0
+		sd.vt.back = 0
 	}
 	closeSessionDevicesLocked(id)
 	delete(devices, id)
@@ -190,25 +185,27 @@ func closeSessionDevicesLocked(id string) {
 		delete(sd.ids, key)
 		delete(sd.paused, key)
 	}
-	if sd.vt != nil {
+	if sd.vt.f != nil {
 		// A greeter and the session started from it can share a VT,
 		// each holding it for its controller. Only the last holder puts
 		// it back; until then it stays the other session's, which gets
 		// the tty's ownership back if this one had taken it over.
 		if other := vtHolderLocked(id, sd.vtnr); other != nil {
-			_ = chownVT(other.vt, other.vtuid)
-			_ = sd.vt.Close()
+			if vtOwnedBy(sd.vt.f, sd.vt.uid) {
+				_ = chownVT(other.vt.f, other.vt.uid)
+			}
+			_ = sd.vt.f.Close()
 		} else {
-			restoreVT(sd.vt, sd.vtnr, sd.vtback)
+			restoreVT(sd.vt, sd.vtnr)
 		}
-		sd.vt = nil
+		sd.vt = heldVT{}
 	}
 }
 
 // vtHolderLocked is another session than id holding VT vtnr, or nil.
 func vtHolderLocked(id string, vtnr uint32) *sessionDevices {
 	for other, sd := range devices {
-		if other != id && sd.vt != nil && sd.vtnr == vtnr {
+		if other != id && sd.vt.f != nil && sd.vtnr == vtnr {
 			return sd
 		}
 	}
@@ -219,7 +216,9 @@ func vtHolderLocked(id string, vtnr uint32) *sessionDevices {
 // system with VTs, takes the VT for it. Failing to take it is logged, not
 // returned: systemd fails TakeControl, but a compositor that worked before
 // this daemon held VTs must not stop working because one cannot be held.
-func (m *manager) attachVT(controller string, rec SessionRecord) {
+//
+// take is prepareVT, or retakeVT for a controller from before a restart.
+func (m *manager) attachVT(controller string, rec SessionRecord, take func(SessionRecord) (heldVT, error)) {
 	id, vtnr := rec.ID, rec.VTNr
 	devicesMu.Lock()
 	defer devicesMu.Unlock()
@@ -228,15 +227,15 @@ func (m *manager) attachVT(controller string, rec SessionRecord) {
 		return
 	}
 	sd.vtnr = vtnr
-	if !vtHandling || vtnr == 0 || sd.vt != nil {
+	if !vtHandling || vtnr == 0 || sd.vt.f != nil {
 		return
 	}
-	f, back, err := prepareVT(rec)
+	vt, err := take(rec)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "slinit-logind: session %s: cannot take tty%d, VT switches will not pause its devices: %v\n", id, vtnr, err)
 		return
 	}
-	sd.vt, sd.vtuid, sd.vtback = f, rec.UserID, back
+	sd.vt = vt
 	m.dbgf("session %s: holding tty%d for its controller", id, vtnr)
 }
 

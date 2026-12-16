@@ -183,7 +183,7 @@ func TestReleaseControlRestoresVT(t *testing.T) {
 	t.Cleanup(resetDevices)
 	f := openNull(t) // stands in for the VT; the ioctls fail harmlessly
 	devicesMu.Lock()
-	devices["c1"] = &sessionDevices{controlled: true, controller: ":1.10", vtnr: 3, vt: f, files: map[devKey]*os.File{}}
+	devices["c1"] = &sessionDevices{controlled: true, controller: ":1.10", vtnr: 3, vt: heldVT{f: f}, files: map[devKey]*os.File{}}
 	devicesMu.Unlock()
 
 	releaseControl("c1")
@@ -201,14 +201,14 @@ func TestAttachVTOnlyForTheController(t *testing.T) {
 	if err := takeControl("c1", ":1.10", 0, false); err != nil {
 		t.Fatal(err)
 	}
-	m.attachVT(":1.10", SessionRecord{ID: "c1", VTNr: 4, UserID: 1000})
-	m.attachVT(":1.99", SessionRecord{ID: "c1", VTNr: 3, UserID: 1000})
+	m.attachVT(":1.10", SessionRecord{ID: "c1", VTNr: 4, UserID: 1000}, prepareVT)
+	m.attachVT(":1.99", SessionRecord{ID: "c1", VTNr: 3, UserID: 1000}, prepareVT)
 	devicesMu.Lock()
 	defer devicesMu.Unlock()
 	if devices["c1"].vtnr != 4 {
 		t.Errorf("vtnr %d, want the controller's 4", devices["c1"].vtnr)
 	}
-	if devices["c1"].vt != nil {
+	if devices["c1"].vt.f != nil {
 		t.Error("VT taken although VT handling is off in tests")
 	}
 }

@@ -836,7 +836,7 @@ func (s *sessionObject) TakeControl(sender dbus.Sender, force bool) *dbus.Error 
 	}
 	derr := takeControl(s.id, string(sender), rec.VTNr, force)
 	if derr == nil && rec.SeatID != "" {
-		s.m.attachVT(string(sender), rec)
+		s.m.attachVT(string(sender), rec, prepareVT)
 	}
 	sessionMu.Unlock()
 	s.m.sendDevNotes()
@@ -845,7 +845,7 @@ func (s *sessionObject) TakeControl(sender dbus.Sender, force bool) *dbus.Error 
 	// keep the session taken from every compositor after it. Asked now,
 	// either the signal finds the control or this does.
 	if derr == nil {
-		owner, err := busNameOwner(s.m, string(sender))
+		owner, err := busNameOwner(s.m, string(sender), busNameTimeout)
 		if errors.Is(err, errNameGone) {
 			s.m.controllerLeft(string(sender))
 			return errNotController()

@@ -27,7 +27,7 @@ import (
 
 // activeVTPath is the kernel's record of the foreground VT. It supports
 // poll(): the attribute is sysfs_notify'd on every switch.
-const activeVTPath = "/sys/class/tty/tty0/active"
+var activeVTPath = "/sys/class/tty/tty0/active"
 
 // vtActivateIoctl is VT_ACTIVATE from <linux/vt.h>.
 const vtActivateIoctl = 0x5606
