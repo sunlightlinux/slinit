@@ -285,6 +285,7 @@ var BuiltinDirectives = []string{
 	"private-devices",
 	"private-pids",
 	"private-tmp",
+	"private-users",
 	"proc-subset",
 	"profile",
 	"propagates-reload-to",

@@ -349,11 +349,17 @@ var table = []check{
 	boolCheck("PrivateTmp=", "private-tmp", 1000,
 		"Service has no access to other software's temporary files", "Service has access to other software's temporary files",
 		func(d *config.ServiceDescription) bool { return d.PrivateTmp }),
-	{id: "PrivateUsers=", settings: []string{"namespace-user", "namespace-uid-map", "namespace-gid-map"}, weight: 1000, rng: 1,
+	{id: "PrivateUsers=", settings: []string{"private-users", "namespace-user", "namespace-uid-map", "namespace-gid-map"}, weight: 1000, rng: 1,
 		good: "Service does not have access to other users", bad: "Service has access to other users",
 		assess: func(f *facts) (uint64, string) {
 			// systemd's PrivateUsers= maps single IDs to themselves; a
 			// mapping of a range lets the service become other users.
+			switch f.d.PrivateUsers {
+			case "self":
+				return 0, ""
+			case "identity":
+				return 1, "Service has access to other users (private-users = identity maps a range of IDs)"
+			}
 			if !f.d.NamespaceUser {
 				return 1, ""
 			}

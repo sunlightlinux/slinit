@@ -3093,7 +3093,7 @@ kernel stacks filters and takes the most restrictive result.
     containers) the service's mounts appeared on the host. The runner is
     needed: without it a service with **namespace-mount** fails to start.
 
-    With **namespace-user** a path of the sandbox settings
+    With **namespace-user** or **private-users** a path of the sandbox settings
     (**read-write-paths**, **bind-paths** and the others) may go through
     a symbolic link only where the map has root of slinit's own
     namespace as the owner of the link and of its directory. All other
@@ -3121,10 +3121,68 @@ kernel stacks filters and takes the most restrictive result.
     privilege to mount, so a **slinit --user** service with it fails to
     start.
 
+**private-users**=*yes*|*no*|*self*|*identity* (since 4.21.0)
+:   Run the service in a user namespace of its own that maps IDs to
+    themselves: systemd's **PrivateUsers=**.
+
+    *self*, or *yes*, maps root, the **run-as** user and group and the
+    supplementary groups, and nobody else: every other user's files and
+    processes show as *nobody* (65534). *identity* maps the IDs 0 to
+    65535. Either way the service's capabilities hold only inside the
+    namespace: a service run as root cannot load a module, set the
+    clock, trace another process or, with *self*, read a file another
+    user keeps to itself. It still owns what root owns. A capability
+    from **capabilities** is worth nothing over the host, so
+    *CAP_NET_BIND_SERVICE* does not open a port below 1024 in the
+    host's network namespace. systemd's *full* and *managed* are not
+    supported.
+
+    The control commands (**stop-command** and the rest) run in such a
+    namespace too, except one systemd would run with the **+** prefix.
+    The start fails when the namespace cannot be made: the limit
+    *user.max_user_namespaces* is reached, or slinit itself runs in a
+    container that has not the IDs (*identity* needs 65536 of them in
+    one range). A **slinit \--user** instance can map its own user, and so
+    has *self* only.
+
+    The service's other namespaces belong to this one, where under
+    systemd they belong to the host. So a service run as root that keeps
+    *CAP_SYS_ADMIN* can unmount what the sandbox mounted: the
+    **protect-\*** mounts, **inaccessible-paths**,
+    **temporary-filesystem**, **private-tmp** and the bind mounts. Most
+    of that it can do without **private-users** too, but not with
+    **private-devices**: there the host's */dev* is taken away first,
+    which the kernel does not allow in a user namespace, so it stays
+    under the private one, and after an unmount the service has the
+    host's device nodes back, the disks among them, which root owns and
+    may open. Take *CAP_SYS_ADMIN* away with **capability-bounding-set**
+    from a root service with both settings; one with **run-as** and no
+    capabilities cannot unmount anything.
+
+    For the same reason these are refused at load beside **private-users**: **protect-proc** and **proc-subset**,
+    **mount-api-vfs** with **chroot**, **network-namespace-path**,
+    **ipc-namespace-path**, **mlockall** and **smack-process-label**. A
+    **temporary-filesystem** entry whose *uid=* or *gid=* is not mapped
+    is refused at load as well, or fails the start where the service's
+    IDs are known only then (**dynamic-user**).
+
+    These fail the start, where without **private-users** the service
+    runs: an **exec-paths** entry on a mount that is *noexec*, and a
+    **read-write-paths** one on a mount that is read-only, since a mount
+    the host made cannot be loosened from inside; a path named in the
+    sandbox settings that lies in a directory closed to everyone but a
+    user who is not mapped; and, before Linux 5.12, a mount in such a
+    directory with **protect-system** = *strict* or another setting that
+    covers it.
+
+    **namespace-user** makes the same kind of namespace with maps of your
+    own, and is refused together with this one.
+
 **namespace-uid-map**=*inside*:*outside*:*count*, **namespace-gid-map**=*inside*:*outside*:*count*
 :   ID mappings written into */proc/PID/uid_map* and */proc/PID/gid_map*
     when **namespace-user=yes**; *count* must be positive. Several
-    mappings may be given with `+=`; a plain `=` replaces the list.
+    mappings may be given with `+=`; a plain `=` replaces the list. To
+    map the service's IDs to themselves use **private-users**.
 
 ## CGROUPS (cgroup v2)
 

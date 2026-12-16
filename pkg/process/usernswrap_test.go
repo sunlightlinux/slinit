@@ -17,6 +17,7 @@ func TestWrapWithRunnerSaysUserNamespace(t *testing.T) {
 	}{
 		{"mount namespace only", ExecParams{Cloneflags: syscall.CLONE_NEWNS}, false},
 		{"namespace-user", ExecParams{Cloneflags: syscall.CLONE_NEWNS | syscall.CLONE_NEWUSER}, true},
+		{"private-users", ExecParams{Cloneflags: syscall.CLONE_NEWNS, PrivateUsers: PrivateUsersSelf}, true},
 	} {
 		c.p.RunnerPath, c.p.Command = "/r", []string{"/bin/true"}
 		argv := wrapWithRunner(c.p)

@@ -686,6 +686,11 @@ type ExecParams struct {
 	// If empty and CLONE_NEWUSER is set, a default 1:1 mapping is created.
 	UidMappings []syscall.SysProcIDMap
 	GidMappings []syscall.SysProcIDMap
+
+	// PrivateUsers is private-users (PrivateUsers=): "", self or
+	// identity, see setPrivateUsers. Not with CLONE_NEWUSER in
+	// Cloneflags, whose maps it would replace; the loader refuses both.
+	PrivateUsers string
 }
 
 // FullyPrivileged drops from p what systemd's "+" prefix ("run with full
@@ -703,6 +708,7 @@ func (p *ExecParams) FullyPrivileged() {
 	p.BoundingCapsNone = false
 	p.AppArmorProfile, p.SELinuxContext, p.SMACKProcessLabel = "", "", ""
 	p.Cloneflags, p.UidMappings, p.GidMappings = 0, nil, nil
+	p.PrivateUsers = ""
 	p.PrivatePIDs = false
 	p.PrivateTmp, p.ProtectSystem, p.ProtectHome = false, "", ""
 	p.PrivateDevices = false

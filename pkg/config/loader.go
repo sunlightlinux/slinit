@@ -1589,6 +1589,16 @@ func (dl *DirLoader) validateDesc(name string, desc *ServiceDescription) error {
 		}
 	}
 
+	if why := privateUsersConflict(desc); why != "" {
+		return &ServiceLoadError{
+			ServiceName: name,
+			Message:     "private-users cannot be used with " + why,
+		}
+	}
+	if why := privateUsersTmpfs(desc, dl.scope.IsUser()); why != "" {
+		return &ServiceLoadError{ServiceName: name, Message: why}
+	}
+
 	// Validate: chroot is implemented for type = process only. Every
 	// other type ignored it, so a scripted or bgprocess service
 	// configured into a jail ran outside it — a confinement the
@@ -3124,6 +3134,7 @@ func applyToService(svc service.Service, desc *ServiceDescription, scope *Manage
 		}
 	}
 	rec.SetCloneflags(cloneflags)
+	rec.SetPrivateUsers(desc.PrivateUsers)
 
 	// User namespace UID/GID mappings
 	rec.SetUidMappings(nil)

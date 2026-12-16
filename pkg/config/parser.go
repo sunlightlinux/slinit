@@ -127,6 +127,10 @@ type ServiceDescription struct {
 	// namespace and a /proc that shows only its processes.
 	PrivatePIDs bool
 
+	// PrivateUsers is private-users, systemd's PrivateUsers=: a user
+	// namespace that maps IDs to themselves; "", self or identity.
+	PrivateUsers string
+
 	// User namespace UID/GID mappings (container:host:size format)
 	NamespaceUidMap []IDMapping
 	NamespaceGidMap []IDMapping
@@ -1828,6 +1832,12 @@ func applySetting(desc *ServiceDescription, setting, value string, op OperatorTy
 			return fmt.Errorf("private-pids: %w", err)
 		}
 		desc.PrivatePIDs = b
+	case "private-users":
+		mode, err := parsePrivateUsers(value)
+		if err != nil {
+			return fmt.Errorf("private-users: %w", err)
+		}
+		desc.PrivateUsers = mode
 	case "namespace-mount":
 		b, err := parseBool(value)
 		if err != nil {

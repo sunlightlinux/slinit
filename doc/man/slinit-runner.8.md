@@ -214,7 +214,8 @@ and **\--syscall-filter** carries **system-call-filter**).
 
 **\--user-namespace** (since 4.21.0)
 :   Say that slinit cloned the runner into a user namespace made for the
-    service; slinit passes it with **namespace-user**. It makes nothing.
+    service; slinit passes it with **namespace-user** and
+    **private-users**. It makes nothing.
     An owner the namespace does not map is then nobody's in particular,
     and not, as in a container slinit itself runs in, the host's root: a
     symbolic link of such an owner, or in such an owner's directory, on

@@ -228,6 +228,8 @@ func TestChecks(t *testing.T) {
 		{"delegate = yes\n", false, "Delegate=", 1},
 		// A user namespace that maps single IDs only.
 		{"namespace-user = yes\nnamespace-uid-map = 0:1000:1\nnamespace-gid-map = 0:1000:1\n", false, "PrivateUsers=", 0},
+		{"private-users = yes\n", false, "PrivateUsers=", 0},
+		{"private-users = identity\n", false, "PrivateUsers=", 1},
 		{"namespace-user = yes\nnamespace-uid-map = 0:100000:65536\n", false, "PrivateUsers=", 1},
 		{"namespace-mount = yes\n", false, "PrivateMounts=", 0},
 		{"protect-system = strict\n", false, "PrivateMounts=", 1},

@@ -442,9 +442,9 @@ func RenderShow(s Service) string {
 	// Cloneflags is set at load time so any Private*= directive that
 	// asked for a namespace is reflected here. Matches systemd's per-
 	// namespace booleans.
-	if sr.cloneflags != 0 || sr.privatePIDs {
+	if sr.cloneflags != 0 || sr.privatePIDs || sr.privateUsers != "" {
 		pb("PrivateMounts", sr.cloneflags&uintptr(syscall.CLONE_NEWNS) != 0)
-		pb("PrivateUsers", sr.cloneflags&uintptr(syscall.CLONE_NEWUSER) != 0)
+		pb("PrivateUsers", sr.cloneflags&uintptr(syscall.CLONE_NEWUSER) != 0 || sr.privateUsers != "")
 		pb("PrivatePIDs", sr.cloneflags&uintptr(syscall.CLONE_NEWPID) != 0 || sr.privatePIDs)
 		pb("PrivateIPC", sr.cloneflags&uintptr(syscall.CLONE_NEWIPC) != 0)
 		pb("PrivateNetwork", sr.cloneflags&uintptr(syscall.CLONE_NEWNET) != 0)

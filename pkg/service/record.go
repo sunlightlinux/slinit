@@ -468,6 +468,9 @@ type ServiceRecord struct {
 	// service's PID namespace.
 	privatePIDs bool
 
+	// privateUsers is private-users: "", self or identity.
+	privateUsers string
+
 	// mountAPIVFS is mount-api-vfs: with a chroot, the API file systems
 	// in the jail (slinit-runner's mountAPIVFS).
 	mountAPIVFS bool
@@ -3214,6 +3217,9 @@ func (sr *ServiceRecord) SetDelegate(on bool, controllers []string) {
 // SetPrivatePIDs sets private-pids (PrivatePIDs=).
 func (sr *ServiceRecord) SetPrivatePIDs(on bool) { sr.privatePIDs = on }
 
+// SetPrivateUsers sets private-users (PrivateUsers=): "", self or identity.
+func (sr *ServiceRecord) SetPrivateUsers(mode string) { sr.privateUsers = mode }
+
 // SetMountAPIVFS sets mount-api-vfs (MountAPIVFS=).
 func (sr *ServiceRecord) SetMountAPIVFS(on bool) { sr.mountAPIVFS = on }
 
@@ -4011,6 +4017,7 @@ func (sr *ServiceRecord) ApplyProcessAttrs(params *process.ExecParams) {
 	params.DelegateSubgroup = sr.delegateSubgroup
 	params.MountAPIVFS = sr.mountAPIVFS
 	params.PrivatePIDs = sr.privatePIDs
+	params.PrivateUsers = sr.privateUsers
 	params.Pressure = sr.pressureWatches()
 	params.PressureUnset = sr.pressureUnset()
 	params.Rlimits = sr.rlimits

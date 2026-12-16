@@ -540,8 +540,8 @@ var overflowUID = func() func() uint32 {
 }()
 
 // ownUserNS (--user-namespace): the user namespace this process is in
-// was made by slinit for this service (namespace-user), and is not the
-// one slinit and the machine's users are in. Its map leaves out most or
+// was made by slinit for this service (namespace-user, private-users), and is
+// not the one slinit and the machine's users are in. Its map leaves out most or
 // all of those users, and the kernel shows each of them as it shows the
 // host's root in a container. What the runner concludes in a container
 // is wrong here: hostOwned took a local user for the host's root and

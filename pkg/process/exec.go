@@ -311,6 +311,11 @@ func StartProcess(params ExecParams) (int, <-chan ChildExit, error) {
 			}
 		}
 	}
+	if params.PrivateUsers != "" {
+		if err := setPrivateUsers(cmd.SysProcAttr, &params, os.Getuid(), os.Getgid()); err != nil {
+			return 0, nil, &ExecError{Stage: StageDoExec, Err: err}
+		}
+	}
 
 	// Lock file: acquire exclusive non-blocking flock before exec.
 	// O_NOFOLLOW prevents an attacker from pre-creating the path as a
@@ -788,6 +793,9 @@ func StartProcess(params ExecParams) (int, <-chan ChildExit, error) {
 			if why := innerProcessError(cgroupFD.Name(), err); why != nil {
 				return 0, nil, &ExecError{Stage: StageEnterCgroup, Err: why}
 			}
+		}
+		if params.PrivateUsers != "" {
+			err = explainPrivateUsersError(err)
 		}
 		return 0, nil, &ExecError{Stage: StageDoExec, Err: err}
 	}
@@ -1725,7 +1733,7 @@ func wrapWithRunner(p ExecParams) []string {
 	// In a user namespace made for the service the runner must not take
 	// an owner the map leaves out for a container's host root: see
 	// ownUserNS there.
-	if p.Cloneflags&syscall.CLONE_NEWUSER != 0 {
+	if p.Cloneflags&syscall.CLONE_NEWUSER != 0 || p.PrivateUsers != "" {
 		args = append(args, "--user-namespace")
 	}
 	// A network namespace of its own has lo down; the runner brings it

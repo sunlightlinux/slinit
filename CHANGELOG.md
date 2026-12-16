@@ -274,6 +274,18 @@ verified with `git tag -v`.
   VT no session holds, the daemon put it in text mode and gave it to root
   even when the kernel was not waiting to leave it.
 
+- **`private-users = yes|self|identity`, systemd's `PrivateUsers=`.** The
+  service runs in a user namespace that maps root and its own user and
+  groups to themselves (`self`), or the first 65536 IDs (`identity`), so
+  its capabilities hold nowhere else, root's included. The start fails
+  where the namespace cannot be made. `protect-proc`, `proc-subset`,
+  `mount-api-vfs`, the `*-namespace-path` settings, `mlockall`,
+  `smack-process-label` and a `temporary-filesystem` for an owner who is
+  not mapped cannot be set up inside it and are refused beside it, as is
+  `namespace-user`, which is for ID maps of your own. With
+  `private-devices`, take `CAP_SYS_ADMIN` from a root service: it could
+  unmount its `/dev` and find the host's below, see slinit-service(5).
+
 ### Fixed
 
 - **slinit compiles on arm64 and riscv64.** `slinit`,

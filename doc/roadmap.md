@@ -130,6 +130,24 @@ has a record of what is known about it.
   outrunning the socket. What is left needs the re-exec, which only a
   real PID 1 does; the next occurrence's `slinitctl catlog
   trigger-autofire` will name the call that failed.
+- **`private-users` beside `protect-proc`.** systemd, when it runs as
+  root, makes the user namespace last, after the mounts and the groups, so
+  the service's other namespaces belong to the host and nothing it can do
+  as their root undoes them. slinit makes it first, in the clone, because
+  `unshare(CLONE_NEWUSER)` and `setns(2)` on a user namespace return
+  EINVAL in a process with more than one thread, and `slinit-runner`, a Go
+  program, always has several. So what needs privilege over the host
+  (a `/proc` with `hidepid=` or `subset=`, joining a namespace) is refused
+  beside it. Doing it in systemd's order takes a step the Go runtime is
+  not part of: the runner does the mounts, the groups and the bounding set,
+  then execs a small single-threaded program through a descriptor opened
+  before the sandbox; that one unshares, has a helper left in the host's
+  namespace write the maps, and execs the runner again for what must come
+  after: the capabilities, which the new namespace resets, the user, the
+  LSM labels and the seccomp filters, which would otherwise refuse the
+  unshare. It is a third binary to ship and a second half of the runner's
+  flags; worth it only if the units that ask for both
+  (`colord`, `chrony-wait`) are.
 
 ## Phase history
 

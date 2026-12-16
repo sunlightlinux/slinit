@@ -328,6 +328,7 @@ var KnownSettings = map[string]OperatorType{
 	"new-session":          OpEquals,
 	"namespace-pid":        OpEquals,
 	"private-pids":         OpEquals, // systemd PrivatePIDs=
+	"private-users":        OpEquals, // systemd PrivateUsers=
 	"namespace-mount":      OpEquals,
 	"namespace-net":        OpEquals,
 	"namespace-uts":        OpEquals,
