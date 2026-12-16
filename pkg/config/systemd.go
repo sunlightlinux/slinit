@@ -1369,8 +1369,10 @@ func applyServiceKey(cfg *SystemdConfig, key, val string, preN, postN *int) []Sy
 		switch strings.ToLower(trimQuotes(val)) {
 		case "", "no", "false", "0", "off":
 		default:
-			warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("hardening %s=%s has no slinit equivalent: "+
-				"the service runs in the host's user namespace", key, val)})
+			warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("hardening %s=%s not carried: "+
+				"the service runs in the host's user namespace; slinit's namespace-user with "+
+				"namespace-uid-map and namespace-gid-map is the nearest, with the ids written "+
+				"by hand (systemd maps root and the service's user only)", key, val)})
 		}
 	// Same directive, same value shape: a space-separated list of names
 	// created under /run, /var/lib and so on. Deferring these was not a

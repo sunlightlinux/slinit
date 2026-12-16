@@ -64,6 +64,11 @@ verified with `git tag -v`.
   state, so a script that captured the output of `is-failed -q` saw text
   where systemctl gives none. The exit status is unchanged. Since 4.21.0.
 
+- **The converter's PrivateUsers= warning no longer says slinit has no
+  equivalent.** slinit has `namespace-user` with `namespace-uid-map` and
+  `namespace-gid-map`; the warning now names them and says the ids are
+  written by hand. The setting is still not carried. Since 4.21.0.
+
 ## [4.20.0] — 2026-12-13
 
 **`slinit-journalctl` shows the whole current boot.** One change on top
