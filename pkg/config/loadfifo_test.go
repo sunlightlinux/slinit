@@ -46,6 +46,23 @@ func TestLoadServiceFIFODoesNotBlock(t *testing.T) {
 			return filepath.Join(id, "svc")
 		}},
 	}
+	// A systemd unit's drop-in, and one of its timer's, are read there too.
+	unitDir := func(dl *DirLoader, body string) string {
+		ud := t.TempDir()
+		dl.SetSystemdDirs([]string{ud})
+		writeFile(t, filepath.Join(ud, "svc.service"), body)
+		return ud
+	}
+	cases = append(cases, struct {
+		name  string
+		setup func(dl *DirLoader, dir string) string
+	}{"systemd drop-in", func(dl *DirLoader, _ string) string {
+		d := filepath.Join(unitDir(dl, "[Service]\nExecStart=/bin/true\n"), "svc.service.d")
+		if err := os.Mkdir(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return filepath.Join(d, "10-x.conf")
+	}})
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -107,5 +124,100 @@ func TestLoadServiceDevNullStillEmpty(t *testing.T) {
 	}
 	if _, err := dl.LoadService("empty"); !errors.Is(err, ErrServiceMasked) {
 		t.Errorf("a description linked to /dev/null is a mask: %v", err)
+	}
+}
+
+// A timer's or a socket's FIFO drop-in does not block either; the unit
+// is left out with a warning, as any that cannot be read.
+func TestTriggerUnitFIFODoesNotBlock(t *testing.T) {
+	for _, kind := range []struct{ suffix, body string }{
+		{".timer", "[Timer]\nOnCalendar=daily\n"},
+		{".path", "[Path]\nPathExists=/x\n"},
+		{".socket", "[Socket]\nListenStream=/run/x.sock\n"},
+	} {
+		t.Run(kind.suffix, func(t *testing.T) {
+			dir := t.TempDir()
+			unit := filepath.Join(dir, "svc.service")
+			writeFile(t, unit, "[Service]\nExecStart=/bin/true\n")
+			writeFile(t, filepath.Join(dir, "svc"+kind.suffix), kind.body)
+			fifo := filepath.Join(dir, "svc"+kind.suffix+".d", "10-x.conf")
+			if err := os.Mkdir(filepath.Dir(fifo), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := syscall.Mkfifo(fifo, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan []SystemdWarning, 1)
+			go func() {
+				_, warns, _ := ConvertSystemdUnitIn(unit, []string{dir})
+				done <- warns
+			}()
+			select {
+			case warns := <-done:
+				for _, w := range warns {
+					if strings.Contains(w.Msg, "not a regular file") {
+						return
+					}
+				}
+				t.Errorf("no warning about the FIFO: %v", warns)
+			case <-time.After(5 * time.Second):
+				if f, err := os.OpenFile(fifo, os.O_RDWR, 0); err == nil {
+					f.Close()
+				}
+				<-done
+				t.Fatal("the conversion blocked on a FIFO")
+			}
+		})
+	}
+}
+
+// A drop-in whose target is gone is left out with a warning, as systemd
+// leaves it out; it used to refuse the whole unit. One that exists and
+// cannot be read as a file still refuses it.
+func TestSystemdDanglingDropin(t *testing.T) {
+	dir := t.TempDir()
+	unit := filepath.Join(dir, "svc.service")
+	writeFile(t, unit, "[Service]\nExecStart=/bin/true\n")
+	d := unit + ".d"
+	if err := os.Mkdir(d, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(dir, "gone"), filepath.Join(d, "10-gone.conf")); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(d, "20-user.conf"), "[Service]\nUser=nobody\n")
+	cfg, warns, err := ConvertSystemdUnitIn(unit, []string{dir})
+	if err != nil {
+		t.Fatalf("a dangling drop-in refused the unit: %v", err)
+	}
+	if cfg.runAs != "nobody" {
+		t.Errorf("run-as %q: the drop-in after the dangling one was not read", cfg.runAs)
+	}
+	warned := false
+	for _, w := range warns {
+		warned = warned || w.Level == "WARN" && strings.Contains(w.Msg, "10-gone.conf")
+	}
+	if !warned {
+		t.Errorf("no warning names the dangling drop-in: %v", warns)
+	}
+	if err := os.Mkdir(filepath.Join(d, "30-dir.conf"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := ConvertSystemdUnitIn(unit, []string{dir}); err == nil {
+		t.Error("a drop-in that is a directory did not refuse the unit")
+	}
+}
+
+// A line longer than 1 MiB ended the reading of the unit in silence:
+// User= below it was not seen, and the service would have run as root.
+func TestSystemdLongLine(t *testing.T) {
+	unit := filepath.Join(t.TempDir(), "svc.service")
+	writeFile(t, unit, "[Service]\nExecStart=/bin/true\nX-Data="+strings.Repeat("x", 2<<20)+"\nUser=nobody\n")
+	cfg, _, err := ConvertSystemdUnit(unit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.runAs != "nobody" {
+		t.Errorf("run-as %q after a long line, want nobody", cfg.runAs)
 	}
 }

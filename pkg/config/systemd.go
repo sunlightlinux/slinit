@@ -435,10 +435,11 @@ func ConvertSystemdAcceptUnitFor(scope *ManagerScope, path, name string, unitDir
 
 func convertSystemdUnit(scope *ManagerScope, abs, name string, unitDirs []string, accept bool) (*SystemdConfig, []SystemdWarning, error) {
 	base := filepath.Base(abs)
-	data, err := os.ReadFile(abs)
+	texts, read, readWarns, err := readUnitFiles(abs, systemdDropins(unitDirs, strings.TrimSuffix(base, ".in")))
 	if err != nil {
 		return nil, nil, fmt.Errorf("read: %w", err)
 	}
+	applied := read[1:]
 	cfg := &SystemdConfig{
 		svcName:  name,
 		unitPath: abs,
@@ -448,18 +449,7 @@ func convertSystemdUnit(scope *ManagerScope, abs, name string, unitDirs []string
 	}
 	cfg.acceptTmpl = accept
 
-	var dropins []string
-	var applied []string
-	for _, p := range systemdDropins(unitDirs, strings.TrimSuffix(base, ".in")) {
-		b, err := os.ReadFile(p)
-		if err != nil {
-			return nil, nil, fmt.Errorf("drop-in: %w", err)
-		}
-		dropins = append(dropins, string(b))
-		applied = append(applied, p)
-	}
-
-	warns := parseSystemdUnit(cfg, string(data), dropins...)
+	warns := append(readWarns, parseSystemdUnit(cfg, texts[0], texts[1:]...)...)
 	warns = append(warns, applySystemdSockets(cfg, unitDirs)...)
 	if !accept {
 		warns = append(warns, applySystemdTimer(cfg, unitDirs)...)
@@ -514,7 +504,9 @@ var (
 // end of the file is a line of its own.
 func joinSystemdLines(content string) []string {
 	scanner := bufio.NewScanner(strings.NewReader(content))
-	scanner.Buffer(make([]byte, 0, 1<<20), 1<<20)
+	// No line is too long: one over a fixed limit ended the scan there,
+	// and what the rest of the unit asks for was dropped in silence.
+	scanner.Buffer(nil, len(content)+1)
 	var joined []string
 	var cont string
 	inCont := false

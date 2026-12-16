@@ -1,6 +1,10 @@
 package config
 
 import (
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -123,4 +127,40 @@ func systemdDropins(unitDirs []string, unit string) []string {
 // named unit (NAME.service) in unitDirs, in the order they are applied.
 func SystemdDropins(unitDirs []string, unit string) []string {
 	return systemdDropins(unitDirs, unit)
+}
+
+// readUnitFiles reads the unit file at path and its drop-ins, in order.
+// PID 1 reads them with the loader's lock held, so anything but a
+// regular file is refused (openConfigFile): a FIFO named 10-x.conf
+// blocked the open, and with it every later load, start and reload. A
+// drop-in that is a dangling symlink is left out with a warning, as
+// systemd leaves it out (config_parse takes ENOENT as nothing to read);
+// any other that cannot be read is an error, for what it holds may
+// confine the service.
+func readUnitFiles(path string, dropins []string) (texts, read []string, warns []SystemdWarning, err error) {
+	for i, p := range append([]string{path}, dropins...) {
+		b, err := readUnitFile(p)
+		if i > 0 && errors.Is(err, fs.ErrNotExist) {
+			warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("drop-in %s is a symbolic link to a file that does not exist — ignored, as systemd does", p)})
+			continue
+		}
+		if err != nil {
+			if i > 0 {
+				err = fmt.Errorf("drop-in: %w", err)
+			}
+			return nil, nil, nil, err
+		}
+		texts = append(texts, string(b))
+		read = append(read, p)
+	}
+	return texts, read, warns, nil
+}
+
+func readUnitFile(path string) ([]byte, error) {
+	f, err := openConfigFile(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return io.ReadAll(f)
 }

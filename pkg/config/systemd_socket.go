@@ -264,13 +264,13 @@ func SystemdAcceptTemplate(dirs []string, name string) (string, bool) {
 	}
 	// Accept= as the socket unit and its drop-ins leave it.
 	accept := false
-	for _, f := range append([]string{sock}, systemdDropins(dirs, name+".socket")...) {
-		b, err := os.ReadFile(f)
-		if err != nil {
-			return "", false
-		}
+	texts, _, _, err := readUnitFiles(sock, systemdDropins(dirs, name+".socket"))
+	if err != nil {
+		return "", false
+	}
+	for _, text := range texts {
 		section := ""
-		for _, raw := range joinSystemdLines(string(b)) {
+		for _, raw := range joinSystemdLines(text) {
 			line := strings.TrimSpace(raw)
 			if m := sectionRe().FindStringSubmatch(line); m != nil {
 				section = m[1]
@@ -417,23 +417,20 @@ var sdSocketIgnored = map[string]bool{
 // readSystemdSocket reads one socket unit and its drop-ins. It returns
 // nil when the unit is for another service or cannot apply here.
 func readSystemdSocket(cfg *SystemdConfig, path, name string, unitDirs []string) (*sdSocket, []SystemdWarning) {
-	files := []string{path}
-	files = append(files, systemdDropins(unitDirs, name)...)
 	s := &sdSocket{}
 	// In a socket unit %n is the socket unit's own name, not the
 	// service's (systemd's unit_name_printf on that unit).
 	prevSpec := cfg.specUnit
 	cfg.specUnit = name
 	defer func() { cfg.specUnit = prevSpec }()
-	var warns []SystemdWarning
+	texts, _, warns, err := readUnitFiles(path, systemdDropins(unitDirs, name))
+	if err != nil {
+		return nil, []SystemdWarning{{"WARN", fmt.Sprintf("%s: %v — the service is started without it", name, err)}}
+	}
 	accept, writable := false, false
-	for _, f := range files {
-		b, err := os.ReadFile(f)
-		if err != nil {
-			return nil, []SystemdWarning{{"WARN", fmt.Sprintf("%s: %v — the service is started without it", name, err)}}
-		}
+	for _, text := range texts {
 		section := ""
-		for _, raw := range joinSystemdLines(string(b)) {
+		for _, raw := range joinSystemdLines(text) {
 			line := strings.TrimSpace(raw)
 			if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, ";") {
 				continue

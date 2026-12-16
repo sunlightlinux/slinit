@@ -2,7 +2,6 @@ package config
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 )
@@ -34,13 +33,13 @@ func readTriggerUnit(cfg *SystemdConfig, unitDirs []string, suffix, section stri
 	if path == "" || systemdUnitMasked(path) {
 		return tu, false, nil
 	}
-	for _, f := range append([]string{path}, systemdDropins(unitDirs, tu.name)...) {
-		b, err := os.ReadFile(f)
-		if err != nil {
-			return tu, false, []SystemdWarning{{"WARN", fmt.Sprintf("%s: %v — not read", tu.name, err)}}
-		}
+	texts, _, warns, err := readUnitFiles(path, systemdDropins(unitDirs, tu.name))
+	if err != nil {
+		return tu, false, []SystemdWarning{{"WARN", fmt.Sprintf("%s: %v — not read", tu.name, err)}}
+	}
+	for _, text := range texts {
 		sec := ""
-		for _, raw := range joinSystemdLines(string(b)) {
+		for _, raw := range joinSystemdLines(text) {
 			line := strings.TrimSpace(raw)
 			if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, ";") {
 				continue
@@ -78,7 +77,7 @@ func readTriggerUnit(cfg *SystemdConfig, unitDirs []string, suffix, section stri
 			}
 		}
 	}
-	return tu, true, nil
+	return tu, true, warns
 }
 
 // finishTriggerUnit settles how the service is started once its trigger

@@ -69,6 +69,21 @@ verified with `git tag -v`.
   `namespace-gid-map`; the warning now names them and says the ids are
   written by hand. The setting is still not carried. Since 4.21.0.
 
+- **A FIFO among a systemd unit's drop-ins no longer blocks PID 1.** The
+  unit, its drop-ins, and those of its `.socket`, `.timer` and `.path`
+  were opened without a look at what they are, with the loader's lock
+  held: a FIFO named `10-x.conf` stopped every later load, start and
+  reload until something opened its other end. Anything but a regular
+  file (or a `/dev/null` mask) is refused, as slinit's own descriptions
+  already were.
+
+- **A dangling symlink among a unit's drop-ins no longer refuses the
+  unit.** It is left out with a warning, as systemd leaves it out. A
+  drop-in that exists and cannot be read still refuses it.
+
+- **A line over 1 MiB no longer cuts a systemd unit short.** What stood
+  below it, `User=` included, was dropped without a word.
+
 ## [4.20.0] — 2026-12-13
 
 **`slinit-journalctl` shows the whole current boot.** One change on top
