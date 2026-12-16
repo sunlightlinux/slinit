@@ -100,7 +100,6 @@ func TestUserMayRead(t *testing.T) {
 		"dynamic uid":   {crashArgs{UID: 61184, GID: 100, Dumpable: 1}, clean},
 		"nobody":        {crashArgs{UID: 65534, GID: 100, Dumpable: 1}, clean},
 		"container uid": {crashArgs{UID: 524288, GID: 100, Dumpable: 1}, clean},
-		"foreign uid":   {crashArgs{UID: 0x7FFF0000, GID: 100, Dumpable: 1}, clean},
 	}
 	for name, c := range deny {
 		if userMayRead(c.a, c.p) {
@@ -118,5 +117,37 @@ func TestCgroupPath(t *testing.T) {
 	}
 	if got := cgroupPath("12:pids:/a\n"); got != "12:pids:/a" {
 		t.Errorf("v1: %q", got)
+	}
+}
+
+// Every class of UID that never gets a grant, at both ends, and the
+// neighbours just outside, which do (they are ordinary users).
+func TestUIDForSystemRanges(t *testing.T) {
+	for _, r := range [][2]uint32{
+		{0, 999}, {60578, 60705}, {61184, 65519}, {65534, 65535},
+		{524288, 1879048191}, {2147352576, 2147418111}, {0xFFFFFFFF, 0xFFFFFFFF},
+	} {
+		for _, in := range []uint32{r[0], r[1]} {
+			if !uidForSystem(in) {
+				t.Errorf("uid %d is in %v and was not refused", in, r)
+			}
+		}
+		for _, out := range []uint32{r[0] - 1, r[1] + 1} {
+			if out == 999 || out == 1000 {
+				continue
+			}
+			inOther := false
+			for _, o := range [][2]uint32{{0, 999}, {60578, 60705}, {61184, 65519}, {65534, 65535}, {524288, 1879048191}, {2147352576, 2147418111}, {0xFFFFFFFF, 0xFFFFFFFF}} {
+				if out >= o[0] && out <= o[1] {
+					inOther = true
+				}
+			}
+			if !inOther && uidForSystem(out) {
+				t.Errorf("uid %d, next to %v, was refused", out, r)
+			}
+		}
+	}
+	if uidForSystem(1000) || uidForSystem(60577) || uidForSystem(60706) {
+		t.Error("an ordinary uid was refused")
 	}
 }

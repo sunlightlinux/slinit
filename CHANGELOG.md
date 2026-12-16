@@ -47,8 +47,9 @@ verified with `git tag -v`.
   the UID/GID/EUID/EGID in its auxiliary vector equal the crash-time ones.
   A process that started as root and dropped to a user, or that kept
   capabilities after a `setuid`, no longer hands its memory to that user.
-  System (below 1000), dynamic (61184-65519), nobody, container and
-  foreign UIDs get no grant either, as their owner changes over time.
+  System (below 1000), greeter (60578-60705), dynamic (61184-65519),
+  nobody, container (524288-1879048191) and foreign (2147352576-2147418111)
+  UIDs get no grant either, as their owner changes over time.
   Compatibility: for those processes `slinit-coredumpctl` as a normal
   user no longer lists or reads the core; root still does.
 

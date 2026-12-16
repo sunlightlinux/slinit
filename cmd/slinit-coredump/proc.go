@@ -315,20 +315,33 @@ func userMayRead(a crashArgs, p procInfo) bool {
 		v.gid == uint64(a.GID) && v.egid == uint64(a.GID)
 }
 
+// The UID classes systemd's uid_for_system_journal() names, with its
+// meson defaults (meson_options.txt); no configuration changes them here.
+const (
+	systemUIDMax    = 999        // below 1000 (SYS_UID_MAX of login.defs)
+	greeterUIDMin   = 0xECA2     // 60578
+	greeterUIDMax   = 0xED21     // 60705
+	dynamicUIDMin   = 0xEF00     // 61184
+	dynamicUIDMax   = 0xFFEF     // 65519
+	nobodyUID       = 65534      // 0xFFFE
+	containerUIDMin = 0x80000    // 524288
+	containerUIDMax = 0x6FFFFFFF // base max 0x6FFF0000 + 0xFFFF
+	foreignUIDMin   = 0x7FFE0000 // 2147352576
+	foreignUIDMax   = 0x7FFEFFFF // base + 0xFFFF
+)
+
 // uidForSystem is a UID whose owner changes over time or is shared by
-// many payloads, which never gets a grant: system, dynamic, nobody,
-// container and foreign UIDs (systemd's uid_for_system_journal).
+// many payloads, which never gets a grant: system (root included),
+// greeter, dynamic, nobody, container and foreign UIDs. 65535 and
+// 4294967295, the "no UID" values, never name a process.
 func uidForSystem(uid uint32) bool {
 	switch {
-	case uid < 1000: // includes root
-		return true
-	case uid >= 61184 && uid <= 65519: // dynamic users
-		return true
-	case uid == 65534 || uid == 65535: // nobody, invalid
-		return true
-	case uid >= 524288 && uid <= 1879048191: // containers
-		return true
-	case uid >= 0x7FFF0000: // foreign
+	case uid <= systemUIDMax,
+		uid >= greeterUIDMin && uid <= greeterUIDMax,
+		uid >= dynamicUIDMin && uid <= dynamicUIDMax,
+		uid == nobodyUID, uid == 65535, uid == 0xFFFFFFFF,
+		uid >= containerUIDMin && uid <= containerUIDMax,
+		uid >= foreignUIDMin && uid <= foreignUIDMax:
 		return true
 	}
 	return false
