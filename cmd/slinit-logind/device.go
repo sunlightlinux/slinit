@@ -18,11 +18,14 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/godbus/dbus/v5"
 	"golang.org/x/sys/unix"
@@ -82,8 +85,14 @@ var (
 //
 // A displaced controller is owed PauseDevice "gone" for each device it
 // held, as systemd's session_set_controller sends
-// (session_release_controller with notify): the notes returned.
-func takeControl(id, controller string, force bool) ([]devNote, *dbus.Error) {
+// (session_release_controller with notify).
+//
+// vtnr is the session's VT, 0 for none. It is recorded with the control:
+// a TakeDevice sent right behind the TakeControl runs beside it, and one
+// that found the control without the VT took the session for one with no
+// VT, which is always in front, and handed a background session a live
+// keyboard.
+func takeControl(id, controller string, vtnr uint32, force bool) *dbus.Error {
 	devicesMu.Lock()
 	defer devicesMu.Unlock()
 
@@ -91,10 +100,10 @@ func takeControl(id, controller string, force bool) ([]devNote, *dbus.Error) {
 	// systemd's session_set_controller returns early for it; a forced
 	// repeat used to close them under the running compositor.
 	if sd := devices[id]; sd != nil && sd.controlled && sd.controller == controller {
-		return nil, nil
+		return nil
 	}
 	if sd := devices[id]; sd != nil && sd.controlled && !force {
-		return nil, dbus.NewError("org.freedesktop.login1.DeviceIsTaken",
+		return dbus.NewError("org.freedesktop.login1.DeviceIsTaken",
 			[]any{"session " + id + " already has a controller"})
 	}
 	var notes []devNote
@@ -108,8 +117,9 @@ func takeControl(id, controller string, force bool) ([]devNote, *dbus.Error) {
 		}
 		closeSessionDevicesLocked(id)
 	}
-	devices[id] = &sessionDevices{controlled: true, controller: controller, files: map[devKey]*os.File{}}
-	return notes, nil
+	devices[id] = &sessionDevices{controlled: true, controller: controller, vtnr: vtnr, files: map[devKey]*os.File{}}
+	queueDevNotesLocked(notes)
+	return nil
 }
 
 // isController reports whether sender holds control of session id.
@@ -371,26 +381,116 @@ func vtIsFront(vtnr uint32) bool {
 
 // syncDevicesToVT pauses the devices of every session that is no longer
 // in front and resumes those of the one that now is — seat_set_active's
-// half of a VT switch. Called whenever the foreground VT changes.
+// half of a VT switch. Called whenever the foreground VT may have
+// changed, also when it reads as it did before (foregroundVTSeen).
+//
+// Every session leaving the front is paused before any is resumed: a
+// card has one DRM master, and the session arriving would wait out
+// drmSetMaster's retries for a session not paused yet, and stay paused.
 func (m *manager) syncDevicesToVT() {
 	devicesMu.Lock()
-	var notes []devNote
+	// leaveVT pauses a session and lets the kernel switch under this
+	// lock, so the VT read here is the one its work left. One that is
+	// not the VT this pass is for was switched to since, which wakes
+	// the watcher again; resuming the session just paused, to pause it
+	// once more then, would take the card from the one arriving.
+	if vtHandling {
+		if vt, ok := readForegroundVT(); ok && vt != currentVT.Load() {
+			devicesMu.Unlock()
+			return
+		}
+	}
+	for id, sd := range devices {
+		if !vtIsFront(sd.vtnr) {
+			queueDevNotesLocked(pauseDevicesLocked(id, sd))
+		}
+	}
 	for id, sd := range devices {
 		if vtIsFront(sd.vtnr) {
-			notes = append(notes, resumeDevicesLocked(id, sd)...)
-		} else {
-			notes = append(notes, pauseDevicesLocked(id, sd)...)
+			queueDevNotesLocked(resumeDevicesLocked(id, sd))
 		}
 	}
 	devicesMu.Unlock()
-	m.sendDevNotes(notes)
+	m.sendDevNotes()
+}
+
+// readForegroundVT is readActiveVT; a variable for the tests.
+var readForegroundVT = readActiveVT
+
+// The notes owed to controllers go out in the order the devices changed.
+// They are queued under devicesMu, with the change, and sent by one
+// goroutine at a time. Two goroutines handle a VT switch, leaveVT's and
+// the watcher's; each used to send its own notes after letting go of the
+// lock, so on a quick switch away and back ResumeDevice could leave
+// before the PauseDevice it answers, and the compositor in front then
+// believed its devices paused. A send also waits for the bus, for as
+// long as the bus daemon does not read, and leaveVT with it: the next
+// request of the kernel to leave a VT was then not answered, and the
+// machine stuck on that VT.
+var (
+	// devNotes are the notes not sent yet, oldest first, and
+	// devNotesSending says a goroutine is sending them. Guarded by
+	// devicesMu.
+	devNotes        []devNote
+	devNotesSending bool
+	// spawnDevNotes runs the sender; a variable so the tests can send
+	// before they look.
+	spawnDevNotes = func(f func()) { go f() }
+)
+
+// devNotesKeep is how many notes wait for one device of a controller. A
+// bus that is not reading would otherwise collect them, descriptors
+// included, for as long as someone switches VTs; the last two are the
+// state the device is in and the one before.
+const devNotesKeep = 2
+
+// queueDevNotesLocked adds notes to the queue. Called with devicesMu held;
+// sendDevNotes follows once it is released.
+func queueDevNotesLocked(notes []devNote) {
+	for _, n := range notes {
+		same, oldest := 0, -1
+		for i, o := range devNotes {
+			if o.session == n.session && o.controller == n.controller && o.key == n.key {
+				if same++; oldest < 0 {
+					oldest = i
+				}
+			}
+		}
+		if same >= devNotesKeep {
+			if f := devNotes[oldest].fd; f != nil {
+				_ = f.Close()
+			}
+			devNotes = slices.Delete(devNotes, oldest, oldest+1)
+		}
+		devNotes = append(devNotes, n)
+	}
 }
 
 // sendDevNoteFunc delivers one note; a variable so the tests can watch.
 var sendDevNoteFunc = (*manager).sendDevNote
 
-func (m *manager) sendDevNotes(notes []devNote) {
-	for _, n := range notes {
+// sendDevNotes has the queued notes sent, without waiting for them.
+func (m *manager) sendDevNotes() {
+	devicesMu.Lock()
+	start := len(devNotes) > 0 && !devNotesSending
+	devNotesSending = devNotesSending || start
+	devicesMu.Unlock()
+	if start {
+		spawnDevNotes(m.drainDevNotes)
+	}
+}
+
+func (m *manager) drainDevNotes() {
+	for {
+		devicesMu.Lock()
+		if len(devNotes) == 0 {
+			devNotesSending = false
+			devicesMu.Unlock()
+			return
+		}
+		n := devNotes[0]
+		devNotes = slices.Delete(devNotes, 0, 1)
+		devicesMu.Unlock()
 		if err := sendDevNoteFunc(m, n); err != nil {
 			m.dbgf("session %s: %s %d:%d to %s: %v", n.session, n.member, n.key.major, n.key.minor, n.controller, err)
 		}
@@ -404,6 +504,9 @@ func (m *manager) sendDevNotes(notes []devNote) {
 // would hand a resumed input descriptor — a keyboard — to every client
 // on the bus that listens for it.
 func (m *manager) sendDevNote(n devNote) error {
+	if m.conn == nil {
+		return nil
+	}
 	return m.conn.Send(devNoteMessage(n), nil).Err
 }
 
@@ -455,7 +558,14 @@ func dropAndClose(f *os.File) {
 // A session that is not in front gets its device paused from the start
 // and is told so with inactive=true, as in systemd: claiming DRM master
 // for it would take the screen from the session that is in front.
-func takeDevice(id string, major, minor uint32) (dbus.UnixFD, bool, *dbus.Error) {
+//
+// Only the session's controller gets one, checked under devicesMu with
+// the rest: control can go between the call arriving and this, with the
+// session ending, its controller letting go or being displaced. The
+// device was then recorded all the same, for a session that was gone or
+// had no controller, and nothing closed it: the daemon's copy of a card
+// keeps DRM master, and no compositor started later could draw.
+func takeDevice(id, controller string, major, minor uint32) (dbus.UnixFD, bool, *dbus.Error) {
 	path, err := devPathForMajorMinor(major, minor)
 	if err != nil {
 		// systemd's session_device_verify answers ENODEV.
@@ -467,13 +577,8 @@ func takeDevice(id string, major, minor uint32) (dbus.UnixFD, bool, *dbus.Error)
 	defer devicesMu.Unlock()
 
 	sd := devices[id]
-	if sd == nil {
-		// Tolerate a TakeDevice that skipped TakeControl. systemd
-		// refuses it, but refusing here would regress the X11 path
-		// that works today, and we gain nothing by being stricter
-		// than the clients we support.
-		sd = &sessionDevices{files: map[devKey]*os.File{}}
-		devices[id] = sd
+	if sd == nil || !sd.controlled || sd.controller != controller {
+		return 0, false, errNotController()
 	}
 	key := devKey{major, minor}
 	if _, ok := sd.files[key]; ok {
@@ -521,28 +626,31 @@ func takeDevice(id string, major, minor uint32) (dbus.UnixFD, bool, *dbus.Error)
 
 // releaseDevice closes our copy of one device, dropping DRM master with
 // it. The client keeps its own dup until it closes that itself. The
-// controller is owed PauseDevice "gone" for it, as systemd sends
-// whenever a device leaves a session that has one: the note returned.
-func releaseDevice(id string, major, minor uint32) []devNote {
+// controller, the only one who may, is owed PauseDevice "gone" for it, as
+// systemd sends whenever a device leaves a session that has one.
+func releaseDevice(id, controller string, major, minor uint32) *dbus.Error {
 	devicesMu.Lock()
 	defer devicesMu.Unlock()
 
 	sd := devices[id]
-	if sd == nil {
-		return nil
+	if sd == nil || !sd.controlled || sd.controller != controller {
+		return errNotController()
 	}
-	key := devKey{major, minor}
+	dropDeviceLocked(id, sd, devKey{major, minor})
+	return nil
+}
+
+// dropDeviceLocked lets go of one device of a session, if it holds it,
+// and queues the "gone" owed to its controller.
+func dropDeviceLocked(id string, sd *sessionDevices, key devKey) {
 	f, ok := sd.files[key]
 	if !ok {
-		return nil
+		return
 	}
 	dropAndClose(f)
 	delete(sd.files, key)
 	delete(sd.paused, key)
-	if !sd.controlled {
-		return nil
-	}
-	return []devNote{{session: id, controller: sd.controller, member: "PauseDevice", key: key, how: "gone"}}
+	queueDevNotesLocked([]devNote{{session: id, controller: sd.controller, member: "PauseDevice", key: key, how: "gone"}})
 }
 
 // vanishedName returns the unique bus name a NameOwnerChanged signal
@@ -579,6 +687,23 @@ func (m *manager) watchControllers() {
 			m.controllerLeft(name)
 		}
 	}
+}
+
+// busNameTimeout bounds the question busNameGone asks.
+const busNameTimeout = 10 * time.Second
+
+// busNameGone reports whether the bus daemon says that nobody has name
+// any more. No answer is not a yes. A variable for the tests.
+var busNameGone = func(m *manager, name string) bool {
+	if m.conn == nil {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), busNameTimeout)
+	defer cancel()
+	var has bool
+	err := m.conn.Object("org.freedesktop.DBus", "/org/freedesktop/DBus").
+		CallWithContext(ctx, "org.freedesktop.DBus.NameHasOwner", 0, name).Store(&has)
+	return err == nil && !has
 }
 
 // controlDropped runs once a session's controller is gone and before its

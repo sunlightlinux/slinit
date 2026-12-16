@@ -821,12 +821,20 @@ func (s *sessionObject) TakeControl(sender dbus.Sender, force bool) *dbus.Error 
 		sessionMu.Unlock()
 		return dbus.NewError("org.freedesktop.login1.NoSuchSession", []any{s.id})
 	}
-	gone, derr := takeControl(s.id, string(sender), force)
+	derr := takeControl(s.id, string(sender), rec.VTNr, force)
 	if derr == nil && rec.SeatID != "" {
 		s.m.attachVT(s.id, string(sender), rec.VTNr, rec.UserID)
 	}
 	sessionMu.Unlock()
-	s.m.sendDevNotes(gone)
+	s.m.sendDevNotes()
+	// A caller that left the bus before control was its own is not heard
+	// leaving (controllerLeft found nothing of its to release), and would
+	// keep the session taken from every compositor after it. Asked now,
+	// either the signal finds the control or this does.
+	if derr == nil && busNameGone(s.m, string(sender)) {
+		s.m.controllerLeft(string(sender))
+		return errNotController()
+	}
 	s.m.dbgf("session %s: TakeControl(force=%v) from %s: %v", s.id, force, sender, errText(derr))
 	return derr
 }
@@ -879,16 +887,16 @@ func (s *sessionObject) TakeDevice(sender dbus.Sender, major, minor uint32) (dbu
 		s.m.dbgf("session %s: TakeDevice %d:%d from %s refused: the device is %s's, the session on %s", s.id, major, minor, sender, seat, rec.SeatID)
 		return -1, false, errAccessDenied("Device belongs to %s, not to the session's seat %s", seat, rec.SeatID)
 	}
-	fd, inactive, derr := takeDevice(s.id, major, minor)
+	fd, inactive, derr := takeDevice(s.id, string(sender), major, minor)
 	s.m.dbgf("session %s: TakeDevice %d:%d from %s: %v", s.id, major, minor, sender, errText(derr))
 	return fd, inactive, derr
 }
 
 func (s *sessionObject) ReleaseDevice(sender dbus.Sender, major, minor uint32) *dbus.Error {
-	if !isController(s.id, string(sender)) {
-		return errNotController()
+	if err := releaseDevice(s.id, string(sender), major, minor); err != nil {
+		return err
 	}
-	s.m.sendDevNotes(releaseDevice(s.id, major, minor))
+	s.m.sendDevNotes()
 	s.m.dbgf("session %s: ReleaseDevice %d:%d from %s", s.id, major, minor, sender)
 	return nil
 }

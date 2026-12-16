@@ -256,13 +256,8 @@ func (m *manager) watchActiveVT() {
 			m.dbgf("reading %s: %v; VT tracking stopped", activeVTPath, err)
 			return
 		}
-		if vt, ok := parseActiveVT(string(buf[:n])); ok && vt != currentVT.Load() {
-			m.dbgf("foreground VT is now %d", vt)
-			currentVT.Store(vt)
-			sessionMu.Lock()
-			m.refreshActiveLocked()
-			sessionMu.Unlock()
-			m.syncDevicesToVT()
+		if vt, ok := parseActiveVT(string(buf[:n])); ok {
+			m.foregroundVTSeen(vt)
 		}
 		for {
 			_, err := unix.Poll(fds, -1)
@@ -276,6 +271,27 @@ func (m *manager) watchActiveVT() {
 			break
 		}
 	}
+}
+
+// foregroundVTSeen brings the sessions in line with vt, read as the
+// foreground VT after a switch was signalled.
+//
+// The devices are gone over even when vt is the one already known. A
+// switch away and back can be over before the watcher reads anything, and
+// then it reads the VT it knew; but leaveVT has paused the session's
+// devices on the way out, and nothing else resumes them. The compositor
+// sat in front with no keyboard and no DRM master until the next switch.
+// systemd resumes the devices for an unchanged active session for the
+// same reason (seat_set_active).
+func (m *manager) foregroundVTSeen(vt uint32) {
+	if vt != currentVT.Load() {
+		m.dbgf("foreground VT is now %d", vt)
+		currentVT.Store(vt)
+		sessionMu.Lock()
+		m.refreshActiveLocked()
+		sessionMu.Unlock()
+	}
+	m.syncDevicesToVT()
 }
 
 // activateVT asks the kernel to bring vt to the foreground. The switch

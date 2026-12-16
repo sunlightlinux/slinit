@@ -53,7 +53,8 @@ func TestReplyDescriptorsAreBoundedBehindAStalledBus(t *testing.T) {
 	fakeBus(t, map[dbus.Sender]uint32{":1.u": 1000})
 	fillUnsent(t)
 
-	if _, _, err := takeDevice("c1", 13, 64); err == nil || err.Name != limits {
+	controls(t, "c1", ":1.ctl")
+	if _, _, err := takeDevice("c1", ":1.ctl", 13, 64); err == nil || err.Name != limits {
 		t.Errorf("TakeDevice with no room for its reply's descriptor: %v, want %s", err, limits)
 	}
 	devicesMu.Lock()

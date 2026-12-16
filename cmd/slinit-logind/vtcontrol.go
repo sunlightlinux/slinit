@@ -180,38 +180,42 @@ func (m *manager) startVTSignals() {
 	}()
 }
 
-// leaveVT pauses the devices of the session on the foreground VT and lets
+// leaveVT pauses the devices of the sessions on the foreground VT and lets
 // the kernel switch away from it. A release request for a VT no session
 // holds is acknowledged anyway and the VT reset, or the seat would be
 // stuck on it, as systemd's manager_vt_switch reasons.
 func (m *manager) leaveVT() {
-	vt, ok := readActiveVT()
+	vt, ok := readForegroundVT()
 	if !ok {
 		return
 	}
 	devicesMu.Lock()
-	var notes []devNote
-	found := false
+	// A greeter and the session started from it can share the VT.
+	var here []string
 	for id, sd := range devices {
-		if sd.vt == nil || sd.vtnr != vt {
-			continue
+		if sd.vt != nil && sd.vtnr == vt {
+			here = append(here, id)
 		}
-		found = true
-		notes = pauseDevicesLocked(id, sd)
-		if err := releaseVT(sd.vt, vt); err != nil {
+	}
+	for _, id := range here {
+		queueDevNotesLocked(pauseDevicesLocked(id, devices[id]))
+	}
+	if len(here) > 0 {
+		if err := releaseVT(devices[here[0]].vt, vt); err != nil {
 			// The switch is not happening; do not leave the
 			// session that stays in front without its devices.
-			m.dbgf("session %s: VT_RELDISP on tty%d: %v", id, vt, err)
-			notes = append(notes, resumeDevicesLocked(id, sd)...)
+			m.dbgf("session %s: VT_RELDISP on tty%d: %v", here[0], vt, err)
+			for _, id := range here {
+				queueDevNotesLocked(resumeDevicesLocked(id, devices[id]))
+			}
 		} else {
-			m.dbgf("session %s: leaving tty%d, %d device(s) paused", id, vt, len(notes))
+			m.dbgf("session %s: leaving tty%d, its devices are paused", strings.Join(here, ", "), vt)
 		}
-		break
 	}
 	devicesMu.Unlock()
-	m.sendDevNotes(notes)
+	m.sendDevNotes()
 
-	if !found {
+	if len(here) == 0 {
 		m.dbgf("release request for tty%d, which no session holds; releasing it", vt)
 		if f, err := openVT(vt); err == nil {
 			_ = ioctlInt(f, vtRelDisp, 1)

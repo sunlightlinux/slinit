@@ -118,6 +118,38 @@ verified with `git tag -v`.
   U+FFFD: a `setenv-global` value in Latin-1 came back changed, and an
   instance with such an argument was not started again.
 
+- **slinit-logind: a quick VT switch away and back left the desktop
+  without its devices.** On the way out the session's devices are
+  paused; when the switch back was over before the daemon had read the
+  foreground VT, it read the VT it already knew and resumed nothing, so
+  the compositor in front had no keyboard and no DRM master until the
+  next switch. The devices are now gone over after every switch, as
+  systemd does for an unchanged active session.
+
+- **slinit-logind: `PauseDevice` and `ResumeDevice` could reach the
+  compositor in the wrong order,** sent by two goroutines that did not
+  wait for each other, and a bus daemon that had stopped reading held up
+  the goroutine that answers the kernel's VT switch requests: the first
+  switch away worked, the next one never happened. The signals now go
+  out from one queue, in the order the devices changed, with at most two
+  waiting for one device.
+
+- **slinit-logind: on a switch, every session leaving is paused before
+  one is resumed,** and every session sharing the VT that is left. In
+  the other order the arriving compositor's card waited for the one
+  leaving to give up DRM master, gave up, and stayed paused.
+
+- **slinit-logind: a device taken as control was being let go of.** A
+  `TakeDevice` whose session ended, or whose caller lost control, while
+  it ran was recorded for a session nobody would release again, and the
+  daemon's copy of the card kept DRM master from every later compositor.
+  One sent right behind `TakeControl` by a session in the background
+  could be handed a live keyboard, the session's VT not being known yet.
+
+- **slinit-logind: a caller that left the bus during its `TakeControl`
+  kept the session taken,** and every compositor after it was refused
+  `DeviceIsTaken` until the session ended.
+
 ## [4.20.0] — 2026-12-13
 
 **`slinit-journalctl` shows the whole current boot.** One change on top

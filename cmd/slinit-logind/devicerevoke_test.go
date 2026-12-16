@@ -54,11 +54,11 @@ func heldDevice(t *testing.T, id, controller string, key devKey, path string) ui
 func TestLettingGoOfAnInputDeviceRevokesIt(t *testing.T) {
 	kbd, hid := devKey{13, 64}, devKey{245, 0}
 	for name, letGo := range map[string]func(){
-		"ReleaseDevice":         func() { releaseDevice("c1", 13, 64); releaseDevice("c1", 245, 0) },
+		"ReleaseDevice":         func() { releaseDevice("c1", ":1.10", 13, 64); releaseDevice("c1", ":1.10", 245, 0) },
 		"ReleaseControl":        func() { releaseControl("c1") },
 		"the controller leaves": func() { dropController(":1.10") },
 		"a forced TakeControl": func() {
-			if _, err := takeControl("c1", ":1.99", true); err != nil {
+			if err := takeControl("c1", ":1.99", 0, true); err != nil {
 				t.Fatal(err)
 			}
 		},

@@ -18,26 +18,40 @@ func resetDevices() {
 		closeSessionDevicesLocked(id)
 		delete(devices, id)
 	}
+	for _, n := range devNotes {
+		if n.fd != nil {
+			_ = n.fd.Close()
+		}
+	}
+	devNotes = nil
+}
+
+// controls gives controller control of a session that holds nothing yet.
+func controls(t *testing.T, id, controller string) {
+	t.Helper()
+	if err := takeControl(id, controller, 0, false); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestTakeControlIsExclusive(t *testing.T) {
 	resetDevices()
 	defer resetDevices()
 
-	if _, err := takeControl("c1", ":1.ctl", false); err != nil {
+	if err := takeControl("c1", ":1.ctl", 0, false); err != nil {
 		t.Fatalf("first TakeControl: %v", err)
 	}
-	if _, err := takeControl("c1", ":1.other", false); err == nil || err.Name != "org.freedesktop.login1.DeviceIsTaken" {
+	if err := takeControl("c1", ":1.other", 0, false); err == nil || err.Name != "org.freedesktop.login1.DeviceIsTaken" {
 		t.Errorf("a second controller without force: %v, want DeviceIsTaken", err)
 	}
-	if _, err := takeControl("c1", ":1.other", true); err != nil {
+	if err := takeControl("c1", ":1.other", 0, true); err != nil {
 		t.Errorf("TakeControl with force should displace the incumbent: %v", err)
 	}
 	if !isController("c1", ":1.other") || isController("c1", ":1.ctl") {
 		t.Error("the forced take did not hand control over")
 	}
 	// A different session is unaffected by c1's controller.
-	if _, err := takeControl("c2", ":1.ctl", false); err != nil {
+	if err := takeControl("c2", ":1.ctl", 0, false); err != nil {
 		t.Errorf("TakeControl on a second session: %v", err)
 	}
 }
@@ -50,7 +64,7 @@ func TestTakeControlIsExclusive(t *testing.T) {
 func TestTakeControlAgainByTheController(t *testing.T) {
 	resetDevices()
 	defer resetDevices()
-	if _, err := takeControl("c1", ":1.ctl", false); err != nil {
+	if err := takeControl("c1", ":1.ctl", 0, false); err != nil {
 		t.Fatal(err)
 	}
 	f, err := os.OpenFile("/dev/null", os.O_RDWR, 0)
@@ -61,7 +75,7 @@ func TestTakeControlAgainByTheController(t *testing.T) {
 	devices["c1"].files[devKey{1, 3}] = f
 	devicesMu.Unlock()
 	for _, force := range []bool{false, true} {
-		if _, err := takeControl("c1", ":1.ctl", force); err != nil {
+		if err := takeControl("c1", ":1.ctl", 0, force); err != nil {
 			t.Errorf("TakeControl(force=%v) by the controller: %v", force, err)
 		}
 	}
@@ -123,6 +137,7 @@ func TestReleaseDeviceClosesOnlyThatDevice(t *testing.T) {
 	devicesMu.Lock()
 	devices["c1"] = &sessionDevices{
 		controlled: true,
+		controller: ":1.ctl",
 		files: map[devKey]*os.File{
 			{major: 1, minor: 3}: a,
 			{major: 1, minor: 5}: b,
@@ -130,7 +145,7 @@ func TestReleaseDeviceClosesOnlyThatDevice(t *testing.T) {
 	}
 	devicesMu.Unlock()
 
-	releaseDevice("c1", 1, 3)
+	releaseDevice("c1", ":1.ctl", 1, 3)
 
 	if _, err := a.Stat(); err == nil {
 		t.Error("released device is still open")
@@ -148,8 +163,8 @@ func TestReleaseDeviceClosesOnlyThatDevice(t *testing.T) {
 
 	// Releasing something we never held must not panic or disturb the
 	// rest of the table.
-	releaseDevice("c1", 9, 9)
-	releaseDevice("no-such-session", 1, 3)
+	releaseDevice("c1", ":1.ctl", 9, 9)
+	releaseDevice("no-such-session", ":1.ctl", 1, 3)
 }
 
 func TestIsDRMNode(t *testing.T) {
@@ -181,7 +196,8 @@ func TestTakeDeviceRefusesNonSessionDevices(t *testing.T) {
 			t.Errorf("devPathForMajorMinor(%d, %d) = %s, want refused", d.major, d.minor, p)
 		}
 	}
-	if _, _, err := takeDevice("c1", 1, 3); err == nil {
+	controls(t, "c1", ":1.ctl")
+	if _, _, err := takeDevice("c1", ":1.ctl", 1, 3); err == nil || err.Name != "System.Error.ENODEV" {
 		t.Error("TakeDevice(1, 3) handed out /dev/null, want ENODEV")
 	}
 }
@@ -335,12 +351,13 @@ func TestHidrawResumeReopens(t *testing.T) {
 func TestTakeDeviceErrorNames(t *testing.T) {
 	resetDevices()
 	defer resetDevices()
-	if _, _, err := takeDevice("c1", 1, 3); err == nil || err.Name != "System.Error.ENODEV" {
+	controls(t, "c1", ":1.ctl")
+	if _, _, err := takeDevice("c1", ":1.ctl", 1, 3); err == nil || err.Name != "System.Error.ENODEV" {
 		t.Errorf("non-session device: %v, want System.Error.ENODEV", err)
 	}
 	// A session device whose node is missing: open fails with ENOENT.
 	fakeSysDev(t, 13, 99, "input", "event99", "input/slinit-test-missing-event99")
-	if _, _, err := takeDevice("c1", 13, 99); err == nil || err.Name != "org.freedesktop.DBus.Error.FileNotFound" {
+	if _, _, err := takeDevice("c1", ":1.ctl", 13, 99); err == nil || err.Name != "org.freedesktop.DBus.Error.FileNotFound" {
 		t.Errorf("missing node: %v, want org.freedesktop.DBus.Error.FileNotFound", err)
 	}
 }

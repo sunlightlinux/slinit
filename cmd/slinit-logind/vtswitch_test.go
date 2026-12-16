@@ -26,7 +26,9 @@ func captureNotes(t *testing.T) *[]devNote {
 		got = append(got, n)
 		return nil
 	}
-	t.Cleanup(func() { sendDevNoteFunc = prev })
+	prevSpawn := spawnDevNotes
+	spawnDevNotes = func(f func()) { f() } // sent when sendDevNotes returns
+	t.Cleanup(func() { sendDevNoteFunc, spawnDevNotes = prev, prevSpawn })
 	return &got
 }
 
@@ -120,16 +122,16 @@ func TestTakeDeviceInBackgroundIsInactive(t *testing.T) {
 	devices["c1"] = &sessionDevices{controlled: true, controller: ":1.10", vtnr: 3, files: map[devKey]*os.File{}}
 	devicesMu.Unlock()
 
-	if _, inactive, err := takeDevice("c2", 1, 3); err != nil || !inactive {
+	if _, inactive, err := takeDevice("c2", ":1.20", 1, 3); err != nil || !inactive {
 		t.Errorf("background session: inactive=%v err=%v, want inactive", inactive, err)
 	}
 	// A device the session holds is not handed out again, as systemd
 	// refuses it: ReleaseDevice is not counted, so a second copy would
 	// be released by the first ReleaseDevice.
-	if _, _, err := takeDevice("c2", 1, 3); err == nil || err.Name != "org.freedesktop.login1.DeviceIsTaken" {
+	if _, _, err := takeDevice("c2", ":1.20", 1, 3); err == nil || err.Name != "org.freedesktop.login1.DeviceIsTaken" {
 		t.Errorf("re-take of a held device: %v, want DeviceIsTaken", err)
 	}
-	if _, inactive, err := takeDevice("c1", 1, 3); err != nil || inactive {
+	if _, inactive, err := takeDevice("c1", ":1.10", 1, 3); err != nil || inactive {
 		t.Errorf("front session: inactive=%v err=%v, want active", inactive, err)
 	}
 	devicesMu.Lock()
@@ -196,7 +198,7 @@ func TestAttachVTOnlyForTheController(t *testing.T) {
 	resetDevices()
 	t.Cleanup(resetDevices)
 	m := &manager{}
-	if _, err := takeControl("c1", ":1.10", false); err != nil {
+	if err := takeControl("c1", ":1.10", 0, false); err != nil {
 		t.Fatal(err)
 	}
 	m.attachVT("c1", ":1.10", 4, 1000)

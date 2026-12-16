@@ -34,11 +34,12 @@ func TestTakeDeviceReplyFDOutlivesRelease(t *testing.T) {
 		t.Skipf("no /dev/null: %v", err)
 	}
 
-	fd, _, err := takeDevice("c1", 13, 64)
+	controls(t, "c1", ":1.ctl")
+	fd, _, err := takeDevice("c1", ":1.ctl", 13, 64)
 	if err != nil {
 		t.Fatal(err)
 	}
-	releaseDevice("c1", 13, 64)
+	releaseDevice("c1", ":1.ctl", 13, 64)
 	if !sameFile(int(fd), &null) {
 		t.Errorf("descriptor %d for TakeDevice's reply was closed by ReleaseDevice before the reply could be sent", fd)
 	}

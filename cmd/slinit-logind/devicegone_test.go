@@ -43,24 +43,26 @@ func TestForcedTakeControlTellsTheOldControllerGone(t *testing.T) {
 	t.Cleanup(resetDevices)
 	captureRevokes(t)
 	heldDevice(t, "c1", ":1.10", devKey{13, 64}, "/dev/input/event-slinit-test")
-	notes, err := takeControl("c1", ":1.99", true)
-	if err != nil {
+	notes := captureNotes(t)
+	if err := takeControl("c1", ":1.99", 0, true); err != nil {
 		t.Fatal(err)
 	}
+	(&manager{}).sendDevNotes()
 	want := []devNote{{session: "c1", controller: ":1.10", member: "PauseDevice", key: devKey{13, 64}, how: "gone"}}
-	if !reflect.DeepEqual(notes, want) {
-		t.Errorf("notes after a forced TakeControl: %+v, want %+v", notes, want)
+	if !reflect.DeepEqual(*notes, want) {
+		t.Errorf("notes after a forced TakeControl: %+v, want %+v", *notes, want)
 	}
 
 	// Releasing control, or leaving the bus, tells nobody: the
 	// controller is the one going (session_release_controller with
 	// notify=false).
-	sent := captureNotes(t)
+	*notes = nil
 	heldDevice(t, "c1", ":1.99", devKey{13, 65}, "/dev/input/event-slinit-test2")
 	releaseControl("c1")
 	heldDevice(t, "c2", ":1.50", devKey{13, 66}, "/dev/input/event-slinit-test3")
 	dropController(":1.50")
-	if len(*sent) != 0 {
-		t.Errorf("notes after ReleaseControl and a controller leaving: %+v", *sent)
+	(&manager{}).sendDevNotes()
+	if len(*notes) != 0 {
+		t.Errorf("notes after ReleaseControl and a controller leaving: %+v", *notes)
 	}
 }
