@@ -3443,28 +3443,33 @@ func (dl *DirLoader) applySupplementaryGroups(svc service.Service, desc *Service
 	}
 }
 
-// passwdShellCache caches UID→shell mappings from /etc/passwd.
-// Populated once on first lookupShell call.
+// passwdShellCache caches UID→shell mappings from /etc/passwd, filled by
+// the first lookupShell that could read it.
 var (
-	passwdShellOnce  sync.Once
+	passwdShellMu    sync.Mutex
 	passwdShellCache map[string]string // uid string → shell path
+	passwdShellPath  = "/etc/passwd"
 )
 
-// lookupShell finds the shell for a given UID string, caching /etc/passwd on first call.
+// lookupShell finds the shell for a given UID string, "" for none. A read
+// that fails (no descriptor left) is made again by the next call: kept, it
+// left every service loaded later without its SHELL until a reboot.
 func lookupShell(uid string) string {
-	passwdShellOnce.Do(func() {
-		passwdShellCache = make(map[string]string)
-		data, err := os.ReadFile("/etc/passwd")
+	passwdShellMu.Lock()
+	defer passwdShellMu.Unlock()
+	if passwdShellCache == nil {
+		data, err := os.ReadFile(passwdShellPath)
 		if err != nil {
-			return
+			return ""
 		}
+		passwdShellCache = make(map[string]string)
 		for _, line := range strings.Split(string(data), "\n") {
 			fields := strings.Split(line, ":")
 			if len(fields) >= 7 {
 				passwdShellCache[fields[2]] = fields[6]
 			}
 		}
-	})
+	}
 	return passwdShellCache[uid]
 }
 

@@ -512,6 +512,11 @@ verified with `git tag -v`.
   mount that had already happened. The next read of the table now answers
   it.
 
+- **The `$SHELL` of `export-passwd-vars` survives a failed read of
+  `/etc/passwd`.** A read that failed once (no free descriptor) was
+  remembered as a file with no users, and every service loaded later had
+  no login shell until a reboot.
+
 ## [4.20.0] — 2026-12-13
 
 **`slinit-journalctl` shows the whole current boot.** One change on top
