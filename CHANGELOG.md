@@ -365,6 +365,11 @@ verified with `git tag -v`.
   one in ten with a `system-call-filter`, two in three with a megabyte of
   environment. Nothing is allocated after the limits now.
 
+- **`rlimit-nofile` is not lost when slinit-runner is quick.** The Go
+  runtime raises the soft limit of open files at startup and puts the old
+  one back at the exec. When the runner had started before slinit set the
+  service's limit on it, the service got the one from before.
+
 ## [4.20.0] — 2026-12-13
 
 **`slinit-journalctl` shows the whole current boot.** One change on top

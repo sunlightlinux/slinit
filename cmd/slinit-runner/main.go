@@ -265,6 +265,7 @@ func run() error {
 	if err := waitStartGate(); err != nil {
 		return err
 	}
+	keepNofile()
 	args := fs.Args()
 	if len(args) == 0 {
 		return fmt.Errorf("missing target command after flags")
@@ -751,6 +752,18 @@ func waitStartGate() error {
 		}
 	}
 	return syscall.Close(fd)
+}
+
+// keepNofile makes a RLIMIT_NOFILE slinit set on this process, before it
+// opened the start gate, the one the service gets. The Go runtime raises
+// the soft limit to one below the hard one at startup and syscall.Exec
+// puts the old one back, whatever was set in between; setting the limit
+// from here makes it forget the old one.
+func keepNofile() {
+	var rl syscall.Rlimit
+	if syscall.Getrlimit(syscall.RLIMIT_NOFILE, &rl) == nil && rl.Cur != rl.Max-1 {
+		_ = syscall.Setrlimit(syscall.RLIMIT_NOFILE, &rl)
+	}
 }
 
 // dropCredentials lowers the runner's UID/GID and re-raises ambient

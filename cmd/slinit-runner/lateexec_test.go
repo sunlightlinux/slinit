@@ -2,11 +2,13 @@ package main
 
 import (
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -91,5 +93,56 @@ func TestLateLimitsGiveBackNofile(t *testing.T) {
 		append(lateLimitArgs[:3:3], "--", "/bin/sh", "-c", "ulimit -Sn; ulimit -Hn")...)...).CombinedOutput()
 	if want := "300\n" + strconv.FormatUint(rl.Max, 10) + "\n"; err != nil || string(out) != want {
 		t.Errorf("%v, %q, want %q", err, out, want)
+	}
+}
+
+// slinit sets rlimit-nofile on the runner from outside, before it opens
+// the start gate. When the runner's runtime had already started, what it
+// gave back at the exec was the limit from before that.
+func TestNofileSetWhileAtTheGate(t *testing.T) {
+	runner := buildLateRunner(t)
+	var rl unix.Rlimit
+	if err := unix.Getrlimit(unix.RLIMIT_NOFILE, &rl); err != nil || rl.Max < 1000 {
+		t.Skip("hard RLIMIT_NOFILE too low")
+	}
+	for name, args := range map[string][]string{"plain": nil, "late": lateLimitArgs} {
+		for _, want := range []unix.Rlimit{{Cur: 345, Max: rl.Max}, {Cur: 400, Max: 500}, {Cur: 500, Max: 500}} {
+			r, w, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			cmd := exec.Command("/bin/sh", append([]string{"-c", `ulimit -Sn 300; exec "$@"`, "sh", runner},
+				append(args[:len(args):len(args)], "--", "/bin/sh", "-c", "ulimit -Sn; ulimit -Hn")...)...)
+			cmd.Env = append(os.Environ(), startGateEnv+"=3")
+			cmd.ExtraFiles = []*os.File{r}
+			var out strings.Builder
+			cmd.Stdout, cmd.Stderr = &out, &out
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			r.Close()
+			// The runtime has started once it has raised the soft limit.
+			for i := 0; ; i++ {
+				var cur unix.Rlimit
+				if err := unix.Prlimit(cmd.Process.Pid, unix.RLIMIT_NOFILE, nil, &cur); err != nil {
+					t.Fatal(err)
+				}
+				if cur.Cur > 300 && cur.Cur == rl.Max-1 {
+					break
+				}
+				if i == 1000 {
+					t.Fatalf("the runner did not raise its soft limit: %+v", cur)
+				}
+				time.Sleep(5 * time.Millisecond)
+			}
+			if err := unix.Prlimit(cmd.Process.Pid, unix.RLIMIT_NOFILE, &want, nil); err != nil {
+				t.Fatal(err)
+			}
+			w.Close()
+			err = cmd.Wait()
+			if got := fmt.Sprintf("%d\n%d\n", want.Cur, want.Max); err != nil || out.String() != got {
+				t.Errorf("%s: %v, %q, want %q", name, err, out.String(), got)
+			}
+		}
 	}
 }
