@@ -1722,6 +1722,12 @@ func wrapWithRunner(p ExecParams) []string {
 	if p.Cloneflags&syscall.CLONE_NEWNS != 0 {
 		args = append(args, "--private-mounts")
 	}
+	// In a user namespace made for the service the runner must not take
+	// an owner the map leaves out for a container's host root: see
+	// ownUserNS there.
+	if p.Cloneflags&syscall.CLONE_NEWUSER != 0 {
+		args = append(args, "--user-namespace")
+	}
 	// A network namespace of its own has lo down; the runner brings it
 	// up, as systemd's loopback_setup does for PrivateNetwork=.
 	if p.Cloneflags&syscall.CLONE_NEWNET != 0 {

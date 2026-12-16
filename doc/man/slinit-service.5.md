@@ -3093,6 +3093,17 @@ kernel stacks filters and takes the most restrictive result.
     containers) the service's mounts appeared on the host. The runner is
     needed: without it a service with **namespace-mount** fails to start.
 
+    With **namespace-user** a path of the sandbox settings
+    (**read-write-paths**, **bind-paths** and the others) may go through
+    a symbolic link only where the map has root of slinit's own
+    namespace as the owner of the link and of its directory. All other
+    owners show alike there, and one of them may be a user who made the
+    link to lead the sandbox elsewhere; the start fails and names the
+    link. Where slinit runs in a container whose root file system belongs
+    to a user outside it, that includes the system's own links: write
+    */run* for */var/run*. (Since 4.21.0; before, such links were
+    followed.)
+
 **private-pids**=*yes*|*no* (since 4.10.0)
 :   Run the service in a PID namespace of its own, with a */proc* that
     lists only that namespace's processes: systemd's **PrivatePIDs=**.

@@ -237,6 +237,8 @@ func run() error {
 		"enter this directory with chroot(2) after the sandbox and hardening setup, before the credential drop")
 	privateMounts := fs.Bool("private-mounts", false,
 		"the runner was cloned into a mount namespace of its own: make / a slave (MS_SLAVE|MS_REC), then shared, as systemd's PrivateMounts= does")
+	userNamespace := fs.Bool("user-namespace", false,
+		"slinit cloned the runner into a user namespace made for the service: an owner its ID map leaves out may be any local user, and is not trusted as a container's host root is")
 	loopbackUp := fs.Bool("loopback-up", false,
 		"the runner was cloned into a network namespace of its own: bring its lo up, as systemd's PrivateNetwork= does; a failure is logged, not fatal")
 	privatePIDs := fs.Bool("private-pids", false,
@@ -250,6 +252,7 @@ func run() error {
 	if err := fs.Parse(os.Args[1:]); err != nil {
 		return err
 	}
+	ownUserNS = *userNamespace
 	// "Keep nothing" and "keep these" at once: refuse rather than pick.
 	if *boundingEmpty && len(boundingCaps) > 0 {
 		return fmt.Errorf("--bounding-set-empty and --bounding-cap contradict each other")

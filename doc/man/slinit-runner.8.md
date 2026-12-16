@@ -212,6 +212,16 @@ and **\--syscall-filter** carries **system-call-filter**).
     shared (the kernel makes them slaves for a new user namespace), and
     the namespace stays slave.
 
+**\--user-namespace** (since 4.21.0)
+:   Say that slinit cloned the runner into a user namespace made for the
+    service; slinit passes it with **namespace-user**. It makes nothing.
+    An owner the namespace does not map is then nobody's in particular,
+    and not, as in a container slinit itself runs in, the host's root: a
+    symbolic link of such an owner, or in such an owner's directory, on
+    the way to a path of the sandbox fails the start. And before Linux
+    5.12 a mount the runner may not reach is left as it is only where
+    the mode of the directory in the way keeps the service out too.
+
 **\--loopback-up** (since 4.15.0)
 :   The runner was cloned into a network namespace of its own: bring
     its *lo* up (**SIOCSIFFLAGS**), as systemd's **loopback_setup**

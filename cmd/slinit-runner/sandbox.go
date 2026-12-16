@@ -1406,6 +1406,10 @@ func remountByID(m mountPoint, flags uintptr) (reached bool, openErr, err error)
 // one that covers it, three renames timed between two lines, four
 // readings in a row). The kernels that have mount_setattr(2) do not
 // come here for a remount that protects.
+//
+// EACCES for the runner is EACCES for the service where the runner is
+// root over every user the service can be let in by. In a namespace
+// made for the service (ownUserNS) it is not: see deepestWalker.entry.
 func proveUnreachable(entries []mountEntry, left []mountPoint) map[int]bool {
 	idx := indexMounts(entries)
 	reach := newDeepestWalker()
@@ -1421,7 +1425,7 @@ func proveUnreachable(entries []mountEntry, left []mountPoint) map[int]bool {
 			continue
 		}
 		var w *walkError
-		denied := errors.As(lastErr, &w) && errors.Is(w.err, unix.EACCES)
+		denied := errors.As(lastErr, &w) && errors.Is(w.err, unix.EACCES) && !(ownUserNS && reach.entry)
 		switch at := idx.atPath(m.point); {
 		case at != m.id:
 			// The path arrives on the mount in the way, or is refused
@@ -1532,11 +1536,32 @@ type deepestWalker struct {
 	steps map[string]deepestStep
 	dir   string // the directory held open, "" for none
 	fd    int
+
+	// entry: the directory the last path ended in has a mode that lets
+	// in somebody other than its owner, or its owner if the namespace
+	// maps one. Root of a user namespace has no power over a directory
+	// whose user or group is not mapped, while the service may get in
+	// by its group (an ACL shows in the group bits) or as the owner.
+	entry bool
 }
 
 type deepestStep struct {
-	id  int // the mount the directory lies on, -1 when it was not opened
-	err error
+	id    int // the mount the directory lies on, -1 when it was not opened
+	entry bool
+	err   error
+}
+
+// enterable is deepestWalker.entry for the directory open at fd; what
+// cannot be told is taken for enterable.
+func enterable(fd int) bool {
+	var st unix.Stat_t
+	if err := unix.Fstat(fd, &st); err != nil {
+		return true
+	}
+	if st.Uid == overflowUID() {
+		return st.Mode&0o011 != 0
+	}
+	return st.Mode&0o111 != 0
 }
 
 func newDeepestWalker() *deepestWalker {
@@ -1555,6 +1580,7 @@ func (w *deepestWalker) close() {
 // that stopped it, nil at the end of the path.
 func (w *deepestWalker) deepest(path string) (int, error) {
 	last := -1
+	w.entry = true
 	prefix := "/"
 	comps := strings.Split(strings.Trim(path, "/"), "/")
 	for k := 0; k <= len(comps); k++ {
@@ -1579,6 +1605,7 @@ func (w *deepestWalker) deepest(path string) (int, error) {
 			}
 			step = deepestStep{id: -1, err: err}
 			if err == nil {
+				step.entry = enterable(fd)
 				step.id, err = mountIDOf(fd)
 				unix.Close(fd)
 				if err != nil {
@@ -1592,7 +1619,7 @@ func (w *deepestWalker) deepest(path string) (int, error) {
 		if step.id < 0 {
 			return last, step.err
 		}
-		last = step.id
+		last, w.entry = step.id, step.entry
 	}
 	return last, nil
 }

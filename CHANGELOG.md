@@ -62,6 +62,22 @@ verified with `git tag -v`.
   a regular file, so `--file` on a directory a user can write cannot make
   root read another file or block on a FIFO.
 
+- **A sandbox path of a `namespace-user` service no longer follows a
+  link another user made.** The runner sets the sandbox up inside the
+  namespace, where every user the map leaves out shows as 65534, and it
+  took such an owner for the host's root, as it must in a container. So
+  a local user who owned a directory on the way to a path of
+  `read-write-paths` or `bind-paths` could put a link there and choose
+  which tree the service got to write, or to read in spite of
+  `inaccessible-paths`. The start fails now and names the link, as it
+  does without the namespace. Where slinit itself runs in a container
+  whose files belong to a user outside it, the system's own links are
+  refused with it: write `/run` for `/var/run` in such a service. (With
+  a map that leaves root out, a sandbox did not start before either.) On
+  Linux before 5.12 a mount the
+  runner could not reach, but the service could by its group, was left
+  writable under `protect-system = strict`; that start fails too.
+
 ### Changed
 
 - **The releases are built with Go 1.26.12** (`toolchain` in `go.mod`,
