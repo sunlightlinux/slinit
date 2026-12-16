@@ -501,6 +501,11 @@ verified with `git tag -v`.
   shutdown, closed the old socket's channel a second time and slinit
   panicked. The next SIGUSR1 now tries again.
 
+- **The metrics listener outlives a shortage of descriptors.** The first
+  connection that could not be accepted ended it, and the port stayed
+  bound and unanswered until a reboot. It now waits and accepts again, as
+  the control socket does.
+
 ## [4.20.0] — 2026-12-13
 
 **`slinit-journalctl` shows the whole current boot.** One change on top
