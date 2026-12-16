@@ -97,6 +97,13 @@ type procInfo struct {
 	Status                                []byte
 	Auxv                                  []byte
 	ELFClass                              byte // 1 = 32-bit, 2 = 64-bit, 0 unknown
+	// SameUserNS is true when the process is in this helper's user
+	// namespace, proven by both ns/user links reading the same.
+	SameUserNS bool
+	// TaskStatus is the status file of every thread; TasksOK says the
+	// list is complete (the thread count is bounded).
+	TaskStatus [][]byte
+	TasksOK    bool
 }
 
 // Bounds on what is read from /proc. Each is far above what a real
@@ -109,6 +116,7 @@ const (
 	maxStatus  = 16 << 10
 	maxAuxv    = 4 << 10
 	maxLink    = 4 << 10
+	maxThreads = 4096
 )
 
 // readProc gathers the metadata. It runs before the core is read.
@@ -143,6 +151,10 @@ func readProc(a crashArgs) (p procInfo, trusted bool, err error) {
 	p.Root = readLinkAt(dirfd, "root")
 	p.Status, _ = readAt(dirfd, "status", maxStatus, true)
 	p.Auxv, _ = readAt(dirfd, "auxv", maxAuxv, true)
+	if ns := readLinkAt(dirfd, "ns/user"); ns != "" {
+		p.SameUserNS = ns == readLinkAt(-1, filepath.Join(procRoot, "self/ns/user"))
+	}
+	p.TaskStatus, p.TasksOK = readTasks(dirfd)
 	// exe is a magic link to the executable; following it is the point.
 	if b, err := readAt(dirfd, "exe", 5, false); err == nil && len(b) == 5 &&
 		bytes.Equal(b[:4], []byte("\x7fELF")) {
@@ -195,7 +207,47 @@ func readAt(dirfd int, name string, max int64, nofollow bool) ([]byte, error) {
 	return io.ReadAll(io.LimitReader(f, max))
 }
 
+// readTasks reads the status of every thread of the process: the kernel
+// writes the core with the credentials of the crashing thread, which may
+// differ from the main thread's. ok is false when the list could not be
+// read whole.
+func readTasks(dirfd int) (list [][]byte, ok bool) {
+	fd, err := unix.Openat(dirfd, "task", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, false
+	}
+	d := os.NewFile(uintptr(fd), "task")
+	defer d.Close()
+	names, err := d.Readdirnames(maxThreads + 1)
+	if err != nil || len(names) == 0 || len(names) > maxThreads {
+		return nil, false
+	}
+	for _, n := range names {
+		if _, err := strconv.ParseUint(n, 10, 32); err != nil {
+			return nil, false
+		}
+		tfd, err := unix.Openat(fd, n, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+		if err != nil {
+			return nil, false // a thread that exits mid-read: refuse rather than guess
+		}
+		b, err := readAt(tfd, "status", maxStatus, true)
+		unix.Close(tfd)
+		if err != nil {
+			return nil, false
+		}
+		list = append(list, b)
+	}
+	return list, true
+}
+
 func readLinkAt(dirfd int, name string) string {
+	if dirfd < 0 {
+		l, err := os.Readlink(name)
+		if err != nil || len(l) > maxLink {
+			return ""
+		}
+		return l
+	}
 	buf := make([]byte, maxLink+1)
 	n, err := unix.Readlinkat(dirfd, name, buf)
 	if err != nil || n > maxLink {
@@ -247,11 +299,57 @@ func userMayRead(a crashArgs, p procInfo) bool {
 	if a.Dumpable != 1 {
 		return false
 	}
-	if !idsAll(p.Status, "Uid:", a.UID) || !idsAll(p.Status, "Gid:", a.GID) {
+	if uidForSystem(a.UID) || !p.SameUserNS || !p.TasksOK {
 		return false
 	}
-	secure, ok := atSecure(p.Auxv, p.ELFClass)
-	return ok && !secure
+	// The main thread and every other one: the same four IDs, and no
+	// capabilities.
+	for _, st := range append([][]byte{p.Status}, p.TaskStatus...) {
+		if !idsAll(st, "Uid:", a.UID) || !idsAll(st, "Gid:", a.GID) || !noCaps(st) {
+			return false
+		}
+	}
+	// The identity it was started with is the one it crashed with.
+	v, ok := parseAuxv(p.Auxv, p.ELFClass)
+	return ok && !v.secure && v.uid == uint64(a.UID) && v.euid == uint64(a.UID) &&
+		v.gid == uint64(a.GID) && v.egid == uint64(a.GID)
+}
+
+// uidForSystem is a UID whose owner changes over time or is shared by
+// many payloads, which never gets a grant: system, dynamic, nobody,
+// container and foreign UIDs (systemd's uid_for_system_journal).
+func uidForSystem(uid uint32) bool {
+	switch {
+	case uid < 1000: // includes root
+		return true
+	case uid >= 61184 && uid <= 65519: // dynamic users
+		return true
+	case uid == 65534 || uid == 65535: // nobody, invalid
+		return true
+	case uid >= 524288 && uid <= 1879048191: // containers
+		return true
+	case uid >= 0x7FFF0000: // foreign
+		return true
+	}
+	return false
+}
+
+// noCaps reports whether the status file shows empty permitted and
+// effective capability sets; a missing line is not "none".
+func noCaps(status []byte) bool {
+	seen := 0
+	for _, line := range strings.Split(string(status), "\n") {
+		for _, key := range []string{"CapPrm:", "CapEff:"} {
+			if rest, ok := strings.CutPrefix(line, key); ok {
+				v, err := strconv.ParseUint(strings.TrimSpace(rest), 16, 64)
+				if err != nil || v != 0 {
+					return false
+				}
+				seen++
+			}
+		}
+	}
+	return seen == 2
 }
 
 // idsAll reports whether the status line with the given key lists want
@@ -279,14 +377,23 @@ func idsAll(status []byte, key string, want uint32) bool {
 
 const (
 	auxvNull   = 0
+	auxvUID    = 11
+	auxvEUID   = 12
+	auxvGID    = 13
+	auxvEGID   = 14
 	auxvSecure = 23
 )
 
-// atSecure finds AT_SECURE in an auxiliary vector laid out for the given
-// ELF class (a 32-bit process on a 64-bit kernel has 32-bit entries).
-// ok is false unless the vector is well formed, ends in AT_NULL and
-// holds AT_SECURE.
-func atSecure(auxv []byte, class byte) (secure, ok bool) {
+type auxvIDs struct {
+	secure               bool
+	uid, euid, gid, egid uint64
+}
+
+// parseAuxv reads AT_SECURE and the exec-time IDs out of an auxiliary
+// vector laid out for the given ELF class (a 32-bit process on a 64-bit
+// kernel has 32-bit entries). ok is false unless the vector is well
+// formed, ends in AT_NULL and holds each of the five entries once.
+func parseAuxv(auxv []byte, class byte) (v auxvIDs, ok bool) {
 	var word int
 	switch class {
 	case 1:
@@ -294,7 +401,7 @@ func atSecure(auxv []byte, class byte) (secure, ok bool) {
 	case 2:
 		word = 8
 	default:
-		return false, false
+		return v, false
 	}
 	get := func(b []byte) uint64 {
 		if word == 4 {
@@ -302,18 +409,30 @@ func atSecure(auxv []byte, class byte) (secure, ok bool) {
 		}
 		return binary.NativeEndian.Uint64(b)
 	}
-	found := false
+	seen := map[uint64]bool{}
 	for i := 0; i+2*word <= len(auxv); i += 2 * word {
 		typ, val := get(auxv[i:]), get(auxv[i+word:])
 		switch typ {
 		case auxvNull:
-			return secure, found
-		case auxvSecure:
-			if found {
-				return false, false // twice is not a vector the kernel wrote
+			return v, len(seen) == 5
+		case auxvSecure, auxvUID, auxvEUID, auxvGID, auxvEGID:
+			if seen[typ] {
+				return auxvIDs{}, false // twice is not a vector the kernel wrote
 			}
-			found, secure = true, val != 0
+			seen[typ] = true
+			switch typ {
+			case auxvSecure:
+				v.secure = val != 0
+			case auxvUID:
+				v.uid = val
+			case auxvEUID:
+				v.euid = val
+			case auxvGID:
+				v.gid = val
+			case auxvEGID:
+				v.egid = val
+			}
 		}
 	}
-	return false, false
+	return auxvIDs{}, false
 }

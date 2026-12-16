@@ -94,12 +94,14 @@ func (h *harness) process(t *testing.T, pid string, comm string, setuid bool) {
 	if setuid {
 		euid, secure = "0", 1
 	}
+	status := "Name:\tcrasher\nUid:\t1000\t" + euid + "\t" + euid + "\t" + euid + "\nGid:\t100\t100\t100\t100\n" +
+		"CapPrm:\t0000000000000000\nCapEff:\t0000000000000000\n"
 	files := map[string]string{
 		"comm":    comm + "\n",
 		"cmdline": "crasher\x00--flag\x00",
 		"cgroup":  "0::/system/crasher\n",
-		"status":  "Name:\tcrasher\nUid:\t1000\t" + euid + "\t" + euid + "\t" + euid + "\nGid:\t100\t100\t100\t100\n",
-		"auxv":    string(auxv64(6, 4096, 23, secure, 0, 0)),
+		"status":  status,
+		"auxv":    string(ids(secure, 1000, 1000, 100, 100)),
 	}
 	for name, body := range files {
 		if err := os.WriteFile(filepath.Join(d, name), []byte(body), 0o444); err != nil {
@@ -109,6 +111,12 @@ func (h *harness) process(t *testing.T, pid string, comm string, setuid bool) {
 	os.Symlink(h.exe, filepath.Join(d, "exe"))
 	os.Symlink("/home/user", filepath.Join(d, "cwd"))
 	os.Symlink("/", filepath.Join(d, "root"))
+	os.MkdirAll(filepath.Join(d, "ns"), 0o755)
+	os.MkdirAll(filepath.Join(h.proc, "self", "ns"), 0o755)
+	os.Symlink("user:[4026531837]", filepath.Join(d, "ns", "user"))
+	os.Symlink("user:[4026531837]", filepath.Join(h.proc, "self", "ns", "user"))
+	os.MkdirAll(filepath.Join(d, "task", pid), 0o755)
+	os.WriteFile(filepath.Join(d, "task", pid, "status"), []byte(status), 0o444)
 }
 
 // crash runs the helper with core on its standard input and returns

@@ -38,6 +38,20 @@ verified with `git tag -v`.
   a system bus now says "system bus not found" instead of naming the
   socket it could not open.
 
+- `slinit-coredump` grants the crashing user read access to a stored core
+  only when the process looked the same at the crash as when it was
+  started and was unprivileged: every thread (not only the main one,
+  since the kernel dumps with the crashing thread's credentials) has the
+  same real, effective, saved and filesystem UID and GID, holds no
+  capabilities, the process is in the helper's own user namespace, and
+  the UID/GID/EUID/EGID in its auxiliary vector equal the crash-time ones.
+  A process that started as root and dropped to a user, or that kept
+  capabilities after a `setuid`, no longer hands its memory to that user.
+  System (below 1000), dynamic (61184-65519), nobody, container and
+  foreign UIDs get no grant either, as their owner changes over time.
+  Compatibility: for those processes `slinit-coredumpctl` as a normal
+  user no longer lists or reads the core; root still does.
+
 ### Changed
 
 - **The releases are built with Go 1.26.12** (`toolchain` in `go.mod`,

@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/binary"
+	"strings"
 	"testing"
 )
 
@@ -22,40 +23,84 @@ func auxv32(pairs ...uint32) []byte {
 	return b
 }
 
-const plainStatus = "Name:\tcat\nUid:\t1000\t1000\t1000\t1000\nGid:\t100\t100\t100\t100\n"
+const plainStatus = "Name:\tcat\nUid:\t1000\t1000\t1000\t1000\nGid:\t100\t100\t100\t100\n" +
+	"CapInh:\t0000000000000000\nCapPrm:\t0000000000000000\nCapEff:\t0000000000000000\n"
+
+// ids is an auxiliary vector with the exec-time identity; 64-bit.
+func ids(secure, uid, euid, gid, egid uint64) []byte {
+	return auxv64(6, 4096, 23, secure, 11, uid, 12, euid, 13, gid, 14, egid, 0, 0)
+}
+
+func ids32(secure, uid, euid, gid, egid uint32) []byte {
+	return auxv32(6, 4096, 23, secure, 11, uid, 12, euid, 13, gid, 14, egid, 0, 0)
+}
 
 func TestUserMayRead(t *testing.T) {
 	user := crashArgs{UID: 1000, GID: 100, Dumpable: 1}
-	clean := procInfo{Status: []byte(plainStatus), Auxv: auxv64(6, 4096, 23, 0, 0, 0), ELFClass: 2}
+	task := [][]byte{[]byte(plainStatus), []byte(plainStatus)}
+	clean := procInfo{Status: []byte(plainStatus), Auxv: ids(0, 1000, 1000, 100, 100), ELFClass: 2,
+		SameUserNS: true, TaskStatus: task, TasksOK: true}
+	with := func(f func(p *procInfo)) procInfo {
+		p := clean
+		f(&p)
+		return p
+	}
 	if !userMayRead(user, clean) {
 		t.Fatal("an ordinary process should be readable by its user")
 	}
-	p32 := procInfo{Status: []byte(plainStatus), Auxv: auxv32(6, 4096, 23, 0, 0, 0), ELFClass: 1}
-	if !userMayRead(user, p32) {
+	if !userMayRead(user, with(func(p *procInfo) { p.Auxv, p.ELFClass = ids32(0, 1000, 1000, 100, 100), 1 })) {
 		t.Fatal("a 32-bit process's vector should parse")
 	}
-
 	deny := map[string]struct {
 		a crashArgs
 		p procInfo
 	}{
-		"root":            {crashArgs{Dumpable: 1}, clean},
-		"no %d":           {crashArgs{UID: 1000, GID: 100, Dumpable: -1}, clean},
-		"suidsafe":        {crashArgs{UID: 1000, GID: 100, Dumpable: 2}, clean},
-		"not dumpable":    {crashArgs{UID: 1000, GID: 100, Dumpable: 0}, clean},
-		"AT_SECURE":       {user, procInfo{Status: clean.Status, Auxv: auxv64(23, 1, 0, 0), ELFClass: 2}},
-		"no AT_SECURE":    {user, procInfo{Status: clean.Status, Auxv: auxv64(6, 4096, 0, 0), ELFClass: 2}},
-		"no AT_NULL":      {user, procInfo{Status: clean.Status, Auxv: auxv64(23, 0), ELFClass: 2}},
-		"AT_SECURE twice": {user, procInfo{Status: clean.Status, Auxv: auxv64(23, 0, 23, 0, 0, 0), ELFClass: 2}},
-		"unknown class":   {user, procInfo{Status: clean.Status, Auxv: clean.Auxv}},
-		"wrong class":     {user, procInfo{Status: clean.Status, Auxv: auxv32(23, 1, 0, 0), ELFClass: 2}},
-		"no auxv":         {user, procInfo{Status: clean.Status, ELFClass: 2}},
-		"euid differs": {user, procInfo{Status: []byte("Uid:\t1000\t0\t0\t0\nGid:\t100\t100\t100\t100\n"),
-			Auxv: clean.Auxv, ELFClass: 2}},
-		"fsgid differs": {user, procInfo{Status: []byte("Uid:\t1000\t1000\t1000\t1000\nGid:\t100\t100\t100\t0\n"),
-			Auxv: clean.Auxv, ELFClass: 2}},
+		"root":              {crashArgs{Dumpable: 1}, clean},
+		"no %d":             {crashArgs{UID: 1000, GID: 100, Dumpable: -1}, clean},
+		"suidsafe":          {crashArgs{UID: 1000, GID: 100, Dumpable: 2}, clean},
+		"not dumpable":      {crashArgs{UID: 1000, GID: 100, Dumpable: 0}, clean},
+		"AT_SECURE":         {user, with(func(p *procInfo) { p.Auxv = ids(1, 1000, 1000, 100, 100) })},
+		"no AT_SECURE":      {user, with(func(p *procInfo) { p.Auxv = auxv64(6, 4096, 11, 1000, 12, 1000, 13, 100, 14, 100, 0, 0) })},
+		"no AT_UID":         {user, with(func(p *procInfo) { p.Auxv = auxv64(23, 0, 12, 1000, 13, 100, 14, 100, 0, 0) })},
+		"no AT_NULL":        {user, with(func(p *procInfo) { p.Auxv = auxv64(23, 0, 11, 1000, 12, 1000, 13, 100, 14, 100) })},
+		"AT_SECURE twice":   {user, with(func(p *procInfo) { p.Auxv = auxv64(23, 0, 23, 0, 11, 1000, 12, 1000, 13, 100, 14, 100, 0, 0) })},
+		"unknown class":     {user, with(func(p *procInfo) { p.ELFClass = 0 })},
+		"wrong class":       {user, with(func(p *procInfo) { p.ELFClass = 1 })},
+		"no auxv":           {user, with(func(p *procInfo) { p.Auxv = nil })},
+		"started as root":   {user, with(func(p *procInfo) { p.Auxv = ids(0, 0, 0, 0, 0) })},
+		"started setuid":    {user, with(func(p *procInfo) { p.Auxv = ids(0, 1000, 0, 100, 100) })},
+		"started other gid": {user, with(func(p *procInfo) { p.Auxv = ids(0, 1000, 1000, 100, 7) })},
+		"euid differs": {user, with(func(p *procInfo) {
+			p.Status = []byte(strings.Replace(plainStatus, "Uid:\t1000\t1000\t1000\t1000", "Uid:\t1000\t0\t0\t0", 1))
+		})},
+		"fsgid differs": {user, with(func(p *procInfo) {
+			p.Status = []byte(strings.Replace(plainStatus, "Gid:\t100\t100\t100\t100", "Gid:\t100\t100\t100\t0", 1))
+		})},
 		"other user": {crashArgs{UID: 1001, GID: 100, Dumpable: 1}, clean},
-		"no status":  {user, procInfo{Auxv: clean.Auxv, ELFClass: 2}},
+		"no status":  {user, with(func(p *procInfo) { p.Status = nil })},
+		"CapPrm": {user, with(func(p *procInfo) {
+			p.Status = []byte(strings.Replace(plainStatus, "CapPrm:\t0000000000000000", "CapPrm:\t0000000000000400", 1))
+		})},
+		"CapEff": {user, with(func(p *procInfo) {
+			p.Status = []byte(strings.Replace(plainStatus, "CapEff:\t0000000000000000", "CapEff:\t0000000000000001", 1))
+		})},
+		"no caps line":   {user, with(func(p *procInfo) { p.Status = []byte("Uid:\t1000\t1000\t1000\t1000\nGid:\t100\t100\t100\t100\n") })},
+		"other userns":   {user, with(func(p *procInfo) { p.SameUserNS = false })},
+		"threads unread": {user, with(func(p *procInfo) { p.TasksOK = false })},
+		"thread euid": {user, with(func(p *procInfo) {
+			p.TaskStatus = [][]byte{[]byte(plainStatus), []byte(strings.Replace(plainStatus, "Uid:\t1000\t1000\t1000\t1000", "Uid:\t1000\t0\t1000\t1000", 1))}
+		})},
+		"thread fsuid": {user, with(func(p *procInfo) {
+			p.TaskStatus = [][]byte{[]byte(strings.Replace(plainStatus, "Uid:\t1000\t1000\t1000\t1000", "Uid:\t1000\t1000\t1000\t0", 1))}
+		})},
+		"thread caps": {user, with(func(p *procInfo) {
+			p.TaskStatus = [][]byte{[]byte(strings.Replace(plainStatus, "CapEff:\t0000000000000000", "CapEff:\t0000000000000004", 1))}
+		})},
+		"system uid":    {crashArgs{UID: 999, GID: 100, Dumpable: 1}, clean},
+		"dynamic uid":   {crashArgs{UID: 61184, GID: 100, Dumpable: 1}, clean},
+		"nobody":        {crashArgs{UID: 65534, GID: 100, Dumpable: 1}, clean},
+		"container uid": {crashArgs{UID: 524288, GID: 100, Dumpable: 1}, clean},
+		"foreign uid":   {crashArgs{UID: 0x7FFF0000, GID: 100, Dumpable: 1}, clean},
 	}
 	for name, c := range deny {
 		if userMayRead(c.a, c.p) {
