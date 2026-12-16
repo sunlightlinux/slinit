@@ -2,6 +2,10 @@ package main
 
 import (
 	"encoding/binary"
+	"os"
+	"path/filepath"
+
+	"golang.org/x/sys/unix"
 	"strings"
 	"testing"
 )
@@ -55,21 +59,23 @@ func TestUserMayRead(t *testing.T) {
 		a crashArgs
 		p procInfo
 	}{
-		"root":              {crashArgs{Dumpable: 1}, clean},
-		"no %d":             {crashArgs{UID: 1000, GID: 100, Dumpable: -1}, clean},
-		"suidsafe":          {crashArgs{UID: 1000, GID: 100, Dumpable: 2}, clean},
-		"not dumpable":      {crashArgs{UID: 1000, GID: 100, Dumpable: 0}, clean},
-		"AT_SECURE":         {user, with(func(p *procInfo) { p.Auxv = ids(1, 1000, 1000, 100, 100) })},
-		"no AT_SECURE":      {user, with(func(p *procInfo) { p.Auxv = auxv64(6, 4096, 11, 1000, 12, 1000, 13, 100, 14, 100, 0, 0) })},
-		"no AT_UID":         {user, with(func(p *procInfo) { p.Auxv = auxv64(23, 0, 12, 1000, 13, 100, 14, 100, 0, 0) })},
-		"no AT_NULL":        {user, with(func(p *procInfo) { p.Auxv = auxv64(23, 0, 11, 1000, 12, 1000, 13, 100, 14, 100) })},
-		"AT_SECURE twice":   {user, with(func(p *procInfo) { p.Auxv = auxv64(23, 0, 23, 0, 11, 1000, 12, 1000, 13, 100, 14, 100, 0, 0) })},
-		"unknown class":     {user, with(func(p *procInfo) { p.ELFClass = 0 })},
-		"wrong class":       {user, with(func(p *procInfo) { p.ELFClass = 1 })},
-		"no auxv":           {user, with(func(p *procInfo) { p.Auxv = nil })},
-		"started as root":   {user, with(func(p *procInfo) { p.Auxv = ids(0, 0, 0, 0, 0) })},
-		"started setuid":    {user, with(func(p *procInfo) { p.Auxv = ids(0, 1000, 0, 100, 100) })},
-		"started other gid": {user, with(func(p *procInfo) { p.Auxv = ids(0, 1000, 1000, 100, 7) })},
+		"root":                   {crashArgs{Dumpable: 1}, clean},
+		"no %d":                  {crashArgs{UID: 1000, GID: 100, Dumpable: -1}, clean},
+		"suidsafe":               {crashArgs{UID: 1000, GID: 100, Dumpable: 2}, clean},
+		"not dumpable":           {crashArgs{UID: 1000, GID: 100, Dumpable: 0}, clean},
+		"AT_SECURE":              {user, with(func(p *procInfo) { p.Auxv = ids(1, 1000, 1000, 100, 100) })},
+		"no AT_SECURE":           {user, with(func(p *procInfo) { p.Auxv = auxv64(6, 4096, 11, 1000, 12, 1000, 13, 100, 14, 100, 0, 0) })},
+		"no AT_UID":              {user, with(func(p *procInfo) { p.Auxv = auxv64(23, 0, 12, 1000, 13, 100, 14, 100, 0, 0) })},
+		"no AT_NULL":             {user, with(func(p *procInfo) { p.Auxv = auxv64(23, 0, 11, 1000, 12, 1000, 13, 100, 14, 100) })},
+		"AT_SECURE twice":        {user, with(func(p *procInfo) { p.Auxv = auxv64(23, 0, 23, 0, 11, 1000, 12, 1000, 13, 100, 14, 100, 0, 0) })},
+		"unknown class":          {user, with(func(p *procInfo) { p.ELFClass = 0 })},
+		"wrong class":            {user, with(func(p *procInfo) { p.ELFClass = 1 })},
+		"no auxv":                {user, with(func(p *procInfo) { p.Auxv = nil })},
+		"started as root":        {user, with(func(p *procInfo) { p.Auxv = ids(0, 0, 0, 0, 0) })},
+		"started setuid":         {user, with(func(p *procInfo) { p.Auxv = ids(0, 1000, 0, 100, 100) })},
+		"started other real uid": {user, with(func(p *procInfo) { p.Auxv = ids(0, 0, 1000, 100, 100) })},
+		"started other real gid": {user, with(func(p *procInfo) { p.Auxv = ids(0, 1000, 1000, 7, 100) })},
+		"started other gid":      {user, with(func(p *procInfo) { p.Auxv = ids(0, 1000, 1000, 100, 7) })},
 		"euid differs": {user, with(func(p *procInfo) {
 			p.Status = []byte(strings.Replace(plainStatus, "Uid:\t1000\t1000\t1000\t1000", "Uid:\t1000\t0\t0\t0", 1))
 		})},
@@ -149,5 +155,33 @@ func TestUIDForSystemRanges(t *testing.T) {
 	}
 	if uidForSystem(1000) || uidForSystem(60577) || uidForSystem(60706) {
 		t.Error("an ordinary uid was refused")
+	}
+}
+
+// readTasks refuses what it cannot vouch for: no threads, a name that is
+// not a thread id, a thread with no status.
+func TestReadTasks(t *testing.T) {
+	mk := func(names ...string) int {
+		d := t.TempDir()
+		os.MkdirAll(filepath.Join(d, "task"), 0o755)
+		for _, n := range names {
+			os.MkdirAll(filepath.Join(d, "task", n), 0o755)
+			os.WriteFile(filepath.Join(d, "task", n, "status"), []byte(plainStatus), 0o444)
+		}
+		fd, err := unix.Open(d, unix.O_RDONLY|unix.O_DIRECTORY, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { unix.Close(fd) })
+		return fd
+	}
+	if l, ok := readTasks(mk("10", "11")); !ok || len(l) != 2 {
+		t.Errorf("two threads: %d, %v", len(l), ok)
+	}
+	if _, ok := readTasks(mk()); ok {
+		t.Error("no threads was accepted")
+	}
+	if _, ok := readTasks(mk("10", "x")); ok {
+		t.Error("a non-numeric thread name was accepted")
 	}
 }
