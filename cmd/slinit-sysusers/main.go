@@ -9,7 +9,7 @@
 //	u Name ID GECOS HomeDir Shell   create a user (ID may be UID:GID)
 //	g Name GID                       create a group
 //	m Name Group                     add user to group
-//	r -    Range                     range reservation (informational, no-op)
+//	r -    Range                     IDs the automatic ones are taken from
 //
 // As systemd-sysusers does, every file is read before anything is
 // created; then all groups are created, then all users, then all
@@ -30,6 +30,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -253,6 +254,9 @@ func runNamed(confs map[string]string, dryRun bool, stdout, stderr io.Writer) in
 		}
 	}
 	setPool(rs)
+	if len(rs) > 0 {
+		p.reserveIDs()
+	}
 
 	for _, e := range p.ordered() {
 		if dryRun {
@@ -345,6 +349,25 @@ func (p *plan) addImplicit() {
 		_, isGroup := p.groupIdx[m.arg]
 		if !isUser && !isGroup {
 			p.add(entry{kind: "g", name: m.arg, src: m.src}, io.Discard)
+		}
+	}
+}
+
+// reserveIDs claims the IDs u and g lines name, for accounts that do not
+// exist yet, so the pool does not hand one out to an earlier line that
+// takes any.
+func (p *plan) reserveIDs() {
+	for _, e := range p.groups {
+		if !fileHasName(groupFile, e.name) {
+			reservedIDs["g"+e.idOrGid] = true
+		}
+	}
+	for _, e := range p.users {
+		if !fileHasName(passwdFile, e.name) {
+			reservedIDs["u"+e.idOrGid] = true
+			if e.gid == "" { // the group made with the user
+				reservedIDs["g"+e.idOrGid] = true
+			}
 		}
 	}
 }
@@ -443,6 +466,11 @@ func parseLine(line string) (entry, error) {
 	if len(fields) > 6 {
 		return entry{}, fmt.Errorf("trailing garbage after the shell column: %q", strings.Join(fields[6:], " "))
 	}
+	for i := 2; i < len(fields); i++ {
+		if fields[i] == "" { // '' is an empty column, as "-"
+			fields[i] = "-"
+		}
+	}
 	for i := 1; i < len(fields); i++ {
 		// Name, ID, GECOS, home and shell, as systemd expands them.
 		if i == 1 && fields[1] == "-" {
@@ -464,7 +492,7 @@ func parseLine(line string) (entry, error) {
 		if len(fields) < 3 || fields[2] == "-" {
 			return entry{}, fmt.Errorf("lines of type 'r' require an ID range in the third field")
 		}
-		if len(fields) > 3 {
+		if slices.ContainsFunc(fields[3:], func(f string) bool { return f != "-" }) {
 			return entry{}, fmt.Errorf("lines of type 'r' don't take a GECOS, home directory or login shell field")
 		}
 		if _, err := parseRange(fields[2]); err != nil {
@@ -632,6 +660,10 @@ func idFromPath(e entry) string {
 // claimedIDs are the IDs path lines have taken in this run ("u1234",
 // "g1234"): free in the database but promised to an earlier line.
 var claimedIDs = map[string]bool{}
+
+// reservedIDs are the IDs u and g lines name, in the same form; allocID
+// leaves them to those lines.
+var reservedIDs = map[string]bool{}
 
 // loginDefsPath is shadow's configuration; a variable for the tests.
 var loginDefsPath = "/etc/login.defs"
@@ -963,8 +995,9 @@ type idRange struct{ lo, hi uint32 }
 // SYS_UID_MIN..SYS_UID_MAX of login.defs.
 var idPool []idRange
 
-// parseRange reads "N" or "FROM-TO", decimal. 0, 65535 and 4294967295
-// are not IDs a range may hold at its ends: they mean root and "none".
+// parseRange reads "N" or "FROM-TO", decimal. As for systemd, 65535 and
+// 4294967295 cannot be either end: they are (uid_t) -1, "no ID", in 16
+// and 32 bits. Inside a range 65535 is skipped, and so is 0 (allocID).
 func parseRange(s string) (idRange, error) {
 	from, to, two := strings.Cut(s, "-")
 	lo, err := strconv.ParseUint(from, 10, 32)
@@ -977,7 +1010,7 @@ func parseRange(s string) (idRange, error) {
 			return idRange{}, err
 		}
 	}
-	if lo > hi || hi == 0xFFFFFFFF || hi == 0xFFFF && lo == hi {
+	if lo > hi || hi == 0xFFFFFFFF || lo == 0xFFFF || hi == 0xFFFF {
 		return idRange{}, fmt.Errorf("bad range %q", s)
 	}
 	return idRange{uint32(lo), uint32(hi)}, nil
@@ -991,6 +1024,7 @@ const maxProbes = 1024
 // as a UID and as a GID. Used IDs come from the files, a candidate is
 // then asked of NSS too.
 func allocID(kind string, both bool) (string, error) {
+	asUser, asGroup := kind == "u", kind == "g" || both
 	used := map[uint32]bool{}
 	collect := func(file string) {
 		b, _ := os.ReadFile(file)
@@ -1002,26 +1036,33 @@ func allocID(kind string, both bool) (string, error) {
 			}
 		}
 	}
-	if kind == "u" || both {
+	if asUser {
 		collect(passwdFile)
 	}
-	if kind == "g" || both {
+	if asGroup {
 		collect(groupFile)
 	}
 	probes := 0
 	for _, r := range idPool {
 		for id := uint64(r.hi); id >= uint64(r.lo) && id > 0; id-- {
 			n := strconv.FormatUint(id, 10)
-			if id == 0xFFFF || used[uint32(id)] || claimedIDs["u"+n] && (kind == "u" || both) || claimedIDs["g"+n] && (kind == "g" || both) {
+			if id == 0xFFFF || used[uint32(id)] ||
+				asUser && (claimedIDs["u"+n] || reservedIDs["u"+n]) ||
+				asGroup && (claimedIDs["g"+n] || reservedIDs["g"+n]) {
 				continue
 			}
 			if probes++; probes > maxProbes {
 				return "", fmt.Errorf("no free ID found in the r ranges after %d lookups", maxProbes)
 			}
-			if kind == "u" && nssLookup("passwd", n) || (kind == "g" || both) && nssLookup("group", n) {
+			if asUser && nssLookup("passwd", n) || asGroup && nssLookup("group", n) {
 				continue
 			}
-			claimedIDs["u"+n], claimedIDs["g"+n] = kind == "u" || both, kind == "g" || both
+			if asUser {
+				claimedIDs["u"+n] = true
+			}
+			if asGroup {
+				claimedIDs["g"+n] = true
+			}
 			return n, nil
 		}
 	}

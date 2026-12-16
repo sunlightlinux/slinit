@@ -87,12 +87,16 @@ verified with `git tag -v`.
 
 - `slinit-sysusers`: `r` lines now define the pool automatic UIDs and
   GIDs are taken from (before they were ignored), and a bad `r` line
-  fails. A line with a word after the shell column now fails as
+  fails. When no ID of the pool is free the account is not created and
+  the exit status is 1, also where `useradd` would have found an ID
+  outside the pool before. A line with a word after the shell column now fails as
   systemd-sysusers' "Trailing garbage" (before the word was dropped,
   which hid an unquoted GECOS shifting the columns). `%` specifiers in
   the name, ID, GECOS, home and shell are expanded. Compatibility: a
   file whose GECOS holds a literal `%` must write `%%`; a file with a
-  seventh word must drop it.
+  seventh word must drop it. That includes an unquoted comment after the
+  shell (`... /sbin/nologin # note`): the line worked before and its
+  account is no longer created; put the comment on its own line.
 
 - `slinit-tmpfiles` fails a line whose path is not absolute, as systemd
   does. Compatibility: before, `d run/foo` worked relative to the

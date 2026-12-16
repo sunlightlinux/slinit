@@ -36,13 +36,14 @@ func TestParseLineTrailingAndSpecifiers(t *testing.T) {
 }
 
 func TestParseLineRange(t *testing.T) {
-	for _, ok := range []string{"r - 500-900", "r - 600"} {
+	for _, ok := range []string{"r - 500-900", "r - 600", "r - 500-900 - - -", "r - 500-900 '' \"\" -", "r - 0-5", "r - 60000-70000"} {
 		if _, err := parseLine(ok); err != nil {
 			t.Errorf("%s: %v", ok, err)
 		}
 	}
 	for _, bad := range []string{"r - 900-500", "r - abc", "r - -", "r foo 500-900", "r! - 500-900",
-		"r - 500-900 gecos", "r - 1-4294967295"} {
+		"r - 500-900 gecos", "r - 500-900 - /home", "r - 500-900 - - /bin/sh",
+		"r - 1-4294967295", "r - 65000-65535", "r - 65535-65536", "r - 65535", "r - 500-"} {
 		if _, err := parseLine(bad); err == nil {
 			t.Errorf("%s was accepted", bad)
 		}
@@ -80,8 +81,77 @@ func TestAllocIDFromPool(t *testing.T) {
 	if idPool[0].hi != 650 || idPool[2].hi != 200 {
 		t.Fatalf("pool not highest first: %v", idPool)
 	}
-	idPool = []idRange{{700, 700}}
-	if _, err := allocID("g", false); err != nil && !strings.Contains(err.Error(), "no free") {
-		t.Fatal(err)
+	// 698 is the only group of the pool's range left, and taken.
+	idPool = []idRange{{698, 698}}
+	if id, err := allocID("g", false); err == nil || !strings.Contains(err.Error(), "no free") {
+		t.Fatalf("exhausted pool: %q, %v", id, err)
+	}
+	// 0 and 65535 are never handed out.
+	for _, r := range []idRange{{0, 0}, {65535, 65535}} {
+		idPool = []idRange{r}
+		if id, err := allocID("g", false); err == nil {
+			t.Fatalf("%v: handed out %s", r, id)
+		}
+	}
+	// An ID claimed as a GID stays claimed when it is taken as a UID.
+	idPool = []idRange{{650, 650}}
+	claimedIDs = map[string]bool{"g650": true}
+	if id, err := allocID("u", false); err != nil || id != "650" {
+		t.Fatalf("uid: %q, %v", id, err)
+	}
+	if id, err := allocID("g", false); err == nil {
+		t.Fatalf("%s given to a second group", id)
+	}
+}
+
+// resetIDs gives a run an empty record of claimed and reserved IDs.
+func resetIDs(t *testing.T) {
+	oldPool, oldC, oldR := idPool, claimedIDs, reservedIDs
+	t.Cleanup(func() { idPool, claimedIDs, reservedIDs = oldPool, oldC, oldR })
+	idPool, claimedIDs, reservedIDs = nil, map[string]bool{}, map[string]bool{}
+}
+
+// The whole run with r lines: IDs come from the pool, from the top, and
+// one a later line names is left to it.
+func TestPoolRun(t *testing.T) {
+	resetIDs(t)
+	rc, cmds, stderr := runConfs(t, map[string]string{
+		"a.conf": "r - 800-804 - - -\nu za -\nu zb 803\nu zc -\ng zg -\ng zh 804\n",
+	})
+	const tail = " --home-dir / --no-create-home --shell /sbin/nologin "
+	checkCmds(t, rc, cmds, stderr,
+		"groupadd --system --gid 802 zg",
+		"groupadd --system --gid 804 zh",
+		"groupadd --system --gid 801 za",
+		"useradd --system --uid 801 --gid za"+tail+"za",
+		"useradd --system --uid 803"+tail+"zb",
+		"groupadd --system --gid 800 zc",
+		"useradd --system --uid 800 --gid zc"+tail+"zc")
+}
+
+// An account that exists already does not keep the ID its line names.
+func TestPoolReservesForNewAccountsOnly(t *testing.T) {
+	resetIDs(t)
+	rc, cmds, stderr := runConfs(t, map[string]string{
+		"a.conf": "r - 800\ng root 800\ng zg -\n",
+	})
+	checkCmds(t, rc, cmds, stderr, "groupadd --system --gid 800 zg")
+
+	resetIDs(t)
+	rc, cmds, stderr = runConfs(t, map[string]string{
+		"a.conf": "r - 800\nu root 800\nu zu -\n",
+	})
+	checkCmds(t, rc, cmds, stderr,
+		"groupadd --system --gid 800 zu",
+		"useradd --system --uid 800 --gid zu --home-dir / --no-create-home --shell /sbin/nologin zu")
+}
+
+// With nothing left in the pool the account is not created, and the run
+// fails, as systemd-sysusers fails.
+func TestPoolExhausted(t *testing.T) {
+	resetIDs(t)
+	rc, cmds, stderr := runConfs(t, map[string]string{"a.conf": "r - 800\ng za -\ng zb -\n"})
+	if rc != 1 || len(cmds) != 1 || !strings.Contains(stderr, "no free ID") {
+		t.Errorf("exit %d, %q, %s", rc, cmds, stderr)
 	}
 }

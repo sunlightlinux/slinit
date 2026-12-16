@@ -100,9 +100,11 @@ Directives:
     **r** line **useradd** and **groupadd** choose, from
     *SYS_UID_MIN*..*SYS_UID_MAX* of login.defs. With one, a **u** or **g**
     line whose ID is **-** gets the highest free ID of the pool, free as a
-    UID and a GID for a user whose group is created with it. The name
-    field must be **-**, no more columns are taken, and a bad range
-    fails the line.
+    UID and a GID for a user whose group is created with it, and not one
+    that another line names for an account still to be created. When no
+    ID is left, the account is not created and the exit status is 1. The
+    name field must be **-** and any column after the range **-** too; a
+    bad range, or one that ends in 65535 or 4294967295, fails the line.
 
 Any other type is an error for that line.
 
@@ -110,7 +112,7 @@ The name, ID, GECOS, home and shell may hold the specifiers **%%**, **%a**,
 **%A**, **%b**, **%B**, **%H**, **%l**, **%m**, **%M**, **%o**, **%T**,
 **%v**, **%V**, **%w** and **%W** (since 4.21.0); another **%** fails the
 line. A word after the shell column fails it too (since 4.21.0): a GECOS
-with spaces must be quoted.
+with spaces must be quoted, and a comment must be on a line of its own.
 
 Fields are checked as **systemd-sysusers** checks them, and a line
 that fails is reported and ignored (since 4.18.0; before, it was passed
