@@ -246,13 +246,13 @@ func runNamed(confs map[string]string, dryRun bool, stdout, stderr io.Writer) in
 		}
 	}
 	p.addImplicit()
-	idPool = idPool[:0]
+	var rs []idRange
 	for _, r := range p.ranges {
 		if rg, err := parseRange(r.arg); err == nil {
-			idPool = append(idPool, rg)
+			rs = append(rs, rg)
 		}
 	}
-	sort.Slice(idPool, func(i, j int) bool { return idPool[i].hi > idPool[j].hi })
+	setPool(rs)
 
 	for _, e := range p.ordered() {
 		if dryRun {
@@ -1026,4 +1026,11 @@ func allocID(kind string, both bool) (string, error) {
 		}
 	}
 	return "", fmt.Errorf("no free ID in the r ranges")
+}
+
+// setPool makes rs the pool, highest range first: IDs are taken from the
+// top down.
+func setPool(rs []idRange) {
+	idPool = append(idPool[:0], rs...)
+	sort.Slice(idPool, func(i, j int) bool { return idPool[i].hi > idPool[j].hi })
 }

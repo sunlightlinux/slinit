@@ -64,9 +64,21 @@ func TestAllocIDFromPool(t *testing.T) {
 	if id, err := allocID("u", false); err != nil || id != "698" {
 		t.Fatalf("uid: %q, %v", id, err)
 	}
-	// As user and group: 698 is a GID, 697 is an NSS group, 698 claimed.
+	// As user and group, from scratch: 698 is a GID in the file, 697 an
+	// NSS group, so 696.
+	claimedIDs = map[string]bool{}
 	if id, err := allocID("u", true); err != nil || id != "696" {
 		t.Fatalf("uid+gid: %q, %v", id, err)
+	}
+	// An NSS user is skipped for a UID too.
+	claimedIDs = map[string]bool{}
+	nssLookup = func(db, name string) bool { return db == "passwd" && name == "698" }
+	if id, err := allocID("u", false); err != nil || id != "697" {
+		t.Fatalf("nss uid: %q, %v", id, err)
+	}
+	setPool([]idRange{{100, 200}, {600, 650}, {300, 400}})
+	if idPool[0].hi != 650 || idPool[2].hi != 200 {
+		t.Fatalf("pool not highest first: %v", idPool)
 	}
 	idPool = []idRange{{700, 700}}
 	if _, err := allocID("g", false); err != nil && !strings.Contains(err.Error(), "no free") {
