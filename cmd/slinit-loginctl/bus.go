@@ -1,6 +1,12 @@
 package main
 
 import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
 	"github.com/godbus/dbus/v5"
 )
 
@@ -34,17 +40,43 @@ func connect() (*systemBus, error) {
 	return &systemBus{conn: conn}, nil
 }
 
+// queryTimeout bounds a question to the login manager, as sd-bus bounds
+// every call of loginctl's: one that has hung would otherwise hang the
+// command and whatever script runs it. A variable for the tests.
+var queryTimeout = 25 * time.Second
+
+// queryCtx is the context of a call to method. Only questions (Get*) have
+// the bound: anything else may rightly take longer, waiting for a polkit
+// password or, for a sleep, until the machine is awake again.
+func queryCtx(method string) (context.Context, context.CancelFunc) {
+	if strings.HasPrefix(method, "Get") {
+		return context.WithTimeout(context.Background(), queryTimeout)
+	}
+	return context.Background(), func() {}
+}
+
+func queryError(err error) error {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return fmt.Errorf("the login manager did not answer within %v", queryTimeout)
+	}
+	return err
+}
+
 func (b *systemBus) Call(path dbus.ObjectPath, iface, method string, args ...any) ([]any, error) {
 	var flags dbus.Flags
 	if b.interactive {
 		flags = dbus.FlagAllowInteractiveAuthorization
 	}
-	call := b.conn.Object(login1Dest, path).Call(iface+"."+method, flags, args...)
-	return call.Body, call.Err
+	ctx, cancel := queryCtx(method)
+	defer cancel()
+	call := b.conn.Object(login1Dest, path).CallWithContext(ctx, iface+"."+method, flags, args...)
+	return call.Body, queryError(call.Err)
 }
 
 func (b *systemBus) GetAll(path dbus.ObjectPath, iface string) (map[string]dbus.Variant, error) {
 	var out map[string]dbus.Variant
-	err := b.conn.Object(login1Dest, path).Call(propertiesGet, 0, iface).Store(&out)
-	return out, err
+	ctx, cancel := queryCtx("GetAll")
+	defer cancel()
+	err := b.conn.Object(login1Dest, path).CallWithContext(ctx, propertiesGet, 0, iface).Store(&out)
+	return out, queryError(err)
 }

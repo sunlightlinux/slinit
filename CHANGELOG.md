@@ -237,6 +237,11 @@ verified with `git tag -v`.
   given it to them; the end of the session, and a display manager's VT,
   still give it to root.
 
+- **slinit-loginctl: a login manager that has hung no longer hangs the
+  command.** Its questions (listing, showing, looking up a session) give
+  up after 25 seconds with an error, as loginctl's do. Actions are still
+  waited for: they may ask for a password, and a sleep returns on waking.
+
 ### Fixed
 
 - **slinit compiles on arm64 and riscv64.** `slinit`,
