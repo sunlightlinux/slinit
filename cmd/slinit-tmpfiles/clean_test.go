@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/sunlightlinux/slinit/internal/nstest"
 )
 
 func TestParseAge(t *testing.T) {
@@ -196,8 +198,8 @@ func TestCleanKeepsWhatTheWalkKeeps(t *testing.T) {
 	}
 }
 
-// Nothing to clean: a missing path, a file, a user's symlink (refused,
-// never followed into its target), an infinite or unreadable age.
+// Nothing to clean: a missing path, a file, an infinite or unreadable
+// age.
 func TestCleanEdges(t *testing.T) {
 	base := time.Now()
 	withNow(t, base.Add(48*time.Hour))
@@ -210,28 +212,56 @@ func TestCleanEdges(t *testing.T) {
 			t.Errorf("%s: %v", p, err)
 		}
 	}
-	victim := filepath.Join(dir, "victim")
-	mk(t, filepath.Join(victim, "precious"), base)
-	link := filepath.Join(dir, "link")
-	os.Symlink(victim, link)
-	e, _ := forPass(entry{kind: "d", path: link, age: "1d"}, passClean)
-	if os.Getuid() != 0 {
-		if err := apply(e); err == nil {
-			t.Error("a user's symlink was not refused")
-		}
-		if !exists(filepath.Join(victim, "precious")) {
-			t.Error("cleaning followed a user's symlink")
-		}
-	}
 	keep := filepath.Join(dir, "inf", "f")
 	mk(t, keep, base)
-	e, _ = forPass(entry{kind: "d", path: filepath.Dir(keep), age: "infinity"}, passClean)
+	e, _ := forPass(entry{kind: "d", path: filepath.Dir(keep), age: "infinity"}, passClean)
 	if err := apply(e); err != nil || !exists(keep) {
 		t.Errorf("infinity: %v, kept %v", err, exists(keep))
 	}
 	e, _ = forPass(entry{kind: "d", path: filepath.Dir(keep), age: "soon"}, passClean)
 	if err := apply(e); err == nil || !exists(keep) {
 		t.Errorf("a bad age: %v, kept %v", err, exists(keep))
+	}
+}
+
+// A symlink at a line's path is never followed, literal or matched by a
+// glob, and is no failure; here the test's user owns it.
+func TestCleanNeverFollowsALink(t *testing.T) {
+	cleanALink(t)
+}
+
+// The same with root's links, which were followed before.
+func TestCleanNeverFollowsRootsLink(t *testing.T) {
+	if !nstest.AsRoot(t, nstest.Opts{Mount: true}) {
+		return
+	}
+	if nstest.Inside() {
+		enterJail(t) // the host's /tmp is not root's in here
+	}
+	cleanALink(t)
+}
+
+func cleanALink(t *testing.T) {
+	t.Helper()
+	base := time.Now()
+	withNow(t, base.Add(48*time.Hour))
+	for _, pat := range []string{"cur", "cu*", "cur/"} {
+		dir := t.TempDir()
+		mk(t, filepath.Join(dir, "data", "precious"), base)
+		mk(t, filepath.Join(dir, "srv", "cut", "old"), base)
+		if err := os.Symlink(filepath.Join(dir, "data"), filepath.Join(dir, "srv", "cur")); err != nil {
+			t.Fatal(err)
+		}
+		e, _ := forPass(entry{kind: "e", path: filepath.Join(dir, "srv") + "/" + pat, age: "1d"}, passClean)
+		if err := apply(e); err != nil {
+			t.Errorf("%s: %v", pat, err)
+		}
+		if !exists(filepath.Join(dir, "data", "precious")) {
+			t.Errorf("%s: cleaning followed a symlink", pat)
+		}
+		if pat == "cu*" && exists(filepath.Join(dir, "srv", "cut", "old")) {
+			t.Errorf("%s: the directory beside the link was not cleaned", pat)
+		}
 	}
 }
 

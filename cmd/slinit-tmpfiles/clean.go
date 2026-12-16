@@ -157,6 +157,14 @@ func cleanDir(e entry) error {
 		if err == unix.ENOENT || err == unix.ENOTDIR {
 			return nil
 		}
+		if err == errLinkedDir {
+			// Not a failure, as in systemd, so that a link a user puts
+			// where a glob matches does not fail every run; said, since
+			// what it names was cleaned before 4.21.0. Printed here, not
+			// returned: a glob may match several.
+			fmt.Fprintf(os.Stderr, "slinit-tmpfiles: %s %s: a symbolic link; what it names is not cleaned\n", e.kind, e.path)
+			return nil
+		}
 		return &os.PathError{Op: "open", Path: e.path, Err: err}
 	}
 	defer unix.Close(fd)
@@ -173,28 +181,25 @@ func cleanDir(e entry) error {
 }
 
 // openCleanDir opens the directory name in pfd without updating its
-// access time. A symlink there is followed only when root owns it (as
-// /var/tmp -> /tmp may be); one a user planted is refused (ELOOP), so
-// root never cleans a tree a user pointed it at.
+// access time. A symlink there is never followed, whoever owns it, as
+// systemd's opendir_nomod does not (errLinkedDir): the exclusions name
+// paths, and below a link nothing is at the path another line, or an x
+// line, names it by. Until 4.21.0 root's links were followed, and
+// e /srv/* with a link /srv/cur -> /data emptied /data.
 func openCleanDir(pfd int, name string) (int, error) {
-	open := func(flags int) (int, error) {
-		fd, err := unix.Openat(pfd, name, flags|unix.O_NOATIME, 0)
-		if err == unix.EPERM {
-			fd, err = unix.Openat(pfd, name, flags, 0)
+	const flags = unix.O_RDONLY | unix.O_DIRECTORY | unix.O_NOFOLLOW | unix.O_CLOEXEC
+	fd, err := unix.Openat(pfd, name, flags|unix.O_NOATIME, 0)
+	if err == unix.EPERM {
+		fd, err = unix.Openat(pfd, name, flags, 0)
+	}
+	if err == unix.ENOTDIR || err == unix.ELOOP {
+		// O_DIRECTORY and O_NOFOLLOW give a link ENOTDIR, as a file.
+		var st unix.Stat_t
+		if unix.Fstatat(pfd, name, &st, unix.AT_SYMLINK_NOFOLLOW) == nil && st.Mode&unix.S_IFMT == unix.S_IFLNK {
+			return -1, errLinkedDir
 		}
-		return fd, err
 	}
-	const flags = unix.O_RDONLY | unix.O_DIRECTORY | unix.O_CLOEXEC
-	fd, err := open(flags | unix.O_NOFOLLOW)
-	if err != unix.ENOTDIR && err != unix.ELOOP {
-		return fd, err
-	}
-	var st unix.Stat_t
-	if unix.Fstatat(pfd, name, &st, unix.AT_SYMLINK_NOFOLLOW) != nil || st.Mode&unix.S_IFMT != unix.S_IFLNK {
-		return -1, err // not a directory: nothing to clean
-	}
-	if st.Uid != 0 {
-		return -1, unix.ELOOP
-	}
-	return open(flags)
+	return fd, err
 }
+
+var errLinkedDir = errors.New("a symbolic link")

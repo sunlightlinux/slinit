@@ -323,8 +323,11 @@ reported and not expanded.
     from before it was emptied; its times are put back after cleaning
     inside it. What **\--remove** leaves stays here too however old it
     is (other lines' paths, mount points, sticky files, live sockets,
-    devices, locked files). A symlink at a line's path is followed only
-    when root owns it. Of several lines creating one path only the first is
+    devices, locked files). A symlink at a line's path, literal or
+    matched by a glob, is never followed, as in systemd: it is named on
+    standard error and what it points to is not cleaned (since 4.21.0;
+    before, a link root owned was followed). Where a directory was moved
+    and a link left, name the real path. Of several lines creating one path only the first is
     cleaned by, as systemd ignores the others: a second **d** with a
     shorter *AGE* cleans nothing. Runs after **\--remove** and before
     **\--create**. Not taken: **r** and **R** with an *AGE* (systemd

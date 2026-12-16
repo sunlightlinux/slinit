@@ -124,6 +124,16 @@ verified with `git tag -v`.
   and now takes `net\-x`. Write `net-x`. A pattern with `?`, `[`
   or a `*` elsewhere still takes it as an escape.
 
+- `slinit-tmpfiles --clean` never follows a symlink at a line's path,
+  given literally or matched by a glob, as systemd does not. Before, a
+  link root owned was followed: `e /srv/* - - - 10d` with a link
+  `/srv/cur -> /data` removed what was old in `/data`, and an `x /data`
+  line did not protect it. The link is now named on standard error and
+  nothing is cleaned; the exit status does not change, also for a link
+  another user owns, which failed the line before. Compatibility: a
+  directory moved elsewhere with a link left in its place (`/var/tmp` ->
+  `/tmp`) is cleaned only by a line that names where it is now.
+
 ### Added
 
 - **slinit-logind: a device unplugged while a session holds it.** As
