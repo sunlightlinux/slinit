@@ -117,6 +117,10 @@ Options may come before or after the command and the matches.
 :   Arguments, split at blanks, put before the executable on the
     debugger's command line (since 4.6.0).
 
+**--file=**\ *FILE*
+:   Read this crash record (repeatable, all in one directory) instead of
+    the storage directory; the core is looked up beside it (since 4.21.0).
+
 **--no-legend**
 :   Do not print the column headers.
 
@@ -172,3 +176,10 @@ Debug the most recent crash:
 # AUTHORS
 
 Ionut Nechita and contributors. slinit is licensed under Apache 2.0.
+
+# MATCHES
+
+Besides a PID, a command name or an executable path, a match may be
+*FIELD*=*VALUE* of the record (for example **COREDUMP_UID=1000**). Values
+of one field are alternatives; different fields must all match (since
+4.21.0). PID, name and path matches remain alternatives among themselves.

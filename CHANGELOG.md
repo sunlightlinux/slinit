@@ -117,6 +117,9 @@ verified with `git tag -v`.
   `-o short-delta` (short-monotonic plus the time since the previous
   entry) and `--no-legend`, accepted for scripts written for journalctl.
 
+- `slinit-coredumpctl`: `FIELD=VALUE` matches (`COREDUMP_UID=1000`) and
+  `--file FILE` to read a given crash record.
+
 ### Fixed
 
 - **`slinitctl` says what a refusal means.** A reply a command did not
