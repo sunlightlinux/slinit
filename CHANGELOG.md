@@ -107,7 +107,16 @@ verified with `git tag -v`.
   Before, `''` was taken as text and `""` was dropped, so the columns
   after it shifted: `f /x 0600 - - "" data` took `data` as the Age and
   left the file empty. Compatibility: a line that relied on `""` being
-  dropped must drop it.
+  dropped must drop it (`d /x "" 0750` now names 0750 as the user). Every
+  line with such a column gets a warning with its file and line; the exit
+  status does not change.
+
+- `slinit-tmpfiles` refuses to remove anything by a path in which a
+  specifier expands to nothing: `r`, `R` and `D` lines, and lines cleaned
+  by `--clean`, as `--purge` does. `R /var/lib/%W` on a system without a
+  `VARIANT_ID` removed all of `/var/lib`, as it does in systemd.
+  Compatibility: such a line now fails, and the exit status is 1; lines
+  that only create are unaffected.
 
 ### Added
 

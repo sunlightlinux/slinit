@@ -1,6 +1,8 @@
 package main
 
 import (
+	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -215,6 +217,58 @@ func TestPurgeRefusesEmptySpecifier(t *testing.T) {
 	}
 	if got := left(t, root); got != "lib lib/x" {
 		t.Errorf("left %q", got)
+	}
+}
+
+// No pass removes anything by such a path, and the lines that only
+// create still do.
+func TestRemovalRefusesEmptySpecifier(t *testing.T) {
+	rel := filepath.Join(t.TempDir(), "os-release")
+	os.WriteFile(rel, []byte("ID=sunlight\n"), 0o644)
+	old := osReleasePath
+	osReleasePath = []string{rel}
+	t.Cleanup(func() { osReleasePath = old })
+	own := fmt.Sprintf(" %d %d", os.Getuid(), os.Getgid())
+	for _, tc := range []struct {
+		line    string // @ is the root
+		pass    pass
+		refused bool
+		left    string
+	}{
+		{"R @/lib/%W", passAll, true, "lib lib/x"},
+		{"R @/lib/%W", passRemove, true, "lib lib/x"},
+		{"r @/lib/x%W", passAll, true, "lib lib/x"},
+		{"r @/lib/x%W", passRemove, true, "lib lib/x"},
+		{"D @/lib/%W 0755" + own, passAll, true, "lib lib/x"},
+		{"D @/lib/%W 0755" + own, passRemove, true, "lib lib/x"},
+		{"D @/lib/%W 0755" + own, passCreate, false, "lib lib/x"},
+		{"d @/lib/%W - - - 0", passClean, true, "lib lib/x"},
+		{"D @/lib/%W - - - 0", passClean, true, "lib lib/x"},
+		{"e @/l*/%W - - - 0", passClean, true, "lib lib/x"},
+		{"d @/lib/%W - - - infinity", passClean, false, "lib lib/x"},
+		{"d @/lib/new%W 0755" + own, passAll, false, "lib lib/new lib/x"},
+		// With a value nothing changes.
+		{"R @/lib%%%W", passAll, true, "lib lib/x"},
+		{"R @/lib/%%", passAll, false, "lib lib/x"},
+		{"r @/lib/x", passAll, false, "lib"},
+	} {
+		root := t.TempDir()
+		mktree(t, root, "lib/x")
+		e, err := parseLine(strings.ReplaceAll(tc.line, "@", root))
+		if err != nil {
+			t.Fatalf("%s: %v", tc.line, err)
+		}
+		e, ok := forPass(e, tc.pass)
+		if !ok {
+			t.Fatalf("%s: not in pass %d", tc.line, tc.pass)
+		}
+		err = apply(e)
+		if errors.Is(err, errEmptySpec) != tc.refused || !tc.refused && err != nil {
+			t.Errorf("%s in pass %d: %v, want refused %v", tc.line, tc.pass, err, tc.refused)
+		}
+		if got := left(t, root); got != tc.left {
+			t.Errorf("%s in pass %d: left %q, want %q", tc.line, tc.pass, got, tc.left)
+		}
 	}
 }
 

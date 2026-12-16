@@ -38,8 +38,8 @@ Each line is one directive:
 
 A field before *ARG* may be quoted with **"** or, when the quote is its
 first character, with **'** (since 4.21.0) to contain spaces; an empty
-quoted one is as **-** (since 4.21.0; before, it was dropped and the
-fields after it shifted). A quote opened there and not closed fails the
+quoted one is as **-**, with a warning to write **-** instead (since
+4.21.0; before, **""** was dropped and the fields after it shifted). A quote opened there and not closed fails the
 line. In *ARG*, and inside an unquoted word (*/tmp/it's*), a **'** is an
 ordinary character; **systemd-tmpfiles** refuses such a word. *PATH* must
 be absolute (since 4.21.0; before, a relative one was taken from the
@@ -89,6 +89,13 @@ fields), **%t** (*/run*), **%S** (*/var/lib*), **%C** (*/var/cache*),
 (*/root*), **%u**, **%g** (*root*), **%U**, **%G** (*0*) and **%%**. An
 unknown specifier fails its line; a machine or boot ID that does not
 exist yet (a first boot) skips its line with a message.
+
+A line that removes is refused, and counted as a failure, when a
+specifier in its *PATH* expands to nothing: **r**, **R**, a **D** that
+empties its directory, and any line cleaned by **\--clean** or purged by
+**\--purge** (since 4.21.0). */var/lib/%W* without a *VARIANT_ID* in
+*os-release* is all of */var/lib*; systemd removes it. Lines that only
+create are not affected.
 
 A line that does not parse is reported and counted as a failure, and the
 rest of its file still applies (since 4.6.0; before, the whole file was
@@ -345,8 +352,8 @@ reported and not expanded.
     Not purged: a line that conflicts with an earlier one for the same
     path, as systemd ignores it; a **C** line whose source does not
     exist. Refused, and counted as a failure: a path in which a specifier
-    expands to nothing (*/var/lib/%W* without a *VARIANT_ID* would be all
-    of */var/lib*), one with a *..* component, and */*. **-** does not
+    expands to nothing (see CONFIG FORMAT), one with a *..* component,
+    and */*. **-** does not
     excuse a failure here.
 
     Runs first, before **\--remove**, **\--clean** and **\--create**:

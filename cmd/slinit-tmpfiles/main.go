@@ -84,8 +84,12 @@ type entry struct {
 
 	// purge is '$': --purge removes the path. purgePass marks a line in
 	// that pass. emptySpec: a specifier in the path expanded to nothing,
-	// which --purge refuses (purgePath).
+	// so a line that removes is refused (refusesRemoval).
 	purge, purgePass, emptySpec bool
+
+	// emptyColumn: a column was an empty quoted word, which parseFile
+	// warns about.
+	emptyColumn bool
 
 	// keepMode: z/Z/e with no Mode — leave the mode as it is. uid and gid
 	// say the same with -1.
@@ -308,7 +312,7 @@ func main() {
 			}
 			// A walk's dry run is the walk itself, printing what it would
 			// remove (remove.go's dryWalk) and removing nothing.
-			if *dryRun && !walks {
+			if *dryRun && !walks && !refusesRemoval(e) {
 				// What a glob would act on, as apply expands it.
 				if isGlob(e.path) && globTypes[e.kind] {
 					pat := strings.TrimRight(e.path, "/")
@@ -623,6 +627,9 @@ func parseFile(path string, warn io.Writer) (out []entry, bad int, err error) {
 			fmt.Fprintf(warn, "slinit-tmpfiles: %s:%d: %v\n", path, lineno, err)
 			bad++
 		default:
+			if e.emptyColumn {
+				fmt.Fprintf(warn, "slinit-tmpfiles: %s:%d: warning: an empty quoted column counts as \"-\" since 4.21.0 (before, \"\" was dropped and the columns after it shifted); write - instead\n", path, lineno)
+			}
 			out = append(out, e)
 		}
 	}
@@ -643,12 +650,15 @@ func parseLine(line string) (entry, error) {
 		return entry{}, fmt.Errorf("empty type in %q", line)
 	}
 	// An empty (quoted) column is as "-".
+	emptyColumn := false
 	for i := 2; i < len(fields) && i < numColumns; i++ {
 		if fields[i] == "" {
-			fields[i] = "-"
+			fields[i], emptyColumn = "-", true
 		}
 	}
 	e := entry{
+		emptyColumn: emptyColumn,
+
 		mode: 0644,
 		uid:  0,
 		gid:  0,
@@ -1069,7 +1079,22 @@ func isSkip(err error) bool {
 	return errors.As(err, &s)
 }
 
+// refusesRemoval reports a line that removes what is at or below a path
+// in which a specifier expanded to nothing: R /var/lib/%W without a
+// VARIANT_ID would remove all of /var/lib. systemd does it; it is never
+// what was meant. --create's D is a d here (forPass); --clean checks for
+// itself, once it knows the Age cleans anything.
+func refusesRemoval(e entry) bool {
+	return e.emptySpec && !e.cleanPass &&
+		(e.purgePass || e.kind == "r" || e.kind == "R" || e.kind == "D")
+}
+
+var errEmptySpec = errors.New("not removing anything: a specifier in the path expands to nothing")
+
 func applyOne(e entry) error {
+	if refusesRemoval(e) {
+		return errEmptySpec
+	}
 	if e.purgePass {
 		return purgePath(e)
 	}

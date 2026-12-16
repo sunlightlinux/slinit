@@ -524,6 +524,23 @@ func TestParseLineQuotes(t *testing.T) {
 	}
 }
 
+// An empty quoted column is warned about with its file and line, and the
+// line still counts; one in the Argument is none of it.
+func TestEmptyColumnWarns(t *testing.T) {
+	conf := filepath.Join(t.TempDir(), "a.conf")
+	os.WriteFile(conf, []byte("d /a \"\" 0 0\nd /b - 0 0\nf /c 0644 0 0 '' data\nw /d - - - - \"\" x\n"), 0o644)
+	var warn strings.Builder
+	es, bad, err := parseFile(conf, &warn)
+	if err != nil || bad != 0 || len(es) != 4 {
+		t.Fatalf("%d lines, %d bad, %v", len(es), bad, err)
+	}
+	lines := strings.Split(strings.TrimSpace(warn.String()), "\n")
+	if len(lines) != 2 || !strings.Contains(lines[0], conf+":1: warning: an empty quoted column counts as") ||
+		!strings.Contains(lines[1], conf+":3: warning: ") {
+		t.Errorf("warnings: %q", lines)
+	}
+}
+
 // The whole copy goes by that rule, files, directories and links alike.
 func TestCopyForeignWithoutChown(t *testing.T) {
 	if !nstest.AsRoot(t, nstest.Opts{IDs: true, Mount: true}) {

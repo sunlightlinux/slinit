@@ -140,6 +140,9 @@ func cleanDir(e entry) error {
 	if sp.age > time.Duration(n.UnixNano()) {
 		return nil // older than the epoch: nothing can be (systemd's n < age)
 	}
+	if e.emptySpec {
+		return errEmptySpec // a whole parent would be cleaned (refusesRemoval)
+	}
 	cutoff := n.Add(-sp.age)
 	pfd, name, err := safepath.OpenParent(e.path)
 	if os.IsNotExist(err) || errors.Is(err, unix.ENOTDIR) {
