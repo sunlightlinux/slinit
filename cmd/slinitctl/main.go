@@ -2451,8 +2451,12 @@ func stopReasonWords(s control.ServiceStatusInfo5) string {
 		return ""
 	case service.ReasonExecFailed:
 		// The stage is in ExecStage and the errno in the SiCode field.
-		return fmt.Sprintf("could not be run: %s failed with %s (%s)",
+		why := fmt.Sprintf("could not be run: %s failed with %s (%s)",
 			execStageName(s.ExecStage), errnoName(s.SiCode), syscall.Errno(s.SiCode).Error())
+		if hint := execErrnoHint(s.ExecStage, s.SiCode); hint != "" {
+			why += "; " + hint
+		}
+		return why
 	case service.ReasonFailed:
 		return "failed to start" + ended
 	case service.ReasonTerminated:
@@ -8124,6 +8128,9 @@ func cmdServiceStatus5(conn net.Conn, svcName string, long bool) error {
 	if execFailed {
 		fmt.Printf("  Exec-stage:  %d (%s)\n", status.ExecStage, execStageName(status.ExecStage))
 		fmt.Printf("  Exec-errno:  %d (%s)\n", status.SiCode, errnoName(status.SiCode))
+		if hint := execErrnoHint(status.ExecStage, status.SiCode); hint != "" {
+			fmt.Printf("  Exec-hint:   %s\n", hint)
+		}
 	} else {
 		fmt.Printf("  si_code:     %d (%s)\n", status.SiCode, siCodeName(status.SiCode))
 		if status.SiCode == 2 /*CLD_KILLED*/ || status.SiCode == 3 /*CLD_DUMPED*/ {
@@ -8262,6 +8269,17 @@ func execStageName(stage uint16) string {
 		return stages[stage]
 	}
 	return "unknown"
+}
+
+// execErrnoHint is what an errno of a failed start means where its name
+// points the wrong way: clone(2) says "no space left on device" when a
+// limit on namespaces is reached. The daemon's log names the limit; the
+// wire has the errno only.
+func execErrnoHint(stage uint16, n int32) string {
+	if execStageName(stage) == "executing command" && n == int32(syscall.ENOSPC) {
+		return "a limit on namespaces may be reached, see /proc/sys/user/max_*_namespaces (or a file system is full)"
+	}
+	return ""
 }
 
 // errnoName resolves the top handful of errno values slinit's fork

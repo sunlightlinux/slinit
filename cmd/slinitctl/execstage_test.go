@@ -2,6 +2,7 @@ package main
 
 import (
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/sunlightlinux/slinit/pkg/process"
@@ -31,5 +32,19 @@ func TestExecStageNameMatchesProcess(t *testing.T) {
 	// CLI has no stage pkg/process lacks.
 	if got := execStageName(uint16(n)); got != "unknown" {
 		t.Errorf("stage %d is past pkg/process's last stage, but slinitctl names it %q", n, got)
+	}
+}
+
+// ENOSPC from the clone is a namespace limit, not a full disk; no other
+// errno or stage gets the hint.
+func TestExecErrnoHint(t *testing.T) {
+	if h := execErrnoHint(uint16(process.StageDoExec), int32(syscall.ENOSPC)); !strings.Contains(h, "/proc/sys/user/max_") {
+		t.Errorf("ENOSPC: %q", h)
+	}
+	if h := execErrnoHint(uint16(process.StageDoExec), int32(syscall.ENOENT)); h != "" {
+		t.Errorf("ENOENT: %q", h)
+	}
+	if h := execErrnoHint(0, int32(syscall.ENOSPC)); h != "" {
+		t.Errorf("another stage: %q", h)
 	}
 }

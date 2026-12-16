@@ -187,6 +187,10 @@ verified with `git tag -v`.
   display manager's VT still give it to root, and a terminal that belongs
   to somebody else by then is left alone.
 
+- **`slinitctl status` explains "no space left on device" from a start.**
+  The kernel answers so when a limit on namespaces is reached, too; a
+  line now points at `/proc/sys/user/max_*_namespaces`.
+
 ### Added
 
 - **slinit-logind: a device unplugged while a session holds it.** As
