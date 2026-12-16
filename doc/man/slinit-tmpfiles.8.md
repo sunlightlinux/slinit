@@ -60,7 +60,7 @@ failure of the line without making the exit status 1; **+** makes **f**
 truncate (as **F**), **w** append, and **L** replace an existing file or
 symlink (never a directory); **~** Base64-decodes the argument of **f**,
 **F** and **w**; **!** (boot only) is applied, as this tool runs at boot;
-**$** marks the line for **\--purge** (unreleased); **=** is accepted and has no effect; **^** makes the
+**$** marks the line for **\--purge** (since 4.21.0); **=** is accepted and has no effect; **^** makes the
 argument of **f**, **F** and **w** the name of a credential, whose
 content is written: the file of that name in *$CREDENTIALS\_DIRECTORY*,
 which slinit gives a service that loads credentials (since 4.18.0;
@@ -314,7 +314,7 @@ reported and not expanded.
     **\--create**. Not taken: **r** and **R** with an *AGE* (systemd
     258), whose paths are left. **-** does not excuse a failure here.
 
-**\--purge** [**\--boot**] *CONFIG*... (unreleased)
+**\--purge** [**\--boot**] *CONFIG*... (since 4.21.0)
 :   Remove what the lines marked **$** create: the path of each **f**,
     **F**, **d**, **D**, **v**, **q**, **Q**, **p**, **L**, **c**, **b**,
     **C**, **w** or **e** line with a **$**, a directory with everything
