@@ -354,7 +354,9 @@ when it leaves the bus, and its VT, if it is still as the daemon before
 left it, goes back to text mode. The daemon takes its bus name once the
 controllers are back, or after 3 seconds if the bus daemon is slow to
 say who they are; one that could not be asked about, twice, has to call
-*TakeControl* again.
+*TakeControl* again. A session whose control was taken under a daemon
+older than 4.21.0 names no controller: the upgrade to 4.21.0 itself is
+like any restart before it, and only later ones are helped.
 
 The VT is set up again only if nobody answers for it: its mode is the
 one the daemon before set, or the kernel has put it back to automatic
@@ -364,11 +366,13 @@ the release signal itself, keeps it.
 The devices already handed out are not kept: after a restart the
 compositor's descriptors of them still work, but they are neither paused
 on a VT switch nor revoked when their session lets go of them or ends.
-An X server stops using its own when it answers the release signal. A
-Wayland compositor is not told to, and one sent to the background goes
+An X server stops using its own when it answers the release signal, and
+then waits for *ResumeDevice* to come back, which a daemon that holds
+no devices of it never sends: an X session that is switched away from
+after a restart stays blank, as with any earlier version. A Wayland compositor is not told to, and one sent to the background goes
 on reading the keyboards it held, as after a restart of any earlier
 version; those it takes after the restart are paused and revoked as
-usual. Log out and in after restarting the daemon where that matters.
+usual. Logging out and in after a restart of the daemon sets both right.
 
 # SESSION LIFETIME
 

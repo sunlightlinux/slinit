@@ -188,6 +188,83 @@ func TestVTOfAControllerGoneMeanwhile(t *testing.T) {
 	})
 }
 
+// Where another session is on the VT, or the kernel has reset it, less is
+// done, or nothing.
+func TestVTLeftWithOthersAbout(t *testing.T) {
+	me := uint32(os.Getuid())
+	auto := func() *fakeVT { return &fakeVT{mode: vtModeArg{mode: vtAuto}, kd: kdGraphics, kb: kOff} }
+	for _, c := range []struct {
+		name   string
+		vt     *fakeVT
+		other  *SessionRecord
+		reset  bool
+		chowns int
+	}{
+		{"another's controller is recorded", asLeft(), &SessionRecord{ID: "c2", SeatID: "seat0", VTNr: 4, Controller: ":1.two"}, false, 0},
+		{"another without one", asLeft(), &SessionRecord{ID: "c2", SeatID: "seat0", VTNr: 4}, true, 1},
+		{"another's, on another VT", asLeft(), &SessionRecord{ID: "c2", SeatID: "seat0", VTNr: 5, Controller: ":1.two"}, true, 1},
+		{"reset by the kernel, in use since", auto(), nil, false, 1},
+		{"reset by the kernel, another session on it", auto(), &SessionRecord{ID: "c2", SeatID: "seat0", VTNr: 4}, false, 0},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			m := leftBehind(t)
+			if c.other != nil {
+				putSession(t, *c.other)
+			}
+			vt := c.vt.install(t)
+			m.adoptController("c1", ":1.ctl", nameOwner{}, false)
+			if vt.reset() != c.reset || len(vt.chowned) != c.chowns {
+				t.Errorf("VT %+v; want reset %v, given away %d time(s)", *vt, c.reset, c.chowns)
+			}
+			if len(vt.chowned) == 1 && vt.chowned[0] != me {
+				t.Errorf("given to %v, want %d", vt.chowned, me)
+			}
+		})
+	}
+}
+
+// The end of a session whose controller is held puts the VT back once.
+func TestEndOfAHeldSessionRestoresOnce(t *testing.T) {
+	m := leftBehind(t)
+	vt := asLeft().install(t)
+	m.adoptControllers()
+	vt.chowned = nil
+	if err := m.endSession("c1", false); err != nil {
+		t.Fatal(err)
+	}
+	if !vt.reset() || len(vt.chowned) != 1 || vt.chowned[0] != 0 {
+		t.Errorf("VT %+v, want it reset and given to root once", *vt)
+	}
+}
+
+// A greeter and the session started from it share a VT: whoever answers
+// first, the session has it last, as it did when it took control.
+func TestAdoptionKeepsTheOrderOfSessions(t *testing.T) {
+	m := leftBehind(t)
+	putSession(t, SessionRecord{ID: "c2", UserID: 4242, SeatID: "seat0", VTNr: 4, Type: "wayland",
+		Controller: ":1.two", ControllerPIDFDID: 77})
+	vt := asLeft().install(t)
+	me := uint32(os.Getuid())
+	busNameOwner = func(_ *manager, name string, _ time.Duration) (nameOwner, error) {
+		if name == ":1.two" {
+			return nameOwner{4242, 77}, nil
+		}
+		// The greeter answers last: long enough for a wrong one to
+		// have adopted the other.
+		for range 50 {
+			if hasController("c2") {
+				break
+			}
+			time.Sleep(time.Millisecond)
+		}
+		return nameOwner{me, 77}, nil
+	}
+	m.adoptControllers()
+	if n := len(vt.chowned); n != 2 || vt.chowned[0] != me || vt.chowned[1] != 4242 {
+		t.Errorf("the VT was given to %v, want the greeter's %d, then the session's 4242", vt.chowned, me)
+	}
+}
+
 // Whose terminal it was is kept over a restart: by then this daemon has
 // given it to the user for the controller, whoever had it before.
 func TestVTOwnerSurvivesARestart(t *testing.T) {

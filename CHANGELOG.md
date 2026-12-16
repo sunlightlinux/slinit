@@ -236,8 +236,11 @@ verified with `git tag -v`.
   pidfd id, so from Linux 6.9) still has the name on the bus. A VT whose
   mode the controller set itself, as X does, is left as it is, and that
   of a controller that died meanwhile goes back to text mode. The
-  descriptors handed out before are still not paused or revoked after a
-  restart.
+  descriptors handed out before are still not paused, resumed or revoked
+  after a restart: an X session that is switched away from then cannot
+  come back, as before, until a logout and login. Sessions opened under
+  4.20.0 name no controller, so the upgrade to this version is not
+  helped yet, only restarts after it.
 
 - **slinit-logind: `LockedHint` survives a restart of the daemon.** It
   read "no" behind a locked screen until the next lock.

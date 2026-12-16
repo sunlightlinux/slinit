@@ -107,10 +107,14 @@ func (m *manager) rememberController(id, controller string, owner nameOwner) {
 //
 // All are asked about at once, and again after one lost answer: the start
 // waits for this (waitAdopted), and one session must not cost another its
-// controller.
+// controller. They are adopted in the order of their records, though: a
+// greeter and the session started from it can share a VT, and the last to
+// be given it, the session, has to own it.
 func (m *manager) adoptControllers() {
+	recs := loadSessionRecords()
+	adopt := make([]func(), len(recs))
 	var wg sync.WaitGroup
-	for _, rec := range loadSessionRecords() {
+	for i, rec := range recs {
 		if rec.Controller == "" {
 			continue
 		}
@@ -123,10 +127,15 @@ func (m *manager) adoptControllers() {
 				fmt.Fprintf(os.Stderr, "slinit-logind: session %s: cannot tell whether %s is still its controller: %v\n", rec.ID, rec.Controller, err)
 				return
 			}
-			m.adoptController(rec.ID, rec.Controller, owner, err == nil)
+			adopt[i] = func() { m.adoptController(rec.ID, rec.Controller, owner, err == nil) }
 		})
 	}
 	wg.Wait()
+	for _, f := range adopt {
+		if f != nil {
+			f()
+		}
+	}
 }
 
 // adoptWait bounds the start's wait for adoptControllers: no login may

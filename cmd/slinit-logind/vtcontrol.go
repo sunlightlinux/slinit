@@ -155,29 +155,51 @@ func openSessionVT(rec SessionRecord) (heldVT, error) {
 // controller goes.
 func retakeVT(rec SessionRecord) (heldVT, error) {
 	vt, err := openSessionVT(rec)
-	if err != nil || !vtUnanswered(vt.f) {
+	if err != nil {
 		return vt, err
+	}
+	if unanswered, _ := vtUnanswered(vt.f); !unanswered {
+		return vt, nil
 	}
 	return setupVT(vt, rec.VTNr)
 }
 
 // vtUnanswered reports whether the VT is in the mode a daemon that is gone
 // left, or the kernel after it. One whose mode cannot be read is not said
-// to be.
-func vtUnanswered(f *os.File) bool {
+// to be. auto says it was the kernel.
+func vtUnanswered(f *os.File) (unanswered, auto bool) {
 	mode, err := getVTMode(f)
-	return err == nil && (mode.mode == vtAuto ||
-		mode.mode == vtProcess && mode.relsig == int16(vtRelSig))
+	if err != nil {
+		return false, false
+	}
+	auto = mode.mode == vtAuto
+	return auto || mode.mode == vtProcess && mode.relsig == int16(vtRelSig), auto
 }
 
 // restoreLeftVT puts back the VT of a controller that went away while no
 // daemon ran: in graphics mode with its keyboard off, it would be a dead
 // screen to whoever comes to it. uid is who gets it. Nothing is changed
-// if another controls the session or holds the VT by now, or if the VT is
-// in a mode somebody else set.
+// if another controls the session or holds the VT by now, if the VT is in
+// a mode somebody else set, or if the record of another session on it
+// names a controller: that one may be alive and about to be adopted, and
+// when it is not, its own turn puts the VT back.
+//
+// In automatic mode the kernel has reset the VT already, and somebody may
+// be using it since. Only its owner is put right then, and not if another
+// session is on it.
 func restoreLeftVT(rec SessionRecord, uid uint32) {
 	if !vtHandling || rec.Controller == "" || rec.VTNr == 0 || rec.SeatID == "" {
 		return
+	}
+	shared := false
+	for _, r := range loadSessionRecords() {
+		if r.ID == rec.ID || r.VTNr != rec.VTNr || r.SeatID != rec.SeatID {
+			continue
+		}
+		if r.Controller != "" {
+			return
+		}
+		shared = true
 	}
 	devicesMu.Lock()
 	defer devicesMu.Unlock()
@@ -188,11 +210,17 @@ func restoreLeftVT(rec SessionRecord, uid uint32) {
 	if err != nil {
 		return
 	}
-	if !vtUnanswered(vt.f) {
+	unanswered, auto := vtUnanswered(vt.f)
+	if !unanswered || auto && shared {
 		_ = vt.f.Close()
 		return
 	}
 	vt.back = uid
+	if auto {
+		giveVTBack(vt)
+		_ = vt.f.Close()
+		return
+	}
 	restoreVT(vt, rec.VTNr)
 }
 
@@ -242,13 +270,17 @@ func restoreVT(vt heldVT, vtnr uint32) {
 			_ = g.Close()
 		}
 	}
-	// Not if it has passed to somebody else since: it is not ours to
-	// give then.
+	giveVTBack(vt)
+	_ = vt.f.Close()
+}
+
+// giveVTBack gives the VT to its next owner. Not if it has passed to
+// somebody else since: it is not ours to give then.
+func giveVTBack(vt heldVT) {
 	if vtOwnedBy(vt.f, vt.uid) {
 		_ = chownVT(vt.f, vt.back)
 		_ = vt.f.Chmod(0620)
 	}
-	_ = vt.f.Close()
 }
 
 func vtOwnedBy(f *os.File, uid uint32) bool {
