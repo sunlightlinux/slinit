@@ -7,13 +7,22 @@
 # - ~ keeps the first level; an x path stays however old;
 # - the directory itself stays, its mtime put back;
 # - of two d lines for one path only the first counts, as systemd ignores
-#   the duplicate: a shorter Age on the second does not clean.
+#   the duplicate: a shorter Age on the second does not clean;
+# - a link root owns is not followed, by a glob or a literal path, and a C
+#   line without its source cleans nothing (both since 4.21.0).
 
 T=/tmp/361
 rm -rf "$T"
-mkdir -p "$T/conf" "$T/c/olddir" "$T/c/newdir" "$T/c/keep" "$T/k/sub" "$T/dup"
+mkdir -p "$T/conf" "$T/c/olddir" "$T/c/newdir" "$T/c/keep" "$T/k/sub" "$T/dup" \
+    "$T/data" "$T/srv" "$T/copy"
 echo x > "$T/dup/f"
 touch -m -t 202001010000 "$T/dup/f"
+for f in data/f copy/f; do
+    echo x > "$T/$f"
+    touch -m -t 202001010000 "$T/$f"
+done
+ln -s "$T/data" "$T/srv/cur"
+ln -s "$T/data" "$T/moved"
 echo x > "$T/c/old"
 echo x > "$T/c/new"
 echo x > "$T/c/olddir/f"
@@ -34,6 +43,9 @@ x $T/c/keep
 d $T/k 0755 - - ~mM:1d
 d $T/dup 0755 - - mM:36500d
 d $T/dup 0755 - - mM:1d
+e $T/srv/* - - - mM:1d
+d $T/moved 0755 - - mM:1d
+C $T/copy - - - mM:1d $T/nosuch
 CONF
 
 # The dry run first: it lists what would go and removes nothing.
@@ -42,11 +54,22 @@ dryleft=$(cd "$T/c" && find . | sort | tr '\n' ' ')
 
 out=$(slinit-tmpfiles --dirs="$T/conf" --clean 2>&1); rc=$?
 
-_TESTS_RUN=$((_TESTS_RUN + 7))
+_TESTS_RUN=$((_TESTS_RUN + 9))
 if [ -f "$T/dup/f" ]; then
     echo "OK: the second d line for a path was ignored (its shorter Age did not clean)"
 else
     echo "FAIL: the duplicate line's 1d Age cleaned $T/dup"; _TESTS_FAILED=$((_TESTS_FAILED + 1))
+fi
+if [ -f "$T/data/f" ] && echo "$out" | grep -q "$T/srv/cur: a symbolic link" \
+    && echo "$out" | grep -q "$T/moved: a symbolic link"; then
+    echo "OK: root's links were not followed, and named"
+else
+    echo "FAIL: links: $(ls "$T/data") ($out)"; _TESTS_FAILED=$((_TESTS_FAILED + 1))
+fi
+if [ -f "$T/copy/f" ]; then
+    echo "OK: a C line without its source cleaned nothing"
+else
+    echo "FAIL: the C line cleaned $T/copy"; _TESTS_FAILED=$((_TESTS_FAILED + 1))
 fi
 left=$(cd "$T/c" && find . | sort | tr '\n' ' ')
 if [ "$left" = ". ./keep ./keep/f ./new ./newdir " ]; then
