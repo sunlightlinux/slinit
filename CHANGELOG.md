@@ -506,6 +506,12 @@ verified with `git tag -v`.
   bound and unanswered until a reboot. It now waits and accepts again, as
   the control socket does.
 
+- **`start-on-mount` notices a filesystem already mounted when the mount
+  table could not be read at first.** With no descriptor free when the
+  service was loaded, slinit took the path as not mounted and waited for a
+  mount that had already happened. The next read of the table now answers
+  it.
+
 ## [4.20.0] — 2026-12-13
 
 **`slinit-journalctl` shows the whole current boot.** One change on top

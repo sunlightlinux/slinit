@@ -29,8 +29,9 @@ import (
 	"github.com/sunlightlinux/slinit/internal/crashguard"
 )
 
-// mountInfoPath is the mount table this watcher follows.
-const mountInfoPath = "/proc/self/mountinfo"
+// mountInfoPath is the mount table this watcher follows. A variable so a
+// test can have it unreadable for a while.
+var mountInfoPath = "/proc/self/mountinfo"
 
 // pollInterval bounds how long a mount can go unnoticed when the kernel
 // does not deliver POLLPRI, and is also what makes Close responsive.
@@ -92,9 +93,13 @@ type Watcher struct {
 	// regs maps a path to its registrations, keyed by the registering
 	// service: several services may wait for the same path (or for
 	// AnyMount), and each must fire, and be removed, on its own.
-	mu    sync.Mutex
-	regs  map[string]map[string]func()
-	known map[string]bool // mountpoints present at the last read
+	// unchecked holds those registered while the table could not be read,
+	// so that nobody knows whether their path was mounted already: the
+	// next read that succeeds answers that for them.
+	mu        sync.Mutex
+	regs      map[string]map[string]func()
+	unchecked map[string]map[string]bool
+	known     map[string]bool // mountpoints present at the last read
 }
 
 // New opens the mount table. The caller must Run it and Close it.
@@ -110,6 +115,8 @@ func New(logger Logger) (*Watcher, error) {
 		wake:   make(chan struct{}),
 		done:   make(chan struct{}),
 		regs:   make(map[string]map[string]func()),
+
+		unchecked: make(map[string]map[string]bool),
 	}
 	// Seed the known set, so the first poll reports what changed rather
 	// than treating every filesystem already mounted at boot as news.
@@ -147,11 +154,13 @@ func (w *Watcher) Add(path, id string, fn func()) error {
 	// Checked against a fresh read, not the set seeded at New: a path
 	// mounted between startup and this registration is mounted now, and
 	// that is the question being asked.
-	already := false
+	already, unchecked := false, false
 	if path != AnyMount {
-		if current, err := w.readMountpoints(); err == nil {
-			already = current[path]
+		current, err := w.readMountpoints()
+		if err != nil {
+			w.logger.Warn("mountwatch: is %s mounted: %v; looking again", path, err)
 		}
+		already, unchecked = current[path], err != nil
 	}
 
 	w.mu.Lock()
@@ -159,6 +168,13 @@ func (w *Watcher) Add(path, id string, fn func()) error {
 		w.regs[path] = make(map[string]func())
 	}
 	w.regs[path][id] = fn
+	delete(w.unchecked[path], id)
+	if unchecked {
+		if w.unchecked[path] == nil {
+			w.unchecked[path] = make(map[string]bool)
+		}
+		w.unchecked[path][id] = true
+	}
 	w.mu.Unlock()
 
 	w.wakeOnce.Do(func() { close(w.wake) })
@@ -175,6 +191,7 @@ func (w *Watcher) Add(path, id string, fn func()) error {
 func (w *Watcher) Remove(path, id string) {
 	w.mu.Lock()
 	delete(w.regs[path], id)
+	delete(w.unchecked[path], id)
 	if len(w.regs[path]) == 0 {
 		delete(w.regs, path)
 	}
@@ -281,6 +298,17 @@ func (w *Watcher) dispatch() {
 			appeared = append(appeared, mp)
 		}
 	}
+	// Registered without a look at the table: mounted since before then
+	// counts as Add's "already mounted" does. One that has just appeared
+	// fires below, with the others of its path.
+	for path, ids := range w.unchecked {
+		if current[path] && w.known[path] {
+			for id := range ids {
+				fire = append(fire, w.regs[path][id])
+			}
+		}
+	}
+	clear(w.unchecked)
 	w.known = current
 	if len(appeared) > 0 {
 		for _, mp := range appeared {
