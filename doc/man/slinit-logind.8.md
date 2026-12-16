@@ -208,7 +208,8 @@ device's *ID_SEAT*. Without that index (no udev, or no rule tagging
 *seat0* graphical.
 
 A GPU udev probes after the daemon starts makes the seat graphical then:
-a seat that is not yet is probed again every second for the first
+a seat that is not yet is probed again when a uevent announces a card
+(since 4.21.0), every second for the first
 minute and every ten seconds after, and when it becomes graphical
 *CanGraphical* changes with *PropertiesChanged* and the seat file is
 rewritten, which is what SDDM and GDM wait for. Once true it stays true.
@@ -316,9 +317,19 @@ of the descriptor the controller keeps reads nothing more. That holds
 for *ReleaseDevice*, *ReleaseControl*, a controller that leaves the bus
 or is displaced by a forced *TakeControl*, and the end of the session.
 On *ReleaseDevice*, and for each device a displaced controller held,
-the controller is sent *PauseDevice* with the type *gone*. A device
-unplugged while a session holds it is not noticed: no *gone* is sent
-for it.
+the controller is sent *PauseDevice* with the type *gone*.
+
+A device unplugged while a session holds it leaves the session at once,
+and its controller is sent *gone* for it (since 4.21.0; before, it went
+unnoticed, and the same device plugged back in, which gets the same
+minor, was refused *DeviceIsTaken* unless the compositor had released it
+first). The daemon follows the kernel's uevents for this
+(*NETLINK_KOBJECT_UEVENT*, its own group and udevd's). An event only
+says when to look: a device is gone when */sys/dev/char* says so, and
+when events were lost every held device is looked at. Where there is no
+netlink, as in some containers, or where the daemon's service forbids
+*AF_NETLINK*, it goes on without: an absent device is then noticed when
+the session takes it again or is resumed.
 
 Revoking a hidraw node takes a kernel that has *HIDIOCREVOKE*, which
 is much younger than the input one (*EVIOCREVOKE*). On a kernel

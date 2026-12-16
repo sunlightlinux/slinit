@@ -22,7 +22,8 @@ import (
 // before udev has probed the GPU. Display managers wait for it — SDDM
 // does not start a seat until its CanGraphical is true, and GDM watches
 // the seat file — so a seat that is not graphical yet is re-probed
-// (watchSeatGraphical) until it is, and then announced: the property
+// (watchSeatGraphical) until it is, at once when a uevent names a card
+// (hotplug.go) and every so often besides, and then announced: the property
 // changes with PropertiesChanged and the seat file is rewritten. Once
 // true it stays true; systemd drops it when the last master device is
 // removed, which unplugging the only GPU of a running seat does not do
@@ -95,6 +96,10 @@ var (
 	graphicalProbeFastFor = time.Minute
 )
 
+// masterDeviceSeen wakes it when a device that may make a seat graphical
+// has appeared.
+var masterDeviceSeen wakeup
+
 // watchSeatGraphical re-probes a seat that is not graphical until it
 // is, then announces it. It returns at once for a seat already
 // graphical, and when stop closes.
@@ -104,6 +109,12 @@ func (m *manager) watchSeatGraphical(id string, stop <-chan struct{}) {
 	}
 	start := time.Now()
 	for {
+		// Before the probe, so that a card seen right after it is not
+		// missed.
+		seen := masterDeviceSeen.next()
+		if seatCanGraphical(id) {
+			break
+		}
 		every := graphicalProbeFast
 		if time.Since(start) > graphicalProbeFastFor {
 			every = graphicalProbeSlow
@@ -111,10 +122,8 @@ func (m *manager) watchSeatGraphical(id string, stop <-chan struct{}) {
 		select {
 		case <-stop:
 			return
+		case <-seen:
 		case <-time.After(every):
-		}
-		if seatCanGraphical(id) {
-			break
 		}
 	}
 	m.dbgf("seat %s: a master device appeared, CanGraphical is now true", id)

@@ -235,10 +235,12 @@ func (w *buttonWatcher) inHoldoff() bool {
 }
 
 // run is the event loop. Devices are re-scanned periodically rather than
-// followed with a udev netlink subscription: a USB keyboard with a power
-// key, or a dock appearing, is rare enough that noticing within a few
-// seconds is indistinguishable from instantly, and a netlink monitor is
-// a lot of machinery to maintain for that.
+// on a uevent: a USB keyboard with a power key, or a dock appearing, is
+// rare enough that noticing within a few seconds is indistinguishable
+// from instantly, and the rescan has to be there anyway for a system
+// without netlink. The listener in hotplug.go is for the devices a session
+// holds, where a late answer is a wrong one; an unplugged button wakes
+// this loop by itself (POLLHUP).
 func (w *buttonWatcher) run() {
 	const rescanEvery = 10 * time.Second
 	var (

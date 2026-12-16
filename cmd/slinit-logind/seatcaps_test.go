@@ -190,3 +190,35 @@ func TestWatchSeatGraphical(t *testing.T) {
 		t.Fatal("the watcher did not stop")
 	}
 }
+
+// A card's uevent has the seat probed at once, not at the next poll, and
+// one that arrives during a probe is not missed.
+func TestUeventWakesTheGraphicalWatch(t *testing.T) {
+	fakeSeatCaps(t, true, false)
+	stateRoot, compatRoot = withTempRoots(t)
+	origFast := graphicalProbeFast
+	graphicalProbeFast = time.Hour
+	t.Cleanup(func() { graphicalProbeFast = origFast })
+	if err := writeJSONAtomic(filepath.Join(stateRoot, "seats", "seat0.json"), Seat{ID: "seat0"}); err != nil {
+		t.Fatal(err)
+	}
+	m := &manager{inhibitors: newInhibitRegistry()}
+	send := ueventPipe(t, m)
+	probes := 0
+	seatHasMasterDevice = func(string) bool {
+		probes++
+		if probes == 2 { // the loop's first look: the card comes during it
+			seen := masterDeviceSeen.next()
+			send(kernelMsg("add", "drm", "MAJOR=226", "MINOR=0"))
+			<-seen
+		}
+		return probes > 2
+	}
+	done := make(chan struct{})
+	go func() { m.watchSeatGraphical("seat0", nil); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(20 * time.Second):
+		t.Fatal("the watcher slept through the card's uevent")
+	}
+}

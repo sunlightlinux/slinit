@@ -66,6 +66,23 @@ verified with `git tag -v`.
   either key back to its default; an empty size was reported and
   ignored, and so was an empty count.
 
+### Added
+
+- **slinit-logind: a device unplugged while a session holds it.** As
+  systemd-logind, the session lets go of it and its controller is sent
+  `PauseDevice` with the type `gone`. It went unnoticed before: the
+  daemon kept the dead descriptor, the same keyboard plugged back in was
+  refused `DeviceIsTaken` to a compositor that had not released the old
+  one first, and on a VT switch back a paused input device was reopened
+  by its name, whatever device had that name by then. The daemon listens
+  to the kernel's uevents and checks what they hint at in sysfs; without
+  netlink (a container) it goes on as before, and an absent device is
+  noticed when it is next taken or resumed.
+
+- **slinit-logind: a seat becomes graphical as soon as udev has
+  announced its card,** instead of at the next one-second probe (ten
+  seconds later than a minute after start-up). The probes stay.
+
 ### Fixed
 
 - **`slinitctl` says what a refusal means.** A reply a command did not

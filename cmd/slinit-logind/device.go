@@ -44,6 +44,8 @@ type sessionDevices struct {
 	controlled bool
 	controller string // bus name of the caller that took control
 	files      map[devKey]*os.File
+	// ids says which device each of files is (deviceIdentity).
+	ids map[devKey]uint64
 	// paused marks the devices whose access is suspended because the
 	// session is not in front: DRM master dropped, input revoked.
 	paused map[devKey]bool
@@ -172,6 +174,7 @@ func closeSessionDevicesLocked(id string) {
 	for key, f := range sd.files {
 		dropAndClose(f)
 		delete(sd.files, key)
+		delete(sd.ids, key)
 		delete(sd.paused, key)
 	}
 	if sd.vt != nil {
@@ -329,11 +332,17 @@ func pauseDevicesLocked(id string, sd *sessionDevices) []devNote {
 // out of and returns the ResumeDevice signals owed. A revoked input or
 // hidraw node cannot be revived, so it is reopened and the new
 // descriptor handed over. A device that cannot be resumed — another holder still has DRM
-// master — stays paused for the next switch to retry.
+// master — stays paused for the next switch to retry. One that was
+// unplugged meanwhile leaves the session instead: its node may be another
+// device's by now.
 func resumeDevicesLocked(id string, sd *sessionDevices) []devNote {
 	var notes []devNote
 	for key, f := range sd.files {
 		if !sd.paused[key] {
+			continue
+		}
+		if sd.deviceGone(key) {
+			dropDeviceLocked(id, sd, key)
 			continue
 		}
 		switch {
@@ -344,6 +353,11 @@ func resumeDevicesLocked(id string, sd *sessionDevices) []devNote {
 		case isEvdevNode(f.Name()) || isHidrawNode(f.Name()):
 			g, err := openDevice(f.Name())
 			if err != nil {
+				continue
+			}
+			if sd.deviceGone(key) { // replaced while it was opened
+				_ = g.Close()
+				dropDeviceLocked(id, sd, key)
 				continue
 			}
 			_ = f.Close()
@@ -433,6 +447,8 @@ var (
 	// devicesMu.
 	devNotes        []devNote
 	devNotesSending bool
+	// devNotesSent is closed when that goroutine is done.
+	devNotesSent chan struct{}
 	// spawnDevNotes runs the sender; a variable so the tests can send
 	// before they look.
 	spawnDevNotes = func(f func()) { go f() }
@@ -466,6 +482,19 @@ func queueDevNotesLocked(notes []devNote) {
 	}
 }
 
+// forgetDevNotesLocked drops what waits for one device of a controller.
+func forgetDevNotesLocked(id, controller string, key devKey) {
+	devNotes = slices.DeleteFunc(devNotes, func(n devNote) bool {
+		if n.session != id || n.controller != controller || n.key != key {
+			return false
+		}
+		if n.fd != nil {
+			_ = n.fd.Close()
+		}
+		return true
+	})
+}
+
 // sendDevNoteFunc delivers one note; a variable so the tests can watch.
 var sendDevNoteFunc = (*manager).sendDevNote
 
@@ -473,10 +502,30 @@ var sendDevNoteFunc = (*manager).sendDevNote
 func (m *manager) sendDevNotes() {
 	devicesMu.Lock()
 	start := len(devNotes) > 0 && !devNotesSending
-	devNotesSending = devNotesSending || start
+	if start {
+		devNotesSending, devNotesSent = true, make(chan struct{})
+	}
 	devicesMu.Unlock()
 	if start {
 		spawnDevNotes(m.drainDevNotes)
+	}
+}
+
+// flushDevNotes has the queued notes sent and waits until they are. Only
+// for a D-Bus method whose reply must not overtake them: a compositor
+// releasing a device and taking it again would take a late "gone" for the
+// second hold. The reply goes the same way, so it waits for the same bus.
+func (m *manager) flushDevNotes() {
+	m.sendDevNotes()
+	for {
+		devicesMu.Lock()
+		sent := devNotesSent
+		busy := devNotesSending
+		devicesMu.Unlock()
+		if !busy {
+			return
+		}
+		<-sent
 	}
 }
 
@@ -485,6 +534,7 @@ func (m *manager) drainDevNotes() {
 		devicesMu.Lock()
 		if len(devNotes) == 0 {
 			devNotesSending = false
+			close(devNotesSent)
 			devicesMu.Unlock()
 			return
 		}
@@ -566,6 +616,8 @@ func dropAndClose(f *os.File) {
 // had no controller, and nothing closed it: the daemon's copy of a card
 // keeps DRM master, and no compositor started later could draw.
 func takeDevice(id, controller string, major, minor uint32) (dbus.UnixFD, bool, *dbus.Error) {
+	key := devKey{major, minor}
+	ident, _ := deviceIdentity(key)
 	path, err := devPathForMajorMinor(major, minor)
 	if err != nil {
 		// systemd's session_device_verify answers ENODEV.
@@ -580,7 +632,13 @@ func takeDevice(id, controller string, major, minor uint32) (dbus.UnixFD, bool, 
 	if sd == nil || !sd.controlled || sd.controller != controller {
 		return 0, false, errNotController()
 	}
-	key := devKey{major, minor}
+	if sd.deviceGone(key) {
+		// The one held was unplugged and this is its successor. The
+		// controller is not told "gone": it would take that for the
+		// device it is being handed.
+		dropDeviceLocked(id, sd, key)
+		forgetDevNotesLocked(id, controller, key)
+	}
 	if _, ok := sd.files[key]; ok {
 		// A device the session already holds is refused, as systemd
 		// refuses it: ReleaseDevice is not counted, so a second copy
@@ -593,6 +651,10 @@ func takeDevice(id, controller string, major, minor uint32) (dbus.UnixFD, bool, 
 	f, err := openDevice(path)
 	if err != nil {
 		return 0, false, errnoError(err, path)
+	}
+	if now, _ := deviceIdentity(key); now != ident {
+		_ = f.Close() // unplugged, and perhaps replaced, meanwhile
+		return 0, false, errnoError(unix.ENODEV, path)
 	}
 
 	inactive := !vtIsFront(sd.vtnr)
@@ -621,7 +683,23 @@ func takeDevice(id, controller string, major, minor uint32) (dbus.UnixFD, bool, 
 		sd.paused[key] = true
 	}
 	sd.files[key] = f
+	if ident != 0 {
+		if sd.ids == nil {
+			sd.ids = map[devKey]uint64{}
+		}
+		sd.ids[key] = ident
+	}
+	// A "gone" still waiting is about an earlier hold of the device.
+	forgetDevNotesLocked(id, controller, key)
 	return fd, inactive, nil
+}
+
+// devicePaused reports whether the session holds the device paused.
+func devicePaused(id string, key devKey) bool {
+	devicesMu.Lock()
+	defer devicesMu.Unlock()
+	sd := devices[id]
+	return sd != nil && sd.paused[key]
 }
 
 // releaseDevice closes our copy of one device, dropping DRM master with
@@ -649,6 +727,7 @@ func dropDeviceLocked(id string, sd *sessionDevices, key devKey) {
 	}
 	dropAndClose(f)
 	delete(sd.files, key)
+	delete(sd.ids, key)
 	delete(sd.paused, key)
 	queueDevNotesLocked([]devNote{{session: id, controller: sd.controller, member: "PauseDevice", key: key, how: "gone"}})
 }

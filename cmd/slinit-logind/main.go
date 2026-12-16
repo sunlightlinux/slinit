@@ -1307,6 +1307,7 @@ func main() {
 	// after ensureSeat so the first refresh has a seat to update.
 	go m.watchActiveVT()
 	go m.watchControllers()
+	go m.watchUevents()
 	// The service managers of lingering users come up at boot, as
 	// systemd-logind starts them (usermanager.go).
 	m.startLingeringUserManagers()

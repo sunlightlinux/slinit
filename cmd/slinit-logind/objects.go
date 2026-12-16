@@ -888,6 +888,10 @@ func (s *sessionObject) TakeDevice(sender dbus.Sender, major, minor uint32) (dbu
 		return -1, false, errAccessDenied("Device belongs to %s, not to the session's seat %s", seat, rec.SeatID)
 	}
 	fd, inactive, derr := takeDevice(s.id, string(sender), major, minor)
+	s.m.flushDevNotes() // a "gone" for an earlier hold of it, before the reply
+	if derr == nil && devicePaused(s.id, devKey{major, minor}) {
+		inactive = true // a VT switch came in between, its signal went first
+	}
 	s.m.dbgf("session %s: TakeDevice %d:%d from %s: %v", s.id, major, minor, sender, errText(derr))
 	return fd, inactive, derr
 }
@@ -896,7 +900,7 @@ func (s *sessionObject) ReleaseDevice(sender dbus.Sender, major, minor uint32) *
 	if err := releaseDevice(s.id, string(sender), major, minor); err != nil {
 		return err
 	}
-	s.m.sendDevNotes()
+	s.m.flushDevNotes()
 	s.m.dbgf("session %s: ReleaseDevice %d:%d from %s", s.id, major, minor, sender)
 	return nil
 }
