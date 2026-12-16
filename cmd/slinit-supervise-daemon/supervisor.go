@@ -490,7 +490,8 @@ func waitExit(pid int, timeout time.Duration) bool {
 //
 // A pre-existing symlink now fails with ELOOP rather than being
 // followed; a stale regular pid-file is still replaced, which is what
-// O_TRUNC is for.
+// O_TRUNC is for. A FIFO nobody reads fails with ENXIO (O_NONBLOCK);
+// the open used to wait for a reader.
 func writePIDFile(path string, pid int) error {
 	return writeFileNoFollow(path, strconv.Itoa(pid)+"\n")
 }
@@ -499,7 +500,7 @@ func writePIDFile(path string, pid int) error {
 // writePIDFile explains.
 func writeFileNoFollow(path, content string) error {
 	f, err := os.OpenFile(path,
-		os.O_WRONLY|os.O_CREATE|os.O_TRUNC|syscall.O_NOFOLLOW, 0644)
+		os.O_WRONLY|os.O_CREATE|os.O_TRUNC|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0644)
 	if err != nil {
 		return err
 	}

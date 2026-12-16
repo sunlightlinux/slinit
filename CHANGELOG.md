@@ -272,7 +272,9 @@ verified with `git tag -v`.
 
 - **`slinit-start-stop-daemon --stop` does not block on a FIFO** at the
   `--pidfile` path, which the owner of the directory, often the daemon's
-  user, can leave there. Anything but a regular file is refused.
+  user, can leave there, before the stop or on its way out. Anything but
+  a regular file is refused. `--make-pidfile`, and `slinit-supervise-daemon`
+  writing its own, do not block on one either.
 
 ## [4.20.0] — 2026-12-13
 

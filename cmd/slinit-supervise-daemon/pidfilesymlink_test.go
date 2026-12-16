@@ -3,7 +3,9 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
+	"time"
 )
 
 // A pid-file write must not follow a symlink.
@@ -65,5 +67,27 @@ func TestWritePIDFileStillWritesAndReplaces(t *testing.T) {
 	}
 	if string(b) != "2222\n" {
 		t.Errorf("pid-file holds %q; want the replacement, with no leftover of the old pid", string(b))
+	}
+}
+
+// A FIFO planted at the path fails the write; it used to block it.
+func TestWritePIDFileDoesNotBlockOnAFIFO(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "svc.pid")
+	if err := syscall.Mkfifo(path, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- writePIDFile(path, 4242) }()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Error("a FIFO was taken for a pidfile")
+		}
+	case <-time.After(5 * time.Second):
+		if f, err := os.OpenFile(path, os.O_RDWR, 0); err == nil {
+			defer f.Close()
+		}
+		<-done
+		t.Fatal("blocked on a FIFO")
 	}
 }

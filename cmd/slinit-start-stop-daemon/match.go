@@ -264,10 +264,7 @@ func isInterpreter(path string) bool {
 // (dpkg 1.19.3) on the open file. pidfileOnly says nothing else will
 // cross-check the process the file names.
 func readTrustedPIDFile(path string, pidfileOnly bool) (int, error) {
-	// O_NONBLOCK and the type check: the daemon may own the directory,
-	// and a FIFO it left at the path blocked --stop, and the shutdown
-	// waiting for it, until something opened the other end.
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	f, err := openPIDFile(path)
 	if err != nil {
 		return 0, err
 	}
@@ -275,9 +272,6 @@ func readTrustedPIDFile(path string, pidfileOnly bool) (int, error) {
 	var st syscall.Stat_t
 	if err := syscall.Fstat(int(f.Fd()), &st); err != nil {
 		return 0, err
-	}
-	if st.Mode&syscall.S_IFMT != syscall.S_IFREG {
-		return 0, fmt.Errorf("pidfile %s is not a regular file", path)
 	}
 	if why := process.PIDFileInsecure(&st, os.Getuid(), os.Getgid(), pidfileOnly); why != "" {
 		return 0, fmt.Errorf("%s pidfile %s is insecure", why, path)
@@ -289,11 +283,34 @@ func readTrustedPIDFile(path string, pidfileOnly bool) (int, error) {
 	return parsePID(data), nil
 }
 
+// openPIDFile opens a pidfile that must be a regular file. The daemon may
+// own the directory, and a FIFO it left at the path blocked --stop, and
+// the shutdown waiting for it, until something opened the other end.
+func openPIDFile(path string) (*os.File, error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() {
+		f.Close()
+		if err != nil {
+			return nil, err
+		}
+		return nil, fmt.Errorf("pidfile %s is not a regular file", path)
+	}
+	return f, nil
+}
+
 // readPIDFile parses the first integer from a pidfile. Returns 0 with
 // nil error when the file exists but is empty or malformed — caller
 // treats that as "not running" (dinit/OpenRC behaviour).
 func readPIDFile(path string) (int, error) {
-	data, err := os.ReadFile(path)
+	f, err := openPIDFile(path)
+	if err != nil {
+		return 0, err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(f)
 	if err != nil {
 		return 0, err
 	}
@@ -326,13 +343,14 @@ func parsePID(data []byte) int {
 //
 // A pre-existing symlink now fails with ELOOP rather than being
 // followed; a stale regular pid-file is still replaced, which is what
-// O_TRUNC is for.
+// O_TRUNC is for. A FIFO nobody reads fails with ENXIO (O_NONBLOCK);
+// the open used to wait for a reader.
 func writePIDFile(path string, pid int) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
 		return err
 	}
 	f, err := os.OpenFile(path,
-		os.O_WRONLY|os.O_CREATE|os.O_TRUNC|syscall.O_NOFOLLOW, 0644)
+		os.O_WRONLY|os.O_CREATE|os.O_TRUNC|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0644)
 	if err != nil {
 		return err
 	}

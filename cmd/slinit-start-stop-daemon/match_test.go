@@ -403,3 +403,46 @@ func TestPidFileFIFODoesNotBlock(t *testing.T) {
 		t.Fatal("blocked on a FIFO")
 	}
 }
+
+// The pidfile is read again once the daemon is gone, which may have put a
+// FIFO there on its way out.
+func TestStopPidFileTurnedFIFO(t *testing.T) {
+	dir := t.TempDir()
+	path, ready := filepath.Join(dir, "svc.pid"), filepath.Join(dir, "ready")
+	cmd := exec.Command("/bin/sh", "-c",
+		`trap 'rm "$0"; mkfifo "$0"; exit 0' TERM; : > "$1"; while :; do sleep 0.1; done`, path, ready)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	go cmd.Wait() // reaped, so that --stop sees it go
+	defer cmd.Process.Kill()
+	for i := 0; ; i++ {
+		if _, err := os.Stat(ready); err == nil {
+			break
+		}
+		if i == 500 {
+			t.Fatal("the daemon did not get ready")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err := writePIDFile(path, cmd.Process.Pid); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan int, 1)
+	go func() { done <- cmdStop(Options{PidFile: path, Signal: syscall.SIGTERM, Quiet: true}) }()
+	select {
+	case code := <-done:
+		if code != exitOK {
+			t.Errorf("exit %d, want %d", code, exitOK)
+		}
+	case <-time.After(8 * time.Second):
+		if f, err := os.OpenFile(path, os.O_RDWR, 0); err == nil {
+			f.Close()
+		}
+		<-done
+		t.Fatal("--stop blocked on the FIFO")
+	}
+	if fi, err := os.Lstat(path); err != nil || fi.Mode()&os.ModeNamedPipe == 0 {
+		t.Errorf("the daemon left no FIFO, the test proves nothing: %v, %v", fi, err)
+	}
+}
