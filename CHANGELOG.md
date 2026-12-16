@@ -207,6 +207,14 @@ verified with `git tag -v`.
   a user who is not its own, since a mount the host made cannot be
   changed from inside. The log names the path or the limit.
 
+- **`REMOTE_ADDR`, `REMOTE_PORT` and `SO_COOKIE` set for a
+  `socket-accept` service no longer reach its instances.** They describe
+  the connection now, or are unset where it has none to give, whatever
+  the service's own `environment`, `env-file` or a unit's `Environment=`
+  says. systemd lets `Environment=` win; slinit does not, so that a
+  program can rely on them. A service that used one of these names for
+  something else needs another name.
+
 ### Added
 
 - **slinit-logind: a device unplugged while a session holds it.** As
@@ -258,8 +266,7 @@ verified with `git tag -v`.
   modes. An IPv4 client of an IPv6 listener is written as IPv4. A Unix
   peer has only `REMOTE_ADDR`, and only when it bound its socket to a
   path or an abstract name; it picks that name itself, so it is written
-  with C escapes. The three names are no longer passed on from the
-  service's own environment: they always describe the connection.
+  with C escapes.
 
 - **slinit-logind: a compositor stays in control when the daemon is
   restarted.** Control was lost with the daemon that had given it, and
