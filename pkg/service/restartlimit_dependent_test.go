@@ -94,7 +94,15 @@ func TestPinnedHealthCheckKeepsNoRestartAnswer(t *testing.T) {
 	if got := waitState(t, app, StateStarted, 3*time.Second); got != StateStarted {
 		t.Fatalf("setup: app %v", got)
 	}
-	defer set.StopService(app)
+	// The pin holds off a stop, so it has to go first: the process used
+	// to outlive the test binary.
+	defer func() {
+		set.UnpinService(app)
+		set.StopService(app)
+		if got := waitState(t, app, StateStopped, 5*time.Second); got != StateStopped {
+			t.Errorf("teardown: app %v", got)
+		}
+	}()
 	set.PinStartService(app)
 	app.fireHealthCheckStop(app.PID())
 	set.queueMu.Lock()
