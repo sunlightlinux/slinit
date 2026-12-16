@@ -122,6 +122,10 @@ func (m *SharedLogMux) InputPipe() *os.File {
 	return m.loggerR
 }
 
+// newPipe makes a pipe. A variable so a test can have it fail as it does
+// when descriptors run out.
+var newPipe = os.Pipe
+
 // AddProducer registers a new producer service. It creates a pipe for the
 // producer's stdout and starts a goroutine that reads lines and forwards
 // them (prefixed) to the logger pipe.
@@ -132,6 +136,14 @@ func (m *SharedLogMux) AddProducer(name string) (*os.File, error) {
 
 	if m.closed {
 		return nil, fmt.Errorf("shared-logger: mux is closed")
+	}
+
+	// The new pipe first: failing (EMFILE) after the old reader was
+	// retired left its entry with stopCh closed, and whatever closed it
+	// again (the next start, RemoveProducer, Close) panicked in PID 1.
+	r, w, err := newPipe()
+	if err != nil {
+		return nil, fmt.Errorf("shared-logger: failed to create producer pipe for '%s': %w", name, err)
 	}
 
 	// If the producer already exists (a restart), retire the old reader
@@ -148,11 +160,6 @@ func (m *SharedLogMux) AddProducer(name string) (*os.File, error) {
 		old.pipeR.Close() // unblock the reader's Read
 		prev = old.doneCh
 		// Don't close old.pipeW — it may still be in use by the old process
-	}
-
-	r, w, err := os.Pipe()
-	if err != nil {
-		return nil, fmt.Errorf("shared-logger: failed to create producer pipe for '%s': %w", name, err)
 	}
 
 	p := &sharedLogProducer{
@@ -264,6 +271,9 @@ func (m *SharedLogMux) Close() {
 // line rather than blocking the producer.
 func (m *SharedLogMux) readProducer(p *sharedLogProducer) {
 	defer close(p.doneCh)
+	// The producer stopped: its entry stays until it starts again or is
+	// unloaded, and kept this end of the pipe open until then.
+	defer p.pipeR.Close()
 
 	// Pre-build the prefix bytes once: "[name] "
 	prefix := []byte("[" + p.name + "] ")

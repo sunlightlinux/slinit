@@ -517,6 +517,12 @@ verified with `git tag -v`.
   remembered as a file with no users, and every service loaded later had
   no login shell until a reboot.
 
+- **Running out of descriptors no longer ends PID 1 at the restart of a
+  service with a `shared-logger`.** With none left for the new pipe the
+  old one was already half retired, and the next restart, stop or close of
+  the logger panicked. The service now starts as before once a descriptor
+  is free.
+
 ## [4.20.0] — 2026-12-13
 
 **`slinit-journalctl` shows the whole current boot.** One change on top
