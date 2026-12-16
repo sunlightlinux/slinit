@@ -124,6 +124,39 @@ func removeTree(e entry) error {
 	return nil
 }
 
+// purgePath is a line's $ in --purge's pass: the path goes as an R
+// path does in --remove's, with the same things left in place.
+//
+// Refused: a path in which a specifier expanded to nothing, since
+// /var/lib/%W without a VARIANT_ID is all of /var/lib; one with a ..
+// component, which through a symlink is not where it seems to be; and
+// the root directory.
+func purgePath(e entry) error {
+	if e.emptySpec {
+		return fmt.Errorf("not purging: a specifier in the path expands to nothing")
+	}
+	for _, c := range strings.Split(e.path, "/") {
+		if c == ".." {
+			return fmt.Errorf("not purging: the path has a \"..\" component")
+		}
+	}
+	if filepath.Clean(e.path) == "/" {
+		return fmt.Errorf("not purging the root directory")
+	}
+	if e.kind == "C" {
+		// systemd skips a C line whose source is missing, in every pass:
+		// what is at the path did not come from this line.
+		src := copySource(e)
+		switch _, err := os.Lstat(src); {
+		case errors.Is(err, os.ErrNotExist):
+			return errSkipped{fmt.Sprintf("source %s does not exist", src)}
+		case err != nil:
+			return err
+		}
+	}
+	return removeTree(e)
+}
+
 func newCleanup(keep func(string) bool) *cleanup {
 	if keep == nil {
 		keep = func(string) bool { return false }
@@ -327,7 +360,7 @@ func (c *cleanup) socketAlive(path string) bool {
 	if c.sockets == nil {
 		return true
 	}
-	return c.sockets[path]
+	return c.sockets[linePath(path)] // bound as /run/x, walked as /var/run/x
 }
 
 // readUnixSockets is the set of paths in a /proc/net/unix listing: the
@@ -359,7 +392,7 @@ func readUnixSockets(file string) map[string]bool {
 		}
 		rest = strings.TrimLeft(rest, " ")
 		if strings.HasPrefix(rest, "/") {
-			m[filepath.Clean(rest)] = true
+			m[linePath(rest)] = true
 		}
 	}
 	if sc.Err() != nil {

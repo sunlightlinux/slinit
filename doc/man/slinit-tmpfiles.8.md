@@ -36,7 +36,9 @@ Each line is one directive:
 
     TYPE  PATH  MODE  UID  GID  AGE  ARG
 
-Fields may be double-quoted to contain spaces. Missing fields, or
+Fields may be double-quoted to contain spaces. *PATH* must
+be absolute (since 4.21.0; before, a relative one was taken from the
+working directory). Missing fields, or
 **-**, take the defaults on a path the line creates: mode **0755** for
 **d** and **D**, **0644** otherwise, owner **root** (UID 0) and group GID
 0. On a path that is already there a missing or **-** mode, owner or
@@ -250,9 +252,9 @@ reported and not expanded.
 
 **\--dry-run**
 :   Print each entry as **would** *TYPE* *PATH* without executing
-    anything. With **\--remove** and **\--clean** (since 4.6.0) the
-    **D**, **R** and cleaned lines walk their directories as the real
-    run would and print **would remove** *PATH* (or **would remove
+    anything. With **\--remove** and **\--clean** (since 4.6.0) and
+    **\--purge** the **D**, **R**, cleaned and purged lines walk their
+    directories as the real run would and print **would remove** *PATH* (or **would remove
     directory** *PATH*) for each entry that would go; nothing is
     removed, locked or re-timed. As systemd's dry run, it is an upper
     bound: a directory the real run keeps because something stays in it,
@@ -317,12 +319,32 @@ reported and not expanded.
 **\--purge** [**\--boot**] *CONFIG*... (since 4.21.0)
 :   Remove what the lines marked **$** create: the path of each **f**,
     **F**, **d**, **D**, **v**, **q**, **Q**, **p**, **L**, **c**, **b**,
-    **C**, **w** or **e** line with a **$**, a directory with everything
-    in it (mount points inside are not entered). A **$** on any other
-    type is ignored. Other lines' paths below it go too. At least one
-    *CONFIG* must be named: with none the default directories would
-    purge every installed package's files, so it is refused (exit 2).
-    Runs last, after **\--remove**, **\--clean** and **\--create**.
+    **C**, **w** or **e** line with a **$**, a directory with what is in
+    it. A **$** on any other type is ignored. At least one *CONFIG* must
+    be named: with none the default directories would purge every
+    installed package's files, so it is refused (exit 2). **!** lines
+    need **\--boot**.
+
+    Below a purged directory the same stays as with **\--remove**: a
+    path another line of the given files names, literally or by a glob
+    (**x** and **X** included), with what is below it, unless that line
+    has a **$** of its own; a mount point; a file with the sticky bit; a
+    socket a process has bound; a device node; what another process
+    holds a BSD lock on; anything more than 256 levels down. A directory
+    in which something stayed stays too, and that is no error. The path
+    of a **$** line itself goes whatever it is, a device node or a
+    sticky file included.
+
+    Not purged: a line that conflicts with an earlier one for the same
+    path, as systemd ignores it; a **C** line whose source does not
+    exist. Refused, and counted as a failure: a path in which a specifier
+    expands to nothing (*/var/lib/%W* without a *VARIANT_ID* would be all
+    of */var/lib*), one with a *..* component, and */*. **-** does not
+    excuse a failure here.
+
+    Runs first, before **\--remove**, **\--clean** and **\--create**:
+    with **\--create** what was purged is made anew. **\--dry-run**
+    prints each path that would go.
 
 **-h**, **\--help**
 :   Print a usage summary and exit.

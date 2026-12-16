@@ -59,6 +59,21 @@ func expandSpecifiers(s string) (string, error) {
 	return b.String(), nil
 }
 
+// emptySpecifier reports a specifier in s that expands to nothing, such
+// as %W where os-release has no VARIANT_ID.
+func emptySpecifier(s string) bool {
+	for i := 0; i+1 < len(s); i++ {
+		if s[i] != '%' {
+			continue
+		}
+		i++
+		if v, err := specifier(s[i]); err == nil && v == "" {
+			return true
+		}
+	}
+	return false
+}
+
 func specifier(c byte) (string, error) {
 	switch c {
 	case '%':
@@ -232,10 +247,7 @@ func applyAdjust(e entry) error {
 // so a user's file never becomes root's setuid program. The line's mode
 // is then set on the top entry, with the :MODE and ~MODE rules.
 func applyCopy(e entry) error {
-	src := e.arg
-	if src == "" {
-		src = filepath.Join(factoryDir, e.path)
-	}
+	src := copySource(e)
 	sdir, sname := filepath.Split(filepath.Clean(src))
 	sdfd, err := unix.Open(sdir, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 	if err != nil {
@@ -297,6 +309,15 @@ func applyCopy(e entry) error {
 		return chownChmodNew(fd, &st, e.path, ne)
 	}
 	return chownChmod(fd, &st, e.path, e)
+}
+
+// copySource is what a C line copies: its argument, else the path under
+// /usr/share/factory.
+func copySource(e entry) string {
+	if e.arg == "" {
+		return filepath.Join(factoryDir, e.path)
+	}
+	return e.arg
 }
 
 func emptyDirAt(dirfd int, name string) bool {

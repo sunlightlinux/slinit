@@ -94,6 +94,10 @@ verified with `git tag -v`.
   file whose GECOS holds a literal `%` must write `%%`; a file with a
   seventh word must drop it.
 
+- `slinit-tmpfiles` fails a line whose path is not absolute, as systemd
+  does. Compatibility: before, `d run/foo` worked relative to the
+  directory the tool was started in, `/` at boot; write `/run/foo`.
+
 ### Added
 
 - **slinit-logind: a device unplugged while a session holds it.** As
@@ -113,9 +117,14 @@ verified with `git tag -v`.
 
 - `slinit-tmpfiles --purge CONFIG...`: removes what the lines marked with
   the `$` modifier create (systemd-tmpfiles' purge). It refuses to run
-  without a named configuration file. Before, `$` was accepted and did
-  nothing; lines without it are unaffected, and so is every run without
-  `--purge`.
+  without a named configuration file. As in systemd, it runs before the
+  other passes and leaves what another line names (`x` included), mount
+  points, sticky files, live sockets, device nodes and locked files, and
+  ignores a line that conflicts with an earlier one for the same path. It
+  refuses a path in which a specifier expands to nothing, since
+  `/var/lib/%W` without a `VARIANT_ID` is all of `/var/lib`. Before, `$`
+  was accepted and did nothing; lines without it are unaffected, and so
+  is every run without `--purge`.
 
 - `slinit-journalctl`: `-n all` and `-n +N` (the first N matches),
   `-o short-delta` (short-monotonic plus the time since the previous

@@ -83,8 +83,9 @@ type entry struct {
 	credMissing                                bool
 
 	// purge is '$': --purge removes the path. purgePass marks a line in
-	// that pass.
-	purge, purgePass bool
+	// that pass. emptySpec: a specifier in the path expanded to nothing,
+	// which --purge refuses (purgePath).
+	purge, purgePass, emptySpec bool
 
 	// keepMode: z/Z/e with no Mode — leave the mode as it is. uid and gid
 	// say the same with -1.
@@ -287,42 +288,33 @@ func main() {
 	keep := otherLines(all)
 	dup := duplicateLines(all)
 	for _, p := range passes(*create, *remove, *clean, *purge) {
-		for i, e := range all {
-			e, ok := forPass(e, p)
+		for _, i := range passOrder(all, p) {
+			e, ok := forPass(all[i], p)
 			if !ok {
 				continue
 			}
-			if e.removePass || e.cleanPass {
+			walks := e.removePass || e.cleanPass || e.purgePass
+			if walks {
 				e.keep = keep
 			}
 			// systemd ignores a line that conflicts with an earlier one
 			// for the same path ("Duplicate line"): a D after a d does
 			// not empty what the d keeps, and a second d or e with a
-			// shorter Age does not clean what the first keeps.
-			if (e.removePass || e.cleanPass) && dup[i] >= 0 {
+			// shorter Age does not clean what the first keeps, and a d$
+			// after a d does not purge it.
+			if walks && dup[i] >= 0 {
 				fmt.Fprintf(os.Stderr, "slinit-tmpfiles: %s %s: conflicts with an earlier %s line for this path; ignored here\n", e.kind, e.path, all[dup[i]].kind)
 				continue
 			}
-			if *dryRun && (e.cleanPass || (e.removePass && (e.kind == "D" || e.kind == "R"))) {
-				// The walk itself, printing what it would remove
-				// (remove.go's dryWalk) and removing nothing.
-				if err := apply(e); err != nil {
-					fmt.Fprintf(os.Stderr, "slinit-tmpfiles: %s %s: %v\n", e.kind, e.path, err)
-					failed++
-				}
-				continue
-			}
-			if *dryRun {
+			// A walk's dry run is the walk itself, printing what it would
+			// remove (remove.go's dryWalk) and removing nothing.
+			if *dryRun && !walks {
 				// What a glob would act on, as apply expands it.
 				if isGlob(e.path) && globTypes[e.kind] {
 					pat := strings.TrimRight(e.path, "/")
 					for _, m := range expandGlob(pat) {
 						fmt.Printf("would %s %s\n", e.kind, m)
 					}
-					continue
-				}
-				if e.purgePass {
-					fmt.Printf("would purge %s\n", e.path)
 					continue
 				}
 				fmt.Printf("would %s %s\n", e.kind, e.path)
@@ -333,7 +325,7 @@ func main() {
 				switch {
 				case errors.As(err, &skip):
 					fmt.Fprintf(os.Stderr, "slinit-tmpfiles: %s %s: skipped: %v\n", e.kind, e.path, err)
-				case e.allowFail && p != passRemove && p != passClean && e.kind != "r" && e.kind != "R":
+				case e.allowFail && p != passRemove && p != passClean && p != passPurge && e.kind != "r" && e.kind != "R":
 					// '-': reported, not counted — in the create pass
 					// only, as systemd-tmpfiles tolerates it.
 					fmt.Fprintf(os.Stderr, "slinit-tmpfiles: %s %s: %v (ignored: '-')\n", e.kind, e.path, err)
@@ -373,9 +365,13 @@ const (
 // would lose it.
 //
 // --clean runs with --remove, in systemd's PHASE_REMOVE_AND_CLEAN: after
-// the removals, before any creation.
+// the removals, before any creation. --purge is first of all, as
+// systemd's PHASE_PURGE: with --create, what is purged is made anew.
 func passes(create, remove, clean, purge bool) []pass {
 	var ps []pass
+	if purge {
+		ps = append(ps, passPurge)
+	}
 	if remove {
 		ps = append(ps, passRemove)
 	}
@@ -385,13 +381,38 @@ func passes(create, remove, clean, purge bool) []pass {
 	if create {
 		ps = append(ps, passCreate)
 	}
-	if purge {
-		ps = append(ps, passPurge) // last: what a line created is gone
-	}
 	if len(ps) == 0 {
 		return []pass{passAll}
 	}
 	return ps
+}
+
+// passOrder is the order pass p takes the lines of all in: as they were
+// read, but for --purge, where the deepest paths come first. The walk of
+// a directory leaves what another line names, so a nested line has to
+// have removed its own path before its parent can go (systemd links the
+// lines up and cleans children first).
+func passOrder(all []entry, p pass) []int {
+	order := make([]int, len(all))
+	for i := range order {
+		order[i] = i
+	}
+	if p == passPurge {
+		depth := func(i int) int { return strings.Count(linePath(all[order[i]].path), "/") }
+		sort.SliceStable(order, func(i, j int) bool { return depth(i) > depth(j) })
+	}
+	return order
+}
+
+// linePath is the path lines are compared by: without empty, "." and ".."
+// components, and with the legacy /var/run/ as /run/, which is the same
+// directory (systemd's patch_var_run).
+func linePath(p string) string {
+	p = filepath.Clean(p)
+	if rest, ok := strings.CutPrefix(p, "/var/run/"); ok {
+		return "/run/" + rest
+	}
+	return p
 }
 
 // forPass is what a line does in pass p, and whether it does anything.
@@ -459,7 +480,7 @@ func duplicateLines(all []entry) []int {
 		if !strings.Contains(ownKinds, e.kind) {
 			continue
 		}
-		k := key{strings.Contains(globKinds, e.kind), filepath.Clean(e.path)}
+		k := key{strings.Contains(globKinds, e.kind), linePath(e.path)}
 		for _, j := range kept[k] {
 			a := all[j]
 			if compatibleLines(a, e) {
@@ -504,13 +525,14 @@ func otherLines(all []entry) func(string) bool {
 			// Simplified as systemd's path_simplify does every path:
 			// /tmp//foo* is /tmp/foo*.
 			for _, g := range expandBraces(e.path) {
-				globs = append(globs, filepath.Clean(g))
+				globs = append(globs, linePath(g))
 			}
 			continue
 		}
-		lit[filepath.Clean(e.path)] = true
+		lit[linePath(e.path)] = true
 	}
 	return func(p string) bool {
+		p = linePath(p)
 		if lit[p] {
 			return true
 		}
@@ -655,7 +677,13 @@ func parseLine(line string) (entry, error) {
 	if err != nil {
 		return entry{}, err
 	}
+	if !filepath.IsAbs(path) {
+		// As systemd refuses it: what it names depends on the directory
+		// the tool was started in.
+		return entry{}, fmt.Errorf("path %q is not absolute", path)
+	}
 	e.path = path
+	e.emptySpec = emptySpecifier(fields[1])
 	// tmpfiles.d(5): a missing or "-" Mode is 0755 for a directory, and
 	// for z/Z/e a missing or "-" Mode, User or Group leaves that alone.
 	switch e.kind {
@@ -1002,8 +1030,7 @@ func isSkip(err error) bool {
 
 func applyOne(e entry) error {
 	if e.purgePass {
-		e.keep = nil // everything goes, also what another line names
-		return removeTree(e)
+		return purgePath(e)
 	}
 	if e.cleanPass {
 		return cleanDir(e)

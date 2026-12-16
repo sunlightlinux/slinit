@@ -2,61 +2,251 @@ package main
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
+	"sort"
+	"strings"
 	"testing"
 )
 
-// The '$' modifier marks a line for --purge, which removes what the
-// line creates and nothing else.
-func TestPurge(t *testing.T) {
-	root := t.TempDir()
-	keepDir := filepath.Join(root, "keep")
-	purgeDir := filepath.Join(root, "gone")
-	purgeFile := filepath.Join(root, "gone.txt")
-	for _, d := range []string{keepDir, filepath.Join(purgeDir, "sub")} {
-		if err := os.MkdirAll(d, 0o755); err != nil {
+// runPurge runs the tool's main with args in the directory root, with
+// each file's "@" replaced by root, and returns the output and exit code.
+func runPurge(t *testing.T, root string, files map[string]string, args ...string) (string, int) {
+	t.Helper()
+	confs := t.TempDir() // no comma in a subtest's name: --dirs splits there
+	for name, text := range files {
+		if err := os.WriteFile(filepath.Join(confs, name), []byte(strings.ReplaceAll(text, "@", root)), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
-	os.WriteFile(filepath.Join(purgeDir, "sub", "f"), []byte("x"), 0o644)
-	os.WriteFile(purgeFile, nil, 0o644)
-	os.WriteFile(filepath.Join(keepDir, "f"), nil, 0o644)
+	argv := []string{"--dirs=" + confs}
+	for _, a := range args {
+		argv = append(argv, strings.ReplaceAll(a, "@", root))
+	}
+	cmd := exec.Command(os.Args[0], argv...)
+	cmd.Dir = root
+	cmd.Env = append(os.Environ(), "SLINIT_TMPFILES_MAIN=1")
+	out, _ := cmd.CombinedOutput()
+	return string(out), cmd.ProcessState.ExitCode()
+}
 
-	var lines []entry
-	for _, l := range []string{
-		"d$ " + purgeDir + " 0755 - -",
-		"f$ " + purgeFile + " 0644 - -",
-		"d " + keepDir + " 0755 - -",
-		"z$ " + keepDir + " 0755 - -", // not a type that creates
-	} {
-		e, err := parseLine(l)
+// mktree makes files (and, with a trailing slash, directories) below root.
+func mktree(t *testing.T, root string, paths ...string) {
+	t.Helper()
+	for _, p := range paths {
+		full := filepath.Join(root, p)
+		dir := filepath.Dir(full)
+		if strings.HasSuffix(p, "/") {
+			dir = full
+		}
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if dir != full {
+			if err := os.WriteFile(full, []byte("x"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+}
+
+// left lists what is below root, sorted, space-separated.
+func left(t *testing.T, root string) string {
+	t.Helper()
+	var out []string
+	filepath.WalkDir(root, func(p string, _ os.DirEntry, err error) error {
 		if err != nil {
-			t.Fatalf("%s: %v", l, err)
+			t.Fatal(err)
 		}
-		lines = append(lines, e)
-	}
-	if !lines[0].purge || lines[2].purge {
-		t.Fatal("'$' did not set purge on exactly its line")
-	}
-	if got := passes(false, false, false, true); !reflect.DeepEqual(got, []pass{passPurge}) {
-		t.Fatalf("passes: %v", got)
-	}
-	for _, e := range lines {
-		e, ok := forPass(e, passPurge)
-		if !ok {
-			continue
+		if p != root {
+			out = append(out, strings.TrimPrefix(p, root+"/"))
 		}
-		if err := apply(e); err != nil {
-			t.Fatalf("purge %s: %v", e.path, err)
+		return nil
+	})
+	sort.Strings(out)
+	return strings.Join(out, " ")
+}
+
+// --purge removes what the lines marked $ create, and leaves what
+// systemd-tmpfiles --purge leaves.
+func TestPurge(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		tree  string
+		conf  string
+		args  string // default: --purge a.conf
+		left  string
+		rc    int
+		says  string
+		files map[string]string
+	}{
+		{name: "marked lines only",
+			tree: "gone/sub/f gone.txt keep/f",
+			conf: "d$ @/gone\nf$ @/gone.txt\nd @/keep\nz$ @/keep\n",
+			left: "keep keep/f"},
+		{name: "another line's path stays with its parents",
+			tree: "p/state/keep/db p/state/log p/state/g1 p/state/sub/x",
+			conf: "d$ @/p/state\nx @/p/state/keep\nd @/p/state/keep 0700\nx @/p/state/g?\n",
+			left: "p p/state p/state/g1 p/state/keep p/state/keep/db"},
+		{name: "a nested marked line goes before its parent",
+			tree: "p/a/b/f p/c/d/f",
+			conf: "d$ @/p\nd$ @/p/a/b\ne$ @/p/c/*\n",
+			left: ""},
+		{name: "an x line inside a nested marked line",
+			tree: "p/a/keep p/a/f p/f",
+			conf: "d$ @/p\nd$ @/p/a\nx @/p/a/keep\n",
+			left: "p p/a p/a/keep"},
+		{name: "duplicate in a later file is ignored",
+			tree:  "q/f",
+			files: map[string]string{"a.conf": "d @/q 0700\n", "b.conf": "d$ @/q 0755\n"},
+			args:  "--purge a.conf b.conf",
+			left:  "q q/f", says: "conflicts with an earlier d line"},
+		{name: "the same line marked is no conflict",
+			tree: "q/f",
+			conf: "d @/q 0700\nd$ @/q 0700\n",
+			left: ""},
+		{name: "a relative path fails the line",
+			tree: "data/f", conf: "d$ data 0755\n",
+			left: "data data/f", rc: 1, says: "not absolute"},
+		{name: "a C line without its source did not make the target",
+			tree: "mine", conf: "C$ @/mine - - - - @/nosuch\n",
+			left: "mine", says: "skipped"},
+		{name: "a C line with its source purges the copy",
+			tree: "copy src", conf: "C$ @/copy - - - - @/src\n",
+			left: "src"},
+		{name: "a .. component is refused",
+			tree: "v/f v/w/", conf: "d$ @/v/w/..\n",
+			left: "v v/f v/w", rc: 1, says: "not purging"},
+		{name: "a ! line waits for --boot",
+			tree: "b/f", conf: "d$! @/b\n",
+			left: "b b/f"},
+		{name: "a ! line with --boot",
+			tree: "b/f", conf: "d!$ @/b\n", args: "--purge --boot a.conf",
+			left: ""},
+		{name: "a configuration file must be named",
+			tree: "b/f", conf: "d$ @/b\n", args: "--purge",
+			left: "b b/f", rc: 2, says: "needs a configuration file"},
+		{name: "an excluded prefix",
+			tree: "b/f", conf: "d$ @/b\n", args: "--exclude-prefix=@/b --purge a.conf",
+			left: "b b/f"},
+		{name: "a dry run lists everything and removes nothing",
+			tree: "b/sub/f b/keep", conf: "d$ @/b\nx @/b/keep\n", args: "--dry-run --purge a.conf",
+			left: "b b/keep b/sub b/sub/f", says: "would remove @/b/sub/f\nwould remove directory @/b/sub\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			mktree(t, root, strings.Fields(tc.tree)...)
+			if tc.files == nil {
+				tc.files = map[string]string{"a.conf": tc.conf}
+			}
+			if tc.args == "" {
+				tc.args = "--purge a.conf"
+			}
+			out, rc := runPurge(t, root, tc.files, strings.Fields(tc.args)...)
+			if got := left(t, root); got != tc.left {
+				t.Errorf("left %q, want %q", got, tc.left)
+			}
+			if says := strings.ReplaceAll(tc.says, "@", root); rc != tc.rc || !strings.Contains(out, says) {
+				t.Errorf("exit %d, want %d and %q in:\n%s", rc, tc.rc, says, out)
+			}
+			if strings.Contains(out, "/keep\n") {
+				t.Errorf("the dry run names a path it would keep:\n%s", out)
+			}
+		})
+	}
+}
+
+// --purge runs before every other pass, as systemd's PHASE_PURGE: what
+// --create makes in the same run stays.
+func TestPurgeRunsFirst(t *testing.T) {
+	if got := passes(true, true, true, true); !reflect.DeepEqual(got, []pass{passPurge, passRemove, passClean, passCreate}) {
+		t.Errorf("passes: %v", got)
+	}
+}
+
+// '-' tolerates a failure to create, never one to purge.
+func TestPurgeFailureCounts(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root may remove from a 0555 directory")
+	}
+	root := t.TempDir()
+	mktree(t, root, "ro/d/")
+	os.Chmod(filepath.Join(root, "ro"), 0o555)
+	t.Cleanup(func() { os.Chmod(filepath.Join(root, "ro"), 0o755) })
+	out, rc := runPurge(t, root, map[string]string{"a.conf": "d-$ @/ro/d\n"}, "--purge", "a.conf")
+	if rc != 1 || strings.Contains(out, "ignored") {
+		t.Errorf("exit %d, want 1:\n%s", rc, out)
+	}
+}
+
+// A specifier that expands to nothing leaves the parent as the path:
+// /var/lib/%W without a VARIANT_ID is all of /var/lib.
+func TestPurgeRefusesEmptySpecifier(t *testing.T) {
+	root := t.TempDir()
+	mktree(t, root, "lib/x")
+	rel := filepath.Join(t.TempDir(), "os-release")
+	os.WriteFile(rel, []byte("ID=sunlight\n"), 0o644)
+	old := osReleasePath
+	osReleasePath = []string{rel}
+	t.Cleanup(func() { osReleasePath = old })
+	for _, p := range []string{"/lib/%W", "/%W/lib", "/lib/%W/"} {
+		e, err := parseLine("d$ " + root + p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		e, _ = forPass(e, passPurge)
+		if err := apply(e); err == nil || !strings.Contains(err.Error(), "expands to nothing") {
+			t.Errorf("%s: %v, want it refused", p, err)
 		}
 	}
-	for _, p := range []string{purgeDir, purgeFile} {
-		if _, err := os.Lstat(p); !os.IsNotExist(err) {
-			t.Errorf("%s survived --purge (%v)", p, err)
+	if got := left(t, root); got != "lib lib/x" {
+		t.Errorf("left %q", got)
+	}
+	// One that has a value, and an escaped percent, purge.
+	mktree(t, root, "lib/sunlight%W/f")
+	e, err := parseLine("d$ " + root + "/lib/%o%%W")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, _ = forPass(e, passPurge)
+	if err := apply(e); err != nil {
+		t.Error(err)
+	}
+	if got := left(t, root); got != "lib lib/x" {
+		t.Errorf("left %q", got)
+	}
+}
+
+func TestPurgeRefusesRoot(t *testing.T) {
+	for _, p := range []string{"/", "//", "/."} {
+		// Through purgePath's checks only: the empty C source stops it
+		// even were the check for "/" gone.
+		err := purgePath(entry{kind: "C", path: p, arg: filepath.Join(t.TempDir(), "nosuch")})
+		if err == nil || !strings.Contains(err.Error(), "root directory") {
+			t.Errorf("%s: %v", p, err)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(keepDir, "f")); err != nil {
-		t.Errorf("a line without '$' (or of a type that creates nothing) was purged: %v", err)
+}
+
+// /var/run is /run: a line for one protects the other, and a socket
+// bound as /run/x is alive when it is walked as /var/run/x.
+func TestVarRunIsRun(t *testing.T) {
+	a, _ := parseLine("d /run/a 0700")
+	b, _ := parseLine("d$ /var/run/a 0755")
+	x, _ := parseLine("x /run/b/*")
+	if dup := duplicateLines([]entry{a, b}); dup[1] != 0 {
+		t.Error("/var/run/a is not seen as a duplicate of /run/a")
+	}
+	keep := otherLines([]entry{a, b, x})
+	if !keep("/var/run/a") || !keep("/var/run/b/c") || keep("/var/run/c") {
+		t.Error("lines for /run do not protect /var/run, or protect too much")
+	}
+	f := filepath.Join(t.TempDir(), "unix")
+	os.WriteFile(f, []byte("Num RefCount Protocol Flags Type St Inode Path\n"+
+		"0: 2 0 10000 1 1 1 /run/a/s\n"), 0o644)
+	c := &cleanup{loaded: true, sockets: readUnixSockets(f)}
+	if !c.socketAlive("/var/run/a/s") || c.socketAlive("/var/run/a/t") {
+		t.Error("a live socket in /run is not alive under /var/run")
 	}
 }
