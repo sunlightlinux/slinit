@@ -32,8 +32,9 @@ type CgroupLevels struct {
 	// between Top and it are slices whatever their names. Otherwise only
 	// a name ending in ".slice" says so.
 	InSlice bool
-	// Held reports a cgroup services run in. Nil: none.
-	Held func(dir string) bool
+	// Held names what runs, or is loaded and would run, directly in a
+	// cgroup ("service 'x'"); "" when nothing does. Nil: nothing.
+	Held func(dir string) string
 	// Shared is the daemon's default cgroup. While no service is in it
 	// (Held) it is written as any parent is, but one may be loaded that
 	// is: nothing above it is written on its account, and it is not
@@ -48,7 +49,7 @@ func (p *ExecParams) cgroupLevels() CgroupLevels {
 // above lists the levels to write for cgroupPath, the highest first.
 func (l CgroupLevels) above(cgroupPath string) []string {
 	cgroupPath = filepath.Clean(cgroupPath)
-	held := func(d string) bool { return l.Held != nil && l.Held(d) }
+	held := func(d string) bool { return l.Held != nil && l.Held(d) != "" }
 	d := filepath.Dir(cgroupPath)
 	if validateCgroupPath(d) != nil || held(d) {
 		return nil
@@ -106,8 +107,8 @@ func (l CgroupLevels) whyNot(cgroupPath, file string) string {
 		return ""
 	}
 	for d := filepath.Dir(filepath.Clean(cgroupPath)); validateCgroupPath(d) == nil && d != cgroupRoot; d = filepath.Dir(d) {
-		if l.Held(d) {
-			return fmt.Sprintf(" (services run in %s itself, so it cannot give the %s controller to a cgroup below it)", d, ctrl)
+		if who := l.Held(d); who != "" {
+			return fmt.Sprintf(" (%s itself is the cgroup of %s, so it cannot give the %s controller to a cgroup below it)", d, who, ctrl)
 		}
 	}
 	return ""
@@ -160,7 +161,8 @@ var threadedControllers = []string{"cpu", "cpuset", "perf_event", "pids"}
 // controllers down, and it would then refuse a process for good, as
 // nothing takes them out. Only when no process is anywhere below:
 // otherwise they enforce limits on something running. The cgroups stay.
-func releaseControllers(dir string) {
+// What was taken out is warned about: someone may have prepared it.
+func releaseControllers(dir string, warn func(string)) {
 	dir = filepath.Clean(dir)
 	if validateCgroupPath(dir) != nil || dir == cgroupRoot {
 		return
@@ -180,11 +182,29 @@ func releaseControllers(dir string) {
 		return nil
 	})
 	// Deepest first: a cgroup keeps a controller a child still hands down.
+	var out []string
 	for _, d := range slices.Backward(dirs) {
+		var ctrls []string
 		for _, c := range handsDown(d) {
-			_ = writeSubtreeControl(d, "-"+c)
+			if writeSubtreeControl(d, "-"+c) == nil {
+				ctrls = append(ctrls, c)
+			}
+		}
+		if len(ctrls) > 0 {
+			out = append(out, fmt.Sprintf("%s (%s)", d, strings.Join(ctrls, " ")))
 		}
 	}
+	if len(out) == 0 || warn == nil {
+		return
+	}
+	more := ""
+	if n := len(out) - 4; n > 0 {
+		// The topmost, which is dir, comes last.
+		out, more = out[n:], fmt.Sprintf(" and %d more below", n)
+	}
+	slices.Reverse(out)
+	warn(fmt.Sprintf("took the controllers out of cgroup.subtree_control in %s%s, where nothing ran, "+
+		"as the service could not enter its cgroup; limits set below no longer apply", strings.Join(out, ", "), more))
 }
 
 // innerProcessError explains err, the kernel's EBUSY to a process entering

@@ -138,6 +138,28 @@ verified with `git tag -v`.
   directory moved elsewhere with a link left in its place (`/var/tmp` ->
   `/tmp`) is cleaned only by a line that names where it is now.
 
+- **A service in a cgroup below another service's loses its limits.** The
+  kernel lets a cgroup hold processes or limit the cgroups below it, not
+  both, and slinit now decides for the service above: a controller is not
+  enabled in a cgroup that another loaded service, running or not, runs
+  in. One description in the wrong place is enough, so the warning names
+  the service. Before, the limit held when the lower one started first,
+  and the upper one then failed. Give each a cgroup beside the other.
+
+- **A service loaded late may not start above a limited one.** When the
+  limited service was started before the other was loaded, and the other
+  runs in a cgroup above it, its own `cgroup = .../a.slice` or the
+  `--cgroup-path` one, the start fails and says why, until the limited
+  one stops. Enabling controllers on every slice (below) makes this
+  possible where nothing had enabled them before.
+
+- **`delegate = yes` in a slice enables every controller the root has**,
+  on each slice above the service. That includes `cpu`: CPU time is then
+  shared per cgroup, and a kernel with `CONFIG_RT_GROUP_SCHED` refuses
+  it, or keeps threads outside the root cgroup from becoming realtime
+  (audio, `sched-policy`). Name the controllers (`delegate = memory
+  pids`) to avoid it.
+
 ### Added
 
 - **slinit-logind: a device unplugged while a session holds it.** As
@@ -348,12 +370,13 @@ verified with `git tag -v`.
   `x/a/b`, starting the second first made the first fail with "device or
   resource busy", also after the second had stopped: the kernel keeps
   processes out of a cgroup that hands controllers down. slinit no longer
-  enables them in a cgroup a loaded service runs in, the service below
-  runs without the limit, and the log says why. That counts for the
+  enables them in a cgroup a loaded service runs in. That counts for the
   `--cgroup-path` cgroup too when a loaded service has no cgroup of its
-  own; with none, limits below it apply as before. Controllers
-  left in a cgroup where nothing runs are taken out before a start, and
-  a start that still cannot enter its cgroup says why.
+  own; with none, limits below it apply as before. With a
+  `delegate-subgroup` it is the subgroup that counts. Controllers left in
+  a cgroup where nothing runs are taken out before a start, with a
+  warning that says where, and a start that still cannot enter its cgroup
+  says why.
 
 - **No plain file named `cgroup.subtree_control` is left** where the
   hierarchy is not cgroup v2.

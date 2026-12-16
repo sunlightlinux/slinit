@@ -1209,22 +1209,17 @@ func main() {
 		serviceSet.SetDefaultCgroupPath(cgroupPath)
 		logger.Info("Default cgroup path: %s", cgroupPath)
 	}
-	if isPID1 {
-		serviceSet.SetCgroupTop("/sys/fs/cgroup")
-	}
-	// A user instance makes its slices under its own cgroup, as
-	// systemd --user does under user@UID.service, when that cgroup was
-	// delegated to it; otherwise slice settings are ignored and its
-	// services stay in its cgroup.
 	if userMode && !systemMode {
-		root, err := userSliceRoot("/proc/self/cgroup", "/sys/fs/cgroup", os.Getpid(), os.Getuid())
-		serviceSet.SetSliceRoot(root)
-		serviceSet.SetCgroupTop(root)
+		root, err := setCgroupRoots(serviceSet, isPID1, func() (string, error) {
+			return userSliceRoot("/proc/self/cgroup", "/sys/fs/cgroup", os.Getpid(), os.Getuid())
+		})
 		if err != nil {
 			logger.Info("No delegated cgroup (%v): slice settings are ignored, services run in this instance's cgroup", err)
 		} else {
 			logger.Info("Slices are made under %s", root)
 		}
+	} else {
+		setCgroupRoots(serviceSet, isPID1, nil)
 	}
 
 	// Discover slinit-runner so services that configure mlockall(2) or

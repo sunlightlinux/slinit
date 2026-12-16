@@ -16,8 +16,13 @@ import (
 // down: never one that holds a service's processes, or may.
 func TestCgroupLevelsAbove(t *testing.T) {
 	const root = "/sys/fs/cgroup"
-	held := func(dirs ...string) func(string) bool {
-		return func(d string) bool { return slices.Contains(dirs, strings.TrimPrefix(d, root+"/")) }
+	held := func(dirs ...string) func(string) string {
+		return func(d string) string {
+			if slices.Contains(dirs, strings.TrimPrefix(d, root+"/")) {
+				return "service 'x'"
+			}
+			return ""
+		}
 	}
 	for name, c := range map[string]struct {
 		l    CgroupLevels
@@ -108,15 +113,56 @@ func TestReleaseControllers(t *testing.T) {
 				}
 			}
 		}
-		releaseControllers(filepath.Join(root, "A"))
+		var warned []string
+		releaseControllers(filepath.Join(root, "A"), func(m string) { warned = append(warned, m) })
+		if want := filepath.Join(root, "A") + " (cpu memory)"; c.released != (len(warned) == 1 && strings.Contains(warned[0], want)) {
+			t.Errorf("%+v: warned %q", c, warned)
+		}
 		b, _ := os.ReadFile(filepath.Join(root, "A", "cgroup.subtree_control"))
 		if got := strings.HasPrefix(string(b), "-"); got != c.released {
 			t.Errorf("%+v: subtree_control is %q", c, b)
 		}
-		releaseControllers(root)
+		releaseControllers(root, nil)
 		if b, _ := os.ReadFile(filepath.Join(root, "cgroup.subtree_control")); string(b) != c.ctrls {
 			t.Errorf("the root's controllers were taken out: %q", b)
 		}
+	}
+}
+
+func heldBy(cg string) func(string) string {
+	return func(d string) string {
+		if d == cg {
+			return "service 'upper'"
+		}
+		return ""
+	}
+}
+
+// A limit that cannot be written below another service's cgroup says
+// whose; one that fails for another reason does not blame anybody.
+func TestCgroupLevelsWhyNot(t *testing.T) {
+	root := t.TempDir()
+	withCgroupRoot(t, root)
+	a := filepath.Join(root, "X", "A")
+	l := CgroupLevels{Top: root, Held: heldBy(a)}
+	cg := filepath.Join(a, "mid", "svc")
+	// A directory in the setting's place: the write fails for root too.
+	if err := os.MkdirAll(filepath.Join(cg, "memory.max"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	limit := []CgroupSetting{{File: "memory.max", Value: "1"}}
+	want := " (" + a + " itself is the cgroup of service 'upper', so it cannot give the memory controller to a cgroup below it)"
+	if err := applyCgroupSettings(cg, limit, l); err == nil || !strings.HasSuffix(err.Error(), want) {
+		t.Errorf("below a held cgroup: %v, want ...%s", err, want)
+	}
+	if err := os.WriteFile(filepath.Join(cg, "cgroup.controllers"), []byte("memory\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := applyCgroupSettings(cg, limit, l); err == nil || strings.Contains(err.Error(), "upper") {
+		t.Errorf("with the controller there: %v", err)
+	}
+	if got := l.whyNot(filepath.Join(root, "X", "other"), "memory.max"); got != "" {
+		t.Errorf("beside the held cgroup: %q", got)
 	}
 }
 
@@ -211,7 +257,7 @@ func TestRealCgroupParentAndChild(t *testing.T) {
 			t.Run(fmt.Sprintf("%s childFirst=%v", c[1], childFirst), func(t *testing.T) {
 				top := delegatedCgroup(t)
 				a, b := filepath.Join(top, c[0]), filepath.Join(top, c[1])
-				l := CgroupLevels{Top: top, Held: func(d string) bool { return d == a }}
+				l := CgroupLevels{Top: top, Held: heldBy(a)}
 				other := filepath.Join(top, "X.slice/other")
 				if _, err := startIn(t, other, true, l); err != nil || memoryMax(other) != "67108864" {
 					t.Fatalf("the limited service beside them: %v, memory.max = %s", err, memoryMax(other))
@@ -288,5 +334,38 @@ func TestRealCgroupLeftControllers(t *testing.T) {
 	stop()
 	if _, err := startIn(t, a, false, CgroupLevels{}); err != nil {
 		t.Errorf("start after it stopped: %v", err)
+	}
+}
+
+// With a cgroup namespace the main process is born in the delegated
+// cgroup, not yet in its subgroup: that one must take a process too. An
+// earlier run of the payload left it handing controllers down.
+func TestRealCgroupLeftControllersNamespace(t *testing.T) {
+	top := delegatedCgroup(t)
+	d := filepath.Join(top, "D")
+	if err := os.Mkdir(d, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []string{top, d} {
+		if err := writeSubtreeControl(c, "+memory"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var warned []string
+	pid, exit, err := StartProcess(ExecParams{
+		Command: []string{"/bin/sleep", "60"}, CgroupPath: d, Delegate: true, DelegateControllers: []string{"memory"}, DelegateSubgroup: "main",
+		Cloneflags:  syscall.CLONE_NEWUSER | syscall.CLONE_NEWCGROUP,
+		UidMappings: []syscall.SysProcIDMap{{ContainerID: 0, HostID: os.Getuid(), Size: 1}},
+		Warn:        func(m string) { warned = append(warned, m) },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = syscall.Kill(pid, syscall.SIGKILL); <-exit; time.Sleep(100 * time.Millisecond) }()
+	if b, _ := os.ReadFile(filepath.Join(d, "main", "cgroup.procs")); strings.TrimSpace(string(b)) != strconv.Itoa(pid) {
+		t.Errorf("the subgroup holds %q, want %d", b, pid)
+	}
+	if len(warned) != 1 || !strings.Contains(warned[0], d+" (memory)") {
+		t.Errorf("warned %q", warned)
 	}
 }

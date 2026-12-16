@@ -8,7 +8,29 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+
+	"github.com/sunlightlinux/slinit/pkg/service"
 )
+
+// setCgroupRoots tells set where slices are made and the highest cgroup
+// whose controllers it may hand down. PID 1 has the whole hierarchy. A
+// user instance (userRoot not nil) makes its slices under its own cgroup,
+// as systemd --user does under user@UID.service, when that was delegated
+// to it; otherwise slice settings are ignored and its services stay in its
+// cgroup. A system instance that is not PID 1 makes slices at the root but
+// leaves what is above a service's parent to the manager that has it.
+func setCgroupRoots(set *service.ServiceSet, isPID1 bool, userRoot func() (string, error)) (string, error) {
+	if userRoot != nil {
+		root, err := userRoot()
+		set.SetSliceRoot(root)
+		set.SetCgroupTop(root)
+		return root, err
+	}
+	if isPID1 {
+		set.SetCgroupTop("/sys/fs/cgroup")
+	}
+	return "", nil
+}
 
 // userSliceRoot is the cgroup a user instance makes its slices under: its
 // own, as systemd --user makes its slices under user@UID.service — when

@@ -1,10 +1,14 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/sunlightlinux/slinit/pkg/process"
+	"github.com/sunlightlinux/slinit/pkg/service"
 )
 
 // fakeDelegated makes a fake cgroup owned by the test's uid (a delegated
@@ -100,5 +104,33 @@ func TestUserSliceRootDelegateSubgroup(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, "init.scope", "cgroup.procs"), []byte("4242\n999\n"), 0o644)
 	if got, err := userSliceRoot(cgroupFile(t, own+"/init.scope"), root, 4242, uid); err == nil || got != "" {
 		t.Errorf("shared init.scope: %q %v, want slices off", got, err)
+	}
+}
+
+// The highest cgroup whose controllers an instance may hand down.
+func TestSetCgroupRoots(t *testing.T) {
+	const own = "/sys/fs/cgroup/user.slice/u"
+	for name, c := range map[string]struct {
+		pid1           bool
+		user           func() (string, error)
+		top, sliceRoot string
+	}{
+		"PID 1":               {true, nil, "/sys/fs/cgroup", "/sys/fs/cgroup"},
+		"system, not PID 1":   {false, nil, "", "/sys/fs/cgroup"},
+		"user, delegated":     {false, func() (string, error) { return own, nil }, own, own},
+		"user, not delegated": {false, func() (string, error) { return "", errors.New("no") }, "", ""},
+	} {
+		set := service.NewServiceSet(nil)
+		root, err := setCgroupRoots(set, c.pid1, c.user)
+		if c.user != nil && (root != c.sliceRoot || (err != nil) != (c.sliceRoot == "")) {
+			t.Errorf("%s: returned %q, %v", name, root, err)
+		}
+		slices, _ := set.SliceRoot()
+		svc := service.NewProcessService(set, "x")
+		var p process.ExecParams
+		svc.Record().ApplyProcessAttrs(&p)
+		if p.CgroupTop != c.top || slices != c.sliceRoot {
+			t.Errorf("%s: top %q, slices under %q, want %q, %q", name, p.CgroupTop, slices, c.top, c.sliceRoot)
+		}
 	}
 }

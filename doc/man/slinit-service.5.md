@@ -3133,14 +3133,22 @@ kernel stacks filters and takes the most restrictive result.
     and no **Slice=** gets *system.slice*, as systemd gives it.
 
     The kernel does not let a cgroup both hold processes and limit the
-    cgroups below it. So a service in a cgroup below another service's
-    runs without its limits, and the log says so (since 4.21.0; before,
-    the service above could no longer start). The same holds below the
-    **\--cgroup-path** cgroup when a loaded service has neither **cgroup**
-    nor **slice** and so runs in it; while there is none, and no process
-    in it, the limits below it apply. One loaded later cannot start while
-    a limited service runs below. Give each a cgroup beside the other, in
-    a slice.
+    cgroups below it. So a service in a cgroup below the one another
+    loaded service runs in, whether that one is started or not, runs
+    without its limits, and the log names the other (since 4.21.0;
+    before, the service above could no longer start). With a
+    **delegate-subgroup** a service runs in that subgroup, not in its
+    cgroup. The **\--cgroup-path** cgroup counts when a loaded service
+    has neither **cgroup** nor **slice** and so runs in it, or a process
+    is in it; otherwise the limits below it apply. A service loaded only
+    after a limited one below its cgroup has started cannot start while
+    that one runs: one that falls to **\--cgroup-path**, or whose own
+    **cgroup** is a *\*.slice* directory or the parent of the limited
+    one. Its start fails with the reason. Give each a cgroup beside the
+    other, in a slice.
+
+    Controllers that an idle cgroup still hands down are taken out, with
+    a warning, when a service is about to run in it (since 4.21.0).
 
 **slice**=*name*
 :   Hierarchical parent, systemd-style. With no **cgroup** of its own the
@@ -3161,7 +3169,12 @@ kernel stacks filters and takes the most restrictive result.
     children inside it. Default *no*. A controller list is the narrower
     and usually better answer: `delegate = memory pids` says what the
     payload may do, where *yes* grants whatever the parent happens to
-    offer and so changes meaning when the parent does.
+    offer and so changes meaning when the parent does. In a slice, *yes*
+    enables every controller the root has on each slice above (since
+    4.21.0), *cpu* included: CPU time is then shared out per cgroup, and
+    a kernel built with *CONFIG_RT_GROUP_SCHED* may refuse *cpu*, or let
+    no thread outside the root cgroup become realtime
+    (**sched-policy**, audio). Name the controllers to avoid that.
 
     What slinit does: creates the cgroup, enables the named controllers in
     the **parent's** *cgroup.subtree_control*, and in those of the slices

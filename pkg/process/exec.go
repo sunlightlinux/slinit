@@ -748,9 +748,9 @@ func StartProcess(params ExecParams) (int, <-chan ChildExit, error) {
 	// A cgroup the child is about to enter may still hand controllers
 	// down from an earlier use; the kernel would refuse the entry.
 	if params.CgroupPath != "" {
-		releaseControllers(params.SpawnCgroupPath())
+		releaseControllers(params.SpawnCgroupPath(), params.Warn)
 		if moveAfterFork(params) {
-			releaseControllers(params.CgroupPath)
+			releaseControllers(params.CgroupPath, params.Warn)
 		}
 	}
 

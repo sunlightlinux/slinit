@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -33,17 +34,17 @@ func TestCgroupLevelsHeld(t *testing.T) {
 
 	var p process.ExecParams
 	svc.Record().ApplyProcessAttrs(&p)
-	for dir, want := range map[string]bool{
-		"/sys/fs/cgroup/X/A":                 true,
-		"/sys/fs/cgroup/shared":              false, // nothing uses it
-		"/sys/fs/cgroup/system.slice/sliced": true,
-		"/sys/fs/cgroup/system.slice":        false,
-		"/sys/fs/cgroup/X":                   false,
-		"/sys/fs/cgroup/T":                   false,
-		"/sys/fs/cgroup/X/A/svc":             false, // its own
+	for dir, want := range map[string]string{
+		"/sys/fs/cgroup/X/A":                 "service 'upper'",
+		"/sys/fs/cgroup/shared":              "", // nothing uses it
+		"/sys/fs/cgroup/system.slice/sliced": "service 'sliced'",
+		"/sys/fs/cgroup/system.slice":        "",
+		"/sys/fs/cgroup/X":                   "",
+		"/sys/fs/cgroup/T":                   "",
+		"/sys/fs/cgroup/X/A/svc":             "", // its own
 	} {
 		if got := p.CgroupHeld(dir); got != want {
-			t.Errorf("Held(%s) = %v, want %v", dir, got, want)
+			t.Errorf("Held(%s) = %q, want %q", dir, got, want)
 		}
 	}
 	if p.CgroupShared != "/sys/fs/cgroup/shared" {
@@ -56,6 +57,49 @@ func TestCgroupLevelsHeld(t *testing.T) {
 	sliced.Record().ApplyProcessAttrs(&p)
 	if !p.CgroupInSlice {
 		t.Error("slice = : InSlice not set")
+	}
+}
+
+// What counts is where the processes go: with a delegate-subgroup not the
+// service's cgroup itself, unless a cgroup namespace has the main process
+// born there first.
+func TestCgroupLevelsHeldDelegateSubgroup(t *testing.T) {
+	const y = "/sys/fs/cgroup/Y/D"
+	for name, c := range map[string]struct {
+		sub   string
+		flags uintptr
+		want  map[string]bool
+	}{
+		"no subgroup": {"", 0, map[string]bool{y: true, y + "/.control": true}},
+		"subgroup":    {"main", 0, map[string]bool{y: false, y + "/main": true, y + "/.control": true}},
+		"namespace":   {"main", syscall.CLONE_NEWCGROUP, map[string]bool{y: true, y + "/main": true, y + "/.control": true}},
+	} {
+		set, _ := newTestSet()
+		d := NewProcessService(set, "d")
+		d.Record().SetCgroupPath(y)
+		d.Record().SetDelegate(true, nil)
+		d.Record().SetDelegateSubgroup(c.sub)
+		d.Record().SetCloneflags(c.flags)
+		set.AddService(d)
+		b := NewProcessService(set, "b")
+		b.Record().SetCgroupPath(y + "/b")
+		set.AddService(b)
+		var p process.ExecParams
+		b.Record().ApplyProcessAttrs(&p)
+		for dir, want := range c.want {
+			if got := p.CgroupHeld(dir) != ""; got != want {
+				t.Errorf("%s: Held(%s) = %v, want %v", name, dir, got, want)
+			}
+		}
+		// The same as where a start puts them.
+		var dp process.ExecParams
+		d.Record().ApplyProcessAttrs(&dp)
+		for _, control := range []bool{false, true} {
+			dp.ControlProcess = control
+			if sp := dp.SpawnCgroupPath(); p.CgroupHeld(sp) == "" {
+				t.Errorf("%s: a process (control %v) starts in %s, which is not held", name, control, sp)
+			}
+		}
 	}
 }
 
@@ -73,7 +117,7 @@ func TestCgroupLevelsSharedHeld(t *testing.T) {
 	held := func() bool {
 		var p process.ExecParams
 		svc.Record().ApplyProcessAttrs(&p)
-		return p.CgroupHeld(shared)
+		return p.CgroupHeld(shared) != ""
 	}
 	if held() {
 		t.Error("held, and nothing would run in it")

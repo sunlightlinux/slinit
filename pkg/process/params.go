@@ -248,7 +248,7 @@ type ExecParams struct {
 	// CgroupPath may be told to hand controllers down: CgroupLevels.
 	CgroupTop     string
 	CgroupInSlice bool
-	CgroupHeld    func(dir string) bool
+	CgroupHeld    func(dir string) string
 	CgroupShared  string
 
 	// Pressure are the PSI watches the service is told about through

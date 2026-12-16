@@ -3896,28 +3896,68 @@ func (sr *ServiceRecord) EffectiveCgroupPath() string {
 	return sr.services.DefaultCgroupPath()
 }
 
-// servicesRunIn reports whether processes of another loaded service go
-// directly into the cgroup dir, its own or the daemon's shared default one
-// (--cgroup-path), or a process is in the shared one now. A cgroup cannot
-// both hold processes and hand controllers down, so a start of this
-// service enables none there: that service's own start would fail.
-func (sr *ServiceRecord) servicesRunIn(dir string) bool {
-	if dir == sr.sharedCgroup() {
-		if b, err := os.ReadFile(filepath.Join(dir, "cgroup.procs")); err == nil && len(b) > 0 {
-			return true
+// cgroupHolders returns the CgroupHeld of one start: which other loaded
+// service, running or not, puts processes directly into a cgroup, its own
+// or the daemon's shared default one (--cgroup-path). A cgroup cannot both
+// hold processes and hand controllers down, so a start of this service
+// enables none there: that service's own start would fail. The services
+// are gone through once, when first asked.
+func (sr *ServiceRecord) cgroupHolders() func(dir string) string {
+	holders := sync.OnceValue(func() map[string]*ServiceRecord {
+		svcs := sr.services.ListServices()
+		m := make(map[string]*ServiceRecord, len(svcs))
+		for _, s := range svcs {
+			switch s.Type() {
+			case TypeProcess, TypeBGProcess, TypeScripted:
+			default:
+				continue // runs nothing in a cgroup
+			}
+			if r := s.Record(); r != sr {
+				for _, dir := range r.spawnCgroups() {
+					m[dir] = r
+				}
+			}
 		}
+		return m
+	})
+	return func(dir string) string {
+		if r := holders()[dir]; r != nil {
+			return "service '" + r.serviceName + "'"
+		}
+		if dir == sr.sharedCgroup() {
+			if b, err := os.ReadFile(filepath.Join(dir, "cgroup.procs")); err == nil {
+				if pid, _, _ := strings.Cut(string(b), "\n"); pid != "" {
+					return "process " + pid
+				}
+			}
+		}
+		return ""
 	}
-	for _, s := range sr.services.ListServices() {
-		switch s.Type() {
-		case TypeProcess, TypeBGProcess, TypeScripted:
-		default:
-			continue // runs nothing in a cgroup
-		}
-		if r := s.Record(); r != sr && filepath.Clean(r.EffectiveCgroupPath()) == dir {
-			return true
-		}
+}
+
+// spawnCgroups lists the cgroups processes of the service enter: its
+// cgroup, unless its main process starts in a delegate-subgroup of it and
+// its control processes in .control (process.ExecParams.SpawnCgroupPath).
+// With a cgroup namespace the main process is born in the upper one even
+// so, to be moved after.
+func (sr *ServiceRecord) spawnCgroups() []string {
+	p := sr.EffectiveCgroupPath()
+	if p == "" {
+		return nil
 	}
-	return false
+	p = filepath.Clean(p)
+	if !sr.delegated() || sr.OwnCgroupPath() == "" {
+		return []string{p}
+	}
+	control := filepath.Join(p, ".control")
+	if sr.delegateSubgroup == "" {
+		return []string{p, control}
+	}
+	dirs := []string{filepath.Join(p, sr.delegateSubgroup), control}
+	if sr.cloneflags&syscall.CLONE_NEWCGROUP != 0 {
+		dirs = append(dirs, p)
+	}
+	return dirs
 }
 
 // sharedCgroup is the daemon's default cgroup, cleaned; "" without one.
@@ -3961,7 +4001,7 @@ func (sr *ServiceRecord) ApplyProcessAttrs(params *process.ExecParams) {
 	params.CgroupSettings = sr.cgroupSettings
 	params.CgroupTop = sr.services.cgroupTop
 	params.CgroupInSlice = sr.cgroupPath == "" && sr.slice != ""
-	params.CgroupHeld = sr.servicesRunIn
+	params.CgroupHeld = sr.cgroupHolders()
 	params.CgroupShared = sr.sharedCgroup()
 	// Only a cgroup of the service's own may be handed over.
 	params.Delegate = sr.delegate && sr.OwnCgroupPath() != ""
