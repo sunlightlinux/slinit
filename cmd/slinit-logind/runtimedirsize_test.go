@@ -23,7 +23,7 @@ func TestRuntimeDirConfigParse(t *testing.T) {
 	}
 	// Refused, the previous value kept: zero (a tmpfs of size 0 has no
 	// limit), negatives, a percentage over 100, garbage, overflow.
-	for _, in := range []string{"0", "0%", "-1M", "101%", "lots", "", "16E", "18446744073709551615"} {
+	for _, in := range []string{"0", "0%", "-1M", "101%", "lots", "16E", "18446744073709551615"} {
 		c := defaultButtonConfig()
 		c.parse("[Login]\nRuntimeDirectorySize=2M\nRuntimeDirectorySize="+in+"\n", "t")
 		if c.RuntimeDirectorySize != 2<<20 || len(c.Warnings) != 1 {
@@ -31,7 +31,16 @@ func TestRuntimeDirConfigParse(t *testing.T) {
 		}
 	}
 
+	// Empty is the default again, for both.
 	c := defaultButtonConfig()
+	c.parse("[Login]\nRuntimeDirectorySize=2M\nRuntimeDirectorySize=\n"+
+		"RuntimeDirectoryInodesMax=7\nRuntimeDirectoryInodesMax=\n", "t")
+	if c.RuntimeDirectorySize != 0 || c.runtimeDirInodesSet || len(c.Warnings) != 0 {
+		t.Errorf("emptied: size %d, inodes set %v, warnings %v; want both unset",
+			c.RuntimeDirectorySize, c.runtimeDirInodesSet, c.Warnings)
+	}
+
+	c = defaultButtonConfig()
 	c.parse("[Login]\nRuntimeDirectoryInodesMax=64K\n", "t")
 	if !c.runtimeDirInodesSet || c.RuntimeDirectoryInodesMax != 64<<10 {
 		t.Errorf("RuntimeDirectoryInodesMax=64K: %d", c.RuntimeDirectoryInodesMax)
@@ -48,8 +57,7 @@ func TestRuntimeDirConfigParse(t *testing.T) {
 }
 
 // Unset, the limits are systemd's: 10% of RAM, one inode per 4 KiB of
-// that (rounded up). A configured size leaves the inode default alone,
-// as in systemd, where both defaults are set before the file is read.
+// the size in force (rounded up), a configured one included.
 func TestRuntimeDirLimits(t *testing.T) {
 	m := &manager{inhibitors: newInhibitRegistry()}
 	def := runtimeDirectorySize()
@@ -60,7 +68,7 @@ func TestRuntimeDirLimits(t *testing.T) {
 	cfg := defaultButtonConfig()
 	cfg.parse("[Login]\nRuntimeDirectorySize=8M\n", "t")
 	m.buttons = cfg
-	if size, inodes = m.runtimeDirLimits(); size != 8<<20 || inodes != (def+4095)/4096 {
+	if size, inodes = m.runtimeDirLimits(); size != 8<<20 || inodes != 2048 {
 		t.Errorf("RuntimeDirectorySize=8M: %d/%d", size, inodes)
 	}
 	cfg.parse("[Login]\nRuntimeDirectoryInodesMax=100\n", "t")

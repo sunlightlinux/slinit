@@ -20,9 +20,11 @@ import (
 //     zero is refused. Default 10% of RAM.
 //   - RuntimeDirectoryInodesMax= is a base-1024 count ("64K"); 0 is
 //     taken, and is tmpfs's "no limit". Default one inode per 4 KiB of
-//     the default size — of the 10%, not of a configured size, as in
-//     systemd, where the two defaults are set together before the file
-//     is read.
+//     the size in force, so a directory made larger can also hold more
+//     files (systemd d8f3ff40ef; before it, both took the inodes from
+//     the 10%, whatever size was configured).
+//
+// Either one empty goes back to its default.
 //
 // Both were fixed at those defaults here, so a machine whose users need
 // more (a large Wayland session's shared memory) or less (a shared host)
@@ -80,12 +82,11 @@ func runtimeDirectorySize() uint64 {
 // the tmpfs with, and the properties report.
 func (m *manager) runtimeDirLimits() (size, inodes uint64) {
 	cfg := m.buttonCfg()
-	def := runtimeDirectorySize()
 	size = cfg.RuntimeDirectorySize
 	if size == 0 {
-		size = def
+		size = runtimeDirectorySize()
 	}
-	inodes = (def + 4095) / 4096
+	inodes = (size-1)/4096 + 1 // rounded up; size is never 0 here
 	if cfg.runtimeDirInodesSet {
 		inodes = cfg.RuntimeDirectoryInodesMax
 	}
@@ -96,6 +97,9 @@ func (m *manager) runtimeDirLimits() (size, inodes uint64) {
 // size. Anything else, zero, or a size that would not page-align
 // without overflowing keeps the fallback and says so.
 func (c *buttonConfig) tmpfsSize(value, key, where string, fallback uint64) uint64 {
+	if value == "" {
+		return 0 // unset: the default
+	}
 	warn := func(why string) uint64 {
 		c.Warnings = append(c.Warnings, fmt.Sprintf(
 			"%s: %s=%q %s; keeping %s", where, key, value, why, describeSize(fallback)))

@@ -333,7 +333,9 @@ func (c *buttonConfig) parseFile(text, path string) {
 		case "RuntimeDirectorySize":
 			c.RuntimeDirectorySize = c.tmpfsSize(value, key, where, c.RuntimeDirectorySize)
 		case "RuntimeDirectoryInodesMax":
-			if n, ok := c.iecCount(value, key, where); ok {
+			if value == "" {
+				c.RuntimeDirectoryInodesMax, c.runtimeDirInodesSet = 0, false
+			} else if n, ok := c.iecCount(value, key, where); ok {
 				c.RuntimeDirectoryInodesMax, c.runtimeDirInodesSet = n, true
 			}
 		case "KillOnlyUsers":

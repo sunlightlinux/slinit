@@ -1119,9 +1119,9 @@ with it.
     *1.5G*), rounded to whole pages; zero, over 100% or anything else is
     reported and the previous value kept. Default 10% of RAM.
     **RuntimeDirectoryInodesMax** is a base-1024 count (*64K*); *0* is
-    tmpfs's "no limit". Its default is one inode per 4 KiB of the
-    *default* size, whatever **RuntimeDirectorySize** says, as in
-    systemd. The properties of the same names report what is mounted. A
+    tmpfs's "no limit". Its default is one inode per 4 KiB of
+    **RuntimeDirectorySize**, rounded up. An empty value puts either
+    back to its default. The properties of the same names report what is mounted. A
     change applies to runtime directories mounted after it: one already
     mounted keeps its size until reboot.
 

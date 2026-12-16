@@ -53,6 +53,19 @@ verified with `git tag -v`.
   the command runs as. A command that relied on it (two settings in one
   `-p`, two variables in one `--setenv`) gives one option for each.
 
+- **slinit-logind: the default inode limit of a runtime directory
+  follows its configured size.** With `RuntimeDirectorySize=` set and
+  `RuntimeDirectoryInodesMax=` not, `/run/user/UID` was mounted with
+  the inodes of the default size, 10% of RAM, so a directory made larger
+  ran out of inodes while it still had room, and a smaller one could
+  hold as many (kernel-memory) inodes as before. The default is now one
+  inode per 4 KiB of the size in force, rounded up, as in systemd
+  (d8f3ff40ef). Compat: a machine that sets only the size gets a
+  different limit on the directories mounted from now on; set
+  `RuntimeDirectoryInodesMax=` to keep a number. An empty value now puts
+  either key back to its default; an empty size was reported and
+  ignored, and so was an empty count.
+
 ### Fixed
 
 - **`slinitctl` says what a refusal means.** A reply a command did not
