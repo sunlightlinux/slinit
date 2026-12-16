@@ -59,7 +59,9 @@ Commands:
   dump [MATCH...]    write the most recent matching core (-o FILE or stdout)
   debug [MATCH...]   start gdb on the most recent matching core (alias: gdb)
 
-A MATCH is a PID, a command name or an executable path.
+A MATCH is a PID, a command name or an executable path, or FIELD=VALUE for
+a field of the record (COREDUMP_UID=1000, COREDUMP_SIGNAL=11, ...). The
+values of one field are alternatives; different fields must all match.
 
 Options:
   -1                 show only the most recent crash
@@ -69,6 +71,8 @@ Options:
   -r, --reverse      newest first
   -F, --field FIELD  list the values FIELD (e.g. COREDUMP_EXE) takes
       --no-legend    do not print the column headers
+      --file FILE    read this crash record (repeatable) instead of the storage
+                     directory; the core is looked up beside it
       --json=MODE    list as JSON: pretty, short or off
   -q, --quiet        no informational messages or permission warning
   -o, --output FILE  write the core to FILE
@@ -88,6 +92,7 @@ type options struct {
 	json                          string // "", "short" or "pretty"
 	debugger                      string
 	debuggerArgs                  []string
+	files                         []string // --file
 }
 
 func main() {
@@ -119,6 +124,13 @@ func parseArgs(args []string) (options, []string, error) {
 	fs.StringVar(&o.field, "field", "", "")
 	fs.StringVar(&jsonMode, "json", "off", "")
 	fs.StringVar(&o.debugger, "debugger", "", "")
+	fs.Func("file", "", func(v string) error {
+		if v == "" {
+			return errors.New("--file needs a file name")
+		}
+		o.files = append(o.files, v)
+		return nil
+	})
 	fs.StringVar(&dbgArgs, "A", "", "")
 	fs.StringVar(&dbgArgs, "debugger-arguments", "", "")
 	var pos []string
@@ -188,7 +200,13 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
-	entries, denied, err := load(stderr)
+	var entries []*coredump.Record
+	var denied int
+	if len(o.files) > 0 {
+		entries, err = loadFiles(o.files)
+	} else {
+		entries, denied, err = load(stderr)
+	}
 	if err != nil {
 		fmt.Fprintf(stderr, "slinit-coredumpctl: %v\n", err)
 		return 1
@@ -299,6 +317,65 @@ func load(stderr io.Writer) ([]*coredump.Record, int, error) {
 // filter keeps the records between since and until (either zero for
 // unbounded) that match any of matches
 // (all of them when there are none).
+// loadFiles reads the named record files, oldest first. The cores are
+// looked for beside the records, so they must share a directory.
+func loadFiles(files []string) ([]*coredump.Record, error) {
+	var out []*coredump.Record
+	dir := filepath.Dir(files[0])
+	for _, f := range files {
+		if filepath.Dir(f) != dir {
+			return nil, errors.New("--file: the records must be in one directory, where their cores are")
+		}
+		st, err := os.Stat(f)
+		if err != nil {
+			return nil, err
+		}
+		if !st.Mode().IsRegular() {
+			return nil, fmt.Errorf("%s is not a regular file", f)
+		}
+		r, err := coredump.ReadRecord(f)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	storageDir = dir
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Timestamp < out[j].Timestamp })
+	return out, nil
+}
+
+// fieldMatch splits a FIELD=VALUE match; the name is upper-case letters,
+// digits and underscores, not starting with a digit, so a path that
+// holds an = (it has a / before it) stays a path.
+func fieldMatch(m string) (field, value string, ok bool) {
+	field, value, ok = strings.Cut(m, "=")
+	if !ok || field == "" || field[0] >= '0' && field[0] <= '9' {
+		return "", "", false
+	}
+	for _, c := range field {
+		if !(c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_') {
+			return "", "", false
+		}
+	}
+	return field, value, true
+}
+
+// recordField is the value of a journal-named field of r, as text, and
+// whether the record has it.
+func recordField(r *coredump.Record, field string) (string, bool) {
+	b, _ := json.Marshal(r)
+	var m map[string]any
+	_ = json.Unmarshal(b, &m)
+	v, ok := m[field]
+	if !ok {
+		return "", false
+	}
+	if s, isStr := v.(string); isStr {
+		return coredump.Unescape(s), true
+	}
+	return fmt.Sprint(v), true
+}
+
 func filter(in []*coredump.Record, matches []string, since, until time.Time) []*coredump.Record {
 	var out []*coredump.Record
 	for _, r := range in {
@@ -308,12 +385,22 @@ func filter(in []*coredump.Record, matches []string, since, until time.Time) []*
 		if !until.IsZero() && r.Timestamp > uint64(until.UnixMicro()) {
 			continue
 		}
-		ok := len(matches) == 0
+		// PID, name and path matches are alternatives, as before; the
+		// values of one FIELD= are alternatives; the groups all must hold.
+		plain, plainOK := false, false
+		fields := map[string]bool{} // field -> some value matched
 		for _, m := range matches {
-			if matchOne(r, m) {
-				ok = true
-				break
+			if f, v, ok := fieldMatch(m); ok {
+				got, has := recordField(r, f)
+				fields[f] = fields[f] || has && got == v
+				continue
 			}
+			plain = true
+			plainOK = plainOK || matchOne(r, m)
+		}
+		ok := !plain || plainOK
+		for _, hit := range fields {
+			ok = ok && hit
 		}
 		if ok {
 			out = append(out, r)

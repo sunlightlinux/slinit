@@ -18,7 +18,7 @@ _comp_slinit_coredumpctl() {
     cur="${COMP_WORDS[COMP_CWORD]}"
     prev="${COMP_WORDS[COMP_CWORD-1]}"
     if [[ "$cur" == -* ]]; then
-        _comp_slinit_coredumpctl_words '-1' '--debugger' '-A' '--debugger-arguments' '-F' '--field' '-h' '--help' '--json=' '-n' '--no-legend' '-o' '--output' '-q' '--quiet' '-r' '--reverse' '-S' '--since' '-U' '--until' '--version'
+        _comp_slinit_coredumpctl_words '-1' '--debugger' '-A' '--debugger-arguments' '-F' '--field' '--file' '-h' '--help' '--json=' '-n' '--no-legend' '-o' '--output' '-q' '--quiet' '-r' '--reverse' '-S' '--since' '-U' '--until' '--version'
         if [[ ${#COMPREPLY[@]} -eq 1 && "${COMPREPLY[0]}" == *= ]]; then
             compopt -o nospace 2>/dev/null
         fi

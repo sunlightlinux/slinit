@@ -14,6 +14,7 @@ _comp_slinit_coredumpctl() {
         '--debugger-arguments:'
         '-F:list the values FIELD (e.g. COREDUMP_EXE) takes'
         '--field:list the values FIELD (e.g. COREDUMP_EXE) takes'
+        '--file:read this crash record (repeatable) instead of the storage'
         '-h:show this help'
         '--help:show this help'
         '--json=:list as JSON\: pretty, short or off'

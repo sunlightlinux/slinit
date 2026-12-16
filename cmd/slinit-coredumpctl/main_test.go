@@ -405,3 +405,67 @@ func TestListOptions(t *testing.T) {
 		t.Error("--json=yaml accepted")
 	}
 }
+
+// FIELD=VALUE matches: values of one field are alternatives, different
+// fields must all hold, and a path with an = in it is still a path.
+func TestFieldMatches(t *testing.T) {
+	f := newFixture(t)
+	f.add(t, 1, 100, "alpha", "/usr/bin/alpha", nil)
+	f.add(t, 2, 200, "beta", "/usr/bin/beta", nil)
+	f.add(t, 3, 300, "gamma", "/opt/a=b/gamma", nil)
+	rs, _, err := load(os.Stderr)
+	if err != nil || len(rs) != 3 {
+		t.Fatalf("load: %d, %v", len(rs), err)
+	}
+	for _, c := range []struct {
+		m    []string
+		want string
+	}{
+		{[]string{"COREDUMP_COMM=alpha"}, "100"},
+		{[]string{"COREDUMP_COMM=alpha", "COREDUMP_COMM=beta"}, "100 200"},
+		{[]string{"COREDUMP_COMM=alpha", "COREDUMP_PID=200"}, ""},
+		{[]string{"COREDUMP_UID=1000", "COREDUMP_PID=300"}, "300"},
+		{[]string{"COREDUMP_SIGNAL=11"}, "100 200 300"},
+		{[]string{"COREDUMP_EXE=/usr/bin/beta"}, "200"},
+		{[]string{"COREDUMP_NOPE=1"}, ""},
+		{[]string{"/opt/a=b/gamma"}, "300"},
+		{[]string{"alpha", "COREDUMP_UID=1000"}, "100"},
+		{[]string{"alpha", "COREDUMP_UID=1001"}, ""},
+	} {
+		var got []string
+		for _, r := range filter(rs, c.m, time.Time{}, time.Time{}) {
+			got = append(got, fmt.Sprint(r.PID))
+		}
+		if strings.Join(got, " ") != c.want {
+			t.Errorf("%q: %v, want %q", c.m, got, c.want)
+		}
+	}
+}
+
+// --file reads the named records, and the core beside the first.
+func TestFileOption(t *testing.T) {
+	f := newFixture(t)
+	f.add(t, 1, 100, "alpha", "/usr/bin/alpha", []byte("CORE1"))
+	f.add(t, 2, 200, "beta", "/usr/bin/beta", nil)
+	names, _ := filepath.Glob(filepath.Join(f.dir, "core.alpha.*.json"))
+	if len(names) != 1 {
+		t.Fatal(names)
+	}
+	storageDir = t.TempDir() // the records are not found there
+	var out, errb bytes.Buffer
+	if code := run([]string{"--file", names[0], "dump"}, &out, &errb); code != 0 || out.String() != "CORE1" {
+		t.Fatalf("code %d out %q err %q", code, out.String(), errb.String())
+	}
+	out.Reset()
+	if code := run([]string{"--file", names[0], "list", "--no-legend"}, &out, &errb); code != 0 || !strings.Contains(out.String(), "alpha") || strings.Contains(out.String(), "beta") {
+		t.Fatalf("list: code %d %q", code, out.String())
+	}
+	out.Reset()
+	errb.Reset()
+	if code := run([]string{"--file", filepath.Join(f.dir, "nothere.json"), "list"}, &out, &errb); code == 0 {
+		t.Fatal("a missing record file succeeded")
+	}
+	if code := run([]string{"--file", f.dir, "list"}, &out, &errb); code == 0 {
+		t.Fatal("a directory was taken for a record")
+	}
+}

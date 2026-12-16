@@ -9,6 +9,7 @@ for __c in slinit-coredumpctl
     complete -c $__c -l debugger -d 'the debugger for debug (default $SYSTEMD_DEBUGGER, gdb)'
     complete -c $__c -s A -l debugger-arguments
     complete -c $__c -s F -l field -d 'list the values FIELD (e.g. COREDUMP_EXE) takes'
+    complete -c $__c -l file -d 'read this crash record (repeatable) instead of the storage'
     complete -c $__c -s h -l help -d 'show this help'
     complete -c $__c -l json -d 'list as JSON: pretty, short or off'
     complete -c $__c -s n -d 'show at most the N most recent crashes'
