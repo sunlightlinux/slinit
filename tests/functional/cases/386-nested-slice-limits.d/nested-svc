@@ -1,0 +1,7 @@
+type = process
+depends-on: system-init
+slice = system.slice/system-foo.slice
+cgroup-memory-max = 33554432
+cgroup-pids-max = 17
+command = /bin/sh -c 'while :; do sleep 60; done'
+restart = no

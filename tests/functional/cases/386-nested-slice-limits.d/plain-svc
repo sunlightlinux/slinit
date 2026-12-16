@@ -1,0 +1,8 @@
+# Beside the nested slice, with no limit: enabling the controllers for
+# the other service must not keep this one from its cgroup.
+type = process
+depends-on: system-init
+waits-for: nested-svc
+slice = system.slice
+command = /bin/sh -c 'while :; do sleep 60; done'
+restart = no
