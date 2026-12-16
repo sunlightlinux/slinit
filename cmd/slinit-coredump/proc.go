@@ -213,15 +213,19 @@ func readAt(dirfd int, name string, max int64, nofollow bool) ([]byte, error) {
 // differ from the main thread's. ok is false when the list could not be
 // read whole.
 //
-// A thread that is gone by the time its status is read is left out: one
-// already exiting when the process crashed may finish meanwhile, and that
-// is no reason to keep the core from its user. It is not the crashing
-// thread, which stays in the kernel's do_coredump while the dump lasts,
-// nor another live one, which the kernel parks until it ends
-// (coredump_task_exit). The dump may end early, by SIGKILL or because the
-// core fits the pipe; but the kernel clears CoreDumping before it lets
-// any of them go, so if that is still 1 after the list was read, none
-// went. Otherwise the list is refused.
+// The list is taken while the process is being dumped: the crashing thread
+// stays in the kernel's do_coredump until the dump is over and the kernel
+// parks every other live one until then (coredump_task_exit). The dump may
+// end early, by SIGKILL or because the core fits the pipe; but the kernel
+// clears CoreDumping before it lets any of them go, so if that is still 1
+// after the list was read, no thread with a part in the crash is missing
+// from it. Otherwise the list is refused, whether a thread was seen to go
+// or not: one may have left before the directory was listed.
+//
+// A thread that is gone by the time its status is read is then one that
+// was already exiting when the process crashed. It is left out, and is no
+// reason to keep the core from its user. A kernel without CoreDumping
+// (before 4.15) does not say, and there it is one.
 func readTasks(dirfd int) (list [][]byte, ok bool) {
 	fd, err := unix.Openat(dirfd, "task", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 	if err != nil {
@@ -253,23 +257,25 @@ func readTasks(dirfd int) (list [][]byte, ok bool) {
 		}
 		list = append(list, b)
 	}
-	if gone {
-		if st, err := readAt(dirfd, "status", maxStatus, true); err != nil || !coreDumping(st) {
-			return nil, false
-		}
+	st, err := readAt(dirfd, "status", maxStatus, true)
+	if err != nil {
+		return nil, false
+	}
+	if dumping, known := coreDumping(st); known && !dumping || !known && gone {
+		return nil, false
 	}
 	return list, len(list) > 0
 }
 
-// coreDumping reports a status file that says the process is being
-// dumped (since Linux 4.15).
-func coreDumping(status []byte) bool {
+// coreDumping is whether a status file says the process is being dumped,
+// and whether it says so at all (since Linux 4.15).
+func coreDumping(status []byte) (dumping, known bool) {
 	for _, line := range strings.Split(string(status), "\n") {
 		if v, ok := strings.CutPrefix(line, "CoreDumping:"); ok {
-			return strings.TrimSpace(v) == "1"
+			return strings.TrimSpace(v) == "1", true
 		}
 	}
-	return false
+	return false, false
 }
 
 func readLinkAt(dirfd int, name string) string {

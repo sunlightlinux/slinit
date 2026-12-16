@@ -161,7 +161,7 @@ func TestUIDForSystemRanges(t *testing.T) {
 
 // readTasks refuses what it cannot vouch for: no threads, too many, a
 // name that is not a thread id, a status it may not read. A thread that
-// is gone is left out, but only while the dump lasts.
+// is gone is left out, and the dump has to last until the list is read.
 func TestReadTasks(t *testing.T) {
 	// A name with a "-" has no status file, as a thread gone since the
 	// directory was listed.
@@ -192,7 +192,8 @@ func TestReadTasks(t *testing.T) {
 		ok    bool
 	}{
 		{"two threads", dumping, []string{"10", "11"}, 2, true},
-		{"the dump over, no thread gone", over, []string{"10", "11"}, 2, true},
+		{"the dump over, no thread gone", over, []string{"10", "11"}, 0, false},
+		{"dump state unknown, no thread gone", "", []string{"10", "11"}, 2, true},
 		{"no threads", dumping, nil, 0, false},
 		{"not a thread id", dumping, []string{"10", "x"}, 0, false},
 		{"one gone", dumping, []string{"10", "-11", "12"}, 2, true},

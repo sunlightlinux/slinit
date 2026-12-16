@@ -213,7 +213,11 @@ Since 4.21.0 there is also no access when:
 * any thread, not only the main one, has other IDs or holds a permitted
   or effective capability: the kernel writes the core with the
   credentials of the thread that crashed. A thread that has exited by
-  the time it is looked at does not count;
+  the time it is looked at does not count, as long as the kernel says the
+  dump was still going on after all were read (*CoreDumping* in
+  */proc/PID/status*, since Linux 4.15);
+* the kernel says the dump was over by then, so that a thread may be
+  missing;
 * the user and group IDs the process was started with (*AT_UID*,
   *AT_EUID*, *AT_GID* and *AT_EGID* in its auxiliary vector) are not the
   ones it crashed with, as when a service started as root and dropped to
