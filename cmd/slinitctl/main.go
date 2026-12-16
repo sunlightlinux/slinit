@@ -2597,7 +2597,7 @@ func loadServiceHandle(conn net.Conn, name string) (uint32, error) {
 		}
 		return 0, fmt.Errorf("'%s' is not a valid service name", name)
 	default:
-		return 0, fmt.Errorf("unexpected reply: %d", rply)
+		return 0, fmt.Errorf("unexpected reply: %s", replyWord(rply))
 	}
 }
 
@@ -2622,7 +2622,7 @@ func cmdList(conn net.Conn) error {
 		}
 
 		if rply != control.RplySvcInfo {
-			return fmt.Errorf("unexpected reply: %d", rply)
+			return fmt.Errorf("unexpected reply: %s", replyWord(rply))
 		}
 
 		entry, _, err := control.DecodeSvcInfo(payload)
@@ -2791,7 +2791,7 @@ func cmdStart(conn net.Conn, name string, pin bool, noWait bool) error {
 		// A loaded service masked since (the daemon reads the mask).
 		return fmt.Errorf("service '%s' is masked (%s links to /dev/null; slinitctl unmask %s)", name, maskedIn(name), serviceName(maskSearchDirs, name))
 	default:
-		return fmt.Errorf("unexpected reply: %d", rply)
+		return fmt.Errorf("unexpected reply: %s", replyWord(rply))
 	}
 	return nil
 }
@@ -2992,7 +2992,7 @@ func cmdWake(conn net.Conn, name string) error {
 	case control.RplyShuttingDown:
 		return fmt.Errorf("system is shutting down")
 	default:
-		return fmt.Errorf("unexpected reply: %d", rply)
+		return fmt.Errorf("unexpected reply: %s", replyWord(rply))
 	}
 	return nil
 }
@@ -3018,7 +3018,7 @@ func cmdRelease(conn net.Conn, name string) error {
 	case control.RplyAlreadySS:
 		info("Service '%s' is already stopped.\n", name)
 	default:
-		return fmt.Errorf("unexpected reply: %d", rply)
+		return fmt.Errorf("unexpected reply: %s", replyWord(rply))
 	}
 	return nil
 }
@@ -3075,7 +3075,7 @@ func cmdStop(conn net.Conn, name string, pin bool, force bool, ignoreUnstarted b
 	case control.RplyManualRefused:
 		return fmt.Errorf("service '%s' refuses manual stop (refuse-manual-stop = yes) — use --force to override", name)
 	default:
-		return fmt.Errorf("unexpected reply: %d", rply)
+		return fmt.Errorf("unexpected reply: %s", replyWord(rply))
 	}
 	return nil
 }
@@ -3126,7 +3126,7 @@ func statusOfHandle(conn net.Conn, h uint32) (control.ServiceStatusInfo, error) 
 		return control.ServiceStatusInfo{}, err
 	}
 	if rply != control.RplyServiceStatus {
-		return control.ServiceStatusInfo{}, fmt.Errorf("unexpected reply: %d", rply)
+		return control.ServiceStatusInfo{}, fmt.Errorf("unexpected reply: %s", replyWord(rply))
 	}
 	return control.DecodeServiceStatus(payload)
 }
@@ -3419,7 +3419,7 @@ func gatherStatus(conn net.Conn, name string) (statusView, error) {
 	}
 
 	if rply != control.RplyServiceStatus {
-		return v, fmt.Errorf("unexpected reply: %d", rply)
+		return v, fmt.Errorf("unexpected reply: %s", replyWord(rply))
 	}
 
 	status, err := control.DecodeServiceStatus(payload)
@@ -3680,7 +3680,7 @@ func cmdRusage(conn net.Conn, target string) error {
 		return fmt.Errorf("rusage: request refused")
 	}
 	if rply != control.RplyServiceRusage {
-		return fmt.Errorf("rusage: unexpected reply %d", rply)
+		return fmt.Errorf("rusage: unexpected reply %s", replyWord(rply))
 	}
 	fmt.Print(string(body))
 
@@ -3829,7 +3829,7 @@ func showText(conn net.Conn, name string, f showFilter) (string, error) {
 		return "", err
 	}
 	if rply != control.RplyServiceShow {
-		return "", fmt.Errorf("show: unexpected reply %d", rply)
+		return "", fmt.Errorf("show: unexpected reply %s", replyWord(rply))
 	}
 	body := string(payload)
 	var out strings.Builder
@@ -4058,7 +4058,7 @@ func fetchDescription(conn net.Conn, handle uint32) (string, error) {
 		return "", err
 	}
 	if rply != control.RplyDescription {
-		return "", fmt.Errorf("unexpected reply: %d", rply)
+		return "", fmt.Errorf("unexpected reply: %s", replyWord(rply))
 	}
 	desc, _, err := control.DecodeServiceName(payload)
 	return desc, err
@@ -4077,7 +4077,7 @@ func fetchBundleMembers(conn net.Conn, handle uint32) ([]string, error) {
 		return nil, err
 	}
 	if rply != control.RplyBundleMembers {
-		return nil, fmt.Errorf("unexpected reply: %d", rply)
+		return nil, fmt.Errorf("unexpected reply: %s", replyWord(rply))
 	}
 	members, _, err := control.DecodeStringList(payload)
 	return members, err
@@ -4095,7 +4095,7 @@ func fetchMetadata(conn net.Conn, handle uint32) (author, version, usage string,
 		return "", "", "", err
 	}
 	if rply != control.RplyMetadata {
-		return "", "", "", fmt.Errorf("unexpected reply: %d", rply)
+		return "", "", "", fmt.Errorf("unexpected reply: %s", replyWord(rply))
 	}
 	return control.DecodeMetadata(payload)
 }
@@ -4117,7 +4117,7 @@ func getServiceStatus(conn net.Conn, name string) (control.ServiceStatusInfo, er
 	}
 
 	if rply != control.RplyServiceStatus {
-		return control.ServiceStatusInfo{}, fmt.Errorf("unexpected reply: %d", rply)
+		return control.ServiceStatusInfo{}, fmt.Errorf("unexpected reply: %s", replyWord(rply))
 	}
 
 	return control.DecodeServiceStatus(payload)
@@ -4186,7 +4186,7 @@ func isFailedVerdict(conn net.Conn, name string, print bool) (bool, error) {
 		return false, err
 	}
 	if rply != control.RplyServiceStatus {
-		return false, fmt.Errorf("unexpected reply: %d", rply)
+		return false, fmt.Errorf("unexpected reply: %s", replyWord(rply))
 	}
 	status, err := control.DecodeServiceStatus5(payload)
 	if err != nil {
@@ -4879,7 +4879,7 @@ func cmdResetFailedDispatch(conn net.Conn, args []string) error {
 			return err
 		}
 		if rply != control.RplyACK {
-			return fmt.Errorf("reset-failed --all: unexpected reply %d", rply)
+			return fmt.Errorf("reset-failed --all: unexpected reply %s", replyWord(rply))
 		}
 		info("Reset failed state on all services.\n")
 		return nil
@@ -4900,7 +4900,7 @@ func resetFailedOne(conn net.Conn, name string) error {
 		return err
 	}
 	if rply != control.RplyACK {
-		return fmt.Errorf("reset-failed '%s': unexpected reply %d", name, rply)
+		return fmt.Errorf("reset-failed '%s': unexpected reply %s", name, replyWord(rply))
 	}
 	info("Reset failed state on '%s'.\n", name)
 	return nil
@@ -5254,7 +5254,7 @@ func cmdSwitchRoot(conn net.Conn, args []string) error {
 		}
 		return fmt.Errorf("switch-root: %s", msg)
 	default:
-		return fmt.Errorf("switch-root: unexpected reply %d", rply)
+		return fmt.Errorf("switch-root: unexpected reply %s", replyWord(rply))
 	}
 }
 
@@ -5497,7 +5497,7 @@ func cmdSuspend(conn net.Conn, args []string) error {
 		}
 		return fmt.Errorf("suspend: %s", msg)
 	default:
-		return fmt.Errorf("suspend: unexpected reply %d", rply)
+		return fmt.Errorf("suspend: unexpected reply %s", replyWord(rply))
 	}
 }
 
@@ -5529,7 +5529,7 @@ func suspendUsing(conn net.Conn, state string, using []string) (done bool, err e
 		}
 		return false, fmt.Errorf("suspend: %s", reply)
 	default:
-		return false, fmt.Errorf("suspend: unexpected reply %d", rply)
+		return false, fmt.Errorf("suspend: unexpected reply %s", replyWord(rply))
 	}
 }
 
@@ -5562,7 +5562,7 @@ func cmdQueryShutdown(conn net.Conn) error {
 		return nil
 	}
 	if rply != control.RplyShutdownStatus || len(payload) < 5 {
-		return fmt.Errorf("unexpected reply: %d", rply)
+		return fmt.Errorf("unexpected reply: %s", replyWord(rply))
 	}
 
 	st := service.ShutdownType(payload[0])
@@ -5671,7 +5671,7 @@ func cmdTrigger(conn net.Conn, name string) error {
 	case control.RplyNAK:
 		return fmt.Errorf("service '%s' is not a triggered service", name)
 	default:
-		return fmt.Errorf("unexpected reply: %d", rply)
+		return fmt.Errorf("unexpected reply: %s", replyWord(rply))
 	}
 	return nil
 }
@@ -5701,7 +5701,7 @@ func cmdUntrigger(conn net.Conn, name string) error {
 	case control.RplyNAK:
 		return fmt.Errorf("service '%s' is not a triggered service", name)
 	default:
-		return fmt.Errorf("unexpected reply: %d", rply)
+		return fmt.Errorf("unexpected reply: %s", replyWord(rply))
 	}
 	return nil
 }
@@ -5738,7 +5738,7 @@ func cmdSignal(conn net.Conn, svcName string, sigStr string) error {
 	case control.RplySignalErr:
 		return fmt.Errorf("failed to send signal to service '%s'", svcName)
 	default:
-		return fmt.Errorf("unexpected reply: %d", rply)
+		return fmt.Errorf("unexpected reply: %s", replyWord(rply))
 	}
 	return nil
 }
@@ -5902,7 +5902,7 @@ func cmdClean(conn net.Conn, args []string, w io.Writer) error {
 			failed = append(failed, fmt.Sprintf("%s: %s", name, body))
 			continue
 		default:
-			return fmt.Errorf("clean: unexpected reply %d", rply)
+			return fmt.Errorf("clean: unexpected reply %s", replyWord(rply))
 		}
 		if len(body) == 0 {
 			if !quiet {
@@ -5972,7 +5972,7 @@ func cmdRunAction(conn net.Conn, svcName, actionName string) error {
 	case control.RplyNAK:
 		return fmt.Errorf("%s", string(data))
 	default:
-		return fmt.Errorf("unexpected reply: %d", rply)
+		return fmt.Errorf("unexpected reply: %s", replyWord(rply))
 	}
 }
 
@@ -5999,7 +5999,7 @@ func cmdListActions(conn net.Conn, svcName string) error {
 		}
 		return nil
 	default:
-		return fmt.Errorf("unexpected reply: %d", rply)
+		return fmt.Errorf("unexpected reply: %s", replyWord(rply))
 	}
 }
 
@@ -6315,7 +6315,7 @@ func fetchDepGraph(conn net.Conn) (map[string][]string, error) {
 			break
 		}
 		if rply != control.RplySvcInfo {
-			return nil, fmt.Errorf("unexpected reply: %d", rply)
+			return nil, fmt.Errorf("unexpected reply: %s", replyWord(rply))
 		}
 		info, _, err := control.DecodeSvcInfo(payload)
 		if err != nil {
@@ -6416,7 +6416,7 @@ func cmdReload(conn net.Conn, name string) error {
 	case control.RplyNAK:
 		return fmt.Errorf("could not reload service '%s'; service may be in wrong state or have incompatible changes", name)
 	default:
-		return fmt.Errorf("unexpected reply: %d", rply)
+		return fmt.Errorf("unexpected reply: %s", replyWord(rply))
 	}
 	return nil
 }
@@ -6451,7 +6451,7 @@ func cmdReloadSignal(conn net.Conn, name string, noWait bool) error {
 	case control.RplySignalErr:
 		return fmt.Errorf("reload failed for '%s': %s", name, string(payload))
 	default:
-		return fmt.Errorf("unexpected reply: %d", rply)
+		return fmt.Errorf("unexpected reply: %s", replyWord(rply))
 	}
 }
 
@@ -6542,7 +6542,7 @@ func cmdLogLevel(conn net.Conn, args []string) error {
 	case control.RplyBadReq:
 		return fmt.Errorf("log-level: refused by the daemon (one older than this slinitctl does not have the command)")
 	default:
-		return fmt.Errorf("log-level: unexpected reply: %d", rply)
+		return fmt.Errorf("log-level: unexpected reply: %s", replyWord(rply))
 	}
 }
 
@@ -6572,7 +6572,7 @@ func cmdStartAll(conn net.Conn) error {
 	case control.RplyNAK:
 		return fmt.Errorf("start-all: refused")
 	default:
-		return fmt.Errorf("start-all: unexpected reply: %d", rply)
+		return fmt.Errorf("start-all: unexpected reply: %s", replyWord(rply))
 	}
 }
 
@@ -6602,7 +6602,7 @@ func cmdReloadAll(conn net.Conn) error {
 	case control.RplyNAK:
 		return fmt.Errorf("reload-all: daemon has no loader configured")
 	default:
-		return fmt.Errorf("unexpected reply: %d", rply)
+		return fmt.Errorf("unexpected reply: %s", replyWord(rply))
 	}
 }
 
@@ -6641,7 +6641,7 @@ func cmdActivateProfile(conn net.Conn, name string) error {
 	case control.RplyNAK:
 		return fmt.Errorf("activate-profile: %s", string(payload))
 	default:
-		return fmt.Errorf("unexpected reply: %d", rply)
+		return fmt.Errorf("unexpected reply: %s", replyWord(rply))
 	}
 }
 
@@ -6656,7 +6656,7 @@ func cmdActiveProfile(conn net.Conn) error {
 		return err
 	}
 	if rply != control.RplyProfile {
-		return fmt.Errorf("unexpected reply: %d", rply)
+		return fmt.Errorf("unexpected reply: %s", replyWord(rply))
 	}
 	name, _, derr := control.DecodeServiceName(payload)
 	if derr != nil {
@@ -6682,7 +6682,7 @@ func cmdListProfiles(conn net.Conn) error {
 		return err
 	}
 	if rply != control.RplyProfileList {
-		return fmt.Errorf("unexpected reply: %d", rply)
+		return fmt.Errorf("unexpected reply: %s", replyWord(rply))
 	}
 	profiles, _, derr := control.DecodeStringList(payload)
 	if derr != nil {
@@ -6717,7 +6717,7 @@ func cmdUnload(conn net.Conn, name string) error {
 	case control.RplyNAK:
 		return fmt.Errorf("could not unload service '%s'; service is a dependency of another service", name)
 	default:
-		return fmt.Errorf("unexpected reply: %d", rply)
+		return fmt.Errorf("unexpected reply: %s", replyWord(rply))
 	}
 	return nil
 }
@@ -6756,7 +6756,7 @@ func cmdCatLog(conn net.Conn, name string, clear bool) error {
 		}
 		return nil
 	default:
-		return fmt.Errorf("unexpected reply: %d", rply)
+		return fmt.Errorf("unexpected reply: %s", replyWord(rply))
 	}
 }
 
@@ -7332,7 +7332,7 @@ func cmdUnpin(conn net.Conn, name string) error {
 	case control.RplyACK:
 		info("Service '%s' unpinned.\n", name)
 	default:
-		return fmt.Errorf("unexpected reply: %d", rply)
+		return fmt.Errorf("unexpected reply: %s", replyWord(rply))
 	}
 	return nil
 }
@@ -7468,7 +7468,7 @@ func cmdDisableDinitWire(conn net.Conn, name string, targetHandle uint32, from s
 	case control.RplyNAK:
 		return fmt.Errorf("--dinit-compat: dep %s -> %s not present", from, name)
 	default:
-		return fmt.Errorf("--dinit-compat: unexpected reply %d", rply)
+		return fmt.Errorf("--dinit-compat: unexpected reply %s", replyWord(rply))
 	}
 
 	// Client-side symlink cleanup. ENOENT is not an error (the disable
@@ -7513,7 +7513,7 @@ func queryServiceLoadDir(conn net.Conn, handle uint32) (string, error) {
 		return "", fmt.Errorf("bad handle")
 	}
 	if rply != control.RplyServiceDscDir {
-		return "", fmt.Errorf("unexpected reply %d", rply)
+		return "", fmt.Errorf("unexpected reply %s", replyWord(rply))
 	}
 	if len(payload) < 2 {
 		return "", fmt.Errorf("truncated reply")
@@ -7709,7 +7709,7 @@ func cmdGraph(conn net.Conn) error {
 			break
 		}
 		if rply != control.RplySvcInfo {
-			return fmt.Errorf("unexpected reply: %d", rply)
+			return fmt.Errorf("unexpected reply: %s", replyWord(rply))
 		}
 		entry, _, err := control.DecodeSvcInfo(payload)
 		if err != nil {
@@ -7974,7 +7974,7 @@ func cmdListServices5(conn net.Conn) error {
 		}
 
 		if rply != control.RplySvcInfo {
-			return fmt.Errorf("unexpected reply: %d", rply)
+			return fmt.Errorf("unexpected reply: %s", replyWord(rply))
 		}
 
 		entry, _, err := control.DecodeSvcInfo5(payload)
@@ -8572,7 +8572,7 @@ func readOnlyStatus(conn net.Conn, name string) (control.ServiceStatusInfo5, str
 	case rply == control.RplyNoService:
 		return st, "", fmt.Errorf("service '%s' is not loaded (a user sees the system's loaded services only)", name)
 	case rply != control.RplyServiceRecord || len(payload) < 6:
-		return st, "", fmt.Errorf("unexpected reply: %d", rply)
+		return st, "", fmt.Errorf("unexpected reply: %s", replyWord(rply))
 	}
 	handle := binary.LittleEndian.Uint32(payload[1:5])
 	if err := control.WritePacket(conn, control.CmdServiceStatus5, control.EncodeHandle(handle)); err != nil {
@@ -8583,7 +8583,7 @@ func readOnlyStatus(conn net.Conn, name string) (control.ServiceStatusInfo5, str
 		return st, "", err
 	}
 	if rply != control.RplyServiceStatus {
-		return st, "", fmt.Errorf("unexpected reply: %d", rply)
+		return st, "", fmt.Errorf("unexpected reply: %s", replyWord(rply))
 	}
 	if st, err = control.DecodeServiceStatus5(payload); err != nil {
 		return st, "", err

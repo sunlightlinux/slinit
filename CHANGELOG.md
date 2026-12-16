@@ -46,6 +46,14 @@ verified with `git tag -v`.
   of proportion on malformed input (GO-2026-7038), and slinit decodes
   JSON from local clients. Go 1.25 and 1.26 do not have that defect.
 
+### Fixed
+
+- **`slinitctl` says what a refusal means.** A reply a command did not
+  expect was printed as its number alone, `unexpected reply: 52`. The
+  number stays, for a bug report, and its meaning follows it: the daemon
+  does not know the request, the system is shutting down, the service is
+  pinned, and so on.
+
 ## [4.20.0] — 2026-12-13
 
 **`slinit-journalctl` shows the whole current boot.** One change on top

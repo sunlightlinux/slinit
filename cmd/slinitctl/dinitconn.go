@@ -599,7 +599,7 @@ func enableDisableDinit(conn net.Conn, enable bool, name, from string, noWait bo
 		// disable: the dependency was not there at runtime. The on-disk
 		// symlink may still be, so fall through and remove it.
 	default:
-		return fmt.Errorf("enable/disable against dinit: unexpected reply %d", rply)
+		return fmt.Errorf("enable/disable against dinit: unexpected reply %s", replyWord(rply))
 	}
 
 	// The persistent half: the symlink, with its own message.

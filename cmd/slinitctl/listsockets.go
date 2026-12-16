@@ -41,7 +41,7 @@ func cmdListSockets(conn net.Conn, patterns []string) error {
 			break
 		}
 		if rply != control.RplySvcInfo {
-			return fmt.Errorf("unexpected reply: %d", rply)
+			return fmt.Errorf("unexpected reply: %s", replyWord(rply))
 		}
 		entry, _, err := control.DecodeSvcInfo(payload)
 		if err != nil {
