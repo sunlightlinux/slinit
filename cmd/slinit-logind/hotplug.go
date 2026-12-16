@@ -87,9 +87,12 @@ const (
 // ueventRetry is how long the listener waits before it opens its socket
 // again after a failure nobody expects. ueventBatch is how many messages
 // are read before what they say is acted on.
-const (
+// Variables for the tests, recvmsg too.
+var (
 	ueventRetry = 10 * time.Second
 	ueventBatch = 256
+
+	recvmsg = unix.Recvmsg
 )
 
 // openUeventSocket is a variable for the tests.
@@ -173,7 +176,7 @@ func (m *manager) readUevents(f *os.File) error {
 // into one set of hints. EAGAIN says there was nothing.
 func recvUevents(fd int, buf, oob []byte) (h ueventHints, err error) {
 	for i := range ueventBatch {
-		n, oobn, flags, from, err := unix.Recvmsg(fd, buf, oob, unix.MSG_DONTWAIT)
+		n, oobn, flags, from, err := recvmsg(fd, buf, oob, unix.MSG_DONTWAIT)
 		switch {
 		case err == unix.EINTR:
 			continue

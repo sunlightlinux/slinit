@@ -138,7 +138,7 @@ func devPathForMajorMinor(major, minor uint32) (string, error) {
 // openDevice opens a device node the way logind does before handing it
 // to a compositor: read/write, close-on-exec, no controlling tty, and
 // non-blocking so a read on an idle evdev node can't wedge the daemon.
-func openDevice(path string) (*os.File, error) {
+var openDevice = func(path string) (*os.File, error) {
 	return os.OpenFile(path,
 		os.O_RDWR|unix.O_CLOEXEC|unix.O_NOCTTY|unix.O_NONBLOCK, 0)
 }

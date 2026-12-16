@@ -210,7 +210,12 @@ func TestUeventWakesTheGraphicalWatch(t *testing.T) {
 		if probes == 2 { // the loop's first look: the card comes during it
 			seen := masterDeviceSeen.next()
 			send(kernelMsg("add", "drm", "MAJOR=226", "MINOR=0"))
-			<-seen
+			select {
+			case <-seen:
+			case <-time.After(10 * time.Second):
+				t.Error("the card's uevent woke nobody")
+				return true // ends the watch
+			}
 		}
 		return probes > 2
 	}

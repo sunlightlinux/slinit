@@ -297,3 +297,192 @@ func TestNoNetlinkEndsTheListener(t *testing.T) {
 		t.Fatal("the listener goes on without netlink")
 	}
 }
+
+// Swapped while its node was being opened, a device is neither handed out
+// nor resumed: the descriptor is the other's.
+func TestDeviceSwappedWhileOpened(t *testing.T) {
+	swap := func(t *testing.T) {
+		prev := openDevice
+		openDevice = func(path string) (*os.File, error) {
+			unplug(t, 1, 3, "hidraw", "hidraw0")
+			fakeSysDev(t, 1, 3, "hidraw", "hidraw0", "null")
+			return prev("/dev/null")
+		}
+		t.Cleanup(func() { openDevice = prev })
+	}
+	t.Run("take", func(t *testing.T) {
+		fakeSysDev(t, 1, 3, "hidraw", "hidraw0", "null")
+		resetDevices()
+		t.Cleanup(resetDevices)
+		controls(t, "c1", ":1.10")
+		swap(t)
+		if fd, _, err := takeDevice("c1", ":1.10", 1, 3); err == nil {
+			unix.Close(int(fd))
+			t.Error("handed out")
+		}
+		if holds("c1", devKey{1, 3}) {
+			t.Error("held")
+		}
+	})
+	t.Run("resume", func(t *testing.T) {
+		hidraw(t)
+		notes := captureNotes(t)
+		devicesMu.Lock()
+		// By a name that has it reopened.
+		f := openNull(t)
+		fd, err := unix.Dup(int(f.Fd()))
+		f.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		devices["c1"].files[devKey{1, 3}].Close()
+		devices["c1"].files[devKey{1, 3}] = os.NewFile(uintptr(fd), "/dev/hidraw0")
+		pauseDevicesLocked("c1", devices["c1"])
+		devicesMu.Unlock()
+		swap(t)
+		(&manager{}).syncDevicesToVT()
+		if len(*notes) != 1 || (*notes)[0].how != "gone" || holds("c1", devKey{1, 3}) {
+			t.Errorf("notes %+v, want the device gone", *notes)
+		}
+	})
+}
+
+// A "gone" that still waits when the device is taken again is about the
+// hold before, and is not sent.
+func TestTakeDeviceForgetsAnEarlierGone(t *testing.T) {
+	hidraw(t)
+	if err := releaseDevice("c1", ":1.10", 1, 3); err != nil { // queued, not sent
+		t.Fatal(err)
+	}
+	fd, _, err := takeDevice("c1", ":1.10", 1, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unix.Close(int(fd))
+	devicesMu.Lock()
+	defer devicesMu.Unlock()
+	if len(devNotes) != 0 {
+		t.Errorf("still to be sent: %+v", devNotes)
+	}
+}
+
+// takesHidraw is session c1 on seat0, its controller holding hidraw0 and
+// having let go of it: the "gone" is queued.
+func takesHidraw(t *testing.T) *sessionObject {
+	t.Helper()
+	m := setterWorld(t, SessionRecord{ID: "c1", UserID: 1000, SeatID: "seat0", Class: "user"})
+	isControllerFn = isController
+	hidraw(t)
+	if err := releaseDevice("c1", ":1.10", 1, 3); err != nil {
+		t.Fatal(err)
+	}
+	return &sessionObject{m: m, id: "c1"}
+}
+
+// A "gone" already on its way goes before the reply to TakeDevice, or it
+// would be taken for the new hold's.
+func TestTakeDeviceRepliesAfterGone(t *testing.T) {
+	so := takesHidraw(t)
+	release, reached := make(chan struct{}), make(chan struct{})
+	prev := sendDevNoteFunc
+	sendDevNoteFunc = func(*manager, devNote) error { close(reached); <-release; return nil }
+	t.Cleanup(func() { sendDevNoteFunc = prev })
+	so.m.sendDevNotes()
+	<-reached
+	done := make(chan *dbus.Error, 1)
+	go func() {
+		fd, _, err := so.TakeDevice(":1.10", 1, 3)
+		if err == nil {
+			unix.Close(int(fd))
+		}
+		done <- err
+	}()
+	select {
+	case <-done:
+		t.Error("TakeDevice replied before the signal of the earlier hold was sent")
+		close(release)
+		return
+	case <-time.After(50 * time.Millisecond): // only a wrong one can be seen here
+	}
+	close(release)
+	if err := <-done; err != nil {
+		t.Error(err)
+	}
+}
+
+// The session switched away from between taking the device and the reply:
+// PauseDevice has gone out by then, and the reply must not say "active".
+func TestTakeDevicePausedBeforeTheReply(t *testing.T) {
+	so := takesHidraw(t)
+	// Something to send for another device, and the switch with it.
+	prev, prevSpawn := sendDevNoteFunc, spawnDevNotes
+	t.Cleanup(func() { sendDevNoteFunc, spawnDevNotes = prev, prevSpawn })
+	spawnDevNotes = func(f func()) { f() }
+	sendDevNoteFunc = func(_ *manager, n devNote) error {
+		if n.key == (devKey{9, 9}) {
+			devicesMu.Lock()
+			pauseDevicesLocked("c1", devices["c1"])
+			devicesMu.Unlock()
+		}
+		return nil
+	}
+	devicesMu.Lock()
+	queueDevNotesLocked([]devNote{{session: "c1", controller: ":1.10", member: "PauseDevice", key: devKey{9, 9}}})
+	devicesMu.Unlock()
+	fd, inactive, err := so.TakeDevice(":1.10", 1, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unix.Close(int(fd))
+	if !inactive {
+		t.Error("the reply says active for a device that was paused")
+	}
+}
+
+// The kernel dropped events: anything may have happened.
+func TestLostUeventsLookAtEverything(t *testing.T) {
+	prev := recvmsg
+	t.Cleanup(func() { recvmsg = prev })
+	errs := []error{unix.ENOBUFS, unix.EAGAIN}
+	recvmsg = func(int, []byte, []byte, int) (int, int, int, unix.Sockaddr, error) {
+		err := errs[0]
+		errs = errs[1:]
+		return 0, 0, 0, nil, err
+	}
+	h, err := recvUevents(0, nil, nil)
+	if err != nil || h != (ueventHints{removed: true, graphics: true}) {
+		t.Errorf("hints %+v, error %v; want everything looked at", h, err)
+	}
+}
+
+// What was unplugged before the socket was open is found without an event.
+func TestListenerLooksOnceItListens(t *testing.T) {
+	hidraw(t)
+	unplug(t, 1, 3, "hidraw", "hidraw0")
+	notes := captureNotes(t)
+	p, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_DGRAM|unix.SOCK_CLOEXEC|unix.SOCK_NONBLOCK, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Close(p[1])
+	prev, prevRetry, prevRecv := openUeventSocket, ueventRetry, recvmsg
+	t.Cleanup(func() { openUeventSocket, ueventRetry, recvmsg = prev, prevRetry, prevRecv })
+	ueventRetry = time.Millisecond
+	opened := 0
+	openUeventSocket = func() (*os.File, error) {
+		if opened++; opened > 1 {
+			return nil, unix.EPROTONOSUPPORT // ends the listener
+		}
+		return os.NewFile(uintptr(p[0]), "uevent"), nil
+	}
+	recvmsg = func(int, []byte, []byte, int) (int, int, int, unix.Sockaddr, error) {
+		return 0, 0, 0, nil, unix.EBADF
+	}
+	(&manager{}).watchUevents()
+	if opened != 2 {
+		t.Errorf("the socket was opened %d times, want again after a failure", opened)
+	}
+	if len(*notes) != 1 || (*notes)[0].how != "gone" {
+		t.Errorf("notes %+v, want the unplugged device gone", *notes)
+	}
+}
