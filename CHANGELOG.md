@@ -286,6 +286,10 @@ verified with `git tag -v`.
   a regular file is refused. `--make-pidfile`, and `slinit-supervise-daemon`
   writing its own, do not block on one either.
 
+- `slinit-tmpfiles --clean` skips a `C` line whose source does not exist,
+  as systemd does and as `--create` and `--purge` do: what is at its path
+  did not come from the line. Before, old files there were removed.
+
 ## [4.20.0] — 2026-12-13
 
 **`slinit-journalctl` shows the whole current boot.** One change on top

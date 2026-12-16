@@ -265,6 +265,27 @@ func cleanALink(t *testing.T) {
 	}
 }
 
+// A C line cleans what it copied; without its source it copied nothing,
+// and the directory at its path is someone else's.
+func TestCleanCopyNeedsItsSource(t *testing.T) {
+	base := time.Now()
+	withNow(t, base.Add(48*time.Hour))
+	for _, source := range []bool{true, false} {
+		dir := t.TempDir()
+		mk(t, filepath.Join(dir, "copy", "old"), base)
+		if source {
+			os.Mkdir(filepath.Join(dir, "src"), 0o755)
+		}
+		e, _ := forPass(entry{kind: "C", path: filepath.Join(dir, "copy"), arg: filepath.Join(dir, "src"), age: "1d"}, passClean)
+		if err := apply(e); isSkip(err) == source || source && err != nil {
+			t.Errorf("source there %v: %v", source, err)
+		}
+		if exists(filepath.Join(dir, "copy", "old")) == source {
+			t.Errorf("source there %v: the old file should go only then", source)
+		}
+	}
+}
+
 // --dry-run walks as the real run does, prints what would go, and
 // removes nothing.
 func TestCleanDryRunRemovesNothing(t *testing.T) {

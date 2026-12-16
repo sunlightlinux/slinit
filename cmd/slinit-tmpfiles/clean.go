@@ -143,6 +143,9 @@ func cleanDir(e entry) error {
 	if e.emptySpec {
 		return errEmptySpec // a whole parent would be cleaned (refusesRemoval)
 	}
+	if err := missingSource(e); err != nil {
+		return err
+	}
 	cutoff := n.Add(-sp.age)
 	pfd, name, err := safepath.OpenParent(e.path)
 	if os.IsNotExist(err) || errors.Is(err, unix.ENOTDIR) {

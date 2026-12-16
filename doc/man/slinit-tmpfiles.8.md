@@ -327,7 +327,8 @@ reported and not expanded.
     matched by a glob, is never followed, as in systemd: it is named on
     standard error and what it points to is not cleaned (since 4.21.0;
     before, a link root owned was followed). Where a directory was moved
-    and a link left, name the real path. Of several lines creating one path only the first is
+    and a link left, name the real path. A **C** line whose source does not exist cleans
+    nothing (since 4.21.0). Of several lines creating one path only the first is
     cleaned by, as systemd ignores the others: a second **d** with a
     shorter *AGE* cleans nothing. Runs after **\--remove** and before
     **\--create**. Not taken: **r** and **R** with an *AGE* (systemd

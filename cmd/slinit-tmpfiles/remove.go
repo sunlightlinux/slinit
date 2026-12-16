@@ -139,18 +139,25 @@ func purgePath(e entry) error {
 	if filepath.Clean(e.path) == "/" {
 		return fmt.Errorf("not purging the root directory")
 	}
-	if e.kind == "C" {
-		// systemd skips a C line whose source is missing, in every pass:
-		// what is at the path did not come from this line.
-		src := copySource(e)
-		switch _, err := os.Lstat(src); {
-		case errors.Is(err, os.ErrNotExist):
-			return errSkipped{fmt.Sprintf("source %s does not exist", src)}
-		case err != nil:
-			return err
-		}
+	if err := missingSource(e); err != nil {
+		return err
 	}
 	return removeTree(e)
+}
+
+// missingSource skips a C line whose source is missing, in the passes
+// that remove, as systemd skips it in every pass: what is at the path did
+// not come from this line.
+func missingSource(e entry) error {
+	if e.kind != "C" {
+		return nil
+	}
+	src := copySource(e)
+	_, err := os.Lstat(src)
+	if errors.Is(err, os.ErrNotExist) {
+		return errSkipped{fmt.Sprintf("source %s does not exist", src)}
+	}
+	return err
 }
 
 func newCleanup(keep func(string) bool) *cleanup {
