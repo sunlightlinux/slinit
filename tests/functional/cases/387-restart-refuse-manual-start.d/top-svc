@@ -1,0 +1,4 @@
+type = process
+depends-on: base-svc
+command = /bin/sh -c 'while :; do sleep 60; done'
+restart = no
