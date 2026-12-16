@@ -1135,6 +1135,18 @@ func (c *Connection) handleStopService(payload []byte) error {
 		return c.writePacket(RplyManualRefused, nil)
 	}
 
+	// A restart starts the service again, and a refused manual start
+	// refuses that. Refuse the whole restart now, as systemd does, and
+	// not after the stop has taken the service and its dependents down
+	// and left it there. force overrides refuse-manual-stop only.
+	if flags&StopFlagRestarting != 0 || restart {
+		var refusesStart bool
+		c.server.services.WithGraphLock(func() { refusesStart = svc.Record().RefusesManualStart() })
+		if refusesStart {
+			return c.writePacket(RplyManualRefused, nil)
+		}
+	}
+
 	if err := c.sendPreACK(flags); err != nil {
 		return err
 	}

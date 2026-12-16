@@ -54,6 +54,12 @@ verified with `git tag -v`.
   does not know the request, the system is shutting down, the service is
   pinned, and so on.
 
+- **`slinitctl restart` of a running service with `refuse-manual-start`
+  stops nothing.** The stop half ran first, took the service and its
+  dependents down, and the start half was then refused, so a restart left
+  the service stopped. The daemon now refuses the restart before the stop,
+  as systemd does, and says nothing was stopped. Since 4.21.0.
+
 ## [4.20.0] — 2026-12-13
 
 **`slinit-journalctl` shows the whole current boot.** One change on top

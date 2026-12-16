@@ -8515,7 +8515,7 @@ func restartStopRefusal(name string, rply uint8, force bool) error {
 	case control.RplyPinnedStarted:
 		return pinnedRefusal("restart", name, force)
 	case control.RplyManualRefused:
-		return fmt.Errorf("restart: service '%s' refuses manual stop (refuse-manual-stop = yes) — use --force to override", name)
+		return fmt.Errorf("restart: service '%s' refuses a manual stop (refuse-manual-stop = yes, --force overrides) or a manual start (refuse-manual-start = yes); it was not stopped", name)
 	case control.RplyShuttingDown:
 		return fmt.Errorf("restart: the system is shutting down")
 	}

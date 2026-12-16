@@ -1427,6 +1427,45 @@ func TestStartOfAStartedServiceHolds(t *testing.T) {
 	}
 }
 
+// A restart of a running service that refuses a manual start is refused
+// before anything is stopped, as systemd does: the stop half used to
+// run, take the service and its dependents down, and the start half was
+// then refused, so the service stayed down.
+func TestRestartOfRefuseManualStartStopsNothing(t *testing.T) {
+	server, sockPath := setupTestServer(t)
+	defer server.Stop()
+	refuser := service.NewInternalService(server.services, "refuser")
+	refuser.Record().SetRefuseManualStart(true)
+	top := service.NewInternalService(server.services, "top")
+	server.services.AddService(refuser)
+	server.services.AddService(top)
+	top.Record().AddDep(refuser, service.DepRegular)
+	server.services.StartService(top)
+
+	conn := connectTest(t, sockPath)
+	defer conn.Close()
+	h := findHandle(t, conn, "refuser")
+	for name, flags := range map[string]uint8{
+		"client restart (stop half)": StopFlagRestarting,
+		"daemon restart":             0x04,
+		"daemon restart, forced":     0x04 | 0x02,
+	} {
+		WritePacket(conn, CmdStopService, append(EncodeHandle(h), flags))
+		if rply, _ := readReply(t, conn); rply != RplyManualRefused {
+			t.Errorf("%s: reply %d, want manual-refused", name, rply)
+		}
+		if refuser.State() != service.StateStarted || top.State() != service.StateStarted {
+			t.Fatalf("%s: refuser is %v and its dependent %v: something was stopped", name, refuser.State(), top.State())
+		}
+	}
+
+	// A plain stop is not a restart: it still works.
+	WritePacket(conn, CmdStopService, append(EncodeHandle(h), 0))
+	if rply, _ := readReply(t, conn); rply != RplyACK {
+		t.Errorf("plain stop: reply %d, want ACK", rply)
+	}
+}
+
 func TestQueryServiceLoadDirEmpty(t *testing.T) {
 	// Programmatically-added services have no ServiceDir → count=0.
 	server, sockPath := setupTestServer(t)
