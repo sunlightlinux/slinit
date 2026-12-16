@@ -332,6 +332,15 @@ verified with `git tag -v`.
   from" line wrote it as it was, so a local user could add lines of their
   own making to the service's log.
 
+- **Limits of a service in a nested slice apply.** slinit enabled the
+  controller a setting needs (*memory* for `cgroup-memory-max`) in the
+  parent cgroup alone, and the kernel takes it there only when every
+  cgroup above has it too. A service in `system.slice/system-foo.slice`,
+  or in any slice on a machine where nothing had enabled the controller
+  in the root cgroup, ran without its limits, with a post-fork warning in
+  the log. Every level from the root down is enabled now, for
+  `delegate` and `slinitctl set-property` as well.
+
 ## [4.20.0] — 2026-12-13
 
 **`slinit-journalctl` shows the whole current boot.** One change on top

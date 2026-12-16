@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -247,9 +248,9 @@ func ApplyCgroupSettings(cgroupPath string, settings []CgroupSetting) error {
 }
 
 // applyCgroupSettings writes resource limit values to the cgroup directory.
-// It also enables the required subtree controllers on the parent cgroup so
-// that delegation works (e.g., writing "memory.max" requires "+memory" in
-// the parent's cgroup.subtree_control).
+// It also enables the required controllers on the cgroups above
+// (enableControllers): writing "memory.max" needs "+memory" in the
+// parent's cgroup.subtree_control.
 func applyCgroupSettings(cgroupPath string, settings []CgroupSetting) error {
 	if err := validateCgroupPath(cgroupPath); err != nil {
 		return err
@@ -264,7 +265,7 @@ func applyCgroupSettings(cgroupPath string, settings []CgroupSetting) error {
 		return fmt.Errorf("mkdir %s: %w", cgroupPath, err)
 	}
 
-	// Enable required controllers on the parent. Extract controller names
+	// Enable required controllers on the cgroups above. Extract controller names
 	// from the settings (the part before the dot in the filename).
 	enableSubtreeControllers(cgroupPath, settings)
 
@@ -365,8 +366,8 @@ func ValidSubgroupName(n string) bool {
 //  1. A controller is only usable in a cgroup if the PARENT lists it in
 //     cgroup.subtree_control. Until then the child's cgroup.controllers is
 //     empty and writing to its subtree_control fails with ENOENT. So the
-//     controllers are enabled one level up, which is what makes them
-//     available inside the delegated cgroup.
+//     controllers are enabled on every level above, which is what makes
+//     them available inside the delegated cgroup.
 //
 //  2. A cgroup that holds processes cannot have controllers enabled in its
 //     own subtree_control — the write is refused (EOPNOTSUPP on the kernel
@@ -394,20 +395,15 @@ func DelegateCgroup(cgroupPath string, controllers []string, uid, gid int) error
 		return fmt.Errorf("mkdir %s: %w", cgroupPath, err)
 	}
 
-	// Rule 1: make the controllers available by enabling them one level up.
-	parent := filepath.Dir(cgroupPath)
-	if parent != cgroupPath && parent != "/" {
-		subtreeCtl := parent + "/cgroup.subtree_control"
-		for _, ctrl := range controllers {
-			if err := validateControllerName(ctrl); err != nil {
-				return err
-			}
-			// Best-effort per controller: a kernel without `misc` should
-			// not cost the service its `memory`. What actually reached the
-			// child is observable in its cgroup.controllers.
-			_ = os.WriteFile(subtreeCtl, []byte("+"+ctrl), 0200)
+	// Rule 1: make the controllers available by enabling them above.
+	// What actually reached the child is observable in its
+	// cgroup.controllers.
+	for _, ctrl := range controllers {
+		if err := validateControllerName(ctrl); err != nil {
+			return err
 		}
 	}
+	enableControllers(cgroupPath, controllers)
 
 	if uid < 0 && gid < 0 {
 		return nil
@@ -491,32 +487,47 @@ func RemoveCgroupTree(path string) error {
 	return nil
 }
 
-// enableSubtreeControllers enables the required controllers on the parent
-// cgroup's subtree_control file. For example, if we need to write
-// "memory.max", the parent must have "+memory" in its cgroup.subtree_control.
-// Errors are silently ignored — the subsequent writes will fail with a clear
-// error if the controller is not available.
+// enableSubtreeControllers enables the controllers the settings need for
+// cgroupPath: "memory.max" needs the memory controller. Errors are
+// ignored: the writes that follow fail with a clear error if the
+// controller is not available.
 func enableSubtreeControllers(cgroupPath string, settings []CgroupSetting) {
-	parent := filepath.Dir(cgroupPath)
-	if parent == cgroupPath || parent == "/" {
-		return
-	}
-	subtreeCtl := parent + "/cgroup.subtree_control"
-
-	// Collect unique controller names needed.
-	seen := make(map[string]bool)
+	var ctrls []string
 	for _, s := range settings {
-		if idx := strings.IndexByte(s.File, '.'); idx > 0 {
-			ctrl := s.File[:idx]
-			if !seen[ctrl] {
-				seen[ctrl] = true
-			}
+		if ctrl, _, ok := strings.Cut(s.File, "."); ok && ctrl != "" && ctrl != "cgroup" && !slices.Contains(ctrls, ctrl) {
+			ctrls = append(ctrls, ctrl)
 		}
 	}
+	enableControllers(cgroupPath, ctrls)
+}
 
-	for ctrl := range seen {
-		// Best-effort: write "+controller" to parent's subtree_control.
-		_ = os.WriteFile(subtreeCtl, []byte("+"+ctrl), 0200)
+// enableControllers makes ctrls available in cgroupPath. The kernel takes
+// "+memory" in a cgroup's cgroup.subtree_control only when that cgroup
+// was given memory by its own parent, so every level is written, from the
+// root down to cgroupPath's parent. With the parent's alone, a service in
+// a nested slice (system.slice/system-foo.slice), or in any slice on a
+// machine where nothing had enabled the controller in the root, ran
+// without the limits it asks for. Best effort, one controller at a time:
+// a kernel without one, or a level slinit may not write (a container's, a
+// user instance's), leaves the others. Nothing is written when the cgroup
+// has them all.
+func enableControllers(cgroupPath string, ctrls []string) {
+	have := AvailableControllers(cgroupPath)
+	ctrls = slices.DeleteFunc(slices.Clone(ctrls), func(c string) bool { return slices.Contains(have, c) })
+	if len(ctrls) == 0 {
+		return
+	}
+	rel, err := filepath.Rel(cgroupRoot, cgroupPath)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, "../") {
+		return
+	}
+	comps := strings.Split(rel, "/")
+	dir := cgroupRoot
+	for _, c := range comps {
+		for _, ctrl := range ctrls {
+			_ = os.WriteFile(dir+"/cgroup.subtree_control", []byte("+"+ctrl), 0200)
+		}
+		dir = filepath.Join(dir, c)
 	}
 }
 

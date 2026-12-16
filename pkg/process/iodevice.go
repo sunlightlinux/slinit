@@ -226,6 +226,7 @@ func WriteCgroupSetting(cgroupPath string, s CgroupSetting) error {
 		}
 		value = line
 	}
+	enableSubtreeControllers(cgroupPath, []CgroupSetting{s})
 	if err := os.WriteFile(filepath.Join(cgroupPath, s.File), []byte(value), 0o200); err != nil {
 		return fmt.Errorf("write %s = %s: %w", s.File, value, err)
 	}

@@ -114,6 +114,7 @@ func TestApplyCgroupAutoCreateDir(t *testing.T) {
 
 func TestEnableSubtreeControllers(t *testing.T) {
 	root := t.TempDir()
+	withCgroupRoot(t, root)
 	parent := filepath.Join(root, "parent")
 	child := filepath.Join(parent, "child")
 
@@ -137,6 +138,65 @@ func TestEnableSubtreeControllers(t *testing.T) {
 	_, err := os.Stat(subtreeCtl)
 	if err != nil {
 		t.Fatalf("subtree_control should have been written: %v", err)
+	}
+}
+
+// The kernel gives a cgroup only the controllers its parent has, so each
+// level above a nested slice's service must hand them down, the root
+// included.
+func TestControllersEnabledOnEveryLevel(t *testing.T) {
+	for name, enable := range map[string]func(cg string) error{
+		"settings": func(cg string) error {
+			return applyCgroupSettings(cg, []CgroupSetting{{File: "memory.max", Value: "1"}})
+		},
+		"one setting": func(cg string) error {
+			return WriteCgroupSetting(cg, CgroupSetting{File: "memory.max", Value: "1"})
+		},
+		"delegate": func(cg string) error { return DelegateCgroup(cg, []string{"memory"}, -1, -1) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			withCgroupRoot(t, root)
+			cg := filepath.Join(root, "a.slice", "a-b.slice", "svc")
+			if err := os.MkdirAll(cg, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			levels := []string{root, filepath.Join(root, "a.slice"), filepath.Join(root, "a.slice", "a-b.slice")}
+			for _, d := range levels { // there already, as on cgroupfs, and readable
+				if err := os.WriteFile(filepath.Join(d, "cgroup.subtree_control"), nil, 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := enable(cg); err != nil {
+				t.Fatal(err)
+			}
+			for _, d := range levels {
+				if b, err := os.ReadFile(filepath.Join(d, "cgroup.subtree_control")); err != nil || string(b) != "+memory" {
+					t.Errorf("%s: %q, %v, want +memory", d, b, err)
+				}
+			}
+			if _, err := os.Stat(filepath.Join(cg, "cgroup.subtree_control")); err == nil {
+				t.Error("the service's own cgroup.subtree_control was written")
+			}
+			if _, err := os.Stat(filepath.Join(filepath.Dir(root), "cgroup.subtree_control")); err == nil {
+				t.Error("written above the cgroup root")
+			}
+
+			// Already there: nothing is written again.
+			ctl := filepath.Join(root, "cgroup.subtree_control")
+			if err := os.WriteFile(filepath.Join(cg, "cgroup.controllers"), []byte("cpu memory\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Remove(ctl); err != nil {
+				t.Fatal(err)
+			}
+			if err := enable(cg); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Stat(ctl); err == nil {
+				t.Error("a controller the cgroup has was enabled again")
+			}
+		})
 	}
 }
 

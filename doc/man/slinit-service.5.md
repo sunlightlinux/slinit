@@ -3154,7 +3154,8 @@ kernel stacks filters and takes the most restrictive result.
     offer and so changes meaning when the parent does.
 
     What slinit does: creates the cgroup, enables the named controllers in
-    the **parent's** *cgroup.subtree_control* so they are available inside
+    the *cgroup.subtree_control* of every cgroup **above** it (only the
+    parent's before 4.21.0) so they are available inside
     the service's cgroup, and — when the service runs unprivileged
     (**run-as**) — chowns the cgroup directory, *cgroup.procs*,
     *cgroup.subtree_control* and *cgroup.threads* to that user. Nothing
