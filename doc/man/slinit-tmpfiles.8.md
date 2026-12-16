@@ -11,19 +11,19 @@ slinit-tmpfiles - declarative /run and /var bootstrap
 # DESCRIPTION
 
 **slinit-tmpfiles** applies **systemd-tmpfiles.d**(5) directives — every
-line type (since 4.6.0; a subset before) — to create and
-adjust files, directories, symlinks, nodes, attributes and ACLs on
-volatile filesystems (*/run*, */tmp*) or persistent ones (*/var*). Reads config from */etc/tmpfiles.d/\*.conf*,
-*/run/tmpfiles.d/\*.conf*, */usr/local/lib/tmpfiles.d/\*.conf* (since
-4.18.0) and */usr/lib/tmpfiles.d/\*.conf* by
-default. When the same basename exists in more than one directory,
-*/etc* overrides */run*, which overrides */usr/local/lib*, which
-overrides */usr/lib* (as in systemd).
-The surviving files from all directories are applied in alphabetical
-order of their basenames. When *$CREDENTIALS\_DIRECTORY* holds a
-credential named *tmpfiles.extra*, its lines are read after all of
-them, also with configuration files named on the command line, as
-**systemd-tmpfiles** reads it (since 4.18.0).
+line type (since 4.6.0; a subset before) — to create and adjust files,
+directories, symlinks, nodes, attributes and ACLs on volatile
+filesystems (*/run*, */tmp*) or persistent ones (*/var*). Reads config
+from */etc/tmpfiles.d/\*.conf*, */run/tmpfiles.d/\*.conf*,
+*/usr/local/lib/tmpfiles.d/\*.conf* (since 4.18.0) and
+*/usr/lib/tmpfiles.d/\*.conf* by default. When the same basename exists
+in more than one directory, */etc* overrides */run*, which overrides
+*/usr/local/lib*, which overrides */usr/lib* (as in systemd). The
+surviving files from all directories are applied in alphabetical order
+of their basenames. When *$CREDENTIALS\_DIRECTORY* holds a credential
+named *tmpfiles.extra*, its lines are read after all of them, also with
+configuration files named on the command line, as **systemd-tmpfiles**
+reads it (since 4.18.0).
 
 Where **slinit-checkpath**(8) is a *repair* tool (fix permissions
 on an existing path), **slinit-tmpfiles** is a *creation* tool:
@@ -39,21 +39,21 @@ Each line is one directive:
 A field before *ARG* may be quoted with **"** or, when the quote is its
 first character, with **'** (since 4.21.0) to contain spaces; an empty
 quoted one is as **-**, with a warning to write **-** instead (since
-4.21.0; before, **""** was dropped and the fields after it shifted). A quote opened there and not closed fails the
-line. In *ARG*, and inside an unquoted word (*/tmp/it's*), a **'** is an
-ordinary character; **systemd-tmpfiles** refuses such a word. *PATH* must
-be absolute (since 4.21.0; before, a relative one was taken from the
-working directory). Missing fields, or
-**-**, take the defaults on a path the line creates: mode **0755** for
-**d** and **D**, **0644** otherwise, owner **root** (UID 0) and group GID
-0. On a path that is already there a missing or **-** mode, owner or
-group is left as it is (since 4.6.0, as systemd; before, an existing
-directory was re-moded to 0755 and re-owned to root on every run), as it
-always was for **z** and **Z**. *UID* and *GID* may be numbers or
-names; names are looked up in */etc/passwd* and */etc/group* directly,
-and an unknown name fails the line. *AGE* is
-read only by **\--clean** (see below), which is also the only pass a bad
-one fails, unless it is in single quotes: that fails the line at once.
+4.21.0; before, **""** was dropped and the fields after it shifted). A
+quote opened there and not closed fails the line. In *ARG*, and inside
+an unquoted word (*/tmp/it's*), a **'** is an ordinary character;
+**systemd-tmpfiles** refuses such a word. *PATH* must be absolute (since
+4.21.0; before, a relative one was taken from the working directory).
+Missing fields, or **-**, take the defaults on a path the line creates:
+mode **0755** for **d** and **D**, **0644** otherwise, owner **root**
+(UID 0) and group GID 0. On a path that is already there a missing or
+**-** mode, owner or group is left as it is (since 4.6.0, as systemd;
+before, an existing directory was re-moded to 0755 and re-owned to root
+on every run), as it always was for **z** and **Z**. *UID* and *GID* may
+be numbers or names; names are looked up in */etc/passwd* and
+*/etc/group* directly, and an unknown name fails the line. *AGE* is read
+only by **\--clean** (see below), which is also the only pass a bad one
+fails, unless it is in single quotes: that fails the line at once.
 
 A *MODE* of **~***MODE* is masked by the existing inode's bits (a class
 of read, write or execute bits it has nowhere is dropped, and the
@@ -68,27 +68,27 @@ line carrying one failed as an unsupported type): **-** reports a
 failure of the line without making the exit status 1; **+** makes **f**
 truncate (as **F**), **w** append, and **L** replace an existing file or
 symlink (never a directory); **~** Base64-decodes the argument of **f**,
-**F** and **w**; **!** (boot only) is applied, as this tool runs at boot;
-**$** marks the line for **\--purge** (since 4.21.0); **=** is accepted and has no effect; **^** makes the
-argument of **f**, **F** and **w** the name of a credential, whose
-content is written: the file of that name in *$CREDENTIALS\_DIRECTORY*,
-which slinit gives a service that loads credentials (since 4.18.0;
-before, every **^** line was skipped). A credential that was not passed,
-or no *$CREDENTIALS\_DIRECTORY*, skips the line with a message; **~^**
-Base64-decodes the credential; **L?** skips the
-link when its target does not exist. **-** covers the create pass, not
-**r** and **R**.
+**F** and **w**; **!** (boot only) is applied, as this tool runs at
+boot; **$** marks the line for **\--purge** (since 4.21.0); **=** is
+accepted and has no effect; **^** makes the argument of **f**, **F** and
+**w** the name of a credential, whose content is written: the file of
+that name in *$CREDENTIALS\_DIRECTORY*, which slinit gives a service
+that loads credentials (since 4.18.0; before, every **^** line was
+skipped). A credential that was not passed, or no
+*$CREDENTIALS\_DIRECTORY*, skips the line with a message; **~^**
+Base64-decodes the credential; **L?** skips the link when its target
+does not exist. **-** covers the create pass, not **r** and **R**.
 
 *PATH* and the argument of **L**, **C**, **f**, **F** and **w** (after
 its escapes) may carry systemd's specifiers (since 4.6.0): **%a**
 (architecture), **%b** (boot ID), **%m** (machine ID), **%H**, **%l**
-(host name, short), **%q** (pretty host name), **%D** (*/usr/share*), **%v** (kernel
-release), **%o**, **%w**, **%W**, **%B**, **%M**, **%A** (os-release
-fields), **%t** (*/run*), **%S** (*/var/lib*), **%C** (*/var/cache*),
-**%L** (*/var/log*), **%T** (*/tmp*), **%V** (*/var/tmp*), **%h**
-(*/root*), **%u**, **%g** (*root*), **%U**, **%G** (*0*) and **%%**. An
-unknown specifier fails its line; a machine or boot ID that does not
-exist yet (a first boot) skips its line with a message.
+(host name, short), **%q** (pretty host name), **%D** (*/usr/share*),
+**%v** (kernel release), **%o**, **%w**, **%W**, **%B**, **%M**, **%A**
+(os-release fields), **%t** (*/run*), **%S** (*/var/lib*), **%C**
+(*/var/cache*), **%L** (*/var/log*), **%T** (*/tmp*), **%V**
+(*/var/tmp*), **%h** (*/root*), **%u**, **%g** (*root*), **%U**, **%G**
+(*0*) and **%%**. An unknown specifier fails its line; a machine or boot
+ID that does not exist yet (a first boot) skips its line with a message.
 
 A line that removes is refused, and counted as a failure, when a
 specifier in its *PATH* expands to nothing: **r**, **R**, a **D** that
@@ -270,11 +270,11 @@ reported and not expanded.
 :   Print each entry as **would** *TYPE* *PATH* without executing
     anything. With **\--remove** and **\--clean** (since 4.6.0) and
     **\--purge** the **D**, **R**, cleaned and purged lines walk their
-    directories as the real run would and print **would remove** *PATH* (or **would remove
-    directory** *PATH*) for each entry that would go; nothing is
-    removed, locked or re-timed. As systemd's dry run, it is an upper
-    bound: a directory the real run keeps because something stays in it,
-    and what another process has locked, are listed too.
+    directories as the real run would and print **would remove** *PATH*
+    (or **would remove directory** *PATH*) for each entry that would go;
+    nothing is removed, locked or re-timed. As systemd's dry run, it is
+    an upper bound: a directory the real run keeps because something
+    stays in it, and what another process has locked, are listed too.
 
 **\--create** [**\--boot**] [*CONFIG*...] (since 4.6.0)
 :   **systemd-tmpfiles**' own form, for package scripts. In it, as
@@ -329,12 +329,13 @@ reported and not expanded.
     matched by a glob, is never followed, as in systemd: it is named on
     standard error and what it points to is not cleaned (since 4.21.0;
     before, a link root owned was followed). Where a directory was moved
-    and a link left, name the real path. A **C** line whose source does not exist cleans
-    nothing (since 4.21.0). Of several lines creating one path only the first is
-    cleaned by, as systemd ignores the others: a second **d** with a
-    shorter *AGE* cleans nothing. Runs after **\--remove** and before
-    **\--create**. Not taken: **r** and **R** with an *AGE* (systemd
-    258), whose paths are left. **-** does not excuse a failure here.
+    and a link left, name the real path. A **C** line whose source does
+    not exist cleans nothing (since 4.21.0). Of several lines creating
+    one path only the first is cleaned by, as systemd ignores the
+    others: a second **d** with a shorter *AGE* cleans nothing. Runs
+    after **\--remove** and before **\--create**. Not taken: **r** and
+    **R** with an *AGE* (systemd 258), whose paths are left. **-** does
+    not excuse a failure here.
 
 **\--purge** [**\--boot**] *CONFIG*... (since 4.21.0)
 :   Remove what the lines marked **$** create: the path of each **f**,
