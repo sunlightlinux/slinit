@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sunlightlinux/slinit/internal/util"
 	"golang.org/x/sys/unix"
 )
 
@@ -46,8 +47,8 @@ func TestCatchAllKeepsStdioOpenAcrossGC(t *testing.T) {
 		}
 	}
 	// Put the test's own stdout/stderr back so the failure is seen.
-	unix.Dup2(saved1, 1)
-	unix.Dup2(saved2, 2)
+	util.Dup2(saved1, 1)
+	util.Dup2(saved2, 2)
 	if len(closed) > 0 {
 		t.Fatalf("fds %v were closed by the GC after the catch-all replaced os.Stdout/os.Stderr", closed)
 	}

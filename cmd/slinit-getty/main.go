@@ -47,6 +47,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/sunlightlinux/slinit/internal/util"
 	"golang.org/x/sys/unix"
 )
 
@@ -161,7 +162,7 @@ func run(ttyArg, baud, term string, passEnv bool) error {
 	// eventual login exec. dup2 leaves the source fd open; close it
 	// only when it's not one of 0/1/2 already.
 	for _, target := range []int{0, 1, 2} {
-		if err := syscall.Dup2(fd, target); err != nil {
+		if err := util.Dup2(fd, target); err != nil {
 			return fmt.Errorf("dup2 tty to fd %d: %w", target, err)
 		}
 	}

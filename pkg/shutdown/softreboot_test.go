@@ -5,6 +5,7 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/sunlightlinux/slinit/internal/util"
 	"github.com/sunlightlinux/slinit/pkg/logging"
 )
 
@@ -44,8 +45,8 @@ func TestSoftRebootRestoresConsoleFDs(t *testing.T) {
 	// with its output gone. The originals are kept by the catch-all and
 	// name the same fds, which the Dup2s below restore.
 	t.Cleanup(func() {
-		syscall.Dup2(savedOut, 1)
-		syscall.Dup2(savedErr, 2)
+		util.Dup2(savedOut, 1)
+		util.Dup2(savedErr, 2)
 		syscall.Close(savedOut)
 		syscall.Close(savedErr)
 	})

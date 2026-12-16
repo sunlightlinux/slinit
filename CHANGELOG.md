@@ -194,6 +194,13 @@ verified with `git tag -v`.
 
 ### Fixed
 
+- **slinit compiles on arm64 and riscv64.** `slinit`,
+  `slinit-runner`, `slinit-getty` and everything else that uses
+  `pkg/logging` or `pkg/process` did not: dup2(2) does not exist there,
+  and a link count has another width. CI now checks both with `go vet`.
+  They are compiled, not tested: the functional suite runs on x86-64, and
+  `system-call-filter` has a system call table for x86-64 only.
+
 - **`slinitctl` says what a refusal means.** A reply a command did not
   expect was printed as its number alone, `unexpected reply: 52`. The
   number stays, for a bug report, and its meaning follows it: the daemon

@@ -7,10 +7,10 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
+	"github.com/sunlightlinux/slinit/internal/util"
 	"golang.org/x/sys/unix"
 )
 
@@ -154,10 +154,10 @@ func TestCatchAllReattachAfterRedirect(t *testing.T) {
 		t.Fatalf("open side: %v", err)
 	}
 	defer side.Close()
-	if err := syscall.Dup2(int(side.Fd()), 1); err != nil {
+	if err := util.Dup2(int(side.Fd()), 1); err != nil {
 		t.Fatalf("dup2 stdout to side: %v", err)
 	}
-	if err := syscall.Dup2(int(side.Fd()), 2); err != nil {
+	if err := util.Dup2(int(side.Fd()), 2); err != nil {
 		t.Fatalf("dup2 stderr to side: %v", err)
 	}
 	// Through renewStdio, as setupConsole's caller would: a dropped

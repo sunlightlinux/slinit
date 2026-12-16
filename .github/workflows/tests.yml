@@ -339,6 +339,13 @@ jobs:
       - name: go vet
         run: go vet ./...
 
+      - name: go vet for arm64 and riscv64
+        # Type-checks every package and test there; nothing is run.
+        run: |
+          for arch in arm64 riscv64; do
+            GOARCH=$arch CGO_ENABLED=0 go vet ./...
+          done
+
       - name: Let user namespaces carry capabilities
         # ubuntu-latest (24.04) sets apparmor_restrict_unprivileged_userns:
         # unshare may create a user namespace, but what it runs there gets

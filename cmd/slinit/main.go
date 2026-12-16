@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/sunlightlinux/slinit/internal/crashguard"
+	"github.com/sunlightlinux/slinit/internal/util"
 	"github.com/sunlightlinux/slinit/pkg/bootmode"
 	"github.com/sunlightlinux/slinit/pkg/config"
 	"github.com/sunlightlinux/slinit/pkg/control"
@@ -464,8 +465,8 @@ func main() {
 			// already /dev/console); on soft-reboot it restores the
 			// invariant that StartCatchAll expects.
 			if cf, err := os.OpenFile("/dev/console", os.O_RDWR, 0); err == nil {
-				syscall.Dup2(int(cf.Fd()), 1)
-				syscall.Dup2(int(cf.Fd()), 2)
+				util.Dup2(int(cf.Fd()), 1)
+				util.Dup2(int(cf.Fd()), 2)
 				cf.Close()
 				// fd 1 is trustworthy again, so re-sample. The value
 				// taken at the top of main described whatever the

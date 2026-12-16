@@ -85,7 +85,7 @@ func TestSeccompDenies(t *testing.T) {
 		probe := func(tag string) {
 			fmt.Printf("%s mlock %v\n", tag, unix.Mlock(buf))
 			_ = unix.Munlock(buf)
-			_, _, e := unix.Syscall(unix.SYS_MODIFY_LDT, 0, uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
+			_, _, e := unix.Syscall(sysModifyLDT, 0, uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
 			fmt.Printf("%s modify_ldt %v\n", tag, e)
 		}
 		probe("before")

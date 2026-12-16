@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"unsafe"
 
+	"github.com/sunlightlinux/slinit/internal/util"
 	"github.com/sunlightlinux/slinit/pkg/logging"
 	"golang.org/x/sys/unix"
 )
@@ -471,7 +472,7 @@ func setupConsole() error {
 	if err != nil {
 		return err
 	}
-	if err := syscall.Dup2(int(consR.Fd()), 0); err != nil {
+	if err := util.Dup2(int(consR.Fd()), 0); err != nil {
 		consR.Close()
 		return err
 	}
@@ -484,11 +485,11 @@ func setupConsole() error {
 	if err != nil {
 		return err
 	}
-	if err := syscall.Dup2(int(consW.Fd()), 1); err != nil {
+	if err := util.Dup2(int(consW.Fd()), 1); err != nil {
 		consW.Close()
 		return err
 	}
-	if err := syscall.Dup2(int(consW.Fd()), 2); err != nil {
+	if err := util.Dup2(int(consW.Fd()), 2); err != nil {
 		consW.Close()
 		return err
 	}

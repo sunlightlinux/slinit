@@ -9,12 +9,12 @@ import (
 	"path/filepath"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"time"
 
 	"golang.org/x/sys/unix"
 
 	"github.com/sunlightlinux/slinit/internal/crashguard"
+	"github.com/sunlightlinux/slinit/internal/util"
 )
 
 const (
@@ -135,13 +135,13 @@ func StartCatchAll(logPath string) (*CatchAllLogger, error) {
 	}
 
 	// Redirect fd 1 and fd 2 to the pipe write end.
-	if err := syscall.Dup2(int(pw.Fd()), 1); err != nil {
+	if err := util.Dup2(int(pw.Fd()), 1); err != nil {
 		pr.Close()
 		pw.Close()
 		console.Close()
 		return nil, fmt.Errorf("dup2 stdout: %w", err)
 	}
-	if err := syscall.Dup2(int(pw.Fd()), 2); err != nil {
+	if err := util.Dup2(int(pw.Fd()), 2); err != nil {
 		pr.Close()
 		pw.Close()
 		console.Close()
@@ -445,10 +445,10 @@ func (c *CatchAllLogger) SetConsoleMuted(v bool) {
 // out-of-order timestamps. Calling Reattach restores the invariant
 // "every log line goes through the pipe in chronological order".
 func (c *CatchAllLogger) ReattachStdoutErr() error {
-	if err := syscall.Dup2(int(c.pipeW.Fd()), 1); err != nil {
+	if err := util.Dup2(int(c.pipeW.Fd()), 1); err != nil {
 		return fmt.Errorf("dup2 stdout: %w", err)
 	}
-	if err := syscall.Dup2(int(c.pipeW.Fd()), 2); err != nil {
+	if err := util.Dup2(int(c.pipeW.Fd()), 2); err != nil {
 		return fmt.Errorf("dup2 stderr: %w", err)
 	}
 	renewStdio()
@@ -461,8 +461,8 @@ func (c *CatchAllLogger) Stop() {
 	c.closeOnce.Do(func() {
 		// Close the write end so the drain goroutine gets EOF.
 		// First restore fd 1/2 to console so further writes don't break.
-		syscall.Dup2(int(c.console.Fd()), 1)
-		syscall.Dup2(int(c.console.Fd()), 2)
+		util.Dup2(int(c.console.Fd()), 1)
+		util.Dup2(int(c.console.Fd()), 2)
 		renewStdio()
 
 		c.beginFlush()

@@ -33,6 +33,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/sunlightlinux/slinit/internal/util"
 	"github.com/sunlightlinux/slinit/pkg/hooks"
 	"github.com/sunlightlinux/slinit/pkg/logging"
 	"golang.org/x/sys/unix"
@@ -256,9 +257,9 @@ func Do(newroot, newinit string, logger *logging.Logger, stopServices func()) er
 	//    mount-move) and the chroot rebinds "/" so /dev/console
 	//    resolves under the new root. Best-effort.
 	if fd, err := syscall.Open("/dev/console", syscall.O_RDWR, 0); err == nil {
-		_ = syscall.Dup2(fd, 0)
-		_ = syscall.Dup2(fd, 1)
-		_ = syscall.Dup2(fd, 2)
+		_ = util.Dup2(fd, 0)
+		_ = util.Dup2(fd, 1)
+		_ = util.Dup2(fd, 2)
 		if fd > 2 {
 			_ = syscall.Close(fd)
 		}

@@ -371,7 +371,7 @@ func statMount(fd int, st *unix.Stat_t) (mnt uint64, ok bool, err error) {
 		st.Ino = sx.Ino
 		st.Mode = uint32(sx.Mode)
 		st.Uid, st.Gid = sx.Uid, sx.Gid
-		st.Nlink = uint64(sx.Nlink)
+		setNlink(&st.Nlink, sx.Nlink)
 		return sx.Mnt_id, true, nil
 	}
 	// No statx, none allowed (a seccomp filter of the container), or a
@@ -1011,3 +1011,7 @@ func ConfigDirRestorePending(path string) bool {
 	_, err := unix.Lgetxattr(path, configRestoreXattr, make([]byte, 64))
 	return err == nil || err == unix.ERANGE || err == unix.E2BIG
 }
+
+// setNlink is for Stat_t.Nlink, which is 64 bits wide on amd64 and 32 on
+// arm64 and riscv64.
+func setNlink[T uint32 | uint64](dst *T, n uint32) { *dst = T(n) }
