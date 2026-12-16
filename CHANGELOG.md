@@ -532,6 +532,16 @@ verified with `git tag -v`.
   started is also waited for: it stayed a zombie, and slinit kept a
   descriptor for each.
 
+- **A log file that cannot be opened or rotated for a while costs fewer
+  lines.** When the logfile could not be opened, its lines were also lost
+  to the journal, the `output-logger` and the syslog forwarder; they now get
+  them, and the failure is logged, once. When a rotation could not rename
+  the file (a read-only filesystem, a name too long), every line after
+  `log-max-size` was lost, with an error for each; slinit now goes on
+  writing to the same file and tries the rotation again a minute later. An
+  alert file that could not be opened once was given up until the next
+  start; it is now tried at each line.
+
 ## [4.20.0] — 2026-12-13
 
 **`slinit-journalctl` shows the whole current boot.** One change on top

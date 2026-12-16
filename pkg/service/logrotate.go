@@ -124,11 +124,13 @@ type LogRotator struct {
 	alertFilePath string
 	alertLevel    int
 	alertFile     *os.File
-	// alertOpenFailed is a one-shot latch that suppresses further open
-	// attempts (and their error logs) once the alert file has failed
-	// to open. Reset only when the rotator is torn down; a persistent
-	// path problem would otherwise spam the daemon log per line.
+	// alertOpenFailed and fileOpenFailed: the last open of the alert
+	// file, or of the log file, failed and was reported. Every line
+	// tries again, so a path that is usable once more (a descriptor
+	// came free, a filesystem was remounted) is used; only the first
+	// failure in a row is logged, or the daemon log got one per line.
 	alertOpenFailed bool
+	fileOpenFailed  bool
 
 	// openFiles holds the log-file and alert-file as last opened, for
 	// Close to read without mu: a reader blocked writing to a FIFO
@@ -139,6 +141,7 @@ type LogRotator struct {
 	file           *os.File
 	currentSize    int64
 	lastRotate     time.Time
+	rotateRetryAt  time.Time // no size rotation before it: the last rename failed
 	rotateTimer    *time.Timer
 	enospcReported bool // one-shot: we already logged the ENOSPC drain event
 	pipeR          *os.File
@@ -715,9 +718,7 @@ func (lr *LogRotator) processLine(line []byte) {
 
 	// Alert channel: mirror high-severity lines to the alert file
 	// BEFORE the levelMax gate — routing there is independent of what
-	// the main sink decides. Failures don't affect the main write; a
-	// one-shot latch (alertOpenFailed) prevents log-spam if the alert
-	// path is broken.
+	// the main sink decides. Failures don't affect the main write.
 	if lr.alertLevel >= 0 && lineLevel <= lr.alertLevel {
 		lr.flushPendLocked()
 		lr.writeAlertLocked(out)
@@ -734,16 +735,18 @@ func (lr *LogRotator) processLine(line []byte) {
 	// Open file if needed. A rotator with no path is journal-only
 	// (log-type = journal): no file to open, and the write below is
 	// skipped once the line is forwarded and queued for the journal.
+	// One whose file cannot be opened (a full or read-only filesystem,
+	// no free descriptor) still goes to the other destinations, as one
+	// whose write fails does.
 	if lr.file == nil && lr.filePath != "" {
-		if err := lr.openFileLocked(); err != nil {
-			return
-		}
+		_ = lr.openFileLocked()
 	}
 
 	// Check size-based rotation. Pending lines count as written; if
 	// this line would not fit, write them out first, as their size
 	// was not added for any that failed.
-	if lr.maxSize > 0 && lr.currentSize+int64(len(lr.pend)+len(out)) > lr.maxSize {
+	if lr.maxSize > 0 && lr.currentSize+int64(len(lr.pend)+len(out)) > lr.maxSize &&
+		!time.Now().Before(lr.rotateRetryAt) {
 		lr.flushPendLocked()
 		if lr.currentSize+int64(len(out)) > lr.maxSize {
 			lr.rotateLocked()
@@ -809,10 +812,10 @@ func (lr *LogRotator) processLine(line []byte) {
 		emitLine, emitLevel, emitFields = true, lineLevel, lr.journalFields
 	}
 
-	if lr.filePath == "" {
-		return
+	if lr.file == nil {
+		return // no logfile, or not opened
 	}
-	if lr.batching && lr.file != nil && lr.fileRegular {
+	if lr.batching && lr.fileRegular {
 		lr.pend = append(lr.pend, out...)
 		lr.pendEnds = append(lr.pendEnds, len(lr.pend))
 		if len(lr.pend) >= rotatorBatchBytes {
@@ -982,27 +985,28 @@ func (lr *LogRotator) sanitizeInPlace(buf []byte) {
 }
 
 // writeAlertLocked writes a decorated line to the s6-log-style priority
-// alert channel, opening the file lazily on first use. Errors are
-// logged once (per rotator lifetime) via alertOpenFailed and never
-// propagate to the main sink — the alert file is a best-effort
+// alert channel, opening the file lazily on first use. An open that
+// fails is logged once until one succeeds (alertOpenFailed) and never
+// propagates to the main sink — the alert file is a best-effort
 // secondary output, not a hard dependency of the log pipeline. Must
 // be called with lr.mu held.
 func (lr *LogRotator) writeAlertLocked(out []byte) {
-	if lr.alertFilePath == "" || lr.alertOpenFailed {
+	if lr.alertFilePath == "" {
 		return
 	}
 	if lr.alertFile == nil {
 		f, err := openSafeFile(lr.alertFilePath,
 			unix.O_WRONLY|unix.O_CREAT|unix.O_APPEND|unix.O_NONBLOCK, lr.filePerms)
 		if err != nil {
-			lr.alertOpenFailed = true
-			if lr.logger != nil {
+			if !lr.alertOpenFailed && lr.logger != nil {
 				lr.logger.Error(
-					"Service '%s': alert-file open failed (%s): %v; disabling channel",
+					"Service '%s': alert-file open failed (%s): %v; its lines are lost until it can be opened",
 					lr.serviceName, lr.alertFilePath, err)
 			}
+			lr.alertOpenFailed = true
 			return
 		}
+		lr.alertOpenFailed = false
 		// Match the main sink's ownership policy so operators can
 		// downgrade permissions on the file without slinit racing to
 		// re-chown it back on every rotation.
@@ -1038,8 +1042,15 @@ func (lr *LogRotator) writeAlertLocked(out []byte) {
 func (lr *LogRotator) openFileLocked() error {
 	f, err := openSafeFile(lr.filePath, unix.O_WRONLY|unix.O_CREAT|unix.O_APPEND|unix.O_NONBLOCK, lr.filePerms)
 	if err != nil {
+		if !lr.fileOpenFailed && lr.logger != nil {
+			lr.logger.Error(
+				"Service '%s': logfile open failed (%s): %v; lines are lost to it until it can be opened",
+				lr.serviceName, lr.filePath, err)
+		}
+		lr.fileOpenFailed = true
 		return err
 	}
+	lr.fileOpenFailed = false
 	if lr.fileUID >= 0 || lr.fileGID >= 0 {
 		_ = f.Chown(lr.fileUID, lr.fileGID)
 	}
@@ -1066,6 +1077,10 @@ func (lr *LogRotator) timedRotateLocked() {
 	}
 	lr.rotateLocked()
 }
+
+// rotateRetryInterval is how long a logfile that could not be renamed
+// grows past log-max-size before a size rotation is tried again.
+const rotateRetryInterval = time.Minute
 
 // rotateLocked rotates the logfile. Must be called with mu held.
 func (lr *LogRotator) rotateLocked() {
@@ -1105,6 +1120,13 @@ func (lr *LogRotator) rotateLocked() {
 		if lr.logger != nil {
 			lr.logger.Error("Service '%s': logfile rotate rename failed: %v", lr.serviceName, err)
 		}
+		// Go on in the same file, past its size, and leave size rotation
+		// alone for a while. Without the reopen the line that asked for
+		// the rotation was lost, and so was every one after it: each
+		// opened the file, found it too big and failed the rename again,
+		// with an error in the daemon log.
+		lr.rotateRetryAt = time.Now().Add(rotateRetryInterval)
+		lr.openFileLocked()
 		return
 	}
 
@@ -1337,13 +1359,19 @@ func (lr *LogRotator) Close() {
 	}
 	// The reader is done with the sink: close our write end, so the
 	// output-logger sees EOF rather than only being killed.
-	if c, ok := lr.sink.(io.Closer); ok {
-		_ = c.Close()
-	}
+	lr.closeSink()
 	// Reader is drained; the UDP socket is exclusively ours to close.
 	if lr.forwarder != nil {
 		lr.forwarder.Close()
 		lr.forwarder = nil
+	}
+}
+
+// closeSink closes the write end of the output-logger's pipe. A line the
+// reader still has for it is lost to the logger. Idempotent.
+func (lr *LogRotator) closeSink() {
+	if c, ok := lr.sink.(io.Closer); ok {
+		_ = c.Close()
 	}
 }
 
