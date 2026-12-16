@@ -56,6 +56,16 @@ func (lb *LogBuffer) CloseWriteEnd() {
 	}
 }
 
+// abandonPipe closes both ends of a pipe CreatePipe made for a start
+// that failed, so that no reader was started on it.
+func (lb *LogBuffer) abandonPipe() {
+	lb.CloseWriteEnd()
+	if lb.pipeR != nil {
+		lb.pipeR.Close()
+		lb.pipeR = nil
+	}
+}
+
 // StartReader starts the goroutine that reads from the pipe into the buffer.
 func (lb *LogBuffer) StartReader() {
 	if lb.pipeR == nil {

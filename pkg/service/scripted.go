@@ -406,7 +406,7 @@ func (s *ScriptedService) BringUp() bool {
 	if err != nil {
 		s.exitStatus = noteStartExecFailure(s.Record(), err)
 		if outputPipe != nil && s.logType == LogToBuffer {
-			s.logBuf.CloseWriteEnd()
+			s.logBuf.abandonPipe()
 		} else if outputPipe != nil && s.logType == LogToFile {
 			outputPipe.Close()
 		}

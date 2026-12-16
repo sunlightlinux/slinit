@@ -542,6 +542,14 @@ verified with `git tag -v`.
   alert file that could not be opened once was given up until the next
   start; it is now tried at each line.
 
+- **A failed start closes what it opened for the service's output at
+  once.** When a start failed later on, for instance because no descriptor
+  was left for the readiness pipe, the pipes of its log, its loggers and
+  its rotated logfile stayed open until a garbage collection, and the pipe
+  of `log-type = buffer` until the next start, in a slinit that was short
+  of descriptors. A stopped service with both a `logfile` and an
+  `output-logger` likewise kept the logger's pipe until its next start.
+
 ## [4.20.0] — 2026-12-13
 
 **`slinit-journalctl` shows the whole current boot.** One change on top

@@ -3438,11 +3438,16 @@ func (s *ProcessService) startProcess() error {
 			var err error
 			s.logRotator, err = NewLogRotator(cfg)
 			if err != nil {
+				if c, ok := loggerSink.(io.Closer); ok {
+					c.Close()
+				}
+				s.dropStartOutput(nil, nil)
 				return fmt.Errorf("failed to create log rotator: %w", err)
 			}
 			var pipeErr error
 			outputPipe, pipeErr = s.logRotator.CreatePipe()
 			if pipeErr != nil {
+				s.dropStartOutput(nil, nil)
 				return fmt.Errorf("failed to create log rotator pipe: %w", pipeErr)
 			}
 		} else {
@@ -3517,10 +3522,12 @@ func (s *ProcessService) startProcess() error {
 		var rerr error
 		s.stderrRotator, rerr = NewLogRotator(s.rotatorConfigForStderr(s.stderrLogFile))
 		if rerr != nil {
+			s.dropStartOutput(outputPipe, nil)
 			return fmt.Errorf("stderr-logfile: %w", rerr)
 		}
 		errorPipe, rerr = s.stderrRotator.CreatePipe()
 		if rerr != nil {
+			s.dropStartOutput(outputPipe, nil)
 			return fmt.Errorf("stderr-logfile pipe: %w", rerr)
 		}
 	}
@@ -3536,15 +3543,8 @@ func (s *ProcessService) startProcess() error {
 			s.errorLogger, s.serviceName, "error-logger", s.services.logger,
 			s.hasRunningProcess)
 		if err != nil {
-			// Clean up the output-logger we already started
-			if s.loggerSup != nil {
-				s.loggerSup.Stop()
-				s.loggerSup = nil
-			}
-			if outputPipe != nil {
-				outputPipe.Close()
-				outputPipe = nil
-			}
+			// The output-logger is running already.
+			s.dropStartOutput(outputPipe, nil)
 			return fmt.Errorf("error-logger: %w", err)
 		}
 	}
@@ -3566,17 +3566,9 @@ func (s *ProcessService) startProcess() error {
 	// Set up readiness notification pipe if configured
 	var notifyPipeWrite *os.File
 	if s.HasReadyNotification() {
-		pr, pw, err := os.Pipe()
+		pr, pw, err := newPipe()
 		if err != nil {
-			if outputPipe != nil && s.logType == LogToBuffer {
-				s.logBuf.CloseWriteEnd()
-			} else if outputPipe != nil && (s.logType == LogToFile || s.logType == LogToJournal) {
-				outputPipe.Close()
-			} else if s.syslogForwarderOnly != nil && outputPipe != nil {
-				outputPipe.Close()
-				s.syslogForwarderOnly.Close()
-				s.syslogForwarderOnly = nil
-			}
+			s.dropStartOutput(outputPipe, errorPipe)
 			return err
 		}
 		s.readyPipeRead = pr
@@ -3681,41 +3673,7 @@ func (s *ProcessService) startProcess() error {
 		// errno, and without this the service was left with an empty
 		// status and a stop reason still saying "normal".
 		s.exitStatus = noteStartExecFailure(s.Record(), err)
-		if outputPipe != nil && s.logType == LogToBuffer {
-			s.logBuf.CloseWriteEnd()
-		} else if outputPipe != nil && (s.logType == LogToFile || s.logType == LogToJournal) {
-			if s.logRotator != nil {
-				s.logRotator.Close()
-				s.logRotator = nil
-			} else {
-				outputPipe.Close()
-			}
-		} else if outputPipe != nil && s.logType == LogToPipe && s.sharedLoggerName != "" {
-			outputPipe.Close() // the mux's pipe for this start
-		}
-		if s.stderrRotator != nil {
-			s.stderrRotator.Close()
-			s.stderrRotator = nil
-		}
-		if s.logType == LogToCommand {
-			if outputPipe != nil {
-				outputPipe.Close()
-			}
-			if errorPipe != nil {
-				errorPipe.Close()
-			}
-			s.stopLoggerCommands()
-		}
-		if s.syslogForwarderOnly != nil {
-			// StartProcess failed after forwarder + pipe were
-			// created — release the UDP socket + close pipe
-			// write end so the reader goroutine exits.
-			if outputPipe != nil {
-				outputPipe.Close()
-			}
-			s.syslogForwarderOnly.Close()
-			s.syslogForwarderOnly = nil
-		}
+		s.dropStartOutput(outputPipe, errorPipe)
 		if notifyPipeWrite != nil {
 			notifyPipeWrite.Close()
 			s.readyPipeRead.Close()
@@ -3841,6 +3799,37 @@ func (s *ProcessService) startProcess() error {
 	}
 
 	return nil
+}
+
+// dropStartOutput undoes the output setup of a start that fails before
+// it has a process: the pipes, the rotators and the loggers made for it.
+// Some of these stayed open until a garbage collection came to them, or
+// the next start did, in a slinit that may be short of descriptors. The
+// pipe of log-type = pipe belongs to the service, not to one start, and
+// stays.
+// outputPipe and errorPipe are this start's, nil for none. Caller holds
+// queueMu.
+func (s *ProcessService) dropStartOutput(outputPipe, errorPipe *os.File) {
+	if outputPipe != nil && (s.logType != LogToPipe || s.sharedLoggerName != "") {
+		outputPipe.Close()
+	}
+	if errorPipe != nil {
+		errorPipe.Close()
+	}
+	if outputPipe != nil && s.logType == LogToBuffer {
+		s.logBuf.abandonPipe()
+	}
+	// Stopped before the rotator that feeds it is closed, as on a
+	// restart.
+	if s.loggerSup != nil {
+		s.loggerSup.Stop()
+		s.loggerSup = nil
+	}
+	if s.logRotator != nil {
+		s.logRotator.Close()
+		s.logRotator = nil
+	}
+	s.stopLoggerCommands() // the stderr rotator and logger, the forwarder
 }
 
 // watchReadyPipe monitors the read-end of the readiness notification pipe.
@@ -5145,6 +5134,10 @@ func (s *ProcessService) stopLoggerCommands() {
 	if s.loggerSup != nil {
 		s.loggerSup.Stop()
 		s.loggerSup = nil
+		// The rotator itself is closed by the next start.
+		if s.logRotator != nil {
+			s.logRotator.closeSink()
+		}
 	}
 	if s.stderrRotator != nil {
 		s.stderrRotator.Close()
