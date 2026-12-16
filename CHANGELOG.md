@@ -557,6 +557,13 @@ verified with `git tag -v`.
   looks again until the start or stop timeout, as it does for a pid file
   that is not written yet.
 
+- **A cgroup that cannot be read is not taken as empty.** With
+  `exit-type = cgroup`, a `cgroup.events` slinit had no descriptor to open
+  ended the stop with the workload still running, and the service could be
+  started a second time beside it. Likewise an OOM count that could not be
+  read at the start was taken as zero, and a kill from an earlier run then
+  stopped the new one (`oom-policy`).
+
 ## [4.20.0] — 2026-12-13
 
 **`slinit-journalctl` shows the whole current boot.** One change on top

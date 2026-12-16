@@ -2029,8 +2029,8 @@ const cgroupDrainTimeout = 30 * time.Second
 const cgroupDrainPollInterval = 200 * time.Millisecond
 
 // readCgroupPopulated reads cgroup.events and returns whether the
-// "populated 1" line is set. A read error (cgroup gone) is reported as
-// unpopulated — the drain is over either way.
+// "populated 1" line is set. cgroupProcesses tells a cgroup that is gone
+// from a read that failed.
 func readCgroupPopulated(cgPath string) (bool, error) {
 	data, err := os.ReadFile(cgPath + "/cgroup.events")
 	if err != nil {
@@ -2051,8 +2051,9 @@ func readCgroupPopulated(cgPath string) (bool, error) {
 func (s *ProcessService) waitCgroupThenDispatch(cgPath string, state ServiceState, exit process.ChildExit) {
 	deadline := time.Now().Add(cgroupDrainTimeout)
 	for {
-		populated, err := readCgroupPopulated(cgPath)
-		if err != nil || !populated {
+		// A read that failed for want of a descriptor does not say the
+		// cgroup is empty (cgroupProcesses): look again.
+		if populated, _ := cgroupProcesses(cgPath); !populated {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -4277,7 +4278,7 @@ func (s *ProcessService) dispatchExitLocked(exit process.ChildExit) {
 	// "waiting for a healthy workload to finish".
 	if s.exitType == ExitTypeCgroup && state != StateStarting {
 		if cgPath := s.OwnCgroupPath(); cgPath != "" {
-			if populated, _ := readCgroupPopulated(cgPath); populated {
+			if populated, _ := cgroupProcesses(cgPath); populated {
 				s.services.logger.Info(
 					"Service '%s': main pid exited, waiting for cgroup drain (exit-type=cgroup)",
 					s.serviceName)
