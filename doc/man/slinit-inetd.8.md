@@ -1,4 +1,4 @@
-% SLINIT-INETD 8 "2026-10-11" "slinit" "Sunlight Linux"
+% SLINIT-INETD 8 "2026-12-16" "slinit" "Sunlight Linux"
 
 ## NAME
 
@@ -122,6 +122,35 @@ on to *PROGRAM*: it gets a connected socket on its standard input,
 output and error, not the listeners they describe. With **\--fds**
 *listen-fds* they are set anew, for the connection on file
 descriptor 3.
+
+*PROGRAM* is told about its connection in these variables, as systemd
+tells an **Accept=yes** instance (since 4.21.0). The helper's own
+variables of these names are not passed on, so a service that sets one
+itself does not override the connection's, where under systemd the
+unit's **Environment=** would.
+
+**REMOTE_ADDR**
+:   The address of the remote peer. For a TCP connection its IP address:
+    an IPv4 client of an IPv6 listener is written as IPv4, and a
+    link-local address has its interface, *fe80::1%eth0*. For a Unix
+    socket, the absolute path the peer bound its end to, or *@* and its
+    name in the abstract namespace; not set when the peer bound none,
+    as most do not, or a relative path.
+
+    **A Unix peer chooses that name itself**, so it identifies nobody:
+    use the socket's permissions, or **SO_PEERCRED**. It may hold any
+    character. Control characters, quotes, backslashes and bytes
+    outside ASCII are written as C escapes (*\\n*, *\\"*, *\\377*), so
+    the value is one line, but it can hold spaces and shell
+    metacharacters: quote it.
+
+**REMOTE_PORT**
+:   The port of the remote peer, decimal. Not set for a Unix socket.
+
+**SO_COOKIE**
+:   The kernel's cookie for the connection, decimal (**SO_COOKIE** in
+    **socket**(7)): what **ss -e** shows as *sk:*, there in hexadecimal.
+    Not set where the kernel has none.
 
 ## EXIT STATUS
 

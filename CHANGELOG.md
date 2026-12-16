@@ -183,6 +183,15 @@ verified with `git tag -v`.
   less than everyone else, as systemd does: whoever drops that group
   gains access. Nothing fails because of it.
 
+- **A `socket-accept` instance knows who connected.** `slinit-inetd`
+  sets `REMOTE_ADDR`, `REMOTE_PORT` and `SO_COOKIE` for each instance, as
+  systemd does for an `Accept=yes` one, in both `socket-accept-fds`
+  modes. An IPv4 client of an IPv6 listener is written as IPv4. A Unix
+  peer has only `REMOTE_ADDR`, and only when it bound its socket to a
+  path or an abstract name; it picks that name itself, so it is written
+  with C escapes. The three names are no longer passed on from the
+  service's own environment: they always describe the connection.
+
 ### Fixed
 
 - **`slinitctl` says what a refusal means.** A reply a command did not
@@ -310,6 +319,11 @@ verified with `git tag -v`.
 
 - `slinit-coredumpctl -F` prints numbers from 1000000 up as they are. It
   printed `1.234567e+06` for PID 1234567.
+
+- **`slinit-inetd` logs a Unix client's address escaped.** A client can
+  bind its socket to a path with a newline in it, and the "connection
+  from" line wrote it as it was, so a local user could add lines of their
+  own making to the service's log.
 
 ## [4.20.0] — 2026-12-13
 

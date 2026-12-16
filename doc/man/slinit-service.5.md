@@ -4062,6 +4062,11 @@ mlockall       = current+future
     Each instance's stderr is the client's socket, which is inetd
     behaviour and worth knowing before using this on a chatty program.
 
+    Each instance has the remote peer's address in **REMOTE_ADDR** and
+    **REMOTE_PORT**, and the connection's **SO_COOKIE**, as systemd
+    sets them (since 4.21.0); **slinit-inetd**(8) has the details, and
+    what a Unix peer can put in them.
+
 **socket-accept-fds**=*stdio*|*listen-fds* (since 4.18.0)
 :   With **socket-accept**, where each instance gets its connection.
     *stdio*, the default, is inetd's: on standard input, output and

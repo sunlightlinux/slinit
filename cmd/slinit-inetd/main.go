@@ -34,6 +34,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -351,8 +352,10 @@ func isResourceExhaustion(err error) bool {
 func handle(conn net.Conn, h handler) error {
 	argv := h.argv
 	if !h.quiet {
+		// A Unix client picks its own address: escaped, or a newline
+		// in it would write log lines of the client's making.
 		fmt.Fprintf(os.Stderr, "slinit-inetd: connection from %s on %s\n",
-			conn.RemoteAddr(), conn.LocalAddr())
+			cescape(fmt.Sprint(conn.RemoteAddr())), conn.LocalAddr())
 	}
 
 	f, err := connFile(conn)
@@ -361,6 +364,7 @@ func handle(conn net.Conn, h handler) error {
 		return err
 	}
 
+	env := append(childEnv(os.Environ()), peerEnv(conn, int(f.Fd()))...)
 	var cmd *exec.Cmd
 	if h.mode == fdsListen {
 		// The program is looked up here, as exec.Command does, so a
@@ -373,7 +377,7 @@ func handle(conn net.Conn, h handler) error {
 		}
 		cmd, err = startViaSelf(func(self string) *exec.Cmd {
 			c := exec.Command(self, append([]string{listenPIDExecArg, path}, argv...)...)
-			c.Env = append(childEnv(os.Environ()), "LISTEN_FDS=1", "LISTEN_FDNAMES="+h.fdname)
+			c.Env = append(slices.Clip(env), "LISTEN_FDS=1", "LISTEN_FDNAMES="+h.fdname)
 			c.ExtraFiles = []*os.File{f} // fd 3
 			// The instance's stdio is the service's, as systemd gives
 			// an Accept=yes instance whose streams are not socket.
@@ -391,7 +395,7 @@ func handle(conn net.Conn, h handler) error {
 		return cmd.Wait()
 	}
 	cmd = exec.Command(argv[0], argv[1:]...)
-	cmd.Env = childEnv(os.Environ())
+	cmd.Env = env
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = f, f, f
 	err = cmd.Start()
 	// The child gets the socket on its descriptors; both copies
@@ -467,9 +471,14 @@ func execWithListenPID(path string, argv []string) {
 // child gets on stdio; left in, a child that speaks the protocol (or
 // a library acting on it) would take fd 3 for a listener, and
 // LISTEN_PID's check cannot save it once a wrapper sits in between.
+// Without the names peerEnv sets either: they describe a connection,
+// and one inherited from anywhere else describes another.
 func childEnv(env []string) []string {
 	out := make([]string, 0, len(env))
 	for _, kv := range env {
+		if slices.ContainsFunc(peerEnvNames, func(n string) bool { return strings.HasPrefix(kv, n) }) {
+			continue
+		}
 		if strings.HasPrefix(kv, "LISTEN_FDS=") || strings.HasPrefix(kv, "LISTEN_PID=") ||
 			strings.HasPrefix(kv, "LISTEN_PIDFDID=") || strings.HasPrefix(kv, "LISTEN_FDNAMES=") {
 			continue
