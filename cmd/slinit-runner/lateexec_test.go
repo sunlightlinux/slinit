@@ -215,3 +215,34 @@ func TestNofileSetWhileAtTheGate(t *testing.T) {
 		}
 	}
 }
+
+// --rlimit-nofile is the limit the service gets, also one the runtime could
+// have set itself (soft one below hard) and whatever the runtime's startup
+// made of the one slinit set from outside. A refused one changes nothing.
+func TestRlimitNofileFlag(t *testing.T) {
+	runner := buildLateRunner(t)
+	var rl unix.Rlimit
+	if err := unix.Getrlimit(unix.RLIMIT_NOFILE, &rl); err != nil || rl.Max < 1000 || rl.Max == unix.RLIM_INFINITY {
+		t.Skip("hard RLIMIT_NOFILE out of range")
+	}
+	max := strconv.FormatUint(rl.Max, 10)
+	below := strconv.FormatUint(rl.Max-1, 10)
+	for name, args := range map[string][]string{"plain": nil, "late": lateLimitArgs} {
+		for _, c := range []struct{ spec, want string }{
+			{below + ":" + max, below + "\n" + max + "\n"},
+			{"499:500", "499\n500\n"},
+			{"345:" + max, "345\n" + max + "\n"},
+			{"500:500", "500\n500\n"},
+			{"600:500", "300\n" + max + "\n"},
+		} {
+			cmd := exec.Command("/bin/sh", append([]string{"-c", `ulimit -Sn 300; exec "$@"`, "sh", runner, "--rlimit-nofile=" + c.spec},
+				append(args[:len(args):len(args)], "--", "/bin/sh", "-c", "ulimit -Sn; ulimit -Hn")...)...)
+			var out, errOut strings.Builder
+			cmd.Stdout, cmd.Stderr = &out, &errOut
+			err := cmd.Run()
+			if err != nil || out.String() != c.want || (errOut.Len() != 0) != (c.spec == "600:500") {
+				t.Errorf("%s %s: %v, %q, %q, want %q", name, c.spec, err, out.String(), errOut.String(), c.want)
+			}
+		}
+	}
+}

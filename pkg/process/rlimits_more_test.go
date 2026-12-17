@@ -85,3 +85,13 @@ func TestNprocIsARunnerRlimit(t *testing.T) {
 		t.Error("RLIMIT_NOFILE moved to the runner")
 	}
 }
+
+// RLIMIT_NOFILE is set from outside and passed to the runner as well: what
+// the runner's Go runtime does to it at startup may come after slinit's.
+func TestNofileIsPassedToTheRunner(t *testing.T) {
+	args := wrapWithRunner(ExecParams{RunnerPath: "/r", Command: []string{"/bin/true"},
+		Rlimits: []Rlimit{{Resource: unix.RLIMIT_CORE}, {Resource: unix.RLIMIT_NOFILE, Soft: 1023, Hard: 1024}}})
+	if got := strings.Join(args, " "); got != "/r --rlimit-nofile=1023:1024 -- /bin/true" {
+		t.Errorf("runner command line %q", got)
+	}
+}

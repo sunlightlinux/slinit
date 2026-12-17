@@ -435,7 +435,15 @@ executed; see **slinit-service**(5).
 :   Numeric resource and limits to set with **setrlimit**(2) as the
     very last step, after the seccomp filters are compiled: the Go
     runtime cannot reserve address space under a low limit. slinit
-    passes **rlimit-as** and **rlimit-data** this way. Repeatable.
+    passes **rlimit-as**, **rlimit-data** and **rlimit-nproc** this way.
+    Repeatable.
+
+**\--rlimit-nofile**=*SOFT*:*HARD* (since 4.21.0)
+:   The limit of open files the service gets. slinit sets it on the
+    runner from outside as well, but the Go runtime changes the soft
+    limit for itself at startup and puts the old one back at
+    **execve**, unless the process itself sets one. A limit the kernel
+    refuses is a warning.
 
 ### Credentials & capabilities
 

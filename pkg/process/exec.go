@@ -1944,6 +1944,12 @@ func wrapWithRunner(p ExecParams) []string {
 	if p.Argv0 != "" {
 		args = append(args, "--argv0="+p.Argv0)
 	}
+	// Set from outside too, but only the runner can make it last.
+	for _, rl := range p.Rlimits {
+		if rl.Resource == unix.RLIMIT_NOFILE {
+			args = append(args, fmt.Sprintf("--rlimit-nofile=%d:%d", rl.Soft, rl.Hard))
+		}
+	}
 	for _, rl := range p.runnerRlimits {
 		args = append(args, fmt.Sprintf("--rlimit-late=%d:%d:%d", rl.Resource, rl.Soft, rl.Hard))
 	}

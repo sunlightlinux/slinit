@@ -486,7 +486,8 @@ verified with `git tag -v`.
 - **`rlimit-nofile` is not lost when slinit-runner is quick.** The Go
   runtime raises the soft limit of open files at startup and puts the old
   one back at the exec. When the runner had started before slinit set the
-  service's limit on it, the service got the one from before.
+  service's limit on it, the service got the one from before. slinit now
+  also passes the limit to the runner, which sets it itself.
 
 - **slinit-logind: stopping or restarting the daemon lost the logins in
   progress.** It exited on `SIGTERM` with calls it had read still

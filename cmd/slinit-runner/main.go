@@ -139,6 +139,8 @@ func run() error {
 		"join the network namespace this path names and mount nothing (no private mount namespace)")
 	var bindPaths, bindROPaths, tmpfsPaths stringList
 	var lateRlimits stringList
+	nofile := fs.String("rlimit-nofile", "",
+		"SOFT:HARD (numbers), the limit of open files the service gets")
 	fs.Var(&lateRlimits, "rlimit-late",
 		"RESOURCE:SOFT:HARD (numbers) to set just before exec; slinit passes rlimit-as and rlimit-data this way (repeatable)")
 	fs.Var(&readOnlyPaths, "read-only-path",
@@ -268,7 +270,9 @@ func run() error {
 	if err := waitStartGate(); err != nil {
 		return err
 	}
-	keepNofile()
+	if err := setNofile(*nofile); err != nil {
+		return err
+	}
 	args := fs.Args()
 	if len(args) == 0 {
 		return fmt.Errorf("missing target command after flags")
@@ -757,16 +761,33 @@ func waitStartGate() error {
 	return syscall.Close(fd)
 }
 
-// keepNofile makes a RLIMIT_NOFILE slinit set on this process, before it
-// opened the start gate, the one the service gets. The Go runtime raises
-// the soft limit to one below the hard one at startup and syscall.Exec
-// puts the old one back, whatever was set in between; setting the limit
-// from here makes it forget the old one.
-func keepNofile() {
-	var rl syscall.Rlimit
-	if syscall.Getrlimit(syscall.RLIMIT_NOFILE, &rl) == nil && rl.Cur != rl.Max-1 {
-		_ = syscall.Setrlimit(syscall.RLIMIT_NOFILE, &rl)
+// setNofile makes spec, the service's rlimit-nofile, the limit it gets.
+// slinit has set it on this process from outside already, but the Go
+// runtime raises the soft limit to one below the hard one at startup and
+// syscall.Exec puts the old one back: what slinit set in between, or
+// between the runtime's reading the limit and raising it, was lost. Setting
+// it from here makes the runtime forget the old one. What slinit set is
+// still needed: in a user namespace of its own the runner may not raise the
+// hard limit.
+//
+// A slinit from before 4.21.0, still running as PID 1 after an upgrade,
+// passes no spec; a limit the runtime cannot have set is then slinit's.
+func setNofile(spec string) error {
+	var rl unix.Rlimit
+	if spec == "" {
+		if unix.Getrlimit(unix.RLIMIT_NOFILE, &rl) == nil && rl.Cur != rl.Max-1 {
+			_ = unix.Prlimit(0, unix.RLIMIT_NOFILE, &rl, nil)
+		}
+		return nil
 	}
+	if _, err := fmt.Sscanf(spec, "%d:%d", &rl.Cur, &rl.Max); err != nil {
+		return fmt.Errorf("--rlimit-nofile %q: %w", spec, err)
+	}
+	// Refused, the limit stays what it was, as when slinit is refused.
+	if err := unix.Prlimit(0, unix.RLIMIT_NOFILE, &rl, nil); err != nil {
+		fmt.Fprintf(os.Stderr, "slinit-runner: warn: rlimit-nofile %s: %v\n", spec, err)
+	}
+	return nil
 }
 
 // dropCredentials lowers the runner's UID/GID and re-raises ambient
