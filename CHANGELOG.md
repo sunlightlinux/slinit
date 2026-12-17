@@ -803,6 +803,10 @@ verified with `git tag -v`.
   (`user@.service.d/10-login-barrier.conf` and
   `user@0.service.d/10-login-barrier.conf`) as one overriding the other.
 
+- A `start-on-calendar` or `cron-calendar` service due at the last second
+  of the hour that repeats when the clocks go back (`01:59:59` in New York)
+  runs once, not in both passes.
+
 ## [4.20.0] — 2026-12-13
 
 **`slinit-journalctl` shows the whole current boot.** One change on top
