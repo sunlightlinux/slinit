@@ -876,6 +876,11 @@ verified with `git tag -v`.
   refusal, so a refused `rlimit-nofile` left `rlimit-core` and the others
   unset. Each refusal is now a warning of its own that names the setting.
 
+- **Resource limits and the I/O priority work on arm64 and riscv64.** The
+  system calls were made by their amd64 numbers, which the kernel refused
+  there: `rlimit-*`, `ioprio` and the I/O class of
+  `slinit-start-stop-daemon` and `slinit-supervise-daemon`.
+
 ## [4.20.0] — 2026-12-13
 
 **`slinit-journalctl` shows the whole current boot.** One change on top

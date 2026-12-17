@@ -4,6 +4,8 @@ import (
 	"os"
 	"strconv"
 	"syscall"
+
+	"golang.org/x/sys/unix"
 )
 
 // Same trio of helpers as slinit-start-stop-daemon's attrs.go. Kept
@@ -19,14 +21,13 @@ func setOOMScoreAdj(pid, adj int) error {
 }
 
 const (
-	sysIoprioSet     = 251
 	ioprioWhoProcess = 1
 	ioprioClassShift = 13
 )
 
 func setIOPrio(pid, class, level int) error {
 	prio := uintptr((class << ioprioClassShift) | level)
-	_, _, errno := syscall.Syscall(sysIoprioSet,
+	_, _, errno := syscall.Syscall(unix.SYS_IOPRIO_SET,
 		uintptr(ioprioWhoProcess), uintptr(pid), prio)
 	if errno != 0 {
 		return errno

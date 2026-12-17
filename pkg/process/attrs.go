@@ -14,10 +14,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// Linux syscall numbers not in Go's syscall package.
 const (
-	sysIoprioSet = 251 // SYS_ioprio_set (amd64)
-
 	ioprioWhoProcess = 1
 	prSetNoNewPrivs  = 38
 )
@@ -143,7 +140,7 @@ func rlimitText(v uint64) string {
 func applyIOPrio(pid, class, level int) error {
 	// ioprio value = (class << 13) | level
 	ioprio := uintptr((class << 13) | level)
-	_, _, errno := syscall.Syscall(sysIoprioSet, ioprioWhoProcess, uintptr(pid), ioprio)
+	_, _, errno := syscall.Syscall(unix.SYS_IOPRIO_SET, ioprioWhoProcess, uintptr(pid), ioprio)
 	if errno != 0 {
 		return errno
 	}
