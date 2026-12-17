@@ -106,7 +106,9 @@ func RaiseHardLimits(prog string, limits []Limit) {
 	for i := range limits {
 		l := &limits[i]
 		var cur unix.Rlimit
-		if err := unix.Getrlimit(l.Resource, &cur); err != nil || l.Rlim.Max <= cur.Max {
+		// Not getrlimit(2): the service's system call filter is in place,
+		// and it lets prlimit64 through (filterDenies in pkg/process).
+		if err := unix.Prlimit(0, l.Resource, nil, &cur); err != nil || l.Rlim.Max <= cur.Max {
 			continue
 		}
 		err := unix.Prlimit(0, l.Resource, &unix.Rlimit{Cur: cur.Cur, Max: l.Rlim.Max}, nil)

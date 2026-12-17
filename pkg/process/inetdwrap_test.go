@@ -155,6 +155,12 @@ func TestSocketAcceptRunsInstancesUnderSmallLimits(t *testing.T) {
 		// One below the hard limit is what the Go runtime sets for itself.
 		"listen-fds":     {ExecParams{RunnerPath: runner, SocketAcceptFDs: "listen-fds", Rlimits: nofile(399)}, append(smallText[:4:4], "Max open files 399 400 "), false},
 		"without runner": {ExecParams{Rlimits: small}, smallText, false},
+		// Neither is a reason to leave the limits on the helper, nor for
+		// the helper to call what the filter kills it for.
+		"getrlimit kills": {ExecParams{RunnerPath: runner, SeccompFilter: []string{"~getrlimit"}, SeccompErrorAction: "kill",
+			Rlimits: small}, smallText, false},
+		"prlimit64 logged": {ExecParams{RunnerPath: runner, SeccompFilter: []string{"~prlimit64"}, SeccompErrorAction: "log",
+			Rlimits: small}, smallText, false},
 		// The instance could not set them: as before, they bind the
 		// helper, which has to fit in them.
 		"prlimit64 refused": {ExecParams{RunnerPath: runner, SeccompFilter: []string{"~prlimit64"}, SeccompErrorAction: "EPERM",
