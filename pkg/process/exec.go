@@ -167,7 +167,18 @@ func StartProcess(params ExecParams) (int, <-chan ChildExit, error) {
 	// (nice, rlimits, affinity, scheduling, ioprio, oom_score_adj) also
 	// goes through the runner, which waits at a start gate until they
 	// are in place; see startGate below.
+	params.bornOutside = params.CgroupPath != "" && cgroupNotOurs(params)
+	if params.bornOutside && params.Cloneflags&syscall.CLONE_NEWCGROUP != 0 {
+		return 0, nil, &ExecError{Stage: StageEnterCgroup, Err: fmt.Errorf(
+			"cgroup %s is under another user's control: no cgroup namespace can be made in it", params.CgroupPath)}
+	}
 	wrapped := (needsRunnerWrap(params) || hasPostForkAttrs(params)) && params.RunnerPath != ""
+	if bornOutside(params) && !wrapped && hasCgroupFilter(params) {
+		// Without the start gate the first instructions would run
+		// outside the cgroup, past the filter.
+		return 0, nil, &ExecError{Stage: StageEnterCgroup, Err: errors.New(
+			"a device, IP or bind filter on a delegated cgroup needs slinit-runner, which was not found")}
+	}
 
 	// Without the runner, everything it would have applied is silently
 	// skipped — and this used to be literally silent: no error, no log, a
@@ -723,8 +734,9 @@ func StartProcess(params ExecParams) (int, <-chan ChildExit, error) {
 		// The main process in its delegate-subgroup, a control process
 		// in ".control" (SpawnCgroupPath): made after the delegation and
 		// handed to the service's user as the delegated cgroup is, and
-		// the child born there instead. The limits and filters above
-		// stay on the service's cgroup, which its children inherit.
+		// the child moved there after the fork (bornOutside). The limits
+		// and filters above stay on the service's cgroup, which its
+		// children inherit.
 		// With a cgroup namespace the child is still born in the
 		// service's cgroup, which then becomes the namespace's root, and
 		// is moved into the subgroup at the start gate (moveAfterFork):
@@ -735,19 +747,18 @@ func StartProcess(params ExecParams) (int, <-chan ChildExit, error) {
 			if err := DelegateCgroup(sp, nil, uid, gid, CgroupLevels{}); err != nil {
 				return 0, nil, &ExecError{Stage: StageEnterCgroup, Err: fmt.Errorf("cgroup %s: %w", sp, err)}
 			}
-			if !moveAfterFork(params) {
-				if cgroupFD != nil {
-					cgroupFD.Close()
-					cgroupFD = nil
-					cmd.SysProcAttr.UseCgroupFD = false
-				}
-				if fd, err := os.Open(sp); err == nil {
-					cgroupFD = fd
-					cmd.SysProcAttr.UseCgroupFD = true
-					cmd.SysProcAttr.CgroupFD = int(fd.Fd())
-				}
-			}
 		}
+	}
+	// Not into a cgroup somebody else can freeze (cgroupNotOurs): the
+	// child is born in slinit's own and moved at the start gate.
+	outside := bornOutside(params)
+	if outside && cgroupFD != nil {
+		cgroupFD.Close()
+		cgroupFD = nil
+		cmd.SysProcAttr.UseCgroupFD = false
+	}
+	if outside && !wrapped && params.Warn != nil { // no gate to wait at
+		params.Warn("slinit-runner not found: the service enters its cgroup only after it has started")
 	}
 
 	// A cgroup the child is about to enter may still hand controllers
@@ -768,7 +779,7 @@ func StartProcess(params ExecParams) (int, <-chan ChildExit, error) {
 		cmd.Env = append(cmd.Env, env...)
 	}
 
-	if cmd.SysProcAttr.UseCgroupFD {
+	if cgroupFD != nil || outside {
 		if err := refuseFrozenCgroup(params.SpawnCgroupPath()); err != nil {
 			return 0, nil, &ExecError{Stage: StageEnterCgroup, Err: err}
 		}
@@ -790,6 +801,9 @@ func StartProcess(params ExecParams) (int, <-chan ChildExit, error) {
 	cmd.SysProcAttr.PidFD = &pidfd
 
 	// Start the process
+	if beforeFork != nil {
+		beforeFork()
+	}
 	err = cmd.Start()
 	if prevUmask >= 0 {
 		syscall.Umask(prevUmask)
@@ -840,12 +854,30 @@ func StartProcess(params ExecParams) (int, <-chan ChildExit, error) {
 	watch := newExitWatch(cmd.Process, pidfd)
 
 	// These are best-effort: failures are logged but don't prevent startup.
-	if errs := applyPostForkAttrs(pid, params, cgroupFD != nil); len(errs) > 0 {
+	if errs := applyPostForkAttrs(pid, params, cgroupFD != nil || outside); len(errs) > 0 {
 		for _, err := range errs {
 			fmt.Fprintf(os.Stderr, "slinit: pid %d: post-fork attr warning: %v\n", pid, err)
 		}
 	}
-	if cgroupFD != nil && moveAfterFork(params) {
+	if outside {
+		// Out of its cgroup it would run without the limits and filters,
+		// and no stop would find what it leaves behind: it is killed
+		// while it still waits at the gate.
+		sp := params.SpawnCgroupPath()
+		if err := applyCgroup(pid, sp); err != nil {
+			msg := fmt.Sprintf("killed before its first instruction: it could not be moved into cgroup %s: %v", sp, err)
+			if params.Warn != nil {
+				params.Warn(msg)
+			} else {
+				fmt.Fprintf(os.Stderr, "slinit: %s: pid %d: %s\n", params.ServiceName, pid, msg)
+			}
+			if watch != nil {
+				watch.kill() // cmd.Process is released
+			} else {
+				_ = cmd.Process.Kill()
+			}
+		}
+	} else if cgroupFD != nil && moveAfterFork(params) {
 		sp := params.SpawnCgroupPath()
 		if err := applyCgroup(pid, sp); err != nil {
 			fmt.Fprintf(os.Stderr, "slinit: pid %d: post-fork attr warning: cgroup(%s): %v\n", pid, sp, err)
@@ -1537,8 +1569,11 @@ const StartGateEnv = "SLINIT_RUNNER_START_GATE_FD"
 func hasPostForkAttrs(p ExecParams) bool {
 	return p.Nice != nil || p.OOMScoreAdj != nil || len(p.Rlimits) > 0 ||
 		p.IOPrioClass > 0 || len(p.CPUAffinity) > 0 || p.SchedPolicy != 0 ||
-		moveAfterFork(p)
+		moveAfterFork(p) || bornOutside(p)
 }
+
+// beforeFork, when a test sets it, runs right before the fork.
+var beforeFork func()
 
 // moveAfterFork reports whether the child is born in the service's cgroup
 // and moved into its subgroup (SpawnCgroupPath) after the fork, before

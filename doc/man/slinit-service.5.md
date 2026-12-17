@@ -3271,6 +3271,14 @@ kernel stacks filters and takes the most restrictive result.
     cgroup is an inner node, and a process started there was refused by
     the kernel, so the command never ran.
 
+    The service's user can freeze what is in the delegated cgroup. A
+    process that starts there, or in an explicit **cgroup** inside one
+    another user controls, therefore begins in slinit's own cgroup, in
+    **slinit-runner**, and is moved before it runs the command
+    (since 4.21.0): a freeze holds that process and not slinit. Without
+    **slinit-runner** it is moved only after it has started, and a service
+    with a device, IP or bind filter is refused.
+
     On stop, a delegated cgroup is reclaimed together with the children
     the payload left behind, deepest first. Each removal is still an
     *rmdir*, so anything that still holds processes is left exactly as it

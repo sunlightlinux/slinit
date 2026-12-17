@@ -1,0 +1,63 @@
+package process
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
+)
+
+// A child can be born in a cgroup (CLONE_INTO_CGROUP) only where nobody
+// but slinit can freeze it. A fork returns when the child has reached its
+// exec, and a child in a frozen cgroup never does: PID 1 would wait, with
+// the scheduling lock held, for as long as the cgroup's owner liked. A
+// look before the fork does not help, as he can freeze it right after.
+//
+// Where somebody else can, the child is born in slinit's own cgroup and
+// waits at the start gate, in slinit-runner, until slinit has moved it. A
+// freeze then holds the child and no one else, and SIGKILL still ends it.
+
+// bornOutside reports whether p's child is born in slinit's own cgroup and
+// moved into the service's after the fork: the service's user owns the
+// delegated cgroup, so he can remove a subgroup of it (the
+// delegate-subgroup, .control), make it again as his own and freeze it. A
+// cgroup namespace's root is the cgroup the child is born in, which is
+// then the delegated cgroup itself (moveAfterFork): only slinit can freeze
+// that.
+func bornOutside(p ExecParams) bool {
+	return p.bornOutside || p.CgroupPath != "" && p.Cloneflags&syscall.CLONE_NEWCGROUP == 0 &&
+		p.SpawnCgroupPath() != p.CgroupPath
+}
+
+// cgroupNotOurs reports whether the cgroup p configures, or one above it,
+// is in somebody else's hands: an explicit cgroup inside one delegated to
+// another user. That is so when he can write its cgroup.freeze, or the
+// directory it is in, where he can remove it and make his own.
+func cgroupNotOurs(p ExecParams) bool {
+	root := filepath.Clean(cgroupRoot)
+	for dir := filepath.Clean(p.CgroupPath); strings.HasPrefix(dir, root+"/"); dir = filepath.Dir(dir) {
+		if othersMayWrite(filepath.Join(dir, "cgroup.freeze")) ||
+			filepath.Dir(dir) != root && othersMayWrite(filepath.Dir(dir)) {
+			return true
+		}
+	}
+	return false
+}
+
+// othersMayWrite reports whether path can be written by anyone but root
+// and slinit's own user. One that does not exist cannot.
+func othersMayWrite(path string) bool {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return false
+	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	return !ok || st.Uid != 0 && st.Uid != pathSelf() || fi.Mode().Perm()&0o022 != 0
+}
+
+// hasCgroupFilter reports whether p puts a filter on its cgroup.
+func hasCgroupFilter(p ExecParams) bool {
+	return p.DevicePolicy != "" && p.DevicePolicy != "auto" || len(p.DeviceAllow) > 0 ||
+		len(p.IPAddressAllow) > 0 || len(p.IPAddressDeny) > 0 ||
+		len(p.SocketBindAllow) > 0 || len(p.SocketBindDeny) > 0
+}

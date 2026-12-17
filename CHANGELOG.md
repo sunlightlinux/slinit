@@ -78,6 +78,19 @@ verified with `git tag -v`.
   runner could not reach, but the service could by its group, was left
   writable under `protect-system = strict`; that start fails too.
 
+- **The user of a delegated service can no longer stop slinit.** With
+  `delegate` and `run-as` the service's user owns its cgroup. He could make
+  the `delegate-subgroup` or the `.control` cgroup his own and freeze it just
+  as slinit started a process there: the fork never returned, and PID 1 was
+  held with its scheduling lock, so nothing started or stopped any more. The
+  same held for an explicit `cgroup` inside one another user controls. Such a
+  process now begins in slinit's own cgroup, in `slinit-runner`, and is moved
+  before it runs the command. One that cannot be moved is killed there, with
+  a log line, instead of running outside its limits. Compatibility: these
+  starts now go through `slinit-runner`; without it the process is moved only
+  after it has started, and a service with a device, IP or bind filter is
+  refused. `namespace-cgroup` in a `cgroup` another user controls is refused.
+
 ### Changed
 
 - **The releases are built with Go 1.26.12** (`toolchain` in `go.mod`,

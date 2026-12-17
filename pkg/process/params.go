@@ -386,6 +386,9 @@ type ExecParams struct {
 	// not have to discover it.
 	RunnerPath string
 
+	// bornOutside is cgroupNotOurs' answer, for StartProcess itself.
+	bornOutside bool
+
 	// InetdPath is the absolute path to slinit-inetd, and SocketAccept
 	// says whether to use it. With both set the helper is prepended to
 	// the command: it holds the listener, accepts, and runs one
