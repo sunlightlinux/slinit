@@ -81,6 +81,75 @@ func TestLateLimitsExecFailure(t *testing.T) {
 	}
 }
 
+// The seccomp filters and no-new-privs go in together with the limits, and
+// no differently than without them. Nothing else would show a service that
+// starts unfiltered.
+func TestLateLimitsInstallTheFilters(t *testing.T) {
+	runner := buildLateRunner(t)
+	field := func(status, name string) int {
+		for _, l := range strings.Split(status, "\n") {
+			if v, ok := strings.CutPrefix(l, name+":"); ok {
+				n, err := strconv.Atoi(strings.TrimSpace(v))
+				if err != nil {
+					t.Fatal(err)
+				}
+				return n
+			}
+		}
+		return -1
+	}
+	b, err := os.ReadFile("/proc/self/status")
+	if err != nil {
+		t.Skip(err)
+	}
+	have := field(string(b), "Seccomp_filters")
+	if have < 0 || field(string(b), "NoNewPrivs") != 0 {
+		t.Skip("no Seccomp_filters in /proc/self/status, or no-new-privs set already")
+	}
+	for _, c := range []struct {
+		name    string
+		args    []string
+		filters int
+		denied  bool
+	}{
+		{"none", nil, 0, false},
+		{"filter", []string{"--syscall-filter=~mkdir", "--syscall-filter=mkdirat", "--syscall-action=EPERM"}, 1, true},
+		// The io_uring filters, which go in first, set no-new-privs too,
+		// but not for a list that refuses io_uring altogether.
+		{"filter without io_uring", []string{"--syscall-filter=~mkdir", "--syscall-filter=mkdirat",
+			"--syscall-filter=io_uring_setup", "--syscall-action=EPERM"}, 1, true},
+		{"filter and log", []string{"--syscall-filter=~mkdir", "--syscall-filter=mkdirat", "--syscall-action=EPERM", "--syscall-log=umask"}, 2, true},
+	} {
+		for _, late := range [][]string{nil, lateLimitArgs[:2]} {
+			dir := filepath.Join(t.TempDir(), "d")
+			args := append(append(c.args[:len(c.args):len(c.args)], late...),
+				"--", "/bin/sh", "-c", `cat /proc/self/status; exec mkdir "$1"`, "sh", dir)
+			cmd := exec.Command(runner, args...)
+			var out, errOut strings.Builder
+			cmd.Stdout, cmd.Stderr = &out, &errOut
+			err := cmd.Run()
+			if out.Len() == 0 {
+				t.Fatalf("%s, late %v: %v, %q", c.name, late != nil, err, errOut.String())
+			}
+			nnp := 0
+			if c.filters > 0 {
+				nnp = 1
+			}
+			if got := field(out.String(), "Seccomp_filters") - have; got != c.filters {
+				t.Errorf("%s, late %v: %d filters installed, want %d", c.name, late != nil, got, c.filters)
+			}
+			if got := field(out.String(), "NoNewPrivs"); got != nnp {
+				t.Errorf("%s, late %v: NoNewPrivs %d, want %d", c.name, late != nil, got, nnp)
+			}
+			_, serr := os.Stat(dir)
+			if denied := serr != nil; denied != c.denied || (err != nil) != c.denied ||
+				c.denied && !strings.Contains(errOut.String(), "not permitted") {
+				t.Errorf("%s, late %v: mkdir denied %v, want %v: %v, %q", c.name, late != nil, denied, c.denied, err, errOut.String())
+			}
+		}
+	}
+}
+
 // The Go runtime raises the soft limit of open files for itself; the
 // service gets back the one the runner was started with.
 func TestLateLimitsGiveBackNofile(t *testing.T) {
