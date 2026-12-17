@@ -106,16 +106,16 @@ For multi-step tasks, state a brief plan:
 **Verification commands in slinit:**
 - `go build ./...` — full build, catches typos fast.
 - `go vet ./...` — catches misuse before tests.
-- `go test ./...` — ~5600 unit tests across the Go tree (51 pkg/ + cmd/ + tests + tools).
+- `go test ./...` — ~6350 unit tests across the Go tree (54 pkg/ + cmd/ + tests + tools).
 - `go test -race ./pkg/service/... ./pkg/control/...` — concurrency sanity
   check for the state machine & control server.
-- `./tests/functional/run-tests.sh` — 383 QEMU-based integration tests
+- `./tests/functional/run-tests.sh` — 392 QEMU-based integration tests
   (requires `qemu-system-x86_64`).
 - `./tests/acceptance/ssh/run.sh` — 218 SSH-driven cases against a live VM.
 - `./tests/performance/ssh/run.sh` — 93 SSH-driven perf cases (comprehensive
   CLI + IPC + journal + lifecycle-scaling coverage). Env-var contract
   identical to the acceptance suite.
-- `./tests/container/run.sh` — 36 cases running slinit as real PID 1 under
+- `./tests/container/run.sh` — 37 cases running slinit as real PID 1 under
   Docker, or `CONTAINER_RUNTIME=podman` (the memory-limit case skips
   where the runtime cannot apply a cap); `./tests/container/soak.sh` loops
   spawn+shutdown to catch the races a single run misses.

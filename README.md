@@ -385,10 +385,10 @@ it escalates the shutdown instead.
 ## Testing
 
 ```bash
-go test ./...                             # ~5600 unit tests and 36 benchmarks
-./tests/functional/run-tests.sh           # 383 cases, each in its own QEMU VM
+go test ./...                             # ~6350 unit tests and 37 benchmarks
+./tests/functional/run-tests.sh           # 392 cases, each in its own QEMU VM
 ./tests/functional/selftest.sh            # checks the harness can still fail a case
-./tests/container/run.sh                  # 36 cases with slinit as a container's PID 1
+./tests/container/run.sh                  # 37 cases with slinit as a container's PID 1
 ./tests/udev/eudev.sh                     # the udev rules under Void's eudev, in a container
 go test -fuzz=FuzzConfigParse ./tests/fuzz
 ```
