@@ -63,8 +63,8 @@ func (m *manager) restartForTest() {
 // One whose leader lives is kept and watched; a scope no record names
 // goes.
 func TestRestartLeaderGoneAliveAndLeftoverScope(t *testing.T) {
+	alive := liveLeader(t) // before the roots: killed after its watch has stopped
 	m := restartRoots(t)
-	alive := liveLeader(t)
 	writeLeaderRecord(t, "c1", deadLeader(t), 0)
 	orphan := makeScope(t, sessionCgroupRoot, "c1", true)
 	writeLeaderRecord(t, "c2", alive, pidfdID(alive))
@@ -104,8 +104,8 @@ func TestRestartLeaderGoneAliveAndLeftoverScope(t *testing.T) {
 // and the session has to end as it would have had the number stayed
 // free, not live on watching a stranger.
 func TestRestartLeaderPIDReused(t *testing.T) {
+	stranger := liveLeader(t) // before the roots: killed after its watch has stopped
 	m := restartRoots(t)
-	stranger := liveLeader(t)
 	ino := pidfdID(stranger)
 	if ino == 0 {
 		t.Skip("no pidfs: a pidfd names no process")
