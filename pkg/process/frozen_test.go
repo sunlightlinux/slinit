@@ -142,3 +142,26 @@ func TestStartWithNoCgroupLeft(t *testing.T) {
 		}
 	}
 }
+
+// StartProcess makes that check, seen without a cgroup of our own.
+func TestStartProcessRefusesFrozen(t *testing.T) {
+	root := t.TempDir()
+	withCgroupRoot(t, root)
+	web := filepath.Join(root, "web")
+	if err := os.Mkdir(web, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(web, "cgroup.freeze"), []byte("1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []ExecParams{{}, {Delegate: true, ControlProcess: true}} {
+		p.Command, p.CgroupPath = []string{"/bin/true"}, web
+		_, ch, err := StartProcess(p)
+		if err == nil {
+			<-ch
+		}
+		if err == nil || !strings.Contains(err.Error(), errCgroupFrozen.Error()) {
+			t.Errorf("control process %v: error %v, want %v", p.ControlProcess, err, errCgroupFrozen)
+		}
+	}
+}
