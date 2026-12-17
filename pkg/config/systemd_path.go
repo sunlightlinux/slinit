@@ -93,11 +93,13 @@ func applySystemdPath(cfg *SystemdConfig, unitDirs []string) []SystemdWarning {
 		}
 		switch key {
 		case "Unit":
-			if strings.TrimSuffix(val, ".service") != cfg.svcName {
-				return []SystemdWarning{{"NOTE", fmt.Sprintf("%s starts %s, not this service: not read", name, val)}}
+			other, w := cfg.triggersOther(name, key, val)
+			if other != "" {
+				return []SystemdWarning{{"NOTE", fmt.Sprintf("%s starts %s, not this service: not read", name, other)}}
 			}
+			warns = append(warns, w...)
 		case "MakeDirectory":
-			makeDir = truthy(val)
+			warns = append(warns, setBool(&makeDir, name, key, val)...)
 		case "DirectoryMode":
 			// Only meaningful with MakeDirectory=.
 			if m, err := strconv.ParseUint(val, 8, 32); err == nil && m <= 0o7777 {

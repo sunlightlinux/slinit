@@ -281,7 +281,7 @@ func SystemdAcceptTemplate(scope *ManagerScope, dirs []string, name string) (str
 				continue
 			}
 			if m := kvRe().FindStringSubmatch(line); m != nil && section == "Socket" && m[1] == "Accept" {
-				accept = truthy(strings.TrimSpace(m[2]))
+				setBool(&accept, name, m[1], trimQuotes(strings.TrimSpace(m[2])))
 			}
 		}
 	}
@@ -472,13 +472,15 @@ func readSystemdSocket(cfg *SystemdConfig, path, name string, unitDirs []string)
 			case "Writable":
 				// Read-write for this unit's ListenSpecial=, wherever
 				// in the unit it is set (applied below).
-				writable = truthy(val)
+				warns = append(warns, setBool(&writable, name, key, val)...)
 			case "Accept":
-				accept = truthy(val)
+				warns = append(warns, setBool(&accept, name, key, val)...)
 			case "Service":
-				if strings.TrimSuffix(val, ".service") != cfg.svcName {
-					return nil, []SystemdWarning{{"NOTE", fmt.Sprintf("%s is for %s, not this service: not read", name, val)}}
+				other, w := cfg.triggersOther(name, key, val)
+				if other != "" {
+					return nil, []SystemdWarning{{"NOTE", fmt.Sprintf("%s is for %s, not this service: not read", name, other)}}
 				}
+				warns = append(warns, w...)
 			case "SocketMode":
 				if val == "" {
 					s.opts.mode = "" // an empty assignment is the default again
@@ -514,7 +516,7 @@ func readSystemdSocket(cfg *SystemdConfig, path, name string, unitDirs []string)
 					warns = append(warns, SystemdWarning{"NOTE", fmt.Sprintf("%s: %s=%s is %s on this host", name, key, val, id)})
 				}
 			case "ReusePort":
-				s.opts.reusePort = truthy(val)
+				warns = append(warns, setBool(&s.opts.reusePort, name, key, val)...)
 			case "SocketProtocol":
 				switch val {
 				case "mptcp", "mptcp-auto":

@@ -83,6 +83,54 @@ func readTriggerUnit(cfg *SystemdConfig, unitDirs []string, suffix, section stri
 	return tu, true, warns
 }
 
+// setBool sets *dst from a boolean line; one that is no boolean, the empty
+// one included, leaves the value as it is (config_parse_bool).
+func setBool(dst *bool, name, key, val string) []SystemdWarning {
+	on, err := systemdBool(val)
+	if err != nil {
+		return []SystemdWarning{{"WARN", fmt.Sprintf("%s: %s=%s is no boolean — ignored, as systemd does", name, key, val)}}
+	}
+	*dst = on
+	return nil
+}
+
+// triggersOther reads a Unit= (or a socket's Service=) line of the unit
+// called name: the unit it names when that is not this service, "" when
+// it is or when systemd ignores the line, with a warning: a name with no
+// unit suffix (config_parse_trigger_unit, config_parse_socket_service).
+func (cfg *SystemdConfig) triggersOther(name, key, val string) (string, []SystemdWarning) {
+	prev := cfg.specUnit
+	cfg.specUnit = name // %n is the trigger unit's own name
+	unit, warns := expandSpecifiers(cfg, key, val)
+	cfg.specUnit = prev
+	valid := strings.HasSuffix(unit, ".service")
+	if key == "Unit" {
+		// Any unit can be triggered, a target for one.
+		base, suffix, dot := cutLast(unit, ".")
+		valid = dot && base != "" && sdUnitTypes[suffix]
+	}
+	if !valid || unit == ".service" {
+		return "", append(warns, SystemdWarning{"WARN", fmt.Sprintf("%s: %s=%s names no unit — ignored, as systemd does", name, key, val)})
+	}
+	if unit == cfg.svcName+".service" {
+		return "", warns
+	}
+	return unit, warns
+}
+
+func cutLast(s, sep string) (before, after string, found bool) {
+	i := strings.LastIndex(s, sep)
+	if i < 0 {
+		return s, "", false
+	}
+	return s[:i], s[i+len(sep):], true
+}
+
+var sdUnitTypes = map[string]bool{
+	"service": true, "socket": true, "target": true, "device": true, "mount": true, "automount": true,
+	"swap": true, "timer": true, "path": true, "slice": true, "scope": true,
+}
+
 // finishTriggerUnit settles how the service is started once its trigger
 // unit has been carried over: what is the phrase the closing note gives
 // ("at OnCalendar=daily", "when PathExists=/x").

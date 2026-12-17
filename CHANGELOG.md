@@ -785,6 +785,13 @@ verified with `git tag -v`.
   `SystemCallArchitectures=` takes back the lines before it, and a
   `Delegate=` name that cannot be a controller does not fail the unit.
 
+- A `.timer`, `.socket` or `.path` line systemd ignores no longer undoes an
+  earlier one or the whole unit. An empty `Unit=` left a service without its
+  timer, an unreadable `RandomizedDelaySec=` dropped the delay set before
+  it, and an unreadable `Accept=` the `Accept=yes`. `Unit=%p.service` is
+  now expanded, where such a timer was "not read". A second `OnBootSec=`
+  or `OnActiveSec=`, of which slinit keeps the earliest, gives a warning.
+
 ## [4.20.0] — 2026-12-13
 
 **`slinit-journalctl` shows the whole current boot.** One change on top

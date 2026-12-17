@@ -76,14 +76,19 @@ func applySystemdTimer(cfg *SystemdConfig, unitDirs []string) []SystemdWarning {
 	delay, offset := "", ""
 	fixed, onClock, onZone := false, false, false
 	var bootSec, activeSec, onActiveSec, inactiveSec time.Duration
-	span := func(key, val string) string {
-		if us, ok := sdTimespanUsec(val); ok && us > 0 {
-			return usecDuration(us).String()
-		} else if !ok {
+	// span is the setting after a line: cur when it is no time span.
+	span := func(key, val, cur string) string {
+		us, ok := sdTimespanUsec(val)
+		switch {
+		case !ok:
 			warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("%s: %s=%s is no time span; ignored", name, key, val)})
+			return cur
+		case us == 0:
+			return ""
 		}
-		return ""
+		return usecDuration(us).String()
 	}
+	flag := func(dst *bool, key, val string) { warns = append(warns, setBool(dst, name, key, val)...) }
 	for _, kv := range tu.keys {
 		key, val := kv[0], kv[1]
 		switch {
@@ -120,30 +125,36 @@ func applySystemdTimer(cfg *SystemdConfig, unitDirs []string) []SystemdWarning {
 			if key == "OnUnitActiveSec" || key == "OnUnitInactiveSec" {
 				v = max(v, time.Second)
 			}
+			if *d != 0 && *d != v && (d == &bootSec || d == &onActiveSec) {
+				warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf(
+					"%s: %s=%s is one of several: slinit keeps the earliest, and the service is not started again at the later one", name, key, val)})
+			}
 			if *d == 0 || v < *d {
 				*d = v
 			}
 		case key == "Persistent":
-			persistent = truthy(val)
+			flag(&persistent, key, val)
 		case key == "RandomizedDelaySec":
-			delay = span(key, val)
+			delay = span(key, val, delay)
 		case key == "RandomizedOffsetSec":
-			offset = span(key, val)
+			offset = span(key, val, offset)
 		case key == "AccuracySec":
-			span(key, val) // checked; nothing to carry (above)
+			span(key, val, "") // checked; nothing to carry (above)
 		case key == "FixedRandomDelay":
-			fixed = truthy(val)
+			flag(&fixed, key, val)
 		case key == "OnClockChange":
-			onClock = truthy(val)
+			flag(&onClock, key, val)
 		case key == "OnTimezoneChange":
-			onZone = truthy(val)
+			flag(&onZone, key, val)
 		case key == "DeferReactivation":
 			// yes is what slinit does (above); no, systemd's default,
 			// starts at once a time that came while the job ran.
 		case key == "Unit":
-			if strings.TrimSuffix(val, ".service") != cfg.svcName {
-				return []SystemdWarning{{"NOTE", fmt.Sprintf("%s starts %s, not this service: not read", name, val)}}
+			other, w := cfg.triggersOther(name, key, val)
+			if other != "" {
+				return []SystemdWarning{{"NOTE", fmt.Sprintf("%s starts %s, not this service: not read", name, other)}}
 			}
+			warns = append(warns, w...)
 		case sdTimerNotCarried[key]:
 			if sdTimerOffByDefault[key] && !truthy(val) {
 				break // off, as without it
