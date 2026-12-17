@@ -344,6 +344,7 @@ type ServiceRecord struct {
 	// carries the config-time values so an external watcher can read them.
 	startOnPath        string
 	startOnPathTrigger int
+	frozen             atomic.Bool // by Freeze
 
 	// AppArmor confinement. appArmorLoad is an absolute path to a
 	// profile parsed (apparmor_parser -r) before the service starts;
@@ -3346,6 +3347,7 @@ func (sr *ServiceRecord) ExecuteTransition() {
 	} else if sr.state.Load() == StateStopping {
 		if !sr.waitingForDeps || sr.stopCheckDependents() {
 			sr.waitingForDeps = false
+			sr.thawForStop()
 			sr.self.BringDown()
 		}
 	}
