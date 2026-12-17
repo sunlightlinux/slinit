@@ -1010,7 +1010,8 @@ confinement only.
     4.15.0) adds a file after the ones named so far: the files are read in
     order, a later one overriding an earlier, as systemd reads its
     **EnvironmentFile=** lines; **=** replaces the list. A file that cannot
-    be read is logged and skipped, and the others still apply.
+    be read is logged and skipped, and the others still apply; so is one
+    larger than 1 MiB (since 4.21.0).
 
 **env-file-format**=*plain*|*systemd* (since 4.21.0)
 :   How every **env-file** of the service is written. With *plain*, the
@@ -1028,7 +1029,10 @@ confinement only.
 **env-dir**=*directory*
 :   Read environment from `envdir`-style directory (one variable per
     file; filename is the variable name, contents the value). An
-    empty file removes the variable. **process** services only.
+    empty file removes the variable. **process** services only. A
+    directory with more than 4096 entries, or 1 MiB of names and values,
+    is not read, and a value longer than 128 KiB is left out; both are
+    logged (since 4.21.0).
 
 **env-generator**=*path*
 :   Executable that emits *KEY*=*VALUE* lines on stdout at start

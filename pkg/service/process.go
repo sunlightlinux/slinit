@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"os"
 	"os/exec"
@@ -3164,34 +3165,7 @@ func (s *ProcessService) buildEnvCtx(ctx context.Context) []string {
 			s.services.logger.Error("Service '%s': failed to read env-dir '%s': %v",
 				s.serviceName, s.envDir, err)
 		}
-		if len(dirEnv) > 0 {
-			// Apply env-dir on top of existing env
-			for k, v := range dirEnv {
-				if v == "" {
-					// Empty value = unset: remove from env
-					for i := len(env) - 1; i >= 0; i-- {
-						if strings.HasPrefix(env[i], k+"=") {
-							env = append(env[:i], env[i+1:]...)
-							break
-						}
-					}
-				} else {
-					// Set or override
-					found := false
-					entry := k + "=" + v
-					for i, e := range env {
-						if strings.HasPrefix(e, k+"=") {
-							env[i] = entry
-							found = true
-							break
-						}
-					}
-					if !found {
-						env = append(env, entry)
-					}
-				}
-			}
-		}
+		env = mergeEnv(env, dirEnv, true) // an empty value unsets
 	}
 
 	// env-generator (systemd EnvironmentGenerator sibling): run the
@@ -3207,23 +3181,33 @@ func (s *ProcessService) buildEnvCtx(ctx context.Context) []string {
 			s.services.logger.Error("Service '%s': env-generator '%s' failed: %v",
 				s.serviceName, s.envGenerator, err)
 		} else {
-			for k, v := range genEnv {
-				entry := k + "=" + v
-				replaced := false
-				for i, e := range env {
-					if strings.HasPrefix(e, k+"=") {
-						env[i] = entry
-						replaced = true
-						break
-					}
-				}
-				if !replaced {
-					env = append(env, entry)
-				}
-			}
+			env = mergeEnv(env, genEnv, false)
 		}
 	}
 	return env
+}
+
+// mergeEnv puts over's variables in place of every entry of env for the
+// same name: the global environment and an env-file may both have set it,
+// and the last one would win. Each entry is looked at once, as a service's
+// user may have written both.
+func mergeEnv(env []string, over map[string]string, emptyUnsets bool) []string {
+	if len(over) == 0 {
+		return env
+	}
+	out := make([]string, 0, len(env)+len(over))
+	for _, e := range env {
+		k, _, _ := strings.Cut(e, "=")
+		if _, ok := over[k]; !ok {
+			out = append(out, e)
+		}
+	}
+	for _, k := range slices.Sorted(maps.Keys(over)) {
+		if v := over[k]; v != "" || !emptyUnsets {
+			out = append(out, k+"="+v)
+		}
+	}
+	return out
 }
 
 // envGeneratorMaxOutput caps what PID 1 keeps of an env-generator's

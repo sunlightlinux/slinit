@@ -112,7 +112,10 @@ verified with `git tag -v`.
   - a stop signal sent to the whole cgroup reaches the processes of 4096
     cgroups. With more, once the main process is gone the others get the
     final kill signal before the service is STOPPED, or the stop signal
-    with `survive-final-kill-signal`.
+    with `survive-final-kill-signal`;
+  - an `env-file` above 1 MiB, an `env-dir` with more than 4096 entries or
+    1 MiB of values, and a variable in it above 128 KiB, which no program
+    can be given, are left out, with an error in the log.
 
 ### Changed
 
@@ -954,6 +957,10 @@ verified with `git tag -v`.
   service that relied on the old behaviour without knowing it now runs
   with the stack its description asks for. Where slinit-runner is missing
   the limit is set again after the start, with a warning.
+
+- **`env-dir` and `env-generator` win over a variable that both the global
+  environment and an `env-file` set.** Only one of the two entries was
+  replaced or removed, and the other one could reach the program.
 
 ## [4.20.0] — 2026-12-13
 
