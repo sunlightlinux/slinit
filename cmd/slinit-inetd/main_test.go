@@ -678,7 +678,7 @@ func TestEndToEndLimits(t *testing.T) {
 		args      []string
 		peer, log string
 	}{
-		{"works", []string{limit, "--", "/bin/sh", "-c", "echo out; echo err >&2; [ -e /proc/self/fd/3 ] && echo leaked"}, "out\nerr\n", ""},
+		{"works", []string{limit, "--", "/bin/sh", "-c", "echo out; echo err >&2; for f in /proc/$$/fd/*; do [ ! -p $f ] || echo leaked $f; done"}, "out\nerr\n", ""},
 		{"listen-fds", []string{limit, "--fds=listen-fds", "--", "/bin/sh", "-c", "echo fd3 >&3; echo err >&2"}, "fd3\n", "err\n"},
 		{"missing", []string{limit, "--", "/run/private/internal-name"}, "", "/run/private/internal-name: no such file"},
 		{"not executable", []string{limit, "--", noExec}, "", "permission denied"},
