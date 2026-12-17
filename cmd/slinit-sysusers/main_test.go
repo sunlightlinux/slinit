@@ -296,7 +296,7 @@ func TestGroupAfterSameNameUser(t *testing.T) {
 	})
 	checkCmds(t, rc, cmds, stderr,
 		"groupadd --system --gid 777 bar",
-		"useradd --system --gid bar --home-dir / --no-create-home --shell /sbin/nologin bar")
+		"useradd --system --uid 777 --gid bar --home-dir / --no-create-home --shell /sbin/nologin bar")
 }
 
 // TestMemberImplicit: an m line whose user and group nobody declares
@@ -625,7 +625,8 @@ func TestSuggestedIDAlreadyUsed(t *testing.T) {
 	checkCmds(t, rc, cmds, stderr,
 		"groupadd --system tss",
 		"groupadd --system --gid 60 free",
-		"useradd --system --uid 70 --comment First --home-dir / --no-create-home --shell /sbin/nologin first",
+		"groupadd --system --gid 70 first",
+		"useradd --system --uid 70 --gid first --comment First --home-dir / --no-create-home --shell /sbin/nologin first",
 		"useradd --system --comment Avahi --home-dir / --no-create-home --shell /sbin/nologin avahi",
 		"useradd --system --home-dir / --no-create-home --shell /sbin/nologin root2")
 	for _, want := range []string{
@@ -637,6 +638,26 @@ func TestSuggestedIDAlreadyUsed(t *testing.T) {
 			t.Errorf("stderr %q lacks %q", stderr, want)
 		}
 	}
+}
+
+// A user with a fixed ID and no group gets a group of the same number,
+// as systemd-sysusers gives it: "u nobody 65534" is 65534:65534. useradd
+// --system numbered the group from the system range.
+func TestOwnGroupHasTheUsersNumber(t *testing.T) {
+	const tail = " --home-dir / --no-create-home --shell /sbin/nologin "
+	rc, cmds, stderr := runConfs(t, map[string]string{
+		"a.conf": "g taken 70\ng own 81\nu nobody 65534\nu clash 70\nu own 80\nu auto -\ng same 105\nu same -\n",
+	})
+	checkCmds(t, rc, cmds, stderr,
+		"groupadd --system --gid 70 taken",
+		"groupadd --system --gid 81 own",
+		"groupadd --system --gid 105 same",
+		"groupadd --system --gid 65534 nobody",
+		"useradd --system --uid 65534 --gid nobody"+tail+"nobody",
+		"useradd --system --uid 70"+tail+"clash",
+		"useradd --system --uid 80 --gid own"+tail+"own",
+		"useradd --system"+tail+"auto",
+		"useradd --system --uid 105 --gid same"+tail+"same")
 }
 
 // useradd --system ignores --expiredate, so a u! account was not locked:

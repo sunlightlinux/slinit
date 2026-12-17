@@ -73,7 +73,11 @@ Directives:
     default, not anyone's yet), and is allocated otherwise or when the
     file is missing (since 4.6.0). Nor is it taken when a group of
     another name has that number as its GID, so the user's own group
-    can have it (since 4.18.0, as **systemd-sysusers**).
+    can have it (since 4.18.0, as **systemd-sysusers**). A user with
+    neither a *gid* nor a group of its name gets one with the number of
+    its UID, when no other group has that, and one without a *uid* gets
+    the number of the group of its name, when no other user has that
+    (since 4.21.0; **useradd** used to choose both).
 
 **u!** *name* ... (since 4.6.0)
 :   As **u**, for a fully locked account: the account also expires at

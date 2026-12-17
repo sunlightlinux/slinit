@@ -728,6 +728,11 @@ verified with `git tag -v`.
 - `slinit-binfmt`: one bad line no longer keeps the other formats of the
   same file from being registered. The exit status is still 1.
 
+- `slinit-sysusers` gives a user and its own group the same number, as
+  systemd-sysusers does, when that number is free. `u nobody 65534` made
+  a group `nobody` with a system GID picked by `groupadd`, and a user
+  whose group existed already got an unrelated UID.
+
 ## [4.20.0] — 2026-12-13
 
 **`slinit-journalctl` shows the whole current boot.** One change on top

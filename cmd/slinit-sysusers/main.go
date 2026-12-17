@@ -728,23 +728,36 @@ func applyUser(e entry, warn io.Writer) error {
 	if _, err := lookPath("useradd"); err != nil {
 		return fmt.Errorf("useradd(8) not in PATH — shadow-utils required")
 	}
+	// The other way round, a user without an ID gets the number of the
+	// group of its name, if free ("g render 105", "u render -").
+	if e.idOrGid == "" && e.gid == "" {
+		if n := groupGID(e.name); n != "" && !claimedIDs["u"+n] && !reservedIDs["u"+n] && !idTaken(passwdFile, "passwd", n) {
+			e.idOrGid = n
+		}
+	}
+	// A user whose group does not exist yet gets a group of the same
+	// number if that is free, as systemd-sysusers makes them: "u nobody
+	// 65534" is nobody:nobody 65534:65534. useradd --system gives the
+	// group a number of its own from the system range.
+	ownGroup := e.gid == "" && !groupExists(e.name)
+	gid := ""
 	if e.idOrGid == "" && len(idPool) > 0 {
-		// r lines name the pool automatic IDs come from. A user whose
-		// group does not exist yet gets a group of the same number, as
-		// systemd-sysusers makes them, so the number must be free as both.
-		both := e.gid == "" && !groupExists(e.name)
-		id, err := allocID("u", both)
+		// r lines name the pool automatic IDs come from; the number must
+		// be free as both.
+		id, err := allocID("u", ownGroup)
 		if err != nil {
 			return err
 		}
-		e.idOrGid = id
-		if both {
-			if _, err := lookPath("groupadd"); err != nil {
-				return fmt.Errorf("groupadd(8) not in PATH — shadow-utils required")
-			}
-			if err := runCmd("groupadd", "--system", "--gid", id, e.name); err != nil {
-				return err
-			}
+		e.idOrGid, gid = id, id
+	} else if _, err := strconv.ParseUint(e.idOrGid, 10, 32); err == nil && !idTaken(groupFile, "group", e.idOrGid) {
+		gid = e.idOrGid
+	}
+	if ownGroup && gid != "" {
+		if _, err := lookPath("groupadd"); err != nil {
+			return fmt.Errorf("groupadd(8) not in PATH — shadow-utils required")
+		}
+		if err := runCmd("groupadd", "--system", "--gid", gid, e.name); err != nil {
+			return err
 		}
 	}
 	if err := runCmd("useradd", userAddArgs(e, groupExists)...); err != nil {
@@ -961,6 +974,17 @@ func validHome(p string) bool {
 		}
 	}
 	return true
+}
+
+// groupGID is the GID of the group called name in the group file, or "".
+func groupGID(name string) string {
+	b, _ := os.ReadFile(groupFile)
+	for _, l := range strings.Split(string(b), "\n") {
+		if f := strings.Split(l, ":"); len(f) > 2 && f[0] == name {
+			return f[2]
+		}
+	}
+	return ""
 }
 
 // groupNameForGID is the name of the group with GID gid, from the group

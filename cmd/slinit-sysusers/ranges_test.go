@@ -124,7 +124,8 @@ func TestPoolRun(t *testing.T) {
 		"groupadd --system --gid 804 zh",
 		"groupadd --system --gid 801 za",
 		"useradd --system --uid 801 --gid za"+tail+"za",
-		"useradd --system --uid 803"+tail+"zb",
+		"groupadd --system --gid 803 zb",
+		"useradd --system --uid 803 --gid zb"+tail+"zb",
 		"groupadd --system --gid 800 zc",
 		"useradd --system --uid 800 --gid zc"+tail+"zc")
 }
