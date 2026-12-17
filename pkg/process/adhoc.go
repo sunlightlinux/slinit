@@ -129,13 +129,24 @@ func RunAdhocStarted(cmd *exec.Cmd, started func(pid int)) error {
 		cmd.WaitDelay = AdhocOutputDelay
 	}
 	PrepareAdhoc(cmd)
+	status, err := adhocThroughRunner(cmd)
+	if err != nil {
+		return err
+	}
 	if err := cmd.Start(); err != nil {
+		if status != nil {
+			status.close()
+		}
 		return err
 	}
 	if started != nil {
 		started(cmd.Process.Pid)
 	}
-	err := waitAdhoc(cmd)
+	var execErr error
+	if status != nil {
+		execErr = status.wait()
+	}
+	err = waitAdhoc(cmd)
 	if cmd.ProcessState == nil {
 		// PID 1's reaper collected the child, so cmd.Wait() failed and
 		// os keeps the Process's pidfd until a GC: hundreds of them
@@ -146,6 +157,9 @@ func RunAdhocStarted(cmd *exec.Cmd, started func(pid int)) error {
 		pid := cmd.Process.Pid
 		_ = cmd.Process.Release()
 		cmd.Process.Pid = pid
+	}
+	if execErr != nil {
+		return execErr
 	}
 	if defaultDelay && errors.Is(err, exec.ErrWaitDelay) {
 		// The command exited 0; only its output outlived it.

@@ -121,6 +121,17 @@ verified with `git tag -v`.
     1 MiB of values, and a variable in it above 128 KiB, which no program
     can be given, are left out, with an error in the log.
 
+- **What runs as another user is started through `slinit-runner`.** This
+  holds for services with `run-as`, and for the hooks, checks and cron jobs
+  of such a service; the runner becomes the user itself. A command that
+  cannot be run still fails the start with the same message and exit
+  status. Started directly as before: a command with fewer than 16 tasks or
+  32 MiB left under the `pids.max`, `memory.max` or `memory.high` of its
+  cgroup or of one above it, which the runner may not fit in; a service
+  whose `namespace-uid-map` does not make slinit's user root; and
+  everything when `slinit-runner` is missing or older than slinit (a
+  warning says so). Install both from the same version.
+
 ### Changed
 
 - **A `finish-command` that a scripted or bgprocess service sets is run.**
@@ -276,6 +287,10 @@ verified with `git tag -v`.
   reason, instead of failing at its start, and so is a service that hard
   depends on it. A filter that nothing reads, such as one without a
   `logfile`, is still let be.
+
+- **A `run-as` service is STARTED once its command runs**, a few
+  milliseconds after the fork, and no longer at the fork: until then it is
+  STARTING, and `start-timeout` covers it.
 
 ### Added
 

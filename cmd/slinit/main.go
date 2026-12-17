@@ -1233,7 +1233,10 @@ func main() {
 	// the operator gets a startup warning when services try to use them.
 	if runner := findSlinitRunner(); runner != "" {
 		serviceSet.SetRunnerPath(runner)
+		process.SetAdhocRunner(runner)
 		logger.Debug("slinit-runner discovered at %s", runner)
+	} else if os.Geteuid() == 0 {
+		logger.Warn("slinit-runner was not found: what runs as another user is started directly")
 	}
 
 	// Same for slinit-inetd, which services with socket-accept = yes are

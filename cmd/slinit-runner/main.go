@@ -76,7 +76,11 @@ func main() {
 		fmt.Printf("slinit-runner version %s\n", version)
 		return
 	}
+	status := takeExecStatus()
 	if err := run(); err != nil {
+		if status >= 0 && reportExec(status, err) {
+			os.Exit(2) // slinit says it
+		}
 		fmt.Fprintf(os.Stderr, "slinit-runner: %v\n", err)
 		os.Exit(2)
 	}
@@ -788,6 +792,11 @@ func setNofile(spec string) error {
 	return nil
 }
 
+func setgroupsDenied() bool {
+	b, err := os.ReadFile("/proc/self/setgroups")
+	return err == nil && strings.TrimSpace(string(b)) == "deny"
+}
+
 // dropCredentials lowers the runner's UID/GID and re-raises ambient
 // caps. Order is critical: PR_SET_KEEPCAPS before setresuid (else the
 // kernel clears Permitted on the UID change), then setgroups (needs
@@ -809,7 +818,9 @@ func dropCredentials(uid, gid int, ambient []string, supp []string) error {
 		}
 		gids = append(gids, g)
 	}
-	if err := unix.Setgroups(gids); err != nil {
+	// In a user namespace that denies setgroups(2) there is nothing to
+	// call it for without groups: the direct path leaves it out then.
+	if err := unix.Setgroups(gids); err != nil && (len(gids) > 0 || !setgroupsDenied()) {
 		return fmt.Errorf("setgroups(%v): %w", gids, err)
 	}
 	if gid >= 0 {

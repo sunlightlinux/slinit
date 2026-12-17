@@ -49,6 +49,8 @@ func fillNonZero(t *testing.T, v reflect.Value) {
 			f.Set(reflect.MakeSlice(f.Type(), 1, 1))
 		case reflect.Ptr:
 			f.Set(reflect.New(f.Type().Elem()))
+		case reflect.Chan:
+			f.Set(reflect.MakeChan(f.Type(), 1))
 		case reflect.Func:
 			f.Set(reflect.MakeFunc(f.Type(), func(in []reflect.Value) []reflect.Value {
 				out := make([]reflect.Value, f.Type().NumOut())

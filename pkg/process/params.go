@@ -391,6 +391,12 @@ type ExecParams struct {
 	// not have to discover it.
 	RunnerPath string
 
+	// Running, when set, gets true once the command itself runs. That is
+	// before StartProcess returns, unless slinit-runner becomes the user
+	// first (runAsNeedsRunner): then the exec is still to come, and may
+	// fail, which the exit reports as ExecErr. It must have room for one.
+	Running chan bool
+
 	// bornOutside is cgroupNotOurs' answer, for StartProcess itself.
 	bornOutside bool
 

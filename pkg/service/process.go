@@ -296,6 +296,8 @@ type ProcessService struct {
 	readyNotifyVar string    // env var name ("" if none)
 	readyPipeRead  *os.File  // read-end of notification pipe (parent watches)
 	readyCh        chan bool // receives true=ready, false=EOF/error
+	execPending    bool      // readyCh says when the command runs (process.ExecParams.Running)
+	postStartAfter bool      // the post-start-command waits for that
 
 	// sd_notify readiness (ready-notification = sd-notify): the service
 	// gets $NOTIFY_SOCKET instead of the pipe's write end, which slinit
@@ -2440,6 +2442,9 @@ func (s *ProcessService) launchPostStartCommand() {
 	if len(s.postStartCommand) == 0 {
 		return
 	}
+	if s.postStartAfter = s.execPending; s.postStartAfter {
+		return
+	}
 	s.cancelPostStart(true)
 	// Read here, under the caller's lock, not in the goroutine: a
 	// reload may replace the command while this run is under way.
@@ -3633,6 +3638,7 @@ func (s *ProcessService) startProcess() error {
 		CloseStdin:        s.closeStdin,
 		CloseStdout:       s.closeStdout,
 		CloseStderr:       s.closeStderr,
+		Running:           make(chan bool, 1),
 	}
 	s.Record().ApplyProcessAttrs(&params)
 	s.Record().ApplyStartCgroups(&params)
@@ -3756,12 +3762,34 @@ func (s *ProcessService) startProcess() error {
 	s.doneCh = make(chan struct{})
 	s.timerUpdateCh = make(chan struct{}, 1)
 
+	s.postStartAfter = false
+	select {
+	case <-params.Running:
+		s.commandRunsLocked()
+	default:
+		// slinit-runner has yet to exec the command, and that can fail:
+		// nothing waits for it with the lock held.
+		s.execPending = true
+		s.readyCh = params.Running
+		if s.startTimeout > 0 {
+			s.armTimer(s.startTimeout, timerStartTimeout)
+		}
+	}
+	// After readyCh is set: the monitor waits on the one it finds.
+	crashguard.Go1("service.startProcess/monitorProcess", s.monitorProcess, exitCh)
+	return nil
+}
+
+// commandRunsLocked goes on with a start whose process has exec'ed the
+// command. Caller holds queueMu.
+func (s *ProcessService) commandRunsLocked() {
+	s.execPending = false
+	s.readyCh = nil
 	// If readiness notification is configured, start a reader goroutine
 	// on the notification pipe and defer Started() until data arrives.
 	if s.readyPipeRead != nil {
 		s.readyCh = make(chan bool, 1)
 		crashguard.Go2("service.startProcess/watchReadyPipe", s.watchReadyPipe, s.readyPipeRead, s.readyCh)
-		crashguard.Go1("service.startProcess/monitorProcess", s.monitorProcess, exitCh)
 
 		// Arm start timeout while waiting for readiness
 		if s.startTimeout > 0 {
@@ -3771,22 +3799,36 @@ func (s *ProcessService) startProcess() error {
 		// Ready-check-command: poll external command until it succeeds
 		s.readyCh = make(chan bool, 1)
 		crashguard.Go3("service.startProcess/watchReadyCheck", s.watchReadyCheck, s.readyCh, s.doneCh, s.startTimeout)
-		crashguard.Go1("service.startProcess/monitorProcess", s.monitorProcess, exitCh)
 
 		if s.startTimeout > 0 {
 			s.armTimer(s.startTimeout, timerStartTimeout)
 		}
 	} else {
-		crashguard.Go1("service.startProcess/monitorProcess", s.monitorProcess, exitCh)
-
 		// No readiness protocol - mark as started immediately
 		s.cancelTimer()
 		s.Started()
 		s.startCronIfConfigured()
 		s.startHealthCheckIfConfigured()
 	}
+}
 
-	return nil
+// execSettledLocked is commandRunsLocked for a command that was not running
+// yet when startProcess returned. Caller holds queueMu.
+func (s *ProcessService) execSettledLocked() {
+	if !s.execPending {
+		return
+	}
+	s.execPending = false
+	s.readyCh = nil
+	if st := s.state.Load(); st != StateStarting && st != StateStarted {
+		return // a stop came first
+	}
+	s.cancelTimer()
+	s.commandRunsLocked()
+	if s.postStartAfter {
+		s.launchPostStartCommand()
+	}
+	s.services.processQueuesLocked()
 }
 
 // dropStartOutput undoes the output setup of a start that fails before
@@ -3966,6 +4008,11 @@ func (s *ProcessService) getReadyChan() <-chan bool {
 func (s *ProcessService) handleReadyNotification(ready bool) {
 	s.services.queueMu.Lock()
 	defer s.services.queueMu.Unlock()
+
+	if s.execPending {
+		s.execSettledLocked()
+		return
+	}
 
 	// Nil the channel so we don't select on it again
 	s.readyCh = nil
@@ -4151,14 +4198,18 @@ func (s *ProcessService) handleChildExit(exit process.ChildExit) {
 	s.services.queueMu.Lock()
 	defer s.services.queueMu.Unlock()
 
+	if exit.ExecErr == nil {
+		// It may have run and ended before the monitor heard that it runs.
+		s.execSettledLocked()
+	}
+	s.execPending = false
+
 	s.exitStatus = ExitStatus{
 		WaitStatus: exit.Status,
 		HasStatus:  true,
 	}
 	if exit.ExecErr != nil {
-		s.exitStatus.ExecFailed = true
-		s.exitStatus.ExecStage = uint8(exit.ExecErr.Stage)
-		s.exitStatus.ExecErrno = extractErrno(exit.ExecErr.Err)
+		s.exitStatus = ExecFailureStatus(uint8(exit.ExecErr.Stage), extractErrno(exit.ExecErr.Err))
 	}
 	if exit.Vanished {
 		s.exitStatus = ExitStatus{Vanished: true}
@@ -4238,9 +4289,15 @@ func (s *ProcessService) afterExitLocked(exit process.ChildExit) {
 // dispatchExitLocked is the state-machine half of a main-process exit,
 // after its finish-command. Caller holds queueMu.
 func (s *ProcessService) dispatchExitLocked(exit process.ChildExit) {
-	if exit.ExecErr != nil {
-		// Process failed during exec/setup
-		s.services.logger.Error("Service '%s': exec failed: %v",
+	if exit.ExecErr != nil && s.state.Load() != StateStopping {
+		if s.state.Load() == StateStarted && !s.onDemandListening() {
+			s.services.logger.Error("Service '%s': smooth recovery failed: %v",
+				s.serviceName, exit.ExecErr)
+			s.handleRecoveryFailureLocked()
+			s.services.processQueuesLocked()
+			return
+		}
+		s.services.logger.Error("Service '%s': failed to start: %v",
 			s.serviceName, exit.ExecErr)
 		if s.onDemandListening() {
 			// The service is up — its sockets are — and only this
@@ -4566,6 +4623,9 @@ func (s *ProcessService) handleTimerExpired(timer *time.Timer) {
 
 	switch purpose {
 	case timerStartTimeout:
+		if s.execPending { // it never got to run
+			s.execPending, s.readyCh = false, nil
+		}
 		// Start timeout expired. Signal choice is systemd-configurable
 		// via timeout-start-failure-mode (terminate/abort/kill); default
 		// terminate = SIGINT to preserve the historical slinit behaviour.

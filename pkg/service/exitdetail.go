@@ -24,6 +24,8 @@ import (
 // to log "stop timeout exceeded, sending killed".
 func exitDetail(exit process.ChildExit) string {
 	switch {
+	case exit.ExecErr != nil:
+		return exit.ExecErr.Error()
 	case exit.Vanished:
 		return "exit status unknown"
 	case exit.Signaled():

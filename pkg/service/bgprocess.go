@@ -1015,9 +1015,7 @@ func (s *BGProcessService) handleLauncherExit(exit process.ChildExit) {
 		HasStatus:  true,
 	}
 	if exit.ExecErr != nil {
-		s.exitStatus.ExecFailed = true
-		s.exitStatus.ExecStage = uint8(exit.ExecErr.Stage)
-		s.exitStatus.ExecErrno = extractErrno(exit.ExecErr.Err)
+		s.exitStatus = ExecFailureStatus(uint8(exit.ExecErr.Stage), extractErrno(exit.ExecErr.Err))
 	}
 
 	// A launcher that could not be executed has nothing to clean up after;
@@ -1066,7 +1064,7 @@ func (s *BGProcessService) handleLauncherExit(exit process.ChildExit) {
 	}
 
 	if exit.ExecErr != nil {
-		s.services.logger.Error("Service '%s': launcher exec failed: %v",
+		s.services.logger.Error("Service '%s': failed to start launcher: %v",
 			s.serviceName, exit.ExecErr)
 		if s.state.Load() == StateStarted {
 			s.failSmoothRecoveryLocked()

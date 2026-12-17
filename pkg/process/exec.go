@@ -189,6 +189,15 @@ func StartProcess(params ExecParams) (int, <-chan ChildExit, error) {
 			"cgroup %s is under another user's control: no cgroup namespace can be made in it", params.CgroupPath)}
 	}
 	wrapped := (needsRunnerWrap(params) || hasPostForkAttrs(params)) && params.RunnerPath != ""
+	execReported := !wrapped && runAsNeedsRunner(params)
+	if execReported {
+		if err := resolveForRunner(&params); err != nil {
+			return 0, nil, &ExecError{Stage: StageDoExec, Err: err}
+		}
+		// Unasked, the runner has the service ignore SIGPIPE.
+		params.IgnoreSIGPIPESet, params.IgnoreSIGPIPE = true, false
+		command, wrapped = params.Command, true
+	}
 	if bornOutside(params) && !wrapped && hasCgroupFilter(params) {
 		// Without the start gate the first instructions would run
 		// outside the cgroup, past the filter.
@@ -668,6 +677,18 @@ func StartProcess(params ExecParams) (int, <-chan ChildExit, error) {
 		}
 	}()
 
+	var status *execStatus
+	if execReported {
+		if cmd.Env == nil {
+			cmd.Env = baseEnv
+		}
+		var err error
+		if status, err = newExecStatus(cmd, params.Command[0]); err != nil {
+			return 0, nil, &ExecError{Stage: StageArrangeFDs, Err: err}
+		}
+		undo = append(undo, status.close)
+	}
+
 	// Cgroup pre-attach: open the target cgroup as a directory fd and
 	// route fork through clone3+CLONE_INTO_CGROUP. Without this, the
 	// child shell could fork (e.g. setsid'd) grandchildren in the root
@@ -905,6 +926,13 @@ func StartProcess(params ExecParams) (int, <-chan ChildExit, error) {
 		gateW = nil
 	}
 
+	var execDone <-chan error // nil: the command runs
+	if status != nil {
+		execDone = status.watch(params.Running)
+	} else if params.Running != nil {
+		params.Running <- true
+	}
+
 	exitCh := make(chan ChildExit, 1)
 
 	// Goroutine that waits for the process to finish
@@ -1009,10 +1037,13 @@ func StartProcess(params ExecParams) (int, <-chan ChildExit, error) {
 			}
 		}
 
-		exitCh <- ChildExit{
-			PID:    pid,
-			Status: status,
+		exit := ChildExit{PID: pid, Status: status}
+		if execDone != nil {
+			if err := <-execDone; err != nil {
+				exit.ExecErr = &ExecError{Stage: StageDoExec, Err: err}
+			}
 		}
+		exitCh <- exit
 	})
 
 	return pid, exitCh, nil

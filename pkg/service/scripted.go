@@ -130,9 +130,7 @@ func (s *ScriptedService) recordExit(exit process.ChildExit) {
 		HasStatus:  true,
 	}
 	if exit.ExecErr != nil {
-		s.exitStatus.ExecFailed = true
-		s.exitStatus.ExecStage = uint8(exit.ExecErr.Stage)
-		s.exitStatus.ExecErrno = extractErrno(exit.ExecErr.Err)
+		s.exitStatus = ExecFailureStatus(uint8(exit.ExecErr.Stage), extractErrno(exit.ExecErr.Err))
 	}
 }
 
@@ -662,7 +660,7 @@ func (s *ScriptedService) handleStartExit(exit process.ChildExit) {
 	}
 
 	if exit.ExecErr != nil {
-		s.services.logger.Error("Service '%s': start command exec failed: %v",
+		s.services.logger.Error("Service '%s': failed to run start command: %v",
 			s.serviceName, exit.ExecErr)
 		s.stopReason = ReasonExecFailed
 		s.failedToStart(false, true)
