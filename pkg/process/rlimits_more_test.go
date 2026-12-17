@@ -76,7 +76,7 @@ func TestMoreRlimitsReachTheService(t *testing.T) {
 // are: prlimit'ed onto the multi-threaded runner after it drops to the
 // service's user, a small limit would refuse the runtime its next thread.
 func TestNprocIsARunnerRlimit(t *testing.T) {
-	for _, r := range []int{unix.RLIMIT_AS, unix.RLIMIT_DATA, unix.RLIMIT_NPROC} {
+	for _, r := range []int{unix.RLIMIT_AS, unix.RLIMIT_DATA, unix.RLIMIT_NPROC, unix.RLIMIT_STACK} {
 		if !runnerRlimit(r) {
 			t.Errorf("resource %d is not set by the runner", r)
 		}
@@ -105,12 +105,12 @@ func TestApplyRlimitsGoesOn(t *testing.T) {
 	defer func() { _ = c.Process.Kill(); _ = c.Wait() }()
 	pid := c.Process.Pid
 	bad := Rlimit{Resource: unix.RLIMIT_CORE, Soft: 2, Hard: 1} // EINVAL
-	errs := applyRlimits(pid, []Rlimit{bad, {Resource: unix.RLIMIT_STACK, Soft: 1 << 20, Hard: 1 << 20}, {Resource: 99}})
+	errs := applyRlimits(pid, []Rlimit{bad, {Resource: unix.RLIMIT_FSIZE, Soft: 1 << 20, Hard: 1 << 20}, {Resource: 99}})
 	if len(errs) != 2 || !strings.Contains(errs[0].Error(), "rlimit-core = 2:1: ") || !strings.Contains(errs[1].Error(), "rlimit 99 = 0:0: ") {
 		t.Errorf("errors %v; want both refusals", errs)
 	}
 	var got unix.Rlimit
-	if err := unix.Prlimit(pid, unix.RLIMIT_STACK, nil, &got); err != nil || got.Cur != 1<<20 {
+	if err := unix.Prlimit(pid, unix.RLIMIT_FSIZE, nil, &got); err != nil || got.Cur != 1<<20 {
 		t.Errorf("the limit after the refused one: %+v, %v", got, err)
 	}
 }

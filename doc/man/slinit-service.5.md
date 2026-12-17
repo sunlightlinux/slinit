@@ -3637,7 +3637,8 @@ have no cgroup of its own.
     (`20` allows nice 0, `40` allows -20). A soft limit above the hard
     one is a load error. **rlimit-nproc** counts every process of the
     user, not only the service's: `rlimit-nproc = 1` is a service that
-    cannot fork, as long as its user runs nothing else.
+    cannot fork, as long as its user runs nothing else. **rlimit-stack**
+    mostly had no effect before 4.21.0.
 
     A systemd unit's **Limit*NAME*=** maps to the matching setting, with
     systemd's units translated: sizes with base-1024 suffixes, a time
@@ -4213,8 +4214,9 @@ mlockall       = current+future
     capability bounding set, namespaces and **run-as** are inherited by
     every per-connection instance.
 
-    **rlimit-as**, **rlimit-data** and **rlimit-nproc** are set on each
-    instance and not on the helper, which could not run under small ones
+    **rlimit-as**, **rlimit-data**, **rlimit-nproc** and **rlimit-stack**
+    are set on each instance and not on the helper, which could not run
+    under small ones
     (since 4.21.0). With a **system-call-filter** that refuses
     *prlimit64* they bind the helper too, as before, with a warning. The
     other limits always bind both. **rlimit-nproc** counts every process

@@ -769,9 +769,11 @@ type OpenFileEntry struct {
 // a limit below the threads it has (rlimit-nproc = 1, a service that
 // must not fork) refuses the next thread the runtime makes. Set just
 // before the runner's exec, it binds the single-threaded service alone,
-// as it does under systemd.
+// as it does under systemd. RLIMIT_STACK set from outside is undone by the
+// execve under way (stacklimit.go).
 func runnerRlimit(resource int) bool {
-	return resource == unix.RLIMIT_AS || resource == unix.RLIMIT_DATA || resource == unix.RLIMIT_NPROC
+	return resource == unix.RLIMIT_AS || resource == unix.RLIMIT_DATA || resource == unix.RLIMIT_NPROC ||
+		resource == unix.RLIMIT_STACK
 }
 
 type Rlimit struct {

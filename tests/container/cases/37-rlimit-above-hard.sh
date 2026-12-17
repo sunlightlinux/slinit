@@ -37,11 +37,12 @@ mk root root unlimited
 mk plain nobody 150:160
 cat > "$SVC/inst" <<'EOF'
 type = process
-command = /bin/grep processes /proc/self/limits
+command = /bin/grep -e processes -e stack /proc/self/limits
 run-as = nobody
 socket-listen = tcp:127.0.0.1:7037
 socket-accept = yes
 rlimit-nproc = 150:unlimited
+rlimit-stack = 1048576:unlimited
 log-type = file
 logfile = /tmp/inst.log
 EOF
@@ -49,7 +50,7 @@ EOF
 limits() { "$RUNTIME" exec $N cat "/tmp/$1.log" 2>&1 | tr -s ' '; }
 
 for cap in add drop; do
-    ct_start $N "$SVC" --ulimit nproc=100:200 --cap-$cap SYS_RESOURCE
+    ct_start $N "$SVC" --ulimit nproc=100:200 --ulimit stack=2097152:4194304 --cap-$cap SYS_RESOURCE
     ct_wait_ready $N 10
     check $? "cap-$cap: boot service reached STARTED"
     sleep 1
@@ -72,6 +73,10 @@ for cap in add drop; do
     inst=$("$RUNTIME" exec $N timeout 10 nc 127.0.0.1 7037 < /dev/null 2>&1 | tr -s ' ')
     echo "$inst" | grep -q "Max processes $up "
     check $? "cap-$cap: instance of socket-accept: $up (got: $inst)"
+    stack="1048576 ${up#150 }"
+    [ "$up" = "150 200" ] && stack="1048576 4194304"
+    echo "$inst" | grep -q "Max stack size $stack "
+    check $? "cap-$cap: its rlimit-stack: $stack (got: $inst)"
     if [ "$root" = "200 200" ]; then
         limits inst | grep -q "rlimit-nproc"
         check $? "cap-$cap: the log of socket-accept names the limit (got: $(limits inst))"

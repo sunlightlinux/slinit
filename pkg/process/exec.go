@@ -165,8 +165,8 @@ func StartProcess(params ExecParams) (int, <-chan ChildExit, error) {
 		if late, rest := splitRunnerRlimits(params.Rlimits); len(late) > 0 {
 			if filterDenies(params, "prlimit64") {
 				if params.Warn != nil {
-					params.Warn("system-call-filter refuses prlimit64: rlimit-as, rlimit-data and " +
-						"rlimit-nproc apply to slinit-inetd as well as to each instance")
+					params.Warn("system-call-filter refuses prlimit64: rlimit-as, rlimit-data, " +
+						"rlimit-nproc and rlimit-stack apply to slinit-inetd as well as to each instance")
 				}
 			} else {
 				params.inetdRlimits, params.Rlimits = late, rest

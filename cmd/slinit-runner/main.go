@@ -143,7 +143,7 @@ func run() error {
 	nofile := fs.String("rlimit-nofile", "",
 		"SOFT:HARD (numbers), the limit of open files the service gets")
 	fs.Var(&lateRlimits, "rlimit-late",
-		"RESOURCE:SOFT:HARD (numbers) to set just before exec; slinit passes rlimit-as, rlimit-data and rlimit-nproc this way (repeatable)")
+		"RESOURCE:SOFT:HARD (numbers) to set just before exec; slinit passes rlimit-as, rlimit-data, rlimit-nproc and rlimit-stack this way (repeatable)")
 	fs.Var(&readOnlyPaths, "read-only-path",
 		"add a path to be bind-mounted read-only (repeatable)")
 	fs.Var(&readWritePaths, "read-write-path",
@@ -711,7 +711,7 @@ func run() error {
 		return err
 	}
 	execEnv := os.Environ()
-	// rlimit-as, rlimit-data and rlimit-nproc: the very last thing, as
+	// rlimit-as, rlimit-data, rlimit-nproc and rlimit-stack: the very last thing, as
 	// the Go runtime cannot live under them.
 	if len(limits) > 0 {
 		return lateexec.Exec{Prog: "slinit-runner", Limits: limits, Filters: progs,

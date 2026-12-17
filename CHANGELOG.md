@@ -930,6 +930,16 @@ verified with `git tag -v`.
   there: `rlimit-*`, `ioprio` and the I/O class of
   `slinit-start-stop-daemon` and `slinit-supervise-daemon`.
 
+- **`rlimit-stack`, and `LimitSTACK=` of a systemd unit, take effect.**
+  Until now they mostly did not: slinit set the limit on the new process
+  from outside, and the kernel put the old one back as the process
+  finished its `execve`, in most starts. slinit-runner now sets it
+  right before it runs the program, whose memory is laid out for the limit
+  as well, and slinit-inetd does for the instances of `socket-accept`. A
+  service that relied on the old behaviour without knowing it now runs
+  with the stack its description asks for. Where slinit-runner is missing
+  the limit is set again after the start, with a warning.
+
 ## [4.20.0] — 2026-12-13
 
 **`slinit-journalctl` shows the whole current boot.** One change on top

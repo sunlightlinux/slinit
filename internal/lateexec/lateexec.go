@@ -82,6 +82,8 @@ func ParseLimits(specs []string) ([]Limit, error) {
 			name = "rlimit-data"
 		case unix.RLIMIT_NPROC:
 			name = "rlimit-nproc"
+		case unix.RLIMIT_STACK:
+			name = "rlimit-stack"
 		}
 		l.what = name + " = " + limitText(l.Rlim.Cur) + ":" + limitText(l.Rlim.Max)
 		out = append(out, l)

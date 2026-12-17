@@ -105,8 +105,8 @@ path.
     limits and execs *PROGRAM*; what goes wrong there is written to the
     helper's own standard error, not to the connection. A hard limit the
     helper may not raise is lowered to the nearest allowed, with a
-    warning at start. slinit passes **rlimit-as**, **rlimit-data** and
-    **rlimit-nproc** this way.
+    warning at start. slinit passes **rlimit-as**, **rlimit-data**,
+    **rlimit-nproc** and **rlimit-stack** this way.
 
 **\--quiet**
 :   Do not log accepted connections. By default each one is logged with

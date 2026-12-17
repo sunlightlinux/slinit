@@ -37,12 +37,17 @@ func applyPostForkAttrs(pid int, params ExecParams, inCgroup bool) []error {
 		}
 	}
 	if len(params.Rlimits) > 0 {
+		keep := keepStackLimit(pid, params)
 		errs = append(errs, applyRlimits(pid, params.Rlimits)...)
+		keep()
 	}
 	for _, rl := range params.raiseRlimits {
 		// Refused, the runner says so and takes the nearest.
 		var cur unix.Rlimit
 		if err := unix.Prlimit(pid, rl.Resource, nil, &cur); err == nil && rl.Hard > cur.Max {
+			if rl.Resource == unix.RLIMIT_STACK {
+				waitForGoProgram(pid) // its execve would take it back
+			}
 			_ = unix.Prlimit(pid, rl.Resource, &unix.Rlimit{Cur: cur.Cur, Max: rl.Hard}, nil)
 		}
 	}

@@ -138,11 +138,12 @@ func TestSocketAcceptRunsInstancesUnderSmallLimits(t *testing.T) {
 		{Resource: unix.RLIMIT_AS, Soft: 64 << 20, Hard: 64 << 20},
 		{Resource: unix.RLIMIT_DATA, Soft: 32 << 20, Hard: 32 << 20},
 		{Resource: unix.RLIMIT_NPROC, Soft: 1, Hard: 2},
+		{Resource: unix.RLIMIT_STACK, Soft: 1 << 20, Hard: 2 << 20},
 	}
 	smallText := []string{"pid ok", "Max address space 67108864 67108864 ",
-		"Max data size 33554432 33554432 ", "Max processes 1 2 "}
+		"Max data size 33554432 33554432 ", "Max processes 1 2 ", "Max stack size 1048576 2097152 "}
 	nofile := func(soft uint64) []Rlimit {
-		return append(small[:3:3], Rlimit{Resource: unix.RLIMIT_NOFILE, Soft: soft, Hard: 400})
+		return append(small[:4:4], Rlimit{Resource: unix.RLIMIT_NOFILE, Soft: soft, Hard: 400})
 	}
 	runner := filepath.Join(dir, "slinit-runner")
 	var warned string
@@ -151,9 +152,9 @@ func TestSocketAcceptRunsInstancesUnderSmallLimits(t *testing.T) {
 		want []string
 		warn bool
 	}{
-		"stdio": {ExecParams{RunnerPath: runner, Rlimits: nofile(345)}, append(smallText[:4:4], "Max open files 345 400 "), false},
+		"stdio": {ExecParams{RunnerPath: runner, Rlimits: nofile(345)}, append(smallText[:5:5], "Max open files 345 400 "), false},
 		// One below the hard limit is what the Go runtime sets for itself.
-		"listen-fds":     {ExecParams{RunnerPath: runner, SocketAcceptFDs: "listen-fds", Rlimits: nofile(399)}, append(smallText[:4:4], "Max open files 399 400 "), false},
+		"listen-fds":     {ExecParams{RunnerPath: runner, SocketAcceptFDs: "listen-fds", Rlimits: nofile(399)}, append(smallText[:5:5], "Max open files 399 400 "), false},
 		"without runner": {ExecParams{Rlimits: small}, smallText, false},
 		// Neither is a reason to leave the limits on the helper, nor for
 		// the helper to call what the filter kills it for.

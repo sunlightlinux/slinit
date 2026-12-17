@@ -7,7 +7,7 @@
 
 cat > /tmp/test-391-handler.sh <<'EOH'
 while read -r l; do
-    case "$l" in "Max address"*|"Max data"*|"Max processes"*|"Max open"*) echo "$l";; esac
+    case "$l" in "Max address"*|"Max data"*|"Max processes"*|"Max stack"*|"Max open"*) echo "$l";; esac
 done < /proc/self/limits
 EOH
 
@@ -19,6 +19,7 @@ socket-accept = yes
 rlimit-as = 67108864
 rlimit-data = 33554432
 rlimit-nproc = 1:2
+rlimit-stack = 1048576:2097152
 rlimit-nofile = 999:1000
 EOF2
 
@@ -31,6 +32,7 @@ echo "INFO: [$_reply]"
 assert_contains "$_reply" "Max address space 67108864 67108864" "rlimit-as on the instance"
 assert_contains "$_reply" "Max data size 33554432 33554432" "rlimit-data on the instance"
 assert_contains "$_reply" "Max processes 1 2" "rlimit-nproc on the instance"
+assert_contains "$_reply" "Max stack size 1048576 2097152" "rlimit-stack on the instance"
 assert_contains "$_reply" "Max open files 999 1000" "rlimit-nofile on the instance"
 
 # Why the program could not be run is not the client's business.
