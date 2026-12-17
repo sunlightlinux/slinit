@@ -1253,6 +1253,9 @@ func applyServiceKey(cfg *SystemdConfig, key, val string, preN, postN *int) []Sy
 		}
 		cfg.umask = val
 	case "KillSignal":
+		if s, err := lcSignalFrom(val); err == nil {
+			val = s // SIGRTMIN+3 is 37, the one form slinit has for it
+		}
 		if w := badScalar(key, val, "term-signal"); w != nil {
 			return append(warns, w...)
 		}

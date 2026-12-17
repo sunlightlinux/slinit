@@ -820,6 +820,9 @@ verified with `git tag -v`.
 
 - `slinit-check` shows the warnings of the systemd units it reads.
 
+- `KillSignal=SIGRTMIN+3` and the other realtime signals of a systemd unit
+  are used; the unit was refused.
+
 ## [4.20.0] — 2026-12-13
 
 **`slinit-journalctl` shows the whole current boot.** One change on top

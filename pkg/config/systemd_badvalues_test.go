@@ -26,6 +26,10 @@ func TestSystemdBadScalars(t *testing.T) {
 			t.Errorf("no warning for %s: %v", v, warns)
 		}
 	}
+	desc, _ = convertWarns(t, "[Service]\nExecStart=/bin/true\nKillSignal=SIGRTMIN+3\n")
+	if desc.TermSignal != 37 {
+		t.Errorf("KillSignal=SIGRTMIN+3: %d, want 37", int(desc.TermSignal))
+	}
 	desc, _ = convertWarns(t, "[Service]\nExecStart=/bin/true\nNice=5\nNice=\nOOMScoreAdjust=9\nOOMScoreAdjust=\n")
 	if desc.Nice != nil || desc.OOMScoreAdj != nil {
 		t.Errorf("empty: nice %v, oom-score-adj %v", desc.Nice, desc.OOMScoreAdj)
