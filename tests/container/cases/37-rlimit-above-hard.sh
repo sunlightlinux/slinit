@@ -4,7 +4,9 @@
 # which may not raise a hard limit, and the service never started
 # (4.0.3 to 4.20.0). With CAP_SYS_RESOURCE it gets what it asks for,
 # without it the nearest the kernel allows, as from systemd, and the log
-# says so. Needs a real root: `--ulimit` gives PID 1 the low hard limit.
+# says so. A socket-accept service's instances get it through slinit-inetd,
+# which runs as that user too. Needs a real root: `--ulimit` gives PID 1
+# the low hard limit.
 
 N=slinit-ct-rlim-$$
 SVC=$(new_svcdir)
@@ -15,6 +17,7 @@ type = internal
 waits-for: up
 waits-for: root
 waits-for: plain
+waits-for: inst
 EOF
 
 mk() { # name user limit
@@ -30,6 +33,16 @@ EOF
 mk up nobody 150:unlimited
 mk root root unlimited
 mk plain nobody 150:160
+cat > "$SVC/inst" <<'EOF'
+type = process
+command = /bin/grep processes /proc/self/limits
+run-as = nobody
+socket-listen = tcp:127.0.0.1:7037
+socket-accept = yes
+rlimit-nproc = 150:unlimited
+log-type = file
+logfile = /tmp/inst.log
+EOF
 
 limits() { "$RUNTIME" exec $N cat "/tmp/$1.log" 2>&1 | tr -s ' '; }
 
@@ -38,7 +51,7 @@ for cap in add drop; do
     ct_wait_ready $N 10
     check $? "cap-$cap: boot service reached STARTED"
     sleep 1
-    for s in up root plain; do
+    for s in up root plain inst; do
         "$RUNTIME" exec $N slinitctl status $s 2>/dev/null | grep -q "State: *STARTED"
         check $? "cap-$cap: $s is started"
     done
@@ -53,7 +66,12 @@ for cap in add drop; do
     check $? "cap-$cap: root: $root (got: $(limits root))"
     limits plain | grep -q "Max processes 150 160 "
     check $? "cap-$cap: below the hard limit: 150 160 (got: $(limits plain))"
+    inst=$("$RUNTIME" exec $N timeout 10 nc 127.0.0.1 7037 < /dev/null 2>&1 | tr -s ' ')
+    echo "$inst" | grep -q "Max processes $up "
+    check $? "cap-$cap: instance of socket-accept: $up (got: $inst)"
     if [ $cap = drop ]; then
+        limits inst | grep -q "rlimit-nproc"
+        check $? "cap-drop: the log of socket-accept names the limit (got: $(limits inst))"
         limits up | grep -q "rlimit-nproc"
         check $? "cap-drop: the log names the limit"
     fi

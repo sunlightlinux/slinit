@@ -72,7 +72,7 @@ summary() {
 # 1.5 MB base keeps a 100-cycle soak about slinit rather than the image.
 build_image() {
     mkdir -p "$BUILD_DIR/bin"
-    for c in slinit slinitctl slinit-runner; do
+    for c in slinit slinitctl slinit-runner slinit-inetd; do
         (cd "$REPO_DIR" && CGO_ENABLED=0 go build -trimpath -o "$BUILD_DIR/bin/$c" "./cmd/$c") || return 1
     done
     printf 'FROM %s\nCOPY bin/ /sbin/\n' "$BASE_IMAGE" > "$BUILD_DIR/Dockerfile"
