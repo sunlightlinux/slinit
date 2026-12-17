@@ -278,7 +278,13 @@ func (l *NotifySocketListener) Sync(timeout time.Duration) bool {
 // pidfdPid reads the pid a pidfd refers to from /proc/self/fdinfo; 0
 // when it cannot be read or the process is gone (the kernel shows -1).
 func pidfdPid(fd int) int {
-	b, err := os.ReadFile(fmt.Sprintf("/proc/self/fdinfo/%d", fd))
+	var b []byte
+	// Taken as unknown for want of a descriptor, the check of the pid in
+	// the credentials against it would be skipped.
+	err := WithDescriptorReserve(func() (err error) {
+		b, err = os.ReadFile(fmt.Sprintf("/proc/self/fdinfo/%d", fd))
+		return err
+	})
 	if err != nil {
 		return 0
 	}

@@ -1,6 +1,7 @@
 package process
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -510,12 +511,16 @@ func KillCgroup(cgroupPath string, sig syscall.Signal) error {
 		// Opened without O_CREAT: on a path that is not a cgroup (no
 		// cgroupfs mounted there, a wrong cgroup-path) WriteFile created
 		// a regular file, "succeeded", and nothing was killed.
-		if f, err := os.OpenFile(cgroupPath+"/cgroup.kill", os.O_WRONLY, 0); err == nil {
-			_, werr := f.Write([]byte("1"))
-			cerr := f.Close()
-			if werr == nil && cerr == nil {
-				return nil
+		err := WithDescriptorReserve(func() error {
+			f, err := os.OpenFile(cgroupPath+"/cgroup.kill", os.O_WRONLY, 0)
+			if err != nil {
+				return err
 			}
+			_, werr := f.Write([]byte("1"))
+			return errors.Join(werr, f.Close())
+		})
+		if err == nil {
+			return nil
 		}
 		// cgroup.kill not available or failed; fall through to manual walk
 	}
@@ -537,7 +542,11 @@ func killCgroupRecursive(root string, sig syscall.Signal) error {
 	// current level. A cgroup is a directory; its children (sub-cgroups)
 	// are the subdirectories, while cgroup.procs / cgroup.kill etc. are
 	// plain files in the same directory.
-	entries, err := os.ReadDir(root)
+	var entries []os.DirEntry
+	err := WithDescriptorReserve(func() (err error) {
+		entries, err = os.ReadDir(root)
+		return err
+	})
 	if err != nil {
 		// The cgroup itself may have been removed between our kill calls
 		// (this is a benign race — the subtree is already empty).
@@ -567,7 +576,11 @@ func killCgroupRecursive(root string, sig syscall.Signal) error {
 // each PID listed. A missing procs file is not an error — it simply means
 // there are no processes left in that cgroup.
 func killPIDsFromCgroupProcs(cgroupPath string, sig syscall.Signal) error {
-	data, err := os.ReadFile(cgroupPath + "/cgroup.procs")
+	var data []byte
+	err := WithDescriptorReserve(func() (err error) {
+		data, err = os.ReadFile(cgroupPath + "/cgroup.procs")
+		return err
+	})
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil

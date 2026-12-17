@@ -373,6 +373,9 @@ func pendingWritebackKB() (uint64, bool) {
 // It does not return under normal circumstances.
 func Execute(shutdownType service.ShutdownType, logger *logging.Logger) {
 	NoteShutdown(shutdownType)
+	// The hook, the mount table and the final sync need descriptors, and
+	// a PID 1 that is being shut down may have run out of them.
+	process.ReleaseDescriptorReserve()
 	loadRebootParam(shutdownType)
 	// KillAllProcesses below will kill(-1, SIGKILL) every non-init process,
 	// including any shell that fork/exec'd us. When the session leader dies
@@ -594,6 +597,7 @@ func holdShutdownSignals() {
 // the reboot syscall.
 func ExecuteForce(shutdownType service.ShutdownType, logger *logging.Logger) {
 	NoteShutdown(shutdownType)
+	process.ReleaseDescriptorReserve()
 	loadRebootParam(shutdownType)
 	// Insurance against a session-leader SIGHUP if the caller ever ends
 	// up in a killed pgroup — cheap, harmless on PID 1.

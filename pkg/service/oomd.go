@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/sunlightlinux/slinit/internal/crashguard"
+	"github.com/sunlightlinux/slinit/pkg/process"
 )
 
 // oomMonitor is slinit's oomd-lite: systemd-oomd's per-unit ManagedOOM*
@@ -330,7 +331,10 @@ func (m *oomMonitor) kill(set *ServiceSet, e *oomEntry, now time.Time, why strin
 			if st == StateStarting || (st == StateStarted && !m.current(e)) {
 				return true
 			}
-			n, kerr = sigkillCgroupProcs(e.cgPath)
+			kerr = process.WithDescriptorReserve(func() (err error) {
+				n, err = sigkillCgroupProcs(e.cgPath)
+				return err
+			})
 			return false
 		}()
 		if newInstance {
@@ -359,16 +363,14 @@ func logWarn(l ServiceLogger, format string, args ...interface{}) {
 // which SIGKILLs the whole subtree. The file is not created: one that
 // does not exist means a kernel without it.
 func writeCgroupKill(cgPath string) error {
-	f, err := os.OpenFile(cgPath+"/cgroup.kill", os.O_WRONLY, 0)
-	if err != nil {
-		return err
-	}
-	_, werr := f.Write([]byte("1"))
-	cerr := f.Close()
-	if werr != nil {
-		return werr
-	}
-	return cerr
+	return process.WithDescriptorReserve(func() error {
+		f, err := os.OpenFile(cgPath+"/cgroup.kill", os.O_WRONLY, 0)
+		if err != nil {
+			return err
+		}
+		_, werr := f.Write([]byte("1"))
+		return errors.Join(werr, f.Close())
+	})
 }
 
 // sigkillCgroupProcs SIGKILLs every pid listed in a cgroup.procs of the

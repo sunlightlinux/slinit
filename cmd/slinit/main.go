@@ -379,6 +379,10 @@ func main() {
 	// goroutines in numbers.
 	applyThreadReserve(os.Getpid() == 1 && !containerMode && !looksLikeContainer(sysOverride))
 
+	// Likewise the descriptors that a stop and a shutdown cannot do
+	// without, while there are any.
+	process.HoldDescriptorReserve()
+
 	// Determine mode
 	isPID1 := os.Getpid() == 1
 

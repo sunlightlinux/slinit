@@ -6,6 +6,7 @@ import (
 	"syscall"
 
 	"github.com/sunlightlinux/slinit/pkg/logging"
+	"github.com/sunlightlinux/slinit/pkg/process"
 	"github.com/sunlightlinux/slinit/pkg/service"
 	"github.com/sunlightlinux/slinit/pkg/snapshot"
 )
@@ -38,6 +39,7 @@ var statFunc = os.Stat
 // to a hard reboot.
 func SoftReboot(logger *logging.Logger, cal *logging.CatchAllLogger) error {
 	logger.Notice("Performing soft reboot...")
+	process.ReleaseDescriptorReserve()
 
 	// Resolve the executable path NOW, before services stop and /proc
 	// may become unavailable. As PID 1, /proc may not be mounted at

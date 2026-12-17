@@ -589,6 +589,15 @@ verified with `git tag -v`.
 - **A relative `PIDFile=` is below `/run`,** or the user's runtime
   directory, as in systemd. It was looked for below `/`.
 
+- **A service can be killed and the machine shut down with no free
+  descriptor.** With its descriptor table full, slinit could not open
+  `cgroup.kill` or `cgroup.procs`, so what a stopped service had left
+  outside its process group lived on; `slinitctl thaw` failed; and a
+  shutdown ran neither the shutdown hook nor an unmount, only the read-only
+  remount of `/` and the reboot. slinit now holds 16 descriptors back for
+  these. The sender of an `sd_notify` message is likewise still checked
+  against its pidfd.
+
 ## [4.20.0] — 2026-12-13
 
 **`slinit-journalctl` shows the whole current boot.** One change on top

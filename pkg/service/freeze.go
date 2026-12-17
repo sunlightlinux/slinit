@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/sunlightlinux/slinit/pkg/process"
 )
 
 // Freeze suspends the service by writing "1" to cgroup.freeze in the
@@ -56,7 +58,12 @@ func (sr *ServiceRecord) writeFreezerState(v string) error {
 	if path == "" {
 		return fmt.Errorf("service '%s' has no cgroup v2 path", sr.serviceName)
 	}
-	if err := os.WriteFile(path, []byte(v), 0644); err != nil {
+	// With no descriptor free either: a frozen service that cannot be
+	// thawed cannot even end.
+	err := process.WithDescriptorReserve(func() error {
+		return os.WriteFile(path, []byte(v), 0644)
+	})
+	if err != nil {
 		return fmt.Errorf("write %s: %w", path, err)
 	}
 	return nil
