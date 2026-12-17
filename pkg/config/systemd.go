@@ -1185,22 +1185,28 @@ func applyServiceKey(cfg *SystemdConfig, key, val string, preN, postN *int) []Sy
 	case "UMask":
 		// systemd takes up to 07777 (parse_mode); umask(2) keeps the
 		// 0777 bits, which is all slinit's umask accepts.
-		cfg.umask = val
 		if m, err := strconv.ParseUint(strings.TrimSpace(val), 8, 32); err == nil && m > 0o777 && m <= 0o7777 {
-			cfg.umask = fmt.Sprintf("%04o", m&0o777)
+			val = fmt.Sprintf("%04o", m&0o777)
 		}
+		if w := badScalar(key, val, "umask"); w != nil {
+			return append(warns, w...)
+		}
+		cfg.umask = val
 	case "KillSignal":
+		if w := badScalar(key, val, "term-signal"); w != nil {
+			return append(warns, w...)
+		}
 		cfg.termSignal = val
 	case "LimitNOFILE":
-		cfg.rlimitNofile = systemdRlimit(val, false)
+		warns = append(warns, setRlimit(&cfg.rlimitNofile, key, val, "rlimit-nofile", rlimitCount)...)
 	case "LimitCORE":
-		cfg.rlimitCore = systemdRlimit(val, true)
+		warns = append(warns, setRlimit(&cfg.rlimitCore, key, val, "rlimit-core", rlimitSize)...)
 	case "LimitDATA":
-		cfg.rlimitData = systemdRlimit(val, true)
+		warns = append(warns, setRlimit(&cfg.rlimitData, key, val, "rlimit-data", rlimitSize)...)
 	case "LimitAS":
-		cfg.rlimitAS = systemdRlimit(val, true)
+		warns = append(warns, setRlimit(&cfg.rlimitAS, key, val, "rlimit-as", rlimitSize)...)
 	case "LimitMEMLOCK":
-		cfg.rlimitMemlock = systemdRlimit(val, true)
+		warns = append(warns, setRlimit(&cfg.rlimitMemlock, key, val, "rlimit-memlock", rlimitSize)...)
 	// The sandbox and capability directives below used to be dropped
 	// with a note although slinit implements each: a unit loaded
 	// directly ran without the confinement it declared.
@@ -1445,10 +1451,10 @@ func applyServiceKey(cfg *SystemdConfig, key, val string, preN, postN *int) []Sy
 		// oom-score-adj, not oom-score-adjust: the note this replaces
 		// named a directive that does not exist, so an operator
 		// following it wrote a file slinit rejects.
-		cfg.mapped = append(cfg.mapped, kvPair{"oom-score-adj", trimQuotes(val)})
+		warns = append(warns, cfg.setScalar(key, trimQuotes(val), "oom-score-adj")...)
 	case "Nice":
 		// `nice`, not `nice-level` as the old note claimed.
-		cfg.mapped = append(cfg.mapped, kvPair{"nice", trimQuotes(val)})
+		warns = append(warns, cfg.setScalar(key, trimQuotes(val), "nice")...)
 	case "Slice":
 		// This used to warn that "slinit cgroup grouping differs; review
 		// manually", which was wrong on both counts: slinit's `slice=` is
@@ -1485,6 +1491,43 @@ func applyServiceKey(cfg *SystemdConfig, key, val string, preN, postN *int) []Sy
 		}
 	}
 	return warns
+}
+
+// badScalar is a warning when val, which is not empty, is a value the
+// slinit setting does not take: systemd logs such a line and goes on
+// without it. Passed on, it made the whole unit fail to load. Only for
+// settings that do not confine the service; those refuse the unit.
+func badScalar(key, val, setting string) []SystemdWarning {
+	if strings.TrimSpace(val) == "" || settingTakes(setting, val) {
+		return nil
+	}
+	return []SystemdWarning{{"WARN", fmt.Sprintf("%s=%s is not a value slinit can read — line ignored, as systemd ignores one it cannot read", key, val)}}
+}
+
+// settingTakes reports whether slinit's own parser accepts val for setting.
+func settingTakes(setting, val string) bool {
+	_, err := Parse(strings.NewReader("type = process\ncommand = /bin/true\n"+setting+" = "+val+"\n"), "x", "x")
+	return err == nil
+}
+
+// setScalar sets setting to val; an empty val takes back an earlier line.
+func (cfg *SystemdConfig) setScalar(key, val, setting string) []SystemdWarning {
+	if strings.TrimSpace(val) == "" {
+		cfg.dropMapped(setting)
+		return nil
+	}
+	if w := badScalar(key, val, setting); w != nil {
+		return w
+	}
+	cfg.setMapped(setting, val)
+	return nil
+}
+
+// setRlimit sets *dst from a Limit*= line; an empty one takes it back.
+func setRlimit(dst *string, key, val, setting string, parse rlimitParse) []SystemdWarning {
+	v, w := rlimitLine(key, val, setting, *dst, parse)
+	*dst = v
+	return w
 }
 
 // [Install] section — informational only for the conversion, but
@@ -2995,52 +3038,6 @@ func systemdEnumBool(v string, names ...string) (word string, ok bool) {
 func systemdIgnored(key, val string) SystemdWarning {
 	return SystemdWarning{"WARN", fmt.Sprintf("%s=%s not recognised — ignored, as systemd ignores it; "+
 		"an earlier %s= stays in force", key, val, key)}
-}
-
-// systemdRlimit translates a systemd Limit*= value into slinit's rlimit
-// syntax. systemd writes "infinity" where slinit writes "unlimited", and
-// takes the size limits (CORE, DATA, AS, MEMLOCK) with base-1024
-// suffixes, as its rlimit_parse_size does: LimitMEMLOCK=64M. Copied
-// through unchanged, a unit with LimitNOFILE=infinity — one of the most
-// common lines in a unit — could not be loaded at all. A value this does
-// not recognise is passed through for the parser to reject by name.
-func systemdRlimit(val string, size bool) string {
-	parts := strings.SplitN(val, ":", 2)
-	for i, p := range parts {
-		p = strings.TrimSpace(p)
-		parts[i] = p
-		if p == "infinity" {
-			parts[i] = "unlimited"
-			continue
-		}
-		if !size || p == "" {
-			continue
-		}
-		var shift uint
-		switch p[len(p)-1] {
-		case 'K':
-			shift = 10
-		case 'M':
-			shift = 20
-		case 'G':
-			shift = 30
-		case 'T':
-			shift = 40
-		case 'P':
-			shift = 50
-		case 'E':
-			shift = 60
-		case 'B':
-		default:
-			continue
-		}
-		n, err := strconv.ParseUint(p[:len(p)-1], 10, 64)
-		if err != nil || n > ^uint64(0)>>shift {
-			continue
-		}
-		parts[i] = strconv.FormatUint(n<<shift, 10)
-	}
-	return strings.Join(parts, ":")
 }
 
 // --- Emitter ---

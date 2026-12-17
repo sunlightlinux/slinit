@@ -354,10 +354,10 @@ func TestEmitSlinitFile(t *testing.T) {
 }
 
 // UMask= takes up to 07777 in systemd; umask(2) keeps the 0777 bits,
-// which is the range slinit accepts. A value already in range is kept
+// which is the range slinit accepts. One above is ignored. A value already in range is kept
 // as written.
 func TestSystemdUMaskRange(t *testing.T) {
-	for in, want := range map[string]string{"7777": "0777", "0022": "0022", "022": "022", "0777": "0777", "17777": "17777"} {
+	for in, want := range map[string]string{"7777": "0777", "0022": "0022", "022": "022", "0777": "0777", "17777": ""} {
 		cfg := &SystemdConfig{}
 		var pre, post int
 		applyServiceKey(cfg, "UMask", in, &pre, &post)

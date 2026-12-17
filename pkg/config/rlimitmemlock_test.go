@@ -32,24 +32,26 @@ func TestRlimitMemlockParsed(t *testing.T) {
 
 func TestSystemdRlimitValues(t *testing.T) {
 	for _, c := range []struct {
-		in   string
-		size bool
-		want string
+		in    string
+		parse rlimitParse
+		want  string // "" when systemd ignores the line
 	}{
-		{"infinity", false, "unlimited"},
-		{"4096", false, "4096"},
-		{"1024:infinity", false, "1024:unlimited"},
-		{"64M", true, "67108864"},
-		{"1G:infinity", true, "1073741824:unlimited"},
-		{"512K", true, "524288"},
-		{"8B", true, "8"},
+		{"infinity", rlimitCount, "unlimited"},
+		{"4096", rlimitCount, "4096"},
+		{"1024:infinity", rlimitCount, "1024:unlimited"},
+		{"64M", rlimitSize, "67108864"},
+		{"1G:infinity", rlimitSize, "1073741824:unlimited"},
+		{"512K", rlimitSize, "524288"},
+		{"8B", rlimitSize, "8"},
 		// NOFILE is a count in systemd, not a size: no suffixes there.
-		{"4K", false, "4K"},
-		// Not systemd syntax slinit knows: left for the parser to reject.
-		{"1.5G", true, "1.5G"},
+		{"4K", rlimitCount, ""},
+		{"0x1000", rlimitCount, "4096"},
+		{"1_000", rlimitCount, ""},
+		{"1.5G", rlimitSize, "1610612736"},
+		{"2:1", rlimitCount, ""},
 	} {
-		if got := systemdRlimit(c.in, c.size); got != c.want {
-			t.Errorf("systemdRlimit(%q, %v) = %q, want %q", c.in, c.size, got, c.want)
+		if got, _ := rlimitSpec(c.in, c.parse); got != c.want {
+			t.Errorf("rlimitSpec(%q) = %q, want %q", c.in, got, c.want)
 		}
 	}
 }

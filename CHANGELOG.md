@@ -772,6 +772,14 @@ verified with `git tag -v`.
   those fields, as `journalctl` does; it printed the message whatever the
   list said.
 
+- A systemd unit loads although its `Nice=`, `OOMScoreAdjust=`, `UMask=`,
+  `KillSignal=` or `Limit*=` has a value that cannot be read. Such a line
+  is ignored with a warning and an earlier one stays, as in systemd;
+  slinit refused the unit. For a limit the warning says that it is not in
+  force. An empty `Nice=` or `OOMScoreAdjust=` takes the earlier one back.
+
+- `LimitNOFILE=0x1000` and `LimitCORE=1.5G` are read as systemd reads them.
+
 ## [4.20.0] — 2026-12-13
 
 **`slinit-journalctl` shows the whole current boot.** One change on top

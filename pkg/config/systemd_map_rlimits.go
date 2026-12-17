@@ -7,8 +7,8 @@ import (
 )
 
 // The Limit*= directives that map onto the rlimit-* settings added in
-// 4.1 (rlimitResources). LimitNOFILE/CORE/DATA/AS/MEMLOCK keep their
-// bespoke cases in applyServiceKey.
+// 4.1 (rlimitResources). LimitNOFILE/CORE/DATA/AS/MEMLOCK have cases of
+// their own in applyServiceKey, with the same parsers.
 //
 // Each side of "soft:hard" is parsed as systemd's rlimit_parse_one does
 // (src/basic/rlimit-util.c), per resource: a count, a size with base-1024
@@ -40,37 +40,52 @@ func sdRegisterRlimits() {
 	for _, r := range sdRlimits {
 		r := r
 		registerService(r.sd, sdRule{custom: func(cfg *SystemdConfig, key, val string) []SystemdWarning {
-			if strings.TrimSpace(trimQuotes(val)) == "" {
+			prev, _ := exMapped(cfg, r.slinit)
+			v, w := rlimitLine(key, val, r.slinit, prev, r.parse)
+			if v == "" {
 				cfg.dropMapped(r.slinit)
-				return nil
+			} else {
+				cfg.setMapped(r.slinit, v)
 			}
-			return cfg.applyRule("Service", key, val, sdRule{key: r.slinit, conv: rlimitConv(r.parse)})
+			return w
 		}})
 	}
 }
 
-// rlimitConv turns "soft[:hard]" into slinit's spec.
-func rlimitConv(parse rlimitParse) func(string) (string, []SystemdWarning, error) {
-	return func(v string) (string, []SystemdWarning, error) {
-		soft, hard, two := strings.Cut(v, ":")
-		s, err := rlimitSide(soft, parse)
-		if err != nil {
-			return "", nil, err
-		}
-		if !two {
-			return s, nil, nil
-		}
-		h, err := rlimitSide(hard, parse)
-		if err != nil {
-			return "", nil, err
-		}
-		// systemd ignores the line (config_parse_rlimit); slinit would
-		// refuse the whole unit over it.
-		if rlimitNum(s) > rlimitNum(h) {
-			return "", nil, fmt.Errorf("the soft limit %s is above the hard limit %s", s, h)
-		}
-		return s + ":" + h, nil, nil
+// rlimitLine is the limit in force after a Limit*= line: the line's own,
+// none after an empty one, and prev after one systemd ignores
+// (config_parse_rlimit), with a warning.
+func rlimitLine(key, val, setting, prev string, parse rlimitParse) (string, []SystemdWarning) {
+	v := strings.TrimSpace(trimQuotes(val))
+	if v == "" {
+		return "", nil
 	}
+	spec, err := rlimitSpec(v, parse)
+	if err == nil {
+		return spec, nil
+	}
+	left := "the service runs without it"
+	if prev != "" {
+		left = "the earlier " + setting + " = " + prev + " stays"
+	}
+	return prev, []SystemdWarning{{"WARN", fmt.Sprintf("%s=%s: %v — line ignored, as systemd does: this limit is NOT in force, %s", key, val, err, left)}}
+}
+
+// rlimitSpec turns "soft[:hard]" into slinit's spec.
+func rlimitSpec(v string, parse rlimitParse) (string, error) {
+	soft, hard, two := strings.Cut(v, ":")
+	s, err := rlimitSide(soft, parse)
+	if err != nil || !two {
+		return s, err
+	}
+	h, err := rlimitSide(hard, parse)
+	if err != nil {
+		return "", err
+	}
+	if rlimitNum(s) > rlimitNum(h) {
+		return "", fmt.Errorf("the soft limit %s is above the hard limit %s", s, h)
+	}
+	return s + ":" + h, nil
 }
 
 func rlimitSide(v string, parse rlimitParse) (string, error) {
@@ -89,8 +104,9 @@ func rlimitSide(v string, parse rlimitParse) (string, error) {
 }
 
 func rlimitCount(v string) (uint64, error) {
-	n, err := strconv.ParseUint(v, 10, 64)
-	if err != nil || n == ^uint64(0) {
+	// safe_atou64: decimal, 0x, 0o and 0b; no Go-style underscores.
+	n, err := strconv.ParseUint(v, 0, 64)
+	if err != nil || n == ^uint64(0) || strings.Contains(v, "_") {
 		return 0, fmt.Errorf("%q is not a count", v)
 	}
 	return n, nil
