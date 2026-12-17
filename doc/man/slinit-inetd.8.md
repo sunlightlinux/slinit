@@ -97,6 +97,17 @@ path.
     **socket-accept-fds** in **slinit-service**(5) sets it for a
     service.
 
+**\--rlimit**=*RESOURCE*:*SOFT*:*HARD* (since 4.21.0)
+:   A resource limit, in **setrlimit**(2)'s numbers, for each instance
+    of *PROGRAM* and not for **slinit-inetd**, which as a Go program
+    cannot start under a small **RLIMIT_AS**. Repeatable. The instance
+    then runs the helper again as with *listen-fds* above, which sets the
+    limits and execs *PROGRAM*; what goes wrong there is written to the
+    helper's own standard error, not to the connection. A hard limit the
+    helper may not raise is lowered to the nearest allowed, with a
+    warning at start. slinit passes **rlimit-as**, **rlimit-data** and
+    **rlimit-nproc** this way.
+
 **\--quiet**
 :   Do not log accepted connections. By default each one is logged with
     its peer and local address, as **launchproxy**(8) does.

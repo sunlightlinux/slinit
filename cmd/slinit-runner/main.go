@@ -48,6 +48,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/sunlightlinux/slinit/internal/lateexec"
 	"github.com/sunlightlinux/slinit/pkg/network"
 	"github.com/sunlightlinux/slinit/pkg/seccomp"
 )
@@ -273,11 +274,11 @@ func run() error {
 	if err := setNofile(*nofile); err != nil {
 		return err
 	}
-	limits, err := parseLateRlimits(lateRlimits)
+	limits, err := lateexec.ParseLimits(lateRlimits)
 	if err != nil {
-		return err
+		return fmt.Errorf("--rlimit-late %w", err)
 	}
-	raiseHardLimits(limits)
+	lateexec.RaiseHardLimits("slinit-runner", limits)
 	args := fs.Args()
 	if len(args) == 0 {
 		return fmt.Errorf("missing target command after flags")
@@ -713,12 +714,8 @@ func run() error {
 	// rlimit-as, rlimit-data and rlimit-nproc: the very last thing, as
 	// the Go runtime cannot live under them.
 	if len(limits) > 0 {
-		e, err := newLateExec(limits, progs, execPath, execArgv, execEnv)
-		if err != nil {
-			return err
-		}
-		e.do()
-		return fmt.Errorf("exec %s failed", execPath)
+		return lateexec.Exec{Prog: "slinit-runner", Limits: limits, Filters: progs,
+			Path: execPath, Argv: execArgv, Env: execEnv}.Do()
 	}
 	if err := installSeccomp(progs); err != nil {
 		return err

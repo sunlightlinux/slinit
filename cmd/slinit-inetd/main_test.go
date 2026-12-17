@@ -653,6 +653,59 @@ func TestEndToEndListenFDsMissingProgram(t *testing.T) {
 // systemd never does: with a stream on the socket it passes no
 // LISTEN_FDS, and a handler that closes stdio and runs on would leave
 // the peer without EOF while fd 3 still held the connection.
+// TestEndToEndLimits: with --rlimit the helper runs itself again in front of
+// the program. What that has to say, about a program it cannot run or a
+// limit the kernel refuses, is for the service's log; the peer, possibly a
+// stranger, gets nothing but the program's output. That includes the
+// program's stderr in stdio mode, as without limits.
+func TestEndToEndLimits(t *testing.T) {
+	bin := buildHelper(t)
+	plain := filepath.Join(t.TempDir(), "plain-file")
+	if err := os.WriteFile(plain, []byte("\x00no program"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	noInterp := filepath.Join(t.TempDir(), "no-interpreter")
+	if err := os.WriteFile(noInterp, []byte("#!/nonexistent/interpreter\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	noExec := filepath.Join(t.TempDir(), "not-executable")
+	if err := os.WriteFile(noExec, []byte("#!/bin/sh\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	const limit = "--rlimit=9:536870912:536870912"
+	for _, c := range []struct {
+		name      string
+		args      []string
+		peer, log string
+	}{
+		{"works", []string{limit, "--", "/bin/sh", "-c", "echo out; echo err >&2; [ -e /proc/self/fd/3 ] && echo leaked"}, "out\nerr\n", ""},
+		{"listen-fds", []string{limit, "--fds=listen-fds", "--", "/bin/sh", "-c", "echo fd3 >&3; echo err >&2"}, "fd3\n", "err\n"},
+		{"missing", []string{limit, "--", "/run/private/internal-name"}, "", "/run/private/internal-name: no such file"},
+		{"not executable", []string{limit, "--", noExec}, "", "permission denied"},
+		{"no program", []string{limit, "--", plain}, "", "slinit-inetd: exec " + plain + ": exec format error\n"},
+		{"no interpreter", []string{limit, "--", noInterp}, "", "slinit-inetd: exec " + noInterp + ": no such file or directory\n"},
+		{"refused limit", []string{"--rlimit=9:200:100", "--", "/bin/true"}, "", "slinit-inetd: rlimit-as = 200:100: invalid argument\n"},
+	} {
+		var stderr syncBuffer
+		addr, _ := startHelperIO(t, bin, io.Discard, &stderr, append([]string{"--quiet"}, c.args...)...)
+		got, err := io.ReadAll(dialHelper(t, addr))
+		if err != nil || string(got) != c.peer {
+			t.Errorf("%s: the peer got %q (%v), want %q", c.name, got, err, c.peer)
+		}
+		deadline := time.Now().Add(5 * time.Second)
+		for !strings.Contains(stderr.String(), c.log) && time.Now().Before(deadline) {
+			time.Sleep(10 * time.Millisecond)
+		}
+		if !strings.Contains(stderr.String(), c.log) || c.log == "" && stderr.String() != "" {
+			t.Errorf("%s: the log has %q, want %q", c.name, stderr.String(), c.log)
+		}
+	}
+	out, err := exec.Command(bin, "--rlimit=9:x", "--", "/bin/true").CombinedOutput()
+	if err == nil || !strings.Contains(string(out), "--rlimit") {
+		t.Errorf("a bad --rlimit: %v, %q", err, out)
+	}
+}
+
 func TestBadFDsMode(t *testing.T) {
 	bin := buildHelper(t)
 	for _, mode := range []string{"fd3", "both"} {

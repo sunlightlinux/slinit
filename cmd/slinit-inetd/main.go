@@ -40,6 +40,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/sunlightlinux/slinit/internal/lateexec"
 )
 
 // listenFDsStart is the first fd passed by the sd_listen_fds protocol,
@@ -54,6 +56,10 @@ const listenFDsStart = 3
 // LISTEN_PID is the pid of the process reading them, and only the
 // child knows its pid; os/exec has no hook between fork and exec.
 const listenPIDExecArg = "--exec-with-listen-pid"
+
+// limitsExecArg is the same for an instance with resource limits
+// (--rlimit), in either mode: MODE LIMITS PATH ARGV... follow.
+const limitsExecArg = "--exec-with-limits"
 
 // procSelfExe is how the helper runs itself again for listenPIDExecArg;
 // a variable so tests can take /proc away.
@@ -94,6 +100,9 @@ func main() {
 	if len(os.Args) > 3 && os.Args[1] == listenPIDExecArg {
 		execWithListenPID(os.Args[2], os.Args[3:])
 	}
+	if len(os.Args) > 5 && os.Args[1] == limitsExecArg {
+		execWithLimits(fdsMode(os.Args[2]), os.Args[3], os.Args[4], os.Args[5:])
+	}
 	selfPath = resolveSelf(os.Executable, os.Args[0], exec.LookPath)
 	maxConc := flag.Int("max-concurrent", 64,
 		"maximum simultaneous connection handlers; further connections wait")
@@ -102,6 +111,9 @@ func main() {
 	quiet := flag.Bool("quiet", false, "do not log accepted connections")
 	fdsFlag := flag.String("fds", string(fdsStdio),
 		"where an instance gets its connection: stdio, listen-fds (fd 3, LISTEN_FDS=1, as systemd's Accept=yes)")
+	var limitSpecs []string
+	flag.Func("rlimit", "`RESOURCE:SOFT:HARD` (numbers), a limit to set on each instance and not on this helper (repeatable)",
+		func(v string) error { limitSpecs = append(limitSpecs, v); return nil })
 	flag.Usage = func() {
 		fmt.Fprintf(os.Stderr,
 			"Usage: %s [options] -- program [args...]\n\n"+
@@ -134,6 +146,12 @@ func main() {
 		fmt.Fprintf(os.Stderr, "slinit-inetd: --fds must be stdio or listen-fds, not %q\n", *fdsFlag)
 		os.Exit(2)
 	}
+	limits, err := lateexec.ParseLimits(limitSpecs)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "slinit-inetd: --rlimit %v\n", err)
+		os.Exit(2)
+	}
+	lateexec.RaiseHardLimits("slinit-inetd", limits)
 	// The listeners' names, in the order of their fds; an instance's
 	// connection takes the name of the listener it came from.
 	names := strings.Split(os.Getenv("LISTEN_FDNAMES"), ":")
@@ -159,7 +177,7 @@ func main() {
 
 	var wg sync.WaitGroup
 	for i, ln := range listeners {
-		h := handler{argv: argv, mode: mode, fdname: defaultFDName, quiet: *quiet}
+		h := handler{argv: argv, mode: mode, fdname: defaultFDName, quiet: *quiet, limits: limits}
 		if i < len(names) && names[i] != "" {
 			h.fdname = names[i]
 		}
@@ -234,6 +252,7 @@ type handler struct {
 	mode   fdsMode
 	fdname string
 	quiet  bool
+	limits []lateexec.Limit
 }
 
 // serve accepts in a loop, running one instance of h.argv per
@@ -366,7 +385,7 @@ func handle(conn net.Conn, h handler) error {
 
 	env := append(childEnv(os.Environ()), peerEnv(conn, int(f.Fd()))...)
 	var cmd *exec.Cmd
-	if h.mode == fdsListen {
+	if h.mode == fdsListen || len(h.limits) > 0 {
 		// The program is looked up here, as exec.Command does, so a
 		// missing one is reported as before; the child only execs it.
 		path, err := exec.LookPath(argv[0])
@@ -376,7 +395,18 @@ func handle(conn net.Conn, h handler) error {
 			return fmt.Errorf("starting %s: %w", argv[0], err)
 		}
 		cmd, err = startViaSelf(func(self string) *exec.Cmd {
-			c := exec.Command(self, append([]string{listenPIDExecArg, path}, argv...)...)
+			args := []string{listenPIDExecArg, path}
+			if len(h.limits) > 0 {
+				args = []string{limitsExecArg, string(h.mode), limitSpec(h.limits), path}
+			}
+			c := exec.Command(self, append(args, argv...)...)
+			if h.mode == fdsStdio {
+				// Its own errors go to the service's stderr, not to
+				// the peer; the program gets the connection there.
+				c.Env = env
+				c.Stdin, c.Stdout, c.Stderr = f, f, os.Stderr
+				return c
+			}
 			c.Env = append(slices.Clip(env), "LISTEN_FDS=1", "LISTEN_FDNAMES="+h.fdname)
 			c.ExtraFiles = []*os.File{f} // fd 3
 			// The instance's stdio is the service's, as systemd gives
@@ -422,12 +452,12 @@ func startViaSelf(mk func(self string) *exec.Cmd) (*exec.Cmd, error) {
 		return cmd, nil
 	}
 	if selfPath == "" || selfPath == procSelfExe {
-		return nil, fmt.Errorf("slinit-inetd cannot run itself again to set LISTEN_PID "+
+		return nil, fmt.Errorf("slinit-inetd cannot run itself again for an instance "+
 			"(%s: %v; its own path is not known)", procSelfExe, err)
 	}
 	cmd = mk(selfPath)
 	if err2 := cmd.Start(); err2 != nil {
-		return nil, fmt.Errorf("slinit-inetd cannot run itself again to set LISTEN_PID "+
+		return nil, fmt.Errorf("slinit-inetd cannot run itself again for an instance "+
 			"(%s: %v; %s: %w)", procSelfExe, err, selfPath, err2)
 	}
 	return cmd, nil
@@ -463,6 +493,32 @@ func execWithListenPID(path string, argv []string) {
 	os.Setenv("LISTEN_PID", strconv.Itoa(os.Getpid()))
 	err := syscall.Exec(path, argv, os.Environ())
 	fmt.Fprintf(os.Stderr, "slinit-inetd: exec %s: %v\n", path, err)
+	os.Exit(127)
+}
+
+func limitSpec(limits []lateexec.Limit) string {
+	var specs []string
+	for _, l := range limits {
+		specs = append(specs, l.Spec())
+	}
+	return strings.Join(specs, ",")
+}
+
+// execWithLimits is execWithListenPID for an instance with resource
+// limits, which it sets on itself. They cannot be set on the helper: a Go
+// program does not start under rlimit-as = 64M. In stdio mode the
+// connection is on stdin and stdout, and becomes the program's stderr at
+// the very last moment.
+func execWithLimits(mode fdsMode, specs, path string, argv []string) {
+	limits, err := lateexec.ParseLimits(strings.Split(specs, ","))
+	if err == nil {
+		if mode == fdsListen {
+			os.Setenv("LISTEN_PID", strconv.Itoa(os.Getpid()))
+		}
+		err = lateexec.Exec{Prog: "slinit-inetd", Limits: limits, Path: path, Argv: argv,
+			Env: os.Environ(), StdoutAsStderr: mode == fdsStdio}.Do()
+	}
+	fmt.Fprintf(os.Stderr, "slinit-inetd: %v\n", err)
 	os.Exit(127)
 }
 

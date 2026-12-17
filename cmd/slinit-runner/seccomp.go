@@ -63,7 +63,7 @@ func compileSeccomp(s seccompSpec) ([][]unix.SockFilter, error) {
 }
 
 // installSeccomp installs what compileSeccomp built. A service with late
-// limits has it done by lateExec instead.
+// limits has it done by lateexec instead.
 func installSeccomp(progs [][]unix.SockFilter) error {
 	if len(progs) == 0 {
 		return nil

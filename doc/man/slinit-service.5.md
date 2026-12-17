@@ -4176,8 +4176,19 @@ mlockall       = current+future
     capability bounding set, namespaces and **run-as** are inherited by
     every per-connection instance.
 
+    **rlimit-as**, **rlimit-data** and **rlimit-nproc** are set on each
+    instance and not on the helper, which could not run under small ones
+    (since 4.21.0). With a **system-call-filter** that refuses
+    *prlimit64* they bind the helper too, as before, with a warning. The
+    other limits always bind both. **rlimit-nproc** counts every process
+    and thread of the user, and the helper runs as the service's user with
+    several threads, and more while connections are open: leave room for
+    them when instances are to fork.
+
     Each instance's stderr is the client's socket, which is inetd
     behaviour and worth knowing before using this on a chatty program.
+    That holds for the program alone: why it could not be started is
+    written to the service's own stderr, never to the client.
 
     Each instance has the remote peer's address in **REMOTE_ADDR** and
     **REMOTE_PORT**, and the connection's **SO_COOKIE**, as systemd

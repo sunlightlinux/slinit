@@ -862,6 +862,12 @@ verified with `git tag -v`.
   before that now. Where slinit itself may not, the service gets the
   nearest the kernel allows and a warning, as under systemd.
 
+- **`socket-accept` works with a small `rlimit-as` or `rlimit-data`.**
+  They were set on slinit-inetd, which as a Go program cannot start under
+  64M, and `rlimit-nproc` on its threads as well. slinit-inetd now sets
+  them on each instance (`--rlimit`). With a `system-call-filter` that
+  refuses `prlimit64` they bind it too, as before.
+
 ## [4.20.0] — 2026-12-13
 
 **`slinit-journalctl` shows the whole current boot.** One change on top

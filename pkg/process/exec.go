@@ -18,6 +18,7 @@ import (
 	"github.com/sunlightlinux/slinit/internal/crashguard"
 	"github.com/sunlightlinux/slinit/internal/dirtrust"
 	"github.com/sunlightlinux/slinit/internal/safepath"
+	"github.com/sunlightlinux/slinit/pkg/seccomp"
 )
 
 // bytesReader wraps a []byte as an io.Reader for stdin injection.
@@ -159,6 +160,21 @@ func StartProcess(params ExecParams) (int, <-chan ChildExit, error) {
 					"refusing to start it with the listener on stdio instead " +
 					"(install slinit-inetd beside the slinit binary, or in /sbin)")
 		}
+		// The limits a Go program cannot run under are the instance's.
+		// On the helper, 64M of address space kept it from starting.
+		if late, rest := splitRunnerRlimits(params.Rlimits); len(late) > 0 {
+			if filterDenies(params, "prlimit64") {
+				if params.Warn != nil {
+					params.Warn("system-call-filter refuses prlimit64: rlimit-as, rlimit-data and " +
+						"rlimit-nproc apply to slinit-inetd as well as to each instance")
+				}
+			} else {
+				params.inetdRlimits, params.Rlimits = late, rest
+				// The helper runs as the service's user, who may
+				// not raise a hard limit.
+				params.raiseRlimits = late
+			}
+		}
 		params.Command = append(inetdArgs(params), params.Command...)
 	}
 
@@ -215,19 +231,11 @@ func StartProcess(params ExecParams) (int, <-chan ChildExit, error) {
 		// AS and DATA go to the runner, which sets them just before its
 		// exec; the rest are still applied from outside behind the start
 		// gate.
-		var outside []Rlimit
-		for _, rl := range params.Rlimits {
-			if runnerRlimit(rl.Resource) {
-				params.runnerRlimits = append(params.runnerRlimits, rl)
-			} else {
-				outside = append(outside, rl)
-			}
-		}
-		params.Rlimits = outside
+		params.runnerRlimits, params.Rlimits = splitRunnerRlimits(params.Rlimits)
 		// The runner raises a hard limit itself, except in a user
 		// namespace of its own, where it may not.
 		if params.Cloneflags&syscall.CLONE_NEWUSER != 0 || params.PrivateUsers != "" {
-			params.raiseRlimits = params.runnerRlimits
+			params.raiseRlimits = append(params.raiseRlimits, params.runnerRlimits...)
 		}
 		command = wrapWithRunner(params)
 	}
@@ -1605,7 +1613,34 @@ func inetdArgs(p ExecParams) []string {
 	if p.SocketAcceptFDs != "" && p.SocketAcceptFDs != "stdio" {
 		args = append(args, "--fds="+p.SocketAcceptFDs)
 	}
+	for _, rl := range p.inetdRlimits {
+		args = append(args, fmt.Sprintf("--rlimit=%d:%d:%d", rl.Resource, rl.Soft, rl.Hard))
+	}
 	return append(args, "--")
+}
+
+// splitRunnerRlimits separates the limits a Go program cannot run under
+// (runnerRlimit) from those slinit sets from outside.
+func splitRunnerRlimits(limits []Rlimit) (runner, outside []Rlimit) {
+	for _, rl := range limits {
+		if runnerRlimit(rl.Resource) {
+			runner = append(runner, rl)
+		} else {
+			outside = append(outside, rl)
+		}
+	}
+	return runner, outside
+}
+
+// filterDenies reports whether the service's system-call-filter refuses
+// the system call. A filter that does not build is slinit-runner's to
+// report.
+func filterDenies(p ExecParams, name string) bool {
+	if len(p.SeccompFilter) == 0 {
+		return false
+	}
+	f, err := seccomp.Build(p.SeccompFilter, seccomp.ModeAllow, p.SeccompArchitectures, seccomp.ErrnoAction(unix.EPERM), nil)
+	return err == nil && f.Denies(name)
 }
 
 // listenFDNames returns the value of LISTEN_FDNAMES for the descriptors
