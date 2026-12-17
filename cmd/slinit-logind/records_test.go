@@ -123,4 +123,57 @@ func TestCompatFilesAreWrittenWhenTheyChange(t *testing.T) {
 	if fi, err := os.Stat(compatSessionFile("c1")); err != nil || fi.Mode() != 0o644 {
 		t.Errorf("mode %v, %v", fi, err)
 	}
+	other := filepath.Join(t.TempDir(), "other")
+	if err := os.Link(compatSessionFile("c1"), other); err != nil {
+		t.Fatal(err)
+	}
+	m.refreshActiveLocked()
+	if inode(compatSessionFile("c1")) == inode(other) {
+		t.Error("a record with a second name was left as it was")
+	}
+}
+
+// Only a file just as the daemon writes it is left alone.
+func TestAsWritten(t *testing.T) {
+	good := unix.Stat_t{Mode: unix.S_IFREG | 0o644, Size: 5, Nlink: 1, Uid: 10, Gid: 20}
+	if !asWritten(&good, 5, 10, 20) {
+		t.Error("the daemon's own file is written again")
+	}
+	for what, spoil := range map[string]func(*unix.Stat_t){
+		"owner": func(st *unix.Stat_t) { st.Uid = 1000 },
+		"group": func(st *unix.Stat_t) { st.Gid = 1000 },
+		"link":  func(st *unix.Stat_t) { st.Nlink = 2 },
+		"size":  func(st *unix.Stat_t) { st.Size = 4 },
+		"mode":  func(st *unix.Stat_t) { st.Mode = unix.S_IFREG | 0o666 },
+		"type":  func(st *unix.Stat_t) { st.Mode = unix.S_IFLNK | 0o644 },
+	} {
+		st := good
+		spoil(&st)
+		if asWritten(&st, 5, 10, 20) {
+			t.Errorf("a file with another %s is left as it is", what)
+		}
+	}
+}
+
+// A record given to a user is taken back at the next login or switch.
+func TestChownedCompatFileIsPutRight(t *testing.T) {
+	if !inMountNSMapped(t) {
+		return
+	}
+	path := filepath.Join(t.TempDir(), "c1")
+	for _, owner := range [][2]int{{1, 0}, {0, 1}} {
+		if err := writeCompatFile(path, []byte("x\n")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chown(path, owner[0], owner[1]); err != nil {
+			t.Fatal(err)
+		}
+		if err := writeCompatFile(path, []byte("x\n")); err != nil {
+			t.Fatal(err)
+		}
+		var st unix.Stat_t
+		if err := unix.Lstat(path, &st); err != nil || st.Uid != 0 || st.Gid != 0 {
+			t.Errorf("given to %v, it belongs to %d:%d, %v", owner, st.Uid, st.Gid, err)
+		}
+	}
 }

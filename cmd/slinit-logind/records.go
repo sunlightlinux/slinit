@@ -128,10 +128,18 @@ func writeCompatFile(path string, data []byte) error {
 }
 
 func saysAlready(path string, data []byte) bool {
-	fi, err := os.Lstat(path)
-	if err != nil || fi.Mode() != 0644 || fi.Size() != int64(len(data)) {
+	var st unix.Stat_t
+	if unix.Lstat(path, &st) != nil || !asWritten(&st, len(data), os.Geteuid(), os.Getegid()) {
 		return false
 	}
 	b, err := os.ReadFile(path)
 	return err == nil && string(b) == string(data)
+}
+
+// asWritten reports whether st is what writeFileAtomic leaves behind for
+// size bytes written by uid and gid: a file of theirs, 0644, with no other
+// name. Whoever owns it could change it, so one given away is replaced.
+func asWritten(st *unix.Stat_t, size, uid, gid int) bool {
+	return st.Mode == unix.S_IFREG|0644 && st.Size == int64(size) && st.Nlink == 1 &&
+		st.Uid == uint32(uid) && st.Gid == uint32(gid)
 }
