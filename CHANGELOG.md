@@ -104,12 +104,10 @@ verified with `git tag -v`.
   and stop waits grew with what that service's user had made. Each piece
   now has a limit:
   - taking the controllers out of a cgroup before a start looks at 512
-    cgroups, and takes them out of 5 levels. With more, a service without
-    `delegate` whose cgroup holds such a tree, with nothing running in it,
-    is no longer started, where it was before, until the empty cgroups are
-    removed; the error says so. One with `delegate = yes` has what an
-    earlier run left removed at the start instead, up to 1024 cgroups each
-    time;
+    cgroups, and takes them out of 5 levels. With more, a service whose
+    cgroup holds such a tree, with nothing running in it, is no longer
+    started, where it was before, until the empty cgroups are removed; the error says so. With `delegate = yes` a start first removes
+    what the last stop had to leave, up to 1024 cgroups each time;
   - the stop of a service with `delegate = yes` removes up to 1024 of the
     cgroups it left at once. For more it stays STOPPING, up to 10 s, while
     the rest is removed and other services go on;

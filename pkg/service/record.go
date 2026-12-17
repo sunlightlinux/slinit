@@ -545,6 +545,9 @@ type ServiceRecord struct {
 	// cgroupTreeDone: cgroupTreeHold has removed the cgroup already, so
 	// the Stopped under way does not. Under queueMu.
 	cgroupTreeDone bool
+	// cgroupLeft: the last stop could not remove the cgroup, so what is in
+	// it is the service's own (removeDeadCgroup). Under queueMu.
+	cgroupLeft bool
 	// cgroupHeld: cgroupTreeHold's goroutine is at work. Under queueMu.
 	cgroupHeld bool
 	// cgroupMissed is the first signal of this stop that did not reach all
@@ -3913,7 +3916,9 @@ func (sr *ServiceRecord) removeOwnCgroup() {
 		// holding processes survives untouched.
 		remove = removeCgroupTreeFunc
 	}
-	if err := remove(path); err != nil {
+	err := remove(path)
+	sr.cgroupLeft = err != nil
+	if err != nil {
 		sr.services.logger.Info("Service '%s': cgroup %s not reclaimed: %v",
 			sr.serviceName, path, err)
 	}
@@ -3924,12 +3929,13 @@ func (sr *ServiceRecord) removeOwnCgroup() {
 // while processes that outlived the main one were there, and since they
 // ended nothing looked again. The tree they left may hand controllers down
 // over more levels than process.StartProcess takes them out of, and the
-// start would fail. A relaunch of a STARTED service leaves the cgroup, which
-// is being watched. Before the pre-start commands, which may prepare cgroups
+// start would fail. Only after such a stop: before the first start the
+// cgroup and its limits may be an administrator's. A relaunch of a STARTED
+// service leaves the cgroup, which is being watched. Before the pre-start commands, which may prepare cgroups
 // of their own. Caller holds queueMu.
 func (sr *ServiceRecord) removeDeadCgroup() {
 	path := sr.OwnCgroupPath()
-	if path == "" || !sr.delegated() || sr.state.Load() != StateStarting {
+	if path == "" || !sr.cgroupLeft || !sr.delegated() || sr.state.Load() != StateStarting {
 		return
 	}
 	if populated, err := readCgroupPopulated(path); err != nil || populated {
@@ -3938,7 +3944,9 @@ func (sr *ServiceRecord) removeDeadCgroup() {
 	if err := removeCgroupTreeFunc(path); err != nil {
 		sr.services.logger.Info("Service '%s': cgroup %s of an earlier run not removed: %v",
 			sr.serviceName, path, err)
+		return
 	}
+	sr.cgroupLeft = false
 }
 
 // removeWholeCgroupTree is process.RemoveWholeCgroupTree, with the time a
@@ -4038,6 +4046,7 @@ func (sr *ServiceRecord) cgroupTreeHold() bool {
 
 // cgroupTreeRemoved notes that removeOwnCgroup has nothing left to do.
 func (sr *ServiceRecord) cgroupTreeRemoved(path string, err error) {
+	sr.cgroupLeft = err != nil
 	sr.cgroupTreeDone = true
 	if err != nil {
 		sr.services.logger.Info("Service '%s': cgroup %s not reclaimed: %v",

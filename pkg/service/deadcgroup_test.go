@@ -12,7 +12,8 @@ import (
 )
 
 // A start removes what an earlier run left in a delegated cgroup, when it
-// is known that nothing runs there; nothing else does.
+// is known that nothing runs there, and not what was prepared for the first
+// one.
 func TestStartRemovesADeadDelegatedCgroup(t *testing.T) {
 	old := removeCgroupTreeFunc
 	defer func() { removeCgroupTreeFunc = old }()
@@ -20,14 +21,16 @@ func TestStartRemovesADeadDelegatedCgroup(t *testing.T) {
 		for _, c := range []struct {
 			name, events string
 			delegate     bool
+			left         bool
 			state        ServiceState
 			want         int
 		}{
-			{"dead", "populated 0\nfrozen 0\n", true, StateStarting, 1},
-			{"something lives in it", "populated 1\nfrozen 0\n", true, StateStarting, 0},
-			{"no cgroup", "", true, StateStarting, 0},
-			{"no delegate", "populated 0\nfrozen 0\n", false, StateStarting, 0},
-			{"relaunch", "populated 0\nfrozen 0\n", true, StateStarted, 0},
+			{"dead", "populated 0\nfrozen 0\n", true, true, StateStarting, 1},
+			{"prepared before the first start", "populated 0\nfrozen 0\n", true, false, StateStarting, 0},
+			{"something lives in it", "populated 1\nfrozen 0\n", true, true, StateStarting, 0},
+			{"no cgroup", "", true, true, StateStarting, 0},
+			{"no delegate", "populated 0\nfrozen 0\n", false, true, StateStarting, 0},
+			{"relaunch", "populated 0\nfrozen 0\n", true, true, StateStarted, 0},
 		} {
 			set, _ := newTestSet()
 			var svc interface {
@@ -68,6 +71,7 @@ func TestStartRemovesADeadDelegatedCgroup(t *testing.T) {
 			}
 			set.queueMu.Lock()
 			svc.Record().state.Store(c.state)
+			svc.Record().cgroupLeft = c.left
 			svc.BringUp()
 			got := removed
 			svc.Record().state.Store(StateStopped)
@@ -165,8 +169,8 @@ func cleanCgroup(t *testing.T, set *ServiceSet, svc Service, cg string) {
 	}
 }
 
-// The first start over a dead tree goes through, with delegate for any and
-// without it for what container managers leave.
+// A start over a dead tree goes through: with delegate for any that a stop
+// had to leave, and for what container managers leave in any case.
 func TestRealStartOverADeadTree(t *testing.T) {
 	top := realCgroupTop(t)
 	cg := filepath.Join(top, "svc")
@@ -185,6 +189,7 @@ func TestRealStartOverADeadTree(t *testing.T) {
 			svc.SetCommand([]string{"/bin/sleep", "60"})
 			svc.Record().SetCgroupPath(cg)
 			svc.Record().SetDelegate(delegate, nil)
+			svc.Record().cgroupLeft = delegate && strings.HasPrefix(name, "deeper")
 			set.AddService(svc)
 			set.StartService(svc)
 			want := StateStarted

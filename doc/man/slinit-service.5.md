@@ -3341,14 +3341,14 @@ kernel stacks filters and takes the most restrictive result.
     directories per restart, since an *rmdir* of the parent can never
     succeed again.
 
-    A start does the same first when nothing runs in the cgroup any more
-    (since 4.21.0): processes that outlived the main one keep the stop from
-    removing it.
+    Processes that outlive the main one keep a stop from removing the
+    cgroup. The next start does it first, when nothing runs there any more
+    (since 4.21.0).
 
-    Without **delegate**, a start fails when the cgroup still hands
-    controllers down and more than 512 empty cgroups are below it, or it
-    and they hand them down over more than 5 levels (since 4.21.0): remove
-    them (**find** *cgroup* **-mindepth 1 -type d -delete**) and start the
+    Otherwise a start fails when the cgroup still hands controllers down
+    and more than 512 empty cgroups are below it, or it and they hand them
+    down over more than 5 levels (since 4.21.0): remove them
+    (**find** *cgroup* **-mindepth 1 -type d -delete**) and start the
     service again.
 
 **delegate-subgroup**=*name* (since 4.10.0)
