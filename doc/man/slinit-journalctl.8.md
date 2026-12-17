@@ -102,8 +102,9 @@ computed one included, and a match finds either. For an entry's unit,
 **_SLINIT_UNIT=** or **-u** is the trusted form, not **UNIT=**. A
 value is compared whole, byte for byte. A field the entry does not have
 matches nothing, so neither does a field slinit does not record, such
-as **_SYSTEMD_UNIT** or **_SYSTEMD_SESSION**; and as export omits a
-**_PID**, **_UID** or **_GID** of 0, **_UID=0** matches nothing either.
+as **_SYSTEMD_UNIT** or **_SYSTEMD_SESSION**. **_UID=0** and
+**_GID=0** match the entries of root's processes (since 4.21.0; they
+matched nothing, and export and verbose left the field out).
 A match that is not *FIELD*\ **=**\ *VALUE* with *FIELD* made of
 **A**-**Z**, **0**-**9** and **_** and not starting with **__**, or a
 **+** with no match on one side, is a usage error (exit 2).

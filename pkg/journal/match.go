@@ -19,7 +19,7 @@ import (
 // A field's values are what `slinit-journalctl -o export` prints for
 // it, from EachExportField, so `-o export | grep -x FIELD=VALUE` and a
 // FIELD=VALUE match agree. A field the event does not have, or has
-// empty, matches nothing: export omits it too (and so _UID=0, _PID=0).
+// empty, matches nothing: export omits it too.
 
 // MaxMatchTerms bounds the FIELD=VALUE terms of one query, whatever its
 // groups. journalctl has no such limit; a request comes over a socket
@@ -31,9 +31,9 @@ const MaxMatchTerms = 256
 type coreField struct {
 	name  string
 	value func(*Event) string
-	// num, for the ids export prints only when positive, gives the
-	// number itself, so a match compares ints rather than formatting
-	// one per event.
+	// num, for the ids, gives the number itself, -1 when the event has
+	// none, so a match compares ints rather than formatting one per
+	// event.
 	num func(*Event) int
 }
 
@@ -45,9 +45,9 @@ var exportFields = []coreField{
 	{"SYSLOG_IDENTIFIER", func(e *Event) string { return e.SyslogIdentifier }, nil},
 	{"_TRANSPORT", func(e *Event) string { return string(e.Transport) }, nil},
 	{"_SLINIT_UNIT", func(e *Event) string { return e.Unit }, nil},
-	{"_PID", func(e *Event) string { return positiveInt(e.Pid) }, func(e *Event) int { return e.Pid }},
-	{"_UID", func(e *Event) string { return positiveInt(e.Uid) }, func(e *Event) int { return e.Uid }},
-	{"_GID", func(e *Event) string { return positiveInt(e.Gid) }, func(e *Event) int { return e.Gid }},
+	{"_PID", func(e *Event) string { return idText(e.pidNum()) }, (*Event).pidNum},
+	{"_UID", func(e *Event) string { return idText(e.UIDNum()) }, (*Event).UIDNum},
+	{"_GID", func(e *Event) string { return idText(e.GIDNum()) }, (*Event).GIDNum},
 	{"_COMM", func(e *Event) string { return e.Comm }, nil},
 	{"_EXE", func(e *Event) string { return e.Exe }, nil},
 	{"_CMDLINE", func(e *Event) string { return e.Cmdline }, nil},
@@ -72,8 +72,29 @@ var coreFieldByName = func() map[string]*coreField {
 	return m
 }()
 
-func positiveInt(n int) string {
-	if n <= 0 {
+func (e *Event) pidNum() int {
+	if e.Pid <= 0 {
+		return -1
+	}
+	return e.Pid
+}
+
+// UIDNum is the event's _UID, -1 when it has none. A zero Uid is root's
+// when the event has a process: the three ids are recorded together.
+func (e *Event) UIDNum() int { return e.withPid(e.Uid) }
+
+// GIDNum is the event's _GID, as UIDNum.
+func (e *Event) GIDNum() int { return e.withPid(e.Gid) }
+
+func (e *Event) withPid(id int) int {
+	if id < 0 || id == 0 && e.Pid <= 0 {
+		return -1
+	}
+	return id
+}
+
+func idText(n int) string {
+	if n < 0 {
 		return ""
 	}
 	return strconv.Itoa(n)
@@ -102,7 +123,7 @@ func (a *matchAlt) match(e *Event) bool {
 	switch {
 	case a.core == nil:
 	case a.core.num != nil:
-		if n := a.core.num(e); n > 0 && containsInt(a.ints, n) {
+		if n := a.core.num(e); n >= 0 && containsInt(a.ints, n) {
 			return true
 		}
 	default:
@@ -177,9 +198,9 @@ func compileGroups(groups [][]string) []matchGroup {
 				continue
 			}
 			// Only the form export prints can match: "7", never
-			// "007", "+7" or "0".
+			// "007" or "+7".
 			for _, v := range g[i].values {
-				if n, err := strconv.Atoi(v); err == nil && n > 0 && strconv.Itoa(n) == v {
+				if n, err := strconv.Atoi(v); err == nil && n >= 0 && strconv.Itoa(n) == v {
 					g[i].ints = append(g[i].ints, n)
 				}
 			}

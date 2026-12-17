@@ -405,8 +405,9 @@ func TestRenderExport(t *testing.T) {
 }
 
 func TestRenderExportSkipsEmptyFields(t *testing.T) {
-	// _UID=0 → skipped; SyslogIdentifier="" → skipped.
+	// No process, so no _UID; SyslogIdentifier="" → skipped.
 	e := mkEvent()
+	e.Pid, e.Uid, e.Gid = 0, 0, 0
 	e.SyslogIdentifier = ""
 	var buf bytes.Buffer
 	if err := render(&buf, fmtExport, e, renderOpts{}); err != nil {
@@ -414,7 +415,7 @@ func TestRenderExportSkipsEmptyFields(t *testing.T) {
 	}
 	got := buf.String()
 	if strings.Contains(got, "_UID=") {
-		t.Errorf("_UID=0 should be omitted in export: %q", got)
+		t.Errorf("_UID should be omitted in export without a process: %q", got)
 	}
 	if strings.Contains(got, "SYSLOG_IDENTIFIER=") {
 		t.Errorf("empty SyslogIdentifier should be omitted: %q", got)
@@ -2123,7 +2124,7 @@ func TestRenderNeutralisesSenderChosenFields(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, l := range strings.Split(buf.String(), "\n") {
-		if strings.HasPrefix(l, "    _UID=") {
+		if strings.HasPrefix(l, "    _UID=") && l != "    _UID=0" || strings.HasPrefix(l, "    _UID=0\\x1b") {
 			t.Errorf("verbose: a newline in MESSAGE forged a field line: %q", buf.String())
 		}
 	}

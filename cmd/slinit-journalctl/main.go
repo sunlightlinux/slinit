@@ -1887,12 +1887,12 @@ func extractField(e *journal.Event, name string) string {
 		}
 		return strconv.Itoa(e.Pid)
 	case "_UID":
-		if e.Uid == 0 {
+		if e.UIDNum() < 0 {
 			return ""
 		}
 		return strconv.Itoa(e.Uid)
 	case "_GID":
-		if e.Gid == 0 {
+		if e.GIDNum() < 0 {
 			return ""
 		}
 		return strconv.Itoa(e.Gid)
@@ -4685,11 +4685,11 @@ func renderVerbose(out io.Writer, e *journal.Event, ro renderOpts) error {
 	if e.Pid > 0 {
 		writeFieldFiltered(out, ro, "_PID", strconv.Itoa(e.Pid))
 	}
-	if e.Uid > 0 {
-		writeFieldFiltered(out, ro, "_UID", strconv.Itoa(e.Uid))
+	if uid := e.UIDNum(); uid >= 0 {
+		writeFieldFiltered(out, ro, "_UID", strconv.Itoa(uid))
 	}
-	if e.Gid > 0 {
-		writeFieldFiltered(out, ro, "_GID", strconv.Itoa(e.Gid))
+	if gid := e.GIDNum(); gid >= 0 {
+		writeFieldFiltered(out, ro, "_GID", strconv.Itoa(gid))
 	}
 	writeFieldFiltered(out, ro, "_COMM", e.Comm)
 	writeFieldFiltered(out, ro, "_EXE", e.Exe)

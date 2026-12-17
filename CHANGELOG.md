@@ -733,6 +733,10 @@ verified with `git tag -v`.
   a group `nobody` with a system GID picked by `groupadd`, and a user
   whose group existed already got an unrelated UID.
 
+- `slinit-journalctl _UID=0` and `_GID=0` find the entries of root's
+  processes; they found nothing, and the two fields were missing from the
+  `verbose`, `export` and `json` output and from `-F _UID`.
+
 ## [4.20.0] — 2026-12-13
 
 **`slinit-journalctl` shows the whole current boot.** One change on top
