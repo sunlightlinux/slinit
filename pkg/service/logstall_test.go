@@ -449,7 +449,11 @@ func TestSyslogForwardLookupDoesNotHoldRestart(t *testing.T) {
 	svc.SetRestartDelay(50 * time.Millisecond)
 	set.AddService(svc)
 	set.StartService(svc)
-	defer runWithin(5*time.Second, func() { set.StopService(svc) })
+	defer func() {
+		runWithin(5*time.Second, func() { set.StopService(svc) })
+		waitState(t, svc, StateStopped, 5*time.Second)
+		svc.logRotator.Close() // waits for the reader, which later tests would race with
+	}()
 	if got := waitState(t, svc, StateStarted, 5*time.Second); got != StateStarted {
 		t.Fatalf("service did not start: %v", got)
 	}
