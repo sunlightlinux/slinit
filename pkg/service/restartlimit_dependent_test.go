@@ -33,7 +33,11 @@ func TestRestartLimitFailsWaitingDependent(t *testing.T) {
 	set.StartService(boot)
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
-		if app.State() == StateStopped && app.Record().DidStartFail() && boot.State() != StateStarting {
+		var settled bool
+		set.WithGraphLock(func() {
+			settled = app.State() == StateStopped && app.Record().DidStartFail() && boot.State() != StateStarting
+		})
+		if settled {
 			break
 		}
 		time.Sleep(20 * time.Millisecond)
@@ -70,7 +74,12 @@ func TestRestartLimitCountsEachExitOnce(t *testing.T) {
 			set.StartService(app)
 		}
 		deadline := time.Now().Add(5 * time.Second)
-		for time.Now().Before(deadline) && !(app.State() == StateStopped && app.Record().DidStartFail()) {
+		// The flag is written after the state, under the graph lock.
+		gaveUp := func() (yes bool) {
+			set.WithGraphLock(func() { yes = app.State() == StateStopped && app.Record().DidStartFail() })
+			return yes
+		}
+		for time.Now().Before(deadline) && !gaveUp() {
 			time.Sleep(20 * time.Millisecond)
 		}
 		time.Sleep(200 * time.Millisecond)

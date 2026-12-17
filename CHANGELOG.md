@@ -311,6 +311,11 @@ verified with `git tag -v`.
 
 ### Fixed
 
+- **The heartbeat line counts a failed service as failed.** It read the
+  services while the state machine could be in the middle of a step, so
+  one whose start had just failed could be counted as stopped. It takes
+  the same lock as the metrics now.
+
 - **slinit compiles on arm64 and riscv64.** `slinit`,
   `slinit-runner`, `slinit-getty` and everything else that uses
   `pkg/logging` or `pkg/process` did not: dup2(2) does not exist there,

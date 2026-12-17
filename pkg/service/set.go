@@ -1620,6 +1620,8 @@ type StateCounts struct {
 	Failed   int // last exit was a failure that couldn't be recovered
 }
 
+// CountByState counts the services in each state. Caller holds the graph
+// lock (WithGraphLock).
 func (ss *ServiceSet) CountByState() StateCounts {
 	ss.mu.RLock()
 	defer ss.mu.RUnlock()

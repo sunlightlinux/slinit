@@ -88,7 +88,10 @@ func (h *HeartbeatReporter) Stop() {
 
 // emit builds the summary line and writes it via the logger.
 func (h *HeartbeatReporter) emit() {
-	counts := h.services.CountByState()
+	// Under the graph lock, as the metrics take it: what makes a stopped
+	// service a failed one is written under it, after the state.
+	var counts StateCounts
+	h.services.WithGraphLock(func() { counts = h.services.CountByState() })
 	restarts := h.services.RestartsInLast(h.window)
 	watchdogs := h.services.WatchdogMisses()
 	rss := readOwnRSSKB()

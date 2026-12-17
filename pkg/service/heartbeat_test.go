@@ -163,3 +163,21 @@ func TestHeartbeatReporterZeroIntervalDefaults(t *testing.T) {
 		t.Errorf("default window = %v, want 1m", hb.window)
 	}
 }
+
+// A service whose start fails is STOPPED before the flag that makes it a
+// failed one is written: the heartbeat counted while that went on (a
+// data race, which only -race reports).
+func TestHeartbeatCountsUnderTheGraphLock(t *testing.T) {
+	set, _ := newTestSet()
+	h := NewHeartbeatReporter(set, &testLogger{}, time.Minute, time.Minute)
+	set.queueMu.Lock()
+	done := make(chan struct{})
+	go func() { h.emit(); close(done) }()
+	select {
+	case <-done:
+		t.Error("the heartbeat counted while the state machine was in the middle of a step")
+	case <-time.After(50 * time.Millisecond):
+	}
+	set.queueMu.Unlock()
+	<-done
+}
