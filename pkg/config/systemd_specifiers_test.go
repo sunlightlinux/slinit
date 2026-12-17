@@ -194,3 +194,21 @@ func TestSystemdAcceptTemplateSpecifiers(t *testing.T) {
 		t.Errorf("warnings %v", warns)
 	}
 }
+
+// A template the loader reads is read on the host that runs it, so %H has
+// a value, as in any other unit it loads.
+func TestSystemdAcceptTemplateHostSpecifiers(t *testing.T) {
+	d := t.TempDir()
+	host, ok := hostSpecifier(&SystemdConfig{live: true}, 'H')
+	if !ok {
+		t.Skip("no host name")
+	}
+	u := writeUnit(t, d, "echo@.service", "[Service]\nExecStart=/bin/echo %H\n")
+	desc, err := systemdAcceptDescription(nil, u, "echo", []string{d})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(desc.Command, []string{"/bin/echo", host}) {
+		t.Errorf("command %q, want the host name %q", desc.Command, host)
+	}
+}

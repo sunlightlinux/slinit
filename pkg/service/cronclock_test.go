@@ -58,3 +58,22 @@ func TestCronWaitSeesAChangeBeforeTheWait(t *testing.T) {
 		t.Fatalf("got %v, want wallChanged", got)
 	}
 }
+
+// The recorded run has the offset it was written with; the time missed
+// since is reckoned in the zone in force.
+func TestCronCatchUpZone(t *testing.T) {
+	t.Cleanup(func() {
+		wallClock.Lock()
+		wallClock.zone = nil
+		wallClock.Unlock()
+	})
+	zone := time.FixedZone("TEST+5", 5*3600)
+	WallClockChanged(zone)
+	cr := &CronRunner{
+		calendar: mustParse(t, "03:00"),
+		lastRun:  time.Date(2026, 1, 10, 3, 0, 0, 0, time.FixedZone("", 2*3600)),
+	}
+	if got, want := cr.nextAfterLastRun(), time.Date(2026, 1, 11, 3, 0, 0, 0, zone); !got.Equal(want) {
+		t.Errorf("next after the recorded run: %v, want %v", got, want)
+	}
+}

@@ -489,6 +489,13 @@ func snapToAccuracy(t time.Time, acc time.Duration) time.Time {
 	return t
 }
 
+// nextAfterLastRun is the first time the calendar names after the recorded
+// run, in the zone in force: the record has the offset it was written
+// with, and 03:00 at that offset may be another hour here.
+func (cr *CronRunner) nextAfterLastRun() time.Time {
+	return cr.calendar.NextAfter(cr.lastRun.In(wallNow().Location()))
+}
+
 // loopCalendar computes successive fire times from the CalendarSpec.
 // On startup, if persistent and lastRun indicates a missed fire, runs
 // once immediately to catch up; otherwise sleeps until the next match.
@@ -507,7 +514,7 @@ func (cr *CronRunner) loopCalendar() {
 	// Catch-up: if persistent and the next scheduled fire after lastRun
 	// is in the past, run now once before resuming.
 	if cr.persistent && !cr.lastRun.IsZero() {
-		nextMissed := cr.calendar.NextAfter(cr.lastRun.In(wallNow().Location()))
+		nextMissed := cr.nextAfterLastRun()
 		if !nextMissed.IsZero() && nextMissed.Before(now) {
 			cr.logger.Info(
 				"Service '%s': calendar catch-up (missed fire at %v)",

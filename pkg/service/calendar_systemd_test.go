@@ -141,3 +141,13 @@ func ExampleCalendarSpec_String() {
 	// *-*~01..03 00:00:00
 	// Mon 2012-02~01..07 09:00:00
 }
+
+// A year of two digits is 1970 to 2069.
+func TestCalendarTwoDigitYear(t *testing.T) {
+	after := time.Date(1960, 1, 1, 0, 0, 0, 0, time.UTC)
+	for year, want := range map[string]int{"00": 2000, "69": 2069, "70": 1970, "99": 1999} {
+		if got := mustParse(t, year+"-01-01").NextAfter(after); got.Year() != want {
+			t.Errorf("%s: %v, want the year %d", year, got, want)
+		}
+	}
+}

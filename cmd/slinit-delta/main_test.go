@@ -28,6 +28,12 @@ func TestSameAsSystemdDelta(t *testing.T) {
 	if err != nil {
 		t.Skip("systemd-delta not installed")
 	}
+	// From 258 on it pairs drop-ins by file name alone, whatever unit they
+	// belong to; slinit-delta does what 257 and earlier do.
+	out, err := exec.Command(sd, "--version").Output()
+	if v := systemdVersion(string(out)); err != nil || v == 0 || v > 257 {
+		t.Skipf("systemd-delta of version %d (%v): compared with 257 and earlier", v, err)
+	}
 	t.Setenv("LANG", "C.UTF-8")
 	t.Setenv("LC_ALL", "")
 	prev := suffixes
@@ -51,6 +57,33 @@ func TestSameAsSystemdDelta(t *testing.T) {
 		}
 		if (se == "") != (we.String() == "") {
 			t.Errorf("%q: stderr ours %q, systemd %q", args, se, we.String())
+		}
+	}
+}
+
+// systemdVersion is 257 for "systemd 257 (257.13-1)\n+PAM ...", 0 for a
+// text that names none.
+func systemdVersion(out string) int {
+	f := strings.Fields(out)
+	if len(f) < 2 || f[0] != "systemd" {
+		return 0
+	}
+	n := 0
+	for _, r := range f[1] { // 258~rc1, 257.13
+		if r < '0' || r > '9' {
+			break
+		}
+		n = n*10 + int(r-'0')
+	}
+	return n
+}
+
+func TestSystemdVersion(t *testing.T) {
+	for out, want := range map[string]int{
+		"systemd 257 (257.13-1.el10)\n+PAM\n": 257, "systemd 258~rc1 (258~rc1)\n": 258, "systemd 259.2": 259, "": 0, "other 1": 0,
+	} {
+		if got := systemdVersion(out); got != want {
+			t.Errorf("%q: %d, want %d", out, got, want)
 		}
 	}
 }

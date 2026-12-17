@@ -669,3 +669,40 @@ func TestLockedUserExpires(t *testing.T) {
 		"useradd --system"+tail+"svc",
 		"usermod --expiredate 1 svc")
 }
+
+// A user without an ID gets the number of the group of its name only when
+// no other user has it, or, given a pool, is to get it.
+func TestGroupsNumberAlreadyAUsers(t *testing.T) {
+	const tail = " --home-dir / --no-create-home --shell /sbin/nologin "
+	const group, other = "groupadd --system --gid 105 same", "useradd --system --uid 105" + tail + "other"
+	const free, taken = "useradd --system --uid 105 --gid same" + tail + "same", "useradd --system --gid same" + tail + "same"
+	for _, c := range []struct {
+		name, conf string
+		nss        bool
+		claimed    map[string]bool
+		want       []string
+	}{
+		{"free", "g same 105\nu same -\n", false, nil, []string{group, free}},
+		{"a user before it", "g same 105\nu other 105\nu same -\n", false, nil, []string{group, other, taken}},
+		// First come, first served, as in systemd; an r line's pool is there
+		// for the one without an ID.
+		{"a user after it", "g same 105\nu same -\nu other 105\n", false, nil, []string{group, free, "useradd --system" + tail + "other"}},
+		{"a user after it and a pool", "r - 800-804\ng same 105\nu same -\nu other 105\n", false, nil,
+			[]string{group, "useradd --system --uid 804 --gid same" + tail + "same", other}},
+		{"an account elsewhere", "g same 105\nu same -\n", true, nil, []string{group, taken}},
+		{"a path line", "g same 105\nu same -\n", false, map[string]bool{"u105": true}, []string{group, taken}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			resetIDs(t)
+			if c.claimed != nil {
+				claimedIDs = c.claimed
+			}
+			if c.nss {
+				nssAccounts["passwd:105"] = true
+				defer delete(nssAccounts, "passwd:105")
+			}
+			rc, cmds, stderr := runConfs(t, map[string]string{"a.conf": c.conf})
+			checkCmds(t, rc, cmds, stderr, c.want...)
+		})
+	}
+}

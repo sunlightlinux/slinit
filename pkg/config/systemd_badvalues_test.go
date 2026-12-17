@@ -75,6 +75,9 @@ func TestSystemdListLines(t *testing.T) {
 	if d = unit("OpenFile=/a\nOpenFile=/b\nOpenFile=\nOpenFile=/c\n"); len(d.OpenFiles) != 1 || d.OpenFiles[0].Path != "/c" {
 		t.Errorf("open files after a reset %+v", d.OpenFiles)
 	}
+	if d = unit("OpenFile=/a\nOpenFile=/b\nOpenFile=\n"); len(d.OpenFiles) != 0 {
+		t.Errorf("open files after a last reset %+v", d.OpenFiles)
+	}
 	for _, c := range []struct {
 		lines string
 		on    bool
@@ -94,6 +97,16 @@ func TestSystemdListLines(t *testing.T) {
 	d = unit("SystemCallLog=open\nSystemCallLog=\nSystemCallArchitectures=native\nSystemCallArchitectures=\n")
 	if d.SystemCallLog != nil || d.SystemCallArchitectures != nil {
 		t.Errorf("after a reset: log %q, architectures %q", d.SystemCallLog, d.SystemCallArchitectures)
+	}
+	// One architecture lost is a service restricted more, or killed.
+	for lines, want := range map[string][]string{
+		"SystemCallArchitectures=native\nSystemCallArchitectures=x86\n":                                                        {"native", "x86"},
+		"SystemCallArchitectures=native x86\nSystemCallArchitectures=arm\n":                                                    {"native", "x86", "arm"},
+		"SystemCallArchitectures=native\nSystemCallArchitectures=x86\nSystemCallArchitectures=\nSystemCallArchitectures=arm\n": {"arm"},
+	} {
+		if d = unit(lines); !slices.Equal(d.SystemCallArchitectures, want) {
+			t.Errorf("%q: architectures %q, want %q", lines, d.SystemCallArchitectures, want)
+		}
 	}
 	if d = unit("SystemCallLog=open\nSystemCallLog=close\n"); !slices.Equal(d.SystemCallLog, []string{"open", "close"}) {
 		t.Errorf("system-call-log %q", d.SystemCallLog)
