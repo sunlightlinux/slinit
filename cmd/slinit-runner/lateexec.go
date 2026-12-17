@@ -3,8 +3,10 @@ package main
 import (
 	"fmt"
 	"math"
+	"os"
 	"runtime"
 	"runtime/debug"
+	"strconv"
 	"syscall"
 	"unsafe"
 
@@ -45,10 +47,49 @@ func parseLateRlimits(specs []string) ([]lateLimit, error) {
 		if _, err := fmt.Sscanf(spec, "%d:%d:%d", &l.resource, &l.rlim.Cur, &l.rlim.Max); err != nil {
 			return nil, fmt.Errorf("--rlimit-late %q: %w", spec, err)
 		}
-		l.what = fmt.Sprintf("setrlimit(%d, %d, %d)", l.resource, l.rlim.Cur, l.rlim.Max)
+		name := fmt.Sprintf("rlimit %d", l.resource)
+		switch l.resource {
+		case unix.RLIMIT_AS:
+			name = "rlimit-as"
+		case unix.RLIMIT_DATA:
+			name = "rlimit-data"
+		case unix.RLIMIT_NPROC:
+			name = "rlimit-nproc"
+		}
+		l.what = name + " = " + limitText(l.rlim.Cur) + ":" + limitText(l.rlim.Max)
 		out = append(out, l)
 	}
 	return out, nil
+}
+
+func limitText(v uint64) string {
+	if v == unix.RLIM_INFINITY {
+		return "unlimited"
+	}
+	return strconv.FormatUint(v, 10)
+}
+
+// raiseHardLimits makes the limits ones that run can set once the process
+// is the service's user, who may not raise a hard limit: it raises the
+// hard limits that have to be raised now, and where that is refused lowers
+// the request to what the kernel allows, as systemd does
+// (setrlimit_closest). The soft limits, which are the ones that bind the
+// Go runtime, stay.
+func raiseHardLimits(limits []lateLimit) {
+	for i := range limits {
+		l := &limits[i]
+		var cur unix.Rlimit
+		if err := unix.Getrlimit(l.resource, &cur); err != nil || l.rlim.Max <= cur.Max {
+			continue
+		}
+		err := unix.Prlimit(0, l.resource, &unix.Rlimit{Cur: cur.Cur, Max: l.rlim.Max}, nil)
+		if err == nil {
+			continue
+		}
+		fmt.Fprintf(os.Stderr, "slinit-runner: warn: %s: the hard limit stays %d: %v\n", l.what, cur.Max, err)
+		l.rlim.Max = cur.Max
+		l.rlim.Cur = min(l.rlim.Cur, cur.Max)
+	}
 }
 
 func newLateExec(limits []lateLimit, progs [][]unix.SockFilter, path string, argv, envv []string) (*lateExec, error) {

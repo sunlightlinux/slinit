@@ -854,6 +854,14 @@ verified with `git tag -v`.
   pattern ending in `/` matches directories; it matched nothing.
   Compatibility: a hidden file needs a pattern with the dot, `/etc/x/.*`.
 
+- **`run-as` with an `rlimit-nproc`, `rlimit-as` or `rlimit-data` above
+  slinit's own hard limit starts.** `User=` with `LimitNPROC=infinity` is
+  such a pair: since 4.0.3 slinit-runner set these limits when it was
+  already the service's user, who may not raise a hard limit, and the
+  service failed with "operation not permitted". It raises the hard limit
+  before that now. Where slinit itself may not, the service gets the
+  nearest the kernel allows and a warning, as under systemd.
+
 ## [4.20.0] — 2026-12-13
 
 **`slinit-journalctl` shows the whole current boot.** One change on top

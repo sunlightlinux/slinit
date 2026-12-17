@@ -224,6 +224,11 @@ func StartProcess(params ExecParams) (int, <-chan ChildExit, error) {
 			}
 		}
 		params.Rlimits = outside
+		// The runner raises a hard limit itself, except in a user
+		// namespace of its own, where it may not.
+		if params.Cloneflags&syscall.CLONE_NEWUSER != 0 || params.PrivateUsers != "" {
+			params.raiseRlimits = params.runnerRlimits
+		}
 		command = wrapWithRunner(params)
 	}
 
@@ -1567,7 +1572,7 @@ const StartGateEnv = "SLINIT_RUNNER_START_GATE_FD"
 // hasPostForkAttrs reports whether applyPostForkAttrs has a process
 // attribute to set on the child, from outside and after the fork.
 func hasPostForkAttrs(p ExecParams) bool {
-	return p.Nice != nil || p.OOMScoreAdj != nil || len(p.Rlimits) > 0 ||
+	return p.Nice != nil || p.OOMScoreAdj != nil || len(p.Rlimits) > 0 || len(p.raiseRlimits) > 0 ||
 		p.IOPrioClass > 0 || len(p.CPUAffinity) > 0 || p.SchedPolicy != 0 ||
 		moveAfterFork(p) || bornOutside(p)
 }

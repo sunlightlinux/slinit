@@ -1,0 +1,63 @@
+# A service limit above the hard limit slinit itself has, for a service
+# that runs as another user: User= with LimitNPROC=infinity. The runner set
+# rlimit-as, rlimit-data and rlimit-nproc after it had become that user,
+# which may not raise a hard limit, and the service never started
+# (4.0.3 to 4.20.0). With CAP_SYS_RESOURCE it gets what it asks for,
+# without it the nearest the kernel allows, as from systemd, and the log
+# says so. Needs a real root: `--ulimit` gives PID 1 the low hard limit.
+
+N=slinit-ct-rlim-$$
+SVC=$(new_svcdir)
+trap 'ct_rm $N; rm -rf "$SVC"' EXIT
+
+cat > "$SVC/boot" <<'EOF'
+type = internal
+waits-for: up
+waits-for: root
+waits-for: plain
+EOF
+
+mk() { # name user limit
+    cat > "$SVC/$1" <<EOF
+type = process
+command = /bin/sh -c "grep processes /proc/self/limits; exec sleep 1000"
+run-as = $2
+rlimit-nproc = $3
+log-type = file
+logfile = /tmp/$1.log
+EOF
+}
+mk up nobody 150:unlimited
+mk root root unlimited
+mk plain nobody 150:160
+
+limits() { "$RUNTIME" exec $N cat "/tmp/$1.log" 2>&1 | tr -s ' '; }
+
+for cap in add drop; do
+    ct_start $N "$SVC" --ulimit nproc=100:200 --cap-$cap SYS_RESOURCE
+    ct_wait_ready $N 10
+    check $? "cap-$cap: boot service reached STARTED"
+    sleep 1
+    for s in up root plain; do
+        "$RUNTIME" exec $N slinitctl status $s 2>/dev/null | grep -q "State: *STARTED"
+        check $? "cap-$cap: $s is started"
+    done
+    if [ $cap = add ]; then
+        up="150 unlimited" root="unlimited unlimited"
+    else
+        up="150 200" root="200 200"
+    fi
+    limits up | grep -q "Max processes $up "
+    check $? "cap-$cap: run-as nobody: $up (got: $(limits up))"
+    limits root | grep -q "Max processes $root "
+    check $? "cap-$cap: root: $root (got: $(limits root))"
+    limits plain | grep -q "Max processes 150 160 "
+    check $? "cap-$cap: below the hard limit: 150 160 (got: $(limits plain))"
+    if [ $cap = drop ]; then
+        limits up | grep -q "rlimit-nproc"
+        check $? "cap-drop: the log names the limit"
+    fi
+    ct_rm $N
+done
+
+summary

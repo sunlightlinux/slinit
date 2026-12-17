@@ -205,6 +205,9 @@ type ExecParams struct {
 	// runnerRlimits are the Rlimits StartProcess hands to slinit-runner
 	// (see runnerRlimit) instead of setting them from outside.
 	runnerRlimits []Rlimit
+	// raiseRlimits are those of them whose hard limit slinit raises from
+	// outside, since the runner may not.
+	raiseRlimits []Rlimit
 
 	// IOPrioClass is the I/O scheduling class (0=none, 1=RT, 2=BE, 3=IDLE).
 	// IOPrioLevel is the priority level within the class (0-7).

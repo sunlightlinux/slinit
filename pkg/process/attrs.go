@@ -46,6 +46,13 @@ func applyPostForkAttrs(pid int, params ExecParams, inCgroup bool) []error {
 			errs = append(errs, fmt.Errorf("rlimits: %w", err))
 		}
 	}
+	for _, rl := range params.raiseRlimits {
+		// Refused, the runner says so and takes the nearest.
+		var cur unix.Rlimit
+		if err := unix.Prlimit(pid, rl.Resource, nil, &cur); err == nil && rl.Hard > cur.Max {
+			_ = unix.Prlimit(pid, rl.Resource, &unix.Rlimit{Cur: cur.Cur, Max: rl.Hard}, nil)
+		}
+	}
 	if params.IOPrioClass > 0 {
 		if err := applyIOPrio(pid, params.IOPrioClass, params.IOPrioLevel); err != nil {
 			errs = append(errs, fmt.Errorf("ioprio(%d,%d): %w", params.IOPrioClass, params.IOPrioLevel, err))

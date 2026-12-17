@@ -71,7 +71,7 @@ func TestLateLimitsExecFailure(t *testing.T) {
 		{append(lateLimitArgs[:3:3], "--", "/nonexistent/x"), "slinit-runner: exec /nonexistent/x: no such file or directory\n"},
 		{append(lateLimitArgs[:3:3], "--", "/etc/passwd"), "slinit-runner: exec /etc/passwd: permission denied\n"},
 		{append(lateLimitArgs[:3:3], "--", long), ": file name too long\n"},
-		{[]string{"--rlimit-late=9:200:100", "--", "/bin/true"}, "slinit-runner: setrlimit(9, 200, 100): invalid argument\n"},
+		{[]string{"--rlimit-late=9:200:100", "--", "/bin/true"}, "slinit-runner: rlimit-as = 200:100: invalid argument\n"},
 	} {
 		cmd := exec.Command(runner, c.args...)
 		out, _ := cmd.CombinedOutput()
@@ -147,6 +147,32 @@ func TestLateLimitsInstallTheFilters(t *testing.T) {
 					!strings.Contains(errOut.String(), "Permission denied") { // uutils' mkdir, for EPERM too
 				t.Errorf("%s, late %v: mkdir denied %v, want %v: %v, %q", c.name, late != nil, denied, c.denied, err, errOut.String())
 			}
+		}
+	}
+}
+
+// A limit above the hard one that the kernel refuses to raise is the
+// nearest it allows, with a word about it, as systemd has it. It kept the
+// service from starting. (With the capability, the container suite's case
+// 37.)
+func TestLateLimitAboveTheHardOne(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root may raise it")
+	}
+	runner := buildLateRunner(t)
+	for _, c := range []struct{ spec, want string }{
+		{"524288000:18446744073709551615", "512000\n1048576\n"},
+		{"18446744073709551615:18446744073709551615", "1048576\n1048576\n"},
+		{"524288000:1073741824", "512000\n1048576\n"},
+	} {
+		cmd := exec.Command("/bin/sh", "-c", `ulimit -d 1048576; exec "$@"`, "sh", runner,
+			fmt.Sprintf("--rlimit-late=%d:%s", unix.RLIMIT_DATA, c.spec), "--", "/bin/sh", "-c", "ulimit -Sd; ulimit -Hd")
+		var out, errOut strings.Builder
+		cmd.Stdout, cmd.Stderr = &out, &errOut
+		err := cmd.Run()
+		warned := strings.Contains(errOut.String(), "rlimit-data = ") && strings.Contains(errOut.String(), "stays 1073741824")
+		if err != nil || out.String() != c.want || warned == strings.HasSuffix(c.spec, ":1073741824") {
+			t.Errorf("%s: %v, %q, %q, want %q", c.spec, err, out.String(), errOut.String(), c.want)
 		}
 	}
 }

@@ -436,7 +436,9 @@ executed; see **slinit-service**(5).
     very last step, after the seccomp filters are compiled: the Go
     runtime cannot reserve address space under a low limit. slinit
     passes **rlimit-as**, **rlimit-data** and **rlimit-nproc** this way.
-    Repeatable.
+    A hard limit that has to be raised is raised before the switch to
+    the service's user; where that is refused, the nearest limit the
+    kernel allows is set, with a warning (since 4.21.0). Repeatable.
 
 **\--rlimit-nofile**=*SOFT*:*HARD* (since 4.21.0)
 :   The limit of open files the service gets. slinit sets it on the
