@@ -768,6 +768,10 @@ verified with `git tag -v`.
   os-release as systemd does: quotes and backslashes in a value, and the
   last of two assignments wins.
 
+- `slinit-journalctl -o cat --output-fields=A,B` prints the values of
+  those fields, as `journalctl` does; it printed the message whatever the
+  list said.
+
 ## [4.20.0] — 2026-12-13
 
 **`slinit-journalctl` shows the whole current boot.** One change on top

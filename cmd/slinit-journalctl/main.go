@@ -4581,8 +4581,22 @@ func targetPIDOf(e *journal.Event) int {
 
 // renderCat prints just the message with a trailing newline, matching
 // systemd's cat mode: the terminal-friendly form for feeding a pager
-// or grep pipeline that shouldn't see timestamps.
+// or grep pipeline that shouldn't see timestamps. With --output-fields
+// the values of those fields, one a line, in its place.
 func renderCat(out io.Writer, e *journal.Event, ro renderOpts) error {
+	if ro.outputFields != nil {
+		var err error
+		e.EachExportField(func(name, value string) {
+			if value == "" || !ro.keepField(name) || err != nil {
+				return
+			}
+			if name == "MESSAGE" {
+				value = ro.truncateMsg(value)
+			}
+			_, err = fmt.Fprintln(out, ro.displayMsg(value, -1))
+		})
+		return err
+	}
 	_, err := fmt.Fprintln(out, ro.displayMsg(ro.truncateMsg(e.Msg), -1))
 	return err
 }

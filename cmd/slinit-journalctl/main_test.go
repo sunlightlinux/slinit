@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -2137,5 +2138,27 @@ func TestRenderNeutralisesSenderChosenFields(t *testing.T) {
 	}
 	if !strings.Contains(buf.String(), " sudo") {
 		t.Errorf("plain identifier lost: %q", buf.String())
+	}
+}
+
+// -o cat prints the fields --output-fields names; it printed the message
+// whatever the list.
+func TestRenderCatOutputFields(t *testing.T) {
+	e := mkEvent()
+	e.Pid, e.Comm, e.Msg = 12, "svc", "hello"
+	e.Fields = map[string]string{"CODE_LINE": "7"}
+	for fields, want := range map[string]string{
+		"_COMM":                "svc\n",
+		"_PID,MESSAGE":         "hello\n12\n",
+		"CODE_LINE,PRIORITY,X": strconv.Itoa(int(e.Prio)) + "\n7\n",
+		"X":                    "",
+	} {
+		var buf bytes.Buffer
+		if err := render(&buf, fmtCat, e, buildRenderOpts(options{outputFields: strings.Split(fields, ",")})); err != nil {
+			t.Fatal(err)
+		}
+		if buf.String() != want {
+			t.Errorf("%s: %q, want %q", fields, buf.String(), want)
+		}
 	}
 }
