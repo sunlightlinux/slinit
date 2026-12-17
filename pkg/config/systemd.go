@@ -1383,6 +1383,11 @@ func applyServiceKey(cfg *SystemdConfig, key, val string, preN, postN *int) []Sy
 	// is a tmpfs, so without it the service starts into a directory
 	// that is not there.
 	case "RuntimeDirectory", "StateDirectory", "CacheDirectory", "LogsDirectory", "ConfigurationDirectory":
+		// Assignments add up, an empty one resets them.
+		if strings.TrimSpace(trimQuotes(val)) == "" {
+			cfg.dropMapped(systemdDirNames[key])
+			break
+		}
 		// NAME:ALIAS asks systemd for a symlink ALIAS to NAME beside the
 		// directory (NAME:ALIAS:ro and NAME::ro carry flags). slinit
 		// makes directories only and takes the token whole, so the
@@ -1395,7 +1400,7 @@ func applyServiceKey(cfg *SystemdConfig, key, val string, preN, postN *int) []Sy
 					key, n, n, name, key, name)})
 			}
 		}
-		cfg.mapped = append(cfg.mapped, kvPair{systemdDirNames[key], literalDollars(trimQuotes(val))})
+		cfg.appendMapped(systemdDirNames[key], literalDollars(trimQuotes(val)))
 	case "OOMScoreAdjust":
 		// oom-score-adj, not oom-score-adjust: the note this replaces
 		// named a directive that does not exist, so an operator

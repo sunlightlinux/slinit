@@ -582,6 +582,10 @@ verified with `git tag -v`.
   `RuntimeDirectory=` family were handed on as written, and slinit
   expanded `$NAME` in them, which systemd does not.
 
+- **`RuntimeDirectory=` and its siblings add up in a systemd unit.** Of
+  several lines only the last one counted, and an empty one, which resets
+  the list, made a unit slinit refused to load.
+
 ## [4.20.0] — 2026-12-13
 
 **`slinit-journalctl` shows the whole current boot.** One change on top

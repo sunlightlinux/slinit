@@ -659,6 +659,26 @@ ConfigurationDirectory=e$PATHPROBE
 	}
 }
 
+// RuntimeDirectory= and its siblings add up, and an empty one resets them
+// (config_parse_exec_directories). The last line won, and an empty one, as
+// in a drop-in, made a unit slinit could not load.
+func TestSystemdDirectoriesAddUp(t *testing.T) {
+	for _, c := range []struct {
+		lines string
+		want  []string
+	}{
+		{"StateDirectory=a b\nStateDirectory=c\n", []string{"a", "b", "c"}},
+		{"StateDirectory=a\nStateDirectory=\nStateDirectory=c\n", []string{"c"}},
+		{"StateDirectory=a\nStateDirectory=\n", nil},
+		{"StateDirectory=\n", nil},
+	} {
+		desc, _ := convertWarns(t, "[Service]\nExecStart=/bin/true\n"+c.lines)
+		if !slices.Equal(desc.StateDirs, c.want) {
+			t.Errorf("%q: %q, want %q", c.lines, desc.StateDirs, c.want)
+		}
+	}
+}
+
 // systemd expands %-specifiers in Exec lines and paths. They passed
 // through literally, so a service ran with "%t/%N.sock" as an argument,
 // and nothing said so.
