@@ -640,6 +640,11 @@ verified with `git tag -v`.
   `stop-timeout` and ended in a kill, or never ended with
   `stop-timeout = 0`.
 
+- **An `sd_notify` socket outlives a failed read.** One error from the
+  kernel ended the reader with nothing logged: the service's `READY=1` and
+  `WATCHDOG=1` were never seen, so it was stopped as hung. The error is
+  logged and the reading goes on.
+
 ## [4.20.0] — 2026-12-13
 
 **`slinit-journalctl` shows the whole current boot.** One change on top

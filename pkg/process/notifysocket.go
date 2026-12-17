@@ -133,6 +133,13 @@ func (l *NotifySocketListener) Stop() {
 	l.wg.Wait()
 }
 
+// notifyRecvmsg is unix.Recvmsg, and notifyRetryDelay how long readLoop
+// waits after it failed. A test changes them.
+var (
+	notifyRecvmsg    = unix.Recvmsg
+	notifyRetryDelay = 100 * time.Millisecond
+)
+
 func (l *NotifySocketListener) readLoop(handler NotifySocketHandler) {
 	defer l.wg.Done()
 	// Recvmsg via raw fd because net.UnixConn does not expose SCM_RIGHTS.
@@ -143,6 +150,7 @@ func (l *NotifySocketListener) readLoop(handler NotifySocketHandler) {
 	bodyBuf := make([]byte, 4096)
 	oobBuf := make([]byte, unix.CmsgSpace(32*4)+unix.CmsgSpace(unix.SizeofUcred)+unix.CmsgSpace(4))
 
+	failing := false
 	for {
 		select {
 		case <-l.stopCh:
@@ -154,7 +162,7 @@ func (l *NotifySocketListener) readLoop(handler NotifySocketHandler) {
 			recvErr error
 		)
 		ctlErr := rawConn.Read(func(fd uintptr) bool {
-			n, oobn, _, _, recvErr = unix.Recvmsg(int(fd), bodyBuf, oobBuf, unix.MSG_CMSG_CLOEXEC)
+			n, oobn, _, _, recvErr = notifyRecvmsg(int(fd), bodyBuf, oobBuf, unix.MSG_CMSG_CLOEXEC)
 			// Net.UnixConn puts the underlying fd in non-blocking mode
 			// so it can integrate with the netpoller. When there is no
 			// datagram queued Recvmsg returns EAGAIN; tell the runtime
@@ -167,10 +175,28 @@ func (l *NotifySocketListener) readLoop(handler NotifySocketHandler) {
 			}
 			return true
 		})
-		if ctlErr != nil || recvErr != nil {
-			// EBADF / EINVAL — socket closed by Stop().
-			return
+		if ctlErr != nil {
+			return // the socket is closed: Stop
 		}
+		if recvErr == unix.EINTR {
+			continue
+		}
+		if recvErr != nil {
+			// The kernel had no memory, say. Ending here lost every later
+			// READY=1 and WATCHDOG=1. Logged once until a read works;
+			// the pause keeps an error that stays from spinning.
+			if !failing {
+				fmt.Fprintf(os.Stderr, "slinit: notify socket %s: %v, trying again\n", l.path, recvErr)
+				failing = true
+			}
+			select {
+			case <-l.stopCh:
+				return
+			case <-time.After(notifyRetryDelay):
+			}
+			continue
+		}
+		failing = false
 		msg := ParseNotifyMessage(bodyBuf[:n])
 		var fds []*os.File
 		var fromSelf bool
