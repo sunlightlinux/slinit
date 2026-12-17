@@ -16,9 +16,7 @@ import (
 
 // Linux syscall numbers not in Go's syscall package.
 const (
-	sysPrlimit64 = 302 // SYS_prlimit64 (amd64)
 	sysIoprioSet = 251 // SYS_ioprio_set (amd64)
-	sysPrctl     = 157 // SYS_prctl (amd64)
 
 	ioprioWhoProcess = 1
 	prSetNoNewPrivs  = 38
@@ -42,9 +40,7 @@ func applyPostForkAttrs(pid int, params ExecParams, inCgroup bool) []error {
 		}
 	}
 	if len(params.Rlimits) > 0 {
-		if err := applyRlimits(pid, params.Rlimits); err != nil {
-			errs = append(errs, fmt.Errorf("rlimits: %w", err))
-		}
+		errs = append(errs, applyRlimits(pid, params.Rlimits)...)
 	}
 	for _, rl := range params.raiseRlimits {
 		// Refused, the runner says so and takes the nearest.
@@ -111,33 +107,37 @@ func applyOOMScoreAdj(pid, adj int) error {
 	return os.WriteFile(path, strconv.AppendInt(nil, int64(adj), 10), 0200)
 }
 
-func applyRlimits(pid int, limits []Rlimit) error {
+// applyRlimits sets every limit, also after one the kernel refuses, and
+// returns each refusal.
+func applyRlimits(pid int, limits []Rlimit) (errs []error) {
 	for _, rl := range limits {
-		lim := syscall.Rlimit{
-			Cur: rl.Soft,
-			Max: rl.Hard,
-		}
-		if err := prlimit(pid, rl.Resource, &lim); err != nil {
-			return fmt.Errorf("resource %d: %w", rl.Resource, err)
+		if err := unix.Prlimit(pid, rl.Resource, &unix.Rlimit{Cur: rl.Soft, Max: rl.Hard}, nil); err != nil {
+			errs = append(errs, fmt.Errorf("rlimits: %s = %s:%s: %w", rlimitName(rl.Resource), rlimitText(rl.Soft), rlimitText(rl.Hard), err))
 		}
 	}
-	return nil
+	return errs
 }
 
-// prlimit wraps the prlimit64 syscall to set resource limits on another process.
-func prlimit(pid, resource int, newLim *syscall.Rlimit) error {
-	_, _, errno := syscall.RawSyscall6(
-		sysPrlimit64,
-		uintptr(pid),
-		uintptr(resource),
-		uintptr(unsafe.Pointer(newLim)),
-		0, // old limit (nil)
-		0, 0,
-	)
-	if errno != 0 {
-		return errno
+// rlimitName is the setting a resource is named by.
+func rlimitName(resource int) string {
+	names := map[int]string{
+		unix.RLIMIT_AS: "as", unix.RLIMIT_CORE: "core", unix.RLIMIT_CPU: "cpu", unix.RLIMIT_DATA: "data",
+		unix.RLIMIT_FSIZE: "fsize", unix.RLIMIT_LOCKS: "locks", unix.RLIMIT_MEMLOCK: "memlock",
+		unix.RLIMIT_MSGQUEUE: "msgqueue", unix.RLIMIT_NICE: "nice", unix.RLIMIT_NOFILE: "nofile",
+		unix.RLIMIT_NPROC: "nproc", unix.RLIMIT_RSS: "rss", unix.RLIMIT_RTPRIO: "rtprio",
+		unix.RLIMIT_RTTIME: "rttime", unix.RLIMIT_SIGPENDING: "sigpending", unix.RLIMIT_STACK: "stack",
 	}
-	return nil
+	if n, ok := names[resource]; ok {
+		return "rlimit-" + n
+	}
+	return "rlimit " + strconv.Itoa(resource)
+}
+
+func rlimitText(v uint64) string {
+	if v == unix.RLIM_INFINITY {
+		return "unlimited"
+	}
+	return strconv.FormatUint(v, 10)
 }
 
 func applyIOPrio(pid, class, level int) error {

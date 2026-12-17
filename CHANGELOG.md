@@ -871,6 +871,11 @@ verified with `git tag -v`.
   them on each instance (`--rlimit`). With a `system-call-filter` that
   refuses `prlimit64` they bind it too, as before.
 
+- **Every resource limit is set, also after one the kernel refuses.** The
+  limits slinit sets on a service from outside stopped at the first
+  refusal, so a refused `rlimit-nofile` left `rlimit-core` and the others
+  unset. Each refusal is now a warning of its own that names the setting.
+
 ## [4.20.0] — 2026-12-13
 
 **`slinit-journalctl` shows the whole current boot.** One change on top

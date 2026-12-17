@@ -95,3 +95,22 @@ func TestNofileIsPassedToTheRunner(t *testing.T) {
 		t.Errorf("runner command line %q", got)
 	}
 }
+
+// Every limit is set, also after one the kernel refuses.
+func TestApplyRlimitsGoesOn(t *testing.T) {
+	c := exec.Command("sleep", "60")
+	if err := c.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = c.Process.Kill(); _ = c.Wait() }()
+	pid := c.Process.Pid
+	bad := Rlimit{Resource: unix.RLIMIT_CORE, Soft: 2, Hard: 1} // EINVAL
+	errs := applyRlimits(pid, []Rlimit{bad, {Resource: unix.RLIMIT_STACK, Soft: 1 << 20, Hard: 1 << 20}, {Resource: 99}})
+	if len(errs) != 2 || !strings.Contains(errs[0].Error(), "rlimit-core = 2:1: ") || !strings.Contains(errs[1].Error(), "rlimit 99 = 0:0: ") {
+		t.Errorf("errors %v; want both refusals", errs)
+	}
+	var got unix.Rlimit
+	if err := unix.Prlimit(pid, unix.RLIMIT_STACK, nil, &got); err != nil || got.Cur != 1<<20 {
+		t.Errorf("the limit after the refused one: %+v, %v", got, err)
+	}
+}

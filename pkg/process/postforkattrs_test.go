@@ -130,7 +130,7 @@ func TestApplyPostForkAttrsReportsEveryFailure(t *testing.T) {
 		CPUAffinity:    []uint{1023},
 		SchedPolicy:    99,
 	}, false)
-	want := []string{"oom_score_adj(5000): ", "rlimits: resource 7: ", "ioprio(9,0): ",
+	want := []string{"oom_score_adj(5000): ", "rlimits: rlimit-nofile = 10:5: ", "ioprio(9,0): ",
 		"cgroup-settings: ", "cgroup(/not-cgroupfs/x): ", "no_new_privs: ", "sched-policy: "}
 	// CPU 1023 is out of range on any machine with fewer CPUs; on one
 	// with 1024 the affinity call succeeds, which is not this test's point.
