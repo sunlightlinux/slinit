@@ -950,6 +950,8 @@ func (dl *DirLoader) updateTypeSpecificFields(svc service.Service, desc *Service
 		s.SetEnvFile(desc.EnvFiles...)
 		s.SetReloadCommand(desc.ReloadCommand)
 		s.SetReloadPostCommand(desc.ReloadPostCommand)
+		s.SetFinishCommand(desc.FinishCommand)
+		s.SetHookTimeout(desc.HookTimeout)
 		s.SetStartTimeout(desc.StartTimeout)
 		s.SetStopTimeout(desc.StopTimeout)
 		applyLogSettings(s, desc)
@@ -959,6 +961,8 @@ func (dl *DirLoader) updateTypeSpecificFields(svc service.Service, desc *Service
 		s.SetStopCommand(desc.StopCommand)
 		s.SetReloadCommand(desc.ReloadCommand)
 		s.SetReloadPostCommand(desc.ReloadPostCommand)
+		s.SetFinishCommand(desc.FinishCommand)
+		s.SetHookTimeout(desc.HookTimeout)
 		s.SetWorkingDir(desc.WorkingDir)
 		s.SetEnvFile(desc.EnvFiles...)
 		s.SetPIDFile(desc.PIDFile)
@@ -1668,14 +1672,6 @@ func (dl *DirLoader) validateDesc(name string, desc *ServiceDescription) error {
 		if len(desc.PreStartCommand) > 0 || len(desc.PostStartCommand) > 0 {
 			fmt.Fprintf(os.Stderr, "slinit: service %q: pre-start-command/post-start-command "+
 				"are only supported for type = process; ignored for type = %s\n", name, desc.Type)
-		}
-		// finish-command too: it runs from the process service's exit
-		// handling and nowhere else, so on these types it never ran.
-		// Running it now would change what such a service does; it is
-		// reported instead, where slinit-check shows it as well.
-		if len(desc.FinishCommand) > 0 && OnIgnoredSetting != nil {
-			OnIgnoredSetting(name, "finish-command", strings.Join(desc.FinishCommand, " "),
-				fmt.Sprintf("it is run for type = process only, not type = %s", desc.Type))
 		}
 	}
 

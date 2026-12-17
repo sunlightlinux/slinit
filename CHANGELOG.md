@@ -100,6 +100,11 @@ verified with `git tag -v`.
 
 ### Changed
 
+- **A `finish-command` that a scripted or bgprocess service sets is run.**
+  It was ignored, with a warning since 4.15.0. A service that carries one
+  nobody meant to run should lose the line before the upgrade. Since
+  4.21.0.
+
 - **Units that want a service and come before it now start in that
   order.** slinit dropped the ordering with a warning and started the
   wanted service first. A unit whose `Wants=` has no `After=`, on a loop
@@ -250,6 +255,17 @@ verified with `git tag -v`.
   `logfile`, is still let be.
 
 ### Added
+
+- **`finish-command` on scripted and bgprocess services,** systemd's
+  `ExecStopPost=` on a oneshot or a forking service: after the
+  `stop-command`, after a start that failed, timed out or was cancelled,
+  and before a daemon that died is started again. It gets
+  `$SERVICE_RESULT`, `$EXIT_CODE` and `$EXIT_STATUS` as for a process
+  service, is bounded by `hook-timeout`, and runs off the scheduling
+  lock. The converter keeps `ExecStopPost=` for those units (nfs-server's
+  `exportfs -au`), and warns for a oneshot without
+  `RemainAfterExit=yes`, which stays started in slinit and runs it at its
+  stop. `slinitctl show` prints it. Since 4.21.0.
 
 - **`wants:`, systemd's `Wants=` without `After=`.** The named service is
   started beside this one, which does not wait for it, and its failure or

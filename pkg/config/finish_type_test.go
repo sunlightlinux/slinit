@@ -3,26 +3,18 @@ package config
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sunlightlinux/slinit/pkg/service"
 )
 
-// finish-command is run for type = process only. On a scripted or
-// bgprocess service it loaded and never ran, without a word; loading
-// one now reports it through the ignored-setting channel (the daemon's
-// log, slinit-check's WARNING), and the service still loads.
-func TestFinishCommandOnNonProcessTypeWarns(t *testing.T) {
-	for _, c := range []struct {
-		typ  string
-		warn bool
-	}{
-		{"scripted", true},
-		{"bgprocess", true},
-		{"process", false},
-	} {
+// finish-command reaches a scripted and a bgprocess service too, with
+// hook-timeout, and no longer says it is ignored.
+func TestFinishCommandOnEveryType(t *testing.T) {
+	for _, typ := range []string{"scripted", "bgprocess", "process"} {
 		dir := t.TempDir()
-		body := "type = " + c.typ + "\ncommand = /bin/true\nfinish-command = /bin/echo done\n"
-		if c.typ == "bgprocess" {
+		body := "type = " + typ + "\ncommand = /bin/true\nfinish-command = /bin/echo done\nhook-timeout = 7\n"
+		if typ == "bgprocess" {
 			body += "pid-file = " + dir + "/pid\n"
 		}
 		writeServiceFile(t, dir, "svc", body)
@@ -35,20 +27,46 @@ func TestFinishCommandOnNonProcessTypeWarns(t *testing.T) {
 		ss := service.NewServiceSet(&testReloadLogger{})
 		loader := NewDirLoader(ss, []string{dir})
 		ss.SetLoader(loader)
-		_, err := loader.LoadService("svc")
+		svc, err := loader.LoadService("svc")
 		OnIgnoredSetting = old
 		if err != nil {
-			t.Fatalf("%s: load failed: %v", c.typ, err)
+			t.Fatalf("%s: load failed: %v", typ, err)
 		}
-		warned := false
-		for _, g := range got {
-			if strings.HasPrefix(g, "svc|finish-command|/bin/echo done|") &&
-				strings.Contains(g, "type = process only") {
-				warned = true
-			}
+		if len(got) != 0 {
+			t.Errorf("type = %s: ignored settings %q", typ, got)
 		}
-		if warned != c.warn {
-			t.Errorf("type = %s: warned %v, want %v (reports %q)", c.typ, warned, c.warn, got)
+		if show := service.RenderShow(svc); !strings.Contains(show, "ExecStopPost=/bin/echo done") {
+			t.Errorf("type = %s: finish-command not set: %s", typ, show)
+		}
+	}
+}
+
+// hook-timeout bounds it on every type; without it the bound is 5 s.
+func TestFinishCommandHookTimeoutOnEveryType(t *testing.T) {
+	for _, typ := range []string{"scripted", "bgprocess"} {
+		dir := t.TempDir()
+		body := "type = " + typ + "\ncommand = /bin/true\nfinish-command = /bin/sleep 60\nhook-timeout = 0.2\n"
+		if typ == "bgprocess" {
+			body = "type = bgprocess\ncommand = /bin/sh -c \"sleep 60 & echo $$! > " + dir + "/pid\"\npid-file = " + dir +
+				"/pid\nfinish-command = /bin/sleep 60\nhook-timeout = 0.2\n"
+		}
+		writeServiceFile(t, dir, "svc", body)
+		ss := service.NewServiceSet(&testReloadLogger{})
+		loader := NewDirLoader(ss, []string{dir})
+		ss.SetLoader(loader)
+		svc, err := loader.LoadService("svc")
+		if err != nil {
+			t.Fatal(err)
+		}
+		ss.StartService(svc)
+		waitStarted(t, svc)
+		ss.StopService(svc)
+		begin := time.Now()
+		for svc.State() != service.StateStopped && time.Since(begin) < 10*time.Second {
+			time.Sleep(10 * time.Millisecond)
+		}
+		if d := time.Since(begin); d > 4*time.Second {
+			t.Errorf("%s: STOPPED after %v, want hook-timeout = 0.2 to end the finish-command", typ, d)
 		}
 	}
 }

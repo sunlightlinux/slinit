@@ -4795,59 +4795,20 @@ func (s *ProcessService) execFinishCommand(exit process.ChildExit) {
 	_ = s.prepareFinishCommand(context.Background(), exit)()
 }
 
-// prepareFinishCommand builds the finish-command for exit and returns
-// the function that runs it, bounded by hook-timeout and ended early by
-// parent; failures are logged, and the error is returned for the
-// caller's information only. Everything is read from the service here,
-// so a caller holding queueMu can let it go before the run.
+// prepareFinishCommand is ServiceRecord.prepareFinishCommand for this
+// service's finish-command, bounded by hook-timeout.
 func (s *ProcessService) prepareFinishCommand(parent context.Context, exit process.ChildExit) func() error {
-	exitCode := "-1"
-	waitStatus := "0"
-	if exit.Exited() {
-		exitCode = strconv.Itoa(exit.Status.ExitStatus())
-	}
-	if exit.Signaled() {
-		waitStatus = strconv.Itoa(int(exit.Status.Signal()))
-	}
-
-	args := make([]string, len(s.finishCommand)-1, len(s.finishCommand)+1)
-	copy(args, s.finishCommand[1:])
-	args = append(args, exitCode, waitStatus)
-
-	timeout := s.effectiveHookTimeout()
-	ctx, cancel := context.WithTimeout(parent, timeout)
-
-	cmd := newHookCmd(ctx, append([]string{s.finishCommand[0]}, args...))
-	cmd.Dir = s.workingDir
-	// systemd's ExecStopPost= gets the result and how the main process
-	// ended; the variables go last, so they win over the service's own.
-	cmd.Env = append(slices.Clip(s.hookCmdEnv()),
-		serviceResultEnv(s.failedBySlinitResult, s.failedBySlinit, &exit, s.successExit,
-			s.failureConditions.Primary)...)
-	if !s.privHooks.Finish {
-		s.applyRunAs(cmd)
-	}
-	// systemd's SuccessExitStatus= covers ExecStopPost= too.
-	success := s.SuccessExit()
-
-	return func() error {
-		defer cancel()
-		s.services.logger.Info("Service '%s': running finish-command", s.serviceName)
-		err := annotateHookTimeout(process.RunAdhoc(cmd), ctx, timeout)
-		if err != nil && !isECHILDErr(err) && !success.CleanRun(ctx, err) {
-			// RunAdhoc registers the child with the exit router, so the
-			// PID-1 reaper claiming the zombie first no longer turns a
-			// clean run into "waitid: no child processes". The ECHILD
-			// check stays as a fallback for the case where the router has
-			// no status either: the finish-command still ran, and a
-			// spurious failure line on every shutdown of a runit-style
-			// service is the worse outcome.
-			s.services.logger.Error("Service '%s': finish-command failed: %v",
-				s.serviceName, err)
-			return err
+	return s.Record().prepareFinishCommand(parent, s.finishCommand, exit, s.effectiveHookTimeout(), func(cmd *exec.Cmd) {
+		cmd.Dir = s.workingDir
+		// systemd's ExecStopPost= gets the result and how the main process
+		// ended; the variables go last, so they win over the service's own.
+		cmd.Env = append(slices.Clip(s.hookCmdEnv()),
+			serviceResultEnv(s.failedBySlinitResult, s.failedBySlinit, &exit, s.successExit,
+				s.failureConditions.Primary)...)
+		if !s.privHooks.Finish {
+			s.applyRunAs(cmd)
 		}
-		return nil
-	}
+	})
 }
 
 // watchReadyCheck polls the ready-check-command until it succeeds or times out.

@@ -529,8 +529,15 @@ func TestSystemdExecStopPost(t *testing.T) {
 			}},
 		{name: "reset", body: "ExecStopPost=/bin/true\nExecStopPost=\n",
 			lines: map[string][]string{"finish-command": nil}},
-		{name: "a oneshot runs none", body: "Type=oneshot\nExecStopPost=/bin/true\n",
-			warn: []string{"WARN", "type = process only"}},
+		{name: "a oneshot", body: "Type=oneshot\nRemainAfterExit=yes\nExecStopPost=/bin/true\nExecStopPost=/bin/false\n",
+			warn: []string{"NOTE", "2 ExecStopPost= lines run in turn"},
+			desc: func(t *testing.T, d *ServiceDescription) {
+				if d.Type != service.TypeScripted || len(d.FinishCommand) == 0 {
+					t.Errorf("type %v, FinishCommand = %q", d.Type, d.FinishCommand)
+				}
+			}},
+		{name: "a oneshot that is not to stay started", body: "ExecStopPost=/bin/true\nType=oneshot\n",
+			warn: []string{"WARN", "without RemainAfterExit=yes"}},
 	})
 }
 
@@ -902,13 +909,16 @@ func TestSystemdStdioOrder(t *testing.T) {
 	})
 }
 
-// What only a type = process service runs is dropped, with a word, from
-// a oneshot, whether Type= comes before or after it.
+// What only a type = process service has is dropped, with a word, from a
+// oneshot, whether Type= comes before or after it; what it runs at
+// another time is kept, with a word.
 func TestSystemdProcessOnlyOrder(t *testing.T) {
 	sdOrders(t, "ExecStopPost=/bin/true\nStandardError=append:/var/log/e", "Type=oneshot", func(t *testing.T, r sdOrderResult) {
-		sdWant(t, r, "finish-command")
+		if v := r.desc.FinishCommand; len(v) == 0 {
+			t.Errorf("finish-command = %q", v)
+		}
 		sdWant(t, r, "stderr-logfile")
-		sdWarn(t, r, "WARN", "ExecStopPost=", "type = process only")
+		sdWarn(t, r, "WARN", "ExecStopPost=", "without RemainAfterExit=yes")
 		sdWarn(t, r, "WARN", "StandardError=append:/var/log/e", "type = process only")
 	})
 }

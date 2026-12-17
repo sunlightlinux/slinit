@@ -1179,8 +1179,8 @@ func (ss *ServiceSet) KillActiveServices() {
 		// control-command, finish-command) runs off the lock with its
 		// own process group, which the kill below does not reach. It
 		// is ended too, and its completion moves the service on.
-		if ps, ok := svc.(*ProcessService); ok {
-			ps.cancelStateHook()
+		if h, ok := svc.(stateHookHolder); ok {
+			h.cancelStateHook()
 		}
 		pid := svc.PID()
 		if pid > 0 {

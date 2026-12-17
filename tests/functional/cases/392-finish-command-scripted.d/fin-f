@@ -1,0 +1,5 @@
+type = scripted
+# The start fails; its stop-command is not run, its finish-command is.
+command = /bin/sh -c "exit 3"
+stop-command = /bin/sh -c "echo stop >> /tmp/fin-f"
+finish-command = /bin/sh -c "echo finish:$$1:$$2:$$SERVICE_RESULT:$$EXIT_CODE:$$EXIT_STATUS >> /tmp/fin-f" sh

@@ -1,0 +1,6 @@
+type = bgprocess
+command = /bin/sh -c "echo start >> /tmp/fin-b; sleep 3600 & echo $$! > /run/fin-b.pid"
+pid-file = /run/fin-b.pid
+restart = yes
+restart-delay = 0.2
+finish-command = /bin/sh -c "echo finish >> /tmp/fin-b"

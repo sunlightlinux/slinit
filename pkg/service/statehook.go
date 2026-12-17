@@ -212,9 +212,11 @@ func (s *ProcessService) bringUpBlockedLocked() bool {
 	return true
 }
 
-// stateHookHolder is a service that runs state hooks (ProcessService).
+// stateHookHolder is a service that runs state hooks: ProcessService, and
+// the types with a finishHook.
 type stateHookHolder interface {
 	stateHookRunning() bool
+	cancelStateHook()
 }
 
 // stateHookBusy reports whether svc has a state hook running. Caller

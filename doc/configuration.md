@@ -313,7 +313,7 @@ accepted. List-valued settings accept `+=` to append.
 | `runtime-max-sec` | Go duration | Hard cap on time spent *started*; the service is stopped when it is reached |
 | `pre-start-command` | [+]program [args…] | Runs before `command`, which waits for it; a non-zero exit fails the start. Runs as `run-as`; a leading `+` runs it as root (systemd `ExecStartPre=+`) |
 | `post-start-command` | [+]program [args…] | Runs right after the fork, before readiness is confirmed; asynchronous, result only logged. Runs as `run-as`, or as root with `+` |
-| `finish-command` | [+]program [args…] | Runs after the process exits, before any restart. Runs as `run-as`, or as root with `+`. `type = process` only: a scripted or bgprocess service never runs it, and loading one that sets it warns |
+| `finish-command` | [+]program [args…] | Runs after the process exits, before any restart. Runs as `run-as`, or as root with `+`. A scripted or bgprocess service runs it once it has stopped or its start has failed (since 4.21.0) |
 | `success-exit-status` | status or signal… | Exit codes and signals that count as a clean exit wherever slinit asks (restart, `failure-action`/`success-action`, `chain-to`, `is-failed`), as systemd's `SuccessExitStatus=`; `normal-exit` only keeps the service from restarting (since 4.15.0) |
 | `kill-mode` | `process` \| `control-group` \| `mixed` \| `none` | Which processes a stop signals; `process` and `mixed` send the stop signal to the main process alone — see [slinit-service(5)](man/slinit-service.5.md) for the final kill |
 | `pre-stop-hook` | [+]program [args…] | Runs before SIGTERM; receives the PID as an argument. Runs as `run-as`, or as root with `+` |

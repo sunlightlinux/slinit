@@ -1455,7 +1455,7 @@ func exFinishArgv(argv []string) []string {
 }
 
 // mapExecStopPost: ExecStopPost= → finish-command, which slinit runs
-// after each exit of the main process, before a restart, as systemd runs
+// after each end of the service, before a restart, as systemd runs
 // ExecStopPost=. slinit takes one finish-command: the first line is it,
 // and several are folded into one shell that runs them in turn
 // (exFinishStopPost), as for ExecStartPre=.
@@ -1506,36 +1506,48 @@ func mapExecStopPost(cfg *SystemdConfig, key, val string) []SystemdWarning {
 		if c.viaShell {
 			warns = append(warns, exNote(key, val, `"|" — run with /bin/sh -c; systemd uses the login shell of User=, /bin/sh when it has none`))
 		}
-		warns = append(warns, exNote(key, val, "→ finish-command, run after each exit of the main process, but not when it could not be "+
+		warns = append(warns, exNote(key, val, "→ finish-command, run after each end of the service, but not when its command could not be "+
 			"started at all; bounded by hook-timeout (default 5 s), not TimeoutStopSec=; slinit only logs its failure"))
 		cfg.setMapped("finish-command", value)
 	}
 	return warns
 }
 
-// exFinishStopPost: slinit runs a finish-command for type = process
-// only. Type= may come after ExecStopPost=, so this is decided here.
+// exFinishStopPost folds several ExecStopPost= lines into the one
+// finish-command, and says when a scripted or bgprocess service runs it.
+// Type= may come after ExecStopPost=, so this is decided here.
 func exFinishStopPost(cfg *SystemdConfig) []SystemdWarning {
-	if _, ok := cfg.hasMapped("finish-command"); ok && cfg.svcType == "process" && len(cfg.stopPostAll) > 1 {
+	if _, ok := cfg.hasMapped("finish-command"); !ok {
+		return nil
+	}
+	var warns []SystemdWarning
+	switch cfg.svcType {
+	case "process", "bgprocess":
+	case "scripted":
+		if !cfg.remainAfterExit {
+			warns = append(warns, SystemdWarning{"WARN", "ExecStopPost= → finish-command: without RemainAfterExit=yes systemd " +
+				"runs it as soon as the service's commands have ended; slinit's scripted service stays started, and runs " +
+				"it when it is stopped, or at once when its start fails"})
+		}
+	default:
+		cfg.dropMapped("finish-command")
+		return []SystemdWarning{{"WARN", fmt.Sprintf(
+			"ExecStopPost= dropped: this %s service runs no command of its own, and slinit runs a finish-command after one", cfg.svcType)}}
+	}
+	if len(cfg.stopPostAll) > 1 {
 		// Several lines run in turn from one shell, which gets the exit
 		// code and signal number slinit appends as its own $0 and $1
 		// and passes them to no program.
 		var folded string
 		var priv bool
-		warns := foldStartHooks("ExecStopPost", "finish-command", cfg.stopPostAll, &folded, &priv)
+		warns = append(warns, foldStartHooks("ExecStopPost", "finish-command", cfg.stopPostAll, &folded, &priv)...)
 		if folded != "" {
 			if v := privPrefix(priv) + folded; validateSlinitSetting("finish-command", v) == nil {
 				cfg.setMapped("finish-command", v)
 			}
 		}
-		return warns
 	}
-	if _, ok := cfg.hasMapped("finish-command"); !ok || cfg.svcType == "process" {
-		return nil
-	}
-	cfg.dropMapped("finish-command")
-	return []SystemdWarning{{"WARN", fmt.Sprintf(
-		"ExecStopPost= dropped: slinit runs a finish-command for type = process only; this %s service would not run it", cfg.svcType)}}
+	return warns
 }
 
 // mapExecReload: ExecReload= → reload-command, which slinit runs in

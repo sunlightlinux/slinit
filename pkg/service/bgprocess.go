@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -32,6 +33,7 @@ const (
 // to discover the daemon PID → monitor daemon via polling.
 type BGProcessService struct {
 	ServiceRecord
+	finishHook
 
 	// Command configuration
 	command       []string
@@ -579,6 +581,7 @@ func (s *BGProcessService) BringUp() bool {
 	}
 
 	s.launcherPID = pid
+	s.launched()
 	s.publishPID()
 	s.procHandle = process.ProcessHandle{PID: pid, ExitCh: exitCh}
 
@@ -596,12 +599,41 @@ func (s *BGProcessService) BringUp() bool {
 	return true
 }
 
+// finishFirst is ScriptedService.finishFirst. A smooth recovery's run
+// ends while the service is STARTED, and goes on once its finish-command
+// is done. Caller holds queueMu.
+func (s *BGProcessService) finishFirst() bool {
+	return s.finishBeforeStopped(s.Record(), func(cmd *exec.Cmd) {
+		cmd.Dir = s.workingDir
+		cmd.Env = s.Record().withInheritedEnv(s.buildEnv())
+		if !s.privHooks.Finish {
+			setRunAsCredential(cmd, s.effectiveRunAsUID(), s.effectiveRunAsGID(), s.supplementaryGIDs)
+		}
+	}, func() {
+		switch s.state.Load() {
+		case StateStarted:
+			s.daemonDiedLocked()
+		case StateStopping:
+			// Still waiting for a hard dependent: as in
+			// handleDaemonTermination, only a restart is not held up
+			// by it. BringDown ends the stop once it is down.
+			if !s.waitingForDeps ||
+				s.desired.Load() == StateStarted && !s.pinnedStopped && !s.restartLimitExhausted {
+				s.Stopped()
+			}
+		}
+	})
+}
+
 // BringDown stops the daemon process.
 // If a stop-command is configured, it is executed first.
 func (s *BGProcessService) BringDown() {
 	// A smooth recovery waiting out restart-delay has nothing left to
 	// launch.
 	s.cancelSmoothRecovery()
+	if s.stateHookRunning() {
+		return // its finish-command ends the stop
+	}
 
 	pid := s.daemonPID
 	if pid <= 0 {
@@ -739,7 +771,7 @@ func (s *BGProcessService) execStopCommand() bool {
 		case <-timeoutCh:
 			timedOut = true
 			s.services.queueMu.Lock()
-			s.markFailedBySlinit()
+			s.markFailedBySlinitAs("timeout")
 			s.services.queueMu.Unlock()
 			s.services.logger.Error(
 				"Service '%s': stop-command exceeded stop-timeout, killing (pid %d)",
@@ -753,6 +785,7 @@ func (s *BGProcessService) execStopCommand() bool {
 		killed := false
 		if s.stopPID == pid {
 			s.stopPID = 0
+			s.finishStopExit = &exit
 			// The stop-timeout escalation killed it.
 			killed = s.stopCmdKilled
 			s.stopCmdKilled = false
@@ -986,6 +1019,13 @@ func (s *BGProcessService) handleLauncherExit(exit process.ChildExit) {
 		s.exitStatus.ExecErrno = extractErrno(exit.ExecErr.Err)
 	}
 
+	// A launcher that could not be executed has nothing to clean up after;
+	// how the daemon ends is not known.
+	s.finishDue = exit.ExecErr == nil
+	if !clean {
+		s.finishExit = exit
+	}
+
 	if s.state.Load() == StateStopping {
 		// The start was interrupted or timed out, and the launcher is
 		// gone: the stop is over, and so is the start — whatever the
@@ -1144,6 +1184,9 @@ func (s *BGProcessService) adoptFollowedPID() bool {
 // two cannot drift apart. Caller holds queueMu.
 func (s *BGProcessService) finishPIDDiscoveryLocked(pid int) {
 	s.recoveryPoll = false
+	if !s.finishDue {
+		s.launched() // a process follow-pid names, which slinit did not launch
+	}
 	s.daemonPID = pid
 	s.publishPID()
 
@@ -1710,6 +1753,9 @@ func (s *BGProcessService) handleDaemonTermination() {
 // smooth recovery where allowed, otherwise an unexpected termination.
 // Caller must hold queueMu.
 func (s *BGProcessService) daemonDiedLocked() {
+	if s.smoothRecovery && s.finishFirst() {
+		return
+	}
 	if s.smoothRecovery && s.CheckRestart() {
 		s.doingSmoothRecov = true
 		s.doSmoothRecovery()
@@ -1836,7 +1882,7 @@ func (s *BGProcessService) handleTimerExpired(timer *time.Timer) {
 				// the launcher goes on slinit's own signal, and
 				// restart = on-failure must not read that status
 				// as an administrative stop.
-				s.markFailedBySlinit()
+				s.markFailedBySlinitAs("timeout")
 				s.handleUnexpectedTerminationLocked()
 				return
 			}
@@ -1844,7 +1890,7 @@ func (s *BGProcessService) handleTimerExpired(timer *time.Timer) {
 				s.serviceName)
 			process.SignalProcess(pid, syscall.SIGINT, false)
 			s.stopReason = ReasonTimedOut
-			s.markFailedBySlinit()
+			s.markFailedBySlinitAs("timeout")
 			s.stopInterruptedStart()
 			s.failedToStart(false, false)
 			s.services.processQueuesLocked()
@@ -1853,7 +1899,7 @@ func (s *BGProcessService) handleTimerExpired(timer *time.Timer) {
 	case bgTimerStopTimeout:
 		// A stop that overran its timeout failed (systemd's
 		// SERVICE_FAILURE_TIMEOUT), whatever the daemon does on SIGKILL.
-		s.markFailedBySlinit()
+		s.markFailedBySlinitAs("timeout")
 		pid := s.daemonPID
 		if pid <= 0 {
 			// Still the launcher: an interrupted start it ignored.

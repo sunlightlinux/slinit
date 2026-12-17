@@ -5374,6 +5374,10 @@ func (sr *ServiceRecord) Stopped() {
 			return
 		}
 	}
+	// So does the finish-command of a scripted or bgprocess service.
+	if h, ok := sr.self.(interface{ finishFirst() bool }); ok && sr.state.Load() == StateStopping && h.finishFirst() {
+		return
+	}
 	sr.stoppedTime = time.Now()
 
 	// Disarm the runtime-max-sec timer (if any). Safe to call when no

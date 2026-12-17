@@ -811,6 +811,9 @@ func RenderShow(s Service) string {
 		if len(ss.reloadPostCommand) > 0 {
 			p("ExecReloadPost", showCommand(ss.reloadPostCommand, ss.privHooks.ReloadPost))
 		}
+		if len(ss.finishCommand) > 0 {
+			p("ExecStopPost", showCommand(ss.finishCommand, ss.privHooks.Finish))
+		}
 		if ss.runAsUID != 0 {
 			p("User", strconv.FormatUint(uint64(ss.runAsUID), 10))
 		}
@@ -829,6 +832,9 @@ func RenderShow(s Service) string {
 		}
 		if len(ss.reloadPostCommand) > 0 {
 			p("ExecReloadPost", showCommand(ss.reloadPostCommand, ss.privHooks.ReloadPost))
+		}
+		if len(ss.finishCommand) > 0 {
+			p("ExecStopPost", showCommand(ss.finishCommand, ss.privHooks.Finish))
 		}
 		if ss.pidFile != "" {
 			p("PIDFile", ss.pidFile)

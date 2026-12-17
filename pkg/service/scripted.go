@@ -2,6 +2,7 @@ package service
 
 import (
 	"os"
+	"os/exec"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -15,6 +16,7 @@ import (
 // and stopped when the stop command exits.
 type ScriptedService struct {
 	ServiceRecord
+	finishHook
 
 	// Commands
 	startCommand []string
@@ -99,6 +101,23 @@ const (
 
 // GetExitStatus returns the last status recorded by recordExit.
 func (s *ScriptedService) GetExitStatus() ExitStatus { return s.exitStatus }
+
+// finishFirst runs the finish-command this run still owes, and reports
+// whether the service waits for it; Stopped is called again once it is
+// done. Caller holds queueMu.
+func (s *ScriptedService) finishFirst() bool {
+	return s.finishBeforeStopped(s.Record(), func(cmd *exec.Cmd) {
+		cmd.Dir = s.workingDir
+		cmd.Env = s.Record().withInheritedEnv(s.Record().BuildEnvWithFile(s.envFiles...))
+		if !s.privHooks.Finish {
+			setRunAsCredential(cmd, s.effectiveRunAsUID(), s.effectiveRunAsGID(), s.supplementaryGIDs)
+		}
+	}, func() {
+		if s.state.Load() == StateStopping {
+			s.Stopped()
+		}
+	})
+}
 
 // recordExit stores a script's wait status. Caller holds queueMu.
 //
@@ -423,6 +442,7 @@ func (s *ScriptedService) BringUp() bool {
 	}
 
 	s.startPID = pid
+	s.launched()
 	s.publishPID()
 	s.startHandle = process.ProcessHandle{PID: pid, ExitCh: exitCh}
 
@@ -447,6 +467,9 @@ func (s *ScriptedService) BringUp() bool {
 
 // BringDown runs the stop command.
 func (s *ScriptedService) BringDown() {
+	if s.stateHookRunning() {
+		return // its finish-command ends the stop
+	}
 	// A start a condition skipped ran nothing, so there is nothing for
 	// the stop command to undo.
 	if len(s.stopCommand) == 0 || s.startSkipped {
@@ -625,6 +648,8 @@ func (s *ScriptedService) handleStartExit(exit process.ChildExit) {
 	s.startHandle.Clear()
 	s.cancelTimer()
 	s.recordExit(exit)
+	// A command that could not be executed has nothing to clean up after.
+	s.finishExit, s.finishDue = exit, exit.ExecErr == nil
 
 	if s.interruptingStart && s.state.Load() == StateStopping {
 		s.endInterruptedStart(exit)
@@ -721,6 +746,7 @@ func (s *ScriptedService) handleStopExit(exit process.ChildExit) {
 	s.stopHandle.Clear()
 	s.cancelTimer()
 	s.recordExit(exit)
+	s.finishStopExit = &exit
 	killed := s.stopCmdKilled
 	s.stopCmdKilled = false
 
@@ -758,7 +784,7 @@ func (s *ScriptedService) handleTimerExpired(timer *time.Timer) {
 	case scriptedTimerStartTimeout:
 		s.stopReason = ReasonTimedOut
 		s.startTimedOut = true
-		s.markFailedBySlinit()
+		s.markFailedBySlinitAs("timeout")
 		if s.startPID <= 0 {
 			s.failedToStart(false, true)
 			s.services.processQueuesLocked()
@@ -784,7 +810,7 @@ func (s *ScriptedService) handleTimerExpired(timer *time.Timer) {
 		s.services.processQueuesLocked()
 
 	case scriptedTimerStopTimeout:
-		s.markFailedBySlinit()
+		s.markFailedBySlinitAs("timeout")
 		if s.stopPID > 0 {
 			s.services.logger.Error("Service '%s': stop command timeout, sending SIGKILL",
 				s.serviceName)

@@ -401,7 +401,10 @@ either mapped onto its slinit counterpart, with its value translated
 before, it was folded into **normal-exit**, with a note that the exit
 still counted as a failure), the
 **Condition\*** and **Assert\*** keys become slinit's **condition-\***
-and **assert-\***, **ExecStopPost=** a **finish-command**, and so on);
+and **assert-\***, **ExecStopPost=** a **finish-command** (for a oneshot
+and a forking service too since 4.21.0; a oneshot without
+**RemainAfterExit=yes** gets a warning, since it stays started here and
+runs it at its stop, not when its commands have ended), and so on);
 or reported with what to use instead, when slinit does without it
 (**SocketBindDeny=**, **PAMName=**, the disk-image
 directives, among others); or skipped as meaningless outside systemd

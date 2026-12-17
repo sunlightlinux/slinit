@@ -267,10 +267,17 @@ what tells you the oldest slinit your configuration will run on. See
 **finish-command**=[**+**]*program* [*args*...]
 :   Runit-style: a program executed *after* **command** exits, before
     a possible restart. It runs as the service's **run-as** user, or as
-    root with the **+** prefix (since 4.0.3). **type** = *process*
-    only: a *scripted* or *bgprocess* service never runs it, and loading
-    one that sets it logs a warning (since 4.15.0; before, nothing was
-    said), which **slinit-check** shows too.
+    root with the **+** prefix (since 4.0.3).
+
+    For **type** = *scripted* and *bgprocess* (since 4.21.0; they never
+    ran it before, and 4.15.0 to 4.20.0 warned about it) it runs once the
+    service has ended: after the **stop-command**, or after a start that
+    failed, timed out or was cancelled; for a *bgprocess* also when the
+    daemon dies, before it is started again. The service is *STOPPING*
+    meanwhile. A *scripted* service stays started when its **command**
+    has ended, so a start that succeeds does not run it; the stop does.
+    For any type, a start that launched nothing (a condition skipped it,
+    the program could not be executed) is not followed by it.
 
     The exit is acted on — the service restarted, stopped or failed —
     only once it has finished, as systemd does with *ExecStopPost=*. It
@@ -296,6 +303,14 @@ what tells you the oldest slinit your configuration will run on. See
 
     *watchdog*, *oom-kill*
     :   the watchdog, the **managed-oom** monitor, as in systemd.
+
+    *exit-code*, *signal*, *core-dump*
+    :   for a *scripted* service also when its **stop-command** failed
+        after a start that did not, as systemd has it for **ExecStop=**;
+        and by its **command** no signal is a clean end, as for a
+        *oneshot*. A *bgprocess* daemon is not slinit's child: how it
+        ended is not known, **EXIT_CODE** and **EXIT_STATUS** are unset,
+        and the result is *success* unless slinit says otherwise.
 
     *health-check*
     :   a **healthcheck-command** that failed **healthcheck-max-failures**
@@ -1578,7 +1593,8 @@ error. Repeat the line for several targets.
 :   (since 3.0.5) How long each hook of a `type = process`
     service may run: **pre-start-command**, **post-start-command**,
     **finish-command**, **pre-stop-hook** and **control-command-**\*,
-    and the **env-generator**. Default five seconds. It does not bound
+    and the **env-generator**; and the **finish-command** of a *scripted*
+    or *bgprocess* one (since 4.21.0). Default five seconds. It does not bound
     **ready-check-command**, whose attempts are bounded by
     **start-timeout** instead.
 
