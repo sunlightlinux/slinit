@@ -63,6 +63,23 @@ assert_contains "$_line" "uid=$_u groups=$_g,$_d owner=65534 secret=refused" \
     "run-as, its groups and the sandbox work inside the namespace"
 assert_contains "$_line" "map=0:0:1,$_u:$_u:1" "its namespace maps root and the service's user"
 
+# Limits: the runner, which sets these itself, may not raise a hard limit
+# in a user namespace, so slinit has to have done it. A soft limit one
+# below the hard one is what the Go runtime sets for itself.
+cat > /etc/slinit.d/test-389-rlimits <<EOF
+type = scripted
+command = /bin/sh -c "tr -s ' ' < /proc/self/limits > $W/out/rlimits"
+run-as = mail
+private-users = self
+rlimit-nofile = 999:1000
+rlimit-nproc = 500:unlimited
+EOF
+slinitctl --system start test-389-rlimits > $W/rlimits.start 2>&1
+_line=$(grep -E 'open files|processes' $W/out/rlimits 2>/dev/null)
+echo "INFO: rlimits: [$_line]"
+assert_contains "$_line" "Max open files 999 1000 " "private-users = self: rlimit-nofile is what was asked for"
+assert_contains "$_line" "Max processes 500 unlimited " "and so is an rlimit-nproc above slinit's own hard limit"
+
 # Fail closed: no namespace, no service.
 _max=$(cat /proc/sys/user/max_user_namespaces)
 echo 0 > /proc/sys/user/max_user_namespaces
@@ -108,7 +125,7 @@ _chk=$(slinit-check -d /etc/slinit.d test-389-proc 2>&1)
 echo "INFO: slinit-check: $_chk"
 assert_contains "$_chk$(cat $W/proc.start)" "private-users cannot be used with protect-proc" "and the reason is given"
 
-for _s in plain root user limit proc private-users-rootslink private-users-data \
+for _s in plain root user rlimits limit proc private-users-rootslink private-users-data \
     namespace-user-rootslink namespace-user-data; do
     slinitctl --system --ignore-unstarted stop test-389-$_s > /dev/null 2>&1
     slinitctl --system unload test-389-$_s > /dev/null 2>&1
