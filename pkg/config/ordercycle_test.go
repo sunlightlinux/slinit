@@ -70,7 +70,9 @@ func TestUnorderedWantsIsNoCycle(t *testing.T) {
 		}
 		// A reload finds the unit's waits-for again and ends the same,
 		// with nothing stopped on the way.
-		if _, err := dl.ReloadService(w); err != nil {
+		var err error
+		ss.WithGraphLock(func() { _, err = dl.ReloadService(w) })
+		if err != nil {
 			t.Fatal(err)
 		}
 		w = ss.FindService("wickedd", false)
@@ -559,5 +561,53 @@ func TestPulledInBeforeMissingUnit(t *testing.T) {
 	}
 	if _, err := dl.LoadService("r"); err == nil {
 		t.Error("loaded without the unit it requires")
+	}
+}
+
+// cloud-init failed, sshd, which it wants and comes before, starts all
+// the same; a reload of either then changes nothing, and a stop of sshd
+// is all it takes to end it. With Requires= the same: that is about the
+// other direction.
+func TestWantedUnitStartsAfterAFailedOne(t *testing.T) {
+	for _, dep := range []string{"Wants", "Requires"} {
+		root := t.TempDir()
+		units := filepath.Join(root, "units")
+		for _, d := range []string{units, filepath.Join(root, "slinit.d")} {
+			if err := os.MkdirAll(d, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		unit := "[Service]\nType=oneshot\nRemainAfterExit=yes\nExecStart="
+		writeUnit(t, units, "ci.service", "[Unit]\n"+dep+"=sshd.service\nBefore=sshd.service\n"+unit+"/bin/false\n")
+		writeUnit(t, units, "sshd.service", unit+"/bin/true\n")
+		ss, dl, _ := cycleLoader(t, root)
+		ci, err := dl.LoadService("ci")
+		if err != nil {
+			t.Fatal(err)
+		}
+		ss.StartService(ci)
+		sshd := ss.FindService("sshd", false)
+		waitStarted(t, sshd)
+		if ci.State() != service.StateStopped {
+			t.Fatalf("%s=: ci is %v", dep, ci.State())
+		}
+		ss.WithGraphLock(func() {
+			if ci, err = dl.ReloadService(ci); err == nil {
+				sshd, err = dl.ReloadService(sshd)
+			}
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if sshd.State() != service.StateStarted {
+			t.Errorf("%s=: sshd is %v after the reloads", dep, sshd.State())
+		}
+		ss.StopService(sshd)
+		for end := time.Now().Add(5 * time.Second); ss.CountActiveServices() != 0 && time.Now().Before(end); {
+			time.Sleep(10 * time.Millisecond)
+		}
+		if n := ss.CountActiveServices(); n != 0 || sshd.State() != service.StateStopped || ci.State() != service.StateStopped {
+			t.Errorf("%s=: %d active after the stop, sshd %v, ci %v", dep, n, sshd.State(), ci.State())
+		}
 	}
 }

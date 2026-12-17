@@ -1,0 +1,8 @@
+[Unit]
+Description=A unit that fails, with Wants= and Before= on one service
+Wants=test-393y.service
+Before=test-393y.service
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c 'sleep 1; exit 1'

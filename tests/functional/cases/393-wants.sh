@@ -31,6 +31,14 @@ slinitctl --system start test-393u > /dev/null 2>&1
 wait_for_service test-393v "STARTED" 10
 assert_eq "$(tr '\n' ' ' < /tmp/wnt-units)" "u v " "a unit's Wants= with Before= started the wanted one second"
 
+# A unit fails: what it wants and comes before starts all the same.
+slinitctl --system start test-393x > /dev/null 2>&1
+wait_for_service test-393y "STARTED" 10
+assert_service_state "test-393x" "STOPPED" "the unit that wants it failed"
+slinitctl --system stop test-393y > /dev/null 2>&1
+wait_for_service test-393y "STOPPED" 5
+assert_service_state "test-393y" "STOPPED" "a stop ends the wanted one: nothing holds it"
+
 for s in wnt-f test-393u; do
     slinitctl --system stop "$s" > /dev/null 2>&1
 done

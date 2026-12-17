@@ -281,7 +281,9 @@ verified with `git tag -v`.
   stop touches nothing here. With `before:` on the same service, or
   `after:` in the other, it starts second: auditd and its audit-rules,
   wickedd and its nannies, nfs-server and rpc-statd-notify. `waits-for:`
-  starts it first, so with `before:` it was a cyclic dependency. The
+  starts it first, so with `before:` it was a cyclic dependency. If this
+  one's start fails or is stopped, a service still waiting behind it is
+  started all the same and stays up, as in systemd. The
   converter writes it for `Wants=` beside `Before=`, with
   `stop-propagated-from:` for `Requires=` and `BindsTo=`; `slinitctl
   add-dep` and `rm-dep` take the kind. Since 4.21.0.

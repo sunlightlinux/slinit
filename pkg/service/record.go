@@ -243,6 +243,12 @@ type ServiceRecord struct {
 	// stands. Cleared when a start sets desired STARTED again.
 	releasedStop bool
 
+	// startEnded: the start under way failed, or a stop was asked for
+	// before it was done; not one this service's last holder ended by
+	// letting it go. ReleaseDependencies leaves what it wants: to itself
+	// then. Cleared by the next start.
+	startEnded bool
+
 	// restarts counts supervisor-driven restarts of this service over
 	// the daemon's lifetime. Monotonic on purpose: the set's restart
 	// log is a one-hour window for the heartbeat's rate signal, which
@@ -4676,9 +4682,32 @@ func (sr *ServiceRecord) ReleaseDependencies() {
 	for _, dep := range sr.dependsOn {
 		if dep.HoldingAcq {
 			dep.HoldingAcq = false
-			dep.To.Record().Release(true)
+			if !sr.leaveStarting(dep) {
+				dep.To.Record().Release(true)
+			}
 		}
 	}
+}
+
+// leaveStarting lets the start of a service this one wants: go on when
+// this one's own has failed or was stopped (startEnded). The wanted
+// service has not run yet: it may be ordered after this one (before:),
+// and released now, it never would. In systemd its start is a job of its
+// own, which neither the failure nor a stop of the unit that wants it
+// cancels. This service's hold on it becomes its explicit activation, so
+// a stop of it ends it as any service started by hand. Nothing to do for
+// one that something else holds too. Reports whether it took the hold.
+func (sr *ServiceRecord) leaveStarting(dep *ServiceDep) bool {
+	to := dep.To.Record()
+	if !sr.startEnded || dep.DepType != DepSoft || sr.services.IsShuttingDown() ||
+		to.requiredBy != 1 || to.startExplicit || to.desired.Load() != StateStarted ||
+		to.state.Load() != StateStarting || !to.waitingForDeps {
+		return false
+	}
+	to.startExplicit = true
+	sr.services.logger.Info("Service '%s': starting without '%s', which wants it and did not start",
+		to.serviceName, sr.serviceName)
+	return true
 }
 
 // DoPropagation processes pending propagation flags.
@@ -4824,6 +4853,7 @@ func (sr *ServiceRecord) doStart() {
 
 	sr.desired.Store(StateStarted)
 	sr.releasedStop = false
+	sr.startEnded = false
 
 	if sr.pinnedStopped {
 		if !wasActive {
@@ -4915,6 +4945,7 @@ func (sr *ServiceRecord) initiateStart() {
 	// makes a timer that still fires bow out harmlessly.
 	sr.restartPending = false
 	sr.releasedStop = false
+	sr.startEnded = false
 	sr.stopRestartAsked = false
 	sr.stopUnexpected = false
 	sr.startFailed = false
@@ -5747,6 +5778,7 @@ func (sr *ServiceRecord) failedToStart(depFailed bool, immediateStop bool) {
 	// Release start limiter slot or cancel waiting
 	sr.dropStartSlot()
 
+	sr.startEnded = true
 	sr.wantStopped()
 
 	if sr.waitingForConsole {
@@ -5797,6 +5829,10 @@ func (sr *ServiceRecord) doStop(withRestart bool) {
 
 	sr.inAutoRestart = false
 	sr.inUserRestart = false
+
+	if sr.state.Load() == StateStarting && !sr.releasedStop && !sr.restarting {
+		sr.startEnded = true
+	}
 
 	// A stop that was asked for, and is not the first half of a
 	// restart, stops the services part of this one; a crash does not

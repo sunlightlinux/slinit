@@ -1184,6 +1184,14 @@ error. Repeat the line for several targets.
     unless something else holds it. A missing *service* is an error, as
     for the other kinds.
 
+    When this one's start fails, for any reason, or is stopped before it
+    is done, a *service* that still waited (for this one's **before**,
+    say) is started all the same, as systemd does: the two starts are
+    separate. Nothing else holding it, it then counts as started by
+    hand and stays up until it is stopped itself. Not so when this one
+    is stopped because the last service that needed it let go of it, or
+    in a shutdown: *service* goes with it then.
+
 **prepared-by**: *service*
 :   Hard dependency like **depends-on**, with one extra rule: each
     time this service restarts, *service* is restarted first. Use
