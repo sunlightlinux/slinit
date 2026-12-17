@@ -527,7 +527,7 @@ CapabilityBoundingSet=~CAP_SYS_ADMIN CAP_SYS_MODULE
 func TestSystemdUnmappableSandboxFormsWarn(t *testing.T) {
 	desc, warns := convertWarns(t, `[Service]
 ExecStart=/bin/true
-ReadOnlyPaths=+/etc /var/%h
+ReadOnlyPaths=+/etc /var/%r
 BindReadOnlyPaths=/usr:/opt/usr:norbind
 ProtectProc=bogus
 `)
@@ -541,10 +541,10 @@ ProtectProc=bogus
 			n++
 		}
 	}
-	// %h is warned about twice: as a specifier left unexpanded, and as
+	// %r is warned about twice: as a specifier left unexpanded, and as
 	// a path slinit cannot take.
 	if n != 5 {
-		t.Errorf("got %d WARNs, want 5 (+path, %%h twice, norbind, bogus protect-proc): %v", n, warns)
+		t.Errorf("got %d WARNs, want 5 (+path, %%r twice, norbind, bogus protect-proc): %v", n, warns)
 	}
 }
 
@@ -704,12 +704,12 @@ func TestSystemdRelativePIDFile(t *testing.T) {
 // and nothing said so.
 func TestSystemdSpecifiersExpanded(t *testing.T) {
 	desc, warns := convertWarns(t, `[Service]
-ExecStart=/usr/bin/d --sock %t/%N.sock --unit %n --name %p%i --state %S/%N --pct 100%% --home %h
+ExecStart=/usr/bin/d --sock %t/%N.sock --unit %n --name %p%i --state %S/%N --pct 100%% --slice %r
 PIDFile=%t/%N.pid
 WorkingDirectory=%S/%p
 ReadWritePaths=%L/%N %C/%N %E/%N
 `)
-	want := "/usr/bin/d|--sock|/run/probe.sock|--unit|probe.service|--name|probe|--state|/var/lib/probe|--pct|100%|--home|%h"
+	want := "/usr/bin/d|--sock|/run/probe.sock|--unit|probe.service|--name|probe|--state|/var/lib/probe|--pct|100%|--slice|%r"
 	if got := strings.Join(desc.Command, "|"); got != want {
 		t.Errorf("command = %q;\nwant %q", got, want)
 	}
@@ -723,11 +723,11 @@ ReadWritePaths=%L/%N %C/%N %E/%N
 		t.Errorf("read-write-paths = %q", got)
 	}
 	for _, w := range warns {
-		if w.Level == "WARN" && strings.Contains(w.Msg, "%h") {
+		if w.Level == "WARN" && strings.Contains(w.Msg, "%r") {
 			return
 		}
 	}
-	t.Errorf("an unexpanded %%h was not a WARN: %v", warns)
+	t.Errorf("an unexpanded %%r was not a WARN: %v", warns)
 }
 
 // SupplementaryGroups= was reported "not mapped" although slinit has

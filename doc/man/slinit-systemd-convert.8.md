@@ -99,7 +99,7 @@ it is *none*, which drops every capability, since 4.15.0) and
 prefix that does not exist when the unit is converted is left out, as
 systemd would ignore it. What these cannot express is left out with a
 warning: a **+** path (relative to **RootDirectory**), a specifier such
-as **%h**, a **norbind** bind and the **noexec** option of a temporary
+as **%r**, a **norbind** bind and the **noexec** option of a temporary
 file system. **DynamicUser=yes** becomes **dynamic-user** = *yes* with
 the sandbox systemd forces on such a service: **remove-ipc**,
 **restrict-suidsgid**, **no-new-privs**, **private-tmp**,
@@ -152,7 +152,13 @@ systemd gives each its own **TimeoutStopSec**; that is noted.
 An **Exec** line is split into words as systemd splits it: single and
 double quotes group, **""** is an empty argument, the C escapes
 (**\\t**, **\\n**, **\\x41**, **\\s** ...) are decoded, specifiers are
-expanded in each word once it is unquoted, and each word is written
+expanded in each word once it is unquoted (since 4.21.0 also **%j**, **%J**,
+**%P**, **%I**, **%f**, **%h**,
+**%s**, **%u**, **%U**, **%g**, **%G**, **%d**, **%D**, **%T** and **%V**;
+those that differ from host to host or boot to boot, **%H**, **%l**,
+**%q**, **%m**, **%b**, **%a** and the os-release ones, are expanded in a
+unit slinit loads itself and left with a warning in a converted file),
+and each word is written
 back quoted so that slinit's parser yields the same argument. A lone
 **;** separates commands and **\\;** is a literal **;** argument; each
 command counts as one more line of its kind. An argument holding a newline cannot

@@ -60,6 +60,10 @@ type SystemdConfig struct {
 	// system instance (ManagerScope).
 	scope *ManagerScope
 
+	// live: the unit is being loaded, not written to a file, so the
+	// specifiers that depend on this host and boot have a value.
+	live bool
+
 	startWhenIdle bool // Type=idle
 
 	// specUnit is the unit %n names while another unit of the service
@@ -249,13 +253,15 @@ var specifierKeys = map[string]bool{
 
 // expandSpecifiers expands the systemd specifiers in val that have one
 // fixed meaning for a service that is not a template (the converter
-// refuses templates): %% %n %N %p %i %v and the %t %S %C %L %E
-// directories. They used to pass through literally, so a service ran
+// refuses templates): %% %n %N %p %P %i %I %j %J %f %v, the %t %S %C %L %E %T %V %d
+// %D directories and the manager's own %h %s %u %U %g %G. They used to pass through literally, so a service ran
 // with "%t/%N.sock" for an argument and nothing said so. For a user
 // instance (cfg.scope) the directories are the user's XDG ones, and the
 // user's own %h %s %u %U %g %G and %D have one fixed meaning too, as in
-// systemd's user manager (src/core/unit-printf.c). Any other specifier
-// depends on the host or the running unit; it is left as written with a
+// systemd's user manager (src/core/unit-printf.c). Those that depend on
+// the host or the boot (%H %l %q %m %b %a and the os-release ones) are
+// expanded in a unit that is loaded; in one converted to a file they, and
+// any other, are left as written with a
 // WARN, and so is a user one this instance does not know (%t without
 // $XDG_RUNTIME_DIR). As in systemd's specifier_printf, a % before
 // anything but a letter, a digit or % is literal.
@@ -310,6 +316,20 @@ func expandSpecifiers(cfg *SystemdConfig, key, val string) (string, []SystemdWar
 			// kernel's, as systemd expands it when it loads the unit.
 			b.WriteString(kernelRelease())
 		default:
+			v, ok := nameSpecifier(cfg.svcName, c)
+			if !ok {
+				v, ok = tmpSpecifier(cfg.live, c)
+			}
+			if !ok && !cfg.scope.IsUser() {
+				v, ok = fixedSpecifier(cfg, c)
+			}
+			if !ok && cfg.live {
+				v, ok = hostSpecifier(cfg, c)
+			}
+			if ok {
+				b.WriteString(v)
+				continue
+			}
 			b.WriteByte('%')
 			b.WriteByte(c)
 			if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' {
@@ -392,6 +412,10 @@ func ConvertSystemdUnitIn(path string, unitDirs []string) (*SystemdConfig, []Sys
 // names: a user instance's (ManagerScope) translates specifiers, User=
 // and Group= as systemd's user manager does. nil is the system instance.
 func ConvertSystemdUnitFor(scope *ManagerScope, path string, unitDirs []string) (*SystemdConfig, []SystemdWarning, error) {
+	return convertServiceUnit(&SystemdConfig{scope: scope}, path, unitDirs)
+}
+
+func convertServiceUnit(cfg *SystemdConfig, path string, unitDirs []string) (*SystemdConfig, []SystemdWarning, error) {
 	abs, err := filepath.Abs(path)
 	if err != nil {
 		return nil, nil, err
@@ -411,7 +435,7 @@ func ConvertSystemdUnitFor(scope *ManagerScope, path string, unitDirs []string) 
 	// Strip .service or .service.in — leave a bare svc name for slinit.
 	name := strings.TrimSuffix(base, ".in")
 	name = strings.TrimSuffix(name, ".service")
-	return convertSystemdUnit(scope, abs, name, unitDirs, false)
+	return convertSystemdUnit(cfg, abs, name, unitDirs)
 }
 
 // ConvertSystemdAcceptUnitIn converts the template foo@.service at path
@@ -426,32 +450,34 @@ func ConvertSystemdAcceptUnitIn(path, name string, unitDirs []string) (*SystemdC
 // ConvertSystemdAcceptUnitFor is ConvertSystemdAcceptUnitIn for the
 // manager scope names (ConvertSystemdUnitFor).
 func ConvertSystemdAcceptUnitFor(scope *ManagerScope, path, name string, unitDirs []string) (*SystemdConfig, []SystemdWarning, error) {
+	return convertAcceptUnit(&SystemdConfig{scope: scope}, path, name, unitDirs)
+}
+
+func convertAcceptUnit(cfg *SystemdConfig, path, name string, unitDirs []string) (*SystemdConfig, []SystemdWarning, error) {
+	cfg.acceptTmpl = true
 	abs, err := filepath.Abs(path)
 	if err != nil {
 		return nil, nil, err
 	}
-	return convertSystemdUnit(scope, abs, name, unitDirs, true)
+	return convertSystemdUnit(cfg, abs, name, unitDirs)
 }
 
-func convertSystemdUnit(scope *ManagerScope, abs, name string, unitDirs []string, accept bool) (*SystemdConfig, []SystemdWarning, error) {
+// convertSystemdUnit converts the unit at abs into cfg, which has the
+// scope, acceptTmpl and live set.
+func convertSystemdUnit(cfg *SystemdConfig, abs, name string, unitDirs []string) (*SystemdConfig, []SystemdWarning, error) {
 	base := filepath.Base(abs)
-	texts, read, readWarns, err := readUnitAndDropins(scope, abs, unitDirs, strings.TrimSuffix(base, ".in"))
+	texts, read, readWarns, err := readUnitAndDropins(cfg.scope, abs, unitDirs, strings.TrimSuffix(base, ".in"))
 	if err != nil {
 		return nil, nil, fmt.Errorf("read: %w", err)
 	}
 	applied := read[1:]
-	cfg := &SystemdConfig{
-		svcName:  name,
-		unitPath: abs,
-		scope:    scope,
-		svcType:  "process", // default; overridden by Type=
-		restart:  "no",      // systemd default is Restart=no
-	}
-	cfg.acceptTmpl = accept
+	cfg.svcName, cfg.unitPath = name, abs
+	cfg.svcType = "process" // default; overridden by Type=
+	cfg.restart = "no"      // systemd default is Restart=no
 
 	warns := append(readWarns, parseSystemdUnit(cfg, texts[0], texts[1:]...)...)
 	warns = append(warns, applySystemdSockets(cfg, unitDirs)...)
-	if !accept {
+	if !cfg.acceptTmpl {
 		warns = append(warns, applySystemdTimer(cfg, unitDirs)...)
 		warns = append(warns, applySystemdPath(cfg, unitDirs)...)
 	}
@@ -3284,7 +3310,7 @@ func SystemdUnitToServiceDescriptionFor(scope *ManagerScope, unitPath, name stri
 // systemdUnitDescription is SystemdUnitToServiceDescription for the
 // loader's scope.
 func systemdUnitDescription(scope *ManagerScope, unitPath, name string, unitDirs []string) (*ServiceDescription, error) {
-	cfg, warns, err := ConvertSystemdUnitFor(scope, unitPath, unitDirs)
+	cfg, warns, err := convertServiceUnit(&SystemdConfig{scope: scope, live: true}, unitPath, unitDirs)
 	return systemdToDescription(cfg, warns, err, unitPath, name)
 }
 
@@ -3298,7 +3324,7 @@ func SystemdAcceptToServiceDescription(tmplPath, name string, unitDirs ...string
 // systemdAcceptDescription is SystemdAcceptToServiceDescription for the
 // loader's scope.
 func systemdAcceptDescription(scope *ManagerScope, tmplPath, name string, unitDirs []string) (*ServiceDescription, error) {
-	cfg, warns, err := ConvertSystemdAcceptUnitFor(scope, tmplPath, name, unitDirs)
+	cfg, warns, err := convertAcceptUnit(&SystemdConfig{scope: scope, live: true}, tmplPath, name, unitDirs)
 	return systemdToDescription(cfg, warns, err, tmplPath, name)
 }
 

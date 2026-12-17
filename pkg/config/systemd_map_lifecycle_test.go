@@ -725,7 +725,7 @@ func TestSystemdOneshotExecStartsFolded(t *testing.T) {
 // when it runs, with systemd's rules: a lone $VAR split into words (none
 // when empty), ${VAR} one argument, $$ a literal $.
 func TestSystemdExecVarsAtRunTime(t *testing.T) {
-	_, warns, desc := lcConvert(t, `ExecStart=/bin/sh -c 'printf "[%s]" "$@" > "$0"' $OUT $OPTS ${ONE} lit$$x "q\"b"`)
+	_, warns, desc := lcConvert(t, `ExecStart=/bin/sh -c 'printf "[%%s]" "$@" > "$0"' $OUT $OPTS ${ONE} lit$$x "q\"b"`)
 	argv := desc.Command
 	if len(argv) != 3 || argv[0] != "/bin/sh" || !strings.HasPrefix(argv[2], "set -f; exec ") {
 		t.Fatalf("command %q", argv)
@@ -775,7 +775,7 @@ func TestSystemdOptionsMembersTogether(t *testing.T) {
 func TestSystemdExecRunTimeLimits(t *testing.T) {
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, "afile"), nil, 0o644)
-	_, _, desc := lcConvert(t, `ExecStart=/bin/sh -c 'printf "[%s]" "$@" > "$0"' $OUT $OPTS`)
+	_, _, desc := lcConvert(t, `ExecStart=/bin/sh -c 'printf "[%%s]" "$@" > "$0"' $OUT $OPTS`)
 	out := filepath.Join(dir, "out")
 	cmd := exec.Command(desc.Command[0], desc.Command[1:]...)
 	cmd.Dir = dir

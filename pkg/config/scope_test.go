@@ -255,16 +255,16 @@ StateDirectory=spec
 		t.Errorf("working-dir %q", desc.WorkingDir)
 	}
 
-	// The system instance leaves the user specifiers as they were, with
-	// a warning, and keeps its own roots.
+	// The system instance has its own: those of root.
 	cfg, warns, err := ConvertSystemdUnitIn(p, []string{dir})
 	if err != nil {
 		t.Fatal(err)
 	}
 	var buf bytes.Buffer
 	EmitSlinitFile(&buf, cfg)
-	if !strings.Contains(buf.String(), "/usr/bin/spec /run %h /var/lib") || !sockWarned(warns, "%h") {
-		t.Errorf("system translation changed:\n%s\n%v", buf.String(), warns)
+	if !strings.Contains(buf.String(), "/usr/bin/spec /run /root /var/lib /var/cache /var/log /etc /usr/share root 0 root 0 /bin/sh spec.service") ||
+		sockWarned(warns, "specifier") {
+		t.Errorf("system translation:\n%s\n%v", buf.String(), warns)
 	}
 }
 

@@ -754,6 +754,16 @@ verified with `git tag -v`.
   warning, as in systemd; it made the whole unit fail to load. An
   `Environment=` line with a broken quote keeps the assignments before it.
 
+- Units loaded or converted from systemd: more specifiers are expanded.
+  `%P`, `%j`, `%J`, `%f`, and `%h`, `%s`, `%u`, `%U`, `%g`, `%G`, `%D`, `%d` (the credentials
+  directory), `%T` and `%V` in a system unit, and in a unit slinit loads
+  itself also the host's `%H`, `%l`, `%q`, `%m`, `%b`, `%a` and the
+  os-release ones. The service was started with `--name %H` or
+  `--key %d/key` as written, and a sandbox path with one refused the unit.
+  Compatibility: a single `%s` meant for `printf` or `%H` for `date`
+  has to be written `%%s`, as systemd requires; it worked in slinit
+  by accident.
+
 ## [4.20.0] — 2026-12-13
 
 **`slinit-journalctl` shows the whole current boot.** One change on top

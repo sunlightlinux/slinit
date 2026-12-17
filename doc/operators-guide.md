@@ -182,8 +182,9 @@ the notes. The common ones:
   reported as warnings so you know the hardening is not there; so are
   the forms of the sandbox directives slinit cannot express (a `+` path,
   a `%` specifier other than `%%`, `%n`, `%N`, `%p`, `%i`, `%t`, `%S`,
-  `%C`, `%L`, `%E` and `%v`, which are expanded; in a user instance
-  `%h`, `%s`, `%u`, `%U`, `%g`, `%G` and `%D` are expanded too).
+  `%C`, `%L`, `%E`, `%v` and, since 4.21.0, `%P`, `%I`, `%j`, `%J`, `%f`, `%h`, `%s`, `%u`, `%U`, `%g`,
+  `%G`, `%d`, `%D`, `%T`, `%V` and the host's `%H`, `%l`, `%q`, `%m`, `%b`,
+  `%a`, `%o`, `%w`, `%W`, `%B`, `%M` and `%A`, which are expanded).
 - **An empty `CapabilityBoundingSet=`** is `capability-bounding-set =
   none` since 4.15.0: every capability is dropped, as in systemd.
   Before, it refused the unit. (`PrivateDevices=yes` is slinit's

@@ -586,7 +586,7 @@ func TestSystemdStartHooksPassVariables(t *testing.T) {
 	t.Setenv("HOME", "/converter/home")
 	t.Setenv("OTHER", "converter")
 	d := parseEmitted(t, "[Service]\nType=oneshot\nEnvironment=HOME=/unit/home \"PATH=/unit/bin:/bin\" \"TWO=a b\"\n"+
-		"ExecStartPre=/bin/echo pre $HOME ${PATH} $OTHER\nExecStartPre=/usr/bin/printf [%s] $TWO ${TWO}\n"+
+		"ExecStartPre=/bin/echo pre $HOME ${PATH} $OTHER\nExecStartPre=/usr/bin/printf [%%s] $TWO ${TWO}\n"+
 		"ExecStart=/bin/echo main $HOME\nExecStartPost=/bin/echo post ${HOME}\n")
 	if len(d.PreStartCommand) > 0 || len(d.PostStartCommand) > 0 || len(d.Command) == 0 {
 		t.Fatalf("pre %q command %q post %q", d.PreStartCommand, d.Command, d.PostStartCommand)

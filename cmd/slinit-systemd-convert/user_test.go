@@ -41,7 +41,7 @@ func TestConvertUser(t *testing.T) {
 	// Without --user a unit from a user unit directory is converted for
 	// the system instance, as asked, but with a warning.
 	out, errs = run(unit)
-	if !strings.Contains(out, "/usr/bin/u /run/u.sock %h") || !strings.Contains(errs, "pass --user") {
+	if !strings.Contains(out, "/usr/bin/u /run/u.sock /root") || !strings.Contains(errs, "pass --user") {
 		t.Errorf("system conversion:\n%s\n%s", out, errs)
 	}
 }
