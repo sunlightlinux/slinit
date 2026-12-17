@@ -507,7 +507,7 @@ func (cr *CronRunner) loopCalendar() {
 	// Catch-up: if persistent and the next scheduled fire after lastRun
 	// is in the past, run now once before resuming.
 	if cr.persistent && !cr.lastRun.IsZero() {
-		nextMissed := cr.calendar.NextAfter(cr.lastRun)
+		nextMissed := cr.calendar.NextAfter(cr.lastRun.In(wallNow().Location()))
 		if !nextMissed.IsZero() && nextMissed.Before(now) {
 			cr.logger.Info(
 				"Service '%s': calendar catch-up (missed fire at %v)",

@@ -682,6 +682,12 @@ verified with `git tag -v`.
   (New York, St John's), or fired an hour late (Bucharest). It affected
   `cron-calendar`, `start-on-calendar` and `slinitctl analyze calendar`.
 
+- The catch-up of a persistent calendar timer reckons the missed time in
+  the zone in force now. It used the UTC offset the last run was recorded
+  with, so after a clock change or a new time zone a run could be made up
+  for that was not missed, or a missed one not made up for, for times
+  within the difference.
+
 ## [4.20.0] — 2026-12-13
 
 **`slinit-journalctl` shows the whole current boot.** One change on top

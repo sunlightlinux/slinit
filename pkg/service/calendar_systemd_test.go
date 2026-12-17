@@ -72,3 +72,19 @@ func TestCalendarRepeatedHour(t *testing.T) {
 		}
 	}
 }
+
+// The zone of the last run's record does not decide what the missed time
+// is: a record kept in another zone names the same 03:00.
+func TestCalendarCatchUpZone(t *testing.T) {
+	loc, err := time.LoadLocation("Europe/Berlin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := time.Date(2026, 1, 10, 3, 0, 0, 0, time.FixedZone("", 2*3600))
+	c := &CalendarStarter{}
+	c.now = func() time.Time { return time.Date(2026, 1, 10, 2, 30, 0, 0, loc) }
+	got := c.missedSince(mustParse(t, "03:00"), last, 0)
+	if want := time.Date(2026, 1, 10, 3, 0, 0, 0, loc); !got.Equal(want) {
+		t.Errorf("next after the recorded run: %v, want %v", got, want)
+	}
+}

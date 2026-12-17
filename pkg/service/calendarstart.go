@@ -186,7 +186,7 @@ func (c *CalendarStarter) armCatchUpLocked(name string, spec *CalendarSpec, tm c
 		last, ok := c.set.readNameStamp(calendarStampPath, name)
 		missed := time.Time{}
 		if ok {
-			missed = calendarNextAfter(spec, last, tm.offsetFor(name))
+			missed = c.missedSince(spec, last, tm.offsetFor(name))
 		}
 		c.armLocked(name, spec, tm)
 		c.mu.Unlock()
@@ -201,6 +201,13 @@ func (c *CalendarStarter) armCatchUpLocked(name string, spec *CalendarSpec, tm c
 	c.timers[name] = t
 	delete(c.specs, name)
 	delete(c.bases, name)
+}
+
+// missedSince is the first time spec names after the recorded run last, in
+// the zone the calendar is reckoned in now: the record has the offset it
+// was written with, and 03:00 at that offset may be 02:00 here.
+func (c *CalendarStarter) missedSince(spec *CalendarSpec, last time.Time, off time.Duration) time.Time {
+	return calendarNextAfter(spec, last.In(c.now().Location()), off)
 }
 
 // CalendarStampPath is calendarStampPath, for slinitctl list-timers.
