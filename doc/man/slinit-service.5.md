@@ -3638,7 +3638,9 @@ have no cgroup of its own.
     one is a load error. **rlimit-nproc** counts every process of the
     user, not only the service's: `rlimit-nproc = 1` is a service that
     cannot fork, as long as its user runs nothing else. **rlimit-stack**
-    mostly had no effect before 4.21.0.
+    mostly had no effect before 4.21.0: check a small value, which now
+    counts. The kernel also takes at most a quarter of it, but never less
+    than 128 KiB, for the arguments and the environment together.
 
     A systemd unit's **Limit*NAME*=** maps to the matching setting, with
     systemd's units translated: sizes with base-1024 suffixes, a time

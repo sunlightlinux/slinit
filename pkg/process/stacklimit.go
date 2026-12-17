@@ -27,7 +27,8 @@ var stackLimitChecks = []time.Duration{time.Millisecond, 10 * time.Millisecond, 
 // called before applyRlimits; the function it returns, called after,
 // watches for the old limit to come back and sets the new one again,
 // without holding the start up. The program is laid out for the old limit,
-// which is warned about. A limit the program set itself stays.
+// which is warned about. A limit the program set itself stays, unless it
+// is the old one and set before this has seen the execve take ours back.
 func keepStackLimit(pid int, params ExecParams) func() {
 	for _, rl := range params.Rlimits {
 		if rl.Resource != unix.RLIMIT_STACK {
@@ -59,6 +60,7 @@ func keepStackLimit(pid int, params ExecParams) func() {
 					var cur unix.Rlimit
 					if unix.Prlimit(pid, unix.RLIMIT_STACK, nil, &cur) == nil && cur == born {
 						_ = unix.Prlimit(pid, unix.RLIMIT_STACK, &want, nil)
+						return // the execve is over: from now on it is the program's
 					}
 				}
 			})
