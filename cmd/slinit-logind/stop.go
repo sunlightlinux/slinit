@@ -40,9 +40,14 @@ func answeredCalls() *dbusservice.CallTracker {
 // progress. What is left of the start is finish, which may wait, for the
 // bus among others; it runs beside the loop, so that a stop does not.
 func (m *manager) serve(calls *dbusservice.CallTracker, finish func() error) int {
-	sig := make(chan os.Signal, 1)
-	signal.Notify(sig, syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP)
-	defer signal.Stop(sig)
+	// A channel each: a signal that finds its channel full is dropped, and
+	// a burst of SIGHUPs must not cost the SIGTERM behind it. One of each
+	// kind is enough.
+	term, hup := make(chan os.Signal, 1), make(chan os.Signal, 1)
+	signal.Notify(term, syscall.SIGTERM, syscall.SIGINT)
+	signal.Notify(hup, syscall.SIGHUP)
+	defer signal.Stop(term)
+	defer signal.Stop(hup)
 
 	// io.systemd.Login over Varlink (varlink.go): pam_systemd and
 	// pam_slinit register sessions there first, with no bus daemon in
@@ -55,12 +60,11 @@ func (m *manager) serve(calls *dbusservice.CallTracker, finish func() error) int
 	go func() { finished <- finish() }()
 	for {
 		select {
-		case s := <-sig:
-			if s == syscall.SIGHUP {
-				// systemd-logind re-reads its configuration on SIGHUP.
-				m.reloadConfig()
-				continue
-			}
+		case <-hup:
+			// systemd-logind re-reads its configuration on SIGHUP.
+			m.reloadConfig()
+			continue
+		case <-term:
 			m.stop(vl, calls)
 			return 0
 		case err := <-finished:

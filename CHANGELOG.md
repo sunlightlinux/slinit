@@ -843,6 +843,9 @@ verified with `git tag -v`.
   name, which can take seconds. It now claims them first, and a stop does
   not wait for the start to finish.
 
+- **slinit-logind: a `SIGTERM` right behind two `SIGHUP`s was lost,** and
+  the daemon went on until it was killed.
+
 ## [4.20.0] — 2026-12-13
 
 **`slinit-journalctl` shows the whole current boot.** One change on top

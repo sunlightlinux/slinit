@@ -580,3 +580,26 @@ func TestServeAfterAFailedStart(t *testing.T) {
 		t.Errorf("exit status %d, want 1", c)
 	}
 }
+
+// SIGHUPs that come faster than they are served do not cost the SIGTERM
+// behind them.
+func TestStopAfterABurstOfReloads(t *testing.T) {
+	fakeConfRoot(t)
+	server, _ := dbustest.Pair(t)
+	m := &manager{conn: server, inhibitors: newInhibitRegistry()}
+	m.buttons = loadButtonConfig()
+	up := make(chan struct{})
+	m.reloadMu.Lock() // the first reload is held up
+	_, code := serveOn(t, m, func() error { close(up); return nil })
+	<-up
+	for _, sig := range []unix.Signal{unix.SIGHUP, unix.SIGHUP, unix.SIGHUP, unix.SIGHUP, unix.SIGTERM} {
+		if err := unix.Kill(os.Getpid(), sig); err != nil {
+			t.Error(err)
+		}
+		time.Sleep(20 * time.Millisecond) // the kernel and the runtime merge what comes at once
+	}
+	m.reloadMu.Unlock()
+	if c := exitOf(t, code); c != 0 {
+		t.Errorf("exit status %d", c)
+	}
+}
