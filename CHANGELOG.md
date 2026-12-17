@@ -813,6 +813,13 @@ verified with `git tag -v`.
   settings of the service, `run-as =` for one. A line that confines the
   service refuses the unit.
 
+- slinit, `slinit-check` and `slinit-systemd-convert` warn when a `.timer`,
+  `.path` or `.socket` of another name is for a systemd unit (`Unit=`,
+  `Service=`). slinit reads only the one with the service's own name, so
+  the service was never started by it, and nothing said so.
+
+- `slinit-check` shows the warnings of the systemd units it reads.
+
 ## [4.20.0] — 2026-12-13
 
 **`slinit-journalctl` shows the whole current boot.** One change on top

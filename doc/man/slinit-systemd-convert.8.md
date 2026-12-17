@@ -314,7 +314,10 @@ and settings it left out, and a **SocketUser=**/**SocketGroup=** name
 is written as the number it has on the converting host. Its timer
 unit (*foo.timer*) and path unit (*foo.path*) are read beside it too,
 and become **start-on-calendar** and **start-on-path-\***, as
-**slinit**(8) describes. Only **.service** and **.socket** references become
+**slinit**(8) describes. One of another name, whose **Unit=** or
+**Service=** names this service (*nightly.timer* with
+**Unit=foo.service**), is not read: a warning says that the service is
+not started by it (since 4.21.0). Only **.service** and **.socket** references become
 dependencies, a socket as the service it activates
 (**Requires=dm-event.socket** is **depends-on: dm-event**); a unit's
 reference to itself, such as its own socket, is dropped with a note. A

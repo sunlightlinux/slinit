@@ -492,6 +492,15 @@ func newCheckLoader(set *service.ServiceSet, dirs []string, userMode bool) *conf
 	// Every bad line of a description, not only the first: one run
 	// lists what to fix.
 	loader.ReportAllParseErrors()
+	// What a systemd unit loses, as the daemon logs it when it loads the
+	// unit; once each, since a check reads a unit more than once.
+	seen := map[string]bool{}
+	config.OnSystemdUnitWarning = func(svc, _, level, msg string) {
+		if line := fmt.Sprintf("  WARNING [%s]: %s\n", svc, msg); level == "WARN" && !seen[line] {
+			seen[line] = true
+			fmt.Fprint(os.Stderr, line)
+		}
+	}
 	return loader
 }
 

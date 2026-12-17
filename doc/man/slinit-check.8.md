@@ -109,6 +109,10 @@ and the only sign of a typo. **upholds**, **on-success**,
 **propagates-stop-to** and **stop-propagated-from** are checked the same
 way (all but **upholds** since 4.7.0).
 
+The warnings of a systemd unit, what slinit leaves out of it or reads
+otherwise, are shown as the daemon logs them when it loads the unit
+(since 4.21.0).
+
 Settings that cannot take effect as written are warnings too (since
 4.7.0): a **job-timeout-action** without **job-timeout-sec** (or, since
 4.8.0, **job-running-timeout-sec**), which never

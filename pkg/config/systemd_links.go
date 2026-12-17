@@ -1,0 +1,162 @@
+package config
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+)
+
+// A .timer or .path may start, and a .socket may be for, a service of
+// another name (Unit=, Service=). slinit reads a trigger unit with the
+// service of its own name only, so the other service is never started by
+// it. Until it reads such a unit too, the service's load says so.
+
+// triggerLink is a trigger unit of a directory and its Unit= or Service=
+// values, unexpanded: none when it starts its namesake or is masked.
+type triggerLink struct {
+	name string
+	vals []string
+}
+
+// The links of a directory, kept while its modification time stands, so
+// that a boot that loads a hundred units reads its timers once. A unit
+// edited in place is seen when the directory next changes: the links are
+// used for a warning only.
+var triggerLinks struct {
+	sync.Mutex
+	dirs map[string]triggerLinkDir
+}
+
+type triggerLinkDir struct {
+	mtime time.Time
+	links []triggerLink
+}
+
+func triggerLinksIn(dir string) []triggerLink {
+	fi, err := os.Stat(dir)
+	if err != nil {
+		return nil
+	}
+	triggerLinks.Lock()
+	defer triggerLinks.Unlock()
+	if d, ok := triggerLinks.dirs[dir]; ok && d.mtime.Equal(fi.ModTime()) {
+		return d.links
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	var links []triggerLink
+	for _, e := range entries {
+		name := e.Name()
+		section, key := "", "Unit"
+		switch filepath.Ext(name) {
+		case ".timer":
+			section = "Timer"
+		case ".path":
+			section = "Path"
+		case ".socket":
+			section, key = "Socket", "Service"
+		default:
+			continue
+		}
+		path := filepath.Join(dir, name)
+		if strings.Contains(name, "@.") {
+			continue // a template: its instances are no files
+		}
+		if to, err := os.Readlink(path); err == nil && to != "/dev/null" && filepath.Base(to) != name {
+			continue // an alias of a unit listed by its own name
+		}
+		l := triggerLink{name: name}
+		// An unreadable or masked one still hides a lower directory's.
+		if b, err := readUnitFile(path); err == nil {
+			l.vals = unitValues(string(b), section, key)
+		}
+		links = append(links, l)
+	}
+	// A change within the clock tick of the modification time would not
+	// show in it.
+	if time.Since(fi.ModTime()) > 2*time.Second {
+		if triggerLinks.dirs == nil {
+			triggerLinks.dirs = map[string]triggerLinkDir{}
+		}
+		triggerLinks.dirs[dir] = triggerLinkDir{fi.ModTime(), links}
+	}
+	return links
+}
+
+// unitValues are the values key has in section of a unit's text.
+func unitValues(text, section, key string) []string {
+	var out []string
+	sec := ""
+	for _, raw := range joinSystemdLines(text) {
+		line := strings.TrimSpace(raw)
+		if m := sectionRe().FindStringSubmatch(line); m != nil {
+			sec = m[1]
+		} else if m := kvRe().FindStringSubmatch(line); m != nil && sec == section && m[1] == key {
+			out = append(out, strings.TrimSpace(trimQuotes(strings.TrimSpace(m[2]))))
+		}
+	}
+	return out
+}
+
+// notItsNamesake is the warning at the service that has the trigger unit's
+// name.
+func notItsNamesake(name, other string) string {
+	msg := fmt.Sprintf("%s starts %s, not this service: not read", name, other)
+	if base, ok := strings.CutSuffix(other, ".service"); ok {
+		msg += fmt.Sprintf(", and %s is NOT started by it; slinit reads only %s%s for that", other, base, filepath.Ext(name))
+	}
+	return msg
+}
+
+// warnForeignTriggers warns of the timers, paths and sockets of another
+// name that are for this service.
+func warnForeignTriggers(cfg *SystemdConfig, unitDirs []string) []SystemdWarning {
+	var warns []SystemdWarning
+	seen := map[string]bool{}
+	for _, dir := range append(slices.Clone(unitDirs), filepath.Dir(cfg.unitPath)) {
+		for _, l := range triggerLinksIn(dir) {
+			if seen[l.name] {
+				continue
+			}
+			seen[l.name] = true
+			ext := filepath.Ext(l.name)
+			base := strings.TrimSuffix(l.name, ext)
+			if base == cfg.svcName || slices.Contains(cfg.socketUnits, l.name) {
+				continue
+			}
+			key := "Unit"
+			if ext == ".socket" {
+				key = "Service"
+			}
+			// Specifiers are of the trigger unit.
+			tc := &SystemdConfig{scope: cfg.scope, live: cfg.live, svcName: base, unitPath: filepath.Join(dir, l.name)}
+			target := ""
+			for _, v := range l.vals {
+				t, _ := tc.triggersOther(l.name, key, v)
+				if t != "" {
+					target = t
+					if key == "Unit" {
+						break // the first one counts, of Service= the last
+					}
+				}
+			}
+			if target != cfg.svcName+".service" {
+				continue
+			}
+			msg := fmt.Sprintf("%s starts this service (Unit=%s), but slinit reads only %s%s for it: the service is NOT started by %s; "+
+				"install it under the name %s%s", l.name, target, cfg.svcName, ext, l.name, cfg.svcName, ext)
+			if key == "Service" {
+				msg = fmt.Sprintf("%s is for this service (Service=%s), but slinit opens only %s.socket and the sockets Sockets= names: "+
+					"the service is started WITHOUT it; name it in a Sockets= line of the service", l.name, target, cfg.svcName)
+			}
+			warns = append(warns, SystemdWarning{"WARN", msg})
+		}
+	}
+	return warns
+}

@@ -95,7 +95,7 @@ func applySystemdPath(cfg *SystemdConfig, unitDirs []string) []SystemdWarning {
 		case "Unit":
 			other, w := cfg.triggersOther(name, key, val)
 			if other != "" {
-				return []SystemdWarning{{"NOTE", fmt.Sprintf("%s starts %s, not this service: not read", name, other)}}
+				return []SystemdWarning{{"WARN", notItsNamesake(name, other)}}
 			}
 			warns = append(warns, w...)
 		case "MakeDirectory":
