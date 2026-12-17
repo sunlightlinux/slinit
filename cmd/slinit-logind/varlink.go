@@ -513,7 +513,12 @@ func (s *varlinkServer) stop(d time.Duration) bool {
 		s.armLocked(c)
 	}
 	s.mu.Unlock()
-	return within(d, s.wg.Wait)
+	return s.answered(d)
+}
+
+// answered waits, at most d, for the connections of a server that stops.
+func (s *varlinkServer) answered(d time.Duration) bool {
+	return s == nil || within(d, s.wg.Wait)
 }
 
 // opened and closed keep the list of connections being served, whose

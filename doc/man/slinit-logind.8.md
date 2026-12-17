@@ -1419,9 +1419,19 @@ Varlink peer has half a second to take its answer. A session made then is
 in the records, and the next daemon finds it. The Varlink socket is closed
 first. A call sent there and not yet read gets *ECONNRESET*, so its sender
 knows that it was not carried out and can be made again; end of file means
-that it was read. Once the signals are written the bus name is released.
-All of it takes two seconds at most, and no time with no call in progress
-and a bus that reads.
+that it was read. Once the signals are written the bus name is released,
+and calls still in progress get the time that is left. All of it takes two
+seconds at most, and no time with no call in progress and a bus that
+reads.
+
+What is lost is a call that was read and is still not answered 1.75
+seconds after the signal, the last quarter being for closing the
+connection. Sessions are made one at a time, so this takes a hundred
+logins or more at the same moment, or one that hangs. Such a login fails
+and has to be made again; a session that was made for it all the same ends
+with its leader, and the next daemon sees to that. A session made in the
+last part of the stop is not announced with *SessionNew*. On a host where
+so many log in at once, restart the daemon at a quiet time.
 
 ## Who may call what
 

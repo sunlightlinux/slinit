@@ -17,7 +17,8 @@ import (
 //
 // stopAnswers is the part of it for answering the calls in progress, over
 // Varlink and D-Bus together, so that the signals get at least what is
-// left; stopClose is kept for closing the bus connection.
+// left; calls still in progress then get what the signals did not need.
+// stopClose is kept for closing the bus connection.
 var (
 	stopTotal   = 2 * time.Second
 	stopAnswers = time.Second
@@ -37,9 +38,7 @@ func answeredCalls() *dbusservice.CallTracker {
 func (m *manager) stop(vl *varlinkServer, calls *dbusservice.CallTracker) {
 	end := time.Now().Add(stopTotal)
 	answerBy, by := time.Now().Add(stopAnswers), end.Add(-stopClose)
-	if !vl.stop(stopAnswers) {
-		fmt.Fprintln(os.Stderr, "slinit-logind: exiting with Varlink calls not yet answered")
-	}
+	vl.stop(stopAnswers)
 	calls.Wait(time.Until(answerBy))
 	// Starts of lingering users' managers still waiting for a slot are
 	// not made now.
@@ -55,6 +54,11 @@ func (m *manager) stop(vl *varlinkServer, calls *dbusservice.CallTracker) {
 		// refused by the bus instead of lost, and one it had already
 		// passed on was read before its answer to this.
 		within(time.Until(by), func() { _, _ = m.conn.ReleaseName(busName) })
+	}
+	// What is left of the time goes to the calls still not answered. A
+	// session made now has no SessionNew; the next daemon has it.
+	if !vl.answered(time.Until(by)) {
+		fmt.Fprintln(os.Stderr, "slinit-logind: exiting with Varlink calls not yet answered")
 	}
 	if !calls.Wait(time.Until(by)) {
 		fmt.Fprintln(os.Stderr, "slinit-logind: exiting with D-Bus session calls not yet answered")

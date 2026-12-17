@@ -468,3 +468,53 @@ func unixInq(c *net.UnixConn) (n int, err error) {
 	}
 	return n, err
 }
+
+// Calls the first wait gave up on get the rest of the time once the
+// signals are out: the daemon has it, and their logins would fail.
+func TestStopGivesLateCallsTheRest(t *testing.T) {
+	prevT, prevA := stopTotal, stopAnswers
+	stopTotal, stopAnswers = 2*time.Minute, time.Millisecond
+	t.Cleanup(func() { stopTotal, stopAnswers = prevT, prevA })
+	for _, late := range []string{"Varlink", "D-Bus"} {
+		t.Run(late, func(t *testing.T) {
+			m := emitTestManager(t, &sink{})
+			m.conn.Close()
+			s := newStopServer(t, m)
+			s.start()
+			calls := answeredCalls()
+			server, client := dbustest.Pair(t, calls.CloseReceivedFDs()...)
+			if err := server.ExportMethodTable(map[string]any{"CreateSession": func() (string, *dbus.Error) {
+				s.reached <- struct{}{}
+				<-s.release
+				return "c1", nil
+			}}, "/o", "t.T"); err != nil {
+				t.Fatal(err)
+			}
+			v := vlDial(t, s.path)
+			var call *dbus.Call
+			if late == "Varlink" {
+				v.send(waitCall)
+			} else {
+				call = client.Object("t.T", "/o").Go("t.T.CreateSession", 0, nil)
+			}
+			<-s.reached
+			done := make(chan struct{})
+			go func() { m.stop(s.varlinkServer, calls); close(done) }()
+			waitUntil(t, 20*time.Second, "the first wait to end", func() bool { return !m.signals().emit("/o", "t.T.X") })
+			select {
+			case <-done:
+				t.Error("the stop did not wait again")
+			case <-time.After(50 * time.Millisecond): // only a wrong one can be seen here
+			}
+			close(s.release)
+			if call == nil {
+				if _, err := v.recv(); err != nil {
+					t.Errorf("no answer: %v", err)
+				}
+			} else if <-call.Done; call.Err != nil {
+				t.Errorf("no answer: %v", call.Err)
+			}
+			<-done
+		})
+	}
+}

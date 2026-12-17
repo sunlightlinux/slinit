@@ -833,6 +833,10 @@ verified with `git tag -v`.
   desktop and polkitd for each session at each login. With 400 sessions a
   login takes half the time or less.
 
+- **slinit-logind: a stop left at one second with logins in progress,**
+  with three quarters of a second of its time unused. The calls still not
+  answered then get what the last signals leave of the two seconds.
+
 ## [4.20.0] — 2026-12-13
 
 **`slinit-journalctl` shows the whole current boot.** One change on top
