@@ -33,8 +33,11 @@ func readTriggerUnit(cfg *SystemdConfig, unitDirs []string, suffix, section stri
 	if path == "" || systemdUnitMasked(path) {
 		return tu, false, nil
 	}
-	texts, _, warns, err := readUnitAndDropins(path, unitDirs, tu.name)
+	texts, _, warns, err := readUnitAndDropins(cfg.scope, path, unitDirs, tu.name)
 	if err != nil {
+		if unitReadFails(err) {
+			cfg.errs = append(cfg.errs, fmt.Sprintf("%s: %v", tu.name, err))
+		}
 		return tu, false, []SystemdWarning{{"WARN", fmt.Sprintf("%s: %v — not read", tu.name, err)}}
 	}
 	for _, text := range texts {

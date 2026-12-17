@@ -435,7 +435,7 @@ func ConvertSystemdAcceptUnitFor(scope *ManagerScope, path, name string, unitDir
 
 func convertSystemdUnit(scope *ManagerScope, abs, name string, unitDirs []string, accept bool) (*SystemdConfig, []SystemdWarning, error) {
 	base := filepath.Base(abs)
-	texts, read, readWarns, err := readUnitAndDropins(abs, unitDirs, strings.TrimSuffix(base, ".in"))
+	texts, read, readWarns, err := readUnitAndDropins(scope, abs, unitDirs, strings.TrimSuffix(base, ".in"))
 	if err != nil {
 		return nil, nil, fmt.Errorf("read: %w", err)
 	}
@@ -3387,7 +3387,8 @@ func (dl *DirLoader) descriptionExists(name string) bool {
 		}
 	}
 	if base := strings.TrimSuffix(name, ".service"); !strings.Contains(base, "@") {
-		if _, ok := SystemdAcceptTemplate(dl.systemdDirs, base); ok {
+		// One that could not be read is there.
+		if _, ok, err := SystemdAcceptTemplate(dl.scope, dl.systemdDirs, base); ok || err != nil {
 			return true
 		}
 	}

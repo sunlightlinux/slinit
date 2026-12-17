@@ -252,21 +252,25 @@ func mapFDNames(cfg *SystemdConfig, names []string) {
 // SystemdAcceptTemplate returns foo@.service when foo.socket in dirs has
 // Accept=yes and the template exists beside it: what systemd starts per
 // connection on that socket, and what loading the name foo means when
-// there is no foo.service.
-func SystemdAcceptTemplate(dirs []string, name string) (string, bool) {
+// there is no foo.service. An error is one that says nothing about whether
+// there is such a pair (unitReadFails): foo is then not "not found".
+func SystemdAcceptTemplate(scope *ManagerScope, dirs []string, name string) (string, bool, error) {
 	// The first entry of each in priority order, as systemd takes it: a
 	// mask (a symlink to /dev/null, an empty file) in /etc hides the
 	// copy in /usr/lib rather than being stepped over.
 	sock := firstUnitEntry(name+".socket", dirs)
 	tmpl := firstUnitEntry(name+"@.service", dirs)
 	if sock == "" || tmpl == "" || systemdUnitMasked(sock) || systemdUnitMasked(tmpl) {
-		return "", false
+		return "", false, nil
 	}
 	// Accept= as the socket unit and its drop-ins leave it.
 	accept := false
-	texts, _, _, err := readUnitAndDropins(sock, dirs, name+".socket")
+	texts, _, _, err := readUnitAndDropins(scope, sock, dirs, name+".socket")
 	if err != nil {
-		return "", false
+		if unitReadFails(err) {
+			return "", false, fmt.Errorf("%s.socket: %w", name, err)
+		}
+		return "", false, nil
 	}
 	for _, text := range texts {
 		section := ""
@@ -281,7 +285,7 @@ func SystemdAcceptTemplate(dirs []string, name string) (string, bool) {
 			}
 		}
 	}
-	return tmpl, accept
+	return tmpl, accept, nil
 }
 
 // SocketAccept reports whether the converted service has socket-accept:
@@ -423,8 +427,11 @@ func readSystemdSocket(cfg *SystemdConfig, path, name string, unitDirs []string)
 	prevSpec := cfg.specUnit
 	cfg.specUnit = name
 	defer func() { cfg.specUnit = prevSpec }()
-	texts, _, warns, err := readUnitAndDropins(path, unitDirs, name)
+	texts, _, warns, err := readUnitAndDropins(cfg.scope, path, unitDirs, name)
 	if err != nil {
+		if unitReadFails(err) {
+			cfg.errs = append(cfg.errs, fmt.Sprintf("%s: %v", name, err))
+		}
 		return nil, []SystemdWarning{{"WARN", fmt.Sprintf("%s: %v — the service is started without it", name, err)}}
 	}
 	accept, writable := false, false

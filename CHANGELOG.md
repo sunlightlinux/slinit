@@ -620,13 +620,17 @@ verified with `git tag -v`.
 
 - **A service is not loaded from half of its configuration.** A systemd
   drop-in directory that was there but could not be listed (no free
-  descriptor, an I/O error, no permission) was skipped without a word,
-  along with whatever its drop-ins confine the service by. With
+  descriptor, no memory, an I/O error, or no permission for the system's
+  slinit) was skipped without a word, along with whatever its drop-ins
+  confine the service by; the same for the `.socket`, `.timer` and `.path`
+  units of the service, which a reload then took away from it. With
   `/etc/group` unreadable, `supplementary-groups` were dropped, and an
   `/etc/init.d` script that could not be opened for want of a descriptor
-  was "not found", so `waits-for.d` left it out. Such a load now fails with the reason, and
-  a reload keeps the service as it was. A group that does not exist is
-  still only skipped.
+  was "not found", so `waits-for.d` left it out. Such a load now fails with
+  the reason, and a reload keeps the service as it was. A group that does
+  not exist is still only skipped. A user's slinit that has no permission
+  for a drop-in directory goes on without it, as before, and now warns, as
+  does any slinit when a unit directory cannot be searched.
 
 - **An `env-dir` file that cannot be read is logged.** Its variable was
   missing from the service's environment without a word. The other files

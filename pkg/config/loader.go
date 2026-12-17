@@ -2154,7 +2154,11 @@ func (dl *DirLoader) findAndParse(name string) (*ServiceDescription, string, err
 		// No foo.service: foo.socket with Accept=yes and foo@.service
 		// are systemd's per-connection service, slinit's socket-accept.
 		if base := strings.TrimSuffix(name, ".service"); !strings.Contains(base, "@") {
-			if tmpl, ok := SystemdAcceptTemplate(dl.systemdDirs, base); ok && !systemdUnitMasked(tmpl) {
+			tmpl, ok, err := SystemdAcceptTemplate(dl.scope, dl.systemdDirs, base)
+			if err != nil {
+				return nil, "", &ServiceLoadError{ServiceName: name, Message: err.Error()}
+			}
+			if ok && !systemdUnitMasked(tmpl) {
 				// The service name, as in base: "lpd.service" is lpd,
 				// whose socket is lpd.socket.
 				desc, err := systemdAcceptDescription(dl.scope, tmpl, base, dl.systemdDirs)

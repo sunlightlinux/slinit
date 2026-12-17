@@ -56,7 +56,7 @@ func TestSystemdDropinPrecedence(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got, err := systemdDropins([]string{etc, lib}, "foo-bar.service")
+	got, _, err := systemdDropins(nil, []string{etc, lib}, "foo-bar.service")
 	if err != nil {
 		t.Fatal(err)
 	}

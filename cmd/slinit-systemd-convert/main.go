@@ -234,8 +234,8 @@ func acceptPair(in string, dirs []string, inputDirs map[string]string) (tmpl, x 
 			search = append(search, d)
 		}
 	}
-	tmpl, accept := config.SystemdAcceptTemplate(search, x)
-	if !accept {
+	tmpl, accept, err := config.SystemdAcceptTemplate(nil, search, x)
+	if err != nil || !accept { // the unit itself is then converted, and fails
 		return "", "", false, false
 	}
 	if strings.HasSuffix(base, "@.service") {

@@ -10,6 +10,8 @@ import (
 	"sort"
 	"strings"
 	"syscall"
+
+	"github.com/sunlightlinux/slinit/pkg/process"
 )
 
 // systemd drop-ins: foo.service.d/*.conf beside a unit, in any of the
@@ -91,19 +93,39 @@ func systemdDropinNames(unit string) []string {
 
 // systemdDropins returns the drop-in files of unit (a NAME.service file
 // name) found in unitDirs, highest priority first, in the order systemd
-// applies them. A drop-in directory that is there and cannot be listed is
-// an error, as a drop-in that cannot be read is (readUnitFiles).
-func systemdDropins(unitDirs []string, unit string) ([]string, error) {
+// applies them.
+//
+// systemd logs a drop-in directory it cannot list and goes on. Here the
+// load fails when slinit is short of descriptors or memory, or the disk
+// does not answer, since what the directory holds may confine the service
+// and is there the next time; also when a system instance has no
+// permission for the directory itself. A user instance has none for many,
+// and goes on with a warning, as does either when the unit directory cannot
+// be searched. A name too long to exist and a symlink loop hold no drop-ins.
+func systemdDropins(scope *ManagerScope, unitDirs []string, unit string) ([]string, []SystemdWarning, error) {
+	var warns []SystemdWarning
 	names := systemdDropinNames(unit)
 	byFile := map[string]string{} // file name -> path; the first one found wins
 	for _, dir := range unitDirs {
 		for _, n := range names {
-			entries, err := readDropinDir(filepath.Join(dir, n+".d"))
-			if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+			d := filepath.Join(dir, n+".d")
+			entries, err := readDropinDir(d)
+			if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) ||
+				errors.Is(err, syscall.ENAMETOOLONG) || errors.Is(err, syscall.ELOOP) {
 				continue
 			}
+			if errors.Is(err, fs.ErrPermission) {
+				if _, serr := statDropinDir(d); errors.Is(serr, fs.ErrPermission) {
+					warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("no permission to search %s: the drop-ins there are not applied", dir)})
+					break // nor for the other names
+				}
+				if scope.IsUser() || os.Geteuid() != 0 { // or a tool run by a user
+					warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("no permission to list %s: the drop-ins there are not applied", d)})
+					continue
+				}
+			}
 			if err != nil {
-				return nil, fmt.Errorf("drop-in directory: %w", err)
+				return nil, nil, &dropinDirError{err}
 			}
 			for _, e := range entries {
 				f := e.Name()
@@ -125,26 +147,46 @@ func systemdDropins(unitDirs []string, unit string) ([]string, error) {
 	for i, f := range files {
 		out[i] = byFile[f]
 	}
-	return out, nil
+	return out, warns, nil
 }
 
-// readDropinDir is os.ReadDir. A test replaces it.
-var readDropinDir = os.ReadDir
+// dropinDirError is a drop-in directory that fails the load.
+type dropinDirError struct{ err error }
+
+func (e *dropinDirError) Error() string { return "drop-in directory: " + e.err.Error() }
+func (e *dropinDirError) Unwrap() error { return e.err }
+
+// unitReadFails reports whether err, from reading a socket, timer or path
+// unit of a service, fails the service's load. Left out with a warning, the
+// service came back from a reload without its socket. Another error, such as
+// one unreadable file, is still only a warning.
+func unitReadFails(err error) bool {
+	var dir *dropinDirError
+	return errors.As(err, &dir) || process.IsShortage(err) || errors.Is(err, syscall.EIO)
+}
+
+// readDropinDir and statDropinDir are os.ReadDir and os.Stat. A test
+// replaces them.
+var (
+	readDropinDir = os.ReadDir
+	statDropinDir = os.Stat
+)
 
 // SystemdDropins returns the drop-in files that apply to the unit file
 // named unit (NAME.service) in unitDirs, in the order they are applied.
-func SystemdDropins(unitDirs []string, unit string) ([]string, error) {
-	return systemdDropins(unitDirs, unit)
+func SystemdDropins(scope *ManagerScope, unitDirs []string, unit string) ([]string, []SystemdWarning, error) {
+	return systemdDropins(scope, unitDirs, unit)
 }
 
 // readUnitAndDropins reads the unit file at path and the drop-ins that
 // unit (NAME.service, NAME.socket ...) has in unitDirs.
-func readUnitAndDropins(path string, unitDirs []string, unit string) (texts, read []string, warns []SystemdWarning, err error) {
-	dropins, err := systemdDropins(unitDirs, unit)
+func readUnitAndDropins(scope *ManagerScope, path string, unitDirs []string, unit string) (texts, read []string, warns []SystemdWarning, err error) {
+	dropins, dirWarns, err := systemdDropins(scope, unitDirs, unit)
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	return readUnitFiles(path, dropins)
+	texts, read, warns, err = readUnitFiles(path, dropins)
+	return texts, read, append(dirWarns, warns...), err
 }
 
 // readUnitFiles reads the unit file at path and its drop-ins, in order.

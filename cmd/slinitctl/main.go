@@ -5389,7 +5389,7 @@ func cmdCat(conn net.Conn, args []string, w io.Writer) error {
 	if own := filepath.Dir(path); !slices.Contains(dirs, own) {
 		dirs = append([]string{own}, dirs...)
 	}
-	dropins, err := config.SystemdDropins(dirs, filepath.Base(path))
+	dropins, _, err := config.SystemdDropins(scope, dirs, filepath.Base(path))
 	if err != nil {
 		return err
 	}
