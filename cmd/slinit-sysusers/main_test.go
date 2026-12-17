@@ -395,14 +395,6 @@ func TestLockedUser(t *testing.T) {
 	if err != nil || e.kind != "u" || !e.locked {
 		t.Fatalf("parsed %+v, %v", e, err)
 	}
-	args := strings.Join(userAddArgs(e, func(string) bool { return false }), " ")
-	if !strings.Contains(args, "--expiredate 1970-01-02") {
-		t.Errorf("useradd args %q lack the lock", args)
-	}
-	plain, _ := parseLine(`u pcscd -`)
-	if strings.Contains(strings.Join(userAddArgs(plain, func(string) bool { return false }), " "), "expiredate") {
-		t.Error("a plain u line was locked")
-	}
 	// A u! line and an m line for the same user plan one user.
 	p := newPlan()
 	p.add(e, io.Discard)
@@ -455,4 +447,15 @@ func TestIDFromPath(t *testing.T) {
 	if e, _ := parseLine("u x /nonexistent/a:b"); e.gid != "" {
 		t.Errorf("a path with a colon was split: gid %q", e.gid)
 	}
+}
+
+// useradd --system ignores --expiredate, so a u! account was not locked:
+// an SSH key still let it in.
+func TestLockedUserExpires(t *testing.T) {
+	const tail = " --no-create-home --shell /sbin/nologin "
+	rc, cmds, stderr := runConfs(t, map[string]string{"a.conf": "u! svc -\nu plain -\n"})
+	checkCmds(t, rc, cmds, stderr,
+		"useradd --system"+tail+"svc",
+		"usermod --expiredate 1 svc",
+		"useradd --system"+tail+"plain")
 }

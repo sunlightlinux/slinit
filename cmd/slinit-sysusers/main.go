@@ -435,7 +435,16 @@ func applyUser(e entry) error {
 	if _, err := lookPath("useradd"); err != nil {
 		return fmt.Errorf("useradd(8) not in PATH — shadow-utils required")
 	}
-	return runCmd("useradd", userAddArgs(e, groupExists)...)
+	if err := runCmd("useradd", userAddArgs(e, groupExists)...); err != nil {
+		return err
+	}
+	if !e.locked {
+		return nil
+	}
+	// systemd-sysusers locks a u! account with an expiry date of day 1,
+	// which ends logins by any means, not only by password. useradd
+	// takes --expiredate but with --system writes none, so usermod.
+	return runCmd("usermod", "--expiredate", "1", e.name)
 }
 
 // userAddArgs builds useradd's argv for e. groupExists is asked
@@ -465,11 +474,6 @@ func userAddArgs(e entry, groupExists func(string) bool) []string {
 		args = append(args, "--shell", e.shell)
 	} else {
 		args = append(args, "--shell", "/sbin/nologin")
-	}
-	if e.locked {
-		// systemd-sysusers locks a u! account with an expiry date of day
-		// 1, which ends logins by any means, not only by password.
-		args = append(args, "--expiredate", "1970-01-02")
 	}
 	args = append(args, e.name)
 	return args

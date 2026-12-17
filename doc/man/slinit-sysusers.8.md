@@ -65,10 +65,10 @@ Directives:
 
 **u!** *name* ... (since 4.0.7)
 :   As **u**, for a fully locked account: the account also expires at
-    once (**useradd --expiredate 1970-01-02**, as **systemd-sysusers**
-    sets day 1), so logins without a password, by SSH key for one, are
-    refused too. Before 4.0.7 the line was an unknown type and the user
-    was not created as declared.
+    once (**usermod --expiredate 1**, as **systemd-sysusers** sets day
+    1), so logins without a password, by SSH key for one, are refused
+    too. Before 4.0.7 the line was an unknown type and the user was not
+    created as declared.
 
 **g** *name* *gid*
 :   Create a system group. *gid* may be a specific number, **-**, or a
