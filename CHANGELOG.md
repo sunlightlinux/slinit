@@ -649,6 +649,11 @@ verified with `git tag -v`.
   no free descriptor at that moment the directory was taken as empty, and a
   change to a service in it was reported as a new service.
 
+- **A credential store that cannot be read is named in the log.** With
+  `import-credential`, a store that was there but could not be read (no free
+  descriptor, an I/O error) counted as empty, and the service started without
+  its credential with nothing said. Loading the service now warns.
+
 ## [4.20.0] — 2026-12-13
 
 **`slinit-journalctl` shows the whole current boot.** One change on top

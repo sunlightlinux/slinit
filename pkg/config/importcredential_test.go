@@ -5,9 +5,11 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/sunlightlinux/slinit/pkg/process"
+	"github.com/sunlightlinux/slinit/pkg/service"
 )
 
 func writeCred(t *testing.T, dir, name string) string {
@@ -43,7 +45,7 @@ func TestImportCredentialsSearchOrderAndPrecedence(t *testing.T) {
 	writeCred(t, etc, "explicit") // an explicit credential keeps its name
 
 	explicit := []process.CredentialSource{{Name: "explicit", Value: "set-credential value"}}
-	got := importCredentials(explicit, []string{"*"})
+	got := importCredentials(explicit, []string{"*"}, nil)
 
 	byName := map[string]process.CredentialSource{}
 	for _, c := range got {
@@ -78,13 +80,13 @@ func TestImportCredentialsOverrideAndNoGlobs(t *testing.T) {
 
 	// $SYSTEM_CREDSTORE replaces the store list with one directory.
 	t.Setenv("SYSTEM_CREDSTORE", one)
-	got := importCredentials(nil, []string{"*"})
+	got := importCredentials(nil, []string{"*"}, nil)
 	if len(got) != 1 || got[0].Name != "x" {
 		t.Errorf("with SYSTEM_CREDSTORE=%s: %+v, want only x", one, got)
 	}
 	// No globs: the explicit list comes back as it was.
 	explicit := []process.CredentialSource{{Name: "a", Value: "1"}}
-	if got := importCredentials(explicit, nil); len(got) != 1 || got[0].Name != "a" {
+	if got := importCredentials(explicit, nil, nil); len(got) != 1 || got[0].Name != "a" {
 		t.Errorf("no import-credential: %+v", got)
 	}
 }
@@ -106,7 +108,7 @@ func TestImportCredentialsRename(t *testing.T) {
 	writeCred(t, etc, "tty.console.login.x")
 	one := writeCred(t, etc, "my.original.cred")
 
-	got := importCredentials(nil, []string{"tty.console.agetty.*:agetty.", "my.original.cred:my.renamed.cred", "tty.console.login.*"})
+	got := importCredentials(nil, []string{"tty.console.agetty.*:agetty.", "my.original.cred:my.renamed.cred", "tty.console.login.*"}, nil)
 	byName := map[string]string{}
 	for _, c := range got {
 		byName[c.Name] = c.Path
@@ -126,12 +128,12 @@ func TestImportCredentialsRename(t *testing.T) {
 	// Two renamed to one name: the first is kept.
 	writeCred(t, etc, "p.one")
 	writeCred(t, etc, "q.one")
-	got = importCredentials(nil, []string{"p.*:x.", "q.*:x."})
+	got = importCredentials(nil, []string{"p.*:x.", "q.*:x."}, nil)
 	if len(got) != 1 || got[0].Name != "x.one" || filepath.Base(got[0].Path) != "p.one" {
 		t.Errorf("a name taken twice after renaming: %+v", got)
 	}
 	// A renamed name that is no credential name is skipped.
-	got = importCredentials(nil, []string{"p.*:a/"})
+	got = importCredentials(nil, []string{"p.*:a/"}, nil)
 	if len(got) != 0 {
 		t.Errorf("an invalid credential name imported: %+v", got)
 	}
@@ -158,7 +160,7 @@ func TestImportCredentialsBackslash(t *testing.T) {
 		"plai[n]1":      "plain1",
 		"plain":         "",
 	} {
-		got := importCredentials(nil, []string{pat})
+		got := importCredentials(nil, []string{pat}, nil)
 		switch {
 		case want == "" && len(got) != 0:
 			t.Errorf("%s imported %+v", pat, got)
@@ -211,5 +213,67 @@ func TestImportCredentialParse(t *testing.T) {
 		if tc.bad != (len(ignored) > 0) {
 			t.Errorf("%q: warned %v, want %v", tc.src, ignored, tc.bad)
 		}
+	}
+}
+
+// A store that cannot be read is named when the service is loaded; the
+// service went without its credential and nothing said so. One that is not
+// there, or that a user's own slinit may not read, is as before.
+func TestImportCredentialUnreadableStore(t *testing.T) {
+	root := t.TempDir()
+	bad, good := filepath.Join(root, "bad"), filepath.Join(root, "good")
+	writeCred(t, bad, "api.key")
+	writeCred(t, good, "db.key")
+	saved := process.CredentialStores
+	process.CredentialStores = []string{bad, filepath.Join(root, "absent"), good}
+	errOpen := error(syscall.EMFILE)
+	readCredDir = func(dir string) ([]os.DirEntry, error) {
+		if dir == bad {
+			return nil, &os.PathError{Op: "open", Path: dir, Err: errOpen}
+		}
+		return os.ReadDir(dir)
+	}
+	var got []string
+	oldWarn := OnServiceWarning
+	OnServiceWarning = func(svc, msg string) { got = append(got, svc+": "+msg) }
+	t.Cleanup(func() {
+		process.CredentialStores, readCredDir, OnServiceWarning = saved, os.ReadDir, oldWarn
+	})
+	t.Setenv("SYSTEM_CREDSTORE", "")
+	t.Setenv("CREDENTIALS_DIRECTORY", "")
+
+	load := func(name string) {
+		t.Helper()
+		got = nil
+		dir := t.TempDir()
+		writeServiceFile(t, dir, name, "type = process\ncommand = /bin/true\n"+
+			"import-credential = api.*\nimport-credential += db.*\nimport-credential += [a-z]zz\n")
+		ss := service.NewServiceSet(&testReloadLogger{})
+		loader := NewDirLoader(ss, []string{dir})
+		ss.SetLoader(loader)
+		if _, err := loader.LoadService(name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	load("svc")
+	if len(got) != 1 || !strings.HasPrefix(got[0], "svc: import-credential: ") || !strings.Contains(got[0], bad) {
+		t.Errorf("warnings %q, want one, naming %s", got, bad)
+	}
+	errOpen = syscall.EACCES
+	load("user")
+	if want := os.Geteuid() == 0; (len(got) == 1) != want {
+		t.Errorf("no permission: warnings %q, want one: %v", got, want)
+	}
+	// Either kind of pattern notices.
+	errOpen, got = syscall.EIO, nil
+	for _, pat := range []string{"api.*", "[a-z]zz"} {
+		importCredentials(nil, []string{pat}, func(string, error) { got = append(got, pat) })
+	}
+	if len(got) != 2 {
+		t.Errorf("unreadable for %q only", got)
+	}
+	creds := importCredentials(nil, []string{"db.*"}, func(string, error) {})
+	if len(creds) != 1 || creds[0].Name != "db.key" {
+		t.Errorf("the store that can be read gave %+v", creds)
 	}
 }

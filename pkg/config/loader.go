@@ -2815,7 +2815,11 @@ func applyToService(svc service.Service, desc *ServiceDescription, scope *Manage
 	rec.SetPSIIOWatch(desc.IOPressureWatch, desc.IOPressureThreshold)
 	rec.SetPressureExport(desc.MemoryPressureExport, desc.CPUPressureExport, desc.IOPressureExport)
 	rec.SetManagedOOM(desc.ManagedOOM)
-	rec.SetCredentials(importCredentials(desc.Credentials, desc.ImportCredentials))
+	rec.SetCredentials(importCredentials(desc.Credentials, desc.ImportCredentials, func(store string, err error) {
+		if OnServiceWarning != nil {
+			OnServiceWarning(desc.Name, fmt.Sprintf("import-credential: nothing is imported from %s, which cannot be read: %v", store, err))
+		}
+	}))
 	rec.SetDynamicUser(desc.DynamicUser)
 	rec.SetFDStoreMax(desc.FileDescriptorStoreMax)
 	rec.SetFDStorePreserve(desc.FileDescriptorStorePreserve)
@@ -3662,7 +3666,11 @@ func dbusReadyCheckCommand(name, scope string) []string {
 // part of the name the glob matched up to a trailing * replaced, as
 // systemd's rename does (exec-credential.c, load_credential_glob); a
 // renamed name that is not a credential name is skipped.
-func importCredentials(explicit []process.CredentialSource, globs []string) []process.CredentialSource {
+//
+// A store that is there and cannot be read is given to unread, once: the
+// service may start without a credential it needs. Not to a user's slinit
+// that has no permission: the system's stores are root's alone.
+func importCredentials(explicit []process.CredentialSource, globs []string, unread func(store string, err error)) []process.CredentialSource {
 	if len(globs) == 0 {
 		return explicit
 	}
@@ -3676,12 +3684,20 @@ func importCredentials(explicit []process.CredentialSource, globs []string) []pr
 		dirs = append(dirs, d)
 	}
 	dirs = append(dirs, process.CredentialStoreDirs()...)
+	told := map[string]bool{}
 	for _, pat := range globs {
 		pat, rename, renamed := strings.Cut(pat, ":")
 		for _, dir := range dirs {
 			matches, err := credentialMatches(dir, pat)
-			if err != nil {
+			if errors.Is(err, filepath.ErrBadPattern) {
 				break // the pattern is bad in every directory
+			}
+			if err != nil {
+				if !told[dir] && (os.Geteuid() == 0 || !errors.Is(err, fs.ErrPermission)) {
+					unread(dir, err)
+				}
+				told[dir] = true
+				continue
 			}
 			for _, m := range matches {
 				name := filepath.Base(m)
@@ -3708,24 +3724,40 @@ func importCredentials(explicit []process.CredentialSource, globs []string) []pr
 	return creds
 }
 
+// readCredDir is os.ReadDir. A test replaces it.
+var readCredDir = os.ReadDir
+
 // credentialMatches lists the files of dir that pat names. A pattern as
 // systemd's ImportCredential= takes it, a name or one with a single * at
 // its end, is matched character by character: a backslash is part of the
 // name there (GLOB_NOESCAPE), and a path.Match escape here, so
-// a\b.* imported nothing. Any other pattern is a glob as before.
+// a\b.* imported nothing. Any other pattern is a glob as before. A dir
+// that is not there has no files; one that cannot be read is an error.
 func credentialMatches(dir, pat string) ([]string, error) {
+	absent := func(err error) bool { return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) }
 	if !exCredGlobValid(pat) {
-		return filepath.Glob(filepath.Join(dir, pat))
+		matches, err := filepath.Glob(filepath.Join(dir, pat))
+		if err == nil && len(matches) == 0 { // Glob does not say
+			if _, derr := readCredDir(dir); derr != nil && !absent(derr) {
+				return nil, derr
+			}
+		}
+		return matches, err
 	}
 	prefix, wild := strings.CutSuffix(pat, "*")
 	if !wild {
 		p := filepath.Join(dir, pat)
-		if _, err := os.Lstat(p); err != nil {
+		if _, err := os.Lstat(p); absent(err) {
 			return nil, nil
+		} else if err != nil {
+			return nil, err
 		}
 		return []string{p}, nil
 	}
-	entries, _ := os.ReadDir(dir)
+	entries, err := readCredDir(dir)
+	if err != nil && !absent(err) {
+		return nil, err
+	}
 	var out []string
 	for _, e := range entries {
 		if strings.HasPrefix(e.Name(), prefix) {
