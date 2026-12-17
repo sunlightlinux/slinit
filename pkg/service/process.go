@@ -1761,7 +1761,7 @@ func (s *ProcessService) killCgroupTree(sig syscall.Signal) {
 	if cgPath == "" {
 		return
 	}
-	if err := process.KillCgroup(cgPath, sig); err != nil {
+	if err := s.Record().signalCgroup(cgPath, sig); err != nil {
 		s.services.logger.Error("Service '%s': cgroup kill (%v): %v",
 			s.serviceName, sig, err)
 	}
@@ -3816,7 +3816,8 @@ func (s *ProcessService) dispatchExitLocked(exit process.ChildExit) {
 	// stopped-transition until the cgroup drains. StateStarting keeps
 	// the immediate-failure path — a start-time failure is not
 	// "waiting for a healthy workload to finish".
-	if s.exitType == ExitTypeCgroup && state != StateStarting {
+	if s.exitType == ExitTypeCgroup && state != StateStarting &&
+		s.cgroupMissed.Load() == 0 { // else nothing told them to go: cgroupTreeHold
 		if cgPath := s.OwnCgroupPath(); cgPath != "" {
 			if populated, _ := cgroupProcesses(cgPath); populated {
 				s.services.logger.Info(

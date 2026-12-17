@@ -118,7 +118,7 @@ func (s *ScriptedService) killCgroupTree(sig syscall.Signal) {
 	if cgPath == "" {
 		return
 	}
-	if err := process.KillCgroup(cgPath, sig); err != nil {
+	if err := s.Record().signalCgroup(cgPath, sig); err != nil {
 		s.services.logger.Error("Service '%s': cgroup kill (%v): %v",
 			s.serviceName, sig, err)
 	}

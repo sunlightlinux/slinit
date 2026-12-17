@@ -1,6 +1,7 @@
 package service
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"sync"
@@ -368,6 +369,14 @@ type ServiceRecord struct {
 	// (0=no, 1=yes, 2=restart).
 	serviceDirs        []process.ServiceDir
 	runtimeDirPreserve int
+	// cgroupTreeDone: cgroupTreeHold has removed the cgroup already, so
+	// the Stopped under way does not. Under queueMu.
+	cgroupTreeDone bool
+	// cgroupHeld: cgroupTreeHold's goroutine is at work. Under queueMu.
+	cgroupHeld bool
+	// cgroupMissed is the first signal of this stop that did not reach all
+	// of the service's cgroup (process.ErrCgroupsNotSignalled), or 0.
+	cgroupMissed atomic.Int32
 
 	// Real-time scheduling (telco / 5G data plane). Zero values keep
 	// the kernel default; only when schedPolicySet is true does the
@@ -2649,6 +2658,10 @@ func (sr *ServiceRecord) removeOwnCgroup() {
 	if path == "" {
 		return
 	}
+	if sr.cgroupTreeDone {
+		sr.cgroupTreeDone = false
+		return
+	}
 	remove := removeCgroupFunc
 	if sr.delegate {
 		// The payload owned this subtree and may have left children in
@@ -2659,6 +2672,110 @@ func (sr *ServiceRecord) removeOwnCgroup() {
 		remove = removeCgroupTreeFunc
 	}
 	if err := remove(path); err != nil {
+		sr.services.logger.Info("Service '%s': cgroup %s not reclaimed: %v",
+			sr.serviceName, path, err)
+	}
+}
+
+// removeWholeCgroupTree is process.RemoveWholeCgroupTree, with the time a
+// stop waits for it; a variable for tests.
+var removeWholeCgroupTree = func(path string) error {
+	return process.RemoveWholeCgroupTree(path, 10*time.Second)
+}
+
+// cgroupDrainWait is how long a stop waits for the processes it killed in
+// cgroupTreeHold to be gone.
+const cgroupDrainWait = time.Second
+
+// signalCgroup is process.KillCgroup, and notes a signal that did not
+// reach every cgroup. Also called without queueMu.
+func (sr *ServiceRecord) signalCgroup(path string, sig syscall.Signal) error {
+	err := process.KillCgroup(path, sig)
+	if sig == syscall.SIGKILL && err == nil {
+		sr.cgroupMissed.Store(0)
+	} else if errors.Is(err, process.ErrCgroupsNotSignalled) {
+		sr.cgroupMissed.CompareAndSwap(0, int32(sig))
+	}
+	return err
+}
+
+// endCutSignal deals with the processes a signal to the cgroup did not
+// reach, now that the main process is gone: they get the final-kill-signal,
+// and SIGKILL goes to all at once through cgroup.kill. Where
+// survive-final-kill-signal rules that out they get the stop signal they
+// missed. A kill-mode that spares the cgroup (process, none, and mixed
+// before the final signal) never gets here, as nothing was sent to it.
+// Called without queueMu.
+func (sr *ServiceRecord) endCutSignal(path string, sig syscall.Signal, survive bool) {
+	if err := process.KillWholeCgroup(path, sig); err != nil {
+		sr.services.logger.Error("Service '%s': cgroup kill (%v): %v", sr.serviceName, sig, err)
+	}
+	if survive {
+		return
+	}
+	for end := time.Now().Add(cgroupDrainWait); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		if populated, _ := cgroupProcesses(path); !populated {
+			return
+		}
+	}
+}
+
+// cgroupTreeHold reports whether the stop waits for work on the service's
+// cgroup that is too long for the queue lock: a signal to the processes the
+// stop signal did not reach (endCutSignal), and the removal of a delegated
+// cgroup in which the payload left more cgroups than are removed at once.
+// As for a cron run (cronHold), the service stays in STOPPING meanwhile, so
+// that no new run finds its cgroups removed under it, and Stopped runs
+// again at the end.
+func (sr *ServiceRecord) cgroupTreeHold() bool {
+	if sr.cgroupHeld {
+		return true
+	}
+	path := sr.OwnCgroupPath()
+	if path == "" || sr.cgroupTreeDone || sr.state.Load() != StateStopping {
+		return false
+	}
+	missed, remove := syscall.Signal(sr.cgroupMissed.Swap(0)), sr.delegate
+	if missed == 0 {
+		if !remove {
+			return false
+		}
+		if err := removeCgroupTreeFunc(path); !errors.Is(err, process.ErrCgroupsLeft) {
+			sr.cgroupTreeRemoved(path, err)
+			return false
+		}
+	}
+	survive, sig := sr.SurviveFinalKillSignal(), sr.FinalKillSignal()
+	if survive {
+		sig = missed
+	}
+	sr.cgroupHeld = true
+	go func() {
+		if missed != 0 {
+			sr.endCutSignal(path, sig, survive)
+		}
+		var err error
+		if remove {
+			err = removeWholeCgroupTree(path)
+		}
+		sr.services.queueMu.Lock()
+		defer sr.services.queueMu.Unlock()
+		sr.cgroupHeld = false
+		if sr.state.Load() == StateStopping {
+			if remove {
+				sr.cgroupTreeRemoved(path, err)
+			}
+			sr.Stopped()
+		}
+		sr.services.processQueuesLocked()
+	}()
+	return true
+}
+
+// cgroupTreeRemoved notes that removeOwnCgroup has nothing left to do.
+func (sr *ServiceRecord) cgroupTreeRemoved(path string, err error) {
+	sr.cgroupTreeDone = true
+	if err != nil {
 		sr.services.logger.Info("Service '%s': cgroup %s not reclaimed: %v",
 			sr.serviceName, path, err)
 	}
@@ -3950,6 +4067,9 @@ func (sr *ServiceRecord) Stopped() {
 			}()
 			return
 		}
+	}
+	if sr.cgroupTreeHold() {
+		return
 	}
 	sr.stoppedTime = time.Now()
 

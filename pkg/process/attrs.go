@@ -3,12 +3,13 @@ package process
 import (
 	"errors"
 	"fmt"
-	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/unix"
@@ -389,36 +390,73 @@ func validateControllerName(name string) error {
 // so a cgroup that still holds processes fails and is left alone, and the
 // walk is bottom-up so a parent is only attempted after its children.
 // Call it after the subtree has been killed.
+//
+// The scheduling lock is held, and the payload decides how many there
+// are: after maxRemoveCgroups it gives up with ErrCgroupsLeft, and
+// RemoveWholeCgroupTree, without the lock, does the rest.
 func RemoveCgroupTree(path string) error {
+	n := 0
+	return removeCgroupTree(path, func() bool { n++; return n > maxRemoveCgroups })
+}
+
+// RemoveWholeCgroupTree is RemoveCgroupTree without a limit on the number
+// of cgroups; it gives up with ErrCgroupsLeft after the time given. It may
+// take that long: never call it with the scheduling lock held.
+func RemoveWholeCgroupTree(path string, limit time.Duration) error {
+	end := time.Now().Add(limit)
+	return removeCgroupTree(path, func() bool { return time.Now().After(end) })
+}
+
+// ErrCgroupsLeft: the tree was too large to remove at once.
+var ErrCgroupsLeft = errors.New("too many cgroups below it to remove at once")
+
+// maxRemoveCgroups bounds the cgroups RemoveCgroupTree tries to remove:
+// some 20 us each, so 20 ms.
+const maxRemoveCgroups = 1024
+
+// rmdirCgroup is a variable so that a test can count.
+var rmdirCgroup = syscall.Rmdir
+
+func removeCgroupTree(path string, stop func() bool) error {
 	if err := validateCgroupPath(path); err != nil {
 		return err
 	}
 	if filepath.Clean(path) == cgroupRoot {
 		return fmt.Errorf("refusing to remove the cgroup root %s", cgroupRoot)
 	}
+	return removeCgroupAndBelow(path, stop)
+}
 
-	var dirs []string
-	err := filepath.WalkDir(path, func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			// A cgroup that vanished under us is one less to remove.
-			return nil
-		}
-		if d.IsDir() {
-			dirs = append(dirs, p)
-		}
-		return nil
-	})
-	if err != nil {
-		return err
+func removeCgroupAndBelow(dir string, stop func() bool) error {
+	if stop() {
+		return ErrCgroupsLeft
 	}
-
-	// Deepest first, so each rmdir sees an empty directory.
-	for i := len(dirs) - 1; i >= 0; i-- {
-		if rmErr := syscall.Rmdir(dirs[i]); rmErr != nil && dirs[i] == path {
-			return rmErr
+	err := rmdirCgroup(dir)
+	for max := cgroupPiece; err == syscall.EBUSY || err == syscall.ENOTEMPTY; {
+		names, more, lerr := childCgroups(dir, max)
+		if lerr != nil || len(names) == 0 {
+			break // it holds processes
+		}
+		gone := false
+		for _, n := range names {
+			switch removeCgroupAndBelow(filepath.Join(dir, n), stop) {
+			case nil:
+				gone = true
+			case ErrCgroupsLeft:
+				return ErrCgroupsLeft
+			}
+		}
+		if err = rmdirCgroup(dir); !more {
+			break
+		}
+		if !gone {
+			max *= 2 // look past the ones that stay
 		}
 	}
-	return nil
+	if err == syscall.ENOENT {
+		return nil // one less to remove
+	}
+	return err
 }
 
 // enableSubtreeControllers enables the required controllers on the parent
@@ -461,7 +499,29 @@ func enableSubtreeControllers(cgroupPath string, settings []CgroupSetting) {
 // (worker pools, container runtimes, etc.). A non-recursive kill would
 // only reach processes in the leaf cgroup, leaving orphans behind that
 // the service manager has no other handle on.
+//
+// The walk stops after maxSignalCgroups and returns ErrCgroupsNotSignalled:
+// the service's payload decides how many there are, and the scheduling
+// lock is held. The caller sees to the others before the service is
+// STOPPED. A SIGKILL on a kernel without cgroup.kill has no limit.
 func KillCgroup(cgroupPath string, sig syscall.Signal) error {
+	limit := maxSignalCgroups
+	if sig == syscall.SIGKILL {
+		limit = math.MaxInt
+	}
+	return killCgroup(cgroupPath, sig, limit)
+}
+
+// KillWholeCgroup is KillCgroup without a limit: never call it with the
+// scheduling lock held.
+func KillWholeCgroup(cgroupPath string, sig syscall.Signal) error {
+	return killCgroup(cgroupPath, sig, math.MaxInt)
+}
+
+// ErrCgroupsNotSignalled: KillCgroup did not reach every cgroup.
+var ErrCgroupsNotSignalled = fmt.Errorf("more than %d cgroups below it, the others were not signalled", maxSignalCgroups)
+
+func killCgroup(cgroupPath string, sig syscall.Signal, left int) error {
 	if cgroupPath == "" {
 		return nil
 	}
@@ -490,25 +550,30 @@ func KillCgroup(cgroupPath string, sig syscall.Signal) error {
 	// Fallback: walk the subtree and signal every PID we find. Errors
 	// from individual cgroups are aggregated but never abort the walk —
 	// a locked sub-cgroup must not prevent cleanup of its siblings.
-	return killCgroupRecursive(cgroupPath, sig)
+	err := killCgroupRecursive(cgroupPath, sig, &left)
+	if left < 0 {
+		err = errors.Join(err, ErrCgroupsNotSignalled)
+	}
+	return err
 }
+
+// maxSignalCgroups bounds the cgroups KillCgroup looks for processes in:
+// some 15 us each, so 60 ms.
+const maxSignalCgroups = 4096
 
 // killCgroupRecursive walks the cgroup v2 subtree rooted at root and sends
 // sig to every PID listed in each cgroup.procs file encountered. It is a
 // depth-first walk: deepest cgroups are signaled first so parents do not
 // re-spawn children into an already-signaled subtree.
-func killCgroupRecursive(root string, sig syscall.Signal) error {
+//
+// left is how many cgroups below root it may still look at; -1 once there
+// were more.
+func killCgroupRecursive(root string, sig syscall.Signal, left *int) error {
 	var lastErr error
 
 	// Read direct children first so we can recurse before signaling the
-	// current level. A cgroup is a directory; its children (sub-cgroups)
-	// are the subdirectories, while cgroup.procs / cgroup.kill etc. are
-	// plain files in the same directory.
-	var entries []os.DirEntry
-	err := WithDescriptorReserve(func() (err error) {
-		entries, err = os.ReadDir(root)
-		return err
-	})
+	// current level.
+	names, more, err := childCgroups(root, max(*left, 0))
 	if err != nil {
 		// The cgroup itself may have been removed between our kill calls
 		// (this is a benign race — the subtree is already empty).
@@ -517,12 +582,11 @@ func killCgroupRecursive(root string, sig syscall.Signal) error {
 		}
 		return fmt.Errorf("read cgroup %s: %w", root, err)
 	}
-	for _, e := range entries {
-		if !e.IsDir() {
-			continue
-		}
-		child := root + "/" + e.Name()
-		if err := killCgroupRecursive(child, sig); err != nil {
+	if *left -= len(names); more {
+		*left = -1
+	}
+	for _, n := range names {
+		if err := killCgroupRecursive(root+"/"+n, sig, left); err != nil {
 			lastErr = err
 		}
 	}
