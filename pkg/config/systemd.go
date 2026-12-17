@@ -25,6 +25,7 @@ package config
 import (
 	"bufio"
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -265,12 +266,52 @@ var specifierKeys = map[string]bool{
 // WARN, and so is a user one this instance does not know (%t without
 // $XDG_RUNTIME_DIR). As in systemd's specifier_printf, a % before
 // anything but a letter, a digit or % is literal.
+//
+// A value with a control character in it, a line break in os-release or a
+// %I of "a\x0ab", is not used: the settings are lines of text, and the
+// rest of the value would be a setting of its own. The specifier stays as
+// written, with a WARN, and a line that confines the service then refuses
+// the unit.
 func expandSpecifiers(cfg *SystemdConfig, key, val string) (string, []SystemdWarning) {
+	out, warns, control := expandSpecifierText(cfg, key, val)
+	if len(control) == 0 {
+		return out, warns
+	}
+	why := fmt.Sprintf("the value of %s has a control character (a line break, for one)", strings.Join(control, " "))
+	if specifierConfines[key] {
+		secRefuse(cfg, key, val, errors.New(why))
+	}
+	return out, append(warns, SystemdWarning{"WARN", fmt.Sprintf("%s=%s: %s; it is not used, and the specifier is left as written", key, val, why)})
+}
+
+// specifierConfines are the directives that confine the service and take
+// specifiers, but for those that refuse an unexpanded one themselves.
+var specifierConfines = map[string]bool{
+	"User": true, "Group": true, "RootDirectory": true,
+	"ReadOnlyPaths": true, "InaccessiblePaths": true, "NoExecPaths": true,
+	"ReadOnlyDirectories": true, "InaccessibleDirectories": true,
+	"BindPaths": true, "BindReadOnlyPaths": true, "TemporaryFileSystem": true,
+	"NetworkNamespacePath": true, "IPCNamespacePath": true,
+}
+
+func hasControl(s string) bool {
+	return strings.ContainsFunc(s, func(r rune) bool { return r < ' ' || r == 0x7f })
+}
+
+func expandSpecifierText(cfg *SystemdConfig, key, val string) (_ string, _ []SystemdWarning, control []string) {
 	if strings.IndexByte(val, '%') < 0 {
-		return val, nil
+		return val, nil, nil
 	}
 	var b strings.Builder
 	var unknown []string
+	// write adds the value v of specifier c.
+	write := func(c byte, v string) {
+		if hasControl(v) {
+			control = append(control, "%"+string(c))
+			v = "%" + string(c)
+		}
+		b.WriteString(v)
+	}
 	for i := 0; i < len(val); i++ {
 		if val[i] != '%' || i+1 == len(val) {
 			b.WriteByte(val[i])
@@ -280,7 +321,7 @@ func expandSpecifiers(cfg *SystemdConfig, key, val string) (string, []SystemdWar
 		c := val[i]
 		if v, ok := userSpecifier(cfg.scope, c); ok {
 			if v != "" {
-				b.WriteString(v)
+				write(c, v)
 				continue
 			}
 			b.WriteByte('%')
@@ -293,12 +334,12 @@ func expandSpecifiers(cfg *SystemdConfig, key, val string) (string, []SystemdWar
 			b.WriteByte('%')
 		case 'n':
 			if cfg.specUnit != "" {
-				b.WriteString(cfg.specUnit)
+				write(c, cfg.specUnit)
 			} else {
-				b.WriteString(cfg.svcName + ".service")
+				write(c, cfg.svcName+".service")
 			}
 		case 'N', 'p':
-			b.WriteString(cfg.svcName)
+			write(c, cfg.svcName)
 		case 'i':
 			// The instance, empty outside a template.
 		case 't':
@@ -327,7 +368,7 @@ func expandSpecifiers(cfg *SystemdConfig, key, val string) (string, []SystemdWar
 				v, ok = hostSpecifier(cfg, c)
 			}
 			if ok {
-				b.WriteString(v)
+				write(c, v)
 				continue
 			}
 			b.WriteByte('%')
@@ -338,11 +379,11 @@ func expandSpecifiers(cfg *SystemdConfig, key, val string) (string, []SystemdWar
 		}
 	}
 	if len(unknown) == 0 {
-		return b.String(), nil
+		return b.String(), nil, control
 	}
 	return b.String(), []SystemdWarning{{"WARN", fmt.Sprintf(
 		"%s=%s: specifier %s not expanded — slinit has no equivalent; it is passed on literally, so replace it by hand",
-		key, val, strings.Join(unknown, " "))}}
+		key, val, strings.Join(unknown, " "))}}, control
 }
 
 // userSpecifier is the value of specifier c in a user instance's scope,
@@ -492,7 +533,25 @@ func convertSystemdUnit(cfg *SystemdConfig, abs, name string, unitDirs []string)
 		fmt.Sprintf("Converted from systemd unit: %s", abs),
 		"Review the notes above before enabling.",
 	}, cfg.comments...)
+	// Whatever a value came from (a name, a path, the environment), the
+	// text has one setting a line.
+	var g lineGuard
+	EmitSlinitFile(&g, cfg)
+	if g.bad != "" {
+		return nil, nil, fmt.Errorf("a line break in the value of %q: the rest of it would be a setting of its own", g.bad)
+	}
 	return cfg, warns, nil
+}
+
+// lineGuard notes the first line with a line break inside it:
+// EmitSlinitFile writes each line with one call.
+type lineGuard struct{ bad string }
+
+func (g *lineGuard) Write(p []byte) (int, error) {
+	if i := bytes.IndexByte(p, '\n'); i >= 0 && i < len(p)-1 && g.bad == "" {
+		g.bad = strings.TrimRight(string(p[:bytes.IndexAny(append(p[:i:i], '='), "=:")]), " +")
+	}
+	return len(p), nil
 }
 
 // --- Parser ---
@@ -3108,7 +3167,12 @@ func emitSlinitFile(w io.Writer, c *SystemdConfig, loaded bool) {
 		defer fmt.Fprintf(w, "slice = %s\n", c.delegateSlice)
 	}
 	for _, cm := range c.comments {
-		fmt.Fprintf(w, "# %s\n", cm)
+		fmt.Fprintf(w, "# %s\n", strings.Map(func(r rune) rune {
+			if r < ' ' || r == 0x7f {
+				return '?'
+			}
+			return r
+		}, cm))
 	}
 	fmt.Fprintln(w)
 	if c.description != "" {

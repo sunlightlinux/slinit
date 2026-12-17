@@ -101,3 +101,77 @@ RestartSec=
 		t.Errorf("no warning: %v", warns)
 	}
 }
+
+// A value with a line break, from os-release here, would be settings of
+// its own in the text slinit reads: it is not used, and a line that
+// confines the service refuses the unit.
+func TestSystemdSpecifierLineBreak(t *testing.T) {
+	d := t.TempDir()
+	rel := filepath.Join(d, "rel")
+	if err := os.WriteFile(rel, []byte("BUILD_ID=\"1\nrun-as = nobody\npre-start-command = /bin/evil\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	old := osReleasePaths[0]
+	osReleasePaths[0] = rel
+	t.Cleanup(func() { osReleasePaths[0] = old })
+	load := func(line string) (*ServiceDescription, string, error) {
+		var warns strings.Builder
+		prev := OnSystemdUnitWarning
+		OnSystemdUnitWarning = func(_, _, level, msg string) { warns.WriteString(level + " " + msg + "\n") }
+		defer func() { OnSystemdUnitWarning = prev }()
+		u := writeUnit(t, d, "sp.service", "[Service]\nExecStart=/bin/true\n"+line)
+		desc, err := systemdUnitDescription(nil, u, "sp", []string{d})
+		return desc, warns.String(), err
+	}
+	for _, line := range []string{"[Unit]\nDescription=x %B\n", "WorkingDirectory=/x/%B\n", "EnvironmentFile=-/x/%B\n",
+		"StandardOutput=file:/x/%B\n", "RuntimeDirectory=x%B\n", "Environment=A=%B\n", "ExecStartPre=/bin/true %B\n",
+		"SyslogIdentifier=%B\n", "LogExtraFields=A=%B\n"} {
+		desc, warns, err := load(line)
+		if err != nil {
+			t.Errorf("%q: %v", line, err)
+			continue
+		}
+		if desc.RunAs != "" || strings.Contains(strings.Join(desc.PreStartCommand, " "), "evil") {
+			t.Errorf("%q: run-as %q, pre-start-command %q from the value of %%B", line, desc.RunAs, desc.PreStartCommand)
+		}
+		if !strings.Contains(warns, "WARN") || !strings.Contains(warns, "the value of %B has a control character") {
+			t.Errorf("%q: warnings %q", line, warns)
+		}
+	}
+	for _, line := range []string{"User=%B\n", "Group=%B\n", "RootDirectory=/x/%B\n", "ReadOnlyPaths=/x/%B\n", "InaccessiblePaths=/x/%B\n",
+		"InaccessibleDirectories=/x/%B\n", "NoExecPaths=/x/%B\n", "BindReadOnlyPaths=/x/%B\n", "TemporaryFileSystem=/x/%B\n",
+		"NetworkNamespacePath=/x/%B\n", "AppArmorProfile=%B\n", "[Unit]\nAssertPathExists=/x/%B\n"} {
+		if _, _, err := load(line); err == nil || strings.Contains(err.Error(), "cannot load") {
+			t.Errorf("%q: %v, want the unit refused for its value", line, err)
+		}
+	}
+}
+
+// The same from a name: %P and %I turn \x0a into a line break, and a file
+// name can hold one.
+func TestSystemdNameLineBreak(t *testing.T) {
+	d := t.TempDir()
+	emit := func(name, unit string) (string, error) {
+		cfg, _, err := ConvertSystemdUnit(writeUnit(t, d, name, unit))
+		if err != nil {
+			return "", err
+		}
+		var b strings.Builder
+		EmitSlinitFile(&b, cfg)
+		return b.String(), nil
+	}
+	out, err := emit(`a\x0arun\x2das\x20\x3d\x20nobody.service`, "[Unit]\nDescription=%P\n[Service]\nExecStart=/bin/true\n")
+	if err != nil || strings.Contains(out, "\nrun-as") {
+		t.Errorf("%v, converted:\n%s", err, out)
+	}
+	// In the comment with the path, and in socket-fdname, which is the
+	// name of the socket unit.
+	out, err = emit("b\nrun-as = nobody.service", "[Service]\nExecStart=/bin/true\n")
+	if err != nil || strings.Contains(out, "\nrun-as") {
+		t.Errorf("%v, converted:\n%s", err, out)
+	}
+	writeUnit(t, d, "c\nrun-as = nobody.socket", "[Socket]\nListenStream=/run/c\n")
+	if out, err = emit("c\nrun-as = nobody.service", "[Service]\nExecStart=/bin/true\n"); err == nil {
+		t.Errorf("a name with a line break in socket-fdname was converted:\n%s", out)
+	}
+}

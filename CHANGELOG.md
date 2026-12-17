@@ -807,6 +807,12 @@ verified with `git tag -v`.
   of the hour that repeats when the clocks go back (`01:59:59` in New York)
   runs once, not in both passes.
 
+- A specifier in a systemd unit whose value has a line break or another
+  control character (`%B` from os-release, `%P` of a name with `\x0a`) is
+  left as written, with a warning. The rest of such a value became
+  settings of the service, `run-as =` for one. A line that confines the
+  service refuses the unit.
+
 ## [4.20.0] — 2026-12-13
 
 **`slinit-journalctl` shows the whole current boot.** One change on top
