@@ -91,6 +91,13 @@ verified with `git tag -v`.
   after it has started, and a service with a device, IP or bind filter is
   refused. `namespace-cgroup` in a `cgroup` another user controls is refused.
 
+- `slinit-sysusers`: an account declared locked with `u!` is now locked.
+  The expiry date that locks it was given to `useradd --system`, which
+  ignores it, so the account was made usable: with an SSH key or through
+  another login that does not ask for a password, it could be logged into.
+  Accounts already made stay as they are; lock them with
+  `usermod --expiredate 1 NAME`.
+
 ### Changed
 
 - **The releases are built with Go 1.26.12** (`toolchain` in `go.mod`,
