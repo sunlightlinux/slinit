@@ -9,9 +9,8 @@ import (
 	"time"
 )
 
-// A FIFO where the env-dir was does not hold up its reader, PID 1. On
-// this line ReadEnvDir reads through os.ReadDir, which opens with
-// O_DIRECTORY; this pins that.
+// A FIFO where the env-dir was does not hold up its reader, PID 1:
+// ReadEnvDir opens with O_DIRECTORY; this pins that.
 func TestEnvDirFIFODoesNotBlock(t *testing.T) {
 	fifo := filepath.Join(t.TempDir(), "env")
 	if err := syscall.Mkfifo(fifo, 0o644); err != nil {

@@ -571,12 +571,16 @@ service's **run-as** user.
 
 **env-file**=*path*
 :   Read additional *KEY*=*VALUE* assignments from *path* before
-    exec. Same syntax as **slinit**(8)'s **\--env-file**.
+    exec. Same syntax as **slinit**(8)'s **\--env-file**. A file larger
+    than 1 MiB is logged and not read.
 
 **env-dir**=*directory*
 :   Read environment from `envdir`-style directory (one variable per
     file; filename is the variable name, contents the value). An
-    empty file removes the variable. **process** services only.
+    empty file removes the variable. **process** services only. A
+    directory with more than 4096 entries, or 1 MiB of names and values,
+    is not read, and a value longer than 128 KiB is left out; both are
+    logged.
 
 **env-generator**=*path*
 :   Executable that emits *KEY*=*VALUE* lines on stdout at start

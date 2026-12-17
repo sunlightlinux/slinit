@@ -2,10 +2,13 @@ package process
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 )
@@ -40,6 +43,15 @@ func isDevNull(fi os.FileInfo) bool {
 	null, err := os.Stat(os.DevNull)
 	return err == nil && os.SameFile(fi, null)
 }
+
+// What is read of an env-file or env-dir, which may be the service's
+// user's, with the scheduling lock held: 1 MiB of short variables takes
+// some 20 ms. The kernel takes no string above 128 KiB.
+const (
+	maxEnvFile     = 1 << 20 // also all of an env-dir
+	maxEnvDirValue = 128 << 10
+	maxEnvDir      = 4096 // entries
+)
 
 // ReadEnvFile reads a file of KEY=VALUE environment variable assignments.
 // Lines starting with '#' and blank lines are skipped.
@@ -90,7 +102,8 @@ func readEnvFile(path string, origEnv []string, open func(string) (*os.File, err
 	}
 
 	env := make(map[string]string)
-	scanner := bufio.NewScanner(f)
+	lr := &io.LimitedReader{R: f, N: maxEnvFile + 1}
+	scanner := bufio.NewScanner(lr)
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
 		if line == "" || strings.HasPrefix(line, "#") {
@@ -136,7 +149,24 @@ func readEnvFile(path string, origEnv []string, open func(string) (*os.File, err
 	if err := scanner.Err(); err != nil {
 		return nil, fmt.Errorf("read env-file: %w", err)
 	}
+	if lr.N == 0 {
+		return nil, fmt.Errorf("read env-file: %s is larger than %d MiB", path, maxEnvFile>>20)
+	}
 	return env, nil
+}
+
+// readFirstLine reads f, which is path, up to and with its first newline,
+// in small pieces: an env-dir may hold many large files.
+func readFirstLine(f io.Reader, path string) ([]byte, error) {
+	r := bufio.NewReaderSize(io.LimitReader(f, maxEnvDirValue+1), 4096)
+	data, err := r.ReadBytes('\n')
+	if err == io.EOF {
+		err = nil
+		if len(data) > maxEnvDirValue {
+			err = fmt.Errorf("%s: the value is longer than %d KiB", path, maxEnvDirValue>>10)
+		}
+	}
+	return data, err
 }
 
 // ReadEnvDir reads environment variables from a directory (runit envdir style).
@@ -148,13 +178,28 @@ func readEnvFile(path string, origEnv []string, open func(string) (*os.File, err
 //   - NUL bytes in values are replaced with newlines
 //
 // Returns a map of key→value pairs. Empty values mean "unset this var".
+// A file whose value cannot be read, or is too long, costs its own
+// variable only: the others are returned along with an error that names it.
 func ReadEnvDir(dirPath string) (map[string]string, error) {
-	entries, err := os.ReadDir(dirPath)
+	// O_DIRECTORY: a FIFO put there, by a user who may write the directory
+	// above it, would block the open, and PID 1 with it.
+	dir, err := os.OpenFile(dirPath, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, fmt.Errorf("read env-dir: %w", err)
 	}
+	entries, err := dir.ReadDir(maxEnvDir + 1)
+	dir.Close()
+	if err != nil && err != io.EOF {
+		return nil, fmt.Errorf("read env-dir: %w", err)
+	}
+	if len(entries) > maxEnvDir {
+		return nil, fmt.Errorf("read env-dir: %s has more than %d entries", dirPath, maxEnvDir)
+	}
+	slices.SortFunc(entries, func(a, b fs.DirEntry) int { return strings.Compare(a.Name(), b.Name()) })
 
 	env := make(map[string]string, len(entries))
+	var errs []error
+	total := 0
 	for _, entry := range entries {
 		if entry.IsDir() {
 			continue
@@ -170,9 +215,13 @@ func ReadEnvDir(dirPath string) (map[string]string, error) {
 		if err != nil {
 			continue // skip unreadable files
 		}
-		data, err := io.ReadAll(f)
+		data, err := readFirstLine(f, filePath)
 		f.Close()
+		if total += len(name) + len(data); total > maxEnvFile {
+			return nil, fmt.Errorf("read env-dir: %s holds more than %d MiB", dirPath, maxEnvFile>>20)
+		}
 		if err != nil {
+			errs = append(errs, fmt.Errorf("read env-dir: %w", err))
 			continue
 		}
 
@@ -194,7 +243,7 @@ func ReadEnvDir(dirPath string) (map[string]string, error) {
 
 		env[name] = value
 	}
-	return env, nil
+	return env, errors.Join(errs...)
 }
 
 // pathSelf is the uid, besides root, whose symlinks PID 1 follows on a
