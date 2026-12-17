@@ -586,6 +586,9 @@ verified with `git tag -v`.
   several lines only the last one counted, and an empty one, which resets
   the list, made a unit slinit refused to load.
 
+- **A relative `PIDFile=` is below `/run`,** or the user's runtime
+  directory, as in systemd. It was looked for below `/`.
+
 ## [4.20.0] — 2026-12-13
 
 **`slinit-journalctl` shows the whole current boot.** One change on top

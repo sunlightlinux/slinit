@@ -1133,6 +1133,12 @@ func applyServiceKey(cfg *SystemdConfig, key, val string, preN, postN *int) []Sy
 			cfg.stopTimeout = secs
 		}
 	case "PIDFile":
+		// A relative path is below /run, or the user's runtime directory.
+		if val != "" && !filepath.IsAbs(val) {
+			dir, w := expandSpecifiers(cfg, key, "%t")
+			warns = append(warns, w...)
+			val = filepath.Join(dir, val)
+		}
 		cfg.pidFile = val
 	case "NoNewPrivileges":
 		// config_parse_bool: a value it cannot parse leaves the earlier

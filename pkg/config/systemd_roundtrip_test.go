@@ -679,6 +679,26 @@ func TestSystemdDirectoriesAddUp(t *testing.T) {
 	}
 }
 
+// A relative PIDFile= is below /run (config_parse_pid_file); slinit's
+// pid-file would be below its own working directory, "/" for PID 1.
+func TestSystemdRelativePIDFile(t *testing.T) {
+	desc, _ := convertWarns(t, "[Service]\nType=forking\nExecStart=/bin/true\nPIDFile=d/x.pid\n")
+	if desc.PIDFile != "/run/d/x.pid" {
+		t.Errorf("pid-file = %q, want /run/d/x.pid", desc.PIDFile)
+	}
+	p := filepath.Join(t.TempDir(), "probe.service")
+	if err := os.WriteFile(p, []byte("[Service]\nType=forking\nExecStart=/bin/true\nPIDFile=x.pid\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	desc, err := SystemdUnitToServiceDescriptionFor(&ManagerScope{User: true, RuntimeDir: "/run/user/7"}, p, "probe")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if desc.PIDFile != "/run/user/7/x.pid" {
+		t.Errorf("user instance: pid-file = %q, want /run/user/7/x.pid", desc.PIDFile)
+	}
+}
+
 // systemd expands %-specifiers in Exec lines and paths. They passed
 // through literally, so a service ran with "%t/%N.sock" as an argument,
 // and nothing said so.
