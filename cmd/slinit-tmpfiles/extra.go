@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"errors"
 	"fmt"
 	"io"
@@ -13,6 +12,7 @@ import (
 	"syscall"
 
 	"github.com/sunlightlinux/slinit/internal/safepath"
+	"github.com/sunlightlinux/slinit/pkg/envfile"
 	"golang.org/x/sys/unix"
 )
 
@@ -170,19 +170,11 @@ func osRelease(key string) string { return envFileValue(osReleasePath, key) }
 // envFileValue is KEY's value in the first of paths that exists.
 func envFileValue(paths []string, key string) string {
 	for _, p := range paths {
-		f, err := os.Open(p)
+		b, err := os.ReadFile(p)
 		if err != nil {
 			continue
 		}
-		defer f.Close()
-		sc := bufio.NewScanner(f)
-		for sc.Scan() {
-			k, v, ok := strings.Cut(strings.TrimSpace(sc.Text()), "=")
-			if ok && k == key {
-				return strings.Trim(v, `"'`)
-			}
-		}
-		return ""
+		return envfile.Map(b)[key]
 	}
 	return ""
 }

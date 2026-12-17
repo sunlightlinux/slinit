@@ -10,6 +10,9 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+
+	"github.com/sunlightlinux/slinit/pkg/envfile"
+	"github.com/sunlightlinux/slinit/pkg/posixglob"
 )
 
 // openRegular opens path for reading and refuses anything but a
@@ -63,6 +66,45 @@ func ReadEnvFile(path string) (map[string]string, error) {
 // If nil, os.Environ() is used as fallback for !import.
 func ReadEnvFileWithOrigEnv(path string, origEnv []string) (map[string]string, error) {
 	return readEnvFile(path, origEnv, openRegular)
+}
+
+// ReadSystemdEnvFile reads an env-file of a service with env-file-format =
+// systemd: the syntax of systemd's EnvironmentFile= (pkg/envfile), and
+// path may be a glob pattern, its files read in order.
+func ReadSystemdEnvFile(path string) (map[string]string, error) {
+	paths := []string{path}
+	if strings.ContainsAny(path, "*?[") {
+		if paths = posixglob.Glob(path); len(paths) == 0 {
+			return nil, fmt.Errorf("open env-file: no file matches %s", path)
+		}
+	}
+	env := make(map[string]string)
+	var firstErr error
+	for _, p := range paths {
+		b, err := readRegular(p)
+		if err != nil {
+			if firstErr == nil {
+				firstErr = fmt.Errorf("read env-file: %w", err)
+			}
+			continue
+		}
+		for k, v := range envfile.Map(b) {
+			env[k] = v
+		}
+	}
+	if len(env) == 0 && firstErr != nil {
+		return nil, firstErr
+	}
+	return env, nil
+}
+
+func readRegular(path string) ([]byte, error) {
+	f, err := openRegular(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return io.ReadAll(f)
 }
 
 // ReadStartupEnvFile reads slinit's own --env-file. That is read once,

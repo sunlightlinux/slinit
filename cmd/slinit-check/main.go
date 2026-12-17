@@ -287,6 +287,9 @@ func main() {
 
 		// Check env-file
 		for _, ef := range desc.EnvFiles {
+			if desc.EnvFileSystemd && strings.ContainsAny(ef, "*?[") {
+				continue // a pattern may match nothing yet
+			}
 			if _, err := os.Stat(ef); err != nil {
 				fmt.Fprintf(stderr, "  WARNING [%s]: env-file %q: %v\n",
 					name, ef, err)

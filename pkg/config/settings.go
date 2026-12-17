@@ -73,6 +73,8 @@ var KnownSettings = map[string]OperatorType{
 
 	// Environment
 	"env-file": OpEquals | OpPlusEqual,
+	// plain or systemd: how the env-files are written.
+	"env-file-format": OpEquals,
 	// KEY=VALUE words, quoted as a command's; += adds, = replaces.
 	"environment": OpEquals | OpPlusEqual,
 

@@ -114,6 +114,7 @@ var provenanceTable = []Feature{
 	{Name: "stop-command", Kind: KindDirective, Source: SourceDinit, Category: CatLifecycle, Notes: "command run to stop the service"},
 	{Name: "working-dir", Kind: KindDirective, Source: SourceDinit, Category: CatServiceConfig, Notes: "chdir before exec"},
 	{Name: "env-file", Kind: KindDirective, Source: SourceDinit, Category: CatEnv, Notes: "env vars loaded from file at service load time"},
+	{Name: "env-file-format", Kind: KindDirective, Source: SourceSystemd, Category: CatEnv, Notes: "env-file syntax: plain KEY=VALUE lines, or systemd's EnvironmentFile= with quotes, continuation lines and globs (since 4.21.0)"},
 	{Name: "env-dir", Kind: KindDirective, Source: SourceRunit, Category: CatEnv, Notes: "envdir-style: each file in dir becomes VAR=<contents> (runit/chpst)"},
 	{Name: "pass-environment", Kind: KindDirective, Source: SourceSystemd, Category: CatEnv, Notes: "allow-list over the whole env (inherited, environment, env-file, setenv)"},
 	{Name: "inherit-environment", Kind: KindDirective, Source: SourceSystemd, Category: CatEnv, Notes: "PassEnvironment= — the vars inherited from slinit's own env"},

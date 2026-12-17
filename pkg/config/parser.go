@@ -102,6 +102,7 @@ type ServiceDescription struct {
 	WorkingDir           string
 	Environment          []string // environment: KEY=VALUE, before the env-file
 	EnvFiles             []string // env-file: read in order, a later one overriding an earlier
+	EnvFileSystemd       bool     // env-file-format = systemd
 	EnvDir               string   // runit-style: directory with one file per env var
 	// EnvGenerator: executable path invoked at start-time; its stdout
 	// is parsed as KEY=VALUE lines and merged into the service env.
@@ -1792,6 +1793,15 @@ func applySetting(desc *ServiceDescription, setting, value string, op OperatorTy
 			desc.EnvFiles = nil
 		default:
 			desc.EnvFiles = []string{file}
+		}
+	case "env-file-format":
+		switch value {
+		case "plain":
+			desc.EnvFileSystemd = false
+		case "systemd":
+			desc.EnvFileSystemd = true
+		default:
+			return fmt.Errorf("invalid env-file-format %q: expected plain or systemd", value)
 		}
 	case "env-dir":
 		desc.EnvDir = expandEnvVars(value, serviceArg)

@@ -31,7 +31,7 @@ Script variables are mapped as follows:
 | **no_new_privs=yes** | **options = no-new-privs** |
 | **command_background=yes** | **type = process** |
 | **description**, **name** | comments |
-| */etc/conf.d/NAME*, if it exists | **env-file** |
+| */etc/conf.d/NAME*, if it exists | **env-file**, with **env-file-format = systemd** (since 4.21.0) |
 
 The service type follows how OpenRC starts the daemon. With
 **command_background=yes** the daemon stays in the foreground and

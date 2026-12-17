@@ -155,6 +155,7 @@ var BuiltinDirectives = []string{
 	"dynamic-user",
 	"env-dir",
 	"env-file",
+	"env-file-format",
 	"env-generator",
 	"environment",
 	"error-logger",

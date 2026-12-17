@@ -737,6 +737,19 @@ verified with `git tag -v`.
   processes; they found nothing, and the two fields were missing from the
   `verbose`, `export` and `json` output and from `-F _UID`.
 
+- **The environment files of systemd units are read as systemd reads
+  them.** `OPTIONS="-u chrony"` in a file named by `EnvironmentFile=`
+  gave the service the quotes as part of the value, so a daemon could be
+  started with a broken option, or with `""` for an empty one.
+  Quotes, backslashes, continuation lines, `;` comments and file patterns
+  now work there. The new setting `env-file-format = systemd` selects
+  this; units loaded directly and the output of the systemd, OpenRC and
+  runit converters have it. The default, `plain`, is unchanged.
+  os-release and machine-info are read with the same rules.
+  Compatibility: files converted before have to be converted again, or
+  given the setting, and a file that relied on `!clear`, `!unset` or
+  `!import` from a unit no longer has them.
+
 ## [4.20.0] — 2026-12-13
 
 **`slinit-journalctl` shows the whole current boot.** One change on top

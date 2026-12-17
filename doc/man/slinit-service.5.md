@@ -996,6 +996,19 @@ confinement only.
     **EnvironmentFile=** lines; **=** replaces the list. A file that cannot
     be read is logged and skipped, and the others still apply.
 
+**env-file-format**=*plain*|*systemd* (since 4.21.0)
+:   How every **env-file** of the service is written. With *plain*, the
+    default, a line is *KEY*=*VALUE* and the value is the rest of it,
+    quotes included, with the **!** directives of **\--env-file**. With
+    *systemd* the files are read as systemd reads an **EnvironmentFile=**:
+    quotes around a value are removed, a backslash quotes the next
+    character or joins two lines, a value in quotes may hold newlines, a
+    line starting with **;** is a comment too, names that are not valid
+    for a variable are left out, and *path* may be a glob pattern.
+    Files such as */etc/sysconfig/* and */etc/default/* are usually
+    written for this. Services read from systemd units and those
+    **slinit-systemd-convert** writes have it.
+
 **env-dir**=*directory*
 :   Read environment from `envdir`-style directory (one variable per
     file; filename is the variable name, contents the value). An

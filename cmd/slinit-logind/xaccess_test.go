@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sunlightlinux/slinit/pkg/envfile"
 	"golang.org/x/sys/unix"
 )
 
@@ -474,7 +475,7 @@ func TestGrantsDiff(t *testing.T) {
 	}
 }
 
-// What envFileValue writes, parseEnvFile reads back, and what systemd
+// What envFileValue writes, envfile.Map reads back, and what systemd
 // writes unquoted reads the same.
 func TestParseEnvFile(t *testing.T) {
 	values := []string{"render", "render accel", `a "quoted" \ word`, "$HOME `x`", "tab\tend", "multi\nline", "it's", "trailing  "}
@@ -482,7 +483,7 @@ func TestParseEnvFile(t *testing.T) {
 		var b strings.Builder
 		writeEnvAssignment(&b, "K", v)
 		b.WriteString("OTHER=1\n")
-		got := parseEnvFile([]byte(b.String()))
+		got := envfile.Map([]byte(b.String()))
 		if got["K"] != v || got["OTHER"] != "1" {
 			t.Errorf("%q written as %q read back as %q (OTHER %q)", v, b.String(), got["K"], got["OTHER"])
 		}
@@ -497,7 +498,7 @@ func TestParseEnvFile(t *testing.T) {
 		"A=1\nA=2\n":                             {"A": "2"},
 		"EXTRA_DEVICE_ACCESS=\"render accel\"\n": {"EXTRA_DEVICE_ACCESS": "render accel"},
 	} {
-		if got := parseEnvFile([]byte(in)); !reflect.DeepEqual(got, want) {
+		if got := envfile.Map([]byte(in)); !reflect.DeepEqual(got, want) {
 			t.Errorf("%q: %v, want %v", in, got, want)
 		}
 	}

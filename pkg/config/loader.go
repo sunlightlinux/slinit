@@ -3129,6 +3129,7 @@ func applyToService(svc service.Service, desc *ServiceDescription, scope *Manage
 	rec.SetStartOnMount(desc.StartOnMount)
 	rec.SetWantsMountsFor(desc.WantsMountsFor)
 	rec.SetInlineEnv(desc.Environment)
+	rec.SetEnvFileSystemd(desc.EnvFileSystemd)
 	_ = rec.SetStartOnCalendar(desc.StartOnCalendar, desc.StartOnCalendarMore...) // checked by the parser
 	rec.SetStartOnCalendarPersistent(desc.StartOnCalendarPersistent)
 	rec.SetStartOnCalendarRandomizedDelay(desc.StartOnCalendarRandomizedDelay)

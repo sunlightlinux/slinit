@@ -71,5 +71,20 @@ ExecStart=/usr/bin/z
 		if strings.Join(d.EnvFiles, "|") != strings.Join(want, "|") {
 			t.Errorf("%s: round trip EnvFiles = %q, want %q\n%s", name, d.EnvFiles, want, b.String())
 		}
+		if !d.EnvFileSystemd {
+			t.Errorf("%s: the files are not read as systemd reads them\n%s", name, b.String())
+		}
+	}
+}
+
+func TestEnvFileFormat(t *testing.T) {
+	for v, want := range map[string]bool{"plain": false, "systemd": true} {
+		d, err := Parse(strings.NewReader("type = process\ncommand = /bin/true\nenv-file-format = "+v+"\n"), "x", "x")
+		if err != nil || d.EnvFileSystemd != want {
+			t.Errorf("%s: %v, %v", v, d, err)
+		}
+	}
+	if _, err := Parse(strings.NewReader("type = process\ncommand = /bin/true\nenv-file-format = yes\n"), "x", "x"); err == nil {
+		t.Error("yes: accepted")
 	}
 }

@@ -329,6 +329,8 @@ type ServiceRecord struct {
 	// inlineEnv: the environment setting's KEY=VALUE words, between the
 	// global environment and the env-file (BuildFullEnv).
 	inlineEnv []string
+	// envFileSystemd: env-file-format = systemd.
+	envFileSystemd bool
 	// wantsMountsFor: wants-mounts-for, checked at each start without
 	// failing it (CheckPredicates, mountsfor.go).
 	wantsMountsFor []string
@@ -2996,6 +2998,9 @@ func (sr *ServiceRecord) BuildFullEnv() []string {
 // SetInlineEnv sets the environment setting's KEY=VALUE words.
 func (sr *ServiceRecord) SetInlineEnv(env []string) { sr.inlineEnv = env }
 
+// SetEnvFileSystemd has the env-files read as systemd's EnvironmentFile=.
+func (sr *ServiceRecord) SetEnvFileSystemd(on bool) { sr.envFileSystemd = on }
+
 // InlineEnv returns them.
 func (sr *ServiceRecord) InlineEnv() []string { return sr.inlineEnv }
 
@@ -3012,7 +3017,11 @@ func (sr *ServiceRecord) BuildEnvWithFile(envFiles ...string) []string {
 		if envFile == "" {
 			continue
 		}
-		m, err := process.ReadEnvFile(envFile)
+		read := process.ReadEnvFile
+		if sr.envFileSystemd {
+			read = process.ReadSystemdEnvFile
+		}
+		m, err := read(envFile)
 		if err != nil {
 			sr.services.logger.Error("Service '%s': failed to read env-file '%s': %v",
 				sr.serviceName, envFile, err)

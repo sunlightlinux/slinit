@@ -276,7 +276,9 @@ env-file set came out empty. The same holds for an
 with its variables written **$$** for that shell (before, they were
 expanded at load, with a warning). Every
 **EnvironmentFile** line becomes an **env-file** line (the first **=**, the
-rest **+=**), read in order as systemd reads them; a file that cannot be
+rest **+=**), read in order as systemd reads them, and the service gets
+**env-file-format = systemd** (since 4.21.0), without which the quotes
+in **OPTIONS="-x"** became part of the value; a file that cannot be
 read is skipped whether or not it was marked **-**. slinit gives **$MAINPID** to the reload commands
 only (a last **ExecReload** of the form **kill -HUP $MAINPID** becomes
 **reload-signal**, which slinit sends after the **reload-command**;

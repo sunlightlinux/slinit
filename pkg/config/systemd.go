@@ -3057,6 +3057,10 @@ func emitSlinitFile(w io.Writer, c *SystemdConfig, loaded bool) {
 		}
 		fmt.Fprintf(w, "env-file %s %s\n", op, literalDollars(f))
 	}
+	if len(c.envFiles) > 0 {
+		// Quotes, continuation lines and patterns, as systemd reads them.
+		fmt.Fprintln(w, "env-file-format = systemd")
+	}
 	if c.workingDir != "" {
 		fmt.Fprintf(w, "working-dir = %s\n", literalDollars(c.workingDir))
 	}

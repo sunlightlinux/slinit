@@ -250,6 +250,7 @@ func TestEmitSlinitFile(t *testing.T) {
 		"command = /usr/sbin/testd --flag",
 		"run-as = nobody",
 		"env-file = /etc/conf.d/testd",
+		"env-file-format = systemd",
 		"working-dir = /var/lib/testd",
 		"chroot = /srv/chroot",
 		"pid-file = /run/testd.pid",

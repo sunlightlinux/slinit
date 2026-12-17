@@ -344,6 +344,7 @@ func TestEmitSlinitFile(t *testing.T) {
 		"command = /usr/bin/daemon --flag",
 		"run-as = nobody:nogroup",
 		"env-file = /etc/svc/conf",
+		"env-file-format = systemd",
 		"working-dir = /var/lib/svc",
 		"lock-file = /run/svc.lock",
 		"rlimit-nofile = 1024",

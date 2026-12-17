@@ -47,6 +47,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/sunlightlinux/slinit/pkg/envfile"
 	"golang.org/x/sys/unix"
 )
 
@@ -606,7 +607,7 @@ func readEnvRecord(path string) (map[string]string, error) {
 	if len(b) > maxRecordSize {
 		return nil, fmt.Errorf("%s: larger than %d bytes", path, maxRecordSize)
 	}
-	return parseEnvFile(b), nil
+	return envfile.Map(b), nil
 }
 
 // validSeatName accepts what systemd's seat_name_is_valid does: "seat"

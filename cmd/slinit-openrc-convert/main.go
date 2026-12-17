@@ -982,6 +982,8 @@ func emitSlinitFile(w io.Writer, c *slinitConfig) {
 	}
 	if c.envFile != "" {
 		fmt.Fprintf(w, "env-file = %s\n", c.envFile)
+		// The script sources it: quotes are not part of a value.
+		fmt.Fprintln(w, "env-file-format = systemd")
 	}
 	if c.workingDir != "" {
 		fmt.Fprintf(w, "working-dir = %s\n", c.workingDir)

@@ -7,6 +7,8 @@ package hostname
 import (
 	"os"
 	"strings"
+
+	"github.com/sunlightlinux/slinit/pkg/envfile"
 )
 
 // ReadTrimmed reads a file and returns its whitespace-trimmed
@@ -20,26 +22,13 @@ func ReadTrimmed(path string) string {
 	return strings.TrimSpace(string(data))
 }
 
-// ParseOSRelease is a tiny os-release(5) reader. Reuses the
-// machine-info decoder since the grammar is identical.
+// ParseOSRelease reads an os-release(5) file, as systemd reads it.
 func ParseOSRelease(path string) (map[string]string, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
-	out := map[string]string{}
-	for _, line := range strings.Split(string(data), "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		eq := strings.IndexByte(line, '=')
-		if eq <= 0 {
-			continue
-		}
-		out[strings.TrimSpace(line[:eq])] = decodeValue(strings.TrimSpace(line[eq+1:]))
-	}
-	return out, nil
+	return envfile.Map(data), nil
 }
 
 // Paths overridable in tests. `HostnamePath` is also used by set.go.

@@ -343,6 +343,7 @@ accepted. List-valued settings accept `+=` to append.
 | Directive | Value | Description |
 |---|---|---|
 | `env-file` | path | `KEY=VALUE` file; supports the `!clear`, `!unset` and `!import` meta-commands. `+=` adds another file after the ones named, read in order, a later one overriding (since 4.15.0) |
+| `env-file-format` | `plain`, `systemd` | How the `env-file`s are written: literal `KEY=VALUE` lines (the default), or the syntax of systemd's `EnvironmentFile=`, with quotes, continuation lines and file patterns (since 4.21.0) |
 | `env-dir` | directory | runit-style environment directory, one file per variable |
 | `chroot` | path | `chroot(2)` into this directory before exec |
 | `new-session` | bool | Start the process in a new session (`setsid`) |

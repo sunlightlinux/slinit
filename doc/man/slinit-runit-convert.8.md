@@ -25,7 +25,7 @@ Each svdir becomes a **process** service with **restart = yes**,
 | *finish* | **finish-command = /bin/sh** *svdir*/finish |
 | *check* | **ready-check-command = /bin/sh** *svdir*/check |
 | *down* | **manual = yes** |
-| *conf* | **env-file** |
+| *conf* | **env-file**, with **env-file-format = systemd** (since 4.21.0) |
 | *log/run* | a companion service *name*-log with **consumer-of** *name*, and **log-type = pipe** on the primary |
 | *control/\** | not mapped; each script produces a warning |
 | `sv check DEP` in *run* | **waits-for: DEP** |
