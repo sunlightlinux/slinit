@@ -63,6 +63,7 @@ func ParseSpan(s string) (time.Duration, error) {
 		return nil
 	}
 	for p != "" {
+		p = strings.TrimPrefix(p, "+") // as strtoll does
 		i := 0
 		for i < len(p) && p[i] >= '0' && p[i] <= '9' {
 			i++

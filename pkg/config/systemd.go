@@ -2411,13 +2411,17 @@ func parseSystemdSeconds(v, inf string) (string, bool) {
 			break
 		}
 		i := 0
+		p = strings.TrimPrefix(p, "+") // as strtoll does
 		for i < len(p) && p[i] >= '0' && p[i] <= '9' {
 			i++
 		}
-		if i == 0 {
+		// ".5h" is half an hour: the whole part may be left out.
+		whole, err := uint64(0), error(nil)
+		if i > 0 {
+			whole, err = strconv.ParseUint(p[:i], 10, 64)
+		} else if !strings.HasPrefix(p, ".") {
 			return v, false
 		}
-		whole, err := strconv.ParseUint(p[:i], 10, 64)
 		if err != nil {
 			return v, false
 		}

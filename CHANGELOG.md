@@ -697,6 +697,10 @@ verified with `git tag -v`.
   `Mon *-02-29`, is found: the search gave up after 8 years and the timer
   never fired.
 
+- Time spans with no digit before the point (`RestartSec=.5`) or with a
+  leading `+` are read as systemd reads them. Such a setting of a unit
+  was refused or dropped.
+
 ## [4.20.0] — 2026-12-13
 
 **`slinit-journalctl` shows the whole current boot.** One change on top

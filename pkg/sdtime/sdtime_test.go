@@ -92,3 +92,16 @@ func TestParse(t *testing.T) {
 		}
 	}
 }
+
+func TestParseSpanPlus(t *testing.T) {
+	for in, want := range map[string]time.Duration{"+5": 5 * time.Second, "1h +5min": 65 * time.Minute, ".5h": 30 * time.Minute} {
+		if got, err := ParseSpan(in); err != nil || got != want {
+			t.Errorf("%q: %v, %v, want %v", in, got, err, want)
+		}
+	}
+	for _, in := range []string{"+", "++5", "+-5"} {
+		if got, err := ParseSpan(in); err == nil {
+			t.Errorf("%q: %v, want an error", in, got)
+		}
+	}
+}
