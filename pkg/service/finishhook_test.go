@@ -1,6 +1,7 @@
 package service
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -50,7 +51,8 @@ func TestScriptedFinishCommand(t *testing.T) {
 			s.SetStartTimeout(100 * time.Millisecond)
 		}, false, "finish:-1:2:timeout:killed:INT"},
 		{"not executable", func(dir string, s *ScriptedService) { s.SetStartCommand([]string{dir + "/none"}) }, false, ""},
-		{"no command", func(_ string, s *ScriptedService) { s.SetStartCommand(nil) }, true, "stop"},
+		{"no command", func(_ string, s *ScriptedService) { s.SetStartCommand(nil) },
+			true, "stop finish:-1:0:success:unset:unset"},
 		{"finish-command fails", func(dir string, s *ScriptedService) {
 			s.SetFinishCommand(sh("echo ran >> " + filepath.Join(dir, "log") + "; exit 7"))
 		}, true, "start stop ran"},
@@ -253,6 +255,97 @@ func TestBGProcessFinishCommand(t *testing.T) {
 			t.Errorf("ran %q", got)
 		}
 	})
+}
+
+// It runs as the service's user, as root only with "+"
+// (PermissionsStartOnly, "+" in the unit), on either type.
+func TestFinishCommandRunsAsTheService(t *testing.T) {
+	if !inRootUserNS(t) {
+		return
+	}
+	for _, typ := range []string{"scripted", "bgprocess"} {
+		for _, priv := range []bool{false, true} {
+			dir := t.TempDir()
+			for _, d := range []string{filepath.Dir(dir), dir} {
+				if err := os.Chmod(d, 0o777); err != nil {
+					t.Fatal(err)
+				}
+			}
+			out, pidFile := filepath.Join(dir, "ids"), filepath.Join(dir, "pid")
+			finish := []string{"/bin/sh", "-c", "echo $(id -u) $(id -g) $(id -G) > " + out, "sh"}
+			set, _ := newTestSet()
+			var svc Service
+			if typ == "scripted" {
+				s := NewScriptedService(set, "fin")
+				s.SetStartCommand([]string{"/bin/true"})
+				s.SetRunAs(65534, 65534)
+				s.SetSupplementaryGroups([]uint32{65534, 7})
+				s.SetFinishCommand(finish)
+				s.privHooks.Finish = priv
+				svc = s
+			} else {
+				s := NewBGProcessService(set, "fin")
+				s.SetCommand([]string{"/bin/sh", "-c", "sleep 300 & echo $! > " + pidFile})
+				s.SetPIDFile(pidFile)
+				s.SetRunAs(65534, 65534)
+				s.SetSupplementaryGroups([]uint32{65534, 7})
+				s.SetFinishCommand(finish)
+				s.privHooks.Finish = priv
+				svc = s
+			}
+			set.AddService(svc)
+			set.StartService(svc)
+			mustReachState(t, svc, StateStarted)
+			set.StopService(svc)
+			mustReachState(t, svc, StateStopped)
+			got, _ := os.ReadFile(out)
+			want := "65534 65534 65534 7"
+			if priv {
+				want = "0 0"
+			}
+			if !strings.HasPrefix(string(got), want) {
+				t.Errorf("%s, privileged %v: uid, gid, groups %q, want %q", typ, priv, got, want)
+			}
+		}
+	}
+}
+
+// A stop asked for during a smooth recovery's finish-command waits for a
+// hard dependent: the end of the command does not make the service
+// STOPPED under it.
+func TestBGProcessFinishDoesNotStopUnderADependent(t *testing.T) {
+	dir := t.TempDir()
+	pidFile := filepath.Join(dir, "pid")
+	set, _ := newTestSet()
+	s, d := NewBGProcessService(set, "bgfin"), NewScriptedService(set, "dependent")
+	s.SetCommand([]string{"/bin/sh", "-c", "sleep 300 & echo $! > " + pidFile})
+	s.SetPIDFile(pidFile)
+	s.SetAutoRestart(RestartAlways)
+	s.SetSmoothRecovery(true)
+	s.SetFinishCommand(markerHook(dir, "finish", "0.5"))
+	d.SetStartCommand([]string{"/bin/true"})
+	d.SetStopCommand([]string{"/bin/sleep", "2"})
+	set.AddService(s)
+	set.AddService(d)
+	d.Record().AddDep(s, DepRegular)
+	set.StartService(d)
+	mustReachState(t, d, StateStarted)
+	if err := syscall.Kill(waitForDaemonPID(t, pidFile, 0, 5*time.Second), syscall.SIGKILL); err != nil {
+		t.Fatal(err)
+	}
+	if waitForFileWithin(filepath.Join(dir, "finish"), 5*time.Second) == "" {
+		t.Fatal("finish-command did not run")
+	}
+	set.StopService(d)
+	set.StopService(s)
+	for end := time.Now().Add(10 * time.Second); s.State() != StateStopped; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("service %v, dependent %v", s.State(), d.State())
+		}
+	}
+	if d.State() != StateStopped {
+		t.Errorf("STOPPED under a dependent that is %v", d.State())
+	}
 }
 
 // slinitctl show names it, as for a process service.

@@ -275,7 +275,8 @@ what tells you the oldest slinit your configuration will run on. See
     failed, timed out or was cancelled; for a *bgprocess* also when the
     daemon dies, before it is started again. The service is *STOPPING*
     meanwhile. A *scripted* service stays started when its **command**
-    has ended, so a start that succeeds does not run it; the stop does.
+    has ended, so a start that succeeds does not run it; the stop does,
+    in a service without a **command** too.
     For any type, a start that launched nothing (a condition skipped it,
     the program could not be executed) is not followed by it.
 
