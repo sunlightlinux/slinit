@@ -2,6 +2,8 @@ package main
 
 import (
 	"io"
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -9,6 +11,7 @@ import (
 	"time"
 
 	"github.com/sunlightlinux/slinit/pkg/config"
+	"github.com/sunlightlinux/slinit/pkg/envfile"
 )
 
 // TestParseOnActive covers the accepted duration forms + the reject
@@ -113,6 +116,44 @@ func TestBuildRunBodyFull(t *testing.T) {
 	} {
 		if !strings.Contains(body, needle) {
 			t.Errorf("body missing %q:\n%s", needle, body)
+		}
+	}
+}
+
+// --setenv and -p EnvironmentFile= together: the property's file replaced
+// the one with the --setenv values, which the service never got.
+func TestRunSetenvWithEnvironmentFile(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "f.env")
+	if err := os.WriteFile(file, []byte("B=\"from file\"\nA=file\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, prop := range []string{"EnvironmentFile=" + file, "env-file=" + file} {
+		props, err := runProperties([]string{prop}, true, io.Discard)
+		if err != nil {
+			t.Fatal(err)
+		}
+		vals := []string{`C=x "y" $Z \n 'q' ` + "`w`", "A=setenv", "D="}
+		set := filepath.Join(t.TempDir(), "set.env")
+		if err := os.WriteFile(set, []byte(runEnvFile(vals, props)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		body := buildRunBody("process", "", []string{"/bin/true"}, "", "", "", set, props)
+		desc, err := config.Parse(strings.NewReader(body), "r", "r")
+		if err != nil {
+			t.Fatalf("%s:\n%s: %v", prop, body, err)
+		}
+		if !slices.Equal(desc.EnvFiles, []string{set, file}) {
+			t.Errorf("%s: env files %q", prop, desc.EnvFiles)
+		}
+		if !desc.EnvFileSystemd {
+			if got, _ := os.ReadFile(set); string(got) != strings.Join(vals, "\n")+"\n" {
+				t.Errorf("%s: wrote %q", prop, got)
+			}
+			continue
+		}
+		b, _ := os.ReadFile(set)
+		if got := envfile.Parse(b); !slices.Equal(got, vals) {
+			t.Errorf("%s: read back %q, want %q", prop, got, vals)
 		}
 	}
 }

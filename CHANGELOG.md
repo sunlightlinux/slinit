@@ -796,6 +796,9 @@ verified with `git tag -v`.
   with commas, no longer fails the unit: the name is left out with a
   warning.
 
+- `slinitctl run --setenv A=1 -p EnvironmentFile=/f` gives the service
+  both; the variables of `--setenv` were dropped without a word.
+
 ## [4.20.0] — 2026-12-13
 
 **`slinit-journalctl` shows the whole current boot.** One change on top

@@ -4367,10 +4367,38 @@ func buildRunBody(svcType, description string, cmdParts []string, slice, niceVal
 	// validates on load so a bad KEY surfaces there rather than
 	// here (matches how file-based services fail).
 	for _, kv := range properties {
+		// A file of the caller's is read after the one --setenv made, not
+		// in its place.
+		if k, v, ok := strings.Cut(kv, "="); ok && envFilePath != "" && strings.TrimSpace(k) == "env-file" {
+			kv = "env-file += " + strings.TrimSpace(v)
+		}
 		body.WriteString(kv + "\n")
 	}
 	return body.String()
 }
+
+// runEnvFile is the env-file run writes for --setenv. With an
+// EnvironmentFile= property the service's files are read as systemd reads
+// them, so the values are quoted for that.
+func runEnvFile(setenvs, properties []string) string {
+	quoted := false
+	for _, kv := range properties {
+		k, v, _ := strings.Cut(kv, "=")
+		if strings.TrimSpace(k) == "env-file-format" {
+			quoted = strings.TrimSpace(v) == "systemd"
+		}
+	}
+	var b strings.Builder
+	for _, kv := range setenvs {
+		if k, v, ok := strings.Cut(kv, "="); ok && quoted {
+			kv = k + `="` + runEnvEscaper.Replace(v) + `"`
+		}
+		b.WriteString(kv + "\n")
+	}
+	return b.String()
+}
+
+var runEnvEscaper = strings.NewReplacer(`\`, `\\`, `"`, `\"`, "$", `\$`, "`", "\\`")
 
 // runProperties sorts run's properties: systemd-run's (MemoryMax=500M,
 // NoExecPaths=/) are systemd's names, CamelCase, and the .service loader
@@ -4771,11 +4799,7 @@ commandStart:
 	envPath := ""
 	if len(setenvs) > 0 {
 		envPath = path + ".env"
-		var envBody strings.Builder
-		for _, kv := range setenvs {
-			envBody.WriteString(kv + "\n")
-		}
-		if err := os.WriteFile(envPath, []byte(envBody.String()), 0644); err != nil {
+		if err := os.WriteFile(envPath, []byte(runEnvFile(setenvs, properties)), 0644); err != nil {
 			return fmt.Errorf("run: write %s: %w", envPath, err)
 		}
 	}
