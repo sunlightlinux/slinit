@@ -823,6 +823,16 @@ verified with `git tag -v`.
 - `KillSignal=SIGRTMIN+3` and the other realtime signals of a systemd unit
   are used; the unit was refused.
 
+- **slinit-logind: each login took longer the more sessions there were,**
+  so a host where hundreds log in at once made about thirty sessions a
+  second, and fewer as it filled. Every session's record was read and
+  parsed several times for one login, every session's file under
+  `/run/systemd/sessions` written anew, and every terminal asked three
+  times when it was last used. The records are now parsed once, and a file
+  is written only when its text changes, which also no longer wakes every
+  desktop and polkitd for each session at each login. With 400 sessions a
+  login takes half the time or less.
+
 ## [4.20.0] — 2026-12-13
 
 **`slinit-journalctl` shows the whole current boot.** One change on top

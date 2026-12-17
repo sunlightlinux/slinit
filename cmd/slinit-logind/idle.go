@@ -255,15 +255,20 @@ func leaderTTYAtime(rec SessionRecord) (time.Time, bool) {
 // of them went idle; otherwise not, since the earliest "since" of those
 // that are not. No session at all is idle since the zero time.
 func (m *manager) aggregateIdle(recs []SessionRecord, now time.Time) (bool, time.Time) {
-	return m.aggregateIdleFrom(true, time.Time{}, recs, now)
+	return aggregateIdleFrom(true, time.Time{}, recs, m.idleAt(now))
 }
 
-func (m *manager) aggregateIdleFrom(idle bool, since time.Time, recs []SessionRecord, now time.Time) (bool, time.Time) {
+// idleAt is sessionIdle at one time.
+func (m *manager) idleAt(now time.Time) func(SessionRecord) (bool, time.Time) {
+	return func(r SessionRecord) (bool, time.Time) { return m.sessionIdle(r, now) }
+}
+
+func aggregateIdleFrom(idle bool, since time.Time, recs []SessionRecord, of func(SessionRecord) (bool, time.Time)) (bool, time.Time) {
 	for _, r := range recs {
 		if !classCanIdle(r.Class) {
 			continue
 		}
-		ih, ts := m.sessionIdle(r, now)
+		ih, ts := of(r)
 		switch {
 		case !ih && !idle:
 			if ts.Before(since) {
@@ -282,8 +287,12 @@ func (m *manager) aggregateIdleFrom(idle bool, since time.Time, recs []SessionRe
 // session's, counted from when the daemon started, and never while a
 // block lock on "idle" is held.
 func (m *manager) managerIdle(now time.Time) (bool, time.Time) {
+	return m.managerIdleOf(loadSessionRecords(), m.idleAt(now))
+}
+
+func (m *manager) managerIdleOf(recs []SessionRecord, of func(SessionRecord) (bool, time.Time)) (bool, time.Time) {
 	blocked := m.inhibitors != nil && m.inhibitors.blockedBy("idle") != nil
-	return m.aggregateIdleFrom(!blocked, m.idleBase, loadSessionRecords(), now)
+	return aggregateIdleFrom(!blocked, m.idleBase, recs, of)
 }
 
 // sessionIdleNow is sessionIdle for a session by id, from its record: its
@@ -339,8 +348,17 @@ func (m *manager) publishIdle(recs []SessionRecord) {
 	now := idleNow()
 	byUser := map[uint32][]SessionRecord{}
 	bySeat := map[string][]SessionRecord{}
+	// Asked once: a text session's idleness is read off its terminal, and
+	// each counts three more times, for its user, seat and the machine.
+	type idleness struct {
+		idle  bool
+		since time.Time
+	}
+	known := make(map[string]idleness, len(recs))
+	of := func(r SessionRecord) (bool, time.Time) { i := known[r.ID]; return i.idle, i.since }
 	for _, r := range recs {
 		idle, since := m.sessionIdle(r, now)
+		known[r.ID] = idleness{idle, since}
 		real, mono := idleUSec(since, now)
 		m.setSessionPropIfChanged(r.ID, "IdleHint", idle)
 		m.setSessionPropIfChanged(r.ID, "IdleSinceHint", real)
@@ -367,14 +385,14 @@ func (m *manager) publishIdle(recs []SessionRecord) {
 	}
 	m.mu.RUnlock()
 	for _, t := range targets {
-		idle, since := m.aggregateIdle(t.recs, now)
+		idle, since := aggregateIdleFrom(true, time.Time{}, t.recs, of)
 		real, mono := idleUSec(since, now)
 		t.set("IdleHint", idle)
 		t.set("IdleSinceHint", real)
 		t.set("IdleSinceHintMonotonic", mono)
 	}
 
-	idle, since := m.managerIdle(now)
+	idle, since := m.managerIdleOf(recs, of)
 	real, mono := idleUSec(since, now)
 	m.mu.Lock()
 	moved := m.lastIdle != (idleProps{idle, real})

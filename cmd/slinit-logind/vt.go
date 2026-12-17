@@ -171,13 +171,17 @@ func (m *manager) refreshUserProps(recs []SessionRecord) {
 		names[u.UID] = u.Name
 	}
 
+	// Each user's own sessions, not all of them for every user.
+	byUser := map[uint32][]SessionRecord{}
+	for _, r := range recs {
+		byUser[r.UserID] = append(byUser[r.UserID], r)
+	}
+
 	for uid, props := range users {
+		recs, lingers := byUser[uid], userLingers(names[uid])
 		sessions := []SessionRef{}
 		display := SessionRef{ID: "", Path: dbus.ObjectPath("/")}
 		for _, r := range recs {
-			if r.UserID != uid {
-				continue
-			}
 			ref := SessionRef{ID: r.ID, Path: sessionPath(r.ID)}
 			if len(sessions) == 0 {
 				display = ref
@@ -186,8 +190,8 @@ func (m *manager) refreshUserProps(recs []SessionRecord) {
 		}
 		setPropIfChanged(props, userIface, "Sessions", sessions)
 		setPropIfChanged(props, userIface, "Display", display)
-		setPropIfChanged(props, userIface, "State", userState(recs, uid, userLingers(names[uid])))
-		setPropIfChanged(props, userIface, "Linger", userLingers(names[uid]))
+		setPropIfChanged(props, userIface, "State", userState(recs, uid, lingers))
+		setPropIfChanged(props, userIface, "Linger", lingers)
 	}
 }
 

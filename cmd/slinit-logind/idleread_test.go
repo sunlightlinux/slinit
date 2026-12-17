@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/godbus/dbus/v5"
+	"github.com/godbus/dbus/v5/prop"
 	"golang.org/x/sys/unix"
 )
 
@@ -326,5 +327,47 @@ func TestTTYIdleLeaderGoneNotRead(t *testing.T) {
 	}
 	if idle, _ := m.sessionIdle(rec, used.Add(31*time.Minute)); idle {
 		t.Error("read the terminal of a process that is not the recorded leader")
+	}
+}
+
+// The daemon reads each terminal once when it goes over all the sessions,
+// though each counts for its user, its seat and the machine too.
+func TestPublishIdleReadsATerminalOnce(t *testing.T) {
+	now := idleWorld(t)
+	orig := ttyLstat
+	t.Cleanup(func() { ttyLstat = orig })
+	reads := 0
+	ttyLstat = func(path string, st *unix.Stat_t) error {
+		reads++
+		st.Atim = unix.NsecToTimespec(now.UnixNano())
+		return nil
+	}
+	m := emitTestManager(t, &sink{})
+	m.inhibitors, m.idleBase = newInhibitRegistry(), now.Add(-time.Hour)
+	idle := map[string]*prop.Prop{
+		"IdleHint": {Value: true}, "IdleSinceHint": {Value: uint64(0)}, "IdleSinceHintMonotonic": {Value: uint64(0)},
+	}
+	user, err := m.exportProps("/u", prop.Map{userIface: idle})
+	if err != nil {
+		t.Fatal(err)
+	}
+	seat, err := m.exportProps("/s", prop.Map{seatIface: idle})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.userProps, m.seatProps = map[uint32]*busProps{1000: user}, map[string]*busProps{"seat0": seat}
+	for _, id := range []string{"c1", "c2"} {
+		putSession(t, SessionRecord{ID: id, UserID: 1000, SeatID: "seat0", Type: "tty", Class: "user", TTY: "pts/1"})
+	}
+	m.publishIdle(loadSessionRecords())
+	if reads != 2 {
+		t.Errorf("%d reads for two sessions", reads)
+	}
+	since := uint64(now.UnixMicro())
+	if u, s := user.props.GetMust(userIface, "IdleSinceHint"), seat.props.GetMust(seatIface, "IdleSinceHint"); u != since || s != since {
+		t.Errorf("user busy since %v, seat since %v, want %d", u, s, since)
+	}
+	if m.lastIdle.idle || m.lastIdle.real != uint64(now.UnixMicro()) {
+		t.Errorf("the machine's idleness is %+v, want busy since the terminals' %d", m.lastIdle, now.UnixMicro())
 	}
 }

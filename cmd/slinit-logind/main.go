@@ -1079,6 +1079,12 @@ func dbusMangle(s string) string {
 }
 
 func readJSON(path string, out interface{}) bool {
+	switch rec := out.(type) {
+	case *SessionRecord:
+		return sessionRecords.read(path, rec)
+	case *UserRecord:
+		return userRecords.read(path, rec)
+	}
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return false

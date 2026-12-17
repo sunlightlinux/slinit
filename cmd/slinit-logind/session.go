@@ -1085,9 +1085,6 @@ func writeCompatSession(rec SessionRecord) error {
 // a VT switch can rewrite ACTIVE/STATE for every session and then build
 // the aggregates once.
 func writeCompatSessionFile(rec SessionRecord) error {
-	for _, d := range []string{"sessions", "users", "seats"} {
-		_ = os.MkdirAll(filepath.Join(compatRoot, d), 0755)
-	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "# This is private data. Do not parse.\n")
 	// Every string that came from the caller goes through
@@ -1130,7 +1127,7 @@ func writeCompatSessionFile(rec SessionRecord) error {
 	// is no monotonic start to give, and no sd-login call reads it.
 	fmt.Fprintf(&b, "REALTIME=%d\n", sessionRealtime(rec))
 
-	return writeFileAtomic(compatSessionFile(rec.ID), []byte(b.String()), 0644)
+	return writeCompatFile(compatSessionFile(rec.ID), []byte(b.String()))
 }
 
 // sessionRealtime is when the session was created, in microseconds since
@@ -1251,7 +1248,7 @@ func rewriteCompatAggregates() {
 		fmt.Fprintf(&u, "SEATS=%s\n", strings.Join(seats, " "))
 		fmt.Fprintf(&u, "ACTIVE_SEATS=%s\n", strings.Join(seats, " "))
 		fmt.Fprintf(&u, "ONLINE_SEATS=%s\n", strings.Join(seats, " "))
-		_ = writeFileAtomic(compatUserFile(uid), []byte(u.String()), 0644)
+		_ = writeCompatFile(compatUserFile(uid), []byte(u.String()))
 	}
 	// A user with no session who is still there — lingering, or closing
 	// within UserStopDelaySec — has a record too, as systemd's user_save
@@ -1269,7 +1266,7 @@ func rewriteCompatAggregates() {
 		if t, err := time.Parse(time.RFC3339, ur.CreatedAt); err == nil {
 			fmt.Fprintf(&u, "REALTIME=%d\n", t.UnixMicro())
 		}
-		_ = writeFileAtomic(compatUserFile(ur.UID), []byte(u.String()), 0644)
+		_ = writeCompatFile(compatUserFile(ur.UID), []byte(u.String()))
 	}
 
 	// Every registered seat, not just the ones with sessions — a seat
@@ -1320,7 +1317,7 @@ func writeCompatSeat(id string, sessions []SessionRecord) (uid uint32, has bool)
 		fmt.Fprintf(&s, "SESSIONS=%s\n", strings.Join(ids, " "))
 		fmt.Fprintf(&s, "UIDS=%s\n", strings.Join(uids, " "))
 	}
-	_ = writeFileAtomic(compatSeatFile(id), []byte(s.String()), 0644)
+	_ = writeCompatFile(compatSeatFile(id), []byte(s.String()))
 	return active.UserID, hasActive
 }
 

@@ -149,13 +149,17 @@ func TestCompatRecordsWakeLoginMonitors(t *testing.T) {
 		t.Fatal(err)
 	}
 	rec := SessionRecord{
-		ID: "c1", UserID: 1000, UserName: "alice", LeaderPID: 4242, SeatID: "seat0",
+		ID: "c1", UserID: 1000, UserName: "alice", LeaderPID: 4242, SeatID: "seat0", VTNr: 2,
 		Type: "wayland", Class: "user", RuntimePath: "/run/user/1000",
 		CreatedAt: time.Unix(1700000000, 0).UTC().Format(time.RFC3339),
 	}
 	if err := writeJSONAtomic(filepath.Join(stateRoot, "sessions", "c1.json"), rec); err != nil {
 		t.Fatal(err)
 	}
+
+	prevVT := currentVT.Load()
+	t.Cleanup(func() { currentVT.Store(prevVT) })
+	currentVT.Store(2)
 
 	// What sd_login_monitor_new(NULL) asks of the kernel.
 	drain := watch(t, unix.IN_MOVED_TO|unix.IN_DELETE,
@@ -175,7 +179,13 @@ func TestCompatRecordsWakeLoginMonitors(t *testing.T) {
 		}
 	}
 
+	// Nothing to tell, nobody woken.
+	rewriteCompatAggregates()
+	if evs := drain(); len(evs) != 0 {
+		t.Errorf("records that say the same were announced: %v", evs)
+	}
 	// And again for a change to an existing record, the VT-switch case.
+	currentVT.Store(3)
 	rewriteCompatAggregates()
 	seen = map[string]bool{}
 	for _, ev := range drain() {
