@@ -701,6 +701,11 @@ verified with `git tag -v`.
   leading `+` are read as systemd reads them. Such a setting of a unit
   was refused or dropped.
 
+- A time given with the zone abbreviation of the other half of the year,
+  as `12:00 EET` in summer, means that zone's offset, in
+  `slinit-journalctl --since` and the other time arguments. It was read
+  as the local time of that day, an hour off.
+
 ## [4.20.0] — 2026-12-13
 
 **`slinit-journalctl` shows the whole current boot.** One change on top

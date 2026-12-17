@@ -182,8 +182,8 @@ func parse(s string, now time.Time) (time.Time, error) {
 	if off, ok := parseOffset(tz); ok {
 		return orBad(parseIn(head, now, true, time.UTC, off))(s)
 	}
-	if isLocalZoneName(tz, now) {
-		return orBad(parseIn(head, now, true, now.Location(), 0))(s)
+	if off, ok := localAbbreviation(tz, now); ok {
+		return orBad(parseIn(head, now, true, time.FixedZone(tz, off), 0))(s)
 	}
 	if validZoneName(tz) {
 		if loc, err := time.LoadLocation(tz); err == nil {
@@ -242,15 +242,16 @@ func parseOffset(s string) (int, bool) {
 	return off, true
 }
 
-// isLocalZoneName reports whether tz is one of the local zone's
-// abbreviations (tzname[]): its standard and its daylight-saving one.
-func isLocalZoneName(tz string, now time.Time) bool {
+// localAbbreviation returns the offset of tz when it is one of the local
+// zone's abbreviations (tzname[]), its standard or its daylight-saving
+// one: "12:00 EET" is at +02:00 in summer too.
+func localAbbreviation(tz string, now time.Time) (int, bool) {
 	for _, m := range []time.Month{time.January, time.July} {
-		if name, _ := time.Date(now.Year(), m, 1, 12, 0, 0, 0, now.Location()).Zone(); name == tz {
-			return true
+		if name, off := time.Date(now.Year(), m, 1, 12, 0, 0, 0, now.Location()).Zone(); name == tz {
+			return off, true
 		}
 	}
-	return false
+	return 0, false
 }
 
 // validZoneName is the shape of a zone file's name, so a word of a
