@@ -750,6 +750,10 @@ verified with `git tag -v`.
   given the setting, and a file that relied on `!clear`, `!unset` or
   `!import` from a unit no longer has them.
 
+- `RestartSec=` with a value that is no time span is ignored with a
+  warning, as in systemd; it made the whole unit fail to load. An
+  `Environment=` line with a broken quote keeps the assignments before it.
+
 ## [4.20.0] — 2026-12-13
 
 **`slinit-journalctl` shows the whole current boot.** One change on top

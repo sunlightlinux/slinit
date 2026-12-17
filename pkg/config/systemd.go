@@ -1104,7 +1104,15 @@ func applyServiceKey(cfg *SystemdConfig, key, val string, preN, postN *int) []Sy
 			warns = append(warns, SystemdWarning{"NOTE", fmt.Sprintf("Restart=%s → on-failure", val)})
 		}
 	case "RestartSec":
-		cfg.restartDelay = systemdSeconds(val, "")
+		// A value that is no time span is logged and ignored, as above; it
+		// used to fail the whole unit.
+		if v := systemdSeconds(val, ""); v == "infinity" {
+			cfg.restartDelay = v
+		} else if secs, ok := parseSystemdSeconds(val, ""); ok {
+			cfg.restartDelay = secs
+		} else {
+			warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("%s=%s is no time span — ignored, as systemd does", key, val)})
+		}
 	case "TimeoutStopSec", "TimeoutStartSec", "TimeoutSec":
 		// infinity disables the timeout in both; slinit spells it 0.
 		// systemd reads 0 as infinity too (parse_sec_fix_0), and 0 is
@@ -1634,7 +1642,9 @@ func mapEnvironment(cfg *SystemdConfig, key, val string) []SystemdWarning {
 	for {
 		w, r, found, err := extractSystemdWord(rest, true)
 		if err != nil {
-			return append(warns, SystemdWarning{"WARN", fmt.Sprintf("%s=%s: %v — ignored, as systemd ignores it", key, val, err)})
+			// The assignments before it stay, as in systemd.
+			warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("%s=%s: %v — ignored from there on, as systemd ignores it", key, val, err)})
+			break
 		}
 		if !found {
 			break
