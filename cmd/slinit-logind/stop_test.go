@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -282,6 +283,12 @@ func TestDaemonStopInOrder(t *testing.T) {
 	}
 	close(releaseBus)
 	<-done
+	_, quit := m.userMgrs.queue()
+	select {
+	case <-quit:
+	default:
+		t.Error("managers of lingering users are still started")
+	}
 	if got := strings.Join(out.sent(), " "); !strings.Contains(got, "t.T.New ") || !strings.Contains(got, "t.T.NewToo ") {
 		t.Errorf("sent %q, want the signals of both calls", got)
 	}
@@ -602,4 +609,83 @@ func TestStopAfterABurstOfReloads(t *testing.T) {
 	if c := exitOf(t, code); c != 0 {
 		t.Errorf("exit status %d", c)
 	}
+}
+
+// When the bus is lost the daemon exits to be started again, but first
+// answers the Varlink calls it has read.
+func TestLostBusAnswersVarlink(t *testing.T) {
+	orig := varlinkPeerPrivileged
+	varlinkPeerPrivileged = func(*varlinkPeer) bool { return true }
+	t.Cleanup(func() { varlinkPeerPrivileged = orig })
+	m := usersBus(t)
+	server, _ := dbustest.Pair(t)
+	m.conn = server
+	prev := stopTotal
+	stopTotal = time.Minute
+	t.Cleanup(func() { stopTotal = prev })
+	up := make(chan struct{})
+	path, code := serveOn(t, m, func() error { close(up); return nil })
+	<-up
+	v := vlDial(t, path)
+	// Refused in the end (no SessionsMax here), once it has the lock.
+	sessionMu.Lock()
+	v.send(`{"method":"io.systemd.Login.CreateSession","parameters":{"UID":0,"PID":{"pid":` +
+		strconv.Itoa(int(nsLeader(t))) + `},"Type":"tty","Class":"user"}}`)
+	waitUntil(t, 20*time.Second, "the call to be read", func() bool {
+		n, err := unixOutq(v.c.(*net.UnixConn))
+		return err != nil || n == 0
+	})
+	server.Close()
+	select {
+	case c := <-code:
+		code <- c
+		t.Error("the daemon left with the call in progress")
+	case <-time.After(50 * time.Millisecond): // only a wrong one can be seen here
+	}
+	sessionMu.Unlock()
+	if out, err := v.recv(); err != nil || out["error"] == nil {
+		t.Errorf("answer %v, %v; want a refusal", out, err)
+	}
+	if c := exitOf(t, code); c != 1 {
+		t.Errorf("exit status %d, want 1", c)
+	}
+}
+
+// Each method a login or logout hangs on is waited for, by the name the
+// manager has it under.
+func TestAnsweredCalls(t *testing.T) {
+	for _, name := range []string{"CreateSession", "CreateSessionWithPIDFD", "ReleaseSession"} {
+		if !reflect.ValueOf(&manager{}).MethodByName(name).IsValid() {
+			t.Errorf("the manager has no method %s", name)
+		}
+		calls := answeredCalls()
+		server, client := dbustest.Pair(t, calls.CloseReceivedFDs()...)
+		reached, release := make(chan struct{}), make(chan struct{})
+		if err := server.ExportMethodTable(map[string]any{name: func() *dbus.Error {
+			close(reached)
+			<-release
+			return nil
+		}}, "/o", "t.T"); err != nil {
+			t.Fatal(err)
+		}
+		call := client.Object("t.T", "/o").Go("t.T."+name, 0, nil)
+		<-reached
+		if calls.Wait(0) {
+			t.Errorf("a stop does not wait for %s", name)
+		}
+		close(release)
+		<-call.Done
+	}
+}
+
+// unixOutq is how much of what c sent has not been read.
+func unixOutq(c *net.UnixConn) (n int, err error) {
+	raw, err := c.SyscallConn()
+	if err != nil {
+		return 0, err
+	}
+	if cerr := raw.Control(func(fd uintptr) { n, err = unix.IoctlGetInt(int(fd), unix.TIOCOUTQ) }); cerr != nil {
+		return 0, cerr
+	}
+	return n, err
 }
