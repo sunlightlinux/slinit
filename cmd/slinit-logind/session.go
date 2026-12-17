@@ -753,6 +753,7 @@ func (m *manager) endSession(id string, stopped bool) *dbus.Error {
 		m.stopScope(rec)
 	}
 	_ = os.Remove(sessionFile(id))
+	sessionRecords.forget(sessionFile(id))
 	_ = os.Remove(fifoPath(id)) // left by a slinit-logind before 3.16
 	_ = os.Remove(compatSessionFile(id))
 	m.removeScope(rec.Scope) // now, or once its last process has gone

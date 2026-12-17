@@ -21,6 +21,9 @@ type recordCache[T any] struct {
 	recs map[string]cachedRecord[T]
 	// clone makes a copy that shares nothing a caller may write to.
 	clone func(T) T
+	// max bounds it, should records go without forget: over it, all are
+	// read again.
+	max int
 }
 
 type cachedRecord[T any] struct {
@@ -41,13 +44,9 @@ func fileIDOf(st *unix.Stat_t) fileID {
 	return fileID{uint64(st.Dev), st.Ino, st.Size, st.Mtim, st.Ctim}
 }
 
-// recordCacheMax bounds each cache, which a removed record only leaves by
-// being looked for; over it, all are read again.
-const recordCacheMax = 16384
-
 var (
-	sessionRecords = recordCache[SessionRecord]{clone: cloneSessionRecord}
-	userRecords    = recordCache[UserRecord]{clone: func(u UserRecord) UserRecord { return u }}
+	sessionRecords = recordCache[SessionRecord]{max: 16384, clone: cloneSessionRecord}
+	userRecords    = recordCache[UserRecord]{max: 16384, clone: func(u UserRecord) UserRecord { return u }}
 )
 
 func cloneSessionRecord(r SessionRecord) SessionRecord {
@@ -100,7 +99,7 @@ func (c *recordCache[T]) read(path string, out *T) bool {
 		return false
 	}
 	c.mu.Lock()
-	if c.recs == nil || len(c.recs) >= recordCacheMax {
+	if c.recs == nil || len(c.recs) >= c.max {
 		c.recs = map[string]cachedRecord[T]{}
 	}
 	c.recs[path] = cachedRecord[T]{fileIDOf(&st), c.clone(rec)}
@@ -109,6 +108,7 @@ func (c *recordCache[T]) read(path string, out *T) bool {
 	return true
 }
 
+// forget drops a record whose file has gone.
 func (c *recordCache[T]) forget(path string) {
 	c.mu.Lock()
 	delete(c.recs, path)

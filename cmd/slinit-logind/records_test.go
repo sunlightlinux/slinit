@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"testing"
 
 	"golang.org/x/sys/unix"
@@ -175,5 +176,60 @@ func TestChownedCompatFileIsPutRight(t *testing.T) {
 		if err := unix.Lstat(path, &st); err != nil || st.Uid != 0 || st.Gid != 0 {
 			t.Errorf("given to %v, it belongs to %d:%d, %v", owner, st.Uid, st.Gid, err)
 		}
+	}
+}
+
+// cached reports whether c holds a record for path.
+func cached[T any](c *recordCache[T], path string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	_, ok := c.recs[path]
+	return ok
+}
+
+// A session that has ended leaves the cache, and its user with it.
+func TestEndedSessionIsForgotten(t *testing.T) {
+	m := usersBus(t) // with session c1 of uid 1000
+	if err := writeJSONAtomic(userFile(1000), UserRecord{UID: 1000, Name: "alice"}); err != nil {
+		t.Fatal(err)
+	}
+	loadSessionRecords()
+	loadUserRecords()
+	session, user := sessionFile("c1"), userFile(1000)
+	if !cached(&sessionRecords, session) || !cached(&userRecords, user) {
+		t.Fatal("the records are not in the cache: the test shows nothing")
+	}
+	if err := m.releaseSession("c1"); err != nil {
+		t.Fatal(err)
+	}
+	if cached(&sessionRecords, session) {
+		t.Error("the ended session's record is still in memory")
+	}
+	sessionMu.Lock()
+	m.dropUserLocked(1000) // at once, whatever UserStopDelaySec says
+	sessionMu.Unlock()
+	if cached(&userRecords, user) {
+		t.Error("the record of a user who has gone is still in memory")
+	}
+}
+
+func TestRecordCacheIsBounded(t *testing.T) {
+	c := recordCache[UserRecord]{max: 4, clone: func(u UserRecord) UserRecord { return u }}
+	dir := t.TempDir()
+	for uid := uint32(0); uid < 20; uid++ {
+		path := filepath.Join(dir, strconv.Itoa(int(uid)))
+		if err := writeJSONAtomic(path, UserRecord{UID: uid}); err != nil {
+			t.Fatal(err)
+		}
+		var got UserRecord
+		if !c.read(path, &got) || got.UID != uid {
+			t.Fatalf("read %+v, want uid %d", got, uid)
+		}
+		if len(c.recs) > 4 {
+			t.Fatalf("%d records in a cache of 4", len(c.recs))
+		}
+	}
+	if sessionRecords.max <= 0 || userRecords.max <= 0 {
+		t.Error("a cache with no room")
 	}
 }

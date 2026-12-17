@@ -284,6 +284,7 @@ func (m *manager) dropUserLocked(uid uint32) {
 		return
 	}
 	_ = os.Remove(userFile(uid))
+	userRecords.forget(userFile(uid))
 	_ = os.Remove(compatUserFile(uid))
 	if m.conn != nil {
 		m.unregisterUserObject(uid)
