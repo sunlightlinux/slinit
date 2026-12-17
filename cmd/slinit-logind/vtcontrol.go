@@ -351,6 +351,8 @@ func (m *manager) leaveVT() {
 	for _, id := range here {
 		queueDevNotesLocked(pauseDevicesLocked(id, devices[id]))
 	}
+	// Before the VT goes, as systemd does: see devNotes.
+	m.sendDevNotes()
 	if len(here) > 0 {
 		if err := releaseVT(devices[here[0]].vt.f, vt); err != nil {
 			// The switch is not happening; do not leave the

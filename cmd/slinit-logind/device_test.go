@@ -18,6 +18,8 @@ func resetDevices() {
 		closeSessionDevicesLocked(id)
 		delete(devices, id)
 	}
+	devNotesMu.Lock()
+	defer devNotesMu.Unlock()
 	for _, n := range devNotes {
 		if n.fd != nil {
 			_ = n.fd.Close()

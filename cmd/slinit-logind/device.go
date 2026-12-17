@@ -446,8 +446,12 @@ var readForegroundVT = readActiveVT
 
 // The notes owed to controllers go out in the order the devices changed.
 // They are queued under devicesMu, with the change, and sent by one
-// goroutine at a time. Two goroutines handle a VT switch, leaveVT's and
-// the watcher's; each used to send its own notes after letting go of the
+// goroutine at a time, which takes devNotesMu only: devicesMu is held
+// while the kernel switches the VT, and drawing a text console on a
+// panel takes it a quarter of a second. The compositor left behind heard
+// only then that its card was paused, and went on drawing on it.
+//
+// Two goroutines handle a VT switch, leaveVT's and the watcher's; each used to send its own notes after letting go of the
 // lock, so on a quick switch away and back ResumeDevice could leave
 // before the PauseDevice it answers, and the compositor in front then
 // believed its devices paused. A send also waits for the bus, for as
@@ -455,9 +459,11 @@ var readForegroundVT = readActiveVT
 // request of the kernel to leave a VT was then not answered, and the
 // machine stuck on that VT.
 var (
+	// devNotesMu guards the queue. Taken after devicesMu, never before
+	// it.
+	devNotesMu sync.Mutex
 	// devNotes are the notes not sent yet, oldest first, and
-	// devNotesSending says a goroutine is sending them. Guarded by
-	// devicesMu.
+	// devNotesSending says a goroutine is sending them.
 	devNotes        []devNote
 	devNotesSending bool
 	// devNotesSent is closed when that goroutine is done.
@@ -474,8 +480,10 @@ var (
 const devNotesKeep = 2
 
 // queueDevNotesLocked adds notes to the queue. Called with devicesMu held;
-// sendDevNotes follows once it is released.
+// sendDevNotes follows.
 func queueDevNotesLocked(notes []devNote) {
+	devNotesMu.Lock()
+	defer devNotesMu.Unlock()
 	for _, n := range notes {
 		same, oldest := 0, -1
 		for i, o := range devNotes {
@@ -497,6 +505,8 @@ func queueDevNotesLocked(notes []devNote) {
 
 // forgetDevNotesLocked drops what waits for one device of a controller.
 func forgetDevNotesLocked(id, controller string, key devKey) {
+	devNotesMu.Lock()
+	defer devNotesMu.Unlock()
 	devNotes = slices.DeleteFunc(devNotes, func(n devNote) bool {
 		if n.session != id || n.controller != controller || n.key != key {
 			return false
@@ -512,13 +522,14 @@ func forgetDevNotesLocked(id, controller string, key devKey) {
 var sendDevNoteFunc = (*manager).sendDevNote
 
 // sendDevNotes has the queued notes sent, without waiting for them.
+// It may be called with devicesMu held.
 func (m *manager) sendDevNotes() {
-	devicesMu.Lock()
+	devNotesMu.Lock()
 	start := len(devNotes) > 0 && !devNotesSending
 	if start {
 		devNotesSending, devNotesSent = true, make(chan struct{})
 	}
-	devicesMu.Unlock()
+	devNotesMu.Unlock()
 	if start {
 		spawnDevNotes(m.drainDevNotes)
 	}
@@ -531,10 +542,10 @@ func (m *manager) sendDevNotes() {
 func (m *manager) flushDevNotes() {
 	m.sendDevNotes()
 	for {
-		devicesMu.Lock()
+		devNotesMu.Lock()
 		sent := devNotesSent
 		busy := devNotesSending
-		devicesMu.Unlock()
+		devNotesMu.Unlock()
 		if !busy {
 			return
 		}
@@ -544,16 +555,16 @@ func (m *manager) flushDevNotes() {
 
 func (m *manager) drainDevNotes() {
 	for {
-		devicesMu.Lock()
+		devNotesMu.Lock()
 		if len(devNotes) == 0 {
 			devNotesSending = false
 			close(devNotesSent)
-			devicesMu.Unlock()
+			devNotesMu.Unlock()
 			return
 		}
 		n := devNotes[0]
 		devNotes = slices.Delete(devNotes, 0, 1)
-		devicesMu.Unlock()
+		devNotesMu.Unlock()
 		if err := sendDevNoteFunc(m, n); err != nil {
 			m.dbgf("session %s: %s %d:%d to %s: %v", n.session, n.member, n.key.major, n.key.minor, n.controller, err)
 		}

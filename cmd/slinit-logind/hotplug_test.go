@@ -361,6 +361,8 @@ func TestTakeDeviceForgetsAnEarlierGone(t *testing.T) {
 	unix.Close(int(fd))
 	devicesMu.Lock()
 	defer devicesMu.Unlock()
+	devNotesMu.Lock()
+	defer devNotesMu.Unlock()
 	if len(devNotes) != 0 {
 		t.Errorf("still to be sent: %+v", devNotes)
 	}

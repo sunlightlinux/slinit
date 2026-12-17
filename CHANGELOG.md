@@ -24,6 +24,14 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+### Fixed
+
+- `slinit-logind`: a compositor hears that its card is paused before the
+  VT is switched away, as with systemd. Switching to a text console made
+  the kernel draw it first, which took up to 0.3 s on a laptop, and KWin
+  went on drawing on a card it no longer held and was refused the whole
+  time.
+
 ## [4.21.0] — 2026-12-17
 
 **systemd's `PrivateUsers=`, `Wants=` and environment files, a steadier

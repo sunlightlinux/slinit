@@ -176,6 +176,51 @@ func TestLeaveVTPausesEverySessionOnIt(t *testing.T) {
 	}
 }
 
+// The kernel switches the VT while it answers the release, and drawing a
+// text console takes it a quarter of a second on a laptop's panel. The
+// compositor has lost its card by then and has to have heard, or it goes
+// on drawing and is refused.
+func TestPauseIsSentBeforeTheVTHasSwitched(t *testing.T) {
+	resetDevices()
+	(&fakeVT{}).install(t)
+	setVT(t, 4)
+	heldBy(t, "c1", ":1.10", 4, devKey{226, 0})
+	heldBy(t, "c2", ":1.10", 4, devKey{226, 1})
+	devicesMu.Lock()
+	devices["c1"].vt = heldVT{f: openNull(t)}
+	devices["c2"].vt = heldVT{f: openNull(t)}
+	devicesMu.Unlock()
+
+	told := make(chan string, 4)
+	prev := sendDevNoteFunc
+	sendDevNoteFunc = func(_ *manager, n devNote) error { told <- n.member; return nil }
+	t.Cleanup(func() { sendDevNoteFunc = prev })
+	prevInt := ioctlInt
+	ioctlInt = func(f *os.File, req, arg uintptr) error {
+		if req != vtRelDisp {
+			return prevInt(f, req, arg)
+		}
+		for i := range 2 { // still switching
+			select {
+			case member := <-told:
+				if member != "PauseDevice" {
+					t.Errorf("the controller was told %s", member)
+				}
+			case <-time.After(5 * time.Second):
+				t.Errorf("%d of 2 devices' PauseDevice sent while the VT was being switched", i)
+				return nil
+			}
+		}
+		return nil
+	}
+	(&manager{}).leaveVT()
+	waitUntil(t, 10*time.Second, "the sender to finish", func() bool {
+		devNotesMu.Lock()
+		defer devNotesMu.Unlock()
+		return !devNotesSending
+	})
+}
+
 // Behind a bus that does not read, a VT switch goes on, the notes keep
 // their order, and what waits stays bounded however often someone
 // switches.
@@ -213,12 +258,12 @@ func TestDevNotesWaitInOrderBehindAStalledBus(t *testing.T) {
 	for range 10 {
 		currentVT.Store(3)
 		m.syncDevicesToVT()
-		devicesMu.Lock()
+		devNotesMu.Lock()
 		dropped = append(dropped, devNotes[len(devNotes)-1].fd)
 		if n := len(devNotes); n > devNotesKeep {
 			t.Errorf("%d notes wait for one device, want at most %d", n, devNotesKeep)
 		}
-		devicesMu.Unlock()
+		devNotesMu.Unlock()
 		currentVT.Store(4)
 		m.syncDevicesToVT()
 	}
@@ -229,8 +274,8 @@ func TestDevNotesWaitInOrderBehindAStalledBus(t *testing.T) {
 	}
 	close(stalled)
 	waitUntil(t, 10*time.Second, "the notes to be sent", func() bool {
-		devicesMu.Lock()
-		defer devicesMu.Unlock()
+		devNotesMu.Lock()
+		defer devNotesMu.Unlock()
 		return !devNotesSending
 	})
 	mu.Lock()
