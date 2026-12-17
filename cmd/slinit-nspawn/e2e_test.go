@@ -361,7 +361,7 @@ func TestContainerReadsTerminal(t *testing.T) {
 func TestLauncherHangupStopsContainer(t *testing.T) {
 	dir := t.TempDir()
 	out, code := runInUserns(t, dir, `mkdir -p "$DIR/machines"
-S="sleep 46""13" # not the literal, which pgrep -f would find in this script
+S="sleep 4$$" # this run's own: pgrep -f sees the whole host, another run of the test included
 "$NSPAWN" --name t13 --boot "$ROOTFS" --machine-dir "$DIR/machines" --init /bin/sh -- -c "trap 'exit 7' TERM; $S & wait" </dev/null &
 P=$!
 i=0; until [ -e "$DIR/machines/t13" ] && pgrep -f "$S" >/dev/null; do i=$((i+1)); [ $i -gt 50 ] && break; sleep 0.1; done
@@ -390,7 +390,7 @@ true
 func TestNohupLauncherIgnoresHangup(t *testing.T) {
 	dir := t.TempDir()
 	out, code := runInUserns(t, dir, `mkdir -p "$DIR/machines"
-S="sleep 46""15" # not the literal, which pgrep -f would find in this script
+S="sleep 4$$" # this run's own: pgrep -f sees the whole host, another run of the test included
 (trap '' HUP; exec "$NSPAWN" --name t15 --boot "$ROOTFS" --machine-dir "$DIR/machines" --init /bin/sh -- -c "trap 'exit 7' TERM; $S & wait" </dev/null) &
 P=$!
 i=0; until [ -e "$DIR/machines/t15" ] && pgrep -f "$S" >/dev/null; do i=$((i+1)); [ $i -gt 50 ] && break; sleep 0.1; done
@@ -417,7 +417,7 @@ true
 func TestKilledLauncherKillsContainer(t *testing.T) {
 	dir := t.TempDir()
 	out, code := runInUserns(t, dir, `mkdir -p "$DIR/machines"
-S="sleep 46""14" # not the literal, which pgrep -f would find in this script
+S="sleep 4$$" # this run's own: pgrep -f sees the whole host, another run of the test included
 "$NSPAWN" --name t14 --boot "$ROOTFS" --machine-dir "$DIR/machines" --init /bin/sh -- -c "$S & wait" </dev/null &
 P=$!
 i=0; until pgrep -f "$S" >/dev/null; do i=$((i+1)); [ $i -gt 50 ] && break; sleep 0.1; done
