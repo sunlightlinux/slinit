@@ -2067,6 +2067,9 @@ kernel stacks filters and takes the most restrictive result.
     directories per restart, since an *rmdir* of the parent can never
     succeed again.
 
+    A start does the same first when nothing runs in the cgroup any more:
+    processes that outlived the main one keep the stop from removing it.
+
 **cgroup-memory-max**=*N*, **cgroup-memory-high**=*N*,
 **cgroup-memory-min**=*N*, **cgroup-memory-low**=*N*,
 **cgroup-swap-max**=*N*

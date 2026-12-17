@@ -283,6 +283,7 @@ func (s *ScriptedService) BringUp() bool {
 	s.startTimedOut = false
 	s.interruptingStart = false
 
+	s.Record().removeDeadCgroup()
 	if err := s.Record().resolveDeferredRunAs(); err != nil {
 		s.services.logger.Error("Service '%s': %v", s.serviceName, err)
 		return false

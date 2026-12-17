@@ -416,6 +416,7 @@ func (s *BGProcessService) BringUp() bool {
 		return true
 	}
 
+	s.Record().removeDeadCgroup()
 	if err := s.Record().resolveDeferredRunAs(); err != nil {
 		s.services.logger.Error("Service '%s': %v", s.serviceName, err)
 		return false
