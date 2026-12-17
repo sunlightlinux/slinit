@@ -2060,7 +2060,8 @@ apply OS-level changes:
 **log-include**=*regex*, **log-exclude**=*regex*
 :   Filter lines that reach the log target. Multiple patterns OR
     together. Like **log-level-max** and **log-processor**, requires
-    a configured **logfile**.
+    a configured **logfile**. A pattern that does not compile is refused
+    when the service is loaded (since 4.21.0), as one of **log-select**.
 
 **log-rate-limit-interval**=*duration*, **log-rate-limit-burst**=*N*
 :   Token-bucket rate limit for the log pipeline. At most *N* lines

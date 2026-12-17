@@ -157,3 +157,65 @@ func TestStoppedServiceKeepsNoLoggerPipe(t *testing.T) {
 		return true
 	})
 }
+
+// openOutputs counts this process's pipe ends and UDP sockets.
+func openOutputs(t *testing.T) int {
+	t.Helper()
+	udp := map[string]bool{}
+	for _, f := range []string{"/proc/self/net/udp", "/proc/self/net/udp6"} {
+		b, _ := os.ReadFile(f)
+		for _, l := range strings.Split(string(b), "\n") {
+			if c := strings.Fields(l); len(c) > 9 {
+				udp["socket:["+c[9]+"]"] = true
+			}
+		}
+	}
+	fds, err := os.ReadDir("/proc/self/fd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, fd := range fds {
+		if l, err := os.Readlink("/proc/self/fd/" + fd.Name()); err == nil && (strings.HasPrefix(l, "pipe:") || udp[l]) {
+			n++
+		}
+	}
+	return n
+}
+
+// The UDP socket of log-forward-udp and the pipe of the output-logger go
+// with a start that fails at its rotator, and with a stop.
+func TestLogForwardSocketIsClosed(t *testing.T) {
+	defer debug.SetGCPercent(debug.SetGCPercent(-1))
+	set, _ := newTestSet()
+	svc := NewProcessService(set, "svc")
+	svc.SetCommand([]string{"/bin/sleep", "1000"})
+	svc.SetLogType(LogToFile)
+	svc.SetLogFileDetails(filepath.Join(t.TempDir(), "out"), 0o600, -1, -1)
+	svc.SetOutputLogger([]string{"/bin/cat"})
+	svc.SetLogForward("127.0.0.1:9", "rfc3164", 3, "")
+	svc.SetLogFilters([]string{"("}, nil)
+	set.AddService(svc)
+	before := openOutputs(t)
+	closed := func() bool { return openOutputs(t) <= before }
+
+	set.StartService(svc)
+	if st := svc.State(); st != StateStopped {
+		t.Fatalf("state = %v, want STOPPED", st)
+	}
+	waitUntil(t, "the failed start's descriptors to be closed", closed)
+
+	svc.SetLogFilters(nil, nil)
+	set.StartService(svc)
+	if st := waitState(t, svc, StateStarted, 20*time.Second); st != StateStarted {
+		t.Fatalf("state = %v, want STARTED", st)
+	}
+	if closed() {
+		t.Fatal("setup: the service has no pipe and no socket")
+	}
+	set.StopService(svc)
+	if st := waitState(t, svc, StateStopped, 20*time.Second); st != StateStopped {
+		t.Fatalf("state = %v, want STOPPED", st)
+	}
+	waitUntil(t, "the stopped service's descriptors to be closed", closed)
+}

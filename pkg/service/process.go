@@ -3443,6 +3443,7 @@ func (s *ProcessService) startProcess() error {
 				if c, ok := loggerSink.(io.Closer); ok {
 					c.Close()
 				}
+				forwarder.Close()
 				s.dropStartOutput(nil, nil)
 				return fmt.Errorf("failed to create log rotator: %w", err)
 			}

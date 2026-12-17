@@ -1548,6 +1548,16 @@ func (dl *DirLoader) validateDesc(name string, desc *ServiceDescription) error {
 		}
 	}
 
+	// A pattern that does not compile failed every start of the service,
+	// with nothing said when it was loaded. Where no start looks at it, it
+	// is still let be.
+	if desc.Type == service.TypeProcess && (desc.LogType == service.LogToJournal ||
+		desc.LogType == service.LogToFile && desc.LogFile != "") {
+		if err := service.CheckLogFilters(desc.LogInclude, desc.LogExclude, desc.LogSelect); err != nil {
+			return &ServiceLoadError{ServiceName: name, Message: err.Error()}
+		}
+	}
+
 	// alert-level without alert-file is a config typo — no sink is
 	// declared, so the threshold has nothing to route to. alert-file
 	// alone falls back to a default of warn (see resolveAlertLevel);

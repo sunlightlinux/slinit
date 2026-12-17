@@ -228,6 +228,13 @@ verified with `git tag -v`.
   program can rely on them. A service that used one of these names for
   something else needs another name.
 
+- **A `log-include`, `log-exclude` or `log-select` pattern that does not
+  compile is refused when the service is loaded.** Every start of such a
+  service failed before. Compatibility: the service is now missing, with the
+  reason, instead of failing at its start, and so is a service that hard
+  depends on it. A filter that nothing reads, such as one without a
+  `logfile`, is still let be.
+
 ### Added
 
 - **slinit-logind: a device unplugged while a session holds it.** As
@@ -653,6 +660,10 @@ verified with `git tag -v`.
   `import-credential`, a store that was there but could not be read (no free
   descriptor, an I/O error) counted as empty, and the service started without
   its credential with nothing said. Loading the service now warns.
+
+- **The socket of `log-forward-udp` is closed when the service stops.** With
+  a `logfile` beside it, it stayed open until the next start, and one more
+  was left by each start that failed to set up its log.
 
 ## [4.20.0] — 2026-12-13
 

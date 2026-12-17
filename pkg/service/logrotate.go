@@ -368,25 +368,39 @@ func NewLogRotator(cfg LogRotatorConfig) (*LogRotator, error) {
 		lr.filePerms = 0600
 	}
 
+	if err := lr.compileFilters(cfg.Includes, cfg.Excludes, cfg.Select); err != nil {
+		return nil, err
+	}
+
+	return lr, nil
+}
+
+// CheckLogFilters says what keeps the log-include, log-exclude and
+// log-select patterns of a service from being used, or nil.
+func CheckLogFilters(includes, excludes, sel []string) error {
+	return new(LogRotator).compileFilters(includes, excludes, sel)
+}
+
+func (lr *LogRotator) compileFilters(includes, excludes, sel []string) error {
 	// Compile include/exclude patterns
-	for _, pat := range cfg.Includes {
+	for _, pat := range includes {
 		re, err := regexp.Compile(pat)
 		if err != nil {
-			return nil, fmt.Errorf("invalid log-include pattern '%s': %w", pat, err)
+			return fmt.Errorf("invalid log-include pattern '%s': %w", pat, err)
 		}
 		lr.includes = append(lr.includes, re)
 	}
-	for _, pat := range cfg.Excludes {
+	for _, pat := range excludes {
 		re, err := regexp.Compile(pat)
 		if err != nil {
-			return nil, fmt.Errorf("invalid log-exclude pattern '%s': %w", pat, err)
+			return fmt.Errorf("invalid log-exclude pattern '%s': %w", pat, err)
 		}
 		lr.excludes = append(lr.excludes, re)
 	}
 	// Compile the s6-log-style selection chain.
-	for _, tok := range cfg.Select {
+	for _, tok := range sel {
 		if len(tok) < 2 || (tok[0] != '+' && tok[0] != '-') {
-			return nil, fmt.Errorf(
+			return fmt.Errorf(
 				"log-select token must start with '+' or '-': %q", tok)
 		}
 		pattern := tok[1:]
@@ -398,15 +412,14 @@ func NewLogRotator(cfg LogRotatorConfig) (*LogRotator, error) {
 		}
 		re, err := regexp.Compile(pattern)
 		if err != nil {
-			return nil, fmt.Errorf("invalid log-select regex %q: %w", tok, err)
+			return fmt.Errorf("invalid log-select regex %q: %w", tok, err)
 		}
 		lr.selectChain = append(lr.selectChain, selectEntry{
 			include: tok[0] == '+',
 			re:      re,
 		})
 	}
-
-	return lr, nil
+	return nil
 }
 
 // selectEntry is one link in the s6-log-style selection chain.
@@ -484,6 +497,9 @@ func (lr *LogRotator) readLoop(pipeR *os.File, doneCh chan struct{}) {
 		}
 		lr.running = false
 		lr.mu.Unlock()
+		// Nothing is left to send. Kept for the next start's Close, the
+		// UDP socket of a stopped service stayed open.
+		lr.forwarder.Close()
 		close(doneCh)
 	}()
 
