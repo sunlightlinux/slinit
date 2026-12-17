@@ -256,6 +256,14 @@ verified with `git tag -v`.
 
 ### Added
 
+- **`slinitctl --no-block COMMAND`,** systemctl's spelling of
+  `--no-wait`, and the options that only shape systemctl's output
+  (`--no-pager`, `--no-legend`, `--plain`, `--full`, `-l`,
+  `--no-ask-password`) before the command. They were taken after it only,
+  and udev rules, dhcpcd's hooks and NetworkManager's dispatchers write
+  `systemctl --no-block restart X`; with slinitctl that was "Unknown
+  command: --no-block". Since 4.21.0.
+
 - **`finish-command` on scripted and bgprocess services,** systemd's
   `ExecStopPost=` on a oneshot or a forking service: after the
   `stop-command`, after a start that failed, timed out or was cancelled,

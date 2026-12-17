@@ -152,6 +152,12 @@ func TestScriptingContract(t *testing.T) {
 		{"slinitctl", []string{"start", "failer"}, 1, "", "failed to start"},
 		{"slinitctl", []string{"start", "nope"}, 1, "", "not found"},
 		{"slinitctl", []string{"--no-wait", "start", "nope"}, 1, "", "not found"},
+		// systemctl's options before the command, as udev rules and
+		// hook scripts write them.
+		{"slinitctl", []string{"--no-block", "start", "up"}, 0, "", ""},
+		{"slinitctl", []string{"--no-block", "start", "nope"}, 1, "", "not found"},
+		{"slinitctl", []string{"--no-pager", "--full", "-l", "--plain", "is-started", "up"}, 0, "STARTED", ""},
+		{"slinitctl", []string{"--all", "list"}, 2, "", "Unknown command"},
 		{"slinitctl", []string{"start", "bad"}, 1, "", "description error"},
 		{"slinitctl", []string{"stop", "down"}, 0, "already stopped", ""},
 		{"slinitctl", []string{"stop", "pinned"}, 1, "", "pinned"},

@@ -59,9 +59,10 @@ them (`status -- -l`). A lone **-** is an argument, not an option.
 **run**'s options also end at its command, whose own options follow.
 
 systemctl's options that only shape its output are accepted after any
-command but **run**, and do nothing (since 4.15.0): **\--no-pager**,
-**\--no-legend**, **\--plain**, **\--no-ask-password**, **-l** and
-**\--full** (where the command has no option of that name), **-a** and
+command but **run** (since 4.15.0) and before any command (since
+4.21.0), and do nothing: **\--no-pager**, **\--no-legend**,
+**\--plain**, **\--no-ask-password**, **-l** and **\--full** (where the
+command has no option of that name); and, after the command only, **-a** and
 **\--all** after the listing commands (**list**, **list-timers**,
 **list-sockets**, **list-paths**, **list-unit-files**, **list5**), which
 show every loaded service or file already, and **\--system** when the
@@ -74,7 +75,8 @@ that choose what systemctl acts on stay usage errors where slinitctl
 has no meaning for them, with a word on what to type: **\--type**
 (except after **list** and **list-unit-files**, which take it and
 **\--state** since 4.15.0), **\--user** (before the command),
-**\--no-block** where slinitctl has **\--no-wait** instead.
+**\--no-block** after a command that waits for nothing (before the
+command it is taken with any, since 4.21.0).
 
 The commands that start or stop (**start**, **stop**, **restart**,
 **wake**, **release**) also take **-q**/**\--quiet** and
@@ -105,10 +107,12 @@ verbs that restart (**try-restart**, **condrestart**,
 **-q**, **\--quiet**
 :   Suppress informational output.
 
-**\--no-wait**
+**\--no-wait**, **\--no-block**
 :   For **start**, **stop** and **restart**, return as soon as the daemon
     has accepted the request instead of waiting for the service to reach
     **STARTED** or **STOPPED**, or fail. Also implies **\--quiet**.
+    **\--no-block** is systemctl's name for it (before the command since
+    4.21.0), as udev rules and hook scripts write it.
 
 **-w** *SEC*, **\--wait** *SEC*, **\--wait=***SEC*
 :   Fail with a timeout error if the daemon does not reply within

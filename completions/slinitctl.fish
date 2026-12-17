@@ -17,7 +17,7 @@ complete -c slinitctl -f
 complete -c slinitctl -n "not __fish_seen_subcommand_from $commands" -s p -l socket-path -rF -d 'Control socket path'
 complete -c slinitctl -n "not __fish_seen_subcommand_from $commands" -s s -l system -d 'Connect to system service manager'
 complete -c slinitctl -n "not __fish_seen_subcommand_from $commands" -s u -l user -d 'Connect to user service manager'
-complete -c slinitctl -n "not __fish_seen_subcommand_from $commands" -l no-wait -d 'Do not wait for command completion'
+complete -c slinitctl -n "not __fish_seen_subcommand_from $commands" -l no-wait -l no-block -d 'Do not wait for command completion'
 complete -c slinitctl -n "not __fish_seen_subcommand_from $commands" -s w -l wait -r -d 'Fail after SEC seconds if the daemon does not reply (0 = no cap)'
 complete -c slinitctl -n "not __fish_seen_subcommand_from $commands" -l pin -d 'Pin service in started/stopped state (start/stop)'
 complete -c slinitctl -n "not __fish_seen_subcommand_from $commands" -s f -l force -d 'Force stop even with dependents (stop/restart)'

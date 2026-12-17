@@ -85,6 +85,16 @@ var systemctlNoOps = []cmdOpt{
 	{names: "--system", help: "when the instance spoken to is the system one"},
 }
 
+// isGlobalNoOp reports whether a is one of systemctlNoOps that means
+// nothing before the command either, where systemctl takes it as well
+// (`systemctl --no-pager status x`). --all does: it is about what is
+// listed.
+func isGlobalNoOp(a string) bool {
+	return slices.ContainsFunc(systemctlNoOps, func(o cmdOpt) bool {
+		return o.names != "-a, --all" && slices.Contains(o.spellings(), a)
+	})
+}
+
 // allListVerbs are the commands whose listing already shows what
 // systemctl's -a/--all adds (inactive units): every one loaded, or
 // every file. Elsewhere --all means something else, or nothing.
@@ -128,7 +138,7 @@ func optionHint(command, opt string) string {
 	case name == "--type" || name == "-t":
 		return "; every slinit unit is a service: leave it out"
 	case name == "--no-block":
-		return "; slinitctl's is --no-wait, before the command"
+		return "; put it before the command (or --no-wait, the same)"
 	case name == "--user":
 		return "; it chooses the instance: put it before the command"
 	case (name == "--kill-whom" || name == "--kill-who") && strings.HasSuffix(opt, "=control"):

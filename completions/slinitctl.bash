@@ -7,7 +7,7 @@ _slinitctl_commands() {
 }
 
 _slinitctl_global_flags() {
-    echo "-p --socket-path -s --system -u --user --no-wait -w --wait --pin -f --force --ignore-unstarted -o --offline -d --services-dir --from --use-passed-cfd --dinit-compat -q --quiet -h --help --version"
+    echo "-p --socket-path -s --system -u --user --no-wait --no-block -w --wait --pin -f --force --ignore-unstarted -o --offline -d --services-dir --from --use-passed-cfd --dinit-compat -q --quiet -h --help --version"
 }
 
 # A command's own options, completed after it.

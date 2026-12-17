@@ -98,7 +98,7 @@ func main() {
 		case args[0] == "--user" || args[0] == "-u":
 			userMode = true
 			args = args[1:]
-		case args[0] == "--no-wait":
+		case args[0] == "--no-wait" || args[0] == "--no-block":
 			noWait = true
 			args = args[1:]
 		case args[0] == "-w" || args[0] == "--wait":
@@ -169,6 +169,8 @@ func main() {
 		case args[0] == "--version":
 			fmt.Printf("slinitctl version %s\n", version)
 			os.Exit(0)
+		case isGlobalNoOp(args[0]):
+			args = args[1:]
 		default:
 			goto doneFlags
 		}
@@ -907,7 +909,7 @@ var globalOpts = []cmdOpt{
 	{names: "-p, --socket-path", arg: "PATH", help: "Control socket path"},
 	{names: "-s, --system", help: "Connect to system service manager"},
 	{names: "-u, --user", help: "Connect to user service manager"},
-	{names: "--no-wait", help: "Do not wait for command completion"},
+	{names: "--no-wait, --no-block", help: "Do not wait for command completion"},
 	{names: "-w, --wait", arg: "SEC", help: "Fail after SEC seconds if the daemon does not reply (0 = no cap)"},
 	{names: "--pin", help: "Pin service in started/stopped state (start/stop)"},
 	{names: "-f, --force", help: "Force stop even with dependents (stop/restart)"},

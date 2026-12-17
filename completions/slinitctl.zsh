@@ -138,7 +138,7 @@ _slinitctl() {
         '(-p --socket-path)'{-p,--socket-path}'[Control socket path]:path:_files'
         '(-s --system)'{-s,--system}'[Connect to system service manager]'
         '(-u --user)'{-u,--user}'[Connect to user service manager]'
-        '--no-wait[Do not wait for command completion]'
+        '(--no-wait --no-block)'{--no-wait,--no-block}'[Do not wait for command completion]'
         '(-w --wait)'{-w,--wait}'[Fail after SEC seconds if the daemon does not reply (0 = no cap)]:sec: '
         '--pin[Pin service in started/stopped state (start/stop)]'
         '(-f --force)'{-f,--force}'[Force stop even with dependents (stop/restart)]'
