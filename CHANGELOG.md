@@ -645,6 +645,10 @@ verified with `git tag -v`.
   `WATCHDOG=1` were never seen, so it was stopped as hung. The error is
   logged and the reading goes on.
 
+- **The services directory watch makes up for a failed first listing.** With
+  no free descriptor at that moment the directory was taken as empty, and a
+  change to a service in it was reported as a new service.
+
 ## [4.20.0] — 2026-12-13
 
 **`slinit-journalctl` shows the whole current boot.** One change on top

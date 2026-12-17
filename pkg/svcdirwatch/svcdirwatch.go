@@ -100,9 +100,9 @@ type Watcher struct {
 	// removed); Run re-adds them every rewatchInterval, so one that is
 	// created again is watched again.
 	lost map[string]struct{}
-	// unread holds the dirs a rescan could not list; Run tries them again
-	// as often.
-	unread      map[string]struct{}
+	// unread holds the dirs that could not be listed; Run tries them again
+	// as often. True: AddDir's listing, which is still to be made.
+	unread      map[string]bool
 	lastRewatch time.Time
 	quit        chan struct{}
 	done        chan struct{}
@@ -134,7 +134,7 @@ func New(logger Logger, handler Handler, opts Options) (*Watcher, error) {
 		pending: make(map[string]*pending),
 		known:   make(map[string]struct{}),
 		lost:    make(map[string]struct{}),
-		unread:  make(map[string]struct{}),
+		unread:  make(map[string]bool),
 		quit:    make(chan struct{}),
 		done:    make(chan struct{}),
 	}, nil
@@ -165,17 +165,7 @@ func (w *Watcher) AddDir(dir string) error {
 	w.byWd[int32(wd)] = dir
 	// Snapshot existing entries so we can distinguish first
 	// appearance from in-place modification.
-	entries, _ := os.ReadDir(dir)
-	for _, e := range entries {
-		name := e.Name()
-		if !isServiceFile(name) {
-			continue
-		}
-		if !e.Type().IsRegular() {
-			continue
-		}
-		w.known[key(dir, name)] = struct{}{}
-	}
+	w.listLocked(dir, true)
 	w.mu.Unlock()
 	return nil
 }
@@ -236,13 +226,20 @@ func (w *Watcher) rewatchLost() {
 // listed (no free descriptor) is kept for another try: taken as empty, the
 // files that had come were never reported, and every one that was there
 // was reported modified. Caller holds w.mu.
-func (w *Watcher) rescanLocked(dir string) {
+func (w *Watcher) rescanLocked(dir string) { w.listLocked(dir, false) }
+
+// listLocked is rescanLocked, or with first set AddDir's listing, which
+// reports nothing: what it finds is what was there. One that failed stays
+// the first until it succeeds. Caller holds w.mu.
+func (w *Watcher) listLocked(dir string, first bool) {
+	waiting, again := w.unread[dir]
+	first = first || waiting
 	entries, err := readDir(dir)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		if _, again := w.unread[dir]; !again {
-			w.logger.Warn("svcdirwatch: cannot rescan %q, trying again: %v", dir, err)
+		if !again {
+			w.logger.Warn("svcdirwatch: cannot list %q, trying again: %v", dir, err)
 		}
-		w.unread[dir] = struct{}{}
+		w.unread[dir] = first
 		return
 	}
 	delete(w.unread, dir)
@@ -253,9 +250,17 @@ func (w *Watcher) rescanLocked(dir string) {
 			continue
 		}
 		onDisk[name] = struct{}{}
-		if _, ok := w.known[key(dir, name)]; !ok {
-			w.scheduleLocked(dir, name)
+		k := key(dir, name)
+		if _, ok := w.known[k]; ok {
+			continue
 		}
+		if first {
+			if _, ok := w.pending[k]; !ok { // else it came since the watch
+				w.known[k] = struct{}{}
+			}
+			continue
+		}
+		w.scheduleLocked(dir, name)
 	}
 	prefix := dir + "/"
 	for k := range w.known {

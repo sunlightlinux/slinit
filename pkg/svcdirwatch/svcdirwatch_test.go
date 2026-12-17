@@ -579,6 +579,51 @@ func TestFailedRescanIsTriedAgain(t *testing.T) {
 	}
 }
 
+// The listing AddDir could not make is made later, and reports nothing of
+// what was there: those files were taken as absent, so a change to one was
+// reported as a new service.
+func TestFailedFirstListingIsMadeLater(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "old"), "x\n")
+	oldInterval := rewatchInterval
+	rewatchInterval = 10 * time.Millisecond
+	listed := make(chan struct{}, 100)
+	var calls atomic.Int32
+	readDir = func(string) ([]os.DirEntry, error) {
+		if calls.Add(1) > 3 {
+			defer func() { listed <- struct{}{} }()
+			return os.ReadDir(dir)
+		}
+		return nil, &os.PathError{Op: "open", Path: dir, Err: syscall.EMFILE}
+	}
+	var r recorder
+	r.expect(1)
+	w, err := New(testLogger{}, r.handler(), Options{DebounceInterval: 10 * time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.AddDir(dir); err != nil {
+		t.Fatal(err)
+	}
+	go w.Run()
+	t.Cleanup(func() {
+		w.Close()
+		readDir, rewatchInterval = os.ReadDir, oldInterval
+	})
+	select {
+	case <-listed:
+	case <-time.After(20 * time.Second):
+		t.Fatal("the directory was not listed again")
+	}
+	w.mu.Lock() // held until the listing is recorded
+	w.mu.Unlock()
+	writeFile(t, filepath.Join(dir, "old"), "y\n")
+	r.wait(t, 20*time.Second)
+	if got := r.snapshot(); len(got) != 1 || got[0] != "modified:old" {
+		t.Fatalf("want [modified:old], got %v", got)
+	}
+}
+
 // A services-dir removed and created again must be watched again.
 func TestRecreatedDirIsWatchedAgain(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "d")
