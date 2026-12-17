@@ -617,6 +617,16 @@ verified with `git tag -v`.
   read was taken as empty, so new services were not noticed and every known
   one was reported modified.
 
+- **A frozen service no longer holds PID 1.** After `slinitctl freeze`, a
+  command started in the service's cgroup (its `reload-command`, its
+  `stop-command`, a restart under `smooth-recovery`) never got as far as its
+  exec, and slinit waited for that with its scheduling lock held: no service
+  started or stopped any more, and `slinitctl thaw` was not answered either.
+  Such a start is now refused, with the reason. The stop of a service frozen
+  with `slinitctl freeze` thaws it first; it lasted until the
+  `stop-timeout` and ended in a kill, or never ended with
+  `stop-timeout = 0`.
+
 ## [4.20.0] — 2026-12-13
 
 **`slinit-journalctl` shows the whole current boot.** One change on top

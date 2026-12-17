@@ -19,15 +19,44 @@ import (
 // vanished).
 //
 // Idempotent: writing "1" to an already-frozen cgroup is a no-op.
+//
+// It takes the scheduling lock, which every start holds: a cgroup frozen
+// between a start's look at it and its fork would hold PID 1. Thaw does
+// not take it, nor may it ever need to.
 func (sr *ServiceRecord) Freeze() error {
-	return sr.writeFreezerState("1")
+	sr.services.queueMu.Lock()
+	defer sr.services.queueMu.Unlock()
+	if err := sr.writeFreezerState("1"); err != nil {
+		return err
+	}
+	sr.frozen.Store(true)
+	return nil
 }
 
 // Thaw resumes a frozen service by writing "0" to cgroup.freeze.
 // The complement of Freeze; safe to call on a service that isn't
 // currently frozen (no-op).
 func (sr *ServiceRecord) Thaw() error {
-	return sr.writeFreezerState("0")
+	if err := sr.writeFreezerState("0"); err != nil {
+		return err
+	}
+	sr.frozen.Store(false)
+	return nil
+}
+
+// thawForStop thaws a service Freeze froze as its stop begins, as a
+// paused one is continued (resumeForStop). A frozen process takes no
+// signal but SIGKILL: without it the stop lasted until the stop-timeout's
+// kill, with no chance to clean up, and for good with stop-timeout = 0.
+func (sr *ServiceRecord) thawForStop() {
+	if !sr.frozen.Load() {
+		return
+	}
+	if err := sr.Thaw(); err != nil {
+		sr.services.logger.Error("Service '%s': thawing it to stop it: %v", sr.serviceName, err)
+		return
+	}
+	sr.services.logger.Info("Service '%s': thawed to be stopped", sr.serviceName)
 }
 
 // IsFrozen reads cgroup.freeze and reports whether the service is

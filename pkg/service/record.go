@@ -512,6 +512,7 @@ type ServiceRecord struct {
 	startOnPaths []StartOnPathSpec
 	// startOnPathMkdir: start-on-path-make-directory's mode, 0 for none.
 	startOnPathMkdir uint32
+	frozen           atomic.Bool // by Freeze
 
 	// AppArmor confinement. appArmorLoad is an absolute path to a
 	// profile parsed (apparmor_parser -r) before the service starts;
@@ -4770,6 +4771,7 @@ func (sr *ServiceRecord) ExecuteTransition() {
 	} else if sr.state.Load() == StateStopping {
 		if !sr.waitingForDeps || sr.stopCheckDependents() {
 			sr.waitingForDeps = false
+			sr.thawForStop()
 			sr.self.BringDown()
 		}
 	}

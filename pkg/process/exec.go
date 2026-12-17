@@ -768,6 +768,12 @@ func StartProcess(params ExecParams) (int, <-chan ChildExit, error) {
 		cmd.Env = append(cmd.Env, env...)
 	}
 
+	if cmd.SysProcAttr.UseCgroupFD {
+		if err := refuseFrozenCgroup(params.SpawnCgroupPath()); err != nil {
+			return 0, nil, &ExecError{Stage: StageEnterCgroup, Err: err}
+		}
+	}
+
 	// Per-service umask: apply just before fork so the child inherits it,
 	// then restore immediately. Safe because every StartProcess call runs
 	// serialized under ServiceSet.queueMu — no other goroutine forks or
