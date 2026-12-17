@@ -24,6 +24,39 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+## [4.21.0] — 2026-12-17
+
+**systemd's `PrivateUsers=`, `Wants=` and environment files, a steadier
+`slinit-logind`, and limits on what a service's user can cost the
+others.** One hundred and eighty commits on top of 4.20.0. Three
+directives are new: `private-users`, `wants:` and `env-file-format`;
+`finish-command` now works on scripted and bgprocess services too. No
+wire command or reply is added, and the control protocol stays at version
+7. It is a minor because of what changes for an existing setup. Every
+behaviour change is listed below with its Compat note; the ones most
+likely to be met first:
+
+- **Install `slinit` and `slinit-runner` from the same version.** A
+  service with `run-as`, or with `delegate`, is now started through the
+  runner, and is STARTED a few milliseconds later, once its command runs.
+- **`rlimit-stack` and `LimitSTACK=` take effect.** In most starts they
+  did not before. A value that is too small now stops the program, or
+  refuses a long command line.
+- **A `finish-command` on a scripted or bgprocess service runs.** It was
+  ignored with a warning; remove one that was not meant to run.
+- **`PrivateUsers=yes` in a systemd unit is carried out**, so the service
+  sees other users' files as `nobody`'s. Where the kernel gives no user
+  namespace the unit no longer starts, as under systemd.
+- **A `%` in a systemd unit is a specifier in more places**: a single
+  `%s` meant for `printf`, or `%H` for `date`, has to be written `%%s`.
+- **Units converted from systemd before this version** keep their
+  environment files read the old way; convert them again, or add
+  `env-file-format = systemd`.
+- **`slinit-coredumpctl` as a normal user no longer reads the core of a
+  process that started as root**, or had capabilities.
+- **`delegate = yes` in a slice enables every controller**, `cpu`
+  included; name the controllers where threads need realtime priority.
+
 ### Security
 
 - **A false length in a D-Bus message no longer reserves memory for it.**
@@ -106,8 +139,9 @@ verified with `git tag -v`.
   - taking the controllers out of a cgroup before a start looks at 512
     cgroups, and takes them out of 5 levels. With more, a service whose
     cgroup holds such a tree, with nothing running in it, is no longer
-    started, where it was before, until the empty cgroups are removed; the error says so. With `delegate = yes` a start first removes
-    what the last stop had to leave, up to 1024 cgroups each time;
+    started, where it was before, until the empty cgroups are removed;
+    the error says so. With `delegate = yes` a start first removes what
+    the last stop had to leave, up to 1024 cgroups each time;
   - the stop of a service with `delegate = yes` removes up to 1024 of the
     cgroups it left at once. For more it stays STOPPING, up to 10 s, while
     the rest is removed and other services go on;
