@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -627,6 +628,34 @@ func TestSystemdExecArgv0Unwritable(t *testing.T) {
 	desc, _ := convertWarns(t, "[Service]\nExecStart=:@/bin/sleep \"a$SLINIT_ARGV0_PROBE $$\" 10\n")
 	if desc.Argv0 != "a$SLINIT_ARGV0_PROBE $$" {
 		t.Errorf(`":@": command-argv0 = %q; want it literal, "a$SLINIT_ARGV0_PROBE $$"`, desc.Argv0)
+	}
+}
+
+// systemd expands no variable in a path: "$" is a character of it. slinit's
+// own settings do expand, so the path was another one, or empty.
+func TestSystemdPathsKeepDollars(t *testing.T) {
+	t.Setenv("PATHPROBE", "expanded")
+	desc, _ := convertWarns(t, `[Service]
+ExecStart=/bin/true
+PIDFile=/run/$PATHPROBE.pid
+WorkingDirectory=/srv/$PATHPROBE/$$
+RootDirectory=/jail/${PATHPROBE}
+EnvironmentFile=/etc/$PATHPROBE
+EnvironmentFile=-/etc/b$PATHPROBE
+RuntimeDirectory=r$PATHPROBE r2
+StateDirectory=s$1
+CacheDirectory=c$PATHPROBE
+LogsDirectory=l$PATHPROBE
+ConfigurationDirectory=e$PATHPROBE
+`)
+	got := append([]string{desc.PIDFile, desc.WorkingDir, desc.Chroot}, desc.EnvFiles...)
+	for _, d := range [][]string{desc.RuntimeDirs, desc.StateDirs, desc.CacheDirs, desc.LogsDirs, desc.ConfigDirs} {
+		got = append(got, d...)
+	}
+	want := []string{"/run/$PATHPROBE.pid", "/srv/$PATHPROBE/$$", "/jail/${PATHPROBE}", "/etc/$PATHPROBE", "/etc/b$PATHPROBE",
+		"r$PATHPROBE", "r2", "s$1", "c$PATHPROBE", "l$PATHPROBE", "e$PATHPROBE"}
+	if !slices.Equal(got, want) {
+		t.Errorf("got  %q\nwant %q", got, want)
 	}
 }
 

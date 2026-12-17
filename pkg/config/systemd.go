@@ -1395,7 +1395,7 @@ func applyServiceKey(cfg *SystemdConfig, key, val string, preN, postN *int) []Sy
 					key, n, n, name, key, name)})
 			}
 		}
-		cfg.mapped = append(cfg.mapped, kvPair{systemdDirNames[key], trimQuotes(val)})
+		cfg.mapped = append(cfg.mapped, kvPair{systemdDirNames[key], literalDollars(trimQuotes(val))})
 	case "OOMScoreAdjust":
 		// oom-score-adj, not oom-score-adjust: the note this replaces
 		// named a directive that does not exist, so an operator
@@ -3034,21 +3034,22 @@ func emitSlinitFile(w io.Writer, c *SystemdConfig, loaded bool) {
 	if len(c.supGroups) > 0 {
 		fmt.Fprintf(w, "supplementary-groups = %s\n", strings.Join(c.supGroups, " "))
 	}
+	// systemd expands no variable in these paths, only specifiers.
 	for i, f := range c.envFiles {
 		op := "="
 		if i > 0 {
 			op = "+="
 		}
-		fmt.Fprintf(w, "env-file %s %s\n", op, f)
+		fmt.Fprintf(w, "env-file %s %s\n", op, literalDollars(f))
 	}
 	if c.workingDir != "" {
-		fmt.Fprintf(w, "working-dir = %s\n", c.workingDir)
+		fmt.Fprintf(w, "working-dir = %s\n", literalDollars(c.workingDir))
 	}
 	if c.chroot != "" {
-		fmt.Fprintf(w, "chroot = %s\n", c.chroot)
+		fmt.Fprintf(w, "chroot = %s\n", literalDollars(c.chroot))
 	}
 	if c.pidFile != "" {
-		fmt.Fprintf(w, "pid-file = %s\n", c.pidFile)
+		fmt.Fprintf(w, "pid-file = %s\n", literalDollars(c.pidFile))
 	}
 	if c.termSignal != "" {
 		fmt.Fprintf(w, "term-signal = %s\n", c.termSignal)

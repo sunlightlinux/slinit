@@ -577,6 +577,11 @@ verified with `git tag -v`.
   likewise no longer ends a job whose command could not be run for that
   reason.
 
+- **A `$` in a systemd unit's paths is a `$`.** `WorkingDirectory=`,
+  `RootDirectory=`, `PIDFile=`, `EnvironmentFile=` and the
+  `RuntimeDirectory=` family were handed on as written, and slinit
+  expanded `$NAME` in them, which systemd does not.
+
 ## [4.20.0] — 2026-12-13
 
 **`slinit-journalctl` shows the whole current boot.** One change on top
