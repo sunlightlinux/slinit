@@ -95,3 +95,14 @@ func TestSystemdListLines(t *testing.T) {
 		t.Errorf("system-call-log %q", d.SystemCallLog)
 	}
 }
+
+// SystemCallLog= only logs: an unknown name is left out, not the unit.
+func TestSystemdSystemCallLogUnknown(t *testing.T) {
+	d, warns := convertWarns(t, "[Service]\nExecStart=/bin/true\nSystemCallLog=open,nosuchcall close\nSystemCallLog=nosuchcall\n")
+	if !slices.Equal(d.SystemCallLog, []string{"open", "close"}) || !sockWarned(warns, "nosuchcall is no system call slinit knows") {
+		t.Errorf("system-call-log %q, %v", d.SystemCallLog, warns)
+	}
+	if d, _ = convertWarns(t, "[Service]\nExecStart=/bin/true\nSystemCallLog=~open close\n"); !slices.Equal(d.SystemCallLog, []string{"~open", "close"}) {
+		t.Errorf("system-call-log %q", d.SystemCallLog)
+	}
+}

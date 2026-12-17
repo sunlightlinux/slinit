@@ -792,6 +792,10 @@ verified with `git tag -v`.
   now expanded, where such a timer was "not read". A second `OnBootSec=`
   or `OnActiveSec=`, of which slinit keeps the earliest, gives a warning.
 
+- An unknown name in a systemd unit's `SystemCallLog=`, and one written
+  with commas, no longer fails the unit: the name is left out with a
+  warning.
+
 ## [4.20.0] — 2026-12-13
 
 **`slinit-journalctl` shows the whole current boot.** One change on top

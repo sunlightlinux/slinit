@@ -1362,7 +1362,24 @@ func applyServiceKey(cfg *SystemdConfig, key, val string, preN, postN *int) []Sy
 		// kill, or any errno name — slinit knows every one.
 		cfg.mapped = append(cfg.mapped, kvPair{"system-call-error-number", trimQuotes(val)})
 	case "SystemCallLog":
-		cfg.addOrReset("system-call-log", trimQuotes(val))
+		// It only logs, so a name slinit does not know is left out, as
+		// systemd does; it must not cost the unit.
+		v, invert := strings.CutPrefix(strings.TrimSpace(trimQuotes(val)), "~")
+		var kept []string
+		for _, n := range strings.FieldsFunc(v, func(r rune) bool { return r == ',' || r == ' ' || r == '\t' }) {
+			if !settingTakes("system-call-log", n) {
+				warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("%s=%s: %s is no system call slinit knows — not logged", key, val, n)})
+				continue
+			}
+			kept = append(kept, n)
+		}
+		list := strings.Join(kept, " ")
+		if invert && list != "" {
+			list = "~" + list
+		}
+		if list != "" || v == "" && !invert {
+			cfg.addOrReset("system-call-log", list)
+		}
 	case "IOUringFilter":
 		// Operation names, comma- or space-separated, ~ to deny.
 		cfg.mapped = append(cfg.mapped, kvPair{"io-uring-filter", trimQuotes(val)})
