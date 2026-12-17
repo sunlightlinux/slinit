@@ -40,14 +40,12 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"os/signal"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"time"
 
 	"github.com/godbus/dbus/v5"
@@ -1321,26 +1319,23 @@ func main() {
 	m.registerSessionAliases()
 	m.registerUserSeatAliases()
 
-	// io.systemd.Login over Varlink (varlink.go): pam_systemd and
-	// pam_slinit register sessions there first, with no bus daemon in
-	// the way. Not fatal: without it they fall back to D-Bus.
-	vl, err := m.startVarlink()
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "slinit-logind: varlink %s: %v\n", varlinkSocketPath, err)
+	if code := m.serve(calls, func() error { return m.takeNames(adopted) }); code != 0 {
+		os.Exit(code)
 	}
+}
 
+// takeNames is the end of the start: the bus names, and what needs them.
+func (m *manager) takeNames(adopted <-chan struct{}) error {
 	// Request the well-known bus name.
 	reply, err := m.requestName(adopted)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "slinit-logind: request name: %v\n", err)
-		os.Exit(1)
+		return fmt.Errorf("request name: %w", err)
 	}
 	if reply != dbus.RequestNameReplyPrimaryOwner {
-		fmt.Fprintf(os.Stderr, "slinit-logind: not primary owner of %s (reply=%d) — is elogind holding the name with AllowReplacement=false?\n", busName, reply)
-		os.Exit(1)
+		return fmt.Errorf("not primary owner of %s (reply=%d) — is elogind holding the name with AllowReplacement=false?", busName, reply)
 	}
 
-	if *debug {
+	if m.debug {
 		fmt.Fprintf(os.Stderr, "slinit-logind: registered as %s at %s\n", busName, objPath)
 	}
 
@@ -1354,28 +1349,6 @@ func main() {
 	// complete their startup handshake. Fails soft: if the name is
 	// already owned (live systemd, another shim), we log and keep
 	// login1 running.
-	_ = registerSystemd1(conn, *debug, true)
-
-	// Block on SIGTERM/SIGINT. Nothing else to do — dbus/v5 runs its
-	// own dispatch goroutine. A lost bus connection is an exit with an
-	// error, so the supervisor starts us again: staying up without it
-	// left the machine with no login1 until a reboot.
-	sig := make(chan os.Signal, 1)
-	signal.Notify(sig, syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP)
-	for {
-		select {
-		case s := <-sig:
-			if s == syscall.SIGHUP {
-				// systemd-logind re-reads its configuration on SIGHUP.
-				m.reloadConfig()
-				continue
-			}
-		case <-conn.Context().Done():
-			fmt.Fprintln(os.Stderr, "slinit-logind: lost the system bus connection")
-			vl.stop(stopAnswers) // logins there do not need the bus
-			os.Exit(1)
-		}
-		break
-	}
-	m.stop(vl, calls)
+	_ = registerSystemd1(m.conn, m.debug, true)
+	return nil
 }

@@ -518,3 +518,65 @@ func TestStopGivesLateCallsTheRest(t *testing.T) {
 		})
 	}
 }
+
+// serveOn runs m's serve with its Varlink socket in a temporary directory,
+// and returns the socket's path and where the exit status comes.
+func serveOn(t *testing.T, m *manager, finish func() error) (string, chan int) {
+	t.Helper()
+	prev := varlinkSocketPath
+	varlinkSocketPath = filepath.Join(t.TempDir(), "v")
+	code := make(chan int, 1)
+	ended := make(chan struct{})
+	t.Cleanup(func() {
+		select {
+		case <-ended:
+		case <-time.After(5 * time.Second): // exitOf has said so
+		}
+		varlinkSocketPath = prev
+	})
+	go func() { defer close(ended); code <- m.serve(answeredCalls(), finish) }()
+	return varlinkSocketPath, code
+}
+
+func exitOf(t *testing.T, code chan int) int {
+	t.Helper()
+	select {
+	case c := <-code:
+		return c
+	case <-time.After(20 * time.Second):
+		t.Fatal("the daemon does not exit")
+		return -1
+	}
+}
+
+// A SIGTERM while the daemon is still starting, its Varlink socket open
+// already, is an orderly stop: not death on the spot, and not one that
+// waits for a start held up by the bus.
+func TestStopDuringTheStart(t *testing.T) {
+	server, _ := dbustest.Pair(t)
+	held := make(chan struct{})
+	defer close(held)
+	path, code := serveOn(t, &manager{conn: server}, func() error {
+		// No handler, and this ends the test binary.
+		if err := unix.Kill(os.Getpid(), unix.SIGTERM); err != nil {
+			t.Error(err)
+		}
+		<-held
+		return nil
+	})
+	if c := exitOf(t, code); c != 0 {
+		t.Errorf("exit status %d", c)
+	}
+	if _, err := os.Lstat(path); !os.IsNotExist(err) {
+		t.Errorf("the socket was left: %v", err)
+	}
+}
+
+// A start that fails ends the daemon with an error.
+func TestServeAfterAFailedStart(t *testing.T) {
+	server, _ := dbustest.Pair(t)
+	_, code := serveOn(t, &manager{conn: server}, func() error { return errors.New("no name") })
+	if c := exitOf(t, code); c != 1 {
+		t.Errorf("exit status %d, want 1", c)
+	}
+}

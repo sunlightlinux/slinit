@@ -837,6 +837,12 @@ verified with `git tag -v`.
   with three quarters of a second of its time unused. The calls still not
   answered then get what the last signals leave of the two seconds.
 
+- **slinit-logind: a `SIGTERM` while the daemon was starting killed it
+  with logins in progress.** The Varlink socket takes calls from the first
+  moment, and the signals were claimed only once the daemon had its bus
+  name, which can take seconds. It now claims them first, and a stop does
+  not wait for the start to finish.
+
 ## [4.20.0] — 2026-12-13
 
 **`slinit-journalctl` shows the whole current boot.** One change on top

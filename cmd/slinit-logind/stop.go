@@ -3,6 +3,8 @@ package main
 import (
 	"fmt"
 	"os"
+	"os/signal"
+	"syscall"
 	"time"
 
 	"github.com/sunlightlinux/slinit/pkg/dbusservice"
@@ -30,6 +32,51 @@ var (
 // for the machine to wake.
 func answeredCalls() *dbusservice.CallTracker {
 	return dbusservice.TrackCalls("CreateSession", "CreateSessionWithPIDFD", "ReleaseSession")
+}
+
+// serve answers calls until the daemon is to exit, and returns its exit
+// status. The signals are claimed before the first call can come in, over
+// Varlink: their default action is to die at once, whatever is in
+// progress. What is left of the start is finish, which may wait, for the
+// bus among others; it runs beside the loop, so that a stop does not.
+func (m *manager) serve(calls *dbusservice.CallTracker, finish func() error) int {
+	sig := make(chan os.Signal, 1)
+	signal.Notify(sig, syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP)
+	defer signal.Stop(sig)
+
+	// io.systemd.Login over Varlink (varlink.go): pam_systemd and
+	// pam_slinit register sessions there first, with no bus daemon in
+	// the way. Not fatal: without it they fall back to D-Bus.
+	vl, err := m.startVarlink()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "slinit-logind: varlink %s: %v\n", varlinkSocketPath, err)
+	}
+	finished := make(chan error, 1)
+	go func() { finished <- finish() }()
+	for {
+		select {
+		case s := <-sig:
+			if s == syscall.SIGHUP {
+				// systemd-logind re-reads its configuration on SIGHUP.
+				m.reloadConfig()
+				continue
+			}
+			m.stop(vl, calls)
+			return 0
+		case err := <-finished:
+			if err == nil {
+				continue
+			}
+			fmt.Fprintf(os.Stderr, "slinit-logind: %v\n", err)
+		// A lost bus connection is an exit with an error, so the
+		// supervisor starts us again: staying up without it left the
+		// machine with no login1 until a reboot.
+		case <-m.conn.Context().Done():
+			fmt.Fprintln(os.Stderr, "slinit-logind: lost the system bus connection")
+		}
+		vl.stop(stopTotal) // logins there do not need the bus
+		return 1
+	}
 }
 
 // stop ends the daemon's work in order, within stopTotal. Calls that were
