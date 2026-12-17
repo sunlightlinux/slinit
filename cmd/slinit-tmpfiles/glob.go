@@ -44,7 +44,13 @@ func expandGlob(p string) []string {
 		return nil
 	}
 	for _, pat := range pats {
-		for _, m := range globPOSIX(pat) {
+		if !filepath.IsAbs(pat) {
+			continue
+		}
+		for _, m := range posixglob.Glob(pat) {
+			if len(m) > 1 {
+				m = strings.TrimSuffix(m, "/")
+			}
 			if !seen[m] {
 				seen[m] = true
 				out = append(out, m)
@@ -123,85 +129,6 @@ func splitTopCommas(s string) []string {
 	return append(parts, s[start:])
 }
 
-// globPOSIX expands one brace-free absolute pattern component by
-// component.
-func globPOSIX(pat string) []string {
-	if !filepath.IsAbs(pat) {
-		return nil
-	}
-	// A trailing slash matches directories only, as glob(3)'s does. A
-	// tmpfiles line never brings one: apply strips it first, as
-	// systemd-tmpfiles' path_simplify does.
-	dirsOnly := len(pat) > 1 && strings.HasSuffix(pat, "/")
-	comps := strings.Split(strings.Trim(pat, "/"), "/")
-	dirs := []string{"/"}
-	// join appends a name without cleaning: glob(3) leaves "lnk/.." as
-	// it is, and through a symlink it is not where Clean would put it.
-	join := func(d, n string) string {
-		if d == "/" {
-			return "/" + n
-		}
-		return d + "/" + n
-	}
-	for i, c := range comps {
-		last := i == len(comps)-1
-		var next []string
-		for _, d := range dirs {
-			if !isGlob(c) {
-				p := join(d, unquoteGlob(c))
-				if last {
-					if _, err := os.Lstat(p); err == nil {
-						next = append(next, p)
-					}
-				} else {
-					next = append(next, p)
-				}
-				continue
-			}
-			names, err := readDirNames(d)
-			if err != nil {
-				continue
-			}
-			for _, n := range names {
-				if n == "." || n == ".." {
-					continue
-				}
-				if n[0] == '.' && !strings.HasPrefix(c, ".") && !strings.HasPrefix(c, `\.`) {
-					continue // POSIX: a leading dot is matched only literally
-				}
-				if ok, err := filepath.Match(posixglob.Pattern(c), n); err == nil && ok {
-					next = append(next, join(d, n))
-				}
-			}
-		}
-		if !last || dirsOnly {
-			// Only directories (through symlinks, as glob(3) opens them)
-			// have components below them.
-			kept := next[:0]
-			for _, p := range next {
-				if fi, err := os.Stat(p); err == nil && fi.IsDir() {
-					kept = append(kept, p)
-				}
-			}
-			next = kept
-		}
-		dirs = next
-		if len(dirs) == 0 {
-			return nil
-		}
-	}
-	return dirs
-}
-
-func readDirNames(d string) ([]string, error) {
-	f, err := os.Open(d)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	return f.Readdirnames(-1)
-}
-
 // unquoteGlob drops the backslashes quoting characters in a literal
 // component, as glob(3) does.
 func unquoteGlob(c string) string {
@@ -236,10 +163,7 @@ func globMatches(pat, path string) bool {
 			}
 			continue
 		}
-		if n == "" || n[0] == '.' && !strings.HasPrefix(c, ".") && !strings.HasPrefix(c, `\.`) {
-			return false
-		}
-		if ok, err := filepath.Match(posixglob.Pattern(c), n); err != nil || !ok {
+		if n == "" || !posixglob.MatchName(c, n) {
 			return false
 		}
 	}

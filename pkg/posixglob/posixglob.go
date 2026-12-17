@@ -5,8 +5,10 @@
 package posixglob
 
 import (
+	"cmp"
+	"os"
 	"path"
-	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -98,9 +100,110 @@ func Match(pattern, name string) bool {
 	return err == nil && ok
 }
 
-// Glob is filepath.Glob for a POSIX pattern; a backslash quotes the
-// character after it.
+// Glob is the paths pattern matches, sorted, as glob(3) finds them: a
+// backslash quotes the character after it, a name with a leading dot is
+// matched only by a pattern with one, and a pattern ending in a slash
+// matches directories alone, the slash kept.
 func Glob(pattern string) []string {
-	m, _ := filepath.Glob(Pattern(pattern)) // Pattern writes no bad pattern but [b-a], which matches nothing
-	return m
+	if pattern == "" {
+		return nil
+	}
+	dirsOnly := strings.HasSuffix(pattern, "/")
+	root, rest := "", pattern
+	if pattern[0] == '/' {
+		root, rest = "/", strings.TrimLeft(pattern, "/")
+	}
+	comps := strings.Split(strings.TrimRight(rest, "/"), "/")
+	// join appends a name without cleaning: glob(3) leaves "lnk/.." as
+	// it is, and through a symlink it is not where Clean would put it.
+	join := func(d, n string) string {
+		if d == "" || strings.HasSuffix(d, "/") {
+			return d + n
+		}
+		return d + "/" + n
+	}
+	found := []string{root}
+	for i, c := range comps {
+		last := i == len(comps)-1
+		var next []string
+		for _, d := range found {
+			if c == "" {
+				next = append(next, d) // a doubled slash
+				continue
+			}
+			if !strings.ContainsAny(c, "*?[") {
+				p := join(d, unquote(c))
+				if last {
+					if _, err := os.Lstat(p); err != nil {
+						continue
+					}
+				}
+				next = append(next, p)
+				continue
+			}
+			for _, n := range dirNames(d) {
+				if MatchName(c, n) {
+					next = append(next, join(d, n))
+				}
+			}
+		}
+		if !last || dirsOnly {
+			// Only directories (through symlinks, as glob(3) opens them)
+			// have components below them.
+			kept := next[:0]
+			for _, p := range next {
+				if fi, err := os.Stat(cmp.Or(p, ".")); err == nil && fi.IsDir() {
+					kept = append(kept, p)
+				}
+			}
+			next = kept
+		}
+		if found = next; len(found) == 0 {
+			return nil
+		}
+	}
+	if dirsOnly {
+		for i, p := range found {
+			found[i] = join(p, "")
+		}
+	}
+	slices.Sort(found)
+	return found
+}
+
+// MatchName reports whether name, one component of a path, matches the
+// component c of a pattern, as fnmatch(3) with FNM_PERIOD: a leading dot
+// is matched only literally.
+func MatchName(c, name string) bool {
+	if strings.HasPrefix(name, ".") && !strings.HasPrefix(c, ".") && !strings.HasPrefix(c, `\.`) {
+		return false
+	}
+	ok, err := path.Match(Pattern(c), name)
+	return err == nil && ok
+}
+
+func dirNames(d string) []string {
+	f, err := os.Open(cmp.Or(d, "."))
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	names, _ := f.Readdirnames(-1)
+	return names
+}
+
+// unquote drops the backslashes quoting characters in a component
+// without wildcards.
+func unquote(c string) string {
+	if !strings.Contains(c, `\`) {
+		return c
+	}
+	var b strings.Builder
+	for i := 0; i < len(c); i++ {
+		if c[i] == '\\' && i+1 < len(c) {
+			i++
+		}
+		b.WriteByte(c[i])
+	}
+	return b.String()
 }

@@ -3,6 +3,7 @@ package posixglob
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -41,5 +42,62 @@ func TestGlob(t *testing.T) {
 	}
 	if got := Glob(d + "/[b-a]"); got != nil {
 		t.Errorf("[b-a] gave %v", got)
+	}
+}
+
+// glob(3) leaves hidden files to a pattern that names the dot, and a
+// trailing slash asks for directories.
+func TestGlobHiddenAndTrailingSlash(t *testing.T) {
+	d := t.TempDir()
+	for _, n := range []string{"a.env", ".a.env.swp", "dir/x", ".hid/x", "dir2/.x"} {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(d, n)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(d, n), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink("dir", filepath.Join(d, "lnk")); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(d)
+	for _, c := range []struct {
+		pattern string
+		want    []string
+	}{
+		{"*", []string{"a.env", "dir", "dir2", "lnk"}},
+		{"?a*", nil},
+		{"[.]a*", nil},
+		{"[!x]a*", nil},
+		{".a*", []string{".a.env.swp"}},
+		{`\.a*`, []string{".a.env.swp"}},
+		{"*/x", []string{"dir/x", "lnk/x"}},
+		{"*/*", []string{"dir/x", "lnk/x"}},
+		{".h*/*", []string{".hid/x"}},
+		{"*/", []string{"dir/", "dir2/", "lnk/"}},
+		{"di?/", []string{"dir/"}},
+		{"a*/", nil},
+		{"dir/", []string{"dir/"}},
+		{"a.env/", nil},
+		{"a.env", []string{"a.env"}},
+		{`a\.env`, []string{"a.env"}},
+		{"nothing", nil},
+		{"dir//?", []string{"dir/x"}},
+		{"lnk/../a*", []string{"lnk/../a.env"}},
+		{"", nil},
+	} {
+		if got := Glob(c.pattern); !slices.Equal(got, c.want) {
+			t.Errorf("Glob(%q) = %q, want %q", c.pattern, got, c.want)
+		}
+		var abs []string
+		for _, w := range c.want {
+			abs = append(abs, d+"/"+w)
+		}
+		if got := Glob(d + "/" + c.pattern); c.pattern != "" && !slices.Equal(got, abs) {
+			t.Errorf("Glob(%q) = %q, want %q", d+"/"+c.pattern, got, abs)
+		}
+	}
+	if got := Glob("/"); !slices.Equal(got, []string{"/"}) {
+		t.Errorf("Glob(/) = %q", got)
 	}
 }

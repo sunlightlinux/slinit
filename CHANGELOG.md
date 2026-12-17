@@ -846,6 +846,12 @@ verified with `git tag -v`.
 - **slinit-logind: a `SIGTERM` right behind two `SIGHUP`s was lost,** and
   the daemon went on until it was killed.
 
+- `EnvironmentFile=/etc/x/*`, `ConditionPathExistsGlob=` and the other
+  settings that take a file pattern no longer match hidden files, as
+  glob(3) and systemd do not: an editor's `.a.env.swp` was read too. A
+  pattern ending in `/` matches directories; it matched nothing.
+  Compatibility: a hidden file needs a pattern with the dot, `/etc/x/.*`.
+
 ## [4.20.0] — 2026-12-13
 
 **`slinit-journalctl` shows the whole current boot.** One change on top
