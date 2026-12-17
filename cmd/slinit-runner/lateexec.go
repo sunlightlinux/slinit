@@ -74,11 +74,6 @@ func newLateExec(limits []lateLimit, progs [][]unix.SockFilter, path string, arg
 
 // do does not return, unless even exit_group was refused.
 func (e *lateExec) do() {
-	// syscall.Exec gives RLIMIT_NOFILE back the soft limit the runtime
-	// raised at startup; the raw execve does not. Only package syscall
-	// knows the value, so have it do that now: no file is named "".
-	_ = syscall.Exec("", []string{""}, nil)
-
 	// Nothing else may run Go code from here on. With the garbage
 	// collector off (a GOMEMLIMIT meant for the service included) and
 	// its last cycle over, and one P, which this goroutine keeps as it
@@ -88,6 +83,14 @@ func (e *lateExec) do() {
 	debug.SetMemoryLimit(math.MaxInt64)
 	runtime.GC()
 	runtime.GOMAXPROCS(1)
+
+	// syscall.Exec gives RLIMIT_NOFILE back the soft limit the runtime
+	// raised at startup; the raw execve does not. Only package syscall
+	// knows the value, so have it do that now: no file is named "". Last,
+	// since it also waits for a thread being created to exist: the thread
+	// that creates them for this locked one has no P, and is not stopped
+	// with the others.
+	_ = syscall.Exec("", []string{""}, nil)
 	e.run()
 	runtime.KeepAlive(e)
 }
