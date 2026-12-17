@@ -1,0 +1,228 @@
+package process
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+)
+
+func setBeforeFork(t *testing.T, fn func()) {
+	beforeFork = fn
+	t.Cleanup(func() { beforeFork = nil })
+}
+
+func writeText(t *testing.T, path, text string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+		t.Error(err)
+	}
+}
+
+// startBounded is StartProcess that fails the test, after release, when it
+// does not return.
+func startBounded(t *testing.T, p ExecParams, release func()) (int, <-chan ChildExit, error) {
+	t.Helper()
+	type result struct {
+		pid int
+		ch  <-chan ChildExit
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		pid, ch, err := StartProcess(p)
+		done <- result{pid, ch, err}
+	}()
+	select {
+	case r := <-done:
+		return r.pid, r.ch, r.err
+	case <-time.After(10 * time.Second):
+		release()
+		t.Fatal("StartProcess is held by the frozen cgroup")
+	}
+	panic("not reached")
+}
+
+// The user a cgroup is delegated to owns what he makes in it: he can
+// freeze a cgroup of his inside it after any look slinit takes at it and
+// before its fork. The child of a service with that explicit cgroup was
+// born in it, never reached its exec, and held PID 1. It is held alone now.
+func TestFrozenDelegatedCgroupHoldsOnlyTheChild(t *testing.T) {
+	top := filepath.Join(liveCgroup(t), "svc")
+	if err := os.Mkdir(top, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runner := buildRunner(t)
+	for _, tc := range []struct {
+		name string
+		p    ExecParams
+	}{
+		// An explicit cgroup inside one that belongs to somebody else.
+		{"inner", ExecParams{CgroupPath: filepath.Join(top, "inner")}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sub := filepath.Join(top, tc.name)
+			freeze := filepath.Join(sub, "cgroup.freeze")
+			thaw := func() { writeText(t, freeze, "0") }
+			out := filepath.Join(t.TempDir(), "cgroup")
+			p := tc.p
+			p.RunnerPath = runner
+			if err := os.Chmod(top, 0o777); err != nil {
+				t.Fatal(err)
+			}
+			p.Command = []string{"/bin/sh", "-c", "exec cat /proc/self/cgroup > " + out}
+
+			// Where it runs when nobody interferes: there from the start.
+			_, ch, err := startBounded(t, p, func() {})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ex := <-ch; ex.ExecErr != nil || ex.Status.ExitStatus() != 0 {
+				t.Fatalf("exit %+v", ex)
+			}
+			if b, _ := os.ReadFile(out); !strings.HasSuffix(strings.TrimSpace(string(b)), strings.TrimPrefix(sub, "/sys/fs/cgroup")) {
+				t.Errorf("ran in %q, want %s", b, sub)
+			}
+			os.Remove(out)
+
+			// He made the cgroup, so its cgroup.freeze is his.
+			setBeforeFork(t, func() { writeText(t, freeze, "1") })
+			pid, ch, err := startBounded(t, p, thaw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			procs, _ := os.ReadFile(filepath.Join(sub, "cgroup.procs"))
+			if want := []string{strconv.Itoa(pid)}; !slices.Equal(strings.Fields(string(procs)), want) {
+				t.Errorf("in the cgroup: %q, want %q", procs, want)
+			}
+			if err := syscall.Kill(pid, syscall.SIGKILL); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case ex := <-ch:
+				if ex.Status.Signal() != syscall.SIGKILL {
+					t.Errorf("exit %+v, want SIGKILL", ex)
+				}
+			case <-time.After(20 * time.Second):
+				thaw()
+				t.Fatal("SIGKILL did not end the frozen child")
+			}
+			if _, err := os.Stat(out); err == nil {
+				t.Error("the command ran in a frozen cgroup")
+			}
+			thaw()
+		})
+	}
+}
+
+// A child that cannot be moved into its cgroup does not run outside it.
+func TestChildNotMovedIntoItsCgroupIsKilled(t *testing.T) {
+	top := filepath.Join(liveCgroup(t), "svc")
+	inner := filepath.Join(top, "inner")
+	if err := os.Mkdir(top, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(top, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	ran := filepath.Join(t.TempDir(), "ran")
+	p := ExecParams{
+		CgroupPath: inner, RunnerPath: buildRunner(t),
+		Command: []string{"/bin/sh", "-c", ": > " + ran},
+	}
+	setBeforeFork(t, func() {
+		if err := syscall.Rmdir(inner); err != nil {
+			t.Error(err)
+		}
+		writeText(t, filepath.Join(top, "cgroup.max.descendants"), "0")
+	})
+	_, ch, err := StartProcess(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ex := <-ch; ex.Status.Signal() != syscall.SIGKILL {
+		t.Errorf("exit %+v, want SIGKILL", ex)
+	}
+	if _, err := os.Stat(ran); err == nil {
+		t.Error("the command ran outside its cgroup")
+	}
+}
+
+// Which cgroups a child may be born in.
+func TestCgroupNotOurs(t *testing.T) {
+	root := t.TempDir()
+	withCgroupRoot(t, root)
+	web := filepath.Join(root, "apps.slice", "web")
+	inner := filepath.Join(web, "inner")
+	if err := os.MkdirAll(inner, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range []string{filepath.Dir(web), web, inner} {
+		writeText(t, filepath.Join(d, "cgroup.freeze"), "0")
+	}
+	check := func(what, path string, want bool) {
+		t.Helper()
+		if got := cgroupNotOurs(ExecParams{CgroupPath: path}); got != want {
+			t.Errorf("%s: %v, want %v", what, got, want)
+		}
+	}
+	check("all ours", inner, false)
+	check("not made yet", filepath.Join(web, "new"), false)
+	check("the root", root, false)
+
+	// Others may write web's directory, as the user it is delegated to
+	// may: web itself is still ours, what is in it is not.
+	if err := os.Chmod(web, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	check("delegated", web, false)
+	check("inside a delegated one", inner, true)
+	check("new inside a delegated one", filepath.Join(web, "new"), true)
+	if err := os.Chmod(web, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(filepath.Join(filepath.Dir(web), "cgroup.freeze"), 0o666); err != nil {
+		t.Fatal(err)
+	}
+	check("below one others can freeze", web, true)
+
+	// By owner, not only by mode. Root's own are always trusted.
+	if uid := uint32(os.Geteuid()); uid != 0 {
+		old := pathSelf
+		t.Cleanup(func() { pathSelf = old })
+		pathSelf = func() uint32 { return uid + 1 }
+		if err := os.Chmod(filepath.Join(filepath.Dir(web), "cgroup.freeze"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		check("somebody else's", web, true)
+	}
+}
+
+// What cannot be done from outside the cgroup is refused, not left out.
+func TestStartInAForeignCgroupRefused(t *testing.T) {
+	root := t.TempDir()
+	withCgroupRoot(t, root)
+	theirs := filepath.Join(root, "theirs")
+	if err := os.Mkdir(theirs, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(theirs, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	for want, p := range map[string]ExecParams{
+		"no cgroup namespace": {CgroupPath: filepath.Join(theirs, "x"), Cloneflags: syscall.CLONE_NEWCGROUP},
+	} {
+		p.Command = []string{"/bin/true"}
+		_, ch, err := StartProcess(p)
+		if err == nil {
+			<-ch
+		}
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("error %v, want one with %q", err, want)
+		}
+	}
+}

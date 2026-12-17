@@ -2047,6 +2047,15 @@ kernel stacks filters and takes the most restrictive result.
     payload's behalf. This is cgroup v2's "no inner processes" rule and
     delegation is the point at which it becomes the payload's problem.
 
+    The service's user can freeze the cgroups he makes in the delegated
+    one. A process of another service that starts in such a cgroup (an
+    explicit **cgroup** inside one another user controls) therefore
+    begins in slinit's own cgroup, in **slinit-runner**, and is moved
+    before it runs the command: a freeze holds that process and not
+    slinit. Without **slinit-runner** it is moved only after it has
+    started. A cgroup namespace cannot be made there, and such a service
+    is refused.
+
     On stop, a delegated cgroup is reclaimed together with the children
     the payload left behind, deepest first. Each removal is still an
     *rmdir*, so anything that still holds processes is left exactly as it

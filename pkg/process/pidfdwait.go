@@ -78,6 +78,12 @@ func newExitWatch(process *os.Process, pidfd int) *exitWatch {
 	return &exitWatch{f: f}
 }
 
+// kill sends the child SIGKILL. Not for use once wait has been called.
+func (w *exitWatch) kill() {
+	rc, _ := w.f.SyscallConn() // cannot fail for an open *os.File
+	_ = rc.Control(func(fd uintptr) { _ = unix.PidfdSendSignal(int(fd), unix.SIGKILL, nil, 0) })
+}
+
 // wait blocks, in the netpoller, until the child has exited, then reaps
 // it. known is false when there was no status to collect — PID 1's
 // reaper got there first and the status is on its way through the exit
