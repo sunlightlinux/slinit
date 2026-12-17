@@ -113,11 +113,11 @@ func parseLine(line string) (spec, error) {
 	// swap (net.ipv4.conf.eth0/100.rp_filter names the VLAN eth0.100);
 	// if it is '/', the key is used as is, dots included.
 	slashed := normalizeKey(rawKey)
-	if strings.HasPrefix(slashed, "/") {
-		return spec{}, fmt.Errorf("key cannot start with '/': %q", rawKey)
-	}
-	if strings.Contains(slashed, "//") {
-		return spec{}, fmt.Errorf("key cannot contain empty segments: %q", rawKey)
+	// Slashes that begin, end or repeat count for nothing, as in
+	// systemd: /net/ipv4/ip_forward is net/ipv4/ip_forward.
+	slashed = strings.Join(strings.FieldsFunc(slashed, func(r rune) bool { return r == '/' }), "/")
+	if slashed == "" {
+		return spec{}, fmt.Errorf("empty key: %q", rawKey)
 	}
 	// Dots now survive in a slashed key, so "." and ".." must be
 	// refused as elements: they would leave /proc/sys.

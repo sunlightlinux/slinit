@@ -17,6 +17,9 @@ func TestParseLineHappyPath(t *testing.T) {
 		{"net/ipv4/tcp_syncookies=1", "net/ipv4/tcp_syncookies", "1", false},
 		{"-vm.swappiness = 60", "vm/swappiness", "60", true},
 		{"  fs.file-max  =  100000  ", "fs/file-max", "100000", false},
+		{"/net/ipv4/ip_forward = 1", "net/ipv4/ip_forward", "1", false},
+		{"vm//swappiness/ = 1", "vm/swappiness", "1", false},
+		{"vm..swappiness = 1", "vm/swappiness", "1", false},
 		{"kernel.hostname = my.host.example", "kernel/hostname", "my.host.example", false},
 	}
 	for _, tc := range cases {
@@ -40,12 +43,12 @@ func TestParseLineHappyPath(t *testing.T) {
 
 func TestParseLineRejectsBad(t *testing.T) {
 	bad := []string{
-		"",              // empty
-		"no equals",     // missing '='
-		"= 1",           // empty key
-		"- = 1",         // key is only the dash prefix
-		"/net.ipv4 = 1", // leading slash
-		"net..ipv4 = 1", // consecutive dots produce '//' after normalization
+		"",          // empty
+		"no equals", // missing '='
+		"= 1",       // empty key
+		"- = 1",     // key is only the dash prefix
+		"/ = 1",     // no key left
+		"/../x = 1", // out of /proc/sys
 	}
 	for _, in := range bad {
 		if _, err := parseLine(in); err == nil {

@@ -714,6 +714,10 @@ verified with `git tag -v`.
   `slinitctl` and `slinit-journalctl`, where a pattern that is not valid
   now matches nothing instead of being an error, as with systemd.
 
+- `slinit-sysctl` accepts a key with a leading, trailing or doubled
+  separator (`/net/ipv4/ip_forward`), as systemd-sysctl does. The line
+  was refused and the value not set.
+
 ## [4.20.0] — 2026-12-13
 
 **`slinit-journalctl` shows the whole current boot.** One change on top
