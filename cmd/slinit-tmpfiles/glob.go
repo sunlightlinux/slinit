@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/sunlightlinux/slinit/pkg/posixglob"
 )
 
 // Globs, for the types systemd-tmpfiles expands them on (needs_glob in
@@ -167,7 +169,7 @@ func globPOSIX(pat string) []string {
 				if n[0] == '.' && !strings.HasPrefix(c, ".") && !strings.HasPrefix(c, `\.`) {
 					continue // POSIX: a leading dot is matched only literally
 				}
-				if ok, err := filepath.Match(goPattern(c), n); err == nil && ok {
+				if ok, err := filepath.Match(posixglob.Pattern(c), n); err == nil && ok {
 					next = append(next, join(d, n))
 				}
 			}
@@ -216,84 +218,6 @@ func unquoteGlob(c string) string {
 	return b.String()
 }
 
-// posixClasses are the bracket classes, as ASCII ranges (the C locale's).
-var posixClasses = map[string]string{
-	"alnum": "0-9A-Za-z", "alpha": "A-Za-z", "blank": " \t", "digit": "0-9",
-	"lower": "a-z", "punct": "!-/:-@\\[-`{-~", "space": " \t\n\v\f\r",
-	"upper": "A-Z", "xdigit": "0-9A-Fa-f",
-}
-
-// goPattern turns a POSIX glob component into filepath.Match's syntax,
-// which differs in brackets: [!x] negates in POSIX (Go wants [^x]), a ]
-// first in the set is a member, and [:class:] names a class. A pattern
-// Go cannot read matches nothing (Match reports ErrBadPattern).
-func goPattern(c string) string {
-	var b strings.Builder
-	for i := 0; i < len(c); i++ {
-		ch := c[i]
-		if ch == '\\' && i+1 < len(c) {
-			b.WriteByte(ch)
-			b.WriteByte(c[i+1])
-			i++
-			continue
-		}
-		if ch != '[' {
-			b.WriteByte(ch)
-			continue
-		}
-		// A bracket expression: find its end as POSIX does.
-		j := i + 1
-		neg := j < len(c) && (c[j] == '!' || c[j] == '^')
-		if neg {
-			j++
-		}
-		var set strings.Builder
-		first := true
-		closed := false
-		for ; j < len(c); j++ {
-			switch {
-			case c[j] == ']' && !first:
-				closed = true
-			case c[j] == '[' && j+1 < len(c) && c[j+1] == ':':
-				if end := strings.Index(c[j+2:], ":]"); end >= 0 {
-					if r, ok := posixClasses[c[j+2:j+2+end]]; ok {
-						set.WriteString(r)
-						j += end + 3
-						first = false
-						continue
-					}
-				}
-				set.WriteString(`\[`)
-			case c[j] == ']' || c[j] == '-' && (first || j+1 < len(c) && c[j+1] == ']'):
-				set.WriteByte('\\')
-				set.WriteByte(c[j])
-			case c[j] == '\\' && j+1 < len(c):
-				set.WriteByte(c[j])
-				set.WriteByte(c[j+1])
-				j++
-			default:
-				set.WriteByte(c[j])
-			}
-			if closed {
-				break
-			}
-			first = false
-		}
-		if !closed {
-			b.WriteString(`\[`) // no closing ]: a literal [, as POSIX
-			continue
-		}
-		b.WriteByte('[')
-		if neg {
-			b.WriteByte('^')
-		}
-		b.WriteString(set.String())
-		b.WriteByte(']')
-		i = j
-	}
-	return b.String()
-}
-
 // globMatches reports whether path matches the brace-free absolute
 // pattern pat component by component, as fnmatch(3) with FNM_PATHNAME
 // and FNM_PERIOD, which systemd-tmpfiles' find_glob uses: a wildcard
@@ -315,7 +239,7 @@ func globMatches(pat, path string) bool {
 		if n == "" || n[0] == '.' && !strings.HasPrefix(c, ".") && !strings.HasPrefix(c, `\.`) {
 			return false
 		}
-		if ok, err := filepath.Match(goPattern(c), n); err != nil || !ok {
+		if ok, err := filepath.Match(posixglob.Pattern(c), n); err != nil || !ok {
 			return false
 		}
 	}

@@ -6,11 +6,11 @@ import (
 	"io"
 	"net"
 	"os"
-	"path"
 	"slices"
 	"strings"
 
 	"github.com/sunlightlinux/slinit/pkg/control"
+	"github.com/sunlightlinux/slinit/pkg/posixglob"
 	"github.com/sunlightlinux/slinit/pkg/service"
 )
 
@@ -175,7 +175,7 @@ func matchesPatterns(patterns []string, name string) bool {
 	}
 	for _, p := range patterns {
 		for _, n := range []string{name, name + ".service"} {
-			if ok, _ := path.Match(p, n); ok {
+			if posixglob.Match(p, n) {
 				return true
 			}
 		}

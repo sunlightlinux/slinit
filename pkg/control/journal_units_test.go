@@ -18,13 +18,16 @@ func TestJournalQueryUnitsBounded(t *testing.T) {
 	for i := range many {
 		many[i] = "a*a*a*b"
 	}
-	for _, units := range [][]string{many, {strings.Repeat("a", 300)}, {"x[y"}} {
+	for _, units := range [][]string{many, {strings.Repeat("a", 300)}} {
 		got, term, errp := queryMsgs(t, sockPath, JournalQueryRequest{Units: units})
 		if term != RplyJournalErr || got != "" || !strings.Contains(errp, "bad unit") {
 			t.Errorf("%d units (%.20q): %q, term %d %q; want RplyJournalErr bad unit", len(units), units[0], got, term, errp)
 		}
 	}
-	if _, term, errp := queryMsgs(t, sockPath, JournalQueryRequest{Units: []string{"sshd.service", "c*"}}); term != RplyJournalDone {
-		t.Errorf("ordinary units: term %d %q", term, errp)
+	// An unclosed bracket is an ordinary character, as in fnmatch.
+	for _, units := range [][]string{{"sshd.service", "c*"}, {"x[y"}} {
+		if _, term, errp := queryMsgs(t, sockPath, JournalQueryRequest{Units: units}); term != RplyJournalDone {
+			t.Errorf("ordinary units %q: term %d %q", units, term, errp)
+		}
 	}
 }

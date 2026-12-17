@@ -20,9 +20,8 @@ func TestCompileUnitsLimits(t *testing.T) {
 		many[i] = "u"
 	}
 	for name, units := range map[string][]string{
-		"too many":    many,
-		"too long":    {strings.Repeat("a", MaxUnitNameLen+1)},
-		"bad pattern": {"getty@[tty"},
+		"too many": many,
+		"too long": {strings.Repeat("a", MaxUnitNameLen+1)},
 	} {
 		f := QueryFilter{Units: units}
 		if err := f.CompileUnits(); err == nil {

@@ -361,3 +361,25 @@ func TestPrefixLimitsKeys(t *testing.T) {
 		t.Errorf("eth9=%q lo=%q swappiness=%q; want only eth9 written", read(eth), read(lo), read(sw))
 	}
 }
+
+// [!...] negates, as in glob(3). It was read as "! or ...", so the line
+// set exactly the interface it was meant to leave out.
+func TestApplyGlobNegatedSet(t *testing.T) {
+	setupFakeProc(t)
+	var paths []string
+	for _, ifc := range []string{"eth0", "lo"} {
+		paths = append(paths, prepKernelKey(t, "net/ipv4/conf/"+ifc+"/rp_filter"))
+	}
+	f := filepath.Join(t.TempDir(), "a.conf")
+	if err := os.WriteFile(f, []byte("net.ipv4.conf.[!l]*.rp_filter = 2\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if res := applyFiles([]string{f}, false, false); len(res.errors) != 0 {
+		t.Fatalf("errors: %v", res.errors)
+	}
+	for i, want := range []string{"2\n", "0\n"} {
+		if b, _ := os.ReadFile(paths[i]); string(b) != want {
+			t.Errorf("%s holds %q, want %q", paths[i], b, want)
+		}
+	}
+}

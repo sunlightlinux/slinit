@@ -9,7 +9,7 @@ import (
 // -u sshd.service reaches the server as both names, so a PID 1 older
 // than 4.18.0, which compares unit names exactly, finds slinit's
 // "sshd"; a glob goes as it is. The client refuses what the server
-// would: too many names, a name too long, a pattern that does not parse.
+// would: too many names, a name too long.
 func TestUnitNamesOnTheWire(t *testing.T) {
 	opts, err := parseArgs([]string{"-u", "sshd.service", "-u", "getty@*.service", "-u", "cron"})
 	if err != nil {
@@ -23,7 +23,7 @@ func TestUnitNamesOnTheWire(t *testing.T) {
 	for i := 0; i < 65; i++ {
 		many = append(many, "-u", "x")
 	}
-	for _, args := range [][]string{many, {"-u", strings.Repeat("a", 300)}, {"-u", "getty@[tty"}} {
+	for _, args := range [][]string{many, {"-u", strings.Repeat("a", 300)}} {
 		if _, err := parseArgs(args); err == nil {
 			t.Errorf("parseArgs(%.60q) accepted", args)
 		}

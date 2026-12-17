@@ -6,6 +6,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/sunlightlinux/slinit/pkg/posixglob"
 )
 
 // The expected expansions are glibc's glob(GLOB_BRACE) on a real tree.
@@ -116,7 +118,7 @@ func FuzzGlobPattern(f *testing.F) {
 			t.Fatalf("expandBraces(%q) gave nothing", s)
 		}
 		for _, p := range pats {
-			_, _ = filepath.Match(goPattern(p), "name")
+			_, _ = filepath.Match(posixglob.Pattern(p), "name")
 		}
 	})
 }

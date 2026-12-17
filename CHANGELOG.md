@@ -706,6 +706,14 @@ verified with `git tag -v`.
   `slinit-journalctl --since` and the other time arguments. It was read
   as the local time of that day, an hour off.
 
+- A file or unit pattern with a negated set, `[!a]*`, matches what is not
+  in the set. It was read as "a or !": `net.ipv4.conf.[!l]*.rp_filter`
+  in a sysctl.d file was set for exactly the interface it leaves out.
+  Corrected in `slinit-sysctl`, `ConditionPathExistsGlob=`,
+  `ImportCredential=`, device policy patterns, and the unit patterns of
+  `slinitctl` and `slinit-journalctl`, where a pattern that is not valid
+  now matches nothing instead of being an error, as with systemd.
+
 ## [4.20.0] — 2026-12-13
 
 **`slinit-journalctl` shows the whole current boot.** One change on top

@@ -30,7 +30,10 @@ func TestQueryFilterUnitNames(t *testing.T) {
 		{"getty@tty?", "getty@tty1", true},
 		{"getty@*", "getty", false},
 		{"[ab]ash", "bash", true},
-		{"[", "[", true},  // not a pattern (it does not parse): the name itself
+		{"getty@tty[!1]", "getty@tty1", false},
+		{"getty@tty[!1]", "getty@tty2", true},
+		{`dev-x\x2d*`, `dev-x\x2dy`, true},
+		{"[", "[", true},  // not a pattern: the name itself
 		{"[", "x", false}, // and nothing else
 		{"*", "", false},  // an entry without a unit belongs to none
 	} {
@@ -38,12 +41,9 @@ func TestQueryFilterUnitNames(t *testing.T) {
 		if got := f.Match(&Event{Ts: 1, Unit: tc.event}); got != tc.want {
 			t.Errorf("-u %q on unit %q: %v, want %v", tc.unit, tc.event, got, tc.want)
 		}
-		// Compiled, as the server and the client match: the same
-		// verdict, except that a pattern that does not parse is refused.
+		// Compiled, as the server and the client match: the same verdict.
 		if err := f.CompileUnits(); err != nil {
-			if tc.unit != "[" {
-				t.Errorf("-u %q: %v", tc.unit, err)
-			}
+			t.Errorf("-u %q: %v", tc.unit, err)
 			continue
 		}
 		if got := f.Match(&Event{Ts: 1, Unit: tc.event}); got != tc.want {

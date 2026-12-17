@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/sunlightlinux/slinit/pkg/platform"
+	"github.com/sunlightlinux/slinit/pkg/posixglob"
 	"github.com/sunlightlinux/slinit/pkg/process"
 	"github.com/sunlightlinux/slinit/pkg/service"
 	"golang.org/x/sys/unix"
@@ -3750,13 +3751,13 @@ var readCredDir = os.ReadDir
 func credentialMatches(dir, pat string) ([]string, error) {
 	absent := func(err error) bool { return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) }
 	if !exCredGlobValid(pat) {
-		matches, err := filepath.Glob(filepath.Join(dir, pat))
-		if err == nil && len(matches) == 0 { // Glob does not say
+		matches := posixglob.Glob(filepath.Join(dir, pat))
+		if len(matches) == 0 { // Glob does not say
 			if _, derr := readCredDir(dir); derr != nil && !absent(derr) {
 				return nil, derr
 			}
 		}
-		return matches, err
+		return matches, nil
 	}
 	prefix, wild := strings.CutSuffix(pat, "*")
 	if !wild {

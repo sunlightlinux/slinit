@@ -21,6 +21,8 @@ import (
 	"strings"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/sunlightlinux/slinit/pkg/posixglob"
 )
 
 // Access bits, as the kernel defines them (BPF_DEVCG_ACC_*).
@@ -248,7 +250,7 @@ func majorRules(t byte, name string, acc uint32, env Env) ([]Rule, error) {
 		if !ok || err != nil || n == 0 {
 			continue
 		}
-		if m, _ := path.Match(name, strings.TrimSpace(drv)); m {
+		if posixglob.Match(name, strings.TrimSpace(drv)) {
 			rules = append(rules, Rule{t, int64(n), -1, acc})
 		}
 	}

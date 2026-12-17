@@ -6,13 +6,13 @@ import (
 	"hash/fnv"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
 	"github.com/sunlightlinux/slinit/pkg/fstab"
+	"github.com/sunlightlinux/slinit/pkg/posixglob"
 	"github.com/sunlightlinux/slinit/pkg/process"
 )
 
@@ -317,11 +317,7 @@ func evalRaw(ctx context.Context, p Predicate, prep func(*exec.Cmd)) (bool, stri
 		}
 		return true, ""
 	case PredPathExistsGlob:
-		matches, err := filepath.Glob(p.Param)
-		if err != nil {
-			return false, fmt.Sprintf("invalid glob %q: %v", p.Param, err)
-		}
-		if len(matches) == 0 {
+		if len(posixglob.Glob(p.Param)) == 0 {
 			return false, fmt.Sprintf("glob %q matched nothing", p.Param)
 		}
 		return true, ""

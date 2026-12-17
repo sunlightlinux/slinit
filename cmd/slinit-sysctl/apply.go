@@ -9,6 +9,8 @@ import (
 	"sort"
 	"strings"
 	"syscall"
+
+	"github.com/sunlightlinux/slinit/pkg/posixglob"
 )
 
 // applyResult tallies per-pass counts so the CLI can emit one
@@ -175,19 +177,7 @@ func escapeGlob(p string) string {
 // `-key` exclusion), as systemd's apply_glob_option() does.
 func applyGlob(set *optionSet, s *spec, strict, verbose bool, res *applyResult) {
 	pattern := escapeGlob(procSysRoot) + "/" + s.key
-	matches, err := filepath.Glob(pattern)
-	if err != nil {
-		if s.ignoreErrors {
-			res.ignored++
-			if verbose {
-				fmt.Fprintf(os.Stderr, "ignored: bad glob %q: %v\n", s.rawKey, err)
-			}
-			return
-		}
-		res.errors = append(res.errors, fmt.Errorf("%s (from %s:%d): bad glob: %w",
-			s.rawKey, s.source, s.sourceLineNo, err))
-		return
-	}
+	matches := posixglob.Glob(pattern)
 	if len(matches) == 0 && len(keyPrefixes) > 0 {
 		return // under --prefix (udev, per interface) a miss is no news
 	}

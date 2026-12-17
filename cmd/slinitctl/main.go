@@ -13,7 +13,6 @@ import (
 	"net"
 	"os"
 	"os/exec"
-	"path"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -28,6 +27,7 @@ import (
 	"github.com/sunlightlinux/slinit/pkg/dinitwire"
 	"github.com/sunlightlinux/slinit/pkg/logging"
 	"github.com/sunlightlinux/slinit/pkg/platform"
+	"github.com/sunlightlinux/slinit/pkg/posixglob"
 	"github.com/sunlightlinux/slinit/pkg/rusage"
 	"github.com/sunlightlinux/slinit/pkg/service"
 	"github.com/sunlightlinux/slinit/pkg/shutdown"
@@ -8528,7 +8528,7 @@ func importedVars(names []string, environ []string) []string {
 			continue
 		}
 		for _, n := range names {
-			if m, err := path.Match(n, k); (err == nil && m) || n == k {
+			if posixglob.Match(n, k) || n == k {
 				out = append(out, kv)
 				break
 			}

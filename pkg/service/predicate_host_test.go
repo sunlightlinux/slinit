@@ -1095,7 +1095,7 @@ func TestEvalRawDispatch(t *testing.T) {
 		frag  string
 	}{
 		{PredPathExists, missing, "does not exist"},
-		{PredPathExistsGlob, "[", "invalid glob"},
+		{PredPathExistsGlob, "[", "matched nothing"},
 		{PredPathIsDirectory, missing, "is not a directory"},
 		{PredPathIsMountPoint, missing, "path \""},
 		{PredFileNotEmpty, missing, "file \""},

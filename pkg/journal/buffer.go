@@ -2,11 +2,12 @@ package journal
 
 import (
 	"fmt"
-	"path"
 	"regexp"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/sunlightlinux/slinit/pkg/posixglob"
 )
 
 // DefaultBufferCap is the ring's default capacity if the caller passes
@@ -407,7 +408,7 @@ func (s *unitSet) match(unit string) bool {
 	}
 	v := false
 	for _, g := range s.globs {
-		if ok, _ := path.Match(g, unit); ok {
+		if posixglob.Match(g, unit) {
 			v = true
 			break
 		}
@@ -418,9 +419,8 @@ func (s *unitSet) match(unit string) bool {
 	return v
 }
 
-// CompileUnits checks Units against MaxUnitNames and MaxUnitNameLen,
-// refuses a glob pattern that does not parse, and prepares the names
-// for Match. A filter left uncompiled still matches, judging each name
+// CompileUnits checks Units against MaxUnitNames and MaxUnitNameLen and
+// prepares the names for Match. A filter left uncompiled still matches, judging each name
 // per event.
 func (q *QueryFilter) CompileUnits() error {
 	q.units = nil
@@ -436,7 +436,7 @@ func (q *QueryFilter) CompileUnits() error {
 			return fmt.Errorf("unit name of %d bytes (max %d)", len(u), MaxUnitNameLen)
 		}
 		base, svc := strings.CutSuffix(u, ".service")
-		if !strings.ContainsAny(u, "*?[\\") {
+		if !strings.ContainsAny(u, "*?[") {
 			s.exact[u] = true
 			if svc {
 				s.exact[base] = true
@@ -444,9 +444,6 @@ func (q *QueryFilter) CompileUnits() error {
 				s.exact[u+".service"] = true
 			}
 			continue
-		}
-		if _, err := path.Match(u, ""); err != nil {
-			return fmt.Errorf("bad unit pattern %q: %w", u, err)
 		}
 		s.globs = append(s.globs, u)
 		if svc {
@@ -464,8 +461,7 @@ func (q *QueryFilter) CompileUnits() error {
 // suffix (slinit names a service without it, systemd's journalctl adds
 // it), the name with the suffix (an entry of a release before 4.19.0,
 // where a service started as NAME.service was recorded under that
-// name), or a glob pattern either way ("getty@*", "nginx*.service"). A
-// pattern that does not parse is a plain name. An entry without a unit
+// name), or a glob pattern either way ("getty@*", "nginx*.service"). An entry without a unit
 // matches none.
 func unitMatches(name, unit string) bool {
 	if unit == "" {
@@ -486,11 +482,7 @@ func unitMatches(name, unit string) bool {
 	if !strings.ContainsAny(name, "*?[") {
 		return false
 	}
-	if ok, err := path.Match(name, unit); err == nil && ok {
-		return true
-	}
-	ok, err := path.Match(other, unit)
-	return err == nil && ok
+	return posixglob.Match(name, unit) || posixglob.Match(other, unit)
 }
 
 // isEmpty reports whether the filter is fully disabled — every
