@@ -357,7 +357,12 @@ func expandSpecifierText(cfg *SystemdConfig, key, val string) (_ string, _ []Sys
 			// kernel's, as systemd expands it when it loads the unit.
 			b.WriteString(kernelRelease())
 		default:
-			v, ok := nameSpecifier(cfg.svcName, c)
+			var v string
+			var ok bool
+			// In a template for Accept=yes these two are the connection's.
+			if !cfg.acceptTmpl || c != 'I' && c != 'f' {
+				v, ok = nameSpecifier(cfg.svcName, c)
+			}
 			if !ok {
 				v, ok = tmpSpecifier(cfg.live, c)
 			}

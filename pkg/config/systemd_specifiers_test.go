@@ -175,3 +175,22 @@ func TestSystemdNameLineBreak(t *testing.T) {
 		t.Errorf("a name with a line break in socket-fdname was converted:\n%s", out)
 	}
 }
+
+// In a template for Accept=yes %I and %f are the connection's, which
+// slinit does not have: they were read as an empty instance in silence.
+func TestSystemdAcceptTemplateSpecifiers(t *testing.T) {
+	d := t.TempDir()
+	u := writeUnit(t, d, "echo@.service", "[Service]\nExecStart=/bin/echo %I %f %P\n")
+	cfg, warns, err := ConvertSystemdAcceptUnitIn(u, "echo", []string{d})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	EmitSlinitFile(&out, cfg)
+	if !strings.Contains(out.String(), "/bin/echo %I %f echo\n") {
+		t.Errorf("converted to\n%s", out.String())
+	}
+	if !sockWarned(warns, "%I") || !sockWarned(warns, "%f") {
+		t.Errorf("warnings %v", warns)
+	}
+}
