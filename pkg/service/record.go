@@ -3919,6 +3919,28 @@ func (sr *ServiceRecord) removeOwnCgroup() {
 	}
 }
 
+// removeDeadCgroup is for a start of a service with delegate: the cgroups
+// of an earlier run are removed when nothing runs in them. A stop could not
+// while processes that outlived the main one were there, and since they
+// ended nothing looked again. The tree they left may hand controllers down
+// over more levels than process.StartProcess takes them out of, and the
+// start would fail. A relaunch of a STARTED service leaves the cgroup, which
+// is being watched. Before the pre-start commands, which may prepare cgroups
+// of their own. Caller holds queueMu.
+func (sr *ServiceRecord) removeDeadCgroup() {
+	path := sr.OwnCgroupPath()
+	if path == "" || !sr.delegated() || sr.state.Load() != StateStarting {
+		return
+	}
+	if populated, err := readCgroupPopulated(path); err != nil || populated {
+		return // none there, or not known to be empty
+	}
+	if err := removeCgroupTreeFunc(path); err != nil {
+		sr.services.logger.Info("Service '%s': cgroup %s of an earlier run not removed: %v",
+			sr.serviceName, path, err)
+	}
+}
+
 // removeWholeCgroupTree is process.RemoveWholeCgroupTree, with the time a
 // stop waits for it; a variable for tests.
 var removeWholeCgroupTree = func(path string) error {

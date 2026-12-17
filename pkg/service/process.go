@@ -2123,6 +2123,7 @@ func (s *ProcessService) BringUp() bool {
 
 	// kill-mode = process or mixed may have left processes behind.
 	s.Record().warnLeftoverProcesses()
+	s.Record().removeDeadCgroup()
 
 	if err := s.Record().resolveDeferredRunAs(); err != nil {
 		s.services.logger.Error("Service '%s': %v", s.serviceName, err)

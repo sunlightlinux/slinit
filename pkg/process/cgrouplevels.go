@@ -163,13 +163,15 @@ var threadedControllers = []string{"cpu", "cpuset", "perf_event", "pids"}
 // A write costs 0.1 ms as well, but first the kernel waits, some 10 ms,
 // for what the writes before it took out of the cgroups below. Written
 // level by level, the deepest first, that is once for each level, so only
-// maxReleaseLevels of them may hand controllers down. The controllers of a
+// maxReleaseLevels of them may hand controllers down: 5 took up to 75 ms,
+// and are what a container that runs systemd leaves below a container
+// manager's service (user@0.service below user-0.slice). The controllers of a
 // cgroup go in one write; one at a time, each with its wait, only when the
 // kernel refuses that, and maxReleaseSingle times in the whole tree.
 const (
 	maxReleaseCgroups = 512
 	maxReleaseDepth   = 64
-	maxReleaseLevels  = 3
+	maxReleaseLevels  = 5
 	maxReleaseSingle  = 2
 )
 
