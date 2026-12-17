@@ -496,10 +496,12 @@ func (lr *LogRotator) readLoop(pipeR *os.File, doneCh chan struct{}) {
 			lr.rotateTimer = nil
 		}
 		lr.running = false
+		// Close, which sets it to nil, does not wait once running is false.
+		fwd := lr.forwarder
 		lr.mu.Unlock()
 		// Nothing is left to send. Kept for the next start's Close, the
 		// UDP socket of a stopped service stayed open.
-		lr.forwarder.Close()
+		fwd.Close()
 		close(doneCh)
 	}()
 
