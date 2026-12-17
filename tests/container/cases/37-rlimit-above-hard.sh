@@ -5,8 +5,10 @@
 # (4.0.3 to 4.20.0). With CAP_SYS_RESOURCE it gets what it asks for,
 # without it the nearest the kernel allows, as from systemd, and the log
 # says so. A socket-accept service's instances get it through slinit-inetd,
-# which runs as that user too. Needs a real root: `--ulimit` gives PID 1
-# the low hard limit.
+# which runs as that user too. `--ulimit` gives PID 1 the low hard limit.
+# Only a real root may raise it: the kernel does not take the capability of
+# a user namespace for it, so under rootless Podman `--cap-add` changes
+# nothing.
 
 N=slinit-ct-rlim-$$
 SVC=$(new_svcdir)
@@ -55,7 +57,8 @@ for cap in add drop; do
         "$RUNTIME" exec $N slinitctl status $s 2>/dev/null | grep -q "State: *STARTED"
         check $? "cap-$cap: $s is started"
     done
-    if [ $cap = add ]; then
+    real=$("$RUNTIME" exec $N cat /proc/self/uid_map 2>/dev/null | tr -s ' ')
+    if [ $cap = add ] && [ "${real# }" = "0 0 4294967295" ]; then
         up="150 unlimited" root="unlimited unlimited"
     else
         up="150 200" root="200 200"
@@ -69,11 +72,11 @@ for cap in add drop; do
     inst=$("$RUNTIME" exec $N timeout 10 nc 127.0.0.1 7037 < /dev/null 2>&1 | tr -s ' ')
     echo "$inst" | grep -q "Max processes $up "
     check $? "cap-$cap: instance of socket-accept: $up (got: $inst)"
-    if [ $cap = drop ]; then
+    if [ "$root" = "200 200" ]; then
         limits inst | grep -q "rlimit-nproc"
-        check $? "cap-drop: the log of socket-accept names the limit (got: $(limits inst))"
+        check $? "cap-$cap: the log of socket-accept names the limit (got: $(limits inst))"
         limits up | grep -q "rlimit-nproc"
-        check $? "cap-drop: the log names the limit"
+        check $? "cap-$cap: the log names the limit"
     fi
     ct_rm $N
 done
