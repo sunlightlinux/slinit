@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -1475,6 +1476,13 @@ func (dl *DirLoader) loadServiceImpl(name string, depth int) (service.Service, e
 // field rule. Load and reload both call it, so a reload cannot install a
 // description a fresh load would refuse.
 func (dl *DirLoader) validateDesc(name string, desc *ServiceDescription) error {
+	// Here, where a failure still leaves a loaded service as it is.
+	gids, err := resolveSupplementaryGroups(name, desc.SupplementaryGroups)
+	if err != nil {
+		return &ServiceLoadError{ServiceName: name, Message: err.Error()}
+	}
+	desc.supplementaryGIDs = gids
+
 	// A dynamic-user service owns nothing in its configuration
 	// directory and reads it as "other" (process.ensureServiceDirs):
 	// one slinit creates with a mode that lacks o+rx it cannot read.
@@ -2074,7 +2082,14 @@ func (dl *DirLoader) findAndParse(name string) (*ServiceDescription, string, err
 	if len(dl.initDirs) > 0 {
 		for _, dir := range dl.initDirs {
 			path := filepath.Join(dir, name)
-			if IsInitDScript(path) {
+			is, err := isInitDScript(path)
+			if err != nil {
+				return nil, "", &ServiceLoadError{
+					ServiceName: name,
+					Message:     fmt.Sprintf("error reading %s: %v", path, err),
+				}
+			}
+			if is {
 				desc, err := InitDToServiceDescription(path)
 				if err != nil {
 					return nil, "", &ServiceLoadError{
@@ -3368,71 +3383,73 @@ func (dl *DirLoader) applyRunAs(svc service.Service, desc *ServiceDescription) {
 	}
 }
 
+// lookupGroup and lookupGroupID are os/user's. A test replaces them.
+var (
+	lookupGroup   = user.LookupGroup
+	lookupGroupID = user.LookupGroupId
+)
+
 // resolveSupplementaryGroups decodes each entry in `supplementary-groups`
-// (a name or numeric GID) into a GID list. Unresolvable entries are
+// (a name or numeric GID) into a GID list. A group that does not exist is
 // logged and skipped rather than failing the whole service, matching
-// resolveRunAs's forgiving behavior. Empty input returns nil so callers
+// resolveRunAs's forgiving behavior. When the group database could not be
+// read there is no telling, and that is an error: the service ran without
+// the groups until it was loaded again. Empty input returns nil so callers
 // can distinguish "unset" from "explicitly cleared" (only the former is
 // currently exposed at the config layer — [] would clear all groups,
 // which isn't a shape the directive supports).
-func resolveSupplementaryGroups(svcName string, specs []string) []uint32 {
-	if len(specs) == 0 {
-		return nil
-	}
-	out := make([]uint32, 0, len(specs))
+func resolveSupplementaryGroups(svcName string, specs []string) ([]uint32, error) {
+	var out []uint32
 	seen := make(map[uint32]struct{}, len(specs))
 	for _, spec := range specs {
 		spec = strings.TrimSpace(spec)
 		if spec == "" {
 			continue
 		}
-		var gid uint32
-		if g, err := user.LookupGroup(spec); err == nil {
-			gid64, perr := strconv.ParseUint(g.Gid, 10, 32)
-			if perr != nil {
-				continue
+		g, err := lookupGroup(spec)
+		if err != nil {
+			if byID, idErr := lookupGroupID(spec); idErr == nil {
+				g, err = byID, nil
 			}
-			gid = uint32(gid64)
-		} else if g, err := user.LookupGroupId(spec); err == nil {
-			gid64, perr := strconv.ParseUint(g.Gid, 10, 32)
-			if perr != nil {
-				continue
+		}
+		id := spec
+		if err == nil {
+			id = g.Gid
+		}
+		// A numeric id needs no entry: an admin may legitimately set a
+		// GID that has none in /etc/group (namespaces, dynamic IDs).
+		// Matches chpst -u's behaviour on unresolvable numeric ids.
+		n, perr := strconv.ParseUint(id, 10, 32)
+		if perr != nil {
+			var unknown user.UnknownGroupError
+			if err != nil && !errors.As(err, &unknown) && !errors.Is(err, fs.ErrNotExist) {
+				return nil, fmt.Errorf("supplementary-groups: looking up group %q: %w", spec, err)
 			}
-			gid = uint32(gid64)
-		} else if n, perr := strconv.ParseUint(spec, 10, 32); perr == nil {
-			// Numeric fallback: an admin may legitimately set a GID
-			// that has no /etc/group entry (namespaces, dynamic IDs).
-			// Matches chpst -u's behaviour on unresolvable numeric ids.
-			gid = uint32(n)
-		} else {
-			fmt.Fprintf(os.Stderr, "slinit: service %q: supplementary-groups: group %q unresolved, skipped\n",
-				svcName, spec)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "slinit: service %q: supplementary-groups: group %q unresolved, skipped\n",
+					svcName, spec)
+			}
 			continue
 		}
+		gid := uint32(n)
 		if _, dup := seen[gid]; dup {
 			continue
 		}
 		seen[gid] = struct{}{}
 		out = append(out, gid)
 	}
-	if len(out) == 0 {
-		return nil
-	}
-	return out
+	return out, nil
 }
 
-// applySupplementaryGroups resolves desc.SupplementaryGroups and
-// installs the GID list on the type-specific setter. Only meaningful when run-as is also set; without a
+// applySupplementaryGroups installs the GID list validateDesc resolved on
+// the type-specific setter. Only meaningful when run-as is also set; without a
 // UID drop the kernel keeps whatever groups the parent had (root's,
 // typically empty).
 func (dl *DirLoader) applySupplementaryGroups(svc service.Service, desc *ServiceDescription) {
 	// Applied even when empty: a reload that drops a group must drop it
 	// from the service too (finit had the same bug, bf42811a: a group
 	// removed from the configuration lingered until reboot).
-	var gids []uint32
-	if len(desc.SupplementaryGroups) > 0 {
-		gids = resolveSupplementaryGroups(svc.Name(), desc.SupplementaryGroups)
-	}
+	gids := desc.supplementaryGIDs
 	switch s := svc.(type) {
 	case *service.ProcessService:
 		s.SetSupplementaryGroups(gids)

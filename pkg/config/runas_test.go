@@ -85,7 +85,7 @@ func TestResolveRunAsUserGroupSplit(t *testing.T) {
 // passes the list to setgroups(2) verbatim and the kernel does not
 // itself de-dup.
 func TestResolveSupplementaryGroupsNumeric(t *testing.T) {
-	gids := resolveSupplementaryGroups("svc", []string{"0", "10", "0", "20"})
+	gids, _ := resolveSupplementaryGroups("svc", []string{"0", "10", "0", "20"})
 	if len(gids) != 3 {
 		t.Fatalf("len = %d, want 3 (dedup collapses the second 0); got %v", len(gids), gids)
 	}
@@ -99,10 +99,10 @@ func TestResolveSupplementaryGroupsNumeric(t *testing.T) {
 // return nil so the caller can treat "unset" and "explicitly blank"
 // identically (see loader.applySupplementaryGroups no-op path).
 func TestResolveSupplementaryGroupsEmpty(t *testing.T) {
-	if got := resolveSupplementaryGroups("svc", nil); got != nil {
+	if got, _ := resolveSupplementaryGroups("svc", nil); got != nil {
 		t.Errorf("nil input: got %v, want nil", got)
 	}
-	if got := resolveSupplementaryGroups("svc", []string{"", "  "}); got != nil {
+	if got, _ := resolveSupplementaryGroups("svc", []string{"", "  "}); got != nil {
 		t.Errorf("blank input: got %v, want nil", got)
 	}
 }
@@ -112,7 +112,7 @@ func TestResolveSupplementaryGroupsEmpty(t *testing.T) {
 // logged and skipped, not fatal. Rationale mirrors resolveRunAs's
 // forgiveness — a typo shouldn't drop the whole service.
 func TestResolveSupplementaryGroupsUnknownSkipped(t *testing.T) {
-	gids := resolveSupplementaryGroups("svc",
+	gids, _ := resolveSupplementaryGroups("svc",
 		[]string{"nosuchgroup-supp-probe", "0"})
 	if len(gids) != 1 || gids[0] != 0 {
 		t.Errorf("gids = %v, want [0] (unknown skipped)", gids)

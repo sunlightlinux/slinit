@@ -264,7 +264,7 @@ func SystemdAcceptTemplate(dirs []string, name string) (string, bool) {
 	}
 	// Accept= as the socket unit and its drop-ins leave it.
 	accept := false
-	texts, _, _, err := readUnitFiles(sock, systemdDropins(dirs, name+".socket"))
+	texts, _, _, err := readUnitAndDropins(sock, dirs, name+".socket")
 	if err != nil {
 		return "", false
 	}
@@ -423,7 +423,7 @@ func readSystemdSocket(cfg *SystemdConfig, path, name string, unitDirs []string)
 	prevSpec := cfg.specUnit
 	cfg.specUnit = name
 	defer func() { cfg.specUnit = prevSpec }()
-	texts, _, warns, err := readUnitFiles(path, systemdDropins(unitDirs, name))
+	texts, _, warns, err := readUnitAndDropins(path, unitDirs, name)
 	if err != nil {
 		return nil, []SystemdWarning{{"WARN", fmt.Sprintf("%s: %v — the service is started without it", name, err)}}
 	}

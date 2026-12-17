@@ -385,6 +385,7 @@ type ServiceDescription struct {
 	// (Go's syscall.Credential clears supplementary groups on any
 	// UID drop). Matches systemd's SupplementaryGroups=.
 	SupplementaryGroups []string
+	supplementaryGIDs   []uint32 // SupplementaryGroups, resolved by validateDesc
 
 	// DynamicUser allocates a transient UID/GID from the daemon's
 	// pool at every BringUp, released in Stopped(). Conflicts with

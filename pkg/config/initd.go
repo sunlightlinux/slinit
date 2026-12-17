@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/sunlightlinux/slinit/pkg/process"
 	"github.com/sunlightlinux/slinit/pkg/service"
 )
 
@@ -318,21 +319,35 @@ func splitFields(s string) []string {
 // IsInitDScript checks if the given path looks like a valid init.d script
 // (executable file with a shebang line).
 func IsInitDScript(path string) bool {
+	is, _ := isInitDScript(path)
+	return is
+}
+
+// isInitDScript is IsInitDScript with an error when slinit had no
+// descriptor or memory to look with. Taken as "no such script", the
+// service was not found, and a waits-for.d entry for it dropped.
+func isInitDScript(path string) (bool, error) {
 	fi, err := os.Stat(path)
 	if err != nil || fi.IsDir() {
-		return false
+		return false, nil
 	}
 	if fi.Mode()&0111 == 0 {
-		return false
+		return false, nil
 	}
 
-	f, err := openConfigFile(path)
+	f, err := openInitDScript(path)
 	if err != nil {
-		return false
+		if process.IsShortage(err) {
+			return false, err
+		}
+		return false, nil
 	}
 	defer f.Close()
 
 	buf := make([]byte, 2)
 	n, _ := f.Read(buf)
-	return n == 2 && string(buf) == "#!"
+	return n == 2 && string(buf) == "#!", nil
 }
+
+// openInitDScript is openConfigFile. A test replaces it.
+var openInitDScript = openConfigFile

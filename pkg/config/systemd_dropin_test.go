@@ -56,7 +56,10 @@ func TestSystemdDropinPrecedence(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got := systemdDropins([]string{etc, lib}, "foo-bar.service")
+	got, err := systemdDropins([]string{etc, lib}, "foo-bar.service")
+	if err != nil {
+		t.Fatal(err)
+	}
 	want := []string{
 		filepath.Join(lib, "service.d", "05-all.conf"),
 		filepath.Join(etc, "foo-bar.service.d", "10-x.conf"),

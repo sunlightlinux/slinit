@@ -435,7 +435,7 @@ func ConvertSystemdAcceptUnitFor(scope *ManagerScope, path, name string, unitDir
 
 func convertSystemdUnit(scope *ManagerScope, abs, name string, unitDirs []string, accept bool) (*SystemdConfig, []SystemdWarning, error) {
 	base := filepath.Base(abs)
-	texts, read, readWarns, err := readUnitFiles(abs, systemdDropins(unitDirs, strings.TrimSuffix(base, ".in")))
+	texts, read, readWarns, err := readUnitAndDropins(abs, unitDirs, strings.TrimSuffix(base, ".in"))
 	if err != nil {
 		return nil, nil, fmt.Errorf("read: %w", err)
 	}

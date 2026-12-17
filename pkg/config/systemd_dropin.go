@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 )
 
 // systemd drop-ins: foo.service.d/*.conf beside a unit, in any of the
@@ -90,15 +91,19 @@ func systemdDropinNames(unit string) []string {
 
 // systemdDropins returns the drop-in files of unit (a NAME.service file
 // name) found in unitDirs, highest priority first, in the order systemd
-// applies them.
-func systemdDropins(unitDirs []string, unit string) []string {
+// applies them. A drop-in directory that is there and cannot be listed is
+// an error, as a drop-in that cannot be read is (readUnitFiles).
+func systemdDropins(unitDirs []string, unit string) ([]string, error) {
 	names := systemdDropinNames(unit)
 	byFile := map[string]string{} // file name -> path; the first one found wins
 	for _, dir := range unitDirs {
 		for _, n := range names {
-			entries, err := os.ReadDir(filepath.Join(dir, n+".d"))
-			if err != nil {
+			entries, err := readDropinDir(filepath.Join(dir, n+".d"))
+			if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
 				continue
+			}
+			if err != nil {
+				return nil, fmt.Errorf("drop-in directory: %w", err)
 			}
 			for _, e := range entries {
 				f := e.Name()
@@ -120,13 +125,26 @@ func systemdDropins(unitDirs []string, unit string) []string {
 	for i, f := range files {
 		out[i] = byFile[f]
 	}
-	return out
+	return out, nil
 }
+
+// readDropinDir is os.ReadDir. A test replaces it.
+var readDropinDir = os.ReadDir
 
 // SystemdDropins returns the drop-in files that apply to the unit file
 // named unit (NAME.service) in unitDirs, in the order they are applied.
-func SystemdDropins(unitDirs []string, unit string) []string {
+func SystemdDropins(unitDirs []string, unit string) ([]string, error) {
 	return systemdDropins(unitDirs, unit)
+}
+
+// readUnitAndDropins reads the unit file at path and the drop-ins that
+// unit (NAME.service, NAME.socket ...) has in unitDirs.
+func readUnitAndDropins(path string, unitDirs []string, unit string) (texts, read []string, warns []SystemdWarning, err error) {
+	dropins, err := systemdDropins(unitDirs, unit)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return readUnitFiles(path, dropins)
 }
 
 // readUnitFiles reads the unit file at path and its drop-ins, in order.

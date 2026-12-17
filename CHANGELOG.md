@@ -598,6 +598,16 @@ verified with `git tag -v`.
   these. The sender of an `sd_notify` message is likewise still checked
   against its pidfd.
 
+- **A service is not loaded from half of its configuration.** A systemd
+  drop-in directory that was there but could not be listed (no free
+  descriptor, an I/O error, no permission) was skipped without a word,
+  along with whatever its drop-ins confine the service by. With
+  `/etc/group` unreadable, `supplementary-groups` were dropped, and an
+  `/etc/init.d` script that could not be opened for want of a descriptor
+  was "not found", so `waits-for.d` left it out. Such a load now fails with the reason, and
+  a reload keeps the service as it was. A group that does not exist is
+  still only skipped.
+
 ## [4.20.0] — 2026-12-13
 
 **`slinit-journalctl` shows the whole current boot.** One change on top
