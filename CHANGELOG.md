@@ -612,6 +612,11 @@ verified with `git tag -v`.
   missing from the service's environment without a word. The other files
   are used as before.
 
+- **The services directory watch tries a failed rescan again.** After an
+  inotify overflow the directories are read again; one that could not be
+  read was taken as empty, so new services were not noticed and every known
+  one was reported modified.
+
 ## [4.20.0] — 2026-12-13
 
 **`slinit-journalctl` shows the whole current boot.** One change on top

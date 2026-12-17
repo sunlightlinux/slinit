@@ -14,8 +14,11 @@ package svcdirwatch
 import (
 	"errors"
 	"fmt"
+	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -96,7 +99,10 @@ type Watcher struct {
 	// lost holds the dirs whose watch the kernel dropped (the dir was
 	// removed); Run re-adds them every rewatchInterval, so one that is
 	// created again is watched again.
-	lost        map[string]struct{}
+	lost map[string]struct{}
+	// unread holds the dirs a rescan could not list; Run tries them again
+	// as often.
+	unread      map[string]struct{}
 	lastRewatch time.Time
 	quit        chan struct{}
 	done        chan struct{}
@@ -128,6 +134,7 @@ func New(logger Logger, handler Handler, opts Options) (*Watcher, error) {
 		pending: make(map[string]*pending),
 		known:   make(map[string]struct{}),
 		lost:    make(map[string]struct{}),
+		unread:  make(map[string]struct{}),
 		quit:    make(chan struct{}),
 		done:    make(chan struct{}),
 	}, nil
@@ -191,18 +198,26 @@ func (w *Watcher) addWatch(dir string) (int, error) {
 	return wd, nil
 }
 
-// rewatchInterval is how often Run retries the watch on a removed dir.
-const rewatchInterval = time.Second
+// rewatchInterval is how often Run retries the watch on a removed dir and
+// the rescan of one that could not be listed. A test changes it.
+var rewatchInterval = time.Second
+
+// readDir is os.ReadDir. A test replaces it.
+var readDir = os.ReadDir
 
 // rewatchLost re-adds the watch on each removed dir that exists again,
 // and rescans it: files created before the watch was back sent no event.
+// It also rescans the dirs the last rescan could not list.
 func (w *Watcher) rewatchLost() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if len(w.lost) == 0 || time.Since(w.lastRewatch) < rewatchInterval {
+	if len(w.lost)+len(w.unread) == 0 || time.Since(w.lastRewatch) < rewatchInterval {
 		return
 	}
 	w.lastRewatch = time.Now()
+	for _, dir := range slices.Collect(maps.Keys(w.unread)) {
+		w.rescanLocked(dir)
+	}
 	for dir := range w.lost {
 		wd, err := w.addWatch(dir)
 		if err != nil {
@@ -217,9 +232,20 @@ func (w *Watcher) rewatchLost() {
 
 // rescanLocked compares dir with what the watcher believes is in it and
 // schedules a burst for every name that differs; fire works out which
-// event each one is. Used when events were lost. Caller holds w.mu.
+// event each one is. Used when events were lost. A dir that cannot be
+// listed (no free descriptor) is kept for another try: taken as empty, the
+// files that had come were never reported, and every one that was there
+// was reported modified. Caller holds w.mu.
 func (w *Watcher) rescanLocked(dir string) {
-	entries, _ := os.ReadDir(dir)
+	entries, err := readDir(dir)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if _, again := w.unread[dir]; !again {
+			w.logger.Warn("svcdirwatch: cannot rescan %q, trying again: %v", dir, err)
+		}
+		w.unread[dir] = struct{}{}
+		return
+	}
+	delete(w.unread, dir)
 	onDisk := make(map[string]struct{}, len(entries))
 	for _, e := range entries {
 		name := e.Name()
@@ -267,10 +293,11 @@ func (w *Watcher) Run() {
 	var buf [16 * 1024]byte
 	for {
 		// Wake up on a timer only while a removed dir is waiting to
-		// come back; otherwise sleep until an event or Close.
+		// come back, or to be listed; otherwise sleep until an event
+		// or Close.
 		timeout := -1
 		w.mu.Lock()
-		if len(w.lost) > 0 {
+		if len(w.lost)+len(w.unread) > 0 {
 			timeout = int(rewatchInterval / time.Millisecond)
 		}
 		w.mu.Unlock()

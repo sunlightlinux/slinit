@@ -6,8 +6,12 @@ import (
 	"path/filepath"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
+	"unsafe"
+
+	"golang.org/x/sys/unix"
 )
 
 // testLogger captures log lines for assertions (unused so far, but
@@ -530,6 +534,48 @@ func TestQueueOverflowRescans(t *testing.T) {
 			t.Fatalf("%d files created, %d reported Appeared", n, got)
 		}
 		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+// A rescan that cannot list a dir is done again. The dir was taken as
+// empty: what had come in was never reported, and what was there before
+// was reported modified.
+func TestFailedRescanIsTriedAgain(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "old"), "x\n")
+	oldInterval := rewatchInterval
+	rewatchInterval = 10 * time.Millisecond
+	var fails atomic.Int32
+	var r recorder
+	r.expect(1)
+	w, err := New(testLogger{}, r.handler(), Options{DebounceInterval: 10 * time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.AddDir(dir); err != nil {
+		t.Fatal(err)
+	}
+	// Its event is lost, as in an overflow.
+	writeFile(t, filepath.Join(dir, "new"), "x\n")
+	if _, err := unix.Read(w.fd, make([]byte, 4096)); err != nil {
+		t.Fatal(err)
+	}
+	readDir = func(string) ([]os.DirEntry, error) {
+		if fails.Add(1) > 3 {
+			return os.ReadDir(dir)
+		}
+		return nil, &os.PathError{Op: "open", Path: dir, Err: syscall.EMFILE}
+	}
+	overflow := unix.InotifyEvent{Wd: -1, Mask: unix.IN_Q_OVERFLOW}
+	w.dispatch((*[unix.SizeofInotifyEvent]byte)(unsafe.Pointer(&overflow))[:])
+	go w.Run()
+	t.Cleanup(func() {
+		w.Close()
+		readDir, rewatchInterval = os.ReadDir, oldInterval
+	})
+	r.wait(t, 20*time.Second)
+	if got := r.snapshot(); len(got) != 1 || got[0] != "appeared:new" {
+		t.Fatalf("want [appeared:new], got %v", got)
 	}
 }
 
