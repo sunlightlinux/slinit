@@ -84,6 +84,11 @@ func TestLoadPrivateUsersTmpfsOwner(t *testing.T) {
 		{"private-users = identity\ntemporary-filesystem = /mnt:uid=81\n", ""},
 		{"private-users = identity\ntemporary-filesystem = /mnt:uid=65536\n", "uid 65536"},
 		{"temporary-filesystem = /mnt:uid=81\n", ""},
+		// The kernel reads 0121 as 81, and refuses each uid= it cannot map.
+		{"private-users = yes\nsupplementary-groups = 81\ntemporary-filesystem = /mnt:gid=0121\n", ""},
+		{"private-users = yes\nsupplementary-groups = 81\ntemporary-filesystem = /mnt:gid=0x51\n", ""},
+		{"private-users = yes\nsupplementary-groups = 121\ntemporary-filesystem = /mnt:gid=0121\n", "gid 81"},
+		{"private-users = yes\ntemporary-filesystem = /mnt:uid=81,uid=0\n", "uid 81"},
 	} {
 		name := "t" + string(rune('a'+i))
 		writeServiceFile(t, dir, name, "type = process\ncommand = /bin/true\n"+c.lines)

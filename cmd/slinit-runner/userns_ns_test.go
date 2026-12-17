@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -88,17 +89,36 @@ exec "$@"`
 // whole tree is read-only at once.
 func TestUserNamespaceMountReachableByGroupOnly(t *testing.T) {
 	unshare, outer, nested := serviceUserNS(t)
+	// nobody: the service is uid 65534, the overflow uid, mapped, and
+	// /b/o its own, with a group nobody maps: it was taken for a
+	// directory of a user the namespace leaves out.
+	nobody := slices.Clone(nested)
+	for i, a := range nobody {
+		nobody[i] = strings.Replace(a, "81:81", "65534:65534", 1)
+	}
+	for _, c := range []struct {
+		name, uid, chown, chmod string
+		nested                  []string
+	}{
+		{"by group", "81", "1000:10", "0750", nested},
+		{"own, as nobody", "65534", "65534:1000", "0700", nobody},
+	} {
+		t.Run(c.name, func(t *testing.T) { testMountNotForTheRunner(t, unshare, outer, c.nested, c.uid, c.chown, c.chmod) })
+	}
+}
+
+func testMountNotForTheRunner(t *testing.T, unshare string, outer, nested []string, uid, chown, chmod string) {
 	run := func(t *testing.T, noSetattr string) (string, error) {
 		// The service is uid 81 with group 10, in the group of /b/o.
-		args := []string{"--user-namespace", "--private-mounts", "--protect-system=strict", "--run-as-uid=81", "--run-as-gid=81", "--supp-gid=10",
+		args := []string{"--user-namespace", "--private-mounts", "--protect-system=strict", "--run-as-uid=" + uid, "--run-as-gid=" + uid, "--supp-gid=10",
 			"--", "/bin/sh", "-c", `[ -d /run/b/o/m ] && echo reached; echo x 2>/dev/null > /run/b/o/m/f && echo WRITTEN; :`}
 		script := `set -e
 mount --make-rprivate /
 mount -t tmpfs -o mode=0755 tmpfs /run
 mkdir -p /run/b/o/m
 mount -t tmpfs -o mode=1777 tmpfs /run/b/o/m
-chown 1000:10 /run/b/o
-chmod 0750 /run/b/o
+chown ` + chown + ` /run/b/o
+chmod ` + chmod + ` /run/b/o
 exec "$@"`
 		cmd := exec.Command(unshare, append(append(append([]string{}, outer...), "sh", "-c", script, "sh"),
 			append(nested, os.Args[0], "-test.run=^TestRunnerHelper$")...)...)
@@ -123,7 +143,7 @@ exec "$@"`
 		if strings.Contains(out, "WRITTEN") {
 			t.Errorf("the mount is writable under protect-system = strict: %s", out)
 		}
-		if err == nil || !strings.Contains(out, "/run/b/o/m") {
+		if err == nil || !strings.Contains(out, "/run/b/o/m") || !strings.Contains(out, "lets the service in but not slinit-runner") {
 			t.Errorf("err = %v; want the start refused for /run/b/o/m: %s", err, out)
 		}
 	})

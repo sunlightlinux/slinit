@@ -1270,9 +1270,15 @@ func remountTreeByTable(what, top string, r treeRemount) error {
 			return nil
 		}
 	}
-	return fmt.Errorf("%s %s: the mount was not found at its path in %d attempts (a directory above it is being "+
-		"renamed while the service starts); the service is not started with it left as it is",
-		what, pending, remountPasses)
+	why := "a directory above it is being renamed while the service starts"
+	reach := newDeepestWalker()
+	defer reach.close()
+	if _, err := reach.deepest(pending); errors.Is(err, unix.EACCES) {
+		why = "a directory above it lets the service in but not slinit-runner, whose user namespace does not map its " +
+			"owner or group"
+	}
+	return fmt.Errorf("%s %s: the mount was not found at its path in %d attempts (%s); the service is not started "+
+		"with it left as it is", what, pending, remountPasses, why)
 }
 
 // treeAsWanted reports whether every mount of the tree below the mount
@@ -1558,7 +1564,7 @@ func enterable(fd int) bool {
 	if err := unix.Fstat(fd, &st); err != nil {
 		return true
 	}
-	if st.Uid == overflowUID() {
+	if st.Uid == overflowUID() && !overflowUIDMapped() {
 		return st.Mode&0o011 != 0
 	}
 	return st.Mode&0o111 != 0

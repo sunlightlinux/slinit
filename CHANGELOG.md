@@ -75,8 +75,9 @@ verified with `git tag -v`.
   refused with it: write `/run` for `/var/run` in such a service. (With
   a map that leaves root out, a sandbox did not start before either.) On
   Linux before 5.12 a mount the
-  runner could not reach, but the service could by its group, was left
-  writable under `protect-system = strict`; that start fails too.
+  runner could not reach, but the service could by its group, or run as
+  nobody as the owner of the directory above, was left writable under
+  `protect-system = strict`; that start fails too, and says why.
 
 - **The user of a delegated service can no longer stop slinit.** With
   `delegate` and `run-as` the service's user owns its cgroup. He could make

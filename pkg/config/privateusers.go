@@ -85,7 +85,10 @@ func privateUsersTmpfs(desc *ServiceDescription, userInstance bool) string {
 			if kind != "uid" && kind != "gid" {
 				continue
 			}
-			id, err := strconv.ParseUint(val, 10, 32)
+			// Base 0, as the kernel reads it: 010 is 8. It refuses the
+			// mount for any one that is not mapped, one a later uid=
+			// overrides included.
+			id, err := strconv.ParseUint(strings.TrimPrefix(val, "+"), 0, 32)
 			if err != nil {
 				continue // refused by the kernel, with or without the namespace
 			}
