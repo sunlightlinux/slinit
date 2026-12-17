@@ -340,8 +340,12 @@ func TestSystemdOpenFile(t *testing.T) {
 		{name: "relative", body: "OpenFile=x\n", warn: []string{"WARN", "absolute"}},
 		{name: "four fields", body: "OpenFile=/x:a:append:b\n", warn: []string{"WARN", "three"}},
 		{name: "a colon in the path", body: "OpenFile=/a\\x3ab\n", warn: []string{"WARN", "colon"}},
-		{name: "one survives", body: "OpenFile=/etc/a\nOpenFile=/etc/b\n",
-			lines: map[string][]string{"open-file": {"/etc/b:b"}}, warn: []string{"WARN", "keeping the last"}},
+		{name: "two files", body: "OpenFile=/etc/a\nOpenFile=/etc/b\n",
+			desc: func(t *testing.T, d *ServiceDescription) {
+				if len(d.OpenFiles) != 2 || d.OpenFiles[0].Path != "/etc/a" || d.OpenFiles[1].Path != "/etc/b" {
+					t.Errorf("open files %+v", d.OpenFiles)
+				}
+			}},
 	})
 }
 

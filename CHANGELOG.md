@@ -780,6 +780,11 @@ verified with `git tag -v`.
 
 - `LimitNOFILE=0x1000` and `LimitCORE=1.5G` are read as systemd reads them.
 
+- Several `OpenFile=` or `Delegate=` lines of a systemd unit add up; only
+  the last one was used. An empty `Delegate=`, `SystemCallLog=` or
+  `SystemCallArchitectures=` takes back the lines before it, and a
+  `Delegate=` name that cannot be a controller does not fail the unit.
+
 ## [4.20.0] — 2026-12-13
 
 **`slinit-journalctl` shows the whole current boot.** One change on top

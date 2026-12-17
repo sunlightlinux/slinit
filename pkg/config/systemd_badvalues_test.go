@@ -1,6 +1,9 @@
 package config
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
 
 // A line systemd cannot read is ignored and an earlier one stays; each of
 // these failed the whole unit. An empty Nice= or OOMScoreAdjust= takes
@@ -52,5 +55,43 @@ LimitMEMLOCK=a:b
 		if !sockWarned(warns, w) {
 			t.Errorf("no warning with %q: %v", w, warns)
 		}
+	}
+}
+
+// Lists of several lines: each adds, an empty one starts over.
+func TestSystemdListLines(t *testing.T) {
+	unit := func(l string) *ServiceDescription {
+		d, _ := convertWarns(t, "[Service]\nExecStart=/bin/true\n"+l)
+		return d
+	}
+	d := unit("OpenFile=/a\nOpenFile=/b:two\n")
+	if len(d.OpenFiles) != 2 || d.OpenFiles[0].Path != "/a" || d.OpenFiles[1].FDName != "two" {
+		t.Errorf("open files %+v", d.OpenFiles)
+	}
+	if d = unit("OpenFile=/a\nOpenFile=/b\nOpenFile=\nOpenFile=/c\n"); len(d.OpenFiles) != 1 || d.OpenFiles[0].Path != "/c" {
+		t.Errorf("open files after a reset %+v", d.OpenFiles)
+	}
+	for _, c := range []struct {
+		lines string
+		on    bool
+		ctrls []string
+	}{
+		{"Delegate=cpu\nDelegate=memory cpu\n", true, []string{"cpu", "memory"}},
+		{"Delegate=yes\nDelegate=memory\n", true, nil},
+		{"Delegate=cpu\nDelegate=no\n", false, nil},
+		{"Delegate=no\nDelegate=cpu\n", true, []string{"cpu"}},
+		{"Delegate=cpu\nDelegate=\nDelegate=memory\n", true, []string{"memory"}},
+		{"Delegate=cpu a/b\n", true, []string{"cpu"}},
+	} {
+		if d = unit(c.lines); d.Delegate != c.on || !slices.Equal(d.DelegateControllers, c.ctrls) {
+			t.Errorf("%q: %v %q, want %v %q", c.lines, d.Delegate, d.DelegateControllers, c.on, c.ctrls)
+		}
+	}
+	d = unit("SystemCallLog=open\nSystemCallLog=\nSystemCallArchitectures=native\nSystemCallArchitectures=\n")
+	if d.SystemCallLog != nil || d.SystemCallArchitectures != nil {
+		t.Errorf("after a reset: log %q, architectures %q", d.SystemCallLog, d.SystemCallArchitectures)
+	}
+	if d = unit("SystemCallLog=open\nSystemCallLog=close\n"); !slices.Equal(d.SystemCallLog, []string{"open", "close"}) {
+		t.Errorf("system-call-log %q", d.SystemCallLog)
 	}
 }

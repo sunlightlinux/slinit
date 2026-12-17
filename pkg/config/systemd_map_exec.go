@@ -1003,6 +1003,7 @@ func mapOpenFile(cfg *SystemdConfig, key, val string) []SystemdWarning {
 	v := strings.TrimSpace(val)
 	if v == "" {
 		cfg.dropMapped("open-file")
+		cfg.dropMapped("open-file+")
 		return nil
 	}
 	fields, err := exColonWordsUnescaped(v)
@@ -1067,12 +1068,12 @@ func mapOpenFile(cfg *SystemdConfig, key, val string) []SystemdWarning {
 	if err := validateSlinitSetting("open-file", out); err != nil {
 		return []SystemdWarning{exIgnored(key, val, err)}
 	}
-	var warns []SystemdWarning
-	if prev, ok := exMapped(cfg, "open-file"); ok && prev != out {
-		warns = append(warns, exWarn(key, val, fmt.Sprintf(
-			"slinit's open-file takes one file in a converted unit, keeping the last (dropped: %q)", prev)))
+	// "=" replaces slinit's list, "+=" adds to it.
+	set := "open-file"
+	if _, ok := exMapped(cfg, set); ok {
+		set += "+"
 	}
-	cfg.setMapped("open-file", out)
+	cfg.mapped = append(cfg.mapped, kvPair{set, out})
 	diff := "slinit cannot connect to an AF_UNIX socket at the path"
 	if !slices.Contains(flags, "read-only") {
 		diff = "slinit creates the file (0644) when it is missing, where systemd fails the start; " + diff
@@ -1080,7 +1081,7 @@ func mapOpenFile(cfg *SystemdConfig, key, val string) []SystemdWarning {
 	if slices.Contains(flags, "graceful") {
 		diff += "; on a failed open slinit passes /dev/null under the name, where systemd passes no descriptor"
 	}
-	return append(warns, exNote(key, val, diff))
+	return []SystemdWarning{exNote(key, val, diff)}
 }
 
 // exColonWordsUnescaped is extract_many_words with ":" and

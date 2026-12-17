@@ -1357,12 +1357,12 @@ func applyServiceKey(cfg *SystemdConfig, key, val string, preN, postN *int) []Sy
 	// note, or a "not recognised" warning, while slinit implements each:
 	// a unit asking for them ran without them.
 	case "SystemCallArchitectures":
-		cfg.mapped = append(cfg.mapped, kvPair{"system-call-architectures", trimQuotes(val)})
+		cfg.addOrReset("system-call-architectures", trimQuotes(val))
 	case "SystemCallErrorNumber":
 		// kill, or any errno name — slinit knows every one.
 		cfg.mapped = append(cfg.mapped, kvPair{"system-call-error-number", trimQuotes(val)})
 	case "SystemCallLog":
-		cfg.mapped = append(cfg.mapped, kvPair{"system-call-log", trimQuotes(val)})
+		cfg.addOrReset("system-call-log", trimQuotes(val))
 	case "IOUringFilter":
 		// Operation names, comma- or space-separated, ~ to deny.
 		cfg.mapped = append(cfg.mapped, kvPair{"io-uring-filter", trimQuotes(val)})
@@ -1473,8 +1473,9 @@ func applyServiceKey(cfg *SystemdConfig, key, val string, preN, postN *int) []Sy
 		// yes would grant every controller the parent has. Leave it out
 		// and say so, rather than refuse the unit or grant more.
 		if v := trimQuotes(val); v != "" {
-			cfg.mapped = append(cfg.mapped, kvPair{"delegate", v})
+			warns = append(warns, cfg.addDelegate(key, v)...)
 		} else {
+			cfg.dropMapped("delegate")
 			warns = append(warns, SystemdWarning{"WARN", "Delegate= (empty) delegates the cgroup with no controllers; " +
 				"slinit has no such form — not delegated. Use `delegate = yes` or a controller list if the service needs it"})
 		}
@@ -1488,6 +1489,42 @@ func applyServiceKey(cfg *SystemdConfig, key, val string, preN, postN *int) []Sy
 			// after testdata/systemd-directives.txt was generated, or a
 			// misspelling, which systemd also ignores with a warning.
 			warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("[Service] `%s=%s` not mapped", key, val)})
+		}
+	}
+	return warns
+}
+
+// addOrReset adds val to a list setting; an empty val starts it over.
+func (cfg *SystemdConfig) addOrReset(setting, val string) {
+	if strings.TrimSpace(val) == "" {
+		cfg.dropMapped(setting)
+		return
+	}
+	cfg.mapped = append(cfg.mapped, kvPair{setting, val})
+}
+
+// addDelegate reads a non-empty Delegate=: controller lists add up, yes
+// holds every controller and no takes back all before it. A name that
+// cannot be a controller is skipped.
+func (cfg *SystemdConfig) addDelegate(key, val string) []SystemdWarning {
+	if b, err := parseBool(val); err == nil {
+		cfg.setMapped("delegate", map[bool]string{true: "yes", false: "no"}[b])
+		return nil
+	}
+	var warns []SystemdWarning
+	for _, c := range strings.Fields(val) {
+		if !settingTakes("delegate", c) {
+			warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("%s=%s: %q is not a controller name — ignored, as systemd does", key, val, c)})
+			continue
+		}
+		switch prev, _ := exMapped(cfg, "delegate"); prev {
+		case "yes":
+		case "", "no":
+			cfg.setMapped("delegate", c)
+		default:
+			if !slices.Contains(strings.Fields(prev), c) {
+				cfg.appendMapped("delegate", c)
+			}
 		}
 	}
 	return warns
