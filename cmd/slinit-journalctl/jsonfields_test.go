@@ -3,8 +3,11 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"reflect"
+	"slices"
 	"sort"
+	"strings"
 	"testing"
 
 	"github.com/sunlightlinux/slinit/pkg/journal"
@@ -53,5 +56,80 @@ func TestOutputFieldsRestrictJSON(t *testing.T) {
 	// The event itself is not changed: other renderers see it whole.
 	if e.Comm != "sshd" || len(e.Fields) != 2 {
 		t.Errorf("render changed the event: %+v", e)
+	}
+}
+
+// A zero that says something is printed: the emergency priority, and the
+// user and group ID of root. What an entry does not have is not.
+func TestJSONKeepsZeroes(t *testing.T) {
+	all := buildRenderOpts(options{})
+	only := func(f string) renderOpts {
+		return buildRenderOpts(options{outputFields: strings.Split(f, ",")})
+	}
+	root := &journal.Event{Ts: 1, Msg: "m", Pid: 7}
+	for _, c := range []struct {
+		name string
+		ro   renderOpts
+		e    *journal.Event
+		want string
+	}{
+		{"root", all, root, `{"ts":1,"mts":0,"msg":"m","prio":0,"_pid":7,"_uid":0,"_gid":0}`},
+		{"user", all, &journal.Event{Ts: 1, Prio: 6, Pid: 7, Uid: 1000, Gid: 100}, `{"ts":1,"mts":0,"prio":6,"_pid":7,"_uid":1000,"_gid":100}`},
+		{"no process", all, &journal.Event{Ts: 1, Prio: 6}, `{"ts":1,"mts":0,"prio":6}`},
+		{"one field", only("MESSAGE"), root, `{"ts":1,"mts":0,"msg":"m"}`},
+		{"the ID alone", only("_UID"), root, `{"ts":1,"mts":0,"_uid":0}`},
+		{"the group and priority", only("_GID,PRIORITY"), root, `{"ts":1,"mts":0,"prio":0,"_gid":0}`},
+	} {
+		for format, frame := range map[outputFormat]string{
+			fmtJSON: "%s\n", fmtJSONSSE: "data: %s\n\n", fmtJSONSeq: "\x1e%s\n", fmtJSONPretty: "",
+		} {
+			var out, compact bytes.Buffer
+			if err := render(&out, format, c.e, c.ro); err != nil {
+				t.Fatal(err)
+			}
+			got, want := out.String(), fmt.Sprintf(frame, c.want)
+			if format == fmtJSONPretty {
+				if err := json.Compact(&compact, out.Bytes()); err != nil {
+					t.Fatal(err)
+				}
+				got, want = strings.TrimSpace(compact.String()), c.want
+			}
+			if got != want {
+				t.Errorf("%s, %s:\n got %q\nwant %q", c.name, format, got, want)
+			}
+		}
+	}
+}
+
+// jsonEvent lists journal.Event's fields by hand: a new one must be added.
+func TestJSONEventHasEveryField(t *testing.T) {
+	tags := func(v any) (out []string) {
+		for _, f := range reflect.VisibleFields(reflect.TypeOf(v)) {
+			out = append(out, f.Tag.Get("json"))
+		}
+		return
+	}
+	if got, want := tags(jsonEvent{}), tags(journal.Event{}); !slices.Equal(got, want) {
+		t.Errorf("jsonEvent has %q, journal.Event %q", got, want)
+	}
+	e := &journal.Event{}
+	v := reflect.ValueOf(e).Elem()
+	for i := range v.NumField() {
+		switch f := v.Field(i); f.Kind() {
+		case reflect.String:
+			f.SetString("x")
+		case reflect.Map:
+			f.Set(reflect.ValueOf(map[string]string{"A": "b"}))
+		default:
+			f.SetInt(int64(i + 1))
+		}
+	}
+	want, err := json.Marshal(e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := render(&out, fmtJSON, e, buildRenderOpts(options{})); err != nil || strings.TrimSpace(out.String()) != string(want) {
+		t.Errorf("%v, got %s, want %s", err, out.String(), want)
 	}
 }

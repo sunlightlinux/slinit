@@ -735,7 +735,8 @@ verified with `git tag -v`.
 
 - `slinit-journalctl _UID=0` and `_GID=0` find the entries of root's
   processes; they found nothing, and the two fields were missing from the
-  `verbose`, `export` and `json` output and from `-F _UID`.
+  `verbose`, `export` and `json` output and from `-F _UID`. The JSON
+  formats have the `prio` of an emergency too, which is 0.
 
 - **The environment files of systemd units are read as systemd reads
   them.** `OPTIONS="-u chrony"` in a file named by `EnvironmentFile=`

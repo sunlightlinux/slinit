@@ -4601,11 +4601,9 @@ func renderCat(out io.Writer, e *journal.Event, ro renderOpts) error {
 	return err
 }
 
-// renderJSON emits one raw JSON object per line — the on-wire form
-// of the event. Kept intentionally minimal (no re-marshal, no re-key)
-// so future field additions round-trip byte-for-byte through
-// slinit-journalctl -o json | jq without lossy repacking.
-func renderJSON(out io.Writer, e *journal.Event) error {
+// renderJSON emits one JSON object per line, with the keys of the journal
+// itself.
+func renderJSON(out io.Writer, e *jsonEvent) error {
 	data, err := json.Marshal(e)
 	if err != nil {
 		return err
@@ -4614,63 +4612,102 @@ func renderJSON(out io.Writer, e *journal.Event) error {
 	return err
 }
 
-// jsonView is e as the JSON modes print it under --output-fields: only
-// the fields named, by the names -o export and -o verbose print them,
-// besides the timestamps and the boot ID, which journalctl's JSON keeps
-// whatever the list (__REALTIME_TIMESTAMP, __MONOTONIC_TIMESTAMP,
-// _BOOT_ID). Without the option it is e itself. e is not changed.
-func (ro renderOpts) jsonView(e *journal.Event) *journal.Event {
-	if ro.outputFields == nil {
-		return e
+// jsonEvent is journal.Event as the JSON modes print it. The encoding in
+// the journal leaves out a zero, which is a value in three fields: the
+// emergency priority, and the user and the group ID of root. Here nil is
+// the absent one.
+type jsonEvent struct {
+	Ts               int64             `json:"ts"`
+	Mts              int64             `json:"mts"`
+	Msg              string            `json:"msg,omitempty"`
+	Prio             *journal.Priority `json:"prio,omitempty"`
+	Unit             string            `json:"unit,omitempty"`
+	Namespace        string            `json:"namespace,omitempty"`
+	SyslogIdentifier string            `json:"syslog_identifier,omitempty"`
+	Fields           map[string]string `json:"fields,omitempty"`
+	Transport        journal.Transport `json:"_transport,omitempty"`
+	Pid              int               `json:"_pid,omitempty"`
+	Uid              *int              `json:"_uid,omitempty"`
+	Gid              *int              `json:"_gid,omitempty"`
+	Comm             string            `json:"_comm,omitempty"`
+	Exe              string            `json:"_exe,omitempty"`
+	Cmdline          string            `json:"_cmdline,omitempty"`
+	BootID           string            `json:"_boot_id,omitempty"`
+	MachineID        string            `json:"_machine_id,omitempty"`
+	Hostname         string            `json:"_hostname,omitempty"`
+}
+
+// jsonView is e as the JSON modes print it. Under --output-fields it has
+// only the fields named, by the names -o export and -o verbose print
+// them, besides the timestamps and the boot ID, which journalctl's JSON
+// keeps whatever the list (__REALTIME_TIMESTAMP, __MONOTONIC_TIMESTAMP,
+// _BOOT_ID).
+func (ro renderOpts) jsonView(e *journal.Event) *jsonEvent {
+	v := &jsonEvent{
+		Ts: e.Ts, Mts: e.Mts, Msg: e.Msg, Prio: &e.Prio, Unit: e.Unit,
+		Namespace: e.Namespace, SyslogIdentifier: e.SyslogIdentifier,
+		Fields: e.Fields, Transport: e.Transport, Pid: e.Pid,
+		Comm: e.Comm, Exe: e.Exe, Cmdline: e.Cmdline,
+		BootID: e.BootID, MachineID: e.MachineID, Hostname: e.Hostname,
 	}
-	keep := func(names ...string) bool {
+	if n := e.UIDNum(); n >= 0 {
+		v.Uid = &n
+	}
+	if n := e.GIDNum(); n >= 0 {
+		v.Gid = &n
+	}
+	if ro.outputFields == nil {
+		return v
+	}
+	drop := func(names ...string) bool {
 		for _, n := range names {
 			if ro.outputFields[n] {
-				return true
+				return false
 			}
 		}
-		return false
+		return true
 	}
-	v := &journal.Event{Ts: e.Ts, Mts: e.Mts, BootID: e.BootID}
-	if keep("MESSAGE") {
-		v.Msg = e.Msg
+	v.Namespace = ""
+	if drop("MESSAGE") {
+		v.Msg = ""
 	}
-	if keep("PRIORITY") {
-		v.Prio = e.Prio
+	if drop("PRIORITY") {
+		v.Prio = nil
 	}
-	if keep("SYSLOG_IDENTIFIER") {
-		v.SyslogIdentifier = e.SyslogIdentifier
+	if drop("SYSLOG_IDENTIFIER") {
+		v.SyslogIdentifier = ""
 	}
-	if keep("_TRANSPORT", "TRANSPORT") {
-		v.Transport = e.Transport
+	if drop("_TRANSPORT", "TRANSPORT") {
+		v.Transport = ""
 	}
-	if keep("_SLINIT_UNIT", "UNIT") {
-		v.Unit = e.Unit
+	if drop("_SLINIT_UNIT", "UNIT") {
+		v.Unit = ""
 	}
-	if keep("_PID") {
-		v.Pid = e.Pid
+	if drop("_PID") {
+		v.Pid = 0
 	}
-	if keep("_UID") {
-		v.Uid = e.Uid
+	if drop("_UID") {
+		v.Uid = nil
 	}
-	if keep("_GID") {
-		v.Gid = e.Gid
+	if drop("_GID") {
+		v.Gid = nil
 	}
-	if keep("_COMM") {
-		v.Comm = e.Comm
+	if drop("_COMM") {
+		v.Comm = ""
 	}
-	if keep("_EXE") {
-		v.Exe = e.Exe
+	if drop("_EXE") {
+		v.Exe = ""
 	}
-	if keep("_CMDLINE") {
-		v.Cmdline = e.Cmdline
+	if drop("_CMDLINE") {
+		v.Cmdline = ""
 	}
-	if keep("_HOSTNAME") {
-		v.Hostname = e.Hostname
+	if drop("_HOSTNAME") {
+		v.Hostname = ""
 	}
-	if keep("_MACHINE_ID") {
-		v.MachineID = e.MachineID
+	if drop("_MACHINE_ID") {
+		v.MachineID = ""
 	}
+	v.Fields = nil
 	for k, val := range e.Fields {
 		if ro.outputFields[k] {
 			if v.Fields == nil {
@@ -4829,7 +4866,7 @@ func renderWithUnit(out io.Writer, e *journal.Event, ro renderOpts) error {
 // renderJSONPretty is renderJSON with json.MarshalIndent — two-space
 // indent, one field per line. Matches systemd's json-pretty layout
 // closely enough that jq / diffing tools produce identical results.
-func renderJSONPretty(out io.Writer, e *journal.Event) error {
+func renderJSONPretty(out io.Writer, e *jsonEvent) error {
 	data, err := json.MarshalIndent(e, "", "  ")
 	if err != nil {
 		return err
@@ -4843,7 +4880,7 @@ func renderJSONPretty(out io.Writer, e *journal.Event) error {
 // EventSource, kubernetes-style watch endpoints) parse this directly.
 // The exact framing is defined by the W3C SSE spec — a single data:
 // line per JSON, followed by a blank line as the record delimiter.
-func renderJSONSSE(out io.Writer, e *journal.Event) error {
+func renderJSONSSE(out io.Writer, e *jsonEvent) error {
 	data, err := json.Marshal(e)
 	if err != nil {
 		return err
@@ -4858,7 +4895,7 @@ func renderJSONSSE(out io.Writer, e *journal.Event) error {
 // operators piping slinit-journalctl output into those tools get a
 // non-ambiguous stream even when a JSON value contains embedded
 // newlines.
-func renderJSONSeq(out io.Writer, e *journal.Event) error {
+func renderJSONSeq(out io.Writer, e *jsonEvent) error {
 	data, err := json.Marshal(e)
 	if err != nil {
 		return err
