@@ -611,10 +611,13 @@ verified with `git tag -v`.
 
 - **`RuntimeDirectory=` and its siblings add up in a systemd unit.** Of
   several lines only the last one counted, and an empty one, which resets
-  the list, made a unit slinit refused to load.
+  the list, made a unit slinit refused to load. Quotes group a name, and
+  one that systemd ignores (absolute, or with `..`) is left out with a
+  warning instead of failing the load.
 
 - **A relative `PIDFile=` is below `/run`,** or the user's runtime
-  directory, as in systemd. It was looked for below `/`.
+  directory, as in systemd. It was looked for below `/`. One with `..` in
+  it is ignored.
 
 - **A service can be killed and the machine shut down with no free
   descriptor.** With its descriptor table full, slinit could not open

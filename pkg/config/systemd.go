@@ -37,6 +37,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"unicode"
 
 	"github.com/sunlightlinux/slinit/pkg/process"
 	"github.com/sunlightlinux/slinit/pkg/seccomp"
@@ -569,6 +570,9 @@ func (g *lineGuard) Write(p []byte) (int, error) {
 var sdKeepQuotes = map[string]bool{
 	"LogExtraFields": true,
 	"Environment":    true,
+
+	"RuntimeDirectory": true, "StateDirectory": true, "CacheDirectory": true,
+	"LogsDirectory": true, "ConfigurationDirectory": true,
 }
 
 var (
@@ -1232,10 +1236,21 @@ func applyServiceKey(cfg *SystemdConfig, key, val string, preN, postN *int) []Sy
 			cfg.stopTimeout = secs
 		}
 	case "PIDFile":
+		if slices.Contains(strings.Split(val, "/"), "..") {
+			warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("PIDFile=%s is not a normalized path — ignored, as systemd ignores it", val)})
+			break
+		}
 		// A relative path is below /run, or the user's runtime directory.
 		if val != "" && !filepath.IsAbs(val) {
-			dir, w := expandSpecifiers(cfg, key, "%t")
-			warns = append(warns, w...)
+			dir := "/run"
+			if cfg.scope.IsUser() {
+				dir = cfg.scope.RuntimeDir
+			}
+			if dir == "" {
+				// systemd --user does not start without one.
+				warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("PIDFile=%s is below the user's runtime directory, and XDG_RUNTIME_DIR is not set — not applied", val)})
+				break
+			}
 			val = filepath.Join(dir, val)
 		}
 		cfg.pidFile = val
@@ -1514,24 +1529,13 @@ func applyServiceKey(cfg *SystemdConfig, key, val string, preN, postN *int) []Sy
 	// is a tmpfs, so without it the service starts into a directory
 	// that is not there.
 	case "RuntimeDirectory", "StateDirectory", "CacheDirectory", "LogsDirectory", "ConfigurationDirectory":
-		// Assignments add up, an empty one resets them.
-		if strings.TrimSpace(trimQuotes(val)) == "" {
+		// Assignments add up, an empty one resets them; a pair of
+		// quotes with nothing between them is not empty.
+		if strings.TrimSpace(val) == "" {
 			cfg.dropMapped(systemdDirNames[key])
 			break
 		}
-		// NAME:ALIAS asks systemd for a symlink ALIAS to NAME beside the
-		// directory (NAME:ALIAS:ro and NAME::ro carry flags). slinit
-		// makes directories only and takes the token whole, so the
-		// directory is called "NAME:ALIAS". Said rather than changed:
-		// a unit already loaded this way keeps its data there.
-		for _, n := range strings.Fields(trimQuotes(val)) {
-			if name, _, found := strings.Cut(n, ":"); found {
-				warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("%s=%s: slinit makes one directory "+
-					"named %q, not systemd's directory %q with an alias symlink or flags; write %s=%s",
-					key, n, n, name, key, name)})
-			}
-		}
-		cfg.appendMapped(systemdDirNames[key], literalDollars(trimQuotes(val)))
+		warns = append(warns, cfg.addServiceDirs(key, val)...)
 	case "OOMScoreAdjust":
 		// oom-score-adj, not oom-score-adjust: the note this replaces
 		// named a directive that does not exist, so an operator
@@ -2680,6 +2684,60 @@ func (cfg *SystemdConfig) setMappedList(slinitKey, val string, entries []string)
 	}
 	if len(entries) > 0 {
 		cfg.mapped = append(cfg.mapped, kvPair{slinitKey, strings.Join(entries, " ")})
+	}
+}
+
+// addServiceDirs adds the words of a RuntimeDirectory= or sibling line to
+// the list, as config_parse_exec_directories reads them: quotes group, a
+// name already there is not added again, and a name systemd refuses is left
+// out with a warning.
+func (cfg *SystemdConfig) addServiceDirs(key, val string) []SystemdWarning {
+	var warns []SystemdWarning
+	warn := func(format string, a ...any) {
+		warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf(format, a...)})
+	}
+	slinitKey := systemdDirNames[key]
+	have := map[string]bool{}
+	for _, kv := range cfg.mapped {
+		if kv.key == slinitKey {
+			for _, n := range strings.Fields(kv.value) {
+				have[n] = true
+			}
+		}
+	}
+	for rest := val; ; {
+		word, next, found, w, err := extractSystemdWordAndWarn(key, rest)
+		warns = append(warns, w...)
+		if err != nil || found && word == "" {
+			// What came before on the line stays.
+			warn("%s=%s: invalid syntax from %q on — ignored, as systemd ignores it", key, val, rest)
+			return warns
+		}
+		if !found {
+			return warns
+		}
+		rest = next
+		// NAME:ALIAS asks systemd for a symlink ALIAS to NAME beside the
+		// directory (NAME:ALIAS:ro and NAME::ro carry flags). slinit
+		// makes directories only and takes the token whole, so the
+		// directory is called "NAME:ALIAS". Said rather than changed:
+		// a unit already loaded this way keeps its data there.
+		name, _, alias := strings.Cut(word, ":")
+		switch {
+		case filepath.IsAbs(name) || slices.Contains(strings.Split(name, "/"), ".."):
+			warn("%s=%s: %q is not a normalized relative path — ignored, as systemd ignores it", key, val, name)
+			continue
+		case strings.ContainsFunc(word, unicode.IsSpace):
+			warn("%s=%s: slinit has no directory name with a blank in it, as %q has — not applied", key, val, word)
+			continue
+		case alias:
+			warn("%s=%s: slinit makes one directory named %q, not systemd's directory %q with an alias symlink or flags; write %s=%s",
+				key, word, word, name, key, name)
+		}
+		if word = literalDollars(word); !have[word] {
+			have[word] = true
+			cfg.appendMapped(slinitKey, word)
+		}
 	}
 }
 

@@ -671,6 +671,13 @@ func TestSystemdDirectoriesAddUp(t *testing.T) {
 		{"StateDirectory=a\nStateDirectory=\nStateDirectory=c\n", []string{"c"}},
 		{"StateDirectory=a\nStateDirectory=\n", nil},
 		{"StateDirectory=\n", nil},
+		// Quotes group words; a word of nothing is an error that ends
+		// the line, not a reset.
+		{"StateDirectory=\"a\" \"b\" 'c'\n", []string{"a", "b", "c"}},
+		{"StateDirectory=a\nStateDirectory=\"\"\n", []string{"a"}},
+		{"StateDirectory=a \"\" b\n", []string{"a"}},
+		{"StateDirectory=a b a\nStateDirectory=b c\n", []string{"a", "b", "c"}},
+		{"StateDirectory=/abs ../up \"two words\" ok\n", []string{"ok"}},
 	} {
 		desc, _ := convertWarns(t, "[Service]\nExecStart=/bin/true\n"+c.lines)
 		if !slices.Equal(desc.StateDirs, c.want) {
@@ -696,6 +703,19 @@ func TestSystemdRelativePIDFile(t *testing.T) {
 	}
 	if desc.PIDFile != "/run/user/7/x.pid" {
 		t.Errorf("user instance: pid-file = %q, want /run/user/7/x.pid", desc.PIDFile)
+	}
+	desc, err = SystemdUnitToServiceDescriptionFor(&ManagerScope{User: true}, p, "probe")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if desc.PIDFile != "" {
+		t.Errorf("user instance without a runtime directory: pid-file = %q, want none", desc.PIDFile)
+	}
+	for _, bad := range []string{"../q.pid", "a/../q.pid", "/run/../q.pid"} {
+		desc, _ := convertWarns(t, "[Service]\nType=forking\nExecStart=/bin/true\nPIDFile=/run/good.pid\nPIDFile="+bad+"\n")
+		if desc.PIDFile != "/run/good.pid" {
+			t.Errorf("PIDFile=%s: pid-file = %q, want the earlier one", bad, desc.PIDFile)
+		}
 	}
 }
 
