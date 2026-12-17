@@ -136,12 +136,15 @@ func (c *CalendarSpec) NextAfter(after time.Time) time.Time {
 	if loc == nil {
 		loc = after.Location()
 	}
-	// One second on, truncated, so a match exactly at `after` is not
-	// returned again and successive calls make progress.
-	start := after.In(loc).Add(time.Second).Truncate(time.Second)
-
+	// The second after `after` on the clock, so a match exactly at
+	// `after` is not returned again and successive calls make progress.
+	// Not the clock a second later: at the end of the first pass of an
+	// hour that repeats it is back at the start of the hour, and a job at
+	// its last second would run in both passes. Past 23:59:59 nothing is
+	// left of the day.
+	start := after.In(loc)
 	startY, startMo, startD := start.Date()
-	startSOD := start.Hour()*3600 + start.Minute()*60 + start.Second()
+	startSOD := start.Hour()*3600 + start.Minute()*60 + start.Second() + 1
 
 	maxYear := 0
 	if len(c.years) > 0 {
