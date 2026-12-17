@@ -106,12 +106,16 @@ func TestReadEnvDirSkips(t *testing.T) {
 	}
 
 	env, err := ReadEnvDir(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
 	want := map[string]string{"KEEP": "yes", "LINK": "linked"}
 	if os.Geteuid() == 0 {
 		want["UNREADABLE"] = "secret" // root reads mode 0 files
+		if err != nil {
+			t.Error(err)
+		}
+	} else if !errors.Is(err, fs.ErrPermission) || !strings.Contains(err.Error(), "UNREADABLE") ||
+		strings.Contains(err.Error(), "LINK") || strings.Contains(err.Error(), "DANGLING") {
+		// It was left out without a word.
+		t.Errorf("error %v, want one naming UNREADABLE only", err)
 	}
 	if len(env) != len(want) {
 		t.Errorf("got %q, want %q", env, want)

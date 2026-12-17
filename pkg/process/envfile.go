@@ -2,8 +2,10 @@ package process
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -148,6 +150,8 @@ func readEnvFile(path string, origEnv []string, open func(string) (*os.File, err
 //   - NUL bytes in values are replaced with newlines
 //
 // Returns a map of key→value pairs. Empty values mean "unset this var".
+// A file that cannot be read costs its own variable only: the others are
+// returned along with an error that names it.
 func ReadEnvDir(dirPath string) (map[string]string, error) {
 	entries, err := os.ReadDir(dirPath)
 	if err != nil {
@@ -155,6 +159,7 @@ func ReadEnvDir(dirPath string) (map[string]string, error) {
 	}
 
 	env := make(map[string]string, len(entries))
+	var errs []error
 	for _, entry := range entries {
 		if entry.IsDir() {
 			continue
@@ -168,11 +173,18 @@ func ReadEnvDir(dirPath string) (map[string]string, error) {
 		filePath := filepath.Join(dirPath, name)
 		f, err := openRegular(filePath)
 		if err != nil {
-			continue // skip unreadable files
+			// Not worth a word: a dangling link, or what is no regular
+			// file (a link to a directory).
+			var failed *fs.PathError
+			if errors.As(err, &failed) && !errors.Is(err, fs.ErrNotExist) {
+				errs = append(errs, fmt.Errorf("read env-dir: %w", err))
+			}
+			continue
 		}
 		data, err := io.ReadAll(f)
 		f.Close()
 		if err != nil {
+			errs = append(errs, fmt.Errorf("read env-dir: %w", err))
 			continue
 		}
 
@@ -194,7 +206,7 @@ func ReadEnvDir(dirPath string) (map[string]string, error) {
 
 		env[name] = value
 	}
-	return env, nil
+	return env, errors.Join(errs...)
 }
 
 // pathSelf is the uid, besides root, whose symlinks PID 1 follows on a

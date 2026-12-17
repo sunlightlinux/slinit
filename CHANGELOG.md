@@ -608,6 +608,10 @@ verified with `git tag -v`.
   a reload keeps the service as it was. A group that does not exist is
   still only skipped.
 
+- **An `env-dir` file that cannot be read is logged.** Its variable was
+  missing from the service's environment without a word. The other files
+  are used as before.
+
 ## [4.20.0] — 2026-12-13
 
 **`slinit-journalctl` shows the whole current boot.** One change on top

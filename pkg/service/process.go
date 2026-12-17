@@ -3163,7 +3163,8 @@ func (s *ProcessService) buildEnvCtx(ctx context.Context) []string {
 		if err != nil {
 			s.services.logger.Error("Service '%s': failed to read env-dir '%s': %v",
 				s.serviceName, s.envDir, err)
-		} else if len(dirEnv) > 0 {
+		}
+		if len(dirEnv) > 0 {
 			// Apply env-dir on top of existing env
 			for k, v := range dirEnv {
 				if v == "" {
