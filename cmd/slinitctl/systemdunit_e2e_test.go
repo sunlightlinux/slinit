@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sunlightlinux/slinit/pkg/config"
 )
@@ -295,6 +296,12 @@ func TestIsFailedQuietPrintsNothingE2E(t *testing.T) {
 	for _, n := range []string{"ok", "bad"} {
 		if rc, _, stderr := ctl("start", n); rc != 0 {
 			t.Fatalf("start %s: exit %d: %s", n, rc, stderr)
+		}
+	}
+	// The process of bad ends on its own, a moment after the start.
+	for end := time.Now().Add(20 * time.Second); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+		if rc, _, _ := ctl("is-failed", "-q", "bad"); rc == 0 {
+			break
 		}
 	}
 	for name, want := range map[string]int{"bad": 0, "ok": 1} {
