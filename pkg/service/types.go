@@ -91,7 +91,7 @@ type DependencyType uint8
 
 const (
 	DepRegular   DependencyType = iota // Hard dependency
-	DepSoft                            // Parallel start, failure/stop doesn't affect dependent
+	DepSoft                            // wants: starts with the dependent, which does not wait for it
 	DepWaitsFor                        // Like soft, but dependent waits for start/fail
 	DepMilestone                       // Must start successfully, then becomes soft
 	// DepBefore and DepAfter order two starts and require nothing: the
@@ -112,7 +112,7 @@ func (d DependencyType) String() string {
 	case DepRegular:
 		return "regular"
 	case DepSoft:
-		return "soft"
+		return "wants"
 	case DepWaitsFor:
 		return "waits-for"
 	case DepMilestone:

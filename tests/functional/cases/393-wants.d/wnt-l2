@@ -1,0 +1,2 @@
+type = internal
+wants: wnt-l1

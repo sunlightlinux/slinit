@@ -140,6 +140,7 @@ type ServiceDescription struct {
 	DependsOn  []string // depends-on (REGULAR)
 	DependsMS  []string // depends-ms (MILESTONE)
 	WaitsFor   []string // waits-for (WAITS_FOR)
+	Wants      []string // wants (SOFT)
 	PreparedBy []string // prepared-by (PREPARED_BY)
 	Before     []string // before
 	After      []string // after
@@ -2089,6 +2090,12 @@ func applySetting(desc *ServiceDescription, setting, value string, op OperatorTy
 			return fmt.Errorf("invalid dependency name: %w", err)
 		}
 		desc.WaitsFor = append(desc.WaitsFor, depName)
+	case "wants":
+		depName := expandEnvVars(value, serviceArg)
+		if err := ValidateServiceName(depName); err != nil {
+			return fmt.Errorf("invalid dependency name: %w", err)
+		}
+		desc.Wants = append(desc.Wants, depName)
 	case "prepared-by":
 		depName := expandEnvVars(value, serviceArg)
 		if err := ValidateServiceName(depName); err != nil {

@@ -531,6 +531,7 @@ a `slinit` row with a TODO note as "unclassified", not as "invented here".
 | `syslog-level-prefix` | systemd | logging | read a <N> kernel-style priority prefix off each line (SyslogLevelPrefix=) |
 | `unset-environment` | systemd | env | UnsetEnvironment= — remove from child env |
 | `upholds` | systemd | dependency | keep the named services started while this one is up (Upholds=) |
+| `wants` | systemd | dependency | systemd Wants= without After= (started beside this service, not waited for) |
 | `wants-mounts-for` | systemd | lifecycle | at each start, log a /etc/fstab mount on the way to the path that is not mounted, and start anyway (WantsMountsFor=) |
 
 ## upstart

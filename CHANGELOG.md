@@ -100,6 +100,13 @@ verified with `git tag -v`.
 
 ### Changed
 
+- **Units that want a service and come before it now start in that
+  order.** slinit dropped the ordering with a warning and started the
+  wanted service first. A unit whose `Wants=` has no `After=`, on a loop
+  with another unit's ordering, no longer loses that ordering either.
+  Nothing changes for units without such a loop: `Wants=` stays
+  `waits-for:`. Since 4.21.0.
+
 - **The releases are built with Go 1.26.12** (`toolchain` in `go.mod`,
   was 1.26.11). Whoever builds slinit with Go 1.27 should use 1.27.5 or
   later: `encoding/json` of 1.27.0 to 1.27.4 spends memory and time out
@@ -244,6 +251,16 @@ verified with `git tag -v`.
 
 ### Added
 
+- **`wants:`, systemd's `Wants=` without `After=`.** The named service is
+  started beside this one, which does not wait for it, and its failure or
+  stop touches nothing here. With `before:` on the same service, or
+  `after:` in the other, it starts second: auditd and its audit-rules,
+  wickedd and its nannies, nfs-server and rpc-statd-notify. `waits-for:`
+  starts it first, so with `before:` it was a cyclic dependency. The
+  converter writes it for `Wants=` beside `Before=`, with
+  `stop-propagated-from:` for `Requires=` and `BindsTo=`; `slinitctl
+  add-dep` and `rm-dep` take the kind. Since 4.21.0.
+
 - **slinit-logind: a device unplugged while a session holds it.** As
   systemd-logind, the session lets go of it and its controller is sent
   `PauseDevice` with the type `gone`. It went unnoticed before: the
@@ -342,6 +359,11 @@ verified with `git tag -v`.
   services while the state machine could be in the middle of a step, so
   one whose start had just failed could be counted as stopped. It takes
   the same lock as the metrics now.
+
+- **A service no longer stays up because another is ordered after it.**
+  Started again while a service with an `after:` on it ran, it counted
+  that edge as one that needs it and did not stop with the last service
+  that did. An ordering edge holds nothing. Since 4.21.0.
 
 - **slinit compiles on arm64 and riscv64.** `slinit`,
   `slinit-runner`, `slinit-getty` and everything else that uses

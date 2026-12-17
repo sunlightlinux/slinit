@@ -86,7 +86,7 @@ func TestConcurrentAddDependencyWhileWalking(t *testing.T) {
 				// Exactly what the control path does: the circularity
 				// question, and the dependents walk that
 				// query-dependents answers with.
-				_ = set.WouldCycle(svcs[0], target)
+				_ = set.WouldCycle(svcs[0], target, DepRegular)
 				for _, dep := range set.DependentsOf(target) {
 					_ = dep.From.Record().DepDepth()
 				}
@@ -163,7 +163,7 @@ func TestConcurrentAddDependencyCannotBuildACycle(t *testing.T) {
 		t.Errorf("both directions were refused (%v / %v) — one had to win",
 			errs[0], errs[1])
 	}
-	if CheckCircularDep(a, b) && CheckCircularDep(b, a) {
+	if CheckCircularDep(a, b, DepRegular) && CheckCircularDep(b, a, DepRegular) {
 		t.Error("the graph contains a cycle between a and b")
 	}
 }

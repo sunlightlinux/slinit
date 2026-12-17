@@ -100,6 +100,11 @@ func (u *DepDepthUpdater) Rollback() {
 func calcDepth(rec *ServiceRecord) int {
 	depth := 0
 	for _, dep := range rec.Dependencies() {
+		// Nothing waits along a SOFT edge, and it may close a loop with
+		// an ordering edge, which a depth would grow round for good.
+		if !dep.Waits() {
+			continue
+		}
 		d := dep.To.Record().DepDepth() + 1
 		if d > depth {
 			depth = d
@@ -108,15 +113,25 @@ func calcDepth(rec *ServiceRecord) int {
 	return depth
 }
 
-// CheckCircularDep checks whether adding a dependency from→to would create
-// a cycle. It performs a BFS from to's dependencies looking for from.
-func CheckCircularDep(from, to Service) bool {
+// CheckCircularDep checks whether adding a dependency from→to of the
+// given type would create a cycle: a loop of edges that wait (a start
+// deadlock) or a loop of edges that hold (see DependencyType.Holds). A
+// loop with both a SOFT edge and an ordering edge on it is neither:
+// `a: wants: b` with `a: before: b` starts both, a first.
+func CheckCircularDep(from, to Service, depType DependencyType) bool {
+	return depType.Waits() && reaches(to, from, DependencyType.Waits) ||
+		depType.Holds() && reaches(to, from, DependencyType.Holds)
+}
+
+// reaches reports whether to can be reached from from along edges of the
+// types follow admits (a BFS); a service reaches itself.
+func reaches(from, to Service, follow func(DependencyType) bool) bool {
 	visited := map[Service]bool{}
-	queue := []Service{to}
+	queue := []Service{from}
 	for len(queue) > 0 {
 		cur := queue[0]
 		queue = queue[1:]
-		if cur == from {
+		if cur == to {
 			return true
 		}
 		if visited[cur] {
@@ -124,7 +139,7 @@ func CheckCircularDep(from, to Service) bool {
 		}
 		visited[cur] = true
 		for _, dep := range cur.Record().Dependencies() {
-			if !visited[dep.To] {
+			if !visited[dep.To] && follow(dep.DepType) {
 				queue = append(queue, dep.To)
 			}
 		}

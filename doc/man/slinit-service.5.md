@@ -1139,7 +1139,7 @@ always set in the service environment (see **slinit**(8)).
 
 ## DEPENDENCIES
 
-slinit supports seven dependency kinds. These keys take the **:**
+slinit supports eight dependency kinds. These keys take the **:**
 operator only (`depends-on: foo`); `depends-on = foo` is a parse
 error. Repeat the line for several targets.
 
@@ -1155,6 +1155,18 @@ error. Repeat the line for several targets.
 :   Soft dependency: *service* is started too, and this one waits for
     it to start (or fail) before starting; its failure does not fail
     this one.
+
+**wants**: *service* (since 4.21.0)
+:   *service* is started too, and nothing is said about the order: the
+    two start side by side, and neither the failure nor a stop of
+    *service* touches this one. systemd's **Wants=** without **After=**.
+    With **before**: *service* here, or **after**: *this service* there,
+    this one starts first and *service* once it is up, which
+    **waits-for** cannot give: it starts *service* first, and with
+    **before** on the same service it is a cyclic dependency. *service*
+    is released when this one stops, like any dependency, and stops too
+    unless something else holds it. A missing *service* is an error, as
+    for the other kinds.
 
 **prepared-by**: *service*
 :   Hard dependency like **depends-on**, with one extra rule: each

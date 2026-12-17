@@ -1,0 +1,6 @@
+type = scripted
+# Starts wnt-b beside itself and wnt-c after itself.
+wants: wnt-b
+wants: wnt-c
+before: wnt-c
+command = /bin/sh -c "sleep 1; echo a >> /tmp/wnt-native"

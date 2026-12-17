@@ -8,8 +8,10 @@ package service
 //	REGULAR (hard): From waits for To to start. If To fails, From fails too.
 //	  If To stops, From must stop. Stop/failure propagates through the chain.
 //
-//	SOFT: From starts in parallel with To. If To fails or stops, From is
-//	  unaffected. The link is broken on non-restart stop, retained on restart.
+//	SOFT (wants:): From's start starts To and does not wait for it, so To
+//	  may be ordered after From (From: before: To), and the two edges are
+//	  no loop. If To fails or stops, From is unaffected. The link is broken
+//	  on non-restart stop, retained on restart.
 //
 //	WAITS_FOR: Like SOFT, but From waits for To to start or fail before
 //	  proceeding. If To fails, From continues (no cascade). Link semantics
@@ -79,6 +81,18 @@ func (d *ServiceDep) carriesPin() bool {
 func (d *ServiceDep) IsOnlyOrdering() bool {
 	return d.DepType == DepBefore || d.DepType == DepAfter
 }
+
+// Waits returns true if From's start can wait for To's: every edge but a
+// SOFT one. A loop of such edges is a start deadlock.
+func (d *ServiceDep) Waits() bool { return d.DepType.Waits() }
+
+// Waits is ServiceDep.Waits for an edge yet to be made.
+func (t DependencyType) Waits() bool { return t != DepSoft }
+
+// Holds returns true if From keeps To started while it is up itself:
+// every edge but an ordering one. In a loop of such edges each service
+// holds the next, and none of them would ever be released.
+func (t DependencyType) Holds() bool { return t != DepBefore && t != DepAfter }
 
 // PrelimDep holds preliminary dependency information used during service loading.
 type PrelimDep struct {

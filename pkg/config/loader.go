@@ -1168,24 +1168,26 @@ func (dl *DirLoader) removeDependencies(svc service.Service) {
 
 // checkCycle detects if adding the described dependencies would create a cycle.
 func (dl *DirLoader) checkCycle(svc service.Service, desc *ServiceDescription) error {
-	// Collect all named deps from the description
-	allDepNames := make([]string, 0)
-	allDepNames = append(allDepNames, desc.DependsOn...)
-	allDepNames = append(allDepNames, desc.DependsMS...)
-	allDepNames = append(allDepNames, desc.WaitsFor...)
-	allDepNames = append(allDepNames, desc.PreparedBy...)
+	required := slices.Concat(desc.DependsOn, desc.DependsMS, desc.WaitsFor, desc.PreparedBy)
+	waits := slices.Clone(required)
 	// A systemd unit's after: on a loop is dropped once the reload is in
 	// (breakOrderingCycles), not refused; a slinit description's is
 	// refused, as dinit refuses it.
 	if !dl.systemdLoaded[svc.Name()] {
-		allDepNames = append(allDepNames, desc.After...)
+		waits = append(waits, desc.After...)
 	}
+	// Two kinds of loop, as in service.CheckCircularDep.
+	if err := dl.checkCycleOf(svc, waits, service.DependencyType.Waits); err != nil {
+		return err
+	}
+	return dl.checkCycleOf(svc, append(required, desc.Wants...), service.DependencyType.Holds)
+}
 
+// checkCycleOf is checkCycle for the edges of the types follow admits,
+// queue being the services the description names with one.
+func (dl *DirLoader) checkCycleOf(svc service.Service, queue []string, follow func(service.DependencyType) bool) error {
 	// BFS: check if any transitive dependency leads back to svc
 	visited := map[string]bool{}
-	queue := make([]string, len(allDepNames))
-	copy(queue, allDepNames)
-
 	for len(queue) > 0 {
 		depName := queue[0]
 		queue = queue[1:]
@@ -1208,7 +1210,7 @@ func (dl *DirLoader) checkCycle(svc service.Service, desc *ServiceDescription) e
 				// For a systemd unit, a loop closed through an ordering
 				// edge is broken once the reload is in, as a fresh load
 				// breaks it; only a loop of dependencies is refused.
-				if dl.systemdLoaded[svc.Name()] && dep.IsOnlyOrdering() {
+				if dl.systemdLoaded[svc.Name()] && dep.IsOnlyOrdering() || !follow(dep.DepType) {
 					continue
 				}
 				queue = append(queue, dep.To.Name())
@@ -2361,6 +2363,7 @@ func descDepsMatchCurrent(rec *service.ServiceRecord, desc *ServiceDescription) 
 	add(desc.DependsOn, service.DepRegular)
 	add(desc.DependsMS, service.DepMilestone)
 	add(desc.WaitsFor, service.DepWaitsFor)
+	add(desc.Wants, service.DepSoft)
 	add(desc.PreparedBy, service.DepPreparedBy)
 	add(desc.After, service.DepAfter)
 	add(desc.AfterOptional, service.DepAfter)
@@ -2401,6 +2404,7 @@ func (dl *DirLoader) resolveDependencies(svc service.Service, desc *ServiceDescr
 		{desc.DependsOn, service.DepRegular, false},
 		{desc.DependsMS, service.DepMilestone, false},
 		{desc.WaitsFor, service.DepWaitsFor, false},
+		{desc.Wants, service.DepSoft, false},
 		{desc.PreparedBy, service.DepPreparedBy, false},
 		{desc.Before, service.DepBefore, false},
 		{desc.After, service.DepAfter, false},
@@ -2528,7 +2532,7 @@ func (dl *DirLoader) resolveDependencies(svc service.Service, desc *ServiceDescr
 func checkBeforeCycles(svc service.Service, deps []resolvedDep) error {
 	var starts []service.Service
 	for _, d := range deps {
-		if d.depType != service.DepBefore {
+		if d.depType != service.DepBefore && d.depType.Waits() {
 			starts = append(starts, d.to)
 		}
 	}
@@ -2559,7 +2563,9 @@ func checkBeforeCycles(svc service.Service, deps []resolvedDep) error {
 			}
 			seen[cur] = true
 			for _, e := range cur.Record().Dependencies() {
-				queue = append(queue, e.To)
+				if e.Waits() {
+					queue = append(queue, e.To)
+				}
 			}
 		}
 	}
@@ -2573,9 +2579,12 @@ func checkBeforeCycles(svc service.Service, deps []resolvedDep) error {
 // cycle used to load, and once started, every service on it sat in
 // STARTING waiting for the next. As in dinit, every type that waits for
 // its target counts. before and after only order, and a pair of them
-// naming each other is how one ordering is written from both ends.
+// naming each other is how one ordering is written from both ends. A
+// wants: waits for nothing, and may name the service further up that is
+// ordered after it; a loop it does close is refused in settleLoad, with
+// the whole tree in.
 func (dl *DirLoader) checkLoadingCycle(svc, dep service.Service, depType service.DependencyType) error {
-	if depType == service.DepBefore || depType == service.DepAfter || !dl.loading[dep.Name()] {
+	if !depType.Holds() || !depType.Waits() || !dl.loading[dep.Name()] {
 		return nil
 	}
 	return &ServiceLoadError{
@@ -3603,10 +3612,14 @@ func applyRlimits(rec *service.ServiceRecord, desc *ServiceDescription) {
 	}
 }
 
-// calcServiceDepth computes a service's depth as max(dep.depth + 1) over all deps.
+// calcServiceDepth computes a service's depth as max(dep.depth + 1) over
+// the deps it waits for, as service.calcDepth does.
 func calcServiceDepth(svc service.Service) int {
 	depth := 0
 	for _, dep := range svc.Record().Dependencies() {
+		if !dep.Waits() {
+			continue
+		}
 		d := dep.To.Record().DepDepth() + 1
 		if d > depth {
 			depth = d

@@ -40,12 +40,54 @@ func waitStarted(t *testing.T, svcs ...service.Service) {
 }
 
 // wickedd has Wants=wickedd-nanny, wickedd-nanny After=wickedd: as a
-// waits-for and an after:, the two wait for each other. The after: is
+// waits-for and an after:, the two wait for each other. wickedd's edge is
+// made a wants: at load, and the nanny starts second, as in systemd.
+func TestUnorderedWantsIsNoCycle(t *testing.T) {
+	for _, first := range []string{"wickedd", "nanny"} {
+		root := t.TempDir()
+		units := filepath.Join(root, "units")
+		out := filepath.Join(root, "out")
+		writeUnit(t, units, "wickedd.service", "[Unit]\nWants=nanny.service\n[Service]\nType=oneshot\nRemainAfterExit=yes\n"+
+			"ExecStart=/bin/sh -c 'sleep 0.3; echo w >> "+out+"'\n")
+		writeUnit(t, units, "nanny.service", "[Unit]\nAfter=wickedd.service\n[Service]\nType=oneshot\nRemainAfterExit=yes\n"+
+			"ExecStart=/bin/sh -c 'echo n >> "+out+"'\n")
+		ss, dl, warned := cycleLoader(t, root)
+		if _, err := dl.LoadService(first); err != nil {
+			t.Fatal(err)
+		}
+		w, n := ss.FindService("wickedd", false), ss.FindService("nanny", false)
+		if w == nil {
+			// nanny: After= alone loads wickedd.
+			t.Fatalf("%s first: wickedd is not loaded", first)
+		}
+		if findStartCycle(w) != nil || len(*warned) != 0 {
+			t.Fatalf("%s first: cycle left %v, warnings %q", first, findStartCycle(w) != nil, *warned)
+		}
+		ss.StartService(w)
+		waitStarted(t, w, n)
+		if got, _ := os.ReadFile(out); string(got) != "w\nn\n" {
+			t.Errorf("%s first: order %q, want w, n", first, got)
+		}
+		// A reload finds the unit's waits-for again and ends the same,
+		// with nothing stopped on the way.
+		if _, err := dl.ReloadService(w); err != nil {
+			t.Fatal(err)
+		}
+		w = ss.FindService("wickedd", false)
+		if findStartCycle(w) != nil || n.State() != service.StateStarted {
+			t.Errorf("%s first: after a reload: cycle %v, nanny %v", first, findStartCycle(w) != nil, n.State())
+		}
+		ss.StopService(w)
+		ss.StopService(n)
+	}
+}
+
+// With Requires= on one side there is no such way out: the after: is
 // dropped at load with a warning, and both start.
 func TestOrderingCycleOfSystemdUnitsIsBroken(t *testing.T) {
 	root := t.TempDir()
 	units := filepath.Join(root, "units")
-	writeUnit(t, units, "wickedd.service", "[Unit]\nWants=nanny.service\n[Service]\nExecStart=/bin/sleep 60\n")
+	writeUnit(t, units, "wickedd.service", "[Unit]\nRequires=nanny.service\n[Service]\nExecStart=/bin/sleep 60\n")
 	writeUnit(t, units, "nanny.service", "[Unit]\nAfter=wickedd.service\n[Service]\nExecStart=/bin/sleep 60\n")
 	ss, dl, warned := cycleLoader(t, root)
 	w, err := dl.LoadService("wickedd")
@@ -92,21 +134,20 @@ func TestConsistentOrderFromBothEndsIsKept(t *testing.T) {
 	waitStarted(t, u, c)
 }
 
-// One unit with Wants= and Before= on the same unit (wickedd and
-// wickedd-nanny): it waits for nanny and orders nanny after itself. The
-// before: goes; the unit loads rather than being refused. The conversion
-// drops it, with its own warning, so that a converted file is what the
-// loaded unit is; the cycle breaker has nothing left to drop and warn
-// about a second time.
-func TestWantsAndBeforeOnOneUnitLoads(t *testing.T) {
+// One unit with Wants= and Before= on the same unit (auditd and
+// audit-rules) starts it, and starts first. The before: used to be
+// dropped, with the two in the wrong order.
+func TestWantsAndBeforeOnOneUnit(t *testing.T) {
 	var unitWarns []string
 	origWarn := OnSystemdUnitWarning
 	OnSystemdUnitWarning = func(svc, _, level, msg string) { unitWarns = append(unitWarns, svc+" "+level+" "+msg) }
 	t.Cleanup(func() { OnSystemdUnitWarning = origWarn })
 	root := t.TempDir()
 	units := filepath.Join(root, "units")
-	writeUnit(t, units, "a.service", "[Unit]\nWants=b.service\nBefore=b.service\n[Service]\nExecStart=/bin/sleep 60\n")
-	writeUnit(t, units, "b.service", "[Service]\nExecStart=/bin/sleep 60\n")
+	out := filepath.Join(root, "out")
+	writeUnit(t, units, "a.service", "[Unit]\nWants=b.service\nBefore=b.service\n[Service]\nType=oneshot\nRemainAfterExit=yes\n"+
+		"ExecStart=/bin/sh -c 'sleep 0.3; echo a >> "+out+"'\n")
+	writeUnit(t, units, "b.service", "[Service]\nType=oneshot\nRemainAfterExit=yes\nExecStart=/bin/sh -c 'echo b >> "+out+"'\n")
 	ss, dl, warned := cycleLoader(t, root)
 	a, err := dl.LoadService("a")
 	if err != nil {
@@ -115,19 +156,83 @@ func TestWantsAndBeforeOnOneUnitLoads(t *testing.T) {
 	if findStartCycle(a) != nil || len(*warned) != 0 {
 		t.Fatalf("cycle left %v, cycle warnings %q", findStartCycle(a) != nil, *warned)
 	}
-	if len(unitWarns) != 1 || !strings.Contains(unitWarns[0], "a WARN Wants=b with Before=b") ||
-		!strings.Contains(unitWarns[0], "the before: is dropped and b STARTS FIRST") {
-		t.Fatalf("unit warnings %q, want the one about Wants=b with Before=b", unitWarns)
-	}
-	for _, d := range a.Record().Dependencies() {
-		if d.To.Name() == "b" && d.DepType == service.DepBefore {
-			t.Errorf("before: b kept: %v", a.Record().Dependencies())
+	for _, w := range unitWarns {
+		if strings.Contains(w, " WARN ") {
+			t.Errorf("warned: %s", w)
 		}
 	}
 	b := ss.FindService("b", false)
 	ss.StartService(a)
 	defer func() { ss.StopService(a); ss.StopService(b) }()
 	waitStarted(t, a, b)
+	if got, _ := os.ReadFile(out); string(got) != "a\nb\n" {
+		t.Errorf("started in the order %q, want a, b", got)
+	}
+}
+
+// wants: in a slinit file: the other service is started with this one,
+// which does not wait for it; with before: here or after: there it
+// starts second, whichever of the two loads first. A loop of services
+// that hold each other up, or wait for each other, is still refused.
+func TestNativeWants(t *testing.T) {
+	load := func(t *testing.T, first, aLines, bLines string) (*service.ServiceSet, string, error) {
+		root := t.TempDir()
+		dir := filepath.Join(root, "slinit.d")
+		os.MkdirAll(dir, 0o755)
+		out := filepath.Join(root, "out")
+		svc := func(name, sleep, lines string) {
+			writeServiceFile(t, dir, name, "type = scripted\ncommand = /bin/sh -c \"sleep "+sleep+"; echo "+name+" >> "+out+"\"\n"+lines)
+		}
+		svc("a", "0.3", aLines)
+		svc("b", "0", bLines)
+		ss, dl, warned := cycleLoader(t, root)
+		_, err := dl.LoadService(first)
+		if err == nil && len(*warned) != 0 {
+			t.Errorf("warnings %q", *warned)
+		}
+		return ss, out, err
+	}
+	for _, c := range []struct{ name, first, a, b, order string }{
+		{"alone", "a", "wants: b\n", "", "b\na\n"},
+		{"before", "a", "wants: b\nbefore: b\n", "", "a\nb\n"},
+		{"after there", "a", "wants: b\n", "after: a\n", "a\nb\n"},
+		{"after there, b first", "b", "wants: b\n", "after: a\n", "a\nb\n"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			ss, out, err := load(t, c.first, c.a, c.b)
+			if err != nil {
+				t.Fatal(err)
+			}
+			a, b := ss.FindService("a", false), ss.FindService("b", false)
+			ss.StartService(a)
+			waitStarted(t, a, b)
+			if got, _ := os.ReadFile(out); string(got) != c.order {
+				t.Errorf("order %q, want %q", got, c.order)
+			}
+			// a's hold is the only one: b stops with it.
+			ss.StopService(a)
+			for i := 0; i < 200 && (a.State() != service.StateStopped || b.State() != service.StateStopped); i++ {
+				time.Sleep(10 * time.Millisecond)
+			}
+			if a.State() != service.StateStopped || b.State() != service.StateStopped {
+				t.Errorf("after the stop of a: a %v, b %v", a.State(), b.State())
+			}
+		})
+	}
+	for _, c := range []struct{ name, a, b string }{
+		{"each wants the other", "wants: b\n", "wants: a\n"},
+		{"wants and depends-on", "wants: b\n", "depends-on: a\n"},
+		{"waits-for and before", "waits-for: b\nbefore: b\n", ""},
+		{"itself", "wants: a\n", ""},
+	} {
+		ss, _, err := load(t, "a", c.a, c.b)
+		if err == nil {
+			t.Errorf("%s: loaded, want it refused as a cycle", c.name)
+		}
+		if ss.FindService("a", false) != nil {
+			t.Errorf("%s: a refused loop left a loaded", c.name)
+		}
+	}
 }
 
 // A slinit file closing a loop with after: behind a dependency loaded
@@ -182,7 +287,7 @@ func TestReloadClosingACycle(t *testing.T) {
 	if _, err := dl.ReloadService(ss.FindService("nanny", false)); err != nil {
 		t.Fatalf("a unit's reload closing a loop was refused: %v", err)
 	}
-	if findStartCycle(w) != nil || len(*warned) != 1 {
+	if findStartCycle(w) != nil || len(*warned) != 0 {
 		t.Fatalf("after a unit's reload: cycle left %v, warnings %q", findStartCycle(w) != nil, *warned)
 	}
 }
@@ -228,7 +333,7 @@ func TestSystemdCycleLoadedFromEitherEnd(t *testing.T) {
 	for _, first := range []string{"multipathd", "queueing"} {
 		root := t.TempDir()
 		units := filepath.Join(root, "units")
-		writeUnit(t, units, "multipathd.service", "[Unit]\nWants=queueing.service\n[Service]\nExecStart=/bin/sleep 60\n")
+		writeUnit(t, units, "multipathd.service", "[Unit]\nRequires=queueing.service\n[Service]\nExecStart=/bin/sleep 60\n")
 		writeUnit(t, units, "queueing.service", "[Unit]\nAfter=multipathd.service\n[Service]\nExecStart=/bin/sleep 60\n")
 		ss, dl, warned := cycleLoader(t, root)
 		if _, err := dl.LoadService(first); err != nil {
@@ -312,7 +417,7 @@ func TestSystemdReloadAddingWantsBreaksTheLoop(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reload refused: %v", err)
 	}
-	if findStartCycle(w) != nil || len(*warned) != 1 {
+	if findStartCycle(w) != nil || len(*warned) != 0 {
 		t.Fatalf("cycle left %v, warnings %q", findStartCycle(w) != nil, *warned)
 	}
 }
@@ -398,5 +503,61 @@ func TestRestartStepsValidation(t *testing.T) {
 		if _, err := dl.LoadService("s"); (err == nil) != ok {
 			t.Errorf("%q: err = %v, want ok=%v", body, err, ok)
 		}
+	}
+}
+
+// A reload takes a wants: in and out, and refuses one that would have two
+// services hold each other.
+func TestReloadWants(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "slinit.d")
+	os.MkdirAll(dir, 0o755)
+	writeServiceFile(t, dir, "a", "type = internal\n")
+	writeServiceFile(t, dir, "b", "type = internal\nwaits-for: c\n")
+	writeServiceFile(t, dir, "c", "type = internal\n")
+	ss, dl, _ := cycleLoader(t, root)
+	for _, n := range []string{"a", "b"} {
+		if _, err := dl.LoadService(n); err != nil {
+			t.Fatal(err)
+		}
+	}
+	find := func(n string) service.Service { return ss.FindService(n, false) }
+	reload := func(n, text string) error {
+		writeServiceFile(t, dir, n, "type = internal\n"+text)
+		_, err := dl.ReloadService(find(n))
+		return err
+	}
+	ss.StartService(find("a"))
+	if err := reload("a", "wants: b\n"); err != nil {
+		t.Fatal(err)
+	}
+	deps := find("a").Record().Dependencies()
+	if len(deps) != 1 || deps[0].To != find("b") || deps[0].DepType != service.DepSoft {
+		t.Fatalf("after adding wants: %v", deps)
+	}
+	if err := reload("c", "wants: a\n"); err == nil {
+		t.Error("a reload closing the loop a -> b -> c -> a was taken")
+	}
+	if err := reload("c", "after: a\n"); err != nil {
+		t.Errorf("after: on the one that wants it, through b: %v", err)
+	}
+	if err := reload("a", ""); err != nil || len(find("a").Record().Dependencies()) != 0 {
+		t.Errorf("wants: not removed (%v)", err)
+	}
+}
+
+// What a unit Requires= has to be there with a Before= on it too; what it
+// Wants= is left out.
+func TestPulledInBeforeMissingUnit(t *testing.T) {
+	root := t.TempDir()
+	units := filepath.Join(root, "units")
+	writeUnit(t, units, "w.service", "[Unit]\nWants=gone.service\nBefore=gone.service\n[Service]\nExecStart=/bin/true\n")
+	writeUnit(t, units, "r.service", "[Unit]\nRequires=gone.service\nBefore=gone.service\n[Service]\nExecStart=/bin/true\n")
+	_, dl, _ := cycleLoader(t, root)
+	if _, err := dl.LoadService("w"); err != nil {
+		t.Errorf("Wants= of a unit that is not installed: %v", err)
+	}
+	if _, err := dl.LoadService("r"); err == nil {
+		t.Error("loaded without the unit it requires")
 	}
 }

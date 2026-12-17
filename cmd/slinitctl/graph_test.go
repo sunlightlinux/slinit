@@ -50,7 +50,7 @@ func TestGraphEdgeStyle(t *testing.T) {
 		wantLabel string
 	}{
 		{service.DepRegular, "solid", ""},
-		{service.DepSoft, "dashed", "soft"},
+		{service.DepSoft, "dashed", "wants"},
 		{service.DepWaitsFor, "dashed", "waits-for"},
 		{service.DepMilestone, "bold", "milestone"},
 		{service.DepBefore, "dotted", "before"},

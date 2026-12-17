@@ -290,6 +290,7 @@ accepted. List-valued settings accept `+=` to append.
 | `depends-on:` | service | Hard dependency — must start; stopping it stops this service |
 | `depends-ms:` | service | Milestone dependency — must start, then behaves as a soft dependency |
 | `waits-for:` | service | Soft dependency — waits for it to start or fail; failure does not propagate |
+| `wants:` | service | Starts the named service beside this one, without waiting for it; with `before:` it starts second |
 | `prepared-by:` | service | Hard dependency that is also restarted every time this service restarts |
 | `before:` | service | Ordering only — this service starts before the named one |
 | `after:` | service | Ordering only — this service starts after the named one |

@@ -187,18 +187,58 @@ func TestCheckCircularDep(t *testing.T) {
 	b.Record().AddDep(c, DepRegular)
 
 	// Adding c → a would create a cycle
-	if !CheckCircularDep(c, a) {
+	if !CheckCircularDep(c, a, DepRegular) {
 		t.Error("expected cycle c→a detected")
 	}
 
 	// Adding a → c would not create a cycle (already exists transitively, but no back-edge)
-	if CheckCircularDep(a, c) {
+	if CheckCircularDep(a, c, DepRegular) {
 		t.Error("no cycle expected for a→c")
 	}
 
 	// Unrelated service
 	d := NewInternalService(set, "d")
-	if CheckCircularDep(d, a) {
+	if CheckCircularDep(d, a, DepRegular) {
 		t.Error("no cycle expected for d→a")
+	}
+}
+
+// A loop needs edges of one kind all round: ones that wait, or ones that
+// hold. wants: with before: on the same service is neither, from either
+// end and in either order of adding them.
+func TestCircularDepWants(t *testing.T) {
+	for _, c := range []struct {
+		have, add DependencyType // b's edge on a, then a's on b
+		cycle     bool
+	}{
+		{DepBefore, DepSoft, false}, {DepAfter, DepSoft, false},
+		{DepSoft, DepBefore, false}, {DepSoft, DepAfter, false},
+		{DepSoft, DepSoft, true}, {DepRegular, DepSoft, true}, {DepSoft, DepRegular, true}, {DepWaitsFor, DepSoft, true},
+		{DepAfter, DepWaitsFor, true}, {DepAfter, DepRegular, true}, {DepRegular, DepAfter, true},
+	} {
+		set := newDepTestSet()
+		a, b := NewInternalService(set, "a"), NewInternalService(set, "b")
+		b.Record().AddDep(a, c.have)
+		if got := CheckCircularDep(a, b, c.add); got != c.cycle {
+			t.Errorf("b %v a, then a %v b: cycle = %v, want %v", c.have, c.add, got, c.cycle)
+		}
+		if c.cycle {
+			continue
+		}
+		// The depths settle: nothing goes round the loop.
+		if a.Record().AddDep(b, c.add); calcDepth(a.Record()) > 1 || calcDepth(b.Record()) > 1 {
+			t.Errorf("b %v a, a %v b: depths %d, %d", c.have, c.add, calcDepth(a.Record()), calcDepth(b.Record()))
+		}
+		var u DepDepthUpdater
+		u.AddPotentialUpdate(a)
+		u.AddPotentialUpdate(b)
+		if err := u.ProcessUpdates(); err != nil {
+			t.Errorf("b %v a, a %v b: %v", c.have, c.add, err)
+		}
+	}
+	set := newDepTestSet()
+	a := NewInternalService(set, "a")
+	if !CheckCircularDep(a, a, DepSoft) || !CheckCircularDep(a, a, DepAfter) {
+		t.Error("an edge from a service to itself passed")
 	}
 }

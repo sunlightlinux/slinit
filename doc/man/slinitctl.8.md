@@ -874,7 +874,7 @@ signal-process-only** is signalled in its main process alone, and so is
     service's state, **●** started (green, yellow while starting or
     stopping), **○** stopped, **×** failed (red). The edges that require
     something are followed — **depends-on**, **depends-ms**,
-    **waits-for**, **prepared-by** and the soft dependencies —, not
+    **waits-for**, **wants** and **prepared-by** —, not
     **before**/**after**, which only order two starts. A service already
     on the path is shown but not expanded again, so a cycle ends.
     **\--reverse** (**-r**) draws what depends on *service* instead,
@@ -1199,8 +1199,8 @@ signal-process-only** is signalled in its main process alone, and so is
 
 **add-dep** *from* *kind* *to*, **add-dep** *kind* *from* *to*
 :   Add a dependency edge of *kind* (`depends-on`/`regular`,
-    `waits-for`/`soft`, `depends-ms`/`milestone`, `prepared-by`,
-    `before`, `after`) from *from* to *to*. `prepared-by` behaves as
+    `waits-for`/`soft`, `wants` (since 4.21.0), `depends-ms`/`milestone`,
+    `prepared-by`, `before`, `after`) from *from* to *to*. `prepared-by` behaves as
     a hard dependency that also cascades a restart from *from* back to
     *to* — see **slinit-service**(5). A hard kind (`depends-on`,
     `prepared-by`) from a service that is not stopped to one that is not

@@ -52,7 +52,7 @@ func TestOrderDepArgsPrefersTheMiddlePositionWhenBothCouldBeTypes(t *testing.T) 
 // with a service named after a type.
 func TestOrderDepArgsKnowsEveryTypeName(t *testing.T) {
 	for _, n := range []string{
-		"depends-on", "regular", "waits-for", "soft",
+		"depends-on", "regular", "waits-for", "soft", "wants",
 		"depends-ms", "milestone", "prepared-by", "before", "after",
 	} {
 		from, kd, to := orderDepArgs(n, "web", "db")

@@ -6350,7 +6350,7 @@ func padRight(s string, width int) string {
 
 // fetchDepGraph replays the list + FindService + QueryDependencies
 // rounds cmdGraph uses, but returns the edges as an adjacency map
-// keyed by service name (svc → its direct dependencies). Cheaper for
+// keyed by service name (svc → the direct dependencies it waited for). Cheaper for
 // callers that want to walk the graph programmatically vs. render it.
 func fetchDepGraph(conn net.Conn) (map[string][]string, error) {
 	// Phase 1: list all services.
@@ -6422,7 +6422,11 @@ func fetchDepGraph(conn net.Conn) (map[string][]string, error) {
 				break
 			}
 			depHandle := binary.LittleEndian.Uint32(payload[off:])
+			waits := service.DependencyType(payload[off+4]).Waits()
 			off += 5
+			if !waits {
+				continue // a wants: took none of the time
+			}
 			depName, ok := handleNames[depHandle]
 			if !ok {
 				// Resolve a fresh handle inline (rare — happens
@@ -7087,6 +7091,8 @@ func parseDepType(s string) (service.DependencyType, error) {
 		return service.DepRegular, nil
 	case "waits-for", "soft":
 		return service.DepWaitsFor, nil
+	case "wants":
+		return service.DepSoft, nil
 	case "depends-ms", "milestone":
 		return service.DepMilestone, nil
 	case "prepared-by":
@@ -7096,7 +7102,7 @@ func parseDepType(s string) (service.DependencyType, error) {
 	case "after":
 		return service.DepAfter, nil
 	default:
-		return 0, usagef("unknown dependency type: %s (use depends-on, waits-for, depends-ms, prepared-by, before, after)", s)
+		return 0, usagef("unknown dependency type: %s (use depends-on, waits-for, wants, depends-ms, prepared-by, before, after)", s)
 	}
 }
 
@@ -7926,7 +7932,7 @@ func graphEdgeStyle(dt service.DependencyType) (string, string, string) {
 	case service.DepRegular:
 		return "solid", "#1565c0", "" // blue solid
 	case service.DepSoft:
-		return "dashed", "#7b1fa2", "soft" // purple dashed
+		return "dashed", "#7b1fa2", "wants" // purple dashed
 	case service.DepWaitsFor:
 		return "dashed", "#00838f", "waits-for" // teal dashed
 	case service.DepMilestone:

@@ -1,0 +1,8 @@
+[Unit]
+Description=Wants= with Before=, as auditd has for audit-rules
+Wants=test-393v.service
+Before=test-393v.service
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c 'sleep 1; echo u >> /tmp/wnt-units'

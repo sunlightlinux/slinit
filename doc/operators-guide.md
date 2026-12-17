@@ -164,7 +164,8 @@ the notes. The common ones:
   naming a real service if the ordering matters. `After=` and `Before=`
   on a service become `after:` and `before:`, ordering only, as in
   systemd (through 4.0 `After=` was `waits-for:` and started the other
-  service); `Wants=` is `waits-for:`. A unit loaded directly leaves out
+  service); `Wants=` is `waits-for:`, or `wants:` when the unit comes
+  first. A unit loaded directly leaves out
   a reference to a unit that is not installed, as systemd does, and a
   start-order loop between units is broken at load with a warning
   naming it, as systemd breaks it.
@@ -214,7 +215,7 @@ How the relations between units carry over:
 | systemd | slinit | Notes |
 |---|---|---|
 | `Requires=`, `BindsTo=` | `depends-on:` | stops with the dependency, as `BindsTo=` does |
-| `Wants=` | `waits-for:` | |
+| `Wants=` | `waits-for:` | `wants:` when the unit is also `Before=` that service, or the other is `After=` this one |
 | `After=`, `Before=` | `after:`, `before:` | ordering only; a loop between units is broken at load |
 | `Requisite=` | `assert-service-started` | |
 | `PartOf=` | `part-of:` | a stop or restart of the other reaches this one |

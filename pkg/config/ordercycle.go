@@ -11,8 +11,8 @@ import (
 
 // Start-order cycles through ordering edges.
 //
-// A service holding a dependency edge of any type waits while the other
-// end is STARTING, ordering edges (after:, before:) included. A loop of
+// A service holding a dependency edge of any type but wants: waits while
+// the other end is STARTING, ordering edges (after:, before:) included. A loop of
 // such edges is therefore a start deadlock: every service on it sits in
 // STARTING for good. The load-time cycle checks refuse a loop of
 // dependency edges, but pass ordering edges over (a loop of them alone
@@ -31,7 +31,8 @@ import (
 // unit declared when there is one, and the loop is named in a warning.
 // The description still declares the edge: a reload installs it again
 // and it is removed again. A load refuses a loop with no such edge first
-// (settleLoad); a reload has the cycle check of checkCycle, so what is
+// (settleLoad); a Wants= on the loop that its unit does not order is made
+// a wants: instead, and no edge is dropped (unorderedWants); a reload has the cycle check of checkCycle, so what is
 // left for it here is a slinit edge on a loop another reload closed,
 // which is dropped the same way rather than leave a deadlock.
 
@@ -52,7 +53,10 @@ func (dl *DirLoader) settleLoad(svc service.Service, err error) error {
 	if err == nil {
 		for _, r := range dl.touchedInSet() {
 			path := findStartCycle(r)
-			if path == nil || dl.systemdOrderingEdge(path) != nil {
+			if path == nil {
+				path = findCycle(r, service.DependencyType.Holds)
+			}
+			if path == nil || dl.systemdOrderingEdge(path) != nil || dl.unorderedWants(path) != nil {
 				continue
 			}
 			err = &ServiceLoadError{ServiceName: r.Name(),
@@ -188,6 +192,26 @@ func (dl *DirLoader) breakOrderingCycles(roots []service.Service) {
 			if path == nil {
 				break
 			}
+			if e := dl.unorderedWants(path); e != nil {
+				from, to := e.From.Record(), e.To
+				// The new edge first: it takes its hold on to before the
+				// old one lets go, which would stop a running service.
+				from.AddDep(to, service.DepSoft)
+				from.RmDep(to, service.DepWaitsFor)
+				var updater service.DepDepthUpdater
+				updater.AddPotentialUpdate(e.From)
+				if err := updater.ProcessUpdates(); err != nil {
+					updater.Rollback()
+				} else {
+					updater.Commit()
+				}
+				if OnSystemdUnitWarning != nil {
+					OnSystemdUnitWarning(e.From.Name(), "", "NOTE", fmt.Sprintf(
+						"Wants=%s is `wants:`, not `waits-for:`: %s is ordered after %s (%s), which starts without waiting for it",
+						to.Name(), to.Name(), e.From.Name(), cycleString(path)))
+				}
+				continue
+			}
 			e := dl.orderingEdgeToBreak(path)
 			if e == nil {
 				orderingCycleWarn(fmt.Sprintf("dependency cycle %s has no ordering edge to drop; its services cannot start",
@@ -213,15 +237,45 @@ func (dl *DirLoader) breakOrderingCycles(roots []service.Service) {
 	}
 }
 
+// unorderedWants returns an edge of the loop that is there only because
+// Wants= is read as waits-for:, or nil: one of a systemd unit that has no
+// After= for the service it wants. systemd starts the two without waiting
+// (wickedd: Wants=wickedd-nanny; wickedd-nanny: After=wickedd, starts the
+// nanny second), so the edge is to be a wants:, and the loop is gone with
+// every ordering on it kept. A loop with no ordering edge is one of
+// requirements, which that would not open.
+func (dl *DirLoader) unorderedWants(path []*service.ServiceDep) *service.ServiceDep {
+	if !slices.ContainsFunc(path, (*service.ServiceDep).IsOnlyOrdering) {
+		return nil
+	}
+	for _, e := range path {
+		if e.DepType == service.DepWaitsFor && dl.systemdLoaded[e.From.Name()] &&
+			!slices.ContainsFunc(e.From.Record().Dependencies(), func(d *service.ServiceDep) bool {
+				return d.To == e.To && d.DepType == service.DepAfter
+			}) {
+			return e
+		}
+	}
+	return nil
+}
+
 // findStartCycle returns the edges of a loop from r back to r, following
 // the edges a starting service waits on, or nil when there is none.
 func findStartCycle(r service.Service) []*service.ServiceDep {
+	return findCycle(r, service.DependencyType.Waits)
+}
+
+// findCycle is findStartCycle along the edges of the types follow admits.
+func findCycle(r service.Service, follow func(service.DependencyType) bool) []*service.ServiceDep {
 	visited := map[service.Service]bool{}
 	var path []*service.ServiceDep
 	var dfs func(s service.Service) bool
 	dfs = func(s service.Service) bool {
 		visited[s] = true
 		for _, d := range s.Record().Dependencies() {
+			if !follow(d.DepType) {
+				continue
+			}
 			path = append(path, d)
 			if d.To == r {
 				return true
@@ -277,7 +331,7 @@ func depKeyword(dt service.DependencyType) string {
 	switch dt {
 	case service.DepRegular:
 		return "depends-on"
-	case service.DepWaitsFor, service.DepSoft:
+	case service.DepWaitsFor:
 		return "waits-for"
 	case service.DepMilestone:
 		return "depends-ms"

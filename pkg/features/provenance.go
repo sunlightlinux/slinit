@@ -191,6 +191,7 @@ var provenanceTable = []Feature{
 	{Name: "manual", Kind: KindDirective, Source: SourceUpstart, Category: CatLifecycle, Notes: "requires explicit slinitctl start"},
 	{Name: "depends-on", Kind: KindDirective, Source: SourceDinit, Category: CatDependency, Notes: "hard dep — target must be running (starts + stops together)"},
 	{Name: "waits-for", Kind: KindDirective, Source: SourceDinit, Category: CatDependency, Notes: "soft dep — wait for target start but don't stop with it"},
+	{Name: "wants", Kind: KindDirective, Source: SourceSystemd, Category: CatDependency, Notes: "systemd Wants= without After= (started beside this service, not waited for)"},
 	{Name: "depends-ms", Kind: KindDirective, Source: SourceDinit, Category: CatDependency, Notes: "milestone dep (start after but doesn't cause target start)"},
 	{Name: "before", Kind: KindDirective, Source: SourceSystemd, Category: CatDependency, Notes: "systemd After= / Before= ordering (no activation)"},
 	{Name: "after", Kind: KindDirective, Source: SourceSystemd, Category: CatDependency},

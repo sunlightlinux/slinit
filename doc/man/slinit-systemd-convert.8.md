@@ -301,7 +301,11 @@ so such a line with other **ExecStop** lines after it is noted.
 
 Dependencies: **Requires** and **BindsTo** become **depends-on**
 (which stops this service when the dependency stops, as **BindsTo**
-does); **Wants** becomes **waits-for**; **After** and **Before** become
+does); **Wants** becomes **waits-for**, or **wants** beside a
+**Before** for the same service, which starts second then; a
+**Requires** or **BindsTo** beside such a **Before** is **wants** and
+**stop-propagated-from** (both since 4.21.0; the **Before** was dropped
+earlier); **After** and **Before** become
 **after** and **before**, ordering only, as in systemd (since 4.1.0;
 through 4.0 **After** became **waits-for** and so also started the
 other service, and **Before** was dropped; a loop they close is broken

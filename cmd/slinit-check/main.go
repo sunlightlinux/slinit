@@ -809,7 +809,17 @@ func queryDaemon(socketPath string) ([]string, map[string]string, error) {
 
 // detectCycles performs DFS-based cycle detection with pruning on the loaded
 // service graph. Returns the number of cycles found (reports only the first).
+// As the loader has it, a cycle is one of edges that all wait, or of edges
+// that all hold: `wants: b` with `before: b` is neither.
 func detectCycles(services []service.Service) int {
+	if n := detectCyclesAlong(services, service.DependencyType.Waits); n != 0 {
+		return n
+	}
+	return detectCyclesAlong(services, service.DependencyType.Holds)
+}
+
+// detectCyclesAlong is detectCycles for the edges of the types follow admits.
+func detectCyclesAlong(services []service.Service, follow func(service.DependencyType) bool) int {
 	type state int
 	const (
 		unvisited state = iota
@@ -856,6 +866,10 @@ func detectCycles(services []service.Service) int {
 			}
 
 			dep := top.deps[top.index]
+			if !follow(dep.DepType) {
+				top.index++
+				continue
+			}
 			depName := dep.To.Name()
 			depState := states[depName]
 
@@ -916,11 +930,12 @@ func checkDepthLimits(services []service.Service) int {
 		depth[name] = 0
 	}
 
-	// Count in-degree (only regular/milestone/waits-for deps)
+	// Count in-degree (only regular/milestone/waits-for deps; a wants: adds no depth
+	// and may close a loop with an ordering edge)
 	for _, svc := range services {
 		for _, dep := range svc.Record().Dependencies() {
 			dt := dep.DepType
-			if dt == service.DepBefore || dt == service.DepAfter {
+			if !dt.Holds() || !dt.Waits() {
 				continue
 			}
 			if _, ok := inDegree[dep.To.Name()]; ok {
@@ -944,7 +959,7 @@ func checkDepthLimits(services []service.Service) int {
 
 		for _, dep := range cur.Record().Dependencies() {
 			dt := dep.DepType
-			if dt == service.DepBefore || dt == service.DepAfter {
+			if !dt.Holds() || !dt.Waits() {
 				continue
 			}
 			depName := dep.To.Name()

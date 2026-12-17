@@ -31,7 +31,7 @@ complete -c slinitctl -n "__fish_seen_subcommand_from shutdown" -a 'halt powerof
 complete -c slinitctl -n "__fish_seen_subcommand_from signal" -a 'SIGHUP SIGINT SIGQUIT SIGKILL SIGUSR1 SIGUSR2 SIGTERM SIGCONT SIGSTOP SIGTSTP HUP INT QUIT KILL USR1 USR2 TERM CONT STOP TSTP' -d 'Signal'
 
 # add-dep / rm-dep: dep type completions
-complete -c slinitctl -n "__fish_seen_subcommand_from add-dep rm-dep" -a 'regular waits-for milestone soft before after' -d 'Dependency type'
+complete -c slinitctl -n "__fish_seen_subcommand_from add-dep rm-dep" -a 'regular waits-for wants milestone soft before after' -d 'Dependency type'
 
 # setenv/unsetenv: service name for first arg
 for cmd in setenv unsetenv

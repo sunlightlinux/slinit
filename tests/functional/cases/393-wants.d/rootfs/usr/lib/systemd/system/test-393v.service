@@ -1,0 +1,4 @@
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c 'echo v >> /tmp/wnt-units'

@@ -32,6 +32,7 @@ var KnownSettings = map[string]OperatorType{
 	"depends-on":    OpColon,
 	"depends-ms":    OpColon,
 	"waits-for":     OpColon,
+	"wants":         OpColon,
 	"prepared-by":   OpColon,
 	"depends-on.d":  OpColon,
 	"depends-ms.d":  OpColon,

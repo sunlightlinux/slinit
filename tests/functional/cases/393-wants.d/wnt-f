@@ -1,0 +1,3 @@
+type = internal
+# What it wants fails, which is nothing to it.
+wants: wnt-bad

@@ -715,7 +715,7 @@ func TestTypesStringRoundTrip(t *testing.T) {
 		TypeTriggered: "triggered", 99: "ServiceType(99)"} {
 		check("ServiceType", v.String(), w)
 	}
-	for v, w := range map[DependencyType]string{DepRegular: "regular", DepSoft: "soft",
+	for v, w := range map[DependencyType]string{DepRegular: "regular", DepSoft: "wants",
 		DepWaitsFor: "waits-for", DepMilestone: "milestone", DepBefore: "before",
 		DepAfter: "after", DepPreparedBy: "prepared-by", 77: "DependencyType(77)"} {
 		check("DependencyType", v.String(), w)

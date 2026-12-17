@@ -21,7 +21,7 @@ import (
 //
 // The mark is the state, as systemctl draws it: ● started (green; yellow
 // while starting or stopping), ○ stopped, × failed (red). Only edges that
-// require something are followed (regular, soft, waits-for, milestone,
+// require something are followed (regular, wants, waits-for, milestone,
 // prepared-by); before/after order two starts and require nothing, as
 // systemctl leaves After= out unless asked. A service already on the path
 // is drawn but not expanded again, so a cycle ends.

@@ -163,6 +163,7 @@ type SystemdConfig struct {
 	mapped      []kvPair // directives translated 1:1, emitted in order
 	depends     []string // depends-on: X
 	waitsFor    []string // waits-for: X
+	wants       []string // wants: X, see finishPulledInBefore
 	after       []string // after: X (ordering only)
 	partOf      []string // part-of: X
 	restartRaw  string   // Restart= as written, for lcFinishOneshotRestart
@@ -873,7 +874,7 @@ func finishSystemdUnit(cfg *SystemdConfig) []SystemdWarning {
 	}
 	warns = append(warns, applyStopSignal(cfg)...)
 	warns = append(warns, dropAliasRefs(cfg)...)
-	warns = append(warns, warnPulledInBefore(cfg)...)
+	warns = append(warns, finishPulledInBefore(cfg)...)
 	defaultToJournal(cfg)
 	return warns
 }
@@ -2288,36 +2289,45 @@ var sandboxKeyPrefixes = []string{"protect-", "private-", "restrict-", "system-c
 	"chroot", "mount-", "namespace-", "apparmor", "selinux", "smack", "securebits", "keyring-mode", "proc-subset",
 	"network-namespace", "ipc-namespace", "remove-ipc", "io-uring-"}
 
-// warnPulledInBefore reports a unit that pulls another in and orders
+// finishPulledInBefore maps a unit that pulls another in and orders
 // itself before it (auditd: Wants=audit-rules.service with
-// Before=audit-rules.service). systemd starts both, this unit first.
-// slinit has no dependency that starts the other service without
-// waiting for it: waits-for: and depends-on: start it first, so with
-// before: on the same service the converted file is refused as a cycle,
-// and a unit loaded directly loses its before: to the cycle breaker and
-// starts in the opposite order. Neither said why.
-func warnPulledInBefore(cfg *SystemdConfig) []SystemdWarning {
+// Before=audit-rules.service): systemd starts both, this unit first.
+// waits-for: and depends-on: start the other one first, so with before:
+// on the same service they are a loop. Wants= is a wants: there, which
+// waits for nothing. Requires= and BindsTo= are one too (iscsiuio:
+// Requires=iscsid.service, Before=iscsid.service): the failure of a unit
+// ordered after this one comes too late to fail its start, in systemd as
+// well; that a stop of it stops this one is stop-propagated-from:.
+func finishPulledInBefore(cfg *SystemdConfig) []SystemdWarning {
 	var warns []SystemdWarning
-	kept := cfg.before[:0:0]
+	take := func(list *[]string, name string) bool {
+		n := len(*list)
+		*list = slices.DeleteFunc(*list, func(s string) bool { return s == name })
+		return len(*list) < n
+	}
 	for _, b := range cfg.before {
-		kind, key := "", ""
+		if slices.Contains(cfg.after, b) {
+			continue // both orders at once: the loop is the unit's own
+		}
+		hard, soft := take(&cfg.depends, b), take(&cfg.waitsFor, b)
 		switch {
-		case slices.Contains(cfg.depends, b):
-			kind, key = "Requires=/BindsTo=", "depends-on:"
-		case slices.Contains(cfg.waitsFor, b):
-			kind, key = "Wants=", "waits-for:"
+		case hard:
+			if !slices.Contains(cfg.stopFrom, b) {
+				cfg.stopFrom = append(cfg.stopFrom, b)
+			}
+			warns = append(warns, SystemdWarning{"NOTE", fmt.Sprintf(
+				"Requires=/BindsTo=%s with Before=%s → wants:, before: and stop-propagated-from: — %s starts after this "+
+					"service, which cannot wait for it", b, b, b)})
+		case soft:
+			warns = append(warns, SystemdWarning{"NOTE", fmt.Sprintf(
+				"Wants=%s with Before=%s → wants: and before: — %s starts after this service", b, b, b)})
 		default:
-			kept = append(kept, b)
 			continue
 		}
-		warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf(
-			"%s%s with Before=%s: systemd starts %s after this unit; slinit's %s starts it first, and a "+
-				"service with `before: %s` as well is refused as a cyclic dependency, so the before: is "+
-				"dropped and %s STARTS FIRST, not after — if the order matters, start %s from elsewhere "+
-				"and keep only `before: %s`",
-			kind, b, b, b, key, b, b, b, b)})
+		if !slices.Contains(cfg.wants, b) {
+			cfg.wants = append(cfg.wants, b)
+		}
 	}
-	cfg.before = kept
 	return warns
 }
 
@@ -3368,6 +3378,12 @@ func emitSlinitFile(w io.Writer, c *SystemdConfig, loaded bool) {
 			seen[d] = true
 		}
 	}
+	for _, d := range c.wants {
+		if !seen[d] {
+			fmt.Fprintf(w, "wants: %s\n", d)
+			seen[d] = true
+		}
+	}
 	// A depends-on: already orders whenever it is held, which is always;
 	// a waits-for: only while the link holds, so Wants= with After= keeps
 	// the after: for a restart after the link broke.
@@ -3562,6 +3578,17 @@ func (dl *DirLoader) dropMissingSystemdRefs(desc *ServiceDescription, name, unit
 		return out
 	}
 	desc.WaitsFor = keep("waits-for:", desc.WaitsFor)
+	// One that also stops this service was a Requires= (finishPulledInBefore):
+	// systemd does not start a unit whose requirement is not installed.
+	var required, wanted []string
+	for _, w := range desc.Wants {
+		if slices.Contains(desc.StopPropagatedFrom, w) {
+			required = append(required, w)
+		} else {
+			wanted = append(wanted, w)
+		}
+	}
+	desc.Wants = append(required, keep("wants:", wanted)...)
 	desc.After = keep("after:", desc.After)
 	desc.Before = keep("before:", desc.Before)
 }

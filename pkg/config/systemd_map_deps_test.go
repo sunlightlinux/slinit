@@ -208,40 +208,32 @@ func TestSystemdRefuseManualMapping(t *testing.T) {
 	}
 }
 
-// Wants=X with Before=X starts X after the unit in systemd. slinit
-// refuses the converted pair as a cycle and, loaded directly, starts X
-// first; the conversion said nothing.
-func TestSystemdPulledInBeforeIsWarned(t *testing.T) {
-	warned := func(unit string) bool {
-		d, warns := convertWarns(t, unit+"[Service]\nExecStart=/bin/true\n")
-		// The file is the one a directly loaded unit ends as: the
-		// before: the loader would refuse as cyclic is not written,
-		// the pull-in and every other before: are.
-		if slices.Contains(d.Before, "rules") == (len(d.WaitsFor)+len(d.DependsOn) > 0) {
-			t.Errorf("%q: before %q waits-for %q depends-on %q", unit, d.Before, d.WaitsFor, d.DependsOn)
-		}
-		if strings.Contains(unit, "other") && !slices.Contains(d.Before, "other") {
-			t.Errorf("%q: before: other lost: %q", unit, d.Before)
-		}
-		return slices.ContainsFunc(warns, func(w SystemdWarning) bool {
-			return w.Level == "WARN" && strings.Contains(w.Msg, "with Before=rules")
-		})
-	}
-	for _, unit := range []string{
-		"[Unit]\nWants=rules.service\nBefore=rules.service\n",
-		"[Unit]\nBefore=rules.service other.service\nRequires=rules.service\n",
+// Wants=X with Before=X starts X after the unit: wants: and before:.
+// Requires=X is the same, with X's stop stopping the unit. Without the
+// Before=, or with After= too, nothing changes.
+func TestSystemdPulledInBefore(t *testing.T) {
+	for _, c := range []struct {
+		unit                                         string
+		wants, waitsFor, dependsOn, before, stopFrom []string
+	}{
+		{"Wants=r.service\nBefore=r.service o.service\n", []string{"r"}, nil, nil, []string{"r", "o"}, nil},
+		{"Before=o.service r.service\nRequires=r.service\nWants=r.service w.service\n",
+			[]string{"r"}, []string{"w"}, nil, []string{"o", "r"}, []string{"r"}},
+		{"BindsTo=r.service\nBefore=r.service\n", []string{"r"}, nil, nil, []string{"r"}, []string{"r"}},
+		{"Wants=r.service\nAfter=r.service\n", nil, []string{"r"}, nil, nil, nil},
+		{"Wants=r.service\nBefore=o.service\n", nil, []string{"r"}, nil, []string{"o"}, nil},
+		{"Requires=r.service\n", nil, nil, []string{"r"}, nil, nil},
 	} {
-		if !warned(unit) {
-			t.Errorf("%q: no warning", unit)
+		d, warns := convertWarns(t, "[Unit]\n"+c.unit+"[Service]\nExecStart=/bin/true\n")
+		if !slices.Equal(d.Wants, c.wants) || !slices.Equal(d.WaitsFor, c.waitsFor) || !slices.Equal(d.DependsOn, c.dependsOn) ||
+			!slices.Equal(d.Before, c.before) || !slices.Equal(d.StopPropagatedFrom, c.stopFrom) {
+			t.Errorf("%q: wants %q waits-for %q depends-on %q before %q stop-propagated-from %q", c.unit,
+				d.Wants, d.WaitsFor, d.DependsOn, d.Before, d.StopPropagatedFrom)
 		}
-	}
-	for _, unit := range []string{
-		"[Unit]\nWants=rules.service\nAfter=rules.service\n",
-		"[Unit]\nWants=rules.service\nBefore=other.service\n",
-		"[Unit]\nBefore=rules.service\n",
-	} {
-		if warned(unit) {
-			t.Errorf("%q: warned", unit)
+		for _, w := range warns {
+			if w.Level == "WARN" {
+				t.Errorf("%q: %s", c.unit, w.Msg)
+			}
 		}
 	}
 }

@@ -84,7 +84,7 @@ func (ss *ServiceSet) addDependencyLocked(from, to Service, depType DependencyTy
 		from.State() != StateStopped && to.State() != StateStarted {
 		return ErrDependencyContradicted
 	}
-	if CheckCircularDep(from, to) {
+	if CheckCircularDep(from, to, depType) {
 		return ErrDependencyCycle
 	}
 
@@ -178,7 +178,7 @@ func (ss *ServiceSet) StartWaitsFor(from, to Service) {
 		return
 	}
 	for _, dep := range from.Record().Dependencies() {
-		if dep.To == to && dep.DepType == DepWaitsFor && !dep.HoldingAcq {
+		if dep.To == to && (dep.DepType == DepWaitsFor || dep.DepType == DepSoft) && !dep.HoldingAcq {
 			to.Record().Require()
 			dep.HoldingAcq = true
 		}
@@ -234,8 +234,8 @@ func (ss *ServiceSet) DependentsOf(svc Service) []DepView {
 // Only useful for asking the question; a caller that intends to add the
 // edge must use AddDependency, which asks it under the same lock as the
 // append.
-func (ss *ServiceSet) WouldCycle(from, to Service) bool {
+func (ss *ServiceSet) WouldCycle(from, to Service, depType DependencyType) bool {
 	ss.queueMu.RLock()
 	defer ss.queueMu.RUnlock()
-	return CheckCircularDep(from, to)
+	return CheckCircularDep(from, to, depType)
 }
