@@ -2,7 +2,6 @@ package process
 
 import (
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -117,7 +116,7 @@ func (l CgroupLevels) whyNot(cgroupPath, file string) string {
 // writeSubtreeControl writes a cgroup's cgroup.subtree_control. Never
 // created: on a v1 or hybrid hierarchy there is none, and os.WriteFile
 // left a plain file of that name.
-func writeSubtreeControl(dir, s string) error {
+var writeSubtreeControl = func(dir, s string) error {
 	f, err := os.OpenFile(filepath.Join(dir, "cgroup.subtree_control"), os.O_WRONLY, 0)
 	if err != nil {
 		return err
@@ -156,46 +155,80 @@ func handsDown(dir string) []string {
 // them down, as long as no cgroup below it is populated.
 var threadedControllers = []string{"cpu", "cpuset", "perf_event", "pids"}
 
+// How much of a tree of cgroups releaseControllers looks at. Whoever a
+// cgroup is delegated to makes as many below it as he likes, and every
+// other start waits for this one: 0.1 ms each, so 512 are some 50 ms. A
+// container manager that died leaves a few for each container.
+//
+// A write costs 0.1 ms as well, but first the kernel waits, some 10 ms,
+// for what the writes before it took out of the cgroups below. Written
+// level by level, the deepest first, that is once for each level, so only
+// maxReleaseLevels of them may hand controllers down. The controllers of a
+// cgroup go in one write; one at a time, each with its wait, only when the
+// kernel refuses that, and maxReleaseSingle times in the whole tree.
+const (
+	maxReleaseCgroups = 512
+	maxReleaseDepth   = 64
+	maxReleaseLevels  = 3
+	maxReleaseSingle  = 2
+)
+
 // releaseControllers makes dir enterable again. A service that was below
 // it, or the payload it was delegated to, may have left it handing
 // controllers down, and it would then refuse a process for good, as
 // nothing takes them out. Only when no process is anywhere below:
 // otherwise they enforce limits on something running. The cgroups stay.
 // What was taken out is warned about: someone may have prepared it.
-func releaseControllers(dir string, warn func(string)) {
+//
+// An error means that too much is below dir to look at: nothing was
+// changed, and a process would be refused.
+func releaseControllers(dir string, warn func(string)) error {
 	dir = filepath.Clean(dir)
 	if validateCgroupPath(dir) != nil || dir == cgroupRoot {
-		return
+		return nil
 	}
 	if !slices.ContainsFunc(handsDown(dir), func(c string) bool { return !slices.Contains(threadedControllers, c) }) {
-		return
+		return nil
 	}
 	b, err := os.ReadFile(filepath.Join(dir, "cgroup.events"))
 	if err != nil || !slices.Contains(strings.Split(string(b), "\n"), "populated 0") {
-		return
-	}
-	var dirs []string
-	_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
-		if err == nil && d.IsDir() {
-			dirs = append(dirs, p)
-		}
 		return nil
-	})
+	}
+	dirs, all := cgroupsBelow(dir, maxReleaseCgroups, maxReleaseDepth)
+	if !all {
+		return fmt.Errorf("cgroup %s hands controllers down, so no process can enter it, and they are not taken out: "+
+			"there are more than %d cgroups below it, or more than %d levels; remove them", dir, maxReleaseCgroups, maxReleaseDepth)
+	}
+	hands := make(map[string][]string)
+	for _, d := range dirs {
+		ctrls := handsDown(d)
+		if len(ctrls) == 0 {
+			continue
+		}
+		hands[d] = ctrls
+		if level := strings.Count(d[len(dir):], "/") + 1; level > maxReleaseLevels {
+			return fmt.Errorf("cgroup %s hands controllers down, so no process can enter it, and they are not taken out: "+
+				"the cgroups below it hand them down over more than %d levels; remove them", dir, maxReleaseLevels)
+		}
+	}
 	// Deepest first: a cgroup keeps a controller a child still hands down.
 	var out []string
+	single := 0
 	for _, d := range slices.Backward(dirs) {
-		var ctrls []string
-		for _, c := range handsDown(d) {
-			if writeSubtreeControl(d, "-"+c) == nil {
-				ctrls = append(ctrls, c)
-			}
+		ctrls := hands[d]
+		if len(ctrls) > 0 && writeSubtreeControl(d, "-"+strings.Join(ctrls, " -")) != nil {
+			// All or nothing: one of them cannot go.
+			ctrls = slices.DeleteFunc(ctrls, func(c string) bool {
+				single++
+				return single > maxReleaseSingle || writeSubtreeControl(d, "-"+c) != nil
+			})
 		}
 		if len(ctrls) > 0 {
 			out = append(out, fmt.Sprintf("%s (%s)", d, strings.Join(ctrls, " ")))
 		}
 	}
 	if len(out) == 0 || warn == nil {
-		return
+		return nil
 	}
 	more := ""
 	if n := len(out) - 4; n > 0 {
@@ -205,6 +238,7 @@ func releaseControllers(dir string, warn func(string)) {
 	slices.Reverse(out)
 	warn(fmt.Sprintf("took the controllers out of cgroup.subtree_control in %s%s, where nothing ran, "+
 		"as the service could not enter its cgroup; limits set below no longer apply", strings.Join(out, ", "), more))
+	return nil
 }
 
 // innerProcessError explains err, the kernel's EBUSY to a process entering

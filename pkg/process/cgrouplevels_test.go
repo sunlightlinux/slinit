@@ -114,7 +114,9 @@ func TestReleaseControllers(t *testing.T) {
 			}
 		}
 		var warned []string
-		releaseControllers(filepath.Join(root, "A"), func(m string) { warned = append(warned, m) })
+		if err := releaseControllers(filepath.Join(root, "A"), func(m string) { warned = append(warned, m) }); err != nil {
+			t.Errorf("%+v: %v", c, err)
+		}
 		if want := filepath.Join(root, "A") + " (cpu memory)"; c.released != (len(warned) == 1 && strings.Contains(warned[0], want)) {
 			t.Errorf("%+v: warned %q", c, warned)
 		}
@@ -122,7 +124,9 @@ func TestReleaseControllers(t *testing.T) {
 		if got := strings.HasPrefix(string(b), "-"); got != c.released {
 			t.Errorf("%+v: subtree_control is %q", c, b)
 		}
-		releaseControllers(root, nil)
+		if err := releaseControllers(root, nil); err != nil {
+			t.Error(err)
+		}
 		if b, _ := os.ReadFile(filepath.Join(root, "cgroup.subtree_control")); string(b) != c.ctrls {
 			t.Errorf("the root's controllers were taken out: %q", b)
 		}

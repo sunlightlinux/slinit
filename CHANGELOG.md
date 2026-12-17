@@ -99,6 +99,21 @@ verified with `git tag -v`.
   Accounts already made stay as they are; lock them with
   `usermod --expiredate 1 NAME`.
 
+- **What a service leaves behind is cleaned up without holding up the
+  others.** Some of slinit's work for one service while every other start
+  and stop waits grew with what that service's user had made. Each piece
+  now has a limit:
+  - taking the controllers out of a cgroup before a start looks at 512
+    cgroups, and takes them out of 3 levels; with more the start of that
+    service fails and says so, and nothing is forked;
+  - the stop of a service with `delegate = yes` removes up to 1024 of the
+    cgroups it left at once. For more it stays STOPPING, up to 10 s, while
+    the rest is removed and other services go on;
+  - a stop signal sent to the whole cgroup reaches the processes of 4096
+    cgroups. With more, once the main process is gone the others get the
+    final kill signal before the service is STOPPED, or the stop signal
+    with `survive-final-kill-signal`.
+
 ### Changed
 
 - **A `finish-command` that a scripted or bgprocess service sets is run.**
