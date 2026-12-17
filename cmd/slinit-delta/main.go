@@ -283,8 +283,10 @@ func (t *tables) enumerateDirD(toppath, drop string) error {
 			continue
 		}
 		p := filepath.Join(path, f)
-		t.top.put(f, p, false)
-		t.bottom.put(f, p, true)
+		// With the directory: a drop-in overrides only its namesake for
+		// the same unit. systemd had that up to 257 and lost it since.
+		t.top.put(filepath.Join(drop, f), p, false)
+		t.bottom.put(filepath.Join(drop, f), p, true)
 		h := t.drops[unit]
 		if h == nil {
 			h = &ordered{}

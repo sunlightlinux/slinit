@@ -106,6 +106,9 @@ func TestDeltaKinds(t *testing.T) {
 	symlink(t, "../only", r+"/etc/slinit.d/boot.d/only")
 	write(t, r+"/usr/lib/systemd/system/x.service", "[Service]\n")
 	write(t, r+"/etc/systemd/system/x.service.d/a.conf", "[Service]\n")
+	// Drop-ins of one name for two units have nothing to do with each other.
+	write(t, r+"/usr/lib/systemd/system/u@.service.d/10.conf", "[Unit]\n")
+	write(t, r+"/usr/lib/systemd/system/u@0.service.d/10.conf", "")
 	write(t, r+"/usr/lib/sysctl.d/10.conf", "a = 1\n")
 	write(t, r+"/etc/sysctl.d/10.conf", "a = 2\n")
 

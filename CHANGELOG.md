@@ -799,6 +799,10 @@ verified with `git tag -v`.
 - `slinitctl run --setenv A=1 -p EnvironmentFile=/f` gives the service
   both; the variables of `--setenv` were dropped without a word.
 
+- `slinit-delta` no longer reports two units' drop-ins of the same file name
+  (`user@.service.d/10-login-barrier.conf` and
+  `user@0.service.d/10-login-barrier.conf`) as one overriding the other.
+
 ## [4.20.0] — 2026-12-13
 
 **`slinit-journalctl` shows the whole current boot.** One change on top
