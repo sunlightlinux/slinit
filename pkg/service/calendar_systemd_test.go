@@ -1,6 +1,7 @@
 package service
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -73,6 +74,39 @@ func TestCalendarRepeatedHour(t *testing.T) {
 	}
 }
 
+// The forms of systemd's calendar expressions slinit did not read.
+func TestCalendarSystemdForms(t *testing.T) {
+	for _, c := range []struct{ expr, want string }{
+		{"*-*~01 12:00", "2028-01-31 12:00:00, 2028-02-29 12:00:00"},
+		{"*-02~03", "2028-02-27 00:00:00, 2029-02-26 00:00:00"},
+		{"2028-02~1..2", "2028-02-28 00:00:00, 2028-02-29 00:00:00, never"},
+		{"Mon *-05~07/1", "2028-05-29 00:00:00, 2029-05-28 00:00:00"},
+		{"*-01~7/3", "2028-01-25 00:00:00, 2028-01-28 00:00:00, 2028-01-31 00:00:00"},
+		{"*-01~5,1", "2028-01-27 00:00:00, 2028-01-31 00:00:00"},
+		{"*-*~*", "2028-01-02 00:00:00"},
+		{"28..29-03-01", "2028-03-01 00:00:00, 2029-03-01 00:00:00, never"},
+		{"93-03-01", "never"},
+		{"Mon *-02-29", "2044-02-29 00:00:00, 2072-02-29 00:00:00, 2112-02-29 00:00:00"},
+		{"*-02-30", "never"},
+		{"@1835000000", "2028-02-24 10:13:20, never"},
+		{"Mon-Tue,Sun", "2028-01-02 00:00:00, 2028-01-03 00:00:00, 2028-01-04 00:00:00, 2028-01-09 00:00:00"},
+		{"Wed, 17:48", "2028-01-05 17:48:00"},
+		{"12:00 utc", "2028-01-01 12:00:00"},
+		{"12:00 Japan", "2028-01-01 03:00:00"},
+		{"anually", "2029-01-01 00:00:00"},
+		{"bi-annually", "2028-07-01 00:00:00"},
+		// Refused, here as there.
+		{"*~01-05", "error"}, {"*-*~", "error"}, {"~01", "error"}, {"2028~01-05", "error"},
+		{"*-*~0", "error"}, {"@", "error"}, {"@-5", "error"}, {"@5 12:00", "error"},
+		{"Mon..", "error"}, {",Mon", "error"}, {"12:00 Nowhere", "error"},
+	} {
+		n := strings.Count(c.want, ",") + 1
+		if got := calendarTimes(t, c.expr, "UTC", "2028-01-01 00:00:00", n); got != c.want {
+			t.Errorf("%q:\n got %s\nwant %s", c.expr, got, c.want)
+		}
+	}
+}
+
 // The zone of the last run's record does not decide what the missed time
 // is: a record kept in another zone names the same 03:00.
 func TestCalendarCatchUpZone(t *testing.T) {
@@ -87,4 +121,15 @@ func TestCalendarCatchUpZone(t *testing.T) {
 	if want := time.Date(2026, 1, 10, 3, 0, 0, 0, loc); !got.Equal(want) {
 		t.Errorf("next after the recorded run: %v, want %v", got, want)
 	}
+}
+
+func ExampleCalendarSpec_String() {
+	for _, e := range []string{"*-*~1", "*-*-~3..~1", "Mon 12-02~7/1 9:00"} {
+		c, _ := ParseCalendar(e)
+		fmt.Println(c)
+	}
+	// Output:
+	// *-*~01 00:00:00
+	// *-*~01..03 00:00:00
+	// Mon 2012-02~01..07 09:00:00
 }

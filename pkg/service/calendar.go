@@ -23,12 +23,17 @@ import (
 //
 //	Aliases:        minutely, hourly, daily/midnight, weekly, monthly,
 //	                quarterly, semiannually, yearly/annually
-//	Weekdays:       Mon, Monday, Mon,Wed,Fri, Mon..Fri
+//	Weekdays:       Mon, Monday, Mon,Wed,Fri, Mon..Fri (or Mon-Fri)
 //	Date:           YYYY-MM-DD or MM-DD, each field taking *, a value, a
-//	                list, a range (01..07), or a step (01/7, */2)
-//	Day from end:   ~1 (last day of the month), ~3..~1 (last three days)
+//	                list, a range (01..07), or a step (01/7, */2); a year
+//	                of two digits is 1970 to 2069
+//	Day from end:   MM~DD or YYYY-MM~DD, as systemd writes it: *-*~01 is
+//	                the last day of the month, *-*~01..03 the last three,
+//	                *-*~07/1 the seventh to last and every day after it.
+//	                Also ~1 and ~3..~1 as the day after a "-"
+//	Epoch:          @SECONDS, once
 //	Time:           HH:MM[:SS] with the same *, list, range and step forms
-//	Timezone:       a trailing UTC or IANA name (Europe/Bucharest)
+//	Timezone:       a trailing UTC or IANA name (Europe/Bucharest, Japan)
 //	Omitted time:   a weekday-only or date-only expression means midnight
 //
 // Out of scope: week-of-year, sub-second precision.
@@ -96,6 +101,19 @@ func ParseCalendar(s string) (*CalendarSpec, error) {
 
 	spec := &CalendarSpec{loc: loc}
 
+	if sec, ok := strings.CutPrefix(fields[0], "@"); ok && len(fields) == 1 {
+		n, err := strconv.ParseInt(sec, 10, 64)
+		if err != nil || sec[0] < '0' || sec[0] > '9' || n > maxCalendarUnix {
+			return nil, fmt.Errorf("calendar %q: expected @SECONDS since the epoch", s)
+		}
+		t := time.Unix(n, 0).UTC()
+		return &CalendarSpec{
+			years: []int{t.Year()}, months: []time.Month{t.Month()}, days: []int{t.Day()},
+			hours: []int{t.Hour()}, minutes: []int{t.Minute()}, seconds: []int{t.Second()},
+			loc: time.UTC,
+		}, nil
+	}
+
 	// Optional weekday head: a bare word that looks like a day name.
 	if isWeekdayPart(fields[0]) {
 		wds, err := parseWeekdays(fields[0])
@@ -106,9 +124,9 @@ func ParseCalendar(s string) (*CalendarSpec, error) {
 		fields = fields[1:]
 	}
 
-	// Optional date head. A time field never contains '-', so the marker
-	// is unambiguous.
-	if len(fields) > 0 && strings.Contains(fields[0], "-") {
+	// Optional date head. A time field never contains '-' or '~', so the
+	// marker is unambiguous.
+	if len(fields) > 0 && strings.ContainsAny(fields[0], "-~") {
 		ys, ms, ds, dsEnd, err := parseDate(fields[0])
 		if err != nil {
 			return nil, err
@@ -137,12 +155,16 @@ func ParseCalendar(s string) (*CalendarSpec, error) {
 	return spec, nil
 }
 
-// calendarSearchDays bounds the forward search. Eight years covers the
-// worst legitimate gap in an unconstrained spec — `*-02-29` waits up to
-// four years — while still terminating on an impossible one like
-// `*-02-30`. A spec that names distant years skips ahead by year instead
-// of walking days, so the bound does not limit how far off those can be.
-const calendarSearchDays = 366 * 8
+// maxCalendarUnix is the last second of the year 9999, the last year a
+// date may name.
+const maxCalendarUnix = 253402300799
+
+// calendarSearchDays bounds the forward search. The longest gap in a spec
+// that can match is that of `Mon *-02-29`, 40 years when it spans 2100;
+// the search still ends on an impossible one like `*-02-30`. A spec that
+// names distant years skips ahead by year instead of walking days, so the
+// bound does not limit how far off those can be.
+const calendarSearchDays = 366 * 41
 
 // NextAfter returns the earliest instant strictly after `after` that
 // matches the spec, or the zero time when there is none.
@@ -328,6 +350,9 @@ func splitTimezone(fields []string) ([]string, *time.Location, error) {
 	if !looksLikeTimezone(last) {
 		return fields, nil, nil
 	}
+	if strings.EqualFold(last, "UTC") {
+		last = "UTC"
+	}
 	loc, err := time.LoadLocation(last)
 	if err != nil {
 		return nil, nil, fmt.Errorf("calendar: unknown timezone %q: %w", last, err)
@@ -336,8 +361,7 @@ func splitTimezone(fields []string) ([]string, *time.Location, error) {
 }
 
 func looksLikeTimezone(s string) bool {
-	switch s {
-	case "UTC", "GMT", "Local":
+	if strings.EqualFold(s, "UTC") || s == "GMT" || s == "Local" {
 		return true
 	}
 	// An Area/City zone name is the only other thing we accept, and the
@@ -352,11 +376,17 @@ func looksLikeTimezone(s string) bool {
 	// A zone name has letters and neither ':' nor '*'; a time field has
 	// the opposite. Requiring that distinction keeps `Europe/Bucharest`
 	// a zone and leaves `*:0/5` alone.
-	if !strings.Contains(s, "/") {
-		return false
-	}
 	if strings.ContainsAny(s, ":*") {
 		return false
+	}
+	if !strings.Contains(s, "/") {
+		// Japan, EET, EST5EDT: a letter begins it, and the database has
+		// it. A day's name begins with a letter too, and is no zone.
+		if s[0] < 'A' || s[0] > 'Z' || isWeekdayPart(s) {
+			return false
+		}
+		_, err := time.LoadLocation(s)
+		return err == nil
 	}
 	return strings.IndexFunc(s, func(r rune) bool {
 		return (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z')
@@ -384,12 +414,12 @@ func calendarAlias(s string) (*CalendarSpec, bool) {
 			months: []time.Month{time.January, time.April, time.July, time.October},
 			days:   []int{1},
 		}), true
-	case "semiannually", "semi-annually", "biannually":
+	case "semiannually", "semi-annually", "biannually", "bi-annually":
 		return midnight(&CalendarSpec{
 			months: []time.Month{time.January, time.July},
 			days:   []int{1},
 		}), true
-	case "yearly", "annually":
+	case "yearly", "annually", "anually": // the last as systemd, which had it misspelt
 		return midnight(&CalendarSpec{
 			months: []time.Month{time.January},
 			days:   []int{1},
@@ -411,7 +441,7 @@ var weekdayNames = map[string]time.Weekday{
 
 func isWeekdayPart(s string) bool {
 	first := s
-	if i := strings.IndexAny(s, ",."); i >= 0 {
+	if i := strings.IndexAny(s, ",.-"); i >= 0 {
 		first = s[:i]
 	}
 	_, ok := weekdayNames[strings.ToLower(first)]
@@ -420,7 +450,11 @@ func isWeekdayPart(s string) bool {
 
 func parseWeekdays(s string) ([]time.Weekday, error) {
 	out := map[time.Weekday]struct{}{}
-	for _, item := range strings.Split(s, ",") {
+	// A trailing comma is taken, and "-" for "..", as in systemd.
+	for _, item := range strings.Split(strings.TrimSuffix(s, ","), ",") {
+		if !strings.Contains(item, "..") {
+			item = strings.Replace(item, "-", "..", 1)
+		}
 		if strings.Contains(item, "..") {
 			rng := strings.SplitN(item, "..", 2)
 			a, ok1 := weekdayNames[strings.ToLower(rng[0])]
@@ -454,7 +488,17 @@ func parseWeekdays(s string) ([]time.Weekday, error) {
 
 // parseDate decodes `YYYY-MM-DD` or `MM-DD`, each field taking any form
 // parseNumField accepts. An omitted year means every year, as in systemd.
+// With "~" for the last "-" the days count from the end of the month.
 func parseDate(s string) (years []int, months []time.Month, days []int, daysFromEnd []int, err error) {
+	// A "~" that begins a day is slinit's older way to write that.
+	end := ""
+	if i := strings.IndexByte(s, '~'); i > 0 && !strings.ContainsRune("-,.", rune(s[i-1])) {
+		s, end = s[:i]+"-", s[i+1:]
+		if end == "" || strings.ContainsAny(end, "-~") {
+			return nil, nil, nil, nil, fmt.Errorf("calendar date: bad day %q after ~", end)
+		}
+		s += end
+	}
 	fields := strings.Split(s, "-")
 	var yf, mf, df string
 	switch len(fields) {
@@ -467,7 +511,7 @@ func parseDate(s string) (years []int, months []time.Month, days []int, daysFrom
 			fmt.Errorf("calendar date %q: expected YYYY-MM-DD or MM-DD", s)
 	}
 
-	years, err = parseNumField(yf, 1970, 9999)
+	years, err = parseNumField(fixYears(yf), 1970, 9999)
 	if err != nil {
 		return nil, nil, nil, nil, fmt.Errorf("calendar year %q: %w", yf, err)
 	}
@@ -478,11 +522,58 @@ func parseDate(s string) (years []int, months []time.Month, days []int, daysFrom
 	for _, m := range ms {
 		months = append(months, time.Month(m))
 	}
-	days, daysFromEnd, err = parseDayField(df)
+	if end != "" {
+		daysFromEnd, err = parseFromEnd(end)
+	} else {
+		days, daysFromEnd, err = parseDayField(df)
+	}
 	if err != nil {
 		return nil, nil, nil, nil, fmt.Errorf("calendar day %q: %w", df, err)
 	}
 	return years, months, days, daysFromEnd, nil
+}
+
+// fixYears writes the years of two digits in a year field out: 12 is 2012
+// and 89 is 1989, as in systemd. A step is left alone.
+func fixYears(s string) string {
+	items := strings.Split(s, ",")
+	for i, item := range items {
+		body, step, stepped := strings.Cut(item, "/")
+		ends := strings.Split(body, "..")
+		for j, e := range ends {
+			if n, err := strconv.Atoi(e); err == nil && n >= 0 && n < 100 {
+				if n < 70 {
+					n += 100
+				}
+				ends[j] = strconv.Itoa(1900 + n)
+			}
+		}
+		items[i] = strings.Join(ends, "..")
+		if stepped {
+			items[i] += "/" + step
+		}
+	}
+	return strings.Join(items, ",")
+}
+
+// parseFromEnd reads days counted from the end of the month. Of them a
+// step from a start, "07/2", goes on towards the end of the month: the
+// 7th, 5th, 3rd to last and the last day.
+func parseFromEnd(s string) ([]int, error) {
+	items := strings.Split(s, ",")
+	for i, item := range items {
+		body, step, stepped := strings.Cut(item, "/")
+		n, err := strconv.Atoi(body)
+		if !stepped || err != nil || strings.Contains(body, "..") {
+			continue
+		}
+		by, err := strconv.Atoi(step)
+		if err != nil || by <= 0 || n < 1 {
+			return nil, fmt.Errorf("invalid step %q", item)
+		}
+		items[i] = fmt.Sprintf("%d..%d/%d", (n-1)%by+1, n, by)
+	}
+	return parseNumField(strings.Join(items, ","), 1, 31)
 }
 
 // parseDayField splits the day-of-month field into forward days and
@@ -511,7 +602,7 @@ func parseDayField(s string) (days []int, fromEnd []int, err error) {
 		}
 	}
 	if len(backward) > 0 {
-		fromEnd, err = parseNumField(strings.Join(backward, ","), 1, 31)
+		fromEnd, err = parseFromEnd(strings.Join(backward, ","))
 		if err != nil {
 			return nil, nil, err
 		}
@@ -771,19 +862,19 @@ func (c *CalendarSpec) String() string {
 	if c.months == nil {
 		months = nil
 	}
-	day := calendarField(c.days, 2)
-	if c.daysFromEnd != nil {
-		var items []string
-		if c.days != nil {
-			items = append(items, day)
-		}
+	day, sep := calendarField(c.days, 2), "-"
+	if c.daysFromEnd != nil && c.days == nil {
+		day, sep = calendarField(c.daysFromEnd, 2), "~"
+	} else if c.daysFromEnd != nil {
+		// Both, which systemd has no form for: slinit's own.
+		items := []string{day}
 		// Counted from the end: written in calendar order, ~3 before ~1.
 		for i := len(c.daysFromEnd) - 1; i >= 0; i-- {
 			items = append(items, fmt.Sprintf("~%02d", c.daysFromEnd[i]))
 		}
 		day = strings.Join(items, ",")
 	}
-	fmt.Fprintf(&b, "%s-%s-%s %s:%s:%s", calendarField(c.years, 4), calendarField(months, 2), day,
+	fmt.Fprintf(&b, "%s-%s%s%s %s:%s:%s", calendarField(c.years, 4), calendarField(months, 2), sep, day,
 		calendarField(c.hours, 2), calendarField(c.minutes, 2), calendarField(c.seconds, 2))
 	if c.loc != nil {
 		b.WriteString(" " + c.loc.String())

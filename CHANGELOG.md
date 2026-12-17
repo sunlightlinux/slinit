@@ -688,6 +688,15 @@ verified with `git tag -v`.
   for that was not missed, or a missed one not made up for, for times
   within the difference.
 
+- Calendar expressions: more of what systemd takes. `*-*~03` is now the
+  third last day of the month and `~07/1` the seventh last onwards, as
+  systemd.time(7) has it; also new are two-digit years, `@SECONDS`,
+  `Mon-Fri`, a trailing comma, zone names without a slash (`EST5EDT`,
+  `Japan`) and the misspelt `anually`. These were refused and the timer
+  dropped. A date that comes only every few decades, as
+  `Mon *-02-29`, is found: the search gave up after 8 years and the timer
+  never fired.
+
 ## [4.20.0] — 2026-12-13
 
 **`slinit-journalctl` shows the whole current boot.** One change on top

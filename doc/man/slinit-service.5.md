@@ -4701,21 +4701,28 @@ a second service naming a path another one watched got no watch).
     - **Time only:** `HH:MM`, `HH:MM:SS`. Bare time = daily.
     - **Weekday filters:** `Mon`, `Mon,Wed,Fri`, `Mon..Fri`. Full names
       work too (since 2.4.8): `Monday..Friday`. Combine with a time:
-      `Mon..Fri 09:00`.
+      `Mon..Fri 09:00`. `Mon-Fri` is `Mon..Fri` (since 4.21.0).
     - **Date pattern:** `YYYY-MM-DD`, or `MM-DD` with the year omitted
-      (since 2.4.8), e.g. `*-*-1 00:00` (first of every month).
+      (since 2.4.8), e.g. `*-*-1 00:00` (first of every month). A year
+      of two digits is one from 1970 to 2069 (since 4.21.0).
+    - **Seconds since the epoch** (since 4.21.0): `@1835000000`, once.
     - **Every field takes the same forms** (since 2.4.8 for the date
       fields, which previously accepted only `*` or a single number):
       `*` for any, a single value, a list `01,07`, an inclusive range
       `01..07`, a range with a step `08..18/2`, or a step from a start
       `01/7`. So `*-*-01..07 09:00` is 9am on the first week of every
       month, and `*:0/15` is every 15 minutes.
-    - **Day counted from the end of the month** (since 2.4.8): `~1` is
-      the last day, `~3..~1` the last three. `*-*-~01 23:00` runs at
-      11pm on the 30th, 31st or 28th as the month requires — which is
-      why it cannot be written as a fixed day.
+    - **Day counted from the end of the month:** a `~` in place of the
+      last `-`, as systemd writes it (since 4.21.0): `*-*~01 23:00` runs
+      at 11pm on the 30th, 31st or 28th as the month requires,
+      `*-02~03` is the third to last day of February, `*-*~01..03` the
+      last three days of every month, and `Mon *-05~07/1` the last
+      Monday in May (the seventh to last day and each one after it).
+      The older way to write it, `*-*-~01` and `*-*-~3..~1` (since
+      2.4.8), still works; systemd does not read it.
     - **Timezone** (since 2.4.8): a trailing `UTC` or IANA zone name,
-      as in `Mon..Fri 09:00 Europe/Bucharest`. Without one the
+      as in `Mon..Fri 09:00 Europe/Bucharest`; a name without a slash,
+      such as `Japan`, since 4.21.0. Without one the
       expression is read in the daemon's local time. The zone database
       is compiled into slinit, so a name resolves even before
       `/usr/share/zoneinfo` is mounted.
@@ -4726,11 +4733,16 @@ a second service naming a path another one watched got no watch).
     parsed and discarded, so `2027-01-01 00:00` fired every January 1st
     for ever; it now fires once and then has no next match.
 
-    **Daylight saving.** When an expression names a zone, a fire time
-    that does not exist there — the hour the clocks skip forward over —
-    is passed over rather than substituted, so `03:30 Europe/Bucharest`
-    simply does not run on the spring-forward day. In the repeated hour
-    at the other transition it runs on the first occurrence only.
+    **Daylight saving.** In the expression's zone, or the local one
+    without any, a fire time that does not exist — the hour the clocks
+    skip forward over — is passed over rather than substituted, so
+    `03:30 Europe/Bucharest` simply does not run on the spring-forward
+    day. In the repeated hour at the other transition it runs on the
+    first occurrence only. Counted from inside the second pass (a
+    service started then), the next time is the second occurrence if
+    that is still to come, as with systemd. Before 4.21.0 that held
+    only in part: depending on the zone the first occurrence was
+    missed, or the second pass ran the command over and over.
 
     Out of scope: week-of-year, sub-second precision.
 
