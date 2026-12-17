@@ -1,9 +1,11 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -26,6 +28,62 @@ var (
 	stopAnswers = time.Second
 	stopClose   = 250 * time.Millisecond
 )
+
+// errStopping is why the bus name was not taken after all.
+var errStopping = errors.New("the daemon is stopping")
+
+// ending tells the rest of the start, which runs beside the signal loop
+// (serve), how far a stop has got. Its zero value is ready for use.
+type ending struct {
+	mu      sync.Mutex
+	stop    chan struct{} // closed once a stop has begun
+	started bool
+	freed   bool // the stop is letting go of the bus name, or has
+}
+
+// channel is closed once a stop has begun.
+func (e *ending) channel() <-chan struct{} {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.channelLocked()
+}
+
+func (e *ending) channelLocked() chan struct{} {
+	if e.stop == nil {
+		e.stop = make(chan struct{})
+	}
+	return e.stop
+}
+
+func (e *ending) begin() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if !e.started {
+		e.started = true
+		close(e.channelLocked())
+	}
+}
+
+func (e *ending) begun() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.started
+}
+
+// release is called before the request to free the name goes out: a start
+// that wins the name and finds it not called has won it before that
+// request, which then frees it.
+func (e *ending) release() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.freed = true
+}
+
+func (e *ending) released() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.freed
+}
 
 // answeredCalls are the D-Bus methods a stop waits for, the ones a login
 // or a logout hangs on. Not others: one may be waiting for a password, or
@@ -78,6 +136,7 @@ func (m *manager) serve(calls *dbusservice.CallTracker, finish func() error) int
 		case <-m.conn.Context().Done():
 			fmt.Fprintln(os.Stderr, "slinit-logind: lost the system bus connection")
 		}
+		m.ending.begin()
 		vl.stop(stopTotal) // logins there do not need the bus
 		return 1
 	}
@@ -87,6 +146,7 @@ func (m *manager) serve(calls *dbusservice.CallTracker, finish func() error) int
 // read are answered first: nobody makes them again, and a login whose
 // answer is lost fails.
 func (m *manager) stop(vl *varlinkServer, calls *dbusservice.CallTracker) {
+	m.ending.begin()
 	end := time.Now().Add(stopTotal)
 	answerBy, by := time.Now().Add(stopAnswers), end.Add(-stopClose)
 	vl.stop(stopAnswers)
@@ -104,6 +164,7 @@ func (m *manager) stop(vl *varlinkServer, calls *dbusservice.CallTracker) {
 		// signals by who owns it when they pass. From here on a call is
 		// refused by the bus instead of lost, and one it had already
 		// passed on was read before its answer to this.
+		m.ending.release()
 		within(time.Until(by), func() { _, _ = m.conn.ReleaseName(busName) })
 	}
 	// What is left of the time goes to the calls still not answered. A

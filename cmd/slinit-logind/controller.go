@@ -142,9 +142,10 @@ func (m *manager) adoptControllers() {
 // wait long for a bus daemon that is slow to say who is who.
 const adoptWait = 3 * time.Second
 
-func waitAdopted(adopted <-chan struct{}, d time.Duration) {
+func waitAdopted(adopted, stopping <-chan struct{}, d time.Duration) {
 	select {
 	case <-adopted:
+	case <-stopping:
 	case <-time.After(d):
 		fmt.Fprintf(os.Stderr, "slinit-logind: the sessions' controllers are not known after %s; going on without waiting\n", d)
 	}
@@ -180,11 +181,23 @@ func (m *manager) adoptController(id, controller string, owner nameOwner, there 
 // a restart is then in control before it can call: its TakeDevice would be
 // refused otherwise.
 func (m *manager) requestName(adopted <-chan struct{}) (dbus.RequestNameReply, error) {
-	waitAdopted(adopted, adoptWait)
+	waitAdopted(adopted, m.ending.channel(), adoptWait)
+	if m.ending.begun() {
+		return 0, errStopping
+	}
 	// RequestNameFlagReplaceExisting makes us take over from elogind on a
 	// running system without requiring elogind to release the name first.
-	return m.conn.RequestName(busName,
+	reply, err := m.conn.RequestName(busName,
 		dbus.NameFlagAllowReplacement|dbus.NameFlagReplaceExisting)
+	if m.ending.released() {
+		// Won after the stop had let go of it, perhaps. If it has not
+		// yet, it will, and its last signals still need the name.
+		if err == nil {
+			_, _ = m.conn.ReleaseName(busName)
+		}
+		return 0, errStopping
+	}
+	return reply, err
 }
 
 // startWatches starts what follows the world for the life of the daemon:

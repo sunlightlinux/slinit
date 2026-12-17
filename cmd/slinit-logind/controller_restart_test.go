@@ -122,7 +122,7 @@ func TestStartAdoptsBeforeReady(t *testing.T) {
 
 // A bus daemon that does not answer does not keep logins waiting.
 func TestWaitAdoptedIsBounded(t *testing.T) {
-	waitAdopted(make(chan struct{}), time.Millisecond)
+	waitAdopted(make(chan struct{}), nil, time.Millisecond)
 }
 
 // Control goes back only to the process that had it. Anyone else, or

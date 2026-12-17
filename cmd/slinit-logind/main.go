@@ -133,6 +133,7 @@ type manager struct {
 
 	// emitter queues the signals for m.conn (busemit.go); made on
 	// first use.
+	ending   ending
 	emitOnce sync.Once
 	emitter  *busEmitter
 
@@ -1328,6 +1329,9 @@ func main() {
 func (m *manager) takeNames(adopted <-chan struct{}) error {
 	// Request the well-known bus name.
 	reply, err := m.requestName(adopted)
+	if errors.Is(err, errStopping) {
+		return nil
+	}
 	if err != nil {
 		return fmt.Errorf("request name: %w", err)
 	}
@@ -1344,6 +1348,9 @@ func (m *manager) takeNames(adopted <-chan struct{}) error {
 	// too: the handshake timer is this daemon's, so it is set again.
 	m.rearmScheduledFromPID1()
 
+	if m.ending.begun() {
+		return nil
+	}
 	// systemd1-compat stub — hosts org.freedesktop.systemd1 on the
 	// same connection so gnome-session-binary and gdm-x-session can
 	// complete their startup handshake. Fails soft: if the name is

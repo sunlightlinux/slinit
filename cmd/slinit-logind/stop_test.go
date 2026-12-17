@@ -689,3 +689,159 @@ func unixOutq(c *net.UnixConn) (n int, err error) {
 	}
 	return n, err
 }
+
+// nameOwner asks the bus whether anybody has the daemon's name.
+func nameOwned(t *testing.T, c *dbus.Conn) (has bool) {
+	t.Helper()
+	if err := c.BusObject().Call("org.freedesktop.DBus.NameHasOwner", 0, busName).Store(&has); err != nil {
+		t.Fatal(err)
+	}
+	return has
+}
+
+// stderrOf is what f writes to the standard error, a few lines at most.
+func stderrOf(t *testing.T, f func()) string {
+	t.Helper()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	orig := os.Stderr
+	os.Stderr = w
+	f()
+	os.Stderr = orig
+	w.Close()
+	b, err := io.ReadAll(r)
+	r.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// A start still going on when the daemon stops takes no name any more,
+// does not wait for the controllers, and says nothing about either.
+func TestStoppedStartTakesNoName(t *testing.T) {
+	addr := dbustest.PrivateBus(t)
+	dial := func() *dbus.Conn {
+		c, err := dbus.Connect(addr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { c.Close() })
+		return c
+	}
+	m, other := &manager{conn: dial()}, dial()
+	m.ending.begin()
+	for _, adopted := range []chan struct{}{closedChan(), make(chan struct{})} {
+		said := stderrOf(t, func() {
+			if err := m.takeNames(adopted); err != nil {
+				t.Errorf("takeNames: %v", err)
+			}
+		})
+		if nameOwned(t, other) {
+			t.Error("the name was taken after the stop had begun")
+		}
+		if said != "" {
+			t.Errorf("said %q", said)
+		}
+	}
+}
+
+func closedChan() chan struct{} {
+	c := make(chan struct{})
+	close(c)
+	return c
+}
+
+// A start that asked for the name just before the stop let go of it, and
+// is given it just after, gives it back.
+func TestNameWonTooLateIsGivenBack(t *testing.T) {
+	addr := dbustest.PrivateBus(t)
+	m := &manager{}
+	asked := false
+	conn, err := dbus.Connect(addr, dbus.WithOutgoingInterceptor(func(msg *dbus.Message) {
+		if member, _ := msg.Headers[dbus.FieldMember].Value().(string); member == "RequestName" && !asked {
+			// On its way out, not sent yet: the stop's release goes first.
+			asked = true
+			m.ending.begin()
+			m.ending.release()
+			if _, err := m.conn.ReleaseName(busName); err != nil {
+				t.Error(err)
+			}
+		}
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	other, err := dbus.Connect(addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	m.conn = conn
+	if err := m.takeNames(closedChan()); err != nil {
+		t.Errorf("takeNames: %v", err)
+	}
+	if !asked {
+		t.Error("the name was not asked for: the test shows nothing")
+	}
+	if nameOwned(t, other) {
+		t.Error("the daemon has the name again after its stop released it")
+	}
+}
+
+// The name of the systemd1 stand-in, asked for as the connection closes,
+// is no failure to report.
+func TestSystemd1NameOnAClosedBus(t *testing.T) {
+	conn, _ := dbustest.Pair(t)
+	conn.Close()
+	if said := stderrOf(t, func() { registerSystemd1(conn, false, true) }); said != "" {
+		t.Errorf("said %q", said)
+	}
+}
+
+// Both ways for the daemon to end tell the start so before anything else.
+func TestStopTellsTheStart(t *testing.T) {
+	for _, how := range []string{"SIGTERM", "lost bus"} {
+		server, _ := dbustest.Pair(t)
+		m := &manager{conn: server}
+		_, code := serveOn(t, m, func() error {
+			if how == "SIGTERM" {
+				if err := unix.Kill(os.Getpid(), unix.SIGTERM); err != nil {
+					t.Error(err)
+				}
+			} else {
+				server.Close()
+			}
+			return nil
+		})
+		exitOf(t, code)
+		if !m.ending.begun() {
+			t.Errorf("%s: the start was not told", how)
+		}
+	}
+}
+
+// The stop says that it lets go of the name before the bus can read so: a
+// start that wins it in between would keep it otherwise.
+func TestStopSaysItReleasesTheNameFirst(t *testing.T) {
+	m := &manager{}
+	asked, said := false, false
+	conn, err := dbus.Connect(dbustest.PrivateBus(t), dbus.WithOutgoingInterceptor(func(msg *dbus.Message) {
+		if member, _ := msg.Headers[dbus.FieldMember].Value().(string); member == "ReleaseName" {
+			asked, said = true, m.ending.released()
+		}
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.conn = conn
+	m.stop(nil, answeredCalls())
+	if !asked {
+		t.Error("the stop did not release the name")
+	} else if !said {
+		t.Error("the start was not told before the release")
+	}
+}
