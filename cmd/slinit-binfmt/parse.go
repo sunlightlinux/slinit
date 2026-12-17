@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -17,10 +18,12 @@ type spec struct {
 
 // parseFile drops blank lines and comment lines (leading '#' or ';'
 // per the systemd-binfmt(1) convention) and returns one spec per
-// remaining line. Malformed lines error hard so an operator gets a
-// specific fix-up target rather than silently missing a format.
+// remaining line. A malformed line is an error naming it, and the other
+// lines count, as for systemd-binfmt: one of them used to cost the
+// file's other formats.
 func parseFile(r io.Reader, source string) ([]spec, error) {
 	var out []spec
+	var errs []error
 	sc := bufio.NewScanner(r)
 	lineNo := 0
 	for sc.Scan() {
@@ -32,14 +35,15 @@ func parseFile(r io.Reader, source string) ([]spec, error) {
 		}
 		name, err := parseName(trimmed)
 		if err != nil {
-			return nil, fmt.Errorf("%s:%d: %w", source, lineNo, err)
+			errs = append(errs, fmt.Errorf("%s:%d: %w", source, lineNo, err))
+			continue
 		}
 		out = append(out, spec{name: name, line: trimmed})
 	}
 	if err := sc.Err(); err != nil {
-		return nil, err
+		errs = append(errs, fmt.Errorf("%s: %w", source, err))
 	}
-	return out, nil
+	return out, errors.Join(errs...)
 }
 
 // parseName pulls the 2nd delimiter-separated field out of a binfmt

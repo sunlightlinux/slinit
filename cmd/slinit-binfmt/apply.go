@@ -91,8 +91,7 @@ func applyFiles(paths []string) (*applyResult, error) {
 		specs, err := parseFile(f, p)
 		f.Close()
 		if err != nil {
-			res.errors = append(res.errors, err)
-			continue
+			res.errors = append(res.errors, err) // the good lines still count
 		}
 		for _, s := range specs {
 			if err := registerSpec(s); err != nil {

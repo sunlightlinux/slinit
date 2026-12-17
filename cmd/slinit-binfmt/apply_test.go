@@ -130,7 +130,7 @@ func TestApplyFilesReportsParseErrorsInResult(t *testing.T) {
 	_, _, _ = setupFakeProcfs(t)
 	dir := t.TempDir()
 	confPath := filepath.Join(dir, "bad.conf")
-	if err := os.WriteFile(confPath, []byte(":ok:M::A::/bin/ok:\nbad-alnum-delim\n"), 0644); err != nil {
+	if err := os.WriteFile(confPath, []byte("bad-alnum-delim\n:ok:M::A::/bin/ok:\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
 	res, err := applyFiles([]string{confPath})
@@ -140,10 +140,9 @@ func TestApplyFilesReportsParseErrorsInResult(t *testing.T) {
 	if len(res.errors) == 0 {
 		t.Errorf("expected at least one error, got none")
 	}
-	// The good line before the bad one was never processed because
-	// parseFile returns on the first malformed line.
-	if res.registered != 0 {
-		t.Errorf("registered=%d, want 0 (parse aborts before dispatch)", res.registered)
+	// The good line still counts, as for systemd-binfmt.
+	if res.registered != 1 {
+		t.Errorf("registered=%d, want 1", res.registered)
 	}
 }
 
