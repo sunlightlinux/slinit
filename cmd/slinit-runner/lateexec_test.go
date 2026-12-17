@@ -143,7 +143,8 @@ func TestLateLimitsInstallTheFilters(t *testing.T) {
 			}
 			_, serr := os.Stat(dir)
 			if denied := serr != nil; denied != c.denied || (err != nil) != c.denied ||
-				c.denied && !strings.Contains(errOut.String(), "not permitted") {
+				c.denied && !strings.Contains(errOut.String(), "not permitted") &&
+					!strings.Contains(errOut.String(), "Permission denied") { // uutils' mkdir, for EPERM too
 				t.Errorf("%s, late %v: mkdir denied %v, want %v: %v, %q", c.name, late != nil, denied, c.denied, err, errOut.String())
 			}
 		}
