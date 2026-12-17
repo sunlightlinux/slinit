@@ -7,6 +7,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 
 	"golang.org/x/sys/unix"
 )
@@ -106,6 +107,7 @@ func procSelf() (*heldProc, error) {
 	}
 	procHeld = h
 	overflowUID() // read now, while /proc/sys is the kernel's
+	overflowUIDMapped()
 	return h, nil
 }
 
@@ -538,6 +540,24 @@ var overflowUID = func() func() uint32 {
 		return uid
 	}
 }()
+
+// overflowUIDMapped reports whether this user namespace maps the overflow
+// uid too, to a user nobody: an owner shown as it may then be that user.
+// What cannot be told is taken for mapped.
+var overflowUIDMapped = sync.OnceValue(func() bool {
+	b, err := os.ReadFile("/proc/self/uid_map")
+	if err != nil {
+		return true
+	}
+	id := uint64(overflowUID())
+	for _, line := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+		var first, outside, count uint64
+		if _, err := fmt.Sscan(line, &first, &outside, &count); err != nil || id >= first && id-first < count {
+			return true
+		}
+	}
+	return false
+})
 
 // ownUserNS (--user-namespace): the user namespace this process is in
 // was made by slinit for this service (namespace-user), and is not the
