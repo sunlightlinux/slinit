@@ -746,7 +746,7 @@ verified with `git tag -v`.
   now work there. The new setting `env-file-format = systemd` selects
   this; units loaded directly and the output of the systemd, OpenRC and
   runit converters have it. The default, `plain`, is unchanged.
-  os-release and machine-info are read with the same rules.
+  os-release is read with the same rules.
   Compatibility: files converted before have to be converted again, or
   given the setting, and a file that relied on `!clear`, `!unset` or
   `!import` from a unit no longer has them.
@@ -760,7 +760,8 @@ verified with `git tag -v`.
   directory), `%T` and `%V` in a system unit, and in a unit slinit loads
   itself also the host's `%H`, `%l`, `%q`, `%m`, `%b`, `%a` and the
   os-release ones. The service was started with `--name %H` or
-  `--key %d/key` as written, and a sandbox path with one refused the unit.
+  `--key %d/key` as written, and a sandbox path with one (`ReadOnlyPaths=`,
+  `InaccessiblePaths=`, `BindPaths=`, ...) was left out with a warning.
   Compatibility: a single `%s` meant for `printf` or `%H` for `date`
   has to be written `%%s`, as systemd requires; it worked in slinit
   by accident.
