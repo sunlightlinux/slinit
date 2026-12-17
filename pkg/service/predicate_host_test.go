@@ -834,22 +834,20 @@ func TestReadOSReleaseFile(t *testing.T) {
 		"ID=sunlight\n" +
 		"NAME=\"Sunlight Linux\"\n" +
 		"PRETTY_NAME='Sun Light'\n" +
-		"VERSION_ID=\"4.0\n" +
+		"VERSION_ID=\"4.0\" # x\n" +
 		"EMPTY=\n" +
-		"Q=\"\n" +
 		"QQ=\"\"\n" +
 		"ID=second\n"
 	if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	for key, want := range map[string]string{
-		"ID":          "sunlight", // first match wins, ID_LIKE is not ID
+		"ID":          "second", // the last one counts, as for a shell; ID_LIKE is not ID
 		"ID_LIKE":     "void",
 		"NAME":        "Sunlight Linux",
 		"PRETTY_NAME": "Sun Light",
-		"VERSION_ID":  "\"4.0", // unmatched quote kept
+		"VERSION_ID":  "4.0# x", // no comment at the end of a line, and blanks between quoted parts are dropped
 		"EMPTY":       "",
-		"Q":           "\"",
 		"QQ":          "",
 	} {
 		got, err := readOSReleaseFile(p, key)

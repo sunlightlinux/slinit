@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/sunlightlinux/slinit/pkg/envfile"
 	"golang.org/x/sys/unix"
 )
 
@@ -324,28 +325,14 @@ func readOSReleaseField(key string) (string, error) {
 }
 
 func readOSReleaseFile(path, key string) (string, error) {
-	f, err := os.Open(path)
+	b, err := os.ReadFile(path)
 	if err != nil {
 		return "", err
 	}
-	defer f.Close()
-	sc := bufio.NewScanner(f)
-	prefix := key + "="
-	for sc.Scan() {
-		line := sc.Text()
-		if !strings.HasPrefix(line, prefix) {
-			continue
-		}
-		v := strings.TrimPrefix(line, prefix)
-		// Strip matching quotes, preserving embedded characters.
-		if len(v) >= 2 {
-			if (v[0] == '"' && v[len(v)-1] == '"') || (v[0] == '\'' && v[len(v)-1] == '\'') {
-				v = v[1 : len(v)-1]
-			}
-		}
+	if v, ok := envfile.Map(b)[key]; ok {
 		return v, nil
 	}
-	return "", fmt.Errorf("key %s not present", key)
+	return "", fmt.Errorf("no %s in %s", key, path)
 }
 
 // -------- user, group ---------------------------------------------------

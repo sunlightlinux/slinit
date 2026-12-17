@@ -5,9 +5,10 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"runtime"
 	"strings"
 
+	"github.com/sunlightlinux/slinit/pkg/envfile"
+	"github.com/sunlightlinux/slinit/pkg/hostname"
 	"golang.org/x/sys/unix"
 )
 
@@ -51,7 +52,7 @@ func specifier(c byte) (string, error) {
 	case '%':
 		return "%", nil
 	case 'a':
-		return architecture(), nil
+		return hostname.Architecture(), nil
 	case 'b', 'm':
 		path := bootIDPath
 		if c == 'm' {
@@ -116,32 +117,7 @@ func osRelease(key string) string {
 		if err != nil {
 			continue
 		}
-		for _, l := range strings.Split(string(b), "\n") {
-			k, v, ok := strings.Cut(strings.TrimSpace(l), "=")
-			if ok && k == key {
-				return strings.Trim(v, `"'`)
-			}
-		}
-		return ""
+		return envfile.Map(b)[key]
 	}
 	return ""
-}
-
-// architecture is systemd's name for the machine's architecture.
-func architecture() string {
-	switch runtime.GOARCH {
-	case "amd64":
-		return "x86-64"
-	case "386":
-		return "x86"
-	case "ppc64le":
-		return "ppc64-le"
-	case "mips64le":
-		return "mips64-le"
-	case "mipsle":
-		return "mips-le"
-	case "loong64":
-		return "loongarch64"
-	}
-	return runtime.GOARCH
 }

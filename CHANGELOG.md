@@ -764,6 +764,10 @@ verified with `git tag -v`.
   has to be written `%%s`, as systemd requires; it worked in slinit
   by accident.
 
+- `ConditionOSRelease=` and the specifiers of `slinit-sysusers` read
+  os-release as systemd does: quotes and backslashes in a value, and the
+  last of two assignments wins.
+
 ## [4.20.0] — 2026-12-13
 
 **`slinit-journalctl` shows the whole current boot.** One change on top
