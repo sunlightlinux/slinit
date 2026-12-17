@@ -264,6 +264,9 @@ func pendingWritebackKB() (uint64, bool) {
 // This function should only be called when running as PID 1.
 // It does not return under normal circumstances.
 func Execute(shutdownType service.ShutdownType, logger *logging.Logger) {
+	// The hook, the mount table and the final sync need descriptors, and
+	// a PID 1 that is being shut down may have run out of them.
+	process.ReleaseDescriptorReserve()
 	// KillAllProcesses below will kill(-1, SIGKILL) every non-init process,
 	// including any shell that fork/exec'd us. When the session leader dies
 	// the kernel delivers SIGHUP to the rest of the session — us included.
@@ -446,6 +449,7 @@ func holdAfterFailure(logger *logging.Logger) {
 // flow uses Execute instead, which stops services and unmounts before
 // the reboot syscall.
 func ExecuteForce(shutdownType service.ShutdownType, logger *logging.Logger) {
+	process.ReleaseDescriptorReserve()
 	// Insurance against a session-leader SIGHUP if the caller ever ends
 	// up in a killed pgroup — cheap, harmless on PID 1.
 	signal.Ignore(syscall.SIGHUP, syscall.SIGTERM, syscall.SIGINT, syscall.SIGPIPE)
