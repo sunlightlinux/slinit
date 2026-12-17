@@ -675,6 +675,13 @@ verified with `git tag -v`.
   service then: the first time is now logged as an error, then one line every
   10 minutes, and one when the check runs again.
 
+- **A calendar timer no longer restarts in a loop in the hour a clock
+  change repeats.** When the next time was looked for during the second
+  pass of that hour, the first pass was returned, a time already gone, so
+  the timer fired again at once, over and over, until the hour ended
+  (New York, St John's), or fired an hour late (Bucharest). It affected
+  `cron-calendar`, `start-on-calendar` and `slinitctl analyze calendar`.
+
 ## [4.20.0] — 2026-12-13
 
 **`slinit-journalctl` shows the whole current boot.** One change on top

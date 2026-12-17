@@ -194,18 +194,18 @@ func (c *CalendarSpec) nextAfter(after time.Time) time.Time {
 			y, mo, d = ny, time.January, 1
 			continue
 		}
-		if c.dateAllowed(y, mo, d, loc) {
+		if c.dateAllowed(y, mo, d) {
 			minSOD := -1
 			if y == startY && mo == startMo && d == startD {
 				minSOD = startSOD
 			}
-			if t, ok := c.firstInstant(y, mo, d, minSOD, loc); ok {
+			if t, ok := c.firstInstant(y, mo, d, minSOD, after, loc); ok {
 				return t
 			}
 		}
 		// Advance one day, letting the standard library roll the month
-		// and year over. Noon keeps the arithmetic clear of DST edges.
-		nd := time.Date(y, mo, d+1, 12, 0, 0, 0, loc)
+		// and year over. In UTC, which has every day: a zone may skip one.
+		nd := time.Date(y, mo, d+1, 12, 0, 0, 0, time.UTC)
 		y, mo, d = nd.Date()
 	}
 	return time.Time{}
@@ -214,7 +214,7 @@ func (c *CalendarSpec) nextAfter(after time.Time) time.Time {
 // dateAllowed reports whether a calendar date satisfies the month, day and
 // weekday constraints. The year is checked by the caller, which can skip
 // ahead on a mismatch.
-func (c *CalendarSpec) dateAllowed(y int, mo time.Month, d int, loc *time.Location) bool {
+func (c *CalendarSpec) dateAllowed(y int, mo time.Month, d int) bool {
 	if !monthAllowed(c.months, mo) {
 		return false
 	}
@@ -222,9 +222,8 @@ func (c *CalendarSpec) dateAllowed(y int, mo time.Month, d int, loc *time.Locati
 		return false
 	}
 	if len(c.weekdays) > 0 {
-		// Noon: any instant inside the day gives the same weekday, and
-		// midnight can be the moment a zone shifts.
-		if !weekdayContains(c.weekdays, time.Date(y, mo, d, 12, 0, 0, 0, loc).Weekday()) {
+		// A date's weekday is the same in every zone.
+		if !weekdayContains(c.weekdays, time.Date(y, mo, d, 12, 0, 0, 0, time.UTC).Weekday()) {
 			return false
 		}
 	}
@@ -251,15 +250,20 @@ func (c *CalendarSpec) dayAllowed(y int, mo time.Month, d int) bool {
 	return false
 }
 
-// firstInstant returns the earliest matching instant on the given date
-// whose second-of-day is at least minSOD (-1 for no floor).
+// firstInstant returns the earliest matching instant after `after` on the
+// given date whose second-of-day is at least minSOD (-1 for no floor).
 //
 // A candidate that the standard library normalises to different clock
 // components did not exist in this zone — the hour the clocks skipped
 // forward over. Such a candidate is passed over rather than fired at the
 // substituted time, so `02:30 Europe/Bucharest` simply does not run on
 // the spring-forward day instead of running at 03:30.
-func (c *CalendarSpec) firstInstant(y int, mo time.Month, d, minSOD int, loc *time.Location) (time.Time, bool) {
+//
+// One that exists twice, in the hour the clocks go back over, is the
+// first of the two, or the second when the first is not after `after`:
+// time.Date picks either, by the zone, and the first one picked from
+// inside the second pass is a time already gone.
+func (c *CalendarSpec) firstInstant(y int, mo time.Month, d, minSOD int, after time.Time, loc *time.Location) (time.Time, bool) {
 	for _, h := range pickInts(c.hours, allHours) {
 		if h*3600+3599 < minSOD {
 			continue
@@ -273,13 +277,40 @@ func (c *CalendarSpec) firstInstant(y int, mo time.Month, d, minSOD int, loc *ti
 					continue
 				}
 				t := time.Date(y, mo, d, h, mi, s, 0, loc)
-				if t.Day() == d && t.Hour() == h && t.Minute() == mi && t.Second() == s {
-					return t, true
+				if t.Day() != d || t.Hour() != h || t.Minute() != mi || t.Second() != s {
+					continue
+				}
+				first, second := bothInstants(t)
+				if first.After(after) {
+					return first, true
+				}
+				if second.After(after) {
+					return second, true
 				}
 			}
 		}
 	}
 	return time.Time{}, false
+}
+
+// bothInstants returns the two instants with t's clock reading where the
+// clocks went back over it, earliest first, and t twice elsewhere.
+func bothInstants(t time.Time) (first, second time.Time) {
+	_, off := t.Zone()
+	start, end := t.ZoneBounds()
+	if !start.IsZero() {
+		_, before := start.Add(-time.Second).Zone()
+		if o := t.Add(time.Duration(off-before) * time.Second); o.Before(start) {
+			return o, t
+		}
+	}
+	if !end.IsZero() {
+		_, next := end.Zone()
+		if o := t.Add(time.Duration(off-next) * time.Second); !o.Before(end) {
+			return t, o
+		}
+	}
+	return t, t
 }
 
 // --- parsing helpers ---
