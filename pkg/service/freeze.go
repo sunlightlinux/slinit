@@ -44,12 +44,13 @@ func (sr *ServiceRecord) Thaw() error {
 	return nil
 }
 
-// thawForStop thaws a service Freeze froze as its stop begins, as a
-// paused one is continued (resumeForStop). A frozen process takes no
+// thawForStop thaws a frozen service as its stop begins, whoever froze it
+// (the cgroup's own file says so), as a paused one is continued
+// (resumeForStop). A frozen process takes no
 // signal but SIGKILL: without it the stop lasted until the stop-timeout's
 // kill, with no chance to clean up, and for good with stop-timeout = 0.
 func (sr *ServiceRecord) thawForStop() {
-	if !sr.frozen.Load() {
+	if frozen, _ := sr.IsFrozen(); !frozen && !sr.frozen.Load() {
 		return
 	}
 	if err := sr.Thaw(); err != nil {

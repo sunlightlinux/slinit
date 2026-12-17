@@ -3,6 +3,7 @@ package service
 import (
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 )
 
@@ -17,10 +18,16 @@ func TestStopThawsAFrozenService(t *testing.T) {
 	file := filepath.Join(dir, "cgroup.freeze")
 	state := func() string { data, _ := os.ReadFile(file); return string(data) }
 
-	for _, freeze := range []bool{true, false} {
+	for _, freeze := range []string{"slinitctl", "somebody else", ""} {
 		set.StartService(svc)
 		want := ""
-		if freeze {
+		if freeze == "somebody else" {
+			if err := os.WriteFile(file, []byte("1\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			want = "0"
+		}
+		if freeze == "slinitctl" {
 			if err := svc.Record().Freeze(); err != nil {
 				t.Fatal(err)
 			}
@@ -34,8 +41,42 @@ func TestStopThawsAFrozenService(t *testing.T) {
 			t.Fatalf("state %v, want STOPPED", svc.State())
 		}
 		if state() != want {
-			t.Errorf("frozen %v: cgroup.freeze = %q after the stop, want %q", freeze, state(), want)
+			t.Errorf("frozen by %q: cgroup.freeze = %q after the stop, want %q", freeze, state(), want)
 		}
 		os.Remove(file)
 	}
+}
+
+// A freeze waits for the scheduling lock, which a start holds from its look
+// at the cgroup to the end of its fork.
+func TestFreezeHoldsTheSchedulingLock(t *testing.T) {
+	set, _ := newTestSet()
+	svc := NewInternalService(set, "web")
+	set.AddService(svc)
+	dir := t.TempDir()
+	svc.Record().SetCgroupPath(dir)
+	// A FIFO nobody reads yet: the freeze stops in its write.
+	file := filepath.Join(dir, "cgroup.freeze")
+	if err := syscall.Mkfifo(file, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- svc.Record().Freeze() }()
+	defer func() {
+		f, err := os.Open(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}()
+	waitUntil(t, "the freeze to hold the scheduling lock", func() bool {
+		if set.queueMu.TryLock() {
+			set.queueMu.Unlock()
+			return false
+		}
+		return true
+	})
 }
