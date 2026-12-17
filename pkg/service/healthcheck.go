@@ -32,11 +32,19 @@ type HealthChecker struct {
 
 	mu       sync.Mutex
 	failures int // consecutive failure count
+	// notRun counts the checks in a row that could not be run, and
+	// notRunLogged is when that was last logged. Only the loop uses them.
+	notRun       int
+	notRunLogged time.Time
 	// cancel ends the loop and kills a check under way; doneCh is
 	// closed once the loop has exited. Both are nil while none runs.
 	cancel context.CancelFunc
 	doneCh chan struct{}
 }
+
+// healthNotRunReport is how often a health check that still cannot be run is
+// logged again. A test changes it.
+var healthNotRunReport = 10 * time.Minute
 
 // runHealthCheck runs one check. A variable so a test can have it fail as
 // it does when slinit has no descriptor left.
@@ -180,8 +188,20 @@ func (hc *HealthChecker) checkOnce(ctx context.Context) bool {
 		// says nothing about the service. Counted as failures, a few
 		// such ticks stopped a healthy service, whose new start then
 		// failed for the same reason and left it down.
-		hc.logger.Info("Service '%s': health check could not be run: %v", hc.svc.Name(), err)
+		// It also means that nobody watches the service, and the cause
+		// may last (even be the service): say so, without a line per
+		// interval.
+		hc.notRun++
+		if hc.notRun == 1 || time.Since(hc.notRunLogged) >= healthNotRunReport {
+			hc.notRunLogged = time.Now()
+			hc.logger.Error("Service '%s': health check could not be run, the service is not being checked (%d in a row): %v",
+				hc.svc.Name(), hc.notRun, err)
+		}
 		return true
+	}
+	if hc.notRun > 0 {
+		hc.logger.Info("Service '%s': health check runs again after %d that could not be", hc.svc.Name(), hc.notRun)
+		hc.notRun = 0
 	}
 
 	if err == nil {

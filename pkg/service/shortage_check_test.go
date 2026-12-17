@@ -39,6 +39,40 @@ func TestHealthCheckWithoutDescriptors(t *testing.T) {
 	}
 }
 
+// That nobody watches the service is logged as an error, at once and then
+// rarely, and again for the next time.
+func TestHealthCheckNotRunIsLoggedOnce(t *testing.T) {
+	shortage := true
+	swapVar(t, &runHealthCheck, func(*exec.Cmd) error {
+		if shortage {
+			return os.NewSyscallError("fork/exec", syscall.ENFILE)
+		}
+		return nil
+	})
+	set, log := newTestSet()
+	hc := NewHealthChecker(NewInternalService(set, "hc"), []string{"/bin/true"}, time.Minute, 0, 2, nil, set.logger, nil)
+	check := func(what string, times, want int) {
+		t.Helper()
+		for range times {
+			if !hc.checkOnce(t.Context()) {
+				t.Fatalf("%s: the loop ended", what)
+			}
+		}
+		log.mu.Lock()
+		defer log.mu.Unlock()
+		if len(log.errors) != want {
+			t.Errorf("%s: %d errors logged, want %d: %q", what, len(log.errors), want, log.errors)
+		}
+	}
+	check("not run", 5, 1)
+	hc.notRunLogged = time.Now().Add(-healthNotRunReport)
+	check("still not run, much later", 5, 2)
+	shortage = false
+	check("run", 2, 2)
+	shortage = true
+	check("not run again", 5, 3)
+}
+
 // Nor does cron-on-error = stop end a job whose command could not be run.
 func TestCronCommandWithoutDescriptors(t *testing.T) {
 	fail := failTimes(1)

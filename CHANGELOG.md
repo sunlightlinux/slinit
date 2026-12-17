@@ -665,6 +665,12 @@ verified with `git tag -v`.
   a `logfile` beside it, it stayed open until the next start, and one more
   was left by each start that failed to set up its log.
 
+- **A health check that cannot be run is an error in the log.** While slinit
+  could not start the check (no descriptor, no memory, too many processes) it
+  said so only at the level *info*, and on every interval. Nobody watches the
+  service then: the first time is now logged as an error, then one line every
+  10 minutes, and one when the check runs again.
+
 ## [4.20.0] — 2026-12-13
 
 **`slinit-journalctl` shows the whole current boot.** One change on top
