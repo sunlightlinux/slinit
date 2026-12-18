@@ -178,6 +178,16 @@ verified with `git tag -v`.
   `nft` reload could put the rules back after the stop had removed them. A
   service that ends by itself still leaves the command to finish.
 
+- **What is mounted below a service's runtime directory is left alone when
+  the service stops.** The removal of the directory went into a file system
+  mounted inside it (a disk or a bind mount left in */run/foo*) and deleted
+  what it held; so did `slinitctl clean`, for the state, cache and log
+  directories too. Both stop at a mount point now, as systemd does, remove
+  the rest and report the one left. Without a limit on the directories held
+  open, a very deep tree could also take all of PID 1's descriptors; that
+  is bounded, and so is the depth (50000), in `slinit-tmpfiles` and
+  `slinit-checkpath` as well.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of
