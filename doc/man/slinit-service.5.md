@@ -1657,8 +1657,9 @@ expand at runner-side to a fixed seccomp deny filter (installed
 alongside any user **system-call-filter** — the kernel picks the most
 restrictive action across all loaded filters) and/or a small mount
 operation. **PR_SET_NO_NEW_PRIVS** is set whenever a knob installs a
-seccomp filter (every knob except **protect-control-groups** and
-**memory-deny-write-execute**). A blocked call fails with an error and
+seccomp filter (every knob except **protect-control-groups**; for
+**memory-deny-write-execute** only when slinit runs without
+*CAP_SYS_ADMIN*). A blocked call fails with an error and
 the process carries on, as under systemd: *EPERM* for a refusal,
 *EAFNOSUPPORT* from **restrict-address-families**, and *ENOSYS* where the
 caller is meant to fall back to an older call that can be checked
@@ -1790,7 +1791,10 @@ these hide or make read-only that do not exist are skipped.
 **memory-deny-write-execute**=*yes*|*no*
 :   **prctl**(2) *PR_SET_MDWE* with *PR_MDWE_REFUSE_EXEC_GAIN*.
     Kernel 6.3+ required; older kernels return *EINVAL* and slinit
-    fail-closes to match the operator's stated intent.
+    fail-closes to match the operator's stated intent. Since 4.22.0 a
+    seccomp filter also refuses **shmat**(2) with *SHM_EXEC* (*EPERM*),
+    which the kernel check does not cover; it applies on x86-64 only,
+    and does not limit the service to the native ABI.
 
 Runner-side ordering: **memory-deny-write-execute** and the shared
 *PR_SET_NO_NEW_PRIVS* prctl run before the hardening filters are

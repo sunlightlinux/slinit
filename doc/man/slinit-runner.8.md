@@ -247,7 +247,8 @@ seccomp filter plus a small set of mount operations applied before
 
 **\--memory-deny-write-execute**
 :   **prctl**(2) *PR_SET_MDWE* with *PR_MDWE_REFUSE_EXEC_GAIN*.
-    Kernel 6.3+; fail-close on older kernels.
+    Kernel 6.3+; fail-close on older kernels. On x86-64 also a seccomp
+    filter that refuses **shmat**(2) with *SHM_EXEC*.
 
 ### LSM domain transitions
 

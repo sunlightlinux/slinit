@@ -364,3 +364,37 @@ var fileSystemRules = []rule{
 func CompileRestrictFileSystems() ([]unix.SockFilter, error) {
 	return compileRules(fileSystemRules, nil)
 }
+
+// shmExec is SHM_EXEC, shmat(2)'s flag for an executable mapping.
+const shmExec = 0o100000
+
+// CompileDenyExecutableShm builds the half of memory-deny-write-execute
+// the kernel's PR_SET_MDWE leaves open: a SysV segment written through one
+// mapping and attached again with SHM_EXEC is never writable and
+// executable at once, so MDWE lets it pass. shmat(SHM_EXEC) is refused
+// with EPERM, as systemd does.
+//
+// Unlike the filters above it lets a foreign-ABI call through instead of
+// killing: memory-deny-write-execute never limited a service to the native
+// ABI. An x32 shmat is the same call and is refused too; i386 reaches it
+// through ipc(2) as well, and is left alone, as systemd leaves it.
+//
+// It returns no program on an architecture without a syscall table, where
+// PR_SET_MDWE is all there is.
+func CompileDenyExecutableShm() []unix.SockFilter {
+	nr, ok := SyscallNumber("shmat")
+	if !ok {
+		return nil
+	}
+	prog := []unix.SockFilter{
+		loadArch(),
+		{Code: bpfJMP | bpfJEQ | bpfK, K: archNumber(NativeArch()), Jt: 1, Jf: 0},
+		retInsn(ActionAllow),
+		loadNR(),
+	}
+	if NativeArch() == "x86-64" {
+		prog = append(prog, aluAnd(^uint32(x32SyscallBit)))
+	}
+	prog = appendRule(prog, nr, rule{syscall: "shmat", conds: []cond{bitsSet(2, shmExec)}, action: errEPERM})
+	return append(prog, retInsn(ActionAllow))
+}

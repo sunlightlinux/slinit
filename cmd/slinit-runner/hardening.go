@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"strconv"
@@ -63,7 +64,8 @@ func parseAFList(toks []string) ([]int, error) {
 //     restrict-file-systems). Each is its own tiny filter; the kernel
 //     stacks them and applies the most-restrictive result.
 //
-// memory-deny-write-execute is a straight prctl, not seccomp.
+// memory-deny-write-execute is a prctl and a filter for shmat(2), which
+// the prctl does not cover.
 type hardeningSpec struct {
 	protectKernelTunables bool
 	protectKernelModules  bool
@@ -227,8 +229,8 @@ func applyHardening(h hardeningSpec) error {
 		}
 	}
 
-	// memory-deny-write-execute is a straight prctl — no seccomp
-	// needed. Runs BEFORE the seccomp install so a filter that blocks
+	// memory-deny-write-execute is a prctl, and a filter installed last,
+	// below. Runs BEFORE the seccomp install so a filter that blocks
 	// prctl doesn't lock us out. PR_SET_MDWE first appeared in kernel
 	// 6.3; on older kernels the prctl returns EINVAL and we surface
 	// it as an error (fail-closed to match the operator's stated
@@ -328,7 +330,42 @@ func applyHardening(h hardeningSpec) error {
 			return err
 		}
 	}
+	if h.memoryDenyWriteExecute {
+		if err := installDenyExecutableShm(seccomp.CompileDenyExecutableShm()); err != nil {
+			return fmt.Errorf("memory-deny-write-execute: %w", err)
+		}
+	}
 	return nil
+}
+
+// seccompInstall and ensureNoNewPrivs are the kernel calls of
+// installDenyExecutableShm. Variables for the tests.
+var (
+	seccompInstall   = seccomp.Install
+	ensureNoNewPrivs = seccomp.EnsureNoNewPrivs
+)
+
+// installDenyExecutableShm adds the shmat(SHM_EXEC) filter to
+// PR_SET_MDWE. The directive was the prctl alone until 4.22, so what it
+// costs a service is kept small: no_new_privs is set only where the kernel
+// asks for it (EACCES: a runner without CAP_SYS_ADMIN), and a kernel built
+// without seccomp filters (ENOSYS, EINVAL) leaves the prctl in force on its
+// own, as systemd does.
+func installDenyExecutableShm(prog []unix.SockFilter) error {
+	if prog == nil {
+		return nil
+	}
+	err := seccompInstall(prog)
+	if errors.Is(err, unix.EACCES) {
+		if err := ensureNoNewPrivs(); err != nil {
+			return err
+		}
+		err = seccompInstall(prog)
+	}
+	if errors.Is(err, unix.ENOSYS) || errors.Is(err, unix.EINVAL) {
+		return nil
+	}
+	return err
 }
 
 // collectDenyList returns the syscall names blocked by each active
