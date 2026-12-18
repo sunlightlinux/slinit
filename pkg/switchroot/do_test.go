@@ -140,7 +140,7 @@ func doChild() {
 	realReap := reapFunc
 	reapFunc = func() { step("reap"); realReap() }
 	realRemove := removeAllFunc
-	removeAllFunc = func(l *logging.Logger, nr string) { step("cleanup"); realRemove(l, nr) }
+	removeAllFunc = func(l *logging.Logger, old int) { step("cleanup"); realRemove(l, old) }
 	realPivot := pivotChrootFunc
 	pivotChrootFunc = func(nr string) error { step("pivot"); return realPivot(nr) }
 
@@ -157,13 +157,13 @@ func doChild() {
 		return errors.New("recorded")
 	}
 
-	err := Do("/newroot", "", logging.New(logging.LevelError), func() { step("stop-services") })
+	err := Do("/newroot", "", logging.New(logging.LevelError), func() error { step("stop-services"); return nil })
 	if err == nil || !strings.Contains(err.Error(), "exec /sbin/init: recorded") {
 		fail("Do returned %v, want the recorded exec error", err)
 	}
 
 	want := []string{"hooks:switch-root", "stop-services", "kill:terminated", "sleep",
-		"kill:killed", "reap", "cleanup", "pivot", "exec"}
+		"kill:killed", "reap", "pivot", "cleanup", "exec"}
 	if strings.Join(steps, " ") != strings.Join(want, " ") {
 		fail("steps %v, want %v", steps, want)
 	}

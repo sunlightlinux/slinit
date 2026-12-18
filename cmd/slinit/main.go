@@ -1942,6 +1942,10 @@ func main() {
 	// afterwards: its connection goroutines read them without a lock.
 	shutdownGate := newShutdownGate(logger.Warn)
 	ctrlServer.ShutdownFunc = shutdownGate.Request
+	// The event loop that runs, or ran last, and whether a switch-root is
+	// being carried out: see switchRootBusy.
+	var currentLoop atomic.Pointer[eventloop.EventLoop]
+	var switchRootActive atomic.Bool
 	// The boot-failure menus run with no event loop and no services
 	// up: a request held while one is up is carried out here, as the
 	// menu's own reboot / poweroff choices are.
@@ -2012,34 +2016,66 @@ func main() {
 			if !shutdownGate.Ready() {
 				return errors.New("switch-root: not ready, no event loop is running (boot still starting, or boot failed)")
 			}
+			if err := switchRootBusy(switchRootActive.Load(), currentLoop.Load()); err != nil {
+				return err
+			}
 			// Before the ACK, so that the client is told of a wrong
 			// path. The switch checks again: it may come a little later.
 			_, err := switchroot.Precheck(newroot, newinit)
 			return err
 		}
 		ctrlServer.SwitchRootFunc = func(newroot, newinit string) error {
+			if !switchRootActive.CompareAndSwap(false, true) {
+				err := switchRootBusy(true, nil)
+				logger.Error("%v", err)
+				return err
+			}
+			defer switchRootActive.Store(false)
 			resolved, err := switchroot.Precheck(newroot, newinit)
 			if err != nil {
 				logger.Error("switch-root: precheck: %v", err)
 				return err
 			}
-			return switchroot.Do(newroot, resolved, logger, func() {
+			stopped := false
+			err = switchroot.Do(newroot, resolved, logger, func() error {
 				// Stop-services hook: reuse the existing shutdown
 				// path's service teardown so the ordering is
 				// identical to a normal shutdown, minus the
 				// reboot(2) call. ShutdownRemain stops every
 				// service and clears the state machine without
 				// triggering a reboot.
+				loop := currentLoop.Load()
 				shutdownGate.Request(service.ShutdownRemain, 0)
-				// Give the state machine a beat to walk the
-				// stop cascade. 3s is far past a typical stop
-				// (services stop in ms) but a hard upper bound
-				// so a wedged service doesn't stall the switch.
-				time.Sleep(3 * time.Second)
+				// A shutdown that was there first goes ahead; the
+				// remain was ignored.
+				if st := loop.GetShutdownType(); st != service.ShutdownRemain {
+					return fmt.Errorf("not started, another shutdown (%s) came first", st)
+				}
+				stopped = true
+				// Wait for the stop cascade. 3s is far past a
+				// typical stop (services stop in ms) but a hard
+				// upper bound so a wedged service doesn't stall the
+				// switch.
+				for end := time.Now().Add(3 * time.Second); serviceSet.CountActiveServices() > 0 && time.Now().Before(end); {
+					time.Sleep(20 * time.Millisecond)
+				}
 				// A remain keeps the watchdog fed now; the new
 				// init may not, and the exec drops the fd armed.
 				closeWatchdog(wd, logger)
+				return nil
 			})
+			// Still here: it failed. The client was answered long ago,
+			// so the log is the only place left to say why, and with
+			// every service stopped and every process killed the
+			// console is the only way back in.
+			logger.Error("%v", err)
+			if stopped {
+				switchRootActive.Store(false)
+				logger.Error("switch-root failed: shell on /dev/console (exit shell to reboot)")
+				runRescueShell("switch-root", logger)
+				shutdownGate.Request(service.ShutdownReboot, 0)
+			}
+			return err
 		}
 	}
 	if err := ctrlServer.Start(ctx); err != nil {
@@ -2459,6 +2495,7 @@ func main() {
 			})
 		}
 
+		currentLoop.Store(loop)
 		shutdownGate.HandOver(func(st service.ShutdownType, flags uint8) {
 			switch routeShutdown(st, flags, isPID1, containerMode) {
 			case routeImmediate:

@@ -1529,12 +1529,16 @@ signal-process-only** is signalled in its main process alone, and so is
     slinit-in-newroot (or any other init at *INIT*, defaulting
     to */sbin/init*). slinit stops every service, kills
     remaining processes, moves */dev*, */proc*, */sys*, */run*
-    into *NEWROOT*, deletes the initramfs contents (when */* is
-    ramfs / tmpfs), *mount --move NEWROOT /*, **chroot**(2)s
-    into it, and **execve**(2)s *INIT* with PID 1 preserved.
-    A *NEWROOT* that is not a mounted directory, or an *INIT* that is
+    into *NEWROOT*, *mount --move NEWROOT /*, **chroot**(2)s
+    into it, deletes the initramfs contents (when */* was
+    ramfs / tmpfs), and **execve**(2)s *INIT* with PID 1 preserved.
+    A *NEWROOT* that is not a mount point, or an *INIT* that is
     not an executable file in it, is refused with the reason before
-    anything is stopped.
+    anything is stopped; symbolic links to *INIT* are followed inside
+    *NEWROOT*. So is a request while another switch or a shutdown is
+    under way.
+    If the switch fails later, with everything stopped, slinit logs
+    why and starts a shell on */dev/console*; leaving it reboots.
     On success the CLI never sees the resulting state — the
     kernel now runs the new *INIT*. finit-parity (`initctl
     switch_root`).

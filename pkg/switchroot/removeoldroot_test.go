@@ -91,7 +91,11 @@ func removeOldRootChild() {
 		fail("chdir: %v", err)
 	}
 
-	defaultRemoveOldRoot(logging.New(logging.LevelError), "/mnt/root")
+	root, err := unix.Open("/", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		fail("open /: %v", err)
+	}
+	defaultRemoveOldRoot(logging.New(logging.LevelError), root)
 
 	if _, err := os.Stat("/mnt/root/etc/precious"); err != nil {
 		fail("new root's file was deleted: %v", err)

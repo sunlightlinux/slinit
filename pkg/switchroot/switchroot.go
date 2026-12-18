@@ -10,7 +10,8 @@
 //  3. Moves /dev, /proc, /sys, /run into the new root via MS_MOVE.
 //  4. chdir(newroot), mount --move newroot / , chroot("."), chdir(/).
 //  5. If the old root was ramfs/tmpfs (initramfs), deletes its
-//     contents to free RAM before the exec.
+//     contents to free RAM before the exec. Only now: a move that
+//     fails must leave an initramfs to repair it from.
 //  6. syscall.Exec(newinit, argv, environ) — PID 1 stays PID 1,
 //     the kernel keeps its init reference intact.
 //
@@ -29,7 +30,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"syscall"
 	"time"
 
@@ -79,10 +79,6 @@ var (
 	// sleepFunc controls the settle between SIGTERM and SIGKILL.
 	// Overridable so tests don't wait real time.
 	sleepFunc = time.Sleep
-	// statfsFunc reads a filesystem's type magic. Used to detect
-	// whether the old root is initramfs (RAMFS_MAGIC / TMPFS_MAGIC)
-	// so we can free that RAM by deleting the old contents.
-	statfsFunc = unix.Statfs
 	// removeAllFunc deletes the old-root contents when the old root
 	// is initramfs. Best-effort — errors here don't fail the switch;
 	// they just cost some RAM until the process re-execs.
@@ -116,58 +112,114 @@ func Precheck(newroot, newinit string) (string, error) {
 	if os.Getpid() != 1 {
 		return newinit, ErrNotPID1
 	}
+	return newinit, checkNewRoot(newroot, newinit)
+}
+
+// checkNewRoot is the part of Precheck that looks at the disk.
+func checkNewRoot(newroot, newinit string) error {
 	// Verify newroot is a directory.
 	newSt, err := os.Stat(newroot)
 	if err != nil {
-		return newinit, fmt.Errorf("newroot: stat %s: %w", newroot, err)
+		return fmt.Errorf("newroot: stat %s: %w", newroot, err)
 	}
 	if !newSt.IsDir() {
-		return newinit, fmt.Errorf("newroot: %s is not a directory", newroot)
+		return fmt.Errorf("newroot: %s is not a directory", newroot)
 	}
 	// Verify newroot is on a different filesystem than / — the whole
 	// point is switching filesystems, and forgetting to mount the
 	// real root beforehand is the #1 initramfs bug.
 	oldSt, err := os.Stat("/")
 	if err != nil {
-		return newinit, fmt.Errorf("newroot: stat /: %w", err)
+		return fmt.Errorf("newroot: stat /: %w", err)
 	}
 	newSys, newOk := newSt.Sys().(*syscall.Stat_t)
 	oldSys, oldOk := oldSt.Sys().(*syscall.Stat_t)
 	if !newOk || !oldOk {
-		return newinit, errors.New("newroot: unable to compare filesystem devices")
+		return errors.New("newroot: unable to compare filesystem devices")
 	}
 	if newSys.Dev == oldSys.Dev {
-		return newinit, fmt.Errorf("newroot: %s is not a mount point (same device as /)", newroot)
+		return fmt.Errorf("newroot: %s is not a mount point (same device as /)", newroot)
 	}
-	// Verify init exists under newroot, is a regular file, and is
-	// executable. Missing init here = the operator forgot to install
-	// the real userspace before triggering the switch — a common
-	// initramfs mistake.
+	// A directory inside a mounted filesystem has another device than /
+	// too, but mount --move takes only the root of a mount: it would
+	// fail after the services and every process are gone.
+	if root, err := mountRoot(newroot); err == nil && !root {
+		return fmt.Errorf("newroot: %s is not a mount point", newroot)
+	}
+	return checkInit(newroot, newinit)
+}
+
+// mountRoot reports whether path, or what it is a symlink to, is the
+// root of a mount; an error when the kernel cannot say (before 5.8).
+func mountRoot(path string) (bool, error) {
+	var stx unix.Statx_t
+	if err := unix.Statx(unix.AT_FDCWD, path, 0, unix.STATX_BASIC_STATS, &stx); err != nil {
+		return false, err
+	}
+	if stx.Attributes_mask&unix.STATX_ATTR_MOUNT_ROOT == 0 {
+		return false, errors.New("statx does not report mount roots")
+	}
+	return stx.Attributes&unix.STATX_ATTR_MOUNT_ROOT != 0, nil
+}
+
+// checkInit verifies that newinit exists under newroot, is a regular
+// file and is executable. Missing init here = the operator forgot to
+// install the real userspace before triggering the switch — a common
+// initramfs mistake.
+//
+// The path is resolved with newroot as /, as the exec will: an absolute
+// symlink (/sbin/init -> /usr/lib/systemd/systemd) was followed in the
+// initramfs, where its target is missing, or is another file.
+func checkInit(newroot, newinit string) error {
 	initPath := filepath.Join(newroot, newinit)
-	initSt, err := os.Stat(initPath)
+	var st unix.Stat_t
+	err := statInRoot(newroot, newinit, &st)
+	if errors.Is(err, unix.ENOSYS) || errors.Is(err, unix.EPERM) {
+		// No openat2 (before Linux 5.6, or a seccomp filter).
+		err = unix.Stat(initPath, &st)
+	}
 	if err != nil {
-		return newinit, fmt.Errorf("newinit: stat %s: %w", initPath, err)
+		return fmt.Errorf("newinit: stat %s: %w", initPath, err)
 	}
-	if !initSt.Mode().IsRegular() {
-		return newinit, fmt.Errorf("newinit: %s is not a regular file", initPath)
+	if st.Mode&unix.S_IFMT != unix.S_IFREG {
+		return fmt.Errorf("newinit: %s is not a regular file", initPath)
 	}
-	if initSt.Mode()&0111 == 0 {
-		return newinit, fmt.Errorf("newinit: %s is not executable", initPath)
+	if st.Mode&0111 == 0 {
+		return fmt.Errorf("newinit: %s is not executable", initPath)
 	}
-	return newinit, nil
+	return nil
+}
+
+// statInRoot is stat(2) of path in a process whose root is root.
+func statInRoot(root, path string, st *unix.Stat_t) error {
+	dir, err := unix.Open(root, unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return err
+	}
+	defer unix.Close(dir)
+	fd, err := unix.Openat2(dir, path, &unix.OpenHow{
+		Flags:   unix.O_PATH | unix.O_CLOEXEC,
+		Resolve: unix.RESOLVE_IN_ROOT,
+	})
+	if err != nil {
+		return err
+	}
+	defer unix.Close(fd)
+	return unix.Fstat(fd, st)
 }
 
 // Do performs the switch-root transition. Does NOT return on
-// success — the new init is exec'd in place. On failure past the
-// point-of-no-return (mount moves), returns an error whose only
-// sensible response is to drop to a rescue shell or panic; the
-// caller (control handler + PID-1 main) should decide policy.
+// success — the new init is exec'd in place. An error comes back with
+// every process gone, unless it is stopServices's own; cmd/slinit then
+// starts a rescue shell.
 //
 // Precondition: Precheck must have returned nil for the same
 // arguments. Do re-checks the fast invariants (PID 1, newroot
 // stat) but not every disk-touching step — the caller committed
 // after the precheck.
-func Do(newroot, newinit string, logger *logging.Logger, stopServices func()) error {
+//
+// An error from stopServices ends the switch with nothing touched yet.
+func Do(newroot, newinit string, logger *logging.Logger, stopServices func() error) error {
 	// Re-check PID 1 defensively.
 	if os.Getpid() != 1 {
 		return ErrNotPID1
@@ -192,7 +244,9 @@ func Do(newroot, newinit string, logger *logging.Logger, stopServices func()) er
 	//    orderly stop the reboot path uses.
 	if stopServices != nil {
 		logger.Info("switch-root: stopping services")
-		stopServices()
+		if err := stopServices(); err != nil {
+			return fmt.Errorf("switch-root: %w", err)
+		}
 	}
 
 	// 2. SIGTERM every process except PID 1 (kernel does not deliver
@@ -215,6 +269,18 @@ func Do(newroot, newinit string, logger *logging.Logger, stopServices func()) er
 		return fmt.Errorf("switch-root: stat /: %w", err)
 	}
 	oldRootDev := oldRootStat.Dev
+	// The way back to the old root's files once / is the new one.
+	oldRoot, err := unix.Open("/", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return fmt.Errorf("switch-root: open /: %w", err)
+	}
+	defer unix.Close(oldRoot)
+
+	// The kernel refuses MS_MOVE of a mount whose parent is shared, and
+	// anything run in the initramfs may have made / so.
+	if err := mountFunc("", "/", "", unix.MS_REC|unix.MS_PRIVATE, ""); err != nil {
+		logger.Warn("switch-root: making / private: %v", err)
+	}
 
 	// 3. Move virtual filesystems into newroot. Try all four even
 	//    if one fails — a bad /dev shouldn't also skip /proc, /sys,
@@ -231,27 +297,29 @@ func Do(newroot, newinit string, logger *logging.Logger, stopServices func()) er
 		}
 	}
 
-	// 4. If the old root is initramfs (ramfs/tmpfs), free that RAM by
-	//    deleting the old-root contents. Best-effort — errors here
-	//    cost some RAM but don't fail the switch. Skipped silently
-	//    when / is a real block-backed fs (safety net against a
-	//    caller mistakenly pointing switch-root at a bind-mount).
-	//    Must happen BEFORE the mount-move-to-/ below, otherwise /
-	//    would point at newroot and we'd start deleting the wrong
-	//    tree.
-	if removeAllFunc != nil {
-		removeAllFunc(logger, newroot)
-	}
-
-	// 5. Perform the actual pivot: chdir newroot, mount --move to /,
+	// 4. Perform the actual pivot: chdir newroot, mount --move to /,
 	//    chroot, chdir. Broken into a hookable helper so tests can
 	//    validate the sequence without changing the test binary's
 	//    root.
 	if err := pivotChrootFunc(newroot); err != nil {
+		// Back where they were, /dev/console for one: what is left to
+		// do is done from the old root.
+		for _, m := range []string{"/dev", "/proc", "/sys", "/run"} {
+			if root, rerr := mountRoot(filepath.Join(newroot, m)); rerr == nil && root {
+				_ = mountFunc(filepath.Join(newroot, m), m, "", unix.MS_MOVE, "")
+			}
+		}
 		return fmt.Errorf("switch-root: pivot failed: %w", err)
 	}
 
-	// 5. Reopen /dev/console → stdin/stdout/stderr in the new root.
+	// 5. If the old root is initramfs (ramfs/tmpfs), free that RAM by
+	//    deleting the old-root contents. Best-effort — errors here
+	//    cost some RAM but don't fail the switch. After the pivot, as
+	//    systemd does it: deleted before it, a pivot that failed left
+	//    PID 1 with neither root.
+	removeAllFunc(logger, oldRoot)
+
+	// 6. Reopen /dev/console → stdin/stdout/stderr in the new root.
 	//    The old console fd was pointing at the initramfs /dev/console
 	//    which is now moved-in-place at newroot/dev/console (post-
 	//    mount-move) and the chroot rebinds "/" so /dev/console
@@ -265,7 +333,7 @@ func Do(newroot, newinit string, logger *logging.Logger, stopServices func()) er
 		}
 	}
 
-	// 6. Exec the new init. env carries whatever the initramfs slinit
+	// 7. Exec the new init. env carries whatever the initramfs slinit
 	//    exported — the new init picks up its own env from /etc/…
 	//    files as it starts. argv[0] is the init path itself, mirroring
 	//    how the kernel would have invoked it on a normal boot.
@@ -344,66 +412,66 @@ func defaultReap() {
 	}
 }
 
-// defaultRemoveOldRoot is the initramfs cleanup pass. Only fires
-// when statfs("/") shows RAMFS_MAGIC or TMPFS_MAGIC — we mustn't
-// rm the contents of a real block-device root when a caller
-// mistakenly points switch-root at a directory bind-mounted from
-// the same root. Best-effort; errors log-and-continue.
-func defaultRemoveOldRoot(logger *logging.Logger, newroot string) {
+// defaultRemoveOldRoot is the initramfs cleanup pass, on the old root
+// that oldRoot is an open directory of. Only fires when that is a ramfs
+// or a tmpfs — we mustn't rm the contents of a real block-device root.
+// Best-effort; errors log-and-continue.
+func defaultRemoveOldRoot(logger *logging.Logger, oldRoot int) {
 	var sfs unix.Statfs_t
-	if err := statfsFunc("/", &sfs); err != nil {
+	if err := unix.Fstatfs(oldRoot, &sfs); err != nil {
 		return
 	}
-	const (
-		ramfsMagic = 0x858458F6
-		tmpfsMagic = 0x01021994
-	)
-	if sfs.Type != ramfsMagic && sfs.Type != tmpfsMagic {
+	if int64(sfs.Type) != unix.RAMFS_MAGIC && int64(sfs.Type) != unix.TMPFS_MAGIC {
 		return
 	}
 	// Remove the old root's own files the way util-linux and busybox
-	// switch_root do: recurse from /, lstat every entry, and only
-	// touch entries on the same device as / . Anything else is a
-	// mount (newroot itself, or a mount left under the old root) and
-	// is never descended into. A nested newroot such as /mnt/root
-	// keeps its ancestors' directories, which cannot be rmdir'd while
-	// they hold it anyway.
-	var rootSt unix.Stat_t
-	if err := unix.Lstat("/", &rootSt); err != nil {
-		logger.Warn("switch-root: cleanup: stat /: %v", err)
+	// switch_root do: recurse, lstat every entry, and only touch
+	// entries on the same device as the root. Anything else is a
+	// mount left under the old root and is never descended into.
+	var st unix.Stat_t
+	if err := unix.Fstat(oldRoot, &st); err != nil {
+		logger.Warn("switch-root: cleanup: stat old root: %v", err)
 		return
 	}
-	removeSameDev(logger, "/", rootSt.Dev, filepath.Clean(newroot))
+	removeSameDev(logger, oldRoot, "/", st.Dev)
 }
 
-// removeSameDev deletes the contents of dir that live on device dev,
-// recursing into same-device directories only.
-func removeSameDev(logger *logging.Logger, dir string, dev uint64, newroot string) {
-	entries, err := os.ReadDir(dir)
+// removeSameDev deletes the contents of the directory dir that live on
+// device dev, recursing into same-device directories only. It goes by
+// descriptor, as no path leads to the old root any more; name is for
+// the log.
+func removeSameDev(logger *logging.Logger, dir int, name string, dev uint64) {
+	// Of its own, for the reading: Readdirnames moves the offset, and
+	// the os.File closes what it is given.
+	fd, err := unix.Openat(dir, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 	if err != nil {
-		logger.Info("switch-root: cleanup: readdir %s: %v", dir, err)
+		logger.Info("switch-root: cleanup: open %s: %v", name, err)
 		return
 	}
+	f := os.NewFile(uintptr(fd), name)
+	entries, err := f.Readdirnames(-1)
+	f.Close()
+	if err != nil {
+		logger.Info("switch-root: cleanup: readdir %s: %v", name, err)
+	}
 	for _, e := range entries {
-		p := filepath.Join(dir, e.Name())
-		if p == newroot {
-			continue
-		}
+		p := filepath.Join(name, e)
 		var st unix.Stat_t
-		if err := unix.Lstat(p, &st); err != nil || st.Dev != dev {
+		if err := unix.Fstatat(dir, e, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil || st.Dev != dev {
 			continue
 		}
-		if st.Mode&unix.S_IFMT != unix.S_IFDIR {
-			if err := unix.Unlink(p); err != nil {
-				logger.Info("switch-root: cleanup: %s: %v", p, err)
+		flags := 0
+		if st.Mode&unix.S_IFMT == unix.S_IFDIR {
+			sub, err := unix.Openat(dir, e, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+			if err != nil {
+				logger.Info("switch-root: cleanup: open %s: %v", p, err)
+				continue
 			}
-			continue
+			removeSameDev(logger, sub, p, dev)
+			unix.Close(sub)
+			flags = unix.AT_REMOVEDIR
 		}
-		removeSameDev(logger, p, dev, newroot)
-		if strings.HasPrefix(newroot, p+"/") {
-			continue // an ancestor of newroot
-		}
-		if err := unix.Rmdir(p); err != nil {
+		if err := unix.Unlinkat(dir, e, flags); err != nil {
 			logger.Info("switch-root: cleanup: %s: %v", p, err)
 		}
 	}

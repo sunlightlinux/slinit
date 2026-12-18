@@ -1,0 +1,29 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+
+	"github.com/sunlightlinux/slinit/pkg/eventloop"
+	"github.com/sunlightlinux/slinit/pkg/service"
+)
+
+// switchRootBusy says why a switch-root cannot begin now, or nil: one is
+// already being carried out, or loop is taking the machine down. Two at
+// once would move the mounts and sweep the processes of each other, and
+// one beside a reboot races its unmounts. A remain is no obstacle: it is
+// what the switch asks for itself.
+func switchRootBusy(active bool, loop *eventloop.EventLoop) error {
+	if active {
+		return errors.New("switch-root: already in progress")
+	}
+	if loop == nil {
+		return nil
+	}
+	switch st := loop.GetShutdownType(); st {
+	case service.ShutdownNone, service.ShutdownRemain:
+		return nil
+	default:
+		return fmt.Errorf("switch-root: a shutdown (%s) is under way", st)
+	}
+}

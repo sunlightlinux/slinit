@@ -481,6 +481,25 @@ verified with `git tag -v`.
   could start a service that a `stops-last` one depends on softly; each
   then waited for the other to stop, and the shutdown for its timeout.
 
+- `slinitctl switch-root`:
+  - A directory inside a mounted file system was accepted as the new
+    root. The kernel moves only whole mounts, so the switch failed once
+    every process was gone. It is refused now, before anything stops.
+  - The initramfs was deleted before the new root was moved into place.
+    When the move failed, nothing was left to repair the boot with. It
+    is deleted after the move, and `/dev`, `/proc`, `/sys` and `/run`
+    are put back when the move fails.
+  - It failed when anything had made `/` a shared mount.
+  - An init that is an absolute symbolic link (`/sbin/init` to
+    `/usr/lib/systemd/systemd`) was looked up in the initramfs, and so
+    refused, or accepted when only the initramfs had the target.
+  - A switch that failed logged nothing and left PID 1 with no service
+    and no shell. The reason is logged and a shell starts on the
+    console; leaving it reboots.
+  - A second request, or one during a shutdown, is refused. It ran
+    beside the first.
+  - It no longer waits three seconds when the services stop sooner.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of
