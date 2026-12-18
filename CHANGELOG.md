@@ -461,6 +461,10 @@ verified with `git tag -v`.
   stopping them all takes under 1 ms of the service manager's own time
   rather than 10 to 20.
 
+- Loading a large set of services at once, as at boot, checks the whole
+  tree for dependency loops in one pass instead of one pass for each
+  service: 1000 services in 25 layers load in half the time.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

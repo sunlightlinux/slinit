@@ -50,8 +50,9 @@ import (
 // loading returned; the error returned is the load's.
 func (dl *DirLoader) settleLoad(svc service.Service, err error) error {
 	dl.dropDangling()
-	if err == nil {
-		for _, r := range dl.touchedInSet() {
+	if roots := dl.touchedInSet(); err == nil &&
+		(onCycle(roots, service.DependencyType.Waits) || onCycle(roots, service.DependencyType.Holds)) {
+		for _, r := range roots {
 			path := findStartCycle(r)
 			if path == nil {
 				path = findCycle(r, service.DependencyType.Holds)
@@ -181,6 +182,9 @@ func (dl *DirLoader) breakOrderingCycles(roots []service.Service) {
 			}
 		}
 	}()
+	if len(roots) > 1 && !onCycle(roots, service.DependencyType.Waits) {
+		return // the targets' depth is still to do, above
+	}
 	for _, r := range roots {
 		if dl.set.FindService(r.Name(), false) != r {
 			continue // replaced or unloaded since
@@ -291,6 +295,37 @@ func findCycle(r service.Service, follow func(service.DependencyType) bool) []*s
 		return path
 	}
 	return nil
+}
+
+// onCycle reports whether a loop, along the edges of the types follow
+// admits, can be reached from roots; when none can, none of them is on
+// one. One walk of the graph says so for all of them, where findCycle
+// walks everything below one service: asked of each service of a tree,
+// that made a load cost the square of its size.
+func onCycle(roots []service.Service, follow func(service.DependencyType) bool) bool {
+	// false: on the walk's path; true: done, with no loop below it.
+	done := map[service.Service]bool{}
+	var walk func(s service.Service) bool
+	walk = func(s service.Service) bool {
+		done[s] = false
+		for _, d := range s.Record().Dependencies() {
+			if !follow(d.DepType) {
+				continue
+			}
+			clear, seen := done[d.To]
+			if seen && !clear || !seen && walk(d.To) {
+				return true
+			}
+		}
+		done[s] = true
+		return false
+	}
+	for _, r := range roots {
+		if _, seen := done[r]; !seen && walk(r) {
+			return true
+		}
+	}
+	return false
 }
 
 // edgeDeclarer is the service whose description declared e: the holder,
