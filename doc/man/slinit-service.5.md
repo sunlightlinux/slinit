@@ -2246,6 +2246,15 @@ mlockall       = current+future
     Systemd-style `~` drop prefix is not supported; the list is
     interpreted positively (only the listed caps survive).
 
+    A capability outside the bounding set is not passed on to the
+    service either: it leaves the inheritable and ambient sets too,
+    with a warning when **capabilities** had named it (until 4.0.6 a
+    service without **run-as** kept it). What slinit itself has in its
+    inheritable set, as in some containers, is limited to the bounding
+    set too. The capabilities that **protect-kernel-modules**,
+    **protect-kernel-logs** and **protect-clock** take out of the
+    bounding set are treated the same way.
+
 **securebits**=*bits*
 :   Comma- or space-separated securebit names (*noroot*,
     *no-setuid-fixup*, *keep-caps*, *no-cap-ambient-raise*,

@@ -48,8 +48,7 @@ func narrowBoundingSet(keepRaw []string) error {
 		if keep[cap] {
 			continue
 		}
-		err := unix.Prctl(unix.PR_CAPBSET_DROP, cap, 0, 0, 0)
-		if err != nil && err != syscall.EINVAL {
+		if err := dropBoundingCap(cap); err != nil && err != syscall.EINVAL {
 			return fmt.Errorf("PR_CAPBSET_DROP cap=%d: %w", cap, err)
 		}
 	}
@@ -109,6 +108,28 @@ func capRaiseInheritable(capNum uintptr) error {
 // PR_SET_KEEPCAPS preserved it.
 func capRaiseEffective(capNum uintptr) error {
 	return capRaise(capNum, func(d *capUserData, bit uint32) { d.effective |= bit })
+}
+
+// dropBoundingCap takes capNum out of the bounding set, and out of the
+// inheritable and ambient sets, as systemd's capability_bounding_set_drop
+// does: the bounding set limits neither, and what a service run as root
+// has in them its exec turns into permitted capabilities again. They are
+// not empty with capabilities= and no run-as, or where slinit itself was
+// started with some (a container). The two sets are lowered also when the
+// bounding set may not be changed (EPERM).
+func dropBoundingCap(capNum uintptr) error {
+	err := unix.Prctl(unix.PR_CAPBSET_DROP, capNum, 0, 0, 0)
+	if err == unix.EINVAL {
+		return err // no such capability
+	}
+	if on, aerr := unix.PrctlRetInt(unix.PR_CAP_AMBIENT, unix.PR_CAP_AMBIENT_IS_SET, capNum, 0, 0); aerr == nil && on == 1 {
+		fmt.Fprintf(os.Stderr, "slinit-runner: warn: capability %d is outside the bounding set: not passed on to the service\n", capNum)
+	}
+	// The kernel lowers the ambient set with the inheritable one.
+	if lerr := capRaise(capNum, func(d *capUserData, bit uint32) { d.inheritable &^= bit }); lerr != nil {
+		return lerr
+	}
+	return err
 }
 
 func capRaise(capNum uintptr, set func(*capUserData, uint32)) error {

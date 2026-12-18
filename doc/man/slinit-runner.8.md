@@ -328,6 +328,9 @@ on UID change otherwise.
     **\--bounding-cap** is passed the runner switches to positive-list
     mode — only the listed caps survive.
 
+A capability dropped from **CapBnd**, by this option or by a
+**\--protect-\*** one, leaves the inheritable and ambient sets too.
+
 ### Prctl
 
 **\--no-new-privs**
