@@ -1684,9 +1684,16 @@ func (c *Connection) handleCatLog(payload []byte) error {
 		return c.writePacket(RplyBadReq, nil)
 	}
 
-	switch svc.GetLogType() {
+	// Read under the graph lock: a reload rewrites them there.
+	var logType service.LogType
+	var logBuf *service.LogBuffer
+	var path string
+	c.server.services.WithGraphLock(func() {
+		logType, logBuf, path = svc.GetLogType(), svc.GetLogBuffer(), svc.GetLogFile()
+	})
+
+	switch logType {
 	case service.LogToBuffer:
-		logBuf := svc.GetLogBuffer()
 		if logBuf == nil {
 			return c.writePacket(RplyNAK, nil)
 		}
@@ -1710,7 +1717,6 @@ func (c *Connection) handleCatLog(payload []byte) error {
 		if flags&CatLogFlagClear != 0 {
 			return c.writePacket(RplyNAK, nil)
 		}
-		path := svc.GetLogFile()
 		if path == "" {
 			return c.writePacket(RplyNAK, nil)
 		}
@@ -2320,7 +2326,7 @@ func (c *Connection) handleEnableService(payload []byte, v7 bool) error {
 	// retries it. A failure does not undo the runtime change; as in
 	// dinitctl, the service is enabled for now and the client is told
 	// the persistent enable failed.
-	persistErr := persistEnable(fromSvc, svc, c.otherName(svc))
+	persistErr := persistEnable(c.enableDir(fromSvc), svc, c.otherName(svc))
 	if persistErr != nil {
 		fmt.Fprintf(os.Stderr, "slinit: enable: persist waits-for.d link: %v\n", persistErr)
 	}
@@ -2409,7 +2415,7 @@ func (c *Connection) handleDisableService(payload []byte, v7 bool) error {
 	// than ENOENT are logged but not propagated — the in-memory dep is
 	// gone and the daemon's view is authoritative; the operator can
 	// inspect the log and clean up the on-disk artifact if needed.
-	if err := persistDisable(fromSvc, svc, c.otherName(svc)); err != nil {
+	if err := persistDisable(c.enableDir(fromSvc), svc, c.otherName(svc)); err != nil {
 		fmt.Fprintf(os.Stderr, "slinit: disable: remove waits-for.d link: %v\n", err)
 	}
 
@@ -2453,13 +2459,19 @@ func enableDirFor(fromSvc service.Service) string {
 	return filepath.Join(dir, "waits-for.d")
 }
 
-// persistEnable creates a symlink from <enableDir>/<to-name> to
-// ../<to-name>, so the enable survives a daemon restart. If fromSvc
-// has no recorded load directory (e.g. it was added programmatically
-// without loading from disk), the call is a no-op — there is no
-// on-disk service description to anchor the link.
-func persistEnable(fromSvc, toSvc service.Service, otherName string) error {
-	waitsDir := enableDirFor(fromSvc)
+// enableDir is enableDirFor under the graph lock, where a reload
+// rewrites what it reads.
+func (c *Connection) enableDir(fromSvc service.Service) (dir string) {
+	c.server.services.WithGraphLock(func() { dir = enableDirFor(fromSvc) })
+	return dir
+}
+
+// persistEnable creates a symlink from waitsDir/<to-name> to
+// ../<to-name>, so the enable survives a daemon restart. waitsDir is
+// the "from" service's enableDir; with none (it was added
+// programmatically without loading from disk), the call is a no-op —
+// there is no on-disk service description to anchor the link.
+func persistEnable(waitsDir string, toSvc service.Service, otherName string) error {
 	if waitsDir == "" {
 		return nil
 	}
@@ -2484,8 +2496,7 @@ func persistEnable(fromSvc, toSvc service.Service, otherName string) error {
 // persistDisable removes the symlink created by persistEnable. ENOENT is
 // not an error: the disable still succeeded in memory and an absent link
 // is the desired end state.
-func persistDisable(fromSvc, toSvc service.Service, otherName string) error {
-	waitsDir := enableDirFor(fromSvc)
+func persistDisable(waitsDir string, toSvc service.Service, otherName string) error {
 	if waitsDir == "" {
 		return nil
 	}
@@ -2665,7 +2676,9 @@ func (c *Connection) handleQueryServiceLoadDir(payload []byte) error {
 	if svc == nil {
 		return c.writePacket(RplyBadReq, nil)
 	}
-	dir := svc.Record().ServiceDir()
+	// Read under the graph lock: a reload rewrites it there.
+	var dir string
+	c.server.services.WithGraphLock(func() { dir = svc.Record().ServiceDir() })
 	if dir != "" {
 		if abs, err := filepath.Abs(dir); err == nil {
 			dir = abs
@@ -2880,8 +2893,10 @@ func (c *Connection) handleRunAction(payload []byte) error {
 		return c.writePacket(RplyBadReq, nil)
 	}
 
-	rec := svc.Record()
-	cmd, ok := rec.LookupExtraCommand(actionName)
+	// Read under the graph lock: a reload rewrites the commands there.
+	var cmd []string
+	var ok bool
+	c.server.services.WithGraphLock(func() { cmd, ok = svc.Record().LookupExtraCommand(actionName) })
 	if !ok {
 		return c.writePacket(RplyNAK, lastBytes([]byte("unknown action: "+actionName), MaxPayloadSize))
 	}
@@ -2942,7 +2957,9 @@ func (c *Connection) handleListActions(payload []byte) error {
 		return c.writePacket(RplyBadReq, nil)
 	}
 
-	actions := svc.Record().ListExtraActions()
+	// Read under the graph lock: a reload rewrites the commands there.
+	var actions []string
+	c.server.services.WithGraphLock(func() { actions = svc.Record().ListExtraActions() })
 	result := strings.Join(actions, "\n")
 	return c.writePacket(RplyActionList, []byte(result))
 }

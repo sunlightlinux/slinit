@@ -393,6 +393,10 @@ verified with `git tag -v`.
   services it started then were stopped by nothing, and the shutdown
   waited for them until its emergency timeout.
 
+- `catlog`, `action`, `list-actions`, `enable`, `disable` and the profile
+  commands read a service's settings while a reload of the service could
+  be rewriting them. They now wait for it.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of
