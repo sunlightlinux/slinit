@@ -50,8 +50,8 @@ type Checker struct {
 	UID func(sender dbus.Sender) (uint32, error)
 	// Check asks polkitd; it returns (authorized, challenge, err).
 	Check func(sender dbus.Sender, action string, details map[string]string, interactive bool) (bool, bool, error)
-	// Timeout bounds Check's call to polkitd; past it the call fails
-	// with an error that is not Absent: a refusal.
+	// Timeout bounds Check's call to polkitd and UID's to the bus daemon;
+	// past it the call fails with an error that is not Absent: a refusal.
 	Timeout time.Duration
 }
 
@@ -126,9 +126,20 @@ func (c *Checker) busUID(sender dbus.Sender) (uint32, error) {
 	if c.Conn == nil {
 		return 0, ErrNoBus
 	}
+	ctx, cancel := c.bounded()
+	defer cancel()
 	var uid uint32
-	err := c.Conn.BusObject().Call("org.freedesktop.DBus.GetConnectionUnixUser", 0, string(sender)).Store(&uid)
+	err := c.Conn.BusObject().CallWithContext(ctx, "org.freedesktop.DBus.GetConnectionUnixUser", 0, string(sender)).Store(&uid)
 	return uid, err
+}
+
+// bounded is the context of one question, ended by Timeout.
+func (c *Checker) bounded() (context.Context, context.CancelFunc) {
+	timeout := c.Timeout
+	if timeout <= 0 {
+		timeout = DefaultTimeout
+	}
+	return context.WithTimeout(context.Background(), timeout)
 }
 
 // polkitCheck calls CheckAuthorization for the subject "system-bus-name",
@@ -156,11 +167,7 @@ func (c *Checker) polkitCheck(sender dbus.Sender, action string, details map[str
 		Challenge  bool
 		Details    map[string]string
 	}
-	timeout := c.Timeout
-	if timeout <= 0 {
-		timeout = DefaultTimeout
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	ctx, cancel := c.bounded()
 	defer cancel()
 	err := c.Conn.Object(authorityName, authorityPath).
 		CallWithContext(ctx, checkMethod, 0, subject, action, details, flags, "").Store(&result)

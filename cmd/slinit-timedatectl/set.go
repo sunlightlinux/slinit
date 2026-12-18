@@ -249,19 +249,37 @@ var (
 	serviceStateFunc   = timedate.ServiceState
 )
 
+// ntpBusTimeout bounds ntpOverBus, the connection included. A variable for
+// the tests.
+var ntpBusTimeout = 5 * time.Second
+
 // ntpOverBus reads org.freedesktop.timedate1's NTP property, activating
 // slinit-timedated if need be. known is false when the bus or the
 // service cannot be reached. A variable so tests need no bus.
 var ntpOverBus = func() (running, known bool) {
-	conn, err := dbus.ConnectSystemBus()
-	if err != nil {
+	ctx, cancel := context.WithTimeout(context.Background(), ntpBusTimeout)
+	defer cancel()
+	// godbus has no bound of its own for a bus daemon that takes the
+	// connection and says nothing. One given up on ends with the command.
+	connected := make(chan *dbus.Conn, 1)
+	go func() {
+		conn, err := dbus.ConnectSystemBus()
+		if err != nil {
+			conn = nil
+		}
+		connected <- conn
+	}()
+	var conn *dbus.Conn
+	select {
+	case conn = <-connected:
+	case <-ctx.Done():
+	}
+	if conn == nil {
 		return false, false
 	}
 	defer conn.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
 	var v dbus.Variant
-	err = conn.Object("org.freedesktop.timedate1", "/org/freedesktop/timedate1").
+	err := conn.Object("org.freedesktop.timedate1", "/org/freedesktop/timedate1").
 		CallWithContext(ctx, "org.freedesktop.DBus.Properties.Get", 0,
 			"org.freedesktop.timedate1", "NTP").Store(&v)
 	if err != nil {

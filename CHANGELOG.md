@@ -153,6 +153,12 @@ verified with `git tag -v`.
   for a user whose session had been switched away from, so
   *sd_uid_get_seats()* told a program that this user was at it.
 
+- `slinit-hostnamed`, `slinit-localed`, `slinit-timedated` (25 s, as for
+  polkitd) and `slinit-systemd1-env` (10 s) give up as well on a bus daemon
+  that does not say who is calling, and refuse the call.
+  `slinit-timedatectl status` no longer hangs on one that takes the
+  connection and does not answer.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

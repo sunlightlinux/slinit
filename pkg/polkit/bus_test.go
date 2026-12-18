@@ -210,6 +210,38 @@ func TestCheckIsBounded(t *testing.T) {
 	}
 }
 
+// stuckBus is a bus daemon that never says who a caller is.
+type stuckBus struct{ release chan struct{} }
+
+func (b *stuckBus) GetConnectionUnixUser(string) (uint32, *dbus.Error) {
+	<-b.release
+	return 0, nil
+}
+
+// The question about the caller's uid comes first, for every method that
+// asks polkitd, and is given up on as well: the caller is then refused,
+// not taken for root.
+func TestCallerUIDIsBounded(t *testing.T) {
+	server, client := dbustest.Pair(t)
+	bus := &stuckBus{release: make(chan struct{})}
+	t.Cleanup(func() { close(bus.release) })
+	if err := server.Export(bus, "/org/freedesktop/DBus", "org.freedesktop.DBus"); err != nil {
+		t.Fatal(err)
+	}
+	c := New(client)
+	c.Timeout = 50 * time.Millisecond
+	done := make(chan *dbus.Error, 1)
+	go func() { done <- c.Authorize(":1.10", "org.test.allowed", nil, false) }()
+	select {
+	case err := <-done:
+		if err == nil || err.Name != "org.freedesktop.DBus.Error.AccessDenied" {
+			t.Errorf("a caller nobody identified: %v, want AccessDenied", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("Authorize still waiting on the bus daemon after 10 s")
+	}
+}
+
 // Absent is systemd's bus_error_is_unknown_service, and no bus at all:
 // only these let a caller's built-in rule decide.
 func TestAbsent(t *testing.T) {

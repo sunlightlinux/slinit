@@ -16,6 +16,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -154,6 +155,10 @@ func (m *manager) UnsetAndSetEnvironment(sender dbus.Sender, names, assignments 
 	return nil
 }
 
+// busTimeout bounds the question authorize asks the bus daemon; without an
+// answer the caller is refused. A variable for the tests.
+var busTimeout = 10 * time.Second
+
 // authorize admits the user the instance runs as: the session bus is
 // the user's, but a bus may be shared (a remote one, a misconfigured
 // policy), and another user must not set this manager's environment.
@@ -161,8 +166,10 @@ func (m *manager) authorize(sender dbus.Sender) *dbus.Error {
 	lookup := m.callerUID
 	if lookup == nil {
 		lookup = func(s dbus.Sender) (uint32, error) {
+			ctx, cancel := context.WithTimeout(context.Background(), busTimeout)
+			defer cancel()
 			var uid uint32
-			err := m.bus.BusObject().Call("org.freedesktop.DBus.GetConnectionUnixUser", 0, string(s)).Store(&uid)
+			err := m.bus.BusObject().CallWithContext(ctx, "org.freedesktop.DBus.GetConnectionUnixUser", 0, string(s)).Store(&uid)
 			return uid, err
 		}
 	}
