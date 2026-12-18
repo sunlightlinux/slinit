@@ -188,6 +188,11 @@ verified with `git tag -v`.
   is bounded, and so is the depth (50000), in `slinit-tmpfiles` and
   `slinit-checkpath` as well.
 
+- `slinit-detect-virt --cvm` and `condition-security = cvm` read the AMD SEV mode
+  from `/sys/devices/system/cpu/sev/sev_status` where the kernel has it (Linux
+  7.4). An SEV-SNP guest was reported as plain `sev` to anyone but root, and to
+  root without the `msr` module.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

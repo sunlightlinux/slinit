@@ -3,6 +3,8 @@ package service
 import (
 	"encoding/binary"
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -114,15 +116,47 @@ func TestDetectCVM(t *testing.T) {
 		{"other vendor", fakeCPU{0: vendor("HygonGenuine"), 1: hypervisorBit()}, noMSR, "none"},
 	}
 	for _, c := range cases {
-		got := detectCVM(cvmProbe{arch: "amd64", cpuid: c.cpu.cpuid, msr: c.msr})
+		got := detectCVM(cvmProbe{arch: "amd64", cpuid: c.cpu.cpuid, msr: c.msr, sevStatus: noSysfs})
 		if got != c.want {
 			t.Errorf("%s: %q, want %q", c.name, got, c.want)
 		}
 	}
 	// 386: systemd's detection is x86-64 only.
 	sev := merge(amd, fakeCPU{sdCpuidAMDEncryptedMem: {sdEaxSEV, 0, 0, 0}})
-	if got := detectCVM(cvmProbe{arch: "386", cpuid: sev.cpuid, msr: noMSR}); got != "none" {
+	if got := detectCVM(cvmProbe{arch: "386", cpuid: sev.cpuid, msr: noMSR, sevStatus: noSysfs}); got != "none" {
 		t.Errorf("386: %q", got)
+	}
+}
+
+func noSysfs() (uint64, error) { return 0, os.ErrNotExist }
+
+// The kernel's sev_status file answers before the register, which needs
+// root and the msr module; a file that makes no sense does not.
+func TestDetectCVMSEVStatusFile(t *testing.T) {
+	cpu := fakeCPU{0: vendor("AuthenticAMD"), 1: hypervisorBit(),
+		sdCpuidHighestExtended: {sdCpuidAMDEncryptedMem, 0, 0, 0}, sdCpuidAMDEncryptedMem: {sdEaxSEV, 0, 0, 0}}
+	path := filepath.Join(t.TempDir(), "sev_status")
+	for _, c := range []struct {
+		file string
+		msr  uint64
+		want string
+	}{
+		{"7\n", 0, "sev-snp"},
+		{"0x3\n", 0, "sev-es"},
+		{"11\n", 0, "sev"}, // hex: 0x11, not eleven (0b1011, SEV-ES)
+		{"0\n", sdMsrSEV, "none"},
+		{"", sdMsrSEVES | sdMsrSEV, "sev-es"},
+		{"what\n", sdMsrSEV, "sev"},
+	} {
+		if err := os.WriteFile(path, []byte(c.file), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		got := detectCVM(cvmProbe{arch: "amd64", cpuid: cpu.cpuid,
+			msr:       func(uint32) (uint64, error) { return c.msr, nil },
+			sevStatus: func() (uint64, error) { return readSEVStatus(path) }})
+		if got != c.want {
+			t.Errorf("sev_status %q, register %#x: %q, want %q", c.file, c.msr, got, c.want)
+		}
 	}
 }
 

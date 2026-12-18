@@ -54,9 +54,11 @@ know is printed as it is rather than as **container-other**.
     **sev-es**, **sev-snp** (AMD SEV), **tdx** (Intel TDX), **protvirt**
     (s390x Secure Execution), **cca** (Arm CCA), or **none**. As
     systemd's: on x86-64 CPUID tells, with Hyper-V's isolation leaves
-    for Azure's guests, and the SEV mode is read from the SEV_STATUS
-    register in */dev/cpu/0/msr* (root and the **msr** module). When the
-    CPU says SEV but that register cannot be read, the answer is **sev**,
+    for Azure's guests, and the SEV mode is read from
+    */sys/devices/system/cpu/sev/sev_status* (Linux 7.4; since 4.22.0) or
+    the SEV_STATUS register in */dev/cpu/0/msr* (root and the **msr**
+    module). When the CPU says SEV but neither can be read, the answer is
+    **sev**,
     never **none**: a confidential guest taken for an ordinary one would
     trust what the hypervisor hands it. The same detection answers
     **condition-security = cvm**.

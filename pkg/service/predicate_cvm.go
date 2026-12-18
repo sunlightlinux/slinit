@@ -4,6 +4,8 @@ import (
 	"encoding/binary"
 	"os"
 	"runtime"
+	"strconv"
+	"strings"
 	"sync"
 )
 
@@ -11,7 +13,7 @@ import (
 // (src/basic/confidential-virt.c): behind systemd-detect-virt --cvm and
 // ConditionSecurity=cvm. A wrong "none" is the dangerous answer: a guest
 // that is confidential and thinks it is not would trust what the
-// hypervisor hands it. So where the CPU says SEV but the SEV_STATUS MSR
+// hypervisor hands it. So where the CPU says SEV but SEV_STATUS
 // cannot be read, the answer is "sev", as systemd's.
 
 // cvmIDs are systemd's confidential_virtualization_table, in its order.
@@ -28,6 +30,8 @@ type cvmProbe struct {
 	cpuid func(eax, ecx uint32) (a, b, c, d uint32)
 	// msr reads a model-specific register of CPU 0.
 	msr func(index uint32) (uint64, error)
+	// sevStatus reads the same SEV_STATUS from sysfs.
+	sevStatus func() (uint64, error)
 	// exists and firstByte read the firmware's files (s390x, arm64).
 	exists    func(path string) bool
 	firstByte func(path string) (byte, bool)
@@ -48,9 +52,12 @@ func DetectConfidentialVirtualization() string {
 
 func hostCVMProbe() cvmProbe {
 	return cvmProbe{
-		arch:   runtime.GOARCH,
-		cpuid:  cvmCPUID,
-		msr:    readMSR,
+		arch:  runtime.GOARCH,
+		cpuid: cvmCPUID,
+		msr:   readMSR,
+		sevStatus: func() (uint64, error) {
+			return readSEVStatus(hostPath("/sys/devices/system/cpu/sev/sev_status"))
+		},
 		exists: hostExists,
 		firstByte: func(p string) (byte, bool) {
 			b, err := os.ReadFile(hostPath(p))
@@ -75,6 +82,15 @@ func readMSR(index uint32) (uint64, error) {
 		return 0, err
 	}
 	return binary.LittleEndian.Uint64(b[:]), nil
+}
+
+// readSEVStatus reads the kernel's sev_status file, a number in hex.
+func readSEVStatus(path string) (uint64, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return 0, err
+	}
+	return strconv.ParseUint(strings.TrimPrefix(strings.TrimSpace(string(b)), "0x"), 16, 64)
 }
 
 const (
@@ -156,7 +172,12 @@ func detectSEV(p cvmProbe) string {
 		}
 		return "none"
 	}
-	v, err := p.msr(msrAMD64SEV)
+	// The kernel's own file first (Linux 7.4): it needs neither root nor
+	// the msr module. Not every SEV guest has it.
+	v, err := p.sevStatus()
+	if err != nil {
+		v, err = p.msr(msrAMD64SEV)
+	}
 	if err != nil {
 		// SEV advertised, the mode unreadable (no msr module): plain
 		// SEV, never "none".
