@@ -221,6 +221,10 @@ verified with `git tag -v`.
   removed the entry of the second, still running, from `slinit-machinectl`
   and `slinit-journalctl -M`.
 
+- `slinit-nspawn` starts the container's init with a new, empty session
+  keyring, as systemd-nspawn does, instead of the one it was itself started
+  with.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

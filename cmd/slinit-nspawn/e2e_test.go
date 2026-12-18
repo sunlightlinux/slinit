@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -478,5 +479,70 @@ echo "== nested"
 	}
 	if !strings.Contains(nested, "NESTED-RAN") {
 		t.Error("slinit-nspawn inside the container did not launch its own container")
+	}
+}
+
+// selfEnv makes the test binary itself one end of a container test, for
+// what a shell cannot set up or see: "launcher:X" prepares X and execs
+// its arguments, "init:X" reports on X as the container's init.
+const selfEnv = "_NSPAWN_TEST_SELF"
+
+func TestMain(m *testing.M) {
+	mode := os.Getenv(selfEnv)
+	if mode == "" {
+		os.Exit(m.Run())
+	}
+	runtime.LockOSThread()
+	check := func(err error) {
+		if err != nil {
+			fmt.Println("helper:", err)
+			os.Exit(1)
+		}
+	}
+	const keyName = "slinit-nspawn-test"
+	switch mode {
+	case "launcher:keyring":
+		_, err := unix.KeyctlInt(unix.KEYCTL_JOIN_SESSION_KEYRING, 0, 0, 0, 0)
+		check(err)
+		_, err = unix.AddKey("user", keyName, []byte("secret"), unix.KEY_SPEC_SESSION_KEYRING)
+		check(err)
+		fmt.Println("KEY-ADDED")
+	case "init:keyring":
+		_, err := unix.KeyctlSearch(unix.KEY_SPEC_SESSION_KEYRING, "user", keyName, 0)
+		fmt.Println("IN-CONTAINER key:", err)
+		os.Exit(0)
+	default:
+		check(fmt.Errorf("unknown mode %q", mode))
+	}
+	os.Unsetenv(selfEnv)
+	check(unix.Exec(os.Args[1], os.Args[1:], os.Environ()))
+}
+
+// selfInUserns is runInUserns with a launcher started through this test
+// binary in mode launcher:what, and this binary in mode init:what as the
+// container's init.
+func selfInUserns(t *testing.T, what string) string {
+	t.Helper()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, code := runInUserns(t, t.TempDir(), `mkdir -p "$DIR/machines"
+cp '`+self+`' "$ROOTFS/self"
+`+selfEnv+`=launcher:`+what+` exec '`+self+`' "$NSPAWN" --name self --boot "$ROOTFS" --machine-dir "$DIR/machines" --setenv `+selfEnv+`=init:`+what+` --init /self </dev/null
+`)
+	t.Logf("exit=%d output:\n%s", code, out)
+	return out
+}
+
+// TestContainerSessionKeyring: the container's init kept the launcher's
+// session keyring, and could read the keys in it.
+func TestContainerSessionKeyring(t *testing.T) {
+	out := selfInUserns(t, "keyring")
+	if !strings.Contains(out, "KEY-ADDED") {
+		t.Skip("cannot add a key to a session keyring here")
+	}
+	if !strings.Contains(out, "IN-CONTAINER key: "+unix.ENOKEY.Error()) {
+		t.Error("the launcher's session keyring reached the container")
 	}
 }

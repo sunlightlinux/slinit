@@ -442,6 +442,10 @@ func childMain() error {
 		return fmt.Errorf("mark inherited fds close-on-exec: %w", err)
 	}
 
+	if err := newSessionKeyring(); err != nil {
+		return err
+	}
+
 	// UTS: hostname (no-op if empty).
 	if hostname != "" {
 		if err := unix.Sethostname([]byte(hostname)); err != nil {
@@ -898,6 +902,22 @@ func installSeccomp() error {
 		return err
 	}
 	return seccomp.Install(prog)
+}
+
+// newSessionKeyring gives the calling thread, the one that execs the
+// init, an empty session keyring, as systemd-nspawn's setup_keyring does:
+// the one the launcher was started with, and root's keys in it, must not
+// reach the container. A kernel without keyrings, or a policy that
+// refuses them, is no reason to fail.
+//
+// Not unix.KeyctlJoinSessionKeyring, which cannot ask for an unnamed
+// keyring.
+func newSessionKeyring() error {
+	_, err := unix.KeyctlInt(unix.KEYCTL_JOIN_SESSION_KEYRING, 0, 0, 0, 0)
+	if err != nil && err != unix.ENOSYS && err != unix.EPERM && err != unix.EACCES {
+		return fmt.Errorf("new session keyring: %w", err)
+	}
+	return nil
 }
 
 // cloexecFrom sets FD_CLOEXEC on every fd >= first: close_range(2)
