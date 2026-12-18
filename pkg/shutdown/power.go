@@ -2,8 +2,10 @@ package shutdown
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"os/exec"
+	"syscall"
 
 	"github.com/sunlightlinux/slinit/pkg/logging"
 	"github.com/sunlightlinux/slinit/pkg/process"
@@ -59,9 +61,12 @@ var powerHookPaths = []string{
 // behaviour and it is the safe direction to be wrong in: acting as
 // though the power is failing when it is fine costs an unnecessary hook
 // run, where the reverse costs the machine.
+//
+// A file that is not a regular one (a FIFO) is passed over, like one
+// that cannot be opened.
 func ReadPowerStatus() PowerState {
 	for _, path := range powerStatusPaths {
-		f, err := os.Open(path)
+		f, err := openRegular(path)
 		if err != nil {
 			continue
 		}
@@ -84,6 +89,25 @@ func ReadPowerStatus() PowerState {
 		}
 	}
 	return PowerFailing
+}
+
+// openRegular opens path for reading, if it is a regular file. PID 1's
+// event loop reads these files itself: the open of a FIFO, or a read from
+// one, would stop it for good.
+func openRegular(path string) (*os.File, error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOCTTY, 0)
+	if err != nil {
+		return nil, err
+	}
+	fi, err := f.Stat()
+	if err == nil && !fi.Mode().IsRegular() {
+		err = fmt.Errorf("%s: not a regular file", path)
+	}
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	return f, nil
 }
 
 // RunPowerHook runs the operator's power hook with the state as its only

@@ -301,6 +301,10 @@ verified with `git tag -v`.
   too, not only the 4096 in memory, and `-F _SLINIT_UNIT` lists the units
   (it printed nothing). `--help` no longer says that `-M` has no effect.
 
+- The power status file a UPS daemon leaves (`/run/powerstatus`) and
+  `shutdown.allow` are read only when they are regular files. A FIFO in the
+  place of one stopped PID 1's event loop until something wrote to it.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

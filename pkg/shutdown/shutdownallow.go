@@ -27,7 +27,7 @@ var listSessionsFunc = utmp.ListUserSessions
 // are skipped. A non-existent file returns (nil, nil) — callers treat
 // that as "access control disabled" rather than an error.
 func LoadShutdownAllow(path string) ([]string, error) {
-	f, err := os.Open(path)
+	f, err := openRegular(path)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil, nil
