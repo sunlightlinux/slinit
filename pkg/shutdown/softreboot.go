@@ -130,7 +130,7 @@ func SoftReboot(logger *logging.Logger, cal *logging.CatchAllLogger) error {
 	// hand it to the new slinit binary via --restore-from-snapshot. This
 	// is what makes manual activations / pins / triggers / global env
 	// survive the in-place exec.
-	argv := softRebootArgv(os.Args, snapshot.SoftRebootPath)
+	argv := softRebootArgv(dropFdFlags(os.Args), snapshot.SoftRebootPath)
 
 	logger.Notice("Re-executing %s", execPath)
 
@@ -206,12 +206,34 @@ func injectFlag(args []string, prefix, value string) []string {
 	if len(args) == 0 {
 		return []string{prefix + value}
 	}
-	// Every spelling slinit accepts: one dash or two, the value after
-	// '=' or as the next word. A copy left in any of them comes after
-	// ours and wins.
-	name := strings.TrimSuffix(strings.TrimLeft(prefix, "-"), "=")
-	out := make([]string, 0, len(args)+1)
+	// A copy left behind comes after ours and wins.
+	rest := dropFlag(args, strings.TrimSuffix(strings.TrimLeft(prefix, "-"), "="))[1:]
+	out := make([]string, 0, len(rest)+2)
 	out = append(out, args[0], prefix+value)
+	return append(out, rest...)
+}
+
+// dropFdFlags takes out the options that name a descriptor slinit was
+// started with, --ready-fd and --wait-fd. Both are closed by the time of
+// a soft reboot, and the number is by then one the new image has given
+// to something of its own, the Go runtime's epoll descriptor for one:
+// the socket path was written to that, and it was closed.
+func dropFdFlags(args []string) []string {
+	for _, name := range []string{"F", "ready-fd", "W", "wait-fd"} {
+		args = dropFlag(args, name)
+	}
+	return args
+}
+
+// dropFlag returns args without the option name and its value, in every
+// spelling slinit accepts: one dash or two, the value after '=' or as
+// the next word. args[0] stays.
+func dropFlag(args []string, name string) []string {
+	if len(args) == 0 {
+		return args
+	}
+	out := make([]string, 0, len(args))
+	out = append(out, args[0])
 	rest := args[1:]
 	for i := 0; i < len(rest); i++ {
 		a := rest[i]

@@ -510,6 +510,11 @@ verified with `git tag -v`.
   could not go on from a copy in memory, and the root file system was
   left writable.
 
+- A slinit started as PID 1 with `--ready-fd` or `--wait-fd` does not pass
+  them on at a soft reboot. The descriptor was closed by then, and the new
+  image wrote to, and closed, whatever had its number, which could be a
+  descriptor of the Go runtime, and the end of PID 1.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of
