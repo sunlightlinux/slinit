@@ -74,12 +74,13 @@ func TestRunShutdownReapsItsChild(t *testing.T) {
 	var z, p int
 	for deadline := time.Now().Add(5 * time.Second); ; {
 		z, p = zombieChildren(t)-zombies, countPidfds(t)-pidfds
-		if (z == 0 && p == 0) || time.Now().After(deadline) {
+		if (z <= 0 && p <= 0) || time.Now().After(deadline) {
 			break
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	if z != 0 || p != 0 {
+	// Below 0 is another test's child, counted before and reaped since.
+	if z > 0 || p > 0 {
 		t.Errorf("after %d failed shutdown requests: %d zombie children, %d pidfds open; want 0 and 0", rounds, z, p)
 	}
 }
