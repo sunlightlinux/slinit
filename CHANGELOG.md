@@ -413,6 +413,13 @@ verified with `git tag -v`.
   after it had accepted the request, so the command said it was
   switching, exited with 0, and the reason was only in the log.
 
+- `slinitctl setenv` and `setenv-global` with an empty value (`FOO=`),
+  `import-environment` of an empty variable, and
+  `dbus-update-activation-environment` set the variable to the empty
+  string. They removed it, and said it was set. Both `slinitctl` and the
+  daemon have to be of this version; with an older one on either side the
+  variable is removed, as before.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

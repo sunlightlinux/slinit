@@ -1009,7 +1009,10 @@ func DecodeSvcLog(data []byte) (flags uint8, logData []byte, err error) {
 
 // EncodeSetEnv encodes a set-env request.
 // Wire format: handle(4) + nameLen(2) + name + valueLen(2) + value.
-// valueLen==0 means unset the variable.
+// valueLen==0 means unset the variable, unless a byte setEnvEmpty
+// follows: then it is set to the empty string (since 4.22.0). A daemon
+// that predates the byte ignores it and unsets the variable, which is
+// what it did for an empty value before.
 func EncodeSetEnv(handle uint32, key, value string, unset bool) []byte {
 	valBytes := []byte(value)
 	if unset {
@@ -1022,8 +1025,14 @@ func EncodeSetEnv(handle uint32, key, value string, unset bool) []byte {
 	off := 6 + len(key)
 	binary.LittleEndian.PutUint16(buf[off:], uint16(len(valBytes)))
 	copy(buf[off+2:], valBytes)
+	if !unset && value == "" {
+		buf = append(buf, setEnvEmpty)
+	}
 	return buf
 }
+
+// setEnvEmpty after a zero value length: the value is empty, not absent.
+const setEnvEmpty = 1
 
 // DecodeSetEnv decodes a set-env request.
 // Returns handle, key, value, isUnset.
@@ -1040,7 +1049,8 @@ func DecodeSetEnv(data []byte) (handle uint32, key, value string, isUnset bool, 
 	off := 6 + nameLen
 	valueLen := int(binary.LittleEndian.Uint16(data[off:]))
 	if valueLen == 0 {
-		return handle, key, "", true, nil
+		empty := len(data) > off+2 && data[off+2] == setEnvEmpty
+		return handle, key, "", !empty, nil
 	}
 	if len(data) < off+2+valueLen {
 		return 0, "", "", false, fmt.Errorf("data too short for set-env value")
