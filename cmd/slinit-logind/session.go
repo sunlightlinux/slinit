@@ -1204,17 +1204,20 @@ func rewriteCompatAggregates() {
 	}
 
 	for uid, recs := range byUID {
-		var ids, activeIDs, seats []string
+		var ids, activeIDs, seats, activeSeats []string
 		for _, r := range recs {
 			ids = append(ids, r.ID)
 			if sessionIsActive(r) {
 				activeIDs = append(activeIDs, r.ID)
+				if r.SeatID != "" {
+					activeSeats = append(activeSeats, r.SeatID)
+				}
 			}
 			if r.SeatID != "" {
 				seats = append(seats, r.SeatID)
 			}
 		}
-		seats = uniqueStrings(seats)
+		seats, activeSeats = uniqueStrings(seats), uniqueStrings(activeSeats)
 
 		var u strings.Builder
 		fmt.Fprintf(&u, "# This is private data. Do not parse.\n")
@@ -1239,7 +1242,7 @@ func rewriteCompatAggregates() {
 		fmt.Fprintf(&u, "ACTIVE_SESSIONS=%s\n", strings.Join(activeIDs, " "))
 		fmt.Fprintf(&u, "ONLINE_SESSIONS=%s\n", strings.Join(ids, " "))
 		fmt.Fprintf(&u, "SEATS=%s\n", strings.Join(seats, " "))
-		fmt.Fprintf(&u, "ACTIVE_SEATS=%s\n", strings.Join(seats, " "))
+		fmt.Fprintf(&u, "ACTIVE_SEATS=%s\n", strings.Join(activeSeats, " "))
 		fmt.Fprintf(&u, "ONLINE_SEATS=%s\n", strings.Join(seats, " "))
 		_ = writeCompatFile(compatUserFile(uid), []byte(u.String()))
 	}

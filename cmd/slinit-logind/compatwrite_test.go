@@ -259,3 +259,40 @@ func TestCompatRecordsTimesAndLeader(t *testing.T) {
 		t.Errorf("the user's REALTIME= is not their earliest session's:\n%s", user)
 	}
 }
+
+// ACTIVE_SEATS= names the seats the user is at now, SEATS= those they have
+// a session on: somebody switched away from is at none, and an ssh login,
+// always active, is on none.
+func TestCompatUserActiveSeats(t *testing.T) {
+	origState, origCompat, prevVT := stateRoot, compatRoot, currentVT.Load()
+	stateRoot, compatRoot = t.TempDir(), t.TempDir()
+	t.Cleanup(func() { stateRoot, compatRoot = origState, origCompat; currentVT.Store(prevVT) })
+	if err := os.MkdirAll(filepath.Join(stateRoot, "sessions"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range []SessionRecord{
+		{ID: "c1", UserID: 1000, SeatID: "seat0", VTNr: 1, Type: "wayland"},
+		{ID: "c2", UserID: 1001, SeatID: "seat0", VTNr: 2, Type: "wayland"},
+		{ID: "c3", UserID: 1001, Type: "tty", Remote: true},
+	} {
+		if err := writeJSONAtomic(sessionFile(r.ID), r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []struct {
+		vt           uint32
+		alice, bobby string
+	}{{1, "seat0", ""}, {2, "", "seat0"}, {3, "", ""}} {
+		currentVT.Store(c.vt)
+		rewriteCompatAggregates()
+		for uid, want := range map[uint32]string{1000: c.alice, 1001: c.bobby} {
+			b, err := os.ReadFile(compatUserFile(uid))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(string(b), "\nACTIVE_SEATS="+want+"\n") || !strings.Contains(string(b), "\nSEATS=seat0\n") {
+				t.Errorf("VT %d, uid %d: want ACTIVE_SEATS=%s and SEATS=seat0 in\n%s", c.vt, uid, want, b)
+			}
+		}
+	}
+}

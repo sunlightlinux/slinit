@@ -134,6 +134,11 @@ verified with `git tag -v`.
   systemd unit's allow-list is left out with a warning, as systemd does,
   instead of failing the start.
 
+- `slinit-logind`: `ACTIVE_SEATS=` in `/run/systemd/users/UID` names only
+  the seats where the user's session is in front. It listed a seat also
+  for a user whose session had been switched away from, so
+  *sd_uid_get_seats()* told a program that this user was at it.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of
