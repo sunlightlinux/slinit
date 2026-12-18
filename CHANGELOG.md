@@ -500,6 +500,12 @@ verified with `git tag -v`.
     beside the first.
   - It no longer waits three seconds when the services stop sooner.
 
+- A soft reboot writes the end of the journal, what was logged after
+  `slinit-journald` stopped, as the other shutdowns do. It was lost.
+
+- A soft reboot closes the logins it ends in wtmp and writes the shutdown
+  record. `last` showed them as ended by a crash.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

@@ -99,8 +99,8 @@ func SetMinimumUptime(d time.Duration) { minimumUptime = d }
 // nil when cmd/slinit has nothing to wire (no journal buffer).
 var persistJournalTail func(logger *logging.Logger)
 
-// SetJournalTailPersister installs the function Execute calls once every
-// other process is gone, while the filesystems are still writable.
+// SetJournalTailPersister installs the function Execute and SoftReboot
+// call once every other process is gone, while the filesystems are still writable.
 func SetJournalTailPersister(fn func(logger *logging.Logger)) { persistJournalTail = fn }
 
 // releaseLogFile lets go of the file PID 1 logs to (--log-file), so the

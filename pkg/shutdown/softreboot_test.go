@@ -2,6 +2,7 @@ package shutdown
 
 import (
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 
@@ -117,5 +118,42 @@ func TestSoftRebootNilCatchAll(t *testing.T) {
 	}
 	if !execCalled {
 		t.Fatal("exec was never reached")
+	}
+}
+
+// TestSoftRebootWritesTheRecords: the logins the sweep ends are closed in
+// wtmp before it, as for a reboot, and the journal's tail is written after
+// it, when nothing can log any more, and before the exec that drops it.
+func TestSoftRebootWritesTheRecords(t *testing.T) {
+	origPid, origKill, origGrace, origExec := getpidFunc, killFunc, killGracePeriod, execFunc
+	origLogout, origShut, origTail, origWtmp := logoutAllUsersFunc, logShutdownFunc, persistJournalTail, wtmpEnabled
+	t.Cleanup(func() {
+		getpidFunc, killFunc, killGracePeriod, execFunc = origPid, origKill, origGrace, origExec
+		logoutAllUsersFunc, logShutdownFunc, persistJournalTail, wtmpEnabled = origLogout, origShut, origTail, origWtmp
+	})
+	var order []string
+	step := func(s string) { order = append(order, s) }
+	getpidFunc = func() int { return 1 }
+	killGracePeriod = 0
+	killFunc = func(_ int, sig syscall.Signal) error { step(sig.String()); return syscall.ESRCH }
+	logoutAllUsersFunc = func() int { step("logout"); return 1 }
+	logShutdownFunc = func() bool { step("record"); return true }
+	persistJournalTail = func(*logging.Logger) { step("tail") }
+	execFunc = func(string, []string, []string) error { step("exec"); return nil }
+
+	for _, tc := range []struct {
+		wtmp bool
+		want string
+	}{
+		{true, "logout record terminated killed tail exec"},
+		{false, "terminated killed tail exec"}, // --no-wtmp
+	} {
+		order, wtmpEnabled = nil, tc.wtmp
+		if err := SoftReboot(testLogger(), nil); err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Join(order, " "); got != tc.want {
+			t.Errorf("wtmp %v: order %q, want %q", tc.wtmp, got, tc.want)
+		}
 	}
 }

@@ -103,11 +103,23 @@ func SoftReboot(logger *logging.Logger, cal *logging.CatchAllLogger) error {
 	// syslog daemon is still alive — the sweep below kills it, and the
 	// exec would drop whatever is left. Bounded; a no-op without syslog.
 	logger.CloseSyslog()
-	KillAllProcesses(logger)
 
 	// The exec would drop the utmp clears still queued for the services
 	// just stopped, leaving their entries behind in the next generation.
 	flushQueuedUtmp(logger)
+	// The sweep ends every login, and the next generation writes a boot
+	// record to wtmp. Without these before it, last(1) shows the
+	// sessions as ended by a crash.
+	if wtmpEnabled {
+		writeShutdownRecords(logger)
+	}
+	KillAllProcesses(logger)
+
+	// What was logged since the journal daemon stopped is only in this
+	// image's ring buffer, which goes with it at the exec.
+	if persistJournalTail != nil {
+		persistJournalTail(logger)
+	}
 
 	// Sync filesystems to flush any pending writes before re-exec. In a
 	// child process: a sync that hangs on a thread of this one would
