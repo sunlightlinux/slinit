@@ -331,6 +331,9 @@ for *ReleaseDevice*, *ReleaseControl*, a controller that leaves the bus
 or is displaced by a forced *TakeControl*, and the end of the session.
 On *ReleaseDevice*, and for each device a displaced controller held,
 the controller is sent *PauseDevice* with the type *gone*.
+*ReleaseDevice* and *PauseDeviceComplete* for a device the session does
+not hold are refused *DeviceNotTaken*, as in systemd (since 4.22.0;
+before, they succeeded).
 
 A device unplugged while a session holds it leaves the session at once,
 and its controller is sent *gone* for it (since 4.21.0; before, it went

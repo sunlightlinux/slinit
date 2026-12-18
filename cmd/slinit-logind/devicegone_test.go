@@ -3,6 +3,8 @@ package main
 import (
 	"reflect"
 	"testing"
+
+	"github.com/godbus/dbus/v5"
 )
 
 // systemd tells the controller PauseDevice(major, minor, "gone") for a
@@ -18,6 +20,9 @@ func TestReleaseDeviceTellsTheControllerGone(t *testing.T) {
 	notes := captureNotes(t)
 	heldDevice(t, "c1", ":1.10", devKey{13, 64}, "/dev/input/event-slinit-test")
 	so := &sessionObject{m: &manager{}, id: "c1"}
+	if err := so.PauseDeviceComplete(":1.10", 13, 64); err != nil {
+		t.Errorf("PauseDeviceComplete of a held device: %v", err)
+	}
 	if err := so.ReleaseDevice(":1.10", 13, 64); err != nil {
 		t.Fatal(err)
 	}
@@ -28,10 +33,20 @@ func TestReleaseDeviceTellsTheControllerGone(t *testing.T) {
 	if body := devNoteMessage((*notes)[0]).Body; !reflect.DeepEqual(body, []any{uint32(13), uint32(64), "gone"}) {
 		t.Errorf("signal body %v", body)
 	}
-	// A device the session does not hold: nothing to tell.
+	// A device the session does not hold, the one just released and one
+	// it never had: an error, as in systemd, and nothing to tell.
 	*notes = nil
-	if err := so.ReleaseDevice(":1.10", 13, 65); err != nil {
-		t.Fatal(err)
+	for _, minor := range []uint32{64, 65} {
+		for what, call := range map[string]func(dbus.Sender, uint32, uint32) *dbus.Error{
+			"ReleaseDevice": so.ReleaseDevice, "PauseDeviceComplete": so.PauseDeviceComplete,
+		} {
+			if err := call(":1.10", 13, minor); err == nil || err.Name != "org.freedesktop.login1.DeviceNotTaken" {
+				t.Errorf("%s 13:%d, not held: %v, want DeviceNotTaken", what, minor, err)
+			}
+			if err := call(":1.11", 13, minor); err == nil || err.Name != "org.freedesktop.login1.NotInControl" {
+				t.Errorf("%s from another: %v, want NotInControl", what, err)
+			}
+		}
 	}
 	if len(*notes) != 0 {
 		t.Errorf("notes for a device not held: %+v", *notes)

@@ -24,6 +24,14 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+### Changed
+
+- `slinit-logind`: *ReleaseDevice* and *PauseDeviceComplete* for a device
+  the session does not hold answer *DeviceNotTaken*, as systemd-logind
+  does, instead of success. Compat: compositors written for systemd
+  expect it. After a restart of the daemon, which does not keep the
+  devices it handed out, a compositor that releases one gets it too.
+
 ### Fixed
 
 - A swap area on a device that no longer answers (iSCSI, nbd, after the

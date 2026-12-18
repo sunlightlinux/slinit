@@ -924,10 +924,7 @@ func (s *sessionObject) ReleaseDevice(sender dbus.Sender, major, minor uint32) *
 // there is nothing to complete; but the method has to exist or a compositor that acks
 // unconditionally takes an UnknownMethod error mid-handover.
 func (s *sessionObject) PauseDeviceComplete(sender dbus.Sender, major, minor uint32) *dbus.Error {
-	if !isController(s.id, string(sender)) {
-		return errNotController()
-	}
-	return nil
+	return holdsDevice(s.id, string(sender), devKey{major, minor})
 }
 
 // --- per-User methods ---

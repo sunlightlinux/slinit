@@ -738,7 +738,29 @@ func releaseDevice(id, controller string, major, minor uint32) *dbus.Error {
 	if sd == nil || !sd.controlled || sd.controller != controller {
 		return errNotController()
 	}
+	if _, ok := sd.files[devKey{major, minor}]; !ok {
+		return errDeviceNotTaken()
+	}
 	dropDeviceLocked(id, sd, devKey{major, minor})
+	return nil
+}
+
+func errDeviceNotTaken() *dbus.Error {
+	return dbus.NewError("org.freedesktop.login1.DeviceNotTaken", []any{"Device not taken"})
+}
+
+// holdsDevice reports whether controller is in control of the session, and
+// whether the session holds the device.
+func holdsDevice(id, controller string, key devKey) *dbus.Error {
+	devicesMu.Lock()
+	defer devicesMu.Unlock()
+	sd := devices[id]
+	if sd == nil || !sd.controlled || sd.controller != controller {
+		return errNotController()
+	}
+	if _, ok := sd.files[key]; !ok {
+		return errDeviceNotTaken()
+	}
 	return nil
 }
 
