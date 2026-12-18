@@ -636,7 +636,9 @@ service name or rejected.
 
 **setenv** *service* *KEY*=*VALUE*
 :   Set an environment variable on *service*; it applies from the
-    service's next start.
+    service's next start. An empty *VALUE* sets it to the empty string
+    (since 4.22.0; a daemon or **slinitctl** older than that removes the
+    variable).
 
 **unsetenv** *service* *KEY*
 :   Remove a variable previously set with **setenv**.
