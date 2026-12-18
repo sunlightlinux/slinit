@@ -724,6 +724,10 @@ type ServiceRecord struct {
 	// restarting says this stop is the first half of a client-side restart.
 	restarting bool
 
+	// reloadStop is closed when a stop is to end the reload commands
+	// running; nil when none has run in this run. Guarded by queueMu.
+	reloadStop chan struct{}
+
 	// restartPending is set while Stopped() has handed a wanted restart
 	// to a restart-delay timer instead of calling initiateStart itself.
 	// The service then sits in STOPPED while still counted among the
@@ -6129,6 +6133,7 @@ func (sr *ServiceRecord) doStop(withRestart bool) {
 	}
 
 	sr.state.Store(StateStopping)
+	sr.endReloadLocked()
 	// A pressure event is of no use once the service is on its way down,
 	// and closing the triggers now keeps their teardown off the rmdir in
 	// Stopped (see psiWatcher).

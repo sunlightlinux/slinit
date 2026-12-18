@@ -167,6 +167,12 @@ verified with `git tag -v`.
   was still its own, and leave the fields empty when it was not. Needs
   Linux 6.5; before it, as until now.
 
+- `reload-command`: a stop or restart of the service ends one still running,
+  with SIGTERM and then SIGKILL, and the reload reports why it failed. It went
+  on beside the stop, for as long as it liked where `start-timeout = 0`: an
+  `nft` reload could put the rules back after the stop had removed them. A
+  service that ends by itself still leaves the command to finish.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

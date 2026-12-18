@@ -234,7 +234,8 @@ what tells you the oldest slinit your configuration will run on. See
     **start-timeout** as systemd bounds **ExecReload=** by
     **TimeoutStartSec=** (**hook-timeout** without one), and fails when
     it exits non-zero; what it left running in its process group is
-    killed when it ends. A **reload-signal** set as well is sent after a
+    killed when it ends. A stop or restart of the service ends a command
+    still running (since 4.22.0), and the reload fails. A **reload-signal** set as well is sent after a
     command that succeeded. **type** = *process* and *bgprocess* (the
     daemon's pid is *MAINPID*), and *scripted* while it is started, with
     no *MAINPID*, as systemd leaves it unset for a oneshot (*nftables*,
