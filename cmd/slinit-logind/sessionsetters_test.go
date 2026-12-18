@@ -387,3 +387,27 @@ func TestRestoreDoesNotUndoTheNextController(t *testing.T) {
 		})
 	}
 }
+
+// The name the kernel gives a descriptor is that of the mount namespace
+// it was opened in. A container's /dev/pts/3 was recorded as the host's,
+// another user's terminal perhaps.
+func TestSetTTYWantsTheTerminalOfThatName(t *testing.T) {
+	m := setterWorld(t, SessionRecord{ID: "c1", UserID: 1000, Type: "tty", TTY: "tty7"})
+	so := &sessionObject{m: m, id: "c1"}
+	pt, err := os.OpenFile("/dev/ptmx", os.O_RDWR|unix.O_NOCTTY, 0)
+	if err != nil {
+		t.Skip("no /dev/ptmx")
+	}
+	defer pt.Close()
+	prev := readFDLink
+	t.Cleanup(func() { readFDLink = prev })
+	for _, link := range []string{"/dev/null", "/dev/no-such-terminal", "/3"} {
+		readFDLink = func(int) (string, error) { return link, nil }
+		if derr := so.SetTTY(":1.ctl", dbus.UnixFD(pt.Fd())); derr == nil || derr.Name != "org.freedesktop.DBus.Error.InvalidArgs" {
+			t.Errorf("a terminal that is not the %s here: %v, want InvalidArgs", link, derr)
+		}
+		if r := readRec(t, "c1"); r.TTY != "tty7" {
+			t.Errorf("%s: tty recorded as %q", link, r.TTY)
+		}
+	}
+}

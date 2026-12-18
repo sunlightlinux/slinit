@@ -53,6 +53,10 @@ verified with `git tag -v`.
   polkit judges a program of the user's service manager by it, so such a
   program was refused what the user at the screen may do.
 
+- `slinit-logind`: *SetTTY* refuses a terminal whose name means another
+  file here, as one opened in a container does, instead of recording the
+  host's terminal of the same name. systemd refuses it too.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

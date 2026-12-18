@@ -128,7 +128,8 @@ going idle signals nothing, as in systemd.
 Since 4.6.0 a session can change what it is, by systemd's rules:
 *SetType* (one of *unspecified*, *tty*, *x11*, *wayland*, *mir*, *web*),
 *SetDisplay* (graphical sessions only) and *SetTTY* (which takes a
-descriptor of the terminal, not its name) are the session controller's —
+descriptor of the terminal, not its name, and refuses one whose name
+means another file here, as a container's */dev/pts/3* does) are the session controller's —
 the bus name that called *TakeControl*; anyone else is refused
 *org.freedesktop.login1.NotInControl*, as in systemd (*AccessDenied*
 before) — and *SetClass* only upgrades a *user-incomplete* session to

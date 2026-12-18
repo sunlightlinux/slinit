@@ -222,14 +222,38 @@ func (s *sessionObject) SetTTY(sender dbus.Sender, fd dbus.UnixFD) *dbus.Error {
 	if _, err := unix.IoctlGetTermios(int(fd), unix.TCGETS); err != nil {
 		return errnoError(unix.ENOTTY, "File descriptor is not a TTY")
 	}
-	target, err := os.Readlink(fmt.Sprintf("/proc/self/fd/%d", fd))
-	if err != nil || !strings.HasPrefix(target, "/dev/") {
+	name, ok := ttyName(int(fd))
+	if !ok {
 		return dbus.NewError("org.freedesktop.DBus.Error.InvalidArgs",
 			[]any{"Cannot name the TTY"})
 	}
-	name := strings.TrimPrefix(target, "/dev/")
 	return s.m.updateSession(s.id, func(r *SessionRecord) *dbus.Error {
 		r.TTY = name
 		return nil
 	})
+}
+
+// readFDLink is where a descriptor says its file is; a variable for the
+// tests.
+var readFDLink = func(fd int) (string, error) {
+	return os.Readlink(fmt.Sprintf("/proc/self/fd/%d", fd))
+}
+
+// ttyName names the terminal open as fd, without /dev/. The name the
+// kernel gives is the one in the mount namespace the terminal was opened
+// in: /dev/pts/3 of a container is another terminal than the host's, whose
+// name the session would then have carried. So the file here by that name
+// has to be the same one, as glibc's ttyname_r checks for systemd.
+func ttyName(fd int) (string, bool) {
+	path, err := readFDLink(fd)
+	if err != nil {
+		return "", false
+	}
+	name, ok := strings.CutPrefix(path, "/dev/")
+	var held, here unix.Stat_t
+	if !ok || unix.Fstat(fd, &held) != nil || unix.Stat(path, &here) != nil ||
+		held.Dev != here.Dev || held.Ino != here.Ino || held.Rdev != here.Rdev {
+		return "", false
+	}
+	return name, true
 }
