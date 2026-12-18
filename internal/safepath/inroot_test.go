@@ -99,3 +99,25 @@ func TestOpenInRootRetriesEAGAIN(t *testing.T) {
 		}
 	}
 }
+
+// The walk used without openat2 gives a descriptor that a program started
+// meanwhile does not inherit, as openat2's O_CLOEXEC does.
+func TestWalkInRootCloseOnExec(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "f"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rfd, err := unix.Open(root, unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Close(rfd)
+	fd, err := walkInRoot(rfd, "f", unix.O_PATH|unix.O_CLOEXEC)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Close(fd)
+	if fl, err := unix.FcntlInt(uintptr(fd), unix.F_GETFD, 0); err != nil || fl&unix.FD_CLOEXEC == 0 {
+		t.Errorf("descriptor flags %#x (%v), want FD_CLOEXEC", fl, err)
+	}
+}
