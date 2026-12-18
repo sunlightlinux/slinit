@@ -105,6 +105,21 @@ func mapsHoldDeletedFile(maps []byte) bool {
 	return false
 }
 
+// memfdCreate is memfd_create(2), replaced in tests.
+var memfdCreate = unix.MemfdCreate
+
+// executableMemfd is a close-on-exec memory file that can be executed.
+// With vm.memfd_noexec=1, which hardening guides set, the kernel makes
+// one executable only when asked to; before Linux 6.3 it does not know
+// the flag, and needs none.
+func executableMemfd(name string) (int, error) {
+	fd, err := memfdCreate(name, unix.MFD_CLOEXEC|unix.MFD_EXEC)
+	if errors.Is(err, unix.EINVAL) {
+		fd, err = memfdCreate(name, unix.MFD_CLOEXEC)
+	}
+	return fd, err
+}
+
 // execFreshImage copies the running binary into a memory file and
 // executes it with the state of the shutdown. It returns only when that
 // failed; the caller then finishes the shutdown itself.
@@ -114,7 +129,7 @@ func execFreshImage(st finalState, logger *logging.Logger) error {
 		return err
 	}
 	defer src.Close()
-	fd, err := unix.MemfdCreate("slinit-shutdown", unix.MFD_CLOEXEC)
+	fd, err := executableMemfd("slinit-shutdown")
 	if err != nil {
 		return fmt.Errorf("memfd_create: %w", err)
 	}

@@ -506,6 +506,10 @@ verified with `git tag -v`.
 - A soft reboot closes the logins it ends in wtmp and writes the shutdown
   record. `last` showed them as ended by a crash.
 
+- With `vm.memfd_noexec=1`, a shutdown after an update of slinit or libc
+  could not go on from a copy in memory, and the root file system was
+  left writable.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

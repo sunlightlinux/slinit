@@ -414,3 +414,33 @@ func TestResumeHoldsTheHandedOverWatchdog(t *testing.T) {
 		t.Errorf("the watchdog descriptor is not close-on-exec in the fresh image (flags %#x, %v)", flags, err)
 	}
 }
+
+// vm.memfd_noexec=1 makes a memory file executable only for a caller that
+// asks; a kernel before 6.3 refuses the flag, and is asked without it.
+func TestExecutableMemfd(t *testing.T) {
+	orig := memfdCreate
+	t.Cleanup(func() { memfdCreate = orig })
+	for _, tc := range []struct {
+		name  string
+		known int // the flags the kernel knows
+		want  int // the flags of the file made
+	}{
+		{"current", unix.MFD_CLOEXEC | unix.MFD_EXEC, unix.MFD_CLOEXEC | unix.MFD_EXEC},
+		{"before 6.3", unix.MFD_CLOEXEC, unix.MFD_CLOEXEC},
+	} {
+		made := -1
+		memfdCreate = func(_ string, flags int) (int, error) {
+			if flags&^tc.known != 0 {
+				return -1, unix.EINVAL
+			}
+			made = flags
+			return 7, nil
+		}
+		if fd, err := executableMemfd("x"); fd != 7 || err != nil {
+			t.Errorf("%s: fd %d, %v", tc.name, fd, err)
+		}
+		if made != tc.want {
+			t.Errorf("%s: made with flags %#x, want %#x", tc.name, made, tc.want)
+		}
+	}
+}
