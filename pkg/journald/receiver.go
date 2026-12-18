@@ -24,6 +24,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -379,10 +380,25 @@ func snapshotProc(evt *journal.Event) {
 	if link, err := os.Readlink("/proc/" + pidStr + "/exe"); err == nil {
 		evt.Exe = link
 	}
-	if b, err := os.ReadFile("/proc/" + pidStr + "/cmdline"); err == nil {
+	if b, err := readMax("/proc/"+pidStr+"/cmdline", maxCmdline); err == nil {
 		// cmdline is NUL-separated; join with space for display.
 		evt.Cmdline = strings.TrimRight(strings.ReplaceAll(string(b), "\x00", " "), " ")
 	}
+}
+
+// maxCmdline is how much of a sender's command line is kept. It can be
+// megabytes long, and with one above journal.MaxEventSize the event was
+// dropped, whatever the message.
+const maxCmdline = 32 << 10
+
+// readMax reads the first max bytes of the file at path.
+func readMax(path string, max int64) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return io.ReadAll(io.LimitReader(f, max))
 }
 
 // ---------- Stdout sink (debug / bootstrap) -----------------------------
