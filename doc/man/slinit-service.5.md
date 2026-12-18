@@ -1576,7 +1576,11 @@ elsewhere.
 
 **runtime-directory**=*name*...
 :   Created under */run*. **Removed when the service stops** (subject
-    to **runtime-directory-preserve**).
+    to **runtime-directory-preserve**). A file system mounted inside it
+    is left as it is, and the directories above it with it, which is
+    logged (earlier releases emptied it). A bind mount from the
+    same file system is told apart from Linux 5.8 on, and where
+    **statx**(2) is not denied.
 
 **state-directory**=*name*...
 :   Created under */var/lib*. Persistent (never auto-removed).

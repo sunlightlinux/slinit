@@ -10,6 +10,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/sunlightlinux/slinit/internal/dirtrust"
+	"github.com/sunlightlinux/slinit/internal/safepath"
 )
 
 // serviceDirStrictFrom is the index, among the components of d.Path,
@@ -27,9 +28,10 @@ func serviceDirStrictFrom(d ServiceDir) int {
 }
 
 // RemoveServiceDir removes a service directory and everything in it, as
-// os.RemoveAll does (a symlink inside is removed as a link, a mount
-// inside is emptied and then refused with EBUSY, a missing directory is
-// no error), but by descriptor: the base is opened by path, every
+// os.RemoveAll does (a symlink inside is removed as a link, a missing
+// directory is no error), but what is mounted inside is left, which is an
+// error, as systemd leaves it; os.RemoveAll empties it, and that may be
+// somebody's disk. And by descriptor: the base is opened by path, every
 // component below it with O_NOFOLLOW, and the tree is removed relative
 // to the descriptors opened. os.RemoveAll(path) followed a symlink in a
 // parent, so a run-as user's link in its own /run/foo (runtime-directory
@@ -65,47 +67,12 @@ func RemoveServiceDir(d ServiceDir) error {
 		unix.Close(fd)
 		fd = nfd
 	}
-	return removeAt(fd, comps[len(comps)-1], d.Path)
-}
-
-// removeAt removes name in the directory open at dirfd, and its tree,
-// never following a symlink. It goes on past an error, as os.RemoveAll
-// does, and returns the first.
-func removeAt(dirfd int, name, path string) error {
-	var st unix.Stat_t
-	if err := unix.Fstatat(dirfd, name, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
-		if err == unix.ENOENT {
-			return nil
-		}
-		return &os.PathError{Op: "remove", Path: path, Err: err}
-	}
-	if st.Mode&unix.S_IFMT != unix.S_IFDIR {
-		if err := unix.Unlinkat(dirfd, name, 0); err != nil && err != unix.ENOENT {
-			return &os.PathError{Op: "remove", Path: path, Err: err}
-		}
+	mounted, err := safepath.RemoveTreeAt(fd, comps[len(comps)-1])
+	switch {
+	case err == nil || errors.Is(err, unix.ENOENT):
 		return nil
+	case mounted != "":
+		return fmt.Errorf("remove %s: %q below it is a mount point, left with what is in it: %w", d.Path, mounted, err)
 	}
-	var first error
-	cfd, err := unix.Openat(dirfd, name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
-	if err != nil {
-		first = &os.PathError{Op: "open", Path: path, Err: err}
-	} else {
-		dir := os.NewFile(uintptr(cfd), path)
-		names, err := dir.Readdirnames(-1)
-		if err != nil {
-			first = err
-		}
-		for _, n := range names {
-			if err := removeAt(cfd, n, filepath.Join(path, n)); err != nil && first == nil {
-				first = err
-			}
-		}
-		dir.Close()
-	}
-	if err := unix.Unlinkat(dirfd, name, unix.AT_REMOVEDIR); err != nil && err != unix.ENOENT {
-		if first == nil || !errors.Is(err, unix.ENOTEMPTY) {
-			return &os.PathError{Op: "remove", Path: path, Err: err}
-		}
-	}
-	return first
+	return &os.PathError{Op: "remove", Path: d.Path, Err: err}
 }
