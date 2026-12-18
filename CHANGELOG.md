@@ -389,6 +389,10 @@ verified with `git tag -v`.
   STARTED and started nothing when the client came, and one that was
   running stayed STARTED with no process once that process exited.
 
+- `slinitctl activate-profile` is refused once a shutdown has begun. The
+  services it started then were stopped by nothing, and the shutdown
+  waited for them until its emergency timeout.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

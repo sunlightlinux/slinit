@@ -6702,6 +6702,8 @@ func cmdActivateProfile(conn net.Conn, name string) error {
 		return nil
 	case control.RplyNAK:
 		return fmt.Errorf("activate-profile: %s", string(payload))
+	case control.RplyShuttingDown:
+		return fmt.Errorf("activate-profile: system is shutting down")
 	default:
 		return fmt.Errorf("unexpected reply: %s", replyWord(rply))
 	}

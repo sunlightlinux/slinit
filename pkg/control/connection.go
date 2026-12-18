@@ -2561,6 +2561,9 @@ func (c *Connection) handleActivateProfile(payload []byte) error {
 		return c.writePacket(RplyBadReq, nil)
 	}
 	res, aerr := c.server.services.ActivateProfile(name)
+	if errors.Is(aerr, service.ErrShuttingDown) {
+		return c.writePacket(RplyShuttingDown, nil)
+	}
 	if aerr != nil {
 		return c.writePacket(RplyNAK, []byte(aerr.Error()))
 	}

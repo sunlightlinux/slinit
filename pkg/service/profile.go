@@ -1,6 +1,7 @@
 package service
 
 import (
+	"errors"
 	"fmt"
 	"sort"
 )
@@ -47,6 +48,8 @@ func (ss *ServiceSet) ActiveProfile() string {
 // declared by any currently loaded service. Global (no-profile)
 // services are not included.
 func (ss *ServiceSet) ListProfiles() []string {
+	ss.queueMu.Lock() // a reload rewrites the tags under it
+	defer ss.queueMu.Unlock()
 	ss.mu.Lock()
 	defer ss.mu.Unlock()
 	seen := make(map[string]struct{})
@@ -62,6 +65,10 @@ func (ss *ServiceSet) ListProfiles() []string {
 	sort.Strings(out)
 	return out
 }
+
+// ErrShuttingDown is returned for a change refused because a shutdown
+// has begun.
+var ErrShuttingDown = errors.New("system is shutting down")
 
 // ActivateProfile swaps the active profile. Services tagged for the
 // outgoing profile but not the incoming one are stopped; services
@@ -83,11 +90,26 @@ func (ss *ServiceSet) ListProfiles() []string {
 // cleared so subsequent LoadService calls no longer filter. Useful
 // for admins who want to boot in a profile and later drop the
 // filter without a reboot.
+//
+// Once a shutdown has begun it changes nothing and returns
+// ErrShuttingDown: what it started then was in nothing the shutdown
+// stops (see StartServiceUnlessShuttingDown).
 func (ss *ServiceSet) ActivateProfile(newProfile string) (*ProfileActivationResult, error) {
+	// queueMu, then mu, as everywhere: a reload rewrites the profile
+	// tags under queueMu.
+	ss.queueMu.Lock()
 	ss.mu.Lock()
+	unlock := func() {
+		ss.mu.Unlock()
+		ss.queueMu.Unlock()
+	}
+	if ss.IsShuttingDown() {
+		unlock()
+		return nil, ErrShuttingDown
+	}
 	oldProfile := ss.activeProfile
 	if newProfile == oldProfile {
-		ss.mu.Unlock()
+		unlock()
 		return &ProfileActivationResult{
 			Previous: oldProfile,
 			Active:   newProfile,
@@ -113,19 +135,18 @@ func (ss *ServiceSet) ActivateProfile(newProfile string) (*ProfileActivationResu
 			}
 		}
 		if !found {
-			ss.mu.Unlock()
+			unlock()
 			return nil, fmt.Errorf("no loaded service declares profile %q", newProfile)
 		}
 	}
 
 	// Categorize every currently-loaded service against the swap.
-	var toStop, toStart, keep []Service
+	var toStop, toStart []Service
+	var kept []string
 	for _, svc := range ss.records {
 		rec := svc.Record()
 		if len(rec.Profiles()) == 0 {
-			// Global — always kept.
-			keep = append(keep, svc)
-			continue
+			continue // global: always kept, and not listed
 		}
 		inOld := oldProfile != "" && rec.InProfile(oldProfile)
 		inNew := newProfile != "" && rec.InProfile(newProfile)
@@ -135,15 +156,16 @@ func (ss *ServiceSet) ActivateProfile(newProfile string) (*ProfileActivationResu
 		case !inOld && inNew:
 			toStart = append(toStart, svc)
 		default:
-			keep = append(keep, svc)
+			kept = append(kept, svc.Name())
 		}
 	}
 	ss.activeProfile = newProfile
-	ss.mu.Unlock()
+	unlock()
 
 	result := &ProfileActivationResult{
 		Previous: oldProfile,
 		Active:   newProfile,
+		Kept:     kept,
 	}
 
 	// Stop first so freed dependencies release cleanly before the
@@ -151,20 +173,16 @@ func (ss *ServiceSet) ActivateProfile(newProfile string) (*ProfileActivationResu
 	// StartService, as slinitctl stop/start: raw BringDown/BringUp
 	// skipped queueMu, the activation mark and the state transition,
 	// so the state machine stopped a service just "started" here.
-	// Outside ss.mu — both take ss.queueMu.
+	// Outside the locks — both take ss.queueMu.
 	for _, svc := range toStop {
 		result.Stopped = append(result.Stopped, svc.Name())
 		ss.StopService(svc)
 	}
 	for _, svc := range toStart {
-		result.Started = append(result.Started, svc.Name())
-		ss.StartService(svc)
-	}
-	for _, svc := range keep {
-		if len(svc.Record().Profiles()) == 0 {
-			continue
+		if !ss.StartServiceUnlessShuttingDown(svc, false) {
+			return nil, ErrShuttingDown // it began since the check above
 		}
-		result.Kept = append(result.Kept, svc.Name())
+		result.Started = append(result.Started, svc.Name())
 	}
 
 	sort.Strings(result.Stopped)
