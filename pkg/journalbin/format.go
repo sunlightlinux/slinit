@@ -162,7 +162,12 @@ func BoottimeFromField(field uint64, monoUsec int64) (int64, bool) {
 	if field == 0 || field >= uint64(1)<<48 {
 		return 0, false
 	}
-	return monoUsec + int64(field) - boottimeBias, true
+	// A damaged field, or a time-namespace shift larger than the uptime,
+	// would give a time before the boot: that is not a time.
+	if v := monoUsec + int64(field) - boottimeBias; v > 0 {
+		return v, true
+	}
+	return 0, false
 }
 
 // EncodeInto writes h at buf[0:ObjectHeaderSize]. buf must be at least

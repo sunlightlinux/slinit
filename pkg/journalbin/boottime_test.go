@@ -160,3 +160,16 @@ func TestVerifyCoversBoottimeField(t *testing.T) {
 		t.Fatal("verify accepted a changed boottime field")
 	}
 }
+
+// A damaged field (a large negative offset) must not become a negative
+// boottime that GetBoottimeUsec and -o json would print as valid.
+func TestBoottimeFromFieldNeverNonPositive(t *testing.T) {
+	for _, f := range []uint64{1, 2, 1 << 20, 1 << 46} {
+		if v, ok := BoottimeFromField(f, 5_000_000); ok || v != 0 {
+			t.Errorf("field %#x: got %d %v", f, v, ok)
+		}
+	}
+	if v, ok := BoottimeFromField(1<<47+1, 0); !ok || v != 1 {
+		t.Errorf("offset +1: got %d %v", v, ok)
+	}
+}
