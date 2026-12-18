@@ -238,7 +238,8 @@ signal (since 4.0.3; it was 255).
 
 */run/slinit/machines/*\ *NAME*
 :   Registry entry created on launch and removed when the container
-    exits. If **slinit-nspawn** itself is killed with SIGKILL, the
+    exits, unless a container started later under the same name has
+    replaced it (since 4.22.0). If **slinit-nspawn** itself is killed with SIGKILL, the
     container dies with it but the entry stays: remove it with
     **slinit-machinectl unregister**.
 
