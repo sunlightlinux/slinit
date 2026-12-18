@@ -1,6 +1,7 @@
 package service
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -170,5 +171,60 @@ func TestReleaseStopsLastStaleBlocker(t *testing.T) {
 				t.Fatal("not released although nothing else blocks")
 			}
 		})
+	}
+}
+
+// A soft dependency of a stops-last service, or of what such a service
+// hard-depends on, stops with the others: the pin does not cover it. It was
+// held by the one that waited for it to stop, and the shutdown for its
+// timeout. One that is a hard dependency of a stops-last service too keeps
+// running until the end.
+func TestStopsLastSoftDependencyStopsBefore(t *testing.T) {
+	set, _ := newTestSet()
+	names := []string{"last", "base", "soft", "basesoft", "both"}
+	svcs := map[string]*InternalService{}
+	var order []string
+	for _, n := range names {
+		svcs[n] = NewInternalService(set, n)
+		set.AddService(svcs[n])
+		svcs[n].AddListener(stopRecorder{&order})
+	}
+	last, base := svcs["last"].Record(), svcs["base"].Record()
+	last.Flags.StopsLast = true
+	last.AddDep(svcs["base"], DepRegular)
+	last.AddDep(svcs["both"], DepRegular)
+	last.AddDep(svcs["soft"], DepWaitsFor)
+	base.AddDep(svcs["basesoft"], DepWaitsFor)
+	base.AddDep(svcs["both"], DepWaitsFor)
+
+	set.StartService(svcs["last"])
+	for _, n := range names {
+		if svcs[n].State() != StateStarted {
+			t.Fatalf("%s not started", n)
+		}
+	}
+	set.StopAllServices(ShutdownHalt)
+
+	for _, n := range names {
+		if svcs[n].State() != StateStopped {
+			t.Errorf("%s still %v after shutdown", n, svcs[n].State())
+		}
+		if r := svcs[n].Record().requiredBy; r != 0 {
+			t.Errorf("%s: requiredBy = %d, want 0", n, r)
+		}
+	}
+	if n := set.CountActiveServices(); n != 0 {
+		t.Errorf("%d services still counted active", n)
+	}
+	at := func(n string) int { return slices.Index(order, n) }
+	for _, n := range []string{"soft", "basesoft"} {
+		if at(n) > at("last") {
+			t.Errorf("stop order %v: want %s before last", order, n)
+		}
+	}
+	for _, n := range []string{"base", "both"} {
+		if at(n) < at("last") {
+			t.Errorf("stop order %v: want %s after last", order, n)
+		}
 	}
 }

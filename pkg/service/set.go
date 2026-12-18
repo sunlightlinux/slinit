@@ -850,7 +850,33 @@ func (ss *ServiceSet) StopAllServices(shutdownType ShutdownType) {
 		svc.Stop(false)
 		svc.Unpin()
 	}
+	if len(ss.stopsLast) > 0 {
+		ss.drainQueuesLocked() // the pins reach the hard dependencies
+		ss.dropSoftHoldsOfPinned(snapshot)
+	}
 	ss.processQueuesLocked()
+}
+
+// dropSoftHoldsOfPinned releases what the services a shutdown keeps until
+// last, those stops-last and their hard dependencies, hold by a soft
+// dependency. The pin does not cover it, so it is among the services that
+// stop first; but held by one that waits for it to stop, it never did, and
+// the shutdown waited out its timeout. Caller holds queueMu.
+func (ss *ServiceSet) dropSoftHoldsOfPinned(svcs []Service) {
+	for _, svc := range svcs {
+		rec := svc.Record()
+		if !rec.IsStartPinned() {
+			continue
+		}
+		for _, dep := range rec.dependsOn {
+			to := dep.To.Record()
+			if dep.IsHard() || !dep.HoldingAcq || to.IsStartPinned() {
+				continue
+			}
+			dep.HoldingAcq = false
+			to.Release(true)
+		}
+	}
 }
 
 // releaseStopsLastLocked unpins the stops-last services once every

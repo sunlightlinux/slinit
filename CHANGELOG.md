@@ -141,6 +141,10 @@ verified with `git tag -v`.
 
 ### Fixed
 
+- A shutdown no longer waits for its timeout when a service with `options
+  = stops-last`, or one it depends on, has a soft dependency
+  (`waits-for`) that is up: each waited for the other to stop.
+
 - A swap area on a device that no longer answers (iSCSI, nbd, after the
   network is stopped) held the last part of a shutdown for ever: each
   unmount was given 90 seconds, `swapoff` had no limit. It has the same
