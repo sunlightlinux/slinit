@@ -168,6 +168,12 @@ func (hc *HealthChecker) checkOnce(ctx context.Context) bool {
 		return false
 	}
 
+	// Frozen or paused, it does not answer. The count of failures stays
+	// as it is until a check can tell again.
+	if hc.svc.Record().heldStill() {
+		return true
+	}
+
 	checkCtx, cancel := context.WithTimeout(ctx, hc.interval)
 	defer cancel()
 
@@ -214,6 +220,10 @@ func (hc *HealthChecker) checkOnce(ctx context.Context) bool {
 		hc.failures = 0
 		hc.mu.Unlock()
 		return true
+	}
+
+	if hc.svc.Record().heldStill() {
+		return true // since the check began
 	}
 
 	// Unhealthy

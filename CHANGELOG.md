@@ -141,6 +141,10 @@ verified with `git tag -v`.
 
 ### Fixed
 
+- A service suspended with `slinitctl pause` is no longer ended by its
+  `watchdog-timeout`, nor one suspended with `pause` or `freeze` by its
+  `healthcheck-command`: neither is judged until it runs again.
+
 - A shutdown no longer waits for its timeout when a service with `options
   = stops-last`, or one it depends on, has a soft dependency
   (`waits-for`) that is up: each waited for the other to stop.

@@ -274,7 +274,7 @@ type ProcessService struct {
 	// State tracking
 	stopIssued       bool
 	doingSmoothRecov bool
-	paused           bool // true when service is SIGSTOP'd (pause/continue)
+	paused           atomic.Bool // the service is SIGSTOP'd (pause/continue); written under queueMu
 
 	// Socket activation
 	socketFD       *os.File   // primary listening socket (fd 3, nil if no socket-listen)
@@ -1243,9 +1243,10 @@ func (s *ProcessService) watchdogLoop(pipe *os.File, timeout time.Duration,
 			if d <= 0 || time.Now().Before(monoTime(s.watchdogKick.Load()).Add(d)) {
 				continue
 			}
-			// Frozen, it can send nothing: no miss. Thaw moves the
-			// kick, so that it then has the whole timeout.
-			if s.Record().frozen.Load() {
+			// Frozen or paused, it can send nothing: no miss. Thaw and
+			// resume move the kick, so that it then has the whole
+			// timeout.
+			if s.Record().heldStill() {
 				s.watchdogKick.Store(monoNow())
 				continue
 			}
@@ -1284,7 +1285,7 @@ func (s *ProcessService) watchdogLoop(pipe *os.File, timeout time.Duration,
 }
 
 // restartWatchdog counts the watchdog timeout from now, for a service
-// that has just been thawed. Without queueMu (Thaw).
+// that has just been thawed or continued. Without queueMu (Thaw).
 func (s *ProcessService) restartWatchdog() { s.watchdogKick.Store(monoNow()) }
 
 // stopWatchdogWatcher signals the watchdog goroutine to terminate.
@@ -2754,10 +2755,10 @@ func (s *ProcessService) sendHangupLocked(sig syscall.Signal) {
 // neither outlive the service (process) nor answer the main process
 // that ends it (mixed). Called with queueMu held.
 func (s *ProcessService) resumeForStop() {
-	if !s.paused {
+	if !s.paused.Load() {
 		return
 	}
-	s.paused = false
+	s.paused.Store(false)
 	if err := s.signalMain(syscall.SIGCONT, s.Flags.SignalProcessOnly); err != nil &&
 		!errors.Is(err, syscall.ESRCH) {
 		s.services.logger.Error("Service '%s': SIGCONT on stop failed: %v", s.serviceName, err)
@@ -3747,7 +3748,7 @@ func (s *ProcessService) startProcess() error {
 	s.pidPublished.Store(int64(pid))
 	s.procHandle = process.ProcessHandle{PID: pid, ExitCh: exitCh}
 	s.noteLaunchLocked(pid, exitCh)
-	s.paused = false
+	s.paused.Store(false)
 
 	// Create utmp entry if inittab-id or inittab-line is configured
 	if s.HasUtmp() {
@@ -4217,7 +4218,7 @@ func (s *ProcessService) handleChildExit(exit process.ChildExit) {
 	s.procHandle.Clear()
 	s.clearAdoptionLocked()
 	// The pause belonged to the process that just exited.
-	s.paused = false
+	s.paused.Store(false)
 	// Cancelled unconditionally. Keeping the stop-timeout armed here
 	// would be pointless: processTimer is only ever read by
 	// monitorProcess, which returns with the process, so once the main
@@ -5092,21 +5093,23 @@ func (s *ProcessService) signalWithControl(sig syscall.Signal) (run func(), hasP
 // while STOPPING came after that, and held the stop until its timeout's
 // kill, or with stop-timeout = 0 until a continue.
 func (s *ProcessService) pause() (run func(), ok bool) {
-	if s.pid <= 0 || s.paused {
+	if s.pid <= 0 || s.paused.Load() {
 		return nil, false
 	}
 	if st := s.state.Load(); st != StateStarted && st != StateStarting {
 		return nil, false
 	}
+	// The flag first: the watchdog's timeout may fall in between (heldStill).
+	s.paused.Store(true)
 	if cmd, ok := s.controlCommands["STOP"]; ok && len(cmd) > 0 {
 		run = s.prepareControlCommand("STOP", cmd)
 	} else {
 		if err := s.signalMain(syscall.SIGSTOP, s.Flags.SignalProcessOnly); err != nil {
+			s.paused.Store(false)
 			s.services.logger.Error("Service '%s': SIGSTOP failed: %v", s.serviceName, err)
 			return nil, false
 		}
 	}
-	s.paused = true
 	s.services.logger.Info("Service '%s': paused", s.serviceName)
 	return run, true
 }
@@ -5115,7 +5118,7 @@ func (s *ProcessService) pause() (run func(), ok bool) {
 // control-command-CONT for the caller to run. Called with queueMu held
 // (ServiceSet.ContinueService).
 func (s *ProcessService) resume() (run func(), ok bool) {
-	if s.pid <= 0 || !s.paused {
+	if s.pid <= 0 || !s.paused.Load() {
 		return nil, false
 	}
 	if cmd, ok := s.controlCommands["CONT"]; ok && len(cmd) > 0 {
@@ -5126,14 +5129,14 @@ func (s *ProcessService) resume() (run func(), ok bool) {
 			return nil, false
 		}
 	}
-	s.paused = false
+	s.restartWatchdog() // before the flag goes, as in Thaw
+	s.paused.Store(false)
 	s.services.logger.Info("Service '%s': continued", s.serviceName)
 	return run, true
 }
 
-// IsPaused returns whether the service is currently paused. Called with
-// queueMu held.
-func (s *ProcessService) IsPaused() bool { return s.paused }
+// IsPaused returns whether the service is currently paused.
+func (s *ProcessService) IsPaused() bool { return s.paused.Load() }
 
 // stopLoggerCommands kills any running output/error logger processes and
 // cleans up references. Called when the service stops or becomes inactive.

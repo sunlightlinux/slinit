@@ -57,6 +57,14 @@ func (sr *ServiceRecord) Thaw() error {
 	return nil
 }
 
+// heldStill reports whether the service was frozen, or paused, by slinit:
+// it then neither feeds its watchdog nor answers a health check, and is
+// not to be ended for that.
+func (sr *ServiceRecord) heldStill() bool {
+	p, ok := sr.self.(interface{ IsPaused() bool })
+	return sr.frozen.Load() || ok && p.IsPaused()
+}
+
 // thawForStop thaws a frozen service as its stop begins, whoever froze it
 // (the cgroup's own file says so), as a paused one is continued
 // (resumeForStop). A frozen process takes no
