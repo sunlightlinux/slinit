@@ -1,6 +1,7 @@
 package process
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -90,8 +91,11 @@ func SetupCredentials(serviceName string, sources []CredentialSource, uid, gid u
 
 	// Best-effort cleanup helper for the failure paths below.
 	teardown := func() {
-		_ = unix.Unmount(dir, unix.MNT_DETACH)
-		_ = os.RemoveAll(dir)
+		if unix.Unmount(dir, unix.MNT_DETACH) != nil {
+			_ = os.RemoveAll(dir) // what was written to the tmpfs still there
+			return
+		}
+		_ = removeCredentialsDir(dir)
 	}
 
 	for _, s := range sources {
@@ -154,24 +158,31 @@ var credentialsMount = func(dir string, flags uintptr, data string) error {
 // makeCredentialsDir creates dir under root. The root is 0755 like
 // systemd's: MkdirAll(dir, 0700) made it 0700 root, and a run-as
 // service could then not traverse into its own $CREDENTIALS_DIRECTORY.
-// A root left 0700 by an older slinit (/run survives a re-exec) is
-// opened up the same way. The per-service directory itself stays 0700
-// (the tmpfs mounted on it sets its mode anyway).
+// So is a directory in between: a service name may hold a '/' (a
+// description in a subdirectory). One left 0700 by an older slinit (/run
+// survives a re-exec) is opened up the same way. The per-service directory
+// itself stays 0700 (the tmpfs mounted on it sets its mode anyway).
 func makeCredentialsDir(root, dir string) error {
-	if err := os.MkdirAll(root, 0755); err != nil {
-		return fmt.Errorf("credentials mkdir %s: %w", root, err)
+	var above []string // from root down to the parent of dir
+	for d := filepath.Dir(dir); len(d) > len(root); d = filepath.Dir(d) {
+		above = append([]string{d}, above...)
 	}
-	fi, err := os.Lstat(root)
-	if err != nil {
-		return fmt.Errorf("credentials stat %s: %w", root, err)
-	}
-	if fi.IsDir() && fi.Mode().Perm()&0011 != 0011 {
-		if err := os.Chmod(root, 0755); err != nil {
-			return fmt.Errorf("credentials chmod %s: %w", root, err)
+	above = append([]string{root}, above...)
+	for _, d := range above {
+		if err := os.MkdirAll(d, 0755); err != nil {
+			return fmt.Errorf("credentials mkdir %s: %w", d, err)
+		}
+		fi, err := os.Lstat(d)
+		if err != nil {
+			return fmt.Errorf("credentials stat %s: %w", d, err)
+		}
+		if fi.IsDir() && fi.Mode().Perm()&0011 != 0011 {
+			if err := os.Chmod(d, 0755); err != nil {
+				return fmt.Errorf("credentials chmod %s: %w", d, err)
+			}
 		}
 	}
-	// MkdirAll: a service name may hold a '/' (a description in a
-	// subdirectory), and the directory may already exist.
+	// MkdirAll: the directory may already exist.
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return fmt.Errorf("credentials mkdir %s: %w", dir, err)
 	}
@@ -217,10 +228,18 @@ func CleanupCredentials(serviceName string) error {
 	if err := unmountAll(dir); err != nil {
 		return fmt.Errorf("umount %s: %w", dir, err)
 	}
-	if err := os.RemoveAll(dir); err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("remove %s: %w", dir, err)
+	return removeCredentialsDir(dir)
+}
+
+// removeCredentialsDir removes the directory the tmpfs was mounted on,
+// which is empty. Not when it holds the directory of another service: the
+// one of "a/b" is inside that of "a".
+func removeCredentialsDir(dir string) error {
+	err := os.Remove(dir)
+	if err == nil || os.IsNotExist(err) || errors.Is(err, unix.ENOTEMPTY) || errors.Is(err, unix.EEXIST) {
+		return nil
 	}
-	return nil
+	return fmt.Errorf("remove %s: %w", dir, err)
 }
 
 // credentialsMounted reports whether the service's credentials
