@@ -130,7 +130,7 @@ func mountPrivateDev() error {
 // no raw I/O around the private /dev.
 func dropPrivateDevCaps() error {
 	for _, c := range []uintptr{unix.CAP_MKNOD, unix.CAP_SYS_RAWIO} {
-		if err := unix.Prctl(unix.PR_CAPBSET_DROP, c, 0, 0, 0); err != nil && err != unix.EINVAL {
+		if err := dropBoundingCap(c); err != nil && err != unix.EINVAL {
 			return fmt.Errorf("private-devices: drop capability %d: %w", c, err)
 		}
 	}

@@ -519,6 +519,16 @@ verified with `git tag -v`.
   image wrote to, and closed, whatever had its number, which could be a
   descriptor of the Go runtime, and the end of PID 1.
 
+- **The capability bounding set applies to the inheritable and ambient sets
+  too.** A capability that `capability-bounding-set`, `private-devices`,
+  `protect-kernel-modules`, `protect-kernel-logs` or `protect-clock` takes
+  away is now also taken out of those two sets, as systemd does. A service
+  without `run-as` that names it in `capabilities`, or whose slinit was
+  started with inheritable capabilities (some containers), still had it.
+  *Compatibility:* such a service now runs without the capability, with a
+  warning; leave it in the bounding set to keep it. With `run-as` the
+  start fails, as before.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

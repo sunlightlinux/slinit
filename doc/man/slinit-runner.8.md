@@ -485,6 +485,10 @@ on UID change otherwise.
     is left alone; with **\--bounding-cap** as well the runner refuses
     to start the service. (since 4.15.0)
 
+A capability dropped from **CapBnd**, by these options or by a
+**\--protect-\*** one, leaves the inheritable and ambient sets too
+(since 4.22.0).
+
 ### Prctl
 
 **\--no-new-privs**
