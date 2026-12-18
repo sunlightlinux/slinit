@@ -72,6 +72,11 @@ verified with `git tag -v`.
   file here, as one opened in a container does, instead of recording the
   host's terminal of the same name. systemd refuses it too.
 
+- `slinit-inhibit`: a login manager or bus daemon that does not answer is
+  an error after 25 s, as in `slinit-loginctl`, where the command hung and
+  the program it was to run never started. Taking a lock still waits for a
+  password unless `--no-ask-password` is given.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

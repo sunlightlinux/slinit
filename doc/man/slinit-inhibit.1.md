@@ -128,6 +128,11 @@ signal killed it. 1 when the bus cannot be reached, the lock is refused
 (the reason is printed on one line), *COMMAND* cannot be run, or an
 argument is invalid. With **--list**, 0 unless the bus call fails.
 
+A login manager, or a bus daemon, that does not answer within 25 seconds
+is an error (since 4.22.0; before, the command waited without end, and
+*COMMAND* never started). Taking a lock without **--no-ask-password** is
+waited for: somebody may be typing a password.
+
 # SEE ALSO
 
 **slinit-logind**(8), **slinit-loginctl**(1), **systemd-inhibit**(1)

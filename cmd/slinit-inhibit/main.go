@@ -14,6 +14,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -26,6 +27,7 @@ import (
 	"strings"
 	"syscall"
 	"text/tabwriter"
+	"time"
 
 	"github.com/godbus/dbus/v5"
 	"golang.org/x/sys/unix"
@@ -65,16 +67,62 @@ type systemBus struct {
 	interactive bool
 }
 
+// queryTimeout bounds what the bus daemon and the login manager are asked,
+// as slinit-loginctl's does: one that has hung would otherwise hang the
+// command, and the program it was to run never starts. A variable for the
+// tests.
+var queryTimeout = 25 * time.Second
+
+func connect() (login1, error) {
+	type result struct {
+		conn *dbus.Conn
+		err  error
+	}
+	// godbus has no bound of its own for a bus daemon that takes the
+	// connection and says nothing.
+	done := make(chan result, 1)
+	go func() {
+		conn, err := dbus.ConnectSystemBus()
+		done <- result{conn, err}
+	}()
+	select {
+	case r := <-done:
+		if r.err != nil {
+			return nil, r.err
+		}
+		return systemBus{conn: r.conn, obj: r.conn.Object(login1Dest, login1Path), interactive: true}, nil
+	case <-time.After(queryTimeout):
+		return nil, fmt.Errorf("the bus daemon did not answer within %v", queryTimeout)
+	}
+}
+
+// ask is a bounded call of obj; who names it in the error.
+func ask(obj dbus.BusObject, who, method string, flags dbus.Flags, out any, args ...any) error {
+	ctx, cancel := context.WithTimeout(context.Background(), queryTimeout)
+	defer cancel()
+	err := obj.CallWithContext(ctx, method, flags, args...).Store(out)
+	if errors.Is(err, context.DeadlineExceeded) {
+		return fmt.Errorf("%s did not answer within %v", who, queryTimeout)
+	}
+	return err
+}
+
+func (b systemBus) login1Owner() (owner string, err error) {
+	err = ask(b.conn.BusObject(), "the bus daemon", "org.freedesktop.DBus.GetNameOwner", 0, &owner, login1Dest)
+	return owner, err
+}
+
 // Inhibit lets polkit's agent ask for a password, as systemd-inhibit
 // does unless --no-ask-password: the block locks on shutdown and sleep
-// need an administrator's consent outside a local session.
+// need an administrator's consent outside a local session. Somebody typing
+// a password is waited for; with nobody to ask, the answer is bounded.
 func (b systemBus) Inhibit(what, who, why, mode string) (int, error) {
-	var flags dbus.Flags
-	if b.interactive {
-		flags = dbus.FlagAllowInteractiveAuthorization
-	}
 	var fd dbus.UnixFD
-	err := b.obj.Call(managerIface+".Inhibit", flags, what, who, why, mode).Store(&fd)
+	if !b.interactive {
+		err := ask(b.obj, "the login manager", managerIface+".Inhibit", 0, &fd, what, who, why, mode)
+		return int(fd), err
+	}
+	err := b.obj.Call(managerIface+".Inhibit", dbus.FlagAllowInteractiveAuthorization, what, who, why, mode).Store(&fd)
 	return int(fd), err
 }
 
@@ -94,8 +142,8 @@ func (b systemBus) WatchPrepare(what string) (<-chan string, error) {
 	// slinit-inhibit --signal send its signal; systemd-inhibit matches on
 	// org.freedesktop.login1 too. The bus resolves the well-known name to
 	// its owner for the match; the owner is checked again below.
-	owner := ""
-	if err := b.conn.BusObject().Call("org.freedesktop.DBus.GetNameOwner", 0, login1Dest).Store(&owner); err != nil {
+	owner, err := b.login1Owner()
+	if err != nil {
 		return nil, fmt.Errorf("logind is not on the bus: %w", err)
 	}
 	for member := range signals {
@@ -116,8 +164,8 @@ func (b systemBus) WatchPrepare(what string) (<-chan string, error) {
 			if !fromLogind(sig.Sender, owner) {
 				// logind may have restarted under a new unique name: ask
 				// the bus who owns login1 now before refusing.
-				var now string
-				if b.conn.BusObject().Call("org.freedesktop.DBus.GetNameOwner", 0, login1Dest).Store(&now) != nil || !fromLogind(sig.Sender, now) {
+				now, err := b.login1Owner()
+				if err != nil || !fromLogind(sig.Sender, now) {
 					continue
 				}
 				owner = now
@@ -142,7 +190,7 @@ func fromLogind(sender, owner string) bool {
 
 func (b systemBus) ListInhibitors() ([]inhibitor, error) {
 	var out []inhibitor
-	err := b.obj.Call(managerIface+".ListInhibitors", 0).Store(&out)
+	err := ask(b.obj, "the login manager", managerIface+".ListInhibitors", 0, &out)
 	return out, err
 }
 
@@ -159,13 +207,7 @@ type options struct {
 }
 
 func main() {
-	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr, func() (login1, error) {
-		conn, err := dbus.ConnectSystemBus()
-		if err != nil {
-			return nil, err
-		}
-		return systemBus{conn: conn, obj: conn.Object(login1Dest, login1Path), interactive: true}, nil
-	}))
+	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr, connect))
 }
 
 func run(args []string, stdout, stderr io.Writer, connect func() (login1, error)) int {
