@@ -143,6 +143,8 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags='-s -w' -o "${BUILD_DIR}
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags='-s -w' -o "${BUILD_DIR}/slinit-notify" ./cmd/slinit-notify
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags='-s -w' -o "${BUILD_DIR}/slinit-journalctl" ./cmd/slinit-journalctl
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags='-s -w' -o "${BUILD_DIR}/slinit-journald" ./cmd/slinit-journald
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags='-s -w' -o "${BUILD_DIR}/slinit-coredump" ./cmd/slinit-coredump
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags='-s -w' -o "${BUILD_DIR}/slinit-coredumpctl" ./cmd/slinit-coredumpctl
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags='-s -w' -o "${BUILD_DIR}/slinit-runit-convert" ./cmd/slinit-runit-convert
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags='-s -w' -o "${BUILD_DIR}/slinit-openrc-convert" ./cmd/slinit-openrc-convert
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags='-s -w' -o "${BUILD_DIR}/slinit-systemd-convert" ./cmd/slinit-systemd-convert
@@ -221,6 +223,8 @@ install -m 755 "${BUILD_DIR}/slinit" "${ROOTFS_DIR}/sbin/slinit"
 install -m 755 "${BUILD_DIR}/slinitctl" "${ROOTFS_DIR}/usr/bin/slinitctl"
 install -m 755 "${BUILD_DIR}/slinit-check" "${ROOTFS_DIR}/usr/bin/slinit-check"
 install -m 755 "${BUILD_DIR}/slinit-monitor" "${ROOTFS_DIR}/usr/bin/slinit-monitor"
+install -m 755 "${BUILD_DIR}/slinit-coredump" "${ROOTFS_DIR}/usr/bin/slinit-coredump"
+install -m 755 "${BUILD_DIR}/slinit-coredumpctl" "${ROOTFS_DIR}/usr/bin/slinit-coredumpctl"
 # slinit-runner must sit next to the slinit binary (/sbin): findSlinitRunner
 # checks the slinit binary's own directory first. Without it, services
 # using apparmor-switch / debug / mlockall silently skip the runner wrap.

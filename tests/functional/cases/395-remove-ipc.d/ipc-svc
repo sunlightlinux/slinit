@@ -1,0 +1,5 @@
+type = process
+depends-on: system-init
+run-as = nginx
+remove-ipc = yes
+command = /bin/sh -c "echo x > /dev/shm/395-own; mkdir /dev/shm/395-dir; echo x > /dev/shm/395-dir/f; echo up > /tmp/395-up; exec sleep 600"

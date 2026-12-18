@@ -1,0 +1,4 @@
+type = process
+depends-on: system-init
+runtime-directory = slinit-394
+command = /bin/sh -c "mkdir -p /run/slinit-394/a/b /run/slinit-394/disk /run/slinit-394/bind; echo x > /run/slinit-394/a/b/f; echo up > /tmp/394-up; exec sleep 600"
