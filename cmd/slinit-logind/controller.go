@@ -31,6 +31,15 @@ import (
 	"github.com/godbus/dbus/v5"
 )
 
+// askBusDaemon asks the bus daemon about the connection name, within
+// busNameTimeout: a question it never answers would keep the method that
+// asked, and its caller, waiting for good.
+func askBusDaemon(conn *dbus.Conn, method, name string, out any) error {
+	ctx, cancel := context.WithTimeout(context.Background(), busNameTimeout)
+	defer cancel()
+	return conn.BusObject().CallWithContext(ctx, "org.freedesktop.DBus."+method, 0, name).Store(out)
+}
+
 // nameOwner is the process behind a bus name: its user, and its pidfd's
 // inode, 0 where the kernel has none.
 type nameOwner struct {
@@ -41,13 +50,13 @@ type nameOwner struct {
 // errNameGone says the bus daemon knows nobody by that name.
 var errNameGone = errors.New("the name is not on the bus")
 
-// busNameTimeout bounds the question busNameOwner asks for a TakeControl,
-// and adoptAsk each of the two tries adoptControllers makes, which must be
+// busNameTimeout bounds the question busNameOwner asks for a TakeControl
+// and those about a caller's uid and pid (a variable for the tests), and
+// adoptAsk each of the two tries adoptControllers makes, which must be
 // over before adoptWait is.
-const (
-	busNameTimeout = 10 * time.Second
-	adoptAsk       = 1200 * time.Millisecond
-)
+var busNameTimeout = 10 * time.Second
+
+const adoptAsk = 1200 * time.Millisecond
 
 // busNameOwner asks the bus daemon who has name. Any error but
 // errNameGone means that it is not known, within timeout. A variable for

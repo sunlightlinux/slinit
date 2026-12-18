@@ -946,7 +946,7 @@ func registerSystemd1(conn *dbus.Conn, debug, systemBus bool) *systemd1Manager {
 	if systemBus {
 		s.callerUID = func(sender dbus.Sender) (uint32, error) {
 			var uid uint32
-			err := conn.BusObject().Call("org.freedesktop.DBus.GetConnectionUnixUser", 0, string(sender)).Store(&uid)
+			err := askBusDaemon(conn, "GetConnectionUnixUser", string(sender), &uid)
 			return uid, err
 		}
 	}

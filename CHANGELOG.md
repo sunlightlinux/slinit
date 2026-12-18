@@ -77,6 +77,10 @@ verified with `git tag -v`.
   the program it was to run never started. Taking a lock still waits for a
   password unless `--no-ask-password` is given.
 
+- `slinit-logind`: the questions about a caller's uid and pid to the bus
+  daemon are given up after 10 s and the call refused. Without an answer
+  the method waited for good, and its caller with it.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

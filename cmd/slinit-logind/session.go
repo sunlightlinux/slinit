@@ -1011,10 +1011,8 @@ func (m *manager) callerPID(sender string) (uint32, error) {
 	if m.conn == nil {
 		return 0, errors.New("no bus connection")
 	}
-	obj := m.conn.Object("org.freedesktop.DBus", "/org/freedesktop/DBus")
 	var pid uint32
-	if err := obj.Call("org.freedesktop.DBus.GetConnectionUnixProcessID",
-		0, sender).Store(&pid); err != nil {
+	if err := askBusDaemon(m.conn, "GetConnectionUnixProcessID", sender, &pid); err != nil {
 		return 0, err
 	}
 	return pid, nil

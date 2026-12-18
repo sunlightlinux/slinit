@@ -1039,10 +1039,8 @@ func (m *manager) callerUID(sender string) (uint32, error) {
 	if m.conn == nil {
 		return 0, errors.New("no bus connection")
 	}
-	obj := m.conn.Object("org.freedesktop.DBus", "/org/freedesktop/DBus")
 	var uid uint32
-	if err := obj.Call("org.freedesktop.DBus.GetConnectionUnixUser",
-		0, sender).Store(&uid); err != nil {
+	if err := askBusDaemon(m.conn, "GetConnectionUnixUser", sender, &uid); err != nil {
 		return 0, err
 	}
 	return uid, nil
