@@ -250,11 +250,11 @@ func applyCopy(e entry) error {
 			return nil // something of another type is there: leave it
 		}
 		if tst.Mode&unix.S_IFMT == unix.S_IFDIR && (e.plus || emptyDirAt(pfd, name)) {
-			if err := copyAt(sdfd, sname, &sst, pfd, name, e.path, e, true); err != nil {
+			if err := copyAt(sdfd, sname, &sst, pfd, name, e.path, e, true, nil); err != nil {
 				return err
 			}
 		}
-	} else if err := copyAt(sdfd, sname, &sst, pfd, name, e.path, e, false); err != nil {
+	} else if err := copyAt(sdfd, sname, &sst, pfd, name, e.path, e, false, nil); err != nil {
 		return err
 	}
 	if !e.modeSet && e.uid < 0 && e.gid < 0 {
@@ -345,8 +345,10 @@ func copyOwner(st *unix.Stat_t, e entry) (uid, gid int) {
 
 // copyAt copies sname in sdirfd (lstat'ed as sst) to name in dirfd.
 // merging says name is an existing directory to copy into, which keeps
-// its own owner and mode.
-func copyAt(sdirfd int, sname string, sst *unix.Stat_t, dirfd int, name, path string, e entry, merging bool) error {
+// its own owner and mode. into is the directory the whole copy goes to,
+// nil at the top of it: where it lies below the source, it is not copied
+// into itself.
+func copyAt(sdirfd int, sname string, sst *unix.Stat_t, dirfd int, name, path string, e entry, merging bool, into *unix.Stat_t) error {
 	uid, gid := copyOwner(sst, e)
 	perm := copyPerm(sst, uid, gid)
 	switch sst.Mode & unix.S_IFMT {
@@ -402,6 +404,12 @@ func copyAt(sdirfd int, sname string, sst *unix.Stat_t, dirfd int, name, path st
 			return &os.PathError{Op: "open", Path: path, Err: err}
 		}
 		defer unix.Close(fd)
+		if into == nil {
+			into = new(unix.Stat_t)
+			if err := unix.Fstat(fd, into); err != nil {
+				return &os.PathError{Op: "stat", Path: path, Err: err}
+			}
+		}
 		sfd, err := unix.Openat(sdirfd, sname, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 		if err != nil {
 			return &os.PathError{Op: "open", Path: sname, Err: err}
@@ -425,12 +433,15 @@ func copyAt(sdirfd int, sname string, sst *unix.Stat_t, dirfd int, name, path st
 				}
 				continue
 			}
+			if cst.Dev == into.Dev && cst.Ino == into.Ino {
+				continue
+			}
 			sub := false
 			if cst.Mode&unix.S_IFMT == unix.S_IFDIR {
 				var t unix.Stat_t
 				sub = unix.Fstatat(fd, n, &t, unix.AT_SYMLINK_NOFOLLOW) == nil && t.Mode&unix.S_IFMT == unix.S_IFDIR
 			}
-			if err := copyAt(sfd, n, &cst, fd, n, filepath.Join(path, n), e, sub); err != nil && first == nil {
+			if err := copyAt(sfd, n, &cst, fd, n, filepath.Join(path, n), e, sub, into); err != nil && first == nil {
 				first = err
 			}
 		}

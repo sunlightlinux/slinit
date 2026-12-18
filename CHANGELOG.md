@@ -240,6 +240,11 @@ verified with `git tag -v`.
   format is since 4.21.0; PID 1 read all of it into memory. A systemd unit
   file or drop-in larger than 4 MiB is refused.
 
+- `slinit-tmpfiles`: a `C` line whose target lies below its source copies
+  the source once. It copied the copy into itself, level after level,
+  until it ran out of file descriptors or of disk space, and `C+` did so
+  at every boot.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of
