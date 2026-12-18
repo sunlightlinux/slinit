@@ -116,7 +116,7 @@ func SoftReboot(logger *logging.Logger, cal *logging.CatchAllLogger) error {
 	// hand it to the new slinit binary via --restore-from-snapshot. This
 	// is what makes manual activations / pins / triggers / global env
 	// survive the in-place exec.
-	argv := softRebootArgv(os.Args, snapshot.SoftRebootPath)
+	argv := softRebootArgv(dropFdFlags(os.Args), snapshot.SoftRebootPath)
 
 	logger.Notice("Re-executing %s", execPath)
 
@@ -196,6 +196,42 @@ func injectFlag(args []string, prefix, value string) []string {
 	out = append(out, args[0], prefix+value)
 	for _, a := range args[1:] {
 		if strings.HasPrefix(a, prefix) {
+			continue
+		}
+		out = append(out, a)
+	}
+	return out
+}
+
+// dropFdFlags takes out the options that name a descriptor slinit was
+// started with, --ready-fd and --wait-fd. Both are closed by the time of
+// a soft reboot, and the number is by then one the new image has given
+// to something of its own, the Go runtime's epoll descriptor for one:
+// the socket path was written to that, and it was closed.
+func dropFdFlags(args []string) []string {
+	for _, name := range []string{"F", "ready-fd", "W", "wait-fd"} {
+		args = dropFlag(args, name)
+	}
+	return args
+}
+
+// dropFlag returns args without the option name and its value, in every
+// spelling slinit accepts: one dash or two, the value after '=' or as
+// the next word. args[0] stays.
+func dropFlag(args []string, name string) []string {
+	if len(args) == 0 {
+		return args
+	}
+	out := make([]string, 0, len(args))
+	out = append(out, args[0])
+	rest := args[1:]
+	for i := 0; i < len(rest); i++ {
+		a := rest[i]
+		if a == "-"+name || a == "--"+name {
+			i++ // and its value
+			continue
+		}
+		if strings.HasPrefix(a, "-"+name+"=") || strings.HasPrefix(a, "--"+name+"=") {
 			continue
 		}
 		out = append(out, a)

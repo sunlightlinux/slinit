@@ -1,7 +1,9 @@
 package shutdown
 
 import (
+	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 
@@ -116,5 +118,27 @@ func TestSoftRebootNilCatchAll(t *testing.T) {
 	}
 	if !execCalled {
 		t.Fatal("exec was never reached")
+	}
+}
+
+// The descriptors --ready-fd and --wait-fd name are gone at the exec, with
+// or without a snapshot, and their numbers mean something else after it.
+func TestSoftRebootDropsTheDescriptorOptions(t *testing.T) {
+	origArgs, origExec := os.Args, execFunc
+	t.Cleanup(func() { os.Args, execFunc = origArgs, origExec })
+	var got []string
+	execFunc = func(_ string, argv, _ []string) error { got = argv; return nil }
+	for _, opts := range [][]string{
+		{"--ready-fd", "3", "--wait-fd", "4"},
+		{"-F", "3", "-W", "4"},
+		{"--ready-fd=3", "-wait-fd=4"},
+	} {
+		os.Args = append(append([]string{"/sbin/slinit", "-t", "a"}, opts...), "-d", "/etc/x")
+		if err := SoftReboot(testLogger(), nil); err != nil {
+			t.Fatal(err)
+		}
+		if want := "/sbin/slinit -t a -d /etc/x"; strings.Join(got, " ") != want {
+			t.Errorf("%q: executed with %q, want %q", opts, got, want)
+		}
 	}
 }
