@@ -5,6 +5,7 @@ import (
 	"compress/gzip"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -692,4 +693,29 @@ func TestStopWriter(t *testing.T) {
 	if b.String() != "a" {
 		t.Errorf("wrote %q", b.String())
 	}
+}
+
+// A file system can report at close that the data did not fit; dump must
+// not call that core written.
+func TestDumpReportsCloseError(t *testing.T) {
+	f := newFixture(t)
+	f.add(t, 1, 100, "alpha", "/usr/bin/alpha", []byte("CORE1"))
+	old := createOutput
+	defer func() { createOutput = old }()
+	createOutput = func(path string) (io.WriteCloser, error) {
+		w, err := old(path)
+		return closeFails{w}, err
+	}
+	var out, errb bytes.Buffer
+	code := run([]string{"dump", "-o", filepath.Join(t.TempDir(), "core"), "100"}, &out, &errb)
+	if code == 0 || !strings.Contains(errb.String(), "disk quota exceeded") {
+		t.Errorf("code %d, stderr %q; want a failure that names the error of close", code, errb.String())
+	}
+}
+
+type closeFails struct{ io.WriteCloser }
+
+func (c closeFails) Close() error {
+	c.WriteCloser.Close()
+	return syscall.EDQUOT
 }

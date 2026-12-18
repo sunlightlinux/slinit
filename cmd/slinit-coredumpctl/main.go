@@ -705,19 +705,28 @@ func dump(r *coredump.Record, output string, stdout io.Writer) error {
 		return err
 	}
 	defer c.Close()
-	w := stdout
 	if output != "" {
 		if err := checkSpace(filepath.Dir(output), r.Size); err != nil {
 			return err
 		}
-		f, err := os.OpenFile(output, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+		f, err := createOutput(output)
 		if err != nil {
 			return err
 		}
-		defer f.Close()
-		w = f
+		err = copyCore(f, zr, r)
+		// A file system may report only here that the data did not fit
+		// (NFS, a disk quota).
+		if cerr := f.Close(); err == nil && cerr != nil {
+			err = fmt.Errorf("writing core: %w", cerr)
+		}
+		return err
 	}
-	return copyCore(w, zr, r)
+	return copyCore(stdout, zr, r)
+}
+
+// createOutput makes the file of dump --output; a test replaces it.
+var createOutput = func(path string) (io.WriteCloser, error) {
+	return os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
 }
 
 // debug runs the debugger on the executable and the decompressed core,

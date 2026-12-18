@@ -305,6 +305,10 @@ verified with `git tag -v`.
   `shutdown.allow` are read only when they are regular files. A FIFO in the
   place of one stopped PID 1's event loop until something wrote to it.
 
+- `slinit-coredumpctl dump --output` reports an error that the file system
+  gives only when the file is closed (NFS, a disk quota). It said nothing
+  and exited 0 with an incomplete core.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of
