@@ -24,6 +24,13 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+### Fixed
+
+- A swap area on a device that no longer answers (iSCSI, nbd, after the
+  network is stopped) held the last part of a shutdown for ever: each
+  unmount was given 90 seconds, `swapoff` had no limit. It has the same
+  one now, and the shutdown goes on with a message that names the device.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

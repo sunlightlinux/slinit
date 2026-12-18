@@ -7,6 +7,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/sunlightlinux/slinit/pkg/logging"
 	"golang.org/x/sys/unix"
@@ -347,6 +348,54 @@ func TestSwapOffCallsEachDevice(t *testing.T) {
 	want := []string{"/dev/sda2", "/swapfile"}
 	if !reflect.DeepEqual(called, want) {
 		t.Errorf("swapoff calls = %v, want %v", called, want)
+	}
+}
+
+// A swap area on a device that no longer answers held swapOff, and so the
+// shutdown, for ever. Past the limit it is left and the next one is done.
+func TestSwapOffGoesOnPastAStuckDevice(t *testing.T) {
+	swapsPath := filepath.Join(t.TempDir(), "swaps")
+	content := "Filename Type Size Used Priority\n/dev/nbd0 partition 8 8 -2\n/swapfile file 8 0 -3\n"
+	if err := os.WriteFile(swapsPath, []byte(content), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	origPath, origFn, origTimeout := swapsProcPath, swapoffFunc, swapoffTimeout
+	release := make(chan struct{})
+	t.Cleanup(func() {
+		close(release)
+		swapsProcPath, swapoffFunc, swapoffTimeout = origPath, origFn, origTimeout
+	})
+	swapsProcPath = swapsPath
+	swapoffTimeout = 50 * time.Millisecond
+
+	next := make(chan struct{})
+	swapoffFunc = func(path string) error {
+		if path == "/dev/nbd0" {
+			<-release
+			return nil
+		}
+		close(next)
+		return nil
+	}
+
+	var out strings.Builder
+	logger := logging.New(logging.LevelDebug)
+	logger.SetOutput(&out)
+	returned := make(chan struct{})
+	go func() { swapOff(logger); close(returned) }()
+	select {
+	case <-returned:
+	case <-time.After(20 * time.Second):
+		t.Fatal("swapOff did not return: a stuck swapoff holds the shutdown")
+	}
+	select {
+	case <-next:
+	default:
+		t.Error("the swap area after the stuck one was not disabled")
+	}
+	if !strings.Contains(out.String(), "/dev/nbd0 timed out") {
+		t.Errorf("the stuck device is not named in the log: %q", out.String())
 	}
 }
 

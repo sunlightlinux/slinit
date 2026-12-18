@@ -397,11 +397,33 @@ func swapOff(logger *logging.Logger) {
 	}
 
 	for _, dev := range devs {
-		if err := swapoffFunc(dev); err != nil {
+		swapoffBounded(dev, logger)
+	}
+}
+
+// swapoffTimeout bounds one swapoff, like umountTimeout one unmount.
+var swapoffTimeout = 90 * time.Second
+
+// swapoffBounded disables one swap area, waiting at most swapoffTimeout.
+// swapoff(2) reads every page in use back in, which waits for good on a
+// device the stopped network carried (iSCSI, nbd), and this is PID 1 with
+// every other process dead. Past the limit the call is left behind:
+// nothing in swap is needed after the reboot, so going on loses nothing.
+func swapoffBounded(dev string, logger *logging.Logger) {
+	done := make(chan error, 1)
+	swapoff := swapoffFunc
+	crashguard.Go("shutdown.swapoffBounded", func() { done <- swapoff(dev) })
+	timer := time.NewTimer(swapoffTimeout)
+	defer timer.Stop()
+	select {
+	case err := <-done:
+		if err != nil {
 			logger.Debug("swapoff(%s): %v", dev, err)
 		} else {
 			logger.Debug("Swap disabled: %s", dev)
 		}
+	case <-timer.C:
+		logger.Error("Disabling swap on %s timed out after %v, going on without it", dev, swapoffTimeout)
 	}
 }
 
