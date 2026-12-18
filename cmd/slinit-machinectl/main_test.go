@@ -35,6 +35,32 @@ func TestDoRegisterAndLookup(t *testing.T) {
 	}
 }
 
+// The usage and the man page put the options after <name> <pid>.
+func TestDoRegisterOptionsAfterPID(t *testing.T) {
+	defer withRegistryDir(t)()
+
+	for _, args := range [][]string{
+		{"alpha", "4242", "--class=container", "--service=alpha-svc", "--root=/mnt/alpha"},
+		{"--class=container", "alpha", "--service=alpha-svc", "4242", "--root", "/mnt/alpha"},
+	} {
+		if err := doRegister(args); err != nil {
+			t.Errorf("register %q: %v", args, err)
+			continue
+		}
+		m, err := machine.Lookup("alpha")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if m == nil || m.PID != 4242 || m.Class != "container" || m.Service != "alpha-svc" || m.Root != "/mnt/alpha" {
+			t.Errorf("register %q stored %+v", args, m)
+		}
+		machine.Unregister("alpha")
+	}
+	if err := doRegister([]string{"alpha", "4242", "--class=container", "extra"}); err == nil {
+		t.Error("a third argument was accepted")
+	}
+}
+
 func TestDoRegisterRejectsBadArgs(t *testing.T) {
 	defer withRegistryDir(t)()
 

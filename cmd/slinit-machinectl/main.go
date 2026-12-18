@@ -94,16 +94,26 @@ func doRegister(args []string) error {
 	fs.StringVar(&class, "class", "", "informational class tag (container/vm/namespace/chroot)")
 	fs.StringVar(&service, "service", "", "slinit service that owns this container")
 	fs.StringVar(&root, "root", "", "container rootfs as visible from the host (else /proc/PID/root)")
-	if err := fs.Parse(args); err != nil {
-		return err
+	// Options before or after <name> <pid>, as the usage shows them: the
+	// flag package alone stops at the first argument that is not one.
+	var pos []string
+	for {
+		if err := fs.Parse(args); err != nil {
+			return err
+		}
+		if fs.NArg() == 0 {
+			break
+		}
+		pos = append(pos, fs.Arg(0))
+		args = fs.Args()[1:]
 	}
-	if fs.NArg() != 2 {
-		return fmt.Errorf("register: want <name> <pid>, got %d args", fs.NArg())
+	if len(pos) != 2 {
+		return fmt.Errorf("register: want <name> <pid>, got %d args", len(pos))
 	}
-	name := fs.Arg(0)
-	pid, err := strconv.Atoi(fs.Arg(1))
+	name := pos[0]
+	pid, err := strconv.Atoi(pos[1])
 	if err != nil {
-		return fmt.Errorf("register: pid %q: %w", fs.Arg(1), err)
+		return fmt.Errorf("register: pid %q: %w", pos[1], err)
 	}
 	return machine.Register(machine.Machine{
 		Name: name, PID: pid, Class: class, Service: service, Root: root,

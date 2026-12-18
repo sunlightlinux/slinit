@@ -212,6 +212,10 @@ verified with `git tag -v`.
   temporary directory. A termination or hangup is passed on to the debugger,
   which also no longer starts with SIGINT ignored.
 
+- `slinit-machinectl register` takes its options after the name and PID, as
+  its usage and man page show them. It took them only before, and answered
+  the documented command with "want <name> <pid>, got 3 args".
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of
