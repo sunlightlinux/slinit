@@ -159,6 +159,14 @@ verified with `git tag -v`.
   `slinit-timedatectl status` no longer hangs on one that takes the
   connection and does not answer.
 
+- The journal does not give a message the name of another process. The
+  sender's `_comm`, `_exe` and `_cmdline` are read from `/proc` after the
+  message arrives; a sender that had exited by then, and whose PID had been
+  taken over, was recorded with the new process's. Both the journal's
+  socket and `/dev/log` now check, by the pidfd of the sender, that the PID
+  was still its own, and leave the fields empty when it was not. Needs
+  Linux 6.5; before it, as until now.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

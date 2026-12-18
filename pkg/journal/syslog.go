@@ -114,6 +114,7 @@ func NewSyslogReader(emitter *Emitter, path string) (*SyslogReader, error) {
 	var setErr error
 	if err := raw.Control(func(fd uintptr) {
 		setErr = unix.SetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_PASSCRED, 1)
+		PassSenderPidfd(int(fd))
 	}); err != nil {
 		return fail(fmt.Errorf("journal: %s: %w", path, err))
 	}
@@ -141,7 +142,7 @@ func (r *SyslogReader) Run(ctx context.Context) {
 	})
 
 	buf := make([]byte, syslogMaxDatagram)
-	oob := make([]byte, unix.CmsgSpace(unix.SizeofUcred))
+	oob := make([]byte, SenderOOBSize)
 	for {
 		n, oobn, _, _, err := r.conn.ReadMsgUnix(buf, oob)
 		if err != nil {
@@ -173,6 +174,7 @@ func (r *SyslogReader) handle(data, oob []byte) {
 			fmt.Fprintf(os.Stderr, "journal: syslog message dropped, parser panic: %v\n", p)
 		}
 	}()
+	defer CloseSenderPidfd(oob)
 
 	cred, ok := parseCred(oob)
 	if !ok {
@@ -197,6 +199,9 @@ func (r *SyslogReader) handle(data, oob []byte) {
 	evt.Transport = TransportSyslog
 	evt.Pid, evt.Uid, evt.Gid = int(cred.Pid), int(cred.Uid), int(cred.Gid)
 	evt.Comm, evt.Exe = procIdentity(int(cred.Pid))
+	if SenderGone(oob) { // the pid, and the names, may be another's now
+		evt.Comm, evt.Exe = "", ""
+	}
 	_ = r.emitter.Emit(evt)
 }
 
