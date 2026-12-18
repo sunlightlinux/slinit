@@ -89,9 +89,9 @@ type Server struct {
 	SwitchRootFunc func(newroot, newinit string) error
 
 	// SwitchRootReady, when set, is asked before a CmdSwitchRoot is
-	// ACKed; a non-nil error is sent to the client as RplyBadReq and
+	// ACKed whether the switch it names can be made; a non-nil error is sent to the client as RplyBadReq and
 	// the switch is not attempted.
-	SwitchRootReady func() error
+	SwitchRootReady func(newroot, newinit string) error
 
 	// SuspendFunc writes the requested power state to
 	// /sys/power/state. Blocks until wake (for "mem", "freeze",

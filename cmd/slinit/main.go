@@ -1795,11 +1795,14 @@ func main() {
 		// The switch stops the services through the event loop, which
 		// does not exist yet while the boot services are being started
 		// nor once it has returned (a boot-failure menu).
-		ctrlServer.SwitchRootReady = func() error {
+		ctrlServer.SwitchRootReady = func(newroot, newinit string) error {
 			if !shutdownGate.Ready() {
 				return errors.New("switch-root: not ready, no event loop is running (boot still starting, or boot failed)")
 			}
-			return nil
+			// Before the ACK, so that the client is told of a wrong
+			// path. The switch checks again: it may come a little later.
+			_, err := switchroot.Precheck(newroot, newinit)
+			return err
 		}
 		ctrlServer.SwitchRootFunc = func(newroot, newinit string) error {
 			resolved, err := switchroot.Precheck(newroot, newinit)

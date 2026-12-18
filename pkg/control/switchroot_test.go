@@ -98,7 +98,7 @@ func TestSwitchRootRefusedWhenNotReady(t *testing.T) {
 	server, sockPath := setupTestServer(t)
 	defer server.Stop()
 	called := make(chan struct{}, 1)
-	server.SwitchRootReady = func() error { return errors.New("not ready") }
+	server.SwitchRootReady = func(_, _ string) error { return errors.New("not ready") }
 	server.SwitchRootFunc = func(string, string) error {
 		called <- struct{}{}
 		return nil

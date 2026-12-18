@@ -805,6 +805,9 @@ service name or rejected.
     into *NEWROOT*, deletes the initramfs contents (when */* is
     ramfs / tmpfs), *mount --move NEWROOT /*, **chroot**(2)s
     into it, and **execve**(2)s *INIT* with PID 1 preserved.
+    A *NEWROOT* that is not a mounted directory, or an *INIT* that is
+    not an executable file in it, is refused with the reason before
+    anything is stopped.
     On success the CLI never sees the resulting state — the
     kernel now runs the new *INIT*. finit-parity (`initctl
     switch_root`).
