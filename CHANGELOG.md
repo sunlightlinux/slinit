@@ -128,6 +128,12 @@ verified with `git tag -v`.
   type, and `StopWhenUnneeded=on` was dropped with a warning. All of systemd's
   spellings of a boolean are read now, for every directive that takes one.
 
+- `restrict-address-families` knows every family name systemd does. It knew
+  ten, and a service naming another did not start: ModemManager's own unit
+  (`AF_QIPCRTR`), or any with `AF_ALG` or `AF_KEY`. A name nobody knows in a
+  systemd unit's allow-list is left out with a warning, as systemd does,
+  instead of failing the start.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

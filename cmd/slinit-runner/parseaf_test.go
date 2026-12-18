@@ -18,6 +18,9 @@ func TestParseAFList(t *testing.T) {
 		{"unprefixed", []string{"INET"}, []int{2}},
 		{"lowercase", []string{"af_inet"}, []int{2}},
 		{"mixed", []string{"AF_UNIX", "INET6", "17"}, []int{1, 10, 17}},
+		// ModemManager's unit names AF_QIPCRTR; AF_ALG and AF_KEY are
+		// other units'.
+		{"less common", []string{"AF_QIPCRTR", "alg", "AF_KEY", "AF_XDP"}, []int{42, 38, 15, 44}},
 		{"blanks-dropped", []string{"", " ", "AF_UNIX"}, []int{1}},
 	}
 	for _, tc := range cases {
