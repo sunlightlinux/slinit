@@ -94,7 +94,7 @@ driver logged for a device carries **KERNEL_SUBSYSTEM** and
 (**KERNEL_SUBSYSTEM=pci**), and the STARTED event of a start that a
 condition skipped carries the reason in **SLINIT_START_SKIPPED**. The names
 **-o verbose** and **--fields** use instead of export's, **UNIT**,
-**TRANSPORT**, **TS_NSEC** and **MTS_NSEC**, are not export's: they
+**TRANSPORT**, **TS_NSEC**, **MTS_NSEC** and **BTS_NSEC**, are not export's: they
 match only a field of that name an entry's sender set, which export
 prints. Only the fields starting with **_** are the journal's own word;
 a sender may set any other, a **PRIORITY** or **MESSAGE** beside the
@@ -293,7 +293,12 @@ the same word, as in **-ocat**, **-tsshd**, **-p3** or **-b-1**
     - **short** (default) — `Jan 02 15:04:05 host unit[pid]: msg`
     - **short-precise** / **short-iso** / **short-iso-precise** /
       **short-full** — timestamp-flavour variants
-    - **short-monotonic** — kernel monotonic clock
+    - **short-monotonic** — kernel monotonic clock; it stops while the
+      machine is suspended
+    - **short-boottime** — as short-monotonic, but `CLOCK_BOOTTIME`, which
+      includes the time spent suspended (since 4.22.0). An entry written
+      before the boottime was recorded has none and is not shown in this
+      mode
     - **short-delta** — as short-monotonic, with the time since the
       previous entry in `<  >`; a `*` marks a difference taken from the
       wall clock because the entries are of different boots (since 4.21.0)

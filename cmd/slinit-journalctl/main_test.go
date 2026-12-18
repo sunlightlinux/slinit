@@ -1734,6 +1734,7 @@ func TestAllOutputFormatsRoundtrip(t *testing.T) {
 	e := &journal.Event{
 		Ts:               time.Date(2026, 9, 3, 22, 53, 17, 123_456_000, time.UTC).UnixNano(),
 		Mts:              5_123_456_000, // 5.123456 seconds since boot
+		Bts:              3_605_123_456_000,
 		Msg:              "test message",
 		SyslogIdentifier: "svc",
 		Unit:             "svc",

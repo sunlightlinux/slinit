@@ -54,6 +54,14 @@ verified with `git tag -v`.
   `slinit-journalctl`), which shows the entries as before; entries 4.21.1
   appends to such a file read as "not known". Since 4.22.0.
 
+- **`slinit-journalctl -o short-boottime`** prints `CLOCK_BOOTTIME`, which
+  keeps counting while the machine is suspended, where `short-monotonic`
+  stops. An entry from before the boottime was recorded is not shown in this
+  mode (it has none; showing 0 or the monotonic time would be wrong), as
+  with `journalctl -o short-boottime`. `-o export` prints
+  `__BOOTTIME_TIMESTAMP=` (µs), `-o json` `bts` (ns) and `-o verbose`
+  `BTS_NSEC`, each only when it is known. Since 4.22.0.
+
 ### Fixed
 
 - A swap area on a device that no longer answers (iSCSI, nbd, after the

@@ -69,6 +69,7 @@ const (
 	fmtShortISOPrecise outputFormat = "short-iso-precise"
 	fmtShortFull       outputFormat = "short-full"
 	fmtShortMonotonic  outputFormat = "short-monotonic"
+	fmtShortBoottime   outputFormat = "short-boottime"
 	fmtShortUnix       outputFormat = "short-unix"
 	fmtShortDelta      outputFormat = "short-delta"
 	fmtCat             outputFormat = "cat"
@@ -86,7 +87,7 @@ const (
 // can print a stable, human-friendly enumeration.
 var validFormats = []outputFormat{
 	fmtShort, fmtShortPrecise, fmtShortISO, fmtShortISOPrecise,
-	fmtShortFull, fmtShortMonotonic, fmtShortDelta, fmtShortUnix,
+	fmtShortFull, fmtShortMonotonic, fmtShortBoottime, fmtShortDelta, fmtShortUnix,
 	fmtCat, fmtWithUnit,
 	fmtJSON, fmtJSONPretty, fmtJSONSSE, fmtJSONSeq,
 	fmtVerbose, fmtExport,
@@ -4410,6 +4411,8 @@ func render(out io.Writer, f outputFormat, e *journal.Event, ro renderOpts) erro
 		// Monotonic clock reads e.Mts, not e.Ts. Route through a
 		// dedicated path that swaps the timestamp source.
 		return renderShortMonotonic(out, e, ro)
+	case fmtShortBoottime:
+		return renderShortBoottime(out, e, ro)
 	case fmtShortDelta:
 		return renderShortDelta(out, e, ro)
 	case fmtShortUnix:
@@ -4619,6 +4622,7 @@ func renderJSON(out io.Writer, e *jsonEvent) error {
 type jsonEvent struct {
 	Ts               int64             `json:"ts"`
 	Mts              int64             `json:"mts"`
+	Bts              int64             `json:"bts,omitempty"`
 	Msg              string            `json:"msg,omitempty"`
 	Prio             *journal.Priority `json:"prio,omitempty"`
 	Unit             string            `json:"unit,omitempty"`
@@ -4641,10 +4645,10 @@ type jsonEvent struct {
 // only the fields named, by the names -o export and -o verbose print
 // them, besides the timestamps and the boot ID, which journalctl's JSON
 // keeps whatever the list (__REALTIME_TIMESTAMP, __MONOTONIC_TIMESTAMP,
-// _BOOT_ID).
+// __BOOTTIME_TIMESTAMP if known, _BOOT_ID).
 func (ro renderOpts) jsonView(e *journal.Event) *jsonEvent {
 	v := &jsonEvent{
-		Ts: e.Ts, Mts: e.Mts, Msg: e.Msg, Prio: &e.Prio, Unit: e.Unit,
+		Ts: e.Ts, Mts: e.Mts, Bts: e.Bts, Msg: e.Msg, Prio: &e.Prio, Unit: e.Unit,
 		Namespace: e.Namespace, SyslogIdentifier: e.SyslogIdentifier,
 		Fields: e.Fields, Transport: e.Transport, Pid: e.Pid,
 		Comm: e.Comm, Exe: e.Exe, Cmdline: e.Cmdline,
@@ -4729,6 +4733,9 @@ func renderVerbose(out io.Writer, e *journal.Event, ro renderOpts) error {
 		formatTime(e.Ts, timeISO, ro.utc), e.Ts/1_000_000_000, e.Ts%1_000_000_000)
 	writeFieldFiltered(out, ro, "TS_NSEC", strconv.FormatInt(e.Ts, 10))
 	writeFieldFiltered(out, ro, "MTS_NSEC", strconv.FormatInt(e.Mts, 10))
+	if e.Bts > 0 {
+		writeFieldFiltered(out, ro, "BTS_NSEC", strconv.FormatInt(e.Bts, 10))
+	}
 	writeFieldFiltered(out, ro, "PRIORITY", e.Prio.String())
 	writeFieldFiltered(out, ro, "TRANSPORT", string(e.Transport))
 	writeFieldFiltered(out, ro, "UNIT", e.Unit)
@@ -4773,6 +4780,9 @@ func renderExport(out io.Writer, e *journal.Event, ro renderOpts) error {
 	// Timestamps + core.
 	fmt.Fprintf(out, "__REALTIME_TIMESTAMP=%d\n", e.Ts/1000) // us
 	fmt.Fprintf(out, "__MONOTONIC_TIMESTAMP=%d\n", e.Mts/1000)
+	if e.Bts > 0 { // optional: not known for an entry written before it was recorded
+		fmt.Fprintf(out, "__BOOTTIME_TIMESTAMP=%d\n", e.Bts/1000)
+	}
 	// The fields come from the accessor FIELD=VALUE matches use, so
 	// what export prints is what a match finds. Freeform fields last,
 	// sorted, as renderVerbose prints them.
@@ -4831,6 +4841,20 @@ func renderShortMonotonic(out io.Writer, e *journal.Event, ro renderOpts) error 
 	// duplicating the whole renderShort body just to swap one field.
 	shadow := *e
 	shadow.Ts = e.Mts
+	return renderShort(out, &shadow, timeMonotonic, ro)
+}
+
+// renderShortBoottime is short-monotonic with CLOCK_BOOTTIME, which
+// counts the time the machine was suspended. An entry that does not
+// carry one (written before it was recorded) is not shown, as
+// journalctl -o short-boottime does not show it: 0 would put it at the
+// start of the boot, and the monotonic time would be a wrong answer.
+func renderShortBoottime(out io.Writer, e *journal.Event, ro renderOpts) error {
+	if e.Bts <= 0 {
+		return nil
+	}
+	shadow := *e
+	shadow.Ts = e.Bts
 	return renderShort(out, &shadow, timeMonotonic, ro)
 }
 
@@ -5029,7 +5053,7 @@ Flags:
       --no-tail               Show all matches (inverse of default -n heuristic)
   -o, --output=FMT            Output format:
                               short (default), short-precise, short-iso,
-                              short-iso-precise, short-full, short-monotonic, short-delta,
+                              short-iso-precise, short-full, short-monotonic, short-boottime, short-delta,
                               short-unix, cat, with-unit,
                               json, json-pretty, json-sse, json-seq,
                               verbose, export
