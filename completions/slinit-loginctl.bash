@@ -38,7 +38,7 @@ _comp_slinit_loginctl() {
     cur="${COMP_WORDS[COMP_CWORD]}"
     prev="${COMP_WORDS[COMP_CWORD-1]}"
     if [[ "$cur" == -* ]]; then
-        _comp_slinit_loginctl_words '-P' '-a' '--all' '--boot-loader-entry=' '--boot-loader-menu=' '--check-inhibitors=' '--dry-run' '--firmware-setup' '-h' '--help' '-i' '--ignore-inhibitors' '-j' '--json=' '--kill-whom=' '-n' '--lines=' '--no-ask-password' '--no-legend' '--no-wall' '-p' '--property=' '--reboot-argument=' '-s' '--signal=' '--value' '--version' '--when='
+        _comp_slinit_loginctl_words '-P' '-a' '--all' '--boot-loader-entry=' '--boot-loader-menu=' '--check-inhibitors=' '--dry-run' '--firmware-setup' '-h' '--help' '-i' '--ignore-inhibitors' '-j' '--json=' '--kill-whom=' '-n' '--lines=' '--no-ask-password' '--no-legend' '--no-wall' '-o' '--output=' '-p' '--property=' '--reboot-argument=' '-s' '--signal=' '--value' '--version' '--when='
         if [[ ${#COMPREPLY[@]} -eq 1 && "${COMPREPLY[0]}" == *= ]]; then
             compopt -o nospace 2>/dev/null
         fi

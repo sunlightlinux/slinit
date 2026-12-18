@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -500,31 +502,45 @@ func TestListAlias(t *testing.T) {
 	}
 }
 
-// -n/--lines and -o/--output pick loginctl's journal excerpt in the
-// status commands. slinit-journalctl cannot select the entries of a
-// session, user or seat, so there is none. Any valid count stays
-// accepted, as it has been since 4.6.0 (STABILITY.md); an output mode,
-// an unknown option before, is refused saying why.
-func TestJournalOptionsRefused(t *testing.T) {
-	for _, argv := range [][]string{{"user-status", "-n", "20"}, {"session-status", "--lines=5"}, {"-n5", "seat-status"}} {
+// -n/--lines and -o/--output shape loginctl's journal excerpt in the
+// status commands. A valid value is accepted by all of them, also by the
+// two that show no journal here (-n has been since 4.6.0, STABILITY.md).
+func TestJournalOptions(t *testing.T) {
+	for _, argv := range [][]string{
+		{"user-status", "-n", "20"}, {"session-status", "--lines=5"}, {"-n5", "seat-status"}, {"user-status", "-n", "0"},
+		{"session-status", "-o", "short"}, {"user-status", "--output=json"}, {"-ocat", "user-status"},
+	} {
 		if _, err := parseArgs(argv); err != nil {
 			t.Errorf("%v: %v, want accepted", argv, err)
 		}
 	}
 	for _, argv := range [][]string{
-		{"session-status", "-o", "short"}, {"user-status", "--output=json"}, {"-ocat", "user-status"},
+		{"user-status", "--lines=x"}, {"user-status", "-o"}, {"user-status", "-o", "tall"}, {"user-status", "--output="},
 	} {
-		_, err := parseArgs(argv)
-		if err == nil || !strings.Contains(err.Error(), "not supported") {
-			t.Errorf("%v: %v, want a not-supported error", argv, err)
+		if _, err := parseArgs(argv); err == nil {
+			t.Errorf("%v accepted", argv)
 		}
 	}
-	if _, err := parseArgs([]string{"user-status", "-n", "0"}); err != nil {
-		t.Errorf("-n 0: %v", err)
+	if o, err := parseArgs([]string{"-o", "help"}); err != nil || !o.outputHelp {
+		t.Errorf("-o help: %+v, %v", o, err)
 	}
-	for _, argv := range [][]string{{"user-status", "--lines=x"}, {"user-status", "-o"}} {
-		if _, err := parseArgs(argv); err == nil || strings.Contains(err.Error(), "not supported") {
-			t.Errorf("%v: %v, want a usage error", argv, err)
-		}
+}
+
+// Every mode -o accepts is one slinit-journalctl has, and the reverse: a
+// mode it does not know would make the query fail, and show no lines.
+func TestOutputModesAreJournalctls(t *testing.T) {
+	src, err := os.ReadFile("../slinit-journalctl/main.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var modes []string
+	for _, m := range regexp.MustCompile(`(?m)^\tfmt\w+ +(?:outputFormat )?= "([a-z-]+)"$`).FindAllStringSubmatch(string(src), -1) {
+		modes = append(modes, m[1])
+	}
+	ours := slices.Clone(journalOutputs)
+	slices.Sort(ours)
+	slices.Sort(modes)
+	if len(modes) == 0 || !slices.Equal(ours, modes) {
+		t.Errorf("-o takes %q, slinit-journalctl %q", ours, modes)
 	}
 }

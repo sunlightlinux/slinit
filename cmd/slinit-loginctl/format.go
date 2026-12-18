@@ -251,7 +251,7 @@ func sessionStatus(w io.Writer, b login1, id string) error {
 	return nil
 }
 
-func userStatus(w io.Writer, b login1, u string, lines int) error {
+func userStatus(w io.Writer, b login1, u string, lines int, output string) error {
 	uid, err := resolveUID(u)
 	if err != nil {
 		return err
@@ -276,11 +276,11 @@ func userStatus(w io.Writer, b login1, u string, lines int) error {
 	bl.print(w)
 	// loginctl shows the journal of the user's slice. slinit's journal
 	// records no slice or session, only the sender's _UID, so these are
-	// the lines of the user's processes since they logged in. A uid of 0
-	// is not recorded, so root's would be nobody's: none are shown.
+	// the lines of the user's processes since they logged in. Root's
+	// would be those of every system daemon: none are shown.
 	if lines > 0 && uid != 0 {
 		ts, _ := props["Timestamp"].Value().(uint64)
-		if out := userJournal(uid, ts, lines); len(out) > 0 {
+		if out := userJournal(uid, ts, lines, output); len(out) > 0 {
 			fmt.Fprintln(w)
 			w.Write(out)
 		}
@@ -293,17 +293,20 @@ func userStatus(w io.Writer, b login1, u string, lines int) error {
 // the system journal through slinit-journalctl, as slinitctl status gets
 // a service's. Nothing when it is not installed or the query fails: the
 // system journal is served to root only, and the status above is the
-// answer either way.
+// answer either way. output is slinit-journalctl's -o, "" for short.
 // userJournalTimeout bounds the query. loginctl did not use the control
 // socket before -n; a wedged PID 1 must not hang it now.
 var userJournalTimeout = 3 * time.Second
 
-var userJournal = func(uid uint32, since uint64, n int) []byte {
+var userJournal = func(uid uint32, since uint64, n int, output string) []byte {
 	bin, err := exec.LookPath("slinit-journalctl")
 	if err != nil {
 		return nil
 	}
-	args := []string{"--system", "-q", "--no-pager", "-o", "short", "-n", strconv.Itoa(n)}
+	if output == "" {
+		output = "short"
+	}
+	args := []string{"--system", "-q", "--no-pager", "-o", output, "-n", strconv.Itoa(n)}
 	if since != 0 {
 		args = append(args, "--since", time.UnixMicro(int64(since)).UTC().Format(time.RFC3339))
 	}

@@ -35,6 +35,7 @@ for __c in slinit-loginctl loginctl
     complete -c $__c -l no-ask-password -d 'Do not let polkit ask for a password'
     complete -c $__c -l no-legend -d 'Do not show the headers and footers'
     complete -c $__c -l no-wall -d 'Do not send a wall message'
+    complete -c $__c -s o -l output -d 'user-status: the format of those lines, as'
     complete -c $__c -s p -l property -d 'Show only properties by this name'
     complete -c $__c -l reboot-argument -d 'The reboot parameter'
     complete -c $__c -s s -l signal -d 'Which signal to send'

@@ -160,8 +160,8 @@ polkit, for a user, allows overriding it).
     so these are the lines whose **_UID** is the user's, since the user
     logged in: **slinit-journalctl -n** *N* **--since** *LOGIN*
     **_UID=**\ *UID*. That takes in a system service running as the user
-    and leaves out a root process in their session. A uid of 0 is not
-    recorded, so root's **user-status** shows none. The lines come from
+    and leaves out a root process in their session. Root's
+    **user-status** shows none, as its uid is every system daemon's. The lines come from
     the system journal through **slinit-journalctl**(8), which only root
     may query: for anyone else, without it installed, and when the query
     takes longer than 3 seconds, none are shown, and the output is what
@@ -173,10 +173,11 @@ polkit, for a user, allows overriding it).
     **seat-status** shows no journal.
 
 **-o**, **--output**=*MODE*
-:   Refused as not supported (since 4.15.0; before, an unknown option,
-    with the same exit status): it picks the format of the journal
-    excerpt, which **user-status -n** shows in the short format only and
-    the other status commands do not show (see **--lines**).
+:   The format of the journal lines **user-status -n** ends with: one of
+    **slinit-journalctl**(8)'s **-o** modes, **short** by default;
+    **-o help** lists them. Without **-n** no lines are shown, whatever
+    the mode, and the other status commands, which show none, accept it
+    as they accept **-n** (since 4.22.0; before, the option was refused).
 
 **-a**, **--all**
 :   With a **show-** command, also print empty properties and those with

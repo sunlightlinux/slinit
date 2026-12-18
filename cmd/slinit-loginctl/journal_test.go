@@ -19,12 +19,13 @@ func TestStatusJournalLines(t *testing.T) {
 		uid   uint32
 		since uint64
 		n     int
+		out   string
 	}
 	var calls []call
 	old := userJournal
 	t.Cleanup(func() { userJournal = old })
-	userJournal = func(uid uint32, since uint64, n int) []byte {
-		calls = append(calls, call{uid, since, n})
+	userJournal = func(uid uint32, since uint64, n int, output string) []byte {
+		calls = append(calls, call{uid, since, n, output})
 		return []byte("Dec 07 10:00:00 host bash[12]: one\nDec 07 10:00:01 host bash[12]: two\n")
 	}
 	b := newFakeBus()
@@ -49,11 +50,15 @@ func TestStatusJournalLines(t *testing.T) {
 	if got != want {
 		t.Errorf("user-status -n 2:\n%q\nwant:\n%q", got, want)
 	}
-	if len(calls) != 1 || calls[0] != (call{1000, 1795899165000000, 2}) {
+	if len(calls) != 1 || calls[0] != (call{1000, 1795899165000000, 2, ""}) {
 		t.Errorf("journal asked %+v, want uid 1000 since the user's login, 2 lines", calls)
 	}
-	// Root: the journal leaves a uid of 0 unrecorded, so there is
-	// nothing to select by; no lines rather than everyone's.
+	calls = nil
+	run(t, b, "user-status", "-n", "2", "-o", "json", "1000")
+	if len(calls) != 1 || calls[0].out != "json" {
+		t.Errorf("-o json: journal asked %+v", calls)
+	}
+	// Root: every system daemon's lines have that uid; none are shown.
 	calls = nil
 	if got := run(t, b, "user-status", "-n", "5", "0"); strings.Contains(got, "bash[12]") || len(calls) != 0 {
 		t.Errorf("root's user-status asked the journal (%d calls):\n%s", len(calls), got)
@@ -76,7 +81,7 @@ func TestUserJournalRunsJournalctl(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir)
-	if got := string(userJournal(1000, 1795899165000000, 3)); got != "line\n" {
+	if got := string(userJournal(1000, 1795899165000000, 3, "")); got != "line\n" {
 		t.Errorf("output %q", got)
 	}
 	args, _ := os.ReadFile(argsFile)
@@ -85,8 +90,12 @@ func TestUserJournalRunsJournalctl(t *testing.T) {
 	if string(args) != want {
 		t.Errorf("argv:\n%s\nwant:\n%s", args, want)
 	}
+	userJournal(1000, 0, 3, "cat")
+	if args, _ = os.ReadFile(argsFile); !strings.Contains(string(args), "\n-o\ncat\n") {
+		t.Errorf("-o cat: argv:\n%s", args)
+	}
 	os.Remove(argsFile)
-	userJournal(1000, 0, 3)
+	userJournal(1000, 0, 3, "")
 	args, _ = os.ReadFile(argsFile)
 	if strings.Contains(string(args), "--since") {
 		t.Errorf("no login time, still a --since:\n%s", args)
@@ -95,11 +104,11 @@ func TestUserJournalRunsJournalctl(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "slinit-journalctl"), []byte("#!/bin/sh\necho partial\nexit 1\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if got := userJournal(1000, 0, 3); len(got) != 0 {
+	if got := userJournal(1000, 0, 3, ""); len(got) != 0 {
 		t.Errorf("a failing query printed %q", got)
 	}
 	t.Setenv("PATH", t.TempDir())
-	if got := userJournal(1000, 0, 3); len(got) != 0 {
+	if got := userJournal(1000, 0, 3, ""); len(got) != 0 {
 		t.Errorf("no slinit-journalctl, printed %q", got)
 	}
 }
@@ -117,7 +126,7 @@ func TestUserJournalBounded(t *testing.T) {
 	userJournalTimeout = 200 * time.Millisecond
 	t.Cleanup(func() { userJournalTimeout = old })
 	start := time.Now()
-	got := userJournal(1000, 0, 3)
+	got := userJournal(1000, 0, 3, "")
 	if d := time.Since(start); d > 5*time.Second {
 		t.Errorf("userJournal took %v", d)
 	}

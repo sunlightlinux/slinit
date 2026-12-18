@@ -120,6 +120,10 @@ verified with `git tag -v`.
   with `--replace` is refused, where systemd would purge the files of every
   installed package. Since 4.22.0.
 
+- `slinit-loginctl -o MODE` picks the format of the journal lines
+  `user-status -n` ends with, as `loginctl -o` does (`json`, `cat`,
+  `short-iso`, ...; `-o help` lists them). It was refused. Since 4.22.0.
+
 ### Fixed
 
 - A swap area on a device that no longer answers (iSCSI, nbd, after the

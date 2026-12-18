@@ -38,6 +38,8 @@ _comp_slinit_loginctl() {
         '--no-ask-password:Do not let polkit ask for a password'
         '--no-legend:Do not show the headers and footers'
         '--no-wall:Do not send a wall message'
+        '-o:user-status\: the format of those lines, as'
+        '--output=:user-status\: the format of those lines, as'
         '-p:Show only properties by this name'
         '--property=:Show only properties by this name'
         '--reboot-argument=:The reboot parameter'

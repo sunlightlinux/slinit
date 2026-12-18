@@ -30,6 +30,7 @@ import (
 	"io"
 	"os"
 	"os/user"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -53,6 +54,9 @@ type options struct {
 	killWhom string
 	lines    int // -n: journal lines user-status ends with; 0, the default, none
 
+	output string // -o: the format of those lines, "" for short
+
+	outputHelp    bool
 	help          bool
 	showVersion   bool
 	noAskPassword bool
@@ -68,6 +72,10 @@ func main() {
 	}
 	if opts.help {
 		printHelp(os.Stdout)
+		return
+	}
+	if opts.outputHelp {
+		fmt.Println(strings.Join(journalOutputs, "\n"))
 		return
 	}
 	if opts.showVersion {
@@ -152,11 +160,21 @@ func parseArgs(argv []string) (options, error) {
 			opts.lines = n
 			continue
 		}
-		if _, ok, err := flagValue(argv, &i, a, "--output", "-o"); ok {
+		if v, ok, err := flagValue(argv, &i, a, "--output", "-o"); ok {
+			// The format of those journal lines; as -n, accepted by the
+			// commands that show none.
 			if err != nil {
 				return opts, err
 			}
-			return opts, errors.New(journalUnsupported("--output"))
+			if v == "help" {
+				opts.outputHelp = true
+				return opts, nil
+			}
+			if !slices.Contains(journalOutputs, v) {
+				return opts, fmt.Errorf("unknown output %q (-o help lists them)", v)
+			}
+			opts.output = v
+			continue
 		}
 		matched := false
 		for _, f := range []struct {
@@ -276,12 +294,12 @@ func parseArgs(argv []string) (options, error) {
 	return opts, nil
 }
 
-// journalUnsupported words the refusal of -o/--output, which shapes
-// loginctl's journal excerpt: here only user-status -n shows one, in
-// the short format.
-func journalUnsupported(flag string) string {
-	return flag + " is not supported: user-status -n shows its journal lines in the short format only, " +
-		"and session-status and seat-status show none, as slinit's journal cannot select a session's or seat's entries"
+// journalOutputs are the modes of -o, which slinit-journalctl takes.
+var journalOutputs = []string{
+	"short", "short-full", "short-iso", "short-iso-precise", "short-precise",
+	"short-monotonic", "short-delta", "short-boottime", "short-unix",
+	"verbose", "export", "json", "json-pretty", "json-sse", "json-seq",
+	"cat", "with-unit",
 }
 
 // parseSignal accepts a number, SIGTERM or TERM.
@@ -354,6 +372,8 @@ Options:
   -P NAME                  Equivalent to --value --property=NAME
   -a --all                 Show all properties, including empty ones
   -n --lines=N             user-status: end with the user's last N journal lines
+  -o --output=MODE         user-status: the format of those lines, as
+                           slinit-journalctl -o ("help" lists them)
      --kill-whom=WHOM      Whom to send signal to (leader or all)
   -s --signal=SIGNAL       Which signal to send
   -i --ignore-inhibitors   Override block inhibitor locks (polkit permitting)
@@ -463,7 +483,7 @@ func dispatch(w io.Writer, b login1, o options) error {
 		return nil
 
 	case "user-status":
-		return eachOf(w, orSelf(), func(u string) error { return userStatus(w, b, u, o.lines) })
+		return eachOf(w, orSelf(), func(u string) error { return userStatus(w, b, u, o.lines, o.output) })
 	case "show-user":
 		if len(o.args) == 0 {
 			return showObject(w, b, login1Path, managerIface, o)
