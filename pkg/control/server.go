@@ -251,6 +251,10 @@ func (s *Server) Stop() error {
 		connList = append(connList, conn)
 	}
 	s.mu.Unlock()
+	// Their time to take what is queued runs at once, not in turn.
+	for _, conn := range connList {
+		conn.limitWrites()
+	}
 	for _, conn := range connList {
 		conn.close()
 	}

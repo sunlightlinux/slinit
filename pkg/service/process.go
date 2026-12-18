@@ -2285,7 +2285,7 @@ func (s *ProcessService) bringUpCheckedLocked() bool {
 	}
 	// socket-set-environment: the socket is there now, so say where, for
 	// what starts after it (the global env listeners hear it, as for
-	// setenv-global; their writes are bounded, as service events are).
+	// setenv-global; nothing here waits for them).
 	// Once per opening, as systemd runs the socket's ExecStartPost= once
 	// per socket start: a restart that kept the socket open does not undo
 	// an operator's unsetenv-global or setenv-global since.

@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 	"unicode/utf8"
@@ -97,6 +98,16 @@ type Connection struct {
 	// has taken its snapshot of the services to unsubscribe from, so a
 	// listener added later would outlive the connection.
 	closing bool
+
+	// Events waiting to be written (eventqueue.go).
+	evMu       sync.Mutex
+	evBuf      []byte // framed packets, oldest first
+	evFlushing bool   // a flushEvents goroutine is running
+	evDead     bool   // nothing more is queued: the connection is closed
+	evSpare    []byte // the last buffer written, for reuse; under writeMu
+	// writesEnd is when the last write to the client must be over, once
+	// the connection is closing (limitWrites).
+	writesEnd atomic.Pointer[time.Time]
 }
 
 func newConnection(server *Server, conn net.Conn) *Connection {
@@ -141,12 +152,10 @@ var writeDeadline = 5 * time.Second
 func (c *Connection) writePacket(pktType uint8, payload []byte) error {
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
-	if c.closed {
-		return errConnClosed
+	if err := c.drainEventsLocked(); err != nil {
+		return err
 	}
-	if tc, ok := c.conn.(interface{ SetWriteDeadline(time.Time) error }); ok {
-		_ = tc.SetWriteDeadline(time.Now().Add(writeDeadline))
-	}
+	c.armWriteDeadline()
 	err := WritePacket(c.conn, pktType, payload)
 	if err != nil {
 		// A slow-reader timeout, or any failed write: part of a packet
@@ -179,15 +188,18 @@ const writeChunk = 64 << 10
 func (c *Connection) writePackets(buf []byte) error {
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
-	if c.closed {
-		return errConnClosed
+	if err := c.drainEventsLocked(); err != nil {
+		return err
 	}
-	tc, _ := c.conn.(interface{ SetWriteDeadline(time.Time) error })
+	return c.writeFramedLocked(buf)
+}
+
+// writeFramedLocked is writePackets' writing. Caller holds writeMu and
+// has seen the connection open.
+func (c *Connection) writeFramedLocked(buf []byte) error {
 	for len(buf) > 0 {
 		chunk := buf[:min(len(buf), writeChunk)]
-		if tc != nil {
-			_ = tc.SetWriteDeadline(time.Now().Add(writeDeadline))
-		}
+		c.armWriteDeadline()
 		if _, err := c.conn.Write(chunk); err != nil {
 			// As in writePacket: the stream can no longer be framed.
 			c.closed = true
@@ -199,9 +211,42 @@ func (c *Connection) writePackets(buf []byte) error {
 	return nil
 }
 
+// armWriteDeadline gives the write that follows writeDeadline, or what
+// is left of limitWrites' time. Caller holds writeMu.
+func (c *Connection) armWriteDeadline() {
+	tc, ok := c.conn.(interface{ SetWriteDeadline(time.Time) error })
+	if !ok {
+		return
+	}
+	_ = tc.SetWriteDeadline(time.Now().Add(writeDeadline))
+	// Looked at after the line above: limitWrites stores its deadline
+	// and then sets it, so whichever of the two comes last sets that one.
+	if by := c.writesEnd.Load(); by != nil {
+		_ = tc.SetWriteDeadline(*by)
+	}
+}
+
+// limitWrites gives everything still to be written to the client, a
+// write in progress included, one writeDeadline in all. Each chunk had
+// its own, so a client that reads slowly could hold close() for as many
+// of them as were queued. The first call counts.
+func (c *Connection) limitWrites() {
+	by := time.Now().Add(writeDeadline)
+	if !c.writesEnd.CompareAndSwap(nil, &by) {
+		return
+	}
+	if tc, ok := c.conn.(interface{ SetWriteDeadline(time.Time) error }); ok {
+		_ = tc.SetWriteDeadline(by)
+	}
+}
+
 func (c *Connection) close() {
 	c.closeOnce.Do(func() {
+		c.limitWrites() // before writeMu, which a write may hold
 		c.writeMu.Lock()
+		// What happened before the close still goes out, as it did when
+		// the event's own goroutine wrote it.
+		_ = c.drainEventsLocked()
 		c.closed = true
 		c.writeMu.Unlock()
 		// Unregister as listener from all unique services using revHandles
@@ -339,19 +384,24 @@ func (c *Connection) ServiceEvent(svc service.Service, event service.ServiceEven
 		return
 	}
 	// Send v5 event first, then v4 for backwards compatibility. Both
-	// go out in one write: this runs under queueMu, once per subscribed
-	// connection per transition.
+	// go out in one write.
 	buf := make([]byte, 0, 2*3+19+17)
 	buf = appendPacket(buf, InfoServiceEvent5, EncodeServiceEvent5(handle, uint8(event), svc))
 	buf = appendPacket(buf, InfoServiceEvent, EncodeServiceEvent(handle, uint8(event), svc))
-	c.writePackets(buf) //nolint: errcheck
+	c.queueEvent(buf)
 }
 
 // EnvEvent implements service.EnvListener.
 // Called when the global environment changes.
 func (c *Connection) EnvEvent(varString string, override bool) {
-	payload := EncodeEnvEvent(varString, override)
-	c.writePacket(InfoEnvEvent, payload) //nolint: errcheck
+	var buf bytes.Buffer
+	if WritePacket(&buf, InfoEnvEvent, EncodeEnvEvent(varString, override)) != nil {
+		// Too long for a packet. It used to fail in writePacket, which
+		// closes the connection.
+		c.abandon()
+		return
+	}
+	c.queueEvent(buf.Bytes())
 }
 
 // readIdleTimeout is how long serve waits for a packet before looking

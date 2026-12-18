@@ -465,6 +465,14 @@ verified with `git tag -v`.
   tree for dependency loops in one pass instead of one pass for each
   service: 1000 services in 25 layers load in half the time.
 
+- A control client that stops reading, such as a `slinitctl` or
+  `slinit-monitor` suspended with Ctrl-Z, or that is slow to read a long
+  reply, no longer holds up every start, stop and process exit for up to
+  5 seconds. Its events wait in a queue of its own, in the order they
+  happened and before any later reply; one that takes nothing for 5
+  seconds is disconnected, as before, and so is one that lets 4 MiB pile
+  up.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of
