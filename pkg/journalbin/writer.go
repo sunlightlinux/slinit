@@ -204,6 +204,7 @@ func NewWriterWithOptions(path string, opts WriterOptions) (*Writer, error) {
 		if err := decodeUUIDHex(opts.MachineID, hdr.MachineID[:]); err != nil {
 			// Same as above.
 		}
+		hdr.CompatFlags |= CompatFlagBoottime
 		if opts.FSSKey != nil {
 			hdr.CompatFlags |= CompatFlagSealed
 		}
@@ -277,6 +278,7 @@ func NewWriterWithOptions(path string, opts WriterOptions) (*Writer, error) {
 				path, w.header.TailObjectOffset, st.Size(), ErrObjectBounds)
 		}
 		w.header.State = StateOnline
+		w.header.CompatFlags |= CompatFlagBoottime
 		w.nextSeqnum = w.header.TailEntrySeqnum + 1
 
 		// Recover entry-array tail by walking the chain from the root.
@@ -547,7 +549,10 @@ func (w *Writer) Append(evt *journal.Event) (uint64, error) {
 	const entryFixedSize = ObjectHeaderSize + 8 + 8 + 8 + 16 + 8
 	entrySize := uint64(entryFixedSize + len(items))
 	buf := make([]byte, entrySize)
-	entryHdr := ObjectHeader{Type: ObjectEntry, Size: entrySize}
+	entryHdr := ObjectHeader{
+		Type: ObjectEntry, Size: entrySize,
+		Boottime: BoottimeField(evt.Bts/1000, evt.Mts/1000),
+	}
 	if err := entryHdr.EncodeInto(buf); err != nil {
 		return 0, err
 	}

@@ -50,6 +50,12 @@ const (
 // readers that don't understand them.
 const (
 	CompatFlagSealed uint32 = 1 << 0 // FSS enabled (TAG objects present)
+	// CompatFlagBoottime: the writer stores CLOCK_BOOTTIME in the
+	// reserved bytes of ENTRY object headers (see BoottimeField). A
+	// reader that does not know it still reads every entry: the field
+	// sits in bytes it ignores, and an entry appended by a writer that
+	// does not know it leaves them zero, which reads as "not known".
+	CompatFlagBoottime uint32 = 1 << 3
 )
 
 // IncompatFlag bits — reader MUST reject the file if any unknown bit
@@ -104,7 +110,7 @@ func (t ObjectType) String() string {
 }
 
 // ObjectHeaderSize is the size of the common ObjectHeader that
-// prefixes every object on disk (1 type + 1 flags + 6 reserved + 8 size).
+// prefixes every object on disk (1 type + 1 flags + 6 boottime + 8 size).
 const ObjectHeaderSize = 16
 
 // ObjectHeader is the shared prefix on every object in a .journal file.
@@ -114,10 +120,49 @@ const ObjectHeaderSize = 16
 type ObjectHeader struct {
 	Type  ObjectType
 	Flags uint8
-	// 6 bytes reserved between Flags and Size — zero on write, ignored
-	// on read. Not exposed as a field so callers can't accidentally
-	// populate it.
-	Size uint64 // total object size in bytes including this header, BEFORE alignment padding
+	// Boottime is the 48-bit BoottimeField of an ENTRY object; the
+	// six bytes between Flags and Size. Zero for every other object
+	// and for an entry whose boottime is not known.
+	Boottime uint64
+	Size     uint64 // total object size in bytes including this header, BEFORE alignment padding
+}
+
+// The boottime field of an ENTRY object holds CLOCK_BOOTTIME minus
+// CLOCK_MONOTONIC in microseconds (the time spent suspended so far
+// during the boot, and negative when a time namespace shifted one
+// clock). It is a signed 48-bit number stored with a bias of 2^47, so
+// that an all-zero field - every entry written before the field
+// existed, and one appended by a writer that does not know it - reads
+// as "not known" and not as "no suspend". systemd stores the same
+// number without the bias and marks unknown with the smallest value;
+// slinit's files are not read by systemd, and v4.21.1 appends to any
+// file it can open, so the zero value has to be the safe one.
+const (
+	boottimeBias   = int64(1) << 47
+	boottimeOffMax = boottimeBias - 1
+)
+
+// BoottimeField returns the field for an entry with the given
+// CLOCK_BOOTTIME and CLOCK_MONOTONIC in microseconds. It is 0 (not
+// known) when bootUsec is 0 or the difference does not fit.
+func BoottimeField(bootUsec, monoUsec int64) uint64 {
+	if bootUsec <= 0 {
+		return 0
+	}
+	off := bootUsec - monoUsec
+	if off > boottimeOffMax || off < -boottimeOffMax {
+		return 0
+	}
+	return uint64(off + boottimeBias)
+}
+
+// BoottimeFromField reverses BoottimeField: the entry's CLOCK_BOOTTIME
+// in microseconds, and false when the entry does not carry it.
+func BoottimeFromField(field uint64, monoUsec int64) (int64, bool) {
+	if field == 0 || field >= uint64(1)<<48 {
+		return 0, false
+	}
+	return monoUsec + int64(field) - boottimeBias, true
 }
 
 // EncodeInto writes h at buf[0:ObjectHeaderSize]. buf must be at least
@@ -128,10 +173,9 @@ func (h ObjectHeader) EncodeInto(buf []byte) error {
 	}
 	buf[0] = uint8(h.Type)
 	buf[1] = h.Flags
-	// Reserved 6 bytes at [2:8] zero-filled.
-	for i := 2; i < 8; i++ {
-		buf[i] = 0
-	}
+	// The six bytes at [2:8] hold the boottime field of an ENTRY.
+	b := h.Boottime & (1<<48 - 1)
+	buf[2], buf[3], buf[4], buf[5], buf[6], buf[7] = byte(b), byte(b>>8), byte(b>>16), byte(b>>24), byte(b>>32), byte(b>>40)
 	binary.LittleEndian.PutUint64(buf[8:16], h.Size)
 	return nil
 }
@@ -147,7 +191,9 @@ func DecodeObjectHeader(buf []byte) (ObjectHeader, error) {
 	return ObjectHeader{
 		Type:  ObjectType(buf[0]),
 		Flags: buf[1],
-		Size:  binary.LittleEndian.Uint64(buf[8:16]),
+		Boottime: uint64(buf[2]) | uint64(buf[3])<<8 | uint64(buf[4])<<16 |
+			uint64(buf[5])<<24 | uint64(buf[6])<<32 | uint64(buf[7])<<40,
+		Size: binary.LittleEndian.Uint64(buf[8:16]),
 	}, nil
 }
 

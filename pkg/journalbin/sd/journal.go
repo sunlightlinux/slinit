@@ -300,6 +300,26 @@ func (j *Journal) GetMonotonicUsec() (int64, error) {
 	return evt.Mts / 1000, nil
 }
 
+// ErrNoBoottime is returned by GetBoottimeUsec when the current entry
+// does not carry CLOCK_BOOTTIME: one written before slinit stored it.
+// (sd_journal_get_boottime_usec returns -ENODATA.)
+var ErrNoBoottime = errors.New("sd: boottime of the current entry is not known")
+
+// GetBoottimeUsec returns the current entry's CLOCK_BOOTTIME in
+// microseconds: the monotonic clock plus the time the system spent
+// suspended (sd_journal_get_boottime_usec). ErrNoBoottime for an
+// entry that does not record it.
+func (j *Journal) GetBoottimeUsec() (int64, error) {
+	evt, err := j.Current()
+	if err != nil {
+		return 0, err
+	}
+	if evt.Bts == 0 {
+		return 0, ErrNoBoottime
+	}
+	return evt.Bts / 1000, nil
+}
+
 // GetCursor returns an opaque cursor string that can be passed to
 // SeekCursor to restore the current position across process
 // restarts (sd_journal_get_cursor).

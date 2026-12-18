@@ -39,6 +39,21 @@ verified with `git tag -v`.
   with no display or keyboard plugged into the dock. A udev rule with
   `TAG+="docked"` names the dock, as with the next systemd.
 
+- **The journal records CLOCK_BOOTTIME.** `CLOCK_MONOTONIC`, which every
+  journal entry carried, stops while the machine is suspended, so a journal
+  could not say how long a suspend had lasted. An entry now also carries
+  `CLOCK_BOOTTIME` (the monotonic time plus the time spent suspended), as
+  `bts` in the event datagram and the JSONL file, and in the six bytes of
+  the ENTRY object header that were reserved in the binary format (offset
+  against the monotonic time, 48 bits, covered by the forward-secure seal;
+  compat flag `1<<3`). The binary header does not grow. Stamping an event
+  costs the same as before: the offset is read from the kernel again only
+  when a suspend or a clock step is seen, or once a second.
+  *Compatibility:* files from 4.21.1 and earlier read as "not known", not as
+  "no suspend". A file written now opens with 4.21.1 (checked with the 4.21.1
+  `slinit-journalctl`), which shows the entries as before; entries 4.21.1
+  appends to such a file read as "not known". Since 4.22.0.
+
 ### Fixed
 
 - A swap area on a device that no longer answers (iSCSI, nbd, after the

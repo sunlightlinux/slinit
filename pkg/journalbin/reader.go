@@ -311,6 +311,10 @@ func (r *Reader) readEntryAt(off, size uint64) (*journal.Event, error) {
 	if _, err := r.src.ReadAt(body, int64(off)); err != nil {
 		return nil, fmt.Errorf("journalbin: read entry at %d: %w", off, err)
 	}
+	oh, err := DecodeObjectHeader(body)
+	if err != nil {
+		return nil, err
+	}
 	// Skip common header, then fixed ENTRY fields.
 	i := ObjectHeaderSize
 	seqnum := binary.LittleEndian.Uint64(body[i : i+8])
@@ -336,6 +340,9 @@ func (r *Reader) readEntryAt(off, size uint64) (*journal.Event, error) {
 		Ts:     int64(realtimeUsec) * 1000, // us → ns
 		Mts:    int64(monotonicUsec) * 1000,
 		BootID: encodeUUIDHex(bootID[:]),
+	}
+	if bt, ok := BoottimeFromField(oh.Boottime, int64(monotonicUsec)); ok {
+		evt.Bts = bt * 1000
 	}
 	// Recompute xor_hash for integrity check.
 	//

@@ -85,6 +85,37 @@ func TestOpenFilesMergesTimeOrder(t *testing.T) {
 	}
 }
 
+func TestGetBoottimeUsec(t *testing.T) {
+	dir := t.TempDir()
+	w, err := journalbin.NewWriter(filepath.Join(dir, "a.journal"), testBootID, testMachineID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, bts := range []int64{0, 5_000_000_000} {
+		if _, err := w.Append(&journal.Event{Ts: int64(i+1) * 1_000_000_000, Mts: 4_000_000_000, Bts: bts, Msg: "m", BootID: testBootID}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w.Close()
+	j, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer j.Close()
+	if !j.Next() {
+		t.Fatal("no entry")
+	}
+	if _, err := j.GetBoottimeUsec(); err != ErrNoBoottime {
+		t.Fatalf("old entry: %v", err)
+	}
+	if !j.Next() {
+		t.Fatal("no second entry")
+	}
+	if v, err := j.GetBoottimeUsec(); err != nil || v != 5_000_000 {
+		t.Fatalf("got %d %v", v, err)
+	}
+}
+
 func TestGetRealtimeAndMonotonicUsec(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "x.journal")
