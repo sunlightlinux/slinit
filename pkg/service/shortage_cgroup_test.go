@@ -56,18 +56,15 @@ func TestCgroupDrainReadFailsWhileWaiting(t *testing.T) {
 	if err := os.Symlink(events, events); err != nil {
 		t.Fatal(err)
 	}
-	done := make(chan struct{})
-	go func() {
-		svc.waitCgroupThenDispatch(dir, StateStopped, process.ChildExit{})
-		close(done)
-	}()
-	select {
-	case <-done:
+	d := &cgroupDrain{path: dir, exit: process.ChildExit{}, deadline: time.Now().Add(time.Hour)}
+	svc.drain = d
+	if svc.drainStep(d) {
 		t.Fatal("the drain ended on a failed read")
-	case <-time.After(3 * cgroupDrainPollInterval):
 	}
 	os.Remove(events) // the cgroup is gone
-	<-done
+	if !svc.drainStep(d) {
+		t.Error("the drain goes on with the cgroup gone")
+	}
 }
 
 // An OOM count that could not be read when the service started is not

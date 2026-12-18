@@ -229,6 +229,8 @@ type ProcessService struct {
 	// EffectiveCgroupPath (delegate-cgroup or explicit cgroup =); with
 	// no cgroup this silently degrades to ExitTypeMain semantics.
 	exitType ExitType
+	// drain is that wait, while it lasts (cgroupdrain.go). Under queueMu.
+	drain *cgroupDrain
 
 	// Progressive restart backoff (OpenRC-compatible, linear additive)
 	restartDelayStep    time.Duration // increment added per successive restart (0 = disabled)
@@ -2048,32 +2050,6 @@ func readCgroupPopulated(cgPath string) (bool, error) {
 	return false, nil
 }
 
-// waitCgroupThenDispatch polls cgroup.events until the delegated cgroup
-// drains (or the drain timeout fires), then resumes the state-machine
-// transition on queueMu. Runs in its own goroutine.
-func (s *ProcessService) waitCgroupThenDispatch(cgPath string, state ServiceState, exit process.ChildExit) {
-	deadline := time.Now().Add(cgroupDrainTimeout)
-	for {
-		// A read that failed for want of a descriptor does not say the
-		// cgroup is empty (cgroupProcesses): look again.
-		if populated, _ := cgroupProcesses(cgPath); !populated {
-			break
-		}
-		if time.Now().After(deadline) {
-			s.services.queueMu.Lock()
-			s.services.logger.Error(
-				"Service '%s': cgroup drain timed out after %s, proceeding with stop-transition",
-				s.serviceName, cgroupDrainTimeout)
-			s.services.queueMu.Unlock()
-			break
-		}
-		time.Sleep(cgroupDrainPollInterval)
-	}
-	s.services.queueMu.Lock()
-	defer s.services.queueMu.Unlock()
-	s.dispatchAfterExitLocked(state, exit)
-}
-
 // killCgroupTree sends a signal to all processes in the service's cgroup.
 // Used when kill-all-on-stop is set to ensure the entire process tree is terminated.
 func (s *ProcessService) killCgroupTree(sig syscall.Signal) {
@@ -2119,6 +2095,14 @@ func (s *ProcessService) BringUp() bool {
 		}
 		s.services.logger.Info("Service '%s': stop cancelled, keeping process %d",
 			s.serviceName, s.pid)
+		s.Started()
+		return true
+	}
+
+	// The same with exit-type = cgroup, the main process gone and others
+	// still running: they are the service, as they were.
+	if s.drain != nil {
+		s.services.logger.Info("Service '%s': stop cancelled, its cgroup still has processes", s.serviceName)
 		s.Started()
 		return true
 	}
@@ -2593,6 +2577,9 @@ func (s *ProcessService) BringDown() {
 	if s.pid <= 0 {
 		// Process already dead
 		s.cancelTimer()
+		if s.stopDrainLocked() {
+			return
+		}
 		s.Stopped()
 		return
 	}
@@ -4327,7 +4314,7 @@ func (s *ProcessService) dispatchExitLocked(exit process.ChildExit) {
 				s.services.logger.Info(
 					"Service '%s': main pid exited, waiting for cgroup drain (exit-type=cgroup)",
 					s.serviceName)
-				crashguard.Go3("service.dispatchExitLocked/waitCgroupThenDispatch", s.waitCgroupThenDispatch, cgPath, state, exit)
+				s.startDrainLocked(cgPath, exit)
 				return
 			}
 		}

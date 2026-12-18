@@ -1850,7 +1850,10 @@ error. Repeat the line for several targets.
     main pid exits — slinit polls *cgroup.events* every 200ms and
     only transitions to STOPPED when the delegated cgroup drains
     (30s cap). Useful when the entry-point fork-exec's a real
-    worker and returns immediately.
+    worker and returns immediately. A stop meanwhile sends the stop
+    signal to the cgroup, and the final kill after **stop-timeout**
+    (since 4.22.0; before, it left the processes running); not with
+    **kill-mode** = *process* or *none*, or **signal-process-only**.
 
 ## SYSTEM ACTIONS (appliance basics)
 

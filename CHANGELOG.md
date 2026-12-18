@@ -349,6 +349,15 @@ verified with `git tag -v`.
   stays as written, as with `systemd-run -p`. It became the name of a
   temporary file: `-p Environment=DATE=%d` gave `/run/credentials/run`.
 
+- **`exit-type = cgroup`: a stop ends what the main process left in the
+  cgroup.** While slinit waited for the cgroup to empty, a stop or restart
+  reported the service STOPPED at once and left those processes running.
+  And the wait went on: when they ended, or after its 30 s, the exit was
+  taken for that of the run started since, which was stopped. The stop now
+  signals the cgroup, kills what is left after `stop-timeout`, and waits
+  for it; a wait belongs to one run. `kill-mode = process` and `none`, and
+  `options = signal-process-only`, spare the processes, as before.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of
