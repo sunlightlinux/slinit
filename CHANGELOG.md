@@ -438,6 +438,11 @@ verified with `git tag -v`.
   with `slinitctl set-property` to a file the service does not configure,
   and never did, is left alone, as before.
 
+- **`slinitctl freeze` no longer freezes a service that is stopping.** The
+  stop thaws as it begins; frozen after that, the processes never saw the
+  stop signal and were killed when `stop-timeout` ran out. The command now
+  fails, as `slinitctl pause` does.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

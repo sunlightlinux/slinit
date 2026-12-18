@@ -313,7 +313,8 @@ signal-process-only** is signalled in its main process alone, and so is
     suspended by the kernel and cannot receive signals other than
     SIGKILL. Requires a configured **cgroup** for the service and
     cgroup v2. The service stays in *running* from slinit's
-    perspective. Stopping it thaws it first. Its **watchdog-timeout**
+    perspective. Stopping it thaws it first, and a service that is
+    stopping is not frozen (since 4.22.0). Its **watchdog-timeout**
     does not run while it is frozen, and starts over at the thaw (since
     4.22.0; before, the watchdog ended it). Until it is thawed no
     command is started in its cgroup, so **reload-signal** fails for a

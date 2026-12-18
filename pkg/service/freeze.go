@@ -26,6 +26,11 @@ import (
 func (sr *ServiceRecord) Freeze() error {
 	sr.services.queueMu.Lock()
 	defer sr.services.queueMu.Unlock()
+	// As pause: the thaw came as the stop began (thawForStop), and frozen
+	// now, the processes would never see its signal.
+	if sr.state.Load() == StateStopping {
+		return fmt.Errorf("service '%s' is stopping: not frozen", sr.serviceName)
+	}
 	// The flag first: the watchdog's timeout may fall in the write.
 	was := sr.frozen.Swap(true)
 	if err := sr.writeFreezerState("1"); err != nil {
