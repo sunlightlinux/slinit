@@ -4231,14 +4231,14 @@ func (s *ProcessService) handleChildExit(exit process.ChildExit) {
 	s.stopWatchdogWatcherLocked()
 	s.closeReadyPipe()
 
-	// systemd RemoveIPC= — sweep POSIX shm + SysV IPC owned by the
-	// service's UID. Skipped for root (UID 0) to avoid nuking shared
-	// system state. Runs on the queueMu goroutine — the sweep is
-	// bounded (walks a small procfs table) so we don't defer it.
+	// systemd RemoveIPC= — remove the IPC objects of the service's UID.
+	// Skipped for root (UID 0) to avoid nuking shared system state. Runs
+	// on the queueMu goroutine, before a restart can make new ones.
 	if s.Record().RemoveIPCEnabled() {
-		uid := s.effectiveRunAsUID()
-		if uid != 0 {
-			removeIPCForUID(uid)
+		if uid := s.effectiveRunAsUID(); uid != 0 {
+			for _, err := range removeIPC(uid, removeIPCMax) {
+				logWarn(s.services.logger, "Service '%s': remove-ipc: %v", s.serviceName, err)
+			}
 		}
 	}
 

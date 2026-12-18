@@ -128,8 +128,13 @@ verified with `git tag -v`.
   another user could be removed when its creator's PID, or the bytes queued in
   it, happened to equal the service's UID. A segment a process still has
   attached is now left alone, and POSIX message queues are removed too, as
-  systemd does both. `dynamic-user` units converted from systemd have
-  `remove-ipc` on.
+  systemd does both. Directories in `/dev/shm` go as well, a file system
+  mounted below it stays, and what could not be removed is logged.
+  `dynamic-user` units converted from systemd have `remove-ipc` on.
+
+- `slinit-logind`: `RemoveIPC=yes` leaves shared memory that a process
+  still has attached and an object the user created but another user owns,
+  as systemd does, and the files of a file system mounted below `/dev/shm`.
 
 - `memory-deny-write-execute` also refuses `shmat()` with `SHM_EXEC`, on
   x86-64. The kernel check it uses does not look at SysV shared memory, so a

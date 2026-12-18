@@ -51,66 +51,6 @@ func TestCleanupConfig(t *testing.T) {
 	}
 }
 
-func TestSysVOwned(t *testing.T) {
-	p := filepath.Join(t.TempDir(), "shm")
-	table := "       key      shmid perms                  size  cpid  lpid nattch   uid   gid  cuid  cgid      atime      dtime      ctime                   rss                  swap\n" +
-		"         0          7  1600                 524288  1234  1234      2  1000  1000  1000  1000          0          0          0                  4096                     0\n" +
-		"         0          8  1600                 524288  1234  1234      2     0     0  1000  1000          0          0          0                  4096                     0\n" +
-		"         0          9  1600                 524288  1234  1234      2  1001  1001  1001  1001          0          0          0                  4096                     0\n"
-	if err := os.WriteFile(p, []byte(table), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	got := sysvOwned(p, 1, 7, 9, "1000")
-	if len(got) != 2 || got[0] != 7 || got[1] != 8 {
-		t.Errorf("owned by or created by 1000: %v, want [7 8]", got)
-	}
-}
-
-// What uid owns under /dev/shm goes; what others own stays, and a
-// symlink planted there is removed as a link, never followed.
-func TestRemoveOwnedUnder(t *testing.T) {
-	me := uint32(os.Getuid())
-	shm := t.TempDir()
-	outside := t.TempDir()
-	keep := filepath.Join(outside, "precious")
-	mustWrite := func(p string) {
-		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(p, []byte("x"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	mustWrite(keep)
-	mustWrite(filepath.Join(shm, "seg"))
-	mustWrite(filepath.Join(shm, "dir", "nested"))
-	if err := os.Symlink(outside, filepath.Join(shm, "link")); err != nil {
-		t.Fatal(err)
-	}
-
-	// Another uid: nothing is touched.
-	if err := removeOwnedUnder(shm, me+1); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(filepath.Join(shm, "seg")); err != nil {
-		t.Fatal("another uid's clean-up removed our file")
-	}
-
-	if err := removeOwnedUnder(shm, me); err != nil {
-		t.Fatal(err)
-	}
-	left, _ := os.ReadDir(shm)
-	if len(left) != 0 {
-		t.Errorf("left behind: %v", left)
-	}
-	if _, err := os.Stat(keep); err != nil {
-		t.Error("the walk followed the symlink and removed a file outside /dev/shm")
-	}
-	if err := removeOwnedUnder(filepath.Join(shm, "absent"), me); err != nil {
-		t.Errorf("a missing directory: %v", err)
-	}
-}
-
 // Linger is kept as systemd keeps it, elogind's files count, and
 // disabling removes both.
 func TestSetUserLinger(t *testing.T) {

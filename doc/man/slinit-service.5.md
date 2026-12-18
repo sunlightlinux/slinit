@@ -5565,12 +5565,15 @@ mounted at `/run/credentials/<name>/`).
     are rejected.
 
 **remove-ipc**=*yes*|*no*
-:   At stop, sweep POSIX shm under `/dev/shm/`, POSIX message
-    queues under `/dev/mqueue/` and SysV IPC
-    (parsed via `/proc/sysvipc/{shm,msg,sem}`) for objects owned
-    by the service UID and release them via **shmctl**(2) /
-    **msgctl**(2) / **semctl**(2) *IPC_RMID*. A shared memory segment
-    another process still has attached is left alone. UID 0 is skipped
+:   When the service's process has ended, remove the IPC objects the
+    service's UID owns, as systemd's **RemoveIPC=**: System V shared
+    memory, semaphores and message queues (listed in
+    `/proc/sysvipc/{shm,msg,sem}`), and the files below `/dev/shm` and
+    `/dev/mqueue`. Shared memory that a process still has attached is
+    left, and so is a file system mounted below `/dev/shm`; at most
+    100000 entries of each directory are looked at, and what cannot be
+    removed is logged. Up to 4.21.1 the owner was read from the wrong
+    column for shared memory and message queues. UID 0 is skipped
     by design (would clobber shared system state). Applies to
     **type**=*process* only.
 

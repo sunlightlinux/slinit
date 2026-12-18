@@ -515,8 +515,10 @@ nothing read them.
 
 **RemoveIPC**=
 :   Whether the SysV shared memory, semaphores and message queues a user
-    owns or created, and their files under */dev/shm* and */dev/mqueue*,
-    are removed when their last session ends. Never for a system user (uid
+    owns, and their files under */dev/shm* and */dev/mqueue*,
+    are removed when their last session ends. Shared memory a process
+    still has attached stays, as does a file system mounted below
+    */dev/shm*. Never for a system user (uid
     999 and below) or a lingering one. Default *no*, unlike systemd: there
     a user's long-lived processes run under their own user manager and
     lingering keeps them, while on slinit a user instance outliving its
