@@ -443,6 +443,14 @@ verified with `git tag -v`.
   stop signal and were killed when `stop-timeout` ran out. The command now
   fails, as `slinitctl pause` does.
 
+- **A stop signal sent through the cgroup reaches what was forked
+  meanwhile.** The list of processes was read once, so one forked between
+  the read and the signal got nothing and held the stop until
+  `stop-timeout`. The list is now read again until it has no new process,
+  at most 8 times, as systemd does. A threaded cgroup below the service's
+  is no longer reported as a failed kill: its processes are signalled
+  through the cgroup above it.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

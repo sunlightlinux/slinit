@@ -633,7 +633,9 @@ func killCgroupRecursive(root string, sig syscall.Signal, left *int) error {
 		*left = -1
 	}
 	for _, n := range names {
-		if err := killCgroupRecursive(root+"/"+n, sig, left); err != nil {
+		// The processes of a threaded cgroup are listed only in the
+		// domain cgroup above it, which is signalled below.
+		if err := killCgroupRecursive(root+"/"+n, sig, left); err != nil && !errors.Is(err, syscall.EOPNOTSUPP) {
 			lastErr = err
 		}
 	}
@@ -645,37 +647,52 @@ func killCgroupRecursive(root string, sig syscall.Signal, left *int) error {
 	return lastErr
 }
 
-// killPIDsFromCgroupProcs reads <cgroup>/cgroup.procs and sends sig to
-// each PID listed. A missing procs file is not an error — it simply means
-// there are no processes left in that cgroup.
-func killPIDsFromCgroupProcs(cgroupPath string, sig syscall.Signal) error {
-	var data []byte
-	err := WithDescriptorReserve(func() (err error) {
+// maxKillRounds bounds how often killPIDsFromCgroupProcs looks again: what
+// ignores the signal and forks without end would hold the lock for good.
+const maxKillRounds = 8
+
+// readCgroupProcs is a variable so that a test can have a process fork
+// between a look and the signal.
+var readCgroupProcs = func(cgroupPath string) (data []byte, err error) {
+	err = WithDescriptorReserve(func() (err error) {
 		data, err = os.ReadFile(cgroupPath + "/cgroup.procs")
 		return err
 	})
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil
-		}
-		return fmt.Errorf("read cgroup.procs: %w", err)
-	}
+	return data, err
+}
 
+// killPIDsFromCgroupProcs reads <cgroup>/cgroup.procs and sends sig to
+// each PID listed, once. It looks again until no new one is there, as
+// systemd's cg_kill: one forked after the list was read, by a process not
+// yet signalled, would get nothing. A missing procs file is not an error —
+// it simply means there are no processes left in that cgroup; ENODEV is
+// the same of one removed while it was read.
+func killPIDsFromCgroupProcs(cgroupPath string, sig syscall.Signal) error {
 	var lastErr error
-	start := 0
-	for i := 0; i <= len(data); i++ {
-		if i == len(data) || data[i] == '\n' {
-			if i > start {
-				pid, perr := strconv.Atoi(string(data[start:i]))
-				if perr == nil && pid > 0 {
-					// ESRCH just means the PID already exited — perfectly
-					// fine during a teardown race.
-					if kerr := syscall.Kill(pid, sig); kerr != nil && kerr != syscall.ESRCH {
-						lastErr = kerr
-					}
-				}
+	seen := make(map[int]bool)
+	for range maxKillRounds {
+		data, err := readCgroupProcs(cgroupPath)
+		if os.IsNotExist(err) || errors.Is(err, syscall.ENODEV) {
+			return lastErr
+		}
+		if err != nil {
+			return fmt.Errorf("read cgroup.procs: %w", err)
+		}
+		more := false
+		for line := range strings.Lines(string(data)) {
+			pid, err := strconv.Atoi(strings.TrimSpace(line))
+			if err != nil || pid <= 0 || seen[pid] {
+				continue
 			}
-			start = i + 1
+			seen[pid], more = true, true
+			// ESRCH just means the PID already exited — perfectly
+			// fine during a teardown race.
+			if err := syscall.Kill(pid, sig); err != nil && err != syscall.ESRCH {
+				lastErr = err
+			}
+		}
+		if !more {
+			break
 		}
 	}
 	return lastErr
