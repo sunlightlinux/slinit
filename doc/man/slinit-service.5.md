@@ -4388,7 +4388,8 @@ mlockall       = current+future
     an automatic restart does; at the limit the service is stopped as
     failed, its sockets closed, and is not restarted. **slinitctl
     status** shows no PID while it is listening. Only stopping the
-    service closes the sockets. A process that fails more than 20 times
+    service closes the sockets. A reload that changes this setting
+    applies from the next start. A process that fails more than 20 times
     within 2 seconds — one that exits without accepting its client is
     launched again at once, the client still waiting — stops the
     service as failed: systemd's socket trigger limit

@@ -384,6 +384,11 @@ verified with `git tag -v`.
   closed when the service is unloaded, and go with it when a reload changes
   its type.
 
+- A reload that changes `socket-activation` applies from the next start. It
+  was taken at once: a service listening for its first client stayed
+  STARTED and started nothing when the client came, and one that was
+  running stayed STARTED with no process once that process exited.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

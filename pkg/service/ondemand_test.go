@@ -417,3 +417,54 @@ func TestOnDemandCleanExitWithoutAcceptIsThrottled(t *testing.T) {
 		t.Errorf("state = %v, want STARTED: a clean exit is not a failure", st)
 	}
 }
+
+// A reload that changes socket-activation applies from the next start. It
+// was taken at once: a service listening for its first client stayed
+// STARTED and launched nothing when the client came, and one whose process
+// slinit had started at boot stayed STARTED without it when that exited.
+func TestOnDemandReloadAppliesToTheNextStart(t *testing.T) {
+	t.Run("from on-demand", func(t *testing.T) {
+		sock := filepath.Join(t.TempDir(), "od.sock")
+		set, _ := newTestSet()
+		svc := newOnDemand(t, set, "od-reload", sock, []string{"/bin/sleep", "60"})
+		defer stopAndWait(t, set, svc)
+		set.StartService(svc)
+		if got := waitState(t, svc, StateStarted, 5*time.Second); got != StateStarted {
+			t.Fatalf("state = %v, want STARTED", got)
+		}
+		set.queueMu.Lock()
+		svc.SetSocketOnDemand(false) // the reload
+		set.queueMu.Unlock()
+		conn, err := net.DialTimeout("unix", sock, 5*time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		for end := time.Now().Add(10 * time.Second); svc.PID() <= 0; time.Sleep(5 * time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatalf("state %v: no process for the client", svc.State())
+			}
+		}
+	})
+	t.Run("to on-demand", func(t *testing.T) {
+		set, _ := newTestSet()
+		svc := NewProcessService(set, "od-reload-to")
+		stop := filepath.Join(t.TempDir(), "stop")
+		svc.SetCommand([]string{"/bin/sh", "-c", "until [ -e " + stop + " ]; do sleep 0.05; done"})
+		set.AddService(svc)
+		set.StartService(svc)
+		if got := waitState(t, svc, StateStarted, 5*time.Second); got != StateStarted {
+			t.Fatalf("state = %v, want STARTED", got)
+		}
+		set.queueMu.Lock()
+		svc.SetSocketOnDemand(true) // with a socket-listen, which a reload does not open
+		set.queueMu.Unlock()
+		if err := os.WriteFile(stop, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got := waitState(t, svc, StateStopped, 10*time.Second); got != StateStopped {
+			t.Errorf("state = %v after the process exited, want STOPPED", got)
+			stopAndWait(t, set, svc)
+		}
+	})
+}

@@ -124,7 +124,7 @@ func (s *ProcessService) watchOnDemand(fds []int, wakeFD int, gen uint64) {
 // onDemandListening reports whether the service is STARTED and waiting
 // for a client, with no process. Caller must hold queueMu.
 func (s *ProcessService) onDemandListening() bool {
-	return s.socketOnDemand && s.state.Load() == StateStarted
+	return s.demandStart && s.state.Load() == StateStarted
 }
 
 // The trigger limit: at most onDemandTriggerBurst launches within
