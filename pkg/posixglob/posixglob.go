@@ -10,6 +10,7 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"syscall"
 )
 
 // posixClasses are the bracket classes, as ASCII ranges (the C locale's).
@@ -183,7 +184,8 @@ func MatchName(c, name string) bool {
 }
 
 func dirNames(d string) []string {
-	f, err := os.Open(cmp.Or(d, "."))
+	// O_DIRECTORY: a FIFO put there since the stat would block the open.
+	f, err := os.OpenFile(cmp.Or(d, "."), os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil
 	}

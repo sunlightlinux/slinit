@@ -1077,7 +1077,9 @@ func readWithPoll(fd, wakeFd int, buf []byte, timeout int, quit <-chan struct{})
 
 // dirIsEmpty returns true if dir has no entries (excluding . and ..).
 func dirIsEmpty(dir string) (bool, error) {
-	f, err := os.Open(dir)
+	// O_DIRECTORY: a FIFO put in its place since the watch was added would
+	// block the open.
+	f, err := os.OpenFile(dir, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return false, err
 	}

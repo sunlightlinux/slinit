@@ -223,7 +223,9 @@ func readFirstLine(f io.Reader, path string) ([]byte, error) {
 // A file that cannot be read costs its own variable only: the others are
 // returned along with an error that names it.
 func ReadEnvDir(dirPath string) (map[string]string, error) {
-	dir, err := os.Open(dirPath)
+	// O_DIRECTORY: a FIFO put there, by a user who may write the directory
+	// above it, would block the open, and PID 1 with it.
+	dir, err := os.OpenFile(dirPath, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, fmt.Errorf("read env-dir: %w", err)
 	}

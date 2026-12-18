@@ -230,6 +230,12 @@ verified with `git tag -v`.
   `nohup`, or in the background of a script, the init and everything in the
   container ignored SIGHUP or SIGINT.
 
+- A FIFO in the place of an `env-dir` no longer blocks PID 1 at the
+  service's start: the directory may be the service user's own to
+  replace. The same for the directory of `start-on-directory-not-empty`
+  and for a directory an `env-file` pattern goes through, where only a
+  swap at the right moment could do it.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of
