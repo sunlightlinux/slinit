@@ -113,6 +113,11 @@ verified with `git tag -v`.
   systemd does both. `dynamic-user` units converted from systemd have
   `remove-ipc` on.
 
+- `memory-deny-write-execute` also refuses `shmat()` with `SHM_EXEC`, on
+  x86-64. The kernel check it uses does not look at SysV shared memory, so a
+  segment could be written and then attached again as executable. systemd
+  closes the same gap.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

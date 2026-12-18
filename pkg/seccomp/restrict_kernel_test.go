@@ -142,6 +142,29 @@ func init() {
 		_, _, e := unix.Syscall6(unix.SYS_OPENAT2, uintptr(atFDCWD),
 			uintptr(unsafe.Pointer(path)), uintptr(unsafe.Pointer(&how)), unsafe.Sizeof(how), 0, 0)
 		want("openat2", e, unix.ENOSYS)
+	case "shm-exec":
+		id, err := unix.SysvShmGet(unix.IPC_PRIVATE, 4096, unix.IPC_CREAT|0o700)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "shmget: %v\n", err)
+			os.Exit(restrictChildSkip)
+		}
+		attach := func(flags uintptr) unix.Errno {
+			addr, _, e := unix.Syscall(unix.SYS_SHMAT, uintptr(id), 0, flags)
+			if e == 0 {
+				unix.Syscall(unix.SYS_SHMDT, addr, 0, 0)
+			}
+			return e
+		}
+		before := attach(unix.SHM_RDONLY | shmExec)
+		if EnsureNoNewPrivs() != nil || Install(CompileDenyExecutableShm()) != nil {
+			unix.SysvShmCtl(id, unix.IPC_RMID, nil)
+			fail("install failed")
+		}
+		plain, exec := attach(0), attach(unix.SHM_RDONLY|shmExec)
+		unix.SysvShmCtl(id, unix.IPC_RMID, nil)
+		want("shmat(SHM_EXEC) without the filter", before, 0)
+		want("shmat(0)", plain, 0)
+		want("shmat(SHM_RDONLY|SHM_EXEC)", exec, unix.EPERM)
 	case "file-systems":
 		// Run as root of a user and mount namespace of its own, where
 		// every mount call works until the filter refuses it.
@@ -248,6 +271,42 @@ func TestRestrictNamespacesAllowOnKernel(t *testing.T) {
 
 func TestRestrictAddressFamiliesOnKernel(t *testing.T) {
 	runRestrictChild(t, "address-families")
+}
+
+// PR_SET_MDWE lets a written SysV segment be attached again as
+// executable; the filter that goes with it must not.
+func TestDenyExecutableShmOnKernel(t *testing.T) {
+	if NativeArch() != "x86-64" {
+		t.Skip("no syscall table, no filter")
+	}
+	runRestrictChild(t, "shm-exec")
+}
+
+// The filter belongs to a directive that never limited the ABI: an i386
+// call passes, and an x32 one is held to the same rule as a native one.
+func TestDenyExecutableShmForeignABI(t *testing.T) {
+	if NativeArch() != "x86-64" {
+		t.Skip("no syscall table, no filter")
+	}
+	prog := CompileDenyExecutableShm()
+	nr, _ := SyscallNumber("shmat")
+	for _, c := range []struct {
+		name     string
+		arch, nr uint32
+		flags    uint64
+		want     Action
+	}{
+		{"native exec", archNumber("x86-64"), uint32(nr), shmExec, errEPERM},
+		{"native plain", archNumber("x86-64"), uint32(nr), 0, ActionAllow},
+		{"native other call", archNumber("x86-64"), uint32(nr) + 1, shmExec, ActionAllow},
+		{"x32 exec", archNumber("x86-64"), uint32(nr) | x32SyscallBit, shmExec, errEPERM},
+		{"x32 other call", archNumber("x86-64"), 1 | x32SyscallBit, shmExec, ActionAllow},
+		{"i386", unix.AUDIT_ARCH_I386, uint32(nr), shmExec, ActionAllow},
+	} {
+		if got := runBPFArch(t, prog, c.arch, c.nr, 0, 0, c.flags); got != c.want {
+			t.Errorf("%s: %#x, want %#x", c.name, got, c.want)
+		}
+	}
 }
 
 func TestRestrictSUIDSGIDOnKernel(t *testing.T) {

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -123,5 +124,40 @@ func TestRunnerRestrictNamespacesAllow(t *testing.T) {
 	out = run("--restrict-namespaces")
 	if strings.Contains(out, "net-ok") || strings.Contains(out, "uts-ok") {
 		t.Errorf("none allowed: %q; want both refused", out)
+	}
+}
+
+// memory-deny-write-execute was a prctl alone, so its filter sets
+// no_new_privs only when the kernel refuses the install without, and a
+// kernel without seccomp filters does not fail the start.
+func TestInstallDenyExecutableShm(t *testing.T) {
+	oldInstall, oldNNP := seccompInstall, ensureNoNewPrivs
+	t.Cleanup(func() { seccompInstall, ensureNoNewPrivs = oldInstall, oldNNP })
+	prog := []unix.SockFilter{{}}
+	for _, c := range []struct {
+		name    string
+		first   error // the first install's answer; later ones work
+		nnp     bool
+		wantErr bool
+	}{
+		{"privileged", nil, false, false},
+		{"unprivileged", unix.EACCES, true, false},
+		{"no seccomp", unix.ENOSYS, false, false},
+		{"no filter mode", unix.EINVAL, false, false},
+		{"no memory", unix.ENOMEM, false, true},
+	} {
+		installs, nnp := 0, false
+		seccompInstall = func([]unix.SockFilter) error {
+			installs++
+			if installs == 1 && c.first != nil {
+				return fmt.Errorf("seccomp: %w", c.first)
+			}
+			return nil
+		}
+		ensureNoNewPrivs = func() error { nnp = true; return nil }
+		err := installDenyExecutableShm(prog)
+		if (err != nil) != c.wantErr || nnp != c.nnp {
+			t.Errorf("%s: err=%v no_new_privs=%v, want error %v, no_new_privs %v", c.name, err, nnp, c.wantErr, c.nnp)
+		}
 	}
 }
