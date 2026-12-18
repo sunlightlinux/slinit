@@ -80,3 +80,28 @@ func TestFreezeHoldsTheSchedulingLock(t *testing.T) {
 		return true
 	})
 }
+
+// A service that is stopping is not frozen: the stop thaws as it begins,
+// and frozen after that it would wait for the stop-timeout's kill.
+func TestAStoppingServiceIsNotFrozen(t *testing.T) {
+	set, _ := newTestSet()
+	dir := t.TempDir()
+	svc := NewProcessService(set, "p")
+	svc.SetCommand(trappingMain(t, dir, "TERM:"))
+	startStopTest(t, set, svc, dir)
+	cg := t.TempDir()
+	set.queueMu.Lock()
+	svc.Record().SetCgroupPath(cg)
+	set.queueMu.Unlock()
+	set.StopService(svc)
+	mustReachState(t, svc, StateStopping)
+	if err := svc.Record().Freeze(); err == nil {
+		t.Error("a stopping service was frozen")
+	}
+	if b, err := os.ReadFile(filepath.Join(cg, "cgroup.freeze")); err == nil {
+		t.Errorf("cgroup.freeze = %q", b)
+	}
+	if svc.Record().frozen.Load() {
+		t.Error("it counts as frozen")
+	}
+}

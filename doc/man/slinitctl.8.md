@@ -204,7 +204,8 @@ service name or rejected.
     suspended by the kernel and cannot receive signals other than
     SIGKILL. Requires a configured **cgroup** for the service and
     cgroup v2. The service stays in *running* from slinit's
-    perspective. Stopping it thaws it first. Until it is thawed no
+    perspective. Stopping it thaws it first, and a service that is
+    stopping is not frozen (since 4.0.7). Until it is thawed no
     command is started in its cgroup.
 
 **thaw** *service*
