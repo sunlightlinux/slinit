@@ -346,14 +346,14 @@ var kmsgClocks = func() (mono, boot int64, ok bool) {
 // not been suspended the two clocks are one and u serves for both.
 // Afterwards, a record is read soon after it is logged, so u is near
 // the clock the kernel's follows; one ahead of CLOCK_MONOTONIC by more
-// than drift explains (0.1% of the uptime) is not in it, which also
+// than drift explains (1 s and 0.1% of the uptime) is not in it, which also
 // catches the records the kernel logs while suspending, read after the
 // resume. Same heuristic as systemd-journald's.
 func kmsgClockOf(u, m, b int64) (mono, boot bool) {
 	if d := b - m; d < int64(time.Second) && d > -int64(time.Second) {
 		return true, true
 	}
-	if u > m+m/1000 {
+	if u > m+int64(time.Second)+m/1000 {
 		return false, true
 	}
 	if abs64(u-m) <= abs64(u-b) {

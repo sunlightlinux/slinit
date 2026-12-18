@@ -49,6 +49,7 @@ func TestKmsgClockOf(t *testing.T) {
 		// CLOCK_MONOTONIC by more than drift, so not in it, even
 		// though it is nearer to it than to CLOCK_BOOTTIME.
 		{"logged while suspending", 10300 * s, 10000 * s, 20000 * s, false, true},
+		{"a little ahead soon after the boot", 60*s + s/2, 60 * s, 3660 * s, true, false},
 		{"drift ahead of monotonic", 10005 * s, 10000 * s, 13600 * s, true, false},
 	} {
 		mono, boot := kmsgClockOf(c.u, c.m, c.b)
