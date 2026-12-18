@@ -7,6 +7,7 @@
 
 mkdir -p /newroot /run/400
 echo kept > /run/400/marker
+cat /proc/1/comm > /run/400/comm
 mount -t tmpfs none /newroot
 mkdir -p /newroot/usr/bin
 cp -a /bin /lib /test /newroot/
@@ -19,7 +20,7 @@ PATH=/bin:/usr/bin
 export PATH
 . /test/assert.sh
 {
-    assert_eq "$(cat /proc/1/comm)" "slinit" "PID 1 is still there"
+    assert_eq "$(cat /proc/1/comm)" "$(cat /run/400/comm)" "PID 1 is still there"
     assert_eq "$(cat /run/400/marker)" "kept" "/run came along"
     [ -t 0 ] && t=yes || t=no
     assert_eq "$t" "yes" "the shell is on a terminal"
