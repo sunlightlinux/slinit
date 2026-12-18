@@ -216,6 +216,11 @@ verified with `git tag -v`.
   its usage and man page show them. It took them only before, and answered
   the documented command with "want <name> <pid>, got 3 args".
 
+- `slinit-nspawn` removes only its own container's registry entry when that
+  exits. With two containers started under one name, the exit of the first
+  removed the entry of the second, still running, from `slinit-machinectl`
+  and `slinit-journalctl -M`.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

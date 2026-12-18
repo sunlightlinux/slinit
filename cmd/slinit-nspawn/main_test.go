@@ -13,6 +13,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/sunlightlinux/slinit/pkg/machine"
 	"github.com/sunlightlinux/slinit/pkg/seccomp"
 )
 
@@ -202,5 +203,41 @@ func TestWithoutPayload(t *testing.T) {
 	got := withoutPayload([]string{"A=1", "_SLINIT_NSPAWN_PRIVATE_NET=1", "_SLINIT_NSPAWN_CHILD=1", "B=2"})
 	if want := []string{"A=1", "B=2"}; !slices.Equal(got, want) {
 		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+// Of two containers started under one name the later owns the registry
+// entry; the earlier one's exit must not take it away.
+func TestUnregisterOwn(t *testing.T) {
+	old := machine.Dir()
+	machine.SetDir(t.TempDir())
+	t.Cleanup(func() { machine.SetDir(old) })
+
+	for _, tc := range []struct {
+		name string
+		pid  int
+		st   uint64
+		gone bool
+	}{
+		{"another PID", 4242, 7, false},
+		{"the PID reused", 4343, 6, false},
+		{"its own", 4343, 7, true},
+	} {
+		if err := machine.Register(machine.Machine{Name: "web", PID: 4343, StartTime: 7}); err != nil {
+			t.Fatal(err)
+		}
+		if err := unregisterOwn("web", tc.pid, tc.st); err != nil {
+			t.Errorf("%s: %v", tc.name, err)
+		}
+		m, err := machine.Lookup("web")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if gone := m == nil; gone != tc.gone {
+			t.Errorf("%s: entry removed: %v, want %v", tc.name, gone, tc.gone)
+		}
+	}
+	if err := unregisterOwn("web", 4343, 7); err != nil {
+		t.Errorf("no entry: %v", err)
 	}
 }
