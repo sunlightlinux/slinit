@@ -154,10 +154,9 @@ coredumps found."), on a bad option, or when a core cannot be read; for
 # DIFFERENCES FROM COREDUMPCTL
 
 * Crashes come from slinit-coredump's records, not the journal, so
-  journal field matches (*FIELD=VALUE*), **--file**, **--directory**,
-  **--until**, **--json** and the *SIZE* column are not supported.
-* **--debugger**, **-A**/**--debugger-arguments** and
-  *$SYSTEMD_DEBUGGER* are not supported; **debug** always runs **gdb**.
+  *FIELD*=*VALUE* matches know only the fields of a record, **--file**
+  takes a record and not a journal file, and **--directory** and the
+  *SIZE* column of the table are not supported (**--json** has the size).
 * Cores compressed with zstd, xz or lz4 by a systemd machine are not
   decompressed; the error names the tool that does.
 
