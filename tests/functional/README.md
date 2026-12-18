@@ -8,7 +8,7 @@ script inside the guest via a virtio-serial channel, and validates the output.
 ## Usage
 
 ```bash
-# Run all tests (397 cases)
+# Run all tests (399 cases)
 ./tests/functional/run-tests.sh
 
 # Run a single test
@@ -532,6 +532,8 @@ green shards. Run it yourself after touching anything in `lib/`.
 | 396 | coredump | A crash goes from the kernel through `core_pattern` to `slinit-coredump`: recorded with uid and signal, listed by `slinit-coredumpctl`, the core given back as an ELF file; with `ulimit -c 0` recorded without a core |
 | 397 | journal-rotate-vacuum | `slinit-journalctl --rotate --vacuum-size=1` empties the journal of a running `slinit-journald`, jsonl and binary, also ten times in a row, and the daemon goes on recording (4.21.1: only rotated) |
 | 398 | cgroup-lifecycle | A service's real cgroup: with `exit-type = cgroup` a stop after the main process has gone ends the worker left in the cgroup and removes it; a frozen service outlives two `watchdog-timeout`s and goes on after the thaw; `cgroup-memory-max` taken out of the description is lifted at the next start in a cgroup that `kill-mode = process` kept (4.22.0) |
+| 399 | switch-root | `slinitctl switch-root` refuses a directory inside a mount, a plain directory and an init only the initramfs has; then a real switch from a shared `/` to a tmpfs whose init is slinit: `/run` is kept, the old processes are gone, the old root's memory is freed |
+| 400 | switch-root-exec-fails | An init that cannot be executed leaves a shell on the console rather than a PID 1 with nothing running |
 
 ## How It Works
 
