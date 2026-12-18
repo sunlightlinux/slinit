@@ -53,7 +53,8 @@ mode **0755** for **d** and **D**, **0644** otherwise, owner **root**
 before, an existing directory was re-moded to 0755 and re-owned to root
 on every run), as it always was for **z** and **Z**. *UID* and *GID* may
 be numbers or names; names are looked up in */etc/passwd* and
-*/etc/group* directly, and an unknown name fails the line. *AGE* is read
+*/etc/group* directly, and an unknown name fails the line (but see
+**\--graceful**). *AGE* is read
 only by **\--clean** (see below), which is also the only pass a bad one
 fails, unless it is in single quotes: that fails the line at once.
 
@@ -291,6 +292,36 @@ reported and not expanded.
 **\--prefix**=*PATH*, **\--exclude-prefix**=*PATH* (since 4.6.0)
 :   Only the lines whose path is under a **\--prefix**, and none under an
     **\--exclude-prefix**; each may be repeated.
+
+**-E** (since 4.22.0)
+:   Skip the lines for paths under */dev*, */proc*, */run* and */sys*: the
+    same as an **\--exclude-prefix** for each.
+
+**\--graceful** (since 4.22.0)
+:   For a run before all users and groups exist, or after they are gone: a
+    *UID* or *GID* name that is not known counts as **-**, instead of
+    failing the line, and an ACL that names one skips its line. The path
+    is made, owned by root where it is new; what is there keeps its
+    owner. Such a line's mode loses the setuid, setgid and sticky bits,
+    with a message. As with **systemd-tmpfiles**, run again without it
+    once the accounts are there. With it, **\--purge** also works for a
+    package whose account was already deleted.
+
+**\--inline** *LINE*... (since 4.22.0)
+:   The arguments are configuration lines, one each, read instead of the
+    files: `slinit-tmpfiles --create --inline 'd /run/foo 0755 foo foo'`.
+    They are applied as a file named on the command line would be;
+    without **\--create** or another command, like the bare form.
+
+**\--replace**=*PATH* *CONFIG*... (since 4.22.0)
+:   Read all the configuration, with *CONFIG*, or the lines of
+    **\--inline**, in the place of the file *PATH*, which need not
+    exist: for a package script that runs before the package's file is
+    installed (`--create --replace=/usr/lib/tmpfiles.d/foo.conf -`). When
+    a file of that name in a directory of higher precedence overrides
+    *PATH*, that one counts and *CONFIG* does not. *PATH* is absolute and
+    ends in *.conf*. Not with **\--purge** (exit 2): that would purge
+    what every installed package creates; systemd allows it.
 
 **\--remove** [**\--create**] [**\--boot**] [*CONFIG*...] (since 4.6.0)
 :   systemd-tmpfiles' removal pass: the **r** and **R** paths are removed

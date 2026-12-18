@@ -441,6 +441,7 @@ slinit-sysusers --cat-config     # the files in effect, with their paths
 # lines marked ! only at boot
 slinit-sysusers --replace=/usr/lib/sysusers.d/foo.conf - < foo.conf
 slinit-tmpfiles --create foo.conf
+slinit-tmpfiles --create --replace=/usr/lib/tmpfiles.d/foo.conf - < foo.conf
 
 # Runtime paths — reads /usr/lib, /etc and /run tmpfiles.d/*.conf, same precedence
 slinit-tmpfiles                  # apply every line (the boot run)

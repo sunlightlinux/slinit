@@ -90,6 +90,10 @@ type entry struct {
 	// so a line that removes is refused (refusesRemoval).
 	purge, purgePass, emptySpec bool
 
+	// modeReduced: --graceful left an unknown owner out, and with it the
+	// setuid, setgid and sticky bits.
+	modeReduced bool
+
 	// emptyColumn: a column was an empty quoted word, which parseFile
 	// warns about.
 	emptyColumn bool
@@ -197,6 +201,10 @@ func main() {
 	remove := flag.Bool("remove", false, "systemd-tmpfiles form: remove (r, R) and empty D directories (lines marked ! only with --boot)")
 	purge := flag.Bool("purge", false, "systemd-tmpfiles form: remove what the lines marked $ create; needs a configuration file named")
 	clean := flag.Bool("clean", false, "systemd-tmpfiles form: remove what is older than a line's Age below its directory")
+	inline := flag.Bool("inline", false, "the arguments are configuration lines")
+	replace := flag.String("replace", "", "read all configuration, what is given standing in for this file")
+	flag.BoolVar(&graceful, "graceful", false, "leave out an owner that does not exist instead of failing the line")
+	noAPI := flag.Bool("E", false, "skip paths under /dev, /proc, /run and /sys")
 	var prefixes, excludes multiFlag
 	flag.Var(&prefixes, "prefix", "only paths under this prefix (repeatable)")
 	flag.Var(&excludes, "exclude-prefix", "skip paths under this prefix (repeatable)")
@@ -212,6 +220,23 @@ func main() {
 	if *purge && flag.NArg() == 0 {
 		fmt.Fprintln(os.Stderr, "slinit-tmpfiles: --purge needs a configuration file named, not the default directories")
 		os.Exit(2)
+	}
+	if (*inline || *replace != "") && flag.NArg() == 0 && !*catConfig && !*tldr {
+		fmt.Fprintln(os.Stderr, "slinit-tmpfiles: --inline and --replace need configuration after them")
+		os.Exit(2)
+	}
+	if *replace != "" && (!filepath.IsAbs(*replace) || !strings.HasSuffix(*replace, ".conf")) {
+		fmt.Fprintf(os.Stderr, "slinit-tmpfiles: --replace=%s: want an absolute path that ends in .conf\n", *replace)
+		os.Exit(2)
+	}
+	// --replace reads the configuration of every package, which is what
+	// --purge is refused for without a file named. systemd takes both.
+	if *purge && *replace != "" {
+		fmt.Fprintln(os.Stderr, "slinit-tmpfiles: --purge does not go with --replace, which reads all configuration")
+		os.Exit(2)
+	}
+	if *noAPI {
+		excludes = append(excludes, "/dev", "/proc", "/run", "/sys")
 	}
 	// Go's flag parsing stops at the first argument that is not an
 	// option; one after a configuration file would be taken for another
@@ -229,8 +254,8 @@ func main() {
 	}
 
 	if *catConfig || *tldr {
-		if flag.NArg() > 0 {
-			fmt.Fprintln(os.Stderr, "slinit-tmpfiles: --cat-config and --tldr take no configuration files")
+		if *inline || *replace != "" || flag.NArg() > 0 {
+			fmt.Fprintln(os.Stderr, "slinit-tmpfiles: --cat-config and --tldr take no --inline, --replace or configuration files")
 			os.Exit(2)
 		}
 		if err := printConfig(os.Stdout, dirs, *tldr); err != nil {
@@ -251,6 +276,10 @@ func main() {
 		// them (its first line for a path wins).
 		named := map[string]string{}
 		for i, a := range flag.Args() {
+			if *inline {
+				named["0000"] = inlineConf
+				break
+			}
 			key := fmt.Sprintf("%04d", i)
 			if a == "-" {
 				// Standard input, as rpm's %tmpfiles_create_package pipes
@@ -269,7 +298,11 @@ func main() {
 			}
 			named[key] = p
 		}
-		confs = named
+		if *replace != "" {
+			confs = confdir.Replace(confs, dirs, *replace, named)
+		} else {
+			confs = named
+		}
 	}
 	names := make([]string, 0, len(confs))
 	for n := range confs {
@@ -294,7 +327,14 @@ func main() {
 	unread := failed > 0
 	for _, name := range names {
 		file := confs[name]
-		entries, rest, bad, err := parseFile(file, os.Stderr)
+		var entries, rest []entry
+		var bad int
+		var err error
+		if file == inlineConf {
+			entries, rest, bad, err = parseConf(file, strings.NewReader(strings.Join(flag.Args(), "\n")), os.Stderr)
+		} else {
+			entries, rest, bad, err = parseFile(file, os.Stderr)
+		}
 		failed += bad
 		unused = append(unused, rest...)
 		if err != nil {
@@ -655,7 +695,16 @@ func parseFile(path string, warn io.Writer) (out, unused []entry, bad int, err e
 		return nil, nil, 0, err
 	}
 	defer f.Close()
-	sc := bufio.NewScanner(f)
+	return parseConf(path, f, warn)
+}
+
+// inlineConf stands for the lines --inline gives, where a configuration
+// file's path goes: in the list of files and in messages.
+const inlineConf = "(argument)"
+
+// parseConf is parseFile over r; path names it in messages.
+func parseConf(path string, r io.Reader, warn io.Writer) (out, unused []entry, bad int, err error) {
+	sc := bufio.NewScanner(r)
 	lineno := 0
 	for sc.Scan() {
 		lineno++
@@ -675,6 +724,9 @@ func parseFile(path string, warn io.Writer) (out, unused []entry, bad int, err e
 			fmt.Fprintf(warn, "slinit-tmpfiles: %s:%d: %v\n", path, lineno, err)
 			bad++
 		default:
+			if e.modeReduced {
+				fmt.Fprintf(warn, "slinit-tmpfiles: %s:%d: an owner does not exist, using mode %04o without the special bits\n", path, lineno, e.mode)
+			}
 			if e.emptyColumn {
 				fmt.Fprintf(warn, "slinit-tmpfiles: %s:%d: warning: an empty quoted column counts as \"-\" since 4.21.0 (before, \"\" was dropped and the columns after it shifted); write - instead\n", path, lineno)
 			}
@@ -820,19 +872,35 @@ func parseLine(line string) (entry, error) {
 	if len(fields) > 4 && strings.HasPrefix(fields[4], ":") {
 		e.gidOnCreate, fields[4] = true, fields[4][1:]
 	}
+	noOwner := false
 	if len(fields) > 3 && fields[3] != "-" {
 		u, err := lookupUID(fields[3])
-		if err != nil {
+		switch {
+		case graceful && errors.As(err, new(errUnknownName)):
+			noOwner, e.uidDefault, e.uidOnCreate = true, true, false
+		case err != nil:
 			return entry{}, err
+		default:
+			e.uid = u
 		}
-		e.uid = u
 	}
 	if len(fields) > 4 && fields[4] != "-" {
 		g, err := lookupGID(fields[4])
-		if err != nil {
+		switch {
+		case graceful && errors.As(err, new(errUnknownName)):
+			noOwner, e.gidDefault, e.gidOnCreate = true, true, false
+		case err != nil:
 			return entry{}, err
+		default:
+			e.gid = g
 		}
-		e.gid = g
+	}
+	// As systemd-tmpfiles --graceful: the line applies as if the column
+	// said "-", but a setuid or setgid bit meant for that owner would
+	// give root's rights, so the special bits go.
+	if noOwner && e.mode&^0o777 != 0 {
+		e.mode &= 0o777
+		e.modeReduced = true
 	}
 	// The Age column, kept as written: only --clean reads it, and a bad
 	// one fails the line there, not in the passes that ignore it.
@@ -1081,6 +1149,16 @@ func splitFields(line string) (out []string, quotedAge bool, err error) {
 	return out, quotedAge, nil
 }
 
+// graceful is --graceful.
+var graceful bool
+
+// errUnknownName is a user or group that is in no file.
+type errUnknownName struct{ file, name string }
+
+func (e errUnknownName) Error() string {
+	return fmt.Sprintf("%s: user/group %q not found", e.file, e.name)
+}
+
 func lookupUID(s string) (int, error) {
 	if n, err := strconv.Atoi(s); err == nil {
 		return n, nil
@@ -1115,7 +1193,10 @@ func lookupPasswdField(file, name string, idx int) (int, error) {
 			return n, nil
 		}
 	}
-	return 0, fmt.Errorf("%s: user/group %q not found", file, name)
+	if err := sc.Err(); err != nil {
+		return 0, fmt.Errorf("%s: %w", file, err)
+	}
+	return 0, errUnknownName{file, name}
 }
 
 func apply(e entry) error {

@@ -282,6 +282,9 @@ func negativeACL(es []aclEntry) bool {
 // without ACLs skips the line, as systemd treats it.
 func applyACL(e entry, recursive bool) error {
 	spec, err := parseACL(e.arg)
+	if graceful && errors.As(err, new(errUnknownName)) {
+		return errSkipped{err.Error()}
+	}
 	if err != nil {
 		return err
 	}

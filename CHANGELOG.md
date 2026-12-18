@@ -112,6 +112,14 @@ verified with `git tag -v`.
   `/etc` they show which one counts, and which are masked. `--tldr` leaves
   out the comments. `-n` is `--dry-run`. Since 4.22.0.
 
+- **`slinit-tmpfiles --inline`, `--replace=PATH`, `--graceful` and `-E`**,
+  systemd-tmpfiles' options for package and image scripts: the
+  configuration lines as arguments; a snippet read in the place of a file
+  not installed yet; an unknown user or group left out instead of failing
+  the line; nothing under `/dev`, `/proc`, `/run` and `/sys`. `--purge`
+  with `--replace` is refused, where systemd would purge the files of every
+  installed package. Since 4.22.0.
+
 ### Fixed
 
 - A swap area on a device that no longer answers (iSCSI, nbd, after the
