@@ -55,7 +55,7 @@ func OpenInRoot(root, path string, flags int) (int, error) {
 // symlink target starts again from the root. The result is reopened
 // with flags through its /proc/self/fd link.
 func walkInRoot(rfd int, path string, flags int) (int, error) {
-	root, err := unix.Dup(rfd)
+	root, err := unix.FcntlInt(uintptr(rfd), unix.F_DUPFD_CLOEXEC, 0)
 	if err != nil {
 		return -1, err
 	}
@@ -111,7 +111,7 @@ func walkInRoot(rfd int, path string, flags int) (int, error) {
 	}
 	last := stack[len(stack)-1]
 	if flags&unix.O_PATH != 0 && flags&unix.O_DIRECTORY == 0 {
-		return unix.Dup(last)
+		return unix.FcntlInt(uintptr(last), unix.F_DUPFD_CLOEXEC, 0)
 	}
 	return unix.Open("/proc/self/fd/"+strconv.Itoa(last), flags|unix.O_CLOEXEC, 0)
 }
