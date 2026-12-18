@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sunlightlinux/slinit/internal/unixsock"
 	"github.com/sunlightlinux/slinit/pkg/journal"
 )
 
@@ -239,5 +240,17 @@ func TestReceiverDropsInvalidEvents(t *testing.T) {
 			msgs = append(msgs, e.Msg)
 		}
 		t.Fatalf("sink got %q, want only the valid event", msgs)
+	}
+}
+
+// Every user can send to it, and nothing sent as a descriptor is wanted.
+func TestReceiverRefusesDescriptors(t *testing.T) {
+	r, err := NewReceiver(tmpSocketPath(t), &captureSink{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.conn.Close()
+	if refuses, supported := unixsock.RefusesFDs(r.conn); supported && !refuses {
+		t.Error("the events socket takes descriptors")
 	}
 }

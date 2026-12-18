@@ -14,6 +14,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/sunlightlinux/slinit/internal/crashguard"
+	"github.com/sunlightlinux/slinit/internal/unixsock"
 )
 
 // SyslogPath is where syslog(3), logger(1) and every other syslog
@@ -103,6 +104,7 @@ func NewSyslogReader(emitter *Emitter, path string) (*SyslogReader, error) {
 		os.Remove(path)
 		return nil, err
 	}
+	unixsock.RefuseFDs(conn)
 	// Every local user may log, as with any syslog daemon.
 	if err := os.Chmod(path, 0666); err != nil {
 		return fail(fmt.Errorf("journal: chmod %s: %w", path, err))

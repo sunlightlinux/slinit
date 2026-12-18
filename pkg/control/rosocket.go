@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/sunlightlinux/slinit/internal/crashguard"
+	"github.com/sunlightlinux/slinit/internal/unixsock"
 	"github.com/sunlightlinux/slinit/pkg/config"
 	"github.com/sunlightlinux/slinit/pkg/service"
 )
@@ -85,6 +86,7 @@ func listenUnixWorld(path string) (net.Listener, error) {
 	if err != nil {
 		return nil, err
 	}
+	unixsock.RefuseFDs(listener.(*net.UnixListener))
 	if err := os.Chmod(path, 0o666); err != nil {
 		listener.Close()
 		return nil, err

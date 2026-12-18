@@ -193,6 +193,11 @@ verified with `git tag -v`.
   7.4). An SEV-SNP guest was reported as plain `sev` to anyone but root, and to
   root without the `msr` module.
 
+- `/dev/log`, the journal's events socket, the read-only control socket and the
+  metrics socket refuse file descriptors sent to them (Linux 6.16 and later).
+  Nothing there uses one, and closing it could block the reader that serves
+  everybody. Log and control messages are unaffected.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

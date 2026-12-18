@@ -34,6 +34,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/sunlightlinux/slinit/internal/crashguard"
+	"github.com/sunlightlinux/slinit/internal/unixsock"
 	"github.com/sunlightlinux/slinit/pkg/journal"
 )
 
@@ -88,6 +89,7 @@ func NewReceiver(path string, sink Sink) (*Receiver, error) {
 	if err != nil {
 		return nil, fmt.Errorf("journald: bind %s: %w", path, err)
 	}
+	unixsock.RefuseFDs(conn)
 	if err := os.Chmod(path, 0666); err != nil {
 		conn.Close()
 		os.Remove(path)

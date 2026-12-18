@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sunlightlinux/slinit/internal/unixsock"
 	"github.com/sunlightlinux/slinit/pkg/logging"
 	"github.com/sunlightlinux/slinit/pkg/service"
 )
@@ -354,5 +355,17 @@ func TestReadOnlySocketStatusOfAService(t *testing.T) {
 	}
 	if ss.FindService("not-loaded", false) != nil {
 		t.Error("the read-only find loaded a service")
+	}
+}
+
+// Every user can connect, and nothing sent as a descriptor is wanted.
+func TestReadOnlySocketRefusesDescriptors(t *testing.T) {
+	ln, err := listenUnixWorld(filepath.Join(t.TempDir(), "ro"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	if refuses, supported := unixsock.RefusesFDs(ln.(*net.UnixListener)); supported && !refuses {
+		t.Error("the read-only socket takes descriptors")
 	}
 }

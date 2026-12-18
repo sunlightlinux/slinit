@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/sunlightlinux/slinit/internal/unixsock"
 )
 
 func TestParseSyslog(t *testing.T) {
@@ -319,5 +321,17 @@ func TestUIDLimiterManyUIDsCannotSilenceRoot(t *testing.T) {
 	l.Allow(1000, func(uint32, int) { notices++ })
 	if notices > 1 {
 		t.Errorf("the next window opened with %d suppression notices, want at most one", notices)
+	}
+}
+
+// Every user can send to it, and nothing sent as a descriptor is wanted.
+func TestSyslogSocketRefusesDescriptors(t *testing.T) {
+	r, err := NewSyslogReader(NewEmitter(NewEventBuffer(1), ""), filepath.Join(t.TempDir(), "log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.conn.Close()
+	if refuses, supported := unixsock.RefusesFDs(r.conn); supported && !refuses {
+		t.Error("/dev/log takes descriptors")
 	}
 }

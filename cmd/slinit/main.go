@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/sunlightlinux/slinit/internal/crashguard"
+	"github.com/sunlightlinux/slinit/internal/unixsock"
 	"github.com/sunlightlinux/slinit/internal/util"
 	"github.com/sunlightlinux/slinit/pkg/bootmode"
 	"github.com/sunlightlinux/slinit/pkg/config"
@@ -3572,6 +3573,7 @@ func listenMetrics(addr string) (net.Listener, error) {
 		if err != nil {
 			return nil, err
 		}
+		unixsock.RefuseFDs(ln.(*net.UnixListener))
 		// Readable by the scraper, which does not run as root.
 		if err := os.Chmod(path, 0o666); err != nil {
 			ln.Close()

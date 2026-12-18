@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/sunlightlinux/slinit/internal/unixsock"
 )
 
 // --metrics-listen takes either a TCP address or "unix:/path". The unix
@@ -21,6 +23,10 @@ func TestListenMetricsUnixSocket(t *testing.T) {
 		t.Fatalf("listenMetrics: %v", err)
 	}
 	defer ln.Close()
+
+	if refuses, supported := unixsock.RefusesFDs(ln.(*net.UnixListener)); supported && !refuses {
+		t.Error("the metrics socket takes descriptors")
+	}
 
 	fi, err := os.Stat(path)
 	if err != nil {
