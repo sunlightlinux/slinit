@@ -50,6 +50,15 @@ verified with `git tag -v`.
   *Compatibility:* only entries written from now on are affected; older
   entries and entries of other senders are shown as before. Since 4.22.0.
 
+- systemd units: an empty value after another one, as in a drop-in, does
+  what it does in systemd. `KillMode=` and the [Service] `RebootArgument=`
+  go back to the default, and `BindPaths=` or `BindReadOnlyPaths=` drops
+  the mounts of both; they kept the earlier value. `KeyringMode=`,
+  `NotifyAccess=`, `OOMPolicy=`, `TimeoutStartFailureMode=` and `Restart=`
+  are ignored with a warning, and the earlier value stays. A `Restart=`
+  value systemd does not know is ignored in the same way. Compat: an empty
+  or unknown `Restart=` was read as `on-failure`.
+
 ### Added
 
 - `slinit-logind`: a device with the udev tag `docked` makes the machine

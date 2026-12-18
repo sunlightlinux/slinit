@@ -472,6 +472,7 @@ func secBindPaths(cfg *SystemdConfig, key, val string) []SystemdWarning {
 				"bind-paths has no optional form, so the start fails if it is gone by then, where systemd skips it", key, src)})
 		}
 	}
+	cfg.resetBinds(v)
 	cfg.setMappedList("bind-paths", v, refuseRootMounts(cfg, key, val, entries, true))
 	return warns
 }
@@ -742,13 +743,13 @@ var secPersonalities = map[string][]string{
 // service is private, so a unit that does not say is affected too.)
 func secKeyringMode(cfg *SystemdConfig, key, val string) []SystemdWarning {
 	switch v := secValue(val); v {
-	case "", "inherit":
+	case "inherit":
 		cfg.dropMapped("keyring-mode") // a drop-in's inherit undoes an earlier private
 		return nil
 	case "private", "shared":
 		cfg.setMapped("keyring-mode", v)
 		return nil
-	default:
+	default: // an empty one as well: systemd keeps the value before it
 		return []SystemdWarning{{"WARN", fmt.Sprintf("[Service] %s=%s ignored: expected inherit, private or shared", key, val)}}
 	}
 }

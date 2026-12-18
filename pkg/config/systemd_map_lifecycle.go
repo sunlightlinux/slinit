@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"regexp"
 	"slices"
@@ -83,7 +84,8 @@ func sdRegisterLifecycle() {
 
 	// --- Stopping and killing ---
 
-	registerService("KillMode", sdRule{key: "kill-mode", conv: lcKillMode})
+	// An empty KillMode= is back to the default (config_parse_kill_mode).
+	registerService("KillMode", exScalar("kill-mode", lcKillMode))
 	// An empty assignment resets the signal to its default in systemd
 	// (config_parse_signal), so it drops the setting. ReloadSignal= is
 	// decided with ExecReload= (systemd_map_exec.go).
@@ -94,10 +96,10 @@ func sdRegisterLifecycle() {
 	// turns off the final-kill-signal escalation of a stop that timed
 	// out, and nothing else.
 	registerService("SendSIGKILL", sdRule{key: "survive-final-kill-signal", conv: lcSendSIGKILL})
-	registerService("TimeoutStartFailureMode", sdRule{key: "timeout-start-failure-mode"})
+	registerService("TimeoutStartFailureMode", sdRule{key: "timeout-start-failure-mode", conv: lcWord})
 	registerService("TimeoutStopFailureMode", sdRule{key: "timeout-stop-failure-mode", conv: lcStopFailureMode})
 	registerService("ExitType", sdRule{key: "exit-type", conv: lcExitType})
-	registerService("OOMPolicy", sdRule{key: "oom-policy"})
+	registerService("OOMPolicy", sdRule{key: "oom-policy", conv: lcWord})
 	registerService("RuntimeMaxSec", sdRule{custom: lcRuntimeMaxRule})
 	registerService("RuntimeRandomizedExtraSec", sdRule{key: "runtime-randomized-extra", conv: lcSeconds("infinity")})
 
@@ -106,7 +108,7 @@ func sdRegisterLifecycle() {
 	registerService("IgnoreSIGPIPE", sdRule{key: "ignore-sigpipe", conv: lcBool})
 	registerService("GuessMainPID", sdRule{key: "guess-main-pid", conv: lcBool})
 	registerService("SendSIGHUP", sdRule{key: "send-sighup", conv: lcBool})
-	registerService("NotifyAccess", sdRule{key: "notify-access"})
+	registerService("NotifyAccess", sdRule{key: "notify-access", conv: lcWord})
 	registerService("BusName", sdRule{custom: lcBusName})
 	registerService("FileDescriptorStoreMax", sdRule{key: "file-descriptor-store-max", conv: lcUnsigned})
 	registerService("FileDescriptorStorePreserve", sdRule{key: "file-descriptor-store-preserve", conv: lcFDStorePreserve})
@@ -444,6 +446,15 @@ func lcFinishRuntimeMax(cfg *SystemdConfig, st *lcState) []SystemdWarning {
 // notify service (see systemd_map_notify.go, which maps it there).
 var lcWatchdogGap = sdGap{why: "the service is not Type=notify, so it has no channel for WATCHDOG=1 keepalives; " +
 	"the service runs without a watchdog"}
+
+// lcWord passes a value on as it is. An empty one, which slinit's setting
+// takes for its default, systemd ignores (DEFINE_CONFIG_PARSE_ENUM).
+func lcWord(v string) (string, []SystemdWarning, error) {
+	if v == "" {
+		return "", nil, errors.New("it is empty, and systemd ignores it: the value before it stays")
+	}
+	return v, nil, nil
+}
 
 // lcBool turns a systemd boolean into slinit's, which knows no on/off,
 // y/n or t/f.
@@ -793,13 +804,15 @@ func lcFinishBusName(cfg *SystemdConfig, st *lcState) []SystemdWarning {
 }
 
 // lcRebootArgument maps RebootArgument=, whose specifiers systemd
-// expands. slinit expands $VAR in reboot-argument, so a $ is doubled.
+// expands. slinit expands $VAR in reboot-argument, so a $ is doubled. An
+// empty one takes back an earlier one.
 func lcRebootArgument(cfg *SystemdConfig, key, val string) []SystemdWarning {
 	v, warns := expandSpecifiers(cfg, key, strings.TrimSpace(trimQuotes(val)))
+	if v == "" {
+		cfg.dropMapped("reboot-argument")
+		return warns
+	}
 	return append(warns, cfg.applyRule("Service", key, v, sdRule{key: "reboot-argument", conv: func(v string) (string, []SystemdWarning, error) {
-		if v == "" {
-			return "", nil, nil
-		}
 		return strings.ReplaceAll(v, "$", "$$"), nil, nil
 	}})...)
 }

@@ -1189,6 +1189,7 @@ func applyServiceKey(cfg *SystemdConfig, key, val string, preN, postN *int) []Sy
 		// the list.
 		warns = append(warns, mapEnvironment(cfg, key, val)...)
 	case "Restart":
+		was := cfg.restartRaw
 		cfg.restartRaw = val
 		switch val {
 		case "no":
@@ -1203,8 +1204,9 @@ func applyServiceKey(cfg *SystemdConfig, key, val string, preN, postN *int) []Sy
 			// Narrowed to the watchdog's own restart in lcFinish.
 			cfg.restart = "on-failure"
 		default:
-			cfg.restart = "on-failure"
-			warns = append(warns, SystemdWarning{"NOTE", fmt.Sprintf("Restart=%s → on-failure", val)})
+			// An empty value too: systemd keeps the one before it.
+			cfg.restartRaw = was
+			warns = append(warns, systemdIgnored(key, val))
 		}
 	case "RestartSec":
 		// A value that is no time span is logged and ignored, as above; it
@@ -1340,6 +1342,7 @@ func applyServiceKey(cfg *SystemdConfig, key, val string, preN, postN *int) []Sy
 	case "BindReadOnlyPaths":
 		entries, w := systemdBindPaths(key, val)
 		warns = append(warns, w...)
+		cfg.resetBinds(val)
 		cfg.setMappedList("bind-read-only-paths", val, refuseRootMounts(cfg, key, val, entries, true))
 	case "TemporaryFileSystem":
 		entries, w := systemdTmpfs(key, val)
@@ -2701,6 +2704,15 @@ func (cfg *SystemdConfig) setMappedList(slinitKey, val string, entries []string)
 	}
 	if len(entries) > 0 {
 		cfg.mapped = append(cfg.mapped, kvPair{slinitKey, strings.Join(entries, " ")})
+	}
+}
+
+// resetBinds drops the bind mounts of both kinds if val is empty: to
+// systemd BindPaths= and BindReadOnlyPaths= are one list.
+func (cfg *SystemdConfig) resetBinds(val string) {
+	if strings.TrimSpace(trimQuotes(val)) == "" {
+		cfg.dropMapped("bind-paths")
+		cfg.dropMapped("bind-read-only-paths")
 	}
 }
 
