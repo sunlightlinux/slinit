@@ -244,6 +244,7 @@ type ProcessService struct {
 	socketFD       *os.File   // primary listening socket (fd 3, nil if no socket-listen)
 	socketFDs      []*os.File // additional sockets (fd 4, 5, ... for multiple socket-listen)
 	socketOnDemand bool       // launch the process on the first client (socket-activation = on-demand)
+	demandStart    bool       // socketOnDemand as this start found it; a reload does not change it
 	demandWake     *os.File   // write end of the watcher's wake pipe; closing it disarms
 	demandGen      uint64     // bumped on every arm/disarm; a stale watcher's activation is a no-op
 
@@ -1886,7 +1887,8 @@ func (s *ProcessService) bringUpCheckedLocked() bool {
 	// socket-activation = on-demand: the sockets are open and accepting,
 	// which is all a dependent needs, so the service is STARTED now and
 	// the process waits for the first client (see ondemand.go).
-	if s.socketOnDemand && s.socketFD != nil {
+	s.demandStart = s.socketOnDemand && s.socketFD != nil
+	if s.demandStart {
 		s.demandTriggers = nil
 		s.demandLastClean = false
 		if err := s.armOnDemand(); err != nil {
@@ -3798,7 +3800,7 @@ func (s *ProcessService) dispatchAfterExitLocked(state ServiceState, exit proces
 				s.serviceName, signalName(exit.Status.Signal()))
 		}
 
-		if s.socketOnDemand {
+		if s.demandStart {
 			// On-demand: the process ending is not the service ending.
 			// Its sockets stay open; the next client launches it again.
 			s.demandLastClean = exit.Exited() && exit.Status.ExitStatus() == 0
