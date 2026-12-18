@@ -36,6 +36,20 @@ verified with `git tag -v`.
   includes, allows `map_shadow_stack`, as in systemd. glibc's `makecontext()`
   calls it on a CPU with hardware shadow stacks.
 
+- **Kernel messages are shown with the time they were logged.** The journal
+  stored a kernel record with the time it was read, so the boot's backlog,
+  read when the journal daemon starts, was shown in `short-monotonic` and
+  `short-delta` at that moment, and in `short` at the daemon's start. The
+  record now also carries the kernel's own timestamp in
+  `SOURCE_MONOTONIC_TIMESTAMP` / `SOURCE_BOOTTIME_TIMESTAMP` (µs; after a
+  suspend only the one of the clock it appears to be in, as
+  systemd-journald decides it), and the `short*` modes of
+  `slinit-journalctl` use it for kernel entries. The stored entry time is
+  unchanged, so the order of the journal and `--since`/`--until` do not
+  move; `-o json`, `export` and `verbose` print the entry as stored.
+  *Compatibility:* only entries written from now on are affected; older
+  entries and entries of other senders are shown as before. Since 4.22.0.
+
 ### Added
 
 - `slinit-logind`: a device with the udev tag `docked` makes the machine

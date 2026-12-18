@@ -295,6 +295,10 @@ the same word, as in **-ocat**, **-tsshd**, **-p3** or **-b-1**
       **short-full** — timestamp-flavour variants
     - **short-monotonic** — kernel monotonic clock; it stops while the
       machine is suspended
+    - The `short*` modes show a kernel entry (written since 4.22.0) with the
+      time the kernel logged it (its `SOURCE_MONOTONIC_TIMESTAMP` /
+      `SOURCE_BOOTTIME_TIMESTAMP` field), not the time the journal read it;
+      the other modes print the entry as stored.
     - **short-boottime** — as short-monotonic, but `CLOCK_BOOTTIME`, which
       includes the time spent suspended (since 4.22.0). An entry written
       before the boottime was recorded has none and is not shown in this

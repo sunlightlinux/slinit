@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"strconv"
 	"strings"
@@ -244,8 +245,10 @@ func parseKmsgRecords(chunk string) []*Event {
 		if line[0] != ' ' && line[0] != '\t' {
 			if cur = parseKmsgLine(line); cur != nil {
 				out = append(out, cur)
+				own = stampKmsgSource(cur, line)
+			} else {
+				own = false
 			}
-			own = false
 			continue
 		}
 		if cur == nil {
@@ -303,11 +306,11 @@ func parseKmsgLine(line string) *Event {
 	// systemd-journald records it either way.
 	fac := int(pri64 >> 3)
 
-	// USEC = monotonic microseconds since boot. Not used to overwrite
-	// Ts (that's wall-clock) but could inform Mts if we care. For
-	// now we let Emit stamp Mts freshly — the delta between kernel
-	// boot and event should be within a few ms for near-real-time
-	// events.
+	// USEC is the kernel's own clock; stampKmsgSource records it. The
+	// event's Ts, Mts and Bts stay the time the record was read: the
+	// binary journal looks entries up by Ts, which has to grow in the
+	// order they are written, and a boot's backlog read at start-up is
+	// older than what was written before it.
 	_ = parts[2]
 
 	return &Event{
@@ -317,4 +320,82 @@ func parseKmsgLine(line string) *Event {
 		Unit:      "kernel",
 		Fields:    FacilityFields(fac),
 	}
+}
+
+// Kernel timestamps are stored in these fields (microseconds) next to
+// the time the record was read, as systemd-journald's
+// _SOURCE_MONOTONIC_TIMESTAMP= and _SOURCE_BOOTTIME_TIMESTAMP=.
+const (
+	SourceMonotonicField = "SOURCE_MONOTONIC_TIMESTAMP"
+	SourceBoottimeField  = "SOURCE_BOOTTIME_TIMESTAMP"
+)
+
+// kmsgClocks returns CLOCK_MONOTONIC and CLOCK_BOOTTIME in ns, or
+// ok=false. A seam for tests.
+var kmsgClocks = func() (mono, boot int64, ok bool) {
+	m := rawMonotonicNanos()
+	b := boottimeNanos()
+	return m, b, b != 0
+}
+
+// kmsgClockOf says which of CLOCK_MONOTONIC and CLOCK_BOOTTIME the
+// kernel timestamp u (ns) is in, given both clocks now (ns). The
+// kernel's clock is neither: it is not the timekeeping clocksource,
+// drifts against both, and depending on hardware and suspend mode it
+// counts the time spent suspended or does not. While the machine has
+// not been suspended the two clocks are one and u serves for both.
+// Afterwards, a record is read soon after it is logged, so u is near
+// the clock the kernel's follows; one ahead of CLOCK_MONOTONIC by more
+// than drift explains (0.1% of the uptime) is not in it, which also
+// catches the records the kernel logs while suspending, read after the
+// resume. Same heuristic as systemd-journald's.
+func kmsgClockOf(u, m, b int64) (mono, boot bool) {
+	if d := b - m; d < int64(time.Second) && d > -int64(time.Second) {
+		return true, true
+	}
+	if u > m+m/1000 {
+		return false, true
+	}
+	if abs64(u-m) <= abs64(u-b) {
+		return true, false
+	}
+	return false, true
+}
+
+func abs64(v int64) int64 {
+	if v < 0 {
+		return -v
+	}
+	return v
+}
+
+// stampKmsgSource gives a kernel record the kernel's own timestamp
+// (the third field of its header line) in the field of the clock it
+// appears to be in. It reports whether e.Fields is now e's own map.
+func stampKmsgSource(e *Event, line string) bool {
+	parts := strings.SplitN(line, ",", 4)
+	if len(parts) < 3 {
+		return false
+	}
+	usec, err := strconv.ParseInt(parts[2], 10, 64)
+	if err != nil || usec < 0 || usec > math.MaxInt64/1000 {
+		return false
+	}
+	m, b, ok := kmsgClocks()
+	if !ok {
+		return false
+	}
+	mono, boot := kmsgClockOf(usec*1000, m, b)
+	f := make(map[string]string, len(e.Fields)+4)
+	for k, v := range e.Fields {
+		f[k] = v
+	}
+	if mono {
+		f[SourceMonotonicField] = strconv.FormatInt(usec, 10)
+	}
+	if boot {
+		f[SourceBoottimeField] = strconv.FormatInt(usec, 10)
+	}
+	e.Fields = f
+	return true
 }

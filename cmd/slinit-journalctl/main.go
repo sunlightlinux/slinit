@@ -4397,6 +4397,11 @@ func (ro renderOpts) displayField(s string) string {
 // stays cheap and reads naturally.
 func render(out io.Writer, f outputFormat, e *journal.Event, ro renderOpts) error {
 	switch f {
+	case fmtShort, fmtShortPrecise, fmtShortISO, fmtShortISOPrecise, fmtShortFull,
+		fmtShortMonotonic, fmtShortBoottime, fmtShortDelta, fmtShortUnix, fmtWithUnit:
+		e = displayEvent(e)
+	}
+	switch f {
 	case fmtShort:
 		return renderShort(out, e, timeShort, ro)
 	case fmtShortPrecise:
@@ -4842,6 +4847,66 @@ func renderShortMonotonic(out io.Writer, e *journal.Event, ro renderOpts) error 
 	shadow := *e
 	shadow.Ts = e.Mts
 	return renderShort(out, &shadow, timeMonotonic, ro)
+}
+
+// displayEvent is e with the times a person reads. A kernel record is
+// stored with the time journald read it, which keeps the journal in
+// the order it was written, and carries the kernel's own timestamp in
+// SOURCE_MONOTONIC_TIMESTAMP / SOURCE_BOOTTIME_TIMESTAMP (the one of
+// the clock it appears to be in, after a suspend): the boot's backlog,
+// read at start-up, is shown with the time it was logged. The
+// timestamp of the other clocks is the entry's own, moved by the
+// difference between the source and the entry in the clock that is
+// known, CLOCK_BOOTTIME first. An entry without a boottime was written
+// before the field was recorded, when kernel timestamps were not
+// recorded at all, and is shown as stored.
+func displayEvent(e *journal.Event) *journal.Event {
+	if e.Transport != journal.TransportKernel || e.Bts <= 0 || len(e.Fields) == 0 {
+		return e
+	}
+	usec := func(name string) (int64, bool) {
+		v, err := strconv.ParseInt(e.Fields[name], 10, 64)
+		return v * 1000, err == nil && v >= 0 && v < math.MaxInt64/1000
+	}
+	srcMono, hasMono := usec(journal.SourceMonotonicField)
+	srcBoot, hasBoot := usec(journal.SourceBoottimeField)
+	if !hasMono && !hasBoot {
+		return e
+	}
+	d := *e
+	// A mapped time that is out of range (before the clock started, or
+	// later than the record was read) is not used.
+	mapped := func(clockNow, header int64, have bool, src int64) (int64, bool) {
+		v := clockNow + (src - header)
+		return v, have && v > 0 && v <= clockNow
+	}
+	switch {
+	case hasMono:
+		d.Mts = srcMono
+	case hasBoot:
+		if v, ok := mapped(e.Mts, e.Bts, true, srcBoot); ok {
+			d.Mts = v
+		}
+	}
+	switch {
+	case hasBoot:
+		d.Bts = srcBoot
+	case hasMono:
+		if v, ok := mapped(e.Bts, e.Mts, true, srcMono); ok {
+			d.Bts = v
+		}
+	}
+	switch {
+	case hasBoot:
+		if v, ok := mapped(e.Ts, e.Bts, true, srcBoot); ok {
+			d.Ts = v
+		}
+	case hasMono:
+		if v, ok := mapped(e.Ts, e.Mts, true, srcMono); ok {
+			d.Ts = v
+		}
+	}
+	return &d
 }
 
 // renderShortBoottime is short-monotonic with CLOCK_BOOTTIME, which

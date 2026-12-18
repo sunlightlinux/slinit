@@ -210,6 +210,9 @@ func TestKmsgReadErrorEPIPEIsRetried(t *testing.T) {
 // emitted as messages of their own ("kernel: SUBSYSTEM=pci"), 986 of
 // the 2132 kernel lines of one laptop boot.
 func TestParseKmsgRecordsAttachesDictionary(t *testing.T) {
+	old := kmsgClocks // no kernel-timestamp fields: that is kmsg_source_test.go's
+	kmsgClocks = func() (int64, int64, bool) { return 0, 0, false }
+	defer func() { kmsgClocks = old }()
 	got := parseKmsgRecords("6,339,5140900,-;ccp 0000:04:00.2: tee enabled\n" +
 		" SUBSYSTEM=pci\n" +
 		" DEVICE=+pci:0000:04:00.2\n" +
