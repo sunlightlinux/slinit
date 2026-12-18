@@ -1597,7 +1597,7 @@ func (cfg *SystemdConfig) addOrReset(setting, val string) {
 // holds every controller and no takes back all before it. A name that
 // cannot be a controller is skipped.
 func (cfg *SystemdConfig) addDelegate(key, val string) []SystemdWarning {
-	if b, err := parseBool(val); err == nil {
+	if b, err := systemdBool(val); err == nil {
 		cfg.setMapped("delegate", map[bool]string{true: "yes", false: "no"}[b])
 		return nil
 	}
@@ -2933,7 +2933,7 @@ func (n *nsFold) apply(val string) []SystemdWarning {
 		n.touched, n.allow = false, 0
 		return nil
 	}
-	if b, err := parseBool(v); err == nil {
+	if b, err := systemdBool(v); err == nil {
 		n.touched, n.allow = true, 0
 		if !b {
 			n.allow = seccomp.NamespaceFlagsAll

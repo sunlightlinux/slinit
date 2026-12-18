@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strings"
 	"testing"
@@ -93,4 +94,57 @@ func TestSystemdConfinementBooleanLaterValueWins(t *testing.T) {
 			t.Errorf("%s=yes then an unparseable value turns the protection off", k)
 		}
 	}
+}
+
+// Every spelling systemd's parse_boolean takes means the same to a
+// directive, also to one that takes something else besides a boolean. The
+// directives whose reading of yes and no differ are found by trying, over
+// every one systemd has, so a new mapping is covered too.
+func TestSystemdBooleanSpellings(t *testing.T) {
+	text, err := os.ReadFile("testdata/systemd-directives.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// What counts is the service that results, not the words in the file.
+	convert := func(section, line string) (*ServiceDescription, bool) {
+		if section == "Unit" {
+			line = "[Unit]\n" + line
+		}
+		out, ok := convertServiceLines(t, line+"\n")
+		if !ok {
+			return nil, false
+		}
+		d, err := Parse(strings.NewReader(out), "x", "x")
+		return d, err == nil
+	}
+	same := func(a, b *ServiceDescription) bool { return reflect.DeepEqual(a, b) }
+	tested := map[string]bool{}
+	for _, l := range strings.Split(string(text), "\n") {
+		section, key, ok := strings.Cut(l, " ")
+		if !ok || section != "Service" && section != "Unit" {
+			continue
+		}
+		yes, ok1 := convert(section, key+"=yes")
+		no, ok2 := convert(section, key+"=no")
+		tru, ok3 := convert(section, key+"=true")
+		fls, ok4 := convert(section, key+"=false")
+		// A list or a string keeps the words, so true differs from yes.
+		if !ok1 || !ok2 || !ok3 || !ok4 || same(yes, no) || !same(tru, yes) || !same(fls, no) {
+			continue
+		}
+		tested[key] = true
+		for want, words := range map[*ServiceDescription][]string{yes: {"1", "y", "t", "on", "ON"}, no: {"0", "n", "f", "off", "Off"}} {
+			for _, w := range words {
+				if got, ok := convert(section, key+"="+w); !ok || !same(got, want) {
+					t.Errorf("%s=%s is not %s=%v", key, w, key, map[bool]string{true: "yes", false: "no"}[want == yes])
+				}
+			}
+		}
+	}
+	for _, k := range []string{"Delegate", "RestrictNamespaces", "PrivateDevices", "StopWhenUnneeded"} {
+		if !tested[k] {
+			t.Errorf("%s= was not recognised as a boolean; does this test still find them?", k)
+		}
+	}
+	t.Logf("%d directives", len(tested))
 }

@@ -122,6 +122,12 @@ verified with `git tag -v`.
   segment could be written and then attached again as executable. systemd
   closes the same gap.
 
+- systemd units: `Delegate=off` (also `n` and `f`) turned delegation on, for a
+  controller named "off", and `Delegate=on` delegated a controller named "on"
+  instead of all of them. `RestrictNamespaces=off` refused every namespace
+  type, and `StopWhenUnneeded=on` was dropped with a warning. All of systemd's
+  spellings of a boolean are read now, for every directive that takes one.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

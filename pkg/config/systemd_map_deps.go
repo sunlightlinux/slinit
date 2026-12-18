@@ -30,7 +30,7 @@ func sdRegisterDeps() {
 
 	// Same meaning, same values: the service stops once nothing that
 	// depends on it needs it any more.
-	registerUnit("StopWhenUnneeded", sdRule{key: "stop-when-unneeded"})
+	registerUnit("StopWhenUnneeded", sdRule{key: "stop-when-unneeded", conv: lcBool})
 
 	// Same meaning: a start (stop) asked for by hand is refused, one that
 	// comes through a dependency is not. They were skipped as
