@@ -344,6 +344,11 @@ verified with `git tag -v`.
   `SystemCallErrorNumber=`. There was no way to repair such a unit with a
   drop-in.
 
+- `slinitctl run -p` and `set-property`: a specifier for the unit's name in
+  a systemd property (`%n`, `%N`, `%p`, `%i`, `%f`, `%d` and their like)
+  stays as written, as with `systemd-run -p`. It became the name of a
+  temporary file: `-p Environment=DATE=%d` gave `/run/credentials/run`.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

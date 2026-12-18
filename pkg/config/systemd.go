@@ -159,6 +159,10 @@ type SystemdConfig struct {
 	// fails to convert rather than run less confined than it says.
 	errs []string
 
+	// properties is set for the lines of SystemdProperties, whose unit has
+	// no name: a specifier for the name (nameSpecifiers) is literal text.
+	properties bool
+
 	description string   // [Unit] Description=
 	mapped      []kvPair // directives translated 1:1, emitted in order
 	depends     []string // depends-on: X
@@ -296,6 +300,10 @@ var specifierConfines = map[string]bool{
 	"NetworkNamespacePath": true, "IPCNamespacePath": true,
 }
 
+// nameSpecifiers are the specifiers whose value is the unit's name, or a
+// path made of it.
+const nameSpecifiers = "nNpPiIjJfdyY"
+
 func hasControl(s string) bool {
 	return strings.ContainsFunc(s, func(r rune) bool { return r < ' ' || r == 0x7f })
 }
@@ -321,6 +329,11 @@ func expandSpecifierText(cfg *SystemdConfig, key, val string) (_ string, _ []Sys
 		}
 		i++
 		c := val[i]
+		if cfg.properties && strings.IndexByte(nameSpecifiers, c) >= 0 {
+			b.WriteByte('%')
+			b.WriteByte(c)
+			continue
+		}
 		if v, ok := userSpecifier(cfg.scope, c); ok {
 			if v != "" {
 				write(c, v)

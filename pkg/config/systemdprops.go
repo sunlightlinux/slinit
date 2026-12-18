@@ -14,6 +14,10 @@ import (
 // notes and warnings. Only what the properties add is returned: the
 // lines a bare unit converts to (type, command, restart, logging) are
 // left to the caller.
+//
+// A specifier for the unit's name or a path made of it (%n, %d) is literal,
+// as every specifier is for systemd-run -p: the name here is that of a
+// temporary file, not the service's.
 func SystemdProperties(props []string) ([]string, []SystemdWarning, error) {
 	for _, p := range props {
 		if k, _, ok := strings.Cut(p, "="); !ok || k == "" || strings.ContainsAny(p, "\n\r") {
@@ -37,7 +41,7 @@ func SystemdProperties(props []string) ([]string, []SystemdWarning, error) {
 		if err := os.WriteFile(path, []byte(unit), 0o600); err != nil {
 			return nil, nil, nil, err
 		}
-		cfg, warns, err := ConvertSystemdUnit(path)
+		cfg, warns, err := convertServiceUnit(&SystemdConfig{properties: true}, path, nil)
 		if err != nil {
 			return nil, nil, nil, err
 		}

@@ -392,6 +392,8 @@ signal-process-only** is signalled in its main process alone, and so is
       it; one that sets a cgroup limit puts the service in
       *system.slice* unless **\--slice** names another, as
       systemd-run does, since a limit needs a cgroup of its own.
+      A specifier for the unit's name or a path made of it (*%n*, *%i*,
+      *%d*) is literal in a value, as it is for systemd-run.
     - **\--wait** — block until STARTED (or STOPPED for scripted).
       60s cap. Not systemd-run's **\--wait**, which waits for the
       service to end and reports how it did.

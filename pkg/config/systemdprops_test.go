@@ -65,3 +65,23 @@ func TestSystemdPropertiesTrailingBackslash(t *testing.T) {
 		}
 	}
 }
+
+// %n and the like stay as written, as with systemd-run -p. They became the
+// name of the temporary unit the properties are read through.
+func TestSystemdPropertiesNameSpecifiersAreLiteral(t *testing.T) {
+	for _, c := range "nNpPiIjJfdyY" {
+		v := "%" + string(c)
+		lines, warns, err := SystemdProperties([]string{"Environment=A=x" + v + "y", "StandardOutput=append:/log/" + v})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range []string{"environment = A=x" + v + "y", "logfile = /log/" + v} {
+			if !slices.Contains(lines, want) {
+				t.Errorf("%s: lines %q lack %q", v, lines, want)
+			}
+		}
+		if len(warns) != 0 {
+			t.Errorf("%s: warnings %v", v, warns)
+		}
+	}
+}
