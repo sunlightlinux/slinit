@@ -92,7 +92,7 @@ _comp_slinit_journalctl() {
         '-r:Print newest first (ignored under -f)'
         '--reverse:Print newest first (ignored under -f)'
         '--root=:Prefix applied to filesystem paths (--directory, --disk-usage default)'
-        '--rotate:Force rotation via SIGUSR2 (daemon required)'
+        '--rotate:Force rotation via SIGUSR2 (daemon required);'
         '--setup-keys:Mint a fresh sealing key; save to --fss-key'
         '--show-cursor:Print "-- cursor\: s=..;b=.." line after output'
         '-S:Keep only events at or after TIME'

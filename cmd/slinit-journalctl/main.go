@@ -1672,6 +1672,9 @@ func runQuery(opts options) error {
 		return runSync(opts)
 	}
 	if opts.rotate {
+		if opts.vacuumSet {
+			return runRotateAndVacuum(opts)
+		}
 		return runRotate(opts)
 	}
 	if opts.vacuumSet {
@@ -2513,6 +2516,59 @@ func runRotate(opts options) error {
 		fmt.Fprintf(os.Stdout, "slinit-journald (pid %d): SIGUSR2 sent for rotate\n", pid)
 	}
 	return nil
+}
+
+// rotateWait bounds how long --rotate with a vacuum option waits for
+// slinit-journald to let go of the files it was writing.
+var rotateWait = 10 * time.Second
+
+// runRotateAndVacuum is --rotate with --vacuum-size, --vacuum-files or
+// --vacuum-time: the active files are rotated first, so that the vacuum,
+// which never takes a file being written, can take them too. The daemon
+// rotates when it gets the signal, not before the signal returns, so the
+// files it held are watched until it has moved on to new ones.
+func runRotateAndVacuum(opts options) error {
+	dir := journalDir(opts)
+	held := map[string]os.FileInfo{}
+	for _, p := range openJournalFiles("/proc", dir, "slinit-journald") {
+		if st, err := os.Stat(p); err == nil {
+			held[p] = st
+		}
+	}
+	if err := runRotate(opts); err != nil {
+		return err
+	}
+	deadline := time.Now().Add(rotateWait)
+	for !rotatedAway(dir, held) {
+		if time.Now().After(deadline) {
+			return fmt.Errorf("--rotate: slinit-journald still writes to the same files in %s after %v; nothing was vacuumed", dir, rotateWait)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	return runVacuum(opts)
+}
+
+// rotatedAway reports whether none of the files in held is any more at
+// its path or open in slinit-journald, which reads a rotated .jsonl once
+// more to compress it.
+func rotatedAway(dir string, held map[string]os.FileInfo) bool {
+	for p, old := range held {
+		if st, err := os.Stat(p); err == nil && os.SameFile(st, old) {
+			return false
+		}
+	}
+	for _, p := range openJournalFiles("/proc", dir, "slinit-journald") {
+		st, err := os.Stat(p)
+		if err != nil {
+			continue
+		}
+		for _, old := range held {
+			if os.SameFile(st, old) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // runVacuum runs journald.Vacuum in-process, excluding the current
@@ -5180,7 +5236,8 @@ Flags:
   Maintenance (short-circuit — talks to slinit-journald via signals):
       --sync                  Force fsync via SIGUSR1 to daemon
                               (falls back to walking journal dir if no daemon)
-      --rotate                Force rotation via SIGUSR2 (daemon required)
+      --rotate                Force rotation via SIGUSR2 (daemon required);
+                              with --vacuum-*, vacuum after it
       --vacuum-size=SIZE      Prune rotated files until total on-disk ≤ SIZE
                               (bytes; K/M/G/T suffix accepted)
       --vacuum-files=N        Keep only the most recent N archived files

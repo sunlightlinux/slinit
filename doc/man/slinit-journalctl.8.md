@@ -395,7 +395,12 @@ the same word, as in **-ocat**, **-tsshd**, **-p3** or **-b-1**
     walking the journal directory if no daemon is running.
 
 **--rotate**
-:   Force rotation via SIGUSR2. Daemon required.
+:   Force rotation via SIGUSR2. Daemon required. With one or more of the
+    **--vacuum-** options, the rotation is waited for and the vacuum
+    follows it, so that what was the active file until now counts too
+    (since 4.22.0; before, the vacuum options were ignored beside
+    **--rotate**). When the daemon has not rotated within 10 seconds,
+    nothing is vacuumed and the exit status is 1.
 
 **--vacuum-size=**\ *SIZE*, **--vacuum-files=**\ *N*, **--vacuum-time=**\ *TIME*
 :   Prune rotated files until total on-disk ≤ *SIZE* (bytes with
@@ -640,6 +645,10 @@ Verify an on-disk binary journal file:
 Vacuum rotated files down to 500 MiB:
 
     slinit-journalctl --vacuum-size=500M
+
+Keep nothing but what is logged from now on:
+
+    slinit-journalctl --rotate --vacuum-size=1
 
 Container journal (via **slinit-machinectl** registry):
 

@@ -80,6 +80,12 @@ verified with `git tag -v`.
   `__BOOTTIME_TIMESTAMP=` (µs), `-o json` `bts` (ns) and `-o verbose`
   `BTS_NSEC`, each only when it is known. Since 4.22.0.
 
+- **`slinit-journalctl --rotate` with `--vacuum-size=`, `--vacuum-files=`
+  or `--vacuum-time=`** rotates the active journal files, waits for that,
+  and then vacuums, as `journalctl` does, so `--rotate --vacuum-size=1`
+  empties the journal. The vacuum options were ignored beside `--rotate`,
+  without a message. Since 4.22.0.
+
 ### Fixed
 
 - A swap area on a device that no longer answers (iSCSI, nbd, after the

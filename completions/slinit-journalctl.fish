@@ -65,7 +65,7 @@ for __c in slinit-journalctl journalctl
     complete -c $__c -l relinquish-var -d 'Close persistent sink, reopen at volatile —'
     complete -c $__c -s r -l reverse -d 'Print newest first (ignored under -f)'
     complete -c $__c -l root -d 'Prefix applied to filesystem paths (--directory, --disk-usage default)'
-    complete -c $__c -l rotate -d 'Force rotation via SIGUSR2 (daemon required)'
+    complete -c $__c -l rotate -d 'Force rotation via SIGUSR2 (daemon required);'
     complete -c $__c -l setup-keys -d 'Mint a fresh sealing key; save to --fss-key'
     complete -c $__c -l show-cursor -d 'Print "-- cursor: s=..;b=.." line after output'
     complete -c $__c -s S -l since -d 'Keep only events at or after TIME'
