@@ -106,6 +106,12 @@ verified with `git tag -v`.
 - `slinit-journalctl --list-boots` and `--list-invocations` take `-n N`,
   `-n +N` and `-r`, which they ignored. Since 4.22.0.
 
+- **`slinit-tmpfiles --cat-config`** and **`slinit-sysusers --cat-config`**
+  print the configuration files in effect, in order, each under its path,
+  as systemd's tools do: with files of one name in `/usr/lib`, `/run` and
+  `/etc` they show which one counts, and which are masked. `--tldr` leaves
+  out the comments. `-n` is `--dry-run`. Since 4.22.0.
+
 ### Fixed
 
 - A swap area on a device that no longer answers (iSCSI, nbd, after the

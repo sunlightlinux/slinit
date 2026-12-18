@@ -45,13 +45,16 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"syscall"
 
+	"github.com/sunlightlinux/slinit/internal/confdir"
 	"github.com/sunlightlinux/slinit/internal/safepath"
 	"golang.org/x/sys/unix"
 )
@@ -183,6 +186,9 @@ func main() {
 	flag.StringVar(&dirsFlag, "dirs", "",
 		"comma-separated tmpfiles.d directories, lowest precedence first (defaults to /usr/lib+/usr/local/lib+/run+/etc/tmpfiles.d)")
 	dryRun := flag.Bool("dry-run", false, "print actions without applying them")
+	flag.BoolVar(dryRun, "n", false, "the same as --dry-run")
+	catConfig := flag.Bool("cat-config", false, "print the configuration files in effect and exit")
+	tldr := flag.Bool("tldr", false, "as --cat-config, without comments and empty lines")
 	// systemd-tmpfiles' own form, for package scripts: --create [--boot]
 	// [CONFIG...]. In it, as there, a line marked ! applies only with
 	// --boot; the bare slinit form applies every line, as before.
@@ -220,6 +226,18 @@ func main() {
 	dirs := defaultDirs
 	if dirsFlag != "" {
 		dirs = strings.Split(dirsFlag, ",")
+	}
+
+	if *catConfig || *tldr {
+		if flag.NArg() > 0 {
+			fmt.Fprintln(os.Stderr, "slinit-tmpfiles: --cat-config and --tldr take no configuration files")
+			os.Exit(2)
+		}
+		if err := printConfig(os.Stdout, dirs, *tldr); err != nil {
+			fmt.Fprintf(os.Stderr, "slinit-tmpfiles: %v\n", err)
+			os.Exit(1)
+		}
+		return
 	}
 
 	// Collect files by basename so later dirs (/run, then /etc) override
@@ -360,6 +378,17 @@ func main() {
 	if failed > 0 {
 		os.Exit(1)
 	}
+}
+
+// printConfig is --cat-config, and with tldr --tldr: the files a run
+// without arguments reads, in the order it reads them.
+func printConfig(out io.Writer, dirs []string, tldr bool) error {
+	confs := collect(dirs)
+	var files []string
+	for _, name := range slices.Sorted(maps.Keys(confs)) {
+		files = append(files, confs[name])
+	}
+	return confdir.Cat(out, files, tldr)
 }
 
 // pass is one of systemd-tmpfiles' phases: everything (the bare

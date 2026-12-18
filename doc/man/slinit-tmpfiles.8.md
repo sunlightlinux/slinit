@@ -8,6 +8,8 @@ slinit-tmpfiles - declarative /run and /var bootstrap
 
 **slinit-tmpfiles** [**\--dirs** *DIRS*] [**\--dry-run**]
 
+**slinit-tmpfiles** **\--cat-config** | **\--tldr** [**\--dirs** *DIRS*]
+
 # DESCRIPTION
 
 **slinit-tmpfiles** applies **systemd-tmpfiles.d**(5) directives — every
@@ -266,7 +268,7 @@ reported and not expanded.
     equivalent to
     **\--dirs=/usr/lib/tmpfiles.d,/usr/local/lib/tmpfiles.d,/run/tmpfiles.d,/etc/tmpfiles.d**.
 
-**\--dry-run**
+**-n**, **\--dry-run** (**-n** since 4.22.0)
 :   Print each entry as **would** *TYPE* *PATH* without executing
     anything. With **\--remove** and **\--clean** (since 4.6.0) and
     **\--purge** the **D**, **R**, cleaned and purged lines walk their
@@ -371,6 +373,16 @@ reported and not expanded.
     Runs first, before **\--remove**, **\--clean** and **\--create**:
     with **\--create** what was purged is made anew. **\--dry-run**
     prints each path that would go.
+
+**\--cat-config**, **\--tldr** (since 4.22.0)
+:   Print the configuration files a run without arguments reads, in the
+    order it reads them, and exit: each under a comment with its path,
+    so it shows which of the directories' files of one name counts. An
+    empty file or a link to */dev/null*, which only hides the file of its
+    name in a directory of lower precedence, is named as a mask.
+    **\--tldr** leaves out comments and empty lines. With **\--dirs**,
+    of those directories. The credential *tmpfiles.extra* is not
+    shown.
 
 **-h**, **\--help**
 :   Print a usage summary and exit.

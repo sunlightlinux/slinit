@@ -435,6 +435,7 @@ as `type = scripted` services early in the boot graph.
 slinit-sysusers                  # apply everything
 slinit-sysusers --dry-run        # preview actions without touching passwd/group
 slinit-sysusers --dirs /etc/sysusers.d  # override search path
+slinit-sysusers --cat-config     # the files in effect, with their paths
 
 # a package script, as with systemd's tools: one file, nothing removed,
 # lines marked ! only at boot

@@ -27,6 +27,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -36,6 +37,8 @@ import (
 	"strings"
 	"syscall"
 	"unicode/utf8"
+
+	"github.com/sunlightlinux/slinit/internal/confdir"
 )
 
 // defaultDirs is in ascending precedence: for the same file name a
@@ -77,6 +80,9 @@ func main() {
 	flag.StringVar(&dirsFlag, "dirs", "",
 		"comma-separated sysusers.d dirs, lowest precedence first (defaults to /usr/lib+/usr/local/lib+/run+/etc/sysusers.d)")
 	dryRun := flag.Bool("dry-run", false, "print actions without executing them")
+	flag.BoolVar(dryRun, "n", false, "the same as --dry-run")
+	catConfig := flag.Bool("cat-config", false, "print the configuration files in effect and exit")
+	tldr := flag.Bool("tldr", false, "as --cat-config, without comments and empty lines")
 	inline := flag.Bool("inline", false, "systemd-sysusers form: the arguments are configuration lines")
 	replace := flag.String("replace", "", "systemd-sysusers form: the given configuration stands in for this file")
 	flag.Parse()
@@ -84,6 +90,17 @@ func main() {
 	dirs := defaultDirs
 	if dirsFlag != "" {
 		dirs = strings.Split(dirsFlag, ",")
+	}
+	if *catConfig || *tldr {
+		if *inline || *replace != "" || flag.NArg() > 0 {
+			fmt.Fprintln(os.Stderr, "slinit-sysusers: --cat-config and --tldr take no --inline, --replace or configuration files")
+			os.Exit(2)
+		}
+		if err := printConfig(os.Stdout, dirs, *tldr); err != nil {
+			fmt.Fprintf(os.Stderr, "slinit-sysusers: %v\n", err)
+			os.Exit(1)
+		}
+		return
 	}
 	if flag.NArg() == 0 {
 		if *inline || *replace != "" {
@@ -97,7 +114,7 @@ func main() {
 	// --inline the lines themselves.
 	confs, cleanup, err := namedConfs(flag.Args(), *inline, collect(dirs), os.Stdin)
 	if err == nil && *replace != "" {
-		confs = replaceConf(collect(dirs), dirs, *replace, confs)
+		confs = confdir.Replace(collect(dirs), dirs, *replace, confs)
 	}
 	rc := 1
 	if err != nil {
@@ -109,43 +126,15 @@ func main() {
 	os.Exit(rc)
 }
 
-// replaceConf is --replace=PATH: every configuration file, the one named
-// PATH replaced by what was given (systemd's package macros pipe a
-// package's snippet this way before installing it) — unless a file of
-// that name in a directory of higher precedence (an administrator's in
-// /etc) overrides PATH anyway, when the replacement is ignored, as
-// systemd's insert_replacement ignores it. The given inputs keep their
-// command-line order.
-func replaceConf(all map[string]string, dirs []string, replace string, given map[string]string) map[string]string {
-	base := filepath.Base(replace)
-	rank := func(dir string) int {
-		for i, d := range dirs {
-			if filepath.Clean(d) == filepath.Clean(dir) {
-				return i
-			}
-		}
-		return -1
+// printConfig is --cat-config, and with tldr --tldr: the files a run
+// without arguments reads, in the order it reads them.
+func printConfig(out io.Writer, dirs []string, tldr bool) error {
+	confs := collect(dirs)
+	var files []string
+	for _, name := range slices.Sorted(maps.Keys(confs)) {
+		files = append(files, confs[name])
 	}
-	// A PATH outside the directories counts as the lowest of them, where
-	// a package's file would go.
-	replaceRank := max(rank(filepath.Dir(replace)), 0)
-	if cur, ok := all[base]; ok && cur != replace && rank(filepath.Dir(cur)) > replaceRank {
-		return all // overridden: the package's snippet does not count
-	}
-	delete(all, base)
-	keys := make([]string, 0, len(given))
-	for k := range given {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys) // namedConfs' keys are in argument order
-	for i, k := range keys {
-		name := base
-		if i > 0 {
-			name = fmt.Sprintf("%s~%03d", base, i) // sorts after base, in order
-		}
-		all[name] = given[k]
-	}
-	return all
+	return confdir.Cat(out, files, tldr)
 }
 
 // namedConfs resolves systemd-sysusers' arguments into the files to read:

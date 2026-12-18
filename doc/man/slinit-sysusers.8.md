@@ -8,6 +8,8 @@ slinit-sysusers - declarative user and group creation at boot
 
 **slinit-sysusers** [**\--dirs** *DIRS*] [**\--dry-run**]
 
+**slinit-sysusers** **\--cat-config** | **\--tldr** [**\--dirs** *DIRS*]
+
 # DESCRIPTION
 
 **slinit-sysusers** applies **systemd-sysusers.d**(5) directives at
@@ -145,7 +147,7 @@ Missing fields at end-of-line are treated as **-**
     Useful for testing (**\--dirs=./test/fixtures**) or
     for staged rollout (**\--dirs=/etc/sysusers.d.new**).
 
-**\--dry-run**
+**-n**, **\--dry-run** (**-n** since 4.22.0)
 :   Print each entry as **would u foo**, **would g bar**, etc., in
     the order they would be applied (including users and groups
     implied by **m** lines), without executing anything, and without checking whether the
@@ -159,6 +161,16 @@ Missing fields at end-of-line are treated as **-**
     reads every configuration file, the one named *PATH* replaced by the
     configuration given (systemd's package macros pipe a package's
     snippet this way: `--replace=/usr/lib/sysusers.d/foo.conf -`).
+
+**\--cat-config**, **\--tldr** (since 4.22.0)
+:   Print the configuration files a run without arguments reads, in the
+    order it reads them, and exit: each under a comment with its path,
+    so it shows which of the directories' files of one name counts. An
+    empty file or a link to */dev/null*, which only hides the file of its
+    name in a directory of lower precedence, is named as a mask.
+    **\--tldr** leaves out comments and empty lines. With **\--dirs**,
+    of those directories. The credential *sysusers.extra* is not
+    shown.
 
 **-h**, **\--help**
 :   Print a usage summary and exit.
