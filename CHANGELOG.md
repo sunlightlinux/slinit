@@ -24,6 +24,12 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+## [4.21.1] — 2026-12-18
+
+**A compositor hears in time that its card is paused.** One fix on top of
+4.21.0, in `slinit-logind`; nothing else changes. 4.20.0 had the same
+fault.
+
 ### Fixed
 
 - `slinit-logind`: a compositor hears that its card is paused before the
