@@ -92,3 +92,25 @@ func TestBinaryFallsBackToVolatileDir(t *testing.T) {
 		t.Errorf("%d .journal files in the volatile dir, want 1 or 2", n)
 	}
 }
+
+// The daemon says so on stderr when it cannot prune the journal.
+func TestVacuumFailureIsReported(t *testing.T) {
+	dir := t.TempDir()
+	stuck := filepath.Join(dir, "old.journal")
+	if err := os.MkdirAll(filepath.Join(stuck, "x"), 0o755); err != nil { // not removable, by root either
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-2 * time.Hour)
+	if err := os.Chtimes(stuck, old, old); err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	was := vacuumErrors
+	vacuumErrors = &out
+	defer func() { vacuumErrors = was }()
+	f := sinkFactory{vacuum: journald.VacuumOptions{MaxAge: time.Hour, Suffixes: []string{".journal"}}}
+	f.vacuumHook(dir)("", "")
+	if !strings.Contains(out.String(), "cannot prune the journal in "+dir) {
+		t.Errorf("stderr %q does not say that the journal is not pruned", out.String())
+	}
+}

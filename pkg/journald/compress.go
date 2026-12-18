@@ -134,7 +134,7 @@ func isCompressed(path string) bool { return strings.HasSuffix(path, compressedS
 //
 //	RotatedHook: func(rp, cp string) {
 //	    journald.CompressingRotationHook()(rp, cp)
-//	    journald.VacuumingHook(dir, vac)(rp, cp)
+//	    journald.VacuumingHook(dir, vac, nil)(rp, cp)
 //	}
 //
 // Kept as a factory (rather than a bare function) so future options

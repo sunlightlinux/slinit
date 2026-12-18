@@ -279,8 +279,21 @@ func removeJournalFile(primaryPath string) error {
 // Wire it into FileSinkOptions.RotatedHook — Vacuum then runs
 // synchronously with rotation, so there's no separate timer or
 // goroutine to manage.
-func VacuumingHook(dir string, opts VacuumOptions) func(rotatedPath, currentPath string) {
+//
+// report, if not nil, is given the error of a vacuum that failed: the
+// journal then grows past its limits. The same error again is reported
+// once only, until a vacuum succeeds.
+func VacuumingHook(dir string, opts VacuumOptions, report func(error)) func(rotatedPath, currentPath string) {
+	last := ""
 	return func(rotatedPath, currentPath string) {
-		_, _ = Vacuum(dir, opts, currentPath)
+		_, err := Vacuum(dir, opts, currentPath)
+		if err == nil {
+			last = ""
+			return
+		}
+		if msg := err.Error(); msg != last && report != nil {
+			last = msg
+			report(err)
+		}
 	}
 }

@@ -20,6 +20,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"os/signal"
@@ -284,6 +285,9 @@ type sinkFactory struct {
 	tagEvery    int                // binary only
 }
 
+// vacuumErrors is where a failed prune is reported; a test replaces it.
+var vacuumErrors io.Writer = os.Stderr
+
 // vacuumHook prunes dir, the directory the sink was actually opened in;
 // the volatile one gets caps scaled to its filesystem, as systemd's
 // RuntimeMaxUse= and RuntimeKeepFree= are.
@@ -292,7 +296,9 @@ func (f sinkFactory) vacuumHook(dir string) func(string, string) {
 	if dir == f.volatileDir {
 		opts = journald.RuntimeVacuumOptions(dir, opts)
 	}
-	return journald.VacuumingHook(dir, opts)
+	return journald.VacuumingHook(dir, opts, func(err error) {
+		fmt.Fprintf(vacuumErrors, "slinit-journald: WARN cannot prune the journal in %s: %v\n", dir, err)
+	})
 }
 
 // jsonl opens a FileSink at target, or at the volatile dir when target

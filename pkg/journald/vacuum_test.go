@@ -169,7 +169,7 @@ func TestVacuumingHookViaFileSink(t *testing.T) {
 		FsyncEvery:  1,
 		MaxSize:     32, // rotate on every write
 		MaxAge:      time.Hour,
-		RotatedHook: VacuumingHook(dir, VacuumOptions{MaxFiles: 2}),
+		RotatedHook: VacuumingHook(dir, VacuumOptions{MaxFiles: 2}, nil),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -200,7 +200,7 @@ func TestVacuumingHookViaFileSink(t *testing.T) {
 func TestVacuumPrunesCompressedRotations(t *testing.T) {
 	dir := t.TempDir()
 	s, err := NewFileSinkWithOptions(dir, FileSinkOptions{FsyncEvery: 1,
-		RotatedHook: ChainHooks(CompressingRotationHook(), VacuumingHook(dir, VacuumOptions{MaxFiles: 2}))})
+		RotatedHook: ChainHooks(CompressingRotationHook(), VacuumingHook(dir, VacuumOptions{MaxFiles: 2}, nil))})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -307,5 +307,42 @@ func TestVacuumKeepFree(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(dir, name)); !os.IsNotExist(err) {
 			t.Errorf("oldest %s kept", name)
 		}
+	}
+}
+
+// A vacuum that fails is reported, or the journal grows past its limits
+// with nobody told: once for the same error, and again after a success.
+func TestVacuumingHookReportsFailure(t *testing.T) {
+	dir := t.TempDir()
+	// A directory that is not empty cannot be removed, by root either.
+	stuck := filepath.Join(dir, "events-old.jsonl")
+	if err := os.MkdirAll(filepath.Join(stuck, "x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-2 * time.Hour)
+	if err := os.Chtimes(stuck, old, old); err != nil {
+		t.Fatal(err)
+	}
+	var got []error
+	hook := VacuumingHook(dir, VacuumOptions{MaxAge: time.Hour}, func(err error) { got = append(got, err) })
+	hook("", "")
+	if len(got) != 1 || !strings.Contains(got[0].Error(), stuck) {
+		t.Fatalf("reported %v, want one error that names %s", got, stuck)
+	}
+	hook("", "")
+	if len(got) != 1 {
+		t.Errorf("the same error was reported %d times", len(got))
+	}
+	aside := filepath.Join(dir, "aside")
+	if err := os.Rename(stuck, aside); err != nil {
+		t.Fatal(err)
+	}
+	hook("", "")
+	if err := os.Rename(aside, stuck); err != nil {
+		t.Fatal(err)
+	}
+	hook("", "")
+	if len(got) != 2 {
+		t.Errorf("%d reports after a success and a new failure, want 2", len(got))
 	}
 }

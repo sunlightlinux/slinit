@@ -309,6 +309,11 @@ verified with `git tag -v`.
   gives only when the file is closed (NFS, a disk quota). It said nothing
   and exited 0 with an incomplete core.
 
+- `slinit-journald` says on stderr when it cannot prune the journal after a
+  rotation (a file that cannot be removed, a directory it cannot read). The
+  error was dropped, and the journal grew past its limits with nothing to
+  show why. The same error is reported once, until a prune succeeds.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of
