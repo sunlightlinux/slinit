@@ -74,7 +74,14 @@ type SyslogReader struct {
 	limit *UIDLimiter
 
 	closer unixsock.FDCloser // for what senders attach
+
+	// read is conn.ReadMsgUnix; a test changes it before Run.
+	read func(b, oob []byte) (n, oobn, flags int, addr *net.UnixAddr, err error)
 }
+
+// ReadRetryDelay is how long a reader of a log socket waits after a read
+// failed.
+const ReadRetryDelay = 100 * time.Millisecond
 
 // NewSyslogReader binds path as the syslog socket. A socket file nobody
 // answers on is stale (left by a previous boot or a slinit that re-
@@ -128,6 +135,7 @@ func NewSyslogReader(emitter *Emitter, path string) (*SyslogReader, error) {
 	return &SyslogReader{
 		emitter: emitter,
 		conn:    conn,
+		read:    conn.ReadMsgUnix,
 		self:    os.Getpid(),
 		done:    make(chan struct{}),
 		limit:   NewUIDLimiter(),
@@ -147,17 +155,23 @@ func (r *SyslogReader) Run(ctx context.Context) {
 
 	buf := make([]byte, syslogMaxDatagram)
 	oob := make([]byte, SenderOOBSize)
+	failing := false
 	for {
-		n, oobn, _, _, err := r.conn.ReadMsgUnix(buf, SenderOOB(oob, &r.closer))
+		n, oobn, _, _, err := r.read(buf, SenderOOB(oob, &r.closer))
 		if err != nil {
 			if errors.Is(err, net.ErrClosed) {
 				return
 			}
-			// A datagram socket has no per-peer failure to recover
-			// from; anything else is the socket itself going away.
-			fmt.Fprintf(os.Stderr, "journal: syslog read: %v\n", err)
-			return
+			// The kernel had no memory, say. Ending here lost every
+			// later message of the boot.
+			if !failing {
+				failing = true
+				fmt.Fprintf(os.Stderr, "journal: syslog read: %v; trying again\n", err)
+			}
+			time.Sleep(ReadRetryDelay)
+			continue
 		}
+		failing = false
 		r.handle(buf[:n], oob[:oobn])
 	}
 }

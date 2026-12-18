@@ -424,6 +424,10 @@ verified with `git tag -v`.
   socket, are closed. Before Linux 6.16 the kernel cannot be told to
   refuse them.
 
+- A failed read of `/dev/log` or of the journal's socket, for want of
+  memory in the kernel, is tried again. It ended the reader: no later
+  message was logged until slinit or `slinit-journald` was started again.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

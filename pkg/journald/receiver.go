@@ -31,6 +31,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"golang.org/x/sys/unix"
 
@@ -67,6 +68,9 @@ type Receiver struct {
 	limit *journal.UIDLimiter
 
 	closer unixsock.FDCloser // for what senders attach
+
+	// recvmsg is unix.Recvmsg; a test changes it before Run.
+	recvmsg func(fd int, p, oob []byte, flags int) (n, oobn, recvflags int, from unix.Sockaddr, err error)
 }
 
 // NewReceiver binds path as a SOCK_DGRAM Unix socket with SO_PASSCRED
@@ -116,11 +120,12 @@ func NewReceiver(path string, sink Sink) (*Receiver, error) {
 	}
 
 	return &Receiver{
-		path:   path,
-		sink:   sink,
-		conn:   conn,
-		stopCh: make(chan struct{}),
-		limit:  journal.NewUIDLimiter(),
+		recvmsg: unix.Recvmsg,
+		path:    path,
+		sink:    sink,
+		conn:    conn,
+		stopCh:  make(chan struct{}),
+		limit:   journal.NewUIDLimiter(),
 	}, nil
 }
 
@@ -180,6 +185,7 @@ func (r *Receiver) readLoop(ctx context.Context) {
 		return
 	}
 
+	failing := false
 	for {
 		select {
 		case <-r.stopCh:
@@ -194,18 +200,36 @@ func (r *Receiver) readLoop(ctx context.Context) {
 		)
 		oobRoom := journal.SenderOOB(oobBuf, &r.closer)
 		ctlErr := rawConn.Read(func(fd uintptr) bool {
-			n, oobn, _, _, recvErr = unix.Recvmsg(int(fd), bodyBuf, oobRoom, unix.MSG_CMSG_CLOEXEC)
+			n, oobn, _, _, recvErr = r.recvmsg(int(fd), bodyBuf, oobRoom, unix.MSG_CMSG_CLOEXEC)
 			if recvErr == unix.EAGAIN || recvErr == unix.EWOULDBLOCK {
 				// Netpoller will call us back when data arrives.
 				return false
 			}
 			return true
 		})
-		if ctlErr != nil || recvErr != nil {
-			// EBADF / EINVAL after Stop → clean exit; any other error
-			// treated the same because we have no logger here.
-			return
+		if ctlErr != nil {
+			return // the socket is closed: Stop
 		}
+		if recvErr == unix.EINTR {
+			continue
+		}
+		if recvErr != nil {
+			// The kernel had no memory, say. Ending here left a daemon
+			// that ran on and recorded nothing.
+			if !failing {
+				failing = true
+				fmt.Fprintf(os.Stderr, "slinit-journald: reading %s: %v; trying again\n", r.path, recvErr)
+			}
+			select {
+			case <-r.stopCh:
+				return
+			case <-ctx.Done():
+				return
+			case <-time.After(journal.ReadRetryDelay):
+			}
+			continue
+		}
+		failing = false
 		if n == 0 {
 			journal.CloseSentFDs(oobBuf[:oobn], &r.closer)
 			continue
