@@ -408,6 +408,11 @@ verified with `git tag -v`.
   reported success, and the service was back at the next boot.
   `--dinit-compat` only warned. `dinitctl disable` fails there as well.
 
+- `slinitctl switch-root` reports a root or an init it cannot switch to
+  (not there, not a mount point, not executable). The daemon looked only
+  after it had accepted the request, so the command said it was
+  switching, exited with 0, and the reason was only in the log.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

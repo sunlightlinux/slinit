@@ -605,7 +605,7 @@ func (c *Connection) handleSwitchRoot(payload []byte) error {
 			[]byte("switch-root not supported (slinit not running as PID 1 or hook not wired)"))
 	}
 	if c.server.SwitchRootReady != nil {
-		if err := c.server.SwitchRootReady(); err != nil {
+		if err := c.server.SwitchRootReady(newroot, newinit); err != nil {
 			return c.writePacket(RplyBadReq, []byte(err.Error()))
 		}
 	}
