@@ -129,6 +129,10 @@ The init starts with a new, empty session keyring (since 4.22.0), as under
 **systemd-nspawn**(1), and not the one **slinit-nspawn** was started with:
 see **session-keyring**(7).
 
+The init starts with default signal dispositions and an empty signal mask
+(since 4.22.0), whatever **slinit-nspawn** was started with: under
+**nohup**(1) it ignored SIGHUP, and so did all it started.
+
 */proc* and */sys* are created before **pivot_root**(2), so that they
 also mount when **slinit-nspawn** itself runs inside a user namespace.
 

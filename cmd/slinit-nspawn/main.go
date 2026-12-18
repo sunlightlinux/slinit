@@ -551,6 +551,10 @@ func childMain() error {
 		return err
 	}
 
+	if err := defaultSignals(); err != nil {
+		return err
+	}
+
 	// Exec the init. slinit expects PID 1 semantics; nothing to teach
 	// it about our namespaces since it always is one.
 	argv := append([]string{initBin}, initArgs...)
@@ -916,6 +920,22 @@ func newSessionKeyring() error {
 	_, err := unix.KeyctlInt(unix.KEYCTL_JOIN_SESSION_KEYRING, 0, 0, 0, 0)
 	if err != nil && err != unix.ENOSYS && err != unix.EPERM && err != unix.EACCES {
 		return fmt.Errorf("new session keyring: %w", err)
+	}
+	return nil
+}
+
+// defaultSignals gives the init default signal dispositions and an empty
+// signal mask, as systemd-nspawn does, and not what the launcher was
+// started with: nohup ignores SIGHUP, a shell without job control ignores
+// SIGINT and SIGQUIT for a command it runs in the background, and an
+// ignored signal stays ignored through exec, in the init and everything
+// it starts. The mask is the calling thread's, which execs the init.
+func defaultSignals() error {
+	// The runtime cannot set a signal back to its default, but exec does
+	// so for every signal with a handler, and Notify installs those.
+	signal.Notify(make(chan os.Signal, 1))
+	if err := unix.PthreadSigmask(unix.SIG_SETMASK, &unix.Sigset_t{}, nil); err != nil {
+		return fmt.Errorf("reset the signal mask: %w", err)
 	}
 	return nil
 }

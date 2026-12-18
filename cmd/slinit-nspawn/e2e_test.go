@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -511,6 +512,11 @@ func TestMain(m *testing.M) {
 		_, err := unix.KeyctlSearch(unix.KEY_SPEC_SESSION_KEYRING, "user", keyName, 0)
 		fmt.Println("IN-CONTAINER key:", err)
 		os.Exit(0)
+	case "launcher:signals":
+		signal.Ignore(unix.SIGHUP, unix.SIGINT, unix.SIGQUIT, unix.SIGTTOU)
+		var set unix.Sigset_t
+		set.Val[0] = 1 << (unix.SIGUSR1 - 1)
+		check(unix.PthreadSigmask(unix.SIG_BLOCK, &set, nil))
 	default:
 		check(fmt.Errorf("unknown mode %q", mode))
 	}
@@ -519,9 +525,9 @@ func TestMain(m *testing.M) {
 }
 
 // selfInUserns is runInUserns with a launcher started through this test
-// binary in mode launcher:what, and this binary in mode init:what as the
-// container's init.
-func selfInUserns(t *testing.T, what string) string {
+// binary in mode launcher:what, and the command init, where /self is this
+// binary in mode init:what, in the container.
+func selfInUserns(t *testing.T, what, init string) string {
 	t.Helper()
 	self, err := os.Executable()
 	if err != nil {
@@ -529,7 +535,7 @@ func selfInUserns(t *testing.T, what string) string {
 	}
 	out, code := runInUserns(t, t.TempDir(), `mkdir -p "$DIR/machines"
 cp '`+self+`' "$ROOTFS/self"
-`+selfEnv+`=launcher:`+what+` exec '`+self+`' "$NSPAWN" --name self --boot "$ROOTFS" --machine-dir "$DIR/machines" --setenv `+selfEnv+`=init:`+what+` --init /self </dev/null
+`+selfEnv+`=launcher:`+what+` exec '`+self+`' "$NSPAWN" --name self --boot "$ROOTFS" --machine-dir "$DIR/machines" --setenv `+selfEnv+`=init:`+what+` --init `+init+` </dev/null
 `)
 	t.Logf("exit=%d output:\n%s", code, out)
 	return out
@@ -538,11 +544,23 @@ cp '`+self+`' "$ROOTFS/self"
 // TestContainerSessionKeyring: the container's init kept the launcher's
 // session keyring, and could read the keys in it.
 func TestContainerSessionKeyring(t *testing.T) {
-	out := selfInUserns(t, "keyring")
+	out := selfInUserns(t, "keyring", "/self")
 	if !strings.Contains(out, "KEY-ADDED") {
 		t.Skip("cannot add a key to a session keyring here")
 	}
 	if !strings.Contains(out, "IN-CONTAINER key: "+unix.ENOKEY.Error()) {
 		t.Error("the launcher's session keyring reached the container")
+	}
+}
+
+// TestContainerSignalState: signals ignored or blocked where the launcher
+// was started (nohup, a background command of a script) stayed so in the
+// container.
+func TestContainerSignalState(t *testing.T) {
+	out := selfInUserns(t, "signals", "/bin/grep -- -E '^Sig(Blk|Ign):' /proc/self/status")
+	for _, want := range []string{"SigBlk:\t0000000000000000", "SigIgn:\t0000000000000000"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("no %q in the container's init", want)
+		}
 	}
 }

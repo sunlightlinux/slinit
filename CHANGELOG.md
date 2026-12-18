@@ -225,6 +225,11 @@ verified with `git tag -v`.
   keyring, as systemd-nspawn does, instead of the one it was itself started
   with.
 
+- `slinit-nspawn` starts the container's init with default signal
+  dispositions and nothing blocked, as systemd-nspawn does. Started with
+  `nohup`, or in the background of a script, the init and everything in the
+  container ignored SIGHUP or SIGINT.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of
