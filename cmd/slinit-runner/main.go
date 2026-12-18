@@ -31,7 +31,8 @@
 //	slinit-runner [--mlockall=N] [--mempolicy=MODE]
 //	              [--numa-nodes=LIST] -- /path/to/svc args...
 //
-// MODE is one of bind, preferred, interleave, local, default.
+// MODE is one of bind, preferred, preferred-many, interleave,
+// weighted-interleave, local, default.
 // LIST is a comma- or hyphen-spec like "0,2,4" or "0-3".
 package main
 
@@ -98,9 +99,9 @@ func run() error {
 	keepMemlock := fs.Bool("keep-memlock", false,
 		"with --mlockall, leave RLIMIT_MEMLOCK as set (rlimit-memlock) instead of raising it to unlimited")
 	mempolicy := fs.String("mempolicy", "",
-		"NUMA memory policy: bind, preferred, interleave, local, default")
+		"NUMA memory policy: bind, preferred, preferred-many, interleave, weighted-interleave, local, default")
 	numaNodes := fs.String("numa-nodes", "",
-		"NUMA node list for bind/interleave/preferred (e.g. '0-3' or '0,2,4')")
+		"NUMA node list, for every policy but local and default (e.g. '0-3' or '0,2,4')")
 	apparmor := fs.String("apparmor", "",
 		"AppArmor profile to transition into on the upcoming exec")
 	selinuxContext := fs.String("selinux-context", "",
@@ -736,10 +737,14 @@ func parseMempolicy(mode, nodesStr string) (uint32, []uint, error) {
 		modeNum, needNodes = unix.MPOL_PREFERRED, true
 	case "interleave":
 		modeNum, needNodes = unix.MPOL_INTERLEAVE, true
+	case "preferred-many":
+		modeNum, needNodes = unix.MPOL_PREFERRED_MANY, true
+	case "weighted-interleave":
+		modeNum, needNodes = unix.MPOL_WEIGHTED_INTERLEAVE, true
 	case "local":
 		modeNum = unix.MPOL_LOCAL
 	default:
-		return 0, nil, fmt.Errorf("unknown mode %q (expected bind|preferred|interleave|local|default)", mode)
+		return 0, nil, fmt.Errorf("unknown mode %q (expected bind|preferred|preferred-many|interleave|weighted-interleave|local|default)", mode)
 	}
 	nodes, err := parseNodeList(nodesStr)
 	if err != nil {

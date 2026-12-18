@@ -92,10 +92,11 @@ and **\--syscall-filter** carries **system-call-filter**).
 
 **\--mempolicy**=*MODE*
 :   NUMA memory allocation mode for **set_mempolicy**(2). One of
-    **bind**, **preferred**, **interleave**, **local**, **default**.
+    **bind**, **preferred**, **preferred-many**, **interleave**,
+    **weighted-interleave**, **local**, **default**.
 
 **\--numa-nodes**=*LIST*
-:   Node mask for **bind** / **preferred** / **interleave**. Accepts
+:   Node mask for every mode but *local* and *default*. Accepts
     comma-separated singles and hyphen ranges (e.g. *0-3* or
     *0,2,4*). Rejected for *local* and *default*.
 

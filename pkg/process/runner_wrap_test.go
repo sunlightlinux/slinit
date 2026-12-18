@@ -140,11 +140,13 @@ func TestWrapWithRunnerSupplementaryGIDsIgnoredWithoutRunAs(t *testing.T) {
 
 func TestMempolicyName(t *testing.T) {
 	cases := map[uint32]string{
-		unix.MPOL_DEFAULT:    "default",
-		unix.MPOL_BIND:       "bind",
-		unix.MPOL_PREFERRED:  "preferred",
-		unix.MPOL_INTERLEAVE: "interleave",
-		unix.MPOL_LOCAL:      "local",
+		unix.MPOL_DEFAULT:             "default",
+		unix.MPOL_BIND:                "bind",
+		unix.MPOL_PREFERRED:           "preferred",
+		unix.MPOL_INTERLEAVE:          "interleave",
+		unix.MPOL_LOCAL:               "local",
+		unix.MPOL_PREFERRED_MANY:      "preferred-many",
+		unix.MPOL_WEIGHTED_INTERLEAVE: "weighted-interleave",
 	}
 	for mode, want := range cases {
 		if got := mempolicyName(mode); got != want {

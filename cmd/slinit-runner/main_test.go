@@ -72,10 +72,13 @@ func TestParseMempolicy(t *testing.T) {
 		{"bind", "0,1", unix.MPOL_BIND, []uint{0, 1}, false},
 		{"interleave", "0-3", unix.MPOL_INTERLEAVE, []uint{0, 1, 2, 3}, false},
 		{"preferred", "2", unix.MPOL_PREFERRED, []uint{2}, false},
+		{"preferred-many", "0-1", unix.MPOL_PREFERRED_MANY, []uint{0, 1}, false},
+		{"weighted-interleave", "0,2", unix.MPOL_WEIGHTED_INTERLEAVE, []uint{0, 2}, false},
 
 		// Negative cases: required nodes missing, or extraneous nodes.
 		{"bind", "", 0, nil, true},
 		{"interleave", "", 0, nil, true},
+		{"weighted-interleave", "", 0, nil, true},
 		{"local", "0", 0, nil, true},
 		{"default", "0", 0, nil, true},
 		{"unknown", "", 0, nil, true},
