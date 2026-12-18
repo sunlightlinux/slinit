@@ -469,6 +469,10 @@ type ServiceRecord struct {
 	// that drops the startup-* line still gives the steady value back,
 	// and so a weight changed since (set-property) is left alone.
 	startupWritten []process.CgroupSetting
+	// cgroupWritten: what the last start wrote into the cgroup
+	// cgroupWrittenIn (cgrouplift.go). Under queueMu.
+	cgroupWritten   []cgroupKey
+	cgroupWrittenIn string
 	// delegate: hand the service's own cgroup subtree to the service, for
 	// payloads that manage cgroups themselves. delegateControllers names
 	// which controllers; empty means whatever the parent can offer.
@@ -3255,11 +3259,13 @@ func (sr *ServiceRecord) SetCgroupPath(p string)     { sr.cgroupPath = p }
 
 // CarryFilterState takes over from the record a type-change reload
 // replaced whether a device or IP filter was ever configured, so one
-// left on the cgroup is detached at the next start.
+// left on the cgroup is detached at the next start, and the cgroup values
+// it wrote, so that one no longer configured is lifted.
 func (sr *ServiceRecord) CarryFilterState(from *ServiceRecord) {
 	sr.hadDeviceFilter = sr.hadDeviceFilter || from.hadDeviceFilter
 	sr.hadIPFilter = sr.hadIPFilter || from.hadIPFilter
 	sr.hadBindFilter = sr.hadBindFilter || from.hadBindFilter
+	sr.cgroupWritten, sr.cgroupWrittenIn = from.cgroupWritten, from.cgroupWrittenIn
 }
 
 // SetIPFilter sets ip-address-allow and ip-address-deny.

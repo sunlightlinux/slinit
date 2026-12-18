@@ -3449,6 +3449,11 @@ kernel stacks filters and takes the most restrictive result.
     inside the cgroup directory (no slashes, no `..`), *value* is
     the literal contents to write.
 
+A value taken out of the description is lifted at the next start also
+when the cgroup outlived the stop (since 4.22.0): the kernel's default is
+written over it. Not for a **cgroup-setting** file none of the settings
+above writes, whose default slinit does not know.
+
 ### PSI pressure watches (Linux ≥ 5.13)
 
 Reactive resource events rather than static limits: slinit arms a

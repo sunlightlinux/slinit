@@ -428,6 +428,16 @@ verified with `git tag -v`.
   memory in the kernel, is tried again. It ended the reader: no later
   message was logged until slinit or `slinit-journald` was started again.
 
+- **A limit taken out of a service is lifted from a cgroup that outlives its
+  stop.** With `kill-mode = process` and processes left behind, with a
+  smooth recovery, or with cgroups a payload made, the cgroup stays from one
+  run to the next, and a `cgroup-*` value dropped by a reload, or a
+  `startup-memory-max` once the boot was over, held there for good. A start
+  now writes the kernel's default over a value an earlier start wrote and
+  the service no longer has. *Compatibility:* a value written by hand or
+  with `slinitctl set-property` to a file the service does not configure,
+  and never did, is left alone, as before.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of
