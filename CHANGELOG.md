@@ -455,6 +455,12 @@ verified with `git tag -v`.
   shutdown is, no longer looks at all of them again after each one goes
   down: the cost grew with the square of their number.
 
+- Starting or stopping a service no longer goes through every loaded one
+  for a `part-of`, `conflicts` or `upholds` that names it, only through
+  those that have such a setting. With 1000 services loaded, starting and
+  stopping them all takes under 1 ms of the service manager's own time
+  rather than 10 to 20.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

@@ -34,8 +34,9 @@ func (ss *ServiceSet) upholdOnStarted(svc Service) {
 func (ss *ServiceSet) upheldByActive(name string) bool {
 	ss.mu.RLock()
 	defer ss.mu.RUnlock()
-	for _, s := range ss.records {
-		if s.Name() != name && s.State() == StateStarted && slices.Contains(s.Record().upholds, name) {
+	for n := range ss.relNamers[relUpholds] {
+		s := ss.records[n]
+		if s != nil && n != name && s.State() == StateStarted && slices.Contains(s.Record().upholds, name) {
 			return true
 		}
 	}
@@ -48,12 +49,12 @@ func (ss *ServiceSet) upholdOnStopped(svc Service) {
 	name := svc.Name()
 	ss.mu.RLock()
 	var by string
-	for _, s := range ss.records {
-		if s != svc && s.State() == StateStarted && ss.namesLocked(s.Record().upholds, svc) {
+	ss.eachNamerLocked(relUpholds, svc, func(s Service) bool {
+		if s.State() == StateStarted {
 			by = s.Name()
-			break
 		}
-	}
+		return by == ""
+	})
 	ss.mu.RUnlock()
 	if by != "" {
 		ss.onFailureQueue = append(ss.onFailureQueue, onFailureStart{from: by, name: name, why: "upholds"})

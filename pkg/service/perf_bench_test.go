@@ -247,3 +247,60 @@ func BenchmarkLogRotatorThroughput(b *testing.B) {
 		})
 	}
 }
+
+// sharedBaseSet is boot waiting for n services that all depend on base;
+// rel gives the last of them a part-of and a conflict that match nothing.
+func sharedBaseSet(n int, rel bool) (set *ServiceSet, boot, base Service, leaves []*benchAsyncService) {
+	set, _ = newTestSet()
+	base = NewInternalService(set, "base")
+	set.AddService(base)
+	boot = NewInternalService(set, "boot")
+	set.AddService(boot)
+	for i := range n {
+		s := &benchAsyncService{}
+		s.ServiceRecord = *NewServiceRecord(s, set, fmt.Sprintf("leaf-%d", i), TypeInternal)
+		set.AddService(s)
+		s.Record().AddDep(base, DepRegular)
+		boot.Record().AddDep(s, DepWaitsFor)
+		leaves = append(leaves, s)
+	}
+	if rel {
+		leaves[n-1].SetPartOf([]string{"elsewhere"})
+		leaves[n-1].SetConflicts([]string{"elsewhere"})
+	}
+	return set, boot, base, leaves
+}
+
+// BenchmarkSharedBaseStartStop starts and stops N services over one base,
+// without and with a service that declares by-name relations.
+func BenchmarkSharedBaseStartStop(b *testing.B) {
+	for _, rel := range []bool{false, true} {
+		for _, n := range []int{250, 1000, 4000} {
+			b.Run(fmt.Sprintf("relations=%v/%d", rel, n), func(b *testing.B) {
+				set, boot, base, leaves := sharedBaseSet(n, rel)
+				b.ReportAllocs()
+				b.ResetTimer()
+				for i := 0; i < b.N; i++ {
+					startStopShared(b, set, boot, base, leaves)
+				}
+			})
+		}
+	}
+}
+
+func startStopShared(tb testing.TB, set *ServiceSet, boot, base Service, leaves []*benchAsyncService) {
+	set.StartService(boot)
+	set.WithGraphLock(func() {
+		for _, s := range leaves {
+			s.Started()
+		}
+		set.processQueuesLocked()
+	})
+	if boot.State() != StateStarted {
+		tb.Fatal(boot.State())
+	}
+	set.StopService(boot)
+	if base.State() != StateStopped {
+		tb.Fatal(base.State())
+	}
+}

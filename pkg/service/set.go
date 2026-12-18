@@ -76,12 +76,10 @@ type ServiceSet struct {
 	stopsLastBlocker Service
 	// partOfGen numbers part-of restart waves (partof.go).
 	partOfGen uint64
-	// anyConflicts says some loaded service names others in conflicts,
-	// so a start has to look for services that conflict with it
-	// (conflicts.go); without any, the look is skipped.
-	anyConflicts atomic.Bool
-	// anyUpholds: some loaded service upholds another (upholds.go).
-	anyUpholds atomic.Bool
+	// relNamers holds, per by-name relation, the names of the services
+	// that declare it, so a start or stop looks at those and not at
+	// every record (relations.go). Under mu.
+	relNamers [relationCount]map[string]struct{}
 	// onFailureQueue holds on-failure starts until the queues are
 	// drained (onfailure.go).
 	onFailureQueue []onFailureStart
@@ -404,6 +402,7 @@ func (ss *ServiceSet) ReplaceService(oldSvc, newSvc Service) bool {
 		}
 	}
 	ss.records[oldSvc.Name()] = newSvc
+	ss.indexRelationsLocked(newSvc)
 	// Register new alias
 	if alias := newSvc.Record().Provides(); alias != "" {
 		ss.aliases[alias] = newSvc
@@ -417,6 +416,7 @@ func (ss *ServiceSet) AddService(svc Service) {
 	ss.mu.Lock()
 	defer ss.mu.Unlock()
 	ss.records[svc.Name()] = svc
+	ss.indexRelationsLocked(svc)
 	if alias := svc.Record().Provides(); alias != "" {
 		ss.aliases[alias] = svc
 	}
@@ -446,6 +446,7 @@ func (ss *ServiceSet) RemoveService(svc Service) {
 	ss.mu.Lock()
 	defer ss.mu.Unlock()
 	delete(ss.records, svc.Name())
+	ss.unindexRelationsLocked(svc.Name())
 	if alias := svc.Record().Provides(); alias != "" {
 		delete(ss.aliases, alias)
 	}

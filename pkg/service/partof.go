@@ -1,7 +1,5 @@
 package service
 
-import "slices"
-
 // part-of (systemd's PartOf=): a service names others whose stop or
 // restart reaches it, without depending on them. A stop asked of one of
 // them stops it; a restart of one, automatic or asked for, restarts it
@@ -45,11 +43,10 @@ func (ss *ServiceSet) partOfMembers(svc Service) []Service {
 	ss.mu.RLock()
 	defer ss.mu.RUnlock()
 	var out []Service
-	for _, s := range ss.records {
-		if s != svc && ss.namesLocked(s.Record().partOf, svc) && !slices.Contains(out, s) {
-			out = append(out, s)
-		}
-	}
+	ss.eachNamerLocked(relPartOf, svc, func(s Service) bool {
+		out = append(out, s)
+		return true
+	})
 	return out
 }
 

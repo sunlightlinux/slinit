@@ -2603,15 +2603,10 @@ func (sr *ServiceRecord) markFailedBySlinitAs(result string) {
 	}
 }
 
-func (sr *ServiceRecord) SetChainTo(name string)   { sr.chainTo = name }
-func (sr *ServiceRecord) SetPartOf(names []string) { sr.partOf = names }
-func (sr *ServiceRecord) PartOf() []string         { return sr.partOf }
-func (sr *ServiceRecord) SetConflicts(names []string) {
-	sr.conflicts = names
-	if len(names) > 0 {
-		sr.services.anyConflicts.Store(true)
-	}
-}
+func (sr *ServiceRecord) SetChainTo(name string)      { sr.chainTo = name }
+func (sr *ServiceRecord) SetPartOf(names []string)    { sr.setRelation(relPartOf, names) }
+func (sr *ServiceRecord) PartOf() []string            { return sr.partOf }
+func (sr *ServiceRecord) SetConflicts(names []string) { sr.setRelation(relConflicts, names) }
 func (sr *ServiceRecord) SetOnFailure(names []string) { sr.onFailure = names }
 
 // SetOnSuccess records on-success (systemd's OnSuccess=, onfailure.go).
@@ -2722,13 +2717,8 @@ func (sr *ServiceRecord) StartOnUnitInactiveSec() time.Duration { return sr.star
 func (sr *ServiceRecord) StartOnCalendarPersistent() bool { return sr.startOnCalendarPersistent }
 
 // StartOnCalendarExpr returns the expression as written.
-func (sr *ServiceRecord) StartOnCalendarExpr() string { return sr.startOnCalendarExpr }
-func (sr *ServiceRecord) SetUpholds(names []string) {
-	sr.upholds = names
-	if len(names) > 0 {
-		sr.services.anyUpholds.Store(true)
-	}
-}
+func (sr *ServiceRecord) StartOnCalendarExpr() string        { return sr.startOnCalendarExpr }
+func (sr *ServiceRecord) SetUpholds(names []string)          { sr.setRelation(relUpholds, names) }
 func (sr *ServiceRecord) SetServiceDscDir(dir string)        { sr.serviceDscDir = dir }
 func (sr *ServiceRecord) SetTermSignal(sig syscall.Signal)   { sr.termSignal = sig }
 func (sr *ServiceRecord) SetSendSIGHUP(v bool)               { sr.sendSIGHUP = v }
@@ -5132,9 +5122,7 @@ func (sr *ServiceRecord) doStart() {
 }
 
 func (sr *ServiceRecord) initiateStart() {
-	if len(sr.conflicts) > 0 || sr.services.anyConflicts.Load() {
-		sr.services.stopConflicting(sr.self)
-	}
+	sr.services.stopConflicting(sr.self)
 	wave := sr.inPartOfWave
 	sr.inPartOfWave = false
 	if sr.partOfRestartOnStart {
@@ -5807,7 +5795,7 @@ func (sr *ServiceRecord) Stopped() {
 	sr.state.Store(StateStopped)
 
 	// One that comes back by itself needs nobody to start it again.
-	if !willRestart && sr.services.anyUpholds.Load() && !sr.services.IsShuttingDown() {
+	if !willRestart && !sr.services.IsShuttingDown() {
 		sr.services.upholdOnStopped(sr.self)
 	}
 
