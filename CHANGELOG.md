@@ -451,6 +451,10 @@ verified with `git tag -v`.
   is no longer reported as a failed kill: its processes are signalled
   through the cgroup above it.
 
+- A service told to stop that many others depend on, as the basis of a
+  shutdown is, no longer looks at all of them again after each one goes
+  down: the cost grew with the square of their number.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

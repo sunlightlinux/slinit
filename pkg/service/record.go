@@ -219,6 +219,9 @@ type ServiceRecord struct {
 	// sets WaitingOn on one of our edges, or removes an edge, resets it
 	// to 0 (appending keeps it valid). Under queueMu.
 	depsStartedFrom int
+	// stopBlocker is the index in dependents where stopCheckDependents
+	// begins: a hint only, right or wrong. Under queueMu.
+	stopBlocker int
 
 	// Waiting flags
 	waitingForDeps      bool
@@ -6237,8 +6240,23 @@ func (sr *ServiceRecord) dependentStopped() {
 	}
 }
 
+// stopCheckDependents reports whether no hard dependent is still up. It
+// begins at the edge that kept the last call waiting and goes round to
+// it: a stop waiting on N dependents that go down one by one, asking
+// again after each, otherwise cost O(N^2). Where it begins changes
+// nothing in the answer, so the edges may change between two calls.
 func (sr *ServiceRecord) stopCheckDependents() bool {
-	for _, dept := range sr.dependents {
+	n := len(sr.dependents)
+	from := sr.stopBlocker
+	if from >= n {
+		from = 0 // edges have gone since
+	}
+	for k := range n {
+		i := from + k
+		if i >= n {
+			i -= n
+		}
+		dept := sr.dependents[i]
 		// The dependent's actual state, not HoldingAcq. HoldingAcq is
 		// released when the dependent *begins* stopping, so reading it
 		// here answered "has it been asked to stop", not "has it
@@ -6251,6 +6269,7 @@ func (sr *ServiceRecord) stopCheckDependents() bool {
 		// up, so such a dependent counts as stopped for this decision.
 		if dept.IsHard() && !dept.WaitingOn &&
 			dept.From.Record().state.Load() != StateStopped {
+			sr.stopBlocker = i
 			return false
 		}
 	}
