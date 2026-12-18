@@ -63,6 +63,8 @@ type Receiver struct {
 	// limit is /dev/log's per-UID rate limit, applied to senders that
 	// are neither root nor our own user. Touched only by the read loop.
 	limit *journal.UIDLimiter
+
+	closer journal.FDCloser // for what senders attach
 }
 
 // NewReceiver binds path as a SOCK_DGRAM Unix socket with SO_PASSCRED
@@ -187,8 +189,9 @@ func (r *Receiver) readLoop(ctx context.Context) {
 			n, oobn int
 			recvErr error
 		)
+		oobRoom := journal.SenderOOB(oobBuf, &r.closer)
 		ctlErr := rawConn.Read(func(fd uintptr) bool {
-			n, oobn, _, _, recvErr = unix.Recvmsg(int(fd), bodyBuf, oobBuf, unix.MSG_CMSG_CLOEXEC)
+			n, oobn, _, _, recvErr = unix.Recvmsg(int(fd), bodyBuf, oobRoom, unix.MSG_CMSG_CLOEXEC)
 			if recvErr == unix.EAGAIN || recvErr == unix.EWOULDBLOCK {
 				// Netpoller will call us back when data arrives.
 				return false
@@ -201,6 +204,7 @@ func (r *Receiver) readLoop(ctx context.Context) {
 			return
 		}
 		if n == 0 {
+			journal.CloseSentFDs(oobBuf[:oobn], &r.closer)
 			continue
 		}
 		r.handle(bodyBuf[:n], oobBuf[:oobn])
@@ -215,7 +219,7 @@ func (r *Receiver) readLoop(ctx context.Context) {
 // everyone's history to make room. Unprivileged senders get the limit
 // /dev/log applies; root, which PID 1 relays as, is never limited.
 func (r *Receiver) handle(data, oob []byte) {
-	defer journal.CloseSenderPidfd(oob)
+	defer journal.CloseSentFDs(oob, &r.closer)
 	// An untrusted sender is rate-limited before its datagram is parsed:
 	// parsing first made every datagram of a sender already over its
 	// limit cost a full JSON decode (1.4 ms for a 420 KB one), so a local

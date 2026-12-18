@@ -321,3 +321,101 @@ func TestUIDLimiterManyUIDsCannotSilenceRoot(t *testing.T) {
 		t.Errorf("the next window opened with %d suppression notices, want at most one", notices)
 	}
 }
+
+// Any local user can send descriptors to /dev/log, and before Linux 6.16
+// the kernel hands them over where there is room. The room for the
+// sender's pidfd was taken by them, and they stayed open in PID 1.
+func TestSyslogClosesSentDescriptors(t *testing.T) {
+	_, buf, path := newTestSyslog(t)
+	pr, pw, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pw.Close()
+	c, err := unix.Socket(unix.AF_UNIX, unix.SOCK_DGRAM|unix.SOCK_CLOEXEC, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Close(c)
+	for _, n := range []int{1, 2, 253} {
+		fds := make([]int, n)
+		for i := range fds {
+			fds[i] = int(pr.Fd())
+		}
+		if err := unix.Sendmsg(c, []byte("<14>x: m"), unix.UnixRights(fds...), &unix.SockaddrUnix{Name: path}, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	waitEvents(t, buf, 3)
+	// Nobody else has the read end now: a write fails once the last copy
+	// is closed, in the background perhaps.
+	pr.Close()
+	for end := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		if _, err := pw.Write([]byte("x")); errors.Is(err, unix.EPIPE) {
+			return
+		}
+		if time.Now().After(end) {
+			t.Fatal("the descriptors sent with the messages are still open")
+		}
+	}
+}
+
+// A socket is closed in the background, where its close may wait; and
+// while too many closes wait, the next datagram is read with room for the
+// credentials alone, so that the kernel drops what was attached. The
+// message is logged either way.
+func TestSyslogClosesSentSocketsAndRefusesWhileBusy(t *testing.T) {
+	r, buf, path := newTestSyslog(t)
+	c, err := unix.Socket(unix.AF_UNIX, unix.SOCK_DGRAM|unix.SOCK_CLOEXEC, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Close(c)
+	send := func() (peer int) {
+		sp, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { unix.Close(sp[0]) })
+		if err := unix.Sendmsg(c, []byte("<14>x: m"), unix.UnixRights(sp[1]), &unix.SockaddrUnix{Name: path}, 0); err != nil {
+			t.Fatal(err)
+		}
+		unix.Close(sp[1])
+		return sp[0]
+	}
+	// The peer reads end-of-file once the last copy of the other end is
+	// closed.
+	closed := func(peer int) {
+		t.Helper()
+		_ = unix.SetNonblock(peer, true)
+		for end := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+			if n, err := unix.Read(peer, make([]byte, 1)); n == 0 && err == nil {
+				return
+			}
+			if time.Now().After(end) {
+				t.Fatal("the socket sent with the message is still open")
+			}
+		}
+	}
+	closed(send())
+	waitEvents(t, buf, 1)
+	if n := r.closer.pending.Load(); n != 0 {
+		t.Errorf("%d closes still counted as waiting", n)
+	}
+
+	// The reader chose the room for the next message before it waited:
+	// one message goes by before the refusal counts.
+	r.closer.pending.Store(maxPendingCloses)
+	closed(send())
+	waitEvents(t, buf, 2)
+	closed(send())
+	waitEvents(t, buf, 3)
+	oob := make([]byte, SenderOOBSize)
+	if n := len(SenderOOB(oob, &r.closer)); n != unix.CmsgSpace(unix.SizeofUcred) {
+		t.Errorf("room for %d bytes of ancillary data while busy, want the credentials' %d", n, unix.CmsgSpace(unix.SizeofUcred))
+	}
+	r.closer.pending.Store(0)
+	if n := len(SenderOOB(oob, &r.closer)); n != SenderOOBSize {
+		t.Errorf("room for %d bytes once the closes are done, want %d", n, SenderOOBSize)
+	}
+}

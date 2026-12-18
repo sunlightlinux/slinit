@@ -14,8 +14,21 @@ import (
 // there, the pid is its own.
 
 // SenderOOBSize is the ancillary data of a datagram on a socket with
-// SO_PASSCRED and SO_PASSPIDFD.
-var SenderOOBSize = unix.CmsgSpace(unix.SizeofUcred) + unix.CmsgSpace(4)
+// SO_PASSCRED and SO_PASSPIDFD, with all the descriptors a sender can
+// attach (SCM_MAX_FD). A kernel before 6.16 cannot be told to refuse them,
+// and it puts them before the pidfd: with room for the pidfd alone, they
+// took its place.
+var SenderOOBSize = unix.CmsgSpace(unix.SizeofUcred) + unix.CmsgSpace(4) + unix.CmsgSpace(253*4)
+
+// SenderOOB is the part of oob, of SenderOOBSize, to receive the next
+// datagram with: room for the credentials alone, so that the kernel drops
+// descriptors itself, while c waits for too many to close.
+func SenderOOB(oob []byte, c *FDCloser) []byte {
+	if c.Busy() {
+		return oob[:unix.CmsgSpace(unix.SizeofUcred)]
+	}
+	return oob
+}
 
 // PassSenderPidfd asks for the pidfd of every sender on the socket. Best
 // effort: an older kernel has the credentials only.
@@ -40,11 +53,24 @@ func SenderGone(oob []byte) bool {
 	return errors.Is(unix.PidfdSendSignal(fd, 0, nil, 0), unix.ESRCH)
 }
 
-// CloseSenderPidfd closes the pidfd in oob, if there is one. To be called
-// once for every datagram received.
-func CloseSenderPidfd(oob []byte) {
+// CloseSentFDs closes the pidfd in oob and the descriptors the sender
+// attached, which nothing here has a use for, with c. To be called once
+// for every datagram received.
+func CloseSentFDs(oob []byte, c *FDCloser) {
 	if fd, ok := senderPidfd(oob); ok && fd >= 0 {
 		unix.Close(fd)
+	}
+	msgs, err := unix.ParseSocketControlMessage(oob)
+	if err != nil {
+		return
+	}
+	for _, m := range msgs {
+		if m.Header.Level == unix.SOL_SOCKET && m.Header.Type == unix.SCM_RIGHTS {
+			fds, _ := unix.ParseUnixRights(&m)
+			for _, fd := range fds {
+				c.CloseFD(fd)
+			}
+		}
 	}
 }
 

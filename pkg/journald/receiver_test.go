@@ -3,6 +3,7 @@ package journald
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -11,6 +12,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/sunlightlinux/slinit/pkg/journal"
 )
@@ -239,5 +242,42 @@ func TestReceiverDropsInvalidEvents(t *testing.T) {
 			msgs = append(msgs, e.Msg)
 		}
 		t.Fatalf("sink got %q, want only the valid event", msgs)
+	}
+}
+
+// Descriptors sent to the socket, and the sender's pidfd that comes with
+// an empty message, are closed.
+func TestReceiverClosesSentDescriptors(t *testing.T) {
+	path := tmpSocketPath(t)
+	sink := &captureSink{}
+	r, err := NewReceiver(path, sink)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Run(context.Background())
+	defer r.Stop()
+	pr, pw, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pw.Close()
+	c, err := unix.Socket(unix.AF_UNIX, unix.SOCK_DGRAM|unix.SOCK_CLOEXEC, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Close(c)
+	for _, body := range []string{"", "not an event"} {
+		if err := unix.Sendmsg(c, []byte(body), unix.UnixRights(int(pr.Fd()), int(pr.Fd())), &unix.SockaddrUnix{Name: path}, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pr.Close()
+	for end := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		if _, err := pw.Write([]byte("x")); errors.Is(err, unix.EPIPE) {
+			return
+		}
+		if time.Now().After(end) {
+			t.Fatal("the descriptors sent with the messages are still open")
+		}
 	}
 }
