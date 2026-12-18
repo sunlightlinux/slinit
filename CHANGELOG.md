@@ -32,6 +32,10 @@ verified with `git tag -v`.
   expect it. After a restart of the daemon, which does not keep the
   devices it handed out, a compositor that releases one gets it too.
 
+- `system-call-filter`: the `@default` group, which `@system-service`
+  includes, allows `map_shadow_stack`, as in systemd. glibc's `makecontext()`
+  calls it on a CPU with hardware shadow stacks.
+
 ### Added
 
 - `slinit-logind`: a device with the udev tag `docked` makes the machine
