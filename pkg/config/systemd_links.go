@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -79,20 +80,35 @@ func triggerLinksIn(dir string) []triggerLink {
 		}
 		l := triggerLink{name: name}
 		// An unreadable or masked one still hides a lower directory's.
-		if b, err := readUnitFile(path); err == nil {
-			l.vals = unitValues(string(b), section, key)
+		if text, ok := readTriggerText(path); ok {
+			l.vals = unitValues(text, section, key)
 		}
 		links = append(links, l)
 	}
 	// A change within the clock tick of the modification time would not
-	// show in it.
-	if time.Since(fi.ModTime()) > 2*time.Second {
+	// show in it. One in the future is no such time: a machine that boots
+	// with its clock behind has every directory there.
+	if time.Since(fi.ModTime()).Abs() > 2*time.Second {
 		if triggerLinks.dirs == nil {
 			triggerLinks.dirs = map[string]triggerLinkDir{}
 		}
 		triggerLinks.dirs[dir] = triggerLinkDir{fi.ModTime(), links}
 	}
 	return links
+}
+
+// maxTriggerText bounds what is read of a unit that may be for another
+// service altogether.
+const maxTriggerText = 1 << 20
+
+func readTriggerText(path string) (string, bool) {
+	f, err := openConfigFile(path)
+	if err != nil {
+		return "", false
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, maxTriggerText+1))
+	return string(b), err == nil && len(b) <= maxTriggerText
 }
 
 // unitValues are the values key has in section of a unit's text.

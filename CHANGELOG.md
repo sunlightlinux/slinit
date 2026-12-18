@@ -39,6 +39,11 @@ verified with `git tag -v`.
   or path is linked that way. slinit still does not read such a unit by
   itself, as it may be one that is shipped disabled; slinit(8) explains.
 
+- A machine that boots with its clock behind, so that its unit directories
+  are dated in the future, read every `.timer`, `.path` and `.socket` again
+  for each systemd unit it loaded. They are read once, as on any other
+  machine. A trigger unit of another name larger than 1 MiB is not read.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

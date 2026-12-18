@@ -5,7 +5,9 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/sunlightlinux/slinit/pkg/service"
 )
@@ -104,4 +106,46 @@ func TestForeignTriggerAdviceWorks(t *testing.T) {
 
 func sockWarnedEnd(warns []SystemdWarning, end string) bool {
 	return slices.ContainsFunc(warns, func(w SystemdWarning) bool { return strings.HasSuffix(w.Msg, end) })
+}
+
+// A trigger unit that is a FIFO, not there, or too big to be one: PID 1
+// neither waits nor fails nor reads it whole, and the others count.
+func TestForeignTriggerOddFiles(t *testing.T) {
+	dir := t.TempDir()
+	if err := syscall.Mkfifo(filepath.Join(dir, "fifo.timer"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("gone.timer", filepath.Join(dir, "dangling.timer")); err != nil {
+		t.Fatal(err)
+	}
+	const unit = "[Timer]\nUnit=foo.service\n"
+	writeUnit(t, dir, "big.timer", unit+strings.Repeat("#\n", maxTriggerText/2))
+	writeUnit(t, dir, "good.timer", unit)
+	_, warns := sockConvert(t, dir, sockSvc)
+	if !sockWarned(warns, "good.timer starts this service") || sockWarned(warns, "big.timer") {
+		t.Errorf("warnings %q", warns)
+	}
+}
+
+// A directory dated after the clock is kept too, or a machine that boots
+// with its clock behind reads every timer for each service; one changed
+// just now is not.
+func TestTriggerLinksKeptWithTheClockBehind(t *testing.T) {
+	for _, c := range []struct {
+		at   time.Duration
+		kept bool
+	}{{-time.Hour, true}, {time.Hour, true}, {time.Second, false}} {
+		dir := t.TempDir()
+		at := time.Now().Add(c.at)
+		if err := os.Chtimes(dir, at, at); err != nil {
+			t.Fatal(err)
+		}
+		triggerLinksIn(dir)
+		triggerLinks.Lock()
+		_, kept := triggerLinks.dirs[dir]
+		triggerLinks.Unlock()
+		if kept != c.kept {
+			t.Errorf("a directory dated %v from now: kept %v, want %v", c.at, kept, c.kept)
+		}
+	}
 }
