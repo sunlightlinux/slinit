@@ -91,6 +91,21 @@ verified with `git tag -v`.
   entries `-b`, `--file`, `--directory` or the filters select. Since
   4.22.0.
 
+- **`slinit-journalctl -b all`** shows every boot: the older ones the
+  journal directories hold, then the current one. A query without `-b`
+  still shows the current boot. With `--cursor-file` it reads on across a
+  reboot, where the stored cursor was an error. Since 4.22.0.
+
+- **`slinit-journalctl -b N`, `-b ID-1`, `-b ID+1`** and
+  **`--invocation=0`, `-1`, `N`, `ID-1`**: journalctl's offsets, counted
+  back from the newest, forward from the oldest, or from an ID. So
+  `-u nginx --invocation=-1` is what nginx logged the time before. An
+  invocation could be named only by its ID, and `-b` took only `-N`. Since
+  4.22.0.
+
+- `slinit-journalctl --list-boots` and `--list-invocations` take `-n N`,
+  `-n +N` and `-r`, which they ignored. Since 4.22.0.
+
 ### Fixed
 
 - A swap area on a device that no longer answers (iSCSI, nbd, after the

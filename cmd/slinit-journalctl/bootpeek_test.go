@@ -29,7 +29,7 @@ func TestBootOptionLeavesMatches(t *testing.T) {
 		{[]string{"--boot", "_PID=1", "+", "_PID=2"}, "", [][]string{{"_PID=1"}, {"_PID=2"}}},
 		{[]string{"-b"}, "", nil},
 		{[]string{"-b", "0"}, "0", nil},
-		{[]string{"-b", "all"}, "all", nil},
+		{[]string{"-b", "+2"}, "+2", nil},
 		{[]string{"-b", "11111111111111111111111111111111"}, "11111111111111111111111111111111", nil},
 		// Accepted as a spec before (resolution decides), so still one.
 		{[]string{"-b", "foo"}, "foo", nil},
@@ -44,6 +44,13 @@ func TestBootOptionLeavesMatches(t *testing.T) {
 			t.Errorf("parseArgs(%q): boot %v %q, matches %q; want %q, %q",
 				tc.args, opts.bootSet, opts.bootID, opts.matches, tc.boot, tc.matches)
 		}
+	}
+	// "all" takes back an earlier -b, and a later one wins over it.
+	if opts, err := parseArgs([]string{"-b", "-1", "-b", "all"}); err != nil || opts.bootSet || opts.bootID != "" || !opts.allBoots {
+		t.Errorf("-b -1 -b all: set %v %q, all %v, %v", opts.bootSet, opts.bootID, opts.allBoots, err)
+	}
+	if opts, err := parseArgs([]string{"--boot=all", "--this-boot"}); err != nil || !opts.bootSet || opts.bootID != "0" || opts.allBoots {
+		t.Errorf("--boot=all --this-boot: set %v %q, all %v, %v", opts.bootSet, opts.bootID, opts.allBoots, err)
 	}
 	// "+" is not a spec: it is the matches' (misplaced) separator.
 	if _, err := parseArgs([]string{"-b", "+"}); err == nil || !strings.Contains(err.Error(), `"+" can only be used between terms`) {

@@ -31,7 +31,7 @@ func TestListBootsWithNoEventsDoesNotPanic(t *testing.T) {
 			t.Fatalf("--list-boots with no events panicked: %v", r)
 		}
 	}()
-	if err := runListBoots(client); err != nil {
+	if err := runListBoots(client, options{}); err != nil {
 		t.Fatalf("runListBoots: %v", err)
 	}
 }

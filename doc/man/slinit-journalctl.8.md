@@ -213,17 +213,30 @@ the same word, as in **-ocat**, **-tsshd**, **-p3** or **-b-1**
     were written — files in name order, each in write order, the ring
     buffer last — never by wall-clock time, so a boot whose clock was
     set back, or started ahead, keeps its place; within a boot,
-    entries keep their monotonic order (since 3.22.0).
+    entries keep their monotonic order (since 3.22.0). **-n** *N* prints
+    the newest *N*, **-n +***N* the oldest *N*, with the numbers they have
+    in the whole list, and **-r** prints the newest first (since 4.22.0;
+    before, all three were ignored here).
 
 **-b**, **--boot** [*ID*]
 :   Restrict output to a boot. Empty argument or **0** = current;
     **-N** = *N*-th prior boot; full 32-hex ID also accepted. With
     **--file**, **--directory** or **--image**, the empty argument and
     **0** are the newest boot in the files and **-N** counts back from
-    it. **+N** (systemd's count forward from the oldest boot) is
-    refused. A match after **-b** is not taken as its *ID*
+    it. As in **journalctl**(1), *N* or **+**\ *N* is the *N*-th boot from
+    the oldest recorded one, and an ID may be followed by an offset:
+    *ID*\ **-1** is the boot before that one, *ID*\ **+1** the one after
+    it (since 4.22.0; before, refused). A match after **-b** is not taken as its *ID*
     (since 4.15.0): **-b _PID=1** is the current boot and a match, as in
     journalctl.
+
+**-b all**, **--boot=all**
+:   Every boot: takes back a **-b** given before it, and, unlike a query
+    without **-b**, which shows the current boot, reads the older boots
+    the journal directories hold as well (since 4.22.0). With
+    **--cursor-file** it follows the journal across reboots, where a
+    cursor of an earlier boot is an error otherwise. Under **--follow**
+    the older boots are not read.
 
 **--this-boot**
 :   The same as **-b 0**: the current boot on the live path, the
@@ -524,16 +537,25 @@ the same word, as in **-ocat**, **-tsshd**, **-p3** or **-b-1**
 
 ## Invocation tracking
 
-**--invocation=**\ *UUID*
+**--invocation=**\ *UUID*[*OFFSET*], **--invocation=**\ *OFFSET*
 :   Filter events by SLINIT_INVOCATION_ID (a fresh 128-bit ID slinit
-    mints at every service start).
+    mints at every service start). With **-u** naming one unit, *OFFSET*
+    counts its invocations as **-b** counts boots: **0** is the latest,
+    **-1** the one before it, **1** the first recorded, *UUID*\ **-1** the
+    one before *UUID* (since 4.22.0). They are the ones
+    **--list-invocations** prints: of the current boot, of the one **-b**
+    names, or with **-b all** of every boot. One that does not exist is
+    an error.
 
 **--list-invocations**
 :   With **-u** *UNIT*: list every invocation seen for that unit,
     one row per (invocation-id, first-timestamp, last-timestamp). Those
     are the current boot's, or with **-b**, **--file** or **--directory**
     the ones found there (since 4.22.0; before, with any of these but
-    **--file**, the ones in the ring).
+    **--file**, the ones in the ring). The oldest comes first: the last
+    row is **--invocation=0**, the one above it **-1**. **-n** *N* prints
+    the latest *N*, **-n +***N* the first *N*, and **-r** the latest first
+    (since 4.22.0).
 
 ## Connection
 
@@ -642,6 +664,12 @@ Errors + higher, current boot, JSON:
 Previous boot's kernel messages:
 
     slinit-journalctl -b -1 -k
+
+What a service logged the last time it ran before this start, and in
+every boot on disk:
+
+    slinit-journalctl -u nginx --invocation=-1
+    slinit-journalctl -u nginx -b all
 
 Entries from one process, or from either of two programs:
 

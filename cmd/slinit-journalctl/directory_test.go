@@ -136,7 +136,11 @@ func TestDirectoryQueriedAsOneJournal(t *testing.T) {
 				{cursor: "garbage"},
 				{afterCursor: "s=1;b=abababababababababababababababab"},
 				{bootSet: true, bootID: "-2"},
-				{bootSet: true, bootID: "+1"},
+				{bootSet: true, bootID: "+3"},
+				{bootSet: true, bootID: testBoot1 + "-1"},
+				{bootSet: true, bootID: testBoot1 + "x"},
+				{bootSet: true, bootID: "abababababababababababababababab+1"},
+				{bootSet: true, bootID: "foo"},
 			} {
 				if out, err := queryFiles(t, files, bad); err == nil {
 					t.Errorf("%+v: want an error, got none and %q", bad, out)

@@ -48,10 +48,10 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-const (
-	defaultSystemSocket = "/run/slinit.socket"
-	defaultUserSocket   = ".slinitctl"
-)
+// defaultSystemSocket is a variable for the tests.
+var defaultSystemSocket = "/run/slinit.socket"
+
+const defaultUserSocket = ".slinitctl"
 
 // version is stamped at build time via ldflags -X main.version=vX.Y.Z.
 // Local builds without ldflags report "dev" (same convention as slinitctl).
@@ -144,6 +144,8 @@ type options struct {
 	listBoots   bool             // --list-boots — print boot index and exit
 	bootID      string           // --boot [ID] — restrict to boot ID (empty = current)
 	bootSet     bool             // sentinel: --boot was present (with or without ID)
+	allBoots    bool             // --boot=all — no boot restriction, older boots on disk included
+	exceptBoot  string           // boot whose entries selectFromFiles leaves out (see olderBoots)
 	cursor      string           // -c CURSOR — resume from a cursor produced by --show-cursor
 	showCursor  bool             // --show-cursor — print a resumable cursor after output
 	verify      bool             // --verify — walk FSS tag chain on a --file binary journal
@@ -447,29 +449,25 @@ func parseArgs(args []string) (options, error) {
 			args = args[1:]
 
 		case a == "--boot" || a == "-b":
-			opts.bootSet = true
 			// Optional ID argument. Peek: next token that DOESN'T look
 			// like another flag (starts with '-' UNLESS it's a numeric
 			// index like "0" or "-1") is treated as the boot spec.
-			// Systemd-style shortcuts: "0" = current boot, negative
-			// indices "-1" / "-2" reference previous boots (deferred —
-			// see resolveBootSpec).
+			// See parseIDSpec for what a spec can be.
 			if len(args) >= 2 && looksLikeBootSpec(args[1]) {
-				opts.bootID = args[1]
+				opts.setBoot(args[1])
 				args = args[2:]
 			} else {
+				opts.setBoot("")
 				args = args[1:]
 			}
 
 		case strings.HasPrefix(a, "--boot="):
-			opts.bootSet = true
-			opts.bootID = strings.TrimPrefix(a, "--boot=")
+			opts.setBoot(strings.TrimPrefix(a, "--boot="))
 			args = args[1:]
 
 		case strings.HasPrefix(a, "-b"):
 			// -b<spec> without space (systemd shorthand: -b0, -b-1)
-			opts.bootSet = true
-			opts.bootID = strings.TrimPrefix(a, "-b")
+			opts.setBoot(strings.TrimPrefix(a, "-b"))
 			args = args[1:]
 
 		case a == "-c" || a == "--cursor":
@@ -637,8 +635,7 @@ func parseArgs(args []string) (options, error) {
 
 		case a == "--this-boot":
 			opts.thisBoot = true
-			opts.bootSet = true
-			opts.bootID = "0"
+			opts.setBoot("0")
 			args = args[1:]
 
 		case a == "-U" || a == "--user-unit":
@@ -1010,7 +1007,8 @@ func parseArgs(args []string) (options, error) {
 	}
 	// As journalctl refuses them: the first N of a journal that goes on,
 	// or is read from its end, is not what either option shows.
-	if opts.oldestSet && (opts.reverse || opts.follow) {
+	// The lists of boots and invocations are cut first, then reversed.
+	if opts.oldestSet && (opts.reverse || opts.follow) && !opts.listBoots && !opts.listInvocations {
 		return opts, errors.New("--lines=+N is unsupported when --reverse or --follow is specified")
 	}
 	return opts, nil
@@ -1114,6 +1112,65 @@ func parseMatches(opts options) ([][]string, error) {
 		terms = append(terms, pt...)
 	}
 	return journal.ParseMatchArgs(terms)
+}
+
+// setBoot takes a -b spec. "all" takes back an earlier -b, as in
+// journalctl, and asks for the older boots too, which a query of the
+// live journal leaves out otherwise.
+func (o *options) setBoot(spec string) {
+	o.bootSet, o.bootID, o.allBoots = true, spec, false
+	if spec == "all" {
+		o.bootSet, o.bootID, o.allBoots = false, "", true
+	}
+}
+
+// parseIDSpec reads a -b or --invocation spec as journalctl's
+// parse_id_descriptor: OFFSET, ID, or ID and a signed OFFSET. It reports
+// false for anything else.
+func parseIDSpec(spec string) (id string, off int, ok bool) {
+	if len(spec) >= 32 {
+		if id, spec = spec[:32], spec[32:]; !isAllHex(id) {
+			return "", 0, false
+		}
+		if spec == "" {
+			return id, 0, true
+		}
+		if spec[0] != '-' && spec[0] != '+' {
+			return "", 0, false
+		}
+	}
+	off, err := strconv.Atoi(spec)
+	return id, off, err == nil
+}
+
+// specIndex is the place in ids, oldest first, of what a spec names: an
+// offset from id, or without one counted from 1 at the oldest when it is
+// positive and back from 0 at the newest when it is not.
+func specIndex(ids []string, id string, off int) (int, bool) {
+	i := len(ids) - 1 + off
+	switch {
+	case id != "":
+		at := slices.Index(ids, id)
+		if at < 0 {
+			return 0, false
+		}
+		i = at + off
+	case off > 0:
+		i = off - 1
+	}
+	return i, i >= 0 && i < len(ids)
+}
+
+// listWindow is the part of a list of n, oldest first, that -n asks for:
+// the last N or with +N the first N.
+func (o *options) listWindow(n int) (from, to int) {
+	switch {
+	case o.oldestSet:
+		return 0, min(o.oldest, n)
+	case o.limit > 0:
+		return max(0, n-o.limit), n
+	}
+	return 0, n
 }
 
 // setLines reads the value of -n as journalctl's parse_lines: a count
@@ -1655,6 +1712,13 @@ func runQuery(opts options) error {
 		}
 		opts.invocation = id
 	}
+	if id, off, ok := parseIDSpec(opts.invocation); ok && (id == "" || off != 0) && !opts.latestInvocation && !opts.listInvocations {
+		id, err := resolveInvocation(opts, id, off)
+		if err != nil {
+			return err
+		}
+		opts.invocation = id
+	}
 	if opts.merge && !opts.quiet {
 		// Merge is a no-op on a single-source setup; harmless. Only
 		// worth mentioning if the operator combined it with something
@@ -1765,7 +1829,7 @@ func runQuery(opts options) error {
 	defer conn.Close()
 
 	if opts.listBoots {
-		return runListBoots(conn)
+		return runListBoots(conn, opts)
 	}
 	if opts.headerDump {
 		return runHeaderDumpLive(conn, os.Stdout)
@@ -2178,7 +2242,7 @@ func runFromFiles(files []string, opts options, out io.Writer) error {
 				return fmt.Errorf("%s: %w", f, err)
 			}
 		}
-		printBoots(out, sortedBoots(byID))
+		printBoots(out, sortedBoots(byID), opts)
 		return nil
 	}
 	events, err := selectFromFiles(files, opts)
@@ -2299,6 +2363,9 @@ func selectFromFiles(files []string, opts options) ([]*journal.Event, error) {
 		if !filter.Match(e) {
 			return
 		}
+		if opts.exceptBoot != "" && e.BootID == opts.exceptBoot {
+			return
+		}
 		if opts.limit <= 0 && opts.visit != nil {
 			opts.visit(e)
 			return
@@ -2385,27 +2452,35 @@ func bootRank(byID map[string]*bootRange, id string) int {
 	return -1
 }
 
-// bootFromSpec resolves a -b spec against boots, oldest first: "" and
-// "0" are the newest boot, -N the N-th before it, a 32-hex ID itself.
+// bootFromSpec resolves a -b spec against boots, oldest first: "" is the
+// newest boot, and see specIndex for the rest. An ID alone is itself,
+// in boots or not.
 func bootFromSpec(spec string, boots []*bootRange) (string, error) {
-	if len(spec) == 32 && isAllHex(spec) {
-		return spec, nil
+	if spec == "" {
+		spec = "0"
 	}
-	n := 0
-	if spec != "" {
-		var err error
-		if n, err = strconv.Atoi(spec); err != nil || n > 0 || (n == 0 && spec != "0") {
-			return "", fmt.Errorf("-b %s: not a recognised spec for journal files (expected empty, 0, -N, or 32-hex ID)", spec)
-		}
+	id, off, ok := parseIDSpec(spec)
+	if !ok {
+		return "", fmt.Errorf("-b %s: not a recognised spec (expected empty, all, an offset, or a 32-hex ID with an optional offset)", spec)
+	}
+	if id != "" && off == 0 {
+		return id, nil
 	}
 	if len(boots) == 0 {
-		return "", fmt.Errorf("-b %s: no boots in the journal files", spec)
+		return "", fmt.Errorf("-b %s: no boots recorded", spec)
 	}
-	idx := len(boots) - 1 + n
-	if idx < 0 {
+	ids := make([]string, len(boots))
+	for i, b := range boots {
+		ids[i] = b.id
+	}
+	i, ok := specIndex(ids, id, off)
+	if !ok {
+		if id != "" && !slices.Contains(ids, id) {
+			return "", fmt.Errorf("-b %s: that boot is not in the journal", spec)
+		}
 		return "", fmt.Errorf("-b %s: only %d boots recorded; requested index out of range", spec, len(boots))
 	}
-	return boots[idx].id, nil
+	return ids[i], nil
 }
 
 // journalFilesUnder walks dir and returns every path with a .jsonl,
@@ -3073,6 +3148,11 @@ func runListInvocationsShortCircuit(opts options) error {
 		fmt.Fprintln(os.Stdout, "(no invocations recorded for this unit — is the daemon emitting SLINIT_INVOCATION_ID?)")
 		return nil
 	}
+	from, to := opts.listWindow(len(invocations))
+	invocations = invocations[from:to]
+	if opts.reverse {
+		slices.Reverse(invocations)
+	}
 	for _, rec := range invocations {
 		fmt.Fprintf(os.Stdout, "%s  %s..%s\n",
 			rec.id,
@@ -3128,6 +3208,34 @@ func invocationScope(opts options) options {
 	opts.limit, opts.oldest, opts.oldestSet = 0, 0, false
 	opts.cursor, opts.afterCursor, opts.cursorFile = "", "", ""
 	return opts
+}
+
+// resolveInvocation is --invocation with an offset: the ID of the
+// invocation off places after id, or counted among all of the unit's
+// (specIndex).
+func resolveInvocation(opts options, id string, off int) (string, error) {
+	switch len(opts.units) + len(opts.userUnitFilters) {
+	case 0:
+		return "", fmt.Errorf("--invocation=%s requires -u UNIT", opts.invocation)
+	case 1:
+	default:
+		return "", fmt.Errorf("--invocation=%s: an offset counts the invocations of one unit, not of several", opts.invocation)
+	}
+	spec := opts.invocation
+	opts.invocation = ""
+	invocations, err := unitInvocations(opts)
+	if err != nil {
+		return "", err
+	}
+	ids := make([]string, len(invocations))
+	for i, inv := range invocations {
+		ids[i] = inv.id
+	}
+	i, ok := specIndex(ids, id, off)
+	if !ok {
+		return "", fmt.Errorf("--invocation=%s: no such invocation; %d found for the unit", spec, len(ids))
+	}
+	return ids[i], nil
 }
 
 // resolveLatestInvocation returns the SLINIT_INVOCATION_ID with the
@@ -3306,7 +3414,7 @@ var listBootsJournalDirs = []string{
 // the aggregator — the same boot showing up in both the buffer and
 // on disk collapses into one row, with the timespan spanning the
 // widest bounds seen.
-func runListBoots(conn net.Conn) error {
+func runListBoots(conn net.Conn, opts options) error {
 	byID := map[string]*bootRange{}
 
 	// 1. Ring buffer — always available (control socket dial
@@ -3362,15 +3470,21 @@ func runListBoots(conn net.Conn) error {
 	// 3. Sort by first_ts ascending so newest boot prints last —
 	// but with a NEGATIVE index so `journalctl --list-boots`
 	// convention holds (0 = current, -1 = previous, ...).
-	printBoots(os.Stdout, sortedBoots(byID))
+	printBoots(os.Stdout, sortedBoots(byID), opts)
 	return nil
 }
 
-// printBoots prints boots, oldest first, numbered back from 0 for the
-// newest.
-func printBoots(out io.Writer, sorted []*bootRange) {
-	for i, r := range sorted {
-		idx := i - (len(sorted) - 1)
+// printBoots prints boots, oldest first or with -r last, numbered back
+// from 0 for the newest; -n prints a part of them, numbered as in the
+// whole list.
+func printBoots(out io.Writer, sorted []*bootRange, opts options) {
+	from, to := opts.listWindow(len(sorted))
+	for n := from; n < to; n++ {
+		i := n
+		if opts.reverse {
+			i = to - 1 - (n - from)
+		}
+		r, idx := sorted[i], i-(len(sorted)-1)
 		fmt.Fprintf(out, "%3d %s %s—%s\n",
 			idx, r.id,
 			time.Unix(0, r.first).Format(time.RFC3339),
@@ -3498,66 +3612,37 @@ func resolveLiveBoot(conn net.Conn, opts *options) error {
 	return verifyBootID(conn, opts.bootID)
 }
 
-// resolveBootSpec rewrites opts.bootID from any of the systemd-parity
-// spec forms into a concrete 32-hex boot-id, and sets opts.directory
-// to the target boot's on-disk journal directory when that boot is
-// not the current one. Called before verifyBootID.
+// resolveBootSpec rewrites opts.bootID from any of journalctl's specs
+// (parseIDSpec) into a concrete 32-hex boot ID, and sets opts.directory
+// to the on-disk journal directory when that boot is not the current
+// one. "" and "0" stay: they are the current boot, which the socket
+// answers for.
 //
-// Spec forms:
-//
-//	""       → current boot (no rewrite)
-//	"0"      → current boot (no rewrite)
-//	<32hex>  → specific boot-id (pre-resolved; no rewrite)
-//	"-N"     → N-th previous boot from the ordered set the aggregator
-//	           sees (ring buffer + on-disk journals). "-1" = the boot
-//	           just before current, "-2" = the one before that, etc.
-//	"+N"     → not implemented (only meaningful on merged multi-machine
-//	           setups; returns error)
-//
-// The resolved ID is looked up against the same aggregation used by
-// --list-boots, so an operator seeing "-1" in --list-boots output
-// gets exactly that boot's events when they pass `-b -1`.
+// An offset is looked up in the same list --list-boots prints, so the
+// boot it numbers -1 is the one -b -1 shows.
 func resolveBootSpec(conn net.Conn, opts *options) error {
 	spec := opts.bootID
-	// Fast paths: current-boot shorthands and pre-resolved hex.
 	if spec == "" || spec == "0" {
 		return nil
 	}
-	if len(spec) == 32 && isAllHex(spec) {
-		// Concrete boot-id — route via directory in case it's not
-		// current (verifyBootID will confirm or the directory read
-		// takes over).
-		opts.directory = firstExistingJournalDir()
-		return nil
-	}
-	// Relative index?
-	if strings.HasPrefix(spec, "-") || strings.HasPrefix(spec, "+") {
-		n, err := strconv.Atoi(spec)
-		if err != nil {
-			return fmt.Errorf("-b %s: not a valid relative index (want -N)", spec)
-		}
-		if n > 0 {
-			return fmt.Errorf("-b +%d: future-boot indexing not supported (only meaningful on merged multi-machine setups)", n)
-		}
+	id, off, ok := parseIDSpec(spec)
+	var boots []*bootRange
+	if ok && (id == "" || off != 0) {
 		byID, err := aggregateAllBoots(conn)
 		if err != nil {
 			return fmt.Errorf("-b %s: %w", spec, err)
 		}
-		if len(byID) == 0 {
-			return fmt.Errorf("-b %s: no boots recorded yet", spec)
-		}
-		// Sort by first_ts ascending, then index from newest.
-		// idx 0 = newest, -1 = second-newest, etc.
-		sorted := sortedBoots(byID)
-		wantIdx := len(sorted) - 1 + n // -1 → len-2, -2 → len-3, ...
-		if wantIdx < 0 || wantIdx >= len(sorted) {
-			return fmt.Errorf("-b %s: only %d boots recorded; requested index out of range", spec, len(sorted))
-		}
-		opts.bootID = sorted[wantIdx].id
-		opts.directory = firstExistingJournalDir()
-		return nil
+		boots = sortedBoots(byID)
 	}
-	return fmt.Errorf("-b %s: not a recognised spec (expected empty, 0, -N, or 32-hex ID)", spec)
+	id, err := bootFromSpec(spec, boots)
+	if err != nil {
+		return err
+	}
+	opts.bootID = id
+	if id != readCurrentBootID() {
+		opts.directory = firstExistingJournalDir()
+	}
+	return nil
 }
 
 // aggregateAllBoots is the aggregator used by both --list-boots and
@@ -3908,6 +3993,15 @@ func selectLive(conn net.Conn, opts options) ([]*journal.Event, error) {
 	if req.Limit == 0 && opts.limit > 0 && len(events) > opts.limit {
 		events = events[len(events)-opts.limit:]
 	}
+	// The older boots are read before the rest of this one, the order
+	// opts.visit is to see them in; with -n only when this boot turns
+	// out to have fewer entries than that.
+	var older []*journal.Event
+	if opts.allBoots && opts.limit <= 0 {
+		if older, err = olderBoots(opts, currentBootDiskDirs(opts), events, wantBoot); err != nil {
+			return nil, err
+		}
+	}
 	// The ring alone answers -n when it holds N matches; otherwise
 	// the older part of the boot is on disk.
 	ringEnough := opts.limit > 0 && len(events) >= opts.limit
@@ -3920,6 +4014,18 @@ func selectLive(conn net.Conn, opts options) ([]*journal.Event, error) {
 		if opts.limit > 0 && len(events) > opts.limit {
 			events = events[len(events)-opts.limit:]
 		}
+	}
+	if opts.allBoots {
+		if opts.limit > 0 && len(events) < opts.limit {
+			if older, err = olderBoots(opts, currentBootDiskDirs(opts), events, wantBoot); err != nil {
+				return nil, err
+			}
+		}
+		events = append(older, events...)
+		if opts.limit > 0 && len(events) > opts.limit {
+			events = events[len(events)-opts.limit:]
+		}
+		wantBoot = "" // the cursor's boot may be one of these
 	}
 	if wantBoot != "" && len(events) > 0 && events[0].BootID != wantBoot {
 		return nil, fmt.Errorf("cursor: boot changed (was %s, now %s); position is meaningless in the new boot",
@@ -3968,6 +4074,36 @@ func currentBootFromDisk(opts options, dirs []string) ([]*journal.Event, error) 
 	if id == "" || len(dirs) == 0 {
 		return nil, nil
 	}
+	files := readableJournalFiles(opts, dirs)
+	if len(files) == 0 {
+		return nil, nil
+	}
+	opts.bootSet, opts.bootID = true, id
+	return selectFromFiles(files, opts)
+}
+
+// olderBoots is -b all's addition to the current boot's entries in cur:
+// what the journal files under dirs hold of every other boot. cursorBoot
+// is the boot of the cursor, if there is one: from a cursor in the
+// current boot on there are no others.
+func olderBoots(opts options, dirs []string, cur []*journal.Event, cursorBoot string) ([]*journal.Event, error) {
+	opts.exceptBoot = readCurrentBootID()
+	if opts.exceptBoot == "" && len(cur) > 0 {
+		opts.exceptBoot = cur[len(cur)-1].BootID
+	}
+	if cursorBoot != "" && cursorBoot == opts.exceptBoot {
+		return nil, nil
+	}
+	files := readableJournalFiles(opts, dirs)
+	if len(files) == 0 {
+		return nil, nil
+	}
+	return selectFromFiles(files, opts)
+}
+
+// readableJournalFiles lists the journal files under dirs the caller may
+// read. A directory that is missing or closed to them adds none.
+func readableJournalFiles(opts options, dirs []string) []string {
 	var files []string
 	for _, dir := range dirs {
 		if opts.root != "" {
@@ -3984,11 +4120,7 @@ func currentBootFromDisk(opts options, dirs []string) ([]*journal.Event, error) 
 			}
 		}
 	}
-	if len(files) == 0 {
-		return nil, nil
-	}
-	opts.bootSet, opts.bootID = true, id
-	return selectFromFiles(files, opts)
+	return files
 }
 
 // mergeBefore puts the entries of disk that ring does not hold in front
@@ -5265,8 +5397,10 @@ Flags:
   -f, --follow                Stream new events as they arrive (Ctrl-C to stop)
   -k, --dmesg                 Show only kernel (kmsg) events
   -m, --merge                 Accept for parity; no-op on single-source setups
-      --list-boots            List boot IDs the journal buffer covers and exit
-  -b, --boot [ID]             Restrict to a boot (empty or "0" = current, -N = N-th before it; full hex ID also accepted)
+      --list-boots            List boot IDs the journal buffer covers and exit (-n, -r apply)
+  -b, --boot [ID]             Restrict to a boot (empty or "0" = current, -N = N-th before it, N = N-th
+                              from the oldest, a full hex ID, also with +N or -N after it);
+                              "all" = every boot on disk
       --this-boot             Alias for --boot=0
   -c, --cursor=TOKEN          Resume at cursor (inclusive)
       --after-cursor=TOKEN    Resume strictly after cursor (exclusive)
@@ -5357,8 +5491,10 @@ Flags:
                               rebuild the compiled cache
 
   Invocation tracking:
-      --invocation=UUID       Filter events by SLINIT_INVOCATION_ID
-      --list-invocations      With -u UNIT: list every invocation seen,
+      --invocation=UUID       Filter events by SLINIT_INVOCATION_ID; with -u UNIT also
+                              0 = its latest, -N = N-th before it, N = N-th from the
+                              oldest, or UUID+N / UUID-N
+      --list-invocations      With -u UNIT: list every invocation seen (-n, -r apply),
                               one row per (id + first..last timestamp)
 
   Connection:
