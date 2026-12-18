@@ -31,6 +31,14 @@ verified with `git tag -v`.
   unmount was given 90 seconds, `swapoff` had no limit. It has the same
   one now, and the shutdown goes on with a message that names the device.
 
+- The warning about a `.timer`, `.path` or `.socket` of another name that is
+  for a systemd unit (`Unit=`, `Service=`) says what to do if the unit
+  should count: link a timer or path under the service's name, or add its
+  settings in a drop-in when the service has one of its own; name a socket
+  in `Sockets=`, with the service's own. It no longer appears once a timer
+  or path is linked that way. slinit still does not read such a unit by
+  itself, as it may be one that is shipped disabled; slinit(8) explains.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

@@ -13,7 +13,13 @@ import (
 // A .timer or .path may start, and a .socket may be for, a service of
 // another name (Unit=, Service=). slinit reads a trigger unit with the
 // service of its own name only, so the other service is never started by
-// it. Until it reads such a unit too, the service's load says so.
+// it, and that service's load says so.
+//
+// It is not enough to read such a unit as foo.timer is read with foo: that
+// one counts because it is there, enabled or not. Packages ship sockets of
+// another name that are meant to stay closed until enabled
+// (mariadb-extra.socket, libvirtd-tcp.socket), and slinit does not look at
+// the links systemctl enable makes.
 
 // triggerLink is a trigger unit of a directory and its Unit= or Service=
 // values, unexpanded: none when it starts its namesake or is masked.
@@ -119,7 +125,8 @@ func notItsNamesake(name, other string) string {
 func warnForeignTriggers(cfg *SystemdConfig, unitDirs []string) []SystemdWarning {
 	var warns []SystemdWarning
 	seen := map[string]bool{}
-	for _, dir := range append(slices.Clone(unitDirs), filepath.Dir(cfg.unitPath)) {
+	dirs := append(slices.Clone(unitDirs), filepath.Dir(cfg.unitPath))
+	for _, dir := range dirs {
 		for _, l := range triggerLinksIn(dir) {
 			if seen[l.name] {
 				continue
@@ -149,14 +156,36 @@ func warnForeignTriggers(cfg *SystemdConfig, unitDirs []string) []SystemdWarning
 			if target != cfg.svcName+".service" {
 				continue
 			}
-			msg := fmt.Sprintf("%s starts this service (Unit=%s), but slinit reads only %s%s for it: the service is NOT started by %s; "+
-				"install it under the name %s%s", l.name, target, cfg.svcName, ext, l.name, cfg.svcName, ext)
-			if key == "Service" {
-				msg = fmt.Sprintf("%s is for this service (Service=%s), but slinit opens only %s.socket and the sockets Sockets= names: "+
-					"the service is started WITHOUT it; name it in a Sockets= line of the service", l.name, target, cfg.svcName)
+			ownName := cfg.svcName + ext
+			own := findUnitFile(ownName, dirs)
+			if own != "" && sameFile(own, filepath.Join(dir, l.name)) {
+				continue // linked under the service's name, and so read
+			}
+			msg := fmt.Sprintf("%s starts this service (Unit=%s), but slinit reads only %s for it: the service is NOT started by %s; "+
+				"if it should be, ", l.name, target, ownName, l.name)
+			switch {
+			case key == "Service":
+				msg = fmt.Sprintf("%s is for this service (Service=%s), but slinit opens only %s and the sockets Sockets= names: "+
+					"the service is started WITHOUT it; if it should have it, name it in a Sockets= line of the service", l.name, target, ownName)
+				if own != "" {
+					msg += ", with " + ownName
+				}
+			case own != "":
+				msg += fmt.Sprintf("add its settings to %s in a %s.d/*.conf", ownName, ownName)
+			default:
+				msg += fmt.Sprintf("link it as %s in a unit directory", ownName)
 			}
 			warns = append(warns, SystemdWarning{"WARN", msg})
 		}
 	}
 	return warns
+}
+
+func sameFile(a, b string) bool {
+	fa, err := os.Stat(a)
+	if err != nil {
+		return false
+	}
+	fb, err := os.Stat(b)
+	return err == nil && os.SameFile(fa, fb)
 }

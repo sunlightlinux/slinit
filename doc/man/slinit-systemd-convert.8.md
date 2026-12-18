@@ -321,7 +321,8 @@ and become **start-on-calendar** and **start-on-path-\***, as
 **slinit**(8) describes. One of another name, whose **Unit=** or
 **Service=** names this service (*nightly.timer* with
 **Unit=foo.service**), is not read: a warning says that the service is
-not started by it (since 4.21.0). Only **.service** and **.socket** references become
+not started by it (since 4.21.0) and what to do if it should be; see
+**slinit**(8). Only **.service** and **.socket** references become
 dependencies, a socket as the service it activates
 (**Requires=dm-event.socket** is **depends-on: dm-event**); a unit's
 reference to itself, such as its own socket, is dropped with a note. A

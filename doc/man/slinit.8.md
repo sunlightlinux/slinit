@@ -730,6 +730,20 @@ with **DirectoryMode=0000**, which that setting reads as **no**: that
 is left out with a warning.
 **DirectoryNotEmpty=** counts hidden files, which systemd ignores.
 
+A timer, path or socket unit of another name that is for the service
+(*nightly.timer* with **Unit=foo.service**, *ctl.socket* with
+**Service=foo.service**) is not read, and loading *foo* warns of it
+(since 4.21.0). The service's own *foo.timer*, *foo.path* and
+*foo.socket* count because they are there: slinit does not look at
+whether systemd would have them enabled, and a package may ship one of
+another name that is meant to stay off until someone enables it. To have
+such a timer or path start the service, link it under the service's name
+(**ln -s nightly.timer /etc/systemd/system/foo.timer**), or, when
+*foo.timer* exists, add its settings in a *foo.timer.d/\*.conf*. A socket
+is named in a **Sockets=** line of the service, in a drop-in for one; as
+slinit then reads only the units named, name *foo.socket* too if there is
+one. Reload the service afterwards.
+
 A service's socket unit is read with it, though (since 4.1.0):
 *foo.socket*, or the units its **Sockets=** names, with their
 drop-ins, from the unit's directory or the unit directories. Its
