@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/sunlightlinux/slinit/internal/unixsock"
 )
 
 func TestParseNotifyMessageBasic(t *testing.T) {
@@ -307,7 +309,7 @@ func TestFDStoreTakesADescriptorOnce(t *testing.T) {
 func TestNotifyTakesNoDescriptorsWhileClosesWait(t *testing.T) {
 	l := testNotifyListener(t)
 	defer l.Stop()
-	l.closer.pending.Store(maxPendingCloses)
+	l.closer.AddPending(unixsock.MaxPendingCloses)
 	got := fdCapture{ch: make(chan []*os.File, 1)}
 	l.Start(got)
 	r, w, err := os.Pipe()
@@ -333,7 +335,7 @@ func TestNotifyTakesNoDescriptorsWhileClosesWait(t *testing.T) {
 	if n := next(); n != 0 {
 		t.Errorf("%d descriptors taken", n)
 	}
-	l.closer.pending.Store(0)
+	l.closer.AddPending(-unixsock.MaxPendingCloses)
 	// The reader chose the room for the next message before it waited.
 	next()
 	if n := next(); n != 1 {

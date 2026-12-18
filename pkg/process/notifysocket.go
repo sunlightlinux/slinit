@@ -17,6 +17,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/sunlightlinux/slinit/internal/crashguard"
+	"github.com/sunlightlinux/slinit/internal/unixsock"
 )
 
 // notifySocketRoot is where slinit creates per-service Unix datagram
@@ -49,12 +50,12 @@ type NotifySocketListener struct {
 	wg     sync.WaitGroup
 	stopCh chan struct{}
 
-	closer *FDCloser // for the descriptors that come with messages
+	closer *unixsock.FDCloser // for the descriptors that come with messages
 }
 
 // ShareCloser makes the listener use c, the service's, for the
 // descriptors it closes itself. Before Start.
-func (l *NotifySocketListener) ShareCloser(c *FDCloser) { l.closer = c }
+func (l *NotifySocketListener) ShareCloser(c *unixsock.FDCloser) { l.closer = c }
 
 // NewNotifySocketListener creates a Unix datagram socket at
 // /run/slinit/notify/<service>.sock. The socket is writable by anyone,
@@ -111,7 +112,7 @@ func NewNotifySocketListener(serviceName string, uid, gid uint32) (*NotifySocket
 		path:   path,
 		conn:   conn,
 		stopCh: make(chan struct{}),
-		closer: &FDCloser{},
+		closer: &unixsock.FDCloser{},
 	}, nil
 }
 
@@ -175,7 +176,7 @@ func (l *NotifySocketListener) readLoop(handler NotifySocketHandler) {
 		return
 	}
 	if l.closer == nil {
-		l.closer = &FDCloser{}
+		l.closer = &unixsock.FDCloser{}
 	}
 	bodyBuf := make([]byte, 4096)
 	// Room for all a message can carry (SCM_MAX_FD). The kernel puts the
@@ -198,13 +199,13 @@ func (l *NotifySocketListener) readLoop(handler NotifySocketHandler) {
 			recvErr        error
 		)
 		oobBuf := oobAll
-		if l.closer.pending.Load() < maxPendingCloses {
-			refusing = false
-		} else if refusing || l.closer.Busy() {
+		if busy := l.closer.Busy(); busy {
 			if !refusing {
-				fmt.Fprintf(os.Stderr, "slinit: notify socket %s: %d descriptors sent to it do not close, taking no more\n", l.path, maxPendingCloses)
+				fmt.Fprintf(os.Stderr, "slinit: notify socket %s: %d descriptors sent to it do not close, taking no more\n", l.path, unixsock.MaxPendingCloses)
 			}
 			oobBuf, refusing = oobCreds, true
+		} else {
+			refusing = false
 		}
 		ctlErr := rawConn.Read(func(fd uintptr) bool {
 			n, oobn, flags, _, recvErr = notifyRecvmsg(int(fd), bodyBuf, oobBuf, unix.MSG_CMSG_CLOEXEC)
@@ -278,7 +279,7 @@ func (l *NotifySocketListener) readLoop(handler NotifySocketHandler) {
 						continue
 					}
 					for _, fd := range rights {
-						if f, err := l.closer.foreignFile(fd); err == nil {
+						if f, err := l.closer.File(fd); err == nil {
 							fds = append(fds, f)
 						} else {
 							msg.FDsLost = true

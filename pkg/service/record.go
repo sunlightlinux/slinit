@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/sunlightlinux/slinit/internal/crashguard"
+	"github.com/sunlightlinux/slinit/internal/unixsock"
 	"github.com/sunlightlinux/slinit/pkg/process"
 	"golang.org/x/sys/unix"
 )
@@ -868,7 +869,7 @@ type ServiceRecord struct {
 	fdStore         *process.FDStore
 	fdStorePreserve string // "" | "no" | "yes" | "on-success" (systemd v261)
 	// fdCloser closes what the service sent with sd_notify, stored or not.
-	fdCloser   process.FDCloser
+	fdCloser   unixsock.FDCloser
 	notifySock *process.NotifySocketListener
 	// notifyStatus is the last STATUS= the service sent (OnNotify), a
 	// string; shown as StatusText, and read without queueMu, as the

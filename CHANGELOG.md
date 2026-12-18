@@ -420,6 +420,10 @@ verified with `git tag -v`.
   daemon have to be of this version; with an older one on either side the
   variable is removed, as before.
 
+- Descriptors that come with a message to `/dev/log`, or to the journal's
+  socket, are closed. Before Linux 6.16 the kernel cannot be told to
+  refuse them.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

@@ -72,6 +72,8 @@ type SyslogReader struct {
 
 	// Rate limiting, touched only by the read loop.
 	limit *UIDLimiter
+
+	closer unixsock.FDCloser // for what senders attach
 }
 
 // NewSyslogReader binds path as the syslog socket. A socket file nobody
@@ -146,7 +148,7 @@ func (r *SyslogReader) Run(ctx context.Context) {
 	buf := make([]byte, syslogMaxDatagram)
 	oob := make([]byte, SenderOOBSize)
 	for {
-		n, oobn, _, _, err := r.conn.ReadMsgUnix(buf, oob)
+		n, oobn, _, _, err := r.conn.ReadMsgUnix(buf, SenderOOB(oob, &r.closer))
 		if err != nil {
 			if errors.Is(err, net.ErrClosed) {
 				return
@@ -176,7 +178,7 @@ func (r *SyslogReader) handle(data, oob []byte) {
 			fmt.Fprintf(os.Stderr, "journal: syslog message dropped, parser panic: %v\n", p)
 		}
 	}()
-	defer CloseSenderPidfd(oob)
+	defer CloseSentFDs(oob, &r.closer)
 
 	cred, ok := parseCred(oob)
 	if !ok {

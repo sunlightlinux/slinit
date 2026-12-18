@@ -9,6 +9,10 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"golang.org/x/sys/unix"
+
+	"github.com/sunlightlinux/slinit/internal/unixsock"
 )
 
 // FDStoreEntry is one file descriptor preserved across a service
@@ -31,18 +35,18 @@ type FDStore struct {
 	mu      sync.Mutex
 	max     int
 	entries []FDStoreEntry
-	closer  *FDCloser
+	closer  *unixsock.FDCloser
 }
 
 // NewFDStore creates an empty store with the given capacity (0 means
 // disabled — no fds will be accepted).
 func NewFDStore(max int) *FDStore {
-	return &FDStore{max: max, closer: &FDCloser{}}
+	return &FDStore{max: max, closer: &unixsock.FDCloser{}}
 }
 
 // ShareCloser makes the store close its descriptors with c, the
 // service's.
-func (s *FDStore) ShareCloser(c *FDCloser) {
+func (s *FDStore) ShareCloser(c *unixsock.FDCloser) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.closer = c
@@ -217,6 +221,19 @@ func matchFDNameSet(p string, c byte) (rest string, in, closed bool) {
 		}
 	}
 	return "", false, false
+}
+
+// sameFile reports whether two descriptors are one open file, as two
+// copies of a descriptor are; false when the kernel cannot tell.
+func sameFile(a, b int) bool {
+	const fDupfdQuery = 1024 + 3 // F_DUPFD_QUERY, Linux 6.10
+	if r, err := unix.FcntlInt(uintptr(a), fDupfdQuery, b); err == nil {
+		return r == 1
+	}
+	pid := uintptr(os.Getpid())
+	const kcmpFile = 0
+	r, _, errno := unix.Syscall6(unix.SYS_KCMP, pid, pid, kcmpFile, uintptr(a), uintptr(b), 0)
+	return errno == 0 && r == 0
 }
 
 // Drain returns the current entries and resets the store. Used by

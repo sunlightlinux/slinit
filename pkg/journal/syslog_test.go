@@ -335,3 +335,44 @@ func TestSyslogSocketRefusesDescriptors(t *testing.T) {
 		t.Error("/dev/log takes descriptors")
 	}
 }
+
+// Any local user can send descriptors to /dev/log, and before Linux 6.16
+// the kernel hands them over where there is room. The room for the
+// sender's pidfd was taken by them, and they stayed open in PID 1.
+func TestSyslogClosesSentDescriptors(t *testing.T) {
+	r, buf, path := newTestSyslog(t)
+	if refuses, _ := unixsock.RefusesFDs(r.conn); refuses {
+		t.Skip("the kernel refuses them")
+	}
+	pr, pw, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pw.Close()
+	c, err := unix.Socket(unix.AF_UNIX, unix.SOCK_DGRAM|unix.SOCK_CLOEXEC, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Close(c)
+	for _, n := range []int{1, 2, 253} {
+		fds := make([]int, n)
+		for i := range fds {
+			fds[i] = int(pr.Fd())
+		}
+		if err := unix.Sendmsg(c, []byte("<14>x: m"), unix.UnixRights(fds...), &unix.SockaddrUnix{Name: path}, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	waitEvents(t, buf, 3)
+	// Nobody else has the read end now: a write fails once the last copy
+	// is closed, in the background perhaps.
+	pr.Close()
+	for end := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		if _, err := pw.Write([]byte("x")); errors.Is(err, unix.EPIPE) {
+			return
+		}
+		if time.Now().After(end) {
+			t.Fatal("the descriptors sent with the messages are still open")
+		}
+	}
+}
