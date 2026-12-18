@@ -86,6 +86,11 @@ verified with `git tag -v`.
   empties the journal. The vacuum options were ignored beside `--rotate`,
   without a message. Since 4.22.0.
 
+- **`slinit-journalctl --fields`** lists, after the names it always
+  printed, the other field names the journal's entries use, for the
+  entries `-b`, `--file`, `--directory` or the filters select. Since
+  4.22.0.
+
 ### Fixed
 
 - A swap area on a device that no longer answers (iSCSI, nbd, after the
@@ -254,6 +259,14 @@ verified with `git tag -v`.
 - `slinit-journald`: the messages of a process with a command line longer
   than 512 KiB are no longer dropped. Of `_cmdline`, the first 32 KiB are
   stored.
+
+- `slinit-journalctl`: `-F`, `-I` and `--list-invocations` read the entries
+  the other options name. With `-b -1`, `-F` and `--list-invocations`
+  showed the current boot's values; with `--directory`, `-F` and `--header`
+  printed the entries instead, and `-I` and `--list-invocations` asked the
+  live journal. For the current boot they now see its older entries on disk
+  too, not only the 4096 in memory, and `-F _SLINIT_UNIT` lists the units
+  (it printed nothing). `--help` no longer says that `-M` has no effect.
 
 ## [4.21.1] — 2026-12-18
 

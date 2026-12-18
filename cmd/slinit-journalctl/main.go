@@ -23,10 +23,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -237,7 +239,7 @@ type options struct {
 	invocation       string // --invocation=UUID — filter events by SLINIT_INVOCATION_ID
 	latestInvocation bool   // -I — resolve to the latest invocation ID for -u UNIT at run time
 	listInvocations  bool   // --list-invocations — list invocations for --unit
-	machineTarget    string // -M --machine=CONTAINER — accepted for parity, WARN-and-skip
+	machineTarget    string // -M --machine=CONTAINER — query a registered container
 
 	// priorityFrom is the most urgent priority kept: the FROM of
 	// -p FROM..TO; 0 (emerg) without a range.
@@ -247,6 +249,11 @@ type options struct {
 	// arguments; matches, the groups they make (see pkg/journal/match.go).
 	matchArgs []string
 	matches   [][]string
+
+	// visit, when set, is given the entries selectFromFiles selects
+	// without a -n, in the order the files hold them; none are kept.
+	// See eachSelected.
+	visit func(*journal.Event)
 
 	showHelp    bool
 	showVersion bool
@@ -1663,7 +1670,7 @@ func runQuery(opts options) error {
 	// on the filesystem (--vacuum-*, --disk-usage, --fields).
 
 	if opts.fieldsList {
-		return runFieldsList(os.Stdout)
+		return runFieldsList(opts, os.Stdout)
 	}
 	if opts.diskUsage {
 		return runDiskUsage(opts, os.Stdout)
@@ -1724,7 +1731,7 @@ func runQuery(opts options) error {
 			return runHeaderDump(opts, os.Stdout)
 		}
 		if opts.fieldName != "" {
-			return runFieldValuesFromFile(opts, os.Stdout)
+			return runFieldValues(opts, os.Stdout)
 		}
 		return runFromFile(opts)
 	}
@@ -1737,7 +1744,17 @@ func runQuery(opts options) error {
 		if opts.follow {
 			return errors.New("--directory and --follow are mutually exclusive")
 		}
+		if opts.headerDump {
+			return runHeaderDumps(opts, os.Stdout)
+		}
+		if opts.fieldName != "" {
+			return runFieldValues(opts, os.Stdout)
+		}
 		return runFromDirectory(opts)
+	}
+
+	if opts.fieldName != "" {
+		return runFieldValues(opts, os.Stdout)
 	}
 
 	sockPath := resolveSocketPath(opts)
@@ -1753,17 +1770,8 @@ func runQuery(opts options) error {
 	if opts.headerDump {
 		return runHeaderDumpLive(conn, os.Stdout)
 	}
-	if opts.fieldName != "" {
-		return runFieldValues(conn, opts, os.Stdout)
-	}
 	if opts.bootSet {
-		// Resolve any relative form (-N, +N) to a concrete boot-id
-		// via the aggregator that --list-boots uses (ring buffer +
-		// on-disk journals). "" / "0" stay as-is; a concrete 32-hex
-		// ID passes through unchanged. Sets opts.bootID + when the
-		// resolved boot is NOT current, sets opts.directory so we
-		// route through the on-disk read path.
-		if err := resolveBootSpec(conn, &opts); err != nil {
+		if err := resolveLiveBoot(conn, &opts); err != nil {
 			return err
 		}
 		// Cross-boot: delegate to runFromDirectory. The buildRequest
@@ -1775,9 +1783,6 @@ func runQuery(opts options) error {
 			}
 			return runFromDirectory(opts)
 		}
-		if err := verifyBootID(conn, opts.bootID); err != nil {
-			return err
-		}
 	}
 	if opts.follow {
 		return runFollow(conn, opts)
@@ -1785,80 +1790,67 @@ func runQuery(opts options) error {
 	return runOneShot(conn, opts)
 }
 
-// runFieldsList prints the set of field names slinit's Event schema
-// exposes, matching systemd's `journalctl --fields`. The list is
-// sorted so scripts that grep -x won't fail on reordering.
-func runFieldsList(out io.Writer) error {
-	fields := []string{
-		"MESSAGE", "PRIORITY", "SYSLOG_IDENTIFIER", "TRANSPORT",
-		"UNIT", "TS_NSEC", "MTS_NSEC",
-		"_PID", "_UID", "_GID", "_COMM", "_EXE", "_CMDLINE",
-		"_HOSTNAME", "_BOOT_ID", "_MACHINE_ID", "_TRANSPORT",
-		// Slinit-native metadata a service can inject via
-		// pkg/service/journal_emit.go.
-		"SLINIT_EVENT", "SLINIT_SERVICE_STATE", "SLINIT_TARGET_PID",
+// knownFields are the field names every entry can have, and the ones
+// slinit itself sets; --fields lists them whatever the journal holds.
+var knownFields = []string{
+	"MESSAGE", "PRIORITY", "SYSLOG_IDENTIFIER", "TRANSPORT",
+	"UNIT", "TS_NSEC", "MTS_NSEC",
+	"_PID", "_UID", "_GID", "_COMM", "_EXE", "_CMDLINE",
+	"_HOSTNAME", "_BOOT_ID", "_MACHINE_ID", "_TRANSPORT", "_SLINIT_UNIT",
+	// Slinit-native metadata a service can inject via
+	// pkg/service/journal_emit.go.
+	"SLINIT_EVENT", "SLINIT_SERVICE_STATE", "SLINIT_TARGET_PID",
+}
+
+// runFieldsList prints knownFields and then, sorted, the other names the
+// selected entries use, as journalctl --fields finds them in the journal.
+// A live journal that cannot be read leaves the known ones, which is all
+// the option printed before 4.22.0, when it read nothing.
+func runFieldsList(opts options, out io.Writer) error {
+	known := map[string]bool{}
+	for _, f := range knownFields {
+		known[f] = true
 	}
-	for _, f := range fields {
+	found := map[string]bool{}
+	err := eachSelected(opts, func(e *journal.Event) {
+		e.EachExportField(func(name, value string) {
+			if value != "" && !known[name] {
+				found[name] = true
+			}
+		})
+	})
+	if err != nil {
+		if opts.sourceFile != "" || opts.directory != "" {
+			return err
+		}
+		if !opts.quiet {
+			fmt.Fprintf(os.Stderr, "slinit-journalctl: --fields: %v; showing only the names every journal can have\n", err)
+		}
+		found = nil
+	}
+	for _, f := range knownFields {
+		fmt.Fprintln(out, f)
+	}
+	for _, f := range slices.Sorted(maps.Keys(found)) {
 		fmt.Fprintln(out, f)
 	}
 	return nil
 }
 
-// runFieldValues queries all events matching the current filter, then
-// prints the distinct values seen for opts.fieldName. Systemd's
-// `-F FIELD` semantics: iterate journal, project to the named field,
-// dedupe, sort, print one per line.
-func runFieldValues(conn net.Conn, opts options, out io.Writer) error {
-	req := buildRequest(opts)
-	payload, err := json.Marshal(req)
-	if err != nil {
-		return err
-	}
-	if err := control.WritePacket(conn, control.CmdJournalQuery, payload); err != nil {
-		return err
-	}
-	events, err := collectStream(conn)
-	if err != nil {
-		return err
-	}
-	return emitDistinctFieldValues(out, clientSideFilter(events, req), opts.fieldName)
-}
-
-// runFieldValuesFromFile is the --file counterpart of runFieldValues.
-// Reads the file straight into memory, applies the filter, projects.
-func runFieldValuesFromFile(opts options, out io.Writer) error {
-	events, err := loadFileEvents(opts)
-	if err != nil {
-		return err
-	}
-	return emitDistinctFieldValues(out, events, opts.fieldName)
-}
-
-// emitDistinctFieldValues extracts opts.fieldName from every event,
-// deduplicates, sorts, and prints one per line. Field name resolution
-// mirrors the verbose renderer so "-F MESSAGE" pulls Msg, "-F _PID"
-// pulls Pid, etc. Freeform keys fall through to Event.Fields lookup
-// so slinit-native fields (SLINIT_*) work without extra plumbing.
-func emitDistinctFieldValues(out io.Writer, events []*journal.Event, field string) error {
-	seen := make(map[string]struct{})
-	for _, e := range events {
-		v := extractField(e, field)
-		if v == "" {
-			continue
+// runFieldValues is -F: the distinct values the selected entries have
+// for opts.fieldName, sorted, one a line. The names are -o verbose's and
+// -o export's, then the entry's own fields.
+func runFieldValues(opts options, out io.Writer) error {
+	seen := map[string]bool{}
+	err := eachSelected(opts, func(e *journal.Event) {
+		if v := extractField(e, opts.fieldName); v != "" {
+			seen[v] = true
 		}
-		seen[v] = struct{}{}
+	})
+	if err != nil {
+		return err
 	}
-	values := make([]string, 0, len(seen))
-	for v := range seen {
-		values = append(values, v)
-	}
-	// Stable sort so consecutive runs show identical output.
-	for i := 1; i < len(values); i++ {
-		for j := i; j > 0 && values[j-1] > values[j]; j-- {
-			values[j-1], values[j] = values[j], values[j-1]
-		}
-	}
-	for _, v := range values {
+	for _, v := range slices.Sorted(maps.Keys(seen)) {
 		fmt.Fprintln(out, v)
 	}
 	return nil
@@ -1879,7 +1871,7 @@ func extractField(e *journal.Event, name string) string {
 		return e.SyslogIdentifier
 	case "TRANSPORT", "_TRANSPORT":
 		return string(e.Transport)
-	case "UNIT":
+	case "UNIT", "_SLINIT_UNIT":
 		return e.Unit
 	case "TS_NSEC":
 		return strconv.FormatInt(e.Ts, 10)
@@ -2030,6 +2022,25 @@ func runHeaderDump(opts options, out io.Writer) error {
 	return nil
 }
 
+// runHeaderDumps is --header with --directory: one block per file.
+func runHeaderDumps(opts options, out io.Writer) error {
+	files, err := directoryFiles(opts)
+	if err != nil {
+		return err
+	}
+	for i, f := range files {
+		if i > 0 {
+			fmt.Fprintln(out)
+		}
+		one := opts
+		one.sourceFile = f
+		if err := runHeaderDump(one, out); err != nil {
+			return fmt.Errorf("%s: %w", f, err)
+		}
+	}
+	return nil
+}
+
 // runHeaderDumpLive prints a summary of the running daemon's in-process
 // ring buffer, since there's no on-disk file to describe. Systemd's
 // --header without --file inspects /var/log/journal; slinit's live
@@ -2101,17 +2112,27 @@ func runDiskUsage(opts options, out io.Writer) error {
 	return nil
 }
 
-// runFromDirectory walks opts.directory (honoring --root prefix if
-// set) collecting every plausible journal file, and queries them as
-// one journal: see runFromFiles.
+// runFromDirectory queries the journal files of opts.directory as one
+// journal: see runFromFiles.
 func runFromDirectory(opts options) error {
+	files, err := directoryFiles(opts)
+	if err != nil || len(files) == 0 {
+		return err
+	}
+	return runFromFiles(files, opts, os.Stdout)
+}
+
+// directoryFiles walks opts.directory (honoring --root prefix if set)
+// collecting every plausible journal file. With none it says so, unless
+// --quiet.
+func directoryFiles(opts options) ([]string, error) {
 	dir := opts.directory
 	if opts.root != "" {
 		dir = filepath.Join(opts.root, dir)
 	}
 	files, err := journalFilesUnder(dir)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if opts.foreignDir {
 		regular := files[:0]
@@ -2122,13 +2143,10 @@ func runFromDirectory(opts options) error {
 		}
 		files = regular
 	}
-	if len(files) == 0 {
-		if !opts.quiet {
-			fmt.Fprintf(os.Stderr, "slinit-journalctl: no journal files under %s\n", dir)
-		}
-		return nil
+	if len(files) == 0 && !opts.quiet {
+		fmt.Fprintf(os.Stderr, "slinit-journalctl: no journal files under %s\n", dir)
 	}
-	return runFromFiles(files, opts, os.Stdout)
+	return files, nil
 }
 
 // runFromFiles queries journal files (--file, --directory, --image) as
@@ -2279,6 +2297,10 @@ func selectFromFiles(files []string, opts options) ([]*journal.Event, error) {
 			}
 		}
 		if !filter.Match(e) {
+			return
+		}
+		if opts.limit <= 0 && opts.visit != nil {
+			opts.visit(e)
 			return
 		}
 		if opts.limit <= 0 {
@@ -3043,49 +3065,53 @@ func runListInvocationsShortCircuit(opts options) error {
 	if len(opts.units) == 0 && len(opts.userUnitFilters) == 0 {
 		return errors.New("--list-invocations requires -u UNIT")
 	}
-	events, err := gatherEvents(invocationScope(opts))
+	invocations, err := unitInvocations(opts)
 	if err != nil {
 		return err
 	}
-	type inv struct {
-		id    string
-		first int64
-		last  int64
-	}
-	seen := map[string]*inv{}
-	var order []string
-	for _, e := range events {
-		id := extractField(e, "SLINIT_INVOCATION_ID")
-		if id == "" {
-			continue
-		}
-		rec, ok := seen[id]
-		if !ok {
-			rec = &inv{id: id, first: e.Ts, last: e.Ts}
-			seen[id] = rec
-			order = append(order, id)
-			continue
-		}
-		if e.Ts < rec.first {
-			rec.first = e.Ts
-		}
-		if e.Ts > rec.last {
-			rec.last = e.Ts
-		}
-	}
-	if len(order) == 0 {
+	if len(invocations) == 0 {
 		fmt.Fprintln(os.Stdout, "(no invocations recorded for this unit — is the daemon emitting SLINIT_INVOCATION_ID?)")
 		return nil
 	}
-	for _, id := range order {
-		rec := seen[id]
+	for _, rec := range invocations {
 		fmt.Fprintf(os.Stdout, "%s  %s..%s\n",
-			id,
+			rec.id,
 			time.Unix(0, rec.first).Format(time.RFC3339),
 			time.Unix(0, rec.last).Format(time.RFC3339),
 		)
 	}
 	return nil
+}
+
+// invocation is one start of a unit: its ID and the times of its first
+// and last entries.
+type invocation struct {
+	id          string
+	first, last int64
+}
+
+// unitInvocations lists the invocations of the unit in opts, in the
+// order they first appear in the journal: of the current boot, of the
+// one -b names, or of the files read.
+func unitInvocations(opts options) ([]*invocation, error) {
+	seen := map[string]*invocation{}
+	var order []*invocation
+	err := eachSelected(invocationScope(opts), func(e *journal.Event) {
+		id := extractField(e, "SLINIT_INVOCATION_ID")
+		if id == "" {
+			return
+		}
+		rec, ok := seen[id]
+		if !ok {
+			rec = &invocation{id: id, first: e.Ts, last: e.Ts}
+			seen[id] = rec
+			order = append(order, rec)
+			return
+		}
+		rec.first = min(rec.first, e.Ts)
+		rec.last = max(rec.last, e.Ts)
+	})
+	return order, err
 }
 
 // invocationScope is opts without the filters that select lines
@@ -3099,6 +3125,8 @@ func invocationScope(opts options) options {
 	opts.prioritySet = false
 	opts.priorityFrom = 0
 	opts.grep = ""
+	opts.limit, opts.oldest, opts.oldestSet = 0, 0, false
+	opts.cursor, opts.afterCursor, opts.cursorFile = "", "", ""
 	return opts
 }
 
@@ -3108,49 +3136,67 @@ func invocationScope(opts options) options {
 // invocations are recorded (caller decides whether that's a soft
 // no-op or an error).
 func resolveLatestInvocation(opts options) (string, error) {
-	events, err := gatherEvents(invocationScope(opts))
+	invocations, err := unitInvocations(opts)
 	if err != nil {
 		return "", err
 	}
-	var bestID string
-	var bestTs int64
-	for _, e := range events {
-		id := extractField(e, "SLINIT_INVOCATION_ID")
-		if id == "" {
-			continue
-		}
-		if bestID == "" || e.Ts > bestTs {
-			bestID = id
-			bestTs = e.Ts
+	var best *invocation
+	for _, inv := range invocations {
+		if best == nil || inv.last > best.last {
+			best = inv
 		}
 	}
-	return bestID, nil
+	if best == nil {
+		return "", nil
+	}
+	return best.id, nil
 }
 
-// gatherEvents pulls events for a normal query — used by
-// --list-invocations and any future Group E extension that wants to
-// aggregate over events without duplicating the socket/file logic.
-func gatherEvents(opts options) ([]*journal.Event, error) {
+// eachSelected calls fn with every entry a query with these options
+// would print, from wherever it would read them: the files of --file or
+// --directory, an older boot's on disk, or the live journal. For the
+// options that print something made of the entries (-F, --fields, -I,
+// --list-invocations). Without -n the entries of files are not held, and
+// come in the files' order.
+func eachSelected(opts options, fn func(*journal.Event)) error {
+	opts.visit = fn
+	events, err := selectEvents(opts)
+	if err != nil {
+		return err
+	}
+	for _, e := range events {
+		fn(e)
+	}
+	return nil
+}
+
+// selectEvents is eachSelected's source of entries: the ones opts.visit
+// was not given.
+func selectEvents(opts options) ([]*journal.Event, error) {
 	if opts.sourceFile != "" {
-		return loadFileEvents(opts)
+		return selectFromFiles([]string{opts.sourceFile}, opts)
 	}
-	sockPath := resolveSocketPath(opts)
-	conn, err := net.Dial("unix", sockPath)
-	if err != nil {
-		return nil, fmt.Errorf("dial %s: %w", sockPath, err)
+	if opts.directory == "" {
+		sockPath := resolveSocketPath(opts)
+		conn, err := net.Dial("unix", sockPath)
+		if err != nil {
+			return nil, fmt.Errorf("dial %s: %w", sockPath, err)
+		}
+		defer conn.Close()
+		if opts.bootSet {
+			if err := resolveLiveBoot(conn, &opts); err != nil {
+				return nil, err
+			}
+		}
+		if opts.directory == "" {
+			return selectLive(conn, opts)
+		}
 	}
-	defer conn.Close()
-	req := buildRequest(opts)
-	req.Limit = 0 // pull everything; caller aggregates
-	payload, _ := json.Marshal(req)
-	if err := control.WritePacket(conn, control.CmdJournalQuery, payload); err != nil {
+	files, err := directoryFiles(opts)
+	if err != nil || len(files) == 0 {
 		return nil, err
 	}
-	events, err := collectStream(conn)
-	if err != nil {
-		return nil, err
-	}
-	return clientSideFilter(events, req), nil
+	return selectFromFiles(files, opts)
 }
 
 // formatBytes turns byte counts into human-readable K/M/G with one
@@ -3436,6 +3482,20 @@ func isTruncationErr(err error) bool {
 		strings.Contains(msg, "unexpected EOF") ||
 		strings.Contains(msg, "expected ENTRY_ARRAY") ||
 		strings.Contains(msg, "< header size")
+}
+
+// resolveLiveBoot is -b for a query of the live journal: it turns the
+// spec into a boot ID (resolveBootSpec), and checks that what is left to
+// the socket is the current boot. opts.directory is set when the boot is
+// to be read from disk.
+func resolveLiveBoot(conn net.Conn, opts *options) error {
+	if err := resolveBootSpec(conn, opts); err != nil {
+		return err
+	}
+	if opts.directory != "" {
+		return nil
+	}
+	return verifyBootID(conn, opts.bootID)
 }
 
 // resolveBootSpec rewrites opts.bootID from any of the systemd-parity
@@ -3784,10 +3844,19 @@ func iterJSONL(r io.Reader, fn func(*journal.Event) bool) error {
 	return nil
 }
 
-// runOneShot sends CmdJournalQuery, reads the full reply, optionally
-// reverses, renders every event, and (when --show-cursor is set)
-// prints a resumable cursor on a trailing "-- cursor:" line.
+// runOneShot prints what a query of the live journal selects.
 func runOneShot(conn net.Conn, opts options) error {
+	events, err := selectLive(conn, opts)
+	if err != nil {
+		return err
+	}
+	return renderResult(os.Stdout, opts, events)
+}
+
+// selectLive sends CmdJournalQuery, reads the full reply and adds what
+// the disk holds of the boot's older entries: what the options select,
+// in journal order, before -r.
+func selectLive(conn net.Conn, opts options) ([]*journal.Event, error) {
 	req := buildRequest(opts)
 
 	// Cursor resolution order (only one of these should be set at a
@@ -3798,7 +3867,7 @@ func runOneShot(conn net.Conn, opts options) error {
 	//   3. --cursor-file   → after the entry it names, read from FILE
 	pos, err := applyCursor(&req, opts)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	wantBoot := pos.boot
 	if pos.skip {
@@ -3816,14 +3885,14 @@ func runOneShot(conn net.Conn, opts options) error {
 
 	payload, err := json.Marshal(req)
 	if err != nil {
-		return fmt.Errorf("marshal request: %w", err)
+		return nil, fmt.Errorf("marshal request: %w", err)
 	}
 	if err := control.WritePacket(conn, control.CmdJournalQuery, payload); err != nil {
-		return fmt.Errorf("send query: %w", err)
+		return nil, fmt.Errorf("send query: %w", err)
 	}
 	events, err := collectStream(conn)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	// Client-side re-filter: older daemons ignore Identifiers/Grep
 	// and return everything. Running the filter locally guarantees
@@ -3853,10 +3922,10 @@ func runOneShot(conn net.Conn, opts options) error {
 		}
 	}
 	if wantBoot != "" && len(events) > 0 && events[0].BootID != wantBoot {
-		return fmt.Errorf("cursor: boot changed (was %s, now %s); position is meaningless in the new boot",
+		return nil, fmt.Errorf("cursor: boot changed (was %s, now %s); position is meaningless in the new boot",
 			wantBoot, events[0].BootID)
 	}
-	return renderResult(os.Stdout, opts, events)
+	return events, nil
 }
 
 // currentBootDiskDirs names the journal directories whose entries of
@@ -5222,16 +5291,15 @@ Flags:
 
   Introspection (short-circuit — no event stream):
   -F, --field=NAME            Print distinct values seen for NAME across events
-  -N, --fields                Print the list of known field names
+  -N, --fields                Print the field names: the known ones, then the others in use
       --header                Print journal file / buffer header metadata
       --disk-usage            Print total bytes across on-disk journals
   -I                          Query only the latest invocation of -u UNIT
                               (mutually exclusive with --invocation=ID)
 
   Machine target (systemd-nspawn integration):
-  -M, --machine=CONTAINER     Accepted for parity; slinit has no nspawn
-                              integration — WARN emitted, query hits host
-                              journal.
+  -M, --machine=CONTAINER     Query a registered container's journal (see
+                              slinit-machinectl)
 
   Maintenance (short-circuit — talks to slinit-journald via signals):
       --sync                  Force fsync via SIGUSR1 to daemon

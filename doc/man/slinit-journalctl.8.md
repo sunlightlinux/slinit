@@ -358,20 +358,33 @@ the same word, as in **-ocat**, **-tsshd**, **-p3** or **-b-1**
 ## Introspection (short-circuit — do not stream events)
 
 **-F**, **--field=**\ *NAME*
-:   Print distinct values seen for *NAME* across events.
+:   Print the distinct values *NAME* has in the entries the other options
+    select, sorted. Since 4.22.0 those are the entries the same query
+    without **-F** would print: the current boot's on disk as well as the
+    ring's, another boot's with **-b**, and the files of **--file** and
+    **--directory** (before, **-F** with **-b -1** showed the current
+    boot's values, and with **--directory** it was ignored and the entries
+    printed). **_SLINIT_UNIT** names the unit, as in **-o export**.
 
 **-N**, **--fields**
-:   Print the list of known field names.
+:   Print field names: first the ones every entry can have and slinit's
+    own, then, sorted, the others that the selected entries use (since
+    4.22.0; before, the first list alone). When the live journal cannot be
+    read, the first list is printed, with a note.
 
 **--header**
-:   Print the journal file / buffer header metadata.
+:   Print the journal file / buffer header metadata; with
+    **--directory**, of each file (since 4.22.0; before, it was ignored
+    and the entries printed).
 
 **--disk-usage**
 :   Print total bytes across on-disk journals.
 
 **-I**
 :   Query only the latest invocation of **-u** *UNIT*. Mutually
-    exclusive with **--invocation**.
+    exclusive with **--invocation**. It is looked up where the query
+    reads: in the boot of **-b** and in the files of **--directory**
+    (since 4.22.0; before, always in the live ring).
 
 ## Machine target (nspawn integration)
 
@@ -517,7 +530,10 @@ the same word, as in **-ocat**, **-tsshd**, **-p3** or **-b-1**
 
 **--list-invocations**
 :   With **-u** *UNIT*: list every invocation seen for that unit,
-    one row per (invocation-id, first-timestamp, last-timestamp).
+    one row per (invocation-id, first-timestamp, last-timestamp). Those
+    are the current boot's, or with **-b**, **--file** or **--directory**
+    the ones found there (since 4.22.0; before, with any of these but
+    **--file**, the ones in the ring).
 
 ## Connection
 
