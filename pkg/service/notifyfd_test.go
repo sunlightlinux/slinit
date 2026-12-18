@@ -4,6 +4,9 @@ import (
 	"errors"
 	"os"
 	"testing"
+	"time"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/sunlightlinux/slinit/pkg/process"
 )
@@ -222,4 +225,68 @@ func TestFDStoreReloadAndUnload(t *testing.T) {
 			t.Errorf("descriptor %d is still open after the unload", i)
 		}
 	}
+}
+
+// Closing its own copies, slinit leaves the socket's options alone: they
+// are shared with the service, which goes on using the socket after a
+// restart handed it back, and after it stored the same one again.
+func TestFDStoreLeavesSocketOptionsAlone(t *testing.T) {
+	root, err := os.MkdirTemp("", "n") // short, for the socket's path
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(root)
+	process.SetNotifySocketRoot(root)
+	defer process.SetNotifySocketRoot("/run/slinit/notify")
+
+	fd, err := unix.Socket(unix.AF_INET, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Close(fd) // the service's copy
+	if err := unix.SetsockoptLinger(fd, unix.SOL_SOCKET, unix.SO_LINGER, &unix.Linger{Onoff: 1, Linger: 7}); err != nil {
+		t.Fatal(err)
+	}
+	set, _ := newTestSet()
+	svc := NewProcessService(set, "fds-opts")
+	svc.SetCommand([]string{"/bin/sleep", "60"})
+	set.AddService(svc)
+	rec := svc.Record()
+	rec.SetFDStoreMax(2)
+	send := func(msg process.NotifyMessage) {
+		t.Helper()
+		c, err := unix.FcntlInt(uintptr(fd), unix.F_DUPFD_CLOEXEC, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec.handleNotify(msg, []*os.File{os.NewFile(uintptr(c), "c")})
+	}
+	check := func(after string) {
+		t.Helper()
+		l, err := unix.GetsockoptLinger(fd, unix.SOL_SOCKET, unix.SO_LINGER)
+		if err != nil || l.Onoff == 0 || l.Linger != 7 {
+			t.Errorf("SO_LINGER is %+v (%v) after %s, want on, 7 s", l, err, after)
+		}
+	}
+	store := process.NotifyMessage{FDStore: true, FDName: "l"}
+	send(store)
+	send(store)
+	if n := rec.FDStore().Len(); n != 1 {
+		t.Fatalf("the store holds %d, want 1", n)
+	}
+	check("storing it twice")
+	set.StartService(svc)
+	defer stopAndWait(t, set, svc)
+	if st := waitState(t, svc, StateStarted, 10*time.Second); st != StateStarted {
+		t.Fatalf("state %v, want STARTED", st)
+	}
+	if n := rec.FDStore().Len(); n != 0 {
+		t.Fatalf("the store holds %d after the start, want 0: not handed over", n)
+	}
+	check("a start that handed it over")
+	send(store)
+	send(process.NotifyMessage{FDStoreRemove: true, FDName: "l"})
+	check("FDSTOREREMOVE=1")
+	send(process.NotifyMessage{Status: "x", HasStatus: true})
+	check("a message that stores nothing")
 }

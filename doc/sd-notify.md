@@ -41,7 +41,7 @@ A message may carry up to 253 descriptors, the kernel's limit (32 before
 4.22.0). slinit closes the ones it does not keep in the background, as
 that can take as long as whoever made the file likes; with 64 such closes
 of one service waiting, it takes no more descriptors from its socket until
-some end. `SO_LINGER` is turned off on a socket slinit closes this way.
+some end.
 
 Of a message longer than 4096 bytes, the lines that are whole in the first
 4096 count.

@@ -47,13 +47,8 @@ func (c *FDCloser) run(fd int, closeFD func()) {
 		closeFD()
 		return
 	}
-	// Without SO_LINGER a socket's close does not wait for its data, which
-	// the kernel goes on sending. A service that still holds the socket
-	// loses the wait in its own close; a thread of PID 1 held for hours
-	// is worse. ENOTSOCK for anything else.
-	if l, err := unix.GetsockoptLinger(fd, unix.SOL_SOCKET, unix.SO_LINGER); err == nil && l.Onoff != 0 && l.Linger != 0 {
-		_ = unix.SetsockoptLinger(fd, unix.SOL_SOCKET, unix.SO_LINGER, &unix.Linger{})
-	}
+	// SO_LINGER is left as it is: it belongs to the socket, which the
+	// sender, or the process a stored one was handed to, may be using.
 	c.pending.Add(1)
 	crashguard.Go("process.FDCloser", func() {
 		defer c.pending.Add(-1)
