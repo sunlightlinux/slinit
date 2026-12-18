@@ -198,6 +198,14 @@ verified with `git tag -v`.
   Nothing there uses one, and closing it could block the reader that serves
   everybody. Log and control messages are unaffected.
 
+- `slinit-coredump` goes on storing cores when old ones have filled the disk
+  up to `KeepFree=`. A new core was given only what was free above that
+  limit, and old ones were removed only once it was crossed, so from then on
+  every core was discarded with "not enough space". Old cores now count as
+  room for the new one and are removed, the oldest of the heaviest user
+  first, once it is stored; what is free can meanwhile fall to half of
+  `KeepFree=`.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

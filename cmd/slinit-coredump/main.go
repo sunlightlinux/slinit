@@ -132,6 +132,11 @@ func run(args []string, stdin *os.File) error {
 	case max(cfg.ProcessSizeMax, cfg.ExternalSizeMax) == 0:
 		rec.NotStored = "ProcessSizeMax= and ExternalSizeMax= are 0"
 	default:
+		// Old cores go first, as in systemd: a disk already below
+		// KeepFree= must not cost this crash its core.
+		if _, err := vacuum(dirfd, "", cfg); err != nil {
+			logLine(prioWarning, "vacuum: "+err.Error())
+		}
 		_ = stdin.SetReadDeadline(deadline)
 		stored, err = storeCore(dirfd, stdin, stem, a, cfg, grant, &rec)
 		if err != nil {
@@ -174,10 +179,14 @@ func storeCore(dirfd int, in *os.File, stem string, a crashArgs, cfg coreConfig,
 	maxUse, keepFree := limits(cfg, fsSize)
 	w, err := newSpaceWriter(f, func() (uint64, error) {
 		_, free, err := fsStat(dirfd)
-		if err != nil || free < keepFree {
+		if err != nil {
 			return 0, err
 		}
-		return free - keepFree, nil
+		stored, err := storedCores(dirfd)
+		if err != nil {
+			return 0, err
+		}
+		return writeBudget(free, stored, keepFree), nil
 	}, maxUse)
 	if err != nil {
 		_ = unix.Unlinkat(dirfd, tmp, 0)

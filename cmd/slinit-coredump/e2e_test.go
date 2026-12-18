@@ -7,9 +7,12 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/sunlightlinux/slinit/pkg/coredump"
 )
@@ -384,5 +387,83 @@ func TestEndToEndNoSpace(t *testing.T) {
 	}
 	if n := dirNames(h.storage); len(n) != 1 {
 		t.Fatalf("storage holds %v", n)
+	}
+}
+
+// smallFS makes the storage directory a file system of its own with room
+// for capacity bytes of files, as the tests see it.
+func smallFS(t *testing.T, dir string, capacity uint64) {
+	t.Helper()
+	old := fsStat
+	fsStat = func(int) (uint64, uint64, error) {
+		var used uint64
+		ents, err := os.ReadDir(dir)
+		if err != nil {
+			return 0, 0, err
+		}
+		for _, e := range ents {
+			var st unix.Stat_t
+			if unix.Lstat(filepath.Join(dir, e.Name()), &st) == nil {
+				used += uint64(st.Blocks) * 512
+			}
+		}
+		return capacity, capacity - min(used, capacity), nil
+	}
+	t.Cleanup(func() { fsStat = old })
+}
+
+// Old cores that fill the disk up to KeepFree=, or past it, make room for
+// a new one: it is stored and the oldest go.
+func TestEndToEndOldCoresMakeRoom(t *testing.T) {
+	const mb = 1 << 20
+	old := []string{"core.a.1000.b.1.1.gz", "core.a.1000.b.2.2.gz", "core.a.1000.b.3.3.gz", "core.a.1000.b.4.4.gz"}
+	for _, tc := range []struct {
+		name string
+		free uint64 // with the old cores, 2M each, there
+		left []string
+	}{
+		{"at KeepFree", 8 * mb, old[1:]},
+		{"a little above", 8*mb + mb/4, old[1:]},
+		{"far below", 3*mb + mb/4, old[3:]},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			h.process(t, "6", "cat", false)
+			os.WriteFile(h.conf, []byte("[Coredump]\nKeepFree=8M\nMaxUse=0\n"), 0o644)
+			os.MkdirAll(h.storage, 0o755)
+			for i, name := range old {
+				put(t, h.storage, name, 2*mb, time.Duration(5-i)*time.Hour)
+			}
+			smallFS(t, h.storage, uint64(len(old))*2*mb+tc.free)
+
+			core := make([]byte, mb)
+			rand.Read(core) // incompressible
+			h.crash(t, core, "6", "1000", "100", "11", "1700000012", "-1", "box", "1")
+			stem := "core.cat.1000." + testBoot + ".6.1700000012000000"
+			if rec := h.record(t, stem); rec.Filename == "" {
+				t.Fatalf("the core was not stored: %s", rec.NotStored)
+			}
+			want := append(slices.Clone(tc.left), stem+".gz", stem+".json")
+			if got := dirNames(h.storage); !slices.Equal(got, want) {
+				t.Errorf("storage holds %v, want %v", got, want)
+			}
+		})
+	}
+}
+
+// Half of KeepFree= stays free while a core is written, and one that old
+// cores cannot make room for costs none of them.
+func TestWriteBudget(t *testing.T) {
+	for _, tc := range []struct{ free, stored, keep, want uint64 }{
+		{100, 0, 40, 60},  // no old cores: down to KeepFree=
+		{100, 30, 40, 80}, // half of KeepFree= is the floor
+		{40, 10, 40, 10},  // at KeepFree=: what the old cores take
+		{30, 5, 40, 0},    // removing them all would not do
+		{10, 100, 40, 0},  // below the floor already
+		{100, 30, 0, 100}, // KeepFree=0: all there is
+	} {
+		if got := writeBudget(tc.free, tc.stored, tc.keep); got != tc.want {
+			t.Errorf("writeBudget(%d, %d, %d) = %d, want %d", tc.free, tc.stored, tc.keep, got, tc.want)
+		}
 	}
 }

@@ -235,7 +235,8 @@ const spaceRecheck = 8 << 20
 // spaceWriter refuses to write past a budget it re-reads every
 // spaceRecheck bytes, and past maxTotal bytes in all (0: no cap).
 // systemd caps the core at the free space once, before copying; this
-// also keeps KeepFree= free and follows other writers on the disk.
+// also minds KeepFree= (see writeBudget) and follows other writers on
+// the disk.
 type spaceWriter struct {
 	w        io.Writer
 	budget   func() (uint64, error)
@@ -269,6 +270,52 @@ func (s *spaceWriter) Write(p []byte) (int, error) {
 	s.since += n
 	s.total += n
 	return s.w.Write(p)
+}
+
+// writeBudget is how much more of a core may be written with free bytes
+// free and stored bytes of finished cores in the directory.
+//
+// Old cores make room for a new one, but only vacuum removes them, once
+// the new core is whole. So the core may grow as long as removing them
+// would bring KeepFree= back, vacuum's own test for a core it keeps.
+// Without counting them, a directory that had once grown to KeepFree=
+// took no further core: nothing was free to write to, and nothing was
+// over the limit for vacuum to remove. Half of KeepFree= stays free even
+// while the core is being written.
+func writeBudget(free, stored, keepFree uint64) uint64 {
+	sub := func(a, b uint64) uint64 {
+		if a < b {
+			return 0
+		}
+		return a - b
+	}
+	return min(sub(free, keepFree/2), sub(free+stored, keepFree))
+}
+
+// storedCores is the disk space the finished cores take.
+func storedCores(dirfd int) (uint64, error) {
+	// A fresh open, not a dup; see vacuum.
+	fd, err := unix.Openat(dirfd, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return 0, err
+	}
+	f := os.NewFile(uintptr(fd), storageDir)
+	defer f.Close()
+	names, err := f.Readdirnames(-1)
+	if err != nil {
+		return 0, err
+	}
+	var sum uint64
+	for _, name := range names {
+		var st unix.Stat_t
+		if !strings.HasPrefix(name, "core.") || strings.HasSuffix(name, coredump.RecordSuffix) ||
+			unix.Fstatat(dirfd, name, &st, unix.AT_SYMLINK_NOFOLLOW) != nil ||
+			st.Mode&unix.S_IFMT != unix.S_IFREG {
+			continue
+		}
+		sum += uint64(st.Blocks) * 512
+	}
+	return sum, nil
 }
 
 // limits resolves MaxUse= and KeepFree= for a file system of fsSize

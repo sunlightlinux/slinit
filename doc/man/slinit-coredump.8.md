@@ -143,17 +143,21 @@ value that cannot be parsed is logged and ignored.
     at least 1M and at most 4G. 0 turns the limit off.
 
 **KeepFree=**
-:   The free space to leave on the file system. The core is written only
-    while that much stays free, checked again every 8M of compressed
-    output; one that does not fit is discarded and the record says why. Default 15% of the file
-    system, at most 4G. 0 turns the limit off.
+:   The free space to leave on the file system. A core is written only
+    while removing old cores could bring that much back, checked again
+    every 8M of compressed output; one that does not fit is discarded and
+    the record says why. Until the old cores are removed, once the new one
+    is whole, free space can fall to half of *KeepFree=*. Default 15% of
+    the file system, at most 4G. 0 turns the limit off. Before 4.22.0 old
+    cores did not count, and once they had filled the disk up to this
+    limit no new core was stored.
 
 Other keys (*Compress=*, *JournalSizeMax=*, *EnterNamespace=*) are
 ignored. Cores are always compressed.
 
 ## Removing old cores
 
-After each crash, while the cores (and the temporary files of helpers
+Before a core is stored and after each crash, while the cores (and the temporary files of helpers
 still writing) take more than *MaxUse=*, or the file system has less
 than *KeepFree=* free, the oldest core of the user whose cores take the
 most space is removed, as systemd does, so one user's crash loop does
@@ -259,7 +263,7 @@ record, which gets the same access.
   sum), and a new core is removed rather than other users' cores when it
   alone breaks a limit; systemd can remove every other core for it.
 * Free space is checked while writing on every file system, keeping
-  *KeepFree=*; systemd caps the core at the free space up front, and
+  half of *KeepFree=* at any moment; systemd caps the core at the free space up front, and
   only on tmpfs.
 * Records, which systemd keeps in the journal, are capped at 1000, the
   heaviest user's first.
