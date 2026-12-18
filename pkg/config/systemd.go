@@ -1101,6 +1101,9 @@ func applyUnitKey(cfg *SystemdConfig, key, val string) []SystemdWarning {
 // [Service] section directives.
 func applyServiceKey(cfg *SystemdConfig, key, val string, preN, postN *int) []SystemdWarning {
 	ensureSdRegistry()
+	if all, ok := sdConfineResets[key]; ok && secValue(val) == "" {
+		cfg.takeBackRefusals(all...)
+	}
 	if r, ok := sdServiceRules[key]; ok {
 		return cfg.applyRule("Service", key, val, r)
 	}
@@ -1453,8 +1456,10 @@ func applyServiceKey(cfg *SystemdConfig, key, val string, preN, postN *int) []Sy
 	case "SystemCallArchitectures":
 		cfg.addOrReset("system-call-architectures", trimQuotes(val))
 	case "SystemCallErrorNumber":
-		// kill, or any errno name — slinit knows every one.
-		cfg.mapped = append(cfg.mapped, kvPair{"system-call-error-number", trimQuotes(val)})
+		// kill, or any errno name — slinit knows every one. The last one
+		// counts, and an empty one is the default, kill.
+		cfg.dropMapped("system-call-error-number")
+		cfg.addOrReset("system-call-error-number", trimQuotes(val))
 	case "SystemCallLog":
 		// It only logs, so a name slinit does not know is left out, as
 		// systemd does; it must not cost the unit.
@@ -1475,8 +1480,9 @@ func applyServiceKey(cfg *SystemdConfig, key, val string, preN, postN *int) []Sy
 			cfg.addOrReset("system-call-log", list)
 		}
 	case "IOUringFilter":
-		// Operation names, comma- or space-separated, ~ to deny.
-		cfg.mapped = append(cfg.mapped, kvPair{"io-uring-filter", trimQuotes(val)})
+		// Operation names, comma- or space-separated, ~ to deny. An empty
+		// line drops the ones before it, names slinit does not know too.
+		cfg.addOrReset("io-uring-filter", trimQuotes(val))
 	case "ProtectHostname":
 		// systemd also has private[:name], a UTS namespace with its own
 		// hostname; slinit's protect-hostname refuses the calls and

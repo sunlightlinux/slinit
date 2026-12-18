@@ -51,7 +51,7 @@ func mapDeviceAllow(cfg *SystemdConfig, key, val string) []SystemdWarning {
 		return nil
 	}
 	if _, err := bpfdev.ParseAllow(v); err != nil {
-		cfg.errs = append(cfg.errs, fmt.Sprintf("%s=%s confines the service, and slinit cannot apply it (%v)", key, val, err))
+		secRefuse(cfg, key, val, err)
 		return nil
 	}
 	cfg.mapped = append(cfg.mapped, kvPair{"device-allow", v})
@@ -80,7 +80,7 @@ func mapIPAddressList(cfg *SystemdConfig, key, val string) []SystemdWarning {
 	for _, w := range strings.Fields(v) {
 		if _, err := bpfip.ParseList(w); err != nil {
 			if key == "IPAddressDeny" {
-				cfg.errs = append(cfg.errs, fmt.Sprintf("%s=%s confines the service, and slinit cannot apply it (%v)", key, val, err))
+				secRefuse(cfg, key, val, err)
 				return nil
 			}
 			warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("%s: %v; skipped, as systemd skips it", key, err)})
@@ -111,7 +111,7 @@ func mapSocketBind(cfg *SystemdConfig, key, val string) []SystemdWarning {
 	}
 	if _, err := bpfbind.Parse(v); err != nil {
 		if key == "SocketBindDeny" {
-			cfg.errs = append(cfg.errs, fmt.Sprintf("%s=%s confines the service, and slinit cannot apply it (%v)", key, val, err))
+			secRefuse(cfg, key, val, err)
 			return nil
 		}
 		return []SystemdWarning{{"WARN", fmt.Sprintf("%s: %v; skipped, as systemd skips it", key, err)}}

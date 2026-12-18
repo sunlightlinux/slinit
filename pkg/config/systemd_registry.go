@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -190,6 +191,9 @@ func (cfg *SystemdConfig) applyRule(section, key, val string, r sdRule) []System
 	if err := validateSlinitSetting(r.key, out); err != nil {
 		return append(warns, cfg.ruleFailed(section, key, val, r, fmt.Errorf("%s = %s: %w", r.key, out, err))...)
 	}
+	if r.class == sdConfine && r.shape == sdScalar {
+		cfg.takeBackRefusals(key) // this value replaces the one before
+	}
 	if r.shape == sdList {
 		cfg.appendMapped(r.key, out)
 	} else {
@@ -202,10 +206,39 @@ func (cfg *SystemdConfig) applyRule(section, key, val string, r sdRule) []System
 // refuses the unit, any other is dropped, as systemd drops it.
 func (cfg *SystemdConfig) ruleFailed(section, key, val string, r sdRule, err error) []SystemdWarning {
 	if r.class == sdConfine {
-		cfg.errs = append(cfg.errs, fmt.Sprintf("%s=%s confines the service, and slinit cannot apply it (%v)", key, val, err))
+		secRefuse(cfg, key, val, err)
 		return nil
 	}
 	return []SystemdWarning{{"WARN", fmt.Sprintf("[%s] %s=%s ignored: %v", section, key, val, err)}}
+}
+
+// sdRefused marks the errors secRefuse adds to cfg.errs.
+const sdRefused = "confines the service, and slinit cannot apply it"
+
+// takeBackRefusals drops the refusals of the directives' earlier lines,
+// which a later line has reset or replaced: the unit no longer asks for
+// what they said.
+func (cfg *SystemdConfig) takeBackRefusals(directives ...string) {
+	cfg.errs = slices.DeleteFunc(cfg.errs, func(e string) bool {
+		key, _, _ := strings.Cut(e, "=")
+		return strings.Contains(e, sdRefused) && slices.Contains(directives, key)
+	})
+}
+
+// sdConfineResets are the confining directives whose empty assignment
+// starts them over, with every spelling of the same setting.
+var sdConfineResets = map[string][]string{
+	"DeviceAllow": {"DeviceAllow"}, "IPAddressDeny": {"IPAddressDeny"}, "SocketBindDeny": {"SocketBindDeny"},
+	"ReadOnlyPaths":           {"ReadOnlyPaths", "ReadOnlyDirectories"},
+	"ReadOnlyDirectories":     {"ReadOnlyPaths", "ReadOnlyDirectories"},
+	"InaccessiblePaths":       {"InaccessiblePaths", "InaccessibleDirectories"},
+	"InaccessibleDirectories": {"InaccessiblePaths", "InaccessibleDirectories"},
+	"NoExecPaths":             {"NoExecPaths"},
+	"BindPaths":               {"BindPaths", "BindReadOnlyPaths"},
+	"BindReadOnlyPaths":       {"BindPaths", "BindReadOnlyPaths"},
+	"TemporaryFileSystem":     {"TemporaryFileSystem"},
+	"NetworkNamespacePath":    {"NetworkNamespacePath"}, "IPCNamespacePath": {"IPCNamespacePath"},
+	"User": {"User"}, "Group": {"Group"}, "RootDirectory": {"RootDirectory"},
 }
 
 // gapWarning reports a directive slinit does without. A value that only

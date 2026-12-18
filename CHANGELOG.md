@@ -337,6 +337,13 @@ verified with `git tag -v`.
   it, which slinit cannot express, is left out with a warning. Compat: two
   paths in one pair of quotes, `"/a /b"`, are one path, as in systemd.
 
+- systemd units: a confining line that slinit cannot apply (an unknown
+  operation in `IOUringFilter=`, a bad `DeviceAllow=` or `IPAddressDeny=`,
+  `TemporaryFileSystem=/`) no longer refuses the unit once a later line, a
+  drop-in's for one, has reset it, or replaced it for `DevicePolicy=` and
+  `SystemCallErrorNumber=`. There was no way to repair such a unit with a
+  drop-in.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

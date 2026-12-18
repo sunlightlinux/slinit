@@ -134,7 +134,7 @@ func secValue(val string) string { return strings.TrimSpace(trimQuotes(val)) }
 
 // secRefuse records a confining directive slinit cannot apply.
 func secRefuse(cfg *SystemdConfig, key, val string, err error) {
-	cfg.errs = append(cfg.errs, fmt.Sprintf("%s=%s confines the service, and slinit cannot apply it (%v)", key, val, err))
+	cfg.errs = append(cfg.errs, fmt.Sprintf("%s=%s "+sdRefused+" (%v)", key, val, err))
 }
 
 // secForce sets key to value whatever earlier assignments said, also
