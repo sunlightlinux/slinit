@@ -191,8 +191,8 @@ func mapWantsMountsFor(cfg *SystemdConfig, key, val string) []SystemdWarning {
 		return nil
 	}
 	var kept []string
-	var out []SystemdWarning
-	for _, w := range strings.Fields(v) {
+	words, out := systemdPathWords(key, val)
+	for _, w := range words {
 		p, ok, w2 := systemdPath(key, w, false)
 		out = append(out, w2...)
 		if !ok {
@@ -227,9 +227,9 @@ func mapRequiresMountsFor(cfg *SystemdConfig, key, val string) []SystemdWarning 
 		cfg.conditions = kept
 		return nil
 	}
-	var warns []SystemdWarning
+	words, warns := systemdPathWords(key, val)
 	kept := false
-	for _, w := range strings.Fields(v) {
+	for _, w := range words {
 		p, ok, w2 := systemdPath(key, w, false)
 		warns = append(warns, w2...)
 		if !ok {

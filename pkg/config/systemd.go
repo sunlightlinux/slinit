@@ -574,6 +574,13 @@ var sdKeepQuotes = map[string]bool{
 
 	"RuntimeDirectory": true, "StateDirectory": true, "CacheDirectory": true,
 	"LogsDirectory": true, "ConfigurationDirectory": true,
+
+	// Lists of paths, split by systemdPathWords.
+	"ReadOnlyPaths": true, "ReadWritePaths": true, "InaccessiblePaths": true,
+	"ExecPaths": true, "NoExecPaths": true,
+	"ReadOnlyDirectories": true, "ReadWriteDirectories": true, "InaccessibleDirectories": true,
+	"BindPaths": true, "BindReadOnlyPaths": true, "TemporaryFileSystem": true,
+	"RequiresMountsFor": true, "WantsMountsFor": true,
 }
 
 var (
@@ -2767,7 +2774,7 @@ func systemdPath(key, p string, missingOK bool) (path string, ok bool, warns []S
 		ignore = true
 		path = path[1:]
 	}
-	if !filepath.IsAbs(path) || strings.ContainsAny(path, "%\\$") ||
+	if !filepath.IsAbs(path) || strings.ContainsAny(path, "%\\$ \t") ||
 		strings.Contains("/"+path+"/", "/../") {
 		return "", false, []SystemdWarning{{"WARN", fmt.Sprintf("%s: %q cannot be expressed in slinit — not applied", key, p)}}
 	}
@@ -2779,12 +2786,52 @@ func systemdPath(key, p string, missingOK bool) (path string, ok bool, warns []S
 	return path, true, nil
 }
 
+// systemdPathWords splits a list of paths as systemd does
+// (extract_first_word with EXTRACT_UNQUOTE): quotes group, so a word can
+// hold a blank. A backslash stays in the word, for systemdPath to refuse.
+// What follows a quote that is not closed is left out, as in systemd.
+func systemdPathWords(key, val string) (words []string, warns []SystemdWarning) {
+	var b strings.Builder
+	var quote rune
+	in, escaped := false, false
+	for _, r := range val {
+		switch {
+		case escaped:
+			escaped = false
+			b.WriteRune(r)
+		case r == '\\':
+			in, escaped = true, true
+			b.WriteRune(r)
+		case quote != 0 && r == quote:
+			quote = 0
+		case quote == 0 && (r == '"' || r == '\''):
+			in, quote = true, r
+		case quote == 0 && strings.ContainsRune(" \t\n\r", r):
+			if in {
+				words = append(words, b.String())
+			}
+			b.Reset()
+			in = false
+		default:
+			in = true
+			b.WriteRune(r)
+		}
+	}
+	if quote != 0 {
+		return words, []SystemdWarning{{"WARN", fmt.Sprintf("%s=%s: a quote is not closed — the rest of the line is ignored, as systemd ignores it", key, val)}}
+	}
+	if in {
+		words = append(words, b.String())
+	}
+	return words, nil
+}
+
 // systemdPaths maps a ReadOnlyPaths=-style list.
 func systemdPaths(key, val string, missingOK bool) ([]string, []SystemdWarning) {
 	var out []string
-	var warns []SystemdWarning
-	for _, word := range strings.Fields(val) {
-		p, ok, w := systemdPath(key, trimQuotes(word), missingOK)
+	words, warns := systemdPathWords(key, val)
+	for _, word := range words {
+		p, ok, w := systemdPath(key, word, missingOK)
 		warns = append(warns, w...)
 		if ok {
 			out = append(out, p)
@@ -2798,9 +2845,9 @@ func systemdPaths(key, val string, missingOK bool) ([]string, []SystemdWarning) 
 // rbind (the default); norbind has no slinit form.
 func systemdBindPaths(key, val string) ([]string, []SystemdWarning) {
 	var out []string
-	var warns []SystemdWarning
-	for _, word := range strings.Fields(val) {
-		parts := strings.Split(trimQuotes(word), ":")
+	words, warns := systemdPathWords(key, val)
+	for _, word := range words {
+		parts := strings.Split(word, ":")
 		if len(parts) > 3 || (len(parts) == 3 && parts[2] != "rbind") {
 			warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("%s: %q — slinit binds recursively only — not applied", key, word)})
 			continue
@@ -2838,9 +2885,9 @@ var tmpfsMountFlags = map[string]bool{
 // mode=0755 is made explicit: a tmpfs's own default is 1777.
 func systemdTmpfs(key, val string) ([]string, []SystemdWarning) {
 	var out []string
-	var warns []SystemdWarning
-	for _, word := range strings.Fields(val) {
-		p, opts, _ := strings.Cut(trimQuotes(word), ":")
+	words, warns := systemdPathWords(key, val)
+	for _, word := range words {
+		p, opts, _ := strings.Cut(word, ":")
 		path, ok, w := systemdPath(key, p, false)
 		warns = append(warns, w...)
 		if !ok {

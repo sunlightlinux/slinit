@@ -479,8 +479,9 @@ func secBindPaths(cfg *SystemdConfig, key, val string) []SystemdWarning {
 // secBindOptional reports whether src is given with "-" in the
 // BindPaths= value v.
 func secBindOptional(v, src string) bool {
-	for _, word := range strings.Fields(v) {
-		first, _, _ := strings.Cut(trimQuotes(word), ":")
+	words, _ := systemdPathWords("", v)
+	for _, word := range words {
+		first, _, _ := strings.Cut(word, ":")
 		if strings.HasPrefix(first, "-") && strings.TrimLeft(first, "-") == src {
 			return true
 		}

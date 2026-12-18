@@ -319,6 +319,15 @@ verified with `git tag -v`.
   0755 and no longer 0700. The end of a service called `web` no longer logs
   a failed credentials clean-up because of them.
 
+- systemd units: each path of `ReadOnlyPaths=`, `ReadWritePaths=`,
+  `InaccessiblePaths=`, `ExecPaths=`, `NoExecPaths=`, `BindPaths=`,
+  `BindReadOnlyPaths=`, `TemporaryFileSystem=`, `RequiresMountsFor=` and
+  `WantsMountsFor=` may be in quotes of its own. The first and the last
+  quote of the line were taken for one pair, so `InaccessiblePaths="/a" "/b"`
+  hid neither, and `"/srv/my data"` hid `/srv/my`. A path with a blank in
+  it, which slinit cannot express, is left out with a warning. Compat: two
+  paths in one pair of quotes, `"/a /b"`, are one path, as in systemd.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of
