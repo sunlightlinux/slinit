@@ -245,6 +245,10 @@ verified with `git tag -v`.
   until it ran out of file descriptors or of disk space, and `C+` did so
   at every boot.
 
+- `slinit-journald`: the messages of a process with a command line longer
+  than 512 KiB are no longer dropped. Of `_cmdline`, the first 32 KiB are
+  stored.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of
