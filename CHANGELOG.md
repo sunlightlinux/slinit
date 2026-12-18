@@ -314,6 +314,11 @@ verified with `git tag -v`.
   error was dropped, and the journal grew past its limits with nothing to
   show why. The same error is reported once, until a prune succeeds.
 
+- Credentials of a service in a subdirectory, such as `web/api`: a `run-as`
+  user can read them, as the directory above, `/run/credentials/web`, is
+  0755 and no longer 0700. The end of a service called `web` no longer logs
+  a failed credentials clean-up because of them.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of
