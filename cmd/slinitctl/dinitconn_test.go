@@ -116,6 +116,8 @@ func loadHandle(t *testing.T, conn net.Conn, name string) uint32 {
 // detects dinit and returns the adapter.
 func connectAdapter(t *testing.T, nc net.Conn) net.Conn {
 	t.Helper()
+	old := peerIsDinit
+	t.Cleanup(func() { peerIsDinit = old })
 	peerIsDinit = false
 	conn, err := versionHandshake(nc)
 	if err != nil {
