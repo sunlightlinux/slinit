@@ -2431,12 +2431,14 @@ func (c *Connection) handleDisableService(payload []byte, v7 bool) error {
 	// is ignored: disabling a service never enabled still removes the symlink.
 	c.server.services.RemoveDependency(fromSvc, svc, service.DepWaitsFor)
 
-	// Remove the persisted waits-for.d symlink (if any). Errors other
-	// than ENOENT are logged but not propagated — the in-memory dep is
-	// gone and the daemon's view is authoritative; the operator can
-	// inspect the log and clean up the on-disk artifact if needed.
+	// Remove the persisted waits-for.d symlink (if any). A failure other
+	// than ENOENT is told to the client, as enable's is: the link enables
+	// the service again at the next boot, and a disable that answered
+	// success left nobody looking for it.
 	if err := persistDisable(c.enableDir(fromSvc), svc, c.otherName(svc)); err != nil {
 		fmt.Fprintf(os.Stderr, "slinit: disable: remove waits-for.d link: %v\n", err)
+		return c.writePacket(RplyNAK, []byte(fmt.Sprintf(
+			"service was disabled for now; its link could not be removed, and enables it again at the next boot: %v", err)))
 	}
 
 	if v7 {

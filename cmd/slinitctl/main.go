@@ -7486,6 +7486,11 @@ func cmdDisable(conn net.Conn, name string, from string, dinitCompat, noWait boo
 		info("Service '%s' disabled.\n", name)
 		return awaitDisabled(conn, handle, name, replyPayload[1:], noWait)
 	case control.RplyNAK:
+		if len(replyPayload) > 0 {
+			// The daemon says why: the link is still there, with the
+			// runtime disable in place.
+			return fmt.Errorf("could not disable service '%s': %s", name, replyPayload)
+		}
 		return fmt.Errorf("could not disable service '%s': no boot service configured", name)
 	default:
 		return fmt.Errorf("disable failed: reply %d", rply)
@@ -7552,9 +7557,8 @@ func cmdDisableDinitWire(conn net.Conn, name string, targetHandle uint32, from s
 	if fromDir != "" {
 		linkPath := compatLinkPath(fromDir, from, name)
 		if err := os.Remove(linkPath); err != nil && !os.IsNotExist(err) {
-			fmt.Fprintf(os.Stderr,
-				"slinit: --dinit-compat: warn: remove %s: %v (runtime dep already gone)\n",
-				linkPath, err)
+			// As dinitctl: it comes back at the next boot.
+			return fmt.Errorf("could not disable service '%s': it was disabled for now, but its link could not be removed: %w", name, err)
 		}
 	}
 	info("Service '%s' disabled via --dinit-compat wire.\n", name)

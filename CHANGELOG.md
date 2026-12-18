@@ -403,6 +403,11 @@ verified with `git tag -v`.
   commands read a service's settings while a reload of the service could
   be rewriting them. They now wait for it.
 
+- `slinitctl disable` fails, with the reason, when the service's link in
+  `waits-for.d` cannot be removed (a read-only file system, say). It
+  reported success, and the service was back at the next boot.
+  `--dinit-compat` only warned. `dinitctl disable` fails there as well.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of
