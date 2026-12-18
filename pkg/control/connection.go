@@ -1586,6 +1586,26 @@ func (c *Connection) handleOnceService(payload []byte) error {
 	if c.server.services.IsShuttingDown() {
 		return c.writePacket(RplyShuttingDown, nil)
 	}
+	// Refused where `start` is: without this a service pinned stopped
+	// was ACKed and stayed down, and one that refuses a manual start, or
+	// is masked since it was loaded, was started.
+	if svc.State() != service.StateStarted {
+		if svc.State() == service.StateStopped && c.maskedOnDisk(svc) {
+			return c.writePacket(RplyNoService, nil)
+		}
+		// Read under the graph lock: a reload rewrites the flag there.
+		var pinned, refuses bool
+		c.server.services.WithGraphLock(func() {
+			pinned = svc.Record().IsStopPinned()
+			refuses = svc.Record().RefusesManualStart()
+		})
+		if pinned {
+			return c.writePacket(RplyPinnedStopped, nil)
+		}
+		if refuses {
+			return c.writePacket(RplyManualRefused, nil)
+		}
+	}
 	// Start once: set auto-restart to never, then start
 	if !c.server.services.StartOnceService(svc) {
 		return c.writePacket(RplyShuttingDown, nil)

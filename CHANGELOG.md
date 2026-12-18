@@ -59,6 +59,12 @@ verified with `git tag -v`.
   value systemd does not know is ignored in the same way. Compat: an empty
   or unknown `Restart=` was read as `on-failure`.
 
+- `slinitctl once` is refused where `start` is: for a service pinned
+  stopped, one with `refuse-manual-start = yes`, and one masked since it
+  was loaded. It said "started once" for the pinned one, which stayed
+  down, and started the other two. Compat: a script that used `once` to
+  start a service with `refuse-manual-start` now gets an error.
+
 ### Added
 
 - `slinit-logind`: a device with the udev tag `docked` makes the machine

@@ -323,11 +323,11 @@ signal-process-only** is signalled in its main process alone, and so is
 :   Counterpart to **freeze**: clear *cgroup.freeze*.
 
 **once** *service*
-:   Like **start**, but set the service's restart policy to never
-    first, so it is not restarted when it exits — a one-shot-style
-    execution. The policy is not restored afterwards: it stays at
-    never for later starts too, until the description is reloaded
-    (**reload**, **reload-all**).
+:   Like **start**, but for one run: the service is not restarted when
+    it exits, whatever its restart policy. The next ordinary **start**
+    goes by the policy again. Since 4.22.0 it is refused where **start**
+    is: a service pinned stopped, masked, or with
+    **refuse-manual-start**.
 
 **unpin** *service*
 :   Clear a previous **\--pin** on *service*.

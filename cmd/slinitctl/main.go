@@ -5996,7 +5996,17 @@ func cmdOnce(conn net.Conn, svcName string) error {
 	if err != nil {
 		return err
 	}
-	if rply != control.RplyACK {
+	switch rply {
+	case control.RplyACK:
+	case control.RplyPinnedStopped:
+		return fmt.Errorf("service '%s' is pinned stopped", svcName)
+	case control.RplyManualRefused:
+		return fmt.Errorf("service '%s' refuses manual start (refuse-manual-start = yes)", svcName)
+	case control.RplyShuttingDown:
+		return fmt.Errorf("system is shutting down")
+	case control.RplyNoService:
+		return fmt.Errorf("service '%s' is masked (%s links to /dev/null; slinitctl unmask %s)", svcName, maskedIn(svcName), serviceName(maskSearchDirs, svcName))
+	default:
 		return fmt.Errorf("failed to start service '%s' once", svcName)
 	}
 	info("Service '%s' started once (no restart).\n", svcName)
