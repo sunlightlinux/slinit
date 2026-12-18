@@ -5,7 +5,9 @@
 # Each service writes its name to one file when SIGTERM reaches it. The
 # ordinary service takes two seconds to stop; the stops-last one and its
 # dependency stop at once. Without the option their names come first;
-# with it they must come after, the dependency last.
+# with it they must come after, the dependency last. What the stops-last
+# service only waits for stops with the others: it and the service each
+# waited for the other, and the shutdown for its timeout (4.21.1).
 
 ROOT=/tmp/283
 ORDER="$ROOT/order"
@@ -19,13 +21,15 @@ mkscript() { # name delay
     chmod +x "$ROOT/$1.sh"
 }
 mkscript slow 2
+mkscript soft 1
 mkscript last 0
 mkscript lastdep 0
 
 printf '%s\n' 'type = internal' 'waits-for: sl-slow' 'waits-for: sl-last' > "$ROOT/svcs/boot"
 printf '%s\n' 'type = process' "command = $ROOT/slow.sh" > "$ROOT/svcs/sl-slow"
 printf '%s\n' 'type = process' "command = $ROOT/last.sh" 'options = stops-last' \
-    'depends-on: sl-lastdep' > "$ROOT/svcs/sl-last"
+    'depends-on: sl-lastdep' 'waits-for: sl-soft' > "$ROOT/svcs/sl-last"
+printf '%s\n' 'type = process' "command = $ROOT/soft.sh" > "$ROOT/svcs/sl-soft"
 printf '%s\n' 'type = process' "command = $ROOT/lastdep.sh" > "$ROOT/svcs/sl-lastdep"
 
 setsid /sbin/slinit --user \
@@ -54,7 +58,7 @@ done
 kill -9 "$NEST_PID" 2>/dev/null
 echo "stop order: $(tr '\n' ' ' < "$ORDER")"
 
-assert_eq "$(tr '\n' ' ' < "$ORDER")" "slow last lastdep " \
+assert_eq "$(tr '\n' ' ' < "$ORDER")" "soft slow last lastdep " \
     "stops-last stops after the others, its hard dependency after it"
 
 test_summary
