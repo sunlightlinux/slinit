@@ -1782,11 +1782,11 @@ these hide or make read-only that do not exist are skipped.
     7.0 and later the same list applies to sockets created through
     **io_uring**(7) (*IORING_OP_SOCKET*), which fail with *EACCES*. Empty
     directive value = deny every socket call. Repeatable via *+=*.
-    Recognised names: *AF_UNIX*/*AF_LOCAL*, *AF_INET*, *AF_INET6*,
-    *AF_NETLINK*, *AF_PACKET*, *AF_AX25*, *AF_IPX*, *AF_APPLETALK*,
-    *AF_BLUETOOTH*, *AF_VSOCK* (case-insensitive, *AF_* optional);
-    use numbers for any other family. An unknown name is not caught
-    at parse time — it fails the start.
+    Every *AF_\** name systemd takes is recognised (case-insensitive,
+    *AF_* optional); before 4.22.0 only ten were, and a service naming
+    another, such as *AF_QIPCRTR* or *AF_ALG*, did not start. Use numbers
+    for any other family. An unknown name is not caught at parse time —
+    it fails the start.
 
 **memory-deny-write-execute**=*yes*|*no*
 :   **prctl**(2) *PR_SET_MDWE* with *PR_MDWE_REFUSE_EXEC_GAIN*.

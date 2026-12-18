@@ -271,6 +271,16 @@ func TestSystemdAddressFamiliesFold(t *testing.T) {
 			t.Errorf("%q: families %q; want %q", c.unit, got, c.want)
 		}
 	}
+	// An allow-list goes on without a name nobody knows, and says so.
+	desc, warns := loadSystemdDirect(t, "[Service]\nExecStart=/bin/true\nRestrictAddressFamilies=AF_FOO AF_UNIX\n")
+	if got := strings.Join(desc.RestrictAddressFamilies, " "); got != "AF_UNIX" || !strings.Contains(strings.Join(warns, "\n"), "AF_FOO is no address family") {
+		t.Errorf("AF_FOO AF_UNIX: families %q, warnings %q; want AF_UNIX and a warning", got, warns)
+	}
+	// Nothing known is left: an allow-list of nothing, as in systemd.
+	desc, _ = loadSystemdDirect(t, "[Service]\nExecStart=/bin/true\nRestrictAddressFamilies=AF_FOO\n")
+	if !desc.RestrictAFEnabled || len(desc.RestrictAddressFamilies) != 0 {
+		t.Errorf("AF_FOO: enabled=%v families %q; want an empty allow-list", desc.RestrictAFEnabled, desc.RestrictAddressFamilies)
+	}
 	// A deny-list naming a family slinit does not know cannot be
 	// inverted: the unit is refused.
 	path := filepath.Join(t.TempDir(), "u.service")

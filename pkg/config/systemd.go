@@ -855,7 +855,7 @@ func applyServiceKey(cfg *SystemdConfig, key, val string, preN, postN *int) []Sy
 	case "RestrictAddressFamilies":
 		// Same AF_* names. A ~ deny-list becomes the allow-list of
 		// every other family, once the whole unit is read.
-		cfg.addrFamilies.apply(val)
+		warns = append(warns, cfg.addrFamilies.apply(val)...)
 	case "SystemCallFilter":
 		// Same grammar: syscall names, @groups, and a leading ~ on the
 		// first item to switch allow-list to deny-list. Lines are
@@ -1686,15 +1686,15 @@ type afFold struct {
 	fams  []string // canonical names ("AF_INET"), in order
 }
 
-func (f *afFold) apply(val string) {
+func (f *afFold) apply(val string) (warns []SystemdWarning) {
 	v := strings.TrimSpace(trimQuotes(val))
 	switch v {
 	case "":
 		*f = afFold{}
-		return
+		return nil
 	case "none":
 		*f = afFold{set: true, allow: true}
-		return
+		return nil
 	}
 	invert := strings.HasPrefix(v, "~")
 	v = strings.TrimPrefix(v, "~")
@@ -1706,6 +1706,12 @@ func (f *afFold) apply(val string) {
 		if !strings.HasPrefix(name, "AF_") {
 			name = "AF_" + name
 		}
+		if _, ok := seccomp.AddressFamily(name); !ok && f.allow {
+			// Left out, as systemd leaves it out: the list allows less
+			// for it. Kept, it failed the service's start.
+			warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("RestrictAddressFamilies=%s: %s is no address family slinit knows — ignored, as systemd does", val, word)})
+			continue
+		}
 		i := slices.Index(f.fams, name)
 		switch {
 		case invert != f.allow && i < 0:
@@ -1714,6 +1720,7 @@ func (f *afFold) apply(val string) {
 			f.fams = slices.Delete(f.fams, i, i+1)
 		}
 	}
+	return warns
 }
 
 // complement turns a deny-list into the allow-list of every other
@@ -1722,7 +1729,7 @@ func (f *afFold) apply(val string) {
 func (f afFold) complement() (string, error) {
 	denied := map[int]bool{}
 	for _, name := range f.fams {
-		n, ok := addressFamilies[name]
+		n, ok := seccomp.AddressFamily(name)
 		if !ok {
 			return "", fmt.Errorf("RestrictAddressFamilies=~ names unknown family %s; "+
 				"the deny-list cannot be turned into an allow-list without it", name)
@@ -1736,27 +1743,6 @@ func (f afFold) complement() (string, error) {
 		}
 	}
 	return strings.Join(allowed, " "), nil
-}
-
-// addressFamilies maps the AF_* names systemd takes, upper-cased, onto
-// their numbers.
-var addressFamilies = map[string]int{
-	"AF_UNSPEC": unix.AF_UNSPEC, "AF_UNIX": unix.AF_UNIX, "AF_LOCAL": unix.AF_LOCAL,
-	"AF_INET": unix.AF_INET, "AF_AX25": unix.AF_AX25, "AF_IPX": unix.AF_IPX,
-	"AF_APPLETALK": unix.AF_APPLETALK, "AF_NETROM": unix.AF_NETROM, "AF_BRIDGE": unix.AF_BRIDGE,
-	"AF_ATMPVC": unix.AF_ATMPVC, "AF_X25": unix.AF_X25, "AF_INET6": unix.AF_INET6,
-	"AF_ROSE": unix.AF_ROSE, "AF_DECNET": unix.AF_DECnet, "AF_NETBEUI": unix.AF_NETBEUI,
-	"AF_SECURITY": unix.AF_SECURITY, "AF_KEY": unix.AF_KEY, "AF_NETLINK": unix.AF_NETLINK,
-	"AF_ROUTE": unix.AF_ROUTE, "AF_PACKET": unix.AF_PACKET, "AF_ASH": unix.AF_ASH,
-	"AF_ECONET": unix.AF_ECONET, "AF_ATMSVC": unix.AF_ATMSVC, "AF_RDS": unix.AF_RDS,
-	"AF_SNA": unix.AF_SNA, "AF_IRDA": unix.AF_IRDA, "AF_PPPOX": unix.AF_PPPOX,
-	"AF_WANPIPE": unix.AF_WANPIPE, "AF_LLC": unix.AF_LLC, "AF_IB": unix.AF_IB,
-	"AF_MPLS": unix.AF_MPLS, "AF_CAN": unix.AF_CAN, "AF_TIPC": unix.AF_TIPC,
-	"AF_BLUETOOTH": unix.AF_BLUETOOTH, "AF_IUCV": unix.AF_IUCV, "AF_RXRPC": unix.AF_RXRPC,
-	"AF_ISDN": unix.AF_ISDN, "AF_PHONET": unix.AF_PHONET, "AF_IEEE802154": unix.AF_IEEE802154,
-	"AF_CAIF": unix.AF_CAIF, "AF_ALG": unix.AF_ALG, "AF_NFC": unix.AF_NFC,
-	"AF_VSOCK": unix.AF_VSOCK, "AF_KCM": unix.AF_KCM, "AF_QIPCRTR": unix.AF_QIPCRTR,
-	"AF_SMC": unix.AF_SMC, "AF_XDP": unix.AF_XDP, "AF_MCTP": unix.AF_MCTP,
 }
 
 // capNames lists the capabilities in mask by name, lowest first.

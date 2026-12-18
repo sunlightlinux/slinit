@@ -18,30 +18,17 @@ import (
 // allow-list — the operator asked for "no families", which is what
 // gets enforced.
 func parseAFList(toks []string) ([]int, error) {
-	names := map[string]int{
-		"UNIX": 1, "LOCAL": 1,
-		"INET":      2,
-		"AX25":      3,
-		"IPX":       4,
-		"APPLETALK": 5,
-		"NETLINK":   16,
-		"PACKET":    17,
-		"INET6":     10,
-		"BLUETOOTH": 31,
-		"VSOCK":     40,
-	}
 	var out []int
 	for _, raw := range toks {
 		v := strings.TrimSpace(raw)
 		if v == "" {
 			continue
 		}
-		v = strings.ToUpper(strings.TrimPrefix(strings.ToUpper(v), "AF_"))
-		if n, ok := names[v]; ok {
+		if n, ok := seccomp.AddressFamily(v); ok {
 			out = append(out, n)
 			continue
 		}
-		n, err := strconv.Atoi(v)
+		n, err := strconv.Atoi(strings.TrimPrefix(strings.ToUpper(v), "AF_"))
 		if err != nil {
 			return nil, fmt.Errorf("restrict-address-families: unknown family %q", raw)
 		}
