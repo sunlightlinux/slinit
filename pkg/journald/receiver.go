@@ -101,6 +101,7 @@ func NewReceiver(path string, sink Sink) (*Receiver, error) {
 		var setErr error
 		_ = raw.Control(func(fd uintptr) {
 			setErr = unix.SetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_PASSCRED, 1)
+			journal.PassSenderPidfd(int(fd))
 		})
 		if setErr != nil {
 			conn.Close()
@@ -167,7 +168,7 @@ func (r *Receiver) readLoop(ctx context.Context) {
 	// still fits in one read; oversized datagrams get truncated by
 	// the kernel and marshal-fail on parse, incrementing dropped.
 	bodyBuf := make([]byte, journal.MaxEventSize)
-	oobBuf := make([]byte, unix.CmsgSpace(unix.SizeofUcred))
+	oobBuf := make([]byte, journal.SenderOOBSize)
 
 	rawConn, err := r.conn.SyscallConn()
 	if err != nil {
@@ -214,6 +215,7 @@ func (r *Receiver) readLoop(ctx context.Context) {
 // everyone's history to make room. Unprivileged senders get the limit
 // /dev/log applies; root, which PID 1 relays as, is never limited.
 func (r *Receiver) handle(data, oob []byte) {
+	defer journal.CloseSenderPidfd(oob)
 	// An untrusted sender is rate-limited before its datagram is parsed:
 	// parsing first made every datagram of a sender already over its
 	// limit cost a full JSON decode (1.4 ms for a 420 KB one), so a local
@@ -313,6 +315,9 @@ func stampFromSCM(evt *journal.Event, oob []byte) bool {
 	evt.Gid = int(ucred.Gid)
 	if evt.Pid > 0 {
 		snapshotProc(evt)
+		if journal.SenderGone(oob) { // the pid may be another's now
+			evt.Comm, evt.Exe, evt.Cmdline = "", "", ""
+		}
 	}
 	return trusted
 }
