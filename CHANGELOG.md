@@ -529,6 +529,10 @@ verified with `git tag -v`.
   warning; leave it in the bounding set to keep it. With `run-as` the
   start fails, as before.
 
+- `numa-mempolicy = preferred-many` and `weighted-interleave` work. They were
+  accepted at load, and the start then failed: `slinit-runner` was given
+  `default` instead, which takes no `numa-nodes`.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

@@ -2108,6 +2108,10 @@ func mempolicyName(mode uint32) string {
 		return "interleave"
 	case unix.MPOL_LOCAL:
 		return "local"
+	case unix.MPOL_PREFERRED_MANY:
+		return "preferred-many"
+	case unix.MPOL_WEIGHTED_INTERLEAVE:
+		return "weighted-interleave"
 	default:
 		return "default"
 	}
