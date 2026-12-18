@@ -6,9 +6,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -608,5 +610,86 @@ func TestFileErrorIsClean(t *testing.T) {
 	}
 	if msg := errb.String(); strings.Contains(msg, "\x1b") || !strings.Contains(msg, `\x1b[2J`) {
 		t.Errorf("message %q", msg)
+	}
+}
+
+// TestDebugHelper is the slinit-coredumpctl that TestDebugSignalled
+// signals, not a test of its own.
+func TestDebugHelper(t *testing.T) {
+	dir := os.Getenv("COREDUMPCTL_TEST_DIR")
+	if dir == "" {
+		t.Skip("run by TestDebugSignalled")
+	}
+	storageDir = dir
+	os.Exit(run([]string{"--debugger", os.Getenv("COREDUMPCTL_TEST_DEBUGGER"), "debug", "cat"}, os.Stdout, os.Stderr))
+}
+
+// Terminated, or hung up with its terminal, while the debugger runs, the
+// program ends the debugger and takes the decompressed core with it.
+func TestDebugSignalled(t *testing.T) {
+	for _, sig := range []syscall.Signal{syscall.SIGTERM, syscall.SIGHUP} {
+		t.Run(sig.String(), func(t *testing.T) {
+			f := newFixture(t)
+			f.add(t, 0, 100, "cat", "/usr/bin/cat", []byte("the core"))
+			dir, tmp := t.TempDir(), t.TempDir()
+			started := filepath.Join(dir, "started")
+			script := filepath.Join(dir, "dbg")
+			os.WriteFile(script, []byte("#!/bin/sh\necho > "+started+"\nread x\n"), 0o755)
+
+			cmd := exec.Command(os.Args[0], "-test.run=^TestDebugHelper$")
+			cmd.Env = append(os.Environ(), "COREDUMPCTL_TEST_DIR="+f.dir,
+				"COREDUMPCTL_TEST_DEBUGGER="+script, "TMPDIR="+tmp)
+			stdin, err := cmd.StdinPipe() // keeps the debugger waiting
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer stdin.Close()
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			exited := make(chan struct{})
+			go func() { cmd.Wait(); close(exited) }()
+			deadline := time.Now().Add(time.Minute)
+			for {
+				if _, err := os.Stat(started); err == nil {
+					break
+				}
+				if time.Now().After(deadline) {
+					cmd.Process.Kill()
+					t.Fatal("the debugger did not start")
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			if left, _ := os.ReadDir(tmp); len(left) != 1 {
+				t.Fatalf("%d temporary files while debugging, want 1", len(left))
+			}
+			cmd.Process.Signal(sig)
+			select {
+			case <-exited:
+			case <-time.After(time.Minute):
+				cmd.Process.Kill()
+				t.Fatalf("still running after %v", sig)
+			}
+			if left, _ := os.ReadDir(tmp); len(left) != 0 {
+				t.Errorf("the decompressed core was left behind: %v", left)
+			}
+		})
+	}
+}
+
+// Ctrl-C while the core is still being decompressed stops the copy.
+func TestStopWriter(t *testing.T) {
+	sigs := make(chan os.Signal, 1)
+	var b bytes.Buffer
+	w := stopWriter{&b, sigs}
+	if _, err := w.Write([]byte("a")); err != nil {
+		t.Fatal(err)
+	}
+	sigs <- syscall.SIGINT
+	if _, err := w.Write([]byte("b")); err == nil || !strings.Contains(err.Error(), "interrupt") {
+		t.Errorf("write after a signal: %v", err)
+	}
+	if b.String() != "a" {
+		t.Errorf("wrote %q", b.String())
 	}
 }

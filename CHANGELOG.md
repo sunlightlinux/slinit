@@ -206,6 +206,12 @@ verified with `git tag -v`.
   first, once it is stored; what is free can meanwhile fall to half of
   `KeepFree=`.
 
+- `slinit-coredumpctl debug` removes the decompressed core when it is
+  terminated, hung up with its terminal, or stopped with Ctrl-C while still
+  decompressing. The file, as large as the process was, stayed in the
+  temporary directory. A termination or hangup is passed on to the debugger,
+  which also no longer starts with SIGINT ignored.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

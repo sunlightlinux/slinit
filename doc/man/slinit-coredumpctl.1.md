@@ -66,7 +66,9 @@ that way; a *MATCH* is compared with the unescaped path.
     coredumpctl calls it — after the same size and free-space checks as **dump** (on the
     temporary directory, *$TMPDIR* or */tmp*). The temporary file is
     removed when **gdb** exits, and its exit status is returned. Ctrl-C
-    goes to **gdb**. Auto-loading is off because the files **gdb** would
+    goes to **gdb**; while the core is still being decompressed it stops
+    that. SIGTERM and SIGHUP are passed on to **gdb**, and the file is
+    removed then too (since 4.22.0). Auto-loading is off because the files **gdb** would
     load scripts from can belong to the crashing user. Run as root, it
     warns when the crash is another user's, and when the executable is
     now owned by neither root nor the crashing user.

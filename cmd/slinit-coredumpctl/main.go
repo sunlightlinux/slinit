@@ -662,6 +662,22 @@ func openCore(r *coredump.Record) (io.Reader, io.Closer, error) {
 	return zr, f, nil
 }
 
+// stopWriter fails a write once a signal has arrived, so that whoever
+// is copying stops and cleans up.
+type stopWriter struct {
+	w    io.Writer
+	sigs <-chan os.Signal
+}
+
+func (s stopWriter) Write(p []byte) (int, error) {
+	select {
+	case sig := <-s.sigs:
+		return 0, fmt.Errorf("stopped by a signal: %v", sig)
+	default:
+		return s.w.Write(p)
+	}
+}
+
 // openRegular opens p for reading without following a link, and refuses
 // anything but a regular file.
 func openRegular(p string) (*os.File, error) {
@@ -743,12 +759,22 @@ func debug(r *coredump.Record, o options, stderr io.Writer) (int, error) {
 	if err := checkSpace(os.TempDir(), r.Size); err != nil {
 		return 1, err
 	}
+	// From here on a signal must not end this process where it stands:
+	// the decompressed core, which can be large and hold secrets, would
+	// stay behind in the temporary directory.
+	sigs := make(chan os.Signal, 4)
+	caught := []os.Signal{syscall.SIGINT, syscall.SIGTERM}
+	if !signal.Ignored(syscall.SIGHUP) { // nohup
+		caught = append(caught, syscall.SIGHUP)
+	}
+	signal.Notify(sigs, caught...)
+	defer signal.Stop(sigs)
 	tmp, err := os.CreateTemp("", "slinit-coredump-")
 	if err != nil {
 		return 1, err
 	}
 	defer os.Remove(tmp.Name())
-	err = copyCore(tmp, zr, r)
+	err = copyCore(stopWriter{tmp, sigs}, zr, r)
 	if cerr := tmp.Close(); err == nil {
 		err = cerr
 	}
@@ -765,10 +791,26 @@ func debug(r *coredump.Record, o options, stderr io.Writer) (int, error) {
 	argv = append(argv, exe, "-c", tmp.Name())
 	cmd := exec.Command(dbg, argv...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-	// Ctrl-C belongs to the debugger, which uses it to interrupt.
-	signal.Ignore(syscall.SIGINT)
-	defer signal.Reset(syscall.SIGINT)
-	err = cmd.Run()
+	if err := cmd.Start(); err != nil {
+		return 1, fmt.Errorf("running %s: %w", dbg, err)
+	}
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		for {
+			select {
+			case sig := <-sigs:
+				// Ctrl-C belongs to the debugger, which uses it to
+				// interrupt, and the terminal has sent it there already.
+				if sig != syscall.SIGINT {
+					_ = cmd.Process.Signal(sig)
+				}
+			case <-done:
+				return
+			}
+		}
+	}()
+	err = cmd.Wait()
 	var ee *exec.ExitError
 	if errors.As(err, &ee) {
 		return ee.ExitCode(), nil
