@@ -20,6 +20,7 @@ func (e *Event) appendJSON(dst []byte) []byte {
 	dst = strconv.AppendInt(dst, e.Ts, 10)
 	dst = append(dst, `,"mts":`...)
 	dst = strconv.AppendInt(dst, e.Mts, 10)
+	dst = appendIntField(dst, `,"bts":`, e.Bts)
 	dst = appendStringField(dst, `,"msg":`, e.Msg)
 	dst = appendIntField(dst, `,"prio":`, int64(e.Prio))
 	dst = appendStringField(dst, `,"unit":`, e.Unit)

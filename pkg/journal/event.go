@@ -112,6 +112,10 @@ type Event struct {
 	// changes; used for boot-time analysis and ordering when Ts
 	// is unreliable (e.g. before NTP sync).
 	Mts int64 `json:"mts"`
+	// Bts is CLOCK_BOOTTIME in nanoseconds: Mts plus the time spent
+	// in suspend. Zero means not known (an event from before it was
+	// recorded).
+	Bts int64 `json:"bts,omitempty"`
 
 	// Client-writable payload.
 
@@ -191,6 +195,7 @@ func (e *Event) Now() {
 func (e *Event) setTime(now time.Time) {
 	e.Ts = now.UnixNano()
 	e.Mts = monotonicAt(now)
+	e.Bts = boottimeAt(e.Ts, e.Mts)
 }
 
 // Validate returns an error if the event violates the schema:

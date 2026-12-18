@@ -13,7 +13,7 @@ import (
 // order, and each class of string escaping.
 func encodeCases() []*Event {
 	all := &Event{
-		Ts: 1764200000123456789, Mts: 42, Msg: "hello", Prio: PriorityDebug,
+		Ts: 1764200000123456789, Mts: 42, Bts: 77, Msg: "hello", Prio: PriorityDebug,
 		Unit: "sshd", Namespace: "ns", SyslogIdentifier: "id",
 		Fields:    map[string]string{"B": "2", "A": "1", "C_3": "3"},
 		Transport: TransportStdout, Pid: 1, Uid: 1000, Gid: 100,
@@ -67,7 +67,7 @@ func TestAppendJSONMatchesMarshal(t *testing.T) {
 // without it would vanish from the wire. This lists what it encodes.
 func TestAppendJSONCoversEveryField(t *testing.T) {
 	encoded := []string{
-		"ts", "mts", "msg,omitempty", "prio,omitempty", "unit,omitempty",
+		"ts", "mts", "bts,omitempty", "msg,omitempty", "prio,omitempty", "unit,omitempty",
 		"namespace,omitempty", "syslog_identifier,omitempty", "fields,omitempty",
 		"_transport,omitempty", "_pid,omitempty", "_uid,omitempty", "_gid,omitempty",
 		"_comm,omitempty", "_exe,omitempty", "_cmdline,omitempty",
