@@ -108,13 +108,18 @@ func ReadSystemdEnvFile(path string) (map[string]string, error) {
 	return env, nil
 }
 
+// readRegular reads a regular file of at most maxEnvFile bytes.
 func readRegular(path string) ([]byte, error) {
 	f, err := openRegular(path)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
-	return io.ReadAll(f)
+	b, err := io.ReadAll(io.LimitReader(f, maxEnvFile+1))
+	if err == nil && len(b) > maxEnvFile {
+		return nil, fmt.Errorf("%s is larger than %d MiB", path, maxEnvFile>>20)
+	}
+	return b, err
 }
 
 // ReadStartupEnvFile reads slinit's own --env-file. That is read once,

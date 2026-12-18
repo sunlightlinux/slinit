@@ -1025,7 +1025,9 @@ confinement only.
     for a variable are left out, and *path* may be a glob pattern.
     Files such as */etc/sysconfig/* and */etc/default/* are usually
     written for this. Services read from systemd units and those
-    **slinit-systemd-convert** writes have it.
+    **slinit-systemd-convert** writes have it. A file larger than 1 MiB
+    is not read, in either format, which is logged (since 4.22.0 for
+    *systemd*).
 
 **env-dir**=*directory*
 :   Read environment from `envdir`-style directory (one variable per

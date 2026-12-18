@@ -28,6 +28,17 @@ func TestEnvFilesAreBounded(t *testing.T) {
 		t.Errorf("a file at the limit: %v, %v", m, err)
 	}
 
+	// The same in systemd's format.
+	if m, err := ReadSystemdEnvFile(big); err != nil || m["A"] != "1" {
+		t.Errorf("a file at the limit, systemd format: %v, %v", m, err)
+	}
+	if err := os.WriteFile(big, []byte("A=1\n"+strings.Repeat("\n", maxEnvFile)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if m, err := ReadSystemdEnvFile(big); err == nil || !strings.Contains(err.Error(), "larger than 1 MiB") {
+		t.Errorf("a file above the limit was read, systemd format: %v, %v", m, err)
+	}
+
 	ed := filepath.Join(dir, "envdir")
 	envDirFiles(t, ed, 3)
 	long := strings.Repeat("x", maxEnvDirValue)

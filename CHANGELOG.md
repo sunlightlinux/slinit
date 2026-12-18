@@ -236,6 +236,10 @@ verified with `git tag -v`.
   and for a directory an `env-file` pattern goes through, where only a
   swap at the right moment could do it.
 
+- An `env-file` in systemd's format is read up to 1 MiB, as the plain
+  format is since 4.21.0; PID 1 read all of it into memory. A systemd unit
+  file or drop-in larger than 4 MiB is refused.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

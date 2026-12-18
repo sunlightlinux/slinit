@@ -216,11 +216,19 @@ func readUnitFiles(path string, dropins []string) (texts, read []string, warns [
 	return texts, read, warns, nil
 }
 
+// maxUnitFile is the most read of one unit file or drop-in: PID 1 holds
+// all of it in memory.
+const maxUnitFile = 4 << 20
+
 func readUnitFile(path string) ([]byte, error) {
 	f, err := openConfigFile(path)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
-	return io.ReadAll(f)
+	b, err := io.ReadAll(io.LimitReader(f, maxUnitFile+1))
+	if err == nil && len(b) > maxUnitFile {
+		return nil, fmt.Errorf("%s is larger than %d MiB", path, maxUnitFile>>20)
+	}
+	return b, err
 }
