@@ -1242,6 +1242,12 @@ func (s *ProcessService) watchdogLoop(pipe *os.File, timeout time.Duration,
 			if d <= 0 || time.Now().Before(monoTime(s.watchdogKick.Load()).Add(d)) {
 				continue
 			}
+			// Frozen, it can send nothing: no miss. Thaw moves the
+			// kick, so that it then has the whole timeout.
+			if s.Record().frozen.Load() {
+				s.watchdogKick.Store(monoNow())
+				continue
+			}
 			s.services.logger.Error("Service '%s': watchdog timeout (%v) — restarting",
 				s.serviceName, d)
 			s.services.NoteWatchdogMiss()
@@ -1275,6 +1281,10 @@ func (s *ProcessService) watchdogLoop(pipe *os.File, timeout time.Duration,
 		}
 	}
 }
+
+// restartWatchdog counts the watchdog timeout from now, for a service
+// that has just been thawed. Without queueMu (Thaw).
+func (s *ProcessService) restartWatchdog() { s.watchdogKick.Store(monoNow()) }
 
 // stopWatchdogWatcher signals the watchdog goroutine to terminate.
 // Idempotent. Used from BringDown (caller does not hold queueMu).

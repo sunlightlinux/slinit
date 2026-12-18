@@ -26,10 +26,12 @@ import (
 func (sr *ServiceRecord) Freeze() error {
 	sr.services.queueMu.Lock()
 	defer sr.services.queueMu.Unlock()
+	// The flag first: the watchdog's timeout may fall in the write.
+	was := sr.frozen.Swap(true)
 	if err := sr.writeFreezerState("1"); err != nil {
+		sr.frozen.Store(was)
 		return err
 	}
-	sr.frozen.Store(true)
 	return nil
 }
 
@@ -39,6 +41,12 @@ func (sr *ServiceRecord) Freeze() error {
 func (sr *ServiceRecord) Thaw() error {
 	if err := sr.writeFreezerState("0"); err != nil {
 		return err
+	}
+	// The watchdog does not count while the service is frozen, as in
+	// systemd (service_freezer_action), and starts over now: before the
+	// flag goes, so that the watcher never sees an old keepalive without it.
+	if w, ok := sr.self.(interface{ restartWatchdog() }); ok {
+		w.restartWatchdog()
 	}
 	sr.frozen.Store(false)
 	return nil

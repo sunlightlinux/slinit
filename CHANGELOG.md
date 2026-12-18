@@ -358,6 +358,11 @@ verified with `git tag -v`.
   for it; a wait belongs to one run. `kill-mode = process` and `none`, and
   `options = signal-process-only`, spare the processes, as before.
 
+- **A frozen service is not ended by its watchdog.** `slinitctl freeze` on
+  a service with `watchdog-timeout` had it stopped, and restarted, once the
+  timeout had passed: frozen, it can send no keepalive. The watchdog now
+  waits for the thaw and counts from there, as in systemd.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of
