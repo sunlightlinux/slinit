@@ -71,29 +71,64 @@ func (m *manager) resolveAlias(sender dbus.Sender, name string) (SessionRecord, 
 	return displaySessionForUID(uid)
 }
 
-// displaySessionForUID picks the user's graphical session, preferring
-// wayland/x11 over a tty one — the same preference sd_uid_get_display
-// encodes in the DISPLAY= field of /run/systemd/users/<uid>.
+// displaySessionForUID is displaySessionIn over the sessions there are.
 func displaySessionForUID(uid uint32) (SessionRecord, bool) {
 	return displaySessionIn(loadSessionRecords(), uid)
 }
 
-// displaySessionIn is displaySessionForUID over records already read.
+// displaySessionIn elects the session that stands for a user, systemd's
+// user_elect_display: what User.Display, DISPLAY= in the user's compat
+// record (sd_uid_get_display) and the "auto" alias name. polkit judges a
+// program outside any session, a service of the user's service manager,
+// by it. A user's own session goes before a light one or a greeter, then
+// a graphical one before a text one, then the oldest. A session nobody
+// sits in front of (background, manager, user-incomplete) is never it.
+//
+// recs is oldest first, as loadSessionRecords returns it. There is no
+// state: a session that changes its type or class is judged by what it is
+// now the next time anybody asks.
 func displaySessionIn(recs []SessionRecord, uid uint32) (SessionRecord, bool) {
-	var fallback SessionRecord
-	var haveFallback bool
+	var best SessionRecord
+	found := false
 	for _, rec := range recs {
-		if rec.UserID != uid {
+		if rec.UserID != uid || !classCanDisplay(rec.Class) {
 			continue
 		}
-		if rec.Type == "wayland" || rec.Type == "x11" {
-			return rec, true
-		}
-		if !haveFallback {
-			fallback, haveFallback = rec, true
+		if !found || displayRank(rec) > displayRank(best) {
+			best, found = rec, true
 		}
 	}
-	return fallback, haveFallback
+	return best, found
+}
+
+// classCanDisplay is systemd's SESSION_CLASS_CAN_DISPLAY.
+func classCanDisplay(class string) bool {
+	switch class {
+	case "", "user", "user-early", "user-light", "user-early-light", "greeter":
+		return true
+	}
+	return false
+}
+
+// displayRank orders the candidates as elect_display_compare does, the
+// class before the type; higher is preferred.
+func displayRank(rec SessionRecord) int {
+	rank := 0
+	switch rec.Class {
+	case "", "user":
+		rank = 20
+	case "user-early":
+		rank = 10
+	}
+	switch rec.Type {
+	case "x11", "wayland", "mir":
+		rank += 3
+	case "tty":
+		rank += 2
+	case "web":
+		rank++
+	}
+	return rank
 }
 
 // sessionAlias serves one of the magic paths. It carries no session id

@@ -1207,7 +1207,6 @@ func rewriteCompatAggregates() {
 
 	for uid, recs := range byUID {
 		var ids, activeIDs, seats []string
-		display := ""
 		for _, r := range recs {
 			ids = append(ids, r.ID)
 			if sessionIsActive(r) {
@@ -1215,11 +1214,6 @@ func rewriteCompatAggregates() {
 			}
 			if r.SeatID != "" {
 				seats = append(seats, r.SeatID)
-			}
-			// sd_uid_get_display() wants the user's graphical
-			// session; first wayland/x11 one wins, as in elogind.
-			if display == "" && (r.Type == "wayland" || r.Type == "x11") {
-				display = r.ID
 			}
 		}
 		seats = uniqueStrings(seats)
@@ -1240,8 +1234,8 @@ func rewriteCompatAggregates() {
 			}
 		}
 		fmt.Fprintf(&u, "REALTIME=%d\n", first)
-		if display != "" {
-			fmt.Fprintf(&u, "DISPLAY=%s\n", display)
+		if d, ok := displaySessionIn(recs, uid); ok {
+			fmt.Fprintf(&u, "DISPLAY=%s\n", d.ID)
 		}
 		fmt.Fprintf(&u, "SESSIONS=%s\n", strings.Join(ids, " "))
 		fmt.Fprintf(&u, "ACTIVE_SESSIONS=%s\n", strings.Join(activeIDs, " "))

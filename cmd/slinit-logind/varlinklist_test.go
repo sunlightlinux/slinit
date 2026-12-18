@@ -230,8 +230,9 @@ func TestVarlinkListUsers(t *testing.T) {
 		alice["Linger"] != false || alice["GID"] == nil || alice["Service"] != nil {
 		t.Errorf("alice context %v", alice)
 	}
-	// c2 is wayland: the display session.
-	if fmt.Sprint(aliceRT["Sessions"]) != "[c1 c2]" || aliceRT["Display"] != "c2" || aliceRT["State"] != "active" ||
+	// c1 has no class, which is user, and goes before the user-early c2
+	// though that is graphical: the display session (displaySessionIn).
+	if fmt.Sprint(aliceRT["Sessions"]) != "[c1 c2]" || aliceRT["Display"] != "c1" || aliceRT["State"] != "active" ||
 		aliceRT["Timestamp"] == nil {
 		t.Errorf("alice runtime %v", aliceRT)
 	}

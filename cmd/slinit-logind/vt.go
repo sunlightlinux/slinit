@@ -158,7 +158,7 @@ func (m *manager) refreshSeatProps(recs []SessionRecord) {
 // refreshUserProps updates User.Sessions, Display and State. They were
 // computed once, when the user's first session registered the object, so
 // a later login never appeared in Sessions and a logout never left it.
-// Display is the user's first session, as userTupleSession picks it.
+// Display is the session displaySessionIn elects.
 func (m *manager) refreshUserProps(recs []SessionRecord) {
 	m.mu.RLock()
 	users := make(map[uint32]*busProps, len(m.userProps))
@@ -180,16 +180,11 @@ func (m *manager) refreshUserProps(recs []SessionRecord) {
 	for uid, props := range users {
 		recs, lingers := byUser[uid], userLingers(names[uid])
 		sessions := []SessionRef{}
-		display := SessionRef{ID: "", Path: dbus.ObjectPath("/")}
 		for _, r := range recs {
-			ref := SessionRef{ID: r.ID, Path: sessionPath(r.ID)}
-			if len(sessions) == 0 {
-				display = ref
-			}
-			sessions = append(sessions, ref)
+			sessions = append(sessions, SessionRef{ID: r.ID, Path: sessionPath(r.ID)})
 		}
 		setPropIfChanged(props, userIface, "Sessions", sessions)
-		setPropIfChanged(props, userIface, "Display", display)
+		setPropIfChanged(props, userIface, "Display", userDisplayTuple(recs, uid))
 		setPropIfChanged(props, userIface, "State", userState(recs, uid, lingers))
 		setPropIfChanged(props, userIface, "Linger", lingers)
 	}

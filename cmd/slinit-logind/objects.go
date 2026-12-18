@@ -388,7 +388,7 @@ func (m *manager) userPropsSpec(rec UserRecord) map[string]map[string]*prop.Prop
 			"RuntimePath":            {Value: rec.RuntimePath, Emit: prop.EmitConst},
 			"Service":                {Value: "", Emit: prop.EmitConst},
 			"Slice":                  {Value: rec.Slice, Emit: prop.EmitConst},
-			"Display":                {Value: userTupleSession(rec.UID), Emit: prop.EmitTrue},
+			"Display":                {Value: userDisplayTuple(loadSessionRecords(), rec.UID), Emit: prop.EmitTrue},
 			"State":                  {Value: userState(loadSessionRecords(), rec.UID, userLingers(rec.Name)), Emit: prop.EmitTrue},
 			"Sessions":               {Value: m.userSessions(rec.UID), Emit: prop.EmitTrue},
 			"IdleHint":               {Value: false, Emit: prop.EmitTrue},
@@ -705,16 +705,12 @@ func seatActiveTuple(sessionID string) SessionRef {
 	return SessionRef{ID: sessionID, Path: sessionPath(sessionID)}
 }
 
-// userTupleSession returns the tuple systemd exposes as User.Display —
-// (session_id, object_path). We pick the first session owned by the
-// uid or the empty tuple.
-func userTupleSession(uid uint32) SessionRef {
-	files, _ := filepath.Glob(filepath.Join(stateRoot, "sessions", "*.json"))
-	for _, f := range files {
-		var rec SessionRecord
-		if readJSON(f, &rec) && rec.UserID == uid {
-			return SessionRef{ID: rec.ID, Path: sessionPath(rec.ID)}
-		}
+// userDisplayTuple returns the tuple systemd exposes as User.Display —
+// (session_id, object_path) of the session elected by displaySessionIn,
+// or the empty tuple.
+func userDisplayTuple(recs []SessionRecord, uid uint32) SessionRef {
+	if rec, ok := displaySessionIn(recs, uid); ok {
+		return SessionRef{ID: rec.ID, Path: sessionPath(rec.ID)}
 	}
 	return SessionRef{ID: "", Path: dbus.ObjectPath("/")}
 }

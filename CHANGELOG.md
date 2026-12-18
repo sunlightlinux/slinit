@@ -44,6 +44,15 @@ verified with `git tag -v`.
   for each systemd unit it loaded. They are read once, as on any other
   machine. A trigger unit of another name larger than 1 MiB is not read.
 
+- `slinit-logind`: the session that stands for a user is the one systemd
+  picks, and everywhere the same. The user's *Display* property named
+  their oldest session, also when it was an ssh login beside a desktop,
+  and stayed on it when a compositor started from a text login made its
+  session graphical; `DISPLAY=` in `/run/systemd/users/UID` was missing
+  for a user with text logins only, and could name a background session.
+  polkit judges a program of the user's service manager by it, so such a
+  program was refused what the user at the screen may do.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

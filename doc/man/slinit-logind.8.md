@@ -142,6 +142,14 @@ greeter or lock screen) and *TakeDevice*: the classes systemd gives no
 type, idle hint, lock or devices to. Writing the *IdleHint* or
 *LockedHint* property is the method by another name, with the same
 checks (systemd has both read-only).
+A change of type or class elects the user's *Display* again (since
+4.22.0), the session that stands for the user: the *Display* property of
+the user, *DISPLAY=* in */run/systemd/users/UID* and the *auto* session
+of a caller outside any. A *user* session goes before a *user-early* one
+and that before the light ones and a greeter, then a graphical one
+before a text one, then the oldest; background, manager, lock screen and
+*user-incomplete* sessions are never it. Before, the property named the
+oldest session of any kind.
 The usual case is a login on a text console that starts a Wayland
 compositor: the compositor takes control and calls *SetType("wayland")*,
 and from then on the session counts as graphical, for idleness among
