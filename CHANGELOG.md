@@ -473,6 +473,10 @@ verified with `git tag -v`.
   seconds is disconnected, as before, and so is one that lets 4 MiB pile
   up.
 
+- A `slinitctl wake` that arrives as a shutdown begins is refused. It
+  could start a service that a `stops-last` one depends on softly; each
+  then waited for the other to stop, and the shutdown for its timeout.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

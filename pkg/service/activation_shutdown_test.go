@@ -49,12 +49,9 @@ func TestScenarioPlainStartDuringShutdownStaysActive(t *testing.T) {
 	wantActive(t, set, 1)
 }
 
-// `slinitctl wake` during a shutdown is the operator's and keeps its
-// reply. Wake attaches only to a dependent STARTED or STARTING, which the
-// shutdown is stopping: the hold it takes is released when that
-// dependent stops, so whatever it starts comes down with it and the
-// shutdown completes.
-func TestScenarioWakeDuringShutdownComesDownWithDependent(t *testing.T) {
+// `slinitctl wake` during a shutdown starts nothing either, though a
+// dependent is still STARTING, and the shutdown completes.
+func TestScenarioWakeDuringShutdownStartsNothing(t *testing.T) {
 	set, _ := newTestSet()
 	sv := addTestSvcs(t, set, "db", "app")
 	db, app := sv[0], sv[1]
@@ -67,10 +64,10 @@ func TestScenarioWakeDuringShutdownComesDownWithDependent(t *testing.T) {
 
 	set.StopAllServices(ShutdownPoweroff)
 	wantState(t, app, StateStarting) // its start cannot be interrupted
-	if !set.WakeService(db) {
-		t.Fatalf("wake refused with a STARTING dependent")
+	if set.WakeService(db) {
+		t.Errorf("wake during the shutdown reported a start")
 	}
-	wantState(t, db, StateStarted)
+	wantState(t, db, StateStopped)
 	app.autoStart = true
 	startedNow(set, app)
 	wantState(t, app, StateStopped)

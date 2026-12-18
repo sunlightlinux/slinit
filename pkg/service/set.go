@@ -622,10 +622,17 @@ func (ss *ServiceSet) StartActivated(svc Service) bool {
 }
 
 // WakeService starts a service without marking it active (re-attaches to
-// active dependents). Returns false if no active dependents were found.
+// active dependents). Returns false if no active dependents were found,
+// and once a shutdown has begun: a stops-last dependent is up then until
+// all else has stopped, and would wait for what was woken, which it
+// holds. Checked under the same hold of queueMu as the start (see
+// StartServiceUnlessShuttingDown).
 func (ss *ServiceSet) WakeService(svc Service) bool {
 	ss.queueMu.Lock()
 	defer ss.queueMu.Unlock()
+	if ss.IsShuttingDown() {
+		return false
+	}
 	ok := svc.Record().Wake()
 	ss.processQueuesLocked()
 	return ok

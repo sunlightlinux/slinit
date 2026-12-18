@@ -1103,6 +1103,9 @@ func (c *Connection) handleWakeService(payload []byte) error {
 	}
 
 	if !c.server.services.WakeService(svc) {
+		if c.server.services.IsShuttingDown() { // begun since the check above
+			return c.writePacket(RplyShuttingDown, nil)
+		}
 		return c.writePacket(RplyNAK, nil)
 	}
 	return c.writePacket(RplyACK, nil)
