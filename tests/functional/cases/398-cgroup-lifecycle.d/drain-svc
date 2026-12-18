@@ -1,0 +1,8 @@
+# The main process leaves a worker, in a session of its own, and exits.
+type = process
+depends-on: system-init
+slice = system.slice
+exit-type = cgroup
+stop-timeout = 5
+command = /bin/sh -c 'setsid sleep 3980 & sleep 2'
+restart = no

@@ -1,0 +1,9 @@
+# kill-mode = process: the stop leaves the sleep, and with it the cgroup.
+type = process
+depends-on: system-init
+slice = system.slice
+kill-mode = process
+cgroup-memory-max = 33554432
+cgroup-pids-max = 17
+command = /bin/sh -c 'setsid sleep 3981 & while :; do sleep 60; done'
+restart = no

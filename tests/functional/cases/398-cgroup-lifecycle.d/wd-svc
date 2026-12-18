@@ -1,0 +1,7 @@
+type = process
+depends-on: system-init
+slice = system.slice
+ready-notification = pipefd:3
+watchdog-timeout = 3
+command = /bin/sh -c 'while :; do echo r >&3; sleep 1; done'
+restart = no

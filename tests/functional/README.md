@@ -8,7 +8,7 @@ script inside the guest via a virtio-serial channel, and validates the output.
 ## Usage
 
 ```bash
-# Run all tests (396 cases)
+# Run all tests (397 cases)
 ./tests/functional/run-tests.sh
 
 # Run a single test
@@ -527,6 +527,7 @@ green shards. Run it yourself after touching anything in `lib/`.
 | 391 | socket-accept-small-limits | `rlimit-as = 64M`, `rlimit-data`, `rlimit-nproc`, `rlimit-stack` and `rlimit-nofile = 999:1000` on a `socket-accept` service (4.21.0) under PID 1: the service starts and a connection's instance has all five in `/proc/self/limits`; the client of a service whose program is missing reads nothing |
 | 392 | finish-command-scripted | `finish-command` on a scripted and a bgprocess service (4.21.0): it runs after the `stop-command`, the service STOPPING meanwhile, with the exit code, `SERVICE_RESULT`, `EXIT_CODE` and `EXIT_STATUS`; after a start that failed, without the `stop-command`; after a daemon that was killed, before its restart, and after its stop (before 4.21.0: ignored with a warning) |
 | 393 | wants | `wants:` (4.21.0): a service starts the one it wants beside itself, and with `before:` on it after itself; both stop with it; the failure of a wanted service does not reach it; two services that want each other are refused; a systemd unit with `Wants=` and `Before=` on one service starts first (before 4.21.0: `wants:` is an unknown setting, and the unit started second); a unit that fails does not keep the one it wants from starting |
+| 398 | cgroup-lifecycle | A service's real cgroup: with `exit-type = cgroup` a stop after the main process has gone ends the worker left in the cgroup and removes it; a frozen service outlives two `watchdog-timeout`s and goes on after the thaw; `cgroup-memory-max` taken out of the description is lifted at the next start in a cgroup that `kill-mode = process` kept (4.22.0) |
 
 ## How It Works
 
