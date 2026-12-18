@@ -3,13 +3,14 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 )
 
-// "Docked", as systemd-logind means it (manager_is_docked_or_external_
-// displays): a dock switch reads docked, or at least one external display
-// is connected. A laptop driving a monitor with its lid shut is being
+// "Docked", as systemd-logind means it (manager_is_docked): a dock switch
+// reads docked, a device udev tagged "docked" is there, or at least one
+// external display is connected. A laptop driving a monitor with its lid shut is being
 // used as a desktop, and HandleLidSwitchDocked= is what applies to it.
 //
 // The Docked property was always false, and the lid only consulted the
@@ -165,7 +166,8 @@ func readAttr(path string) string {
 }
 
 // dockedOrExternalDisplays is the Docked property and the lid's notion
-// of docked: systemd's manager_is_docked. A display being driven is
+// of docked: systemd's manager_is_docked. A dock that udev knows is
+// enough, with nothing plugged into it. A display being driven is
 // enough; one plugged in but asleep (DPMS) counts only alongside an
 // external keyboard, since a cable dangling from a laptop is too weak a
 // sign — without the second signal a laptop on a desk suspended the
@@ -174,10 +176,32 @@ func dockedOrExternalDisplays() bool {
 	return switchDocked() || displaysDocked()
 }
 
+// dockPresent reports whether a device carries the udev tag "docked"
+// (TAG+="docked" in a rule for something built into a docking station),
+// as systemd's manager_enumerate_docks does. A tag the device had once
+// and has no longer does not count, nor one of a device that udev no
+// longer lists.
+func dockPresent() bool {
+	ents, err := os.ReadDir(filepath.Join(udevRunDir, "tags", "docked"))
+	if err != nil {
+		return false
+	}
+	for _, e := range ents {
+		db := readDeviceDB(e.Name())
+		if db.found && (!db.hasTags || slices.Contains(db.current, "docked")) {
+			return true
+		}
+	}
+	return false
+}
+
 // displaysDocked is dockedOrExternalDisplays without the dock switch,
-// which the button watcher follows from its own devices: sysfs only, no
-// input device opened.
+// which the button watcher follows from its own devices: sysfs and udev's
+// database only, no input device opened.
 func displaysDocked() bool {
+	if dockPresent() {
+		return true
+	}
 	active, attached := externalDisplays()
 	return active > 0 || attached > 0 && externalKeyboard()
 }

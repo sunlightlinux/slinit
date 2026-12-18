@@ -120,3 +120,45 @@ func TestUSBFixedKeyboardIsInternal(t *testing.T) {
 		t.Error("a keyboard on a removable USB port did not count")
 	}
 }
+
+// A device udev tagged "docked" is a dock with nothing plugged into it,
+// for as long as udev lists it with that tag.
+func TestDockedByUdevTag(t *testing.T) {
+	udev := t.TempDir()
+	for v, p := range map[*string]string{&udevRunDir: udev, &drmClassDir: t.TempDir(), &inputClassDir: t.TempDir()} {
+		prev := *v
+		*v = p
+		t.Cleanup(func() { *v = prev })
+	}
+	if displaysDocked() {
+		t.Fatal("docked with no udev database")
+	}
+	for _, d := range []string{"tags/docked", "data"} {
+		if err := os.MkdirAll(filepath.Join(udev, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const id = "c189:5"
+	if err := os.WriteFile(filepath.Join(udev, "tags/docked", id), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name, data string
+		want       bool
+	}{
+		{"not in the database", "", false},
+		{"tagged, systemd-udevd", "I:1\nG:docked\nQ:docked\n", true},
+		{"tagged once, not now", "I:1\nG:docked\nG:seat\nQ:seat\n", false},
+		{"tagged, eudev", "I:1\nG:docked\n", true},
+		{"only the index says so", "I:1\n", true},
+	} {
+		if c.data != "" {
+			if err := os.WriteFile(filepath.Join(udev, "data", id), []byte(c.data), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got := displaysDocked(); got != c.want {
+			t.Errorf("%s: docked %v, want %v", c.name, got, c.want)
+		}
+	}
+}

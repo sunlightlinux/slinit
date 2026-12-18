@@ -32,6 +32,13 @@ verified with `git tag -v`.
   expect it. After a restart of the daemon, which does not keep the
   devices it handed out, a compositor that releases one gets it too.
 
+### Added
+
+- `slinit-logind`: a device with the udev tag `docked` makes the machine
+  count as docked, for `HandleLidSwitchDocked=` and the *Docked* property,
+  with no display or keyboard plugged into the dock. A udev rule with
+  `TAG+="docked"` names the dock, as with the next systemd.
+
 ### Fixed
 
 - A swap area on a device that no longer answers (iSCSI, nbd, after the

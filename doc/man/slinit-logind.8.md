@@ -1003,7 +1003,10 @@ with it.
 **HandleLidSwitchDocked**=
 :   What to do when the lid shuts. Docked wins over external power: a
     docked laptop with the lid shut is a desktop. "Docked" is systemd
-    263's: a dock switch says so, or at least one external display (HDMI,
+    263's: a dock switch says so, or a device with the udev tag *docked* is
+    there (since 4.22.0; *TAG+="docked"* in a rule matching a device built
+    into the docking station, which then counts with nothing plugged into
+    it), or at least one external display (HDMI,
     DisplayPort, DVI, VGA, ...) is being driven, or one is plugged in but
     asleep and an external keyboard (USB or Bluetooth, or what udev marks
     *ID_INTEGRATION=external*) is attached too — a cable alone is too weak

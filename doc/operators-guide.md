@@ -522,7 +522,14 @@ it read.
 
 A laptop driving an external monitor counts as docked, as under systemd,
 so with the file above closing its lid does nothing:
-`HandleLidSwitchDocked=` (default `ignore`) applies instead.
+`HandleLidSwitchDocked=` (default `ignore`) applies instead. To have a
+docking station count with nothing plugged into it, tag a device built
+into it in a udev rule (since 4.22.0), here by its USB ids:
+
+```
+# /etc/udev/rules.d/90-dock.rules
+ACTION!="remove", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="17ef", ATTR{idProduct}=="30a9", TAG+="docked"
+```
 
 A lid that is closed while a lid action is held back is not forgotten: one
 closed inside the holdoff window (`HoldoffTimeoutSec=`, 30 s after
