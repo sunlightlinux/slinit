@@ -5560,10 +5560,12 @@ mounted at `/run/credentials/<name>/`).
     are rejected.
 
 **remove-ipc**=*yes*|*no*
-:   At stop, sweep POSIX shm under `/dev/shm/` and SysV IPC
+:   At stop, sweep POSIX shm under `/dev/shm/`, POSIX message
+    queues under `/dev/mqueue/` and SysV IPC
     (parsed via `/proc/sysvipc/{shm,msg,sem}`) for objects owned
     by the service UID and release them via **shmctl**(2) /
-    **msgctl**(2) / **semctl**(2) *IPC_RMID*. UID 0 is skipped
+    **msgctl**(2) / **semctl**(2) *IPC_RMID*. A shared memory segment
+    another process still has attached is left alone. UID 0 is skipped
     by design (would clobber shared system state). Applies to
     **type**=*process* only.
 

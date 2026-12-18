@@ -104,6 +104,15 @@ verified with `git tag -v`.
   daemon are given up after 10 s and the call refused. Without an answer
   the method waited for good, and its caller with it.
 
+- `remove-ipc`: the SysV shared memory and message queues removed at stop are
+  the service user's. The wrong column of `/proc/sysvipc/shm` and `msg` was
+  read, so a service's own segments stayed behind, and a segment or queue of
+  another user could be removed when its creator's PID, or the bytes queued in
+  it, happened to equal the service's UID. A segment a process still has
+  attached is now left alone, and POSIX message queues are removed too, as
+  systemd does both. `dynamic-user` units converted from systemd have
+  `remove-ipc` on.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

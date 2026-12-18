@@ -10,11 +10,12 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// removeIPCForUID cleans up SysV IPC + POSIX shm objects owned by the
-// given UID. Mirrors systemd's RemoveIPC= semantics: called after a
-// service stops so a subsequent restart doesn't inherit stale IPC
-// state from the previous instance. UID 0 (root) is skipped — cleaning
-// root-owned IPC would hit shared system state (dbus, X server, etc.).
+// removeIPCForUID removes the SysV IPC objects, POSIX shared memory and
+// POSIX message queues owned by the given UID. Mirrors systemd's
+// RemoveIPC= semantics (clean_ipc_by_uid): called after a service stops
+// so a subsequent restart doesn't inherit stale IPC state from the
+// previous instance. UID 0 (root) is skipped — cleaning root-owned IPC
+// would hit shared system state (dbus, X server, etc.).
 //
 // Best-effort by design: a file races-removed between Readdir and
 // Remove is ignored (ENOENT is fine); errors on individual objects
@@ -24,18 +25,32 @@ func removeIPCForUID(uid uint32) {
 	if uid == 0 {
 		return
 	}
-	sweepPosixShm(uid)
-	sweepSysVIPC(uid)
+	for _, dir := range posixIPCDirs {
+		sweepPosixIPC(dir, uid)
+	}
+	for _, t := range sysvTables {
+		sweepSysVTable(filepath.Join(sysvIPCDir, t.file), t, uid)
+	}
 }
 
-func sweepPosixShm(uid uint32) {
-	entries, err := os.ReadDir("/dev/shm")
+// posixIPCDirs and sysvIPCDir are where the objects are listed.
+// Variables for the tests.
+var (
+	posixIPCDirs = []string{"/dev/shm", "/dev/mqueue"}
+	sysvIPCDir   = "/proc/sysvipc"
+)
+
+// sweepPosixIPC removes what uid owns directly under dir. /dev/shm is
+// world-writable, so a symbolic link there is judged by its own owner and
+// never followed: PID 1 would otherwise stat whatever path any user chose.
+func sweepPosixIPC(dir string, uid uint32) {
+	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return
 	}
 	for _, e := range entries {
-		full := filepath.Join("/dev/shm", e.Name())
-		info, err := os.Stat(full)
+		full := filepath.Join(dir, e.Name())
+		info, err := os.Lstat(full)
 		if err != nil {
 			continue
 		}
@@ -47,38 +62,42 @@ func sweepPosixShm(uid uint32) {
 	}
 }
 
-// sweepSysVIPC parses /proc/sysvipc/{shm,msg,sem}. Each file's first
-// row is a header; subsequent rows have whitespace-separated columns
-// with a fixed layout — column 1 (0-indexed) is the object id, column
-// 4 is the UID. Anything whose UID matches is destroyed via the
-// matching IPC_RMID call.
-func sweepSysVIPC(uid uint32) {
-	sweepIPC("/proc/sysvipc/shm", uid, rmidShm)
-	sweepIPC("/proc/sysvipc/msg", uid, rmidMsg)
-	sweepIPC("/proc/sysvipc/sem", uid, rmidSem)
+// sysvTable describes a /proc/sysvipc table. The three differ: the owner
+// is column 4 (0-indexed) in sem only. In shm that column is the PID of
+// the creator and in msg the bytes queued, and the owner is column 7.
+type sysvTable struct {
+	file     string
+	uid      int // column of the owner
+	attached int // column of the attach count, 0 for none
+	rmid     func(id int)
 }
 
-func sweepIPC(path string, uid uint32, rmid func(id int)) {
+var sysvTables = []sysvTable{
+	{"shm", 7, 6, rmidShm},
+	{"msg", 7, 0, rmidMsg},
+	{"sem", 4, 0, rmidSem},
+}
+
+// sweepSysVTable destroys every object in the table at path that uid owns.
+// The id is column 1. A shared memory segment a process still has attached
+// is in use, and stays, as with systemd.
+func sweepSysVTable(path string, t sysvTable, uid uint32) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return
 	}
 	lines := strings.Split(string(data), "\n")
-	if len(lines) <= 1 {
-		return
-	}
-	for _, ln := range lines[1:] {
+	want := strconv.FormatUint(uint64(uid), 10)
+	for _, ln := range lines[1:] { // the first is the header
 		fields := strings.Fields(ln)
-		if len(fields) < 5 {
+		if len(fields) <= t.uid || fields[t.uid] != want {
 			continue
 		}
-		id, err1 := strconv.Atoi(fields[1])
-		u, err2 := strconv.ParseUint(fields[4], 10, 32)
-		if err1 != nil || err2 != nil {
+		if t.attached != 0 && fields[t.attached] != "0" {
 			continue
 		}
-		if uint32(u) == uid {
-			rmid(id)
+		if id, err := strconv.Atoi(fields[1]); err == nil {
+			t.rmid(id)
 		}
 	}
 }
