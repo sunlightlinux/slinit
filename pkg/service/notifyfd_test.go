@@ -157,3 +157,69 @@ func TestOnNotifyFDStoreRemoval(t *testing.T) {
 		}
 	})
 }
+
+func TestOnNotifyStoreAndStatusInOneMessage(t *testing.T) {
+	set, _ := newTestSet()
+	svc := NewProcessService(set, "notify-both")
+	set.AddService(svc)
+	rec := svc.Record()
+	rec.SetFDStoreMax(4)
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	rec.handleNotify(process.ParseNotifyMessage([]byte("FDSTORE=1\nFDNAME=a:b\nSTATUS=serving\nERRNO=5")), []*os.File{r})
+	if errno, _ := rec.NotifyError(); rec.NotifyStatus() != "serving" || errno != 5 {
+		t.Errorf("status %q, errno %d: lost beside FDSTORE=1", rec.NotifyStatus(), errno)
+	}
+	// "a:b" would be two names in LISTEN_FDNAMES.
+	if e := rec.FDStore().Drain(); len(e) != 1 || e[0].Name != "stored" {
+		t.Errorf("stored %+v, want one named \"stored\"", e)
+	}
+	rec.handleNotify(process.ParseNotifyMessage([]byte("STATUS=\xff\xfe")), nil)
+	if rec.NotifyStatus() != "serving" {
+		t.Errorf("status %q: not UTF-8, and taken", rec.NotifyStatus())
+	}
+	rec.handleNotify(process.ParseNotifyMessage([]byte("STATUS=")), nil)
+	if rec.NotifyStatus() != "" {
+		t.Errorf("status %q after an empty STATUS=", rec.NotifyStatus())
+	}
+}
+
+// The store follows its settings, and goes with the service.
+func TestFDStoreReloadAndUnload(t *testing.T) {
+	set, _ := newTestSet()
+	svc := NewProcessService(set, "fds-unload")
+	set.AddService(svc)
+	rec := svc.Record()
+	rec.SetFDStoreMax(1)
+	rec.SetFDStorePreserve("yes")
+	var files []*os.File
+	add := func() error {
+		r, w, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { w.Close() })
+		files = append(files, r)
+		return rec.FDStore().Add(process.FDStoreEntry{Name: "a", File: r})
+	}
+	if err := add(); err != nil {
+		t.Fatal(err)
+	}
+	rec.SetFDStoreMax(3)
+	if err := errors.Join(add(), add()); err != nil {
+		t.Errorf("after a reload raised the limit to 3: %v", err)
+	}
+	rec.SetFDStoreMax(2)
+	if n := rec.FDStore().Len(); n != 2 {
+		t.Errorf("the store holds %d after a reload lowered the limit to 2", n)
+	}
+	set.UnloadService(svc)
+	for i, f := range files {
+		if err := f.Close(); !errors.Is(err, os.ErrClosed) {
+			t.Errorf("descriptor %d is still open after the unload", i)
+		}
+	}
+}

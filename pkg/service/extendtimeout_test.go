@@ -130,7 +130,7 @@ func TestNotifyStatusShown(t *testing.T) {
 	if strings.Contains(RenderShow(svc), "StatusText=") {
 		t.Error("StatusText before any STATUS=")
 	}
-	svc.Record().handleNotify(process.NotifyMessage{Status: "Processing 3 requests"}, nil)
+	svc.Record().handleNotify(process.NotifyMessage{Status: "Processing 3 requests", HasStatus: true}, nil)
 	if got := svc.Record().NotifyStatus(); got != "Processing 3 requests" {
 		t.Errorf("NotifyStatus = %q", got)
 	}

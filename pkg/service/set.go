@@ -527,6 +527,9 @@ func (ss *ServiceSet) unloadService(svc Service, allowed func() bool) bool {
 	rec.unloadDynamicUID()
 	ss.releaseOrphanUIDs(rec)
 	rec.CloseOutputPipe()
+	if rec.fdStore != nil {
+		rec.fdStore.Close() // file-descriptor-store-preserve = yes kept it
+	}
 	if orphan != nil {
 		orphan.CloseOutputPipe()
 	}

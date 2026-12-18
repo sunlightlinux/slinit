@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 func TestParseNotifyMessageBasic(t *testing.T) {
@@ -271,4 +273,89 @@ func FuzzParseNotifyMessage(f *testing.F) {
 			t.Fatalf("negative value from %q: %+v", b, m)
 		}
 	})
+}
+
+// A daemon that sends its listener again at each reload filled the store
+// with copies of it, and the next descriptor was refused.
+func TestFDStoreTakesADescriptorOnce(t *testing.T) {
+	s := NewFDStore(2)
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	defer w.Close()
+	for i := 0; i < 3; i++ {
+		fd, err := unix.FcntlInt(r.Fd(), unix.F_DUPFD_CLOEXEC, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Add(FDStoreEntry{Name: "a", File: os.NewFile(uintptr(fd), "a")}); err != nil {
+			t.Fatalf("copy %d: %v", i, err)
+		}
+	}
+	if s.Len() != 1 {
+		t.Errorf("the store holds %d copies of one descriptor", s.Len())
+	}
+	if err := s.Add(FDStoreEntry{Name: "b", File: w}); err != nil || s.Len() != 2 {
+		t.Errorf("the pipe's other end: %v, store holds %d, want 2", err, s.Len())
+	}
+	s.Close()
+}
+
+// While too many closes wait, the kernel drops what is sent.
+func TestNotifyTakesNoDescriptorsWhileClosesWait(t *testing.T) {
+	l := testNotifyListener(t)
+	defer l.Stop()
+	l.closer.pending.Store(maxPendingCloses)
+	got := fdCapture{ch: make(chan []*os.File, 1)}
+	l.Start(got)
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	defer w.Close()
+	next := func() int {
+		t.Helper()
+		sendNotify(t, l.Path(), "FDSTORE=1", int(r.Fd()))
+		select {
+		case fds := <-got.ch:
+			for _, f := range fds {
+				f.Close()
+			}
+			return len(fds)
+		case <-time.After(20 * time.Second):
+			t.Fatal("no message")
+			return 0
+		}
+	}
+	if n := next(); n != 0 {
+		t.Errorf("%d descriptors taken", n)
+	}
+	l.closer.pending.Store(0)
+	// The reader chose the room for the next message before it waited.
+	next()
+	if n := next(); n != 1 {
+		t.Errorf("%d descriptors taken after the closes ended, want 1", n)
+	}
+}
+
+// Only the whole lines of a message longer than the buffer count.
+func TestNotifyMessageTooLong(t *testing.T) {
+	l := testNotifyListener(t)
+	defer l.Stop()
+	got := make(notifyChan, 1)
+	l.Start(got)
+	body := "READY=1\nSTATUS="
+	body += strings.Repeat("x", 4096-len(body)-len("\nMAINPID=12")) + "\nMAINPID=1234"
+	sendNotify(t, l.Path(), body)
+	select {
+	case m := <-got:
+		if !m.Ready || m.HasMainPID {
+			t.Errorf("READY=1 %v, MAINPID=%d taken %v; want the first and not the cut one", m.Ready, m.MainPID, m.HasMainPID)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("no message")
+	}
 }

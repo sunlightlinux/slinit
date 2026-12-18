@@ -1,6 +1,7 @@
 package process
 
 import (
+	"bytes"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -47,7 +48,13 @@ type NotifySocketListener struct {
 
 	wg     sync.WaitGroup
 	stopCh chan struct{}
+
+	closer *FDCloser // for the descriptors that come with messages
 }
+
+// ShareCloser makes the listener use c, the service's, for the
+// descriptors it closes itself. Before Start.
+func (l *NotifySocketListener) ShareCloser(c *FDCloser) { l.closer = c }
 
 // NewNotifySocketListener creates a Unix datagram socket at
 // /run/slinit/notify/<service>.sock. The socket is writable by anyone,
@@ -104,6 +111,7 @@ func NewNotifySocketListener(serviceName string, uid, gid uint32) (*NotifySocket
 		path:   path,
 		conn:   conn,
 		stopCh: make(chan struct{}),
+		closer: &FDCloser{},
 	}, nil
 }
 
@@ -117,8 +125,16 @@ func (l *NotifySocketListener) Start(handler NotifySocketHandler) {
 	crashguard.Go1("process.Start/readLoop", l.readLoop, handler)
 }
 
+// notifyStopWait is how long Stop waits for the reader.
+const notifyStopWait = 2 * time.Second
+
 // Stop tells the reader goroutine to exit, closes the socket, removes
 // the on-disk path, and waits for the goroutine. Idempotent.
+//
+// Closing the socket also closes the descriptors in messages nobody read,
+// and the kernel can be made to wait in that (FDCloser); the caller holds
+// the service set's lock, so it is not waited for longer than
+// notifyStopWait. A reader left behind hands nothing more over.
 func (l *NotifySocketListener) Stop() {
 	select {
 	case <-l.stopCh:
@@ -126,11 +142,22 @@ func (l *NotifySocketListener) Stop() {
 	default:
 		close(l.stopCh)
 	}
-	if l.conn != nil {
-		l.conn.Close()
-	}
 	_ = os.Remove(l.path)
-	l.wg.Wait()
+	done := make(chan struct{})
+	crashguard.Go("process.NotifySocketListener.Stop", func() {
+		defer close(done)
+		if l.conn != nil {
+			l.conn.Close()
+		}
+		l.wg.Wait()
+	})
+	t := time.NewTimer(notifyStopWait)
+	defer t.Stop()
+	select {
+	case <-done:
+	case <-t.C:
+		fmt.Fprintf(os.Stderr, "slinit: notify socket %s: a descriptor sent to it does not close, going on without\n", l.path)
+	}
 }
 
 // notifyRecvmsg is unix.Recvmsg, and notifyRetryDelay how long readLoop
@@ -147,10 +174,19 @@ func (l *NotifySocketListener) readLoop(handler NotifySocketHandler) {
 	if err != nil {
 		return
 	}
+	if l.closer == nil {
+		l.closer = &FDCloser{}
+	}
 	bodyBuf := make([]byte, 4096)
-	oobBuf := make([]byte, unix.CmsgSpace(32*4)+unix.CmsgSpace(unix.SizeofUcred)+unix.CmsgSpace(4))
+	// Room for all a message can carry (SCM_MAX_FD). The kernel puts the
+	// pidfd last, so with less room the sender's descriptors would push
+	// it out, and the sender would go unchecked.
+	oobAll := make([]byte, unix.CmsgSpace(253*4)+unix.CmsgSpace(unix.SizeofUcred)+unix.CmsgSpace(4))
+	// Room for the credentials alone: the kernel then drops descriptors
+	// itself. For while too many closes are waiting.
+	oobCreds := oobAll[:unix.CmsgSpace(unix.SizeofUcred)]
 
-	failing := false
+	failing, refusing := false, false
 	for {
 		select {
 		case <-l.stopCh:
@@ -158,11 +194,20 @@ func (l *NotifySocketListener) readLoop(handler NotifySocketHandler) {
 		default:
 		}
 		var (
-			n, oobn int
-			recvErr error
+			n, oobn, flags int
+			recvErr        error
 		)
+		oobBuf := oobAll
+		if l.closer.pending.Load() < maxPendingCloses {
+			refusing = false
+		} else if refusing || l.closer.Busy() {
+			if !refusing {
+				fmt.Fprintf(os.Stderr, "slinit: notify socket %s: %d descriptors sent to it do not close, taking no more\n", l.path, maxPendingCloses)
+			}
+			oobBuf, refusing = oobCreds, true
+		}
 		ctlErr := rawConn.Read(func(fd uintptr) bool {
-			n, oobn, _, _, recvErr = notifyRecvmsg(int(fd), bodyBuf, oobBuf, unix.MSG_CMSG_CLOEXEC)
+			n, oobn, flags, _, recvErr = notifyRecvmsg(int(fd), bodyBuf, oobBuf, unix.MSG_CMSG_CLOEXEC)
 			// Net.UnixConn puts the underlying fd in non-blocking mode
 			// so it can integrate with the netpoller. When there is no
 			// datagram queued Recvmsg returns EAGAIN; tell the runtime
@@ -197,7 +242,14 @@ func (l *NotifySocketListener) readLoop(handler NotifySocketHandler) {
 			continue
 		}
 		failing = false
-		msg := ParseNotifyMessage(bodyBuf[:n])
+		body := bodyBuf[:n]
+		if flags&unix.MSG_TRUNC != 0 {
+			// Longer than the buffer: the last line is cut short, and
+			// MAINPID=1234 may have become MAINPID=12.
+			body = body[:bytes.LastIndexByte(body, '\n')+1]
+		}
+		msg := ParseNotifyMessage(body)
+		msg.FDsLost = flags&unix.MSG_CTRUNC != 0
 		var fds []*os.File
 		var fromSelf bool
 		pidfdPID := 0 // the sender as its pidfd names it; 0: none, or gone
@@ -226,15 +278,24 @@ func (l *NotifySocketListener) readLoop(handler NotifySocketHandler) {
 						continue
 					}
 					for _, fd := range rights {
-						fds = append(fds, os.NewFile(uintptr(fd), fmt.Sprintf("fdstore-%d", fd)))
+						if f, err := l.closer.foreignFile(fd); err == nil {
+							fds = append(fds, f)
+						} else {
+							msg.FDsLost = true
+						}
 					}
 				}
 			}
 		}
 		sender, ok := notifySender(msg.SenderPID, pidfdPID)
+		select {
+		case <-l.stopCh:
+			ok = false // Stop may have gone on without us
+		default:
+		}
 		if !ok {
 			for _, f := range fds {
-				f.Close()
+				l.closer.Close(f)
 			}
 			continue
 		}
@@ -244,7 +305,7 @@ func (l *NotifySocketListener) readLoop(handler NotifySocketHandler) {
 			// Sync's barrier: slinit is no process of the service, and
 			// closing the descriptor is the answer.
 			for _, f := range fds {
-				f.Close()
+				l.closer.Close(f)
 			}
 			continue
 		}

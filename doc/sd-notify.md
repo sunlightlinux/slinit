@@ -37,19 +37,28 @@ the service has exited and slinit is tearing it down — is dropped, not
 waited for: an `EXTEND_TIMEOUT_USEC=` sent on the way out has nothing
 left to extend.
 
+A message may carry up to 253 descriptors, the kernel's limit (32 before
+4.22.0). slinit closes the ones it does not keep in the background, as
+that can take as long as whoever made the file likes; with 64 such closes
+of one service waiting, it takes no more descriptors from its socket until
+some end. `SO_LINGER` is turned off on a socket slinit closes this way.
+
+Of a message longer than 4096 bytes, the lines that are whole in the first
+4096 count.
+
 ## The keys
 
 | Key | slinit | Since |
 |---|---|---|
 | `READY=1` | the service is STARTED; a `WATCHDOG=1` before it does not count | 4.1.0 |
-| `STATUS=…` | logged when it changes; `slinitctl status` shows it as *Status:*, `show` as `StatusText=` | 4.6.0 (shown) |
+| `STATUS=…` | logged when it changes; `slinitctl status` shows it as *Status:*, `show` as `StatusText=`; an empty one clears it, and one that is not UTF-8 is ignored (since 4.22.0) | 4.6.0 (shown) |
 | `ERRNO=…`, `BUSERROR=…` | shown as *Error:* and `StatusErrno=` / `StatusBusError=`; `ERRNO=0` clears | 4.6.0 |
 | `WATCHDOG=1` | keepalive for `watchdog-timeout` | 4.1.0 |
 | `WATCHDOG=trigger` | the watchdog action now (watchdog signal, then the restart policy), with or without `watchdog-timeout`; once started (systemd also acts during the start) | 4.6.0 |
 | `WATCHDOG_USEC=…` | the watchdog timeout for the rest of the run, from now; arms one where none was configured; `0` turns it off; kept however early it comes | 4.6.0 |
 | `EXTEND_TIMEOUT_USEC=…` | the start, stop or abort timeout, `runtime-max-sec` and the watchdog fire no sooner than this from now | 4.6.0 |
 | `RESTART_RESET=1` | the `restart-steps` / `restart-delay-step` backoff starts over | 4.6.0 |
-| `FDSTORE=1`, `FDNAME=…` | the attached descriptors go to the fd store (`file-descriptor-store-max`) and come back on the next start | 1.10.55 |
+| `FDSTORE=1`, `FDNAME=…` | the attached descriptors go to the fd store (`file-descriptor-store-max`) and come back on the next start; one that is already stored is not stored twice (since 4.22.0). A name that is not valid is ignored and the descriptor stored as `stored` | 1.10.55 |
 | `FDSTOREREMOVE=1`, `FDSTOREWIPE=…` | remove stored descriptors by name or by glob | 3.6.0 |
 | `BARRIER=1` | works: slinit closes every descriptor it does not store, which is what `sd_notify_barrier()` waits for | — |
 | `STOPPING=1` | parsed, no effect: the exit that follows is judged as any exit is | — |

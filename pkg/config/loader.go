@@ -607,6 +607,7 @@ func (dl *DirLoader) reloadStopped(svc service.Service, desc *ServiceDescription
 		// A filter the old record attached may still be on the cgroup
 		// the new one inherits: the new record must know to detach it.
 		newSvc.Record().CarryFilterState(svc.Record())
+		newSvc.Record().CarryFDStore(svc.Record())
 		dl.set.ReplaceService(svc, newSvc)
 		switch {
 		case changed && dl.set.OnServiceLoaded != nil:

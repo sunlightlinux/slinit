@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/sunlightlinux/slinit/internal/crashguard"
 	"github.com/sunlightlinux/slinit/pkg/process"
@@ -866,7 +867,9 @@ type ServiceRecord struct {
 	fdStoreMax      int
 	fdStore         *process.FDStore
 	fdStorePreserve string // "" | "no" | "yes" | "on-success" (systemd v261)
-	notifySock      *process.NotifySocketListener
+	// fdCloser closes what the service sent with sd_notify, stored or not.
+	fdCloser   process.FDCloser
+	notifySock *process.NotifySocketListener
 	// notifyStatus is the last STATUS= the service sent (OnNotify), a
 	// string; shown as StatusText, and read without queueMu, as the
 	// notify listener writes it without.
@@ -1543,8 +1546,12 @@ func (sr *ServiceRecord) releaseDynamicUID() {
 // service. A value > 0 enables a $NOTIFY_SOCKET listener at BringUp.
 func (sr *ServiceRecord) SetFDStoreMax(n int) {
 	sr.fdStoreMax = n
-	if n > 0 && sr.fdStore == nil {
+	switch {
+	case sr.fdStore != nil:
+		sr.fdStore.SetMax(n) // a reload
+	case n > 0:
 		sr.fdStore = process.NewFDStore(n)
+		sr.fdStore.ShareCloser(&sr.fdCloser)
 	}
 }
 
@@ -1556,6 +1563,21 @@ func (sr *ServiceRecord) FDStoreMax() int { return sr.fdStoreMax }
 // clear on stop; "yes" retain until daemon exit; "on-success" retain
 // only across a clean exit. No-op when the store is disabled.
 func (sr *ServiceRecord) SetFDStorePreserve(mode string) { sr.fdStorePreserve = mode }
+
+// CarryFDStore moves what from's store holds to this record, which takes
+// its place at a reload.
+func (sr *ServiceRecord) CarryFDStore(from *ServiceRecord) {
+	if from.fdStore == nil {
+		return
+	}
+	for _, e := range from.fdStore.Drain() {
+		if sr.fdStore == nil {
+			sr.fdCloser.Close(e.File)
+		} else if err := sr.fdStore.Add(e); err != nil {
+			sr.services.logger.Error("Service '%s': stored fd %q not kept: %v", sr.serviceName, e.Name, err)
+		}
+	}
+}
 
 // FDStore returns the underlying store (nil when the feature is off).
 func (sr *ServiceRecord) FDStore() *process.FDStore { return sr.fdStore }
@@ -1581,7 +1603,7 @@ func (sr *ServiceRecord) OnNotify(msg process.NotifyMessage, fds []*os.File) {
 	// mark a smooth-recovery relaunch ready at once.
 	if !sr.notifySenderAllowed(msg.SenderPID) {
 		for _, f := range fds {
-			_ = f.Close()
+			sr.fdCloser.Close(f)
 		}
 		return
 	}
@@ -1652,11 +1674,21 @@ func (sr *ServiceRecord) handleNotify(msg process.NotifyMessage, fds []*os.File)
 		msg.FDStore = false
 	}
 	if msg.FDStore && sr.fdStore != nil {
+		name := msg.FDName
+		if name != "" && !process.ValidFDName(name) {
+			// A ':' in it would shift every name after it in LISTEN_FDNAMES.
+			sr.services.logger.Error("Service '%s': FDNAME=%q is not a valid name, ignoring it",
+				sr.serviceName, name)
+			name = ""
+		}
+		if name == "" {
+			name = "stored"
+		}
+		if msg.FDsLost {
+			sr.services.logger.Error("Service '%s': not all descriptors sent with FDSTORE=1 could be received",
+				sr.serviceName)
+		}
 		for _, f := range fds {
-			name := msg.FDName
-			if name == "" {
-				name = "stored"
-			}
 			if err := sr.fdStore.Add(process.FDStoreEntry{Name: name, File: f}); err != nil {
 				sr.services.logger.Error(
 					"Service '%s': fd-store rejected fd %s: %v",
@@ -1666,7 +1698,7 @@ func (sr *ServiceRecord) handleNotify(msg process.NotifyMessage, fds []*os.File)
 		sr.services.logger.Info(
 			"Service '%s': fd-store accepted %d fd(s); store=%d/%d",
 			sr.serviceName, len(fds), sr.fdStore.Len(), sr.fdStoreMax)
-		return
+		fds = nil
 	}
 	// Anything we were handed and did not take ownership of has to be
 	// closed here. The store's Add() closes on both of its rejection
@@ -1684,7 +1716,7 @@ func (sr *ServiceRecord) handleNotify(msg process.NotifyMessage, fds []*os.File)
 	// resource use in PID 1 driven by untrusted input — reached from a
 	// service rather than from a mount path.
 	for _, f := range fds {
-		_ = f.Close()
+		sr.fdCloser.Close(f)
 	}
 
 	if msg.HasErrno {
@@ -1696,9 +1728,16 @@ func (sr *ServiceRecord) handleNotify(msg process.NotifyMessage, fds []*os.File)
 
 	// Logged when it changes: a daemon may resend the same STATUS= every
 	// few seconds (php-fpm does), and each would be a line in PID 1's log.
-	if msg.Status != "" && msg.Status != sr.NotifyStatus() {
+	// An empty one clears it.
+	if msg.HasStatus && msg.Status != sr.NotifyStatus() {
+		if !utf8.ValidString(msg.Status) {
+			sr.services.logger.Error("Service '%s': STATUS=%q is not valid UTF-8, ignoring", sr.serviceName, msg.Status)
+			return
+		}
 		sr.notifyStatus.Store(msg.Status)
-		sr.services.logger.Info("Service '%s': status %q", sr.serviceName, msg.Status)
+		if msg.Status != "" {
+			sr.services.logger.Info("Service '%s': status %q", sr.serviceName, msg.Status)
+		}
 	}
 }
 
@@ -1817,6 +1856,7 @@ func (sr *ServiceRecord) setupNotifySocket(uid, gid uint32) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	l.ShareCloser(&sr.fdCloser)
 	sr.notifySock = l
 	l.Start(sr)
 	return l.Path(), nil

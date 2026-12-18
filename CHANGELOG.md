@@ -363,6 +363,27 @@ verified with `git tag -v`.
   timeout had passed: frozen, it can send no keepalive. The watchdog now
   waits for the thaw and counts from there, as in systemd.
 
+- A descriptor sent with an sd_notify message could stop slinit. slinit
+  closed what it did not keep, and at the service's end what the store
+  held, and waited for it; a close can take as long as whoever made the
+  file likes, and the service set stayed locked meanwhile. Such descriptors
+  are closed in the background, as systemd does, and one in non-blocking
+  mode is no longer watched by slinit's own event loop, which woke up for
+  all the traffic of a stored socket.
+
+- sd_notify: a message may carry 253 descriptors, as with systemd; all but
+  the first 32 or so were dropped without a message, and the sender was
+  then not checked by its pidfd. A descriptor that is stored already does
+  not take another place in the store. `STATUS=` and `ERRNO=` beside
+  `FDSTORE=1` count; an empty `STATUS=` clears the text; a status that is
+  not UTF-8, an invalid `FDNAME=` and the cut last line of a message over
+  4096 bytes are ignored.
+
+- `file-descriptor-store-max`: a reload that changes it applies to the store
+  there is. The descriptors `file-descriptor-store-preserve = yes` kept are
+  closed when the service is unloaded, and go with it when a reload changes
+  its type.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

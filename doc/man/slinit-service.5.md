@@ -468,6 +468,10 @@ what tells you the oldest slinit your configuration will run on. See
     `:` or a non-printable character, is ignored. Fds attached to a
     removal are closed, not stored.
 
+    An fd that is already in the store is not stored again. A reload
+    that changes *N* applies at once; what the store holds beyond a
+    lower *N* is closed, the newest first (both since 4.22.0).
+
     The store lives in slinit's memory — a daemon restart loses
     everything, matching systemd. `0` (default) disables the
     feature; an unconfigured service has no `$NOTIFY_SOCKET`.

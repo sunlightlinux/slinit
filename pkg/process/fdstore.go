@@ -31,12 +31,35 @@ type FDStore struct {
 	mu      sync.Mutex
 	max     int
 	entries []FDStoreEntry
+	closer  *FDCloser
 }
 
 // NewFDStore creates an empty store with the given capacity (0 means
 // disabled — no fds will be accepted).
 func NewFDStore(max int) *FDStore {
-	return &FDStore{max: max}
+	return &FDStore{max: max, closer: &FDCloser{}}
+}
+
+// ShareCloser makes the store close its descriptors with c, the
+// service's.
+func (s *FDStore) ShareCloser(c *FDCloser) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.closer = c
+}
+
+// SetMax changes the capacity. What is stored beyond it is dropped, the
+// newest first.
+func (s *FDStore) SetMax(max int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.max = max
+	keep := min(len(s.entries), s.max)
+	for _, e := range s.entries[keep:] {
+		s.closer.Close(e.File)
+	}
+	clear(s.entries[keep:])
+	s.entries = s.entries[:keep]
 }
 
 // Add inserts an entry. When the store is full or max == 0 the new
@@ -46,15 +69,21 @@ func (s *FDStore) Add(e FDStoreEntry) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.max <= 0 {
-		if e.File != nil {
-			e.File.Close()
-		}
+		s.closer.Close(e.File)
 		return fmt.Errorf("fd-store disabled (max=0)")
 	}
-	if len(s.entries) >= s.max {
-		if e.File != nil {
-			e.File.Close()
+	// A descriptor that is already stored does not take a second place,
+	// as in systemd: a daemon may send its listeners again at each reload.
+	if e.File != nil {
+		for _, have := range s.entries {
+			if have.File != nil && sameFile(int(have.File.Fd()), int(e.File.Fd())) {
+				s.closer.Close(e.File)
+				return nil
+			}
 		}
+	}
+	if len(s.entries) >= s.max {
+		s.closer.Close(e.File)
 		return fmt.Errorf("fd-store full (max=%d)", s.max)
 	}
 	s.entries = append(s.entries, e)
@@ -74,9 +103,7 @@ func (s *FDStore) Remove(match func(name string) bool) int {
 			kept = append(kept, e)
 			continue
 		}
-		if e.File != nil {
-			e.File.Close()
-		}
+		s.closer.Close(e.File)
 		n++
 	}
 	clear(s.entries[len(kept):]) // no stale *os.File left in the backing array
@@ -211,7 +238,11 @@ func (s *FDStore) Len() int {
 }
 
 // Max reports the configured capacity.
-func (s *FDStore) Max() int { return s.max }
+func (s *FDStore) Max() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.max
+}
 
 // Close closes every stored file. Called when the service is unloaded
 // or the daemon is shutting down — otherwise the fds leak.
@@ -219,9 +250,7 @@ func (s *FDStore) Close() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, e := range s.entries {
-		if e.File != nil {
-			e.File.Close()
-		}
+		s.closer.Close(e.File)
 	}
 	s.entries = nil
 }
@@ -243,7 +272,10 @@ type NotifyMessage struct {
 	HasFDStoreWipe bool
 	FDName         string
 	Watchdog       bool
-	Status         string
+	// Status is STATUS=; HasStatus tells an empty one, which clears the
+	// text shown, from none at all.
+	Status    string
+	HasStatus bool
 	// ExtendTimeout is EXTEND_TIMEOUT_USEC=: the time from now the
 	// service asks to be given before its start or stop timeout; 0 none.
 	ExtendTimeout time.Duration
@@ -275,6 +307,9 @@ type NotifyMessage struct {
 	// SenderPID is the sending process, from the SCM_CREDENTIALS the
 	// kernel attaches (SO_PASSCRED); 0 when the message carried none.
 	SenderPID int
+	// FDsLost says not all the descriptors sent with the message arrived:
+	// slinit had none left, or takes none now (FDCloser.Busy).
+	FDsLost bool
 }
 
 // ParseNotifyMessage parses the text portion of a sd_notify datagram.
@@ -326,7 +361,7 @@ func ParseNotifyMessage(body []byte) NotifyMessage {
 				m.WatchdogUSec, m.HasWatchdogUSec = time.Duration(us)*time.Microsecond, true
 			}
 		case "STATUS":
-			m.Status = string(val)
+			m.Status, m.HasStatus = string(val), true
 		case "MAINPID":
 			m.MainPID, m.HasMainPID = parseNotifyPID(string(val)), true
 		case "NOTIFYACCESS":

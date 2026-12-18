@@ -3655,9 +3655,7 @@ func (s *ProcessService) startProcess() error {
 	// with a failed start, as the drain already decided): close our
 	// copies, or they stay open until a GC runs their finalizers.
 	for _, e := range params.StoredFDs {
-		if e.File != nil {
-			e.File.Close()
-		}
+		s.Record().fdCloser.Close(e.File)
 	}
 	if err != nil {
 		// Record it before unwinding: the error names the stage and the
