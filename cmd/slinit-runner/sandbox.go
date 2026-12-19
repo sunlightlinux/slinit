@@ -88,6 +88,12 @@ func applySandbox(s sandboxSpec) (err error) {
 	if err := mountSyscall("", "/", "", unix.MS_REC|unix.MS_PRIVATE, ""); err != nil {
 		return fmt.Errorf("make / private: %w", err)
 	}
+	// What is bound from is taken before the first mount can hide it.
+	binds, closeBinds, err := s.openBindSources()
+	if err != nil {
+		return err
+	}
+	defer closeBinds()
 
 	// The service's own directories become mount points of their own
 	// before anything is made read-only, so that protect-system and
@@ -159,18 +165,23 @@ func applySandbox(s sandboxSpec) (err error) {
 		}
 	}
 
-	if err := applyProtectHome(s.protectHome, ownPaths); err != nil {
-		return err
-	}
-
 	// A read-only tmpfs is mounted writable and made read-only after
 	// the binds, which may need to create their targets in it (systemd's
-	// own TemporaryFileSystem=/var:ro + BindReadOnlyPaths=/var/lib/x).
+	// own TemporaryFileSystem=/var:ro + BindReadOnlyPaths=/var/lib/x, and
+	// ProtectHome=tmpfs + BindPaths=/home/x).
 	type roTmpfs struct {
 		path  string
 		flags uintptr
 	}
 	var roLater []roTmpfs
+	homes, err := applyProtectHome(s.protectHome, ownPaths)
+	if err != nil {
+		return err
+	}
+	for _, h := range homes {
+		roLater = append(roLater, roTmpfs{h, unix.MS_NOSUID | unix.MS_NODEV | unix.MS_RDONLY})
+	}
+
 	for _, entry := range s.temporaryFilesystem {
 		path, _, _ := strings.Cut(entry, ":")
 		real, flags, err := mountTmpfsEntry(entry)
@@ -190,7 +201,7 @@ func applySandbox(s sandboxSpec) (err error) {
 		path, _, _ := strings.Cut(entry, ":")
 		keep = append(keep, c(path))
 	}
-	keep = append(keep, ownPaths...)
+	keep = append(append(keep, ownPaths...), homes...)
 	if err := applyProtectSystem(s.protectSystem, keep); err != nil {
 		return err
 	}
@@ -202,16 +213,15 @@ func applySandbox(s sandboxSpec) (err error) {
 	// Bind-mounts: writable first so a read-only overlay later (either
 	// from BindReadOnlyPaths or ReadOnlyPaths) can still re-flip the
 	// same dst to ro. systemd's order is the same.
-	for _, entry := range s.bindPaths {
-		src, dst, err := resolveBindEntry(entry)
+	for _, b := range binds {
+		if b.ro {
+			continue
+		}
+		dst, err := b.mount(nil)
 		if err != nil {
 			return err
 		}
-		_, conf, _ := strings.Cut(entry, ":")
-		canon[conf] = dst
-		if err := bindMount(src, dst, false); err != nil {
-			return err
-		}
+		canon[b.dst] = dst
 	}
 	// A temporary-filesystem or bind-paths mount above a service
 	// directory hides it: bind it again inside, as systemd mounts it on
@@ -223,9 +233,10 @@ func applySandbox(s sandboxSpec) (err error) {
 		path, _, _ := strings.Cut(e, ":")
 		covers = append(covers, c(path))
 	}
-	for _, e := range s.bindPaths {
-		_, dst, _ := strings.Cut(e, ":")
-		covers = append(covers, c(dst))
+	for _, b := range binds {
+		if !b.ro {
+			covers = append(covers, c(b.dst))
+		}
 	}
 	if err := rebindHiddenServiceDirs(own, covers); err != nil {
 		return err
@@ -233,16 +244,15 @@ func applySandbox(s sandboxSpec) (err error) {
 	// A read-only bind above one of the service's own directories leaves
 	// it writable, the deeper path winning as in systemd; one on the
 	// directory itself or below it makes it (or that part) read-only.
-	for _, entry := range s.bindROPaths {
-		src, dst, err := resolveBindEntry(entry)
+	for _, b := range binds {
+		if !b.ro {
+			continue
+		}
+		dst, err := b.mount(ownPaths)
 		if err != nil {
 			return err
 		}
-		_, conf, _ := strings.Cut(entry, ":")
-		canon[conf] = dst
-		if err := bindMount(src, dst, true, ownBelow(dst, ownPaths)...); err != nil {
-			return err
-		}
+		canon[b.dst] = dst
 	}
 	for _, t := range roLater {
 		if err := mountOn("", t.path, "", unix.MS_REMOUNT|unix.MS_BIND|t.flags, ""); err != nil {
@@ -268,12 +278,17 @@ func applySandbox(s sandboxSpec) (err error) {
 			}
 		}
 	}
-	for _, entry := range s.bindROPaths {
-		_, dst, _ := strings.Cut(entry, ":")
-		pinned = append(pinned, c(dst))
+	for _, b := range binds {
+		if b.ro {
+			pinned = append(pinned, c(b.dst))
+		}
 	}
-	for _, p := range s.readWritePaths {
+	for _, entry := range s.readWritePaths {
+		p, optional := optionalPath(entry)
 		real, err := resolvePath(p, false)
+		if optional && isMissing(err) {
+			continue
+		}
 		if err != nil {
 			return fmt.Errorf("read-write-path %q: %w", p, err)
 		}
@@ -287,13 +302,18 @@ func applySandbox(s sandboxSpec) (err error) {
 	// it: the deeper path wins, as in systemd. The read-only remount
 	// covers the submounts its recursive bind brings along, the
 	// read-write binds made just above among them, so they are kept.
-	for _, p := range s.readOnlyPaths {
+	for _, entry := range s.readOnlyPaths {
+		p, optional := optionalPath(entry)
 		real, err := resolvePath(p, false)
+		if optional && isMissing(err) {
+			continue
+		}
 		if err != nil {
 			return fmt.Errorf("read-only-path %q: %w", p, err)
 		}
 		var holes []string
 		for _, rw := range s.readWritePaths {
+			rw, _ := optionalPath(rw)
 			if rw := c(rw); rw != real && underAny(rw, []string{real}) {
 				holes = append(holes, rw)
 			}
@@ -338,9 +358,8 @@ func applySandbox(s sandboxSpec) (err error) {
 	// failed is. An inaccessible path above it is the admin's to set:
 	// it hides the directory on purpose, as systemd lets it.
 	var exact []string
-	for _, e := range append(append([]string{}, s.bindPaths...), s.bindROPaths...) {
-		_, dst, _ := strings.Cut(e, ":")
-		exact = append(exact, dst, c(dst))
+	for _, b := range binds {
+		exact = append(exact, b.dst, c(b.dst))
 	}
 	for _, e := range s.temporaryFilesystem {
 		path, _, _ := strings.Cut(e, ":")
@@ -406,6 +425,7 @@ func (s sandboxSpec) checkPaths() error {
 	}
 	for _, e := range append(append([]string{}, s.bindPaths...), s.bindROPaths...) {
 		src, dst, _ := strings.Cut(e, ":")
+		src, _ = optionalPath(src)
 		if err := check("bind source", src); err != nil {
 			return err
 		}
@@ -418,6 +438,7 @@ func (s sandboxSpec) checkPaths() error {
 		"inaccessible-path": s.inaccessiblePaths, "no-exec-path": s.noExecPaths, "exec-path": s.execPaths,
 	} {
 		for _, p := range paths {
+			p, _ = optionalPath(p)
 			if err := check(setting, p); err != nil {
 				return err
 			}
@@ -434,25 +455,28 @@ func (s sandboxSpec) checkPaths() error {
 //
 // Paths that don't exist are silently skipped (minimal containers may
 // legitimately lack /root or /run/user).
-func applyProtectHome(mode string, keep []string) error {
+//
+// The tmpfs mounts are returned, still writable: the caller makes them
+// read-only once the binds have their targets in them.
+func applyProtectHome(mode string, keep []string) (tmpfs []string, err error) {
 	if mode == "" {
-		return nil
+		return nil, nil
 	}
 	targets := []string{"/home", "/root", "/run/user"}
 	for _, t := range targets {
 		if _, ok, err := resolveExisting(t); err != nil {
-			return fmt.Errorf("protect-home %s: %w", t, err)
+			return nil, fmt.Errorf("protect-home %s: %w", t, err)
 		} else if !ok {
 			continue
 		}
 		switch mode {
 		case "yes":
 			if err := mountInaccessible(t); err != nil {
-				return fmt.Errorf("protect-home %s: %w", t, err)
+				return nil, fmt.Errorf("protect-home %s: %w", t, err)
 			}
 		case "read-only":
 			if err := remountROExcept(t, keep); err != nil {
-				return fmt.Errorf("protect-home %s: %w", t, err)
+				return nil, fmt.Errorf("protect-home %s: %w", t, err)
 			}
 		case "tmpfs":
 			mode := "mode=0755"
@@ -461,16 +485,17 @@ func applyProtectHome(mode string, keep []string) error {
 			}
 			real, err := resolvePath(t, false)
 			if err == nil {
-				err = mountOn("tmpfs", real, "tmpfs", unix.MS_NOSUID|unix.MS_NODEV|unix.MS_RDONLY, mode)
+				err = mountOn("tmpfs", real, "tmpfs", unix.MS_NOSUID|unix.MS_NODEV, mode)
 			}
 			if err != nil {
-				return fmt.Errorf("protect-home tmpfs %s: %w", t, err)
+				return nil, fmt.Errorf("protect-home tmpfs %s: %w", t, err)
 			}
+			tmpfs = append(tmpfs, real)
 		default:
-			return fmt.Errorf("unknown protect-home mode %q", mode)
+			return nil, fmt.Errorf("unknown protect-home mode %q", mode)
 		}
 	}
-	return nil
+	return tmpfs, nil
 }
 
 // applyProtectProc mounts a new procfs instance on /proc with hidepid=
@@ -582,31 +607,6 @@ func tmpfsOptions(opts string) (uintptr, string) {
 		}
 	}
 	return flags, strings.Join(data, ",")
-}
-
-// resolveBindEntry resolves the two sides of one "src:dst" entry of
-// --bind-path or --bind-ro-path (mounttarget.go): the source must
-// exist; the destination is created as a directory if missing,
-// matching systemd's documented behaviour, each component made in the
-// directory before it and never through a link the rule refuses. The
-// source goes through the same rule as the destination: a link the
-// service's user planted in it would bind a tree of the user's choosing
-// into the sandbox, past what inaccessible-paths and protect-home hide.
-func resolveBindEntry(entry string) (src, dst string, err error) {
-	csrc, cdst, ok := strings.Cut(entry, ":")
-	if !ok {
-		return "", "", fmt.Errorf("bind entry missing ':' delimiter: %q", entry)
-	}
-	if src, err = resolvePath(csrc, false); err != nil {
-		return "", "", fmt.Errorf("bind source %s: %w", csrc, err)
-	}
-	if dst, err = resolvePath(cdst, true); err != nil {
-		return "", "", fmt.Errorf("bind destination %s: %w", cdst, err)
-	}
-	if dst == "/" {
-		return "", "", fmt.Errorf("bind destination %s: %w", cdst, errRootTarget)
-	}
-	return src, dst, nil
 }
 
 // ownBelow lists the service's own directories strictly below real, the
@@ -2078,11 +2078,19 @@ func applyExecPaths(noexec, exec []string, keep ...string) error {
 		exec bool
 	}
 	var all []entry
-	for _, p := range noexec {
-		all = append(all, entry{p, false})
-	}
-	for _, p := range exec {
-		all = append(all, entry{p, true})
+	for _, list := range []struct {
+		paths []string
+		exec  bool
+	}{{noexec, false}, {exec, true}} {
+		for _, e := range list.paths {
+			p, optional := optionalPath(e)
+			if optional {
+				if _, err := resolvePath(p, false); isMissing(err) {
+					continue
+				}
+			}
+			all = append(all, entry{p, list.exec})
+		}
 	}
 	real := make([]string, len(all))
 	for i, e := range all {

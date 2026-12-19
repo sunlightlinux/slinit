@@ -247,6 +247,36 @@ func TestParseBindPathsRejectsBadPath(t *testing.T) {
 	}
 }
 
+// "-" marks a path that is skipped when it is missing at the start, as in
+// systemd; what follows it is validated as ever.
+func TestParseOptionalSandboxPaths(t *testing.T) {
+	const head = "type = process\ncommand = /bin/true\n"
+	d, err := Parse(strings.NewReader(head+"read-only-paths = -/a/ /b\nread-write-paths = -/c\nno-exec-paths = -/d\n"+
+		"exec-paths = -/e\nbind-paths = -/f -/g/:/h\nbind-read-only-paths = -/i:/j\n"), "svc", "test-file")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		got  []string
+		want string
+	}{
+		{d.ReadOnlyPaths, "-/a /b"}, {d.ReadWritePaths, "-/c"}, {d.NoExecPaths, "-/d"}, {d.ExecPaths, "-/e"},
+		{d.BindPaths, "-/f:/f -/g:/h"}, {d.BindReadOnlyPaths, "-/i:/j"},
+	} {
+		if got := strings.Join(c.got, " "); got != c.want {
+			t.Errorf("got %q; want %q", got, c.want)
+		}
+	}
+	for _, line := range []string{
+		"read-only-paths = -", "read-only-paths = -a", "read-only-paths = --/a", "read-write-paths = -/a/../b",
+		"bind-paths = -a", "bind-paths = /a:-/b", "inaccessible-paths = -/a",
+	} {
+		if _, err := Parse(strings.NewReader(head+line+"\n"), "svc", "test-file"); err == nil {
+			t.Errorf("%q was accepted", line)
+		}
+	}
+}
+
 // TestSandboxExpansionFlowsToRecord ensures the #3b fields reach the
 // ServiceRecord and trigger CLONE_NEWNS via SandboxConfig.Active().
 func TestSandboxExpansionFlowsToRecord(t *testing.T) {

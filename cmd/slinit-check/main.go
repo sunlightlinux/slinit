@@ -1075,7 +1075,7 @@ func checkStrictRun(desc *config.ServiceDescription, name string) int {
 		}
 	}
 	for _, d := range desc.ReadWritePaths {
-		if under(strings.Replace(filepath.Clean(d), "/var/run", "/run", 1)) {
+		if under(strings.Replace(filepath.Clean(strings.TrimPrefix(d, "-")), "/var/run", "/run", 1)) {
 			return 0
 		}
 	}

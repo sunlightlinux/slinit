@@ -483,10 +483,10 @@ PrivateNetwork=yes
 			t.Errorf("%s = %q; want %q", name, got, want)
 		}
 	}
-	check("read-only-paths", desc.ReadOnlyPaths, []string{"/etc", there})
-	check("read-write-paths", desc.ReadWritePaths, []string{"/var/lib/probe"})
+	check("read-only-paths", desc.ReadOnlyPaths, []string{"/etc", "-" + there, "-/nonexistent/ro"})
+	check("read-write-paths", desc.ReadWritePaths, []string{"-/nonexistent/rw", "/var/lib/probe"})
 	check("inaccessible-paths", desc.InaccessiblePaths, []string{"/nonexistent/hidden", "/boot"})
-	check("bind-read-only-paths", desc.BindReadOnlyPaths, []string{"/etc/hosts:/run/hosts", "/usr:/opt/usr"})
+	check("bind-read-only-paths", desc.BindReadOnlyPaths, []string{"/etc/hosts:/run/hosts", "-/nonexistent/src:/x", "/usr:/opt/usr"})
 	check("temporary-filesystem", desc.TemporaryFileSystem, []string{"/var/cache:ro,mode=0755"})
 	if desc.ProtectProc != "invisible" || desc.ProcSubset != "pid" {
 		t.Errorf("protect-proc %q, proc-subset %q; want invisible, pid", desc.ProtectProc, desc.ProcSubset)

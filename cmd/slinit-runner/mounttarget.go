@@ -728,12 +728,13 @@ func resolveExisting(path string) (real string, ok bool, err error) {
 	return real, err == nil, err
 }
 
-// createdDir is a directory resolvePath made: its name in the directory
-// open at parent.
+// createdDir is a directory resolvePath made, or an empty file bindTarget
+// did: its name in the directory open at parent.
 type createdDir struct {
 	parent int
 	name   string
 	path   string
+	file   bool
 }
 
 var createdDirs []createdDir
@@ -743,7 +744,16 @@ func trackCreated(parent int, name, path string) {
 	if err != nil {
 		return
 	}
-	createdDirs = append(createdDirs, createdDir{fd, name, path})
+	createdDirs = append(createdDirs, createdDir{parent: fd, name: name, path: path})
+}
+
+// trackCreatedFile is trackCreated for an empty file.
+func trackCreatedFile(parent int, name, path string) {
+	n := len(createdDirs)
+	trackCreated(parent, name, path)
+	if len(createdDirs) > n {
+		createdDirs[n].file = true
+	}
 }
 
 // forgetCreatedDirs closes what trackCreated kept; the directories stay.
@@ -774,7 +784,16 @@ func removeCreatedDirs() {
 				break
 			}
 		}
-		_ = unix.Unlinkat(d.parent, d.name, unix.AT_REMOVEDIR)
+		if !d.file {
+			_ = unix.Unlinkat(d.parent, d.name, unix.AT_REMOVEDIR)
+			continue
+		}
+		// Only the empty file made above, not what replaced it since.
+		var st unix.Stat_t
+		if unix.Fstatat(d.parent, d.name, &st, unix.AT_SYMLINK_NOFOLLOW) == nil &&
+			st.Mode&unix.S_IFMT == unix.S_IFREG && st.Size == 0 {
+			_ = unix.Unlinkat(d.parent, d.name, 0)
+		}
 	}
 	forgetCreatedDirs()
 }

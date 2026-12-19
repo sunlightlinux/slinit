@@ -41,7 +41,7 @@ func TestCheckNoExecScriptInterpreter(t *testing.T) {
 	script := filepath.Join(bin, "svc")
 	os.WriteFile(script, []byte("#!"+interp+" -e\n"), 0o755)
 
-	d := &config.ServiceDescription{Command: []string{script}, NoExecPaths: []string{dir}, ExecPaths: []string{bin}}
+	d := &config.ServiceDescription{Command: []string{script}, NoExecPaths: []string{"-" + dir}, ExecPaths: []string{"-" + bin}}
 	if got := checkNoExec(d, "t"); got != 1 {
 		t.Errorf("interpreter under no-exec: %d warnings, want 1", got)
 	}

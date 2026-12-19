@@ -1438,8 +1438,11 @@ func applyServiceKey(cfg *SystemdConfig, key, val string, preN, postN *int) []Sy
 			"NoExecPaths":       "no-exec-paths",
 			"ExecPaths":         "exec-paths",
 		}[key]
-		// slinit hides a missing inaccessible path already; a missing
-		// read-only or read-write path fails the start.
+		// "-" goes along, so that a path missing when the service starts
+		// is skipped then, as in systemd. Decided here it lost the
+		// protection of a path that was not there yet when the unit was
+		// read (one on a file system mounted later). A missing
+		// inaccessible path is skipped without it.
 		paths, w := systemdPaths(key, val, key != "InaccessiblePaths")
 		warns = append(warns, w...)
 		if key == "InaccessiblePaths" {
@@ -2948,9 +2951,9 @@ func (cfg *SystemdConfig) addServiceDirs(key, val string) []SystemdWarning {
 // "-" prefix (ignore the path if it does not exist). ok is false, with a
 // warning, for a form slinit has no equivalent of: "+" (relative to
 // RootDirectory=), a specifier (%h), an escape or a variable, a relative
-// path or one with "..". missingOK reports whether a "-" path that is
-// not there now must be left out, as slinit would fail the start on it.
-func systemdPath(key, p string, missingOK bool) (path string, ok bool, warns []SystemdWarning) {
+// path or one with "..". With keepDash the prefix stays on the path
+// returned, for a setting that knows it.
+func systemdPath(key, p string, keepDash bool) (path string, ok bool, warns []SystemdWarning) {
 	path = p
 	ignore := false
 	for strings.HasPrefix(path, "-") || strings.HasPrefix(path, "+") {
@@ -2964,10 +2967,8 @@ func systemdPath(key, p string, missingOK bool) (path string, ok bool, warns []S
 		strings.Contains("/"+path+"/", "/../") {
 		return "", false, []SystemdWarning{{"WARN", fmt.Sprintf("%s: %q cannot be expressed in slinit — not applied", key, p)}}
 	}
-	if ignore && missingOK {
-		if _, err := os.Stat(path); err != nil {
-			return "", false, []SystemdWarning{{"NOTE", fmt.Sprintf("%s: %q does not exist — left out, as systemd would ignore it", key, p)}}
-		}
+	if ignore && keepDash {
+		path = "-" + path
 	}
 	return path, true, nil
 }
@@ -3013,11 +3014,11 @@ func systemdPathWords(key, val string) (words []string, warns []SystemdWarning) 
 }
 
 // systemdPaths maps a ReadOnlyPaths=-style list.
-func systemdPaths(key, val string, missingOK bool) ([]string, []SystemdWarning) {
+func systemdPaths(key, val string, keepDash bool) ([]string, []SystemdWarning) {
 	var out []string
 	words, warns := systemdPathWords(key, val)
 	for _, word := range words {
-		p, ok, w := systemdPath(key, word, missingOK)
+		p, ok, w := systemdPath(key, word, keepDash)
 		warns = append(warns, w...)
 		if ok {
 			out = append(out, p)
@@ -3027,7 +3028,7 @@ func systemdPaths(key, val string, missingOK bool) ([]string, []SystemdWarning) 
 }
 
 // systemdBindPaths maps BindReadOnlyPaths= entries, "[-]src[:dst[:opts]]",
-// to slinit's "src:dst". slinit binds recursively, which is systemd's
+// to slinit's "[-]src:dst". slinit binds recursively, which is systemd's
 // rbind (the default); norbind has no slinit form.
 func systemdBindPaths(key, val string) ([]string, []SystemdWarning) {
 	var out []string
@@ -3043,7 +3044,7 @@ func systemdBindPaths(key, val string) ([]string, []SystemdWarning) {
 		if !ok {
 			continue
 		}
-		dst := src
+		dst := strings.TrimPrefix(src, "-")
 		if len(parts) > 1 {
 			if dst, ok, w = systemdPath(key, parts[1], false); !ok {
 				warns = append(warns, w...)

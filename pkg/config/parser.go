@@ -1456,6 +1456,11 @@ func parseSandboxPaths(setting, value string, serviceArg *string) ([]string, err
 		if p == "" {
 			continue
 		}
+		// "-": skipped when the service starts if it is not there.
+		dash := ""
+		if setting != "inaccessible-paths" && strings.HasPrefix(p, "-") {
+			dash, p = "-", p[1:]
+		}
 		if !filepath.IsAbs(p) {
 			return nil, fmt.Errorf("%s: path must be absolute: %q", setting, p)
 		}
@@ -1467,7 +1472,7 @@ func parseSandboxPaths(setting, value string, serviceArg *string) ([]string, err
 				return nil, fmt.Errorf("%s: '..' not allowed: %q", setting, p)
 			}
 		}
-		out = append(out, filepath.Clean(p))
+		out = append(out, dash+filepath.Clean(p))
 	}
 	if len(out) == 0 {
 		return nil, fmt.Errorf("%s: no path given", setting)
@@ -1476,7 +1481,8 @@ func parseSandboxPaths(setting, value string, serviceArg *string) ([]string, err
 }
 
 // parseBindEntries splits a space-separated list of bind-mount entries
-// of the form "src" or "src:dst" (where dst defaults to src). Both sides
+// of the form "src" or "src:dst" (where dst defaults to src), with "-"
+// before an entry that is skipped when src does not exist. Both sides
 // must be absolute and free of '..'. The runner consumes the joined
 // "src:dst" form directly, so this helper normalises every entry into
 // that shape.
@@ -1487,6 +1493,7 @@ func parseBindEntries(setting, value string, serviceArg *string) ([]string, erro
 		if entry == "" {
 			continue
 		}
+		entry, optional := strings.CutPrefix(entry, "-")
 		src, dst, hasDst := strings.Cut(entry, ":")
 		if !hasDst {
 			dst = src
@@ -1504,7 +1511,11 @@ func parseBindEntries(setting, value string, serviceArg *string) ([]string, erro
 		if filepath.Clean(dst) == "/" {
 			return nil, fmt.Errorf("%s: %q: %s", setting, entry, mountOnRootRefused)
 		}
-		out = append(out, filepath.Clean(src)+":"+filepath.Clean(dst))
+		e := filepath.Clean(src) + ":" + filepath.Clean(dst)
+		if optional {
+			e = "-" + e
+		}
+		out = append(out, e)
 	}
 	if len(out) == 0 {
 		return nil, fmt.Errorf("%s: no entry given", setting)

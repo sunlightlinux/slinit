@@ -448,46 +448,15 @@ func secPropagation(key, val, want string) []SystemdWarning {
 // --- Paths ---
 
 // secBindPaths maps BindPaths= as the BindReadOnlyPaths= case maps its
-// list ("[-]src[:dst[:rbind|norbind]]" to slinit's "src:dst"). Neither is
+// list ("[-]src[:dst[:rbind|norbind]]" to slinit's "[-]src:dst"). Neither is
 // in specifierKeys, so the specifiers are expanded here.
-//
-// slinit's bind-paths has no optional form: a source that is missing
-// when the service starts fails the start. So whether a "-" source is
-// there is decided now, when the unit is converted (or loaded, for a
-// unit slinit reads directly), and the notes say so.
 func secBindPaths(cfg *SystemdConfig, key, val string) []SystemdWarning {
 	v, warns := expandSpecifiers(cfg, key, val)
 	entries, w := systemdBindPaths(key, v)
-	for i := range w {
-		if strings.Contains(w[i].Msg, "does not exist") {
-			w[i].Msg += "; decided when the unit was converted, since slinit's bind-paths has no optional form " +
-				"(convert or reload the unit again once the path exists)"
-		}
-	}
 	warns = append(warns, w...)
-	for _, e := range entries {
-		src, _, _ := strings.Cut(e, ":")
-		if secBindOptional(v, src) {
-			warns = append(warns, SystemdWarning{"NOTE", fmt.Sprintf("%s: -%s exists now and is bound; slinit's "+
-				"bind-paths has no optional form, so the start fails if it is gone by then, where systemd skips it", key, src)})
-		}
-	}
 	cfg.resetBinds(v)
 	cfg.setMappedList("bind-paths", v, refuseRootMounts(cfg, key, val, entries, true))
 	return warns
-}
-
-// secBindOptional reports whether src is given with "-" in the
-// BindPaths= value v.
-func secBindOptional(v, src string) bool {
-	words, _ := systemdPathWords("", v)
-	for _, word := range words {
-		first, _, _ := strings.Cut(word, ":")
-		if strings.HasPrefix(first, "-") && strings.TrimLeft(first, "-") == src {
-			return true
-		}
-	}
-	return false
 }
 
 // secPathAlias maps a deprecated *Directories= through the case of the

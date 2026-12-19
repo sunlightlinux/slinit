@@ -25,6 +25,7 @@ func checkNoExec(desc *config.ServiceDescription, name string) int {
 	// The kernel judges the mount the file resolves to, and the runner
 	// resolves the listed paths, so both sides compare resolved.
 	resolve := func(p string) string {
+		p = strings.TrimPrefix(p, "-")
 		if r, err := filepath.EvalSymlinks(p); err == nil {
 			return r
 		}

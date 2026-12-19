@@ -85,7 +85,8 @@ as **no**; the same holds for **ProtectSystem**, **ProtectHome**,
 boolean may be spelt in any of systemd's ways), **SystemCallFilter** (several lines
 merge as in systemd; when an allow-list is followed by a **~** line,
 or the other way round, the groups are expanded into one list of
-syscall names),
+syscall names; a call with an errno of its own, *uname:EPERM*, refuses the
+unit),
 **RestrictAddressFamilies** (a **~** deny-list becomes the allow-list
 of every other family, by number), **RestrictNamespaces** (a list of
 namespace types, or **~** and a list, is carried as such, its lines
@@ -98,8 +99,9 @@ warning) and, since 4.0.3,
 interface is brought up, as systemd does, since 4.15.0), **CapabilityBoundingSet** (with **~**; empty,
 it is *none*, which drops every capability, since 4.15.0) and
 **AmbientCapabilities** (→ **capabilities**). A path with the **-**
-prefix that does not exist when the unit is converted is left out, as
-systemd would ignore it. What these cannot express is left out with a
+prefix keeps it, and is skipped if it does not exist when the service
+starts, as in systemd (since 4.22.0; before, one that did not exist when
+the unit was converted was left out for good). What these cannot express is left out with a
 warning: a **+** path (relative to **RootDirectory**), a specifier such
 as **%r**, a **norbind** bind and the **noexec** option of a temporary
 file system. **DynamicUser=yes** becomes **dynamic-user** = *yes* with

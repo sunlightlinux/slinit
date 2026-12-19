@@ -2596,6 +2596,15 @@ make the start fail that way: keep mount targets out of directories
 the service's user can write where you can; **slinit-check** warns
 about one that is not.
 
+**Paths that may be missing** (since 4.22.0). A path of
+**read-only-paths**, **read-write-paths**, **no-exec-paths** or
+**exec-paths** that does not exist when the service starts fails the
+start, and so does a missing source of **bind-paths** or
+**bind-read-only-paths**. With a "-" before it (`-/srv/data`,
+`-/srv/data:/mnt`) the entry is skipped then, as in systemd; a path that
+exists and cannot be used, for a link or otherwise, still fails the
+start.
+
 The settings of this section need */proc* mounted where the service
 starts (the mounts are made through */proc/self/fd*, and the mount
 table is read from */proc/self/mountinfo*). Without it the start fails
@@ -2843,7 +2852,16 @@ does when that directory is hidden by the sandbox, and a relative
 **bind-paths**=*src*|*src*:*dst*...
 :   Bind-mount *src* onto *dst* (writable) inside the sandbox. If only
     *src* is given, *dst* defaults to *src*. The runner creates *dst*
-    if missing. Repeatable with `+=`. A *dst* of */* is refused (since
+    if missing, a directory, or an empty file when *src* is not one
+    (since 4.22.0; before, such a start failed).
+    A *src* below a **temporary-filesystem**, below */tmp* or */var/tmp*
+    with **private-tmp**, below */home*, */root* or */run/user* with
+    **protect-home** = *tmpfs*, or a device **private-devices** leaves
+    out, is the host's, as in systemd (since 4.22.0; before, it was
+    looked up in the empty directory and the start failed):
+    `temporary-filesystem = /var/lib:ro` with
+    `bind-paths = /var/lib/x` shows the service */var/lib/x* and
+    nothing beside it. This needs Linux 5.2. Repeatable with `+=`. A *dst* of */* is refused (since
     4.18.0), here and for **bind-read-only-paths** and
     **temporary-filesystem**: the mount would not become the service's
     root, which every absolute path keeps reaching underneath it, and

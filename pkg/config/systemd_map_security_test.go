@@ -239,10 +239,16 @@ func TestSystemdSecPaths(t *testing.T) {
 	runSecCases(t, []secCase{
 		{name: "bind", service: "BindPaths=" + src + " " + src + ":/srv/x:rbind\n",
 			want: []string{"bind-paths = " + src + ":" + src + " " + src + ":/srv/x"}, quiet: true},
-		{name: "bind missing optional", service: "BindPaths=-/nonexistent/sec\n", absent: []string{"bind-paths"},
-			note: "decided when the unit was converted"},
-		{name: "bind optional present", service: "BindPaths=-" + src + "\n", want: []string{"bind-paths = " + src + ":" + src},
-			note: "the start fails if it is gone"},
+		{name: "bind missing optional", service: "BindPaths=-/nonexistent/sec\n", want: []string{"bind-paths = -/nonexistent/sec:/nonexistent/sec"}, quiet: true},
+		{name: "bind optional present", service: "BindPaths=-" + src + "\n", want: []string{"bind-paths = -" + src + ":" + src}, quiet: true},
+		{name: "bind-ro missing optional", service: "BindReadOnlyPaths=-/nonexistent/sec:/srv/y\n",
+			want: []string{"bind-read-only-paths = -/nonexistent/sec:/srv/y"}, quiet: true},
+		// Missing now is not missing when the service starts: the
+		// protection was lost for good, with no more than a note.
+		{name: "optional missing", service: "ReadOnlyPaths=-/nonexistent/a /usr\nReadWritePaths=-/nonexistent/b\n" +
+			"NoExecPaths=-/nonexistent/c\nExecPaths=-/nonexistent/d\n",
+			want: []string{"read-only-paths = -/nonexistent/a /usr", "read-write-paths = -/nonexistent/b",
+				"no-exec-paths = -/nonexistent/c", "exec-paths = -/nonexistent/d"}, quiet: true},
 		{name: "bind norbind", service: "BindPaths=" + src + ":/srv/x:norbind\n", absent: []string{"bind-paths"}, warn: "recursively only"},
 		{name: "bind reset", service: "BindPaths=" + src + "\nBindPaths=\n", absent: []string{"bind-paths"}},
 		{name: "bind specifier", service: "BindPaths=" + src + ":%t/%N\n", want: []string{"bind-paths = " + src + ":/run/sec"}},

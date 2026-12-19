@@ -48,7 +48,7 @@ func checkMountTargets(desc *config.ServiceDescription, name string) int {
 	var targets []target
 	add := func(setting string, paths ...string) {
 		for _, p := range paths {
-			targets = append(targets, target{setting, filepath.Clean(p)})
+			targets = append(targets, target{setting, filepath.Clean(strings.TrimPrefix(p, "-"))})
 		}
 	}
 	for _, e := range desc.TemporaryFileSystem {
@@ -59,7 +59,7 @@ func checkMountTargets(desc *config.ServiceDescription, name string) int {
 		"bind-paths": desc.BindPaths, "bind-read-only-paths": desc.BindReadOnlyPaths,
 	} {
 		for _, e := range entries {
-			src, dst, _ := strings.Cut(e, ":")
+			src, dst, _ := strings.Cut(strings.TrimPrefix(e, "-"), ":")
 			add(setting, dst)
 			if src != dst {
 				add(setting+" source", src)
@@ -134,7 +134,7 @@ func checkHiddenPathParents(desc *config.ServiceDescription, name string) int {
 		{"read-only-paths", desc.ReadOnlyPaths},
 	} {
 		for _, p := range set.paths {
-			p = filepath.Clean(p)
+			p = filepath.Clean(strings.TrimPrefix(p, "-"))
 			why := writableParent(p)
 			if why == "" {
 				continue

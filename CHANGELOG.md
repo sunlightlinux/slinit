@@ -66,6 +66,13 @@ verified with `git tag -v`.
   ignored without a word and the service kept the call. Compat: leave the
   errno out; `SystemCallErrorNumber=` sets one for the whole filter.
 
+- `ReadOnlyPaths=`, `ReadWritePaths=`, `NoExecPaths=`, `ExecPaths=`,
+  `BindPaths=` and `BindReadOnlyPaths=` of a systemd unit keep an entry with
+  "-" whose path is missing when the unit is read (one on a file system
+  mounted later, or made by another service). It was left out for good, so
+  the service ran without that protection when the path was there at its
+  start.
+
 ### Changed
 
 - `slinit-logind`: *ReleaseDevice* and *PauseDeviceComplete* for a device
@@ -306,6 +313,11 @@ verified with `git tag -v`.
   controller that held it; any other is revoked. Without the directive, or
   under an init with no such store, nothing changes: devices handed out before
   a restart are neither paused nor revoked after it.
+
+- "-" before an entry of `read-only-paths`, `read-write-paths`,
+  `no-exec-paths`, `exec-paths`, `bind-paths` and `bind-read-only-paths`:
+  the entry is skipped when its path (the source, of a bind) does not
+  exist when the service starts, as in systemd.
 
 ### Fixed
 
@@ -1562,6 +1574,14 @@ verified with `git tag -v`.
   launched again waits for its late pid file also when an earlier start of
   the service had been interrupted. It gave up at once, and the service was
   STOPPED with the new daemon running.
+
+- A bind from below a directory the sandbox empties shows the host's tree,
+  as in systemd: `BindPaths=/var/lib/x` with `TemporaryFileSystem=/var/lib`,
+  `BindPaths=/home/x` with `ProtectHome=tmpfs`, a path below `/tmp` with
+  `PrivateTmp=yes`, `/dev/kmsg` with `PrivateDevices=yes`. The source was
+  looked up in the empty directory and the start failed. A missing
+  destination for a file is made as a file; it was made as a directory,
+  which failed too.
 
 ## [4.21.1] — 2026-12-18
 
