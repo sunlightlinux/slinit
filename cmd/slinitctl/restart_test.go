@@ -268,3 +268,27 @@ func TestRestartDuringTheRestartDelay(t *testing.T) {
 		}
 	}
 }
+
+// Masked while it is starting, a service is stopped by a restart and its
+// start refused, as before a restart was one request there.
+func TestRestartOfAMaskedStartingService(t *testing.T) {
+	ss, conn, dir := restartRig(t, map[string]string{
+		"a": "type = internal\n",
+		"s": "type = process\ncommand = /bin/sleep 100\nready-notification = pipefd:3\nstart-timeout = 0\n",
+	})
+	if err := cmdStart(conn, "s", false, true); err != nil {
+		t.Fatal(err)
+	}
+	restartUntil(t, "s STARTING", restartIs(ss, "s", service.StateStarting))
+	s := filepath.Join(dir, "s")
+	if err := os.Remove(s); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("/dev/null", s); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmdRestart(conn, "s", false, false, false, false); err == nil {
+		t.Error("the restart of a masked service succeeded")
+	}
+	restartUntil(t, "s STOPPED", restartIs(ss, "s", service.StateStopped))
+}

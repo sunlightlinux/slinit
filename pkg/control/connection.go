@@ -1252,7 +1252,9 @@ func (c *Connection) handleStopService(payload []byte) error {
 				if _, ok := c.server.services.RestartService(svc); ok {
 					return c.writePacket(RplyACK, nil)
 				}
-			} else if c.restartNow(svc) {
+			} else if (svc.State() != service.StateStarting || !c.maskedOnDisk(svc)) && c.restartNow(svc) {
+				// Masked, one that is starting is only stopped: the
+				// start to come is refused.
 				return c.writePacket(RplyACK, nil)
 			}
 		}
