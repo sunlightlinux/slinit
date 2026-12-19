@@ -1323,6 +1323,10 @@ verified with `git tag -v`.
   a later step that hung until the hardware watchdog reset the machine lost
   all of it. `--no-sync` and `slinit-shutdown --system` are not affected.
 
+- `slinit-logind`: the *PrepareForShutdown(false)* that withdraws a shutdown
+  PID 1 refused can no longer be sent after the *true* of the next one,
+  which left programs believing that the machine stays up.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

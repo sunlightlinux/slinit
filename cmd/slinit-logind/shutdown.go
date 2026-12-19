@@ -103,6 +103,11 @@ func (m *manager) finishShutdown(bin, verb string, announced *sentTicket) bool {
 	}
 	if err := execShutdown(bin, verb); err != nil {
 		fmt.Fprintf(os.Stderr, "slinit-logind: %s: %v\n", verb, err)
+		// Withdrawn under sched.mu, which claimShutdown takes: another
+		// shutdown let in between would announce itself first, and this
+		// false would then withdraw its warning.
+		m.sched.mu.Lock()
+		defer m.sched.mu.Unlock()
 		m.mu.Lock()
 		m.preparingForShutdown = false
 		m.shutdownType = ""
