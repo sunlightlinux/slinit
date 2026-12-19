@@ -48,7 +48,7 @@ func translate(argv []string) ([]string, error) {
 	case "-h", "--help":
 		return nil, errHelp
 	case "-e", "--exists":
-		if len(argv) != 2 {
+		if len(argv) != 2 || strings.HasPrefix(argv[1], "-") {
 			return nil, fmt.Errorf("rc-service --exists <service>")
 		}
 		// OpenRC's -e succeeds whenever the service resolves, in any
@@ -59,7 +59,7 @@ func translate(argv []string) ([]string, error) {
 	case "-l", "--list":
 		return []string{"list"}, nil
 	case "-r", "--resolve":
-		if len(argv) != 2 {
+		if len(argv) != 2 || strings.HasPrefix(argv[1], "-") {
 			return nil, fmt.Errorf("rc-service --resolve <service>")
 		}
 		// OpenRC's --resolve prints the absolute path to the init
@@ -74,6 +74,10 @@ func translate(argv []string) ([]string, error) {
 
 	service := argv[0]
 	action := argv[1]
+	// slinitctl would read a leading "-" as an option of its own.
+	if strings.HasPrefix(service, "-") {
+		return nil, fmt.Errorf("invalid service name %q", service)
+	}
 
 	// Map OpenRC actions to slinitctl's spelling. Unknown actions are
 	// passed through verbatim so future OpenRC verbs that happen to

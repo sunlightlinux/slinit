@@ -200,3 +200,18 @@ func TestExistsSucceedsForStoppedServiceSilently(t *testing.T) {
 		t.Errorf("--exists printed %q, want nothing", b)
 	}
 }
+
+// A service name that starts with "-" would reach slinitctl as one of
+// its options.
+func TestTranslate_RefusesServiceNamesThatLookLikeOptions(t *testing.T) {
+	for _, argv := range [][]string{
+		{"--system", "start"},
+		{"-x", "status"},
+		{"--exists", "--help"},
+		{"-r", "-v"},
+	} {
+		if out, err := translate(argv); err == nil {
+			t.Errorf("translate(%q) = %q, want an error", argv, out)
+		}
+	}
+}

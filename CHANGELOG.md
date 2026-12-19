@@ -1031,6 +1031,10 @@ verified with `git tag -v`.
   looked up a runlevel called `-v`; they now fail with a usage error
   (exit 2).
 
+- `rc-service` refuses a service name that starts with `-`
+  (`rc-service --system start`, `rc-service -e --help`): it was passed
+  on to `slinitctl` as an option instead of being looked up as a name.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of
