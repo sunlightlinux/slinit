@@ -4213,6 +4213,9 @@ func (s *ProcessService) settleReadinessBeforeExit() {
 	}
 }
 
+// readyPipeReadFD is unix.Read. For tests.
+var readyPipeReadFD = unix.Read
+
 // readinessSent ends the watchReadyPipe that reports on ch, and says
 // whether the newline it waits for had been written to pipe.
 func readinessSent(pipe *os.File, ch <-chan bool) bool {
@@ -4229,15 +4232,22 @@ func readinessSent(pipe *os.File, ch <-chan bool) bool {
 	}
 	sent := false
 	_ = rc.Control(func(fd uintptr) { // non-blocking: it took a deadline
-		buf := make([]byte, 128)
-		for !sent {
-			n, err := unix.Read(int(fd), buf)
+		// What is there now, no more: a child of the service can go on
+		// writing, and the exit would never be acted on.
+		left, err := unix.IoctlGetInt(int(fd), unix.TIOCINQ)
+		if err != nil {
+			return
+		}
+		buf := make([]byte, 4096)
+		for !sent && left > 0 {
+			n, err := readyPipeReadFD(int(fd), buf[:min(left, len(buf))])
 			if err == unix.EINTR {
 				continue
 			}
 			if n <= 0 {
 				return
 			}
+			left -= n
 			sent = bytes.IndexByte(buf[:n], '\n') >= 0
 		}
 	})

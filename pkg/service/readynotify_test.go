@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/sunlightlinux/slinit/pkg/process"
 )
 
@@ -324,5 +326,48 @@ func TestReadySentBeforeTheExitCounts(t *testing.T) {
 				t.Errorf("started: %v, want %v (failed: %v)", started, tc.started, logger.failed)
 			}
 		})
+	}
+}
+
+// A child of the service that goes on writing, without a newline, after
+// the process is gone does not keep its exit from being acted on: only
+// what the pipe held then is looked at.
+func TestExitWhileAChildKeepsWritingReadiness(t *testing.T) {
+	set, logger := newTestSet()
+	svc := NewProcessService(set, "svc")
+	svc.SetReadyNotification(3, "")
+	set.AddService(svc)
+	pr, pw, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pw.Close()
+	const held = 10000
+	if _, err := pw.Write(make([]byte, held)); err != nil {
+		t.Fatal(err)
+	}
+	total := 0
+	swapVar(t, &readyPipeReadFD, func(fd int, b []byte) (int, error) {
+		n, err := unix.Read(fd, b)
+		total += max(n, 0)
+		if total < 100*held { // the child, as quick as slinit
+			_, _ = pw.Write(b[:n])
+		}
+		return n, err
+	})
+	ch := make(chan bool, 1)
+	ch <- false // what the watcher says past its deadline
+	set.queueMu.Lock()
+	svc.state.Store(StateStarting)
+	svc.pid = deadPID(t)
+	svc.readyPipeRead, svc.readyCh = pr, ch
+	set.queueMu.Unlock()
+
+	svc.handleChildExit(process.ChildExit{PID: svc.pid})
+	if total != held {
+		t.Errorf("read %d bytes before acting on the exit, want the %d there were", total, held)
+	}
+	if svc.State() != StateStopped || len(logger.started) != 0 {
+		t.Errorf("state %v, started %v; want a failed start", svc.State(), logger.started)
 	}
 }
