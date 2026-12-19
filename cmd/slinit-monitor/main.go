@@ -84,65 +84,75 @@ func runServiceMonitor(conn net.Conn, cfg config) {
 		fatal("-c/--command is required for service monitoring")
 	}
 
-	// Load services and map handles to names
-	handles := make(map[uint32]string)
-	for _, name := range cfg.names {
-		handle, state, err := loadService(conn, name)
-		if err != nil {
-			fatal("loading service %q: %v", name, err)
+	handles, queue, err := loadServices(conn, cfg)
+	if err != nil {
+		fatal("%v", err)
+	}
+
+	// Main event loop. What arrived while the services were being
+	// loaded is handled first.
+	for {
+		var pktType uint8
+		var payload []byte
+		if len(queue) > 0 {
+			pktType, payload, queue = queue[0].typ, queue[0].payload, queue[1:]
+		} else {
+			pktType, payload, err = control.ReadPacket(conn)
+			if err != nil {
+				fatal("read: %v", err)
+			}
 		}
-		handles[handle] = name
+
+		// Only the v5 event is acted on; the older InfoServiceEvent
+		// that may follow it for the same change is ignored, and env
+		// events do not concern a service monitor.
+		if pktType != control.InfoServiceEvent5 {
+			continue
+		}
+		h, evt, _, err := control.DecodeServiceEvent5(payload)
+		if err != nil {
+			continue
+		}
+		names, ok := handles[h]
+		if !ok {
+			continue
+		}
+		status := eventToText(evt, cfg)
+		for _, name := range names {
+			executeCommand(cfg.command, name, status, "")
+		}
+		if cfg.exitFirst {
+			return
+		}
+	}
+}
+
+// loadServices loads every named service and maps its handle to the
+// names it was asked for under: two names of one service (aliases) come
+// back with one handle, and both are told of its events. Events that
+// arrive while a later service is being loaded are returned in queue,
+// not dropped.
+func loadServices(conn net.Conn, cfg config) (handles map[uint32][]string, queue []packet, err error) {
+	handles = make(map[uint32][]string)
+	for _, name := range cfg.names {
+		handle, state, lerr := loadService(conn, name, &queue)
+		if lerr != nil {
+			return nil, nil, fmt.Errorf("loading service %q: %v", name, lerr)
+		}
+		handles[handle] = append(handles[handle], name)
 
 		// If --initial, fire command for current state
 		if cfg.initial {
-			status := stateToText(state, cfg)
-			executeCommand(cfg.command, name, status, "")
+			executeCommand(cfg.command, name, stateToText(state, cfg), "")
 		}
 	}
+	return handles, queue, nil
+}
 
-	// Main event loop
-	for {
-		pktType, payload, err := control.ReadPacket(conn)
-		if err != nil {
-			fatal("read: %v", err)
-		}
-
-		switch pktType {
-		case control.InfoServiceEvent5:
-			h, evt, _, err := control.DecodeServiceEvent5(payload)
-			if err != nil {
-				continue
-			}
-			name, ok := handles[h]
-			if !ok {
-				continue
-			}
-			status := eventToText(evt, cfg)
-			executeCommand(cfg.command, name, status, "")
-			if cfg.exitFirst {
-				return
-			}
-
-		case control.InfoServiceEvent:
-			h, evt, _, err := control.DecodeServiceEvent(payload)
-			if err != nil {
-				continue
-			}
-			name, ok := handles[h]
-			if !ok {
-				continue
-			}
-			// Skip v4 if we already processed v5 for same event
-			// In practice v5 always comes first, but be safe
-			_ = name
-			_ = evt
-			continue
-
-		case control.InfoEnvEvent:
-			// Ignore env events in service mode
-			continue
-		}
-	}
+// packet is one packet read off the connection.
+type packet struct {
+	typ     uint8
+	payload []byte
 }
 
 func runEnvMonitor(conn net.Conn, cfg config) {
@@ -150,11 +160,15 @@ func runEnvMonitor(conn net.Conn, cfg config) {
 		fatal("-c/--command is required for environment monitoring")
 	}
 
+	// Events that arrive while the replies are awaited are kept, and
+	// handled before the loop reads on.
+	var queue []packet
+
 	// Subscribe to env events
 	if err := control.WritePacket(conn, control.CmdListenEnv, nil); err != nil {
 		fatal("listen-env: %v", err)
 	}
-	rply, _, err := readMonitorReply(conn)
+	rply, _, err := readMonitorReply(conn, &queue)
 	if err != nil {
 		fatal("listen-env reply: %v", err)
 	}
@@ -167,7 +181,7 @@ func runEnvMonitor(conn net.Conn, cfg config) {
 		if err := control.WritePacket(conn, control.CmdGetAllEnv, control.EncodeHandle(0)); err != nil {
 			fatal("getallenv: %v", err)
 		}
-		rply, payload, err := readMonitorReply(conn)
+		rply, payload, err := readMonitorReply(conn, &queue)
 		if err != nil {
 			fatal("getallenv reply: %v", err)
 		}
@@ -183,9 +197,16 @@ func runEnvMonitor(conn net.Conn, cfg config) {
 
 	// Main event loop
 	for {
-		pktType, payload, err := control.ReadPacket(conn)
-		if err != nil {
-			fatal("read: %v", err)
+		var pktType uint8
+		var payload []byte
+		if len(queue) > 0 {
+			pktType, payload, queue = queue[0].typ, queue[0].payload, queue[1:]
+		} else {
+			var err error
+			pktType, payload, err = control.ReadPacket(conn)
+			if err != nil {
+				fatal("read: %v", err)
+			}
 		}
 
 		if pktType != control.InfoEnvEvent {
@@ -230,13 +251,13 @@ func (c config) shouldMonitorVar(name string) bool {
 	return false
 }
 
-func loadService(conn net.Conn, name string) (handle uint32, state uint8, err error) {
+func loadService(conn net.Conn, name string, queue *[]packet) (handle uint32, state uint8, err error) {
 	payload := control.EncodeServiceName(name)
 	if err = control.WritePacket(conn, control.CmdLoadService, payload); err != nil {
 		return
 	}
 
-	rply, data, err := readMonitorReply(conn)
+	rply, data, err := readMonitorReply(conn, queue)
 	if err != nil {
 		return
 	}
@@ -258,8 +279,10 @@ func loadService(conn net.Conn, name string) (handle uint32, state uint8, err er
 	return
 }
 
-// readMonitorReply reads packets, skipping unsolicited info/event packets.
-func readMonitorReply(conn net.Conn) (uint8, []byte, error) {
+// readMonitorReply reads packets until the reply, setting aside the
+// unsolicited info/event packets that come first in *queue (when it is
+// not nil) so the caller can still act on them.
+func readMonitorReply(conn net.Conn, queue *[]packet) (uint8, []byte, error) {
 	for {
 		rply, payload, err := control.ReadPacket(conn)
 		if err != nil {
@@ -267,6 +290,9 @@ func readMonitorReply(conn net.Conn) (uint8, []byte, error) {
 		}
 		switch rply {
 		case control.InfoServiceEvent, control.InfoServiceEvent5, control.InfoEnvEvent:
+			if queue != nil {
+				*queue = append(*queue, packet{rply, payload})
+			}
 			continue
 		default:
 			return rply, payload, nil

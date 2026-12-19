@@ -1368,6 +1368,12 @@ verified with `git tag -v`.
   entry it cannot read and goes on, instead of failing the whole query on
   it, so the good entries around a damaged one are still shown.
 
+- `slinit-monitor` no longer drops a service event that arrives while it
+  is still loading the other named services (or, with `-E`, while it
+  waits for the replies to `listen-env`/`--initial`), and when two names
+  given on the command line are aliases of one service it runs the
+  command for each name, not only the last.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of
