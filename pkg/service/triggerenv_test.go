@@ -335,6 +335,40 @@ func testNotedBeforePinnedDelay(t *testing.T, byHand bool) {
 	}
 }
 
+// So does the stop of a service this one is part of, where a dependent still
+// holds it.
+func TestTriggerEnvNotedBeforeAPartOfStop(t *testing.T) {
+	set, _ := newTestSet()
+	v := addTestSvcs(t, set, "j", "d", "e", "whole")
+	s, d, e, whole := v[0], v[1], v[2], v[3]
+	d.Record().AddDep(s, DepRegular)
+	e.Record().AddDep(s, DepRegular)
+	s.Record().SetPartOf([]string{"whole"})
+	s.Record().SetAutoRestart(RestartAlways)
+	s.delayRestart, s.autoStop = true, false
+	set.StartService(whole)
+	set.StartOnPath(s, "/x", func() {})
+	s.endProcess(ExitStatus{})
+	set.StartOnPath(s, "/y", func() {})
+	set.StartService(d)
+	set.WithGraphLock(func() { s.Stopped(); set.processQueuesLocked() })
+	set.PinStartService(s)
+	if s.State() != StateStopped || !s.restartPending || s.requiredBy < 2 || s.nextEnv == nil {
+		t.Fatal("setup:", s.State(), s.restartPending, s.requiredBy, s.nextEnv)
+	}
+	set.StopService(whole)
+	if s.TargetState() != StateStopped {
+		t.Fatal("setup: the stop did not reach it")
+	}
+	set.StartService(e)
+	if s.State() != StateStarted {
+		t.Fatal("not started:", s.State())
+	}
+	if m := s.monitorEnv.Load(); m != nil {
+		t.Errorf("told %q, want nothing", *m)
+	}
+}
+
 // A dependent's start during a stop is for another run, also where a stop
 // pin refuses it until the pin is taken off.
 func TestTriggerEnvOfAStartAStopPinHolds(t *testing.T) {

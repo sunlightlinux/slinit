@@ -74,6 +74,7 @@ func (ss *ServiceSet) stopForAnother(m Service, why string) bool {
 	}
 	ss.logger.Info("Service '%s': stopping, as %s", m.Name(), why)
 	r.wantStopped()
+	r.dropDelayedNote()
 	if r.startExplicit {
 		r.startExplicit = false
 		r.Release(true)
