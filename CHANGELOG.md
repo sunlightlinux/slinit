@@ -1782,7 +1782,8 @@ verified with `git tag -v`.
 
 - A service whose health check reached `healthcheck-max-failures` while its
   stop waited for its dependents, and whose stop a start then took back, is
-  checked again. It went on with no health check.
+  checked again. It went on with no health check. Also when the start
+  comes just as the health check ends.
 
 - `oom-policy = kill` acts at once when the kernel's OOM killer took the main
   process itself: the rest of the cgroup is killed. It was noticed at the

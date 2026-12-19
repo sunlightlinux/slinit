@@ -42,6 +42,10 @@ type HealthChecker struct {
 	// closed once the loop has exited. Both are nil while none runs.
 	cancel context.CancelFunc
 	doneCh chan struct{}
+	// atLimit: the loop has given its verdict and is about to end.
+	// startAgain is a Start made meanwhile: the loop starts its successor
+	// as it exits.
+	atLimit, startAgain bool
 }
 
 // healthNotRunReport is how often a health check that still cannot be run is
@@ -76,17 +80,21 @@ func NewHealthChecker(svc Service, cmd []string, interval, delay time.Duration,
 // Start launches the periodic health check goroutine.
 func (hc *HealthChecker) Start() {
 	hc.mu.Lock()
+	defer hc.mu.Unlock()
 	if hc.cancel != nil {
-		hc.mu.Unlock()
+		hc.startAgain = hc.atLimit
 		return
 	}
+	hc.startLocked()
+}
+
+// startLocked starts the loop. Caller holds mu; none runs.
+func (hc *HealthChecker) startLocked() {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	hc.cancel = cancel
 	hc.doneCh = done
 	hc.failures = 0
-	hc.mu.Unlock()
-
 	crashguard.Go2("service.Start/loop", hc.loop, ctx, done)
 }
 
@@ -103,6 +111,7 @@ func (hc *HealthChecker) running() bool {
 func (hc *HealthChecker) Stop() {
 	hc.mu.Lock()
 	cancel, done := hc.cancel, hc.doneCh
+	hc.startAgain = false
 	hc.mu.Unlock()
 	if cancel == nil {
 		return
@@ -124,14 +133,21 @@ func (hc *HealthChecker) loop(ctx context.Context, done chan struct{}) {
 		// runs again. Here rather than in Stop: a loop that ended at
 		// its failure threshold had no Stop to do it, and every later
 		// Start found it still marked running.
+		// Under mu with the successor's start, so that a Stop either
+		// calls that off or stops it.
 		hc.mu.Lock()
+		defer hc.mu.Unlock()
 		if hc.doneCh == done {
 			hc.cancel()
 			hc.cancel = nil
 			hc.doneCh = nil
 		}
-		hc.mu.Unlock()
 		close(done)
+		again := hc.startAgain
+		hc.atLimit, hc.startAgain = false, false
+		if again {
+			hc.startLocked()
+		}
 	}()
 
 	// Initial delay
@@ -252,6 +268,9 @@ func (hc *HealthChecker) checkOnce(ctx context.Context) bool {
 	if hc.maxFailures > 0 && failures >= hc.maxFailures {
 		hc.logger.Error("Service '%s': health check failed %d consecutive times",
 			hc.svc.Name(), failures)
+		hc.mu.Lock()
+		hc.atLimit = true
+		hc.mu.Unlock()
 		if hc.onFail != nil {
 			hc.onFail()
 		}

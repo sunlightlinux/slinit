@@ -3,6 +3,7 @@ package service
 import (
 	"os"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -302,5 +303,45 @@ func TestSetHealthCheckReplacesRunningChecker(t *testing.T) {
 	svc.SetHealthCheck([]string{"/bin/true"}, time.Hour, 0, 3, nil)
 	if svc.healthChecker.running() {
 		t.Error("a checker was started on a service that is not running")
+	}
+}
+
+// A start can take a stop back right after the verdict, with the loop that
+// gave it still to end. The check goes on then, and a Stop calls it off.
+func TestHealthCheckerStartedWhileItEndsAtItsLimit(t *testing.T) {
+	for _, stopped := range []bool{false, true} {
+		set, _ := newTestSet()
+		var hc *HealthChecker
+		var verdicts atomic.Int32
+		var once sync.Once
+		ended := make(chan (<-chan struct{}), 1)
+		stopDone := make(chan struct{})
+		hc = NewHealthChecker(NewInternalService(set, "hc"), []string{"/bin/false"}, hcPassInterval, 0, 1, nil, set.logger, func() {
+			if verdicts.Add(1) > 1 {
+				return
+			}
+			seen := make(chan struct{})
+			hc.mu.Lock()
+			done, cancel := hc.doneCh, hc.cancel
+			hc.cancel = func() { cancel(); once.Do(func() { close(seen) }) }
+			hc.mu.Unlock()
+			hc.Start()
+			if stopped {
+				go func() { hc.Stop(); close(stopDone) }()
+				<-seen // Stop waits for this loop now
+			}
+			ended <- done
+		})
+		hc.Start()
+		<-<-ended
+		if stopped {
+			<-stopDone
+			if hc.running() {
+				t.Error("it runs on after a Stop")
+			}
+			continue
+		}
+		hcWait(t, "the second verdict: the start was lost", func() bool { return verdicts.Load() == 2 })
+		hc.Stop()
 	}
 }
