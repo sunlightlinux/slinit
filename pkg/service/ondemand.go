@@ -23,6 +23,16 @@ import (
 // Accept() would take the first connection out of the backlog, and the
 // service would never see that client.
 
+// demandPipe2 and demandPoll are unix.Pipe2 and pollParked. For tests.
+var (
+	demandPipe2 = unix.Pipe2
+	demandPoll  = pollParked
+)
+
+// demandRetryDelay is how long a service that could not watch its sockets
+// waits before it tries again.
+var demandRetryDelay = time.Second
+
 // armOnDemand starts watching the service's sockets for the first client.
 // Caller must hold queueMu. Any previous watcher is disarmed first.
 func (s *ProcessService) armOnDemand() error {
@@ -51,7 +61,7 @@ func (s *ProcessService) armOnDemand() error {
 	}
 
 	var wake [2]int
-	if err := unix.Pipe2(wake[:], unix.O_CLOEXEC); err != nil {
+	if err := demandPipe2(wake[:], unix.O_CLOEXEC); err != nil {
 		closeAll()
 		return err
 	}
@@ -59,7 +69,8 @@ func (s *ProcessService) armOnDemand() error {
 	s.demandGen++
 	gen := s.demandGen
 
-	go s.watchOnDemand(fds, wake[0], gen)
+	poll := demandPoll
+	go s.watchOnDemand(poll, fds, wake[0], gen)
 	return nil
 }
 
@@ -75,7 +86,7 @@ func (s *ProcessService) disarmOnDemand() {
 	}
 }
 
-func (s *ProcessService) watchOnDemand(fds []int, wakeFD int, gen uint64) {
+func (s *ProcessService) watchOnDemand(poll func([]unix.PollFd) error, fds []int, wakeFD int, gen uint64) {
 	defer func() {
 		for _, fd := range fds {
 			unix.Close(fd)
@@ -90,7 +101,13 @@ func (s *ProcessService) watchOnDemand(fds []int, wakeFD int, gen uint64) {
 	pfds = append(pfds, unix.PollFd{Fd: int32(wakeFD), Events: unix.POLLIN})
 
 	for {
-		if err := pollParked(pfds); err != nil {
+		if err := poll(pfds); err != nil {
+			s.services.queueMu.Lock()
+			defer s.services.queueMu.Unlock()
+			if s.demandGen == gen {
+				s.disarmOnDemand()
+				s.demandDeafLocked(err)
+			}
 			return
 		}
 		if pfds[len(pfds)-1].Revents != 0 {
@@ -114,6 +131,7 @@ func (s *ProcessService) watchOnDemand(fds []int, wakeFD int, gen uint64) {
 	}
 	s.demandWake.Close()
 	s.demandWake = nil
+	s.demandDeaf = false
 	s.activateOnDemandLocked()
 	s.services.processQueuesLocked()
 }
@@ -276,9 +294,32 @@ func (s *ProcessService) rearmOnDemandLocked() {
 	s.stopHealthChecker()
 	s.stopCronRunner()
 	if err := s.armOnDemand(); err != nil {
-		s.services.logger.Error("Service '%s': cannot re-arm socket activation: %v",
-			s.serviceName, err)
+		s.demandDeafLocked(err)
 		return
 	}
 	s.services.logger.Info("Service '%s': listening for the next client", s.serviceName)
+}
+
+// demandDeafLocked is for a STARTED on-demand service whose sockets could
+// not be watched, for want of a descriptor or memory: it has them watched
+// again in a while. Left at that, the service stayed STARTED, its clients
+// waiting in the backlog for a process nobody would launch. The reason is
+// logged once, until a client is seen again. Caller must hold queueMu.
+func (s *ProcessService) demandDeafLocked(err error) {
+	if !s.demandDeaf {
+		s.demandDeaf = true
+		s.services.logger.Error("Service '%s': cannot re-arm socket activation: %v; trying again every %v",
+			s.serviceName, err, demandRetryDelay)
+	}
+	gen := s.demandGen
+	time.AfterFunc(demandRetryDelay, func() {
+		s.services.queueMu.Lock()
+		defer s.services.queueMu.Unlock()
+		if s.demandGen != gen || !s.onDemandListening() || s.pid > 0 {
+			return // stopped, or armed meanwhile
+		}
+		if err := s.armOnDemand(); err != nil {
+			s.demandDeafLocked(err)
+		}
+	})
 }
