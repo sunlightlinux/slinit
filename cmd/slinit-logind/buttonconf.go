@@ -299,7 +299,11 @@ func (c *buttonConfig) parseFile(text, path string) {
 		case "IdleAction":
 			c.IdleAction = c.action(value, key, where)
 		case "IdleActionSec":
-			c.IdleActionSec = c.seconds(value, key, where, c.IdleActionSec)
+			if strings.EqualFold(value, "infinity") {
+				c.IdleActionSec = 0 // never, as 0 is
+			} else {
+				c.IdleActionSec = c.seconds(value, key, where, c.IdleActionSec)
+			}
 		case "StopIdleSessionSec":
 			if strings.EqualFold(value, "infinity") {
 				c.StopIdleSession = 0

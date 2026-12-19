@@ -427,13 +427,13 @@ var idleActionPoll = 30 * time.Second
 func (m *manager) runIdleAction(stop <-chan struct{}) {
 	cfg := m.buttonCfg()
 	poll := idleActionPoll
-	if cfg.IdleAction != actionIgnore {
+	if cfg.idleActionOn() {
 		poll = min(poll, max(cfg.IdleActionSec/2, time.Second))
 	}
 	if cfg.StopIdleSession > 0 {
 		poll = min(poll, max(cfg.StopIdleSession/2, time.Second))
 	}
-	notBefore := idleNow()
+	trigger := idleTrigger{notBefore: idleNow()}
 	t := time.NewTicker(poll)
 	defer t.Stop()
 	for {
@@ -451,9 +451,9 @@ func (m *manager) runIdleAction(stop <-chan struct{}) {
 				_ = m.terminateSession(id)
 			}
 		}
-		if cfg.IdleAction != actionIgnore && m.idleActionDue(idleNow(), notBefore, cfg.IdleActionSec) {
+		if cfg.idleActionOn() && trigger.due(m, idleNow(), cfg.IdleAction, cfg.IdleActionSec) {
 			m.performIdleAction(cfg.IdleAction)
-			notBefore = idleNow()
+			trigger.notBefore = idleNow() // a sleep took its time
 		}
 	}
 }
@@ -476,7 +476,44 @@ func (m *manager) idleSessionsToStop(recs []SessionRecord, now time.Time, after 
 	return out
 }
 
-// idleActionDue is the decision runIdleAction makes on each tick.
+// idleActionOn reports whether IdleAction= has anything to do:
+// IdleActionSec=0 turns it off, as in systemd.
+func (c buttonConfig) idleActionOn() bool {
+	return c.IdleAction != actionIgnore && c.IdleActionSec > 0
+}
+
+// idleTrigger decides when IdleAction= runs, with systemd's state
+// (manager_dispatch_idle_action): notBefore is when it last did, or when
+// the daemon started, and wasIdle that it has run for the idle period the
+// machine is in.
+type idleTrigger struct {
+	notBefore time.Time
+	wasIdle   bool
+}
+
+// due is the decision runIdleAction makes on each tick. lock is run on
+// going idle alone, not again while the machine stays idle.
+func (t *idleTrigger) due(m *manager, now time.Time, action buttonAction, after time.Duration) bool {
+	if after <= 0 {
+		return false
+	}
+	idle, since := m.managerIdle(now)
+	if !idle {
+		t.wasIdle = false
+		return false
+	}
+	if !m.idleActionDue(now, t.notBefore, after) {
+		return false
+	}
+	// Activity since the last time, though no look saw it, starts a new
+	// idle period too.
+	edge := !t.wasIdle || !since.Before(t.notBefore)
+	t.wasIdle, t.notBefore = true, now
+	return edge || action != actionLock
+}
+
+// idleActionDue reports whether the machine has been idle for after,
+// counted from notBefore at the earliest.
 func (m *manager) idleActionDue(now, notBefore time.Time, after time.Duration) bool {
 	idle, since := m.managerIdle(now)
 	if !idle {

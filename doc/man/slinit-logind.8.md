@@ -1129,7 +1129,8 @@ with it.
     those of the keys above; the default is *ignore*, as in systemd, and
     with *ignore* nothing polls. The action runs once per idle period and
     again only after another full **IdleActionSec**, so a laptop that wakes
-    still idle is not put straight back to sleep. A *block* inhibitor on
+    still idle is not put straight back to sleep; *lock* is not repeated
+    while the machine stays idle. 0 or *infinity* turns the action off. A *block* inhibitor on
     what the action would do (*sleep*, or *shutdown*) skips it, and a
     *block* lock on *idle* keeps the machine from counting as idle at all.
 

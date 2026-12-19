@@ -69,7 +69,7 @@ func (m *manager) startWatchers() {
 	m.watcher = newButtonWatcher(m, cfg)
 	m.lidWatcher.Store(m.watcher)
 	m.watcher.Start()
-	if cfg.IdleAction != actionIgnore || cfg.StopIdleSession > 0 {
+	if cfg.idleActionOn() || cfg.StopIdleSession > 0 {
 		m.idleStop = make(chan struct{})
 		go m.runIdleAction(m.idleStop)
 	}

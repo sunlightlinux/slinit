@@ -158,6 +158,63 @@ func TestIdleActionDueWithNoSessions(t *testing.T) {
 	}
 }
 
+// lock is for going idle, not for staying idle: systemd runs it on the
+// edge (manager_dispatch_idle_action's is_edge), and it locked again every
+// IdleActionSec for as long as nobody came back. The other actions do run
+// again: a machine woken by something else goes back to sleep.
+func TestIdleLockRunsOnTheEdge(t *testing.T) {
+	now := idleWorld(t)
+	m := &manager{inhibitors: newInhibitRegistry()}
+	putSession(t, SessionRecord{ID: "c1", UserID: 1000, Type: "wayland"})
+	const after = 10 * time.Minute
+	for _, c := range []struct {
+		action buttonAction
+		want   []bool
+	}{
+		{actionLock, []bool{true, false, false, true, false}},
+		{actionSuspend, []bool{true, true, true, true, true}},
+	} {
+		m.setIdleHint("c1", true)
+		tr := idleTrigger{notBefore: *now}
+		for i, want := range c.want {
+			if i == 3 { // someone came back, unseen between two looks, and left
+				*now = now.Add(time.Minute)
+				m.setIdleHint("c1", false)
+				m.setIdleHint("c1", true)
+			}
+			*now = now.Add(after)
+			if got := tr.due(m, *now, c.action, after); got != want {
+				t.Errorf("%s, period %d: runs %v, want %v", c.action, i, got, want)
+			}
+			if tr.due(m, now.Add(time.Minute), c.action, after) {
+				t.Errorf("%s, period %d: again a minute later", c.action, i)
+			}
+		}
+	}
+}
+
+// IdleActionSec=0 turns IdleAction= off, as in systemd. It made the
+// action due at every look: a machine with nobody logged in went down
+// within a second of starting.
+func TestIdleActionSecZeroDisables(t *testing.T) {
+	now := idleWorld(t)
+	m := &manager{inhibitors: newInhibitRegistry()}
+	tr := idleTrigger{notBefore: *now}
+	if tr.due(m, now.Add(time.Hour), actionPoweroff, 0) {
+		t.Error("due with IdleActionSec=0")
+	}
+	for v, want := range map[string]bool{"0": false, "infinity": false, "10min": true} {
+		c := defaultButtonConfig()
+		c.parse("[Login]\nIdleAction=poweroff\nIdleActionSec="+v+"\n", "t")
+		if len(c.Warnings) != 0 {
+			t.Errorf("IdleActionSec=%s: %v", v, c.Warnings)
+		}
+		if got := c.idleActionOn(); got != want {
+			t.Errorf("IdleActionSec=%s: on %v, want %v", v, got, want)
+		}
+	}
+}
+
 // IdleAction is refused by a block lock on what it would do: one on
 // shutdown for every way down, kexec and soft-reboot included, and one on
 // sleep for none of those.

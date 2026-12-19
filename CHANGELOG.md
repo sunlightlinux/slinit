@@ -760,6 +760,14 @@ verified with `git tag -v`.
   named seat0 whatever the keyboard, and with no key pressed at all for
   `IdleAction=secure-attention-key`.
 
+- `slinit-logind`: `IdleActionSec=0` turns `IdleAction=` off, as in
+  systemd, and so does *infinity*. With 0 the action ran at the first look,
+  so a machine nobody was logged in on went down a second after starting;
+  *infinity* was refused and the default 30 minutes used.
+
+- `slinit-logind`: `IdleAction=lock` locks when the machine goes idle and
+  not again every **IdleActionSec** while it stays idle, as in systemd.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of
