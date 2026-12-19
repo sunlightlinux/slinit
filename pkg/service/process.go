@@ -334,7 +334,10 @@ type ProcessService struct {
 	// watchdogAsked: a WATCHDOG=trigger came before the READY=1 sent
 	// ahead of it was acted on; it is taken up then.
 	watchdogAsked bool
-	watchdogDone  chan struct{} // closed when the watcher goroutine returns
+	// extendOnceReady is the same for an EXTEND_TIMEOUT_USEC=: what it
+	// pushes back is armed only then. Zero for none.
+	extendOnceReady time.Time
+	watchdogDone    chan struct{} // closed when the watcher goroutine returns
 
 	// Log output
 	logType      LogType
@@ -1703,9 +1706,15 @@ func (s *ProcessService) startWaitsLocked() bool {
 // readySentLocked reports whether READY=1 has come that the monitor has
 // not acted on yet. Caller holds queueMu.
 func (s *ProcessService) readySentLocked() bool {
+	return s.state.Load() == StateStarting && s.readyToComeLocked()
+}
+
+// readyToComeLocked is readySentLocked for a process launched in a service
+// that is up, too (a smooth recovery, on-demand). Caller holds queueMu.
+func (s *ProcessService) readyToComeLocked() bool {
 	s.sdMu.Lock()
 	defer s.sdMu.Unlock()
-	return s.sdReady && s.state.Load() == StateStarting && s.readyCh != nil
+	return s.sdReady && s.readyCh != nil
 }
 
 // watchdogReportedLocked acts on a WATCHDOG=trigger. Caller holds queueMu.
@@ -1734,6 +1743,17 @@ func (s *ProcessService) extendTimeout(d time.Duration) {
 			s.armTimer(time.Until(until), s.timerPurpose)
 		}
 	}
+	if s.readyToComeLocked() {
+		// READY=1 has come and the monitor has yet to hear of it: what
+		// runs once the service is up is not armed yet.
+		s.extendOnceReady = until
+	}
+	s.extendRunLocked(until)
+}
+
+// extendRunLocked is extendTimeout for what runs against a service that is
+// up: runtime-max and the watchdog. Caller holds queueMu.
+func (s *ProcessService) extendRunLocked(until time.Time) {
 	s.extendRuntimeMaxLocked(until)
 	if s.watchdogStop != nil && s.readyPipeRead != nil {
 		eff := effectiveWatchdog(s.watchdogTimeout, s.watchdogUSec.Load())
@@ -3387,6 +3407,7 @@ func (s *ProcessService) startProcess() error {
 	// last process said with sd_notify, which systemd clears on start.
 	s.pendingStopSignal = 0
 	s.watchdogAsked = false
+	s.extendOnceReady = time.Time{}
 	s.watchdogUSec.Store(0)
 	s.notifyStatus.Store("")
 	s.notifyErrno.Store(0)
@@ -4224,6 +4245,10 @@ func (s *ProcessService) keepReadingReadyPipe() {
 	}
 	if s.HasWatchdog() || s.readySD {
 		s.startWatchdogWatcher()
+		if !s.extendOnceReady.IsZero() {
+			s.extendRunLocked(s.extendOnceReady)
+			s.extendOnceReady = time.Time{}
+		}
 		return
 	}
 	crashguard.Go1("service.keepReadingReadyPipe", func(pipe *os.File) {

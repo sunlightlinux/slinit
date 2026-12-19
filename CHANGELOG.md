@@ -192,6 +192,9 @@ Since 4.22.0:
   stop all of slinit at the next reload or `slinitctl show`: both waited for
   the read with the scheduling lock held. Only that timer waits now.
 
+- `EXTEND_TIMEOUT_USEC=` sent with `READY=1`, or right after it, did not
+  extend `runtime-max` and the watchdog of the service that had just started.
+
 ## [4.22.0] — 2026-12-19
 
 **A restart that brings the dependents back, systemd template instances,

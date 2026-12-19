@@ -360,3 +360,72 @@ func TestWatchdogTriggerOfAKeptProcessWhileTheStartWaits(t *testing.T) {
 		_ = child.Wait()
 	}
 }
+
+// EXTEND_TIMEOUT_USEC= that comes with READY=1, or after it and before the
+// monitor has heard of that, is for the running service: its runtime-max
+// and its watchdog.
+func TestExtendTimeoutSentWithReady(t *testing.T) {
+	for _, together := range []bool{false, true} {
+		set, _ := newTestSet()
+		svc := NewProcessService(set, "svc")
+		svc.SetReadyNotificationSD(true)
+		svc.SetRuntimeMax(time.Minute)
+		svc.SetWatchdogTimeout(time.Minute)
+		set.AddService(svc)
+		pr, pw, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		set.queueMu.Lock()
+		svc.desired.Store(StateStarted) // else it stops by itself once up
+		svc.state.Store(StateStarting)
+		svc.readyPipeRead, svc.readyCh = pr, make(chan bool, 1)
+		svc.setSDPipe(pw)
+		set.queueMu.Unlock()
+
+		if together {
+			svc.Record().handleNotify(process.NotifyMessage{Ready: true, ExtendTimeout: time.Hour}, nil)
+		} else {
+			svc.Record().handleNotify(process.NotifyMessage{Ready: true}, nil)
+			svc.Record().handleNotify(process.NotifyMessage{ExtendTimeout: time.Hour}, nil)
+		}
+		svc.handleReadyNotification(true)
+
+		set.queueMu.Lock()
+		if left := time.Until(svc.runtimeMaxUntil); left < 59*time.Minute {
+			t.Errorf("together %v: runtime-max in %v, want an hour", together, left)
+		}
+		if left := time.Until(monoTime(svc.watchdogKick.Load()).Add(time.Minute)); left < 59*time.Minute {
+			t.Errorf("together %v: watchdog in %v, want an hour", together, left)
+		}
+		svc.cancelRuntimeMaxTimer()
+		svc.stopWatchdogWatcherLocked()
+		svc.closeReadyPipe()
+		set.queueMu.Unlock()
+	}
+}
+
+// One sent before READY=1 is for the start alone.
+func TestExtendTimeoutBeforeReadyIsForTheStart(t *testing.T) {
+	set, _ := newTestSet()
+	svc := NewProcessService(set, "svc")
+	svc.SetReadyNotificationSD(true)
+	set.AddService(svc)
+	pr, pw, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pr.Close()
+	set.queueMu.Lock()
+	svc.state.Store(StateStarting)
+	svc.readyPipeRead, svc.readyCh = pr, make(chan bool, 1)
+	svc.setSDPipe(pw)
+	set.queueMu.Unlock()
+	svc.Record().handleNotify(process.NotifyMessage{ExtendTimeout: time.Hour}, nil)
+	set.queueMu.Lock()
+	defer set.queueMu.Unlock()
+	if !svc.extendOnceReady.IsZero() {
+		t.Error("kept for the running service")
+	}
+	svc.setSDPipe(nil)
+}

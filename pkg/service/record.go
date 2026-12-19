@@ -1655,14 +1655,16 @@ func (sr *ServiceRecord) handleNotify(msg process.NotifyMessage, fds []*os.File)
 			w.overrideWatchdog(msg.WatchdogUSec)
 		}
 	}
-	if msg.ExtendTimeout > 0 {
-		if e, ok := sr.self.(interface{ extendTimeout(time.Duration) }); ok {
-			e.extendTimeout(msg.ExtendTimeout)
-		}
-	}
 	if msg.Ready || msg.Watchdog {
 		if n, ok := sr.self.(interface{ sdNotify(ready, watchdog bool) }); ok {
 			n.sdNotify(msg.Ready, msg.Watchdog)
+		}
+	}
+	// After READY=1, as in systemd: with it, it is the running service
+	// that asks.
+	if msg.ExtendTimeout > 0 {
+		if e, ok := sr.self.(interface{ extendTimeout(time.Duration) }); ok {
+			e.extendTimeout(msg.ExtendTimeout)
 		}
 	}
 	if msg.WatchdogTrigger {
