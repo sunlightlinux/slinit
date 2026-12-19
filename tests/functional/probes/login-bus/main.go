@@ -326,6 +326,7 @@ var scenarios = map[string]func(){
 	"inhibit":  scInhibit,
 	"access":   scAccess,
 	"settings": scSettings,
+	"vtuser":   scVTUser,
 }
 
 func main() {

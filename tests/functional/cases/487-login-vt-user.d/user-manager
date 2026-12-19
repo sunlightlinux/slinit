@@ -1,0 +1,3 @@
+# The user's service manager: what it runs does not matter here.
+type = process
+command = /bin/sleep 100000

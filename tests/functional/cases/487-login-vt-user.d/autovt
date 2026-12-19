@@ -1,0 +1,4 @@
+# What slinit-logind starts on a free terminal (NAutoVTs=): a getty in
+# real life, here something that holds the terminal.
+type = process
+command = /bin/sh -c 'exec sleep 100000 < /dev/$1'
