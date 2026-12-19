@@ -898,6 +898,12 @@ verified with `git tag -v`.
   it was detached under its users. A mount point the kernel no longer
   serves is dropped, where the daemon span on it.
 
+- `slinit-start-stop-daemon --stop` holds each process by a pidfd. The
+  signals of a `--retry` schedule are seconds apart, and a pid freed and
+  given out again between two of them got the next one. A daemon that has
+  exited but is not reaped by its parent counts as stopped; `--stop` ran
+  its whole schedule on it and returned 4.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of
