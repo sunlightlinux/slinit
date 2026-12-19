@@ -313,6 +313,17 @@ func Execute(shutdownType service.ShutdownType, logger *logging.Logger) {
 		logShutdownFunc()
 	}
 
+	// Write out what is dirty before the sweep, as systemd's shutdown
+	// does: a process with data to fsync then has its grace period for
+	// its own, not for what others left in the page cache, before the
+	// SIGKILL. And a step after this one that hangs until the hardware
+	// watchdog resets the machine no longer costs unwritten data.
+	// Bounded like the final sync, and on a thread like it: what follows
+	// here is reboot(2), which waits for no thread.
+	if syncEnabled && !inContainerFunc() {
+		syncBounded(logger)
+	}
+
 	// Kill all remaining processes
 	KillAllProcesses(logger)
 

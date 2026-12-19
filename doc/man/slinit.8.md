@@ -649,7 +649,8 @@ what they depend on. A service with **options = stops-last**
 (**slinit-service**(5)) — the log daemon — is held, with what it
 depends on, until every other service has stopped (since 3.22.0). If
 the services have not all stopped within **\--emergency-timeout**, the
-rest are killed. slinit then sends every remaining process SIGTERM and,
+rest are killed. slinit then syncs the file systems, for as long as the
+sync makes progress, and sends every remaining process SIGTERM and,
 after **\--shutdown-grace**, SIGKILL; writes the part of the journal
 logged after **slinit-journald**(8) stopped into a *shutdown-\*.journal*
 file beside its own (since 3.22.0); runs the shutdown hook (waited for until it
