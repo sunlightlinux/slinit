@@ -128,6 +128,10 @@ type Feeder struct {
 	mu     sync.Mutex
 	file   *os.File
 	closed bool
+
+	// OnPing, when set before Run, hears of the first failure in a row
+	// of Run's pings, and (nil) of the ping that ends the row.
+	OnPing func(err error)
 }
 
 // Open opens the watchdog device and programs the kernel-side timeout.
@@ -175,6 +179,7 @@ func Open(cfg Config) (*Feeder, error) {
 		_ = f.Close()
 		return nil, fmt.Errorf("set watchdog timeout: %w", err)
 	}
+	f.adoptKernelTimeout()
 
 	// Initial ping so the just-programmed timer starts from "now"
 	// rather than from whatever value the device had before we opened it.
@@ -223,10 +228,8 @@ func Disarm() {
 }
 
 // setKernelTimeout asks the kernel to use the given timeout. The kernel
-// rounds to the nearest value its driver supports and writes the
-// effective value back through the int pointer; we accept whatever it
-// chooses without complaint (the operator can read the effective value
-// via Timeout()).
+// rounds to the nearest value its driver supports, which may be a much
+// shorter one than asked for: see adoptKernelTimeout.
 func (f *Feeder) setKernelTimeout(d time.Duration) error {
 	secs := int(d.Round(time.Second).Seconds())
 	if secs <= 0 {
@@ -238,14 +241,32 @@ func (f *Feeder) setKernelTimeout(d time.Duration) error {
 	return nil
 }
 
+// adoptKernelTimeout takes over the timeout the device really has when
+// it is shorter than the one asked for, and pings as often as that one
+// needs. A driver may accept a timeout and use the longest it can do:
+// pinged every 20s for the 60s asked for, a device that counts 16s
+// reset a healthy machine on every boot.
+func (f *Feeder) adoptKernelTimeout() {
+	secs, err := getTimeoutIoctl(int(f.file.Fd()))
+	if err != nil || secs <= 0 {
+		return // not told: go by what was asked for
+	}
+	if d := time.Duration(secs) * time.Second; d < f.cfg.Timeout {
+		f.cfg.Timeout = d
+		f.cfg.Interval = min(f.cfg.Interval, d/DefaultIntervalDivisor)
+	}
+}
+
 // Run pings the device on a ticker until ctx is cancelled or the feeder
-// is closed. It returns nil on clean cancellation and the underlying
-// error on a ping failure (which is treated as non-fatal at the call
-// site — a hung device is exactly what the watchdog itself protects
-// against, but losing the fd should still surface).
+// is closed.
+//
+// A ping that fails is tried again at the next tick: the device stays
+// armed, so giving up on the first failure, as Run did, turned one
+// failed write into a reset of the machine.
 func (f *Feeder) Run(ctx context.Context) error {
 	t := time.NewTicker(f.cfg.Interval)
 	defer t.Stop()
+	failing := false
 
 	for {
 		select {
@@ -255,15 +276,19 @@ func (f *Feeder) Run(ctx context.Context) error {
 			if feedingSuspended.Load() {
 				continue
 			}
-			if err := f.Ping(); err != nil {
-				// Don't treat a closed feeder as an error: Close is the
-				// expected way to stop Run, and there is a short window
-				// where the ticker can fire after Close acquires the
-				// mutex but before the goroutine sees ctx cancelled.
-				if errors.Is(err, errClosed) {
-					return nil
+			err := f.Ping()
+			// Don't treat a closed feeder as an error: Close is the
+			// expected way to stop Run, and there is a short window
+			// where the ticker can fire after Close acquires the
+			// mutex but before the goroutine sees ctx cancelled.
+			if errors.Is(err, errClosed) {
+				return nil
+			}
+			if (err != nil) != failing {
+				failing = err != nil
+				if f.OnPing != nil {
+					f.OnPing(err)
 				}
-				return err
 			}
 		}
 	}
@@ -367,9 +392,8 @@ func (f *Feeder) Handover(timeout time.Duration) (*os.File, error) {
 // Device returns the resolved device path the feeder is bound to.
 func (f *Feeder) Device() string { return f.cfg.Device }
 
-// Timeout returns the configured kernel-side timeout. The actual value
-// the kernel programmed may differ — see WDIOC_GETTIMEOUT — but slinit
-// does not rely on a specific value, only on "ping faster than this".
+// Timeout returns the kernel-side timeout: the configured one, or the
+// device's own when that is shorter.
 func (f *Feeder) Timeout() time.Duration { return f.cfg.Timeout }
 
 // Interval returns the ping period. Run() uses this verbatim.

@@ -816,6 +816,12 @@ verified with `git tag -v`.
   as systemd-inhibit does; it asked for *idle* as well, which takes no
   delay lock, and was always refused.
 
+- Hardware watchdog: a device that takes a shorter timeout than
+  `--watchdog-timeout` without refusing it is pinged as often as its own
+  timeout needs. Pinged for the one asked for, it reset a healthy machine.
+  A ping that fails is tried again; one failed write used to end the pings
+  for good, with the device still armed.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

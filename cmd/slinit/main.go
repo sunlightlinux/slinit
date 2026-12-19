@@ -3522,10 +3522,19 @@ func startWatchdog(isPID1, containerMode, noWatchdog bool,
 		Armed: func(f *watchdog.Feeder) {
 			logger.Notice("Hardware watchdog armed: device=%s timeout=%s interval=%s",
 				f.Device(), f.Timeout(), f.Interval())
-			crashguard.Go("slinit.startWatchdog", func() {
-				if err := f.Run(context.Background()); err != nil {
-					logger.Error("Watchdog feeder stopped: %v", err)
+			if f.Timeout() < timeout {
+				logger.Warn("Hardware watchdog %s: timeout is %s, not the %s asked for",
+					f.Device(), f.Timeout(), timeout)
+			}
+			f.OnPing = func(err error) {
+				if err != nil {
+					logger.Error("%v; trying again every %s", err, f.Interval())
+				} else {
+					logger.Notice("Hardware watchdog %s takes pings again", f.Device())
 				}
+			}
+			crashguard.Go("slinit.startWatchdog", func() {
+				f.Run(context.Background())
 			})
 		},
 		Unavailable: func(err error) {
