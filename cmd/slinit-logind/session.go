@@ -438,6 +438,8 @@ func (m *manager) createSession(req sessionRequest) (SessionRecord, *dbus.Error)
 		}
 		pid = callerPID
 	}
+	m.dbgf("CreateSession uid=%d leader=%d(%s) service=%q type=%q class=%q seat=%q vtnr=%d",
+		uid, pid, procComm(pid), service, sessionType, sessionClass, seatID, vtnr)
 	m.releaseEndedOnVT(seatID, vtnr, sessionClass)
 	sessionMu.Lock()
 	defer sessionMu.Unlock()
@@ -457,6 +459,11 @@ func (m *manager) createSession(req sessionRequest) (SessionRecord, *dbus.Error)
 		m.dbgf("CreateSession uid=%d leader=%d refused: %d sessions, SessionsMax=%d", uid, pid, len(records), limit)
 		return SessionRecord{}, dbus.NewError("org.freedesktop.DBus.Error.LimitsExceeded", []any{
 			fmt.Sprintf("Maximum number of sessions (%d) reached, refusing further sessions.", limit)})
+	}
+
+	// Nobody to lead the session, and nothing to move into its scope.
+	if leaderExited(SessionRecord{LeaderPID: pid}) {
+		return SessionRecord{}, errLeaderExited(pid)
 	}
 
 	id, err := nextSessionID()
@@ -492,143 +499,6 @@ func (m *manager) createSession(req sessionRequest) (SessionRecord, *dbus.Error)
 	for _, err := range applySessionLimits(sessionScope, limits) {
 		fmt.Fprintf(os.Stderr, "slinit-logind: session %s: a resource limit does not hold: %v\n", id, err)
 	}
-	// Move the caller's ancestor chain into the scope. The caller
-	// that reached CreateSession is usually a short-lived PAM helper
-	// (pam_elogind's account-helper or gdm's sudo-style wrapper) that
-	// exits between pam_open_session's D-Bus call and our WriteFile —
-	// leaving the write silent-successful (the kernel treats a
-	// dead-pid write as a no-op) but the scope empty. That
-	// desynchronises the session tree: gdm-session-worker,
-	// gdm-wayland-session, gnome-session-binary and gnome-shell get
-	// forked from the same PAM ancestry but stay in the root cgroup,
-	// so `sd_pid_get_session()` on any of them returns nothing.
-	// gnome-shell then dies with "Failed to setup: Failed to find any
-	// matching session" and gnome-session escalates that to
-	// "Unrecoverable failure in required component org.gnome.Shell".
-	//
-	// Walk up /proc/<pid>/status:PPid greedily — read the ancestor
-	// chain BEFORE it can die — and migrate the first live ancestor
-	// we can confirm (via cgroup.procs re-read). For the PAM chain
-	//   gdm-session-worker → sh → pam_elogind_helper → us
-	// the first stable ancestor is normally gdm-session-worker, which
-	// stays alive for the whole session and forks every user-facing
-	// process we want in the scope.
-	ancestors := []uint32{pid}
-	{
-		cur := pid
-		for i := 0; i < 8; i++ {
-			ppid, ok := readPPid(cur)
-			if !ok || ppid <= 1 || ppid == cur {
-				break
-			}
-			ancestors = append(ancestors, ppid)
-			cur = ppid
-		}
-	}
-	if m.debug {
-		chain := make([]string, 0, len(ancestors))
-		for _, a := range ancestors {
-			chain = append(chain, fmt.Sprintf("%d(%s)", a, procComm(a)))
-		}
-		m.dbgf("CreateSession id=%s uid=%d leader=%d service=%q type=%q class=%q seat=%q vtnr=%d chain=%s",
-			id, uid, pid, service, sessionType, sessionClass, seatID, vtnr,
-			strings.Join(chain, " <- "))
-	}
-	// Migrate the caller, and walk further up only if that didn't
-	// stick.
-	//
-	// The caller is the PAM process, which is the right thing to move:
-	// everything the session will run is forked from it afterwards, and
-	// cgroup membership is inherited at fork. Tracing a gdm greeter
-	// start confirms it resolves to gdm-session-worker and that the
-	// write lands before any session process exists.
-	//
-	// Walking past it is a last resort for the layouts where the caller
-	// is a transient PAM helper that exits between the D-Bus call and
-	// our write — the kernel accepts a cgroup.procs write for a dead
-	// pid, so the write "succeeds" and leaves the scope empty. Climbing
-	// unconditionally is worse than not climbing: on gdm the next
-	// ancestor is /usr/bin/gdm itself, and dragging the display manager
-	// into a session scope means the scope can never be rmdir'd when
-	// the session ends.
-	moved := 0
-	scopeSuffix := "/" + id
-	// writeProc migrates candPID and reports whether it is verifiably
-	// in the scope afterwards. A successful write proves nothing — the
-	// kernel accepts cgroup.procs writes for a pid that has already
-	// exited — so the pid's own cgroup is read back.
-	writeProc := func(candPID uint32, why string) bool {
-		werr := os.WriteFile(sessionScope+"/cgroup.procs",
-			[]byte(strconv.FormatUint(uint64(candPID), 10)), 0644)
-		landed := procCgroup(candPID) == scopeSuffix
-		if landed {
-			moved++
-		}
-		m.dbgf("cgroup %s <- pid=%d (%s, comm=%q) write=%v landed=%v now=%s",
-			id, candPID, why, procComm(candPID), werr, landed, procCgroup(candPID))
-		return landed
-	}
-	for i, cand := range ancestors {
-		why := "caller"
-		if i > 0 {
-			why = "ancestor"
-		}
-		if writeProc(cand, why) {
-			break
-		}
-	}
-	// Last-resort fallback: nothing in the ancestor chain stuck, so
-	// look for a gdm-session-worker to anchor the scope on.
-	//
-	// Only when the chain failed. Running this unconditionally would
-	// sweep up the workers of *other* live sessions and move them into
-	// this session's scope — on a machine with a greeter plus a logged
-	// in user that silently re-parents the wrong session. We check comm
-	// rather than the full argv to keep the scan cheap: /proc/<pid>/comm
-	// is a single 16-byte read.
-	if entries, err := os.ReadDir("/proc"); err == nil && moved == 0 {
-		for _, ent := range entries {
-			if !ent.IsDir() {
-				continue
-			}
-			candPID, err := strconv.ParseUint(ent.Name(), 10, 32)
-			if err != nil {
-				continue
-			}
-			commBytes, err := os.ReadFile("/proc/" + ent.Name() + "/comm")
-			if err != nil {
-				continue
-			}
-			comm := strings.TrimSpace(string(commBytes))
-			// Match gdm-session-worker's short name. Kernel
-			// truncates comm to 15 chars; the process shows up as
-			// "gdm-session-wor" — startsWith covers both forms. We
-			// don't uid-filter: gdm-session-worker holds root
-			// throughout PAM setup and only switches to the target
-			// uid inside the exec'd session command, so a loginuid
-			// or ruid match would false-negative every fresh
-			// session at exactly the moment we need to migrate.
-			// The name filter is scope enough — gdm-session-worker
-			// only exists in the PAM-active gdm chain.
-			if !strings.HasPrefix(comm, "gdm-session-wor") {
-				continue
-			}
-			if writeProc(uint32(candPID), "gdm-worker-scan") {
-				break
-			}
-		}
-	}
-	if moved == 0 {
-		fmt.Fprintf(os.Stderr, "slinit-logind: cgroup.procs %s: no ancestor migrated for pid=%d (chain: %v)\n",
-			sessionScope, pid, ancestors)
-	}
-	// Final state of the scope, so the log says who is actually in it
-	// once every write has been attempted.
-	if procs, rerr := os.ReadFile(sessionScope + "/cgroup.procs"); rerr == nil {
-		m.dbgf("cgroup %s settled: procs=[%s]", id,
-			strings.Join(strings.Fields(string(procs)), " "))
-	}
-
 	// Runtime dir: mode 0700, owned by the target uid. First session
 	// for the user creates it; subsequent sessions reuse it — safe
 	// because chown is a no-op when the owner already matches. Also
@@ -677,8 +547,23 @@ func (m *manager) createSession(req sessionRequest) (SessionRecord, *dbus.Error)
 		}
 		rec.Limits = &limits
 	}
+	// Before the leader is moved: without a record nothing would watch
+	// it, nor remove its scope.
 	if err := writeJSONAtomic(sessionFile(id), rec); err != nil {
+		m.removeScope(sessionScope)
 		return SessionRecord{}, errnoError(err, "session record")
+	}
+
+	// The leader is the PAM process, and everything the session will run
+	// is forked from it afterwards: cgroup membership is inherited at
+	// fork. It alone is moved. The processes above it are not the
+	// session's: they are what started the login, a display manager or
+	// sshd, and would end with the session.
+	if !m.moveLeader(sessionScope, pid) && leaderExited(rec) {
+		_ = os.Remove(sessionFile(id))
+		sessionRecords.forget(sessionFile(id))
+		m.removeScope(sessionScope)
+		return SessionRecord{}, errLeaderExited(pid)
 	}
 
 	// Compat: libelogind/libsystemd clients (polkitd, PAM helpers,
@@ -739,6 +624,28 @@ func (m *manager) createSession(req sessionRequest) (SessionRecord, *dbus.Error)
 	}
 
 	return rec, nil
+}
+
+// errLeaderExited refuses a session whose leader is gone, as systemd-logind
+// does when it cannot get a pidfd of it.
+func errLeaderExited(pid uint32) *dbus.Error {
+	return errnoError(unix.ESRCH, fmt.Sprintf("leader %d", pid))
+}
+
+// moveLeader moves a session's leader into its scope, and reports whether
+// it is there. A successful write proves nothing — the kernel accepts a
+// cgroup.procs write for a pid that has exited — so the leader's own
+// cgroup is read back.
+func (m *manager) moveLeader(scope string, pid uint32) bool {
+	werr := os.WriteFile(scope+"/cgroup.procs", []byte(strconv.FormatUint(uint64(pid), 10)), 0644)
+	now := procCgroup(pid)
+	landed := now == "/"+filepath.Base(scope)
+	m.dbgf("cgroup %s <- leader pid=%d (comm=%q) write=%v landed=%v now=%s",
+		filepath.Base(scope), pid, procComm(pid), werr, landed, now)
+	if !landed {
+		fmt.Fprintf(os.Stderr, "slinit-logind: cgroup.procs %s: the leader, pid %d, is not in it (write: %v)\n", scope, pid, werr)
+	}
+	return landed
 }
 
 // ReleaseSession is the pam_close_session hook. Tear down the JSON
@@ -1031,31 +938,6 @@ func (m *manager) reapDeadSessions() {
 			_ = m.releaseSession(rec.ID)
 		}
 	}
-}
-
-// readPPid parses PPid from /proc/<pid>/status. Returns (ppid, true)
-// on success; (0, false) if the process is gone or the field is
-// missing. Used by CreateSession's cgroup-migration fallback.
-func readPPid(pid uint32) (uint32, bool) {
-	b, err := os.ReadFile(fmt.Sprintf("/proc/%d/status", pid))
-	if err != nil {
-		return 0, false
-	}
-	for _, line := range strings.Split(string(b), "\n") {
-		if !strings.HasPrefix(line, "PPid:") {
-			continue
-		}
-		fields := strings.Fields(line)
-		if len(fields) < 2 {
-			return 0, false
-		}
-		n, err := strconv.ParseUint(fields[1], 10, 32)
-		if err != nil {
-			return 0, false
-		}
-		return uint32(n), true
-	}
-	return 0, false
 }
 
 // callerPID asks the system bus daemon for the PID owning the given
@@ -1831,10 +1713,14 @@ func writeJSONAtomic(path string, v interface{}) error {
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(tmp, b, 0644); err != nil {
-		return err
+	err = os.WriteFile(tmp, b, 0644)
+	if err == nil {
+		err = os.Rename(tmp, path)
 	}
-	return os.Rename(tmp, path)
+	if err != nil {
+		_ = os.Remove(tmp) // it may hold the space the next write needs
+	}
+	return err
 }
 
 func ensureCgroup(path string) error {

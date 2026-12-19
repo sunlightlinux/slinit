@@ -463,6 +463,13 @@ Since 4.22.0:
   until the server is given up: after 2 seconds (0.05 for the services loaded
   right after it) the look-up is left to the start.
 
+- slinit-logind: a session is refused, with *UnixProcessIdUnknown*, when its
+  leader has exited by the time of *CreateSession*. It was made all the
+  same, and what had started the login (a display manager, sshd), or the
+  worker of another gdm session, was moved into it and ended with it. Only
+  the leader is ever moved now, and a session whose record cannot be written
+  leaves neither a cgroup nor a partial file.
+
 ## [4.22.0] — 2026-12-19
 
 **A restart that brings the dependents back, systemd template instances,

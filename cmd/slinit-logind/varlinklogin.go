@@ -366,7 +366,7 @@ func (s *varlinkServer) createSession(c *varlinkCall) (map[string]any, *varlinkE
 	// being made. A pidfd keeps the process's identity, not its number:
 	// should the leader die and be reaped, the number can go to another
 	// process, and createSession works with the number (the cgroup.procs
-	// write, the PPid walk, the record's leader, the leader watch). So
+	// write, the record's leader, the leader watch). So
 	// the pidfd is asked again once the session is made: a leader that
 	// still holds its number then held it throughout, and every use of
 	// the number meant it.
@@ -446,6 +446,8 @@ func varlinkCreateError(e *dbus.Error) *varlinkError {
 		return vlError("io.systemd.Login.AlreadySessionMember")
 	case "org.freedesktop.login1.NoSuchSeat":
 		return vlError("io.systemd.Login.NoSuchSeat")
+	case "org.freedesktop.DBus.Error.UnixProcessIdUnknown":
+		return vlSystemError(unix.ESRCH)
 	case "org.freedesktop.DBus.Error.LimitsExceeded":
 		return vlError("io.systemd.Login.TooManySessions")
 	}
