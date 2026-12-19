@@ -787,6 +787,12 @@ verified with `git tag -v`.
   *self* and *auto*, for the caller's own, as in systemd. systemd's
   `loginctl lock-session` without an argument failed on it.
 
+- `slinit-logind`: *KillSession*, *TerminateSession* and
+  `KillUserProcesses=yes` reach the processes in child cgroups made inside
+  a session, a rootless container's for one, as in systemd. Only the
+  session's own cgroup was read, and a session whose last processes were
+  in a child left them running.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of
