@@ -611,6 +611,11 @@ A summary of every option, grouped by topic;
 | `--watchdog-interval` | How often the device is pinged | timeout ÷ 3 |
 | `--no-watchdog` | Do not feed the watchdog even as PID 1 | `false` |
 
+Since 4.22.0 the device is fed only while slinit's main loop gives signs of
+life: after a minute without one the pings stop, and the device resets the
+machine when its timeout is up. A device whose own timeout is shorter than
+the one asked for is pinged as often as that one needs.
+
 ### Default service directories
 
 Used when `--services-dir` is not given, searched in this order:

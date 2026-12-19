@@ -25,6 +25,8 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/sunlightlinux/slinit/internal/crashguard"
 )
 
 const (
@@ -132,6 +134,14 @@ type Feeder struct {
 	// OnPing, when set before Run, hears of the first failure in a row
 	// of Run's pings, and (nil) of the ping that ends the row.
 	OnPing func(err error)
+
+	// Probe, when set before Run, ties the pings to the main loop: Run
+	// feeds the device only while the loop is alive. Pinged by Run's own
+	// clock alone, the watchdog guarded the kernel and the Go runtime,
+	// and a slinit whose loop hung was kept up, and dead, for ever.
+	// OnStall, when set, hears of the pings being withheld.
+	Probe   Probe
+	OnStall func()
 }
 
 // Open opens the watchdog device and programs the kernel-side timeout.
@@ -227,6 +237,40 @@ func Disarm() {
 	}
 }
 
+// stallLimit is how long the main loop may go without a sign of life
+// before Run stops feeding. No legitimate step of it takes as long: what
+// waits for an operator or a hook runs beside it. A variable for tests.
+var stallLimit = time.Minute
+
+// Probe reports on the main loop: how many signs of life it has given,
+// and whether it runs at all. Each call asks it for another one, and
+// must not block. See eventloop.EventLoop.Probe.
+type Probe func() (seen uint64, running bool)
+
+// liveness counts the pings in a row for which the main loop gave no sign
+// of life. Pings and not time, so that a machine that was itself stopped
+// (a paused VM) is not taken for one with a hung loop.
+type liveness struct {
+	probe  Probe
+	seen   uint64
+	missed int
+}
+
+// stalled is asked once per interval, and reports whether the loop has
+// been silent for stallLimit.
+func (l *liveness) stalled(interval time.Duration) bool {
+	if l.probe == nil {
+		return false
+	}
+	seen, running := l.probe()
+	if !running || seen != l.seen {
+		l.seen, l.missed = seen, 0
+		return false
+	}
+	l.missed++
+	return time.Duration(l.missed)*interval >= stallLimit
+}
+
 // setKernelTimeout asks the kernel to use the given timeout. The kernel
 // rounds to the nearest value its driver supports, which may be a much
 // shorter one than asked for: see adoptKernelTimeout.
@@ -267,6 +311,8 @@ func (f *Feeder) Run(ctx context.Context) error {
 	t := time.NewTicker(f.cfg.Interval)
 	defer t.Stop()
 	failing := false
+	live := liveness{probe: f.Probe}
+	withheld := false
 
 	for {
 		select {
@@ -276,6 +322,16 @@ func (f *Feeder) Run(ctx context.Context) error {
 			if feedingSuspended.Load() {
 				continue
 			}
+			if live.stalled(f.cfg.Interval) {
+				if !withheld && f.OnStall != nil {
+					// Not waited for: what it reports to may be what
+					// the loop hangs on.
+					crashguard.Go("watchdog.Run/OnStall", f.OnStall)
+				}
+				withheld = true
+				continue
+			}
+			withheld = false
 			err := f.Ping()
 			// Don't treat a closed feeder as an error: Close is the
 			// expected way to stop Run, and there is a short window

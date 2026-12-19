@@ -1066,8 +1066,23 @@ func main() {
 	// resets the box. Auto-enable when running as PID 1 with a watchdog
 	// device present; disable explicitly with --no-watchdog or by
 	// pointing --watchdog-device at a non-existent path.
+	// The event loop that runs, or ran last. The watchdog is fed only
+	// while it is alive. Not with confirm-spawn: its prompts hold the
+	// scheduling lock, one after another, for as long as the operator
+	// takes, and the loop may have to wait for it.
+	var currentLoop atomic.Pointer[eventloop.EventLoop]
+	probe := func() (uint64, bool) {
+		loop := currentLoop.Load()
+		if loop == nil {
+			return 0, false
+		}
+		return loop.Probe()
+	}
+	if kOpts.ConfirmSpawn {
+		probe = nil
+	}
 	wd := startWatchdog(isPID1, containerMode, noWatchdog,
-		watchdogDevice, watchdogTimeoutStr, watchdogIntervalStr, logger)
+		watchdogDevice, watchdogTimeoutStr, watchdogIntervalStr, probe, logger)
 
 	// Determine service directories
 	dirs := resolveServiceDirs(serviceDirs, systemMode)
@@ -1956,9 +1971,7 @@ func main() {
 	// afterwards: its connection goroutines read them without a lock.
 	shutdownGate := newShutdownGate(logger.Warn)
 	ctrlServer.ShutdownFunc = shutdownGate.Request
-	// The event loop that runs, or ran last, and whether a switch-root is
-	// being carried out: see switchRootBusy.
-	var currentLoop atomic.Pointer[eventloop.EventLoop]
+	// Whether a switch-root is being carried out: see switchRootBusy.
 	var switchRootActive atomic.Bool
 	// The boot-failure menus run with no event loop and no services
 	// up: a request held while one is up is carried out here, as the
@@ -3488,6 +3501,7 @@ func tryStartService(name string, serviceSet *service.ServiceSet, loader *config
 // and PID 1 should always be that process on a real init system).
 func startWatchdog(isPID1, containerMode, noWatchdog bool,
 	device, timeoutStr, intervalStr string,
+	probe watchdog.Probe,
 	logger *logging.Logger,
 ) *watchdog.Late {
 	if noWatchdog {
@@ -3532,6 +3546,10 @@ func startWatchdog(isPID1, containerMode, noWatchdog bool,
 				} else {
 					logger.Notice("Hardware watchdog %s takes pings again", f.Device())
 				}
+			}
+			f.Probe = probe
+			f.OnStall = func() {
+				logger.Error("The main loop of slinit has stopped; the hardware watchdog is no longer fed and will reset the machine")
 			}
 			crashguard.Go("slinit.startWatchdog", func() {
 				f.Run(context.Background())

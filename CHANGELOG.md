@@ -89,6 +89,15 @@ verified with `git tag -v`.
   session. Compat: a hibernation that works has both. One set up through
   `HibernateByUsing=` programs is not affected.
 
+- **The hardware watchdog is fed only while slinit's main loop is alive.**
+  It was pinged by a goroutine of its own, which went on when the loop, the
+  part that reaps, takes signals and ends a shutdown, had hung: the machine
+  was kept up and dead. Pings stop after a minute without a sign of life,
+  with an error in the log, and the device resets the machine one
+  `--watchdog-timeout` later; they resume if the loop does. Compat: nothing
+  changes while the loop turns. Not judged while no loop runs (early boot,
+  the boot-failure menus) nor with `slinit.confirm-spawn`. Since 4.22.0.
+
 ### Added
 
 - `slinit-logind`: a device with the udev tag `docked` makes the machine

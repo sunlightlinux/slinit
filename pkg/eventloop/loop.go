@@ -73,6 +73,11 @@ type EventLoop struct {
 	// stand in a slow hook.
 	powerHook func(*logging.Logger) shutdown.PowerState
 
+	// probeCh, probesSeen and looping are Probe's.
+	probeCh    chan struct{}
+	probesSeen atomic.Uint64
+	looping    atomic.Bool
+
 	// Channel for forcing event loop exit (emergency timeout)
 	forceExitCh chan struct{}
 
@@ -120,6 +125,7 @@ func New(services *service.ServiceSet, logger *logging.Logger) *EventLoop {
 		services:    services,
 		logger:      logger,
 		forceExitCh: make(chan struct{}, 1),
+		probeCh:     make(chan struct{}, 1),
 		powerHook:   shutdown.HandlePowerSignal,
 	}
 }
@@ -225,6 +231,18 @@ func (el *EventLoop) AdoptSignals(sigCh chan os.Signal) {
 	el.sigCh = sigCh
 }
 
+// Probe asks the loop for a sign of life, without waiting for it, and
+// returns how many times it has given one; a loop that turns has given
+// one more by the next call. running is false while Run is not running:
+// there is no loop to judge then.
+func (el *EventLoop) Probe() (seen uint64, running bool) {
+	select {
+	case el.probeCh <- struct{}{}:
+	default:
+	}
+	return el.probesSeen.Load(), el.looping.Load()
+}
+
 // Run starts the event loop. It blocks until the context is cancelled,
 // a shutdown signal is received and all services stop, or an emergency
 // timeout forces exit.
@@ -240,6 +258,8 @@ func (el *EventLoop) Run(ctx context.Context) error {
 		signal.Notify(el.sigCh, syscall.SIGCHLD)
 	}
 	releaseHeldSignals()
+	el.looping.Store(true)
+	defer el.looping.Store(false)
 	defer el.releaseSignals()
 	defer el.stopPowerHooks()
 	// An orphan that exited before SIGCHLD was claimed (during boot, or
@@ -263,6 +283,9 @@ func (el *EventLoop) Run(ctx context.Context) error {
 			el.logger.Info("Context cancelled, shutting down")
 			el.cancelEmergencyTimer()
 			return ctx.Err()
+
+		case <-el.probeCh:
+			el.probesSeen.Add(1)
 
 		case <-el.forceExitCh:
 			// forceExitCh has two writer paths: emergency timer
@@ -833,9 +856,9 @@ func (el *EventLoop) runPreShutdown(shutdownType service.ShutdownType, sigCh <-c
 	limit := el.effectiveEmergencyTimeout()
 	t := time.NewTimer(limit)
 	defer t.Stop()
-	var forced chan struct{}
+	var forced, probed chan struct{}
 	if sigCh != nil {
-		forced = el.forceExitCh
+		forced, probed = el.forceExitCh, el.probeCh
 	}
 	for {
 		select {
@@ -846,6 +869,8 @@ func (el *EventLoop) runPreShutdown(shutdownType service.ShutdownType, sigCh <-c
 			return
 		case sig := <-sigCh:
 			el.handleSignal(sig)
+		case <-probed:
+			el.probesSeen.Add(1)
 		case <-forced:
 			// Repeated signals: no more waiting. Run is to see it too.
 			select {
