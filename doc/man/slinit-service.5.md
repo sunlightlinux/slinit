@@ -1019,7 +1019,9 @@ confinement only.
     order, a later one overriding an earlier, as systemd reads its
     **EnvironmentFile=** lines; **=** replaces the list. A file that cannot
     be read is logged and skipped, and the others still apply; so is one
-    larger than 1 MiB (since 4.21.0).
+    larger than 1 MiB (since 4.21.0). Written **-**/*path* (since 4.22.0),
+    a file that does not exist is skipped without the log line, as with
+    systemd's **EnvironmentFile=-**.
 
 **env-file-format**=*plain*|*systemd* (since 4.21.0)
 :   How every **env-file** of the service is written. With *plain*, the

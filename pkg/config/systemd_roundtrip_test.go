@@ -662,7 +662,7 @@ ConfigurationDirectory=e$PATHPROBE
 	for _, d := range [][]string{desc.RuntimeDirs, desc.StateDirs, desc.CacheDirs, desc.LogsDirs, desc.ConfigDirs} {
 		got = append(got, d...)
 	}
-	want := []string{"/run/$PATHPROBE.pid", "/srv/$PATHPROBE/$$", "/jail/${PATHPROBE}", "/etc/$PATHPROBE", "/etc/b$PATHPROBE",
+	want := []string{"/run/$PATHPROBE.pid", "/srv/$PATHPROBE/$$", "/jail/${PATHPROBE}", "/etc/$PATHPROBE", "-/etc/b$PATHPROBE",
 		"r$PATHPROBE", "r2", "s$1", "c$PATHPROBE", "l$PATHPROBE", "e$PATHPROBE"}
 	if !slices.Equal(got, want) {
 		t.Errorf("got  %q\nwant %q", got, want)

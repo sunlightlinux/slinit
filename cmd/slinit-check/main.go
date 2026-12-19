@@ -297,6 +297,9 @@ func main() {
 
 		// Check env-file
 		for _, ef := range desc.EnvFiles {
+			if _, optional := process.OptionalEnvFile(ef); optional {
+				continue
+			}
 			if desc.EnvFileSystemd && strings.ContainsAny(ef, "*?[") {
 				continue // a pattern may match nothing yet
 			}

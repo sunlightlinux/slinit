@@ -1299,11 +1299,10 @@ func applyServiceKey(cfg *SystemdConfig, key, val string, preN, postN *int) []Sy
 		cfg.chroot = val
 	case "EnvironmentFile":
 		// systemd reads every file listed, later ones overriding; so does
-		// env-file (a first `=` and `+=` for the rest), and one it cannot
-		// read is skipped, as a leading "-" asks of systemd; drop it.
-		// An empty value resets the list.
-		if f := strings.TrimPrefix(val, "-"); f != "" {
-			cfg.envFiles = append(cfg.envFiles, f)
+		// env-file (a first `=` and `+=` for the rest), with the same "-"
+		// for one that need not be there. An empty value resets the list.
+		if strings.TrimPrefix(val, "-") != "" {
+			cfg.envFiles = append(cfg.envFiles, val)
 		} else {
 			cfg.envFiles = nil
 		}

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -3134,7 +3135,11 @@ func (sr *ServiceRecord) BuildEnvWithFile(envFiles ...string) []string {
 		if sr.envFileSystemd {
 			read = process.ReadSystemdEnvFile
 		}
+		envFile, optional := process.OptionalEnvFile(envFile)
 		m, err := read(envFile)
+		if optional && errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
 		if err != nil {
 			sr.services.logger.Error("Service '%s': failed to read env-file '%s': %v",
 				sr.serviceName, envFile, err)

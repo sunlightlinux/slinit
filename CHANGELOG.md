@@ -1743,6 +1743,12 @@ verified with `git tag -v`.
   loading are in the total. The exit status is as before: warnings do not
   change it.
 
+- A file a unit marks as optional, `EnvironmentFile=-/etc/default/foo`, is no
+  longer logged as an error at every start when it does not exist. `env-file`
+  takes the same mark, `-/path`, and `slinit-systemd-convert` writes it.
+  Compat: a slinit before 4.22.0 does not know the mark and looks for a file
+  of that name, so convert on the version that runs the service.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

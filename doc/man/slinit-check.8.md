@@ -95,7 +95,7 @@ only on the target system:
   with no **command** also warns.
 - **working-dir**, **chroot**, and **env-dir** point to existing
   directories.
-- **env-file** exists.
+- **env-file** exists, unless it is written **-**/*path* (since 4.22.0).
 - The directories holding **pid-file**, **logfile** (with
   **log-type = file**), **lock-file**, and a Unix **socket-listen**
   path exist.

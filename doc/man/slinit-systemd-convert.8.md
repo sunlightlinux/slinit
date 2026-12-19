@@ -301,7 +301,8 @@ expanded at load, with a warning). Every
 rest **+=**), read in order as systemd reads them, and the service gets
 **env-file-format = systemd** (since 4.21.0), without which the quotes
 in **OPTIONS="-x"** became part of the value; a file that cannot be
-read is skipped whether or not it was marked **-**. slinit gives **$MAINPID** to the reload commands
+read is skipped whether or not it was marked **-**; the mark is kept (since
+4.22.0), and a missing one so marked is not logged. slinit gives **$MAINPID** to the reload commands
 only (a last **ExecReload** of the form **kill -HUP $MAINPID** becomes
 **reload-signal**, which slinit sends after the **reload-command**;
 any other is part of the **reload-command**, which reads it), not

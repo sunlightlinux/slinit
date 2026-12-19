@@ -53,8 +53,8 @@ WantedBy=multi-user.target
 	if cfg.workingDir != "/var/lib/example" {
 		t.Errorf("workingDir = %q", cfg.workingDir)
 	}
-	if len(cfg.envFiles) != 1 || cfg.envFiles[0] != "/etc/default/example" {
-		t.Errorf("envFiles = %q — the leading `-` (optional marker) should be stripped", cfg.envFiles)
+	if len(cfg.envFiles) != 1 || cfg.envFiles[0] != "-/etc/default/example" {
+		t.Errorf("envFiles = %q — the leading `-` (optional marker) should be kept", cfg.envFiles)
 	}
 	if cfg.pidFile != "/run/example.pid" {
 		t.Errorf("pidFile = %q", cfg.pidFile)

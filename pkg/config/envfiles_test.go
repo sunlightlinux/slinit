@@ -47,8 +47,8 @@ EnvironmentFile=-/etc/new
 ExecStart=/usr/bin/z
 `)
 	for name, want := range map[string][]string{
-		"r": {"/etc/rpcbind.conf", "/etc/default/rpcbind", "/etc/sysconfig/rpcbind"},
-		"z": {"/etc/new"},
+		"r": {"-/etc/rpcbind.conf", "-/etc/default/rpcbind", "/etc/sysconfig/rpcbind"},
+		"z": {"-/etc/new"},
 	} {
 		cfg, warns, err := ConvertSystemdUnit(filepath.Join(units, name+".service"))
 		if err != nil {

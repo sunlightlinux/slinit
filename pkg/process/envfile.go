@@ -78,6 +78,16 @@ func ReadEnvFileWithOrigEnv(path string, origEnv []string) (map[string]string, e
 	return readEnvFile(path, origEnv, openRegular)
 }
 
+// OptionalEnvFile takes the "-" off an env-file written -/path, systemd's
+// mark for a file that need not exist, and reports whether it had one. A
+// relative path that starts with "-" is a path, as it always was.
+func OptionalEnvFile(path string) (string, bool) {
+	if strings.HasPrefix(path, "-/") {
+		return path[1:], true
+	}
+	return path, false
+}
+
 // ReadSystemdEnvFile reads an env-file of a service with env-file-format =
 // systemd: the syntax of systemd's EnvironmentFile= (pkg/envfile), and
 // path may be a glob pattern, its files read in order.
@@ -85,7 +95,7 @@ func ReadSystemdEnvFile(path string) (map[string]string, error) {
 	paths := []string{path}
 	if strings.ContainsAny(path, "*?[") {
 		if paths = posixglob.Glob(path); len(paths) == 0 {
-			return nil, fmt.Errorf("open env-file: no file matches %s", path)
+			return nil, fmt.Errorf("open env-file: no file matches %s: %w", path, fs.ErrNotExist)
 		}
 	}
 	env := make(map[string]string)
