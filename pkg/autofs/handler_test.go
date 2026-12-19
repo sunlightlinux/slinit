@@ -3,6 +3,7 @@ package autofs
 import (
 	"io"
 	"log"
+	"os"
 	"slices"
 	"sync"
 	"testing"
@@ -182,7 +183,10 @@ func TestMountsAtOnceAreBounded(t *testing.T) {
 		now++
 		most = max(most, now)
 		if now == maxRequests {
-			full <- struct{}{}
+			select { // reached again once they are let go
+			case full <- struct{}{}:
+			default:
+			}
 		}
 		mu.Unlock()
 		<-release
@@ -245,5 +249,32 @@ func TestMountFinishedAfterClose(t *testing.T) {
 				t.Errorf("answered %v through a closed descriptor", got)
 			}
 		})
+	}
+}
+
+// The directory made for a name that then could not be mounted stayed, so
+// every name looked up in vain was listed from then on. One that was there
+// before is left alone.
+func TestFailedMountLeavesNoDirectory(t *testing.T) {
+	k := newFakeKernel(t)
+	am := testMount(t, TypeIndirect)
+	k.mount = func(string) error { return unix.ENOENT }
+	if err := os.Mkdir(am.target("old"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for i, name := range []string{"new", "old"} {
+		token := uint32(i + 1)
+		if err := quiet.HandlePacket(am, packet(PktTypeMissingIndirect, token, name)); err != nil {
+			t.Fatal(err)
+		}
+		if got := k.answer(token); !slices.Equal(got, []string{"fail"}) {
+			t.Errorf("%s was answered %v, want one failure", name, got)
+		}
+	}
+	if _, err := os.Stat(am.target("new")); !os.IsNotExist(err) {
+		t.Errorf("the directory of the failed mount is still there (%v)", err)
+	}
+	if _, err := os.Stat(am.target("old")); err != nil {
+		t.Errorf("a directory that was there before went: %v", err)
 	}
 }

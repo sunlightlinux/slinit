@@ -48,8 +48,11 @@ func (mh *MountHandler) HandleMissing(am *AutofsMount, pkt *V5Packet) {
 	}
 
 	// Create target directory if needed
+	created := false
 	if unit.AutofsType == TypeIndirect {
-		if err := os.MkdirAll(target, unit.DirMode); err != nil {
+		err := os.Mkdir(target, unit.DirMode)
+		created = err == nil
+		if err != nil && !errors.Is(err, os.ErrExist) {
 			mh.logger.Printf("[%s] mkdir %s failed: %v", unit.Name, target, err)
 			am.Fail(pkt.WaitQueueToken)
 			return
@@ -60,6 +63,12 @@ func (mh *MountHandler) HandleMissing(am *AutofsMount, pkt *V5Packet) {
 	if err := mountFunc(source, target, unit.Type, unit.Options); err != nil {
 		mh.logger.Printf("[%s] mount %s → %s (%s) failed: %v",
 			unit.Name, source, target, unit.Type, err)
+		// Before the answer, as automount(8): every name somebody looked
+		// up in vain stayed in the listing otherwise. rmdir(2), so that
+		// nothing but an empty directory can go.
+		if created {
+			_ = unix.Rmdir(target)
+		}
 		am.Fail(pkt.WaitQueueToken)
 		return
 	}

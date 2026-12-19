@@ -45,7 +45,8 @@ func TestExpirySweepOffLoop(t *testing.T) {
 	}
 	close(release)
 	deadline := time.Now().Add(2 * time.Second)
-	for d.sweeping.Load() && time.Now().Before(deadline) {
+	running := func() bool { _, ok := d.sweeping.Load(d.activeMounts[0]); return ok }
+	for running() && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	d.startExpirySweep()
@@ -55,5 +56,42 @@ func TestExpirySweepOffLoop(t *testing.T) {
 	}
 	if n := calls.Load(); n != 2 {
 		t.Errorf("no new sweep after the first finished (calls=%d)", n)
+	}
+}
+
+// One sweep went over all the mounts in turn: a umount(2) that hung on one
+// of them ended expiry for every other.
+func TestHungExpiryHoldsUpNoOtherMount(t *testing.T) {
+	hung, idle := &autofs.AutofsMount{}, &autofs.AutofsMount{}
+	release := make(chan struct{})
+	defer close(release)
+	swept := make(chan struct{}, 8)
+	d := &daemon{
+		cfg:          &daemonConfig{},
+		logger:       log.New(io.Discard, "", 0),
+		activeMounts: []*autofs.AutofsMount{hung, idle},
+		expire: func(am *autofs.AutofsMount) (int, error) {
+			if am == hung {
+				<-release
+				return 0, nil
+			}
+			swept <- struct{}{}
+			return 0, nil
+		},
+	}
+	for i := range 2 {
+		deadline := time.Now().Add(10 * time.Second)
+		for { // the sweep before may not have left the map yet
+			d.startExpirySweep()
+			select {
+			case <-swept:
+			case <-time.After(20 * time.Millisecond):
+				if time.Now().Before(deadline) {
+					continue
+				}
+				t.Fatalf("sweep %d: the other mount was not looked at", i+1)
+			}
+			break
+		}
 	}
 }

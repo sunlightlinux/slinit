@@ -945,7 +945,9 @@ verified with `git tag -v`.
   after their `timeout`, which they never did, and are unmounted when the
   daemon stops. A mount in use again when it is due to expire stays, where
   it was detached under its users. A mount point the kernel no longer
-  serves is dropped, where the daemon span on it.
+  serves is dropped, where the daemon span on it. An unmount that hangs
+  ends expiry for its own mount point only, and a mount that fails leaves
+  no empty directory behind.
 
 - `slinit-start-stop-daemon --stop` holds each process by a pidfd. The
   signals of a `--retry` schedule are seconds apart, and a pid freed and

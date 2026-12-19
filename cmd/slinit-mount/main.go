@@ -16,7 +16,6 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
-	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -59,25 +58,26 @@ type daemon struct {
 	retry        time.Duration
 	expire       func(*autofs.AutofsMount) (int, error) // ExpireMulti; a field for tests
 	abandon      func(*autofs.AutofsMount)              // Abandon; a field for tests
-	sweeping     atomic.Bool                            // an expiry sweep is running
+	sweeping     sync.Map                               // *autofs.AutofsMount being swept
 }
 
 // startExpirySweep runs one expiry sweep over the active mounts in its
 // own goroutine. AUTOFS_IOC_EXPIRE_MULTI does not return until the
 // daemon has answered the EXPIRE packet it queues, and the event loop
 // is what reads that packet: run on the loop, a sweep would wait on
-// itself. One sweep at a time; a tick that finds one running is
-// skipped. A mount closed under a running sweep is safe: Close goes
+// itself. One sweep at a time for each mount; a tick that finds one
+// running leaves that mount out, and no other: with one sweep for them
+// all, a hung umount(2) ended expiry everywhere. A mount closed under a
+// running sweep is safe: Close goes
 // catatonic first, which fails the kernel's wait, then waits for
 // ExpireMulti to let go of the fd.
 func (d *daemon) startExpirySweep() {
-	if !d.sweeping.CompareAndSwap(false, true) {
-		return
-	}
-	mounts := slices.Clone(d.activeMounts)
-	go func() {
-		defer d.sweeping.Store(false)
-		for _, am := range mounts {
+	for _, am := range d.activeMounts {
+		if _, running := d.sweeping.LoadOrStore(am, true); running {
+			continue
+		}
+		go func() {
+			defer d.sweeping.Delete(am)
 			expired, err := d.expire(am)
 			if err != nil {
 				d.logger.Printf("expire sweep on %s: %v", am.Mountpoint(), err)
@@ -85,8 +85,8 @@ func (d *daemon) startExpirySweep() {
 			if expired > 0 && d.cfg.verbose {
 				d.logger.Printf("expired %d entries on %s", expired, am.Mountpoint())
 			}
-		}
-	}()
+		}()
+	}
 }
 
 // mountUnitKey returns the identity key for a mount unit (its Where path).
