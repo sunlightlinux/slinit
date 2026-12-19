@@ -3550,6 +3550,11 @@ func (s *ProcessService) startProcess() error {
 				_ = f.Chown(s.logFileUID, s.logFileGID)
 			}
 			outputPipe = f
+			// Of a start before a reload took the last reason for it
+			// away; its reader closes what it has. Left here, it was
+			// taken for this start's, and f stayed open.
+			s.dropOutputLogger()
+			s.logRotator = nil
 		}
 	} else if s.logForwardUDP != "" {
 		// Standalone syslog-forward: log-forward-udp is set but no
@@ -5359,17 +5364,23 @@ func (s *ProcessService) resume() (run func(), ok bool) {
 // IsPaused returns whether the service is currently paused.
 func (s *ProcessService) IsPaused() bool { return s.paused.Load() }
 
+// dropOutputLogger stops the output-logger, if one runs.
+func (s *ProcessService) dropOutputLogger() {
+	if s.loggerSup == nil {
+		return
+	}
+	s.loggerSup.Stop()
+	s.loggerSup = nil
+	// The rotator itself is closed by the next start.
+	if s.logRotator != nil {
+		s.logRotator.closeSink()
+	}
+}
+
 // stopLoggerCommands kills any running output/error logger processes and
 // cleans up references. Called when the service stops or becomes inactive.
 func (s *ProcessService) stopLoggerCommands() {
-	if s.loggerSup != nil {
-		s.loggerSup.Stop()
-		s.loggerSup = nil
-		// The rotator itself is closed by the next start.
-		if s.logRotator != nil {
-			s.logRotator.closeSink()
-		}
-	}
+	s.dropOutputLogger()
 	// The stderr-logfile's rotator is left to its reader, which ends at
 	// the end of the pipe, and to the next start, as logRotator is: to
 	// close it here dropped what the process had written last, all of it
@@ -5394,6 +5405,8 @@ func (s *ProcessService) stopLoggerCommands() {
 // exec sets both to outputPipe.
 func (s *ProcessService) forwardOnlyLoop(pr *os.File, fw *SyslogForwarder) {
 	defer pr.Close()
+	// A restart has put its own in s.syslogForwarderOnly by now.
+	defer fw.Close()
 	// 64 KiB is ample for syslog over UDP (RFC 3164 max 1024 bytes,
 	// RFC 5424 typically 8 KB); a longer line goes in 64 KiB pieces.
 	// bufio.Scanner, used here before, stopped at such a line instead,

@@ -209,6 +209,14 @@ Since 4.22.0:
 - A `cgroup-*` limit moved from one service to another with the same `cgroup`
   was lifted when the first one restarted after the other.
 
+- After a reload that took away the last setting slinit handles a `logfile`
+  itself for (rotation, filters, ...), each start left a descriptor of the
+  logfile open for a while in slinit, and an automatic restart left a dropped
+  `output-logger` running.
+
+- With `log-forward-udp` alone, each automatic restart left the socket of the
+  run before open for a while.
+
 ## [4.22.0] — 2026-12-19
 
 **A restart that brings the dependents back, systemd template instances,
