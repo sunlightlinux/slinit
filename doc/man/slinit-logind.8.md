@@ -1052,7 +1052,10 @@ with it.
 :   What to do when the corresponding key is pressed (the reboot key,
     *KEY_RESTART*, since 4.6.0; *KEY_POWER2* is a power key too, as in
     systemd, since 4.15.0). The action runs on key-down, or on
-    release when the key has a long-press action.
+    release when the key has a long-press action. A key, the lid or
+    **IdleAction** asking for a sleep this machine cannot do, or that
+    sleep.conf does not allow, suspends it instead when it can do that
+    (since 4.22.0), as in systemd.
 
 **PowerKeyIgnoreInhibited**=, **SuspendKeyIgnoreInhibited**=,
 **HibernateKeyIgnoreInhibited**=, **RebootKeyIgnoreInhibited**=,

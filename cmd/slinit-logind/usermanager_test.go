@@ -43,7 +43,11 @@ func TestMain(m *testing.M) {
 	// listing what a typical kernel offers.
 	memSleepPath = filepath.Join(rt, "mem_sleep")
 	powerDiskPath = filepath.Join(rt, "disk")
-	if os.WriteFile(memSleepPath, []byte("s2idle [deep]\n"), 0o644) != nil ||
+	// Every sleep is there, whatever the host can do; a test of what is
+	// not sets probeSleep or this path itself.
+	powerStatePath = filepath.Join(rt, "state")
+	if os.WriteFile(powerStatePath, []byte("freeze standby mem disk\n"), 0o644) != nil ||
+		os.WriteFile(memSleepPath, []byte("s2idle [deep]\n"), 0o644) != nil ||
 		os.WriteFile(powerDiskPath, []byte("[platform] shutdown reboot suspend test_resume\n"), 0o644) != nil {
 		panic("cannot write the sleep-mode stand-ins")
 	}

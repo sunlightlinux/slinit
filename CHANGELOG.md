@@ -768,6 +768,14 @@ verified with `git tag -v`.
 - `slinit-logind`: `IdleAction=lock` locks when the machine goes idle and
   not again every **IdleActionSec** while it stays idle, as in systemd.
 
+- `slinit-logind`: a sleep the machine cannot do, or one sleep.conf does
+  not allow, is refused with *SleepVerbNotSupported* before polkit is asked
+  and before *PrepareForSleep*, as in systemd. *Hibernate* on such a
+  machine made screen lockers lock for a sleep that then failed. Asked for
+  by a key, the lid or `IdleAction=`, it becomes a suspend, as in systemd;
+  a laptop with `HandleLidSwitch=hibernate` and no way to hibernate stayed
+  awake with its lid shut.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

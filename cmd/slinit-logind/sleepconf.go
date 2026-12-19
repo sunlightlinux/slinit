@@ -519,6 +519,27 @@ func (c sleepConfig) sleepAllowed(method string) bool {
 	return c.AllowSuspend // Suspend, Sleep
 }
 
+// sleepUnsupported is the refusal of a sleep the configuration or the
+// kernel does not allow, nil when it can be tried. SuspendByUsing= and
+// HibernateByUsing= programs do the sleep in the kernel's place, so what
+// the kernel offers is not asked for a sleep they perform.
+func (m *manager) sleepUnsupported(method string) *dbus.Error {
+	c := m.sleepConf()
+	if !c.sleepAllowed(method) {
+		return dbus.NewError("org.freedesktop.login1.SleepVerbNotSupported",
+			[]any{fmt.Sprintf("Sleep verb %q is disabled by configuration", method)})
+	}
+	using := c.HibernateByUsing
+	if method == "Suspend" {
+		using = c.SuspendByUsing
+	}
+	if len(using) > 0 || m.sleepCapability(method) == "yes" {
+		return nil
+	}
+	return dbus.NewError("org.freedesktop.login1.SleepVerbNotSupported",
+		[]any{fmt.Sprintf("Sleep verb %q is not configured, or the kernel does not support it", method)})
+}
+
 // sleepCapability is the Can* probe for a method: "na" when sleep.conf
 // disallows it, else what the kernel offers.
 func (m *manager) sleepCapability(method string) string {

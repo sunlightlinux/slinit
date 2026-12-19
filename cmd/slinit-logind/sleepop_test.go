@@ -183,3 +183,71 @@ func TestUserSleepAuthorizedAsTheSelectedOperation(t *testing.T) {
 		t.Errorf("polkit asked %v, want org.freedesktop.login1.hibernate", f.asked)
 	}
 }
+
+// A sleep the machine cannot do is refused before anyone is told of it or
+// asked for a password, as systemd's method_do_shutdown_or_sleep does.
+// The request went as far as PID 1: lockers were sent PrepareForSleep and
+// locked the screen for a sleep that then failed.
+func TestUnsupportedSleepRefusedAtOnce(t *testing.T) {
+	const unsupported = "org.freedesktop.login1.SleepVerbNotSupported"
+	w := newPowerWorld(t, 2)
+	w.session(SessionRecord{ID: "c2", UserID: 1000, SeatID: "seat0", VTNr: 2, Class: "user"})
+	desk := w.caller(":1.desk", 1000, 10, "c2")
+	f := w.polkitd(func(string) (bool, bool, error) { return true, false, nil })
+	sleepProbe(t, "mem")
+	log := stubSlinitctl(t, 0)
+	for name, call := range map[string]func() *dbus.Error{
+		"Hibernate":            func() *dbus.Error { return w.m.Hibernate(desk, true) },
+		"HybridSleepWithFlags": func() *dbus.Error { return w.m.HybridSleepWithFlags(desk, dbus.Message{}, 0) },
+		"SuspendThenHibernate": func() *dbus.Error { return w.m.SuspendThenHibernate(desk, false) },
+	} {
+		if err := call(); err == nil || err.Name != unsupported {
+			t.Errorf("%s on a machine that only suspends: %v, want SleepVerbNotSupported", name, err)
+		}
+	}
+	if got := readArgs(log); got != "" {
+		t.Errorf("PID 1 was asked: %q", got)
+	}
+	if len(f.asked) != 0 {
+		t.Errorf("polkitd was asked %v", f.asked)
+	}
+	if err := w.m.Suspend(desk, false); err != nil {
+		t.Errorf("Suspend, which it can do: %v", err)
+	}
+
+	// HibernateByUsing= names programs that do it whatever the kernel
+	// says.
+	cfg := defaultSleepConfig()
+	cfg.HibernateByUsing = []string{"/sbin/h"}
+	w.m.sleepCfg = &cfg
+	if err := w.m.Hibernate(desk, false); err != nil {
+		t.Errorf("Hibernate with HibernateByUsing=: %v", err)
+	}
+}
+
+// A key, the lid or IdleAction= asking for a sleep the machine cannot do
+// suspends instead, as systemd's handle_action_sleep_execute: a laptop
+// with HandleLidSwitch=hibernate and no way to hibernate stayed awake in
+// its bag.
+func TestUnsupportedSleepActionSuspends(t *testing.T) {
+	for _, a := range []buttonAction{actionHibernate, actionHybridSleep, actionSuspendThenHibernate} {
+		sleepProbe(t, "mem")
+		log := stubSlinitctl(t, 0)
+		m := &manager{inhibitors: newInhibitRegistry()}
+		if err := m.doAction(a); err != nil {
+			t.Errorf("%s: %v", a, err)
+		}
+		if got := strings.TrimSpace(readArgs(log)); !strings.HasSuffix(got, " mem") || strings.Contains(got, "\n") {
+			t.Errorf("%s: PID 1 asked %q, want one suspend", a, got)
+		}
+
+		sleepProbe(t) // not even that
+		log = stubSlinitctl(t, 0)
+		if err := m.doAction(a); err == nil || err.Name != "org.freedesktop.login1.SleepVerbNotSupported" {
+			t.Errorf("%s with no sleep at all: %v, want SleepVerbNotSupported", a, err)
+		}
+		if got := readArgs(log); got != "" {
+			t.Errorf("%s with no sleep at all: PID 1 asked %q", a, got)
+		}
+	}
+}

@@ -751,6 +751,10 @@ func (m *manager) sleepFlags(sender dbus.Sender, v sleepVerb, flags uint64) *dbu
 	if _, derr := powerFlags(v.method, flags); derr != nil {
 		return derr
 	}
+	// Before the caller is asked for a password and lockers for a lock.
+	if derr := m.sleepUnsupported(v.method); derr != nil {
+		return derr
+	}
 	skip := flags&sdLogindSkipInhibitors != 0
 	if err := m.authorizePowerWith(sender, v.method, flags&sdLogindInteractive != 0, skip, flags&sdLogindRootCheckInhibitors != 0); err != nil {
 		return err

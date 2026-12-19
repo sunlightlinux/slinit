@@ -529,6 +529,15 @@ func (m *manager) doActionOpts(action buttonAction, seat string, ignoreBlock boo
 		return m.sleep(v)
 	case actionSuspend, actionHibernate, actionHybridSleep, actionSuspendThenHibernate:
 		v := m.sleepVerbFor(action)
+		// As systemd's handle_action_sleep_execute: a suspend is what
+		// the key or lid gets when the sleep it asks for cannot be had.
+		if derr := m.sleepUnsupported(v.method); derr != nil {
+			if action == actionSuspend || m.sleepUnsupported("Suspend") != nil {
+				return derr
+			}
+			logindLogf("%s is not supported here, suspending instead", action)
+			v = m.suspendVerb("Suspend")
+		}
 		v.ignoreBlock = ignoreBlock
 		return m.sleep(v)
 	case actionSecureAttentionKey:
