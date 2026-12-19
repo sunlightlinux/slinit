@@ -2,6 +2,3 @@ type = internal
 depends-on: system-init
 depends-on: test-402-mount
 depends-on: test-runner
-waits-for: test-402-path
-waits-for: test-402-missed
-waits-for: test-402-new

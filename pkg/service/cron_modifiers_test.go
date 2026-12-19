@@ -348,15 +348,15 @@ func TestCronClockChangeInsideDelayKeepsTheRun(t *testing.T) {
 	from := named.Add(-time.Hour)
 	for _, tc := range []struct {
 		what string
-		cr   CronRunner
+		cr   *CronRunner
 		from time.Time
 		now  time.Time
 		want time.Time
 	}{
-		{"inside the delay", CronRunner{}, from, named.Add(time.Minute), named},
-		{"set back", CronRunner{}, from, named.AddDate(0, 0, -3), named.AddDate(0, 0, -2)},
-		{"the wait ended a hair early", CronRunner{}, named, named.Add(-time.Millisecond), named.AddDate(0, 0, 1)},
-		{"clock behind at the start, ran since", CronRunner{persistent: true, lastRun: named.Add(time.Second)},
+		{"inside the delay", &CronRunner{}, from, named.Add(time.Minute), named},
+		{"set back", &CronRunner{}, from, named.AddDate(0, 0, -3), named.AddDate(0, 0, -2)},
+		{"the wait ended a hair early", &CronRunner{}, named, named.Add(-time.Millisecond), named.AddDate(0, 0, 1)},
+		{"clock behind at the start, ran since", &CronRunner{persistent: true, lastRun: named.Add(time.Second)},
 			named.AddDate(0, -6, 0), named.Add(time.Hour), named.AddDate(0, 0, 1)},
 	} {
 		// The clock was put at now after a wait reckoned from from.
