@@ -120,6 +120,43 @@ func TestCalendarPersistentCatchUp(t *testing.T) {
 	}
 }
 
+// A time that comes while the service is pinned stopped is not a run: it
+// is not recorded as one, and is caught up once the pin is gone.
+func TestCalendarPinnedStoppedIsNoRun(t *testing.T) {
+	old := cronPersistDir
+	cronPersistDir = t.TempDir()
+	defer func() { cronPersistDir = old }()
+	log := &recordingLogger{}
+	set := NewServiceSet(log)
+	s := sleeper(set, "p")
+	s.Record().SetStartOnCalendar("*-*-* 03:00:00")
+	s.Record().SetStartOnCalendarPersistent(true)
+	set.WithGraphLock(s.Record().PinStop)
+	writeStamp(calendarStampPath("p"), time.Now().Add(-48*time.Hour))
+	cs := NewCalendarStarter(set, log)
+	defer cs.Close()
+	defer set.StopService(s)
+
+	cs.Add(s)
+	waitUntil(t, "the timer to fire", func() bool { return log.count("start-on-calendar fired") > 0 })
+	time.Sleep(100 * time.Millisecond) // a record would follow
+	if st := s.State(); st != StateStopped {
+		t.Fatalf("%v, want left STOPPED", st)
+	}
+	if last, ok := readStamp(calendarStampPath("p")); !ok || time.Since(last) < 24*time.Hour {
+		t.Errorf("recorded as run at %v (%v) though nothing was started", last, ok)
+	}
+	set.WithGraphLock(s.Record().Unpin)
+	cs.Add(s)
+	if got := waitState(t, s, StateStarted, 20*time.Second); got != StateStarted {
+		t.Fatalf("%v, want the missed time caught up without the pin", got)
+	}
+	waitUntil(t, "that start to be recorded", func() bool {
+		last, ok := readStamp(calendarStampPath("p"))
+		return ok && time.Since(last) < time.Hour
+	})
+}
+
 // Running the job again is not a restart: it is not counted as one;
 // and one a running service depends on is not run again (its stop
 // would wait for that service or take it down), the service keeping

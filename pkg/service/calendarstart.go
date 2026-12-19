@@ -568,6 +568,13 @@ func (ss *ServiceSet) timerFire(s Service, what string, armed func(*ServiceRecor
 		ss.logger.Info("Service '%s': %s fired; marked down, so not started", s.Name(), what)
 		return false
 	}
+	if r.pinnedStopped {
+		// Start does nothing for it. Reported as started, the run was
+		// recorded, and a persistent timer did not catch it up once the
+		// pin was gone.
+		ss.logger.Info("Service '%s': %s fired; pinned stopped, so not started", s.Name(), what)
+		return false
+	}
 	_, scripted := s.(*ScriptedService)
 	switch st := r.state.Load(); {
 	case st == StateStarted && r.startSkipped && !r.IsStartPinned():

@@ -1483,6 +1483,11 @@ verified with `git tag -v`.
   `type = process` is reported when the service is loaded. They do nothing
   there, and nothing said so.
 
+- `start-on-calendar` and the other timers: a time that comes while the service
+  is pinned stopped is no longer logged and recorded as a start. With
+  `start-on-calendar-persistent` the run was lost; it is now caught up the next
+  time the timer is armed without the pin, at boot for example.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of
