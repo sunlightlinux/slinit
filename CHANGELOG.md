@@ -1620,6 +1620,11 @@ verified with `git tag -v`.
   numbered like the user gave the runtime directory to the group with the
   number of the uid. It stays with the primary group.
 
+- `slinit-logind`: the `ScheduledShutdown` property is the time that was
+  asked for. It was put together from the whole seconds PID 1 says are left,
+  up to two seconds early and different at each look; the shutdown itself
+  came up to a second before its time, and now does not.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

@@ -28,6 +28,8 @@ type schedPrep struct {
 	backstop *time.Timer
 	gen      uint64 // bumped by every arm and cancel; a stale firing sees it
 	prepared bool   // this timer announced the shutdown
+	verb     string // the shutdown last scheduled, and when it is due
+	at       time.Time
 }
 
 // scheduledBackstop is how long after the scheduled time an announced
@@ -43,6 +45,7 @@ func (m *manager) armScheduledPrepare(verb string, at time.Time) {
 	defer m.sched.mu.Unlock()
 	m.sched.gen++
 	gen := m.sched.gen
+	m.sched.verb, m.sched.at = verb, at
 	d := max(time.Until(at.Add(-lead)), 0)
 	query, backstop := queryScheduledFn, scheduledBackstop // read here, not in the timer's goroutine
 	m.sched.timer = time.AfterFunc(d, func() { m.runScheduledPrepare(gen, verb, at, query, backstop) })

@@ -127,13 +127,19 @@ func (m *manager) ScheduleShutdown(sender dbus.Sender, kind string, usec uint64)
 			m.dbgf("scheduled %s at the maintenance window %s", kind, next.Format(time.RFC3339))
 		}
 	}
-	delay := time.Until(time.UnixMicro(int64(min(usec, uint64(1<<62)))))
+	at := time.UnixMicro(int64(min(usec, uint64(1<<62))))
+	delay := time.Until(at)
 	if delay < time.Second {
 		if _, announced := shutdownKind[verb]; announced {
 			m.noteUserPower(sender, verb)
 			return m.shutdown(verb)
 		}
 		delay = time.Second
+	}
+	// PID 1 is told whole seconds: rounded up, so that the shutdown is
+	// not before the time asked for.
+	if r := delay % time.Second; r != 0 {
+		delay += time.Second - r
 	}
 	if delay > control.MaxShutdownDelay {
 		return dbus.NewError("org.freedesktop.DBus.Error.InvalidArgs",
@@ -161,7 +167,10 @@ func (m *manager) ScheduleShutdown(sender dbus.Sender, kind string, usec uint64)
 			[]any{fmt.Sprintf("PID 1 refused to schedule the %s (reply %d)", kind, rply)})
 	}
 	m.noteUserPower(sender, "scheduled "+verb)
-	m.armScheduledPrepare(verb, time.Now().Add(delay))
+	if time.Until(at) < 0 {
+		at = time.Now().Add(delay) // a type with no announcement, due at once
+	}
+	m.armScheduledPrepare(verb, at)
 	m.scheduledShutdownChanged()
 	return nil
 }
@@ -215,6 +224,23 @@ func queryScheduled() (ScheduledShutdown, bool) {
 	}, true
 }
 
+// scheduledShutdown is the ScheduledShutdown property: what PID 1 has
+// scheduled, at the time that was asked for when it was scheduled here.
+// PID 1 answers the whole seconds left, which alone put the time up to two
+// seconds early, and elsewhere at each look.
+func (m *manager) scheduledShutdown() ScheduledShutdown {
+	sched, ok := queryScheduledFn()
+	if !ok {
+		return ScheduledShutdown{}
+	}
+	m.sched.mu.Lock()
+	defer m.sched.mu.Unlock()
+	if m.sched.verb == sched.Type && sameSecond(sched.USec, m.sched.at) {
+		sched.USec = uint64(m.sched.at.UnixMicro())
+	}
+	return sched
+}
+
 // scheduledShutdownChanged emits PropertiesChanged for ScheduledShutdown
 // after a change made through this daemon, so a client caching the
 // property (GDBusProxy) sees it. One made with slinitctl is not
@@ -223,7 +249,7 @@ func (m *manager) scheduledShutdownChanged() {
 	if m.conn == nil {
 		return
 	}
-	sched, _ := queryScheduled()
+	sched := m.scheduledShutdown()
 	_ = m.emit(dbus.ObjectPath(objPath),
 		"org.freedesktop.DBus.Properties.PropertiesChanged",
 		iface, map[string]dbus.Variant{"ScheduledShutdown": dbus.MakeVariant(sched)}, []string{})

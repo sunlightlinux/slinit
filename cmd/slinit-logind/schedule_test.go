@@ -255,3 +255,22 @@ func TestScheduleShutdownPassesWallMessage(t *testing.T) {
 		t.Errorf("PID 1 got %q, want the wall message", got)
 	}
 }
+
+// ScheduledShutdown is the time asked for, not what PID 1's whole seconds
+// come to, and PID 1 is not asked for an earlier one.
+func TestScheduledShutdownIsTheTimeAskedFor(t *testing.T) {
+	fakeInit(t)
+	root := asRoot(t)
+	m := &manager{inhibitors: newInhibitRegistry()}
+	t.Cleanup(m.cancelScheduledPrepare)
+	want := usecIn(time.Hour + 300*time.Millisecond)
+	if err := m.ScheduleShutdown(root, "reboot", want); err != nil {
+		t.Fatal(err)
+	}
+	if got := m.scheduledShutdown(); got != (ScheduledShutdown{"reboot", want}) {
+		t.Errorf("ScheduledShutdown = %v, want reboot at %d", got, want)
+	}
+	if got, _ := queryScheduled(); got.USec+1e6 < want {
+		t.Errorf("PID 1 has %d us less than asked for", want-got.USec)
+	}
+}

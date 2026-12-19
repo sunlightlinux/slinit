@@ -270,7 +270,7 @@ var managerPropSpec = []managerProp{
 	// "false": a shutdown scheduled with slinitctl changes it with no
 	// signal from here.
 	{Name: "ScheduledShutdown", Sig: "(st)", Emit: "false",
-		Get: func(m *manager) any { s, _ := queryScheduled(); return s }},
+		Get: func(m *manager) any { return m.scheduledShutdown() }},
 	{Name: "DesignatedMaintenanceTime", Sig: "s", Emit: "const",
 		Get: func(m *manager) any { return m.buttonCfg().MaintenanceTime }},
 
