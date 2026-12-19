@@ -38,3 +38,27 @@ func TestFailedStartForgetsTheLastExit(t *testing.T) {
 		t.Errorf("exit status of a start that had no process = %+v, want none", es)
 	}
 }
+
+// The same for a start that an assertion refuses.
+func TestFailedAssertionForgetsTheLastExit(t *testing.T) {
+	set, _ := newTestSet()
+	svc := NewProcessService(set, "p")
+	svc.SetCommand([]string{"/bin/sleep", "60"})
+	set.AddService(svc)
+	set.StartService(svc)
+	mustReachState(t, svc, StateStarted)
+	killIfAlive(svc.PID())
+	mustReachState(t, svc, StateStopped)
+	set.queueMu.Lock()
+	svc.Record().predicates = []Predicate{{Kind: PredPathExists, Param: "/nonexistent/slinit-test", IsAssert: true}}
+	set.queueMu.Unlock()
+	set.StartService(svc)
+	waitUntil(t, "the start to fail", func() bool {
+		set.queueMu.Lock()
+		defer set.queueMu.Unlock()
+		return svc.State() == StateStopped && svc.Record().startFailed
+	})
+	if es := svc.GetExitStatus(); es.HasStatus {
+		t.Errorf("exit status of a start that had no process = %+v, want none", es)
+	}
+}

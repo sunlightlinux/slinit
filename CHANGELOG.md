@@ -1674,9 +1674,10 @@ verified with `git tag -v`.
   `slinitctl restart`. Only an automatic restart kept it, where systemd's
   `RuntimeDirectoryPreserve=restart` covers both.
 
-- A start that fails before it has a process (a socket that cannot be
-  bound, a missing `required-files` entry) no longer shows the exit status
-  of the run before it as its own in `slinitctl status` and `show`.
+- A start that fails before it has a process (an `assert-*` that does not
+  hold, a socket that cannot be bound, a missing `required-files` entry) no
+  longer shows the exit status of the run before it as its own in
+  `slinitctl status` and `show`.
 
 - The process slinit launched can take the main process back with
   `MAINPID=` after it named another one, and its other notifications

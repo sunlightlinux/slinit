@@ -2155,6 +2155,10 @@ func (s *ProcessService) BringUp() bool {
 		return true
 	}
 
+	// How the last run ended says nothing of this start, should it fail
+	// before it has a process (an assertion, a socket it cannot bind).
+	s.exitStatus = ExitStatus{}
+
 	// kill-mode = process or mixed may have left processes behind.
 	s.Record().warnLeftoverProcesses()
 	s.Record().removeDeadCgroup()
@@ -2306,10 +2310,6 @@ func (s *ProcessService) execConditionDoneLocked(preds []Predicate, res []predRe
 // pre-start-command and the launch. False means the start failed.
 // Caller holds queueMu.
 func (s *ProcessService) bringUpCheckedLocked() bool {
-	// How the last run ended says nothing of this start, should it fail
-	// before it has a process (a socket it cannot bind).
-	s.exitStatus = ExitStatus{}
-
 	// Fail-fast pre-start check: required_files / required_dirs must exist
 	// before we even attempt fork/exec. Produces a clear error instead of
 	// a cryptic ENOENT crash from the child.

@@ -425,6 +425,10 @@ func (s *BGProcessService) BringUp() bool {
 		return false
 	}
 
+	// How the last run ended says nothing of this start, should it fail
+	// before it has a process.
+	s.exitStatus = ExitStatus{}
+
 	s.Record().removeDeadCgroup()
 	if err := s.Record().resolveDeferredRunAs(); err != nil {
 		s.services.logger.Error("Service '%s': %v", s.serviceName, err)
@@ -460,7 +464,6 @@ func (s *BGProcessService) BringUp() bool {
 	s.stopIssued = false
 	// The deadline of an earlier interrupted start is not this run's.
 	s.interruptedStopBy = time.Time{}
-	s.exitStatus = ExitStatus{}
 	s.daemonPID = 0
 	s.publishPID()
 
