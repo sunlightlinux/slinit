@@ -413,8 +413,8 @@ Since 4.22.0:
   started again at once, for good, when it takes more than 10 ms (faster, the
   trigger limit stops it). A job of 20 ms went round 45 times a second and
   wrote some 600 MB of log a day. It still goes round, but past 60 starts in a
-  minute the log says so once and leaves the rest of that minute out, the
-  failures of those runs included.
+  minute the log says so once and leaves the rest of that minute out. At its
+  end it says how many it left out, with the errors of the last one.
 
 - A host name in `socket-listen` (`tcp:name:port`) or
   `socket-multicast-group` is looked up without holding up the rest of

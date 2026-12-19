@@ -26,7 +26,7 @@ func TestPathStartsPastANumberAreNotLogged(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			log := &infoLogger{}
+			log := &wholeLogger{}
 			set := NewServiceSet(log)
 			s := mk(set)
 			set.AddService(s)
@@ -106,6 +106,42 @@ func TestEndOfALongPathRunIsLogged(t *testing.T) {
 		}
 		if got := len(log.stopped) != 0; got != long {
 			t.Errorf("past the interval %v: end logged %v", long, got)
+		}
+	}
+}
+
+// wholeLogger keeps the errors with the other lines, whole.
+type wholeLogger struct{ infoLogger }
+
+func (l *wholeLogger) Error(format string, args ...interface{}) { l.Info(format, args...) }
+
+// Why a service stays down is told at the end of the interval, also when the
+// path starts nothing more.
+func TestErrorsOfTheLastQuietRunAreReported(t *testing.T) {
+	log := &wholeLogger{}
+	set := NewServiceSet(log)
+	s := NewProcessService(set, "j")
+	s.SetCommand([]string{"/bin/sh", "-c", "kill -SEGV $$"})
+	s.SetAutoRestart(RestartAlways)
+	s.SetRestartDelay(0)
+	s.SetRestartLimits(time.Minute, 1)
+	set.AddService(s)
+	set.WithGraphLock(func() {
+		// The next start is the one that says the rest is left out, and an
+		// earlier run has used the one restart.
+		s.pathLogFrom, s.pathLogCount = time.Now().Add(300*time.Millisecond-pathLogInterval), pathLogBurst
+		s.restartIntervalTime, s.restartIntervalCount = time.Now(), 1
+	})
+	set.StartOnPath(s, "/p", func() {})
+	const end = "1 more starts were not logged"
+	for limit := time.Now().Add(20 * time.Second); log.count(end) == 0; time.Sleep(2 * time.Millisecond) {
+		if time.Now().After(limit) {
+			t.Fatalf("nothing reported at the end of the interval: %q", log.infos)
+		}
+	}
+	for _, why := range []string{"killed by", "too quickly", "exhausted"} {
+		if log.count(why) == 0 {
+			t.Errorf("%q is not told: %q", why, log.infos)
 		}
 	}
 }

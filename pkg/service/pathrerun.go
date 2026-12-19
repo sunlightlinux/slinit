@@ -1,8 +1,10 @@
 package service
 
 import (
+	"fmt"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/sunlightlinux/slinit/internal/crashguard"
@@ -278,35 +280,78 @@ const (
 // begins is logged. Caller holds queueMu.
 func (sr *ServiceRecord) notePathStart(path string, now time.Time) {
 	if now.Sub(sr.pathLogFrom) >= pathLogInterval {
-		if n := sr.pathLogCount - pathLogBurst; n > 0 {
-			sr.services.logger.Info("Service '%s': path activation (%s): %d more starts were not logged", sr.serviceName, path, n)
-		}
-		sr.pathLogFrom, sr.pathLogCount = now, 0
+		sr.reportQuietRuns(path)
+		sr.pathLogFrom = now
 	}
 	sr.pathLogCount++
 	if sr.pathLogCount == pathLogBurst+1 {
 		sr.services.logger.Info("Service '%s': path activation (%s): %d starts in %v; the next ones are not logged for %v",
 			sr.serviceName, path, pathLogBurst, now.Sub(sr.pathLogFrom).Round(time.Millisecond),
 			pathLogInterval-now.Sub(sr.pathLogFrom).Round(time.Second))
+		// The path may start nothing more, and no one else would tell.
+		from := sr.pathLogFrom
+		crashguard.AfterFunc("service.notePathStart timer", pathLogInterval-now.Sub(from), func() {
+			sr.services.queueMu.Lock()
+			defer sr.services.queueMu.Unlock()
+			if sr.pathLogFrom.Equal(from) {
+				sr.reportQuietRuns(path)
+			}
+		})
 	}
 	sr.quietRun = sr.pathLogCount > pathLogBurst
+	if sr.quietRun {
+		sr.quietErrs = nil
+	}
+}
+
+// reportQuietRuns ends an interval: it says how many runs were left out of
+// the log and what went wrong in the last of them, which may be why the
+// service is down. Caller holds queueMu.
+func (sr *ServiceRecord) reportQuietRuns(path string) {
+	n, errs := sr.pathLogCount-pathLogBurst, sr.quietErrs
+	sr.pathLogFrom, sr.pathLogCount, sr.quietErrs = time.Time{}, 0, nil
+	switch {
+	case n <= 0:
+	case len(errs) == 0:
+		sr.services.logger.Info("Service '%s': path activation (%s): %d more starts were not logged", sr.serviceName, path, n)
+	default:
+		sr.services.logger.Error("Service '%s': path activation (%s): %d more starts were not logged; of the last one: %s",
+			sr.serviceName, path, n, strings.Join(errs, "; "))
+	}
 }
 
 // runLogger is where a run of the service logs its start, its end and its
-// failure: nowhere for one notePathStart leaves out, until the interval is
-// over. A run that lasts longer is not one of those that fill the log, and
-// how it ends must be told. Caller holds queueMu.
+// failure. One notePathStart leaves out has its errors kept for
+// reportQuietRuns instead, until the interval is over. A run that lasts longer
+// is not one of those that fill the log, and how it ends must be told. Caller
+// holds queueMu.
 func (sr *ServiceRecord) runLogger() ServiceLogger {
 	if sr.quietRun && time.Since(sr.pathLogFrom) < pathLogInterval {
-		return noLogger{}
+		return pathQuietLogger{sr}
 	}
 	return sr.services.logger
 }
 
-type noLogger struct{}
+// maxQuietErrs bounds what is kept of one run.
+const maxQuietErrs = 8
 
-func (noLogger) ServiceStarted(string)        {}
-func (noLogger) ServiceStopped(string)        {}
-func (noLogger) ServiceFailed(string, bool)   {}
-func (noLogger) Error(string, ...interface{}) {}
-func (noLogger) Info(string, ...interface{})  {}
+type pathQuietLogger struct{ sr *ServiceRecord }
+
+func (pathQuietLogger) ServiceStarted(string)       {}
+func (pathQuietLogger) ServiceStopped(string)       {}
+func (pathQuietLogger) Info(string, ...interface{}) {}
+
+func (l pathQuietLogger) ServiceFailed(_ string, depFailed bool) {
+	if depFailed {
+		l.Error("a dependency failed to start")
+	} else {
+		l.Error("failed to start")
+	}
+}
+
+func (l pathQuietLogger) Error(format string, args ...interface{}) {
+	if len(l.sr.quietErrs) < maxQuietErrs {
+		m := strings.TrimPrefix(fmt.Sprintf(format, args...), "Service '"+l.sr.serviceName+"': ")
+		l.sr.quietErrs = append(l.sr.quietErrs, m)
+	}
+}

@@ -550,10 +550,12 @@ type ServiceRecord struct {
 	pathRuns         []time.Time
 	stoppedToRerun   bool
 	// The starts for a path in the interval from pathLogFrom, and whether
-	// the run under way is left out of the log (notePathStart).
+	// the run under way is left out of the log (notePathStart); then
+	// quietErrs are the errors of it, or of the last one left out.
 	pathLogFrom  time.Time
 	pathLogCount int
 	quietRun     bool
+	quietErrs    []string
 	frozen       atomic.Bool // by Freeze
 
 	// AppArmor confinement. appArmorLoad is an absolute path to a
