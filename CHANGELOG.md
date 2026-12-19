@@ -92,6 +92,8 @@ Three fixes that are in 4.22.0 and were left out of its notes:
   sets it under, so a stop at that moment could take a wrong one. It is
   read before the command runs. (In 4.22.0.)
 
+Since 4.22.0:
+
 - slinit-logind: a login on a terminal within milliseconds of the last
   session's end there, as a getty that logs a user in by itself makes one,
   could be refused *SessionBusy*, since the old session was still listed
@@ -128,6 +130,11 @@ Three fixes that are in 4.22.0 and were left out of its notes:
 - At a shutdown only the first 256 login sessions were marked as ended in
   utmp and wtmp, so on a machine with more, `last` showed the others as
   cut off by a crash. All are now.
+
+- `slinitctl restart` of a service that was still starting, or that waited
+  out its restart delay, called off the start of the services that depend on
+  it, and left them down. They go on waiting for it. A start that cannot be
+  interrupted is followed by the restart.
 
 ## [4.22.0] — 2026-12-19
 

@@ -740,6 +740,9 @@ type ServiceRecord struct {
 
 	// restarting says this stop is the first half of a client-side restart.
 	restarting bool
+	// restartOnceUp: a restart asked for during a start that cannot be
+	// interrupted, made once the service is up (restartStarting).
+	restartOnceUp bool
 
 	// reloadStop is closed when a stop is to end the reload commands
 	// running; nil when none has run in this run. Guarded by queueMu.
@@ -4610,6 +4613,20 @@ func (sr *ServiceRecord) Restart() bool {
 	return false
 }
 
+// restartStarting is Restart for a service still starting, as asked for by a
+// client: the start is interrupted, or, where it cannot be, followed by a
+// restart (Started). No forced stop, as that reaches the dependents that
+// wait for this start, and they are to go on waiting (stopDependents).
+// Caller holds queueMu.
+func (sr *ServiceRecord) restartStarting() {
+	sr.restartOnceUp = sr.startGoesOn()
+	if !sr.restartOnceUp {
+		sr.restarting = true
+		sr.stopReason = ReasonNormal
+		sr.doStop(true)
+	}
+}
+
 // ForcedStop marks this service and all dependents for forced stop.
 func (sr *ServiceRecord) ForcedStop() {
 	if sr.state.Load() != StateStopped {
@@ -5203,6 +5220,7 @@ func (sr *ServiceRecord) initiateStart() {
 	sr.startEnded = false
 	sr.stopRestartAsked = false
 	sr.stopUnexpected = false
+	sr.restartOnceUp = false
 	sr.startFailed = false
 	sr.failedBySlinit = false
 	sr.failedBySlinitResult = ""
@@ -5574,6 +5592,14 @@ func (sr *ServiceRecord) Started() {
 		// start must hear so, or it waits for good (dinit returns here
 		// too).
 		sr.notifyWaitingDependents()
+		return
+	}
+	// A restart asked for while this start could not be interrupted
+	// (restartStarting). What waits for this service goes on waiting.
+	if sr.restartOnceUp && !sr.IsStartPinned() {
+		sr.restartOnceUp = false
+		sr.restarting = true
+		sr.Restart()
 		return
 	}
 	if sr.followStoppingDependency() && !sr.IsStartPinned() {
@@ -6381,6 +6407,12 @@ func (sr *ServiceRecord) stopDependents(forRestart bool, restartDeps bool) bool 
 
 			if !depFrom.IsFundamentallyStopped() {
 				allStopped = false
+			}
+
+			// A restart asked for while this service was starting: one
+			// that waits for it, with nothing launched, goes on waiting.
+			if restartDeps && sr.restarting && dept.WaitingOn && depFrom.IsFundamentallyStopped() {
+				continue
 			}
 
 			// A dependent that is already STOPPED has nothing to stop

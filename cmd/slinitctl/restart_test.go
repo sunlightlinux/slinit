@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -186,5 +187,84 @@ stop-timeout = 30
 	}
 	for _, n := range []string{"a", "dept"} {
 		restartUntil(t, n+" STARTED again", restartIs(ss, n, service.StateStarted))
+	}
+}
+
+// A restart of a service that is still starting does not call off the start
+// of the dependents that wait for it.
+func TestRestartWhileStarting(t *testing.T) {
+	const waits = "while test ! -e @DIR@/go; do sleep 0.02; done"
+	for name, body := range map[string]string{
+		"process": "type = process\ncommand = /bin/sh -c \"echo >> @DIR@/runs; " + waits + "; echo >&3; exec sleep 100\"\n" +
+			"ready-notification = pipefd:3\nstart-timeout = 0\n",
+		"waiting": restartSleeper + "depends-on: first\n",
+		// Its start cannot be interrupted: it is restarted once it is up.
+		"scripted": "type = scripted\ncommand = /bin/sh -c \"echo >> @DIR@/runs; " + waits + "\"\nstart-timeout = 0\n",
+	} {
+		for _, noWait := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/no-wait=%v", name, noWait), func(t *testing.T) {
+				ss, conn, dir := restartRig(t, map[string]string{
+					"a":     "type = internal\n",
+					"s":     body,
+					"dept":  restartSleeper + "depends-on: s\n",
+					"first": "type = process\ncommand = /bin/sh -c \"" + waits + "; echo >&3; exec sleep 100\"\nready-notification = pipefd:3\nstart-timeout = 0\n",
+				})
+				runs := func() int {
+					b, _ := os.ReadFile(filepath.Join(dir, "runs"))
+					return len(b)
+				}
+				if err := cmdStart(conn, "dept", false, true); err != nil {
+					t.Fatal(err)
+				}
+				restartUntil(t, "s STARTING", func() bool { return restartIs(ss, "s", service.StateStarting)() && (name == "waiting" || runs() == 1) })
+				done := make(chan error, 1)
+				if noWait {
+					done <- cmdRestart(conn, "s", false, false, false, true)
+				} else {
+					go func() { done <- cmdRestart(conn, "s", false, false, false, false) }()
+				}
+				if name == "process" {
+					restartUntil(t, "a second run", func() bool { return runs() == 2 })
+				}
+				if err := os.WriteFile(filepath.Join(dir, "go"), nil, 0o644); err != nil {
+					t.Fatal(err)
+				}
+				if err := <-done; err != nil {
+					t.Errorf("restart: %v", err)
+				}
+				for _, n := range []string{"s", "dept"} {
+					restartUntil(t, n+" STARTED", restartIs(ss, n, service.StateStarted))
+				}
+				if n := runs(); name != "waiting" && n != 2 {
+					t.Errorf("%d runs, want 2", n)
+				}
+			})
+		}
+	}
+}
+
+// A restart of a service that waits out its restart-delay starts it now, and
+// keeps the start of the dependents that wait for it.
+func TestRestartDuringTheRestartDelay(t *testing.T) {
+	for _, noWait := range []bool{false, true} {
+		ss, conn, dir := restartRig(t, map[string]string{
+			"a":    "type = internal\n",
+			"s":    "type = process\ncommand = /bin/sh -c \"test -e @DIR@/go || exit 1; exec sleep 100\"\nrestart = yes\nrestart-delay = 3600\n",
+			"dept": restartSleeper + "depends-on: s\nrestart = yes\n",
+		})
+		if err := cmdStart(conn, "dept", false, true); err != nil {
+			t.Fatal(err)
+		}
+		s := ss.FindService("s", false)
+		restartUntil(t, "s waiting out its delay", func() bool { return ss.RestartPending(s) })
+		if err := os.WriteFile(filepath.Join(dir, "go"), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := cmdRestart(conn, "s", false, false, false, noWait); err != nil {
+			t.Errorf("restart: %v", err)
+		}
+		for _, n := range []string{"s", "dept"} {
+			restartUntil(t, n+" STARTED", restartIs(ss, n, service.StateStarted))
+		}
 	}
 }

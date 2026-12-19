@@ -674,8 +674,11 @@ func (ss *ServiceSet) StopService(svc Service) {
 // RestartService restarts a started service by request, as dinit's
 // restart() does: it keeps its hold on its dependencies and the hold of
 // whatever wants it, and the hard dependents that were up stop with it
-// and start again after it. restart-delay does not apply. False when
-// there is nothing to restart that way (not started, pinned started, or a
+// and start again after it. restart-delay does not apply. One that is
+// still starting is started over, after the start under way where that
+// cannot be interrupted, and one that waits out its restart delay is
+// started now: the dependents that wait for it go on waiting. False when
+// there is nothing to restart that way (stopped, pinned started, or a
 // shutdown has begun): the caller stops and starts it. gen tells
 // RestartProgress which start came before.
 func (ss *ServiceSet) RestartService(svc Service) (gen uint64, ok bool) {
@@ -688,15 +691,28 @@ func (ss *ServiceSet) RestartService(svc Service) (gen uint64, ok bool) {
 		r.desired.Load() == StateStarted && !r.pinnedStopped && !r.IsStartPinned() {
 		return r.startGen.Load(), true
 	}
-	if ss.IsShuttingDown() || r.state.Load() != StateStarted || r.desired.Load() != StateStarted ||
-		r.pinnedStopped || r.IsStartPinned() {
+	if ss.IsShuttingDown() || r.desired.Load() != StateStarted || r.pinnedStopped || r.IsStartPinned() {
+		return 0, false
+	}
+	st := r.state.Load()
+	if st != StateStarted && st != StateStarting && !(st == StateStopped && r.restartPending) {
 		return 0, false
 	}
 	gen = r.startGen.Load()
-	r.MarkRestarting()
 	// What a start by request does besides starting (Start, StartOnce).
 	r.onceRun = false
-	r.Restart()
+	if st == StateStopped {
+		r.backoffRestarts = 0
+		r.doStart()
+		ss.processQueuesLocked()
+		return gen, true
+	}
+	if st == StateStarting {
+		r.restartStarting()
+	} else {
+		r.MarkRestarting()
+		r.Restart()
+	}
 	ss.propagateStop(svc)
 	ss.processQueuesLocked()
 	if r.desired.Load() == StateStopped && r.startGen.Load() == gen {

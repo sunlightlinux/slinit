@@ -1167,6 +1167,14 @@ func (c *Connection) handleStopService(payload []byte) error {
 		// halves of `slinitctl restart` of a crash-looping workload);
 		// otherwise the stop is one an operator asked for.
 		if flags&StopFlagRestarting != 0 && !restart {
+			// One that waits out its restart delay is restarted now,
+			// with the dependents that wait for it. Not where the start
+			// to come is refused.
+			var refuses bool
+			c.server.services.WithGraphLock(func() { refuses = svc.Record().RefusesManualStart() })
+			if !pin && !refuses && !c.maskedOnDisk(svc) && c.restartNow(svc) {
+				return c.writePacket(RplyAlreadySS, nil)
+			}
 			c.holdRestart()
 		} else if !restart && c.server.services.RestartPending(svc) {
 			// Only a stop that drops something counts: one of a
@@ -1240,13 +1248,11 @@ func (c *Connection) handleStopService(payload []byte) error {
 		// requests, the service let go of its dependencies in between,
 		// and its dependents stayed down.
 		if !pin {
-			if gen, ok := c.server.services.RestartService(svc); ok {
-				if !restart {
-					c.holdRestart()
-					c.restartMu.Lock()
-					c.restartSvc, c.restartGen = svc, gen
-					c.restartMu.Unlock()
+			if restart {
+				if _, ok := c.server.services.RestartService(svc); ok {
+					return c.writePacket(RplyACK, nil)
 				}
+			} else if c.restartNow(svc) {
 				return c.writePacket(RplyACK, nil)
 			}
 		}
@@ -3090,6 +3096,19 @@ func (c *Connection) holdRestart() {
 	}
 	c.restartHeld = true
 	c.server.services.BeginClientRestart()
+}
+
+// restartNow has the daemon restart svc where it can (RestartService), and
+// notes that for the start request this client sends next.
+func (c *Connection) restartNow(svc service.Service) bool {
+	gen, ok := c.server.services.RestartService(svc)
+	if ok {
+		c.holdRestart()
+		c.restartMu.Lock()
+		c.restartSvc, c.restartGen = svc, gen
+		c.restartMu.Unlock()
+	}
+	return ok
 }
 
 // takeRestart returns what RestartService gave for the restart of svc this
