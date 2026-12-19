@@ -254,3 +254,59 @@ func TestSmoothRecoveryReopensTheDeadListener(t *testing.T) {
 		stopAndWait(t, set, svc)
 	}
 }
+
+// A listener shut down between the trigger and the launch, by a process an
+// earlier run left: the one process due is launched, as in systemd, which
+// does not look at the socket either, and then the service fails.
+func TestOnDemandListenerShutDownBeforeTheLaunch(t *testing.T) {
+	for name, hold := range map[string]func(svc *ProcessService, gate string){
+		"pre-start-command": func(svc *ProcessService, gate string) {
+			svc.SetPreStartCommand([]string{"/bin/sh", "-c", "touch " + gate + ".in; until [ -e " + gate + " ]; do sleep 0.01; done"})
+		},
+		"start-delay": func(svc *ProcessService, _ string) { svc.SetStartDelay(time.Second) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			sock, gate := filepath.Join(dir, "s"), filepath.Join(dir, "go")
+			set, _ := newTestSet()
+			svc := newOnDemand(t, set, "od-hup", sock, []string{"/bin/true"})
+			hold(svc, gate)
+			defer stopAndWait(t, set, svc)
+			set.StartService(svc)
+			waitState(t, svc, StateStarted, 10*time.Second)
+			c, err := net.Dial("unix", sock)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer c.Close()
+			for end := time.Now().Add(10 * time.Second); ; time.Sleep(2 * time.Millisecond) {
+				triggered := false
+				set.WithGraphLock(func() {
+					if triggered = len(svc.demandTriggers) == 1; triggered {
+						if svc.PID() > 0 {
+							t.Error("launched already")
+						}
+						unix.Shutdown(int(svc.socketFD.Fd()), unix.SHUT_RDWR)
+					}
+				})
+				if triggered {
+					break
+				}
+				if time.Now().After(end) {
+					t.Fatal("the client triggered nothing")
+				}
+			}
+			if err := os.WriteFile(gate, nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if st := waitState(t, svc, StateStopped, 10*time.Second); st != StateStopped {
+				t.Fatalf("%v, want STOPPED", st)
+			}
+			set.WithGraphLock(func() {
+				if n := len(svc.demandTriggers); n != 1 || svc.stopReason != ReasonFailed {
+					t.Errorf("%d launches, stopped for %v; want one, and a failure", n, svc.stopReason)
+				}
+			})
+		})
+	}
+}
