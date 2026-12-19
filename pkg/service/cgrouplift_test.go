@@ -130,3 +130,35 @@ func TestStartupMemoryMaxIsLiftedAfterBoot(t *testing.T) {
 		t.Errorf("after the boot: %v, want memory.max = max", p.CgroupSettings)
 	}
 }
+
+// A failed start of a service that has no cgroup for now was to lift
+// nothing: what the start before it lifted is done with, and a value
+// written there since, an administrator's, is left alone.
+func TestFailedStartWithNoCgroupKeepsNoLift(t *testing.T) {
+	set, _ := newTestSet()
+	svc := NewProcessService(set, "p")
+	set.AddService(svc)
+	rec := svc.Record()
+	cg := t.TempDir()
+	start := func() []process.CgroupSetting {
+		var p process.ExecParams
+		rec.ApplyStartCgroups(&p)
+		return p.CgroupSettings
+	}
+	set.queueMu.Lock()
+	defer set.queueMu.Unlock()
+	rec.SetCgroupPath(cg)
+	rec.SetCgroupSettings([]process.CgroupSetting{{File: "memory.max", Value: "100M"}})
+	start()
+	rec.SetCgroupSettings(nil)
+	if got := start(); len(got) != 1 {
+		t.Fatalf("setup: writes %v, want the lift", got)
+	}
+	rec.SetCgroupPath("")
+	start()
+	noteStartExecFailure(rec, errors.New("lock-file already locked"))
+	rec.SetCgroupPath(cg)
+	if got := start(); len(got) != 0 {
+		t.Errorf("writes %v, want nothing", got)
+	}
+}

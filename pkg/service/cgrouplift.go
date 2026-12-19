@@ -79,6 +79,7 @@ func (sr *ServiceRecord) cgroupLiftFailed() {
 // settings does not have, and notes settings for the next one. First, as
 // cpu.weight is refused while cpu.idle is set. Caller holds queueMu.
 func (sr *ServiceRecord) withLiftedCgroups(settings []process.CgroupSetting) []process.CgroupSetting {
+	sr.cgroupLifted = nil
 	cg := sr.OwnCgroupPath()
 	if cg == "" {
 		return settings
@@ -88,7 +89,7 @@ func (sr *ServiceRecord) withLiftedCgroups(settings []process.CgroupSetting) []p
 		now = append(now, keyOfSetting(s))
 	}
 	before := sr.cgroupWritten
-	sr.cgroupWritten, sr.cgroupLifted = now, nil
+	sr.cgroupWritten = now
 	if cg != sr.cgroupWrittenIn {
 		sr.cgroupWrittenIn = cg
 		return settings
