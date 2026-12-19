@@ -8,7 +8,7 @@ script inside the guest via a virtio-serial channel, and validates the output.
 ## Usage
 
 ```bash
-# Run all tests (412 cases)
+# Run all tests (413 cases)
 ./tests/functional/run-tests.sh
 
 # Run a single test
@@ -548,6 +548,7 @@ green shards. Run it yourself after touching anything in `lib/`.
 | 453 | systemd-unit-edges | `slinit-systemd-convert` on a unit with `\r` line ends, an empty `Sockets=` / `Wants=`, `RuntimeDirectory=./a///./b/.`, `SystemCallFilter=~uname:EILSEQ`, `RootDirectory=` with `Type=oneshot` and `%z` (4.22.0): the first three are read as systemd reads them, the two that slinit cannot confine refuse the unit, and `%z` is said to be no specifier of systemd (fails before 4.22.0) |
 | 453 | systemd-unit-edges | `slinit-systemd-convert` on a unit with `\r` line ends, an empty `Sockets=` / `Wants=`, `RuntimeDirectory=./a///./b/.`, `SystemCallFilter=~uname:EILSEQ`, `RootDirectory=` with `Type=oneshot`, `SystemCallArchitectures=s390x` and `%z` (4.22.0): the first three are read as systemd reads them, the ones that slinit cannot confine refuse the unit, and `%z` is said to be no specifier of systemd (fails before 4.22.0) |
 | 456 | fd-store-device | a character device stored with `slinit-notify --fd` under a name with slashes, as slinit-logind keeps a session's devices, comes back to the process started after a SIGKILL as fd 3, with its name and `LISTEN_PID`, and only once |
+| 468 | systemd-exec-edges | what the process of a systemd unit gets (4.22.0): `ReadOnlyPaths=-PATH` on a path made after the unit was read, binds from below `TemporaryFileSystem=`, `ProtectHome=tmpfs` and `PrivateDevices=`, a command without a slash found in the service's `PATH`, `$STATE_DIRECTORY` and `$RUNTIME_DIRECTORY`, `SupplementaryGroups=` without `User=`, and a `SystemCallFilter=` that takes a call away with an errno of its own refused (fails before 4.22.0) |
 
 ## How It Works
 

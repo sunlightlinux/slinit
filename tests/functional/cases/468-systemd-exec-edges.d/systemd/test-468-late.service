@@ -1,0 +1,10 @@
+# The path is not there when this is read, and is when it starts.
+[Unit]
+Requires=test-468-maker.service
+After=test-468-maker.service
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ReadOnlyPaths=-/run/t468/late -/run/t468/never
+BindReadOnlyPaths=-/run/t468/none:/run/t468/none2
+ExecStart=/bin/sh -c 'if touch /run/t468/late/x 2>/dev/null; then echo writable; else echo read-only; fi >/run/t468/late.out'

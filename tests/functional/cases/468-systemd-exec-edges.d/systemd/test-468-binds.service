@@ -1,0 +1,10 @@
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+TemporaryFileSystem=/var/lib:ro
+BindPaths=/var/lib/t468
+ProtectHome=tmpfs
+BindReadOnlyPaths=/root/t468/file
+PrivateDevices=yes
+BindPaths=/dev/kmsg
+ExecStart=/bin/sh -c '{ ls /var/lib; cat /root/t468/file; ls /root/t468; touch /var/lib/t468/new && echo rw; touch /root/x 2>/dev/null || echo ro; test -c /dev/kmsg && echo kmsg; } >/run/t468/binds.out 2>&1'

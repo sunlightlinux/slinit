@@ -1,0 +1,6 @@
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+SystemCallFilter=@system-service
+SystemCallFilter=~uname:EILSEQ
+ExecStart=/bin/sh -c 'uname >/run/t468/filter.out'

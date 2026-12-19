@@ -1,0 +1,9 @@
+# No sandbox: slinit itself looks the command up.
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+StateDirectory=t468b t468a/x
+RuntimeDirectory=t468-rt
+SupplementaryGroups=4242
+Environment=PATH=/run/t468/bin:/usr/bin:/bin
+ExecStart=t468-probe ${STATE_DIRECTORY}
