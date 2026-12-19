@@ -83,6 +83,7 @@ func NewCalendarStarter(ss *ServiceSet, logger ServiceLogger) *CalendarStarter {
 		specs: map[string]*CalendarSpec{}, bases: map[string]time.Time{}, onChange: map[string]clockTriggers{}, ran: map[string]time.Time{}, ahead: map[string]time.Time{}}
 	c.zone.Store(time.Local)
 	c.now = func() time.Time { return time.Now().In(c.zone.Load()) }
+	ss.calendar.Store(c)
 	return c
 }
 
@@ -102,10 +103,11 @@ type calTiming struct {
 	delay  time.Duration // start-on-calendar-randomized-delay
 	fixed  bool          // start-on-calendar-fixed-random-delay
 	offset time.Duration // start-on-calendar-randomized-offset
+	due    time.Time     // when the armed timer elapses, its delay in (PendingRun)
 }
 
 func calTimingOf(r *ServiceRecord) calTiming {
-	return calTiming{r.startOnCalendarDelay, r.startOnCalendarFixedDelay, r.startOnCalendarOffset}
+	return calTiming{delay: r.startOnCalendarDelay, fixed: r.startOnCalendarFixedDelay, offset: r.startOnCalendarOffset}
 }
 
 // jitter is the delay for this time.
@@ -319,6 +321,18 @@ func (c *CalendarStarter) record(name string, t time.Time) {
 	}
 }
 
+// PendingRun is when the service starts for a time of its calendar that has
+// gone by, the randomized delay of that start not yet over; the zero time
+// when no start is waiting so.
+func (c *CalendarStarter) PendingRun(name string) time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if n := c.nominal[name]; c.timers[name] == nil || n.IsZero() || n.After(c.now()) {
+		return time.Time{}
+	}
+	return c.timings[name].due
+}
+
 // Remove disarms the service's timer.
 func (c *CalendarStarter) Remove(name string) {
 	c.mu.Lock()
@@ -427,7 +441,8 @@ func (c *CalendarStarter) armFromLocked(name string, spec *CalendarSpec, from, n
 	// next), as systemd reckons from the last trigger: a delay longer
 	// than the interval skips a time, there as here.
 	var t *time.Timer
-	t = crashguard.AfterFunc("service.armFromLocked timer", next.Add(tm.jitter(name)).Sub(now), func() {
+	due := next.Add(tm.jitter(name))
+	t = crashguard.AfterFunc("service.armFromLocked timer", due.Sub(now), func() {
 		c.mu.Lock()
 		if c.timers[name] != t {
 			c.mu.Unlock() // replaced or removed since
@@ -442,7 +457,9 @@ func (c *CalendarStarter) armFromLocked(name string, spec *CalendarSpec, from, n
 	})
 	c.timers[name] = t
 	c.nominal[name] = next
-	c.timings[name] = tm
+	armed := tm
+	armed.due = due
+	c.timings[name] = armed
 	c.specs[name] = spec
 	c.bases[name] = from
 }

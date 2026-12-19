@@ -164,3 +164,15 @@ func TestListTimersDaemonMonotonicTimes(t *testing.T) {
 		t.Errorf("calendar before the monotonic elapse: next %v", r.next)
 	}
 }
+
+// A start inside its randomized delay is the next one, not the calendar's
+// next time, which the listing used to go on to.
+func TestListTimersPendingRun(t *testing.T) {
+	now := time.Date(2026, 12, 20, 0, 10, 2, 0, time.UTC)
+	due := time.Date(2026, 12, 20, 7, 42, 0, 0, time.UTC)
+	r, ok := timerRowFrom("late", "OnCalendar=*-*-* 00:10:00 UTC\nOnCalendarRandomizedDelay=22h0m0s\n"+
+		"OnCalendarPendingTimestamp="+due.Format(time.RFC3339)+"\n", now, now)
+	if !ok || !r.next.Equal(due) || r.delay != "" {
+		t.Errorf("next %v, delay %q, want %v and none", r.next, r.delay, due)
+	}
+}

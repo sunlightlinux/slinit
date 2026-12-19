@@ -649,6 +649,11 @@ func RenderShow(s Service) string {
 		if sr.startOnCalendarPersistent {
 			p("OnCalendarPersistent", "yes")
 		}
+		if c := sr.services.calendar.Load(); c != nil {
+			if t := c.PendingRun(sr.serviceName); !t.IsZero() {
+				p("OnCalendarPendingTimestamp", t.Format(time.RFC3339))
+			}
+		}
 	}
 	if sr.startOnCalendarDelay > 0 && (sr.startOnCalendarExpr != "" || sr.startOnBootSec > 0 || sr.startOnUnitActiveSec > 0 ||
 		sr.startOnActiveSec > 0 || sr.startOnUnitInactiveSec > 0) {

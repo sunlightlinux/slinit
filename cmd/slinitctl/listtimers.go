@@ -125,7 +125,7 @@ func timerRowFrom(name, body string, now, boot time.Time) (timerRow, bool) {
 	r := timerRow{name: name}
 	var bootSec, activeSec, onActiveSec, inactiveSec, offset, fixed time.Duration
 	var onClock, onZone bool
-	var started, stopped, monoNext, monoLast time.Time
+	var started, stopped, monoNext, monoLast, pending time.Time
 	var state, typ string
 	var exprs []string
 	for _, line := range strings.Split(body, "\n") {
@@ -135,6 +135,8 @@ func timerRowFrom(name, body string, now, boot time.Time) (timerRow, bool) {
 			exprs = append(exprs, v) // one line per expression
 		case "OnCalendarPersistent":
 			r.persistent = v == "yes"
+		case "OnCalendarPendingTimestamp":
+			pending, _ = time.Parse(time.RFC3339, v)
 		case "OnCalendarRandomizedDelay":
 			r.delay = v
 		case "OnCalendarFixedDelay":
@@ -187,6 +189,11 @@ func timerRowFrom(name, body string, now, boot time.Time) (timerRow, bool) {
 			if n := spec.NextAfter(now.Add(-fixed - offset)); !n.IsZero() {
 				r.next = n.Add(offset + fixed)
 			}
+		}
+		if !pending.IsZero() {
+			// The last time named has gone by and its start, delayed,
+			// is still to come; the calendar is reckoned on from it.
+			r.next, r.delay = pending, ""
 		}
 	}
 	// The monotonic times, as the starter reckons them: the boot one if

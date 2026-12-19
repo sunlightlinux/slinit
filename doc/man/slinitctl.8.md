@@ -493,7 +493,11 @@ signal-process-only** is signalled in its main process alone, and so is
     one of them made, both read from **show**
     (*MonotonicNextElapseTimestamp*, *MonotonicLastTriggerTimestamp*);
     a daemon that does not print them leaves **start-on-active-sec**
-    with no *NEXT* and the monotonic timers with no *LAST*.
+    with no *NEXT* and the monotonic timers with no *LAST*. A start whose
+    calendar time has gone by and that waits for its randomized delay is
+    shown with the time it is made, which **show** has as
+    *OnCalendarPendingTimestamp* (since 4.22.0; before, *NEXT* was already
+    the time after it).
     **systemctl list-timers** for slinit's calendar activation. Human
     oriented, like **status**. A *PATTERN* lists only the services whose
     name matches it, as for **list** (since 4.15.0; patterns used to be

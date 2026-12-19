@@ -601,3 +601,45 @@ func TestCalendarReloadAfterTheLastTime(t *testing.T) {
 		}
 	}
 }
+
+// PendingRun has a start whose time has gone by and whose randomized delay
+// has not, and nothing before that time or after a removal; show prints it.
+func TestCalendarPendingRun(t *testing.T) {
+	old := calendarJitter
+	defer func() { calendarJitter = old }()
+	calendarJitter = func(d time.Duration) time.Duration { return d }
+	set, logger := newTestSet()
+	s := NewScriptedService(set, "pending")
+	s.SetStartCommand([]string{"/bin/true"})
+	set.AddService(s)
+	s.Record().SetStartOnCalendarRandomizedDelay(time.Hour)
+	cs := NewCalendarStarter(set, logger)
+	defer cs.Close()
+
+	if err := s.Record().SetStartOnCalendar("2099-01-01 00:00:00"); err != nil {
+		t.Fatal(err)
+	}
+	cs.Add(s)
+	if p := cs.PendingRun("pending"); !p.IsZero() {
+		t.Errorf("pending %v before the time named", p)
+	}
+	cs.Remove("pending")
+	if err := s.Record().SetStartOnCalendar("*-*-* *:*:*"); err != nil {
+		t.Fatal(err)
+	}
+	cs.Add(s)
+	var due time.Time
+	for end := time.Now().Add(10 * time.Second); due.IsZero() && time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		due = cs.PendingRun("pending")
+	}
+	if left := time.Until(due); left < 59*time.Minute || left > time.Hour {
+		t.Fatalf("pending %v, want just under an hour from now", due)
+	}
+	if show := RenderShow(s); !strings.Contains(show, "OnCalendarPendingTimestamp="+due.Format(time.RFC3339)+"\n") {
+		t.Errorf("not in show:\n%s", show)
+	}
+	cs.Remove("pending")
+	if p := cs.PendingRun("pending"); !p.IsZero() {
+		t.Errorf("pending %v after Remove", p)
+	}
+}

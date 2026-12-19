@@ -1769,6 +1769,11 @@ verified with `git tag -v`.
   over: `al@3` was started from `al@.service`, another unit, or not found.
   It is the instance `yu@3`, as under systemd.
 
+- `slinitctl list-timers` shows a start that waits for its randomized delay.
+  With `OnCalendar=daily` and `RandomizedDelaySec=12h`, `NEXT` went to
+  tomorrow at midnight, while today's start was still to come. `show` has
+  its time as `OnCalendarPendingTimestamp`.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of
