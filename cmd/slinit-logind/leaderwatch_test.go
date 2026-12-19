@@ -141,3 +141,87 @@ func TestLeaderExitStillReleasesSession(t *testing.T) {
 	sessionMu.Lock()
 	sessionMu.Unlock() //lint:ignore SA2001 a barrier, not a critical section
 }
+
+// A getty that logs a user in by itself asks for a session on the VT
+// milliseconds after the last one's leader died, possibly before the
+// leader watch has run: the VT must be free by then, not SessionBusy,
+// which pam_slinit takes as "nothing to open" and leaves the login
+// without a session. No watch is armed here, as if it had not woken yet.
+func TestDeadLeaderDoesNotHoldItsVT(t *testing.T) {
+	m := userMgrWorld(t, -1)
+	compatRoot0 := compatRoot
+	compatRoot = t.TempDir()
+	t.Cleanup(func() { compatRoot = compatRoot0 })
+
+	dead := exec.Command("sleep", "60")
+	if err := dead.Start(); err != nil {
+		t.Skipf("cannot spawn helper: %v", err)
+	}
+	_ = dead.Process.Kill()
+	_ = dead.Wait()
+	zombie := exec.Command("true")
+	if err := zombie.Start(); err != nil {
+		t.Skipf("cannot spawn helper: %v", err)
+	}
+	t.Cleanup(func() { _ = zombie.Wait() })
+	live := liveLeader(t)
+	if !settle(func() bool { return leaderExited(SessionRecord{LeaderPID: uint32(zombie.Process.Pid)}) }) {
+		t.Error("a leader that exited and was not reaped counts as running")
+	}
+	for _, tc := range []struct {
+		name  string
+		rec   SessionRecord
+		class string
+		want  string
+	}{
+		{"reaped", SessionRecord{LeaderPID: uint32(dead.Process.Pid), VTNr: 1}, "user", ""},
+		{"zombie", SessionRecord{LeaderPID: uint32(zombie.Process.Pid), VTNr: 1}, "user", ""},
+		{"running", SessionRecord{LeaderPID: live, LeaderPIDFDID: pidfdID(live), VTNr: 1}, "user", busyVT},
+		{"no leader on record", SessionRecord{VTNr: 1}, "user", busyVT},
+	} {
+		tc.rec.ID, tc.rec.UserID, tc.rec.SeatID, tc.rec.Class = "c1", 1000, "seat0", "user"
+		putSession(t, tc.rec)
+		m.releaseEndedOnVT("seat0", 1, tc.class)
+		if got := busyReason(0, "seat0", 1, tc.class, loadSessionRecords()); got != tc.want {
+			t.Errorf("%s: busyReason = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+	if id := pidfdID(live); id != 0 && !leaderExited(SessionRecord{LeaderPID: live, LeaderPIDFDID: id + 1}) {
+		t.Error("another process with the leader's pid counts as the leader")
+	}
+	// Another VT's session is left to its own watch.
+	putSession(t, SessionRecord{ID: "c2", UserID: 1000, SeatID: "seat0", VTNr: 2, LeaderPID: uint32(dead.Process.Pid)})
+	m.releaseEndedOnVT("seat0", 1, "user")
+	if !fileExists(sessionFile("c2")) {
+		t.Error("the session on another VT was released")
+	}
+}
+
+// The same through CreateSession itself, in a user namespace.
+func TestCreateSessionOnTheVTOfADeadLeader(t *testing.T) {
+	if !inMountNS(t) {
+		return
+	}
+	m := nsLogind(t)
+	onSeat0(t)
+	dead := exec.Command("sleep", "60")
+	if err := dead.Start(); err != nil {
+		t.Fatal(err)
+	}
+	_ = dead.Process.Kill()
+	_ = dead.Wait()
+	putSession(t, SessionRecord{ID: "c7", UserID: 0, SeatID: "seat0", VTNr: 1, TTY: "tty1", Class: "user",
+		LeaderPID: uint32(dead.Process.Pid)})
+	id, _, _, _, _, _, _, _, derr := m.CreateSession(root, 0, nsLeader(t),
+		"login", "tty", "user", "", "seat0", 1, "tty1", "", false, "", "", nil)
+	if derr != nil {
+		t.Fatalf("CreateSession: %v", derr)
+	}
+	if fileExists(sessionFile("c7")) {
+		t.Error("the dead session is still there")
+	}
+	// Ended here, not by its leader's death in the cleanups.
+	if derr := m.releaseSession(id); derr != nil {
+		t.Fatal(derr)
+	}
+}

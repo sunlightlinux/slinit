@@ -202,6 +202,44 @@ func busyReason(pid uint32, seat string, vtnr uint32, class string, sessions []S
 	return ""
 }
 
+// releaseEndedOnVT releases the sessions that would keep a new one off its
+// VT (busyReason) and whose leader has exited already. Their leader watch
+// is about to, but a getty that logs a user in by itself asks for the next
+// session within milliseconds of the last one's end, and could be first.
+// Called without sessionMu.
+func (m *manager) releaseEndedOnVT(seat string, vtnr uint32, class string) {
+	if class == "greeter" || seat != "seat0" || vtnr == 0 {
+		return
+	}
+	for _, rec := range loadSessionRecords() {
+		if rec.SeatID == "seat0" && rec.VTNr == vtnr && rec.Class != "greeter" && leaderExited(rec) {
+			m.dbgf("session %s: leader %d exited, releasing VT %d for a new session", rec.ID, rec.LeaderPID, vtnr)
+			_ = m.releaseSession(rec.ID)
+		}
+	}
+}
+
+// leaderExited reports whether the session's leader is known to have
+// exited: the process the record names, not just its number, as
+// armLeaderWatch judges it.
+func leaderExited(rec SessionRecord) bool {
+	if rec.LeaderPID == 0 {
+		return false
+	}
+	fd, err := unix.PidfdOpen(int(rec.LeaderPID), 0)
+	if err != nil {
+		return err == unix.ESRCH
+	}
+	defer unix.Close(fd)
+	if ino := pidfdInode(fd); rec.LeaderPIDFDID != 0 && ino != 0 && ino != rec.LeaderPIDFDID {
+		return true
+	}
+	// Readable once the process has exited, reaped or not.
+	fds := []unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}}
+	n, err := unix.Poll(fds, 0)
+	return err == nil && n > 0 && fds[0].Revents&unix.POLLIN != 0
+}
+
 // seatFromTTY places a session on seat0 when its tty is a virtual console
 // or the console, and reads the VT number from a "ttyN", as systemd-logind
 // does on CreateSession. PAM modules pass the tty and leave seat and VT
@@ -400,6 +438,7 @@ func (m *manager) createSession(req sessionRequest) (SessionRecord, *dbus.Error)
 		}
 		pid = callerPID
 	}
+	m.releaseEndedOnVT(seatID, vtnr, sessionClass)
 	sessionMu.Lock()
 	defer sessionMu.Unlock()
 

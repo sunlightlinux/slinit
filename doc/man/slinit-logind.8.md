@@ -440,7 +440,8 @@ only the records were dropped and the processes kept running, untracked.
 systemd-logind does, when the leader already leads or runs inside a
 session (**su**(1) or **sudo**(8) from a session; **pam_slinit**(8) takes
 that as nothing to open), and when a session other than a greeter
-already holds the requested VT on *seat0*. Being active follows the
+already holds the requested VT on *seat0*; one whose leader has exited does
+not hold it and is ended first (since 4.23.0). Being active follows the
 foreground VT, so either would let a second session count as active and
 local on somebody else's console. A greeter may share a VT either way
 round, which is how a display manager hands its VT to the user session.

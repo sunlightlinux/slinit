@@ -46,6 +46,13 @@ Three fixes that are in 4.22.0 and were left out of its notes:
   sets it under, so a stop at that moment could take a wrong one. It is
   read before the command runs. (In 4.22.0.)
 
+- slinit-logind: a login on a terminal within milliseconds of the last
+  session's end there, as a getty that logs a user in by itself makes one,
+  could be refused *SessionBusy*, since the old session was still listed
+  although its leader had exited. **pam_slinit** takes that answer as
+  nothing to open, so the new login ran without a session. A session whose
+  leader is gone no longer holds its VT.
+
 ## [4.22.0] — 2026-12-19
 
 **A restart that brings the dependents back, systemd template instances,
