@@ -841,6 +841,15 @@ verified with `git tag -v`.
   serial line). slinit was held in the middle of writing them, so the
   automatic reboot after 60 seconds never came.
 
+- `slinit-openrc-convert` reads a script's `VAR=value` lines as the shell
+  does. A trailing `# comment` and a second assignment on the line became
+  arguments of the daemon, a `;` stayed in the value, and `\"` inside
+  `command_args="…"` reached the daemon as a quote character instead of
+  grouping a word, which OpenRC's own `eval` does. The arguments are
+  written back word by word; a script whose `command_args` holds shell
+  syntax the `eval` acts on (`>`, `|`, `;`, a glob) is now wrapped through
+  `openrc-run` with a warning, as one that needs `$VAR` already was.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of
