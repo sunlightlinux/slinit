@@ -1,0 +1,129 @@
+package config
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/sunlightlinux/slinit/pkg/service"
+)
+
+func link(t *testing.T, to, path string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(to, path); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Every symlink to a unit in the unit directories is another name of it;
+// one that a file or a mask of a higher directory hides, or that leads out
+// of them, is not.
+func TestSystemdUnitNames(t *testing.T) {
+	root := t.TempDir()
+	etc, lib := filepath.Join(root, "etc"), filepath.Join(root, "lib")
+	unit := "[Service]\nExecStart=/bin/true\n"
+	for _, n := range []string{"broker.service", "getty@.service", "other.service", "broker.socket"} {
+		writeTree(t, filepath.Join(lib, n), unit)
+	}
+	writeTree(t, filepath.Join(root, "opt", "outside.service"), unit)
+	link(t, filepath.Join(lib, "broker.service"), filepath.Join(etc, "bus.service"))
+	link(t, "broker.service", filepath.Join(lib, "bus-old.service"))
+	link(t, "bus-old.service", filepath.Join(lib, "bus-older.service"))
+	link(t, "broker.service", filepath.Join(lib, "hidden.service"))
+	writeTree(t, filepath.Join(etc, "hidden.service"), unit)
+	link(t, "broker.service", filepath.Join(lib, "masked.service"))
+	link(t, "/dev/null", filepath.Join(etc, "masked.service"))
+	link(t, "broker.service", filepath.Join(lib, "wrong.socket"))
+	link(t, "broker.service", filepath.Join(lib, "wrong@x.service"))
+	link(t, filepath.Join(root, "opt", "outside.service"), filepath.Join(etc, "linked.service"))
+	link(t, "getty@.service", filepath.Join(lib, "autovt@.service"))
+	link(t, filepath.Join(lib, "getty@.service"), filepath.Join(etc, "console@tty1.service"))
+	link(t, "loop-b.service", filepath.Join(lib, "loop-a.service"))
+	link(t, "loop-a.service", filepath.Join(lib, "loop-b.service"))
+	bus := []string{"bus-old.service", "bus-older.service", "bus.service"}
+	for _, tc := range []struct {
+		unit, id string
+		aliases  []string
+	}{
+		{"broker.service", "broker.service", bus},
+		{"bus-older.service", "broker.service", bus},
+		{"other.service", "other.service", nil},
+		{"hidden.service", "hidden.service", nil},
+		{"linked.service", "linked.service", nil},
+		{"outside.service", "outside.service", nil},
+		{"getty@tty1.service", "getty@tty1.service", []string{"autovt@tty1.service", "console@tty1.service"}},
+		{"getty@tty2.service", "getty@tty2.service", []string{"autovt@tty2.service"}},
+		{"autovt@tty2.service", "getty@tty2.service", []string{"autovt@tty2.service"}},
+		{"broker.socket", "broker.socket", nil},
+		{"loop-a.service", "loop-a.service", nil},
+		{"none.service", "none.service", nil},
+	} {
+		id, aliases, err := systemdUnitNames([]string{etc, lib, etc}, tc.unit)
+		if err != nil || id != tc.id || !slices.Equal(aliases, tc.aliases) {
+			t.Errorf("%s: %s, other names %q, %v; want %s, %q", tc.unit, id, aliases, err, tc.id, tc.aliases)
+		}
+	}
+}
+
+// A drop-in written for another name of the unit, where `systemctl edit`
+// of that name puts it, is applied under whichever name the service is
+// loaded; one of the unit's own name wins over it.
+func TestSystemdDropinsOfAliases(t *testing.T) {
+	root := t.TempDir()
+	etc, lib := filepath.Join(root, "etc"), filepath.Join(root, "lib")
+	writeTree(t, filepath.Join(lib, "broker.service"), "[Service]\nExecStart=/bin/true\n")
+	link(t, filepath.Join(lib, "broker.service"), filepath.Join(etc, "bus.service"))
+	writeTree(t, filepath.Join(etc, "bus.service.d", "override.conf"), "[Service]\nNoNewPrivileges=yes\n")
+	writeTree(t, filepath.Join(etc, "bus.service.d", "10-x.conf"), "[Unit]\nDescription=of the alias\n")
+	writeTree(t, filepath.Join(lib, "broker.service.d", "10-x.conf"), "[Unit]\nDescription=own\n")
+	// The least specific, wherever it is.
+	writeTree(t, filepath.Join(etc, "service.d", "10-x.conf"), "[Unit]\nDescription=of every service\n")
+	writeTree(t, filepath.Join(etc, "service.d", "override.conf"), "[Unit]\nDescription=of every service\n")
+
+	for _, name := range []string{"broker", "bus"} {
+		ss := service.NewServiceSet(&testConsumerLogger{})
+		dl := NewDirLoader(ss, []string{filepath.Join(root, "slinit.d")})
+		dl.SetSystemdDirs([]string{etc, lib})
+		ss.SetLoader(dl)
+		svc, err := dl.LoadService(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		show := service.RenderShow(svc)
+		if !strings.Contains(show, "NoNewPrivileges=yes\n") || !strings.Contains(show, "Description=own\n") {
+			t.Errorf("loaded as %s:\n%s", name, show)
+		}
+	}
+}
+
+// A new link, and one taken away, is seen at the next read.
+func TestSystemdUnitNamesFollowTheDirectory(t *testing.T) {
+	dir := t.TempDir()
+	writeTree(t, filepath.Join(dir, "a.service"), "[Service]\nExecStart=/bin/true\n")
+	names := func() []string {
+		t.Helper()
+		_, aliases, err := systemdUnitNames([]string{dir}, "a.service")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return aliases
+	}
+	if got := names(); len(got) != 0 {
+		t.Errorf("no link yet: %q", got)
+	}
+	link(t, "a.service", filepath.Join(dir, "b.service"))
+	if got := names(); !slices.Equal(got, []string{"b.service"}) {
+		t.Errorf("after the link: %q", got)
+	}
+	if err := os.Remove(filepath.Join(dir, "b.service")); err != nil {
+		t.Fatal(err)
+	}
+	if got := names(); len(got) != 0 {
+		t.Errorf("after its removal: %q", got)
+	}
+}
