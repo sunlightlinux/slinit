@@ -46,6 +46,56 @@ func sdSocketUnits(cfg *SystemdConfig) (names []string, explicit bool) {
 	return []string{cfg.svcName + ".socket"}, false
 }
 
+// sdSocketPullKeys are the [Unit] settings through which a service names
+// a socket unit it needs started: systemd pulls the socket in with it,
+// whatever its name.
+var sdSocketPullKeys = map[string]bool{
+	"Requires": true, "RequiresOverridable": true, "BindsTo": true, "BindTo": true, "Wants": true,
+}
+
+// noteSocketPulls records the socket units of a Requires=, BindsTo= or
+// Wants= line, which applySystemdSockets reads when they say they are
+// for this service (mariadb-extra.socket). After=, Before= and an
+// [Install] Also= name a socket without starting it, and are not here.
+func noteSocketPulls(cfg *SystemdConfig, key, val string) {
+	if !sdSocketPullKeys[key] {
+		return
+	}
+	if strings.TrimSpace(val) == "" {
+		cfg.socketPulls = nil // an empty assignment resets the list
+		return
+	}
+	for _, n := range strings.Fields(val) {
+		if strings.HasSuffix(n, ".socket") && !strings.Contains(n, "@") && !slices.Contains(cfg.socketPulls, n) {
+			cfg.socketPulls = append(cfg.socketPulls, n)
+		}
+	}
+}
+
+// sdSocketIsFor reports whether the socket unit at path names this
+// service in its Service=, drop-ins included: a socket of another name
+// that does not say so belongs to its namesake.
+func sdSocketIsFor(cfg *SystemdConfig, path, name string, unitDirs []string) bool {
+	texts, _, _, err := readUnitAndDropins(cfg.scope, path, unitDirs, name)
+	if err != nil {
+		return false
+	}
+	val := ""
+	for _, t := range texts {
+		for _, v := range unitValues(t, "Socket", "Service") {
+			val = v // the last one counts; an empty one resets
+		}
+	}
+	if val == "" {
+		return false
+	}
+	prev := cfg.specUnit
+	cfg.specUnit = name
+	unit, _ := expandSpecifiers(cfg, "Service", val)
+	cfg.specUnit = prev
+	return unit == cfg.svcName+".service"
+}
+
 // findUnitFile returns the first file named name in dirs (in priority
 // order), or "".
 func findUnitFile(name string, dirs []string) string {
@@ -64,6 +114,19 @@ func applySystemdSockets(cfg *SystemdConfig, unitDirs []string) []SystemdWarning
 	dirs := append(append([]string(nil), unitDirs...), filepath.Dir(cfg.unitPath))
 	names, explicit := sdSocketUnits(cfg)
 	var warns []SystemdWarning
+	// The sockets a Requires=, BindsTo= or Wants= line names that are
+	// for this service, when the service has no Sockets= of its own that
+	// settles it: only an existing unit that says Service= here counts.
+	pulled := map[string]bool{}
+	for _, n := range cfg.socketPulls {
+		if slices.Contains(names, n) || n == cfg.svcName+".socket" {
+			continue
+		}
+		if p := findUnitFile(n, dirs); p != "" && sdSocketIsFor(cfg, p, n, unitDirs) {
+			names = append(slices.Clone(names), n)
+			pulled[n] = true
+		}
+	}
 	var listens, fdnames, acceptNames []string
 	named := false // a socket unit sets FileDescriptorName=
 	var opts sdSocketOpts
@@ -80,6 +143,10 @@ func applySystemdSockets(cfg *SystemdConfig, unitDirs []string) []SystemdWarning
 		warns = append(warns, w...)
 		if s == nil {
 			continue
+		}
+		cfg.socketsRead = append(cfg.socketsRead, name)
+		if pulled[name] {
+			warns = append(warns, cfg.dropSocketRef(name, dirs)...)
 		}
 		listens = append(listens, s.listens...)
 		// systemd names every fd of a socket unit after the unit
@@ -189,6 +256,26 @@ func applySystemdSockets(cfg *SystemdConfig, unitDirs []string) []SystemdWarning
 		mapFDNames(cfg, fdnames)
 	}
 	return warns
+}
+
+// dropSocketRef leaves out the dependency that Requires=name.socket made
+// on a service of that name: the socket is read as this service's own,
+// so there is no such service to depend on.
+func (cfg *SystemdConfig) dropSocketRef(name string, dirs []string) []SystemdWarning {
+	base := strings.TrimSuffix(name, ".socket")
+	if findUnitFile(base+".service", dirs) != "" {
+		return nil
+	}
+	n := 0
+	for _, l := range []*[]string{&cfg.depends, &cfg.waitsFor, &cfg.after, &cfg.before} {
+		before := len(*l)
+		*l = slices.DeleteFunc(*l, func(d string) bool { return d == base })
+		n += before - len(*l)
+	}
+	if n == 0 {
+		return nil
+	}
+	return []SystemdWarning{{"NOTE", fmt.Sprintf("%s is read as a socket of this service (its Service=), so the reference to it is no dependency on a service %s", name, base)}}
 }
 
 // sdReadSocket is a socket unit read for the service and its settings.

@@ -695,6 +695,14 @@ verified with `git tag -v`.
 - `slinitctl set-property` names the controller the service's cgroup was not
   given, and what enables it. It said only "permission denied", to root too.
 
+- systemd units: a socket unit of another name (`mariadb-extra.socket`)
+  that the service names in `Requires=`, `BindsTo=` or `Wants=` and that
+  says `Service=` for it is now read with the service, as `Sockets=` is,
+  and the reference is no longer a dependency on a service of the
+  socket's name. A socket that only exists, is only enabled, or is named
+  by `After=` or `Also=` stays unopened, and the warning says opening it
+  is the owner's decision.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

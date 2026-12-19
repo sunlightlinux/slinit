@@ -180,6 +180,8 @@ type SystemdConfig struct {
 	stopTo      []string // propagates-stop-to: X
 	stopFrom    []string // stop-propagated-from: X
 	socketUnits []string // Sockets=: the socket units to read (systemd_socket.go)
+	socketPulls []string // .socket units Requires=, BindsTo= or Wants= name: read when they are for this service
+	socketsRead []string // the socket units applySystemdSockets read
 	before      []string // before: X (ordering only)
 	aliases     []string // [Install] Alias= .service names, bare
 	installed   bool     // [Install] WantedBy=/RequiredBy=: started at boot in systemd
@@ -797,6 +799,7 @@ func parseSystemdFile(cfg *SystemdConfig, content string, preStartCount, postSta
 
 		switch section {
 		case "Unit":
+			noteSocketPulls(cfg, key, val)
 			warns = append(warns, applyUnitKey(cfg, key, val)...)
 		case "Service":
 			w := applyServiceKey(cfg, key, val, preStartCount, postStartCount)

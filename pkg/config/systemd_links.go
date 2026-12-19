@@ -150,7 +150,7 @@ func warnForeignTriggers(cfg *SystemdConfig, unitDirs []string) []SystemdWarning
 			seen[l.name] = true
 			ext := filepath.Ext(l.name)
 			base := strings.TrimSuffix(l.name, ext)
-			if base == cfg.svcName || slices.Contains(cfg.socketUnits, l.name) {
+			if base == cfg.svcName || slices.Contains(cfg.socketUnits, l.name) || slices.Contains(cfg.socketsRead, l.name) {
 				continue
 			}
 			key := "Unit"
@@ -182,7 +182,8 @@ func warnForeignTriggers(cfg *SystemdConfig, unitDirs []string) []SystemdWarning
 			switch {
 			case key == "Service":
 				msg = fmt.Sprintf("%s is for this service (Service=%s), but slinit opens only %s and the sockets Sockets= names: "+
-					"the service is started WITHOUT it; if it should have it, name it in a Sockets= line of the service", l.name, target, ownName)
+					"the service is started WITHOUT it (a socket enabled with systemctl enable is a choice slinit does not see: opening it is the owner's decision); "+
+					"if it should have it, name it in a Sockets= line of the service", l.name, target, ownName)
 				if own != "" {
 					msg += ", with " + ownName
 				}

@@ -145,7 +145,9 @@ Only `.service` loads; targets are not units slinit pretends to
 understand. A service's timer unit (`fstrim.timer`) is read with it and
 becomes its `start-on-calendar`; its path unit (`cups.path`) becomes its
 `start-on-path-*`. A service's socket unit (`nginx.socket`, or what its
-`Sockets=` names) is read with it: its listeners become `socket-listen`,
+`Sockets=` names, or a socket of another name that its `Requires=`,
+`BindsTo=` or `Wants=` names and whose `Service=` is this service) is read
+with it: its listeners become `socket-listen`,
 so a daemon expecting to be handed its sockets gets them. Drop-ins
 (`nginx.service.d/*.conf`) apply as in systemd. A daemon using
 `Type=notify` gets `$NOTIFY_SOCKET`, and a shell script under it can

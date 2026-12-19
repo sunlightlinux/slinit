@@ -316,7 +316,9 @@ through 4.0 **After** became **waits-for** and so also started the
 other service, and **Before** was dropped; a loop they close is broken
 when the units are loaded, see **slinit**(8)); **Requisite** becomes
 **assert-service-started**. The service's own socket unit
-(*foo.socket*, or those **Sockets=** names) is read beside it and
+(*foo.socket*, or those **Sockets=** names, or a socket unit of another
+name that its **Requires=**, **BindsTo=** or **Wants=** names and whose
+**Service=** is this service) is read beside it and
 becomes **socket-listen** and the other **socket-** settings, as when
 **slinit**(8) loads the unit; the conversion notes say which listeners
 and settings it left out, and a **SocketUser=**/**SocketGroup=** name
