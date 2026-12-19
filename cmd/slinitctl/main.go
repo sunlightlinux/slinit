@@ -2176,20 +2176,18 @@ var isEnabledUnitDirs func() []string
 // the name decides, and a mask there (a link to /dev/null, or an empty
 // file, systemctl mask's two forms) is masked, not a unit further down.
 func findSystemdUnit(name string, dirs []string) (found, masked bool) {
-	unit := name
-	if !strings.HasSuffix(unit, ".service") {
-		unit += ".service"
-	}
-	for _, d := range dirs {
-		p := filepath.Join(d, unit)
-		if _, err := os.Lstat(p); err != nil {
-			continue
+	for _, unit := range config.SystemdUnitFileNames(name) {
+		for _, d := range dirs {
+			p := filepath.Join(d, unit)
+			if _, err := os.Lstat(p); err != nil {
+				continue
+			}
+			if config.SystemdUnitMasked(p) {
+				return false, true
+			}
+			fi, err := os.Stat(p)
+			return err == nil && fi.Mode().IsRegular(), false
 		}
-		if config.SystemdUnitMasked(p) {
-			return false, true
-		}
-		fi, err := os.Stat(p)
-		return err == nil && fi.Mode().IsRegular(), false
 	}
 	return false, false
 }
@@ -5341,7 +5339,7 @@ func editDescriptionPath(conn net.Conn, name string) (string, error) {
 		cands = append(cands, name[:i])
 	}
 	if !strings.HasSuffix(name, ".service") {
-		cands = append(cands, name+".service")
+		cands = append(cands, config.SystemdUnitFileNames(name)...)
 	}
 	for _, c := range cands {
 		p := filepath.Join(dir, c)
@@ -5415,7 +5413,13 @@ func cmdCat(conn net.Conn, args []string, w io.Writer) error {
 	if own := filepath.Dir(path); !slices.Contains(dirs, own) {
 		dirs = append([]string{own}, dirs...)
 	}
-	dropins, _, err := config.SystemdDropins(scope, dirs, filepath.Base(path))
+	unit := filepath.Base(path)
+	if prefix, ok := strings.CutSuffix(unit, "@.service"); ok {
+		// An instance, which has drop-ins and specifiers of its own.
+		_, instance, _ := strings.Cut(strings.TrimSuffix(name, ".service"), "@")
+		unit = prefix + "@" + instance + ".service"
+	}
+	dropins, _, err := config.SystemdDropins(scope, dirs, unit)
 	if err != nil {
 		return err
 	}
@@ -5425,7 +5429,7 @@ func cmdCat(conn net.Conn, args []string, w io.Writer) error {
 			return err
 		}
 	}
-	cfg, warns, err := config.ConvertSystemdUnitFor(scope, path, dirs)
+	cfg, warns, err := config.ConvertSystemdInstanceFor(scope, path, unit, dirs)
 	fmt.Fprintln(w)
 	if err != nil {
 		fmt.Fprintf(w, "# slinit cannot load this unit: %v\n", err)

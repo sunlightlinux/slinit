@@ -50,7 +50,9 @@ loads units, and keeps its warning that the socket is not read for it;
 the socket and the template are then refused as they were before
 4.15.0, with a note naming *foo.service*, and nothing is written over
 *foo*. A template with no **Accept=yes** socket
-is still refused (instantiate it first).
+is still refused (instantiate it first: copy or link it as
+*foo@bar.service*, which is converted as the instance *bar* since 4.22.0;
+the loader needs no conversion to start *foo@bar*, see **slinit**(8)).
 
 The unit is read as systemd reads it: a line ending in an unescaped
 backslash continues on the next, and a comment line (first non-blank
@@ -525,8 +527,8 @@ suffix stripped.
     *$XDG_DATA_HOME*; **User=** and **Group=** naming the caller are
     left out and another user refuses the unit, as does
     **DynamicUser=yes**; a unit without **WorkingDirectory=** runs
-    in the home directory; and the **BusName=** of a **Type=dbus** unit
-    is waited for on the session bus (**bus-name-scope** = *session*;
+    in the home directory; and the **BusName=** of a **Type=dbus** unit,
+    or of one without **Type=** (since 4.22.0), is waited for on the session bus (**bus-name-scope** = *session*;
     before, on the system bus). The values are written into the output, so
     it is for the caller's own *~/.config/slinit.d*. Without **-user**,
     a unit from a *systemd/user* directory is converted for the system

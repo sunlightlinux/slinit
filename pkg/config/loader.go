@@ -440,6 +440,9 @@ func systemdAliasTarget(path, name string, dirs []string) string {
 	if err != nil || fi.Mode()&os.ModeSymlink == 0 {
 		return ""
 	}
+	if systemdTemplate(name) != "" {
+		return systemdInstanceAlias(path, name, dirs)
+	}
 	real, err := filepath.EvalSymlinks(path)
 	if err != nil {
 		return ""
@@ -2256,13 +2259,15 @@ func (dl *DirLoader) findAndParse(name string) (*ServiceDescription, string, err
 	if len(dl.systemdDirs) > 0 {
 		// A slinit service name carries no extension, so "foo" looks for
 		// foo.service; "foo.service" is accepted too, since that is what
-		// an operator migrating from systemctl will type.
-		unitName := name
-		if !strings.HasSuffix(unitName, ".service") {
-			unitName += ".service"
+		// an operator migrating from systemctl will type. An instance
+		// with no unit of its own is read from its template.
+		var paths []string
+		for _, unitName := range SystemdUnitFileNames(name) {
+			for _, dir := range dl.systemdDirs {
+				paths = append(paths, filepath.Join(dir, unitName))
+			}
 		}
-		for _, dir := range dl.systemdDirs {
-			path := filepath.Join(dir, unitName)
+		for _, path := range paths {
 			if systemdUnitMasked(path) {
 				return nil, "", &ServiceLoadError{
 					ServiceName: name,
@@ -4109,18 +4114,6 @@ func (dl *DirLoader) maskedOnDisk(name string) bool {
 			return false
 		}
 	}
-	unit := name
-	if !strings.HasSuffix(unit, ".service") {
-		unit += ".service"
-	}
-	for _, dir := range dl.systemdDirs {
-		p := filepath.Join(dir, unit)
-		if systemdUnitMasked(p) {
-			return true
-		}
-		if _, err := os.Lstat(p); err == nil {
-			return false
-		}
-	}
-	return false
+	_, masked := systemdUnitState(name, dl.systemdDirs)
+	return masked
 }

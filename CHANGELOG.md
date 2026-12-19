@@ -149,6 +149,21 @@ verified with `git tag -v`.
   `user-status -n` ends with, as `loginctl -o` does (`json`, `cat`,
   `short-iso`, ...; `-o help` lists them). It was refused. Since 4.22.0.
 
+- systemd units: instances of a template. `foo@bar` with no `foo@bar.service`
+  is `foo@.service` read with `bar` as its instance, as in systemd:
+  `slinitctl start getty@tty2`, and `Wants=modprobe@loop.service` of a unit.
+  The service was not found before, and such a `Wants=` was skipped. `%i`,
+  `%I`, `%p`, `%j`, `%f` and `%n` are the instance's, in the unit names of
+  `After=`, `BindsTo=` and the like as well; its drop-ins are the instance's
+  and the template's; a `foo@.socket`, `foo@.timer` or `foo@.path` is read
+  with it; `autovt@.service`, a link to `getty@.service`, makes `autovt@tty2`
+  another name of `getty@tty2`. slinit's own description or template of the
+  name still comes first. `slinitctl cat`, `edit` and `is-enabled` know the
+  template. Compat: a unit that wants an instance now starts it
+  (`modprobe@`, `sshd-keygen@`); mask the instance or the template to keep it
+  out. `slinit-systemd-convert` converts a file named `foo@bar.service`, and
+  still refuses the bare template.
+
 ### Fixed
 
 - A service suspended with `slinitctl pause` is no longer ended by its

@@ -69,7 +69,7 @@ func applySystemdSockets(cfg *SystemdConfig, unitDirs []string) []SystemdWarning
 	var opts sdSocketOpts
 	var read []sdReadSocket // the units with listeners, for sdNoteSharedOpts
 	for _, name := range names {
-		path := findUnitFile(name, dirs)
+		path := findOwnUnit(name, func(n string) string { return findUnitFile(n, dirs) })
 		if path == "" {
 			if explicit {
 				warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("Sockets=%s: no such socket unit — the service is started without it", name)})

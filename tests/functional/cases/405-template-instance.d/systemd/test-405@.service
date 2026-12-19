@@ -1,0 +1,9 @@
+[Unit]
+Description=instance %i
+Wants=test-405dep@%i.service
+After=test-405dep@%i.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c 'echo "$1 $2 $3" > /run/test-405.$4' sh %i %I %p %i

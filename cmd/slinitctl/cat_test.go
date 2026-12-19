@@ -103,3 +103,39 @@ func TestCatUserScope(t *testing.T) {
 	}
 	catUserScope = false
 }
+
+// An instance read from its template: cat shows the template, the
+// instance's drop-in and the translation for the instance, and
+// is-enabled finds it; a mask of the template masks it.
+func TestCatAndFindTemplateInstance(t *testing.T) {
+	set, conn := editTestDaemon(t)
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "get@.service"), []byte("[Service]\nExecStart=/bin/get %i\n"), 0o644)
+	os.MkdirAll(filepath.Join(dir, "get@tty1.service.d"), 0o755)
+	os.WriteFile(filepath.Join(dir, "get@tty1.service.d", "o.conf"), []byte("[Service]\nMemoryMax=1G\n"), 0o644)
+	addEditTestService(set, "get@tty1", dir)
+
+	var out bytes.Buffer
+	if err := cmdCat(conn, []string{"get@tty1"}, &out); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"get@.service\n", "get@tty1.service.d/o.conf\n", "command = /bin/get tty1\n", "cgroup-memory-max = 1073741824\n"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("no %q in:\n%s", want, out.String())
+		}
+	}
+
+	if f, m := findSystemdUnit("get@tty1", []string{dir}); !f || m {
+		t.Errorf("get@tty1: found %v masked %v, want found", f, m)
+	}
+	if f, _ := findSystemdUnit("other@tty1", []string{dir}); f {
+		t.Error("other@tty1 found, with no template")
+	}
+	over := t.TempDir()
+	if err := os.Symlink("/dev/null", filepath.Join(over, "get@.service")); err != nil {
+		t.Fatal(err)
+	}
+	if f, m := findSystemdUnit("get@tty1", []string{over, dir}); f || !m {
+		t.Errorf("template masked: found %v masked %v, want masked", f, m)
+	}
+}

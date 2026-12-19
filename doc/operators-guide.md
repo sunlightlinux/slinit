@@ -223,6 +223,7 @@ How the relations between units carry over:
 | `OnFailure=` | `on-failure:` | started when this one ends failed, no restart to come |
 | `Upholds=` | `upholds:` | the other is kept started while this one is up |
 | `foo.socket` | `socket-listen` | read with `foo.service`; stream, datagram, sequenced-packet, abstract and netlink sockets, FIFOs and special files; `Accept=yes` with `foo@.service` is `socket-accept` |
+| `foo@.service` | service `foo@bar` | an instance is read from the template, with `%i` as `bar` (since 4.22.0) |
 | `foo.timer` | `start-on-calendar` | read with `foo.service`; every `OnCalendar=` line, `OnActiveSec=` (`start-on-active-sec`), `OnUnitInactiveSec=` (`start-on-unit-inactive-sec`), `Persistent=`; `manual = yes` unless `[Install]` wants it at boot |
 | `foo.path` | `start-on-path-*` | read with `foo.service`; every path, any one starts it; a missing path is waited for, or made with `MakeDirectory=`; `manual = yes` as for a timer |
 

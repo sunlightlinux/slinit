@@ -29,7 +29,7 @@ type triggerUnit struct {
 func readTriggerUnit(cfg *SystemdConfig, unitDirs []string, suffix, section string) (tu triggerUnit, ok bool, warns []SystemdWarning) {
 	dirs := append(append([]string(nil), unitDirs...), filepath.Dir(cfg.unitPath))
 	tu.name = cfg.svcName + suffix
-	path := firstUnitEntry(tu.name, dirs)
+	path := findOwnUnit(tu.name, func(n string) string { return firstUnitEntry(n, dirs) })
 	if path == "" || systemdUnitMasked(path) {
 		return tu, false, nil
 	}

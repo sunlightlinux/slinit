@@ -42,8 +42,7 @@ func unitCorpusRoots() []string {
 // SystemCallFilter= groups and two x86_64 syscalls slinit did not know,
 // an empty Delegate= refused, and UMask=7777 refused.
 //
-// Template units (foo@.service) are not supported by the direct loader
-// yet, and are skipped.
+// A template (foo@.service) is read as its instance foo@tty1.
 func TestSystemdShippedUnitsLoad(t *testing.T) {
 	tmp := t.TempDir()
 	loaded := 0
@@ -58,7 +57,7 @@ func TestSystemdShippedUnitsLoad(t *testing.T) {
 			}
 			base := d.Name()
 			in := strings.HasSuffix(base, ".service.in")
-			if (!strings.HasSuffix(base, ".service") && !in) || strings.Contains(base, "@") {
+			if (!strings.HasSuffix(base, ".service") && !in) || strings.HasPrefix(base, "@") {
 				return nil
 			}
 			src := p
@@ -81,7 +80,11 @@ func TestSystemdShippedUnitsLoad(t *testing.T) {
 				return nil
 			}
 			loaded++
-			_, loadErr := SystemdUnitToServiceDescription(src, strings.TrimSuffix(base, ".service"))
+			name := strings.TrimSuffix(base, ".service")
+			if strings.HasSuffix(name, "@") {
+				name += "tty1"
+			}
+			_, loadErr := SystemdUnitToServiceDescription(src, name)
 			why, known := knownRefusedUnits[base]
 			switch {
 			case known && loadErr == nil:

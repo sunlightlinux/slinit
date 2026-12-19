@@ -193,6 +193,10 @@ type SystemdConfig struct {
 	// with socket-accept once the socket unit is read.
 	acceptFDs string
 
+	// instanceOf is the service name a template is read for, foo@bar of
+	// foo@.service; "" for a unit read under its own name.
+	instanceOf string
+
 	// res holds the systemd state of the resource-control directives that
 	// share slinit settings (systemd_map_resources.go).
 	res *sdResState
@@ -255,7 +259,7 @@ var specifierKeys = map[string]bool{
 	"RuntimeDirectory": true, "StateDirectory": true, "CacheDirectory": true,
 	"LogsDirectory": true, "ConfigurationDirectory": true,
 	"Description": true, "SupplementaryGroups": true,
-	"RequiresMountsFor": true, "WantsMountsFor": true,
+	"RequiresMountsFor": true, "WantsMountsFor": true, "Slice": true,
 }
 
 // expandSpecifiers expands the systemd specifiers in val that have one
@@ -353,10 +357,15 @@ func expandSpecifierText(cfg *SystemdConfig, key, val string) (_ string, _ []Sys
 			} else {
 				write(c, cfg.svcName+".service")
 			}
-		case 'N', 'p':
+		case 'N':
 			write(c, cfg.svcName)
+		case 'p':
+			prefix, _, _ := cutInstance(cfg.svcName)
+			write(c, prefix)
 		case 'i':
-			// The instance, empty outside a template.
+			// Empty outside an instance of a template.
+			_, instance, _ := cutInstance(cfg.svcName)
+			write(c, instance)
 		case 't':
 			b.WriteString("/run")
 		case 'S':
@@ -476,6 +485,13 @@ func ConvertSystemdUnitFor(scope *ManagerScope, path string, unitDirs []string) 
 	return convertServiceUnit(&SystemdConfig{scope: scope}, path, unitDirs)
 }
 
+// ConvertSystemdInstanceFor is ConvertSystemdUnitFor for the service name,
+// which a template at path, foo@.service, is an instance of when name is
+// foo@bar.
+func ConvertSystemdInstanceFor(scope *ManagerScope, path, name string, unitDirs []string) (*SystemdConfig, []SystemdWarning, error) {
+	return convertServiceUnit(&SystemdConfig{scope: scope, instanceOf: strings.TrimSuffix(name, ".service")}, path, unitDirs)
+}
+
 func convertServiceUnit(cfg *SystemdConfig, path string, unitDirs []string) (*SystemdConfig, []SystemdWarning, error) {
 	abs, err := filepath.Abs(path)
 	if err != nil {
@@ -490,12 +506,17 @@ func convertServiceUnit(cfg *SystemdConfig, path string, unitDirs []string) (*Sy
 		suffix := filepath.Ext(base)
 		return nil, nil, fmt.Errorf("unsupported unit type %q — only .service is handled", suffix)
 	}
-	if strings.Contains(base, "@") {
-		return nil, nil, fmt.Errorf("template unit (contains '@') — instantiate first, then convert")
-	}
 	// Strip .service or .service.in — leave a bare svc name for slinit.
 	name := strings.TrimSuffix(base, ".in")
 	name = strings.TrimSuffix(name, ".service")
+	if strings.Contains(base, "@") {
+		if cfg.instanceOf != "" && systemdTemplate(cfg.instanceOf) == base {
+			name = cfg.instanceOf
+		}
+		if systemdTemplate(name) == "" {
+			return nil, nil, fmt.Errorf("template unit (contains '@') — instantiate first, then convert")
+		}
+	}
 	return convertSystemdUnit(cfg, abs, name, unitDirs)
 }
 
@@ -526,8 +547,11 @@ func convertAcceptUnit(cfg *SystemdConfig, path, name string, unitDirs []string)
 // convertSystemdUnit converts the unit at abs into cfg, which has the
 // scope, acceptTmpl and live set.
 func convertSystemdUnit(cfg *SystemdConfig, abs, name string, unitDirs []string) (*SystemdConfig, []SystemdWarning, error) {
-	base := filepath.Base(abs)
-	texts, read, readWarns, err := readUnitAndDropins(cfg.scope, abs, unitDirs, strings.TrimSuffix(base, ".in"))
+	unit := strings.TrimSuffix(filepath.Base(abs), ".in")
+	if !cfg.acceptTmpl && systemdTemplate(name) != "" {
+		unit = name + ".service" // whose drop-ins are the template's too
+	}
+	texts, read, readWarns, err := readUnitAndDropins(cfg.scope, abs, unitDirs, unit)
 	if err != nil {
 		return nil, nil, fmt.Errorf("read: %w", err)
 	}
@@ -764,6 +788,10 @@ func parseSystemdFile(cfg *SystemdConfig, content string, preStartCount, postSta
 		if section != "Install" && specifierKeys[key] {
 			var w []SystemdWarning
 			val, w = expandSpecifiers(cfg, key, val)
+			warns = append(warns, w...)
+		} else if section != "Install" && systemdUnitRefs[key] {
+			var w []SystemdWarning
+			val, w = expandUnitRefs(cfg, key, val)
 			warns = append(warns, w...)
 		}
 
@@ -1182,9 +1210,15 @@ func applyServiceKey(cfg *SystemdConfig, key, val string, preN, postN *int) []Sy
 		// systemd expands their specifiers (unit_full_printf); a user
 		// instance's are expanded where userRunAs checks the names.
 		if !cfg.scope.IsUser() {
+			raw := val
 			var w []SystemdWarning
 			val, w = expandSpecifiers(cfg, key, val)
 			warns = append(warns, w...)
+			if strings.Contains(val, ":") {
+				// In run-as it would choose the group.
+				secRefuse(cfg, key, raw, fmt.Errorf("%q is no name of a user or group", val))
+				break
+			}
 		}
 		// run-as is user[:group]; either key may come first.
 		if _, group, ok := strings.Cut(cfg.runAs, ":"); ok {
@@ -1194,9 +1228,15 @@ func applyServiceKey(cfg *SystemdConfig, key, val string, preN, postN *int) []Sy
 		}
 	case "Group":
 		if !cfg.scope.IsUser() {
+			raw := val
 			var w []SystemdWarning
 			val, w = expandSpecifiers(cfg, key, val)
 			warns = append(warns, w...)
+			if strings.Contains(val, ":") {
+				// In run-as it would choose the group.
+				secRefuse(cfg, key, raw, fmt.Errorf("%q is no name of a user or group", val))
+				break
+			}
 		}
 		user, _, _ := strings.Cut(cfg.runAs, ":")
 		cfg.runAs = user + ":" + val
@@ -3593,7 +3633,7 @@ func SystemdUnitToServiceDescriptionFor(scope *ManagerScope, unitPath, name stri
 // systemdUnitDescription is SystemdUnitToServiceDescription for the
 // loader's scope.
 func systemdUnitDescription(scope *ManagerScope, unitPath, name string, unitDirs []string) (*ServiceDescription, error) {
-	cfg, warns, err := convertServiceUnit(&SystemdConfig{scope: scope, live: true}, unitPath, unitDirs)
+	cfg, warns, err := convertServiceUnit(&SystemdConfig{scope: scope, live: true, instanceOf: name}, unitPath, unitDirs)
 	return systemdToDescription(cfg, warns, err, unitPath, name)
 }
 
@@ -3711,18 +3751,8 @@ func (dl *DirLoader) descriptionExists(name string) bool {
 			return true
 		}
 	}
-	unitName := name
-	if !strings.HasSuffix(unitName, ".service") {
-		unitName += ".service"
-	}
-	for _, dir := range dl.systemdDirs {
-		p := filepath.Join(dir, unitName)
-		if systemdUnitMasked(p) {
-			return false
-		}
-		if IsSystemdUnit(p) {
-			return true
-		}
+	if found, masked := systemdUnitState(name, dl.systemdDirs); found {
+		return !masked
 	}
 	if base := strings.TrimSuffix(name, ".service"); !strings.Contains(base, "@") {
 		// One that could not be read is there.

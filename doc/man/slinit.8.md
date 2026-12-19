@@ -645,6 +645,22 @@ alias (dbus-daemon's *dbus.service* and dbus-broker's), the one the link
 names is the one loaded. Two links naming each other are refused as a
 loop.
 
+An instance of a template unit, *foo@bar*, is *foo@bar.service* when a
+directory has that file, and else *foo@.service* read with *bar* as its
+instance (since 4.22.0): *getty@tty2*, *modprobe@loop*. **%i** is the
+instance, **%I** the instance unescaped (*\\x20*, and */* for *-*),
+**%f** the path it stands for, **%p** the part before the *@*, and
+**%n** and **%N** the whole name; they are expanded in the unit names of
+**After=**, **Wants=** and the like too. The drop-ins are the instance's
+and the template's, and *foo@bar.socket*, *.timer* and *.path*, or the
+template's *foo@.socket* and so on, are read with it. A link from one
+template to another makes the instances aliases (*autovt@tty2* is
+*getty@tty2*). A mask of either file masks the instance. The name may
+hold only what a unit name may: letters, digits and *:-_.\\@*. A slinit
+description of the name, or a slinit template *foo*, comes first, as for
+any unit. Before, only a file of the instance's own name was looked for,
+and the service was not found.
+
 Both fallbacks resolve a name that something already asked for. A
 directory is never enumerated, so installing a package that ships
 units does not add anything to the boot graph — the unit runs only

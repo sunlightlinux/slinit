@@ -7,10 +7,13 @@ import (
 
 	"github.com/sunlightlinux/slinit/pkg/hostname"
 	"github.com/sunlightlinux/slinit/pkg/process"
+	"github.com/sunlightlinux/slinit/pkg/unitname"
 )
 
-// nameSpecifier is the value of %P, %I, %j, %J and %f for a unit that is
-// no template: from its name, or from the instance, which it has none of.
+// nameSpecifier is the value of %P, %I, %j, %J and %f, from the unit's name
+// and, for an instance of a template, the instance: %I is the instance
+// unescaped and %f the path it is the escaped form of (specifier_filename),
+// which an instance that escapes no path has none of.
 func nameSpecifier(name string, c byte) (string, bool) {
 	unescape := func(s string) string {
 		var b strings.Builder
@@ -27,10 +30,12 @@ func nameSpecifier(name string, c byte) (string, bool) {
 		}
 		return b.String()
 	}
+	name, instance, isInstance := cutInstance(name)
 	last := name[strings.LastIndexByte(name, '-')+1:]
 	switch c {
 	case 'I':
-		return "", true
+		v, err := unitname.Unescape(instance)
+		return v, err == nil
 	case 'P':
 		return unescape(name), true
 	case 'j':
@@ -38,6 +43,10 @@ func nameSpecifier(name string, c byte) (string, bool) {
 	case 'J':
 		return unescape(last), true
 	case 'f':
+		if isInstance {
+			p, err := unitname.PathUnescape(instance)
+			return p, err == nil
+		}
 		return "/" + strings.TrimPrefix(unescape(name), "/"), true
 	}
 	return "", false
