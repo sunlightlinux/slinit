@@ -155,6 +155,11 @@ Since 4.22.0:
   argument false, as systemd's do. `busctl call ... SetTimezone sb
   Europe/Paris false` failed with *InteractiveAuthorizationRequired*.
 
+- slinit-hostnamed and slinit-localed announce a property that has changed
+  also when the rest of the call fails: the static hostname when the kernel
+  refuses the name, as in a container, and the X11 layout when
+  `00-keyboard.conf` cannot be written after `vconsole.conf` was.
+
 ## [4.22.0] — 2026-12-19
 
 **A restart that brings the dependents back, systemd template instances,

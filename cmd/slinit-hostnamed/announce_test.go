@@ -1,12 +1,14 @@
 package main
 
 import (
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/godbus/dbus/v5"
 
 	"github.com/sunlightlinux/slinit/internal/dbustest"
+	"github.com/sunlightlinux/slinit/pkg/hostname"
 )
 
 // Every change is answered when there is a bus to announce it on.
@@ -40,5 +42,34 @@ func TestChangesAreAnnouncedAndAnswered(t *testing.T) {
 		case <-time.After(20 * time.Second):
 			t.Fatalf("%s does not return", c.name)
 		}
+	}
+}
+
+// The file is written and the kernel refuses the name, as in a container:
+// the call fails, and whoever shows StaticHostname is told all the same.
+func TestStaticHostnameIsAnnouncedWhenTheKernelRefuses(t *testing.T) {
+	w := newWorld(t)
+	conn, client := dbustest.Pair(t)
+	w.s.svc.Conn = conn
+	sigs := make(chan *dbus.Signal, 4)
+	client.Signal(sigs)
+	hostname.SetKernelHostname = func(string) (bool, error) { return false, syscall.EPERM }
+	if got := errName(w.s.SetStaticHostname(":1.9", dbus.Message{}, "desk", false)); got != "org.freedesktop.DBus.Error.Failed" {
+		t.Errorf("error %q, want Failed", got)
+	}
+	if got := hostname.ReadStatic(); got != "desk" {
+		t.Fatalf("/etc/hostname has %q", got)
+	}
+	// A second change that is announced, so that there is an end to wait for.
+	if err := w.s.SetLocation(":1.9", dbus.Message{}, "Attic", false); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case s := <-sigs:
+		if ch := s.Body[1].(map[string]dbus.Variant); ch["StaticHostname"].Value() != "desk" {
+			t.Errorf("announced %v, want StaticHostname", ch)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("nothing announced")
 	}
 }

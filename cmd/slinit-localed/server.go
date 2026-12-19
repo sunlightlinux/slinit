@@ -199,17 +199,20 @@ func (s *server) SetX11Keyboard(sender dbus.Sender, msg dbus.Message, layout, mo
 	if p.Note != "" {
 		s.svc.Logf("%s", p.Note)
 	}
-	if err := p.Apply(s.svc.Logf); err != nil {
-		return dbusservice.Failed("%v", err)
-	}
-	if p.VCChange {
+	// vconsole.conf may have been written when this fails: the properties,
+	// which are read from the files, are announced in any case.
+	applyErr := p.Apply(s.svc.Logf)
+	if p.VCChange && applyErr == nil {
 		s.loadKeymap(p.VC)
 	}
-	s.svc.Logf("Changed X11 keyboard layout to '%s' model '%s' variant '%s' options '%s'", layout, model, variant, options)
 	names := append([]string{}, x11Props...)
 	if p.VCChange {
 		names = append(names, "VConsoleKeymap", "VConsoleKeymapToggle")
 	}
 	s.svc.Emit(names...)
+	if applyErr != nil {
+		return dbusservice.Failed("%v", applyErr)
+	}
+	s.svc.Logf("Changed X11 keyboard layout to '%s' model '%s' variant '%s' options '%s'", layout, model, variant, options)
 	return nil
 }

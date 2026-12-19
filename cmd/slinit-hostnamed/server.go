@@ -314,10 +314,11 @@ func (s *server) SetStaticHostname(sender dbus.Sender, msg dbus.Message, name st
 	if err := hostname.WriteStatic(name); err != nil {
 		return fileError(hostname.HostnamePath, err)
 	}
+	s.svc.Logf("Changed static hostname to '%s'", name)
 	if _, err := s.updateKernel(""); err != nil {
+		s.svc.Emit("StaticHostname") // it has changed even so
 		return dbusservice.Failed("Failed to set hostname: %v", err)
 	}
-	s.svc.Logf("Changed static hostname to '%s'", name)
 	s.svc.Emit("StaticHostname", "Hostname", "HostnameSource")
 	return nil
 }
