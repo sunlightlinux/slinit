@@ -54,3 +54,12 @@ func (sr *ServiceRecord) CarryState(from *ServiceRecord) {
 // IsRestartPending reports a service STOPPED only until its restart-delay
 // is over. Caller holds queueMu (ServiceSet.RestartPending takes it).
 func (sr *ServiceRecord) IsRestartPending() bool { return sr.restartPending }
+
+// Hold adds a hold to a service without starting it; Unhold lets it go,
+// which stops the service if it was the last. A reload keeps the target of
+// an edge it takes away up with it until it is sure of the change. Caller
+// holds queueMu.
+func (sr *ServiceRecord) Hold() { sr.requiredBy++ }
+
+// Unhold undoes Hold.
+func (sr *ServiceRecord) Unhold() { sr.Release(true) }

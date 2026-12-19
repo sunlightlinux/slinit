@@ -563,6 +563,15 @@ verified with `git tag -v`.
   `restart-delay` is refused, as in dinit. It was accepted, and the timer
   still running belonged to a service no longer in any list.
 
+- A reload no longer adds a dependency that is not started to a running
+  service through `depends-on.d` or `prepared-by.d`; it is refused, as the
+  manual says and as it was for `depends-on`. The service stayed up without
+  what it depends on, and was stopped when that failed to start.
+
+- A reload refused because its dependencies would nest too deep could stop
+  a service: what the new description no longer names was let go before the
+  check, and taken back too late. It is held until the change is accepted.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

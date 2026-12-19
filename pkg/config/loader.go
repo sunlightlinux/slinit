@@ -1043,6 +1043,20 @@ func (dl *DirLoader) updateDependencies(svc service.Service, desc *ServiceDescri
 		currentSet[depKeyLocal{d.to.Name(), d.depType}] = true
 	}
 
+	// validateNewRegularDeps looked at the names in the description; the
+	// ones in depends-on.d and prepared-by.d are known only now.
+	if svc.State() == service.StateStarted {
+		for _, d := range wanted {
+			if (d.depType == service.DepRegular || d.depType == service.DepPreparedBy) &&
+				!currentSet[depKeyLocal{d.to.Name(), d.depType}] && d.to.State() != service.StateStarted {
+				return &ServiceLoadError{
+					ServiceName: svc.Name(),
+					Message:     fmt.Sprintf("cannot add non-started dependency '%s' to running service", d.to.Name()),
+				}
+			}
+		}
+	}
+
 	// Add first. AddDep is not idempotent, so only genuinely new edges.
 	var added []resolvedDep
 	for _, d := range wanted {
@@ -1058,12 +1072,27 @@ func (dl *DirLoader) updateDependencies(svc service.Service, desc *ServiceDescri
 	// Then remove what the description no longer names: the edges it
 	// owns (ownedDeps), which are not the BEFORE edges this record holds
 	// — those another service's before: put here.
+	//
+	// Each target is held until the new graph is accepted: one let go and
+	// taken back by the rollback had already been told to stop.
 	var removed []resolvedDep
+	var held []service.Service
+	defer func() {
+		for _, to := range held {
+			to.Record().Unhold()
+		}
+	}()
 	owned := ownedDeps(svc)
 	for i := len(owned) - 1; i >= 0; i-- {
 		d := owned[i]
 		if wantedSet[depKeyLocal{d.to.Name(), d.depType}] {
 			continue
+		}
+		if slices.ContainsFunc(rec.Dependencies(), func(e *service.ServiceDep) bool {
+			return e.To == d.to && e.DepType == d.depType && e.HoldingAcq
+		}) {
+			d.to.Record().Hold()
+			held = append(held, d.to)
 		}
 		rmResolvedDep(svc, d)
 		removed = append(removed, d)
