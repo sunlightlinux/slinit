@@ -6996,6 +6996,9 @@ func cmdGetAllEnv(conn net.Conn, svcName string) error {
 	if err != nil {
 		return err
 	}
+	if rply == control.RplyNAK && len(payload) > 0 {
+		return fmt.Errorf("getallenv: %s", payload)
+	}
 	if rply != control.RplyEnvList {
 		return fmt.Errorf("getallenv failed: reply %d", rply)
 	}
@@ -7077,6 +7080,9 @@ func cmdGetAllEnvGlobal(conn net.Conn) error {
 	rply, payload, err := readReply(conn)
 	if err != nil {
 		return err
+	}
+	if rply == control.RplyNAK && len(payload) > 0 {
+		return fmt.Errorf("getallenv-global: %s", payload)
 	}
 	if rply != control.RplyEnvList {
 		return fmt.Errorf("getallenv-global failed: reply %d", rply)

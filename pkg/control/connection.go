@@ -155,6 +155,12 @@ func (c *Connection) writePacket(pktType uint8, payload []byte) error {
 	if err := c.drainEventsLocked(); err != nil {
 		return err
 	}
+	if len(payload) > MaxPayloadSize {
+		// Refused before a byte is out: the stream is whole, and the
+		// client gets the reason, not a closed connection.
+		payload = fmt.Appendf(nil, "the reply, %d bytes, is larger than one may be (%d)", len(payload), MaxPayloadSize)
+		pktType = RplyNAK
+	}
 	c.armWriteDeadline()
 	err := WritePacket(c.conn, pktType, payload)
 	if err != nil {
@@ -2653,8 +2659,13 @@ func (c *Connection) handleActivateProfile(payload []byte) error {
 	if aerr != nil {
 		return c.writePacket(RplyNAK, []byte(aerr.Error()))
 	}
-	return c.writePacket(RplyActivateResult,
-		EncodeActivateResult(res.Active, res.Stopped, res.Started, res.Kept))
+	reply := EncodeActivateResult(res.Active, res.Stopped, res.Started, res.Kept)
+	if len(reply) > MaxPayloadSize {
+		return c.writePacket(RplyNAK, fmt.Appendf(nil,
+			"the profile was activated, but the list of its services is too large for a reply (%d stopped, %d started, %d kept)",
+			len(res.Stopped), len(res.Started), len(res.Kept)))
+	}
+	return c.writePacket(RplyActivateResult, reply)
 }
 
 // handleQueryProfile reports which profile is currently active.
