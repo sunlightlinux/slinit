@@ -972,8 +972,8 @@ func (m *manager) Inhibit(sender dbus.Sender, msg dbus.Message, what, who, why, 
 			[]interface{}{err.Error()})
 	}
 	if err != nil {
-		return 0, dbus.NewError("org.freedesktop.DBus.Error.InvalidArgs",
-			[]interface{}{err.Error()})
+		// The arguments were good: what failed is making the lock.
+		return -1, errnoError(err, "Inhibit")
 	}
 	// Our end goes now; the reply's copy, after the reply is out. Should
 	// the copy fail, no write end is left and the lock releases at once.

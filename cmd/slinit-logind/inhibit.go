@@ -190,6 +190,9 @@ type inhibitRegistry struct {
 	// told they reached inhibitStoreBudgetPerUID (inhibitstore.go).
 	stored     map[uint32]int
 	overBudget map[uint32]bool
+	// storeFailing says that the last lock to be saved could not be, and
+	// that the log has it.
+	storeFailing bool
 	// onChange, when set, hears of each lock taken or let go, with its
 	// mode (watchInhibitors).
 	onChange func(mode string)
@@ -297,7 +300,13 @@ func (r *inhibitRegistry) addChecked(what, who, why, mode string, uid, pid uint3
 	var err error
 	if persist {
 		in.ourEnd, clientEnd, err = r.openFIFOLocked(in.ID)
-	} else {
+		if err != nil {
+			// A full /run: the lock matters more than its outliving us.
+			r.storeFailedLocked(in.ID, err)
+			persist = false
+		}
+	}
+	if !persist {
 		in.ourEnd, clientEnd, err = os.Pipe()
 	}
 	if err != nil {
@@ -307,8 +316,9 @@ func (r *inhibitRegistry) addChecked(what, who, why, mode string, uid, pid uint3
 		// As systemd's inhibitor_save: a lock whose state could not be
 		// written still holds, it just will not survive a restart.
 		if err := r.saveLocked(in, data); err != nil {
-			fmt.Fprintf(os.Stderr, "slinit-logind: inhibitor %d will not survive a restart: %v\n", in.ID, err)
+			r.storeFailedLocked(in.ID, err)
 		} else {
+			r.storeFailing = false
 			r.chargeLocked(in, len(data))
 		}
 	}

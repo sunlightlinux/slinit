@@ -183,6 +183,16 @@ func (r *inhibitRegistry) fitsBudgetLocked(uid uint32, size int) bool {
 	return false
 }
 
+// storeFailedLocked logs that lock id could not be saved, once for as long
+// as none can be: anyone may take and release a lock in a loop.
+func (r *inhibitRegistry) storeFailedLocked(id uint32, err error) {
+	if r.storeFailing {
+		return
+	}
+	r.storeFailing = true
+	fmt.Fprintf(os.Stderr, "slinit-logind: inhibitor %d will not survive a restart, nor will others until one can be saved: %v\n", id, err)
+}
+
 // chargeLocked counts a saved state file against its uid.
 func (r *inhibitRegistry) chargeLocked(in *inhibitor, size int) {
 	if r.stored == nil {

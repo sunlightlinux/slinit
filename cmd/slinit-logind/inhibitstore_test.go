@@ -337,3 +337,64 @@ func TestInhibitorLoadHonoursLimit(t *testing.T) {
 		t.Errorf("%d files left for 2 locks, want 4: %v", n, dirNames(t, dir))
 	}
 }
+
+// A lock the store has no room for is still given, held in memory, as one
+// past its user's budget is: refusing it left a screen locker without its
+// delay lock, and the machine slept before the screen was locked.
+func TestInhibitorHeldWhenTheStoreFails(t *testing.T) {
+	dir := storeDir(t)
+	r := openedStore(t, dir)
+	// No file can be made in a directory that has been removed, for root
+	// either.
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	client, in, err := r.add("sleep", "locker", "lock the screen first", "delay", 1000, uint32(os.Getpid()))
+	if err != nil {
+		t.Fatalf("no lock when its FIFO cannot be made: %v", err)
+	}
+	if n := r.delayCount("sleep"); n != 1 {
+		t.Errorf("%d delay lock(s) on sleep, want 1", n)
+	}
+	// And it ends when the client lets go of it, as any other.
+	_ = client.Close()
+	if !settle(func() bool { return r.delayCount("sleep") == 0 }) {
+		t.Errorf("lock %d outlives its holder's descriptor", in.ID)
+	}
+}
+
+// The log says once that locks cannot be saved, not for every lock: a
+// program that takes and releases one in a loop would fill it. Once one has
+// been saved, the next failure is said again.
+func TestStoreFailureLoggedOnce(t *testing.T) {
+	dir := storeDir(t)
+	r := openedStore(t, dir)
+	take := func() {
+		client, _, err := r.add("sleep", "locker", "y", "delay", 1000, uint32(os.Getpid()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = client.Close()
+	}
+	gone := func() {
+		if err := os.RemoveAll(dir); err != nil {
+			t.Fatal(err)
+		}
+		for i := 0; i < 5; i++ {
+			take()
+		}
+	}
+	const said = "will not survive a restart"
+	if out := stderrOf(t, gone); strings.Count(out, said) != 1 {
+		t.Errorf("5 locks that could not be saved, logged:\n%s", out)
+	}
+	if err := r.openStore(dir); err != nil {
+		t.Fatal(err)
+	}
+	if out := stderrOf(t, take); out != "" {
+		t.Errorf("a lock that was saved, logged:\n%s", out)
+	}
+	if out := stderrOf(t, gone); strings.Count(out, said) != 1 {
+		t.Errorf("failing again, logged:\n%s", out)
+	}
+}

@@ -476,6 +476,12 @@ Since 4.22.0:
   *SessionNotOnSeat*, systemd's, in place of *InvalidArgs*, and a seat that
   does not exist is *NoSuchSeat*.
 
+- slinit-logind: an inhibitor lock is given when its files cannot be made in
+  `/run/slinit-logind`, on a full `/run` for one; it holds in memory, and
+  does not survive a restart of the daemon. It was refused, with
+  *InvalidArgs*, so a screen locker had no delay lock and the machine slept
+  before the screen was locked.
+
 ## [4.22.0] — 2026-12-19
 
 **A restart that brings the dependents back, systemd template instances,
