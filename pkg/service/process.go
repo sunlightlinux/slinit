@@ -281,7 +281,8 @@ type ProcessService struct {
 	// Socket activation
 	socketFD       *os.File   // primary listening socket (fd 3, nil if no socket-listen)
 	socketFDs      []*os.File // additional sockets (fd 4, 5, ... for multiple socket-listen)
-	socketOpened   []string   // the socket-listen each was opened for, in order
+	socketOpened   []string   // the socket-listen each was opened for, in order, names looked up
+	socketGroup    string     // the address of the multicast group they were joined to
 	socketOnDemand bool       // launch the process on the first client (socket-activation = on-demand)
 	demandStart    bool       // socketOnDemand as this start found it; a reload does not change it
 	demandWake     *os.File   // write end of the watcher's wake pipe; closing it disarms
@@ -289,7 +290,7 @@ type ProcessService struct {
 
 	// The socket-symlinks linkSocket made, which unlinkSocket removes.
 	socketLinks []socketLink
-	// The Unix socket files openSocket bound, which closeSocket removes.
+	// The Unix socket files openSocketsAt bound, which closeSocket removes.
 	socketFiles []socketFile
 
 	// Recent on-demand launches, for the trigger limit (ondemand.go),
@@ -1859,14 +1860,13 @@ func (s *ProcessService) WatchdogTimeout() time.Duration {
 	return s.watchdogTimeout
 }
 
-// openSocket creates and binds listening sockets for socket activation.
+// openSocketsAt creates and binds listening sockets for socket activation.
 // Supports Unix sockets (path), TCP (tcp:host:port), and UDP (udp:host:port).
 // Multiple socket-listen directives result in multiple fds (LISTEN_FDS=N).
-func (s *ProcessService) openSocket() error {
-	paths := s.socketPaths
-	if len(paths) == 0 && s.socketPath != "" {
-		paths = []string{s.socketPath}
-	}
+//
+// paths are the service's listenPaths and group its multicast group, both
+// with addresses for the names in them (resolveSockets).
+func (s *ProcessService) openSocketsAt(paths []string, group string) error {
 	if s.socketFD != nil {
 		return s.reopenDeadSockets()
 	}
@@ -1874,7 +1874,7 @@ func (s *ProcessService) openSocket() error {
 		return nil
 	}
 
-	s.socketOpened = slices.Clone(paths)
+	s.socketOpened, s.socketGroup = slices.Clone(paths), group
 	for i, path := range paths {
 		fd, err := s.openListener(path)
 		if err != nil {
@@ -2045,7 +2045,7 @@ func (s *ProcessService) openOneSocket(path string) (*os.File, error) {
 		// socket: joining on either applies to the membership the child
 		// inherits. Joining after bind is also the only valid order —
 		// IP_ADD_MEMBERSHIP on an unbound socket has no port to deliver to.
-		if grp := s.SocketMulticastGroup(); grp != "" {
+		if grp := s.socketGroup; grp != "" {
 			if err := joinMulticastGroup(int(fd.Fd()), network, grp); err != nil {
 				fd.Close()
 				return nil, err
@@ -2448,9 +2448,21 @@ func (s *ProcessService) bringUpCheckedLocked() bool {
 		return false
 	}
 
+	paths, group := s.listenPaths(), s.SocketMulticastGroup()
+	if s.socketFD == nil && socketsHaveNames(paths, group) {
+		s.resolveSocketsLocked(paths, group)
+		return true
+	}
+	return s.bringUpSocketsLocked(paths, group)
+}
+
+// bringUpSocketsLocked is the rest of it once the names in socket-listen,
+// paths, and socket-multicast-group, group, have been looked up. False means
+// the start failed. Caller holds queueMu.
+func (s *ProcessService) bringUpSocketsLocked(paths []string, group string) bool {
 	// Open activation socket before starting the process
 	wasOpen := s.socketFD != nil
-	if err := s.openSocket(); err != nil {
+	if err := s.openSocketsAt(paths, group); err != nil {
 		s.services.logger.Error("Service '%s': %v", s.serviceName, err)
 		return false
 	}
@@ -4902,7 +4914,7 @@ func (s *ProcessService) smoothRelaunchLocked() {
 // queueMu.
 func (s *ProcessService) smoothRelaunchNowLocked() {
 	// The sockets stay open over a recovery, as over a restart: a dead one
-	// is opened again first, as openSocket does then.
+	// is opened again first, as openSocketsAt does then.
 	err := s.reopenDeadSockets()
 	if err == nil {
 		err = s.startProcess()

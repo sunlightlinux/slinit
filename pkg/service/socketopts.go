@@ -360,7 +360,7 @@ func SymlinkTarget(listen string) string {
 // directory it was made in (device and inode), so that the symlink
 // removed at close is the one made at open whatever the configuration
 // says by then. A reload may change socket-symlinks or socket-listen
-// while the socket is open; openSocket does not run again for it, and
+// while the socket is open; openSocketsAt does not run again for it, and
 // working from the new configuration at close left every old link
 // behind.
 type socketLink struct {

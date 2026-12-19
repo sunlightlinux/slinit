@@ -12,11 +12,11 @@ import (
 // socketFile is a Unix socket file slinit bound for socket-listen: its
 // path, and the device and inode of the file and of the directory it
 // was bound in. closeSocket removes exactly these, so what it unlinks
-// is what openSocket made, whatever the configuration says by then.
+// is what openSocketsAt made, whatever the configuration says by then.
 //
 // It used to remove every path the current socket-listen named. A
 // reload updates the record in place while the socket stays open (and
-// openSocket does not run again for an open socket), so a socket-listen
+// openSocketsAt does not run again for an open socket), so a socket-listen
 // changed from /run/a.sock to /run/b.sock left /run/a.sock behind and
 // removed /run/b.sock — a path slinit never bound, and possibly someone
 // else's file. The failure path had the same flaw: when a later

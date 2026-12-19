@@ -60,12 +60,13 @@ const (
 	hookFinish                            // finish-command
 	hookEnvGen                            // env-generator of a smooth recovery
 	hookExecCondition                     // the start's predicates, with an exec-condition among them
+	hookResolve                           // the look-up of the names in socket-listen (socketresolve.go)
 )
 
 // endsWithStop reports whether a stop ends the hook rather than waiting
 // for it: one that prepares a launch the stop has called off.
 func (k hookKind) endsWithStop() bool {
-	return k == hookPreStart || k == hookEnvGen || k == hookExecCondition
+	return k == hookPreStart || k == hookEnvGen || k == hookExecCondition || k == hookResolve
 }
 
 // parksExit reports whether a main-process exit during the hook waits
@@ -89,6 +90,8 @@ func (k hookKind) String() string {
 		return "env-generator"
 	case hookExecCondition:
 		return "exec-condition"
+	case hookResolve:
+		return "look-up of the socket-listen names"
 	}
 	return "hook"
 }

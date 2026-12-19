@@ -10,13 +10,13 @@ import (
 
 func TestResolveMulticastGroupAcceptsLiterals(t *testing.T) {
 	for _, g := range []string{"224.0.0.251", "239.255.42.1", "ff02::fb", "ff05::1:3"} {
-		ip, err := resolveMulticastGroup(g)
+		ip, err := resolveMulticastGroup(t.Context(), g)
 		if err != nil {
-			t.Errorf("resolveMulticastGroup(%q) = %v, want it accepted", g, err)
+			t.Errorf("resolveMulticastGroup(t.Context(), %q) = %v, want it accepted", g, err)
 			continue
 		}
 		if !ip.IsMulticast() {
-			t.Errorf("resolveMulticastGroup(%q) returned non-multicast %v", g, ip)
+			t.Errorf("resolveMulticastGroup(t.Context(), %q) returned non-multicast %v", g, ip)
 		}
 	}
 }
@@ -25,10 +25,10 @@ func TestResolveMulticastGroupRejectsUnicast(t *testing.T) {
 	// A unicast address is the mistake worth catching by name: both
 	// kernels reject the join with a bare EINVAL that says nothing.
 	for _, g := range []string{"192.168.1.1", "10.0.0.1", "::1", "2001:db8::1"} {
-		if _, err := resolveMulticastGroup(g); err == nil {
-			t.Errorf("resolveMulticastGroup(%q) succeeded, want rejection", g)
+		if _, err := resolveMulticastGroup(t.Context(), g); err == nil {
+			t.Errorf("resolveMulticastGroup(t.Context(), %q) succeeded, want rejection", g)
 		} else if !strings.Contains(err.Error(), "not a multicast address") {
-			t.Errorf("resolveMulticastGroup(%q) error = %v, want it to name the reason", g, err)
+			t.Errorf("resolveMulticastGroup(t.Context(), %q) error = %v, want it to name the reason", g, err)
 		}
 	}
 }

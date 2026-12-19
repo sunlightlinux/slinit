@@ -4094,7 +4094,14 @@ mlockall       = current+future
     a host and port — e.g. *tcp:0.0.0.0:8080*, *udp6:[::1]:9000*.
     *tcp:* and *udp:* with a wildcard address, *0.0.0.0* or *[::]*, take
     IPv4 and IPv6 connections alike; *tcp4:* / *udp4:* take only IPv4,
-    *tcp6:* / *udp6:* only IPv6, and the two together can share a port. The
+    *tcp6:* / *udp6:* only IPv6, and the two together can share a port.
+    *host* may be a name and *port* a service name (*tcp:localhost:http*;
+    systemd's **ListenStream=** takes addresses only). They are looked up at
+    each start that opens the socket, for at most 30 seconds, the service
+    **STARTING** meanwhile and other services unaffected (since 4.23.0;
+    before, all of slinit waited for the answer), and the first address is
+    used, an IPv4 one if there is any. A name that needs DNS fails the start
+    while the network is down: use an address for a service of the boot. The
     listening fd is passed to the service via the **LISTEN_FDS** /
     **LISTEN_PID** convention, and on a kernel with pidfs
     **LISTEN_PIDFDID** too (since 4.6.0, as systemd 258 sets it: the

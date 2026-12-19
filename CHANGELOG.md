@@ -415,6 +415,13 @@ Since 4.22.0:
   minute the log says so once and leaves the rest of that minute out, the
   failures of those runs included.
 
+- A host name in `socket-listen` (`tcp:name:port`) or
+  `socket-multicast-group` is looked up without holding up the rest of
+  slinit. With a DNS server that did not answer, no service started or
+  stopped and no `slinitctl` command was answered until the resolver gave up.
+  The look-up is given up after 30 seconds, and a stop ends it. A listener
+  opened again after a `shutdown`(2) keeps the address it had.
+
 ## [4.22.0] — 2026-12-19
 
 **A restart that brings the dependents back, systemd template instances,

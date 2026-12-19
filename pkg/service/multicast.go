@@ -1,14 +1,15 @@
 package service
 
 import (
+	"context"
 	"fmt"
 	"net"
 
 	"golang.org/x/sys/unix"
 )
 
-// joinMulticastGroup adds fd to the multicast group named by grp, which is
-// either a literal address or a hostname. This is launchd's MulticastGroup
+// joinMulticastGroup adds fd to the multicast group grp, an address
+// (resolveMulticastGroup looks a hostname up). This is launchd's MulticastGroup
 // key for a datagram socket.
 //
 // launchd documents that with a literal address the socket family must also
@@ -21,9 +22,9 @@ import (
 // from the routing table. Pinning it would need a second directive and a
 // reason to want one.
 func joinMulticastGroup(fd int, network, grp string) error {
-	ip, err := resolveMulticastGroup(grp)
-	if err != nil {
-		return err
+	ip := net.ParseIP(grp)
+	if ip == nil || !ip.IsMulticast() {
+		return fmt.Errorf("socket-multicast-group: %s is not a multicast address", grp)
 	}
 
 	v4 := ip.To4() != nil
@@ -59,7 +60,7 @@ func joinMulticastGroup(fd int, network, grp string) error {
 // launchd's getaddrinfo does, and rejects anything that is not a multicast
 // address. A unicast address here would be accepted by neither kernel, but
 // the error it returns (EINVAL) does not say why, so name it ourselves.
-func resolveMulticastGroup(grp string) (net.IP, error) {
+func resolveMulticastGroup(ctx context.Context, grp string) (net.IP, error) {
 	if ip := net.ParseIP(grp); ip != nil {
 		if !ip.IsMulticast() {
 			return nil, fmt.Errorf("socket-multicast-group: %s is not a multicast address", grp)
@@ -67,7 +68,7 @@ func resolveMulticastGroup(grp string) (net.IP, error) {
 		return ip, nil
 	}
 
-	addrs, err := net.LookupIP(grp)
+	addrs, err := net.DefaultResolver.LookupIP(ctx, "ip", grp)
 	if err != nil {
 		return nil, fmt.Errorf("socket-multicast-group: resolving %s: %w", grp, err)
 	}
