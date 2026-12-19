@@ -20,10 +20,12 @@ wait_for_service forks STOPPED 15
 assert_service_state forks STOPPED "it ends with the daemon"
 
 assert_exit_code "timeout 20 slinitctl --system start leaves" 0 "the ExitType=cgroup unit starts"
-n=0 # until the job is alone in the cgroup
-while [ "$(wc -l < $cg/leaves/cgroup.procs 2>/dev/null)" != 1 ] && [ "$n" -lt 100 ]; do sleep 0.1; n=$((n + 1)); done
-w=$(cat $cg/leaves/cgroup.procs 2>/dev/null)
-assert_contains "$(tr '\0' ' ' < "/proc/${w:-0}/cmdline" 2>/dev/null)" "sleep 4751" "the job outlives the shell"
+# The one process in the cgroup is the shell first, and then its child that is
+# not the job yet: wait for the job itself.
+job() { tr '\0' ' ' < "/proc/$(cat $cg/leaves/cgroup.procs 2>/dev/null)/cmdline" 2>/dev/null; }
+n=0
+while [ "$(job)" != "/bin/sleep 4751 " ] && [ "$n" -lt 100 ]; do sleep 0.1; n=$((n + 1)); done
+assert_eq "$(job)" "/bin/sleep 4751 " "the job outlives the shell"
 sleep 1
 assert_service_state leaves STARTED "the service goes on with the job"
 [ -e /run/leaves.post ] && post=yes || post=no
