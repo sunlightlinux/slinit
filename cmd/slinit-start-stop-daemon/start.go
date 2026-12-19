@@ -68,13 +68,6 @@ func cmdStart(opts Options) int {
 		return exitInsufficientPri
 	}
 
-	if opts.MakePidfile && opts.PidFile != "" {
-		if err := writePIDFile(opts.PidFile, pid); err != nil {
-			fmt.Fprintf(os.Stderr, "write pidfile %q: %v\n", opts.PidFile, err)
-			// non-fatal for compat with Debian
-		}
-	}
-
 	// --wait is a pre-sleep only when no real readiness protocol is
 	// configured; the protocol's own timeout otherwise supersedes it.
 	if opts.Notify == "" && opts.Wait > 0 {
@@ -219,6 +212,15 @@ func spawn(binary string, argv []string, opts Options) (int, *notifyState, error
 	// Release parent's copy of child-side pipe fds so EOFs are visible
 	// once the child (or its wrapper) closes its own copy.
 	state.postFork()
+
+	// Before the wait for a child in the foreground: written after it, the
+	// file named a process that was gone.
+	if opts.MakePidfile && opts.PidFile != "" {
+		if err := writePIDFile(opts.PidFile, pid); err != nil {
+			fmt.Fprintf(os.Stderr, "write pidfile %q: %v\n", opts.PidFile, err)
+			// non-fatal for compat with Debian
+		}
+	}
 
 	// Parent-applicable attrs go on after fork so the child inherits them.
 	if opts.Nice != nil {
