@@ -1760,9 +1760,9 @@ verified with `git tag -v`.
   logged. slinit still does not read the links; a warning now names each one
   and the line to add for it.
 
-- The result of a run that `oom-policy = kill` ended (`$SERVICE_RESULT`, and
-  `Result` in `slinitctl show`) is `oom-kill`, as under systemd. It was
-  `signal`, which any kill gives.
+- The result of a run that `oom-policy = kill` ended (`$SERVICE_RESULT`) is
+  `oom-kill`, as under systemd. It was `signal`, which any kill gives.
+  `Result` in `slinitctl show` still says `signal`.
 
 - A link from one instance to another that has no file of its own,
   `al@3.service -> yu@3.service` with only `yu@.service` there, was passed
