@@ -367,3 +367,45 @@ func TestStopOfADrainingServiceHasALimit(t *testing.T) {
 		t.Errorf("state = %v past the limit, want STOPPED", got)
 	}
 }
+
+// A main process that ends during the pre-stop-hook leaves the rest of the
+// service to the stop: that gets the stop signal, or nothing would end it.
+func TestPreStopHookThatEndsTheMainProcessLeavesTheDrainToTheStop(t *testing.T) {
+	for _, spared := range []bool{false, true} {
+		t.Run("spared="+strconv.FormatBool(spared), func(t *testing.T) {
+			dir := t.TempDir()
+			file := func(name string) string { return filepath.Join(dir, name) }
+			set, svc, main, done, empty := cgroupWithWorker(t, exec.Command("sleep", "60"), func(s *ProcessService) {
+				s.SetPreStopHook([]string{"/bin/sh", "-c", "cd " + dir +
+					"; kill -KILL $(cat main); while [ ! -e go ]; do sleep 0.02; done"})
+				if spared {
+					s.Record().SetKillMode(KillModeProcess)
+				}
+			})
+			if err := os.WriteFile(file("main"), []byte(strconv.Itoa(main)), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			set.StopService(svc)
+			waitUntil(t, "the exit during the hook", func() bool {
+				set.queueMu.Lock()
+				defer set.queueMu.Unlock()
+				return svc.pendingExit != nil
+			})
+			if err := os.WriteFile(file("go"), nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if !spared {
+				select {
+				case ws := <-done:
+					if ws.Signal() != syscall.SIGTERM {
+						t.Errorf("the process left in the cgroup ended with %v, want SIGTERM", ws.Signal())
+					}
+				case <-time.After(5 * time.Second):
+					t.Errorf("the stop (state %v) did not signal the process left in the cgroup", svc.State())
+				}
+				empty()
+			}
+			mustReachState(t, svc, StateStopped)
+		})
+	}
+}

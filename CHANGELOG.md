@@ -1725,7 +1725,8 @@ verified with `git tag -v`.
 - `exit-type = cgroup`: a start that is interrupted, by a stop or by its
   `start-timeout`, sends the stop signal to what the main process left in
   the cgroup, and the final kill after `stop-timeout`. Such processes got
-  no signal: the stop waited 30 s for them and left them running.
+  no signal: the stop waited 30 s for them and left them running. So does a
+  stop whose `pre-stop-hook` ends the main process.
 
 - A service stopped while it waits out its `restart-delay` gives up what it
   kept for the restart: the directory of `runtime-directory-preserve =

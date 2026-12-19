@@ -2654,6 +2654,11 @@ func (s *ProcessService) BringDown() {
 		s.startStateHookLocked(hookPreStop, s.preparePreStopHook, func(error, bool) {
 			if exit, ok := s.takePendingExit(pid); ok {
 				s.afterExitLocked(exit)
+				// What it left in the cgroup (exit-type = cgroup) has
+				// had no signal of this stop.
+				if s.drain != nil && s.state.Load() == StateStopping && !s.stopDrainLocked() {
+					s.Stopped()
+				}
 				return
 			}
 			if s.state.Load() != StateStopping || s.pid <= 0 {
