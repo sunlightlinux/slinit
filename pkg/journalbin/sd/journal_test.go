@@ -1,6 +1,7 @@
 package sd
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -273,5 +274,47 @@ func TestSeekRealtimeUsec(t *testing.T) {
 	msg, _ := j.GetData("MESSAGE")
 	if msg != "3" {
 		t.Errorf("SeekRealtimeUsec(2500) → %q, want 3", msg)
+	}
+}
+
+// One entry that cannot be read must not cost the entries after it, nor
+// the whole query: sd_journal skips a damaged entry and goes on.
+func TestOpenSkipsUnreadableEntry(t *testing.T) {
+	dir := t.TempDir()
+	path := buildFile(t, dir, "a.journal", []string{"one", "two", "three"})
+	r, err := journalbin.OpenReader(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	offs, err := r.EntryOffsets()
+	r.Close()
+	if err != nil || len(offs) != 3 {
+		t.Fatalf("offsets %v, %v", offs, err)
+	}
+	f, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The object type byte of the middle entry: no longer an ENTRY.
+	if _, err := f.WriteAt([]byte{0xEE}, int64(offs[1])); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+
+	j, err := Open(dir)
+	if err != nil {
+		t.Fatalf("Open with one damaged entry: %v", err)
+	}
+	defer j.Close()
+	var got []string
+	for j.Next() {
+		msg, err := j.GetData("MESSAGE")
+		if err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, msg)
+	}
+	if len(got) != 2 || got[0] != "one" || got[1] != "three" {
+		t.Fatalf("got %v, want [one three]", got)
 	}
 }

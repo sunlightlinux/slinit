@@ -1364,6 +1364,10 @@ verified with `git tag -v`.
   `systemd-binfmt` does, instead of failing every format with EROFS and
   exiting 1. Since 4.22.0.
 
+- The journal reader used by `journalctl` and the `sd` API leaves out one
+  entry it cannot read and goes on, instead of failing the whole query on
+  it, so the good entries around a damaged one are still shown.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of
