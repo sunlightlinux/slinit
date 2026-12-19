@@ -98,7 +98,7 @@ func oneZero(b bool) string {
 }
 
 // SetTimezone points the system at a new time zone.
-func (s *server) SetTimezone(sender dbus.Sender, zone string, interactive bool) *dbus.Error {
+func (s *server) SetTimezone(sender dbus.Sender, msg dbus.Message, zone string, interactive bool) *dbus.Error {
 	defer s.svc.Touch()()
 	if err := timedate.ValidateZone(zone); err != nil {
 		return dbusservice.InvalidArgs("Invalid or not installed time zone '%s'", zone)
@@ -106,7 +106,7 @@ func (s *server) SetTimezone(sender dbus.Sender, zone string, interactive bool) 
 	if zone == timedate.CurrentZone() {
 		return nil
 	}
-	if err := s.pk.Authorize(sender, iface+".set-timezone", map[string]string{"zone": zone}, interactive); err != nil {
+	if err := s.pk.Authorize(sender, iface+".set-timezone", map[string]string{"zone": zone}, dbusservice.MayPrompt(msg, interactive)); err != nil {
 		return err
 	}
 	s.mu.Lock()
@@ -140,12 +140,12 @@ func (s *server) SetTimezone(sender dbus.Sender, zone string, interactive bool) 
 
 // SetLocalRTC chooses whether the RTC keeps local time or UTC, and moves
 // either the system clock or the RTC to match.
-func (s *server) SetLocalRTC(sender dbus.Sender, localRTC, fixSystem, interactive bool) *dbus.Error {
+func (s *server) SetLocalRTC(sender dbus.Sender, msg dbus.Message, localRTC, fixSystem, interactive bool) *dbus.Error {
 	defer s.svc.Touch()()
 	if localRTC == timedate.RTCInLocal() && !fixSystem {
 		return nil
 	}
-	if err := s.pk.Authorize(sender, iface+".set-local-rtc", map[string]string{"local_rtc": oneZero(localRTC)}, interactive); err != nil {
+	if err := s.pk.Authorize(sender, iface+".set-local-rtc", map[string]string{"local_rtc": oneZero(localRTC)}, dbusservice.MayPrompt(msg, interactive)); err != nil {
 		return err
 	}
 	s.mu.Lock()
@@ -182,13 +182,13 @@ func (s *server) SetLocalRTC(sender dbus.Sender, localRTC, fixSystem, interactiv
 // by as long as that took. Whether NTP
 // runs is asked of slinitctl only once polkit has said yes, so a caller
 // who may not set the time cannot make the daemon run it.
-func (s *server) SetTime(sender dbus.Sender, usec int64, relative, interactive bool) *dbus.Error {
+func (s *server) SetTime(sender dbus.Sender, msg dbus.Message, usec int64, relative, interactive bool) *dbus.Error {
 	defer s.svc.Touch()()
 	asked := s.m.now()
 	if t, err := timeTarget(asked, usec, relative); err != nil || t.IsZero() {
 		return err
 	}
-	if err := s.pk.Authorize(sender, iface+".set-time", nil, interactive); err != nil {
+	if err := s.pk.Authorize(sender, iface+".set-time", nil, dbusservice.MayPrompt(msg, interactive)); err != nil {
 		return err
 	}
 	s.mu.Lock()
@@ -248,12 +248,12 @@ func timeTarget(now time.Time, usec int64, relative bool) (time.Time, *dbus.Erro
 }
 
 // SetNTP turns the time-sync service on or off.
-func (s *server) SetNTP(sender dbus.Sender, useNTP, interactive bool) *dbus.Error {
+func (s *server) SetNTP(sender dbus.Sender, msg dbus.Message, useNTP, interactive bool) *dbus.Error {
 	defer s.svc.Touch()()
 	if s.m.findNTP() == "" {
 		return dbus.NewError(iface+".NoNTPSupport", []any{"NTP not supported"})
 	}
-	if err := s.pk.Authorize(sender, iface+".set-ntp", map[string]string{"enable": oneZero(useNTP)}, interactive); err != nil {
+	if err := s.pk.Authorize(sender, iface+".set-ntp", map[string]string{"enable": oneZero(useNTP)}, dbusservice.MayPrompt(msg, interactive)); err != nil {
 		return err
 	}
 	s.mu.Lock()

@@ -20,13 +20,13 @@ func TestChangesAreAnnouncedAndAnswered(t *testing.T) {
 		name string
 		call func() *dbus.Error
 	}{
-		{"SetHostname", func() *dbus.Error { return w.s.SetHostname(who, "node1", false) }},
-		{"SetStaticHostname", func() *dbus.Error { return w.s.SetStaticHostname(who, "node2", false) }},
-		{"SetPrettyHostname", func() *dbus.Error { return w.s.SetPrettyHostname(who, "Node 2", false) }},
-		{"SetIconName", func() *dbus.Error { return w.s.SetIconName(who, "computer-x", false) }},
-		{"SetChassis", func() *dbus.Error { return w.s.SetChassis(who, "vm", false) }},
-		{"SetDeployment", func() *dbus.Error { return w.s.SetDeployment(who, "prod", false) }},
-		{"SetLocation", func() *dbus.Error { return w.s.SetLocation(who, "Rack 5", false) }},
+		{"SetHostname", func() *dbus.Error { return w.s.SetHostname(who, dbus.Message{}, "node1", false) }},
+		{"SetStaticHostname", func() *dbus.Error { return w.s.SetStaticHostname(who, dbus.Message{}, "node2", false) }},
+		{"SetPrettyHostname", func() *dbus.Error { return w.s.SetPrettyHostname(who, dbus.Message{}, "Node 2", false) }},
+		{"SetIconName", func() *dbus.Error { return w.s.SetIconName(who, dbus.Message{}, "computer-x", false) }},
+		{"SetChassis", func() *dbus.Error { return w.s.SetChassis(who, dbus.Message{}, "vm", false) }},
+		{"SetDeployment", func() *dbus.Error { return w.s.SetDeployment(who, dbus.Message{}, "prod", false) }},
+		{"SetLocation", func() *dbus.Error { return w.s.SetLocation(who, dbus.Message{}, "Rack 5", false) }},
 		{"SetTags", func() *dbus.Error { return w.s.SetTags(who, dbus.Message{}, []string{"a"}) }},
 		{"AddAndRemoveTags", func() *dbus.Error { return w.s.AddAndRemoveTags(who, dbus.Message{}, []string{"b"}, nil) }},
 	} {

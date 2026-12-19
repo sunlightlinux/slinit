@@ -86,14 +86,14 @@ func equalMaps(a, b map[string]string) bool {
 // asking polkit (which may wait on a password), then works the change out
 // again from the files as they are once authorized, so a change made in
 // between is not overwritten with a stale one.
-func (s *server) SetLocale(sender dbus.Sender, items []string, interactive bool) *dbus.Error {
+func (s *server) SetLocale(sender dbus.Sender, msg dbus.Message, items []string, interactive bool) *dbus.Error {
 	defer s.svc.Touch()()
 	if _, change, err := locale.PlanLocale(items); err != nil {
 		return planError(err)
 	} else if !change {
 		return nil
 	}
-	if err := s.pk.Authorize(sender, iface+".set-locale", nil, interactive); err != nil {
+	if err := s.pk.Authorize(sender, iface+".set-locale", nil, dbusservice.MayPrompt(msg, interactive)); err != nil {
 		return err
 	}
 	s.mu.Lock()
@@ -132,7 +132,7 @@ var x11Props = []string{"X11Layout", "X11Model", "X11Variant", "X11Options"}
 // SetVConsoleKeyboard sets the console keymap and its toggle. With
 // convert, the X11 layout follows through kbd-model-map when it has a row
 // for the keymap.
-func (s *server) SetVConsoleKeyboard(sender dbus.Sender, keymap, toggle string, convert, interactive bool) *dbus.Error {
+func (s *server) SetVConsoleKeyboard(sender dbus.Sender, msg dbus.Message, keymap, toggle string, convert, interactive bool) *dbus.Error {
 	defer s.svc.Touch()()
 	for _, k := range []string{keymap, toggle} {
 		if k != "" && !locale.KeymapExists(k) {
@@ -144,7 +144,7 @@ func (s *server) SetVConsoleKeyboard(sender dbus.Sender, keymap, toggle string, 
 	} else if !p.Change {
 		return nil
 	}
-	if err := s.pk.Authorize(sender, iface+".set-keyboard", nil, interactive); err != nil {
+	if err := s.pk.Authorize(sender, iface+".set-keyboard", nil, dbusservice.MayPrompt(msg, interactive)); err != nil {
 		return err
 	}
 	s.mu.Lock()
@@ -173,7 +173,7 @@ func (s *server) SetVConsoleKeyboard(sender dbus.Sender, keymap, toggle string, 
 // SetX11Keyboard sets the X11 keyboard layout, which GNOME's login screen
 // and mutter read. With convert, the console keymap follows through
 // kbd-model-map when it has a row for the layout.
-func (s *server) SetX11Keyboard(sender dbus.Sender, layout, model, variant, options string, convert, interactive bool) *dbus.Error {
+func (s *server) SetX11Keyboard(sender dbus.Sender, msg dbus.Message, layout, model, variant, options string, convert, interactive bool) *dbus.Error {
 	defer s.svc.Touch()()
 	in := locale.X11{Layout: layout, Model: model, Variant: variant, Options: options}
 	if !locale.SafeX11(in) {
@@ -184,7 +184,7 @@ func (s *server) SetX11Keyboard(sender dbus.Sender, layout, model, variant, opti
 	} else if !p.Change {
 		return nil
 	}
-	if err := s.pk.Authorize(sender, iface+".set-keyboard", nil, interactive); err != nil {
+	if err := s.pk.Authorize(sender, iface+".set-keyboard", nil, dbusservice.MayPrompt(msg, interactive)); err != nil {
 		return err
 	}
 	s.mu.Lock()

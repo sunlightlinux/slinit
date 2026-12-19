@@ -150,6 +150,11 @@ Since 4.22.0:
   that begins with `;` is a comment. A `#` after a blank still ends an
   unquoted value.
 
+- slinit-hostnamed, slinit-timedated and slinit-localed ask for a password
+  when the D-Bus call itself allows it, also with the method's *interactive*
+  argument false, as systemd's do. `busctl call ... SetTimezone sb
+  Europe/Paris false` failed with *InteractiveAuthorizationRequired*.
+
 ## [4.22.0] — 2026-12-19
 
 **A restart that brings the dependents back, systemd template instances,

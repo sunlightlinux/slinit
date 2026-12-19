@@ -74,8 +74,9 @@ polkit rules written for systemd-timedated apply as they are:
 
 By default each needs an administrator's password (*auth_admin_keep*),
 even from the active session; GNOME Shell's polkit agent asks for it
-when the client marks the call interactive. A call that is not
-interactive and would need the password fails with
+when the client marks the call interactive, with the method's argument or,
+since 4.23.0, with the flag D-Bus calls have for it (**busctl** sets it). A
+call that is not interactive and would need the password fails with
 *org.freedesktop.DBus.Error.InteractiveAuthorizationRequired*.
 
 Root is always allowed. When polkitd is not running, nobody else is:

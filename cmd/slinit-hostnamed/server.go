@@ -276,12 +276,12 @@ func fileError(path string, err error) *dbus.Error {
 
 // SetHostname sets the transient hostname, which the kernel uses only
 // while /etc/hostname names none.
-func (s *server) SetHostname(sender dbus.Sender, name string, interactive bool) *dbus.Error {
+func (s *server) SetHostname(sender dbus.Sender, msg dbus.Message, name string, interactive bool) *dbus.Error {
 	defer s.svc.Touch()()
 	if name != "" && !hostname.Valid(name) {
 		return dbusservice.InvalidArgs("Invalid hostname '%s'", name)
 	}
-	if err := s.pk.Authorize(sender, iface+".set-hostname", nil, interactive); err != nil {
+	if err := s.pk.Authorize(sender, iface+".set-hostname", nil, dbusservice.MayPrompt(msg, interactive)); err != nil {
 		return err
 	}
 	s.mu.Lock()
@@ -298,7 +298,7 @@ func (s *server) SetHostname(sender dbus.Sender, name string, interactive bool) 
 
 // SetStaticHostname writes /etc/hostname (an empty name removes it) and
 // applies it to the kernel.
-func (s *server) SetStaticHostname(sender dbus.Sender, name string, interactive bool) *dbus.Error {
+func (s *server) SetStaticHostname(sender dbus.Sender, msg dbus.Message, name string, interactive bool) *dbus.Error {
 	defer s.svc.Touch()()
 	if name == hostname.ReadStatic() {
 		return nil
@@ -306,7 +306,7 @@ func (s *server) SetStaticHostname(sender dbus.Sender, name string, interactive 
 	if name != "" && !hostname.Valid(name) {
 		return dbusservice.InvalidArgs("Invalid hostname '%s'", name)
 	}
-	if err := s.pk.Authorize(sender, iface+".set-static-hostname", nil, interactive); err != nil {
+	if err := s.pk.Authorize(sender, iface+".set-static-hostname", nil, dbusservice.MayPrompt(msg, interactive)); err != nil {
 		return err
 	}
 	s.mu.Lock()
@@ -324,7 +324,7 @@ func (s *server) SetStaticHostname(sender dbus.Sender, name string, interactive 
 
 // setMachineInfo changes one /etc/machine-info field. The pretty hostname
 // uses the static hostname's action, since the two change together.
-func (s *server) setMachineInfo(sender dbus.Sender, key, prop, value string, valid func(string) bool, interactive bool) *dbus.Error {
+func (s *server) setMachineInfo(sender dbus.Sender, msg dbus.Message, key, prop, value string, valid func(string) bool, interactive bool) *dbus.Error {
 	defer s.svc.Touch()()
 	if value == miGet(key) {
 		return nil
@@ -336,7 +336,7 @@ func (s *server) setMachineInfo(sender dbus.Sender, key, prop, value string, val
 	if key == "PRETTY_HOSTNAME" {
 		action = iface + ".set-static-hostname"
 	}
-	if err := s.pk.Authorize(sender, action, nil, interactive); err != nil {
+	if err := s.pk.Authorize(sender, action, nil, dbusservice.MayPrompt(msg, interactive)); err != nil {
 		return err
 	}
 	s.mu.Lock()
@@ -357,31 +357,24 @@ func (s *server) setMachineInfo(sender dbus.Sender, key, prop, value string, val
 func safe(v string) bool       { return hostname.SafeString(v, false) }
 func safeStrict(v string) bool { return hostname.SafeString(v, true) }
 
-func (s *server) SetPrettyHostname(sender dbus.Sender, name string, interactive bool) *dbus.Error {
-	return s.setMachineInfo(sender, "PRETTY_HOSTNAME", "PrettyHostname", name, safe, interactive)
+func (s *server) SetPrettyHostname(sender dbus.Sender, msg dbus.Message, name string, interactive bool) *dbus.Error {
+	return s.setMachineInfo(sender, msg, "PRETTY_HOSTNAME", "PrettyHostname", name, safe, interactive)
 }
 
-func (s *server) SetIconName(sender dbus.Sender, name string, interactive bool) *dbus.Error {
-	return s.setMachineInfo(sender, "ICON_NAME", "IconName", name, safeStrict, interactive)
+func (s *server) SetIconName(sender dbus.Sender, msg dbus.Message, name string, interactive bool) *dbus.Error {
+	return s.setMachineInfo(sender, msg, "ICON_NAME", "IconName", name, safeStrict, interactive)
 }
 
-func (s *server) SetChassis(sender dbus.Sender, name string, interactive bool) *dbus.Error {
-	return s.setMachineInfo(sender, "CHASSIS", "Chassis", name, hostname.ValidChassis, interactive)
+func (s *server) SetChassis(sender dbus.Sender, msg dbus.Message, name string, interactive bool) *dbus.Error {
+	return s.setMachineInfo(sender, msg, "CHASSIS", "Chassis", name, hostname.ValidChassis, interactive)
 }
 
-func (s *server) SetDeployment(sender dbus.Sender, name string, interactive bool) *dbus.Error {
-	return s.setMachineInfo(sender, "DEPLOYMENT", "Deployment", name, hostname.ValidDeployment, interactive)
+func (s *server) SetDeployment(sender dbus.Sender, msg dbus.Message, name string, interactive bool) *dbus.Error {
+	return s.setMachineInfo(sender, msg, "DEPLOYMENT", "Deployment", name, hostname.ValidDeployment, interactive)
 }
 
-func (s *server) SetLocation(sender dbus.Sender, name string, interactive bool) *dbus.Error {
-	return s.setMachineInfo(sender, "LOCATION", "Location", name, safe, interactive)
-}
-
-// mayPrompt says whether the caller allows a password prompt, for the
-// methods without an argument for it: the flag D-Bus calls have for it,
-// which busctl sets and GDBus clients can.
-func mayPrompt(msg dbus.Message) bool {
-	return msg.Flags&dbus.FlagAllowInteractiveAuthorization != 0
+func (s *server) SetLocation(sender dbus.Sender, msg dbus.Message, name string, interactive bool) *dbus.Error {
+	return s.setMachineInfo(sender, msg, "LOCATION", "Location", name, safe, interactive)
 }
 
 // writeTags stores the tag list compute returns as TAGS= (an empty list
@@ -389,7 +382,7 @@ func mayPrompt(msg dbus.Message) bool {
 // they are then, so a change made while the caller was authenticating is
 // not overwritten with a stale list.
 func (s *server) writeTags(sender dbus.Sender, msg dbus.Message, compute func(cur []string) ([]string, *dbus.Error)) *dbus.Error {
-	if err := s.pk.Authorize(sender, iface+".set-machine-info", nil, mayPrompt(msg)); err != nil {
+	if err := s.pk.Authorize(sender, iface+".set-machine-info", nil, dbusservice.MayPrompt(msg, false)); err != nil {
 		return err
 	}
 	s.mu.Lock()
@@ -456,9 +449,9 @@ func (s *server) AddAndRemoveTags(sender dbus.Sender, msg dbus.Message, add, rem
 }
 
 // GetProductUUID returns the firmware's product UUID.
-func (s *server) GetProductUUID(sender dbus.Sender, interactive bool) ([]byte, *dbus.Error) {
+func (s *server) GetProductUUID(sender dbus.Sender, msg dbus.Message, interactive bool) ([]byte, *dbus.Error) {
 	defer s.svc.Touch()()
-	if err := s.pk.Authorize(sender, iface+".get-product-uuid", nil, interactive); err != nil {
+	if err := s.pk.Authorize(sender, iface+".get-product-uuid", nil, dbusservice.MayPrompt(msg, interactive)); err != nil {
 		return nil, err
 	}
 	u, err := hostname.ProductUUID()
@@ -471,7 +464,7 @@ func (s *server) GetProductUUID(sender dbus.Sender, interactive bool) ([]byte, *
 // GetHardwareSerial returns the firmware's serial number.
 func (s *server) GetHardwareSerial(sender dbus.Sender, msg dbus.Message) (string, *dbus.Error) {
 	defer s.svc.Touch()()
-	if err := s.pk.Authorize(sender, iface+".get-hardware-serial", nil, mayPrompt(msg)); err != nil {
+	if err := s.pk.Authorize(sender, iface+".get-hardware-serial", nil, dbusservice.MayPrompt(msg, false)); err != nil {
 		return "", err
 	}
 	v, err := hostname.HardwareSerial()
@@ -503,7 +496,7 @@ func (s *server) GetMachineInfo(field string) (string, *dbus.Error) {
 // rest is public, so a refusal does not fail the call.
 func (s *server) Describe(sender dbus.Sender, msg dbus.Message) (string, *dbus.Error) {
 	defer s.svc.Touch()()
-	privileged := s.pk.Authorize(sender, iface+".get-description", nil, mayPrompt(msg)) == nil
+	privileged := s.pk.Authorize(sender, iface+".get-description", nil, dbusservice.MayPrompt(msg, false)) == nil
 	d := map[string]any{}
 	for _, p := range properties {
 		v, _ := s.property(p.Name)

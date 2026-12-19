@@ -84,7 +84,9 @@ for systemd-hostnamed apply as they are:
 :   Lets **Describe** include the serial number and product UUID. A
     caller without it still gets the rest.
 
-By default each needs an administrator's password (*auth_admin_keep*).
+By default each needs an administrator's password (*auth_admin_keep*),
+which is asked for when the method's *interactive* argument or the flag D-Bus
+calls have for it allows that (either is enough since 4.23.0).
 Root is always allowed; when polkitd is not running, nobody else is.
 
 # D-BUS INTERFACE

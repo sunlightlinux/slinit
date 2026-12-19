@@ -130,15 +130,15 @@ func TestHostnameValidationIsSystemds(t *testing.T) {
 
 func TestSetStaticHostname(t *testing.T) {
 	w := newWorld(t)
-	if got := errName(w.s.SetStaticHostname(":1.9", "a.-b", true)); got != "org.freedesktop.DBus.Error.InvalidArgs" {
+	if got := errName(w.s.SetStaticHostname(":1.9", dbus.Message{}, "a.-b", true)); got != "org.freedesktop.DBus.Error.InvalidArgs" {
 		t.Errorf("invalid name: %q", got)
 	}
 	w.allow = false
-	if errName(w.s.SetStaticHostname(":1.9", "desk", true)) == "" || hostname.ReadStatic() != "" {
+	if errName(w.s.SetStaticHostname(":1.9", dbus.Message{}, "desk", true)) == "" || hostname.ReadStatic() != "" {
 		t.Fatal("a refused request wrote /etc/hostname")
 	}
 	w.allow = true
-	if err := w.s.SetStaticHostname(":1.9", "desk", true); err != nil {
+	if err := w.s.SetStaticHostname(":1.9", dbus.Message{}, "desk", true); err != nil {
 		t.Fatal(err)
 	}
 	if hostname.ReadStatic() != "desk" || w.kernel != "desk" {
@@ -148,12 +148,12 @@ func TestSetStaticHostname(t *testing.T) {
 		t.Errorf("source %v, asked %v", prop(t, w.s, "HostnameSource"), w.asked)
 	}
 	n := len(w.asked)
-	if err := w.s.SetStaticHostname(":1.9", "desk", true); err != nil || len(w.asked) != n {
+	if err := w.s.SetStaticHostname(":1.9", dbus.Message{}, "desk", true); err != nil || len(w.asked) != n {
 		t.Error("setting the same static name must not ask polkit")
 	}
 	// An empty name removes /etc/hostname; the kernel falls back to the
 	// default, os-release's DEFAULT_HOSTNAME.
-	if err := w.s.SetStaticHostname(":1.9", "", true); err != nil {
+	if err := w.s.SetStaticHostname(":1.9", dbus.Message{}, "", true); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(hostname.HostnamePath); !os.IsNotExist(err) {
@@ -167,14 +167,14 @@ func TestSetStaticHostname(t *testing.T) {
 // The transient name only takes effect while /etc/hostname names none.
 func TestSetHostnameIsTransient(t *testing.T) {
 	w := newWorld(t)
-	if err := w.s.SetHostname(":1.9", "dhcp-name", true); err != nil {
+	if err := w.s.SetHostname(":1.9", dbus.Message{}, "dhcp-name", true); err != nil {
 		t.Fatal(err)
 	}
 	if w.kernel != "dhcp-name" || prop(t, w.s, "HostnameSource") != "transient" {
 		t.Errorf("kernel=%q source=%v", w.kernel, prop(t, w.s, "HostnameSource"))
 	}
 	w.write(hostname.HostnamePath, "# comment\n\nfixed\n")
-	if err := w.s.SetHostname(":1.9", "other", true); err != nil {
+	if err := w.s.SetHostname(":1.9", dbus.Message{}, "other", true); err != nil {
 		t.Fatal(err)
 	}
 	if w.kernel != "fixed" || prop(t, w.s, "HostnameSource") != "static" {
@@ -187,7 +187,7 @@ func TestSetHostnameIsTransient(t *testing.T) {
 
 func TestMachineInfoSetters(t *testing.T) {
 	w := newWorld(t)
-	if err := w.s.SetPrettyHostname(":1.9", "Ionut's \"Desk\"", true); err != nil {
+	if err := w.s.SetPrettyHostname(":1.9", dbus.Message{}, "Ionut's \"Desk\"", true); err != nil {
 		t.Fatal(err)
 	}
 	if prop(t, w.s, "PrettyHostname") != "Ionut's \"Desk\"" {
@@ -202,10 +202,10 @@ func TestMachineInfoSetters(t *testing.T) {
 		good string
 		prop string
 	}{
-		{func(v string) *dbus.Error { return w.s.SetChassis(":1.9", v, true) }, "spaceship", "laptop", "Chassis"},
-		{func(v string) *dbus.Error { return w.s.SetIconName(":1.9", v, true) }, "../etc/x", "computer-desk", "IconName"},
-		{func(v string) *dbus.Error { return w.s.SetDeployment(":1.9", v, true) }, "prod env", "production", "Deployment"},
-		{func(v string) *dbus.Error { return w.s.SetLocation(":1.9", v, true) }, "line\nbreak", "Rack 4, \"top\"", "Location"},
+		{func(v string) *dbus.Error { return w.s.SetChassis(":1.9", dbus.Message{}, v, true) }, "spaceship", "laptop", "Chassis"},
+		{func(v string) *dbus.Error { return w.s.SetIconName(":1.9", dbus.Message{}, v, true) }, "../etc/x", "computer-desk", "IconName"},
+		{func(v string) *dbus.Error { return w.s.SetDeployment(":1.9", dbus.Message{}, v, true) }, "prod env", "production", "Deployment"},
+		{func(v string) *dbus.Error { return w.s.SetLocation(":1.9", dbus.Message{}, v, true) }, "line\nbreak", "Rack 4, \"top\"", "Location"},
 	} {
 		if got := errName(c.set(c.bad)); got != "org.freedesktop.DBus.Error.InvalidArgs" {
 			t.Errorf("%s %q: %q", c.prop, c.bad, got)
@@ -221,7 +221,7 @@ func TestMachineInfoSetters(t *testing.T) {
 		t.Errorf("asked %s", last)
 	}
 	// An empty value removes the field.
-	if err := w.s.SetLocation(":1.9", "", true); err != nil {
+	if err := w.s.SetLocation(":1.9", dbus.Message{}, "", true); err != nil {
 		t.Fatal(err)
 	}
 	if b, _ := os.ReadFile(hostname.MachineInfoPath); strings.Contains(string(b), "LOCATION") {
@@ -296,7 +296,7 @@ func TestTags(t *testing.T) {
 func TestPrivilegedReads(t *testing.T) {
 	w := newWorld(t)
 	w.allow = false
-	if _, err := w.s.GetProductUUID(":1.9", false); errName(err) != "org.freedesktop.DBus.Error.InteractiveAuthorizationRequired" {
+	if _, err := w.s.GetProductUUID(":1.9", dbus.Message{}, false); errName(err) != "org.freedesktop.DBus.Error.InteractiveAuthorizationRequired" {
 		t.Errorf("refused UUID: %v", err)
 	}
 	d, err := w.s.Describe(":1.9", dbus.Message{})
@@ -307,7 +307,7 @@ func TestPrivilegedReads(t *testing.T) {
 		t.Errorf("unprivileged Describe leaks the serial or UUID: %s", d)
 	}
 	w.allow = true
-	u, err := w.s.GetProductUUID(":1.9", true)
+	u, err := w.s.GetProductUUID(":1.9", dbus.Message{}, true)
 	if err != nil || len(u) != 16 || u[0] != 0x4c {
 		t.Fatalf("UUID %x %v", u, err)
 	}
@@ -323,7 +323,7 @@ func TestPrivilegedReads(t *testing.T) {
 		t.Errorf("privileged Describe: %v", m)
 	}
 	os.Remove(hostname.DMIProductUUIDPath)
-	if _, err := w.s.GetProductUUID(":1.9", true); errName(err) != iface+".NoProductUUID" {
+	if _, err := w.s.GetProductUUID(":1.9", dbus.Message{}, true); errName(err) != iface+".NoProductUUID" {
 		t.Errorf("no UUID: %v", err)
 	}
 	if _, err := w.s.GetMachineInfo("NOPE"); errName(err) != iface+".FieldNotSet" {
@@ -346,10 +346,10 @@ func TestPolicyDeclaresEveryActionAsked(t *testing.T) {
 		declared[m[1]] = true
 	}
 	w := newWorld(t)
-	w.s.SetHostname(":1.9", "a", true)
-	w.s.SetStaticHostname(":1.9", "b", true)
-	w.s.SetChassis(":1.9", "server", true)
-	w.s.GetProductUUID(":1.9", true)
+	w.s.SetHostname(":1.9", dbus.Message{}, "a", true)
+	w.s.SetStaticHostname(":1.9", dbus.Message{}, "b", true)
+	w.s.SetChassis(":1.9", dbus.Message{}, "server", true)
+	w.s.GetProductUUID(":1.9", dbus.Message{}, true)
 	w.s.GetHardwareSerial(":1.9", dbus.Message{})
 	w.s.Describe(":1.9", dbus.Message{})
 	asked := map[string]bool{}
@@ -450,7 +450,7 @@ func TestMessageFlagAllowsAPrompt(t *testing.T) {
 // daemon, which went on saying where the one it had set came from.
 func TestHostnameSourceAfterAnOutsideChange(t *testing.T) {
 	w := newWorld(t)
-	if err := w.s.SetStaticHostname(":1.9", "desk", true); err != nil {
+	if err := w.s.SetStaticHostname(":1.9", dbus.Message{}, "desk", true); err != nil {
 		t.Fatal(err)
 	}
 	if got := prop(t, w.s, "HostnameSource"); got != "static" {
@@ -459,5 +459,30 @@ func TestHostnameSourceAfterAnOutsideChange(t *testing.T) {
 	w.kernel = "dhcp-7"
 	if got := prop(t, w.s, "HostnameSource"); got != "transient" {
 		t.Errorf("source %q after sethostname(2), want transient", got)
+	}
+}
+
+// The prompt flag of the call itself is enough, with a method's own
+// argument at false: busctl sets it.
+func TestPromptFlagOfTheMessage(t *testing.T) {
+	for _, flags := range []dbus.Flags{0, dbus.FlagAllowInteractiveAuthorization} {
+		w, m := newWorld(t), dbus.Message{Flags: flags}
+		_ = w.s.SetHostname(":1.9", m, "n1", false)
+		_ = w.s.SetStaticHostname(":1.9", m, "n2", false)
+		_ = w.s.SetPrettyHostname(":1.9", m, "N 2", false)
+		_ = w.s.SetIconName(":1.9", m, "pc", false)
+		_ = w.s.SetChassis(":1.9", m, "vm", false)
+		_ = w.s.SetDeployment(":1.9", m, "prod", false)
+		_ = w.s.SetLocation(":1.9", m, "Rack", false)
+		_, _ = w.s.GetProductUUID(":1.9", m, false)
+		want := flags != 0
+		if len(w.prompt) != 8 {
+			t.Fatalf("%d questions for polkit: %v", len(w.prompt), w.asked)
+		}
+		for i, got := range w.prompt {
+			if got != want {
+				t.Errorf("flags %d, %s: prompt %v, want %v", flags, w.asked[i], got, want)
+			}
+		}
 	}
 }

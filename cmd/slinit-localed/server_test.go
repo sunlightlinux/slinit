@@ -19,6 +19,7 @@ type world struct {
 	s      *server
 	allow  bool
 	asked  []string
+	prompt []bool // whether each question allowed a prompt
 	loaded []string
 }
 
@@ -58,8 +59,8 @@ func newWorld(t *testing.T) *world {
 
 	w.s = newServer(nil, &polkit.Checker{
 		UID: func(dbus.Sender) (uint32, error) { return 1000, nil },
-		Check: func(_ dbus.Sender, action string, _ map[string]string, _ bool) (bool, bool, error) {
-			w.asked = append(w.asked, action)
+		Check: func(_ dbus.Sender, action string, _ map[string]string, i bool) (bool, bool, error) {
+			w.asked, w.prompt = append(w.asked, action), append(w.prompt, i)
 			return w.allow, !w.allow, nil
 		},
 	})
@@ -87,32 +88,32 @@ func prop(t *testing.T, s *server, n string) any {
 
 func TestSetLocale(t *testing.T) {
 	w := newWorld(t)
-	if got := errName(w.s.SetLocale(":1.9", []string{"fr_FR.UTF-8"}, true)); got != "org.freedesktop.DBus.Error.InvalidArgs" {
+	if got := errName(w.s.SetLocale(":1.9", dbus.Message{}, []string{"fr_FR.UTF-8"}, true)); got != "org.freedesktop.DBus.Error.InvalidArgs" {
 		t.Errorf("not installed: %q", got)
 	}
 	w.allow = false
-	if errName(w.s.SetLocale(":1.9", []string{"ro_RO.UTF-8"}, true)) == "" {
+	if errName(w.s.SetLocale(":1.9", dbus.Message{}, []string{"ro_RO.UTF-8"}, true)) == "" {
 		t.Fatal("refused request succeeded")
 	}
 	if _, err := os.Stat(locale.LocaleConfPath); !os.IsNotExist(err) {
 		t.Error("a refused request wrote locale.conf")
 	}
 	w.allow = true
-	if err := w.s.SetLocale(":1.9", []string{"LANG=en_US.UTF-8", "LC_TIME=ro_RO.UTF-8"}, true); err != nil {
+	if err := w.s.SetLocale(":1.9", dbus.Message{}, []string{"LANG=en_US.UTF-8", "LC_TIME=ro_RO.UTF-8"}, true); err != nil {
 		t.Fatal(err)
 	}
 	if got := strings.Join(prop(t, w.s, "Locale").([]string), ","); got != "LANG=en_US.UTF-8,LC_TIME=ro_RO.UTF-8" {
 		t.Errorf("Locale = %s", got)
 	}
 	// A later LANG keeps LC_TIME, unless it now equals LANG.
-	if err := w.s.SetLocale(":1.9", []string{"ro_RO.UTF-8"}, true); err != nil {
+	if err := w.s.SetLocale(":1.9", dbus.Message{}, []string{"ro_RO.UTF-8"}, true); err != nil {
 		t.Fatal(err)
 	}
 	if got := strings.Join(prop(t, w.s, "Locale").([]string), ","); got != "LANG=ro_RO.UTF-8" {
 		t.Errorf("Locale = %s, want LC_TIME dropped as equal to LANG", got)
 	}
 	n := len(w.asked)
-	if err := w.s.SetLocale(":1.9", []string{"ro_RO.UTF-8"}, true); err != nil || len(w.asked) != n {
+	if err := w.s.SetLocale(":1.9", dbus.Message{}, []string{"ro_RO.UTF-8"}, true); err != nil || len(w.asked) != n {
 		t.Error("no change must not ask polkit")
 	}
 	if w.asked[0] != iface+".set-locale" {
@@ -124,10 +125,10 @@ func TestSetVConsoleKeyboard(t *testing.T) {
 	w := newWorld(t)
 	os.WriteFile(locale.RCConfPath, []byte("KEYMAP=us\n"), 0o644)
 	os.WriteFile(locale.VConsolePath, []byte("FONT=ter-v16n\nKEYMAP=us\n"), 0o644)
-	if got := errName(w.s.SetVConsoleKeyboard(":1.9", "xx", "", false, true)); got != "org.freedesktop.DBus.Error.Failed" {
+	if got := errName(w.s.SetVConsoleKeyboard(":1.9", dbus.Message{}, "xx", "", false, true)); got != "org.freedesktop.DBus.Error.Failed" {
 		t.Errorf("uninstalled keymap: %q", got)
 	}
-	if err := w.s.SetVConsoleKeyboard(":1.9", "de", "", false, true); err != nil {
+	if err := w.s.SetVConsoleKeyboard(":1.9", dbus.Message{}, "de", "", false, true); err != nil {
 		t.Fatal(err)
 	}
 	b, _ := os.ReadFile(locale.VConsolePath)
@@ -142,7 +143,7 @@ func TestSetVConsoleKeyboard(t *testing.T) {
 		t.Error("without convert the X11 layout must stay untouched")
 	}
 	// With convert, the X11 layout follows through kbd-model-map.
-	if err := w.s.SetVConsoleKeyboard(":1.9", "ro", "", true, true); err != nil {
+	if err := w.s.SetVConsoleKeyboard(":1.9", dbus.Message{}, "ro", "", true, true); err != nil {
 		t.Fatal(err)
 	}
 	if prop(t, w.s, "X11Layout") != "ro" || prop(t, w.s, "X11Variant") != "std" || locale.ReadXorgKeyboard().Layout != "ro" {
@@ -155,10 +156,10 @@ func TestSetVConsoleKeyboard(t *testing.T) {
 
 func TestSetX11Keyboard(t *testing.T) {
 	w := newWorld(t)
-	if got := errName(w.s.SetX11Keyboard(":1.9", `us"`, "", "", "", false, true)); got != "org.freedesktop.DBus.Error.InvalidArgs" {
+	if got := errName(w.s.SetX11Keyboard(":1.9", dbus.Message{}, `us"`, "", "", "", false, true)); got != "org.freedesktop.DBus.Error.InvalidArgs" {
 		t.Errorf("unsafe layout: %q", got)
 	}
-	if err := w.s.SetX11Keyboard(":1.9", "us,ro", "pc105", ",std", "grp:alt_shift_toggle", false, true); err != nil {
+	if err := w.s.SetX11Keyboard(":1.9", dbus.Message{}, "us,ro", "pc105", ",std", "grp:alt_shift_toggle", false, true); err != nil {
 		t.Fatal(err)
 	}
 	if x := locale.ReadXorgKeyboard(); x.Layout != "us,ro" || x.Options != "grp:alt_shift_toggle" {
@@ -171,10 +172,10 @@ func TestSetX11Keyboard(t *testing.T) {
 		t.Error("without convert the console keymap must stay")
 	}
 	n := len(w.asked)
-	if err := w.s.SetX11Keyboard(":1.9", "us,ro", "pc105", ",std", "grp:alt_shift_toggle", false, true); err != nil || len(w.asked) != n {
+	if err := w.s.SetX11Keyboard(":1.9", dbus.Message{}, "us,ro", "pc105", ",std", "grp:alt_shift_toggle", false, true); err != nil || len(w.asked) != n {
 		t.Error("no change must not ask polkit")
 	}
-	if err := w.s.SetX11Keyboard(":1.9", "de", "pc105", "", "", true, true); err != nil {
+	if err := w.s.SetX11Keyboard(":1.9", dbus.Message{}, "de", "pc105", "", "", true, true); err != nil {
 		t.Fatal(err)
 	}
 	if prop(t, w.s, "VConsoleKeymap") != "de" || len(w.loaded) != 1 {
@@ -192,8 +193,8 @@ func TestPolicyDeclaresEveryActionAsked(t *testing.T) {
 		declared[m[1]] = true
 	}
 	w := newWorld(t)
-	w.s.SetLocale(":1.9", []string{"de_DE.UTF-8"}, true)
-	w.s.SetX11Keyboard(":1.9", "de", "", "", "", false, true)
+	w.s.SetLocale(":1.9", dbus.Message{}, []string{"de_DE.UTF-8"}, true)
+	w.s.SetX11Keyboard(":1.9", dbus.Message{}, "de", "", "", "", false, true)
 	asked := map[string]bool{}
 	for _, a := range w.asked {
 		asked[a] = true
@@ -212,7 +213,7 @@ func TestPolicyDeclaresEveryActionAsked(t *testing.T) {
 // did nothing until the next boot.
 func TestToggleKeymapIsLoaded(t *testing.T) {
 	w := newWorld(t)
-	if err := w.s.SetVConsoleKeyboard(":1.9", "us", "ro", false, true); err != nil {
+	if err := w.s.SetVConsoleKeyboard(":1.9", dbus.Message{}, "us", "ro", false, true); err != nil {
 		t.Fatal(err)
 	}
 	if len(w.loaded) != 1 || w.loaded[0] != "us ro" {
@@ -240,7 +241,27 @@ func TestUnreadableFileIsNotTheCallersFault(t *testing.T) {
 	if err := os.Mkdir(locale.LocaleConfPath, 0o755); err != nil { // EISDIR
 		t.Fatal(err)
 	}
-	if got := errName(w.s.SetLocale(":1.9", []string{"ro_RO.UTF-8"}, true)); got != "org.freedesktop.DBus.Error.Failed" {
+	if got := errName(w.s.SetLocale(":1.9", dbus.Message{}, []string{"ro_RO.UTF-8"}, true)); got != "org.freedesktop.DBus.Error.Failed" {
 		t.Errorf("%q, want Failed", got)
+	}
+}
+
+// The prompt flag of the call itself is enough, with a method's own
+// argument at false: busctl sets it.
+func TestPromptFlagOfTheMessage(t *testing.T) {
+	for _, flags := range []dbus.Flags{0, dbus.FlagAllowInteractiveAuthorization} {
+		w, m := newWorld(t), dbus.Message{Flags: flags}
+		_ = w.s.SetLocale(":1.9", m, []string{"ro_RO.UTF-8"}, false)
+		_ = w.s.SetVConsoleKeyboard(":1.9", m, "de", "", false, false)
+		_ = w.s.SetX11Keyboard(":1.9", m, "us", "", "", "", false, false)
+		want := flags != 0
+		if len(w.prompt) != 3 {
+			t.Fatalf("%d questions for polkit: %v", len(w.prompt), w.asked)
+		}
+		for i, got := range w.prompt {
+			if got != want {
+				t.Errorf("flags %d, %s: prompt %v, want %v", flags, w.asked[i], got, want)
+			}
+		}
 	}
 }

@@ -23,6 +23,7 @@ type world struct {
 	s         *server
 	allow     bool
 	asked     []string
+	prompt    []bool // whether each question allowed a prompt
 	details   []map[string]string
 	setTime   []time.Time
 	rtcWrites []bool // the inLocal argument of each RTC write
@@ -75,8 +76,9 @@ func newWorld(t *testing.T) *world {
 	now := time.Date(2027, 3, 1, 12, 0, 0, 0, time.UTC)
 	w.s = newServer(nil, &polkit.Checker{
 		UID: func(dbus.Sender) (uint32, error) { return 1000, nil },
-		Check: func(_ dbus.Sender, action string, d map[string]string, _ bool) (bool, bool, error) {
+		Check: func(_ dbus.Sender, action string, d map[string]string, i bool) (bool, bool, error) {
 			w.asked = append(w.asked, action)
+			w.prompt = append(w.prompt, i)
 			w.details = append(w.details, d)
 			if w.onAsk != nil {
 				w.onAsk()
@@ -110,18 +112,18 @@ func TestSetTimezone(t *testing.T) {
 	w := newWorld(t)
 	os.WriteFile(filepath.Join(w.etc, "rc.conf"), []byte("# Void rc.conf\nKEYMAP=\"us\"\nTIMEZONE=\"Europe/Bucharest\"\n"), 0o644)
 
-	if got := errName(w.s.SetTimezone(":1.9", "Mars/Olympus", true)); got != "org.freedesktop.DBus.Error.InvalidArgs" {
+	if got := errName(w.s.SetTimezone(":1.9", dbus.Message{}, "Mars/Olympus", true)); got != "org.freedesktop.DBus.Error.InvalidArgs" {
 		t.Errorf("unknown zone: %q", got)
 	}
-	if got := errName(w.s.SetTimezone(":1.9", "../../etc/passwd", true)); got != "org.freedesktop.DBus.Error.InvalidArgs" {
+	if got := errName(w.s.SetTimezone(":1.9", dbus.Message{}, "../../etc/passwd", true)); got != "org.freedesktop.DBus.Error.InvalidArgs" {
 		t.Errorf("path escape: %q", got)
 	}
-	if err := w.s.SetTimezone(":1.9", "Europe/Bucharest", true); err != nil || len(w.asked) != 0 {
+	if err := w.s.SetTimezone(":1.9", dbus.Message{}, "Europe/Bucharest", true); err != nil || len(w.asked) != 0 {
 		t.Errorf("the current zone must succeed without asking polkit: err=%v asked=%v", err, w.asked)
 	}
 
 	w.allow = false
-	if got := errName(w.s.SetTimezone(":1.9", "Europe/Paris", false)); got != "org.freedesktop.DBus.Error.InteractiveAuthorizationRequired" {
+	if got := errName(w.s.SetTimezone(":1.9", dbus.Message{}, "Europe/Paris", false)); got != "org.freedesktop.DBus.Error.InteractiveAuthorizationRequired" {
 		t.Errorf("refused: %q", got)
 	}
 	if timedate.CurrentZone() != "Europe/Bucharest" {
@@ -129,7 +131,7 @@ func TestSetTimezone(t *testing.T) {
 	}
 
 	w.allow = true
-	if err := w.s.SetTimezone(":1.9", "Europe/Paris", true); err != nil {
+	if err := w.s.SetTimezone(":1.9", dbus.Message{}, "Europe/Paris", true); err != nil {
 		t.Fatal(err)
 	}
 	if timedate.CurrentZone() != "Europe/Paris" {
@@ -148,7 +150,7 @@ func TestSetTimezone(t *testing.T) {
 
 	// With a local-time RTC the hardware clock has to follow.
 	os.WriteFile(filepath.Join(w.etc, "adjtime"), []byte("0.0 0 0\n0\nLOCAL\n"), 0o644)
-	if err := w.s.SetTimezone(":1.9", "Europe/Bucharest", true); err != nil {
+	if err := w.s.SetTimezone(":1.9", dbus.Message{}, "Europe/Bucharest", true); err != nil {
 		t.Fatal(err)
 	}
 	if len(w.rtcWrites) != 1 || !w.rtcWrites[0] {
@@ -160,7 +162,7 @@ func TestSetTimezoneLeavesRCConfWithoutTheKeyAlone(t *testing.T) {
 	w := newWorld(t)
 	orig := "# nothing set\n#TIMEZONE=\"Europe/Rome\"\n"
 	os.WriteFile(filepath.Join(w.etc, "rc.conf"), []byte(orig), 0o644)
-	if err := w.s.SetTimezone(":1.9", "Europe/Paris", true); err != nil {
+	if err := w.s.SetTimezone(":1.9", dbus.Message{}, "Europe/Paris", true); err != nil {
 		t.Fatal(err)
 	}
 	if b, _ := os.ReadFile(filepath.Join(w.etc, "rc.conf")); string(b) != orig {
@@ -171,7 +173,7 @@ func TestSetTimezoneLeavesRCConfWithoutTheKeyAlone(t *testing.T) {
 func TestSetTime(t *testing.T) {
 	w := newWorld(t)
 	w.ntpSvc, w.ntpOn = "chronyd", true
-	if got := errName(w.s.SetTime(":1.9", 1, true, true)); got != "org.freedesktop.timedate1.AutomaticTimeSyncEnabled" {
+	if got := errName(w.s.SetTime(":1.9", dbus.Message{}, 1, true, true)); got != "org.freedesktop.timedate1.AutomaticTimeSyncEnabled" {
 		t.Errorf("with NTP running: %q", got)
 	}
 	w.ntpOn = false
@@ -186,14 +188,14 @@ func TestSetTime(t *testing.T) {
 		{time.Date(2001, 1, 1, 0, 0, 0, 0, time.UTC).UnixMicro(), false, "org.freedesktop.DBus.Error.InvalidArgs"},
 		{9223372036854775807, true, "org.freedesktop.DBus.Error.InvalidArgs"},
 	} {
-		if got := errName(w.s.SetTime(":1.9", c.usec, c.relative, true)); got != c.want {
+		if got := errName(w.s.SetTime(":1.9", dbus.Message{}, c.usec, c.relative, true)); got != c.want {
 			t.Errorf("SetTime(%d, rel=%v) = %q, want %q", c.usec, c.relative, got, c.want)
 		}
 	}
-	if err := w.s.SetTime(":1.9", 0, true, true); err != nil || len(w.asked) != 0 || len(w.setTime) != 0 {
+	if err := w.s.SetTime(":1.9", dbus.Message{}, 0, true, true); err != nil || len(w.asked) != 0 || len(w.setTime) != 0 {
 		t.Errorf("a zero relative change must do nothing and ask nothing: %v %v", err, w.asked)
 	}
-	if err := w.s.SetTime(":1.9", 90*1e6, true, true); err != nil {
+	if err := w.s.SetTime(":1.9", dbus.Message{}, 90*1e6, true, true); err != nil {
 		t.Fatal(err)
 	}
 	want := time.Date(2027, 3, 1, 12, 1, 30, 0, time.UTC)
@@ -218,7 +220,7 @@ func TestSetTimeRelativeCountsFromAfterAuthorization(t *testing.T) {
 	clock := time.Date(2027, 3, 1, 12, 0, 0, 0, time.UTC)
 	w.s.m.now = func() time.Time { return clock }
 	w.onAsk = func() { clock = clock.Add(40 * time.Second) }
-	if err := w.s.SetTime(":1.9", 90*1e6, true, true); err != nil {
+	if err := w.s.SetTime(":1.9", dbus.Message{}, 90*1e6, true, true); err != nil {
 		t.Fatal(err)
 	}
 	want := time.Date(2027, 3, 1, 12, 2, 10, 0, time.UTC)
@@ -228,7 +230,7 @@ func TestSetTimeRelativeCountsFromAfterAuthorization(t *testing.T) {
 
 	w.ntpSvc = "chronyd"
 	w.onAsk = func() { w.ntpOn = true }
-	if got := errName(w.s.SetTime(":1.9", 90*1e6, true, true)); got != "org.freedesktop.timedate1.AutomaticTimeSyncEnabled" {
+	if got := errName(w.s.SetTime(":1.9", dbus.Message{}, 90*1e6, true, true)); got != "org.freedesktop.timedate1.AutomaticTimeSyncEnabled" {
 		t.Errorf("NTP started during the prompt: %q, want AutomaticTimeSyncEnabled", got)
 	}
 }
@@ -241,14 +243,14 @@ func TestSetTimeAsksPolkitBeforeSlinitctl(t *testing.T) {
 	w.ntpSvc, w.allow = "chronyd", false
 	probes := 0
 	w.s.m.ntpRunning = func() bool { probes++; return w.ntpOn }
-	if got := errName(w.s.SetTime(":1.9", 90*1e6, true, true)); got != "org.freedesktop.DBus.Error.AccessDenied" {
+	if got := errName(w.s.SetTime(":1.9", dbus.Message{}, 90*1e6, true, true)); got != "org.freedesktop.DBus.Error.AccessDenied" {
 		t.Errorf("refused by polkit: %q, want AccessDenied", got)
 	}
 	if probes != 0 {
 		t.Errorf("slinitctl asked %d times for a caller polkit refused", probes)
 	}
 	w.allow = true
-	if err := w.s.SetTime(":1.9", 90*1e6, true, true); err != nil || probes != 1 {
+	if err := w.s.SetTime(":1.9", dbus.Message{}, 90*1e6, true, true); err != nil || probes != 1 {
 		t.Errorf("allowed: err %v, slinitctl asked %d times, want once", err, probes)
 	}
 }
@@ -272,7 +274,7 @@ func TestSetTimezoneLeavesTimeLocal(t *testing.T) {
 	}()
 	before := time.Local
 	for _, zone := range []string{"Europe/Paris", "Europe/Bucharest", "Europe/Paris"} {
-		if err := w.s.SetTimezone(":1.9", zone, true); err != nil {
+		if err := w.s.SetTimezone(":1.9", dbus.Message{}, zone, true); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -285,10 +287,10 @@ func TestSetTimezoneLeavesTimeLocal(t *testing.T) {
 
 func TestSetLocalRTC(t *testing.T) {
 	w := newWorld(t)
-	if err := w.s.SetLocalRTC(":1.9", false, false, true); err != nil || len(w.asked) != 0 {
+	if err := w.s.SetLocalRTC(":1.9", dbus.Message{}, false, false, true); err != nil || len(w.asked) != 0 {
 		t.Errorf("no change must not ask polkit: %v %v", err, w.asked)
 	}
-	if err := w.s.SetLocalRTC(":1.9", true, false, true); err != nil {
+	if err := w.s.SetLocalRTC(":1.9", dbus.Message{}, true, false, true); err != nil {
 		t.Fatal(err)
 	}
 	if !timedate.RTCInLocal() {
@@ -297,7 +299,7 @@ func TestSetLocalRTC(t *testing.T) {
 	if len(w.rtcWrites) != 1 || !w.rtcWrites[0] || len(w.sysFromRT) != 0 {
 		t.Errorf("without fix_system the RTC is rewritten from the system clock: rtc=%v sys=%v", w.rtcWrites, w.sysFromRT)
 	}
-	if err := w.s.SetLocalRTC(":1.9", false, true, true); err != nil {
+	if err := w.s.SetLocalRTC(":1.9", dbus.Message{}, false, true, true); err != nil {
 		t.Fatal(err)
 	}
 	if len(w.sysFromRT) != 1 || w.sysFromRT[0] {
@@ -310,16 +312,16 @@ func TestSetLocalRTC(t *testing.T) {
 
 func TestSetNTP(t *testing.T) {
 	w := newWorld(t)
-	if got := errName(w.s.SetNTP(":1.9", true, true)); got != "org.freedesktop.timedate1.NoNTPSupport" {
+	if got := errName(w.s.SetNTP(":1.9", dbus.Message{}, true, true)); got != "org.freedesktop.timedate1.NoNTPSupport" {
 		t.Errorf("without a time-sync service: %q", got)
 	}
 	w.ntpSvc = "chronyd"
 	w.allow = false
-	if errName(w.s.SetNTP(":1.9", true, true)) == "" || len(w.ntpSet) != 0 {
+	if errName(w.s.SetNTP(":1.9", dbus.Message{}, true, true)) == "" || len(w.ntpSet) != 0 {
 		t.Error("a refused SetNTP touched the service")
 	}
 	w.allow = true
-	if err := w.s.SetNTP(":1.9", true, true); err != nil || len(w.ntpSet) != 1 || !w.ntpSet[0] {
+	if err := w.s.SetNTP(":1.9", dbus.Message{}, true, true); err != nil || len(w.ntpSet) != 1 || !w.ntpSet[0] {
 		t.Errorf("SetNTP(true): %v %v", err, w.ntpSet)
 	}
 }
@@ -375,10 +377,10 @@ func TestPolicyDeclaresEveryActionAsked(t *testing.T) {
 	}
 	w := newWorld(t)
 	w.ntpSvc = "chronyd"
-	w.s.SetTimezone(":1.9", "Europe/Paris", true)
-	w.s.SetLocalRTC(":1.9", true, false, true)
-	w.s.SetTime(":1.9", 60*1e6, true, true)
-	w.s.SetNTP(":1.9", true, true)
+	w.s.SetTimezone(":1.9", dbus.Message{}, "Europe/Paris", true)
+	w.s.SetLocalRTC(":1.9", dbus.Message{}, true, false, true)
+	w.s.SetTime(":1.9", dbus.Message{}, 60*1e6, true, true)
+	w.s.SetNTP(":1.9", dbus.Message{}, true, true)
 	asked := map[string]bool{}
 	for _, a := range w.asked {
 		asked[a] = true
@@ -401,7 +403,7 @@ func TestSetTimeAbsoluteAddsTheTimeSpentAuthorizing(t *testing.T) {
 	w.s.m.now = func() time.Time { return clock }
 	w.onAsk = func() { clock = clock.Add(40 * time.Second) }
 	asked := time.Date(2028, 1, 1, 0, 0, 0, 0, time.UTC)
-	if err := w.s.SetTime(":1.9", asked.UnixMicro(), false, true); err != nil {
+	if err := w.s.SetTime(":1.9", dbus.Message{}, asked.UnixMicro(), false, true); err != nil {
 		t.Fatal(err)
 	}
 	if want := asked.Add(40 * time.Second); len(w.setTime) != 1 || !w.setTime[0].Equal(want) {
@@ -417,10 +419,32 @@ func TestSetTimezonePartialFailure(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(w.etc, "rc.conf"), 0o755); err != nil { // not a file
 		t.Fatal(err)
 	}
-	if got := errName(w.s.SetTimezone(":1.9", "Europe/Paris", true)); got != "org.freedesktop.DBus.Error.Failed" {
+	if got := errName(w.s.SetTimezone(":1.9", dbus.Message{}, "Europe/Paris", true)); got != "org.freedesktop.DBus.Error.Failed" {
 		t.Errorf("rc.conf not written: %q, want Failed", got)
 	}
 	if timedate.CurrentZone() != "Europe/Paris" || len(w.rtcWrites) != 1 {
 		t.Errorf("zone %q, RTC writes %v: want Europe/Paris and one", timedate.CurrentZone(), w.rtcWrites)
+	}
+}
+
+// The prompt flag of the call itself is enough, with a method's own
+// argument at false: busctl sets it.
+func TestPromptFlagOfTheMessage(t *testing.T) {
+	for _, flags := range []dbus.Flags{0, dbus.FlagAllowInteractiveAuthorization} {
+		w, m := newWorld(t), dbus.Message{Flags: flags}
+		w.ntpSvc = "chronyd"
+		_ = w.s.SetTimezone(":1.9", m, "Europe/Paris", false)
+		_ = w.s.SetLocalRTC(":1.9", m, true, false, false)
+		_ = w.s.SetTime(":1.9", m, 1e6, true, false)
+		_ = w.s.SetNTP(":1.9", m, true, false)
+		want := flags != 0
+		if len(w.prompt) != 4 {
+			t.Fatalf("%d questions for polkit: %v", len(w.prompt), w.asked)
+		}
+		for i, got := range w.prompt {
+			if got != want {
+				t.Errorf("flags %d, %s: prompt %v, want %v", flags, w.asked[i], got, want)
+			}
+		}
 	}
 }

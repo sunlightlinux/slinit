@@ -139,6 +139,14 @@ func (s *Service) Emit(names ...string) {
 	_ = s.Conn.Emit(s.Path, PropIface+".PropertiesChanged", s.Iface, changed, []string{})
 }
 
+// MayPrompt says whether the caller allows a password prompt: through the
+// method's own argument, false for one that has none, or through the flag
+// D-Bus calls have for it, which busctl sets and GDBus clients can. Either
+// is enough, as in systemd's bus_verify_polkit_async_full.
+func MayPrompt(msg dbus.Message, interactive bool) bool {
+	return interactive || msg.Flags&dbus.FlagAllowInteractiveAuthorization != 0
+}
+
 // InvalidArgs is org.freedesktop.DBus.Error.InvalidArgs.
 func InvalidArgs(format string, a ...any) *dbus.Error {
 	return dbus.NewError("org.freedesktop.DBus.Error.InvalidArgs", []any{fmt.Sprintf(format, a...)})

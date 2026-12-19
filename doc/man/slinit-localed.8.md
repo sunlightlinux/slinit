@@ -66,8 +66,9 @@ Changes are authorized by polkit with systemd's action ids:
 *org.freedesktop.locale1.set-locale* for **SetLocale** (it implies the
 next one) and *org.freedesktop.locale1.set-keyboard* for both keyboard
 methods. By default each needs an administrator's password
-(*auth_admin_keep*). Root is always allowed; when polkitd is not running,
-nobody else is. Whether anything would change is decided before polkit is
+(*auth_admin_keep*), which is asked for when the method's *interactive*
+argument or, since 4.23.0, the flag D-Bus calls have for it allows that. Root is always allowed; when polkitd is not
+running, nobody else is. Whether anything would change is decided before polkit is
 asked, and worked out again from the files once it has answered, so a
 change made while the caller was typing a password is not overwritten.
 
