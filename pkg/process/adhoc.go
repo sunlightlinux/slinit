@@ -251,7 +251,9 @@ func takeAdhocPidfd(cmd *exec.Cmd) int {
 func waitAdhoc(cmd *exec.Cmd) error {
 	pid := cmd.Process.Pid
 	routed := DefaultExitRouter.Register(pid)
-	defer DefaultExitRouter.Unregister(pid)
+	// Only this registration: the child is reaped before its output ends,
+	// and the number may have gone to another child by then.
+	defer DefaultExitRouter.unregisterIf(pid, routed)
 
 	// cmd.Wait() blocks in waitid, holding an OS thread until the child
 	// exits: for an output logger, for as long as its service runs, and

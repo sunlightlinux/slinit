@@ -1488,6 +1488,10 @@ verified with `git tag -v`.
   `start-on-calendar-persistent` the run was lost; it is now caught up the next
   time the timer is armed without the pin, at boot for example.
 
+- The exit status of a process could be lost, and a failure taken for a
+  success, when its pid had been used just before by a command slinit ran
+  whose output another process still held open.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of
