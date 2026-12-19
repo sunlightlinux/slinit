@@ -172,6 +172,11 @@ func applySystemdSockets(cfg *SystemdConfig, unitDirs []string) []SystemdWarning
 		return warns
 	}
 	warns = append(warns, sdNoteSharedOpts(read)...)
+	if cfg.svcType != "process" {
+		warns = append(warns, SystemdWarning{"WARN", fmt.Sprintf("the sockets of %s are not opened: slinit hands sockets to a "+
+			"service of type = process, and Type=%s is type = %s here; the service starts without them",
+			strings.Join(cfg.socketsRead, " "), cfg.unitType, cfg.svcType)})
+	}
 	for i, l := range listens {
 		key := "socket-listen"
 		if i > 0 {

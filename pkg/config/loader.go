@@ -1839,6 +1839,12 @@ func (dl *DirLoader) validateDesc(name string, desc *ServiceDescription) error {
 			fmt.Fprintf(os.Stderr, "slinit: service %q: pre-start-command/post-start-command "+
 				"are only supported for type = process; ignored for type = %s\n", name, desc.Type)
 		}
+		// No socket is opened for another type, and the start looked the
+		// same without it. A systemd unit's reading has said so.
+		if len(desc.SocketPaths) > 0 && !desc.fromSystemd && OnIgnoredSetting != nil {
+			OnIgnoredSetting(name, "socket-listen", strings.Join(desc.SocketPaths, " "),
+				fmt.Sprintf("sockets are opened for type = process only (type = %s)", desc.Type))
+		}
 		// Nothing of these is done for the log of another type, with
 		// log-type = journal either: an operator who set an alert-file
 		// waited for alerts that could not come.

@@ -1749,6 +1749,11 @@ verified with `git tag -v`.
   Compat: a slinit before 4.22.0 does not know the mark and looks for a file
   of that name, so convert on the version that runs the service.
 
+- `socket-listen` on a service that is not `type = process` did nothing and
+  nobody was told; it is now a warning. So are the sockets of a `.socket`
+  unit whose service is `Type=oneshot` or `forking`: the notes said that the
+  service was started with them.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

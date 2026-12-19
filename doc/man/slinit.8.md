@@ -836,6 +836,10 @@ unit declared an ordering edge (a slinit description's **before:** or
 **after:**, or dependencies alone) refuses the load instead, as dinit
 refuses it, and what the load brought in for it is unloaded again.
 
+The sockets of a *.socket* unit are opened for a service that becomes
+**type** = *process*, not for a **Type=oneshot** or *forking* one, which
+is a warning (since 4.22.0).
+
 The unit's drop-ins are applied on top of it, found in the same
 directories as systemd finds them: *NAME*.service.d/\*.conf, the
 dash-prefix directories (*foo-.service.d* for *foo-bar.service*), the

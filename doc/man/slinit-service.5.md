@@ -4071,7 +4071,9 @@ mlockall       = current+future
     **LISTEN_PID** convention, and on a kernel with pidfs
     **LISTEN_PIDFDID** too (since 4.6.0, as systemd 258 sets it: the
     service's pidfd inode id, which a pid namespace or a reused pid cannot
-    repeat; **sd_listen_fds**(3) checks it when set). Use `+=` for
+    repeat; **sd_listen_fds**(3) checks it when set). Only a service of
+    **type** = *process* gets sockets; on another type the setting is
+    ignored, with a warning (since 4.22.0). Use `+=` for
     multiple sockets, which yields *LISTEN_FDS=N* in declaration order.
     A `=` replaces what came before it, and with an empty value clears
     the list (a drop-in uses that to start it over); the first socket
