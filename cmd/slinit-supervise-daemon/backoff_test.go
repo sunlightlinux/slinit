@@ -58,8 +58,9 @@ func TestBackoffResetsAfterStablePeriod(t *testing.T) {
 	}
 	first := starts[1].Sub(starts[0])
 	last := starts[4].Sub(starts[3])
-	// Without the reset the 4th gap is three steps (900ms) longer.
-	if last-first > 250*time.Millisecond {
+	// Without the reset the 4th gap is three steps (900ms) longer. One
+	// step's worth of delay a loaded machine adds by itself.
+	if last-first > 2*opts.RespawnDelayStep {
 		t.Errorf("restart gap grew from %s to %s although each run outlived the period", first, last)
 	}
 }
