@@ -262,3 +262,31 @@ func TestNotifyStoppingIsForOneProcess(t *testing.T) {
 		stopAndWait(t, set, s)
 	})
 }
+
+// A service that closes its watchdog pipe on its way down has the rest of
+// its stop-timeout all the same, and no more than that.
+func TestNotifyStoppingThenWatchdogPipeClosed(t *testing.T) {
+	old := watchdogEOFGrace
+	watchdogEOFGrace = time.Millisecond
+	set, s := sdStarting(t, time.Hour, 0, 300*time.Millisecond)
+	set.queueMu.Lock()
+	s.state.Store(StateStarted)
+	s.readyCh = nil
+	s.startWatchdogWatcher()
+	done := s.watchdogDone
+	set.queueMu.Unlock()
+	defer func() {
+		set.queueMu.Lock()
+		s.stopWatchdogWatcherLocked()
+		set.queueMu.Unlock()
+		<-done
+		watchdogEOFGrace = old
+	}()
+	began := time.Now()
+	s.Record().handleNotify(process.ParseNotifyMessage([]byte("STOPPING=1")), nil)
+	s.setSDPipe(nil) // the last write end
+	waitUntil(t, "the watchdog to act", func() bool { return set.WatchdogMisses() > 0 })
+	if d := time.Since(began); d < 300*time.Millisecond {
+		t.Errorf("acted %v after STOPPING=1, want its stop-timeout first", d)
+	}
+}

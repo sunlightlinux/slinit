@@ -1305,11 +1305,14 @@ func (s *ProcessService) watchdogLoop(pipe *os.File, timeout time.Duration,
 			// before the reaper sees the exit, so EOF usually means
 			// death, which handleChildExit is about to handle (and stop
 			// this watcher): give it the chance before calling it a
-			// watchdog failure.
-			select {
-			case <-stop:
-				return
-			case <-time.After(watchdogEOFGrace):
+			// watchdog failure. One that asked for time has it, too: it
+			// may close the pipe on its way down (STOPPING=1).
+			for wait := watchdogEOFGrace; wait > 0; wait = time.Until(monoTime(s.watchdogHold.Load())) {
+				select {
+				case <-stop:
+					return
+				case <-time.After(wait):
+				}
 			}
 			s.services.logger.Error("Service '%s': watchdog pipe lost (%v) — restarting",
 				s.serviceName, err)
