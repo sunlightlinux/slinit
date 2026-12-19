@@ -682,6 +682,12 @@ func (ss *ServiceSet) RestartService(svc Service) (gen uint64, ok bool) {
 	ss.queueMu.Lock()
 	defer ss.queueMu.Unlock()
 	r := svc.Record()
+	// One asked for already and still on its stop half: join it. Stopped
+	// and started now, its dependents would stay down.
+	if !ss.IsShuttingDown() && r.state.Load() == StateStopping && r.restarting &&
+		r.desired.Load() == StateStarted && !r.pinnedStopped && !r.IsStartPinned() {
+		return r.startGen.Load(), true
+	}
 	if ss.IsShuttingDown() || r.state.Load() != StateStarted || r.desired.Load() != StateStarted ||
 		r.pinnedStopped || r.IsStartPinned() {
 		return 0, false

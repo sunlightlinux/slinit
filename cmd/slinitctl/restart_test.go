@@ -156,3 +156,35 @@ func (s *restartStops) ServiceEvent(_ service.Service, e service.ServiceEvent) {
 		s.n.Add(1)
 	}
 }
+
+// A second restart asked for while the first still stops the service joins
+// it: the dependents come back all the same.
+func TestRestartAskedForTwice(t *testing.T) {
+	ss, conn, dir := restartRig(t, map[string]string{
+		"a": `type = process
+command = /bin/sh -c "trap 'while test ! -e @DIR@/go; do sleep 0.02; done; exit 0' TERM; echo >&3; while :; do sleep 0.02; done"
+ready-notification = pipefd:3
+stop-timeout = 30
+`,
+		"dept": restartSleeper + "depends-on: a\n",
+	})
+	if err := cmdStart(conn, "dept", false, false); err != nil {
+		t.Fatal(err)
+	}
+	if r := restartRequest(t, conn, control.CmdStopService, "a", 0x04); r != control.RplyACK {
+		t.Fatalf("restart: reply %d", r)
+	}
+	// Past its dependent, the service is in its own stop.
+	restartUntil(t, "dept STOPPED", func() bool {
+		return restartIs(ss, "a", service.StateStopping)() && !restartIs(ss, "dept", service.StateStarted)()
+	})
+	if r := restartRequest(t, conn, control.CmdStopService, "a", 0x04); r != control.RplyACK {
+		t.Fatalf("second restart: reply %d", r)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "go"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []string{"a", "dept"} {
+		restartUntil(t, n+" STARTED again", restartIs(ss, n, service.StateStarted))
+	}
+}
