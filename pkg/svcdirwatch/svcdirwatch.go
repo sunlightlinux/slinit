@@ -96,8 +96,8 @@ type Watcher struct {
 	byWd    map[int32]string    // inotify wd → dir path
 	pending map[string]*pending // "dir/name" key → debounced event
 	known   map[string]struct{} // "dir/name" for files present at Add()
-	// lost holds the dirs whose watch the kernel dropped (the dir was
-	// removed); Run re-adds them every rewatchInterval, so one that is
+	// lost holds the dirs that are no longer watched (the dir was
+	// removed or renamed); Run re-adds them every rewatchInterval, so one that is
 	// created again is watched again.
 	lost map[string]struct{}
 	// unread holds the dirs that could not be listed; Run tries them again
@@ -176,10 +176,11 @@ func (w *Watcher) addWatch(dir string) (int, error) {
 	// needed for the appear/disappear game — IN_CLOSE_WRITE covers
 	// the "editor closed the file" case for both new and existing
 	// files, and IN_MOVED_TO / IN_MOVED_FROM cover atomic rename.
-	// IN_DELETE_SELF lets us react if someone rms the entire dir.
+	// IN_DELETE_SELF and IN_MOVE_SELF let us react if someone removes
+	// the entire dir, or moves another one into its place.
 	mask := uint32(unix.IN_CREATE | unix.IN_CLOSE_WRITE |
 		unix.IN_MOVED_TO | unix.IN_MOVED_FROM |
-		unix.IN_DELETE | unix.IN_DELETE_SELF |
+		unix.IN_DELETE | unix.IN_DELETE_SELF | unix.IN_MOVE_SELF |
 		unix.IN_EXCL_UNLINK | unix.IN_ONLYDIR)
 	wd, err := unix.InotifyAddWatch(w.fd, dir, mask)
 	if err != nil {
@@ -366,6 +367,17 @@ func (w *Watcher) dispatch(buf []byte) {
 		// Watched dir itself was removed.
 		if raw.Mask&unix.IN_DELETE_SELF != 0 {
 			w.logger.Warn("svcdirwatch: services-dir %q was removed", dir)
+			delete(w.byWd, raw.Wd)
+			w.lost[dir] = struct{}{}
+			w.mu.Unlock()
+			continue
+		}
+
+		// Renamed: the watch goes with the directory and not with the
+		// path. Drop it, and look for what is at the path now.
+		if raw.Mask&unix.IN_MOVE_SELF != 0 {
+			w.logger.Warn("svcdirwatch: services-dir %q was renamed", dir)
+			_, _ = unix.InotifyRmWatch(w.fd, uint32(raw.Wd))
 			delete(w.byWd, raw.Wd)
 			w.lost[dir] = struct{}{}
 			w.mu.Unlock()

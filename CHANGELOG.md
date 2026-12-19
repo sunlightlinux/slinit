@@ -887,6 +887,9 @@ verified with `git tag -v`.
 - `start-on-mount`: a file system mounted at the moment its service is
   loaded is not missed; the service waited for another mount of it.
 
+- `--watch-services-dir`: a service directory replaced by renaming is
+  watched at its path; the watch stayed on the one that was moved away.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of
