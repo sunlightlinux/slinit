@@ -673,6 +673,7 @@ func TestCalendarRecordThatHangsHoldsUpNobody(t *testing.T) {
 		if err := os.MkdirAll(filepath.Dir(stamp), 0o755); err != nil {
 			t.Fatal(err)
 		}
+		read := make(chan struct{}) // closed once recordFirst is done
 		pipe := func() {
 			if err := syscall.Mkfifo(stamp, 0o600); err != nil {
 				t.Fatal(err)
@@ -688,7 +689,7 @@ func TestCalendarRecordThatHangsHoldsUpNobody(t *testing.T) {
 				return len(set.bootWait) == 1
 			})
 			pipe()
-			set.bootOver()
+			go func() { defer close(read); cs.recordFirst("p") }()
 		} else {
 			pipe()
 			cs.Add(s)
@@ -709,11 +710,26 @@ func TestCalendarRecordThatHangsHoldsUpNobody(t *testing.T) {
 		case <-time.After(5 * time.Second):
 			t.Errorf("at boot %v: show and reload wait for the read", atBoot)
 		}
-		fmt.Fprintln(w, time.Now().Add(-48*time.Hour).Format(time.RFC3339Nano))
+		// Nothing missed at load, or the timer would go on to write a
+		// record after this round.
+		last := time.Now()
+		if atBoot {
+			last = last.Add(-48 * time.Hour)
+		}
+		fmt.Fprintln(w, last.Format(time.RFC3339Nano))
 		w.Close()
 		<-done
-		if got := waitState(t, s, StateStarted, 20*time.Second); got != StateStarted {
-			t.Errorf("at boot %v: %v, want the missed time caught up", atBoot, got)
+		if atBoot {
+			<-read
+			if got := waitState(t, s, StateStarted, 20*time.Second); got != StateStarted {
+				t.Errorf("%v, want the missed time caught up", got)
+			}
+			continue
 		}
+		waitUntil(t, "the calendar to be armed", func() bool {
+			cs.mu.Lock()
+			defer cs.mu.Unlock()
+			return cs.specs["p"] != nil
+		})
 	}
 }
