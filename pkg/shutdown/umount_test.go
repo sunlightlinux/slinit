@@ -258,6 +258,14 @@ tmpfs /run tmpfs rw 0 0
 	}
 }
 
+// unmountOne is one mount's way through the pass when it is the only one:
+// unmount it, and detach it if it is in use.
+func unmountOne(e mountEntry, logger *logging.Logger) {
+	if tryUnmount(e, logger) == unmountBusy {
+		detachBusy(e, logger)
+	}
+}
+
 func TestUnmountOneFallsBackToDetach(t *testing.T) {
 	origUmount := unmountFunc
 	origMount := mountFunc

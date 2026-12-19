@@ -658,6 +658,13 @@ exits; a process it leaves running in the background is not waited
 for), unmounts,
 syncs and makes the reboot, power-off, halt or kexec system call.
 
+The unmounting goes round for as long as it gets somewhere:
+a file system that holds the image of a loop device is unmounted once the
+device is detached. Swap is disabled after the first round. What is still
+in use at the end is detached, and remounted read-only where that fails.
+In a container it has detected, or in a PID namespace of its own, slinit
+leaves loop devices alone.
+
 In container mode (**-o**) the same supervision logic runs but
 shutdown is replaced with a clean process exit, leaving teardown to
 the container runtime. slinit then also exits when nothing is active any
