@@ -1300,6 +1300,17 @@ verified with `git tag -v`.
   the initramfs) asks to stay: without it the last writes to `/` had
   nobody to carry them out, and were lost.
 
+- A kexec the kernel refuses for any reason ends in a normal reboot, as
+  under systemd. Only the refusal for want of a loaded kernel did; after
+  another one the machine stood still with everything stopped.
+
+- A container whose slinit was started without `--container` and has no
+  permission to reboot (Docker's default) exits at the end of its shutdown,
+  with status 0. It held until the runtime killed it.
+
+- When the reboot system call fails, Ctrl+Alt+Del resets the machine again.
+  It did nothing in that state.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

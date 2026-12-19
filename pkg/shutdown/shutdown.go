@@ -504,14 +504,6 @@ func finishShutdown(shutdownType service.ShutdownType, logger *logging.Logger) {
 		syncBounded(logger)
 	}
 
-	// Issue the appropriate reboot command. Kexec has a well-known
-	// gotcha: LINUX_REBOOT_CMD_KEXEC returns EINVAL when no kernel
-	// has been pre-loaded via kexec_load / kexec_file_load (which
-	// most operators do out-of-band via `kexec -l`). Rather than
-	// leave the system in the "shutdown failed, holding indefinitely"
-	// dead end — an operator who asked to reboot did not ask to stop
-	// forever — we detect that specific EINVAL and fall back to a
-	// normal reboot. This mirrors systemctl kexec's behavior.
 	// finit-parity `reboot-delay = N`: quiescent pause before the
 	// reboot syscall for boards whose reset path needs settle time.
 	// Fires AFTER services are stopped + hook ran, so a watchdog
@@ -523,7 +515,6 @@ func finishShutdown(shutdownType service.ShutdownType, logger *logging.Logger) {
 		sleepFunc(rebootDelay)
 	}
 
-	rebootType := shutdownType
 	// finit-parity: when slinit.reboot-watchdog is armed on the
 	// kernel cmdline (or SetWatchdogReboot toggled the flag), arm the
 	// hardware WDT before the reboot(2) syscall so the peripheral
@@ -531,7 +522,7 @@ func finishShutdown(shutdownType service.ShutdownType, logger *logging.Logger) {
 	// is reboot-shaped only (can't power off, halt, softreboot,
 	// kexec); other shutdown types fall through to the syscall path
 	// untouched.
-	if watchdogRebootEnabled && rebootType == service.ShutdownReboot {
+	if watchdogRebootEnabled && shutdownType == service.ShutdownReboot {
 		if err := armWatchdogAndWait(logger); err != nil {
 			logger.Error("reboot-watchdog: %v — falling back to reboot(2) syscall", err)
 		}
@@ -540,21 +531,54 @@ func finishShutdown(shutdownType service.ShutdownType, logger *logging.Logger) {
 		// timeout window, or open/ioctl failed). reboot(2) is the
 		// safety net so a dead WDT doesn't wedge shutdown forever.
 	}
-	if err := rebootSystem(rebootType); err != nil {
-		if rebootType == service.ShutdownKexec && errors.Is(err, syscall.EINVAL) {
-			logger.Error("kexec reboot: no kernel pre-loaded (use `kexec -l <kernel>` before `slinitctl shutdown kexec`); falling back to normal reboot")
-			rebootType = service.ShutdownReboot
-			if err := rebootSystem(rebootType); err != nil {
-				logger.Error("Fallback reboot syscall failed: %v", err)
-			}
-		} else {
-			logger.Error("Reboot syscall failed: %v", err)
-		}
-	}
+	rebootOrFallBack(shutdownType, logger)
 
 	// If we get here, the reboot syscall failed.
 	// PID 1 must never exit, so hold indefinitely.
-	logger.Error("Shutdown failed, holding indefinitely")
+	holdAfterFailure(logger)
+}
+
+// exitFunc is os.Exit. For tests.
+var exitFunc = os.Exit
+
+// rebootOrFallBack makes the reboot call for st. It returns only when
+// that failed, which it has logged.
+//
+// A kexec that fails ends in a normal reboot, as systemd's does: an
+// operator who asked to reboot did not ask to stop for good. The usual
+// reason is that no kernel was loaded (EINVAL), but the kernel refuses
+// for others too, a load still in progress among them (EBUSY).
+//
+// The PID 1 of a container started without the container option may lack
+// CAP_SYS_BOOT, as under Docker by default. Its exit is what ends the
+// container, as systemd does it; held, the container stayed up with
+// nothing in it until the runtime killed it.
+func rebootOrFallBack(st service.ShutdownType, logger *logging.Logger) {
+	err := rebootSystem(st)
+	if err != nil && st == service.ShutdownKexec {
+		if errors.Is(err, syscall.EINVAL) {
+			logger.Error("kexec reboot: no kernel pre-loaded (use `kexec -l <kernel>` before `slinitctl shutdown kexec`); falling back to normal reboot")
+		} else {
+			logger.Error("kexec reboot failed: %v; falling back to normal reboot", err)
+		}
+		err = rebootSystem(service.ShutdownReboot)
+	}
+	if errors.Is(err, syscall.EPERM) && getpidFunc() == 1 && inContainerFunc() {
+		logger.Notice("No permission to reboot in this container; exiting, which stops it")
+		exitFunc(0)
+	}
+	if err != nil {
+		logger.Error("Reboot syscall failed: %v", err)
+	}
+}
+
+// holdAfterFailure is the end of a shutdown whose reboot call failed.
+// Ctrl+Alt+Del goes back to the kernel: everything is down and nothing
+// reads the signal it was turned into, so the key did nothing and only
+// the power button was left.
+func holdAfterFailure(logger *logging.Logger) {
+	logger.Error("Shutdown failed, holding indefinitely (Ctrl+Alt+Del resets the machine)")
+	_ = rebootFunc(syscall.LINUX_REBOOT_CMD_CAD_ON)
 	InfiniteHold()
 }
 
@@ -639,19 +663,7 @@ func ExecuteForce(shutdownType service.ShutdownType, logger *logging.Logger) {
 	// does the same in halt_now(). Errors are non-fatal.
 	_ = rebootFunc(syscall.LINUX_REBOOT_CMD_CAD_ON)
 
-	// See Execute() for the same fallback rationale on kexec EINVAL.
-	rebootType := shutdownType
-	if err := rebootSystem(rebootType); err != nil {
-		if rebootType == service.ShutdownKexec && errors.Is(err, syscall.EINVAL) {
-			logger.Error("kexec reboot: no kernel pre-loaded; falling back to normal reboot")
-			rebootType = service.ShutdownReboot
-			if err := rebootSystem(rebootType); err != nil {
-				logger.Error("Fallback reboot syscall failed: %v", err)
-			}
-		} else {
-			logger.Error("Reboot syscall failed: %v", err)
-		}
-	}
+	rebootOrFallBack(shutdownType, logger)
 	logger.Error("Forced shutdown syscall returned unexpectedly")
 	// PID 1 must not exit. `reboot -f` and `slinit-shutdown -f` run this
 	// in a process of their own and exit 1 when it returns; held, a
@@ -688,20 +700,9 @@ func ExecuteImmediate(shutdownType service.ShutdownType, logger *logging.Logger)
 		logger.Error("%s is not a kernel operation; halting instead", shutdownType)
 	}
 
-	rebootType := shutdownType
-	if err := rebootSystem(rebootType); err != nil {
-		if rebootType == service.ShutdownKexec && errors.Is(err, syscall.EINVAL) {
-			logger.Error("kexec reboot: no kernel pre-loaded; falling back to normal reboot")
-			rebootType = service.ShutdownReboot
-			if err := rebootSystem(rebootType); err != nil {
-				logger.Error("Fallback reboot syscall failed: %v", err)
-			}
-		} else {
-			logger.Error("Reboot syscall failed: %v", err)
-		}
-	}
+	rebootOrFallBack(shutdownType, logger)
 	logger.Error("Immediate shutdown syscall returned unexpectedly")
-	InfiniteHold()
+	holdAfterFailure(logger)
 }
 
 // KillAllProcesses sends SIGTERM to all processes, waits for the configured

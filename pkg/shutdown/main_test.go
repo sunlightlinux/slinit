@@ -67,6 +67,7 @@ func isolateFromHost() {
 	syncChildCmd = func() *exec.Cmd { return exec.Command(filepath.Join(tmp, "no-sync-child")) }
 	helperSync = func() {}
 	rebootFunc = func(int) error { return syscall.EPERM }
+	exitFunc = func(code int) { panic("a test reached the exit of PID 1") }
 	restart2Func = func(string) error { return syscall.EPERM }
 	execFunc = func(string, []string, []string) error { return syscall.EPERM }
 	// No test binary is a stale image, whatever replaced it on disk; the
