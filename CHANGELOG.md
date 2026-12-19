@@ -1599,6 +1599,11 @@ verified with `git tag -v`.
   the groups to the service and its hooks, as systemd does. It did nothing,
   without a word.
 
+- A pressure watch (`memory-pressure-watch` and the like) ends, with one line in
+  the log, when its cgroup's pressure file goes away, as with
+  `echo 0 > cgroup.pressure`. slinit took a processor for itself then, logging
+  a crossed threshold over and over.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

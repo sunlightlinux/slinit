@@ -3,6 +3,7 @@ package service
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -168,5 +169,45 @@ func TestPSIWatcherCancelledWhenStopBegins(t *testing.T) {
 	set.queueMu.Unlock()
 	if stillArmed {
 		t.Fatal("watcher still armed after the stop began")
+	}
+}
+
+// A pressure file that goes away (cgroup.pressure set to 0, the cgroup
+// removed) answers every poll at once, with an error. The watcher ends
+// with one line; it went round and round, on a processor of its own.
+func TestPSIWatcherEndsWhenTheFileIsGone(t *testing.T) {
+	_, tl := newTestSet()
+	logger := &warnLogger{testLogger: tl}
+	set := NewServiceSet(logger)
+	dead := func(string, time.Duration) (int, error) {
+		var p [2]int
+		if err := unix.Pipe2(p[:], unix.O_CLOEXEC); err != nil {
+			return -1, err
+		}
+		unix.Close(p[0]) // a pipe nobody reads: POLLERR, each time
+		return p[1], nil
+	}
+	swapVar(t, &openPSI, dead)
+	svc := NewInternalService(set, "psi-gone")
+	sr := svc.Record()
+	sr.SetCgroupPath(t.TempDir())
+	sr.SetPSIMemoryWatch(true, 0)
+	sr.SetPSICPUWatch(true, 0)
+	set.AddService(svc)
+	sr.armPSIWatcher()
+	w := sr.psiWatch
+	if w == nil {
+		t.Fatal("watcher not armed")
+	}
+	t.Cleanup(sr.cancelPSIWatcher)
+	eventually(t, "the watcher goes on", func() bool {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		return w.closed
+	})
+	logger.mu.Lock()
+	defer logger.mu.Unlock()
+	if got := strings.Count(strings.Join(logger.warns, "\n"), "pressure watch ended"); got != 2 {
+		t.Errorf("%d lines, want one for each of the two files: %q", got, logger.warns)
 	}
 }

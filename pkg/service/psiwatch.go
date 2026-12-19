@@ -70,7 +70,7 @@ func (sr *ServiceRecord) armPSIWatcher() {
 		if threshold <= 0 {
 			threshold = psiDefaultThreshold
 		}
-		fd, err := openPSITrigger(cgPath+"/"+filename, threshold)
+		fd, err := openPSI(cgPath+"/"+filename, threshold)
 		if err != nil {
 			sr.services.logger.Error(
 				"Service '%s': %s pressure watch disabled: %v",
@@ -118,6 +118,7 @@ func (sr *ServiceRecord) armPSIWatcher() {
 			fds[i] = unix.PollFd{Fd: int32(e.fd), Events: unix.POLLPRI}
 		}
 		fds[len(entries)] = unix.PollFd{Fd: int32(wake), Events: unix.POLLIN}
+		left := len(entries)
 		for {
 			// Reset revents in case the kernel left stale bits (some
 			// architectures reuse the field between calls).
@@ -129,12 +130,26 @@ func (sr *ServiceRecord) armPSIWatcher() {
 				if errors.Is(err, syscall.EINTR) {
 					continue
 				}
+				set.logger.Error("Service '%s': pressure watch ended: poll: %v", name, err)
 				return
 			}
 			if fds[len(entries)].Revents != 0 {
 				return
 			}
 			for i, pfd := range fds[:len(entries)] {
+				if pfd.Revents&(unix.POLLERR|unix.POLLNVAL) != 0 {
+					// The file is gone: the cgroup was removed under the
+					// service, or its pressure accounting switched off
+					// (cgroup.pressure). Each poll says so again, with
+					// POLLPRI set, at once and for good.
+					logWarn(set.logger, "Service '%s': %s pressure watch ended: the cgroup's pressure file is gone",
+						name, entries[i].resource)
+					fds[i].Fd = -1 // left out of the next poll
+					if left--; left == 0 {
+						return
+					}
+					continue
+				}
 				if pfd.Revents&unix.POLLPRI == 0 {
 					continue
 				}
@@ -174,6 +189,9 @@ func (sr *ServiceRecord) cancelPSIWatcher() {
 		sr.psiWatch = nil
 	}
 }
+
+// openPSI is openPSITrigger. For tests.
+var openPSI = openPSITrigger
 
 // openPSITrigger opens a cgroup v2 pressure file O_RDWR|O_NONBLOCK and
 // writes the trigger spec ("some THRESHOLD_US WINDOW_US"). Returns the

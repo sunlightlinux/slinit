@@ -77,6 +77,24 @@ else
     echo "FAIL: no fd in /proc/1/fd/ points at $CG_ROOT/memory.pressure"
 fi
 
+# Pressure accounting switched off under the service: its file goes away,
+# and every poll of it answers at once. slinit has to end the watch, not
+# go round with it. Clock ticks of PID 1 (user + system) over one second.
+pid1_ticks() { sed 's/.*) //' /proc/1/stat | awk '{print $12 + $13}'; }
+if [ -e "$CG_ROOT/cgroup.pressure" ]; then
+    echo 0 > "$CG_ROOT/cgroup.pressure"
+    _before=$(pid1_ticks)
+    sleep 1
+    _used=$(($(pid1_ticks) - _before))
+    _TESTS_RUN=$((_TESTS_RUN + 1))
+    if [ "$_used" -lt 30 ]; then
+        echo "OK: PID 1 idle after the pressure file went away ($_used ticks in 1 s)"
+    else
+        _TESTS_FAILED=$((_TESTS_FAILED + 1))
+        echo "FAIL: PID 1 used $_used of about 100 ticks in 1 s after the pressure file went away"
+    fi
+fi
+
 # Stop the service — closing the fd should tear down the trigger.
 # The subsequent scan should find no such fd.
 slinitctl --system stop "$SVC" 2>/dev/null
