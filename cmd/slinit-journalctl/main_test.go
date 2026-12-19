@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -795,14 +794,14 @@ func TestParseArgsBootNoArg(t *testing.T) {
 
 func TestFormatCursor(t *testing.T) {
 	e := &journal.Event{Ts: 42, BootID: "abcdef0123"}
-	if got := formatCursor(e); got != "s=42;b=abcdef0123" {
+	if got := formatCursor(refOf(e)); got != "s=42;b=abcdef0123" {
 		t.Fatalf("formatCursor: %q", got)
 	}
 }
 
 func TestParseCursorRoundtrip(t *testing.T) {
 	orig := &journal.Event{Ts: 987654321, BootID: "0123456789abcdef0123456789abcdef"}
-	s := formatCursor(orig)
+	s := formatCursor(refOf(orig))
 	ts, boot, err := parseCursor(s)
 	if err != nil {
 		t.Fatal(err)
@@ -1664,64 +1663,6 @@ func TestBootIDForFilter(t *testing.T) {
 	non32Hex := "GGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGG" // 32 non-hex chars
 	if got := bootIDForFilter(non32Hex); got != "" {
 		t.Errorf("bootIDForFilter(non-hex 32 chars) = %q, want \"\"", got)
-	}
-}
-
-// TestIsTruncationErr covers the classifier used by
-// aggregateBootsFromDir to distinguish "unclean-shutdown tail past
-// end of file" (recoverable — the earlier records are fine) from
-// "unreadable file" (permissions, bad magic, real corruption). Live-
-// test surfaced a journalbin EOF wrapped as "journalbin: read
-// entry-array hdr at 1844720: EOF" that MUST be classified as
-// truncation so --list-boots keeps working after unclean shutdown.
-func TestIsTruncationErr(t *testing.T) {
-	// Positive: bare EOF sentinels.
-	if !isTruncationErr(io.EOF) {
-		t.Error("io.EOF should be classified as truncation")
-	}
-	if !isTruncationErr(io.ErrUnexpectedEOF) {
-		t.Error("io.ErrUnexpectedEOF should be classified as truncation")
-	}
-
-	// Positive: wrapped EOF via fmt.Errorf %w — matches the modern
-	// error chain path.
-	wrapped := fmt.Errorf("journalbin: read entry-array hdr at 1844720: %w", io.EOF)
-	if !isTruncationErr(wrapped) {
-		t.Error("wrapped EOF should be classified as truncation")
-	}
-
-	// Positive: string-only "…: EOF" fallback for historical wraps
-	// that lost the sentinel through fmt.Errorf without %w.
-	stringOnly := errors.New("journalbin: read entry-array hdr at 1844720: EOF")
-	if !isTruncationErr(stringOnly) {
-		t.Error("string-form 'EOF' suffix should be classified as truncation")
-	}
-
-	// Positive: type-mismatch on chain pointer (zero-region masquerading
-	// as header, or a wrong-type object). Live surface hit against
-	// journal-demo's persistent file after a hard reboot.
-	typeMismatch := errors.New("journalbin: expected ENTRY_ARRAY at 1832096, got UNUSED")
-	if !isTruncationErr(typeMismatch) {
-		t.Error("'expected ENTRY_ARRAY … got …' should be classified as truncation")
-	}
-
-	// Positive: bad-size shape (zero-region where a header should be).
-	badSize := errors.New("journalbin: object size 0 < header size 16 at 1822528")
-	if !isTruncationErr(badSize) {
-		t.Error("'< header size' should be classified as truncation")
-	}
-
-	// Negative: real errors do NOT get absorbed. Regression guard
-	// against an over-broad match that would hide genuine
-	// bad-magic / permission / corruption failures.
-	if isTruncationErr(nil) {
-		t.Error("nil is not truncation")
-	}
-	if isTruncationErr(errors.New("bad magic")) {
-		t.Error("random error should NOT match")
-	}
-	if isTruncationErr(errors.New("permission denied")) {
-		t.Error("permission-denied should NOT match")
 	}
 }
 

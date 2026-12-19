@@ -1164,6 +1164,28 @@ verified with `git tag -v`.
   addresses on one port, could not be opened ("address already in use"),
   and its service did not start. The native `tcp:` and `udp:` are unchanged.
 
+- `slinit-journalctl`: a damaged journal file no longer hides the others.
+  One file cut short or filled with zeros by a power cut, or written in a
+  newer format, failed `-D`, `-b -1` and the disk part of the current boot,
+  and left the boots on disk out of `--list-boots`. What can be read is
+  shown, and the file is named on standard error.
+
+- `slinit-journalctl`: the entries of a `.jsonl` whose compression was
+  interrupted were printed twice, or not at all when the `.jsonl.gz` was
+  cut short. The `.jsonl.gz` is ignored while its `.jsonl` is there.
+
+- `slinit-journalctl`: an older boot could be listed as the newest, and
+  `-b -1` show the current one, when vacuum had removed the boot's daily
+  file but not yet the file written at the end of its shutdown.
+
+- `slinit-journalctl`: a rotation or a vacuum while the journal was read
+  could lose the entries of the file that was renamed, or fail the query.
+
+- `slinit-journalctl` reads only the times and the boot of the entries of a
+  binary journal that it does not show. On a journal of 200000 entries (100
+  MB), `--list-boots`, `-b -1 -n 3` and `--since` take a tenth of the time,
+  and printing all of it a third of the memory. The output is the same.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

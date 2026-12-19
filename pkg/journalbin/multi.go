@@ -69,9 +69,38 @@ func (m *MultiReader) Close() error {
 	return firstErr
 }
 
-// multiCachedReaders is how many files MultiReader.Iter reads through a
-// block cache at one time.
-const multiCachedReaders = 4
+// maxCachedReaders is how many files a ReadCache covers at one time.
+const maxCachedReaders = 4
+
+// ReadCache gives the Readers ReadEntryAt is called on in turn a block
+// cache each, for the last few of them: entries in journal order are
+// nearly file by file, with a boot's files taking turns where their times
+// overlap. A cache held for every file would be 8 MiB times the files of
+// the directory. Only for files that are not read while they change.
+type ReadCache struct {
+	cached []*Reader // most recently taken up last
+}
+
+// Use has r read through a cache, if it does not already.
+func (c *ReadCache) Use(r *Reader) {
+	if r.src != io.ReaderAt(r.f) {
+		return
+	}
+	if len(c.cached) == maxCachedReaders {
+		c.cached[0].src = c.cached[0].f
+		c.cached = c.cached[1:]
+	}
+	r.src = newBlockCache(r.f)
+	c.cached = append(c.cached, r)
+}
+
+// Drop takes the caches away again.
+func (c *ReadCache) Drop() {
+	for _, r := range c.cached {
+		r.src = r.f
+	}
+	c.cached = nil
+}
 
 // mergedEntry pairs an entry offset with its reader for merge-sort,
 // with the fields the sort compares stashed inline so it doesn't
@@ -140,25 +169,10 @@ func (m *MultiReader) Iter(fn func(*journal.Event) bool) error {
 		return a.realtime < b.realtime
 	})
 
-	// A few readers at a time read through a block cache: the order is
-	// boot by boot and so nearly file by file, with a boot's files
-	// taking turns where their times overlap. A cache held for every
-	// file would be 8 MiB times the files of the directory.
-	var cached []*Reader // most recently taken up last
-	defer func() {
-		for _, r := range cached {
-			r.src = r.f
-		}
-	}()
+	var cache ReadCache
+	defer cache.Drop()
 	for _, me := range all {
-		if me.reader.src == io.ReaderAt(me.reader.f) {
-			if len(cached) == multiCachedReaders {
-				cached[0].src = cached[0].f
-				cached = cached[1:]
-			}
-			me.reader.src = newBlockCache(me.reader.f)
-			cached = append(cached, me.reader)
-		}
+		cache.Use(me.reader)
 		evt, err := me.reader.ReadEntryAt(me.offset)
 		if err != nil {
 			return err

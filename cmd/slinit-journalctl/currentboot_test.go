@@ -29,7 +29,7 @@ func TestMergeBeforeKeepsDiskStartOnce(t *testing.T) {
 	for i := 8; i <= 12; i++ {
 		ring = append(ring, ev(i))
 	}
-	got := mergeBefore(disk, ring)
+	got := entries(t, mergeBefore(refsOf(disk), ring))
 	var msgs []string
 	for _, e := range got {
 		msgs = append(msgs, e.Msg)
@@ -55,10 +55,11 @@ func TestCurrentBootFromDiskReadsOnlyThisBoot(t *testing.T) {
 	currentBootIDPath = idFile
 	t.Cleanup(func() { currentBootIDPath = old })
 
-	got, err := currentBootFromDisk(options{grep: "msg [0-2]$"}, []string{filepath.Dir(files[0])})
+	refs, err := currentBootFromDisk(options{grep: "msg [0-2]$"}, []string{filepath.Dir(files[0])})
 	if err != nil {
 		t.Fatal(err)
 	}
+	got := entries(t, refs)
 	var msgs []string
 	for _, e := range got {
 		msgs = append(msgs, e.Msg)
@@ -127,7 +128,7 @@ func TestMergeBeforeBinaryJournalMicroseconds(t *testing.T) {
 		t.Fatalf("disk = %d entries, %v; want 6", len(disk), err)
 	}
 	var msgs []string
-	for _, e := range mergeBefore(disk, ring) {
+	for _, e := range entries(t, mergeBefore(disk, ring)) {
 		msgs = append(msgs, e.Msg)
 	}
 	if want := "m0 m1 m2 m3 m4 m5"; strings.Join(msgs, " ") != want {

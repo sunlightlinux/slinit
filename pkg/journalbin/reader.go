@@ -51,19 +51,28 @@ func OpenReader(path string) (*Reader, error) {
 	if err != nil {
 		return nil, fmt.Errorf("journalbin: open %s: %w", path, err)
 	}
+	r, err := NewReader(f)
+	if err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	return r, nil
+}
+
+// NewReader is OpenReader for a file already open, which the Reader
+// takes over: its Close closes f. On an error f stays the caller's.
+func NewReader(f *os.File) (*Reader, error) {
+	path := f.Name()
 	hdrBuf := make([]byte, HeaderSize)
 	if _, err := f.ReadAt(hdrBuf, 0); err != nil {
-		_ = f.Close()
 		return nil, fmt.Errorf("journalbin: read header %s: %w", path, err)
 	}
 	h, err := DecodeHeader(hdrBuf)
 	if err != nil {
-		_ = f.Close()
 		return nil, fmt.Errorf("journalbin: header %s: %w", path, err)
 	}
 	st, err := f.Stat()
 	if err != nil {
-		_ = f.Close()
 		return nil, fmt.Errorf("journalbin: stat %s: %w", path, err)
 	}
 	return &Reader{f: f, src: f, header: h, fileSize: uint64(st.Size())}, nil
@@ -229,6 +238,21 @@ func (r *Reader) ReadEntryAt(off uint64) (*journal.Event, error) {
 // yielding the reconstructed journal.Event. Stops when fn returns
 // false or the arena ends. Returns an error on I/O or corruption.
 func (r *Reader) Iter(fn func(*journal.Event) bool) error {
+	return r.IterPicked(nil, func(_ EntryInfo, evt *journal.Event) bool { return fn(evt) })
+}
+
+// EntryInfo is what an ENTRY says without its fields: where it is, its
+// times in nanoseconds (the format keeps microseconds) and its boot.
+type EntryInfo struct {
+	Offset  uint64
+	Ts, Mts int64
+	BootID  string
+}
+
+// IterPicked is Iter that asks pick, when it is not nil, about each ENTRY
+// first. The fields of an entry are most of the cost of reading it: they
+// are read, and fn called, only for those pick says true for.
+func (r *Reader) IterPicked(pick func(EntryInfo) bool, fn func(EntryInfo, *journal.Event) bool) error {
 	// Bounded by the file size we saw at Open. If a writer is
 	// concurrently appending, we simply won't see events past our
 	// initial read horizon — the reader semantics match what
@@ -245,9 +269,11 @@ func (r *Reader) Iter(fn func(*journal.Event) bool) error {
 	r.src = newBlockCache(r.f)
 	defer func() { r.shared, r.src = nil, r.f }()
 
+	hdrBuf := make([]byte, ObjectHeaderSize)
+	var boot [16]byte
+	info := EntryInfo{BootID: encodeUUIDHex(boot[:])}
 	off := uint64(HeaderSize)
 	for off < fileSize {
-		hdrBuf := make([]byte, ObjectHeaderSize)
 		if _, err := r.src.ReadAt(hdrBuf, int64(off)); err != nil {
 			if err == io.EOF {
 				break
@@ -286,11 +312,31 @@ func (r *Reader) Iter(fn func(*journal.Event) bool) error {
 		}
 
 		if oh.Type == ObjectEntry {
+			if oh.Size < minEntryObjectSize {
+				return fmt.Errorf("journalbin: entry at %d size %d too small for fixed part", off, oh.Size)
+			}
+			if pick != nil {
+				rt, mono, b, err := r.entryKeyAt(off)
+				if err != nil {
+					return err
+				}
+				if b != boot {
+					boot, info.BootID = b, encodeUUIDHex(b[:])
+				}
+				info.Offset, info.Ts, info.Mts = off, int64(rt)*1000, int64(mono)*1000
+				if !pick(info) {
+					off = next
+					continue
+				}
+			}
 			evt, err := r.readEntryAt(off, oh.Size)
 			if err != nil {
 				return err
 			}
-			if !fn(evt) {
+			if pick == nil {
+				info = EntryInfo{Offset: off, Ts: evt.Ts, Mts: evt.Mts, BootID: evt.BootID}
+			}
+			if !fn(info, evt) {
 				return nil
 			}
 		}

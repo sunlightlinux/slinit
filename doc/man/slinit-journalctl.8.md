@@ -37,9 +37,15 @@ one journal, in journal order — boots in the order they were written,
 files taken in name order, then monotonic time within a boot — so
 **-b**, the filters, the cursor options, **-n** and **-r** apply once
 across all the files, and **--list-boots** lists the boots the files
-hold (since 4.0.3). Only the matching entries are held in memory, and
-with **-n** *N* only the last *N* of each boot; **-b**, **--list-boots**
-and the cursor options read the files twice, first for their boots.
+hold (since 4.0.3). Only the place of each matching entry is held in
+memory (the entry itself for JSONL), and with **-n** *N* only the last
+*N* of each boot; **-b** with an offset and the cursor options read the
+files twice, first for their boots.
+
+A file that is damaged, cut short or of a newer format does not stop the
+query: the entries before the damage and those of the other files are
+shown, and the file is named on standard error, unless **--quiet** is
+given (since 4.22.0). It is an error only when no file could be read.
 
 The daemon (**slinit-journald**(8)) does NOT need to be running for
 the live path — slinit itself owns the ring buffer that

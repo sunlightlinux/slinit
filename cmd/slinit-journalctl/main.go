@@ -1522,8 +1522,8 @@ func parsePriorityRange(s string) (from, to journal.Priority, err error) {
 // Kept string-based (not opaque bytes) for the same reason as systemd:
 // operators paste cursors into shell scripts, config files, and issue
 // trackers — text round-trips cleanly, binary doesn't.
-func formatCursor(e *journal.Event) string {
-	return fmt.Sprintf("s=%d;b=%s", e.Ts, e.BootID)
+func formatCursor(r entryRef) string {
+	return fmt.Sprintf("s=%d;b=%s", r.ts, r.boot)
 }
 
 // parseCursor decodes a cursor produced by formatCursor. Returns
@@ -2017,30 +2017,10 @@ func readJournalFile(path string) ([]*journal.Event, error) {
 // or JSONL (.gz decompressed), in the order it was written, until fn
 // returns false. Nothing is kept: the caller decides what to hold.
 func iterJournalFile(path string, fn func(*journal.Event) bool) error {
-	if isBinaryJournal(path) {
-		r, err := journalbin.OpenReader(path)
-		if err != nil {
-			return err
-		}
-		defer r.Close()
-		return r.Iter(fn)
-	}
-	var r io.ReadCloser
-	if strings.HasSuffix(path, ".gz") {
-		rc, err := journald.OpenCompressed(path)
-		if err != nil {
-			return fmt.Errorf("open %s: %w", path, err)
-		}
-		r = rc
-	} else {
-		f, err := os.Open(path)
-		if err != nil {
-			return fmt.Errorf("open %s: %w", path, err)
-		}
-		r = f
-	}
-	defer r.Close()
-	return iterJSONL(r, fn)
+	jf := &journalFile{path: path}
+	jf.open(false)
+	defer jf.close()
+	return jf.each(nil, true, func(r entryRef) bool { return fn(r.e) })
 }
 
 // runHeaderDump prints metadata about a --file source: for a binary
@@ -2101,7 +2081,10 @@ func runHeaderDumps(opts options, out io.Writer) error {
 		one := opts
 		one.sourceFile = f
 		if err := runHeaderDump(one, out); err != nil {
-			return fmt.Errorf("%s: %w", f, err)
+			if len(files) == 1 {
+				return fmt.Errorf("%s: %w", f, err)
+			}
+			fmt.Fprintf(os.Stderr, "slinit-journalctl: %s: %v\n", f, err)
 		}
 	}
 	return nil
@@ -2181,22 +2164,34 @@ func runDiskUsage(opts options, out io.Writer) error {
 // runFromDirectory queries the journal files of opts.directory as one
 // journal: see runFromFiles.
 func runFromDirectory(opts options) error {
-	files, err := directoryFiles(opts)
-	if err != nil || len(files) == 0 {
+	set, err := directorySet(opts)
+	if err != nil || len(set.files) == 0 {
 		return err
 	}
-	return runFromFiles(files, opts, os.Stdout)
+	defer set.Close()
+	return runFromSet(set, opts, os.Stdout)
+}
+
+// directorySet opens what directoryFiles lists.
+func directorySet(opts options) (*fileSet, error) {
+	set, err := openFileSet(func() ([]string, error) { return directoryFiles(opts) }, opts.foreignDir, opts.quiet)
+	if err == nil && len(set.files) == 0 && !opts.quiet {
+		fmt.Fprintf(os.Stderr, "slinit-journalctl: no journal files under %s\n", directoryOf(opts))
+	}
+	return set, err
+}
+
+func directoryOf(opts options) string {
+	if opts.root != "" {
+		return filepath.Join(opts.root, opts.directory)
+	}
+	return opts.directory
 }
 
 // directoryFiles walks opts.directory (honoring --root prefix if set)
-// collecting every plausible journal file. With none it says so, unless
-// --quiet.
+// collecting every plausible journal file.
 func directoryFiles(opts options) ([]string, error) {
-	dir := opts.directory
-	if opts.root != "" {
-		dir = filepath.Join(opts.root, dir)
-	}
-	files, err := journalFilesUnder(dir)
+	files, err := journalFilesUnder(directoryOf(opts))
 	if err != nil {
 		return nil, err
 	}
@@ -2209,13 +2204,10 @@ func directoryFiles(opts options) ([]string, error) {
 		}
 		files = regular
 	}
-	if len(files) == 0 && !opts.quiet {
-		fmt.Fprintf(os.Stderr, "slinit-journalctl: no journal files under %s\n", dir)
-	}
 	return files, nil
 }
 
-// runFromFiles queries journal files (--file, --directory, --image) as
+// runFromSet queries journal files (--file, --directory, --image) as
 // one journal. Entries are ordered the way journalbin.MultiReader
 // orders a directory: boots in the order they first appear, files taken
 // in name order and each in write order, and within a boot by monotonic
@@ -2226,60 +2218,51 @@ func directoryFiles(opts options) ([]string, error) {
 // reversed each file, -b -1 printed every boot, --list-boots printed
 // entries and a cursor was ignored.
 //
-// The files are streamed, and only matching entries are held: with -n,
-// only the last N of each boot. A first pass, which holds nothing,
-// lists the boots when -b, --list-boots or a cursor needs them. Reading
-// every entry first took 353 MB of memory for -n 3 over a 190 MB
+// The files are streamed, and only where the matching entries are is
+// held: with -n, only the last N of each boot. A first pass, which holds
+// nothing, lists the boots when -b, --list-boots or a cursor needs them.
+// Reading every entry first took 353 MB of memory for -n 3 over a 190 MB
 // journal, and would have taken some 7.5 GB at the default 4 GiB
 // journal size.
-func runFromFiles(files []string, opts options, out io.Writer) error {
+func runFromSet(set *fileSet, opts options, out io.Writer) error {
 	if opts.listBoots {
 		byID := map[string]*bootRange{}
-		for _, f := range files {
-			err := iterJournalFile(f, func(e *journal.Event) bool {
-				aggregateBoot(byID, e)
-				return true
-			})
-			if err != nil {
-				return fmt.Errorf("%s: %w", f, err)
-			}
+		if err := set.boots(byID); err != nil {
+			return err
 		}
 		printBoots(out, sortedBoots(byID), opts)
 		return nil
 	}
-	events, err := selectFromFiles(files, opts)
+	refs, err := selectFromSet(set, opts)
 	if err != nil {
 		return err
 	}
-	return renderResult(out, opts, events)
+	return renderResult(out, opts, refs)
 }
 
-// selectFromFiles is runFromFiles' selection: the entries of files that
+// runFromFiles is runFromSet over the files named.
+func runFromFiles(files []string, opts options, out io.Writer) error {
+	set, err := openFileSet(func() ([]string, error) { return files, nil }, false, opts.quiet)
+	if err != nil {
+		return err
+	}
+	defer set.Close()
+	return runFromSet(set, opts, out)
+}
+
+// boots folds the files' entries into byID.
+func (s *fileSet) boots(byID map[string]*bootRange) error {
+	return s.each(nil, func(_ string, r entryRef) bool {
+		addToBoot(byID, r.boot, r.mts, r.ts)
+		return false
+	}, false, nil)
+}
+
+// selectFromSet is runFromSet's selection: the entries of the files that
 // the options ask for, in journal order, before -r.
-func selectFromFiles(files []string, opts options) ([]*journal.Event, error) {
-	// each calls fn with every entry of every file and its place in
-	// that order, the tiebreak between entries the order puts level.
+func selectFromSet(set *fileSet, opts options) ([]entryRef, error) {
 	// skip, when set, names the files a pass can leave unread.
 	var skip map[string]bool
-	file := ""
-	each := func(fn func(seq int, e *journal.Event)) error {
-		seq := 0
-		for _, f := range files {
-			if skip[f] {
-				continue
-			}
-			file = f
-			err := iterJournalFile(f, func(e *journal.Event) bool {
-				fn(seq, e)
-				seq++
-				return true
-			})
-			if err != nil {
-				return fmt.Errorf("%s: %w", f, err)
-			}
-		}
-		return nil
-	}
 	byID := map[string]*bootRange{}
 	token, mode, err := resolveCursorInput(opts)
 	if err != nil {
@@ -2297,19 +2280,23 @@ func selectFromFiles(files []string, opts options) ([]*journal.Event, error) {
 	skipSeq := -1
 	// bootFiles is which files hold entries of which boot.
 	bootFiles := map[string]map[string]bool{}
-	if opts.bootSet || opts.bootID != "" || token != "" {
-		var at *journal.Event
-		err := each(func(seq int, e *journal.Event) {
-			aggregateBoot(byID, e)
-			if bootFiles[e.BootID] == nil {
-				bootFiles[e.BootID] = map[string]bool{}
+	// A boot named by its ID alone needs no list of them.
+	if (opts.bootSet || opts.bootID != "") && bootIDForFilter(opts.bootID) == "" || token != "" {
+		var at *entryRef
+		seq := 0
+		err := set.each(nil, func(file string, r entryRef) bool {
+			addToBoot(byID, r.boot, r.mts, r.ts)
+			if bootFiles[r.boot] == nil {
+				bootFiles[r.boot] = map[string]bool{}
 			}
-			bootFiles[e.BootID][file] = true
-			if mode == cursorResume && e.Ts == cursorTs && e.BootID == cursorBoot &&
-				(at == nil || earlier(e.Mts, e.Ts, at.Mts, at.Ts)) {
-				at, skipSeq = e, seq
+			bootFiles[r.boot][file] = true
+			if mode == cursorResume && r.ts == cursorTs && r.boot == cursorBoot &&
+				(at == nil || earlier(r.mts, r.ts, at.mts, at.ts)) {
+				at, skipSeq = &r, seq
 			}
-		})
+			seq++
+			return false
+		}, false, nil)
 		if err != nil {
 			return nil, err
 		}
@@ -2325,10 +2312,10 @@ func selectFromFiles(files []string, opts options) ([]*journal.Event, error) {
 		// read twice whichever boot was asked for, so -b -2 took as
 		// long as the whole journal is large. Not with a cursor, whose
 		// entry is found by its place among all the entries.
-		if token == "" {
+		if token == "" && len(bootFiles) > 0 {
 			skip = map[string]bool{}
-			for _, f := range files {
-				skip[f] = !bootFiles[id][f]
+			for _, f := range set.files {
+				skip[f.path] = !bootFiles[id][f.path]
 			}
 		}
 	}
@@ -2350,40 +2337,56 @@ func selectFromFiles(files []string, opts options) ([]*journal.Event, error) {
 	}
 	tails := map[string]*entryTail{}
 	var kept []seqEntry
-	err = each(func(seq int, e *journal.Event) {
-		aggregateBoot(byID, e)
+	seq := -1
+	// pick judges an entry by its times and boot, which a binary file
+	// gives without reading its fields.
+	pick := func(_ string, r entryRef) bool {
+		seq++
+		addToBoot(byID, r.boot, r.mts, r.ts)
 		if token != "" {
 			// Past the cursor: a later boot, or later in its boot.
-			if e.BootID != cursorBoot {
-				if bootRank(byID, e.BootID) < byID[cursorBoot].rank {
-					return
+			if r.boot != cursorBoot {
+				if bootRank(byID, r.boot) < byID[cursorBoot].rank {
+					return false
 				}
-			} else if e.Ts < cursorTs || (mode == cursorAfter && e.Ts == cursorTs) || seq == skipSeq {
-				return
+			} else if r.ts < cursorTs || (mode == cursorAfter && r.ts == cursorTs) || seq == skipSeq {
+				return false
 			}
 		}
-		if !filter.Match(e) {
+		if filter.Since > 0 && r.ts < filter.Since || filter.Until > 0 && r.ts > filter.Until {
+			return false
+		}
+		if filter.BootID != "" && r.boot != filter.BootID {
+			return false
+		}
+		return opts.exceptBoot == "" || r.boot != opts.exceptBoot
+	}
+	whole := opts.limit <= 0
+	visiting := whole && opts.visit != nil
+	needEntry := visiting || !filter.TimesAndBootOnly()
+	err = set.each(skip, pick, needEntry, func(r entryRef) {
+		if r.e != nil && !filter.Match(r.e) {
 			return
 		}
-		if opts.exceptBoot != "" && e.BootID == opts.exceptBoot {
+		if visiting {
+			opts.visit(r.e)
 			return
 		}
-		if opts.limit <= 0 && opts.visit != nil {
-			opts.visit(e)
-			return
-		}
-		if opts.limit <= 0 {
-			kept = append(kept, seqEntry{e, seq})
+		if whole {
+			if r.bin != nil {
+				r.e = nil // read again when it is printed
+			}
+			kept = append(kept, seqEntry{r, seq})
 			return
 		}
 		// The last N of the whole journal are the last N of its
 		// newest boots: N per boot is all that can be needed.
-		t := tails[e.BootID]
+		t := tails[r.boot]
 		if t == nil {
 			t = &entryTail{}
-			tails[e.BootID] = t
+			tails[r.boot] = t
 		}
-		heap.Push(t, seqEntry{e, seq})
+		heap.Push(t, seqEntry{r, seq})
 		if t.Len() > opts.limit {
 			heap.Pop(t)
 		}
@@ -2396,34 +2399,34 @@ func selectFromFiles(files []string, opts options) ([]*journal.Event, error) {
 	}
 	sort.Slice(kept, func(i, j int) bool {
 		a, b := kept[i], kept[j]
-		if a.e.BootID != b.e.BootID {
-			return bootRank(byID, a.e.BootID) < bootRank(byID, b.e.BootID)
+		if a.r.boot != b.r.boot {
+			return bootRank(byID, a.r.boot) < bootRank(byID, b.r.boot)
 		}
 		return a.before(b)
 	})
 	if opts.limit > 0 && len(kept) > opts.limit {
 		kept = kept[len(kept)-opts.limit:]
 	}
-	events := make([]*journal.Event, len(kept))
+	refs := make([]entryRef, len(kept))
 	for i, k := range kept {
-		events[i] = k.e
+		refs[i] = k.r
 	}
-	return events, nil
+	return refs, nil
 }
 
 // seqEntry is an entry and its place in the order the files were read.
 type seqEntry struct {
-	e   *journal.Event
+	r   entryRef
 	seq int
 }
 
 // before orders two entries of one boot: by monotonic time, then in the
 // order they were read.
 func (a seqEntry) before(b seqEntry) bool {
-	if earlier(a.e.Mts, a.e.Ts, b.e.Mts, b.e.Ts) {
+	if earlier(a.r.mts, a.r.ts, b.r.mts, b.r.ts) {
 		return true
 	}
-	if earlier(b.e.Mts, b.e.Ts, a.e.Mts, a.e.Ts) {
+	if earlier(b.r.mts, b.r.ts, a.r.mts, a.r.ts) {
 		return false
 	}
 	return a.seq < b.seq
@@ -2486,12 +2489,16 @@ func bootFromSpec(spec string, boots []*bootRange) (string, error) {
 }
 
 // journalFilesUnder walks dir and returns every path with a .jsonl,
-// .jsonl.gz, or .slj suffix. Symlinks are followed by filepath.Walk
+// .jsonl.gz, .slj or .journal suffix, in the order sortJournalFiles puts
+// them, but no .jsonl.gz whose .jsonl is still there. Symlinks are followed by filepath.Walk
 // default (Stat, not Lstat) which is what we want for admins who
 // bind-mount rotated journals into place.
 func journalFilesUnder(dir string) ([]string, error) {
 	var files []string
 	err := filepath.Walk(dir, func(path string, info os.FileInfo, err error) error {
+		if errors.Is(err, os.ErrNotExist) && path != dir {
+			return nil // rotated or vacuumed while the directory was read
+		}
 		if err != nil {
 			return err
 		}
@@ -2508,6 +2515,12 @@ func journalFilesUnder(dir string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	names := make(map[string]bool, len(files))
+	for _, f := range files {
+		names[f] = true
+	}
+	files = slices.DeleteFunc(files, func(f string) bool { return decompressedTwin(f, names) })
+	sortJournalFiles(files)
 	return files, nil
 }
 
@@ -3270,11 +3283,16 @@ func resolveLatestInvocation(opts options) (string, error) {
 // come in the files' order.
 func eachSelected(opts options, fn func(*journal.Event)) error {
 	opts.visit = fn
-	events, err := selectEvents(opts)
+	refs, err := selectEvents(opts)
 	if err != nil {
 		return err
 	}
-	for _, e := range events {
+	var cache journalbin.ReadCache
+	for _, r := range refs {
+		e, err := r.event(&cache)
+		if err != nil {
+			return err
+		}
 		fn(e)
 	}
 	return nil
@@ -3282,9 +3300,13 @@ func eachSelected(opts options, fn func(*journal.Event)) error {
 
 // selectEvents is eachSelected's source of entries: the ones opts.visit
 // was not given.
-func selectEvents(opts options) ([]*journal.Event, error) {
+func selectEvents(opts options) ([]entryRef, error) {
 	if opts.sourceFile != "" {
-		return selectFromFiles([]string{opts.sourceFile}, opts)
+		set, err := openFileSet(func() ([]string, error) { return []string{opts.sourceFile}, nil }, false, opts.quiet)
+		if err != nil {
+			return nil, err
+		}
+		return selectFromSet(set, opts)
 	}
 	if opts.directory == "" {
 		sockPath := resolveSocketPath(opts)
@@ -3302,11 +3324,11 @@ func selectEvents(opts options) ([]*journal.Event, error) {
 			return selectLive(conn, opts)
 		}
 	}
-	files, err := directoryFiles(opts)
-	if err != nil || len(files) == 0 {
+	set, err := directorySet(opts)
+	if err != nil || len(set.files) == 0 {
 		return nil, err
 	}
-	return selectFromFiles(files, opts)
+	return selectFromSet(set, opts)
 }
 
 // formatBytes turns byte counts into human-readable K/M/G with one
@@ -3357,19 +3379,24 @@ type bootRange struct {
 // and -b -1 picked another boot. An entry without a monotonic time
 // falls back to its wall-clock time.
 func aggregateBoot(byID map[string]*bootRange, e *journal.Event) {
-	if e.BootID == "" {
+	addToBoot(byID, e.BootID, e.Mts, e.Ts)
+}
+
+// addToBoot is aggregateBoot for an entry known by its boot and times.
+func addToBoot(byID map[string]*bootRange, boot string, mts, ts int64) {
+	if boot == "" {
 		return
 	}
-	r, ok := byID[e.BootID]
+	r, ok := byID[boot]
 	if !ok {
-		byID[e.BootID] = &bootRange{id: e.BootID, first: e.Ts, last: e.Ts, firstMts: e.Mts, lastMts: e.Mts, rank: len(byID)}
+		byID[boot] = &bootRange{id: boot, first: ts, last: ts, firstMts: mts, lastMts: mts, rank: len(byID)}
 		return
 	}
-	if earlier(e.Mts, e.Ts, r.firstMts, r.first) {
-		r.first, r.firstMts = e.Ts, e.Mts
+	if earlier(mts, ts, r.firstMts, r.first) {
+		r.first, r.firstMts = ts, mts
 	}
-	if earlier(r.lastMts, r.last, e.Mts, e.Ts) {
-		r.last, r.lastMts = e.Ts, e.Mts
+	if earlier(r.lastMts, r.last, mts, ts) {
+		r.last, r.lastMts = ts, mts
 	}
 }
 
@@ -3433,19 +3460,10 @@ func runListBoots(conn net.Conn, opts options) error {
 		return err
 	}
 
-	// 2. On-disk journals — walk each standard dir. Missing dirs
-	// are not an error (a container without journald has none);
-	// only report an error when the dir exists but a file inside
-	// is malformed (would silently swallow real corruption
-	// otherwise).
-	for _, dir := range listBootsJournalDirs {
-		if _, err := os.Stat(dir); err != nil {
-			continue
-		}
-		if err := aggregateBootsFromDir(dir, byID); err != nil {
-			return fmt.Errorf("list-boots: %s: %w", dir, err)
-		}
-	}
+	// 2. On-disk journals. Missing dirs are not an error (a container
+	// without journald has none); a damaged file is reported and the
+	// rest still listed.
+	aggregateBootsOnDisk(opts, byID)
 
 	// The live buffer last, so a boot only it knows — journald not
 	// running — ranks as the newest.
@@ -3495,109 +3513,18 @@ func printBoots(out io.Writer, sorted []*bootRange, opts options) {
 	}
 }
 
-// aggregateBootsFromDir walks every journal file under dir and folds
-// its BootID→timespan contribution into byID. Handles both
-// binary (.journal via journalbin.MultiReader) and JSONL (.jsonl /
-// .jsonl.gz via readJSONLFile with a null filter).
-//
-// Truncation tolerance: an unclean shutdown mid-write leaves the
-// tail ENTRY_ARRAY of the active .journal file pointing past
-// end-of-file, so mr.Iter surfaces `EOF` from `read entry-array
-// hdr at N`. That's a normal recovery scenario — the operator
-// wants to SEE which boots the journal captured up to that point,
-// not have `--list-boots` refuse to work. Absorb read-past-EOF
-// (and its io.ErrUnexpectedEOF sibling for short JSONL reads) as
-// "reached end of usable data on this file" and continue.
-// Genuine unreadable-file errors (permissions, bad magic) still
-// surface — those aren't tail-truncation, they're broken files.
-func aggregateBootsFromDir(dir string, byID map[string]*bootRange) error {
-	// Binary path: journalbin.OpenDir + Iter walks every .journal
-	// file in one call.
-	if mr, err := journalbin.OpenDir(dir); err == nil {
-		if len(mr.Readers()) > 0 {
-			err := mr.Iter(func(e *journal.Event) bool {
-				aggregateBoot(byID, e)
-				return true
-			})
-			mr.Close()
-			if err != nil && !isTruncationErr(err) {
-				return err
-			}
-		} else {
-			mr.Close()
-		}
-	}
-	// JSONL path: enumerate .jsonl / .jsonl.gz separately, read
-	// each end-to-end. Same shape as loadFileEvents but with a
-	// no-op filter.
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return err
-	}
-	for _, ent := range entries {
-		name := ent.Name()
-		isJSONL := strings.HasSuffix(name, ".jsonl") || strings.HasSuffix(name, ".jsonl.gz")
-		if !isJSONL {
-			continue
-		}
-		path := filepath.Join(dir, name)
-		var rc io.ReadCloser
-		if strings.HasSuffix(name, ".gz") {
-			rc, err = journald.OpenCompressed(path)
-			if err != nil {
-				return err
-			}
-		} else {
-			f, err := os.Open(path)
-			if err != nil {
-				return err
-			}
-			rc = f
-		}
-		events, err := readJSONLFile(rc, journal.QueryFilter{MinPriority: -1}, 0)
-		rc.Close()
-		if err != nil && !isTruncationErr(err) {
-			return err
-		}
-		for _, e := range events {
-			aggregateBoot(byID, e)
-		}
-	}
-	return nil
-}
-
-// isTruncationErr returns true for shapes signalling an unclean-
-// shutdown tail rather than an unreadable file. The earlier records
-// are still fine — we just can't walk past the truncation boundary.
-//
-// Recognised truncation shapes:
-//   - io.EOF                              (physical past-file-end)
-//   - io.ErrUnexpectedEOF                 (JSONL line ends mid-record)
-//   - fmt.Errorf-wrapped "…: EOF"         (same, before %w plumbing)
-//   - "expected ENTRY_ARRAY … got …"      (chain pointer landed on
-//     a zero-filled or wrong-
-//     type object left by an
-//     uninitialised writer)
-//   - "object size … < header size …"     (zero-region masquerading
-//     as a header)
-//
-// The writer-side recovery paths (recoverEntryArrayTailLocked,
-// recoverFSSStateLocked) already treat these the same way; keeping
-// the reader-side classifier in lockstep so `--list-boots` on a
-// corrupted directory produces best-effort output instead of
-// erroring out.
-func isTruncationErr(err error) bool {
+// aggregateBootsOnDisk folds the boots of the journal files under the
+// standard directories into byID.
+func aggregateBootsOnDisk(opts options, byID map[string]*bootRange) {
+	opts.root = "" // the live journal's, as the socket is
+	set, err := readableJournalSet(opts, listBootsJournalDirs)
 	if err == nil {
-		return false
+		defer set.Close()
+		err = set.boots(byID)
 	}
-	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
-		return true
+	if err != nil && !opts.quiet {
+		fmt.Fprintf(os.Stderr, "slinit-journalctl: %v; listing the other boots\n", err)
 	}
-	msg := err.Error()
-	return strings.Contains(msg, ": EOF") ||
-		strings.Contains(msg, "unexpected EOF") ||
-		strings.Contains(msg, "expected ENTRY_ARRAY") ||
-		strings.Contains(msg, "< header size")
 }
 
 // resolveLiveBoot is -b for a query of the live journal: it turns the
@@ -3630,11 +3557,7 @@ func resolveBootSpec(conn net.Conn, opts *options) error {
 	id, off, ok := parseIDSpec(spec)
 	var boots []*bootRange
 	if ok && (id == "" || off != 0) {
-		byID, err := aggregateAllBoots(conn)
-		if err != nil {
-			return fmt.Errorf("-b %s: %w", spec, err)
-		}
-		boots = sortedBoots(byID)
+		boots = sortedBoots(aggregateAllBoots(conn, *opts))
 	}
 	id, err := bootFromSpec(spec, boots)
 	if err != nil {
@@ -3650,7 +3573,7 @@ func resolveBootSpec(conn net.Conn, opts *options) error {
 // aggregateAllBoots is the aggregator used by both --list-boots and
 // -b -N resolution — pulls from ring buffer + on-disk journals into
 // a single BootID→bootRange map.
-func aggregateAllBoots(conn net.Conn) (map[string]*bootRange, error) {
+func aggregateAllBoots(conn net.Conn, opts options) map[string]*bootRange {
 	byID := map[string]*bootRange{}
 	// Ring buffer via control socket, read now, counted last (see
 	// runListBoots).
@@ -3663,19 +3586,11 @@ func aggregateAllBoots(conn net.Conn) (map[string]*bootRange, error) {
 			}
 		}
 	}
-	// On-disk directories.
-	for _, dir := range listBootsJournalDirs {
-		if _, err := os.Stat(dir); err != nil {
-			continue
-		}
-		if err := aggregateBootsFromDir(dir, byID); err != nil {
-			return nil, err
-		}
-	}
+	aggregateBootsOnDisk(opts, byID)
 	for _, e := range live {
 		aggregateBoot(byID, e)
 	}
-	return byID, nil
+	return byID
 }
 
 // firstExistingJournalDir returns the first on-disk journal directory
@@ -3902,35 +3817,6 @@ func readJSONLFile(r io.Reader, filter journal.QueryFilter, limit int) ([]*journ
 	return kept, nil
 }
 
-// iterJSONL calls fn with each event of a JSONL stream until fn returns
-// false. A line that does not parse is skipped.
-func iterJSONL(r io.Reader, fn func(*journal.Event) bool) error {
-	scanner := bufio.NewScanner(r)
-	// Journal events cap at 512 KiB (MaxEventSize); allow the scanner
-	// to read a full oversized line without the default 64 KiB cap
-	// truncating a legitimate large entry.
-	scanner.Buffer(make([]byte, 64*1024), journal.MaxEventSize+1024)
-	for scanner.Scan() {
-		line := scanner.Bytes()
-		if len(line) == 0 {
-			continue
-		}
-		evt, err := journal.UnmarshalEvent(line)
-		if err != nil {
-			// Corruption / partial write — skip and continue rather
-			// than abort. The exit path can log a warning if it cares.
-			continue
-		}
-		if !fn(evt) {
-			return nil
-		}
-	}
-	if err := scanner.Err(); err != nil {
-		return fmt.Errorf("scan: %w", err)
-	}
-	return nil
-}
-
 // runOneShot prints what a query of the live journal selects.
 func runOneShot(conn net.Conn, opts options) error {
 	events, err := selectLive(conn, opts)
@@ -3943,7 +3829,7 @@ func runOneShot(conn net.Conn, opts options) error {
 // selectLive sends CmdJournalQuery, reads the full reply and adds what
 // the disk holds of the boot's older entries: what the options select,
 // in journal order, before -r.
-func selectLive(conn net.Conn, opts options) ([]*journal.Event, error) {
+func selectLive(conn net.Conn, opts options) ([]entryRef, error) {
 	req := buildRequest(opts)
 
 	// Cursor resolution order (only one of these should be set at a
@@ -3977,7 +3863,7 @@ func selectLive(conn net.Conn, opts options) ([]*journal.Event, error) {
 	if err := control.WritePacket(conn, control.CmdJournalQuery, payload); err != nil {
 		return nil, fmt.Errorf("send query: %w", err)
 	}
-	events, err := collectStream(conn)
+	ring, err := collectStream(conn)
 	if err != nil {
 		return nil, err
 	}
@@ -3985,20 +3871,21 @@ func selectLive(conn net.Conn, opts options) ([]*journal.Event, error) {
 	// and return everything. Running the filter locally guarantees
 	// correctness regardless of daemon vintage. Same code path also
 	// makes --file / --directory results consistent with socket ones.
-	events = clientSideFilter(events, req)
+	ring = clientSideFilter(ring, req)
 	if pos.skip {
-		events = dropCursorEntry(events, pos)
+		ring = dropCursorEntry(ring, pos)
 	}
 	// Apply -n client-side when the daemon was told Limit=0 (see
 	// wireLimitFor). Trims the most recent N matches, matching the
 	// tail semantics the daemon would have applied itself.
-	if req.Limit == 0 && opts.limit > 0 && len(events) > opts.limit {
-		events = events[len(events)-opts.limit:]
+	if req.Limit == 0 && opts.limit > 0 && len(ring) > opts.limit {
+		ring = ring[len(ring)-opts.limit:]
 	}
+	events := refsOf(ring)
 	// The older boots are read before the rest of this one, the order
 	// opts.visit is to see them in; with -n only when this boot turns
 	// out to have fewer entries than that.
-	var older []*journal.Event
+	var older []entryRef
 	if opts.allBoots && opts.limit <= 0 {
 		if older, err = olderBoots(opts, currentBootDiskDirs(opts), events, wantBoot); err != nil {
 			return nil, err
@@ -4012,7 +3899,7 @@ func selectLive(conn net.Conn, opts options) ([]*journal.Event, error) {
 		if err != nil && !opts.quiet {
 			fmt.Fprintf(os.Stderr, "slinit-journalctl: %v; showing the entries PID 1 still holds\n", err)
 		}
-		events = mergeBefore(disk, events)
+		events = mergeBefore(disk, ring)
 		if opts.limit > 0 && len(events) > opts.limit {
 			events = events[len(events)-opts.limit:]
 		}
@@ -4029,9 +3916,9 @@ func selectLive(conn net.Conn, opts options) ([]*journal.Event, error) {
 		}
 		wantBoot = "" // the cursor's boot may be one of these
 	}
-	if wantBoot != "" && len(events) > 0 && events[0].BootID != wantBoot {
+	if wantBoot != "" && len(events) > 0 && events[0].boot != wantBoot {
 		return nil, fmt.Errorf("cursor: boot changed (was %s, now %s); position is meaningless in the new boot",
-			wantBoot, events[0].BootID)
+			wantBoot, events[0].boot)
 	}
 	return events, nil
 }
@@ -4071,101 +3958,120 @@ func readCurrentBootID() string {
 // current boot's entries that opts asks for. A directory that is
 // missing or cannot be read (a user without access to the system
 // journal) adds nothing.
-func currentBootFromDisk(opts options, dirs []string) ([]*journal.Event, error) {
+func currentBootFromDisk(opts options, dirs []string) ([]entryRef, error) {
 	id := readCurrentBootID()
 	if id == "" || len(dirs) == 0 {
 		return nil, nil
 	}
-	files := readableJournalFiles(opts, dirs)
-	if len(files) == 0 {
-		return nil, nil
+	set, err := readableJournalSet(opts, dirs)
+	if err != nil || len(set.files) == 0 {
+		return nil, err
 	}
 	opts.bootSet, opts.bootID = true, id
-	return selectFromFiles(files, opts)
+	return selectFromSet(set, opts)
 }
 
 // olderBoots is -b all's addition to the current boot's entries in cur:
 // what the journal files under dirs hold of every other boot. cursorBoot
 // is the boot of the cursor, if there is one: from a cursor in the
 // current boot on there are no others.
-func olderBoots(opts options, dirs []string, cur []*journal.Event, cursorBoot string) ([]*journal.Event, error) {
+func olderBoots(opts options, dirs []string, cur []entryRef, cursorBoot string) ([]entryRef, error) {
 	opts.exceptBoot = readCurrentBootID()
 	if opts.exceptBoot == "" && len(cur) > 0 {
-		opts.exceptBoot = cur[len(cur)-1].BootID
+		opts.exceptBoot = cur[len(cur)-1].boot
 	}
 	if cursorBoot != "" && cursorBoot == opts.exceptBoot {
 		return nil, nil
 	}
-	files := readableJournalFiles(opts, dirs)
-	if len(files) == 0 {
-		return nil, nil
+	set, err := readableJournalSet(opts, dirs)
+	if err != nil || len(set.files) == 0 {
+		return nil, err
 	}
-	return selectFromFiles(files, opts)
+	return selectFromSet(set, opts)
 }
 
-// readableJournalFiles lists the journal files under dirs the caller may
+// readableJournalSet opens the journal files under dirs the caller may
 // read. A directory that is missing or closed to them adds none.
-func readableJournalFiles(opts options, dirs []string) []string {
-	var files []string
-	for _, dir := range dirs {
-		if opts.root != "" {
-			dir = filepath.Join(opts.root, dir)
-		}
-		f, err := journalFilesUnder(dir)
-		if err != nil {
-			continue
-		}
-		for _, name := range f {
-			if fh, err := os.Open(name); err == nil {
-				fh.Close()
-				files = append(files, name)
+func readableJournalSet(opts options, dirs []string) (*fileSet, error) {
+	set, err := openFileSet(func() ([]string, error) {
+		var files []string
+		for _, dir := range dirs {
+			if opts.root != "" {
+				dir = filepath.Join(opts.root, dir)
+			}
+			if f, err := journalFilesUnder(dir); err == nil {
+				files = append(files, f...)
 			}
 		}
+		return files, nil
+	}, false, opts.quiet)
+	if err != nil {
+		return nil, err
 	}
-	return files
+	set.files = slices.DeleteFunc(set.files, func(jf *journalFile) bool {
+		return errors.Is(jf.err, os.ErrPermission) || errors.Is(jf.err, os.ErrNotExist)
+	})
+	return set, nil
 }
 
 // mergeBefore puts the entries of disk that ring does not hold in front
 // of ring, in journal order. The ring holds the newest entries of the
 // boot, and slinit-journald wrote what it saw of them to disk too: an
 // entry in both is the same entry, kept once.
-func mergeBefore(disk, ring []*journal.Event) []*journal.Event {
+func mergeBefore(disk []entryRef, ring []*journal.Event) []entryRef {
 	if len(disk) == 0 {
-		return ring
+		return refsOf(ring)
 	}
 	// The binary journal keeps times to the microsecond, the ring to
 	// the nanosecond: entries are compared at the microsecond, as
 	// slinit-journald compares its backlog with the disk.
+	type when struct{ ts, mts int64 }
 	type key struct {
-		ts, mts   int64
+		when
 		pid       int
 		unit, msg string
 	}
 	keyOf := func(e *journal.Event) key {
-		return key{e.Ts / 1000, e.Mts / 1000, e.Pid, e.Unit, e.Msg}
+		return key{when{e.Ts / 1000, e.Mts / 1000}, e.Pid, e.Unit, e.Msg}
 	}
 	inRing := make(map[key]bool, len(ring))
+	times := make(map[when]bool, len(ring))
 	for _, e := range ring {
 		inRing[keyOf(e)] = true
+		times[when{e.Ts / 1000, e.Mts / 1000}] = true
 	}
-	out := make([]*journal.Event, 0, len(disk)+len(ring))
+	var cache journalbin.ReadCache
+	defer cache.Drop()
+	out := make([]entryRef, 0, len(disk)+len(ring))
 	i := 0
-	for _, e := range disk {
-		if inRing[keyOf(e)] {
-			continue
+	for _, r := range disk {
+		// Only an entry with the times of one in the ring can be it,
+		// and has to be read.
+		if times[when{r.ts / 1000, r.mts / 1000}] {
+			if e, err := r.event(&cache); err != nil || inRing[keyOf(e)] {
+				continue
+			}
 		}
-		for i < len(ring) && earlier(ring[i].Mts, ring[i].Ts, e.Mts, e.Ts) {
-			out = append(out, ring[i])
+		for i < len(ring) && earlier(ring[i].Mts, ring[i].Ts, r.mts, r.ts) {
+			out = append(out, refOf(ring[i]))
 			i++
 		}
-		out = append(out, e)
+		out = append(out, r)
 	}
-	return append(out, ring[i:]...)
+	return append(out, refsOf(ring[i:])...)
 }
 
 // renderResult prints the selected events, reversed for -r, then the
 // --show-cursor line and the --cursor-file update.
-func renderResult(out io.Writer, opts options, events []*journal.Event) error {
+func renderResult(w io.Writer, opts options, events []entryRef) error {
+	out := bufio.NewWriterSize(w, 64*1024)
+	if err := renderRefs(out, opts, events); err != nil {
+		return errors.Join(err, out.Flush())
+	}
+	return out.Flush()
+}
+
+func renderRefs(out io.Writer, opts options, events []entryRef) error {
 	if opts.oldestSet && len(events) > opts.oldest {
 		events = events[:opts.oldest] // -n +N
 	}
@@ -4175,7 +4081,16 @@ func renderResult(out io.Writer, opts options, events []*journal.Event) error {
 		}
 	}
 	ro := buildRenderOpts(opts)
-	for _, evt := range events {
+	var cache journalbin.ReadCache
+	for _, r := range events {
+		evt, err := r.event(&cache)
+		if err != nil {
+			// Damaged: the others are still shown.
+			if !opts.quiet {
+				fmt.Fprintf(os.Stderr, "slinit-journalctl: an entry cannot be read: %v\n", err)
+			}
+			continue
+		}
 		if err := render(out, opts.format, evt, ro); err != nil {
 			return fmt.Errorf("render: %w", err)
 		}

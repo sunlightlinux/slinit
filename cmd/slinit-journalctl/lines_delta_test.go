@@ -58,7 +58,7 @@ func TestOldestLinesRendered(t *testing.T) {
 			t.Fatal(err)
 		}
 		var out bytes.Buffer
-		if err := renderResult(&out, opts, evs); err != nil {
+		if err := renderResult(&out, opts, refsOf(evs)); err != nil {
 			t.Fatal(err)
 		}
 		if out.String() != want {

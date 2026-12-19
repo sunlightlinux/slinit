@@ -67,6 +67,20 @@ func writeTwoBootJournal(t *testing.T, format string) []string {
 	return files
 }
 
+// entries reads the entries refs name.
+func entries(t *testing.T, refs []entryRef) []*journal.Event {
+	t.Helper()
+	out := make([]*journal.Event, len(refs))
+	for i, r := range refs {
+		e, err := r.event(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out[i] = e
+	}
+	return out
+}
+
 func queryFiles(t *testing.T, files []string, opts options) (string, error) {
 	t.Helper()
 	if opts.format == "" {

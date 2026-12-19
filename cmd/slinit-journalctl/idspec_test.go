@@ -146,7 +146,7 @@ func TestOlderBoots(t *testing.T) {
 			return err.Error()
 		}
 		var out []string
-		for _, e := range evs {
+		for _, e := range entries(t, evs) {
 			out = append(out, e.Msg)
 		}
 		return strings.Join(out, "|")
@@ -162,7 +162,7 @@ func TestOlderBoots(t *testing.T) {
 		{"--after-cursor " + formatCursor(all[0]), testBoot1, "from a2"},
 		{"-c " + formatCursor(all[0]), testBoot1, "from a1|from a2"},
 		// Reading on from the current boot: no older one.
-		{fmt.Sprintf("-c s=%d;b=%s", all[0].Ts, testBoot2), testBoot2, ""},
+		{fmt.Sprintf("-c s=%d;b=%s", all[0].ts, testBoot2), testBoot2, ""},
 	} {
 		if got := msgs(c.args, c.cursorBoot); got != c.want {
 			t.Errorf("-b all %s: %q, want %q", c.args, got, c.want)
@@ -171,7 +171,7 @@ func TestOlderBoots(t *testing.T) {
 	// The boot ID file is missing: the current boot is the ring's.
 	currentBootIDPath = filepath.Join(t.TempDir(), "missing")
 	evs, err := olderBoots(options{}, []string{dir}, all[:1], "")
-	if err != nil || len(evs) != 2 || evs[0].Msg != "from b1" {
+	if err != nil || len(evs) != 2 || entries(t, evs)[0].Msg != "from b1" {
 		t.Errorf("no boot ID file: %d entries, %v", len(evs), err)
 	}
 }

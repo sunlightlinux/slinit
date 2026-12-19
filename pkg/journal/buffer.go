@@ -504,6 +504,13 @@ func (q QueryFilter) isEmpty() bool {
 		len(q.Matches) == 0
 }
 
+// TimesAndBootOnly reports whether the filter asks for nothing but Since,
+// Until and BootID, which a journal file gives without an entry's fields.
+func (q QueryFilter) TimesAndBootOnly() bool {
+	q.Since, q.Until, q.BootID = 0, 0, ""
+	return q.isEmpty()
+}
+
 // Query returns events from the buffer matching filter, in chronological
 // order. limit ≤ 0 returns all matches; limit > 0 returns at most limit
 // (most recent kept). Also returns the current Seq so the caller can

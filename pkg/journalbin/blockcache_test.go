@@ -112,7 +112,7 @@ func TestIterDropsTheCache(t *testing.T) {
 // the cache from on the way and the ones that had it at the end.
 func TestMultiReaderIterDropsTheCaches(t *testing.T) {
 	dir := t.TempDir()
-	const files = multiCachedReaders + 2
+	const files = maxCachedReaders + 2
 	for f := 0; f < files; f++ {
 		w, err := NewWriter(filepath.Join(dir, string(rune('a'+f))+".journal"), testBootID, testMachineID)
 		if err != nil {
