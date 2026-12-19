@@ -24,6 +24,45 @@ verified with `git tag -v`.
 
 ## [Unreleased]
 
+## [4.22.0] — 2026-12-19
+
+**A restart that brings the dependents back, systemd template instances,
+a journal that knows about suspend, and no root shell without a
+password.** Three hundred and seventy-two commits on top of 4.21.1, most
+of them fixes. Four directives are new: `socket-directory-mode`,
+`socket-priority`, `socket-timestamping` and `socket-non-blocking`;
+`log-type = journal` now works on scripted and bgprocess services too. No
+wire command or reply is added, and the control protocol stays at version
+7. It is a minor because of what changes for an existing setup. Every
+behaviour change is listed below with its Compat note; the ones most
+likely to be met first:
+
+- **`slinitctl restart` restarts the dependents that were up**, and leaves
+  the dependencies up. Where the display manager depends on `logind`, a
+  restart of `logind` restarts it too, and that ends the graphical session.
+- **An image without `sulogin` gets no rescue or debug shell.** Put
+  `slinit.passwordless-shell` on the kernel command line to have one.
+- **A systemd unit that wants an instance of a template starts it**
+  (`modprobe@`, `sshd-keygen@`); it was skipped. Mask the instance or the
+  template to keep it out.
+- **The output of a systemd `Type=oneshot` or `Type=forking` unit goes to
+  the journal**; `StandardOutput=null` in the unit keeps it out.
+- **`slinit-journald` prunes at its start**: journal files past the limits
+  (by default older than 30 days, more than 100, or over 4 GiB together)
+  may be removed at the first boot.
+- **Hibernation is not offered without a resume device** and swap other
+  than zram.
+- **The bounding set limits inheritable and ambient capabilities too.** A
+  service that is given a capability outside it runs without it, or with
+  `run-as` does not start.
+- **The baud rate given to `slinit-getty` is set.** A wrong one, harmless
+  until now, takes effect.
+- **`slinitctl once` is refused where `start` is**, such as for a service
+  with `refuse-manual-start`.
+- **Units converted by this version** may mark an environment file as
+  optional, which an older slinit does not understand; convert on the
+  version that runs the service.
+
 ### Security
 
 - `slinit-start-stop-daemon` with `--pidfile` as the only match criterion
