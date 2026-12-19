@@ -236,7 +236,10 @@ func (ss *ServiceSet) runPathJobLocked(svc Service, path string) {
 		r.tellNext(env)
 		r.Restart()
 	default:
-		ss.logger.Info("Service '%s': path activation fired (%s)", svc.Name(), path)
+		if r.state.Load() == StateStopped {
+			r.notePathStart(path, time.Now())
+		}
+		r.runLogger().Info("Service '%s': path activation fired (%s)", svc.Name(), path)
 		r.startWith(env)
 	}
 	ss.processQueuesLocked()
@@ -258,3 +261,50 @@ func (sr *ServiceRecord) notePathRerun(now time.Time) {
 	}
 	sr.pathRuns = append(sr.pathRuns, now)
 }
+
+// The path starts of a service whose runs are logged, in an interval. A
+// service that ends with its condition standing (a start-on-path-exists
+// file it does not remove) is started again at once, and pathwatch's
+// trigger limit stops only one that takes less than 10 ms: a job of 20 ms
+// went round some 45 times a second for good, and wrote 600 MB of log a
+// day. It still goes round; the log says so once, and leaves the rest of
+// the interval out.
+const (
+	pathLogBurst    = 60
+	pathLogInterval = time.Minute
+)
+
+// notePathStart counts a start for path, and says whether the run it
+// begins is logged. Caller holds queueMu.
+func (sr *ServiceRecord) notePathStart(path string, now time.Time) {
+	if now.Sub(sr.pathLogFrom) >= pathLogInterval {
+		if n := sr.pathLogCount - pathLogBurst; n > 0 {
+			sr.services.logger.Info("Service '%s': path activation (%s): %d more starts were not logged", sr.serviceName, path, n)
+		}
+		sr.pathLogFrom, sr.pathLogCount = now, 0
+	}
+	sr.pathLogCount++
+	if sr.pathLogCount == pathLogBurst+1 {
+		sr.services.logger.Info("Service '%s': path activation (%s): %d starts in %v; the next ones are not logged for %v",
+			sr.serviceName, path, pathLogBurst, now.Sub(sr.pathLogFrom).Round(time.Millisecond),
+			pathLogInterval-now.Sub(sr.pathLogFrom).Round(time.Second))
+	}
+	sr.quietRun = sr.pathLogCount > pathLogBurst
+}
+
+// runLogger is where a run of the service logs its start, its end and its
+// failure: nowhere for one notePathStart leaves out. Caller holds queueMu.
+func (sr *ServiceRecord) runLogger() ServiceLogger {
+	if sr.quietRun {
+		return noLogger{}
+	}
+	return sr.services.logger
+}
+
+type noLogger struct{}
+
+func (noLogger) ServiceStarted(string)        {}
+func (noLogger) ServiceStopped(string)        {}
+func (noLogger) ServiceFailed(string, bool)   {}
+func (noLogger) Error(string, ...interface{}) {}
+func (noLogger) Info(string, ...interface{})  {}

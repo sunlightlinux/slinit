@@ -943,7 +943,7 @@ func (s *BGProcessService) CheckRestart() bool {
 
 		if elapsed < s.restartInterval {
 			if s.restartIntervalCount >= s.maxRestartCount {
-				s.services.logger.Error("Service '%s': restarting too quickly, stopping",
+				s.runLogger().Error("Service '%s': restarting too quickly, stopping",
 					s.serviceName)
 				return false
 			}
@@ -1104,7 +1104,7 @@ func (s *BGProcessService) handleLauncherExit(exit process.ChildExit) {
 		if exit.Exited() {
 			exitCode = exit.Status.ExitStatus()
 		}
-		s.services.logger.Error("Service '%s': launcher exited with code %d",
+		s.runLogger().Error("Service '%s': launcher exited with code %d",
 			s.serviceName, exitCode)
 		if s.state.Load() == StateStarted {
 			s.failSmoothRecoveryLocked()
@@ -1259,7 +1259,7 @@ func (s *BGProcessService) failSmoothRecoveryLocked() {
 func (s *BGProcessService) recoveredDaemonDiedLocked(pid int) {
 	s.recoveryPoll = false
 	s.cancelTimer()
-	s.services.logger.Error("Service '%s': daemon process %d terminated",
+	s.runLogger().Error("Service '%s': daemon process %d terminated",
 		s.serviceName, pid)
 	s.exitStatus = ExitStatus{Vanished: true}
 	s.lastDaemonPID = pid
@@ -1737,7 +1737,7 @@ func (s *BGProcessService) handleDaemonTermination() {
 		s.services.logger.Info("Service '%s': daemon process %d terminated",
 			s.serviceName, s.daemonPID)
 	} else {
-		s.services.logger.Error("Service '%s': daemon process %d terminated",
+		s.runLogger().Error("Service '%s': daemon process %d terminated",
 			s.serviceName, s.daemonPID)
 	}
 

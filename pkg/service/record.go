@@ -549,7 +549,12 @@ type ServiceRecord struct {
 	startOnPathRerun bool
 	pathRuns         []time.Time
 	stoppedToRerun   bool
-	frozen           atomic.Bool // by Freeze
+	// The starts for a path in the interval from pathLogFrom, and whether
+	// the run under way is left out of the log (notePathStart).
+	pathLogFrom  time.Time
+	pathLogCount int
+	quietRun     bool
+	frozen       atomic.Bool // by Freeze
 
 	// AppArmor confinement. appArmorLoad is an absolute path to a
 	// profile parsed (apparmor_parser -r) before the service starts;
@@ -5727,9 +5732,9 @@ func (sr *ServiceRecord) Started() {
 		// milestone-style services (`boot` etc.) whose completion
 		// is implied by the tree underneath. Main log still records
 		// the transition.
-		sr.services.logger.Info("Service '%s' started (marker suppressed)", sr.serviceName)
+		sr.runLogger().Info("Service '%s' started (marker suppressed)", sr.serviceName)
 	} else {
-		sr.services.logger.ServiceStarted(sr.serviceName)
+		sr.runLogger().ServiceStarted(sr.serviceName)
 	}
 	sr.state.Store(StateStarted)
 	sr.notifyListeners(EventStarted)
@@ -5986,7 +5991,7 @@ func (sr *ServiceRecord) Stopped() {
 		sr.startFailed = true
 		sr.wantStopped()
 		sr.restartLimitExhausted = false
-		sr.services.logger.Error(
+		sr.runLogger().Error(
 			"Service '%s': restart-limit-count exhausted, marking failed",
 			sr.serviceName)
 		// A dependent may already be waiting for this start: one with
@@ -6152,7 +6157,7 @@ func (sr *ServiceRecord) Stopped() {
 	}
 
 	if !sr.startFailed {
-		sr.services.logger.ServiceStopped(sr.serviceName)
+		sr.runLogger().ServiceStopped(sr.serviceName)
 
 		// Chain to next service if applicable
 		if sr.chainTo != "" && !sr.services.IsShuttingDown() {
@@ -6168,6 +6173,7 @@ func (sr *ServiceRecord) Stopped() {
 			}
 		}
 	}
+	sr.quietRun = false // the next start may be another's
 	sr.stoppedToRerun = pathRerun
 	sr.notifyListeners(EventStopped)
 	sr.stoppedToRerun = false
@@ -6304,7 +6310,7 @@ func (sr *ServiceRecord) failedToStart(depFailed bool, immediateStop bool) {
 	}
 
 	sr.startFailed = true
-	sr.services.logger.ServiceFailed(sr.serviceName, depFailed)
+	sr.runLogger().ServiceFailed(sr.serviceName, depFailed)
 	sr.notifyListeners(EventFailedStart)
 	if sr.pinnedStarted {
 		sr.pinnedStarted = false

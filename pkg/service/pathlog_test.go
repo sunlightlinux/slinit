@@ -1,0 +1,85 @@
+package service
+
+import (
+	"testing"
+	"time"
+)
+
+// A service that ends with its path's condition standing is started again
+// at once, for good. Each run is started, but the log does not grow with
+// them: past a number in an interval it says so once.
+func TestPathStartsPastANumberAreNotLogged(t *testing.T) {
+	proc := func(argv ...string) func(*ServiceSet) Service {
+		return func(set *ServiceSet) Service {
+			s := NewProcessService(set, "j")
+			s.SetCommand(argv)
+			return s
+		}
+	}
+	for name, mk := range map[string]func(*ServiceSet) Service{
+		"process":         proc("/bin/true"),
+		"failing process": proc("/bin/false"),
+		"failing job": func(set *ServiceSet) Service {
+			s := NewScriptedService(set, "j")
+			s.SetStartCommand([]string{"/bin/false"})
+			return s
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			log := &infoLogger{}
+			set := NewServiceSet(log)
+			s := mk(set)
+			set.AddService(s)
+			r := s.Record()
+			lines := func() int {
+				log.mu.Lock()
+				defer log.mu.Unlock()
+				return len(log.infos) + len(log.started) + len(log.stopped) + len(log.failed) + len(log.errors)
+			}
+			gen := uint64(0)
+			run := func(start func()) {
+				t.Helper()
+				start()
+				gen++
+				for end := time.Now().Add(10 * time.Second); ; time.Sleep(time.Millisecond) {
+					over := false
+					set.WithGraphLock(func() { over = r.startGen.Load() == gen && r.State() == StateStopped })
+					if over {
+						return
+					}
+					if time.Now().After(end) {
+						t.Fatalf("run %d of %d, %v", r.startGen.Load(), gen, s.State())
+					}
+				}
+			}
+			byPath := func() { set.StartOnPath(s, "/p", func() {}) }
+			run(byPath)
+			perRun := lines()
+			if perRun < 3 {
+				t.Fatalf("%d lines for a run, want its start and its end at least", perRun)
+			}
+			set.WithGraphLock(func() { r.pathLogCount = pathLogBurst })
+			run(byPath)
+			if n := lines() - perRun; n != 1 || log.count("the next ones are not logged") != 1 {
+				t.Errorf("%d lines for the run past the limit, want the one that says so: %q", n, log.infos)
+			}
+			before := lines()
+			run(byPath)
+			run(byPath)
+			if n := lines() - before; n != 0 {
+				t.Errorf("%d lines for two more runs, want none: %q", n, log.infos)
+			}
+			// Only the path's runs, and only for the interval.
+			run(func() { set.StartService(s) })
+			if n := lines() - before; n == 0 {
+				t.Error("a start by hand is not logged")
+			}
+			set.WithGraphLock(func() { r.pathLogFrom = r.pathLogFrom.Add(-pathLogInterval) })
+			before = lines()
+			run(byPath)
+			if n := lines() - before; n != perRun+1 || log.count("3 more starts were not logged") != 1 {
+				t.Errorf("%d lines in a new interval, want %d and the number left out: %q", n, perRun, log.infos)
+			}
+		})
+	}
+}

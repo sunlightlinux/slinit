@@ -3183,7 +3183,7 @@ func (s *ProcessService) CheckRestart() bool {
 		if elapsed < s.restartInterval {
 			// Still in the limiting interval
 			if s.restartIntervalCount >= s.maxRestartCount {
-				s.services.logger.Error("Service '%s': restarting too quickly, stopping",
+				s.runLogger().Error("Service '%s': restarting too quickly, stopping",
 					s.serviceName)
 				return false
 			}
@@ -4741,11 +4741,11 @@ func (s *ProcessService) dispatchAfterExitLocked(state ServiceState, exit proces
 			}
 		} else if exit.Exited() {
 			if code := exit.Status.ExitStatus(); code != 0 {
-				s.services.logger.Error("Service '%s': process exited with code %d",
+				s.runLogger().Error("Service '%s': process exited with code %d",
 					s.serviceName, code)
 			}
 		} else if exit.Signaled() {
-			s.services.logger.Error("Service '%s': process killed by %s",
+			s.runLogger().Error("Service '%s': process killed by %s",
 				s.serviceName, signalName(exit.Status.Signal()))
 		} else if exit.Vanished {
 			s.services.logger.Error("Service '%s': main process %d terminated; its exit status is unknown (it was not slinit's child to reap)",

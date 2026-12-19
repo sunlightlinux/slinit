@@ -717,7 +717,7 @@ func (s *ScriptedService) handleStartExit(exit process.ChildExit) {
 		if exit.Exited() {
 			exitCode = exit.Status.ExitStatus()
 		}
-		s.services.logger.Error("Service '%s': start command failed (exit code: %d)",
+		s.runLogger().Error("Service '%s': start command failed (exit code: %d)",
 			s.serviceName, exitCode)
 		if !s.startTimedOut {
 			s.stopReason = ReasonFailed

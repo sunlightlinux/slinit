@@ -4566,7 +4566,11 @@ Each path must be absolute. **slinitctl show** reports them as
 *StartOnDirectoryNotEmpty* (the paths of each stanza, space-separated),
 and the first stanza as *StartOnPath* and *StartOnPathTrigger*, as
 before. Activation is one-shot: after the trigger fires the watch is
-re-armed only when the service returns to **STOPPED**. A **scripted**
+re-armed only when the service returns to **STOPPED**. The condition is
+then checked at once, so a service that ends with its
+**start-on-path-exists** file still there is started again without end;
+past 60 such starts in a minute the log says so once and leaves the rest
+of that minute out (since 4.23.0). A **scripted**
 service stays **STARTED** once its command has run, so it runs for the
 first change alone unless it has **start-on-path-rerun**. A service whose
 start a **condition-\*** skipped is watched for the next change, which

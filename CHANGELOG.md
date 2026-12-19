@@ -408,6 +408,13 @@ Since 4.22.0:
   as it was at every later mount, until it was stopped by hand. Its
   conditions are checked again now, as for a changed path and a timer.
 
+- A service that ends with its `start-on-path-exists` file still there is
+  started again at once, for good, when it takes more than 10 ms (faster, the
+  trigger limit stops it). A job of 20 ms went round 45 times a second and
+  wrote some 600 MB of log a day. It still goes round, but past 60 starts in a
+  minute the log says so once and leaves the rest of that minute out, the
+  failures of those runs included.
+
 ## [4.22.0] — 2026-12-19
 
 **A restart that brings the dependents back, systemd template instances,
