@@ -3,6 +3,7 @@ package main
 import (
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/godbus/dbus/v5"
 )
@@ -33,15 +34,29 @@ func TestLockOnlySessionsThatCanLock(t *testing.T) {
 			}
 		}
 	}
-	if err := m.LockSession(root, "c2"); err != nil {
-		t.Errorf("LockSession of a user's session: %v", err)
+	// A later Lock or Unlock of a session takes the place of one not sent
+	// yet, so each step waits for its own signals.
+	sent := 0
+	step := func(what string, call func() error, n int) {
+		if err := call(); err != nil {
+			t.Errorf("%s: %v", what, err)
+		}
+		sent += n
+		for end := time.Now().Add(10 * time.Second); len(s.sent()) < sent; time.Sleep(time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatalf("%s: signals %q, want %d", what, s.sent(), sent)
+			}
+		}
 	}
-	if err := m.UnlockSessions(root); err != nil {
-		t.Errorf("UnlockSessions: %v", err)
+	answer := func(err *dbus.Error) error {
+		if err == nil {
+			return nil
+		}
+		return err
 	}
-	if err := m.doAction(actionLock); err != nil {
-		t.Errorf("IdleAction=lock: %v", err)
-	}
+	step("LockSession of a user's session", func() error { return answer(m.LockSession(root, "c2")) }, 1)
+	step("UnlockSessions", func() error { return answer(m.UnlockSessions(root)) }, 2)
+	step("IdleAction=lock", func() error { return answer(m.doAction(actionLock)) }, 2)
 	m.emitter.close()
 
 	want := []string{"c2 Lock", "c2 Lock", "c2 Unlock", "c3 Lock", "c3 Unlock"}
