@@ -1570,6 +1570,9 @@ The session's owner, or root
     *SetIdleHint*, *SetLockedHint*,
     *SetBrightness* (on the seat's foreground session only), and
     *TakeControl* (only root may force it).
+    Since 4.22.0 a session with no lock screen of its own (*CanLock* is
+    false: a greeter, a background session) answers *NotSupported* to
+    *LockSession* and *UnlockSession*, and *LockSessions* passes it over.
 
 The user's own uid, or root
 :   *KillUser*, *TerminateUser*, and the user object's *Kill* and

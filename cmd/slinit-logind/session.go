@@ -1417,8 +1417,7 @@ func (m *manager) LockSession(sender dbus.Sender, id string) *dbus.Error {
 	if err := m.authorizeSessionVerb(sender, id, lockSessionsAction, "lock", "LockSession"); err != nil {
 		return err
 	}
-	m.sendSessionLock(id, true)
-	return nil
+	return m.lockOneSession(id, true)
 }
 
 func (m *manager) UnlockSession(sender dbus.Sender, id string) *dbus.Error {
@@ -1429,7 +1428,22 @@ func (m *manager) UnlockSession(sender dbus.Sender, id string) *dbus.Error {
 	if err := m.authorizeSessionVerb(sender, id, lockSessionsAction, "unlock", "UnlockSession"); err != nil {
 		return err
 	}
-	m.sendSessionLock(id, false)
+	return m.lockOneSession(id, false)
+}
+
+// lockOneSession tells one session to lock or unlock. One with no lock
+// screen of its own (a greeter, a background session) is refused, as
+// systemd's session_send_lock does.
+func (m *manager) lockOneSession(id string, lock bool) *dbus.Error {
+	var rec SessionRecord
+	if !readJSON(sessionFile(id), &rec) {
+		return dbus.NewError("org.freedesktop.login1.NoSuchSession", []any{id})
+	}
+	if !classCanLock(rec.Class) {
+		return dbus.NewError("org.freedesktop.DBus.Error.NotSupported",
+			[]any{"Session does not support lock screen."})
+	}
+	m.sendSessionLock(id, lock)
 	return nil
 }
 
@@ -1448,7 +1462,9 @@ func (m *manager) UnlockSessions(sender dbus.Sender) *dbus.Error {
 
 func (m *manager) lockAllSessions(lock bool) *dbus.Error {
 	for _, rec := range loadSessionRecords() {
-		m.sendSessionLock(rec.ID, lock)
+		if classCanLock(rec.Class) {
+			m.sendSessionLock(rec.ID, lock)
+		}
 	}
 	return nil
 }

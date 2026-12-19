@@ -173,6 +173,13 @@ verified with `git tag -v`.
   mounted shared unmounted it on the host too. Compat: the mounts of a
   container go with it; what has been written to them is synced as before.
 
+- `slinit-logind`: *Lock* and *Unlock* are sent only to sessions that have
+  a lock screen of their own (*CanLock*), as in systemd. *LockSessions* and
+  `IdleAction=lock` sent them to a greeter and to background sessions too.
+  *LockSession* and *UnlockSession* for such a session answer
+  *NotSupported* instead of success. Compat: sessions of the classes
+  *user*, *user-early* and their light forms are locked as before.
+
 ### Added
 
 - `slinit-logind`: a device with the udev tag `docked` makes the machine
