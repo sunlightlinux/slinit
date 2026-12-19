@@ -1348,6 +1348,10 @@ verified with `git tag -v`.
   driver that cannot be stopped turns into a reset. It pets within the
   timeout `WDIOC_GETTIMEOUT` reports.
 
+- PID 1's hardware watchdog feeder (`watchdog-device`) also goes on with
+  a driver of fixed timeout that refuses `WDIOC_SETTIMEOUT`, feeding it
+  by the timeout the driver reports, instead of giving up on the device.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of
