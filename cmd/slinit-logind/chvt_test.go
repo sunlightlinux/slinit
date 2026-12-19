@@ -139,3 +139,41 @@ func TestSwitchStepNeedsChvt(t *testing.T) {
 		t.Errorf("SwitchToPrevious from ssh: %v", err)
 	}
 }
+
+// A session is activated through its own seat alone, as in systemd: the
+// seat object took any session, and "" for the seat, the caller's own in
+// every other call, was taken as no seat to check.
+func TestActivateSessionThroughAnotherSeat(t *testing.T) {
+	w := newPowerWorld(t, 2)
+	w.session(SessionRecord{ID: "c2", UserID: 1000, SeatID: "seat0", VTNr: 2, TTY: "tty2"})
+	// No VT, so an allowed call switches nothing.
+	w.session(SessionRecord{ID: "c8", UserID: 1000, SeatID: "seat1"})
+	w.session(SessionRecord{ID: "c9", UserID: 1000, SeatID: "seat0"})
+	root := w.caller(":1.root", 0, 1, "c2")
+	w.m.callerSessionFn = func(dbus.Sender, string) (SessionRecord, bool) {
+		return SessionRecord{ID: "c2", UserID: 1000, SeatID: "seat0", VTNr: 2}, true
+	}
+	seat0 := &seatObject{m: w.m, id: "seat0"}
+	const notOn, noSeat = "org.freedesktop.login1.SessionNotOnSeat", "org.freedesktop.login1.NoSuchSeat"
+	for _, c := range []struct {
+		what string
+		err  *dbus.Error
+		want string
+	}{
+		{"seat0's object, its session", seat0.ActivateSession(root, "c9"), ""},
+		{"seat0's object, seat1's session", seat0.ActivateSession(root, "c8"), notOn},
+		{"seat0, its session", w.m.ActivateSessionOnSeat(root, "c9", "seat0"), ""},
+		{"seat0, seat1's session", w.m.ActivateSessionOnSeat(root, "c8", "seat0"), notOn},
+		{"the caller's seat, its session", w.m.ActivateSessionOnSeat(root, "c9", ""), ""},
+		{"the caller's seat, seat1's session", w.m.ActivateSessionOnSeat(root, "c8", ""), notOn},
+		{"no such seat", w.m.ActivateSessionOnSeat(root, "c9", "seat7"), noSeat},
+	} {
+		got := ""
+		if c.err != nil {
+			got = c.err.Name
+		}
+		if got != c.want {
+			t.Errorf("%s: %q, want %q", c.what, got, c.want)
+		}
+	}
+}

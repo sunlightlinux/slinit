@@ -1308,12 +1308,23 @@ func (m *manager) ActivateSession(sender dbus.Sender, id string) *dbus.Error {
 }
 
 // ActivateSessionOnSeat is ActivateSession with the seat checked, as in
-// elogind: activating a session through a seat it is not on is refused.
+// systemd: activating a session through a seat it is not on is refused.
 func (m *manager) ActivateSessionOnSeat(sender dbus.Sender, id, seat string) *dbus.Error {
 	id, derr := m.namedSession(sender, id)
 	if derr != nil {
 		return derr
 	}
+	if !validSessionID(id) || !fileExists(sessionFile(id)) {
+		return errBadSessionID(id)
+	}
+	if seat, derr = m.namedSeat(sender, seat); derr != nil {
+		return derr
+	}
+	return m.activateOnSeat(sender, id, seat, "ActivateSessionOnSeat")
+}
+
+// activateOnSeat activates a session through seat, the one it must be on.
+func (m *manager) activateOnSeat(sender dbus.Sender, id, seat, what string) *dbus.Error {
 	if !validSessionID(id) {
 		return errBadSessionID(id)
 	}
@@ -1322,11 +1333,11 @@ func (m *manager) ActivateSessionOnSeat(sender dbus.Sender, id, seat string) *db
 		return dbus.NewError("org.freedesktop.login1.NoSuchSession",
 			[]interface{}{id})
 	}
-	if seat != "" && rec.SeatID != seat {
-		return dbus.NewError("org.freedesktop.DBus.Error.InvalidArgs",
-			[]interface{}{fmt.Sprintf("session %s is not on seat %s", id, seat)})
+	if rec.SeatID != seat {
+		return dbus.NewError("org.freedesktop.login1.SessionNotOnSeat",
+			[]interface{}{fmt.Sprintf("Session %s not on seat %s", id, seat)})
 	}
-	if err := m.mayChvt(sender, rec.SeatID, "ActivateSessionOnSeat"); err != nil {
+	if err := m.mayChvt(sender, seat, what); err != nil {
 		return err
 	}
 	return activateSession(rec)

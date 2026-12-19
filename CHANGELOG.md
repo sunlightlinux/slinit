@@ -470,6 +470,12 @@ Since 4.22.0:
   the leader is ever moved now, and a session whose record cannot be written
   leaves neither a cgroup nor a partial file.
 
+- slinit-logind: the seat object's *ActivateSession* refuses a session of
+  another seat, and *ActivateSessionOnSeat* with no seat named means the
+  caller's own, as in systemd; neither looked. The error is
+  *SessionNotOnSeat*, systemd's, in place of *InvalidArgs*, and a seat that
+  does not exist is *NoSuchSeat*.
+
 ## [4.22.0] — 2026-12-19
 
 **A restart that brings the dependents back, systemd template instances,

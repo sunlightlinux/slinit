@@ -961,7 +961,7 @@ func (u *userObject) Kill(sender dbus.Sender, sig int32) *dbus.Error {
 // --- per-Seat methods ---
 
 func (s *seatObject) ActivateSession(sender dbus.Sender, sessionID string) *dbus.Error {
-	return s.m.ActivateSession(sender, sessionID)
+	return s.m.activateOnSeat(sender, sessionID, s.id, "ActivateSession")
 }
 func (s *seatObject) Terminate(sender dbus.Sender) *dbus.Error {
 	if err := s.m.authorizeManage(sender, noGoodUser, manageAction, map[string]string{"seat": s.id, "verb": "terminate"}, "Terminate", false); err != nil {
