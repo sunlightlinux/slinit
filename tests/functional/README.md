@@ -535,6 +535,7 @@ green shards. Run it yourself after touching anything in `lib/`.
 | 399 | switch-root | `slinitctl switch-root` refuses a directory inside a mount, a plain directory and an init only the initramfs has; then a real switch from a shared `/` to a tmpfs whose init is slinit: `/run` is kept, the old processes are gone, the old root's memory is freed |
 | 400 | switch-root-exec-fails | An init that cannot be executed leaves a shell on the console rather than a PID 1 with nothing running |
 | 401 | soft-reboot | `slinitctl soft-reboot` for real: PID 1 executes itself on the same kernel boot, the old processes are gone, a service started by hand is up again, one that was not is not, and what was logged after `slinit-journald` had stopped is in the journal (4.21.1: lost at the exec) |
+| 403 | bounding-set-inherited | A root service with `capabilities =` does not get one that `capability-bounding-set` or `protect-clock` takes away: not in CapInh, CapAmb or CapEff; one left in the bounding set is passed on (4.21.1: it kept them) |
 
 ## How It Works
 
