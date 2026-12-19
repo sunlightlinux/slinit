@@ -943,9 +943,8 @@ The unmounting goes round for as long as it gets somewhere (since 4.22.0):
 a file system that holds the image of a loop device is unmounted once the
 device is detached. Swap is disabled after the first round. What is still
 in use at the end is remounted read-only and detached. As PID 1 of a
-container, even without **-o**, slinit leaves mounts and swap alone (since
-4.22.0); in a PID namespace that is no known container it unmounts, and
-leaves swap and loop devices alone.
+container or of any other PID namespace, even without **-o**, slinit leaves
+mounts and swap alone (since 4.22.0).
 
 In container mode (**-o**) the same supervision logic runs but
 shutdown is replaced with a clean process exit, leaving teardown to

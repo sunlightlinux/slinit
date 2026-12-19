@@ -52,9 +52,6 @@ func attachedLoops() []string {
 // one is gone. The one / itself is on stays, being in use. Each gets
 // umountTimeout: its image can be on a server that is gone.
 func detachLoops(logger *logging.Logger) bool {
-	if !ownsMachineFunc() {
-		return false
-	}
 	devs := attachedLoops()
 	if len(devs) == 0 {
 		return false

@@ -9,6 +9,20 @@ import (
 	"time"
 )
 
+// unmountingHook is script text for a shutdown hook that unmounts mounts,
+// says on the console which came off, and leaves the rest to slinit. In a
+// namespace slinit does not unmount itself; a plain umount fails on what
+// PID 1 still holds open all the same.
+func unmountingHook(mounts string) string {
+	return `mount -t tmpfs none /etc && mkdir /etc/slinit || exit 1
+cat >/etc/slinit/shutdown-hook <<EOF
+#!/bin/sh
+for m in ` + mounts + `; do umount "\$m" && echo "Hook unmounted \$m"; done
+exit 1
+EOF
+chmod 755 /etc/slinit/shutdown-hook`
+}
+
 // With --log-file, PID 1 kept the log open for writing through the
 // unmount pass: the file system it is on could be neither unmounted nor
 // remounted read-only, and went into every reboot in use and writable.
@@ -27,6 +41,7 @@ func TestLogFileDoesNotKeepItsFilesystemBusyAtShutdown(t *testing.T) {
 	r := startNS(t, dir, `
 mount -t tmpfs none /run && mount -t tmpfs none "$D/var" || exit 1
 : > "$D/console" && mount --bind "$D/console" /dev/console || exit 1
+`+unmountingHook("$D/var")+`
 exec "$B/slinit" -d "$D/sd" -p "$D/sock" --syslog-socket "" --no-watchdog --log-file "$D/var/slinit.log" --console-dup --log-level debug -B
 `)
 	sock := filepath.Join(dir, "sock")
@@ -48,11 +63,11 @@ exec "$B/slinit" -d "$D/sd" -p "$D/sock" --syslog-socket "" --no-watchdog --log-
 	}
 	// With --console-dup the console has every line already: the lines
 	// after the release must not arrive a second time through stderr.
-	if n := strings.Count(string(console), "Unmounting filesystems..."); n != 1 {
-		t.Errorf("\"Unmounting filesystems...\" is on the console %d times, want 1:\n%s", n, console)
+	if n := strings.Count(string(console), "Running shutdown hook: "); n != 1 {
+		t.Errorf("\"Running shutdown hook\" is on the console %d times, want 1:\n%s", n, console)
 	}
 	mnt := filepath.Join(dir, "var")
-	if !strings.Contains(string(console), "Unmounted "+mnt) {
+	if !strings.Contains(string(console), "Hook unmounted "+mnt) {
 		var lines []string
 		for _, l := range strings.Split(string(console), "\n") {
 			if strings.Contains(l, mnt) || strings.Contains(l, "mount") {
@@ -79,6 +94,7 @@ func TestCatchAllLogDoesNotKeepItsFilesystemBusyAtShutdown(t *testing.T) {
 	r := startNS(t, dir, `
 mount -t tmpfs none /run && mount -t tmpfs none "$D/var" || exit 1
 : > "$D/console" && mount --bind "$D/console" /dev/console || exit 1
+`+unmountingHook("$D/var")+`
 exec "$B/slinit" -d "$D/sd" -p "$D/sock" --syslog-socket "" --no-watchdog --catch-all-log "$D/var/catch-all.log" --log-level debug
 `)
 	sock := filepath.Join(dir, "sock")
@@ -99,7 +115,7 @@ exec "$B/slinit" -d "$D/sd" -p "$D/sock" --syslog-socket "" --no-watchdog --catc
 		t.Fatalf("PID 1 still up 20s after poweroff\nconsole:\n%s", console)
 	}
 	mnt := filepath.Join(dir, "var")
-	if !strings.Contains(string(console), "Unmounted "+mnt) {
+	if !strings.Contains(string(console), "Hook unmounted "+mnt) {
 		var lines []string
 		for _, l := range strings.Split(string(console), "\n") {
 			if strings.Contains(l, mnt) || strings.Contains(l, "mount") {

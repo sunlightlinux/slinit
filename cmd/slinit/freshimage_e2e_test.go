@@ -68,7 +68,9 @@ cp "`+bin+`" "$D/bin/slinit" || exit 1
 // returned).
 func TestShutdownFromAFreshImageUnmountsWhatTheOldImageHeld(t *testing.T) {
 	dir := t.TempDir()
-	r := replacedSlinitNS(t, dir, filepath.Join(nsBinDir(t), "slinit"), "", "")
+	r := replacedSlinitNS(t, dir, filepath.Join(nsBinDir(t), "slinit"),
+		unmountingHook("$D/bin $D/var")+`
+: > "$D/console" && mount --bind "$D/console" /dev/console || exit 1`, "")
 	ctl := filepath.Join(nsBinDir(t), "slinitctl")
 	if err := exec.Command(ctl, "-p", filepath.Join(dir, "sock"), "poweroff").Run(); err != nil {
 		t.Fatalf("slinitctl poweroff: %v", err)
@@ -80,8 +82,8 @@ func TestShutdownFromAFreshImageUnmountsWhatTheOldImageHeld(t *testing.T) {
 	}
 	for _, want := range []string{
 		"Shutdown continues in a fresh image",
-		"Unmounted " + filepath.Join(dir, "bin"),
-		"Unmounted " + filepath.Join(dir, "var"),
+		"Hook unmounted " + filepath.Join(dir, "bin"),
+		"Hook unmounted " + filepath.Join(dir, "var"),
 	} {
 		if !strings.Contains(string(console), want) {
 			t.Errorf("console lacks %q", want)

@@ -242,35 +242,6 @@ func TestUnmountAllDisablesSwapOnceTheTmpfsIsGone(t *testing.T) {
 	m.wantCalls("umount /tmp", "swapoff /data/swapfile", "ro /data", "umount /data", "ro /")
 }
 
-// In a PID namespace that is no known container /proc/swaps and /sys
-// show the host's swap and loop devices.
-func TestUnmountAllLeavesTheHostsSwapAndLoops(t *testing.T) {
-	orig := ownsMachineFunc
-	t.Cleanup(func() { ownsMachineFunc = orig })
-	ownsMachineFunc = func() bool { return false }
-	m := newFakeMachine(t, ext4("/dev/sda2", "/data"))
-	m.swaps = []string{"/host/swapfile"}
-	m.loops["loop0"] = fakeLoop{on: "/elsewhere"}
-	m.run()
-	m.wantCalls("ro /data", "umount /data", "ro /")
-}
-
-func TestIsInitialPIDNS(t *testing.T) {
-	dir := t.TempDir()
-	for name, want := range map[string]bool{"pid:[4026531836]": true, "pid:[4026532999]": false} {
-		link := filepath.Join(dir, name)
-		if err := os.Symlink(name, link); err != nil {
-			t.Fatal(err)
-		}
-		if got := isInitialPIDNS(link); got != want {
-			t.Errorf("%s: %v, want %v", name, got, want)
-		}
-	}
-	if !isInitialPIDNS(filepath.Join(dir, "none")) {
-		t.Error("a kernel without PID namespaces is not taken for the machine's")
-	}
-}
-
 // A mount really in use ends the rounds: it is detached, and the mount
 // above it then comes off cleanly.
 func TestUnmountAllParentOfABusyMount(t *testing.T) {

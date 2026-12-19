@@ -88,7 +88,6 @@ func isolateFromHost() {
 	mountFunc = func(string, string, string, uintptr, string) error { return syscall.EPERM }
 	swapoffFunc = func(string) error { return syscall.EPERM }
 	inContainerFunc = func() bool { return false }
-	ownsMachineFunc = func() bool { return true }
 	loopDetachFunc = func(string) error { return syscall.EPERM }
 	sysBlockPath = filepath.Join(tmp, "sys-block")
 	unmountProcPath = filepath.Join(tmp, "mounts")

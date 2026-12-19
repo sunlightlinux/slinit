@@ -166,13 +166,12 @@ verified with `git tag -v`.
   the journal gets more lines; `StandardOutput=null` in the unit keeps them
   out. Native services are not affected unless they ask for it.
 
-- A slinit that is PID 1 of a container and was started without
-  `--container` no longer unmounts or disables swap when it shuts down, as
-  systemd does not. A privileged container turned off the swap of its host,
-  and an unmount under a volume mounted shared unmounted it on the host
-  too. Swap and loop devices are also left alone in any other PID namespace
-  than the machine's. Compat: the mounts of a container go with it; what
-  has been written to them is synced as before.
+- A slinit that is PID 1 of a container, or of any other PID namespace than
+  the machine's, and was started without `--container` no longer unmounts or
+  disables swap when it shuts down, as systemd does not. A privileged
+  container turned off the swap of its host, and an unmount under a volume
+  mounted shared unmounted it on the host too. Compat: the mounts of a
+  container go with it; what has been written to them is synced as before.
 
 ### Added
 

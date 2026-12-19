@@ -220,19 +220,6 @@ func shouldSkipUnmount(e mountEntry) bool {
 // without the container option (with it, Execute is not reached).
 var inContainerFunc = func() bool { return service.DetectContainer() != "" }
 
-// ownsMachineFunc reports whether swap areas and loop devices are this
-// PID 1's to take down. They belong to the machine, not to a namespace:
-// the PID 1 of a PID namespace sees the host's in /proc/swaps and /sys.
-var ownsMachineFunc = func() bool { return isInitialPIDNS("/proc/self/ns/pid") }
-
-// isInitialPIDNS reads the PID namespace link. The initial one has a
-// fixed inode number (PROC_PID_INIT_INO). A kernel without the link has
-// no other namespace to be in.
-func isInitialPIDNS(link string) bool {
-	ns, err := os.Readlink(link)
-	return err != nil || ns == "pid:[4026531836]"
-}
-
 // unmountAll unmounts what is in /proc/mounts, deepest first, except for
 // what shouldSkipUnmount keeps, disables swap and detaches the loop
 // devices, and remounts /usr, when it is a mount of its own, and / read-only.
@@ -540,10 +527,6 @@ func detachBusy(e mountEntry, logger *logging.Logger) bool {
 // swapoff(2) syscall. Replaces the previous exec of /sbin/swapoff -a.
 // It reports whether any was disabled, which lets go of a swap file.
 func swapOff(logger *logging.Logger) (freed bool) {
-	if !ownsMachineFunc() {
-		logger.Debug("Not in the machine's PID namespace: swap and loop devices are left alone")
-		return false
-	}
 	logger.Info("Disabling swap...")
 
 	devs, err := readSwaps(swapsProcPath)
