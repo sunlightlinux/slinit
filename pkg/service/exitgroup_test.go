@@ -55,9 +55,7 @@ func TestExitTypeCgroupKeepsTheGroupOfTheMainProcess(t *testing.T) {
 			}
 			write("cgroup.events", "populated 1\nfrozen 0\n")
 			write("cgroup.procs", strconv.Itoa(worker)+"\n")
-			set.queueMu.Lock()
-			svc.Record().SetCgroupPath(cg)
-			set.queueMu.Unlock()
+			runsIn(svc.Record(), cg)
 
 			killIfAlive(main)
 			if tc.left {
@@ -139,6 +137,8 @@ func TestInterruptedStartEndsTheCgroup(t *testing.T) {
 			}
 			set.queueMu.Lock()
 			svc.Record().SetCgroupPath(cg)
+			svc.Record().runCgroup.Store(nil)
+			svc.Record().enterCgroup()
 			if st := svc.State(); st != StateStarting {
 				t.Errorf("state %v, want STARTING", st)
 			}

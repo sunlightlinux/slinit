@@ -24,9 +24,7 @@ func TestCgroupDrainThatCannotBeRead(t *testing.T) {
 	log := &recordingLogger{}
 	set.logger = log
 	startStopTest(t, set, svc, dir)
-	set.queueMu.Lock()
-	svc.Record().SetCgroupPath(dir)
-	set.queueMu.Unlock()
+	runsIn(svc.Record(), dir)
 	set.StopService(svc)
 	// The main process is gone; only the cgroup decides from here on.
 	waitUntil(t, "the main process's end", func() bool {

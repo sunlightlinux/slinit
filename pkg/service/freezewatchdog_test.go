@@ -14,6 +14,8 @@ import (
 func TestWatchdogWaitsForAFrozenService(t *testing.T) {
 	frozen := func(t *testing.T, _ *ServiceSet, svc *ProcessService) (hold, release func() error) {
 		svc.Record().SetCgroupPath(t.TempDir())
+		svc.Record().runCgroup.Store(nil)
+		svc.Record().enterCgroup()
 		return svc.Record().Freeze, svc.Record().Thaw
 	}
 	paused := func(_ *testing.T, set *ServiceSet, svc *ProcessService) (hold, release func() error) {
@@ -121,9 +123,7 @@ func TestANewRunIsNotHeldStill(t *testing.T) {
 	pid := startStopTest(t, set, svc, dir)
 	startStopTest(t, set, dep, depDir)
 	cg := t.TempDir()
-	set.queueMu.Lock()
-	svc.Record().SetCgroupPath(cg)
-	set.queueMu.Unlock()
+	runsIn(svc.Record(), cg)
 	if err := svc.Record().Freeze(); err != nil {
 		t.Fatal(err)
 	}

@@ -421,6 +421,8 @@ func TestManagedOOMKilledServiceRestarts(t *testing.T) {
 	// Put it under the monitor as a start with these settings would.
 	set.queueMu.Lock()
 	svc.Record().SetCgroupPath(cg)
+	svc.Record().runCgroup.Store(nil)
+	svc.Record().enterCgroup()
 	svc.Record().SetManagedOOM(ManagedOOM{MemoryPressure: ManagedOOMKill, MemoryPressureDuration: time.Second})
 	svc.Record().registerManagedOOM()
 	set.queueMu.Unlock()

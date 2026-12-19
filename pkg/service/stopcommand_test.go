@@ -356,9 +356,7 @@ func TestProcessExitTypeCgroupWaitsForDrain(t *testing.T) {
 	svc.SetCommand(trappingMain(t, dir))
 	svc.SetExitType(ExitTypeCgroup)
 	main := startStopTest(t, set, svc, dir)
-	set.queueMu.Lock()
-	svc.Record().SetCgroupPath(cg)
-	set.queueMu.Unlock()
+	runsIn(svc.Record(), cg)
 
 	set.StopService(svc)
 	deadline := time.Now().Add(3 * time.Second)

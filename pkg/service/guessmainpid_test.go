@@ -5,7 +5,8 @@ import "testing"
 // guess-main-pid looks in the delegate-subgroup, where the main process
 // was started; elsewhere in the service's own cgroup.
 func TestMainCgroupPath(t *testing.T) {
-	rec := NewServiceRecord(nil, nil, "d", TypeBGProcess)
+	set, _ := newTestSet()
+	rec := NewServiceRecord(nil, set, "d", TypeBGProcess)
 	rec.SetCgroupPath("/sys/fs/cgroup/x")
 	if got := rec.mainCgroupPath(); got != "/sys/fs/cgroup/x" {
 		t.Errorf("plain: %q", got)

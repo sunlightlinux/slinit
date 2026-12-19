@@ -1,0 +1,5 @@
+type = process
+command = /bin/sh -c "setsid sh -c 'echo $$$$ > /tmp/483-stray; exec sleep 600' & while true; do sleep 60; done"
+cgroup = /sys/fs/cgroup/slinit/483-old
+kill-mode = control-group
+depends-on: system-init

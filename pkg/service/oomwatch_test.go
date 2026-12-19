@@ -185,6 +185,8 @@ func oomRun(t *testing.T, smooth bool) (set *ServiceSet, svc *ProcessService, oo
 	set.queueMu.Lock()
 	svc.Record().SetOOMPolicy(OOMKill)
 	svc.Record().SetCgroupPath(cg)
+	svc.Record().runCgroup.Store(nil)
+	svc.Record().enterCgroup()
 	svc.Record().armOOMWatcher()
 	set.queueMu.Unlock()
 	return set, svc, func() {
@@ -248,9 +250,7 @@ func TestOOMKillIsLookedForInTheCgroupOfTheRun(t *testing.T) {
 		if !oom {
 			writeMemoryEvents(t, filepath.Join(other, "memory.events"), 9, 0)
 		}
-		set.queueMu.Lock()
-		svc.Record().SetCgroupPath(other)
-		set.queueMu.Unlock()
+		runsIn(svc.Record(), other)
 		want := ""
 		if oom {
 			want = "oom-kill"

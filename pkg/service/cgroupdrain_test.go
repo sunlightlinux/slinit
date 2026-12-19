@@ -66,9 +66,7 @@ func cgroupWithWorker(t *testing.T, worker *exec.Cmd, setup func(*ProcessService
 		setup(svc)
 	}
 	main = startStopTest(t, set, svc, dir)
-	set.queueMu.Lock()
-	svc.Record().SetCgroupPath(cg)
-	set.queueMu.Unlock()
+	runsIn(svc.Record(), cg)
 	return set, svc, main, workerDone, func() { write("cgroup.events", "populated 0\nfrozen 0\n") }
 }
 

@@ -3744,6 +3744,7 @@ func (s *ProcessService) startProcess() error {
 		CloseStderr:       s.closeStderr,
 		Running:           make(chan bool, 1),
 	}
+	s.Record().enterCgroup()
 	s.Record().ApplyProcessAttrs(&params)
 	s.Record().ApplyStartCgroups(&params)
 

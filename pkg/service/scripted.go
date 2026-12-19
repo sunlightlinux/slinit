@@ -417,6 +417,7 @@ func (s *ScriptedService) BringUp() bool {
 		OutputPipe:        outputPipe,
 		InputPipe:         inputPipe,
 	}
+	s.Record().enterCgroup()
 	s.Record().ApplyProcessAttrs(&params)
 	s.Record().ApplyStartCgroups(&params)
 

@@ -221,6 +221,14 @@ Since 4.22.0:
   finishing waited for it twice, and the second wait could end the stop of a
   later run before its process was gone.
 
+- A reload that changed `cgroup` or `slice` of a running service took effect
+  at once for all that slinit did with the cgroup, while the processes stayed
+  in the old one: a stop left those outside the process group running, freeze
+  and the OOM and pressure watches looked at the wrong cgroup, reload-command
+  and stop-command ran in the new one, and the old one was never removed. The
+  new setting is now for the next start, as documented for a reload; a process
+  relaunched by `smooth-recovery` stays in the old cgroup.
+
 ## [4.22.0] — 2026-12-19
 
 **A restart that brings the dependents back, systemd template instances,
