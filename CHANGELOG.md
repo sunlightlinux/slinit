@@ -1262,6 +1262,11 @@ verified with `git tag -v`.
 - `device-allow = char-NAME`: a wildcard also matches the slash in a driver's
   name, as in systemd. `char-cpu*` did not allow `cpu/msr` and `cpu/cpuid`.
 
+- `slinit-journalctl --image` reads the image of a machine that crashed or
+  still runs. Its ext4 or XFS log has to be replayed, which the kernel refuses
+  on the read-only loop device, and the command said "no journal directory
+  found". It is mounted without the replay (`norecovery`), as systemd does.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

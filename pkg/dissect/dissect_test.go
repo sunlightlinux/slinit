@@ -212,6 +212,22 @@ func TestStrictProbesBeforeMounting(t *testing.T) {
 	}
 }
 
+// A filesystem with a log to replay does not mount from a read-only
+// device; it does without the replay.
+func TestMountROWithoutRecovery(t *testing.T) {
+	calls := stubTools(t, "")
+	stub(t, calls, "mount", "case \"$2\" in *,norecovery) exit 0;; esac; echo 'cannot mount read-only' >&2; exit 32")
+	if err := mountRO("/dev/loopSTUB9", t.TempDir()); err != nil {
+		t.Error(err)
+	}
+	// What is no filesystem fails with the first error.
+	stub(t, calls, "mount", "echo \"tried $2\"; exit 32")
+	err := mountRO("/dev/loopSTUB9", t.TempDir())
+	if err == nil || strings.Contains(err.Error(), "norecovery") {
+		t.Errorf("error %v, want the first try's", err)
+	}
+}
+
 func TestPolicyNotEnforced(t *testing.T) {
 	for s, want := range map[string]bool{"": false, "strict": false, "loose": false, "root=verity+signed": true} {
 		p, err := ParsePolicy(s)
