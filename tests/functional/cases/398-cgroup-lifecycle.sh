@@ -31,6 +31,8 @@ assert_eq "$left" "no" "the cgroup was removed"
 wait_for_service wd-svc STARTED 10
 p=$(pid_of wd-svc)
 slinitctl --system freeze wd-svc > /dev/null 2>&1
+n=0 # the kernel says so only once every process in it has stopped
+while ! grep -q '^frozen 1' $cg/wd-svc/cgroup.events && [ "$n" -lt 100 ]; do sleep 0.1; n=$((n + 1)); done
 assert_contains "$(cat $cg/wd-svc/cgroup.events)" "frozen 1" "wd-svc is frozen"
 sleep 7 # two watchdog-timeouts
 assert_service_state wd-svc STARTED "the watchdog leaves a frozen service alone"
