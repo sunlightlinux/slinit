@@ -65,8 +65,11 @@ permissions:
 
 jobs:
   triage:
-    # A caller that is not a workflow_run workflow names the run itself.
-    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'failure'
+    # A caller that passes run_id has already decided that run needs a
+    # triage. github.event is the caller's: in a workflow that is itself
+    # started by workflow_run and triages its own failure, the event's
+    # conclusion is that of the run before it, usually a success.
+    if: inputs.run_id != '' || github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'failure'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
@@ -74,7 +77,7 @@ jobs:
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
       ANTHROPIC_WORKSPACE_ID: ${{ vars.ANTHROPIC_WORKSPACE_ID }}
       RUN_ID: ${{ inputs.run_id || github.event.workflow_run.id }}
-      WORKFLOW: ${{ github.event.workflow_run.name || github.workflow }}
+      WORKFLOW: ${{ (inputs.run_id == '' && github.event.workflow_run.name) || github.workflow }}
       ABOUT: ${{ inputs.about }}
       MODEL: claude-haiku-5-5
       MAX_JOBS: 6
