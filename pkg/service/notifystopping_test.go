@@ -229,6 +229,7 @@ func TestNotifyStoppingIsForOneProcess(t *testing.T) {
 		set.AddService(s)
 		set.StartService(s)
 		mustReachState(t, s, StateStarted)
+		s.Record().handleNotify(process.ParseNotifyMessage([]byte("EXTEND_TIMEOUT_USEC=10800000000")), nil)
 		waitUntil(t, "the recovery", end(t, set, s))
 		if !armed(set, s) {
 			t.Error("the process launched after it has no runtime-max-sec")
@@ -238,6 +239,9 @@ func TestNotifyStoppingIsForOneProcess(t *testing.T) {
 			defer set.queueMu.Unlock()
 			return s.watchdogStop != nil
 		})
+		if left := time.Until(s.watchdogDue(time.Hour)); left > time.Hour {
+			t.Errorf("its watchdog acts in %v, with the extension of the one before", left)
+		}
 		s.SetStopTimeout(10 * time.Second)
 		set.StopService(s)
 		mustReachState(t, s, StateStopped)

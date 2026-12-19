@@ -2013,10 +2013,11 @@ func (sr *ServiceRecord) rlockForNotify() bool {
 }
 
 // armRuntimeMaxTimer schedules a stop request runtimeMax after now.
-// Called from Started(), and for a process launched in a service that is up
-// when the one before had the cap taken off (newRunInPlace); the AfterFunc runs in its own goroutine so it
-// acquires queueMu before touching service state. A previously-armed
-// timer (from a prior restart) is cancelled first.
+// Called from Started(), and for a process launched in a service that is
+// up when the one before had the cap taken off (newRunInPlace). The
+// AfterFunc runs in its own goroutine, so it acquires queueMu before
+// touching service state. A previously-armed timer (from a prior restart)
+// is cancelled first.
 func (sr *ServiceRecord) armRuntimeMaxTimer() {
 	sr.cancelRuntimeMaxTimer()
 	sr.runtimeMaxSuspended = false
