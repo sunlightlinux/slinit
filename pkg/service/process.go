@@ -4929,18 +4929,7 @@ func timerC(t *time.Timer) <-chan time.Time {
 // as root, while systemd runs ExecStopPost=, ExecStop=, ExecReload= and
 // ExecCondition= as User=.
 func (s *ProcessService) applyRunAs(cmd *exec.Cmd) {
-	uid, gid := s.effectiveRunAsUID(), s.effectiveRunAsGID()
-	if uid == 0 && gid == 0 {
-		return
-	}
-	if cmd.SysProcAttr == nil {
-		cmd.SysProcAttr = &syscall.SysProcAttr{}
-	}
-	cmd.SysProcAttr.Credential = &syscall.Credential{
-		Uid:    uid,
-		Gid:    gid,
-		Groups: s.supplementaryGIDs,
-	}
+	setRunAsCredential(cmd, s.effectiveRunAsUID(), s.effectiveRunAsGID(), s.supplementaryGIDs)
 }
 
 // execFinishCommand runs the finish-command after a process exits.

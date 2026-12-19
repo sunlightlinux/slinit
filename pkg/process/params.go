@@ -707,6 +707,16 @@ type ExecParams struct {
 	PrivateUsers string
 }
 
+// setsCredential reports whether the process is started with a credential
+// of its own: a run-as user, or supplementary groups alone, which systemd
+// gives a service of root's too. The groups alone need slinit to be root,
+// and are left out in a namespace-user of the service's own, whose map may
+// not hold them.
+func (p *ExecParams) setsCredential() bool {
+	return p.RunAsUID != 0 || p.RunAsGID != 0 ||
+		len(p.SupplementaryGIDs) > 0 && os.Geteuid() == 0 && p.Cloneflags&syscall.CLONE_NEWUSER == 0
+}
+
 // FullyPrivileged drops from p what systemd's "+" prefix ("run with full
 // privileges") leaves out of a command: the run-as user and groups, the
 // capability, securebits and no-new-privs limits, the LSM contexts, the

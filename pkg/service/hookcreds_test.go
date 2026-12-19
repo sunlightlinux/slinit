@@ -417,3 +417,28 @@ func TestExecConditionSeesEnvFile(t *testing.T) {
 		}
 	}
 }
+
+// supplementary-groups without run-as goes to a hook of root's as it does to
+// the service's process; a user's slinit cannot set groups and tries none.
+func TestHookCmdGroupsWithoutRunAs(t *testing.T) {
+	defer func(f func() int) { geteuid = f }(geteuid)
+	set, _ := newTestSet()
+	p := NewProcessService(set, "p")
+	p.SetSupplementaryGroups([]uint32{10, 20})
+	for euid, want := range map[int]bool{0: true, 1000: false} {
+		geteuid = func() int { return euid }
+		cmd := exec.Command("/bin/true")
+		p.applyRunAs(cmd)
+		cred := p.hookCredential(false)
+		if got := cmd.SysProcAttr != nil && cmd.SysProcAttr.Credential != nil; got != want || (cred != nil) != want {
+			t.Errorf("euid %d: credential set %v, %v; want %v", euid, got, cred != nil, want)
+			continue
+		}
+		if want && (cred.Uid != 0 || len(cred.Groups) != 2) {
+			t.Errorf("euid %d: credential %+v", euid, cred)
+		}
+		if p.hookCredential(true) != nil {
+			t.Errorf("euid %d: a privileged hook got a credential", euid)
+		}
+	}
+}

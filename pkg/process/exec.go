@@ -292,9 +292,9 @@ func StartProcess(params ExecParams) (int, <-chan ChildExit, error) {
 	// --run-as-uid/--run-as-gid/--ambient-cap flags so the runner does
 	// the drop after setup, keeping AmbientCaps preserved via
 	// PR_SET_KEEPCAPS + a fresh PR_CAP_AMBIENT_RAISE.
-	deferRunAsToRunner := wrapped &&
-		(params.RunAsUID != 0 || params.RunAsGID != 0)
-	if !deferRunAsToRunner && (params.RunAsUID != 0 || params.RunAsGID != 0) {
+	setsCredential := params.setsCredential()
+	deferRunAsToRunner := wrapped && setsCredential
+	if !deferRunAsToRunner && setsCredential {
 		cmd.SysProcAttr.Credential = &syscall.Credential{
 			Uid:    params.RunAsUID,
 			Gid:    params.RunAsGID,
@@ -2028,7 +2028,7 @@ func wrapWithRunner(p ExecParams) []string {
 	// called the parent has already decided to use the runner, so the
 	// runner is responsible for the credential drop in every code path
 	// where it runs. (See exec.go: deferRunAsToRunner.)
-	if p.RunAsUID != 0 || p.RunAsGID != 0 {
+	if p.setsCredential() {
 		args = append(args, "--run-as-uid="+strconv.Itoa(int(p.RunAsUID)))
 		args = append(args, "--run-as-gid="+strconv.Itoa(int(p.RunAsGID)))
 		for _, c := range p.AmbientCaps {

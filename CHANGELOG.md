@@ -1588,6 +1588,10 @@ verified with `git tag -v`.
   often has no `PATH`: such a service then failed to start unless it had
   a sandbox, and `ExecSearchPath=` was no help. Hooks too.
 
+- `supplementary-groups` (`SupplementaryGroups=`) without `run-as` gives
+  the groups to the service and its hooks, as systemd does. It did nothing,
+  without a word.
+
 ## [4.21.1] — 2026-12-18
 
 **A compositor hears in time that its card is paused.** One fix on top of

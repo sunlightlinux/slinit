@@ -101,18 +101,29 @@ func (sr *ServiceRecord) withInheritedEnv(env []string) []string {
 // supplementary groups (none when unset: setgroups to the empty list,
 // not slinit's own groups).
 func setRunAsCredential(cmd *exec.Cmd, uid, gid uint32, groups []uint32) {
-	if uid == 0 && gid == 0 {
+	cred := runAsCredential(uid, gid, groups)
+	if cred == nil {
 		return
 	}
 	if cmd.SysProcAttr == nil {
 		cmd.SysProcAttr = &syscall.SysProcAttr{}
 	}
-	cmd.SysProcAttr.Credential = &syscall.Credential{
-		Uid:    uid,
-		Gid:    gid,
-		Groups: groups,
-	}
+	cmd.SysProcAttr.Credential = cred
 }
+
+// runAsCredential is the credential of a service's command, nil for
+// slinit's own: root's, and what a user's slinit runs as. Supplementary
+// groups without a run-as user are given to root's command, as to the
+// service's process (process.ExecParams.setsCredential).
+func runAsCredential(uid, gid uint32, groups []uint32) *syscall.Credential {
+	if uid == 0 && gid == 0 && (len(groups) == 0 || geteuid() != 0) {
+		return nil
+	}
+	return &syscall.Credential{Uid: uid, Gid: gid, Groups: groups}
+}
+
+// geteuid is slinit's own UID; a variable for the tests.
+var geteuid = os.Geteuid
 
 // prepareExecCondition is prepareHookCmdLocked for an exec-condition,
 // which runs before the service's process does. The directories slinit
@@ -180,9 +191,5 @@ func (s *ProcessService) hookCredential(privileged bool) *syscall.Credential {
 	if privileged {
 		return nil
 	}
-	uid, gid := s.effectiveRunAsUID(), s.effectiveRunAsGID()
-	if uid == 0 && gid == 0 {
-		return nil
-	}
-	return &syscall.Credential{Uid: uid, Gid: gid, Groups: s.supplementaryGIDs}
+	return runAsCredential(s.effectiveRunAsUID(), s.effectiveRunAsGID(), s.supplementaryGIDs)
 }
